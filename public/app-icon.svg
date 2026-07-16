@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
-  <!-- QingCode — 加宽主体：青台等高分层 + 厚切括号（透明底） -->
+  <!-- QingCode — 加宽主体：青台等高分层 + 厚切括号（透明底，供应用内 UI 使用） -->
 
   <!-- 青台下层 -->
   <path fill="#2FAF9B" d="M64 380H448V472H64V380Z"/>
