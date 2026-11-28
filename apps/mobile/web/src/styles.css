@@ -2127,9 +2127,10 @@ input[type="radio"] {
   color: var(--color-qn-accent);
 }
 
-/* 输入框的高亮层用负外边距抵消内边距，保持文字与光标对齐。 */
+/* 高亮向左多留 2px，负外边距保持文字与光标对齐。 */
 .qn-composer-skill {
-  margin: 0 -3px;
+  margin-inline: -5px -3px;
+  padding-inline-start: 5px;
 }
 
 .qn-user-skill {
