@@ -1,21 +1,21 @@
 import type { TermInfo } from '@qn/protocol'
-import { Plus, Terminal, X } from 'lucide-react'
+import { Maximize2, Minimize2, Plus, Terminal, X } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { t, translateMessage } from '@qn/codex-client'
 import { ResizeHandle } from '../../components/ResizeHandle'
-import { EmptyState, ErrorNote, IconButton, Spinner } from '../../components/ui'
+import { EmptyState, ErrorNote, IconButton, Modal, Spinner } from '../../components/ui'
+import { BackendCallError } from '../../lib/backend'
 import { cn } from '../../lib/cn'
 import { friendlyError } from '../../lib/errors'
 import { useCodex } from '../../store/codex'
 import { useTargets } from '../../store/targets'
 import { serverCall } from '../workspace/serverCall'
-import { useTerminalDock } from './dockState'
+import { DEFAULT_TERMINAL_HEIGHT, MAX_TERMINAL_HEIGHT, MIN_TERMINAL_HEIGHT, terminalScope, useTerminalDock } from './dockState'
 import { restoreTerminalTabs } from './terminalModel'
 
 const TerminalView = lazy(() => import('./TerminalView'))
-const DEFAULT_HEIGHT = 264
 
-function TerminalTab({ visible, ...props }: { visible: boolean; ready: boolean; targetId: string; info: TermInfo }) {
+function TerminalTab({ visible, ...props }: { visible: boolean; ready: boolean; targetId: string; cwd: string; info: TermInfo }) {
   const [visited, setVisited] = useState(visible)
   useEffect(() => {
     if (visible) setVisited(true)
@@ -28,14 +28,17 @@ function TerminalTab({ visible, ...props }: { visible: boolean; ready: boolean; 
   )
 }
 
-function TerminalPanel({ targetId, cwd, open }: { targetId: string; cwd: string; open: boolean }) {
+function TerminalPanel({ targetId, cwd, open, expanded }: { targetId: string; cwd: string; open: boolean; expanded: boolean }) {
+  const scope = terminalScope(targetId, cwd)
   const ready = useTargets((state) => state.states[targetId]?.state === 'ready')
   const newRequest = useTerminalDock((state) => state.newRequest)
   const [state, setState] = useState<{ tabs: TermInfo[]; activeId: string | null }>({ tabs: [], activeId: null })
   const [loading, setLoading] = useState(ready)
   const [busy, setBusy] = useState(false)
   const [warning, setWarning] = useState<string | null>(null)
+  const [unsupported, setUnsupported] = useState(false)
   const [reload, setReload] = useState(0)
+  const [closingTab, setClosingTab] = useState<{ termId: string; label: string } | null>(null)
   const mounted = useRef(false)
   const listing = useRef(false)
 
@@ -45,15 +48,29 @@ function TerminalPanel({ targetId, cwd, open }: { targetId: string; cwd: string;
   }, [])
 
   useEffect(() => {
+    if (!open) setClosingTab(null)
+  }, [open])
+
+  useEffect(() => {
+    if (state.activeId) useTerminalDock.getState().remember(scope, { activeId: state.activeId })
+  }, [scope, state.activeId])
+
+  useEffect(() => {
     if (!ready) return
     let current = true
     listing.current = true
     setLoading(true)
     setWarning(null)
+    setUnsupported(false)
     void serverCall(targetId, 'term.list', {}).then(({ terminals }) => {
-      if (current) setState((previous) => restoreTerminalTabs(terminals, cwd, previous.activeId))
+      if (current) setState((previous) => restoreTerminalTabs(terminals, cwd,
+        previous.activeId ?? useTerminalDock.getState().preferences[scope]?.activeId ?? null))
     }).catch((err: unknown) => {
-      if (current) setWarning(translateMessage(friendlyError(err, t('读取终端列表失败'))))
+      if (!current) return
+      const olderServer = err instanceof BackendCallError && err.code === 'method'
+      setUnsupported(olderServer)
+      setWarning(olderServer ? t('此目标的 Server 版本不支持终端，请更新目标 Server 后重新连接。')
+        : translateMessage(friendlyError(err, t('读取终端列表失败'))))
     }).finally(() => {
       if (current) {
         listing.current = false
@@ -64,7 +81,7 @@ function TerminalPanel({ targetId, cwd, open }: { targetId: string; cwd: string;
       current = false
       listing.current = false
     }
-  }, [targetId, cwd, ready, reload])
+  }, [targetId, cwd, scope, ready, reload])
 
   const create = useCallback(async () => {
     setBusy(true)
@@ -92,8 +109,8 @@ function TerminalPanel({ targetId, cwd, open }: { targetId: string; cwd: string;
     // 先消费请求，避免同一次点击在重新运行 effect 时重复建终端。
     if (useTerminalDock.getState().newRequest !== newRequest) return
     useTerminalDock.setState({ newRequest: null })
-    if (ready) void create()
-  }, [open, newRequest, targetId, cwd, ready, loading, busy, create])
+    if (ready && !unsupported) void create()
+  }, [open, newRequest, targetId, cwd, ready, loading, busy, unsupported, create])
 
   const close = async (termId: string) => {
     setBusy(true)
@@ -112,7 +129,7 @@ function TerminalPanel({ targetId, cwd, open }: { targetId: string; cwd: string;
     }
   }
 
-  const disabled = !ready || busy || loading
+  const disabled = !ready || busy || loading || unsupported
 
   return (
     <>
@@ -135,7 +152,8 @@ function TerminalPanel({ targetId, cwd, open }: { targetId: string; cwd: string;
                 >
                   {label}
                 </button>
-                <IconButton size="sm" label={t('关闭 {name}', { name: label })} disabled={disabled} onClick={() => void close(info.termId)}>
+                <IconButton size="sm" label={t('关闭 {name}', { name: label })} disabled={disabled}
+                  onClick={() => setClosingTab({ termId: info.termId, label })}>
                   <X size={12} />
                 </IconButton>
               </div>
@@ -144,6 +162,13 @@ function TerminalPanel({ targetId, cwd, open }: { targetId: string; cwd: string;
         </div>
         <IconButton size="sm" label={t('新建终端')} disabled={disabled} onClick={() => void create()}>
           <Plus size={15} />
+        </IconButton>
+        <IconButton
+          size="sm"
+          label={expanded ? t('还原终端面板') : t('最大化终端面板')}
+          onClick={() => useTerminalDock.getState().remember(scope, { expanded: !expanded })}
+        >
+          {expanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
         </IconButton>
         <IconButton size="sm" label={t('收起终端面板')} onClick={useTerminalDock.getState().close}>
           <X size={14} />
@@ -161,13 +186,33 @@ function TerminalPanel({ targetId, cwd, open }: { targetId: string; cwd: string;
       )}
       <div className="relative min-h-0 flex-1">
         {ready && loading && !state.tabs.length && <div className="p-3"><Spinner label={t('正在读取终端…')} /></div>}
-        {!state.tabs.length && !(ready && loading) && (
+        {!state.tabs.length && !(ready && loading) && !unsupported && (
           <EmptyState>{ready ? t('点击新建终端，在当前项目中启动 shell。') : t('连接目标后可打开终端。')}</EmptyState>
         )}
         {state.tabs.map((info) => (
-          <TerminalTab key={`${info.termId}:${info.startedAt}`} targetId={targetId} info={info} ready={ready} visible={open && info.termId === state.activeId} />
+          <TerminalTab key={`${info.termId}:${info.startedAt}`} targetId={targetId} cwd={cwd} info={info} ready={ready} visible={open && info.termId === state.activeId} />
         ))}
       </div>
+      {open && closingTab && (
+        <Modal
+          title={t('关闭 {name}？', { name: closingTab.label })}
+          description={t('关闭后将结束此终端中仍在运行的进程，并清除这次会话的输出。')}
+          onClose={() => setClosingTab(null)}
+          width="max-w-sm"
+          bodyClassName="p-0!"
+          footer={(
+            <div className="flex justify-end gap-2">
+              <button type="button" className="qn-button-subtle" onClick={() => setClosingTab(null)}>{t('取消')}</button>
+              <button type="button" className="qn-button-subtle text-qn-danger" disabled={disabled} onClick={() => {
+                setClosingTab(null)
+                void close(closingTab.termId)
+              }}>{t('关闭终端')}</button>
+            </div>
+          )}
+        >
+          {null}
+        </Modal>
+      )}
     </>
   )
 }
@@ -176,9 +221,11 @@ export function TerminalDock() {
   const open = useTerminalDock((state) => state.open)
   const targetId = useCodex((state) => state.currentTargetId)
   const cwd = useCodex((state) => state.currentCwd)
-  const scope = JSON.stringify([targetId, cwd])
+  const scope = terminalScope(targetId, cwd)
+  const prefs = useTerminalDock((state) => state.preferences[scope])
+  const expanded = open && prefs?.expanded === true
+  const height = prefs?.height ?? DEFAULT_TERMINAL_HEIGHT
   const [visitedScope, setVisitedScope] = useState<string | null>(null)
-  const [height, setHeight] = useState(DEFAULT_HEIGHT)
 
   useEffect(() => {
     const { newRequest } = useTerminalDock.getState()
@@ -194,23 +241,25 @@ export function TerminalDock() {
 
   return (
     <section
+      id="qn-terminal-panel"
       aria-label={t('终端面板')}
-      className={cn('relative flex max-h-[min(65%,calc(100%-24rem))] shrink-0 flex-col border-t border-qn-border bg-qn-bg', !open && 'hidden')}
-      style={{ height }}
+      className={cn('relative flex min-h-0 flex-col border-t border-qn-border bg-qn-bg',
+        expanded ? 'flex-1' : 'max-h-[65%] shrink-0', !open && 'hidden')}
+      style={expanded ? undefined : { height }}
     >
-      <ResizeHandle
+      {!expanded && <ResizeHandle
         orientation="horizontal"
         direction={-1}
         value={height}
-        onChange={setHeight}
-        onReset={() => setHeight(DEFAULT_HEIGHT)}
-        min={152}
-        max={640}
+        onChange={(next) => useTerminalDock.getState().remember(scope, { height: next })}
+        onReset={() => useTerminalDock.getState().remember(scope, { height: DEFAULT_TERMINAL_HEIGHT })}
+        min={MIN_TERMINAL_HEIGHT}
+        max={MAX_TERMINAL_HEIGHT}
         label={t('调整终端面板高度')}
         className="absolute inset-x-0 -top-1 z-10"
-      />
+      />}
       {targetId && cwd ? (
-        <TerminalPanel key={scope} targetId={targetId} cwd={cwd} open={open} />
+        <TerminalPanel key={scope} targetId={targetId} cwd={cwd} open={open} expanded={expanded} />
       ) : (
         <>
           <div className="flex h-9 shrink-0 items-center justify-between border-b border-qn-border px-3 text-ui-sm text-qn-muted">

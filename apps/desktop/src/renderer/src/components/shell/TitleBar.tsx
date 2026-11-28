@@ -1,5 +1,7 @@
-import { FolderOpen, MessageSquare, PanelLeft } from 'lucide-react'
+import { FolderOpen, MessageSquare, PanelLeft, Terminal } from 'lucide-react'
 import { t } from '@qn/codex-client'
+import { TERMINAL_SHORTCUT, terminalScope, useTerminalDock, useTerminalDockExpanded } from '../../features/terminal/dockState'
+import { cn } from '../../lib/cn'
 import { windowControlsSide } from '../../lib/layout'
 import { useCodex } from '../../store/codex'
 import { useTargets } from '../../store/targets'
@@ -21,6 +23,8 @@ export function TitleBar({ showWorkspace = true }: { showWorkspace?: boolean }) 
   const targets = useTargets((s) => s.targets)
   const selectedId = useTargets((s) => s.selectedId)
   const agent = useCodex((s) => s.currentAgent)
+  const terminalOpen = useTerminalDock((s) => s.open)
+  const terminalExpanded = useTerminalDockExpanded()
 
   const side = windowControlsSide(window.qn?.platform)
   const target = targets.find((item) => item.id === selectedId)
@@ -48,20 +52,42 @@ export function TitleBar({ showWorkspace = true }: { showWorkspace?: boolean }) 
       </div>
 
       {showWorkspace && (
-        <nav aria-label={t('工作视图')} className="ml-4 flex gap-0.5 rounded-md bg-qn-sidebar p-0.5" data-no-drag>
+        <nav aria-label={t('工作视图')} className="ml-4 flex shrink-0 gap-0.5 rounded-md bg-qn-sidebar p-0.5" data-no-drag>
           {(['chat', 'files'] as const).map((mode) => (
             <button
               key={mode}
               type="button"
               aria-pressed={view === mode}
               className={`flex items-center gap-1.5 rounded px-2.5 py-0.5 hover:bg-qn-hover ${view === mode ? 'bg-qn-active text-qn-text' : 'text-qn-muted'}`}
-              onClick={() => useDock.getState().toggleView(mode)}
+              onClick={() => {
+                if (terminalExpanded) {
+                  const { currentTargetId, currentCwd } = useCodex.getState()
+                  useTerminalDock.getState().remember(terminalScope(currentTargetId, currentCwd), { expanded: false })
+                  useDock.getState().setView(mode)
+                } else {
+                  useDock.getState().toggleView(mode)
+                }
+              }}
             >
               {mode === 'chat' ? <MessageSquare size={13} /> : <FolderOpen size={13} />}
               {mode === 'chat' ? t('对话') : t('文件')}
             </button>
           ))}
         </nav>
+      )}
+      {showWorkspace && (
+        <IconButton
+          id="qn-terminal-toggle"
+          label={t('终端（{shortcut}）', { shortcut: TERMINAL_SHORTCUT })}
+          tooltipSide="bottom"
+          aria-expanded={terminalOpen}
+          aria-controls={terminalOpen ? 'qn-terminal-panel' : undefined}
+          className={cn('h-7 w-auto gap-1.5 rounded-md px-2 text-ui-sm', terminalOpen && 'bg-qn-active text-qn-text')}
+          onClick={useTerminalDock.getState().toggle}
+        >
+          <Terminal size={14} aria-hidden />
+          {t('终端')}
+        </IconButton>
       )}
       <div className="flex-1" />
 

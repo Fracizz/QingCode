@@ -105,6 +105,7 @@ export function Composer({
   capabilities,
   toolsDisabled = false,
   annotationCount = 0,
+  onProjectQuote,
   compact = false,
   compacting = false,
   compactionStarting = false,
@@ -142,6 +143,7 @@ export function Composer({
   toolsDisabled?: boolean
   capabilities?: { approvals?: boolean; rateLimits?: boolean } | null
   annotationCount?: number
+  onProjectQuote?: (quote: string) => void
   compact?: boolean
   contentWidthClassName?: string
   context?: ReactNode
@@ -200,14 +202,21 @@ export function Composer({
 
   useLayoutEffect(() => {
     if (compact || disabled || !targetId || !root) return
-    return receiveProjectMentions(targetId, root, (relative) => {
-      const next = appendProjectMention(value, relative)
-      pendingCaret.current = next.length
-      setCaret(next.length)
-      useDock.getState().setView('chat')
-      onChange(next)
-    })
-  }, [compact, disabled, targetId, root, value, onChange])
+    return receiveProjectMentions(targetId, root,
+      (relative) => {
+        const next = appendProjectMention(value, relative)
+        pendingCaret.current = next.length
+        setCaret(next.length)
+        useDock.getState().setView('chat')
+        onChange(next)
+      },
+      onProjectQuote && ((quote) => {
+        onProjectQuote(quote)
+        useDock.getState().setView('chat')
+        requestAnimationFrame(() => areaRef.current?.focus())
+      }),
+    )
+  }, [compact, disabled, targetId, root, value, onChange, onProjectQuote])
 
   useLayoutEffect(() => {
     const area = areaRef.current

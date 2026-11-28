@@ -1,19 +1,67 @@
 import { create } from 'zustand'
+import { useCodex } from '../../store/codex'
 
 export const TERMINAL_SHORTCUT = 'Ctrl+`'
+export const DEFAULT_TERMINAL_HEIGHT = 264
+export const MIN_TERMINAL_HEIGHT = 152
+export const MAX_TERMINAL_HEIGHT = 640
+const PREFS_KEY = 'qn-terminal-layout'
 
 type TerminalProject = { targetId: string; cwd: string }
+type TerminalPreferences = { height?: number; expanded?: boolean; activeId?: string }
+
+export function terminalScope(targetId: string | null, cwd: string | null): string {
+  return JSON.stringify([targetId, cwd])
+}
+
+function readPreferences(): Record<string, TerminalPreferences> {
+  try {
+    const saved: Record<string, TerminalPreferences> = JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}')
+    return Object.fromEntries(Object.entries(saved).slice(-100).flatMap(([scope, value]) => {
+      if (!value || typeof value !== 'object') return []
+      const { height, expanded, activeId } = value
+      return [[scope, {
+        height: typeof height === 'number' && Number.isFinite(height)
+          ? Math.max(MIN_TERMINAL_HEIGHT, Math.min(MAX_TERMINAL_HEIGHT, height)) : undefined,
+        expanded: expanded === true,
+        activeId: typeof activeId === 'string' ? activeId : undefined,
+      }]]
+    }))
+  } catch {
+    return {}
+  }
+}
+
+let saveTimer: ReturnType<typeof setTimeout> | undefined
 
 export const useTerminalDock = create<{
   open: boolean
+  preferences: Record<string, TerminalPreferences>
   newRequest: TerminalProject | null
-  openNew: (project: TerminalProject | null) => void
+  openNew: (project: TerminalProject) => void
+  remember: (scope: string, patch: TerminalPreferences) => void
   toggle: () => void
   close: () => void
-}>((set) => ({
+}>((set, get) => ({
   open: false,
+  preferences: readPreferences(),
   newRequest: null,
   openNew: (project) => set({ open: true, newRequest: project }),
+  remember: (scope, patch) => {
+    const { [scope]: current, ...other } = get().preferences
+    if (Object.entries(patch).every(([key, value]) => current?.[key as keyof TerminalPreferences] === value)) return
+    const preferences = Object.fromEntries([...Object.entries(other).slice(-99), [scope, { ...current, ...patch }]])
+    set({ preferences })
+    clearTimeout(saveTimer)
+    saveTimer = setTimeout(() => {
+      try { localStorage.setItem(PREFS_KEY, JSON.stringify(preferences)) } catch { /* 当前窗口仍保留面板状态。 */ }
+    }, 100)
+  },
   toggle: () => set((state) => ({ open: !state.open, newRequest: null })),
   close: () => set({ open: false, newRequest: null }),
 }))
+
+export function useTerminalDockExpanded(): boolean {
+  const scope = useCodex((state) => terminalScope(state.currentTargetId, state.currentCwd))
+  return useTerminalDock((state) => state.open && state.preferences[scope]?.expanded === true)
+}

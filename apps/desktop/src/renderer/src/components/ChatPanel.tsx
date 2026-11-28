@@ -340,11 +340,11 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
     return send(text, options)
   }
 
-  const addAnnotation = (quote: string, comment: string, range: Range) => {
+  const addAnnotation = (quote: string, comment: string, range?: Range) => {
     annotationCounter.current += 1
     const id = `annotation-${annotationCounter.current}`
     setAnnotations((prev) => [...prev, { id, quote, comment }])
-    setHighlights((prev) => ({ ...prev, [id]: range }))
+    if (range) setHighlights((prev) => ({ ...prev, [id]: range }))
   }
 
   const removeAnnotation = (id: string) => {
@@ -888,6 +888,7 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
         onChange={setDraft}
         agent={currentAgent}
         annotationCount={annotations.length}
+        onProjectQuote={(quote) => addAnnotation(quote, '')}
         shortcuts={{ entries: shortcuts, sendBlocked: targetState !== 'ready' || !!openingThread || !!openError, queued }}
         attach={{
           attachments,

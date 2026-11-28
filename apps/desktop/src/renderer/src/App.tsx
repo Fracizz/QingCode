@@ -17,7 +17,7 @@ import { QuickOpen } from './features/explorer'
 import { CommandPalette, defaultCommands, registerCommands, storeCommandDeps, toggleCommandPalette } from './features/palette'
 import { openSettings, SettingsPage, useSettings, useSettingsDialog } from './features/settings'
 import { TerminalDock } from './features/terminal/TerminalDock'
-import { useTerminalDock } from './features/terminal/dockState'
+import { useTerminalDock, useTerminalDockExpanded } from './features/terminal/dockState'
 import { useWorkspaceWatch } from './hooks/useWorkspaceWatch'
 import { useDock } from './store/dock'
 import { useBootSplash } from './hooks/useBootSplash'
@@ -62,6 +62,8 @@ export default function App() {
   const [rememberPrefs, setRememberPrefs] = useState<Record<string, boolean>>({})
   const [quickOpen, setQuickOpen] = useState(false)
   const view = useDock((s) => s.view)
+  const terminalExpanded = useTerminalDockExpanded()
+  const chatVisible = view === 'chat' && !terminalExpanded
   const workspace = useWorkspaceScope()
   const settingsOpen = useSettingsDialog((s) => s.open)
   const autoConnectDone = useRef(false)
@@ -153,7 +155,12 @@ export default function App() {
       if (event.code !== 'Backquote' || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return
       event.preventDefault()
       event.stopPropagation()
-      if (!event.repeat) useTerminalDock.getState().toggle()
+      if (event.repeat) return
+      const dock = useTerminalDock.getState()
+      if (dock.open && event.target instanceof Element && event.target.closest('#qn-terminal-panel')) {
+        document.getElementById('qn-terminal-toggle')?.focus()
+      }
+      dock.toggle()
     }
     window.addEventListener('keydown', onTerminalShortcut, true)
     window.addEventListener('keydown', onKeyDown)
@@ -248,11 +255,15 @@ export default function App() {
           />
         )}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col justify-end">
-          <div className={view === 'chat' ? 'relative flex min-h-0 min-w-0 flex-1' : 'hidden'}>
-            <ChatPanel visible={view === 'chat' && !settingsOpen} onConnect={requestConnect} onAddTarget={openAddTarget} />
+          <div className={chatVisible ? 'relative flex min-h-0 min-w-0 flex-1' : 'hidden'}>
+            <ChatPanel visible={chatVisible && !settingsOpen} onConnect={requestConnect} onAddTarget={openAddTarget} />
             <SideChat />
           </div>
-          {view === 'files' && <ProjectFilesView onQuickOpen={() => setQuickOpen(true)} />}
+          {view === 'files' && (
+            <div className={terminalExpanded ? 'hidden' : 'flex min-h-0 min-w-0 flex-1'}>
+              <ProjectFilesView onQuickOpen={() => setQuickOpen(true)} />
+            </div>
+          )}
           <TerminalDock />
         </div>
         {view === 'chat' && <WorkspaceDock />}

@@ -1,21 +1,26 @@
 import '@xterm/xterm/css/xterm.css'
 import type { TermInfo } from '@qn/protocol'
-import { ChevronDown, ChevronUp, ClipboardPaste, Copy, Search, X } from 'lucide-react'
+import { ChevronDown, ChevronUp, ClipboardPaste, Copy, MessageSquarePlus, Search, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { t } from '@qn/codex-client'
 import { SearchField } from '../../components/SearchField'
 import { ErrorNote, IconButton } from '../../components/ui'
 import { cn } from '../../lib/cn'
+import { useTargets } from '../../store/targets'
+import { addProjectTerminalQuote } from '../composer/projectMention'
 import { useSetting } from '../settings/settingsStore'
+import { terminalScope, useTerminalDock } from './dockState'
 import { initialTerminalStatus, mountTerminalSession } from './terminalSession'
 
 export default function TerminalView({
   targetId,
+  cwd,
   info,
   ready,
   visible,
 }: {
   targetId: string
+  cwd: string
   info: TermInfo
   ready: boolean
   visible: boolean
@@ -26,6 +31,7 @@ export default function TerminalView({
   const fontSize = useSetting((settings) => settings.general.terminalFontSize)
   const [status, setStatus] = useState(() => initialTerminalStatus(info))
   const [searchOpen, setSearchOpen] = useState(false)
+  const [hasSelection, setHasSelection] = useState(false)
   const [query, setQuery] = useState('')
   const [found, setFound] = useState(true)
   const searchInput = useRef<HTMLInputElement>(null)
@@ -37,7 +43,7 @@ export default function TerminalView({
 
   useEffect(() => {
     if (!host.current) return
-    const mounted = mountTerminalSession(host.current, targetId, original.current, setStatus, openSearch)
+    const mounted = mountTerminalSession(host.current, targetId, original.current, setStatus, openSearch, setHasSelection)
     session.current = mounted
     return () => {
       session.current = null
@@ -59,6 +65,19 @@ export default function TerminalView({
     setQuery('')
     session.current?.clearSearch()
   }
+  const quoteSelection = () => {
+    const selected = session.current?.selection().trim()
+    if (!selected) return
+    if (selected.length > 16000) {
+      useTargets.setState({ notice: t('所选终端输出超过 16000 字符，请缩小选区。') })
+      return
+    }
+    if (addProjectTerminalQuote(targetId, cwd, selected)) {
+      useTerminalDock.getState().remember(terminalScope(targetId, cwd), { expanded: false })
+    } else {
+      useTargets.setState({ notice: t('请先打开当前项目的对话') })
+    }
+  }
   const exitLabel = status.exit && (
     status.exit.signal ? t('终端已退出（{signal}）', { signal: status.exit.signal })
       : status.exit.code !== null ? t('终端已退出（退出码 {code}）', { code: status.exit.code }) : t('终端已退出')
@@ -75,6 +94,10 @@ export default function TerminalView({
         </div>
         <IconButton size="sm" label={t('复制选中内容（Ctrl Shift C）')} onClick={() => void session.current?.copy()}>
           <Copy size={13} />
+        </IconButton>
+        <IconButton size="sm" label={t('将选中的终端输出添加到对话')} disabled={!hasSelection}
+          onMouseDown={(event) => event.preventDefault()} onClick={quoteSelection}>
+          <MessageSquarePlus size={13} />
         </IconButton>
         <IconButton size="sm" label={t('粘贴（Ctrl Shift V）')} disabled={!status.writable} onClick={() => void session.current?.paste()}>
           <ClipboardPaste size={13} />

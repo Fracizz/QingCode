@@ -1,8 +1,7 @@
 import { t, sessionStatus } from '@qn/codex-client'
-import { Check, FileText, FolderGit2, ListTree, MessageCircleMore, MoreHorizontal, PanelRightOpen, Plug, RotateCw, SquarePen, Terminal } from 'lucide-react'
+import { Check, FileText, FolderGit2, ListTree, MessageCircleMore, MoreHorizontal, PanelRightOpen, Plug, RotateCw, SquarePen } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { useFiles } from '../../features/files'
-import { useTerminalDock } from '../../features/terminal/dockState'
 import { useDock } from '../../store/dock'
 import { sideChatExcerpt } from '../../lib/annotations'
 import { sessionKey } from '../../lib/agents'
@@ -56,7 +55,6 @@ export function MainHeader({ subagents }: { subagents?: ReactNode }) {
   })
 
   const dockTool = useDock((s) => s.tool)
-  const terminalOpen = useTerminalDock((s) => s.open)
   const filesOpen = useFiles((s) => s.open)
   const fileTabs = useFiles((s) => s.tabs.length)
   const chatWidth = useUi((s) => s.chatWidth)
@@ -135,15 +133,6 @@ export function MainHeader({ subagents }: { subagents?: ReactNode }) {
           {tool.icon}
         </IconButton>
       ))}
-      <IconButton
-        label={t('打开新终端')}
-        tooltipSide="bottom"
-        aria-expanded={terminalOpen}
-        className={terminalOpen ? 'bg-qn-active text-qn-text' : undefined}
-        onClick={() => useTerminalDock.getState().openNew(targetId && cwd ? { targetId, cwd } : null)}
-      >
-        <Terminal size={15} />
-      </IconButton>
       <Menu>
         <MenuTrigger asChild>
           <IconButton label={t('会话操作')} tooltipSide="bottom">

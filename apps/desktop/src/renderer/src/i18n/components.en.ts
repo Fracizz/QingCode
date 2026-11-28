@@ -595,7 +595,6 @@ export default {
   '结束对话': 'End chat',
 
   // 侧栏与目标状态
-  '打开新终端': 'Open new terminal',
   '查看活动会话': 'Show active sessions',
   '有活动会话': 'Has active sessions',
   'CPU 占用率': 'CPU usage',

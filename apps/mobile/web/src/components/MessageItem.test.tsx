@@ -73,6 +73,14 @@ it('图片预览按单条消息分组，并保持 Markdown 链接的点击动作
   const otherImage = 'data:image/png;base64,AQ=='
   const click = (label: string) => act(() => host.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click())
   const current = () => host.querySelector('dialog[open]')
+  const position = () => current()?.querySelector('[aria-label="图片位置"]')?.textContent
+  const swipe = (dx: number, dy = 0) => act(() => {
+    const stage = current()!.querySelector('.qn-image-stage')!
+    const start = { identifier: 1, clientX: 150, clientY: 150 } as Touch
+    const end = { identifier: 1, clientX: 150 + dx, clientY: 150 + dy } as Touch
+    stage.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, touches: [start] }))
+    stage.dispatchEvent(new TouchEvent('touchend', { bubbles: true, cancelable: true, changedTouches: [end] }))
+  })
   try {
     await act(() => root.render(<>
       <MessageItem item={{ kind: 'user', id: 'user', text: '附件', images: [image, otherImage] }} />
@@ -82,9 +90,25 @@ it('图片预览按单条消息分组，并保持 Markdown 链接的点击动作
     </>))
     expect(host.querySelector('.qn-markdown a img')?.getAttribute('alt')).toBe('链接图')
     await click('查看图片：附件图片 2')
-    expect(current()?.querySelector('[aria-label="图片位置"]')?.textContent).toBe('2 / 2')
+    expect(current()?.querySelector('h2')?.parentElement?.querySelector('[aria-label="切换图片"]')).not.toBeNull()
+    expect(position()).toBe('2 / 2')
+    await swipe(-100)
+    expect(position()).toBe('2 / 2')
+    await swipe(100)
+    expect(position()).toBe('1 / 2')
+    await swipe(-60, 100)
+    expect(position()).toBe('1 / 2')
+    await swipe(-100)
+    expect(position()).toBe('2 / 2')
     await click('上一张图片')
     expect(current()?.querySelector('img')?.getAttribute('src')).toBe(image)
+    await act(() => current()!.querySelector('img')!.dispatchEvent(new Event('load')))
+    await click('放大')
+    await swipe(-100)
+    expect(position()).toBe('1 / 2')
+    await click('适应窗口')
+    await swipe(-100)
+    expect(position()).toBe('2 / 2')
     await click('关闭')
 
     await click('查看图片：甲')
