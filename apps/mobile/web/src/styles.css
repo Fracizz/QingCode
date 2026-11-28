@@ -2129,8 +2129,8 @@ input[type="radio"] {
 
 /* 高亮向左多留 2px，负外边距保持文字与光标对齐。 */
 .qn-composer-skill {
-  margin-inline: -5px -3px;
-  padding-inline-start: 5px;
+  margin-inline-start: -5px;
+  padding-inline: 5px 0;
 }
 
 .qn-user-skill {

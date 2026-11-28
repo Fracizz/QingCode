@@ -236,9 +236,16 @@ export function Composer({
     !imeActive && !picking && !images.length && !annotations.length && !quoteDraft && !planMode ? promptSuggestion : undefined
   // 手动敲出完整的 /技能名 与从菜单选中等效；选过的排在前面，技能列表还没加载时仍认得。
   const knownSkills = [...pickedSkills, ...(skills ?? [])]
-  const tokenParts = (imagePattern ? text.split(imagePattern) : [text]).flatMap((part, index) => index % 2
-    ? [{ text: part, kind: 'image' }]
-    : splitSkillTokens(part, knownSkills).map(({ text, skill }) => ({ text, kind: skill ? 'skill' : 'text' })))
+  const tokenParts = (imagePattern ? text.split(imagePattern) : [text]).flatMap((part, index) => {
+    if (index % 2) return [{ text: part, kind: 'image' }]
+    const parts = splitSkillTokens(part, knownSkills)
+    return parts.map(({ text, skill }, i) => ({
+      // 分隔空格画在色块里，镜像文本仍与输入框逐字一致。
+      text: skill ? text + (parts[i + 1]?.text.match(/^ +/)?.[0] ?? '')
+        : parts[i - 1]?.skill ? text.replace(/^ +/, '') : text,
+      kind: skill ? 'skill' : 'text',
+    }))
+  })
   const highlightTokens = !imeActive && tokenParts.some((part) => part.kind !== 'text')
   // 按钮与占位文字显示消息实际的去向，引导不可用时会转入排队。
   const draft = takeSkillTokens(text, knownSkills)
