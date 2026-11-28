@@ -6,8 +6,8 @@ import { cn } from '../../lib/cn'
 import type { ComposerShortcut } from './shortcuts'
 
 export type ShortcutAction = 'fill' | 'send' | 'queue'
-const chipClass = 'inline-flex h-7 max-w-48 shrink-0 items-center gap-1.5 rounded-full border border-qn-border-strong bg-qn-panel px-2.5 text-ui-sm font-medium'
-const buttonClass = 'min-w-0 text-qn-text outline-none hover:bg-qn-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-qn-outline-hover disabled:opacity-50'
+const chipClass = 'qn-composer-control inline-flex h-7 max-w-48 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-ui-sm font-medium'
+const buttonClass = 'min-w-0 text-qn-text disabled:opacity-50'
 
 function actionLabel(action: ShortcutAction) {
   return action === 'fill' ? t('填入文字') : action === 'send' ? t('发送') : t('排队')
@@ -80,7 +80,7 @@ export function ComposerShortcutBar({ shortcuts, disabled, pendingId, actionFor,
                   if (event.detail <= 1) onActivate(shortcut)
                 }}
               >
-                {shortcut.send && <Send size={13} className="shrink-0 text-qn-muted" aria-hidden />}
+                {shortcut.send && <Send size={13} className="shrink-0" aria-hidden />}
                 <span className="truncate">{shortcut.name}</span>
               </button>
             </Tip>
@@ -93,7 +93,7 @@ export function ComposerShortcutBar({ shortcuts, disabled, pendingId, actionFor,
             </MenuTrigger>
             <MenuContent
               side="top"
-              className="qn-scroll max-h-(--radix-dropdown-menu-content-available-height) max-w-80 overflow-y-auto"
+              className="qn-chat-float qn-scroll max-h-(--radix-dropdown-menu-content-available-height) max-w-80 overflow-y-auto"
               onCloseAutoFocus={(event) => {
                 if (selectedFromMenu.current) event.preventDefault()
                 selectedFromMenu.current = false

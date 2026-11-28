@@ -570,12 +570,7 @@ export function Composer({
           <ComposerShortcutBar shortcuts={shortcuts.entries} disabled={!!disabled || imeActive} pendingId={pendingShortcutId}
             actionFor={shortcutAction} onActivate={activateShortcut} />
         )}
-        <div
-          className={cn(
-            'rounded-xl border border-qn-composer-outline bg-qn-composer shadow-[var(--qn-composer-shadow)] transition-colors focus-within:border-qn-outline',
-            disabled && 'opacity-70',
-          )}
-        >
+        <div className={cn('qn-composer-surface', disabled && 'opacity-70')}>
           {hasAttachments && (
             <ImagePreviewGroup copyable>
               <div className="qn-scroll flex max-h-[clamp(4.25rem,12cqh,6rem)] flex-wrap items-center gap-2 overflow-y-auto px-3 pt-3">
@@ -696,7 +691,7 @@ export function Composer({
               {leading}
               {accessAddress && accessMode === 'plan' && !untrusted && !noApprovals && (
                 // 计划模式改变发送效果，常驻标识并提供退出入口。
-                <span role="status" className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-qn-accent bg-qn-accent/12 pl-2.5 pr-1 text-ui-sm text-qn-text">
+                <span role="status" className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-qn-accent/12 pl-2.5 pr-1 text-ui-sm text-qn-text">
                   <ListTodo size={13} className="shrink-0 text-qn-accent" aria-hidden />
                   {t('计划模式')}
                   <button

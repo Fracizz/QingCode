@@ -49,6 +49,7 @@ export function RewindDialog({ chat, turnId, onClose }: {
 
   return (
     <Modal
+      borderless
       title={t('回滚文件到此轮开始前')}
       description={t('只回滚 Write/Edit/NotebookEdit 造成的部分改动，Bash 与子代理改动基本不回滚，对话不回退。')}
       // 回滚执行中不允许关闭，避免看不到结果。

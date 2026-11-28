@@ -2,6 +2,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
+import type { QueuedSend } from '../queuedSends'
 import { useApp } from '../store'
 import { clearToasts } from '../toast'
 import { QueuedMessages } from './QueuedMessages'
@@ -21,7 +22,13 @@ it('行内只留引导、更多、移除，新会话入口在更多面板中且�
   })
   const release = vi.fn()
   const send = vi.fn().mockResolvedValue(true)
-  const message = { id: 'message', text: '排队正文', annotations: [], attachments: [], delegate: false, overrides: {} }
+  const message: QueuedSend = {
+    id: 'message', text: '排队正文', annotations: [], delegate: false, overrides: {}, attachments: [
+      { type: 'skill', name: 'review', path: '/review/SKILL.md' },
+      { type: 'skill', name: 'plan', path: '/plan/SKILL.md' },
+    ],
+  }
+  const skillOnly = { ...message, id: 'skill-only', text: '' }
   const key = (agent: string) => JSON.stringify(['desktop', 'local', agent, 'thread'])
   const button = (text: string) => [...host.querySelectorAll('button')].find((item) =>
     (item.getAttribute('aria-label') ?? item.textContent) === text)!
@@ -29,19 +36,23 @@ it('行内只留引导、更多、移除，新会话入口在更多面板中且�
     await act(() => {
       useApp.setState({
         activeId: 'desktop', selectedTargetId: 'local', selectedAgent: 'codex', selectedThreadId: 'thread',
-        eventsConnected: true, queuedSends: { [key('codex')]: [message], [key('claude')]: [message] },
+        eventsConnected: true, queuedSends: { [key('codex')]: [message, skillOnly], [key('claude')]: [message] },
         beginQueuedEdit: () => release, sendQueuedInNewThread: send,
       })
       root.render(<><QueuedMessages running canSteer /><Toaster /></>)
     })
+    expect([...host.querySelectorAll('li p')].map((item) => item.textContent))
+      .toEqual(['/review /plan 排队正文', '/review /plan'])
     expect([...host.querySelectorAll('li button')].slice(0, 3)
       .map((item) => item.getAttribute('aria-label') ?? item.textContent))
       .toEqual(['引导', '更多操作', '移除排队消息 1'])
     await act(() => button('更多操作').click())
+    expect(host.querySelector('dialog blockquote')?.textContent).toBe('/review /plan 排队正文')
     expect([...host.querySelectorAll('dialog button')].map((item) => item.textContent))
       .toEqual(expect.arrayContaining(['引导', '插入']))
     await act(() => button('新会话开始').click())
     expect(host.querySelector('dialog')?.textContent).toContain('从空白会话开始')
+    expect(host.querySelector('dialog')?.textContent).toContain('/review /plan 排队正文')
     await act(() => button('取消').click())
     expect(release).toHaveBeenCalledTimes(1)
     expect(send).not.toHaveBeenCalled()

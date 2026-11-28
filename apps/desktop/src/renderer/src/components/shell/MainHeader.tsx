@@ -67,7 +67,7 @@ export function MainHeader({ subagents }: { subagents?: ReactNode }) {
   const listLabel = threadId ? t('在侧栏定位当前会话') : t('打开项目会话列表')
 
   return (
-    <div className="flex h-11 shrink-0 items-center gap-2 px-4 text-ui-md">
+    <div className="flex h-11 shrink-0 items-center gap-2 px-4 text-ui-md @max-[28rem]:gap-1 @max-[28rem]:px-2">
       {project ? (
         <Tip label={listLabel} side="bottom" align="start">
           <button
@@ -90,83 +90,82 @@ export function MainHeader({ subagents }: { subagents?: ReactNode }) {
         </>
       )}
       {project && (
-        <span className="hidden max-w-[16rem] shrink-0 items-center gap-1 truncate text-ui text-qn-dim sm:flex" title={project.path}>
+        <span className="hidden max-w-[16rem] shrink-0 items-center gap-1 truncate text-ui text-qn-dim @min-[32rem]:flex" title={project.path}>
           <FolderGit2 size={13} /> {project.name}
         </span>
       )}
       {threadId && <span role="status"><SessionStatusBadge status={sessionStatus(view, thread?.activity)} /></span>}
       <div className="flex-1" />
-      {threadId && <AgentIcon agent={agent} size={13} label />}
+      {threadId && <AgentIcon agent={agent} size={13} label className="@max-[28rem]:[&>span]:hidden" />}
       {subagents}
-      {threadId && (
-        <>
-          {sideStatus && <span role="status" className="shrink-0 whitespace-nowrap text-ui-sm text-qn-muted">{sideStatus}</span>}
+      {threadId && sideStatus && <span role="status" className="shrink-0 whitespace-nowrap text-ui-sm text-qn-muted @max-[28rem]:sr-only">{sideStatus}</span>}
+      <div className="qn-chat-tools flex shrink-0 items-center gap-0.5 rounded-xl bg-qn-panel p-0.5">
+        {threadId && (
           <IconButton
             label={t('侧边对话')}
             tooltipSide="bottom"
             aria-expanded={!!side?.open}
-            className={side?.open ? 'bg-qn-active text-qn-text' : undefined}
             onClick={() => useCodex.getState().openSideChat(side ? undefined : sideChatExcerpt(view?.items ?? []))}
           >
             <PanelRightOpen size={15} />
           </IconButton>
-        </>
-      )}
-      {fileTabs > 0 && (
-        <IconButton
-          label={filesOpen ? t('收起文件面板') : t('打开文件面板')}
-          tooltipSide="bottom"
-          onClick={() => useFiles.getState().setOpen(!filesOpen)}
-          className={filesOpen ? 'bg-qn-active text-qn-text' : undefined}
-        >
-          <FileText size={15} />
-        </IconButton>
-      )}
-      {DOCK_TOOLS.map((tool) => (
-        <IconButton
-          key={tool.id}
-          label={t('{label}（{hint}）', { label: tool.label, hint: tool.hint })}
-          tooltipSide="bottom"
-          onClick={() => useDock.getState().toggleTool(tool.id)}
-          className={dockTool === tool.id ? 'bg-qn-active text-qn-text' : undefined}
-        >
-          {tool.icon}
-        </IconButton>
-      ))}
-      <Menu>
-        <MenuTrigger asChild>
-          <IconButton label={t('会话操作')} tooltipSide="bottom">
-            <MoreHorizontal size={16} />
+        )}
+        {fileTabs > 0 && (
+          <IconButton
+            label={filesOpen ? t('收起文件面板') : t('打开文件面板')}
+            tooltipSide="bottom"
+            aria-expanded={filesOpen}
+            onClick={() => useFiles.getState().setOpen(!filesOpen)}
+          >
+            <FileText size={15} />
           </IconButton>
-        </MenuTrigger>
-        <MenuContent align="end">
-          <MenuItem icon={<SquarePen size={14} />} hint="Ctrl N" onSelect={() => startDraft()}>
-            {t('新会话')}
-          </MenuItem>
-          <MenuSeparator />
-          <MenuItem icon={<RotateCw size={14} />} onSelect={() => void refreshThreads()}>
-            {t('刷新会话列表')}
-          </MenuItem>
-          {mcpRpc && mcpKey && <MenuItem icon={<Plug size={14} />} onSelect={() => setMcpOpen(mcpKey)}>
-            {t('MCP 服务状态')}
-          </MenuItem>}
-          <MenuSeparator />
-          <MenuGroup aria-label={t('聊天宽度')}>
-            <MenuLabel>{t('聊天宽度')}</MenuLabel>
-            {CHAT_WIDTH_OPTIONS.map(({ value, label }) => (
-              <MenuItem
-                key={value}
-                role="menuitemradio"
-                aria-checked={chatWidth === value}
-                hint={chatWidth === value ? <Check size={14} aria-hidden /> : undefined}
-                onSelect={() => setChatWidth(value)}
-              >
-                {label}
-              </MenuItem>
-            ))}
-          </MenuGroup>
-        </MenuContent>
-      </Menu>
+        )}
+        {DOCK_TOOLS.map((tool) => (
+          <IconButton
+            key={tool.id}
+            label={t('{label}（{hint}）', { label: tool.label, hint: tool.hint })}
+            tooltipSide="bottom"
+            aria-pressed={dockTool === tool.id}
+            onClick={() => useDock.getState().toggleTool(tool.id)}
+          >
+            {tool.icon}
+          </IconButton>
+        ))}
+        <Menu>
+          <MenuTrigger asChild>
+            <IconButton label={t('会话操作')} tooltipSide="bottom">
+              <MoreHorizontal size={16} />
+            </IconButton>
+          </MenuTrigger>
+          <MenuContent align="end" className="qn-chat-float">
+            <MenuItem icon={<SquarePen size={14} />} hint="Ctrl N" onSelect={() => startDraft()}>
+              {t('新会话')}
+            </MenuItem>
+            <MenuSeparator />
+            <MenuItem icon={<RotateCw size={14} />} onSelect={() => void refreshThreads()}>
+              {t('刷新会话列表')}
+            </MenuItem>
+            {mcpRpc && mcpKey && <MenuItem icon={<Plug size={14} />} onSelect={() => setMcpOpen(mcpKey)}>
+              {t('MCP 服务状态')}
+            </MenuItem>}
+            <MenuSeparator />
+            <MenuGroup aria-label={t('聊天宽度')}>
+              <MenuLabel>{t('聊天宽度')}</MenuLabel>
+              {CHAT_WIDTH_OPTIONS.map(({ value, label }) => (
+                <MenuItem
+                  key={value}
+                  role="menuitemradio"
+                  aria-checked={chatWidth === value}
+                  hint={chatWidth === value ? <Check size={14} aria-hidden /> : undefined}
+                  onSelect={() => setChatWidth(value)}
+                >
+                  {label}
+                </MenuItem>
+              ))}
+            </MenuGroup>
+          </MenuContent>
+        </Menu>
+      </div>
       {mcpRpc && threadId && mcpKey === mcpOpen && <McpStatusDialog key={mcpKey} threadId={threadId} agent={agent}
         rpc={mcpRpc} onClose={() => setMcpOpen(null)} />}
     </div>

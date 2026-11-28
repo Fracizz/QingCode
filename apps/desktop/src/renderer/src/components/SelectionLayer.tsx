@@ -194,7 +194,7 @@ export function SelectionLayer({
             transform: active.position.above ? 'translateY(-100%)' : undefined,
           }}
         >
-        <div className="qn-pop qn-surface-float flex items-center gap-1 p-1 text-ui-sm">
+        <div className="qn-pop qn-surface-float qn-chat-float flex items-center gap-1 p-1 text-ui-sm">
           {!commenting ? (
             <>
               <button

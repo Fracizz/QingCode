@@ -42,7 +42,7 @@ export function AgentPicker({ targetId, agent, locked }: { targetId: string | nu
       <MenuTrigger asChild>
         <button
           type="button"
-          className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-ui text-qn-muted outline-none hover:bg-qn-hover hover:text-qn-text focus-visible:ring-1 focus-visible:ring-qn-outline-hover data-[state=open]:bg-qn-hover"
+          className="qn-composer-control inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-ui text-qn-text"
           aria-label={t('选择 Agent')}
         >
           <AgentIcon agent={agent} size={14} />
@@ -50,7 +50,7 @@ export function AgentPicker({ targetId, agent, locked }: { targetId: string | nu
           <ChevronDown size={14} />
         </button>
       </MenuTrigger>
-      <MenuContent side="top" className="w-72">
+      <MenuContent side="top" className="qn-chat-float w-72">
         <MenuLabel>{t('新会话使用的 Agent')}</MenuLabel>
         {visible.map((item) => {
           const status = statuses?.[item]

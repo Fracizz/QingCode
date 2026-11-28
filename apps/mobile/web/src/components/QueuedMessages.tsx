@@ -1,5 +1,5 @@
 import {
-  AGENT_CAPABILITIES, displayAsyncQuestionReply, isSlashDraft, parseAsyncQuestionReply, resolveAccessMode, sessionAccessOptions,
+  AGENT_CAPABILITIES, displayAsyncQuestionReply, formatQueuedMessageText, isSlashDraft, parseAsyncQuestionReply, resolveAccessMode, sessionAccessOptions,
   type SessionAccessSelection, t, translateMessage,
 } from '@qn/codex-client'
 import { CornerDownRight, GitBranch, ListOrdered, MessageSquarePlus, MoreHorizontal, Pencil, X, Zap } from 'lucide-react'
@@ -146,7 +146,8 @@ export function QueuedMessages({ running, canSteer }: { running: boolean; canSte
                   <AccessIcon size={14} strokeWidth={1.9} role="img" aria-label={access.label}
                     className={`shrink-0 ${access.warning ? 'text-qn-danger' : 'text-qn-warn'}`} />
                 )}
-                <p className="min-w-0 flex-1 truncate">{message.compact ? t('压缩会话') : displayAsyncQuestionReply(message.text).trim() || t('附件或引用')}</p>
+                <p className="min-w-0 flex-1 truncate">{message.compact ? t('压缩会话') :
+                  formatQueuedMessageText(displayAsyncQuestionReply(message.text), message.attachments) || t('附件或引用')}</p>
                 {message.relayPending || message.sending || message.saving ? <Badge>{message.saving ? t('保存中') : t('发送中')}</Badge> : (
                   <div className="flex shrink-0 items-center gap-0.5">
                     {steerable(message) && (
@@ -173,7 +174,7 @@ export function QueuedMessages({ running, canSteer }: { running: boolean; canSte
       {/* 低频操作收进底部面板：一行只留引导、更多、移除，正文不再被挤成几个字。 */}
       {actionMessage && (
         <Dialog title={t('排队消息')} onClose={() => setActionsFor(null)}>
-          <blockquote className="qn-sheet-quote">{actionMessage.text.trim() || t('附件或引用')}</blockquote>
+          <blockquote className="qn-sheet-quote">{formatQueuedMessageText(actionMessage.text, actionMessage.attachments) || t('附件或引用')}</blockquote>
           {/* 与项目工具菜单同一套轻量动作行：操作项只是选择，不需要卡片套卡片和进入箭头。 */}
           <div className="qn-sheet-actions">
             {/* 引导（默认）：不打断，补进正在运行的一轮；插入：打断当前一轮后立即发送。 */}
@@ -215,7 +216,7 @@ export function QueuedMessages({ running, canSteer }: { running: boolean; canSte
           </p>
           {movingMessage ? (
             <p className="mb-3 max-h-24 overflow-auto whitespace-pre-wrap break-words text-sm">
-              {movingMessage.text.trim() || t('附件或引用')}
+              {formatQueuedMessageText(movingMessage.text, movingMessage.attachments) || t('附件或引用')}
             </p>
           ) : <Note message={t('这条消息已离开队列。')} />}
           {movingMessage && accessLabel(accessPreference ?? movingMessage.accessMode) !== accessLabel('inherit') && (

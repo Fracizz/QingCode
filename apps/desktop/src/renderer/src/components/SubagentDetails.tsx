@@ -209,7 +209,7 @@ export function SubagentLauncher({ entries, threads, rpc, renderItem }: {
         </IconButton>
       </PopoverTrigger>
       <PopoverContent align="end" aria-labelledby={titleId}
-        className="flex max-h-[min(72vh,var(--radix-popover-content-available-height))] w-[min(700px,calc(100vw-24px))] flex-col overflow-hidden">
+        className="qn-chat-float flex max-h-[min(72vh,var(--radix-popover-content-available-height))] w-[min(700px,calc(100vw-24px))] flex-col overflow-hidden">
         <div className="flex shrink-0 items-center gap-2.5 border-b border-qn-border px-3 py-2.5">
           <AgentAvatar />
           <div className="min-w-0 flex-1">
@@ -267,7 +267,7 @@ export function SubagentDetails({ item, renderItem }: {
         <ChevronRight size={15} className="shrink-0 text-qn-dim" aria-hidden />
       </button>
       {selected !== null && (
-        <Modal title={item.title} width="max-w-3xl" onClose={() => setSelected(null)}>
+        <Modal borderless title={item.title} width="max-w-3xl" onClose={() => setSelected(null)}>
           {entries.length > 1 && <div className="mb-3 flex flex-wrap gap-2" aria-label={t('子代理列表')}>
             {entries.map((candidate) => <button type="button" key={candidate.key} aria-pressed={candidate === entry}
               className={`qn-button ${candidate === entry ? 'text-qn-accent' : ''}`} onClick={() => setSelected(candidate.key)}>

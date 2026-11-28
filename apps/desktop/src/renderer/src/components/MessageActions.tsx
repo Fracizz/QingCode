@@ -33,7 +33,7 @@ export function MessageActions({
             <MoreHorizontal size={15} />
           </IconButton>
         </MenuTrigger>
-        <MenuContent>
+        <MenuContent className="qn-chat-float">
           <MenuItem icon={<Copy size={14} />} onSelect={() => void copy(markdownToPlainText(markdown), t('已复制纯文本'))}>
             {t('复制为纯文本')}
           </MenuItem>

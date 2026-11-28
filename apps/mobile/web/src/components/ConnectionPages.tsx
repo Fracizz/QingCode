@@ -61,7 +61,7 @@ export function ConnectionsPage() {
     <>
       <PullToRefresh className="qn-body qn-scroll qn-workspace"
         label={pageName('connections')} disabled={booting || connections.length === 0} onRefresh={refreshStatuses}>
-        <header className="qn-workspace-title" data-connected={eventsConnected}>
+        <header className="qn-workspace-title">
           <div className="qn-workspace-context">
             <span className="text-[13px]">{[connections.length === 0 ? t('尚未配对电脑') : connections.length === 1 ? t('已配对 1 台电脑')
               : t('已配对 {count} 台电脑', { count: connections.length }), mock && t('浏览器预览')].filter(Boolean).join(' · ')}</span>

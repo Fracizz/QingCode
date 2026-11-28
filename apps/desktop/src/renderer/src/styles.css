@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-/* 色彩分层优先参考 Codex 桌面版石墨灰，辅以旧版 QingCode 的"青轨"：
+/* 色彩分层优先参考 Codex 桌面版石墨灰：
    chrome（标题栏）< bg（对话区）< sidebar < panel（卡片/输入框/弹窗）< elevated（菜单浮层），相邻层只差一点明暗，靠细线分割。
    brand 青色表达产品身份与当前上下文，accent 蓝色用于主操作和链接，边框与焦点轮廓使用中性色。 */
 @theme {
@@ -19,15 +19,14 @@
   --color-qn-active: #2c2c2c;
   --color-qn-border: #383838;
   --color-qn-border-strong: #4d4d4d;
-  /* 可输入控件（输入框、对话输入框、复选框）的外框：与所在表面对比度 ≥ 3:1，强光下也能看清边界。见 docs/design/contrast.md。 */
+  /* 表单字段、搜索框和复选框外框与所在表面的对比度至少为 3:1。 */
   --color-qn-outline: #7a7a7a;
   --color-qn-outline-hover: #858585;
-  /* 对话输入框：参考 Codex，底色比页面亮一档、外框取 3:1 下限（#181818 上 3.19），不再显得发亮。 */
+  /* 对话输入框靠底色和投影分层，聚焦时显示轮廓。 */
   --color-qn-composer: #2a2a2a;
   --color-qn-composer-control: #3e3e42;
   --color-qn-composer-stop: color-mix(in srgb, var(--color-qn-accent) 50%, var(--color-qn-composer));
   --color-qn-composer-stop-hover: color-mix(in srgb, var(--color-qn-text) 4%, var(--color-qn-composer-stop));
-  --color-qn-composer-outline: #686868;
   --color-qn-text: #e6e6e6;
   /* 对话正文：原 #d0d0d0 在 #181818 上偏灰、发虚，提亮到接近界面文字，只比 qn-text 暗一点避免纯白刺眼。 */
   --color-qn-prose: #e2e2e2;
@@ -85,8 +84,9 @@
   --qn-float-border: #454545;
   --qn-float-edge: rgb(255 255 255 / 0.1);
   --qn-float-shadow: 0 0 0 1px rgb(0 0 0 / 0.55), 0 16px 40px rgb(0 0 0 / 0.55);
+  --qn-chat-float-shadow: 0 4px 12px rgb(0 0 0 / 0.28), 0 16px 40px rgb(0 0 0 / 0.46);
   --qn-shadow-dialog: 0 24px 80px rgb(0 0 0 / 0.55);
-  --qn-composer-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06), 0 8px 24px rgb(0 0 0 / 0.35);
+  --qn-composer-shadow: 0 4px 16px rgb(0 0 0 / 0.32);
   --qn-scrollbar: #3d3d3d;
   --qn-strong: #e4e4e4;
   --qn-selection: #264f78;
@@ -157,7 +157,6 @@ html[data-theme="gray"] {
   --color-qn-outline-hover: #9b9ca1;
   --color-qn-composer: #37383b;
   --color-qn-composer-control: #4a4b4f;
-  --color-qn-composer-outline: #76777b;
   --color-qn-text: #ececec;
   --color-qn-prose: #e8e8e8;
   --color-qn-bubble: #424347;
@@ -188,9 +187,8 @@ html[data-theme="light"] {
   --color-qn-border-strong: #b8b8b8;
   --color-qn-outline: #858585;
   --color-qn-outline-hover: #5f5f5f;
-  --color-qn-composer: #ffffff;
+  --color-qn-composer: #f6f6f6;
   --color-qn-composer-control: color-mix(in srgb, var(--color-qn-fg) 6%, var(--color-qn-composer));
-  --color-qn-composer-outline: #8f8f8f;
   --color-qn-text: #1a1a1a;
   --color-qn-prose: #242424;
   --color-qn-bubble: #efefef;
@@ -213,8 +211,9 @@ html[data-theme="light"] {
   --qn-float-border: #dedede;
   --qn-float-edge: rgb(0 0 0 / 0.1);
   --qn-float-shadow: 0 0 0 1px rgb(0 0 0 / 0.02), 0 12px 32px rgb(0 0 0 / 0.14);
+  --qn-chat-float-shadow: 0 3px 10px rgb(0 0 0 / 0.11), 0 12px 32px rgb(0 0 0 / 0.14);
   --qn-shadow-dialog: 0 24px 64px rgb(0 0 0 / 0.18);
-  --qn-composer-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 8px 24px rgb(0 0 0 / 0.08);
+  --qn-composer-shadow: 0 2px 6px rgb(0 0 0 / 0.06), 0 8px 24px rgb(0 0 0 / 0.10);
   --qn-scrollbar: #c8c8c8;
   --qn-strong: #111111;
   --qn-selection: #b6d6fd;
@@ -286,17 +285,31 @@ button:disabled {
     outline-offset: 2px;
   }
 
+  .qn-composer-surface {
+    border-radius: var(--radius-xl);
+    background: var(--color-qn-composer);
+    box-shadow: var(--qn-composer-shadow);
+  }
+
+  .qn-composer-surface:has(textarea:focus-visible) {
+    outline: 2px solid var(--color-qn-outline-hover);
+    outline-offset: 2px;
+  }
+
   .qn-composer-control {
     background: var(--color-qn-composer-control);
   }
 
-  .qn-composer-control:enabled:is(:hover, :active, [data-state="open"]):not(:focus-visible) {
-    box-shadow: inset 0 0 0 1px var(--color-qn-outline);
+  .qn-composer-control:focus-visible {
+    outline-offset: 1px;
   }
 
-  html[data-theme="light"] .qn-composer-control:enabled:is(:hover, :active, [data-state="open"]):not(:focus-visible) {
-    background: var(--color-qn-hover);
-    box-shadow: none;
+  .qn-composer-control:enabled:hover {
+    background: color-mix(in srgb, var(--color-qn-composer-control), var(--color-qn-fg) 7%);
+  }
+
+  .qn-composer-control:enabled:is(:active, [data-state="open"]) {
+    background: color-mix(in srgb, var(--color-qn-composer-control), var(--color-qn-fg) 13%);
   }
 
   .qn-composer-control[data-tone="muted"] { color: var(--color-qn-text); }
@@ -304,7 +317,6 @@ button:disabled {
   .qn-composer-control[data-tone="danger"] { color: color-mix(in srgb, var(--color-qn-danger) 45%, var(--color-qn-text)); }
   .qn-composer-control[data-tone="accent"] { color: color-mix(in srgb, var(--color-qn-accent) 48%, var(--color-qn-text)); }
 
-  html[data-theme="light"] .qn-composer-control[data-tone="muted"] { color: var(--color-qn-muted); }
   html[data-theme="light"] .qn-composer-control[data-tone="danger"] { color: var(--color-qn-danger); }
   html[data-theme="light"] .qn-composer-control[data-tone="accent"] { color: var(--color-qn-accent); }
 
@@ -385,9 +397,36 @@ button:disabled {
     --color-qn-border: var(--qn-float-border);
   }
 
+  /* 对话浮层用投影分层，保留共享菜单的行间分隔和焦点样式。 */
+  .qn-surface-float.qn-chat-float {
+    border: 0;
+    box-shadow: var(--qn-chat-float-shadow);
+  }
+
+  @media (forced-colors: active) {
+    .qn-composer-surface,
+    .qn-surface-float.qn-chat-float {
+      border: 1px solid CanvasText;
+    }
+  }
+
   /* 菜单焦点可以和已展开的子菜单同时高亮，保留行间底色。 */
   .qn-surface-float :where([role="menuitem"] + [role="menuitem"], [role="group"] > [role="option"] + [role="option"]) {
     margin-block-start: 0.125rem;
+  }
+}
+
+.qn-chat-tools button:is([aria-pressed="true"], [aria-expanded="true"], [data-state="open"]) {
+  background: color-mix(in srgb, var(--color-qn-panel), var(--color-qn-fg) 14%);
+  color: var(--color-qn-text);
+}
+
+/* 右侧停靠栏打开时，按对话区宽度收紧工具按钮。 */
+@container (width < 28rem) {
+  .qn-chat-tools > button {
+    width: calc(var(--spacing) * 6);
+    height: calc(var(--spacing) * 6);
+    border-radius: var(--radius-md);
   }
 }
 

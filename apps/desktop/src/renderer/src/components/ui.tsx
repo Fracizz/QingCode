@@ -91,6 +91,7 @@ export function Modal({
   footer,
   onClose,
   width = 'max-w-lg',
+  borderless,
   bodyClassName,
   onOpenAutoFocus,
   onCloseAutoFocus,
@@ -101,6 +102,7 @@ export function Modal({
   footer?: ReactNode
   onClose?: () => void
   width?: string
+  borderless?: boolean
   bodyClassName?: string
 } & Pick<ComponentProps<typeof DialogFrame>, 'onOpenAutoFocus' | 'onCloseAutoFocus'>) {
   return (
@@ -110,7 +112,7 @@ export function Modal({
       onOpenAutoFocus={onOpenAutoFocus}
       onCloseAutoFocus={onCloseAutoFocus}
       overlayClassName="qn-overlay grid place-items-center p-6"
-      className={cn('qn-dialog max-h-[min(680px,calc(100vh-80px))] w-full', width)}
+      className={cn('qn-dialog max-h-[min(680px,calc(100vh-80px))] w-full', width, borderless && 'border-0 forced-colors:border')}
     >
       <div className="flex shrink-0 items-start justify-between gap-3 px-5 pb-2 pt-4">
         <div className="min-w-0">

@@ -841,7 +841,7 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
         {!pinned && (
           <button
             type="button"
-            className="qn-surface-float absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-1.5 rounded-lg px-3 py-1.5 text-ui-sm hover:bg-qn-hover"
+            className="qn-surface-float qn-chat-float absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-1.5 rounded-lg px-3 py-1.5 text-ui-sm hover:bg-qn-hover"
             onClick={scrollToBottom}
           >
             <ArrowDown size={14} /> {t('回到底部')}
@@ -943,15 +943,15 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
           </>
         }
       />
-      {activeCommand === 'help' && <Modal title={t('对话命令')} onClose={closeCommand}>
+      {activeCommand === 'help' && <Modal borderless title={t('对话命令')} onClose={closeCommand}>
         <ul className="space-y-2">{chatCommands.map(({ id, name, description }) => (
           <li key={name}><span className="font-medium">/{name}</span> <span className="text-qn-muted">{commandReason(id) ?? description}</span></li>
         ))}</ul>
       </Modal>}
-      {activeCommand === 'status' && currentTargetId && <Modal title={t('账号额度')} onClose={closeCommand}>
+      {activeCommand === 'status' && currentTargetId && <Modal borderless title={t('账号额度')} onClose={closeCommand}>
         <RateLimitDetails targetId={currentTargetId} agent={currentAgent} />
       </Modal>}
-      {activeCommand === 'context' && <Modal title={t('会话用量')} onClose={closeCommand} width="max-w-md"
+      {activeCommand === 'context' && <Modal borderless title={t('会话用量')} onClose={closeCommand} width="max-w-md"
         footer={currentThreadId && (
           <div className="flex items-center justify-between gap-3">
             <p className="text-ui-xs leading-4 text-qn-muted">{compactBlocked ?? (compactWillQueue ? t('当前一轮和已排队的内容处理完后开始压缩。')
@@ -964,11 +964,11 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
         )}>
         <ContextUsageDetails thread={view} agent={currentAgent} />
       </Modal>}
-      {activeCommand === 'permissions' && <Modal title={t('会话访问权限')} onClose={closeCommand}>
+      {activeCommand === 'permissions' && <Modal borderless title={t('会话访问权限')} onClose={closeCommand}>
         <p>{access?.label ?? t('pi 不经审批直接执行工具')}</p>
         {access && <p className="text-qn-muted">{access.hint}</p>}
       </Modal>}
-      {activeCommand === 'resume' && <Modal title={t('切换会话')} onClose={closeCommand}>
+      {activeCommand === 'resume' && <Modal borderless title={t('切换会话')} onClose={closeCommand}>
         {threads.length === 0 && <EmptyState>{t('当前目标暂无会话')}</EmptyState>}
         {threads.map((thread) => (
           <button type="button" key={threadKey(thread.agent, thread.id)} className="qn-button-subtle block w-full truncate text-left"
@@ -978,7 +978,7 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
         ))}
       </Modal>}
       {(activeCommand === 'rename' || activeCommand === 'archive' || activeCommand === 'fork') && (
-        <Modal title={activeCommand === 'rename' ? t('重命名会话') : activeCommand === 'archive' ? t('归档会话')
+        <Modal borderless title={activeCommand === 'rename' ? t('重命名会话') : activeCommand === 'archive' ? t('归档会话')
           : t('创建会话分支')} onClose={closeCommand}>
           <form onSubmit={(event) => { event.preventDefault(); void confirmCommand(activeCommand) }}>
             {activeCommand === 'rename'
