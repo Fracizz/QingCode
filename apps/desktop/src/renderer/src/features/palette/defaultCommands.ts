@@ -32,6 +32,8 @@ export type DefaultCommandDeps<S extends string = string> = {
   toggleSidebar?: () => void
   toggleTerminal?: () => void
   terminalShortcut?: string
+  newTerminal?: () => void
+  canNewTerminal?: () => boolean
   /** 添加项目（打开目录选择器） */
   addProject?: () => void
   /** 添加远程连接 */
@@ -98,6 +100,16 @@ export function defaultCommands<S extends string = string>(deps: DefaultCommandD
       keywords: ['terminal', 'shell', 'console', '切换终端面板', 'toggle terminal panel', '视图', 'view'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
       ...(deps.terminalShortcut ? { shortcut: deps.terminalShortcut } : {}),
       run: deps.toggleTerminal,
+    },
+  )
+  push(
+    deps.newTerminal && {
+      id: 'terminal.new',
+      title: t('新建终端'),
+      category: t('视图'),
+      keywords: ['terminal', 'shell', 'console', '新建终端', 'new terminal'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+      when: deps.canNewTerminal,
+      run: deps.newTerminal,
     },
   )
   push(

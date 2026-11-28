@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { useCodex } from '../../store/codex'
 import { useTargets } from '../../store/targets'
-import { useTerminalDock } from './dockState'
+import { terminalScope, useTerminalDock } from './dockState'
 import { TerminalDock } from './TerminalDock'
 
 const request = vi.hoisted(() => vi.fn<(targetId: string, method: string, params: unknown) => Promise<unknown>>())
@@ -19,6 +19,7 @@ vi.mock('../../components/ui', () => ({
     label: string; children: ReactNode; disabled?: boolean; onClick?: () => void
   }) => <button aria-label={label} disabled={disabled} onClick={onClick}>{children}</button>,
   Spinner: ({ label }: { label: string }) => <p>{label}</p>,
+  Modal: ({ title, footer }: { title: string; footer: ReactNode }) => <div role="dialog" aria-label={title}>{footer}</div>,
 }))
 
 it('打开新终端时保留已有标签并选中新标签，切换面板时接回原标签', async () => {
@@ -50,6 +51,10 @@ it('打开新终端时保留已有标签并选中新标签，切换面板时接�
 
   try {
     await act(() => root.render(<StrictMode><TerminalDock /></StrictMode>))
+    expect(request).not.toHaveBeenCalled()
+    await act(() => dock.toggle())
+    expect(selectedTab()).toBe('sh 1')
+    expect(request.mock.calls.some(([, method]) => method === 'term.open')).toBe(false)
     await act(() => dock.openNew(project))
     expect(request).toHaveBeenCalledWith('host', 'term.open', { cwd: '/work' })
     expect(request.mock.calls.filter(([, method]) => method === 'term.open')).toHaveLength(1)
@@ -59,6 +64,25 @@ it('打开新终端时保留已有标签并选中新标签，切换面板时接�
     await act(() => dock.openNew(project))
     expect(request.mock.calls.filter(([, method]) => method === 'term.open')).toHaveLength(2)
     expect(selectedTab()).toBe('bash 3')
+
+    const scope = terminalScope(project.targetId, project.cwd)
+    await act(() => dock.remember(scope, { height: 320 }))
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="最大化终端面板"]')!.click())
+    expect(host.querySelector('section')?.style.height).toBe('')
+    await act(() => useCodex.setState({ currentCwd: '/another-project' }))
+    expect(host.querySelector('section')?.style.height).toBe('264px')
+    await act(() => useCodex.setState({ currentCwd: project.cwd }))
+    expect(host.querySelector('section')?.style.height).toBe('')
+    expect(selectedTab()).toBe('bash 3')
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="还原终端面板"]')!.click())
+    expect(host.querySelector('section')?.style.height).toBe('320px')
+
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="关闭 bash 3"]')!.click())
+    expect(host.querySelector('[role="dialog"]')).not.toBeNull()
+    const cancel = [...host.querySelectorAll('button')].find((button) => button.textContent === '取消')!
+    await act(() => cancel.click())
+    expect(host.querySelector('[role="dialog"]')).toBeNull()
+    expect(request.mock.calls.some(([, method]) => method === 'term.close')).toBe(false)
 
     await act(() => dock.close())
     await act(() => dock.toggle())

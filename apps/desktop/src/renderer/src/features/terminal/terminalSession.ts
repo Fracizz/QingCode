@@ -5,6 +5,7 @@ import { WebLinksAddon } from '@xterm/addon-web-links'
 import { Terminal, type ITheme } from '@xterm/xterm'
 import type { TermDataEvt, TermErrorEvt, TermExitEvt, TermExitInfo, TermInfo, TermOutputChunk, TermResizedEvt } from '@qn/protocol'
 import { t, translateMessage } from '@qn/codex-client'
+import { SerializeAddon } from '../../../../../../../vendor/xterm-addon-serialize/serialize.mjs'
 import { DEFAULT_FONT_SIZES } from '../../../../shared/fontSizes'
 import { copyText } from '../../lib/clipboard'
 import { friendlyError } from '../../lib/errors'
@@ -57,6 +58,8 @@ export function initialTerminalStatus(info: TermInfo): TerminalStatus {
 }
 
 const MAX_INPUT_BYTES = 1024 * 1024
+const MAX_SNAPSHOT_BYTES = 512 * 1024
+const SNAPSHOT_INTERVAL_MS = 500
 const encoder = new TextEncoder()
 const rawBytes = (data: string): Uint8Array => Uint8Array.from(data, (character) => character.charCodeAt(0))
 
@@ -74,12 +77,22 @@ function openLink(event: MouseEvent, url: string): void {
   window.open(url, '_blank', 'noopener,noreferrer')
 }
 
+function canSerializeTerminal(terminal: Terminal): boolean {
+  const input = (terminal as Terminal & { _core?: { _inputHandler?: {
+    _parser?: { currentState: number }
+    _utf8Decoder?: { interim: Uint8Array }
+  } } })._core?._inputHandler
+  // 与序列化插件一同校验 xterm 6 的解析边界。未完成的转义序列和 UTF-8 字节不在快照内。
+  return input?._parser?.currentState === 0 && input._utf8Decoder?.interim?.[0] === 0
+}
+
 export function mountTerminalSession(
   host: HTMLElement,
   targetId: string,
   info: TermInfo & { created?: boolean },
   onStatus: (status: TerminalStatus) => void,
   onSearch: () => void,
+  onSelection: (selected: boolean) => void = () => {},
 ) {
   const { termId } = info
   const terminal = new Terminal({
@@ -96,8 +109,10 @@ export function mountTerminalSession(
   })
   const fit = new FitAddon()
   const search = new SearchAddon()
+  const serialize = new SerializeAddon()
   terminal.loadAddon(fit)
   terminal.loadAddon(search)
+  terminal.loadAddon(serialize)
   terminal.loadAddon(new Unicode11Addon())
   terminal.unicode.activeVersion = '11'
   terminal.loadAddon(new WebLinksAddon(openLink))
@@ -110,6 +125,11 @@ export function mountTerminalSession(
 
   let status = initialTerminalStatus(info)
   let lastSeq = 0
+  let renderedSeq = 0
+  let savedSnapshot = { seq: 0, cols: 0, rows: 0 }
+  let snapshotTimer: ReturnType<typeof setTimeout> | undefined
+  let snapshotInFlight = false
+  let snapshotUnsupported = false
   let starting = info.created === true
   let visible = false
   let ready = false
@@ -117,6 +137,45 @@ export function mountTerminalSession(
   let activeConnection = 0
   let off: Array<() => void> = []
   let fitTimer: ReturnType<typeof setTimeout> | undefined
+
+  const publishSnapshot = () => {
+    clearTimeout(snapshotTimer)
+    snapshotTimer = undefined
+    const { cols, rows } = terminal
+    if (!ready || snapshotUnsupported || snapshotInFlight || status.attaching || status.attachFailed || status.historyLost ||
+      renderedSeq <= 0 || renderedSeq !== lastSeq || !canSerializeTerminal(terminal) ||
+      (renderedSeq === savedSnapshot.seq && cols === savedSnapshot.cols && rows === savedSnapshot.rows)) return
+    const point = { seq: renderedSeq, cols, rows }
+    let bytes: Uint8Array
+    try {
+      bytes = encoder.encode(serialize.serialize({ scrollback: 120 }))
+      if (bytes.length > MAX_SNAPSHOT_BYTES) bytes = encoder.encode(serialize.serialize({ scrollback: 0 }))
+      if (bytes.length > MAX_SNAPSHOT_BYTES) return
+    } catch {
+      // 快照失败时仍按现有的输出环形缓冲接回。
+      snapshotUnsupported = true
+      return
+    }
+    const connection = activeConnection
+    snapshotInFlight = true
+    void serverCall(targetId, 'term.snapshot', { termId, ...point, data: encodeBytes(bytes) }).then(() => {
+      if (connection === activeConnection) savedSnapshot = point
+    }).catch((error: unknown) => {
+      if (connection === activeConnection && (error as { code?: unknown } | null)?.code === 'method') snapshotUnsupported = true
+    }).finally(() => {
+      snapshotInFlight = false
+      // 持续输出时，仅在接收到了新一批内容后再排一次快照。
+      if (!disposed && (connection !== activeConnection || point.seq !== renderedSeq || cols !== terminal.cols || rows !== terminal.rows)) {
+        scheduleSnapshot()
+      }
+    })
+  }
+
+  function scheduleSnapshot() {
+    if (ready && !snapshotUnsupported && !snapshotInFlight && snapshotTimer === undefined) {
+      snapshotTimer = setTimeout(publishSnapshot, SNAPSHOT_INTERVAL_MS)
+    }
+  }
 
   const update = (patch: Partial<TerminalStatus>) => {
     if (disposed) return
@@ -140,7 +199,9 @@ export function mountTerminalSession(
   }
 
   const resize = (cols: number, rows: number) => {
-    if (terminal.cols !== cols || terminal.rows !== rows) terminal.resize(cols, rows)
+    if (terminal.cols === cols && terminal.rows === rows) return
+    terminal.resize(cols, rows)
+    scheduleSnapshot()
   }
 
   const scheduleFit = () => {
@@ -166,6 +227,8 @@ export function mountTerminalSession(
     for (const unsubscribe of off) unsubscribe()
     off = []
     clearTimeout(fitTimer)
+    clearTimeout(snapshotTimer)
+    snapshotTimer = undefined
   }
 
   const attach = () => {
@@ -181,8 +244,12 @@ export function mountTerminalSession(
 
     const writeOutput = (chunk: TermOutputChunk) => {
       if (chunk.seq <= lastSeq) return
-      terminal.write(rawBytes(atob(chunk.data)))
       lastSeq = chunk.seq
+      terminal.write(rawBytes(atob(chunk.data)), () => {
+        if (!current()) return
+        renderedSeq = chunk.seq
+        scheduleSnapshot()
+      })
     }
     const onTerminalEvent = <T extends { termId: string }>(name: string, event: (payload: T) => void) =>
       onServerEvt<T>(name, (eventTargetId, payload) => {
@@ -220,7 +287,10 @@ export function mountTerminalSession(
           const replay = planTerminalReplay(sinceSeq, result, pending ?? [])
           pending = null
           lastSeq = replay.baseSeq
-          if (replay.reset) terminal.reset()
+          if (replay.reset) {
+            terminal.reset()
+            savedSnapshot = { seq: 0, cols: 0, rows: 0 }
+          }
           const dimensions = resizeDuringAttach ?? result
           if (replay.snapshot) {
             drawingSnapshot = true
@@ -247,10 +317,13 @@ export function mountTerminalSession(
           for (const chunk of replay.chunks) writeOutput(chunk)
 
           // 旧会话等历史写入解析完成后才恢复输入，避免重复应答终端查询。
+          const replayedThrough = lastSeq
           terminal.write('', () => {
             if (!current()) return
+            renderedSeq = replayedThrough
             update({ attaching: false, writable: result.alive && !status.exit })
             scheduleFit()
+            scheduleSnapshot()
           })
         } catch (err) {
           onAttachError(err)
@@ -283,6 +356,7 @@ export function mountTerminalSession(
 
   terminal.onData((data) => write(encoder.encode(data)))
   terminal.onBinary((data) => write(rawBytes(data)))
+  terminal.onSelectionChange(() => onSelection(terminal.hasSelection()))
   terminal.attachCustomKeyEventHandler((event) => {
     if (event.type !== 'keydown' || !(event.ctrlKey || event.metaKey) || !event.shiftKey || event.altKey) return true
     const key = event.key.toLowerCase()
@@ -305,19 +379,24 @@ export function mountTerminalSession(
     setReady(next: boolean) {
       if (ready === next) return
       ready = next
-      if (ready) attach()
+      if (ready) {
+        snapshotUnsupported = false
+        attach()
+      }
       else {
         stopListening()
         update({ writable: false, attaching: false })
       }
     },
     setVisible(next: boolean) {
+      if (!next && visible) publishSnapshot()
       visible = next
       if (visible) terminal.focus()
       scheduleFit()
     },
     copy,
     paste,
+    selection: () => terminal.getSelection(),
     find(query: string, backward: boolean, incremental: boolean) {
       if (!query) {
         search.clearDecorations()
@@ -332,6 +411,7 @@ export function mountTerminalSession(
     attach,
     dismissError: () => update({ error: null }),
     dispose() {
+      publishSnapshot()
       disposed = true
       globalThis.removeEventListener?.(THEME_CHANGE_EVENT, onThemeChange)
       observer.disconnect()

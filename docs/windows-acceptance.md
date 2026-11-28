@@ -142,3 +142,9 @@ T24 范围不含 `direct/**`、`sshTarget.ts`、`remoteCommands.ts`、`daemon.ts
 6. `fs.watch` 在 Linux 仍逐目录；macOS 不支持 `recursive` 时自动退回逐目录。
 7. `git` 路径大小写归一通过 `readdir` 取磁盘真实名称；文件已从工作区删除时保留客户端写法，
    此时 `git show <ref>:<path>` 仍可能区分大小写。
+
+## 9. 桌面终端
+
+2026-11-28 在 Windows 10.87 上，以 Node 22.23.2 启动隔离 daemon，通过命名管道测试系统 ConPTY。三次 `term.open` 往返为 751、824、741 毫秒。PowerShell 中文输出、`Ctrl+C` 中断、92 × 29 缩放、备用屏进出、断开后接回原终端以及退出码 7 均通过。请求空闲关闭时，daemon 在终端存活期间返回 `server_busy`，终端结束后允许关闭。
+
+电脑版以现有 `term.snapshot` 接口上传当前屏幕和有限回滚历史，快照保存在目标 daemon 内存。缓冲截断时可用快照和连续增量接回，快照落后太多时会提示历史缺失。强制替换 daemon 会结束其终端。Windows 的 Electron 安装包交互和实际安装包升级仍需实机验证。

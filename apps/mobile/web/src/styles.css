@@ -44,6 +44,7 @@
   --color-qn-segment-thumb: #4a4a4a;
   --color-qn-segment-text: var(--color-qn-text);
   --color-qn-glow-blue: #778adc;
+  --color-qn-glow-amber: #dfa25f;
   --color-qn-splash-tile: #0e0f11;
   --color-qn-splash-mark: #4ecdb5;
   --color-qn-splash-cursor: #ffffff;
@@ -156,6 +157,7 @@
   --color-qn-segment-track: #dadada;
   --color-qn-segment-thumb: var(--color-qn-bg);
   --color-qn-glow-blue: #3b62a1;
+  --color-qn-glow-amber: #b37b3f;
   --qn-glow-strength: 0.6;
   --color-qn-danger: #a02725;
   --color-qn-ok: #20633a;
@@ -1173,14 +1175,13 @@ input[type="radio"] {
   box-shadow: var(--qn-float-shadow);
 }
 
-/* 缩放工具条：与对话顶栏按钮组同款的胶囊浮条。 */
+/* 图片预览的切换、缩放工具条共用同款胶囊样式。 */
 .qn-zoom-bar {
   display: flex;
   flex-shrink: 0;
   align-self: center;
   align-items: center;
   gap: 4px;
-  margin-top: 10px;
   padding: 4px;
   border: 0;
   border-radius: 999px;
@@ -1188,6 +1189,7 @@ input[type="radio"] {
   box-shadow: var(--qn-float-shadow);
 }
 
+.qn-image-stage + .qn-zoom-bar { margin-top: 10px; }
 .qn-zoom-bar > .qn-button { border-radius: 999px; }
 
 /* 消息里的可点击路径：保持行内排版，只加下划线与强调色。 */
@@ -2713,14 +2715,19 @@ button.qn-file-change-path .qn-file-change-name { text-decoration: underline; te
   content: '';
 }
 
-/* 连接页加强右上角的光效，朝标题一侧渐隐。 */
-.qn-glow[data-page="connections"] {
-  --qn-glow-strength: 1.1;
-  mask-image: linear-gradient(to right, transparent, currentColor 90%);
+/* 顶部以暖色光晕为主，左上角用一小片青色点缀。 */
+.qn-glow:is([data-page="connections"], [data-page="projects"]) {
+  height: calc(var(--qn-top) + var(--qn-glow-depth, 92px));
+  background:
+    radial-gradient(ellipse 27% 42% at 13% 0%,
+      color-mix(in srgb, var(--color-qn-accent) 12%, transparent), transparent 100%),
+    radial-gradient(ellipse 64% 100% at 86% 0%,
+      color-mix(in srgb, var(--color-qn-glow-amber) 32%, transparent), transparent 100%);
 }
 
-/* 浅色主题提高色彩在白底上的辨识度。 */
-:root[data-theme="light"] .qn-glow[data-page="connections"] { --qn-glow-strength: 1.3; }
+.qn-glow[data-page="projects"] { --qn-glow-depth: 130px; }
+
+.qn-glow:is([data-page="connections"], [data-page="projects"])::before { content: none; }
 
 .qn-glow[data-state="online"] { opacity: 1; }
 .qn-glow[data-state="connecting"] { opacity: 0.55; }

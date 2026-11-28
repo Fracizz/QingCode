@@ -39,7 +39,17 @@ export function ImagePreviewGroup({ children }: { children: ReactNode }) {
     <PreviewGroup.Provider value={group}>
       {children}
       {preview && image && (
-        <Dialog title={image.alt} placement="full" onClose={close}>
+        <Dialog title={image.alt} placement="full" onClose={close} headerActions={navigation && (
+          <div className="qn-zoom-bar" role="group" aria-label={t('切换图片')}>
+            <Button variant="ghost" className="size-11 p-0!" aria-label={t('上一张图片')}
+              disabled={preview.index === 0} onClick={() => step(-1)}><ChevronLeft size={20} aria-hidden /></Button>
+            <output aria-label={t('图片位置')} className="min-w-10 text-center text-sm text-qn-muted tabular-nums">
+              {preview.index + 1} / {preview.images.length}
+            </output>
+            <Button variant="ghost" className="size-11 p-0!" aria-label={t('下一张图片')}
+              disabled={preview.index === preview.images.length - 1} onClick={() => step(1)}><ChevronRight size={20} aria-hidden /></Button>
+          </div>
+        )}>
           <ZoomableImage key={preview.index} src={image.src} alt={image.alt} onBlankClick={close}
             onSwipe={navigation ? step : undefined} error={(
             <div className="text-center text-sm text-qn-muted" role="status">
@@ -47,17 +57,6 @@ export function ImagePreviewGroup({ children }: { children: ReactNode }) {
               {image.externalHref && <a className="qn-button qn-button-ghost mt-2 text-qn-accent underline" href={image.externalHref} target="_blank" rel="noreferrer">{t('在浏览器中打开图片')}</a>}
             </div>
           )} />
-          {navigation && (
-            <div className="qn-zoom-bar" role="group" aria-label={t('切换图片')}>
-              <Button variant="ghost" className="size-11 p-0!" aria-label={t('上一张图片')}
-                disabled={preview.index === 0} onClick={() => step(-1)}><ChevronLeft size={20} aria-hidden /></Button>
-              <output aria-label={t('图片位置')} className="min-w-10 text-center text-sm text-qn-muted tabular-nums">
-                {preview.index + 1} / {preview.images.length}
-              </output>
-              <Button variant="ghost" className="size-11 p-0!" aria-label={t('下一张图片')}
-                disabled={preview.index === preview.images.length - 1} onClick={() => step(1)}><ChevronRight size={20} aria-hidden /></Button>
-            </div>
-          )}
         </Dialog>
       )}
     </PreviewGroup.Provider>

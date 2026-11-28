@@ -8,6 +8,7 @@ const mocked = vi.hoisted(() => {
     rows = 24
     options = { disableStdin: true, fontSize: 13 }
     unicode = { activeVersion: '' }
+    _core = { _inputHandler: { _parser: { currentState: 1 }, _utf8Decoder: { interim: new Uint8Array(3) } } }
     output: string[] = []
     onInput = (_data: string) => {}
     loadAddon() {}
@@ -15,6 +16,7 @@ const mocked = vi.hoisted(() => {
     dispose() {}
     focus() {}
     onBinary() {}
+    onSelectionChange() {}
     attachCustomKeyEventHandler() {}
     onData(listener: (data: string) => void) {
       this.onInput = listener
@@ -47,6 +49,9 @@ const mocked = vi.hoisted(() => {
 })
 
 vi.mock('@xterm/xterm', () => ({ Terminal: mocked.Terminal }))
+vi.mock('../../../../../../../vendor/xterm-addon-serialize/serialize.mjs', () => ({
+  SerializeAddon: class { serialize() { return 'screen' } },
+}))
 vi.mock('../workspace/serverCall', () => ({
   serverCall: mocked.request,
   onServerEvt: (name: string, listener: (targetId: string, payload: unknown) => void) => {
@@ -84,6 +89,7 @@ describe('桌面终端连接', () => {
   afterEach(() => {
     mocked.events.clear()
     vi.unstubAllGlobals()
+    vi.useRealTimers()
   })
 
   it('断线时保留屏幕并停用输入，接回后合并回放和实时输出', async () => {
@@ -142,6 +148,36 @@ describe('桌面终端连接', () => {
     await Promise.resolve()
     expect(mocked.state.current?.output).toEqual(['retained'])
     expect(status).toMatchObject({ historyLost: true, writable: false, exit: { code: 7, signal: null } })
+    session.dispose()
+  })
+
+  it('只上传已解析的完整屏幕，并使用快照和增量接回终端', async () => {
+    vi.useFakeTimers()
+    mocked.request.mockResolvedValueOnce(replay(1, [[1, 'partial control sequence']]))
+    let status: TerminalStatus | undefined
+    const session = mountTerminalSession({} as HTMLElement, 'host', info, (value) => { status = value }, () => {})
+    session.setReady(true)
+    await vi.advanceTimersByTimeAsync(500)
+    expect(mocked.request.mock.calls.some(([, method]) => method === 'term.snapshot')).toBe(false)
+    const terminal = mocked.state.current!
+    terminal._core._inputHandler._parser.currentState = 0
+    terminal._core._inputHandler._utf8Decoder.interim[0] = 0xe4
+    emitData(2, 'partial UTF-8')
+    await vi.advanceTimersByTimeAsync(500)
+    expect(mocked.request.mock.calls.some(([, method]) => method === 'term.snapshot')).toBe(false)
+
+    terminal._core._inputHandler._utf8Decoder.interim[0] = 0
+    emitData(3, 'complete output')
+    await vi.advanceTimersByTimeAsync(500)
+    const snapshot = { seq: 3, data: btoa('screen'), cols: 80, rows: 24 }
+    expect(mocked.request).toHaveBeenLastCalledWith('host', 'term.snapshot', { termId: info.termId, ...snapshot })
+
+    session.setReady(false)
+    mocked.request.mockResolvedValueOnce({ ...replay(4, [[4, 'after snapshot']]), mode: 'snapshot', truncated: true, snapshot })
+    session.setReady(true)
+    await Promise.resolve()
+    expect(terminal.output).toEqual(['screen', 'after snapshot'])
+    expect(status).toMatchObject({ historyLost: false, writable: true })
     session.dispose()
   })
 })

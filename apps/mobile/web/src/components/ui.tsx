@@ -150,12 +150,14 @@ export function Empty({ children }: { children: ReactNode }) {
 
 export function Dialog({
   title,
+  headerActions,
   children,
   onClose,
   placement = 'bottom',
   className = '',
 }: {
   title: string
+  headerActions?: ReactNode
   children: ReactNode
   onClose: () => void
   placement?: 'bottom' | 'full'
@@ -209,9 +211,10 @@ export function Dialog({
         if (event.target === event.currentTarget) onClose()
       }}>
       <div className="qn-dialog-panel" {...(placement === 'bottom' ? swipe : {})}>
-        <div className="mb-3 flex min-h-11 items-center gap-2">
+        <div className={`mb-3 min-h-11 items-center gap-2 ${headerActions ? 'grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]' : 'flex'}`}>
           <h2 className="qn-title flex-1">{title}</h2>
-          <Button autoFocus variant="ghost" className="qn-header-icon" onClick={onClose} aria-label={t('关闭')}>
+          {headerActions}
+          <Button autoFocus variant="ghost" className="qn-header-icon justify-self-end" onClick={onClose} aria-label={t('关闭')}>
             <X size={20} />
           </Button>
         </div>
