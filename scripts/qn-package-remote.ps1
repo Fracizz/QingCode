@@ -26,6 +26,8 @@ $initializeBuild = {
 $buildPlatform = {
   param($platform, $repo, $toolchain, $channel, $base, $version, $destination)
   $ErrorActionPreference = 'Stop'
+  # 后台进程的默认代码页可能与 pnpm 的 UTF-8 输出不同。
+  [Console]::OutputEncoding = [Text.Encoding]::UTF8
   Set-Location -LiteralPath $repo
   "[$(Get-Date -Format o)] $platform build started ($version)"
 
