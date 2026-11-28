@@ -17,6 +17,7 @@ import { MAX_TERMINAL_FONT, MIN_TERMINAL_FONT, readTerminalFont, readTerminalPre
 import { decodeTerminalOutput, encodeTerminalInput, planMobileTerminalReplay } from '../terminalReplay'
 import type { Project } from '../types'
 import { registerBackHandler } from '../workspace'
+import { SearchField } from './SearchField'
 import { Button, Dialog, Loading, LoadingIcon, Note, SheetAction } from './ui'
 import { toast } from '../toast'
 
@@ -433,8 +434,8 @@ function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, onCloseTe
       {searchOpen && (
         <div>
           <div className="flex items-center gap-1">
-            <input className="qn-input min-w-0 flex-1" type="search" aria-label={t('搜索终端输出')} value={query}
-              onChange={(event) => { setQuery(event.target.value); find(event.target.value) }} />
+            <SearchField className="min-w-0 flex-1" label={t('搜索终端输出')} query={query}
+              onChange={(value) => { setQuery(value); find(value) }} />
             <div className="qn-header-island">
               <Button variant="ghost" className="qn-header-icon size-[44px]" aria-label={t('上一个匹配')} disabled={!query} onClick={() => find(query, true)}><ChevronUp size={18} aria-hidden /></Button>
               <Button variant="ghost" className="qn-header-icon size-[44px]" aria-label={t('下一个匹配')} disabled={!query} onClick={() => find(query)}><ChevronDown size={18} aria-hidden /></Button>
@@ -661,8 +662,7 @@ export function TerminalPanel({ project }: { project: Project }) {
       </div>
       {sheet === 'switch' && selected && <Dialog title={t('切换终端')} onClose={() => setSheet(null)}>
         <div className="grid gap-2">
-          {(list?.length ?? 0) > 1 && <input type="search" className="qn-input" value={search} aria-label={t('搜索终端会话')}
-            placeholder={t('搜索终端会话')} onChange={(event) => setSearch(event.target.value)} />}
+          {(list?.length ?? 0) > 1 && <SearchField label={t('搜索终端会话')} query={search} onChange={setSearch} />}
           {visibleTerms.map(({ item, title, shell }) => (
             <button key={item.termId} type="button" className="qn-row qn-surface gap-3 px-3 py-2" aria-pressed={item.termId === termId}
               disabled={busy} onClick={() => { setTermId(item.termId); setSheet(null) }}>

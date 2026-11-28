@@ -10,6 +10,7 @@ import { useApp } from '../store'
 import type { Project } from '../types'
 import { formatBytes } from '../viewer'
 import { threadPreferenceKey, toggleProjectPin, useWorkspace, useWorkspacePreferences, workspaceProjectKey } from '../workspace'
+import { SearchField } from './SearchField'
 import { AgentTag, Button, Dialog, Empty, Loading, LoadingIcon, Note, SheetAction } from './ui'
 import { toast } from '../toast'
 import './terminal.css'
@@ -272,8 +273,8 @@ function ProjectFileBrowser({ project, desktopId, onClose }: {
   return (
     <Dialog title={t('项目文件 · {name}', { name: project.name })} placement="full" onClose={onClose}>
       <div className="space-y-2">
-        <input type="search" className="qn-input" aria-label={t('搜索项目文件')} placeholder={t('搜索文件名或相对路径')}
-          value={query} onChange={(event) => { setQuery(event.target.value); setSelected(null) }} />
+        <SearchField label={t('搜索项目文件')} placeholder={t('搜索文件名或相对路径')}
+          query={query} onChange={(value) => { setQuery(value); setSelected(null) }} />
         <div className="flex min-w-0 items-center gap-1">
           <Button variant="ghost" className="qn-list-action shrink-0" aria-label={t('上级目录')} title={t('上级目录')}
             onClick={() => browse(parentFolder(path))} disabled={!path || searching}>

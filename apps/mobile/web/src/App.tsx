@@ -114,8 +114,9 @@ export function App() {
 
   return (
     <div className="qn-app">
-      {showConnections && <div className="qn-connection-art" aria-hidden />}
-      {workspace && !showConnections && <div className="qn-glow" data-state={glow} aria-hidden />}
+      {(showConnections || workspace) && (
+        <div className="qn-glow" data-state={glow} data-page={showConnections ? 'connections' : undefined} aria-hidden />
+      )}
       {connectionWarning && page !== 'form' && (
         <div className="qn-app-banner shrink-0 border-b border-qn-border bg-qn-panel px-3 pt-2" role="status">
           <Note message={connectionWarning} tone="warn" />

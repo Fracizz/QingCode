@@ -4,9 +4,10 @@ import { useState } from 'react'
 import { pageName } from '../names'
 import { useApp } from '../store'
 import { filterProjects, orderWorkspaceProjects, placeWorkspaceProject, useWorkspacePreferences } from '../workspace'
+import { SearchField } from './SearchField'
 import { SortableList } from './SortableList'
 import { Button, Empty, Header, Loading } from './ui'
-import { WorkspaceProjectRow, WorkspaceSearch } from './WorkspaceHome'
+import { WorkspaceProjectRow } from './WorkspaceHome'
 
 export function ProjectsPage() {
   const targets = useApp((s) => s.targets)
@@ -30,7 +31,7 @@ export function ProjectsPage() {
     <>
       <Header title={pageName('projects')} subtitle={target?.name} onBack={goBack} />
       <main className="qn-body qn-scroll">
-        {projects.length > 0 && <WorkspaceSearch label={t('按项目、主机或路径搜索')} query={query} onChange={setQuery} />}
+        {projects.length > 0 && <SearchField label={t('按项目、主机或路径搜索')} query={query} onChange={setQuery} />}
         {loading && <Loading text={t('正在读取项目…')} />}
         {!loading && list.length === 0 && <Empty>{query ? t('没有匹配的项目。') : t('该目标下还没有项目。')}</Empty>}
         {list.length > 0 && (

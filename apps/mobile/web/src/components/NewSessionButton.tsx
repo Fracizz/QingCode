@@ -5,6 +5,7 @@ import { agentLabel, sessionKey } from '../agents'
 import { defaultAgentFor, targetAgents, useApp } from '../store'
 import type { AgentKind, Project } from '../types'
 import { workspaceProject } from '../workspace'
+import { SearchField } from './SearchField'
 import { Button, Dialog, Loading, Note } from './ui'
 
 export function NewSessionButton({ project, projects, iconOnly, icon: Icon = Plus, primary, className, onCreated }: {
@@ -55,8 +56,7 @@ function ProjectChoices({ projects, onPick }: { projects: readonly Project[]; on
     .some((text) => text?.toLowerCase().includes(needle)))
   return (
     <>
-      <input type="search" className="qn-input mb-2" value={query} onChange={(event) => setQuery(event.target.value)}
-        placeholder={t('搜索项目')} aria-label={t('搜索项目')} />
+      <SearchField className="mb-2" label={t('搜索项目')} query={query} onChange={setQuery} />
       <div className="qn-list-group">
         {shown.map((project) => (
           <button key={project.id} type="button" className="qn-row qn-list-row w-full text-left" onClick={() => onPick(project)}>

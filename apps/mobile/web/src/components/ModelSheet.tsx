@@ -7,7 +7,7 @@ import { useApp } from '../store'
 import type { AgentKind } from '../types'
 import { AgentQuota } from './RateLimitView'
 import { Button, Dialog, Loading, LoadingIcon, Note } from './ui'
-import { WorkspaceSearch } from './WorkspaceHome'
+import { SearchField } from './SearchField'
 
 /** 可见模型超过这个数才显示搜索框。 */
 const SEARCH_THRESHOLD = 8
@@ -103,7 +103,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
             <div ref={contentRef}>
               {list?.error && <Note tone="error" message={list.error} actionLabel={t('重试')} onAction={() => void load(targetId, agent, true)} />}
               {searchable && (
-                <div className="mb-2"><WorkspaceSearch label={t('搜索模型')} query={query} onChange={setQuery} /></div>
+                <SearchField className="mb-2" label={t('搜索模型')} query={query} onChange={setQuery} />
               )}
               {list?.loading && models.length === 0 && <Loading text={t('正在加载模型…')} />}
               {!list?.loading && !list?.error && options.length === 0 && (
