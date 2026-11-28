@@ -45,6 +45,7 @@
   --color-qn-segment-text: var(--color-qn-text);
   --color-qn-glow-blue: #778adc;
   --color-qn-glow-amber: #dfa25f;
+  --color-qn-glow-gold: #f3c978;
   --color-qn-splash-tile: #0e0f11;
   --color-qn-splash-mark: #4ecdb5;
   --color-qn-splash-cursor: #ffffff;
@@ -158,7 +159,7 @@
   --color-qn-segment-thumb: var(--color-qn-bg);
   --color-qn-glow-blue: #3b62a1;
   --color-qn-glow-amber: #b37b3f;
-  --qn-glow-strength: 0.6;
+  --color-qn-glow-gold: #c38d3f;
   --color-qn-danger: #a02725;
   --color-qn-ok: #20633a;
   --color-qn-warn: #785016;
@@ -1447,19 +1448,6 @@ input[type="radio"] {
 .qn-host-latency { flex-shrink: 0; font-size: 12px; font-variant-numeric: tabular-nums; }
 .qn-host-latency::before { margin-right: 6px; content: "·"; }
 
-.qn-workspace-title[data-connected="true"]::before {
-  position: absolute;
-  z-index: 0;
-  inset: 0 -16px -20px;
-  background: radial-gradient(ellipse at top right, color-mix(in srgb, var(--color-qn-accent) 12%, transparent) 0%, transparent 70%);
-  pointer-events: none;
-  content: "";
-}
-
-.qn-workspace-title > * {
-  position: relative;
-}
-
 .qn-workspace-context {
   display: flex;
   gap: 4px;
@@ -2688,16 +2676,18 @@ button.qn-file-change-path .qn-file-change-name { text-decoration: underline; te
 
 .qn-nav { border-top-color: var(--color-qn-border); }
 
-/* 冷蓝底光托住右上角的两束青色斜光，靠近卡片时自然收暗。 */
+/* 琥珀色底光托住右上角的金色斜光，左上角点缀一点青色。 */
 .qn-glow {
   position: fixed;
   z-index: 0;
   inset: 0 0 auto;
-  height: clamp(245px, 42dvh, 390px);
+  height: calc(var(--qn-top) + 124px);
   overflow: hidden;
   background:
-    radial-gradient(68% 72% at 89% 0%, color-mix(in srgb, var(--color-qn-accent) calc(15% * var(--qn-glow-strength, 1)), transparent), transparent 100%),
-    radial-gradient(59% 68% at 100% 18%, color-mix(in srgb, var(--color-qn-glow-blue) calc(15% * var(--qn-glow-strength, 1)), transparent), transparent 100%);
+    radial-gradient(ellipse 27% 32% at 13% 0%,
+      color-mix(in srgb, var(--color-qn-accent) 12%, transparent), transparent 100%),
+    radial-gradient(ellipse 66% 100% at 88% 0%,
+      color-mix(in srgb, var(--color-qn-glow-amber) 38%, transparent), transparent 92%);
   opacity: 0;
   pointer-events: none;
   transition: opacity 600ms ease;
@@ -2705,46 +2695,18 @@ button.qn-file-change-path .qn-file-change-name { text-decoration: underline; te
 
 .qn-glow::before {
   position: absolute;
-  inset: -9% -6% auto auto;
-  width: min(93%, 540px);
+  inset: -12% -9% auto auto;
+  width: min(48%, 520px);
   height: 65%;
-  background:
-    radial-gradient(59% 18% at 76% 45%, color-mix(in srgb, var(--color-qn-accent) calc(19% * var(--qn-glow-strength, 1)), transparent), transparent 100%),
-    radial-gradient(65% 23% at 81% 61%, color-mix(in srgb, var(--color-qn-glow-blue) calc(14% * var(--qn-glow-strength, 1)), transparent), transparent 100%);
+  background: radial-gradient(ellipse 52% 28% at 54% 52%,
+    color-mix(in srgb, var(--color-qn-glow-gold) 18%, transparent), transparent 100%);
   transform: rotate(-24deg);
   content: '';
 }
 
-/* 顶部以暖色光晕为主，左上角用一小片青色点缀。 */
-.qn-glow:is([data-page="connections"], [data-page="projects"]) {
-  height: calc(var(--qn-top) + var(--qn-glow-depth, 92px));
-  background:
-    radial-gradient(ellipse 27% 42% at 13% 0%,
-      color-mix(in srgb, var(--color-qn-accent) 12%, transparent), transparent 100%),
-    radial-gradient(ellipse 64% 100% at 86% 0%,
-      color-mix(in srgb, var(--color-qn-glow-amber) 32%, transparent), transparent 100%);
-}
-
-.qn-glow[data-page="projects"] { --qn-glow-depth: 130px; }
-
-.qn-glow:is([data-page="connections"], [data-page="projects"])::before { content: none; }
-
 .qn-glow[data-state="online"] { opacity: 1; }
 .qn-glow[data-state="connecting"] { opacity: 0.55; }
 
-/* 会话排序轨道靠实色区分，背景光从工具栏下方渐入。 */
-.qn-glow:has(~ .qn-page .qn-workspace-sort) {
-  mask-image: linear-gradient(transparent 60px, currentColor 140px);
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .qn-glow[data-state="online"]::before { animation: qn-glow-drift 14s ease-in-out infinite alternate; }
-  .qn-glow[data-state="connecting"]::before { animation: qn-breathe 2.4s ease-in-out infinite; }
-}
-
-@keyframes qn-glow-drift { to { transform: translate3d(-14px, 6px, 0) rotate(-20deg); } }
-
-.qn-workspace-title[data-connected="true"]::before { display: none; }
 .qn-page,
 .qn-nav { position: relative; z-index: 1; }
 
@@ -3892,7 +3854,6 @@ button.qn-file-change-path .qn-file-change-name { text-decoration: underline; te
 
 :where(:root:not([data-theme="light"])) .qn-thread-content[aria-current="true"] {
   background: var(--qn-thread-selected);
-  box-shadow: inset 2px 0 0 var(--color-qn-accent);
 }
 
 /* ===== 额度详情（Codex / Claude）：标题行 + 分组卡片，与会话用量弹层同一套 ===== */

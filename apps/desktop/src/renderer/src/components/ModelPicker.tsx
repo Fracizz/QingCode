@@ -23,7 +23,7 @@ import { PopoverContent, PopoverRoot, PopoverTrigger, Tip } from './primitives'
 import { SearchField } from './SearchField'
 import { EmptyState, ErrorNote, IconButton, Spinner } from './ui'
 
-const triggerClass = 'qn-composer-control inline-flex h-8 min-w-0 max-w-[16rem] items-center gap-1 rounded-lg px-2 text-ui text-qn-text outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-qn-outline-hover'
+const triggerClass = 'qn-composer-control inline-flex h-8 min-w-0 max-w-[16rem] items-center gap-1 rounded-lg px-2 text-ui text-qn-text'
 
 /**
  * 输入框里的模型选择器（参考 Codex）：搜索模型 → 选模型 → 推理强度分段 → 速度（Fast）开关。
@@ -144,7 +144,7 @@ export function ModelPicker({ targetId, agent, threadId, piDraft, open: controll
       <PopoverContent
         side="top"
         align="end"
-        className="w-[min(420px,calc(100vw-32px))] overflow-hidden p-0"
+        className="qn-chat-float w-[min(420px,calc(100vw-32px))] overflow-hidden p-0"
         onOpenAutoFocus={(event) => {
           event.preventDefault()
           searchRef.current?.focus()
@@ -153,7 +153,8 @@ export function ModelPicker({ targetId, agent, threadId, piDraft, open: controll
         <SearchField
           ref={searchRef}
           label={t('搜索模型')}
-          className="gap-2.5 border-b border-qn-border px-3.5 py-3"
+          boxed
+          className="mx-3.5 my-3"
           inputClassName="text-ui-md"
           placeholder={t('搜索模型…')}
           value={query}

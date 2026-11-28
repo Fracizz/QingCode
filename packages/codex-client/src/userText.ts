@@ -1,9 +1,17 @@
+import type { UserInput } from './codex-types'
+
 // i18n-ignore: 写进发给模型的正文，也用于解析历史消息
 const ATTACHMENT_NOTE = '附件文件（请按需读取）：'
 // i18n-ignore: 写进发给模型的正文，也用于解析历史消息
 const IMAGE_NOTE = '附图编号（按本条消息中图片的先后顺序）：'
 const SKILL_PREFIX = /^\/([\w.:-]+)(?:\s+|$)/
 const IMAGE_LINE = /^(\d+)\. \[(.+)\]$/
+
+/** 排队时已把技能从正文拆出，预览按发送顺序把技能名显示在正文前。 */
+export function formatQueuedMessageText(text: string, input: readonly UserInput[]): string {
+  const skills = input.flatMap((item) => item.type === 'skill' && item.name ? [`/${item.name}`] : [])
+  return [...skills, text.trim()].filter(Boolean).join(' ')
+}
 
 /**
  * 图片随消息单独发送，模型看不到文件名；正文里引用了 `[名字]` 时追加编号说明，

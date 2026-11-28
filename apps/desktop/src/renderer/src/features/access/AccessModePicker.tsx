@@ -49,7 +49,7 @@ export function AccessModePicker({
               aria-label={tip}
               disabled={disabled || Boolean(lockedReason)}
               data-tone={current.warning ? 'danger' : effectiveMode === 'plan' ? 'accent' : effectiveMode !== 'default' ? 'warn' : 'muted'}
-              className="qn-composer-control inline-flex size-8 shrink-0 items-center justify-center rounded-lg outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-qn-outline-hover"
+              className="qn-composer-control inline-flex size-8 shrink-0 items-center justify-center rounded-lg"
             >
               <Icon size={18} strokeWidth={1.75} absoluteStrokeWidth aria-hidden />
             </button>
@@ -58,6 +58,7 @@ export function AccessModePicker({
         <MenuContent
           side="top"
           align="end"
+          className="qn-chat-float"
           aria-label={t('访问模式')}
           onCloseAutoFocus={(event) => {
             if (!openingConfirmation.current) return
@@ -89,6 +90,7 @@ export function AccessModePicker({
       </Menu>
       {pending?.warning && (
         <Modal
+          borderless
           title={t('启用{mode}？', { mode: pending.label })}
           description={pending.warning}
           onClose={() => setConfirm(null)}

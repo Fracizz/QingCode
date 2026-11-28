@@ -50,7 +50,7 @@ export function WelcomePane({ onConnect, onAddTarget }: { onConnect: (id: string
               <ChevronDown size={15} className="shrink-0" />
             </button>
           </MenuTrigger>
-          <MenuContent align="center" className="max-h-[min(420px,60vh)] w-72 overflow-y-auto">
+          <MenuContent align="center" className="qn-chat-float max-h-[min(420px,60vh)] w-72 overflow-y-auto">
             <MenuLabel>{t('{target} 上的项目', { target: targetName })}</MenuLabel>
             {projects.map((item) => (
               <MenuItem

@@ -43,7 +43,7 @@ export function Suggestions({
 
   return (
     <div
-      className="qn-no-drag qn-pop qn-surface-float absolute inset-x-0 bottom-full z-30 mb-2 flex max-h-[var(--qn-suggestions-max-height)] flex-col overflow-hidden"
+      className="qn-no-drag qn-pop qn-surface-float qn-chat-float absolute inset-x-0 bottom-full z-30 mb-2 flex max-h-[var(--qn-suggestions-max-height)] flex-col overflow-hidden"
       role="listbox"
       aria-label={label}
     >

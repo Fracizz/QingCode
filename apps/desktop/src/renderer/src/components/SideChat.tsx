@@ -270,7 +270,7 @@ export function SideChat() {
         />
       </div>
       {confirmEnd && !side.forked && (
-        <Modal title={t('结束侧边对话？')} onClose={() => setConfirmEnd(false)}
+        <Modal borderless title={t('结束侧边对话？')} onClose={() => setConfirmEnd(false)}
           description={running ? t('当前回复会停止，未发送的内容会被丢弃。') : t('未发送的内容会被丢弃。')}
           width="max-w-md"
           bodyClassName="hidden" children={null}
