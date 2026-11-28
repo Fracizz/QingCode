@@ -31,8 +31,8 @@ export function ContextUsage({ tokenUsage, agent, thread, compact, panel: contro
       <Button variant="ghost" className="qn-icon-button"
         aria-label={busy ? t('正在压缩会话') : !usage && sessionUsage ? t('查看会话用量') : t('查看上下文，{label}', { label })}
         aria-haspopup="dialog" onClick={() => setPanel('usage')}>
-        {/* 与电脑版使用相同环径，压缩时把加载图标放在同一位置。 */}
-        <span className={`relative grid size-[26px] shrink-0 place-items-center ${color}`} aria-hidden>
+        {/* 圆环比旁边的图标略大，给中间的数字留出空间。 */}
+        <span className={`relative grid size-[24px] shrink-0 place-items-center ${color}`} aria-hidden>
           {busy ? <LoadingIcon size={18} /> : (
             <>
               <ProgressRing percent={percent} />
@@ -129,15 +129,16 @@ export function ContextUsage({ tokenUsage, agent, thread, compact, panel: contro
   )
 }
 
-/** 描边向内加粗，外径保持 26px。 */
 function ProgressRing({ percent }: { percent: number }) {
+  const size = 24
+  const center = size / 2
   const strokeWidth = 2.5
-  const radius = 13 - strokeWidth / 2
+  const radius = center - strokeWidth / 2
   return (
-    <svg width={26} height={26} viewBox="0 0 26 26" className="-rotate-90" data-testid="context-ring"
+    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90" data-testid="context-ring"
       fill="none" stroke="currentColor" strokeWidth={strokeWidth}>
-      <circle cx="13" cy="13" r={radius} opacity="0.25" />
-      <circle cx="13" cy="13" r={radius} pathLength="100" strokeDasharray={`${percent} 100`} />
+      <circle cx={center} cy={center} r={radius} opacity="0.25" />
+      <circle cx={center} cy={center} r={radius} pathLength="100" strokeDasharray={`${percent} 100`} />
     </svg>
   )
 }

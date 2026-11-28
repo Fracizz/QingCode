@@ -1,5 +1,5 @@
 import { sessionStatusLabels, type SessionStatus, t, translateMessage } from '@qn/codex-client'
-import { Archive, ChartColumn, Check, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Cloud, Ellipsis, Folder, MessageCircleMore, Monitor, Pencil, Pin, PinOff, RotateCw, Search, X } from 'lucide-react'
+import { Archive, ChartColumn, Check, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Cloud, Ellipsis, Folder, MessageCircleMore, Monitor, Pencil, Pin, PinOff, RotateCw } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
 import { sessionKey } from '../agents'
 import { useMobilePreferences } from '../mobilePreferences'
@@ -42,6 +42,7 @@ import { AgentTag, Badge, Button, Dialog, Empty, Loading, LoadingIcon, Note, She
 import { NewSessionButton } from './NewSessionButton'
 import { ProjectTools } from './ProjectTools'
 import { PullToRefresh } from './PullToRefresh'
+import { SearchField } from './SearchField'
 import { SortableList } from './SortableList'
 
 const tabs: { id: WorkspaceTab; title: string }[] = [
@@ -64,7 +65,6 @@ const workspaceIcons = {
   usage: ChartColumn,
   projects: Folder,
   connections: Monitor,
-  search: Search,
   refresh: RotateCw,
   more: Ellipsis,
 } as const
@@ -72,7 +72,7 @@ const workspaceIcons = {
 // 每台电脑的项目分组顺序，本次运行内固定，避免项目随会话状态来回跳。
 const projectGroupOrders = new Map<string, string[]>()
 
-export function WorkspaceIcon({ name }: { name: WorkspaceTab | 'search' | 'refresh' | 'more' }) {
+export function WorkspaceIcon({ name }: { name: WorkspaceTab | 'refresh' | 'more' }) {
   const Icon = workspaceIcons[name]
   return <Icon size={21} strokeWidth={1.75} aria-hidden />
 }
@@ -104,22 +104,6 @@ export function WorkspaceNav({ onScrollTop }: { onScrollTop: () => void }) {
         </button>
       ))}
     </nav>
-  )
-}
-
-export function WorkspaceSearch({
-  label, query, onChange,
-}: {
-  label: string
-  query: string
-  onChange: (value: string) => void
-}) {
-  return (
-    <div className="qn-search">
-      <WorkspaceIcon name="search" />
-      <input type="search" value={query} aria-label={label} placeholder={label} onChange={(event) => onChange(event.target.value)} />
-      {query && <button type="button" aria-label={t('清空搜索')} onClick={() => onChange('')}><X size={17} /></button>}
-    </div>
   )
 }
 
@@ -564,7 +548,7 @@ export function WorkspaceHome() {
                 onClick={() => { if (!activityPriority) setWorkspaceActivityPriority(desktopId, true) }}>{t('活动优先')}</button>
             </div>}
           </div>}
-          <WorkspaceSearch label={isSessions ? t('搜索会话或项目') : t('搜索项目、主机或路径')} query={query} onChange={setQuery} />
+          <SearchField label={isSessions ? t('搜索会话或项目') : t('搜索项目、主机或路径')} query={query} onChange={setQuery} />
           {isSessions && activityPriority && <p className="mx-1 mb-2 text-[13px] text-qn-muted">
             {t('运行中、待审批、待回答或有未读结果的项目按最近活动时间优先显示。下拉刷新更新顺序。')}
           </p>}

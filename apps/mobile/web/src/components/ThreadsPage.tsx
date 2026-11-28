@@ -6,7 +6,8 @@ import { targetAgents, useApp } from '../store'
 import { Button, Empty, Header, Loading, Note } from './ui'
 import { ProjectTools } from './ProjectTools'
 import { NewSessionButton } from './NewSessionButton'
-import { WorkspaceIcon, WorkspaceSearch, WorkspaceThreadRow } from './WorkspaceHome'
+import { SearchField } from './SearchField'
+import { WorkspaceIcon, WorkspaceThreadRow } from './WorkspaceHome'
 import { SortableList } from './SortableList'
 import { groupWorkspaceThreads, placeWorkspaceThread, useWorkspacePreferences } from '../workspace'
 
@@ -74,7 +75,7 @@ export function ThreadsPage() {
               />
             ))
         )}
-        {threads.length > 0 && <WorkspaceSearch label={t('搜索会话')} query={query} onChange={setQuery} />}
+        {threads.length > 0 && <SearchField label={t('搜索会话')} query={query} onChange={setQuery} />}
         {(loading || !settled) && threads.length === 0 && !threadsError && <Loading text={t('正在读取会话…')} />}
         {settled && !loading && shown.length === 0 && !threadsError && (
           <Empty>{query ? t('没有匹配的会话。') : t('还没有会话。点「新建会话」开始。')}</Empty>

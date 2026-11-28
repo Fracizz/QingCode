@@ -156,7 +156,7 @@
   --color-qn-segment-track: #dadada;
   --color-qn-segment-thumb: var(--color-qn-bg);
   --color-qn-glow-blue: #3b62a1;
-  --qn-glow-strength: 60%;
+  --qn-glow-strength: 0.6;
   --color-qn-danger: #a02725;
   --color-qn-ok: #20633a;
   --color-qn-warn: #785016;
@@ -1471,39 +1471,48 @@ input[type="radio"] {
 .qn-search {
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-height: 48px;
-  padding: 0 10px 0 16px;
-  border: 1px solid var(--color-qn-outline);
-  border-radius: var(--qn-radius);
+  padding-left: 14px;
+  border-radius: 16px;
   color: var(--color-qn-muted);
-  background: var(--color-qn-bg);
+  background: var(--color-qn-segment-track);
 }
 
-.qn-search:focus-within {
-  border-color: var(--color-qn-outline-hover);
+.qn-search:has(input:focus) {
+  outline: 2px solid var(--color-qn-outline-hover);
 }
 
-.qn-search > svg { width: 18px; height: 18px; }
+.qn-search label {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+}
+
+.qn-search label > svg { flex-shrink: 0; }
 
 .qn-search input {
   flex: 1;
   min-width: 0;
   height: 46px;
+  padding-right: 12px;
   color: var(--color-qn-text);
-  font: inherit;
   outline: none;
 }
+
+.qn-search input::placeholder { color: var(--color-qn-muted); }
 
 .qn-search input::-webkit-search-cancel-button {
   display: none;
 }
 
 .qn-search button {
-  min-width: 44px;
-  min-height: 44px;
-  margin: 0 -10px 0 0;
-  font-size: 20px;
+  display: grid;
+  flex: 0 0 44px;
+  height: 44px;
+  place-items: center;
+  border-radius: inherit;
+  outline-offset: -2px;
 }
 
 .qn-project-filter {
@@ -2663,30 +2672,6 @@ button.qn-file-change-path .qn-file-change-name { text-decoration: underline; te
 
 .qn-connection-add:active { background: color-mix(in srgb, var(--color-qn-accent) 12%, var(--color-qn-bg)); }
 
-/* 等高线集中在下半屏，给卡片和操作留出平静的背景。 */
-.qn-connection-art {
-  position: fixed;
-  inset: 0;
-  overflow: hidden;
-  background:
-    radial-gradient(ellipse 76% 49% at 7% 104%, color-mix(in srgb, var(--color-qn-accent) 22%, transparent), transparent 100%),
-    radial-gradient(ellipse 84% 53% at 106% 84%, color-mix(in srgb, var(--color-qn-glow-blue) 25%, transparent), transparent 100%);
-  pointer-events: none;
-}
-
-.qn-connection-art::before {
-  position: absolute;
-  inset: auto -32% -15% -28%;
-  height: 59%;
-  background:
-    repeating-radial-gradient(ellipse at 42% 112%, transparent 0 24px,
-      color-mix(in srgb, var(--color-qn-accent) 21%, transparent) 25px 26px,
-      transparent 27px 36px);
-  mask-image: radial-gradient(ellipse at 53% 50%, var(--color-qn-text) 12%, transparent 67%);
-  transform: rotate(-17deg);
-  content: '';
-}
-
 .qn-header {
   border-bottom-color: var(--qn-edge);
   background: color-mix(in srgb, var(--color-qn-bg) 82%, transparent);
@@ -2702,16 +2687,14 @@ button.qn-file-change-path .qn-file-change-name { text-decoration: underline; te
 
 /* 冷蓝底光托住右上角的两束青色斜光，靠近卡片时自然收暗。 */
 .qn-glow {
-  --qn-glow-accent: color-mix(in srgb, var(--color-qn-accent) var(--qn-glow-strength, 100%), transparent);
-  --qn-glow-blue: color-mix(in srgb, var(--color-qn-glow-blue) var(--qn-glow-strength, 100%), transparent);
   position: fixed;
   z-index: 0;
   inset: 0 0 auto;
   height: clamp(245px, 42dvh, 390px);
   overflow: hidden;
   background:
-    radial-gradient(68% 72% at 89% 0%, color-mix(in srgb, var(--qn-glow-accent) 15%, transparent), transparent 100%),
-    radial-gradient(59% 68% at 100% 18%, color-mix(in srgb, var(--qn-glow-blue) 15%, transparent), transparent 100%);
+    radial-gradient(68% 72% at 89% 0%, color-mix(in srgb, var(--color-qn-accent) calc(15% * var(--qn-glow-strength, 1)), transparent), transparent 100%),
+    radial-gradient(59% 68% at 100% 18%, color-mix(in srgb, var(--color-qn-glow-blue) calc(15% * var(--qn-glow-strength, 1)), transparent), transparent 100%);
   opacity: 0;
   pointer-events: none;
   transition: opacity 600ms ease;
@@ -2723,11 +2706,20 @@ button.qn-file-change-path .qn-file-change-name { text-decoration: underline; te
   width: min(93%, 540px);
   height: 65%;
   background:
-    radial-gradient(59% 18% at 76% 45%, color-mix(in srgb, var(--qn-glow-accent) 19%, transparent), transparent 100%),
-    radial-gradient(65% 23% at 81% 61%, color-mix(in srgb, var(--qn-glow-blue) 14%, transparent), transparent 100%);
+    radial-gradient(59% 18% at 76% 45%, color-mix(in srgb, var(--color-qn-accent) calc(19% * var(--qn-glow-strength, 1)), transparent), transparent 100%),
+    radial-gradient(65% 23% at 81% 61%, color-mix(in srgb, var(--color-qn-glow-blue) calc(14% * var(--qn-glow-strength, 1)), transparent), transparent 100%);
   transform: rotate(-24deg);
   content: '';
 }
+
+/* 连接页加强右上角的光效，朝标题一侧渐隐。 */
+.qn-glow[data-page="connections"] {
+  --qn-glow-strength: 1.1;
+  mask-image: linear-gradient(to right, transparent, currentColor 90%);
+}
+
+/* 浅色主题提高色彩在白底上的辨识度。 */
+:root[data-theme="light"] .qn-glow[data-page="connections"] { --qn-glow-strength: 1.3; }
 
 .qn-glow[data-state="online"] { opacity: 1; }
 .qn-glow[data-state="connecting"] { opacity: 0.55; }

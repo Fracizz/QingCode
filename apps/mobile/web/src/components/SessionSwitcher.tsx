@@ -3,7 +3,8 @@ import { useMemo, useRef, useState } from 'react'
 import { useApp } from '../store'
 import type { Project } from '../types'
 import { groupWorkspaceThreads, openWorkspaceThread, useWorkspace, useWorkspacePreferences, visibleWorkspaceThreads, workspaceThreadKey, type WorkspaceThread } from '../workspace'
-import { ProjectOrigin, WorkspaceSearch, WorkspaceThreadRow } from './WorkspaceHome'
+import { SearchField } from './SearchField'
+import { ProjectOrigin, WorkspaceThreadRow } from './WorkspaceHome'
 import { NewSessionButton } from './NewSessionButton'
 import { Button, Dialog } from './ui'
 
@@ -65,7 +66,7 @@ export function SessionSwitcher({ onClose }: { onClose: () => void }) {
         <button type="button" aria-pressed={scope === 'all'} onClick={() => setScope('all')}>{t('全部')}</button>
       </div>
       {scope === 'project' && currentProject && <NewSessionButton project={currentProject} className="w-full" onCreated={onClose} />}
-      <WorkspaceSearch label={t('搜索会话')} query={query} onChange={setQuery} />
+      <SearchField label={t('搜索会话')} query={query} onChange={setQuery} />
       <div className="qn-switcher-list">
         {groups.length ? groups.map(({ project, threads }) => (
           <section key={project.id} className="qn-workspace-group">
