@@ -206,7 +206,7 @@ export function mergeAppSettings(current: AppSettings, patch: AppSettingsPatch):
   return sanitizeAppSettings({ general, agents, defaultAgents: { ...base.defaultAgents, ...delta.defaultAgents } })
 }
 
-/** 未配置过的 agent 默认启用；关闭后不应出现在新建会话的选择器里。 */
+/** 未配置过的 agent 默认启用；关闭后不应出现在新建对话的选择器里。 */
 export function agentPrefs(settings: AppSettings, targetId: string, agent: SettingsAgentKind): AgentPrefs {
   return settings.agents[targetId]?.[agent] ?? { enabled: true }
 }
@@ -277,9 +277,9 @@ export const FONT_SIZE_SETTINGS: ReadonlyArray<{
   { id: 'composerFontSize', title: t('输入框字号'), description: t('主对话和侧边聊天的消息输入框，以及编辑历史消息时的输入框。'), keywords: ['输入框', '编辑消息', 'composer', '输入框字号', 'composer font size', 'input'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
   { id: 'editorFontSize', title: t('文件与差异字号'), description: t('代码编辑器、文件预览和差异内容。'), keywords: ['文件', '编辑器', '代码', '差异', 'editor', 'diff', '文件与差异字号', 'file and diff font size', 'code'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
   { id: 'terminalFontSize', title: t('终端字号'), description: t('集成终端的命令输入和输出。'), keywords: ['终端', '命令行', 'terminal', '终端字号', 'terminal font size'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
-  { id: 'sidebarFontSize', title: t('侧栏导航字号'), description: t('左侧的目标切换器、新会话、已归档会话和底部入口。'), keywords: ['左侧', '侧栏', '导航', '目标', 'sidebar', '侧栏导航字号', 'sidebar navigation font size', 'target'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  { id: 'sidebarFontSize', title: t('侧栏导航字号'), description: t('左侧的目标切换器、新对话、已归档对话和底部入口。'), keywords: ['左侧', '侧栏', '导航', '目标', 'sidebar', '侧栏导航字号', 'sidebar navigation font size', 'target'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
   { id: 'projectFontSize', title: t('项目字号'), description: t('左侧项目列表中的项目名称和重命名输入框。'), keywords: ['左侧', '侧栏', '项目', 'project', '项目字号', 'project font size', 'sidebar'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
-  { id: 'sessionFontSize', title: t('会话字号'), description: t('左侧会话列表中的会话标题、时间和重命名输入框，以及归档列表中的会话标题。'), keywords: ['左侧', '侧栏', '会话', '历史', 'thread', 'session', '会话字号', 'session font size', 'sidebar', 'history'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  { id: 'sessionFontSize', title: t('对话列表字号'), description: t('左侧对话列表中的对话标题、时间和重命名输入框，以及归档列表中的对话标题。'), keywords: ['左侧', '侧栏', '对话', '历史', 'thread', 'session', '对话列表字号', 'session font size', 'sidebar', 'history'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
 ]
 
 export const THEME_OPTIONS: ReadonlyArray<{ value: SettingsTheme; label: string }> = [
@@ -356,14 +356,14 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
   {
     id: 'defaultAgent',
     section: 'agents',
-    title: t('新会话默认 Agent'),
-    keywords: ['默认', '新会话', 'codex', 'claude', 'pi', 'agent', '新会话默认 Agent', 'default agent for new sessions'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+    title: t('新对话默认 Agent'),
+    keywords: ['默认', '新对话', 'codex', 'claude', 'pi', 'agent', '新对话默认 Agent', 'default agent for new sessions'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
   {
     id: 'autoArchiveDays',
     section: 'general',
-    title: t('自动归档不活跃的会话'),
-    keywords: ['归档', '会话管理', '聊天', '本机', 'archive', '自动归档不活跃的会话', 'auto-archive inactive sessions', 'chat', 'local'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+    title: t('自动归档不活跃的对话'),
+    keywords: ['归档', '对话管理', '聊天', '本机', 'archive', '自动归档不活跃的对话', 'auto-archive inactive sessions', 'chat', 'local'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
   {
     id: 'globalAccessMode',

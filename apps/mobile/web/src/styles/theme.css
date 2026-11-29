@@ -67,7 +67,8 @@
   --color-qn-diff-add: #9adbb2;
   --color-qn-diff-remove: #fca5a5;
   --color-qn-claude: #f0a37f;
-  --color-qn-archive: #7a4422;
+  --color-qn-archive: #842536;
+  --color-qn-archive-active: #982c3e;
   --color-qn-archive-text: #ffffff;
   /* 子代理与项目首字母头像配色：与电脑版 --color-qn-avatar-* 同值，实色底配白色图标或字母。 */
   --color-qn-avatar-1: #3f72af;

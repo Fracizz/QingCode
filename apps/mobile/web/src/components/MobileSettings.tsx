@@ -278,7 +278,7 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
           <ChoiceRow icon={Sparkles} title={t('界面动效')} value={reduceMotion}
             options={[{ value: false, label: t('跟随系统') }, { value: true, label: t('减少动效') }]}
             onChange={(value) => reportLocalSave(update({ reduceMotion: value }))} />
-          <ChoiceRow icon={List} title={t('每个项目默认显示的会话数')} value={sessionPreviewCount}
+          <ChoiceRow icon={List} title={t('每个项目默认显示的对话数')} value={sessionPreviewCount}
             options={sessionPreviewOptions} onChange={(value) => reportLocalSave(update({ sessionPreviewCount: value }))} />
         </SettingGroup>
 

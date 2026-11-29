@@ -138,14 +138,29 @@
   pointer-events: none;
 }
 
-.qn-composer .qn-textarea:has(+ .qn-composer-mirror) {
+.qn-composer .qn-textarea:not([data-composing]):has(+ .qn-composer-mirror) {
   color: transparent;
   caret-color: var(--color-qn-text);
 }
 
-.qn-composer .qn-textarea:has(+ .qn-composer-mirror)::selection {
+.qn-composer .qn-textarea:not([data-composing]):has(+ .qn-composer-mirror)::selection {
   color: var(--color-qn-text);
   background: var(--color-qn-accent-surface);
+}
+
+/* 组字时原生输入框绘制文字、光标和下划线，镜像留在下方绘制技能底色。 */
+.qn-composer .qn-textarea[data-composing] {
+  position: relative;
+  z-index: 1;
+}
+
+.qn-composer .qn-textarea[data-composing] + .qn-composer-mirror {
+  color: transparent;
+}
+
+.qn-composer .qn-textarea[data-composing] + .qn-composer-mirror .qn-composer-skill::after,
+.qn-composer .qn-textarea[data-composing] + .qn-composer-mirror .qn-composer-attachment {
+  visibility: hidden;
 }
 
 .qn-composer .qn-textarea:disabled + .qn-composer-mirror { opacity: 0.6; }

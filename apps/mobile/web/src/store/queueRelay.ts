@@ -147,14 +147,14 @@ export function createQueueRelay({
       history ??= await openThreadHistory(session.rpc, threadId, 'read', isCurrent)
       if (!isCurrent()) return
       const { thread, earlier } = history
-      if (thread?.id !== threadId) throw new Error(t('电脑返回的会话与所选会话不一致，请重试'))
+      if (thread?.id !== threadId) throw new Error(t('电脑返回的对话与所选对话不一致，请重试'))
       patchSession(key, (value) => ({
         ...value, state: loadRecentThreadHistory(value.state, thread, earlier, before),
       }), session)
     } catch {
       // 看不到电脑代发的结果时不能接着发下一条。
       // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
-      if (isCurrent()) pauseQueue(sendKey(address), '未能确认会话状态，队列已暂停')
+      if (isCurrent()) pauseQueue(sendKey(address), '未能确认对话状态，队列已暂停')
     }
   }
 

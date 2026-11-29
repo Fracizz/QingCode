@@ -204,7 +204,7 @@ export function createCodexSessions({ get, set }: CodexStore, {
             ...(state.currentTargetId === targetId ? {
               ...(state.currentAgent === agent && state.currentThreadId !== null ? {
                 currentThreadId: null,
-                notice: t('{agent} 配置目录已切换，请重新选择会话', { agent: agentLabel(agent) }),
+                notice: t('{agent} 配置目录已切换，请重新选择对话', { agent: agentLabel(agent) }),
               } : {}),
             } : {}),
           }))
@@ -221,7 +221,7 @@ export function createCodexSessions({ get, set }: CodexStore, {
           const info = attachResult(attached)
           lastSeq = maxSeq(lastSeq, info.lastSeq)
           if (info.truncated) {
-            set({ notice: t('{agent} 历史缓冲已裁剪，请重新打开会话加载完整记录', { agent: agentLabel(agent) }) })
+            set({ notice: t('{agent} 历史缓冲已裁剪，请重新打开对话加载完整记录', { agent: agentLabel(agent) }) })
           }
         } catch {
           // 旧版 daemon 没有 attach 时仍能正常对话。

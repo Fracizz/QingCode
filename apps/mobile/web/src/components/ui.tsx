@@ -269,11 +269,11 @@ export function AgentTag({ agent }: { agent: AgentKind }) {
 }
 
 /** 底部弹层里的菜单行，整行可点。 */
-export function SheetAction({ icon: Icon, children, onClick, danger = false, disabled }: {
-  icon: LucideIcon; children: ReactNode; onClick: () => void; danger?: boolean; disabled?: boolean
+export function SheetAction({ icon: Icon, children, onClick, danger = false, disabled, className = '' }: {
+  icon: LucideIcon; children: ReactNode; onClick: () => void; danger?: boolean; disabled?: boolean; className?: string
 }) {
   return (
-    <button type="button" className={`qn-sheet-action${danger ? ' qn-sheet-action-danger' : ''}`} disabled={disabled} onClick={onClick}>
+    <button type="button" className={`qn-sheet-action${danger ? ' qn-sheet-action-danger' : ''} ${className}`} disabled={disabled} onClick={onClick}>
       <span className="qn-sheet-action-icon"><Icon size={18} strokeWidth={1.75} aria-hidden /></span>
       <span className="qn-sheet-action-label">{children}</span>
     </button>

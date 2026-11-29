@@ -7,7 +7,7 @@ export type PageName = 'sessions' | 'projects' | 'usage' | 'connections'
 export function pageName(page: PageName): string {
   const english = getLocale() === 'en'
   // i18n-ignore: 见函数说明
-  if (page === 'sessions') return english ? 'Sessions' : '会话'
+  if (page === 'sessions') return english ? 'Sessions' : '对话'
   // i18n-ignore: 见函数说明
   if (page === 'projects') return english ? 'Projects' : '项目'
   // i18n-ignore: 见函数说明

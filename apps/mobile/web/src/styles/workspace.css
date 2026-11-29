@@ -215,6 +215,22 @@
   font-variant-numeric: tabular-nums;
 }
 
+.qn-thread-count-pill {
+  min-width: 24px;
+  padding: 2px 7px;
+  border-radius: 9999px;
+  background: var(--color-qn-control);
+  color: var(--color-qn-muted);
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+  touch-action: manipulation;
+  user-select: none;
+  cursor: pointer;
+}
+
+.qn-thread-count-pill:active { background: var(--color-qn-control-active); }
+.qn-thread-count-pill:focus-visible { outline: 2px solid var(--color-qn-outline-hover); }
+
 .qn-source-tag {
   /* 带地址后可能较长：与项目名一起收缩，放不下时从开头截断（地址末尾最能区分机器），不把计数和按钮挤出去。 */
   flex-shrink: 1;
@@ -452,8 +468,6 @@
   display: grid;
   place-content: center;
   gap: 2px;
-  background: var(--color-qn-archive);
-  color: var(--color-qn-archive-text);
   text-align: center;
   font-size: 14px;
   font-weight: 600;

@@ -76,7 +76,7 @@ export function GeneralSection({ visible }: { visible: (itemId: string) => boole
       {visible('runningSend') && (
         <SettingRow
           title={t('运行中发送')}
-          description={t('会话运行时发送消息的默认处理，仅保存在本机。无法引导时直接发送或排队，不会打断当前一轮。Ctrl+Enter 临时改用另一种方式（发送键为 Ctrl+Enter 时用 Ctrl+Shift+Enter）。')}
+          description={t('对话运行时发送消息的默认处理，仅保存在本机。无法引导时直接发送或排队，不会打断当前一轮。Ctrl+Enter 临时改用另一种方式（发送键为 Ctrl+Enter 时用 Ctrl+Shift+Enter）。')}
         >
           <Segmented
             value={runningSend}
@@ -101,11 +101,11 @@ export function GeneralSection({ visible }: { visible: (itemId: string) => boole
 
       {visible('autoArchiveDays') && (
         <SettingRow
-          title={t('自动归档不活跃的会话')}
-          description={t('本机连接就绪时，定期归档超过所选天数未更新的会话，保留置顶和正在使用的会话。')}
+          title={t('自动归档不活跃的对话')}
+          description={t('本机连接就绪时，定期归档超过所选天数未更新的对话，保留置顶和正在使用的对话。')}
         >
           <Select
-            aria-label={t('自动归档不活跃的会话')}
+            aria-label={t('自动归档不活跃的对话')}
             value={String(general.autoArchiveDays)}
             options={archiveOptions}
             onValueChange={(value) => {
@@ -119,7 +119,7 @@ export function GeneralSection({ visible }: { visible: (itemId: string) => boole
       {visible('globalAccessMode') && (
         <SettingRow
           title={t('权限总控')}
-          description={t('未单独设置的会话采用此档位，桌面与手机端同步生效。请求批准沿用 Agent 自身配置；替我批准对应 Codex 自动审查、Claude 自动模式；完全访问对应 Codex 关闭沙箱与审批、Claude 跳过审批。')}
+          description={t('未单独设置的对话采用此档位，桌面与手机端同步生效。请求批准沿用 Agent 自身配置；替我批准对应 Codex 自动审查、Claude 自动模式；完全访问对应 Codex 关闭沙箱与审批、Claude 跳过审批。')}
         >
           <Select
             aria-label={t('权限总控')}
@@ -202,7 +202,7 @@ export function GeneralSection({ visible }: { visible: (itemId: string) => boole
       {confirmFullAccess && (
         <Modal
           title={t('将权限总控设为完全访问？')}
-          description={t('所有未单独设置访问模式的会话（含手机端发起的）将关闭沙箱与审批：Agent 能直接访问会话所在主机的文件、运行命令并访问网络。')}
+          description={t('所有未单独设置访问模式的对话（含手机端发起的）将关闭沙箱与审批：Agent 能直接访问对话所在主机的文件、运行命令并访问网络。')}
           onClose={() => setConfirmFullAccess(false)}
           width="max-w-md"
           footer={(
@@ -219,7 +219,7 @@ export function GeneralSection({ visible }: { visible: (itemId: string) => boole
             </div>
           )}
         >
-          {t('已单独指定访问模式的会话不受影响。')}
+          {t('已单独指定访问模式的对话不受影响。')}
         </Modal>
       )}
     </div>

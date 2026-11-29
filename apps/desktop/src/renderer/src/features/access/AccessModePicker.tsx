@@ -118,7 +118,7 @@ export function AccessModePicker({
             </div>
           )}
         >
-          {deferred ? t('仅应用于当前会话，从下一轮开始生效。') : t('仅应用于当前会话。')}
+          {deferred ? t('仅应用于当前对话，从下一轮开始生效。') : t('仅应用于当前对话。')}
         </Modal>
       )}
     </>

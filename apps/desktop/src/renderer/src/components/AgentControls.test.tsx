@@ -65,7 +65,7 @@ describe('计划审批卡', () => {
     const plan = '步骤。'.repeat(400)
     await act(() => root.render(<ApprovalCard approval={approval} plan={plan} onDecide={onDecide} />))
     expect(host.querySelector('[data-markdown]')?.textContent).toBe(plan)
-    expect(button('本会话允许')).toBeUndefined()
+    expect(button('本对话允许')).toBeUndefined()
     expect(onDecide).not.toHaveBeenCalled()
     await act(() => button('继续规划')!.click())
     await act(() => button('批准计划')!.click())

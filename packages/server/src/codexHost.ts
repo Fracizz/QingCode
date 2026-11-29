@@ -360,7 +360,7 @@ export class CodexHost extends JsonRpcAgentHost {
       const baseline = this.threadAccess.get(threadId)
       if (qingcodeAccessOverride === true) {
         if (!baseline) {
-          this.emit({ id: msg.id, error: { code: -32602, message: '无法确认会话默认权限，请重新打开会话后重试' } })
+          this.emit({ id: msg.id, error: { code: -32602, message: '无法确认对话默认权限，请重新打开对话后重试' } })
           return null
         }
         this.managedAccess.add(threadId)

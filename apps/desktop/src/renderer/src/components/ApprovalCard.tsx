@@ -69,7 +69,7 @@ export function ApprovalCard({
         )}
         {allows('acceptForSession') && (
           <button className="qn-button-subtle" onClick={() => onDecide('acceptForSession')}>
-            {t('本会话允许')}
+            {t('本对话允许')}
           </button>
         )}
         <button className="qn-button-subtle text-qn-danger" onClick={() => onDecide('decline')}>

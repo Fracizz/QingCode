@@ -191,10 +191,10 @@ export const useCodex = create<CodexState>((set, get) => {
   ): Promise<ThreadRemovalFailure | null> {
     const { targetId, agent, threadId } = chat
     const key = pendingSendKey(chat)
-    if (changingParentThreads.has(key)) return { message: t('正在更新该会话，请稍后重试'), notice: true }
+    if (changingParentThreads.has(key)) return { message: t('正在更新该对话，请稍后重试'), notice: true }
     const openingChat = get().openingThread
     if (openingChat && pendingSendKey(openingChat) === key) {
-      return { message: t('请等待会话打开后重试'), notice: true }
+      return { message: t('请等待对话打开后重试'), notice: true }
     }
     const hasWork = () => {
       if (threadHasWork(chat)) return true
@@ -203,7 +203,7 @@ export const useCodex = create<CodexState>((set, get) => {
       const entry = threadListFor(state, targetId, batch.cwd)?.threads.find((thread) => thread.id === threadId && thread.agent === agent)
       return isThreadInProgress(entry ?? batch.thread, state.sessions[sessionKey(targetId, agent)]?.state.threads[threadId])
     }
-    if (hasWork()) return { message: t('请先停止会话并处理审批或排队消息'), notice: true }
+    if (hasWork()) return { message: t('请先停止对话并处理审批或排队消息'), notice: true }
     const sides = Object.entries(get().sideChats).filter(([, side]) => !side.forked && pendingSendKey(parentAddress(side)) === key)
     if (sides.some(([, side]) => sideHasWork(side))) {
       return { message: t('请先停止侧聊并处理审批或排队消息'), notice: true }
@@ -219,7 +219,7 @@ export const useCodex = create<CodexState>((set, get) => {
         await session.rpc.request('thread/unsubscribe', { threadId: side.threadId })
         patchSide(sideKey, { expired: true, error: t('侧聊已结束，可重新开始。') })
       }
-      if (hasWork()) throw new Error(t('请先停止会话并处理审批或排队消息'))
+      if (hasWork()) throw new Error(t('请先停止对话并处理审批或排队消息'))
       await (action === 'archive' ? archiveThread : deleteThread)(session.rpc, threadId)
       for (const [sideKey, side] of sides) dropSide(sideKey, side)
       for (const [sideKey, side] of Object.entries(get().sideChats)) {
@@ -380,9 +380,9 @@ export const useCodex = create<CodexState>((set, get) => {
     rewindFiles: async (chat, turnId, dryRun) => {
       const key = pendingSendKey(chat)
       const session = get().sessions[sessionKey(chat.targetId, chat.agent)]
-      if (!AGENT_CAPABILITIES[chat.agent].rewindFiles) throw new Error(t('当前会话不支持回滚文件'))
+      if (!AGENT_CAPABILITIES[chat.agent].rewindFiles) throw new Error(t('当前对话不支持回滚文件'))
       if (!session?.opened || session.openedConfig?.directory !== configDirFor(chat.targetId, chat.agent)) {
-        throw new Error(t('连接未就绪或配置目录已切换，请重新打开会话'))
+        throw new Error(t('连接未就绪或配置目录已切换，请重新打开对话'))
       }
       if (session.state.threads[chat.threadId]?.status === 'running' || submitting.has(key)) {
         throw new Error(t('请先停止当前轮次'))

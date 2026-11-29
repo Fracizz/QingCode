@@ -29,11 +29,11 @@ export async function openMobileHistory(address: MobileHistoryAddress, send: Sen
           receive: ({ msg }) => finish(() => resolve(msg)),
         }).catch((err: unknown) => finish(() => reject(err)))
       })
-      if (!isJsonRpcResponse(response)) throw new RouterError('invalid_response', '目标返回了无效的会话历史')
+      if (!isJsonRpcResponse(response)) throw new RouterError('invalid_response', '目标返回了无效的对话历史')
       if ('error' in response) throw new CodexRpcError(response.error.message, response.error.code, response.error.data)
       if ((method === 'thread/turns/list' || method === 'thread/items/list') &&
           Buffer.byteLength(JSON.stringify(response.result)) > MAX_HISTORY_BYTES) {
-        throw new CodexRpcError('会话历史页超过手机响应上限', -32000, 'response_too_large')
+        throw new CodexRpcError('对话历史页超过手机响应上限', -32000, 'response_too_large')
       }
       return response.result as ClientRequestMap[M]['result']
     },
@@ -50,13 +50,13 @@ export async function openMobileHistory(address: MobileHistoryAddress, send: Sen
       resumed = false
     }
   } catch (err) {
-    if (isOversizeHistoryResponse(err)) throw new RouterError('response_too_large', '会话历史超过手机响应上限')
-    if (signal.aborted) throw new RouterError('timeout', '打开会话已取消或超时')
+    if (isOversizeHistoryResponse(err)) throw new RouterError('response_too_large', '对话历史超过手机响应上限')
+    if (signal.aborted) throw new RouterError('timeout', '打开对话已取消或超时')
     throw err
   }
   const history = { ...result, resumed }
   if (Buffer.byteLength(JSON.stringify(history)) > MAX_HISTORY_BYTES) {
-    throw new RouterError('response_too_large', '会话历史超过手机响应上限')
+    throw new RouterError('response_too_large', '对话历史超过手机响应上限')
   }
   return history
 }

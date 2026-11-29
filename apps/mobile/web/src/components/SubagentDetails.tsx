@@ -92,9 +92,9 @@ function AgentRecord({ entry, live, rpc, renderItem, Markdown }: {
           </ol>
         </details>
       )}
-      {threadId && <section className="space-y-2 border-t border-qn-divider pt-3" aria-label={t('子会话记录')}>
+      {threadId && <section className="space-y-2 border-t border-qn-divider pt-3" aria-label={t('子对话记录')}>
         <div className="flex items-center justify-between gap-2">
-          <h4 className="text-xs font-medium text-qn-muted">{items.length ? t('子会话记录 · {count} 条', { count: items.length }) : t('子会话记录')}</h4>
+          <h4 className="text-xs font-medium text-qn-muted">{items.length ? t('子对话记录 · {count} 条', { count: items.length }) : t('子对话记录')}</h4>
           <Button variant="ghost" aria-label={t('刷新记录')} disabled={!rpc || reading} onClick={refreshHistory}>
             <RotateCw size={16} aria-hidden />
           </Button>
@@ -102,8 +102,8 @@ function AgentRecord({ entry, live, rpc, renderItem, Markdown }: {
         {reading && <Loading text={t('正在读取子代理记录…')} />}
         {error && <Note tone="error" message={error} />}
         {turnError && <Note tone="error" message={turnError} />}
-        {!rpc && <p className="text-xs text-qn-muted">{t('会话连接暂不可用。')}</p>}
-        {!items.length && !reading && !error && rpc && <p className="text-xs text-qn-muted">{t('暂无子会话记录。')}</p>}
+        {!rpc && <p className="text-xs text-qn-muted">{t('对话连接暂不可用。')}</p>}
+        {!items.length && !reading && !error && rpc && <p className="text-xs text-qn-muted">{t('暂无子对话记录。')}</p>}
         {(items.length > limit || rpc && view?.historyCursor) && (
           <div className="flex justify-end">
             <Button variant="ghost" disabled={reading || loadingEarlier} onClick={() => void showEarlier()}>
@@ -155,7 +155,7 @@ export function SubagentDialog({ entries, threads, rpc, onClose, ...renderers }:
               ))}
             </div>
           </>
-        ) : <Empty>{t('当前会话暂无子代理。')}</Empty>}
+        ) : <Empty>{t('当前对话暂无子代理。')}</Empty>}
       </div>
     </Dialog>
   )

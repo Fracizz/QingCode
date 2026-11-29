@@ -84,7 +84,7 @@ export async function readPiMessages(rpc: PiRpcProcess): Promise<unknown[]> {
   const response = await rpc.command('get_messages')
   const messages = asRecord(response.data)?.messages
   if (response.success !== true || !Array.isArray(messages)) {
-    throw new AgentRpcError(-32603, '读取 pi 会话消息失败')
+    throw new AgentRpcError(-32603, '读取 pi 对话消息失败')
   }
   return messages
 }

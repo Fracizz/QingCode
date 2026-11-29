@@ -268,7 +268,7 @@ export function createSendQueue({
     if (quotaCheck) {
       await quotaCheck
       if (get().activeId !== address.desktopId || get().sessions[session.key]?.transport !== session.transport) {
-        throw new Error(t('会话已切换，请重新打开后发送'))
+        throw new Error(t('对话已切换，请重新打开后发送'))
       }
       if (queueLimited(address)) throw new Error(t('当前额度已用完'))
     }
@@ -429,7 +429,7 @@ export function createSendQueue({
         const streamChanged = streamEpoch !== epochs.stream
         const code = isRecord(err) ? errorCode(err.data) : ''
         // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
-        const message = friendlyError(err, next.compact ? '压缩会话失败' : '排队消息未发送')
+        const message = friendlyError(err, next.compact ? '压缩对话失败' : '排队消息未发送')
         const replyLost = code === 'network' || code === 'timeout' || message.startsWith('Codex request timed out:')
         // turn/start 的回包不参加事件回放，发出后丢失回包可能已经在电脑执行。
         const linkInterrupted = get().sessions[session.key]?.linkInterrupted
@@ -466,7 +466,7 @@ export function createSendQueue({
         // 轮次可能在中断请求到达前自然结束。
         if (!stopped) throw err
       }
-      if (!(await finished)) throw new Error(t('未确认当前一轮已停止，请检查会话后重试'))
+      if (!(await finished)) throw new Error(t('未确认当前一轮已停止，请检查对话后重试'))
     } finally {
       clearTimeout(timer)
       unsubscribe()
@@ -498,13 +498,13 @@ export function createSendQueue({
         return false
       }
       if (submitting.has(key) || initial.compactingThreads[key] || reconnecting() || !initial.eventsConnected) {
-        return fail(t('会话正在处理消息或恢复连接，请稍后再试'))
+        return fail(t('对话正在处理消息或恢复连接，请稍后再试'))
       }
       const view = initial.sessions[sessionId]?.state.threads[threadId]
       if (view?.status === 'running') return fail(t('当前轮次仍在运行，请先停止再修改消息'))
       const turn = view?.turns?.find((item) => item.itemIds.includes(itemId))
       if (!view || !turn || !view.items.some((item) => item.id === itemId && item.kind === 'user' && !item.pending)) {
-        return fail(t('未找到原消息的轮次，请重新打开会话后再试'))
+        return fail(t('未找到原消息的轮次，请重新打开对话后再试'))
       }
       if (!canReviseMessage(caps, false, itemId, turnOpeningMessages(view))) return fail(t('只能从开启一轮的消息分支重发'))
       const models = initial.models[sessionId]?.models ?? []
@@ -533,7 +533,7 @@ export function createSendQueue({
         if (caps.revert) {
           // 与 Codex app 一致：thread/revert 只改对话历史，不回退文件改动。
           const result = await session.rpc.request('thread/revert', { threadId, beforeTurnId: turn.id })
-          if (result?.thread?.id !== threadId) throw new Error(t('电脑返回的会话与所选会话不一致，请重试'))
+          if (result?.thread?.id !== threadId) throw new Error(t('电脑返回的对话与所选对话不一致，请重试'))
           reverted = true
           if (!isCurrent()) return false
           const history = await openThreadHistory(session.rpc, threadId, 'read', isCurrent)
@@ -559,13 +559,13 @@ export function createSendQueue({
           patchSession(session.key, (value) => ({ ...value, state: prependThreadHistory(value.state, threadId, page) }), session)
           point = branchPoint(live(), itemId)
         }
-        if (!point || point.kind === 'earlier') throw new Error(t('无法确定上一轮的位置，请重新打开会话后再试'))
+        if (!point || point.kind === 'earlier') throw new Error(t('无法确定上一轮的位置，请重新打开对话后再试'))
         const cwd = currentCwd(get())
         const { thread } = point.kind === 'turn'
           // 分支回包不带轮次，历史由 openThread 重新读取，避免长会话超出手机的回包上限。
           ? await session.rpc.request('thread/fork', { threadId, lastTurnId: point.turnId, excludeTurns: true })
           : await startThread(session.rpc, cwd ? { cwd } : {})
-        if (!thread?.id || thread.id === threadId) throw new Error(t('未确认新会话已创建，修改后的消息未发送'))
+        if (!thread?.id || thread.id === threadId) throw new Error(t('未确认新对话已创建，修改后的消息未发送'))
         if (!isCurrent()) return false
         branch = { ...address, threadId: thread.id }
         submitting.add(sendKey(branch))
@@ -576,7 +576,7 @@ export function createSendQueue({
         const carried = carryPlanMode(address, thread.id, point.kind === 'turn' ? live()?.items : undefined)
         await startMessageTurn(session, branch, input, overrides, carried ?? selection)
         if (!isCurrent()) return true
-        const notice = point.kind === 'turn' ? t('已从上一轮分出新会话发送，原会话保留') : t('已开新会话发送，原会话保留')
+        const notice = point.kind === 'turn' ? t('已从上一轮分出新对话发送，原对话保留') : t('已开新对话发送，原对话保留')
         await get().openThread(thread.id, agent)
         if (epoch === epochs.desktop) set({ notice })
         return true
@@ -603,7 +603,7 @@ export function createSendQueue({
       if (!address || selectedCompactionBlockedReason(initial)) return false
       const key = sendKey(address)
       if (reconnecting()) {
-        set({ error: t('会话正在处理消息或恢复连接，请稍后再压缩') })
+        set({ error: t('对话正在处理消息或恢复连接，请稍后再压缩') })
         return false
       }
       const { targetId, agent, threadId } = address
@@ -638,10 +638,10 @@ export function createSendQueue({
         const state = get()
         const current = state.sessions[session.key]
         if (!state.eventsConnected || !current?.opened || current.transport !== session.transport || reconnecting()) {
-          throw new Error(t('会话连接已中断，请重新打开后再压缩'))
+          throw new Error(t('对话连接已中断，请重新打开后再压缩'))
         }
         const thread = current.state.threads[threadId]
-        if (!thread || isArchived(address.desktopId, targetId, { agent, id: threadId })) throw new Error(t('请重新打开会话'))
+        if (!thread || isArchived(address.desktopId, targetId, { agent, id: threadId })) throw new Error(t('请重新打开对话'))
         if (thread.status === 'running' || thread.pendingApprovals.length > 0) return await enqueue()
         if (queueLimited(address)) throw new Error(t('当前额度已用完'))
 
@@ -649,7 +649,7 @@ export function createSendQueue({
         return true
       } catch (err) {
         if (isCurrent()) {
-          set({ error: t('压缩会话失败。{message}', { message: translateMessage(friendlyError(err, t('请稍后重试'))) }) })
+          set({ error: t('压缩对话失败。{message}', { message: translateMessage(friendlyError(err, t('请稍后重试'))) }) })
         }
         return false
       } finally {
@@ -837,14 +837,14 @@ export function createSendQueue({
             replacing.add(queueKey)
             await interruptAndWait(session, threadId, turnId)
             if (epoch !== epochs.desktop) return false
-            if (navigation !== epochs.navigation) throw new Error(t('会话已切换，请重新打开后发送'))
+            if (navigation !== epochs.navigation) throw new Error(t('对话已切换，请重新打开后发送'))
             if (get().sessions[session.key]?.state.threads[threadId]?.status === 'running') {
-              throw new Error(t('会话已开始另一轮，请检查后再发送'))
+              throw new Error(t('对话已开始另一轮，请检查后再发送'))
             }
             replacing.delete(queueKey)
           } catch (err) {
             if (epoch !== epochs.desktop) return false
-            if (navigation === epochs.navigation) set({ error: friendlyError(err, t('未确认当前一轮已停止，请检查会话后重试')) })
+            if (navigation === epochs.navigation) set({ error: friendlyError(err, t('未确认当前一轮已停止，请检查对话后重试')) })
             // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
             return await enqueue(address, sentDraftKey, '打断未成功，消息已保留在队列')
           }
@@ -1041,7 +1041,7 @@ export function createSendQueue({
         replacing.delete(key)
         if (get().sessions[session.key]?.state.threads[threadId]?.status === 'running') {
           // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
-          throw new Error('会话已开始另一轮，请检查后再发送')
+          throw new Error('对话已开始另一轮，请检查后再发送')
         }
         stopped = true
         await startMessageTurn(session, address, input, item.overrides, mode)
@@ -1138,7 +1138,7 @@ export function createSendQueue({
         const { thread } = result
         if (!isCurrent()) return false
         // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
-        if (!thread?.id || thread.id === threadId) throw new Error('未确认新会话已创建，排队消息已保留')
+        if (!thread?.id || thread.id === threadId) throw new Error('未确认新对话已创建，排队消息已保留')
         created = true
         checkConnection()
         // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
@@ -1171,7 +1171,7 @@ export function createSendQueue({
         if (epoch === epochs.desktop) {
           const modeChanged = isRecord(err) && errorCode(err.data) === 'access_mode_changed'
           // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
-          const error = submitted && !modeChanged ? UNCONFIRMED_QUEUED_SEND : friendlyError(err, '新会话发送失败，排队消息已保留')
+          const error = submitted && !modeChanged ? UNCONFIRMED_QUEUED_SEND : friendlyError(err, '新对话发送失败，排队消息已保留')
           // 创建或发送失败时保留这条消息，待用户确认后再发送。
           void updateQueue(key, (list) => list.map((entry) => entry.id === id ? { ...entry, sending: false, error } : entry))
           if (isCurrent()) set({ error })
@@ -1183,7 +1183,7 @@ export function createSendQueue({
           if (!isCurrent() && !submitted) {
             void updateQueue(key, (list) => list.map((entry) => entry.id === id && entry.sending
               // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
-              ? { ...entry, sending: false, error: '已切换会话，排队消息已保留' } : entry))
+              ? { ...entry, sending: false, error: '已切换对话，排队消息已保留' } : entry))
           }
           if (created && get().selectedTargetId === targetId) void get().refreshThreads({ skipFailed: true })
           void flushQueue(address)

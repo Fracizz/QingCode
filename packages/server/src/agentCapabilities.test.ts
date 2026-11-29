@@ -48,7 +48,7 @@ const hosts = {
   claude: (hub: AgentHostHub) => new ClaudeBridge(hub, '0', {
     resolve: () => ({ path: '/fake/claude', version: '0' }),
     deps: {
-      query: () => { throw new Error('不应启动会话') },
+      query: () => { throw new Error('不应启动对话') },
       listSessions: async () => [],
       getSessionMessages: async () => [],
     },

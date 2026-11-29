@@ -467,7 +467,7 @@ function ClaudeQuotaCard({ targetId, opened, failed }: { targetId: string; opene
         </>
       ) : (
         <div className="qn-usage-empty">
-          <p className={toneText[level]}>{claudeQuotaSummary(snapshot) ?? (opened ? CLAUDE_WAITING_FOR_QUOTA : t('Claude 会话打开后上报额度'))}</p>
+          <p className={toneText[level]}>{claudeQuotaSummary(snapshot) ?? (opened ? CLAUDE_WAITING_FOR_QUOTA : t('Claude 对话打开后上报额度'))}</p>
           {reset !== null && <p className="qn-usage-note">{formatReset(reset, now)}</p>}
         </div>
       )}

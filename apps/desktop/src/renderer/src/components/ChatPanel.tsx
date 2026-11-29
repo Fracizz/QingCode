@@ -220,7 +220,7 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
 
       {openingThread && (
         <div className="flex items-center gap-2 border-b border-qn-border px-6 py-2 text-ui-md text-qn-muted" role="status">
-          <LoadingIcon size={14} aria-hidden /> {t('正在加载会话历史…')}
+          <LoadingIcon size={14} aria-hidden /> {t('正在加载对话历史…')}
         </div>
       )}
 
@@ -260,7 +260,7 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
               </div>
             ) : empty && !view?.historyCursor ? (
               <div className="flex flex-1 items-center justify-center">
-                <EmptyState>{t('会话暂无消息，发送一条开始对话。')}</EmptyState>
+                <EmptyState>{t('对话暂无消息，发送一条开始对话。')}</EmptyState>
               </div>
             ) : (
               <div className="space-y-4 pt-4">

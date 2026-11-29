@@ -133,7 +133,7 @@ export function PendingThreadRow({ title }: { title: string }) {
       aria-busy="true"
       className="flex min-h-8 w-full cursor-default items-center gap-(--qn-tree-row-inset) rounded-lg bg-qn-nav-selected pl-(--qn-tree-row-inset) pr-2 text-[length:var(--qn-session-font-size)] leading-tight text-qn-text"
     >
-      <ThreadStatusIcon status="opening" label={t('正在创建会话')} />
+      <ThreadStatusIcon status="opening" label={t('正在创建对话')} />
       <span className="min-w-0 flex-1 truncate py-px">{title}</span>
     </div>
   )
@@ -171,7 +171,7 @@ export const ThreadRow = memo(function ThreadRow({
   ))
   // 查看结果后，侧栏用空闲状态表示会话正在等待下一条消息。
   const status = activity === 'completed' ? 'idle' : activity
-  const statusLabel = opening ? t('正在打开会话') : sessionStatusLabels[status]
+  const statusLabel = opening ? t('正在打开对话') : sessionStatusLabels[status]
   const running = isActiveThread(status)
   const showActions = status !== 'pending' && status !== 'input'
   const capabilities = AGENT_CAPABILITIES[thread.agent]
@@ -226,7 +226,7 @@ export const ThreadRow = memo(function ThreadRow({
         <input
           ref={inputRef}
           value={draft}
-          aria-label={t('会话名称')}
+          aria-label={t('对话名称')}
           className="qn-input min-h-7 min-w-0 flex-1 px-1.5 py-0 text-[length:var(--qn-session-font-size)] leading-tight"
           onChange={(event) => setDraft(event.target.value)}
           onBlur={() => void commitRename()}
@@ -281,7 +281,7 @@ export const ThreadRow = memo(function ThreadRow({
                   {pinned ? <PinOff size={13} /> : <Pin size={13} />}
                 </IconButton>
                 {!running && (
-                  <IconButton label={t('归档')} className="h-6 w-6" onClick={() => void archive()}>
+                  <IconButton label={t('归档')} size="sm" className="qn-archive-action" onClick={() => void archive()}>
                     <Archive size={13} />
                   </IconButton>
                 )}
@@ -341,7 +341,7 @@ export const ThreadRow = memo(function ThreadRow({
                   {t('复制标题')}
                 </ShortcutItem>
                 <ShortcutItem icon={<Copy size={14} />} onSelect={() => void copyText(thread.id)}>
-                  {t('复制会话 ID')}
+                  {t('复制对话 ID')}
                 </ShortcutItem>
                 <ShortcutItem icon={<Copy size={14} />} disabled={!thread.cwd} onSelect={() => void copyText(thread.cwd)}>
                   {t('复制工作目录')}
@@ -353,7 +353,7 @@ export const ThreadRow = memo(function ThreadRow({
             </ContextMenu.Portal>
           </ContextMenu.Sub>
           <ContextMenuSeparator />
-          <ShortcutItem icon={<Archive size={14} />} hint="A" disabled={running} onSelect={() => void archive()}>
+          <ShortcutItem icon={<Archive size={14} />} hint="A" className="qn-archive-action" disabled={running} onSelect={() => void archive()}>
             {t('归档')}
           </ShortcutItem>
           <ShortcutItem
@@ -369,7 +369,7 @@ export const ThreadRow = memo(function ThreadRow({
 
       {confirmDelete && (
         <Modal
-          title={t('永久删除会话？')}
+          title={t('永久删除对话？')}
           description={t('「{title}」及其全部记录将从 {agent} 中删除，无法恢复。', { title: thread.title, agent: agentLabel(thread.agent) })}
           onClose={() => setConfirmDelete(false)}
           width="max-w-md"

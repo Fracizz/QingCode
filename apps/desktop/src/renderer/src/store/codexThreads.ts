@@ -107,7 +107,7 @@ export function createCodexThreads({ get, set }: CodexStore, {
         if (!archived && agent !== 'codex') void migrateLocalArchives(targetId, session, threads)
         return { threads, error: null }
       } catch (err) {
-        return { threads: [], error: t('{agent}：{detail}', { agent: agentLabel(agent), detail: friendlyError(err, t('加载会话列表失败')) }) }
+        return { threads: [], error: t('{agent}：{detail}', { agent: agentLabel(agent), detail: friendlyError(err, t('加载对话列表失败')) }) }
       }
     }))
     return { threads: mergeThreadSummaries(lists.map(({ threads }) => threads)), error: lists.find(({ error }) => error)?.error ?? null }
@@ -205,7 +205,7 @@ export function createCodexThreads({ get, set }: CodexStore, {
         }
       } catch (err) {
         if (threadListRequests.get(key) === request) {
-          update(get().threadLists[key]?.threads ?? noThreads, false, friendlyError(err, t('加载会话列表失败')))
+          update(get().threadLists[key]?.threads ?? noThreads, false, friendlyError(err, t('加载对话列表失败')))
         }
       } finally {
         if (threadListRequests.get(key) === request) threadListRequests.delete(key)
@@ -220,7 +220,7 @@ export function createCodexThreads({ get, set }: CodexStore, {
 
     restoreThread: async (targetId, { agent, id: threadId, cwd }) => {
       const key = pendingSendKey({ targetId, agent, threadId })
-      if (changingParentThreads.has(key)) throw new Error(t('正在更新该会话，请稍后重试'))
+      if (changingParentThreads.has(key)) throw new Error(t('正在更新该对话，请稍后重试'))
       changingParentThreads.add(key)
       try {
         const session = await requireThreadSession(targetId, agent)
@@ -243,7 +243,7 @@ export function createCodexThreads({ get, set }: CodexStore, {
       if (openingThread?.targetId === targetId && openingThread.agent === picked && openingThread.threadId === threadId) return
       const chat = { targetId, agent: picked, threadId }
       if (changingParentThreads.has(pendingSendKey(chat))) {
-        set({ error: t('正在更新该会话，请稍后重试') })
+        set({ error: t('正在更新该对话，请稍后重试') })
         return
       }
       const token = ++openThreadToken
@@ -251,7 +251,7 @@ export function createCodexThreads({ get, set }: CodexStore, {
       const key = sessionKey(targetId, picked)
       clearAllDrafts()
       set({ openingThread: chat, error: null })
-      const timeout = new Error(t('打开会话超时，请检查目标连接后重试'))
+      const timeout = new Error(t('打开对话超时，请检查目标连接后重试'))
       let timer: ReturnType<typeof setTimeout> | undefined
       const load = async (): Promise<void> => {
         const ready = await ensureOpen(targetId, picked)
@@ -276,7 +276,7 @@ export function createCodexThreads({ get, set }: CodexStore, {
           result = await openThreadHistory(session.rpc, threadId, 'read', isCurrent)
         }
         if (!isCurrent()) return
-        if (result.thread?.id !== threadId) throw new Error(t('返回的会话与所选会话不一致，请重试'))
+        if (result.thread?.id !== threadId) throw new Error(t('返回的对话与所选对话不一致，请重试'))
         patchSession(key, (value) => {
           const threadsAwaitingResume = new Set(value.threadsAwaitingResume)
           if (readOnly) threadsAwaitingResume.add(threadId)
@@ -298,7 +298,7 @@ export function createCodexThreads({ get, set }: CodexStore, {
           })
         }
         if (writerConflict) {
-          const message = t('会话被另一个 Codex 进程占用，当前可查看历史。释放会话后可再次发送')
+          const message = t('对话被另一个 Codex 进程占用，当前可查看历史。释放对话后可再次发送')
           pausePending(chat, message)
           set({ notice: message })
         } else {
@@ -312,7 +312,7 @@ export function createCodexThreads({ get, set }: CodexStore, {
         await Promise.race([load(), deadline])
       } catch (err) {
         if (isCurrent()) {
-          set({ notice: err === timeout ? timeout.message : friendlyError(err, t('打开会话失败')), openingThread: null })
+          set({ notice: err === timeout ? timeout.message : friendlyError(err, t('打开对话失败')), openingThread: null })
           // 迟到的回包不能再切换到这条会话。
           if (err === timeout) ++openThreadToken
         }

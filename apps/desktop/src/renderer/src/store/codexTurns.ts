@@ -38,7 +38,7 @@ export function createCodexTurns({ get }: CodexStore, {
       const before = get().sessions[session.key]?.state.threads[threadId]
       const isCurrent = () => get().sessions[session.key]?.rpc === session.rpc
       const { thread, earlier } = await openThreadHistory(session.rpc, threadId, 'resume', isCurrent)
-      if (!isCurrent()) throw new Error(t('连接已切换，请重新打开会话'))
+      if (!isCurrent()) throw new Error(t('连接已切换，请重新打开对话'))
       patchSession(session.key, (value) => {
         const threadsAwaitingResume = new Set(value.threadsAwaitingResume)
         threadsAwaitingResume.delete(threadId)
@@ -50,7 +50,7 @@ export function createCodexTurns({ get }: CodexStore, {
         }
       })
       if (get().sessions[session.key]?.state.threads[threadId]?.status === 'running') {
-        throw new Error(t('会话已有正在执行的轮次，请等待完成后再发送'))
+        throw new Error(t('对话已有正在执行的轮次，请等待完成后再发送'))
       }
     }
   }
@@ -143,7 +143,7 @@ export function createCodexTurns({ get }: CodexStore, {
         // 轮次可能在中断请求到达前自然结束。
         if (!stopped) throw err
       }
-      if (!(await finished)) throw new Error(t('未确认当前一轮已停止，请检查会话后重试'))
+      if (!(await finished)) throw new Error(t('未确认当前一轮已停止，请检查对话后重试'))
     } finally {
       clearTimeout(timer)
       unsubscribe()

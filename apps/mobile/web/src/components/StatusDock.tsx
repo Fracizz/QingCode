@@ -58,7 +58,7 @@ const urgent = (entry: DockEntry) => entry.tone === 'warn' || entry.tone === 'da
 function DockButton({ entry, collapsed = false, onClick }: { entry: DockEntry; collapsed?: boolean; onClick: () => void }) {
   const { icon: Icon, caption, tone } = entry
   // 收起时只露一个代表图标，点一下先展开，避免误入某一项详情。
-  const label = collapsed ? t('会话状态') : entry.label
+  const label = collapsed ? t('对话状态') : entry.label
   return (
     <button type="button" className="qn-status-dock-item" data-tone={tone} aria-label={label} title={label}
       aria-haspopup={collapsed ? undefined : 'dialog'} aria-expanded={collapsed ? false : undefined} onClick={onClick}>
@@ -161,7 +161,7 @@ export function StatusDock({ sheet, onSheetChange, scrollRef, plan, running, sub
   return (
     <>
       {primary && (
-        <div {...handlers} className="qn-status-dock" role="group" aria-label={t('会话状态')} data-state={entries.length ? 'open' : 'closed'}
+        <div {...handlers} className="qn-status-dock" role="group" aria-label={t('对话状态')} data-state={entries.length ? 'open' : 'closed'}
           style={position ?? undefined} data-dragging={dragging || undefined}
           data-collapsed={collapsed || undefined} data-tucked={(tucked && !position && !dragging) || undefined}>
           {collapsed

@@ -12,7 +12,7 @@ it.each([
   { agent: 'codex', label: 'Codex' },
   { agent: 'claude', label: 'Claude' },
   { agent: 'pi', label: 'pi' },
-] as const)('会话行显示 $label 的图标', async ({ agent, label }) => {
+] as const)('对话行显示 $label 的图标', async ({ agent, label }) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const thread: ThreadSummary = {
     id: 'thread', title: '拉取代码', preview: '', cwd: '/project', updatedAt: Date.now(), agent,

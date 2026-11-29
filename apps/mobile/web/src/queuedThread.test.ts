@@ -29,7 +29,7 @@ it('在空白会话或历史分支发送指定排队消息，原会话继续运�
     const [connection, method, params] = args
     const payload = params as { msg?: { method?: string; params?: { threadId?: string; includeTurns?: boolean } } }
     const request = payload?.msg
-    if (rejectStart && method === 'codex.send' && request?.method === 'thread/start') throw new Error('测试：会话创建失败')
+    if (rejectStart && method === 'codex.send' && request?.method === 'thread/start') throw new Error('测试：对话创建失败')
     // 模拟历史需要分页读取的源会话，旧的整段读取不会拿到轮次。
     if (method === 'codex.send' && request?.method === 'thread/read' && request.params?.threadId === 't-demo') {
       return actualRpc(connection, method, { ...payload, msg: { ...request, params: { ...request.params, includeTurns: false } } })
@@ -47,14 +47,14 @@ it('在空白会话或历史分支发送指定排队消息，原会话继续运�
     await advance(state().selectTarget('local'))
     await advance(state().selectProject('p-local'), 250)
     await expect(advance(state().openThread('t-demo', 'codex'))).resolves.toBe(true)
-    await expect(advance(state().send('原会话正在运行'), 25)).resolves.toBe(true)
+    await expect(advance(state().send('原对话正在运行'), 25)).resolves.toBe(true)
     const chosen = { model: 'gpt-5.5-mini', effort: 'high', fast: false }
     state().rememberThreadPrefs('local', 'codex', 't-demo', chosen)
 
-    state().setDraftText('空白会话消息')
+    state().setDraftText('空白对话消息')
     state().addAnnotation('引用内容')
     const png = 'data:image/png;base64,AA=='
-    await expect(advance(state().send('空白会话消息', [{ type: 'image', url: png }]), 30)).resolves.toBe(true)
+    await expect(advance(state().send('空白对话消息', [{ type: 'image', url: png }]), 30)).resolves.toBe(true)
     await expect(advance(state().send('分支消息'), 30)).resolves.toBe(true)
     const [blank, branch] = queue()
     const sourceKey = JSON.stringify([conn.id, 'local', 'codex', 't-demo'])
@@ -67,7 +67,7 @@ it('在空白会话或历史分支发送指定排队消息，原会话继续运�
     expect(startedId).not.toBe('t-demo')
     // 新会话沿用原会话的模型与推理强度。
     expect(modelPrefsOf(state(), 'local', 'codex', startedId)).toMatchObject({ model: chosen.model })
-    expect(texts(startedId)).toEqual(['> 引用内容\n\n空白会话消息'])
+    expect(texts(startedId)).toEqual(['> 引用内容\n\n空白对话消息'])
     expect(rpc.mock.calls).toContainEqual([
       conn, 'codex.send', expect.objectContaining({ msg: expect.objectContaining({
         method: 'turn/start', params: expect.objectContaining({
@@ -83,7 +83,7 @@ it('在空白会话或历史分支发送指定排队消息，原会话继续运�
     const continuedId = state().selectedThreadId!
     expect(continuedId).not.toBe(startedId)
     expect(texts(continuedId)).toEqual(['你好', '分支消息'])
-    expect(texts('t-demo')).toEqual(['你好', '原会话正在运行'])
+    expect(texts('t-demo')).toEqual(['你好', '原对话正在运行'])
     expect(state().sessions['codex:local']?.state.threads['t-demo']?.status).toBe('running')
     expect(state().queuedSends[sourceKey]).toBeUndefined()
     expect(rpc.mock.calls).toContainEqual([
@@ -108,13 +108,13 @@ it('在空白会话或历史分支发送指定排队消息，原会话继续运�
       method === 'codex.send' && (params as { msg?: { method?: string } })?.msg?.method === 'thread/fork')).toHaveLength(2)
 
     await expect(advance(state().openThread('c-demo', 'claude'))).resolves.toBe(true)
-    await expect(advance(state().send('Claude 原会话'), 25)).resolves.toBe(true)
+    await expect(advance(state().send('Claude 原对话'), 25)).resolves.toBe(true)
     await expect(advance(state().send('Claude 排队消息'), 30)).resolves.toBe(true)
     const queued = queue()[0]!
     rejectStart = true
     await expect(advance(state().sendQueuedInNewThread(queued.id, 'start'), 35)).resolves.toBe(false)
     expect(state().selectedThreadId).toBe('c-demo')
-    expect(queue()[0]).toMatchObject({ id: queued.id, sending: false, error: '测试：会话创建失败' })
+    expect(queue()[0]).toMatchObject({ id: queued.id, sending: false, error: '测试：对话创建失败' })
     rejectStart = false
     await expect(advance(state().sendQueuedInNewThread(queued.id, 'start'), 65)).resolves.toBe(true)
     const freshId = state().selectedThreadId!

@@ -27,20 +27,20 @@ it('无用量数据也能打开压缩入口，点压缩会话直接发送请求�
     await click('查看上下文，暂无上下文用量')
     expect(onCompact).not.toHaveBeenCalled()
     expect(host.querySelector('dialog')?.textContent).toContain('尚无用量数据')
-    await click('压缩会话')
+    await click('压缩对话')
     expect(onCompact).toHaveBeenCalledTimes(1)
     expect(host.querySelector('dialog')).toBeNull()
 
     const tokenUsage = { last: { totalTokens: 128 }, modelContextWindow: null, estimated: true, estimatedCostUsd: 0.012 }
     await act(() => root.render(<ContextUsage agent="claude" tokenUsage={tokenUsage} />))
-    await click('查看会话用量')
-    const usage = host.querySelector('[aria-label="会话用量"]')
+    await click('查看对话用量')
+    const usage = host.querySelector('[aria-label="对话用量"]')
     expect(usage?.textContent).toContain('128 tokens')
     expect(usage?.textContent).not.toMatch(/费用|0\.012/)
     expect(usage?.querySelector('progress')).toBeNull()
     // 没有窗口大小时显示空环，保留相同的环径。
     expect(host.querySelector('[data-testid="context-ring"] circle:nth-of-type(2)')?.getAttribute('stroke-dasharray')).toBe('0 100')
-    expect(button('查看会话用量')?.textContent).toBe('')
+    expect(button('查看对话用量')?.textContent).toBe('')
 
     for (const [percent, color] of [[0, 'text-qn-muted'], [80, 'text-qn-warn'], [100, 'text-qn-danger']] as const) {
       const usageWithWindow = { last: { totalTokens: percent }, modelContextWindow: 100, estimated: percent === 100 }

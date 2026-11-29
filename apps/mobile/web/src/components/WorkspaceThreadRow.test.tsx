@@ -10,7 +10,7 @@ import { WorkspaceThreadRow } from './WorkspaceHome'
 it('左滑后第一次轻点归档立即提交，滚动和补发的 click 不会重复提交', async () => {
   const app = useApp.getState()
   const thread: WorkspaceThread = {
-    id: 'thread', title: '历史会话', preview: '', cwd: '/project', updatedAt: 0,
+    id: 'thread', title: '历史对话', preview: '', cwd: '/project', updatedAt: 0,
     targetId: 'local', projectId: 'project', agent: 'codex',
   }
   let finishArchive!: () => void
@@ -33,7 +33,7 @@ it('左滑后第一次轻点归档立即提交，滚动和补发的 click 不会
   try {
     await act(() => root.render(<WorkspaceThreadRow thread={thread} onOpen={onOpen} />))
     const [row, archive] = host.querySelectorAll('button')
-    if (!row || !archive) throw new Error('缺少会话或归档按钮')
+    if (!row || !archive) throw new Error('缺少对话或归档按钮')
     Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => archive })
 
     await act(() => {

@@ -1,9 +1,10 @@
 import { t } from '@qn/codex-client'
 import { ChartColumn, Check, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Cloud, Ellipsis, Folder, MessageCircleMore, Monitor, Pin, RotateCw } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useMobilePreferences } from '../mobilePreferences'
 import { pageName } from '../names'
 import { useApp } from '../store'
+import { toast } from '../toast'
 import type { Project, Target } from '../types'
 import {
   filterProjects,
@@ -190,7 +191,7 @@ function WorkspaceThreadList({ project, threads, searching, onOpen }: {
     <div className="qn-list-group qn-list-plain">
       {/* 长按拖动排序；收起时只排前几条，序号与完整列表一致，保存时按完整列表算。 */}
       <SortableList items={shown} itemKey={workspaceThreadKey} disabled={searching || !desktopId} className=""
-        label={t('{name} 的会话', { name: project.name })}
+        label={t('{name} 的对话', { name: project.name })}
         onMove={(from, to) => { if (desktopId) placeWorkspaceThread(desktopId, project, threads, from, to) }}>
         {(thread) => <WorkspaceThreadRow thread={thread} onOpen={() => onOpen(thread)} />}
       </SortableList>
@@ -219,6 +220,9 @@ export function WorkspaceHome() {
   const threadList = useWorkspace((s) => desktopId ? s.threads[desktopId] : undefined) ?? emptyThreads
   const activityPriority = useWorkspace((s) => desktopId ? s.activityPriority[desktopId] : undefined)
   const [query, setQuery] = useState('')
+  const [threadListExpanded, setThreadListExpanded] = useState(true)
+  const threadListId = useId()
+  const lastCountTap = useRef<Parameters<typeof isWorkspaceTabDoubleTap>[0]>(null)
   const [projectTargetId, setProjectTargetId] = useState<string | null>(null)
   const [projectFilterOpen, setProjectFilterOpen] = useState(false)
   const preferences = useWorkspacePreferences()
@@ -263,6 +267,15 @@ export function WorkspaceHome() {
   const pinnedGroupCount = groups.filter((group) => preferences?.pinnedProjects?.includes(workspaceGroupKey(group))).length
   const threadCount = groups.reduce((sum, group) => sum + group.threads.length, 0)
   const projectCount = projectGroups.reduce((sum, group) => sum + group.rows.length, 0)
+  const countHint = threadListExpanded ? t('双击收起对话列表') : t('双击展开对话列表')
+  const onCountClick = (pointerClick: boolean) => {
+    const tap = pointerClick ? { tab, at: performance.now() } : null
+    const toggle = tap === null || isWorkspaceTabDoubleTap(lastCountTap.current, tap)
+    lastCountTap.current = toggle ? null : tap
+    if (!toggle) return
+    setThreadListExpanded(!threadListExpanded)
+    toast(threadListExpanded ? t('已收起对话列表') : t('已展开对话列表'), { key: 'workspace-thread-list' })
+  }
   const pullRefresh = async () => {
     await refresh()
     if (desktopId && isSessions && activityPriority && useApp.getState().activeId === desktopId
@@ -291,7 +304,15 @@ export function WorkspaceHome() {
         <>
           {/* 新建会话从各项目分组标题的 + 进入，顶部不再放全局入口。 */}
           {isSessions && <div className="qn-list-label flex-wrap items-center">
-            <span>{t('全部会话')}&nbsp;&nbsp;{threadCount}</span>
+            <span className="inline-flex items-center gap-1.5">
+              {t('全部对话')}
+              <button type="button" className="qn-thread-count-pill"
+                title={countHint} aria-label={t('{count} 个对话，{action}', { count: threadCount, action: countHint })}
+                aria-expanded={threadListExpanded} aria-controls={threadListId}
+                onClick={(event) => onCountClick(event.detail > 0)}>
+                {threadCount}
+              </button>
+            </span>
             {desktopId && <div className="qn-segment qn-workspace-sort" role="group" aria-label={t('项目排序')}>
               <button type="button" aria-pressed={!activityPriority}
                 onClick={() => { if (activityPriority) setWorkspaceActivityPriority(desktopId, false) }}>{t('固定顺序')}</button>
@@ -299,111 +320,113 @@ export function WorkspaceHome() {
                 onClick={() => { if (!activityPriority) setWorkspaceActivityPriority(desktopId, true) }}>{t('活动优先')}</button>
             </div>}
           </div>}
-          <SearchField label={isSessions ? t('搜索会话或项目') : t('搜索项目、主机或路径')} query={query} onChange={setQuery} />
-          {isSessions && activityPriority && <p className="mx-1 mb-2 text-[13px] text-qn-muted">
-            {t('运行中、待审批、待回答或有未读结果的项目按最近活动时间优先显示。下拉刷新更新顺序。')}
-          </p>}
-          {!isSessions && (
-            <>
-              <button type="button" className="qn-row qn-project-filter"
-                aria-haspopup="dialog" aria-expanded={projectFilterOpen} onClick={() => setProjectFilterOpen(true)}>
-                <Monitor size={17} className="shrink-0 text-qn-muted" aria-hidden />
-                <span className="shrink-0">{t('主机')}</span>
-                <ProjectHostLabel target={selectedProjectTarget} compact />
-                <ChevronDown size={16} className="shrink-0 text-qn-muted" aria-hidden />
-              </button>
-              {projectFilterOpen && (
-                <Dialog title={t('按主机筛选项目')} onClose={() => setProjectFilterOpen(false)}>
-                  <div className="qn-sheet-options grid gap-1">
-                    {[null, ...targets].map((target) => {
-                      const id = target?.id ?? null
-                      const selected = id === activeProjectTarget
-                      return (
-                        <button type="button" key={id === null ? 'all' : `target:${id}`}
-                          className="qn-row qn-project-filter-option" aria-pressed={selected}
-                          onClick={() => { setProjectTargetId(id); setProjectFilterOpen(false) }}>
-                          <ProjectHostLabel target={target} />
-                          <Check size={16} className={`shrink-0 text-qn-accent${selected ? '' : ' invisible'}`} aria-hidden />
-                        </button>
-                      )
-                    })}
-                  </div>
-                </Dialog>
-              )}
-              <div className="qn-list-label"><span>{t('{count} 个项目', { count: projectCount })}</span></div>
-            </>
-          )}
-          {isSessions ? (
-            groups.length ? (
-              // 长按项目标题拖动整个分组；拖动期间收起会话，方便跨多个项目移动。
-              <SortableList items={groups} itemKey={(group) => JSON.stringify([desktopId, workspaceGroupKey(group)])}
-                className="qn-group-sort" handle=".qn-group-title" collapse disabled={!canSortGroups} label={pageName('projects')}
-                clamp={(from, to) => from < pinnedGroupCount ? Math.min(to, pinnedGroupCount - 1) : Math.max(to, pinnedGroupCount)}
-                onMove={(from, to) => {
-                  const moved = groups[from]
-                  const anchor = groups[to]
-                  if (desktopId && moved && anchor) placeWorkspaceGroup(desktopId, baseOrder, workspaceGroupKey(moved), workspaceGroupKey(anchor))
-                }}>
-                {({ project, threads }) => {
-                  const collapsed = preferences?.collapsedProjects?.includes(workspaceProjectKey(project)) ?? false
-                  return <section className="qn-workspace-group">
-                    <div className="qn-group-heading">
-                      <button type="button" className="qn-group-title" onClick={() => void showWorkspaceProject(project)}
-                        aria-label={t('进入 {name} 项目的会话', { name: project.name })}>
-                        <ProjectInitial name={project.name} />
-                        <h2 className="truncate">{project.name}</h2>
-                        {preferences?.pinnedProjects?.includes(workspaceProjectKey(project))
-                          && <Pin size={13} className="shrink-0 text-qn-muted" aria-label={t('已置顶')} />}
-                        <SourceTag target={targets.find((item) => item.id === project.targetId)} />
-                        <span className="qn-group-count">{threads.length}</span>
-                      </button>
-                      {targets.some((item) => item.id === project.targetId) && <NewSessionButton project={project} iconOnly className="qn-list-action qn-new-session" />}
-                      {/* 搜索时总是展示匹配结果，收起操作此时看不出效果，不提供。 */}
-                      <ProjectTools project={project} compact sortable={canSortGroups && groups.length > 1}
-                        actions={searching || !desktopId ? undefined : [{
-                          icon: collapsed ? ChevronsUpDown : ChevronsDownUp,
-                          label: collapsed ? t('展开会话') : t('收起项目会话'),
-                          onClick: () => toggleProjectCollapse(desktopId, project),
-                        }]} />
+          <div id={isSessions ? threadListId : undefined} className={isSessions && !threadListExpanded ? 'hidden' : 'contents'}>
+            <SearchField label={isSessions ? t('搜索对话或项目') : t('搜索项目、主机或路径')} query={query} onChange={setQuery} />
+            {isSessions && activityPriority && <p className="mx-1 mb-2 text-[13px] text-qn-muted">
+              {t('运行中、待审批、待回答或有未读结果的项目按最近活动时间优先显示。下拉刷新更新顺序。')}
+            </p>}
+            {!isSessions && (
+              <>
+                <button type="button" className="qn-row qn-project-filter"
+                  aria-haspopup="dialog" aria-expanded={projectFilterOpen} onClick={() => setProjectFilterOpen(true)}>
+                  <Monitor size={17} className="shrink-0 text-qn-muted" aria-hidden />
+                  <span className="shrink-0">{t('主机')}</span>
+                  <ProjectHostLabel target={selectedProjectTarget} compact />
+                  <ChevronDown size={16} className="shrink-0 text-qn-muted" aria-hidden />
+                </button>
+                {projectFilterOpen && (
+                  <Dialog title={t('按主机筛选项目')} onClose={() => setProjectFilterOpen(false)}>
+                    <div className="qn-sheet-options grid gap-1">
+                      {[null, ...targets].map((target) => {
+                        const id = target?.id ?? null
+                        const selected = id === activeProjectTarget
+                        return (
+                          <button type="button" key={id === null ? 'all' : `target:${id}`}
+                            className="qn-row qn-project-filter-option" aria-pressed={selected}
+                            onClick={() => { setProjectTargetId(id); setProjectFilterOpen(false) }}>
+                            <ProjectHostLabel target={target} />
+                            <Check size={16} className={`shrink-0 text-qn-accent${selected ? '' : ' invisible'}`} aria-hidden />
+                          </button>
+                        )
+                      })}
                     </div>
-                    {(searching || !collapsed) && <WorkspaceThreadList project={project} threads={threads} searching={searching}
-                      onOpen={(thread) => void openWorkspaceThread(thread, project)} />}
-                  </section>
-                }}
-              </SortableList>
-            ) : (
-              <Empty>
-                <p>{query ? t('没有匹配的会话。') : t('还没有最近访问的会话。')}</p>
-                <button type="button" className="qn-empty-action qn-pressable" onClick={() => { setQuery(''); setTab('projects') }}>{t('选择项目')}</button>
-              </Empty>
-            )
-          ) : (
-            projectGroups.length ? projectGroups.map(({ target, rows }) => (
-              <section key={target.id} className="qn-workspace-group">
-                <div className="qn-group-heading">
-                  {target.kind === 'local'
-                    ? <Folder size={18} strokeWidth={1.75} className="qn-group-icon" aria-hidden />
-                    : <Cloud size={18} strokeWidth={1.75} className="qn-group-icon" data-kind={target.kind} aria-hidden />}
-                  <h2 className="ml-1.5 min-w-0 flex-1 truncate"><ProjectOrigin target={target} /></h2>
-                  <span className="qn-group-count px-3">{rows.length}</span>
-                </div>
-                <SortableList items={rows} itemKey={(project) => project.id} disabled={searching || !desktopId}
-                  label={t('{name} 的项目', { name: target.name })} onMove={(from, to) => desktopId && placeWorkspaceProject(desktopId, rows, from, to)}>
-                  {(project) => <WorkspaceProjectRow project={project} target={target} sortable={!searching && rows.length > 1}
-                    onOpen={() => void showWorkspaceProject(project)} />}
+                  </Dialog>
+                )}
+                <div className="qn-list-label"><span>{t('{count} 个项目', { count: projectCount })}</span></div>
+              </>
+            )}
+            {isSessions ? (
+              groups.length ? (
+                // 长按项目标题拖动整个分组；拖动期间收起会话，方便跨多个项目移动。
+                <SortableList items={groups} itemKey={(group) => JSON.stringify([desktopId, workspaceGroupKey(group)])}
+                  className="qn-group-sort" handle=".qn-group-title" collapse disabled={!canSortGroups} label={pageName('projects')}
+                  clamp={(from, to) => from < pinnedGroupCount ? Math.min(to, pinnedGroupCount - 1) : Math.max(to, pinnedGroupCount)}
+                  onMove={(from, to) => {
+                    const moved = groups[from]
+                    const anchor = groups[to]
+                    if (desktopId && moved && anchor) placeWorkspaceGroup(desktopId, baseOrder, workspaceGroupKey(moved), workspaceGroupKey(anchor))
+                  }}>
+                  {({ project, threads }) => {
+                    const collapsed = preferences?.collapsedProjects?.includes(workspaceProjectKey(project)) ?? false
+                    return <section className="qn-workspace-group">
+                      <div className="qn-group-heading">
+                        <button type="button" className="qn-group-title" onClick={() => void showWorkspaceProject(project)}
+                          aria-label={t('进入 {name} 项目的对话', { name: project.name })}>
+                          <ProjectInitial name={project.name} />
+                          <h2 className="truncate">{project.name}</h2>
+                          {preferences?.pinnedProjects?.includes(workspaceProjectKey(project))
+                            && <Pin size={13} className="shrink-0 text-qn-muted" aria-label={t('已置顶')} />}
+                          <SourceTag target={targets.find((item) => item.id === project.targetId)} />
+                          <span className="qn-group-count">{threads.length}</span>
+                        </button>
+                        {targets.some((item) => item.id === project.targetId) && <NewSessionButton project={project} iconOnly className="qn-list-action qn-new-session" />}
+                        {/* 搜索时总是展示匹配结果，收起操作此时看不出效果，不提供。 */}
+                        <ProjectTools project={project} compact sortable={canSortGroups && groups.length > 1}
+                          actions={searching || !desktopId ? undefined : [{
+                            icon: collapsed ? ChevronsUpDown : ChevronsDownUp,
+                            label: collapsed ? t('展开对话') : t('收起项目对话'),
+                            onClick: () => toggleProjectCollapse(desktopId, project),
+                          }]} />
+                      </div>
+                      {(searching || !collapsed) && <WorkspaceThreadList project={project} threads={threads} searching={searching}
+                        onOpen={(thread) => void openWorkspaceThread(thread, project)} />}
+                    </section>
+                  }}
                 </SortableList>
-              </section>
-            )) : (
-              <Empty>
-                {searching ? t('没有匹配的项目。') : activeProjectTarget === null ? t('在目标中选择或添加项目。') : t('此连接下暂无项目。')}
-              </Empty>
-            )
-          )}
-          {(!isSessions || groups.length > 0) && (
-            <button type="button" className="qn-text-action" onClick={isSessions ? () => { setQuery(''); setTab('projects') } : showTargets}>
-              {isSessions ? t('从其他项目打开会话') : t('管理目标与项目')}<ChevronRight size={15} aria-hidden />
-            </button>
-          )}
+              ) : (
+                <Empty>
+                  <p>{query ? t('没有匹配的对话。') : t('还没有最近访问的对话。')}</p>
+                  <button type="button" className="qn-empty-action qn-pressable" onClick={() => { setQuery(''); setTab('projects') }}>{t('选择项目')}</button>
+                </Empty>
+              )
+            ) : (
+              projectGroups.length ? projectGroups.map(({ target, rows }) => (
+                <section key={target.id} className="qn-workspace-group">
+                  <div className="qn-group-heading">
+                    {target.kind === 'local'
+                      ? <Folder size={18} strokeWidth={1.75} className="qn-group-icon" aria-hidden />
+                      : <Cloud size={18} strokeWidth={1.75} className="qn-group-icon" data-kind={target.kind} aria-hidden />}
+                    <h2 className="ml-1.5 min-w-0 flex-1 truncate"><ProjectOrigin target={target} /></h2>
+                    <span className="qn-group-count px-3">{rows.length}</span>
+                  </div>
+                  <SortableList items={rows} itemKey={(project) => project.id} disabled={searching || !desktopId}
+                    label={t('{name} 的项目', { name: target.name })} onMove={(from, to) => desktopId && placeWorkspaceProject(desktopId, rows, from, to)}>
+                    {(project) => <WorkspaceProjectRow project={project} target={target} sortable={!searching && rows.length > 1}
+                      onOpen={() => void showWorkspaceProject(project)} />}
+                  </SortableList>
+                </section>
+              )) : (
+                <Empty>
+                  {searching ? t('没有匹配的项目。') : activeProjectTarget === null ? t('在目标中选择或添加项目。') : t('此连接下暂无项目。')}
+                </Empty>
+              )
+            )}
+            {(!isSessions || groups.length > 0) && (
+              <button type="button" className="qn-text-action" onClick={isSessions ? () => { setQuery(''); setTab('projects') } : showTargets}>
+                {isSessions ? t('从其他项目打开对话') : t('管理目标与项目')}<ChevronRight size={15} aria-hidden />
+              </button>
+            )}
+          </div>
         </>
       )}
     </PullToRefresh>

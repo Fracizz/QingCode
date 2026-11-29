@@ -89,7 +89,7 @@ describe('codex api', () => {
   })
 
   it('整份历史超限时缩小单页，按时间顺序恢复完整条目', async () => {
-    const oversize = new CodexRpcError('会话数据超过传输大小上限', -32000, 'response_too_large')
+    const oversize = new CodexRpcError('对话数据超过传输大小上限', -32000, 'response_too_large')
     const calls: Call[] = []
     const rpc = {
       request: async (method: string, params: { excludeTurns?: boolean; limit?: number; cursor?: string }) => {
@@ -133,7 +133,7 @@ describe('codex api', () => {
       },
     } as unknown as CodexRpcLike
 
-    await expect(readThread(rpc, 'long', () => current)).rejects.toThrow('已取消打开会话')
+    await expect(readThread(rpc, 'long', () => current)).rejects.toThrow('已取消打开对话')
     expect(calls.map((call) => call.method)).toEqual(['thread/read', 'thread/read', 'thread/turns/list'])
   })
 
@@ -243,7 +243,7 @@ describe('codex api', () => {
       name: 'Review', view: { items: [{ kind: 'agent', text: '检查通过' }] },
     })
     expect(calls).toEqual([{ method: 'thread/read', params: { threadId: 'child', includeTurns: false } }])
-    await expect(readSubagentThread(rpc, 'another')).rejects.toThrow('会话与所选会话不一致')
+    await expect(readSubagentThread(rpc, 'another')).rejects.toThrow('对话与所选对话不一致')
   })
 
   it('listModels 按游标翻页拼接', async () => {

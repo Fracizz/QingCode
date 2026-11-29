@@ -137,7 +137,7 @@ it('状态胶囊显示清单与后台任务，停止失败后可再次点击，�
     // 无操作几秒后收成单个图标，点一下重新展开。
     await act(() => vi.advanceTimersByTime(DOCK_COLLAPSE_MS))
     expect(dock()?.querySelectorAll('button')).toHaveLength(1)
-    await open('会话状态')
+    await open('对话状态')
     expect(dock()?.querySelectorAll('button')).toHaveLength(2)
     await open('后台任务（1）')
     const button = () => host.querySelector<HTMLButtonElement>('[aria-label="停止任务 构建"]')!

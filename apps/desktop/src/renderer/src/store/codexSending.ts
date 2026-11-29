@@ -155,7 +155,7 @@ export function createCodexSending({ get, set }: CodexStore, {
       updatePending(chat, (list) => list.filter((item) => item.id !== next.id))
     } catch (err) {
       if (pendingUser) removePendingUser(session.key, [chat.threadId], pendingUser.id)
-      pausePending(chat, friendlyError(err, pendingUser ? t('排队消息未发送') : t('压缩会话失败')))
+      pausePending(chat, friendlyError(err, pendingUser ? t('排队消息未发送') : t('压缩对话失败')))
     } finally {
       submitting.delete(key)
       if (!pendingUser) setCompacting(key, false)
@@ -235,7 +235,7 @@ export function createCodexSending({ get, set }: CodexStore, {
         return false
       }
       if (chatKey && changingParentThreads.has(chatKey)) {
-        report(t('正在更新该会话，请稍后重试'))
+        report(t('正在更新该对话，请稍后重试'))
         return false
       }
       const compactionStarting = !!(chatKey && context.compacting[chatKey])
@@ -267,7 +267,7 @@ export function createCodexSending({ get, set }: CodexStore, {
       const preview = (mode === 'immediate' || plan?.route === 'steer') && threadId ? pendingUser : undefined
       // 新会话要等 Agent 启动和 thread/start 返回才有 id，冷启动可能数秒；先给侧栏一个占位行。
       const draft: PendingDraftThread | undefined = !threadId && !options?.sideKey
-        ? { targetId, cwd: context.currentCwd, agent, title: trimmed.split('\n')[0]?.trim() || t('未命名会话') }
+        ? { targetId, cwd: context.currentCwd, agent, title: trimmed.split('\n')[0]?.trim() || t('未命名对话') }
         : undefined
       set({
         sending: true,
@@ -302,7 +302,7 @@ export function createCodexSending({ get, set }: CodexStore, {
         if (!session) throw new Error(t('{agent} 未就绪', { agent: agentLabel(agent) }))
         const previousConfig = context.sessions[key]?.openedConfig
         if (threadId && previousConfig && previousConfig.directory !== session.openedConfig?.directory) {
-          throw new Error(t('{agent} 配置目录已切换，请重新选择会话再发送', { agent: agentLabel(agent) }))
+          throw new Error(t('{agent} 配置目录已切换，请重新选择对话再发送', { agent: agentLabel(agent) }))
         }
         if (!threadId) {
           if (needsModels) {
@@ -340,7 +340,7 @@ export function createCodexSending({ get, set }: CodexStore, {
           if (!options?.sideKey) {
             rememberLocalThread(chatKey, targetId, {
               id: createdThreadId,
-              title: trimmed.split('\n')[0]?.trim() || t('未命名会话'),
+              title: trimmed.split('\n')[0]?.trim() || t('未命名对话'),
               preview: trimmed,
               cwd: created.thread.cwd || context.currentCwd || '',
               updatedAt: Date.now(),
@@ -403,7 +403,7 @@ export function createCodexSending({ get, set }: CodexStore, {
             await interruptAndWait(session, threadId, turnId)
             if (chatKey) replacing.delete(chatKey)
             if (get().sessions[key]?.state.threads[threadId]?.status === 'running') {
-              throw new Error(t('会话已开始另一轮，请检查后再发送'))
+              throw new Error(t('对话已开始另一轮，请检查后再发送'))
             }
           } catch (err) {
             if (!chat) throw err
@@ -539,7 +539,7 @@ export function createCodexSending({ get, set }: CodexStore, {
         await interruptAndWait(session, chat.threadId, turnId)
         replacing.delete(key)
         if (get().sessions[session.key]?.state.threads[chat.threadId]?.status === 'running') {
-          throw new Error(t('会话已开始另一轮，请检查后再发送'))
+          throw new Error(t('对话已开始另一轮，请检查后再发送'))
         }
         stopped = true
         addPendingUser(session.key, chat.threadId, pendingUser)
@@ -600,7 +600,7 @@ export function createCodexSending({ get, set }: CodexStore, {
         if (mode === 'continue') {
           // 只分叉到最后一个已结束的轮次，不带入原会话正在执行的工作。
           const lastTurn = session.state.threads[chat.threadId]?.turns?.filter((turn) => turn.outcome).at(-1)
-          if (!lastTurn) throw new Error(t('当前还没有已结束的一轮，可用「新会话开始」'))
+          if (!lastTurn) throw new Error(t('当前还没有已结束的一轮，可用「新对话开始」'))
           ;({ thread } = await forkThread(session.rpc, chat.threadId, lastTurn.id))
           // 分支会复制原标题，自动加 (n) 后缀区分；改名失败不影响发送。
           const title = thread?.id ? forkedThreadTitle(get(), chat.targetId, chat.agent, chat.threadId) : null
@@ -612,7 +612,7 @@ export function createCodexSending({ get, set }: CodexStore, {
         } else {
           ;({ thread } = await startThread(session.rpc, cwd ? { cwd } : {}))
         }
-        if (!thread?.id || thread.id === chat.threadId) throw new Error(t('未确认新会话已创建，排队消息已保留'))
+        if (!thread?.id || thread.id === chat.threadId) throw new Error(t('未确认新对话已创建，排队消息已保留'))
         const threadId = thread.id
         created = threadId
         submitting.add(pendingSendKey({ ...chat, threadId }))
@@ -624,7 +624,7 @@ export function createCodexSending({ get, set }: CodexStore, {
         if (!sideKey) {
           rememberLocalThread(pendingSendKey({ ...chat, threadId }), chat.targetId, {
             id: threadId,
-            title: thread.name || pendingUser.text.split('\n')[0]?.trim() || t('未命名会话'),
+            title: thread.name || pendingUser.text.split('\n')[0]?.trim() || t('未命名对话'),
             preview: thread.preview || pendingUser.text,
             cwd: thread.cwd || cwd || '',
             updatedAt: Date.now(),
@@ -646,7 +646,7 @@ export function createCodexSending({ get, set }: CodexStore, {
         return true
       } catch (err) {
         if (created && pendingUser) removePendingUser(session.key, [created], pendingUser.id)
-        const error = friendlyError(err, created ? t('新会话已创建但消息未发送，排队消息已保留') : t('新会话发送失败，排队消息已保留'))
+        const error = friendlyError(err, created ? t('新对话已创建但消息未发送，排队消息已保留') : t('新对话发送失败，排队消息已保留'))
         updatePending(chat, (list) => list.map((entry) => entry.id === id ? { ...entry, sending: false, error } : entry))
         if (created && sideKey) patchSide(sideKey, { error })
         else if (created && isMainChat(get(), { ...chat, threadId: created })) set({ error })
@@ -681,12 +681,12 @@ export function createCodexSending({ get, set }: CodexStore, {
       const session = initial.sessions[key]
       const view = session?.state.threads[threadId]
       if (!session?.opened || !view || openingAnotherChat(initial) || session.openedConfig?.directory !== configDirFor(targetId, agent)) {
-        set({ error: t('请先打开会话') })
+        set({ error: t('请先打开对话') })
         return false
       }
       if (initial.compacting[chatKey] || initial.pendingSends[chatKey]?.some((item) => item.compact)) return false
       if (changingParentThreads.has(chatKey)) {
-        set({ error: t('正在更新该会话，请稍后重试') })
+        set({ error: t('正在更新该对话，请稍后重试') })
         return false
       }
       const quotas = useRateLimits.getState()
@@ -725,7 +725,7 @@ export function createCodexSending({ get, set }: CodexStore, {
         await startThreadCompaction(session.rpc, threadId)
         return true
       } catch (error) {
-        if (isMainChat(get(), chat)) set({ error: friendlyError(error, t('压缩会话失败')) })
+        if (isMainChat(get(), chat)) set({ error: friendlyError(error, t('压缩对话失败')) })
         return false
       } finally {
         submitting.delete(chatKey)

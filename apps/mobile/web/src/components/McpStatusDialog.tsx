@@ -27,7 +27,7 @@ export function McpStatusDialog({ agent, threadId, rpc, onClose }: {
       {error ? <Note tone="error" message={error} /> : servers === undefined ? (
         <p role="status" className="flex items-center gap-2 text-sm text-qn-muted"><LoadingIcon />{t('正在读取 MCP 服务状态…')}</p>
       ) : !servers?.length ? (
-        <p className="text-sm text-qn-muted">{servers ? t('当前会话没有 MCP 服务') : t('请先在此会话中发送一条消息')}</p>
+        <p className="text-sm text-qn-muted">{servers ? t('当前对话没有 MCP 服务') : t('请先在此对话中发送一条消息')}</p>
       ) : (
         <ul className="divide-y divide-qn-divider">
           {servers.map(({ name, status, toolCount, environmentId }) => (

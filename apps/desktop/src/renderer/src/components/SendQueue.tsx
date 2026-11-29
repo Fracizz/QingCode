@@ -35,7 +35,7 @@ function attachmentPreviews(input: readonly UserInput[], targetId: string, cwd: 
   })
 }
 
-const startAction = { mode: 'start', label: t('新会话开始'), Icon: MessageSquarePlus } as const
+const startAction = { mode: 'start', label: t('新对话开始'), Icon: MessageSquarePlus } as const
 const continueAction = { mode: 'continue', label: t('新对话继续'), Icon: GitBranch } as const
 const sideAction = { mode: 'side', label: t('侧边栏开始'), Icon: PanelRightOpen } as const
 
@@ -45,9 +45,9 @@ export function newThreadActions(agent: AgentKind) {
 }
 
 const destinationText = {
-  start: { title: t('新会话开始'), description: t('从空白会话开始，用这条消息作为第一条消息。'), submit: t('在新会话发送') },
+  start: { title: t('新对话开始'), description: t('从空白对话开始，用这条消息作为第一条消息。'), submit: t('在新对话发送') },
   continue: { title: t('新对话继续'), description: t('继承最后一个已结束轮次的上下文，在右侧打开分支并发送这条消息。'), submit: t('在侧边栏发送') },
-  side: { title: t('侧边栏开始'), description: t('在右侧打开空白侧边对话，用这条消息作为第一条消息；不继承本会话上下文，也不进入会话列表。'), submit: t('在侧边栏发送') },
+  side: { title: t('侧边栏开始'), description: t('在右侧打开空白侧边对话，用这条消息作为第一条消息；不继承本对话上下文，也不进入对话列表。'), submit: t('在侧边栏发送') },
 }
 
 export function SendQueue({
@@ -137,7 +137,7 @@ export function SendQueue({
         <div className="flex items-center gap-1.5 text-qn-muted"><ListEnd size={14} /> {t('排队消息（{count}）', { count: pending.length })}</div>
         <ul className="qn-scroll mt-1 max-h-32 space-y-0.5 overflow-auto">
           {pending.map((item) => {
-            const text = item.compact ? t('压缩会话') : formatQueuedMessageText(item.text, item.input)
+            const text = item.compact ? t('压缩对话') : formatQueuedMessageText(item.text, item.input)
             const attachments = attachmentPreviews(item.input, chat.targetId, cwd)
             return (
               <li key={item.id} className="rounded-md bg-qn-elevated px-2">
@@ -254,11 +254,11 @@ export function SendQueue({
               {formatQueuedMessageText(moved.text, moved.input) || t('附件或技能')}
             </p>
           ) : <p className="text-qn-muted">{t('这条消息已离开队列。')}</p>}
-          {continuing && !canContinue && <p role="status" className="mt-2 text-ui-sm text-qn-warn">{t('当前会话不支持创建分支')}</p>}
+          {continuing && !canContinue && <p role="status" className="mt-2 text-ui-sm text-qn-warn">{t('当前对话不支持创建分支')}</p>}
           {continuing && canContinue && !hasFinishedTurn && (
-            <p role="status" className="mt-2 text-ui-sm text-qn-warn">{t('当前还没有已结束的一轮，可用「新会话开始」。')}</p>
+            <p role="status" className="mt-2 text-ui-sm text-qn-warn">{t('当前还没有已结束的一轮，可用「新对话开始」。')}</p>
           )}
-          <p className="mt-2 text-ui-sm text-qn-muted">{t('新会话按权限总控运行，不继承本会话单独设置的访问模式。')}</p>
+          <p className="mt-2 text-ui-sm text-qn-muted">{t('新对话按权限总控运行，不继承本对话单独设置的访问模式。')}</p>
         </Modal>
       )}
     </div>

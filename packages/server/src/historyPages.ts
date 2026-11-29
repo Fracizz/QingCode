@@ -7,7 +7,7 @@ const MAX_PAGE_LIMIT = 100
 const SNAPSHOT_MS = 15_000
 
 function invalidCursor(): never {
-  throw new AgentRpcError(-32602, '历史分页游标无效，请重新打开会话')
+  throw new AgentRpcError(-32602, '历史分页游标无效，请重新打开对话')
 }
 
 function encodeCursor(scope: string, id: string): string {

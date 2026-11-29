@@ -52,7 +52,7 @@ export function AgentPicker({ targetId, agent, locked }: { targetId: string | nu
         </button>
       </MenuTrigger>
       <MenuContent side="top" className="qn-chat-float w-72">
-        <MenuLabel>{t('新会话使用的 Agent')}</MenuLabel>
+        <MenuLabel>{t('新对话使用的 Agent')}</MenuLabel>
         {visible.map((item) => {
           const status = statuses?.[item]
           return (

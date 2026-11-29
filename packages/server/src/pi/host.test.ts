@@ -590,7 +590,7 @@ describe('PiHost（v2 JSON-RPC 外观）', () => {
     state.cancelSwitch = true
     host.handleClientMessage(1, { id: 1, method: 'thread/resume', params: { threadId: 'fake-session' } })
     await flush()
-    expect(responseFor(sent, 1)?.error).toMatchObject({ message: '切换到 pi 历史会话失败' })
+    expect(responseFor(sent, 1)?.error).toMatchObject({ message: '切换到 pi 历史对话失败' })
     expect(state.commands).toEqual(['switch_session'])
     expect(state.closed).toBe(true)
 
@@ -605,7 +605,7 @@ describe('PiHost（v2 JSON-RPC 外观）', () => {
 
     host.handleClientMessage(1, { id: 4, method: 'thread/read', params: { threadId: 'missing' } })
     await flush()
-    expect(responseFor(sent, 4)?.error).toMatchObject({ message: '未找到 pi 会话' })
+    expect(responseFor(sent, 4)?.error).toMatchObject({ message: '未找到 pi 对话' })
     expect(rpcOptions).toHaveLength(2)
     host.shutdown()
   })

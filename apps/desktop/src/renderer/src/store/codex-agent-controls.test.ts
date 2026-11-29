@@ -243,7 +243,7 @@ describe('分支重发', () => {
     expect(calls()[0]?.params).toEqual({ threadId, lastTurnId: 'turn-1' })
     expect(calls()[1]?.params).toMatchObject({ threadId: 'branch', input })
     expect(useCodex.getState().currentThreadId).toBe('branch')
-    expect(useCodex.getState().notice).toContain('原会话保留')
+    expect(useCodex.getState().notice).toContain('原对话保留')
     expect(view()?.items.map((item) => item.id)).toEqual(['u1', 'a1', 'u2', 'a2'])
   })
 
@@ -309,7 +309,7 @@ describe('文件回滚、后台任务与计划清单', () => {
     let fail = false
     answer((msg) => {
       if (msg.method === 'qingcode/backgroundTasks/list') return { result: { tasks: fail ? [] : [task] } }
-      if (msg.method === 'qingcode/backgroundTasks/stop' && fail) return { error: { code: -32602, message: '该会话没有运行中的后台任务' } }
+      if (msg.method === 'qingcode/backgroundTasks/stop' && fail) return { error: { code: -32602, message: '该对话没有运行中的后台任务' } }
       return undefined
     })
     await useCodex.getState().refreshBackgroundTasks(chat())

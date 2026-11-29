@@ -20,3 +20,23 @@
 @import "./styles/usage.css";
 @import "./styles/workspace-dialogs.css";
 @import "./styles/quota.css";
+
+.qn-archive-action {
+  background: var(--color-qn-archive);
+  color: var(--color-qn-archive-text);
+}
+
+.qn-archive-action .qn-sheet-action-icon {
+  background: color-mix(in srgb, var(--color-qn-archive-text) 5%, transparent);
+  color: inherit;
+}
+
+.qn-archive-action:enabled:active {
+  background: var(--color-qn-archive-active);
+}
+
+@media (hover: hover) {
+  .qn-archive-action:enabled:hover {
+    background: var(--color-qn-archive-active);
+  }
+}

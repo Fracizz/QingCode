@@ -48,7 +48,7 @@ export async function readConversationMarkdown({ rpc, threadId, view, title, age
   while (earlier) {
     if (!rpc) throw new Error(t('请先连接当前 Agent'))
     const key = 'items' in earlier ? JSON.stringify([earlier.turn.id, earlier.items]) : JSON.stringify([earlier.turns])
-    if (cursors.has(key)) throw new Error(t('会话历史分页未前进，请重试'))
+    if (cursors.has(key)) throw new Error(t('对话历史分页未前进，请重试'))
     cursors.add(key)
     const page = await readThreadHistoryPage(rpc, threadId, earlier, isCurrent)
     pages.push(messagesOf(loadThread(emptyState(), { id: threadId, turns: page.turns }).threads[threadId]!.items))
@@ -73,7 +73,7 @@ export async function readConversationMarkdown({ rpc, threadId, view, title, age
 export async function readConversationDirectory(rpc: CodexRpcLike | undefined, threadId: string): Promise<string | null> {
   if (!rpc) throw new Error(t('请先连接当前 Agent'))
   const { thread } = await rpc.request('thread/read', { threadId, includeTurns: false })
-  if (thread?.id !== threadId) throw new Error(t('返回的会话与所选会话不一致，请重试'))
+  if (thread?.id !== threadId) throw new Error(t('返回的对话与所选对话不一致，请重试'))
   const path = thread.path
   if (typeof path !== 'string' || !path) return null
   const driveRoot = /^(?:\\\\\?\\)?[a-z]:[\\/]/i.exec(path)?.[0]

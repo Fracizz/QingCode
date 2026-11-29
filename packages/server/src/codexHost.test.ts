@@ -122,7 +122,7 @@ describe('Codex 历史回包', () => {
       await host.open({ codexPath: fakeCodex })
       await expect(request('large', 'thread/resume', {
         threadId: 'thread', ...params,
-      })).resolves.toMatchObject({ error: { message: '会话数据超过传输大小上限', data: 'response_too_large' } })
+      })).resolves.toMatchObject({ error: { message: '对话数据超过传输大小上限', data: 'response_too_large' } })
       await expect(request('next', 'thread/read', { threadId: 'thread' })).resolves.toHaveProperty('result.threadId', 'thread')
     } finally {
       host.shutdown()

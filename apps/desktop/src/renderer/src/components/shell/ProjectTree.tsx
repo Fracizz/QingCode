@@ -328,7 +328,7 @@ function ProjectRow({
       >
         <ProjectInitial name={project.name} />
         <span className="min-w-0 flex-1 truncate" title={project.name}>{project.name}</span>
-        {hasActiveSessions && <StatusDot className="bg-qn-brand" title={t('有活动会话')} />}
+        {hasActiveSessions && <StatusDot className="bg-qn-brand" title={t('有活动对话')} />}
         {pinned && <Pin size={11} className="shrink-0 text-qn-dim" aria-label={t('已置顶')} />}
         {sortProps && (
           <span title={t('拖动排序，或按 Alt+↑ / Alt+↓ 移动')} className="hidden h-7 w-5 shrink-0 items-center justify-center text-qn-muted group-focus-visible:flex group-hover:flex">
@@ -404,7 +404,7 @@ function ProjectRow({
               {t('添加项目')}
             </MenuItem>
             <MenuItem icon={<ChevronsDownUp size={14} />} onSelect={() => collapseAll(host.targetId)}>
-              {t('收起全部会话')}
+              {t('收起全部对话')}
             </MenuItem>
             <MenuItem icon={<ChevronUp size={14} />} onSelect={host.onCollapseTarget}>
               {t('折叠此主机')}
@@ -412,7 +412,7 @@ function ProjectRow({
             </>}
           </MenuContent>
         </Menu>
-        <IconButton label={t('在此项目新建会话')} className="h-7 w-7" onClick={onNewDraft}>
+        <IconButton label={t('在此项目新建对话')} className="h-7 w-7" onClick={onNewDraft}>
           <SquarePen size={14} />
         </IconButton>
       </span>
@@ -538,12 +538,12 @@ function ThreadList({ project, active, runningFirst, reveal, onActivate, onNewDr
   }, [reveal, active, currentKey, threads, threadsLoading, targetId, cwd])
 
   return (
-    <div ref={listRef} role="group" aria-label={t('{name}会话列表', { name: project.name })} tabIndex={-1} className="flex flex-col gap-0.5 pt-0.5 pb-1.5">
+    <div ref={listRef} role="group" aria-label={t('{name}对话列表', { name: project.name })} tabIndex={-1} className="flex flex-col gap-0.5 pt-0.5 pb-1.5">
       {pendingDraft && <PendingThreadRow title={pendingDraft.title} />}
 
       {threadsLoading && threads.length === 0 && !pendingDraft && (
         <div className="py-1.5 pl-(--qn-tree-title-start)">
-          <Spinner label={t('加载会话…')} />
+          <Spinner label={t('加载对话…')} />
         </div>
       )}
 
@@ -553,7 +553,7 @@ function ThreadList({ project, active, runningFirst, reveal, onActivate, onNewDr
           className="flex min-h-8 w-full items-center rounded-lg py-0.5 pl-(--qn-tree-title-start) text-left text-[length:var(--qn-session-font-size)] leading-tight text-qn-muted hover:bg-qn-hover hover:text-qn-text"
           onClick={onNewDraft}
         >
-          {t('暂无会话，开始一个')}
+          {t('暂无对话，开始一个')}
         </button>
       )}
 
@@ -577,7 +577,7 @@ function ThreadList({ project, active, runningFirst, reveal, onActivate, onNewDr
           aria-expanded={showAll}
           onClick={() => setShowAll(projectId, !showAll)}
         >
-          {showAll ? t('收起会话') : t('显示其余 {count} 个会话', { count: remaining })}
+          {showAll ? t('收起对话') : t('显示其余 {count} 个对话', { count: remaining })}
         </button>
       )}
 
@@ -592,7 +592,7 @@ function ThreadList({ project, active, runningFirst, reveal, onActivate, onNewDr
         />
       )}
       {threadsError && threadsError === openError && (
-        <div className="py-1 pl-(--qn-tree-title-start) text-[length:var(--qn-session-detail-font-size)] leading-tight text-qn-muted">{t('会话列表不可用')}</div>
+        <div className="py-1 pl-(--qn-tree-title-start) text-[length:var(--qn-session-detail-font-size)] leading-tight text-qn-muted">{t('对话列表不可用')}</div>
       )}
     </div>
   )

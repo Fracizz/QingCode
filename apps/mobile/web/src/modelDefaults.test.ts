@@ -47,7 +47,7 @@ it('普通新会话沿用最近确认发送的模型和推理强度', async () =
     state().setModelPrefs('local', 'codex', earlier, 't-demo')
     state().setModelPrefs('local', 'codex', queued, 'another-thread')
     expect(prefs(null).model).toBeNull()
-    await expect(advance(state().send('继续旧会话'))).resolves.toBe(true)
+    await expect(advance(state().send('继续旧对话'))).resolves.toBe(true)
     expect(prefs(null)).toEqual(earlier)
 
     state().setModelPrefs('local', 'codex', queued, 't-demo')
@@ -69,7 +69,7 @@ it('普通新会话沿用最近确认发送的模型和推理强度', async () =
     const id = state().selectedThreadId!
     expect(id).not.toBe('t-demo')
     expect(prefs(id)).toMatchObject(queued)
-    await expect(advance(state().send('新会话'))).resolves.toBe(true)
+    await expect(advance(state().send('新对话'))).resolves.toBe(true)
     const sends = rpc.mock.calls.flatMap(([, method, value]) => {
       const msg = (value as { msg?: { method: string; params: unknown } })?.msg
       return method === 'codex.send' && msg?.method === 'turn/start' ? [msg.params] : []

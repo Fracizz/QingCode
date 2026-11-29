@@ -279,7 +279,7 @@ it('消息操作菜单可引用、复制纯文本或 Markdown，自己的消息�
     expect(host.querySelector('dialog')).toBeNull()
     const onResend = vi.fn().mockResolvedValue(true)
     await act(() => root.render(<MessageItem item={{ kind: 'user', id: 'own', text }} onQuote={onQuote} onResend={onResend}
-      resendNote="将从上一轮分出新会话发送，原会话保留。" />))
+      resendNote="将从上一轮分出新对话发送，原对话保留。" />))
     // 与电脑版一致：气泡下常驻复制、编辑。
     expect(buttons().map((button) => button.getAttribute('aria-label'))).toEqual(['复制消息', '编辑消息'])
     await act(async () => buttons()[0]!.click())
@@ -287,7 +287,7 @@ it('消息操作菜单可引用、复制纯文本或 Markdown，自己的消息�
     expect(useToasts.getState().items).toMatchObject([{ message: '已复制', tone: 'ok' }])
     // 不改内容也能提交，即原样重发；分支重发显示说明和对应按钮文案。
     await act(() => buttons()[1]!.click())
-    expect(host.textContent).toContain('将从上一轮分出新会话发送，原会话保留。')
+    expect(host.textContent).toContain('将从上一轮分出新对话发送，原对话保留。')
     expect(action('在新分支发送').disabled).toBe(false)
     // host 未挂到文档上，jsdom 不会因点击提交按钮触发表单提交，直接派发 submit。
     await act(async () => { host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })

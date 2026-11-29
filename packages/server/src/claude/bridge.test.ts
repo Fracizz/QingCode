@@ -105,7 +105,7 @@ function harness(options: {
     broadcastEvt: (name, payload) => events.push({ name, payload }),
     log: () => {},
   }
-  const oldSession = { sessionId: 'old-1', summary: '历史会话', cwd: '/work', lastModified: 1_700_000_000_000 }
+  const oldSession = { sessionId: 'old-1', summary: '历史对话', cwd: '/work', lastModified: 1_700_000_000_000 }
   const deps: ClaudeDeps = {
     query: (params) => {
       const query = new FakeQuery(params.prompt, params.options)
@@ -612,12 +612,12 @@ describe('ClaudeBridge 端到端（假 query 工厂）', () => {
       thread: { id: 'old-1', cwd: '/work', turns: [{ status: 'completed' }] },
     })
     request(h, 'missing', 'thread/read', { threadId: 'missing' })
-    expect((await response(h, 'missing')).error).toMatchObject({ message: '未找到 Claude 会话' })
+    expect((await response(h, 'missing')).error).toMatchObject({ message: '未找到 Claude 对话' })
     expect(h.queries).toHaveLength(0)
   })
 
   it('open / thread / turn / delta / approval / completed / interrupt / attach', async () => {
-    const sessionInfos = [{ sessionId: 'old-1', summary: '历史会话', cwd: '/work', lastModified: 1_700_000_000_000 }]
+    const sessionInfos = [{ sessionId: 'old-1', summary: '历史对话', cwd: '/work', lastModified: 1_700_000_000_000 }]
     const h = harness({ listSessions: async () => sessionInfos })
     const opened = await h.bridge.open({})
     expect(opened.initialize).toEqual({ userAgent: 'claude-bridge/2.1.331' })
@@ -638,7 +638,7 @@ describe('ClaudeBridge 端到端（假 query 工厂）', () => {
     const startedThread = await response(h, 'r-start')
     const threadId = ((startedThread.result as Json).thread as Json).id as string
     expect(threadId).toBeTypeOf('string')
-    sessionInfos.push({ sessionId: threadId, summary: '新会话', cwd: '/work', lastModified: Date.now() })
+    sessionInfos.push({ sessionId: threadId, summary: '新对话', cwd: '/work', lastModified: Date.now() })
 
     request(h, 'r-turn', 'turn/start', {
       threadId,
@@ -1594,7 +1594,7 @@ describe('Claude 的 qingcode 方法', () => {
       // 侧聊没有后台任务列表，停止时应一并结束任务。
       expect(h.queries[0]!.options?.perTaskStopAffordance).toBeUndefined()
       expect((await call(h, 'rewind', 'qingcode/files/rewind', { threadId, turnId: 't', dryRun: true })).error?.message)
-        .toBe('临时会话不支持回滚文件')
+        .toBe('临时对话不支持回滚文件')
     } finally {
       h.bridge.shutdown()
     }

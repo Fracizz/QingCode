@@ -20,10 +20,10 @@ const statuses: Record<ScheduleRunStatus, string> = {
 }
 const reasons: Record<ScheduleRunReason, string> = {
   agentUnavailable: t('Agent 无法启动'), profileChanged: t('Agent 配置已变化，请重新保存任务'),
-  projectUnavailable: t('项目目录不可用，任务已暂停'), startFailed: t('无法启动定时会话'),
+  projectUnavailable: t('项目目录不可用，任务已暂停'), startFailed: t('无法启动定时对话'),
   permissionsUnavailable: t('Codex 未确认只读权限，提示词未发送'),
   timeout: t('运行超时'), agentExited: t('Agent 已退出'), daemonRestarted: t('目标服务已重启'),
-  turnFailed: t('会话运行出错'), busy: t('目标上有另一项定时任务在运行'),
+  turnFailed: t('对话运行出错'), busy: t('目标上有另一项定时任务在运行'),
 }
 
 function scheduleCall<M extends keyof ScheduleMethods>(
@@ -183,8 +183,8 @@ export function SchedulePanel({ targetId, cwd }: { targetId: string; cwd: string
         </div>}>
         <p className="text-qn-text">{confirmation.task.name}</p>
         <p className="mt-2 text-qn-muted">{confirmation.action === 'delete'
-          ? t('删除会移除任务及运行记录，已有 Agent 会话仍可在项目中查看。')
-          : t('本次会创建一个新会话，并消耗你的 Agent 额度。')}</p>
+          ? t('删除会移除任务及运行记录，已有 Agent 对话仍可在项目中查看。')
+          : t('本次会创建一个新对话，并消耗你的 Agent 额度。')}</p>
         {confirmation.action === 'runNow' && confirmation.task.agent === 'pi' && <p className="mt-2 text-qn-warn">{t('pi 没有逐次审批，工具按 pi 自身配置执行。')}</p>}
         {actionError && <p role="alert" className="mt-2 text-qn-danger">{actionError}</p>}
       </Modal>}
@@ -263,7 +263,7 @@ function ScheduleEditor({ task, targetId, cwd, onClose, onSave }: {
     : agent === 'claude' ? t('Claude 使用计划模式。') : t('pi 没有逐次审批，工具按 pi 自身配置执行。')
 
   return <Modal title={task ? t('编辑定时任务') : t('新建定时任务')} onClose={saving ? undefined : onClose}
-    description={t('每次运行会在目标机创建新会话，并消耗你的 Agent 额度。')}
+    description={t('每次运行会在目标机创建新对话，并消耗你的 Agent 额度。')}
     footer={<div className="flex justify-end gap-2">
       <button type="button" className="qn-button-subtle" disabled={saving} onClick={onClose}>{t('取消')}</button>
       <button type="submit" form="qn-schedule-form" className="qn-button" disabled={!canSave}>{t('保存')}</button>
@@ -341,7 +341,7 @@ function HistoryDialog({ targetId, cwd, task, close }: {
         {run.threadId && <button type="button" className="qn-button-subtle inline-flex items-center gap-1.5" onClick={() => {
           close()
           void useCodex.getState().openThread(run.threadId!, run.agent)
-        }}><CalendarClock size={14} />{t('打开会话')}</button>}
+        }}><CalendarClock size={14} />{t('打开对话')}</button>}
       </li>)}
     </ul>
   </Modal>

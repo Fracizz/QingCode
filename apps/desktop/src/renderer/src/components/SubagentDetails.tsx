@@ -98,9 +98,9 @@ function AgentRecord({ entry, live, rpc, renderItem, Markdown }: {
           </ol>
         </details>
       )}
-      {threadId && <section className="space-y-2 border-t border-qn-border pt-3" aria-label={t('子会话记录')}>
+      {threadId && <section className="space-y-2 border-t border-qn-border pt-3" aria-label={t('子对话记录')}>
         <div className="flex items-center justify-between gap-2">
-          <h4 className="text-ui-sm font-medium text-qn-muted">{items.length ? t('子会话记录 · {count} 条', { count: items.length }) : t('子会话记录')}</h4>
+          <h4 className="text-ui-sm font-medium text-qn-muted">{items.length ? t('子对话记录 · {count} 条', { count: items.length }) : t('子对话记录')}</h4>
           <IconButton label={t('刷新记录')} size="sm" disabled={!rpc || reading} onClick={refreshHistory}>
             <RefreshIcon loading={reading} />
           </IconButton>
@@ -108,8 +108,8 @@ function AgentRecord({ entry, live, rpc, renderItem, Markdown }: {
         {reading && <Spinner label={t('正在读取子代理记录…')} />}
         {error && <ErrorNote message={error} />}
         {turnError && <ErrorNote message={turnError} />}
-        {!rpc && <p className="text-ui-sm text-qn-muted">{t('会话连接暂不可用。')}</p>}
-        {!items.length && !reading && !error && rpc && <p className="text-ui-sm text-qn-muted">{t('暂无子会话记录。')}</p>}
+        {!rpc && <p className="text-ui-sm text-qn-muted">{t('对话连接暂不可用。')}</p>}
+        {!items.length && !reading && !error && rpc && <p className="text-ui-sm text-qn-muted">{t('暂无子对话记录。')}</p>}
         {(items.length > limit || rpc && view?.historyCursor) && (
           <button type="button" className="qn-button" disabled={reading || loadingEarlier} onClick={() => void showEarlier()}>
             {loadingEarlier ? t('正在加载更早记录…') : t('查看更早记录')}
@@ -173,7 +173,7 @@ export function SubagentLauncher({ entries, threads, rpc, ...renderers }: {
               </SubagentRpcContext.Provider>
             </div>
           </div>
-        ) : <EmptyState>{t('当前会话暂无子代理。')}</EmptyState>}
+        ) : <EmptyState>{t('当前对话暂无子代理。')}</EmptyState>}
       </PopoverContent>
     </PopoverRoot>
   )

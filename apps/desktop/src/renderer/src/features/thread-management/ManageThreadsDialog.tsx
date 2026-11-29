@@ -109,18 +109,18 @@ export function ManageThreadsDialog({ project, targetName, onClose, restoreFocus
             <span role="status" className="text-ui-sm text-qn-muted">
               {archiving ? t('正在归档…') : t('已选择 {count} 个对话', { count: selection.length })}
             </span>
-            <button type="button" className="qn-button-subtle inline-flex items-center gap-1.5 disabled:opacity-55" disabled={!canSelect || !selection.length} onClick={() => void archive()}>
+            <button type="button" className="qn-button-subtle qn-archive-action inline-flex items-center gap-1.5 disabled:opacity-55" disabled={!canSelect || !selection.length} onClick={() => void archive()}>
               <Archive size={14} aria-hidden /> {t('批量归档')}
             </button>
           </div>
         </div>
       )}
     >
-      {archived > 0 && <p role="status" className="mb-2 text-qn-muted">{t('已归档 {count} 个对话，可从「已归档会话」恢复。', { count: archived })}</p>}
+      {archived > 0 && <p role="status" className="mb-2 text-qn-muted">{t('已归档 {count} 个对话，可从「已归档对话」恢复。', { count: archived })}</p>}
       <ErrorNote message={batchError ?? (failures.size ? t('{count} 个对话归档失败，请查看原因后重试。', { count: failures.size }) : null)} />
       {!ready && <EmptyState>{t('连接此目标后即可批量管理对话。')}</EmptyState>}
       {ready && <ErrorNote message={list?.error ?? null} onRetry={archiving ? undefined : () => void refreshThreads({ targetId, cwd })} />}
-      {ready && loading && !rows.length && <div className="py-5"><Spinner label={t('加载会话…')} /></div>}
+      {ready && loading && !rows.length && <div className="py-5"><Spinner label={t('加载对话…')} /></div>}
       {ready && !loading && !list?.error && !rows.length && <EmptyState>{t('此项目没有可管理的对话。')}</EmptyState>}
       <ul className="divide-y divide-qn-border">
         {rows.map((thread) => {

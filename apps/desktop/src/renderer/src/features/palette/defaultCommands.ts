@@ -126,9 +126,9 @@ export function defaultCommands<S extends string = string>(deps: DefaultCommandD
   push(
     deps.newThread && {
       id: 'thread.new',
-      title: t('新建会话'),
-      category: t('会话'),
-      keywords: ['new thread', 'new chat', '新对话', '新建会话', 'new session', '会话', 'session'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+      title: t('新建对话'),
+      category: t('对话'),
+      keywords: ['new thread', 'new chat', '新对话', '新建对话', 'new session', '对话', 'session'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
       shortcut: 'Ctrl+N',
       run: deps.newThread,
     },
@@ -137,8 +137,8 @@ export function defaultCommands<S extends string = string>(deps: DefaultCommandD
     deps.interrupt && {
       id: 'thread.interrupt',
       title: t('中断当前回复'),
-      category: t('会话'),
-      keywords: ['interrupt', 'stop', '停止', '中断当前回复', 'stop current reply', '会话', 'session'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+      category: t('对话'),
+      keywords: ['interrupt', 'stop', '停止', '中断当前回复', 'stop current reply', '对话', 'session'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
       ...(deps.canInterrupt ? { when: deps.canInterrupt } : {}),
       run: deps.interrupt,
     },

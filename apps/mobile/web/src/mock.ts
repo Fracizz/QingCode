@@ -294,7 +294,7 @@ export class MockNativePort implements NativePort {
         {
           id: 't-demo',
           preview: '帮我看看这个项目',
-          name: '示例会话',
+          name: '示例对话',
           cwd: 'D:\\code\\qingcode-next',
           updatedAt: Math.floor(Date.now() / SECOND),
         },
@@ -313,7 +313,7 @@ export class MockNativePort implements NativePort {
         {
           id: 'c-demo',
           preview: '用 Claude 审查一下改动',
-          name: 'Claude 示例会话',
+          name: 'Claude 示例对话',
           cwd: 'D:\\code\\qingcode-next',
           updatedAt: Math.floor(Date.now() / SECOND) - 60,
         },
@@ -640,7 +640,7 @@ export class MockNativePort implements NativePort {
       case 'thread/archive':
       case 'thread/unarchive': {
         if (!threads.some((thread) => thread.id === threadId)) {
-          recv({ id, error: { code: -32602, message: '会话不存在' } })
+          recv({ id, error: { code: -32602, message: '对话不存在' } })
         } else {
           const archived = msg.method === 'thread/archive'
           this.writeStorage(archiveKey(threadId), archived ? '1' : null)
@@ -653,7 +653,7 @@ export class MockNativePort implements NativePort {
         const thread = threads.find((item) => item.id === threadId)
         const name = str(inner.name).trim()
         if (agent !== 'codex' || !thread || !name) {
-          recv({ id, error: { code: -32602, message: '无法重命名会话' } })
+          recv({ id, error: { code: -32602, message: '无法重命名对话' } })
         } else {
           thread.name = name
           recv({ id, result: {} })
@@ -679,7 +679,7 @@ export class MockNativePort implements NativePort {
       }
       case 'thread/fork': {
         if (agent !== 'codex') {
-          recv({ id, error: { code: -32601, message: '当前 Agent 不支持会话分支' } })
+          recv({ id, error: { code: -32601, message: '当前 Agent 不支持对话分支' } })
           return
         }
         const source = threads.find((entry) => entry.id === threadId)
@@ -725,7 +725,7 @@ export class MockNativePort implements NativePort {
       }
       case 'thread/compact/start': {
         if (active) {
-          recv({ id, error: { code: -32602, message: '当前无法压缩会话' } })
+          recv({ id, error: { code: -32602, message: '当前无法压缩对话' } })
           return
         }
         const item = { type: 'contextCompaction', id: `compact-${++this.counter}` }

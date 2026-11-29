@@ -7,7 +7,7 @@ export function assertTemporarySessionCanClose(session: {
   turnId: string | null
   preparingTurn: boolean
 }): void {
-  if (!session.meta.ephemeral) throw new AgentRpcError(-32602, '仅可结束临时会话')
+  if (!session.meta.ephemeral) throw new AgentRpcError(-32602, '仅可结束临时对话')
   if (session.turnId || session.preparingTurn) throw new AgentRpcError(-32602, '请先停止当前轮次')
 }
 

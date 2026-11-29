@@ -45,7 +45,7 @@ it.each([
   ['\\\\host\\share\\session.jsonl', '\\\\host\\share'],
   ['relative/session.jsonl', null],
   [null, null],
-])('按目标机路径格式读取 %s 的会话存储目录', async (path, directory) => {
+])('按目标机路径格式读取 %s 的对话存储目录', async (path, directory) => {
   const request = vi.fn().mockResolvedValue({ thread: { id: 'thread', path, cwd: '/work' } })
   await expect(readConversationDirectory({ request }, 'thread')).resolves.toBe(directory)
   expect(request).toHaveBeenCalledExactlyOnceWith('thread/read', { threadId: 'thread', includeTurns: false })

@@ -87,7 +87,7 @@ export function createAgentSessions({
     } catch (err) {
       if (isCurrent() && showsConversation(session) && get().selectedThreadId === threadId
         && get().sessions[session.key]?.transport === session.transport) {
-        set({ notice: friendlyError(err, t('暂时无法补齐会话历史，可再次打开会话')) })
+        set({ notice: friendlyError(err, t('暂时无法补齐对话历史，可再次打开对话')) })
       }
       return false
     }
@@ -326,7 +326,7 @@ export function createAgentSessions({
             const key = sendKey(address)
             const view = get().sessions[session.key]?.state.threads[threadId]
             // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
-            if (!loaded) pauseQueue(key, '未能确认会话状态，队列已暂停')
+            if (!loaded) pauseQueue(key, '未能确认对话状态，队列已暂停')
             // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
             else if (view?.status === 'error' || view?.activity === 'interrupted') pauseQueue(key, '上一轮未完成，队列已暂停')
           }))
@@ -342,9 +342,9 @@ export function createAgentSessions({
             patchSession(session.key, (value) => ({ ...value, linkInterrupted: true }), session)
             return
           }
-          patchSession(session.key, (value) => ({ ...value, opened: false, openError: t('会话连接已断开，操作时会尝试重新连接') }), session)
+          patchSession(session.key, (value) => ({ ...value, opened: false, openError: t('对话连接已断开，操作时会尝试重新连接') }), session)
           // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
-          for (const address of queued()) pauseQueue(sendKey(address), '会话连接未能恢复，队列已暂停')
+          for (const address of queued()) pauseQueue(sendKey(address), '对话连接未能恢复，队列已暂停')
         }
       }))
     },

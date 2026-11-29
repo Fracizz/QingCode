@@ -100,7 +100,7 @@ export interface RuntimeStatus {
 
 export const OVERSIZE_RESPONSE = {
   code: -32000,
-  message: '会话数据超过传输大小上限',
+  message: '对话数据超过传输大小上限',
   data: 'response_too_large',
 }
 
