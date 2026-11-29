@@ -303,8 +303,12 @@
 
 .qn-quota-list { --qn-card-divider-strength: 13%; }
 
-:root[data-theme="light"] :is(.qn-list-plain, .qn-quota-list) {
+:root[data-theme="light"] .qn-quota-list {
   --qn-card-divider-strength: 20%;
+}
+
+:root[data-theme="light"] .qn-list-plain {
+  --qn-card-divider-strength: 17%;
 }
 
 :where(.qn-list-plain, .qn-list-plain > .qn-sortable) > .qn-sortable-item + .qn-sortable-item {

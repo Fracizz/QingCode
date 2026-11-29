@@ -255,6 +255,8 @@ button.qn-file-change-path .qn-file-change-name { text-decoration: underline; te
   color: var(--color-qn-muted);
 }
 
+.qn-turn-interrupted { flex-wrap: wrap; column-gap: 12px; }
+
 /* 停止标记用淡圆底 + 实心小方块：线框方块在中文旁像「口」字，亮色又太抢眼，这样保持低调但可辨认。 */
 .qn-turn-interrupted-icon {
   display: inline-grid;

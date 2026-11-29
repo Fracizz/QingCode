@@ -75,6 +75,66 @@ it('会话菜单收起后，在顶栏显示复制进度、成功和失败', asyn
   }
 })
 
+it('只为当前中断提供继续按钮，点击后保留输入框草稿', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const initial = useCodex.getState()
+  const initialTargets = useTargets.getState()
+  const targetId = 'local'
+  const agent = 'codex'
+  const key = sessionKey(targetId, agent)
+  const transport = new BackendCodexTransport(targetId, agent)
+  const rpc = new CodexRpc(transport)
+  const send = vi.fn(async () => true)
+  const stopped = { outcome: 'interrupted' as const, startedAtMs: null, durationMs: null }
+  const view: ThreadView = {
+    id: 'thread', status: 'error', activity: 'interrupted', activeTurnId: null, pendingApprovals: [],
+    items: [{ kind: 'user', id: 'first', text: '第一轮' }, { kind: 'user', id: 'second', text: '第二轮' }],
+    turns: [{ id: 'old', ...stopped, itemIds: ['first'] }, { id: 'latest', ...stopped, itemIds: ['second'] }],
+  }
+  const setView = (thread: ThreadView) => useCodex.setState({
+    sessions: { [key]: {
+      key, targetId, agent, rpc, transport, state: { threads: { [view.id]: thread } },
+      threadsAwaitingResume: new Set(), opened: true, openedConfig: null,
+      opening: false, openError: null, openFailure: null, agentVersion: null, lastSeq: null,
+    } },
+  })
+  useCodex.setState({ currentTargetId: targetId, currentAgent: agent, currentThreadId: view.id, send })
+  setView(view)
+  useTargets.setState({ states: { [targetId]: { id: targetId, state: 'ready' } } })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const continueButtons = () => [...host.querySelectorAll('button')].filter((button) => button.textContent === '继续')
+  try {
+    await act(() => root.render(<TooltipProvider><ChatPanel onConnect={() => {}} onAddTarget={() => {}} /></TooltipProvider>))
+    expect(continueButtons()).toHaveLength(1)
+    expect(host.textContent!.indexOf('第二轮')).toBeLessThan(host.textContent!.indexOf('继续'))
+    const input = host.querySelector('textarea')!
+    await act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, '未发送的草稿')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(() => useTargets.setState({ states: {} }))
+    expect(continueButtons()[0]?.disabled).toBe(true)
+    await act(() => continueButtons()[0]?.click())
+    expect(send).not.toHaveBeenCalled()
+    await act(() => useTargets.setState({ states: { [targetId]: { id: targetId, state: 'ready' } } }))
+    await act(() => continueButtons()[0]?.click())
+    expect(send).toHaveBeenCalledExactlyOnceWith('继续', { targetId, agent, threadId: view.id })
+    expect(input.value).toBe('未发送的草稿')
+    await act(() => setView({ ...view, status: 'running', activity: 'running', activeTurnId: 'next' }))
+    expect(continueButtons()).toHaveLength(0)
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    rpc.dispose()
+    transport.dispose()
+    useCodex.setState(initial, true)
+    useTargets.setState(initialTargets, true)
+    vi.unstubAllGlobals()
+  }
+})
+
 it('提问提交期间禁用表单，发送失败后保留答案以便重试', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })

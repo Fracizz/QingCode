@@ -3,7 +3,7 @@ import { ArrowDown, FolderGit2, ImagePlus, Monitor, Server } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import type { CodexRpcLike, ItemView, ThreadView } from '@qn/codex-client'
 import { AGENT_CAPABILITIES, availablePromptSuggestion, branchPoint, collectSubagents, DRAFT_THREAD_ID,
-  sessionAccessOptions, t, translateMessage,
+  latestStoppedEntryKey, sessionAccessOptions, t, translateMessage,
   canReviseMessage, revisionNote, turnOpeningMessages, turnSteerBlock } from '@qn/codex-client'
 import { sideChatExcerpt } from '../lib/annotations'
 import { agentLabel, sessionKey } from '../lib/agents'
@@ -25,7 +25,7 @@ import { ChatCommandDialogs, useChatCommands } from './ChatCommands'
 import { BackgroundTasksPanel } from './BackgroundTasksPanel'
 import { Composer } from './Composer'
 import { LoadingIcon } from './LoadingIcon'
-import { MessageItem, ReplyMarkdown, TurnProgress } from './MessageItem'
+import { MessageItem, ReplyMarkdown, TurnProgress, TurnStopped } from './MessageItem'
 import { ContextRing, ModelPicker } from './ModelPicker'
 import { PlanPanel } from './PlanPanel'
 import { RewindDialog } from './RewindDialog'
@@ -154,11 +154,16 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
   })
   const showProgress = approvals.length === 0 && !openError
     && (running ? needsTurnProgress(view, visibleFlow) : hasPendingSubmission(items, !!sendingMessage || sendingQueued))
-  const empty = items.length === 0 && flow.length === 0 && approvals.length === 0 && !running && !showProgress
+  const currentStopKey = interrupted ? latestStoppedEntryKey(flow, view?.turns) : undefined
+  const empty = items.length === 0 && flow.length === 0 && approvals.length === 0 && !running && !showProgress && !interrupted
   const sendAndFollow: typeof send = (text, options) => {
     scrollToBottom()
     return send(text, options)
   }
+  const continueAction = interrupted && messageChat ? {
+    disabled: targetState !== 'ready' || !opened || !!openError || !!openingThread || sending || queued || compacting || approvals.length > 0,
+    onClick: () => void sendAndFollow(t('继续'), messageChat),
+  } : undefined
 
   const { draft, annotations, skills, knownSkills, highlightRanges, setDraft, setSkills, addAnnotation, removeAnnotation,
     submit, attach, dragging, hasFiles, onDragEnter, onDragLeave, onDrop } = useChatDraft({
@@ -267,6 +272,7 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
                 {historyError && <div role="alert" className="text-center text-ui-md text-qn-danger">{translateMessage(historyError)}</div>}
                 <ChatTranscript entries={visibleFlow} streamingId={streamingId}
                   messageKeyPrefix={`${currentTargetId}:${currentAgent}:${currentThreadId}:`} anchoredUsers onFork={forkFromMessage}
+                  currentStopKey={currentStopKey} continueAction={continueAction}
                   messageOptions={(item) => {
                     const turnId = turnOpeners.get(item.id)
                     // 能回退的 Agent 在原会话改写任意消息；只能分支的从开启一轮的消息分出新会话。
@@ -279,6 +285,7 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
                         : undefined,
                     }
                   }} />
+                {interrupted && !currentStopKey && <TurnStopped durationMs={null} continueAction={continueAction} />}
                 {showProgress && <TurnProgress activity={running ? view.activity : undefined} />}
                 {messageChat && chatKey && <ChatApprovals chat={messageChat} chatKey={chatKey} approvals={approvals} view={view}
                   submissions={approvalSubmissions} respondApproval={respondApproval} respondUserInput={respondUserInput} />}

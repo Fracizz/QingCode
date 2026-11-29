@@ -24,7 +24,7 @@ type ChatTranscriptProps = {
   selectedAgent: AgentKind
   activeItemIds: readonly string[] | undefined
   fileActions: FileActions
-  currentStopEntry: TimelineEntry | undefined
+  currentStopKey: string | undefined
   canContinue: boolean
   continueTurn: () => Promise<void>
   running: boolean
@@ -41,7 +41,7 @@ type ChatTranscriptProps = {
 
 export function ChatTranscript({
   chatKey, timeline, firstVisible, enterFrom, view, items, selectedAgent, activeItemIds, fileActions,
-  currentStopEntry, canContinue, continueTurn, running, interrupted, progress, turnError, eventsConnected,
+  currentStopKey, canContinue, continueTurn, running, interrupted, progress, turnError, eventsConnected,
   replyOffline, approvalsRef, onQuote, revisionFor, forkAction,
 }: ChatTranscriptProps) {
   const queuedSends = useApp(selectedQueuedSends)
@@ -64,7 +64,7 @@ export function ChatTranscript({
         const index = firstVisible + offset
         if (entry.kind === 'work') return <WorkGroup key={entry.key} work={entry} onQuote={onQuote} />
         if (entry.kind === 'stopped') return <TurnInterrupted key={entry.key}
-          onContinue={entry === currentStopEntry ? continueTurn : undefined} disabled={!canContinue} />
+          onContinue={entry.key === currentStopKey ? continueTurn : undefined} disabled={!canContinue} />
         const { block, trail, finalReply } = entry
         const questions = block.kind === 'item' && block.item.kind === 'agent'
           ? block.item.asyncQuestions?.filter(({ id }) => !answeredQuestions.has(id))
@@ -108,7 +108,7 @@ ${text}` : text)
       <div className="qn-thinking qn-replying" role="status"><LoadingIcon aria-hidden />{progress}</div>
     )}
     {/* 刚停掉的一轮没留下任何内容时补一条提示；末尾已经是停止提示就不再重复。 */}
-    {interrupted && !currentStopEntry && <TurnInterrupted onContinue={continueTurn} disabled={!canContinue} />}
+    {interrupted && !currentStopKey && <TurnInterrupted onContinue={continueTurn} disabled={!canContinue} />}
     {turnError && <TurnErrorCard message={turnError} />}
     {approvals.length > 0 && (
       <div ref={approvalsRef} className="space-y-3">
@@ -136,7 +136,7 @@ function TurnInterrupted({ onContinue, disabled }: { onContinue?: () => Promise<
         <span className="qn-turn-interrupted-icon" aria-hidden />{t('本轮已中断')}
       </span>
       {onContinue && (
-        <Button variant="ghost" className="qn-turn-continue" disabled={disabled} onClick={() => void onContinue()}>
+        <Button className="qn-turn-continue" disabled={disabled} onClick={() => void onContinue()}>
           <Play size={14} aria-hidden />{t('继续')}
         </Button>
       )}
