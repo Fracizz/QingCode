@@ -31,7 +31,7 @@ export type AgentCapabilities = {
   planMode: boolean
   /** 历史轮次带计划清单，打开会话时可到更早的页里补读最新一份。 */
   historyPlan: boolean
-  /** 在轮次后提供原生的下一条提示词建议。 */
+  /** 支持在输入框显示 Agent 或其扩展提供的下一条提示词建议。 */
   promptSuggestions: boolean
   /** 读取当前会话的 MCP 服务状态。 */
   mcpStatus: boolean
@@ -53,7 +53,7 @@ export const AGENT_CAPABILITIES: Readonly<Record<AgentKind, Readonly<AgentCapabi
   pi: {
     approvals: false, rateLimits: false, accessModes: false, agentConfigDir: false, ephemeralNoTools: true,
     rename: true, delete: false, fork: true, archive: true, revert: false, compact: true, steer: true, skills: true,
-    backgroundTasks: false, commandList: true, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: false, mcpStatus: false,
+    backgroundTasks: false, commandList: true, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: true, mcpStatus: false,
   },
 }
 

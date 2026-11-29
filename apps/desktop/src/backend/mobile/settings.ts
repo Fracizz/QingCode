@@ -1,6 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { RouterError } from '../router'
+import { normalizeMobileWebOrigin } from '../../shared/mobileWeb'
 import type { SecretCipher } from '../secretStore'
 import { loadSecret, readSecretStore, saveSecret } from '../secretStore'
 import {
@@ -17,6 +18,8 @@ export const PAIRING_SECRET_ID = 'mobile.pairing'
 export type MobileStoredSettings = {
   enabled: boolean
   terminalEnabled?: boolean
+  webOrigin?: string
+  webHttpEnabled?: boolean
   port: number
   publicAddresses: string[]
 }
@@ -24,6 +27,8 @@ export type MobileStoredSettings = {
 export type MobileSettingsPatch = {
   enabled?: boolean
   terminalEnabled?: boolean
+  webOrigin?: string
+  webHttpEnabled?: boolean
   port?: number
   password?: string
   publicAddresses?: string[]
@@ -70,9 +75,14 @@ export function parseSettings(raw: unknown): MobileStoredSettings {
   const addresses = Array.isArray(record.publicAddresses)
     ? normalizePublicAddresses(record.publicAddresses) ?? []
     : []
+  const webOrigin = typeof record.webOrigin === 'string' ? normalizeMobileWebOrigin(record.webOrigin) : null
+  // 旧版选择过独立网页端口的用户，继续在手机网关端口上启用 HTTP。
+  const webHttpEnabled = typeof record.webHttpEnabled === 'boolean' ? record.webHttpEnabled : parsePort(record.webHttpPort) !== null
   return {
     enabled: record.enabled === true,
     ...(record.terminalEnabled === true ? { terminalEnabled: true } : {}),
+    ...(webOrigin ? { webOrigin } : {}),
+    ...(webHttpEnabled ? { webHttpEnabled: true } : {}),
     port: parsePort(record.port) ?? DEFAULT_MOBILE_SETTINGS.port,
     publicAddresses: addresses,
   }
@@ -89,6 +99,15 @@ export function validateSettingsPatch(raw: unknown): MobileSettingsPatch {
   if ('terminalEnabled' in raw) {
     if (typeof raw.terminalEnabled !== 'boolean') throw new RouterError('invalid_params', '手机终端开关必须是布尔值')
     patch.terminalEnabled = raw.terminalEnabled
+  }
+  if ('webOrigin' in raw) {
+    const origin = typeof raw.webOrigin === 'string' ? normalizeMobileWebOrigin(raw.webOrigin) : null
+    if (origin === null) throw new RouterError('invalid_params', '网页版外部地址须为 HTTP 或 HTTPS 来源，例如 http://qingcode.example.com')
+    patch.webOrigin = origin
+  }
+  if ('webHttpEnabled' in raw) {
+    if (typeof raw.webHttpEnabled !== 'boolean') throw new RouterError('invalid_params', '网页 HTTP 开关必须是布尔值')
+    patch.webHttpEnabled = raw.webHttpEnabled
   }
   if ('port' in raw) {
     const port = parsePort(raw.port)

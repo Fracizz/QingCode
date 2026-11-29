@@ -8,6 +8,7 @@ import type { Connection } from '../types'
 import { useWorkspace, workspaceProjectKey, type WorkspaceThread } from '../workspace'
 import { ConnectionsPage } from './ConnectionPages'
 import { PullToRefresh } from './PullToRefresh'
+import { ThreadsPage } from './ThreadsPage'
 import { WorkspaceHome } from './WorkspaceHome'
 
 const start = { identifier: 1, clientX: 80, clientY: 60 }
@@ -127,28 +128,89 @@ it.each([
   expect(useWorkspace.getState().tab).toBe(tab)
 })
 
-it('空对话列表显示 0，双击计数胶囊后切换列表并提示结果', async () => {
+it('空对话列表显示 0，单击全部对话按钮即可切换列表并提示结果', async () => {
   useWorkspace.setState({ tab: 'sessions' })
   await act(() => root.render(<WorkspaceHome />))
 
-  const count = host.querySelector<HTMLButtonElement>('.qn-thread-count-pill')!
-  const list = document.getElementById(count.getAttribute('aria-controls')!)!
-  const tap = (detail: number) => count.dispatchEvent(new MouseEvent('click', { bubbles: true, detail }))
-  expect(count.textContent).toBe('0')
-  expect(count.getAttribute('aria-expanded')).toBe('true')
+  const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="全部对话，0 个对话"]')!
+  const list = document.getElementById(toggle.getAttribute('aria-controls')!)!
+  const tap = () => toggle.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+  expect(toggle.textContent).toBe('全部对话0')
+  expect(toggle.getAttribute('aria-expanded')).toBe('true')
   expect(list.textContent).toContain('还没有最近访问的对话。')
 
-  await act(() => tap(1))
-  expect(count.getAttribute('aria-expanded')).toBe('true')
-  await act(() => tap(2))
-  expect(count.getAttribute('aria-expanded')).toBe('false')
+  await act(() => tap())
+  expect(toggle.getAttribute('aria-expanded')).toBe('false')
   expect(list.classList.contains('hidden')).toBe(true)
   expect(useToasts.getState().items.map(({ message }) => message)).toEqual(['已收起对话列表'])
 
-  await act(() => { tap(1); tap(2) })
-  expect(count.getAttribute('aria-expanded')).toBe('true')
+  await act(() => tap())
+  expect(toggle.getAttribute('aria-expanded')).toBe('true')
   expect(list.classList.contains('hidden')).toBe(false)
   expect(useToasts.getState().items.map(({ message }) => message)).toEqual(['已展开对话列表'])
+})
+
+it('工作台可直接收起单个项目，项目对话页有独立的展开和收起按钮', async () => {
+  const desktopId = 'project-collapse'
+  const connection: Connection = {
+    id: desktopId, host: '127.0.0.1', port: 38500, name: '电脑', desktopName: '电脑', token: '', fp: 'test', createdAt: 0,
+  }
+  const projects = ['甲', '乙'].map((name) => ({ id: name, targetId: name === '甲' ? 'local' : 'remote', name, path: `/project/${name}`, lastOpenedAt: 0 }))
+  const threads: WorkspaceThread[] = projects.map((project) => ({
+    id: project.id, projectId: project.id, targetId: project.targetId, cwd: project.path, agent: 'codex',
+    title: `${project.name}的测试对话`, preview: '', updatedAt: 1_000,
+  }))
+  const selectProject = vi.fn().mockResolvedValue(undefined)
+  useApp.setState({
+    activeId: desktopId, connections: [connection],
+    targets: [
+      { id: 'local', name: '本机', kind: 'local' },
+      { id: 'remote', kind: 'ssh', name: '远端', host: '192.0.2.123', port: 22, username: 'user', auth: { kind: 'agent' } },
+    ],
+    selectProject, projects, selectedProjectId: '甲', selectedTargetId: 'local', threads: threads.slice(0, 1),
+    loadTargets: vi.fn().mockResolvedValue(undefined), refreshThreads: vi.fn().mockResolvedValue(undefined),
+  })
+  useWorkspace.setState({
+    tab: 'sessions', loadProjects: vi.fn().mockResolvedValue(undefined),
+    projects: { [desktopId]: { items: projects, loaded: true, loading: false, error: false } },
+    threads: { [desktopId]: threads },
+  })
+  await act(() => root.render(<WorkspaceHome />))
+  const remoteTitle = host.querySelector<HTMLButtonElement>('button[aria-label="进入 乙 项目的对话"]')!
+  const details = document.getElementById(remoteTitle.getAttribute('aria-describedby')!)!
+  expect(remoteTitle.querySelector('h2')?.textContent).toBe('乙')
+  expect(details.querySelector('.qn-source-tag')?.textContent).toBe('192.0.2.123')
+  expect(details.querySelector('.qn-group-count')?.textContent).toBe('1')
+  const projectToggle = host.querySelector<HTMLButtonElement>('button[aria-label="甲 的对话"]')!
+  const groupList = document.getElementById(projectToggle.getAttribute('aria-controls')!)!
+  expect(groupList.textContent).toContain('甲的测试对话')
+  await act(() => projectToggle.click())
+  expect(projectToggle.getAttribute('aria-expanded')).toBe('false')
+  expect(groupList.hidden).toBe(true)
+  expect(host.textContent).toContain('乙的测试对话')
+  expect(selectProject).not.toHaveBeenCalled()
+  await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="进入 甲 项目的对话"]')!.click())
+  expect(selectProject).toHaveBeenCalledExactlyOnceWith('甲', expect.objectContaining({ project: projects[0] }))
+
+  await act(() => root.render(<ThreadsPage />))
+  const pageToggle = host.querySelector<HTMLButtonElement>('button[aria-label="项目对话，1 个对话"]')!
+  const projectList = document.getElementById(pageToggle.getAttribute('aria-controls')!)!
+  expect(projectList.hidden).toBe(false)
+  expect(projectList.textContent).toContain('甲的测试对话')
+  await act(() => pageToggle.click())
+  expect(pageToggle.getAttribute('aria-expanded')).toBe('false')
+  expect(projectList.hidden).toBe(true)
+  expect(host.querySelector('.qn-footer')?.textContent).toContain('新建对话')
+  await act(() => pageToggle.click())
+  expect(pageToggle.getAttribute('aria-expanded')).toBe('true')
+  expect(projectList.hidden).toBe(false)
+
+  await act(() => root.render(<WorkspaceHome />))
+  const restoredToggle = host.querySelector<HTMLButtonElement>('button[aria-label="甲 的对话"]')!
+  expect(restoredToggle.getAttribute('aria-expanded')).toBe('false')
+  await act(() => restoredToggle.click())
+  expect(restoredToggle.getAttribute('aria-expanded')).toBe('true')
+  expect(host.textContent).toContain('甲的测试对话')
 })
 
 it('活动项目按最近活动时间排序，同一秒沿用固定顺序，只在启用或下拉刷新时更新', async () => {

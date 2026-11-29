@@ -1,10 +1,23 @@
-// 项目文件下载的完成提示：下载由原生前台服务在后台进行，这里在应用层轮询状态，
-// 关掉文件页、切到别的页面也能在完成时给一条提示。纯逻辑（downloadOutcome）与轮询分开。
+// 网页把原文件交给浏览器下载。Android 的原生前台服务另有应用内进度和完成提示。
 import { t, translateMessage } from '@qn/codex-client'
-import { callDevice } from './client'
+import { callDevice, getGateway } from './client'
 import { projectConnection, type DeviceDownload, type ProjectFile } from './projectApi'
 import { toast, type ToastTone } from './toast'
 import type { Project } from './types'
+
+export async function prepareBrowserDownload(desktopId: string | null, project: Pick<Project, 'id' | 'targetId'>, path: string): Promise<{ path: string; expiresInMs: number }> {
+  const connection = projectConnection(desktopId)
+  if (!connection) throw new Error(t('请先连接电脑'))
+  const browser = getGateway().browser
+  if (!browser) throw new Error(t('下载失败'))
+  const result = await browser.downloadTicket(connection, { projectId: project.id, targetId: project.targetId, path })
+  if (!result || typeof result !== 'object' || !('path' in result) || typeof result.path !== 'string' ||
+      !/^\/web\/download\/[a-f0-9]{48}$/.test(result.path) ||
+      !('expiresInMs' in result) || typeof result.expiresInMs !== 'number' || !Number.isSafeInteger(result.expiresInMs) || result.expiresInMs <= 0) {
+    throw new Error(t('下载失败'))
+  }
+  return { path: result.path, expiresInMs: result.expiresInMs }
+}
 
 export async function startProjectDownload(
   desktopId: string | null,

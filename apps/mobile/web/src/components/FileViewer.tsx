@@ -1,6 +1,7 @@
 import { t } from '@qn/codex-client'
 import { Code, Copy, Download, Eye } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { browserBuild } from '../browserGateway'
 import { copyWithFeedback } from '../clipboard'
 import { startProjectDownload } from '../downloads'
 import { basename, imageDataUrl, isImagePath } from '../fileLinks'
@@ -11,6 +12,7 @@ import { useApp } from '../store'
 import { toast } from '../toast'
 import type { Project } from '../types'
 import { diffRows, formatBytes, isMarkdownPath, numberLines, parentDir, viewKind, type DiffRow } from '../viewer'
+import { BrowserDownloadDialog } from './BrowserDownloadDialog'
 import { FileActionsContext, Markdown, type FileActions } from './MessageItem'
 import { Badge, Button, Header, Loading, LoadingIcon, Note } from './ui'
 import { ZoomableImage } from './ZoomableImage'
@@ -68,8 +70,13 @@ function FileDownloadButton({ desktopId, project, path, name, size }: {
   desktopId: string; project: Project; path: string; name: string; size: number
 }) {
   const [starting, setStarting] = useState(false)
+  const [browserOpen, setBrowserOpen] = useState(false)
 
   async function download() {
+    if (browserBuild) {
+      setBrowserOpen(true)
+      return
+    }
     setStarting(true)
     try {
       await startProjectDownload(desktopId, project, { path, name, size })
@@ -81,10 +88,13 @@ function FileDownloadButton({ desktopId, project, path, name, size }: {
   }
 
   return (
-    <Button variant="ghost" className="ml-auto shrink-0 px-3 text-xs" onClick={() => void download()} disabled={starting}>
-      {starting ? <LoadingIcon size={16} /> : <Download size={16} strokeWidth={1.75} aria-hidden />}
-      {t('下载')}
-    </Button>
+    <>
+      <Button variant="ghost" className="ml-auto shrink-0 px-3 text-xs" onClick={() => void download()} disabled={starting}>
+        {starting ? <LoadingIcon size={16} /> : <Download size={16} strokeWidth={1.75} aria-hidden />}
+        {t('下载')}
+      </Button>
+      {browserOpen && <BrowserDownloadDialog desktopId={desktopId} project={project} file={{ path, name, size }} onClose={() => setBrowserOpen(false)} />}
+    </>
   )
 }
 
@@ -110,7 +120,7 @@ export function FileViewer() {
   const file = viewer.file
   const kind = file ? viewKind(file) : null
   const title = basename(viewer.path) || viewer.path
-  const download = desktopId && file && viewer.mode === 'file' && getWindowNativePort()
+  const download = desktopId && file && viewer.mode === 'file' && (browserBuild || getWindowNativePort())
     ? projectFileLocation(projects, viewer.targetId, viewer.path)
     : null
   const imageRequested = viewer.mode === 'file' && isImagePath(viewer.path)

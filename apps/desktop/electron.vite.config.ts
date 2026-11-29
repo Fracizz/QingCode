@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process'
+import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { defineConfig } from 'electron-vite'
 import react from '@vitejs/plugin-react'
@@ -17,9 +19,24 @@ const devCspPlugin = (): Plugin => ({
 })
 
 const r = (p: string) => resolve(__dirname, p)
+const desktopRequire = createRequire(r('package.json'))
+
+// 主进程构建完成后生成网页，现有桌面打包规则会把 out/main 一起收进安装包。
+const mobileWebPlugin = (): Plugin => ({
+  name: 'qn-mobile-web',
+  apply: 'build',
+  closeBundle() {
+    const vite = resolve(desktopRequire.resolve('vite/package.json'), '../bin/vite.js')
+    execFileSync(process.execPath, [vite, 'build', '--mode', 'browser', '--config', r('../mobile/web/vite.config.ts')], {
+      cwd: r('../mobile'),
+      stdio: 'inherit',
+    })
+  },
+})
 
 export default defineConfig({
   main: {
+    plugins: [mobileWebPlugin()],
     build: {
       // 工作区包是 TS 源码必须打进产物，ssh2 及其子路径保持 external。
       externalizeDeps: { exclude: ['@qn/protocol', '@qn/codex-client'] },

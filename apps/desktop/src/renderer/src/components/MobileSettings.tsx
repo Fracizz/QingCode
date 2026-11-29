@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 're
 import { Copy, Eye, EyeOff, Plus, QrCode, RotateCw, ShieldCheck, Smartphone, Trash2, Wifi } from 'lucide-react'
 import { t, translateMessage } from '@qn/codex-client'
 import { call } from '../lib/backend'
+import { copyText } from '../lib/clipboard'
 import {
   buildAddressOptions,
   buildSettingsPatch,
@@ -32,6 +33,15 @@ function Section({ title, action, children }: { title: ReactNode; action?: React
   )
 }
 
+function ConnectionQr({ label, rows }: { label: string; rows: string[] }) {
+  return (
+    <svg role="img" aria-label={label} viewBox={`-4 -4 ${rows.length + 8} ${rows.length + 8}`}
+      className="h-52 w-52 bg-white" shapeRendering="crispEdges">
+      <path fill="#000" d={rows.map((row, y) => Array.from(row, (module, x) => module === '1' ? `M${x} ${y}h1v1h-1z` : '').join('')).join('')} />
+    </svg>
+  )
+}
+
 export function MobileSettings() {
   const settings = useMobile((s) => s.settings)
   const devices = useMobile((s) => s.devices)
@@ -58,6 +68,9 @@ export function MobileSettings() {
   const [tab, setTab] = useState('settings')
   const [pairQr, setPairQr] = useState<{ address: string; rows: string[] } | null>(null)
   const [loadingQr, setLoadingQr] = useState(false)
+  const [copiedWebLink, setCopiedWebLink] = useState('')
+  const [webQr, setWebQr] = useState<{ link: string; rows: string[] } | null>(null)
+  const [loadingWebQr, setLoadingWebQr] = useState(false)
 
   useEffect(() => {
     void load()
@@ -89,6 +102,8 @@ export function MobileSettings() {
   const passwordError =
     draft?.password && !isValidPairingCode(draft.password) ? t('配对密码需为 6–20 位且不含空白字符') : null
   const status = gatewayStatus(settings)
+  const webLinks = new Set(settings?.webHttpAddresses ?? [])
+  if (settings?.running && settings.webOrigin) webLinks.add(`${settings.webOrigin}/web/`)
 
   const patch = (part: Partial<SettingsDraft>) => setDraft((value) => (value ? { ...value, ...part } : value))
 
@@ -106,6 +121,23 @@ export function MobileSettings() {
     }
   }
 
+  async function toggleWebQr(link: string) {
+    if (webQr?.link === link) {
+      setWebQr(null)
+      return
+    }
+    setLoadingWebQr(true)
+    setFormError(null)
+    try {
+      const { rows } = await call('mobile.webQr', { link })
+      setWebQr({ link, rows })
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : t('二维码生成失败'))
+    } finally {
+      setLoadingWebQr(false)
+    }
+  }
+
   const submit = async (event: FormEvent) => {
     event.preventDefault()
     if (!draft || !settings) return
@@ -116,6 +148,7 @@ export function MobileSettings() {
     }
     setFormError(null)
     setPairQr(null)
+    setWebQr(null)
     const next = await save(result.patch)
     if (next) {
       setDraft(draftFromSettings(next))
@@ -220,6 +253,36 @@ export function MobileSettings() {
                 )}
               </FormField>
             </div>
+            <Section title={t('手机网页版')}>
+              <Checkbox checked={draft?.webHttpEnabled ?? false} onChange={(value) => patch({ webHttpEnabled: value })}>
+                {t('启用网页 HTTP，与 Android 共用监听端口')}
+              </Checkbox>
+              <FormField label={t('网页版外部地址')} hint={t('使用反向代理时填写 HTTP 或 HTTPS 来源。')}>
+                {(control) => <input {...control} className="qn-input" type="url" autoComplete="off"
+                  placeholder="https://qingcode.example.com" value={draft?.webOrigin ?? ''}
+                  onChange={(event) => patch({ webOrigin: event.target.value })} />}
+              </FormField>
+              {[...webLinks].map((webLink) => (
+                <div key={webLink} className="space-y-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="min-w-0 flex-1 break-all font-mono text-ui-sm text-qn-muted">{webLink}</span>
+                    <button type="button" className="qn-button flex shrink-0 items-center gap-1.5" onClick={() => {
+                      void copyText(webLink).then((ok) => {
+                        if (ok) setCopiedWebLink(webLink)
+                        else setFormError(t('复制网页版链接失败'))
+                      })
+                    }}>
+                      <Copy size={14} /> {copiedWebLink === webLink ? t('已复制') : t('复制网页版链接')}
+                    </button>
+                    <IconButton label={t('显示网页二维码')} disabled={loadingWebQr || busy !== null}
+                      onClick={() => void toggleWebQr(webLink)}>
+                      <QrCode size={16} />
+                    </IconButton>
+                  </div>
+                  {webQr?.link === webLink && <ConnectionQr label={t('手机网页二维码')} rows={webQr.rows} />}
+                </div>
+              ))}
+            </Section>
             <Section title={t('导入到手机')} action={
               <button type="button" className="text-ui-sm text-qn-accent hover:underline" onClick={() => setTab('addresses')}>
                 {t('管理地址')}
@@ -258,10 +321,7 @@ export function MobileSettings() {
               </p>
               {pairQr?.address === address && !dirty && (
                 <div className="space-y-2">
-                  <svg role="img" aria-label={t('手机配对二维码')} viewBox={`-4 -4 ${pairQr.rows.length + 8} ${pairQr.rows.length + 8}`}
-                    className="h-52 w-52 bg-white" shapeRendering="crispEdges">
-                    <path fill="#000" d={pairQr.rows.map((row, y) => Array.from(row, (module, x) => module === '1' ? `M${x} ${y}h1v1h-1z` : '').join('')).join('')} />
-                  </svg>
+                  <ConnectionQr label={t('手机配对二维码')} rows={pairQr.rows} />
                   <p className="text-ui-sm text-qn-muted">{t('二维码含配对密码，请用自己的手机扫描。')}</p>
                 </div>
               )}

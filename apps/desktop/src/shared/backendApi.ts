@@ -117,6 +117,9 @@ export type Project = {
 export type MobileSettings = {
   enabled: boolean
   terminalEnabled?: boolean
+  webOrigin?: string
+  webHttpEnabled?: boolean
+  webHttpAddresses?: string[]
   port: number
   hasPassword: boolean
   publicAddresses: string[]
@@ -129,6 +132,8 @@ export type MobileSettingsView = MobileSettings
 export type MobileSettingsInput = {
   enabled?: boolean
   terminalEnabled?: boolean
+  webOrigin?: string
+  webHttpEnabled?: boolean
   port?: number
   password?: string
   publicAddresses?: string[]
@@ -279,6 +284,7 @@ export interface BackendMethods {
   'mobile.saveSettings': { params: MobileSettingsInput; result: MobileSettings }
   'mobile.connectionInfo': { params: { address: string }; result: MobileConnectionInfo }
   'mobile.pairQr': { params: { address: string }; result: { rows: string[] } }
+  'mobile.webQr': { params: { link: string }; result: { rows: string[] } }
   'mobile.devices': { params: void; result: MobileDevice[] }
   'mobile.revokeDevice': { params: { id: string }; result: void }
   'mobile.regenerateCert': { params: void; result: MobileRegenerateResult }

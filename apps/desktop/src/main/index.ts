@@ -83,6 +83,7 @@ function startBackend(): void {
       ...process.env,
       QN_USER_DATA: app.getPath('userData'),
       QN_RESOURCES_PATH: resourcesPath,
+      QN_MOBILE_WEB_ROOT: join(appRoot, 'out', 'main', 'mobile-web'),
       QN_ELECTRON_PATH: process.execPath,
       QN_APP_VERSION: app.getVersion(),
     },

@@ -69,10 +69,12 @@ export function loadThread(s: ConversationState, thread: LoadableThread): Conver
   let lastTurnError: string | undefined
   let lastTurnOutcome: ThreadOutcome | undefined
   let lastTurnId = ''
+  let lastTurnSuggestion = ''
   for (const turnValue of arrayOf(raw.turns)) {
     const turn = asRecord(turnValue)
     lastTurnOutcome = isThreadOutcome(turn?.status) ? turn.status : undefined
     lastTurnError = lastTurnOutcome === 'failed' ? errorText(turn?.error) ?? 'Turn failed' : undefined
+    lastTurnSuggestion = scalarText(turn?.promptSuggestion).trim()
     const turnStreaming = scalarText(turn?.status) === 'inProgress'
     if (turnStreaming) {
       status = 'running'
@@ -134,12 +136,13 @@ export function loadThread(s: ConversationState, thread: LoadableThread): Conver
     next.error = lastTurnError
   } else if (status === 'error') next.error = previous?.error ?? 'Thread error'
   const suggestion = previous?.promptSuggestion
-  if (next.status === 'idle' && lastTurnOutcome === 'completed' && suggestion) {
-    // Claude 的历史轮次 ID 和实时 ID 不同，用 SDK 保留的条目 ID 识别同一轮。
-    const suggestedTurn = turns.get(suggestion.turnId)
-    const lastItem = suggestedTurn?.itemIds.at(-1)
-    if (lastTurnId === suggestion.turnId || (lastItem && turns.get(lastTurnId)?.itemIds.includes(lastItem))) {
-      next.promptSuggestion = suggestion
+  if (next.status === 'idle' && lastTurnId && lastTurnOutcome === 'completed') {
+    if (lastTurnSuggestion) next.promptSuggestion = { turnId: lastTurnId, text: lastTurnSuggestion }
+    else if (suggestion) {
+      const latest = turns.get(lastTurnId)
+      const lastItem = turns.get(suggestion.turnId)?.itemIds.at(-1)
+      if (lastTurnId === suggestion.turnId || latest?.promptSuggestionTurnId === suggestion.turnId ||
+        (lastItem && latest?.itemIds.includes(lastItem))) next.promptSuggestion = suggestion
     }
   }
   return { threads: { ...s.threads, [id]: next } }
@@ -165,12 +168,24 @@ export function loadRecentThreadHistory(
     if (changed.length) next.items = mergeSubagentHistory(recent.items, changed, before?.items ?? [])
     // 读历史期间收到的清单比历史新。
     if (live.plan && live.plan !== before?.plan) next.plan = live.plan
-    if (live.promptSuggestion && live.promptSuggestion !== before?.promptSuggestion) next.promptSuggestion = live.promptSuggestion
+    if (live.promptSuggestion !== before?.promptSuggestion) {
+      if (live.promptSuggestion) next.promptSuggestion = live.promptSuggestion
+      else delete next.promptSuggestion
+    } else if (next.promptSuggestion) {
+      // 读历史期间可能已开始新一轮，旧快照不能恢复上一轮的建议。
+      const liveTurnId = live.turns?.at(-1)?.id
+      const suggestedTurn = next.turns?.find((turn) => turn.id === next.promptSuggestion?.turnId)
+      if (liveTurnId && liveTurnId !== before?.turns?.at(-1)?.id &&
+        liveTurnId !== suggestedTurn?.id && liveTurnId !== suggestedTurn?.promptSuggestionTurnId) delete next.promptSuggestion
+    }
     if (live !== before && (live.status !== before?.status || live.activeTurnId !== before?.activeTurnId ||
         live.activity !== before?.activity || live.error !== before?.error)) {
       const { status, activeTurnId, activity, error } = live
       Object.assign(next, { status, activeTurnId, activity, error })
     }
+  }
+  if (next.promptSuggestion && (next.status !== 'idle' || next.items.some((item) => item.kind === 'user' && item.pending))) {
+    delete next.promptSuggestion
   }
   return { threads: { ...loaded.threads, [thread.id]: next } }
 }

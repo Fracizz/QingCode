@@ -1,0 +1,102 @@
+.qn-chat-layout {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.qn-chat-layout[data-wide="true"] {
+  grid-template-columns: 260px minmax(0, 1fr);
+}
+
+.qn-chat-main {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.qn-session-sidebar {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 12px 8px;
+  border-inline-end: 1px solid var(--color-qn-divider);
+  background: var(--color-qn-panel);
+}
+
+.qn-switcher-heading {
+  display: flex;
+  min-height: 44px;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  padding-inline-start: 4px;
+}
+
+.qn-switcher-scope,
+.qn-switcher-back {
+  flex-shrink: 0;
+}
+
+.qn-switcher-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.qn-switcher-list > .qn-workspace-group:first-child {
+  margin-top: 0;
+}
+
+.qn-switcher-list .qn-thread-content[aria-current="true"]::before {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 2px;
+  background: var(--color-qn-accent);
+  content: "";
+}
+
+.qn-session-sidebar .qn-list-row {
+  padding-inline: 10px 4px;
+}
+
+.qn-session-sidebar .qn-thread-content:focus-visible,
+.qn-session-drawer .qn-thread-content:focus-visible {
+  outline: 2px solid var(--color-qn-outline-hover);
+  outline-offset: -2px;
+}
+
+/* 对话的阅读列在右栏内居中，列表和输入框各自滚动或贴底。 */
+.qn-chat-layout[data-wide="true"] .qn-chat-surface > div > .qn-body {
+  padding-inline: max(16px, calc((100% - var(--qn-column)) / 2));
+}
+
+.qn-dialog.qn-session-drawer[open] {
+  align-items: stretch;
+  justify-content: flex-start;
+}
+
+.qn-dialog.qn-session-drawer[data-placement="full"] > .qn-dialog-panel {
+  width: min(360px, 88%);
+  height: min(100%, var(--qn-viewport-height, 100dvh));
+  gap: 8px;
+  padding-top: calc(4px + var(--qn-top));
+  background: var(--color-qn-panel);
+  box-shadow: var(--qn-elev-3);
+  animation: qn-session-drawer-in var(--qn-motion-medium) var(--qn-ease-sheet) backwards;
+  --qn-drawer-start: -100%;
+  --qn-segment-track: var(--color-qn-segment-sheet-track);
+  --qn-segment-thumb: var(--color-qn-segment-sheet-thumb);
+}
+
+.qn-session-drawer:dir(rtl) > .qn-dialog-panel { --qn-drawer-start: 100%; }
+.qn-session-drawer > .qn-dialog-panel > :first-child { margin-bottom: 0; }
+
+@keyframes qn-session-drawer-in {
+  from { transform: translateX(var(--qn-drawer-start)); }
+}

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
+import { browserBuild } from './browserGateway'
 import { useCalmWarning } from './calmWarning'
 import { callDevice } from './client'
+import { BrowserLoginPage } from './components/BrowserLoginPage'
 import { ChatPage } from './components/ChatPage'
 import { ConnectionFormPage, ConnectionsPage } from './components/ConnectionPages'
 import { CredentialDialog, DirectoryDialog } from './components/Dialogs'
@@ -42,6 +44,8 @@ export function App() {
   const savingPair = useApp((s) => s.form?.saving)
   const paired = useApp((s) => s.connections.length > 0)
   const activeId = useApp((s) => s.activeId)
+  const needsRepair = useApp((s) => s.activeId ? Boolean(s.needsRepair[s.activeId]) : false)
+  const loadError = useApp((s) => s.error)
   const init = useApp((s) => s.init)
   const tab = useWorkspace((s) => s.tab)
   const pageRef = useRef<HTMLDivElement>(null)
@@ -113,6 +117,15 @@ export function App() {
   const glow = !activeId ? 'off' : eventsConnected ? 'online' : 'connecting'
   // 氛围光挂在页面外层，工作台各标签页共用同一层，切换标签时不会重新淡入。
   const showGlow = showConnections || showWorkspaceNav
+
+  if (browserBuild && !booting && (!paired || needsRepair)) {
+    return (
+      <div className="qn-app">
+        <div className="qn-glow" data-state="off" data-page="hero" aria-hidden />
+        <BrowserLoginPage needsRepair={needsRepair} loadError={paired ? null : loadError} />
+      </div>
+    )
+  }
 
   return (
     <div className="qn-app">

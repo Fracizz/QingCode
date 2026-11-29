@@ -1,6 +1,7 @@
 import { getLocale, t } from '@qn/codex-client'
 import { Archive, ArrowUp, Check, ChevronRight, Download, Ellipsis, Eye, EyeOff, FileText, Folder, Pin, PinOff, RotateCw, Terminal, X, type LucideIcon } from 'lucide-react'
 import { lazy, Suspense, useEffect, useState } from 'react'
+import { browserBuild } from '../browserGateway'
 import { callDevice } from '../client'
 import { startProjectDownload, watchDownload } from '../downloads'
 import { getWindowNativePort, NativeRequestError } from '../native'
@@ -10,6 +11,7 @@ import { useApp } from '../store'
 import type { Project } from '../types'
 import { formatBytes } from '../viewer'
 import { threadPreferenceKey, toggleProjectPin, useWorkspace, useWorkspacePreferences, workspaceProjectKey } from '../workspace'
+import { BrowserDownloadDialog } from './BrowserDownloadDialog'
 import { SearchField } from './SearchField'
 import { AgentTag, Button, Dialog, Empty, Loading, LoadingIcon, Note, SheetAction } from './ui'
 import { toast } from '../toast'
@@ -304,7 +306,7 @@ function ProjectFileBrowser({ project, desktopId, onClose }: {
             <RotateCw size={17} strokeWidth={1.75} aria-hidden />
           </Button>
         </div>
-        {!fileAvailable && <p className="qn-hint">{t('请在 Android 应用中下载。')}</p>}
+        {!fileAvailable && !browserBuild && <p className="qn-hint">{t('请在 Android 应用中下载。')}</p>}
         {running && !jobVisible && (
           <div className="qn-surface px-3 py-2">
             <div className="flex items-center gap-2">
@@ -353,7 +355,7 @@ function ProjectFileBrowser({ project, desktopId, onClose }: {
                       )}
                     </span>
                   </button>
-                  {fileAvailable && (state === 'running' ? (
+                  {(fileAvailable || browserBuild) && (state === 'running' ? (
                     <Button variant="ghost" className="qn-list-action mr-1 shrink-0" aria-label={t('取消下载 {name}', { name: entry.name })} onClick={cancelDownload}>
                       <X size={18} aria-hidden />
                     </Button>
@@ -371,14 +373,18 @@ function ProjectFileBrowser({ project, desktopId, onClose }: {
           </ul>
         )}
       </div>
-      {selected && (
+      {selected && (browserBuild ? (
+        <BrowserDownloadDialog key={selected.path} desktopId={desktopId} project={project} file={selected} onClose={() => setSelected(null)} />
+      ) : (
         <FileDetails file={selected} locale={locale} job={job} state={fileState(selected)} fileAvailable={fileAvailable} busy={busy}
           onDownload={() => { setSelected(null); void download(selected) }} onCancel={cancelDownload} onClose={() => setSelected(null)} />
-      )}
-      {confirming && (
+      ))}
+      {confirming && (browserBuild ? (
+        <BrowserDownloadDialog key={confirming.path} desktopId={desktopId} project={project} file={confirming} onClose={() => setConfirming(null)} />
+      ) : (
         <DownloadConfirm file={confirming} otherJob={running && job.path !== confirming.path ? job.name : null}
           onConfirm={confirmDownload} onClose={() => setConfirming(null)} />
-      )}
+      ))}
     </Dialog>
   )
 }

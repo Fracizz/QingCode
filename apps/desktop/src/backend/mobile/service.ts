@@ -31,6 +31,7 @@ export type MobileServiceOptions = {
   lockMs?: number
   heartbeatMs?: number
   bindHost?: string
+  webRoot?: string
 }
 
 function describeError(err: unknown): string {
@@ -70,10 +71,12 @@ export class MobileService {
       getPairingCode: () => this.settings.getPassword(),
       desktopName: this.desktopName,
       version: options.version ?? '0.0.1',
+      webPushDirectory: this.settings.directory,
       ...(options.now ? { now: options.now } : {}),
       ...(options.lockMs !== undefined ? { lockMs: options.lockMs } : {}),
       ...(options.heartbeatMs !== undefined ? { heartbeatMs: options.heartbeatMs } : {}),
       ...(options.bindHost ? { bindHost: options.bindHost } : {}),
+      ...(options.webRoot ? { webRoot: options.webRoot } : {}),
     })
   }
 
@@ -94,9 +97,12 @@ export class MobileService {
     return this.enqueue(async () => {
       this.assertReady()
       const current = await this.settings.read()
+      const webOrigin = patch.webOrigin ?? current.webOrigin
       const next: MobileStoredSettings = {
         enabled: patch.enabled ?? current.enabled,
         terminalEnabled: patch.terminalEnabled ?? current.terminalEnabled ?? false,
+        ...(webOrigin ? { webOrigin } : {}),
+        webHttpEnabled: patch.webHttpEnabled ?? current.webHttpEnabled ?? false,
         port: patch.port ?? current.port,
         publicAddresses: patch.publicAddresses ?? current.publicAddresses,
       }
@@ -226,13 +232,20 @@ export class MobileService {
         }
       }
     }
+    const lanAddresses = lanAddressesFromInterfaces(networkInterfaces(), settings.port)
+    const webHttpEnabled = settings.webHttpEnabled === true
     return {
       enabled: settings.enabled,
       terminalEnabled: settings.terminalEnabled === true,
+      ...(settings.webOrigin ? { webOrigin: settings.webOrigin } : {}),
+      webHttpEnabled,
+      ...(webHttpEnabled && this.gateway.running ? {
+        webHttpAddresses: [...new Set([...lanAddresses, ...settings.publicAddresses])].map((address) => `http://${address}/web/`),
+      } : {}),
       port: settings.port,
       hasPassword,
       publicAddresses: [...settings.publicAddresses],
-      lanAddresses: lanAddressesFromInterfaces(networkInterfaces(), settings.port),
+      lanAddresses,
       fingerprint: this.certificate?.fingerprint ?? '',
       running: this.gateway.running,
       ...(this.stateError ? { error: this.stateError } : {}),
@@ -251,6 +264,8 @@ export class MobileService {
   private async applyNow(): Promise<void> {
     const settings = await this.settings.read()
     this.gateway.setTerminalEnabled(settings.enabled && settings.terminalEnabled === true)
+    this.gateway.setWebOrigin(settings.enabled ? settings.webOrigin ?? '' : '')
+    this.gateway.configureWebHttp(settings.enabled && settings.webHttpEnabled === true, settings.publicAddresses)
     const certificate = await this.certificateNow()
     if (!settings.enabled) {
       await this.gateway.stop()

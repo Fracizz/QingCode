@@ -7,6 +7,7 @@ export type GatewayEvent = { name: string; payload?: unknown }
 
 type EventClient = {
   deviceId: string
+  webOrigin?: string
   ip: string
   res: ServerResponse
   timer: ReturnType<typeof setInterval> | null
@@ -25,10 +26,11 @@ export class MobileEventStreams {
     private readonly onDeviceClosed: (deviceId: string) => void,
   ) {}
 
-  open(req: IncomingMessage, res: ServerResponse, deviceId: string): void {
+  open(req: IncomingMessage, res: ServerResponse, deviceId: string, webOrigin?: string): void {
     const existing = [...this.eventClients].find((client) => client.deviceId === deviceId)
     const client: EventClient = {
       deviceId,
+      ...(webOrigin ? { webOrigin } : {}),
       ip: clientIp(req),
       res,
       timer: null,
@@ -42,7 +44,7 @@ export class MobileEventStreams {
     res.on('close', cleanup)
     res.statusCode = 200
     res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8')
-    res.setHeader('Cache-Control', 'no-cache, no-transform')
+    res.setHeader('Cache-Control', webOrigin ? 'no-store, no-transform' : 'no-cache, no-transform')
     res.setHeader('Connection', 'keep-alive')
     res.setHeader('X-Accel-Buffering', 'no')
     res.flushHeaders()
@@ -63,6 +65,12 @@ export class MobileEventStreams {
   closeDevice(deviceId: string): void {
     for (const client of [...this.eventClients]) {
       if (client.deviceId === deviceId) this.closeClient(client)
+    }
+  }
+
+  closeBrowser(origin: string): void {
+    for (const client of [...this.eventClients]) {
+      if (client.webOrigin === origin) this.closeClient(client)
     }
   }
 

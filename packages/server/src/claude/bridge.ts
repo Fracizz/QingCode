@@ -95,8 +95,6 @@ interface BridgeSession extends ClaudeHistorySession {
   scope: ClaudeScope
   query: QueryLike | null
   input: AsyncQueue<SDKUserMessage> | null
-  /** SDK 的建议没有 turnId，按同一流中紧邻的成功结果补上。 */
-  promptSuggestionTurnId: string | null
   turnMessageIds: Map<string, string>
   /** 轮次进行中经 turn/start 追加、SDK 尚未确认处理的消息 UUID。 */
   queuedAppends: Set<string>
@@ -768,7 +766,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       const agentTurnId = session.turnId as string | null
       if (agentTurnId) return appendTo(agentTurnId)
       session.turnId = turnId
-      session.promptSuggestionTurnId = null
+      delete session.promptSuggestion
       if (!compact) {
         session.turnMessageIds.set(turnId, messageId)
         session.turnStartIds.set(turnId, messageId)
@@ -907,11 +905,12 @@ export class ClaudeBridge extends JsonRpcAgentHost {
   private onSdkMessage(session: BridgeSession, message: unknown): void {
     const record = asRecord(message)
     if (record?.type === 'prompt_suggestion') {
-      const { promptSuggestionTurnId: turnId, meta } = session
+      const { promptSuggestion, meta } = session
       const suggestion = scalarText(record.suggestion).trim()
-      if (turnId && !session.turnId && !session.preparingTurn && record.session_id === meta.id && suggestion) {
-        session.promptSuggestionTurnId = null
-        this.notify({ method: PROMPT_SUGGESTION_METHOD, params: { threadId: meta.id, turnId, suggestion } })
+      if (promptSuggestion && !promptSuggestion.text && !session.turnId && !session.preparingTurn &&
+        record.session_id === meta.id && suggestion) {
+        session.promptSuggestion = { ...promptSuggestion, text: suggestion }
+        this.notify({ method: PROMPT_SUGGESTION_METHOD, params: { threadId: meta.id, turnId: promptSuggestion.turnId, suggestion } })
       }
       return
     }
@@ -966,9 +965,10 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       this.probeContextWindow(session)
     }
     if (record?.type === 'result') {
-      session.promptSuggestionTurnId = !session.meta.ephemeral && !session.compaction &&
+      const suggestionTurnId = !session.meta.ephemeral && !session.compaction &&
         session.interruptedTurnId !== session.turnId && record.subtype === 'success' && record.is_error !== true
         ? session.turnId : null
+      if (suggestionTurnId) session.promptSuggestion = { turnId: suggestionTurnId }
       const learned = resultModelWindow(record)
       if (learned) this.contextWindows.record(session.meta.id, learned.model, learned.window)
       const userMessageIds = record.user_message_uuids
@@ -1017,7 +1017,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
   private startAgentTurn(session: BridgeSession): string {
     const turnId = randomUUID()
     session.turnId = turnId
-    session.promptSuggestionTurnId = null
+    delete session.promptSuggestion
     session.compaction = false
     session.state = nextTurnState(session.state)
     session.liveMessageIds = new Set()
@@ -1211,7 +1211,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
 
   /** 随 CLI 进程一起失效的状态。 */
   private resetProcessState(session: BridgeSession): void {
-    session.promptSuggestionTurnId = null
+    if (!session.promptSuggestion?.text) delete session.promptSuggestion
     session.pendingSteers.clear()
     session.queuedAppends.clear()
     session.stoppedSteers.clear()
@@ -1238,7 +1238,6 @@ function makeSession(
     query: null,
     input: null,
     turnId: null,
-    promptSuggestionTurnId: null,
     liveMessageIds: new Set(),
     turnMessageIds: new Map(),
     turnStartIds: new Map(),

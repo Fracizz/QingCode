@@ -1,10 +1,15 @@
 import { readLocalePreference, saveLocalePreference, t, type LocalePreference } from '@qn/codex-client'
 import {
-  ALargeSmall, Check, ChevronRight, CornerDownLeft, CornerDownRight, Download, ImageDown, Info, Languages, List, Minus, Moon, Palette, Plus, Sparkles,
+  ALargeSmall, Bell, Check, ChevronRight, CornerDownLeft, CornerDownRight, Download, ImageDown, Info, Languages, List, Minus, Moon, Palette, Plus, Sparkles,
   Sun, Wifi, type LucideIcon,
 } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import {
+  browserPushUnavailable, browserWakeLockAvailable, browserWakeLockEnabled, readBrowserPushSettings,
+  setBrowserPushEnabled, setBrowserWakeLock, type BrowserPushSettings,
+} from '../browserCapabilities'
+import { browserBuild } from '../browserGateway'
 import { DEFAULT_CHAT_FONT, MAX_CHAT_FONT, MIN_CHAT_FONT, readChatFont, saveChatFont } from '../chatFont'
 import { callDevice, getGateway } from '../client'
 import { SESSION_PREVIEW_COUNTS, useMobilePreferences, type MobileTheme } from '../mobilePreferences'
@@ -160,11 +165,18 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
   const [candidate, setCandidate] = useState<UpdateCheck | null>(null)
   const [error, setError] = useState<string | null>(null)
   const background = useApp((state) => state.backgroundConnectionEnabled)
+  const deviceId = useApp((state) => state.activeId)
   const [savingBackground, setSavingBackground] = useState(false)
   const [backgroundError, setBackgroundError] = useState<string | null>(null)
-  const [keepScreenOn, setKeepScreenOn] = useState<boolean | null>(null)
+  const [keepScreenOn, setKeepScreenOn] = useState<boolean | null>(() =>
+    browserBuild && browserWakeLockAvailable() ? browserWakeLockEnabled() : null,
+  )
   const [savingScreen, setSavingScreen] = useState(false)
   const [screenError, setScreenError] = useState<string | null>(null)
+  const [pushSettings, setPushSettings] = useState<BrowserPushSettings | null>(null)
+  const [savingPush, setSavingPush] = useState(false)
+  const [pushError, setPushError] = useState<string | null>(null)
+  const pushUnavailable = browserBuild ? browserPushUnavailable() : null
   const native = Boolean(getWindowNativePort())
 
   useEffect(() => {
@@ -191,6 +203,18 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
     return () => { cancelled = true }
   }, [native])
 
+  useEffect(() => {
+    if (!browserBuild || pushUnavailable || !deviceId) return
+    let cancelled = false
+    setPushError(null)
+    void readBrowserPushSettings(deviceId).then((settings) => {
+      if (!cancelled) setPushSettings(settings)
+    }).catch((err: unknown) => {
+      if (!cancelled) setPushError(friendlyError(err, t('网页通知设置失败')))
+    })
+    return () => { cancelled = true }
+  }, [deviceId, pushUnavailable])
+
   const changeBackground = async (enabled: boolean) => {
     setBackgroundError(null)
     setSavingBackground(true)
@@ -208,11 +232,24 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
     setScreenError(null)
     setSavingScreen(true)
     try {
-      setKeepScreenOn(await callDevice<boolean>('screen.set', { enabled }))
+      setKeepScreenOn(await (browserBuild ? setBrowserWakeLock(enabled) : callDevice<boolean>('screen.set', { enabled })))
     } catch (err) {
       setScreenError(friendlyError(err, t('无法保存屏幕常亮设置')))
     } finally {
       setSavingScreen(false)
+    }
+  }
+
+  async function changePush(enabled: boolean) {
+    if (!pushSettings || pushSettings.deviceId !== deviceId) return
+    setPushError(null)
+    setSavingPush(true)
+    try {
+      setPushSettings(await setBrowserPushEnabled(pushSettings, enabled))
+    } catch (err) {
+      setPushError(friendlyError(err, t('网页通知设置失败')))
+    } finally {
+      setSavingPush(false)
     }
   }
 
@@ -310,17 +347,36 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
             hint={t('无法引导时直接发送或排队，不会打断当前一轮。长按发送键可临时选择其他方式。')} />
           <ChoiceRow icon={ImageDown} title={t('图片压缩')} value={imageCompression} options={imageCompressionOptions}
             onChange={(value) => reportLocalSave(update({ imageCompression: value }))}
-            hint={t('发送前压缩图片，HEIF 照片会转成 JPEG。压缩越高体积越小、上传越快；一条消息的图片总大小有上限，图片多时会自动多压一些。')} />
+            hint={browserBuild ? t('发送前压缩浏览器可读取的图片。压缩越高体积越小，上传越快。')
+              : t('发送前压缩图片，HEIF 照片会转成 JPEG。压缩越高体积越小、上传越快；一条消息的图片总大小有上限，图片多时会自动多压一些。')} />
         </SettingGroup>
 
         {screenError && <Note tone="error" message={screenError} />}
         {backgroundError && <Note tone="error" message={backgroundError} />}
-        {(keepScreenOn !== null || native) && (
+        {pushError && <Note tone="error" message={pushError} />}
+        {(browserBuild || keepScreenOn !== null || native) && (
           <SettingGroup title={t('设备')}>
             {keepScreenOn !== null && (
               <SwitchRow icon={Sun} title={t('屏幕常亮')} checked={keepScreenOn} disabled={savingScreen}
                 hint={t('在应用位于前台时保持屏幕点亮。')} onChange={(value) => void changeScreen(value)} />
             )}
+            {browserBuild && keepScreenOn === null && (
+              <div className="qn-setting-row">
+                <RowIcon icon={Sun} />
+                <RowText title={t('屏幕常亮')} hint={t('屏幕常亮需要支持此功能的 HTTPS 浏览器。')} />
+              </div>
+            )}
+            {browserBuild && (pushUnavailable ? (
+              <div className="qn-setting-row">
+                <RowIcon icon={Bell} />
+                <RowText title={t('网页通知')} hint={pushUnavailable} />
+              </div>
+            ) : (
+              <SwitchRow icon={Bell} title={t('网页通知')} checked={pushSettings?.deviceId === deviceId && pushSettings.enabled}
+                disabled={!deviceId || pushSettings?.deviceId !== deviceId || savingPush || (!pushSettings.enabled && Notification.permission === 'denied')}
+                hint={Notification.permission === 'denied' ? t('请在系统设置中允许此网页的通知') : t('接收最近打开对话的审批和结束通知。')}
+                onChange={(value) => void changePush(value)} />
+            ))}
             {native && (
               <SwitchRow icon={Wifi} title={t('后台保持连接')} checked={background} disabled={savingBackground}
                 hint={t('切到后台或锁屏后保持电脑连接，继续处理已排队消息。')} onChange={(value) => void changeBackground(value)} />

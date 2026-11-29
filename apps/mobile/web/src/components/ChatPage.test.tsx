@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { applyNotification, CodexRpc, emptyState, parseAsyncQuestionReply, type ServerNotification, type ThreadView } from '@qn/codex-client'
+import { applyNotification, CodexRpc, emptyState, loadRecentThreadHistory, parseAsyncQuestionReply, type ServerNotification, type Thread, type ThreadView } from '@qn/codex-client'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
@@ -74,6 +74,45 @@ it('输入斜杠后可触摸执行命令，命令文本不会作为消息发送'
   } finally {
     await act(() => root.unmount())
     host.remove()
+    useApp.setState(initial)
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each(['claude', 'pi'] as const)('首次打开已完成的 %s 对话可点按历史建议填入草稿', async (agent) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const initial = useApp.getState()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const transport = new MobileCodexTransport('local', async () => undefined, agent)
+  const rpc = new CodexRpc(transport)
+  const send = vi.fn()
+  const thread = { id: 'desktop-chat', status: { type: 'idle' }, turns: [{
+    id: 'saved-turn', status: 'completed', promptSuggestion: '继续跑测试',
+    items: [{ type: 'agentMessage', id: 'reply', text: '已检查' }],
+  }] } as unknown as Thread
+  const session: AgentSession = {
+    key: `${agent}:local`, agent, targetId: 'local', rpc, transport,
+    opened: true, opening: false, openError: null, lastSeq: null,
+    resumedCodexThreads: new Set(), loadedThreads: new Set(), state: loadRecentThreadHistory(emptyState(), thread, null, undefined),
+  }
+  try {
+    await act(() => {
+      useApp.setState({ selectedTargetId: 'local', selectedAgent: agent, selectedThreadId: thread.id,
+        draftText: '', eventsConnected: true, sessions: { [session.key]: session }, send,
+        setDraftText: (draftText) => useApp.setState({ draftText }) })
+      root.render(<ChatPage />)
+    })
+    const suggestion = host.querySelector<HTMLButtonElement>('[aria-label="填入建议：继续跑测试"]')
+    expect(suggestion).not.toBeNull()
+    await act(() => suggestion!.click())
+    expect(host.querySelector('textarea')?.value).toBe('继续跑测试')
+    expect(send).not.toHaveBeenCalled()
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    rpc.dispose()
     useApp.setState(initial)
     vi.unstubAllGlobals()
   }

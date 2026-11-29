@@ -28,6 +28,7 @@ export interface PiHistorySession {
   turnId: string | null
   userItemIds: Map<string, UserMessageIdentity | null>
   state: MapState
+  promptSuggestion?: { turnId: string; userItemId?: string; text?: string }
   /** 当前进程已切到的模型（provider/id）与推理档位；进程重启后清空。 */
   model?: string
   thinkingLevel?: string
@@ -71,9 +72,13 @@ export async function readPiThread(
   const activeIndex = activeHistoryTurnIndex(session, saved)
   // pi 会在轮次结束前将消息写入历史，当前轮只由实时轮次表示，避免把它作为已结束轮次分叉。
   const history = activeIndex < 0 ? saved : saved.slice(0, activeIndex)
+  const latest = history.at(-1)
+  const suggestion = session.promptSuggestion
   const turns = turnId ? [...history, buildTurn(turnId,
     session.state.order.map((id) => session.state.items[id]).filter(isRecord), 'inProgress')]
-    : history
+    : latest?.status === 'completed' && suggestion?.userItemId && historyTurnHasUserItem(latest, suggestion.userItemId)
+      ? [...history.slice(0, -1), { ...latest, promptSuggestionTurnId: suggestion.turnId, promptSuggestion: suggestion.text }]
+      : history
   if (method === 'thread/turns/list') return listHistoryTurns(threadId, turns, params)
   if (method === 'thread/items/list') return listHistoryItems(threadId, turns, params)
   const thread = piThread(meta, turns, config)
@@ -95,11 +100,15 @@ export function historyTurnHasUserItem(turn: Json, itemId: string): boolean {
 
 export function activeHistoryTurnIndex(session: PiHistorySession, turns: readonly Json[]): number {
   if (!session.turnId) return -1
-  const openingUser = session.state.order.find((id) => {
-    const item = session.state.items[id]
+  const openingUser = openingUserItemId(session.state)
+  return openingUser ? turns.findIndex((turn) => historyTurnHasUserItem(turn, openingUser)) : -1
+}
+
+export function openingUserItemId(state: MapState): string | undefined {
+  return state.order.find((id) => {
+    const item = state.items[id]
     return item?.type === 'userMessage' && item.steering !== 'currentTurn'
   })
-  return openingUser ? turns.findIndex((turn) => historyTurnHasUserItem(turn, openingUser)) : -1
 }
 
 function sessionConfig(session: PiHistorySession): PiSessionConfig {

@@ -26,7 +26,23 @@ export async function copyText(text: string): Promise<boolean> {
     const result = await callDevice<{ systemFeedback?: boolean }>('clipboard.write', { text })
     return result?.systemFeedback === true
   }
-  await navigator.clipboard.writeText(text)
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text)
+    return false
+  }
+  // 局域网 HTTP 页面没有异步剪贴板 API，复制仍由用户点按触发。
+  const area = document.createElement('textarea')
+  area.value = text
+  area.readOnly = true
+  area.style.cssText = 'position:fixed;top:0;left:0;opacity:0'
+  document.body.appendChild(area)
+  try {
+    area.select()
+    area.setSelectionRange(0, text.length)
+    if (!document.execCommand?.('copy')) throw new NativeRequestError(t('复制失败'), 'clipboard')
+  } finally {
+    area.remove()
+  }
   return false
 }
 const isRecord = (value: unknown): value is JsonRecord =>
@@ -54,6 +70,12 @@ export interface StreamMessageHandler {
 }
 
 export interface Gateway {
+  browser?: {
+    readSession(): Promise<Connection | null>
+    pair(code: string): Promise<void>
+    signOut(connection: Connection): Promise<void>
+    downloadTicket(connection: Connection, file: { projectId: string; targetId: string; path: string }): Promise<unknown>
+  }
   probe(host: string, port: number): Promise<ProbeResult>
   pair(draft: ConnectionDraft, deviceName: string): Promise<PairResult>
   rpc<T>(conn: Connection, method: MobileRpcMethod, params?: unknown, agent?: AgentKind, timeoutMs?: number): Promise<T>

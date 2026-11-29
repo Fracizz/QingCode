@@ -57,7 +57,7 @@ export type Connection = {
   host: string
   port: number
   fp: string
-  token: string
+  token?: string
   desktopName: string
   createdAt: number
 }

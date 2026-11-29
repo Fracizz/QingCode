@@ -60,7 +60,7 @@ export function AccessModePicker({ agent, mode, effectiveMode, inheritedMode, su
             <div className="space-y-2">
               {!supported && <p className="text-xs text-qn-muted">{t('当前电脑或目标服务版本暂不支持对话权限覆盖。')}</p>}
               {deferred && <p className="text-xs text-qn-muted">{t('本轮仍在运行，修改从下一轮开始生效。')}</p>}
-              <div className="qn-sheet-options grid gap-2">
+              <div className="qn-sheet-options gap-2">
                 {available.map((option) => {
                   // 选中与总控相同的档位即恢复跟随总控；总控未知时保持显式选择。
                   const next: SessionAccessSelection = option.mode === inheritedMode ? 'inherit' : option.mode

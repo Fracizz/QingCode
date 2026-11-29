@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { AGENT_CAPABILITIES, type ServerMessage } from '@qn/protocol'
+import { AGENT_CAPABILITIES, PROMPT_SUGGESTION_METHOD, type ServerMessage } from '@qn/protocol'
 import type { AgentHostHub } from '../agentHost'
 import { createPiHost } from './host'
 import type { PiRpcProcess, PiRpcOptions, RpcRecord } from './rpc'
@@ -176,6 +176,60 @@ describe('PiHost（v2 JSON-RPC 外观）', () => {
       h.host.shutdown()
       restarted.host.shutdown()
       rmSync(stateDir, { recursive: true, force: true })
+    }
+  })
+
+  it('pi 扩展建议在轮次成功结束后同步给客户端和历史', async () => {
+    const threadId = 'fake-session'
+    const sessions = [{ meta: { id: threadId, cwd: '/work' }, sessionFile: '/tmp/fake-session.jsonl' }]
+    const { host, sent, broadcasts, rpc, state } = harness(sessions)
+    const user = { role: 'user', content: '检查配置', timestamp: 100 }
+    const assistant = { role: 'assistant', content: [{ type: 'text', text: '已检查' }], stopReason: 'stop' }
+    const edit = (text: string) => rpc().emit({ type: 'extension_ui_request', id: 'edit', method: 'set_editor_text', text })
+    const request = (id: number, method: string, params: RpcRecord = {}) => host.handleClientMessage(1, {
+      id, method, params: { threadId, ...params },
+    })
+    const suggestions = () => broadcasts.filter(({ msg }) => msg.method === PROMPT_SUGGESTION_METHOD)
+    try {
+      await host.open({})
+      request(1, 'turn/start', { input: [{ type: 'text', text: user.content }] })
+      await flush()
+      const turnId = (responseFor(sent, 1)?.result as { turn: { id: string } }).turn.id
+      rpc().emit({ type: 'agent_start' })
+      rpc().emit({ type: 'message_start', message: user })
+      rpc().emit({ type: 'message_end', message: assistant })
+      state.messages = [user, assistant]
+      edit('运行中收到的填词')
+      rpc().emit({ type: 'agent_end', willRetry: false })
+      edit(' 继续跑测试 ')
+      expect(suggestions()).toHaveLength(0)
+      rpc().emit({ type: 'agent_settled', aborted: false })
+      const done = broadcasts.find(({ msg }) => msg.method === 'turn/completed')!
+      expect(suggestions()[0]?.seq).toBeGreaterThan(done.seq)
+      expect(suggestions()[0]?.msg.params).toEqual({ threadId, turnId, suggestion: '继续跑测试' })
+
+      edit('查看测试覆盖率')
+      expect(suggestions().at(-1)?.msg.params).toEqual({ threadId, turnId, suggestion: '查看测试覆盖率' })
+      request(2, 'thread/turns/list', { itemsView: 'full' })
+      await flush()
+      expect(responseFor(sent, 2)?.result).toMatchObject({ data: [{
+        status: 'completed', promptSuggestionTurnId: turnId, promptSuggestion: '查看测试覆盖率',
+      }] })
+
+      request(3, 'turn/start', { input: [{ type: 'text', text: '新的问题' }] })
+      await flush()
+      rpc().emit({ type: 'agent_start' })
+      rpc().emit({ type: 'agent_end', willRetry: false })
+      edit('中断前收到的填词')
+      rpc().emit({ type: 'agent_settled', aborted: true })
+      edit('中断后收到的填词')
+      expect(suggestions()).toHaveLength(2)
+      request(4, 'thread/read')
+      await flush()
+      expect(JSON.stringify(responseFor(sent, 4)?.result)).not.toContain('promptSuggestion')
+      expect(state.dialogResponses).toBeUndefined()
+    } finally {
+      host.shutdown()
     }
   })
 

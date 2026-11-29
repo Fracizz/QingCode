@@ -48,7 +48,7 @@ export function ToolGroup({ items, onQuote, trail = false }: {
 
 export function WorkGroup({ work, onQuote }: { work: WorkGroupEntry; onQuote: (text: string) => void }) {
   return (
-    <LazyDetails className="qn-tool-group qn-work-group" summary={
+    <LazyDetails className="qn-tool-group qn-work-group" entryKey={work.key} summary={
       <summary className="qn-tool-row">
         <span>{workSummaryLabel(work.durationMs)}</span>
         <ChevronDown size={14} className="qn-tool-chevron shrink-0 text-qn-dim" aria-hidden />

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -28,22 +29,50 @@ const stripCrossOrigin = (): Plugin => ({
   },
 })
 
-export default defineConfig({
-  root: webRoot,
-  // APK 里页面从 assets/web/index.html 加载，资源必须走相对路径。
-  base: './',
-  plugins: [react(), tailwindcss(), stripCrossOrigin()],
-  resolve: {
-    // lucide 从桌面包解析，强制共用同一份 React，避免出现两份运行时。
-    dedupe: ['react', 'react-dom'],
-    alias: [
-      { find: '@xterm/xterm/css/xterm.css', replacement: desktopRequire.resolve('@xterm/xterm/css/xterm.css') },
-      ...terminalAliases,
-    ],
+const webAppMetadata = (): Plugin => ({
+  name: 'qn-web-app-metadata',
+  transformIndexHtml(html) {
+    return {
+      html: html.replace(', maximum-scale=1, user-scalable=no', ''),
+      tags: [
+        { tag: 'link', attrs: { rel: 'manifest', href: '/web/manifest.webmanifest' } },
+        { tag: 'link', attrs: { rel: 'apple-touch-icon', href: '/web/icon.png' } },
+      ],
+    }
   },
-  build: {
-    outDir: resolve(webRoot, '../android/assets/web'),
-    emptyOutDir: true,
-    target: 'es2022',
+  generateBundle() {
+    this.emitFile({ type: 'asset', fileName: 'icon.png', source: readFileSync(resolve(webRoot, '../../../branding/icon-512.png')) })
+    this.emitFile({ type: 'asset', fileName: 'push-sw.js', source: readFileSync(resolve(webRoot, 'push-sw.js')) })
+    this.emitFile({
+      type: 'asset', fileName: 'manifest.webmanifest', source: JSON.stringify({
+        name: 'QingCode Next', short_name: 'QingCode', id: '/web/', start_url: '/web/', scope: '/web/', display: 'standalone',
+        icons: [{ src: 'icon.png', sizes: '512x512', type: 'image/png' }],
+      }),
+    })
   },
+})
+
+export default defineConfig(({ mode }) => {
+  const browser = mode === 'browser'
+  return {
+    root: webRoot,
+    // APK 里页面从 assets/web/index.html 加载，资源必须走相对路径。
+    base: browser ? '/web/' : './',
+    plugins: [react(), tailwindcss(), browser ? webAppMetadata() : stripCrossOrigin()],
+    resolve: {
+      // lucide 从桌面包解析，强制共用同一份 React，避免出现两份运行时。
+      dedupe: ['react', 'react-dom'],
+      alias: [
+        { find: '@xterm/xterm/css/xterm.css', replacement: desktopRequire.resolve('@xterm/xterm/css/xterm.css') },
+        ...terminalAliases,
+      ],
+    },
+    build: {
+      outDir: resolve(webRoot, browser ? '../../desktop/out/main/mobile-web' : '../android/assets/web'),
+      emptyOutDir: true,
+      target: browser ? 'safari16.4' : 'es2022',
+      // 共用样式按 Safari 的兼容目标生成，避免两种 JS 构建目标产出不同的 CSS。
+      cssTarget: 'safari16.4',
+    },
+  }
 })

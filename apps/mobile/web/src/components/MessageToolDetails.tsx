@@ -9,10 +9,12 @@ import { FileActionsContext } from './MessageMarkdown'
 import { TerminalIcon } from './TerminalIcon'
 import { Button, LoadingIcon } from './ui'
 
-export function LazyDetails({ className, summary, children }: { className: string; summary: ReactNode; children: ReactNode }) {
+export function LazyDetails({ className, summary, children, entryKey }: {
+  className: string; summary: ReactNode; children: ReactNode; entryKey?: string
+}) {
   const [expanded, setExpanded] = useState(false)
   return (
-    <details className={className} onToggle={(event) => updateDetailsOpen(event, setExpanded)}>
+    <details className={className} data-chat-entry={entryKey} onToggle={(event) => updateDetailsOpen(event, setExpanded)}>
       {summary}
       {expanded && children}
     </details>

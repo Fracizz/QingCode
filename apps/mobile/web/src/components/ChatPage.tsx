@@ -1,6 +1,6 @@
 import { ArrowDown, Bot, ChevronDown, Copy, Ellipsis, FolderOpen, ListChecks, MessageCirclePlus, Plug } from 'lucide-react'
 import { AGENT_CAPABILITIES, availablePromptSuggestion, branchPoint, canReviseMessage, chatCommands, chatCommandUnavailable, collectSubagents, interruptTurnIdOf, latestStoppedEntryKey, mergeSlashCommands, readConversationDirectory, readConversationMarkdown, resolveAccessMode, sessionAccessOptions, sessionStatus, sessionStatusLabels, revisionNote, turnOpeningMessages, turnSteerBlock, type ChatCommandId, type ItemView, type UserInput, t, translateMessage } from '@qn/codex-client'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import { agentLabel, agentPlaceholder, sessionKey } from '../agents'
 import { readChatFont } from '../chatFont'
 import { dismissToast, toast } from '../toast'
@@ -31,8 +31,44 @@ import { useChatScroll } from './useChatScroll'
 const NO_ITEMS: ItemView[] = []
 // 手机版不提供 Git 差异，/diff 不出现在命令列表里，输入后按普通文本发送。
 const MOBILE_HIDDEN_COMMANDS: readonly ChatCommandId[] = ['diff']
+const WIDE_CHAT = '(min-width: 900px)'
+
+function subscribeToChatWidth(notify: () => void) {
+  const media = window.matchMedia?.(WIDE_CHAT)
+  media?.addEventListener('change', notify)
+  return () => media?.removeEventListener('change', notify)
+}
+
+function isWideChat() {
+  return window.matchMedia?.(WIDE_CHAT).matches ?? false
+}
 
 export function ChatPage() {
+  const wide = useSyncExternalStore(subscribeToChatWidth, isWideChat)
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const layout = useRef<HTMLDivElement>(null)
+  const closeDrawer = () => setDrawerOpen(false)
+  const switchSession = () => {
+    if (wide) layout.current?.querySelector<HTMLInputElement>('.qn-session-sidebar input[type="search"]')?.focus()
+    else setDrawerOpen(true)
+  }
+  useEffect(() => { if (wide) setDrawerOpen(false) }, [wide])
+
+  return (
+    <div ref={layout} className="qn-chat-layout" data-wide={wide}>
+      {(wide || drawerOpen) && <SessionSwitcher sidebar={wide} onClose={closeDrawer} />}
+      <div className="qn-chat-main">
+        <ChatConversation wide={wide} drawerOpen={drawerOpen} switchSession={switchSession} />
+      </div>
+    </div>
+  )
+}
+
+function ChatConversation({ wide, drawerOpen, switchSession }: {
+  wide: boolean
+  drawerOpen: boolean
+  switchSession: () => void
+}) {
   const activeId = useApp((s) => s.activeId)
   const fingerprint = useApp((s) => s.connections.find((connection) => connection.id === s.activeId)?.fp)
   const projects = useApp((s) => s.projects)
@@ -86,7 +122,6 @@ export function ChatPage() {
   const chatKey = JSON.stringify([activeId, fingerprint, selectedTargetId, selectedAgent, selectedProjectId, selectedThreadId])
   const [quote, setQuote] = useState<{ key: string; text: string } | null>(null)
   const [stopRequest, setStopRequest] = useState<{ chatKey: string; turnId: string } | null>(null)
-  const [switching, setSwitching] = useState(false)
   const [dockSheet, setDockSheet] = useState<{ key: string; sheet: DockSheet } | null>(null)
   const [mcpOpen, setMcpOpen] = useState<string | null>(null)
   const [conversationMenu, setConversationMenu] = useState<string | null>(null)
@@ -300,7 +335,7 @@ export function ChatPage() {
     const state = useApp.getState()
     switch (id) {
       case 'new': void state.newThread(); return
-      case 'resume': setSwitching(true); return
+      case 'resume': switchSession(); return
       case 'stop': void stopTurn(); return
       case 'refresh':
         void state.refreshThreads()
@@ -368,12 +403,12 @@ export function ChatPage() {
       <Header
         className="qn-chat-header"
         title={threadTitle || project?.name || t('对话')}
-        icon={
-          <Button variant="ghost" className="qn-header-icon qn-header-island size-[44px] shrink-0" onClick={() => setSwitching(true)}
-            aria-label={t('切换对话')} aria-haspopup="dialog" aria-expanded={switching}>
+        icon={!wide && (
+          <Button variant="ghost" className="qn-header-icon qn-header-island size-[44px] shrink-0" onClick={switchSession}
+            aria-label={t('切换对话')} title={t('切换对话')} aria-haspopup="dialog" aria-expanded={drawerOpen}>
             <MenuLinesIcon />
           </Button>
-        }
+        )}
         subtitle={
           // 项目名可能很长：只让项目名截断，状态与 Agent 始终可见。
           <span className="flex min-w-0 items-center gap-1">
@@ -382,11 +417,11 @@ export function ChatPage() {
             <span className="shrink-0">{subtitleProject ? '· ' : ''}{agentLabel(selectedAgent)}</span>
           </span>
         }
-        right={
+        right={(!wide || project || copyActions.length > 0) && (
           // 右侧操作收进一个悬浮按钮组，与左侧会话切换按钮呼应，标题区不再被分隔线截断。
           <div className="qn-header-island">
             {/* 常驻新建入口：不必先回到会话列表；无当前项目时由按钮内弹出项目选择。 */}
-            <NewSessionButton project={project} projects={projects} iconOnly icon={MessageCirclePlus} className="qn-header-icon h-[44px] w-[50px] shrink-0" />
+            {!wide && <NewSessionButton project={project} projects={projects} iconOnly icon={MessageCirclePlus} className="qn-header-icon h-[44px] w-[50px] shrink-0" />}
             {/* 对话中直接进入项目文件、终端等页面，不必先退回项目列表。 */}
             {project && <ProjectTools key={project.id} project={project} compact className="qn-header-icon h-[44px] w-[50px] shrink-0"
               actions={dockActions} />}
@@ -394,7 +429,7 @@ export function ChatPage() {
               aria-label={t('对话操作')} aria-haspopup="dialog" aria-expanded={conversationMenu === chatKey}
               onClick={() => setConversationMenu(chatKey)}><Ellipsis size={20} aria-hidden /></Button>}
           </div>
-        }
+        )}
       />
       {!project && conversationMenu === chatKey && (
         <Dialog title={t('对话操作')} onClose={() => setConversationMenu(null)}>
@@ -540,7 +575,6 @@ export function ChatPage() {
           }
         />
       </div>
-      {switching && <SessionSwitcher onClose={() => setSwitching(false)} />}
       {mcpRpc && selectedThreadId && mcpOpen === chatKey && <McpStatusDialog key={chatKey} threadId={selectedThreadId}
         agent={selectedAgent} rpc={mcpRpc} onClose={() => setMcpOpen(null)} />}
       {activeCommand === 'help' && <Dialog title={t('对话命令')} onClose={closeCommand}>
