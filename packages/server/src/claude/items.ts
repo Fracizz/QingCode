@@ -5,19 +5,15 @@
 import {
   agentMessageItem,
   asRecord,
-  commandExecutionItem,
   deltaNotification,
   dynamicToolCallItem,
-  fileChangeItem,
   finite,
   isRecord,
   itemCompleted,
   itemStarted,
-  mcpToolCallItem,
   notification,
   reasoningItem,
   scalarText,
-  summarizeInput,
   userMessageContentItem,
   buildTurn,
   type Json,
@@ -27,6 +23,7 @@ import {
 } from '../agentV2'
 import { rateLimitSnapshot } from './rateLimits'
 import { tokenBreakdown, tokenUsage } from './tokenUsage'
+import { toolResultText, toolUseItem } from './toolItems'
 import { imageBlockToEcho } from './userInput'
 import { peerMessage, unwrapPasted } from './injected'
 import { applyPlanResult, emptyPlan, trackPlanCall, type PlanStep, type PlanTracker } from './plan'
@@ -92,9 +89,6 @@ export interface MapOptions {
   taskDeliveryIds?: ReadonlyMap<string, string>
 }
 
-const FILE_EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit'])
-const BASH_TOOLS = new Set(['Bash', 'PowerShell'])
-
 export function emptyMapState(taskNotifications?: TaskNotificationState, contextWindow: number | null = null): MapState {
   return {
     contextWindow,
@@ -139,93 +133,6 @@ function cloneState(state: MapState): MapState {
     ...(state.turnPlan ? { turnPlan: state.turnPlan } : {}),
     sidechains: state.sidechains,
   }
-}
-
-export function isFileEditTool(name: string): boolean {
-  return FILE_EDIT_TOOLS.has(name)
-}
-
-export function isBashTool(name: string): boolean {
-  return BASH_TOOLS.has(name)
-}
-
-/** 由工具参数生成统一 diff 文本；SDK 只给 old/new 字符串，无法给出真实行号。 */
-export function unifiedDiff(path: string, before: string, after: string): string {
-  const oldLines = before ? before.split('\n') : []
-  const newLines = after ? after.split('\n') : []
-  return [
-    `--- a/${path}`,
-    `+++ b/${path}`,
-    `@@ -1,${oldLines.length} +1,${newLines.length} @@`,
-    ...oldLines.map((line) => `-${line}`),
-    ...newLines.map((line) => `+${line}`),
-  ].join('\n')
-}
-
-export function fileChangesFromTool(name: string, input: unknown): Json[] {
-  const record = asRecord(input) ?? {}
-  const path = scalarText(record.file_path) || scalarText(record.notebook_path) || '(unknown)'
-  const kind: Json = { type: 'update', move_path: null }
-  if (name === 'Write') {
-    return [
-      {
-        path,
-        kind: { type: 'add' },
-        diff: unifiedDiff(path, '', scalarText(record.content)),
-      },
-    ]
-  }
-  if (name === 'Edit') {
-    return [
-      {
-        path,
-        kind,
-        diff: unifiedDiff(path, scalarText(record.old_string), scalarText(record.new_string)),
-      },
-    ]
-  }
-  if (name === 'MultiEdit') {
-    const edits = Array.isArray(record.edits) ? record.edits : []
-    const diff = edits
-      .map((entry) => {
-        const edit = asRecord(entry) ?? {}
-        return unifiedDiff(path, scalarText(edit.old_string), scalarText(edit.new_string))
-      })
-      .join('\n')
-    return [{ path, kind, diff }]
-  }
-  if (name === 'NotebookEdit') {
-    return [
-      {
-        path,
-        kind,
-        diff: unifiedDiff(path, scalarText(record.old_source), scalarText(record.new_source)),
-      },
-    ]
-  }
-  return []
-}
-
-export function toolUseItem(
-  id: string,
-  name: string,
-  input: unknown,
-  cwd: string,
-): V2Item {
-  if (isBashTool(name)) {
-    const record = asRecord(input) ?? {}
-    return commandExecutionItem(id, {
-      command: scalarText(record.command) || `${name} ${summarizeInput(input)}`,
-      cwd: scalarText(record.cwd) || cwd,
-    })
-  }
-  if (isFileEditTool(name)) {
-    return fileChangeItem(id, fileChangesFromTool(name, input))
-  }
-  if (name.startsWith('mcp__')) return mcpToolCallItem(id, name, input)
-  const item = dynamicToolCallItem(id, name, input)
-  if (name === 'Agent' || name === 'Task') item.namespace = 'claude'
-  return item
 }
 
 function blockKey(messageId: string | null, index: number): string {
@@ -611,18 +518,6 @@ function mapUser(
       }))
     }
   }
-}
-
-export function toolResultText(content: unknown): string {
-  if (typeof content === 'string') return content
-  if (!Array.isArray(content)) return ''
-  return content
-    .map((entry) => {
-      const record = asRecord(entry)
-      return record?.type === 'text' ? scalarText(record.text) : ''
-    })
-    .filter(Boolean)
-    .join('\n')
 }
 
 function turnOutcome(message: Json): { status: string; error: string | null } {

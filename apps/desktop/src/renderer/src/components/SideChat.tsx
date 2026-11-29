@@ -39,7 +39,6 @@ export function SideChat() {
   const removeSideAnnotation = useCodex((s) => s.removeSideAnnotation)
   const clearSideError = useCodex((s) => s.clearSideError)
   const sendSide = useCodex((s) => s.sendSide)
-  const send = useCodex((s) => s.send)
   const closeSideChat = useCodex((s) => s.closeSideChat)
   const interruptSide = useCodex((s) => s.interruptSide)
   const respondApproval = useCodex((s) => s.respondApproval)

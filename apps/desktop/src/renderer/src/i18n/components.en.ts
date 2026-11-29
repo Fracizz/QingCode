@@ -115,7 +115,8 @@ export default {
   '来源数据库': 'Source database',
   'qingcode.db 路径': 'Path to qingcode.db',
   '另选文件': 'Browse…',
-  '旧版可能正在运行，导入会先复制数据库再只读打开，不会改动原文件。': 'The old app may be running. The database is copied and opened read-only; the original is not modified.',
+  '导入完成后会清理 Windows 上旧版的应用数据，包括未迁移的连接、项目记录和设置。另选的备份文件会保留。':
+    'After import, QingCode removes its old Windows app data, including connections, project records, and settings that were not migrated. Backup files selected separately are kept.',
   '预览数量': 'Preview',
   'SSH 连接：{count}': 'SSH connections: {count}',
   '本机项目：{count}': 'Local projects: {count}',
@@ -127,6 +128,10 @@ export default {
   '用本机系统加密重新保存（Windows DPAPI），不勾选则只导入连接与项目。': 'They are re-encrypted by this system (Windows DPAPI). If unchecked, only connections and projects are imported.',
   '正在导入，请稍候…': 'Importing, please wait…',
   '导入完成': 'Import complete',
+  '已清理旧版应用数据。': 'Removed the old app data.',
+  '有密码或口令未能导入，已保留旧数据以便重试。': 'Some credentials could not be imported. The old data is available for retry.',
+  '旧版应用数据未能全部清理。若有文件被占用，请关闭相关程序后重试导入。':
+    'Some old app data could not be removed. If any files are in use, close the relevant apps and try the import again.',
   '连接：{count}': 'Connections: {count}',
   '项目：{count}': 'Projects: {count}',
   '主机指纹：{count}': 'Host fingerprints: {count}',

@@ -1,4 +1,5 @@
 import { t } from '@qn/codex-client'
+import { createImagePreviewGroup, stepImagePreview, type ImagePreviewSelection } from '@qn/codex-client/browser/image-preview'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { createContext, useContext, useState, type ReactNode } from 'react'
 import { Button, Dialog } from './ui'
@@ -10,29 +11,13 @@ type PreviewImage = {
   externalHref?: string
 }
 
-const PreviewGroup = createContext<{
-  thumbnails: Map<HTMLButtonElement, PreviewImage>
-  open: (button: HTMLButtonElement) => void
-} | null>(null)
+const PreviewGroup = createContext<ReturnType<typeof createImagePreviewGroup<PreviewImage>> | null>(null)
 
 export function ImagePreviewGroup({ children }: { children: ReactNode }) {
-  const [preview, setPreview] = useState<{ images: PreviewImage[]; index: number } | null>(null)
-  const [group] = useState(() => {
-    const thumbnails = new Map<HTMLButtonElement, PreviewImage>()
-    return { thumbnails, open: (button: HTMLButtonElement) => {
-      // Markdown 会分块渲染，按页面上的顺序取图，避免流式更新重新挂载时打乱顺序。
-      const entries = [...thumbnails].sort(([left], [right]) =>
-        left.compareDocumentPosition(right) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1)
-      const index = entries.findIndex(([thumbnail]) => thumbnail === button)
-      if (index >= 0) setPreview({ images: entries.map(([, image]) => image), index })
-    } }
-  })
+  const [preview, setPreview] = useState<ImagePreviewSelection<PreviewImage> | null>(null)
+  const [group] = useState(() => createImagePreviewGroup(setPreview))
   const close = () => setPreview(null)
-  const step = (direction: -1 | 1) => setPreview((current) => {
-    if (!current) return current
-    const index = current.index + direction
-    return index >= 0 && index < current.images.length ? { ...current, index } : current
-  })
+  const step = (direction: -1 | 1) => setPreview((current) => stepImagePreview(current, direction))
   const image = preview?.images[preview.index]
   const navigation = preview && preview.images.length > 1
   return (
@@ -72,15 +57,7 @@ export function ImageThumbnail({ src, alt, className, loading, externalHref, but
   if (!group) throw new Error('ImageThumbnail requires an ImagePreviewGroup')
   return (
     <button type="button" className="qn-image-thumbnail" aria-label={t('查看图片：{alt}', { alt })} aria-haspopup="dialog"
-      ref={(button) => {
-        if (!button) return
-        group.thumbnails.set(button, { src, alt, externalHref })
-        buttonRef?.(button)
-        return () => {
-          group.thumbnails.delete(button)
-          buttonRef?.(null)
-        }
-      }} onClick={(event) => group.open(event.currentTarget)}>
+      ref={group.register({ src, alt, externalHref }, buttonRef)} onClick={(event) => group.open(event.currentTarget)}>
       <img src={src} alt={alt} className={className} loading={loading} decoding="async" />
     </button>
   )

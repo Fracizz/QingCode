@@ -1,0 +1,1248 @@
+import {
+  AGENT_CAPABILITIES, applyNotification, branchPoint, canReviseMessage, claudeQuotaBlocked, codexQuotaBlocked,
+  codexQuotaResetDue, confirmedModelConfig, inheritedModelPrefs, interruptTurn, isSteerRejected,
+  loadRecentThreadHistory, loadThread, noteTurnConfig, openThreadHistory, planSteer, prependThreadHistory,
+  readLatestEndedTurnId, readThreadHistoryPage, sendInput, sentModelPrefs, startThread, startThreadCompaction,
+  STEER_ECHO_GRACE_MS, steerOutcome, steerTurn, stripAttachmentPlaceholders, t, translateMessage, turnModelNote, turnOpeningMessages,
+  type ItemView, type SendMode, type ServerNotification, type SessionAccessSelection, type Thread, type TurnOverrides, type UserInput,
+} from '@qn/codex-client'
+import type { StoreApi } from 'zustand'
+import { sessionKey } from '../agents'
+import { getGateway } from '../client'
+import { EMPTY_PREFS, overridesFor, resolveSelection, threadPrefsKey, triggerLabel, type ModelPrefs } from '../models'
+import { echoedSteerIds, withoutPendingSteers, withPendingSteer, type PendingSteer, type SteerRecord } from '../pendingSteers'
+import {
+  mobileTurnFits, queuedInput, QUEUE_STORAGE_KEY,
+  serializeQueues, UNCONFIRMED_QUEUED_SEND, type QueuedSend,
+} from '../queuedSends'
+import { draftKey, errorCode, formatQuotedMessage, friendlyError, isRecord, makeId, type ThreadSummary } from '../state'
+import type { AgentKind } from '../types'
+import type { AgentSession, AppState, ComposerDraft } from '../store'
+import {
+  accessPreference, activeConnection, currentCwd, mobileTurnAccess, modelPrefsOf, selectedAccessPreference,
+  selectedCompactionBlockedReason, selectedSendAddress, sendKey, type SendAddress,
+} from './chatState'
+import { createQueueRelay } from './queueRelay'
+
+export type QueuedThreadMode = 'start' | 'continue'
+
+export type SendActions = {
+  compactConversation: () => Promise<boolean>
+  /**
+   * 编辑并重发一条用户消息，与电脑版 sendRevision 一致：能回退的 Agent（Codex）在原会话截掉这一轮及之后的历史再发送；
+   * 只能分支的（Claude、pi）从上一轮分出新会话发送，原会话保留。文本不变时就是原样重发。
+   */
+  sendRevision: (itemId: string, text: string, attachments: UserInput[]) => Promise<boolean>
+  send: (text: string, attachments?: UserInput[], delegate?: boolean, mode?: SendMode, options?: { keepDraft?: boolean }) => Promise<boolean>
+  removeQueuedSend: (id: string) => void
+  beginQueuedEdit: (id: string) => ((resume?: boolean) => void) | null
+  editQueuedSend: (id: string, text: string) => Promise<boolean>
+  steerQueuedSend: (id: string) => Promise<boolean>
+  /** 插入：打断当前一轮后立即发送这条排队消息，其余消息继续排队。 */
+  interruptQueuedSend: (id: string) => Promise<boolean>
+  dropPendingSteers: (ids: string[]) => void
+  sendQueuedInNewThread: (id: string, mode: QueuedThreadMode) => Promise<boolean | 'no-finished-turn'>
+  retryQueuedSend: () => Promise<void>
+}
+
+type SendQueueContext = Pick<StoreApi<AppState>, 'getState' | 'setState'> & {
+  epochs: { readonly desktop: number; readonly stream: number; readonly navigation: number }
+  inBackground: () => boolean
+  reconnecting: () => boolean
+  queueStorageWrite: (key: string, write: () => Promise<void>) => Promise<void>
+  drafts: {
+    key: (state?: AppState) => string | null
+    get: (key: string) => ComposerDraft | undefined
+    save: (key: string, draft: ComposerDraft) => void
+    saveActiveChat: () => void
+  }
+  patchSession: (key: string, update: (session: AgentSession) => AgentSession, source?: AgentSession) => void
+  withSession: (targetId: string, agent: AgentKind, navigation: number) => Promise<AgentSession | null>
+  reloadConversation: (session: AgentSession, threadId: string, isCurrent?: () => boolean) => Promise<boolean>
+  flushDeltas: (key: string) => void
+  turnCompleted: (session: AgentSession, turnId: string) => boolean
+  isArchived: (desktopId: string, targetId: string, thread: Pick<ThreadSummary, 'agent' | 'id'>) => boolean
+  carryPlanMode: (source: SendAddress, threadId: string, items: readonly ItemView[] | undefined) => SessionAccessSelection | undefined
+  rememberFreshThread: (key: string, cwd: string) => void
+  rememberLocalThread: (address: SendAddress, input: UserInput[]) => void
+  rememberSentModelPrefs: (address: SendAddress, sent: ModelPrefs, seen?: ModelPrefs['seen']) => void
+  selectSentThread: (threadId: string) => number
+}
+
+export function createSendQueue({
+  getState: get, setState: set, epochs, inBackground, reconnecting, queueStorageWrite, drafts, patchSession,
+  withSession, reloadConversation, flushDeltas, turnCompleted, isArchived, carryPlanMode, rememberFreshThread,
+  rememberLocalThread, rememberSentModelPrefs, selectSentThread,
+}: SendQueueContext) {
+  const submitting = new Set<string>()
+  const replacing = new Set<string>()
+  const editingQueue = new Set<string>()
+  const savingQueue = new Set<string>()
+  const queueingDrafts = new Set<string>()
+  /** 已提交、待确认送达的引导，按 clientUserMessageId 记录，仅存内存。 */
+  const steers = new Map<string, SteerRecord>()
+
+  type QueueUpdate = (list: QueuedSend[]) => QueuedSend[]
+
+  function updateQueues(updates: ReadonlyArray<readonly [string, QueueUpdate]>, persist = true, desktopId = get().activeId): Promise<void> {
+    let snapshot: AppState['queuedSends'] | undefined
+    set((state) => {
+      for (const [key, update] of updates) {
+        const current = (snapshot ?? state.queuedSends)[key] ?? []
+        const next = update(current)
+        if (next === current || (!next.length && !current.length)) continue
+        snapshot ??= { ...state.queuedSends }
+        if (next.length) snapshot[key] = next
+        else delete snapshot[key]
+      }
+      return snapshot ? { queuedSends: snapshot } : state
+    })
+    if (!snapshot || !persist) return Promise.resolve()
+    const json = serializeQueues(snapshot, get().connections)
+    const gateway = getGateway()
+    const task = queueStorageWrite(QUEUE_STORAGE_KEY, () => gateway.storageSet(QUEUE_STORAGE_KEY, json))
+    void task.catch(() => {
+      if (get().activeId === desktopId) set({ notice: t('无法写入本地发送队列，请检查手机存储') })
+    })
+    return task
+  }
+
+  function updateQueue(key: string, update: QueueUpdate, persist = true): Promise<void> {
+    return updateQueues([[key, update]], persist)
+  }
+
+  function dropQueuedSend(key: string, id: string): Promise<void> {
+    return updateQueue(key, (list) => {
+      const first = list[0]
+      const remaining = list.filter((item) => item.id !== id)
+      if (first?.id === id && first.error && remaining[0]) {
+        // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
+        remaining[0] = { ...remaining[0], error: remaining[0].error ?? '队列已暂停' }
+      }
+      return remaining
+    })
+  }
+
+  /** Claude / pi 要等真正消费输入才回显引导，先留本地占位；Codex 收到即回显，不需要。 */
+  function rememberPendingSteer(address: SendAddress, id: string, message: Pick<QueuedSend, 'text' | 'annotations' | 'attachments'>): void {
+    if (address.agent === 'codex') return
+    const items = get().sessions[sessionKey(address.targetId, address.agent)]?.state.threads[address.threadId]?.items ?? []
+    const steer: PendingSteer = {
+      id,
+      text: formatQuotedMessage(message.annotations, message.text),
+      attachments: message.attachments.length,
+      sentAt: Date.now(),
+    }
+    if (echoedSteerIds([steer], items).length > 0) return
+    set((state) => ({ pendingSteers: withPendingSteer(state.pendingSteers, sendKey(address), steer) }))
+  }
+
+  function trackSteer(address: SendAddress, clientId: string, turnId: string, message: SteerRecord['message']): SteerRecord {
+    const record: SteerRecord = { address, clientId, turnId, message }
+    steers.set(clientId, record)
+    return record
+  }
+
+  function acceptSteer(record: SteerRecord): void {
+    record.accepted = true
+    rememberPendingSteer(record.address, record.clientId, record.message)
+    // 轮次可能在回执到达前就结束了。
+    scheduleSteerCheck(record.address)
+  }
+
+  const waitingSteers = (key: string): SteerRecord[] => [...steers.values()]
+    .filter((record) => record.accepted && !record.restoredId && sendKey(record.address) === key)
+
+  function scheduleSteerCheck(address: SendAddress): void {
+    if (!waitingSteers(sendKey(address)).length) return
+    const epoch = epochs.desktop
+    setTimeout(() => { if (epoch === epochs.desktop) checkSteers(address) }, STEER_ECHO_GRACE_MS)
+  }
+
+  /** 停止时被撤回的引导不会回显：放回队首暂停，等用户确认，不自动重发。 */
+  function checkSteers(address: SendAddress): void {
+    const key = sendKey(address)
+    // 队列在电脑上时不能改：收回的结果会覆盖队首的暂停原因。收回后会再判断一次。
+    if (relay.ownsOrIsTakingQueue(address.desktopId, key)) return
+    const { desktopId, targetId, agent, threadId } = address
+    const sessionId = sessionKey(targetId, agent)
+    flushDeltas(sessionId)
+    const view = get().sessions[sessionId]?.state.threads[threadId]
+    const archived = isArchived(desktopId, targetId, { agent, id: threadId })
+    const lost: SteerRecord[] = []
+    for (const record of waitingSteers(key)) {
+      // 归档会话的队列已清空，不再追踪。
+      const outcome = archived ? 'delivered' : steerOutcome(view, record)
+      if (outcome === 'delivered') steers.delete(record.clientId)
+      else if (outcome === 'undelivered') lost.push(record)
+    }
+    if (!lost.length) return
+    const restored = lost.map((record): QueuedSend => {
+      record.restoredId = makeId()
+      // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
+      return { ...record.message, id: record.restoredId, error: '引导消息未送达，检查后可继续发送' }
+    })
+    void updateQueue(key, (list) => [...restored, ...list])
+    set((state) => ({
+      pendingSteers: withoutPendingSteers(state.pendingSteers, key, lost.map((record) => record.clientId)),
+      notice: t('引导消息未送达，已放回发送队列'),
+    }))
+  }
+
+  /** 判定未送达之后又收到回显，说明已经送达，撤掉队列里的副本。 */
+  function confirmLateSteer(notification: ServerNotification): void {
+    if (notification.method !== 'item/started' && notification.method !== 'item/completed') return
+    const item = notification.params?.item
+    if (item?.type !== 'userMessage') return
+    const record = steers.get(item.clientId || item.id)
+    if (!record?.restoredId) return
+    steers.delete(record.clientId)
+    void updateQueue(sendKey(record.address), (list) => list.filter((entry) => entry.id !== record.restoredId || entry.sending))
+  }
+
+  function pauseQueue(key: string, message: string): void {
+    updateQueue(key, (list) => {
+      const index = list.findIndex((item) => !item.sending)
+      const item = list[index]
+      return item && !item.error ? list.map((value, at) => at === index ? { ...value, error: message } : value) : list
+    })
+  }
+
+  function pauseQueues(scope: string[], message: string, resetFlights = false): void {
+    const prefix = `${JSON.stringify(scope).slice(0, -1)},`
+    for (const key of Object.keys(get().queuedSends)) {
+      if (!key.startsWith(prefix)) continue
+      if (resetFlights) void updateQueue(key, (list) => list.map((item) => item.sending
+        ? { ...item, sending: false, error: UNCONFIRMED_QUEUED_SEND } : item))
+      pauseQueue(key, message)
+    }
+  }
+
+  function discardDesktopQueue(desktopId: string): void {
+    const prefix = `[${JSON.stringify(desktopId)},`
+    for (const key of Object.keys(get().queuedSends)) {
+      if (key.startsWith(prefix)) updateQueue(key, () => [])
+    }
+  }
+
+  function queueLimited(address: Pick<SendAddress, 'agent' | 'targetId'>): boolean {
+    const state = get()
+    if (address.agent === 'claude') return claudeQuotaBlocked(state.claudeRateLimits[address.targetId])
+    const snapshot = address.agent === 'codex' ? state.rateLimits[address.targetId]?.snapshot : null
+    return codexQuotaBlocked(snapshot)
+  }
+
+  function confirmExpiredQuota(targetId: string, agent: AgentKind): Promise<void> | undefined {
+    if (agent === 'codex' && codexQuotaResetDue(get().rateLimits[targetId]?.snapshot)) {
+      return get().refreshRateLimits(targetId, 'manual')
+    }
+  }
+
+  function pendingQueueAddresses(desktopId: string): SendAddress[] {
+    return Object.entries(get().queuedSends).flatMap(([key, items]) => {
+      if (!items.length || items[0]?.error) return []
+      const [owner, targetId, agent, threadId] = JSON.parse(key) as [string, string, AgentKind, string]
+      return owner === desktopId ? [{ desktopId, targetId, agent, threadId }] : []
+    })
+  }
+
+  function canSendInBackground(): boolean {
+    return get().backgroundConnectionEnabled || typeof document === 'undefined' || document.visibilityState !== 'hidden'
+  }
+
+  async function resumeCodexConversation(session: AgentSession, threadId: string, isCurrent = () => true): Promise<void> {
+    const before = get().sessions[session.key]?.state.threads[threadId]
+    const { thread, earlier } = await openThreadHistory(session.rpc, threadId, 'resume', isCurrent)
+    if (!isCurrent()) return
+    session.resumedCodexThreads.add(threadId)
+    patchSession(session.key, (value) => ({
+      ...value, state: loadRecentThreadHistory(value.state, thread, earlier, before),
+    }), session)
+  }
+
+  async function startMessageTurn(
+    session: AgentSession, address: SendAddress, input: UserInput[], overrides: TurnOverrides, selection?: SessionAccessSelection,
+  ): Promise<void> {
+    const { targetId, agent, threadId } = address
+    const quotaCheck = confirmExpiredQuota(targetId, agent)
+    if (quotaCheck) {
+      await quotaCheck
+      if (get().activeId !== address.desktopId || get().sessions[session.key]?.transport !== session.transport) {
+        throw new Error(t('会话已切换，请重新打开后发送'))
+      }
+      if (queueLimited(address)) throw new Error(t('当前额度已用完'))
+    }
+    const access = mobileTurnAccess(get(), agent, selection)
+    const { accessMode, inheritAccess } = access
+    const opened = get().sessions[session.key]
+    if (accessMode !== 'default' && !opened?.accessSupported) {
+      // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
+      throw new Error('电脑或目标服务暂不支持当前访问模式，请升级后重试')
+    }
+    if (!mobileTurnFits(targetId, agent, threadId, input, overrides, undefined, access)) {
+      // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
+      throw new Error('消息和附件合计超过 1 MiB，请移除部分内容后再发送')
+    }
+    rememberLocalThread(address, input)
+    const clientUserMessageId = makeId()
+    // 与上一轮相比换了模型或强度时，在本轮消息前留一行提示（参考 Codex）。
+    const models = get().models[session.key]?.models ?? []
+    const view = opened?.state.threads[threadId]
+    const config = view?.lastTurnConfig ?? view?.savedConfig
+    const sent = sentModelPrefs(agent, models, overrides, config)
+    const confirmed = confirmedModelConfig(sent, overrides, config)
+    const modelNote = turnModelNote(agent, models, view, confirmed ?? {}, clientUserMessageId,
+      (config) => triggerLabel(resolveSelection(models, { ...EMPTY_PREFS, model: config.model, effort: config.effort })))
+    const params = { threadId, input, clientUserMessageId, model: overrides.model || undefined, effort: overrides.effort || undefined,
+      serviceTier: overrides.serviceTier, mobileAccessMode: access }
+    const { turn } = accessMode === 'default' && inheritAccess === undefined
+      ? await sendInput(session.rpc, threadId, input, overrides, clientUserMessageId)
+      : await session.rpc.request('turn/start', params)
+    if (get().activeId === address.desktopId && get().sessions[session.key]?.transport === session.transport) {
+      if (confirmed) {
+        patchSession(session.key, (value) => ({
+          ...value, state: noteTurnConfig(value.state, threadId, confirmed, modelNote?.notice),
+        }), session)
+      }
+      rememberSentModelPrefs(address, sent, confirmed)
+    }
+    const current = get().sessions[session.key]
+    if (current?.transport !== session.transport || turnCompleted(session, turn.id)) return
+    // 极短的一轮可能先完成，轮次响应也可能已是终态。
+    if (turn.status === 'inProgress') {
+      // 由网关兜底时没有本轮的权限快照，等待设置刷新后再显示。
+      if (inheritAccess !== undefined || (selection && selection !== 'inherit') || agent === 'pi' || get().legacyAgentSettings) {
+        patchSession(session.key, (value) => ({
+          ...value,
+          activeTurnAccess: { ...value.activeTurnAccess, [threadId]: { turnId: turn.id, mode: accessMode } },
+        }), session)
+      }
+      if (current.state.threads[threadId]?.activeTurnId === turn.id) return
+    }
+    const synthetic = {
+      method: turn.status === 'inProgress' ? 'turn/started' : 'turn/completed',
+      params: { threadId, turn },
+    } as ServerNotification
+    patchSession(session.key, (value) => ({ ...value, state: applyNotification(value.state, synthetic) }), session)
+    // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
+    if (turn.status === 'failed' || turn.status === 'interrupted') pauseQueue(sendKey(address), '上一轮未完成，队列已暂停')
+  }
+
+  /** 执行排到队首的压缩；返回时压缩轮次已经开始。 */
+  async function startQueuedCompaction(session: AgentSession, address: SendAddress): Promise<void> {
+    const key = sendKey(address)
+    const epoch = epochs.desktop
+    set((state) => ({ compactingThreads: { ...state.compactingThreads, [key]: true } }))
+    try {
+      await startThreadCompaction(session.rpc, address.threadId)
+    } finally {
+      if (epoch === epochs.desktop) {
+        set((state) => {
+          const compactingThreads = { ...state.compactingThreads }
+          delete compactingThreads[key]
+          return { compactingThreads }
+        })
+      }
+    }
+  }
+
+  async function flushQueue(address: SendAddress, retry = false): Promise<void> {
+    const { desktopId, targetId, agent, threadId } = address
+    const state = get()
+    const key = sendKey(address)
+    const next = state.queuedSends[key]?.[0]
+    const session = state.sessions[sessionKey(targetId, agent)]
+    const view = session?.state.threads[threadId]
+    if (state.activeId !== desktopId || !next || (!retry && next.error)) return
+    const takeBackTask = relay.getTakeBackTask(desktopId)
+    if (takeBackTask) {
+      void takeBackTask.then(() => flushQueue(address, retry), () => undefined)
+      return
+    }
+    if (relay.ownsQueue(key)) return
+    if (next.relayPending || next.sending || next.saving || submitting.has(key) || state.compactingThreads[key]
+      || editingQueue.has(next.id) || savingQueue.has(next.id)
+      || isArchived(desktopId, targetId, { agent, id: threadId })) return
+    if (!session?.opened || session.linkInterrupted || !state.eventsConnected || reconnecting() || !view || !canSendInBackground()) return
+    if (queueLimited(address)) {
+      // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
+      pauseQueue(key, '当前额度已用完，队列已暂停')
+      return
+    }
+    if (view.status === 'running') {
+      if (retry) updateQueue(key, (list) => list.map((item) => item.id === next.id ? { ...item, error: undefined } : item))
+      return
+    }
+    if (!retry && (view.status !== 'idle' || view.activity === 'interrupted')) {
+      // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
+      pauseQueue(key, '上一轮未完成，队列已暂停')
+      return
+    }
+
+    const epoch = epochs.desktop
+    const streamEpoch = epochs.stream
+    submitting.add(key)
+    let preparing = false
+    let submitted = false
+    const readyToSend = (): boolean => {
+      if (!get().eventsConnected || reconnecting() || !canSendInBackground()) return false
+      const current = get().sessions[session.key]
+      if (!current?.opened || current.linkInterrupted || current.transport !== session.transport) return false
+      // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
+      if (queueLimited(address)) throw new Error('当前额度已用完，队列已暂停')
+      const thread = current.state.threads[threadId]
+      if (thread?.status === 'running') return false
+      if (!retry && (thread?.status !== 'idle' || thread.activity === 'interrupted')) {
+        // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
+        throw new Error('上一轮未完成，队列已暂停')
+      }
+      return true
+    }
+    const settle = (error?: string) => updateQueue(key, (list) => list.map((item) => item.id === next.id
+      ? { ...item, sending: false, error } : item))
+    try {
+      await updateQueue(key, (list) => list.map((item) => item.id === next.id ? { ...item, sending: true, error: undefined } : item))
+      if (epoch !== epochs.desktop) return
+      const quotaCheck = retry && next.compact ? confirmExpiredQuota(targetId, agent) : undefined
+      if (quotaCheck) await quotaCheck
+      if (epoch !== epochs.desktop) return
+      let ready = readyToSend()
+      if (ready && agent === 'codex' && !session.resumedCodexThreads.has(threadId)) {
+        preparing = true
+        await resumeCodexConversation(session, threadId, () => epoch === epochs.desktop && streamEpoch === epochs.stream)
+        preparing = false
+        if (epoch !== epochs.desktop) return
+        ready = streamEpoch === epochs.stream && readyToSend()
+      }
+      if (!ready) {
+        void settle(next.error)
+      } else {
+        submitted = true
+        // 升级前的队列可能只有消息快照，显式修改会话权限后即以新设置为准。
+        const mode = accessPreference(get(), address) ?? next.accessMode
+        if (next.compact) await startQueuedCompaction(session, address)
+        else await startMessageTurn(session, address, queuedInput(agent, next), next.overrides, mode)
+        if (epoch === epochs.desktop) void dropQueuedSend(key, next.id)
+      }
+    } catch (err) {
+      if (epoch === epochs.desktop) {
+        const streamChanged = streamEpoch !== epochs.stream
+        const code = isRecord(err) ? errorCode(err.data) : ''
+        // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
+        const message = friendlyError(err, next.compact ? '压缩会话失败' : '排队消息未发送')
+        const replyLost = code === 'network' || code === 'timeout' || message.startsWith('Codex request timed out:')
+        // turn/start 的回包不参加事件回放，发出后丢失回包可能已经在电脑执行。
+        const linkInterrupted = get().sessions[session.key]?.linkInterrupted
+        void settle(code === 'not_connected' || (preparing && (streamChanged || linkInterrupted)) ? next.error
+          : submitted && (streamChanged || replyLost) ? UNCONFIRMED_QUEUED_SEND : message)
+        // not_connected 由 backend 在转发前返回，等目标就绪事件再试。
+        if (code === 'not_connected') return
+      }
+    } finally {
+      if (epoch === epochs.desktop) submitting.delete(key)
+    }
+    // 快速完成可能已在 RPC 返回前收到结束事件，锁解除后再检查一次。
+    if (epoch === epochs.desktop && !get().queuedSends[key]?.[0]?.error) void flushQueue(address)
+    // 锁屏时正在发送的那条结束后，剩余消息再交给电脑。
+    if (epoch === epochs.desktop && inBackground()) void relay.handOffQueue(address)
+  }
+
+  async function interruptAndWait(session: AgentSession, threadId: string, turnId: string): Promise<void> {
+    let unsubscribe = () => {}
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let stopped = false
+    const finished = new Promise<boolean>((resolve) => {
+      unsubscribe = session.rpc.onNotification((note) => {
+        if (note.method !== 'turn/completed' || note.params?.threadId !== threadId || note.params.turn?.id !== turnId) return
+        stopped = note.params.turn.status === 'interrupted' || note.params.turn.status === 'completed'
+        resolve(stopped)
+      })
+      timer = setTimeout(() => resolve(false), 30_000)
+    })
+    try {
+      try {
+        await interruptTurn(session.rpc, threadId, turnId)
+      } catch (err) {
+        // 轮次可能在中断请求到达前自然结束。
+        if (!stopped) throw err
+      }
+      if (!(await finished)) throw new Error(t('未确认当前一轮已停止，请检查会话后重试'))
+    } finally {
+      clearTimeout(timer)
+      unsubscribe()
+    }
+  }
+
+  const relay = createQueueRelay({
+    get, epochs, inBackground, pendingQueueAddresses, queueLimited, updateQueue, updateQueues, pauseQueue,
+    scheduleSteerCheck, rememberSentModelPrefs, patchSession,
+    isSubmitting: (key) => submitting.has(key),
+    isEditing: (id) => editingQueue.has(id) || savingQueue.has(id),
+    scheduleAllSteerChecks: () => {
+      for (const record of steers.values()) scheduleSteerCheck(record.address)
+    },
+  })
+
+  const actions: SendActions = {
+    sendRevision: async (itemId, text, attachments) => {
+      const initial = get()
+      const address = selectedSendAddress(initial)
+      if (!address || initial.sending || !text.trim() && !attachments.length) return false
+      const { targetId, agent, threadId } = address
+      const caps = AGENT_CAPABILITIES[agent]
+      if (!caps.revert && !caps.fork) return false
+      const key = sendKey(address)
+      const sessionId = sessionKey(targetId, agent)
+      const fail = (message: string) => {
+        set({ error: message })
+        return false
+      }
+      if (submitting.has(key) || initial.compactingThreads[key] || reconnecting() || !initial.eventsConnected) {
+        return fail(t('会话正在处理消息或恢复连接，请稍后再试'))
+      }
+      const view = initial.sessions[sessionId]?.state.threads[threadId]
+      if (view?.status === 'running') return fail(t('当前轮次仍在运行，请先停止再修改消息'))
+      const turn = view?.turns?.find((item) => item.itemIds.includes(itemId))
+      if (!view || !turn || !view.items.some((item) => item.id === itemId && item.kind === 'user' && !item.pending)) {
+        return fail(t('未找到原消息的轮次，请重新打开会话后再试'))
+      }
+      if (!canReviseMessage(caps, false, itemId, turnOpeningMessages(view))) return fail(t('只能从开启一轮的消息分支重发'))
+      const models = initial.models[sessionId]?.models ?? []
+      // 修订沿用原会话的模型、推理强度与访问模式。
+      const prefs = modelPrefsOf(initial, targetId, agent, threadId)
+      const overrides = overridesFor(agent, models, prefs)
+      const input = queuedInput(agent, { text, annotations: [], attachments, delegate: false })
+      const selection = selectedAccessPreference(initial)
+      if (!mobileTurnFits(targetId, agent, threadId, input, overrides, undefined, mobileTurnAccess(initial, agent, selection))) {
+        return fail(t('消息和附件合计超过 1 MiB，请移除部分内容后再发送'))
+      }
+      const epoch = epochs.desktop
+      const navigation = epochs.navigation
+      const isCurrent = () => epoch === epochs.desktop && navigation === epochs.navigation
+      let reverted = false
+      let branch: SendAddress | null = null
+      submitting.add(key)
+      set({ sending: true, error: null })
+      try {
+        const session = await withSession(targetId, agent, navigation)
+        if (!session || !isCurrent()) return false
+        if (agent === 'codex' && !session.resumedCodexThreads.has(threadId)) {
+          await resumeCodexConversation(session, threadId, isCurrent)
+          if (!isCurrent()) return false
+        }
+        if (caps.revert) {
+          // 与 Codex app 一致：thread/revert 只改对话历史，不回退文件改动。
+          const result = await session.rpc.request('thread/revert', { threadId, beforeTurnId: turn.id })
+          if (result?.thread?.id !== threadId) throw new Error(t('电脑返回的会话与所选会话不一致，请重试'))
+          reverted = true
+          if (!isCurrent()) return false
+          const history = await openThreadHistory(session.rpc, threadId, 'read', isCurrent)
+          if (!isCurrent()) return false
+          patchSession(session.key, (value) => {
+            const live = value.state.threads[threadId]
+            // 清空本地条目与轮次，避免被截掉的历史与新历史合并。
+            const cleared = live ? { ...live, items: [], turns: [], plan: undefined } : undefined
+            const base = cleared ? { threads: { ...value.state.threads, [threadId]: cleared } } : value.state
+            return { ...value, state: loadRecentThreadHistory(base, history.thread, history.earlier, cleared) }
+          }, session)
+          await startMessageTurn(session, address, input, overrides, selection)
+          return true
+        }
+        const live = () => get().sessions[session.key]?.state.threads[threadId]
+        let point = branchPoint(live(), itemId)
+        // 上一轮还没加载时向前翻页，直到能确定分支位置。
+        while (point?.kind === 'earlier') {
+          const cursor = live()?.historyCursor
+          if (!cursor) break
+          const page = await readThreadHistoryPage(session.rpc, threadId, cursor, isCurrent)
+          if (!isCurrent()) return false
+          patchSession(session.key, (value) => ({ ...value, state: prependThreadHistory(value.state, threadId, page) }), session)
+          point = branchPoint(live(), itemId)
+        }
+        if (!point || point.kind === 'earlier') throw new Error(t('无法确定上一轮的位置，请重新打开会话后再试'))
+        const cwd = currentCwd(get())
+        const { thread } = point.kind === 'turn'
+          // 分支回包不带轮次，历史由 openThread 重新读取，避免长会话超出手机的回包上限。
+          ? await session.rpc.request('thread/fork', { threadId, lastTurnId: point.turnId, excludeTurns: true })
+          : await startThread(session.rpc, cwd ? { cwd } : {})
+        if (!thread?.id || thread.id === threadId) throw new Error(t('未确认新会话已创建，修改后的消息未发送'))
+        if (!isCurrent()) return false
+        branch = { ...address, threadId: thread.id }
+        submitting.add(sendKey(branch))
+        rememberFreshThread(sendKey(branch), cwd || thread.cwd || '')
+        if (agent === 'codex') session.resumedCodexThreads.add(thread.id)
+        patchSession(session.key, (value) => ({ ...value, state: loadThread(value.state, thread) }), session)
+        get().rememberThreadPrefs(targetId, agent, thread.id, prefs)
+        const carried = carryPlanMode(address, thread.id, point.kind === 'turn' ? live()?.items : undefined)
+        await startMessageTurn(session, branch, input, overrides, carried ?? selection)
+        if (!isCurrent()) return true
+        const notice = point.kind === 'turn' ? t('已从上一轮分出新会话发送，原会话保留') : t('已开新会话发送，原会话保留')
+        await get().openThread(thread.id, agent)
+        if (epoch === epochs.desktop) set({ notice })
+        return true
+      } catch (err) {
+        if (isCurrent()) {
+          const message = friendlyError(err, t('发送修订失败'))
+          set({ error: reverted ? t('历史已回退，但修改后的消息未确认发送成功。{message}', { message: translateMessage(message) }) : message })
+        }
+        return false
+      } finally {
+        if (epoch === epochs.desktop) {
+          submitting.delete(key)
+          if (branch) submitting.delete(sendKey(branch))
+          set({ sending: false })
+          if (get().selectedTargetId === targetId) void get().refreshThreads({ skipFailed: true })
+          void flushQueue(address)
+        }
+      }
+    },
+
+    compactConversation: async () => {
+      const initial = get()
+      const address = selectedSendAddress(initial)
+      if (!address || selectedCompactionBlockedReason(initial)) return false
+      const key = sendKey(address)
+      if (reconnecting()) {
+        set({ error: t('会话正在处理消息或恢复连接，请稍后再压缩') })
+        return false
+      }
+      const { targetId, agent, threadId } = address
+      const session = initial.sessions[sessionKey(targetId, agent)]!
+      // 会话在忙或前面还有排队内容时，压缩排到队尾。
+      const enqueue = async () => {
+        const item: QueuedSend = { id: makeId(), text: '/compact', annotations: [], attachments: [], delegate: false, overrides: {}, compact: true }
+        set({ error: null })
+        await updateQueue(key, (list) => list.some((entry) => entry.compact) ? list : [...list, item])
+        void flushQueue(address)
+        if (inBackground()) void relay.handOffQueue(address)
+        return true
+      }
+      const view = session.state.threads[threadId]!
+      if (submitting.has(key) || initial.sending || view.status === 'running' || view.pendingApprovals.length > 0
+        || initial.queuedSends[key]?.length) return enqueue()
+      const epoch = epochs.desktop
+      const navigation = epochs.navigation
+      const isCurrent = () => {
+        const state = get()
+        const selected = selectedSendAddress(state)
+        return epoch === epochs.desktop && navigation === epochs.navigation && state.page === 'chat'
+          && selected !== null && sendKey(selected) === key
+      }
+      set((state) => ({ compactingThreads: { ...state.compactingThreads, [key]: true }, error: null }))
+      try {
+        const quotaCheck = confirmExpiredQuota(targetId, agent)
+        if (quotaCheck) await quotaCheck
+        if (!isCurrent()) return false
+        if (agent === 'codex' && !session.resumedCodexThreads.has(threadId)) await resumeCodexConversation(session, threadId)
+        if (!isCurrent()) return false
+        const state = get()
+        const current = state.sessions[session.key]
+        if (!state.eventsConnected || !current?.opened || current.transport !== session.transport || reconnecting()) {
+          throw new Error(t('会话连接已中断，请重新打开后再压缩'))
+        }
+        const thread = current.state.threads[threadId]
+        if (!thread || isArchived(address.desktopId, targetId, { agent, id: threadId })) throw new Error(t('请重新打开会话'))
+        if (thread.status === 'running' || thread.pendingApprovals.length > 0) return await enqueue()
+        if (queueLimited(address)) throw new Error(t('当前额度已用完'))
+
+        await startThreadCompaction(session.rpc, threadId)
+        return true
+      } catch (err) {
+        if (isCurrent()) {
+          set({ error: t('压缩会话失败。{message}', { message: translateMessage(friendlyError(err, t('请稍后重试'))) }) })
+        }
+        return false
+      } finally {
+        if (epoch === epochs.desktop) {
+          set((state) => {
+            const compactingThreads = { ...state.compactingThreads }
+            delete compactingThreads[key]
+            return { compactingThreads }
+          })
+          // 启动压缩期间发送的消息在排队；压缩没能开始时这里接着发送。
+          void flushQueue(address)
+          if (inBackground()) void relay.handOffQueue(address)
+        }
+      }
+    },
+
+    send: async (text, attachments = [], delegate = false, mode = 'queue', { keepDraft = false } = {}) => {
+      const initial = get()
+      const conn = activeConnection(initial)
+      const { selectedTargetId: targetId, selectedAgent: agent } = initial
+      const annotations = keepDraft ? [] : initial.annotations
+      const finalText = formatQuotedMessage(annotations, text)
+      if (!finalText.trim() && !attachments.length) return false
+      const key = drafts.key(initial)
+      if (!targetId || !key || !conn) {
+        set({ error: t('请先选择目标') })
+        return false
+      }
+      if (!keepDraft && queueingDrafts.has(key)) return false
+      const images = initial.draftImages
+      const draft = { text: images.length ? initial.draftText : text, annotations, images }
+      const epoch = epochs.desktop
+      const navigation = epochs.navigation
+      const sessionId = sessionKey(targetId, agent)
+      let address = selectedSendAddress(initial)
+      if (keepDraft && !address) return false
+      let queueKey = address ? sendKey(address) : null
+      const view = address ? initial.sessions[sessionId]?.state.threads[address.threadId] : undefined
+      const models = initial.models[sessionId]?.models ?? []
+      // 模型与推理强度按会话记：已有会话用它自己的选择（没记录时取历史配置），草稿用 agent 默认。
+      const prefs = modelPrefsOf(initial, targetId, agent, initial.selectedThreadId)
+      const hasImage = attachments.some((item) => item.type === 'image' || item.type === 'localImage')
+      if (attachments.some((item) => item.type === 'localImage')
+        || (hasImage && resolveSelection(models, prefs).model?.imageInput === false)) {
+        set({ error: t('当前模型不支持此图片附件，或附件类型无效') })
+        return false
+      }
+      const message = { text, annotations, attachments, delegate }
+      const input = queuedInput(agent, message)
+      const overrides = overridesFor(agent, models, prefs)
+      const accessSelection = selectedAccessPreference(initial)
+      const compactionStarting = !!(queueKey && initial.compactingThreads[queueKey])
+      // 引导不可用时的去向：轮次已结束就按普通消息发送，压缩中、斜杠命令等转入排队。
+      const plan = mode === 'steer' && address ? planSteer({ agent, view, input, compactionStarting }) : null
+      if (!mobileTurnFits(targetId, agent, initial.selectedThreadId, input, overrides,
+        plan?.route === 'steer' ? plan.turnId : undefined, mobileTurnAccess(initial, agent, accessSelection))) {
+        set({ error: t('消息和附件合计超过 1 MiB，请移除部分内容后再发送') })
+        return false
+      }
+
+      const clearSentDraft = (sentDraftKey: string) => {
+        if (keepDraft) return
+        const current = drafts.get(sentDraftKey)
+        if (!current) return
+        if (current.text === draft.text && current.annotations === draft.annotations && (!images.length || current.images === images)) {
+          drafts.save(sentDraftKey, { text: '', annotations: [] })
+        } else if (images.length && current.images?.some((image) => images.includes(image))) {
+          const sent = current.images.filter((image) => images.includes(image))
+          drafts.save(sentDraftKey, {
+            text: stripAttachmentPlaceholders(current.text, sent),
+            annotations: current.annotations,
+            images: current.images.filter((image) => !images.includes(image)),
+          })
+        }
+      }
+      // 发送（含排队）时把实际使用的选择固定到会话上，之后改默认不会再影响它。
+      const rememberPrefs = (threadId: string) => {
+        if (epoch !== epochs.desktop) return
+        const recordKey = threadPrefsKey(sessionId, threadId)
+        const remembered = get().modelPrefs[recordKey]
+        if (remembered !== initial.modelPrefs[recordKey]) return
+        if (remembered?.model !== prefs.model || remembered?.effort !== prefs.effort || remembered?.fast !== prefs.fast) {
+          get().rememberThreadPrefs(targetId, agent, threadId, prefs)
+        }
+      }
+      const enqueue = async (chat: SendAddress, sentDraftKey: string, error?: string) => {
+        const chatKey = sendKey(chat)
+        rememberPrefs(chat.threadId)
+        const item: QueuedSend = { ...message, id: makeId(), overrides, saving: true, ...(error ? { error } : {}) }
+        if (!keepDraft) queueingDrafts.add(sentDraftKey)
+        try {
+          // 带错误入队的是打断失败的消息，本来就要优先送出：放到队首并暂停，等用户确认。
+          await updateQueue(chatKey, (list) => error ? [item, ...list] : [...list, item])
+        } catch {
+          void dropQueuedSend(chatKey, item.id)
+          return false
+        } finally {
+          if (!keepDraft) queueingDrafts.delete(sentDraftKey)
+        }
+        void updateQueue(chatKey, (list) => list.map((entry) => entry.id === item.id ? { ...entry, saving: undefined } : entry), false)
+        clearSentDraft(sentDraftKey)
+        void flushQueue(chat)
+        return true
+      }
+      if (address && queueKey) {
+        const busy = submitting.has(queueKey)
+        const offline = !initial.eventsConnected || !!initial.sessions[sessionId]?.linkInterrupted
+        const waiting = busy || offline || view?.status === 'running' || !!initial.queuedSends[queueKey]?.length
+        if (compactionStarting || plan?.route === 'queue' || (plan?.route === 'steer' && (busy || offline)) ||
+          ((mode === 'queue' || plan?.route === 'send') && waiting)) {
+          if (!keepDraft) drafts.save(key, draft)
+          set({ error: null })
+          return enqueue(address, key)
+        }
+      }
+      if (initial.sending || (queueKey && submitting.has(queueKey))) return false
+      if (!keepDraft) drafts.save(key, draft)
+      set({ sending: true, error: null })
+      if (queueKey) submitting.add(queueKey)
+      // 引导本身结果未确认时不动队列；改走普通发送后，失败时与普通发送一样暂停队列。
+      let startingTurn = mode !== 'steer'
+      try {
+        const session = await withSession(targetId, agent, navigation)
+        if (!session || epoch !== epochs.desktop || navigation !== epochs.navigation) return false
+        let threadId = initial.selectedThreadId
+        let sentDraftKey = key
+        if (!threadId) {
+          const cwd = currentCwd(initial)
+          const created = await startThread(session.rpc, cwd ? { cwd } : {})
+          if (epoch !== epochs.desktop || navigation !== epochs.navigation) return false
+          patchSession(session.key, (value) => ({ ...value, state: loadThread(value.state, created.thread) }), session)
+          threadId = created.thread.id
+          address = { desktopId: conn.id, targetId, agent, threadId }
+          queueKey = sendKey(address)
+          submitting.add(queueKey)
+          rememberFreshThread(queueKey, cwd || created.thread.cwd || '')
+          if (agent === 'codex') session.resumedCodexThreads.add(threadId)
+          set({ selectedThreadId: threadId })
+          sentDraftKey = draftKey(conn.id, targetId, initial.selectedProjectId, agent, threadId, conn.fp)
+          drafts.save(sentDraftKey, drafts.get(key) ?? draft)
+          drafts.save(key, { text: '', annotations: [] })
+          drafts.saveActiveChat()
+          void get().refreshThreads({ skipFailed: true })
+        } else if (agent === 'codex' && !session.resumedCodexThreads.has(threadId)) {
+          await resumeCodexConversation(session, threadId)
+          if (epoch !== epochs.desktop || navigation !== epochs.navigation) return false
+        }
+        if (!address || !queueKey) return false
+        rememberPrefs(threadId)
+        let current = get().sessions[session.key]?.state.threads[threadId]
+        if (plan?.route === 'steer') {
+          // 等待连接期间轮次可能已结束或切换，按最新状态再判断一次。
+          const latest = planSteer({ agent, view: current, input, expectedTurnId: plan.turnId })
+          let rejected = false
+          if (latest.route === 'steer') {
+            const steerId = makeId()
+            const record = trackSteer(address, steerId, latest.turnId, { ...message, overrides })
+            try {
+              await steerTurn(session.rpc, threadId, latest.turnId, input, steerId)
+              if (epoch === epochs.desktop) {
+                clearSentDraft(sentDraftKey)
+                acceptSteer(record)
+              }
+              return true
+            } catch (err) {
+              steers.delete(steerId)
+              // 只有明确拒绝才改走其他路径；结果未确认时保留草稿，避免重复发送。
+              if (!isSteerRejected(err) || epoch !== epochs.desktop) throw err
+              rejected = true
+            }
+            current = get().sessions[session.key]?.state.threads[threadId]
+          }
+          if (current?.status === 'running' || get().queuedSends[queueKey]?.length) {
+            if (rejected) set({ notice: t('当前无法引导，消息已排队') })
+            return await enqueue(address, sentDraftKey)
+          }
+          // 轮次刚结束，继续按普通消息发送。
+          startingTurn = true
+        }
+        if (current?.status === 'running') {
+          if (mode !== 'immediate') return await enqueue(address, sentDraftKey)
+          try {
+            const turnId = current.activeTurnId
+            if (!turnId) throw new Error(t('暂未收到当前轮次，请稍后重试'))
+            replacing.add(queueKey)
+            await interruptAndWait(session, threadId, turnId)
+            if (epoch !== epochs.desktop) return false
+            if (navigation !== epochs.navigation) throw new Error(t('会话已切换，请重新打开后发送'))
+            if (get().sessions[session.key]?.state.threads[threadId]?.status === 'running') {
+              throw new Error(t('会话已开始另一轮，请检查后再发送'))
+            }
+            replacing.delete(queueKey)
+          } catch (err) {
+            if (epoch !== epochs.desktop) return false
+            if (navigation === epochs.navigation) set({ error: friendlyError(err, t('未确认当前一轮已停止，请检查会话后重试')) })
+            // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
+            return await enqueue(address, sentDraftKey, '打断未成功，消息已保留在队列')
+          }
+        }
+        await startMessageTurn(session, address, input, overrides, accessSelection)
+        if (epoch !== epochs.desktop) return true
+        clearSentDraft(sentDraftKey)
+        return true
+      } catch (err) {
+        if (epoch === epochs.desktop && navigation === epochs.navigation) {
+          set({ error: friendlyError(err, t('未确认消息已发送，草稿已保留')) })
+        }
+        if (epoch === epochs.desktop && queueKey && startingTurn) {
+          // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
+          pauseQueue(queueKey, '上一条消息未确认发送，队列已暂停')
+        }
+        return false
+      } finally {
+        if (epoch === epochs.desktop) {
+          if (queueKey) {
+            submitting.delete(queueKey)
+            replacing.delete(queueKey)
+          }
+          set({ sending: false })
+          if (address) void flushQueue(address)
+          // 发送期间切到后台时这条会话没能交给电脑，结束后补交排队消息。
+          if (address && inBackground()) void relay.handOffQueue(address)
+        }
+      }
+    },
+
+    removeQueuedSend: (id) => {
+      const address = selectedSendAddress(get())
+      if (!address) return
+      const key = sendKey(address)
+      const item = get().queuedSends[key]?.find((entry) => entry.id === id)
+      if (item && !item.relayPending && !item.sending && !item.saving && !editingQueue.has(id) && !savingQueue.has(id)) void dropQueuedSend(key, id)
+    },
+
+    beginQueuedEdit: (id) => {
+      const address = selectedSendAddress(get())
+      if (!address) return null
+      const item = get().queuedSends[sendKey(address)]?.find((entry) => entry.id === id)
+      if (!item || item.compact || item.relayPending || item.sending || item.saving || savingQueue.has(id) || editingQueue.has(id)) return null
+      editingQueue.add(id)
+      return (resume = true) => {
+        if (editingQueue.delete(id) && resume) void flushQueue(address)
+      }
+    },
+
+    editQueuedSend: async (id, text) => {
+      const address = selectedSendAddress(get())
+      if (!address || !editingQueue.has(id) || savingQueue.has(id)) return false
+      const key = sendKey(address)
+      const item = get().queuedSends[key]?.find((entry) => entry.id === id)
+      if (!item || item.sending) return false
+      const edited = { ...item, text }
+      const input = queuedInput(address.agent, edited)
+      if ((!formatQuotedMessage(item.annotations, text).trim() && !item.attachments.length)
+        || !mobileTurnFits(address.targetId, address.agent, address.threadId, input, item.overrides, undefined,
+          mobileTurnAccess(get(), address.agent, accessPreference(get(), address) ?? item.accessMode))) return false
+      savingQueue.add(id)
+      try {
+        await updateQueue(key, (list) => list.map((entry) => entry.id === id ? edited : entry))
+        return true
+      } catch {
+        void updateQueue(key, (list) => list.map((entry) => entry.id === id ? { ...entry, text: item.text } : entry))
+        return false
+      } finally {
+        savingQueue.delete(id)
+      }
+    },
+
+    steerQueuedSend: async (id) => {
+      const state = get()
+      const address = selectedSendAddress(state)
+      if (!address || !state.eventsConnected) return false
+      const { targetId, agent, threadId } = address
+      const key = sendKey(address)
+      const session = state.sessions[sessionKey(targetId, agent)]
+      const view = session?.state.threads[threadId]
+      const item = state.queuedSends[key]?.find((entry) => entry.id === id)
+      if (!session?.opened || !item || item.compact || item.relayPending || item.sending || item.saving
+        || submitting.has(key) || editingQueue.has(id) || savingQueue.has(id)) return false
+      const input = queuedInput(agent, item)
+      const plan = planSteer({ agent, view, input, compactionStarting: !!state.compactingThreads[key] })
+      if (plan.route !== 'steer') {
+        if (plan.route === 'queue') set({ notice: t('当前无法引导，消息继续排队') })
+        return false
+      }
+      const { turnId } = plan
+      if (!mobileTurnFits(targetId, agent, threadId, input, {}, turnId)) {
+        set({ error: t('消息和附件合计超过 1 MiB，请重新编辑后再引导') })
+        return false
+      }
+      const epoch = epochs.desktop
+      const navigation = epochs.navigation
+      // 轮次已结束、切换或 Agent 拒绝时消息照常排队；本轮若是被停止或失败结束，暂停等用户确认，不自动续发。
+      const keepQueued = () => {
+        const activity = get().sessions[session.key]?.state.threads[threadId]?.activity
+        const stopped = activity === 'interrupted' || activity === 'failed'
+        // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
+        const error = stopped ? '上一轮未完成，队列已暂停' : item.error
+        void updateQueue(key, (list) => list.map((entry) => entry.id === id ? { ...entry, sending: false, error } : entry))
+        if (navigation === epochs.navigation) set({ notice: t('当前无法引导，消息继续排队') })
+        return false
+      }
+      const steerId = makeId()
+      submitting.add(key)
+      set({ error: null })
+      try {
+        await updateQueue(key, (list) => list.map((entry) => entry.id === id ? { ...entry, sending: true } : entry))
+        if (epoch !== epochs.desktop) return false
+        const current = get().sessions[session.key]
+        if (!get().eventsConnected || !current?.opened) {
+          // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
+          throw new Error('连接已中断，排队消息已保留')
+        }
+        if (current.state.threads[threadId]?.activeTurnId !== turnId) return keepQueued()
+        // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
+        if (queueLimited(address)) throw new Error('当前额度已用完，排队消息已保留')
+        const { text, annotations, attachments, delegate, overrides } = item
+        const record = trackSteer(address, steerId, turnId, { text, annotations, attachments, delegate, overrides })
+        await steerTurn(session.rpc, threadId, turnId, input, steerId)
+        if (epoch === epochs.desktop) {
+          void dropQueuedSend(key, id)
+          acceptSteer(record)
+        }
+        return true
+      } catch (err) {
+        steers.delete(steerId)
+        if (epoch === epochs.desktop) {
+          if (isSteerRejected(err)) return keepQueued()
+          // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
+          const error = friendlyError(err, '未确认引导成功，排队消息已保留')
+          void updateQueue(key, (list) => list.map((entry) => entry.id === id ? { ...entry, sending: false, error } : entry))
+          if (navigation === epochs.navigation) set({ error })
+        }
+        return false
+      } finally {
+        if (epoch === epochs.desktop) {
+          submitting.delete(key)
+          void flushQueue(address)
+          if (inBackground()) void relay.handOffQueue(address)
+        }
+      }
+    },
+
+    interruptQueuedSend: async (id) => {
+      const state = get()
+      const address = selectedSendAddress(state)
+      if (!address || !state.eventsConnected || reconnecting()) return false
+      const { targetId, agent, threadId } = address
+      const key = sendKey(address)
+      const session = state.sessions[sessionKey(targetId, agent)]
+      const view = session?.state.threads[threadId]
+      const item = state.queuedSends[key]?.find((entry) => entry.id === id)
+      // 队列交给电脑代发期间不能再从手机发送，否则同一条会发两次。
+      if (!session?.opened || session.linkInterrupted || view?.status !== 'running' || !item || item.compact || item.relayPending || item.sending || item.saving
+        || submitting.has(key) || editingQueue.has(id) || savingQueue.has(id) || state.compactingThreads[key]
+        || relay.ownsOrIsTakingQueue(address.desktopId, key)) return false
+      const turnId = view.activeTurnId
+      if (!turnId) {
+        set({ notice: t('暂未收到当前轮次，请稍后重试') })
+        return false
+      }
+      // 先确认这条消息能发出去，再打断当前一轮。
+      if (queueLimited(address)) {
+        set({ error: t('当前额度已用完，排队消息已保留') })
+        return false
+      }
+      const input = queuedInput(agent, item)
+      const mode = accessPreference(state, address) ?? item.accessMode
+      if (!mobileTurnFits(targetId, agent, threadId, input, item.overrides, undefined, mobileTurnAccess(state, agent, mode))) {
+        set({ error: t('消息和附件合计超过 1 MiB，请重新编辑后再发送') })
+        return false
+      }
+      const epoch = epochs.desktop
+      const streamEpoch = epochs.stream
+      let stopped = false
+      submitting.add(key)
+      // 这次中断是为了换上新消息，不能按“上一轮未完成”暂停队列。
+      replacing.add(key)
+      set({ error: null })
+      try {
+        await updateQueue(key, (list) => list.map((entry) => entry.id === id ? { ...entry, sending: true, error: undefined } : entry))
+        if (epoch !== epochs.desktop) return false
+        if (agent === 'codex' && !session.resumedCodexThreads.has(threadId)) {
+          await resumeCodexConversation(session, threadId)
+          if (epoch !== epochs.desktop) return false
+        }
+        await interruptAndWait(session, threadId, turnId)
+        if (epoch !== epochs.desktop) return false
+        replacing.delete(key)
+        if (get().sessions[session.key]?.state.threads[threadId]?.status === 'running') {
+          // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
+          throw new Error('会话已开始另一轮，请检查后再发送')
+        }
+        stopped = true
+        await startMessageTurn(session, address, input, item.overrides, mode)
+        if (epoch === epochs.desktop) void dropQueuedSend(key, id)
+        return true
+      } catch (err) {
+        if (epoch === epochs.desktop) {
+          // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
+          const message = friendlyError(err, stopped ? '排队消息未发送' : '打断未成功，消息已保留在队列')
+          const code = isRecord(err) ? errorCode(err.data) : ''
+          const replyLost = code === 'network' || code === 'timeout' || message.startsWith('Codex request timed out:')
+          // turn/start 发出后丢失回包时可能已经在电脑执行。
+          const error = stopped && (streamEpoch !== epochs.stream || replyLost) ? UNCONFIRMED_QUEUED_SEND : message
+          // 没送出的消息本来要优先发送：放到队首并暂停，等用户确认。
+          void updateQueue(key, (list) => {
+            const failed = list.find((entry) => entry.id === id)
+            return failed ? [{ ...failed, sending: false, error }, ...list.filter((entry) => entry.id !== id)] : list
+          })
+          set({ error })
+        }
+        return false
+      } finally {
+        if (epoch === epochs.desktop) {
+          submitting.delete(key)
+          replacing.delete(key)
+          void flushQueue(address)
+          if (inBackground()) void relay.handOffQueue(address)
+        }
+      }
+    },
+
+    dropPendingSteers: (ids) => {
+      const address = selectedSendAddress(get())
+      if (!address || ids.length === 0) return
+      // 已回显，或用户自己处理了占位：不再判断送达，避免重复放回队列。
+      for (const id of ids) steers.delete(id)
+      const key = sendKey(address)
+      set((state) => {
+        const pendingSteers = withoutPendingSteers(state.pendingSteers, key, ids)
+        return pendingSteers === state.pendingSteers ? state : { pendingSteers }
+      })
+    },
+
+    sendQueuedInNewThread: async (id, mode) => {
+      const state = get()
+      const address = selectedSendAddress(state)
+      if (!address || !state.eventsConnected || reconnecting() || state.sending) return false
+      const { targetId, agent, threadId } = address
+      if (mode === 'continue' && !AGENT_CAPABILITIES[agent].fork) return false
+      const key = sendKey(address)
+      const session = state.sessions[sessionKey(targetId, agent)]
+      const item = state.queuedSends[key]?.find((entry) => entry.id === id)
+      if (!session?.opened || !item || item.compact || item.relayPending || item.sending || item.saving || submitting.has(key)
+        || editingQueue.has(id) || savingQueue.has(id) || state.compactingThreads[key]) return false
+      if (queueLimited(address)) {
+        set({ error: t('当前额度已用完，排队消息已保留') })
+        return false
+      }
+      const input = queuedInput(agent, item)
+      const epoch = epochs.desktop
+      const navigation = epochs.navigation
+      const streamEpoch = epochs.stream
+      const isCurrent = () => epoch === epochs.desktop && navigation === epochs.navigation
+      const checkConnection = () => {
+        const current = get().sessions[session.key]
+        if (streamEpoch !== epochs.stream || !get().eventsConnected || reconnecting()
+          || !current?.opened || current.transport !== session.transport) {
+          // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
+          throw new Error('连接已中断，排队消息已保留')
+        }
+      }
+      let submitted = false
+      let created = false
+      submitting.add(key)
+      set({ error: null })
+      try {
+        const lastTurnId = mode === 'continue' ? await readLatestEndedTurnId(session.rpc, threadId, isCurrent) : null
+        if (!isCurrent() || !get().queuedSends[key]?.some((entry) => entry.id === id)) return false
+        checkConnection()
+        if (mode === 'continue' && !lastTurnId) return 'no-finished-turn'
+
+        // 先持久化发送状态，防止断线或进程重开后在原队列再次自动发送。
+        await updateQueue(key, (list) => list.map((entry) => entry.id === id ? { ...entry, sending: true } : entry))
+        if (!isCurrent()) return false
+        checkConnection()
+        let result: { thread: Thread }
+        if (lastTurnId) {
+          // 指定已结束的轮次，分支时不会带入原会话正在执行的工作。
+          result = await session.rpc.request('thread/fork', { threadId, lastTurnId, excludeTurns: true })
+        } else {
+          const cwd = currentCwd(state)
+          result = await startThread(session.rpc, cwd ? { cwd } : {})
+        }
+        const { thread } = result
+        if (!isCurrent()) return false
+        // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
+        if (!thread?.id || thread.id === threadId) throw new Error('未确认新会话已创建，排队消息已保留')
+        created = true
+        checkConnection()
+        // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
+        if (queueLimited(address)) throw new Error('当前额度已用完，排队消息已保留')
+        // 原会话的授权只适用于原会话；计划模式更严格，带到新会话。
+        const selection = carryPlanMode(address, thread.id,
+          mode === 'continue' ? get().sessions[session.key]?.state.threads[threadId]?.items : undefined)
+        if (!mobileTurnFits(targetId, agent, thread.id, input, item.overrides, undefined, mobileTurnAccess(get(), agent, selection))) {
+          // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
+          throw new Error('消息和附件合计超过 1 MiB，请重新编辑后再发送')
+        }
+        if (agent === 'codex') session.resumedCodexThreads.add(thread.id)
+        patchSession(session.key, (value) => ({ ...value, state: loadThread(value.state, thread) }), session)
+        // 新会话沿用原会话的模型与推理强度。
+        get().rememberThreadPrefs(targetId, agent, thread.id,
+          inheritedModelPrefs(modelPrefsOf(get(), targetId, agent, threadId), item.overrides))
+        submitted = true
+        rememberFreshThread(sendKey({ ...address, threadId: thread.id }), currentCwd(state) || thread.cwd || '')
+        await startMessageTurn(session, { ...address, threadId: thread.id }, input, item.overrides, selection)
+        if (epoch !== epochs.desktop) return true
+        void dropQueuedSend(key, id)
+        if (isCurrent()) {
+          const opened = selectSentThread(thread.id)
+          if (mode === 'continue') {
+            void reloadConversation(session, thread.id, () => epoch === epochs.desktop && opened === epochs.navigation)
+          }
+        }
+        return true
+      } catch (err) {
+        if (epoch === epochs.desktop) {
+          const modeChanged = isRecord(err) && errorCode(err.data) === 'access_mode_changed'
+          // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
+          const error = submitted && !modeChanged ? UNCONFIRMED_QUEUED_SEND : friendlyError(err, '新会话发送失败，排队消息已保留')
+          // 创建或发送失败时保留这条消息，待用户确认后再发送。
+          void updateQueue(key, (list) => list.map((entry) => entry.id === id ? { ...entry, sending: false, error } : entry))
+          if (isCurrent()) set({ error })
+        }
+        return false
+      } finally {
+        if (epoch === epochs.desktop) {
+          submitting.delete(key)
+          if (!isCurrent() && !submitted) {
+            void updateQueue(key, (list) => list.map((entry) => entry.id === id && entry.sending
+              // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
+              ? { ...entry, sending: false, error: '已切换会话，排队消息已保留' } : entry))
+          }
+          if (created && get().selectedTargetId === targetId) void get().refreshThreads({ skipFailed: true })
+          void flushQueue(address)
+        }
+      }
+    },
+
+    retryQueuedSend: async () => {
+      const address = selectedSendAddress(get())
+      if (!address) return
+      const key = sendKey(address)
+      const first = get().queuedSends[key]?.[0]
+      if (!first?.error || first.relayPending || first.sending || first.saving || editingQueue.has(first.id) || savingQueue.has(first.id)
+        || submitting.has(key) || !get().eventsConnected) return
+      const epoch = epochs.desktop
+      const navigation = epochs.navigation
+      submitting.add(key)
+      try {
+        const session = await withSession(address.targetId, address.agent, navigation)
+        if (!session) return
+        const isCurrent = () => epoch === epochs.desktop && navigation === epochs.navigation && first.id === get().queuedSends[key]?.[0]?.id
+        const before = get().sessions[session.key]?.state.threads[address.threadId]
+        const { thread, earlier } = await openThreadHistory(session.rpc, address.threadId, address.agent === 'codex' ? 'resume' : 'read', isCurrent)
+        if (!isCurrent()) return
+        if (address.agent === 'codex') session.resumedCodexThreads.add(address.threadId)
+        patchSession(session.key, (value) => ({
+          ...value, state: loadRecentThreadHistory(value.state, thread, earlier, before),
+        }), session)
+      } catch (err) {
+        if (epoch === epochs.desktop && navigation === epochs.navigation) set({ error: friendlyError(err, t('无法恢复队列')) })
+        return
+      } finally {
+        if (epoch === epochs.desktop) submitting.delete(key)
+      }
+      await flushQueue(address, true)
+    },
+  }
+
+  return {
+    actions,
+    updateQueue,
+    pauseQueue,
+    pauseQueues,
+    discardDesktopQueue,
+    pendingQueueAddresses,
+    flushQueue,
+    handOffQueues: relay.handOffQueues,
+    takeBackQueues: relay.takeBackQueues,
+    applyRelayUpdate: relay.applyRelayUpdate,
+    scheduleSteerCheck,
+    confirmLateSteer,
+    hasPendingSteers: () => steers.size > 0,
+    isReplacing: (key: string) => replacing.has(key),
+    takeBackTask: relay.getTakeBackTask,
+    resetFlights: () => {
+      submitting.clear()
+      replacing.clear()
+      editingQueue.clear()
+      steers.clear()
+    },
+  }
+}

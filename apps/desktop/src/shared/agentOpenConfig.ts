@@ -8,12 +8,13 @@ export function agentRuntime(agent: AgentKind, path?: string, configDir?: string
   return { piPath: path }
 }
 
-export function configuredAgentOpen(
-  agent: AgentKind,
-  preferences: AgentPreferences,
-): ServerParams<'codex.open'> {
+export function configuredAgentRuntime(agent: AgentKind, preferences: AgentPreferences): ScheduleRuntime {
   const path = preferences.path?.trim() || undefined
   const directory = preferences.configDir?.trim() || undefined
   const fields = agentRuntime(agent, path, directory)
-  return { agent, ...Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) }
+  return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined))
+}
+
+export function configuredAgentOpen(agent: AgentKind, preferences: AgentPreferences): ServerParams<'codex.open'> {
+  return { agent, ...configuredAgentRuntime(agent, preferences) }
 }

@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import packageConfig from './package-config.mjs'
 import { pruneReleaseVersions } from './release-retention.mjs'
+import { androidVersionCode } from '../../../scripts/qn-release-version.mjs'
 
 let root: string
 let projectDir: string
@@ -33,11 +34,11 @@ test('默认出新的 Beta 并在当前工作树预留各自的产物目录', ()
   const first = packageConfig({ projectDir }, undefined, 1000)
   const second = packageConfig({ projectDir }, undefined, 1000)
 
-  expect(first.extraMetadata.version).toBe('0.0.1-beta.1000')
-  expect(second.extraMetadata.version).toBe('0.0.1-beta.1001')
-  expect(first.directories.output).toBe(join('..', '..', 'release', '0.0.1-beta.1000'))
+  expect(first.extraMetadata.version).toBe('0.2.0-beta.1000')
+  expect(second.extraMetadata.version).toBe('0.2.0-beta.1001')
+  expect(first.directories.output).toBe(join('..', '..', 'release', '0.2.0-beta.1000'))
   expect(existsSync(join(projectDir, first.directories.output))).toBe(true)
-  expect(existsSync(join(root, 'release', '0.0.1-beta.1000'))).toBe(true)
+  expect(existsSync(join(root, 'release', '0.2.0-beta.1000'))).toBe(true)
   expect(existsSync(join(projectDir, second.directories.output))).toBe(true)
   expect(first.publish).toEqual({
     provider: 'github',
@@ -54,8 +55,8 @@ test('明确选择 stable 时使用正式版本和当前 fork', () => {
   vi.stubEnv('QINGCODE_PACKAGE_CHANNEL', 'stable')
 
   expect(packageConfig({ projectDir })).toEqual({
-    extraMetadata: { version: '0.0.1' },
-    directories: { output: join('..', '..', 'release', '0.0.1') },
+    extraMetadata: { version: '0.2.0' },
+    directories: { output: join('..', '..', 'release', '0.2.0') },
     afterAllArtifactBuild: expect.any(Function),
     publish: {
       provider: 'github',
@@ -69,10 +70,10 @@ test('明确选择 stable 时使用正式版本和当前 fork', () => {
 
 test('延续源清单中已有的 Beta 版本，并允许无 GitHub origin 的本地构建', () => {
   setOrigin('https://gitee.com/example/qingcode.git')
-  writeFileSync(join(projectDir, 'package.json'), JSON.stringify({ version: '0.0.1-beta.40' }))
+  writeFileSync(join(projectDir, 'package.json'), JSON.stringify({ version: '0.2.0-beta.40' }))
 
   const config = packageConfig({ projectDir }, undefined, 10)
-  expect(config.extraMetadata.version).toBe('0.0.1-beta.41')
+  expect(config.extraMetadata.version).toBe('0.2.0-beta.41')
   expect(config.publish).toBeNull()
 })
 
@@ -83,8 +84,17 @@ test('拒绝未知的渠道值', () => {
 })
 
 test('指定本次打包的基础版本时仍默认出 Beta', () => {
-  vi.stubEnv('QINGCODE_PACKAGE_BASE_VERSION', '0.0.2')
-  expect(packageConfig({ projectDir }, undefined, 1000).extraMetadata.version).toBe('0.0.2-beta.1000')
+  vi.stubEnv('QINGCODE_PACKAGE_BASE_VERSION', '0.2.1')
+  expect(packageConfig({ projectDir }, undefined, 1000).extraMetadata.version).toBe('0.2.1-beta.1000')
+})
+
+test('Android 测试版与正式版的安装版本号严格递增，首版可覆盖 Rust 0.1.23', () => {
+  expect(androidVersionCode('0.2.0-beta.1')).toBeGreaterThan(123999)
+  expect(androidVersionCode('0.2.0-beta.2')).toBeGreaterThan(androidVersionCode('0.2.0-beta.1'))
+  expect(androidVersionCode('0.2.0')).toBeGreaterThan(androidVersionCode('0.2.0-beta.998'))
+  expect(androidVersionCode('0.2.1-beta.1')).toBeGreaterThan(androidVersionCode('0.2.0'))
+  expect(() => androidVersionCode('0.2.0-beta.999')).toThrow('超出范围')
+  expect(() => androidVersionCode('0.1.23')).toThrow('超出范围')
 })
 
 test('成功出包后按产物时间保留最近两个已生成版本', () => {

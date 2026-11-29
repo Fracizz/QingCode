@@ -12,6 +12,8 @@ QingCode Next 是用 Electron 和 TypeScript 开发的桌面客户端，通过�
 
 两种入口都在成功出包后按产物时间保留本机最近两个版本，并清理更旧版本的产物。
 
+覆盖 Rust 版的安装包从 0.2.0 起编号。Windows 安装器保留 Rust 数据供首次启动后选择导入。Android 继续使用包名 `com.qingcode.companion`，打包环境需提供 Rust 发布密钥 `QINGCODE_ANDROID_KEYSTORE`、`QINGCODE_ANDROID_KEYSTORE_PASSWORD`、`QINGCODE_ANDROID_KEY_ALIAS`，以及从已发布 Rust APK 读取的证书指纹 `QINGCODE_ANDROID_SIGNER_SHA256`。密钥口令与密钥库口令不同的情况下，另设 `QINGCODE_ANDROID_KEY_PASSWORD`。签名不匹配时构建失败。
+
 需要正式版时，在本次命令中显式设置 `QINGCODE_PACKAGE_CHANNEL=stable`。下面的命令适用于 PowerShell。
 
 ```powershell

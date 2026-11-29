@@ -1,3 +1,4 @@
+import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   app,
@@ -19,6 +20,13 @@ addEnglishMessages(nodeMessages)
 
 const smoke = process.argv.includes('--smoke')
 const isDev = !app.isPackaged
+if (process.platform === 'win32' && !isDev) {
+  // 安装器沿用 Rust 的应用标识，Electron 继续读取已经发布的 Next 用户目录。
+  app.setAppUserModelId('com.qingcode.app')
+  const userData = join(app.getPath('appData'), 'QingCode Next')
+  mkdirSync(userData, { recursive: true })
+  app.setPath('userData', userData)
+}
 const appRoot = app.getAppPath()
 const preloadPath = join(appRoot, 'out', 'preload', 'index.cjs')
 const backendPath = join(appRoot, 'out', 'main', 'backend.js')

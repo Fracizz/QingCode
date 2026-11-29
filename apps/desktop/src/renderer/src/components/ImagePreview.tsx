@@ -1,4 +1,5 @@
 import { t } from '@qn/codex-client'
+import { createImagePreviewGroup, stepImagePreview, type ImagePreviewSelection } from '@qn/codex-client/browser/image-preview'
 import { Check, ChevronLeft, ChevronRight, Copy, X } from 'lucide-react'
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { copyImage } from '../features/composer/imageClipboard'
@@ -8,33 +9,16 @@ import { ZoomableImage } from './ZoomableImage'
 type PreviewImage = { src: string; alt: string; label: string }
 type ImageButtonRef = (button: HTMLButtonElement | null) => void
 
-const PreviewGroup = createContext<{
-  thumbnails: Map<HTMLButtonElement, PreviewImage>
-  open: (button: HTMLButtonElement) => void
-} | null>(null)
+const PreviewGroup = createContext<ReturnType<typeof createImagePreviewGroup<PreviewImage>> | null>(null)
 
 export function ImagePreviewGroup({ children, copyable }: { children: ReactNode; copyable?: boolean }) {
-  const [preview, setPreview] = useState<{ images: PreviewImage[]; index: number } | null>(null)
-  const [group] = useState(() => {
-    const thumbnails = new Map<HTMLButtonElement, PreviewImage>()
-    return { thumbnails, open: (button: HTMLButtonElement) => {
-      // 缩略图可能随流式 Markdown 更新重新挂载，以页面上的顺序为准。
-      const entries = [...thumbnails].sort(([left], [right]) =>
-        left.compareDocumentPosition(right) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1)
-      const index = entries.findIndex(([thumbnail]) => thumbnail === button)
-      if (index >= 0) setPreview({ images: entries.map(([, image]) => image), index })
-    } }
-  })
-
+  const [preview, setPreview] = useState<ImagePreviewSelection<PreviewImage> | null>(null)
+  const [group] = useState(() => createImagePreviewGroup(setPreview))
   return (
     <PreviewGroup.Provider value={group}>
       {children}
       {preview && <ImagePreviewDialog {...preview} copyable={copyable} onClose={() => setPreview(null)}
-        onStep={(direction) => setPreview((current) => {
-          if (!current) return current
-          const index = current.index + direction
-          return index >= 0 && index < current.images.length ? { ...current, index } : current
-        })} />}
+        onStep={(direction) => setPreview((current) => stepImagePreview(current, direction))} />}
     </PreviewGroup.Provider>
   )
 }
@@ -43,15 +27,7 @@ export function useImagePreview(image: PreviewImage, buttonRef?: ImageButtonRef)
   const group = useContext(PreviewGroup)
   if (!group) throw new Error('Image previews require an ImagePreviewGroup')
   return {
-    ref: (button: HTMLButtonElement | null) => {
-      if (!button) return
-      group.thumbnails.set(button, image)
-      buttonRef?.(button)
-      return () => {
-        group.thumbnails.delete(button)
-        buttonRef?.(null)
-      }
-    },
+    ref: group.register(image, buttonRef),
     open: group.open,
   }
 }

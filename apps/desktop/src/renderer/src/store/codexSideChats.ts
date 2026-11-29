@@ -1,0 +1,283 @@
+import { loadRecentThreadHistory, loadThread, openThreadHistory, startThread, t } from '@qn/codex-client'
+import type { AgentKind } from '../../../shared/backendApi'
+import { friendlyError } from '../lib/errors'
+import { sessionKey } from '../lib/agents'
+import { buildAnnotatedMessage, type Annotation } from '../lib/annotations'
+import {
+  currentChatKey, currentSideChat, currentThreads, newSideChat, parentAddress, pendingSendKey,
+  type ChatAddress, type CodexState, type CodexStore, type PendingSend, type SideChatState,
+  type TargetSession,
+} from './codexState'
+import type { createCodexSessions } from './codexSessions'
+
+export function createCodexSideChats({ get, set }: CodexStore, {
+  sessions, changingParentThreads, submitting, interruptAndWait, updatePending, pausePending, inheritThreadPrefs,
+}: {
+  sessions: Pick<ReturnType<typeof createCodexSessions>, 'ensureOpen' | 'interruptFor' | 'patchSession'>
+  changingParentThreads: Set<string>
+  submitting: Set<string>
+  interruptAndWait: (session: TargetSession, threadId: string, turnId: string, mode: 'end') => Promise<void>
+  updatePending: (chat: ChatAddress, update: (list: PendingSend[]) => PendingSend[]) => void
+  pausePending: (chat: ChatAddress, error: string) => void
+  inheritThreadPrefs: (source: ChatAddress, threadId: string) => void
+}) {
+  const { ensureOpen, interruptFor, patchSession } = sessions
+
+  function patchSide(key: string, patch: Partial<SideChatState>) {
+    set((state) => {
+      const side = state.sideChats[key]
+      return side ? { sideChats: { ...state.sideChats, [key]: { ...side, ...patch } } } : state
+    })
+  }
+
+  function expireSides(targetId: string, agent: AgentKind, threadId?: string) {
+    for (const [key, side] of Object.entries(get().sideChats)) {
+      if (side.threadId && side.targetId === targetId && side.agent === agent && (!threadId || side.threadId === threadId)) {
+        patchSide(key, { expired: true, error: side.forked ? t('分支已断开，可重新打开。') : t('侧聊已结束，可重新开始。') })
+        pausePending({ targetId, agent, threadId: side.threadId }, side.forked ? t('分支已断开，重新打开后可继续发送') : t('侧聊已结束，重开后可继续发送'))
+      }
+    }
+  }
+
+  let nextSideAnnotationId = 0
+  const sideAnnotation = (quote: string, comment = ''): Annotation =>
+    ({ id: `side-${++nextSideAnnotationId}`, quote, comment })
+  const forgetSideTranscript = (side: SideChatState) => {
+    const { targetId, agent, threadId } = side
+    if (!threadId) return
+    patchSession(sessionKey(targetId, agent), (session) => {
+      const threads = { ...session.state.threads }
+      delete threads[threadId]
+      return { ...session, state: { ...session.state, threads } }
+    })
+  }
+
+  function dropSide(key: string, side: SideChatState): void {
+    if (!side.forked) forgetSideTranscript(side)
+    set((state) => {
+      const sideChats = { ...state.sideChats }
+      delete sideChats[key]
+      return { sideChats }
+    })
+  }
+
+  function sideHasWork(side: SideChatState): boolean {
+    if (side.busy) return true
+    if (!side.threadId) return false
+    const key = pendingSendKey({ ...side, threadId: side.threadId })
+    const view = get().sessions[sessionKey(side.targetId, side.agent)]?.state.threads[side.threadId]
+    return submitting.has(key) || !!get().pendingSends[key]?.length ||
+      (!side.expired && (view?.status === 'running' || !!view?.pendingApprovals.length))
+  }
+
+  async function createSideThread(side: SideChatState): Promise<string> {
+    const key = sessionKey(side.targetId, side.agent)
+    if (!await ensureOpen(side.targetId, side.agent)) throw new Error(get().sessions[key]?.openError ?? t('连接失败'))
+    const session = get().sessions[key]!
+    if (side.agent === 'pi' && !session.openedConfig?.ephemeralNoTools) throw new Error(t('请升级目标服务以使用 Pi 无工具侧聊'))
+    const { thread } = await startThread(session.rpc, { cwd: side.cwd, ephemeral: true })
+    patchSession(key, (value) => ({ ...value, state: loadThread(value.state, thread) }))
+    inheritThreadPrefs(parentAddress(side), thread.id)
+    return thread.id
+  }
+
+  const actions: Pick<CodexState, 'openSideChat' | 'addSideAnnotation' | 'editSideAnnotation' | 'removeSideAnnotation' |
+    'sendSide' | 'setSideDraft' | 'clearSideError' | 'closeSideChat' | 'restartSideChat' | 'endSideChat' | 'interruptSide'> = {
+    openSideChat: (quote) => {
+      const state = get()
+      if (!state.currentTargetId || !state.currentThreadId) return
+      if (changingParentThreads.has(pendingSendKey({
+        targetId: state.currentTargetId, agent: state.currentAgent, threadId: state.currentThreadId,
+      }))) return
+      const key = currentChatKey(state)
+      const parent = currentThreads(state).find((thread) => thread.id === state.currentThreadId && thread.agent === state.currentAgent)
+      const side = state.sideChats[key] ?? newSideChat({
+        targetId: state.currentTargetId, agent: state.currentAgent, threadId: state.currentThreadId,
+      }, parent?.cwd || state.currentCwd)
+      if (side.ending) return
+      const annotations = quote?.trim() ? [...side.annotations, sideAnnotation(quote)] : side.annotations
+      set({ sideChats: { ...state.sideChats, [key]: { ...side, open: true, annotations } } })
+    },
+
+    addSideAnnotation: (quote, comment) => {
+      const state = get()
+      const side = currentSideChat(state)
+      if (side && !side.ending && quote.trim()) {
+        patchSide(currentChatKey(state), { annotations: [...side.annotations, sideAnnotation(quote, comment)] })
+      }
+    },
+    editSideAnnotation: (id, quote) => {
+      const state = get()
+      const side = currentSideChat(state)
+      if (side && !side.busy) {
+        patchSide(currentChatKey(state), {
+          annotations: side.annotations.map((annotation) => annotation.id === id ? { ...annotation, quote } : annotation),
+        })
+      }
+    },
+    removeSideAnnotation: (id) => {
+      const state = get()
+      const side = currentSideChat(state)
+      if (side && !side.busy) {
+        patchSide(currentChatKey(state), { annotations: side.annotations.filter((annotation) => annotation.id !== id) })
+      }
+    },
+
+    sendSide: async (text, mode) => {
+      const key = currentChatKey(get())
+      const side = get().sideChats[key]
+      if (!side || side.busy || side.expired ||
+        changingParentThreads.has(pendingSendKey(parentAddress(side)))) return
+      const message = buildAnnotatedMessage(side.annotations, text)
+      if (!message) return
+      patchSide(key, { busy: true, error: null })
+      const { targetId, agent } = side
+      try {
+        let threadId = side.threadId
+        if (!threadId) {
+          threadId = await createSideThread(side)
+          patchSide(key, { threadId })
+        }
+        if (get().sending) throw new Error(t('正在提交另一条消息，请稍后重试'))
+        if (get().sideChats[key]?.expired) return
+        const sent = await get().send(message, { targetId, agent, threadId, sideKey: key, mode })
+        const latest = get().sideChats[key]
+        if (sent && latest) {
+          const sentAnnotations = new Set(side.annotations.map((annotation) => annotation.id))
+          patchSide(key, {
+            firstMessage: latest.firstMessage || message,
+            draft: latest.draft === text ? '' : latest.draft,
+            annotations: latest.annotations.filter((annotation) => !sentAnnotations.has(annotation.id)),
+          })
+        }
+      } catch (err) {
+        patchSide(key, { error: friendlyError(err, t('侧聊发送失败')) })
+      } finally {
+        patchSide(key, { busy: false })
+      }
+    },
+
+    setSideDraft: (draft) => patchSide(currentChatKey(get()), { draft }),
+    clearSideError: () => patchSide(currentChatKey(get()), { error: null }),
+    closeSideChat: () => patchSide(currentChatKey(get()), { open: false }),
+    restartSideChat: async () => {
+      const state = get()
+      const side = currentSideChat(state)
+      if (!side?.expired || !side.threadId || side.busy ||
+        changingParentThreads.has(pendingSendKey(parentAddress(side)))) return
+      const key = currentChatKey(state)
+      const oldKey = pendingSendKey({ ...side, threadId: side.threadId })
+      if (submitting.has(oldKey)) return
+      if (side.forked) {
+        const { targetId, agent, threadId } = side
+        submitting.add(oldKey)
+        patchSide(key, { busy: true, error: null })
+        try {
+          if (!(await ensureOpen(targetId, agent))) throw new Error(t('连接未就绪'))
+          const session = get().sessions[sessionKey(targetId, agent)]
+          if (!session?.opened) throw new Error(t('连接未就绪'))
+          const { thread, earlier } = await openThreadHistory(session.rpc, threadId, 'resume')
+          patchSession(session.key, (value) => {
+            const threadsAwaitingResume = new Set(value.threadsAwaitingResume)
+            threadsAwaitingResume.delete(threadId)
+            return {
+              ...value,
+              threadsAwaitingResume,
+              state: loadRecentThreadHistory(value.state, thread, earlier, value.state.threads[threadId]),
+            }
+          })
+          patchSide(key, { expired: false })
+        } catch (err) {
+          patchSide(key, { error: friendlyError(err, t('重新打开分支失败')) })
+        } finally {
+          submitting.delete(oldKey)
+          patchSide(key, { busy: false })
+        }
+        return
+      }
+      if (!state.pendingSends[oldKey]?.length) {
+        forgetSideTranscript(side)
+        patchSide(key, {
+          threadId: null, expired: false, error: null, firstMessage: '',
+          draft: side.annotations.length ? side.draft : side.draft || side.firstMessage,
+        })
+        return
+      }
+      patchSide(key, { busy: true })
+      try {
+        // 保留提交顺序，并让用户决定何时在新的上下文里继续发送。
+        const threadId = await createSideThread(side)
+        const newKey = pendingSendKey({ ...side, threadId })
+        set((state) => {
+          const { [oldKey]: queue, ...pendingSends } = state.pendingSends
+          if (queue?.length) {
+            pendingSends[newKey] = queue.map((item, index) => index === 0
+              ? { ...item, error: t('侧聊已重开，检查后可继续发送') }
+              : item)
+          }
+          return { pendingSends }
+        })
+        if (side.threadId !== threadId) forgetSideTranscript(side)
+        patchSide(key, { threadId, firstMessage: '', expired: false, busy: false, error: null })
+      } catch (err) {
+        patchSide(key, { busy: false, error: friendlyError(err, t('重新开始侧聊失败')) })
+      }
+    },
+    endSideChat: async (discardUnsent = false) => {
+      const state = get()
+      const key = currentChatKey(state)
+      const side = state.sideChats[key]
+      if (!side || changingParentThreads.has(pendingSendKey(parentAddress(side)))) return
+      if (side.forked) {
+        patchSide(key, { open: false })
+        return
+      }
+      const { targetId, agent, threadId } = side
+      const chat = threadId ? { targetId, agent, threadId } : null
+      const chatKey = chat ? pendingSendKey(chat) : null
+      if (side.busy || (chatKey && submitting.has(chatKey))) return
+      if (!discardUnsent && (side.draft.trim() || side.annotations.length || (chatKey && state.pendingSends[chatKey]?.length))) {
+        patchSide(key, { error: t('请先确认丢弃侧边对话中未发送的内容') })
+        return
+      }
+      // 中断确认与取消订阅之间，阻止完成事件触发下一条排队消息。
+      if (chatKey) submitting.add(chatKey)
+      patchSide(key, { busy: true, ending: true, error: null })
+      try {
+        if (threadId && !side.expired) {
+          const session = state.sessions[sessionKey(targetId, agent)]
+          if (!session?.opened) throw new Error(t('侧聊连接已断开'))
+          const view = session.state.threads[threadId]
+          if (view?.status === 'running') {
+            if (!view.activeTurnId) throw new Error(t('暂未收到当前轮次，请稍后重试'))
+            await interruptAndWait(session, threadId, view.activeTurnId, 'end')
+          }
+          if (!get().sideChats[key]?.expired) {
+            const current = get().sessions[session.key]
+            if (!current?.opened || current.rpc !== session.rpc) throw new Error(t('侧聊连接已断开'))
+            const live = current.state.threads[threadId]
+            if (live?.status === 'running' || live?.pendingApprovals.length) {
+              throw new Error(t('侧聊仍有活动轮次或待处理审批，请检查后重试'))
+            }
+            await session.rpc.request('thread/unsubscribe', { threadId })
+          }
+        }
+        if (chat && chatKey && get().pendingSends[chatKey]?.length) updatePending(chat, () => [])
+        dropSide(key, side)
+      } catch (err) {
+        if (chat) pausePending(chat, t('结束侧聊失败，队列已暂停'))
+        patchSide(key, { busy: false, ending: false, error: friendlyError(err, t('结束侧聊失败')) })
+      } finally {
+        if (chatKey) submitting.delete(chatKey)
+      }
+    },
+
+    interruptSide: async () => {
+      const side = currentSideChat(get())
+      if (side?.threadId) await interruptFor(side.targetId, side.agent, side.threadId)
+    },
+
+  }
+
+  return { actions, patchSide, expireSides, dropSide, sideHasWork }
+}

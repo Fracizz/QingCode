@@ -5,10 +5,8 @@ import {
   attachFramedStream,
   parseAgent,
   parseClientMessage,
-  QUOTA_ACTIVITY_EVENT,
   type AgentKind,
   type FramedConnection,
-  type QuotaActivityEvent,
   type Req,
   type ScheduleChangedEvent,
   type ServerMessage,
@@ -44,6 +42,7 @@ import { UnreadStore } from './unreadStore'
 import { isScheduleClient, ScheduleRunner } from './schedule/runner'
 import { ScheduleService } from './schedule/service'
 import { RgPlugin } from './rgPlugin'
+import { QuotaActivity } from './quotaActivity'
 
 export interface DaemonOptions {
   stateDir?: string
@@ -112,18 +111,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     broadcastAll({ t: 'evt', name: 'thread.unread', payload: { agent, threadId, unread: value } })
     return true
   }
-  const quotaLastActivity = new Map<AgentKind, number>()
-  const quotaBackgroundTasks = new Map<AgentKind, number>()
-  const quotaActivity = (agent: AgentKind, attached: boolean): ServerMessage => {
-    const host = hosts[agent]
-    const last = quotaLastActivity.get(agent)
-    return {
-      t: 'evt', name: QUOTA_ACTIVITY_EVENT, payload: {
-        agent, active: host.activeTurns > 0 || (host.backgroundTasks ?? 0) > 0,
-        idleForMs: last === undefined ? null : performance.now() - last, attached,
-      } satisfies QuotaActivityEvent,
-    }
-  }
+  const quota = new QuotaActivity()
   // 每个 agent 的 codex.recv 必须带上自己的 agent（缺省等同 codex），否则客户端无法分流。
   const hubFor = (agent: AgentKind): AgentHostHub => ({
     send(clientId, msg) {
@@ -152,22 +140,12 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
       for (const session of clients.values()) {
         if (session.hello && session.attached.has(agent)) session.conn.send(frame)
       }
-      if (!AGENT_CAPABILITIES[agent].rateLimits) return
-      if (msg.method === 'qingcode/backgroundTasks/updated') {
-        const count = hosts[agent].backgroundTasks ?? 0
-        const previous = quotaBackgroundTasks.get(agent) ?? 0
-        if (count === previous) return
-        quotaBackgroundTasks.set(agent, count)
-        if (count === 0) quotaLastActivity.set(agent, performance.now())
-      } else if (msg.method === 'turn/completed' || msg.method === 'turn/aborted') {
-        quotaLastActivity.set(agent, performance.now())
-      } else if (msg.method !== 'turn/started') return
-      broadcastAll(quotaActivity(agent, false))
+      const activity = quota.observe(agent, msg.method, hosts[agent])
+      if (activity) broadcastAll(activity)
     },
     broadcastEvt(name, payload) {
       if (name === 'codex.exited') {
-        quotaLastActivity.delete(agent)
-        quotaBackgroundTasks.delete(agent)
+        quota.clear(agent)
         runner.exited(agent)
       }
       broadcastAll({ t: 'evt', name, payload: payload ?? null })
@@ -296,7 +274,8 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           }
           session.attached.add(agent)
           // 回放前同步真实状态，旧轮次通知不会被当成新活动。
-          if (AGENT_CAPABILITIES[agent].rateLimits) session.conn.send(quotaActivity(agent, true))
+          const activity = quota.snapshot(agent, hosts[agent], true)
+          if (activity) session.conn.send(activity)
           return sendOk(session, id, {
             ...hosts[agent].attach(session.id, p.sinceSeq),
             accessModes: AGENT_CAPABILITIES[agent].accessModes,

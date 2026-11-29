@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url'
 import { AGENT_CAPABILITIES, PROTOCOL_VERSION, encodeFrame, FrameDecoder } from '@qn/protocol'
 import { build } from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { readToken, resolvePaths } from '../paths'
+import { readDaemonJson, readToken, resolvePaths } from '../paths'
 import { PiRpcProcess } from './rpc'
 import { resolvePiExecutable } from './resolve'
 
@@ -153,7 +153,8 @@ describe('pi 桥端到端（daemon + 假 pi RPC）', () => {
     })
     const deadline = Date.now() + 15_000
     while (Date.now() < deadline) {
-      const found = readToken(paths)
+      // token 在 IPC 开始监听前写入，等 daemon 发布状态后再连接。
+      const found = readDaemonJson(paths) && readToken(paths)
       if (found) {
         token = found
         break

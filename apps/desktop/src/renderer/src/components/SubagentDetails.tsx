@@ -1,13 +1,13 @@
 import {
   t,
-  collectSubagents, mergeSubagentHistory, prependThreadHistory, readSubagentThread, readThreadHistoryPage,
+  collectSubagents,
   subagentAvatar, subagentRecordStatus, subagentStatusTone,
   type CodexRpcLike, type ItemView, type SubagentEntry, type ThreadView,
 } from '@qn/codex-client'
+import { createUseSubagentHistory } from '@qn/codex-client/browser/subagent-history'
 import { Aperture, Bot, ChevronRight, Command, Crosshair, Hexagon, Radio, Shapes, Sparkle, Workflow, X, type LucideIcon } from 'lucide-react'
 import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import { friendlyError } from '../lib/errors'
-import { streamingReplyId } from '../lib/turnGroups'
 import { RefreshIcon } from './LoadingIcon'
 import { PopoverClose, PopoverContent, PopoverRoot, PopoverTrigger } from './primitives'
 import { StatusDot } from './StatusDot'
@@ -19,9 +19,7 @@ type SubagentRenderers = {
   renderItem: (item: ItemView, showStreamingDots: boolean) => ReactNode
   Markdown: ComponentType<{ text: string; streaming: boolean }>
 }
-type History = Awaited<ReturnType<typeof readSubagentThread>>
-const NO_ITEMS: readonly ItemView[] = []
-const HISTORY_BATCH = 40
+const useSubagentHistory = createUseSubagentHistory({ useEffect, useMemo, useRef, useState }, friendlyError)
 
 function AgentBadge({ status }: { status: string }) {
   const tone = subagentStatusTone(status)
@@ -52,83 +50,10 @@ function AgentRecord({ entry, live, rpc, renderItem, Markdown }: {
   live?: ThreadView
   rpc: CodexRpcLike | null
 } & SubagentRenderers) {
-  const [request, setRequest] = useState(0)
-  const [history, setHistory] = useState<{ data: History; beforeRead: readonly ItemView[] }>()
-  const [error, setError] = useState<string>()
-  const [loading, setLoading] = useState(Boolean(entry.threadId && rpc))
-  const reading = Boolean(rpc && loading)
-  const [loadingEarlier, setLoadingEarlier] = useState(false)
-  const earlierRequest = useRef<symbol | undefined>(undefined)
-  const [limit, setLimit] = useState(HISTORY_BATCH)
-  const latestItems = useRef(live?.items ?? NO_ITEMS)
-  latestItems.current = live?.items ?? NO_ITEMS
-  const threadId = entry.threadId
-
-  useEffect(() => {
-    setLimit(HISTORY_BATCH)
-    setLoadingEarlier(false)
-    if (!rpc || !threadId) return
-    let current = true
-    const beforeRead = latestItems.current
-    setError(undefined)
-    setLoading(true)
-    void readSubagentThread(rpc, threadId, () => current).then((data) => {
-      if (current) setHistory({ data, beforeRead })
-    }, (err: unknown) => {
-      if (current) setError(friendlyError(err, t('无法读取子代理记录')))
-    }).finally(() => {
-      if (current) setLoading(false)
-    })
-    return () => {
-      current = false
-      earlierRequest.current = undefined
-    }
-  }, [rpc, threadId, request])
-
-  const view = history?.data.view
-  const items = useMemo(() => mergeSubagentHistory(
-    history?.data.view?.items ?? NO_ITEMS, live?.items ?? NO_ITEMS, history?.beforeRead ?? NO_ITEMS,
-  ), [history, live?.items])
-  const streamingId = streamingReplyId(live ?? history?.data.view ?? undefined)
-  const name = history?.data.name || entry.name
-  const role = history?.data.role || entry.role
-  const model = history?.data.model || entry.model
-  const metadata = [role !== name && role, model].filter(Boolean).join(' · ')
-  const task = entry.task || history?.data.task
-  const liveHasOutcome = live?.activity === 'completed' || live?.activity === 'interrupted'
-  const turnError = live && (live.status !== 'idle' || liveHasOutcome) ? live.error : history?.data.view?.error
-
-  function refreshHistory() {
-    earlierRequest.current = undefined
-    setRequest((value) => value + 1)
-  }
-
-  async function showEarlier() {
-    if (items.length > limit) {
-      setLimit((value) => value + HISTORY_BATCH)
-      return
-    }
-    if (!rpc || !threadId || !view?.historyCursor || earlierRequest.current) return
-    const token = Symbol()
-    earlierRequest.current = token
-    const isCurrent = () => earlierRequest.current === token
-    setLoadingEarlier(true)
-    setError(undefined)
-    try {
-      const page = await readThreadHistoryPage(rpc, threadId, view.historyCursor, isCurrent)
-      if (!isCurrent()) return
-      const next = prependThreadHistory({ threads: { [threadId]: view } }, threadId, page).threads[threadId]
-      setHistory((value) => value?.data.view === view ? { ...value, data: { ...value.data, view: next } } : value)
-      setLimit(items.length + HISTORY_BATCH)
-    } catch (err) {
-      if (isCurrent()) setError(friendlyError(err, t('无法读取更早的子代理记录')))
-    } finally {
-      if (isCurrent()) {
-        earlierRequest.current = undefined
-        setLoadingEarlier(false)
-      }
-    }
-  }
+  const {
+    threadId, view, items, streamingId, name, metadata, task, turnError,
+    reading, loadingEarlier, limit, error, refreshHistory, showEarlier,
+  } = useSubagentHistory(entry, live, rpc)
 
   return (
     <section className="space-y-4" aria-label={t('子代理详情')}>
@@ -138,7 +63,7 @@ function AgentRecord({ entry, live, rpc, renderItem, Markdown }: {
           <h3 className="break-words text-ui-md font-semibold">{name}</h3>
           {metadata && <p className="mt-0.5 break-words text-ui-sm text-qn-muted">{metadata}</p>}
         </div>
-        <AgentBadge status={subagentRecordStatus(entry.status, history?.data.view)} />
+        <AgentBadge status={subagentRecordStatus(entry.status, view)} />
       </div>
       {task && <section className="space-y-1">
         <h4 className="text-ui-sm font-medium text-qn-muted">{t('委派任务')}</h4>

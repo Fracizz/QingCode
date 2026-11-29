@@ -1,0 +1,302 @@
+import { t } from '@qn/codex-client'
+import '@xterm/xterm/css/xterm.css'
+import { FitAddon } from '@xterm/addon-fit'
+import { SearchAddon } from '@xterm/addon-search'
+import { Unicode11Addon } from '@xterm/addon-unicode11'
+import { Terminal } from '@xterm/xterm'
+import type { TermAttachResult, TermExitInfo, TermInfo, TermOutputChunk } from '@qn/protocol'
+import { getGateway } from '../client'
+import { projectRpc } from '../projectApi'
+import { friendlyError } from '../state'
+import { subscribeTerminalEvents } from '../terminalEvents'
+import { readTerminalFont } from '../terminalPreferences'
+import { decodeTerminalOutput, encodeTerminalInput, planMobileTerminalReplay } from '../terminalReplay'
+import type { Project } from '../types'
+
+const encoder = new TextEncoder()
+const MAX_INPUT = 128 * 1024
+const MAX_PENDING = 1_024
+
+export type TerminalStatus = {
+  attaching: boolean
+  writable: boolean
+  historyLost: boolean
+  exit?: TermExitInfo
+  error: string | null
+}
+
+export type TerminalControls = {
+  focus: () => void
+  selectedText: () => string
+  paste: () => Promise<void>
+  search: (query: string, backwards?: boolean) => boolean
+  readText: () => string
+  write: (text: string) => Promise<boolean>
+  sendKey: (value: string) => void
+  setFont: (size: number) => void
+  scrollToBottom: () => void
+  attach: () => void
+  online: (connected: boolean) => void
+}
+
+function terminalTheme(host: HTMLElement) {
+  const { backgroundColor, color, caretColor } = getComputedStyle(host)
+  // xterm 使用实际色值绘制，避免画布与手机版主题的颜色脱节。
+  return { background: backgroundColor, foreground: color, cursor: caretColor, cursorAccent: backgroundColor, selectionBackground: caretColor }
+}
+
+export function mountTerminal(
+  host: HTMLDivElement,
+  desktopId: string,
+  project: Project,
+  info: TermInfo,
+  onStatus: (status: TerminalStatus) => void,
+  onScrolledUp: (scrolledUp: boolean) => void,
+) {
+  const terminal = new Terminal({
+    cols: info.cols,
+    rows: info.rows,
+    cursorBlink: true,
+    disableStdin: true,
+    allowProposedApi: true,
+    fontSize: readTerminalFont(),
+    fontFamily: 'ui-monospace, Consolas, monospace',
+    scrollback: 2500,
+    minimumContrastRatio: 4.5,
+    theme: terminalTheme(host),
+    linkHandler: {
+      activate: (event, uri) => {
+        if (!/^https?:\/\//i.test(uri)) return
+        event.preventDefault()
+        window.open(uri, '_blank', 'noopener,noreferrer')
+      },
+    },
+  })
+  const fit = new FitAddon()
+  const search = new SearchAddon()
+  terminal.loadAddon(fit)
+  terminal.loadAddon(search)
+  terminal.loadAddon(new Unicode11Addon())
+  terminal.unicode.activeVersion = '11'
+  terminal.open(host)
+  const themeObserver = new MutationObserver(() => { terminal.options.theme = terminalTheme(host) })
+  themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+
+  const { termId } = info
+  let status: TerminalStatus = { attaching: false, writable: false, historyLost: false, exit: info.exit, error: null }
+  let online = false
+  let disposed = false
+  let generation = 0
+  let pending: TermOutputChunk[] | null = null
+  let overflow = false
+  let lastSeq = 0
+  let dimensions = { cols: info.cols, rows: info.rows }
+  let pendingDimensions: typeof dimensions | undefined
+  let drawingSnapshot = false
+  let inputQueue: Promise<unknown> = Promise.resolve()
+  let fitTimer: ReturnType<typeof setTimeout> | undefined
+
+  const update = (patch: Partial<TerminalStatus>) => {
+    if (disposed) return
+    status = { ...status, ...patch }
+    terminal.options.disableStdin = !status.writable
+    onStatus(status)
+  }
+  const rpc = <T,>(method: 'attach' | 'write' | 'resize' | 'detach', params: Record<string, unknown> = {}) =>
+    projectRpc<T>(project, `mobile.term.${method}`, { termId, ...params }, desktopId)
+  const hasCurrentGeneration = (id: number) => !disposed && online && id === generation
+
+  const applyDimensions = (size: { cols: number; rows: number }) => {
+    if (size.cols !== terminal.cols || size.rows !== terminal.rows) terminal.resize(size.cols, size.rows)
+  }
+  const scheduleFit = () => {
+    clearTimeout(fitTimer)
+    if (!status.writable || !info.supportsResize) return
+    fitTimer = setTimeout(() => {
+      const next = fit.proposeDimensions()
+      if (!next || next.cols < 1 || next.rows < 1 || (next.cols === dimensions.cols && next.rows === dimensions.rows)) return
+      const current = generation
+      void rpc<{ cols: number; rows: number }>('resize', { cols: next.cols, rows: next.rows }).then((result) => {
+        if (!hasCurrentGeneration(current)) return
+        dimensions = { cols: result.cols, rows: result.rows }
+        applyDimensions(dimensions)
+      }).catch((error: unknown) => {
+        if (hasCurrentGeneration(current)) update({ error: friendlyError(error, t('调整终端尺寸失败')) })
+      })
+    }, 100)
+  }
+  const output = (chunk: TermOutputChunk) => {
+    terminal.write(decodeTerminalOutput(chunk.data))
+    lastSeq = chunk.seq
+  }
+  const write = (bytes: Uint8Array): Promise<boolean> => {
+    if (!status.writable || !bytes.length) return Promise.resolve(false)
+    if (bytes.length > MAX_INPUT) {
+      update({ error: t('单次终端输入最多 128 KiB。') })
+      return Promise.resolve(false)
+    }
+    const current = generation
+    const transfer = inputQueue.then(async () => {
+      if (!hasCurrentGeneration(current) || !status.writable) return false
+      const result = await rpc<{ acceptedBytes: number }>('write', { data: encodeTerminalInput(bytes) })
+      if (result.acceptedBytes !== bytes.length) throw new Error(t('目标只接收了部分输入'))
+      return hasCurrentGeneration(current)
+    }).catch((error: unknown) => {
+      if (hasCurrentGeneration(current)) update({ error: friendlyError(error, t('无法发送终端输入')) })
+      return false
+    })
+    inputQueue = transfer
+    return transfer
+  }
+
+  function attach() {
+    if (!online || disposed || status.attaching) return
+    const current = ++generation
+    const sinceSeq = lastSeq
+    pending = []
+    pendingDimensions = undefined
+    drawingSnapshot = false
+    overflow = false
+    update({ attaching: true, writable: false, error: null })
+    void rpc<TermAttachResult>('attach', { sinceSeq }).then((result) => {
+      if (!hasCurrentGeneration(current)) return
+      const replay = planMobileTerminalReplay(sinceSeq, result, pending ?? [])
+      pending = null
+      lastSeq = replay.baseSeq
+      if (replay.reset) terminal.reset()
+      dimensions = pendingDimensions ?? { cols: result.cols, rows: result.rows }
+      if (replay.snapshot) {
+        drawingSnapshot = true
+        applyDimensions(replay.snapshot)
+        terminal.write(decodeTerminalOutput(replay.snapshot.data), () => {
+          if (hasCurrentGeneration(current)) {
+            drawingSnapshot = false
+            applyDimensions(dimensions)
+          }
+        })
+      } else {
+        applyDimensions(dimensions)
+      }
+      for (const chunk of replay.chunks) output(chunk)
+      const missing = overflow || replay.gap
+      const exit = status.exit ?? result.exit
+      update({
+        attaching: false, exit, writable: result.alive && !exit && !missing,
+        historyLost: status.historyLost || replay.historyLost,
+        error: missing ? t('终端输出出现缺口，请重试接回。') : status.error,
+      })
+      scheduleFit()
+    }).catch((error: unknown) => {
+      if (!hasCurrentGeneration(current)) return
+      pending = null
+      update({ attaching: false, writable: false, error: friendlyError(error, t('无法接回终端')) })
+    })
+  }
+
+  const unsubscribe = subscribeTerminalEvents(desktopId, (event) => {
+    if (!online || event.targetId !== project.targetId || event.projectId !== project.id
+      || !event.payload || typeof event.payload !== 'object') return
+    const payload = event.payload as Record<string, unknown>
+    if (payload.termId !== termId) return
+    if (event.name === 'term.data') {
+      const { data, seq } = payload
+      if (typeof data !== 'string' || typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq <= lastSeq) return
+      const chunk = { data, seq }
+      if (pending) {
+        if (pending.length < MAX_PENDING) pending.push(chunk)
+        else overflow = true
+      } else if (chunk.seq === lastSeq + 1) {
+        try {
+          output(chunk)
+        } catch {
+          update({ error: t('终端输出无法读取，请重试接回。'), writable: false })
+        }
+      } else {
+        attach()
+      }
+    } else if (event.name === 'term.exit') {
+      update({
+        exit: {
+          code: typeof payload.code === 'number' ? payload.code : null,
+          signal: typeof payload.signal === 'string' ? payload.signal : null,
+        },
+        writable: false,
+      })
+    } else if (event.name === 'term.resized' && typeof payload.cols === 'number' && typeof payload.rows === 'number') {
+      dimensions = { cols: payload.cols, rows: payload.rows }
+      if (pending) pendingDimensions = dimensions
+      else if (!drawingSnapshot) applyDimensions(dimensions)
+    } else if (event.name === 'term.error' && typeof payload.message === 'string') {
+      update({ error: payload.message })
+    }
+  })
+  const keyboard = terminal.onData((text) => void write(encoder.encode(text)))
+  const binary = terminal.onBinary((text) => void write(Uint8Array.from(text, (character) => character.charCodeAt(0))))
+  const updateScroll = () => {
+    const { baseY, viewportY } = terminal.buffer.active
+    onScrolledUp(viewportY < baseY)
+  }
+  const scroll = terminal.onScroll(updateScroll)
+  const parsed = terminal.onWriteParsed(updateScroll)
+  const observer = new ResizeObserver(scheduleFit)
+  observer.observe(host)
+
+  const api: TerminalControls = {
+    focus: () => terminal.focus(),
+    selectedText: () => terminal.getSelection() || window.getSelection()?.toString() || '',
+    paste: async () => {
+      if (!status.writable) return
+      const text = await getGateway().readClipboard()
+      if (!disposed) terminal.paste(text)
+    },
+    search: (query, backwards = false) => {
+      if (!query) { search.clearDecorations(); return true }
+      return backwards ? search.findPrevious(query) : search.findNext(query)
+    },
+    readText: () => {
+      const buffer = terminal.buffer.active
+      const start = Math.max(0, buffer.length - 600)
+      const lines: string[] = []
+      for (let index = start; index < buffer.length; index++) lines.push(buffer.getLine(index)?.translateToString(true) ?? '')
+      return lines.join('\n').trimEnd()
+    },
+    write: (text) => write(encoder.encode(text)),
+    sendKey: (value) => {
+      // 全屏程序可切到应用光标模式，快捷键与实体键盘发送相同序列。
+      const data = terminal.modes.applicationCursorKeysMode && /^\x1b\[[A-DFH]$/.test(value)
+        ? `\x1bO${value.at(-1)}` : value
+      void write(encoder.encode(data))
+    },
+    setFont: (size) => {
+      terminal.options.fontSize = size
+      scheduleFit()
+    },
+    scrollToBottom: () => terminal.scrollToBottom(),
+    attach,
+    online: (connected) => {
+      if (online === connected) return
+      online = connected
+      if (connected) attach()
+      else {
+        ++generation
+        pending = null
+        update({ attaching: false, writable: false })
+      }
+    },
+  }
+  const dispose = () => {
+    disposed = true
+    ++generation
+    unsubscribe()
+    observer.disconnect()
+    themeObserver.disconnect()
+    clearTimeout(fitTimer)
+    keyboard.dispose()
+    binary.dispose()
+    scroll.dispose()
+    parsed.dispose()
+    terminal.dispose()
+    void rpc('detach').catch(() => undefined)
+  }
+  return { api, dispose }
+}

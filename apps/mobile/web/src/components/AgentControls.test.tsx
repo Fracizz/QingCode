@@ -173,7 +173,7 @@ it('状态胶囊长按后可拖动，保持在对话区内，靠近右缘松手�
   })
   const open = vi.fn()
   const scrollRef = { current: null }
-  const host = document.createElement('div')
+  const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   try {
     await act(() => root.render(<StatusDock sheet={null} onSheetChange={open} scrollRef={scrollRef}
@@ -243,6 +243,7 @@ it('状态胶囊长按后可拖动，保持在对话区内，靠近右缘松手�
     expect(open).toHaveBeenCalledExactlyOnceWith('plan')
   } finally {
     await act(() => root.unmount())
+    host.remove()
     vi.useRealTimers()
     vi.unstubAllGlobals()
   }

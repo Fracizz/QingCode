@@ -1,0 +1,128 @@
+import type { ThreadStatus } from '../../../../vendor/codex-protocol/ts/v2/ThreadStatus'
+import { asRecord, buildTurn, scalarText, type Json, type SessionMeta, type V2Item, type V2Notification } from '../agentV2'
+import type { ArchiveStore } from '../archiveStore'
+import { historyReadMode, listHistoryItems, listHistoryTurns, type HistoryPageCache } from '../historyPages'
+import { nativeAgentCwd } from '../workspace/paths'
+import type { ContextWindowStore } from './contextWindows'
+import { lastContextUsage, lastReplyModel, sessionInfoToMeta, sessionMessagesToThread, threadListResponse, type ClaudeSteerHistory } from './history'
+import { liveItems, type MapState } from './items'
+import { threadModelConfig, type ClaudeSettings } from './models'
+import type { ClaudeSessionReader } from './sessionReader'
+import { withActivity } from './sidechain'
+import { buildClaudeThread } from './thread'
+
+export interface ClaudeHistorySession {
+  meta: SessionMeta
+  turnId: string | null
+  /** 当前轮次写进 SDK 历史的消息 UUID，读历史时据此认出本轮内容。 */
+  liveMessageIds: Set<string>
+  /** 轮次 → 开启它的用户消息 UUID，即该轮开始前的文件检查点。 */
+  turnStartIds: Map<string, string>
+  pendingSteers: Map<string, { item: V2Item; turnId: string }>
+  steerHistory: Map<string, ClaudeSteerHistory>
+  state: MapState
+  /** 当前 query 已生效的模型/推理强度；null 表示沿用 Claude 自身配置。 */
+  settings: ClaudeSettings
+  /** 历史里最近一次回复的模型；读过历史后才有，用于没有显式覆盖时回报会话模型。 */
+  historyModel?: string | null
+}
+
+export async function listClaudeThreads(
+  params: Json,
+  cwd: string | undefined,
+  reader: ClaudeSessionReader,
+  known: Map<string, SessionMeta>,
+  archives: ArchiveStore,
+  statusOf: (id: string) => ThreadStatus,
+): Promise<Json> {
+  const limit = typeof params.limit === 'number' && Number.isSafeInteger(params.limit) && params.limit > 0
+    ? params.limit : undefined
+  const dirs = Array.isArray(params.cwd)
+    ? [...new Set(params.cwd.filter((dir): dir is string => typeof dir === 'string' && dir.length > 0)
+      .map((dir) => nativeAgentCwd(dir)))]
+    : [cwd || undefined]
+  const metas = new Map<string, SessionMeta>()
+  // 与 Codex 的 thread/list 一致：archived=true 只列归档，否则排除归档。
+  const archived = params.archived === true
+  for (const dir of dirs) {
+    const infos = await reader.listSessions({ dir, limit, ...(Array.isArray(params.cwd) ? { includeWorktrees: false } : {}) })
+    for (const info of infos) {
+      const meta = sessionInfoToMeta(info, dir ?? process.cwd())
+      if (!meta.id || metas.has(meta.id)) continue
+      known.set(meta.id, meta)
+      if (archives.has(meta.id) !== archived) continue
+      metas.set(meta.id, meta)
+    }
+  }
+  return threadListResponse([...metas.values()], limit, statusOf)
+}
+
+interface HistoryContext {
+  reader(): ClaudeSessionReader
+  pages: HistoryPageCache
+  status(): ThreadStatus
+  contextWindows: ContextWindowStore
+  notify(notification: V2Notification): void
+}
+
+export async function readClaudeThread(
+  method: string,
+  params: Json,
+  threadId: string,
+  session: ClaudeHistorySession,
+  { reader, pages, status, contextWindows, notify }: HistoryContext,
+): Promise<Json> {
+  const view = historyReadMode(method, params)
+  const load = async () => {
+    const messages = await reader().getSessionMessages(threadId, { dir: session.meta.cwd })
+    session.historyModel = lastReplyModel(messages)
+    // 进行中的轮次由实时条目提供：历史按另一套 ID 解析同样的内容，混在一起客户端会显示两遍。
+    const liveStart = session.turnId
+      ? messages.findIndex((message) => session.liveMessageIds.has(scalarText(asRecord(message)?.uuid))) : -1
+    const history = sessionMessagesToThread(session.meta,
+      (liveStart < 0 ? messages : messages.slice(0, liveStart))
+        .filter((message) => !session.pendingSteers.has(scalarText(asRecord(message)?.uuid))),
+      {}, session.state.taskNotifications.deliveryIds, session.steerHistory)
+    // 续用的会话从历史认回已有任务，之后只带 ID 的 TaskUpdate 才能对上。
+    if (!session.turnId && session.state.plan.tasks.size === 0) session.state = { ...session.state, plan: history.plan }
+    // 历史轮次 ID 按下标生成，压缩后会错位；记下发给客户端时对应的消息，回滚按它定位。
+    for (const point of history.forkPoints) {
+      if (point.promptMessageId) session.turnStartIds.set(point.turnId, point.promptMessageId)
+    }
+    // 用量只在轮次进行中推送，打开历史会话时用最近一次回复的 usage 补上占用读数。
+    const last = session.turnId ? null : lastContextUsage(messages)
+    const lastTurnId = scalarText(asRecord(history.turns.at(-1))?.id)
+    if (last && lastTurnId) {
+      notify({ method: 'thread/tokenUsage/updated', params: {
+        threadId,
+        turnId: lastTurnId,
+        tokenUsage: { total: last, last, estimated: true,
+          modelContextWindow: session.state.contextWindow ?? contextWindows.lookup(threadId, session.historyModel, last.totalTokens) },
+      } })
+    }
+    return withActivity(history.turns, session.state.sidechains)
+  }
+  // 没有本进程的显式覆盖时，回报历史里最近一次回复的模型，客户端据此恢复该会话的选择。
+  const configOf = () => {
+    const config = threadModelConfig(session.settings)
+    return config.model ? config : { ...config, model: session.historyModel ?? null }
+  }
+  if (view === 'metadata') {
+    if (!session.settings.model && session.historyModel === undefined && !session.meta.ephemeral) {
+      await pages.read(threadId, false, load, true).catch(() => undefined)
+    }
+    return { thread: { ...buildClaudeThread(session.meta, [], configOf()), status: status(), historyMode: 'paginated' } }
+  }
+  const saved = await (view === 'page'
+    ? pages.read(threadId, params.cursor != null || method === 'thread/items/list', load)
+    : load())
+  const active = session.turnId
+  const plan = session.state.turnPlan
+  const turns = active ? [...saved, {
+    ...buildTurn(active, liveItems(session.state), 'inProgress'),
+    ...(plan ? { plan: { explanation: null, plan } } : {}),
+  }] : saved
+  if (method === 'thread/turns/list') return listHistoryTurns(threadId, turns, params)
+  if (method === 'thread/items/list') return listHistoryItems(threadId, turns, params)
+  return { thread: { ...buildClaudeThread(session.meta, turns, configOf()), status: status() } }
+}

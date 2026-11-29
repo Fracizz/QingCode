@@ -1,4 +1,5 @@
 import { asRecord, finite, type Json } from '../agentV2'
+import type { ClaudeStatusLine } from './statusLine'
 
 export function emptyRateLimitsResponse(): Json {
   const snapshot = rateLimitSnapshot()
@@ -101,4 +102,77 @@ function sdkWindow(value: unknown, windowDurationMins: number | null, allowNullR
   if (resetsAt === null && !allowNullReset) return null
   // 比例换算成百分比时消除浮点误差（0.58 * 100 = 57.99…）
   return { usedPercent: Math.min(100, Math.round(utilization * 10_000) / 100), windowDurationMins, resetsAt }
+}
+
+/** 每个配置目录独立保留 SDK 限额，并与对应 CLI 状态栏读数合并。 */
+export class ClaudeQuota {
+  private sdkRateLimits = rateLimitSnapshot()
+  private sdkObservedAt: number | null = null
+  private sdkResetsAt: number | null = null
+  private sdkResetTimer?: ReturnType<typeof setTimeout>
+
+  constructor(
+    readonly statusLine: ClaudeStatusLine,
+    private readonly onChange: () => void,
+  ) {}
+
+  close(): void {
+    clearTimeout(this.sdkResetTimer)
+  }
+
+  snapshot(): Json {
+    const rejected = this.sdkRateLimits.rateLimitReachedType
+    const active = this.sdkResetsAt === null || this.sdkResetsAt * 1000 > Date.now()
+    if (rejected && active) {
+      return { ...this.sdkRateLimits, observedAt: this.sdkObservedAt, rejectionResetsAt: this.sdkResetsAt }
+    }
+    const sdkWindows = this.sdkRateLimits.limitId === CLAUDE_SDK_WINDOWS_LIMIT_ID
+      ? activeSdkWindows(this.sdkRateLimits)
+      : null
+    const { primary, secondary, observedAt } = this.statusLine.snapshot()
+    // 两个来源都是官方 CLI 的读数，取较新的一份。
+    if ((primary || secondary) && (!sdkWindows || (observedAt ?? 0) > (this.sdkObservedAt ?? 0))) {
+      return {
+        ...rateLimitSnapshot(),
+        limitId: 'claude-statusline',
+        limitName: 'Claude CLI 状态栏',
+        primary,
+        secondary,
+        observedAt,
+      }
+    }
+    if (sdkWindows) return { ...sdkWindows, observedAt: this.sdkObservedAt }
+    return active && this.sdkRateLimits.primary
+      ? { ...this.sdkRateLimits, observedAt: this.sdkObservedAt }
+      : rateLimitSnapshot()
+  }
+
+  ingest(info: unknown): void {
+    const reset = finite(asRecord(info)?.resetsAt)
+    this.sdkRateLimits = rateLimitSnapshot(info)
+    this.sdkObservedAt = Date.now()
+    this.sdkResetsAt = reset === null ? null : Math.abs(reset) > 1e11 ? reset / 1000 : reset
+    this.scheduleSdkReset()
+    this.onChange()
+  }
+
+  /** 到达拒绝或窗口的重置时间时重新推送，让界面移除过期读数。 */
+  private scheduleSdkReset(): void {
+    clearTimeout(this.sdkResetTimer)
+    const limits = this.sdkRateLimits
+    const now = Date.now()
+    const candidates: number[] = []
+    if (limits.limitId === CLAUDE_SDK_WINDOWS_LIMIT_ID) {
+      const next = nextSdkWindowReset(limits, now)
+      if (next !== null) candidates.push(next)
+    }
+    if (this.sdkResetsAt !== null && (limits.rateLimitReachedType || limits.primary)) candidates.push(this.sdkResetsAt)
+    const delay = Math.min(...candidates.map((at) => at * 1000 - now).filter((ms) => ms > 0))
+    if (!Number.isFinite(delay) || delay > 2_147_483_647) return
+    this.sdkResetTimer = setTimeout(() => {
+      this.onChange()
+      this.scheduleSdkReset()
+    }, Math.ceil(delay))
+    this.sdkResetTimer.unref()
+  }
 }

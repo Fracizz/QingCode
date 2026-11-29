@@ -3,8 +3,7 @@
  * 审批、中断、空闲关闭与错误恢复。只发 v2 JSON-RPC，与客户端的渲染链路完全复用。
  */
 import { randomUUID } from 'node:crypto'
-import { isDeepStrictEqual } from 'node:util'
-import type { ElicitationRequest, ElicitationResult, McpServerStatus, Options, PermissionMode, PermissionResult, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
+import type { McpServerStatus, Options, PermissionMode, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import type { ThreadStatus } from '../../../../vendor/codex-protocol/ts/v2/ThreadStatus'
 import { AGENT_CAPABILITIES, classifyJsonRpc, PROMPT_SUGGESTION_METHOD, type JsonRpcId } from '@qn/protocol'
 import {
@@ -17,19 +16,18 @@ import {
   type AgentOpenOptions,
 } from '../agentHost'
 import { redact } from '../log'
+import { assertTemporarySessionCanClose, setThreadArchived } from '../adapterSessions'
 import { ArchiveStore } from '../archiveStore'
 import { SteerHistoryStore } from '../steerHistory'
 import { VERSION } from '../version'
 import { nativeAgentCwd } from '../workspace/paths'
-import { buildApprovalRequest, permissionResult } from './approval'
 import { ContextWindowStore, resultModelWindow } from './contextWindows'
 import { ModelCache } from '../agentModelCache'
-import { lastContextUsage, lastReplyModel, parseClaudeSteer, sessionInfoToMeta, sessionMessagesToThread, threadListResponse, type ClaudeSteerHistory } from './history'
+import { parseClaudeSteer, sessionInfoToMeta, sessionMessagesToThread, type ClaudeSteerHistory } from './history'
 import { backgroundTaskList, rewindResponse, slashCommandList, type BackgroundTask, type RewindResponse } from './controls'
-import { HistoryPageCache, listHistoryItems, listHistoryTurns } from '../historyPages'
+import { HistoryPageCache } from '../historyPages'
 import { AgentRpcError } from '../agentRpcError'
-import { liveItems, emptyMapState, finishPendingItems, mapSdkMessage, nextTurnState, type MapState } from './items'
-import { sidechainItemId, withActivity } from './sidechain'
+import { emptyMapState, finishPendingItems, mapSdkMessage, nextTurnState } from './items'
 import { withdrawMessages } from './withdraw'
 import {
   DEFAULT_MODEL,
@@ -37,17 +35,15 @@ import {
   parseOverrides,
   queryOverrides,
   settingsDiff,
-  staticModelList,
-  supportedModelList,
   threadModelConfig,
   type ClaudeSettings,
 } from './models'
+import { ClaudeModelCatalog } from './modelCatalog'
 import { commandMetadata, SkillsCatalog } from './skills'
 import { isolatedClaudeSessionReader, type ClaudeSessionReader } from './sessionReader'
+import { listClaudeThreads, readClaudeThread, type ClaudeHistorySession } from './sessionHistory'
 import { ClaudeStatusLine, statusLineProfile } from './statusLine'
 import { resolveTurnInput, type ContentBlock, type TurnContent } from './userInput'
-import { ASK_USER_TOOL, askUserResult, buildUserInputRequest } from './askUser'
-import { buildElicitationRequest, elicitationResult } from './elicitation'
 import { resolveClaudeExecutable, type ClaudeExecutable } from './resolve'
 import { readVersionAsync } from '../versionProbe'
 import {
@@ -63,7 +59,8 @@ import {
   type V2Item,
   type V2Notification,
 } from '../agentV2'
-import { activeSdkWindows, CLAUDE_SDK_WINDOWS_LIMIT_ID, emptyRateLimitsResponse, nextSdkWindowReset, rateLimitSnapshot } from './rateLimits'
+import { ClaudeQuota, emptyRateLimitsResponse } from './rateLimits'
+import { ClaudeServerRequests } from './serverRequests'
 import { buildClaudeThread } from './thread'
 
 export interface QueryLike extends AsyncIterable<unknown> {
@@ -94,20 +91,13 @@ export interface ClaudeBridgeOptions {
   stateDir?: string
 }
 
-interface BridgeSession {
+interface BridgeSession extends ClaudeHistorySession {
   scope: ClaudeScope
-  meta: SessionMeta
   query: QueryLike | null
   input: AsyncQueue<SDKUserMessage> | null
-  turnId: string | null
   /** SDK 的建议没有 turnId，按同一流中紧邻的成功结果补上。 */
   promptSuggestionTurnId: string | null
-  /** 当前轮次写进 SDK 历史的消息 UUID，读历史时据此认出本轮内容。 */
-  liveMessageIds: Set<string>
   turnMessageIds: Map<string, string>
-  /** 轮次 → 开启它的用户消息 UUID，即该轮开始前的文件检查点。 */
-  turnStartIds: Map<string, string>
-  pendingSteers: Map<string, { item: V2Item; turnId: string }>
   /** 轮次进行中经 turn/start 追加、SDK 尚未确认处理的消息 UUID。 */
   queuedAppends: Set<string>
   /** 用户按停止时尚未处理的消息 UUID → 当时被停止的轮次。 */
@@ -121,16 +111,10 @@ interface BridgeSession {
   /** 当前 CLI 进程里仍在运行的后台任务，不含 ambient 监听任务。 */
   backgroundTasks: BackgroundTask[]
   rewinding: boolean
-  steerHistory: Map<string, ClaudeSteerHistory>
   compaction: boolean
   preparingTurn: boolean
-  state: MapState
   queryCreated: boolean
   idleTimer: ReturnType<typeof setTimeout> | null
-  /** 当前 query 已生效的模型/推理强度；null 表示沿用 Claude 自身配置。 */
-  settings: ClaudeSettings
-  /** 历史里最近一次回复的模型；读过历史后才有，用于没有显式覆盖时回报会话模型。 */
-  historyModel?: string | null
   permissionMode: PermissionMode
   allowsBypass: boolean
   /** 已向 SDK 查询过上下文窗口；每个会话只查一次，失败也不重试。 */
@@ -142,21 +126,8 @@ interface ClaudeScope {
   sessions: Map<string, BridgeSession>
   metas: Map<string, SessionMeta>
   historyPages: HistoryPageCache
-  sdkRateLimits: Json
-  sdkObservedAt: number | null
-  sdkResetsAt: number | null
-  sdkResetTimer?: ReturnType<typeof setTimeout>
-  statusLine: ClaudeStatusLine
-  realModels: Json | null
-  modelListRequest: Promise<Json> | null
-}
-
-interface PendingApproval {
-  session: BridgeSession
-  resolve(result: PermissionResult): void
-  suggestions: unknown
-  /** 提问类请求（AskUserQuestion）把回答转换成 canUseTool 结果；普通审批为空。 */
-  toResult?: (response: unknown) => PermissionResult
+  quota: ClaudeQuota
+  models: ClaudeModelCatalog
 }
 
 const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60 * 1000
@@ -236,14 +207,12 @@ export class ClaudeBridge extends JsonRpcAgentHost {
   private configDir: string | undefined
   private readonly scopes = new Map<string | undefined, ClaudeScope>()
   private readonly statusLines = new Map<string, ClaudeStatusLine>()
-  private readonly approvals = new Map<JsonRpcId, PendingApproval>()
-  private readonly elicitations = new Map<JsonRpcId, { session: BridgeSession; resolve(result: ElicitationResult): void }>()
+  private readonly requests = new ClaudeServerRequests((message) => this.emit(message), (note) => this.notify(note))
   private readonly idleTimeoutMs: number
   private readonly steerHistory: SteerHistoryStore<ClaudeSteerHistory>
   private readonly archives: ArchiveStore
   private readonly contextWindows: ContextWindowStore
   private readonly modelCache: ModelCache
-  private requestCounter = 0
   private readonly skills = new SkillsCatalog()
   private configuredPath: string | undefined
 
@@ -327,19 +296,14 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     for (const feed of this.statusLines.values()) feed.close()
     this.statusLines.clear()
     for (const scope of this.scopes.values()) {
-      clearTimeout(scope.sdkResetTimer)
+      scope.quota.close()
       scope.historyPages.clear()
       for (const session of scope.sessions.values()) {
         if (session.idleTimer) clearTimeout(session.idleTimer)
         this.closeQuery(session)
       }
     }
-    for (const pending of this.approvals.values()) {
-      pending.resolve({ behavior: 'deny', message: 'server 正在退出' }) // i18n-ignore: 回给模型的拒绝原因
-    }
-    this.approvals.clear()
-    for (const pending of this.elicitations.values()) pending.resolve({ action: 'cancel' })
-    this.elicitations.clear()
+    this.requests.close()
     this.scopes.clear()
   }
 
@@ -356,12 +320,10 @@ export class ClaudeBridge extends JsonRpcAgentHost {
         sessions: new Map(),
         metas: new Map(),
         historyPages: new HistoryPageCache(),
-        sdkRateLimits: rateLimitSnapshot(),
-        sdkObservedAt: null,
-        sdkResetsAt: null,
-        statusLine: this.statusLineFor(statusLineProfile(directory)),
-        realModels: null,
-        modelListRequest: null,
+        quota: new ClaudeQuota(this.statusLineFor(statusLineProfile(directory)), () => this.notifyRateLimits(created)),
+        models: new ClaudeModelCatalog(this.modelCache, directory, () => this.opened, () => {
+          if (this.opened && created === this.currentScope()) this.notify({ method: 'qingcode/models/updated', params: {} })
+        }, (message) => this.hub.log(message)),
       }
       this.scopes.set(directory, created)
       scope = created
@@ -379,71 +341,15 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     const feed = new ClaudeStatusLine(() => {
       if (!this.opened) return
       const scope = this.currentScope()
-      if (scope.statusLine === feed) this.notifyRateLimits(scope)
+      if (scope.quota.statusLine === feed) this.notifyRateLimits(scope)
     })
     this.statusLines.set(profile, feed)
     return feed
   }
 
-  private quotaSnapshot(scope: ClaudeScope): Json {
-    const rejected = scope.sdkRateLimits.rateLimitReachedType
-    const active = scope.sdkResetsAt === null || scope.sdkResetsAt * 1000 > Date.now()
-    if (rejected && active) {
-      return { ...scope.sdkRateLimits, observedAt: scope.sdkObservedAt, rejectionResetsAt: scope.sdkResetsAt }
-    }
-    const sdkWindows = scope.sdkRateLimits.limitId === CLAUDE_SDK_WINDOWS_LIMIT_ID
-      ? activeSdkWindows(scope.sdkRateLimits)
-      : null
-    const { primary, secondary, observedAt } = scope.statusLine.snapshot()
-    // 两个来源都是官方 CLI 的读数，取较新的一份。
-    if ((primary || secondary) && (!sdkWindows || (observedAt ?? 0) > (scope.sdkObservedAt ?? 0))) {
-      return {
-        ...rateLimitSnapshot(),
-        limitId: 'claude-statusline',
-        limitName: 'Claude CLI 状态栏',
-        primary,
-        secondary,
-        observedAt,
-      }
-    }
-    if (sdkWindows) return { ...sdkWindows, observedAt: scope.sdkObservedAt }
-    return active && scope.sdkRateLimits.primary
-      ? { ...scope.sdkRateLimits, observedAt: scope.sdkObservedAt }
-      : rateLimitSnapshot()
-  }
-
   private notifyRateLimits(scope: ClaudeScope): void {
     if (!this.opened || scope !== this.currentScope()) return
-    this.notify({ method: 'account/rateLimits/updated', params: { rateLimits: this.quotaSnapshot(scope) } })
-  }
-
-  private onRateLimitEvent(scope: ClaudeScope, info: unknown): void {
-    const reset = finite(asRecord(info)?.resetsAt)
-    scope.sdkRateLimits = rateLimitSnapshot(info)
-    scope.sdkObservedAt = Date.now()
-    scope.sdkResetsAt = reset === null ? null : Math.abs(reset) > 1e11 ? reset / 1000 : reset
-    this.scheduleSdkReset(scope)
-    this.notifyRateLimits(scope)
-  }
-
-  /** 到达拒绝或窗口的重置时间时重新推送，让界面移除过期读数。 */
-  private scheduleSdkReset(scope: ClaudeScope): void {
-    clearTimeout(scope.sdkResetTimer)
-    const limits = scope.sdkRateLimits
-    const now = Date.now()
-    const candidates: number[] = []
-    if (limits.limitId === CLAUDE_SDK_WINDOWS_LIMIT_ID) {
-      const next = nextSdkWindowReset(limits, now)
-      if (next !== null) candidates.push(next)
-    }
-    if (scope.sdkResetsAt !== null && (limits.rateLimitReachedType || limits.primary)) candidates.push(scope.sdkResetsAt)
-    const delay = Math.min(...candidates.map((at) => at * 1000 - now).filter((ms) => ms > 0))
-    if (!Number.isFinite(delay) || delay > 2_147_483_647) return
-    scope.sdkResetTimer = setTimeout(() => {
-      this.notifyRateLimits(scope)
-      this.scheduleSdkReset(scope)
-    }, Math.ceil(delay))
-    scope.sdkResetTimer.unref()
+    this.notify({ method: 'account/rateLimits/updated', params: { rateLimits: scope.quota.snapshot() } })
   }
 
   private sessionReader(scope: ClaudeScope): ClaudeSessionReader {
@@ -456,7 +362,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
   private async dispatch(msg: Json): Promise<void> {
     const kind = classifyJsonRpc(msg)
     if (kind === 'response') {
-      this.resolveApproval(msg)
+      this.requests.resolve(msg)
       return
     }
     if (kind !== 'request') return
@@ -476,7 +382,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
 
   private async handleRequest(method: string, params: Json, scope: ClaudeScope): Promise<unknown> {
     // 模型列表不依赖 SDK 会话：无活动会话时也要能给出别名列表（R9 禁止为探测开会话）。
-    if (method === 'model/list') return this.listModels(scope)
+    if (method === 'model/list') return scope.models.list(() => this.activeModelQuery(scope))
     const cwd = typeof params.cwd === 'string' ? nativeAgentCwd(params.cwd) : undefined
     switch (method) {
       case 'initialize':
@@ -484,51 +390,24 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       case 'account/read':
         return { account: null }
       case 'account/rateLimits/read': {
-        const snapshot = this.quotaSnapshot(scope)
+        const snapshot = scope.quota.snapshot()
         return { ...emptyRateLimitsResponse(), rateLimits: snapshot, rateLimitsByLimitId: { claude: snapshot } }
       }
       case 'thread/unsubscribe': {
         const threadId = scalarText(params.threadId)
         const session = scope.sessions.get(threadId)
         if (!session) return { status: 'notLoaded' }
-        if (!session.meta.ephemeral) throw new AgentRpcError(-32602, '仅可结束临时会话')
-        if (session.turnId || session.preparingTurn) throw new AgentRpcError(-32602, '请先停止当前轮次')
+        assertTemporarySessionCanClose(session)
         this.closeQuery(session)
         this.forgetTemporary(session)
         return { status: 'unsubscribed' }
       }
-      case 'thread/list': {
-        const limit = typeof params.limit === 'number' && Number.isSafeInteger(params.limit) && params.limit > 0
-          ? params.limit : undefined
-        const dirs = Array.isArray(params.cwd)
-          ? [...new Set(params.cwd.filter((dir): dir is string => typeof dir === 'string' && dir.length > 0)
-            .map((dir) => nativeAgentCwd(dir)))]
-          : [cwd || undefined]
-        const metas = new Map<string, SessionMeta>()
-        const reader = this.sessionReader(scope)
-        // 与 Codex 的 thread/list 一致：archived=true 只列归档，否则排除归档。
-        const archived = params.archived === true
-        for (const dir of dirs) {
-          const infos = await reader.listSessions({ dir, limit, ...(Array.isArray(params.cwd) ? { includeWorktrees: false } : {}) })
-          for (const info of infos) {
-            const meta = sessionInfoToMeta(info, dir ?? process.cwd())
-            if (!meta.id || metas.has(meta.id)) continue
-            scope.metas.set(meta.id, meta)
-            if (this.archives.has(meta.id) !== archived) continue
-            metas.set(meta.id, meta)
-          }
-        }
-        return threadListResponse([...metas.values()], limit, (id) => this.threadStatus(scope, id))
-      }
+      case 'thread/list':
+        return listClaudeThreads(params, cwd, this.sessionReader(scope), scope.metas, this.archives, (id) => this.threadStatus(scope, id))
       case 'thread/archive':
       case 'thread/unarchive': {
-        const threadId = scalarText(params.threadId)
-        if (!threadId) throw new AgentRpcError(-32602, 'threadId 不能为空')
-        const archive = method === 'thread/archive'
-        // 广播与 Codex 同名的通知，同一目标上的电脑和手机都据此移出或恢复列表。
-        if (this.archives.set(threadId, archive)) {
-          this.notify({ method: archive ? 'thread/archived' : 'thread/unarchived', params: { threadId } })
-        }
+        const note = setThreadArchived(this.archives, params.threadId, method === 'thread/archive')
+        if (note) this.notify(note)
         return {}
       }
       case 'thread/delete':
@@ -555,61 +434,13 @@ export class ClaudeBridge extends JsonRpcAgentHost {
         const threadId = scalarText(params.threadId)
         if (!threadId) throw new AgentRpcError(-32602, 'threadId 不能为空')
         const session = await this.sessionFor(scope, threadId, cwd)
-        const metadataOnly = (method === 'thread/resume' && params.excludeTurns === true)
-          || (method === 'thread/read' && params.includeTurns === false)
-        const paged = method === 'thread/turns/list' || method === 'thread/items/list'
-        const load = async () => {
-          const messages = await this.sessionReader(scope).getSessionMessages(threadId, { dir: session.meta.cwd })
-          session.historyModel = lastReplyModel(messages)
-          // 进行中的轮次由实时条目提供：历史按另一套 ID 解析同样的内容，混在一起客户端会显示两遍。
-          const liveStart = session.turnId
-            ? messages.findIndex((message) => session.liveMessageIds.has(scalarText(asRecord(message)?.uuid))) : -1
-          const history = sessionMessagesToThread(session.meta,
-            (liveStart < 0 ? messages : messages.slice(0, liveStart))
-              .filter((message) => !session.pendingSteers.has(scalarText(asRecord(message)?.uuid))),
-            {}, session.state.taskNotifications.deliveryIds, session.steerHistory)
-          // 续用的会话从历史认回已有任务，之后只带 ID 的 TaskUpdate 才能对上。
-          if (!session.turnId && session.state.plan.tasks.size === 0) session.state = { ...session.state, plan: history.plan }
-          // 历史轮次 ID 按下标生成，压缩后会错位；记下发给客户端时对应的消息，回滚按它定位。
-          for (const point of history.forkPoints) {
-            if (point.promptMessageId) session.turnStartIds.set(point.turnId, point.promptMessageId)
-          }
-          // 用量只在轮次进行中推送，打开历史会话时用最近一次回复的 usage 补上占用读数。
-          const last = session.turnId ? null : lastContextUsage(messages)
-          const lastTurnId = scalarText(asRecord(history.turns.at(-1))?.id)
-          if (last && lastTurnId) {
-            this.notify({ method: 'thread/tokenUsage/updated', params: {
-              threadId,
-              turnId: lastTurnId,
-              tokenUsage: { total: last, last, estimated: true,
-                modelContextWindow: session.state.contextWindow ?? this.contextWindows.lookup(threadId, session.historyModel, last.totalTokens) },
-            } })
-          }
-          return withActivity(history.turns, session.state.sidechains)
-        }
-        // 没有本进程的显式覆盖时，回报历史里最近一次回复的模型，客户端据此恢复该会话的选择。
-        const configOf = () => {
-          const config = threadModelConfig(session.settings)
-          return config.model ? config : { ...config, model: session.historyModel ?? null }
-        }
-        if (metadataOnly) {
-          if (!session.settings.model && session.historyModel === undefined && !session.meta.ephemeral) {
-            await scope.historyPages.read(threadId, false, load, true).catch(() => undefined)
-          }
-          return { thread: { ...buildClaudeThread(session.meta, [], configOf()), status: this.threadStatus(scope, threadId), historyMode: 'paginated' } }
-        }
-        const saved = await (paged
-          ? scope.historyPages.read(threadId, params.cursor != null || method === 'thread/items/list', load)
-          : load())
-        const active = session.turnId
-        const plan = session.state.turnPlan
-        const turns = active ? [...saved, {
-          ...buildTurn(active, liveItems(session.state), 'inProgress'),
-          ...(plan ? { plan: { explanation: null, plan } } : {}),
-        }] : saved
-        if (method === 'thread/turns/list') return listHistoryTurns(threadId, turns, params)
-        if (method === 'thread/items/list') return listHistoryItems(threadId, turns, params)
-        return { thread: { ...buildClaudeThread(session.meta, turns, configOf()), status: this.threadStatus(scope, threadId) } }
+        return readClaudeThread(method, params, threadId, session, {
+          reader: () => this.sessionReader(scope),
+          pages: scope.historyPages,
+          status: () => this.threadStatus(scope, threadId),
+          contextWindows: this.contextWindows,
+          notify: (note) => this.notify(note),
+        })
       }
       case 'thread/compact/start': {
         const threadId = scalarText(params.threadId)
@@ -705,59 +536,11 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     }
   }
 
-  /**
-   * 只从用户自己已开启的 query 读真实模型表；没有活动会话时返回官方别名静态列表，
-   * 绝不为列模型创建 query 或发送 prompt（R9）。真实表按配置目录缓存。
-   */
-  private async listModels(scope: ClaudeScope): Promise<Json> {
-    if (scope.realModels) return scope.realModels
-    const query = this.activeModelQuery(scope)
-    return this.readModels(scope, query) ?? this.fallbackModels(scope)
-  }
-
   private activeModelQuery(scope: ClaudeScope): QueryLike | null {
     for (const session of scope.sessions.values()) {
       if (session.query?.supportedModels) return session.query
     }
     return null
-  }
-
-  private async fetchModels(scope: ClaudeScope, read: () => Promise<unknown[]>): Promise<Json> {
-    try {
-      const list = supportedModelList(await read())
-      if (!list) return scope.realModels ?? this.fallbackModels(scope)
-      if (this.opened) this.storeModels(scope, list)
-      return list
-    } catch (err) {
-      this.hub.log(`claude 模型表读取失败，回退缓存或别名列表: ${redact(describe(err))}`) // i18n-ignore: 仅进日志
-      return scope.realModels ?? this.fallbackModels(scope)
-    }
-  }
-
-  /** 拿不到真实表时先用上次缓存的，从没取到过才给别名表。 */
-  private fallbackModels(scope: ClaudeScope): Json {
-    return this.modelCache.get(scope.directory) ?? staticModelList()
-  }
-
-  /**
-   * 缓存真实模型表并广播：客户端在会话开启前拿到的是别名静态表，收到后重拉 model/list，
-   * 否则界面会一直停在别名列表上。
-   */
-  private storeModels(scope: ClaudeScope, list: Json): void {
-    const previous = scope.realModels ?? this.modelCache.get(scope.directory)
-    scope.realModels = list
-    if (isDeepStrictEqual(previous, list)) return
-    this.modelCache.set(scope.directory, list)
-    if (this.opened && scope === this.currentScope()) this.notify({ method: 'qingcode/models/updated', params: {} })
-  }
-
-  private readModels(scope: ClaudeScope, query: QueryLike | null): Promise<Json> | null {
-    const read = query?.supportedModels
-    if (!query || !read) return scope.modelListRequest
-    scope.modelListRequest ??= this.fetchModels(scope, read.bind(query)).finally(() => {
-      scope.modelListRequest = null
-    })
-    return scope.modelListRequest
   }
 
   private async listSkills(scope: ClaudeScope, cwds: string[], force: boolean): Promise<Json> {
@@ -1066,13 +849,13 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       ...(permissionMode === 'bypassPermissions' ? { allowDangerouslySkipPermissions: true } : {}),
       persistSession: !session.meta.ephemeral,
       canUseTool: (toolName, toolInput, extra) =>
-        this.onCanUseTool(session, toolName, toolInput, {
+        this.requests.canUseTool(session, toolName, toolInput, {
           suggestions: extra.suggestions,
           toolUseID: extra.toolUseID,
           signal: extra.signal,
           decisionReason: extra.decisionReason,
         }),
-      onElicitation: (request, extra) => this.onElicitation(session, request, extra.signal),
+      onElicitation: (request, extra) => this.requests.elicit(session, request, extra.signal),
       pathToClaudeCodeExecutable: this.claude?.path ?? '',
       env: {
         ...agentConfigEnv(envStrings(), 'CLAUDE_CONFIG_DIR', session.scope.directory),
@@ -1093,7 +876,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     session.permissionMode = permissionMode
     session.allowsBypass = permissionMode === 'bypassPermissions'
     // 只借用用户已经开启的 query 刷新，沿用本次 SDK 初始化结果，不阻断 turn。
-    void this.readModels(session.scope, query)
+    void session.scope.models.read(query)
     void this.consume(session, query)
   }
 
@@ -1134,7 +917,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     }
     // 新 SDK 是顶层 rate_limit_event；旧 CLI 也可能把它塞进 system 消息。
     if (record?.type === 'rate_limit_event' || record?.subtype === 'rate_limit_event') {
-      this.onRateLimitEvent(session.scope, record.rate_limit_info)
+      session.scope.quota.ingest(record.rate_limit_info)
     }
     if (record?.type === 'system' && record.subtype === 'session_state_changed') {
       if (record.state === 'idle') this.finishIdleAgentTurn(session)
@@ -1347,99 +1130,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
   private threadStatus(scope: ClaudeScope, threadId: string): ThreadStatus {
     const session = scope.sessions.get(threadId)
     if (!session?.turnId) return { type: 'idle' }
-    const pending = [...this.approvals.values()].filter((item) => item.session === session)
-    const flags: ('waitingOnApproval' | 'waitingOnUserInput')[] = []
-    if (pending.some((item) => !item.toResult)) flags.push('waitingOnApproval')
-    if (pending.some((item) => item.toResult) || [...this.elicitations.values()].some((item) => item.session === session)) {
-      flags.push('waitingOnUserInput')
-    }
-    return { type: 'active', activeFlags: flags }
-  }
-
-  private onCanUseTool(
-    session: BridgeSession,
-    toolName: string,
-    input: Record<string, unknown>,
-    extra: {
-      suggestions?: unknown
-      toolUseID?: string
-      signal?: AbortSignal
-      decisionReason?: string
-    },
-  ): Promise<PermissionResult> {
-    const requestId = `qn-claude-approval-${++this.requestCounter}`
-    const toolItem = extra.toolUseID ? session.state.toolItems[extra.toolUseID] : undefined
-    const itemId = scalarText(toolItem?.id)
-      || (extra.toolUseID ? sidechainItemId(session.state.sidechains, extra.toolUseID) : '')
-      || `${session.turnId ?? 'turn'}-tool`
-    // AskUserQuestion 是向用户要答案，不是权限审批：完全访问模式下也必须问，并按问答回填。
-    const asking = toolName === ASK_USER_TOOL
-    const request = asking
-      ? buildUserInputRequest({ requestId, threadId: session.meta.id, turnId: session.turnId ?? '', itemId, input })
-      : buildApprovalRequest({
-          requestId,
-          threadId: session.meta.id,
-          turnId: session.turnId ?? '',
-          itemId,
-          toolName,
-          input,
-          ...(extra.decisionReason ? { reason: extra.decisionReason } : {}),
-        })
-    return new Promise<PermissionResult>((resolve) => {
-      this.approvals.set(requestId, {
-        session,
-        resolve,
-        suggestions: extra.suggestions,
-        ...(asking ? { toResult: (response: unknown) => askUserResult(response, input) } : {}),
-      })
-      if (extra.signal) {
-        extra.signal.addEventListener(
-          'abort',
-          () => this.settleApproval(requestId, { behavior: 'deny', message: '请求已取消' }), // i18n-ignore: 回给模型的拒绝原因
-          { once: true },
-        )
-      }
-      this.emit({ id: requestId, method: request.method, params: request.params })
-    })
-  }
-
-  private onElicitation(session: BridgeSession, request: ElicitationRequest, signal: AbortSignal): Promise<ElicitationResult> {
-    const requestId = `qn-claude-elicitation-${++this.requestCounter}`
-    return new Promise<ElicitationResult>((resolve) => {
-      this.elicitations.set(requestId, { session, resolve })
-      signal.addEventListener('abort', () => {
-        if (!this.elicitations.delete(requestId)) return
-        resolve({ action: 'cancel' })
-        this.notify({ method: 'serverRequest/resolved', params: { threadId: session.meta.id, requestId } })
-      }, { once: true })
-      this.emit(buildElicitationRequest(requestId, session.meta.id, session.turnId, request))
-    })
-  }
-
-  private resolveApproval(msg: Json): void {
-    const id = msg.id as JsonRpcId
-    const elicitation = this.elicitations.get(id)
-    if (elicitation) {
-      this.elicitations.delete(id)
-      elicitation.resolve(elicitationResult(msg))
-      this.notify({ method: 'serverRequest/resolved', params: { requestId: id } })
-      return
-    }
-    const pending = this.approvals.get(id)
-    if (!pending) return
-    this.approvals.delete(id)
-    pending.resolve(pending.toResult ? pending.toResult(msg) : permissionResult(msg, pending.suggestions))
-    this.notify({
-      method: 'serverRequest/resolved',
-      params: { requestId: id },
-    })
-  }
-
-  private settleApproval(id: JsonRpcId, result: PermissionResult): void {
-    const pending = this.approvals.get(id)
-    if (!pending) return
-    this.approvals.delete(id)
-    pending.resolve(result)
+    return { type: 'active', activeFlags: this.requests.activeFlags(session) }
   }
 
   private async sessionFor(

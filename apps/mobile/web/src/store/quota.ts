@@ -20,13 +20,10 @@ import {
 } from '@qn/codex-client'
 import type { StoreApi } from 'zustand'
 import { sessionKey } from '../agents'
-import { friendlyError, makeId } from '../state'
+import { friendlyError, isRecord, makeId } from '../state'
 import type { AgentSession, AppState } from '../store'
 
 const ACCOUNT_USAGE_MIN_INTERVAL_MS = 60_000
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value)
 
 export type RateLimitEntry = {
   snapshot: RateLimitSnapshot | null

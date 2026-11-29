@@ -10,6 +10,7 @@ const DISMISS_KEY = 'qn-legacy-banner-dismissed'
 
 type LegacyState = {
   detect: LegacyDetectResult | null
+  defaultDetect: LegacyDetectResult | null
   dismissed: boolean
   dialogOpen: boolean
   path: string
@@ -37,6 +38,7 @@ const readDismissed = (): boolean => {
 
 export const useLegacy = create<LegacyState>((set, get) => ({
   detect: null,
+  defaultDetect: null,
   dismissed: readDismissed(),
   dialogOpen: false,
   path: '',
@@ -50,6 +52,7 @@ export const useLegacy = create<LegacyState>((set, get) => ({
       const detect = await call('legacy.detect', path ? { path } : {})
       set((state) => ({
         detect,
+        defaultDetect: path ? state.defaultDetect : detect,
         path: path ?? (state.path || detect.path),
         error: null,
       }))
@@ -79,7 +82,7 @@ export const useLegacy = create<LegacyState>((set, get) => ({
     set({ dismissed: true })
   },
 
-  setPath: (path) => set({ path }),
+  setPath: (path) => set({ path, detect: null }),
   setIncludeSecrets: (includeSecrets) => set({ includeSecrets }),
 
   pickFile: async () => {
@@ -95,6 +98,7 @@ export const useLegacy = create<LegacyState>((set, get) => ({
   },
 
   runImport: async () => {
+    if (get().busy) return
     set({ busy: true, error: null, result: null })
     try {
       const { path, includeSecrets } = get()
@@ -103,6 +107,9 @@ export const useLegacy = create<LegacyState>((set, get) => ({
         includeSecrets,
       })
       set({ result, busy: false })
+      if (result.sourceCleanup === 'removed' || result.sourceCleanup === 'failed') {
+        void get().detectNow()
+      }
       await useTargets.getState().load()
       await useProjects.getState().reloadAll()
     } catch (err) {
