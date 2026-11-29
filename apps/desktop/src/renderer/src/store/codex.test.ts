@@ -4,6 +4,7 @@ import { defaultAppSettings } from '../features/settings/settingsModel'
 import { useSettings } from '../features/settings/settingsStore'
 import { sessionKey } from '../lib/agents'
 import { applyThreadPrefs } from '../lib/threadPrefs'
+import { toThreadSummaries } from '../lib/threads'
 import { composerDraftKey, currentChatKey, currentSideApprovals, currentThreadApprovals, currentThreads, pendingDraftFor, pendingSendKey, threadListFor, useCodex } from './codex'
 import { useModels } from './models'
 import { useTargets } from './targets'
@@ -202,6 +203,48 @@ describe('归档会话', () => {
     const prefs = useThreadPrefs.getState().byTarget.local
     expect(prefs?.restoredAt).toMatchObject({ 'codex:codex-old': expect.any(Number), 'claude:claude-old': expect.any(Number) })
     expect(applyThreadPrefs(threads, prefs)).toHaveLength(2)
+  })
+
+  it('批量归档始终操作项目所在目标，单项失败后继续并合并列表刷新', async () => {
+    const targetId = 'remote'
+    const cwd = '/work'
+    const key = JSON.stringify([targetId, cwd])
+    const localKey = JSON.stringify(['local', cwd])
+    const threads = [
+      ...toThreadSummaries([oldThread('shared'), oldThread('blocked'), { ...oldThread('running'), status: { type: 'active' } }]),
+      ...toThreadSummaries([oldThread('shared')], 'claude'),
+    ]
+    const refreshThreads = vi.fn(async () => undefined)
+    const originalRefresh = useCodex.getState().refreshThreads
+    const list = { targetId, cwd, threads, loading: false, error: null }
+    useCodex.setState({
+      currentTargetId: 'local', currentCwd: cwd, currentThreadId: 'shared', refreshThreads,
+      threadLists: { [key]: list, [localKey]: { ...list, targetId: 'local' } },
+    })
+    callMock.mockImplementation((method: string, params?: CallParams) => {
+      const msg = params?.msg
+      if (msg?.method !== 'thread/archive' || msg.params?.threadId !== 'blocked') return fakeCall(method, params)
+      queueMicrotask(() => emitRecv({ id: msg.id, error: { code: -32000, message: '远端归档失败' } }, params?.agent, params?.targetId))
+      return Promise.resolve({})
+    })
+
+    try {
+      const failures = await useCodex.getState().archiveProjectThreads(targetId, cwd, threads)
+      expect(failures).toEqual(new Map([
+        ['codex:blocked', '远端归档失败'],
+        ['codex:running', '请先停止会话并处理审批或排队消息'],
+      ]))
+      expect(callMock.mock.calls.filter(([, params]) => params?.msg?.method === 'thread/archive')
+        .map(([, params]) => [params.targetId, params.agent, params.msg.params.threadId])).toEqual([
+        [targetId, 'codex', 'shared'], [targetId, 'codex', 'blocked'], [targetId, 'claude', 'shared'],
+      ])
+      expect(useCodex.getState().currentThreadId).toBe('shared')
+      expect(threadListFor(useCodex.getState(), 'local', cwd)?.threads).toEqual(threads)
+      expect(threadListFor(useCodex.getState(), targetId, cwd)?.threads.map(({ id }) => id)).toEqual(['blocked', 'running'])
+      expect(refreshThreads.mock.calls).toEqual([[{ targetId, cwd }]])
+    } finally {
+      useCodex.setState({ refreshThreads: originalRefresh })
+    }
   })
 
   it('自动归档在设置保存后检查本机，跳过当前、置顶和仍在运行的会话', async () => {

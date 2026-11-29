@@ -1,8 +1,9 @@
-// 进场页（index.html 里的 #qn-splash）的时序与 DOM 控制。纯函数在前，便于单测。
+// 进场页（index.html 里的 #qn-splash）的时序与 DOM 控制。
 
 import { t } from '@qn/codex-client'
 import { SPLASH_LEAVE_EVENT } from './theme'
 
+const SPLASH_MIN_VISIBLE_MS = 750
 /** 与 index.html 中的 --qn-splash-fade 一致。 */
 const SPLASH_FADE_MS = 750
 const SPLASH_REDUCED_FADE_MS = 500
@@ -23,6 +24,7 @@ export function bootPhaseText(phase: BootPhase): string {
 }
 
 const SPLASH_ID = 'qn-splash'
+let splashStartedAt = 0
 
 function splashElement(): HTMLElement | null {
   return typeof document === 'undefined' ? null : document.getElementById(SPLASH_ID)
@@ -37,6 +39,7 @@ export function setSplashStatus(phase: BootPhase): void {
 export function localizeSplash(): void {
   const splash = splashElement()
   if (!splash) return
+  splashStartedAt = performance.now()
   splash.setAttribute('aria-label', t('QingCode Next 正在启动'))
   const tagline = splash.querySelector('.qn-splash__tagline')
   if (tagline) tagline.textContent = t('远程 CODEX · CLAUDE · PI 编程工作台')
@@ -55,7 +58,7 @@ function prefersReducedMotion(): boolean {
 let dismissing: Promise<void> | null = null
 
 /**
- * 标记就绪后立即开始淡出，结束后移除进场页。
+ * 标记就绪，在满足最短展示时间后淡出并移除进场页。
  * onLeave 在淡出开始时调用（主界面此时开始入场动画）；重复调用不会重复淡出，后来者的 onLeave 在淡出完成后补调。
  */
 export function dismissSplash(onLeave?: () => void): Promise<void> {
@@ -71,16 +74,22 @@ export function dismissSplash(onLeave?: () => void): Promise<void> {
     return dismissing
   }
   const reducedMotion = prefersReducedMotion()
+  // 进场页先于 React 绘制，优先从首帧内容绘制起算。
+  const startedAt = performance.getEntriesByName?.('first-contentful-paint', 'paint')[0]?.startTime ?? splashStartedAt
+  const delay = reducedMotion || window.qn?.isSmoke ? 0 : Math.max(0, SPLASH_MIN_VISIBLE_MS - (performance.now() - startedAt))
   setSplashStatus('ready')
-  el.classList.add('qn-splash--ready', 'qn-splash--leave')
+  el.classList.add('qn-splash--ready')
 
   dismissing = new Promise<void>((resolve) => {
     window.setTimeout(() => {
-      el.remove()
-      resolve()
-    }, (reducedMotion ? SPLASH_REDUCED_FADE_MS : SPLASH_FADE_MS) + 40)
+      el.classList.add('qn-splash--leave')
+      window.dispatchEvent(new Event(SPLASH_LEAVE_EVENT))
+      onLeave?.()
+      window.setTimeout(() => {
+        el.remove()
+        resolve()
+      }, (reducedMotion ? SPLASH_REDUCED_FADE_MS : SPLASH_FADE_MS) + 40)
+    }, delay)
   })
-  window.dispatchEvent(new Event(SPLASH_LEAVE_EVENT))
-  onLeave?.()
   return dismissing
 }

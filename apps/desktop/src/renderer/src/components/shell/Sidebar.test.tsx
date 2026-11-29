@@ -80,6 +80,74 @@ it('从项目菜单收起和展开会话列表时保留当前会话', async () =
   }
 })
 
+it('从项目菜单进入批量管理后可多选，全选时跳过活动项并保留归档失败项供重试', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const originalProjects = useProjects.getState()
+  const originalTargets = useTargets.getState()
+  const originalCodex = useCodex.getState()
+  const targetId = LOCAL_TARGET.id
+  const project: Project = { id: 'manage-test', targetId, name: '批量操作测试', path: '/manage-test', lastOpenedAt: 0, trusted: true }
+  const cwd = project.path
+  const key = JSON.stringify([targetId, cwd])
+  const first: ThreadSummary = { id: 'idle', title: '空闲会话', agent: 'codex', cwd, updatedAt: 0, preview: '' }
+  const blocked: ThreadSummary = { ...first, id: 'blocked', title: '可以重试的会话', agent: 'claude' }
+  const active: ThreadSummary = { ...first, id: 'running', title: '活动会话', activity: 'running' }
+  const list = { targetId, cwd, threads: [first, blocked, active], loading: false, error: null }
+  const archiveProjectThreads = vi.fn()
+    .mockImplementationOnce(async () => {
+      useCodex.setState({ threadLists: { [key]: { ...list, threads: [blocked, active] } } })
+      return new Map([['claude:blocked', '会话暂时不可归档']])
+    })
+    .mockImplementationOnce(async () => {
+      useCodex.setState({ threadLists: { [key]: { ...list, threads: [active] } } })
+      return new Map()
+    })
+  useProjects.setState({
+    byTarget: { [targetId]: { projects: [project], loading: false, error: null } },
+    treeByTarget: new Map([[targetId, { projectId: null, expandedIds: [] }]]),
+    load: vi.fn(async () => undefined),
+  })
+  useTargets.setState({ states: { [targetId]: { id: targetId, state: 'ready' } } })
+  useCodex.setState({ threadLists: { [key]: list }, refreshThreads: vi.fn(async () => undefined), archiveProjectThreads })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+
+  try {
+    await act(() => root.render(<TooltipProvider><ProjectTree target={LOCAL_TARGET} onSelectTarget={vi.fn()} /></TooltipProvider>))
+    const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="更多操作"]')!
+    await act(() => trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
+    const menuItem = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find((item) => item.textContent === '批量管理')!
+    await act(() => menuItem.click())
+
+    const dialog = document.querySelector('[role="dialog"]')!
+    const checkbox = (label: string) => Array.from(dialog.querySelectorAll<HTMLButtonElement>('[role="checkbox"]'))
+      .find((button) => button.closest('label')?.textContent?.includes(label))!
+    const archive = Array.from(dialog.querySelectorAll('button')).find((button) => button.textContent?.trim() === '批量归档')!
+    expect(dialog.querySelector('h2')?.textContent).toBe('批量管理')
+    expect(checkbox('活动会话').disabled).toBe(true)
+    expect(archive.disabled).toBe(true)
+    await act(() => checkbox('全选可归档对话').click())
+    expect(checkbox('空闲会话').getAttribute('aria-checked')).toBe('true')
+    expect(checkbox('活动会话').getAttribute('aria-checked')).toBe('false')
+    await act(() => archive.click())
+    expect(archiveProjectThreads).toHaveBeenNthCalledWith(1, targetId, cwd, [first, blocked])
+    expect(dialog.textContent).toContain('已归档 1 个对话')
+    expect(dialog.textContent).toContain('会话暂时不可归档')
+    expect(checkbox('可以重试的会话').getAttribute('aria-checked')).toBe('true')
+    await act(() => archive.click())
+    expect(archiveProjectThreads).toHaveBeenNthCalledWith(2, targetId, cwd, [blocked])
+    expect(dialog.textContent).toContain('已归档 2 个对话')
+    expect(dialog.querySelector('[role="alert"]')).toBeNull()
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useProjects.setState(originalProjects, true)
+    useTargets.setState(originalTargets, true)
+    useCodex.setState(originalCodex, true)
+    vi.unstubAllGlobals()
+  }
+})
+
 it('用铃铛临时提前活动会话、项目和目标，再点恢复工作区顺序', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const originalTargets = useTargets.getState()

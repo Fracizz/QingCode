@@ -10,15 +10,15 @@
   --text-3xs: 10px;
   --text-2xs: 11px;
   --text-compact: 13px;
-  /* 深色配色照搬 rust 分支手机版（mobile/android/web/app.css :root）：纯中性灰表面 + 品牌青强调色。 */
+  /* 中性灰承载常规层级，品牌青用于当前导航和主要操作。 */
   --color-qn-bg: #181818;
   --color-qn-panel: #222222;
-  --color-qn-card: #222222;
+  --color-qn-card: #232323;
   --color-qn-raised: #2e2e2e;
   --color-qn-control: #3e3f43;
   --color-qn-control-active: color-mix(in srgb, var(--color-qn-bg) 20%, var(--color-qn-control));
   --color-qn-control-danger: #ffac9e;
-  --color-qn-nav-selected: #254442;
+  --color-qn-nav-selected: #353535;
   --color-qn-card-highlight: var(--color-qn-raised);
   --color-qn-field: #181818;
   --color-qn-border: #3a3a3a;
@@ -40,10 +40,13 @@
   --color-qn-dim: #8a8a8a;
   --color-qn-accent: #68dfc6;
   --color-qn-accent-surface: #193a35;
-  --color-qn-segment-track: #363636;
-  --color-qn-segment-thumb: #4a4a4a;
+  --color-qn-search: #363636;
+  --color-qn-choice: #363636;
+  --color-qn-segment-track: #262626;
+  --color-qn-segment-thumb: #3b3b3b;
+  --color-qn-segment-sheet-track: #2c2c2c;
+  --color-qn-segment-sheet-thumb: #424242;
   --color-qn-segment-text: var(--color-qn-text);
-  --color-qn-glow-blue: #778adc;
   --color-qn-glow-amber: #dfa25f;
   --color-qn-glow-gold: #f3c978;
   --color-qn-splash-tile: #0e0f11;
@@ -107,14 +110,14 @@
   font-size: 15px;
 }
 
-/* 灰色：与电脑版 html[data-theme="gray"] 同一组中性灰，比深色整体抬亮一档。 */
+/* 灰色：沿用电脑版的中性底色，手机卡片更贴近页面底。 */
 :root[data-theme="gray"] {
   --color-qn-bg: #28292c;
   --color-qn-panel: #2f3033;
-  --color-qn-card: #343538;
+  --color-qn-card: #313235;
   --color-qn-raised: #3c3d40;
   --color-qn-control: #4a4b4f;
-  --color-qn-nav-selected: #2a4e49;
+  --color-qn-nav-selected: #45464a;
   --color-qn-field: #252629;
   --color-qn-border: #54555a;
   --color-qn-border-strong: #65666b;
@@ -127,8 +130,12 @@
   --color-qn-text: #ececec;
   --color-qn-muted: #b4b4b8;
   --color-qn-dim: #a0a0a5;
-  --color-qn-segment-track: #424346;
-  --color-qn-segment-thumb: #55565a;
+  --color-qn-search: #424346;
+  --color-qn-choice: #424346;
+  --color-qn-segment-track: #36373a;
+  --color-qn-segment-thumb: #4b4c50;
+  --color-qn-segment-sheet-track: #3d3e41;
+  --color-qn-segment-sheet-thumb: #535458;
   --color-qn-segment-text: #ffffff;
 }
 
@@ -136,11 +143,11 @@
   color-scheme: light;
   --color-qn-bg: #ffffff;
   --color-qn-panel: #fafafa;
-  --color-qn-card: #e8e8e8;
+  --color-qn-card: #eeeeee;
   --color-qn-raised: #eaeaea;
   --color-qn-control: #cccccc;
   --color-qn-control-danger: var(--color-qn-danger);
-  --color-qn-nav-selected: var(--qn-accent-surface);
+  --color-qn-nav-selected: #e3e3e3;
   --color-qn-card-highlight: color-mix(in srgb, var(--color-qn-text) 5%, var(--color-qn-card));
   --color-qn-field: #ffffff;
   --color-qn-border: #c6c6c6;
@@ -156,9 +163,12 @@
   --color-qn-muted: #555555;
   --color-qn-dim: #666666;
   --color-qn-accent: #00584b;
-  --color-qn-segment-track: #dadada;
+  --color-qn-search: #dadada;
+  --color-qn-choice: #dadada;
+  --color-qn-segment-track: #e0e0e0;
   --color-qn-segment-thumb: var(--color-qn-bg);
-  --color-qn-glow-blue: #3b62a1;
+  --color-qn-segment-sheet-track: #dadada;
+  --color-qn-segment-sheet-thumb: var(--color-qn-bg);
   --color-qn-glow-amber: #b37b3f;
   --color-qn-glow-gold: #c38d3f;
   --color-qn-danger: #a02725;
@@ -703,11 +713,15 @@ input[type="radio"] {
   overscroll-behavior: contain;
   border-radius: var(--qn-float-radius) var(--qn-float-radius) 0 0;
   background: var(--color-qn-panel);
+  --qn-segment-track: var(--color-qn-segment-sheet-track);
+  --qn-segment-thumb: var(--color-qn-segment-sheet-thumb);
   padding: 12px max(14px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
 }
 
-/* 只作用于自身面板：全屏页里打开的操作菜单、选择框仍按各自的弹层样式显示。 */
+/* 全屏弹窗与普通页面同底，底部弹层在自己的面板上恢复弹层配色。 */
 .qn-dialog[data-placement="full"] > .qn-dialog-panel {
+  --qn-segment-track: var(--color-qn-segment-track);
+  --qn-segment-thumb: var(--color-qn-segment-thumb);
   display: flex;
   flex-direction: column;
   max-width: none;
@@ -715,15 +729,13 @@ input[type="radio"] {
   max-height: none;
   border: 0;
   border-radius: 0;
+  background: var(--color-qn-bg);
   /* 全屏页独占画面，无需投影。 */
   box-shadow: none;
   padding-top: max(12px, var(--qn-top));
 }
 
-/* 全屏看图页与对话页同一底色；关闭按钮做成顶栏同款圆形浮钮。 */
-.qn-dialog[data-placement="full"] > .qn-dialog-panel:has(> div > .qn-image-stage) {
-  background: var(--color-qn-bg);
-}
+/* 全屏看图页的关闭按钮做成顶栏同款圆形浮钮。 */
 .qn-dialog-panel:has(> div > .qn-image-stage) > :first-child > .qn-header-icon {
   border-radius: 999px;
   background: var(--color-qn-composer);
@@ -731,11 +743,6 @@ input[type="radio"] {
 }
 
 /* ===== 应用设置：参考旧版手机设置页，分组圆角卡片 + 行首线性图标，右侧当前值 / 开关 ===== */
-/* 设置页、会话切换页底色比分组卡片低一档，卡片才浮得起来。 */
-.qn-dialog[data-placement="full"] > .qn-dialog-panel:has(> .qn-settings, > .qn-switcher-list) {
-  background: var(--color-qn-bg);
-}
-
 .qn-settings {
   align-self: center;
   width: min(100%, 560px);
@@ -1330,7 +1337,7 @@ input[type="radio"] {
   touch-action: manipulation;
 }
 
-/* 底部导航的选中与悬停底色都放在图标后，文字留在指示块外。 */
+/* 底部导航将选中底收进图标胶囊，文字与图标颜色共同标出当前页。 */
 .qn-nav {
   display: grid;
   grid-auto-columns: minmax(0, 1fr);
@@ -1354,26 +1361,12 @@ input[type="radio"] {
 }
 
 .qn-nav-button span {
-  position: relative;
-  isolation: isolate;
   display: grid;
   place-items: center;
-  width: 60px;
-  height: 32px;
-  border-radius: var(--radius-xl);
-  transition: background-color 160ms ease, color 160ms ease;
-}
-
-.qn-nav-button span::before {
-  position: absolute;
-  z-index: -1;
-  inset: 0;
-  border-radius: inherit;
-  background: var(--qn-accent-surface);
-  opacity: 0;
-  transform: translateY(2px) scaleX(0.42);
-  transition: opacity var(--qn-motion-medium) ease, transform var(--qn-motion-long) var(--qn-ease-spring);
-  content: "";
+  width: 52px;
+  height: 28px;
+  border-radius: 999px;
+  transition: background-color var(--qn-motion-short) ease, color var(--qn-motion-short) ease;
 }
 
 .qn-nav-button span svg { width: 22px; height: 22px; }
@@ -1385,22 +1378,9 @@ input[type="radio"] {
 }
 
 .qn-nav-button[aria-current="page"] span {
-  background: transparent;
+  background: var(--color-qn-nav-selected);
   color: var(--color-qn-accent);
 }
-
-.qn-nav-button[aria-current="page"] span::before {
-  background: var(--color-qn-nav-selected);
-  opacity: 1;
-  transform: none;
-}
-:root:not([data-theme="light"]) .qn-nav { --qn-nav-blue-mix: 22%; }
-.qn-nav-button[data-tab="connections"][aria-current="page"] span::before {
-  background: linear-gradient(124deg, var(--color-qn-nav-selected),
-    color-mix(in srgb, var(--color-qn-glow-blue) var(--qn-nav-blue-mix, 18%), var(--color-qn-panel)));
-}
-.qn-nav-button[aria-current="page"] span svg { animation: qn-nav-pop 460ms var(--qn-ease-spring); }
-@keyframes qn-nav-pop { from { transform: translateY(2px) scale(0.74); } }
 
 @media (hover: hover) {
   .qn-nav-button:hover { color: var(--color-qn-text); }
@@ -1465,7 +1445,7 @@ input[type="radio"] {
   padding-left: 14px;
   border-radius: 16px;
   color: var(--color-qn-muted);
-  background: var(--color-qn-segment-track);
+  background: var(--color-qn-search);
 }
 
 .qn-search:has(input:focus) {
@@ -1858,7 +1838,7 @@ input[type="radio"] {
   gap: 2px;
   padding: var(--qn-segment-inset);
   border-radius: calc(var(--qn-segment-height) / 2 + var(--qn-segment-inset));
-  background: var(--color-qn-segment-track);
+  background: var(--qn-segment-track, var(--color-qn-segment-track));
 }
 
 .qn-segment > button {
@@ -1868,29 +1848,34 @@ input[type="radio"] {
   align-items: center;
   justify-content: center;
   gap: 4px;
-  padding: 0 2px;
+  padding: 2px;
   border: 0;
   border-radius: calc(var(--qn-segment-height) / 2);
   background: transparent;
   color: var(--color-qn-muted);
   font-family: inherit;
   font-size: 14px;
-  white-space: nowrap;
+  line-height: 1.2;
+  text-align: center;
+  overflow-wrap: anywhere;
   cursor: pointer;
   transition: background-color var(--qn-motion-short) ease, color var(--qn-motion-short) ease;
 }
 
 .qn-segment > button:active { background: var(--qn-press); }
+.qn-segment > button:focus-visible {
+  outline-color: var(--color-qn-muted);
+  outline-offset: -2px;
+}
 
 .qn-segment > button:is([aria-pressed="true"], [aria-checked="true"]) {
-  background: var(--color-qn-segment-thumb);
+  background: var(--qn-segment-thumb, var(--color-qn-segment-thumb));
   color: var(--color-qn-segment-text);
   font-weight: 600;
 }
 
 .qn-workspace-sort {
   --qn-segment-height: 28px;
-  border-radius: var(--radius-lg);
   margin-block: 6px;
   margin-inline-start: auto;
 }
@@ -1899,8 +1884,8 @@ input[type="radio"] {
   position: relative;
   min-width: 44px;
   padding-inline: 4px;
-  border-radius: var(--radius-md);
   font-size: 12px;
+  white-space: nowrap;
 }
 
 /* 会话页工具栏用 36px 高的轨道，每段的可触面积沿上下延伸到 44px。 */
@@ -3113,7 +3098,7 @@ button.qn-file-change-path .qn-file-change-name { text-decoration: underline; te
   min-height: 44px;
   padding: 7px 26px 7px 11px;
   border-radius: var(--qn-radius);
-  background: var(--color-qn-segment-track);
+  background: var(--color-qn-choice);
   text-align: left;
   transition: background-color var(--qn-motion-short) ease;
 }

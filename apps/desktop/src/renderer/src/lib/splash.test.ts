@@ -9,19 +9,29 @@ afterEach(() => {
 })
 
 it.each([
-  { reducedMotion: false, fadeMs: 750 },
-  { reducedMotion: true, fadeMs: 500 },
-])('就绪后立即入场，并在 $fadeMs 毫秒淡出后移除启动页', async ({ reducedMotion, fadeMs }) => {
+  { reducedMotion: false, readyAt: 200, delayMs: 550, fadeMs: 750 },
+  { reducedMotion: false, readyAt: 900, delayMs: 0, fadeMs: 750 },
+  { reducedMotion: true, readyAt: 200, delayMs: 0, fadeMs: 500 },
+])('就绪后等待 $delayMs 毫秒入场，淡出 $fadeMs 毫秒', async ({ reducedMotion, readyAt, delayMs, fadeMs }) => {
   vi.resetModules()
   const { dismissSplash } = await import('./splash')
-  vi.useFakeTimers()
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
   vi.stubGlobal('matchMedia', () => ({ matches: reducedMotion }))
   document.body.innerHTML = '<div id="qn-splash"><p id="qn-splash-status"></p></div>'
   const splash = document.getElementById('qn-splash')!
   const enter = vi.fn()
+  vi.advanceTimersByTime(readyAt)
   const finished = dismissSplash(enter)
 
   expect(splash.textContent).toBe('准备就绪')
+  if (delayMs > 0) {
+    vi.advanceTimersByTime(delayMs - 1)
+    expect(splash.classList.contains('qn-splash--leave')).toBe(false)
+    expect(enter).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+  } else {
+    vi.advanceTimersByTime(0)
+  }
   expect(splash.classList.contains('qn-splash--leave')).toBe(true)
   expect(enter).toHaveBeenCalledOnce()
   vi.advanceTimersByTime(fadeMs)
