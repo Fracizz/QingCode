@@ -10,6 +10,10 @@
 .qn-dialog:not([data-placement="full"]) :is(.qn-list-row[aria-current="true"], .qn-thread-row:has(.qn-thread-content[aria-current="true"])) {
   background: color-mix(in srgb, var(--color-qn-text) 11%, var(--color-qn-panel));
 }
+/* 浅色灰阶整体调浅后，弹层选中行同步减淡，避免成为最深的一块灰。 */
+:root[data-theme="light"] .qn-dialog:not([data-placement="full"]) :is(.qn-list-row[aria-current="true"], .qn-thread-row:has(.qn-thread-content[aria-current="true"])) {
+  background: color-mix(in srgb, var(--color-qn-text) 7%, var(--color-qn-panel));
+}
 
 /* 会话正文和归档按钮重叠，选中行需要实色盖住后面的归档操作。 */
 :root:not([data-theme="light"]) .qn-thread-row:has(.qn-thread-content[aria-current="true"]) {

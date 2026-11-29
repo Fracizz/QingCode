@@ -35,7 +35,7 @@
   --color-qn-card: #313235;
   --color-qn-raised: #3c3d40;
   --color-qn-control: #4a4b4f;
-  --color-qn-nav-selected: #45464a;
+  --color-qn-nav-selected: color-mix(in srgb, var(--color-qn-accent) 16%, var(--color-qn-panel));
   --color-qn-status-dock: #485254;
   --color-qn-field: #252629;
   --color-qn-border: #54555a;
@@ -64,15 +64,18 @@
   --color-qn-panel: #fafafa;
   --color-qn-card: #f4f4f4;
   --color-qn-raised: #efefef;
-  --color-qn-control: #cccccc;
+  --color-qn-control: #dcdcdc;
+  /* 浅色底上与白混合会变得更浅，按下态单独取深一档。 */
+  --color-qn-control-active: #cfcfcf;
   --color-qn-control-danger: var(--color-qn-danger);
-  --color-qn-nav-selected: #ececec;
-  --color-qn-status-dock: #c1cecc;
+  --color-qn-nav-selected: color-mix(in srgb, var(--color-qn-accent) 11%, var(--color-qn-panel));
+  --color-qn-status-dock: #d3dddb;
   --color-qn-status-dock-warn: #654517;
   --color-qn-status-dock-danger: #6a2221;
   --color-qn-card-highlight: color-mix(in srgb, var(--color-qn-text) 5%, var(--color-qn-card));
   --color-qn-field: #ffffff;
-  --color-qn-border: #c6c6c6;
+  /* 只做分组的细线，按 1.4:1 下限取淡一档（对白底 1.48、对弹层底 1.42）。 */
+  --color-qn-border: #d4d4d4;
   --color-qn-border-strong: #a0a0a0;
   --color-qn-divider: #e6e6e6;
   --color-qn-outline: #777777;
