@@ -1143,7 +1143,7 @@ export const useApp = create<AppState>((set, get, api) => {
         .flatMap(([key, value]) => value === true ? [[key, true] as const] : []))
       set({ connections, archivedThreads, draftKeys: Object.keys(drafts), queuedSends: restoreQueues(queues, connections, archivedThreads),
         threadAccessModes: restoreAccessPrefs(accessPrefs, connections, archivedThreads), booting: false })
-      if (activeId) await get().activate(activeId, 'workspace', { startup: true })
+      if (activeId) await get().activate(activeId, webSession ? 'connections' : 'workspace', { startup: true })
       else void get().refreshStatuses()
     } catch (err) {
       set({ booting: false, error: friendlyError(err, t('读取本地连接失败')) })

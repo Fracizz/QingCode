@@ -1,6 +1,7 @@
 import { useRef, type ReactNode, type RefObject } from 'react'
 import { accessOptions, resolveAccessMode, t, translateMessage } from '@qn/codex-client'
 import { ArrowUp, ImageOff, ListTodo, Paperclip, Shield, ShieldAlert, ShieldOff, X } from 'lucide-react'
+import { ContextMenu } from 'radix-ui'
 import type { AgentKind } from '../../../shared/backendApi'
 import { agentPlaceholder, sessionKey } from '../lib/agents'
 import { imagePlaceholder, type Attachment } from '../lib/attachments'
@@ -16,7 +17,7 @@ import { pendingSendKey, useCodex } from '../store/codex'
 import { cn } from '../lib/cn'
 import type { SendMode } from '../store/codex'
 import { ImagePreviewGroup } from './ImagePreview'
-import { Tip } from './primitives'
+import { ContextMenuContent, ContextMenuItem, Tip } from './primitives'
 import { ErrorNote, IconButton } from './ui'
 import { AttachmentChip } from './ComposerAttachmentChip'
 import { SlashMenu } from './ComposerSlashMenu'
@@ -121,7 +122,7 @@ export function Composer({
     areaRef, mirrorRef, suggestionAnchorRef, pendingShortcutId, imageSupport, imageBlock, attachmentTokens,
     tokenParts, highlightTokens, imeActive, attachments, hasAttachments, active, setActive, menuOpen, mentionOpen,
     mentionQuery, matches, candidates, mentionSearch, choose, chooseMention, blocked, busy, primary,
-    sendHint, canSend, stopInPrimarySlot, suggestedText, acceptPromptSuggestion, shortcutAction,
+    modeText, sendHint, canSend, canSteer, stopInPrimarySlot, suggestedText, acceptPromptSuggestion, shortcutAction,
     activateShortcut, addFilesAtCaret, textareaHandlers, submit,
   } = useComposerEditor({
     value, onChange, onSend, agent, running, sending, compacting, compactionStarting, steerBlocked, disabled, compact,
@@ -131,6 +132,24 @@ export function Composer({
   // pi 原生没有审批机制，必须如实提示，不能伪造审批卡片。
   const noApprovals = agent === 'pi' || capabilities?.approvals === false
   const inheritedLabel = compact ? accessOptions[agent].find((option) => option.mode === inheritedMode)?.label : undefined
+  const hasSendMenu = running && canSend && !compactionStarting
+  const sendButton = (
+    <button
+      type="button"
+      className={cn(
+        'inline-flex h-8 items-center justify-center gap-1 overflow-hidden text-ui-sm font-medium outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-qn-outline-hover',
+        busy ? 'rounded-lg pl-2.5 pr-3' : 'w-8 rounded-full',
+        canSend ? 'bg-qn-text text-qn-bg hover:bg-qn-text/90' : 'bg-qn-fg/12 text-qn-dim',
+      )}
+      disabled={!canSend}
+      aria-label={busy ? primary.label : t('发送')}
+      aria-haspopup={hasSendMenu ? 'menu' : undefined}
+      onClick={() => submit()}
+    >
+      <ArrowUp size={18} strokeWidth={2.2} aria-hidden />
+      {busy && <span>{primary.label}</span>}
+    </button>
+  )
 
   return (
     <div className={cn('shrink-0 pb-3 pt-1', compact ? 'px-4' : 'px-6')}>
@@ -220,7 +239,7 @@ export function Composer({
                   if (!item) return <span key={index} aria-hidden="true">{part}</span>
                   const image = item.kind === 'image'
                   const open = image ? () => imagePreviewTriggers.current.get(part)?.click() : fileAction(item)
-                  if (!open) return <span key={index} aria-hidden="true" className="text-qn-composer-attachment">{part}</span>
+                  if (!open) return <span key={index} aria-hidden="true">{part}</span>
                   return <span
                     key={index}
                     role="button"
@@ -228,8 +247,8 @@ export function Composer({
                     aria-label={image ? t('预览 {name}', { name: item.name }) : `${t('打开附件')} ${item.name}`}
                     title={item.name}
                     aria-haspopup={image ? 'dialog' : undefined}
-                    className={cn('pointer-events-auto relative z-10 text-qn-composer-attachment hover:underline focus-visible:outline-2 focus-visible:outline-qn-outline-hover',
-                      image ? 'cursor-zoom-in' : 'cursor-pointer')}
+                    className={cn('pointer-events-auto relative z-10 hover:underline focus-visible:outline-2 focus-visible:outline-qn-outline-hover',
+                      image ? 'cursor-zoom-in text-qn-composer-attachment' : 'cursor-pointer')}
                     onClick={open}
                     onKeyDown={(event) => {
                       if (event.key === 'Backspace' || event.key === 'Delete') {
@@ -359,22 +378,28 @@ export function Composer({
                   <span className="size-[12px] rounded-[2.5px] bg-current" aria-hidden />
                 </IconButton>
               )}
-              {!stopInPrimarySlot && <Tip label={blocked ? translateMessage(blocked) : sendHint}>
+              {!stopInPrimarySlot && <Tip label={blocked ? translateMessage(blocked) : hasSendMenu ? (
+                <>{sendHint}<br />{t('右键选择发送方式')}</>
+              ) : sendHint}>
                 <span className="inline-flex">
-                  <button
-                    type="button"
-                    className={cn(
-                      'inline-flex h-8 items-center justify-center gap-1 overflow-hidden text-ui-sm font-medium outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-qn-outline-hover',
-                      busy ? 'rounded-lg pl-2.5 pr-3' : 'w-8 rounded-full',
-                      canSend ? 'bg-qn-text text-qn-bg hover:bg-qn-text/90' : 'bg-qn-fg/12 text-qn-dim',
-                    )}
-                    disabled={!canSend}
-                    aria-label={busy ? primary.label : t('发送')}
-                    onClick={() => submit()}
-                  >
-                    <ArrowUp size={18} strokeWidth={2.2} aria-hidden />
-                    {busy && <span>{primary.label}</span>}
-                  </button>
+                  {hasSendMenu ? (
+                    <ContextMenu.Root>
+                      <ContextMenu.Trigger asChild>{sendButton}</ContextMenu.Trigger>
+                      <ContextMenuContent aria-label={t('发送方式')} side="top" sideOffset={20} align="end"
+                        collisionPadding={8} className="qn-chat-float">
+                        <ContextMenuItem hint={modeText.queue.hint} onSelect={() => submit('queue')}>
+                          {modeText.queue.label}
+                        </ContextMenuItem>
+                        <ContextMenuItem disabled={!canSteer} hint={canSteer ? modeText.steer.hint : t('当前无法引导')}
+                          onSelect={() => submit('steer')}>
+                          {modeText.steer.label}
+                        </ContextMenuItem>
+                        <ContextMenuItem hint={modeText.immediate.hint} onSelect={() => submit('immediate')}>
+                          {modeText.immediate.label}
+                        </ContextMenuItem>
+                      </ContextMenuContent>
+                    </ContextMenu.Root>
+                  ) : sendButton}
                 </span>
               </Tip>}
             </div>

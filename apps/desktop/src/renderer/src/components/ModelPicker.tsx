@@ -350,7 +350,7 @@ export function ContextRing({ tokenUsage, onClick }: { tokenUsage: unknown; onCl
     : turn ? t('查看最近一轮用量') : t('查看对话用量')
   const ring = (
     <span className="relative shrink-0" style={{ color: usageTone(percent) }} aria-hidden>
-      <ProgressRing percent={percent} size={26} fillBounds />
+      <ProgressRing percent={percent} size={24} fillBounds />
       {/* 高用量数字沿用额度提示红，确保在石墨灰输入框上仍清晰。 */}
       {usage && <span className={cn(
         'absolute inset-0 grid place-items-center text-ui-2xs leading-none font-medium tabular-nums',

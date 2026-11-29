@@ -18,9 +18,10 @@ function running(items: ItemView[] = [], activeTurnId: string | null = 'turn'): 
 const other = (id: string, type: string, status?: string): ItemView => ({ kind: 'other', id, type, summary: '', status })
 
 describe('运行中发送', () => {
-  it('设置默认引导，打断对应立即发送，备选方式不含打断', () => {
-    expect(parseRunningSend(null)).toBe('steer')
-    expect(parseRunningSend('bad')).toBe('steer')
+  it('设置默认排队，保留有效的旧偏好，备选方式不含打断', () => {
+    expect(parseRunningSend(null)).toBe('queue')
+    expect(parseRunningSend('bad')).toBe('queue')
+    expect(parseRunningSend('steer')).toBe('steer')
     expect(parseRunningSend('interrupt')).toBe('interrupt')
     expect(runningSendMode('interrupt')).toBe('immediate')
     expect(runningSendMode('queue')).toBe('queue')

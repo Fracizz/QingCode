@@ -40,7 +40,7 @@ export type FileAttachment = {
   error?: string
 }
 
-export type Attachment = ImageAttachment | FileAttachment
+export type Attachment = (ImageAttachment | FileAttachment) & { sourceFile?: File }
 
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`

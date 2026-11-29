@@ -4,8 +4,6 @@ import { useRef, useState, type FormEvent } from 'react'
 import { browserDesktopLink, MAX_BROWSER_DESKTOPS, readBrowserDesktops, saveBrowserDesktops } from '../browserDesktops'
 import { Button, Dialog, Field, Note } from './ui'
 
-type WebBarcodeDetector = new (options: { formats: string[] }) => { detect(file: Blob): Promise<Array<{ rawValue: string }>> }
-
 export function BrowserDesktops() {
   const [links, setLinks] = useState(readBrowserDesktops)
   const [open, setOpen] = useState(false)
@@ -13,7 +11,6 @@ export function BrowserDesktops() {
   const [error, setError] = useState<string | null>(null)
   const [scanning, setScanning] = useState(false)
   const camera = useRef<HTMLInputElement>(null)
-  const detector = (window as Window & { BarcodeDetector?: WebBarcodeDetector }).BarcodeDetector
 
   function save(next: string[]) {
     try {
@@ -49,17 +46,9 @@ export function BrowserDesktops() {
     setScanning(true)
     setError(null)
     try {
-      if (!file.size || file.size > 32 * 1024 * 1024) throw new Error()
-      const codes = await Promise.resolve().then(() => detector ? new detector({ formats: ['qr_code'] }).detect(file) : []).catch(() => [])
-      for (const { rawValue } of codes) {
-        const link = browserDesktopLink(rawValue, window.location.origin)
-        if (link) {
-          setAddress(link)
-          return
-        }
-      }
       const { readWebQrFile } = await import('../browserQr')
-      const link = browserDesktopLink(await readWebQrFile(file), window.location.origin)
+      const raw = await readWebQrFile(file, (value) => Boolean(browserDesktopLink(value, window.location.origin)))
+      const link = browserDesktopLink(raw, window.location.origin)
       if (link) {
         setAddress(link)
         return

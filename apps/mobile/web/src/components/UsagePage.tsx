@@ -177,7 +177,6 @@ function UsageHostCard({ target, onOpen }: { target: Target; onOpen: () => void 
       <div className="qn-usage-host-head">
         <button type="button" className="qn-usage-host-open" onClick={onOpen}
           aria-label={t('查看 {name} 的用量', { name: target.name })}>
-          <StatusDot tone={tone} />
           <span className="min-w-0 flex-1">
             <span className="qn-usage-host-name">{target.name}</span>
             {target.kind !== 'local' && <span className="qn-subtitle block truncate">{formatAddress(target.host, target.port)}</span>}
@@ -189,6 +188,7 @@ function UsageHostCard({ target, onOpen }: { target: Target; onOpen: () => void 
         {canConnect && <Button className="qn-usage-host-connect" aria-label={t('连接 {name}', { name: target.name })}
           onClick={() => useApp.getState().requestConnect(target.id)}>{t('连接')}</Button>}
         {progress && <span className="qn-usage-note shrink-0" role="status">{progress}</span>}
+        <StatusDot tone={tone} />
       </div>
       {agents.length > 0 ? (
         <span className="qn-usage-host-meters">

@@ -32,7 +32,6 @@
 .qn-connection-card .qn-row-trigger::after { border-radius: inherit; }
 
 .qn-connection-icon {
-  position: relative;
   display: grid;
   flex-shrink: 0;
   width: 38px;
@@ -41,12 +40,6 @@
   border-radius: var(--radius-md);
   background: var(--color-qn-raised);
   color: var(--color-qn-muted);
-}
-
-.qn-connection-icon .qn-dot {
-  position: absolute;
-  inset: auto 3px 3px auto;
-  box-shadow: 0 0 0 2px var(--color-qn-raised);
 }
 
 .qn-connection-details {

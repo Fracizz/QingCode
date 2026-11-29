@@ -3,7 +3,7 @@ import { isGlobalAccessMode, readLocalePreference, saveLocalePreference, t, type
 import { Select } from '../../components/primitives'
 import { Checkbox, Modal } from '../../components/ui'
 import { DEFAULT_FONT_SIZES, FONT_SIZES, isFontSize } from '../../../../shared/fontSizes'
-import { AUTO_ARCHIVE_DAYS, isAutoArchiveDays } from '../../../../shared/backendApi'
+import { AUTO_ARCHIVE_DAYS, DEFAULT_SESSION_PREVIEW_COUNT, SESSION_PREVIEW_COUNTS, isAutoArchiveDays, isSessionPreviewCount } from '../../../../shared/backendApi'
 import { useFiles } from '../files/filesStore'
 import { ComposerShortcutsSetting } from './ComposerShortcutsSetting'
 import { RUNNING_SEND_SETTING_OPTIONS, useRunningSend } from './runningSend'
@@ -29,6 +29,11 @@ const globalAccessOptions = [
 const archiveOptions = AUTO_ARCHIVE_DAYS.map((days) => ({
   value: String(days),
   label: days === 0 ? t('永不') : days === 1 ? t('1 天') : t('{days} 天', { days }),
+}))
+
+const sessionPreviewOptions = SESSION_PREVIEW_COUNTS.map((count) => ({
+  value: String(count),
+  label: count === DEFAULT_SESSION_PREVIEW_COUNT ? t('{count}（默认）', { count }) : String(count),
 }))
 
 // 语言名称始终用本语言书写，看不懂当前界面语言也能选回来。
@@ -111,6 +116,20 @@ export function GeneralSection({ visible }: { visible: (itemId: string) => boole
             onValueChange={(value) => {
               const days = Number(value)
               if (isAutoArchiveDays(days)) void update({ general: { autoArchiveDays: days } })
+            }}
+          />
+        </SettingRow>
+      )}
+
+      {visible('sessionPreviewCount') && (
+        <SettingRow title={t('每个项目默认显示的对话数')}>
+          <Select
+            aria-label={t('每个项目默认显示的对话数')}
+            value={String(general.sessionPreviewCount)}
+            options={sessionPreviewOptions}
+            onValueChange={(value) => {
+              const count = Number(value)
+              if (isSessionPreviewCount(count)) void update({ general: { sessionPreviewCount: count } })
             }}
           />
         </SettingRow>

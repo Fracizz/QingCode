@@ -65,8 +65,6 @@ export function TargetsPage() {
                 <div key={target.id} className="qn-list-row qn-row flex-wrap gap-y-1">
                   <button className="qn-row-trigger" type="button" disabled={busy || Boolean(repair)}
                     onClick={() => canOpen ? void selectTarget(target.id) : requestConnect(target.id)}>
-                    {/* 本机目标随电脑在线即可用，未单独连接时也不显示成灰色离线。 */}
-                    <StatusDot tone={target.kind === 'local' && state === 'idle' && eventsConnected ? 'ok' : stateTone(state)} />
                     <span className="qn-row-copy">
                       <span className="qn-list-primary">{target.name}</span>
                       {target.kind !== 'local' && <span className="qn-subtitle block">
@@ -77,6 +75,8 @@ export function TargetsPage() {
                   </button>
                   <Button variant="ghost" className="qn-list-action" onClick={() => setMenu(target.id)}
                     aria-label={t('{name} 的目标操作', { name: target.name })}><WorkspaceIcon name="more" /></Button>
+                  {/* 本机目标随电脑在线即可用，未单独连接时也不显示成灰色离线。 */}
+                  <StatusDot tone={target.kind === 'local' && state === 'idle' && eventsConnected ? 'ok' : stateTone(state)} />
                   <TargetRateLimits targetId={target.id} targetName={target.name} available={eventsConnected && !repair && canOpen && !busy} />
                   {errors[target.id] && <p className="w-full break-words text-xs text-qn-danger">{translateMessage(errors[target.id] ?? '')}</p>}
                 </div>

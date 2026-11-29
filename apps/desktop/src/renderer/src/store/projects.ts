@@ -16,16 +16,14 @@ export type ProjectList = {
   error: string | null
 }
 
-type ProjectTreeState = { projectId: string | null; expandedIds: string[] }
+type ProjectTreeState = { projectId: string | null; collapsedIds: string[] }
 
 type ProjectsState = {
   byTarget: Record<string, ProjectList>
   /** 各目标里普通项目的手动排序（含置顶项目原位置，取消置顶时据此恢复）。 */
   orderByTarget: Map<string, string[]>
-  /** 各目标上次打开的项目与展开的项目，重载后恢复。 */
+  /** 各目标上次打开的项目与主动收起的项目，重载后恢复。 */
   treeByTarget: Map<string, ProjectTreeState>
-  /** 显示全部会话（而非最近几条）的项目。 */
-  fullThreadLists: string[]
   /** 当前活动目标（与 useTargets.selectedId 同步），下面三个字段是它的列表镜像，供主区直接读取。 */
   targetId: string | null
   projects: Project[]
@@ -39,9 +37,8 @@ type ProjectsState = {
   setActiveTarget: (targetId: string) => void
   select: (project: Project) => Promise<void>
   setExpanded: (project: Project, expanded: boolean) => void
-  setShowAllThreads: (id: string, showAll: boolean) => void
   /** 收起某个目标下所有项目的会话列表。 */
-  collapseAll: (targetId: string) => void
+  collapseAll: (targetId: string) => Promise<void>
   /** trusted 为用户在信任确认框里的选择。 */
   add: (targetId: string, path: string, trusted: boolean) => Promise<Project | null>
   setTrusted: (project: Project, trusted: boolean) => Promise<void>
@@ -58,7 +55,6 @@ type ProjectsState = {
 
 // 项目置顶、排序与展开状态只是本机显示偏好，不进后端。
 const PIN_KEY = 'qn.projects.pinned'
-const FULL_THREAD_LISTS_KEY = 'qn.projects.fullThreadLists'
 const orderKey = (targetId: string) => `qn.projects.order.${targetId}`
 const treeKey = (targetId: string) => `qn.projects.tree.${targetId}`
 const EMPTY: ProjectList = { projects: [], loading: false, error: null }
@@ -71,12 +67,16 @@ function readTree(targetId: string): ProjectTreeState | undefined {
     if (value && typeof value === 'object' && 'projectId' in value
       && (typeof value.projectId === 'string' || value.projectId === null)) {
       const { projectId } = value
+      if ('collapsedIds' in value && Array.isArray(value.collapsedIds)) {
+        return { projectId, collapsedIds: value.collapsedIds.filter((id): id is string => typeof id === 'string') }
+      }
       if ('expandedIds' in value && Array.isArray(value.expandedIds)) {
-        return { projectId, expandedIds: value.expandedIds.filter((id): id is string => typeof id === 'string') }
+        // 旧记录只能判断当前项目是否收起，其他项目按新默认展开。
+        return { projectId, collapsedIds: projectId && !value.expandedIds.includes(projectId) ? [projectId] : [] }
       }
       // 旧版每个目标只保存了当前项目的折叠状态。
       if (projectId && 'collapsed' in value && typeof value.collapsed === 'boolean') {
-        return { projectId, expandedIds: value.collapsed ? [] : [projectId] }
+        return { projectId, collapsedIds: value.collapsed ? [projectId] : [] }
       }
     }
   } catch {
@@ -164,16 +164,16 @@ function targetOfProject(state: ProjectsState, id: string): string | undefined {
   return Object.entries(state.byTarget).find(([, list]) => list.projects.some((item) => item.id === id))?.[0]
 }
 
-/** 去掉已删除项目的展开记录；当前项目已不存在时清空它。 */
+/** 去掉已删除项目的折叠记录；当前项目已不存在时清空它。 */
 function pruneTree(trees: Map<string, ProjectTreeState>, targetId: string, projects: Project[]) {
   const saved = trees.get(targetId) ?? readTree(targetId)
   if (!saved) return trees
-  const exists = (id: string) => projects.some((project) => project.id === id)
-  const expandedIds = saved.expandedIds.filter(exists)
-  const projectId = saved.projectId && exists(saved.projectId) ? saved.projectId : null
-  if (!projectId && !expandedIds.length) return rememberTree(trees, targetId)
-  if (projectId !== saved.projectId || expandedIds.length !== saved.expandedIds.length) {
-    return rememberTree(trees, targetId, { projectId, expandedIds })
+  const existingIds = new Set(projects.map(({ id }) => id))
+  const collapsedIds = saved.collapsedIds.filter((id) => existingIds.has(id))
+  const projectId = saved.projectId && existingIds.has(saved.projectId) ? saved.projectId : null
+  if (!projectId && !collapsedIds.length) return rememberTree(trees, targetId)
+  if (projectId !== saved.projectId || collapsedIds.length !== saved.collapsedIds.length) {
+    return rememberTree(trees, targetId, { projectId, collapsedIds })
   }
   return trees.has(targetId) ? trees : new Map(trees).set(targetId, saved)
 }
@@ -209,7 +209,6 @@ export const useProjects = create<ProjectsState>((set, get) => {
     byTarget: {},
     orderByTarget: new Map(),
     treeByTarget: new Map(),
-    fullThreadLists: readIds(FULL_THREAD_LISTS_KEY),
     targetId: null,
     projects: [],
     loading: false,
@@ -275,14 +274,14 @@ export const useProjects = create<ProjectsState>((set, get) => {
     select: async (project) => {
       patch((state) => {
         const { id, targetId } = project
-        const expandedIds = state.treeByTarget.get(targetId)?.expandedIds ?? readTree(targetId)?.expandedIds ?? []
+        const collapsedIds = state.treeByTarget.get(targetId)?.collapsedIds ?? readTree(targetId)?.collapsedIds ?? []
         return {
           targetId,
           selectedId: id,
           ...updateList(state, targetId, (list) => ({ ...list, error: null })),
           treeByTarget: rememberTree(state.treeByTarget, targetId, {
             projectId: id,
-            expandedIds: expandedIds.includes(id) ? expandedIds : [...expandedIds, id],
+            collapsedIds: collapsedIds.filter((item) => item !== id),
           }),
         }
       })
@@ -303,26 +302,20 @@ export const useProjects = create<ProjectsState>((set, get) => {
 
     setExpanded: ({ targetId, id }, expanded) => {
       const { treeByTarget } = get()
-      const tree = treeByTarget.get(targetId) ?? readTree(targetId) ?? { projectId: null, expandedIds: [] }
-      if (tree.expandedIds.includes(id) === expanded) return
-      const expandedIds = expanded ? [...tree.expandedIds, id] : tree.expandedIds.filter((item) => item !== id)
-      set({ treeByTarget: rememberTree(treeByTarget, targetId, { ...tree, expandedIds }) })
+      const tree = treeByTarget.get(targetId) ?? readTree(targetId) ?? { projectId: null, collapsedIds: [] }
+      if (tree.collapsedIds.includes(id) !== expanded) return
+      const collapsedIds = expanded ? tree.collapsedIds.filter((item) => item !== id) : [...tree.collapsedIds, id]
+      set({ treeByTarget: rememberTree(treeByTarget, targetId, { ...tree, collapsedIds }) })
     },
 
-    setShowAllThreads: (id, showAll) => {
-      const { fullThreadLists } = get()
-      if (fullThreadLists.includes(id) === showAll) return
-      const next = showAll ? [...fullThreadLists, id] : fullThreadLists.filter((item) => item !== id)
-      writeIds(FULL_THREAD_LISTS_KEY, next)
-      set({ fullThreadLists: next })
-    },
-
-    collapseAll: (targetId) => {
+    collapseAll: async (targetId) => {
+      const list = get().byTarget[targetId]
+      if (!list || (list.projects.length === 0 && (list.loading || list.error))) await get().load(targetId)
+      const collapsedIds = projectListOf(get(), targetId).projects.map(({ id }) => id)
+      if (!collapsedIds.length) return
       const { treeByTarget } = get()
-      // 分组折叠时项目树可能还没加载过，回退读本机记录。
       const tree = treeByTarget.get(targetId) ?? readTree(targetId)
-      if (!tree?.expandedIds.length) return
-      set({ treeByTarget: rememberTree(treeByTarget, targetId, { ...tree, expandedIds: [] }) })
+      set({ treeByTarget: rememberTree(treeByTarget, targetId, { projectId: tree?.projectId ?? null, collapsedIds }) })
     },
 
     add: async (targetId, path, trusted) => {
@@ -342,7 +335,6 @@ export const useProjects = create<ProjectsState>((set, get) => {
       const wasSelected = get().selectedId === id
       try {
         await call('projects.remove', { id })
-        get().setShowAllThreads(id, false)
         // 删除即不再保留任何记录：清掉本机置顶里的残留 id（手动排序由 load 重算）。
         patch((state) => {
           if (!state.pinned.includes(id)) return {}

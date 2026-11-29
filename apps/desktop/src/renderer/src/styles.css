@@ -31,7 +31,7 @@
   /* 对话输入框靠底色和投影分层，聚焦时显示轮廓。 */
   --color-qn-composer: #212226;
   --color-qn-composer-control: #3e3f43;
-  --color-qn-composer-stop: color-mix(in srgb, var(--color-qn-accent) 50%, var(--color-qn-composer));
+  --color-qn-composer-stop: color-mix(in srgb, var(--color-qn-danger) 48%, var(--color-qn-composer));
   --color-qn-composer-stop-hover: color-mix(in srgb, var(--color-qn-text) 4%, var(--color-qn-composer-stop));
   --color-qn-text: #f3f3f5;
   /* 对话正文：原 #d0d0d0 在 #181818 上偏灰、发虚，提亮到接近界面文字，只比 qn-text 暗一点避免纯白刺眼。 */
@@ -43,8 +43,8 @@
   --color-qn-brand: #68dfc6;
   --color-qn-accent: #4f8cff;
   --color-qn-connection-glow: #dfa25f;
-  /* 输入框内图片标签与正文同色，避免蓝字在输入区显得突兀；悬停下划线提示可点击。 */
-  --color-qn-composer-attachment: var(--color-qn-text);
+  /* 图片标签沿用手机版的品牌青色，使预览入口和正文有区分。 */
+  --color-qn-composer-attachment: var(--color-qn-brand);
   --color-qn-ok: #6fcf8f;
   --color-qn-warn: #e2b55d;
   --color-qn-danger: #ff6b63;

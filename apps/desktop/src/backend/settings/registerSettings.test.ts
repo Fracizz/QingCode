@@ -40,6 +40,7 @@ describe('registerSettingsMethods', () => {
         sendKey: 'enter',
         autoConnectLast: true,
         autoArchiveDays: 0,
+        sessionPreviewCount: 10,
         globalAccessMode: 'default',
         density: 'comfortable',
         theme: 'dark',
@@ -91,6 +92,21 @@ describe('registerSettingsMethods', () => {
     const saved = { ...DEFAULT_FONT_SIZES, sidebarFontSize: 18, projectFontSize: 20, sessionFontSize: 16 }
     expect(await instance.invoke('settings.get', undefined)).toMatchObject({ general: saved })
     expect(JSON.parse(await readFile(join(userData, 'settings.json'), 'utf8'))).toMatchObject({ general: saved })
+  })
+
+  it('对话预览默认 10 条，仅保存 1 到 20 的整数', async () => {
+    const instance = router()
+    expect(await instance.invoke('settings.get', undefined)).toMatchObject({ general: { sessionPreviewCount: 10 } })
+    for (const count of [1, 20]) {
+      expect(await instance.invoke('settings.save', { general: { sessionPreviewCount: count } }))
+        .toMatchObject({ general: { sessionPreviewCount: count } })
+    }
+    for (const invalid of [0, 21, 5.5, '5']) {
+      expect(await instance.invoke('settings.save', { general: { sessionPreviewCount: invalid } }))
+        .toMatchObject({ general: { sessionPreviewCount: 20 } })
+    }
+    expect(JSON.parse(await readFile(join(userData, 'settings.json'), 'utf8')))
+      .toMatchObject({ general: { sessionPreviewCount: 20 } })
   })
 
   it('非对象补丁给出 invalid_params，且不改动已存设置', async () => {

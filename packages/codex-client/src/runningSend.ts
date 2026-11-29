@@ -13,8 +13,8 @@ export type SendMode = 'queue' | 'steer' | 'immediate'
 /** 设置项“运行中发送”的取值。 */
 export type RunningSendPreference = 'steer' | 'queue' | 'interrupt'
 
-export const RUNNING_SEND_PREFERENCES: readonly RunningSendPreference[] = ['steer', 'queue', 'interrupt']
-export const DEFAULT_RUNNING_SEND: RunningSendPreference = 'steer'
+export const RUNNING_SEND_PREFERENCES: readonly RunningSendPreference[] = ['queue', 'steer', 'interrupt']
+export const DEFAULT_RUNNING_SEND: RunningSendPreference = 'queue'
 
 export function parseRunningSend(value: unknown): RunningSendPreference {
   return RUNNING_SEND_PREFERENCES.find((item) => item === value) ?? DEFAULT_RUNNING_SEND

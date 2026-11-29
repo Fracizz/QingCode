@@ -44,7 +44,7 @@ it('有窗口时在圆环内显示占用数值，悬浮卡列出已用/窗口和
   const tokenUsage = { last: { totalTokens: 126_700 }, modelContextWindow: 258_400 }
   const html = renderToStaticMarkup(<ContextRing tokenUsage={tokenUsage} onClick={() => undefined} />)
   expect(html).toContain('aria-label="上下文已用 49%"')
-  expect(html).toContain('<svg width="26" height="26"')
+  expect(html).toContain('<svg width="24" height="24"')
   expect(html).toContain('tabular-nums">49</span>')
   expect(html).toContain('126.7k/258.4k')
   expect(html).toContain('aria-valuenow="49"')

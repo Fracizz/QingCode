@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type ComponentProps, type DragEvent, type KeyboardEvent } from 'react'
-import { ChevronDown, ChevronsDownUp, ChevronUp, Copy, Ellipsis, EyeOff, FolderPlus, ListChecks, Pencil, Pin, PinOff, ShieldCheck, ShieldOff, SquarePen, Unplug, Wifi, X } from 'lucide-react'
+import { useEffect, useId, useMemo, useRef, useState, type ComponentProps, type DragEvent, type KeyboardEvent } from 'react'
+import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronUp, Copy, Ellipsis, EyeOff, FolderPlus, ListChecks, Pencil, Pin, PinOff, ShieldCheck, ShieldOff, SquarePen, Unplug, Wifi, X } from 'lucide-react'
 import { t } from '@qn/codex-client'
 import { useShallow } from 'zustand/react/shallow'
 import { ManageThreadsDialog } from '../../features/thread-management/ManageThreadsDialog'
+import { useSettings } from '../../features/settings/settingsStore'
 import { copyText } from '../../lib/clipboard'
 import type { Project, Target, TargetState } from '../../../../shared/backendApi'
 import { sessionKey } from '../../lib/agents'
@@ -21,7 +22,6 @@ import { ErrorNote, IconButton, Spinner } from '../ui'
 import type { TargetActions } from './TargetSwitcher'
 import { PendingThreadRow, ThreadRow } from './ThreadRow'
 
-const THREAD_PREVIEW_LIMIT = 8
 const noThreads: ThreadSummary[] = []
 const PROJECT_DRAG_TYPE = 'application/x-qingcode-project'
 
@@ -57,7 +57,7 @@ export function ProjectTree({ target, onSelectTarget, mixed, activeSessionPaths 
   const selectedId = useProjects((s) => (s.targetId === targetId ? s.selectedId : null))
   const load = useProjects((s) => s.load)
   const select = useProjects((s) => s.select)
-  const expandedIds = useProjects((s) => s.treeByTarget.get(targetId)?.expandedIds)
+  const collapsedIds = useProjects((s) => s.treeByTarget.get(targetId)?.collapsedIds)
   const setExpanded = useProjects((s) => s.setExpanded)
   const move = useProjects((s) => s.move)
   const pinned = useProjects((s) => s.pinned)
@@ -68,6 +68,7 @@ export function ProjectTree({ target, onSelectTarget, mixed, activeSessionPaths 
 
   const [draggedId, setDraggedId] = useState<string | null>(null)
   const [dropTarget, setDropTarget] = useState<ProjectDrop | null>(null)
+  const treeId = useId()
 
   useEffect(() => {
     setDraggedId(null)
@@ -76,20 +77,15 @@ export function ProjectTree({ target, onSelectTarget, mixed, activeSessionPaths 
   }, [targetId, load])
 
   useEffect(() => {
-    if (reveal && (reveal.targetId !== targetId || reveal.projectId !== selectedId || !expandedIds?.includes(reveal.projectId))) {
+    if (reveal?.targetId === targetId && (reveal.projectId !== selectedId || collapsedIds?.includes(reveal.projectId))) {
       useUi.getState().finishThreadListReveal(reveal)
     }
-  }, [reveal, targetId, selectedId, expandedIds])
+  }, [reveal, targetId, selectedId, collapsedIds])
 
   /** 切到项目所在目标（未连接时会发起连接），再打开项目。 */
   const activateProject = (project: Project) => {
     if (activeTarget !== targetId) onSelectTarget(targetId)
     if (project.id !== selectedId) void select(project)
-  }
-
-  const onProjectClick = (project: Project, expanded: boolean) => {
-    if (!expanded) activateProject(project)
-    setExpanded(project, !expanded)
   }
 
   const newDraftIn = (project: Project) => {
@@ -139,7 +135,8 @@ export function ProjectTree({ target, onSelectTarget, mixed, activeSessionPaths 
 
       {orderedProjects.map((project, index) => {
         const active = project.id === selectedId
-        const expanded = expandedIds?.includes(project.id) ?? false
+        const expanded = !collapsedIds?.includes(project.id)
+        const listId = `${treeId}-${project.id}`
         const isPinned = pinned.includes(project.id)
         const previous = projects[index - 1]
         const next = projects[index + 1]
@@ -198,22 +195,29 @@ export function ProjectTree({ target, onSelectTarget, mixed, activeSessionPaths 
               targetState={targetState}
               active={active}
               expanded={expanded}
+              listId={listId}
               hasActiveSessions={!expanded && activeSessionPaths?.has(project.path)}
-              onOpen={() => onProjectClick(project, expanded)}
+              onOpen={() => {
+                activateProject(project)
+                setExpanded(project, true)
+              }}
+              onToggle={() => setExpanded(project, !expanded)}
               onNewDraft={() => newDraftIn(project)}
               sortProps={sortProps}
               host={mixed && { targetId, targetKind: target.kind, ...mixed }}
             />
-            {expanded && (
-              <ThreadList
-                project={project}
-                active={active}
-                runningFirst={activeSessionPaths !== undefined}
-                reveal={reveal?.targetId === targetId && reveal.projectId === project.id ? reveal : null}
-                onActivate={() => activateProject(project)}
-                onNewDraft={() => newDraftIn(project)}
-              />
-            )}
+            <div id={listId} hidden={!expanded}>
+              {expanded && (
+                <ThreadList
+                  project={project}
+                  active={active}
+                  runningFirst={activeSessionPaths !== undefined}
+                  reveal={reveal?.targetId === targetId && reveal.projectId === project.id ? reveal : null}
+                  onActivate={() => activateProject(project)}
+                  onNewDraft={() => newDraftIn(project)}
+                />
+              )}
+            </div>
           </div>
         )
       })}
@@ -229,8 +233,10 @@ function ProjectRow({
   targetState,
   active,
   expanded,
+  listId,
   hasActiveSessions,
   onOpen,
+  onToggle,
   onNewDraft,
   sortProps,
   host,
@@ -240,8 +246,10 @@ function ProjectRow({
   targetState: TargetState
   active: boolean
   expanded: boolean
+  listId: string
   hasActiveSessions?: boolean
   onOpen: () => void
+  onToggle: () => void
   onNewDraft: () => void
   sortProps?: SortProps
   host?: HostMenu | undefined
@@ -312,21 +320,34 @@ function ProjectRow({
 
   return (
     <div
-      className={`group/project flex min-h-8 items-center gap-2 rounded-lg pl-(--qn-tree-row-inset) pr-2 text-[length:var(--qn-project-font-size)] leading-tight ${
-        active ? 'text-qn-text' : 'text-qn-text/85 hover:bg-qn-hover'
-      } ${(active && !expanded) || menuOpen ? 'bg-qn-hover' : ''}`}
+      className={`group/project flex min-h-8 items-center gap-(--qn-tree-row-inset) rounded-lg pl-(--qn-tree-row-inset) pr-2 text-[length:var(--qn-project-font-size)] leading-tight hover:bg-qn-hover ${
+        active ? 'text-qn-text' : 'text-qn-muted'
+      } ${expanded || menuOpen ? 'bg-qn-hover' : ''}`}
     >
+      <button
+        type="button"
+        className="flex w-(--qn-tree-icon-size) shrink-0 cursor-pointer items-center justify-center self-stretch rounded-md text-qn-muted outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
+        aria-label={expanded ? t('收起 {name} 的对话', { name: project.name }) : t('展开 {name} 的对话', { name: project.name })}
+        aria-controls={listId}
+        aria-expanded={expanded}
+        onClick={onToggle}
+      >
+        {expanded ? <ChevronDown size={14} aria-hidden /> : (
+          <>
+            <span className="flex group-hover/project:hidden group-has-focus-visible/project:hidden" aria-hidden><ProjectInitial name={project.name} /></span>
+            <ChevronRight size={14} className="hidden group-hover/project:block group-has-focus-visible/project:block" aria-hidden />
+          </>
+        )}
+      </button>
       <button
         ref={projectButtonRef}
         type="button"
-        className={`group flex min-w-0 flex-1 items-center gap-(--qn-tree-row-inset) self-stretch rounded-md py-px text-left outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover cursor-default`}
-        aria-expanded={expanded}
+        className="group flex min-w-0 flex-1 cursor-pointer items-center gap-(--qn-tree-row-inset) self-stretch rounded-md py-px text-left outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
         aria-keyshortcuts={sortProps ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
         draggable={Boolean(sortProps)}
         onClick={onOpen}
         {...sortProps}
       >
-        <ProjectInitial name={project.name} />
         <span className="min-w-0 flex-1 truncate" title={project.name}>{project.name}</span>
         {hasActiveSessions && <StatusDot className="bg-qn-brand" title={t('有活动对话')} />}
         {pinned && <Pin size={11} className="shrink-0 text-qn-dim" aria-label={t('已置顶')} />}
@@ -358,7 +379,7 @@ function ProjectRow({
           <MenuContent align="start" className="min-w-52" onKeyDown={shortcut} onCloseAutoFocus={(event) => {
             if (manageThreadsOpen) event.preventDefault()
           }}>
-            <MenuItem icon={expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />} onSelect={onOpen}>
+            <MenuItem icon={expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />} onSelect={onToggle}>
               {expanded ? t('收起') : t('展开')}
             </MenuItem>
             <MenuItem icon={<ListChecks size={14} />} onSelect={() => setManageThreadsOpen(true)}>
@@ -403,7 +424,7 @@ function ProjectRow({
             <MenuItem icon={<FolderPlus size={14} />} onSelect={() => openPicker(host.targetId)}>
               {t('添加项目')}
             </MenuItem>
-            <MenuItem icon={<ChevronsDownUp size={14} />} onSelect={() => collapseAll(host.targetId)}>
+            <MenuItem icon={<ChevronsDownUp size={14} />} onSelect={() => void collapseAll(host.targetId)}>
               {t('收起全部对话')}
             </MenuItem>
             <MenuItem icon={<ChevronUp size={14} />} onSelect={host.onCollapseTarget}>
@@ -476,7 +497,7 @@ function ThreadList({ project, active, runningFirst, reveal, onActivate, onNewDr
   onActivate: () => void
   onNewDraft: () => void
 }) {
-  const { targetId, id: projectId, path: cwd } = project
+  const { targetId, path: cwd } = project
   const ready = useTargets((s) => s.states[targetId]?.state === 'ready')
   const list = useCodex((s) => threadListFor(s, targetId, cwd))
   const threadsLoading = list?.loading ?? ready
@@ -487,8 +508,8 @@ function ThreadList({ project, active, runningFirst, reveal, onActivate, onNewDr
   const openError = useCodex((s) => active ? s.sessions[sessionKey(targetId, s.currentAgent)]?.openError ?? null : null)
   const refreshThreads = useCodex((s) => s.refreshThreads)
   const pendingDraft = useCodex((s) => pendingDraftFor(s, targetId, cwd))
-  const showAll = useProjects((s) => s.fullThreadLists.includes(projectId))
-  const setShowAll = useProjects((s) => s.setShowAllThreads)
+  const previewCount = useSettings((s) => s.settings.general.sessionPreviewCount)
+  const [showAll, setShowAll] = useState(false)
   const prefs = useThreadPrefs((s) => s.byTarget[targetId])
   const listRef = useRef<HTMLDivElement>(null)
 
@@ -512,12 +533,11 @@ function ThreadList({ project, active, runningFirst, reveal, onActivate, onNewDr
   [activeThreads, defaultThreads])
 
   const currentIndex = currentKey ? threads.findIndex((thread) => threadKey(thread.agent, thread.id) === currentKey) : -1
-  const limit = Math.max(THREAD_PREVIEW_LIMIT, activeThreads?.size ?? 0)
-  const preview = threads.slice(0, limit)
-  // 当前会话较旧时单独保留这一行，避免定位时展开整个列表。
-  if (currentIndex >= limit) preview.push(threads[currentIndex]!)
-  const shown = showAll ? threads : preview
-  const remaining = threads.length - preview.length
+  const remaining = threads.length - previewCount
+  const shown = showAll ? threads : threads.slice(0, previewCount)
+  // 当前对话较旧时占用预览的最后一个位置，保留定位且不超出条数。
+  if (!showAll && currentIndex >= previewCount) shown[previewCount - 1] = threads[currentIndex]!
+  const moreLabel = showAll ? t('收起') : t('显示更多（{count} 条）', { count: remaining })
 
   useEffect(() => {
     if (!reveal) return
@@ -547,7 +567,7 @@ function ThreadList({ project, active, runningFirst, reveal, onActivate, onNewDr
         </div>
       )}
 
-      {!threadsLoading && threads.length === 0 && !threadsError && !pendingDraft && (
+      {list && !threadsLoading && threads.length === 0 && !threadsError && !pendingDraft && (
         <button
           type="button"
           className="flex min-h-8 w-full items-center rounded-lg py-0.5 pl-(--qn-tree-title-start) text-left text-[length:var(--qn-session-font-size)] leading-tight text-qn-muted hover:bg-qn-hover hover:text-qn-text"
@@ -575,9 +595,10 @@ function ThreadList({ project, active, runningFirst, reveal, onActivate, onNewDr
           type="button"
           className="min-h-7 w-full rounded-lg py-0.5 pl-(--qn-tree-title-start) text-left text-[length:var(--qn-session-detail-font-size)] leading-tight text-qn-muted hover:bg-qn-hover hover:text-qn-text"
           aria-expanded={showAll}
-          onClick={() => setShowAll(projectId, !showAll)}
+          aria-label={`${moreLabel} · ${project.name}`}
+          onClick={() => setShowAll((value) => !value)}
         >
-          {showAll ? t('收起对话') : t('显示其余 {count} 个对话', { count: remaining })}
+          {moreLabel}
         </button>
       )}
 

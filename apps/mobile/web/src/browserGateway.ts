@@ -16,6 +16,12 @@ type BrowserSession = { id: string; desktopName: string; version: string; finger
 type Stream = { controller: AbortController; body: ReadableStream<Uint8Array>; started: boolean }
 type WebRequest = { method?: string; body?: unknown; deviceId?: string; keepalive?: boolean }
 
+export class BrowserPairLockedError extends NativeRequestError {
+  constructor(readonly retryAfterSeconds: number) {
+    super(t('尝试次数过多，请稍后再试'), 'pair_locked')
+  }
+}
+
 function endpoint(location: Pick<Location, 'hostname' | 'port' | 'protocol'>) {
   return { host: location.hostname, port: Number(location.port || (location.protocol === 'https:' ? 443 : 80)) }
 }
@@ -48,9 +54,16 @@ export class BrowserGateway implements Gateway {
         throw error
       }
     },
-    pair: async (code) => {
+    pair: async (code, fingerprint) => {
+      if (fingerprint !== undefined) {
+        // 网页只能访问当前来源。先核对电脑网关身份，再提交导入的密码。
+        const probe = await this.json<{ fingerprint?: string }>('probe')
+        if (normalizeFingerprint(probe?.fingerprint) !== fingerprint) {
+          throw new NativeRequestError(t('连接信息属于另一台电脑或已过期，请打开对应的手机网页或重新复制连接信息。'), 'fingerprint')
+        }
+      }
       const deviceName = `QingCode · ${navigator.userAgent.match(/iPhone|iPad/i)?.[0] ?? 'Web'}`
-      readSession(await this.json<BrowserSession>('session', { method: 'POST', body: { code, deviceName } }))
+      readSession(await this.json<BrowserSession>('session', { method: 'POST', body: { code, deviceName, fingerprint } }))
     },
     signOut: async (connection) => {
       await this.json('session', { method: 'DELETE', deviceId: connection.id })
@@ -162,8 +175,17 @@ export class BrowserGateway implements Gateway {
   private async readJson(response: Response): Promise<unknown> {
     const value: unknown = await response.json().catch(() => undefined)
     if (value !== undefined) {
-      const result = unwrapRpcResult(value)
-      if (response.ok) return result
+      try {
+        const result = unwrapRpcResult(value)
+        if (response.ok) return result
+      } catch (error) {
+        const seconds = Number(response.headers.get('Retry-After'))
+        if (response.status === 429 && error instanceof NativeRequestError && error.code === 'pair_locked' &&
+          Number.isSafeInteger(seconds) && seconds > 0 && seconds <= 600) {
+          throw new BrowserPairLockedError(seconds)
+        }
+        throw error
+      }
     }
     throw new NativeRequestError(t('电脑未返回有效响应（HTTP {status}）', { status: response.status }), 'http')
   }

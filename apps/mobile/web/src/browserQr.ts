@@ -4,6 +4,7 @@ type Point = { x: number; y: number }
 type Finder = Point & { module: number; count: number }
 type DarkPixel = (x: number, y: number) => boolean
 type Image = Pick<ImageData, 'data' | 'height' | 'width'>
+type WebBarcodeDetector = new (options: { formats: string[] }) => { detect(file: Blob): Promise<Array<{ rawValue: string }>> }
 
 function finderModule(runs: readonly number[]): number {
   const unit = runs.reduce((sum, length) => sum + length, 0) / 7
@@ -176,8 +177,14 @@ export function scanWebQr(image: Image): string | null {
   return null
 }
 
-export async function readWebQrFile(file: File): Promise<string | null> {
+export async function readWebQrFile(file: File, accepts: (value: string) => boolean): Promise<string | null> {
   if (file.size === 0 || file.size > 32 * 1024 * 1024) return null
+  const detector = (window as Window & { BarcodeDetector?: WebBarcodeDetector }).BarcodeDetector
+  if (detector) {
+    const codes = await Promise.resolve().then(() => new detector({ formats: ['qr_code'] }).detect(file)).catch(() => [])
+    const match = codes.find(({ rawValue }) => accepts(rawValue))
+    if (match) return match.rawValue
+  }
   const url = URL.createObjectURL(file)
   try {
     const image = new window.Image()
@@ -191,7 +198,8 @@ export async function readWebQrFile(file: File): Promise<string | null> {
     const context = canvas.getContext('2d', { willReadFrequently: true })
     if (!context) return null
     context.drawImage(image, 0, 0, canvas.width, canvas.height)
-    return scanWebQr(context.getImageData(0, 0, canvas.width, canvas.height))
+    const value = scanWebQr(context.getImageData(0, 0, canvas.width, canvas.height))
+    return value !== null && accepts(value) ? value : null
   } catch {
     return null
   } finally {

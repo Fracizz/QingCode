@@ -31,6 +31,7 @@ describe('默认设置与白名单', () => {
       sendKey: 'enter',
       autoConnectLast: true,
       autoArchiveDays: 0,
+      sessionPreviewCount: 10,
       globalAccessMode: 'default',
       density: 'comfortable',
       theme: 'dark',
@@ -58,6 +59,7 @@ describe('默认设置与白名单', () => {
       sendKey: 'enter',
       autoConnectLast: true,
       autoArchiveDays: 0,
+      sessionPreviewCount: 10,
       globalAccessMode: 'default',
       density: 'compact',
       theme: 'dark',
@@ -76,6 +78,9 @@ describe('默认设置与白名单', () => {
   })
 
   it('补丁只保留已知字段，空字符串用于清空路径', () => {
+    expect(filterSettings('每个项目默认显示的对话数').itemIds).toContain('sessionPreviewCount')
+    expect(mergeAppSettings(defaultAppSettings(), { general: { sessionPreviewCount: 20 } }).general.sessionPreviewCount).toBe(20)
+    expect(sanitizeSettingsPatch({ general: { sessionPreviewCount: 21 } })).toEqual({})
     expect(sanitizeSettingsPatch({ general: { globalAccessMode: 'bypassPermissions' } })).toEqual({})
     expect(sanitizeSettingsPatch({ general: { globalAccessMode: 'fullAccess' } })).toEqual({ general: { globalAccessMode: 'fullAccess' } })
     expect(sanitizeSettingsPatch({ general: { density: 'compact', theme: 'light' } })).toEqual({

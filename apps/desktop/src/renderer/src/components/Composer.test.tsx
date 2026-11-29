@@ -172,7 +172,7 @@ it('原生命令写进输入框、打开菜单时刷新；计划模式常驻标�
   }
 })
 
-it('运行中按设置发送，另一组快捷键临时换方式，不能引导时按钮显示排队', async () => {
+it('运行中默认排队，支持右键选择与备用快捷键，保留手动设定的发送方式', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const initial = useRunningSend.getState()
@@ -191,21 +191,40 @@ it('运行中按设置发送，另一组快捷键临时换方式，不能引导�
     host.querySelector('textarea')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...options }))
   })
   const button = (label: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
+  const openSendMenu = (label: string) => act(() => {
+    button(label)!.dispatchEvent(new MouseEvent('contextmenu', { button: 2, bubbles: true, cancelable: true }))
+  })
+  const menuItem = (label: string) => Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+    .find((item) => item.firstElementChild?.textContent === label)
   try {
     await render('')
-    expect(button('引导')).toBeNull()
+    expect(button('排队')).toBeNull()
     await act(() => button('停止运行')!.click())
     expect(onInterrupt).toHaveBeenCalledOnce()
 
     await render('补充')
     expect(button('停止运行')).not.toBeNull()
-    expect(button('引导')).not.toBeNull()
+    await act(() => button('排队')!.click())
     await enter()
     await enter({ ctrlKey: true })
-    expect(onSend.mock.calls.map(([, mode]) => mode)).toEqual(['steer', 'queue'])
+    expect(onSend.mock.calls.map(([, mode]) => mode)).toEqual(['queue', 'queue', 'steer'])
+
+    onSend.mockClear()
+    await openSendMenu('排队')
+    expect(onSend).not.toHaveBeenCalled()
+    expect(menuItem('排队')).toBeDefined()
+    expect(menuItem('打断后发送')).toBeDefined()
+    await act(() => menuItem('引导')!.click())
+    expect(onSend).toHaveBeenCalledWith('补充', 'steer')
+    expect(button('排队')).not.toBeNull()
 
     await render('补充', { steerBlocked: true })
-    expect(button('排队')).not.toBeNull()
+    await openSendMenu('排队')
+    expect(menuItem('引导')?.getAttribute('aria-disabled')).toBe('true')
+    await act(() => menuItem('打断后发送')!.click())
+    expect(onSend).toHaveBeenLastCalledWith('补充', 'immediate')
+
+    await act(() => useRunningSend.setState({ preference: 'steer' }))
     await render('/review')
     expect(button('排队')).not.toBeNull()
 

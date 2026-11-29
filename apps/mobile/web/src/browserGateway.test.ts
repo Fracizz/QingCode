@@ -26,6 +26,34 @@ it('以同源 Cookie 恢复会话并向 RPC 绑定当前设备', async () => {
   }))
 })
 
+it('导入连接信息时先核对网关指纹，匹配后才提交配对密码', async () => {
+  const fetcher = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ fingerprint: 'bc'.repeat(32) }))
+    .mockResolvedValueOnce(Response.json({ fingerprint: SESSION.fingerprint }))
+    .mockResolvedValueOnce(Response.json(SESSION))
+  vi.stubGlobal('fetch', fetcher)
+  const gateway = new BrowserGateway(origin)
+  await expect(gateway.browser.pair('pairing-test', SESSION.fingerprint)).rejects.toMatchObject({ code: 'fingerprint' })
+  expect(fetcher).toHaveBeenCalledTimes(1)
+  await gateway.browser.pair('pairing-test', SESSION.fingerprint)
+  expect(fetcher.mock.calls.map(([path, request]) => [path, request?.method])).toEqual([
+    ['/web/probe', 'GET'], ['/web/probe', 'GET'], ['/web/session', 'POST'],
+  ])
+  expect(JSON.parse(fetcher.mock.calls[2]![1]!.body as string)).toMatchObject({
+    code: 'pairing-test', fingerprint: SESSION.fingerprint,
+  })
+})
+
+it('网页登录限流时读取网关返回的剩余等待时间', async () => {
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValueOnce(
+    Response.json({ ok: false, error: { code: 'pair_locked', message: '尝试次数过多，请稍后再试' } },
+      { status: 429, headers: { 'Retry-After': '237' } }),
+  ))
+  await expect(new BrowserGateway(origin).browser.pair('pairing-test')).rejects.toMatchObject({
+    code: 'pair_locked', retryAfterSeconds: 237,
+  })
+})
+
 it('订阅后按 NDJSON 逐行接收事件，保留跨分块的中文和撤销提示', async () => {
   const bytes = new TextEncoder().encode('invalid\n{"name":"target.state","payload":"中文"}\n{"name":"unauthorized"}\n')
   const split = bytes.indexOf(0xe4) + 1
