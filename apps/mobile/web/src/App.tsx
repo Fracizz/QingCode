@@ -111,10 +111,12 @@ export function App() {
     setNav({ key: pageKey, motion, unanimatedNavigation })
   }
   const glow = !activeId ? 'off' : eventsConnected ? 'online' : 'connecting'
+  // 氛围光挂在页面外层，工作台各标签页共用同一层，切换标签时不会重新淡入。
+  const showGlow = showConnections || showWorkspaceNav
 
   return (
     <div className="qn-app">
-      {showConnections && <div className="qn-glow" data-state={glow} aria-hidden />}
+      {showGlow && <div className="qn-glow" data-state={glow} data-page={showConnections ? 'hero' : 'ambient'} aria-hidden />}
       {connectionWarning && page !== 'form' && (
         <div className="qn-app-banner shrink-0 border-b border-qn-border bg-qn-panel px-3 pt-2" role="status">
           <Note message={connectionWarning} tone="warn" />
