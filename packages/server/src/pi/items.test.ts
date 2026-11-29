@@ -9,13 +9,12 @@ import {
   emptyMapState,
   finishTurnNotifications,
   mapPiEvent,
-  messagesToThread,
   piFileChanges,
-  piThread,
   piTokenUsage,
   piToolItem,
   type MapState,
 } from './items'
+import { messagesToThread, piThread } from './history'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const fixture = path.join(here, 'fixtures', 'real-prompt.jsonl')

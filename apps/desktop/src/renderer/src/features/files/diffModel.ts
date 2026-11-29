@@ -1,3 +1,4 @@
+import { countDiffLines } from '@qn/codex-client'
 import { classifyDiffLine, type DiffLineKind } from '../../lib/diff'
 
 export type DiffRow = {
@@ -51,12 +52,7 @@ export function parseUnifiedDiff(text: string): DiffRow[] {
 }
 
 export function diffStat(text: string): { add: number; remove: number } {
-  let add = 0
-  let remove = 0
-  for (const row of parseUnifiedDiff(text)) {
-    if (row.kind === 'add' && !row.text.startsWith('+++')) add++
-    else if (row.kind === 'remove' && !row.text.startsWith('---')) remove++
-  }
+  const { added: add, removed: remove } = countDiffLines(text)
   return { add, remove }
 }
 

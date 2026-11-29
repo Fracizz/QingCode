@@ -172,6 +172,7 @@ export type LegacySkipped = { kind: string; name: string; reason: string }
 export type LegacyImportResult = {
   imported: { targets: number; projects: number; hostKeys: number; secrets: number }
   skipped: LegacySkipped[]
+  sourceCleanup?: 'removed' | 'retained' | 'failed'
 }
 
 // T23 设置界面：字段名是写入 userData/settings.json 的白名单，未知字段一律丢弃。

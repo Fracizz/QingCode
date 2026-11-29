@@ -21,7 +21,11 @@ function boundsFor(dock: HTMLDivElement): Bounds {
   const lastTop = Math.max(0, surface.clientHeight - dock.offsetHeight)
   const topInset = Number.parseFloat(getComputedStyle(dock).getPropertyValue('--qn-status-dock-top')) || 0
   const minTop = Math.min(lastTop, topInset)
-  return { minTop, maxTop: Math.max(minTop, lastTop - BOTTOM_CLEARANCE), maxRight: Math.max(0, surface.clientWidth - dock.offsetWidth) }
+  return {
+    minTop,
+    maxTop: Math.max(minTop, lastTop - BOTTOM_CLEARANCE),
+    maxRight: Math.max(0, surface.clientWidth - dock.offsetWidth),
+  }
 }
 
 function clampPosition({ top, right }: Position, bounds: Bounds): Position {
@@ -52,7 +56,8 @@ export function useStatusDockDrag(visible: boolean) {
     }
     const measure = () => {
       const next = boundsFor(node)
-      setBounds(current => current?.minTop === next.minTop && current.maxTop === next.maxTop && current.maxRight === next.maxRight ? current : next)
+      setBounds(current => current?.minTop === next.minTop && current.maxTop === next.maxTop && current.maxRight === next.maxRight
+        ? current : next)
     }
     measure()
     // 键盘、旋转和胶囊展开都会改变可放置范围，保留原落点供空间恢复后使用。
@@ -84,7 +89,10 @@ export function useStatusDockDrag(visible: boolean) {
   }
 
   function positionAt(event: PointerEvent<HTMLDivElement>, start: Press) {
-    return clampPosition({ top: start.origin.top + event.clientY - start.y, right: start.origin.right - event.clientX + start.x }, boundsFor(event.currentTarget))
+    return clampPosition({
+      top: start.origin.top + event.clientY - start.y,
+      right: start.origin.right - event.clientX + start.x,
+    }, boundsFor(event.currentTarget))
   }
 
   function onPointerMove(event: PointerEvent<HTMLDivElement>) {

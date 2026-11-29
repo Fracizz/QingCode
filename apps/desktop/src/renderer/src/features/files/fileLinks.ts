@@ -11,9 +11,8 @@ export type FileKind = 'image' | 'markdown' | 'text'
 const MARKDOWN_EXTS = new Set(['.md', '.markdown', '.mdown', '.mkd', '.mdx'])
 
 export function fileKind(path: string): FileKind {
-  const ext = extname(path).toLowerCase()
   if (isImagePath(path)) return 'image'
-  if (MARKDOWN_EXTS.has(ext)) return 'markdown'
+  if (MARKDOWN_EXTS.has(extname(path).toLowerCase())) return 'markdown'
   return 'text'
 }
 

@@ -39,7 +39,7 @@ export function useChatCommands({
   skillKey: string | null
   skillRpc?: CodexRpcLike
   skillList?: { items: readonly (SlashItem & SkillRef)[] }
-  openingThread: boolean
+  openingThread: ReturnType<typeof useCodex.getState>['openingThread']
   sending: boolean
   queued: boolean
   compacting: boolean
@@ -186,7 +186,8 @@ export function ChatCommandDialogs({ commands, currentTargetId, currentAgent, cu
 }) {
   const { activeCommand, closeCommand, commandReason, compactBlocked, compactWillQueue, confirmCommand, threads,
     commandName, commandMessage, commandPending, setCommandName } = commands
-  return <>
+  return (
+    <>
       {activeCommand === 'help' && <Modal title={t('对话命令')} onClose={closeCommand}>
         <ul className="space-y-2">{chatCommands.map(({ id, name, description }) => (
           <li key={name}><span className="font-medium">/{name}</span> <span className="text-qn-muted">{commandReason(id) ?? description}</span></li>
@@ -237,5 +238,6 @@ export function ChatCommandDialogs({ commands, currentTargetId, currentAgent, cu
           </form>
         </Modal>
       )}
-  </>
+    </>
+  )
 }

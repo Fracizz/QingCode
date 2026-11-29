@@ -1,12 +1,10 @@
 /**
- * pi RPC 会话事件 → codex app-server v2 通知的纯函数映射；
- * 同时把 get_messages 的会话历史还原成 v2 Thread/turns/items。
+ * pi RPC 会话事件 → codex app-server v2 通知的纯函数映射。
  * 不修改传入的 state；bridge 每轮持有一份 state。
  */
 import {
   agentMessageItem,
   asRecord,
-  buildThread,
   buildTurn,
   commandExecutionItem,
   deltaNotification,
@@ -23,13 +21,10 @@ import {
   userMessageContentItem,
   type Json,
   type MapContext,
-  type SessionMeta,
   type V2Item,
   type V2Notification,
 } from '../agentV2'
-import { isSteerPlacement, type SteerPlacement } from '../steerHistory'
-import { unifiedDiff } from '../claude/items'
-import { piUserText } from './userText'
+import { unifiedDiff } from '../agentToolDiff'
 
 export type JsonRecord = Json
 
@@ -100,7 +95,7 @@ function cloneState(state: MapState): MapState {
   }
 }
 
-function recordItem(state: MapState, item: V2Item): void {
+export function recordItem(state: MapState, item: V2Item): void {
   const id = scalarText(item.id)
   if (!id) return
   if (!Object.hasOwn(state.items, id)) state.order.push(id)
@@ -536,202 +531,4 @@ export function mapPiEvent(event: unknown, ctx: MapContext, inputState: MapState
       break
   }
   return { notifications: out, state }
-}
-
-/** pi 会话线程：字段名补齐为 v2，但归属标为 pi，不冒充 codex/claude。 */
-/** config 为会话最近一次的模型（provider/id）与思考档位，供客户端恢复该会话的选择。 */
-export function piThread(
-  meta: SessionMeta & { sessionFile?: string },
-  turns: Json[] = [],
-  config: { model: string | null; thinkingLevel: string | null } = { model: null, thinkingLevel: null },
-): Json {
-  return {
-    ...buildThread(meta, { modelProvider: 'pi', cliVersion: 'pi-rpc' }, turns, {
-      model: config.model,
-      reasoningEffort: config.thinkingLevel,
-    }),
-    path: meta.ephemeral ? null : meta.sessionFile ?? null,
-  }
-}
-
-function textEcho(source: string): Json[] {
-  const { text, files } = piUserText(source)
-  return [
-    ...(text.trim() ? [{ type: 'text', text, text_elements: [] }] : []),
-    ...files.map((path) => ({ type: 'mention', name: path.split(/[\\/]/).pop() || path, path })),
-  ]
-}
-
-export function userEcho(content: unknown): Json[] {
-  if (typeof content === 'string') return textEcho(content)
-  const out: Json[] = []
-  if (!Array.isArray(content)) return out
-  for (const raw of content) {
-    const block = asRecord(raw)
-    if (!block) continue
-    if (block.type === 'text') {
-      out.push(...textEcho(scalarText(block.text)))
-    } else if (block.type === 'image') {
-      const mimeType = scalarText(block.mimeType) || 'image/png'
-      out.push({ type: 'image', url: `data:${mimeType};base64,${scalarText(block.data)}` })
-    }
-  }
-  return out
-}
-
-export interface HistoryResult {
-  thread: Json
-  turns: Json[]
-  items: V2Item[]
-}
-
-export type UserMessageIdentity = { id: string; clientId: string | null; steering?: SteerPlacement }
-
-export function parsePiSteer(value: unknown): UserMessageIdentity | undefined {
-  const entry = asRecord(value)
-  if (isSteerPlacement(entry?.steering) && typeof entry.id === 'string') {
-    return { id: entry.id, clientId: scalarText(entry.clientId) || null, steering: entry.steering }
-  }
-}
-
-/** get_messages 的完整历史 → v2 thread；按带文本或图片的用户消息切分 turns。 */
-export function messagesToThread(
-  meta: SessionMeta,
-  messages: unknown[],
-  userItemIds?: ReadonlyMap<string, UserMessageIdentity | null>,
-): HistoryResult {
-  const state = emptyMapState()
-  type OpenTurn = { id: string; itemIds: string[]; error?: string; interrupted?: boolean }
-  const open: OpenTurn[] = []
-  let current: OpenTurn | null = null
-  const ctxFor = (turnId: string): MapContext => ({
-    threadId: meta.id,
-    turnId,
-    cwd: meta.cwd,
-  })
-  const uniqueUserIds = new Map<string, UserMessageIdentity | null>()
-  if (userItemIds?.size) {
-    for (const raw of messages) {
-      const message = asRecord(raw)
-      if (message?.role !== 'user') continue
-      const timestamp = finite(message.timestamp)
-      if (timestamp === null) continue
-      const key = String(timestamp)
-      const identity = userItemIds.get(key)
-      // 时间戳相同的原生消息会各自保留，避免把两次发送合成一条。
-      if (identity) uniqueUserIds.set(key, uniqueUserIds.has(key) ? null : identity)
-    }
-  }
-
-  for (let index = 0; index < messages.length; index++) {
-    const message = asRecord(messages[index])
-    if (!message) continue
-    const role = scalarText(message.role)
-    // 系统消息、扩展消息等非 v2 展示角色跳过。
-    const standalone = role === 'compactionSummary' || role === 'bashExecution'
-    if (role !== 'user' && role !== 'assistant' && role !== 'toolResult' && !standalone) continue
-    const echo = role === 'user' ? userEcho(message.content) : []
-    if (role === 'user' && echo.length === 0) continue
-    const timestamp = role === 'user' ? finite(message.timestamp) : null
-    const identity = timestamp === null ? null : uniqueUserIds.get(String(timestamp))
-    if (!current || (role === 'user' && identity?.steering !== 'currentTurn')) {
-      current = { id: `turn-${meta.id}-${index}`, itemIds: [] }
-      open.push(current)
-    }
-    const ctx = ctxFor(current.id)
-    const before = state.order.length
-    if (role === 'user') {
-      const item = userMessageContentItem(identity?.id ?? `${current.id}-user`, echo, identity?.clientId)
-      if (identity?.steering) item.steering = identity.steering
-      recordItem(state, item)
-      current.itemIds.push(scalarText(item.id))
-      continue
-    }
-    // 压缩与直接执行的命令归入当前轮：分叉按"除首轮外每轮以用户消息开头"定位边界。
-    if (standalone) {
-      const id = `${current.id}-item-${++state.nextItem}`
-      let item: V2Item = { type: 'contextCompaction', id, status: 'completed' }
-      if (role === 'bashExecution') {
-        const exitCode = finite(message.exitCode) ?? (message.cancelled === true ? 1 : 0)
-        item = commandExecutionItem(id, {
-          command: scalarText(message.command),
-          cwd: meta.cwd,
-          status: exitCode === 0 && message.cancelled !== true ? 'completed' : 'failed',
-          output: scalarText(message.output),
-          exitCode,
-        })
-      }
-      recordItem(state, item)
-      current.itemIds.push(id)
-      continue
-    }
-    if (role === 'assistant') {
-      const blocks = Array.isArray(message.content) ? message.content : []
-      for (let blockIndex = 0; blockIndex < blocks.length; blockIndex++) {
-        const block = asRecord(blocks[blockIndex])
-        if (!block) continue
-        const type = scalarText(block.type)
-        const id = `${current.id}-item-${++state.nextItem}`
-        let item: V2Item | null = null
-        if (type === 'text') item = agentMessageItem(id, scalarText(block.text))
-        else if (type === 'thinking') item = reasoningItem(id, scalarText(block.thinking))
-        else if (type === 'toolCall') {
-          const toolCallId = scalarText(block.id) || `${current.id}-tool-${blockIndex}`
-          item = piToolItem(id, scalarText(block.name) || 'tool', block.arguments ?? {}, meta.cwd)
-          state.toolItems[toolCallId] = item
-        }
-        if (item) {
-          recordItem(state, item)
-          current.itemIds.push(id)
-        }
-      }
-      state.totalUsage = addUsage(state.totalUsage, message.usage)
-      // 出错的回复（如上游 429）没有内容块；不记下原因的话历史里只剩用户消息，看不出发生了什么。
-      // pi 自动重试成功后以最后一条为准。用户中断的回复可能带 errorMessage，不算失败。
-      current.interrupted = message.stopReason === 'aborted'
-      if (!current.interrupted && (message.stopReason === 'error' || message.errorMessage)) {
-        current.error = scalarText(message.errorMessage) || 'pi assistant 消息出错'
-      } else {
-        delete current.error
-      }
-      continue
-    }
-    // toolResult：把对应 tool item 标为完成，不再额外产生 item。
-    const toolCallId = scalarText(message.toolCallId)
-    const existing = state.toolItems[toolCallId]
-    if (existing) {
-      const completed: V2Item = { ...existing, status: message.isError === true ? 'failed' : 'completed' }
-      if (completed.type === 'commandExecution') {
-        completed.aggregatedOutput = contentText(message.content)
-        completed.exitCode = message.isError === true ? 1 : 0
-      }
-      state.toolItems[toolCallId] = completed
-      recordItem(state, completed)
-    }
-    for (const id of state.order.slice(before)) current.itemIds.push(id)
-  }
-
-  const turns: Json[] = open.map((turn) => {
-    // 中断时没拿到结果的工具不会再有结果，避免一直显示运行中。
-    if (turn.interrupted) {
-      for (const id of turn.itemIds) {
-        const item = state.items[id]
-        if (item?.status === 'inProgress') state.items[id] = { ...item, status: 'failed' }
-      }
-    }
-    return buildTurn(
-      turn.id,
-      turn.itemIds.map((id) => state.items[id]).filter(isRecord),
-      turn.interrupted ? 'interrupted' : turn.error ? 'failed' : 'completed',
-      turn.error ?? null,
-      'history',
-    )
-  })
-  const items = state.order.map((id) => state.items[id]).filter(isRecord)
-  return { thread: piThread(meta, turns), turns, items }
-}
-
-/** 无历史时的最小线程（未知 threadId 的 thread/read 兜底）。 */
-export function emptyThread(meta: SessionMeta): Json {
-  return piThread(meta)
 }

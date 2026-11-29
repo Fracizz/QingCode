@@ -164,6 +164,17 @@ try {
   } elseif ($base -ne (node ./scripts/qn-release-version.mjs base $base) -or $LASTEXITCODE -ne 0) {
     throw 'The release version must be 0.2.0 or later'
   }
+  if ($channel -eq 'beta' -and $base -in $packages.Version) {
+    if ($env:QN_PACKAGE_BASE_VERSION) { throw 'Choose a base version newer than the stable release' }
+    $stableVersion = [version]$base
+    $base = if ($stableVersion.Build -lt 99) {
+      [version]::new($stableVersion.Major, $stableVersion.Minor, $stableVersion.Build + 1).ToString()
+    } elseif ($stableVersion.Minor -lt 99) {
+      [version]::new($stableVersion.Major, $stableVersion.Minor + 1, 0).ToString()
+    } else {
+      [version]::new($stableVersion.Major + 1, 0, 0).ToString()
+    }
+  }
   $version = $base
   if ($channel -eq 'beta') {
     $number = [long]$betaHistory[$base] + 1

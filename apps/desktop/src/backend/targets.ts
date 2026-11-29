@@ -1,6 +1,6 @@
 import type { AgentKind } from '../shared/backendApi'
 import { join } from 'node:path'
-import type { DirectTarget, SshTarget, Target, TargetProbe, TargetState } from '../shared/backendApi'
+import type { SshTarget, Target, TargetProbe, TargetState } from '../shared/backendApi'
 import { loadTargetSecret, updateTargetSecret } from './credentials'
 import { HostKeyGate, type HostKeyDecider } from './hostKeyGate'
 import { connectDirectTarget } from './directTarget'
@@ -8,6 +8,7 @@ import { connectLocalTarget } from './localTarget'
 import { redactToken } from './remoteCommands'
 import { RouterError } from './router'
 import { ServerClientError } from './serverClient'
+import { connectSshWithFallback } from './sshFallback'
 import { connectSshTarget, runRemoteServerCommands, testSshTarget } from './sshTarget'
 import { withTargetMutation } from './targetStore'
 import type {
@@ -46,24 +47,9 @@ export interface TargetManagerOptions {
   gate?: HostKeyDecider
 }
 
-// SSH 目标开了直连加速时，直连只给较短的时间；不通就回退 SSH，避免每次重连都卡满默认超时。
-const DIRECT_FALLBACK_TIMEOUT_MS = 5_000
 const STARTUP_CONNECT_TIMEOUT_MS = 60_000
-// 给已有直连预留 TLS 连接和 daemon 握手的时间。
-const STARTUP_SSH_TIMEOUT_MS = 40_000
 
-/** SSH 目标上的直连配置换算成直连目标形状，复用 connectDirectTarget。 */
-export function directViewOf(target: SshTarget): DirectTarget | null {
-  if (!target.direct) return null
-  return {
-    id: target.id,
-    kind: 'direct',
-    name: target.name,
-    host: target.direct.host,
-    port: target.direct.port,
-    fingerprint: target.direct.fingerprint,
-  }
-}
+export { directViewOf } from './sshFallback'
 
 interface ReadyWaiter {
   resolve(): void
@@ -445,7 +431,17 @@ export class TargetManager {
             appVersion: this.options.appVersion,
             ...(forceReplace ? { forceReplace, signal } : {}),
           })
-        : await this.openSsh(session, hooks, signal, forceReplace)
+        : await connectSshWithFallback({
+            target: session.target,
+            credentials: session.credentials,
+            hooks,
+            userData: this.options.userData,
+            resourcesPath: this.options.resourcesPath,
+            appVersion: this.options.appVersion,
+            gate: this.gate,
+            signal,
+            ...(forceReplace ? { forceReplace } : {}),
+          }, this.createSsh, this.createDirect)
 
       if (!isCurrent()) {
         link.close()
@@ -492,89 +488,6 @@ export class TargetManager {
     } catch (err) {
       if (!isCurrent() || session.retryTimer) return
       this.handleFailure(session, err, !signal)
-    }
-  }
-
-  private async openSsh(session: Session, hooks: LinkHooks, signal?: AbortSignal, forceReplace = false): Promise<TargetLink> {
-    const target = session.target as SshTarget
-    const view = directViewOf(target)
-    const token = session.credentials.directToken
-    const ssh = (sshSignal = signal) => this.createSsh({
-      target,
-      credentials: session.credentials,
-      hooks: sshSignal ? {
-        ...hooks,
-        onState: (state, detail) => { if (!sshSignal.aborted) hooks.onState(state, detail) },
-        onClose: (err) => { if (!sshSignal.aborted) hooks.onClose(err) },
-      } : hooks,
-      userData: this.options.userData,
-      resourcesPath: this.options.resourcesPath,
-      appVersion: this.options.appVersion,
-      gate: signal && !forceReplace ? { verify: (host, port, fingerprint) => this.gate.verify(host, port, fingerprint, false) } : this.gate,
-      signal: sshSignal,
-      ...(forceReplace ? { forceReplace } : {}),
-    })
-    if (forceReplace) return ssh()
-    if (view && token) {
-      const direct = () => this.createDirect({
-        target: view,
-        token,
-        hooks,
-        appVersion: this.options.appVersion,
-        connectTimeoutMs: DIRECT_FALLBACK_TIMEOUT_MS,
-        signal,
-      })
-      // 只有 SSH 能部署 Server，启动恢复时优先走 SSH；更新遇阻时仍可使用已有直连。
-      if (signal) {
-        try {
-          return await this.openStartupSsh(ssh, signal)
-        } catch (err) {
-          signal.throwIfAborted()
-          const failure = `SSH 更新未完成（${describe(err)}）`
-          hooks.onState('connecting', `${failure}，正在尝试直连`)
-          try {
-            const link = await direct()
-            link.notice = `${failure}，已通过直连连接`
-            return link
-          } catch (directError) {
-            throw new Error(`${failure}，直连也失败（${describe(directError)}）`)
-          }
-        }
-      }
-      try {
-        return await direct()
-      } catch (err) {
-        hooks.onState('connecting', `直连不可用（${describe(err)}），改用 SSH`)
-      }
-    }
-    return ssh()
-  }
-
-  private async openStartupSsh(ssh: (signal: AbortSignal) => Promise<TargetLink>, startupSignal: AbortSignal): Promise<TargetLink> {
-    const controller = new AbortController()
-    const signal = AbortSignal.any([startupSignal, controller.signal])
-    signal.throwIfAborted()
-    const timer = setTimeout(() => controller.abort(new Error('SSH 更新或连接超时')), STARTUP_SSH_TIMEOUT_MS)
-    let abort!: () => void
-    const stopped = new Promise<never>((_, reject) => {
-      abort = () => reject(signal.reason)
-      signal.addEventListener('abort', abort, { once: true })
-    })
-    try {
-      const pending = ssh(signal).then((link) => {
-        if (signal.aborted) {
-          link.close()
-          signal.throwIfAborted()
-        }
-        return link
-      })
-      return await Promise.race([pending, stopped])
-    } catch (err) {
-      controller.abort(err)
-      throw err
-    } finally {
-      clearTimeout(timer)
-      signal.removeEventListener('abort', abort)
     }
   }
 

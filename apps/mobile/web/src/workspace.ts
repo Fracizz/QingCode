@@ -1,46 +1,25 @@
-import { isActiveThread, isThreadOutcome, sessionStatus, t, type MobileServerCall } from '@qn/codex-client'
+import { isActiveThread, isThreadOutcome, type MobileServerCall } from '@qn/codex-client'
 import { create } from 'zustand'
-import { archivedThreadKey, sessionKey } from './agents'
+import { sessionKey } from './agents'
 import { getGateway, serverRpc } from './client'
 import { reorder } from './sortable'
-import { byCreatedAt, parseProjects, parseStoredRecord, type ThreadSummary } from './state'
+import { parseProjects, parseStoredRecord } from './state'
 import { onServerEvt, onThreadArchived, useApp } from './store'
 import { parseUnreadChange, unreadKeysFromList, unreadThreadKey } from './unread'
-import type { AgentKind, Project, Target } from './types'
+import type { AgentKind, Project } from './types'
+import {
+  parsePreferences, preferenceKey, recentThreadStatus, visibleWorkspaceThreads, workspaceProjectKey,
+  workspaceThreadKey, type ThreadPreference, type WorkspacePreferences, type WorkspaceTab, type WorkspaceThread,
+} from './workspaceModel'
 
-export type WorkspaceTab = 'sessions' | 'projects' | 'usage' | 'connections'
-type WorkspaceTabTap = { tab: WorkspaceTab; at: number }
+export { closeTopSheet, registerBackHandler } from './backStack'
+export {
+  applyGroupOrder, displayPath, filterProjects, groupWorkspaceThreads, isWorkspaceTabDoubleTap, orderWorkspaceProjects,
+  orderWorkspaceThreads, pinnedFirst, recentThreadStatus, stickyGroupOrder, threadPreferenceKey, threadPreviewLine, visibleWorkspaceThreads,
+  workspaceGroupKey, workspaceProjectKey, workspaceThreadKey, type WorkspaceTab, type WorkspaceThread,
+} from './workspaceModel'
 
-export function isWorkspaceTabDoubleTap(previous: WorkspaceTabTap | null, current: WorkspaceTabTap): boolean {
-  if (!previous || previous.tab !== current.tab) return false
-  const elapsed = current.at - previous.at
-  return elapsed >= 0 && elapsed <= 350
-}
-
-export type WorkspaceThread = ThreadSummary & {
-  targetId: string
-  projectId: string
-  unread?: boolean
-}
 type ProjectList = { items: Project[]; loading: boolean; error: boolean; loaded: boolean }
-type WorkspaceGroup = { project: Project; threads: WorkspaceThread[] }
-type ThreadPreference = { title?: string; pinned?: boolean }
-type WorkspacePreferences = {
-  fp: string
-  threads: Record<string, ThreadPreference>
-  projectOrders: Record<string, string[]>
-  /** 置顶项目的键（workspaceProjectKey），越靠前越晚置顶；旧数据没有此字段。 */
-  pinnedProjects?: string[]
-  /** 会话页收起了会话列表的项目键（workspaceProjectKey）；旧数据没有此字段。 */
-  collapsedProjects?: string[]
-  /** 会话页长按拖动后的项目分组顺序（workspaceProjectKey）；旧数据没有此字段。 */
-  groupOrder?: string[]
-  /** 长按拖动后的会话顺序：项目键 → 会话偏好键（threadPreferenceKey）；旧数据没有此字段。 */
-  threadOrders?: Record<string, string[]>
-}
-
-export const threadPreferenceKey = (targetId: string, agent: AgentKind, threadId: string) => JSON.stringify([targetId, agent, threadId])
-const preferenceKey = (thread: Pick<WorkspaceThread, 'targetId' | 'agent' | 'id'>) => threadPreferenceKey(thread.targetId, thread.agent, thread.id)
 
 export function useWorkspacePreferences() {
   const activeId = useApp((state) => state.activeId)
@@ -54,148 +33,6 @@ export function useWorkspacePreferences() {
 const STORE_KEY = 'workspace.sessions'
 const MAX_SESSIONS = 100
 const defaultProjects: ProjectList = { items: [], loading: false, error: false, loaded: false }
-const stack: Array<() => void> = []
-
-export function registerBackHandler(close: () => void): () => void {
-  stack.push(close)
-  return () => {
-    const index = stack.lastIndexOf(close)
-    if (index >= 0) stack.splice(index, 1)
-  }
-}
-
-export function closeTopSheet(): boolean {
-  const close = stack.at(-1)
-  if (!close) return false
-  close()
-  return true
-}
-
-export function workspaceThreadKey(thread: Pick<WorkspaceThread, 'targetId' | 'projectId' | 'agent' | 'id'>): string {
-  return JSON.stringify([thread.targetId, thread.projectId, thread.agent, thread.id])
-}
-
-export function visibleWorkspaceThreads(threads: WorkspaceThread[], desktopId: string | null, archived: Record<string, true>): WorkspaceThread[] {
-  return desktopId ? threads.filter((thread) => !archived[archivedThreadKey(desktopId, thread.targetId, thread)]) : threads
-}
-
-export function filterProjects(projects: Project[], targets: Target[], query: string, targetId: string | null = null): Project[] {
-  const scoped = targetId === null ? projects : projects.filter((project) => project.targetId === targetId)
-  const needle = query.trim().toLocaleLowerCase()
-  if (!needle) return scoped
-  const byId = new Map(targets.map((target) => [target.id, target]))
-  return scoped.filter((project) => {
-    const target = byId.get(project.targetId)
-    const host = target?.kind === 'direct' ? t('直连 {host}', { host: target.host })
-      : target?.kind === 'ssh' ? t('远端 {host}', { host: target.host }) : undefined
-    return [project.name, project.path, target?.name, host]
-      .some((value) => value?.toLocaleLowerCase().includes(needle))
-  })
-}
-
-/** 会话固定按创建时间从新到旧排列（置顶除外），不随运行状态或新结果自动重排。 */
-export function groupWorkspaceThreads(
-  threads: WorkspaceThread[], projects: Project[], query: string, preferences?: WorkspacePreferences,
-): WorkspaceGroup[] {
-  const needle = query.trim().toLocaleLowerCase()
-  const groups = new Map<string, WorkspaceGroup>()
-  const byId = new Map(projects.map((project) => [JSON.stringify([project.targetId, project.id]), project]))
-  for (const entry of [...threads].sort(byCreatedAt)) {
-    const title = preferences?.threads[preferenceKey(entry)]?.title
-    const thread = title ? { ...entry, title } : entry
-    const key = JSON.stringify([thread.targetId, thread.projectId])
-    const project = byId.get(key)
-    if (!project) continue
-    if (needle && ![thread.title, thread.preview, thread.agent, project.name, project.path].some((value) => value.toLocaleLowerCase().includes(needle))) continue
-    const group = groups.get(key)
-    if (group) group.threads.push(thread)
-    else groups.set(key, { project, threads: [thread] })
-  }
-  return [...groups.values()].map((group) => ({
-    ...group,
-    threads: orderWorkspaceThreads(group.threads, preferences?.threadOrders?.[workspaceProjectKey(group.project)])
-      .sort((a, b) => Number(Boolean(preferences?.threads[preferenceKey(b)]?.pinned)) - Number(Boolean(preferences?.threads[preferenceKey(a)]?.pinned))),
-  }))
-}
-
-/**
- * 按拖动保存的顺序排列会话；没排过的（多为新会话）保持原有顺序排在最前，
- * 这样新建的会话仍出现在顶部，已排好的会话不会被挤乱。
- */
-export function orderWorkspaceThreads<T extends Pick<WorkspaceThread, 'targetId' | 'agent' | 'id'>>(threads: readonly T[], order: readonly string[] = []): T[] {
-  if (!order.length) return [...threads]
-  const rank = new Map(order.map((key, index) => [key, index]))
-  const rankOf = (thread: T) => rank.get(preferenceKey(thread)) ?? -1
-  return [...threads].sort((a, b) => rankOf(a) - rankOf(b))
-}
-
-export function workspaceProjectKey(project: Pick<Project, 'targetId' | 'id'>): string {
-  return JSON.stringify([project.targetId, project.id])
-}
-
-export function workspaceGroupKey(group: WorkspaceGroup): string {
-  return workspaceProjectKey(group.project)
-}
-
-/** 置顶项目排在最前（按置顶列表顺序），其余保持原顺序。 */
-export function pinnedFirst<T>(items: readonly T[], pinned: readonly string[] | undefined, keyOf: (item: T) => string): T[] {
-  if (!pinned?.length) return [...items]
-  const rank = new Map(pinned.map((key, index) => [key, index]))
-  const top = items.filter((item) => rank.has(keyOf(item))).sort((a, b) => rank.get(keyOf(a))! - rank.get(keyOf(b))!)
-  return [...top, ...items.filter((item) => !rank.has(keyOf(item)))]
-}
-
-/**
- * 项目分组的固定顺序：已出现过的项目保持原位，不随会话状态变化上下跳；
- * 新出现的项目按当前顺序插到最前。暂时被搜索过滤掉的项目也保留位置，清空搜索后回到原处。
- */
-export function stickyGroupOrder(fresh: readonly string[], previous: readonly string[]): string[] {
-  const known = new Set(previous)
-  const added = fresh.filter((key) => !known.has(key))
-  return added.length ? [...added, ...previous] : [...previous]
-}
-
-/** 按 groupOrder 固定项目分组顺序；不在其中的分组排在最前。 */
-export function applyGroupOrder(groups: WorkspaceGroup[], groupOrder: readonly string[]): WorkspaceGroup[] {
-  if (!groupOrder.length) return groups
-  const groupRank = new Map(groupOrder.map((key, index) => [key, index]))
-  const groupRankOf = (group: WorkspaceGroup) => groupRank.get(workspaceGroupKey(group)) ?? -1
-  return [...groups].sort((a, b) => groupRankOf(a) - groupRankOf(b))
-}
-
-export function orderWorkspaceProjects(projects: Project[], ids: string[] = []): Project[] {
-  const order = new Map(ids.map((id, index) => [id, index]))
-  return [...projects].sort((a, b) => (order.get(a.id) ?? order.size) - (order.get(b.id) ?? order.size))
-}
-
-function parsePreferences(raw: unknown): WorkspacePreferences | undefined {
-  if (!raw || typeof raw !== 'object') return
-  const value = raw as Partial<WorkspacePreferences>
-  if (typeof value.fp !== 'string') return
-  const threads = Object.fromEntries(Object.entries(value.threads ?? {}).flatMap(([key, item]) => {
-    if (!item || typeof item !== 'object') return []
-    const title = typeof item.title === 'string' ? item.title : undefined
-    return title || item.pinned === true ? [[key, { title, pinned: item.pinned === true }]] : []
-  }))
-  const projectOrders = Object.fromEntries(Object.entries(value.projectOrders ?? {}).flatMap(([key, order]) =>
-    Array.isArray(order) ? [[key, [...new Set(order.filter((id) => typeof id === 'string'))]]] : []))
-  const pinnedProjects = Array.isArray(value.pinnedProjects)
-    ? [...new Set(value.pinnedProjects.filter((key) => typeof key === 'string'))] : []
-  const collapsedProjects = Array.isArray(value.collapsedProjects)
-    ? [...new Set(value.collapsedProjects.filter((key) => typeof key === 'string'))] : []
-  const threadOrders = Object.fromEntries(Object.entries(value.threadOrders ?? {}).flatMap(([key, order]) =>
-    Array.isArray(order) ? [[key, [...new Set(order.filter((id) => typeof id === 'string'))]]] : []))
-  const groupOrder = Array.isArray(value.groupOrder)
-    ? [...new Set(value.groupOrder.filter((key) => typeof key === 'string'))] : []
-  return {
-    fp: value.fp, threads, projectOrders,
-    ...(groupOrder.length ? { groupOrder } : {}),
-    ...(pinnedProjects.length ? { pinnedProjects } : {}),
-    ...(collapsedProjects.length ? { collapsedProjects } : {}),
-    ...(Object.keys(threadOrders).length ? { threadOrders } : {}),
-  }
-}
-
 type WorkspaceState = {
   tab: WorkspaceTab
   setTab: (tab: WorkspaceTab) => void
@@ -694,28 +531,4 @@ export async function openWorkspaceThread(thread: WorkspaceThread, project: Proj
   const app = useApp.getState()
   if (!app.activeId) return false
   return app.openThread(thread.id, thread.agent, workspaceProject(project, app.activeId))
-}
-
-export function recentThreadStatus(thread: WorkspaceThread, view?: Parameters<typeof sessionStatus>[0]) {
-  return sessionStatus(view, thread.activity, thread.unread)
-}
-
-/**
- * 标题和摘要都可能由首条消息截断而来。两者互为前缀时隐藏重复的摘要。
- */
-export function threadPreviewLine(title: string, preview: string): string {
-  const squash = (value: string) => value.replace(/\s+/g, ' ').trim()
-  const withoutEllipsis = (value: string) => value.replace(/(?:\.\.\.|…)$/, '').trimEnd()
-  const body = squash(preview)
-  if (!body) return ''
-  const head = withoutEllipsis(squash(title))
-  const excerpt = withoutEllipsis(body)
-  return head && (body.startsWith(head) || (excerpt && head.startsWith(excerpt))) ? '' : body
-}
-
-/** 远端 Windows 路径可能以 `/D:/code/x` 形式返回；显示成用户熟悉的 `D:\code\x`，打开时仍用原始路径。 */
-export function displayPath(path: string): string {
-  const windows = /^\/?([A-Za-z]:)([\\\/].*)?$/.exec(path)
-  if (!windows) return path
-  return `${windows[1]!.toUpperCase()}${(windows[2] ?? '\\').replace(/\//g, '\\')}`
 }

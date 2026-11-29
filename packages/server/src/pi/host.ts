@@ -4,7 +4,6 @@
  * pi 没有审批机制：这里绝不生成审批请求。扩展 UI 对话框作为提问交给用户，不代答。
  */
 import { randomUUID } from 'node:crypto'
-import { homedir } from 'node:os'
 import { isDeepStrictEqual } from 'node:util'
 import { AGENT_CAPABILITIES, classifyJsonRpc, type AgentCapabilities, type JsonRpcId } from '@qn/protocol'
 import {
@@ -25,14 +24,13 @@ import {
   scalarText,
   userMessageContentItem,
   type Json,
-  type SessionMeta,
   type V2Item,
   type V2Notification,
 } from '../agentV2'
-import { HistoryPageCache, listHistoryItems, listHistoryTurns } from '../historyPages'
+import { HistoryPageCache } from '../historyPages'
 import { redact } from '../log'
+import { assertTemporarySessionCanClose, setThreadArchived } from '../adapterSessions'
 import { ArchiveStore } from '../archiveStore'
-import { ModelCache } from '../agentModelCache'
 import { SteerHistoryStore } from '../steerHistory'
 import { VERSION } from '../version'
 import { nativeAgentCwd } from '../workspace/paths'
@@ -43,21 +41,22 @@ import {
   finishTurnNotifications,
   mapPiEvent,
   piContextTokenUsage,
-  messagesToThread,
-  parsePiSteer,
-  piThread,
-  userEcho,
   type MapResult,
   type MapState,
-  type UserMessageIdentity,
 } from './items'
 import { resolvePiExecutable, type PiExecutable } from './resolve'
 import { readVersionAsync } from '../versionProbe'
 import { PiRpcProcess, type PiRpcOptions, type RpcRecord } from './rpc'
-import { isPiLevel, parsePiModelKey, piModelList } from './models'
-import { listPiSessions, readPiSessionConfig, sameCwd, type PiSessionConfig, type PiSessionInfo } from './sessions'
+import { isPiLevel, parsePiModelKey } from './models'
+import { PiModelCatalog } from './modelCatalog'
+import { listPiSessions, sameCwd, type PiSessionInfo } from './sessions'
 import { piCommands, piSkills } from './skills'
 import { resolvePiPrompt } from './turnInput'
+import { userEcho } from './userText'
+import {
+  activeHistoryTurnIndex, historyTurnHasUserItem, messagesToThread, parsePiSteer, piThread, readPiMessages, readPiThread,
+  type PiHistorySession, type PiSessionMeta, type UserMessageIdentity,
+} from './history'
 
 export interface PiHostOptions {
   resolve?: (piPath?: string) => PiExecutable
@@ -67,15 +66,11 @@ export interface PiHostOptions {
   stateDir?: string
 }
 
-type PiSessionMeta = SessionMeta & { sessionFile?: string }
-
-interface PiSession {
-  meta: PiSessionMeta
+interface PiSession extends PiHistorySession {
   rpc: PiRpcProcess | null
   starting: Promise<PiRpcProcess> | null
   preparingTurn: boolean
   compacting: boolean
-  turnId: string | null
   /** pi 的运行从 agent_start 到 agent_settled，期间可能没有对应的客户端请求。 */
   runActive: boolean
   /** 正在停止的轮次，不再接受它的引导。 */
@@ -83,12 +78,7 @@ interface PiSession {
   pendingUserItem?: UserMessageIdentity
   pendingSteers: Map<string, { item: V2Item; turnId: string }>
   steering?: Promise<void>
-  userItemIds: Map<string, UserMessageIdentity | null>
-  state: MapState
   idleTimer: ReturnType<typeof setTimeout> | null
-  /** 当前进程已切到的模型（provider/id）与推理档位；进程重启后清空。 */
-  model?: string
-  thinkingLevel?: string
 }
 
 interface OpenDialog {
@@ -98,19 +88,6 @@ interface OpenDialog {
   /** 发起时所属的轮次；轮次结束时一并撤掉。 */
   turnId: string | null
   timer: ReturnType<typeof setTimeout> | null
-}
-
-function historyTurnHasUserItem(turn: Json, itemId: string): boolean {
-  return Array.isArray(turn.items) && turn.items.some((item) => asRecord(item)?.id === itemId)
-}
-
-function activeHistoryTurnIndex(session: PiSession, turns: readonly Json[]): number {
-  if (!session.turnId) return -1
-  const openingUser = session.state.order.find((id) => {
-    const item = session.state.items[id]
-    return item?.type === 'userMessage' && item.steering !== 'currentTurn'
-  })
-  return openingUser ? turns.findIndex((turn) => historyTurnHasUserItem(turn, openingUser)) : -1
 }
 
 const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60 * 1000
@@ -140,12 +117,7 @@ export class PiHost extends JsonRpcAgentHost {
   private readonly archives: ArchiveStore
   private counter = 0
   private readonly dialogs = new Map<JsonRpcId, OpenDialog>()
-  private readonly modelCache: ModelCache
-  private modelListRequest: Promise<Json> | null = null
-  private modelProbe: PiRpcProcess | null = null
-  private modelProbeRequest: Promise<Json> | null = null
-  private startupModels: Json | null = null
-  private modelProbeRetryAt = 0
+  private readonly models: PiModelCatalog
   // 按 cwd 缓存最近一次取到的技能，进程空闲关闭后仍可选择
   private readonly cachedSkills = new Map<string, Json[]>()
 
@@ -158,7 +130,9 @@ export class PiHost extends JsonRpcAgentHost {
     this.idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS
     this.steerHistory = new SteerHistoryStore(options.stateDir, 'pi', parsePiSteer, (msg) => this.hub.log(msg))
     this.archives = new ArchiveStore(options.stateDir, 'pi', (msg) => this.hub.log(msg))
-    this.modelCache = new ModelCache(options.stateDir, 'pi', (msg) => this.hub.log(msg))
+    this.models = new PiModelCatalog(options.stateDir, (message) => this.hub.log(message), () => {
+      if (this.opened) this.notify({ method: 'qingcode/models/updated', params: {} })
+    }, options.createRpc)
   }
 
   /** codex.open {agent:'pi'} 的结果：能力字段让前端如实标注无审批、无额度。 */
@@ -213,11 +187,7 @@ export class PiHost extends JsonRpcAgentHost {
 
   protected closeAgent(): void {
     this.opened = false
-    this.modelProbe?.close()
-    this.modelProbe = null
-    this.modelProbeRequest = null
-    this.startupModels = null
-    this.modelProbeRetryAt = 0
+    this.models.close()
     this.historyPages.clear()
     for (const session of this.sessions.values()) {
       if (session.idleTimer) clearTimeout(session.idleTimer)
@@ -255,8 +225,7 @@ export class PiHost extends JsonRpcAgentHost {
         const threadId = scalarText(params.threadId)
         const session = this.sessions.get(threadId)
         if (!session) return { status: 'notLoaded' }
-        if (!session.meta.ephemeral) throw new AgentRpcError(-32602, '仅可结束临时会话')
-        if (session.turnId || session.preparingTurn) throw new AgentRpcError(-32602, '请先停止当前轮次')
+        assertTemporarySessionCanClose(session)
         this.closeRpc(session)
         this.forgetTemporary(threadId)
         return { status: 'unsubscribed' }
@@ -265,13 +234,8 @@ export class PiHost extends JsonRpcAgentHost {
         return this.threadList(params)
       case 'thread/archive':
       case 'thread/unarchive': {
-        const threadId = scalarText(params.threadId)
-        if (!threadId) throw new AgentRpcError(-32602, 'threadId 不能为空')
-        const archive = method === 'thread/archive'
-        // 广播与 Codex 同名的通知，同一目标上的电脑和手机都据此移出或恢复列表。
-        if (this.archives.set(threadId, archive)) {
-          this.notify({ method: archive ? 'thread/archived' : 'thread/unarchived', params: { threadId } })
-        }
+        const note = setThreadArchived(this.archives, params.threadId, method === 'thread/archive')
+        if (note) this.notify(note)
         return {}
       }
       case 'thread/start':
@@ -367,7 +331,7 @@ export class PiHost extends JsonRpcAgentHost {
     this.sessions.set(id, session)
     this.metas.set(id, session.meta)
     this.touch(session)
-    if (!ephemeral && session.rpc) void this.readModels(session.rpc, true)
+    if (!ephemeral && session.rpc) void this.models.read(session.rpc, this.pi?.path, true)
     return threadStartResult(session.meta)
   }
 
@@ -376,47 +340,12 @@ export class PiHost extends JsonRpcAgentHost {
     if (!threadId) throw new AgentRpcError(-32602, 'threadId 不能为空')
     const meta = await this.metaFor(threadId, typeof params.cwd === 'string' ? nativeAgentCwd(params.cwd) : undefined)
     const session = this.sessionFor(threadId, meta)
-    const metadataOnly = (method === 'thread/resume' && params.excludeTurns === true)
-      || (method === 'thread/read' && params.includeTurns === false)
-    const paged = method === 'thread/turns/list' || method === 'thread/items/list'
-    const config = paged ? undefined : sessionConfig(session)
-    if (metadataOnly) {
-      const status = session.turnId ? { type: 'active', activeFlags: [] } : { type: 'idle' }
-      return { thread: { ...piThread(meta, [], config), status, historyMode: 'paginated' } }
-    }
-    const load = async () => {
-      const rpc = await this.ensureRpc(session)
-      const messages = await this.readMessages(rpc)
-      const turns = messagesToThread(meta, messages, session.userItemIds).turns
-      // 用量只在轮次结束时推送，打开历史会话时向 pi 读一次当前上下文占用补上读数。
-      const lastTurnId = scalarText(asRecord(turns.at(-1))?.id)
-      if (!session.turnId && lastTurnId) void this.reportContextUsage(session, lastTurnId, null)
-      return turns
-    }
-    const saved = await (paged
-      ? this.historyPages.read(threadId, params.cursor != null || method === 'thread/items/list', load)
-      : load())
-    this.touch(session)
-    const turnId = session.turnId
-    const activeIndex = activeHistoryTurnIndex(session, saved)
-    // pi 会在轮次结束前将消息写入历史，当前轮只由实时轮次表示，避免把它作为已结束轮次分叉。
-    const history = activeIndex < 0 ? saved : saved.slice(0, activeIndex)
-    const turns = turnId ? [...history, buildTurn(turnId,
-      session.state.order.map((id) => session.state.items[id]).filter(isRecord), 'inProgress')]
-      : history
-    if (method === 'thread/turns/list') return listHistoryTurns(threadId, turns, params)
-    if (method === 'thread/items/list') return listHistoryItems(threadId, turns, params)
-    const thread = piThread(meta, turns, config)
-    return { thread: turnId ? { ...thread, status: { type: 'active', activeFlags: [] } } : thread }
-  }
-
-  private async readMessages(rpc: PiRpcProcess): Promise<unknown[]> {
-    const response = await rpc.command('get_messages')
-    const messages = asRecord(response.data)?.messages
-    if (response.success !== true || !Array.isArray(messages)) {
-      throw new AgentRpcError(-32603, '读取 pi 会话消息失败')
-    }
-    return messages
+    return readPiThread(method, params, threadId, meta, session, {
+      ensureRpc: () => this.ensureRpc(session),
+      pages: this.historyPages,
+      reportContextUsage: (turnId) => { void this.reportContextUsage(session, turnId, null) },
+      touch: () => this.touch(session),
+    })
   }
 
   private async threadFork(params: Json): Promise<Json> {
@@ -450,7 +379,7 @@ export class PiHost extends JsonRpcAgentHost {
       const branchSession = this.sessionFor(id, branch)
       branchSession.userItemIds = new Map(source.userItemIds)
       if ([...branchSession.userItemIds.values()].some((identity) => identity?.steering)) this.persistSteers(branchSession)
-      const messages = params.excludeTurns === true ? [] : await this.readMessages(rpc)
+      const messages = params.excludeTurns === true ? [] : await readPiMessages(rpc)
       const thread = messagesToThread(branch, messages, branchSession.userItemIds).thread
       this.notify({ method: 'thread/started', params: { thread } })
       return { ...threadStartResult(branch), thread }
@@ -460,7 +389,7 @@ export class PiHost extends JsonRpcAgentHost {
   }
 
   private async piForkEntry(rpc: PiRpcProcess, source: PiSession, turnId: string): Promise<string | undefined> {
-    const messages = await this.readMessages(rpc)
+    const messages = await readPiMessages(rpc)
     const turns = messagesToThread(source.meta, messages, source.userItemIds).turns
     const index = turns.findIndex((turn) => turn.id === turnId || historyTurnHasUserItem(turn, `${turnId}-user`))
     if (index < 0) throw new AgentRpcError(-32602, '在 pi 历史中找不到所选轮次')
@@ -610,90 +539,10 @@ export class PiHost extends JsonRpcAgentHost {
   private modelList(): Promise<Json> {
     for (const session of this.sessions.values()) {
       if (!session.meta.ephemeral && !session.starting && !session.meta.id.startsWith(PENDING_PREFIX) && session.rpc?.running) {
-        return this.readModels(session.rpc)
+        return this.models.list(this.pi, session.rpc)
       }
     }
-    const cached = this.modelCache.get(this.pi?.path)
-    if (cached && !isDeepStrictEqual(cached, piModelList([], {}))) return Promise.resolve(cached)
-    if (this.startupModels) return Promise.resolve(this.startupModels)
-    if (this.modelProbeRequest) return this.modelProbeRequest
-    if (!this.pi || Date.now() < this.modelProbeRetryAt) return Promise.resolve(piModelList([], {}))
-    return this.prepareModels(this.pi)
-  }
-
-  private prepareModels(pi: PiExecutable): Promise<Json> {
-    const options: PiRpcOptions = {
-      command: { command: pi.command, args: pi.args, shell: pi.shell },
-      cwd: homedir(),
-      // 启动时只读本机模型元数据，避免载入扩展、运行工具或连接服务。
-      extraArgs: ['--no-session', '--no-tools', '--no-extensions', '--offline'],
-      commandTimeoutMs: 10_000,
-      log: (message) => this.hub.log(message),
-    }
-    const rpc = this.options.createRpc?.(options) ?? new PiRpcProcess(options)
-    this.modelProbe = rpc
-    this.modelProbeRequest = Promise.resolve().then(async () => {
-      rpc.start()
-      const list = await this.queryModels(rpc)
-      const data = asRecord(list)?.data
-      if (this.modelProbe === rpc && Array.isArray(data) && data.length > 0) this.startupModels = list
-      // 同时开启的正式会话可能已经拿到包含扩展模型的完整结果。
-      const cached = this.modelCache.get(pi.path)
-      return cached && !isDeepStrictEqual(cached, piModelList([], {})) ? cached : list ?? piModelList([], {})
-    }).catch((err: unknown) => {
-      this.hub.log(`pi 启动时读取模型失败: ${redact(describe(err))}`) // i18n-ignore: 仅进日志
-      return this.modelCache.get(pi.path) ?? piModelList([], {})
-    }).finally(() => {
-      rpc.close()
-      if (this.modelProbe === rpc) {
-        this.modelProbe = null
-        this.modelProbeRequest = null
-        this.modelProbeRetryAt = Date.now() + 10_000
-      }
-    })
-    return this.modelProbeRequest
-  }
-
-  private readModels(rpc: PiRpcProcess, notify = false): Promise<Json> {
-    // 同一时刻多个客户端请求、会话启动只发一组 RPC。
-    const path = this.pi?.path
-    const previous = this.modelCache.get(path)
-    const visible = previous ?? this.startupModels ?? piModelList([], {})
-    this.modelListRequest ??= this.fetchModelList(rpc, path, previous).finally(() => {
-      this.modelListRequest = null
-    })
-    const task = this.modelListRequest
-    if (notify) void task.then((list) => {
-      if (this.opened && !isDeepStrictEqual(visible, list)) {
-        this.notify({ method: 'qingcode/models/updated', params: {} })
-      }
-    })
-    return task
-  }
-
-  private async fetchModelList(rpc: PiRpcProcess, path: string | undefined, previous: Json | null): Promise<Json> {
-    try {
-      const list = await this.queryModels(rpc)
-      if (list) {
-        if (!isDeepStrictEqual(previous, list)) this.modelCache.set(path, list)
-        return list
-      }
-    } catch (err) {
-      this.hub.log(`pi 模型表读取失败: ${redact(describe(err))}`) // i18n-ignore: 仅进日志
-    }
-    return previous ?? this.startupModels ?? piModelList([], {})
-  }
-
-  private async queryModels(rpc: PiRpcProcess): Promise<Json | null> {
-    const response = await rpc.command('get_available_models')
-    const models = asRecord(response.data)?.models
-    if (response.success !== true || !Array.isArray(models)) return null
-    if (models.length === 0) return piModelList([], {})
-    const state = asRecord((await rpc.command('get_state')).data) ?? {}
-    const levels = await rpc.command('get_available_thinking_levels')
-      .then((result) => asRecord(result.data)?.levels)
-      .catch(() => undefined)
-    return piModelList(models, { model: state.model, thinkingLevel: state.thinkingLevel, levels })
+    return this.models.list(this.pi)
   }
 
   private async compactThread(params: Json): Promise<Json> {
@@ -1064,7 +913,7 @@ export class PiHost extends JsonRpcAgentHost {
         }
       }
       if (!session.meta.ephemeral && !session.meta.id.startsWith(PENDING_PREFIX) && this.sessions.get(session.meta.id) === session) {
-        void this.readModels(rpc, true)
+        void this.models.read(rpc, this.pi?.path, true)
       }
       return rpc
     } catch (err) {
@@ -1160,13 +1009,6 @@ function mapPiEventSafe(
  * 会话的模型与思考档位：本进程已切换过的值最新，其次读会话文件里最后一次的记录。
  * 临时会话没有文件，返回空值由客户端沿用默认选择。
  */
-function sessionConfig(session: PiSession): PiSessionConfig {
-  const saved = session.meta.sessionFile && !session.meta.ephemeral
-    ? readPiSessionConfig(session.meta.sessionFile)
-    : { model: null, thinkingLevel: null }
-  return { model: session.model ?? saved.model, thinkingLevel: session.thinkingLevel ?? saved.thinkingLevel }
-}
-
 function threadStartResult(meta: PiSessionMeta): Json {
   return {
     thread: piThread(meta),

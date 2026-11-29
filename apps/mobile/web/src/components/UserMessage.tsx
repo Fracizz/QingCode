@@ -1,0 +1,120 @@
+import { Copy, FileText, Pencil } from 'lucide-react'
+import { useState } from 'react'
+import { editUserText, formatSkillText, splitSkillTokens, splitUserText, t, type ItemView, type UserInput } from '@qn/codex-client'
+import { copyWithFeedback } from '../clipboard'
+import { ImagePreviewGroup } from './ImageThumbnail'
+import { MessageActions } from './MessageActions'
+import { MessageImage } from './MessageMarkdown'
+import { Button, Dialog } from './ui'
+
+export type Resend = (text: string, attachments: UserInput[]) => Promise<boolean>
+
+/** 用户消息超过 8 行或 600 字时折叠（参考 Orca 手机版），粘贴的大段日志不再占满屏幕。 */
+export function isLongUserText(text: string): boolean {
+  return text.length > 600 || text.split('\n').length > 8
+}
+
+export function UserMessage({ item, onQuote, onResend, resendNote }: {
+  item: Extract<ItemView, { kind: 'user' }>
+  onQuote?: (text: string) => void
+  onResend?: Resend
+  resendNote?: string
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const [edit, setEdit] = useState<string | null>(null)
+  const [menu, setMenu] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const parsed = splitUserText(item.text, item.skills)
+  const body = formatSkillText(parsed.text, parsed.skills)
+  const files = [...new Set([...(item.files ?? []), ...parsed.files])]
+  const hasBody = Boolean(body)
+  const long = isLongUserText(body)
+  const attachments = item.inputExtras ?? []
+  const localImage = attachments.some((item) => item.type === 'localImage')
+  const revised = edit === null ? '' : editUserText(item.text, edit, item.skills)
+  // 与电脑版一致：不改内容也能提交，即原样重新发送。
+  const canSave = edit !== null && !localImage && Boolean(revised.trim() || attachments.length)
+  const startEdit = onResend ? () => { setFailed(false); setEdit(parsed.text) } : undefined
+
+  async function submit() {
+    if (!onResend || !canSave || saving) return
+    setSaving(true)
+    setFailed(false)
+    try {
+      if (await onResend(revised, attachments)) setEdit(null)
+      else setFailed(true)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="flex flex-col items-end">
+      {/* 说明引导何时被读取：本轮中途读到，或本轮结束后作为下一轮开场。 */}
+      {item.steering && <span className="mb-1 text-xs text-qn-muted">
+        {item.steering === 'nextTurn' ? t('引导 · 本轮结束后读取') : t('引导 · 已在本轮读取')}
+      </span>}
+      {/* 长按气泡或右键打开操作，已有选区时交给系统的文本菜单。 */}
+      <div className="qn-user-bubble" onContextMenu={(event) => {
+        if (window.getSelection()?.toString().trim()) return
+        event.preventDefault()
+        navigator.vibrate?.(10)
+        setMenu(true)
+      }}>
+        {files.length > 0 && <div className={`flex flex-wrap gap-1.5${hasBody ? ' mb-1' : ''}`}>
+          {files.map((path) => (
+            <span key={`f-${path}`} title={path} className="inline-flex max-w-full items-center gap-1 rounded-md bg-qn-bg px-2 text-xs leading-6 text-qn-muted">
+              <FileText size={12} className="shrink-0" aria-hidden /> <span className="truncate">{path.split(/[\\/]/).pop() || path}</span>
+            </span>
+          ))}
+        </div>}
+        {hasBody && <div className={`whitespace-pre-wrap break-words${long && !expanded ? ' line-clamp-8' : ''}`}>
+          {parsed.skills.length > 0 ? splitSkillTokens(body, parsed.skills.map((name) => ({ name }))).map(({ skill, text }, index) =>
+            skill ? <code key={index} className="qn-user-skill">{text}</code> : text) : body}
+        </div>}
+        {long && (
+          <button type="button" className="qn-fold-toggle" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>
+            {expanded ? t('收起') : t('展开全文')}
+          </button>
+        )}
+        {item.images && item.images.length > 0 && <div className="mt-1 flex flex-wrap gap-2">
+          <ImagePreviewGroup>
+            {item.images.map((url, index) => <MessageImage key={index} src={url} alt={t('附件图片 {index}', { index: index + 1 })} />)}
+          </ImagePreviewGroup>
+        </div>}
+      </div>
+      {/* 与电脑版一致：气泡下常驻复制、编辑；能否编辑由会话状态决定（运行中不可改）。长按仍打开完整菜单。 */}
+      {(parsed.text.trim() || startEdit) && (
+        <div className="qn-user-actions">
+          {parsed.text.trim() && (
+            <Button variant="ghost" className="qn-icon-button qn-user-action" aria-label={t('复制消息')}
+              onClick={() => void copyWithFeedback(parsed.text)}>
+              <Copy size={15} aria-hidden />
+            </Button>
+          )}
+          {startEdit && (
+            <Button variant="ghost" className="qn-icon-button qn-user-action" aria-label={t('编辑消息')} onClick={startEdit}>
+              <Pencil size={15} aria-hidden />
+            </Button>
+          )}
+        </div>
+      )}
+      <MessageActions text={item.text} onQuote={onQuote} hideTrigger open={menu} onOpenChange={setMenu} onEdit={startEdit} />
+      {edit !== null && (
+        <Dialog title={t('编辑并重发')} onClose={() => { if (!saving) setEdit(null) }}>
+          <form onSubmit={(event) => { event.preventDefault(); void submit() }}>
+            <textarea className="qn-input w-full resize-y" aria-label={t('修改消息')} rows={4} value={edit}
+              disabled={saving} onChange={(event) => setEdit(event.target.value)} />
+            {resendNote && <p className="mt-2 text-xs text-qn-muted">{resendNote}</p>}
+            {localImage && <p className="mt-2 text-xs text-qn-warn">{t('此消息含目标机本地图片，请在电脑上重发。')}</p>}
+            {failed && <p className="mt-2 text-xs text-qn-warn" role="status">{t('发送失败，修改已保留。')}</p>}
+            <Button type="submit" variant="primary" className="mt-3 w-full" disabled={!canSave || saving}>
+              {saving ? t('提交中…') : resendNote ? t('在新分支发送') : t('重新发送')}
+            </Button>
+          </form>
+        </Dialog>
+      )}
+    </div>
+  )
+}

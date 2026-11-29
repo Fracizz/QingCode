@@ -1,0 +1,283 @@
+import type { StoreApi } from 'zustand'
+import type {
+  ApprovalDecision, ApprovalView, CodexRpc, ConversationState, FileRewindResult, ItemView, RequestId,
+  SendMode, TrackedSteer, TurnOverrides, UserInput,
+} from '@qn/codex-client'
+import type { AgentKind } from '../../../shared/backendApi'
+import type { AccessAddress, AccessMemory, SessionAccessSelection } from '../features/access/accessModel'
+import { sessionKey, type AgentAvailability } from '../lib/agents'
+import type { Annotation } from '../lib/annotations'
+import type { BackendCodexTransport } from '../lib/codexTransport'
+import { nextCopyTitle, type ThreadSummary } from '../lib/threads'
+import type { PendingThreadMode } from './pendingQueue'
+
+export type TargetSession = {
+  key: string
+  targetId: string
+  agent: AgentKind
+  rpc: CodexRpc
+  transport: BackendCodexTransport
+  state: ConversationState
+  approvalSubmissions?: ReadonlyMap<RequestId, { threadId: string; token: symbol }>
+  threadsAwaitingResume: ReadonlySet<string>
+  opened: boolean
+  openedConfig: { directory: string | undefined; accessModes: boolean; ephemeralNoTools?: boolean; mcpStatus?: boolean } | null
+  opening: boolean
+  openError: string | null
+  openFailure: unknown
+  /** 最近一次 codex.open 失败的时间；自动探测在短时间内不再重试，避免每轮结束都重新拉起不可用的 Agent。 */
+  openFailedAt?: number | null
+  agentVersion: string | null
+  lastSeq: number | null
+}
+
+/** 草稿首条消息已发出、会话 id 还没返回时的侧栏占位。 */
+export type PendingDraftThread = { targetId: string; cwd: string | null; agent: AgentKind; title: string }
+
+type SendOptions = {
+  agent?: AgentKind
+  targetId?: string
+  threadId?: string
+  /** 完整输入（含图片/附件/技能）；不传则只发 text。 */
+  input?: UserInput[]
+  mode?: SendMode
+  onThreadCreated?: (threadId: string) => void
+  sideKey?: string
+  delegate?: boolean
+}
+
+export type ChatAddress = { targetId: string; agent: AgentKind; threadId: string }
+export type PendingUser = Extract<ItemView, { kind: 'user' }>
+
+export type PendingSend = {
+  id: number
+  text: string
+  input: UserInput[]
+  overrides: TurnOverrides
+  /** 排队的会话压缩：按队列顺序执行，不是发给 Agent 的消息。 */
+  compact?: boolean
+  sending?: boolean
+  error?: string
+}
+
+/** 已提交、还没确认送达的引导；queuedId 有值表示判定未送达、已放回队列。 */
+export type SteerRecord = TrackedSteer & {
+  chat: ChatAddress
+  message: Pick<PendingSend, 'text' | 'input' | 'overrides'>
+  accepted?: boolean
+  queuedId?: number
+}
+
+export function pendingSendKey({ targetId, agent, threadId }: ChatAddress): string {
+  return JSON.stringify([targetId, agent, threadId])
+}
+
+export type SideChatState = {
+  targetId: string
+  agent: AgentKind
+  cwd: string | null
+  parentThreadId: string
+  threadId: string | null
+  /** 排队消息创建的分支是持久会话，侧栏只是它的打开位置。 */
+  forked?: true
+  draft: string
+  annotations: Annotation[]
+  open: boolean
+  busy: boolean
+  ending?: boolean
+  firstMessage: string
+  expired: boolean
+  error: string | null
+}
+
+export function newSideChat({ targetId, agent, threadId }: ChatAddress, cwd: string | null): SideChatState {
+  return {
+    targetId, agent, cwd, parentThreadId: threadId, threadId: null,
+    draft: '', annotations: [], open: false, busy: false, firstMessage: '', expired: false, error: null,
+  }
+}
+
+export function currentChatKey(state: CodexState): string {
+  return JSON.stringify([state.currentTargetId, state.currentCwd, state.currentAgent, state.currentThreadId])
+}
+
+export function composerDraftKey(state: CodexState): string {
+  return state.currentThreadId === null
+    ? `draft:${state.composerDraftRevision}:${JSON.stringify([state.currentTargetId, state.currentCwd])}`
+    : currentChatKey(state)
+}
+
+export function currentSideChat(state: CodexState) {
+  return state.sideChats[currentChatKey(state)]
+}
+
+const noApprovals: readonly ApprovalView[] = []
+
+export function isMainChat(state: CodexState, { targetId, agent, threadId }: ChatAddress): boolean {
+  return state.currentTargetId === targetId && state.currentAgent === agent && state.currentThreadId === threadId
+}
+
+export function parentAddress(side: SideChatState): ChatAddress {
+  return { targetId: side.targetId, agent: side.agent, threadId: side.parentThreadId }
+}
+
+export function viewingThread(state: CodexState, chat: ChatAddress): boolean {
+  return isMainChat(state, chat) || Object.values(state.sideChats).some((side) =>
+    side.targetId === chat.targetId && side.agent === chat.agent && side.threadId === chat.threadId
+    && (!side.forked || (side.open && isMainChat(state, parentAddress(side)))),
+  )
+}
+
+export function openingAnotherChat(state: CodexState): boolean {
+  return !!state.openingThread && !isMainChat(state, state.openingThread)
+}
+
+/** 草稿态 threadId 为 null。 */
+type ViewAddress = { targetId: string; agent: AgentKind; threadId: string | null }
+
+/**
+ * 输入框里的 error 是全局字段，会跟着界面显示在任何对话上。
+ * 只有失败的对话仍在界面上时才写 error，否则改为短暂提示，避免报错串到别的对话。
+ */
+export function failureFor(state: CodexState, chat: ViewAddress, message: string): Partial<CodexState> {
+  const visible = state.currentTargetId === chat.targetId && state.currentAgent === chat.agent &&
+    state.currentThreadId === chat.threadId && !openingAnotherChat(state)
+  return visible ? { error: message } : { notice: message }
+}
+
+export function currentThreadApprovals(state: CodexState): readonly ApprovalView[] {
+  const { currentTargetId, currentAgent, currentThreadId } = state
+  if (!currentTargetId || !currentThreadId || openingAnotherChat(state)) return noApprovals
+  return state.sessions[sessionKey(currentTargetId, currentAgent)]?.state.threads[currentThreadId]?.pendingApprovals ?? noApprovals
+}
+
+export function currentSideApprovals(state: CodexState): readonly ApprovalView[] {
+  const side = currentSideChat(state)
+  if (!side?.open || side.expired || side.ending || !side.threadId || openingAnotherChat(state)) return noApprovals
+  return state.sessions[sessionKey(side.targetId, side.agent)]?.state.threads[side.threadId]?.pendingApprovals ?? noApprovals
+}
+
+type ThreadListScope = { targetId: string; cwd: string | null }
+type ThreadListState = ThreadListScope & { threads: ThreadSummary[]; loading: boolean; error: string | null }
+export type ThreadRemovalFailure = { message: string; notice?: true }
+
+export const threadListKey = ({ targetId, cwd }: ThreadListScope) => JSON.stringify([targetId, cwd])
+export const noThreads: ThreadSummary[] = []
+
+export function threadListFor(state: CodexState, targetId: string, cwd: string | null): ThreadListState | undefined {
+  return state.threadLists[threadListKey({ targetId, cwd })]
+}
+
+/** 该项目下正在创建的草稿会话；id 返回后由 rememberLocalThread 插入真实行，占位随之消失。 */
+export function pendingDraftFor(state: CodexState, targetId: string, cwd: string | null): PendingDraftThread | null {
+  const draft = state.sendingMessage?.draft
+  return draft && draft.targetId === targetId && draft.cwd === cwd ? draft : null
+}
+
+/** 会话所在目录：优先取已加载列表里的线程 cwd，找不到时用当前项目目录。 */
+export function threadCwd(state: CodexState, targetId: string, agent: AgentKind, threadId: string): string | null {
+  const thread = Object.values(state.threadLists)
+    .filter((list) => list.targetId === targetId)
+    .flatMap((list) => list.threads)
+    .find((item) => item.agent === agent && item.id === threadId)
+  return thread?.cwd || (state.currentTargetId === targetId ? state.currentCwd : null)
+}
+
+/** 分支会话的新标题：在该目标已加载的同 agent 会话里找同名系列，原会话不在列表里时不改名。 */
+export function forkedThreadTitle(state: CodexState, targetId: string, agent: AgentKind, sourceId: string): string | null {
+  const threads = Object.values(state.threadLists)
+    .filter((list) => list.targetId === targetId)
+    .flatMap((list) => list.threads)
+    .filter((thread) => thread.agent === agent)
+  const source = threads.find((thread) => thread.id === sourceId)
+  return source ? nextCopyTitle(source.title, threads.map((thread) => thread.title)) : null
+}
+
+export function currentThreads(state: CodexState): ThreadSummary[] {
+  return (state.currentTargetId && threadListFor(state, state.currentTargetId, state.currentCwd)?.threads) || noThreads
+}
+
+export type CodexState = {
+  sessions: Record<string, TargetSession>
+  agents: Record<string, Record<AgentKind, AgentAvailability>>
+  currentTargetId: string | null
+  currentCwd: string | null
+  currentThreadId: string | null
+  currentAgent: AgentKind
+  draftAgentExplicit: boolean
+  threadLists: Record<string, ThreadListState>
+  sending: boolean
+  /** draft：草稿首条消息正在创建会话（启动 Agent + thread/start），侧栏先显示占位行。 */
+  sendingMessage: { key: string; preview?: PendingUser; draft?: PendingDraftThread } | null
+  access: AccessMemory
+  composerDraftRevision: number
+  pendingSends: Record<string, PendingSend[]>
+  compacting: Record<string, true>
+  error: string | null
+  notice: string | null
+  sideChats: Record<string, SideChatState>
+  init: () => () => void
+  setContext: (targetId: string | null, cwd: string | null, refresh?: boolean) => void
+  ensureOpen: (targetId: string, agent?: AgentKind) => Promise<boolean>
+  /** force 为 true（用户点"重新检测"）时忽略失败冷却，重新打开所有 Agent。 */
+  probeAgents: (targetId: string, force?: boolean) => Promise<void>
+  refreshThreads: (scope?: ThreadListScope) => Promise<void>
+  listArchivedThreads: (targetId: string) => Promise<{ threads: ThreadSummary[]; error: string | null }>
+  restoreThread: (targetId: string, thread: ThreadSummary) => Promise<void>
+  /** 回到"新会话"草稿态（参考 Codex 的 New thread）：不立即建会话，发第一条消息时再创建，避免留下空会话。 */
+  startDraft: (agent?: AgentKind) => void
+  /** 草稿态下切换下一条消息使用的 Agent；已打开会话时 Agent 跟随会话，不可切换。 */
+  setDraftAgent: (agent: AgentKind) => void
+  setAccessMode: (address: AccessAddress, draftRevision: number, mode: SessionAccessSelection) => void
+  openThread: (threadId: string, agent?: AgentKind) => Promise<void>
+  loadEarlierHistory: (beforeApply: () => void) => Promise<void>
+  openingThread: ChatAddress | null
+  /** 返回是否成功提交；失败时调用方要把输入框内容还回去。 */
+  send: (text: string, options?: SendOptions) => Promise<boolean>
+  /** 修改已发送的消息后重发：支持回退的 Agent 在原会话截断历史，其他支持分支的 Agent 分出新会话。 */
+  sendRevision: (chat: ChatAddress, itemId: string, input: UserInput[]) => Promise<boolean>
+  /** 读取轮次外仍在运行的后台任务（重新打开会话或重连后）。 */
+  refreshBackgroundTasks: (chat: ChatAddress) => Promise<void>
+  stopBackgroundTask: (chat: ChatAddress, taskId: string) => Promise<boolean>
+  /** dryRun 为 false 会改写目标机文件，只能在用户确认后调用；失败时抛出。 */
+  rewindFiles: (chat: ChatAddress, turnId: string, dryRun: boolean) => Promise<FileRewindResult>
+  sendSide: (text: string, mode: SendMode) => Promise<void>
+  removePendingSend: (chat: ChatAddress, id: number) => void
+  retryPendingSend: (chat: ChatAddress) => void
+  /** 暂停该排队消息的自动发送并返回释放函数；消息正在发送或已被暂停时返回 null。 */
+  holdPendingSend: (chat: ChatAddress, id: number) => ((resume?: boolean) => void) | null
+  /** 修改排队消息正文，附件与技能保留；需先 holdPendingSend。 */
+  editPendingSend: (chat: ChatAddress, id: number, text: string) => boolean
+  /** 把排队消息补充到当前一轮；现在不能引导时消息留在队列。 */
+  steerPendingSend: (chat: ChatAddress, id: number) => Promise<boolean>
+  /** 插入：打断当前一轮后立即发送这条排队消息，其余消息继续排队。 */
+  interruptPendingSend: (chat: ChatAddress, id: number) => Promise<boolean>
+  /** 把排队消息移到新会话发送，并切换到新会话。 */
+  sendPendingInNewThread: (chat: ChatAddress, id: number, mode: PendingThreadMode) => Promise<boolean>
+  openSideChat: (quote?: string) => void
+  addSideAnnotation: (quote: string, comment: string) => void
+  editSideAnnotation: (id: string, quote: string) => void
+  removeSideAnnotation: (id: string) => void
+  restartSideChat: () => Promise<void>
+  endSideChat: (discardUnsent?: boolean) => Promise<void>
+  setSideDraft: (draft: string) => void
+  clearSideError: () => void
+  closeSideChat: () => void
+  interrupt: () => Promise<void>
+  compactConversation: () => Promise<boolean>
+  interruptSide: () => Promise<void>
+  respondApproval: (chat: ChatAddress, requestId: RequestId, decision: ApprovalDecision) => Promise<boolean>
+  /** 回答 Agent 的提问（item/tool/requestUserInput）；answers 为空对象表示跳过不答。 */
+  respondUserInput: (chat: ChatAddress, requestId: RequestId, answers: Record<string, string[]>) => Promise<boolean>
+  renameThread: (threadId: string, agent: AgentKind, name: string) => Promise<boolean>
+  archiveThread: (threadId: string, agent: AgentKind) => Promise<boolean>
+  archiveProjectThreads: (targetId: string, cwd: string, threads: readonly ThreadSummary[]) => Promise<Map<string, string>>
+  deleteThread: (threadId: string, agent: AgentKind) => Promise<boolean>
+  /** 分叉出新会话并切换过去。 */
+  /** lastTurnId：只分叉到该轮为止（含），用于"从这条回复分支"。 */
+  forkThread: (threadId: string, agent: AgentKind, lastTurnId?: string) => Promise<boolean>
+  clearError: () => void
+  clearNotice: () => void
+}
+
+export type CodexStore = { get: StoreApi<CodexState>['getState']; set: StoreApi<CodexState>['setState'] }

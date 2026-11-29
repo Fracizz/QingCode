@@ -166,7 +166,7 @@ export function loadRecentThreadHistory(
     // 读历史期间收到的清单比历史新。
     if (live.plan && live.plan !== before?.plan) next.plan = live.plan
     if (live.promptSuggestion && live.promptSuggestion !== before?.promptSuggestion) next.promptSuggestion = live.promptSuggestion
-    if (live !== before &&(live.status !== before?.status || live.activeTurnId !== before?.activeTurnId ||
+    if (live !== before && (live.status !== before?.status || live.activeTurnId !== before?.activeTurnId ||
         live.activity !== before?.activity || live.error !== before?.error)) {
       const { status, activeTurnId, activity, error } = live
       Object.assign(next, { status, activeTurnId, activity, error })

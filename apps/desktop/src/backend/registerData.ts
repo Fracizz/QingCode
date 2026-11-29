@@ -1,5 +1,6 @@
 import { backendConfig } from './config'
 import { detectLegacy, importLegacyData } from './legacy/importLegacy'
+import { defaultLegacyDbPath, isDefaultWindowsLegacyDb, purgeRetiredLegacyDirectory } from './legacy/readLegacyDb'
 import {
   createProjectId,
   listProjects,
@@ -66,14 +67,20 @@ export function registerDataMethods(router: BackendRouter): void {
 
   router.register('legacy.detect', (params) => {
     const path = typeof params?.path === 'string' ? params.path : undefined
+    if (!path && isDefaultWindowsLegacyDb(defaultLegacyDbPath())) {
+      return withProjectMutation(async () => {
+        await purgeRetiredLegacyDirectory(backendConfig.userData).catch(() => undefined)
+        return detectLegacy()
+      })
+    }
     return detectLegacy(path)
   })
 
-  router.register('legacy.import', (params) => {
+  router.register('legacy.import', (params) => withProjectMutation(() => {
     const p = asRecord(params)
     const path = typeof p.path === 'string' ? p.path : undefined
     return importLegacyData({ path, includeSecrets: p.includeSecrets === true })
-  })
+  }))
 
   router.register('target.forgetSecret', async (params) => {
     await removeSecret(requireId(params))

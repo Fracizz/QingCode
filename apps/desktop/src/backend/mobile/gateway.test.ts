@@ -10,16 +10,10 @@ import { defaultAppSettings } from '../settings/appSettings'
 import { BackendRouter, type WirePort } from '../router'
 import type { SecretCipher } from '../secretStore'
 import { loadOrCreateCertificate, type MobileCertificate } from './cert'
-import {
-  checkRpcWhitelist,
-  injectAgentPath,
-  MAX_REQUEST_BYTES,
-  mobileAgentsFromSettings,
-  MobileGateway,
-  mobileEventFromRouter,
-  parseBearerToken,
-  type GatewayEvent,
-} from './gateway'
+import { MobileGateway } from './gateway'
+import type { GatewayEvent } from './gatewayEvents'
+import { MAX_REQUEST_BYTES } from './gatewayHttp'
+import { checkRpcWhitelist, injectAgentPath, mobileAgentsFromSettings, mobileEventFromRouter, parseBearerToken } from './gatewayPolicy'
 import { DeviceStore, deviceFilePath, hashToken } from './pairing'
 import { MobileSettingsStore, mobileDirectory } from './settings'
 

@@ -1,0 +1,155 @@
+import { Play } from 'lucide-react'
+import { asyncQuestionReply, parseAsyncQuestionReply, planApproval, t, translateMessage, type ItemView, type ThreadView, type UserInput } from '@qn/codex-client'
+import { useMemo, type RefObject } from 'react'
+import { agentLabel } from '../agents'
+import { streamingReplyId, type chatTimeline } from '../chatGroups'
+import { formatTurnError } from '../state'
+import { selectedPendingSteers, selectedQueuedSends, useApp } from '../store'
+import type { AgentKind } from '../types'
+import { ApprovalCard } from './ApprovalCard'
+import { FileActionsContext, MessageItem, ToolGroup, WorkGroup, type FileActions } from './MessageItem'
+import { PendingSteers } from './PendingSteers'
+import { UserInputCard } from './UserInputCard'
+import { Button, LoadingIcon } from './ui'
+
+type TimelineEntry = ReturnType<typeof chatTimeline>[number]
+
+type ChatTranscriptProps = {
+  chatKey: string
+  timeline: readonly TimelineEntry[]
+  firstVisible: number
+  enterFrom: number
+  view: ThreadView | undefined
+  items: ItemView[]
+  selectedAgent: AgentKind
+  activeItemIds: readonly string[] | undefined
+  fileActions: FileActions
+  currentStopEntry: TimelineEntry | undefined
+  canContinue: boolean
+  continueTurn: () => Promise<void>
+  running: boolean
+  interrupted: boolean
+  progress: string | null
+  turnError: string | undefined
+  eventsConnected: boolean
+  replyOffline: boolean
+  approvalsRef: RefObject<HTMLDivElement | null>
+  onQuote: (text: string) => void
+  revisionFor: (itemId: string) => { onResend?: (text: string, attachments: UserInput[]) => Promise<boolean>; resendNote?: string }
+  forkAction: (itemId: string) => (() => void) | undefined
+}
+
+export function ChatTranscript({
+  chatKey, timeline, firstVisible, enterFrom, view, items, selectedAgent, activeItemIds, fileActions,
+  currentStopEntry, canContinue, continueTurn, running, interrupted, progress, turnError, eventsConnected,
+  replyOffline, approvalsRef, onQuote, revisionFor, forkAction,
+}: ChatTranscriptProps) {
+  const queuedSends = useApp(selectedQueuedSends)
+  const pendingSteers = useApp(selectedPendingSteers)
+  const send = useApp((s) => s.send)
+  const setDraftText = useApp((s) => s.setDraftText)
+  const respondApproval = useApp((s) => s.respondApproval)
+  const respondUserInput = useApp((s) => s.respondUserInput)
+  const approvalSubmitting = useApp((s) => s.approvalSubmitting)
+  const answeredQuestions = useMemo(() => new Set(items.flatMap((item) =>
+    item.kind === 'user' ? item.answeredQuestionIds ?? [] : [])), [items])
+  const pendingAnswers = useMemo(() => new Set([...(queuedSends ?? []), ...(pendingSteers ?? [])].flatMap(({ text }) =>
+    parseAsyncQuestionReply(text)?.map(({ questionItemId }) => questionItemId) ?? [])), [queuedSends, pendingSteers])
+  const streamingId = streamingReplyId(view)
+  const approvals = view?.pendingApprovals ?? []
+
+  return <>
+    <FileActionsContext.Provider key={chatKey} value={fileActions}>
+      {timeline.slice(firstVisible).map((entry, offset) => {
+        const index = firstVisible + offset
+        if (entry.kind === 'work') return <WorkGroup key={entry.key} work={entry} onQuote={onQuote} />
+        if (entry.kind === 'stopped') return <TurnInterrupted key={entry.key}
+          onContinue={entry === currentStopEntry ? continueTurn : undefined} disabled={!canContinue} />
+        const { block, trail, finalReply } = entry
+        const questions = block.kind === 'item' && block.item.kind === 'agent'
+          ? block.item.asyncQuestions?.filter(({ id }) => !answeredQuestions.has(id))
+          : undefined
+        const previous = offset > 0 ? timeline[index - 1] : undefined
+        return (
+          <div key={entry.key}
+            className={index >= enterFrom ? 'qn-message-enter' : undefined}>
+            {questions?.length
+              ? <UserInputCard key={questions.map(({ id }) => id).join('\n')}
+                approval={{ title: t('Agent 需要你的回答'), questions }}
+                submitting={questions.some(({ id }) => pendingAnswers.has(id))}
+                offline={replyOffline}
+                allowSkip={false}
+                onSubmit={(answers) => {
+                  const reply = asyncQuestionReply(questions, answers)
+                  if (reply) void send(reply, [], false, 'steer', { keepDraft: true })
+                }} />
+              : block.kind === 'item'
+              ? <MessageItem item={block.item} onQuote={onQuote} agentName={agentLabel(selectedAgent)}
+                active={activeItemIds?.includes(block.item.id)}
+                showStreamingDots={block.item.id === streamingId}
+                showActions={finalReply}
+                replyTimeInSummary={previous?.kind === 'work' && previous.reply?.id === block.item.id}
+                {...(block.item.kind === 'user' ? revisionFor(block.item.id) : {})}
+                onFork={forkAction(block.item.id)} />
+              : <ToolGroup items={block.items} onQuote={onQuote} />}
+            {trail && <ToolGroup trail items={trail} onQuote={onQuote} />}
+          </div>
+        )
+      })}
+    </FileActionsContext.Provider>
+    <PendingSteers key={`steer:${chatKey}`} items={items} running={running} agentName={agentLabel(selectedAgent)}
+      onRestore={(text) => {
+        // 输入框已有内容时追加在后面，不覆盖用户正在写的草稿。
+        const current = useApp.getState().draftText
+        setDraftText(current.trim() ? `${current}
+${text}` : text)
+      }} />
+    {progress && (
+      <div className="qn-thinking qn-replying" role="status"><LoadingIcon aria-hidden />{progress}</div>
+    )}
+    {/* 刚停掉的一轮没留下任何内容时补一条提示；末尾已经是停止提示就不再重复。 */}
+    {interrupted && !currentStopEntry && <TurnInterrupted onContinue={continueTurn} disabled={!canContinue} />}
+    {turnError && <TurnErrorCard message={turnError} />}
+    {approvals.length > 0 && (
+      <div ref={approvalsRef} className="space-y-3">
+        {approvals.map((approval) => approval.questions?.length ? (
+          <UserInputCard key={String(approval.requestId)} approval={approval}
+            submitting={Boolean(approvalSubmitting[String(approval.requestId)])}
+            offline={!eventsConnected}
+            onSubmit={(answers) => void respondUserInput(approval.requestId, answers)} />
+        ) : (
+          <ApprovalCard key={String(approval.requestId)} approval={approval}
+            agent={selectedAgent} plan={planApproval(view, approval)?.plan}
+            submitting={Boolean(approvalSubmitting[String(approval.requestId)])}
+            offline={!eventsConnected}
+            onDecide={(decision) => void respondApproval(approval.requestId, decision)} />
+        ))}
+      </div>
+    )}
+  </>
+}
+
+function TurnInterrupted({ onContinue, disabled }: { onContinue?: () => Promise<void>; disabled: boolean }) {
+  return (
+    <div className="qn-turn-interrupted">
+      <span className="inline-flex items-center gap-2" role={onContinue ? 'status' : undefined}>
+        <span className="qn-turn-interrupted-icon" aria-hidden />{t('本轮已中断')}
+      </span>
+      {onContinue && (
+        <Button variant="ghost" className="qn-turn-continue" disabled={disabled} onClick={() => void onContinue()}>
+          <Play size={14} aria-hidden />{t('继续')}
+        </Button>
+      )}
+    </div>
+  )
+}
+
+function TurnErrorCard({ message }: { message: string }) {
+  const { title, detail } = formatTurnError(message)
+  return (
+    <div className="qn-note qn-note-error qn-turn-error" role="alert">
+      <div className="font-semibold">{title}</div>
+      {detail && <div className="mt-1 text-xs whitespace-pre-wrap">{translateMessage(detail)}</div>}
+    </div>
+  )
+}

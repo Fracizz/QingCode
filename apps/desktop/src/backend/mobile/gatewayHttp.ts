@@ -1,0 +1,84 @@
+import type { IncomingMessage, ServerResponse } from 'node:http'
+
+export const MAX_REQUEST_BYTES = 1024 * 1024
+
+export class HttpGatewayError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string
+  ) {
+    super(message)
+    this.name = 'HttpGatewayError'
+  }
+}
+
+export function clientIp(req: IncomingMessage): string {
+  return req.socket.remoteAddress || 'unknown'
+}
+
+export async function readJsonBody(req: IncomingMessage, maxBytes: number): Promise<unknown> {
+  const declared = Array.isArray(req.headers['content-length'])
+    ? req.headers['content-length'][0]
+    : req.headers['content-length']
+  if (declared && Number(declared) > maxBytes) {
+    req.resume()
+    throw new HttpGatewayError(413, 'payload_too_large', '请求体超过 1 MiB')
+  }
+  const chunks: Buffer[] = []
+  let size = 0
+  let tooLarge = false
+  for await (const chunk of req) {
+    const buffer = typeof chunk === 'string' ? Buffer.from(chunk) : Buffer.from(chunk)
+    size += buffer.length
+    if (size > maxBytes) {
+      tooLarge = true
+      continue
+    }
+    chunks.push(buffer)
+  }
+  if (tooLarge) throw new HttpGatewayError(413, 'payload_too_large', '请求体超过 1 MiB')
+  if (size === 0) return {}
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown
+  } catch {
+    throw new HttpGatewayError(400, 'invalid_json', '请求体不是合法 JSON')
+  }
+}
+
+function errorBody(code: string, message: string) {
+  return { ok: false, error: { code, message } }
+}
+
+export function sendError(
+  res: ServerResponse,
+  status: number,
+  code: string,
+  message: string,
+  headers?: Record<string, string>
+): void {
+  sendJson(res, status, errorBody(code, message), headers)
+}
+
+export function sendJson(
+  res: ServerResponse,
+  status: number,
+  body: unknown,
+  headers?: Record<string, string>
+): void {
+  if (res.writableEnded || res.headersSent) return
+  let code = status
+  let text: string
+  try {
+    text = JSON.stringify(body ?? null)
+  } catch {
+    code = 500
+    text = JSON.stringify(errorBody('internal', '手机网关序列化失败'))
+  }
+  res.statusCode = code
+  res.setHeader('Content-Type', 'application/json; charset=utf-8')
+  res.setHeader('Cache-Control', 'no-store')
+  res.setHeader('X-Content-Type-Options', 'nosniff')
+  for (const [key, value] of Object.entries(headers ?? {})) res.setHeader(key, value)
+  res.end(text)
+}

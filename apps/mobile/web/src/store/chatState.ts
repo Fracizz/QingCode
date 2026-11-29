@@ -1,0 +1,108 @@
+import { claudeQuotaBlocked, codexQuotaBlocked, resolveAccessMode, t, type AccessSelection, type SessionAccessMode, type SessionAccessSelection } from '@qn/codex-client'
+import { accessPreferenceKey, accessSelectionOf, type AccessAddress, type AccessPref } from '../accessPrefs'
+import { sessionKey } from '../agents'
+import { prefsFor, type ModelPrefs } from '../models'
+import type { PendingSteer } from '../pendingSteers'
+import type { QueuedSend, MobileTurnAccess } from '../queuedSends'
+import type { AgentKind, Connection } from '../types'
+import type { AppState } from '../store'
+
+export type SendAddress = AccessAddress
+
+export const activeConnection = (state: AppState): Connection | null =>
+  state.connections.find((item) => item.id === state.activeId) ?? null
+
+export const sendKey = ({ desktopId, targetId, agent, threadId }: SendAddress): string =>
+  JSON.stringify([desktopId, targetId, agent, threadId])
+
+export function selectedSendAddress(state: AppState): SendAddress | null {
+  const { activeId, selectedTargetId, selectedAgent, selectedThreadId } = state
+  return activeId && selectedTargetId && selectedThreadId
+    ? { desktopId: activeId, targetId: selectedTargetId, agent: selectedAgent, threadId: selectedThreadId }
+    : null
+}
+
+/** 某会话当前生效的模型偏好：本机记录 > 会话历史配置 > agent 默认；threadId 为 null 表示草稿。 */
+export function modelPrefsOf(state: AppState, targetId: string, agent: AgentKind, threadId: string | null): ModelPrefs {
+  const sessionId = sessionKey(targetId, agent)
+  const view = threadId ? state.sessions[sessionId]?.state.threads[threadId] : undefined
+  return prefsFor(state.modelPrefs, agent, sessionId, threadId, state.models[sessionId]?.models, view?.lastTurnConfig ?? view?.savedConfig)
+}
+
+export function selectedQueuedSends(state: AppState): QueuedSend[] | undefined {
+  const address = selectedSendAddress(state)
+  return address ? state.queuedSends[sendKey(address)] : undefined
+}
+
+export function selectedPendingSteers(state: AppState): PendingSteer[] | undefined {
+  const address = selectedSendAddress(state)
+  return address ? state.pendingSteers[sendKey(address)] : undefined
+}
+
+export function storedAccess(state: AppState, address: SendAddress): AccessPref | undefined {
+  const connection = state.connections.find((item) => item.id === address.desktopId)
+  return connection && state.threadAccessModes[accessPreferenceKey(address, connection.fp)]
+}
+
+export function accessPreference(state: AppState, address: SendAddress): SessionAccessSelection | undefined {
+  return accessSelectionOf(storedAccess(state, address))
+}
+
+export function selectedAccessPreference(state: AppState): SessionAccessSelection | undefined {
+  const address = selectedSendAddress(state)
+  return address ? accessPreference(state, address) : undefined
+}
+
+/** 退出计划模式后应恢复的选择。 */
+export function selectedPlanReturn(state: AppState): AccessSelection {
+  const address = selectedSendAddress(state)
+  const pref = address ? storedAccess(state, address) : undefined
+  return typeof pref === 'object' ? pref.back : 'inherit'
+}
+
+export function selectedAccessMode(state: AppState): SessionAccessMode {
+  return resolveAccessMode(state.selectedAgent, state.agentSettings?.globalAccessMode, selectedAccessPreference(state))
+}
+
+export function mobileTurnAccess(state: AppState, agent: AgentKind, selection: SessionAccessSelection = 'inherit'): MobileTurnAccess {
+  const globalMode = state.agentSettings?.globalAccessMode
+  const accessMode = resolveAccessMode(agent, globalMode, selection)
+  const managed = agent !== 'pi' && ((selection === 'inherit' && globalMode !== undefined)
+    || (selection === 'default' && !state.legacyAgentSettings))
+  return { accessMode, ...(managed ? { inheritAccess: selection === 'inherit' } : {}) }
+}
+
+export function displayedAccessMode(state: AppState): SessionAccessMode {
+  const address = selectedSendAddress(state)
+  if (!address) return 'default'
+  const session = state.sessions[sessionKey(address.targetId, address.agent)]
+  const active = session?.activeTurnAccess?.[address.threadId]
+  if (active && active.turnId === session?.state.threads[address.threadId]?.activeTurnId) return active.mode
+  return selectedAccessMode(state)
+}
+
+export function selectedCompactionStarting(state: AppState): boolean {
+  const address = selectedSendAddress(state)
+  return !!address && !!state.compactingThreads[sendKey(address)]
+}
+
+export function selectedCompactionBlockedReason(state: AppState): string | null {
+  const address = selectedSendAddress(state)
+  if (!address) return t('请先打开会话')
+  if (!state.eventsConnected) return t('连接电脑后可压缩会话')
+  const session = state.sessions[sessionKey(address.targetId, address.agent)]
+  const thread = session?.state.threads[address.threadId]
+  if (!session?.opened || !thread) return t('请先打开会话')
+  if (selectedCompactionStarting(state)) return t('正在启动压缩…')
+  if (thread.status === 'running' && thread.items.some((item) => item.kind === 'other' &&
+    item.type === 'contextCompaction' && item.status === 'inProgress')) return t('正在压缩会话…')
+  if (selectedQueuedSends(state)?.some((item) => item.compact)) return t('压缩已在排队')
+  if (address.agent === 'claude' && claudeQuotaBlocked(state.claudeRateLimits[address.targetId])) return t('当前额度已用完')
+  const quota = address.agent === 'codex' ? state.rateLimits[address.targetId]?.snapshot : null
+  if (codexQuotaBlocked(quota)) return t('当前额度已用完')
+  return null
+}
+
+/** 当前项目目录：相对路径解析、新建会话、git.diff 的 cwd 都以它为准。 */
+export const currentCwd = (state: Pick<AppState, 'projects' | 'selectedProjectId'>): string =>
+  state.projects.find((item) => item.id === state.selectedProjectId)?.path ?? ''

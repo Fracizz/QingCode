@@ -1,17 +1,14 @@
 import { Upload, X } from 'lucide-react'
 import { t, translateMessage } from '@qn/codex-client'
 import { useLegacy } from '../store/legacy'
-import { useTargets } from '../store/targets'
 import { Checkbox, ErrorNote, IconButton, Modal, Spinner } from './ui'
 
 export function LegacyBanner() {
-  const detect = useLegacy((s) => s.detect)
+  const detect = useLegacy((s) => s.defaultDetect)
   const dismissed = useLegacy((s) => s.dismissed)
   const open = useLegacy((s) => s.open)
   const dismiss = useLegacy((s) => s.dismiss)
-  const sshCount = useTargets((s) => s.targets.filter((target) => target.kind === 'ssh').length)
-
-  if (!detect?.found || dismissed || sshCount > 0) return null
+  if (!detect?.found || dismissed) return null
   const total =
     detect.counts.connections + detect.counts.localProjects + detect.counts.sshProjects
   // 旧版是整宽横幅，挤占所有栏的高度；改成侧栏底部的小卡片，一次性提示不打断主流程。
@@ -54,10 +51,10 @@ export function LegacyDialog() {
     <Modal
       title={t('导入旧版 QingCode 数据')}
       width="max-w-xl"
-      onClose={close}
+      onClose={() => { if (!busy) close() }}
       footer={
         <div className="flex justify-end gap-2">
-          <button className="qn-button-subtle" type="button" onClick={close}>
+          <button className="qn-button-subtle" type="button" disabled={busy} onClick={close}>
             {result ? t('完成') : t('取消')}
           </button>
           {!result && (
@@ -75,15 +72,16 @@ export function LegacyDialog() {
             <input
               className="qn-input min-w-0 flex-1 font-mono text-ui-sm"
               value={path}
+              disabled={busy}
               placeholder={t('qingcode.db 路径')}
               onChange={(event) => setPath(event.target.value)}
             />
-            <button className="qn-button-subtle shrink-0" type="button" onClick={() => void pickFile()}>
+            <button className="qn-button-subtle shrink-0" type="button" disabled={busy} onClick={() => void pickFile()}>
               {t('另选文件')}
             </button>
           </div>
           <p className="mt-1 text-ui-sm text-qn-muted">
-            {t('旧版可能正在运行，导入会先复制数据库再只读打开，不会改动原文件。')}
+            {t('导入完成后会清理 Windows 上旧版的应用数据，包括未迁移的连接、项目记录和设置。另选的备份文件会保留。')}
           </p>
         </div>
 
@@ -102,7 +100,7 @@ export function LegacyDialog() {
         </div>
 
         <div className="space-y-1">
-          <Checkbox checked={includeSecrets} onChange={setIncludeSecrets}>
+          <Checkbox checked={includeSecrets} onChange={setIncludeSecrets} disabled={busy}>
             {t('同时导入已保存的密码 / 口令')}
           </Checkbox>
           <p className="pl-5 text-ui-sm leading-5 text-qn-muted">
@@ -115,7 +113,14 @@ export function LegacyDialog() {
 
         {result && (
           <div className="space-y-2 rounded-lg bg-qn-ok/10 p-3 text-ui-sm">
-            <div className="font-medium text-emerald-300">{t('导入完成')}</div>
+            <div className="font-medium text-qn-ok">{t('导入完成')}</div>
+            {result.sourceCleanup === 'removed' && <div>{t('已清理旧版应用数据。')}</div>}
+            {result.sourceCleanup === 'retained' && (
+              <div>{t('有密码或口令未能导入，已保留旧数据以便重试。')}</div>
+            )}
+            {result.sourceCleanup === 'failed' && (
+              <div>{t('旧版应用数据未能全部清理。若有文件被占用，请关闭相关程序后重试导入。')}</div>
+            )}
             <div className="grid grid-cols-2 gap-1">
               <span>{t('连接：{count}', { count: result.imported.targets })}</span>
               <span>{t('项目：{count}', { count: result.imported.projects })}</span>

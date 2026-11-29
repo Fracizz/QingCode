@@ -155,6 +155,8 @@ export default {
     'Credential encryption or decryption failed, or the system encryption service is unavailable',
   '旧版数据库不存在': 'The legacy database does not exist',
   '旧版数据库不存在：{path}': 'The legacy database does not exist: {path}',
+  '旧版数据目录不可安全清理': 'The legacy data directory cannot be safely cleaned up',
+  '文件不包含旧版 QingCode 数据表': 'The file does not contain any legacy QingCode tables',
   '当前 Node 不支持 node:sqlite，无法读取旧版数据':
     'This Node version does not support node:sqlite, so legacy data cannot be read',
   '解密失败或明文格式不支持': 'Decryption failed or the plaintext format is unsupported',

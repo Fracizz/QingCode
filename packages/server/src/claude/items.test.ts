@@ -1,13 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
   emptyMapState,
-  fileChangesFromTool,
   finishPendingItems,
   mapSdkMessage,
-  toolResultText,
-  toolUseItem,
-  unifiedDiff,
 } from './items'
+import { fileChangesFromTool, toolResultText, toolUseItem } from './toolItems'
+import { unifiedDiff } from '../agentToolDiff'
 import type { Json, MapContext, V2Notification } from '../agentV2'
 
 const ctx: MapContext = { threadId: 'thread-1', turnId: 'turn-1', cwd: '/work', now: 1000 }

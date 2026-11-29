@@ -103,6 +103,12 @@ export function listHistoryItems(threadId: string, turns: readonly Json[], param
   return page(entries, idFor, (entry) => entry, params, scope, 'asc', Boolean(turnId))
 }
 
+export function historyReadMode(method: string, params: Json): 'metadata' | 'page' | 'full' {
+  if ((method === 'thread/resume' && params.excludeTurns === true) ||
+      (method === 'thread/read' && params.includeTurns === false)) return 'metadata'
+  return method === 'thread/turns/list' || method === 'thread/items/list' ? 'page' : 'full'
+}
+
 /** SDK/RPC 只提供整份历史。翻页复用最新快照，短时只保留一个会话。 */
 export class HistoryPageCache {
   private entry: { threadId: string; read: Promise<Json[]>; loading: boolean; prefetched: boolean; expires: NodeJS.Timeout | null } | null = null

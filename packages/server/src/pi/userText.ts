@@ -1,3 +1,5 @@
+import { asRecord, scalarText, type Json } from '../agentV2'
+
 /**
  * pi 发给模型前会把技能和 `@文件` 展开进用户消息正文，历史里只有展开后的内容；
  * 这里收回成用户看到的样子（纯函数）。
@@ -34,4 +36,29 @@ export function piUserText(source: string): { text: string; files: string[] } {
   if (!skill) return { text, files }
   // 写成发送时的 /skill:名称，客户端按技能标签展示。
   return { text: [`/skill:${skill[1]}`, skill[2]].filter(Boolean).join(' '), files }
+}
+
+function textEcho(source: string): Json[] {
+  const { text, files } = piUserText(source)
+  return [
+    ...(text.trim() ? [{ type: 'text', text, text_elements: [] }] : []),
+    ...files.map((path) => ({ type: 'mention', name: path.split(/[\\/]/).pop() || path, path })),
+  ]
+}
+
+export function userEcho(content: unknown): Json[] {
+  if (typeof content === 'string') return textEcho(content)
+  const out: Json[] = []
+  if (!Array.isArray(content)) return out
+  for (const raw of content) {
+    const block = asRecord(raw)
+    if (!block) continue
+    if (block.type === 'text') {
+      out.push(...textEcho(scalarText(block.text)))
+    } else if (block.type === 'image') {
+      const mimeType = scalarText(block.mimeType) || 'image/png'
+      out.push({ type: 'image', url: `data:${mimeType};base64,${scalarText(block.data)}` })
+    }
+  }
+  return out
 }

@@ -1,0 +1,484 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState,
+  type ClipboardEvent, type DragEvent, type KeyboardEvent, type RefObject, type TextareaHTMLAttributes } from 'react'
+import { AGENT_CAPABILITIES, alternateSendMode, attachmentTextPattern, exactChatCommand, hasSkillToken, insertSkillToken,
+  isSlashDraft, runningSendMode, splitComposerTokens, t, takeSkillTokens } from '@qn/codex-client'
+import { syncComposerMirror } from '@qn/codex-client/browser/composer-mirror'
+import type { AgentKind } from '../../../shared/backendApi'
+import { consumeSlashToken, filterSlashItems, imagePlaceholder, insertImagePlaceholders, slashToken,
+  type Attachment, type SkillRef, type SlashItem } from '../lib/attachments'
+import { useRunningSend } from '../features/settings/runningSend'
+import { useSetting } from '../features/settings/settingsStore'
+import { applyMention, imageSendBlock, mentionToken, useMentionSearch, type ImageSupport, type MentionCandidate } from '../features/composer'
+import { appendProjectMention } from '../features/composer/mentions'
+import { receiveProjectMentions } from '../features/composer/projectMention'
+import type { ShortcutAction } from '../features/composer/ComposerShortcutBar'
+import type { ComposerShortcut } from '../features/composer/shortcuts'
+import type { SendMode } from '../store/codex'
+import { useDock } from '../store/dock'
+
+/** 输入框最高占视口 40%，再长就内部滚动，不把消息区挤没。 */
+const MAX_HEIGHT_RATIO = 0.4
+function fitTextarea(area: HTMLTextAreaElement): void {
+  area.style.height = 'auto'
+  area.style.height = `${Math.min(area.scrollHeight, Math.round(window.innerHeight * MAX_HEIGHT_RATIO))}px`
+}
+
+export type AttachmentProps = {
+  attachments: Attachment[]
+  imageSupport: ImageSupport
+  /** 返回通过校验的图片名，按添加顺序插入输入框。 */
+  onAddFiles: (files: File[]) => string[]
+  onRemoveAttachment: (id: string) => void
+  /** 还不能发送的原因（如附件上传中）。 */
+  blockedReason?: string | null
+}
+
+export type SlashProps = {
+  /** 斜杠菜单候选（内置命令 + 技能）；不传则不启用斜杠菜单。 */
+  items: SlashItem[]
+  loading?: boolean
+  /** 从菜单选中的技能，按选择顺序记录。 */
+  skills: SkillRef[]
+  /** 发送时也识别当前项目里已加载的技能。 */
+  knownSkills: readonly SkillRef[]
+  onSkillsChange: (skills: SkillRef[]) => void
+  onCommand: (id: string) => void
+  /** 菜单每次打开时调用，用于刷新随会话变化的原生命令。 */
+  onOpen?: () => void
+}
+
+export function useComposerEditor({
+  value, onChange, onSend, agent, running, sending, compacting, compactionStarting, steerBlocked, disabled, compact,
+  targetId, root, inPlanMode, annotationCount, onProjectQuote, fontSize, contentWidthClassName,
+  attach, slash, shortcuts, promptSuggestion, suggestionBoundaryRef,
+}: {
+  value: string
+  onChange: (value: string) => void
+  onSend: (text: string, mode: SendMode) => void | Promise<boolean>
+  agent: AgentKind
+  running: boolean
+  sending: boolean
+  compacting: boolean
+  compactionStarting: boolean
+  steerBlocked: boolean
+  disabled?: boolean
+  compact: boolean
+  targetId: string | null
+  root: string | null
+  inPlanMode: boolean
+  annotationCount: number
+  onProjectQuote?: (quote: string) => void
+  fontSize: number
+  contentWidthClassName: string
+  attach?: AttachmentProps
+  slash?: SlashProps
+  shortcuts?: { entries: readonly ComposerShortcut[]; sendBlocked: boolean; queued: boolean }
+  promptSuggestion?: string
+  suggestionBoundaryRef: RefObject<HTMLDivElement | null>
+}) {
+  const sendKey = useSetting((settings) => settings.general.sendKey)
+  const composing = useRef(false)
+  const areaRef = useRef<HTMLTextAreaElement>(null)
+  const hasFocusedArea = useRef(false)
+  const submittingShortcut = useRef<string | null>(null)
+  const [pendingShortcutId, setPendingShortcutId] = useState<string | null>(null)
+  const mirrorRef = useRef<HTMLDivElement>(null)
+  const suggestionAnchorRef = useRef<HTMLDivElement>(null)
+  const [caret, setCaret] = useState(0)
+  const [dismissed, setDismissed] = useState(false)
+  const [active, setActive] = useState(0)
+  // composing 是 ref，组合期间要让菜单收起需要一个能触发重渲染的状态。
+  const [imeActive, setImeActive] = useState(false)
+  const { imageTextPattern, attachmentTokens } = useMemo(() => {
+    const items = attach?.attachments ?? []
+    return {
+      imageTextPattern: attachmentTextPattern(items.map((item) => imagePlaceholder(item.name))),
+      attachmentTokens: new Map(items.map((item) => [imagePlaceholder(item.name), item] as const)),
+    }
+  }, [attach?.attachments])
+  const tokenParts = useMemo(() => imeActive ? [] : splitComposerTokens(value, imageTextPattern, [
+    ...(slash?.skills ?? []), ...(slash?.knownSkills ?? []),
+  ]), [imeActive, value, imageTextPattern, slash?.skills, slash?.knownSkills])
+  const highlightTokens = tokenParts.some((part) => part.kind !== 'text')
+  const pendingCaret = useRef<number | null>(null)
+
+  useLayoutEffect(() => {
+    if (compact || disabled || !targetId || !root) return
+    return receiveProjectMentions(targetId, root,
+      (relative) => {
+        const next = appendProjectMention(value, relative)
+        pendingCaret.current = next.length
+        setCaret(next.length)
+        useDock.getState().setView('chat')
+        onChange(next)
+      },
+      onProjectQuote && ((quote) => {
+        onProjectQuote(quote)
+        useDock.getState().setView('chat')
+        requestAnimationFrame(() => areaRef.current?.focus())
+      }),
+    )
+  }, [compact, disabled, targetId, root, value, onChange, onProjectQuote])
+
+  useLayoutEffect(() => {
+    const area = areaRef.current
+    if (!area) return
+    fitTextarea(area)
+    // 插入 `@路径` 后把光标放到插入内容之后（受控 textarea 改值后光标会跳到末尾）。
+    if (pendingCaret.current !== null) {
+      area.focus()
+      area.setSelectionRange(pendingCaret.current, pendingCaret.current)
+      pendingCaret.current = null
+    }
+  }, [value, contentWidthClassName, fontSize])
+
+  useLayoutEffect(() => {
+    if (areaRef.current) syncComposerMirror(areaRef.current, mirrorRef.current)
+  }, [tokenParts, contentWidthClassName, fontSize])
+
+  useLayoutEffect(() => {
+    const area = areaRef.current
+    if (!area || typeof ResizeObserver === 'undefined') return
+    let width = area.offsetWidth
+    const observer = new ResizeObserver(() => {
+      // 只因宽度变化重新量高，避免写入高度后触发观察循环。
+      if (width !== area.offsetWidth) {
+        width = area.offsetWidth
+        fitTextarea(area)
+      }
+      syncComposerMirror(area, mirrorRef.current)
+    })
+    observer.observe(area)
+    return () => observer.disconnect()
+  }, [])
+
+  const token = slash && !imeActive ? slashToken(value, caret) : null
+  const query = token?.query ?? null
+  const menuOpen = query !== null && !dismissed && !disabled
+  const standaloneSlash = token && !value.slice(0, token.start).trim() && !value.slice(token.end).trim()
+  const matches = menuOpen && slash ? filterSlashItems(
+    // 已写进输入框的技能不再重复列出。
+    slash.items.filter((item) => item.kind === 'skill' ? !hasSkillToken(value, item.name) : standaloneSlash),
+    query,
+  ) : []
+
+  const mention = !disabled && !imeActive && targetId && root ? mentionToken(value, caret) : null
+  const mentionOpen = mention !== null && !dismissed && !menuOpen
+  const mentionQuery = mentionOpen ? mention.query : null
+  const mentionSearch = useMentionSearch(targetId, root, mentionQuery)
+  const candidates = mentionSearch.items
+  const suggestionsOpen = menuOpen || mentionOpen
+
+  useLayoutEffect(() => {
+    const anchor = suggestionAnchorRef.current
+    const boundary = suggestionBoundaryRef.current
+    if (!suggestionsOpen || !anchor || !boundary) return
+
+    const updateHeight = () => {
+      // 用消息区的上沿限制浮层，给上下各留 8px，避免盖住会话标题或被窗体裁掉。
+      const availableHeight = anchor.getBoundingClientRect().top - boundary.getBoundingClientRect().top - 16
+      anchor.style.setProperty('--qn-suggestions-max-height', `${Math.max(0, availableHeight)}px`)
+    }
+    updateHeight()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(updateHeight)
+    observer.observe(anchor)
+    observer.observe(boundary)
+    return () => observer.disconnect()
+  }, [suggestionsOpen, suggestionBoundaryRef])
+
+  useEffect(() => setActive(0), [query, mentionQuery])
+  const openSlash = useRef(slash?.onOpen)
+  openSlash.current = slash?.onOpen
+  useEffect(() => {
+    if (menuOpen) openSlash.current?.()
+  }, [menuOpen])
+
+  const attachments = attach?.attachments ?? []
+  const imageSupport = attach?.imageSupport ?? { allowed: true, reason: null }
+  const imageBlock = useMemo(() => imageSendBlock(
+    attach?.attachments.flatMap((item) => item.kind === 'image' ? [item.dataUrl] : []) ?? [],
+    imageSupport.allowed,
+    imageSupport.reason ?? undefined,
+  ), [attach?.attachments, imageSupport.allowed, imageSupport.reason])
+  const hasAttachments = attachments.length > 0
+  const blocked = attach?.blockedReason ?? imageBlock
+  const shortcut = sendKey === 'ctrlEnter' ? 'Ctrl+Enter' : 'Enter'
+  const newlineShortcut = sendKey === 'ctrlEnter' ? 'Enter' : 'Shift+Enter'
+  const runningSend = useRunningSend((state) => state.preference)
+  const defaultMode = runningSendMode(runningSend)
+  const otherMode = alternateSendMode(runningSend)
+  const otherShortcut = sendKey === 'ctrlEnter' ? 'Ctrl+Shift+Enter' : 'Ctrl+Enter'
+  const busy = running || compacting
+  const slashDraft = useMemo(() => {
+    const { text, skills } = takeSkillTokens(value, slash?.knownSkills ?? [])
+    return isSlashDraft(agent, text, skills.length)
+  }, [agent, value, slash?.knownSkills])
+  // 按钮与提示显示消息实际的去向，引导不可用时会转入排队。
+  const actualMode = (mode: SendMode): SendMode =>
+    compactionStarting || (mode === 'steer' && (steerBlocked || compacting || slashDraft)) ? 'queue' : mode
+  const modeText: Record<SendMode, { label: string; hint: string }> = {
+    steer: { label: t('引导'), hint: agent === 'claude' ? t('本轮结束时可能进入下一轮') : t('补充到当前一轮') },
+    queue: { label: t('排队'), hint: t('本轮结束后发送') },
+    immediate: { label: t('打断后发送'), hint: t('停止本轮后发送') },
+  }
+  const primary = modeText[actualMode(defaultMode)]
+  const alternate = modeText[actualMode(otherMode)]
+  const sendHint = busy
+    ? t('{action}（{shortcut}）· {hint}', { action: primary.label, shortcut, hint: primary.hint }) +
+      (running && alternate !== primary ? `${t('；')}${otherShortcut} ${alternate.label}` : '')
+    : t('发送（{shortcut}）· 换行（{newline}）', { shortcut, newline: newlineShortcut })
+  const hasDraft = value.trim() !== '' || hasAttachments || annotationCount > 0
+  const canSend = !disabled && !sending && !blocked && hasDraft
+  const stopInPrimarySlot = running && !hasDraft && !blocked
+  const suggestedText = AGENT_CAPABILITIES[agent].promptSuggestions && !value && !busy && !sending && !disabled &&
+    !imeActive && !blocked && !hasAttachments && annotationCount === 0 && !inPlanMode ? promptSuggestion : undefined
+
+  const acceptPromptSuggestion = () => {
+    if (!suggestedText) return
+    pendingCaret.current = suggestedText.length
+    onChange(suggestedText)
+    setCaret(suggestedText.length)
+    areaRef.current?.focus()
+  }
+
+  const submit = (mode: SendMode = running ? defaultMode : 'queue') => {
+    const command = slash && exactChatCommand(value)
+    if (slash && command && !disabled && !composing.current) {
+      onChange('')
+      slash.onCommand(command.name)
+      return
+    }
+    if (!canSend) return
+    void onSend(value, mode)
+  }
+
+  const shortcutAction = (shortcut: ComposerShortcut): ShortcutAction => {
+    if (!shortcut.send || value || hasDraft || slash?.skills.length || sending || blocked || shortcuts?.sendBlocked ||
+      pendingShortcutId || (slash && exactChatCommand(shortcut.text))) return 'fill'
+    return busy || shortcuts?.queued ? 'queue' : 'send'
+  }
+
+  const activateShortcut = (shortcut: ComposerShortcut) => {
+    if (disabled || composing.current || submittingShortcut.current === shortcut.id) return false
+    const area = areaRef.current
+    if (!area) return false
+    const action = submittingShortcut.current ? 'fill' : shortcutAction(shortcut)
+    const position = hasFocusedArea.current ? area.selectionEnd : value.length
+    const text = value.slice(0, position) + shortcut.text + value.slice(position)
+    const nextCaret = position + shortcut.text.length
+    pendingCaret.current = nextCaret
+    setCaret(nextCaret)
+    setDismissed(true)
+    onChange(text)
+    if (action !== 'fill') {
+      // 先落入草稿，再走正常的发送流程，失败时沿用草稿保留和重试行为。
+      submittingShortcut.current = shortcut.id
+      setPendingShortcutId(shortcut.id)
+      void (async () => {
+        try {
+          await onSend(text, 'queue')
+        } finally {
+          submittingShortcut.current = null
+          setPendingShortcutId(null)
+        }
+      })()
+    }
+    return true
+  }
+
+  const choose = (item: SlashItem | undefined) => {
+    if (!item || !slash) return
+    if (item.kind === 'skill' || item.kind === 'native') {
+      // 技能以 /名字 留在输入框里，左右各留一个空格；发送时再拆成 skill 输入。
+      // 原生命令同样写进输入框，用户可以接着写参数，随正文发给 Agent。
+      const token = slashToken(value, caret)
+      if (!token) return
+      const next = insertSkillToken(value, token.start, token.end, item.name)
+      const picked = { name: item.name, path: item.path ?? '' }
+      if (item.kind === 'skill' && !slash.skills.some((skill) => skill.name === picked.name)) {
+        slash.onSkillsChange([...slash.skills, picked])
+      }
+      pendingCaret.current = next.caret
+      onChange(next.text)
+      setCaret(next.caret)
+    } else {
+      // 命令只去掉当前这个 "/片段"，其余正文原样保留。
+      const nextValue = consumeSlashToken(value, caret)
+      onChange(nextValue)
+      setCaret(nextValue.length)
+      slash.onCommand(item.id)
+    }
+    areaRef.current?.focus()
+  }
+
+  const chooseMention = (item: MentionCandidate | undefined) => {
+    if (!item || !mention) return
+    // 只插入相对路径文本，不在客户端读文件内容；Agent 自己按路径读取。
+    const next = applyMention(value, mention, item.relative)
+    pendingCaret.current = next.caret
+    onChange(next.value)
+    setCaret(next.caret)
+  }
+
+  // 输入法组合被失焦、截图等打断时可能收不到 compositionend，组合状态会卡住：
+  // 蓝色附件标签不再显示、回车也发不出去。遇到明确不在组合中的事件就复位。
+  const endComposition = () => {
+    if (!composing.current) return
+    composing.current = false
+    setImeActive(false)
+  }
+
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (!event.nativeEvent.isComposing && event.keyCode !== 229) endComposition()
+    if (event.nativeEvent.isComposing || composing.current) return
+    if (imageTextPattern && (event.key === 'Backspace' || event.key === 'Delete')) {
+      const area = event.currentTarget
+      let { selectionStart: start, selectionEnd: end } = area
+      if (start === end) {
+        if (event.key === 'Backspace') start--
+        else end++
+      }
+      let includesAttachment = false
+      for (const match of value.matchAll(new RegExp(imageTextPattern, 'g'))) {
+        const tokenEnd = match.index + match[0].length
+        if (match.index >= end || tokenEnd <= start) continue
+        includesAttachment = true
+        start = Math.min(start, match.index)
+        end = Math.max(end, tokenEnd)
+      }
+      if (includesAttachment) {
+        // 扩大选区后交给 textarea 删除，沿用浏览器的文字编辑行为。
+        area.setSelectionRange(start, end)
+        return
+      }
+    }
+    if (mentionOpen) {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault()
+        const delta = event.key === 'ArrowDown' ? 1 : -1
+        setActive((index) => (candidates.length ? (index + delta + candidates.length) % candidates.length : 0))
+        return
+      }
+      if ((event.key === 'Enter' || event.key === 'Tab') && candidates.length > 0) {
+        event.preventDefault()
+        chooseMention(candidates[active])
+        return
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setDismissed(true)
+        return
+      }
+    }
+    if (menuOpen) {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault()
+        const delta = event.key === 'ArrowDown' ? 1 : -1
+        setActive((index) => (matches.length ? (index + delta + matches.length) % matches.length : 0))
+        return
+      }
+      if ((event.key === 'Enter' || event.key === 'Tab') && !event.shiftKey && matches.length > 0) {
+        event.preventDefault()
+        if (!event.repeat) choose(matches[active] ?? matches[0])
+        return
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setDismissed(true)
+        return
+      }
+    }
+    if (suggestedText && event.key === 'Tab' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      event.preventDefault()
+      if (!event.repeat) acceptPromptSuggestion()
+      return
+    }
+    if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+      // 设置 → 通用 → 发送快捷键：Enter 发送，或 Ctrl+Enter 发送（此时 Enter 换行）。
+      const ctrl = event.ctrlKey || event.metaKey
+      if (!event.shiftKey && (sendKey === 'ctrlEnter' ? ctrl : !ctrl)) {
+        event.preventDefault()
+        submit()
+      } else if (running && ctrl && event.shiftKey === (sendKey === 'ctrlEnter')) {
+        // 运行中用另一组组合键临时换一种发送方式。
+        event.preventDefault()
+        submit(otherMode)
+      }
+    }
+  }
+
+  const addFilesAtCaret = (files: File[], pastedText = '') => {
+    const names = attach?.onAddFiles(files) ?? []
+    const area = areaRef.current
+    if (!area || (!pastedText && names.length === 0)) return
+    const next = insertImagePlaceholders(value, names, { start: area.selectionStart, end: area.selectionEnd }, pastedText)
+    if (next.value === value) area.setSelectionRange(next.caret, next.caret)
+    else {
+      pendingCaret.current = next.caret
+      onChange(next.value)
+    }
+    setCaret(next.caret)
+  }
+
+  const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (!attach || event.clipboardData.files.length === 0) return
+    event.preventDefault()
+    addFilesAtCaret([...event.clipboardData.files], event.clipboardData.getData('text/plain'))
+  }
+
+  const onDrop = (event: DragEvent<HTMLTextAreaElement>) => {
+    if (!attach || disabled || event.dataTransfer.files.length === 0) return
+    // 拖进正文时沿用粘贴的选区，外层只收起拖放提示。
+    event.preventDefault()
+    addFilesAtCaret([...event.dataTransfer.files])
+  }
+
+  const syncCaret = () => {
+    const area = areaRef.current
+    if (!area) return
+    setCaret(area.selectionStart)
+    syncComposerMirror(area, mirrorRef.current)
+  }
+
+  const textareaHandlers: TextareaHTMLAttributes<HTMLTextAreaElement> = {
+    onChange: (event) => {
+      if (!(event.nativeEvent as InputEvent).isComposing) endComposition()
+      onChange(event.target.value)
+      setCaret(event.target.selectionStart ?? 0)
+      setDismissed(false)
+    },
+    onSelect: syncCaret,
+    onFocus: (event) => {
+      hasFocusedArea.current = true
+      syncComposerMirror(event.currentTarget, mirrorRef.current)
+    },
+    onScroll: (event) => {
+      if (mirrorRef.current) mirrorRef.current.scrollTop = event.currentTarget.scrollTop
+    },
+    onKeyDown,
+    onPaste,
+    onDrop,
+    onCompositionStart: () => {
+      composing.current = true
+      setImeActive(true)
+    },
+    onCompositionEnd: () => {
+      composing.current = false
+      setImeActive(false)
+      syncCaret()
+    },
+    onBlur: (event) => {
+      endComposition()
+      syncComposerMirror(event.currentTarget, mirrorRef.current)
+    },
+  }
+
+  return {
+    areaRef, mirrorRef, suggestionAnchorRef, pendingShortcutId, imageSupport, imageBlock, attachmentTokens,
+    tokenParts, highlightTokens, imeActive, attachments, hasAttachments, active, setActive, menuOpen, mentionOpen,
+    mentionQuery, matches, candidates, mentionSearch, choose, chooseMention, blocked, busy, primary,
+    sendHint, canSend, stopInPrimarySlot, suggestedText, acceptPromptSuggestion, shortcutAction,
+    activateShortcut, addFilesAtCaret, textareaHandlers, submit,
+  }
+}
