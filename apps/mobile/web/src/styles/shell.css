@@ -95,9 +95,10 @@
   --color-qn-segment-thumb: var(--color-qn-bg);
   --color-qn-segment-sheet-track: #e8e8e8;
   --color-qn-segment-sheet-thumb: var(--color-qn-bg);
-  --color-qn-glow-amber: #b37b3f;
-  --color-qn-glow-gold: #c38d3f;
-  --color-qn-glow-ember: #b9603f;
+  /* 光效暖色：白底上深暖色只会压成米灰，取更亮更饱和的桃杏色才有光感。 */
+  --color-qn-glow-amber: #f0974a;
+  --color-qn-glow-gold: #f2b640;
+  --color-qn-glow-ember: #ee7f58;
   --color-qn-danger: #a02725;
   --color-qn-ok: #20633a;
   --color-qn-warn: #785016;
