@@ -62,6 +62,24 @@ it('带行号打开 Markdown 时默认源码，非 Markdown 文件没有切换�
   }
 })
 
+it('预览顶栏复制完整文件路径，切换文件后复制当前路径', async () => {
+  const path = 'D:\\项目\\说明 文档.md'
+  const copyText = vi.spyOn(client, 'copyText').mockResolvedValue(false)
+  const { host, root } = await mount(viewer(path, 3))
+  try {
+    const copy = host.querySelector<HTMLButtonElement>('button[aria-label="复制路径"]')!
+    await act(() => copy.click())
+    expect(copyText).toHaveBeenLastCalledWith(path)
+    expect(useToasts.getState().items.map((item) => item.message)).toContain('已复制路径')
+
+    await act(() => useApp.setState({ viewer: viewer('/repo/src/main.ts') }))
+    await act(() => copy.click())
+    expect(copyText).toHaveBeenLastCalledWith('/repo/src/main.ts')
+  } finally {
+    await act(() => root.unmount())
+  }
+})
+
 it('截断的二进制文件从预览启动完整下载，关闭预览后仍提示保存结果', async () => {
   vi.useFakeTimers()
   vi.stubGlobal('QnNative', { postMessage: vi.fn() })

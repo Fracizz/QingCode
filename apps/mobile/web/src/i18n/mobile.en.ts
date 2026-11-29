@@ -30,6 +30,8 @@ export default {
   '关': 'Off',
   '开': 'On',
   '复制失败': 'Copy failed',
+  '复制路径': 'Copy path',
+  '已复制路径': 'Path copied',
   '保存中…': 'Saving…',
   '保存中': 'Saving',
   '{name}：{message}': '{name}: {message}',

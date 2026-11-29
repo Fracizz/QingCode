@@ -42,6 +42,7 @@ function TabBody({
   onRefresh,
   onLoadMore,
   onOpenFile,
+  onCopyPath,
 }: {
   tab: Tab
   editorRef: RefObject<EditorView | null>
@@ -49,6 +50,7 @@ function TabBody({
   onRefresh: () => void
   onLoadMore: () => void
   onOpenFile: () => void
+  onCopyPath: () => void
 }) {
   const edit = useFiles((state) => state.edit)
   const save = useFiles((state) => state.save)
@@ -94,7 +96,7 @@ function TabBody({
   } else if (kind === 'markdown' && tab.view === 'preview') {
     body = <>
       <MarkdownPreview key={tab.id} content={tab.content} targetId={tab.targetId} cwd={tab.cwd ?? dirname(tab.path)}
-        onViewSource={() => useFiles.getState().setView(tab.id, 'source')} />
+        onCopyPath={onCopyPath} onViewSource={() => useFiles.getState().setView(tab.id, 'source')} />
       {tab.truncated && <button type="button" className="qn-button-subtle" disabled={tab.busy} onClick={onLoadMore}>
         {tab.busy ? t('加载中…') : t('加载更多')}
       </button>}
@@ -146,6 +148,11 @@ export function FilePane({ className, scope, primary = false }: {
   const reason = active ? readOnlyReason(active) : null
   const sourceVisible = active?.kind === 'file' && active.status === 'ready' && !active.binary &&
     fileKind(active.path) !== 'image' && !(markdown && active.view === 'preview')
+  const copyPath = (path: string): void => {
+    void copyText(path).then((copied) => {
+      useTargets.setState({ notice: copied ? t('已复制路径') : t('复制失败') })
+    })
+  }
 
   return (
     <div className={cn('flex h-full min-h-0 flex-col overflow-hidden bg-qn-bg', className)}>
@@ -190,7 +197,7 @@ export function FilePane({ className, scope, primary = false }: {
                   <Search size={13} />
                 </IconButton>
               )}
-              <IconButton label={t('复制完整路径')} size="sm" onClick={() => void copyText(active.path)}>
+              <IconButton label={t('复制路径')} size="sm" onClick={() => copyPath(active.path)}>
                 <Copy size={13} />
               </IconButton>
               <IconButton label={t('刷新（有未保存改动时会先确认）')} size="sm" onClick={() => refresh(active.id)}>
@@ -234,6 +241,7 @@ export function FilePane({ className, scope, primary = false }: {
           onRefresh={() => refresh(active.id)}
           onLoadMore={() => loadMore(active.id)}
           onOpenFile={() => openFile({ targetId: active.targetId, path: active.path })}
+          onCopyPath={() => copyPath(active.path)}
         />
       ) : (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
