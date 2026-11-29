@@ -5,10 +5,11 @@ import { expect, it, vi } from 'vitest'
 import { App } from '../App'
 import { useMobilePreferences } from '../mobilePreferences'
 import { useApp } from '../store'
+import type { Connection } from '../types'
 import { useWorkspace, type WorkspaceThread } from '../workspace'
 import { WorkspaceHome } from './WorkspaceHome'
 
-it('每个项目默认显示 6 个会话，设置为 10 后仍可展开其余会话', async () => {
+it('项目对话数控制整组折叠，显示更多只调整预览条数，搜索显示匹配会话', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const app = useApp.getState()
   const workspace = useWorkspace.getState()
@@ -16,6 +17,9 @@ it('每个项目默认显示 6 个会话，设置为 10 后仍可展开其余会
   const host = document.createElement('div')
   const root = createRoot(host)
   const desktopId = 'preview-desktop'
+  const connection: Connection = {
+    id: desktopId, host: '127.0.0.1', port: 38500, name: '电脑', desktopName: '电脑', token: '', fp: 'test', createdAt: 0,
+  }
   const project = { id: 'demo', targetId: 'local', name: '示例项目', path: '/demo', lastOpenedAt: 0 }
   const threads = Array.from({ length: 12 }, (_, index): WorkspaceThread => ({
     id: `thread-${index}`, title: `对话 ${index + 1}`, preview: '', cwd: project.path,
@@ -23,10 +27,11 @@ it('每个项目默认显示 6 个会话，设置为 10 后仍可展开其余会
   }))
   const rows = () => host.querySelectorAll('.qn-thread-row')
   const more = () => host.querySelector<HTMLButtonElement>('.qn-session-more')!
+  const toggle = () => host.querySelector<HTMLButtonElement>('.qn-project-thread-toggle')
 
   try {
     await act(() => {
-      useApp.setState({ activeId: desktopId, eventsConnected: false })
+      useApp.setState({ activeId: desktopId, connections: [connection], eventsConnected: false })
       useWorkspace.setState({
         tab: 'sessions',
         projects: { [desktopId]: { loading: false, error: false, loaded: true, items: [project] } },
@@ -34,6 +39,13 @@ it('每个项目默认显示 6 个会话，设置为 10 后仍可展开其余会
       })
       root.render(<WorkspaceHome />)
     })
+    const groupToggle = toggle()!
+    const title = host.querySelector('.qn-group-title')!
+    const groupList = host.querySelector<HTMLElement>(`[id="${groupToggle.getAttribute('aria-controls')}"]`)!
+    expect(title.nextElementSibling).toBe(groupToggle)
+    expect(groupToggle.textContent).toBe('12')
+    expect(groupToggle.getAttribute('aria-label')).toBe('示例项目，12 条对话')
+    expect(groupToggle.getAttribute('aria-expanded')).toBe('true')
     expect(rows()).toHaveLength(6)
     expect(more().textContent).toBe('显示更多（6 条）')
 
@@ -42,7 +54,28 @@ it('每个项目默认显示 6 个会话，设置为 10 后仍可展开其余会
     expect(more().textContent).toBe('显示更多（2 条）')
     await act(() => more().click())
     expect(rows()).toHaveLength(12)
+    expect(groupToggle.getAttribute('aria-expanded')).toBe('true')
     await act(() => more().click())
+    expect(rows()).toHaveLength(10)
+
+    await act(() => groupToggle.click())
+    expect(groupToggle.getAttribute('aria-expanded')).toBe('false')
+    expect(groupList.hidden).toBe(true)
+    expect(rows()).toHaveLength(0)
+
+    const search = host.querySelector<HTMLInputElement>('input[type="search"]')!
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, '对话 12')
+    await act(() => { search.dispatchEvent(new Event('input', { bubbles: true })) })
+    expect(toggle()).toBeNull()
+    expect(host.querySelector('.qn-project-thread-count .sr-only')?.textContent).toBe('1 条对话')
+    expect(rows()).toHaveLength(1)
+
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="清空搜索"]')!.click())
+    expect(toggle()?.getAttribute('aria-expanded')).toBe('false')
+    expect(groupList.hidden).toBe(true)
+    await act(() => toggle()!.click())
+    expect(toggle()?.getAttribute('aria-expanded')).toBe('true')
+    expect(groupList.hidden).toBe(false)
     expect(rows()).toHaveLength(10)
   } finally {
     await act(() => root.unmount())

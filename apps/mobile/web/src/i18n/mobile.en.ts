@@ -252,6 +252,7 @@ export default {
   '全部对话': 'All sessions',
   '项目对话': 'Project sessions',
   '{label}，{count} 个对话': '{label}, {count}',
+  '{name}，{count} 条对话': '{name}, {count} sessions',
   '{count} 条对话': '{count} sessions',
   '已收起对话列表': 'Chat list collapsed',
   '已展开对话列表': 'Chat list expanded',

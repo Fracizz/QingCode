@@ -197,7 +197,7 @@
   margin-top: 12px;
 }
 
-/* 分组标题右侧放新建对话和项目工具，来源和数量在项目名下方。 */
+/* 项目名下方显示来源，右侧依次显示数量、新建对话和项目工具。 */
 .qn-group-heading {
   display: flex;
   align-items: center;
@@ -220,31 +220,46 @@
   font-variant-numeric: tabular-nums;
 }
 
-.qn-thread-list-toggle,
-.qn-project-thread-toggle {
-  display: flex;
+.qn-thread-list-toggle {
+  display: inline-flex;
+  flex: 0 0 auto;
   align-items: center;
+  gap: 5px;
   min-width: 44px;
   min-height: 44px;
+  padding: 4px 6px;
   border-radius: var(--qn-radius);
-  background: var(--color-qn-control);
+  background: transparent;
   color: var(--color-qn-text);
-  cursor: pointer;
-}
-
-.qn-thread-list-toggle {
-  flex: 1 0 auto;
-  gap: 8px;
-  padding: 6px 10px;
   font-size: 13px;
   font-weight: 600;
   white-space: nowrap;
+  cursor: pointer;
 }
 
-.qn-thread-list-toggle > .qn-group-count { color: inherit; }
-.qn-thread-list-toggle > svg { margin-inline-start: auto; }
-.qn-project-thread-toggle { flex-shrink: 0; justify-content: center; }
+.qn-thread-list-toggle > svg { color: var(--color-qn-muted); }
+
+.qn-project-thread-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 44px;
+  min-height: 44px;
+  padding-inline: 6px;
+}
+
+.qn-project-thread-toggle {
+  border-radius: var(--qn-radius);
+  background: transparent;
+  cursor: pointer;
+}
+
 :is(.qn-thread-list-toggle, .qn-project-thread-toggle):active { background: var(--color-qn-control-active); }
+:is(.qn-thread-list-toggle, .qn-project-thread-toggle):focus-visible {
+  outline: 2px solid var(--color-qn-outline-hover);
+  outline-offset: -2px;
+}
 :is(.qn-thread-list-toggle, .qn-project-thread-toggle)[aria-expanded="false"] > svg { transform: rotate(-90deg); }
 
 .qn-source-tag {
@@ -289,12 +304,13 @@
 
 /* 项目标题可点按或长按排序，右侧操作保留各自的点击区域。 */
 .qn-group-title {
-  display: flex;
+  display: grid;
   flex: 1;
-  flex-direction: column;
-  justify-content: center;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: center;
+  align-items: center;
   min-width: 0;
-  gap: 2px;
+  gap: 2px 6px;
   min-height: 44px;
   padding: 3px 4px 3px 8px;
   border-radius: var(--qn-radius);
@@ -303,9 +319,7 @@
 
 .qn-group-title-details {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
+  grid-column: 2;
 }
 
 .qn-group-title-details > .qn-source-tag { max-width: none; }
