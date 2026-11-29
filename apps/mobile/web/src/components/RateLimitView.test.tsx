@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { pickAccountUsage, pickClaudeSnapshot, pickResetCredits, pickSnapshot, type ClaudeRateLimitSnapshot } from '@qn/codex-client'
+import { pickAccountUsage, pickClaudeSnapshot, pickResetCredits, pickSnapshot, type ClaudeRateLimitSnapshot, type QuotaReading } from '@qn/codex-client'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -11,6 +11,7 @@ import { AgentQuota, RateLimitDetails, TargetRateLimits } from './RateLimitView'
 const state = vi.hoisted(() => ({
   rateLimits: {} as Record<string, RateLimitEntry>,
   claudeRateLimits: {} as Record<string, ClaudeRateLimitSnapshot>,
+  quotaReadings: {} as Record<string, QuotaReading>,
   agentSettings: null as MobileAgentSettings | null,
   sessions: {} as Record<string, { opened: boolean }>,
   ensureOpen: vi.fn(),
@@ -34,12 +35,25 @@ vi.mock('./ui', async (importOriginal) => ({
 afterEach(() => {
   state.rateLimits = {}
   state.claudeRateLimits = {}
+  state.quotaReadings = {}
   state.agentSettings = null
   state.sessions = {}
   vi.clearAllMocks()
 })
 
 describe('手机目标额度展示', () => {
+  it('离线时展示缓存，收到有效读数后显示新额度', () => {
+    const snapshot = pickSnapshot({ primary: { usedPercent: 30 } })!
+    state.quotaReadings = { 'codex:local': { snapshot, updatedAt: new Date(2026, 0, 2, 12).getTime() } }
+    const render = () => renderToStaticMarkup(<RateLimitDetails targetId="local" available={false} />)
+    expect(render()).toContain('最低剩余 70%')
+    expect(render()).toMatch(/2026/)
+    state.rateLimits = {
+      local: { snapshot: pickSnapshot({ primary: { usedPercent: 50 } }), updatedAt: Date.now(), loading: false, error: null, account: null },
+    }
+    expect(render()).toContain('最低剩余 50%')
+  })
+
   it('状态栏推送分别显示 Claude 的 5 小时与每周额度', () => {
     const snapshot = pickClaudeSnapshot({ rateLimits: {
       limitId: 'claude-statusline',

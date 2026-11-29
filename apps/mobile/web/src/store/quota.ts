@@ -3,6 +3,8 @@ import {
   claudeQuotaBlocked,
   codexQuotaBlocked,
   createResetCreditRedeemer,
+  hasQuotaReading,
+  parseQuotaReadings,
   pickAccount,
   pickAccountUsage,
   pickClaudeSnapshot,
@@ -13,6 +15,7 @@ import {
   type AccountSummary,
   type AccountUsage,
   type ClaudeRateLimitSnapshot,
+  type QuotaReading,
   type QuotaRefreshReason,
   type RateLimitSnapshot,
   type ResetCreditNotice,
@@ -20,14 +23,18 @@ import {
 } from '@qn/codex-client'
 import type { StoreApi } from 'zustand'
 import { sessionKey } from '../agents'
-import { friendlyError, isRecord, makeId } from '../state'
+import { getGateway } from '../client'
+import { friendlyError, isRecord, makeId, parseStoredRecord, parseTargets } from '../state'
 import type { AgentSession, AppState } from '../store'
+import type { Connection } from '../types'
+import { activeConnection } from './chatState'
 
 const ACCOUNT_USAGE_MIN_INTERVAL_MS = 60_000
 
 export type RateLimitEntry = {
   snapshot: RateLimitSnapshot | null
   account: AccountSummary | null
+  accountUpdatedAt?: number
   updatedAt: number | null
   loading: boolean
   error: string | null
@@ -50,6 +57,20 @@ const emptyRateLimit = (): RateLimitEntry => ({
   error: null,
 })
 
+const quotaStorageKey = (desktopId: string): string => `quotaReadings.${desktopId}`
+
+function currentQuota(state: AppState, targetId: string, agent: 'codex' | 'claude') {
+  return agent === 'codex' ? state.rateLimits[targetId]?.snapshot : state.claudeRateLimits[targetId]
+}
+
+export function cachedQuotaReading(state: AppState, targetId: string, agent: 'codex' | 'claude'): QuotaReading | undefined {
+  if (!hasQuotaReading(currentQuota(state, targetId, agent))) return state.quotaReadings[sessionKey(targetId, agent)]
+}
+
+export function displayedQuota(state: AppState, targetId: string, agent: 'codex' | 'claude') {
+  return cachedQuotaReading(state, targetId, agent)?.snapshot ?? currentQuota(state, targetId, agent) ?? undefined
+}
+
 export type QuotaActions = {
   refreshRateLimits: (targetId: string, reason?: QuotaRefreshReason) => Promise<void>
   refreshClaudeRateLimits: (targetId: string, reason?: QuotaRefreshReason) => Promise<boolean>
@@ -64,16 +85,61 @@ type QuotaContext = Pick<StoreApi<AppState>, 'getState' | 'setState'> & {
   targetLinkEpoch: (targetId: string) => number | undefined
   inBackground: () => boolean
   pauseQueues: (scope: string[], message: string) => void
+  queueStorageWrite: (key: string, write: () => Promise<void>) => Promise<void>
 }
 
 export function createMobileQuota({
-  getState: get, setState: set, desktopEpoch, eventStreamEpoch, targetLinkEpoch, inBackground, pauseQueues,
+  getState: get, setState: set, desktopEpoch, eventStreamEpoch, targetLinkEpoch, inBackground, pauseQueues, queueStorageWrite,
 }: QuotaContext) {
   const rateRefresh = new Map<string, Promise<void>>()
   const redeemResetCredit = createResetCreditRedeemer(makeId)
   const usageRefresh = new Map<string, Promise<void>>()
   const claudeQuotaEpochs = new Map<string, number>()
   const quotaRefreshPolicy = new QuotaRefreshPolicy()
+
+  const restoreReadings = async (conn: Connection): Promise<Pick<AppState, 'quotaReadings' | 'cachedQuotaTargets'>> => {
+    const gateway = getGateway()
+    const key = quotaStorageKey(conn.id)
+    const cache: Pick<AppState, 'quotaReadings' | 'cachedQuotaTargets'> = { quotaReadings: {}, cachedQuotaTargets: [] }
+    try {
+      // 切回这台电脑时，等这台电脑尚未完成的缓存写入。
+      await queueStorageWrite(key, async () => {
+        const cached = parseStoredRecord(await gateway.storageGet(key))
+        if (cached.fingerprint === conn.fp) {
+          cache.quotaReadings = parseQuotaReadings(cached.readings)
+          cache.cachedQuotaTargets = parseTargets(cached.targets)
+        }
+      })
+    } catch {
+      // 本地缓存读取失败时仍可连接电脑。
+    }
+    return cache
+  }
+
+  const removeReadings = (desktopId: string): void => {
+    const gateway = getGateway()
+    const key = quotaStorageKey(desktopId)
+    void queueStorageWrite(key, () => gateway.storageSet(key, null))
+  }
+
+  const remember = (targetId: string, agent: 'codex' | 'claude', reading: QuotaReading): void => {
+    const state = get()
+    const conn = activeConnection(state)
+    if (!conn) return
+    const readings = { ...state.quotaReadings, [sessionKey(targetId, agent)]: reading }
+    // 离线用量页只需要主机的显示信息。
+    const targets = (state.targets.length > 0 ? state.targets : state.cachedQuotaTargets)
+      .filter(({ id }) => readings[sessionKey(id, 'codex')] || readings[sessionKey(id, 'claude')])
+      .map((target) => {
+        const { id, kind, name } = target
+        return target.kind === 'local' ? { id, kind, name } : { id, kind, name, host: target.host, port: target.port }
+      })
+    set({ quotaReadings: readings })
+    const gateway = getGateway()
+    const key = quotaStorageKey(conn.id)
+    const value = JSON.stringify({ fingerprint: conn.fp, readings, targets })
+    void queueStorageWrite(key, () => gateway.storageSet(key, value))
+  }
 
   const patchRate = (targetId: string, changes: Partial<RateLimitEntry>): void => {
     set((state) => ({
@@ -82,6 +148,8 @@ export function createMobileQuota({
         [targetId]: { ...(state.rateLimits[targetId] ?? emptyRateLimit()), ...changes },
       },
     }))
+    const { snapshot, updatedAt } = changes
+    if (hasQuotaReading(snapshot) && updatedAt != null) remember(targetId, 'codex', { snapshot, updatedAt })
   }
 
   const handleRateLimitNotification = (targetId: string, msg: unknown): void => {
@@ -89,13 +157,14 @@ export function createMobileQuota({
     if (!record) return
     if (record.method === 'account/rateLimits/updated') {
       const current = get().rateLimits[targetId]?.snapshot ?? null
+      const snapshot = applyRateLimitsUpdate(current, msg)
+      if (snapshot === current) return
       patchRate(targetId, {
-        snapshot: applyRateLimitsUpdate(current, msg),
+        snapshot,
         updatedAt: Date.now(),
         error: null,
       })
       const activeId = get().activeId
-      const snapshot = get().rateLimits[targetId]?.snapshot
       if (activeId && codexQuotaBlocked(snapshot)) {
         // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
         pauseQueues([activeId, targetId, 'codex'], '当前额度已用完，队列已暂停')
@@ -105,6 +174,7 @@ export function createMobileQuota({
 
   const applyClaudeQuota = (desktopId: string, targetId: string, snapshot: ClaudeRateLimitSnapshot): void => {
     set((state) => ({ claudeRateLimits: { ...state.claudeRateLimits, [targetId]: snapshot } }))
+    if (hasQuotaReading(snapshot)) remember(targetId, 'claude', { snapshot, updatedAt: snapshot.observedAt ?? Date.now() })
     // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
     if (claudeQuotaBlocked(snapshot)) pauseQueues([desktopId, targetId, 'claude'], '当前额度已用完，队列已暂停')
   }
@@ -164,6 +234,7 @@ export function createMobileQuota({
       if (!eventsConnected || !session?.opened || session.linkInterrupted
         || !quotaRefreshPolicy.begin(session.key, 'codex', reason, !inBackground())) return
       const epoch = desktopEpoch()
+      const previous = get().rateLimits[targetId]?.snapshot
       const isCurrent = () => epoch === desktopEpoch() && rateRefresh.get(targetId) === task && get().sessions[session.key]?.rpc === session.rpc
       patchRate(targetId, { loading: true })
       const task: Promise<void> = Promise.resolve().then(async () => {
@@ -174,16 +245,20 @@ export function createMobileQuota({
             session.rpc.request('account/read', {}),
           ])
           if (!isCurrent()) return
-          const snapshot = limits.status === 'fulfilled' ? pickSnapshot(limits.value) : null
+          const unchanged = (get().rateLimits[targetId]?.snapshot ?? null) === (previous ?? null)
+          const snapshot = limits.status === 'fulfilled' && unchanged ? pickSnapshot(limits.value) : null
           const accountInfo = account.status === 'fulfilled' ? pickAccount(account.value) : null
           const changes: Partial<RateLimitEntry> = {
             loading: false,
             error: limits.status === 'rejected' ? friendlyError(limits.reason, t('读取额度失败')) : null,
           }
           if (snapshot) changes.snapshot = snapshot
-          if (accountInfo) changes.account = accountInfo
+          if (accountInfo) {
+            changes.account = accountInfo
+            changes.accountUpdatedAt = Date.now()
+          }
           if (limits.status === 'fulfilled') changes.resetCredits = pickResetCredits(limits.value)
-          if (snapshot || accountInfo) changes.updatedAt = Date.now()
+          if (hasQuotaReading(snapshot)) changes.updatedAt = Date.now()
           patchRate(targetId, changes)
         } catch (err) {
           if (isCurrent()) patchRate(targetId, { loading: false, error: friendlyError(err, t('读取额度失败')) })
@@ -255,6 +330,8 @@ export function createMobileQuota({
     clearCodex: clearCodexQuota,
     clearClaude: clearClaudeQuota,
     readClaude: readClaudeRateLimits,
+    restoreReadings,
+    removeReadings,
     clear: () => {
       rateRefresh.clear()
       usageRefresh.clear()

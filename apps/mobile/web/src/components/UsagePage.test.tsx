@@ -18,6 +18,30 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it('启动时网关离线也能打开缓存的主机额度详情', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const snapshot = { ...emptySnapshot(), primary: { usedPercent: 42, windowDurationMins: 300, resetsAt: null } }
+  const loadTargets = vi.fn()
+  useApp.setState({
+    activeId: 'offline', eventsConnected: false, targets: [], loadTargets,
+    cachedQuotaTargets: [{ id: 'local', kind: 'local', name: '本机' }],
+    quotaReadings: { 'codex:local': { snapshot, updatedAt: Date.now() - 60_000 } },
+  })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    await act(() => root.render(<UsageHome />))
+    expect(host.textContent).toContain('剩余 58%')
+    await act(() => host.querySelector<HTMLButtonElement>('.qn-usage-host-open')!.click())
+    expect(host.textContent).toContain('主机未连接，显示的是上次读取的数据。')
+    expect(host.textContent).toContain('上次读取：')
+    expect(loadTargets).not.toHaveBeenCalled()
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+  }
+})
+
 it.each([
   ['zh', '请在运行 Codex 的设备上执行 codex login，使用 ChatGPT 账号登录后查看额度。', '请在运行 Codex 的设备上执行 codex login，使用 ChatGPT 账号登录后查看总用量。'],
   ['en', 'Run codex login on the device running Codex and sign in with a ChatGPT account to view your quota.', 'Run codex login on the device running Codex and sign in with a ChatGPT account to view total usage.'],

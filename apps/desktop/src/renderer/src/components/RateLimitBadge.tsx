@@ -7,8 +7,10 @@ import {
   claudeQuotaResetAt,
   claudeQuotaSource,
   compactText,
+  formatCachedQuotaTime,
   formatReset,
   claudeHasWindows,
+  hasQuotaReading,
   remainingQuotaPercent,
   severity,
   severityForPercent,
@@ -17,6 +19,8 @@ import {
   type RateLimitWindow,
 } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
+import { agentPrefs } from '../features/settings/settingsModel'
+import { useSettings } from '../features/settings/settingsStore'
 import { claudeRateLimitStatus } from '../lib/claudeUsage'
 import {
   severityBarClass,
@@ -26,7 +30,7 @@ import {
 import { entryFor, type RateLimitEntry } from '../lib/rateLimitsEntry'
 import { agentLabel, DEFAULT_AGENT, sessionKey } from '../lib/agents'
 import { useCodex } from '../store/codex'
-import { useRateLimits } from '../store/rateLimits'
+import { quotaReadingKey, useRateLimits } from '../store/rateLimits'
 import { RefreshIcon } from './LoadingIcon'
 import { ProgressRing } from './ProgressRing'
 import { ResetCredits } from './ResetCredits'
@@ -37,6 +41,18 @@ function percentClass(percent: number): string {
   if (level === 'danger') return 'text-qn-quota-danger'
   if (level === 'warn') return 'text-qn-quota-warn'
   return ''
+}
+
+type DisplayQuotaEntry = RateLimitEntry & { cached?: true }
+
+function useQuotaEntry(targetId: string | null, agent: AgentKind): DisplayQuotaEntry | undefined {
+  const cacheKey = useSettings(({ settings, loaded }) => targetId && loaded
+    ? quotaReadingKey(targetId, agent, agentPrefs(settings, targetId, agent).configDir)
+    : null)
+  const entry = useRateLimits((s) => entryFor(s.byTarget, s.byAgent, targetId, agent))
+  const cached = useRateLimits((s) => cacheKey ? s.quotaReadings[cacheKey] : undefined)
+  if (hasQuotaReading(entry?.snapshot) || !cached) return entry
+  return { account: null, loading: false, error: null, costByThread: {}, ...entry, ...cached, cached: true }
 }
 
 function WindowRow({
@@ -80,13 +96,17 @@ function Body({
 }: {
   targetId: string
   agent: AgentKind
-  entry: RateLimitEntry | undefined
+  entry: DisplayQuotaEntry | undefined
   now: number
 }) {
   const snapshot = entry?.snapshot ?? null
   const liveClaude = claudeHasWindows(snapshot)
   const singleReset = claudeQuotaResetAt(snapshot)
   const reportedAt = claudeQuotaReportedAt(snapshot)
+  const updatedAt = entry?.updatedAt
+  const time = entry?.cached && updatedAt != null
+    ? formatCachedQuotaTime(updatedAt)
+    : reportedAt ?? (agent === 'claude' ? t('暂无上报时间') : updatedAtText(updatedAt, now))
   const source = claudeQuotaSource(snapshot)
   const opened = useCodex((state) => state.sessions[sessionKey(targetId, agent)]?.opened === true)
   const opening = useCodex((state) => state.sessions[sessionKey(targetId, agent)]?.opening === true)
@@ -185,7 +205,7 @@ function Body({
       {entry?.error && <div className="mt-2 text-ui-sm text-qn-danger">{accountReadErrorText(entry.error)}</div>}
 
       <div className="mt-3 flex items-center justify-between border-t border-qn-border pt-2 text-ui-sm text-qn-muted">
-        <span>{agent === 'claude' ? reportedAt ?? t('暂无上报时间') : updatedAtText(entry?.updatedAt, now)}</span>
+        <span>{time}</span>
       </div>
     </div>
   )
@@ -194,7 +214,7 @@ function Body({
 export function RateLimitDetails({ targetId, agent }: {
   targetId: string; agent: AgentKind
 }) {
-  const entry = useRateLimits((s) => entryFor(s.byTarget, s.byAgent, targetId, agent))
+  const entry = useQuotaEntry(targetId, agent)
   return <Body targetId={targetId} agent={agent} entry={entry} now={Date.now()} />
 }
 
@@ -208,7 +228,7 @@ export function RateLimitBadge({
   /** 标题栏胶囊里放在额度前的说明（如目标名）。 */
   prefix?: string
 }) {
-  const entry = useRateLimits((s) => entryFor(s.byTarget, s.byAgent, targetId, agent))
+  const entry = useQuotaEntry(targetId, agent)
   const [open, setOpen] = useState(false)
   const [now, setNow] = useState(() => Date.now())
 

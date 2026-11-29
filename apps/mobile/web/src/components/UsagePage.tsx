@@ -6,6 +6,7 @@ import {
   claudeQuotaResetAt,
   claudeQuotaSource,
   claudeQuotaSummary,
+  formatCachedQuotaTime,
   formatReset,
   formatTokens,
   getLocale,
@@ -19,7 +20,6 @@ import {
   translateMessage,
   windowLabel,
   type AccountUsage,
-  type ClaudeRateLimitSnapshot,
   type RateLimitSeverity,
   type RateLimitSnapshot,
   type RateLimitWindow,
@@ -30,6 +30,7 @@ import { agentLabel, enabledAgents, sessionKey } from '../agents'
 import { formatAddress } from '../link'
 import { pageName } from '../names'
 import { useApp, type AppState } from '../store'
+import { cachedQuotaReading, displayedQuota } from '../store/quota'
 import type { AgentKind, Target } from '../types'
 import { registerBackHandler } from '../workspace'
 import { PullToRefresh } from './PullToRefresh'
@@ -111,8 +112,8 @@ function targetAvailable(app: AppState, target: Target): boolean {
 
 function useUsageConnection(target: Target) {
   const state = useApp((s) => s.targetStates[target.id]?.state ?? 'idle')
-  const online = useApp(gatewayAvailable)
-  const available = useApp((s) => targetAvailable(s, target))
+  const online = useApp((s) => gatewayAvailable(s) && s.targets.some(({ id }) => id === target.id))
+  const available = useApp((s) => online && targetAvailable(s, target))
   const detail = useApp((s) => s.targetErrors[target.id] ?? s.targetStates[target.id]?.detail)
   const error = state === 'error' && !available ? detail || t('连接失败') : undefined
   const progress = state === 'connecting' ? t('连接中…') : state === 'deploying' ? t('部署中…') : undefined
@@ -122,13 +123,20 @@ function useUsageConnection(target: Target) {
   return { available, canConnect, tone, progress, error } as const
 }
 
+function useUsageAgents(targetId: string): AgentKind[] {
+  const settings = useApp((s) => s.agentSettings)
+  const knownClaude = useApp((s) => !s.legacyAgentSettings && Boolean(s.quotaReadings[sessionKey(targetId, 'claude')]))
+  const agents = enabledAgents(settings, targetId)
+  return !settings && knownClaude ? [...agents, 'claude'] : agents
+}
+
 function targetKindLabel(target: Target): string {
   return target.kind === 'ssh' ? t('远端') : target.kind === 'direct' ? t('直连') : t('本机')
 }
 
 /** 「用量」标签页：每台主机一张卡片，概览已启用 Agent 的额度状态。 */
 export function UsageHome() {
-  const targets = useApp((s) => s.targets)
+  const targets = useApp((s) => s.targets.length > 0 ? s.targets : s.cachedQuotaTargets)
   const activeId = useApp((s) => s.activeId)
   const eventsConnected = useApp((s) => s.eventsConnected)
   const eventsError = useApp((s) => s.eventsError)
@@ -163,11 +171,10 @@ export function UsageHome() {
 }
 
 function UsageHostCard({ target, onOpen }: { target: Target; onOpen: () => void }) {
-  const settings = useApp((s) => s.agentSettings)
-  const codex = useApp((s) => s.rateLimits[target.id]?.snapshot)
-  const claude = useApp((s) => s.claudeRateLimits[target.id])
+  const codex = useApp((s) => displayedQuota(s, target.id, 'codex'))
+  const claude = useApp((s) => displayedQuota(s, target.id, 'claude'))
   const { canConnect, tone, progress, error } = useUsageConnection(target)
-  const agents = enabledAgents(settings, target.id)
+  const agents = useUsageAgents(target.id)
   return (
     <div className="qn-usage-host">
       <div className="qn-usage-host-head">
@@ -222,11 +229,10 @@ function HostMeter({ agent, snapshot }: { agent: QuotaAgent; snapshot?: RateLimi
 }
 
 function UsageDetail({ target, onBack }: { target: Target; onBack: () => void }) {
-  const settings = useApp((s) => s.agentSettings)
   const codexOpened = useApp((s) => s.sessions[sessionKey(target.id, 'codex')]?.opened === true)
   const claudeOpened = useApp((s) => s.sessions[sessionKey(target.id, 'claude')]?.opened === true)
   const { available, canConnect, progress, error } = useUsageConnection(target)
-  const agents = enabledAgents(settings, target.id)
+  const agents = useUsageAgents(target.id)
   const codexEnabled = agents.includes('codex')
   const claudeEnabled = agents.includes('claude')
   const [claudeFailed, setClaudeFailed] = useState(false)
@@ -331,9 +337,10 @@ function QuotaWindow({ label, window, now }: { label: string; window: RateLimitW
 
 function CodexQuotaSection({ targetId, available, opened }: { targetId: string; available: boolean; opened: boolean }) {
   const entry = useApp((s) => s.rateLimits[targetId])
+  const snapshot = useApp((s) => displayedQuota(s, targetId, 'codex'))
+  const cached = useApp((s) => cachedQuotaReading(s, targetId, 'codex'))
   const session = useApp((s) => s.sessions[sessionKey(targetId, 'codex')])
   const now = useNow()
-  const snapshot = entry?.snapshot
   const tightest = tightestPercent(snapshot)
   const level = severity(snapshot)
   const error = session?.openError ?? entry?.error
@@ -360,6 +367,10 @@ function CodexQuotaSection({ targetId, available, opened }: { targetId: string; 
         <p className="qn-usage-error">{snapshot.rateLimitReachedType
           ? t('已达额度上限（{type}）', { type: snapshot.rateLimitReachedType }) : t('已达额度上限')}</p>
       )}
+      {cached && <p className="qn-usage-note">{formatCachedQuotaTime(cached.updatedAt)}</p>}
+      {!cached && entry?.updatedAt != null && <p className="qn-usage-note">{t('最后更新：{time}', {
+        time: new Date(entry.updatedAt).toLocaleString(getLocale() === 'en' ? 'en-US' : 'zh-CN'),
+      })}</p>}
     </UsageSection>
   )
 }
@@ -465,7 +476,8 @@ function CodexAccountSection({ targetId }: { targetId: string }) {
     [t('套餐'), account.planType ?? '—'],
     ...(account.workspaceName ? [[t('工作区'), account.workspaceName] as [string, string]] : []),
   ] : []
-  const updated = entry?.updatedAt ? new Date(entry.updatedAt).toLocaleTimeString(getLocale() === 'en' ? 'en-US' : 'zh-CN') : '—'
+  const accountUpdatedAt = entry?.accountUpdatedAt
+  const updated = accountUpdatedAt ? new Date(accountUpdatedAt).toLocaleTimeString(getLocale() === 'en' ? 'en-US' : 'zh-CN') : '—'
   return (
     <UsageSection title={t('账号')}>
       {account ? (
@@ -481,7 +493,8 @@ function CodexAccountSection({ targetId }: { targetId: string }) {
 }
 
 function ClaudeQuotaSection({ targetId, opened, failed }: { targetId: string; opened: boolean; failed: boolean }) {
-  const snapshot: ClaudeRateLimitSnapshot | undefined = useApp((s) => s.claudeRateLimits[targetId])
+  const snapshot = useApp((s) => displayedQuota(s, targetId, 'claude'))
+  const cached = useApp((s) => cachedQuotaReading(s, targetId, 'claude'))
   const now = useNow()
   const live = claudeHasWindows(snapshot)
   const reset = claudeQuotaResetAt(snapshot)
@@ -505,7 +518,8 @@ function ClaudeQuotaSection({ targetId, opened, failed }: { targetId: string; op
         </div>
       )}
       {(source || snapshot) && (
-        <p className="qn-usage-note">{[source, claudeQuotaReportedAt(snapshot)].filter(Boolean).join(' · ')}</p>
+        <p className="qn-usage-note">{[source, cached ? formatCachedQuotaTime(cached.updatedAt) : claudeQuotaReportedAt(snapshot)]
+          .filter(Boolean).join(' · ')}</p>
       )}
     </UsageSection>
   )

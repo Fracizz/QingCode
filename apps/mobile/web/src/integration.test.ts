@@ -17,6 +17,45 @@ import { openWorkspaceThread, showWorkspaceProject, startWorkspaceObserver, useW
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
 describe('模拟网关全链路', () => {
+  it('手机先恢复指定电脑的额度缓存，再访问网关读取目标', async () => {
+    const gateway = createGateway()
+    setGateway(gateway)
+    const before = useApp.getState()
+    const first = {
+      id: 'cached-desktop', name: '电脑 A', host: '192.168.1.2', port: 38500,
+      fp: MOCK_FP, token: 'mock-token', desktopName: '电脑 A', createdAt: 0,
+    }
+    const second = { ...first, id: 'other-desktop', name: '电脑 B' }
+    const updatedAt = Date.now() - 60_000
+    const cache = {
+      fingerprint: first.fp,
+      readings: { 'codex:local': { snapshot: { primary: { usedPercent: 42 } }, updatedAt } },
+      targets: [{ id: 'local', kind: 'local', name: '本机' }],
+    }
+    await gateway.storageSet(`quotaReadings.${first.id}`, JSON.stringify(cache))
+    await gateway.storageSet(`quotaReadings.${second.id}`, JSON.stringify({ ...cache, fingerprint: 'ef'.repeat(32) }))
+    useApp.setState({ connections: [first, second] })
+    let atTargetRead: typeof before | undefined
+    const rpc = gateway.rpc.bind(gateway)
+    const request = vi.spyOn(gateway, 'rpc').mockImplementation(async (conn, method, ...params) => {
+      if (method === 'targets.list' && conn.id === first.id) atTargetRead = useApp.getState()
+      return rpc(conn, method, ...params)
+    })
+    try {
+      await before.activate(first.id)
+      expect(atTargetRead?.quotaReadings['codex:local']).toMatchObject({ snapshot: { primary: { usedPercent: 42 } }, updatedAt })
+      expect(atTargetRead?.cachedQuotaTargets.map(({ id }) => id)).toEqual(['local'])
+      expect(atTargetRead?.rateLimits).toEqual({})
+      expect(useApp.getState().quotaReadings['codex:local']?.updatedAt).toBe(updatedAt)
+      await before.activate(second.id)
+      expect(useApp.getState().quotaReadings).toEqual({})
+      expect(request.mock.calls.map(([, method]) => method)).toEqual(['targets.list', 'mobile.agents', 'targets.list', 'mobile.agents'])
+    } finally {
+      request.mockRestore()
+      useApp.setState(before)
+    }
+  })
+
   it('合并同一电脑的并发探测，并清除失效的延迟', async () => {
     const gateway = createGateway()
     setGateway(gateway)
@@ -396,6 +435,10 @@ describe('模拟网关全链路', () => {
     expect(state().claudeRateLimits.local?.primary?.usedPercent).toBe(81)
     const beforeRestart = state().claudeRateLimits.local
     expect(beforeRestart?.observedAt).toEqual(expect.any(Number))
+    await vi.waitFor(async () => {
+      const cache = JSON.parse(await gateway.storageGet(`quotaReadings.${edited.id}`) ?? '{}')
+      expect(cache.readings?.['claude:local']).toEqual({ snapshot: beforeRestart, updatedAt: beforeRestart?.observedAt })
+    })
     let releaseQuota!: (value: unknown) => void
     const delayedQuota = new Promise((resolve) => { releaseQuota = resolve })
     const quotaRequest = vi.spyOn(state().sessions['claude:local']!.rpc, 'request')

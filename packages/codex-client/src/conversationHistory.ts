@@ -183,6 +183,12 @@ export function loadRecentThreadHistory(
       const { status, activeTurnId, activity, error } = live
       Object.assign(next, { status, activeTurnId, activity, error })
     }
+    // 实时请求卡片也会显示等待，确认回答后 activity 可能仍是 running。旧历史不能恢复同轮的等待标记。
+    if (live.activity === 'running' && recent.activeTurnId === live.activeTurnId
+      && before?.pendingApprovals.length && live.pendingApprovals.length === 0
+      && (next.activity === 'input' || next.activity === 'pending')) {
+      next.activity = live.activity
+    }
   }
   if (next.promptSuggestion && (next.status !== 'idle' || next.items.some((item) => item.kind === 'user' && item.pending))) {
     delete next.promptSuggestion

@@ -118,6 +118,8 @@ type DesktopConnectionContext = Pick<StoreApi<AppState>, 'getState' | 'setState'
   pendingQueueAddresses: (id: string) => SendAddress[]
   flushQueue: (address: SendAddress) => Promise<void>
   detachQuota: (key: string) => void
+  restoreQuotaReadings: (conn: Connection) => Promise<Pick<AppState, 'quotaReadings' | 'cachedQuotaTargets'>>
+  removeQuotaReadings: (id: string) => void
 }
 
 export function createDesktopConnection({
@@ -125,6 +127,7 @@ export function createDesktopConnection({
   savedChat, modelPrefs, saveSavedChats, clearSavedChat, clearDesktopAccessPrefs, clearArchivedThreads,
   removeSavedDesktopState, resetSessions, invalidateViewer, invalidateThreadRefresh, reconcileSelectedRunning,
   isArchived, targetAgents, pauseQueues, discardDesktopQueue, handOffQueues, takeBackQueues, pendingQueueAddresses, flushQueue, detachQuota,
+  restoreQuotaReadings, removeQuotaReadings,
 }: DesktopConnectionContext) {
   let desktopEpoch = 0
   let eventStreamEpoch = 0
@@ -581,6 +584,7 @@ export function createDesktopConnection({
           clearArchivedThreads(conn.id)
           clearDesktopAccessPrefs(conn.id)
           discardDesktopQueue(conn.id)
+          removeQuotaReadings(conn.id)
         }
         set((state) => ({
           connections, needsRepair, form: null, page: 'connections',
@@ -655,6 +659,8 @@ export function createDesktopConnection({
           models: {},
           rateLimits: {},
           claudeRateLimits: {},
+          quotaReadings: {},
+          cachedQuotaTargets: [],
           claudeCosts: {},
           modelPrefs: {},
           targets: [],
@@ -678,6 +684,7 @@ export function createDesktopConnection({
         })
       }
       removeSavedDesktopState(id)
+      removeQuotaReadings(id)
       const needsRepair = { ...get().needsRepair }
       delete needsRepair[id]
       set((state) => {
@@ -710,7 +717,7 @@ export function createDesktopConnection({
         return
       }
       controller?.stop()
-      desktopEpoch += 1
+      const epoch = ++desktopEpoch
       beginNavigation()
       invalidateThreadRefresh()
       invalidateViewer()
@@ -739,6 +746,8 @@ export function createDesktopConnection({
         models: {},
         rateLimits: {},
         claudeRateLimits: {},
+        quotaReadings: {},
+        cachedQuotaTargets: [],
         claudeCosts: {},
         modelPrefs: modelPrefs(id) ?? {},
         selectedAgent: DEFAULT_AGENT,
@@ -758,6 +767,9 @@ export function createDesktopConnection({
         notice: null,
       })
       void persistActive(id)
+      const quotaCache = await restoreQuotaReadings(conn)
+      if (epoch !== desktopEpoch || get().activeId !== id) return
+      set(quotaCache)
       controller?.start(false)
       await Promise.all([get().loadTargets(), get().loadAgentSettings()])
     },

@@ -232,6 +232,41 @@ describe('跨端会话状态', () => {
     expect(sessionStatus(threadOf(applyNotification(waiting, change([]))))).toBe('running')
   })
 
+  it('已加载待回答状态的会话在最后一个问题解决后立即恢复运行', () => {
+    const waiting = loadThread(emptyState(), {
+      id: 't1', status: { type: 'active', activeFlags: ['waitingOnUserInput'] }, turns: [],
+    } as unknown as LoadableThread)
+    const question = (id: number) => request('item/tool/requestUserInput', id, {
+      threadId: 't1', turnId: 'turn1', itemId: `question-${id}`,
+      questions: [{ id: 'q', header: '选择', question: '目标分支？', options: [] }],
+    })
+    const resolve = (state: ConversationState, requestId: number) =>
+      applyNotification(state, note('serverRequest/resolved', { threadId: 't1', requestId }))
+    const asking = applyServerRequest(applyServerRequest(waiting, question(1)), question(2))
+    expect(sessionStatus(threadOf(asking))).toBe('input')
+    const stillAsking = resolve(asking, 1)
+    expect(sessionStatus(threadOf(stillAsking))).toBe('input')
+    const answered = resolve(stillAsking, 2)
+    expect(threadOf(answered)).toMatchObject({ status: 'running', activity: 'running', pendingApprovals: [] })
+    expect(sessionStatus(threadOf(answered))).toBe('running')
+  })
+
+  it('读取历史期间确认回答后，旧历史不会恢复同轮的待回答状态', () => {
+    const asking = applyServerRequest(emptyState(), request('item/tool/requestUserInput', 1, {
+      threadId: 't1', turnId: 'turn1', itemId: 'question',
+      questions: [{ id: 'q', header: '选择', question: '目标分支？', options: [] }],
+    }))
+    expect(sessionStatus(threadOf(asking))).toBe('input')
+    const answered = applyNotification(asking, note('serverRequest/resolved', { requestId: 1 }))
+    const history = {
+      id: 't1', status: { type: 'active', activeFlags: ['waitingOnUserInput'] },
+      turns: [{ id: 'turn1', status: 'inProgress', items: [] }],
+    } as unknown as Thread
+    const merged = loadRecentThreadHistory(answered, history, null, threadOf(asking))
+    expect(threadOf(merged)).toMatchObject({ activeTurnId: 'turn1', activity: 'running', pendingApprovals: [] })
+    expect(sessionStatus(threadOf(merged))).toBe('running')
+  })
+
   it('进程退出时结束正在运行的会话并清除旧审批', () => {
     const state = applyServerRequest(emptyState(), request('item/commandExecution/requestApproval', 'r', { threadId: 't1', turnId: 'a', command: 'echo test' }))
     const exited = threadOf(failActiveThreads(state, 'Agent 进程已退出'))

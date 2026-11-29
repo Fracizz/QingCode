@@ -353,7 +353,7 @@ export function ContextRing({ tokenUsage, onClick }: { tokenUsage: unknown; onCl
       <ProgressRing percent={percent} size={22} fillBounds />
       {/* 高用量数字沿用额度提示红，确保在石墨灰输入框上仍清晰。 */}
       {usage && <span className={cn(
-        'absolute inset-0 grid place-items-center text-ui-2xs leading-none font-medium tabular-nums',
+        'absolute inset-0 grid place-items-center text-[10px] leading-none font-medium tabular-nums',
         percent >= 90 && 'text-qn-quota-danger',
         percent === 100 && 'scale-x-85',
       )}>{percent}</span>}
