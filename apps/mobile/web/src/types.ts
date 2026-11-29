@@ -34,6 +34,7 @@ export type Project = {
   name: string
   path: string
   lastOpenedAt: number
+  trusted?: boolean
 }
 
 export type CodexRecvEvent = {

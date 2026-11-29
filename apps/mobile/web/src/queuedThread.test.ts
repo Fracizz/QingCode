@@ -104,6 +104,7 @@ it('在空白会话或历史分支发送指定排队消息，原会话继续运�
     await expect(advance(state().forkConversation('turn-history-t-demo'), 85)).resolves.toBe(true)
     expect([startedId, continuedId, 't-demo']).not.toContain(state().selectedThreadId)
     expect(texts(state().selectedThreadId!)).toEqual(['你好'])
+    expect(modelPrefsOf(state(), 'local', 'codex', state().selectedThreadId)).toMatchObject(chosen)
     expect(rpc.mock.calls.filter(([, method, params]) =>
       method === 'codex.send' && (params as { msg?: { method?: string } })?.msg?.method === 'thread/fork')).toHaveLength(2)
 

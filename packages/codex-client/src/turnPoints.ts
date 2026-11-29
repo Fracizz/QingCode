@@ -2,6 +2,7 @@
 
 import { t } from '../../protocol/src/i18n'
 import type { ThreadView, TurnMeta } from './conversation'
+import { CodexRpcError } from './rpc'
 
 /** 条目 → 所属轮次。重新载入后同一条目可能同时有实时记录和历史记录，后写入的（历史）优先。 */
 function turnsByItem(turns: readonly TurnMeta[] | undefined): Map<string, TurnMeta> {
@@ -81,4 +82,9 @@ export function canReviseMessage(
 export function revisionNote(caps: RevisionCapabilities, firstMessage: boolean): string | undefined {
   if (caps.revert) return undefined
   return firstMessage ? t('这是第一条消息：将开新对话发送，原对话保留。') : t('将从上一轮分出新对话发送，原对话保留。')
+}
+
+/** 超时或断线时，Agent 可能已经执行，恢复队列前由用户核对。 */
+export function revisionOutcomeUnconfirmed(error: unknown): boolean {
+  return !(error instanceof CodexRpcError) || error.code === -32000
 }

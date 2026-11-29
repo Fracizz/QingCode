@@ -7,7 +7,7 @@
 }
 
 .qn-chat-layout[data-wide="true"] {
-  grid-template-columns: 260px minmax(0, 1fr);
+  grid-template-columns: var(--qn-chat-sidebar-preview-width, var(--qn-chat-sidebar-width)) 24px minmax(0, 1fr);
 }
 
 .qn-chat-main {
@@ -23,8 +23,50 @@
   flex-direction: column;
   gap: 8px;
   padding: 4px 12px 8px;
-  border-inline-end: 1px solid var(--color-qn-divider);
   background: var(--color-qn-panel);
+}
+
+.qn-session-resizer {
+  position: relative;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+
+.qn-session-resizer::before,
+.qn-session-resizer::after {
+  position: absolute;
+  inset-inline-start: 50%;
+  translate: -50% 0;
+  content: "";
+}
+
+.qn-session-resizer:dir(rtl)::before,
+.qn-session-resizer:dir(rtl)::after {
+  translate: 50% 0;
+}
+
+.qn-session-resizer::before {
+  inset-block: 0;
+  width: 1px;
+  background: var(--color-qn-divider);
+}
+
+.qn-session-resizer::after {
+  inset-block-start: calc(50% - 16px);
+  width: 4px;
+  height: 32px;
+  border-radius: 4px;
+  background: var(--color-qn-outline);
+}
+
+.qn-session-resizer:is(:focus-visible, [data-dragging="true"])::after {
+  background: var(--color-qn-accent);
+}
+
+.qn-session-resizer:focus-visible {
+  outline: 2px solid var(--color-qn-outline-hover);
+  outline-offset: -2px;
 }
 
 .qn-switcher-heading {

@@ -454,10 +454,8 @@ html[data-qn-browser] :is(.qn-input, .qn-textarea) {
   line-height: 1.5;
 }
 
-.qn-input:focus,
-.qn-textarea:focus {
+:where(:root:not([data-qn-pointer-focus])) :is(.qn-input, .qn-textarea):focus-visible {
   border-color: var(--color-qn-outline-hover);
-  outline: none;
 }
 
 .qn-input:disabled,

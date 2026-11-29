@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { resolveAccessMode, turnAccessOverride } from '@qn/codex-client'
+import { isPathUntrusted, resolveAccessMode, turnAccessOverride } from '@qn/codex-client'
 import { isAgentKind, isJsonRpcRequest, isMobileFileMethod, isMobileTerminalMethod } from '@qn/protocol'
 import type { BackendMethod } from '../../shared/backendApi'
 import { redactToken } from '../remoteCommands'
@@ -115,12 +115,21 @@ export class MobileRpc {
       }
       if (method === 'codex.send' || method === 'mobile.turn.start') {
         params = await this.turnParams(method, params)
+        if (res.destroyed) return
+        if (!this.options.devices.isPaired(deviceId)) {
+          return sendError(res, 401, 'unauthorized', '设备未配对或令牌已失效')
+        }
         if (isRecord(body.params) && body.params.replyViaHttp === true && isRecord(params) &&
             isJsonRpcRequest(params.msg) && params.msg.method === 'turn/start') {
           return sendJson(res, 200, { reply: await this.invokeTurn(res, params) })
         }
         const result = await this.invokeCodex(deviceId, params)
         return sendJson(res, 200, result ?? null)
+      }
+      if (method === 'projects.save' && isRecord(params)) {
+        // 手机可以添加或访问项目，信任状态只能通过电脑管理。
+        const { targetId, path, name } = params
+        params = { targetId, path, name }
       }
       const result = isMobileFileMethod(method)
         ? await mobileProjectFiles(invoke, method, params)
@@ -149,20 +158,46 @@ export class MobileRpc {
 
   /** 发送一轮前补上访问模式：手机直发与锁屏代发共用，保证两条路径的权限一致。 */
   private async turnParams(method: 'codex.send' | 'mobile.turn.start', params: unknown): Promise<unknown> {
-    // 独立方法让旧网关拒绝请求，避免按默认权限误发该轮。
+    if (!isRecord(params) || !isRecord(params.msg) || params.msg.method !== 'turn/start' || !isRecord(params.msg.params)) {
+      return method === 'mobile.turn.start' ? mobileTurnParams(params) : params
+    }
+    if (method === 'mobile.turn.start' && params.accessMode === 'default' && params.inheritAccess === false) {
+      return mobileTurnParams(params)
+    }
+    const agent = isAgentKind(params.agent) ? params.agent : 'codex'
+    const { targetId } = params
+    const { threadId } = params.msg.params
+    const useDefault = agent !== 'pi' && typeof targetId === 'string' && typeof threadId === 'string' &&
+      await this.requiresDefaultAccess(targetId, agent, threadId)
     if (method === 'mobile.turn.start') {
-      const settings = isRecord(params) && params.inheritAccess === true ? await this.readSettings() : undefined
+      if (useDefault) return mobileTurnParams(params, undefined, true)
+      const settings = params.inheritAccess === true ? await this.readSettings() : undefined
       return mobileTurnParams(params, settings)
     }
-    if (isRecord(params) && isRecord(params.msg) && params.msg.method === 'turn/start' && isRecord(params.msg.params)) {
-      // 旧手机和读取总控失败的手机都可能走普通入口，由网关补上当前总控。
-      const agent = isAgentKind(params.agent) ? params.agent : 'codex'
-      if (agent !== 'pi') {
-        const mode = resolveAccessMode(agent, mobileGlobalAccess(await this.readSettings()))
-        return { ...params, msg: { ...params.msg, params: { ...params.msg.params, ...turnAccessOverride(agent, mode) } } }
-      }
+    if (agent === 'pi' || useDefault) return params
+    // 旧手机和读取总控失败的手机走普通入口，由网关补上当前总控。
+    const mode = resolveAccessMode(agent, mobileGlobalAccess(await this.readSettings()))
+    return { ...params, msg: { ...params.msg, params: { ...params.msg.params, ...turnAccessOverride(agent, mode) } } }
+  }
+
+  private async requiresDefaultAccess(targetId: string, agent: 'codex' | 'claude', threadId: string): Promise<boolean> {
+    const projects = await this.options.router.invoke('projects.list', { targetId })
+    if (!Array.isArray(projects)) return true
+    const untrusted = projects.flatMap((project) =>
+      isRecord(project) && project.trusted === false && typeof project.path === 'string' ? [project.path] : [])
+    if (untrusted.length === 0) return false
+
+    // 只根据 Agent 报告的工作目录判断，查不到时使用默认权限。
+    try {
+      const response = await this.awaitAgentReply({
+        targetId, agent, msg: { id: randomUUID(), method: 'thread/read', params: { threadId, includeTurns: false } },
+      }, AbortSignal.timeout(5_000))
+      if (!isRecord(response) || !isRecord(response.result) || !isRecord(response.result.thread)) return true
+      const { id, cwd } = response.result.thread
+      return id !== threadId || typeof cwd !== 'string' || !cwd || isPathUntrusted(untrusted, cwd)
+    } catch {
+      return true
     }
-    return params
   }
 
   /** 代发队列里的一条：与手机直发走同一套参数处理，回包超时视为结果未确认。 */
@@ -173,7 +208,7 @@ export class MobileRpc {
     const params = await this.turnParams(request.method, { ...raw, msg: { ...raw.msg, id: randomUUID() } })
     if (!isRecord(params)) throw new RouterError('invalid_params', '排队消息参数无效')
     try {
-      return await this.awaitTurnReply(params, AbortSignal.any([lifetime, AbortSignal.timeout(25_000)]))
+      return await this.awaitAgentReply(params, AbortSignal.any([lifetime, AbortSignal.timeout(25_000)]))
     } catch (err) {
       // 已转发但没等到回包时，目标机可能已经开始这一轮，交给用户核对。
       if (isRecord(err) && (err.code === 'timeout' || err.code === 'network')) {
@@ -188,23 +223,27 @@ export class MobileRpc {
     const close = () => lifetime.abort()
     res.once('close', close)
     try {
-      return await this.awaitTurnReply(params, AbortSignal.any([lifetime.signal, AbortSignal.timeout(25_000)]))
+      return await this.awaitAgentReply(params, AbortSignal.any([lifetime.signal, AbortSignal.timeout(25_000)]))
     } finally {
       res.off('close', close)
       lifetime.abort()
     }
   }
 
-  private awaitTurnReply(params: JsonRecord, signal: AbortSignal): Promise<unknown> {
+  private awaitAgentReply(params: JsonRecord, signal: AbortSignal): Promise<unknown> {
     return new Promise<unknown>((resolve, reject) => {
       signal.throwIfAborted()
       const abort = () => reject(new RouterError('timeout', '发送结果未确认'))
       signal.addEventListener('abort', abort, { once: true })
       // 回包跟随发送请求，即使手机的事件流重连，也可以确认目标是否收到了这一轮。
+      const finish = (action: () => void) => {
+        signal.removeEventListener('abort', abort)
+        action()
+      }
       void this.options.router.invoke('codex.send', params, {
         signal,
-        receive: ({ msg }) => resolve(msg),
-      }).catch(reject)
+        receive: ({ msg }) => finish(() => resolve(msg)),
+      }).catch((error) => finish(() => reject(error)))
     })
   }
 

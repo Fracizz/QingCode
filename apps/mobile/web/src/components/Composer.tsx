@@ -99,7 +99,9 @@ export function Composer({
   const [imeActive, setImeActive] = useState(false)
   const [activeCommand, setActiveCommand] = useState(0)
   const commandList = useRef<HTMLDivElement>(null)
+  const fileList = useRef<HTMLDivElement>(null)
   const [files, setFiles] = useState<ProjectFile[]>([])
+  const [activeFile, setActiveFile] = useState(0)
   const [fileStatus, setFileStatus] = useState('')
   const textarea = useRef<HTMLTextAreaElement>(null)
   const imageInput = useRef<HTMLInputElement>(null)
@@ -115,7 +117,7 @@ export function Composer({
   }, [images])
   const composing = useRef(false)
   const mounted = useRef(true)
-  const mention = project && caret !== null ? mentionAt(text, caret) : null
+  const mention = project && !disabled && !imeActive && caret !== null ? mentionAt(text, caret) : null
   const query = mention?.query
   const slashOpen = !disabled && !imeActive && caret === text.length
   const commandQuery = commands && slashOpen ? chatCommandQuery(text) : undefined
@@ -174,6 +176,7 @@ export function Composer({
     if (!project || query === undefined) return
     let current = true
     setFiles([])
+    setActiveFile(0)
     setFileStatus(t('正在查找文件…'))
     const timer = setTimeout(() => {
       void suggestFiles(project, query).then((entries) => {
@@ -313,8 +316,25 @@ export function Composer({
     commands.run(id)
   }
 
+  useEffect(() => {
+    fileList.current?.querySelector('[aria-current="true"]')?.scrollIntoView?.({ block: 'nearest' })
+  }, [activeFile])
+
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.nativeEvent.isComposing || composing.current) return
+    if (mention && files.length) {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault()
+        const delta = event.key === 'ArrowDown' ? 1 : -1
+        setActiveFile((index) => (index + delta + files.length) % files.length)
+        return
+      }
+      if (!event.shiftKey && (event.key === 'Enter' || event.key === 'Tab')) {
+        event.preventDefault()
+        if (!event.repeat) selectFile((files[activeFile] ?? files[0]!).path)
+        return
+      }
+    }
     if (slashQuery !== undefined) {
       if (event.key === 'Escape') {
         event.preventDefault()
@@ -334,6 +354,7 @@ export function Composer({
       }
     }
     if (event.key === 'Escape' && mention) {
+      event.preventDefault()
       setCaret(null)
       return
     }
@@ -416,10 +437,11 @@ export function Composer({
         </div>
       )}
       {mention && (
-        <div className="qn-popover absolute inset-x-3 bottom-full z-10 mb-2 max-h-48 overflow-y-auto">
+        <div ref={fileList} className="qn-popover absolute inset-x-3 bottom-full z-10 mb-2 max-h-48 overflow-y-auto">
           {fileStatus && <div className="px-3 py-2 text-xs text-qn-muted" role="status">{translateMessage(fileStatus)}</div>}
-          {files.map((file) => (
-            <button key={file.path} type="button" className="qn-row qn-popover-row text-sm"
+          {files.map((file, index) => (
+            <button key={file.path} type="button" aria-current={index === activeFile}
+              className={`qn-row qn-popover-row text-sm${index === activeFile ? ' bg-qn-accent/10' : ''}`}
               onPointerDown={(event) => event.preventDefault()} onClick={() => selectFile(file.path)}>
               <FileText size={15} className="shrink-0 text-qn-muted" aria-hidden /><span className="min-w-0 truncate" title={file.path}>{file.path}</span>
             </button>
@@ -565,14 +587,12 @@ export function Composer({
               }} disabled={Boolean(disabled || picking || sending || imageUnavailable || images.length >= MAX_IMAGES)}>
               <ImagePlus size={20} strokeWidth={1.75} absoluteStrokeWidth aria-hidden />
             </Button>
-            {/* 停止与发送共用一个位置（参考 Orca 手机版）：没有可发送内容时是停止键，一输入就换成发送键（排队）。 */}
-            {running && !canSend && !sending && (
+            {running && (
               <Button variant="ghost" className="qn-stop-button" aria-label={interrupting ? t('正在中断') : t('停止运行')}
                 aria-busy={interrupting} disabled={sending || interrupting} onClick={onInterrupt}>
                 {interrupting ? <LoadingIcon size={14} /> : <span className="size-[14px] rounded-[3px] bg-current" aria-hidden />}
               </Button>
             )}
-            {/* 长按发送键可选「打断后发送」（停止本轮后发送），输入后仍能中断当前轮。 */}
             {(!running || canSend || sending) && (
               <SendButton running={busy} actualMode={actualMode} sending={sending} disabled={!canSend}
                 canSteer={canSteer && !compacting && !slashDraft} steerHint={steerHint} onSend={(mode) => void submit(mode)} />

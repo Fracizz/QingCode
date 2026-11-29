@@ -47,7 +47,7 @@ export function createQueueRelay({
     if (list.some((item) => item.relayPending || item.sending || item.saving || isEditing(item.id))) return
     const { targetId, agent, threadId } = address
     // 计划模式的队列留在手机：批准后要按切回的档位发送，电脑代发拿不到这次切换。
-    if (mobileTurnAccess(state, agent, accessPreference(state, address) ?? list[0]!.accessMode).accessMode === 'plan') return
+    if (mobileTurnAccess(state, agent, accessPreference(state, address) ?? list[0]!.accessMode, address).accessMode === 'plan') return
     const session = state.sessions[sessionKey(targetId, agent)]
     const view = session?.state.threads[threadId]
     if (!session?.opened || session.linkInterrupted || !view || queueLimited(address)) return
@@ -62,7 +62,7 @@ export function createQueueRelay({
       for (const item of list) {
         // 电脑代发只支持消息；压缩及其后的内容留到手机回到前台再处理。
         if (item.compact || item.error) break
-        const access = mobileTurnAccess(get(), agent, accessPreference(get(), address) ?? item.accessMode)
+        const access = mobileTurnAccess(get(), agent, accessPreference(get(), address) ?? item.accessMode, address)
         const request = relayRequest(targetId, threadId, agent, item, access, !!session.accessSupported, makeId())
         // 请求发出前先落盘，WebView 被杀或回包丢失时也知道要向电脑核对。
         const markPending = (relayPending: true | undefined) => updateQueue(key, (items) => items.map((entry) =>

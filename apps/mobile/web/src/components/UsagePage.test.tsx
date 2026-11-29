@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { addEnglishMessages, emptySnapshot, setLocale } from '@qn/codex-client'
+import { addEnglishMessages, emptySnapshot, setLocale, t } from '@qn/codex-client'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import shared from '../../../../../packages/codex-client/src/i18n/shared.en'
+import mobile from '../i18n/mobile.en'
 import { useApp } from '../store'
 import type { SshTarget, TargetState } from '../types'
 import { UsageHome } from './UsagePage'
@@ -20,13 +21,15 @@ afterEach(() => {
 it.each([
   ['zh', '请在运行 Codex 的设备上执行 codex login，使用 ChatGPT 账号登录后查看额度。', '请在运行 Codex 的设备上执行 codex login，使用 ChatGPT 账号登录后查看总用量。'],
   ['en', 'Run codex login on the device running Codex and sign in with a ChatGPT account to view your quota.', 'Run codex login on the device running Codex and sign in with a ChatGPT account to view total usage.'],
-] as const)('用量页按 %s 显示 Codex 登录指引', async (locale, quotaHint, usageHint) => {
+] as const)('用量页为三个 Agent 分别成卡，并按 %s 显示数据状态', async (locale, quotaHint, usageHint) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   addEnglishMessages(shared)
+  addEnglishMessages(mobile)
   setLocale(locale)
   useApp.setState({
     activeId: 'desktop',
     targets: [{ id: 'local', kind: 'local', name: 'Local' }],
+    agentSettings: { defaultAgent: 'codex', agents: {} },
     rateLimits: { local: {
       snapshot: null, account: null, loading: false, updatedAt: null,
       error: 'chatgpt authentication required to read rate limits',
@@ -37,8 +40,24 @@ it.each([
   const root = createRoot(host)
   try {
     await act(() => root.render(<UsageHome />))
+    expect([...host.querySelectorAll('.qn-usage-meter-name')].map((node) => node.textContent)).toEqual(['Codex', 'Claude', 'pi'])
+    expect(host.querySelector('.qn-usage-meter:last-child .qn-usage-meter-value')?.textContent).toBe(t('不提供额度数据'))
     await act(() => host.querySelector<HTMLButtonElement>('.qn-usage-host-open')!.click())
-    expect([...host.querySelectorAll('.qn-usage-error')].map((node) => node.textContent)).toEqual([quotaHint, usageHint])
+    const cards = [...host.querySelectorAll('.qn-usage-card')]
+    expect(cards.map((card) => card.getAttribute('aria-label'))).toEqual(['Codex', 'Claude', 'pi'])
+    expect(cards.map((card) => [...card.querySelectorAll('.qn-agent-tag')].map((node) => node.textContent))).toEqual([['Codex'], ['Claude'], ['pi']])
+    const codexCard = host.querySelector('.qn-usage-card[aria-label="Codex"]')!
+    expect([...codexCard.querySelectorAll('h2')].map((node) => node.textContent)).toEqual([t('额度'), t('总用量'), t('账号')])
+    expect([...codexCard.querySelectorAll('.qn-usage-error')].map((node) => node.textContent)).toEqual([quotaHint, usageHint])
+    expect(codexCard.querySelector('.qn-usage-empty-text')?.textContent).toBe(t('账号信息不可用'))
+
+    await act(() => useApp.setState({
+      agentSettings: { defaultAgent: 'pi', agents: { local: { codex: { enabled: false }, claude: { enabled: false } } } },
+    }))
+    expect(host.querySelectorAll('.qn-usage-card')).toHaveLength(1)
+    const piCard = host.querySelector('.qn-usage-card[aria-label="pi"]')!
+    expect(piCard.querySelector('.qn-usage-empty-text')?.textContent).toBe(t('不提供账号额度数据。会话用量可在对话中查看。'))
+    expect(piCard.querySelector('[role="meter"]')).toBeNull()
   } finally {
     await act(() => root.unmount())
     host.remove()

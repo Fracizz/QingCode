@@ -1,0 +1,102 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { expect, it, vi } from 'vitest'
+import { useMobilePreferences } from '../mobilePreferences'
+import { useApp } from '../store'
+import { toggleProjectCollapse, useWorkspace, workspaceProjectKey, type WorkspaceThread } from '../workspace'
+import { SessionSwitcher } from './SessionSwitcher'
+
+it('平板左栏和手机抽屉共用项目折叠和预览条数，预览始终保留当前对话', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const prototype = HTMLDialogElement.prototype
+  const methods = {
+    showModal(this: HTMLDialogElement) { this.open = true },
+    close(this: HTMLDialogElement) { this.open = false },
+  }
+  const originals = Object.entries(methods).map(([name, method]) => {
+    const descriptor = Object.getOwnPropertyDescriptor(prototype, name)
+    Object.defineProperty(prototype, name, { value: method, configurable: true })
+    return { name, descriptor }
+  })
+  const initialApp = useApp.getState()
+  const initialWorkspace = useWorkspace.getState()
+  const initialPreferences = useMobilePreferences.getState()
+  const container = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(container)
+  const onClose = vi.fn()
+  const desktopId = 'test-desktop'
+  const connection = { id: desktopId, name: '电脑', desktopName: '电脑', host: 'localhost', port: 38500, token: '', fp: 'test', createdAt: 0 }
+  const project = { id: 'demo', name: '示例项目', path: '/demo', targetId: 'local', lastOpenedAt: 0 }
+  const projectKey = workspaceProjectKey(project)
+  const threads = Array.from({ length: 12 }, (_, index): WorkspaceThread => ({
+    id: `thread-${index}`, title: `对话 ${index + 1}`, preview: '', cwd: project.path,
+    updatedAt: 20 - index, agent: 'codex', targetId: project.targetId, projectId: project.id,
+  }))
+  const rows = () => container.querySelectorAll('.qn-thread-row')
+  const selected = () => container.querySelector('.qn-thread-content[aria-current="true"]')
+  const more = () => container.querySelector<HTMLButtonElement>('.qn-session-more')!
+  const toggle = () => container.querySelector<HTMLButtonElement>('.qn-project-thread-toggle')
+  const collapsed = () => useWorkspace.getState().preferences[desktopId]?.collapsedProjects
+  const search = (query: string) => {
+    const input = container.querySelector<HTMLInputElement>('input[type="search"]')!
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, query)
+    return act(() => input.dispatchEvent(new Event('input', { bubbles: true })))
+  }
+
+  try {
+    await act(() => {
+      useApp.setState({
+        activeId: desktopId, connections: [connection], eventsConnected: false,
+        selectedTargetId: project.targetId, selectedProjectId: project.id, selectedAgent: 'codex',
+        selectedThreadId: threads.at(-1)!.id, projects: [project], threads,
+      })
+      useWorkspace.setState({ preferences: { [desktopId]: { fp: connection.fp, threads: {}, projectOrders: {} } } })
+      useMobilePreferences.setState({ sessionPreviewCount: 6 })
+      root.render(<SessionSwitcher sidebar onClose={onClose} />)
+    })
+    expect(rows()).toHaveLength(6)
+    expect(selected()?.textContent).toContain('对话 12')
+    expect(toggle()?.getAttribute('aria-label')).toBe('示例项目，12 条对话')
+    expect(more().textContent).toBe('显示更多（6 条）')
+
+    await act(() => more().click())
+    expect(rows()).toHaveLength(12)
+    expect(toggle()?.getAttribute('aria-expanded')).toBe('true')
+    await act(() => more().click())
+    await act(() => useMobilePreferences.setState({ sessionPreviewCount: 2 }))
+    expect(rows()).toHaveLength(2)
+    expect(selected()?.textContent).toContain('对话 12')
+    expect(more().textContent).toBe('显示更多（10 条）')
+
+    await act(() => toggle()!.click())
+    expect(rows()).toHaveLength(0)
+    expect(collapsed()).toEqual([projectKey])
+    await search('示例项目')
+    expect(rows()).toHaveLength(12)
+    expect(toggle()).toBeNull()
+    expect(container.querySelector('.qn-session-more')).toBeNull()
+    expect(collapsed()).toEqual([projectKey])
+    await search('')
+    expect(toggle()?.getAttribute('aria-expanded')).toBe('false')
+
+    await act(() => root.render(<SessionSwitcher sidebar={false} onClose={onClose} />))
+    expect(container.querySelector('dialog.qn-session-drawer')).not.toBeNull()
+    expect(rows()).toHaveLength(0)
+    await act(() => toggleProjectCollapse(desktopId, project))
+    expect(rows()).toHaveLength(2)
+    expect(toggle()?.getAttribute('aria-expanded')).toBe('true')
+    expect(selected()?.textContent).toContain('对话 12')
+  } finally {
+    await act(() => root.unmount())
+    useApp.setState(initialApp)
+    useWorkspace.setState(initialWorkspace)
+    useMobilePreferences.setState(initialPreferences)
+    container.remove()
+    for (const { name, descriptor } of originals) {
+      if (descriptor) Object.defineProperty(prototype, name, descriptor)
+      else Reflect.deleteProperty(prototype, name)
+    }
+    vi.unstubAllGlobals()
+  }
+})

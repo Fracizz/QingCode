@@ -10,12 +10,15 @@ export type MobileTheme = 'dark' | 'gray' | 'light'
 export type ImageCompression = 'high' | 'medium' | 'low'
 export const IMAGE_COMPRESSIONS: readonly ImageCompression[] = ['high', 'medium', 'low']
 export const SESSION_PREVIEW_COUNTS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const
+export const CHAT_SIDEBAR_WIDTH = { min: 240, default: 300, max: 400 } as const
+
 type SessionPreviewCount = (typeof SESSION_PREVIEW_COUNTS)[number]
 type MobilePreferences = {
   theme: MobileTheme
   followSystemDark: boolean
   reduceMotion: boolean
   sessionPreviewCount: SessionPreviewCount
+  chatSidebarWidth: number
   sendKey: 'newline' | 'send'
   /** 会话运行中点发送键的默认处理。 */
   runningSend: RunningSendPreference
@@ -28,7 +31,12 @@ const storageKey = 'qn.mobile.preferences'
  */
 const defaults: MobilePreferences = {
   theme: 'dark', followSystemDark: false, reduceMotion: false, sessionPreviewCount: 6,
-  sendKey: 'newline', runningSend: DEFAULT_RUNNING_SEND, imageCompression: 'medium',
+  chatSidebarWidth: CHAT_SIDEBAR_WIDTH.default, sendKey: 'newline', runningSend: DEFAULT_RUNNING_SEND, imageCompression: 'medium',
+}
+
+export function parseChatSidebarWidth(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return CHAT_SIDEBAR_WIDTH.default
+  return Math.min(CHAT_SIDEBAR_WIDTH.max, Math.max(CHAT_SIDEBAR_WIDTH.min, Math.round(value)))
 }
 
 export function parseSessionPreviewCount(value: unknown): SessionPreviewCount {
@@ -54,6 +62,7 @@ function readPreferences(): MobilePreferences {
       followSystemDark: value?.followSystemDark === true,
       reduceMotion: value?.reduceMotion === true,
       sessionPreviewCount: parseSessionPreviewCount(value?.sessionPreviewCount),
+      chatSidebarWidth: parseChatSidebarWidth(value?.chatSidebarWidth),
       sendKey: value?.sendKey === 'send' ? 'send' : defaults.sendKey,
       runningSend: parseRunningSend(value?.runningSendMode),
       imageCompression: parseImageCompression(value?.imageCompression),
@@ -68,8 +77,8 @@ export const useMobilePreferences = create<MobilePreferences & {
 }>((set, get) => ({
   ...readPreferences(),
   update: (values) => {
-    const { theme, followSystemDark, reduceMotion, sessionPreviewCount, sendKey, runningSend, imageCompression } = get()
-    const next = { theme, followSystemDark, reduceMotion, sessionPreviewCount, sendKey, runningSend, imageCompression, ...values }
+    const { theme, followSystemDark, reduceMotion, sessionPreviewCount, chatSidebarWidth, sendKey, runningSend, imageCompression } = get()
+    const next = { theme, followSystemDark, reduceMotion, sessionPreviewCount, chatSidebarWidth, sendKey, runningSend, imageCompression, ...values }
     set(next)
     try {
       const { runningSend: runningSendMode, ...rest } = next

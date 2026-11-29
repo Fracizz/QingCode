@@ -30,7 +30,7 @@ import { agentLabel, enabledAgents, sessionKey } from '../agents'
 import { formatAddress } from '../link'
 import { pageName } from '../names'
 import { useApp, type AppState } from '../store'
-import type { Target } from '../types'
+import type { AgentKind, Target } from '../types'
 import { registerBackHandler } from '../workspace'
 import { PullToRefresh } from './PullToRefresh'
 import { AgentTag, Button, Empty, Header, Loading, Note, StatusDot } from './ui'
@@ -58,7 +58,7 @@ async function debounced(key: string, run: () => Promise<void>): Promise<void> {
  */
 async function readQuota(targetId: string, manual: boolean, detail = false): Promise<boolean> {
   const app = useApp.getState()
-  const agents = quotaAgents(enabledAgents(app.agentSettings, targetId))
+  const agents = enabledAgents(app.agentSettings, targetId)
   const opened = (agent: QuotaAgent) => agents.includes(agent) && app.sessions[sessionKey(targetId, agent)]?.opened === true
   const tasks: Promise<void>[] = []
   const reason = manual ? 'manual' : 'automatic'
@@ -126,11 +126,7 @@ function targetKindLabel(target: Target): string {
   return target.kind === 'ssh' ? t('远端') : target.kind === 'direct' ? t('直连') : t('本机')
 }
 
-function quotaAgents(agents: readonly string[]): QuotaAgent[] {
-  return agents.filter((agent): agent is QuotaAgent => agent === 'codex' || agent === 'claude')
-}
-
-/** 「用量」标签页：每台主机一张卡片，概览各 Agent 的最低剩余额度；点进去看详情。 */
+/** 「用量」标签页：每台主机一张卡片，概览已启用 Agent 的额度状态。 */
 export function UsageHome() {
   const targets = useApp((s) => s.targets)
   const activeId = useApp((s) => s.activeId)
@@ -171,7 +167,7 @@ function UsageHostCard({ target, onOpen }: { target: Target; onOpen: () => void 
   const codex = useApp((s) => s.rateLimits[target.id]?.snapshot)
   const claude = useApp((s) => s.claudeRateLimits[target.id])
   const { canConnect, tone, progress, error } = useUsageConnection(target)
-  const agents = quotaAgents(enabledAgents(settings, target.id))
+  const agents = enabledAgents(settings, target.id)
   return (
     <div className="qn-usage-host">
       <div className="qn-usage-host-head">
@@ -192,9 +188,14 @@ function UsageHostCard({ target, onOpen }: { target: Target; onOpen: () => void 
       </div>
       {agents.length > 0 ? (
         <span className="qn-usage-host-meters">
-          {agents.map((agent) => <HostMeter key={agent} agent={agent} snapshot={agent === 'codex' ? codex : claude} />)}
+          {agents.map((agent) => agent === 'pi' ? (
+            <span key={agent} className="qn-usage-meter">
+              <span className="qn-usage-meter-name">{agentLabel(agent)}</span>
+              <span className="qn-usage-meter-value ms-auto text-qn-muted">{t('不提供额度数据')}</span>
+            </span>
+          ) : <HostMeter key={agent} agent={agent} snapshot={agent === 'codex' ? codex : claude} />)}
         </span>
-      ) : <span className="qn-usage-host-empty">{t('未启用支持额度的 Agent')}</span>}
+      ) : <span className="qn-usage-host-empty">{t('未启用 Agent')}</span>}
       {error && <p className="qn-usage-error wrap-anywhere" role="status">{translateMessage(error)}</p>}
     </div>
   )
@@ -225,7 +226,9 @@ function UsageDetail({ target, onBack }: { target: Target; onBack: () => void })
   const codexOpened = useApp((s) => s.sessions[sessionKey(target.id, 'codex')]?.opened === true)
   const claudeOpened = useApp((s) => s.sessions[sessionKey(target.id, 'claude')]?.opened === true)
   const { available, canConnect, progress, error } = useUsageConnection(target)
-  const agents = quotaAgents(enabledAgents(settings, target.id))
+  const agents = enabledAgents(settings, target.id)
+  const codexEnabled = agents.includes('codex')
+  const claudeEnabled = agents.includes('claude')
   const [claudeFailed, setClaudeFailed] = useState(false)
 
   useEffect(() => {
@@ -238,7 +241,7 @@ function UsageDetail({ target, onBack }: { target: Target; onBack: () => void })
     setClaudeFailed(false)
     const app = useApp.getState()
     // 用户下拉刷新才打开尚未运行的 Codex。
-    if (agents.includes('codex') && !codexOpened) await app.ensureOpen(target.id, 'codex')
+    if (codexEnabled && !codexOpened) await app.ensureOpen(target.id, 'codex')
     if (useApp.getState().activeId !== app.activeId) return
     setClaudeFailed(await readQuota(target.id, true, true))
   })
@@ -248,32 +251,45 @@ function UsageDetail({ target, onBack }: { target: Target; onBack: () => void })
       <Header title={target.name} onBack={onBack}
         subtitle={target.kind === 'local' ? undefined : `${targetKindLabel(target)} · ${formatAddress(target.host, target.port)}`} />
       <PullToRefresh className="qn-body qn-scroll qn-usage-detail qn-rise" label={pageName('usage')}
-        disabled={!available} onRefresh={refresh}>
+        disabled={!available || (!codexEnabled && !claudeEnabled)} onRefresh={refresh}>
         {!available && <div>
           <Note message={progress ?? error ?? t('主机未连接，显示的是上次读取的数据。')}
             tone={error ? 'error' : 'muted'} actionLabel={canConnect ? t('连接主机') : undefined}
             onAction={() => useApp.getState().requestConnect(target.id)} />
           {progress && target.kind === 'ssh' && <p className="qn-usage-note">{t('首次连接或 SSH 指纹变化时，请在电脑上确认指纹。')}</p>}
         </div>}
-        {agents.length === 0 && <Empty>{t('未启用支持额度的 Agent')}</Empty>}
-        {agents.includes('codex') && (
-          <>
-            <CodexQuotaCard targetId={target.id} available={available} opened={codexOpened} />
-            <CodexUsageCard targetId={target.id} opened={codexOpened} />
-            <CodexAccountCard targetId={target.id} />
-          </>
+        {agents.length === 0 && <Empty>{t('未启用 Agent')}</Empty>}
+        {codexEnabled && (
+          <UsageCard agent="codex">
+            <CodexQuotaSection targetId={target.id} available={available} opened={codexOpened} />
+            <CodexUsageSection targetId={target.id} opened={codexOpened} />
+            <CodexAccountSection targetId={target.id} />
+          </UsageCard>
         )}
-        {agents.includes('claude') && (
-          <ClaudeQuotaCard targetId={target.id} opened={claudeOpened} failed={claudeFailed && available} />
+        {claudeEnabled && (
+          <UsageCard agent="claude">
+            <ClaudeQuotaSection targetId={target.id} opened={claudeOpened} failed={claudeFailed && available} />
+          </UsageCard>
+        )}
+        {agents.includes('pi') && (
+          <UsageCard agent="pi">
+            <UsageSection agent="pi" title={t('额度')}>
+              <p className="qn-usage-empty-text">{t('不提供账号额度数据。会话用量可在对话中查看。')}</p>
+            </UsageSection>
+          </UsageCard>
         )}
       </PullToRefresh>
     </>
   )
 }
 
-function UsageCard({ agent, title, badge, children }: { agent?: QuotaAgent; title: string; badge?: ReactNode; children: ReactNode }) {
+function UsageCard({ agent, children }: { agent: AgentKind; children: ReactNode }) {
+  return <section className="qn-usage-card" aria-label={agentLabel(agent)}>{children}</section>
+}
+
+function UsageSection({ agent, title, badge, children }: { agent?: AgentKind; title: string; badge?: ReactNode; children: ReactNode }) {
   return (
-    <section className="qn-usage-card" aria-label={agent ? `${agentLabel(agent)} ${title}` : title}>
+    <section className="qn-usage-section">
       <header className="qn-usage-card-head">
         {agent && <AgentTag agent={agent} />}
         <h2>{title}</h2>
@@ -313,7 +329,7 @@ function QuotaWindow({ label, window, now }: { label: string; window: RateLimitW
   )
 }
 
-function CodexQuotaCard({ targetId, available, opened }: { targetId: string; available: boolean; opened: boolean }) {
+function CodexQuotaSection({ targetId, available, opened }: { targetId: string; available: boolean; opened: boolean }) {
   const entry = useApp((s) => s.rateLimits[targetId])
   const session = useApp((s) => s.sessions[sessionKey(targetId, 'codex')])
   const now = useNow()
@@ -324,7 +340,7 @@ function CodexQuotaCard({ targetId, available, opened }: { targetId: string; ava
   const loading = entry?.loading || session?.opening
   const hasWindows = Boolean(snapshot?.primary || snapshot?.secondary)
   return (
-    <UsageCard agent="codex" title={t('额度')} badge={tightest !== null && (
+    <UsageSection agent="codex" title={t('额度')} badge={tightest !== null && (
       <SeverityBadge level={level}>{t('最低剩余 {percent}%', { percent: Math.round(remainingQuotaPercent(tightest)) })}</SeverityBadge>
     )}>
       {error && <p className="qn-usage-error">{accountReadErrorText(error)}</p>}
@@ -344,21 +360,21 @@ function CodexQuotaCard({ targetId, available, opened }: { targetId: string; ava
         <p className="qn-usage-error">{snapshot.rateLimitReachedType
           ? t('已达额度上限（{type}）', { type: snapshot.rateLimitReachedType }) : t('已达额度上限')}</p>
       )}
-    </UsageCard>
+    </UsageSection>
   )
 }
 
-function CodexUsageCard({ targetId, opened }: { targetId: string; opened: boolean }) {
+function CodexUsageSection({ targetId, opened }: { targetId: string; opened: boolean }) {
   const usage = useApp((s) => s.rateLimits[targetId]?.usage)
   const loading = useApp((s) => s.rateLimits[targetId]?.usageLoading === true)
   const error = useApp((s) => s.rateLimits[targetId]?.usageError ?? null)
   return (
-    <UsageCard agent="codex" title={t('总用量')} badge={loading && <span className="qn-usage-note ml-auto">{t('刷新中…')}</span>}>
+    <UsageSection title={t('总用量')} badge={loading && <span className="qn-usage-note ml-auto">{t('刷新中…')}</span>}>
       {error && <p className="qn-usage-error">{accountReadErrorText(error)}</p>}
       {usage ? <UsageStats usage={usage} /> : !loading && !error && (
         <p className="qn-usage-empty-text">{opened ? t('暂无用量数据') : t('打开 Codex 后可查看')}</p>
       )}
-    </UsageCard>
+    </UsageSection>
   )
 }
 
@@ -441,7 +457,7 @@ function weekday(date: string): string {
   return day.toLocaleDateString(getLocale() === 'en' ? 'en-US' : 'zh-CN', { weekday: 'narrow' })
 }
 
-function CodexAccountCard({ targetId }: { targetId: string }) {
+function CodexAccountSection({ targetId }: { targetId: string }) {
   const entry = useApp((s) => s.rateLimits[targetId])
   const account = entry?.account ?? null
   const rows: Array<[string, string]> = account ? [
@@ -451,7 +467,7 @@ function CodexAccountCard({ targetId }: { targetId: string }) {
   ] : []
   const updated = entry?.updatedAt ? new Date(entry.updatedAt).toLocaleTimeString(getLocale() === 'en' ? 'en-US' : 'zh-CN') : '—'
   return (
-    <UsageCard agent="codex" title={t('账号')}>
+    <UsageSection title={t('账号')}>
       {account ? (
         <dl className="qn-usage-rows">
           {rows.map(([label, value]) => (
@@ -460,11 +476,11 @@ function CodexAccountCard({ targetId }: { targetId: string }) {
           <div><dt>{t('最后更新')}</dt><dd>{updated}</dd></div>
         </dl>
       ) : <p className="qn-usage-empty-text">{t('账号信息不可用')}</p>}
-    </UsageCard>
+    </UsageSection>
   )
 }
 
-function ClaudeQuotaCard({ targetId, opened, failed }: { targetId: string; opened: boolean; failed: boolean }) {
+function ClaudeQuotaSection({ targetId, opened, failed }: { targetId: string; opened: boolean; failed: boolean }) {
   const snapshot: ClaudeRateLimitSnapshot | undefined = useApp((s) => s.claudeRateLimits[targetId])
   const now = useNow()
   const live = claudeHasWindows(snapshot)
@@ -473,7 +489,7 @@ function ClaudeQuotaCard({ targetId, opened, failed }: { targetId: string; opene
   const tightest = live ? tightestPercent(snapshot) : null
   const level = severity(snapshot)
   return (
-    <UsageCard agent="claude" title={t('额度')} badge={tightest !== null && (
+    <UsageSection agent="claude" title={t('额度')} badge={tightest !== null && (
       <SeverityBadge level={level}>{t('最低剩余 {percent}%', { percent: Math.round(remainingQuotaPercent(tightest)) })}</SeverityBadge>
     )}>
       {failed && <p className="qn-usage-error">{t('读取额度失败')}</p>}
@@ -491,6 +507,6 @@ function ClaudeQuotaCard({ targetId, opened, failed }: { targetId: string; opene
       {(source || snapshot) && (
         <p className="qn-usage-note">{[source, claudeQuotaReportedAt(snapshot)].filter(Boolean).join(' · ')}</p>
       )}
-    </UsageCard>
+    </UsageSection>
   )
 }

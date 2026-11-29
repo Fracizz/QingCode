@@ -117,8 +117,19 @@
 
 .qn-usage-card {
   display: grid;
-  gap: 14px;
+  gap: 12px;
   padding: 14px 14px 16px;
+}
+
+.qn-usage-section {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.qn-usage-section + .qn-usage-section {
+  padding-top: 12px;
+  border-top: 1px solid var(--color-qn-divider);
 }
 
 .qn-usage-card-head {
@@ -126,6 +137,11 @@
   align-items: center;
   gap: 8px;
   min-height: 24px;
+}
+
+.qn-usage-card-head > .qn-agent-tag {
+  min-inline-size: 52px;
+  justify-content: center;
 }
 
 .qn-usage-card-head h2 {

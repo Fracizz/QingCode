@@ -126,7 +126,7 @@
   background: var(--color-qn-search);
 }
 
-.qn-search:has(input:focus) {
+:where(:root:not([data-qn-pointer-focus])) .qn-search:has(input:focus-visible) {
   outline: 2px solid var(--color-qn-outline-hover);
 }
 
@@ -256,7 +256,10 @@
 }
 
 :is(.qn-thread-list-toggle, .qn-project-thread-toggle):active { background: var(--color-qn-control-active); }
-:is(.qn-thread-list-toggle, .qn-project-thread-toggle):focus-visible {
+:is(.qn-thread-list-toggle, .qn-project-thread-toggle):focus {
+  outline: none;
+}
+:where(:root:not([data-qn-pointer-focus])) :is(.qn-thread-list-toggle, .qn-project-thread-toggle):focus-visible {
   outline: 2px solid var(--color-qn-outline-hover);
   outline-offset: -2px;
 }

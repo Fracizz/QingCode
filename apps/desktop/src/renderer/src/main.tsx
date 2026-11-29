@@ -1,5 +1,6 @@
 import './i18n'
 import { getLocale, t } from '@qn/codex-client'
+import { trackPointerFocus } from '@qn/codex-client/browser/focusOrigin'
 import { StrictMode, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App'
@@ -12,6 +13,7 @@ import './styles.css'
 
 // 首帧前先套上次的主题，设置读回后再以落盘值为准。
 applyTheme(readCachedTheme())
+trackPointerFocus(document)
 localizeSplash()
 window.qn?.setLocale?.(getLocale())
 watchLongTasks()

@@ -58,6 +58,17 @@ export function insertImagePlaceholders(
   return insertAtSelection(nextText, position, plain ? position : end, names.map(imagePlaceholder).join(' '))
 }
 
+/** 最后一个可见标签删掉时，同步移除它代表的附件。 */
+export function retainDraftAttachments<T extends { name: string }>(previous: string, next: string, attachments: T[]): T[]
+export function retainDraftAttachments<T extends { name: string }>(previous: string, next: string, attachments: readonly T[]): readonly T[]
+export function retainDraftAttachments<T extends { name: string }>(previous: string, next: string, attachments: readonly T[]): readonly T[] {
+  const remaining = attachments.filter(({ name }) => {
+    const label = imagePlaceholder(name)
+    return !previous.includes(label) || next.includes(label)
+  })
+  return remaining.length === attachments.length ? attachments : remaining
+}
+
 /** 去掉对应的占位及分隔空格，保留原有换行。 */
 export function removePlaceholder(value: string, name: string): string {
   const token = imagePlaceholder(name)

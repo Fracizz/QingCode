@@ -576,6 +576,10 @@ describe('模拟网关全链路', () => {
     expect(state().annotations).toMatchObject([{ quote: '引用', comment: '备注' }])
     expect(state().modelPrefs.codex?.model).toBe('gpt-5.5-mini')
 
+    state().setDraftText('删掉最后一个图片标签')
+    expect(state().draftImages).toEqual([])
+    expect(state().annotations).toMatchObject([{ quote: '引用', comment: '备注' }])
+
     const approvalRequestId = 98765
     const approvalEvent = (msg: unknown, seq: number) => state().handleGatewayEvent({
       name: 'codex.recv', payload: { targetId: 'local', agent: 'claude', seq, msg },

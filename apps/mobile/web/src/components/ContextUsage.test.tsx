@@ -46,7 +46,7 @@ it('无用量数据也能打开压缩入口，点压缩会话直接发送请求�
       const usageWithWindow = { last: { totalTokens: percent }, modelContextWindow: 100, estimated: percent === 100 }
       await act(() => root.render(<ContextUsage agent="codex" tokenUsage={usageWithWindow} />))
       const ring = host.querySelector('[data-testid="context-ring"]')
-      expect(ring?.getAttribute('width')).toBe('24')
+      expect(ring?.getAttribute('width')).toBe('22')
       expect(ring?.getAttribute('stroke-width')).toBe('2.5')
       expect(ring?.querySelectorAll('circle')[1]?.getAttribute('stroke-dasharray')).toBe(`${percent} 100`)
       expect(ring?.parentElement?.classList.contains(color)).toBe(true)

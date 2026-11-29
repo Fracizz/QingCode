@@ -63,6 +63,18 @@ export function resolveAccessMode(agent: AgentKind, globalMode: GlobalAccessMode
   return globalMode
 }
 
+const PERMISSIVENESS: Record<SessionAccessMode, number> = { plan: 0, default: 1, auto: 2, fullAccess: 3 }
+
+/** 分支保留比总控严格的选择，单独提升的权限回到总控。 */
+export function accessForBranch(agent: AgentKind, globalMode: GlobalAccessMode | undefined, selection: AccessSelection): AccessSelection
+export function accessForBranch(agent: AgentKind, globalMode: GlobalAccessMode | undefined, selection: SessionAccessSelection): SessionAccessSelection
+export function accessForBranch(
+  agent: AgentKind, globalMode: GlobalAccessMode | undefined, selection: SessionAccessSelection,
+): SessionAccessSelection {
+  const inherited = resolveAccessMode(agent, globalMode)
+  return PERMISSIVENESS[resolveAccessMode(agent, globalMode, selection)] < PERMISSIVENESS[inherited] ? selection : 'inherit'
+}
+
 type CodexAccessOverride = Required<Pick<TurnStartParams, 'approvalPolicy' | 'approvalsReviewer' | 'sandboxPolicy'>> & {
   qingcodeAccessOverride: true
 }

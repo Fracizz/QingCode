@@ -6,6 +6,7 @@ import { expect, it, vi } from 'vitest'
 import { createGateway, GatewayClient, setGateway } from '../client'
 import type { DraftImage } from '../composerLogic'
 import { useMobilePreferences } from '../mobilePreferences'
+import * as projectApi from '../projectApi'
 import type { SendMode } from '../store'
 import { Composer } from './Composer'
 
@@ -126,8 +127,9 @@ it('运行中点按发送键按设置发送，不能引导时显示排队', asyn
   document.body.append(host)
   const root = createRoot(host)
   const onSend = vi.fn<(text: string, attachments: UserInput[], mode: SendMode) => Promise<boolean>>().mockResolvedValue(false)
+  const onInterrupt = vi.fn()
   const render = (text: string, canSteer = true) => act(() => root.render(
-    <Composer draftKey="running-test" text={text} onChangeText={() => {}} onSend={onSend} onInterrupt={() => {}}
+    <Composer draftKey="running-test" text={text} onChangeText={() => {}} onSend={onSend} onInterrupt={onInterrupt}
       running sending={false} annotations={[]} onUpdateAnnotation={() => {}} onRemoveAnnotation={() => {}}
       quoteDraft={null} onConfirmQuote={() => {}} onCancelQuote={() => {}} canSteer={canSteer} />,
   ))
@@ -136,6 +138,10 @@ it('运行中点按发送键按设置发送，不能引导时显示排队', asyn
     // 手机默认排队，引导需用户长按选择或在设置里改。
     await render('补充')
     expect(send().getAttribute('aria-label')).toBe('排队')
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="停止运行"]')!.click())
+    expect(onInterrupt).toHaveBeenCalledOnce()
+    expect(onSend).not.toHaveBeenCalled()
+    expect(host.querySelector('textarea')!.value).toBe('补充')
     await act(() => useMobilePreferences.setState({ runningSend: 'steer' }))
     await render('补充')
     expect(send().getAttribute('aria-label')).toBe('引导')
@@ -153,6 +159,49 @@ it('运行中点按发送键按设置发送，不能引导时显示排队', asyn
     await act(() => root.unmount())
     useMobilePreferences.setState(initial)
     host.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('外接键盘用方向键选择项目文件，Enter 或 Tab 只插入路径', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.useFakeTimers()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const onSend = vi.fn().mockResolvedValue(true)
+  const project = { id: 'p', targetId: 'local', name: '项目', path: '/p', lastOpenedAt: 0 }
+  const suggest = vi.spyOn(projectApi, 'suggestFiles').mockResolvedValue(['a.md', 'b.md'].map((path) =>
+    ({ path, name: path, kind: 'file', size: 0, mtimeMs: 0 })))
+  function Harness() {
+    const [text, setText] = useState('')
+    return <Composer draftKey="keyboard-files" text={text} onChangeText={setText} onSend={onSend}
+      onInterrupt={() => {}} running={false} sending={false} project={project} annotations={[]}
+      onUpdateAnnotation={() => {}} onRemoveAnnotation={() => {}} quoteDraft={null}
+      onConfirmQuote={() => {}} onCancelQuote={() => {}} canSteer={false} />
+  }
+  try {
+    await act(() => root.render(<Harness />))
+    const input = host.querySelector('textarea')!
+    for (const key of ['Enter', 'Tab']) {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, '@')
+        input.setSelectionRange(1, 1)
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      await act(() => vi.advanceTimersByTimeAsync(200))
+      expect(suggest).toHaveBeenCalledWith(project, '')
+      await act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
+      expect(host.querySelector('[aria-current="true"]')?.textContent).toBe('b.md')
+      await act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })))
+      expect(input.value).toBe('`b.md` ')
+      expect(onSend).not.toHaveBeenCalled()
+      await act(() => vi.advanceTimersByTimeAsync(30))
+    }
+  } finally {
+    await act(() => root.unmount())
+    suggest.mockRestore()
+    host.remove()
+    vi.useRealTimers()
     vi.unstubAllGlobals()
   }
 })
