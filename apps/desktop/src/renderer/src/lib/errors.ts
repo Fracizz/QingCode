@@ -23,7 +23,7 @@ export function isActiveWriterError(err: unknown): boolean {
 }
 
 export function friendlyError(err: unknown, fallback = t('操作失败')): string {
-  if (isActiveWriterError(err)) return t('会话被另一个 Codex 进程占用。请关闭原客户端中的会话，或退出原客户端后重试')
+  if (isActiveWriterError(err)) return t('对话被另一个 Codex 进程占用。请关闭原客户端中的对话，或退出原客户端后重试')
   const code = errorCode(err)
   if (code === 'not_implemented') return t('{fallback}：后端功能尚未接入，当前版本暂不可用', { fallback })
   if (code === 'unknown_method') return t('{fallback}：后端不支持此操作，请升级到最新版本', { fallback })

@@ -11,7 +11,7 @@ import { MODE_ICONS } from './AccessModePicker'
 import { Badge, Button, Dialog, Note, SheetAction } from './ui'
 
 const newChatActions = [
-  { mode: 'start', label: t('新会话开始'), Icon: MessageSquarePlus },
+  { mode: 'start', label: t('新对话开始'), Icon: MessageSquarePlus },
   { mode: 'continue', label: t('新对话继续'), Icon: GitBranch },
 ] as const
 
@@ -74,11 +74,11 @@ export function QueuedMessages({ running, canSteer }: { running: boolean; canSte
       if (result) {
         setDestination(null)
         if (result === 'no-finished-turn') {
-          toast(t('当前还没有已结束的一轮，可用「新会话开始」'), { tone: 'warn' })
+          toast(t('当前还没有已结束的一轮，可用「新对话开始」'), { tone: 'warn' })
         }
       } else {
         unlock.current = beginEdit(destination.id)
-        setMoveError(useApp.getState().error ?? t('暂时无法在新会话发送，请重试。'))
+        setMoveError(useApp.getState().error ?? t('暂时无法在新对话发送，请重试。'))
       }
     } finally {
       setMoving(false)
@@ -101,7 +101,7 @@ export function QueuedMessages({ running, canSteer }: { running: boolean; canSte
   const edited = queue.find((item) => item.id === edit?.id)
   const movingMessage = queue.find((item) => item.id === destination?.id)
   const continuing = destination?.mode === 'continue'
-  const destinationTitle = continuing ? t('新对话继续') : t('新会话开始')
+  const destinationTitle = continuing ? t('新对话继续') : t('新对话开始')
   const destinationError = moveError ?? (movingMessage?.error === UNCONFIRMED_QUEUED_SEND ? movingMessage.error : null)
   const accessOption = (selection?: SessionAccessSelection) => {
     const mode = resolveAccessMode(agent, globalAccessMode, selection)
@@ -146,7 +146,7 @@ export function QueuedMessages({ running, canSteer }: { running: boolean; canSte
                   <AccessIcon size={14} strokeWidth={1.9} role="img" aria-label={access.label}
                     className={`shrink-0 ${access.warning ? 'text-qn-danger' : 'text-qn-warn'}`} />
                 )}
-                <p className="min-w-0 flex-1 truncate">{message.compact ? t('压缩会话') :
+                <p className="min-w-0 flex-1 truncate">{message.compact ? t('压缩对话') :
                   formatQueuedMessageText(displayAsyncQuestionReply(message.text), message.attachments) || t('附件或引用')}</p>
                 {message.relayPending || message.sending || message.saving ? <Badge>{message.saving ? t('保存中') : t('发送中')}</Badge> : (
                   <div className="flex shrink-0 items-center gap-0.5">
@@ -211,8 +211,8 @@ export function QueuedMessages({ running, canSteer }: { running: boolean; canSte
         <Dialog title={destinationTitle} onClose={closeDestination}>
           <p className="mb-2 text-sm text-qn-muted">
             {continuing
-              ? canContinue ? t('继承已结束轮次的上下文，在新会话里发送这条消息。') : t('当前会话不支持创建分支')
-              : t('从空白会话开始，用这条消息作为第一条消息。')}
+              ? canContinue ? t('继承已结束轮次的上下文，在新对话里发送这条消息。') : t('当前对话不支持创建分支')
+              : t('从空白对话开始，用这条消息作为第一条消息。')}
           </p>
           {movingMessage ? (
             <p className="mb-3 max-h-24 overflow-auto whitespace-pre-wrap break-words text-sm">
@@ -220,14 +220,14 @@ export function QueuedMessages({ running, canSteer }: { running: boolean; canSte
             </p>
           ) : <Note message={t('这条消息已离开队列。')} />}
           {movingMessage && accessLabel(accessPreference ?? movingMessage.accessMode) !== accessLabel('inherit') && (
-            <Note message={accessPreference === 'plan' ? t('新会话沿用计划模式。') : t('新会话将继承权限总控。')} tone="warn" />
+            <Note message={accessPreference === 'plan' ? t('新对话沿用计划模式。') : t('新对话将继承权限总控。')} tone="warn" />
           )}
           {destinationError && <Note message={destinationError} tone="error" />}
           {!connected && <Note message={t('连接电脑后可发送。')} tone="warn" />}
           <div className="mt-2 flex justify-end gap-2">
             <Button disabled={moving} onClick={closeDestination}>{t('取消')}</Button>
             <Button variant="primary" disabled={!movingMessage || moving || !connected || (continuing && !canContinue)}
-              onClick={() => void submitDestination()}>{moving ? t('正在发送…') : t('在新会话发送')}</Button>
+              onClick={() => void submitDestination()}>{moving ? t('正在发送…') : t('在新对话发送')}</Button>
           </div>
         </Dialog>
       )}

@@ -98,7 +98,7 @@ export function WelcomePane({ onConnect, onAddTarget }: { onConnect: (id: string
 
       {active && projects.length === 0 && (
         <div className="mt-6 flex flex-col items-center gap-3">
-          <p className="text-ui-md text-qn-muted">{t('添加一个项目目录，会话会按项目归类；也可以不选项目直接开始。')}</p>
+          <p className="text-ui-md text-qn-muted">{t('添加一个项目目录，对话会按项目归类；也可以不选项目直接开始。')}</p>
           <button type="button" className="qn-button inline-flex items-center gap-2 px-4 py-2" onClick={() => openPicker()}>
             <FolderPlus size={16} /> {t('添加项目')}
           </button>

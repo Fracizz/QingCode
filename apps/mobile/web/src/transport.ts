@@ -94,7 +94,7 @@ export class MobileCodexTransport implements CodexTransport {
   }
 
   async respond(id: string | number, result: unknown): Promise<void> {
-    if (this.disposed) throw new Error(t('会话连接已切换'))
+    if (this.disposed) throw new Error(t('对话连接已切换'))
     await this.sendMessage({ id, result })
   }
 

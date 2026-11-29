@@ -80,5 +80,5 @@ export function canReviseMessage(
 /** 编辑框里常驻的说明：分支重发会开新会话，原会话保留；原地回退时不需要说明。 */
 export function revisionNote(caps: RevisionCapabilities, firstMessage: boolean): string | undefined {
   if (caps.revert) return undefined
-  return firstMessage ? t('这是第一条消息：将开新会话发送，原会话保留。') : t('将从上一轮分出新会话发送，原会话保留。')
+  return firstMessage ? t('这是第一条消息：将开新对话发送，原对话保留。') : t('将从上一轮分出新对话发送，原对话保留。')
 }

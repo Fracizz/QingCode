@@ -242,7 +242,7 @@ export function Composer({
   // 手动敲出完整的 /技能名 与从菜单选中等效；选过的排在前面，技能列表还没加载时仍认得。
   const knownSkills = [...pickedSkills, ...(skills ?? [])]
   const tokenParts = splitComposerTokens(text, imagePattern, knownSkills)
-  const highlightTokens = !imeActive && tokenParts.some((part) => part.kind !== 'text')
+  const highlightTokens = tokenParts.some((part) => part.kind !== 'text')
   // 按钮与占位文字显示消息实际的去向，引导不可用时会转入排队。
   const draft = takeSkillTokens(text, knownSkills)
   const slashDraft = isSlashDraft(agent, draft.text, draft.skills.length)
@@ -469,6 +469,7 @@ export function Composer({
           <textarea
             ref={textarea}
             className="qn-textarea"
+            data-composing={imeActive || undefined}
             rows={1}
             value={text}
             disabled={disabled}
@@ -484,6 +485,8 @@ export function Composer({
             }}
             onScroll={(event) => { if (mirror.current) mirror.current.scrollTop = event.currentTarget.scrollTop }}
             onBlur={(event) => {
+              composing.current = false
+              setImeActive(false)
               syncComposerMirror(event.currentTarget, mirror.current)
               if (!commandList.current?.contains(event.relatedTarget)) setCaret(null)
             }}

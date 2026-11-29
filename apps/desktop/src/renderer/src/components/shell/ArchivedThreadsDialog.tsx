@@ -32,7 +32,7 @@ export function ArchivedThreadsDialog({ targetId, onClose }: { targetId: string;
       setThreads(threads)
       setLoadError(error)
     }).catch((error: unknown) => {
-      if (!cancelled) setLoadError(friendlyError(error, t('加载已归档会话失败')))
+      if (!cancelled) setLoadError(friendlyError(error, t('加载已归档对话失败')))
     }).finally(() => {
       if (!cancelled) setLoading(false)
     })
@@ -48,7 +48,7 @@ export function ArchivedThreadsDialog({ targetId, onClose }: { targetId: string;
       await restoreThread(targetId, thread)
       setThreads((list) => list.filter(({ agent, id }) => threadKey(agent, id) !== key))
     } catch (error) {
-      setRestoreError(friendlyError(error, t('恢复会话失败')))
+      setRestoreError(friendlyError(error, t('恢复对话失败')))
     } finally {
       setRestoring(null)
     }
@@ -56,8 +56,8 @@ export function ArchivedThreadsDialog({ targetId, onClose }: { targetId: string;
 
   return (
     <Modal
-      title={t('已归档会话')}
-      description={t('{name} · 恢复后会话将重新出现在项目列表中。', { name })}
+      title={t('已归档对话')}
+      description={t('{name} · 恢复后对话将重新出现在项目列表中。', { name })}
       onClose={onClose}
       width="max-w-2xl"
       footer={(
@@ -68,12 +68,12 @@ export function ArchivedThreadsDialog({ targetId, onClose }: { targetId: string;
         </div>
       )}
     >
-      {!ready ? <EmptyState>{t('连接此目标后即可查看已归档会话。')}</EmptyState> : (
+      {!ready ? <EmptyState>{t('连接此目标后即可查看已归档对话。')}</EmptyState> : (
         <>
           <ErrorNote message={loadError} onRetry={restoring === null ? reload : undefined} />
           <ErrorNote message={restoreError} onClose={() => setRestoreError(null)} />
-          {loading ? <div className="py-5"><Spinner label={t('正在加载已归档会话…')} /></div> : (
-            threads.length === 0 && !loadError ? <EmptyState>{t('暂无已归档会话。')}</EmptyState> : (
+          {loading ? <div className="py-5"><Spinner label={t('正在加载已归档对话…')} /></div> : (
+            threads.length === 0 && !loadError ? <EmptyState>{t('暂无已归档对话。')}</EmptyState> : (
               <ul className="divide-y divide-qn-border">
                 {threads.map((thread) => {
                   const key = threadKey(thread.agent, thread.id)
@@ -88,7 +88,7 @@ export function ArchivedThreadsDialog({ targetId, onClose }: { targetId: string;
                       <button
                         type="button"
                         className="qn-button-subtle shrink-0 gap-1.5"
-                        aria-label={t('恢复会话 {title}', { title: thread.title })}
+                        aria-label={t('恢复对话 {title}', { title: thread.title })}
                         disabled={restoring !== null}
                         onClick={() => void restore(thread)}
                       >

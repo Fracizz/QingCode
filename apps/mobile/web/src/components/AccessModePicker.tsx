@@ -50,7 +50,7 @@ export function AccessModePicker({ agent, mode, effectiveMode, inheritedMode, su
         <Dialog title={pending ? t('启用{label}？', { label: pending.label }) : t('访问模式')} onClose={close}>
           {pending ? (
             <>
-              <p className="mb-4 text-sm">{pending.warning} {deferred ? t('仅应用于当前会话，从下一轮开始生效。') : t('仅应用于当前会话。')}</p>
+              <p className="mb-4 text-sm">{pending.warning} {deferred ? t('仅应用于当前对话，从下一轮开始生效。') : t('仅应用于当前对话。')}</p>
               <div className="flex justify-end gap-2">
                 <Button onClick={() => setConfirm(null)}>{t('取消')}</Button>
                 <Button variant="danger" disabled={disabled || !supported} onClick={() => select(pending.mode)}>{t('启用')}</Button>
@@ -58,7 +58,7 @@ export function AccessModePicker({ agent, mode, effectiveMode, inheritedMode, su
             </>
           ) : (
             <div className="space-y-2">
-              {!supported && <p className="text-xs text-qn-muted">{t('当前电脑或目标服务版本暂不支持会话权限覆盖。')}</p>}
+              {!supported && <p className="text-xs text-qn-muted">{t('当前电脑或目标服务版本暂不支持对话权限覆盖。')}</p>}
               {deferred && <p className="text-xs text-qn-muted">{t('本轮仍在运行，修改从下一轮开始生效。')}</p>}
               <div className="qn-sheet-options grid gap-2">
                 {available.map((option) => {

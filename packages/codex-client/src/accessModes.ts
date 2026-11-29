@@ -27,7 +27,7 @@ export const accessOptions: Record<AgentKind, readonly AccessOption[]> = {
     { mode: 'auto', label: t('替我批准'), hint: t('Codex 自动审查并决定是否批准') },
     {
       mode: 'fullAccess', label: t('完全访问'), hint: t('关闭沙箱和审批'),
-      warning: t('Agent 将能够访问本会话所在主机上的文件、运行命令并访问网络，无需逐次审批。'),
+      warning: t('Agent 将能够访问本对话所在主机上的文件、运行命令并访问网络，无需逐次审批。'),
     },
   ],
   claude: [

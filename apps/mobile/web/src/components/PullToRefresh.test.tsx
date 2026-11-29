@@ -3,6 +3,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useApp } from '../store'
+import { clearToasts, useToasts } from '../toast'
 import type { Connection } from '../types'
 import { useWorkspace, workspaceProjectKey, type WorkspaceThread } from '../workspace'
 import { ConnectionsPage } from './ConnectionPages'
@@ -42,6 +43,7 @@ afterEach(async () => {
   host.remove()
   useApp.setState(initialApp)
   useWorkspace.setState(initialWorkspace)
+  clearToasts()
   vi.unstubAllGlobals()
 })
 
@@ -97,7 +99,7 @@ describe('下拉刷新手势', () => {
 })
 
 it.each([
-  ['sessions', '会话'],
+  ['sessions', '对话'],
   ['projects', '项目'],
   ['connections', '连接'],
 ] as const)('%s Tab 下拉后刷新对应数据', async (tab, label) => {
@@ -125,6 +127,30 @@ it.each([
   expect(useWorkspace.getState().tab).toBe(tab)
 })
 
+it('空对话列表显示 0，双击计数胶囊后切换列表并提示结果', async () => {
+  useWorkspace.setState({ tab: 'sessions' })
+  await act(() => root.render(<WorkspaceHome />))
+
+  const count = host.querySelector<HTMLButtonElement>('.qn-thread-count-pill')!
+  const list = document.getElementById(count.getAttribute('aria-controls')!)!
+  const tap = (detail: number) => count.dispatchEvent(new MouseEvent('click', { bubbles: true, detail }))
+  expect(count.textContent).toBe('0')
+  expect(count.getAttribute('aria-expanded')).toBe('true')
+  expect(list.textContent).toContain('还没有最近访问的对话。')
+
+  await act(() => tap(1))
+  expect(count.getAttribute('aria-expanded')).toBe('true')
+  await act(() => tap(2))
+  expect(count.getAttribute('aria-expanded')).toBe('false')
+  expect(list.classList.contains('hidden')).toBe(true)
+  expect(useToasts.getState().items.map(({ message }) => message)).toEqual(['已收起对话列表'])
+
+  await act(() => { tap(1); tap(2) })
+  expect(count.getAttribute('aria-expanded')).toBe('true')
+  expect(list.classList.contains('hidden')).toBe(false)
+  expect(useToasts.getState().items.map(({ message }) => message)).toEqual(['已展开对话列表'])
+})
+
 it('活动项目按最近活动时间排序，同一秒沿用固定顺序，只在启用或下拉刷新时更新', async () => {
   const desktopId = 'activity-desktop'
   const connection: Connection = {
@@ -135,7 +161,7 @@ it('活动项目按最近活动时间排序，同一秒沿用固定顺序，只�
   }))
   const rows: WorkspaceThread[] = items.map((project, index) => ({
     id: project.id, projectId: project.id, targetId: project.targetId, cwd: project.path, agent: 'codex',
-    title: `会话 ${index}`, preview: '', updatedAt: index === 2 ? 1_000 : 2_000,
+    title: `对话 ${index}`, preview: '', updatedAt: index === 2 ? 1_000 : 2_000,
     activity: index === 2 ? 'running' : 'idle', unread: index === 1,
   }))
   const groupOrder = items.map(workspaceProjectKey)

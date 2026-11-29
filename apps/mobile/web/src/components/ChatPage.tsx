@@ -241,7 +241,7 @@ export function ChatPage() {
   const mcpRpc = selectedThreadId && eventsConnected && session?.opened && session.mcpStatusSupported ? session.rpc : null
   const copyActions: ProjectToolAction[] = selectedThreadId ? [
     { icon: Copy, label: t('复制完整对话为 Markdown'), disabled: copying, onClick: () => void copyConversation('markdown') },
-    ...(selectedAgent === 'claude' ? [] : [{ icon: FolderOpen, label: t('复制会话存储目录'), disabled: copying,
+    ...(selectedAgent === 'claude' ? [] : [{ icon: FolderOpen, label: t('复制对话存储目录'), disabled: copying,
       onClick: () => void copyConversation('directory') }]),
   ] : []
   // 状态胶囊折叠时，也可直接从顶栏“⋯”菜单查看子代理与任务清单。
@@ -276,15 +276,15 @@ export function ChatPage() {
     try {
       const content = format === 'directory'
         ? await readConversationDirectory(rpc, selectedThreadId)
-        : await readConversationMarkdown({ rpc, threadId: selectedThreadId, view, title: threadTitle || t('未命名会话'),
+        : await readConversationMarkdown({ rpc, threadId: selectedThreadId, view, title: threadTitle || t('未命名对话'),
           agent: agentLabel(selectedAgent), isCurrent })
       if (!isCurrent()) return
       if (!content) {
-        toast(format === 'directory' ? t('当前会话没有可用的存储目录') : t('当前会话没有可复制的消息'), { tone: 'warn' })
+        toast(format === 'directory' ? t('当前对话没有可用的存储目录') : t('当前对话没有可复制的消息'), { tone: 'warn' })
         return
       }
       await copyWithFeedback(content, { showSuccessInApp: true,
-        success: format === 'directory' ? t('已复制会话存储目录') : t('已复制完整对话 Markdown') })
+        success: format === 'directory' ? t('已复制对话存储目录') : t('已复制完整对话 Markdown') })
     } catch (error) {
       if (isCurrent()) toast(translateMessage(friendlyError(error, t('复制失败'))), { tone: 'error' })
     } finally {
@@ -357,7 +357,7 @@ export function ChatPage() {
       }
       setCommandDialog((current) => current?.key === chatKey && current.id === id ? null : current)
     } catch (error) {
-      setCommandFeedback({ key: chatKey, message: friendlyError(error, t('会话操作失败')) })
+      setCommandFeedback({ key: chatKey, message: friendlyError(error, t('对话操作失败')) })
     } finally {
       setCommandPending(false)
     }
@@ -370,7 +370,7 @@ export function ChatPage() {
         title={threadTitle || project?.name || t('对话')}
         icon={
           <Button variant="ghost" className="qn-header-icon qn-header-island size-[44px] shrink-0" onClick={() => setSwitching(true)}
-            aria-label={t('切换会话')} aria-haspopup="dialog" aria-expanded={switching}>
+            aria-label={t('切换对话')} aria-haspopup="dialog" aria-expanded={switching}>
             <MenuLinesIcon />
           </Button>
         }
@@ -391,13 +391,13 @@ export function ChatPage() {
             {project && <ProjectTools key={project.id} project={project} compact className="qn-header-icon h-[44px] w-[50px] shrink-0"
               actions={dockActions} />}
             {!project && copyActions.length > 0 && <Button variant="ghost" className="qn-header-icon size-[44px]"
-              aria-label={t('会话操作')} aria-haspopup="dialog" aria-expanded={conversationMenu === chatKey}
+              aria-label={t('对话操作')} aria-haspopup="dialog" aria-expanded={conversationMenu === chatKey}
               onClick={() => setConversationMenu(chatKey)}><Ellipsis size={20} aria-hidden /></Button>}
           </div>
         }
       />
       {!project && conversationMenu === chatKey && (
-        <Dialog title={t('会话操作')} onClose={() => setConversationMenu(null)}>
+        <Dialog title={t('对话操作')} onClose={() => setConversationMenu(null)}>
           <div className="qn-sheet-actions">
             {dockActions.map(({ icon, label, onClick, disabled }) => (
               <SheetAction key={label} icon={icon} disabled={disabled} onClick={() => { setConversationMenu(null); onClick() }}>{label}</SheetAction>
@@ -551,20 +551,21 @@ export function ChatPage() {
       {activeCommand === 'status' && selectedTargetId && <Dialog title={t('{agent} 额度', { agent: agentLabel(selectedAgent) })} onClose={closeCommand}>
         <AgentQuota targetId={selectedTargetId} agent={selectedAgent} showUsage />
       </Dialog>}
-      {activeCommand === 'permissions' && <Dialog title={t('会话访问权限')} onClose={closeCommand}>
+      {activeCommand === 'permissions' && <Dialog title={t('对话访问权限')} onClose={closeCommand}>
         <p className="text-sm">{sessionAccessOptions(selectedAgent).find((option) => option.mode === accessMode)?.label ?? t('pi 不经审批直接执行工具')}</p>
         <p className="text-sm text-qn-muted">{sessionAccessOptions(selectedAgent).find((option) => option.mode === accessMode)?.hint}</p>
       </Dialog>}
       {(activeCommand === 'rename' || activeCommand === 'archive' || activeCommand === 'fork') && (
-        <Dialog title={activeCommand === 'rename' ? t('重命名会话') : activeCommand === 'archive' ? t('归档会话') : t('创建会话分支')} onClose={closeCommand}>
+        <Dialog title={activeCommand === 'rename' ? t('重命名对话') : activeCommand === 'archive' ? t('归档对话') : t('创建对话分支')} onClose={closeCommand}>
           <form onSubmit={(event) => { event.preventDefault(); void confirmCommand(activeCommand) }}>
             {activeCommand === 'rename'
-              ? <input className="qn-input w-full" aria-label={t('会话名称')} value={commandName} onChange={(event) => setCommandName(event.target.value)} />
-              : <p className="text-sm text-qn-muted">{activeCommand === 'archive' ? t('可在已归档会话中恢复。') : t('从当前会话复制上下文并打开新分支。')}</p>}
+              ? <input className="qn-input w-full" aria-label={t('对话名称')} value={commandName} onChange={(event) => setCommandName(event.target.value)} />
+              : <p className="text-sm text-qn-muted">{activeCommand === 'archive' ? t('可在已归档对话中恢复。') : t('从当前对话复制上下文并打开新分支。')}</p>}
             {commandMessage && <Note tone="error" message={commandMessage} />}
             <div className="mt-4 flex justify-end gap-2">
               <Button onClick={closeCommand}>{t('取消')}</Button>
-              <Button type="submit" variant="primary" disabled={commandPending || (activeCommand === 'rename' && !commandName.trim())}>{t('确认')}</Button>
+              <Button type="submit" variant="primary" className={activeCommand === 'archive' ? 'qn-archive-action' : undefined}
+                disabled={commandPending || (activeCommand === 'rename' && !commandName.trim())}>{t('确认')}</Button>
             </div>
           </form>
         </Dialog>

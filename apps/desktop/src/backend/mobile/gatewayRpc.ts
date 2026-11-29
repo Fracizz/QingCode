@@ -98,7 +98,7 @@ export class MobileRpc {
       if (method === 'mobile.history.open') {
         if (!isRecord(params) || typeof params.targetId !== 'string' || !params.targetId ||
             typeof params.threadId !== 'string' || !params.threadId || !isAgentKind(params.agent)) {
-          throw new RouterError('invalid_params', '缺少目标、Agent 或会话 ID')
+          throw new RouterError('invalid_params', '缺少目标、Agent 或对话 ID')
         }
         const lifetime = new AbortController()
         const close = () => lifetime.abort()

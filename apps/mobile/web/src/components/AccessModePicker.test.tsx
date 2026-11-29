@@ -60,7 +60,7 @@ it('三档切换：替我批准立即生效，完全访问需要再次确认', a
     expect(host.querySelector('.qn-access-chip svg.lucide-shield')).not.toBeNull()
     expect(host.querySelector('.qn-access-chip')?.textContent).toBe('')
     await click('访问模式：请求批准')
-    expect(host.querySelector('dialog')?.textContent).toContain('当前电脑或目标服务版本暂不支持会话权限覆盖。')
+    expect(host.querySelector('dialog')?.textContent).toContain('当前电脑或目标服务版本暂不支持对话权限覆盖。')
     const unsupported = [...host.querySelectorAll<HTMLButtonElement>('button[aria-pressed="false"]:disabled')]
     expect(unsupported).toHaveLength(2)
     await click('替我批准')

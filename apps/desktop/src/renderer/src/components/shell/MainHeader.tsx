@@ -76,8 +76,8 @@ export function MainHeader({ subagents }: { subagents?: ReactNode }) {
   const localName = useThreadPrefs((s) => targetId && key ? s.byTarget[targetId]?.names[key] : undefined)
   const project = projects.find((item) => item.id === projectId && item.targetId === targetId && item.path === cwd)
   const thread = threads.find((item) => item.id === threadId && item.agent === agent)
-  const title = localName ?? thread?.title ?? (threadId ? t('未命名会话') : t('新会话'))
-  const listLabel = threadId ? t('在侧栏定位当前会话') : t('打开项目会话列表')
+  const title = localName ?? thread?.title ?? (threadId ? t('未命名对话') : t('新对话'))
+  const listLabel = threadId ? t('在侧栏定位当前对话') : t('打开项目对话列表')
 
   async function copyConversation(format: 'markdown' | 'directory') {
     if (!targetId || !threadId || !actionKey || copying) return
@@ -98,11 +98,11 @@ export function MainHeader({ subagents }: { subagents?: ReactNode }) {
       if (!isCurrent()) return
       if (!content) {
         setCopyResult({ key: actionKey, tone: 'warn',
-          message: format === 'directory' ? t('当前会话没有可用的存储目录') : t('当前会话没有可复制的消息') })
+          message: format === 'directory' ? t('当前对话没有可用的存储目录') : t('当前对话没有可复制的消息') })
         return
       }
       const copied = await copyText(content)
-      const success = format === 'directory' ? t('已复制会话存储目录') : t('已复制完整对话 Markdown')
+      const success = format === 'directory' ? t('已复制对话存储目录') : t('已复制完整对话 Markdown')
       if (isCurrent()) setCopyResult({ key: actionKey, tone: copied ? 'ok' : 'error', message: copied ? success : t('复制失败') })
     } catch (error) {
       if (isCurrent()) setCopyResult({ key: actionKey, tone: 'error', message: friendlyError(error, t('复制失败')) })
@@ -177,26 +177,26 @@ export function MainHeader({ subagents }: { subagents?: ReactNode }) {
           </IconButton>
         ))}
         <Menu>
-          <Tip label={t('会话操作')} side="bottom" className={feedback ? 'hidden' : undefined}>
+          <Tip label={t('对话操作')} side="bottom" className={feedback ? 'hidden' : undefined}>
             <MenuTrigger asChild>
-              <IconButton label={t('会话操作')} tooltip={false} aria-busy={preparingCopy}>
+              <IconButton label={t('对话操作')} tooltip={false} aria-busy={preparingCopy}>
                 <MoreHorizontal size={16} />
               </IconButton>
             </MenuTrigger>
           </Tip>
           <MenuContent align="end" className="qn-chat-float">
             <MenuItem icon={<SquarePen size={14} />} hint="Ctrl N" onSelect={() => startDraft()}>
-              {t('新会话')}
+              {t('新对话')}
             </MenuItem>
             <MenuSeparator />
             <MenuItem icon={<RotateCw size={14} />} onSelect={() => void refreshThreads()}>
-              {t('刷新会话列表')}
+              {t('刷新对话列表')}
             </MenuItem>
             {actionKey && <MenuItem icon={<Copy size={14} />} disabled={copying !== null} onSelect={() => void copyConversation('markdown')}>
               {t('复制完整对话为 Markdown')}
             </MenuItem>}
             {actionKey && agent !== 'claude' && <MenuItem icon={<FolderOpen size={14} />} disabled={copying !== null} onSelect={() => void copyConversation('directory')}>
-              {t('复制会话存储目录')}
+              {t('复制对话存储目录')}
             </MenuItem>}
             {mcpRpc && actionKey && <MenuItem icon={<Plug size={14} />} onSelect={() => setMcpOpen(actionKey)}>
               {t('MCP 服务状态')}

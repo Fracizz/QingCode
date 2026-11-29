@@ -101,7 +101,7 @@ describe('发送修订', () => {
   })
   const prior = makeTurn('prior-turn', 'prior-message', '保留的历史')
   const original = makeTurn('original-turn', 'original-message', '原来的消息')
-  const later = makeTurn('later-turn', 'later-message', '原会话后续消息')
+  const later = makeTurn('later-turn', 'later-message', '原对话后续消息')
   const thread = (id: string, turns: ReturnType<typeof makeTurn>[], status = 'idle') => ({ id, cwd: '/project', status: { type: status }, turns })
   const sent = () => callMock.mock.calls.filter(([method]) => method === 'codex.send').map(([, params]) => params.msg)
   /** 模拟 app-server：revert 后历史只剩 prior，turn/start 按 turnResult 应答。 */
@@ -233,7 +233,7 @@ describe('归档会话', () => {
       const failures = await useCodex.getState().archiveProjectThreads(targetId, cwd, threads)
       expect(failures).toEqual(new Map([
         ['codex:blocked', '远端归档失败'],
-        ['codex:running', '请先停止会话并处理审批或排队消息'],
+        ['codex:running', '请先停止对话并处理审批或排队消息'],
       ]))
       expect(callMock.mock.calls.filter(([, params]) => params?.msg?.method === 'thread/archive')
         .map(([, params]) => [params.targetId, params.agent, params.msg.params.threadId])).toEqual([
@@ -752,7 +752,7 @@ it('新会话沿用最近确认发送的配置，排队按入队时的配置发�
     setPrefs('a', 'high')
     setPrefs('b', 'low', 'another-thread')
     expect(defaults()).toBeUndefined()
-    await expect(chat().send('继续旧会话')).resolves.toBe(true)
+    await expect(chat().send('继续旧对话')).resolves.toBe(true)
     expect(defaults()).toMatchObject({ model: 'a', effort: 'high' })
 
     setPrefs('b', 'low')
@@ -772,7 +772,7 @@ it('新会话沿用最近确认发送的配置，排队按入队时的配置发�
     chat().startDraft('codex')
     // 冷启动时首发也要等到模型目录就绪，才能验证已保存的选择是否可用。
     useModels.getState().invalidate('local', 'codex')
-    await expect(chat().send('新会话')).resolves.toBe(true)
+    await expect(chat().send('新对话')).resolves.toBe(true)
     const sends = callMock.mock.calls.filter(([method, params]) => method === 'codex.send' && params?.msg?.method === 'turn/start')
     expect(sends.map(([, params]) => params.msg.params)).toMatchObject([
       { threadId, model: 'a', effort: 'high' },
@@ -1147,7 +1147,7 @@ describe('打开历史会话', () => {
       await vi.advanceTimersByTimeAsync(30_000)
       await opening
       expect(useCodex.getState().openingThread).toBeNull()
-      expect(useCodex.getState().notice).toContain('打开会话超时')
+      expect(useCodex.getState().notice).toContain('打开对话超时')
       expect(useCodex.getState().error).toBeNull()
       expect(useCodex.getState().currentThreadId).toBeNull()
     } finally {

@@ -74,7 +74,7 @@ function AgentRow({
           <Badge tone={prefs.enabled ? 'ok' : 'muted'}>{prefs.enabled ? t('已启用') : t('已停用')}</Badge>
         </div>
         <Checkbox checked={prefs.enabled} onChange={(value) => onPatch({ enabled: value })}>
-          {t('在新建会话里显示')}
+          {t('在新建对话里显示')}
         </Checkbox>
       </div>
 
@@ -156,7 +156,7 @@ export function AgentSection({ visible }: { visible: (itemId: string) => boolean
   const load = useTargets((state) => state.load)
   const showAgents = visible('agents')
   const showDefault = visible('defaultAgent')
-  const defaultTitle = t('新会话默认 Agent')
+  const defaultTitle = t('新对话默认 Agent')
 
   useEffect(() => {
     if (!loaded) void load()
@@ -187,7 +187,7 @@ export function AgentSection({ visible }: { visible: (itemId: string) => boolean
             ))}
           </ul>
           <p className="mt-2 text-qn-dim">
-            {t('检测只运行可执行文件的 --version，不会开启会话、不会消耗额度、不会读取登录凭据。')}
+            {t('检测只运行可执行文件的 --version，不会开启对话、不会消耗额度、不会读取登录凭据。')}
           </p>
         </InfoBlock>
       )}
@@ -207,7 +207,7 @@ export function AgentSection({ visible }: { visible: (itemId: string) => boolean
                 {showDefault && (
                   <SettingRow title={defaultTitle}>
                     <Select
-                      aria-label={t('{target}的新会话默认 Agent', { target: name })}
+                      aria-label={t('{target}的新对话默认 Agent', { target: name })}
                       disabled={!settingsLoaded}
                       value={settings.defaultAgents[target.id] ?? 'auto'}
                       options={DEFAULT_AGENT_OPTIONS.map((option) => ({

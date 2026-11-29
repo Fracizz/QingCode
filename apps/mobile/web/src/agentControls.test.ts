@@ -39,7 +39,7 @@ it('计划模式随批准切回、后台任务可停止、撤回的引导放回�
         return null as never
       }
       if (msg.method === 'qingcode/backgroundTasks/stop') {
-        if (stopFails) reply(msg.id, undefined, { code: -32602, message: '该会话没有运行中的后台任务' })
+        if (stopFails) reply(msg.id, undefined, { code: -32602, message: '该对话没有运行中的后台任务' })
         else reply(msg.id, {})
         return null as never
       }
@@ -129,7 +129,7 @@ it('计划模式随批准切回、后台任务可停止、撤回的引导放回�
     expect(view()?.backgroundTasks).toEqual([])
     stopFails = true
     await expect(advance(state().stopBackgroundTask('build'), 30)).resolves.toBe(false)
-    expect(state().notice).toContain('该会话没有运行中的后台任务')
+    expect(state().notice).toContain('该对话没有运行中的后台任务')
 
     // 停止时被撤回的引导：宽限期后放回队首并暂停，不自动重发。
     await expect(advance(state().send('慢任务'), 30)).resolves.toBe(true)

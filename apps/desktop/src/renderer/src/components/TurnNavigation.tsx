@@ -124,7 +124,7 @@ export function TurnNavigation({
   if (links.length === 0) return null
 
   return (
-    <nav ref={railRef} aria-label={t('会话轮次')}
+    <nav ref={railRef} aria-label={t('对话轮次')}
       className="absolute left-0 top-1/2 z-10 flex max-h-[min(100%,18rem)] w-6 -translate-y-1/2 flex-col items-center overflow-y-auto overscroll-contain py-0.5 [scrollbar-width:none]"
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setFocusedId(undefined)

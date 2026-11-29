@@ -51,13 +51,13 @@ export function checkRpcWhitelist(method: unknown, params: unknown): RpcWhitelis
     const { method: inner, params: args } = params.msg
     if (inner === 'mcpServerStatus/list' &&
       (!isRecord(args) || typeof args.threadId !== 'string' || !args.threadId || args.detail !== 'toolsAndAuthOnly')) {
-      return { ok: false, code: 'invalid_params', message: '只支持读取当前会话的 MCP 状态' }
+      return { ok: false, code: 'invalid_params', message: '只支持读取当前对话的 MCP 状态' }
     }
     if (typeof inner === 'string' && inner.startsWith('qingcode/')) {
       const required = MOBILE_QINGCODE_METHODS.get(inner)
       if (!required) return { ok: false, code: 'forbidden', message: '该方法不在手机网关白名单内' }
       if (!isRecord(args) || required.some((key) => typeof args[key] !== 'string' || !args[key])) {
-        return { ok: false, code: 'invalid_params', message: '缺少会话或任务 ID' }
+        return { ok: false, code: 'invalid_params', message: '缺少对话或任务 ID' }
       }
     }
   }

@@ -9,7 +9,7 @@ async function harness() {
   const replies: Reply[] = []
   const notes: Reply[] = []
   const deps = {
-    query: () => { throw new Error('不应启动会话') },
+    query: () => { throw new Error('不应启动对话') },
     listSessions: async () => [],
     getSessionInfo: async (sessionId: string) => ({ sessionId, cwd: '/work', summary: '旧' }),
     getSessionMessages: async () => [],

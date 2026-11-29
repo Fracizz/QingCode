@@ -88,14 +88,14 @@ export function selectedCompactionStarting(state: AppState): boolean {
 
 export function selectedCompactionBlockedReason(state: AppState): string | null {
   const address = selectedSendAddress(state)
-  if (!address) return t('请先打开会话')
-  if (!state.eventsConnected) return t('连接电脑后可压缩会话')
+  if (!address) return t('请先打开对话')
+  if (!state.eventsConnected) return t('连接电脑后可压缩对话')
   const session = state.sessions[sessionKey(address.targetId, address.agent)]
   const thread = session?.state.threads[address.threadId]
-  if (!session?.opened || !thread) return t('请先打开会话')
+  if (!session?.opened || !thread) return t('请先打开对话')
   if (selectedCompactionStarting(state)) return t('正在启动压缩…')
   if (thread.status === 'running' && thread.items.some((item) => item.kind === 'other' &&
-    item.type === 'contextCompaction' && item.status === 'inProgress')) return t('正在压缩会话…')
+    item.type === 'contextCompaction' && item.status === 'inProgress')) return t('正在压缩对话…')
   if (selectedQueuedSends(state)?.some((item) => item.compact)) return t('压缩已在排队')
   if (address.agent === 'claude' && claudeQuotaBlocked(state.claudeRateLimits[address.targetId])) return t('当前额度已用完')
   const quota = address.agent === 'codex' ? state.rateLimits[address.targetId]?.snapshot : null

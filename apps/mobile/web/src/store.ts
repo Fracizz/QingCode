@@ -525,7 +525,7 @@ export const useApp = create<AppState>((set, get, api) => {
     const now = Date.now()
     const summary: ThreadSummary = {
       id: address.threadId, agent: address.agent, cwd, preview: text.slice(0, 160),
-      title: lines.find((line) => !line.startsWith('>')) ?? lines[0] ?? t('未命名会话'),
+      title: lines.find((line) => !line.startsWith('>')) ?? lines[0] ?? t('未命名对话'),
       createdAt: now, updatedAt: now,
     }
     localThreads.set(key, { address, summary })
@@ -645,7 +645,7 @@ export const useApp = create<AppState>((set, get, api) => {
     const ready = await get().ensureOpen(targetId, agent)
     if (epoch !== desktopConnection.desktopEpoch) throw new Error(t('电脑连接已切换'))
     const session = get().sessions[sessionKey(targetId, agent)]
-    if (!ready || !session) throw new Error(session?.openError ?? t('会话连接未就绪'))
+    if (!ready || !session) throw new Error(session?.openError ?? t('对话连接未就绪'))
     return session
   }
 
@@ -1570,7 +1570,7 @@ export const useApp = create<AppState>((set, get, api) => {
           try {
             return { agent, threads: await listVisibleThreads(activeId, session, cwd), error: null }
           } catch (err) {
-            return { agent, threads: [], error: friendlyError(err, t('加载会话列表失败')) }
+            return { agent, threads: [], error: friendlyError(err, t('加载对话列表失败')) }
           }
         }),
       )
@@ -1674,7 +1674,7 @@ export const useApp = create<AppState>((set, get, api) => {
         if (workspace) void recordProjectVisit(conn, workspace.project)
         return true
       } catch (err) {
-        if (isCurrent()) set({ error: friendlyError(err, t('新建会话失败')) })
+        if (isCurrent()) set({ error: friendlyError(err, t('新建对话失败')) })
         return false
       }
     },
@@ -1754,7 +1754,7 @@ export const useApp = create<AppState>((set, get, api) => {
           }
         }
         if (!isCurrent() || archived()) return false
-        if (result?.thread?.id !== id) throw new Error(t('电脑返回的会话与所选会话不一致，请重试'))
+        if (result?.thread?.id !== id) throw new Error(t('电脑返回的对话与所选对话不一致，请重试'))
         if (get().eventsConnected && !desktopConnection.reconnectTask && get().sessions[key]?.opened) session.loadedThreads.add(id)
         if (picked === 'codex') {
           if (result.resumed) session.resumedCodexThreads.add(id)
@@ -1799,13 +1799,13 @@ export const useApp = create<AppState>((set, get, api) => {
       try {
         // 目标连接、恢复会话和历史兜底共用一次等待，迟到的回包不能再切换页面。
         const deadline = new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error(t('打开会话超时，请检查电脑连接后重试'))), OPEN_THREAD_TIMEOUT_MS)
+          timer = setTimeout(() => reject(new Error(t('打开对话超时，请检查电脑连接后重试'))), OPEN_THREAD_TIMEOUT_MS)
         })
         return await Promise.race([openHistory(), deadline])
       } catch (err) {
         if (isCurrent()) {
           desktopConnection.markRepairError(conn, desktopConnection.desktopEpoch, err)
-          set({ error: hostKeyMessage(err, t('打开会话失败')) })
+          set({ error: hostKeyMessage(err, t('打开对话失败')) })
         }
         return false
       } finally {
@@ -1885,7 +1885,7 @@ export const useApp = create<AppState>((set, get, api) => {
       const conn = activeConnection(get())
       if (!conn) throw new Error(t('尚未选择电脑'))
       const key = archivedThreadKey(conn.id, targetId, thread)
-      if (archiveFlights.has(key)) throw new Error(t('该会话正在处理归档，请稍后重试'))
+      if (archiveFlights.has(key)) throw new Error(t('该对话正在处理归档，请稍后重试'))
       const epoch = desktopConnection.desktopEpoch
       const stillPaired = () => get().connections.some((item) => item.id === conn.id && item.fp === conn.fp)
       archiveFlights.add(key)
@@ -1907,7 +1907,7 @@ export const useApp = create<AppState>((set, get, api) => {
     renameConversation: async (targetId, threadId, name, agent = 'codex') => {
       const epoch = desktopConnection.desktopEpoch
       const title = name.trim()
-      if (!title) throw new Error(t('请输入会话名称'))
+      if (!title) throw new Error(t('请输入对话名称'))
       const session = await conversationSession(targetId, agent, epoch)
       try {
         await setThreadName(session.rpc, threadId, title)
@@ -1975,7 +1975,7 @@ export const useApp = create<AppState>((set, get, api) => {
     forkConversation: async (lastTurnId) => {
       const source = get()
       const address = selectedSendAddress(source)
-      if (!address || !AGENT_CAPABILITIES[address.agent].fork) throw new Error(t('当前会话不支持创建分支'))
+      if (!address || !AGENT_CAPABILITIES[address.agent].fork) throw new Error(t('当前对话不支持创建分支'))
       const navigation = navigationEpoch
       const epoch = desktopConnection.desktopEpoch
       const { targetId, agent, threadId } = address

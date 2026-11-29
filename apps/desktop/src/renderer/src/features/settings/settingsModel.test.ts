@@ -171,9 +171,9 @@ describe('filterSettings', () => {
     expect(filterSettings('字体大小 终端').itemIds).toEqual(['terminalFontSize'])
     expect(filterSettings('左侧 字号').itemIds).toEqual(['sidebarFontSize', 'projectFontSize', 'sessionFontSize'])
     expect(filterSettings('项目 字号').itemIds).toEqual(['projectFontSize'])
-    expect(filterSettings('会话 字号').itemIds).toEqual(['sessionFontSize'])
+    expect(filterSettings('对话列表 字号').itemIds).toEqual(['sessionFontSize'])
     expect(filterSettings('agent codex').sections.map((s) => s.id)).toContain('agents')
-    expect(filterSettings('新会话默认 Agent').sections).toEqual([{ id: 'agents', itemIds: ['defaultAgent'] }])
+    expect(filterSettings('新对话默认 Agent').sections).toEqual([{ id: 'agents', itemIds: ['defaultAgent'] }])
   })
 
   it('中文界面下也能用英文叫法搜到，语言项两种写法都可搜', () => {

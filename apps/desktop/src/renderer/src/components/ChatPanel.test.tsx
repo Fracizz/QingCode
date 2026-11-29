@@ -43,7 +43,7 @@ it('会话菜单收起后，在顶栏显示复制进度、成功和失败', asyn
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   const selectCopy = async () => {
-    const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="会话操作"]')!
+    const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="对话操作"]')!
     await act(() => trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
     const action = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
       .find((element) => element.textContent === '复制完整对话为 Markdown')
@@ -733,7 +733,7 @@ it('用键盘预览并跳转到尚未渲染的早期轮次', async () => {
         <ChatPanel onConnect={() => {}} onAddTarget={() => {}} />
       </TooltipProvider>,
     ))
-    const rail = host.querySelector('nav[aria-label="会话轮次"]')!
+    const rail = host.querySelector('nav[aria-label="对话轮次"]')!
     const markers = rail.querySelectorAll('button')
     expect(markers).toHaveLength(32)
     expect(markers[31]?.getAttribute('aria-current')).toBe('location')
@@ -753,7 +753,7 @@ it('用键盘预览并跳转到尚未渲染的早期轮次', async () => {
     expect(scroll.scrollTop).toBe(148)
 
     await act(() => useCodex.setState({ currentThreadId: null }))
-    expect(host.querySelector('nav[aria-label="会话轮次"]')).toBeNull()
+    expect(host.querySelector('nav[aria-label="对话轮次"]')).toBeNull()
   } finally {
     await act(() => root.unmount())
     host.remove()

@@ -303,7 +303,7 @@ export function friendlyError(err: unknown, fallback: string): string {
 export function agentOpenErrorText(label: string, err: unknown, fallback: string): string {
   const message = friendlyError(err, fallback)
   if (/agent 只能是/.test(message)) {
-    return t('目标机上的 QingCode 服务是旧版本，还不支持 {label}。等该目标的会话都结束后，在电脑上重新连接即可更新。', { label })
+    return t('目标机上的 QingCode 服务是旧版本，还不支持 {label}。等该目标的对话都结束后，在电脑上重新连接即可更新。', { label })
   }
   return message
 }
@@ -351,7 +351,7 @@ export function toThreadSummaries(value: unknown, agent: AgentKind = 'codex'): T
     const activity = threadActivityFromStatus(entry.status)
     summaries.push({
       id,
-      title: cleanThreadText(text(entry.name)) || preview.split('\n')[0]?.trim() || t('未命名会话'),
+      title: cleanThreadText(text(entry.name)) || preview.split('\n')[0]?.trim() || t('未命名对话'),
       preview: preview.length > 160 ? `${preview.slice(0, 160)}…` : preview,
       cwd: text(entry.cwd),
       // 排序优先用 recencyAt（Codex 专供排序的时间）：恢复会话也会刷新 updatedAt，点开一下就被顶到最上面。

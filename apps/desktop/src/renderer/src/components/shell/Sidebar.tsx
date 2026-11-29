@@ -147,7 +147,7 @@ export function Sidebar({
           onClick={() => startDraft()}
         >
           <SquarePen size={16} className={isDraft ? 'text-qn-brand' : 'text-qn-muted'} />
-          <span className="flex-1 text-left">{t('新会话')}</span>
+          <span className="flex-1 text-left">{t('新对话')}</span>
           <kbd className="hidden rounded-md bg-qn-inset px-1 font-sans text-[length:var(--qn-sidebar-list-detail-font-size)] text-qn-dim group-hover:inline">
             Ctrl N
           </kbd>
@@ -158,7 +158,7 @@ export function Sidebar({
           onClick={() => setArchiveOpen(true)}
         >
           <Archive size={16} className="text-qn-muted" aria-hidden="true" />
-          {t('已归档会话')}
+          {t('已归档对话')}
         </button>
       </div>
 
@@ -166,7 +166,7 @@ export function Sidebar({
         <span className="text-[length:var(--qn-sidebar-list-font-size)] text-qn-muted">{t('工作区')}</span>
         <div className="flex items-center gap-0.5">
           <IconButton
-            label={t('查看活动会话')}
+            label={t('查看活动对话')}
             className="h-7 w-7 aria-pressed:bg-qn-active aria-pressed:text-qn-text"
             aria-pressed={runningFirst}
             onClick={() => {

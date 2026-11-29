@@ -10,7 +10,7 @@ const ORDER: MobileApprovalDecision[] = ['accept', 'acceptForSession', 'decline'
 
 const labels: Record<MobileApprovalDecision, string> = {
   accept: t('允许'),
-  acceptForSession: t('本会话允许'),
+  acceptForSession: t('本对话允许'),
   decline: t('拒绝'),
   cancel: t('拒绝并中断'),
 }

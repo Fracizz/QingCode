@@ -231,7 +231,7 @@ export function WorkspaceThreadRow({
               <span className="qn-unread-dot shrink-0" role="img" aria-label={sessionStatusLabels[status]} />
             ) : QUIET_STATUS.has(status) ? null : <Badge tone={statusTone[status]}>{sessionStatusLabels[status]}</Badge>}
           </button>
-          <button type="button" className="qn-thread-archive" style={{ width: ARCHIVE_ACTION_WIDTH }}
+          <button type="button" className="qn-thread-archive qn-archive-action" style={{ width: ARCHIVE_ACTION_WIDTH }}
             aria-label={t('归档 {title}', { title: thread.title })}
             aria-disabled={archiving} aria-busy={archiving} onFocus={() => setRevealedDesktop(desktopId)}
             onPointerDown={startArchiveTouch} onPointerMove={trackArchiveTouch} onPointerUp={finishArchiveTouch}
@@ -243,12 +243,12 @@ export function WorkspaceThreadRow({
             {archiving ? t('归档中…') : t('归档')}
           </button>
         </div>
-        {desktopId && <Button variant="ghost" className="qn-list-action" aria-label={t('{title} 的会话操作', { title: thread.title })}
+        {desktopId && <Button variant="ghost" className="qn-list-action" aria-label={t('{title} 的对话操作', { title: thread.title })}
           aria-haspopup="dialog" onClick={() => { setRenameError(null); setMenu('actions') }}><Ellipsis size={18} aria-hidden /></Button>}
       </div>
       {archiveError && <p className="qn-thread-archive-error" role="alert">{archiveError}</p>}
       {menu && desktopId && (
-        <Dialog title={menu === 'rename' ? t('重命名会话') : thread.title} onClose={() => { if (!renaming) setMenu(null) }}>
+        <Dialog title={menu === 'rename' ? t('重命名对话') : thread.title} onClose={() => { if (!renaming) setMenu(null) }}>
           {menu === 'actions' ? <div className="qn-sheet-actions">
             <SheetAction icon={preference?.pinned ? PinOff : Pin} onClick={() => {
               changeThreadPreference(desktopId, thread, { pinned: !preference?.pinned })
@@ -257,11 +257,11 @@ export function WorkspaceThreadRow({
             <SheetAction icon={Pencil} onClick={() => { setName(thread.title); setMenu('rename') }}>
               {t('重命名')}
             </SheetAction>
-            <SheetAction icon={Archive} disabled={archiving} onClick={() => { setMenu(null); void archive() }}>
+            <SheetAction icon={Archive} className="qn-archive-action" disabled={archiving} onClick={() => { setMenu(null); void archive() }}>
               {t('归档')}
             </SheetAction>
           </div> : <form className="grid gap-3" onSubmit={(event) => { event.preventDefault(); void rename() }}>
-            <input className="qn-input" aria-label={t('会话名称')} value={name} onChange={(event) => setName(event.target.value)} disabled={renaming} />
+            <input className="qn-input" aria-label={t('对话名称')} value={name} onChange={(event) => setName(event.target.value)} disabled={renaming} />
             {renameError && <Note tone="error" message={renameError} />}
             <Button variant="primary" type="submit" disabled={renaming || !name.trim()}>{renaming ? t('保存中…') : t('保存')}</Button>
           </form>}

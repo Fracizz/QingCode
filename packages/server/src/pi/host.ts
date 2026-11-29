@@ -307,11 +307,11 @@ export class PiHost extends JsonRpcAgentHost {
       const rpc = await this.ensureRpc(session)
       const created = await rpc.command('new_session')
       if (created.success !== true || asRecord(created.data)?.cancelled === true) {
-        throw new AgentRpcError(-32603, 'pi 未创建会话')
+        throw new AgentRpcError(-32603, 'pi 未创建对话')
       }
       const state = await rpc.command('get_state')
       data = asRecord(state.data) ?? {}
-      if (state.success !== true || !scalarText(data.sessionId)) throw new AgentRpcError(-32603, 'pi 未返回会话 ID')
+      if (state.success !== true || !scalarText(data.sessionId)) throw new AgentRpcError(-32603, 'pi 未返回对话 ID')
     } catch (err) {
       this.closeRpc(session)
       this.sessions.delete(pendingId)
@@ -355,7 +355,7 @@ export class PiHost extends JsonRpcAgentHost {
     const source = this.sessionFor(threadId, meta)
     const turnId = scalarText(params.lastTurnId)
     if (meta.ephemeral || !meta.sessionFile || (source.turnId && (!turnId || source.turnId === turnId))) {
-      throw new AgentRpcError(-32602, '请选择已保存且已结束的 pi 会话轮次')
+      throw new AgentRpcError(-32602, '请选择已保存且已结束的 pi 对话轮次')
     }
 
     // pi 的 fork 会切换调用方的会话。用独立进程载入源会话，正在查看或运行源会话的客户端可继续使用原进程。
@@ -365,14 +365,14 @@ export class PiHost extends JsonRpcAgentHost {
       const entryId = turnId ? await this.piForkEntry(rpc, source, turnId) : undefined
       const response = entryId ? await rpc.command('fork', { entryId }) : await rpc.command('clone')
       if (response.success !== true || asRecord(response.data)?.cancelled === true) {
-        throw new AgentRpcError(-32603, 'pi 未创建会话分支')
+        throw new AgentRpcError(-32603, 'pi 未创建对话分支')
       }
       const status = await rpc.command('get_state')
       const state = asRecord(status.data)
       const id = scalarText(state?.sessionId)
       const sessionFile = scalarText(state?.sessionFile)
       if (status.success !== true || !id || id === threadId || !sessionFile) {
-        throw new AgentRpcError(-32603, 'pi 未返回新的会话')
+        throw new AgentRpcError(-32603, 'pi 未返回新的对话')
       }
       const branch = { ...meta, id, sessionFile, createdAt: nowSeconds(), updatedAt: nowSeconds() }
       this.metas.set(id, branch)
@@ -395,7 +395,7 @@ export class PiHost extends JsonRpcAgentHost {
     if (index < 0) throw new AgentRpcError(-32602, '在 pi 历史中找不到所选轮次')
     const activeIndex = activeHistoryTurnIndex(source, turns)
     if (activeIndex >= 0 && index >= activeIndex) {
-      throw new AgentRpcError(-32602, '请选择已保存且已结束的 pi 会话轮次')
+      throw new AgentRpcError(-32602, '请选择已保存且已结束的 pi 对话轮次')
     }
     const prefix = `turn-${source.meta.id}-`
     // fork 排除传入的用户消息，按历史轮次找下一轮开头，跳过当前轮内的引导消息。
@@ -405,14 +405,14 @@ export class PiHost extends JsonRpcAgentHost {
     const response = await rpc.command('get_entries')
     const data = asRecord(response.data)
     if (!user || response.success !== true || !Array.isArray(data?.entries)) {
-      throw new AgentRpcError(-32603, '读取 pi 会话分支失败')
+      throw new AgentRpcError(-32603, '读取 pi 对话分支失败')
     }
     const entries = new Map(data.entries.filter(isRecord).map((entry) => [scalarText(entry.id), entry]))
     let selected: string | undefined
     let leaf = scalarText(data.leafId)
     while (leaf) {
       const entry = entries.get(leaf)
-      if (!entry) throw new AgentRpcError(-32603, 'pi 会话分支不完整')
+      if (!entry) throw new AgentRpcError(-32603, 'pi 对话分支不完整')
       entries.delete(leaf)
       if (entry.type === 'message' && isDeepStrictEqual(entry.message, user)) {
         if (selected) throw new AgentRpcError(-32602, 'pi 历史中的分支位置不唯一')
@@ -430,7 +430,7 @@ export class PiHost extends JsonRpcAgentHost {
     const { prompt, echo } = await resolvePiPrompt(params.input)
     const meta = await this.metaFor(threadId, typeof params.cwd === 'string' ? nativeAgentCwd(params.cwd) : undefined)
     const session = this.sessionFor(threadId, meta)
-    if (session.turnId || session.preparingTurn) throw new AgentRpcError(-32603, '会话已有准备中或运行中的 turn')
+    if (session.turnId || session.preparingTurn) throw new AgentRpcError(-32603, '对话已有准备中或运行中的 turn')
 
     const turnId = randomUUID()
     const clientId = typeof params.clientUserMessageId === 'string' ? params.clientUserMessageId || null : null
@@ -443,7 +443,7 @@ export class PiHost extends JsonRpcAgentHost {
       const rpc = await this.ensureRpc(session)
       await this.applyModel(session, rpc, params)
       // 准备期间 pi 可能已自行开跑（扩展触发或排队续跑），此时发 prompt 会被拒绝。
-      if (session.turnId) throw new AgentRpcError(-32603, '会话已有准备中或运行中的 turn')
+      if (session.turnId) throw new AgentRpcError(-32603, '对话已有准备中或运行中的 turn')
       session.turnId = turnId
       session.pendingUserItem = { id: userItemId, clientId }
       session.state = emptyMapState()
@@ -476,13 +476,13 @@ export class PiHost extends JsonRpcAgentHost {
   private async threadRename(params: Json): Promise<Json> {
     const threadId = scalarText(params.threadId)
     const name = scalarText(params.name).trim()
-    if (!threadId || !name) throw new AgentRpcError(-32602, 'threadId 与会话名称不能为空')
+    if (!threadId || !name) throw new AgentRpcError(-32602, 'threadId 与对话名称不能为空')
     const meta = await this.metaFor(threadId)
-    if (meta.ephemeral) throw new AgentRpcError(-32602, '临时会话不能重命名')
+    if (meta.ephemeral) throw new AgentRpcError(-32602, '临时对话不能重命名')
     const session = this.sessionFor(threadId, meta)
     const rpc = await this.ensureRpc(session)
     const response = await rpc.command('set_session_name', { name })
-    if (response.success !== true) throw new AgentRpcError(-32603, 'pi 未能重命名会话')
+    if (response.success !== true) throw new AgentRpcError(-32603, 'pi 未能重命名对话')
     meta.name = name
     session.meta.name = name
     this.touch(session)
@@ -831,7 +831,7 @@ export class PiHost extends JsonRpcAgentHost {
     if (known) return known
     const find = async (cwd?: string) => (await this.safeListSessions(cwd, threadId)).find((info) => info.meta.id === threadId)
     const info = (cwdHint ? await find(cwdHint) : undefined) ?? await find()
-    if (!info) throw new AgentRpcError(-32602, '未找到 pi 会话')
+    if (!info) throw new AgentRpcError(-32602, '未找到 pi 对话')
     const meta = { ...info.meta, sessionFile: info.sessionFile }
     this.metas.set(threadId, meta)
     return meta
@@ -905,11 +905,11 @@ export class PiHost extends JsonRpcAgentHost {
       if (!session.meta.ephemeral && session.meta.sessionFile) {
         const response = await rpc.command('switch_session', { sessionPath: session.meta.sessionFile })
         if (response.success !== true || asRecord(response.data)?.cancelled === true) {
-          throw new AgentRpcError(-32603, '切换到 pi 历史会话失败')
+          throw new AgentRpcError(-32603, '切换到 pi 历史对话失败')
         }
         const state = await rpc.command('get_state')
         if (state.success !== true || asRecord(state.data)?.sessionId !== session.meta.id) {
-          throw new AgentRpcError(-32603, 'pi 返回的会话与所选会话不一致')
+          throw new AgentRpcError(-32603, 'pi 返回的对话与所选对话不一致')
         }
       }
       if (!session.meta.ephemeral && !session.meta.id.startsWith(PENDING_PREFIX) && this.sessions.get(session.meta.id) === session) {

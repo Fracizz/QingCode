@@ -84,7 +84,7 @@ it('常用设置即时应用并保存，对话继承原有字号且选词时不�
     await act(() => followSystem.click())
     expect(document.documentElement.dataset.theme).toBe('light')
 
-    await choose('每个项目默认显示的会话数', '10')
+    await choose('每个项目默认显示的对话数', '10')
     await choose('发送按键', '回车发送')
     expect(JSON.parse(localStorage.getItem('qn.mobile.preferences') ?? 'null')).toEqual({
       theme: 'light', followSystemDark: false, reduceMotion: true, sendKey: 'send', runningSendMode: 'queue', imageCompression: 'medium',

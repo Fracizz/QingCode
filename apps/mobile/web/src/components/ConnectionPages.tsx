@@ -81,7 +81,7 @@ export function ConnectionsPage() {
         {booting ? <Loading text={t('正在读取已保存的连接…')} /> : connections.length === 0 ? (
           <div className="qn-onboard">
             <h1 className="qn-hero-title">QingCode</h1>
-            <p className="qn-onboard-lead">{t('在手机上继续电脑里的 Agent 会话')}</p>
+            <p className="qn-onboard-lead">{t('在手机上继续电脑里的 Agent 对话')}</p>
             <ol className="qn-onboard-steps">
               <li><span>1</span>{t('电脑端点侧栏底部「手机连接」并启用')}</li>
               <li><span>2</span>{t('复制连接信息，或用手机扫码')}</li>

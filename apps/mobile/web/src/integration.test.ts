@@ -262,7 +262,7 @@ describe('模拟网关全链路', () => {
       const request = params as { msg?: { method?: string } }
       if (method === 'codex.send' && request.msg?.method === 'thread/resume' && blockResume) {
         blockResume = false
-        return Promise.reject(new Error('会话正被另一个客户端占用'))
+        return Promise.reject(new Error('对话正被另一个客户端占用'))
       }
       return gatewayRpc(conn, method, params, agent, timeout)
     })
@@ -616,7 +616,7 @@ describe('模拟网关全链路', () => {
     expect(state()).toMatchObject({ page: 'chat', selectedThreadId: claudeThread })
     // 首页列表来自工作区缓存；Claude 归档没有本地标记，成功后需从缓存直接移除。
     const cachedClaude = {
-      ...claudeConversation, targetId: 'local', projectId: 'p-local', cwd: '/srv/demo', title: 'Claude 会话', preview: '', updatedAt: 1,
+      ...claudeConversation, targetId: 'local', projectId: 'p-local', cwd: '/srv/demo', title: 'Claude 对话', preview: '', updatedAt: 1,
     }
     const workspaceBefore = useWorkspace.getState().threads
     useWorkspace.setState({ threads: { ...workspaceBefore, [edited.id]: [cachedClaude] } })
@@ -648,8 +648,8 @@ describe('模拟网关全链路', () => {
     expect(state().threads).toEqual(expect.arrayContaining([expect.objectContaining(claudeConversation)]))
     await state().restoreConversation('local', codexThread)
     expect(state().threads).toEqual(expect.arrayContaining([expect.objectContaining(codexThread)]))
-    await state().renameConversation('local', codexThread.id, '手机重命名的会话')
-    expect(state().threads).toEqual(expect.arrayContaining([expect.objectContaining({ ...codexThread, title: '手机重命名的会话' })]))
+    await state().renameConversation('local', codexThread.id, '手机重命名的对话')
+    expect(state().threads).toEqual(expect.arrayContaining([expect.objectContaining({ ...codexThread, title: '手机重命名的对话' })]))
     await state().archiveConversation('local', codexThread)
     await gateway.rpc(edited, 'codex.send', {
       targetId: 'local', agent: 'codex', msg: { id: 'external-unarchive', method: 'thread/unarchive', params: { threadId: codexThread.id } },
@@ -830,7 +830,7 @@ describe('模拟网关全链路', () => {
         await vi.advanceTimersByTimeAsync(30_000)
         await expect(timedOut).resolves.toBe(false)
         expect(state()).toMatchObject({
-          selectedThreadId: 'c-demo', openingThread: null, error: expect.stringContaining('打开会话超时'),
+          selectedThreadId: 'c-demo', openingThread: null, error: expect.stringContaining('打开对话超时'),
         })
         expect(delayed.mock.calls.some(([, method, params]) =>
           method === 'codex.send' && (params as { msg?: { method?: string } }).msg?.method === 'thread/read',

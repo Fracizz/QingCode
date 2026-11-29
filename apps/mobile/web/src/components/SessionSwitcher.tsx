@@ -60,13 +60,13 @@ export function SessionSwitcher({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <Dialog title={t('切换会话')} onClose={close} placement="full">
-      <div className="qn-segment mb-3" role="group" aria-label={t('会话范围')}>
+    <Dialog title={t('切换对话')} onClose={close} placement="full">
+      <div className="qn-segment mb-3" role="group" aria-label={t('对话范围')}>
         <button type="button" aria-pressed={scope === 'project'} onClick={() => setScope('project')}>{t('本项目')}</button>
         <button type="button" aria-pressed={scope === 'all'} onClick={() => setScope('all')}>{t('全部')}</button>
       </div>
       {scope === 'project' && currentProject && <NewSessionButton project={currentProject} className="w-full" onCreated={onClose} />}
-      <SearchField label={t('搜索会话')} query={query} onChange={setQuery} />
+      <SearchField label={t('搜索对话')} query={query} onChange={setQuery} />
       <div className="qn-switcher-list">
         {groups.length ? groups.map(({ project, threads }) => (
           <section key={project.id} className="qn-workspace-group">
@@ -88,7 +88,7 @@ export function SessionSwitcher({ onClose }: { onClose: () => void }) {
               })}
             </div>
           </section>
-        )) : <p className="my-6 text-center text-sm text-qn-muted">{query ? t('没有匹配的会话。') : t('还没有会话。')}</p>}
+        )) : <p className="my-6 text-center text-sm text-qn-muted">{query ? t('没有匹配的对话。') : t('还没有对话。')}</p>}
       </div>
       <Button className="mt-4 w-full shrink-0" onClick={() => {
         close()

@@ -40,7 +40,7 @@ export function toThreadSummaries(
     const activity = threadActivityFromStatus(entry.status)
     summaries.push({
       id,
-      title: text(entry.name) || preview.split('\n')[0]?.trim() || t('未命名会话'),
+      title: text(entry.name) || preview.split('\n')[0]?.trim() || t('未命名对话'),
       preview: preview.length > PREVIEW_LENGTH ? `${preview.slice(0, PREVIEW_LENGTH)}…` : preview,
       cwd: text(entry.cwd),
       updatedAt: toTimestamp(entry.updatedAt ?? entry.recencyAt ?? entry.createdAt),

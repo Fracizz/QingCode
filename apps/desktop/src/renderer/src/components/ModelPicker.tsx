@@ -333,7 +333,7 @@ function ContextUsageCard({ tokenUsage }: { tokenUsage: unknown }) {
       </div>
     )
   }
-  return <p className="text-qn-muted">{t('暂无会话用量')}</p>
+  return <p className="text-qn-muted">{t('暂无对话用量')}</p>
 }
 
 /**
@@ -347,7 +347,7 @@ export function ContextRing({ tokenUsage, onClick }: { tokenUsage: unknown; onCl
   if (!onClick && !usage && !turn) return null
   const percent = usage?.percent ?? 0
   const label = usage ? t('上下文已用 {percent}%', { percent })
-    : turn ? t('查看最近一轮用量') : t('查看会话用量')
+    : turn ? t('查看最近一轮用量') : t('查看对话用量')
   const ring = (
     <span className="relative shrink-0" style={{ color: usageTone(percent) }} aria-hidden>
       <ProgressRing percent={percent} size={26} fillBounds />

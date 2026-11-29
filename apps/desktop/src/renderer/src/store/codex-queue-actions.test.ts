@@ -157,7 +157,7 @@ describe('排队消息操作', () => {
     backend.send.mockImplementation((agent, request) => {
       if (request.method !== 'thread/list') reply?.(agent, request)
     })
-    const old = { id: 'old', title: '旧会话', preview: '', cwd: '/p', updatedAt: 1, agent: 'codex' as const }
+    const old = { id: 'old', title: '旧对话', preview: '', cwd: '/p', updatedAt: 1, agent: 'codex' as const }
     useCodex.setState({
       currentThreadId: null, currentCwd: '/p',
       threadLists: {
@@ -167,7 +167,7 @@ describe('排队消息操作', () => {
     })
     await useCodex.getState().send('第一句\n第二句', { targetId, agent: 'codex' })
     const lists = useCodex.getState().threadLists
-    expect(lists.all?.threads.map((thread) => [thread.id, thread.title])).toEqual([['new-thread', '第一句'], ['old', '旧会话']])
+    expect(lists.all?.threads.map((thread) => [thread.id, thread.title])).toEqual([['new-thread', '第一句'], ['old', '旧对话']])
     expect(lists.other?.threads).toEqual([])
   })
 

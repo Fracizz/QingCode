@@ -60,7 +60,7 @@ it.each([0, 100])('上下文占用为 %i%% 时保留环心读数', (percent) => 
 })
 
 it('会话暂无用量时仍显示圆环，草稿无用量时不显示', () => {
-  expect(renderToStaticMarkup(<ContextRing tokenUsage={undefined} onClick={() => undefined} />)).toContain('暂无会话用量')
+  expect(renderToStaticMarkup(<ContextRing tokenUsage={undefined} onClick={() => undefined} />)).toContain('暂无对话用量')
   expect(renderToStaticMarkup(<ContextRing tokenUsage={undefined} />)).toBe('')
 })
 

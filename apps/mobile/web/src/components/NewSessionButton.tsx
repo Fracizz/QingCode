@@ -23,7 +23,7 @@ export function NewSessionButton({ project, projects, iconOnly, icon: Icon = Plu
   const activeId = useApp((s) => s.activeId)
   const connected = useApp((s) => s.eventsConnected)
   const selected = project ?? chosen
-  const label = project ? t('在 {name} 新建会话', { name: project.name }) : t('新建会话')
+  const label = project ? t('在 {name} 新建对话', { name: project.name }) : t('新建对话')
 
   return (
     <>
@@ -33,14 +33,14 @@ export function NewSessionButton({ project, projects, iconOnly, icon: Icon = Plu
           setOpenFor(activeId)
           void useApp.getState().loadAgentSettings()
         }}>
-        <Icon size={iconOnly ? 19 : 17} strokeWidth={1.75} aria-hidden />{!iconOnly && t('新建会话')}
+        <Icon size={iconOnly ? 19 : 17} strokeWidth={1.75} aria-hidden />{!iconOnly && t('新建对话')}
       </Button>
       {openFor && openFor === activeId && (selected ? (
         <AgentPicker key={selected.id} project={selected} onClose={() => setOpenFor(null)}
           onBack={!project && (projects?.length ?? 0) > 1 ? () => setChosen(undefined) : undefined}
           onCreated={() => { setOpenFor(null); onCreated?.() }} />
       ) : (
-        <Dialog title={t('选择会话项目')} onClose={() => setOpenFor(null)}>
+        <Dialog title={t('选择对话项目')} onClose={() => setOpenFor(null)}>
           <ProjectChoices projects={projects ?? []} onPick={setChosen} />
         </Dialog>
       ))}
@@ -104,7 +104,7 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
     setError(undefined)
     try {
       if (await app.newThread(agent, workspaceProject(project, app.activeId))) onCreated()
-      else setError(useApp.getState().error ?? t('无法新建会话，请重试。'))
+      else setError(useApp.getState().error ?? t('无法新建对话，请重试。'))
     } finally {
       creatingRef.current = false
       setCreating(false)
@@ -112,7 +112,7 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
   }
 
   return (
-    <Dialog title={t('新建会话')} onClose={() => { if (!creatingRef.current) onClose() }}>
+    <Dialog title={t('新建对话')} onClose={() => { if (!creatingRef.current) onClose() }}>
       <div className="mb-3 flex items-center justify-between gap-2">
         <p className="min-w-0 break-words text-sm text-qn-muted">{[target?.name, project.name].filter(Boolean).join(' · ')}</p>
         {onBack && <Button variant="ghost" className="shrink-0" disabled={creating} onClick={onBack}>{t('更换项目')}</Button>}
@@ -124,7 +124,7 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
       {connected && target && !connecting && (needsTarget || (error && targetState !== 'ready')) && (
         <Button className="my-2 w-full" onClick={() => { setError(undefined); requestConnect(targetId) }}>{t('连接目标')}</Button>
       )}
-      {creating && <Loading text={t('正在新建会话…')} />}
+      {creating && <Loading text={t('正在新建对话…')} />}
       {agents.length === 0 && <Note message={t('请在电脑端为这个目标启用至少一个 Agent。')} />}
       <div className="qn-list-group">
         {agents.map((agent) => {

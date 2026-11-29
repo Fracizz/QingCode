@@ -48,6 +48,9 @@
   --color-qn-ok: #6fcf8f;
   --color-qn-warn: #e2b55d;
   --color-qn-danger: #ff6b63;
+  --color-qn-archive: #842536;
+  --color-qn-archive-active: #982c3e;
+  --color-qn-archive-text: #ffffff;
   /* 额度提醒：常驻在底栏，比通用警告/危险色降低饱和度，避免长时间刺眼；文字对比度仍 ≥ 4.5:1。 */
   --color-qn-quota-warn: #cdb27e;
   --color-qn-quota-danger: #e0928b;
@@ -911,5 +914,23 @@ body.qn-resizing webview {
 
   50% {
     opacity: 0.15;
+  }
+}
+
+.qn-archive-action {
+  background: var(--color-qn-archive);
+  color: var(--color-qn-archive-text);
+}
+
+.qn-archive-action > span { color: inherit; }
+
+.qn-archive-action:enabled:active,
+.qn-archive-action[data-highlighted]:not([data-disabled]) {
+  background: var(--color-qn-archive-active);
+}
+
+@media (hover: hover) {
+  .qn-archive-action:enabled:hover {
+    background: var(--color-qn-archive-active);
   }
 }

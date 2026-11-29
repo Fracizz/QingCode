@@ -233,8 +233,8 @@ export function itemViewFromRaw(raw: unknown, index: number, streaming: boolean,
     case 'contextCompaction':
       return {
         kind: 'other', id, type, status,
-        summary: status === 'failed' ? t('会话压缩失败') : status === 'interrupted' ? t('会话压缩已中断')
-          : streaming ? t('正在压缩会话…') : t('已压缩会话上下文'),
+        summary: status === 'failed' ? t('对话压缩失败') : status === 'interrupted' ? t('对话压缩已中断')
+          : streaming ? t('正在压缩对话…') : t('已压缩对话上下文'),
       }
     default: {
       const subagent = describeSubagentItem(item, id)

@@ -29,7 +29,7 @@ export function ContextUsage({ tokenUsage, agent, thread, compact, panel: contro
   return (
     <>
       <Button variant="ghost" className="qn-icon-button"
-        aria-label={busy ? t('正在压缩会话') : !usage && sessionUsage ? t('查看会话用量') : t('查看上下文，{label}', { label })}
+        aria-label={busy ? t('正在压缩对话') : !usage && sessionUsage ? t('查看对话用量') : t('查看上下文，{label}', { label })}
         aria-haspopup="dialog" onClick={() => setPanel('usage')}>
         {/* 圆环比旁边的图标略大，给中间的数字留出空间。 */}
         <span className={`relative grid size-[24px] shrink-0 place-items-center ${color}`} aria-hidden>
@@ -46,7 +46,7 @@ export function ContextUsage({ tokenUsage, agent, thread, compact, panel: contro
         </span>
       </Button>
       {details && (
-        <Dialog title={t('会话用量')} onClose={() => setPanel(null)}>
+        <Dialog title={t('对话用量')} onClose={() => setPanel(null)}>
           <div className="qn-ctx-sheet">
             {details.overview && (
               <section className="qn-ctx" aria-label={t('上下文占用')}>
@@ -113,7 +113,7 @@ export function ContextUsage({ tokenUsage, agent, thread, compact, panel: contro
                   setPanel(null)
                   compact.onCompact()
                 }}>
-                  {busy ? t('正在压缩会话…') : compact.willQueue ? t('排队压缩') : t('压缩会话')}
+                  {busy ? t('正在压缩对话…') : compact.willQueue ? t('排队压缩') : t('压缩对话')}
                 </Button>
                 <p className="qn-ctx-note">
                   {!busy && compact.blockedReason ? compact.blockedReason

@@ -61,12 +61,12 @@ export function createCodexRevision({ get, set }: CodexStore, {
         patchSession(session.key, (value) => ({ ...value, state: prependThreadHistory(value.state, threadId, page) }))
         point = branchPoint(view(), itemId)
       }
-      if (!point || point.kind === 'earlier') throw new Error(t('无法确定上一轮的位置，请重新打开会话后再试'))
+      if (!point || point.kind === 'earlier') throw new Error(t('无法确定上一轮的位置，请重新打开对话后再试'))
       if (!guard.isCurrent()) return false
       const { thread } = point.kind === 'turn'
         ? await forkThread(session.rpc, threadId, point.turnId)
         : await startThread(session.rpc, cwd ? { cwd } : {})
-      if (!thread?.id || thread.id === threadId) throw new Error(t('未确认新会话已创建，修改后的消息未发送'))
+      if (!thread?.id || thread.id === threadId) throw new Error(t('未确认新对话已创建，修改后的消息未发送'))
       branch = { targetId, agent, threadId: thread.id }
       submitting.add(pendingSendKey(branch))
       patchSession(session.key, (value) => ({ ...value, state: loadThread(value.state, thread) }))
@@ -81,7 +81,7 @@ export function createCodexRevision({ get, set }: CodexStore, {
       if (title) await setThreadName(session.rpc, thread.id, title).catch(() => undefined)
       rememberLocalThread(pendingSendKey(branch), targetId, {
         id: thread.id,
-        title: title || thread.name || message.text.split('\n')[0]?.trim() || t('未命名会话'),
+        title: title || thread.name || message.text.split('\n')[0]?.trim() || t('未命名对话'),
         preview: thread.preview || message.text,
         cwd: thread.cwd || cwd || '',
         updatedAt: Date.now(),
@@ -91,7 +91,7 @@ export function createCodexRevision({ get, set }: CodexStore, {
       if (guard.isCurrent()) {
         set({
           currentThreadId: thread.id, error: null,
-          notice: point.kind === 'turn' ? t('已从上一轮分出新会话发送，原会话保留') : t('已开新会话发送，原会话保留'),
+          notice: point.kind === 'turn' ? t('已从上一轮分出新对话发送，原对话保留') : t('已开新对话发送，原对话保留'),
         })
       }
       await startTurn(session, thread.id, input, overrides, pendingUser)
@@ -104,11 +104,11 @@ export function createCodexRevision({ get, set }: CodexStore, {
       }
       // 新会话已经建好：消息留在它的队列里，由用户确认后再发。
       removePendingUser(session.key, [branch.threadId], pendingUser.id)
-      const failed = t('新会话已创建但消息未发送，修改后的消息已放入队列')
+      const failed = t('新对话已创建但消息未发送，修改后的消息已放入队列')
       const id = nextQueueId()
       updatePending(branch, (list) => [{ id, ...message, error: failed }, ...list])
       const address = branch
-      set((state) => failureFor(state, address, t('新会话已创建但消息未发送。{message}', { message: detail })))
+      set((state) => failureFor(state, address, t('新对话已创建但消息未发送。{message}', { message: detail })))
       return false
     } finally {
       submitting.delete(key)
@@ -139,7 +139,7 @@ export function createCodexRevision({ get, set }: CodexStore, {
       return false
     }
     if (!session?.opened || session.openedConfig?.directory !== configDirFor(targetId, agent)) {
-      report(t('连接未就绪或配置目录已切换，请重新打开会话'))
+      report(t('连接未就绪或配置目录已切换，请重新打开对话'))
       return false
     }
     // 截断历史会打断进行中的轮次，必须先停止。
@@ -154,7 +154,7 @@ export function createCodexRevision({ get, set }: CodexStore, {
     }
     const turn = view?.turns?.find((item) => item.itemIds.includes(itemId))
     if (!turn || !view?.items.some((item) => item.id === itemId && item.kind === 'user' && !item.pending)) {
-      report(t('未找到原消息的轮次，请重新打开会话后再试'))
+      report(t('未找到原消息的轮次，请重新打开对话后再试'))
       return false
     }
     if (!revert && !turnOpeningMessages(view).has(itemId)) {
@@ -174,11 +174,11 @@ export function createCodexRevision({ get, set }: CodexStore, {
       // 与 Codex app 一致：在原会话里删掉这条消息所在轮次及之后的历史，再发送修改后的内容。
       // thread/revert 只改对话历史，不回退文件改动。
       const result = await session.rpc.request('thread/revert', { threadId, beforeTurnId: turn.id })
-      if (result?.thread?.id !== threadId) throw new Error(t('返回的会话与所选会话不一致，请重试'))
+      if (result?.thread?.id !== threadId) throw new Error(t('返回的对话与所选对话不一致，请重试'))
       reverted = true
-      if (!isSessionCurrent()) throw new Error(t('连接或配置目录已切换，请重新打开会话'))
+      if (!isSessionCurrent()) throw new Error(t('连接或配置目录已切换，请重新打开对话'))
       const history = await openThreadHistory(session.rpc, threadId, 'read', isSessionCurrent)
-      if (!isSessionCurrent()) throw new Error(t('连接或配置目录已切换，请重新打开会话'))
+      if (!isSessionCurrent()) throw new Error(t('连接或配置目录已切换，请重新打开对话'))
       patchSession(session.key, (value) => {
         const live = value.state.threads[threadId]
         // 清空本地条目与轮次，避免被截掉的历史与新历史合并。

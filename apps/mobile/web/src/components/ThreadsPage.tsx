@@ -53,7 +53,7 @@ export function ThreadsPage() {
         right={
           <>
             {project && <ProjectTools key={`${desktopId}:${project.id}`} project={project} compact terminalShortcut className="qn-header-icon" />}
-            <Button variant="ghost" className="qn-header-icon" onClick={() => void refreshThreads()} disabled={loading} aria-label={t('刷新会话')}>
+            <Button variant="ghost" className="qn-header-icon" onClick={() => void refreshThreads()} disabled={loading} aria-label={t('刷新对话')}>
               <WorkspaceIcon name="refresh" />
             </Button>
           </>
@@ -75,16 +75,16 @@ export function ThreadsPage() {
               />
             ))
         )}
-        {threads.length > 0 && <SearchField label={t('搜索会话')} query={query} onChange={setQuery} />}
-        {(loading || !settled) && threads.length === 0 && !threadsError && <Loading text={t('正在读取会话…')} />}
+        {threads.length > 0 && <SearchField label={t('搜索对话')} query={query} onChange={setQuery} />}
+        {(loading || !settled) && threads.length === 0 && !threadsError && <Loading text={t('正在读取对话…')} />}
         {settled && !loading && shown.length === 0 && !threadsError && (
-          <Empty>{query ? t('没有匹配的会话。') : t('还没有会话。点「新建会话」开始。')}</Empty>
+          <Empty>{query ? t('没有匹配的对话。') : t('还没有对话。点「新建对话」开始。')}</Empty>
         )}
         {shown.length > 0 && (
           // 与首页分组共用一份会话顺序；搜索时不排序，避免只按筛选结果保存。
           <SortableList items={shown} itemKey={(thread) => threadKey(thread.agent, thread.id)}
             disabled={Boolean(query.trim()) || !desktopId || !project} className="qn-list-group qn-list-plain mt-3"
-            label={t('{name} 的会话', { name: project?.name ?? '' })}
+            label={t('{name} 的对话', { name: project?.name ?? '' })}
             onMove={(from, to) => { if (desktopId && project) placeWorkspaceThread(desktopId, project, shown, from, to) }}>
             {(thread) => <WorkspaceThreadRow thread={thread} onOpen={() => void openThread(thread.id, thread.agent)} />}
           </SortableList>

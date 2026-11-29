@@ -63,7 +63,7 @@ export function ProjectTools({ project, compact = false, sortable = false, termi
             )}
             {compact && <SheetAction icon={Folder} onClick={() => setTool('files')}>{t('浏览项目文件')}</SheetAction>}
             <SheetAction icon={Terminal} onClick={() => setTool('terminal')}>{t('打开项目终端')}</SheetAction>
-            <SheetAction icon={Archive} onClick={() => setTool('archive')}>{t('已归档会话')}</SheetAction>
+            <SheetAction icon={Archive} onClick={() => setTool('archive')}>{t('已归档对话')}</SheetAction>
             {actions.map(({ icon, label, onClick, disabled }) => (
               <SheetAction key={label} icon={icon} disabled={disabled} onClick={() => { setTool(null); onClick() }}>{label}</SheetAction>
             ))}
@@ -112,19 +112,19 @@ function ArchivedConversations({ desktopId, project, onClose }: { desktopId: str
       setResult((current) => current && { ...current, threads: current.threads.filter((item) => item.id !== thread.id || item.agent !== thread.agent) })
       if (useApp.getState().activeId === desktopId) void useWorkspace.getState().loadProjects(desktopId)
     } catch (error) {
-      setError(friendlyError(error, t('恢复会话失败')))
+      setError(friendlyError(error, t('恢复对话失败')))
     } finally {
       setRestoring(null)
     }
   }
 
   return (
-    <Dialog title={t('已归档会话 · {name}', { name: project.name })} onClose={onClose}>
+    <Dialog title={t('已归档对话 · {name}', { name: project.name })} onClose={onClose}>
       {!ready ? <Note message={t('请先连接项目主机。')} actionLabel={t('连接主机')} onAction={() => requestConnect(project.targetId)} />
         : !result ? <Loading text={t('正在读取归档…')} /> : <>
           {result.error && <Note tone="error" message={result.error} actionLabel={t('重试')} onAction={() => setAttempt(attempt + 1)} />}
           {error && <Note tone="error" message={error} />}
-          {!result.error && !result.threads.length && <Empty>{t('此项目没有已归档会话。')}</Empty>}
+          {!result.error && !result.threads.length && <Empty>{t('此项目没有已归档对话。')}</Empty>}
           {result.threads.map((thread) => {
             const key = threadPreferenceKey(project.targetId, thread.agent, thread.id)
             const title = prefs?.threads[key]?.title ?? thread.title

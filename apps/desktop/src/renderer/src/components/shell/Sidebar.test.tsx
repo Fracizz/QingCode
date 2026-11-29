@@ -34,7 +34,7 @@ it('从项目菜单收起和展开会话列表时保留当前会话', async () =
   useCodex.setState({ currentTargetId: target.id, currentCwd: project.path, currentThreadId: 'current' })
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
-  const list = (name: string) => host.querySelector(`[aria-label="${name}会话列表"]`)
+  const list = (name: string) => host.querySelector(`[aria-label="${name}对话列表"]`)
   const onSelectTarget = vi.fn()
   const onConnect = vi.fn()
   const onCollapseTarget = vi.fn()
@@ -89,14 +89,14 @@ it('从项目菜单进入批量管理后可多选，全选时跳过活动项并�
   const project: Project = { id: 'manage-test', targetId, name: '批量操作测试', path: '/manage-test', lastOpenedAt: 0, trusted: true }
   const cwd = project.path
   const key = JSON.stringify([targetId, cwd])
-  const first: ThreadSummary = { id: 'idle', title: '空闲会话', agent: 'codex', cwd, updatedAt: 0, preview: '' }
-  const blocked: ThreadSummary = { ...first, id: 'blocked', title: '可以重试的会话', agent: 'claude' }
-  const active: ThreadSummary = { ...first, id: 'running', title: '活动会话', activity: 'running' }
+  const first: ThreadSummary = { id: 'idle', title: '空闲对话', agent: 'codex', cwd, updatedAt: 0, preview: '' }
+  const blocked: ThreadSummary = { ...first, id: 'blocked', title: '可以重试的对话', agent: 'claude' }
+  const active: ThreadSummary = { ...first, id: 'running', title: '活动对话', activity: 'running' }
   const list = { targetId, cwd, threads: [first, blocked, active], loading: false, error: null }
   const archiveProjectThreads = vi.fn()
     .mockImplementationOnce(async () => {
       useCodex.setState({ threadLists: { [key]: { ...list, threads: [blocked, active] } } })
-      return new Map([['claude:blocked', '会话暂时不可归档']])
+      return new Map([['claude:blocked', '对话暂时不可归档']])
     })
     .mockImplementationOnce(async () => {
       useCodex.setState({ threadLists: { [key]: { ...list, threads: [active] } } })
@@ -124,16 +124,16 @@ it('从项目菜单进入批量管理后可多选，全选时跳过活动项并�
       .find((button) => button.closest('label')?.textContent?.includes(label))!
     const archive = Array.from(dialog.querySelectorAll('button')).find((button) => button.textContent?.trim() === '批量归档')!
     expect(dialog.querySelector('h2')?.textContent).toBe('批量管理')
-    expect(checkbox('活动会话').disabled).toBe(true)
+    expect(checkbox('活动对话').disabled).toBe(true)
     expect(archive.disabled).toBe(true)
     await act(() => checkbox('全选可归档对话').click())
-    expect(checkbox('空闲会话').getAttribute('aria-checked')).toBe('true')
-    expect(checkbox('活动会话').getAttribute('aria-checked')).toBe('false')
+    expect(checkbox('空闲对话').getAttribute('aria-checked')).toBe('true')
+    expect(checkbox('活动对话').getAttribute('aria-checked')).toBe('false')
     await act(() => archive.click())
     expect(archiveProjectThreads).toHaveBeenNthCalledWith(1, targetId, cwd, [first, blocked])
     expect(dialog.textContent).toContain('已归档 1 个对话')
-    expect(dialog.textContent).toContain('会话暂时不可归档')
-    expect(checkbox('可以重试的会话').getAttribute('aria-checked')).toBe('true')
+    expect(dialog.textContent).toContain('对话暂时不可归档')
+    expect(checkbox('可以重试的对话').getAttribute('aria-checked')).toBe('true')
     await act(() => archive.click())
     expect(archiveProjectThreads).toHaveBeenNthCalledWith(2, targetId, cwd, [blocked])
     expect(dialog.textContent).toContain('已归档 2 个对话')
@@ -160,7 +160,7 @@ it('用铃铛临时提前活动会话、项目和目标，再点恢复工作区�
   const busy: Project = { id: 'busy', targetId: remote.id, name: '活动项目', path: '/busy', lastOpenedAt: 0, trusted: true }
   const projectList = { projects: [quiet, busy], loading: false, error: null }
   const threads: ThreadSummary[] = Array.from({ length: 9 }, (_, index) => ({
-    id: String(index), title: `会话 ${index}`, preview: '', agent: 'codex', cwd: busy.path, updatedAt: 9 - index,
+    id: String(index), title: `对话 ${index}`, preview: '', agent: 'codex', cwd: busy.path, updatedAt: 9 - index,
     activity: index === 8 ? 'pending' : 'idle',
   }))
   const key = JSON.stringify([remote.id, busy.path])
@@ -210,17 +210,17 @@ it('用铃铛临时提前活动会话、项目和目标，再点恢复工作区�
         </Profiler>
       </TooltipProvider>,
     ))
-    const bell = host.querySelector<HTMLButtonElement>('button[aria-label="查看活动会话"]')!
+    const bell = host.querySelector<HTMLButtonElement>('button[aria-label="查看活动对话"]')!
     const targets = () => Array.from(host.querySelectorAll('section[aria-label]'), (section) => section.getAttribute('aria-label'))
     const projects = () => Array.from(host.querySelectorAll('.qn-project-tree [title$="项目"]'), (project) => project.textContent)
-    const firstThread = () => host.querySelector('[aria-label="活动项目会话列表"] button')?.textContent
+    const firstThread = () => host.querySelector('[aria-label="活动项目对话列表"] button')?.textContent
     expect(bell.getAttribute('aria-pressed')).toBe('false')
     expect(targets()).toEqual(['本机', '远端'])
     // 散开的目标不渲染分组标题，项目直接混排。
     expect(host.querySelector('[title*="user@example"], [title*="这台电脑"]')).toBeNull()
     expect(projects()).toEqual(['空闲项目', '活动项目'])
-    expect(firstThread()).toBe('会话 0')
-    expect(host.textContent).not.toContain('会话 8')
+    expect(firstThread()).toBe('对话 0')
+    expect(host.textContent).not.toContain('对话 8')
     render.mockClear()
     await append()
     expect(render).not.toHaveBeenCalled()
@@ -229,7 +229,7 @@ it('用铃铛临时提前活动会话、项目和目标，再点恢复工作区�
     expect(bell.getAttribute('aria-pressed')).toBe('true')
     expect(targets()).toEqual(['远端', '本机'])
     expect(projects()).toEqual(['活动项目', '空闲项目'])
-    expect(firstThread()).toBe('会话 8')
+    expect(firstThread()).toBe('对话 8')
     expect(useProjects.getState().byTarget[remote.id]).toBe(projectList)
     render.mockClear()
     await append()
@@ -243,14 +243,14 @@ it('用铃铛临时提前活动会话、项目和目标，再点恢复工作区�
       })
       return { sessions: { ...state.sessions, [agentKey]: { ...session, state: next } } }
     }))
-    expect(host.querySelector('[aria-label="活动项目会话列表"] [role="img"][aria-label="运行中"]')).toBeTruthy()
-    expect(firstThread()).toBe('会话 8')
+    expect(host.querySelector('[aria-label="活动项目对话列表"] [role="img"][aria-label="运行中"]')).toBeTruthy()
+    expect(firstThread()).toBe('对话 8')
 
     await act(() => bell.click())
     expect(bell.getAttribute('aria-pressed')).toBe('false')
     expect(targets()).toEqual(['本机', '远端'])
     expect(projects()).toEqual(['空闲项目', '活动项目'])
-    expect(firstThread()).toBe('会话 0')
+    expect(firstThread()).toBe('对话 0')
 
     await act(() => bell.click())
     await act(() => useCodex.setState({
@@ -259,7 +259,7 @@ it('用铃铛临时提前活动会话、项目和目标，再点恢复工作区�
     }))
     expect(bell.getAttribute('aria-pressed')).toBe('true')
     expect(targets()).toEqual(['本机', '远端'])
-    expect(firstThread()).toBe('会话 0')
+    expect(firstThread()).toBe('对话 0')
 
     // 切回按主机分组：出现主机标题，项目行不再标注主机名；偏好写入本地存储。
     const projectRow = () => host.querySelector('.qn-project-tree [title="空闲项目"]')!.closest('.flex.min-h-8')!

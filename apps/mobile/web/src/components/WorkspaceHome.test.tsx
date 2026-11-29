@@ -18,7 +18,7 @@ it('每个项目默认显示 6 个会话，设置为 10 后仍可展开其余会
   const desktopId = 'preview-desktop'
   const project = { id: 'demo', targetId: 'local', name: '示例项目', path: '/demo', lastOpenedAt: 0 }
   const threads = Array.from({ length: 12 }, (_, index): WorkspaceThread => ({
-    id: `thread-${index}`, title: `会话 ${index + 1}`, preview: '', cwd: project.path,
+    id: `thread-${index}`, title: `对话 ${index + 1}`, preview: '', cwd: project.path,
     updatedAt: index, agent: 'codex', targetId: project.targetId, projectId: project.id,
   }))
   const rows = () => host.querySelectorAll('.qn-thread-row')
@@ -85,7 +85,7 @@ it('连接状态跨标签页更新，持续失联只显示一条提示', async (
     })
 
     // 会话页顶部不再放大标题、电脑延迟和设置按钮，这些统一放在「连接」页。
-    expect(activeTab()).toBe('会话')
+    expect(activeTab()).toBe('对话')
     expect(host.querySelector('h1')).toBeNull()
     expect(host.textContent).not.toContain('368 ms')
     expect(host.querySelector('[aria-label="应用设置"]')).toBeNull()

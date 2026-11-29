@@ -122,7 +122,7 @@ describe('斜杠菜单', () => {
       { id: 's1', kind: 'skill', name: 'review', description: '代码审查' },
       { id: 's2', kind: 'skill', name: 'pre-review', description: '' },
       { id: 's3', kind: 'skill', name: 'deploy', description: '发布前 review' },
-      { id: 'c1', kind: 'command', name: 'new', description: '新会话' },
+      { id: 'c1', kind: 'command', name: 'new', description: '新对话' },
     ]
     expect(filterSlashItems(items, 'rev').map((i) => i.id)).toEqual(['s1', 's2', 's3'])
     expect(filterSlashItems(items, '').map((i) => i.id)).toEqual(['c1', 's3', 's2', 's1'])

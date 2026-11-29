@@ -137,7 +137,7 @@ function TargetMenu({
       <MenuContent align="end" hideWhenDetached>
         {inSidebar && (
           <MenuItem icon={<ChevronsDownUp size={14} />} onSelect={() => useProjects.getState().collapseAll(target.id)}>
-            {t('收起全部会话')}
+            {t('收起全部对话')}
           </MenuItem>
         )}
         {inSidebar && (canUpdate || target.kind !== 'local') && <MenuSeparator />}
@@ -325,7 +325,7 @@ export function TargetSectionHeader({
           >
             {targetDisplayName(target)}
           </span>
-          {hasActiveSessions && <StatusDot className="bg-qn-brand" title={t('有活动会话')} />}
+          {hasActiveSessions && <StatusDot className="bg-qn-brand" title={t('有活动对话')} />}
           {!showState && <span className="sr-only">{targetStateLabel[state]}</span>}
         </button>
         {showState && (
