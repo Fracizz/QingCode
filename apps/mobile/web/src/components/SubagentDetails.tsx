@@ -170,9 +170,11 @@ function AgentRecord({ entry, live, rpc, renderItem }: {
         {!rpc && <p className="text-xs text-qn-muted">{t('会话连接暂不可用。')}</p>}
         {!items.length && !reading && !error && rpc && <p className="text-xs text-qn-muted">{t('暂无子会话记录。')}</p>}
         {(items.length > limit || rpc && view?.historyCursor) && (
-          <Button variant="ghost" disabled={reading || loadingEarlier} onClick={() => void showEarlier()}>
-            {loadingEarlier ? t('正在加载更早记录…') : t('查看更早记录')}
-          </Button>
+          <div className="flex justify-end">
+            <Button variant="ghost" disabled={reading || loadingEarlier} onClick={() => void showEarlier()}>
+              {loadingEarlier ? t('正在加载更早记录…') : t('查看更早记录')}
+            </Button>
+          </div>
         )}
         <div className="space-y-3">{items.slice(-limit).map((item) => renderItem(item, item.id === streamingId))}</div>
       </section>}

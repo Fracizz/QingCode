@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AppSettings, AppSettingsPatch } from '../../../../shared/backendApi'
 import { DEFAULT_FONT_SIZES } from '../../../../shared/fontSizes'
 import { BackendCallError } from '../../lib/backend'
-import { defaultAppSettings, mergeAppSettings } from './settingsModel'
+import { defaultAppSettings, mergeAppSettings, sanitizeAppSettings } from './settingsModel'
 import { applyDensity, useSettings } from './settingsStore'
 
 const { callMock, setAttribute, setProperty } = vi.hoisted(() => ({
@@ -83,6 +83,32 @@ describe('settingsStore', () => {
     expect(useSettings.getState().settings).toEqual(defaultAppSettings())
   })
 
+  it('将输入框的旧固定项迁移到设置，失败后可重试，清除后不会恢复', async () => {
+    stored = sanitizeAppSettings({ general: { defaultAgent: 'pi' } })
+    let legacy: string | null = '{"local":"claude","ssh-1":"pi","bad":"other"}'
+    const removeItem = vi.fn(() => { legacy = null })
+    vi.stubGlobal('localStorage', { getItem: () => legacy, removeItem })
+    const backend = callMock.getMockImplementation()!
+    let fail = true
+    callMock.mockImplementation((method, params) => {
+      if (method === 'settings.save' && fail) return Promise.reject(new Error('磁盘已满'))
+      return backend(method, params)
+    })
+
+    const { load, update } = useSettings.getState()
+    await load()
+    expect(useSettings.getState().settings.defaultAgents).toEqual({ local: 'claude', 'ssh-1': 'pi' })
+    expect(useSettings.getState().error).toContain('磁盘已满')
+    expect(removeItem).not.toHaveBeenCalled()
+    fail = false
+    await Promise.all([load(), load()])
+    expect(removeItem).toHaveBeenCalledExactlyOnceWith('qn-default-agents')
+    expect(stored.defaultAgents).toEqual({ local: 'claude', 'ssh-1': 'pi' })
+    await update({ defaultAgents: { local: null } })
+    await load()
+    expect(useSettings.getState().settings.defaultAgents).toEqual({ 'ssh-1': 'pi' })
+  })
+
   it('update 先乐观更新，成功后以服务端结果为准', async () => {
     const promise = useSettings.getState().update({ general: { sendKey: 'ctrlEnter' } })
     expect(useSettings.getState().settings.general.sendKey).toBe('ctrlEnter')
@@ -101,7 +127,10 @@ describe('settingsStore', () => {
       if (method === 'settings.save') throw new BackendCallError('internal', '磁盘已满')
       throw new Error(`未知方法 ${method}`)
     })
-    const update = useSettings.getState().update({ general: { density: 'compact', theme: 'light', defaultAgent: 'pi', editorFontSize: 16, sessionFontSize: 24 } })
+    const update = useSettings.getState().update({
+      general: { density: 'compact', theme: 'light', editorFontSize: 16, sessionFontSize: 24 },
+      defaultAgents: { local: 'pi' },
+    })
     expect(setProperty).toHaveBeenCalledWith('--qn-editor-font-size', '16px')
     expect(setProperty).toHaveBeenCalledWith('--qn-session-font-size', '24px')
     expect(setAttribute).toHaveBeenLastCalledWith('data-theme', 'light')
@@ -137,12 +166,12 @@ describe('settingsStore', () => {
     })
 
     const first = useSettings.getState().update({ general: { sendKey: 'ctrlEnter' } })
-    const second = useSettings.getState().update({ general: { defaultAgent: 'pi' } })
+    const second = useSettings.getState().update({ defaultAgents: { local: 'pi' } })
     await second
-    expect(useSettings.getState().settings.general.defaultAgent).toBe('pi')
+    expect(useSettings.getState().settings.defaultAgents.local).toBe('pi')
     gate.release?.()
     await first
-    expect(useSettings.getState().settings.general.defaultAgent).toBe('pi')
+    expect(useSettings.getState().settings.defaultAgents.local).toBe('pi')
     expect(useSettings.getState().settings.general.sendKey).toBe('enter')
     expect(useSettings.getState().error).toContain('磁盘已满')
   })

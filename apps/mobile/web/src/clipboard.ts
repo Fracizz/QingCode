@@ -6,16 +6,17 @@ import { dismissToast, toast } from './toast'
 let latestCopy = 0
 let feedbackId = 0
 
-/** 只显示最近一次复制的结果，系统已确认时清掉应用内的旧提示。 */
+/** 只显示最近一次复制的结果。需要操作级反馈时可以保留应用提示。 */
 export async function copyWithFeedback(text: string, {
   success = t('已复制'),
   failure = t('复制失败'),
-}: { success?: string; failure?: string } = {}): Promise<void> {
+  showSuccessInApp = false,
+}: { success?: string; failure?: string; showSuccessInApp?: boolean } = {}): Promise<void> {
   const request = ++latestCopy
   try {
     const systemFeedback = await copyText(text)
     if (request !== latestCopy) return
-    if (systemFeedback) dismissToast(feedbackId)
+    if (systemFeedback && !showSuccessInApp) dismissToast(feedbackId)
     else feedbackId = toast(success, { tone: 'ok', key: 'clipboard' })
   } catch (error) {
     if (request === latestCopy) {

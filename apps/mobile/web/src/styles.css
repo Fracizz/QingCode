@@ -84,6 +84,7 @@
 :root {
   /* 状态栏高度：Android 壳让页面画到状态栏下方并下发 --qn-safe-top，浏览器里退回 env()。 */
   --qn-top: var(--qn-safe-top, env(safe-area-inset-top, 0px));
+  --qn-chat-header-height: 56px;
   --qn-radius: var(--radius-lg);
   --qn-accent-surface: var(--color-qn-accent-surface);
   --qn-press: rgb(255 255 255 / 5%);
@@ -843,14 +844,13 @@ input[type="radio"] {
   line-height: 1.4;
 }
 
-/* 「恢复默认」跟在说明后面，不单独占一行。 */
-.qn-setting-inline {
-  margin-left: 6px;
-  padding: 0;
+.qn-setting-reset {
+  min-height: 44px;
+  padding-inline: 8px;
   border: 0;
   background: transparent;
   color: var(--color-qn-accent);
-  font: inherit;
+  font-size: 12px;
   font-weight: 600;
   cursor: pointer;
 }
@@ -1875,26 +1875,31 @@ input[type="radio"] {
 }
 
 .qn-workspace-sort {
-  --qn-segment-height: 28px;
-  margin-block: 6px;
+  --qn-segment-height: 36px;
+  margin-block: 2px;
   margin-inline-start: auto;
 }
 
 .qn-workspace-sort > button {
   position: relative;
-  min-width: 44px;
-  padding-inline: 4px;
-  font-size: 12px;
+  min-width: 72px;
+  padding-inline: 12px;
   white-space: nowrap;
 }
 
-/* 会话页工具栏用 36px 高的轨道，每段的可触面积沿上下延伸到 44px。 */
+/* 触控区沿上下延伸至轨道边缘，覆盖全部 44px 高度。 */
 .qn-workspace-sort > button::after {
   position: absolute;
-  inset: 50% -1px auto;
-  height: 44px;
-  transform: translateY(-50%);
+  inset: calc(-1 * var(--qn-segment-inset)) -1px;
   content: '';
+}
+
+/* 窄屏为较长的英文排序文案和左侧会话数留出空间。 */
+@media (max-width: 360px) {
+  .qn-workspace-sort > button {
+    padding-inline: 4px;
+    font-size: var(--text-compact);
+  }
 }
 
 .qn-hint {
@@ -2097,7 +2102,7 @@ input[type="radio"] {
 
 .qn-composer-skill,
 .qn-user-skill {
-  padding: 2px 3px;
+  padding: 2px 0 2px 3px;
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--color-qn-accent) 16%, transparent);
   color: var(--color-qn-accent);
@@ -2282,10 +2287,10 @@ input[type="radio"] {
   border-radius: var(--qn-radius);
 }
 
-/* 次要操作靠左贴着回复，短行内保留清晰的图标和触控区。 */
 .qn-message-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 6px;
   margin-top: 2px;
   min-height: 28px;
@@ -2309,7 +2314,6 @@ input[type="radio"] {
   position: relative;
   min-width: 32px;
   min-height: 28px;
-  margin-left: -6px;
   color: var(--color-qn-muted);
 }
 
@@ -2635,8 +2639,12 @@ button.qn-file-change-path .qn-file-change-name { text-decoration: underline; te
 }
 
 .qn-connection-add {
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
   min-height: 44px;
   margin-top: 14px;
+  margin-inline-start: auto;
   padding-inline: 12px;
   background: color-mix(in srgb, var(--color-qn-accent) 6%, var(--color-qn-bg));
   color: var(--color-qn-accent);
@@ -2697,7 +2705,7 @@ button.qn-file-change-path .qn-file-change-name { text-decoration: underline; te
   50% { opacity: 0.8; }
 }
 
-/* 次要入口：居中强调色文字，不占一整块按钮。 */
+/* 工作台列表末尾的次要入口与内容右边缘对齐。 */
 .qn-text-action {
   display: flex;
   align-items: center;
@@ -2705,7 +2713,8 @@ button.qn-file-change-path .qn-file-change-name { text-decoration: underline; te
   gap: 2px;
   width: fit-content;
   min-height: 40px;
-  margin: 14px auto 0;
+  margin-top: 14px;
+  margin-inline-start: auto;
   padding: 0 12px;
   border-radius: var(--qn-radius);
   color: var(--color-qn-accent);
@@ -2866,7 +2875,6 @@ button.qn-file-change-path .qn-file-change-name { text-decoration: underline; te
  * 中间插有提示条时保持实底，避免提示条钻到顶栏下面。
  */
 .qn-header.qn-chat-header {
-  --qn-chat-header-height: 56px;
   position: relative;
   z-index: 3;
   gap: 12px;
@@ -3069,12 +3077,29 @@ button.qn-file-change-path .qn-file-change-name { text-decoration: underline; te
   font-size: var(--text-xs);
 }
 
-/* 回到最新：右下角悬浮圆钮，与顶栏按钮同一套浮层质感。 */
-.qn-jump-latest.qn-button {
+/* 划词引用和回到最新共用右下角的位置，同时出现时并排。 */
+.qn-chat-float-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
   position: absolute;
-  right: 12px;
+  inset-inline: 12px;
   bottom: 12px;
   z-index: 2;
+  pointer-events: none;
+}
+
+.qn-chat-float-actions > .qn-button {
+  pointer-events: auto;
+  background: var(--color-qn-composer);
+  box-shadow: var(--qn-float-shadow);
+}
+
+.qn-quote-selection.qn-button { min-height: 44px; }
+
+.qn-jump-latest.qn-button {
+  flex-shrink: 0;
   width: 40px;
   min-width: 40px;
   height: 40px;
@@ -3082,8 +3107,6 @@ button.qn-file-change-path .qn-file-change-name { text-decoration: underline; te
   padding: 0;
   border: 0;
   border-radius: 999px;
-  background: var(--color-qn-composer);
-  box-shadow: var(--qn-float-shadow);
   color: var(--color-qn-text);
 }
 
@@ -3284,6 +3307,11 @@ button.qn-file-change-path .qn-file-change-name { text-decoration: underline; te
   align-items: center;
   gap: 8px;
   pointer-events: none;
+}
+
+/* 对话页提示避开顶栏的操作按钮，弹层内仍按原来的位置显示。 */
+.qn-page:has(> .qn-chat-header) ~ .qn-toaster {
+  top: calc(var(--qn-top) + var(--qn-chat-header-height) + 8px);
 }
 
 .qn-toast {
@@ -3716,8 +3744,9 @@ button.qn-file-change-path .qn-file-change-name { text-decoration: underline; te
 .qn-usage-rows dd { min-width: 0; text-align: right; overflow-wrap: anywhere; }
 
 .qn-usage-empty {
-  display: grid;
-  justify-items: start;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 10px;
   color: var(--color-qn-muted);
   font-size: 13px;

@@ -116,7 +116,6 @@ import {
 import { configuredAgentOpen } from '../features/access/openConfig'
 import { threadKey } from '../lib/threads'
 import { useDock } from './dock'
-import { useAgentPrefs } from './agentPrefs'
 import { overridesFor, prefsFor, useModels } from './models'
 import { skillsKey, useSkills } from './skills'
 import { EMPTY_PREFS, resolveSelection, triggerLabel } from '../lib/models'
@@ -622,12 +621,14 @@ export const useCodex = create<CodexState>((set, get) => {
   const statusFor = (targetId: string, agent: AgentKind): AgentAvailability | undefined =>
     get().agents[targetId]?.[agent]
 
-  // 优先级：该连接设过的默认 > 设置里的全局默认 Agent > 自动挑可用的。
-  const defaultFor = (targetId: string): AgentKind =>
-    preferredAgent(
+  const defaultFor = (targetId: string): AgentKind => {
+    const { settings } = useSettings.getState()
+    return preferredAgent(
       get().agents[targetId],
-      useAgentPrefs.getState().byTarget[targetId] ?? (useSettings.getState().settings.general.defaultAgent as AgentKind),
+      settings.defaultAgents[targetId],
+      AGENTS.filter((agent) => agentPrefs(settings, targetId, agent).enabled),
     )
+  }
 
   const openParams = (targetId: string, agent: AgentKind) =>
     configuredAgentOpen(agent, agentPrefs(useSettings.getState().settings, targetId, agent))
@@ -1672,12 +1673,10 @@ export const useCodex = create<CodexState>((set, get) => {
       ++openThreadToken
       clearAllDrafts()
       const targetId = get().currentTargetId
-      // 设过默认的连接，新会话回到默认；没设过则沿用当前 Agent。
-      const chosen = targetId && useAgentPrefs.getState().byTarget[targetId] ? defaultFor(targetId) : null
       set((state) => ({
         currentThreadId: null,
         openingThread: null,
-        currentAgent: agent ?? chosen ?? state.currentAgent,
+        currentAgent: agent ?? (targetId ? defaultFor(targetId) : state.currentAgent),
         error: null,
       }))
     },
@@ -1936,6 +1935,10 @@ export const useCodex = create<CodexState>((set, get) => {
           if (threadId === null && state.composerDraftRevision !== context.composerDraftRevision) return state
           return { error }
         })
+      }
+      if (!threadId && !side && !agentPrefs(useSettings.getState().settings, targetId, agent).enabled) {
+        report(t('{agent} 已在此目标的设置中停用', { agent: agentLabel(agent) }))
+        return false
       }
       const sizeProblem = turnInputSizeProblem(adaptTurnInput(agent, input))
       if (sizeProblem) {

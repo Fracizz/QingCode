@@ -40,19 +40,19 @@ it('用户消息在原文位置显示技能，附件仍显示成标签', async (
     // Claude 回显与历史：技能写在正文开头，附件说明在末尾。
     await act(() => root.render(<MessageItem item={{ kind: 'user', id: 'u',
       text: '/commit-push all 打包\n\n附件文件（请按需读取）：\n- a.ts: /work/src/a.ts' }} />))
-    expect(tags()).toEqual(['/commit-push'])
+    expect(tags()).toEqual(['/commit-push '])
     expect(body()).toBe('/commit-push all 打包')
     expect(host.querySelector('[title="/work/src/a.ts"]')?.textContent?.trim()).toBe('a.ts')
     const inline = '改技能 并发 /commit-push all'
     await act(() => root.render(<MessageItem item={{ kind: 'user', id: 'inline', text: inline, skills: ['commit-push'] }} />))
-    expect(tags()).toEqual(['/commit-push'])
+    expect(tags()).toEqual(['/commit-push '])
     expect(body()).toBe(inline)
     await act(() => root.render(<MessageItem item={{ kind: 'user', id: 'bridge', text: `/commit-push ${inline}` }} />))
-    expect(tags()).toEqual(['/commit-push'])
+    expect(tags()).toEqual(['/commit-push '])
     expect(body()).toBe(inline)
-    // 来自 skill 输入项的标签之间及标签与正文之间各保留一个空格。
+    // 仅有 skill 输入项时，补出的标签也把分隔空格收进色块。
     await act(() => root.render(<MessageItem item={{ kind: 'user', id: 'm', text: '继续检查', skills: ['pdf', 'review'] }} />))
-    expect(tags()).toEqual(['/pdf', '/review'])
+    expect(tags()).toEqual(['/pdf ', '/review '])
     expect(body()).toBe('/pdf /review 继续检查')
     // 只发技能时气泡里只有技能名。
     await act(() => root.render(<MessageItem item={{ kind: 'user', id: 's', text: '', skills: ['pdf'] }} />))

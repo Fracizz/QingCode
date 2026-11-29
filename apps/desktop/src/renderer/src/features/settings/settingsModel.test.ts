@@ -31,7 +31,6 @@ describe('默认设置与白名单', () => {
       sendKey: 'enter',
       autoConnectLast: true,
       autoArchiveDays: 0,
-      defaultAgent: 'codex',
       globalAccessMode: 'default',
       density: 'comfortable',
       theme: 'dark',
@@ -59,7 +58,6 @@ describe('默认设置与白名单', () => {
       sendKey: 'enter',
       autoConnectLast: true,
       autoArchiveDays: 0,
-      defaultAgent: 'pi',
       globalAccessMode: 'default',
       density: 'compact',
       theme: 'dark',
@@ -72,6 +70,7 @@ describe('默认设置与白名单', () => {
       configDir: 'D:\\home',
     })
     expect(result.agents.local?.pi).toEqual({ enabled: true })
+    expect(result.defaultAgents).toEqual({ local: 'pi' })
     expect(JSON.stringify(result)).not.toContain('junk')
     expect(result.agents['__proto__']).toBeUndefined()
   })
@@ -135,7 +134,7 @@ describe('界面元数据与合规文案', () => {
   it('表单选项覆盖所有枚举值，主题默认深色并提供灰色、浅色', () => {
     expect(SEND_KEY_OPTIONS.map((item) => item.value)).toEqual(['enter', 'ctrlEnter'])
     expect(DENSITY_OPTIONS.map((item) => item.value)).toEqual(['comfortable', 'compact'])
-    expect(DEFAULT_AGENT_OPTIONS.map((item) => item.value)).toEqual(['codex', 'claude', 'pi'])
+    expect(DEFAULT_AGENT_OPTIONS.map((item) => item.value)).toEqual(['auto', 'codex', 'claude', 'pi'])
     expect(THEME_OPTIONS.map((item) => [item.value, item.label])).toEqual([
       ['dark', '深色'],
       ['gray', '灰色'],
@@ -174,6 +173,7 @@ describe('filterSettings', () => {
     expect(filterSettings('项目 字号').itemIds).toEqual(['projectFontSize'])
     expect(filterSettings('会话 字号').itemIds).toEqual(['sessionFontSize'])
     expect(filterSettings('agent codex').sections.map((s) => s.id)).toContain('agents')
+    expect(filterSettings('新会话默认 Agent').sections).toEqual([{ id: 'agents', itemIds: ['defaultAgent'] }])
   })
 
   it('中文界面下也能用英文叫法搜到，语言项两种写法都可搜', () => {

@@ -627,7 +627,9 @@ export const defaultAgentFor = (
   targetId: string,
 ): AgentKind => {
   const agents = targetAgents(state, targetId)
-  return pickDefaultAgent(state.agentSettings?.defaultAgent ?? DEFAULT_AGENT, agents, unavailableAgents(state, targetId, agents))
+  const settings = state.agentSettings
+  const preferred = settings?.defaultAgents ? settings.defaultAgents[targetId] : settings?.defaultAgent
+  return pickDefaultAgent(preferred, agents, unavailableAgents(state, targetId, agents))
 }
 
 const openFailureMessage = (agent: AgentKind, err: unknown): string =>
@@ -4776,6 +4778,7 @@ export const useApp = create<AppState>((set, get) => {
       if (isHeartbeat(event)) return
       switch (event.name) {
         case 'settings.access':
+        case 'settings.defaultAgents':
           void get().loadAgentSettings()
           return
         case 'mobile.queue':

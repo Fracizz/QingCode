@@ -7,18 +7,21 @@ import type {
   Target,
 } from '../../../../shared/backendApi'
 import { RefreshIcon } from '../../components/LoadingIcon'
+import { Select } from '../../components/primitives'
 import { Badge, Checkbox, ErrorNote, Spinner } from '../../components/ui'
 import { useTargets } from '../../store/targets'
 import { friendlyError } from '../../lib/errors'
 import { serverCall } from '../workspace/serverCall'
 import {
+  DEFAULT_AGENT_OPTIONS,
   SETTINGS_AGENT_INFO,
   agentPrefs,
+  isSettingsAgent,
   type SettingsAgentInfo,
 } from './settingsModel'
 import { useSettings } from './settingsStore'
 import { targetDisplayName } from '../../components/targetName'
-import { DeferredInput, FieldLabel, InfoBlock } from './fields'
+import { DeferredInput, FieldLabel, InfoBlock, SettingRow } from './fields'
 
 type ProbeResult = WorkspaceMethods['agent.probe']['result']
 type ProbeState = { busy: boolean; result?: ProbeResult; error?: string }
@@ -145,11 +148,15 @@ function AgentRow({
 
 export function AgentSection({ visible }: { visible: (itemId: string) => boolean }) {
   const settings = useSettings((state) => state.settings)
+  const settingsLoaded = useSettings((state) => state.loaded)
   const update = useSettings((state) => state.update)
   const targets = useTargets((state) => state.targets)
   const states = useTargets((state) => state.states)
   const loaded = useTargets((state) => state.loaded)
   const load = useTargets((state) => state.load)
+  const showAgents = visible('agents')
+  const showDefault = visible('defaultAgent')
+  const defaultTitle = t('新会话默认 Agent')
 
   useEffect(() => {
     if (!loaded) void load()
@@ -162,7 +169,7 @@ export function AgentSection({ visible }: { visible: (itemId: string) => boolean
 
   return (
     <div className="space-y-4">
-      {visible('agents') && (
+      {showAgents && (
         <InfoBlock title={t('登录说明（不检测凭据）')}>
           <ul className="space-y-1.5">
             {SETTINGS_AGENT_INFO.map((info) => (
@@ -185,29 +192,50 @@ export function AgentSection({ visible }: { visible: (itemId: string) => boolean
         </InfoBlock>
       )}
 
-      {visible('agents') && (
+      {(showAgents || showDefault) && (
         <div className="space-y-4">
           {targets.map((target) => {
             const connected = states[target.id]?.state === 'ready'
+            const name = targetDisplayName(target)
             return (
               <section key={target.id} className="space-y-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="text-ui font-medium text-qn-text">{targetDisplayName(target)}</h3>
+                  <h3 className="text-ui font-medium text-qn-text">{name}</h3>
                   <span className="truncate text-ui-sm text-qn-dim">{targetLabel(target)}</span>
                   {!connected && <Badge tone="muted">{t('连接后检测')}</Badge>}
                 </div>
-                <div className="space-y-2">
-                  {SETTINGS_AGENT_INFO.map((info) => (
-                    <AgentRow
-                      key={`${target.id}:${info.id}`}
-                      targetId={target.id}
-                      info={info}
-                      prefs={agentPrefs(settings, target.id, info.id)}
-                      connected={connected}
-                      onPatch={(prefs) => patchAgent(target.id, info.id, prefs)}
+                {showDefault && (
+                  <SettingRow title={defaultTitle}>
+                    <Select
+                      aria-label={t('{target}的新会话默认 Agent', { target: name })}
+                      disabled={!settingsLoaded}
+                      value={settings.defaultAgents[target.id] ?? 'auto'}
+                      options={DEFAULT_AGENT_OPTIONS.map((option) => ({
+                        ...option,
+                        disabled: option.value !== 'auto' && !agentPrefs(settings, target.id, option.value).enabled,
+                      }))}
+                      onValueChange={(value) => {
+                        if (value === 'auto' || isSettingsAgent(value)) {
+                          void update({ defaultAgents: { [target.id]: value === 'auto' ? null : value } })
+                        }
+                      }}
                     />
-                  ))}
-                </div>
+                  </SettingRow>
+                )}
+                {showAgents && (
+                  <div className="space-y-2">
+                    {SETTINGS_AGENT_INFO.map((info) => (
+                      <AgentRow
+                        key={`${target.id}:${info.id}`}
+                        targetId={target.id}
+                        info={info}
+                        prefs={agentPrefs(settings, target.id, info.id)}
+                        connected={connected}
+                        onPatch={(prefs) => patchAgent(target.id, info.id, prefs)}
+                      />
+                    ))}
+                  </div>
+                )}
               </section>
             )
           })}

@@ -93,7 +93,9 @@ export function ChatPage() {
   const [dockSheet, setDockSheet] = useState<{ key: string; sheet: DockSheet } | null>(null)
   const [mcpOpen, setMcpOpen] = useState<string | null>(null)
   const [conversationMenu, setConversationMenu] = useState<string | null>(null)
-  const [copying, setCopying] = useState(false)
+  const [copyProgress, setCopyProgress] = useState<number | null>(null)
+  const copying = copyProgress !== null
+  useEffect(() => () => { if (copyProgress !== null) dismissToast(copyProgress) }, [chatKey, copyProgress])
   const [commandDialog, setCommandDialog] = useState<{ key: string; id: ChatCommandId } | null>(null)
   const [contextPanel, setContextPanel] = useState<{ key: string; panel: 'usage' } | null>(null)
   const [commandFeedback, setCommandFeedback] = useState<{ key: string; message: string } | null>(null)
@@ -374,8 +376,8 @@ export function ChatPage() {
       return state.page === 'chat' && state.activeId === activeId && state.selectedTargetId === selectedTargetId &&
         state.selectedAgent === selectedAgent && state.selectedThreadId === selectedThreadId && state.sessions[key]?.rpc === session?.rpc
     }
-    setCopying(true)
-    const preparing = toast(t('正在准备复制…'))
+    const preparing = toast(t('正在准备复制…'), { duration: 0 })
+    setCopyProgress(preparing)
     try {
       const content = format === 'directory'
         ? await readConversationDirectory(rpc, selectedThreadId)
@@ -383,15 +385,16 @@ export function ChatPage() {
           agent: agentLabel(selectedAgent), isCurrent })
       if (!isCurrent()) return
       if (!content) {
-        toast(format === 'directory' ? t('当前会话没有可用的存储目录') : t('当前会话没有可复制的消息'))
+        toast(format === 'directory' ? t('当前会话没有可用的存储目录') : t('当前会话没有可复制的消息'), { tone: 'warn' })
         return
       }
-      await copyWithFeedback(content, { success: format === 'directory' ? t('已复制会话存储目录') : t('已复制完整对话 Markdown') })
+      await copyWithFeedback(content, { showSuccessInApp: true,
+        success: format === 'directory' ? t('已复制会话存储目录') : t('已复制完整对话 Markdown') })
     } catch (error) {
       if (isCurrent()) toast(translateMessage(friendlyError(error, t('复制失败'))), { tone: 'error' })
     } finally {
       dismissToast(preparing)
-      setCopying(false)
+      setCopyProgress(null)
     }
   }
 
@@ -401,7 +404,7 @@ export function ChatPage() {
     setCommandFeedback(null)
     const state = useApp.getState()
     switch (id) {
-      case 'new': void state.newThread(selectedAgent); return
+      case 'new': void state.newThread(); return
       case 'resume': setSwitching(true); return
       case 'stop': void stopTurn(); return
       case 'refresh':
@@ -611,13 +614,6 @@ ${text}` : text)
               )}
             </div>
           </div>
-          {selection?.key === chatKey && (
-            <Button className="absolute bottom-3 left-4 bg-qn-composer shadow-(--qn-float-shadow)"
-              onPointerDown={(event) => event.preventDefault()}
-              onClick={() => { setQuote(selection); window.getSelection()?.removeAllRanges(); setSelection(null) }}>
-              {t('引用选中文字')}
-            </Button>
-          )}
           {/* 右上角保留子代理记录入口，也会提示任务清单与后台任务。 */}
           <FileActionsContext.Provider value={fileActions}>
             <StatusDock key={`dock:${chatKey}`} sheet={dockSheet?.key === chatKey ? dockSheet.sheet : null} onSheetChange={changeDockSheet}
@@ -625,11 +621,21 @@ ${text}` : text)
               rpc={eventsConnected && session?.opened ? session.rpc : null}
               renderItem={(item, showStreamingDots) => <MessageItem key={item.id} item={item} showStreamingDots={showStreamingDots} />} />
           </FileActionsContext.Provider>
-          {/* 往上翻看历史时给一个回到最新的入口，靠右下、贴近拇指；流式输出不再抢滚动。 */}
-          {awayFromBottom && (
-            <Button variant="ghost" className="qn-jump-latest" aria-label={t('回到最新消息')} onClick={jumpToLatest}>
-              <ArrowDown size={18} strokeWidth={1.9} aria-hidden />
-            </Button>
+          {(selection?.key === chatKey || awayFromBottom) && (
+            <div className="qn-chat-float-actions">
+              {selection?.key === chatKey && (
+                <Button className="qn-quote-selection"
+                  onPointerDown={(event) => event.preventDefault()}
+                  onClick={() => { setQuote(selection); window.getSelection()?.removeAllRanges(); setSelection(null) }}>
+                  {t('引用选中文字')}
+                </Button>
+              )}
+              {awayFromBottom && (
+                <Button variant="ghost" className="qn-jump-latest" aria-label={t('回到最新消息')} onClick={jumpToLatest}>
+                  <ArrowDown size={18} strokeWidth={1.9} aria-hidden />
+                </Button>
+              )}
+            </div>
           )}
         </div>
         <QueuedMessages key={`queue:${chatKey}`} running={running} canSteer={canSteer} />

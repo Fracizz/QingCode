@@ -9,13 +9,11 @@ import { ComposerShortcutsSetting } from './ComposerShortcutsSetting'
 import { RUNNING_SEND_SETTING_OPTIONS, useRunningSend } from './runningSend'
 import { useSettings } from './settingsStore'
 import {
-  DEFAULT_AGENT_OPTIONS,
   DENSITY_OPTIONS,
   FONT_SIZE_SETTINGS,
   LANGUAGE_TITLE,
   SEND_KEY_OPTIONS,
   THEME_OPTIONS,
-  isSettingsAgent,
   isSettingsDensity,
   isSettingsSendKey,
   isSettingsTheme,
@@ -98,19 +96,6 @@ export function GeneralSection({ visible }: { visible: (itemId: string) => boole
           >
             {t('启动时自动连接')}
           </Checkbox>
-        </SettingRow>
-      )}
-
-      {visible('defaultAgent') && (
-        <SettingRow title={t('新会话默认 Agent')} description={t('草稿态输入框的初始选择；不可用的 Agent 仍会置灰。')}>
-          <Select
-            aria-label={t('新会话默认 Agent')}
-            value={general.defaultAgent}
-            options={[...DEFAULT_AGENT_OPTIONS]}
-            onValueChange={(value) => {
-              if (isSettingsAgent(value)) void update({ general: { defaultAgent: value } })
-            }}
-          />
         </SettingRow>
       )}
 

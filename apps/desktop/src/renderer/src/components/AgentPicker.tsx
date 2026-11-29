@@ -3,7 +3,6 @@ import { t, translateMessage } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
 import { AGENTS, agentLabel, availabilityReason } from '../lib/agents'
 import { agentPrefs, useSettings } from '../features/settings'
-import { useAgentPrefs } from '../store/agentPrefs'
 import { useCodex } from '../store/codex'
 import { useTargets } from '../store/targets'
 import { AgentIcon } from './AgentIcon'
@@ -19,13 +18,15 @@ export function AgentPicker({ targetId, agent, locked }: { targetId: string | nu
   const statuses = useCodex((s) => (targetId ? s.agents[targetId] : undefined))
   const setDraftAgent = useCodex((s) => s.setDraftAgent)
   const probeAgents = useCodex((s) => s.probeAgents)
-  const defaultAgent = useAgentPrefs((s) => (targetId ? s.byTarget[targetId] : undefined))
-  const setDefault = useAgentPrefs((s) => s.setDefault)
+  const settings = useSettings((s) => s.settings)
+  const loaded = useSettings((s) => s.loaded)
+  const update = useSettings((s) => s.update)
+  const defaultAgent = targetId ? settings.defaultAgents[targetId] : undefined
   const target = useTargets((s) => s.targets.find((item) => item.id === targetId))
   const targetName = target ? targetDisplayName(target) : t('此连接')
   const isDefault = defaultAgent === agent
   // 设置 → Agent 里对该目标关闭的 Agent 不出现在新建会话的选择里（当前所选除外，避免选中项消失）。
-  const settings = useSettings((s) => s.settings)
+  const enabled = !targetId || agentPrefs(settings, targetId, agent).enabled
   const visible = AGENTS.filter((item) => item === agent || !targetId || agentPrefs(settings, targetId, item).enabled)
 
   if (locked) {
@@ -74,10 +75,10 @@ export function AgentPicker({ targetId, agent, locked }: { targetId: string | nu
         <MenuSeparator />
         <MenuItem
           icon={isDefault ? <PinOff size={14} /> : <Pin size={14} />}
-          disabled={!targetId}
+          disabled={!targetId || !loaded || (!isDefault && (!enabled || statuses?.[agent]?.state === 'unavailable'))}
           onSelect={(event) => {
             event.preventDefault()
-            if (targetId) setDefault(targetId, isDefault ? null : agent)
+            if (targetId) void update({ defaultAgents: { [targetId]: isDefault ? null : agent } })
           }}
         >
           {isDefault

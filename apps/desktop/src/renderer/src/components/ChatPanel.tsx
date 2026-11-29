@@ -613,7 +613,7 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
     if (blocked) { showCommandMessage(blocked); return }
     setCommandFeedback(null)
     switch (id) {
-      case 'new': startDraft(currentAgent); return
+      case 'new': startDraft(); return
       case 'stop': void interrupt(); return
       case 'refresh':
         void refreshThreads()
@@ -700,7 +700,7 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
-      <MainHeader onCopyFeedback={showCommandMessage} subagents={currentThreadId && sessionId && (
+      <MainHeader subagents={currentThreadId && sessionId && (
         <ChatSubagents key={chatKey} sessionId={sessionId} threadId={currentThreadId} items={view?.items ?? noItems} rpc={skillRpc ?? null} />
       )} />
 

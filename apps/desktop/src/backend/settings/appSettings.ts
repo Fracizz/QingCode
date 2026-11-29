@@ -10,6 +10,7 @@ import type {
 } from '../../shared/backendApi'
 import { DEFAULT_FONT_SIZES, FONT_SIZES_VERSION, resolveFontSizes, sanitizeFontSizes } from '../../shared/fontSizes'
 import { isAutoArchiveDays } from '../../shared/backendApi'
+import { readDefaultAgents, sanitizeDefaultAgentsPatch } from '../../shared/defaultAgents'
 
 // 设置的纯逻辑：默认值、白名单校验、深合并。IO 在 settingsStore.ts，两边共用同一份形状。
 // 只保存路径字符串，不读取 CODEX_HOME / CLAUDE_CONFIG_DIR 的内容（合规 §3.2）。
@@ -45,7 +46,6 @@ export function defaultAppSettings(): AppSettings {
       sendKey: 'enter',
       autoConnectLast: true,
       autoArchiveDays: 0,
-      defaultAgent: 'codex',
       globalAccessMode: 'default',
       density: 'comfortable',
       theme: 'dark',
@@ -53,6 +53,7 @@ export function defaultAppSettings(): AppSettings {
       fontSizesVersion: FONT_SIZES_VERSION,
     },
     agents: {},
+    defaultAgents: Object.create(null),
   }
 }
 
@@ -117,9 +118,6 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
         typeof general.autoConnectLast === 'boolean'
           ? general.autoConnectLast
           : defaults.general.autoConnectLast,
-      defaultAgent: isSettingsAgent(general.defaultAgent)
-        ? general.defaultAgent
-        : defaults.general.defaultAgent,
       autoArchiveDays: isAutoArchiveDays(general.autoArchiveDays) ? general.autoArchiveDays : defaults.general.autoArchiveDays,
       density: isSettingsDensity(general.density) ? general.density : defaults.general.density,
       theme: isSettingsTheme(general.theme) ? general.theme : defaults.general.theme,
@@ -128,6 +126,7 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
       ...hiddenModelsField(sanitizeHiddenModels(general.hiddenModels)),
     },
     agents,
+    defaultAgents: readDefaultAgents(root.defaultAgents, general.defaultAgent),
   }
 }
 
@@ -145,7 +144,6 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
   if (isSettingsSendKey(general.sendKey)) nextGeneral.sendKey = general.sendKey
   if (typeof general.autoConnectLast === 'boolean') nextGeneral.autoConnectLast = general.autoConnectLast
   if (isAutoArchiveDays(general.autoArchiveDays)) nextGeneral.autoArchiveDays = general.autoArchiveDays
-  if (isSettingsAgent(general.defaultAgent)) nextGeneral.defaultAgent = general.defaultAgent
   if (isGlobalAccessMode(general.globalAccessMode)) nextGeneral.globalAccessMode = general.globalAccessMode
   if (isSettingsDensity(general.density)) nextGeneral.density = general.density
   if (isSettingsTheme(general.theme)) nextGeneral.theme = general.theme
@@ -185,6 +183,8 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
     }
   }
   if (hasAgents) patch.agents = agents
+  const defaultAgents = sanitizeDefaultAgentsPatch(root.defaultAgents)
+  if (Object.keys(defaultAgents).length > 0) patch.defaultAgents = defaultAgents
   return patch
 }
 
@@ -209,5 +209,5 @@ export function mergeAppSettings(current: AppSettings, patch: AppSettingsPatch):
     }
     agents[targetId] = merged
   }
-  return sanitizeAppSettings({ general, agents })
+  return sanitizeAppSettings({ general, agents, defaultAgents: { ...base.defaultAgents, ...delta.defaultAgents } })
 }

@@ -44,7 +44,7 @@ const PAIR_CODE = 'Pair.Code!'
 const LOCAL_TARGET = { id: 'local' as const, kind: 'local' as const, name: '本机' }
 const APP_SETTINGS: AppSettings = {
   general: {
-    ...defaultAppSettings().general, autoConnectLast: false, defaultAgent: 'claude', globalAccessMode: 'auto',
+    ...defaultAppSettings().general, autoConnectLast: false, globalAccessMode: 'auto',
   },
   agents: {
     local: {
@@ -54,6 +54,7 @@ const APP_SETTINGS: AppSettings = {
     },
     'ssh-93': { claude: { enabled: false } },
   },
+  defaultAgents: { local: 'claude', 'ssh-93': 'pi' },
 }
 
 let userData = ''
@@ -346,7 +347,8 @@ describe('手机网关纯逻辑', () => {
   it('mobile.agents 只返回启用状态与默认 Agent，不含路径与配置目录', () => {
     const result = mobileAgentsFromSettings(APP_SETTINGS)
     expect(result).toEqual({
-      defaultAgent: 'claude',
+      defaultAgent: 'codex',
+      defaultAgents: { local: 'claude', 'ssh-93': 'pi' },
       globalAccessMode: 'auto',
       agents: {
         local: { codex: { enabled: true }, claude: { enabled: true }, pi: { enabled: false } },
@@ -427,6 +429,7 @@ describe('手机网关纯逻辑', () => {
       },
     })
     expect(mobileEventFromRouter('secret.internal', {})).toBeNull()
+    expect(mobileEventFromRouter('settings.defaultAgents', {})).toEqual({ name: 'settings.defaultAgents', payload: {} })
   })
 
   it('拦截桌面终端和定时任务事件并保留其他服务端事件', () => {

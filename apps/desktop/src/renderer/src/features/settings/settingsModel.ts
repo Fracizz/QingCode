@@ -10,6 +10,7 @@ import type {
 } from '../../../../shared/backendApi'
 import { DEFAULT_FONT_SIZES, FONT_SIZES_VERSION, resolveFontSizes, sanitizeFontSizes, type FontSizeKey } from '../../../../shared/fontSizes'
 import { isAutoArchiveDays } from '../../../../shared/backendApi'
+import { readDefaultAgents, sanitizeDefaultAgentsPatch } from '../../../../shared/defaultAgents'
 
 // 设置的纯逻辑：默认值/白名单/深合并与后端 settings/appSettings.ts 同形（两层各自独立，避免 renderer 打包 Node IO）。
 // 界面元数据与搜索索引也放这里，便于单测覆盖合规文案与过滤规则。
@@ -45,7 +46,6 @@ export function defaultAppSettings(): AppSettings {
       sendKey: 'enter',
       autoConnectLast: true,
       autoArchiveDays: 0,
-      defaultAgent: 'codex',
       globalAccessMode: 'default',
       density: 'comfortable',
       theme: 'dark',
@@ -53,6 +53,7 @@ export function defaultAppSettings(): AppSettings {
       fontSizesVersion: FONT_SIZES_VERSION,
     },
     agents: {},
+    defaultAgents: Object.create(null),
   }
 }
 
@@ -114,9 +115,6 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
         typeof general.autoConnectLast === 'boolean'
           ? general.autoConnectLast
           : defaults.general.autoConnectLast,
-      defaultAgent: isSettingsAgent(general.defaultAgent)
-        ? general.defaultAgent
-        : defaults.general.defaultAgent,
       autoArchiveDays: isAutoArchiveDays(general.autoArchiveDays) ? general.autoArchiveDays : defaults.general.autoArchiveDays,
       density: isSettingsDensity(general.density) ? general.density : defaults.general.density,
       theme: isSettingsTheme(general.theme) ? general.theme : defaults.general.theme,
@@ -125,6 +123,7 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
       ...hiddenModelsField(sanitizeHiddenModels(general.hiddenModels)),
     },
     agents,
+    defaultAgents: readDefaultAgents(root.defaultAgents, general.defaultAgent),
   }
 }
 
@@ -141,7 +140,6 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
   if (isSettingsSendKey(general.sendKey)) nextGeneral.sendKey = general.sendKey
   if (typeof general.autoConnectLast === 'boolean') nextGeneral.autoConnectLast = general.autoConnectLast
   if (isAutoArchiveDays(general.autoArchiveDays)) nextGeneral.autoArchiveDays = general.autoArchiveDays
-  if (isSettingsAgent(general.defaultAgent)) nextGeneral.defaultAgent = general.defaultAgent
   if (isGlobalAccessMode(general.globalAccessMode)) nextGeneral.globalAccessMode = general.globalAccessMode
   if (isSettingsDensity(general.density)) nextGeneral.density = general.density
   if (isSettingsTheme(general.theme)) nextGeneral.theme = general.theme
@@ -181,6 +179,8 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
     }
   }
   if (hasAgents) patch.agents = agents
+  const defaultAgents = sanitizeDefaultAgentsPatch(root.defaultAgents)
+  if (Object.keys(defaultAgents).length > 0) patch.defaultAgents = defaultAgents
   return patch
 }
 
@@ -203,7 +203,7 @@ export function mergeAppSettings(current: AppSettings, patch: AppSettingsPatch):
     }
     agents[targetId] = merged
   }
-  return sanitizeAppSettings({ general, agents })
+  return sanitizeAppSettings({ general, agents, defaultAgents: { ...base.defaultAgents, ...delta.defaultAgents } })
 }
 
 /** 未配置过的 agent 默认启用；关闭后不应出现在新建会话的选择器里。 */
@@ -288,7 +288,8 @@ export const THEME_OPTIONS: ReadonlyArray<{ value: SettingsTheme; label: string 
   { value: 'light', label: t('浅色') },
 ]
 
-export const DEFAULT_AGENT_OPTIONS: ReadonlyArray<{ value: SettingsAgentKind; label: string }> = [
+export const DEFAULT_AGENT_OPTIONS: ReadonlyArray<{ value: SettingsAgentKind | 'auto'; label: string }> = [
+  { value: 'auto', label: t('自动选择可用 Agent') },
   { value: 'codex', label: 'Codex' },
   { value: 'claude', label: 'Claude' },
   { value: 'pi', label: 'pi' },
@@ -308,8 +309,8 @@ export const SETTINGS_SECTIONS: ReadonlyArray<{
   /** 两种语言的分区名，供命令面板搜索 */
   keywords: readonly string[]
 }> = [
-  { id: 'general', label: t('通用'), description: t('发送、启动、界面与默认 Agent'), keywords: ['通用', 'general'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
-  { id: 'agents', label: 'Agent', description: t('按目标启用、路径与官方配置目录'), keywords: ['agent'] },
+  { id: 'general', label: t('通用'), description: t('发送、启动与界面'), keywords: ['通用', 'general'] }, // i18n-ignore: 搜索关键词，两种语言都能匹配
+  { id: 'agents', label: 'Agent', description: t('按目标设置默认 Agent、可用性和路径'), keywords: ['agent'] },
   { id: 'connections', label: CONNECTIONS_LABEL, description: t('已保存的本机与远程目标'), keywords: ['连接', 'connections'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
   { id: 'plugins', label: t('插件'), description: t('离线导入并管理目标机工具'), keywords: ['插件', 'plugin', 'offline', 'ripgrep', 'rg'] }, // i18n-ignore: 搜索关键词
   { id: 'mobile', label: t('手机连接'), description: t('手机网关、配对与证书'), keywords: ['手机连接', 'mobile'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
@@ -354,7 +355,7 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
   },
   {
     id: 'defaultAgent',
-    section: 'general',
+    section: 'agents',
     title: t('新会话默认 Agent'),
     keywords: ['默认', '新会话', 'codex', 'claude', 'pi', 'agent', '新会话默认 Agent', 'default agent for new sessions'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },

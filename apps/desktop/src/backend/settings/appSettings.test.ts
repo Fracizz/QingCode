@@ -19,7 +19,6 @@ describe('defaultAppSettings', () => {
         sendKey: 'enter',
         autoConnectLast: true,
         autoArchiveDays: 0,
-        defaultAgent: 'codex',
         globalAccessMode: 'default',
         density: 'comfortable',
         theme: 'dark',
@@ -27,6 +26,7 @@ describe('defaultAppSettings', () => {
         fontSizesVersion: FONT_SIZES_VERSION,
       },
       agents: {},
+      defaultAgents: {},
     })
     first.general.sendKey = 'ctrlEnter'
     expect(defaultAppSettings().general.sendKey).toBe('enter')
@@ -74,7 +74,6 @@ describe('sanitizeAppSettings', () => {
       sendKey: 'ctrlEnter',
       autoConnectLast: true,
       autoArchiveDays: 0,
-      defaultAgent: 'pi',
       globalAccessMode: 'default',
       density: 'compact',
       theme: 'light',
@@ -82,6 +81,7 @@ describe('sanitizeAppSettings', () => {
       fontSizesVersion: FONT_SIZES_VERSION,
     })
     expect(sanitizeAppSettings({ general: { theme: 'sepia' } }).general.theme).toBe('dark')
+    expect(result.defaultAgents).toEqual({ local: 'pi' })
     expect(result.agents.local).toEqual({
       codex: { enabled: false, path: 'C:\\bin\\codex.exe', configDir: 'D:\\codex-home' },
       claude: { enabled: true, configDir: 'D:\\claude-home' },
@@ -166,7 +166,6 @@ describe('mergeAppSettings', () => {
       sendKey: 'enter',
       autoConnectLast: true,
       autoArchiveDays: 0,
-      defaultAgent: 'claude',
       globalAccessMode: 'auto',
       density: 'compact',
       theme: 'dark',
@@ -180,6 +179,7 @@ describe('mergeAppSettings', () => {
     })
     expect(next.agents['ssh-1']?.claude).toEqual({ enabled: true, path: '/opt/claude' })
     expect(next.agents['ssh-2']?.pi).toEqual({ enabled: true })
+    expect(next.defaultAgents).toEqual({ local: 'claude' })
     // 原对象不被改动（乐观更新失败时可安全回滚）。
     expect(current.general.density).toBe('comfortable')
     expect(current.agents.local?.codex?.path).toBe('C:\\codex.exe')

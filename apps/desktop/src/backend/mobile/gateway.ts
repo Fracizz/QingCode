@@ -3,6 +3,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createServer, type Server as HttpsServer } from 'node:https'
 import { isGlobalAccessMode, resolveAccessMode, sanitizeHiddenModels, turnAccessOverride, type GlobalAccessMode, type HiddenModels } from '@qn/codex-client'
 import { isJsonRpcRequest } from '@qn/protocol'
+import type { DefaultAgents } from '../../shared/backendApi'
+import { sanitizeDefaultAgents } from '../../shared/defaultAgents'
 import { redactToken } from '../remoteCommands'
 import { RouterError, toWireError, type CodexReplyRoute } from '../router'
 import { openMobileHistory } from './history'
@@ -99,7 +101,7 @@ const MOBILE_QINGCODE_METHODS = new Map<string, readonly string[]>([
   ['qingcode/mcp/status', ['threadId']],
 ])
 
-const FORWARDED_EVENTS = new Set(['target.state', 'codex.recv', 'server.evt', 'settings.access'])
+const FORWARDED_EVENTS = new Set(['target.state', 'codex.recv', 'server.evt', 'settings.access', 'settings.defaultAgents'])
 
 class HttpGatewayError extends Error {
   constructor(
@@ -194,7 +196,9 @@ function ownRecord(value: unknown, key: string): JsonRecord | null {
 }
 
 export type MobileAgentsResult = {
+  /** 旧版手机只读这个字段。 */
   defaultAgent: AgentName
+  defaultAgents?: DefaultAgents
   globalAccessMode?: GlobalAccessMode
   /** 电脑端设置的隐藏模型名单，手机只读。 */
   hiddenModels?: HiddenModels
@@ -205,6 +209,7 @@ export type MobileAgentsResult = {
 export function mobileAgentsFromSettings(settings: unknown): MobileAgentsResult {
   const general = ownRecord(settings, 'general')
   const defaultAgent = isAgent(general?.defaultAgent) ? general.defaultAgent : 'codex'
+  const defaultAgents = ownRecord(settings, 'defaultAgents')
   const agents: MobileAgentsResult['agents'] = Object.create(null) as MobileAgentsResult['agents']
   const source = ownRecord(settings, 'agents') ?? {}
   for (const targetId of Object.keys(source)) {
@@ -221,6 +226,7 @@ export function mobileAgentsFromSettings(settings: unknown): MobileAgentsResult 
   const hiddenModels = sanitizeHiddenModels(general?.hiddenModels)
   return {
     defaultAgent,
+    ...(defaultAgents ? { defaultAgents: sanitizeDefaultAgents(defaultAgents) } : {}),
     agents,
     ...(isGlobalAccessMode(globalAccessMode) ? { globalAccessMode } : {}),
     ...(hiddenModels ? { hiddenModels } : {}),
