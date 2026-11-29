@@ -362,28 +362,31 @@ export function WorkspaceHome() {
                     const target = targets.find((item) => item.id === project.targetId)
                     return <section className="qn-workspace-group">
                       <div className="qn-group-heading">
-                        {/* 分开点按区域，标题仍可进入项目和长按排序。搜索时始终显示匹配结果。 */}
-                        {!searching && desktopId && <button type="button" className="qn-project-thread-toggle"
-                          aria-label={t('{name} 的对话', { name: project.name })} aria-controls={listId} aria-expanded={expanded}
-                          onClick={() => toggleProjectCollapse(desktopId, project)}>
-                          <ChevronDown size={20} aria-hidden />
-                        </button>}
                         <button type="button" className="qn-group-title" onClick={() => void showWorkspaceProject(project)}
                           aria-label={t('进入 {name} 项目的对话', { name: project.name })} aria-describedby={detailsId}>
-                          <div className="flex items-center gap-1.5">
-                            <ProjectInitial name={project.name} />
+                          <ProjectInitial name={project.name} />
+                          <div className="flex min-w-0 items-center gap-1.5">
                             <h2 className="min-w-0 truncate">{project.name}</h2>
                             {preferences?.pinnedProjects?.includes(projectKey)
                               && <Pin size={13} className="shrink-0 text-qn-muted" aria-label={t('已置顶')} />}
                           </div>
                           <div id={detailsId} className="qn-group-title-details">
                             <SourceTag target={target} />
-                            <span className="qn-group-count inline-flex items-center gap-1" aria-hidden>
-                              <MessageCircleMore size={13} />{threads.length}
-                            </span>
-                            <span className="sr-only">{t('{count} 条对话', { count: threads.length })}</span>
                           </div>
                         </button>
+                        {/* 搜索时始终显示匹配的对话，计数仍显示在原位置。 */}
+                        {!searching && desktopId ? (
+                          <button type="button" className="qn-project-thread-count qn-group-count qn-project-thread-toggle"
+                            aria-label={t('{name}，{count} 条对话', { name: project.name, count: threads.length })}
+                            aria-controls={listId} aria-expanded={expanded} onClick={() => toggleProjectCollapse(desktopId, project)}>
+                            {threads.length}<ChevronDown size={16} aria-hidden />
+                          </button>
+                        ) : (
+                          <span className="qn-project-thread-count qn-group-count">
+                            <span aria-hidden>{threads.length}</span>
+                            <span className="sr-only">{t('{count} 条对话', { count: threads.length })}</span>
+                          </span>
+                        )}
                         {target && <NewSessionButton project={project} iconOnly className="qn-list-action qn-new-session" />}
                         <ProjectTools project={project} compact sortable={canSortGroups && groups.length > 1} />
                       </div>

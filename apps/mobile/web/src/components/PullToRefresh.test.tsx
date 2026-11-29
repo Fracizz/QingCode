@@ -180,8 +180,10 @@ it('工作台可直接收起单个项目，项目对话页有独立的展开和�
   const details = document.getElementById(remoteTitle.getAttribute('aria-describedby')!)!
   expect(remoteTitle.querySelector('h2')?.textContent).toBe('乙')
   expect(details.querySelector('.qn-source-tag')?.textContent).toBe('192.0.2.123')
-  expect(details.querySelector('.qn-group-count')?.textContent).toBe('1')
-  const projectToggle = host.querySelector<HTMLButtonElement>('button[aria-label="甲 的对话"]')!
+  const remoteToggle = host.querySelector<HTMLButtonElement>('button[aria-label="乙，1 条对话"]')!
+  expect(remoteTitle.nextElementSibling).toBe(remoteToggle)
+  expect(remoteToggle.textContent).toBe('1')
+  const projectToggle = host.querySelector<HTMLButtonElement>('button[aria-label="甲，1 条对话"]')!
   const groupList = document.getElementById(projectToggle.getAttribute('aria-controls')!)!
   expect(groupList.textContent).toContain('甲的测试对话')
   await act(() => projectToggle.click())
@@ -206,7 +208,7 @@ it('工作台可直接收起单个项目，项目对话页有独立的展开和�
   expect(projectList.hidden).toBe(false)
 
   await act(() => root.render(<WorkspaceHome />))
-  const restoredToggle = host.querySelector<HTMLButtonElement>('button[aria-label="甲 的对话"]')!
+  const restoredToggle = host.querySelector<HTMLButtonElement>('button[aria-label="甲，1 条对话"]')!
   expect(restoredToggle.getAttribute('aria-expanded')).toBe('false')
   await act(() => restoredToggle.click())
   expect(restoredToggle.getAttribute('aria-expanded')).toBe('true')

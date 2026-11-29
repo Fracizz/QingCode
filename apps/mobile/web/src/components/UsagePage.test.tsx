@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { addEnglishMessages, setLocale } from '@qn/codex-client'
+import { addEnglishMessages, emptySnapshot, setLocale } from '@qn/codex-client'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import shared from '../../../../../packages/codex-client/src/i18n/shared.en'
 import { useApp } from '../store'
+import type { SshTarget, TargetState } from '../types'
 import { UsageHome } from './UsagePage'
 
 const initial = useApp.getState()
@@ -36,8 +37,78 @@ it.each([
   const root = createRoot(host)
   try {
     await act(() => root.render(<UsageHome />))
-    await act(() => host.querySelector<HTMLButtonElement>('.qn-usage-host')!.click())
+    await act(() => host.querySelector<HTMLButtonElement>('.qn-usage-host-open')!.click())
     expect([...host.querySelectorAll('.qn-usage-error')].map((node) => node.textContent)).toEqual([quotaHint, usageHint])
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+  }
+})
+
+it('用量卡片和详情均可发起目标连接，保留缓存并显示连接进度和失败原因', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const target: SshTarget = {
+    id: 'remote', kind: 'ssh', name: '远程主机', host: '192.0.2.10', port: 22, username: 'user', auth: { kind: 'agent' },
+  }
+  const updateState = (state: TargetState, detail?: string) => {
+    useApp.getState().handleGatewayEvent({ name: 'target.state', payload: { id: target.id, state, detail } })
+  }
+  const connect = vi.fn(async () => { updateState('connecting') })
+  const refreshRateLimits = vi.fn()
+  const ensureOpen = vi.fn()
+  useApp.setState({
+    activeId: 'usage-connect', eventsConnected: true, targets: [target], connect, refreshRateLimits, ensureOpen,
+    loadTargets: vi.fn().mockResolvedValue(undefined), loadAgentSettings: vi.fn().mockResolvedValue(undefined),
+    rateLimits: { [target.id]: {
+      snapshot: { ...emptySnapshot(), primary: { usedPercent: 30, windowDurationMins: 300, resetsAt: null } },
+      account: null, loading: false, updatedAt: null, error: null,
+    } },
+  })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const connectButton = () => host.querySelector<HTMLButtonElement>('button[aria-label="连接 远程主机"]')
+  const detailConnect = () => host.querySelector<HTMLButtonElement>('.qn-note-action')
+  try {
+    await act(() => root.render(<UsageHome />))
+    expect(host.textContent).toContain('剩余 70%')
+    await act(() => connectButton()!.click())
+    expect(connect).toHaveBeenCalledExactlyOnceWith(target.id, {})
+    expect(connectButton()).toBeNull()
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('连接中…')
+    expect(host.querySelector('.qn-usage-host')).not.toBeNull()
+
+    await act(() => updateState('deploying'))
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('部署中…')
+    await act(() => updateState('error', 'SSH 连接超时'))
+    expect(host.querySelector('.qn-usage-error')?.textContent).toBe('SSH 连接超时')
+    expect(connectButton()).not.toBeNull()
+
+    await act(() => host.querySelector<HTMLButtonElement>('.qn-usage-host-open')!.click())
+    expect(host.textContent).toContain('SSH 连接超时')
+    expect(host.querySelector('[role="meter"]')?.getAttribute('aria-valuenow')).toBe('70')
+
+    // 详情入口同样沿用 SSH 密码弹窗；取消后可继续查看缓存和重试。
+    await act(() => useApp.setState({ targets: [{ ...target, auth: { kind: 'password' } }] }))
+    await act(() => detailConnect()!.click())
+    expect(useApp.getState().credential?.targetId).toBe(target.id)
+    expect(connect).toHaveBeenCalledTimes(1)
+    await act(() => useApp.getState().cancelCredentials())
+    await act(() => useApp.setState({ targets: [target], eventsConnected: false }))
+    expect(detailConnect()).toBeNull()
+    await act(() => useApp.setState({ eventsConnected: true }))
+    await act(() => detailConnect()!.click())
+    expect(connect).toHaveBeenCalledTimes(2)
+    expect(detailConnect()).toBeNull()
+    expect(host.textContent).toContain('请在电脑上确认指纹')
+
+    await act(() => updateState('ready'))
+    expect(host.querySelector('.qn-note')).toBeNull()
+    expect(host.querySelector('[role="meter"]')?.getAttribute('aria-valuenow')).toBe('70')
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="返回"]')!.click())
+    expect(connectButton()).toBeNull()
+    expect(host.textContent).toContain('剩余 70%')
+    expect(refreshRateLimits).not.toHaveBeenCalled()
+    expect(ensureOpen).not.toHaveBeenCalled()
   } finally {
     await act(() => root.unmount())
     host.remove()

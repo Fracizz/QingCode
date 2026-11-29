@@ -12,6 +12,8 @@
 }
 
 .qn-usage-host {
+  position: relative;
+  isolation: isolate;
   display: grid;
   gap: 12px;
   width: 100%;
@@ -25,6 +27,41 @@
   align-items: center;
   gap: 10px;
   min-width: 0;
+}
+
+.qn-usage-host-open {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* 用量详情仍可从卡片任意位置打开，连接按钮拥有独立的命中区。 */
+.qn-usage-host-open::before {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--qn-radius);
+  content: "";
+}
+
+.qn-usage-host-open:active::before { background: var(--qn-press); }
+.qn-usage-host-open:focus-visible { outline: none; }
+.qn-usage-host-open:focus-visible::before {
+  outline: 2px solid var(--color-qn-outline-hover);
+  outline-offset: -2px;
+}
+
+.qn-usage-host-connect.qn-button {
+  position: relative;
+  z-index: 1;
+  flex-shrink: 0;
+  min-height: 44px;
+  padding-inline: 10px;
+  color: var(--color-qn-accent);
+  font-size: 13px;
 }
 
 .qn-usage-host-name {
