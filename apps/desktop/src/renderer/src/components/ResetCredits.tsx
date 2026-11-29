@@ -35,7 +35,7 @@ export function ResetCredits({ targetId, entry, opened, now }: {
   )
 
   return (
-    <section className="mt-2 rounded-lg border border-qn-border/70 p-2" aria-label={t('重置卡')}>
+    <section className="mt-2 rounded-lg bg-qn-inset p-2" aria-label={t('重置卡')}>
       <div className="flex items-center justify-between">
         <span>{t('重置卡')}</span>
         {summary && <span className="text-qn-muted">{t('可用 {count} 张', { count: summary.availableCount })}</span>}

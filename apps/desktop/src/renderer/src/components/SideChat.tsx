@@ -2,16 +2,16 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, MessagesSquare, PanelRightClose, Plug, Quote, X } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import type { ItemView } from '@qn/codex-client'
-import { availablePromptSuggestion, planApproval, t, turnSteerBlock } from '@qn/codex-client'
+import { availablePromptSuggestion, t, turnSteerBlock } from '@qn/codex-client'
 import { agentLabel, DEFAULT_AGENT, sessionKey } from '../lib/agents'
 import { annotationExcerpt, type Annotation } from '../lib/annotations'
 import { isAtBottom } from '../lib/diff'
 import { SIDE_CHAT_DEFAULT_WIDTH, sideChatLayout } from '../lib/layout'
 import { groupTurns, hasPendingSubmission, needsTurnProgress, streamingReplyId } from '../lib/turnGroups'
 import { currentSideApprovals, currentSideChat, pendingSendKey, currentChatKey, useCodex } from '../store/codex'
-import { ApprovalCard } from './ApprovalCard'
+import { ChatApprovals, ChatTranscript } from './ChatTranscript'
 import { Composer } from './Composer'
-import { MessageItem, ToolGroup, TurnProgress, TurnStopped, WorkGroup } from './MessageItem'
+import { TurnProgress } from './MessageItem'
 import { McpStatusDialog } from './McpStatusDialog'
 import { ResizeHandle } from './ResizeHandle'
 import { SelectionLayer } from './SelectionLayer'
@@ -25,6 +25,8 @@ export function SideChat() {
   const side = useCodex(currentSideChat)
   const sideOpen = side?.open
   const sideTargetId = side?.targetId
+  const sideCwd = side?.cwd ?? ''
+  const attachmentContext = useMemo(() => sideTargetId ? { targetId: sideTargetId, cwd: sideCwd } : undefined, [sideTargetId, sideCwd])
   const sideAgent = side?.agent
   const sideThreadId = side?.threadId ?? null
   const sideDraft = side?.draft ?? ''
@@ -53,10 +55,10 @@ export function SideChat() {
 
   // 只订阅侧聊所在会话里用到的字段，其他会话和无关字段的流式增量不触发重渲染。
   const sessionId = sideOpen && sideTargetId && sideAgent ? sessionKey(sideTargetId, sideAgent) : null
-  const { opened, openError, rpc, mcpStatus, view } = useCodex(useShallow((s) => {
+  const { opened, openError, rpc, mcpStatus, view, approvalSubmissions } = useCodex(useShallow((s) => {
     const session = sessionId ? s.sessions[sessionId] : undefined
     return { opened: session?.opened, openError: session?.openError, rpc: session?.rpc, mcpStatus: session?.openedConfig?.mcpStatus,
-      view: sideThreadId ? session?.state.threads[sideThreadId] : undefined }
+      view: sideThreadId ? session?.state.threads[sideThreadId] : undefined, approvalSubmissions: session?.approvalSubmissions }
   }))
   const chatKey = sideTargetId && sideAgent && sideThreadId && pendingSendKey({ targetId: sideTargetId, agent: sideAgent, threadId: sideThreadId })
   const sendingMessage = useCodex((s) => s.sendingMessage?.key === chatKey ? s.sendingMessage : null)
@@ -175,7 +177,7 @@ export function SideChat() {
         {showWelcome && (
           <div className="grid min-h-full place-items-center py-3 text-center">
             <div className="max-w-64">
-              <span className="mx-auto mb-3 grid size-10 place-items-center rounded-lg border border-qn-border-strong bg-qn-elevated text-qn-muted">
+              <span className="mx-auto mb-3 grid size-10 place-items-center rounded-lg bg-qn-elevated text-qn-muted">
                 <Quote size={19} aria-hidden />
               </span>
               <p className="text-ui leading-5 text-qn-muted">
@@ -186,38 +188,14 @@ export function SideChat() {
         )}
         <div className="space-y-4">
           <SubagentRpcContext.Provider key={chatKey || undefined} value={rpc ?? null}>
-            {timeline.map((entry, index) => {
-              const key = `${sideThreadId}:${entry.key}`
-              switch (entry.kind) {
-                case 'stopped': return <TurnStopped key={key} durationMs={entry.durationMs} />
-                case 'tools': return <ToolGroup key={key} items={entry.items} />
-                case 'work':
-                  return <WorkGroup key={key} durationMs={entry.durationMs} entries={entry.entries}
-                    replyCompletedAtMs={entry.reply?.completedAtMs} />
-                case 'item': {
-                  const previous = timeline[index - 1]
-                  return <MessageItem key={key} item={entry.item} showStreamingDots={entry.item.id === streamingId}
-                    replyTimeInSummary={previous?.kind === 'work' && previous.reply?.id === entry.item.id} />
-                }
-              }
-            })}
+            <ChatTranscript entries={timeline} streamingId={streamingId}
+              messageKeyPrefix={`${sideThreadId}:`} groupKeyPrefix={`${sideThreadId}:`}
+              messageOptions={() => ({ attachmentContext })} />
           </SubagentRpcContext.Provider>
           {showProgress && <TurnProgress activity={running ? view.activity : undefined} />}
-          {sideThreadId && approvals.map((approval) => (
-            <ApprovalCard
-              key={String(approval.requestId)}
-              approval={approval}
-              plan={planApproval(view, approval)?.plan}
-              onDecide={(decision) => respondApproval(
-                { targetId: sideTargetId, agent: sideAgent, threadId: sideThreadId },
-                approval.requestId, decision,
-              )}
-              onAnswer={(answers) => respondUserInput(
-                { targetId: sideTargetId, agent: sideAgent, threadId: sideThreadId },
-                approval.requestId, answers,
-              )}
-            />
-          ))}
+          {sideThreadId && chatKey && <ChatApprovals chat={{ targetId: sideTargetId, agent: sideAgent, threadId: sideThreadId }}
+            chatKey={chatKey} approvals={approvals} view={view} submissions={approvalSubmissions}
+            respondApproval={respondApproval} respondUserInput={respondUserInput} />}
         </div>
       </SelectionLayer>
       <div className="shrink-0 border-t border-qn-border pt-2">
@@ -270,7 +248,7 @@ export function SideChat() {
         />
       </div>
       {confirmEnd && !side.forked && (
-        <Modal borderless title={t('结束侧边对话？')} onClose={() => setConfirmEnd(false)}
+        <Modal title={t('结束侧边对话？')} onClose={() => setConfirmEnd(false)}
           description={running ? t('当前回复会停止，未发送的内容会被丢弃。') : t('未发送的内容会被丢弃。')}
           width="max-w-md"
           bodyClassName="hidden" children={null}
@@ -297,7 +275,7 @@ function SideQuote({ annotation, disabled, onEdit, onRemove }: {
 }) {
   const excerpt = annotationExcerpt(annotation) || t('空引用')
   return (
-    <li className="relative rounded-lg border border-qn-border-strong bg-qn-panel">
+    <li className="relative rounded-lg bg-qn-panel">
       <details className="group">
         <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg py-2 pl-2.5 pr-9 text-ui-sm text-qn-muted hover:text-qn-text focus-visible:outline-2 focus-visible:outline-qn-outline-hover [&::-webkit-details-marker]:hidden">
           <Quote size={13} className="shrink-0" aria-hidden />

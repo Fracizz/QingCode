@@ -165,10 +165,10 @@ export function SettingsPage({
                   openSettings(section.id)
                 }}
                 className={cn(
-                  'flex w-full items-center gap-2.5 rounded-lg border px-3 py-2.5 text-left outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover',
+                  'flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left focus-visible:outline-2 focus-visible:outline-qn-outline-hover forced-colors:aria-[current=page]:outline',
                   current
-                    ? 'border-qn-border bg-qn-active font-medium text-qn-text'
-                    : 'border-transparent text-qn-muted hover:bg-qn-hover hover:text-qn-text',
+                    ? 'bg-qn-nav-selected font-semibold text-qn-text'
+                    : 'text-qn-muted hover:bg-qn-hover hover:text-qn-text',
                 )}
               >
                 <span aria-hidden="true" className={cn('shrink-0', current ? 'text-qn-brand' : 'text-qn-muted')}>
@@ -192,7 +192,9 @@ export function SettingsPage({
                 return (
                   <section key={id} className="mb-8 last:mb-0">
                     <SectionHeading title={section?.label ?? id} description={section?.description} />
-                    {renderSection(id, (itemId) => itemIds.includes(itemId))}
+                    <div className="rounded-xl bg-qn-card p-4 shadow-[var(--qn-card-shadow)] sm:px-5">
+                      {renderSection(id, (itemId) => itemIds.includes(itemId))}
+                    </div>
                   </section>
                 )
               })

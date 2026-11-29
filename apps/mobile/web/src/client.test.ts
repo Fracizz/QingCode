@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { GatewayClient, setGateway, unwrapRpcResult } from './client'
+import { createGateway, GatewayClient, setGateway, unwrapRpcResult } from './client'
 import { copyWithFeedback } from './clipboard'
 import { NativeRequestError } from './native'
 import { clearToasts, useToasts } from './toast'
@@ -37,6 +37,22 @@ describe('unwrapRpcResult', () => {
 })
 
 describe('GatewayClient', () => {
+  it('浏览器模拟按目标维护网关支持的会话未读状态', async () => {
+    const gateway = createGateway()
+    const list = (targetId: string) => gateway.rpc(CONN, 'server.req', { targetId, method: 'thread.unread.list' })
+    const mark = (unread: boolean) => gateway.rpc(CONN, 'server.req', {
+      targetId: 'local', method: 'thread.unread.set', params: { threadId: 't-demo', agent: 'claude', unread },
+    })
+
+    await expect(list('local')).resolves.toEqual({ threads: [] })
+    await expect(mark(true)).resolves.toEqual({ changed: true })
+    await expect(mark(true)).resolves.toEqual({ changed: false })
+    await expect(list('local')).resolves.toEqual({ threads: [{ threadId: 't-demo', agent: 'claude', at: expect.any(Number) }] })
+    await expect(list('ssh-93')).resolves.toEqual({ threads: [] })
+    await expect(mark(false)).resolves.toEqual({ changed: true })
+    await expect(list('local')).resolves.toEqual({ threads: [] })
+  })
+
   it('rpc 带上 host/port/fp/token 与 method/params，并兼容 agent', async () => {
     const call = vi.fn(async (_method: string, _params?: unknown) => ({ ok: true, result: { done: true } }))
     const onStream = vi.fn(() => () => undefined)

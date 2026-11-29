@@ -146,7 +146,7 @@ export function MobileSettings() {
 
   return (
     <div>
-      <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-qn-border bg-qn-panel px-3 py-2">
+      <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg bg-qn-inset px-3 py-2">
         <Smartphone size={16} className="shrink-0 text-qn-accent" />
         <span className="text-ui">{t('手机网关')}</span>
         <Badge tone={status.tone}>{status.label}</Badge>
@@ -164,7 +164,7 @@ export function MobileSettings() {
         <ErrorNote message={formError} onClose={() => setFormError(null)} />
         <FeedbackRow
           message={notice}
-          className="rounded-lg border border-qn-border bg-qn-warn/10 px-3 py-2 text-ui leading-5 text-qn-warn"
+          className="rounded-lg bg-qn-warn/10 px-3 py-2 text-ui leading-5 text-qn-warn"
           onClose={dismissNotice}
         />
       </div>
@@ -405,7 +405,7 @@ export function MobileSettings() {
               </div>
               <p className="text-ui-sm text-qn-dim">{t('手机首次连接时会核对该指纹，防止中间人冒充这台电脑。')}</p>
               {confirmRegen && (
-                <div className="space-y-2 rounded-lg border border-qn-border bg-qn-danger/10 p-3 text-ui">
+                <div className="space-y-2 rounded-lg bg-qn-danger/10 p-3 text-ui">
                   <p>{t('重新生成会更换证书指纹并解除所有已配对设备，已保存的手机连接将失效，须从电脑重新复制连接信息。')}</p>
                   <div className="flex gap-2">
                     <button

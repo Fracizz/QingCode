@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createServer, type Server as HttpsServer } from 'node:https'
 import { isGlobalAccessMode, resolveAccessMode, sanitizeHiddenModels, turnAccessOverride, type GlobalAccessMode, type HiddenModels } from '@qn/codex-client'
-import { isJsonRpcRequest } from '@qn/protocol'
+import { isJsonRpcRequest, isMobileFileMethod, isMobileRpcMethod, isMobileServerMethod, isMobileTerminalMethod, type MobileRpcMethod } from '@qn/protocol'
+import type { BackendMethod } from '../../shared/backendApi'
 import type { DefaultAgents } from '../../shared/backendApi'
 import { sanitizeDefaultAgents } from '../../shared/defaultAgents'
 import { redactToken } from '../remoteCommands'
@@ -13,7 +14,7 @@ import { MobileQueueRelay, parseRelayPut, type RelayRequest } from './queue'
 import type { MobileCertificate } from './cert'
 import type { DeviceStore, MobileDevice, PairFailureState } from './pairing'
 import { constantTimeEqual, isPairLocked, normalizePairFailure, recordPairFailure } from './pairing'
-import { MOBILE_TERMINAL_METHODS, MobileTerminals } from './terminals'
+import { MobileTerminals } from './terminals'
 
 export const MAX_REQUEST_BYTES = 1024 * 1024
 export const EVENT_HEARTBEAT_MS = 20_000
@@ -55,41 +56,6 @@ const isRecord = (value: unknown): value is JsonRecord =>
 const hasOwn = (value: object, key: string): boolean =>
   Object.prototype.hasOwnProperty.call(value, key)
 
-const RPC_METHODS = new Set([
-  'targets.list',
-  'target.connect',
-  'target.disconnect',
-  'projects.list',
-  'projects.save',
-  'server.req',
-  'codex.send',
-  'mobile.turn.start',
-  // 网关自有方法，不转发给同名 backend 方法。
-  'mobile.agents',
-  'mobile.history.open',
-  'mobile.files.list',
-  'mobile.files.search',
-  'mobile.files.read',
-  // 锁屏后的排队代发：手机逐条交给电脑，回到前台再收回。
-  'mobile.queue.put',
-  'mobile.queue.take',
-  ...MOBILE_TERMINAL_METHODS,
-])
-
-const SERVER_REQ_METHODS = new Set([
-  'ping',
-  'fs.home',
-  'fs.list',
-  'codex.open',
-  'codex.attach',
-  'codex.status',
-  // 未读状态电脑与手机共用：手机看过的会话在电脑上也算已读。
-  'thread.unread.list',
-  'thread.unread.set',
-  // 手机端只读查看文件；fs.write / fs.delete / git.* / run.* 等方法一律不放行（手机版已移除 Git 差异）。
-  'fs.read',
-])
-
 /**
  * codex.send 里手机可用的 qingcode/* 扩展方法及其必填参数；未列出的一律拒绝。
  * qingcode/files/rewind 会改写目标机文件，只在电脑上提供。
@@ -115,7 +81,7 @@ class HttpGatewayError extends Error {
 }
 
 export type RpcWhitelistResult =
-  | { ok: true }
+  | { ok: true; method: MobileRpcMethod }
   | { ok: false; code: 'invalid_params' | 'forbidden'; message: string }
 
 /** 白名单收紧在网关层，避免手机借 server.req 调用任意 backend 方法。 */
@@ -123,14 +89,14 @@ export function checkRpcWhitelist(method: unknown, params: unknown): RpcWhitelis
   if (typeof method !== 'string' || method === '') {
     return { ok: false, code: 'invalid_params', message: '缺少 RPC 方法名' }
   }
-  if (!RPC_METHODS.has(method)) {
+  if (!isMobileRpcMethod(method)) {
     return { ok: false, code: 'forbidden', message: '该方法不在手机网关白名单内' }
   }
   if (method === 'server.req') {
     if (!isRecord(params) || typeof params.method !== 'string' || params.method === '') {
       return { ok: false, code: 'invalid_params', message: 'server.req 缺少目标方法' }
     }
-    if (!SERVER_REQ_METHODS.has(params.method)) {
+    if (!isMobileServerMethod(params.method)) {
       return { ok: false, code: 'forbidden', message: '该 server.req 方法不在手机网关白名单内' }
     }
   }
@@ -148,7 +114,7 @@ export function checkRpcWhitelist(method: unknown, params: unknown): RpcWhitelis
       }
     }
   }
-  return { ok: true }
+  return { ok: true, method }
 }
 
 /** 主机指纹确认只能发生在电脑端；手机只收到不含 promptId 的提示。 */
@@ -426,10 +392,20 @@ export class MobileGateway {
     this.server = server
     this.unsubscribe = this.options.router.onEmit((name, payload) => {
       // 代发队列靠轮次事件判断何时续发；点对点回复（seq 为 null）不是轮次通知。
-      if (name === 'codex.recv' && isRecord(payload) && payload.seq !== null && typeof payload.targetId === 'string') {
-        this.queue.onNotification(payload.targetId, payload.agent, payload.msg)
+      if (name === 'codex.recv' && isRecord(payload) && typeof payload.seq === 'number' && typeof payload.targetId === 'string') {
+        this.queue.onNotification(payload.targetId, payload.agent, payload.msg, payload.seq)
+      }
+      if (name === 'target.state' && isRecord(payload) && typeof payload.id === 'string' && payload.state !== 'ready') {
+        this.queue.clearObservedTurns(payload.id)
       }
       if (name === 'server.evt') {
+        if (isRecord(payload) && typeof payload.targetId === 'string') {
+          if (payload.name === 'server.restarted') this.queue.clearObservedTurns(payload.targetId)
+          if (payload.name === 'codex.exited') {
+            const agent = isRecord(payload.payload) ? payload.payload.agent : undefined
+            this.queue.clearObservedTurns(payload.targetId, isAgent(agent) ? agent : 'codex')
+          }
+        }
         const terminal = this.terminals.toDevice(payload)
         if (terminal) {
           for (const client of this.eventClients) {
@@ -601,7 +577,7 @@ export class MobileGateway {
       const status = allowed.code === 'forbidden' ? 403 : 400
       return this.sendError(res, status, allowed.code, allowed.message)
     }
-    const method = body.method as string
+    const { method } = allowed
     let params = forwardRpcParams(body, method)
     if (method === 'server.req' && isRecord(params) && params.method === 'codex.open') {
       params = injectAgentPath(params, await this.readSettings())
@@ -620,7 +596,7 @@ export class MobileGateway {
         if (!this.options.devices.isPaired(device.id)) {
           return this.sendError(res, 401, 'unauthorized', '设备未配对或令牌已失效')
         }
-        this.queue.put(device.id, put.address, put.item, put.running)
+        this.queue.put(device.id, put.address, put.item, put.running, put.activeTurnId)
         return this.sendJson(res, 200, { ok: true })
       }
       if (method === 'mobile.queue.take') {
@@ -653,11 +629,11 @@ export class MobileGateway {
         const result = await this.invokeCodex(device.id, params)
         return this.sendJson(res, 200, result ?? null)
       }
-      const result = method.startsWith('mobile.files.')
+      const result = isMobileFileMethod(method)
         ? await mobileProjectFiles(invoke, method, params)
-        : MOBILE_TERMINAL_METHODS.has(method)
+        : isMobileTerminalMethod(method)
           ? await this.terminals.run(invoke, device.id, method, params)
-          : await invoke(method, params)
+          : await invoke(method satisfies BackendMethod, params)
       // 电脑端隐藏的项目手机端同样不显示；按 id 访问文件、终端仍走未过滤的内部列表。
       if (method === 'projects.list' && Array.isArray(result)) {
         return this.sendJson(res, 200, result.filter((item) => !(isRecord(item) && item.hidden === true)))

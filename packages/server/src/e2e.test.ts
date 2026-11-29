@@ -370,15 +370,19 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
 
   const hasPythonPty = process.platform !== 'win32' &&
     spawnSync('python3', ['-I', '-c', 'import pty, termios'], { timeout: 5000 }).status === 0
-  it.each([
-    { terminal: false, force: false, label: '空闲时重启' },
-    { terminal: true, force: false, label: '保留活跃终端，关闭终端后重启' },
-    { terminal: true, force: true, label: '强制更新时中断活跃终端并重启' },
-  ].filter(({ terminal }) => !terminal || hasPythonPty))('ensure 版本不同时 $label', async ({ terminal, force }) => {
+  const replaceCases = [
+    { work: 'idle', force: false, label: '空闲时重启' },
+    { work: 'terminal', force: false, label: '保留活跃终端，关闭终端后重启' },
+    { work: 'terminal', force: true, label: '强制更新时中断活跃终端并重启' },
+    { work: 'run', force: true, label: '保留运行配置，强制更新时终止整个进程组' },
+  ].filter(({ work }) => work === 'idle' || (work === 'terminal' ? hasPythonPty : process.platform !== 'win32'))
+  it.each(replaceCases)('ensure 版本不同时 $label', async ({ work, force }) => {
     const oldRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'qn-server-replace-'))
     const oldBundle = path.join(oldRoot, 'qn-server-old.cjs')
     const replaceState = path.join(oldRoot, 'state')
+    const heartbeat = path.join(oldRoot, 'workspace-heartbeat')
     let replacePid = 0
+    let runPid: number | undefined
     try {
       // 用插件把 package.json 内联版本换成旧版，模拟已部署的旧 daemon。
       const oldVersion: Plugin = {
@@ -415,12 +419,29 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
       replacePid = oldInfo.pid
       expect(oldInfo.version).toBe('0.0.0')
 
-      if (terminal) {
+      if (work !== 'idle') {
         const bridge = new Bridge(oldBundle, replaceState)
         try {
           expect((await bridge.hello(oldInfo.token)).t).toBe('welcome')
-          const opened = await bridge.req('term.open', { cwd: oldRoot, shell: '/bin/sh', backend: 'python' })
-          const termId = opened.termId
+          let termId: unknown
+          if (work === 'terminal') {
+            const opened = await bridge.req('term.open', { cwd: oldRoot, shell: '/bin/sh', backend: 'python' })
+            termId = opened.termId
+          } else {
+            fs.writeFileSync(path.join(oldRoot, 'workspace-child.cjs'), [
+              'const fs = require("node:fs")',
+              'process.on("SIGTERM", () => {})',
+              'setInterval(() => fs.appendFileSync("workspace-heartbeat", "."), 25)',
+              'setTimeout(() => process.exit(0), 15_000).unref()',
+            ].join('\n'))
+            const opened = await bridge.req('run.start', {
+              cwd: oldRoot,
+              task: { type: 'command', target: '"$QN_RUN_NODE" workspace-child.cjs & wait', env: { QN_RUN_NODE: process.execPath } },
+            })
+            runPid = Number(opened.pid)
+            expect(runPid).toBeGreaterThan(0)
+            await until(() => fs.existsSync(heartbeat))
+          }
           await expect(bridge.req('server.shutdown', { whenIdle: true })).rejects.toThrow('有进行中的对话或终端')
           const deferred = spawnSync(
             process.execPath,
@@ -434,8 +455,14 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
             pid: oldInfo.pid,
             stale: true,
           })
-          expect(await bridge.req('term.attach', { termId, sinceSeq: 0 })).toMatchObject({ alive: true })
-          if (!force) await bridge.req('term.close', { termId })
+          if (work === 'terminal') {
+            expect(await bridge.req('term.attach', { termId, sinceSeq: 0 })).toMatchObject({ alive: true })
+            if (!force) await bridge.req('term.close', { termId })
+          } else {
+            expect(await bridge.req('run.list')).toMatchObject({ runs: [{ pid: runPid }] })
+            const size = fs.statSync(heartbeat).size
+            await until(() => fs.statSync(heartbeat).size > size)
+          }
         } finally {
           bridge.close()
         }
@@ -465,10 +492,24 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
         expect(await bridge.req('term.list')).toMatchObject({ terminals: [] })
         await until(() => !alive(oldInfo.pid), 5_000)
       }
+      if (work === 'run') {
+        expect(await bridge.req('run.list')).toMatchObject({ runs: [] })
+        const size = fs.statSync(heartbeat).size
+        await sleep(200)
+        expect(fs.statSync(heartbeat).size).toBe(size)
+        runPid = undefined
+      }
       expect(await bridge.req('server.shutdown')).toEqual({})
       bridge.close()
       await until(() => !alive(info.pid), 5_000)
     } finally {
+      if (runPid) {
+        try {
+          process.kill(-runPid, 'SIGKILL')
+        } catch {
+          // 进程组可能已退出。
+        }
+      }
       if (replacePid && alive(replacePid)) process.kill(replacePid)
       fs.rmSync(oldRoot, { recursive: true, force: true })
     }

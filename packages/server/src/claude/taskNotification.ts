@@ -1,4 +1,4 @@
-import { asRecord, type Json } from './v2'
+import { asRecord, type Json } from '../agentV2'
 
 function text(value: unknown): string {
   return typeof value === 'string' ? value.trim() : ''

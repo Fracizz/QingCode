@@ -48,42 +48,6 @@ export type ServerEvtEvent = { targetId: string; name: string; payload: unknown 
 /** 手机网关 /events 的 NDJSON 每行是一条事件。 */
 export type GatewayEvent = { name: string; payload?: unknown }
 
-/** §9.2 的手机网关白名单。 */
-export type RpcMethod =
-  | 'targets.list'
-  | 'target.connect'
-  | 'projects.list'
-  | 'projects.save'
-  | 'server.req'
-  | 'codex.send'
-  | 'mobile.turn.start'
-  | 'target.disconnect'
-  /** 网关自有：返回各目标的 Agent 启用状态（不含路径）。 */
-  | 'mobile.agents'
-  | 'mobile.history.open'
-  | 'mobile.files.list'
-  | 'mobile.files.search'
-  | 'mobile.files.read'
-  | 'mobile.queue.put'
-  | 'mobile.queue.take'
-  | 'mobile.term.open'
-  | 'mobile.term.list'
-  | 'mobile.term.attach'
-  | 'mobile.term.detach'
-  | 'mobile.term.write'
-  | 'mobile.term.resize'
-  | 'mobile.term.close'
-
-export type ServerReqMethod =
-  | 'ping'
-  | 'fs.home'
-  | 'fs.list'
-  | 'codex.open'
-  | 'codex.attach'
-  | 'codex.status'
-  // 只读文件，用于手机端查看；写方法与 Git 一律不在白名单内。
-  | 'fs.read'
-
 export type FsEntry = { name: string; kind: 'dir' | 'file' | 'symlink' }
 export type FsListResult = { path: string; entries: FsEntry[] }
 

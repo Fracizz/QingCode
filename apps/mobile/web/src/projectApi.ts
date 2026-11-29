@@ -1,8 +1,8 @@
-import { t } from '@qn/codex-client'
+import { t, type MobileFileMethod, type MobileTerminalMethod } from '@qn/codex-client'
 import { getGateway } from './client'
 import { isAbsolutePath, pathStyle } from './fileLinks'
 import { useApp } from './store'
-import type { Connection, Project, RpcMethod } from './types'
+import type { Connection, Project } from './types'
 
 export type ProjectFile = { path: string; name: string; kind: 'dir' | 'file'; size: number; mtimeMs: number }
 export type ProjectFiles = { entries: ProjectFile[]; truncated: boolean }
@@ -19,7 +19,7 @@ export function projectConnection(desktopId?: string | null): Connection | null 
   return connections.find((item) => item.id === activeId) ?? null
 }
 
-export function projectRpc<T>(project: Project, method: RpcMethod, params: Record<string, unknown> = {}, desktopId?: string | null): Promise<T> {
+export function projectRpc<T>(project: Project, method: MobileFileMethod | MobileTerminalMethod, params: Record<string, unknown> = {}, desktopId?: string | null): Promise<T> {
   const { activeId, connections } = useApp.getState()
   if (desktopId !== undefined && activeId !== desktopId) return Promise.reject(new Error(t('电脑连接已切换')))
   const connection = connections.find((item) => item.id === activeId)

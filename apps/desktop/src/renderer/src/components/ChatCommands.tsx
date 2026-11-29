@@ -1,0 +1,241 @@
+import { useEffect, useState } from 'react'
+import {
+  AGENT_CAPABILITIES, chatCommands, chatCommandUnavailable, claudeQuotaBlocked, codexQuotaBlocked,
+  mergeSlashCommands, t, translateMessage, type ChatCommandId, type CodexRpcLike, type ItemView, type ThreadView,
+} from '@qn/codex-client'
+import type { AgentKind, Project } from '../../../shared/backendApi'
+import type { SkillRef, SlashItem } from '../lib/attachments'
+import { agentLabel } from '../lib/agents'
+import { copyText } from '../lib/clipboard'
+import { threadKey } from '../lib/threads'
+import { currentThreads, useCodex } from '../store/codex'
+import { commandsKey, useCommands } from '../store/commands'
+import { useDock } from '../store/dock'
+import { useProjects } from '../store/projects'
+import { useRateLimits } from '../store/rateLimits'
+import { useSkills } from '../store/skills'
+import { useThreadPrefs } from '../store/threadPrefs'
+import { useUi } from '../store/ui'
+import { ContextUsageDetails } from './ContextUsageDetails'
+import { RateLimitDetails } from './RateLimitBadge'
+import { EmptyState, Modal } from './ui'
+
+export function useChatCommands({
+  draftKey, currentTargetId, currentAgent, currentThreadId, currentCwd, project, sessionId,
+  view, items, running, opened, skillKey, skillRpc, skillList, openingThread, sending,
+  queued, compacting, compactionQueued, hasApprovals,
+}: {
+  draftKey: string
+  currentTargetId: string | null
+  currentAgent: AgentKind
+  currentThreadId: string | null
+  currentCwd: string | null
+  project?: Project
+  sessionId: string | null
+  view?: ThreadView
+  items: readonly ItemView[]
+  running: boolean
+  opened?: boolean
+  skillKey: string | null
+  skillRpc?: CodexRpcLike
+  skillList?: { items: readonly (SlashItem & SkillRef)[] }
+  openingThread: boolean
+  sending: boolean
+  queued: boolean
+  compacting: boolean
+  compactionQueued: boolean
+  hasApprovals: boolean
+}) {
+  const startDraft = useCodex((s) => s.startDraft)
+  const interrupt = useCodex((s) => s.interrupt)
+  const refreshThreads = useCodex((s) => s.refreshThreads)
+  const [commandDialog, setCommandDialog] = useState<{ key: string; id: ChatCommandId } | null>(null)
+  const [commandFeedback, setCommandFeedback] = useState<{ key: string; message: string } | null>(null)
+  const [commandName, setCommandName] = useState('')
+  const [commandPending, setCommandPending] = useState(false)
+  const activeCommand = commandDialog?.key === draftKey ? commandDialog.id : null
+  const commandMessage = commandFeedback?.key === draftKey ? commandFeedback.message : null
+  const quota = useRateLimits((s) => {
+    if (currentAgent === 'claude') return sessionId ? s.byAgent[sessionId]?.snapshot : null
+    return currentAgent === 'codex' && currentTargetId ? s.byTarget[currentTargetId]?.snapshot : null
+  })
+  const loadSkills = useSkills((s) => s.load)
+  const refreshBridgeSkills = currentAgent !== 'codex' && !running
+  // pi 的技能要借运行中的会话进程读取，会话载入后再取一次。
+  const loadedThreadId = view ? currentThreadId : null
+  useEffect(() => {
+    if (skillKey && skillRpc) void loadSkills(skillKey, currentCwd, skillRpc, refreshBridgeSkills)
+  }, [skillKey, currentCwd, skillRpc, loadSkills, refreshBridgeSkills, loadedThreadId])
+
+  // Agent 原生斜杠命令由运行中的会话进程提供：会话载入、轮次结束和打开菜单时刷新。
+  const commandKey = sessionId && currentThreadId && AGENT_CAPABILITIES[currentAgent].commandList
+    ? commandsKey(sessionId, currentThreadId) : null
+  const nativeCommands = useCommands((s) => commandKey ? s.lists[commandKey] : undefined)
+  const refreshCommands = () => {
+    if (commandKey && currentThreadId && skillRpc) void useCommands.getState().load(commandKey, currentThreadId, skillRpc)
+  }
+  useEffect(refreshCommands, [commandKey, skillRpc, running, loadedThreadId])
+
+  const threads = useCodex(currentThreads)
+  const localTitle = useThreadPrefs((s) => currentTargetId && currentThreadId
+    ? s.byTarget[currentTargetId]?.names[threadKey(currentAgent, currentThreadId)]
+    : undefined)
+  const latestReply = items.findLast((item) => item.kind === 'agent' && !item.streaming && item.text.trim())
+  const quotaBlocked = currentAgent === 'claude' ? claudeQuotaBlocked(quota) : codexQuotaBlocked(quota)
+  const compactBlocked = !currentThreadId || !opened || !view || openingThread ? t('请先打开会话')
+    : compacting ? t('正在压缩会话…') : compactionQueued ? t('压缩已在排队')
+    : quotaBlocked ? t('当前额度已用完') : null
+  const compactWillQueue = running || sending || queued || hasApprovals
+  const commandReason = (id: ChatCommandId) => {
+    if (id === 'model' && !opened) return t('请先连接当前 Agent')
+    if (id === 'diff' && !currentCwd) return t('请先选择项目')
+    return chatCommandUnavailable(id, {
+      agent: currentAgent, thread: !!currentThreadId, running,
+      busy: sending || compacting || !!openingThread || commandPending, compactBlocked, hasReply: !!latestReply,
+    })
+  }
+  const slashItems: SlashItem[] = [
+    ...chatCommands.map(({ id, name, description }) => ({
+      id: name, name, description: id === 'refresh' ? t('刷新会话列表与技能') : description,
+      kind: 'command' as const, reason: commandReason(id),
+    })),
+    ...mergeSlashCommands(nativeCommands ?? [], skillList?.items.map((item) => item.name)).map((command) => ({
+      id: `native:${command.name}`, kind: 'native' as const, name: command.name, description: command.description,
+      argumentHint: command.argumentHint, scope: t('Agent 命令'),
+    })),
+    ...(skillList?.items ?? []),
+  ]
+  const closeCommand = () => setCommandDialog(null)
+  const showCommandMessage = (message: string) => setCommandFeedback({ key: draftKey, message })
+  const showCommand = (id: ChatCommandId) => setCommandDialog({ key: draftKey, id })
+
+  const runCommand = (name: string) => {
+    const command = chatCommands.find((entry) => entry.name === name)
+    if (!command) return
+    const { id } = command
+    const blocked = commandReason(id)
+    if (blocked) { showCommandMessage(blocked); return }
+    setCommandFeedback(null)
+    switch (id) {
+      case 'new': startDraft(); return
+      case 'stop': void interrupt(); return
+      case 'refresh':
+        void refreshThreads()
+        if (skillKey && skillRpc) void loadSkills(skillKey, currentCwd, skillRpc, true)
+        return
+      case 'diff': useDock.getState().showTool('git'); return
+      case 'resume':
+        if (project && project.targetId === currentTargetId && project.path === currentCwd) {
+          useProjects.getState().setExpanded(project, true)
+          useUi.getState().revealThreadList({ targetId: project.targetId, projectId: project.id, threadKey: null })
+          return
+        }
+        break
+      case 'rename':
+        setCommandName(localTitle ?? threads.find((thread) => thread.agent === currentAgent && thread.id === currentThreadId)?.title ?? '')
+        break
+      case 'copy':
+        if (latestReply?.kind === 'agent') void copyText(latestReply.text).then((ok) => showCommandMessage(ok ? t('已复制最近一条回复') : t('复制失败')))
+        return
+      // 压缩不再二次确认，命令与用量面板里的按钮都直接开始。
+      case 'compact': void confirmCommand('compact'); return
+    }
+    showCommand(id)
+  }
+
+  async function confirmCommand(id: 'rename' | 'archive' | 'fork' | 'compact') {
+    if (!currentTargetId || !currentThreadId || commandReason(id)) return
+    const name = commandName.trim()
+    if (id === 'rename' && !name) return
+    const state = useCodex.getState()
+    setCommandPending(true)
+    if (id === 'compact') closeCommand()
+    try {
+      if (id === 'compact') await state.compactConversation()
+      else {
+        let ok: boolean
+        if (id === 'archive') ok = await state.archiveThread(currentThreadId, currentAgent)
+        else if (id === 'fork') ok = await state.forkThread(currentThreadId, currentAgent)
+        else ok = await state.renameThread(currentThreadId, currentAgent, name)
+        if (!ok) {
+          const reason = useCodex.getState().error
+          showCommandMessage(reason ? translateMessage(reason) : t('会话操作失败'))
+          return
+        }
+        setCommandDialog((current) => current?.key === draftKey && current.id === id ? null : current)
+      }
+    } finally {
+      setCommandPending(false)
+    }
+  }
+
+  return {
+    activeCommand, commandMessage, commandName, commandPending, setCommandName, compactBlocked, compactWillQueue,
+    commandReason, slashItems, closeCommand, showCommand, runCommand, confirmCommand, refreshCommands, threads,
+  }
+}
+
+export function ChatCommandDialogs({ commands, currentTargetId, currentAgent, currentThreadId, compacting, view, access }: {
+  commands: ReturnType<typeof useChatCommands>
+  currentTargetId: string | null
+  currentAgent: AgentKind
+  currentThreadId: string | null
+  compacting: boolean
+  view?: ThreadView
+  access?: { label: string; hint?: string }
+}) {
+  const { activeCommand, closeCommand, commandReason, compactBlocked, compactWillQueue, confirmCommand, threads,
+    commandName, commandMessage, commandPending, setCommandName } = commands
+  return <>
+      {activeCommand === 'help' && <Modal title={t('对话命令')} onClose={closeCommand}>
+        <ul className="space-y-2">{chatCommands.map(({ id, name, description }) => (
+          <li key={name}><span className="font-medium">/{name}</span> <span className="text-qn-muted">{commandReason(id) ?? description}</span></li>
+        ))}</ul>
+      </Modal>}
+      {activeCommand === 'status' && currentTargetId && <Modal title={t('账号额度')} onClose={closeCommand}>
+        <RateLimitDetails targetId={currentTargetId} agent={currentAgent} />
+      </Modal>}
+      {activeCommand === 'context' && <Modal title={t('会话用量')} onClose={closeCommand} width="max-w-md"
+        footer={currentThreadId && (
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-ui-xs leading-4 text-qn-muted">{compactBlocked ?? (compactWillQueue ? t('当前一轮和已排队的内容处理完后开始压缩。')
+              : t('压缩会总结较早的对话，让后续回复使用更短的上下文。账号已用额度不会恢复。'))}</p>
+            <button type="button" className="qn-button shrink-0" disabled={!!compactBlocked}
+              onClick={() => void confirmCommand('compact')}>
+              {compacting ? t('正在压缩会话…') : compactWillQueue ? t('排队压缩') : t('压缩会话')}
+            </button>
+          </div>
+        )}>
+        <ContextUsageDetails thread={view} agent={currentAgent} />
+      </Modal>}
+      {activeCommand === 'permissions' && <Modal title={t('会话访问权限')} onClose={closeCommand}>
+        <p>{access?.label ?? t('pi 不经审批直接执行工具')}</p>
+        {access && <p className="text-qn-muted">{access.hint}</p>}
+      </Modal>}
+      {activeCommand === 'resume' && <Modal title={t('切换会话')} onClose={closeCommand}>
+        {threads.length === 0 && <EmptyState>{t('当前目标暂无会话')}</EmptyState>}
+        {threads.map((thread) => (
+          <button type="button" key={threadKey(thread.agent, thread.id)} className="qn-button-subtle block w-full truncate text-left"
+            onClick={() => { closeCommand(); void useCodex.getState().openThread(thread.id, thread.agent) }}>
+            {thread.title} · {agentLabel(thread.agent)}
+          </button>
+        ))}
+      </Modal>}
+      {(activeCommand === 'rename' || activeCommand === 'archive' || activeCommand === 'fork') && (
+        <Modal title={activeCommand === 'rename' ? t('重命名会话') : activeCommand === 'archive' ? t('归档会话')
+          : t('创建会话分支')} onClose={closeCommand}>
+          <form onSubmit={(event) => { event.preventDefault(); void confirmCommand(activeCommand) }}>
+            {activeCommand === 'rename'
+              ? <input className="qn-input w-full" aria-label={t('会话名称')} value={commandName} onChange={(event) => setCommandName(event.target.value)} />
+              : <p className="text-qn-muted">{activeCommand === 'archive' ? t('可在已归档会话中恢复。')
+                : t('从当前会话复制上下文并打开新分支。')}</p>}
+            {commandMessage && <p role="alert" className="mt-2 text-qn-danger">{commandMessage}</p>}
+            <div className="mt-4 flex justify-end gap-2">
+              <button type="button" className="qn-button-subtle" onClick={closeCommand}>{t('取消')}</button>
+              <button type="submit" className="qn-button" disabled={commandPending || (activeCommand === 'rename' && !commandName.trim())}>{t('确认')}</button>
+            </div>
+          </form>
+        </Modal>
+      )}
+  </>
+}

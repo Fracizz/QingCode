@@ -206,7 +206,7 @@ export function SendQueue({
         </ul>
       </section>
       {edit && (
-        <Modal borderless
+        <Modal
           title={t('重新编辑排队消息')}
           onClose={closeEdit}
           footer={
@@ -237,7 +237,7 @@ export function SendQueue({
         </Modal>
       )}
       {destination && (
-        <Modal borderless
+        <Modal
           title={destinationText[destination.mode].title}
           description={destinationText[destination.mode].description}
           onClose={closeDestination}
@@ -250,7 +250,7 @@ export function SendQueue({
           }
         >
           {moved ? (
-            <p className="max-h-32 overflow-y-auto whitespace-pre-wrap wrap-anywhere rounded-lg border border-qn-border bg-qn-inset p-2 text-ui-sm">
+            <p className="max-h-32 overflow-y-auto whitespace-pre-wrap wrap-anywhere rounded-lg bg-qn-inset p-2 text-ui-sm">
               {formatQueuedMessageText(moved.text, moved.input) || t('附件或技能')}
             </p>
           ) : <p className="text-qn-muted">{t('这条消息已离开队列。')}</p>}

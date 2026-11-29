@@ -159,6 +159,10 @@ try {
     $base = @([version]$manifestBase; $betaHistory.Keys | ForEach-Object { [version]$_ }) |
       Sort-Object -Descending | Select-Object -First 1
     $base = $base.ToString()
+    $base = node ./scripts/qn-release-version.mjs base $base
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot determine the release version' }
+  } elseif ($base -ne (node ./scripts/qn-release-version.mjs base $base) -or $LASTEXITCODE -ne 0) {
+    throw 'The release version must be 0.2.0 or later'
   }
   $version = $base
   if ($channel -eq 'beta') {

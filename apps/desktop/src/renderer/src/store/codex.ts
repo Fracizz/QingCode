@@ -6,7 +6,6 @@ import {
   branchPoint,
   completedPlanExit,
   listBackgroundTasks,
-  planApproval,
   readEarlierPlan,
   rewindFiles,
   steerOutcome,
@@ -49,13 +48,14 @@ import {
   prependThreadHistory,
   readThreadHistoryPage,
   requestSubagents,
-  resolveServerRequest,
   sendInput,
   sessionStatus,
   setThreadName,
   startThreadCompaction,
   startThread,
   inheritedModelPrefs,
+  confirmedModelConfig,
+  sentModelPrefs,
   steerTurn,
   supportsSubagentRequests,
   t,
@@ -74,7 +74,7 @@ import {
 } from '@qn/codex-client'
 import type { ServerResult } from '@qn/protocol'
 import type { AgentKind } from '../../../shared/backendApi'
-import { call, on } from '../lib/backend'
+import { call, on, onBackendRestart } from '../lib/backend'
 import { canContinueQueued, replacePendingText, type PendingThreadMode } from './pendingQueue'
 import { attachResult, BackendCodexTransport, maxSeq, openSeq } from '../lib/codexTransport'
 import { describeCodexOpenError, friendlyError, isActiveWriterError } from '../lib/errors'
@@ -131,6 +131,7 @@ type TargetSession = {
   rpc: CodexRpc
   transport: BackendCodexTransport
   state: ConversationState
+  approvalSubmissions?: ReadonlyMap<RequestId, { threadId: string; token: symbol }>
   threadsAwaitingResume: ReadonlySet<string>
   opened: boolean
   openedConfig: { directory: string | undefined; accessModes: boolean; ephemeralNoTools?: boolean; mcpStatus?: boolean } | null
@@ -307,6 +308,7 @@ type CodexState = {
   currentCwd: string | null
   currentThreadId: string | null
   currentAgent: AgentKind
+  draftAgentExplicit: boolean
   threadLists: Record<string, ThreadListState>
   sending: boolean
   /** draft：草稿首条消息正在创建会话（启动 Agent + thread/start），侧栏先显示占位行。 */
@@ -368,9 +370,9 @@ type CodexState = {
   interrupt: () => Promise<void>
   compactConversation: () => Promise<boolean>
   interruptSide: () => Promise<void>
-  respondApproval: (chat: ChatAddress, requestId: RequestId, decision: ApprovalDecision) => void
+  respondApproval: (chat: ChatAddress, requestId: RequestId, decision: ApprovalDecision) => Promise<boolean>
   /** 回答 Agent 的提问（item/tool/requestUserInput）；answers 为空对象表示跳过不答。 */
-  respondUserInput: (chat: ChatAddress, requestId: RequestId, answers: Record<string, string[]>) => void
+  respondUserInput: (chat: ChatAddress, requestId: RequestId, answers: Record<string, string[]>) => Promise<boolean>
   renameThread: (threadId: string, agent: AgentKind, name: string) => Promise<boolean>
   archiveThread: (threadId: string, agent: AgentKind) => Promise<boolean>
   archiveProjectThreads: (targetId: string, cwd: string, threads: readonly ThreadSummary[]) => Promise<Map<string, string>>
@@ -408,8 +410,8 @@ export const useCodex = create<CodexState>((set, get) => {
     }
   }
 
-  /** 回复审批/提问类 server request：只处理当前可见会话里仍未决的请求；返回是否已提交。 */
-  const replyServerRequest = (chat: ChatAddress, requestId: RequestId, build: (approval: ApprovalView) => unknown): boolean => {
+  /** 只提交当前可见会话里仍未决的请求，收到 Agent 确认后由会话 reducer 移除卡片。 */
+  const replyServerRequest = async (chat: ChatAddress, requestId: RequestId, build: (approval: ApprovalView) => unknown): Promise<boolean> => {
     const state = get()
     const main = isMainChat(state, chat)
     const side = currentSideChat(state)
@@ -418,7 +420,14 @@ export const useCodex = create<CodexState>((set, get) => {
     // 旧卡片可能在切换会话后才触发事件，审批仍须来自当前可见会话。
     if (openingAnotherChat(state) || (!main && !inSide)) return false
 
-    const report = (error: string | null) => main ? set({ error }) : patchSide(currentChatKey(state), { error })
+    const sideKey = currentChatKey(state)
+    const report = (error: string | null) => {
+      if (main) {
+        if (isMainChat(get(), chat) && !openingAnotherChat(get())) set({ error })
+      } else if (get().sideChats[sideKey]?.threadId === chat.threadId) {
+        patchSide(sideKey, { error })
+      }
+    }
     const key = sessionKey(chat.targetId, chat.agent)
     const session = state.sessions[key]
     const approval = session?.state.threads[chat.threadId]?.pendingApprovals.find((item) => item.requestId === requestId)
@@ -426,21 +435,34 @@ export const useCodex = create<CodexState>((set, get) => {
       report(t('该审批请求已失效'))
       return false
     }
+    if (session.approvalSubmissions?.has(requestId)) return false
+    const token = Symbol()
+    patchSession(key, (current) => ({
+      ...current,
+      approvalSubmissions: new Map(current.approvalSubmissions).set(requestId, { threadId: chat.threadId, token }),
+    }))
+    report(null)
     try {
-      session.rpc.respond(approval.requestId, build(approval))
-      patchSession(key, (value) => ({
-        ...value,
-        state: resolveServerRequest(value.state, approval.requestId),
-      }))
-      report(null)
+      await session.transport.respond(requestId, build(approval))
       return true
     } catch (err) {
-      report(friendlyError(err, t('提交审批失败')))
+      const current = get().sessions[key]
+      const submissions = current?.approvalSubmissions
+      const active = submissions?.get(requestId)
+      if (submissions && active?.token === token) {
+        const remaining = new Map(submissions)
+        remaining.delete(requestId)
+        patchSession(key, (current) => ({ ...current, approvalSubmissions: remaining.size ? remaining : undefined }))
+      }
+      // 重连可能先释放提交状态，再返回发送失败。仍是原卡片时应给出错误提示。
+      if ((!active || active.token === token) && current?.state.threads[chat.threadId]?.pendingApprovals.includes(approval)) {
+        report(friendlyError(err, t('提交审批失败')))
+      }
       return false
     }
   }
 
-  /** 已处理过退出计划模式的条目，避免本端批准后又按完成通知改一次用户的新选择。 */
+  /** 已处理的退出计划模式条目，避免重放通知后覆盖用户的新选择。 */
   const handledPlanExits = new Set<string>()
   const exitPlanMode = (chat: ChatAddress) => set((state) => {
     const access = leavePlanMode(state.access, chat)
@@ -567,8 +589,15 @@ export const useCodex = create<CodexState>((set, get) => {
     set((state) => {
       const session = state.sessions[key]
       if (!session) return state
-      const next = update(session)
+      let next = update(session)
       if (next === session) return state
+      if (next.state !== session.state && next.approvalSubmissions?.size) {
+        const active = [...next.approvalSubmissions].filter(([id, { threadId }]) =>
+          next.state.threads[threadId]?.pendingApprovals.some((approval) => approval.requestId === id))
+        if (active.length !== next.approvalSubmissions.size) {
+          next = { ...next, approvalSubmissions: active.length ? new Map(active) : undefined }
+        }
+      }
       return { sessions: { ...state.sessions, [key]: next } }
     })
   }
@@ -603,6 +632,7 @@ export const useCodex = create<CodexState>((set, get) => {
 
   /** 切换上下文时清掉各会话残留的草稿占位，别把上一条发送中的气泡带到新会话。 */
   const clearAllDrafts = (): void => {
+    useModels.getState().clearDraftPrefs()
     set((state) => {
       const sessions = { ...state.sessions }
       for (const [key, session] of Object.entries(sessions)) {
@@ -613,6 +643,7 @@ export const useCodex = create<CodexState>((set, get) => {
       return {
         sessions,
         access: resetDraftAccess(state.access),
+        draftAgentExplicit: false,
         composerDraftRevision: state.composerDraftRevision + 1,
       }
     })
@@ -684,11 +715,14 @@ export const useCodex = create<CodexState>((set, get) => {
           scheduleSteerCheck({ targetId, agent, threadId: notification.params.threadId })
         }
       }
-      // 另一端批准了计划时，本端的访问模式选择器同步切回。
+      // 等工具结果确认计划已获批准，再同步访问模式。
       const planExit = completedPlanExit(notification)
-      if (planExit && !handledPlanExits.has(planExit.itemId)) {
-        handledPlanExits.add(planExit.itemId)
-        exitPlanMode({ targetId, agent, threadId: planExit.threadId })
+      if (planExit) {
+        const exitKey = JSON.stringify([key, planExit.threadId, planExit.itemId])
+        if (!handledPlanExits.has(exitKey)) {
+          handledPlanExits.add(exitKey)
+          exitPlanMode({ targetId, agent, threadId: planExit.threadId })
+        }
       }
       // 归档状态存在目标机上：手机或其他窗口归档/恢复后，这里同步移出或刷新列表。
       if (notification.method === 'thread/archived') removeFromThreadLists({ targetId, agent, threadId: notification.params.threadId })
@@ -900,9 +934,11 @@ export const useCodex = create<CodexState>((set, get) => {
         if (state.currentTargetId !== targetId || state.currentThreadId) return state
         const nextAgent = defaultFor(targetId)
         if (state.currentAgent === nextAgent) return state
-        if (state.sending && state.agents[targetId]?.[state.currentAgent]?.state !== 'unavailable') return state
+        const unavailable = state.agents[targetId]?.[state.currentAgent]?.state === 'unavailable'
+        if (state.sending && !unavailable) return state
+        if (state.draftAgentExplicit && !unavailable && agentPrefs(useSettings.getState().settings, targetId, state.currentAgent).enabled) return state
         // 探测切换草稿 Agent 时，清除上一个 Agent 留在输入框里的错误。
-        return { currentAgent: nextAgent, error: null }
+        return { currentAgent: nextAgent, draftAgentExplicit: false, error: null, access: resetDraftAccess(state.access) }
       })
     })()
     probing.set(targetId, task)
@@ -1238,20 +1274,24 @@ export const useCodex = create<CodexState>((set, get) => {
       const clientUserMessageId = pendingUser.id
       // 与上一轮相比换了模型或强度时，在本轮消息前留一行提示（参考 Codex）。
       const models = useModels.getState().lists[session.key]?.models ?? []
-      const modelNote = turnModelNote(session.agent, models, get().sessions[session.key]?.state.threads[threadId], overrides, clientUserMessageId,
+      const view = get().sessions[session.key]?.state.threads[threadId]
+      const config = view?.lastTurnConfig ?? view?.savedConfig
+      const sent = sentModelPrefs(session.agent, models, overrides, config)
+      const confirmed = confirmedModelConfig(sent, overrides, config)
+      const modelNote = turnModelNote(session.agent, models, view, confirmed ?? {}, clientUserMessageId,
         (config) => triggerLabel(resolveSelection(models, { ...EMPTY_PREFS, model: config.model, effort: config.effort })))
       const { turn } = access
         ? await session.rpc.request('turn/start', {
           threadId, input: adaptedInput, ...overrides, ...access, clientUserMessageId,
         })
         : await sendInput(session.rpc, threadId, adaptedInput, overrides, clientUserMessageId)
-      if (modelNote) {
+      if (confirmed) {
         patchSession(session.key, (value) => ({
           ...value,
-          state: noteTurnConfig(value.state, threadId, modelNote.config, modelNote.notice),
+          state: noteTurnConfig(value.state, threadId, confirmed, modelNote?.notice),
         }))
-        useModels.getState().markThreadSent(session.targetId, session.agent, threadId, modelNote.config)
       }
+      useModels.getState().markThreadSent(session.targetId, session.agent, threadId, sent, confirmed)
       // 快速完成的轮次可能在 RPC 回包前已收到事件，不要把它重新标成运行中。
       if (!observed.has(turn.id)) {
         const method = turn.status === 'inProgress' ? 'turn/started' : 'turn/completed'
@@ -1438,7 +1478,8 @@ export const useCodex = create<CodexState>((set, get) => {
   /** 从原会话开出的新会话沿用它的模型与推理强度；overrides 为首轮实际发送的配置。 */
   function inheritThreadPrefs({ targetId, agent, threadId: sourceId }: ChatAddress, threadId: string, overrides?: TurnOverrides) {
     const threads = get().sessions[sessionKey(targetId, agent)]?.state.threads
-    useModels.getState().seedFromHistory(targetId, agent, sourceId, threads?.[sourceId]?.savedConfig)
+    const source = threads?.[sourceId]
+    useModels.getState().seedFromHistory(targetId, agent, sourceId, source?.lastTurnConfig ?? source?.savedConfig)
     const prefs = inheritedModelPrefs(prefsFor(useModels.getState(), targetId, agent, sourceId), overrides)
     // 记下新会话开出时的配置，避免首轮发送前被当成另一端换过模型。
     const saved = threads?.[threadId]?.savedConfig
@@ -1464,6 +1505,7 @@ export const useCodex = create<CodexState>((set, get) => {
     currentCwd: null,
     currentThreadId: null,
     currentAgent: DEFAULT_AGENT,
+    draftAgentExplicit: false,
     threadLists: {},
     sending: false,
     sendingMessage: null,
@@ -1514,6 +1556,11 @@ export const useCodex = create<CodexState>((set, get) => {
         )
       }
       offEvents = [
+        onBackendRestart(() => {
+          for (const session of Object.values(get().sessions)) {
+            if (session.approvalSubmissions) patchSession(session.key, (value) => ({ ...value, approvalSubmissions: undefined }))
+          }
+        }),
         useSettings.subscribe((state, previous) => {
           if (!state.loaded || state.saving) return
           const days = state.settings.general.autoArchiveDays
@@ -1578,9 +1625,9 @@ export const useCodex = create<CodexState>((set, get) => {
             // 链路断过之后 agent 进程可能已经换了，下次操作必须重新 codex.open。
             // 失败冷却也一并清掉：重连后目标环境可能已变化（如刚装好 Agent），应立即重新探测。
             for (const session of Object.values(get().sessions)) {
-              if (session.targetId !== payload.id || (!session.opened && session.openFailedAt == null)) continue
+              if (session.targetId !== payload.id || (!session.opened && session.openFailedAt == null && !session.approvalSubmissions)) continue
               useModels.getState().invalidate(payload.id, session.agent)
-              patchSession(session.key, (value) => ({ ...value, opened: false, openFailedAt: null }))
+              patchSession(session.key, (value) => ({ ...value, opened: false, openFailedAt: null, approvalSubmissions: undefined }))
             }
             return
           }
@@ -1677,14 +1724,16 @@ export const useCodex = create<CodexState>((set, get) => {
         currentThreadId: null,
         openingThread: null,
         currentAgent: agent ?? (targetId ? defaultFor(targetId) : state.currentAgent),
+        draftAgentExplicit: agent !== undefined,
         error: null,
       }))
     },
 
     setDraftAgent: (agent) => {
       set((state) => {
-        if (state.currentThreadId || state.sending || state.currentAgent === agent) return state
-        return { currentAgent: agent, error: null, access: resetDraftAccess(state.access) }
+        if (state.currentThreadId || state.sending) return state
+        if (state.currentAgent === agent) return state.draftAgentExplicit ? state : { draftAgentExplicit: true }
+        return { currentAgent: agent, draftAgentExplicit: true, error: null, access: resetDraftAccess(state.access) }
       })
     },
 
@@ -1858,7 +1907,7 @@ export const useCodex = create<CodexState>((set, get) => {
       }
       report(null)
       // 修订沿用原会话的模型与推理强度。
-      useModels.getState().seedFromHistory(targetId, agent, threadId, view.savedConfig)
+      useModels.getState().seedFromHistory(targetId, agent, threadId, view.lastTurnConfig ?? view.savedConfig)
       useModels.getState().rememberThreadPrefs(targetId, agent, threadId, prefsFor(useModels.getState(), targetId, agent, threadId))
       if (!revert) return resendInBranch(chat, session, itemId, input, { isCurrent, isSessionCurrent, report })
       const overrides = overridesFor(targetId, agent, threadId)
@@ -1918,11 +1967,13 @@ export const useCodex = create<CodexState>((set, get) => {
       let chat = threadId ? { targetId, agent, threadId } : null
       let chatKey = chat ? pendingSendKey(chat) : null
       const mode = options?.mode ?? 'queue'
-      // 模型与推理强度按会话记：已有会话用它自己的选择，草稿用 agent 默认，并在发送时固定到会话上。
+      // 模型与推理强度按会话记：草稿从上次确认发送的设置开始，并能单独修改。
       // 本机没记录过的历史会话，先用会话历史里的配置（如侧边对话、排队等未经过模型选择器的路径）。
-      if (threadId) useModels.getState().seedFromHistory(targetId, agent, threadId, context.sessions[key]?.state.threads[threadId]?.savedConfig)
+      const initialView = threadId ? context.sessions[key]?.state.threads[threadId] : undefined
+      if (threadId) useModels.getState().seedFromHistory(targetId, agent, threadId, initialView?.lastTurnConfig ?? initialView?.savedConfig)
       const usedPrefs = prefsFor(useModels.getState(), targetId, agent, threadId)
-      const overrides = overridesFor(targetId, agent, threadId)
+      const needsModels = !useModels.getState().lists[key]?.models.length && !!(usedPrefs.model || usedPrefs.effort || usedPrefs.fast)
+      let overrides = overridesFor(targetId, agent, threadId, usedPrefs)
       if (threadId) useModels.getState().rememberThreadPrefs(targetId, agent, threadId, usedPrefs)
       const report = (error: string | null) => {
         if (options?.sideKey) {
@@ -1949,7 +2000,6 @@ export const useCodex = create<CodexState>((set, get) => {
         report(t('正在更新该会话，请稍后重试'))
         return false
       }
-      const initialView = threadId ? context.sessions[key]?.state.threads[threadId] : undefined
       const compactionStarting = !!(chatKey && context.compacting[chatKey])
       // 引导不可用时的去向：轮次已结束就按普通消息发送，压缩中、斜杠命令等转入排队。
       const plan = mode === 'steer' && chat ? planSteer({ agent, view: initialView, input, compactionStarting }) : null
@@ -2017,8 +2067,14 @@ export const useCodex = create<CodexState>((set, get) => {
           throw new Error(t('{agent} 配置目录已切换，请重新选择会话再发送', { agent: agentLabel(agent) }))
         }
         if (!threadId) {
+          if (needsModels) {
+            await useModels.getState().load(targetId, agent, session.rpc)
+            overrides = overridesFor(targetId, agent, null, usedPrefs)
+          }
           const created = await startThread(session.rpc, context.currentCwd ? { cwd: context.currentCwd } : {})
           const createdThreadId = created.thread.id
+          const isCurrentDraft = (state: CodexState) => state.currentTargetId === targetId && state.currentCwd === context.currentCwd
+            && !state.currentThreadId && state.access.draftRevision === context.access.draftRevision
           flushDeltas(key)
           set((state) => {
             const value = state.sessions[key]
@@ -2032,7 +2088,12 @@ export const useCodex = create<CodexState>((set, get) => {
               } } } : {}),
             }
           })
-          useModels.getState().rememberThreadPrefs(targetId, agent, createdThreadId, usedPrefs)
+          const modelState = useModels.getState()
+          // 首轮用点击发送时的选择，等建会话期间的改选带到新会话供下一轮使用。
+          const selected = (isCurrentDraft(get()) ? modelState.draftPrefs[agent] : undefined) ?? usedPrefs
+          const saved = get().sessions[key]?.state.threads[createdThreadId]?.savedConfig
+          modelState.rememberThreadPrefs(targetId, agent, createdThreadId,
+            saved ? { ...selected, seen: { model: saved.model, effort: saved.effort } } : selected)
           options?.onThreadCreated?.(createdThreadId)
           threadId = createdThreadId
           chat = { targetId, agent, threadId: createdThreadId }
@@ -2050,11 +2111,9 @@ export const useCodex = create<CodexState>((set, get) => {
           }
           submitting.add(chatKey)
           const current = get()
-          if (
-            current.currentTargetId === targetId && current.currentCwd === context.currentCwd && !current.currentThreadId &&
-            current.access.draftRevision === context.access.draftRevision
-          ) {
-            set({ currentThreadId: createdThreadId, currentAgent: agent, access: resetDraftAccess(current.access) })
+          if (isCurrentDraft(current)) {
+            useModels.getState().clearDraftPrefs()
+            set({ currentThreadId: createdThreadId, currentAgent: agent, draftAgentExplicit: false, access: resetDraftAccess(current.access) })
           }
           // 用户已切走时也要刷新该目标下的项目列表，让新会话出现在侧栏。
           if (!options?.sideKey) refreshThreadListsFor(targetId, agent, createdThreadId, created.thread.cwd || context.currentCwd || undefined)
@@ -2645,17 +2704,8 @@ export const useCodex = create<CodexState>((set, get) => {
       if (side?.threadId) await interruptFor(side.targetId, side.agent, side.threadId)
     },
 
-    respondApproval: (chat, requestId, decision) => {
-      const view = get().sessions[sessionKey(chat.targetId, chat.agent)]?.state.threads[chat.threadId]
-      const approval = view?.pendingApprovals.find((item) => item.requestId === requestId)
-      const plan = approval ? planApproval(view, approval) : null
-      const sent = replyServerRequest(chat, requestId, (approval) => approvalResponse(approval, decision))
-      // 用户批准计划后 Agent 已退出计划模式，服务端不通知客户端，这里同步切回。
-      if (sent && plan && decision !== 'decline') {
-        if (plan.itemId) handledPlanExits.add(plan.itemId)
-        exitPlanMode(chat)
-      }
-    },
+    respondApproval: (chat, requestId, decision) =>
+      replyServerRequest(chat, requestId, (approval) => approvalResponse(approval, decision)),
 
     refreshBackgroundTasks: async (chat) => {
       if (!AGENT_CAPABILITIES[chat.agent].backgroundTasks) return
@@ -2711,9 +2761,8 @@ export const useCodex = create<CodexState>((set, get) => {
       }
     },
 
-    respondUserInput: (chat, requestId, answers) => {
-      replyServerRequest(chat, requestId, (approval) => userAnswerResponse(approval, answers))
-    },
+    respondUserInput: (chat, requestId, answers) =>
+      replyServerRequest(chat, requestId, (approval) => userAnswerResponse(approval, answers)),
 
     renameThread: async (threadId, agent, name) => {
       const targetId = get().currentTargetId

@@ -292,6 +292,7 @@ export default {
   'codex.attach 需要 sinceSeq': 'codex.attach requires sinceSeq',
   'thread.unread.set 需要 threadId 与 unread': 'thread.unread.set requires threadId and unread',
   '有进行中的对话或终端，稍后可再次升级': 'Conversations or terminals are active. Try upgrading again later',
+  '有进行中的对话或终端，或有正在运行的配置，稍后可再次升级': 'Conversations, terminals, or run configurations are active. Try upgrading again later',
   '空闲超时': 'Idle timeout',
   '无法识别的消息': 'Unrecognized message',
   'hello 超时': 'hello timed out',

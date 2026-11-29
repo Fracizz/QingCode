@@ -1,4 +1,4 @@
-import { Check, ChevronDown, ChevronRight, CircleX, Copy, Ellipsis, FileCode, FilePen, FileText, GitCompare, Image, ListChecks, Pencil, Quote, Split, Terminal } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, CircleX, Copy, Ellipsis, FileCode, FilePen, FileText, GitCompare, Image, Layers, ListChecks, Pencil, Quote, Split, Terminal } from 'lucide-react'
 import { backgroundTaskLabel, editUserText, formatReplyTime, formatSkillText, localReplyDay, splitMarkdownBlocks, splitSkillTokens, splitUserText, subscribeToReplyDay, workSummaryLabel, type ItemView, type UserInput, getLocale, t, translateMessage } from '@qn/codex-client'
 import { createContext, memo, useContext, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
@@ -518,7 +518,7 @@ function UserMessage({ item, onQuote, onResend, resendNote }: {
         </div>}
         {hasBody && <div className={`whitespace-pre-wrap break-words${long && !expanded ? ' line-clamp-8' : ''}`}>
           {parsed.skills.length > 0 ? splitSkillTokens(body, parsed.skills.map((name) => ({ name }))).map(({ skill, text }, index) =>
-            skill ? <span key={index} className="qn-user-skill">{text}</span> : text) : body}
+            skill ? <code key={index} className="qn-user-skill">{text}</code> : text) : body}
         </div>}
         {long && (
           <button type="button" className="qn-fold-toggle" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>
@@ -642,7 +642,7 @@ export function MessageItem({
       const longSummary = item.summary.length > 80 || item.summary.includes('\n')
       const body = item.result || (longSummary ? item.summary : '')
       const header = <>
-        <ListChecks size={14} className="shrink-0" aria-hidden />
+        <Layers size={14} className="shrink-0" aria-hidden />
         <span className={`min-w-0 flex-1 wrap-anywhere line-clamp-2${item.result ? ' group-open:line-clamp-none' : ''}`}>
           {item.summary ? `${label} · ${item.summary}` : label}
         </span>
@@ -665,7 +665,7 @@ export function MessageItem({
     }
     case 'subagent':
       return (
-        <SubagentDetails item={item} renderItem={(child, showDots) => (
+        <SubagentDetails item={item} Markdown={Markdown} renderItem={(child, showDots) => (
           <FileActionsContext.Provider key={child.id} value={null}><MessageItem item={child} showStreamingDots={showDots} /></FileActionsContext.Provider>
         )} />
       )

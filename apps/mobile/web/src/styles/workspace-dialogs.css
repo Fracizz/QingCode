@@ -1,0 +1,22 @@
+/* 深色系弹层把卡片底色抬亮一档，左滑行面也随卡片使用同一实色。 */
+:root:not([data-theme="light"]) .qn-dialog:not([data-placement="full"]) .qn-dialog-panel {
+  --color-qn-card: color-mix(in srgb, var(--color-qn-text) 5%, var(--color-qn-panel));
+}
+.qn-dialog:not([data-placement="full"]) :is(.qn-list-row + .qn-list-row, .qn-thread-row + .qn-thread-row, .qn-sortable-item + .qn-sortable-item) {
+  border-top-color: color-mix(in srgb, var(--color-qn-text) 7%, transparent);
+}
+/* 当前会话整行高亮（含右侧“更多”按钮列），不只是左边的内容区。 */
+.qn-thread-row:has(.qn-thread-content[aria-current="true"]) { background: var(--color-qn-card-highlight); }
+.qn-dialog:not([data-placement="full"]) :is(.qn-list-row[aria-current="true"], .qn-thread-row:has(.qn-thread-content[aria-current="true"])) {
+  background: color-mix(in srgb, var(--color-qn-text) 11%, var(--color-qn-panel));
+}
+
+/* 会话正文和归档按钮重叠，选中行需要实色盖住后面的归档操作。 */
+:root:not([data-theme="light"]) .qn-thread-row:has(.qn-thread-content[aria-current="true"]) {
+  --qn-thread-selected: color-mix(in srgb, var(--color-qn-accent) 9%, var(--color-qn-card));
+  background: var(--qn-thread-selected);
+}
+
+:where(:root:not([data-theme="light"])) .qn-thread-content[aria-current="true"] {
+  background: var(--qn-thread-selected);
+}

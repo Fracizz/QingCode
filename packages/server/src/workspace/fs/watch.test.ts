@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import type { FsChangedEvt } from '@qn/protocol'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WorkspaceError } from '../registry'
 import { fsHandlers } from './index'
 import { cleanupAll, fakeCtx, tempDir, waitFor, type FakeCtx } from './testUtils'
@@ -56,6 +56,27 @@ describe('fs.watch', () => {
     fs.writeFileSync(path.join(dir, 'd.txt'), 'w')
     await new Promise((resolve) => setTimeout(resolve, 300))
     expect(changedEvents(fake)).toHaveLength(before)
+  })
+
+  it('全量替换取消尚未完成的监听登记', async () => {
+    const fake = fakeCtx()
+    const dir = tempDir()
+    await Promise.all([watch({ paths: [dir] }, fake.ctx), watch({ paths: [] }, fake.ctx)])
+    fs.writeFileSync(path.join(dir, 'after-replace.txt'), 'x')
+    await new Promise((resolve) => setTimeout(resolve, 350))
+    expect(changedEvents(fake)).toHaveLength(0)
+  })
+
+  it('连接断开后，尚未完成的监听登记不会再推送变化', async () => {
+    const fake = fakeCtx()
+    const emit = vi.spyOn(fake.ctx, 'emit')
+    const dir = tempDir()
+    const opening = watch({ paths: [dir] }, fake.ctx)
+    fake.close()
+    await opening
+    fs.writeFileSync(path.join(dir, 'after-close.txt'), 'x')
+    await new Promise((resolve) => setTimeout(resolve, 350))
+    expect(emit).not.toHaveBeenCalled()
   })
 
   it('超过 500 个路径时截断并记日志', async () => {

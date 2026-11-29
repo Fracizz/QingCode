@@ -3,6 +3,7 @@ import type { ItemView } from '@qn/codex-client'
 import { act, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
+import { subscribeOpen } from '../features/workspace/openers'
 import { LoadingIcon } from './LoadingIcon'
 import { MessageItem, ToolGroup, TurnProgress, TurnStopped, WorkGroup } from './MessageItem'
 
@@ -83,20 +84,20 @@ it('用户消息在原文位置显示技能，兼容缺少位置的旧消息', a
   const render = (text: string, skills?: string[]) => act(() => root.render(
     <MessageItem item={{ kind: 'user', id: 'user', text, skills }} />,
   ))
-  const labels = () => [...host.querySelectorAll('.qn-user-skill')].map((label) => label.textContent)
+  const labels = () => [...host.querySelectorAll('code.qn-user-skill')].map((label) => label.textContent)
   const body = () => host.querySelector('.bg-qn-bubble')?.textContent
   try {
     await render('/commit-push all')
-    expect(labels()).toEqual(['/commit-push '])
+    expect(labels()).toEqual(['/commit-push'])
     expect(body()).toBe('/commit-push all')
     await render('检查 /review，再用 /pdf 和 /review 细看', ['pdf', 'review'])
-    expect(labels()).toEqual(['/pdf ', '/review '])
+    expect(labels()).toEqual(['/pdf', '/review'])
     expect(body()).toBe('检查 /review，再用 /pdf 和 /review 细看')
     await render('/review /pdf /pdf 检查后用 /review')
-    expect(labels()).toEqual(['/pdf ', '/review'])
+    expect(labels()).toEqual(['/pdf', '/review'])
     expect(body()).toBe('/pdf 检查后用 /review')
     await render('继续检查', ['pdf', 'review'])
-    expect(labels()).toEqual(['/pdf ', '/review '])
+    expect(labels()).toEqual(['/pdf', '/review'])
     expect(body()).toBe('/pdf /review 继续检查')
     await render('', ['pdf'])
     expect(labels()).toEqual(['/pdf'])
@@ -118,6 +119,45 @@ it('收到无效的发送时间时仍显示用户消息', async () => {
     expect(host.querySelector('time')).toBeNull()
   } finally {
     await act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
+it('已发送消息用短标签打开目标机文件和原图，保留完整名称', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const opened = vi.fn()
+  const stopListening = subscribeOpen(opened)
+  const prototype = HTMLDialogElement.prototype
+  const showModal = Object.getOwnPropertyDescriptor(prototype, 'showModal')
+  Object.defineProperty(prototype, 'showModal', { configurable: true, value(this: HTMLDialogElement) { this.open = true } })
+  const file = 'very-long-report-file-name.log'
+  const image = 'very-long-screenshot-file-name.png'
+  const path = '/remote/uploads/random-prefix.log'
+  const src = 'data:image/png;base64,AA=='
+  const text = `检查 [${file}] 和 [${image}]，保留 [普通文本]\n\n附图编号（按本条消息中图片的先后顺序）：\n1. [${image}]\n\n附件文件（请按需读取）：\n- ${file}: ${path}`
+  try {
+    await act(() => root.render(<MessageItem item={{ kind: 'user', id: 'user', text, images: [src] }}
+      attachmentContext={{ targetId: 'ssh', cwd: '/remote/project' }} />))
+    const body = host.querySelector('.bg-qn-bubble')!
+    const fileLink = body.querySelector<HTMLButtonElement>(`button[title="${file}"]`)!
+    const imageLink = body.querySelector<HTMLButtonElement>(`button[title="${image}"]`)!
+    expect(fileLink.textContent).toMatch(/….*\.log\]$/)
+    expect(imageLink.textContent).toMatch(/….*\.png\]$/)
+    expect(body.textContent).toContain('[普通文本]')
+    await act(() => fileLink.click())
+    expect(opened).toHaveBeenCalledWith({ kind: 'file', targetId: 'ssh', path })
+    await act(() => imageLink.click())
+    expect(host.querySelector('dialog[open] img')?.getAttribute('src')).toBe(src)
+  } finally {
+    // jsdom 没有实现 close()，先复位 open，避免卸载时调用。
+    host.querySelector('dialog')?.removeAttribute('open')
+    await act(() => root.unmount())
+    if (showModal) Object.defineProperty(prototype, 'showModal', showModal)
+    else Reflect.deleteProperty(prototype, 'showModal')
+    stopListening()
+    host.remove()
     vi.unstubAllGlobals()
   }
 })

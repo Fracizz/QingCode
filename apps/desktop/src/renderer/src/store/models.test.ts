@@ -20,29 +20,34 @@ describe('按会话记模型与推理强度', () => {
     useModels.setState({
       lists: { [sessionKey('local', 'codex')]: { models: [option('a', ['low', 'high'], true), option('b', ['medium', 'high'])], loading: false, error: null } },
       prefs: {},
+      draftPrefs: {},
       threadPrefs: {},
     })
   })
 
-  it('最后一次手动修改作为新会话默认，不改其他已记录的会话', () => {
-    const { setPrefs } = useModels.getState()
+  it('手动改选只影响自己的会话或草稿，确认发送后才成为新会话默认', () => {
+    const { setPrefs, clearDraftPrefs, markThreadSent } = useModels.getState()
     setPrefs('codex', { model: 'b', effort: 'high' }, { targetId: 'local', threadId: 't1' })
+    expect(prefsFor(useModels.getState(), 'local', 'codex', null)).toEqual(EMPTY_PREFS)
     setPrefs('codex', { effort: 'low' }, { targetId: 'local', threadId: null })
 
     const state = useModels.getState()
     expect(prefsFor(state, 'local', 'codex', 't1')).toEqual({ model: 'b', effort: 'high', fast: false })
-    expect(prefsFor(state, 'local', 'codex', null)).toEqual({ ...EMPTY_PREFS, model: 'b', effort: 'low' })
+    expect(prefsFor(state, 'local', 'codex', null)).toEqual({ ...EMPTY_PREFS, effort: 'low' })
     expect(overridesFor('local', 'codex', 't1')).toMatchObject({ model: 'b', effort: 'high' })
-    // 在会话里改选后，新会话沿用该会话改完后的模型与强度。
     setPrefs('codex', { effort: 'medium' }, { targetId: 'local', threadId: 't1' })
-    expect(overridesFor('local', 'codex', null)).toMatchObject({ model: 'b', effort: 'medium' })
+    markThreadSent('local', 'codex', 't1', { model: 'b', effort: 'high', fast: false }, { model: 'b', effort: 'high' })
+    expect(overridesFor('local', 'codex', 't1')).toMatchObject({ model: 'b', effort: 'medium' })
+    expect(overridesFor('local', 'codex', null)).toMatchObject({ model: 'a', effort: 'low' })
+    clearDraftPrefs()
+    expect(overridesFor('local', 'codex', null)).toMatchObject({ model: 'b', effort: 'high' })
   })
 
   it('发送时固定到会话后，再改默认不影响已有会话', () => {
-    const { setPrefs, rememberThreadPrefs } = useModels.getState()
-    setPrefs('codex', { model: 'b', effort: 'medium' })
+    const { markThreadSent, rememberThreadPrefs } = useModels.getState()
+    markThreadSent('codex-host', 'codex', 't0', { model: 'b', effort: 'medium', fast: false })
     rememberThreadPrefs('local', 'codex', 't1', prefsFor(useModels.getState(), 'local', 'codex', 't1'))
-    setPrefs('codex', { model: 'a', effort: 'high' })
+    markThreadSent('local', 'codex', 't2', { model: 'a', effort: 'high', fast: false })
 
     expect(overridesFor('local', 'codex', 't1')).toMatchObject({ model: 'b', effort: 'medium' })
     expect(useModels.getState().threadPrefs[threadPrefsKey('local', 'codex', 't1')]).toEqual({ model: 'b', effort: 'medium', fast: false })
@@ -55,8 +60,8 @@ describe('按会话记模型与推理强度', () => {
   })
 
   it('历史会话没有本机记录时沿用会话历史里的配置，已有本机选择不覆盖', () => {
-    const { seedFromHistory, setPrefs } = useModels.getState()
-    setPrefs('codex', { model: 'a', effort: 'low', fast: true })
+    const { seedFromHistory, setPrefs, markThreadSent } = useModels.getState()
+    markThreadSent('local', 'codex', 't0', { model: 'a', effort: 'low', fast: true })
     seedFromHistory('local', 'codex', 'old', { model: 'b', effort: 'high' })
     expect(prefsFor(useModels.getState(), 'local', 'codex', 'old')).toMatchObject({ model: 'b', effort: 'high', fast: true })
 
@@ -66,8 +71,8 @@ describe('按会话记模型与推理强度', () => {
   })
 
   it('Claude 历史的完整模型 ID 对应到别名，强度缺失时沿用默认；对不上或列表未就绪时不落记录', () => {
-    const { seedFromHistory, setPrefs } = useModels.getState()
-    setPrefs('claude', { effort: 'xhigh' })
+    const { seedFromHistory, markThreadSent } = useModels.getState()
+    markThreadSent('local', 'claude', 't0', { ...EMPTY_PREFS, effort: 'xhigh' })
     seedFromHistory('local', 'claude', 'early', { model: 'claude-opus-5-5', effort: null })
     expect(useModels.getState().threadPrefs).toEqual({})
 

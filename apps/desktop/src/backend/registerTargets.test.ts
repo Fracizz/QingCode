@@ -8,14 +8,14 @@ import { backendConfig } from './config'
 import { connectDirectTarget } from './directTarget'
 import { registerTargetMethods } from './registerTargets'
 import { BackendRouter, type WirePort } from './router'
-import { loadSecret, saveSecret } from './secretStore'
+import { loadSecret, updateSecret } from './secretStore'
 import { connectSshTarget, runRemoteServerCommands } from './sshTarget'
 import { readTargets, writeTargets } from './targetStore'
 
 vi.mock('./sshTarget', () => ({ connectSshTarget: vi.fn(), runRemoteServerCommands: vi.fn(), testSshTarget: vi.fn() }))
 vi.mock('./directTarget', () => ({ connectDirectTarget: vi.fn() }))
 vi.mock('./secretStore', async (importOriginal) => ({
-  ...await importOriginal<typeof import('./secretStore')>(), loadSecret: vi.fn(), saveSecret: vi.fn(),
+  ...await importOriginal<typeof import('./secretStore')>(), loadSecret: vi.fn(), updateSecret: vi.fn(),
 }))
 
 class FakePort implements WirePort {
@@ -113,10 +113,14 @@ describe('registerTargetMethods', () => {
     const remote = vi.mocked(runRemoteServerCommands)
     const direct = vi.mocked(connectDirectTarget)
     const load = vi.mocked(loadSecret)
-    const save = vi.mocked(saveSecret)
+    const save = vi.mocked(updateSecret)
     let saved: SavedSecret = { password: 'saved-password' }
     load.mockImplementation(async () => saved)
-    save.mockImplementation(async (_id, value) => { saved = value })
+    save.mockImplementation(async (_id, update) => {
+      const previous = saved
+      saved = update(previous) ?? {}
+      return previous
+    })
     remote.mockImplementation(async (_context, commands) => {
       const results: Array<Record<string, unknown>> = []
       for (const command of commands) {

@@ -103,7 +103,7 @@ function ChoiceRow<T extends string | boolean | number>({
       {open && createPortal(
         <Dialog title={title} onClose={() => setOpen(false)}>
           {hint && <p className="qn-select-hint">{hint}</p>}
-          <div role="radiogroup" aria-label={title}>
+          <div className="qn-sheet-options" role="radiogroup" aria-label={title}>
             {options.map((option) => (
               <button type="button" role="radio" key={String(option.value)} className="qn-select-option"
                 aria-checked={option.value === value}

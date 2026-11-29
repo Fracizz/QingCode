@@ -4,7 +4,8 @@ import path from 'node:path'
 import type { FsReadResult, FsStat } from '@qn/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WorkspaceError } from '../registry'
-import { findWorkspaceHandler } from '../index'
+import { createWorkspaceHandlers } from '../index'
+import { RunManager } from '../run/manager'
 import { fsHandlers } from './index'
 import { encodeText } from './encoding'
 import { MAX_UTF8_READ_BYTES } from './logic'
@@ -31,6 +32,7 @@ afterEach(() => cleanupAll())
 
 describe('处理函数登记', () => {
   it('所有 fs.* 方法都能经 workspace 分发找到', () => {
+    const handlers = createWorkspaceHandlers(new RunManager())
     const methods = [
       'fs.stat',
       'fs.read',
@@ -43,7 +45,7 @@ describe('处理函数登记', () => {
       'fs.searchCancel',
       'fs.watch',
     ]
-    for (const method of methods) expect(findWorkspaceHandler(method)).toBeTypeOf('function')
+    for (const method of methods) expect(handlers.get(method)).toBeTypeOf('function')
   })
 })
 

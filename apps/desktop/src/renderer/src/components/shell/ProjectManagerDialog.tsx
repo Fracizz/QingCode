@@ -76,7 +76,7 @@ function TargetProjects({ target }: { target: Target }) {
       <ErrorNote message={error} onRetry={() => void load(target.id)} />
       {loading && projects.length === 0 ? <div className="py-2"><Spinner label={t('加载中…')} /></div> : (
         projects.length === 0 && !error ? <p className="py-1 text-ui text-qn-muted">{t('暂无项目。')}</p> : (
-          <ul className="divide-y divide-qn-border rounded-lg border border-qn-border">
+          <ul className="divide-y divide-qn-border rounded-lg bg-qn-inset">
             {projects.map((project, index) => {
               const isPinned = pinned.includes(project.id)
               const previous = projects[index - 1]

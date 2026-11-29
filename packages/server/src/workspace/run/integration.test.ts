@@ -1,7 +1,8 @@
+import { ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { RunDataEvt, RunExitEvt } from './types'
 import type { WorkspaceContext } from '../registry'
 import { RunManager } from './manager'
@@ -56,8 +57,56 @@ beforeAll(() => {
 })
 
 afterAll(async () => {
-  await manager.stopAll()
+  await manager.shutdown()
   fs.rmSync(dir, { recursive: true, force: true })
+})
+
+it('工作目录检查期间计入正在启动，关停时不会再派生进程', async () => {
+  const spawnProcess = vi.fn(() => { throw new Error('关停后不应派生进程') })
+  const closing = new RunManager({ spawn: spawnProcess })
+  const starting = closing.start({ cwd: dir, task: { type: 'command', target: 'echo x' } })
+  expect(closing.activeCount()).toBe(1)
+  await closing.shutdown()
+  await expect(starting).rejects.toThrow('daemon 正在退出')
+  expect(closing.activeCount()).toBe(0)
+  expect(spawnProcess).not.toHaveBeenCalled()
+})
+
+it('Windows 关停会清理尚未发出 spawn 事件的进程，taskkill 有等待上限', async () => {
+  const child = new ChildProcess()
+  const killer = new ChildProcess()
+  Object.defineProperty(child, 'pid', { value: 42 })
+  const childKill = vi.spyOn(child, 'kill').mockReturnValue(true)
+  const killerKill = vi.spyOn(killer, 'kill').mockReturnValue(true)
+  let spawned!: () => void
+  const spawning = new Promise<void>((resolve) => { spawned = resolve })
+  const spawnProcess = vi.fn((file: string) => {
+    if (file === 'taskkill') return killer
+    spawned()
+    return child
+  })
+  const closing = new RunManager({ platform: 'win32', spawn: spawnProcess })
+  const starting = closing.start({ cwd: dir, task: { type: 'command', target: 'echo x' } })
+  await spawning
+  expect(closing.activeCount()).toBe(1)
+
+  vi.useFakeTimers()
+  try {
+    const shutdown = closing.shutdown()
+    expect(closing.shutdown()).toBe(shutdown)
+    child.emit('spawn')
+    await expect(starting).rejects.toThrow('daemon 正在退出')
+    expect(spawnProcess).toHaveBeenLastCalledWith('taskkill', ['/T', '/F', '/PID', '42'], {
+      stdio: 'ignore', windowsHide: true,
+    })
+    expect(childKill).not.toHaveBeenCalled()
+    await vi.runAllTimersAsync()
+    await shutdown
+    expect(killerKill).toHaveBeenCalledOnce()
+    expect(childKill).toHaveBeenCalledOnce()
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 describe.runIf(isWindows)('RunManager（Windows）', () => {

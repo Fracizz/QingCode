@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AgentKind } from '@qn/protocol'
-import type { AgentHost } from '../codexHost'
+import type { AgentHost } from '../agentHost'
 import { ScheduleRunner } from './runner'
 
 const agents = ['codex', 'claude', 'pi'] as const

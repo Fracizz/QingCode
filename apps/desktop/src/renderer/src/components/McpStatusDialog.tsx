@@ -24,7 +24,7 @@ export function McpStatusDialog({ agent, threadId, rpc, onClose }: {
   }, [rpc, agent, threadId])
 
   return (
-    <Modal borderless title={t('MCP 服务状态')} onClose={onClose}>
+    <Modal title={t('MCP 服务状态')} onClose={onClose}>
       {error ? <p role="alert" className="text-ui text-qn-danger">{error}</p> : servers === undefined ? (
         <p role="status" className="flex items-center gap-2 text-ui text-qn-muted"><LoadingIcon />{t('正在读取 MCP 服务状态…')}</p>
       ) : !servers?.length ? (

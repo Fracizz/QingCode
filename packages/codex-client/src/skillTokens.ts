@@ -23,13 +23,36 @@ export function hasSkillToken(text: string, name: string): boolean {
   return Boolean(name) && tokenPattern(name).test(text)
 }
 
-/** 标出技能和紧随的一个分隔空格，供输入框及消息气泡上色；拼接后仍是原文。 */
+/** 标出技能名，分隔空白保留在标记外，拼接后仍是原文。 */
 export function splitSkillTokens(text: string, skills: readonly { name: string }[]): { text: string; skill: boolean }[] {
   const tokens = new Set(skills.filter((skill) => skill.name).map((skill) => `/${skill.name}`))
-  return (text.match(/\S+ ?|\s+/g) ?? []).map((part) => ({
-    text: part,
-    skill: tokens.has(part.endsWith(' ') ? part.slice(0, -1) : part),
-  }))
+  const parts: { text: string; skill: boolean }[] = []
+  let offset = 0
+  if (tokens.size) {
+    for (const { 0: token, index } of text.matchAll(/\S+/g)) {
+      if (!tokens.has(token)) continue
+      if (offset < index) parts.push({ text: text.slice(offset, index), skill: false })
+      parts.push({ text: token, skill: true })
+      offset = index + token.length
+    }
+  }
+  if (offset < text.length) parts.push({ text: text.slice(offset), skill: false })
+  return parts
+}
+
+type ComposerToken = { text: string; kind: 'attachment' | 'skill' | 'text' }
+
+export function splitComposerTokens(text: string, attachments: RegExp | null, skills: readonly { name: string }[]) {
+  const segments = attachments ? text.split(attachments) : [text]
+  return segments.flatMap<ComposerToken>((part, index) => {
+    if (index % 2) return [{ text: part, kind: 'attachment' }]
+    const tokens = splitSkillTokens(part, skills)
+    return tokens.map(({ text, skill }, position) => {
+      // 拆开附件之后仍按完整草稿里的分隔符识别技能，紧挨着附件的片段不视作技能。
+      const touchesAttachment = (index > 0 && position === 0) || (index < segments.length - 1 && position === tokens.length - 1)
+      return { text, kind: skill && !touchesAttachment ? 'skill' : 'text' }
+    })
+  })
 }
 
 /**

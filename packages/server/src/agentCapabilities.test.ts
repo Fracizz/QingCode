@@ -5,7 +5,7 @@
 import { AGENT_CAPABILITIES, type AgentCapabilities, type ServerMessage } from '@qn/protocol'
 import { describe, expect, it } from 'vitest'
 import { ClaudeBridge } from './claude/bridge'
-import type { AgentHost, AgentHostHub } from './codexHost'
+import type { AgentHost, AgentHostHub } from './agentHost'
 import { createPiHost } from './pi/host'
 
 const METHODS: Partial<Record<keyof AgentCapabilities, string>> = {

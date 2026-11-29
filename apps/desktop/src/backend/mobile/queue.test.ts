@@ -15,6 +15,7 @@ function item(id: string): RelayItem {
 
 const reply = (turnId: string, status = 'inProgress') => ({ id: 'x', result: { turn: { id: turnId, status } } })
 const completed = (turnId: string, status = 'completed') => ({ method: 'turn/completed', params: { threadId: 't1', turn: { id: turnId, status } } })
+const started = (turnId: string) => ({ method: 'turn/started', params: { threadId: 't1', turn: { id: turnId } } })
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 function setup(send: (request: RelayRequest, signal: AbortSignal) => Promise<unknown>) {
@@ -24,6 +25,46 @@ function setup(send: (request: RelayRequest, signal: AbortSignal) => Promise<unk
 }
 
 describe('锁屏排队代发', () => {
+  it.each(['completed', 'failed', 'interrupted'])('交接前已收到同一轮的 %s 事件时沿用该结果', async (status) => {
+    const send = vi.fn(async () => reply('next'))
+    const { relay } = setup(send)
+    relay.onNotification('local', 'claude', completed('previous', status), 4)
+    relay.put('phone', address, item('a'), true, 'previous')
+    await flush()
+    const expected = status === 'completed' ? { sentIds: ['a'] } : { sentIds: [], error: RELAY_TURN_FAILED }
+    await expect(relay.take('phone')).resolves.toEqual([{ ...address, ...expected }])
+  })
+
+  it('较新的活动轮次优先，回放和旧轮结束不会提前触发代发', async () => {
+    const send = vi.fn(async () => reply('next'))
+    const { relay } = setup(send)
+    relay.onNotification('local', 'claude', completed('previous'), 4)
+    relay.onNotification('local', 'claude', started('current'), 5)
+    relay.onNotification('local', 'claude', completed('previous'), 4)
+    relay.put('phone', address, item('a'), true, 'previous')
+    relay.onNotification('local', 'claude', completed('previous'), 6)
+    await flush()
+    expect(send).not.toHaveBeenCalled()
+    relay.onNotification('local', 'claude', completed('current'), 7)
+    await flush()
+    await expect(relay.take('phone')).resolves.toEqual([{ ...address, sentIds: ['a'] }])
+  })
+
+  it('旧手机没有轮次 ID 或目标连接已重启时继续等待新事件', async () => {
+    const send = vi.fn(async () => reply('next'))
+    const { relay } = setup(send)
+    relay.onNotification('local', 'claude', completed('previous'), 10)
+    relay.put('old-phone', address, item('a'), true)
+    relay.clearObservedTurns('local')
+    relay.put('phone', address, item('b'), true, 'previous')
+    await flush()
+    expect(send).not.toHaveBeenCalled()
+    await expect(relay.take('old-phone')).resolves.toEqual([{ ...address, sentIds: [] }])
+    relay.onNotification('local', 'claude', completed('previous'), 1)
+    await flush()
+    await expect(relay.take('phone')).resolves.toEqual([{ ...address, sentIds: ['b'] }])
+  })
+
   it('当前一轮结束后才依次发送，收回时返回已发出的消息', async () => {
     const sent: string[] = []
     let turn = 0
@@ -65,6 +106,20 @@ describe('锁屏排队代发', () => {
     await flush()
     await flush()
     expect(sent).toEqual(['a', 'b'])
+  })
+
+  it('收回多个会话时按各会话最后一次发送确认的顺序返回', async () => {
+    const { relay } = setup(async () => reply('turn-1', 'completed'))
+    const another = { ...address, threadId: 't2' }
+    relay.put('phone', address, item('first-lane'), true)
+    relay.put('phone', another, item('first-confirmed'), false)
+    await flush()
+    relay.onNotification('local', 'claude', completed('earlier'))
+    await flush()
+    await expect(relay.take('phone')).resolves.toEqual([
+      { ...another, sentIds: ['first-confirmed'] },
+      { ...address, sentIds: ['first-lane'] },
+    ])
   })
 
   it('上一轮失败或被中断时暂停，发送超时标记为未确认', async () => {
@@ -130,6 +185,7 @@ describe('锁屏排队代发', () => {
   it('只接受发送一轮所需的参数', () => {
     const valid = { ...address, id: 'a', running: true, request: item('a').request }
     expect(parseRelayPut(valid)).toEqual({ address, item: item('a'), running: true })
+    expect(parseRelayPut({ ...valid, activeTurnId: 'previous' })).toMatchObject({ activeTurnId: 'previous' })
     expect(parseRelayPut({ ...valid, request: { ...valid.request, method: 'server.req' } })).toBeNull()
     expect(parseRelayPut({ ...valid, threadId: 'other' })).toBeNull()
     expect(parseRelayPut({ ...valid, request: { method: 'codex.send', params: { ...valid.request.params, targetId: 'remote' } } })).toBeNull()

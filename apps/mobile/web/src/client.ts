@@ -1,5 +1,5 @@
 // 手机网关调用适配：把 §9.2 的 /rpc、/pair、/probe、/events 映射到 T12 原生桥方法。
-import { t } from '@qn/codex-client'
+import { t, type MobileRpcMethod, type MobileServerRequest } from '@qn/codex-client'
 import { createMockPort } from './mock'
 import {
   getWindowNativePort,
@@ -16,7 +16,6 @@ import type {
   ConnectionDraft,
   PairResult,
   ProbeResult,
-  RpcMethod,
 } from './types'
 
 type JsonRecord = Record<string, unknown>
@@ -57,19 +56,17 @@ export interface StreamMessageHandler {
 export interface Gateway {
   probe(host: string, port: number): Promise<ProbeResult>
   pair(draft: ConnectionDraft, deviceName: string): Promise<PairResult>
-  rpc<T>(
-    conn: Connection,
-    method: RpcMethod,
-    params?: unknown,
-    agent?: AgentKind,
-    timeoutMs?: number,
-  ): Promise<T>
+  rpc<T>(conn: Connection, method: MobileRpcMethod, params?: unknown, agent?: AgentKind, timeoutMs?: number): Promise<T>
   openEvents(conn: Connection): Promise<string>
   closeEvents(stream: string): Promise<void>
   readClipboard(): Promise<string>
   storageGet(key: string): Promise<string | null>
   storageSet(key: string, value: string | null): Promise<void>
   onStream(cb: StreamMessageHandler): () => void
+}
+
+export function serverRpc<T>(conn: Connection, request: MobileServerRequest): Promise<T> {
+  return getGateway().rpc<T>(conn, 'server.req', request)
 }
 
 type NativeCaller = {
@@ -104,7 +101,7 @@ export class GatewayClient implements Gateway {
 
   async rpc<T>(
     conn: Connection,
-    method: RpcMethod,
+    method: MobileRpcMethod,
     params: unknown = {},
     agent?: AgentKind,
     timeoutMs?: number,

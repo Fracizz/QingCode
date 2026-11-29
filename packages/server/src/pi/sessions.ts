@@ -5,7 +5,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { asRecord, scalarText, type Json, type SessionMeta } from '../claude/v2'
+import { asRecord, scalarText, type Json, type SessionMeta } from '../agentV2'
 import { piUserText } from './userText'
 
 export interface PiSessionInfo {

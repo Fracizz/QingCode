@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { historyModelPrefs, inheritedModelPrefs, matchModelOption, reconcileThreadPrefs, sameModelConfig, turnModelNote, type ModelOptionLike } from './threadModel'
+import { modelOverridesFor, toModelOptions } from './modelSelection'
+import { confirmedModelConfig, historyModelPrefs, inheritedModelPrefs, matchModelOption, reconcileThreadPrefs, sameModelConfig, sentModelPrefs, turnModelNote, type ModelOptionLike } from './threadModel'
 
 const option = (model: string, extra: Partial<ModelOptionLike> = {}): ModelOptionLike => ({
   model, isDefault: false, efforts: [{ value: 'low' }, { value: 'high' }], defaultEffort: 'low', serviceTiers: [], ...extra,
@@ -53,6 +54,38 @@ describe('会话模型配置', () => {
     expect(inheritedModelPrefs(source)).toEqual({ model: 'gpt-big', effort: 'high', fast: true })
     expect(inheritedModelPrefs(source, { model: 'gpt-small', effort: 'low', serviceTier: null }))
       .toEqual({ model: 'gpt-small', effort: 'low', fast: false })
+  })
+
+  it('从发送参数和已知的会话配置恢复模型、思考档位和快速档', () => {
+    const current = { model: 'gpt-big', effort: 'low', serviceTier: 'priority' }
+    expect(sentModelPrefs('codex', codex, { effort: 'high' }, current))
+      .toEqual({ model: 'gpt-big', effort: 'high', fast: true })
+    expect(sentModelPrefs('codex', codex, { model: 'gpt-small', effort: 'low', serviceTier: null }, current))
+      .toEqual({ model: 'gpt-small', effort: 'low', fast: false })
+    expect(sentModelPrefs('claude', claude, { effort: 'high' }, { model: 'claude-opus-5-5', effort: null }))
+      .toEqual({ model: 'opus', effort: 'high', fast: false })
+    expect(sentModelPrefs('pi', [], {})).toEqual({ model: null, effort: null, fast: false })
+  })
+
+  it('两端按相同规则生成发送参数，并仅在显式改选时记下配置', () => {
+    const models = toModelOptions({ data: [{
+      id: 'm', isDefault: true, inputModalities: ['text'],
+      supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }],
+      defaultReasoningEffort: 'low',
+      serviceTiers: [{ id: 'priority', name: 'Fast' }],
+    }] })
+    expect(models[0]?.imageInput).toBe(false)
+    const prefs = { model: null, effort: 'high', fast: true }
+    expect(modelOverridesFor('codex', models, prefs)).toEqual({ model: 'm', effort: 'high', serviceTier: 'priority' })
+    expect(modelOverridesFor('claude', models, prefs)).toEqual({ effort: 'high' })
+    expect(modelOverridesFor('pi', [], prefs)).toEqual({})
+
+    const current = { model: 'm', effort: 'low', serviceTier: 'priority' }
+    const overrides = { effort: 'high', serviceTier: null }
+    const sent = sentModelPrefs('codex', models, overrides, current)
+    expect(confirmedModelConfig(sent, overrides, current)).toEqual({ model: 'm', effort: 'high', serviceTier: null })
+    expect(confirmedModelConfig(sent, { effort: 'high' }, current)?.serviceTier).toBe('priority')
+    expect(confirmedModelConfig(sent, {}, current)).toBeUndefined()
   })
 
   it('换了模型或强度才生成提示，首轮或未显式指定模型时不提示', () => {

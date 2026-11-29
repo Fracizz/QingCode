@@ -101,7 +101,7 @@ export function QuickOpen({
           onKeyDown={onKeyDown}
         />
         <ErrorNote message={search.error} />
-        <div className="qn-scroll max-h-[360px] overflow-y-auto rounded-lg border border-qn-border bg-qn-inset" role="listbox" aria-label={t('匹配文件')}>
+        <div className="qn-scroll max-h-[360px] overflow-y-auto rounded-lg bg-qn-inset" role="listbox" aria-label={t('匹配文件')}>
           {ranked.length === 0 && (
             <EmptyState>
               {query.trim() === ''

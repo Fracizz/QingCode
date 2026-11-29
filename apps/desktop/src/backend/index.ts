@@ -10,9 +10,9 @@ import {
   removeTarget,
   upsertDirectTarget,
   upsertTarget,
-  writeTargets,
+  withTargetMutation,
 } from './targetStore'
-import { loadSecret, removeSecret, saveSecret } from './secretStore'
+import { loadSecret, removeSecret, updateSecret } from './secretStore'
 import { isDirectInput, validateDirectInput } from './directInput'
 import { validateTargetInput } from './targetInput'
 import { registerDataMethods } from './registerData'
@@ -35,35 +35,40 @@ router.register('targets.list', async () => {
   )
 })
 
-router.register('targets.save', async (params) => {
+router.register('targets.save', (params) => withTargetMutation(backendConfig.userData, async (current, write) => {
   if (isDirectInput(params)) {
     const direct = validateDirectInput(params)
-    const current = await readTargets(backendConfig.userData)
     const { targets, target } = upsertDirectTarget(current, direct, `direct-${randomUUID()}`)
-    if (direct.token) {
-      // 只更新 token，保留同 id 下可能存在的其他凭据字段。
-      const saved = await loadSecret(target.id).catch(() => null)
-      await saveSecret(target.id, { ...(saved ?? {}), token: direct.token })
+    const token = direct.token
+    const previous = token ? await updateSecret(target.id, (saved) => ({ ...saved, token }), { replaceUnreadable: true }) : null
+    try {
+      await write(targets)
+    } catch (error) {
+      if (token) {
+        await updateSecret(target.id, (saved) => {
+          if (saved?.token !== token) return saved
+          const { token: _attempted, ...rest } = saved
+          return previous?.token ? { ...rest, token: previous.token } : rest
+        }).catch(() => undefined)
+      }
+      throw error
     }
-    await writeTargets(backendConfig.userData, targets)
     return target
   }
   const input = validateTargetInput(params)
-  const current = await readTargets(backendConfig.userData)
   const { targets, target } = upsertTarget(current, input, createTargetId())
-  await writeTargets(backendConfig.userData, targets)
+  await write(targets)
   return target
-})
+}))
 
-router.register('targets.remove', async ({ id }) => {
+router.register('targets.remove', ({ id }) => withTargetMutation(backendConfig.userData, async (current, write) => {
   if (!id || id === 'local') {
     throw new RouterError('invalid_params', '不能删除本机目标')
   }
-  const current = await readTargets(backendConfig.userData)
-  await writeTargets(backendConfig.userData, removeTarget(current, id))
+  await write(removeTarget(current, id))
   // 连接删除后不应留下可解密的旧凭据。
   await removeSecret(id).catch(() => undefined)
-})
+}))
 
 const notImplemented: BackendMethod[] = [
   'target.connect',

@@ -23,7 +23,7 @@ export function AnnotationBar({
 
   return (
     <div className="px-6 pt-1">
-      <div className={`mx-auto rounded-lg border border-qn-border bg-qn-panel text-ui-sm ${contentWidthClassName}`}>
+      <div className={`mx-auto rounded-lg bg-qn-panel text-ui-sm ${contentWidthClassName}`}>
         <button
           type="button"
           aria-expanded={open}
@@ -41,7 +41,7 @@ export function AnnotationBar({
         {open && (
           <div className="qn-scroll max-h-40 space-y-2 overflow-y-auto px-3 pb-2 pt-1">
             {annotations.map((annotation) => (
-              <div key={annotation.id} className="flex items-start gap-2 rounded-lg border border-qn-border bg-qn-inset p-2">
+              <div key={annotation.id} className="flex items-start gap-2 rounded-lg bg-qn-inset p-2">
                 <div className="min-w-0 flex-1 wrap-anywhere">
                   <div className="whitespace-pre-wrap font-mono text-ui-sm leading-4 text-qn-muted">
                     {quoteBlock(annotationExcerpt(annotation, 200))}

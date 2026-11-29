@@ -7,6 +7,7 @@ const ATTACHMENT_NOTE = '附件文件（请按需读取）：'
 const IMAGE_NOTE = '附图编号（按本条消息中图片的先后顺序）：'
 const SKILL_PREFIX = /^\/([\p{L}\p{N}_.:-]+)(?:\s+|$)/u
 const IMAGE_LINE = /^(\d+)\. \[(.+)\]$/
+type FileRef = { name: string; path: string }
 
 /** 原文已有标记时保留位置，只有缺少位置的技能才补在开头。 */
 export function formatSkillText(text: string, skills: readonly string[]): string {
@@ -38,20 +39,25 @@ function trailingNote<T>(body: string, title: string, parse: (line: string) => T
   return { body: body.slice(0, index).replace(/\s+$/, ''), items: items as T[] }
 }
 
-function splitNotes(text: string): { body: string; files: string[]; images: string[] } {
+function splitNotes(text: string): { body: string; fileRefs: FileRef[]; images: string[] } {
   let body = text
   // 附件说明由桥接或 adaptTurnInput 追加在最后，附图说明在它之前。
-  const files = trailingNote(body, ATTACHMENT_NOTE, (line) => /^- [^:]*: (.+)$/.exec(line)?.[1])
+  const files = trailingNote(body, ATTACHMENT_NOTE, (line) => {
+    // 路径以根目录开头时优先识别它，避免把文件名中的冒号当成分隔符。
+    const match = /^- (.*?): ((?:[A-Za-z]:)?[\\/].*)$/.exec(line) ?? /^- (.*?): (.+)$/.exec(line)
+    return match ? { name: match[1]!, path: match[2]! } : undefined
+  })
   if (files) body = files.body
   const images = trailingNote(body, IMAGE_NOTE, (line) => IMAGE_LINE.exec(line)?.[2])
   if (images) body = images.body
-  return { body, files: files?.items ?? [], images: images?.items ?? [] }
+  return { body, fileRefs: files?.items ?? [], images: images?.items ?? [] }
 }
 
 /** 桥接历史把附件、附图编号和技能写入正文，先拆开才能只编辑用户输入。 */
-export function splitUserText(text: string, structuredSkills: readonly string[] = []): { text: string; files: string[]; skills: string[]; images: string[] } {
+export function splitUserText(text: string, structuredSkills: readonly string[] = []) {
   const notes = splitNotes(text)
-  if (structuredSkills.length) return { text: notes.body, files: notes.files, skills: [...structuredSkills], images: notes.images }
+  const attachments = { files: notes.fileRefs.map(({ path }) => path), fileRefs: notes.fileRefs, images: notes.images }
+  if (structuredSkills.length) return { text: notes.body, skills: [...structuredSkills], ...attachments }
   let body = notes.body
   const skills: string[] = []
   for (;;) {
@@ -61,7 +67,7 @@ export function splitUserText(text: string, structuredSkills: readonly string[] 
     skills.push(match[1]!)
     body = body.slice(match[0].length)
   }
-  return { text: body, files: notes.files, skills, images: notes.images }
+  return { text: body, skills, ...attachments }
 }
 
 export function editUserText(original: string, text: string, structuredSkills: readonly string[] = []): string {

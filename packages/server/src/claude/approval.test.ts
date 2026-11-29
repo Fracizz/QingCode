@@ -6,7 +6,7 @@ import {
   permissionResult,
   sessionSuggestions,
 } from './approval'
-import type { Json } from './v2'
+import type { Json } from '../agentV2'
 
 const base = {
   requestId: 'req-1',

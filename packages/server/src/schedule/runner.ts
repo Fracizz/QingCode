@@ -1,7 +1,7 @@
 import { classifyJsonRpc, type AgentKind, type JsonRpcId, type ScheduleRun, type ScheduleRuntime } from '@qn/protocol'
 import type { TurnStartParams } from '../../../../vendor/codex-protocol/ts/v2/TurnStartParams'
 import type { ThreadStartParams } from '../../../../vendor/codex-protocol/ts/v2/ThreadStartParams'
-import { AgentHostError, parseAgentConfigDir, type AgentHost } from '../codexHost'
+import { AgentHostError, parseAgentConfigDir, type AgentHost } from '../agentHost'
 
 const CLIENT_ID = -1
 const START_TIMEOUT = 60_000

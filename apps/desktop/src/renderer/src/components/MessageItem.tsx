@@ -1,15 +1,17 @@
-import { Children, createContext, isValidElement, memo, useContext, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { Children, createContext, isValidElement, memo, useContext, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { Check, ChevronDown, ChevronRight, Copy, FileDiff, FileText, ImageIcon, Lightbulb, ListChecks, Pencil, RotateCcw } from 'lucide-react'
-import { backgroundTaskLabel, formatReplyTime, formatSkillText, getLocale, localReplyDay, splitMarkdownBlocks, splitSkillTokens, subscribeToReplyDay, t, workSummaryLabel, type ItemView, type ThreadActivity, type UserInput } from '@qn/codex-client'
-import { basename, editUserText, embeddedImageLabel, splitUserText } from '../lib/attachments'
+import { Check, ChevronDown, ChevronRight, Copy, FileDiff, FileText, ImageIcon, Layers, Lightbulb, ListChecks, Pencil, RotateCcw } from 'lucide-react'
+import { attachmentTextPattern, backgroundTaskLabel, formatReplyTime, formatSkillText, getLocale, localReplyDay, splitComposerTokens, splitMarkdownBlocks, subscribeToReplyDay, t, workSummaryLabel, type ItemView, type ThreadActivity, type UserInput } from '@qn/codex-client'
+import { basename, editUserText, embeddedImageLabel, imagePlaceholder, splitUserText } from '../lib/attachments'
 import { copyText } from '../lib/clipboard'
 import { cn } from '../lib/cn'
 import { diffRows, lineCount, tailLines } from '../lib/diff'
 import { langFromClassName } from '../lib/highlight'
 import { formatStoppedDuration, isEmptyReasoning, isGroupRunning, summarizeTools, type FlowEntry } from '../lib/turnGroups'
 import { createMarkdownLink, FileChangeActions, PathText, qnUrlTransform, type LinkContext } from '../features/files'
+import { isAbsolutePath, joinPath } from '../features/files/fileLinks'
+import { openFile } from '../features/workspace/openers'
 import { useCodex } from '../store/codex'
 import { CodeBlock } from './CodeBlock'
 import { RenderBoundary } from './RenderBoundary'
@@ -185,7 +187,7 @@ function DiffBlock({ text }: { text: string }) {
   return (
     <div>
       {truncated && <div className="px-2 py-1 text-ui-sm text-qn-dim">{t('仅显示末尾 {count} 行', { count: rows.length })}</div>}
-      <pre className="qn-scroll max-h-72 overflow-auto rounded-lg border border-qn-border bg-qn-code py-1 font-mono text-ui-sm leading-5">
+      <pre className="qn-scroll max-h-72 overflow-auto rounded-lg bg-qn-code py-1 font-mono text-ui-sm leading-5">
         {rows.map((row, index) => (
           <div
             key={index}
@@ -248,7 +250,7 @@ function CommandDetails({ item, running }: { item: Extract<ItemView, { kind: 'co
       </div>}
       {item.cwd && <div className="mb-1 font-mono text-ui-sm text-qn-dim">{item.cwd}</div>}
       {output ? (
-        <pre className="qn-scroll max-h-72 overflow-auto whitespace-pre rounded-lg border border-qn-border bg-qn-code px-3 py-2 font-mono text-ui-sm leading-5 text-qn-text/85">
+        <pre className="qn-scroll max-h-72 overflow-auto whitespace-pre rounded-lg bg-qn-code px-3 py-2 font-mono text-ui-sm leading-5 text-qn-text/85">
           {truncated && <span className="block text-qn-dim">{t('…（仅显示末尾 200 行）')}</span>}
           {output}
         </pre>
@@ -374,6 +376,7 @@ export function TurnStopped({ durationMs }: { durationMs: number | null }) {
 
 type MessageItemProps = {
   item: ItemView
+  attachmentContext?: LinkContext
   showStreamingDots?: boolean
   replyTimeInSummary?: boolean
   onFork?: (itemId: string) => (() => void) | undefined
@@ -389,10 +392,10 @@ export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
   return <div data-chat-item={props.item.id} className="contents"><MessageContent {...props} /></div>
 })
 
-function MessageContent({ item, showStreamingDots, replyTimeInSummary, onFork, onEdit, editNote, onRewind }: MessageItemProps) {
+function MessageContent({ item, attachmentContext, showStreamingDots, replyTimeInSummary, onFork, onEdit, editNote, onRewind }: MessageItemProps) {
   switch (item.kind) {
     case 'user':
-      return <UserMessage item={item} onEdit={item.pending ? undefined : onEdit} editNote={editNote}
+      return <UserMessage item={item} attachmentContext={attachmentContext} onEdit={item.pending ? undefined : onEdit} editNote={editNote}
         onRewind={item.pending ? undefined : onRewind} />
     case 'agent':
       return item.text.trim()
@@ -428,7 +431,7 @@ function MessageContent({ item, showStreamingDots, replyTimeInSummary, onFork, o
     case 'backgroundTask': {
       const label = backgroundTaskLabel(item.status)
       return (
-        <ToolRow icon={<ListChecks size={14} aria-hidden />} summary={item.summary ? `${label} · ${item.summary}` : label}>
+        <ToolRow icon={<Layers size={14} aria-hidden />} summary={item.summary ? `${label} · ${item.summary}` : label}>
           {item.result && (
             <div className="qn-markdown qn-scroll max-h-72 min-w-0 overflow-y-auto wrap-anywhere border-l border-qn-border pl-3 text-qn-prose">
               <ReplyMarkdown text={item.result} streaming={false} />
@@ -438,7 +441,8 @@ function MessageContent({ item, showStreamingDots, replyTimeInSummary, onFork, o
       )
     }
     case 'subagent':
-      return <SubagentDetails item={item} renderItem={(child, showDots) => <MessageItem key={child.id} item={child} showStreamingDots={showDots} />} />
+      return <SubagentDetails item={item} Markdown={ReplyMarkdown}
+        renderItem={(child, showDots) => <MessageItem key={child.id} item={child} showStreamingDots={showDots} />} />
     case 'other':
       if (item.type === 'contextCompaction') {
         return <p role="status" className="text-ui text-qn-muted">{item.summary}</p>
@@ -516,8 +520,9 @@ export const WorkGroup = memo(function WorkGroup({
 })
 
 /** 用户消息：右侧灰色气泡，技能随原文显示；图片缩略图与附件标签放在气泡上方。 */
-function UserMessage({ item, onEdit, editNote, onRewind }: {
+function UserMessage({ item, attachmentContext, onEdit, editNote, onRewind }: {
   item: Extract<ItemView, { kind: 'user' }>
+  attachmentContext?: LinkContext
   /** 从这条消息开始重来：原地回退后发送，或分出新会话发送（editNote 说明）。 */
   onEdit?: (text: string, input: UserInput[]) => Promise<boolean>
   editNote?: string
@@ -527,15 +532,36 @@ function UserMessage({ item, onEdit, editNote, onRewind }: {
   const [saving, setSaving] = useState(false)
   const [editFailed, setEditFailed] = useState(false)
   const [copied, setCopied] = useState(false)
+  const currentContext = useLinkContext()
+  const context = attachmentContext ?? currentContext
+  const imagePreviewTriggers = useRef(new Map<number, HTMLButtonElement>())
   const parsed = splitUserText(item.text, item.skills)
-  const files = [...(item.files ?? []), ...parsed.files.filter((path) => !item.files?.includes(path))]
+  const fileNames = new Map((item.inputExtras ?? []).flatMap((entry) => entry.type === 'mention' ? [[entry.path, entry.name] as const] : []))
+  for (const { name, path } of parsed.fileRefs) fileNames.set(path, name)
+  const files = [...new Set([...(item.files ?? []), ...parsed.files])]
   const { skills } = parsed
   const body = formatSkillText(parsed.text, skills)
-  // 消息内嵌的图片可以直接预览；目标机路径仅用于显示附件名。
   const images = item.images ?? []
   const visible = images.flatMap((src, index) => src.startsWith('data:image/') ? [{ src, name: parsed.images[index] }] : [])
   const named = images.filter((src) => !src.startsWith('data:image/'))
-  // 发送时带了附图编号就用原文件名，和输入框里的蓝色标签一致；旧消息按格式和序号生成。
+  const fileAction = (path: string) => {
+    if (!context) return undefined
+    const resolved = isAbsolutePath(path) ? path : context.cwd && path.trim() && !/^[\w+.-]+:/.test(path)
+      ? joinPath(context.cwd, path) : null
+    return resolved ? () => openFile({ targetId: context.targetId, path: resolved }) : undefined
+  }
+  const pathAttachments = [
+    ...named.map((path) => ({ path, Icon: ImageIcon })),
+    ...files.map((path) => ({ path, Icon: FileText })),
+  ].map((entry) => ({ ...entry, name: fileNames.get(entry.path) ?? basename(entry.path), open: fileAction(entry.path) }))
+  const attachmentLinks = new Map<string, { name: string; open: () => void; image?: boolean }>()
+  for (const { name, open } of pathAttachments) {
+    if (open && !attachmentLinks.has(`[${name}]`)) attachmentLinks.set(`[${name}]`, { name, open })
+  }
+  visible.forEach(({ name }, index) => {
+    if (name) attachmentLinks.set(`[${name}]`, { name, image: true, open: () => imagePreviewTriggers.current.get(index)?.click() })
+  })
+  const bodyParts = splitComposerTokens(body, attachmentTextPattern(attachmentLinks.keys()), skills.map((name) => ({ name })))
   const revisedText = edit === null || edit === parsed.text ? item.text : editUserText(item.text, edit, item.skills)
   const hasText = Boolean(revisedText.trim())
   const canSave = Boolean(onEdit) && edit !== null && (hasText || Boolean(item.inputExtras?.length))
@@ -565,23 +591,28 @@ function UserMessage({ item, onEdit, editNote, onRewind }: {
         <div className="flex max-w-[80%] flex-wrap justify-end gap-1.5">
           <ImagePreviewGroup>
             {visible.map(({ src, name }, index) => (
-              <MessageImage key={index} src={src} label={name ? `[${name}]` : embeddedImageLabel(src, index)} />
+              <MessageImage key={index} src={src} label={name ? `[${name}]` : embeddedImageLabel(src, index)}
+                displayLabel={name ? imagePlaceholder(name) : undefined}
+                previewButtonRef={(button) => {
+                  if (button) imagePreviewTriggers.current.set(index, button)
+                  else imagePreviewTriggers.current.delete(index)
+                }} />
             ))}
           </ImagePreviewGroup>
         </div>
       )}
-      {(files.length > 0 || named.length > 0) && (
+      {pathAttachments.length > 0 && (
         <div className="flex max-w-[80%] flex-wrap justify-end gap-1.5">
-          {named.map((path) => (
-            <span key={'i-' + path} title={path} className="inline-flex h-6 max-w-[16rem] items-center gap-1 rounded-md bg-qn-fg/[0.06] px-2 text-ui-sm text-qn-muted">
-              <ImageIcon size={12} className="shrink-0" /> <span className="truncate">{basename(path)}</span>
-            </span>
-          ))}
-          {files.map((path) => (
-            <span key={'f-' + path} title={path} className="inline-flex h-6 max-w-[16rem] items-center gap-1 rounded-md bg-qn-fg/[0.06] px-2 text-ui-sm text-qn-muted">
-              <FileText size={12} className="shrink-0" /> <span className="truncate">{basename(path)}</span>
-            </span>
-          ))}
+          {pathAttachments.map(({ path, Icon, name, open }) => {
+            const label = <><Icon size={12} className="shrink-0" aria-hidden /> <span className="truncate">{imagePlaceholder(name).slice(1, -1)}</span></>
+            const className = 'inline-flex h-6 max-w-full items-center gap-1 rounded-md bg-qn-fg/[0.06] px-2 text-ui-sm text-qn-text'
+            const key = `${Icon === ImageIcon ? 'i' : 'f'}-${path}`
+            return open ? (
+              <button key={key} type="button" title={`${name}\n${path}`} aria-label={`${t('打开附件')} ${name}`}
+                className={cn(className, 'cursor-pointer hover:bg-qn-hover focus-visible:outline-2 focus-visible:outline-qn-outline-hover')}
+                onClick={open}>{label}</button>
+            ) : <span key={key} title={path} className={className}>{label}</span>
+          })}
         </div>
       )}
       {edit !== null ? (
@@ -618,9 +649,20 @@ function UserMessage({ item, onEdit, editNote, onRewind }: {
           </div>
         </form>
       ) : body.trim() && (
-        <div className="max-w-[80%] whitespace-pre-wrap wrap-anywhere rounded-lg border border-qn-fg/[0.06] bg-qn-bubble px-4 py-2.5 text-[length:var(--qn-chat-font-size,15px)] leading-[1.7] text-qn-text">
-          {skills.length > 0 ? splitSkillTokens(body, skills.map((name) => ({ name }))).map(({ skill, text }, index) =>
-            skill ? <span key={index} className="qn-user-skill">{text}</span> : text) : body}
+        <div className="max-w-[80%] whitespace-pre-wrap wrap-anywhere rounded-lg bg-qn-bubble px-4 py-2.5 text-[length:var(--qn-chat-font-size,15px)] leading-[1.7] text-qn-text">
+          {bodyParts.map(({ text, kind }, index) => {
+            if (kind === 'skill') return <code key={index} className="qn-user-skill">{text}</code>
+            const link = kind === 'attachment' ? attachmentLinks.get(text) : undefined
+            if (link) return (
+              <button key={index} type="button" title={link.name}
+                aria-label={link.image ? t('预览 {name}', { name: link.name }) : `${t('打开附件')} ${link.name}`}
+                aria-haspopup={link.image ? 'dialog' : undefined}
+                className={cn('text-left text-qn-text underline decoration-dotted underline-offset-2 hover:decoration-solid focus-visible:outline-2 focus-visible:outline-qn-outline-hover',
+                  link.image ? 'cursor-zoom-in' : 'cursor-pointer')}
+                onClick={link.open}>{imagePlaceholder(link.name)}</button>
+            )
+            return text
+          })}
         </div>
       )}
       {edit === null && (timestamp || parsed.text.trim() || onEdit || onRewind) && (

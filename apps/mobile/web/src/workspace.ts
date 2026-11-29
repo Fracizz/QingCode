@@ -1,7 +1,7 @@
-import { isActiveThread, isThreadOutcome, sessionStatus, t } from '@qn/codex-client'
+import { isActiveThread, isThreadOutcome, sessionStatus, t, type MobileServerCall } from '@qn/codex-client'
 import { create } from 'zustand'
 import { archivedThreadKey, sessionKey } from './agents'
-import { getGateway } from './client'
+import { getGateway, serverRpc } from './client'
 import { reorder } from './sortable'
 import { byCreatedAt, parseProjects, parseStoredRecord, type ThreadSummary } from './state'
 import { onServerEvt, onThreadArchived, useApp } from './store'
@@ -463,14 +463,14 @@ export function startWorkspaceObserver(): () => void {
   // 记录哪些目标的 daemon 支持共享未读；旧版 daemon 仍按手机本地规则标记。
   const sharedUnread = new Set<string>()
   const targetKey = (desktopId: string, targetId: string) => JSON.stringify([desktopId, targetId])
-  const unreadReq = (targetId: string, method: string, params: unknown): Promise<unknown> => {
+  const unreadReq = (targetId: string, request: MobileServerCall<'thread.unread.list' | 'thread.unread.set'>): Promise<unknown> => {
     const state = useApp.getState()
     const conn = state.connections.find((item) => item.id === state.activeId)
     if (!conn) return Promise.reject(new Error('no connection'))
-    return getGateway().rpc<unknown>(conn, 'server.req', { targetId, method, params })
+    return serverRpc(conn, { targetId, ...request })
   }
   const markRead = (targetId: string, agent: AgentKind, threadId: string) => {
-    void unreadReq(targetId, 'thread.unread.set', { agent, threadId, unread: false }).catch(() => undefined)
+    void unreadReq(targetId, { method: 'thread.unread.set', params: { agent, threadId, unread: false } }).catch(() => undefined)
   }
   /** 只改未读标记，不动排序时间。 */
   const patchUnread = (desktopId: string, unreadOf: (thread: WorkspaceThread) => boolean | undefined) => {
@@ -490,7 +490,7 @@ export function startWorkspaceObserver(): () => void {
   const readUnread = async (desktopId: string, targetId: string) => {
     let keys: Set<string> | null
     try {
-      keys = unreadKeysFromList(await unreadReq(targetId, 'thread.unread.list', {}))
+      keys = unreadKeysFromList(await unreadReq(targetId, { method: 'thread.unread.list', params: {} }))
     } catch {
       return
     }

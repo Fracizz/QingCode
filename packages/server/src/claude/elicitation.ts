@@ -1,6 +1,6 @@
 /** Claude SDK onElicitation ↔ v2 mcpServer/elicitation/request（纯逻辑），客户端与 Codex 共用一套界面。 */
 import type { ElicitationRequest, ElicitationResult } from '@anthropic-ai/claude-agent-sdk'
-import { asRecord, type Json } from './v2'
+import { asRecord, type Json } from '../agentV2'
 
 export const ELICITATION_METHOD = 'mcpServer/elicitation/request'
 

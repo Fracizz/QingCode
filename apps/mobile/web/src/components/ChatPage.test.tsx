@@ -406,10 +406,10 @@ it('会话切换常驻顶栏，出现子代理时也可从顶栏查看记录和�
   const parent: ThreadView = {
     id: 'parent', status: 'running', activeTurnId: 'main', pendingApprovals: [],
     items: [
-      { kind: 'subagent', id: 'spawn', title: '启动子代理', detail: '检查模块边界', status: '调用已返回',
+      { kind: 'subagent', id: 'spawn', title: '启动子代理', detail: '**检查模块边界**\n\n- 查看 `src/chat.ts`', status: '调用已返回',
         agents: [{ threadId: 'child', label: '', status: '运行中', result: '' }] },
-      { kind: 'subagent', id: 'event', title: '与子代理交互', detail: '', status: '已交互',
-        agents: [{ threadId: 'child', label: '', status: '已交互', result: '' }] },
+      { kind: 'subagent', id: 'event', title: '与子代理交互', detail: '检查 `src/store.ts`', status: '已交互',
+        agents: [{ threadId: 'child', label: '', status: '已交互', result: '## 检查结果\n\n- 未发现问题' }] },
     ],
   }
   const child: ThreadView = {
@@ -452,7 +452,7 @@ it('会话切换常驻顶栏，出现子代理时也可从顶栏查看记录和�
 
     await act(() => useApp.setState({ sessions: { [session.key]: session } }))
     const dockButton = '.qn-status-dock[data-state="open"] button[aria-label="子代理"]'
-    expect(host.querySelector(`${dockButton} svg.lucide-users-round`)).toBeTruthy()
+    expect(host.querySelector(`${dockButton} svg.lucide-bot`)).toBeTruthy()
     expect(host.querySelector('header button[aria-label="子代理"]')).toBeNull()
     expect(host.querySelector('header button[aria-label="返回"]')).toBeNull()
     expect(host.querySelector('.qn-body')?.textContent).not.toContain('启动子代理')
@@ -466,7 +466,10 @@ it('会话切换常驻顶栏，出现子代理时也可从顶栏查看记录和�
     expect(historyPages()).toEqual([['thread/turns/list', {
       threadId: 'child', cursor: null, limit: 8, sortDirection: 'desc', itemsView: 'full',
     }]])
-    expect(dialog()?.textContent).toContain('检查模块边界')
+    expect(dialog()?.querySelector('strong')?.textContent).toBe('检查模块边界')
+    expect(dialog()?.querySelector('ul li code')?.textContent).toBe('src/chat.ts')
+    expect(dialog()?.querySelector('.qn-markdown h2')?.textContent).toBe('检查结果')
+    expect(dialog()?.querySelector('details code')?.textContent).toBe('src/store.ts')
     expect(dialog()?.textContent).toContain('reviewer · test-model')
     expect(dialog()?.textContent).toContain('活动记录 · 2')
     expect(dialog()?.textContent).toContain('已开始检查')

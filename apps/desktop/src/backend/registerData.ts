@@ -1,5 +1,4 @@
 import { backendConfig } from './config'
-import { setSecretProvider } from './credentials'
 import { detectLegacy, importLegacyData } from './legacy/importLegacy'
 import {
   createProjectId,
@@ -11,7 +10,7 @@ import {
 } from './projectStore'
 import { RouterError, type BackendRouter } from './router'
 import { pauseProjectSchedules, withProjectMutation } from './scheduleProjects'
-import { loadSecret, removeSecret, saveSecret } from './secretStore'
+import { removeSecret } from './secretStore'
 
 // T8：项目、凭据、旧版导入（projects.*、legacy.*、target.forgetSecret）。
 const asRecord = (x: unknown): Record<string, unknown> =>
@@ -28,12 +27,6 @@ function requireId(params: unknown): string {
 }
 
 export function registerDataMethods(router: BackendRouter): void {
-  // T5 的凭据注入点：显式接上 safeStorage，避免运行时动态拼模块路径失败。
-  setSecretProvider({
-    loadSecret: (targetId) => loadSecret(targetId),
-    saveSecret: (targetId, credentials) => saveSecret(targetId, credentials),
-  })
-
   router.register('projects.list', async (params) => {
     const targetId = typeof params?.targetId === 'string' ? params.targetId : undefined
     return listProjects(await readProjects(backendConfig.userData), targetId)

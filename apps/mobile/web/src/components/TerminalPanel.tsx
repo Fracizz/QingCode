@@ -494,7 +494,7 @@ function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, onCloseTe
         </div>
       </Dialog>}
       {extra === 'keySettings' && <Dialog title={t('设置常用快捷键')} onClose={() => setExtra(null)}>
-        <div className="grid grid-cols-2 gap-1">
+        <div className="qn-sheet-options grid grid-cols-2 gap-1">
           {keys.map(([name, , label = name]) => (
             <label key={name} className="flex min-h-[44px] items-center gap-2 px-2 text-sm">
               <input className="size-4 accent-qn-accent" type="checkbox" checked={preferredKeys.includes(name)}

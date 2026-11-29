@@ -34,7 +34,7 @@ export function TrustProjectDialog({
           <ShieldQuestionMark size={16} className="mt-0.5 shrink-0 text-qn-warn" aria-hidden />
           <span>{t('只信任你了解来源的项目。未信任的项目不能启动运行配置，Agent 只能以「请求批准」模式工作。之后可在项目菜单中更改。')}</span>
         </div>
-        <div className="break-all rounded-md border border-qn-border bg-qn-code px-3 py-2 font-mono text-ui-sm text-qn-muted">{path}</div>
+        <div className="break-all rounded-md bg-qn-code px-3 py-2 font-mono text-ui-sm text-qn-muted">{path}</div>
       </div>
     </Modal>
   )

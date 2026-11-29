@@ -15,19 +15,18 @@ import {
   itemStarted,
   mcpToolCallItem,
   notification,
-  rateLimitSnapshot,
   reasoningItem,
   scalarText,
   summarizeInput,
-  tokenBreakdown,
-  tokenUsage,
   userMessageContentItem,
   buildTurn,
   type Json,
   type MapContext,
   type V2Item,
   type V2Notification,
-} from './v2'
+} from '../agentV2'
+import { rateLimitSnapshot } from './rateLimits'
+import { tokenBreakdown, tokenUsage } from './tokenUsage'
 import { imageBlockToEcho } from './userInput'
 import { peerMessage, unwrapPasted } from './injected'
 import { applyPlanResult, emptyPlan, trackPlanCall, type PlanStep, type PlanTracker } from './plan'

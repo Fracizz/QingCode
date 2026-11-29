@@ -1,7 +1,7 @@
 import { IpcClient } from '../client'
 import { resolvePaths } from '../paths'
 import { statusLineWindows, statusLineProfile } from './statusLine'
-import { asRecord } from './v2'
+import { asRecord } from '../agentV2'
 
 const MAX_INPUT_BYTES = 256 * 1024
 const IPC_TIMEOUT_MS = 500

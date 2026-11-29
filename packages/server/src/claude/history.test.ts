@@ -4,7 +4,7 @@ import {
   sessionInfoToMeta,
   sessionMessagesToThread,
   threadListResponse, lastContextUsage, lastReplyModel } from './history'
-import type { Json, SessionMeta } from './v2'
+import type { Json, SessionMeta } from '../agentV2'
 
 const meta: SessionMeta = { id: 'sess-1', cwd: '/work', createdAt: 100, updatedAt: 200 }
 

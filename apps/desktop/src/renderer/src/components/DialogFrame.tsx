@@ -32,7 +32,7 @@ export function DialogFrame({
             onEscapeKeyDown={blockDismiss}
             onPointerDownOutside={blockDismiss}
             className={cn(
-              'qn-no-drag flex flex-col overflow-hidden rounded-xl border border-qn-border-strong bg-qn-panel shadow-[var(--qn-shadow-dialog)] outline-none',
+              'qn-no-drag flex flex-col overflow-hidden rounded-xl bg-qn-panel shadow-[var(--qn-shadow-dialog)] outline-none forced-colors:border',
               className,
             )}
             {...props}

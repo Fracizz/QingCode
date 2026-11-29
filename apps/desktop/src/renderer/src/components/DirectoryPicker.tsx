@@ -315,7 +315,7 @@ export function DirectoryPicker({
           </form>
         )}
         <ErrorNote message={error} onClose={() => setError(null)} />
-        <div className="qn-scroll h-64 space-y-0.5 overflow-y-auto rounded-lg border border-qn-border bg-qn-inset p-1">
+        <div className="qn-scroll h-64 space-y-0.5 overflow-y-auto rounded-lg bg-qn-inset p-1">
           {directories.length === 0 && !loading && (
             <EmptyState>{t('没有子目录，可返回上级或输入完整路径。')}</EmptyState>
           )}

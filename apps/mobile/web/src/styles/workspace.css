@@ -1,0 +1,601 @@
+/* 底部导航将选中底收进图标胶囊，文字与图标颜色共同标出当前页。 */
+.qn-nav {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 4px;
+  flex-shrink: 0;
+  padding: 4px max(16px, calc((100% - 450px) / 2));
+  border-top: 1px solid var(--color-qn-divider);
+  background: var(--color-qn-panel);
+}
+
+.qn-nav-button {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 2px;
+  min-height: 46px;
+  color: var(--color-qn-muted);
+  font-size: 11px;
+  font-weight: 550;
+}
+
+.qn-nav-button span {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 28px;
+  border-radius: 999px;
+  transition: background-color var(--qn-motion-short) ease, color var(--qn-motion-short) ease;
+}
+
+.qn-nav-button span svg { width: 22px; height: 22px; }
+.qn-nav-button:active span { background: var(--color-qn-raised); }
+
+.qn-nav-button[aria-current="page"] {
+  color: var(--color-qn-text);
+  font-weight: 700;
+}
+
+.qn-nav-button[aria-current="page"] span {
+  background: var(--color-qn-nav-selected);
+  color: var(--color-qn-accent);
+}
+
+@media (hover: hover) {
+  .qn-nav-button:hover { color: var(--color-qn-text); }
+  .qn-nav-button:hover span { color: var(--color-qn-accent); }
+  .qn-nav-button:hover span::before { opacity: 1; transform: none; }
+}
+
+.qn-workspace {
+  padding: 0 16px 16px;
+}
+
+/* 会话、项目页不再有顶部大标题，内容直接从顶部开始，留一点呼吸空间。 */
+.qn-workspace-home {
+  padding-top: 12px;
+}
+
+/* 首屏大标题（rust 版 .hero）：小字说明一行（右侧放操作），下方细体大标题。 */
+.qn-workspace-title {
+  position: relative;
+  padding: 8px 0 16px;
+}
+
+.qn-workspace-title .qn-hero-title {
+  margin-top: 2px;
+  font-size: 30px;
+  line-height: 1.15;
+  letter-spacing: -0.015em;
+  overflow-wrap: anywhere;
+}
+
+.qn-host-pill {
+  display: inline-flex;
+  min-width: 0;
+  min-height: 32px;
+  align-items: center;
+  gap: 8px;
+  color: var(--color-qn-muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.qn-host-pill:active { color: var(--color-qn-text); }
+.qn-host-pill > span:first-of-type { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qn-host-pill .qn-dot[data-state="online"] { box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-qn-accent) 15%, transparent); }
+.qn-host-pill .qn-dot[data-state="connecting"] { animation: qn-breathe 1.1s ease-in-out infinite; }
+.qn-host-latency { flex-shrink: 0; font-size: 12px; font-variant-numeric: tabular-nums; }
+.qn-host-latency::before { margin-right: 6px; content: "·"; }
+
+.qn-workspace-context {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--color-qn-muted);
+}
+
+.qn-workspace-context .qn-button { color: var(--color-qn-text); }
+
+.qn-search {
+  display: flex;
+  align-items: center;
+  padding-left: 14px;
+  border-radius: var(--qn-radius);
+  color: var(--color-qn-muted);
+  background: var(--color-qn-search);
+}
+
+.qn-search:has(input:focus) {
+  outline: 2px solid var(--color-qn-outline-hover);
+}
+
+.qn-search label {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+}
+
+.qn-search label > svg { flex-shrink: 0; }
+
+.qn-search input {
+  flex: 1;
+  min-width: 0;
+  height: 46px;
+  padding-right: 12px;
+  color: var(--color-qn-text);
+  outline: none;
+}
+
+.qn-search input::placeholder { color: var(--color-qn-muted); }
+
+.qn-search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.qn-search button {
+  display: grid;
+  flex: 0 0 44px;
+  height: 44px;
+  place-items: center;
+  border-radius: inherit;
+  outline-offset: -2px;
+}
+
+.qn-project-filter {
+  margin-top: 8px;
+  padding: 0 10px;
+  border-radius: var(--qn-radius);
+  background: var(--color-qn-control);
+  font-size: 14px;
+}
+
+.qn-project-filter-option {
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+}
+
+.qn-project-filter-option[aria-pressed="true"] {
+  background: var(--qn-accent-surface);
+  font-weight: 650;
+}
+
+.qn-project-filter:is(:active, [aria-expanded="true"]) { background: var(--color-qn-control-active); }
+
+.qn-project-filter-option:active {
+  background: var(--qn-press);
+}
+
+.qn-workspace-group {
+  margin-top: 12px;
+}
+
+/* 分组标题照搬 rust 版：图标（项目用首字母头像） + 粗体名称 + 描边来源标签 + 数量，右侧强调色 + 与次要操作。 */
+.qn-group-heading {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 44px;
+  margin-bottom: 4px;
+  color: var(--color-qn-text);
+  font-size: 15px;
+  font-weight: 620;
+}
+
+.qn-group-icon { flex-shrink: 0; color: var(--color-qn-muted); }
+.qn-group-icon[data-kind="ssh"] { color: var(--color-qn-source-ssh); }
+
+.qn-group-count {
+  flex-shrink: 0;
+  color: var(--color-qn-muted);
+  font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.qn-source-tag {
+  /* 带地址后可能较长：与项目名一起收缩，放不下时从开头截断（地址末尾最能区分机器），不把计数和按钮挤出去。 */
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 55%;
+  overflow: hidden;
+  direction: rtl;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 6px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, currentColor 13%, transparent);
+  color: var(--color-qn-muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 20px;
+}
+
+.qn-source-tag[data-kind="ssh"] {
+  color: var(--color-qn-source-ssh);
+}
+
+.qn-list-action.qn-new-session { color: var(--color-qn-accent); }
+.qn-group-heading h2 .qn-origin { color: inherit; font-size: inherit; font-weight: inherit; }
+
+/* 列表上方的小字说明（rust 版 .list-label）。 */
+.qn-list-label {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 4px 8px;
+  color: var(--color-qn-muted);
+  font-size: 13px;
+}
+
+.qn-search + .qn-list-label,
+.qn-project-filter ~ .qn-list-label { margin-top: 10px; }
+
+/* 项目标题可点按或长按排序，右侧操作保留各自的点击区域。 */
+.qn-group-title {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 4px 0 8px;
+  border-radius: var(--qn-radius);
+  text-align: left;
+}
+
+.qn-group-title > h2 { min-width: 0; margin: 0; flex-shrink: 1; }
+.qn-group-title > .qn-origin { flex-shrink: 0; font-weight: 500; }
+
+.qn-group-heading > :is(h2, h3) {
+  min-width: 0;
+  margin: 0;
+}
+
+.qn-group-heading > .qn-origin {
+  flex: 1 0 auto;
+  max-width: 45%;
+  margin-left: 4px;
+  font-weight: 500;
+}
+
+.qn-group-heading .qn-group-action {
+  margin-left: auto;
+  border-color: transparent;
+  padding: 4px;
+}
+
+.qn-origin {
+  overflow: hidden;
+  color: var(--color-qn-muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qn-list-group {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  border-radius: var(--qn-radius);
+  background: var(--color-qn-card);
+}
+
+.qn-list-row {
+  min-height: 64px;
+  padding: 12px 14px 12px 16px;
+}
+
+.qn-list-row + .qn-list-row,
+.qn-thread-row + .qn-thread-row,
+.qn-sortable-item + .qn-sortable-item {
+  border-top: 1px solid var(--color-qn-divider);
+}
+
+:is(.qn-list-plain, .qn-quota-list) {
+  --qn-card-divider: color-mix(in srgb, var(--color-qn-text) var(--qn-card-divider-strength, 12%), var(--color-qn-card));
+}
+
+.qn-quota-list { --qn-card-divider-strength: 13%; }
+
+:root[data-theme="light"] :is(.qn-list-plain, .qn-quota-list) {
+  --qn-card-divider-strength: 20%;
+}
+
+:where(.qn-list-plain, .qn-list-plain > .qn-sortable) > .qn-sortable-item + .qn-sortable-item {
+  border-top-color: var(--qn-card-divider);
+}
+
+/* 长按排序：禁止长按弹出系统菜单/选中文字；拖动中的行浮起，其余行平滑让位。 */
+.qn-sortable-item {
+  position: relative;
+  -webkit-touch-callout: none;
+  user-select: none;
+  transition: transform 160ms ease;
+}
+
+.qn-sortable[data-sorting="true"] {
+  overflow: visible;
+}
+
+.qn-sortable-item[data-dragging] {
+  z-index: 2;
+  transition: none;
+  border-radius: var(--qn-radius);
+  background: var(--color-qn-raised);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 45%);
+}
+
+/* 会话页的项目分组排序：分组间距放进行内以便计算让位距离；只在标题上禁用选字，分组内的弹层不受影响。 */
+.qn-group-sort > .qn-sortable-item {
+  border: 0;
+  padding-top: 12px;
+  -webkit-touch-callout: default;
+  user-select: auto;
+}
+.qn-group-sort .qn-workspace-group { margin-top: 0; }
+.qn-group-sort .qn-group-title { -webkit-touch-callout: none; user-select: none; }
+.qn-group-sort > .qn-sortable-item > .qn-workspace-group > .qn-group-heading {
+  padding-right: 4px;
+  border-radius: var(--qn-radius);
+}
+/* 按压和拖动共用标题整行的底色，避免长按时出现两层高亮。 */
+.qn-group-sort > .qn-sortable-item:not([data-dragging]) .qn-group-heading:has(> .qn-group-title:active) {
+  background: var(--qn-press);
+}
+.qn-group-sort > .qn-sortable-item[data-dragging] { background: none; box-shadow: none; }
+.qn-group-sort > [data-dragging] .qn-group-heading {
+  background: var(--color-qn-raised);
+  box-shadow: var(--qn-float-shadow);
+}
+.qn-group-sort[data-collapsed] > .qn-sortable-item { padding-top: 4px; }
+.qn-group-sort[data-collapsed] .qn-group-heading { margin-bottom: 0; }
+.qn-group-sort[data-collapsed] .qn-list-group { display: none; }
+.qn-group-sort[data-dropping] > .qn-sortable-item { transition: none; }
+
+/* 浅色下给分组多留一点空隙，拖动收起时仍用紧凑间距。 */
+:root[data-theme="light"] .qn-group-sort:not([data-collapsed]) > .qn-sortable-item + .qn-sortable-item {
+  padding-top: 18px;
+}
+:root[data-theme="light"] .qn-group-sort:not([data-collapsed]) .qn-group-heading { margin-bottom: 8px; }
+
+/* 会话列表的排序区嵌在分组卡片里，拖动时卡片也不能裁掉浮起的行。 */
+.qn-list-group:has(> .qn-sortable[data-sorting="true"]) {
+  overflow: visible;
+}
+
+/*
+ * 取消裁切后，行自身的底色会盖住卡片圆角。排序期间会话行改为透明、露出卡片底色（归档按钮随之隐藏），
+ * 浮起行内的按压底色跟随行圆角。
+ */
+.qn-sortable[data-sorting="true"] .qn-thread-content.qn-list-row { background: transparent; }
+.qn-sortable[data-sorting="true"] .qn-thread-archive { visibility: hidden; }
+.qn-sortable[data-sorting="true"] .qn-thread-row { border-radius: var(--qn-radius); }
+.qn-sortable-item[data-dragging] { border-top-color: transparent; }
+.qn-sortable-item[data-dragging] :is(.qn-list-row, .qn-row-trigger) { border-radius: var(--qn-radius); }
+
+.qn-session-more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 44px;
+  border-top: 1px solid var(--qn-card-divider);
+  color: var(--color-qn-accent);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.qn-session-more svg { transition: transform var(--qn-motion-short) ease-out; }
+
+.qn-session-more[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+.qn-list-row:active,
+.qn-row-trigger:active {
+  background: var(--qn-press);
+}
+
+.qn-thread-swipe {
+  position: relative;
+  overflow: hidden;
+  touch-action: pan-y;
+}
+
+.qn-thread-content {
+  position: relative;
+  z-index: 1;
+  background: var(--color-qn-card);
+  transition: transform 160ms ease-out;
+  user-select: none;
+}
+
+.qn-list-row.qn-thread-content:active {
+  background: var(--color-qn-card-highlight);
+}
+
+.qn-thread-content[data-dragging="true"] {
+  transition: none;
+}
+
+.qn-thread-archive {
+  position: absolute;
+  inset: 0 0 0 auto;
+  display: grid;
+  place-content: center;
+  gap: 2px;
+  background: var(--color-qn-archive);
+  color: var(--color-qn-archive-text);
+  text-align: center;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.qn-thread-archive-error {
+  padding: 4px 13px 8px;
+  color: var(--color-qn-danger);
+  font-size: 13px;
+}
+
+.qn-row-trigger {
+  display: flex;
+  flex: 1;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  min-height: 44px;
+  text-align: left;
+}
+
+.qn-row-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.qn-list-primary {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  color: var(--color-qn-text);
+  font-size: 15px;
+  font-weight: 620;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+/* 名称最多两行：超长项目名不至于把一行撑得过高。 */
+/* 会话标题与 rust 版一致用粗体（620），下方说明行用次要色小字。 */
+.qn-list-row .qn-subtitle {
+  margin-top: 1px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.qn-list-primary.qn-clamp-2 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.qn-list-action {
+  flex-shrink: 0;
+  min-width: 38px;
+  min-height: 38px;
+  border-color: transparent;
+  padding: 0;
+  color: var(--color-qn-muted);
+}
+
+.qn-segment {
+  /* 圆角随按钮高度调整，轨道四周保留同样的内圈。 */
+  --qn-segment-height: 40px;
+  --qn-segment-inset: 4px;
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 2px;
+  padding: var(--qn-segment-inset);
+  border-radius: calc(var(--qn-segment-height) / 2 + var(--qn-segment-inset));
+  background: var(--qn-segment-track, var(--color-qn-segment-track));
+}
+
+.qn-segment > button {
+  display: inline-flex;
+  min-width: 0;
+  min-height: var(--qn-segment-height);
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 2px;
+  border: 0;
+  border-radius: calc(var(--qn-segment-height) / 2);
+  background: transparent;
+  color: var(--color-qn-muted);
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.2;
+  text-align: center;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  transition: background-color var(--qn-motion-short) ease, color var(--qn-motion-short) ease;
+}
+
+.qn-segment > button:active { background: var(--qn-press); }
+.qn-segment > button:focus-visible {
+  outline-color: var(--color-qn-muted);
+  outline-offset: -2px;
+}
+
+.qn-segment > button:is([aria-pressed="true"], [aria-checked="true"]) {
+  background: var(--qn-segment-thumb, var(--color-qn-segment-thumb));
+  color: var(--color-qn-segment-text);
+  font-weight: 600;
+}
+
+.qn-workspace-sort {
+  --qn-segment-height: 36px;
+  margin-block: 2px;
+  margin-inline-start: auto;
+}
+
+.qn-workspace-sort > button {
+  position: relative;
+  min-width: 72px;
+  padding-inline: 12px;
+  white-space: nowrap;
+}
+
+/* 触控区沿上下延伸至轨道边缘，覆盖全部 44px 高度。 */
+.qn-workspace-sort > button::after {
+  position: absolute;
+  inset: calc(-1 * var(--qn-segment-inset)) -1px;
+  content: '';
+}
+
+/* 窄屏为较长的英文排序文案和左侧会话数留出空间。 */
+@media (max-width: 360px) {
+  .qn-workspace-sort > button {
+    padding-inline: 4px;
+    font-size: var(--text-compact);
+  }
+}
+
+.qn-hint {
+  margin: 6px 2px 0;
+  color: var(--color-qn-dim);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.qn-option { white-space: normal; }
+
+.qn-details > summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  cursor: pointer;
+  color: var(--color-qn-muted);
+  font-size: 13px;
+}
+
+.qn-details > summary::before {
+  content: '›';
+  margin-right: 8px;
+}
+
+.qn-details[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+@media (orientation: landscape) and (max-height: 500px) {
+  .qn-nav-button { min-height: 47px; }
+  .qn-workspace-title { padding-bottom: 12px; }
+}

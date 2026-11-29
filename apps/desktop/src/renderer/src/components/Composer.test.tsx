@@ -9,6 +9,36 @@ import { useCodex } from '../store/codex'
 import { Composer } from './Composer'
 import { TooltipProvider } from './primitives'
 
+it('输入框只给已识别的技能添加行内样式，编辑和发送继续使用原文', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const boundary = createRef<HTMLDivElement>()
+  const onSend = vi.fn()
+  const skill = { name: 'review', path: '/skills/review/SKILL.md' }
+  const draft = '请用 /review 检查 /tmp/file'
+  function Harness() {
+    const [value, onChange] = useState(draft)
+    return <Composer agent="codex" suggestionBoundaryRef={boundary} value={value} onChange={onChange}
+      slash={{ items: [], skills: [], knownSkills: [skill], onSkillsChange: vi.fn(), onCommand: vi.fn() }}
+      onSend={onSend} onInterrupt={vi.fn()} running={false} sending={false} error={null} onClearError={vi.fn()} />
+  }
+  try {
+    await act(() => root.render(<TooltipProvider><Harness /></TooltipProvider>))
+    const area = host.querySelector('textarea')!
+    const mark = host.querySelector('.qn-composer-skill')
+    expect(mark?.getAttribute('data-skill')).toBe('/review')
+    expect(mark?.parentElement?.textContent).toBe(draft)
+    expect(area.value).toBe(draft)
+    await act(() => area.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+    expect(onSend.mock.calls[0]?.[0]).toBe(draft)
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
 it.each(['selection', 'annotation', 'attachment'] as const)('快捷标签保留已有草稿（%s）', async (draftType) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.body.appendChild(document.createElement('div'))

@@ -3,6 +3,7 @@ import { CodexRpc, type ApprovalView, type ThreadView, type UserInput } from '@q
 import { act, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
+import { LONG_PRESS_MS } from '../sortable'
 import { type AgentSession, useApp } from '../store'
 import { MobileCodexTransport } from '../transport'
 import { closeTopSheet } from '../workspace'
@@ -157,6 +158,92 @@ it('状态胶囊显示清单与后台任务，停止失败后可再次点击，�
     await act(() => root.unmount())
     useApp.setState(initial)
     rpc.dispose()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('状态胶囊长按后可拖动，保持在对话区内，靠近右缘松手贴边', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.useFakeTimers()
+  let resize: (() => void) | undefined
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: () => void) { resize = callback }
+    observe() {}
+    disconnect() {}
+  })
+  const open = vi.fn()
+  const scrollRef = { current: null }
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  try {
+    await act(() => root.render(<StatusDock sheet={null} onSheetChange={open} scrollRef={scrollRef}
+      running subagents={[]} rpc={null} renderItem={() => null}
+      plan={{ turnId: 'drag', explanation: null, steps: [{ step: '检查位置', status: 'inProgress' }] }} />))
+    const dock = host.querySelector<HTMLDivElement>('.qn-status-dock')!
+    const button = dock.querySelector('button')!
+    let height = 480
+    Object.defineProperties(host, { clientWidth: { value: 360 }, clientHeight: { get: () => height } })
+    Object.defineProperties(dock, {
+      offsetWidth: { value: 44 }, offsetHeight: { value: 44 },
+      offsetTop: { get: () => Number.parseFloat(dock.style.top || '64') },
+      offsetLeft: { get: () => 316 - Number.parseFloat(dock.style.right || '16') },
+    })
+    dock.style.setProperty('--qn-status-dock-top', '64px')
+    await act(() => resize?.())
+    const pointer = (type: string, clientX: number, clientY: number) => act(() => {
+      button.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, isPrimary: true, clientX, clientY }))
+    })
+    const hold = () => act(() => vi.advanceTimersByTime(LONG_PRESS_MS))
+    const click = () => act(() => { button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })) })
+
+    await pointer('pointerdown', 320, 85)
+    await pointer('pointerup', 320, 85)
+    await click()
+    expect(open).toHaveBeenCalledExactlyOnceWith('plan')
+    open.mockClear()
+    await pointer('pointerdown', 320, 85)
+    await pointer('pointermove', 300, 85)
+    await hold()
+    expect(dock.hasAttribute('data-dragging')).toBe(false)
+    expect(dock.style.top).toBe('')
+    await pointer('pointerup', 300, 85)
+    await click()
+    expect(open).not.toHaveBeenCalled()
+
+    await pointer('pointerdown', 320, 85)
+    await hold()
+    expect(dock.hasAttribute('data-dragging')).toBe(true)
+    await pointer('pointermove', 220, 0)
+    expect(dock.style.top).toBe('64px')
+    expect(dock.style.right).toBe('116px')
+    await pointer('pointermove', 320, 520)
+    expect(dock.style.top).toBe('380px')
+    expect(dock.style.right).toBe('16px')
+    await pointer('pointerup', 320, 520)
+    expect(dock.hasAttribute('data-dragging')).toBe(false)
+    expect(Number.parseFloat(dock.style.right)).toBe(0)
+    await click()
+    expect(open).not.toHaveBeenCalled()
+
+    height = 280
+    await act(() => resize?.())
+    expect(dock.style.top).toBe('180px')
+    height = 480
+    await act(() => resize?.())
+    expect(dock.style.top).toBe('380px')
+    await pointer('pointerdown', 340, 400)
+    await hold()
+    await pointer('pointermove', 200, 200)
+    await pointer('pointercancel', 200, 200)
+    expect(dock.style.top).toBe('380px')
+    expect(Number.parseFloat(dock.style.right)).toBe(0)
+    await pointer('pointerdown', 340, 400)
+    await pointer('pointerup', 340, 400)
+    await click()
+    expect(open).toHaveBeenCalledExactlyOnceWith('plan')
+  } finally {
+    await act(() => root.unmount())
+    vi.useRealTimers()
     vi.unstubAllGlobals()
   }
 })

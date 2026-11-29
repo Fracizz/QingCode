@@ -1,10 +1,9 @@
 import { expect, it, vi } from 'vitest'
 import { createGateway, setGateway } from './client'
 import { MOCK_FP } from './mock'
+import type { RelayRequest } from './queuedSends'
 import { serializeConnections } from './state'
-import { selectedQueuedSends, useApp } from './store'
-
-type Msg = { id: string; method: string; params: Record<string, unknown> }
+import { modelPrefsOf, selectedQueuedSends, useApp } from './store'
 
 it('锁屏期间电脑代发的消息，即使事件丢失，回到前台也显示消息和运行状态', async () => {
   const gateway = createGateway()
@@ -16,7 +15,7 @@ it('锁屏期间电脑代发的消息，即使事件丢失，回到前台也显�
   const view = () => state().sessions['codex:local']?.state.threads['t-demo']
   const queue = () => selectedQueuedSends(state()) ?? []
   const shown = () => view()?.items.filter((item) => item.kind === 'user' && item.text === '锁屏后排队') ?? []
-  const relayed: { id: string; request: { method: Parameters<typeof gateway.rpc>[1]; params: { msg: Msg } } }[] = []
+  const relayed: { id: string; activeTurnId?: string; request: RelayRequest }[] = []
   let locked = false
   const actualOnStream = gateway.onStream.bind(gateway)
   // 锁屏时 WebView 收不到事件，事件流本身还没报告断开。
@@ -65,12 +64,20 @@ it('锁屏期间电脑代发的消息，即使事件丢失，回到前台也显�
     await advance(state().selectTarget('local'))
     await advance(state().selectProject('p-local'), 300)
     await expect(advance(state().openThread('t-demo', 'codex'))).resolves.toBe(true)
+    await advance(state().loadModels('local', 'codex'))
 
+    const first = { model: 'gpt-5.5-codex', effort: 'high', fast: false }
+    const relayedPrefs = { model: 'gpt-5.5-mini', effort: 'minimal', fast: false }
+    const defaults = () => modelPrefsOf(state(), 'local', 'codex', null)
+    state().setModelPrefs('local', 'codex', first, 't-demo')
     await expect(advance(state().send('第一轮'), 30)).resolves.toBe(true)
+    state().setModelPrefs('local', 'codex', relayedPrefs, 't-demo')
     await expect(advance(state().send('锁屏后排队'), 30)).resolves.toBe(true)
     changeVisibility('hidden')
     await vi.advanceTimersByTimeAsync(100)
     expect(relayed).toHaveLength(1)
+    expect(relayed[0]?.activeTurnId).toBe(view()?.activeTurnId)
+    expect(defaults()).toEqual(first)
 
     // 刚进后台时手机还收得到第一轮结束，之后事件开始丢失。
     await vi.advanceTimersByTimeAsync(30_000)
@@ -86,6 +93,7 @@ it('锁屏期间电脑代发的消息，即使事件丢失，回到前台也显�
     changeVisibility('visible')
     await vi.advanceTimersByTimeAsync(300)
     expect(queue()).toEqual([])
+    expect(defaults()).toEqual(relayedPrefs)
     expect(shown()).toHaveLength(1)
     expect(view()?.status).toBe('running')
   } finally {

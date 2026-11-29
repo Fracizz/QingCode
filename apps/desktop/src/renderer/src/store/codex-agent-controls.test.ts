@@ -174,13 +174,18 @@ describe('计划模式', () => {
     choose('plan')
   })
 
-  it('只在用户批准后切回原档位，拒绝时保持计划模式', async () => {
+  it('只在工具确认批准后切回原档位，拒绝时保持计划模式', async () => {
     ask('first', 'plan-1')
     expect(replies()).toEqual([])
-    useCodex.getState().respondApproval(address(), 'first', 'decline')
+    await useCodex.getState().respondApproval(address(), 'first', 'decline')
+    notify('serverRequest/resolved', { requestId: 'first' })
+    notify('item/completed', { turnId: 'active', item: exitItem('plan-1', 'failed') })
     expect(selection()).toBe('plan')
     ask('second', 'plan-2')
-    useCodex.getState().respondApproval(address(), 'second', 'accept')
+    await useCodex.getState().respondApproval(address(), 'second', 'accept')
+    notify('serverRequest/resolved', { requestId: 'second' })
+    expect(selection()).toBe('plan')
+    notify('item/completed', { turnId: 'active', item: exitItem('plan-2', 'completed') })
     expect(selection()).toBe('auto')
     expect(replies()).toHaveLength(2)
     turnNote('turn/completed', 'active', 'completed')
@@ -194,17 +199,27 @@ describe('计划模式', () => {
     expect(calls().at(-1)?.params).toMatchObject({ claudePermissionMode: 'plan' })
   })
 
-  it('另一端批准时同步切回；本端批准过的条目不再覆盖新的选择', () => {
+  it('另一端批准时同步切回；重放确认不覆盖新的选择', async () => {
     notify('item/completed', { turnId: 'active', item: exitItem('remote', 'failed') })
     expect(selection()).toBe('plan')
     notify('item/completed', { turnId: 'active', item: exitItem('remote-ok', 'completed') })
     expect(selection()).toBe('auto')
     choose('plan')
     ask('mine', 'plan-local')
-    useCodex.getState().respondApproval(address(), 'mine', 'accept')
+    await useCodex.getState().respondApproval(address(), 'mine', 'accept')
+    notify('item/completed', { turnId: 'active', item: exitItem('plan-local', 'completed') })
+    expect(selection()).toBe('auto')
     choose('plan')
     notify('item/completed', { turnId: 'active', item: exitItem('plan-local', 'completed') })
     expect(selection()).toBe('plan')
+  })
+
+  it('批准计划发送失败后不切换档位', async () => {
+    ask('failed', 'plan-failed')
+    backend.send.mockImplementationOnce(() => { throw new Error('模拟发送失败') })
+    await expect(useCodex.getState().respondApproval(address(), 'failed', 'accept')).resolves.toBe(false)
+    expect(selection()).toBe('plan')
+    expect(view()?.pendingApprovals).toMatchObject([{ requestId: 'failed' }])
   })
 })
 

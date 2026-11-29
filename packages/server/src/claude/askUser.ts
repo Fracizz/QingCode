@@ -4,7 +4,7 @@
  * （键为问题原文，多选答案用 ", " 连接）。若按普通审批"允许"，CLI 拿不到答案。
  */
 import type { PermissionResult } from '@anthropic-ai/claude-agent-sdk'
-import { asRecord, type Json } from './v2'
+import { asRecord, type Json } from '../agentV2'
 
 export const ASK_USER_TOOL = 'AskUserQuestion'
 export const USER_INPUT_METHOD = 'item/tool/requestUserInput'

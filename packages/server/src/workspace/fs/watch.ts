@@ -19,6 +19,8 @@ interface CreatedWatcher {
 interface WatchState {
   watchers: FSWatcher[]
   pending: Map<string, string>
+  generation: number
+  closed: boolean
   timer?: ReturnType<typeof setTimeout>
 }
 
@@ -42,9 +44,12 @@ function closeAll(state: WatchState): void {
 function stateFor(ctx: WorkspaceContext): WatchState {
   const existing = states.get(ctx)
   if (existing) return existing
-  const state: WatchState = { watchers: [], pending: new Map() }
+  const state: WatchState = { watchers: [], pending: new Map(), generation: 0, closed: false }
   states.set(ctx, state)
-  ctx.onClose(() => closeAll(state))
+  ctx.onClose(() => {
+    state.closed = true
+    closeAll(state)
+  })
   return state
 }
 
@@ -71,6 +76,8 @@ export async function fsWatch(
 ): Promise<Record<string, never>> {
   const paths = parseWatchPaths(p)
   const state = stateFor(ctx)
+  if (state.closed) return {}
+  const generation = ++state.generation
   closeAll(state)
 
   const unique = dedupePaths(paths)
@@ -88,6 +95,8 @@ export async function fsWatch(
       }
     }),
   )
+  // stat 返回时，新的替换请求或断连可能已经取消了本次监听。
+  if (state.closed || state.generation !== generation) return {}
   const wantRecursive = RECURSIVE_PLATFORMS.has(process.platform)
   const recursiveRoots: string[] = []
   for (let index = 0; index < targets.length; index++) {
@@ -102,6 +111,7 @@ export async function fsWatch(
     if (recursiveRoots.some((root) => isPathInside(root, target))) continue
     try {
       const created = createWatcher(target, isDir, wantRecursive, (_event, filename) => {
+        if (state.closed || state.generation !== generation) return
         const changed = watchChangedPath(target, filename, isDir)
         const key = normalizePathForCompare(changed)
         if (!state.pending.has(key)) state.pending.set(key, changed)

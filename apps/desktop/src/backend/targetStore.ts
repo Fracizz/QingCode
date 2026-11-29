@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   LOCAL_TARGET,
@@ -11,6 +11,7 @@ import {
   type SshTargetInput,
   type Target,
 } from '../shared/backendApi'
+import { withFileMutation, writeFileAtomically } from './fileMutation'
 
 const TARGETS_FILE = 'targets.json'
 
@@ -175,10 +176,16 @@ export async function readTargets(userData: string): Promise<Target[]> {
   }
 }
 
-export async function writeTargets(userData: string, targets: readonly Target[]): Promise<void> {
+export function writeTargets(userData: string, targets: readonly Target[]): Promise<void> {
   const file = join(userData, TARGETS_FILE)
-  const tmp = `${file}.tmp`
-  await mkdir(userData, { recursive: true })
-  await writeFile(tmp, serializeTargets(targets), 'utf8')
-  await rename(tmp, file)
+  return withFileMutation(file, () => writeFileAtomically(file, serializeTargets(targets)))
+}
+
+export function withTargetMutation<T>(
+  userData: string,
+  mutate: (current: readonly Target[], write: (next: readonly Target[]) => Promise<void>) => Promise<T>,
+): Promise<T> {
+  const file = join(userData, TARGETS_FILE)
+  return withFileMutation(file, async () =>
+    mutate(await readTargets(userData), (next) => writeFileAtomically(file, serializeTargets(next))))
 }

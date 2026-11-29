@@ -2,7 +2,7 @@
  * Claude 的计划 / TODO 工具（TodoWrite、TaskCreate、TaskUpdate、TaskList）→ v2 TurnPlanStep（纯函数）。
  * 实时消息带结构化的 tool_use_result；SDK 历史接口不返回它，历史回放只能读 tool_result 正文。
  */
-import { asRecord, scalarText } from './v2'
+import { asRecord, scalarText } from '../agentV2'
 
 export type PlanStepStatus = 'pending' | 'inProgress' | 'completed'
 

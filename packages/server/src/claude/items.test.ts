@@ -8,7 +8,7 @@ import {
   toolUseItem,
   unifiedDiff,
 } from './items'
-import type { Json, MapContext, V2Notification } from './v2'
+import type { Json, MapContext, V2Notification } from '../agentV2'
 
 const ctx: MapContext = { threadId: 'thread-1', turnId: 'turn-1', cwd: '/work', now: 1000 }
 

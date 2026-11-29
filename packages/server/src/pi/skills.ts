@@ -1,5 +1,5 @@
 /** get_commands（官方 docs/rpc-commands.md）→ 技能列表与斜杠命令列表（纯逻辑）。 */
-import { asRecord, scalarText, type Json } from '../claude/v2'
+import { asRecord, scalarText, type Json } from '../agentV2'
 
 /** 扩展命令、提示模板和技能都可以用 `/name` 经 prompt 执行；pi 不提供参数提示。 */
 export function piCommands(commands: unknown): Json[] {

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { sessionMessagesToThread } from './history'
 import { emptyMapState, mapSdkMessage, nextTurnState, type MapState } from './items'
 import { applyPlanResult, emptyPlan, trackPlanCall, type PlanTracker } from './plan'
-import type { Json } from './v2'
+import type { Json } from '../agentV2'
 
 function run(tracker: PlanTracker, id: string, name: string, input: unknown, text: string, structured?: unknown, failed = false) {
   return applyPlanResult(trackPlanCall(tracker, id, name, input), id, { failed, text, structured })

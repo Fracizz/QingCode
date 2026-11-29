@@ -1,7 +1,8 @@
 import path from 'node:path'
 import { encodeFrame, MAX_FRAME_BYTES, type ServerMessage } from '@qn/protocol'
 import { describe, expect, it, vi } from 'vitest'
-import { agentConfigEnv, CodexHost, describeCodexExit, parseAgentConfigDir } from './codexHost'
+import { CodexHost, describeCodexExit } from './codexHost'
+import { agentConfigEnv, parseAgentConfigDir } from './agentHost'
 
 const fakeCodex = JSON.stringify([process.execPath, '-e', `
   const readline = require('node:readline');

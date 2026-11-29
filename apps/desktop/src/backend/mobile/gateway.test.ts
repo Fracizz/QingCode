@@ -745,6 +745,33 @@ describe('手机网关 HTTPS 集成', () => {
     }
   })
 
+  it('交接请求晚于目标完成事件时，网关仍代发排队消息', async () => {
+    const { token } = await deviceStore.add({ name: '手机', ip: '127.0.0.1', now })
+    const address = { targetId: 'local', agent: 'codex', threadId: 'handoff-after-completion' }
+    router.emit('codex.recv', { targetId: 'local', seq: 21, msg: {
+      method: 'turn/completed', params: { threadId: address.threadId, turn: { id: 'previous', status: 'completed' } },
+    } })
+    handleCodexRequest = ({ targetId, agent, msg }) => {
+      const request = msg as { id: string }
+      router.emit('codex.recv', { targetId, agent, seq: null, msg: {
+        id: request.id, result: { turn: { id: 'new-turn', status: 'inProgress' } },
+      } })
+    }
+    try {
+      const added = await requestJson('/rpc', 'POST', { method: 'mobile.queue.put', params: {
+        ...address, id: 'queued', running: true, activeTurnId: 'previous',
+        request: { method: 'codex.send', params: { targetId: address.targetId, agent: address.agent, msg: {
+          method: 'turn/start', params: { threadId: address.threadId, input: [{ type: 'text', text: '排队' }] },
+        } } },
+      } }, token)
+      expect(added.status).toBe(200)
+      const taken = await requestJson('/rpc', 'POST', { method: 'mobile.queue.take' }, token)
+      expect(taken.json()).toEqual({ queues: [{ ...address, sentIds: ['queued'] }] })
+    } finally {
+      handleCodexRequest = undefined
+    }
+  })
+
   it('撤销配对时只停止被撤销设备的待代发消息', async () => {
     const first = await deviceStore.add({ name: '手机 A', ip: '127.0.0.1', now })
     const second = await deviceStore.add({ name: '手机 B', ip: '127.0.0.1', now })

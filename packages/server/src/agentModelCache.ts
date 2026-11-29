@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { asRecord, type Json } from './claude/v2'
+import { asRecord, type Json } from './agentV2'
 
 /** 文件内容：配置目录（默认目录记为空串）→ 最近一次取到的 model/list 结果。 */
 function parseModelCache(value: unknown): Record<string, Json> {

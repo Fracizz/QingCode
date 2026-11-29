@@ -5,9 +5,9 @@
 import type { Options } from '@anthropic-ai/claude-agent-sdk'
 import type { ServerMessage } from '@qn/protocol'
 import { describe, expect, it } from 'vitest'
-import type { AgentHostHub } from '../codexHost'
+import type { AgentHostHub } from '../agentHost'
 import { AsyncQueue, ClaudeBridge, type ClaudeDeps, type QueryLike } from './bridge'
-import type { Json } from './v2'
+import type { Json } from '../agentV2'
 
 const SDK_MODELS = [
   {

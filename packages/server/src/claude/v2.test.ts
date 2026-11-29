@@ -1,19 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import {
-  activeSdkWindows,
-  buildThread,
   buildTurn,
-  emptyRateLimitsResponse,
-  nextSdkWindowReset,
-  rateLimitSnapshot,
-  tokenUsage,
   userMessageItem,
   type Json,
-} from './v2'
+} from '../agentV2'
+import { activeSdkWindows, emptyRateLimitsResponse, nextSdkWindowReset, rateLimitSnapshot } from './rateLimits'
+import { tokenUsage } from './tokenUsage'
+import { buildClaudeThread } from './thread'
 
 describe('v2 形状构造', () => {
   it('Thread 补齐 vendor 必填字段，秒级时间戳与 cwd 一致', () => {
-    const thread = buildThread({ id: 's1', cwd: '/work', createdAt: 100, updatedAt: 200, preview: '摘要' })
+    const thread = buildClaudeThread({ id: 's1', cwd: '/work', createdAt: 100, updatedAt: 200, preview: '摘要' })
     expect(thread).toMatchObject({
       id: 's1',
       sessionId: 's1',
@@ -31,9 +28,9 @@ describe('v2 形状构造', () => {
   })
 
   it('Thread 可以带上当前生效的模型/推理强度', () => {
-    const thread = buildThread({ id: 's1', cwd: '/work' }, [], { model: 'opus', reasoningEffort: 'high' })
+    const thread = buildClaudeThread({ id: 's1', cwd: '/work' }, [], { model: 'opus', reasoningEffort: 'high' })
     expect(thread).toMatchObject({ model: 'opus', reasoningEffort: 'high' })
-    expect(buildThread({ id: 's2', cwd: '/work' })).toMatchObject({ model: null, reasoningEffort: null })
+    expect(buildClaudeThread({ id: 's2', cwd: '/work' })).toMatchObject({ model: null, reasoningEffort: null })
   })
 
   it('Turn 的 inProgress/failed 状态与 error 字段', () => {

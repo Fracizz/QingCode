@@ -521,7 +521,7 @@ export function TargetForm({
                   <input className="qn-input w-20" placeholder={t('端口')} inputMode="numeric" value={directDraft.port}
                     onChange={(event) => patchDirect({ port: event.target.value })} />
                 </div>
-                <div className="rounded-lg border border-qn-border px-3 py-2 text-ui-sm leading-5 text-qn-muted">
+                <div className="rounded-lg bg-qn-inset px-3 py-2 text-ui-sm leading-5 text-qn-muted">
                   {t('证书指纹')} <span className="font-mono text-qn-text">{codeInfo.fingerprint.slice(0, 16)}…</span>{t('（只读）')}
                 </div>
               </>
@@ -577,7 +577,7 @@ export function TargetForm({
             </Checkbox>
           )}
           {initial?.kind === 'ssh' && (
-            <div className="mt-3 space-y-2 rounded-lg border border-qn-border px-3 py-2.5">
+            <div className="mt-3 space-y-2 rounded-lg bg-qn-inset px-3 py-2.5">
               <div className="text-ui font-medium text-qn-text">{t('直连加速')}</div>
               {sshDirect ? (
                 <>
@@ -626,7 +626,7 @@ export function TargetForm({
       <FeedbackRow
         message={passed}
         icon={<CircleCheck size={15} />}
-        className="rounded-lg border border-qn-border bg-qn-ok/10 px-3 py-2 text-ui leading-5 text-qn-ok"
+        className="rounded-lg bg-qn-ok/10 px-3 py-2 text-ui leading-5 text-qn-ok"
       />
       <ErrorNote message={error} onClose={() => setError(null)} />
       </form>

@@ -1,0 +1,182 @@
+/* 底色接近相邻表面时，用短投影分开卡片和内容块。 */
+:is(.qn-card, .qn-surface, .qn-settings-group, .qn-list-group, .qn-usage-host, .qn-usage-card, .qn-usage-window, .qn-code, .qn-terminal-surface) {
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--qn-composer-shadow) 65%, transparent);
+}
+
+.qn-connection-list {
+  display: grid;
+  gap: 10px;
+}
+
+.qn-connection-card {
+  display: flex;
+  align-items: center;
+  border-radius: var(--qn-radius);
+  background: var(--color-qn-card);
+  box-shadow: 0 5px 20px color-mix(in srgb, var(--qn-composer-shadow) 70%, transparent);
+}
+
+.qn-connection-card[data-current="true"] {
+  background: linear-gradient(112deg, color-mix(in srgb, var(--color-qn-accent) 9%, var(--color-qn-card)),
+    var(--color-qn-card) 74%);
+}
+
+.qn-connection-card .qn-row-trigger {
+  align-self: stretch;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 13px 4px 13px 12px;
+  border-radius: var(--qn-radius) 0 0 var(--qn-radius);
+}
+
+.qn-connection-card .qn-row-trigger::after { border-radius: inherit; }
+
+.qn-connection-icon {
+  position: relative;
+  display: grid;
+  flex-shrink: 0;
+  width: 38px;
+  height: 38px;
+  place-items: center;
+  border-radius: var(--radius-md);
+  background: var(--color-qn-raised);
+  color: var(--color-qn-muted);
+}
+
+.qn-connection-icon .qn-dot {
+  position: absolute;
+  inset: auto 3px 3px auto;
+  box-shadow: 0 0 0 2px var(--color-qn-raised);
+}
+
+.qn-connection-details {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+
+.qn-connection-address {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.qn-connection-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.qn-connection-status .qn-badge {
+  background: color-mix(in srgb, currentColor 7%, var(--color-qn-panel));
+}
+
+.qn-connection-card .qn-connection-menu {
+  min-width: 44px;
+  min-height: 44px;
+  margin-inline-end: 4px;
+}
+
+.qn-connection-add {
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 44px;
+  margin-top: 14px;
+  margin-inline-start: auto;
+  padding-inline: 12px;
+  background: color-mix(in srgb, var(--color-qn-accent) 6%, var(--color-qn-bg));
+  color: var(--color-qn-accent);
+  font-weight: 600;
+}
+
+.qn-connection-add:active { background: color-mix(in srgb, var(--color-qn-accent) 12%, var(--color-qn-bg)); }
+
+.qn-header {
+  border-bottom-color: var(--qn-edge);
+  background: color-mix(in srgb, var(--color-qn-bg) 82%, transparent);
+  backdrop-filter: blur(18px);
+}
+
+.qn-footer {
+  border-top-color: var(--qn-edge);
+  background: var(--color-qn-panel);
+}
+
+.qn-nav { border-top-color: var(--color-qn-border); }
+
+/* 琥珀色底光托住右上角的金色斜光，左上角点缀一点青色。 */
+.qn-glow {
+  position: fixed;
+  z-index: 0;
+  inset: 0 0 auto;
+  height: calc(var(--qn-top) + 124px);
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse 27% 32% at 13% 0%,
+      color-mix(in srgb, var(--color-qn-accent) 12%, transparent), transparent 100%),
+    radial-gradient(ellipse 66% 100% at 88% 0%,
+      color-mix(in srgb, var(--color-qn-glow-amber) 38%, transparent), transparent 92%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 600ms ease;
+}
+
+.qn-glow::before {
+  position: absolute;
+  inset: -12% -9% auto auto;
+  width: min(48%, 520px);
+  height: 65%;
+  background: radial-gradient(ellipse 52% 28% at 54% 52%,
+    color-mix(in srgb, var(--color-qn-glow-gold) 18%, transparent), transparent 100%);
+  transform: rotate(-24deg);
+  content: '';
+}
+
+.qn-glow[data-state="online"] { opacity: 1; }
+.qn-glow[data-state="connecting"] { opacity: 0.55; }
+
+.qn-page,
+.qn-nav { position: relative; z-index: 1; }
+
+@keyframes qn-breathe {
+  0%, 100% { opacity: 0.25; }
+  50% { opacity: 0.8; }
+}
+
+/* 工作台列表末尾的次要入口与内容右边缘对齐。 */
+.qn-text-action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: fit-content;
+  min-height: 40px;
+  margin-top: 14px;
+  margin-inline-start: auto;
+  padding: 0 12px;
+  border-radius: var(--qn-radius);
+  color: var(--color-qn-accent);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.qn-text-action:active { background: var(--qn-press); }
+
+/* 空状态的操作沿用普通按钮填充，保留整行触控区。 */
+.qn-empty-action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 52px;
+  margin-top: 14px;
+  border-radius: var(--qn-radius);
+  background: var(--color-qn-control);
+  color: var(--color-qn-text);
+  font-size: 14px;
+}
+
+.qn-empty-action::after { border-radius: inherit; }
