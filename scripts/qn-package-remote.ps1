@@ -2,6 +2,91 @@ $ErrorActionPreference = 'Stop'
 $repo = 'D:/Code/qingcode-next-build'
 $archive = 'D:/Code/QingCode-next/release'
 $toolchain = 'D:/Code/.qn-toolchain'
+$download = 'D:/Download'
+$desktopRelease = Join-Path $repo 'apps/desktop/release'
+$betaHistoryPath = Join-Path $archive '.qn-package-beta-history.json'
+$versionPattern = '\d+\.\d+\.\d+(?:-beta\.\d+)?'
+$artifactPattern = "^QingCode-Next-(?<version>$versionPattern)-(?:x64\.exe|android\.apk|x64\.zip)$"
+
+function Get-ArchivedPackages {
+  Get-ChildItem -LiteralPath $archive -File | ForEach-Object {
+    if ($_.Name -match $artifactPattern -and !($_.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      [pscustomobject]@{ Version = $Matches.version; File = $_ }
+    }
+  }
+}
+
+function Get-RetentionPlan($packages) {
+  $versions = @($packages | Group-Object Version | ForEach-Object {
+    [pscustomobject]@{
+      Version = $_.Name
+      Modified = ($_.Group.File.LastWriteTimeUtc | Sort-Object -Descending | Select-Object -First 1)
+    }
+  } | Sort-Object Modified, @{ Expression = { [version]($_.Version -split '-')[0] } }, `
+    @{ Expression = { if ($_.Version -match '-beta\.(\d+)$') { [long]$Matches[1] } else { [long]::MaxValue } } } -Descending)
+  $keep = @($versions | Select-Object -First 2 -ExpandProperty Version)
+  $expired = @($versions | Select-Object -Skip 2 -ExpandProperty Version)
+  $paths = @(
+    $packages | Where-Object { $_.Version -in $expired } | ForEach-Object { $_.File.FullName }
+    Get-ChildItem -LiteralPath $archive -File -Filter 'SHA256SUMS-*.txt' | Where-Object {
+      $_.Name -match "^SHA256SUMS-($versionPattern)\.txt$" -and $Matches[1] -in $expired -and
+        !($_.Attributes -band [IO.FileAttributes]::ReparsePoint)
+    } | Select-Object -ExpandProperty FullName
+    # 旧版脚本生成的索引与它指向的归档一起过期。
+    $legacyIndex = Get-Item -LiteralPath (Join-Path $archive 'latest.json') -ErrorAction SilentlyContinue
+    if ($legacyIndex -and !$legacyIndex.PSIsContainer -and !($legacyIndex.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      try {
+        $index = Get-Content -LiteralPath $legacyIndex.FullName -Raw | ConvertFrom-Json
+        $archivedPaths = @($packages | Where-Object Version -eq $index.version | ForEach-Object { $_.File.FullName })
+        if ($index.version -in $expired -and [IO.Path]::GetFullPath($index.exe, $archive) -in $archivedPaths -and
+            [IO.Path]::GetFullPath($index.apk, $archive) -in $archivedPaths) { $legacyIndex.FullName }
+      } catch {
+        # 只处理能确认指向这次清理产物的索引。
+      }
+    }
+    if (Test-Path -LiteralPath $desktopRelease -PathType Container) {
+      Get-ChildItem -LiteralPath $desktopRelease -Directory | Where-Object {
+        $_.Name -match "^$versionPattern$" -and $_.Name -notin $keep -and
+          !($_.Attributes -band [IO.FileAttributes]::ReparsePoint)
+      } | Select-Object -ExpandProperty FullName
+    }
+    foreach ($dir in Get-ChildItem -LiteralPath $download -Directory -Filter 'qn-package-*') {
+      if ($dir.Name -notmatch '^qn-package-[0-9a-f]{12}$' -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+      $items = @(Get-ChildItem -LiteralPath $dir.FullName -Force)
+      $files = @($items | Where-Object { $_.Name -ne 'SHA256SUMS' })
+      if ($items.Count -ne $files.Count + 1 -or !$files.Count -or ($items | Where-Object {
+        $_.PSIsContainer -or ($_.Attributes -band [IO.FileAttributes]::ReparsePoint)
+      })) { continue }
+      $fileVersions = @($files | ForEach-Object { if ($_.Name -match $artifactPattern) { $Matches.version } })
+      $distinct = @($fileVersions | Select-Object -Unique)
+      if ($fileVersions.Count -eq $files.Count -and $distinct.Count -eq 1 -and $distinct[0] -notin $keep) {
+        $dir.FullName
+      }
+    }
+  )
+  [pscustomobject]@{ Keep = $keep; Paths = $paths }
+}
+
+# 只合并归档版本的最高序号，避免切换基础版本后重复分配已清理的 beta 编号。
+function Get-BetaHistory($packages) {
+  $history = if (Test-Path -LiteralPath $betaHistoryPath -PathType Leaf) {
+    Get-Content -LiteralPath $betaHistoryPath -Raw | ConvertFrom-Json -AsHashtable
+  } else { @{} }
+  foreach ($name in $packages.Version) {
+    if ($name -match '^(\d+\.\d+\.\d+)(?:-beta\.(\d+))?$') {
+      $history[$Matches[1]] = [Math]::Max([long]$history[$Matches[1]], [long]$Matches[2])
+    }
+  }
+  $history
+}
+
+if ($env:QN_PACKAGE_RETENTION_PREVIEW -eq '1') {
+  $packages = @(Get-ArchivedPackages)
+  $plan = Get-RetentionPlan $packages
+  [pscustomobject]@{ Keep = $plan.Keep; Paths = $plan.Paths; BetaHistory = Get-BetaHistory $packages } | ConvertTo-Json -Depth 3
+  return
+}
+
 $branch = $env:QN_PACKAGE_BRANCH
 $commit = $env:QN_PACKAGE_COMMIT
 $target = $env:QN_PACKAGE_TARGET
@@ -12,8 +97,7 @@ if ($target -notin @('all', 'desktop', 'android') -or $channel -notin @('beta', 
     $commit -notmatch '^[0-9a-f]{40}$' -or $transferName -notmatch '^qn-package-[0-9a-f]{12}$' -or
     ($base -and $base -notmatch '^\d+\.\d+\.\d+$')) { throw 'Invalid QingCode packaging options' }
 
-$transfer = Join-Path 'D:/Download' $transferName
-$desktopRelease = Join-Path $repo 'apps/desktop/release'
+$transfer = Join-Path $download $transferName
 
 $initializeBuild = {
   function Invoke-BuildStep([scriptblock]$command) {
@@ -68,20 +152,17 @@ try {
     if ((git rev-parse HEAD) -ne $commit) { throw 'The Windows build checkout did not reach the requested commit' }
   }
 
-  $history = @(Get-ChildItem -LiteralPath $archive -File | ForEach-Object {
-    if ($_.Name -match '^QingCode-Next-(\d+\.\d+\.\d+)(?:-beta\.(\d+))?-(?:x64\.exe|android\.apk)$') {
-      [pscustomobject]@{ Base = [version]$Matches[1]; Beta = [long]($Matches[2] ?? 0) }
-    }
-  })
+  $packages = @(Get-ArchivedPackages)
+  $betaHistory = Get-BetaHistory $packages
   if (!$base) {
     $manifestBase = ((Get-Content apps/desktop/package.json -Raw | ConvertFrom-Json).version -split '-')[0]
-    $base = @([version]$manifestBase; $history.Base) | Sort-Object -Descending | Select-Object -First 1
+    $base = @([version]$manifestBase; $betaHistory.Keys | ForEach-Object { [version]$_ }) |
+      Sort-Object -Descending | Select-Object -First 1
     $base = $base.ToString()
   }
   $version = $base
   if ($channel -eq 'beta') {
-    $last = $history | Where-Object { $_.Base -eq [version]$base } | Measure-Object -Property Beta -Maximum
-    $number = [long]$last.Maximum + 1
+    $number = [long]$betaHistory[$base] + 1
     do {
       $version = "$base-beta.$number"
       $number++
@@ -125,6 +206,15 @@ try {
   foreach ($name in $names) {
     Copy-Item -LiteralPath (Join-Path $transfer $name) -Destination $archive
   }
+  $packages = @(Get-ArchivedPackages)
+  $historyTemp = "$betaHistoryPath.$PID.tmp"
+  Get-BetaHistory $packages | ConvertTo-Json -Compress | Set-Content -LiteralPath $historyTemp -Encoding utf8
+  [IO.File]::Move($historyTemp, $betaHistoryPath, $true)
+  $retention = Get-RetentionPlan $packages
+  foreach ($oldPath in $retention.Paths) {
+    Remove-Item -LiteralPath $oldPath -Recurse -Force
+  }
+  "10.87 retained versions: $($retention.Keep -join ', ')"
   "QN_PACKAGE_READY $version"
 } finally {
   if ($acquired) { $lock.ReleaseMutex() }

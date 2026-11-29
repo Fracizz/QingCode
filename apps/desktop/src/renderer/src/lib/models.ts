@@ -1,5 +1,6 @@
 // 模型选择器的纯逻辑：模型列表过滤、推理强度/速度档位、偏好解析、上下文占用。
-import { getLocale, localizeModelDescription, translateMessage } from '@qn/codex-client'
+import { getLocale, localizeModelDescription, modelDisplayFields, translateMessage } from '@qn/codex-client'
+import type { AgentKind } from '../../../shared/backendApi'
 
 export type ModelOption = {
   id: string
@@ -30,14 +31,13 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const text = (value: unknown): string => (typeof value === 'string' ? value : '')
 
 /** model/list 的原始结果 → 选择器需要的形状；字段缺失的条目直接丢弃，不让坏数据进 UI。 */
-export function toModelOptions(raw: unknown): ModelOption[] {
+export function toModelOptions(raw: unknown, agent?: AgentKind): ModelOption[] {
   const list = Array.isArray(raw) ? raw : []
   const options: ModelOption[] = []
   for (const entry of list) {
     if (!isRecord(entry)) continue
     const model = text(entry.model) || text(entry.id)
     if (!model) continue
-    const resolvedModel = text(entry.resolvedModel)
     const efforts = Array.isArray(entry.supportedReasoningEfforts)
       ? entry.supportedReasoningEfforts
           .filter(isRecord)
@@ -53,8 +53,7 @@ export function toModelOptions(raw: unknown): ModelOption[] {
     options.push({
       id: text(entry.id) || model,
       model,
-      ...(resolvedModel ? { resolvedModel } : {}),
-      displayName: text(entry.displayName) || model,
+      ...modelDisplayFields(model, entry, agent),
       description: text(entry.description),
       hidden: entry.hidden === true,
       isDefault: entry.isDefault === true,

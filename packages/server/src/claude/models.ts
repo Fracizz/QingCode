@@ -66,7 +66,7 @@ function defaultEffort(options: Json[]): string | null {
 /** 按 vendor/codex-protocol/ts/v2/Model.ts 补齐必填字段；缺能力一律为空/ null。 */
 function v2Model(fields: {
   id: string
-  resolvedModel?: string
+  resolvedModel?: string | null
   displayName: string
   description: string
   isDefault: boolean
@@ -75,7 +75,7 @@ function v2Model(fields: {
   return {
     id: fields.id,
     model: fields.id,
-    ...(fields.resolvedModel && fields.resolvedModel !== fields.id ? { resolvedModel: fields.resolvedModel } : {}),
+    ...(fields.resolvedModel !== undefined ? { resolvedModel: fields.resolvedModel } : {}),
     upgrade: null,
     upgradeInfo: null,
     availabilityNux: null,
@@ -134,7 +134,7 @@ export function supportedModelList(infos: unknown): Json | null {
     data.push(
       v2Model({
         id,
-        resolvedModel: scalarText(info.resolvedModel),
+        resolvedModel: scalarText(info.resolvedModel) || null,
         displayName: scalarText(info.displayName) || id,
         description: scalarText(info.description),
         isDefault,

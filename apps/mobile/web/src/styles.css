@@ -2323,7 +2323,7 @@ input[type="radio"] {
   content: "";
 }
 
-/* 底部弹层的动作铺满内容区，图标与文字左对齐。 */
+/* 底部弹层的动作行铺满居中的操作组，图标与文字左对齐。 */
 .qn-sheet-action {
   display: flex;
   align-items: center;
@@ -2359,6 +2359,9 @@ input[type="radio"] {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 2px;
+  width: fit-content;
+  max-width: 100%;
+  margin-inline: auto;
 }
 
 .qn-dialog-panel:has(> .qn-sheet-actions) {

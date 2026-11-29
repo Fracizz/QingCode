@@ -4545,7 +4545,7 @@ export const useApp = create<AppState>((set, get) => {
         models: { ...state.models, [key]: pending },
       }))
       try {
-        const models = toModelOptions(await listModels(session.rpc))
+        const models = toModelOptions(await listModels(session.rpc), agent)
         if (!isCurrent()) return
         set((state) => ({
           models: { ...state.models, [key]: { models, loading: false, error: null, loadedAt: Date.now() } },

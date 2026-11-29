@@ -70,6 +70,14 @@ describe('filterModels', () => {
     const claude = toModelOptions([{ model: 'opus', displayName: 'Opus 5.5', resolvedModel: 'claude-opus-5-5' }])
     expect(filterModels(claude, 'claude-opus-5-5')).toMatchObject([{ model: 'opus', displayName: 'Opus 5.5' }])
   })
+
+  it('从旧 Claude Server 的显示名复原别名标签并保留 ID 搜索', () => {
+    const raw = { model: 'default', displayName: 'claude-opus-5-5 (Default (recommended))' }
+    const claude = toModelOptions([raw], 'claude')
+    expect(filterModels(claude, 'claude-opus-5-5')).toMatchObject([{ model: 'default', displayName: 'Default (recommended)' }])
+    expect(toModelOptions([raw], 'pi')).toMatchObject([raw])
+    expect(toModelOptions([{ ...raw, resolvedModel: null }], 'claude')).toMatchObject([raw])
+  })
 })
 
 describe('effortLabel / fastTier', () => {
