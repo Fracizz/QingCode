@@ -126,24 +126,39 @@ async function flush(): Promise<void> {
 }
 
 describe('PiHost（v2 JSON-RPC 外观）', () => {
-  it('用户启动 pi 后发布真实模型，重启后可在不启动进程的情况下读取缓存', async () => {
+  it('双端共用启动时的只读模型结果，正式会话补齐扩展模型并持久缓存', async () => {
     const stateDir = mkdtempSync(join(tmpdir(), 'qn-pi-models-'))
     const h = harness([], stateDir)
     const restarted = harness([], stateDir)
     const model = { provider: 'test', id: 'model-v2', name: 'Model v2', reasoning: true, input: ['text'] }
+    const extensionModel = { provider: 'extension', id: 'model', name: 'Extension model' }
     h.state.handleCommand = (type) => {
-      if (type === 'get_available_models') return { success: true, data: { models: [model] } }
+      if (type === 'get_available_models') {
+        const models = h.rpcOptions.at(-1)?.extraArgs?.includes('--no-extensions') ? [model] : [model, extensionModel]
+        return { success: true, data: { models } }
+      }
       if (type === 'get_state') return { success: true, data: { sessionId: 'fake-session', model, thinkingLevel: 'high' } }
       if (type === 'get_available_thinking_levels') return { success: true, data: { levels: ['off', 'high'] } }
     }
     try {
       await h.host.open({})
       h.host.handleClientMessage(1, { id: 1, method: 'model/list' })
+      h.host.handleClientMessage(2, { id: 2, method: 'model/list' })
       await flush()
-      expect(responseFor(h.sent, 1)?.result).toMatchObject({ data: [] })
-      expect(h.rpcOptions).toHaveLength(0)
+      const result = responseFor(h.sent, 1)?.result
+      expect(result).toMatchObject({ data: [{ model: 'test/model-v2', isDefault: true, defaultReasoningEffort: 'high' }] })
+      expect(responseFor(h.sent, 2)?.result).toEqual(result)
+      expect(h.rpcOptions).toHaveLength(1)
+      expect(h.rpcOptions[0]?.extraArgs).toEqual(['--no-session', '--no-tools', '--no-extensions', '--offline'])
+      expect(h.state.commands).toEqual(['get_available_models', 'get_state', 'get_available_thinking_levels'])
+      expect(h.rpc().running).toBe(false)
 
-      h.host.handleClientMessage(1, { id: 2, method: 'thread/start', params: { cwd: '/work' } })
+      h.host.handleClientMessage(2, { id: 3, method: 'model/list' })
+      await flush()
+      expect(responseFor(h.sent, 3)?.result).toEqual(result)
+      expect(h.rpcOptions).toHaveLength(1)
+
+      h.host.handleClientMessage(1, { id: 4, method: 'thread/start', params: { cwd: '/work' } })
       await flush()
       expect(h.broadcasts.some(({ msg }) => msg.method === 'qingcode/models/updated')).toBe(true)
 
@@ -151,7 +166,10 @@ describe('PiHost（v2 JSON-RPC 外观）', () => {
       restarted.host.handleClientMessage(1, { id: 3, method: 'model/list' })
       await flush()
       expect(responseFor(restarted.sent, 3)?.result).toMatchObject({
-        data: [{ model: 'test/model-v2', displayName: 'Model v2', isDefault: true, defaultReasoningEffort: 'high' }],
+        data: [
+          { model: 'test/model-v2', displayName: 'Model v2', isDefault: true, defaultReasoningEffort: 'high' },
+          { model: 'extension/model', displayName: 'Extension model' },
+        ],
       })
       expect(restarted.rpcOptions).toHaveLength(0)
     } finally {

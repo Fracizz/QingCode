@@ -26,7 +26,7 @@ import {
 import { entryFor, type RateLimitEntry } from '../lib/rateLimitsEntry'
 import { agentLabel, DEFAULT_AGENT, sessionKey } from '../lib/agents'
 import { useCodex } from '../store/codex'
-import { RATE_LIMIT_REFRESH_MINUTES, useRateLimits } from '../store/rateLimits'
+import { useRateLimits } from '../store/rateLimits'
 import { RefreshIcon } from './LoadingIcon'
 import { ProgressRing } from './ProgressRing'
 import { ResetCredits } from './ResetCredits'
@@ -89,7 +89,13 @@ function Body({
   const reportedAt = claudeQuotaReportedAt(snapshot)
   const source = claudeQuotaSource(snapshot)
   const opened = useCodex((state) => state.sessions[sessionKey(targetId, agent)]?.opened === true)
+  const opening = useCodex((state) => state.sessions[sessionKey(targetId, agent)]?.opening === true)
   const refresh = useRateLimits((s) => s.refresh)
+
+  async function refreshManually() {
+    if (agent === 'codex' && !opened && !await useCodex.getState().ensureOpen(targetId, agent)) return
+    await refresh(targetId, agent, 'manual')
+  }
 
   return (
     <div className="qn-scroll max-h-[min(560px,calc(100vh-80px))] w-80 overflow-y-auto p-3 text-ui">
@@ -99,8 +105,8 @@ function Body({
           <button
             type="button"
             className="qn-button-subtle flex items-center gap-1 px-2 py-1 text-ui-sm"
-            disabled={entry?.loading === true || (agent === 'claude' && !opened)}
-            onClick={() => void refresh(targetId, agent)}
+            disabled={entry?.loading === true || opening || (agent === 'claude' && !opened)}
+            onClick={() => void refreshManually()}
           >
             <RefreshIcon size={12} loading={entry?.loading} /> {t('刷新')}
           </button>
@@ -180,7 +186,6 @@ function Body({
 
       <div className="mt-3 flex items-center justify-between border-t border-qn-border pt-2 text-ui-sm text-qn-muted">
         <span>{agent === 'claude' ? reportedAt ?? t('暂无上报时间') : updatedAtText(entry?.updatedAt, now)}</span>
-        {agent === 'codex' && <span>{t('窗口可见时每 {minutes} 分钟刷新', { minutes: RATE_LIMIT_REFRESH_MINUTES })}</span>}
       </div>
     </div>
   )

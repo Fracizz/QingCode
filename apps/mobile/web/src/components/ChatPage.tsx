@@ -1,10 +1,10 @@
-import { ArrowDown, ChevronDown, ListChecks, MessageCirclePlus, Play, Plug, UsersRound } from 'lucide-react'
-import { AGENT_CAPABILITIES, asyncQuestionReply, availablePromptSuggestion, branchPoint, canReviseMessage, chatCommands, chatCommandUnavailable, collectSubagents, includeWorkSummary, interruptTurnIdOf, mergeSlashCommands, parseAsyncQuestionReply, planApproval, resolveAccessMode, sessionAccessOptions, sessionStatus, sessionStatusLabels, revisionNote, turnOpeningMessages, turnSteerBlock, type ChatCommandId, type ItemView, type UserInput, t, translateMessage } from '@qn/codex-client'
+import { ArrowDown, ChevronDown, Copy, Ellipsis, FolderOpen, ListChecks, MessageCirclePlus, Play, Plug, UsersRound } from 'lucide-react'
+import { AGENT_CAPABILITIES, asyncQuestionReply, availablePromptSuggestion, branchPoint, canReviseMessage, chatCommands, chatCommandUnavailable, collectSubagents, includeWorkSummary, interruptTurnIdOf, mergeSlashCommands, parseAsyncQuestionReply, planApproval, readConversationDirectory, readConversationMarkdown, resolveAccessMode, sessionAccessOptions, sessionStatus, sessionStatusLabels, revisionNote, turnOpeningMessages, turnSteerBlock, type ChatCommandId, type ItemView, type UserInput, t, translateMessage } from '@qn/codex-client'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { agentLabel, agentPlaceholder, sessionKey } from '../agents'
 import { readChatFont } from '../chatFont'
-import { toast } from '../toast'
-import { copyText } from '../client'
+import { dismissToast, toast } from '../toast'
+import { copyWithFeedback } from '../clipboard'
 import { nearBottom } from '../composerLogic'
 import { prefsFor, resolveSelection } from '../models'
 import { currentCwd, displayedAccessMode, selectedAccessMode, selectedPendingSteers, selectedAccessPreference, selectedCompactionBlockedReason, selectedCompactionStarting, selectedPlanReturn, selectedQueuedSends, useApp } from '../store'
@@ -20,7 +20,7 @@ import { FileActionsContext, MessageItem, ToolGroup, WorkGroup, type FileActions
 import { ModelPicker } from './ModelSheet'
 import { McpStatusDialog } from './McpStatusDialog'
 import { NewSessionButton } from './NewSessionButton'
-import { ProjectTools } from './ProjectTools'
+import { ProjectTools, type ProjectToolAction } from './ProjectTools'
 import { PendingSteers } from './PendingSteers'
 import { QueuedMessages } from './QueuedMessages'
 import { AgentQuota } from './RateLimitView'
@@ -28,7 +28,7 @@ import { SessionSwitcher } from './SessionSwitcher'
 import { skillsKey, useSkills } from '../skills'
 import { slashCommandsKey, useSlashCommands } from '../slashCommands'
 import { planLabel, StatusDock, type DockSheet } from './StatusDock'
-import { Badge, Button, Dialog, Empty, Header, LoadingIcon, Note } from './ui'
+import { Badge, Button, Dialog, Empty, Header, LoadingIcon, Note, SheetAction } from './ui'
 
 const NO_ITEMS: ItemView[] = []
 // 手机版不提供 Git 差异，/diff 不出现在命令列表里，输入后按普通文本发送。
@@ -92,6 +92,8 @@ export function ChatPage() {
   const [switching, setSwitching] = useState(false)
   const [dockSheet, setDockSheet] = useState<{ key: string; sheet: DockSheet } | null>(null)
   const [mcpOpen, setMcpOpen] = useState<string | null>(null)
+  const [conversationMenu, setConversationMenu] = useState<string | null>(null)
+  const [copying, setCopying] = useState(false)
   const [commandDialog, setCommandDialog] = useState<{ key: string; id: ChatCommandId } | null>(null)
   const [contextPanel, setContextPanel] = useState<{ key: string; panel: 'usage' } | null>(null)
   const [commandFeedback, setCommandFeedback] = useState<{ key: string; message: string } | null>(null)
@@ -340,8 +342,14 @@ export function ChatPage() {
 
   const changeDockSheet = useCallback((sheet: DockSheet | null) => setDockSheet(sheet ? { key: chatKey, sheet } : null), [chatKey])
   const mcpRpc = selectedThreadId && eventsConnected && session?.opened && session.mcpStatusSupported ? session.rpc : null
+  const copyActions: ProjectToolAction[] = selectedThreadId ? [
+    { icon: Copy, label: t('复制完整对话为 Markdown'), disabled: copying, onClick: () => void copyConversation('markdown') },
+    ...(selectedAgent === 'claude' ? [] : [{ icon: FolderOpen, label: t('复制会话存储目录'), disabled: copying,
+      onClick: () => void copyConversation('directory') }]),
+  ] : []
   // 状态胶囊折叠时，也可直接从顶栏“⋯”菜单查看子代理与任务清单。
   const dockActions = [
+    ...copyActions,
     ...(subagents.length ? [{ icon: UsersRound, label: `${t('子代理')} · ${subagents.length}`, onClick: () => changeDockSheet('subagents') }] : []),
     ...(view?.plan?.steps.length ? [{ icon: ListChecks, label: planLabel(view.plan), onClick: () => changeDockSheet('plan') }] : []),
     ...(mcpRpc ? [{ icon: Plug, label: t('MCP 服务状态'), onClick: () => setMcpOpen(chatKey) }] : []),
@@ -357,6 +365,35 @@ export function ChatPage() {
   const closeCommand = () => setCommandDialog(null)
   // 弹窗外的命令反馈走悬浮提示；弹窗内的失败原因留在弹窗里。
   const showCommandMessage = (message: string) => toast(message)
+
+  async function copyConversation(format: 'markdown' | 'directory') {
+    if (!selectedThreadId || copying) return
+    const rpc = eventsConnected && session?.opened ? session.rpc : undefined
+    const isCurrent = () => {
+      const state = useApp.getState()
+      return state.page === 'chat' && state.activeId === activeId && state.selectedTargetId === selectedTargetId &&
+        state.selectedAgent === selectedAgent && state.selectedThreadId === selectedThreadId && state.sessions[key]?.rpc === session?.rpc
+    }
+    setCopying(true)
+    const preparing = toast(t('正在准备复制…'))
+    try {
+      const content = format === 'directory'
+        ? await readConversationDirectory(rpc, selectedThreadId)
+        : await readConversationMarkdown({ rpc, threadId: selectedThreadId, view, title: threadTitle || t('未命名会话'),
+          agent: agentLabel(selectedAgent), isCurrent })
+      if (!isCurrent()) return
+      if (!content) {
+        toast(format === 'directory' ? t('当前会话没有可用的存储目录') : t('当前会话没有可复制的消息'))
+        return
+      }
+      await copyWithFeedback(content, { success: format === 'directory' ? t('已复制会话存储目录') : t('已复制完整对话 Markdown') })
+    } catch (error) {
+      if (isCurrent()) toast(translateMessage(friendlyError(error, t('复制失败'))), { tone: 'error' })
+    } finally {
+      dismissToast(preparing)
+      setCopying(false)
+    }
+  }
 
   function runCommand(id: ChatCommandId) {
     const blocked = commandReason(id)
@@ -380,7 +417,7 @@ export function ChatPage() {
       case 'rename': setCommandName(threadTitle); break
       case 'copy':
         if (latestReply?.kind === 'agent') {
-          void copyText(latestReply.text).then(() => showCommandMessage(t('已复制最近一条回复')), () => showCommandMessage(t('复制失败')))
+          void copyWithFeedback(latestReply.text, { success: t('已复制最近一条回复') })
         }
         return
     }
@@ -455,11 +492,21 @@ export function ChatPage() {
             {/* 对话中直接进入项目文件、终端等页面，不必先退回项目列表。 */}
             {project && <ProjectTools key={project.id} project={project} compact className="qn-header-icon h-[44px] w-[50px] shrink-0"
               actions={dockActions} />}
-            {!project && mcpRpc && <Button variant="ghost" className="qn-header-icon size-[44px]"
-              aria-label={t('MCP 服务状态')} onClick={() => setMcpOpen(chatKey)}><Plug size={20} aria-hidden /></Button>}
+            {!project && copyActions.length > 0 && <Button variant="ghost" className="qn-header-icon size-[44px]"
+              aria-label={t('会话操作')} aria-haspopup="dialog" aria-expanded={conversationMenu === chatKey}
+              onClick={() => setConversationMenu(chatKey)}><Ellipsis size={20} aria-hidden /></Button>}
           </div>
         }
       />
+      {!project && conversationMenu === chatKey && (
+        <Dialog title={t('会话操作')} onClose={() => setConversationMenu(null)}>
+          <div className="qn-sheet-actions">
+            {dockActions.map(({ icon, label, onClick, disabled }) => (
+              <SheetAction key={label} icon={icon} disabled={disabled} onClick={() => { setConversationMenu(null); onClick() }}>{label}</SheetAction>
+            ))}
+          </div>
+        </Dialog>
+      )}
       {needsRepair && activeId && (
         <div className="border-b border-qn-divider bg-qn-panel px-3 pt-2">
           <Note

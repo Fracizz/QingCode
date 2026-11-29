@@ -7,8 +7,8 @@ import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { Terminal } from '@xterm/xterm'
 import type { TermAttachResult, TermExitInfo, TermInfo, TermOpenResult, TermOutputChunk } from '@qn/protocol'
 import { useCallback, useEffect, useRef, useState, type Dispatch, type KeyboardEvent, type SetStateAction } from 'react'
-import { callDevice, getGateway } from '../client'
-import { getWindowNativePort } from '../native'
+import { getGateway } from '../client'
+import { copyWithFeedback } from '../clipboard'
 import { projectRpc } from '../projectApi'
 import { errorCode, friendlyError } from '../state'
 import { useApp } from '../store'
@@ -44,7 +44,7 @@ type TerminalStatus = {
 
 type TerminalControls = {
   focus: () => void
-  copy: () => Promise<void>
+  selectedText: () => string
   paste: () => Promise<void>
   search: (query: string, backwards?: boolean) => boolean
   readText: () => string
@@ -260,12 +260,7 @@ function mountTerminal(
 
   const api: TerminalControls = {
     focus: () => terminal.focus(),
-    copy: async () => {
-      const text = terminal.getSelection() || window.getSelection()?.toString()
-      if (!text) return
-      if (getWindowNativePort()) await callDevice('clipboard.write', { text })
-      else await navigator.clipboard.writeText(text)
-    },
+    selectedText: () => terminal.getSelection() || window.getSelection()?.toString() || '',
     paste: async () => {
       if (!status.writable) return
       const text = await getGateway().readClipboard()
@@ -386,7 +381,10 @@ function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, onCloseTe
     void controls.current?.paste().catch((error: unknown) => toast(friendlyError(error, t('无法粘贴剪贴板')), { tone: 'error' }))
   }
   const copy = () => {
-    void controls.current?.copy().catch((error: unknown) => toast(friendlyError(error, t('无法复制选区')), { tone: 'error' }))
+    const text = controls.current?.selectedText()
+    onCloseMenu()
+    if (text) void copyWithFeedback(text, { failure: t('无法复制选区') })
+    else toast(t('请先选中要复制的终端文本'), { tone: 'info' })
   }
   const sendWithKeyboard = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== 'Enter' || (!event.ctrlKey && !event.metaKey) || event.nativeEvent.isComposing) return
@@ -423,7 +421,7 @@ function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, onCloseTe
         <div className="qn-sheet-actions">
           <SheetAction icon={Pencil} onClick={onRename}>{t('重命名终端')}</SheetAction>
           <SheetAction icon={ClipboardPaste} disabled={!status.writable} onClick={() => { onCloseMenu(); paste() }}>{t('粘贴到终端')}</SheetAction>
-          <SheetAction icon={Copy} onClick={() => { onCloseMenu(); copy() }}>{t('复制选区')}</SheetAction>
+          <SheetAction icon={Copy} onClick={copy}>{t('复制选区')}</SheetAction>
           <SheetAction icon={Search} onClick={() => { onCloseMenu(); setSearchOpen(true) }}>{t('搜索输出')}</SheetAction>
           <SheetAction icon={BookOpen} onClick={() => { onCloseMenu(); setSelectableText(controls.current?.readText() ?? '') }}>{t('阅读输出')}</SheetAction>
           <SheetAction icon={Type} onClick={() => { onCloseMenu(); setExtra('font') }}>{t('终端字号')}</SheetAction>

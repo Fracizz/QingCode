@@ -28,13 +28,11 @@ const triggerClass = 'qn-composer-control inline-flex h-8 min-w-0 max-w-[16rem] 
 /**
  * 输入框里的模型选择器（参考 Codex）：搜索模型 → 选模型 → 推理强度分段 → 速度（Fast）开关。
  * 选择按 agent 记在本机，发送时作为 turn/start 的 model / effort / serviceTier 覆盖项。
- * pi 需要先有运行中的会话才能读到模型，冷启动时由用户主动开启。
  */
-export function ModelPicker({ targetId, agent, threadId, piDraft, open: controlledOpen, onOpenChange }: {
+export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, onOpenChange }: {
   targetId: string
   agent: AgentKind
   threadId: string | null
-  piDraft?: { start: () => void; starting: boolean; disabled: boolean }
   open?: boolean
   onOpenChange?: (open: boolean) => void
 }) {
@@ -85,20 +83,6 @@ export function ModelPicker({ targetId, agent, threadId, piDraft, open: controll
   )
 
   const empty = models.length === 0 && !list?.loading && !list?.error
-  if (!open && piDraft && (piDraft.starting || empty)) {
-    return (
-      <button
-        type="button"
-        className={cn(triggerClass, 'disabled:text-qn-dim')}
-        title={t('启动 pi 会话后可选择模型')}
-        disabled={piDraft.disabled}
-        onClick={piDraft.start}
-      >
-        {piDraft.starting && <LoadingIcon size={13} className="shrink-0" />}
-        <span className="truncate">{piDraft.starting ? t('正在启动 pi…') : t('启动 pi 以选择模型')}</span>
-      </button>
-    )
-  }
   if (!rpc || (!open && empty && agent !== 'pi')) return null
 
   const pick = (model: string) => {

@@ -28,6 +28,7 @@
 | [T41](tasks/T41-scheduled-tasks.md) | 桌面定时任务（Codex、Claude、pi） | 已实现；待 Windows 本机与 Linux SSH 真机验收 |
 | [T43](tasks/T43-desktop-composer-shortcuts.md) | 电脑端输入框快捷标签 | 已实现，自动化与 Electron 渲染层验收通过，待 Windows 实机验收 |
 | [T42](tasks/T42-offline-tool-plugins.md) | 离线工具插件管理（ripgrep） | 已实现；待多平台安装与发布验收 |
+| [T44](tasks/T44-idle-quota.md) | 桌面和手机按 Agent 活动自动读额度 | 待真机验收 |
 
 ## 3. 后续方向
 
@@ -54,7 +55,7 @@
 3. Git 推送、拉取只用目标机已有凭据（ssh-agent、credential helper），`GIT_TERMINAL_PROMPT=0` 加 `BatchMode=yes` 快速失败，返回 `auth_required`。
 4. 终端：Linux 远端用 Python PTY 或 `script` 兜底。Windows 可用 PowerShell 宿主调用系统 ConPTY，本机 x64 Electron daemon 可优先加载随包提供的预编译模块。
 5. 手机只提供只读的文件浏览、搜索、下载及对话内查看；文件与 Git 写操作只在桌面。
-6. pi 模型列表只借用运行中的会话进程并缓存，无会话时不启动临时进程。
+6. 桌面启动时随目标连接预取模型列表，两端复用目标服务的结果。pi 首次没有缓存时，通过官方离线 RPC 读取模型与默认推理强度，关闭工具和扩展，不创建持久会话；正式会话就绪后补齐扩展提供的模型并缓存。
 7. 运行中发送默认引导，可改为排队或打断（T40）。
 
 ## 6. 实施约定

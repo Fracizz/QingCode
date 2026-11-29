@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Check, Copy, MoreHorizontal, Split } from 'lucide-react'
 import { t } from '@qn/codex-client'
 import { copyText } from '../lib/clipboard'
@@ -14,18 +14,26 @@ export function MessageActions({
   markdown: string
   onContinue?: () => void
 }) {
-  const [copied, setCopied] = useState<string | null>(null)
+  const [feedback, setFeedback] = useState<{ ok: boolean; label: string } | null>(null)
+  const latestCopy = useRef(0)
 
   const copy = async (value: string, label: string) => {
+    const request = ++latestCopy.current
     const ok = await copyText(value)
-    setCopied(ok ? label : t('复制失败'))
-    window.setTimeout(() => setCopied(null), 1600)
+    if (request === latestCopy.current) setFeedback({ ok, label: ok ? label : t('复制失败') })
   }
 
+  useEffect(() => {
+    if (!feedback) return
+    const timer = window.setTimeout(() => setFeedback(null), feedback.ok ? 1600 : 4000)
+    return () => window.clearTimeout(timer)
+  }, [feedback])
+
   return (
-    <div className="mt-1 flex h-7 items-center gap-0.5 text-ui-sm text-qn-muted opacity-0 transition-opacity group-hover/msg:opacity-100 has-[[data-state=open]]:opacity-100">
+    <div data-feedback={Boolean(feedback)}
+      className="mt-1 flex h-7 items-center gap-0.5 text-ui-sm text-qn-muted opacity-0 transition-opacity focus-within:opacity-100 group-hover/msg:opacity-100 has-[[data-state=open]]:opacity-100 data-[feedback=true]:opacity-100">
       <IconButton label={t('复制 Markdown 原文')} className="h-7 w-7" onClick={() => void copy(markdown, t('已复制'))}>
-        {copied ? <Check size={14} className="text-qn-ok" /> : <Copy size={14} />}
+        {feedback?.ok ? <Check size={14} className="text-qn-ok" /> : <Copy size={14} />}
       </IconButton>
       <Menu>
         <MenuTrigger asChild>
@@ -44,7 +52,7 @@ export function MessageActions({
           )}
         </MenuContent>
       </Menu>
-      {copied && <span className="ml-1 text-qn-ok">{copied}</span>}
+      <span role="status" className={feedback?.ok ? 'ml-1 text-qn-ok' : 'ml-1 text-qn-danger'}>{feedback?.label}</span>
     </div>
   )
 }

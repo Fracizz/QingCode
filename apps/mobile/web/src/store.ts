@@ -7,6 +7,8 @@ import {
   applyServerRequest,
   archiveThread,
   claudeQuotaBlocked,
+  codexQuotaBlocked,
+  codexQuotaResetDue,
   CodexRpc,
   completedPlanExit,
   createResetCreditRedeemer,
@@ -36,8 +38,11 @@ import {
   pickSnapshot,
   planSteer,
   prependThreadHistory,
+  QUOTA_ACTIVITY_EVENT,
+  QuotaRefreshPolicy,
   readEarlierPlan,
   readLatestEndedTurnId,
+  readQuotaActivity,
   readThreadHistoryPage,
   resolveServerRequest,
   resolveAccessMode,
@@ -66,6 +71,7 @@ import {
   type ClaudeRateLimitSnapshot,
   type ConversationState,
   type RateLimitSnapshot,
+  type QuotaRefreshReason,
   type RequestId,
   type ResetCreditNotice,
   type ResetCredits,
@@ -450,9 +456,9 @@ type AppState = {
   setModelPrefs: (targetId: string, agent: AgentKind, prefs: ModelPrefs, threadId?: string | null) => void
   /** 只把选择固定到会话上（发送时使用），不改默认。 */
   rememberThreadPrefs: (targetId: string, agent: AgentKind, threadId: string, prefs: ModelPrefs) => void
-  refreshRateLimits: (targetId: string) => Promise<void>
-  refreshClaudeRateLimits: (targetId: string) => Promise<boolean>
-  refreshAccountUsage: (targetId: string) => Promise<void>
+  refreshRateLimits: (targetId: string, reason?: QuotaRefreshReason) => Promise<void>
+  refreshClaudeRateLimits: (targetId: string, reason?: QuotaRefreshReason) => Promise<boolean>
+  refreshAccountUsage: (targetId: string, reason?: QuotaRefreshReason) => Promise<void>
   /** 兑换一张 Codex 重置卡，只能在用户确认后调用；creditId 为 null 时由 Codex 选卡。 */
   consumeResetCredit: (targetId: string, creditId: string | null) => Promise<void>
   openFile: (location: FileLocation) => Promise<void>
@@ -591,7 +597,7 @@ export function selectedCompactionBlockedReason(state: AppState): string | null 
   if (selectedQueuedSends(state)?.some((item) => item.compact)) return t('压缩已在排队')
   if (address.agent === 'claude' && claudeQuotaBlocked(state.claudeRateLimits[address.targetId])) return t('当前额度已用完')
   const quota = address.agent === 'codex' ? state.rateLimits[address.targetId]?.snapshot : null
-  if (quota?.rateLimitReachedType || quota?.spendControlReached) return t('当前额度已用完')
+  if (codexQuotaBlocked(quota)) return t('当前额度已用完')
   return null
 }
 
@@ -695,6 +701,7 @@ export const useApp = create<AppState>((set, get) => {
   let reconnectTask: Promise<void> | null = null
   const targetLinkEpochs = new Map<string, number>()
   const claudeQuotaEpochs = new Map<string, number>()
+  const quotaRefreshPolicy = new QuotaRefreshPolicy()
   let desktopModelPrefs: Record<string, Record<string, ModelPrefs>> = {}
   const claudeCostPerTurn = new Map<string, number>()
   const completedTurns = new WeakMap<MobileCodexTransport, Set<string>>()
@@ -1312,7 +1319,13 @@ export const useApp = create<AppState>((set, get) => {
     const state = get()
     if (address.agent === 'claude') return claudeQuotaBlocked(state.claudeRateLimits[address.targetId])
     const snapshot = address.agent === 'codex' ? state.rateLimits[address.targetId]?.snapshot : null
-    return !!(snapshot?.rateLimitReachedType || snapshot?.spendControlReached)
+    return codexQuotaBlocked(snapshot)
+  }
+
+  function confirmExpiredQuota(targetId: string, agent: AgentKind): Promise<void> | undefined {
+    if (agent === 'codex' && codexQuotaResetDue(get().rateLimits[targetId]?.snapshot)) {
+      return get().refreshRateLimits(targetId, 'manual')
+    }
   }
 
   function pendingQueueAddresses(desktopId: string): SendAddress[] {
@@ -1341,6 +1354,14 @@ export const useApp = create<AppState>((set, get) => {
     session: AgentSession, address: SendAddress, input: UserInput[], overrides: TurnOverrides, selection?: SessionAccessSelection,
   ): Promise<void> {
     const { targetId, agent, threadId } = address
+    const quotaCheck = confirmExpiredQuota(targetId, agent)
+    if (quotaCheck) {
+      await quotaCheck
+      if (get().activeId !== address.desktopId || get().sessions[session.key]?.transport !== session.transport) {
+        throw new Error(t('会话已切换，请重新打开后发送'))
+      }
+      if (queueLimited(address)) throw new Error(t('当前额度已用完'))
+    }
     const access = mobileTurnAccess(get(), agent, selection)
     const { accessMode, inheritAccess } = access
     const opened = get().sessions[session.key]
@@ -1467,6 +1488,9 @@ export const useApp = create<AppState>((set, get) => {
       ? { ...item, sending: false, error } : item))
     try {
       await updateQueue(key, (list) => list.map((item) => item.id === next.id ? { ...item, sending: true, error: undefined } : item))
+      if (epoch !== desktopEpoch) return
+      const quotaCheck = retry && next.compact ? confirmExpiredQuota(targetId, agent) : undefined
+      if (quotaCheck) await quotaCheck
       if (epoch !== desktopEpoch) return
       let ready = readyToSend()
       if (ready && agent === 'codex' && !session.resumedCodexThreads.has(threadId)) {
@@ -1755,6 +1779,7 @@ export const useApp = create<AppState>((set, get) => {
     reconnectTask = null
     targetLinkEpochs.clear()
     claudeQuotaEpochs.clear()
+    quotaRefreshPolicy.clear()
     submitting.clear()
     replacing.clear()
     editingQueue.clear()
@@ -1786,12 +1811,10 @@ export const useApp = create<AppState>((set, get) => {
       })
       const activeId = get().activeId
       const snapshot = get().rateLimits[targetId]?.snapshot
-      if (activeId && (snapshot?.rateLimitReachedType || snapshot?.spendControlReached)) {
+      if (activeId && codexQuotaBlocked(snapshot)) {
         // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
         pauseQueues([activeId, targetId, 'codex'], '当前额度已用完，队列已暂停')
       }
-    } else if (record.method === 'turn/completed') {
-      void get().refreshRateLimits(targetId)
     }
   }
 
@@ -1861,6 +1884,9 @@ export const useApp = create<AppState>((set, get) => {
       const rawParams: unknown = notification.params
       const params = isRecord(rawParams) ? rawParams : null
       const method = (notification as unknown as JsonRecord).method
+      if (quotaRefreshPolicy.observeLegacyTurn(key, notification) && agent === 'codex') {
+        void get().refreshRateLimits(targetId)
+      }
       const resolutionId = method === 'serverRequest/resolved' ? params?.requestId ?? params?.id : null
       const resolved = typeof resolutionId === 'string' || typeof resolutionId === 'number' ? resolutionId : null
       if (resolved !== null) approvalFlights.get(transport)?.delete(resolved)
@@ -2043,6 +2069,17 @@ export const useApp = create<AppState>((set, get) => {
     if (claudeQuotaBlocked(snapshot)) pauseQueues([desktopId, targetId, 'claude'], '当前额度已用完，队列已暂停')
   }
 
+  const clearCodexQuota = (targetId: string): void => {
+    rateRefresh.delete(targetId)
+    usageRefresh.delete(targetId)
+    set((state) => {
+      if (!state.rateLimits[targetId]) return state
+      const rateLimits = { ...state.rateLimits }
+      delete rateLimits[targetId]
+      return { rateLimits }
+    })
+  }
+
   const clearClaudeQuota = (targetId: string): void => {
     claudeQuotaEpochs.set(targetId, (claudeQuotaEpochs.get(targetId) ?? 0) + 1)
     set((state) => {
@@ -2053,19 +2090,22 @@ export const useApp = create<AppState>((set, get) => {
     })
   }
 
-  const readClaudeRateLimits = async (session: AgentSession): Promise<boolean> => {
+  const readClaudeRateLimits = async (session: AgentSession, reason: QuotaRefreshReason = 'automatic'): Promise<boolean> => {
     const { key, targetId, rpc } = session
     const epoch = desktopEpoch
     const streamEpoch = eventStreamEpoch
     const quotaEpoch = claudeQuotaEpochs.get(targetId)
-    const { activeId, claudeRateLimits } = get()
-    if (!activeId) return false
+    const linkEpoch = targetLinkEpochs.get(targetId)
+    const { activeId, claudeRateLimits, eventsConnected } = get()
+    if (!activeId || !eventsConnected) return false
+    if (!quotaRefreshPolicy.begin(key, 'claude', reason, !inBackground())) return true
     const previous = claudeRateLimits[targetId]
     try {
       // 只读取目标机缓存，读取期间可能收到新推送或切换连接。
       const snapshot = pickClaudeSnapshot(await rpc.request('account/rateLimits/read', {}))
       const state = get()
       if (!snapshot || epoch !== desktopEpoch || streamEpoch !== eventStreamEpoch || quotaEpoch !== claudeQuotaEpochs.get(targetId)
+        || linkEpoch !== targetLinkEpochs.get(targetId)
         || !state.sessions[key]?.opened || state.sessions[key].rpc !== rpc) return false
       if (state.claudeRateLimits[targetId] === previous) applyClaudeQuota(activeId, targetId, snapshot)
       return true
@@ -2331,7 +2371,8 @@ export const useApp = create<AppState>((set, get) => {
         },
         onClose: () => {
           eventStreamEpoch += 1
-          set({ eventsConnected: false, claudeRateLimits: {} })
+          for (const session of Object.values(get().sessions)) quotaRefreshPolicy.detach(session.key)
+          set({ eventsConnected: false })
         },
         onUnavailable: () => set({ eventsError: EVENTS_UNAVAILABLE_MESSAGE }),
         onRepair: (reason, message) => {
@@ -3265,7 +3306,10 @@ export const useApp = create<AppState>((set, get) => {
             else if (view?.status === 'error' || view?.activity === 'interrupted') pauseQueue(key, '上一轮未完成，队列已暂停')
           }))
           if (queueAddresses.length) await quota
-          if (isCurrent()) patchSession(session.key, (value) => ({ ...value, linkInterrupted: false }), session)
+          if (isCurrent()) {
+            patchSession(session.key, (value) => ({ ...value, linkInterrupted: false }), session)
+            if (session.agent === 'codex') void get().refreshRateLimits(session.targetId)
+          }
         } catch (err) {
           if (!isCurrent()) return
           markRepairError(conn, epoch, err)
@@ -3868,6 +3912,9 @@ export const useApp = create<AppState>((set, get) => {
       }
       set((state) => ({ compactingThreads: { ...state.compactingThreads, [key]: true }, error: null }))
       try {
+        const quotaCheck = confirmExpiredQuota(targetId, agent)
+        if (quotaCheck) await quotaCheck
+        if (!isCurrent()) return false
         if (agent === 'codex' && !session.resumedCodexThreads.has(threadId)) await resumeCodexConversation(session, threadId)
         if (!isCurrent()) return false
         const state = get()
@@ -4528,21 +4575,24 @@ export const useApp = create<AppState>((set, get) => {
       saveModelPrefs(putThreadPrefs(get().modelPrefs, threadPrefsKey(sessionId, threadId), record))
     },
 
-    refreshRateLimits: async (targetId) => {
+    refreshRateLimits: async (targetId, reason = 'automatic') => {
       const busy = rateRefresh.get(targetId)
       if (busy) return busy
-      const session = get().sessions[sessionKey(targetId, 'codex')]
-      if (!session?.opened) return
+      const { sessions, eventsConnected } = get()
+      const session = sessions[sessionKey(targetId, 'codex')]
+      if (!eventsConnected || !session?.opened || session.linkInterrupted
+        || !quotaRefreshPolicy.begin(session.key, 'codex', reason, !inBackground())) return
       const epoch = desktopEpoch
+      const isCurrent = () => epoch === desktopEpoch && rateRefresh.get(targetId) === task && get().sessions[session.key]?.rpc === session.rpc
       patchRate(targetId, { loading: true })
-      const task = (async () => {
+      const task: Promise<void> = Promise.resolve().then(async () => {
         try {
           // 账号读取失败不应挡住额度显示，两个请求彼此独立。
           const [limits, account] = await Promise.allSettled([
             session.rpc.request('account/rateLimits/read', {}),
             session.rpc.request('account/read', {}),
           ])
-          if (epoch !== desktopEpoch) return
+          if (!isCurrent()) return
           const snapshot = limits.status === 'fulfilled' ? pickSnapshot(limits.value) : null
           const accountInfo = account.status === 'fulfilled' ? pickAccount(account.value) : null
           const changes: Partial<RateLimitEntry> = {
@@ -4555,39 +4605,42 @@ export const useApp = create<AppState>((set, get) => {
           if (snapshot || accountInfo) changes.updatedAt = Date.now()
           patchRate(targetId, changes)
         } catch (err) {
-          if (epoch === desktopEpoch) patchRate(targetId, { loading: false, error: friendlyError(err, t('读取额度失败')) })
+          if (isCurrent()) patchRate(targetId, { loading: false, error: friendlyError(err, t('读取额度失败')) })
         } finally {
-          if (epoch === desktopEpoch) rateRefresh.delete(targetId)
+          if (rateRefresh.get(targetId) === task) rateRefresh.delete(targetId)
         }
-      })()
+      })
       rateRefresh.set(targetId, task)
       return task
     },
 
-    refreshAccountUsage: async (targetId) => {
+    refreshAccountUsage: async (targetId, reason = 'automatic') => {
       const busy = usageRefresh.get(targetId)
       if (busy) return busy
-      const session = get().sessions[sessionKey(targetId, 'codex')]
+      const { sessions, eventsConnected } = get()
+      const session = sessions[sessionKey(targetId, 'codex')]
       // 不为读用量单独启动 Codex（Agent 适配规范 R9），未打开时保持现状。
-      if (!session?.opened) return
+      if (!eventsConnected || !session?.opened || session.linkInterrupted
+        || !quotaRefreshPolicy.allows(session.key, 'codex', reason, !inBackground())) return
       // Agent 适配规范 §4：账号接口刷新间隔不少于 60 秒，期间沿用已读到的结果。
       const last = get().rateLimits[targetId]?.usageUpdatedAt
       if (last != null && Date.now() - last < ACCOUNT_USAGE_MIN_INTERVAL_MS) return
       const epoch = desktopEpoch
       const rpc = session.rpc
+      const isCurrent = () => epoch === desktopEpoch && usageRefresh.get(targetId) === task && get().sessions[session.key]?.rpc === rpc
       patchRate(targetId, { usageLoading: true })
-      const task = (async () => {
+      const task: Promise<void> = Promise.resolve().then(async () => {
         try {
           const usage = pickAccountUsage(await rpc.request('account/usage/read', {}))
-          if (epoch !== desktopEpoch || get().sessions[session.key]?.rpc !== rpc) return
+          if (!isCurrent()) return
           patchRate(targetId, { usage, usageLoading: false, usageError: null, usageUpdatedAt: Date.now() })
         } catch (err) {
           // 旧版 Codex 没有该方法时同样落到这里，界面提示读取失败即可。
-          if (epoch === desktopEpoch) patchRate(targetId, { usageLoading: false, usageError: friendlyError(err, t('读取总用量失败')) })
+          if (isCurrent()) patchRate(targetId, { usageLoading: false, usageError: friendlyError(err, t('读取总用量失败')) })
         } finally {
-          if (epoch === desktopEpoch) usageRefresh.delete(targetId)
+          if (usageRefresh.get(targetId) === task) usageRefresh.delete(targetId)
         }
-      })()
+      })
       usageRefresh.set(targetId, task)
       return task
     },
@@ -4603,13 +4656,13 @@ export const useApp = create<AppState>((set, get) => {
       patchRate(targetId, { resetNotice })
       // 兑换前发起的读取结果已过时，等它结束后再读一次；读完才恢复按钮。
       await rateRefresh.get(targetId)
-      await get().refreshRateLimits(targetId)
+      await get().refreshRateLimits(targetId, 'manual')
       if (epoch === desktopEpoch) patchRate(targetId, { resetting: false })
     },
 
-    refreshClaudeRateLimits: async (targetId) => {
+    refreshClaudeRateLimits: async (targetId, reason) => {
       const session = get().sessions[sessionKey(targetId, 'claude')]
-      return session?.opened ? readClaudeRateLimits(session) : false
+      return session?.opened && !session.linkInterrupted ? readClaudeRateLimits(session, reason) : false
     },
 
     openFile: async (location) => {
@@ -4741,9 +4794,9 @@ export const useApp = create<AppState>((set, get) => {
           if (!id) return
           if (record?.state !== 'ready') {
             targetLinkEpochs.set(id, (targetLinkEpochs.get(id) ?? 0) + 1)
-            clearClaudeQuota(id)
             for (const session of Object.values(get().sessions)) {
               if (session.targetId !== id) continue
+              quotaRefreshPolicy.detach(session.key)
               session.loadedThreads.clear()
               session.resumedCodexThreads.clear()
               if (session.opened) patchSession(session.key, (value) => ({
@@ -4793,7 +4846,18 @@ export const useApp = create<AppState>((set, get) => {
           if (eventDesktop && targetId && typeof payload?.name === 'string') {
             for (const listener of serverEvtListeners) listener(eventDesktop, targetId, payload.name, payload.payload)
           }
+          if (payload?.name === QUOTA_ACTIVITY_EVENT && targetId) {
+            const activity = readQuotaActivity(payload.payload)
+            if (activity) {
+              quotaRefreshPolicy.observe(sessionKey(targetId, activity.agent), activity)
+              if (activity.agent === 'codex') void get().refreshRateLimits(targetId)
+              else if (activity.agent === 'claude' && activity.attached) void get().refreshClaudeRateLimits(targetId)
+            }
+            return
+          }
           if (payload?.name === 'server.restarted' && targetId) {
+            for (const agent of ['codex', 'claude'] as const) quotaRefreshPolicy.reset(sessionKey(targetId, agent))
+            clearCodexQuota(targetId)
             clearClaudeQuota(targetId)
             for (const session of Object.values(get().sessions)) {
               if (session.targetId === targetId) {
@@ -4803,6 +4867,7 @@ export const useApp = create<AppState>((set, get) => {
           }
           if (payload?.name === 'codex.exited' && targetId) {
             const agent = exitedAgent(payload)
+            for (const kind of agent ? [agent] : ['codex', 'claude'] as const) quotaRefreshPolicy.reset(sessionKey(targetId, kind))
             const desktopId = get().activeId
             if (desktopId) {
               // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
@@ -4820,7 +4885,7 @@ export const useApp = create<AppState>((set, get) => {
                 openError: t('{agent} 进程已退出，下次操作将重新启动', { agent: agentLabel(value.agent) }),
               }))
             }
-            if (agent === null || agent === 'codex') patchRate(targetId, emptyRateLimit())
+            if (agent === null || agent === 'codex') clearCodexQuota(targetId)
             if (agent === null || agent === 'claude') clearClaudeQuota(targetId)
           }
           return

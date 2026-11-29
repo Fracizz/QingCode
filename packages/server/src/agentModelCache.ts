@@ -13,8 +13,8 @@ function parseModelCache(value: unknown): Record<string, Json> {
 }
 
 /**
- * Claude / pi 只有会话进程启动后才提供真实模型表，而打开历史会话不一定启动进程。
- * 把上次取到的表记在目标机状态目录，daemon 重启后首次请求前也能显示具体模型名。
+ * Claude / pi 的正式会话能提供比启动时更完整的模型表。
+ * 把上次取到的表记在目标机状态目录，供 daemon 重启后的桌面和手机复用。
  */
 export class ModelCache {
   private cache: Record<string, Json> | undefined

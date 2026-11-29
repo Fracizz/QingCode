@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
-import { GatewayClient, unwrapRpcResult } from './client'
+import { GatewayClient, setGateway, unwrapRpcResult } from './client'
+import { copyWithFeedback } from './clipboard'
 import { NativeRequestError } from './native'
+import { clearToasts, useToasts } from './toast'
 import type { Connection } from './types'
 
 type FakeNative = ConstructorParameters<typeof GatewayClient>[0]
@@ -95,4 +97,26 @@ describe('GatewayClient', () => {
     const gateway = new GatewayClient(asNative({ call, onStream: () => () => undefined }))
     await expect(gateway.openEvents(CONN)).rejects.toBeInstanceOf(NativeRequestError)
   })
+})
+
+it('复制复用原生剪贴板，只有系统未提供成功反馈时才显示应用提示', async () => {
+  const call = vi.fn()
+    .mockResolvedValueOnce({ ok: true })
+    .mockResolvedValueOnce({ ok: true, systemFeedback: true })
+    .mockRejectedValueOnce(new NativeRequestError('系统剪贴板不可用', 'clipboard'))
+  vi.stubGlobal('window', { QnNative: {} })
+  setGateway(new GatewayClient(asNative({ call, onStream: () => () => undefined })))
+  try {
+    await copyWithFeedback('回复')
+    expect(call).toHaveBeenCalledWith('clipboard.write', { text: '回复' }, undefined)
+    expect(useToasts.getState().items).toMatchObject([{ message: '已复制', tone: 'ok' }])
+    await copyWithFeedback('回复')
+    expect(useToasts.getState().items).toHaveLength(0)
+    await copyWithFeedback('回复')
+    expect(useToasts.getState().items).toMatchObject([{ message: '系统剪贴板不可用', tone: 'error' }])
+  } finally {
+    setGateway(null)
+    clearToasts()
+    vi.unstubAllGlobals()
+  }
 })

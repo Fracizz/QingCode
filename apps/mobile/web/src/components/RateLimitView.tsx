@@ -57,7 +57,7 @@ function ClaudeQuotaDetails({ targetId, snapshot, available, label }: {
     setLoading(true)
     setReadFailed(false)
     try {
-      setReadFailed(!await refreshQuota(targetId))
+      setReadFailed(!await refreshQuota(targetId, 'manual'))
     } finally {
       setLoading(false)
     }
@@ -221,15 +221,12 @@ export function RateLimitDetails({ targetId, available, showUsage, label }: {
   const empty = !windows && !loading && !error
   const reached = Boolean(snapshot?.rateLimitReachedType || snapshot?.spendControlReached === true)
 
-  function refresh() {
+  async function refresh() {
     const app = useApp.getState()
-    if (app.sessions[sessionKey(targetId, 'codex')]?.opened) {
-      void app.refreshRateLimits(targetId)
-      if (showUsage) void app.refreshAccountUsage(targetId)
-    } else {
-      // 显式刷新才打开尚未运行的 Codex，打开后由会话通道发起首次读取。
-      void app.ensureOpen(targetId, 'codex')
-    }
+    if (!app.sessions[sessionKey(targetId, 'codex')]?.opened && !await app.ensureOpen(targetId, 'codex')) return
+    if (useApp.getState().activeId !== app.activeId) return
+    void app.refreshRateLimits(targetId, 'manual')
+    if (showUsage) void app.refreshAccountUsage(targetId, 'manual')
   }
 
   return (
