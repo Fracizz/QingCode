@@ -137,10 +137,15 @@
       color-mix(in srgb, var(--color-qn-glow-ember) 12%, transparent),
       color-mix(in srgb, var(--color-qn-glow-ember) 4%, transparent) 60%, transparent);
   /* 状态栏里约六成强度，在状态栏下沿 30px 内平滑收到三成多，之后基本持平再缓慢淡出，光能铺到半屏以下。 */
-  -webkit-mask-image: linear-gradient(to bottom, rgb(0 0 0 / 58%) calc(var(--qn-top) - 24px), rgb(0 0 0 / 34%) calc(var(--qn-top) + 6px),
-    rgb(0 0 0 / 36%) calc(var(--qn-top) + 160px), rgb(0 0 0 / 24%) calc(var(--qn-top) + 320px), transparent);
-  mask-image: linear-gradient(to bottom, rgb(0 0 0 / 58%) calc(var(--qn-top) - 24px), rgb(0 0 0 / 34%) calc(var(--qn-top) + 6px),
-    rgb(0 0 0 / 36%) calc(var(--qn-top) + 160px), rgb(0 0 0 / 24%) calc(var(--qn-top) + 320px), transparent);
+  /* 四个强度档做成变量：浅色白底吃色，需要整体更强，见下方浅色覆盖。 */
+  --qn-glow-m1: 58%;
+  --qn-glow-m2: 34%;
+  --qn-glow-m3: 36%;
+  --qn-glow-m4: 24%;
+  -webkit-mask-image: linear-gradient(to bottom, rgb(0 0 0 / var(--qn-glow-m1)) calc(var(--qn-top) - 24px), rgb(0 0 0 / var(--qn-glow-m2)) calc(var(--qn-top) + 6px),
+    rgb(0 0 0 / var(--qn-glow-m3)) calc(var(--qn-top) + 160px), rgb(0 0 0 / var(--qn-glow-m4)) calc(var(--qn-top) + 320px), transparent);
+  mask-image: linear-gradient(to bottom, rgb(0 0 0 / var(--qn-glow-m1)) calc(var(--qn-top) - 24px), rgb(0 0 0 / var(--qn-glow-m2)) calc(var(--qn-top) + 6px),
+    rgb(0 0 0 / var(--qn-glow-m3)) calc(var(--qn-top) + 160px), rgb(0 0 0 / var(--qn-glow-m4)) calc(var(--qn-top) + 320px), transparent);
   opacity: 0;
   pointer-events: none;
   transition: opacity 600ms ease;
@@ -207,6 +212,16 @@
 }
 
 .qn-glow[data-state="online"] { opacity: 1; }
+/*
+ * 浅色：暖色叠在白底上只会把白压成米灰，光感很弱。改用更亮更饱和的暖色并提高遮罩强度，
+ * 让白底透出桃杏色的光；最亮处次要文字仍 ≥ 4.5:1（见 docs/design/contrast.md）。
+ */
+:root[data-theme="light"] .qn-glow {
+  --qn-glow-m1: 90%;
+  --qn-glow-m2: 72%;
+  --qn-glow-m3: 68%;
+  --qn-glow-m4: 44%;
+}
 .qn-glow[data-state="connecting"] { opacity: 0.55; }
 /* 会话、项目和用量页内容更密，光再收一点，把视觉重心留给列表。 */
 .qn-glow[data-page="ambient"][data-state="online"] { opacity: 0.85; }
