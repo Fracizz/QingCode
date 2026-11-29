@@ -101,9 +101,9 @@ export function useComposerEditor({
       attachmentTokens: new Map(items.map((item) => [imagePlaceholder(item.name), item] as const)),
     }
   }, [attach?.attachments])
-  const tokenParts = useMemo(() => imeActive ? [] : splitComposerTokens(value, imageTextPattern, [
+  const tokenParts = useMemo(() => splitComposerTokens(value, imageTextPattern, [
     ...(slash?.skills ?? []), ...(slash?.knownSkills ?? []),
-  ]), [imeActive, value, imageTextPattern, slash?.skills, slash?.knownSkills])
+  ]), [value, imageTextPattern, slash?.skills, slash?.knownSkills])
   const highlightTokens = tokenParts.some((part) => part.kind !== 'text')
   const pendingCaret = useRef<number | null>(null)
 
@@ -327,8 +327,7 @@ export function useComposerEditor({
     setCaret(next.caret)
   }
 
-  // 输入法组合被失焦、截图等打断时可能收不到 compositionend，组合状态会卡住：
-  // 蓝色附件标签不再显示、回车也发不出去。遇到明确不在组合中的事件就复位。
+  // 输入法组合被意外打断时可能收不到 compositionend，遇到明确不在组合中的事件就复位。
   const endComposition = () => {
     if (!composing.current) return
     composing.current = false

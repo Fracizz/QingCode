@@ -210,17 +210,17 @@ describe('手机目标额度展示', () => {
     }
   })
 
-  it('重置卡只在确认后使用', async () => {
+  it.each([1, 4])('可用 %i 张重置卡时展示本地化明细，确认后才使用', async (count) => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
     state.sessions['codex:local'] = { opened: true }
     state.rateLimits.local = {
       snapshot: null, account: null, updatedAt: null, loading: false, error: null,
-      resetCredits: pickResetCredits({ rateLimitResetCredits: { availableCount: 1, credits: [
-        {
-          id: 'card-1', status: 'available', title: 'Full reset', expiresAt: null,
+      resetCredits: pickResetCredits({ rateLimitResetCredits: {
+        availableCount: count, credits: Array.from({ length: count }, (_, index) => ({
+          id: `card-${index + 1}`, status: 'available', title: 'Full reset', expiresAt: null,
           description: "Thanks for using Codex! You've been granted one free rate limit reset.",
-        },
-      ] } }),
+        })),
+      } }),
     }
     const host = document.createElement('div')
     const root = createRoot(host)
@@ -231,7 +231,16 @@ describe('手机目标额度展示', () => {
     }
     try {
       await act(() => root.render(<RateLimitDetails targetId="local" available />))
-      expect(host.textContent).toContain('可用 1 张')
+      expect(host.textContent).toContain(`可用 ${count} 张`)
+      const toggle = host.querySelector<HTMLButtonElement>('section[aria-label="重置卡"] button[aria-expanded]')
+      if (count > 1) {
+        expect(toggle?.getAttribute('aria-expanded')).toBe('false')
+        expect(host.textContent).not.toContain('完全重置')
+        await act(() => toggle!.click())
+        expect(toggle?.getAttribute('aria-expanded')).toBe('true')
+      } else {
+        expect(toggle).toBeNull()
+      }
       expect(host.textContent).toContain('完全重置')
       expect(host.textContent).toContain('感谢使用 Codex！你获得了一次免费重置额度的机会。')
       expect(host.textContent).not.toContain('Full reset')
@@ -242,6 +251,11 @@ describe('手机目标额度展示', () => {
       await click('使用')
       await click('确认使用')
       expect(state.consumeResetCredit).toHaveBeenCalledExactlyOnceWith('local', 'card-1')
+      if (toggle) {
+        await act(() => toggle.click())
+        expect(toggle.getAttribute('aria-expanded')).toBe('false')
+        expect(host.textContent).not.toContain('完全重置')
+      }
     } finally {
       await act(() => root.unmount())
       vi.unstubAllGlobals()

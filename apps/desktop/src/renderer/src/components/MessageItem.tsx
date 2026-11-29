@@ -2,6 +2,7 @@ import { memo, useSyncExternalStore } from 'react'
 import { FileText, Layers, Lightbulb, ListChecks, Play } from 'lucide-react'
 import { backgroundTaskLabel, formatReplyTime, localReplyDay, subscribeToReplyDay, t, workSummaryLabel, type ItemView, type ThreadActivity, type UserInput } from '@qn/codex-client'
 import { cn } from '../lib/cn'
+import type { SkillRef } from '../lib/attachments'
 import { formatStoppedDuration, isEmptyReasoning, isGroupRunning, summarizeTools, type FlowEntry } from '../lib/turnGroups'
 import type { LinkContext } from '../features/files'
 import { FeedbackRow } from './FeedbackRow'
@@ -74,6 +75,7 @@ export function TurnStopped({ durationMs, continueAction }: {
 type MessageItemProps = {
   item: ItemView
   attachmentContext?: LinkContext
+  availableSkills?: readonly SkillRef[]
   showStreamingDots?: boolean
   replyTimeInSummary?: boolean
   onFork?: (itemId: string) => (() => void) | undefined
@@ -89,10 +91,11 @@ export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
   return <div data-chat-item={props.item.id} className="contents"><MessageContent {...props} /></div>
 })
 
-function MessageContent({ item, attachmentContext, showStreamingDots, replyTimeInSummary, onFork, onEdit, editNote, onRewind }: MessageItemProps) {
+function MessageContent({ item, attachmentContext, availableSkills, showStreamingDots, replyTimeInSummary, onFork, onEdit, editNote, onRewind }: MessageItemProps) {
   switch (item.kind) {
     case 'user':
-      return <UserMessage item={item} attachmentContext={attachmentContext} onEdit={item.pending ? undefined : onEdit} editNote={editNote}
+      return <UserMessage item={item} attachmentContext={attachmentContext} availableSkills={availableSkills}
+        onEdit={item.pending ? undefined : onEdit} editNote={editNote}
         onRewind={item.pending ? undefined : onRewind} />
     case 'agent':
       return item.text.trim()

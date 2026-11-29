@@ -4,7 +4,7 @@ import {
   setThreadName, startThread, startThreadCompaction, STEER_ECHO_GRACE_MS, steerOutcome, steerTurn,
   supportsSubagentRequests, t, userItemFromInput, type ServerNotification, type UserInput,
 } from '@qn/codex-client'
-import { canContinueQueued, replacePendingText } from './pendingQueue'
+import { canContinueQueued, isPendingBranch, replacePendingText } from './pendingQueue'
 import { friendlyError } from '../lib/errors'
 import { agentLabel, sessionKey } from '../lib/agents'
 import { agentPrefs } from '../features/settings/settingsModel'
@@ -567,7 +567,8 @@ export function createCodexSending({ get, set }: CodexStore, {
       const state = get()
       const session = state.sessions[sessionKey(chat.targetId, chat.agent)]
       const item = state.pendingSends[key]?.find((entry) => entry.id === id)
-      if ((mode === 'continue' && !canContinueQueued(chat.agent)) || !item || item.compact || item.sending ||
+      const branching = isPendingBranch(mode)
+      if ((branching && !canContinueQueued(chat.agent)) || !item || item.compact || item.sending ||
         submitting.has(key) || holdingPending.has(id) || changingParentThreads.has(key)) return false
       if (!session?.opened) {
         updatePending(chat, (list) => list.map((entry) => entry.id === id ? { ...entry, error: t('连接未就绪，请重新连接后再试') } : entry))
@@ -576,7 +577,7 @@ export function createCodexSending({ get, set }: CodexStore, {
       const token = threadNavigationToken()
       const cwd = currentThreads(state).find((thread) => thread.id === chat.threadId && thread.agent === chat.agent)?.cwd ||
         state.currentCwd
-      const sideKey = mode !== 'start'
+      const sideKey = mode === 'side' || mode === 'side-continue'
         ? JSON.stringify([chat.targetId, isMainChat(state, chat) ? state.currentCwd : cwd, chat.agent, chat.threadId])
         : null
       const previousSide = sideKey ? state.sideChats[sideKey] : undefined
@@ -597,14 +598,17 @@ export function createCodexSending({ get, set }: CodexStore, {
       }
       try {
         let thread
-        if (mode === 'continue') {
+        if (branching) {
           // 只分叉到最后一个已结束的轮次，不带入原会话正在执行的工作。
           const lastTurn = session.state.threads[chat.threadId]?.turns?.filter((turn) => turn.outcome).at(-1)
           if (!lastTurn) throw new Error(t('当前还没有已结束的一轮，可用「新对话开始」'))
           ;({ thread } = await forkThread(session.rpc, chat.threadId, lastTurn.id))
           // 分支会复制原标题，自动加 (n) 后缀区分；改名失败不影响发送。
           const title = thread?.id ? forkedThreadTitle(get(), chat.targetId, chat.agent, chat.threadId) : null
-          if (title) await setThreadName(session.rpc, thread.id, title).catch(() => undefined)
+          if (title) {
+            const renamed = await setThreadName(session.rpc, thread.id, title).then(() => true, () => false)
+            if (renamed) thread = { ...thread, name: title }
+          }
         } else if (mode === 'side') {
           // 与侧边对话一致：临时会话，不进会话列表；pi 需目标服务支持无工具临时会话。
           if (chat.agent === 'pi' && !session.openedConfig?.ephemeralNoTools) throw new Error(t('请升级目标服务以使用 Pi 无工具侧聊'))
@@ -633,7 +637,7 @@ export function createCodexSending({ get, set }: CodexStore, {
         }
         if (sideKey) {
           patchSide(sideKey, {
-            threadId, forked: mode === 'continue' ? true : undefined, open: true, expired: false, error: null,
+            threadId, forked: branching ? true : undefined, open: true, expired: false, error: null,
             // 空白侧聊重开时用首条消息回填输入框，分支不需要。
             firstMessage: mode === 'side' ? pendingUser.text : '',
           })

@@ -1,5 +1,6 @@
-import { useState } from 'react'
-import { resetCreditExpiry, t, unlistedResetCredits, type ResetCredit } from '@qn/codex-client'
+import { useId, useState } from 'react'
+import { ChevronDown } from 'lucide-react'
+import { resetCreditExpiry, resetCreditText, t, unlistedResetCredits, type ResetCredit } from '@qn/codex-client'
 import type { RateLimitEntry } from '../lib/rateLimitsEntry'
 import { useRateLimits } from '../store/rateLimits'
 import { Modal } from './ui'
@@ -14,6 +15,8 @@ export function ResetCredits({ targetId, entry, opened, now }: {
   now: number
 }) {
   const consume = useRateLimits((s) => s.consumeResetCredit)
+  const cardsId = useId()
+  const [showCards, setShowCards] = useState(false)
   // credit 为 null 表示后端没给明细，由 Codex 选卡。
   const [confirm, setConfirm] = useState<{ targetId: string; credit: ResetCredit | null } | null>(null)
   const summary = entry?.resetCredits
@@ -22,6 +25,9 @@ export function ResetCredits({ targetId, entry, opened, now }: {
   if (!summary && !notice) return null
   const unlisted = summary ? unlistedResetCredits(summary) : 0
   const pending = confirm?.targetId === targetId ? confirm : null
+  const collapsible = (summary?.availableCount ?? 0) > 1
+  const expanded = !collapsible || showCards
+  const count = summary && t('可用 {count} 张', { count: summary.availableCount })
 
   const useButton = (credit: ResetCredit | null, label: string) => (
     <button
@@ -36,23 +42,38 @@ export function ResetCredits({ targetId, entry, opened, now }: {
 
   return (
     <section className="mt-2 rounded-lg bg-qn-inset p-2" aria-label={t('重置卡')}>
-      <div className="flex items-center justify-between">
-        <span>{t('重置卡')}</span>
-        {summary && <span className="text-qn-muted">{t('可用 {count} 张', { count: summary.availableCount })}</span>}
-      </div>
-      {summary?.credits.map((credit) => (
-        <div key={credit.id} className="mt-1.5 flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <div className="truncate">{credit.title ?? t('额度重置卡')}</div>
-            {credit.description && <div className="break-words text-ui-sm text-qn-muted">{credit.description}</div>}
-            <div className="text-ui-sm text-qn-muted">{resetCreditExpiry(credit.expiresAt, now)}</div>
-          </div>
-          {useButton(credit, t('使用'))}
+      {collapsible ? (
+        <button type="button" className="flex w-full items-center justify-between gap-2 rounded-sm text-left hover:bg-qn-hover focus-visible:outline-qn-outline-hover"
+          aria-expanded={expanded} aria-controls={cardsId} onClick={() => setShowCards(!expanded)}>
+          <span>{t('重置卡')}</span>
+          <span className="flex items-center gap-1.5 text-qn-muted">
+            {count}<ChevronDown size={14} className={expanded ? 'rotate-180' : undefined} aria-hidden />
+          </span>
+        </button>
+      ) : (
+        <div className="flex items-center justify-between gap-2">
+          <span>{t('重置卡')}</span>
+          {count && <span className="text-qn-muted">{count}</span>}
         </div>
-      ))}
-      {summary && unlisted > 0 && (summary.credits.length === 0
-        ? <div className="mt-1.5 flex justify-end">{useButton(null, t('使用一张'))}</div>
-        : <div className="mt-1.5 text-ui-sm text-qn-muted">{t('另有 {count} 张未列出明细', { count: unlisted })}</div>)}
+      )}
+      <div id={cardsId} hidden={!expanded}>
+        {expanded && summary?.credits.map((credit) => {
+          const { title, description } = resetCreditText(credit)
+          return (
+            <div key={credit.id} className="mt-1.5 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="truncate">{title ?? t('额度重置卡')}</div>
+                {description && <div className="break-words text-ui-sm text-qn-muted">{description}</div>}
+                <div className="text-ui-sm text-qn-muted">{resetCreditExpiry(credit.expiresAt, now)}</div>
+              </div>
+              {useButton(credit, t('使用'))}
+            </div>
+          )
+        })}
+        {expanded && summary && unlisted > 0 && (summary.credits.length === 0
+          ? <div className="mt-1.5 flex justify-end">{useButton(null, t('使用一张'))}</div>
+          : <div className="mt-1.5 text-ui-sm text-qn-muted">{t('另有 {count} 张未列出明细', { count: unlisted })}</div>)}
+      </div>
       {notice && <div role="status" className={`mt-1.5 text-ui-sm ${noticeClass[notice.tone]}`}>{notice.text}</div>}
       {pending && (
         <Modal
@@ -81,7 +102,7 @@ export function ResetCredits({ targetId, entry, opened, now }: {
           <div className="mt-2 text-qn-muted">
             {pending.credit
               ? <>
-                <div>{pending.credit.title ?? t('额度重置卡')}</div>
+                <div>{resetCreditText(pending.credit).title ?? t('额度重置卡')}</div>
                 <div>{resetCreditExpiry(pending.credit.expiresAt, now)}</div>
               </>
               : <div>{t('由 Codex 选择下一张可用的卡。')}</div>}

@@ -53,7 +53,12 @@ export function AccessModePicker({ agent, mode, effectiveMode, inheritedMode, su
               <p className="mb-4 text-sm">{pending.warning} {deferred ? t('仅应用于当前对话，从下一轮开始生效。') : t('仅应用于当前对话。')}</p>
               <div className="flex justify-end gap-2">
                 <Button onClick={() => setConfirm(null)}>{t('取消')}</Button>
-                <Button variant="danger" disabled={disabled || !supported} onClick={() => select(pending.mode)}>{t('启用')}</Button>
+                <Button
+                  variant="danger"
+                  className="bg-qn-danger-button text-qn-danger-button-text enabled:hover:bg-qn-danger-button-active enabled:active:bg-qn-danger-button-active"
+                  disabled={disabled || !supported}
+                  onClick={() => select(pending.mode)}
+                >{t('启用')}</Button>
               </div>
             </>
           ) : (

@@ -1,17 +1,19 @@
 import { t, translateMessage } from '@qn/codex-client'
+import type { FileDownloadProgress } from '../../../../shared/backendApi'
 import { detectPathStyle, relativePath } from '../explorer/treeModel'
 import { useTargets } from '../../store/targets'
 
 const pending = new Set<string>()
 
-export async function downloadProjectFile(targetId: string, root: string, path: string, openAfterDownload = false): Promise<void> {
+export async function downloadProjectFile(targetId: string, root: string, path: string, openAfterDownload = false,
+  onProgress?: (progress: FileDownloadProgress) => void): Promise<void> {
   const key = JSON.stringify([targetId, path])
   if (pending.has(key)) return
   pending.add(key)
   try {
     if (detectPathStyle(root) === 'posix' && path.includes('\\')) throw new Error(t('下载接口不支持文件名中的反斜杠'))
     const relative = relativePath(root, path).replaceAll('\\', '/')
-    if (await window.qn.downloadFile(targetId, root, relative, openAfterDownload)) {
+    if (await window.qn.downloadFile(targetId, root, relative, openAfterDownload, onProgress)) {
       useTargets.setState({ notice: openAfterDownload ? t('已下载并打开 {path}', { path: relative }) : t('已下载 {path}', { path: relative }) })
     }
   } catch (error) {

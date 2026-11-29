@@ -1,10 +1,11 @@
-export {}
+import type { FileDownloadProgress } from '../../shared/backendApi'
 
 declare global {
   interface Window {
     qn: {
       openFile(kind?: 'sshKey' | 'legacyDb' | 'plugin'): Promise<string | null>
-      downloadFile(targetId: string, root: string, path: string, openAfterDownload?: boolean): Promise<boolean>
+      downloadFile(targetId: string, root: string, path: string, openAfterDownload?: boolean,
+        onProgress?: (progress: FileDownloadProgress) => void): Promise<boolean>
       version(): Promise<string>
       smokeDone(): void
       requestPort(): void

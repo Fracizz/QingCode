@@ -26,7 +26,8 @@ import {
   getLocale,
   t,
 } from '@qn/codex-client'
-import { useEffect, useState } from 'react'
+import { ChevronDown } from 'lucide-react'
+import { useEffect, useId, useState } from 'react'
 import { agentLabel, enabledAgents, sessionKey } from '../agents'
 import { useApp } from '../store'
 import { Badge, Button, Dialog } from './ui'
@@ -259,7 +260,7 @@ export function RateLimitDetails({ targetId, available, showUsage, label }: {
           )}
         </div>
       )}
-      <ResetCreditsSummary targetId={targetId} available={available} now={now} />
+      <ResetCreditsSummary key={targetId} targetId={targetId} available={available} now={now} />
       {showUsage && <AccountUsageSummary targetId={targetId} available={available} />}
       <div className="qn-quota-foot">
         {account ? (
@@ -284,6 +285,8 @@ function ResetCreditsSummary({ targetId, available, now }: { targetId: string; a
   const entry = useApp((s) => s.rateLimits[targetId])
   const ready = useApp((s) => s.eventsConnected && s.sessions[sessionKey(targetId, 'codex')]?.opened === true)
   const consume = useApp((s) => s.consumeResetCredit)
+  const cardsId = useId()
+  const [showCards, setShowCards] = useState(false)
   // credit 为 null 表示后端没给明细，由 Codex 选卡。
   const [confirm, setConfirm] = useState<{ targetId: string; credit: ResetCredit | null } | null>(null)
   const summary = entry?.resetCredits
@@ -293,6 +296,9 @@ function ResetCreditsSummary({ targetId, available, now }: { targetId: string; a
   const unlisted = summary ? unlistedResetCredits(summary) : 0
   const pending = confirm?.targetId === targetId ? confirm : null
   const disabled = !available || !ready || busy
+  const collapsible = (summary?.availableCount ?? 0) > 1
+  const expanded = !collapsible || showCards
+  const count = summary && t('可用 {count} 张', { count: summary.availableCount })
 
   const redeemButton = (credit: ResetCredit | null, label: string) => (
     <Button className="qn-quota-action" disabled={disabled || credit?.redeeming === true}
@@ -303,13 +309,25 @@ function ResetCreditsSummary({ targetId, available, now }: { targetId: string; a
 
   return (
     <section className="qn-quota-section" aria-label={t('重置卡')}>
-      <div className="qn-quota-section-head">
-        <h3 className="qn-quota-title">{t('重置卡')}</h3>
-        {summary && <span className="tabular-nums">{t('可用 {count} 张', { count: summary.availableCount })}</span>}
-      </div>
+      {collapsible ? (
+        <h3 className="qn-quota-title">
+          <button type="button" className="qn-quota-section-head min-h-11 w-full rounded-md text-left"
+            aria-expanded={expanded} aria-controls={cardsId} onClick={() => setShowCards(!expanded)}>
+            <span>{t('重置卡')}</span>
+            <span className="flex items-center gap-1.5 tabular-nums">
+              {count}<ChevronDown size={14} className={expanded ? 'rotate-180' : undefined} aria-hidden />
+            </span>
+          </button>
+        </h3>
+      ) : (
+        <div className="qn-quota-section-head">
+          <h3 className="qn-quota-title">{t('重置卡')}</h3>
+          {count && <span className="tabular-nums">{count}</span>}
+        </div>
+      )}
       {summary && (summary.credits.length > 0 || unlisted > 0) && (
-        <ul className="qn-surface qn-quota-list">
-          {summary.credits.map((credit) => {
+        <ul id={cardsId} hidden={!expanded} className="qn-surface qn-quota-list">
+          {expanded && summary.credits.map((credit) => {
             const { title, description } = resetCreditText(credit)
             return (
               <li key={credit.id} className="qn-quota-item">
@@ -322,7 +340,7 @@ function ResetCreditsSummary({ targetId, available, now }: { targetId: string; a
               </li>
             )
           })}
-          {unlisted > 0 && (summary.credits.length === 0
+          {expanded && unlisted > 0 && (summary.credits.length === 0
             ? <li className="qn-quota-item justify-end">{redeemButton(null, t('使用一张'))}</li>
             : <li className="qn-quota-item qn-quota-sub">{t('另有 {count} 张未列出明细', { count: unlisted })}</li>)}
         </ul>

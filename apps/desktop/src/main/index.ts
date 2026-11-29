@@ -277,10 +277,12 @@ function registerIpc(): void {
     return result.canceled ? null : (result.filePaths[0] ?? null)
   })
   const downloading = new Set<string>()
-  ipcMain.handle('file:download', async (event, targetId: string, root: string, path: string, openAfterDownload: unknown = false) => {
-    if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame ||
+  ipcMain.handle('file:download', async (event, targetId: string, root: string, path: string, openAfterDownload: unknown = false, requestId?: unknown) => {
+    const frame = event.senderFrame
+    if (!win || !frame || event.sender !== win.webContents || frame !== win.webContents.mainFrame ||
       typeof targetId !== 'string' || typeof root !== 'string' || typeof path !== 'string' ||
-      typeof openAfterDownload !== 'boolean') throw new Error('下载请求无效')
+      typeof openAfterDownload !== 'boolean' ||
+      (requestId !== undefined && (typeof requestId !== 'string' || requestId.length > 43))) throw new Error('下载请求无效')
     const parts = path.split('/')
     if (parts.some((part) => !part || part === '.' || part === '..' || /[:\\\x00-\x1f]/.test(part))) throw new Error('项目文件路径无效')
     const name = parts[parts.length - 1]!
@@ -298,7 +300,13 @@ function registerIpc(): void {
       const { port1, port2 } = new MessageChannelMain()
       await new Promise<void>((resolve, reject) => {
         port1.once('close', () => reject(new Error('下载连接已中断')))
-        port1.once('message', ({ data }) => {
+        port1.on('message', ({ data }) => {
+          if (data?.progress) {
+            if (requestId !== undefined && !event.sender.isDestroyed() && !frame.detached) {
+              frame.send('file:download-progress', requestId, data.progress)
+            }
+            return
+          }
           if (data?.ok === true) resolve()
           else reject(new Error(data?.message || '下载失败'))
           port1.close()

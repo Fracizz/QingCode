@@ -123,6 +123,38 @@ it('收到无效的发送时间时仍显示用户消息', async () => {
   }
 })
 
+it('技能标签优先打开发送时的文件，旧记录可从当前项目的技能列表查找', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const opened = vi.fn()
+  const stopListening = subscribeOpen(opened)
+  const text = '用 /review 和 /pdf 再看 /unknown'
+  try {
+    await act(() => root.render(<MessageItem
+      item={{ kind: 'user', id: 'user', text, skills: ['review', 'pdf', 'unknown'],
+        inputExtras: [{ type: 'skill', name: 'review', path: '/remote/old/review/SKILL.md' }] }}
+      attachmentContext={{ targetId: 'ssh', cwd: '/remote/project' }}
+      availableSkills={[
+        { name: 'review', path: '/remote/new/review/SKILL.md' },
+        { name: 'pdf', path: '.agents/skills/pdf/SKILL.md' },
+      ]} />))
+    const body = host.querySelector('.bg-qn-bubble')!
+    expect(body.textContent).toBe(text)
+    expect(body.querySelector('code.qn-user-skill')?.textContent).toBe('/unknown')
+    body.querySelector<HTMLButtonElement>('[aria-label="查看技能 review"]')!.click()
+    body.querySelector<HTMLButtonElement>('[aria-label="查看技能 pdf"]')!.click()
+    expect(opened.mock.calls).toEqual([
+      [{ kind: 'file', targetId: 'ssh', path: '/remote/old/review/SKILL.md' }],
+      [{ kind: 'file', targetId: 'ssh', path: '/remote/project/.agents/skills/pdf/SKILL.md' }],
+    ])
+  } finally {
+    await act(() => root.unmount())
+    stopListening()
+    vi.unstubAllGlobals()
+  }
+})
+
 it('已发送消息用短标签打开目标机文件和原图，保留完整名称', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.body.appendChild(document.createElement('div'))

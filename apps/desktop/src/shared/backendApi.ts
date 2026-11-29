@@ -114,6 +114,8 @@ export type Project = {
   hidden?: boolean
 }
 
+export type FileDownloadProgress = { written: number; total: number }
+
 export type MobileSettings = {
   enabled: boolean
   terminalEnabled?: boolean

@@ -54,6 +54,7 @@ it('从项目菜单收起和展开会话列表时保留当前会话', async () =
     }
 
     expect(list(project.name)).toBeTruthy()
+    expect(disclosure.querySelector('svg text')?.textContent).toBe('Q')
     expect(disclosure.querySelector('.lucide-chevron-down')).toBeTruthy()
     await selectAction('收起')
     expect(disclosure.getAttribute('aria-expanded')).toBe('false')

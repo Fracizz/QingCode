@@ -179,7 +179,7 @@ function Body({
                 : t('已达额度上限')}
             </div>
           )}
-          <ResetCredits targetId={targetId} entry={entry} opened={opened} now={now} />
+          <ResetCredits key={targetId} targetId={targetId} entry={entry} opened={opened} now={now} />
         </>
       )}
       {entry?.error && <div className="mt-2 text-ui-sm text-qn-danger">{accountReadErrorText(entry.error)}</div>}

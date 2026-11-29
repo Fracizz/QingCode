@@ -128,7 +128,7 @@ describe('排队消息操作', () => {
     expect(useCodex.getState().currentThreadId).toBe('new-thread')
   })
 
-  it.each(['start', 'side', 'continue'] as const)('排队消息移到新会话（%s）沿用原会话的模型与推理强度', async (mode) => {
+  it.each(['start', 'continue', 'side', 'side-continue'] as const)('排队消息移到新会话（%s）沿用原会话的模型与推理强度', async (mode) => {
     const chosen = { model: 'gpt-own', effort: 'high', fast: false }
     useModels.setState({ prefs: { codex: { model: 'gpt-default', effort: 'low', fast: false } }, threadPrefs: {} })
     useModels.getState().rememberThreadPrefs(targetId, 'codex', threadId, chosen)
@@ -139,7 +139,7 @@ describe('排队消息操作', () => {
     })) }))
     await useCodex.getState().send('另起', chat)
     expect(await useCodex.getState().sendPendingInNewThread(chat, pending()[0]!.id, mode)).toBe(true)
-    const created = mode === 'continue' ? 'forked-thread' : 'new-thread'
+    const created = mode === 'start' || mode === 'side' ? 'new-thread' : 'forked-thread'
     expect(prefsFor(useModels.getState(), targetId, 'codex', created)).toMatchObject(chosen)
   })
 
@@ -194,10 +194,25 @@ describe('排队消息操作', () => {
     await vi.waitFor(() => expect(methods()).toEqual(['turn/start', 'thread/compact/start', 'turn/start']))
   })
 
-  it('新对话继续：在侧栏分叉到最后一个已结束的轮次，主会话不切换', async () => {
+  it('新对话继续：在主区打开最近已结束轮次的分支，保留原侧聊草稿', async () => {
+    notifyTurn('turn/completed', 'active', 'completed')
+    notifyTurn('turn/started', 'second', 'inProgress')
+    useCodex.getState().openSideChat()
+    useCodex.getState().setSideDraft('侧聊草稿')
+    await useCodex.getState().send('在主区继续', chat)
+
+    expect(await useCodex.getState().sendPendingInNewThread(chat, pending()[0]!.id, 'continue')).toBe(true)
+    expect(calls().find((msg) => msg.method === 'thread/fork')?.params).toEqual({ threadId, lastTurnId: 'active' })
+    expect(calls().at(-1)).toMatchObject({ method: 'turn/start', params: { threadId: 'forked-thread' } })
+    expect(useCodex.getState().currentThreadId).toBe('forked-thread')
+    expect(Object.values(useCodex.getState().sideChats)).toMatchObject([{ draft: '侧聊草稿', parentThreadId: threadId }])
+    expect(pending()).toEqual([])
+  })
+
+  it('侧边栏继续：在右侧分叉到最后一个已结束的轮次，主会话不切换', async () => {
     await useCodex.getState().send('接着做', chat)
     const id = pending()[0]!.id
-    expect(await useCodex.getState().sendPendingInNewThread(chat, id, 'continue')).toBe(false)
+    expect(await useCodex.getState().sendPendingInNewThread(chat, id, 'side-continue')).toBe(false)
     expect(methods()).toEqual([])
     expect(pending()[0]?.error).toContain('还没有已结束的一轮')
     expect(currentSideChat(useCodex.getState())).toBeUndefined()
@@ -212,7 +227,7 @@ describe('排队消息操作', () => {
       { type: 'image', url: 'data:image/png;base64,AA==' },
     ]
     await useCodex.getState().send('分支里做', { ...chat, input })
-    expect(await useCodex.getState().sendPendingInNewThread(chat, pending()[0]!.id, 'continue')).toBe(true)
+    expect(await useCodex.getState().sendPendingInNewThread(chat, pending()[0]!.id, 'side-continue')).toBe(true)
     const fork = calls().find((msg) => msg.method === 'thread/fork')
     expect(fork?.params).toEqual({ threadId, lastTurnId: 'active' })
     expect(calls().at(-1)).toMatchObject({ method: 'turn/start', params: { threadId: 'forked-thread', input } })
@@ -247,7 +262,7 @@ describe('排队消息操作', () => {
     useCodex.getState().openSideChat()
     useCodex.getState().setSideDraft('侧聊草稿')
     await useCodex.getState().send('分支里做', chat)
-    expect(await useCodex.getState().sendPendingInNewThread(chat, pending()[0]!.id, 'continue')).toBe(false)
+    expect(await useCodex.getState().sendPendingInNewThread(chat, pending()[0]!.id, 'side-continue')).toBe(false)
     expect(methods()).toEqual([])
     expect(pending()[0]).toMatchObject({ text: '分支里做', error: '请先处理已有的侧边对话，再创建分支' })
     expect(currentSideChat(useCodex.getState())).toMatchObject({ draft: '侧聊草稿', open: true })
@@ -263,7 +278,7 @@ describe('排队消息操作', () => {
       } else reply?.(agent, request)
     })
     await useCodex.getState().send('分支里做', chat)
-    expect(await useCodex.getState().sendPendingInNewThread(chat, pending()[0]!.id, 'continue')).toBe(false)
+    expect(await useCodex.getState().sendPendingInNewThread(chat, pending()[0]!.id, 'side-continue')).toBe(false)
     expect(pending()[0]).toMatchObject({ text: '分支里做', sending: false, error: expect.stringContaining('启动轮次失败') })
     expect(currentSideChat(useCodex.getState())).toMatchObject({
       threadId: 'forked-thread', open: true, busy: false, error: expect.stringContaining('启动轮次失败'),

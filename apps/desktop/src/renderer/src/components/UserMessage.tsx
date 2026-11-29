@@ -4,7 +4,7 @@ import { attachmentTextPattern, formatSkillText, getLocale, splitComposerTokens,
 import { isAbsolutePath, joinPath } from '../features/files/fileLinks'
 import type { LinkContext } from '../features/files'
 import { openFile } from '../features/workspace/openers'
-import { basename, editUserText, embeddedImageLabel, imagePlaceholder, splitUserText } from '../lib/attachments'
+import { basename, editUserText, embeddedImageLabel, imagePlaceholder, splitUserText, type SkillRef } from '../lib/attachments'
 import { copyText } from '../lib/clipboard'
 import { cn } from '../lib/cn'
 import { ImagePreviewGroup } from './ImagePreview'
@@ -13,9 +13,10 @@ import { useMessageFileContext } from './useMessageFileContext'
 import { IconButton } from './ui'
 
 /** 用户消息：右侧灰色气泡，技能随原文显示；图片缩略图与附件标签放在气泡上方。 */
-export function UserMessage({ item, attachmentContext, onEdit, editNote, onRewind }: {
+export function UserMessage({ item, attachmentContext, availableSkills, onEdit, editNote, onRewind }: {
   item: Extract<ItemView, { kind: 'user' }>
   attachmentContext?: LinkContext
+  availableSkills?: readonly SkillRef[]
   /** 从这条消息开始重来：原地回退后发送，或分出新会话发送（editNote 说明）。 */
   onEdit?: (text: string, input: UserInput[]) => Promise<boolean>
   editNote?: string
@@ -33,6 +34,7 @@ export function UserMessage({ item, attachmentContext, onEdit, editNote, onRewin
   for (const { name, path } of parsed.fileRefs) fileNames.set(path, name)
   const files = [...new Set([...(item.files ?? []), ...parsed.files])]
   const { skills } = parsed
+  const skillInputs = item.inputExtras?.filter((entry) => entry.type === 'skill')
   const body = formatSkillText(parsed.text, skills)
   const images = item.images ?? []
   const visible = images.flatMap((src, index) => src.startsWith('data:image/') ? [{ src, name: parsed.images[index] }] : [])
@@ -144,7 +146,17 @@ export function UserMessage({ item, attachmentContext, onEdit, editNote, onRewin
       ) : body.trim() && (
         <div className="max-w-[80%] whitespace-pre-wrap wrap-anywhere rounded-lg bg-qn-bubble px-4 py-2.5 text-[length:var(--qn-chat-font-size,15px)] leading-[1.7] text-qn-text">
           {bodyParts.map(({ text, kind }, index) => {
-            if (kind === 'skill') return <code key={index} className="qn-user-skill">{text}</code>
+            if (kind === 'skill') {
+              const name = text.slice(1)
+              // 历史里有结构化技能时使用发送时的路径；旧记录可按名称匹配当前项目的列表。
+              const skill = skillInputs?.find((entry) => entry.name === name) ?? availableSkills?.find((entry) => entry.name === name)
+              const open = skill?.path ? fileAction(skill.path) : undefined
+              return open ? (
+                <button key={index} type="button" title={skill?.path} aria-label={`${t('查看技能')} ${name}`}
+                  className="qn-user-skill inline max-w-full cursor-pointer text-start hover:underline focus-visible:outline-2 focus-visible:outline-qn-outline-hover"
+                  onClick={open}>{text}</button>
+              ) : <code key={index} className="qn-user-skill">{text}</code>
+            }
             const link = kind === 'attachment' ? attachmentLinks.get(text) : undefined
             if (link) return (
               <button key={index} type="button" title={link.name}

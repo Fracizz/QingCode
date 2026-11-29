@@ -227,11 +227,11 @@ export function Composer({
             </ImagePreviewGroup>
           )}
           {context}
-          <div className="relative">
+          <div className="qn-composer-editor relative" data-composing={imeActive || undefined}>
             {highlightTokens && (
               <div
                 ref={mirrorRef}
-                className={cn(TEXT_LAYOUT, 'pointer-events-none absolute inset-0 overflow-hidden text-qn-text forced-colors:hidden')}
+                className={cn(TEXT_LAYOUT, 'qn-composer-mirror pointer-events-none absolute inset-0 overflow-hidden text-qn-text forced-colors:hidden')}
               >
                 {tokenParts.map(({ text: part, kind }, index) => {
                   if (kind === 'skill') return <span key={index} aria-hidden="true" className="qn-composer-skill" data-skill={part}>{part}</span>
@@ -272,9 +272,8 @@ export function Composer({
                 TEXT_LAYOUT,
                 'qn-scroll relative block w-full resize-none overflow-x-hidden bg-transparent outline-none placeholder:text-qn-dim',
                 'min-h-[56px] max-h-[max(56px,25cqh)]',
-                highlightTokens
-                  ? 'text-transparent caret-qn-text selection:bg-[var(--qn-selection)] selection:text-qn-text forced-colors:text-qn-text'
-                  : 'text-qn-text',
+                'text-qn-text',
+                highlightTokens && 'qn-composer-mirrored',
               )}
               rows={1}
               wrap="soft"
