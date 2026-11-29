@@ -4,6 +4,7 @@ import { getLocale, localizeModelDescription, translateMessage } from '@qn/codex
 export type ModelOption = {
   id: string
   model: string
+  resolvedModel?: string
   displayName: string
   description: string
   hidden: boolean
@@ -36,6 +37,7 @@ export function toModelOptions(raw: unknown): ModelOption[] {
     if (!isRecord(entry)) continue
     const model = text(entry.model) || text(entry.id)
     if (!model) continue
+    const resolvedModel = text(entry.resolvedModel)
     const efforts = Array.isArray(entry.supportedReasoningEfforts)
       ? entry.supportedReasoningEfforts
           .filter(isRecord)
@@ -51,6 +53,7 @@ export function toModelOptions(raw: unknown): ModelOption[] {
     options.push({
       id: text(entry.id) || model,
       model,
+      ...(resolvedModel ? { resolvedModel } : {}),
       displayName: text(entry.displayName) || model,
       description: text(entry.description),
       hidden: entry.hidden === true,
@@ -68,7 +71,8 @@ export function filterModels(models: ModelOption[], query: string): ModelOption[
   const q = query.trim().toLowerCase()
   if (!q) return models.filter((model) => !model.hidden)
   return models.filter((model) =>
-    [model.displayName, model.model, model.description, localizeModelDescription(model.description)].some((value) => value.toLowerCase().includes(q)),
+    [model.displayName, model.model, model.resolvedModel, model.description, localizeModelDescription(model.description)]
+      .some((value) => value?.toLowerCase().includes(q)),
   )
 }
 

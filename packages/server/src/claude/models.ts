@@ -66,6 +66,7 @@ function defaultEffort(options: Json[]): string | null {
 /** 按 vendor/codex-protocol/ts/v2/Model.ts 补齐必填字段；缺能力一律为空/ null。 */
 function v2Model(fields: {
   id: string
+  resolvedModel?: string
   displayName: string
   description: string
   isDefault: boolean
@@ -74,6 +75,7 @@ function v2Model(fields: {
   return {
     id: fields.id,
     model: fields.id,
+    ...(fields.resolvedModel && fields.resolvedModel !== fields.id ? { resolvedModel: fields.resolvedModel } : {}),
     upgrade: null,
     upgradeInfo: null,
     availabilityNux: null,
@@ -128,13 +130,12 @@ export function supportedModelList(infos: unknown): Json | null {
         : []
     const isDefault = hasDefault ? id === DEFAULT_MODEL : !assignedDefault
     if (isDefault) assignedDefault = true
-    // 使用 SDK 报告的具体型号展示，发送时仍交给 Claude 按别名解析（包含账号默认和动态切换）。
-    const resolved = scalarText(info.resolvedModel)
-    const name = scalarText(info.displayName) || id
+    // SDK 的显示名用于列表，解析后的完整 ID 单独用于搜索。
     data.push(
       v2Model({
         id,
-        displayName: resolved && resolved !== id && resolved !== name ? `${resolved} (${name})` : name,
+        resolvedModel: scalarText(info.resolvedModel),
+        displayName: scalarText(info.displayName) || id,
         description: scalarText(info.description),
         isDefault,
         efforts: effortOptions(levels),
