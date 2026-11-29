@@ -1,7 +1,24 @@
 // 模型选择器的说明文案：model/list 只给英文说明，中文界面用这里的译文，英文界面直接显示原文。电脑版与手机版共用。
 import { getLocale, t, translateMessage } from '../../protocol/src/i18n'
+import type { AgentKind } from '../../protocol/src/messages'
 
 const CJK = /[一-鿿]/
+const legacyClaudeAlias = /^(?:default|opus(?:plan)?|fable|sonnet|haiku)(?:\[1m\])?$/
+const legacyClaudeName = /^(claude-[a-z0-9][a-z0-9.-]*(?:\[[a-z0-9]+\])?) \((.+)\)$/i
+
+export function modelDisplayFields(model: string, entry: Record<string, unknown>, agent?: AgentKind): {
+  displayName: string
+  resolvedModel?: string
+} {
+  const displayName = typeof entry.displayName === 'string' && entry.displayName ? entry.displayName : model
+  const resolvedModel = typeof entry.resolvedModel === 'string' ? entry.resolvedModel : ''
+  // 旧目标 Server 仍可能把完整 ID 拼进 Claude 官方别名的名称，桌面和手机在读列表时统一兼容。
+  if (agent === 'claude' && !Object.hasOwn(entry, 'resolvedModel') && legacyClaudeAlias.test(model)) {
+    const [, id, name] = legacyClaudeName.exec(displayName) ?? []
+    if (id && name) return { displayName: name, resolvedModel: id }
+  }
+  return { displayName, ...(resolvedModel ? { resolvedModel } : {}) }
+}
 
 /** 中文界面统一用自己的说明，未知档位才回落到服务端原文；英文界面优先显示服务端英文原文。 */
 const EFFORT_HINTS: Record<string, string> = {

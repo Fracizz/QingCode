@@ -142,7 +142,7 @@ export const useModels = create<ModelsState>((set, get) => ({
       : state)
     try {
       const raw = await listModels(rpc)
-      finish({ models: toModelOptions(raw), modalities: modalityTable(raw), loading: false, error: null, loadedAt: Date.now() })
+      finish({ models: toModelOptions(raw, agent), modalities: modalityTable(raw), loading: false, error: null, loadedAt: Date.now() })
     } catch (err) {
       const error = err instanceof Error ? translateMessage(err.message) : t('加载模型列表失败')
       // 失败也记下时间并给出空模态表（按"未声明"允许发图），避免图片能力检测反复重试。

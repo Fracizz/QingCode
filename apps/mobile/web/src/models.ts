@@ -1,5 +1,5 @@
 // 模型与推理强度的纯逻辑：model/list 归一化、偏好解析、turn/start 覆盖项。移植自桌面 lib/models.ts + store/models.ts。
-import { historyModelPrefs, localizeModelDescription, reconcileThreadPrefs, type SavedThreadConfig, type TurnOverrides, getLocale, t, translateMessage } from '@qn/codex-client'
+import { historyModelPrefs, localizeModelDescription, modelDisplayFields, reconcileThreadPrefs, type SavedThreadConfig, type TurnOverrides, getLocale, t, translateMessage } from '@qn/codex-client'
 import type { AgentKind } from './types'
 
 export type ModelOption = {
@@ -35,14 +35,13 @@ const isRecord = (value: unknown): value is JsonRecord =>
 const text = (value: unknown): string => (typeof value === 'string' ? value : '')
 
 /** 字段缺失的条目直接丢弃，不让坏数据进 UI。 */
-export function toModelOptions(raw: unknown): ModelOption[] {
+export function toModelOptions(raw: unknown, agent?: AgentKind): ModelOption[] {
   const list = Array.isArray(raw) ? raw : isRecord(raw) && Array.isArray(raw.data) ? raw.data : []
   const options: ModelOption[] = []
   for (const entry of list) {
     if (!isRecord(entry)) continue
     const model = text(entry.model) || text(entry.id)
     if (!model) continue
-    const resolvedModel = text(entry.resolvedModel)
     const efforts = Array.isArray(entry.supportedReasoningEfforts)
       ? entry.supportedReasoningEfforts
           .filter(isRecord)
@@ -58,8 +57,7 @@ export function toModelOptions(raw: unknown): ModelOption[] {
     options.push({
       id: text(entry.id) || model,
       model,
-      ...(resolvedModel ? { resolvedModel } : {}),
-      displayName: text(entry.displayName) || model,
+      ...modelDisplayFields(model, entry, agent),
       description: text(entry.description),
       hidden: entry.hidden === true,
       isDefault: entry.isDefault === true,

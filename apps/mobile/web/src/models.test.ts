@@ -73,6 +73,14 @@ describe('model/list 归一化与选择', () => {
     expect(visibleModels(claude, null, 'claude-opus-5-5')).toMatchObject([{ model: 'opus', displayName: 'Opus 5.5' }])
   })
 
+  it('识别旧 Claude Server 的拼接格式，保留直接返回的版本名', () => {
+    const opus = { model: 'opus', displayName: 'claude-opus-5-5 (Opus 5.5)' }
+    const fable = { model: 'claude-fable-5-1', displayName: 'Fable 5.1' }
+    const claude = toModelOptions({ data: [opus, fable] }, 'claude')
+    expect(visibleModels(claude, null, 'claude-opus-5-5')).toMatchObject([{ model: 'opus', displayName: 'Opus 5.5' }])
+    expect(claude[1]).toMatchObject(fable)
+  })
+
   it('换模型时清掉新模型不支持的强度', () => {
     expect(pickModel(models, { model: 'gpt-big', effort: 'high', fast: false }, 'gpt-small')).toEqual({
       model: 'gpt-small',

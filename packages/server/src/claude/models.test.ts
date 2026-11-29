@@ -101,7 +101,7 @@ describe('supportedModels() 结果映射', () => {
     expect(rows.map(({ model, displayName, resolvedModel, isDefault }) => ({ model, displayName, resolvedModel, isDefault }))).toEqual([
       { model: 'default', displayName: 'Default (recommended)', resolvedModel: 'claude-opus-5-5', isDefault: true },
       { model: 'opus', displayName: 'Opus 5.5', resolvedModel: 'claude-opus-5-5', isDefault: false },
-      { model: 'claude-fable-5-1', displayName: 'Fable 5.1', resolvedModel: undefined, isDefault: false },
+      { model: 'claude-fable-5-1', displayName: 'Fable 5.1', resolvedModel: null, isDefault: false },
     ])
   })
 
