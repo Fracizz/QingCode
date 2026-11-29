@@ -1,8 +1,66 @@
-# QingCode Next
+<p align="center">
+  <img src="./branding/icon.svg" alt="QingCode Next" width="96" />
+</p>
 
-QingCode Next 是用 Electron 和 TypeScript 开发的桌面客户端，通过本地或远程服务连接用户已安装的 Agent。桌面端在 `apps/desktop`，Android 端在 `apps/mobile`，常驻服务在 `packages/server`。
+<h1 align="center">QingCode Next</h1>
 
-`pnpm dev` 启动桌面开发环境，`pnpm check` 运行类型检查和测试。依赖和 Electron 的离线准备流程见 [scripts/deps-via-1087.sh](scripts/deps-via-1087.sh)。
+<p align="center"><b>在本机、SSH 和 Windows 目标机上驾驶 Codex、Claude、pi，离开电脑后用手机接着同一个对话。</b></p>
+
+<p align="center">
+  <a href="https://github.com/Fracizz/QingCode/releases"><strong>下载</strong></a> ·
+  <a href="./帮助文档.md"><strong>使用说明</strong></a> ·
+  <a href="./docs/client-capabilities.md">电脑版与手机版能力</a> ·
+  <a href="./docs/agent-capabilities.md">Agent 能力矩阵</a> ·
+  <a href="./docs/roadmap.md">路线图</a>
+</p>
+
+<p align="center">
+  <a href="./README.en.md">English</a> · <b>简体中文</b>
+</p>
+
+- **对话优先**：Codex、Claude、pi 的会话放在同一个工作台里，支持流式回复、审批、提问、计划、子代理、后台任务、引导与排队。
+- **哪台机器都一样**：本机、SSH 主机和 TLS 直连目标运行同一份 server。Windows 目标和 Linux 目标使用同一套功能。
+- **断线不丢会话**：会话和终端由目标机上的常驻 daemon 托管。关闭窗口或网络中断后，Agent 继续运行，重连时接回原会话。
+- **手机接着用**：Android 端通过已配对的电脑访问目标，可以查看进度、回复审批、继续发送消息和打开终端。
+- **够用的开发闭环**：文件树与编辑、差异、Git 面板、多标签终端、运行配置和定时任务都在同一个窗口。
+- **只用官方程序**：QingCode Next 不内置模型，也不代理请求。Agent 使用用户自己安装并登录的官方 CLI，认证和审批由用户完成。
+
+## 核心能力
+
+| 能力 | 说明 |
+|---|---|
+| 多 Agent 会话 | 新建、恢复、分页历史、重命名、归档、分支和编辑重发。可按目标设置新会话的默认 Agent |
+| 运行中交互 | 运行中发送默认引导，也可以改为排队或打断后发送。排队消息可编辑，并在重启后保留 |
+| 审批与访问模式 | 提供「请求批准」「替我批准」「完全访问」三档。Agent 的提问和 MCP 请求以卡片形式交给用户处理 |
+| 模型与用量 | 模型和推理强度按 Agent 与目标提供选项，显示上下文占用、账号额度和工具调用摘要，支持手动压缩 |
+| 远程目标 | SSH 支持密码、私钥和 ssh-agent，首次连接确认主机指纹，并自动部署和拉起远端 server。TLS 直连使用证书指纹固定和按客户端授权 |
+| 文件与 Git | 文件树、文件名和内容搜索、CodeMirror 编辑、冲突合并、差异视图，以及暂存、提交、分支和远端操作 |
+| 终端 | daemon 托管的多标签终端，支持输出搜索、断线接回，可把选中输出加入对话草稿。Windows 目标可使用系统 ConPTY |
+| 运行配置 | 兼容 `.qingcode/run.json`，可一键启动或停止一组服务 |
+| 定时任务 | 按项目为 Codex、Claude、pi 设置每天、工作日或每周的计划，调度在目标机执行 |
+| 手机端 | 扫码配对，可保存多台电脑。手机端支持对话、只读浏览和下载项目文件、终端、主题与字号设置 |
+| 界面 | 深色、灰色、浅色三种主题，提供中英文界面和命令面板 |
+
+各 Agent 的具体支持范围见 [Agent 能力矩阵](docs/agent-capabilities.md)，两端差异见[电脑版与手机版能力对齐](docs/client-capabilities.md)。
+
+## 使用前提
+
+- 桌面端：Windows x64。
+- 目标机：本机或可通过 SSH 访问的 Linux / Windows 主机。远端缺少 Node ≥ 18 时，若安装包带有对应平台的内置 Node，会自动推送使用。
+- Agent：目标机上已安装并登录官方 `codex`、`claude` 或 `pi`。QingCode Next 只检测登录状态，并提示到官方程序中登录。
+- 手机端：Android 8.0 及以上，并且能通过局域网、Tailscale 或端口转发访问运行中的电脑。
+
+逐步操作、快捷键与常见问题见[使用说明（帮助文档）](./帮助文档.md)。
+
+## 合规边界
+
+QingCode Next 只是用户自己安装、自己登录的官方 Agent 的界面。它不读取或保存 Agent 凭据，不冒充官方客户端，不调用私有接口，也不替用户做审批决定。日志不会输出 token、密码或私钥。具体条款见 [Agent 适配规范](docs/agent-adapters.md)。
+
+## 从源码运行
+
+QingCode Next 使用 Electron 和 TypeScript 开发。桌面端在 `apps/desktop`，Android 端在 `apps/mobile`，目标机常驻服务在 `packages/server`。
+
+`pnpm dev` 会先构建 server，再启动桌面开发环境。`pnpm check` 运行各包类型检查和 Vitest。依赖和 Electron 的离线准备流程见 [scripts/deps-via-1087.sh](scripts/deps-via-1087.sh)，开发约定见 [AGENTS.md](AGENTS.md)。
 
 ## Windows x64 打包
 
@@ -29,3 +87,7 @@ cmd /d /c 'set QINGCODE_PACKAGE_BASE_VERSION=0.0.4&& pnpm package --publish neve
 GitHub 发布配置读取当前工作树的 `origin`，Beta 使用预发行，标签以 `next-v` 开头。
 
 `rg` 离线插件包可随同版本作为独立附件发布。制作命令与平台清单见[离线工具插件](docs/tasks/T42-offline-tool-plugins.md#制作发布附件)。
+
+## 技术栈
+
+Electron · React 19 · TypeScript · Vite · Tailwind CSS · Zustand · CodeMirror 6 · xterm.js · ssh2。目标机 server 只使用 Node 内置模块。Android 端由 Java 原生外壳加 WebView 组成。
