@@ -38,10 +38,15 @@ type SettingsDensity = 'comfortable' | 'compact'
 type SettingsAgentKind = 'codex' | 'claude' | 'pi'
 type AgentPrefs = { enabled: boolean; path?: string; configDir?: string }
 type AppSettings = {
-  general: { sendKey; autoConnectLast: boolean; defaultAgent: SettingsAgentKind; density: SettingsDensity }
+  general: { sendKey; autoConnectLast: boolean; density: SettingsDensity }
   agents: { [targetId]: { codex?: AgentPrefs; claude?: AgentPrefs; pi?: AgentPrefs } }
+  defaultAgents: Partial<Record<string, SettingsAgentKind>>
 }
-type AppSettingsPatch = { general?: Partial<...>; agents?: { [targetId]: { [agent]?: Partial<AgentPrefs> } } }
+type AppSettingsPatch = {
+  general?: Partial<...>
+  agents?: { [targetId]: { [agent]?: Partial<AgentPrefs> } }
+  defaultAgents?: Partial<Record<string, SettingsAgentKind | null>>
+}
 ```
 
 - 文件：`userData/settings.json`（原子写入，权限 0600；损坏或 JSON 解析失败回退默认值）。
@@ -55,7 +60,7 @@ type AppSettingsPatch = { general?: Partial<...>; agents?: { [targetId]: { [agen
 |---|---|
 | `general.sendKey` | 输入框 `Composer` 决定 Enter / Ctrl+Enter 的发送与换行行为 |
 | `general.autoConnectLast` | 启动时记住上次 `selectedId`，启动时自动连接该目标（凭据仍走既有流程） |
-| `general.defaultAgent` | 草稿态新会话的默认 Agent；不可用时按现有置灰逻辑处理 |
+| `defaultAgents[targetId]` | 「设置 → Agent」和草稿输入框共用同一份默认选项。补丁传 `null` 恢复该目标的自动选择。手机通过 `mobile.agents` 读取 |
 | `general.density` | 写入 `html[data-density="comfortable"\|"compact"]`，**只提供 token 钩子**；具体间距/字号覆盖写在 `styles.css`（本卡不改）。store 在 `load()` 与 `update()` 时自动设置 |
 | `agents[targetId][agent].enabled` | 新建会话的 Agent 选择器过滤：关闭后不出现 |
 | `agents[...].path` | 传给 server：Codex `codex.open { codexPath }`、Claude `codex.open { claudePath, agent:'claude' }`、pi `codex.open { piPath, agent:'pi' }`（T22 的 `piPath` 由并行任务卡添加） |

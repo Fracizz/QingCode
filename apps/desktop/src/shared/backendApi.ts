@@ -180,6 +180,7 @@ export type SettingsDensity = 'comfortable' | 'compact'
 /** 界面主题：深色为默认，灰色是抬亮的中性灰，浅色是白底。 */
 export type SettingsTheme = 'dark' | 'gray' | 'light'
 export type SettingsAgentKind = AgentKind
+export type DefaultAgents = Partial<Record<string, SettingsAgentKind>>
 export const AUTO_ARCHIVE_DAYS = [0, 1, 7, 14, 30, 60, 90, 180] as const
 export type AutoArchiveDays = (typeof AUTO_ARCHIVE_DAYS)[number]
 
@@ -199,7 +200,6 @@ export type AppSettings = {
     sendKey: SettingsSendKey
     autoConnectLast: boolean
     autoArchiveDays: AutoArchiveDays
-    defaultAgent: SettingsAgentKind
     globalAccessMode: GlobalAccessMode
     density: SettingsDensity
     theme: SettingsTheme
@@ -217,10 +217,14 @@ export type AppSettings = {
   }
   /** 按目标 id 分组，每个 agent 一份偏好 */
   agents: Record<string, Partial<Record<SettingsAgentKind, AgentPrefs>>>
+  /** 每个目标独立保存新会话的默认 Agent，缺省时自动选择。 */
+  defaultAgents: DefaultAgents
 }
 export type AppSettingsPatch = {
   general?: Partial<AppSettings['general']>
   agents?: Record<string, Partial<Record<SettingsAgentKind, Partial<AgentPrefs>>>>
+  /** null 清除该目标的默认项。 */
+  defaultAgents?: Partial<Record<string, SettingsAgentKind | null>>
 }
 export type AppInfo = { name: string; version: string }
 
@@ -288,6 +292,7 @@ export type BackendResult<M extends BackendMethod> = BackendMethods[M]['result']
 
 export interface BackendEvents {
   'settings.access': { globalAccessMode: AppSettings['general']['globalAccessMode'] }
+  'settings.defaultAgents': Record<string, never>
   'target.state': TargetStateEvent
   'hostKey.prompt': HostKeyPrompt
   'codex.recv': { targetId: string; agent?: AgentKind; seq: number | null; msg: unknown }

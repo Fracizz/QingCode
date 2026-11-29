@@ -9,7 +9,7 @@ import { MOCK_FP, type MockNativePort } from './mock'
 import { toModelOptions } from './models'
 import { UNCONFIRMED_QUEUED_SEND } from './queuedSends'
 import { draftKey, parseConnections, serializeConnections } from './state'
-import { displayedAccessMode, selectedAccessMode, selectedCompactionStarting, selectedQueuedSends, useApp } from './store'
+import { defaultAgentFor, displayedAccessMode, selectedAccessMode, selectedCompactionStarting, selectedQueuedSends, useApp } from './store'
 import { EventStreamController } from './transport'
 import type { ProbeResult, Project } from './types'
 import { openWorkspaceThread, showWorkspaceProject, startWorkspaceObserver, useWorkspace } from './workspace'
@@ -364,7 +364,17 @@ describe('模拟网关全链路', () => {
     await vi.waitFor(() => expect(state().sessions['codex:local']?.state.threads[threadId!]?.status).toBe('idle'))
 
     // Claude 未显式选模型时不带覆盖项。
-    await state().newThread('claude')
+    accessRpc.mockImplementation(async (connection, method, ...params) => {
+      if (method !== 'mobile.agents') return callAccessRpc(connection, method, ...params)
+      const settings = await callAccessRpc<Record<string, unknown>>(connection, method, ...params)
+      return { ...settings, defaultAgents: { local: 'claude', 'ssh-93': 'pi' } } as never
+    })
+    state().handleGatewayEvent({ name: 'settings.defaultAgents', payload: {} })
+    await vi.waitFor(() => expect(state().agentSettings?.defaultAgents?.local).toBe('claude'))
+    expect(defaultAgentFor(state(), 'ssh-93')).toBe('codex')
+    expect(defaultAgentFor(state(), 'other')).toBe('codex')
+    accessRpc.mockImplementation(callAccessRpc)
+    await expect(state().newThread()).resolves.toBe(true)
     expect(state().selectedAgent).toBe('claude')
     expect(selectedAccessMode(state())).toBe('default')
     // 已移除的旧档位被忽略。

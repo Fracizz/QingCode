@@ -99,9 +99,10 @@ describe('GatewayClient', () => {
   })
 })
 
-it('复制复用原生剪贴板，只有系统未提供成功反馈时才显示应用提示', async () => {
+it('复制复用原生剪贴板，会话复制可以始终显示应用反馈', async () => {
   const call = vi.fn()
     .mockResolvedValueOnce({ ok: true })
+    .mockResolvedValueOnce({ ok: true, systemFeedback: true })
     .mockResolvedValueOnce({ ok: true, systemFeedback: true })
     .mockRejectedValueOnce(new NativeRequestError('系统剪贴板不可用', 'clipboard'))
   vi.stubGlobal('window', { QnNative: {} })
@@ -112,6 +113,8 @@ it('复制复用原生剪贴板，只有系统未提供成功反馈时才显示�
     expect(useToasts.getState().items).toMatchObject([{ message: '已复制', tone: 'ok' }])
     await copyWithFeedback('回复')
     expect(useToasts.getState().items).toHaveLength(0)
+    await copyWithFeedback('# 完整对话', { showSuccessInApp: true, success: '已复制完整对话 Markdown' })
+    expect(useToasts.getState().items).toMatchObject([{ message: '已复制完整对话 Markdown', tone: 'ok' }])
     await copyWithFeedback('回复')
     expect(useToasts.getState().items).toMatchObject([{ message: '系统剪贴板不可用', tone: 'error' }])
   } finally {

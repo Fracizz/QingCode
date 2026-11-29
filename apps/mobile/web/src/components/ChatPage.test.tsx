@@ -68,7 +68,7 @@ it('输入斜杠后可触摸执行命令，命令文本不会作为消息发送'
     const option = host.querySelector<HTMLButtonElement>('[aria-label="对话命令"] button')
     expect(option?.textContent).toContain('/new')
     await act(() => option?.click())
-    expect(newThread).toHaveBeenCalledExactlyOnceWith('pi')
+    expect(newThread).toHaveBeenCalledExactlyOnceWith()
     expect(send).not.toHaveBeenCalled()
     expect(input.value).toBe('')
   } finally {

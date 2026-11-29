@@ -23,10 +23,13 @@ export function hasSkillToken(text: string, name: string): boolean {
   return Boolean(name) && tokenPattern(name).test(text)
 }
 
-/** 按空白切分正文并标出技能标记，各段拼回去与原文一致；供输入框按位置上色。 */
+/** 标出技能和紧随的一个分隔空格，供输入框及消息气泡上色；拼接后仍是原文。 */
 export function splitSkillTokens(text: string, skills: readonly { name: string }[]): { text: string; skill: boolean }[] {
   const tokens = new Set(skills.filter((skill) => skill.name).map((skill) => `/${skill.name}`))
-  return text.split(/(\s+)/).filter(Boolean).map((part) => ({ text: part, skill: tokens.has(part) }))
+  return (text.match(/\S+ ?|\s+/g) ?? []).map((part) => ({
+    text: part,
+    skill: tokens.has(part.endsWith(' ') ? part.slice(0, -1) : part),
+  }))
 }
 
 /**

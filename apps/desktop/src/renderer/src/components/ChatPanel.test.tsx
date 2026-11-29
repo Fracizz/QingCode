@@ -5,6 +5,7 @@ import { expect, it, vi } from 'vitest'
 import { applyNotification, CodexRpc, type ItemView, type ThreadView } from '@qn/codex-client'
 import { useComposerShortcuts } from '../features/composer/shortcuts'
 import { sessionKey } from '../lib/agents'
+import * as clipboard from '../lib/clipboard'
 import { BackendCodexTransport } from '../lib/codexTransport'
 import { currentChatKey, useCodex } from '../store/codex'
 import { skillsKey, useSkills } from '../store/skills'
@@ -13,6 +14,65 @@ import { ChatPanel } from './ChatPanel'
 import { TooltipProvider } from './primitives'
 import { RenderBoundary } from './RenderBoundary'
 import { SideChat } from './SideChat'
+import { MainHeader } from './shell/MainHeader'
+
+it('会话菜单收起后，在顶栏显示复制进度、成功和失败', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const initial = useCodex.getState()
+  const targetId = 'local'
+  const agent = 'codex'
+  const key = sessionKey(targetId, agent)
+  const transport = new BackendCodexTransport(targetId, agent)
+  const rpc = new CodexRpc(transport)
+  const view: ThreadView = {
+    id: 'thread', status: 'idle', activeTurnId: null, pendingApprovals: [], historyCursor: null,
+    items: [{ kind: 'agent', id: 'reply', text: '**一条回复**', streaming: false }],
+  }
+  let finishCopy!: (ok: boolean) => void
+  const write = vi.spyOn(clipboard, 'copyText').mockImplementation(() => new Promise((resolve) => { finishCopy = resolve }))
+  useCodex.setState({
+    currentTargetId: targetId, currentAgent: agent, currentThreadId: view.id,
+    sessions: { [key]: {
+      key, targetId, agent, rpc, transport, state: { threads: { [view.id]: view } },
+      threadsAwaitingResume: new Set(), opened: true, openedConfig: null,
+      opening: false, openError: null, openFailure: null, agentVersion: null, lastSeq: null,
+    } },
+  })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const selectCopy = async () => {
+    const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="会话操作"]')!
+    await act(() => trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
+    const action = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+      .find((element) => element.textContent === '复制完整对话为 Markdown')
+    expect(action).toBeDefined()
+    await act(() => action?.click())
+  }
+  try {
+    await act(() => root.render(<TooltipProvider><MainHeader /></TooltipProvider>))
+    await selectCopy()
+    const statuses = () => [...host.querySelectorAll('[role="status"]')].map((element) => element.textContent)
+    expect(statuses()).toContain('正在准备复制…')
+    expect(write).toHaveBeenCalledWith(expect.stringContaining('**一条回复**'))
+    await act(() => finishCopy(true))
+    expect(statuses()).toContain('已复制完整对话 Markdown')
+    expect(statuses()).not.toContain('正在准备复制…')
+
+    await selectCopy()
+    await act(() => finishCopy(false))
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('复制失败')
+    expect(statuses()).not.toContain('已复制完整对话 Markdown')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    rpc.dispose()
+    transport.dispose()
+    useCodex.setState(initial, true)
+    write.mockRestore()
+    vi.unstubAllGlobals()
+  }
+})
 
 it.each(['draft', 'running', 'disconnected'] as const)('从主对话快捷标签提交普通文字（%s）', async (initialMode) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)

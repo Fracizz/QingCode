@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -40,7 +40,6 @@ describe('registerSettingsMethods', () => {
         sendKey: 'enter',
         autoConnectLast: true,
         autoArchiveDays: 0,
-        defaultAgent: 'codex',
         globalAccessMode: 'default',
         density: 'comfortable',
         theme: 'dark',
@@ -48,6 +47,7 @@ describe('registerSettingsMethods', () => {
         fontSizesVersion: FONT_SIZES_VERSION,
       },
       agents: {},
+      defaultAgents: {},
     })
     expect(await instance.invoke('app.info', undefined)).toEqual({
       name: 'QingCode Next',
@@ -95,7 +95,7 @@ describe('registerSettingsMethods', () => {
 
   it('非对象补丁给出 invalid_params，且不改动已存设置', async () => {
     const instance = router()
-    await instance.invoke('settings.save', { general: { defaultAgent: 'pi' } })
+    await instance.invoke('settings.save', { defaultAgents: { local: 'pi' } })
     await expect(instance.invoke('settings.save', 42)).rejects.toBeInstanceOf(RouterError)
     try {
       await instance.invoke('settings.save', null)
@@ -104,6 +104,24 @@ describe('registerSettingsMethods', () => {
       expect((err as RouterError).code).toBe('invalid_params')
     }
     const stored = (await instance.invoke('settings.get', undefined)) as AppSettings
-    expect(stored.general.defaultAgent).toBe('pi')
+    expect(stored.defaultAgents).toEqual({ local: 'pi' })
+  })
+
+  it('迁移旧值后可独立保存和清除各目标的默认 Agent', async () => {
+    const instance = router()
+    await writeFile(join(userData, 'settings.json'), '{"general":{"defaultAgent":"claude"}}')
+    expect(await instance.invoke('settings.get', undefined)).toMatchObject({ defaultAgents: { local: 'claude' } })
+    const events: string[] = []
+    instance.onEmit((name) => events.push(name))
+    await Promise.all([
+      instance.invoke('settings.save', { defaultAgents: JSON.parse('{"ssh-1":"pi","bad":"other","__proto__":"claude"}') }),
+      instance.invoke('settings.save', { defaultAgents: { 'ssh-2': 'codex' } }),
+    ])
+    expect((await instance.invoke('settings.get', undefined) as AppSettings).defaultAgents)
+      .toEqual({ local: 'claude', 'ssh-1': 'pi', 'ssh-2': 'codex' })
+    await instance.invoke('settings.save', { defaultAgents: { local: null, 'ssh-1': null } })
+    expect((await instance.invoke('settings.get', undefined) as AppSettings).defaultAgents).toEqual({ 'ssh-2': 'codex' })
+    expect(JSON.parse(await readFile(join(userData, 'settings.json'), 'utf8')).defaultAgents).toEqual({ 'ssh-2': 'codex' })
+    expect(events).toEqual(Array(3).fill('settings.defaultAgents'))
   })
 })

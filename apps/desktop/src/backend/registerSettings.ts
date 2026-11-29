@@ -23,6 +23,9 @@ export function registerSettingsMethods(router: BackendRouter): void {
       if (next.general.globalAccessMode !== current.general.globalAccessMode) {
         router.emit('settings.access', { globalAccessMode: next.general.globalAccessMode })
       }
+      if (Object.keys(patch.defaultAgents ?? {}).some((id) => next.defaultAgents[id] !== current.defaultAgents[id])) {
+        router.emit('settings.defaultAgents', {})
+      }
       return next
     })
     pendingSave = saved.then(() => undefined, () => undefined)

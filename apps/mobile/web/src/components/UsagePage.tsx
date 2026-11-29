@@ -315,9 +315,9 @@ function CodexQuotaCard({ targetId, available, opened }: { targetId: string; ava
       {snapshot?.secondary && <QuotaWindow label={windowLabel(snapshot.secondary.windowDurationMins ?? 10080)} window={snapshot.secondary} now={now} />}
       {!hasWindows && !error && (
         <div className="qn-usage-empty">
-          <p>{loading ? t('正在读取额度…') : opened ? t('暂无额度数据') : t('Codex 尚未打开，点击读取额度')}</p>
+          <p className="min-w-0">{loading ? t('正在读取额度…') : opened ? t('暂无额度数据') : t('Codex 尚未打开，点击读取额度')}</p>
           {!opened && !loading && (
-            <Button className="px-3 py-1.5 text-sm" disabled={!available} onClick={() => void useApp.getState().ensureOpen(targetId, 'codex')}>
+            <Button className="ms-auto px-3 py-1.5 text-sm" disabled={!available} onClick={() => void useApp.getState().ensureOpen(targetId, 'codex')}>
               {t('读取额度')}
             </Button>
           )}

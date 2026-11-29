@@ -504,7 +504,9 @@ function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, onCloseTe
             </label>
           ))}
         </div>
-        <Button className="mt-2" onClick={() => changeKeys(quickKeys().map(([name]) => name))}>{t('恢复默认快捷键')}</Button>
+        <div className="mt-2 flex justify-end">
+          <Button onClick={() => changeKeys(quickKeys().map(([name]) => name))}>{t('恢复默认快捷键')}</Button>
+        </div>
       </Dialog>}
     </>
   )
@@ -650,7 +652,7 @@ export function TerminalPanel({ project }: { project: Project }) {
           <span className="min-w-0 truncate">{label(selected, selectedIndex)}{!selected.alive && t(' · 已退出')}</span>
           <ChevronDown size={16} aria-hidden />
         </Button>}
-        <div className={selected ? 'qn-header-island' : undefined}>
+        <div className={selected ? 'qn-header-island' : 'ms-auto'}>
           <Button variant={selected ? 'ghost' : 'primary'} className={selected ? 'qn-header-icon size-[44px]' : 'min-h-[44px] rounded-full'}
             aria-label={t('新建终端')} disabled={!canOpen}
             onClick={() => void open()}><Plus size={20} aria-hidden />{!selected && t('新建终端')}</Button>

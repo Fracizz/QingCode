@@ -285,22 +285,20 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
         <SettingGroup title={t('对话')}>
           <div className="qn-setting-row">
             <RowIcon icon={ALargeSmall} />
-            <RowText title={t('对话字号')} hint={(
-              <>
-                {t('同时调整消息与输入框的字号。')}
-                {chatFont !== DEFAULT_CHAT_FONT && (
-                  <button type="button" className="qn-setting-inline" onClick={() => changeChatFont(DEFAULT_CHAT_FONT)}>
-                    {t('恢复默认')}
-                  </button>
-                )}
-              </>
-            )} />
-            <div className="qn-stepper">
-              <button type="button" aria-label={t('缩小对话字号')} disabled={chatFont <= MIN_CHAT_FONT}
-                onClick={() => changeChatFont(chatFont - 1)}><Minus size={16} aria-hidden /></button>
-              <output aria-label={t('当前对话字号')}>{chatFont} px</output>
-              <button type="button" aria-label={t('放大对话字号')} disabled={chatFont >= MAX_CHAT_FONT}
-                onClick={() => changeChatFont(chatFont + 1)}><Plus size={16} aria-hidden /></button>
+            <RowText title={t('对话字号')} hint={t('同时调整消息与输入框的字号。')} />
+            <div className="flex shrink-0 flex-col items-end">
+              <div className="qn-stepper">
+                <button type="button" aria-label={t('缩小对话字号')} disabled={chatFont <= MIN_CHAT_FONT}
+                  onClick={() => changeChatFont(chatFont - 1)}><Minus size={16} aria-hidden /></button>
+                <output aria-label={t('当前对话字号')}>{chatFont} px</output>
+                <button type="button" aria-label={t('放大对话字号')} disabled={chatFont >= MAX_CHAT_FONT}
+                  onClick={() => changeChatFont(chatFont + 1)}><Plus size={16} aria-hidden /></button>
+              </div>
+              {chatFont !== DEFAULT_CHAT_FONT && (
+                <button type="button" className="qn-setting-reset" onClick={() => changeChatFont(DEFAULT_CHAT_FONT)}>
+                  {t('恢复默认')}
+                </button>
+              )}
             </div>
           </div>
           <ChoiceRow icon={CornerDownLeft} title={t('发送按键')} value={sendKey}

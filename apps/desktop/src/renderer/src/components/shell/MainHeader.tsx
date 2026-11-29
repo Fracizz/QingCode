@@ -1,6 +1,6 @@
 import { readConversationDirectory, readConversationMarkdown, sessionStatus, t } from '@qn/codex-client'
-import { Check, Copy, FileText, FolderGit2, FolderOpen, ListTree, MessageCircleMore, MoreHorizontal, PanelRightOpen, Plug, RotateCw, SquarePen } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { Check, CircleAlert, Copy, FileText, FolderGit2, FolderOpen, ListTree, MessageCircleMore, MoreHorizontal, PanelRightOpen, Plug, RotateCw, SquarePen } from 'lucide-react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useFiles } from '../../features/files'
 import { useDock } from '../../store/dock'
 import { sideChatExcerpt } from '../../lib/annotations'
@@ -26,7 +26,7 @@ const CHAT_WIDTH_OPTIONS = [
 ] as const
 
 /** 主区顶栏（参考 Codex）：当前会话标题 + 所在项目，右侧会话级操作。 */
-export function MainHeader({ subagents, onCopyFeedback }: { subagents?: ReactNode; onCopyFeedback: (message: string) => void }) {
+export function MainHeader({ subagents }: { subagents?: ReactNode }) {
   const projects = useProjects((s) => s.projects)
   const projectId = useProjects((s) => s.selectedId)
   const targetId = useCodex((s) => s.currentTargetId)
@@ -40,7 +40,15 @@ export function MainHeader({ subagents, onCopyFeedback }: { subagents?: ReactNod
   const [mcpOpen, setMcpOpen] = useState<string | null>(null)
   const actionKey = targetId && threadId ? JSON.stringify([targetId, agent, threadId]) : null
   const [copying, setCopying] = useState<string | null>(null)
+  const [copyResult, setCopyResult] = useState<{ key: string; message: string; tone: 'ok' | 'warn' | 'error' } | null>(null)
   const preparingCopy = copying !== null && copying === actionKey
+  const feedback = preparingCopy ? { message: t('正在准备复制…'), tone: 'progress' }
+    : copyResult?.key === actionKey ? copyResult : null
+  useEffect(() => {
+    if (!copyResult) return
+    const timer = window.setTimeout(() => setCopyResult(null), copyResult.tone === 'ok' ? 3000 : 5000)
+    return () => window.clearTimeout(timer)
+  }, [copyResult])
   const side = useCodex(currentSideChat)
   const sideStatus = useCodex((s) => {
     if (!side || side.open) return null
@@ -81,6 +89,7 @@ export function MainHeader({ subagents, onCopyFeedback }: { subagents?: ReactNod
       return state.currentTargetId === targetId && state.currentAgent === agent && state.currentThreadId === threadId &&
         state.sessions[sessionId]?.rpc === session?.rpc
     }
+    setCopyResult(null)
     setCopying(actionKey)
     try {
       const content = format === 'directory'
@@ -88,22 +97,22 @@ export function MainHeader({ subagents, onCopyFeedback }: { subagents?: ReactNod
         : await readConversationMarkdown({ rpc, threadId, view, title, agent: agentLabel(agent), isCurrent })
       if (!isCurrent()) return
       if (!content) {
-        onCopyFeedback(format === 'directory' ? t('当前会话没有可用的存储目录') : t('当前会话没有可复制的消息'))
+        setCopyResult({ key: actionKey, tone: 'warn',
+          message: format === 'directory' ? t('当前会话没有可用的存储目录') : t('当前会话没有可复制的消息') })
         return
       }
       const copied = await copyText(content)
-      if (isCurrent()) onCopyFeedback(copied
-        ? format === 'directory' ? t('已复制会话存储目录') : t('已复制完整对话 Markdown')
-        : t('复制失败'))
+      const success = format === 'directory' ? t('已复制会话存储目录') : t('已复制完整对话 Markdown')
+      if (isCurrent()) setCopyResult({ key: actionKey, tone: copied ? 'ok' : 'error', message: copied ? success : t('复制失败') })
     } catch (error) {
-      if (isCurrent()) onCopyFeedback(friendlyError(error, t('复制失败')))
+      if (isCurrent()) setCopyResult({ key: actionKey, tone: 'error', message: friendlyError(error, t('复制失败')) })
     } finally {
       setCopying(null)
     }
   }
 
   return (
-    <div className="flex h-11 shrink-0 items-center gap-2 px-4 text-ui-md @max-[28rem]:gap-1 @max-[28rem]:px-2">
+    <div className="relative flex h-11 shrink-0 items-center gap-2 px-4 text-ui-md @max-[28rem]:gap-1 @max-[28rem]:px-2">
       {project ? (
         <Tip label={listLabel} side="bottom" align="start">
           <button
@@ -168,11 +177,13 @@ export function MainHeader({ subagents, onCopyFeedback }: { subagents?: ReactNod
           </IconButton>
         ))}
         <Menu>
-          <MenuTrigger asChild>
-            <IconButton label={t('会话操作')} tooltipSide="bottom" aria-busy={preparingCopy}>
-              {preparingCopy ? <LoadingIcon size={16} aria-label={t('正在准备复制…')} /> : <MoreHorizontal size={16} />}
-            </IconButton>
-          </MenuTrigger>
+          <Tip label={t('会话操作')} side="bottom" className={feedback ? 'hidden' : undefined}>
+            <MenuTrigger asChild>
+              <IconButton label={t('会话操作')} tooltip={false} aria-busy={preparingCopy}>
+                <MoreHorizontal size={16} />
+              </IconButton>
+            </MenuTrigger>
+          </Tip>
           <MenuContent align="end" className="qn-chat-float">
             <MenuItem icon={<SquarePen size={14} />} hint="Ctrl N" onSelect={() => startDraft()}>
               {t('新会话')}
@@ -208,6 +219,15 @@ export function MainHeader({ subagents, onCopyFeedback }: { subagents?: ReactNod
           </MenuContent>
         </Menu>
       </div>
+      {feedback && (
+        <div role={feedback.tone === 'error' ? 'alert' : 'status'}
+          className="qn-no-drag qn-surface-float qn-chat-float pointer-events-none absolute right-4 top-full z-20 mt-1.5 flex max-w-72 items-start gap-2 px-3 py-2 text-ui-md @max-[28rem]:right-2">
+          {feedback.tone === 'progress' ? <LoadingIcon size={15} className="mt-0.5" />
+            : feedback.tone === 'ok' ? <Check size={15} className="mt-0.5 shrink-0 text-qn-ok" aria-hidden />
+              : <CircleAlert size={15} className={feedback.tone === 'warn' ? 'mt-0.5 shrink-0 text-qn-warn' : 'mt-0.5 shrink-0 text-qn-danger'} aria-hidden />}
+          <span className="min-w-0 break-words">{feedback.message}</span>
+        </div>
+      )}
       {mcpRpc && threadId && actionKey === mcpOpen && <McpStatusDialog key={actionKey} threadId={threadId} agent={agent}
         rpc={mcpRpc} onClose={() => setMcpOpen(null)} />}
     </div>

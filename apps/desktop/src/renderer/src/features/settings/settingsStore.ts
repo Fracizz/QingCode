@@ -6,6 +6,7 @@ import type {
   AppSettingsPatch,
   SettingsDensity,
 } from '../../../../shared/backendApi'
+import { sanitizeDefaultAgents } from '../../../../shared/defaultAgents'
 import { call } from '../../lib/backend'
 import { friendlyError } from '../../lib/errors'
 import { applyTheme } from '../../lib/theme'
@@ -19,6 +20,25 @@ import {
 
 let revision = 0
 let activeSaves = 0
+let pendingLoad: Promise<void> | undefined
+const LEGACY_DEFAULT_AGENTS_KEY = 'qn-default-agents'
+
+function readLegacyDefaultAgents() {
+  try {
+    const raw = localStorage.getItem(LEGACY_DEFAULT_AGENTS_KEY)
+    return sanitizeDefaultAgents(raw ? JSON.parse(raw) : undefined)
+  } catch {
+    return {}
+  }
+}
+
+function clearLegacyDefaultAgents(): void {
+  try {
+    localStorage.removeItem(LEGACY_DEFAULT_AGENTS_KEY)
+  } catch {
+    // 浏览器存储不可用时仍可使用已经落盘的设置。
+  }
+}
 
 /** 只改 html 属性，不写样式规则：紧凑度的具体 token 覆盖由宿主 CSS 决定。 */
 export function applyDensity(density: SettingsDensity): void {
@@ -60,18 +80,35 @@ export const useSettings = create<SettingsState>((set, get) => ({
   saving: false,
   error: null,
 
-  load: async () => {
+  load: () => {
+    if (pendingLoad) return pendingLoad
     set({ loading: true })
-    try {
-      const [stored, appInfo] = await Promise.all([call('settings.get'), call('app.info')])
-      const settings = sanitizeAppSettings(stored)
-      applyAppearance(settings.general)
-      set({ settings, appInfo, loaded: true, error: null })
-    } catch (err) {
-      set({ error: translateMessage(friendlyError(err, t('加载设置失败'))) })
-    } finally {
+    pendingLoad = (async () => {
+      try {
+        const [stored, appInfo] = await Promise.all([call('settings.get'), call('app.info')])
+        let settings = sanitizeAppSettings(stored)
+        let error: string | null = null
+        const defaultAgents = readLegacyDefaultAgents()
+        if (Object.keys(defaultAgents).length > 0) {
+          try {
+            settings = sanitizeAppSettings(await call('settings.save', { defaultAgents }))
+            clearLegacyDefaultAgents()
+          } catch (err) {
+            // 落盘失败时仍可沿用原来的固定项，下次加载再重试迁移。
+            settings = mergeAppSettings(settings, { defaultAgents })
+            error = translateMessage(friendlyError(err, t('保存设置失败')))
+          }
+        }
+        applyAppearance(settings.general)
+        set({ settings, appInfo, loaded: error === null, error })
+      } catch (err) {
+        set({ error: translateMessage(friendlyError(err, t('加载设置失败'))) })
+      }
+    })().finally(() => {
+      pendingLoad = undefined
       set({ loading: false })
-    }
+    })
+    return pendingLoad
   },
 
   update: async (patch) => {

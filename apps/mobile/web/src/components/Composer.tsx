@@ -238,11 +238,8 @@ export function Composer({
   const knownSkills = [...pickedSkills, ...(skills ?? [])]
   const tokenParts = (imagePattern ? text.split(imagePattern) : [text]).flatMap((part, index) => {
     if (index % 2) return [{ text: part, kind: 'image' }]
-    const parts = splitSkillTokens(part, knownSkills)
-    return parts.map(({ text, skill }, i) => ({
-      // 分隔空格画在色块里，镜像文本仍与输入框逐字一致。
-      text: skill ? text + (parts[i + 1]?.text.match(/^ +/)?.[0] ?? '')
-        : parts[i - 1]?.skill ? text.replace(/^ +/, '') : text,
+    return splitSkillTokens(part, knownSkills).map(({ text, skill }) => ({
+      text,
       kind: skill ? 'skill' : 'text',
     }))
   })
@@ -377,9 +374,11 @@ export function Composer({
       )}
       {annotations.length > 0 && (
         <div className="mb-2">
-          <Button variant="ghost" className="px-2 text-xs" aria-expanded={showAnnotations} onClick={() => setShowAnnotations(!showAnnotations)}>
-            {annotations.length === 1 ? t('1 条引用') : t('{count} 条引用', { count: annotations.length })} {showAnnotations ? <ChevronUp size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
-          </Button>
+          <div className="flex justify-end">
+            <Button variant="ghost" className="px-2 text-xs" aria-expanded={showAnnotations} onClick={() => setShowAnnotations(!showAnnotations)}>
+              {annotations.length === 1 ? t('1 条引用') : t('{count} 条引用', { count: annotations.length })} {showAnnotations ? <ChevronUp size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
+            </Button>
+          </div>
           {showAnnotations && (
             <div className="mt-1 max-h-36 space-y-2 overflow-y-auto">
               {annotations.map((annotation) => (

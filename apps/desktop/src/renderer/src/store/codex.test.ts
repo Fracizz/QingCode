@@ -282,6 +282,36 @@ describe('归档会话', () => {
   })
 })
 
+it('本机和各远端的新会话独立选择默认 Agent', async () => {
+  const previous = useSettings.getState().settings
+  const settings = defaultAppSettings()
+  settings.defaultAgents = { local: 'claude', remote: 'pi', disabled: 'pi' }
+  settings.agents.disabled = { pi: { enabled: false }, codex: { enabled: false } }
+  settings.agents.allDisabled = { pi: { enabled: false }, codex: { enabled: false }, claude: { enabled: false } }
+  useSettings.setState({ settings })
+  const chat = useCodex.getState
+  try {
+    chat().setContext('local', '/local')
+    expect(chat().currentAgent).toBe('claude')
+    chat().setDraftAgent('codex')
+    expect(chat().currentAgent).toBe('codex')
+    chat().startDraft()
+    expect(chat().currentAgent).toBe('claude')
+    chat().setContext('remote', '/remote')
+    expect(chat().currentAgent).toBe('pi')
+    chat().setContext('another-remote', '/remote')
+    expect(chat().currentAgent).toBe('codex')
+    chat().setContext('disabled', '/remote')
+    expect(chat().currentAgent).toBe('claude')
+    chat().setContext('allDisabled', '/remote')
+    await expect(chat().send('你好')).resolves.toBe(false)
+    expect(chat().error).toContain('停用')
+    expect(callMock).not.toHaveBeenCalled()
+  } finally {
+    useSettings.setState({ settings: previous })
+  }
+})
+
 it('恢复的项目在当前连接就绪后加载会话', () => {
   const stop = useCodex.getState().init()
   const refresh = vi.spyOn(useCodex.getState(), 'refreshThreads').mockResolvedValue()

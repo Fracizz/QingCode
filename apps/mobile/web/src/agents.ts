@@ -47,9 +47,10 @@ export function exitedAgent(payload: unknown): AgentKind | null {
   return isAgentKind(inner?.agent) ? inner.agent : null
 }
 
-/** 网关 mobile.agents 的裁剪结果；只含启用状态，不含路径。 */
+/** 网关 mobile.agents 的裁剪结果，包含启用状态与默认选项。 */
 export type MobileAgentSettings = {
   defaultAgent: AgentKind
+  defaultAgents?: Partial<Record<string, AgentKind>>
   fastHistoryOpen?: true
   /** 电脑网关支持锁屏后代发排队消息（mobile.queue.put / take）。 */
   backgroundQueue?: true
@@ -72,9 +73,16 @@ export function parseMobileAgents(value: unknown): MobileAgentSettings | null {
     }
     agents[targetId] = prefs
   }
+  const defaultAgents: NonNullable<MobileAgentSettings['defaultAgents']> = Object.create(null)
+  if (isRecord(value.defaultAgents)) {
+    for (const [targetId, agent] of Object.entries(value.defaultAgents)) {
+      if (isAgentKind(agent)) defaultAgents[targetId] = agent
+    }
+  }
   const hiddenModels = sanitizeHiddenModels(value.hiddenModels)
   return {
     defaultAgent: isAgentKind(value.defaultAgent) ? value.defaultAgent : DEFAULT_AGENT,
+    ...(isRecord(value.defaultAgents) ? { defaultAgents } : {}),
     ...(value.fastHistoryOpen === true ? { fastHistoryOpen: true } : {}),
     ...(value.backgroundQueue === true ? { backgroundQueue: true } : {}),
     ...(isGlobalAccessMode(value.globalAccessMode) ? { globalAccessMode: value.globalAccessMode } : {}),
@@ -93,7 +101,7 @@ export function enabledAgents(settings: MobileAgentSettings | null, targetId: st
   return AGENTS.filter((agent) => prefs[agent]?.enabled !== false)
 }
 
-/** 新建会话默认 Agent：桌面设置的 defaultAgent，不可用时退回第一个可用的。 */
+/** 优先使用该目标的默认 Agent，不可用时退回第一个可用的。 */
 export function pickDefaultAgent(
   preferred: AgentKind | null | undefined,
   candidates: readonly AgentKind[],

@@ -649,7 +649,7 @@ body.qn-resizing webview {
 }
 
 .qn-user-skill {
-  padding: 2px 3px;
+  padding: 2px 0 2px 3px;
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--color-qn-skill) 16%, transparent);
   color: var(--color-qn-skill);
