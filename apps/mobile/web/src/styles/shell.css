@@ -541,7 +541,12 @@ html[data-qn-browser] :is(.qn-input, .qn-textarea) {
   height: 8px;
   border-radius: 50%;
   flex-shrink: 0;
-  background: var(--color-qn-muted);
+  background: currentColor;
+}
+
+.qn-dot[data-tone="muted"] {
+  border: 1px solid currentColor;
+  background: transparent;
 }
 
 .qn-note {

@@ -11,7 +11,7 @@ import { getAccessMode } from '../features/access/accessModel'
 import { useCwdUntrusted } from '../store/projectTrust'
 import { useComposerShortcuts } from '../features/composer/shortcuts'
 import { useSettings } from '../features/settings/settingsStore'
-import { targetDotClass } from '../lib/targetStatus'
+import { targetDotClass, targetStateLabel } from '../lib/targetStatus'
 import { groupTurns, hasPendingSubmission, needsTurnProgress, streamingReplyId } from '../lib/turnGroups'
 import { composerDraftKey, currentThreadApprovals, pendingSendKey, useCodex } from '../store/codex'
 import { useProjects } from '../store/projects'
@@ -375,7 +375,7 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
         footer={
           <>
             <span className="flex min-w-0 items-center gap-1.5">
-              <StatusDot className={targetDotClass[targetState]} />
+              <StatusDot className={targetDotClass[targetState]} title={targetStateLabel[targetState]} />
               <TargetIcon size={13} className="shrink-0" />
               <span className="truncate">{target ? targetDisplayName(target) : t('未选择目标')}</span>
             </span>

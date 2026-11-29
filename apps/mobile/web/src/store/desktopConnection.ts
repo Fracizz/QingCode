@@ -307,7 +307,10 @@ export function createDesktopConnection({
             const epoch = eventStreamEpoch
             const desktopId = get().activeId
             for (const session of Object.values(get().sessions)) session.loadedThreads.clear()
-            const task = Promise.all([get().attachOpened(), get().loadAgentSettings()]).then(() => undefined)
+            const restoreTargets = get().loadTargets().then(() => {
+              if (epoch === eventStreamEpoch && get().activeId === desktopId) return get().attachOpened()
+            })
+            const task = Promise.all([restoreTargets, get().loadAgentSettings()]).then(() => undefined)
             reconnectTask = task
             void task.then(() => {
               if (reconnectTask !== task) return
@@ -321,7 +324,6 @@ export function createDesktopConnection({
           set({ eventsConnected: true, eventsError: null })
           // 首次连上：收回上次（可能在应用被杀前）交给电脑的队列。
           if (!reconnected && !inBackground()) resumeQueues()
-          if (reconnected && get().page === 'targets') void get().loadTargets()
           const conn = activeConnection(get())
           if (conn && pendingRestore) void restoreSavedChat(conn)
         },

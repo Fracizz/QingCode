@@ -1,5 +1,5 @@
 // 手机端状态纯逻辑：未知 JSON 的归一化、事件折叠、注释拼接。无 DOM / 网络依赖。
-import { ELICITATION_METHOD, approvalResponse, threadActivityFromStatus, type ApprovalDecision, type ApprovalView, type ThreadActivity, type UserInput, getLocale, t, translateMessage } from '@qn/codex-client'
+import { ELICITATION_METHOD, approvalResponse, isTargetState, threadActivityFromStatus, type ApprovalDecision, type ApprovalView, type TargetListState, type ThreadActivity, type UserInput, getLocale, t, translateMessage } from '@qn/codex-client'
 import { isValidHost, normalizeFingerprint, parsePort } from './link'
 import type { AgentKind, Connection, Project, SshAuth, Target, TargetState, TargetStateEvent } from './types'
 
@@ -12,8 +12,6 @@ const text = (value: unknown, fallback = ''): string =>
 
 const number = (value: unknown, fallback: number): number =>
   typeof value === 'number' && Number.isFinite(value) ? value : fallback
-
-const TARGET_STATES: readonly TargetState[] = ['idle', 'connecting', 'deploying', 'ready', 'error']
 
 export const HOST_KEY_HINT = t('请在电脑上确认主机指纹')
 
@@ -149,27 +147,28 @@ function parseAuth(value: unknown): SshAuth {
   return { kind: 'agent' }
 }
 
-export function parseTargets(value: unknown): Target[] {
+export function parseTargets(value: unknown): Array<Target & TargetListState> {
   const data = Array.isArray(value)
     ? value
     : isRecord(value) && Array.isArray(value.data)
       ? value.data
       : []
-  const targets: Target[] = []
+  const targets: Array<Target & TargetListState> = []
   for (const entry of data) {
     if (!isRecord(entry)) continue
     const id = text(entry.id)
     if (!id) continue
     const name = text(entry.name) || id
+    const status = isTargetState(entry.connectionState) ? { connectionState: entry.connectionState } : {}
     if (entry.kind === 'local' || id === 'local') {
       // 本机目标名是电脑端常量；其他目标名由用户填写，原样显示。
-      targets.push({ id: 'local', kind: 'local', name: translateMessage(name) })
+      targets.push({ id: 'local', kind: 'local', name: translateMessage(name), ...status })
       continue
     }
     if (entry.kind === 'direct') {
       const host = text(entry.host)
       const port = number(entry.port, 0)
-      if (host && Number.isInteger(port) && port > 0 && port <= 65535) targets.push({ id, kind: 'direct', name, host, port })
+      if (host && Number.isInteger(port) && port > 0 && port <= 65535) targets.push({ id, kind: 'direct', name, host, port, ...status })
       continue
     }
     if (entry.kind !== 'ssh') continue
@@ -181,6 +180,7 @@ export function parseTargets(value: unknown): Target[] {
       port: number(entry.port, 22),
       username: text(entry.username),
       auth: parseAuth(entry.auth),
+      ...status,
       ...(typeof entry.hasSavedSecret === 'boolean' ? { hasSavedSecret: entry.hasSavedSecret } : {}),
     })
   }
@@ -226,10 +226,10 @@ export function applyTargetState(
 ): Record<string, TargetStateEvent> {
   if (!isRecord(payload)) return states
   const id = text(payload.id)
-  const state = text(payload.state)
-  if (!id || !TARGET_STATES.includes(state as TargetState)) return states
+  const state = payload.state
+  if (!id || !isTargetState(state)) return states
   const detail = text(payload.detail)
-  const event: TargetStateEvent = { id, state: state as TargetState, ...(detail ? { detail } : {}) }
+  const event: TargetStateEvent = { id, state, ...(detail ? { detail } : {}) }
   return { ...states, [id]: event }
 }
 

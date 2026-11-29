@@ -16,18 +16,9 @@ const toneClass: Record<Tone, string> = {
   accent: 'text-qn-accent',
 }
 
-export function StatusDot({ tone = 'muted' }: { tone?: Tone }) {
-  const color =
-    tone === 'ok'
-      ? 'var(--color-qn-ok)'
-      : tone === 'warn'
-        ? 'var(--color-qn-warn)'
-        : tone === 'danger'
-          ? 'var(--color-qn-danger)'
-          : tone === 'accent'
-            ? 'var(--color-qn-accent)'
-            : 'var(--color-qn-muted)'
-  return <span className="qn-dot" style={{ background: color }} aria-hidden />
+export function StatusDot({ tone = 'muted', label }: { tone?: Tone; label?: string }) {
+  return <span className={`qn-dot ${toneClass[tone]}${tone === 'warn' ? ' animate-pulse motion-reduce:animate-none' : ''}`}
+    data-tone={tone} role={label ? 'img' : undefined} title={label} aria-label={label} aria-hidden={!label} />
 }
 
 export function Badge({ children, tone = 'muted' }: { children: ReactNode; tone?: Tone }) {

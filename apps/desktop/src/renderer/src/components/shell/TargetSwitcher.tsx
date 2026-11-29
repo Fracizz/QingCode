@@ -254,7 +254,7 @@ export function TargetPicker(actions: TargetActions) {
                 <div className="hidden shrink-0 items-center group-hover:flex group-has-[[data-state=open]]:flex">
                   <TargetMenu target={target} actions={{ ...actions, onEdit: (edited) => run(() => actions.onEdit(edited)) }} inSidebar={false} />
                 </div>
-                <StatusDot className={targetDotClass[state]} />
+                <StatusDot className={targetDotClass[state]} title={targetStateLabel[state]} />
               </div>
             )
           })}
@@ -351,7 +351,7 @@ export function TargetSectionHeader({
           )}
           <TargetMenu target={target} actions={actions} inSidebar onOpenChange={setMenuOpen} />
         </span>
-        <StatusDot className={targetDotClass[state]} />
+        <StatusDot className={targetDotClass[state]} title={targetStateLabel[state]} />
       </div>
       <TargetConnectError targetId={target.id} onRetry={() => actions.onConnect(target.id)} />
     </div>

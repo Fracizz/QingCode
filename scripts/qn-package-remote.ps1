@@ -128,6 +128,24 @@ $buildPlatform = {
   } else {
     $env:JAVA_HOME = Join-Path $toolchain 'jdk'
     $env:ANDROID_HOME = Join-Path $toolchain 'android-sdk'
+    if (!$env:QINGCODE_ANDROID_KEYSTORE) {
+      # 和发起端 QingCode-rust-archive/.dev/android-build 中的历史密钥是同一份。
+      $legacyKeystore = 'D:/Code/QingCode/.dev/android-build/qingcode-android-debug.jks'
+      if (!(Test-Path -LiteralPath $legacyKeystore -PathType Leaf)) { throw "Android keystore is missing: $legacyKeystore" }
+      $env:QINGCODE_ANDROID_KEYSTORE = $legacyKeystore
+      $env:QINGCODE_ANDROID_SIGNER_SHA256 = 'fe8483812583834e23891c3e9d2a6526632f6c7d403ab8dc75a511b61e63f558'
+      if (!$env:QINGCODE_ANDROID_KEYSTORE_PASSWORD -or !$env:QINGCODE_ANDROID_KEY_ALIAS) {
+        $signingProfile = Join-Path $env:LOCALAPPDATA 'qingcode-next/android-signing.xml'
+        if (!(Test-Path -LiteralPath $signingProfile -PathType Leaf)) { throw "Android signing profile is missing: $signingProfile" }
+        # 由构建账号在此机创建，Windows DPAPI 将口令绑定到该账号和机器。
+        $signing = Import-Clixml -LiteralPath $signingProfile
+        if ($signing -isnot [pscredential]) { throw "Invalid Android signing profile: $signingProfile" }
+        if (!$env:QINGCODE_ANDROID_KEY_ALIAS) { $env:QINGCODE_ANDROID_KEY_ALIAS = $signing.UserName }
+        if (!$env:QINGCODE_ANDROID_KEYSTORE_PASSWORD) {
+          $env:QINGCODE_ANDROID_KEYSTORE_PASSWORD = $signing.GetNetworkCredential().Password
+        }
+      }
+    }
     Invoke-BuildStep { pnpm --filter @qn/mobile build:web }
     & ./apps/mobile/android/build-android.ps1 -VersionName $version -OutputApk $destination
   }

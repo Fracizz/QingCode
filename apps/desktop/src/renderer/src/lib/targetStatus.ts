@@ -4,7 +4,7 @@ import type { TargetState } from '../../../shared/backendApi'
 // 目标连接状态的展示语义：侧栏切换器、标题栏面包屑、状态栏共用，保证颜色与文案一致。
 
 export const targetDotClass: Record<TargetState, string> = {
-  idle: 'bg-qn-dim',
+  idle: 'border border-qn-muted',
   connecting: 'bg-qn-warn animate-pulse',
   deploying: 'bg-qn-warn animate-pulse',
   ready: 'bg-qn-ok',
