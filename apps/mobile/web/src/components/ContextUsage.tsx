@@ -36,7 +36,7 @@ export function ContextUsage({ tokenUsage, agent, thread, compact, panel: contro
             <>
               <ProgressRing percent={percent} />
               {usage && (
-                <span className={`absolute inset-0 grid place-items-center text-2xs leading-none font-medium tabular-nums${percent === 100 ? ' scale-x-85' : ''}`}>
+                <span className={`absolute inset-0 grid place-items-center text-3xs leading-none font-medium tabular-nums${percent === 100 ? ' scale-x-85' : ''}`}>
                   {percent}
                 </span>
               )}

@@ -137,7 +137,8 @@ export function resolveServerRequest(s: ConversationState, requestId: RequestId)
   for (const [id, thread] of Object.entries(s.threads)) {
     const pendingApprovals = thread.pendingApprovals.filter((approval) => approval.requestId !== requestId)
     if (pendingApprovals.length !== thread.pendingApprovals.length) {
-      const activity = pendingApprovals.length === 0 && thread.activity === 'pending' ? 'running' : thread.activity
+      const waiting = thread.activity === 'pending' || thread.activity === 'input'
+      const activity = waiting && pendingApprovals.length === 0 ? 'running' : thread.activity
       threads[id] = { ...thread, activity, pendingApprovals }
       changed = true
     }

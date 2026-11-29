@@ -4,6 +4,8 @@ import {
   applyRateLimitsUpdate,
   codexQuotaResetDue,
   createResetCreditRedeemer,
+  hasQuotaReading,
+  parseQuotaReadings,
   pickAccount,
   pickClaudeSnapshot,
   pickResetCredits,
@@ -11,9 +13,12 @@ import {
   QUOTA_ACTIVITY_EVENT,
   QuotaRefreshPolicy,
   readQuotaActivity,
+  type QuotaReading,
   type QuotaRefreshReason,
 } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
+import { agentPrefs } from '../features/settings/settingsModel'
+import { useSettings } from '../features/settings/settingsStore'
 import { on } from '../lib/backend'
 import { sessionsOf, sessionScope, type RpcLike } from '../lib/codexSessions'
 import { friendlyError } from '../lib/errors'
@@ -30,6 +35,7 @@ type RateLimitsState = {
   byTarget: Record<string, TargetRateLimits>
   /** 每个目标 × agent 各自一份，键与 codex store 的会话键一致。 */
   byAgent: Record<string, TargetRateLimits>
+  quotaReadings: Record<string, QuotaReading>
   activeTargetId: string | null
   init: () => () => void
   setActiveTarget: (targetId: string | null) => void
@@ -53,10 +59,31 @@ function emptyTarget(): TargetRateLimits {
 }
 
 const RATE_LIMIT_REFRESH_MINUTES = 5
+const STORAGE_KEY = 'qn-quota-readings'
 const isVisible = (): boolean => typeof document === 'undefined' || document.visibilityState !== 'hidden'
 // 窗口重新获得焦点时的最小刷新间隔。
 const VISIBLE_REFRESH_MIN_MS = 60_000
 let subscribed = false
+
+export function quotaReadingKey(targetId: string, agent: AgentKind, configDir: string | null | undefined): string {
+  return JSON.stringify([targetId, agent, configDir?.trim() || null])
+}
+
+function readQuotaCache(): Record<string, QuotaReading> {
+  try {
+    return parseQuotaReadings(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null'))
+  } catch {
+    return {}
+  }
+}
+
+function saveQuotaCache(readings: Record<string, QuotaReading>): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(readings))
+  } catch {
+    // 本地存储不可用时仍显示本次运行的额度。
+  }
+}
 
 export const useRateLimits = create<RateLimitsState>((set, get) => {
   const inFlight = new Map<string, Promise<void>>()
@@ -68,8 +95,13 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
     agent: AgentKind,
     changes: Partial<TargetRateLimits>,
   ): void => {
+    const key = sessionKey(targetId, agent)
+    const { snapshot, updatedAt } = changes
+    const reading = hasQuotaReading(snapshot) ? { snapshot, updatedAt: updatedAt ?? Date.now() } : null
+    const configDir = agentPrefs(useSettings.getState().settings, targetId, agent).configDir
+    const session = useCodex.getState().sessions[key]
+    const cacheKey = quotaReadingKey(targetId, agent, session?.openedConfig ? session.openedConfig.directory : configDir)
     set((state) => {
-      const key = sessionKey(targetId, agent)
       const prev =
         state.byAgent[key] ??
         (agent === DEFAULT_AGENT ? state.byTarget[targetId] : undefined) ??
@@ -81,8 +113,10 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
           agent === DEFAULT_AGENT
             ? { ...state.byTarget, [targetId]: next }
             : state.byTarget,
+        ...(reading ? { quotaReadings: { ...state.quotaReadings, [cacheKey]: reading } } : {}),
       }
     })
+    if (reading) saveQuotaCache(get().quotaReadings)
   }
 
   const refresh = async (
@@ -119,7 +153,8 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
           session.rpc.request('account/read', {}),
         ])
         if (!isCurrent()) return
-        const snapshot = limits.status === 'fulfilled' ? pickSnapshot(limits.value) : null
+        const unchanged = (get().byAgent[key]?.snapshot ?? null) === previous
+        const snapshot = limits.status === 'fulfilled' && unchanged ? pickSnapshot(limits.value) : null
         const accountInfo = account.status === 'fulfilled' ? pickAccount(account.value) : null
         const error =
           limits.status === 'rejected'
@@ -131,7 +166,7 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
         if (snapshot) changes.snapshot = snapshot
         if (accountInfo) changes.account = accountInfo
         if (limits.status === 'fulfilled') changes.resetCredits = pickResetCredits(limits.value)
-        if (snapshot || accountInfo) changes.updatedAt = Date.now()
+        if (hasQuotaReading(snapshot)) changes.updatedAt = Date.now()
         patch(targetId, agent, changes)
       } catch (err) {
         if (isCurrent()) {
@@ -161,11 +196,13 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
   return {
     byTarget: {},
     byAgent: {},
+    quotaReadings: {},
     activeTargetId: null,
 
     init: () => {
       if (subscribed) return () => undefined
       subscribed = true
+      set((state) => ({ quotaReadings: { ...readQuotaCache(), ...state.quotaReadings } }))
 
       const listeners = new Map<string, { rpc: RpcLike; off: () => void }>()
       const syncSessions = (state: unknown, prev: unknown): void => {
@@ -289,11 +326,8 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
           return
         }
         const prev = get().byAgent[key]?.snapshot ?? get().byTarget[targetId]?.snapshot ?? null
-        patch(targetId, agent, {
-          snapshot: applyRateLimitsUpdate(prev, msg),
-          updatedAt: Date.now(),
-          error: null,
-        })
+        const snapshot = applyRateLimitsUpdate(prev, msg)
+        if (snapshot !== prev) patch(targetId, agent, { snapshot, updatedAt: Date.now(), error: null })
         return
       }
       if (kind === 'tokenUsage') {

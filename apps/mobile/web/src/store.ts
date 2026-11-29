@@ -42,6 +42,7 @@ import {
   type SessionAccessMode,
   type SessionAccessSelection,
   type ClaudeRateLimitSnapshot,
+  type QuotaReading,
   type ConversationState,
   type RequestId,
   type SendMode,
@@ -251,6 +252,8 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
   modelPrefs: Record<string, ModelPrefs>
   rateLimits: Record<string, RateLimitEntry>
   claudeRateLimits: Record<string, ClaudeRateLimitSnapshot>
+  quotaReadings: Record<string, QuotaReading>
+  cachedQuotaTargets: Target[]
   claudeCosts: Record<string, number>
   viewer: ViewerState | null
   annotations: Annotation[]
@@ -833,6 +836,7 @@ export const useApp = create<AppState>((set, get, api) => {
     targetLinkEpoch: (targetId) => targetLinkEpochs.get(targetId),
     inBackground: () => desktopConnection.inBackground(),
     pauseQueues: (scope, message) => sendQueue.pauseQueues(scope, message),
+    queueStorageWrite,
   })
   const fileViewer = createFileViewer({ getState: get, setState: set }, currentCwd, serverReq)
 
@@ -1204,6 +1208,8 @@ export const useApp = create<AppState>((set, get, api) => {
     pendingQueueAddresses: sendQueue.pendingQueueAddresses,
     flushQueue: sendQueue.flushQueue,
     detachQuota: (key) => quota.policy.detach(key),
+    restoreQuotaReadings: quota.restoreReadings,
+    removeQuotaReadings: quota.removeReadings,
   })
 
   return {
@@ -1249,6 +1255,8 @@ export const useApp = create<AppState>((set, get, api) => {
     modelPrefs: {},
     rateLimits: {},
     claudeRateLimits: {},
+    quotaReadings: {},
+    cachedQuotaTargets: [],
     claudeCosts: {},
     viewer: null,
     annotations: [],
@@ -1274,7 +1282,8 @@ export const useApp = create<AppState>((set, get, api) => {
       try {
         const result = await getGateway().rpc<unknown>(conn, 'targets.list', {})
         if (epoch !== desktopConnection.desktopEpoch || get().needsRepair[conn.id]) return
-        set({ targets: parseTargets(result), connectionStatus: { ...get().connectionStatus, [conn.id]: 'online' } })
+        set({ targets: parseTargets(result), cachedQuotaTargets: [],
+          connectionStatus: { ...get().connectionStatus, [conn.id]: 'online' } })
       } catch (err) {
         if (epoch !== desktopConnection.desktopEpoch) return
         desktopConnection.markRepairError(conn, epoch, err)

@@ -10,6 +10,30 @@ export type ClaudeRateLimitSnapshot = RateLimitSnapshot & {
   rejectionResetsAt?: number
 }
 
+export type QuotaReading = { snapshot: ClaudeRateLimitSnapshot; updatedAt: number }
+
+export function hasQuotaReading(snapshot: ClaudeRateLimitSnapshot | null | undefined): snapshot is ClaudeRateLimitSnapshot {
+  return Boolean(snapshot?.primary || snapshot?.secondary || snapshot?.credits || snapshot?.individualLimit
+    || snapshot?.rateLimitReachedType || snapshot?.spendControlReached || snapshot?.rejectionResetsAt)
+}
+
+export function parseQuotaReadings(value: unknown): Record<string, QuotaReading> {
+  const readings: Record<string, QuotaReading> = Object.create(null)
+  for (const [key, raw] of Object.entries(asRecord(value) ?? {})) {
+    const entry = asRecord(raw)
+    const snapshot = pickClaudeSnapshot({ rateLimits: entry?.snapshot })
+    const updatedAt = finite(entry?.updatedAt)
+    if (hasQuotaReading(snapshot) && updatedAt !== null && updatedAt > 0 && updatedAt <= 8.64e15) {
+      readings[key] = { snapshot, updatedAt }
+    }
+  }
+  return readings
+}
+
+export function formatCachedQuotaTime(updatedAt: number): string {
+  return t('上次读取：{time}', { time: new Date(updatedAt).toLocaleString(getLocale() === 'en' ? 'en-US' : 'zh-CN') })
+}
+
 export const WARN_PERCENT = 80
 export const DANGER_PERCENT = 95
 

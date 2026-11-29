@@ -255,7 +255,7 @@
   cursor: pointer;
 }
 
-:is(.qn-thread-list-toggle, .qn-project-thread-toggle):active { background: var(--color-qn-control-active); }
+.qn-thread-list-toggle:active { background: var(--color-qn-control-active); }
 :is(.qn-thread-list-toggle, .qn-project-thread-toggle):focus {
   outline: none;
 }

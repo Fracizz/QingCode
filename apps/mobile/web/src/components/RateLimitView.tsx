@@ -6,6 +6,7 @@ import {
   claudeQuotaSource,
   claudeQuotaSummary,
   compactText,
+  formatCachedQuotaTime,
   formatTokens,
   formatReset,
   claudeHasWindows,
@@ -30,6 +31,7 @@ import { ChevronDown } from 'lucide-react'
 import { useEffect, useId, useState } from 'react'
 import { agentLabel, enabledAgents, sessionKey } from '../agents'
 import { useApp } from '../store'
+import { cachedQuotaReading, displayedQuota } from '../store/quota'
 import { Badge, Button, Dialog } from './ui'
 
 type QuotaAgent = 'codex' | 'claude'
@@ -42,12 +44,14 @@ function ClaudeQuotaDetails({ targetId, snapshot, available, label }: {
   label?: string
 }) {
   const refreshQuota = useApp((s) => s.refreshClaudeRateLimits)
+  const cached = useApp((s) => cachedQuotaReading(s, targetId, 'claude'))
   const [loading, setLoading] = useState(false)
   const [readFailed, setReadFailed] = useState(false)
   const [now, setNow] = useState(() => Date.now())
   const reset = claudeQuotaResetAt(snapshot)
   const live = claudeHasWindows(snapshot)
   const source = claudeQuotaSource(snapshot)
+  const time = cached ? formatCachedQuotaTime(cached.updatedAt) : claudeQuotaReportedAt(snapshot) ?? t('暂无上报时间')
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 30_000)
@@ -87,7 +91,7 @@ function ClaudeQuotaDetails({ targetId, snapshot, available, label }: {
         )}
       </div>
       <p className="qn-quota-foot">
-        {[source, claudeQuotaReportedAt(snapshot) ?? t('暂无上报时间')].filter(Boolean).join(' · ')}
+        {[source, time].filter(Boolean).join(' · ')}
       </p>
     </div>
   )
@@ -126,8 +130,8 @@ export function TargetRateLimits({ targetId, targetName, available }: {
   available: boolean
 }) {
   const settings = useApp((s) => s.agentSettings)
-  const codex = useApp((s) => s.rateLimits[targetId]?.snapshot)
-  const claude = useApp((s) => s.claudeRateLimits[targetId])
+  const codex = useApp((s) => displayedQuota(s, targetId, 'codex'))
+  const claude = useApp((s) => displayedQuota(s, targetId, 'claude'))
   const claudeOpened = useApp((s) => s.sessions[sessionKey(targetId, 'claude')]?.opened === true)
   const [open, setOpen] = useState<QuotaAgent | null>(null)
   const agents = enabledAgents(settings, targetId)
@@ -158,7 +162,7 @@ export function TargetRateLimits({ targetId, targetName, available }: {
 export function AgentQuota({ targetId, agent, showUsage }: { targetId: string; agent: string; showUsage?: boolean }) {
   const opened = useApp((s) => s.sessions[sessionKey(targetId, 'codex')]?.opened === true)
   const claudeAvailable = useApp((s) => s.eventsConnected && s.sessions[sessionKey(targetId, 'claude')]?.opened === true)
-  const claude = useApp((s) => s.claudeRateLimits[targetId])
+  const claude = useApp((s) => displayedQuota(s, targetId, 'claude'))
   if (agent === 'codex') {
     return (
       <section className="mb-3" aria-label={t('Codex 额度')}>
@@ -204,6 +208,8 @@ export function RateLimitDetails({ targetId, available, showUsage, label }: {
   label?: string
 }) {
   const entry = useApp((s) => s.rateLimits[targetId])
+  const snapshot = useApp((s) => displayedQuota(s, targetId, 'codex'))
+  const cached = useApp((s) => cachedQuotaReading(s, targetId, 'codex'))
   const session = useApp((s) => s.sessions[sessionKey(targetId, 'codex')])
   const [now, setNow] = useState(() => Date.now())
 
@@ -212,15 +218,14 @@ export function RateLimitDetails({ targetId, available, showUsage, label }: {
     return () => clearInterval(timer)
   }, [])
 
-  const snapshot = entry?.snapshot
   const account = entry?.account ?? null
   const level = severity(snapshot)
   const tightest = tightestPercent(snapshot)
   const loading = entry?.loading || session?.opening
   const error = session?.openError ?? entry?.error
   const windows = Boolean(snapshot?.primary || snapshot?.secondary)
-  const empty = !windows && !loading && !error
   const reached = Boolean(snapshot?.rateLimitReachedType || snapshot?.spendControlReached === true)
+  const empty = !windows && !reached && !loading && !error
 
   async function refresh() {
     const app = useApp.getState()
@@ -272,7 +277,7 @@ export function RateLimitDetails({ targetId, available, showUsage, label }: {
         ) : (
           <div>{t('账号信息不可用')}</div>
         )}
-        <div>{t('最后更新：{time}', {
+        <div>{cached ? formatCachedQuotaTime(cached.updatedAt) : t('最后更新：{time}', {
           time: entry?.updatedAt ? new Date(entry.updatedAt).toLocaleTimeString(getLocale() === 'en' ? 'en-US' : 'zh-CN') : '—',
         })}</div>
       </div>

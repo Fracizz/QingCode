@@ -2,6 +2,9 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
+import { sessionKey } from '../../lib/agents'
+import * as backend from '../../lib/backend'
+import { backendTransportIo } from '../../lib/codexTransport'
 import { threadKey, type ThreadSummary } from '../../lib/threads'
 import { useCodex } from '../../store/codex'
 import { useThreadPrefs } from '../../store/threadPrefs'
@@ -75,6 +78,58 @@ it('打开有新结果的会话后移除未读图标，同时保留当前会话�
     host.remove()
     useCodex.setState({ openThread })
     useThreadPrefs.setState(prefs)
+    vi.unstubAllGlobals()
+  }
+})
+
+it('桌面收到 Claude 的回答确认后，侧栏将待回答切回运行中', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const thread: ThreadSummary = {
+    id: 'claude-question', title: '确认目标分支', preview: '', cwd: '/project', updatedAt: Date.now(),
+    agent: 'claude', activity: 'input',
+  }
+  const targetId = 'claude-host'
+  const key = sessionKey(targetId, thread.agent)
+  const before = useCodex.getState()
+  let receive: Parameters<typeof backendTransportIo.onRecv>[0] = () => undefined
+  const emit = (msg: unknown) => receive({ targetId, agent: thread.agent, seq: null, msg })
+  vi.spyOn(backend, 'call').mockResolvedValue({ initialize: null, lastSeq: 0, truncated: false })
+  vi.spyOn(backendTransportIo, 'onRecv').mockImplementation((listener) => {
+    receive = listener
+    return () => { receive = () => undefined }
+  })
+  vi.spyOn(backendTransportIo, 'send').mockImplementation(async (_targetId, _agent, msg) => {
+    const { id } = msg as { id: number }
+    emit({ id, result: { data: [] } })
+  })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+
+  try {
+    expect(await before.ensureOpen(targetId, thread.agent)).toBe(true)
+    emit({ method: 'thread/status/changed', params: {
+      threadId: thread.id, status: { type: 'active', activeFlags: ['waitingOnUserInput'] },
+    } })
+    emit({ id: 'question', method: 'item/tool/requestUserInput', params: {
+      threadId: thread.id, turnId: 'turn1', itemId: 'question-item',
+      questions: [{ id: 'branch', header: '分支', question: '目标分支？', options: [] }],
+    } })
+    await act(() => root.render(
+      <TooltipProvider>
+        <ThreadRow thread={thread} targetId={targetId} current={false} onActivate={() => {}} />
+      </TooltipProvider>,
+    ))
+    expect(host.querySelector('[aria-label="待回答"]')).toBeTruthy()
+
+    await act(() => emit({ method: 'serverRequest/resolved', params: { requestId: 'question' } }))
+    expect(host.querySelector('[aria-label="待回答"]')).toBeNull()
+    expect(host.querySelector('[aria-label="运行中"]')).toBeTruthy()
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useCodex.getState().sessions[key]?.transport.dispose()
+    useCodex.setState(before)
+    vi.restoreAllMocks()
     vi.unstubAllGlobals()
   }
 })
