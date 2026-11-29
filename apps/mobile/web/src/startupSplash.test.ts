@@ -8,7 +8,7 @@ const preferences = useMobilePreferences.getState()
 const app = useApp.getState()
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
   useApp.setState({ booting: true })
   document.body.innerHTML = '<div id="qn-splash"><div class="qn-splash-status"></div></div><div id="root" inert></div>'
 })
@@ -22,15 +22,19 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-it('本地数据就绪后立即淡出，750 毫秒后解除交互锁定', () => {
+it('本地数据快速就绪时补足 750 毫秒展示再淡出', () => {
   const splash = document.getElementById('qn-splash')!
   const root = document.getElementById('root')!
   startSplash(root)
   expect(splash.textContent).toBe('正在启动')
   expect(root.hasAttribute('inert')).toBe(true)
+  vi.advanceTimersByTime(200)
   useApp.setState({ booting: false })
   expect(splash.textContent).toBe('准备就绪')
   expect(splash.hasAttribute('data-ready')).toBe(true)
+  vi.advanceTimersByTime(549)
+  expect(splash.hasAttribute('data-leaving')).toBe(false)
+  vi.advanceTimersByTime(1)
   expect(splash.hasAttribute('data-leaving')).toBe(true)
   vi.advanceTimersByTime(749)
   expect(splash.isConnected).toBe(true)

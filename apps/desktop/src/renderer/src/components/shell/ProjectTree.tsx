@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ComponentProps, type DragEvent, type KeyboardEvent } from 'react'
-import { ChevronDown, ChevronsDownUp, ChevronUp, Copy, Ellipsis, EyeOff, FolderPlus, Pencil, Pin, PinOff, ShieldCheck, ShieldOff, SquarePen, Unplug, Wifi, X } from 'lucide-react'
+import { ChevronDown, ChevronsDownUp, ChevronUp, Copy, Ellipsis, EyeOff, FolderPlus, ListChecks, Pencil, Pin, PinOff, ShieldCheck, ShieldOff, SquarePen, Unplug, Wifi, X } from 'lucide-react'
 import { t } from '@qn/codex-client'
 import { useShallow } from 'zustand/react/shallow'
+import { ManageThreadsDialog } from '../../features/thread-management/ManageThreadsDialog'
 import { copyText } from '../../lib/clipboard'
 import type { Project, Target, TargetState } from '../../../../shared/backendApi'
 import { sessionKey } from '../../lib/agents'
@@ -255,9 +256,11 @@ function ProjectRow({
   const remove = useProjects((s) => s.remove)
   const setHidden = useProjects((s) => s.setHidden)
   const [menuOpen, setMenuOpen] = useState(false)
+  const [manageThreadsOpen, setManageThreadsOpen] = useState(false)
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(project.name)
   const inputRef = useRef<HTMLInputElement>(null)
+  const projectButtonRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
     if (!editing) return
@@ -314,6 +317,7 @@ function ProjectRow({
       } ${(active && !expanded) || menuOpen ? 'bg-qn-hover' : ''}`}
     >
       <button
+        ref={projectButtonRef}
         type="button"
         className={`group flex min-w-0 flex-1 items-center gap-(--qn-tree-row-inset) self-stretch rounded-md py-px text-left outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover cursor-default`}
         aria-expanded={expanded}
@@ -351,9 +355,14 @@ function ProjectRow({
               <Ellipsis size={15} />
             </button>
           </MenuTrigger>
-          <MenuContent align="start" className="min-w-52" onKeyDown={shortcut}>
+          <MenuContent align="start" className="min-w-52" onKeyDown={shortcut} onCloseAutoFocus={(event) => {
+            if (manageThreadsOpen) event.preventDefault()
+          }}>
             <MenuItem icon={expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />} onSelect={onOpen}>
               {expanded ? t('收起') : t('展开')}
+            </MenuItem>
+            <MenuItem icon={<ListChecks size={14} />} onSelect={() => setManageThreadsOpen(true)}>
+              {t('批量管理')}
             </MenuItem>
             <MenuItem icon={pinned ? <PinOff size={14} /> : <Pin size={14} />} hint="P" onSelect={() => togglePin(project.id)}>
               {pinned ? t('取消置顶') : t('置顶')}
@@ -407,6 +416,14 @@ function ProjectRow({
           <SquarePen size={14} />
         </IconButton>
       </span>
+      {manageThreadsOpen && (
+        <ManageThreadsDialog
+          project={project}
+          targetName={targetName}
+          onClose={() => setManageThreadsOpen(false)}
+          restoreFocus={() => projectButtonRef.current?.focus()}
+        />
+      )}
     </div>
   )
 }
