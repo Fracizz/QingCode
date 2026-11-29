@@ -4,10 +4,12 @@ import { t } from '@qn/codex-client'
 import type { Project, Target } from '../../../../shared/backendApi'
 import { projectListOf, useProjects, type ProjectPlacement } from '../../store/projects'
 import { useTargets } from '../../store/targets'
+import { Select } from '../primitives'
 import { targetDisplayName } from '../targetName'
 import { EmptyState, ErrorNote, IconButton, Modal, Spinner } from '../ui'
 
 const DRAG_TYPE = 'application/x-qingcode-manage-project'
+const ALL_HOSTS = 'all'
 type Drop = { id: string; placement: ProjectPlacement }
 
 /**
@@ -17,6 +19,9 @@ type Drop = { id: string; placement: ProjectPlacement }
 export function ProjectManagerDialog({ onClose }: { onClose: () => void }) {
   const targets = useTargets((s) => s.targets)
   const load = useProjects((s) => s.load)
+  const [hostFilter, setHostFilter] = useState(ALL_HOSTS)
+  const selectedTarget = targets.find((target) => `target:${target.id}` === hostFilter)
+  const visibleTargets = selectedTarget ? [selectedTarget] : targets
 
   // 侧栏未展开的目标可能还没加载项目，打开对话框时补齐。
   useEffect(() => {
@@ -33,10 +38,32 @@ export function ProjectManagerDialog({ onClose }: { onClose: () => void }) {
     >
       {targets.length === 0 ? <EmptyState>{t('暂无项目。')}</EmptyState> : (
         <div className="space-y-4">
-          {targets.map((target) => <TargetProjects key={target.id} target={target} />)}
+          <Select aria-label={t('按主机筛选项目')} className="w-full max-w-lg"
+            value={selectedTarget ? hostFilter : ALL_HOSTS} onValueChange={setHostFilter}
+            options={[
+              { value: ALL_HOSTS, label: t('全部主机') },
+              ...targets.map((target) => ({ value: `target:${target.id}`, label: <ProjectHostLabel target={target} /> })),
+            ]} />
+          {visibleTargets.map((target) => <TargetProjects key={target.id} target={target} />)}
         </div>
       )}
     </Modal>
+  )
+}
+
+function ProjectHostLabel({ target }: { target: Target }) {
+  const name = targetDisplayName(target)
+  const host = target.kind !== 'local' && target.host !== name ? target.host : undefined
+  return (
+    <span className="inline-flex max-w-full items-baseline gap-2 align-bottom">
+      <span className="truncate" title={name}>{name}</span>
+      {host && (
+        <>
+          {' '}
+          <span className="max-w-4/5 shrink-0 truncate font-mono text-ui-xs text-qn-muted" title={host}>{host}</span>
+        </>
+      )}
+    </span>
   )
 }
 

@@ -45,10 +45,11 @@ function addHeadingIds() {
   }
 }
 
-export function MarkdownPreview({ content, targetId, cwd, onViewSource }: {
+export function MarkdownPreview({ content, targetId, cwd, onCopyPath, onViewSource }: {
   content: string
   targetId: string
   cwd: string
+  onCopyPath: () => void
   onViewSource: () => void
 }) {
   const preview = useRef<HTMLDivElement>(null)
@@ -96,6 +97,7 @@ export function MarkdownPreview({ content, targetId, cwd, onViewSource }: {
       <ContextMenuContent aria-label={t('Markdown 预览操作')}>
         <ContextMenuItem disabled={!menu.selection} onSelect={() => void copyText(menu.selection)}>{t('复制选中文字')}</ContextMenuItem>
         {menu.href && <ContextMenuItem onSelect={() => void copyText(menu.href)}>{t('复制链接地址')}</ContextMenuItem>}
+        <ContextMenuItem onSelect={onCopyPath}>{t('复制路径')}</ContextMenuItem>
         <ContextMenuItem onSelect={() => void copyText(content)}>{t('复制 Markdown 源码')}</ContextMenuItem>
         <ContextMenuSeparator />
         <ContextMenuItem onSelect={onViewSource}>{t('查看源码')}</ContextMenuItem>

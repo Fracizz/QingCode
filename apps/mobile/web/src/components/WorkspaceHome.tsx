@@ -112,6 +112,21 @@ function SourceTag({ target }: { target?: Target }) {
   return <span className="qn-source-tag" data-kind={target.kind} title={target.kind === 'local' ? undefined : `${target.name} · ${target.host}:${target.port}`}><bdi dir="ltr">{label}</bdi></span>
 }
 
+function ProjectHostLabel({ target, compact = false }: { target?: Target | null; compact?: boolean }) {
+  const name = target?.name ?? t('全部主机')
+  const host = target && target.kind !== 'local' && target.host !== name ? target.host : undefined
+  return (
+    <span className={`min-w-0 flex-1${compact ? ' text-right' : ''}`}>
+      <span className={compact ? 'block truncate' : 'block wrap-anywhere'}>{name}</span>
+      {host && (
+        <span className={`block wrap-anywhere font-mono text-xs font-normal${compact ? '' : ' text-qn-muted'}`}>
+          {host}
+        </span>
+      )}
+    </span>
+  )
+}
+
 // 首字母头像与电脑版项目树一致：同样的取色算法和尺寸，同一项目在两端颜色相同。
 const INITIAL_COLORS = [
   'bg-qn-avatar-1', 'bg-qn-avatar-2', 'bg-qn-avatar-3', 'bg-qn-avatar-4',
@@ -294,20 +309,24 @@ export function WorkspaceHome() {
                 aria-haspopup="dialog" aria-expanded={projectFilterOpen} onClick={() => setProjectFilterOpen(true)}>
                 <Monitor size={17} className="shrink-0 text-qn-muted" aria-hidden />
                 <span className="shrink-0">{t('主机')}</span>
-                <span className="min-w-0 flex-1 truncate text-right">{selectedProjectTarget?.name ?? t('全部主机')}</span>
+                <ProjectHostLabel target={selectedProjectTarget} compact />
                 <ChevronDown size={16} className="shrink-0 text-qn-muted" aria-hidden />
               </button>
               {projectFilterOpen && (
                 <Dialog title={t('按主机筛选项目')} onClose={() => setProjectFilterOpen(false)}>
                   <div className="qn-sheet-options grid gap-1">
-                    {[{ id: null, name: t('全部主机') }, ...targets].map(({ id, name }) => (
-                      <button type="button" key={id === null ? 'all' : `target:${id}`}
-                        className="qn-row qn-project-filter-option" aria-pressed={id === activeProjectTarget}
-                        onClick={() => { setProjectTargetId(id); setProjectFilterOpen(false) }}>
-                        <span className="min-w-0 flex-1 wrap-anywhere">{name}</span>
-                        <Check size={16} className={`shrink-0 text-qn-accent${id === activeProjectTarget ? '' : ' invisible'}`} aria-hidden />
-                      </button>
-                    ))}
+                    {[null, ...targets].map((target) => {
+                      const id = target?.id ?? null
+                      const selected = id === activeProjectTarget
+                      return (
+                        <button type="button" key={id === null ? 'all' : `target:${id}`}
+                          className="qn-row qn-project-filter-option" aria-pressed={selected}
+                          onClick={() => { setProjectTargetId(id); setProjectFilterOpen(false) }}>
+                          <ProjectHostLabel target={target} />
+                          <Check size={16} className={`shrink-0 text-qn-accent${selected ? '' : ' invisible'}`} aria-hidden />
+                        </button>
+                      )
+                    })}
                   </div>
                 </Dialog>
               )}

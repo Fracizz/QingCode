@@ -1,6 +1,7 @@
 import { t } from '@qn/codex-client'
-import { Code, Download, Eye } from 'lucide-react'
+import { Code, Copy, Download, Eye } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { copyWithFeedback } from '../clipboard'
 import { startProjectDownload } from '../downloads'
 import { basename, imageDataUrl, isImagePath } from '../fileLinks'
 import { getWindowNativePort } from '../native'
@@ -126,6 +127,10 @@ export function FileViewer() {
         onBack={close}
         right={(
           <>
+            <Button variant="ghost" className="qn-header-icon size-11 shrink-0" aria-label={t('复制路径')}
+              title={t('复制路径')} onClick={() => void copyWithFeedback(viewer.path, { success: t('已复制路径') })}>
+              <Copy size={19} aria-hidden />
+            </Button>
             {markdown && (
               <Button variant="ghost" className="qn-header-icon" aria-pressed={!preview}
                 aria-label={preview ? t('查看源码') : t('Markdown 预览')}

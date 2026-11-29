@@ -624,6 +624,8 @@ export default {
   '信任项目': 'Trust project',
   '未信任的项目不能启动运行配置，Agent 只能用默认权限': 'Untrusted projects cannot start run configurations; the agent uses default permissions only',
   '项目管理': 'Manage projects',
+  '全部主机': 'All hosts',
+  '按主机筛选项目': 'Filter projects by host',
   '暂无项目。': 'No projects.',
   '按最近打开排序': 'Sort by recent',
   '（已隐藏）': ' (hidden)',

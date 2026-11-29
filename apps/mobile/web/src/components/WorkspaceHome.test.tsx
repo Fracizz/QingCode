@@ -155,7 +155,7 @@ it('从纵向主机列表切换项目筛选并恢复全部项目', async () => {
   const root = createRoot(host)
   const trigger = () => host.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"][aria-expanded]')
   const option = (text: string) => [...host.querySelectorAll<HTMLButtonElement>('dialog button[aria-pressed]')]
-    .find((button) => button.textContent === text)
+    .find((button) => button.firstElementChild?.firstElementChild?.textContent === text)
 
   try {
     await act(() => {
@@ -164,7 +164,9 @@ it('从纵向主机列表切换项目筛选并恢复全部项目', async () => {
         loadTargets: vi.fn().mockResolvedValue(undefined),
         targets: [
           { id: 'local', name: '本机', kind: 'local' },
-          { id: 'direct', name: 'CI 主机', kind: 'direct', host: 'ci.test', port: 47390 },
+          { id: 'direct', name: 'CI 主机', kind: 'direct', host: '192.0.2.10', port: 47390 },
+          { id: 'ssh', name: '开发机', kind: 'ssh', host: 'dev.test', port: 22, username: 'dev', auth: { kind: 'agent' } },
+          { id: 'ip-name', name: '192.0.2.20', kind: 'direct', host: '192.0.2.20', port: 47390 },
         ],
       })
       useWorkspace.setState({
@@ -185,8 +187,13 @@ it('从纵向主机列表切换项目筛选并恢复全部项目', async () => {
     expect(option('CI 主机')).toBeUndefined()
     await act(() => trigger()?.click())
     expect(option('全部主机')?.getAttribute('aria-pressed')).toBe('true')
+    expect(option('本机')?.textContent).toBe('本机')
+    expect(option('192.0.2.20')?.textContent).toBe('192.0.2.20')
+    expect(option('CI 主机')?.firstElementChild?.lastElementChild?.textContent).toBe('192.0.2.10')
+    expect(option('开发机')?.textContent).toContain('dev.test')
     await act(() => option('CI 主机')?.click())
     expect(trigger()?.textContent).toContain('CI 主机')
+    expect(trigger()?.textContent).toContain('192.0.2.10')
     expect(host.querySelector('dialog')).toBeNull()
     expect(host.textContent).not.toContain('本地项目')
     expect(host.textContent).toContain('远端项目')
