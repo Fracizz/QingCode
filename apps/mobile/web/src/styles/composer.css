@@ -1,6 +1,7 @@
 /* 输入框和排队卡片共用底色、圆角与柔和投影，保持对话底部的视觉一致。 */
 .qn-composer,
-.qn-queue {
+.qn-queue,
+.qn-quote-draft {
   border: 0;
   border-radius: var(--qn-float-radius);
   background: var(--color-qn-composer);
@@ -319,3 +320,22 @@
 .qn-stop-button { transition: transform var(--qn-motion-short) ease, background-color var(--qn-motion-short) ease; }
 .qn-send-button:not(:disabled):active,
 .qn-stop-button:not(:disabled):active { transform: scale(0.94); }
+
+/* 引用草稿：底色、圆角和投影与输入框共用（见文件开头），引文用品牌色竖线标出，正文色略淡但保持易读。 */
+.qn-quote-draft {
+  margin-bottom: 8px;
+  padding: 10px;
+}
+
+.qn-quote-draft-text {
+  max-height: 5.5em;
+  margin-bottom: 10px;
+  padding: 2px 0 2px 10px;
+  overflow-y: auto;
+  border-left: 3px solid var(--color-qn-accent);
+  color: var(--color-qn-muted);
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

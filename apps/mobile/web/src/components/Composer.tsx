@@ -354,8 +354,8 @@ export function Composer({
   return (
     <div className="qn-footer qn-composer-footer relative">
       {quoteDraft && (
-        <div className="mb-2 qn-surface p-2">
-          <div className="qn-mono mb-2 max-h-20 overflow-y-auto whitespace-pre-wrap break-words text-xs text-qn-muted">{quoteDraft}</div>
+        <div className="qn-quote-draft">
+          <div className="qn-quote-draft-text">{quoteDraft}</div>
           <div className="flex gap-2">
             <input
               className="qn-input flex-1"
