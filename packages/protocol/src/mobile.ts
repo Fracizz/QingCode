@@ -1,5 +1,28 @@
 import type { ServerMethod, ServerParams } from './messages'
 
+const targetStates = ['idle', 'connecting', 'deploying', 'ready', 'error'] as const
+export type TargetState = typeof targetStates[number]
+export type TargetStateEvent = { id: string; state: TargetState; detail?: string }
+export type TargetListState = { id: string; connectionState?: TargetState }
+
+export function isTargetState(value: unknown): value is TargetState {
+  return targetStates.some((state) => state === value)
+}
+
+export function mergeTargetListStates(
+  current: Record<string, TargetStateEvent>,
+  beforeRequest: Record<string, TargetStateEvent>,
+  targets: readonly TargetListState[],
+): Record<string, TargetStateEvent> {
+  const updates: Array<[string, TargetStateEvent]> = []
+  for (const { id, connectionState } of targets) {
+    // 列表读取期间实时事件可能已经更新了状态，优先使用实时事件。
+    if (!connectionState || current[id] !== beforeRequest[id] || current[id]?.state === connectionState) continue
+    updates.push([id, { id, state: connectionState }])
+  }
+  return updates.length ? { ...current, ...Object.fromEntries(updates) } : current
+}
+
 export const MOBILE_TERMINAL_METHODS = [
   'mobile.term.list', 'mobile.term.open', 'mobile.term.attach', 'mobile.term.detach',
   'mobile.term.write', 'mobile.term.resize', 'mobile.term.close',

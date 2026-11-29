@@ -130,6 +130,28 @@ it.each([
   expect(useWorkspace.getState().tab).toBe(tab)
 })
 
+it('连接页的绿点来自手机的配对事件流，HTTPS 可达时显示待连接', async () => {
+  const desktop: Connection = {
+    id: 'desktop', host: 'example.test', port: 38500, name: '电脑', desktopName: '电脑', fp: '', createdAt: 0,
+  }
+  const other = { ...desktop, id: 'other', name: '另一台电脑' }
+  useApp.setState({
+    activeId: desktop.id, connections: [desktop, other], booting: false, eventsConnected: true,
+    connectionStatus: { desktop: 'online', other: 'online' }, connectionLatencyMs: { desktop: 32 },
+    targetStates: { local: { id: 'local', state: 'ready' } },
+    refreshStatuses: vi.fn().mockResolvedValue(undefined),
+  })
+  await act(() => root.render(<ConnectionsPage />))
+  const dots = () => Array.from(host.querySelectorAll('.qn-connection-card .qn-dot'), (dot) => dot.getAttribute('aria-label'))
+  expect(dots()).toEqual(['已连接', '待连接'])
+  expect(host.querySelectorAll('.qn-connection-card .qn-dot[data-tone="ok"]')).toHaveLength(1)
+
+  await act(() => useApp.setState({ eventsConnected: false }))
+  expect(dots()).toEqual(['待连接', '待连接'])
+  expect(host.querySelectorAll('.qn-connection-card .qn-dot[data-tone="muted"]')).toHaveLength(2)
+  expect(host.textContent).toContain('32 ms')
+})
+
 it('空对话列表显示 0，单击全部对话按钮即可切换列表并提示结果', async () => {
   useWorkspace.setState({ tab: 'sessions' })
   await act(() => root.render(<WorkspaceHome />))

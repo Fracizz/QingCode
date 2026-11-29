@@ -31,6 +31,7 @@ import { formatAddress } from '../link'
 import { pageName } from '../names'
 import { useApp, type AppState } from '../store'
 import { cachedQuotaReading, displayedQuota } from '../store/quota'
+import { displayTargetState, gatewayAvailable, targetStateLabel, targetStateTone } from '../targetConnection'
 import type { AgentKind, Target } from '../types'
 import { registerBackHandler } from '../workspace'
 import { PullToRefresh } from './PullToRefresh'
@@ -100,10 +101,6 @@ function useNow(intervalMs = 30_000): number {
   return now
 }
 
-function gatewayAvailable(app: AppState): boolean {
-  return app.eventsConnected && !!app.activeId && !app.needsRepair[app.activeId]
-}
-
 /** 目标是否可读额度：与「目标与额度」页的判断保持一致。 */
 function targetAvailable(app: AppState, target: Target): boolean {
   const state = app.targetStates[target.id]?.state ?? 'idle'
@@ -111,16 +108,14 @@ function targetAvailable(app: AppState, target: Target): boolean {
 }
 
 function useUsageConnection(target: Target) {
-  const state = useApp((s) => s.targetStates[target.id]?.state ?? 'idle')
   const online = useApp((s) => gatewayAvailable(s) && s.targets.some(({ id }) => id === target.id))
+  const state = useApp((s) => displayTargetState(online, s.targetStates[target.id]?.state))
   const available = useApp((s) => online && targetAvailable(s, target))
   const detail = useApp((s) => s.targetErrors[target.id] ?? s.targetStates[target.id]?.detail)
-  const error = state === 'error' && !available ? detail || t('连接失败') : undefined
-  const progress = state === 'connecting' ? t('连接中…') : state === 'deploying' ? t('部署中…') : undefined
+  const error = state === 'error' ? detail || targetStateLabel.error : undefined
+  const progress = state === 'connecting' || state === 'deploying' ? targetStateLabel[state] : undefined
   const canConnect = online && target.kind !== 'local' && !available && !progress
-  const tone = state === 'ready' || (target.kind === 'local' && state === 'idle' && online) ? 'ok'
-    : state === 'error' ? 'danger' : progress ? 'accent' : 'muted'
-  return { available, canConnect, tone, progress, error } as const
+  return { available, canConnect, state, progress, error } as const
 }
 
 function useUsageAgents(targetId: string): AgentKind[] {
@@ -173,7 +168,7 @@ export function UsageHome() {
 function UsageHostCard({ target, onOpen }: { target: Target; onOpen: () => void }) {
   const codex = useApp((s) => displayedQuota(s, target.id, 'codex'))
   const claude = useApp((s) => displayedQuota(s, target.id, 'claude'))
-  const { canConnect, tone, progress, error } = useUsageConnection(target)
+  const { canConnect, state, progress, error } = useUsageConnection(target)
   const agents = useUsageAgents(target.id)
   return (
     <div className="qn-usage-host">
@@ -191,7 +186,7 @@ function UsageHostCard({ target, onOpen }: { target: Target; onOpen: () => void 
         {canConnect && <Button className="qn-usage-host-connect" aria-label={t('连接 {name}', { name: target.name })}
           onClick={() => useApp.getState().requestConnect(target.id)}>{t('连接')}</Button>}
         {progress && <span className="qn-usage-note shrink-0" role="status">{progress}</span>}
-        <StatusDot tone={tone} />
+        <StatusDot tone={targetStateTone[state]} label={targetStateLabel[state]} />
       </div>
       {agents.length > 0 ? (
         <span className="qn-usage-host-meters">

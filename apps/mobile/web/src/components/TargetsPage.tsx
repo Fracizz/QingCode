@@ -4,25 +4,10 @@ import { useEffect, useState } from 'react'
 import { formatAddress } from '../link'
 import { connectionName } from '../names'
 import { useApp } from '../store'
-import type { TargetState } from '../types'
+import { displayTargetState, gatewayAvailable, targetStateLabel, targetStateTone } from '../targetConnection'
 import { Badge, Button, Dialog, Empty, Header, Loading, Note, SheetAction, StatusDot } from './ui'
 import { TargetRateLimits } from './RateLimitView'
 import { WorkspaceIcon } from './WorkspaceHome'
-
-const stateText: Record<TargetState, string> = {
-  idle: t('未连接'),
-  connecting: t('连接中…'),
-  deploying: t('部署中…'),
-  ready: t('就绪'),
-  error: t('连接失败'),
-}
-
-function stateTone(state: TargetState): 'ok' | 'danger' | 'muted' | 'accent' {
-  if (state === 'ready') return 'ok'
-  if (state === 'error') return 'danger'
-  if (state === 'connecting' || state === 'deploying') return 'accent'
-  return 'muted'
-}
 
 export function TargetsPage() {
   const conn = useApp((s) => s.connections.find((item) => item.id === s.activeId))
@@ -30,7 +15,7 @@ export function TargetsPage() {
   const states = useApp((s) => s.targetStates)
   const errors = useApp((s) => s.targetErrors)
   const connectingId = useApp((s) => s.connectingId)
-  const eventsConnected = useApp((s) => s.eventsConnected)
+  const online = useApp(gatewayAvailable)
   const eventsError = useApp((s) => s.eventsError)
   const error = useApp((s) => s.error)
   const goBack = useApp((s) => s.goBack)
@@ -58,12 +43,12 @@ export function TargetsPage() {
         {targets.length === 0 ? (error || repair || eventsError ? <Empty>{t('没有可用的目标。')}</Empty> : <Loading text={t('正在读取目标…')} />) : (
           <div className="qn-list-group">
             {targets.map((target) => {
-              const state = states[target.id]?.state ?? 'idle'
+              const state = displayTargetState(online, states[target.id]?.state)
               const canOpen = target.kind === 'local' || state === 'ready'
               const busy = state === 'connecting' || state === 'deploying'
               return (
                 <div key={target.id} className="qn-list-row qn-row flex-wrap gap-y-1">
-                  <button className="qn-row-trigger" type="button" disabled={busy || Boolean(repair)}
+                  <button className="qn-row-trigger" type="button" disabled={busy || !online}
                     onClick={() => canOpen ? void selectTarget(target.id) : requestConnect(target.id)}>
                     <span className="qn-row-copy">
                       <span className="qn-list-primary">{target.name}</span>
@@ -71,14 +56,15 @@ export function TargetsPage() {
                         {target.kind === 'direct' && t('直连 · ')}{formatAddress(target.host, target.port)}
                       </span>}
                     </span>
-                    <Badge tone={stateTone(state)}>{canOpen ? t('查看项目') : busy ? stateText[state] : t('连接')}</Badge>
+                    <Badge tone={targetStateTone[state]}>{canOpen ? t('查看项目') : busy ? targetStateLabel[state] : t('连接')}</Badge>
                   </button>
                   <Button variant="ghost" className="qn-list-action" onClick={() => setMenu(target.id)}
                     aria-label={t('{name} 的目标操作', { name: target.name })}><WorkspaceIcon name="more" /></Button>
-                  {/* 本机目标随电脑在线即可用，未单独连接时也不显示成灰色离线。 */}
-                  <StatusDot tone={target.kind === 'local' && state === 'idle' && eventsConnected ? 'ok' : stateTone(state)} />
-                  <TargetRateLimits targetId={target.id} targetName={target.name} available={eventsConnected && !repair && canOpen && !busy} />
-                  {errors[target.id] && <p className="w-full break-words text-xs text-qn-danger">{translateMessage(errors[target.id] ?? '')}</p>}
+                  <StatusDot tone={targetStateTone[state]} label={targetStateLabel[state]} />
+                  <TargetRateLimits targetId={target.id} targetName={target.name} available={online && canOpen && !busy} />
+                  {state === 'error' && <p className="w-full break-words text-xs text-qn-danger">
+                    {translateMessage(errors[target.id] ?? states[target.id]?.detail ?? targetStateLabel.error)}
+                  </p>}
                 </div>
               )
             })}
@@ -91,11 +77,11 @@ export function TargetsPage() {
             {selected.kind === 'ssh' ? `${selected.username}@` : t('直连 · ')}{formatAddress(selected.host, selected.port)}
           </p>}
           <div className="qn-sheet-actions">
-            <SheetAction icon={FolderOpen} onClick={() => { setMenu(null); void selectTarget(selected.id) }}>{t('查看项目')}</SheetAction>
-            {states[selected.id]?.state === 'ready' ? (
+            <SheetAction icon={FolderOpen} onClick={() => { setMenu(null); void selectTarget(selected.id) }} disabled={!online}>{t('查看项目')}</SheetAction>
+            {online && states[selected.id]?.state === 'ready' ? (
               <SheetAction icon={Unplug} onClick={() => { setMenu(null); void disconnectTarget(selected.id) }}>{t('断开目标')}</SheetAction>
             ) : (
-              <SheetAction icon={PlugZap} onClick={() => { setMenu(null); requestConnect(selected.id) }} disabled={connectingId === selected.id}>{t('连接')}</SheetAction>
+              <SheetAction icon={PlugZap} onClick={() => { setMenu(null); requestConnect(selected.id) }} disabled={!online || connectingId === selected.id}>{t('连接')}</SheetAction>
             )}
           </div>
         </Dialog>

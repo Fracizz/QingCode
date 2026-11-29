@@ -1,5 +1,6 @@
 // 手机端全局状态：连接、目标、项目、会话（按目标 + Agent）、对话、模型、文件查看、额度与事件流。IO 全部经 Gateway 注入。
 import {
+  mergeTargetListStates,
   accessForBranch,
   applyBackgroundTaskList,
   applyEarlierPlan,
@@ -1279,11 +1280,16 @@ export const useApp = create<AppState>((set, get, api) => {
       if (!conn) return
       const epoch = desktopConnection.desktopEpoch
       const streamEpoch = desktopConnection.eventStreamEpoch
+      const beforeRequest = get().targetStates
       try {
         const result = await getGateway().rpc<unknown>(conn, 'targets.list', {})
-        if (epoch !== desktopConnection.desktopEpoch || get().needsRepair[conn.id]) return
-        set({ targets: parseTargets(result), cachedQuotaTargets: [],
-          connectionStatus: { ...get().connectionStatus, [conn.id]: 'online' } })
+        if (epoch !== desktopConnection.desktopEpoch || streamEpoch !== desktopConnection.eventStreamEpoch || get().needsRepair[conn.id]) return
+        const targets = parseTargets(result)
+        set((state) => ({
+          targets, cachedQuotaTargets: [],
+          targetStates: mergeTargetListStates(state.targetStates, beforeRequest, targets),
+          connectionStatus: { ...state.connectionStatus, [conn.id]: 'online' },
+        }))
       } catch (err) {
         if (epoch !== desktopConnection.desktopEpoch) return
         desktopConnection.markRepairError(conn, epoch, err)

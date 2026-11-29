@@ -362,8 +362,7 @@ function ProjectRow({
         title={`${targetName} · ${targetStateLabel[targetState]}`}
       >
         <span className="truncate">{targetName}</span>
-        <StatusDot className={targetDotClass[targetState]} />
-        <span className="sr-only">{targetStateLabel[targetState]}</span>
+        <StatusDot className={targetDotClass[targetState]} title={targetStateLabel[targetState]} />
       </span>}
       <span className={`shrink-0 items-center group-hover/project:flex group-has-focus-visible/project:flex ${menuOpen ? 'flex' : 'hidden'}`}>
         <Menu open={menuOpen} onOpenChange={setMenuOpen}>

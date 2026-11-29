@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { ApprovalView } from '@qn/codex-client'
+import { mergeTargetListStates, type ApprovalView, type TargetStateEvent } from '@qn/codex-client'
 import {
   applyTargetState,
   availableApprovalDecisions,
@@ -52,6 +52,20 @@ describe('parseTargets / parseProjects', () => {
     ])
     expect(targets[0]).toMatchObject({ hasSavedSecret: true })
     expect(targets[1]).not.toHaveProperty('hasSavedSecret')
+  })
+
+  it('列表提供已连接主机的初始状态，并保留请求期间更新到的实时状态', () => {
+    const list = parseTargets([
+      { id: 'local', kind: 'local', name: '本机', connectionState: 'ready' },
+      { id: 'remote', kind: 'direct', host: 'example.test', port: 47390, connectionState: 'ready' },
+      { id: 'old-gateway', kind: 'direct', host: 'example.test', port: 47390, connectionState: 'invalid' },
+    ])
+    const beforeRequest: Record<string, TargetStateEvent> = {}
+    const live = applyTargetState(beforeRequest, { id: 'remote', state: 'error', detail: 'SSH timeout' })
+    expect(mergeTargetListStates(live, beforeRequest, list)).toEqual({
+      local: { id: 'local', state: 'ready' },
+      remote: { id: 'remote', state: 'error', detail: 'SSH timeout' },
+    })
   })
 
   it('保留电脑已有的直连目标和地址，丢弃不需要的授权字段', () => {

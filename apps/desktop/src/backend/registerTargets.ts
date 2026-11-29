@@ -11,6 +11,7 @@ import { backendConfig } from './config'
 import { registerPluginMethods } from './registerPlugins'
 import { redactToken } from './remoteCommands'
 import { RouterError, type BackendRouter } from './router'
+import { loadSecret } from './secretStore'
 import { validateTargetInput } from './targetInput'
 import { readTargets, setSshDirect, withTargetMutation } from './targetStore'
 import { scheduleProjectMutation } from './scheduleProjects'
@@ -71,6 +72,18 @@ export function registerTargetMethods(router: BackendRouter): void {
   })
   const connecting = new Map<string, symbol>()
   registerPluginMethods(router, manager, backendConfig.userData)
+
+  router.register('targets.list', async () => {
+    const targets = await readTargets(backendConfig.userData)
+    const entries = await Promise.all(targets.map(async (target) => {
+      if (target.kind !== 'ssh' || target.auth.kind === 'agent') return target
+      // 只回凭据是否已保存，供两端判断是否需要提示输入。
+      const secret = await loadSecret(target.id).catch(() => null)
+      const hasSavedSecret = target.auth.kind === 'password' ? Boolean(secret?.password) : Boolean(secret?.passphrase)
+      return { ...target, hasSavedSecret }
+    }))
+    return entries.map((target) => ({ ...target, connectionState: manager.getState(target.id) }))
+  })
 
   router.register('target.connect', async (params) => {
     const id = requireId(params)

@@ -6,13 +6,12 @@ import { backendConfig } from './config'
 import { BackendRouter, RouterError, type WirePort } from './router'
 import {
   createTargetId,
-  readTargets,
   removeTarget,
   upsertDirectTarget,
   upsertTarget,
   withTargetMutation,
 } from './targetStore'
-import { loadSecret, removeSecret, updateSecret } from './secretStore'
+import { removeSecret, updateSecret } from './secretStore'
 import { isDirectInput, validateDirectInput } from './directInput'
 import { validateTargetInput } from './targetInput'
 import { registerDataMethods } from './registerData'
@@ -21,19 +20,6 @@ import { registerSettingsMethods } from './registerSettings'
 import { registerTargetMethods } from './registerTargets'
 
 export const router = new BackendRouter()
-
-router.register('targets.list', async () => {
-  const targets = await readTargets(backendConfig.userData)
-  // 渲染进程据此决定连接时是否还要弹密码框；只回布尔值，明文不出 backend。
-  return Promise.all(
-    targets.map(async (target) => {
-      if (target.kind !== 'ssh' || target.auth.kind === 'agent') return target
-      const secret = await loadSecret(target.id).catch(() => null)
-      const saved = target.auth.kind === 'password' ? Boolean(secret?.password) : Boolean(secret?.passphrase)
-      return { ...target, hasSavedSecret: saved }
-    }),
-  )
-})
 
 router.register('targets.save', (params) => withTargetMutation(backendConfig.userData, async (current, write) => {
   if (isDirectInput(params)) {

@@ -25,8 +25,7 @@ export type LocalTarget = { id: 'local'; kind: 'local'; name: string }
 export type DirectTarget = { id: string; kind: 'direct'; name: string; host: string; port: number }
 export type Target = LocalTarget | SshTarget | DirectTarget
 
-export type TargetState = 'idle' | 'connecting' | 'deploying' | 'ready' | 'error'
-export type TargetStateEvent = { id: string; state: TargetState; detail?: string }
+export type { TargetState, TargetStateEvent } from '@qn/codex-client'
 
 export type Project = {
   id: string

@@ -70,7 +70,9 @@ QingCode Next 使用 Electron 和 TypeScript 开发。桌面端在 `apps/desktop
 
 两种入口都在成功出包后按产物时间保留本机最近两个版本，并清理更旧版本的产物。
 
-覆盖安装沿用 Next 的 0.0.3 发行序列。Windows 安装器保留 Rust 数据供首次启动后选择导入。Android 继续使用包名 `com.qingcode.companion`，安装版本号单独递增以覆盖 Rust APK。打包环境需提供 Rust 发布密钥 `QINGCODE_ANDROID_KEYSTORE`、`QINGCODE_ANDROID_KEYSTORE_PASSWORD`、`QINGCODE_ANDROID_KEY_ALIAS`，以及从已发布 Rust APK 读取的证书指纹 `QINGCODE_ANDROID_SIGNER_SHA256`。密钥口令与密钥库口令不同的情况下，另设 `QINGCODE_ANDROID_KEY_PASSWORD`。签名不匹配时构建失败。
+覆盖安装沿用 Next 的 0.0.3 发行序列。Windows 安装器保留 Rust 数据供首次启动后选择导入。Android 继续使用包名 `com.qingcode.companion`，安装版本号单独递增以覆盖 Rust APK。
+
+远程打包默认复用 `/home/code/QingCode-rust-archive/.dev/android-build/qingcode-android-debug.jks` 在 Windows 构建机上的同一份密钥，路径为 `D:/Code/QingCode/.dev/android-build/qingcode-android-debug.jks`。构建账号从 `%LOCALAPPDATA%\qingcode-next\android-signing.xml` 读取由 Windows DPAPI 加密的签名口令。单独调用 Android 构建脚本或指定其他密钥时，使用 `QINGCODE_ANDROID_KEYSTORE`、`QINGCODE_ANDROID_KEYSTORE_PASSWORD`、`QINGCODE_ANDROID_KEY_ALIAS` 和 `QINGCODE_ANDROID_SIGNER_SHA256`。密钥口令与密钥库口令不同时，另设 `QINGCODE_ANDROID_KEY_PASSWORD`。APK 构建时会核对发布证书指纹。
 
 需要正式版时，在本次命令中显式设置 `QINGCODE_PACKAGE_CHANNEL=stable`。下面的命令适用于 PowerShell。
 

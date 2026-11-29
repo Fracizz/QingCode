@@ -1,4 +1,4 @@
-import { t, translateMessage } from '@qn/codex-client'
+import { mergeTargetListStates, t, translateMessage } from '@qn/codex-client'
 import { create } from 'zustand'
 import type {
   DirectTarget,
@@ -117,8 +117,9 @@ export const useTargets = create<TargetsState>((set, get) => ({
       })
     }
     try {
+      const beforeRequest = get().states
       const targets = await call('targets.list')
-      set({ targets, loaded: true, error: null })
+      set((state) => ({ targets, loaded: true, error: null, states: mergeTargetListStates(state.states, beforeRequest, targets) }))
     } catch (err) {
       set({ error: friendlyError(err, t('加载目标列表失败')) })
     }

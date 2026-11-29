@@ -1,5 +1,5 @@
 import type { AgentKind, GlobalAccessMode, HiddenModels } from '@qn/codex-client'
-import type { RgPluginInfo, RgPluginPlatform, RgPluginStatus } from '@qn/protocol'
+import type { RgPluginInfo, RgPluginPlatform, RgPluginStatus, TargetListState, TargetStateEvent } from '@qn/protocol'
 
 /** 目标上可用的对话 Agent（mvp §11、T22）；缺省为 codex。 */
 export type { AgentKind }
@@ -88,8 +88,7 @@ export type Target = LocalTarget | SshTarget | DirectTarget
 
 export const LOCAL_TARGET: LocalTarget = { id: 'local', kind: 'local', name: '本机' }
 
-export type TargetState = 'idle' | 'connecting' | 'deploying' | 'ready' | 'error'
-export type TargetStateEvent = { id: string; state: TargetState; detail?: string }
+export type { TargetState, TargetStateEvent } from '@qn/protocol'
 
 export type HostKeyPrompt = {
   promptId: string
@@ -250,7 +249,7 @@ export interface BackendMethods {
   'plugins.status': { params: { id: string }; result: RgPluginStatus }
   'plugins.install': { params: { id: string; info: RgPluginInfo }; result: RgPluginStatus }
   'plugins.remove': { params: { id: string }; result: RgPluginStatus }
-  'targets.list': { params: void; result: Target[] }
+  'targets.list': { params: void; result: Array<Target & TargetListState> }
   'targets.save': { params: SshTargetInput | DirectTargetInput; result: SshTarget | DirectTarget }
   'targets.remove': { params: { id: string }; result: void }
   'target.connect': {

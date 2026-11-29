@@ -54,6 +54,7 @@ it('主机状态点在标题行末尾，展开时省略就绪文字', async () =
     await act(() => render(true))
     expect(visibleStatus()).toBe('已就绪')
     expect(trailingDot()?.classList.contains('bg-qn-ok')).toBe(true)
+    expect(trailingDot()?.getAttribute('aria-label')).toBe('已就绪')
 
     await act(() => render(false))
     expect(visibleStatus()).toBeUndefined()
@@ -66,6 +67,15 @@ it('主机状态点在标题行末尾，展开时省略就绪文字', async () =
     await act(() => useTargets.setState({ states: { [target.id]: { id: target.id, state: 'deploying' } } }))
     expect(visibleStatus()).toBe('部署中')
     expect(trailingDot()?.classList.contains('bg-qn-warn')).toBe(true)
+    expect(trailingDot()?.classList.contains('animate-pulse')).toBe(true)
+
+    await act(() => useTargets.setState({ states: { [target.id]: { id: target.id, state: 'error' } } }))
+    expect(trailingDot()?.classList.contains('bg-qn-danger')).toBe(true)
+    expect(trailingDot()?.getAttribute('aria-label')).toBe('连接失败')
+
+    await act(() => useTargets.setState({ states: { [target.id]: { id: target.id, state: 'idle' } } }))
+    expect(trailingDot()?.classList.contains('border-qn-muted')).toBe(true)
+    expect(trailingDot()?.getAttribute('aria-label')).toBe('未连接')
   } finally {
     await act(() => root.unmount())
     useTargets.setState(original)

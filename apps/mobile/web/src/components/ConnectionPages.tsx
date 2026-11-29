@@ -8,6 +8,7 @@ import { connectionName, pageName } from '../names'
 import { getWindowNativePort } from '../native'
 import { errorCode, friendlyError } from '../state'
 import { useApp } from '../store'
+import { gatewayAvailable } from '../targetConnection'
 import type { ConnectionStatus } from '../types'
 import { BrowserDesktops } from './BrowserDesktops'
 import { BrowserLoginForm } from './BrowserLoginForm'
@@ -18,15 +19,14 @@ import { WorkspaceIcon } from './WorkspaceHome'
 import { toast } from '../toast'
 
 const stateText: Record<ConnectionStatus, string> = {
-  online: t('在线'),
+  online: t('待连接'),
   offline: t('离线'),
   mismatch: t('证书已变化'),
   checking: t('检测中…'),
   unknown: t('待连接'),
 }
 
-function statusTone(status: ConnectionStatus): 'ok' | 'warn' | 'danger' | 'muted' {
-  if (status === 'online') return 'ok'
+function probeTone(status: ConnectionStatus): 'warn' | 'danger' | 'muted' {
   if (status === 'checking') return 'warn'
   if (status === 'mismatch') return 'danger'
   return 'muted'
@@ -40,7 +40,7 @@ export function ConnectionsPage() {
   const booting = useApp((s) => s.booting)
   const loadError = useApp((s) => s.error)
   const mock = useApp((s) => s.mock)
-  const eventsConnected = useApp((s) => s.eventsConnected)
+  const gatewayConnected = useApp(gatewayAvailable)
   const needsRepair = useApp((s) => s.needsRepair)
   const beginRepair = useApp((s) => s.beginRepair)
   const activate = useApp((s) => s.activate)
@@ -127,9 +127,12 @@ export function ConnectionsPage() {
               {connections.map((conn) => {
                 const current = conn.id === activeId
                 const repair = needsRepair[conn.id]
-                const status = current && eventsConnected ? 'online' : statuses[conn.id] ?? 'unknown'
-                const tone = repair ? 'danger' : statusTone(status)
-                const latency = !repair && status === 'online' ? latencies[conn.id] : null
+                // HTTPS 探测只能确认地址可达。与当前手机建立配对事件流后才显示已连接。
+                const connected = current && gatewayConnected
+                const probe = statuses[conn.id] ?? 'unknown'
+                const tone = repair ? 'danger' : connected ? 'ok' : probeTone(probe)
+                const label = repair ? t('重新配对') : connected ? t('已连接') : stateText[probe]
+                const latency = !repair && (connected || probe === 'online') ? latencies[conn.id] : null
                 return (
                   <div key={conn.id} className="qn-connection-card pr-3" data-current={current || undefined}>
                     <button type="button" className="qn-row-trigger" onClick={() => void activate(conn.id, 'targets')}>
@@ -140,7 +143,7 @@ export function ConnectionsPage() {
                         <span className="qn-list-primary qn-clamp-2">{connectionName(conn.name)}</span>
                         <span className="qn-subtitle qn-connection-address">{current ? t('当前电脑 · ') : ''}{formatAddress(conn.host, conn.port)}</span>
                         <span className="qn-connection-status">
-                          <Badge tone={tone}>{repair ? t('重新配对') : stateText[status]}</Badge>
+                          <Badge tone={tone}>{label}</Badge>
                           {latency != null && <span className="text-[11px] text-qn-muted tabular-nums" title={t('手机到电脑的 HTTPS 探测耗时')}>{latency} ms</span>}
                         </span>
                       </span>
@@ -149,7 +152,7 @@ export function ConnectionsPage() {
                       onClick={() => setMenu(conn.id)} aria-label={t('{name} 的连接操作', { name: connectionName(conn.name) })}>
                       <WorkspaceIcon name="more" />
                     </Button>
-                    <StatusDot tone={tone} />
+                    <StatusDot tone={tone} label={label} />
                   </div>
                 )
               })}
