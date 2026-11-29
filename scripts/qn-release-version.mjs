@@ -1,7 +1,9 @@
 import { pathToFileURL } from 'node:url'
 
-// Rust 最后一个正式版为 0.1.23。过渡版本必须可直接覆盖该版本。
-export const minimumReleaseBase = '0.2.0'
+export const minimumReleaseBase = '0.0.3'
+
+// Next 沿用自己的发行版本号。Android 安装号从高于 Rust 的区间开始。
+const androidVersionOffset = 200_000
 
 function parts(version) {
   const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-beta\.([1-9]\d*))?$/.exec(version)
@@ -19,12 +21,13 @@ export function releaseBase(version) {
 
 export function androidVersionCode(version) {
   const [major, minor, patch, beta] = parts(version)
+  const serial = Number.isNaN(beta) ? 999 : beta
+  const code = androidVersionOffset + major * 10_000_000 + minor * 100_000 + patch * 1000 + serial
   if (version.split('-')[0] !== releaseBase(version) ||
-    major > 209 || minor > 99 || patch > 99 || beta > 998) {
+    code > 2_100_000_000 || minor > 99 || patch > 99 || beta > 998) {
     throw new Error(`Android 发布版本超出范围：${version}`)
   }
-  // 延续 Rust APK 的主版本权重，正式版排在同号的所有测试版之后。
-  return major * 10_000_000 + minor * 100_000 + patch * 1000 + (Number.isNaN(beta) ? 999 : beta)
+  return code
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
