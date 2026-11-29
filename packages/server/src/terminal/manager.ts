@@ -211,7 +211,8 @@ export class TerminalManager {
   }
 
   list(): { terminals: TermInfo[] } {
-    return { terminals: [...this.terminals.values()].map((term) => this.info(term)) }
+    // 主动关闭后仍等进程退出以发送 term.exit，但终端列表已无需恢复它。
+    return { terminals: [...this.terminals.values()].filter((term) => !term.closing).map((term) => this.info(term)) }
   }
 
   /** daemon 退出时调用：结束全部终端（PTY 宿主在控制通道断开时也会自行收尾）。 */

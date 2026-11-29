@@ -18,11 +18,11 @@ function turnLinks(flow: TurnEntry[]): TurnLink[] {
     if (entry.kind !== 'item') return
     const { item } = entry
     if (item.kind === 'user') {
-      const { text, files, skills } = splitUserText(item.text)
+      const { text, files, skills } = splitUserText(item.text, item.skills)
       const prompt = excerpt(text, 180) || [
         item.images?.length ? t('图片') : '',
         item.files?.length || files.length ? t('附件') : '',
-        ...(item.skills?.length ? item.skills : skills).map((name) => '/' + name),
+        ...skills.map((name) => '/' + name),
       ].filter(Boolean).join(' · ') || t('用户消息')
       links.push({ id: entry.key, index, prompt })
     } else if (item.kind === 'agent') {

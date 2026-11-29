@@ -5,7 +5,7 @@ import {
   t,
   translateMessage,
 } from '@qn/codex-client'
-import { Aperture, ArrowLeft, ChevronRight, Command, Crosshair, Hexagon, Network, Radio, RotateCw, Shapes, Sparkle, Workflow, type LucideIcon } from 'lucide-react'
+import { Aperture, ArrowLeft, ChevronRight, Command, Crosshair, Hexagon, Radio, RotateCw, Shapes, Sparkle, UsersRound, Workflow, type LucideIcon } from 'lucide-react'
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { streamingReplyId } from '../chatGroups'
 import { friendlyError } from '../state'
@@ -239,7 +239,7 @@ export function SubagentDetails({ item, renderItem }: {
         onClick={() => setSelected(entries[0]?.key ?? '')}>
         {entries.length === 1
           ? <AgentAvatar seed={agentSeed(entries[0]!)} size={12} className="size-5 rounded-md" />
-          : <Network size={16} strokeWidth={2} className="shrink-0 text-qn-muted" aria-hidden />}
+          : <UsersRound size={16} strokeWidth={2} className="shrink-0 text-qn-muted" aria-hidden />}
         <span className="min-w-0 flex-1 truncate">{translateMessage(item.title)}{entries.length > 1 ? ` · ${entries.length}` : ''}</span>
         {item.status && <AgentBadge status={item.status} />}
         <ChevronRight size={15} className="shrink-0 text-qn-dim" aria-hidden />

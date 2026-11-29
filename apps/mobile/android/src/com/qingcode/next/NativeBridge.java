@@ -150,8 +150,8 @@ public final class NativeBridge {
       executor.execute(new Runnable() {
         @Override public void run() {
           try {
-            Object result = dispatch(method, finalParams);
-            replySuccess(requestId, result);
+            if ("events.open".equals(method)) openEvents(requestId, finalParams);
+            else replySuccess(requestId, dispatch(method, finalParams));
           } catch (BridgeException error) {
             replyFailure(requestId, error.code, error.getMessage());
           } catch (Exception error) {
@@ -197,7 +197,6 @@ public final class NativeBridge {
       return link == null ? JSONObject.NULL : link;
     }
     if ("rpc".equals(method)) return rpc(params);
-    if ("events.open".equals(method)) return openEvents(params);
     if ("events.close".equals(method)) return closeEvents(params);
     if ("background.get".equals(method)) return callback.backgroundConnectionEnabled();
     if ("background.set".equals(method) || "background.connection".equals(method)) {
@@ -283,7 +282,7 @@ public final class NativeBridge {
     return PinnedHttps.exchangeJson(target, fingerprint, token, body);
   }
 
-  private Object openEvents(JSONObject params) throws Exception {
+  private void openEvents(Object requestId, JSONObject params) throws Exception {
     String fingerprint = requireFingerprint(params);
     String token = requireToken(params);
     URL target = PinnedHttps.url(params, "/events");
@@ -291,14 +290,14 @@ public final class NativeBridge {
     String id = "s" + streamSequence.incrementAndGet();
     EventStream stream = new EventStream(id, connection, streamSink);
     streams.put(id, stream);
-    try {
-      executor.execute(stream);
-    } catch (RejectedExecutionException error) {
+    if (closed.get()) {
       streams.remove(id);
       stream.stop(null, false);
       throw new BridgeException("internal", "应用已关闭");
     }
-    return id;
+    // 用同一工作线程先投递编号，WebView 才能识别紧随其后的首帧或断开回调。
+    replySuccess(requestId, id);
+    stream.run();
   }
 
   private Object closeEvents(JSONObject params) throws Exception {

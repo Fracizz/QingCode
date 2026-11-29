@@ -29,7 +29,7 @@ it('后台任务卡片支持触摸展开 Markdown 结果，只有摘要时直接
   }
 })
 
-it('用户消息把技能写在正文开头，附件显示成标签', async () => {
+it('用户消息在原文位置显示技能，附件仍显示成标签', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.createElement('div')
   const root = createRoot(host)
@@ -42,6 +42,13 @@ it('用户消息把技能写在正文开头，附件显示成标签', async () =
     expect(tags()).toEqual(['/commit-push'])
     expect(body()).toBe('/commit-push all 打包')
     expect(host.querySelector('[title="/work/src/a.ts"]')?.textContent?.trim()).toBe('a.ts')
+    const inline = '改技能 并发 /commit-push all'
+    await act(() => root.render(<MessageItem item={{ kind: 'user', id: 'inline', text: inline, skills: ['commit-push'] }} />))
+    expect(tags()).toEqual(['/commit-push'])
+    expect(body()).toBe(inline)
+    await act(() => root.render(<MessageItem item={{ kind: 'user', id: 'bridge', text: `/commit-push ${inline}` }} />))
+    expect(tags()).toEqual(['/commit-push'])
+    expect(body()).toBe(inline)
     // 来自 skill 输入项的标签之间及标签与正文之间各保留一个空格。
     await act(() => root.render(<MessageItem item={{ kind: 'user', id: 'm', text: '继续检查', skills: ['pdf', 'review'] }} />))
     expect(tags()).toEqual(['/pdf', '/review'])
@@ -74,12 +81,15 @@ it('图片预览按单条消息分组，并保持 Markdown 链接的点击动作
   const click = (label: string) => act(() => host.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click())
   const current = () => host.querySelector('dialog[open]')
   const position = () => current()?.querySelector('[aria-label="图片位置"]')?.textContent
-  const swipe = (dx: number, dy = 0) => act(() => {
+  const zoom = () => current()?.querySelector('[aria-label="图片缩放"] output')?.textContent
+  const touch = (identifier: number, clientX: number, clientY = 150) => ({ identifier, clientX, clientY }) as Touch
+  const dispatch = (type: string, touches: Touch[], changedTouches: Touch[] = []) => {
     const stage = current()!.querySelector('.qn-image-stage')!
-    const start = { identifier: 1, clientX: 150, clientY: 150 } as Touch
-    const end = { identifier: 1, clientX: 150 + dx, clientY: 150 + dy } as Touch
-    stage.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, touches: [start] }))
-    stage.dispatchEvent(new TouchEvent('touchend', { bubbles: true, cancelable: true, changedTouches: [end] }))
+    return stage.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches, changedTouches }))
+  }
+  const swipe = (dx: number, dy = 0) => act(() => {
+    dispatch('touchstart', [touch(1, 150)])
+    dispatch('touchend', [], [touch(1, 150 + dx, 150 + dy)])
   })
   try {
     await act(() => root.render(<>
@@ -102,8 +112,30 @@ it('图片预览按单条消息分组，并保持 Markdown 链接的点击动作
     expect(position()).toBe('2 / 2')
     await click('上一张图片')
     expect(current()?.querySelector('img')?.getAttribute('src')).toBe(image)
-    await act(() => current()!.querySelector('img')!.dispatchEvent(new Event('load')))
+    const previewImage = current()!.querySelector('img')!
+    previewImage.getBoundingClientRect = () => new DOMRect(10, 10, 280, 280)
+    await act(() => previewImage.dispatchEvent(new Event('load')))
+    const firstFinger = touch(1, 100)
+    const secondFinger = touch(2, 200)
+    await act(() => {
+      dispatch('touchstart', [firstFinger])
+      dispatch('touchstart', [firstFinger, secondFinger])
+      expect(dispatch('touchmove', [touch(1, 85), touch(2, 215)])).toBe(false)
+    })
+    expect(zoom()).toBe('130%')
+    await act(() => { dispatch('touchmove', [touch(1, 0), touch(2, 500)]) })
+    expect(zoom()).toBe('400%')
+    await act(() => { dispatch('touchmove', [touch(1, 100), touch(2, 110)]) })
+    expect(zoom()).toBe('25%')
+    await act(() => {
+      dispatch('touchend', [firstFinger], [secondFinger])
+      expect(dispatch('touchend', [], [touch(1, 20)])).toBe(false)
+    })
+    expect(position()).toBe('1 / 2')
+    await click('适应窗口')
+    expect(zoom()).toBe('100%')
     await click('放大')
+    expect(zoom()).toBe('125%')
     await swipe(-100)
     expect(position()).toBe('1 / 2')
     await click('适应窗口')

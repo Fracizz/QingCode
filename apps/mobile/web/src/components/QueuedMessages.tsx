@@ -1,5 +1,5 @@
 import {
-  AGENT_CAPABILITIES, displayAsyncQuestionReply, formatQueuedMessageText, isSlashDraft, parseAsyncQuestionReply, resolveAccessMode, sessionAccessOptions,
+  AGENT_CAPABILITIES, displayAsyncQuestionReply, formatQueuedMessageText, isSlashInput, parseAsyncQuestionReply, resolveAccessMode, sessionAccessOptions,
   type SessionAccessSelection, t, translateMessage,
 } from '@qn/codex-client'
 import { CornerDownRight, GitBranch, ListOrdered, MessageSquarePlus, MoreHorizontal, Pencil, X, Zap } from 'lucide-react'
@@ -111,7 +111,7 @@ export function QueuedMessages({ running, canSteer }: { running: boolean; canSte
   const actionMessage = queue.find((item) => item.id === actionsFor)
   // 引导的条件：本轮运行中、可引导、且不是斜杠命令（命令只能作为独立一轮发送）。
   const steerable = (message: (typeof queue)[number]) => running && canSteer && !message.compact
-    && !isSlashDraft(agent, message.text, message.attachments.filter((item) => item.type === 'skill').length)
+    && !isSlashInput(agent, [{ type: 'text', text: message.text, text_elements: [] }, ...message.attachments])
   const startEdit = (id: string, text: string) => {
     if (unlock.current) return
     const release = beginEdit(id)

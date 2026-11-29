@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { FsReadResult, FsStat } from '@qn/protocol'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WorkspaceError } from '../registry'
 import { findWorkspaceHandler } from '../index'
 import { fsHandlers } from './index'
@@ -85,6 +85,31 @@ describe('fs.stat / fs.read', () => {
     expect(result.mtimeMs).toBeGreaterThan(0)
   })
 
+  it('文件被原子替换时正文和编码仍来自同一已打开的版本', async () => {
+    const fake = fakeCtx()
+    const dir = tempDir()
+    const file = path.join(dir, 'original.txt')
+    const replacement = path.join(dir, 'replacement.txt')
+    const original = encodeText('原文', 'utf16le', true)
+    fs.writeFileSync(file, original)
+    fs.writeFileSync(replacement, 'replacement in UTF-8')
+    const { mtimeMs } = fs.statSync(file)
+    const open = fs.promises.open
+    const replaceAfterOpen = vi.spyOn(fs.promises, 'open').mockImplementationOnce(async (...args) => {
+      const handle = await open(...args)
+      fs.renameSync(replacement, file)
+      return handle
+    })
+    try {
+      await expect(handler('fs.read')({ path: file }, fake.ctx)).resolves.toMatchObject({
+        content: '原文', sourceEncoding: 'utf16le', bom: true, size: original.length, mtimeMs,
+      })
+      expect(fs.readFileSync(file, 'utf8')).toBe('replacement in UTF-8')
+    } finally {
+      replaceAfterOpen.mockRestore()
+    }
+  })
+
   it('按字节偏移读取并在多字节字符边界回退', async () => {
     const fake = fakeCtx()
     const file = path.join(tempDir(), 'multi.txt')
@@ -159,6 +184,48 @@ describe('fs.write', () => {
     expect(fs.readFileSync(file, 'utf8')).toBe('original')
     await write({ path: file, content: 'ok', expectedMtimeMs: mtime })
     expect(fs.readFileSync(file, 'utf8')).toBe('ok')
+  })
+
+  it('同一版本的并发保存只落盘一次', async () => {
+    const first = fakeCtx()
+    const second = fakeCtx()
+    const file = path.join(tempDir(), 'parallel.txt')
+    fs.writeFileSync(file, 'original')
+    fs.utimesSync(file, 1, 1)
+    const { mtimeMs } = fs.statSync(file)
+    const write = handler('fs.write')
+
+    const results = await Promise.allSettled([
+      write({ path: file, content: 'first', expectedMtimeMs: mtimeMs }, first.ctx),
+      write({ path: file, content: 'second', expectedMtimeMs: mtimeMs }, second.ctx),
+    ])
+
+    expect(results).toEqual([
+      { status: 'fulfilled', value: { mtimeMs: expect.any(Number) } },
+      { status: 'rejected', reason: expect.objectContaining({ code: 'conflict' }) },
+    ])
+    expect(fs.readFileSync(file, 'utf8')).toBe('first')
+  })
+
+  it('临时文件写入期间目标被修改时拒绝覆盖', async () => {
+    const fake = fakeCtx()
+    const dir = tempDir()
+    const file = path.join(dir, 'external.txt')
+    fs.writeFileSync(file, 'original')
+    const { mtimeMs } = fs.statSync(file)
+    const writeFile = fs.promises.writeFile
+    const changeDuringWrite = vi.spyOn(fs.promises, 'writeFile').mockImplementationOnce(async (...args) => {
+      await writeFile(...args)
+      fs.writeFileSync(file, 'changed outside QingCode')
+    })
+    try {
+      const result = handler('fs.write')({ path: file, content: 'stale edit', expectedMtimeMs: mtimeMs }, fake.ctx)
+      expect(await errorCodeOf(result)).toBe('conflict')
+      expect(fs.readFileSync(file, 'utf8')).toBe('changed outside QingCode')
+      expect(fs.readdirSync(dir)).toEqual(['external.txt'])
+    } finally {
+      changeDuringWrite.mockRestore()
+    }
   })
 
   it('create:false 时文件不存在报 not_found', async () => {

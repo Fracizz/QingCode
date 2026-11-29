@@ -45,7 +45,7 @@ it('只有空草稿显示建议，点按后填入可编辑的消息', async () =
   }
 })
 
-it('输入 / 列出技能，选中后以 /名字 留在输入框里，发送时拆成 skill 输入', async () => {
+it('输入 / 列出技能，发送时保留标记位置并附带 skill 输入', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.createElement('div')
   document.body.append(host)
@@ -76,10 +76,10 @@ it('输入 / 列出技能，选中后以 /名字 留在输入框里，发送时�
     await act(() => option!.click())
     expect(textarea().value).toBe('/pdf ')
 
-    await type('/pdf 总结一下')
+    await type('请用 /pdf 总结一下')
     await act(() => button('发送')!.click())
     expect(onSend).toHaveBeenCalledTimes(1)
-    expect(onSend.mock.calls[0]![0]).toBe('总结一下')
+    expect(onSend.mock.calls[0]![0]).toBe('请用 /pdf 总结一下')
     expect(onSend.mock.calls[0]![1]).toEqual([{ type: 'skill', name: 'pdf', path: '/skills/pdf/SKILL.md' }])
 
     // 手动删掉标记后不再随消息发送技能。
@@ -96,7 +96,7 @@ it('输入 / 列出技能，选中后以 /名字 留在输入框里，发送时�
     expect(host.querySelector('.qn-composer-skill')?.textContent).toBe('/pdf ')
     expect(host.querySelector('.qn-composer-mirror')?.textContent).toBe('/pdf all')
     await act(() => button('发送')!.click())
-    expect(onSend.mock.calls[2]![0]).toBe('all')
+    expect(onSend.mock.calls[2]![0]).toBe('/pdf all')
     expect(onSend.mock.calls[2]![1]).toEqual([{ type: 'skill', name: 'pdf', path: '/skills/pdf/SKILL.md' }])
 
     await type('/pdfx')

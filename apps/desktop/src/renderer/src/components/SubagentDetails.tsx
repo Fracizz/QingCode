@@ -4,7 +4,7 @@ import {
   subagentAvatar, subagentRecordStatus, subagentStatusTone,
   type CodexRpcLike, type ItemView, type SubagentEntry, type ThreadView,
 } from '@qn/codex-client'
-import { Aperture, ChevronRight, Command, Crosshair, Hexagon, Network, Radio, Shapes, Sparkle, Workflow, X, type LucideIcon } from 'lucide-react'
+import { Aperture, ChevronRight, Command, Crosshair, Hexagon, Radio, Shapes, Sparkle, UsersRound, Workflow, X, type LucideIcon } from 'lucide-react'
 import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { friendlyError } from '../lib/errors'
 import { streamingReplyId } from '../lib/turnGroups'
@@ -31,7 +31,7 @@ const AVATAR_ICONS = [Aperture, Command, Crosshair, Shapes, Radio, Workflow, Spa
 
 function AgentAvatar({ seed, size = 17, className = 'size-8 rounded-lg' }: { seed?: string; size?: number; className?: string }) {
   if (!seed) return <span className={`grid shrink-0 place-items-center bg-qn-hover text-qn-muted ${className}`} aria-hidden>
-    <Network size={size} strokeWidth={2} />
+    <UsersRound size={size} strokeWidth={2} />
   </span>
   const { icon, color } = subagentAvatar(seed)
   const Icon = AVATAR_ICONS[icon % AVATAR_ICONS.length]!
@@ -203,7 +203,7 @@ export function SubagentLauncher({ entries, threads, rpc, renderItem }: {
       <PopoverTrigger asChild>
         <IconButton label={t('子代理')} tooltipSide="bottom"
           className={entries.length ? 'w-auto gap-1.5 px-2 text-violet-300' : undefined}>
-          <Network size={17} strokeWidth={2} aria-hidden />
+          <UsersRound size={17} strokeWidth={2} aria-hidden />
           {entries.length > 0 && <span className="text-ui-sm tabular-nums" aria-hidden>{entries.length}</span>}
           {active > 0 && <StatusDot className="bg-qn-accent" />}
         </IconButton>
@@ -261,7 +261,7 @@ export function SubagentDetails({ item, renderItem }: {
         onClick={() => setSelected(entries[0]?.key ?? '')}>
         {entries.length === 1
           ? <AgentAvatar seed={agentSeed(entries[0]!)} size={12} className="size-5 rounded-md" />
-          : <Network size={16} strokeWidth={2} className="shrink-0 text-qn-muted" aria-hidden />}
+          : <UsersRound size={16} strokeWidth={2} className="shrink-0 text-qn-muted" aria-hidden />}
         <span className="min-w-0 flex-1 truncate">{item.title}{entries.length > 1 ? ` · ${entries.length}` : ''}</span>
         {item.status && <AgentBadge status={item.status} />}
         <ChevronRight size={15} className="shrink-0 text-qn-dim" aria-hidden />

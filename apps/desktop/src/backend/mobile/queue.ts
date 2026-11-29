@@ -32,6 +32,7 @@ type Lane = {
   running: boolean
   error?: string
   inflight: Promise<void> | null
+  lifetime: AbortController
   /** 发送回包前就已收到结束事件的轮次，回包到达时据此判断这一轮是否还在运行。 */
   finished: Map<string, string>
 }
@@ -44,7 +45,7 @@ export type RelaySendError = { unconfirmed: boolean; message: string }
 
 export type MobileQueueRelayOptions = {
   /** 发出一轮并返回 turn/start 的 JSON-RPC 回包；无法确认是否送达时抛出 { unconfirmed: true }。 */
-  send: (request: RelayRequest) => Promise<unknown>
+  send: (request: RelayRequest, signal: AbortSignal) => Promise<unknown>
   /** 队列变化后通知对应手机；手机仍在线时可以立刻更新界面。 */
   notify: (deviceId: string, update: RelayUpdate) => void
 }
@@ -61,6 +62,8 @@ function errorMessage(error: unknown): string {
 
 export class MobileQueueRelay {
   private readonly lanes = new Map<string, Lane>()
+  // 收回时会先移除队列，但仍需追踪正在等待回包的发送，供撤销设备或关闭网关时取消。
+  private readonly sending = new Set<Lane>()
 
   constructor(private readonly options: MobileQueueRelayOptions) {}
 
@@ -69,7 +72,10 @@ export class MobileQueueRelay {
     const key = laneKey(deviceId, address)
     let lane = this.lanes.get(key)
     if (!lane) {
-      lane = { deviceId, address, items: [], sentIds: [], running, inflight: null, finished: new Map() }
+      lane = {
+        deviceId, address, items: [], sentIds: [], running, inflight: null,
+        lifetime: new AbortController(), finished: new Map(),
+      }
       this.lanes.set(key, lane)
     }
     if (lane.items.some((entry) => entry.id === item.id) || lane.sentIds.includes(item.id)) return
@@ -119,9 +125,19 @@ export class MobileQueueRelay {
     }
   }
 
+  revokeDevice(deviceId: string): void {
+    for (const [key, lane] of this.lanes) {
+      if (lane.deviceId === deviceId) this.lanes.delete(key)
+    }
+    for (const lane of this.sending) {
+      if (lane.deviceId === deviceId) lane.lifetime.abort()
+    }
+  }
+
   /** 网关停止时丢弃全部暂存；手机收回时会把未确认的消息标为暂停。 */
   clear(): void {
     this.lanes.clear()
+    for (const lane of this.sending) lane.lifetime.abort()
   }
 
   get size(): number {
@@ -133,11 +149,14 @@ export class MobileQueueRelay {
     if (this.lanes.get(laneKey(lane.deviceId, lane.address)) !== lane) return
     const item = lane.items[0]!
     lane.finished.clear()
+    this.sending.add(lane)
     lane.inflight = (async () => {
       // 先让出一拍，保证 inflight 已赋值再发送；同步到达的结束事件因此能记到 finished，而不会重入 pump。
       await Promise.resolve()
+      const { signal } = lane.lifetime
       try {
-        const reply = await this.options.send(item.request)
+        signal.throwIfAborted()
+        const reply = await this.options.send(item.request, signal)
         if (isRecord(reply) && isRecord(reply.error)) {
           lane.error = errorMessage(reply.error)
           return
@@ -154,8 +173,11 @@ export class MobileQueueRelay {
       } finally {
         lane.inflight = null
         lane.finished.clear()
-        this.emit(lane)
-        this.pump(lane)
+        this.sending.delete(lane)
+        if (!signal.aborted) {
+          this.emit(lane)
+          this.pump(lane)
+        }
       }
     })()
   }

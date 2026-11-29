@@ -26,7 +26,7 @@ final class EventStream implements Runnable {
   private final HttpsURLConnection connection;
   private final Sink sink;
   private final AtomicBoolean closed = new AtomicBoolean(false);
-  private final AtomicLong lastData = new AtomicLong(System.currentTimeMillis());
+  private final AtomicLong lastData = new AtomicLong();
 
   EventStream(String id, HttpsURLConnection connection, Sink sink) {
     this.id = id;
@@ -36,7 +36,8 @@ final class EventStream implements Runnable {
 
   void checkIdle(long now) {
     // 服务端每 20 秒发心跳；60 秒没有完整行说明链路已黑，主动断开让页面重连。
-    if (!closed.get() && now - lastData.get() > 60000L) {
+    long since = lastData.get();
+    if (since != 0 && !closed.get() && now - since > 60000L) {
       stop("事件流 60 秒无数据，已断开", true);
     }
   }
@@ -53,6 +54,8 @@ final class EventStream implements Runnable {
   }
 
   @Override public void run() {
+    if (closed.get()) return;
+    lastData.set(System.currentTimeMillis());
     String error = null;
     InputStream input = null;
     try {

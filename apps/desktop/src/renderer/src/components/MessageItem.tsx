@@ -1,8 +1,8 @@
-import { Children, createContext, Fragment, isValidElement, memo, useContext, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { Children, createContext, isValidElement, memo, useContext, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { Check, ChevronDown, ChevronRight, Copy, FileDiff, FileText, ImageIcon, Lightbulb, ListChecks, Pencil, RotateCcw } from 'lucide-react'
-import { backgroundTaskLabel, formatReplyTime, getLocale, localReplyDay, splitMarkdownBlocks, subscribeToReplyDay, t, workSummaryLabel, type ItemView, type ThreadActivity, type UserInput } from '@qn/codex-client'
+import { backgroundTaskLabel, formatReplyTime, formatSkillText, getLocale, localReplyDay, splitMarkdownBlocks, splitSkillTokens, subscribeToReplyDay, t, workSummaryLabel, type ItemView, type ThreadActivity, type UserInput } from '@qn/codex-client'
 import { basename, editUserText, embeddedImageLabel, splitUserText } from '../lib/attachments'
 import { copyText } from '../lib/clipboard'
 import { cn } from '../lib/cn'
@@ -515,7 +515,7 @@ export const WorkGroup = memo(function WorkGroup({
   )
 })
 
-/** 用户消息：右侧灰色气泡，技能以 /名字 写在正文开头；图片缩略图与附件标签放在气泡上方。 */
+/** 用户消息：右侧灰色气泡，技能随原文显示；图片缩略图与附件标签放在气泡上方。 */
 function UserMessage({ item, onEdit, editNote, onRewind }: {
   item: Extract<ItemView, { kind: 'user' }>
   /** 从这条消息开始重来：原地回退后发送，或分出新会话发送（editNote 说明）。 */
@@ -527,15 +527,16 @@ function UserMessage({ item, onEdit, editNote, onRewind }: {
   const [saving, setSaving] = useState(false)
   const [editFailed, setEditFailed] = useState(false)
   const [copied, setCopied] = useState(false)
-  const parsed = splitUserText(item.text)
+  const parsed = splitUserText(item.text, item.skills)
   const files = [...(item.files ?? []), ...parsed.files.filter((path) => !item.files?.includes(path))]
-  const skills = item.skills?.length ? item.skills : parsed.skills
+  const { skills } = parsed
+  const body = formatSkillText(parsed.text, skills)
   // 消息内嵌的图片可以直接预览；目标机路径仅用于显示附件名。
   const images = item.images ?? []
   const visible = images.flatMap((src, index) => src.startsWith('data:image/') ? [{ src, name: parsed.images[index] }] : [])
   const named = images.filter((src) => !src.startsWith('data:image/'))
   // 发送时带了附图编号就用原文件名，和输入框里的蓝色标签一致；旧消息按格式和序号生成。
-  const revisedText = edit === null || edit === parsed.text ? item.text : editUserText(item.text, edit)
+  const revisedText = edit === null || edit === parsed.text ? item.text : editUserText(item.text, edit, item.skills)
   const hasText = Boolean(revisedText.trim())
   const canSave = Boolean(onEdit) && edit !== null && (hasText || Boolean(item.inputExtras?.length))
   const sentAt = item.sentAt ? new Date(item.sentAt) : null
@@ -616,12 +617,10 @@ function UserMessage({ item, onEdit, editNote, onRewind }: {
             <button type="submit" disabled={!canSave || saving} className="rounded-md border border-transparent bg-qn-text px-2.5 py-1 text-qn-bg disabled:opacity-40">{saving ? t('提交中…') : editNote ? t('在新分支发送') : t('重新发送')}</button>
           </div>
         </form>
-      ) : (skills.length > 0 || parsed.text.trim()) && (
+      ) : body.trim() && (
         <div className="max-w-[80%] whitespace-pre-wrap wrap-anywhere rounded-lg border border-qn-fg/[0.06] bg-qn-bubble px-4 py-2.5 text-[length:var(--qn-chat-font-size,15px)] leading-[1.7] text-qn-text">
-          {skills.map((name, index) => (
-            <Fragment key={name}>{index > 0 && ' '}<span className="qn-user-skill">/{name}</span></Fragment>
-          ))}
-          {skills.length > 0 && parsed.text && ' '}{parsed.text}
+          {skills.length > 0 ? splitSkillTokens(body, skills.map((name) => ({ name }))).map(({ skill, text }, index) =>
+            skill ? <span key={index} className="qn-user-skill">{text}</span> : text) : body}
         </div>
       )}
       {edit === null && (timestamp || parsed.text.trim() || onEdit || onRewind) && (

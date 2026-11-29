@@ -1,16 +1,21 @@
 import type { UserInput } from './codex-types'
+import { hasSkillToken } from './skillTokens'
 
 // i18n-ignore: 写进发给模型的正文，也用于解析历史消息
 const ATTACHMENT_NOTE = '附件文件（请按需读取）：'
 // i18n-ignore: 写进发给模型的正文，也用于解析历史消息
 const IMAGE_NOTE = '附图编号（按本条消息中图片的先后顺序）：'
-const SKILL_PREFIX = /^\/([\w.:-]+)(?:\s+|$)/
+const SKILL_PREFIX = /^\/([\p{L}\p{N}_.:-]+)(?:\s+|$)/u
 const IMAGE_LINE = /^(\d+)\. \[(.+)\]$/
 
-/** 排队时已把技能从正文拆出，预览按发送顺序把技能名显示在正文前。 */
+/** 原文已有标记时保留位置，只有缺少位置的技能才补在开头。 */
+export function formatSkillText(text: string, skills: readonly string[]): string {
+  const missing = [...new Set(skills)].filter((name) => name && !hasSkillToken(text, name))
+  return [...missing.map((name) => `/${name}`), text].filter(Boolean).join(' ')
+}
+
 export function formatQueuedMessageText(text: string, input: readonly UserInput[]): string {
-  const skills = input.flatMap((item) => item.type === 'skill' && item.name ? [`/${item.name}`] : [])
-  return [...skills, text.trim()].filter(Boolean).join(' ')
+  return formatSkillText(text.trim(), input.flatMap((item) => item.type === 'skill' ? [item.name] : []))
 }
 
 /**
@@ -44,22 +49,24 @@ function splitNotes(text: string): { body: string; files: string[]; images: stri
 }
 
 /** 桥接历史把附件、附图编号和技能写入正文，先拆开才能只编辑用户输入。 */
-export function splitUserText(text: string): { text: string; files: string[]; skills: string[]; images: string[] } {
+export function splitUserText(text: string, structuredSkills: readonly string[] = []): { text: string; files: string[]; skills: string[]; images: string[] } {
   const notes = splitNotes(text)
+  if (structuredSkills.length) return { text: notes.body, files: notes.files, skills: [...structuredSkills], images: notes.images }
   let body = notes.body
   const skills: string[] = []
   for (;;) {
     const match = SKILL_PREFIX.exec(body)
-    if (!match) break
+    // Claude / pi 的命令前缀之后才是正文。再次出现同一个技能时，从正文自身的标记开始保留。
+    if (!match || skills.includes(match[1]!)) break
     skills.push(match[1]!)
     body = body.slice(match[0].length)
   }
   return { text: body, files: notes.files, skills, images: notes.images }
 }
 
-export function editUserText(original: string, text: string): string {
-  const parsed = splitUserText(original)
-  const body = [...parsed.skills.map((skill) => `/${skill}`), text].filter(Boolean).join(' ')
+export function editUserText(original: string, text: string, structuredSkills: readonly string[] = []): string {
+  const parsed = splitUserText(original, structuredSkills)
+  const body = structuredSkills.length ? text : [...parsed.skills.map((skill) => `/${skill}`), text].filter(Boolean).join(' ')
   const notes = splitNotes(original)
   // 说明段原样保留，重新发送时图片与附件仍能对上编号和路径。
   const suffix = original.slice(notes.body.length).trim()

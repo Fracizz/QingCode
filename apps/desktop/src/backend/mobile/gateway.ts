@@ -374,7 +374,7 @@ export class MobileGateway {
   private readonly eventClients = new Set<EventClient>()
   private readonly terminals = new MobileTerminals()
   private readonly queue = new MobileQueueRelay({
-    send: (request) => this.relaySend(request),
+    send: (request, signal) => this.relaySend(request, signal),
     notify: (deviceId, update) => this.broadcast({ name: 'mobile.queue', payload: update }, deviceId),
   })
   private server: HttpsServer | null = null
@@ -407,6 +407,8 @@ export class MobileGateway {
   }
 
   async start(port: number, certificate: MobileCertificate): Promise<void> {
+    // 配对密码和公布地址等设置不需要重建监听，保留手机事件流和代发队列。
+    if (this.boundPort === port && this.fingerprint === certificate.fingerprint) return
     if (this.server) await this.stop()
     this.certificate = certificate
     const server = createServer(
@@ -486,6 +488,7 @@ export class MobileGateway {
   }
 
   disconnectDevice(id: string): void {
+    this.queue.revokeDevice(id)
     this.terminals.disconnectDevice(id)
     for (const client of [...this.eventClients]) {
       if (client.deviceId === id) this.closeClient(client)
@@ -493,6 +496,7 @@ export class MobileGateway {
   }
 
   disconnectAllDevices(): void {
+    this.queue.clear()
     this.terminals.clear()
     this.closeAllEventClients()
   }
@@ -606,6 +610,10 @@ export class MobileGateway {
       if (method === 'mobile.queue.put') {
         const put = parseRelayPut(params)
         if (!put) throw new RouterError('invalid_params', '排队消息参数无效')
+        // 请求体读取期间设备也可能被撤销。入队前重新核对配对状态。
+        if (!this.options.devices.isPaired(device.id)) {
+          return this.sendError(res, 401, 'unauthorized', '设备未配对或令牌已失效')
+        }
         this.queue.put(device.id, put.address, put.item, put.running)
         return this.sendJson(res, 200, { ok: true })
       }
@@ -683,14 +691,14 @@ export class MobileGateway {
   }
 
   /** 代发队列里的一条：与手机直发走同一套参数处理，回包超时视为结果未确认。 */
-  private async relaySend(request: RelayRequest): Promise<unknown> {
+  private async relaySend(request: RelayRequest, lifetime: AbortSignal): Promise<unknown> {
     const raw = forwardRpcParams({ method: request.method, params: request.params }, request.method)
     if (!isRecord(raw) || !isRecord(raw.msg)) throw new RouterError('invalid_params', '排队消息参数无效')
     // 每次发送生成新的请求 ID，与手机自身的 RPC 编号互不干扰。
     const params = await this.turnParams(request.method, { ...raw, msg: { ...raw.msg, id: randomUUID() } })
     if (!isRecord(params)) throw new RouterError('invalid_params', '排队消息参数无效')
     try {
-      return await this.awaitTurnReply(params, AbortSignal.timeout(25_000))
+      return await this.awaitTurnReply(params, AbortSignal.any([lifetime, AbortSignal.timeout(25_000)]))
     } catch (err) {
       // 已转发但没等到回包时，目标机可能已经开始这一轮，交给用户核对。
       if (isRecord(err) && (err.code === 'timeout' || err.code === 'network')) {

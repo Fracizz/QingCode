@@ -113,6 +113,17 @@ describe('buildTurnContent', () => {
     expect(content.text).toContain('附件文件（请按需读取）：\n- a.txt: /w/a.txt')
   })
 
+  it('已有开头的技能命令只调用一次，正文中的标记原样保留', () => {
+    const build = (text: string) => buildTurnContent(parseTurnInput([
+      { type: 'skill', name: 'review', path: '/skills/review/SKILL.md' },
+      { type: 'text', text },
+    ]))
+    expect(build('/review 检查').text).toBe('/review 检查')
+    expect(build('请用 /review 检查').echo).toEqual([
+      { type: 'text', text: '/review 请用 /review 检查', text_elements: [] },
+    ])
+  })
+
   it('只有图片不产生文本块；只有 mention 文本不带前导空行', () => {
     const onlyImage = buildTurnContent(parseTurnInput([{ type: 'image', url: 'data:image/gif;base64,QUJD' }]))
     expect(onlyImage.blocks).toHaveLength(1)

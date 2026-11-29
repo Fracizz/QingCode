@@ -148,3 +148,5 @@ T24 范围不含 `direct/**`、`sshTarget.ts`、`remoteCommands.ts`、`daemon.ts
 2026-11-28 在 Windows 10.87 上，以 Node 22.23.2 启动隔离 daemon，通过命名管道测试系统 ConPTY。三次 `term.open` 往返为 751、824、741 毫秒。PowerShell 中文输出、`Ctrl+C` 中断、92 × 29 缩放、备用屏进出、断开后接回原终端以及退出码 7 均通过。请求空闲关闭时，daemon 在终端存活期间返回 `server_busy`，终端结束后允许关闭。
 
 电脑版以现有 `term.snapshot` 接口上传当前屏幕和有限回滚历史，快照保存在目标 daemon 内存。缓冲截断时可用快照和连续增量接回，快照落后太多时会提示历史缺失。强制替换 daemon 会结束其终端。Windows 的 Electron 安装包交互和实际安装包升级仍需实机验证。
+
+同日在 10.87 用当前构建复测隔离 daemon。两个命名管道客户端从同一版本并发保存 UTF-16 LE 文件时，只有一个请求成功，另一个收到 `conflict`。重新读取时保留 BOM 和文本编码。系统 ConPTY 通过中文输入输出、92 × 29 缩放、客户端断开后接回、活动终端阻止 daemon 空闲关闭和退出码 7 检查。

@@ -17,7 +17,7 @@ const reply = (turnId: string, status = 'inProgress') => ({ id: 'x', result: { t
 const completed = (turnId: string, status = 'completed') => ({ method: 'turn/completed', params: { threadId: 't1', turn: { id: turnId, status } } })
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
 
-function setup(send: (request: RelayRequest) => Promise<unknown>) {
+function setup(send: (request: RelayRequest, signal: AbortSignal) => Promise<unknown>) {
   const notify = vi.fn()
   const relay = new MobileQueueRelay({ send, notify })
   return { relay, notify }
@@ -106,6 +106,25 @@ describe('锁屏排队代发', () => {
     expect(send).not.toHaveBeenCalled()
     await expect(relay.take('phone')).resolves.toEqual([{ ...address, sentIds: [] }])
     expect(relay.size).toBe(1)
+  })
+
+  it('撤销设备会丢弃等待中的消息，并取消该设备收回时仍在等待的发送', async () => {
+    const send = vi.fn((_request: RelayRequest, signal: AbortSignal) => new Promise((resolve) => {
+      signal.addEventListener('abort', () => resolve(reply('late')), { once: true })
+    }))
+    const { relay, notify } = setup(send)
+    relay.put('phone', address, item('a'), false)
+    relay.put('phone', address, item('b'), false)
+    relay.put('tablet', address, item('c'), true)
+    await flush()
+    const taking = relay.take('phone')
+    relay.revokeDevice('phone')
+    expect(send.mock.calls[0]?.[1].aborted).toBe(true)
+    await taking
+    await expect(relay.take('phone')).resolves.toEqual([])
+    await expect(relay.take('tablet')).resolves.toEqual([{ ...address, sentIds: [] }])
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(notify).not.toHaveBeenCalled()
   })
 
   it('只接受发送一轮所需的参数', () => {

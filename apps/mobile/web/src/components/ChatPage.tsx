@@ -1,4 +1,4 @@
-import { ArrowDown, ChevronDown, ListChecks, MessageCirclePlus, Network, Play, Plug } from 'lucide-react'
+import { ArrowDown, ChevronDown, ListChecks, MessageCirclePlus, Play, Plug, UsersRound } from 'lucide-react'
 import { AGENT_CAPABILITIES, asyncQuestionReply, availablePromptSuggestion, branchPoint, canReviseMessage, chatCommands, chatCommandUnavailable, collectSubagents, includeWorkSummary, interruptTurnIdOf, mergeSlashCommands, parseAsyncQuestionReply, planApproval, resolveAccessMode, sessionAccessOptions, sessionStatus, sessionStatusLabels, revisionNote, turnOpeningMessages, turnSteerBlock, type ChatCommandId, type ItemView, type UserInput, t, translateMessage } from '@qn/codex-client'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { agentLabel, agentPlaceholder, sessionKey } from '../agents'
@@ -340,9 +340,9 @@ export function ChatPage() {
 
   const changeDockSheet = useCallback((sheet: DockSheet | null) => setDockSheet(sheet ? { key: chatKey, sheet } : null), [chatKey])
   const mcpRpc = selectedThreadId && eventsConnected && session?.opened && session.mcpStatusSupported ? session.rpc : null
-  // 状态胶囊收回后，历史子代理与任务清单仍可从顶栏“⋯”菜单查看。
+  // 状态胶囊折叠时，也可直接从顶栏“⋯”菜单查看子代理与任务清单。
   const dockActions = [
-    ...(subagents.length ? [{ icon: Network, label: `${t('子代理')} · ${subagents.length}`, onClick: () => changeDockSheet('subagents') }] : []),
+    ...(subagents.length ? [{ icon: UsersRound, label: `${t('子代理')} · ${subagents.length}`, onClick: () => changeDockSheet('subagents') }] : []),
     ...(view?.plan?.steps.length ? [{ icon: ListChecks, label: planLabel(view.plan), onClick: () => changeDockSheet('plan') }] : []),
     ...(mcpRpc ? [{ icon: Plug, label: t('MCP 服务状态'), onClick: () => setMcpOpen(chatKey) }] : []),
   ]
@@ -571,7 +571,7 @@ ${text}` : text)
               {t('引用选中文字')}
             </Button>
           )}
-          {/* 子代理、任务清单、后台任务：需要关注时从右上角滑出。 */}
+          {/* 右上角保留子代理记录入口，也会提示任务清单与后台任务。 */}
           <FileActionsContext.Provider value={fileActions}>
             <StatusDock key={`dock:${chatKey}`} sheet={dockSheet?.key === chatKey ? dockSheet.sheet : null} onSheetChange={changeDockSheet}
               scrollRef={scrollRef} plan={view?.plan} running={running} subagents={subagents} threads={session?.state.threads}

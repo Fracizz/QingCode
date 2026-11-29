@@ -358,8 +358,8 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
 
   const submit = async (text: string, mode: SendMode): Promise<boolean> => {
     // 手输的已知技能也随消息发送。已选技能优先，保留当时选中的同名技能路径。
-    const { text: body, skills: used } = takeSkillTokens(text, knownSkills)
-    const message = buildAnnotatedMessage(annotations, composeMessageText(body, attachments))
+    const { skills: used } = takeSkillTokens(text, knownSkills)
+    const message = buildAnnotatedMessage(annotations, composeMessageText(text, attachments))
     const input = buildUserInput(message, attachments, used)
     const newDraft = currentThreadId === null
     if (input.length === 0 || (newDraft && sendingDraftKey.current)) return false

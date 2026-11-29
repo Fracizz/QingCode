@@ -717,6 +717,66 @@ describe('手机网关 HTTPS 集成', () => {
     }
   })
 
+  it('监听端口和证书不变时保留事件流及正在等待的代发队列', async () => {
+    const { token } = await deviceStore.add({ name: '代发测试手机', ip: '127.0.0.1', now })
+    const address = { targetId: 'local', agent: 'pi', threadId: 'queued-thread' }
+    const added = await requestJson('/rpc', 'POST', { method: 'mobile.queue.put', params: {
+      ...address, id: 'queued', running: true, request: { method: 'codex.send', params: {
+        targetId: address.targetId, agent: address.agent,
+        msg: { method: 'turn/start', params: { threadId: address.threadId, input: [] } },
+      } },
+    } }, token)
+    expect(added.status).toBe(200)
+
+    const stream = openEventStream(token)
+    void stream.event.catch(() => undefined)
+    try {
+      await stream.ready
+      await gateway!.start(port, certificate!)
+      router.emit('target.state', { id: 'local', state: 'ready' })
+      await expect(stream.event).resolves.toMatchObject({ name: 'target.state' })
+      const taken = await requestJson('/rpc', 'POST', { method: 'mobile.queue.take' }, token)
+      expect(taken.json()).toEqual({ queues: [{ ...address, sentIds: [] }] })
+    } finally {
+      stream.close()
+    }
+  })
+
+  it('撤销配对时只停止被撤销设备的待代发消息', async () => {
+    const first = await deviceStore.add({ name: '手机 A', ip: '127.0.0.1', now })
+    const second = await deviceStore.add({ name: '手机 B', ip: '127.0.0.1', now })
+    const address = { targetId: 'local', agent: 'pi', threadId: 'revoke-queue-thread' }
+    for (const { token, device } of [first, second]) {
+      const added = await requestJson('/rpc', 'POST', { method: 'mobile.queue.put', params: {
+        ...address, id: device.id, running: true, request: { method: 'codex.send', params: {
+          targetId: address.targetId, agent: address.agent, msg: { method: 'turn/start', params: {
+            threadId: address.threadId, input: [{ type: 'text', text: device.name }],
+          } },
+        } },
+      } }, token)
+      expect(added.status).toBe(200)
+    }
+
+    const sent: unknown[] = []
+    handleCodexRequest = ({ targetId, agent, msg }) => {
+      const { id, params } = msg as { id: string; params: { input: unknown } }
+      sent.push(params.input)
+      router.emit('codex.recv', { targetId, agent, seq: null, msg: { id, result: { turn: { id: 'new-turn' } } } })
+    }
+    try {
+      await deviceStore.revoke(first.device.id)
+      gateway!.disconnectDevice(first.device.id)
+      router.emit('codex.recv', { targetId: 'local', agent: 'pi', seq: 1, msg: {
+        method: 'turn/completed', params: { threadId: address.threadId, turn: { id: 'previous-turn', status: 'completed' } },
+      } })
+      const taken = await requestJson('/rpc', 'POST', { method: 'mobile.queue.take' }, second.token)
+      expect(taken.json()).toEqual({ queues: [{ ...address, sentIds: [second.device.id] }] })
+      expect(sent).toEqual([[{ type: 'text', text: second.device.name }]])
+    } finally {
+      handleCodexRequest = undefined
+    }
+  })
+
   it('一次 HTTPS 调用恢复会话并返回最近一页，沿用 Agent 给出的游标', async () => {
     const { token } = await deviceStore.add({ name: '历史测试手机', ip: '127.0.0.1', now })
     const params = { targetId: 'local', agent: 'codex', threadId: 'history-thread' }

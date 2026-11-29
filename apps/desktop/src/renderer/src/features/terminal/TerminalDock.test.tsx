@@ -85,9 +85,13 @@ it('打开新终端时保留已有标签并选中新标签，切换面板时接�
     expect(request.mock.calls.some(([, method]) => method === 'term.close')).toBe(false)
 
     await act(() => dock.close())
+    // 收起期间，目标上的另一个客户端新增了终端，旧标签也已从 daemon 清理。
+    tabs.splice(0, 1, { ...existing, termId: 'external', shell: '/bin/zsh', startedAt: 4 })
     await act(() => dock.toggle())
     expect(request.mock.calls.filter(([, method]) => method === 'term.open')).toHaveLength(2)
-    expect(selectedTab()).toBe('bash 3')
+    expect(host.querySelector('button[title="sh 1"]')).toBeNull()
+    expect(host.querySelector('button[title="zsh 3"]')).not.toBeNull()
+    expect(selectedTab()).toBe('bash 2')
   } finally {
     await act(() => root.unmount())
     useCodex.setState(codex, true)

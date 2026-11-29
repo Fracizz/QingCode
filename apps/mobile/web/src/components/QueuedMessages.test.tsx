@@ -23,7 +23,7 @@ it('行内只留引导、更多、移除，新会话入口在更多面板中且�
   const release = vi.fn()
   const send = vi.fn().mockResolvedValue(true)
   const message: QueuedSend = {
-    id: 'message', text: '排队正文', annotations: [], delegate: false, overrides: {}, attachments: [
+    id: 'message', text: '排队正文 /plan 继续 /review', annotations: [], delegate: false, overrides: {}, attachments: [
       { type: 'skill', name: 'review', path: '/review/SKILL.md' },
       { type: 'skill', name: 'plan', path: '/plan/SKILL.md' },
     ],
@@ -42,17 +42,17 @@ it('行内只留引导、更多、移除，新会话入口在更多面板中且�
       root.render(<><QueuedMessages running canSteer /><Toaster /></>)
     })
     expect([...host.querySelectorAll('li p')].map((item) => item.textContent))
-      .toEqual(['/review /plan 排队正文', '/review /plan'])
+      .toEqual([message.text, '/review /plan'])
     expect([...host.querySelectorAll('li button')].slice(0, 3)
       .map((item) => item.getAttribute('aria-label') ?? item.textContent))
       .toEqual(['引导', '更多操作', '移除排队消息 1'])
     await act(() => button('更多操作').click())
-    expect(host.querySelector('dialog blockquote')?.textContent).toBe('/review /plan 排队正文')
+    expect(host.querySelector('dialog blockquote')?.textContent).toBe(message.text)
     expect([...host.querySelectorAll('dialog button')].map((item) => item.textContent))
       .toEqual(expect.arrayContaining(['引导', '插入']))
     await act(() => button('新会话开始').click())
     expect(host.querySelector('dialog')?.textContent).toContain('从空白会话开始')
-    expect(host.querySelector('dialog')?.textContent).toContain('/review /plan 排队正文')
+    expect(host.querySelector('dialog')?.textContent).toContain(message.text)
     await act(() => button('取消').click())
     expect(release).toHaveBeenCalledTimes(1)
     expect(send).not.toHaveBeenCalled()

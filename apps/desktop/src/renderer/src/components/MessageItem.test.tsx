@@ -76,7 +76,7 @@ it('对话更新操作回调时复用历史回复的 Markdown，正文变化时�
   }
 })
 
-it('用户消息用圆角标签显示技能，并用一个空格隔开标签与正文', async () => {
+it('用户消息在原文位置显示技能，兼容缺少位置的旧消息', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.createElement('div')
   const root = createRoot(host)
@@ -89,6 +89,12 @@ it('用户消息用圆角标签显示技能，并用一个空格隔开标签与�
     await render('/commit-push all')
     expect(labels()).toEqual(['/commit-push'])
     expect(body()).toBe('/commit-push all')
+    await render('检查 /review，再用 /pdf 和 /review 细看', ['pdf', 'review'])
+    expect(labels()).toEqual(['/pdf', '/review'])
+    expect(body()).toBe('检查 /review，再用 /pdf 和 /review 细看')
+    await render('/review /pdf /pdf 检查后用 /review')
+    expect(labels()).toEqual(['/pdf', '/review'])
+    expect(body()).toBe('/pdf 检查后用 /review')
     await render('继续检查', ['pdf', 'review'])
     expect(labels()).toEqual(['/pdf', '/review'])
     expect(body()).toBe('/pdf /review 继续检查')

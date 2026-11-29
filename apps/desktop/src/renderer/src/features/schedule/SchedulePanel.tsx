@@ -76,8 +76,19 @@ export function SchedulePanel({ targetId, cwd }: { targetId: string; cwd: string
   const [confirmation, setConfirmation] = useState<Confirmation>()
   const [saving, setSaving] = useState(false)
   const [actionError, setActionError] = useState('')
+  const [now, setNow] = useState(Date.now)
   const untrusted = useCwdUntrusted(targetId, cwd)
   const panelBusy = data?.some((task) => task.activeRun)
+  const nextRateLimitReset = Math.min(...(data ?? []).flatMap(({ rateLimitedUntil }) =>
+    rateLimitedUntil !== null && rateLimitedUntil > now ? [rateLimitedUntil] : []))
+
+  useEffect(() => {
+    if (!Number.isFinite(nextRateLimitReset)) return
+    // 额度重置时 daemon 可能没有任务变更，界面按已知时间更新。
+    const delay = Math.min(2_147_483_647, Math.max(0, nextRateLimitReset - Date.now()))
+    const timer = setTimeout(() => setNow(Date.now()), delay)
+    return () => clearTimeout(timer)
+  }, [nextRateLimitReset, now])
 
   async function mutate(action: () => Promise<unknown>): Promise<boolean> {
     setSaving(true)
@@ -110,6 +121,8 @@ export function SchedulePanel({ targetId, cwd }: { targetId: string; cwd: string
         {data?.length === 0 && <p className="py-3 text-qn-muted">{t('当前项目没有定时任务')}</p>}
         {data?.map((task) => {
           const currentRun = task.activeRun ?? task.lastRun
+          const { rateLimitedUntil } = task
+          const rateLimited = rateLimitedUntil !== null && rateLimitedUntil > now
           return (
             <article key={task.id} className="space-y-2 border-b border-qn-border py-3 first:pt-1">
               <div className="flex flex-wrap items-start justify-between gap-1">
@@ -122,8 +135,8 @@ export function SchedulePanel({ targetId, cwd }: { targetId: string; cwd: string
                 {task.enabled && task.nextRunAt !== null && <span className="block wrap-anywhere">{task.cadence.timeZone}</span>}
               </p>
               {currentRun && <p className="text-ui-sm text-qn-muted">{statuses[currentRun.status]}</p>}
-              {task.rateLimitedUntil && <p className="text-ui-sm text-qn-warn">
-                {t('额度预计于 {time} 恢复', { time: formatTime(task.rateLimitedUntil, task.cadence.timeZone) })}
+              {rateLimited && <p className="text-ui-sm text-qn-warn">
+                {t('额度预计于 {time} 恢复', { time: formatTime(rateLimitedUntil, task.cadence.timeZone) })}
               </p>}
               {task.requiresManualResume && <p className="text-ui-sm text-qn-warn">{t('确认额度恢复后，请重新启用任务。')}</p>}
               <div className="flex flex-wrap gap-1">
@@ -132,7 +145,7 @@ export function SchedulePanel({ targetId, cwd }: { targetId: string; cwd: string
                   void mutate(() => scheduleCall(targetId, 'schedule.setEnabled', { cwd, id: task.id, enabled: !task.enabled }))
                 }}>{task.enabled ? t('暂停') : t('启用')}</button>
                 <button type="button" className="qn-button-subtle"
-                  disabled={saving || untrusted || panelBusy || !!task.rateLimitedUntil || task.requiresManualResume}
+                  disabled={saving || untrusted || panelBusy || rateLimited || task.requiresManualResume}
                   onClick={() => { setActionError(''); setConfirmation({ task, action: 'runNow' }) }}>
                   {t('立即运行')}
                 </button>

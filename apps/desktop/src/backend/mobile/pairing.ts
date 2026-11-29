@@ -231,6 +231,11 @@ export class DeviceStore {
     })
   }
 
+  /** 已认证请求继续处理前，可同步核对设备是否仍在配对表中。 */
+  isPaired(id: string): boolean {
+    return this.cache?.some((device) => device.id === id) ?? false
+  }
+
   async revoke(id: string): Promise<boolean> {
     return this.exclusive(async (devices) => {
       const next = devices.filter((device) => device.id !== id)

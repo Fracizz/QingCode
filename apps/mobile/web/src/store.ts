@@ -1091,12 +1091,18 @@ export const useApp = create<AppState>((set, get) => {
     }
   }
 
-  const persist = async (connections: Connection[], activeId: string | null): Promise<void> => {
+  const persistConnections = (connections: Connection[]): Promise<void> => {
+    const gateway = getGateway()
+    const serialized = serializeConnections(connections)
+    return queueStorageWrite(STORAGE_CONNECTIONS, () => gateway.storageSet(STORAGE_CONNECTIONS, serialized))
+  }
+
+  const persistActive = async (activeId: string | null): Promise<void> => {
+    const gateway = getGateway()
     try {
-      await getGateway().storageSet(STORAGE_CONNECTIONS, serializeConnections(connections))
-      await getGateway().storageSet(STORAGE_ACTIVE, activeId)
+      await queueStorageWrite(STORAGE_ACTIVE, () => gateway.storageSet(STORAGE_ACTIVE, activeId))
     } catch (err) {
-      set({ error: friendlyError(err, t('保存连接失败')) })
+      if (get().activeId === activeId) set({ error: friendlyError(err, t('保存连接失败')) })
     }
   }
 
@@ -2602,7 +2608,7 @@ export const useApp = create<AppState>((set, get) => {
         const connections = previous
           ? get().connections.map((item) => item.id === conn.id ? conn : item)
           : [...get().connections, conn]
-        await getGateway().storageSet(STORAGE_CONNECTIONS, serializeConnections(connections))
+        await persistConnections(connections)
         if (get().form !== pending) return
         const needsRepair = { ...get().needsRepair }
         delete needsRepair[conn.id]
@@ -2643,7 +2649,7 @@ export const useApp = create<AppState>((set, get) => {
       const connections = get().connections.map((item) => (item.id === form.editId ? updated : item))
       set({ form: { ...form, saving: true, error: null } })
       try {
-        await getGateway().storageSet(STORAGE_CONNECTIONS, serializeConnections(connections))
+        await persistConnections(connections)
       } catch (err) {
         set({ form: { ...form, error: friendlyError(err, t('保存修改失败')) } })
         return
@@ -2719,7 +2725,12 @@ export const useApp = create<AppState>((set, get) => {
         delete connectionLatencyMs[id]
         return { connections, activeId, needsRepair, connectionStatus, connectionLatencyMs, page: wasActive ? 'connections' : state.page }
       })
-      await persist(connections, activeId)
+      try {
+        await persistConnections(connections)
+        if (wasActive && get().activeId === null) await persistActive(null)
+      } catch (err) {
+        set({ error: friendlyError(err, t('保存连接失败')) })
+      }
       void get().refreshStatuses()
     },
 
@@ -2784,7 +2795,7 @@ export const useApp = create<AppState>((set, get) => {
         error: null,
         notice: null,
       })
-      void persist(get().connections, id)
+      void persistActive(id)
       controller?.start(false)
       await Promise.all([get().loadTargets(), get().loadAgentSettings()])
     },

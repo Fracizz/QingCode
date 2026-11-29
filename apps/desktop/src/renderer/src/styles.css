@@ -490,7 +490,7 @@ button:disabled {
 
 .qn-shell[data-entered="true"] .qn-enter {
   --qn-enter-delay: calc(var(--qn-enter-order, 0) * 85ms);
-  animation: qn-enter calc(var(--qn-splash-fade, 1s) - var(--qn-enter-delay)) cubic-bezier(0.22, 1, 0.36, 1) var(--qn-enter-delay) backwards;
+  animation: qn-enter calc(var(--qn-splash-fade, 750ms) - var(--qn-enter-delay)) cubic-bezier(0.22, 1, 0.36, 1) var(--qn-enter-delay) backwards;
 }
 
 @keyframes qn-enter {
