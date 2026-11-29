@@ -6,7 +6,10 @@ import { MessageItem, ToolGroup, TurnStopped, WorkGroup } from './MessageItem'
 
 type MessageOptions = Omit<ComponentProps<typeof MessageItem>, 'item' | 'showStreamingDots' | 'replyTimeInSummary'>
 
-export function ChatTranscript({ entries, streamingId, messageKeyPrefix, groupKeyPrefix = '', anchoredUsers = false, onFork, messageOptions }: {
+export function ChatTranscript({
+  entries, streamingId, messageKeyPrefix, groupKeyPrefix = '', anchoredUsers = false, onFork, messageOptions,
+  currentStopKey, continueAction,
+}: {
   entries: readonly TurnEntry[]
   streamingId?: string
   messageKeyPrefix: string
@@ -14,6 +17,8 @@ export function ChatTranscript({ entries, streamingId, messageKeyPrefix, groupKe
   anchoredUsers?: boolean
   onFork?: MessageOptions['onFork']
   messageOptions?: (item: ItemView) => MessageOptions
+  currentStopKey?: string
+  continueAction?: ComponentProps<typeof TurnStopped>['continueAction']
 }) {
   return entries.map((entry, index) => {
     const groupKey = groupKeyPrefix + entry.key
@@ -21,7 +26,8 @@ export function ChatTranscript({ entries, streamingId, messageKeyPrefix, groupKe
       case 'tools': return <ToolGroup key={groupKey} items={entry.items} />
       case 'work': return <WorkGroup key={groupKey} durationMs={entry.durationMs} entries={entry.entries}
         replyCompletedAtMs={entry.reply?.completedAtMs} onFork={onFork} />
-      case 'stopped': return <TurnStopped key={groupKey} durationMs={entry.durationMs} />
+      case 'stopped': return <TurnStopped key={groupKey} durationMs={entry.durationMs}
+        continueAction={entry.key === currentStopKey ? continueAction : undefined} />
       case 'item': {
         const key = messageKeyPrefix + entry.key
         const previous = entries[index - 1]

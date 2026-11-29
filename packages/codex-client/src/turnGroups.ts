@@ -4,6 +4,17 @@ import type { ItemView, ThreadView, TurnMeta } from './conversation'
 type MessageEntry = { kind: 'item'; key: string; item: ItemView }
 
 type StoppedTurnEntry = { kind: 'stopped'; key: string; durationMs: number | null }
+
+export function latestStoppedEntryKey(entries: readonly { kind: string; key: string }[], turns: readonly TurnMeta[] | undefined): string | undefined {
+  const latestTurn = turns?.at(-1)
+  if (latestTurn?.outcome === 'interrupted') {
+    const key = `stopped-${latestTurn.id}`
+    if (entries.some((entry) => entry.kind === 'stopped' && entry.key === key)) return key
+  }
+  // 最新一轮没有可见条目时，复用末尾合并后的中断提示。
+  const lastEntry = entries.at(-1)
+  return lastEntry?.kind === 'stopped' ? lastEntry.key : undefined
+}
 type TimelineEntry = MessageEntry | StoppedTurnEntry
 
 export type FlowEntry = MessageEntry | { kind: 'tools'; key: string; items: ItemView[] }

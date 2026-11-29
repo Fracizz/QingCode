@@ -411,7 +411,6 @@ export default {
   '引用选中文字': 'Quote selection',
   '无审批：工具直接执行': 'No approvals',
   '本轮已中断': 'Turn interrupted',
-  '继续': 'Continue',
   '请先连接当前 Agent': 'Connect the current Agent first',
   '请先选择项目': 'Select a project first',
   '已复制最近一条回复': 'Copied the latest reply',

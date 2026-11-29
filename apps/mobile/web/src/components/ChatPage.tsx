@@ -1,5 +1,5 @@
 import { ArrowDown, Bot, ChevronDown, Copy, Ellipsis, FolderOpen, ListChecks, MessageCirclePlus, Plug } from 'lucide-react'
-import { AGENT_CAPABILITIES, availablePromptSuggestion, branchPoint, canReviseMessage, chatCommands, chatCommandUnavailable, collectSubagents, interruptTurnIdOf, mergeSlashCommands, readConversationDirectory, readConversationMarkdown, resolveAccessMode, sessionAccessOptions, sessionStatus, sessionStatusLabels, revisionNote, turnOpeningMessages, turnSteerBlock, type ChatCommandId, type ItemView, type UserInput, t, translateMessage } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, availablePromptSuggestion, branchPoint, canReviseMessage, chatCommands, chatCommandUnavailable, collectSubagents, interruptTurnIdOf, latestStoppedEntryKey, mergeSlashCommands, readConversationDirectory, readConversationMarkdown, resolveAccessMode, sessionAccessOptions, sessionStatus, sessionStatusLabels, revisionNote, turnOpeningMessages, turnSteerBlock, type ChatCommandId, type ItemView, type UserInput, t, translateMessage } from '@qn/codex-client'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { agentLabel, agentPlaceholder, sessionKey } from '../agents'
 import { readChatFont } from '../chatFont'
@@ -130,12 +130,7 @@ export function ChatPage() {
     && !session.linkInterrupted && !compacting && !turnBusy
   const timeline = useMemo(() => chatTimeline(withoutErrorEcho(items, view?.error, running), view?.turns, running, activeItemIds),
     [items, view?.error, view?.turns, running, activeItemIds])
-  const latestTurn = view?.turns?.at(-1)
-  const latestStopKey = latestTurn?.outcome === 'interrupted' ? `stopped-${latestTurn.id}` : undefined
-  const lastEntry = timeline.at(-1)
-  // 最新一轮可能没有可见条目，沿用合并后的末尾中断标记。
-  const currentStopEntry = interrupted ? timeline.find((entry) => entry.kind === 'stopped' && entry.key === latestStopKey)
-    ?? (lastEntry?.kind === 'stopped' ? lastEntry : undefined) : undefined
+  const currentStopKey = interrupted ? latestStoppedEntryKey(timeline, view?.turns) : undefined
   const pendingSteerCount = useApp((state) => selectedPendingSteers(state)?.length ?? 0)
   const loadEarlierHistory = useApp((s) => s.loadEarlierHistory)
   const { scrollRef, contentRef, firstVisible, historyLoading, historyError, awayFromBottom, enterFrom,
@@ -446,7 +441,7 @@ export function ChatPage() {
               {historyError && <Note message={historyError} tone="error" />}
               <ChatTranscript chatKey={chatKey} timeline={timeline} firstVisible={firstVisible} enterFrom={enterFrom}
                 view={view} items={items} selectedAgent={selectedAgent} activeItemIds={activeItemIds} fileActions={fileActions}
-                currentStopEntry={currentStopEntry} canContinue={canContinue} continueTurn={continueTurn}
+                currentStopKey={currentStopKey} canContinue={canContinue} continueTurn={continueTurn}
                 running={running} interrupted={interrupted} progress={progress} turnError={turnError}
                 eventsConnected={eventsConnected} replyOffline={!eventsConnected || !session?.opened || !!session.linkInterrupted || sending}
                 approvalsRef={approvalsRef} onQuote={(text) => setQuote({ key: chatKey, text })}

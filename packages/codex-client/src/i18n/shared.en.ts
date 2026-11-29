@@ -75,6 +75,7 @@ export default {
   '已完成': 'Completed',
   '失败': 'Failed',
   '已中断': 'Interrupted',
+  '继续': 'Continue',
   '有新结果': 'New results',
 
   // 子代理

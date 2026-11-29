@@ -414,19 +414,19 @@
 .qn-chat-surface .qn-body .qn-turn-continue {
   position: relative;
   flex-shrink: 0;
-  gap: 4px;
+  gap: 6px;
   min-width: 44px;
-  min-height: 28px;
-  padding: 0 8px;
-  border-radius: var(--radius-md);
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius-lg);
   font-size: inherit;
-  font-weight: 500;
+  font-weight: 600;
 }
 
 /* 扩到 44px 触控区，保持消息流的中断提示紧凑。 */
-.qn-turn-continue::before { position: absolute; inset: -8px 0; content: ''; }
+.qn-turn-continue::before { position: absolute; inset: -6px 0; content: ''; }
 @media (hover: hover) {
-  .qn-turn-continue:not(:disabled):hover { background: var(--qn-press); }
+  .qn-chat-surface .qn-body .qn-turn-continue:enabled:hover { background-color: var(--color-qn-control-active); }
 }
 
 .qn-chat-surface .qn-body dialog .qn-button { font-size: 14px; }
