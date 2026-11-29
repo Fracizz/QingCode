@@ -1,0 +1,249 @@
+# QingCode Next User Guide
+
+> For QingCode Next users. Covers targets, projects, conversations, files, Git, terminals, run configurations, scheduled tasks, and the mobile app. Per-agent coverage follows the [Agent capability matrix](docs/agent-capabilities.md), and platform differences are listed in [Desktop vs. mobile](docs/client-capabilities.md). Both documents are in Chinese.
+>
+> **English** · [简体中文](./帮助文档.md)
+
+## Contents
+
+- [Quick start](#quick-start)
+- [Targets](#targets)
+- [Projects and trust](#projects-and-trust)
+- [Conversations](#conversations)
+- [Files and search](#files-and-search)
+- [Git](#git)
+- [Terminal](#terminal)
+- [Run configurations](#run-configurations)
+- [Scheduled tasks](#scheduled-tasks)
+- [Mobile (Android)](#mobile-android)
+- [Settings](#settings)
+- [Keyboard shortcuts](#keyboard-shortcuts)
+- [FAQ](#faq)
+
+---
+
+## Quick start
+
+1. Install and sign in to an official agent on the target machine: run `codex login`, run `/login` inside `claude` or configure an API key yourself, or set up pi the official way. QingCode Next has no sign-in screen of its own.
+2. Open QingCode Next. The local target is available by default. Add remote machines from the sidebar or from **Settings → Connections**.
+3. Pick a target, click **Add project…**, and choose the project folder. Decide whether to trust the project when you first open it.
+4. Press `Ctrl+N` for a new session, choose the agent, model, and access mode in the composer, and send a message.
+5. To continue on your phone, enable the gateway in **Settings → Mobile** and pair by scanning the QR code.
+
+---
+
+## Targets
+
+A target is the machine that runs the agent. Local, SSH, and TLS direct targets all run the same server, so sessions, files, Git, and terminals behave the same on each.
+
+### SSH targets
+
+1. Click **Add remote connection** or **Add SSH connection**, then enter the host, port, and user name. Authenticate with a password, a private key file, or ssh-agent.
+2. Use **Test connection** to check authentication, the host fingerprint, and the remote environment.
+3. On the first connection, check the SHA-256 host fingerprint and confirm it. If the fingerprint of a saved host changes, a red warning appears and the connection is refused by default. Find out whether the server was really reinstalled or replaced first.
+4. Once connected, the app deploys and starts the resident remote server automatically. You can choose to remember the password, which is stored encrypted with the system safeStorage.
+
+The remote host needs Node 18 or later. If Node is missing and the installer bundles Node for that platform, the bundled Node is pushed and used. Otherwise you are asked to install it. Disconnecting SSH does not stop the remote daemon, so running sessions and terminals stay alive.
+
+### TLS direct
+
+Use **Add direct target** to connect straight to the remote server's TLS port, so day-to-day traffic does not go through SSH. The client pins the server certificate fingerprint, and each client is authorized separately and can be revoked. By default the server only accepts connections from loopback, private networks, and the Tailscale range.
+
+### Managing connections
+
+**Settings → Connections** lists saved local and remote targets, where you can edit or delete them and manage SSH host fingerprints.
+
+---
+
+## Projects and trust
+
+- Each target can hold several project folders, and sessions are organized by project folder.
+- Drag projects in the project settings to reorder them. Deleting a project only removes its record, not the files on disk. Hidden projects do not appear in the desktop sidebar or on the phone.
+- Only trust projects whose source you know. Untrusted projects cannot start run configurations or save scheduled tasks, and the agent can only work in Ask for approval mode. You can change trust later from the project menu.
+
+---
+
+## Conversations
+
+### Managing sessions
+
+- `Ctrl+N` creates a new session. The default agent for new sessions is set per target, for the local machine and each remote, in **Settings → Agent**. When none is set or the preferred agent is unavailable, an available agent is picked automatically.
+- Sessions can be resumed from history, renamed, archived, and restored. **Bulk manage** in the project menu lets you archive several at once.
+- The **⋯** menu in the conversation header copies the whole conversation as Markdown.
+- Permanent deletion and file checkpoint rollback are desktop-only and depend on the agent.
+
+### Sending messages
+
+- Choose `Enter` or `Ctrl+Enter` under **Send shortcut** in **Settings → General**. The default behavior for sending while running is also set there.
+- Hide models you don't need in the model picker. Hidden models disappear from the model lists on both desktop and phone.
+- Type `@` to search for and reference project files. Images can be picked, pasted, or dropped in. Local non-image files are uploaded to the target before being referenced.
+- Type `/` to open the slash menu, which lists conversation commands, the agent's native commands, and skills.
+- Shortcut chips above the main composer insert frequently used text. Add and reorder them in **Settings → General**.
+- Select text to quote it in your next message, optionally with a comment. Claude sessions suggest a next prompt that you can tap or fill in with `Tab`.
+
+### Sending while running
+
+While the agent is running, a new message **steers** the current turn by default. You can **queue** it to send after the turn ends, or **interrupt and send** right away. Queued messages can be edited and survive restarts. The stop button interrupts the current turn. After an interruption, send "continue" in the same session to resume.
+
+### Approvals and access modes
+
+| Mode | Behavior |
+|---|---|
+| Ask for approval | You decide each time a permission is needed |
+| Approve for me | Routine agent requests are approved automatically |
+| Full access | No approval requests at all. Use only in trusted projects |
+
+Agent questions, MCP forms, and approval requests appear as cards in the message stream. pi has no approval mechanism of its own, and the interface says so.
+
+### Forks and edit-and-resend
+
+- Fork a whole session, or continue from a completed reply. Forks open in a side panel on desktop.
+- Edit a sent message and resend it: Codex rolls back the original session, while Claude and pi fork a new session from the start of that turn and send there, keeping the original. Editing is unavailable while a turn is running.
+
+### Plans, subagents, and background tasks
+
+Agents that support them show plans, subagent records, and background tasks. Background tasks can be viewed and stopped individually.
+
+### Usage and compaction
+
+The composer area shows context usage, account quota, and a tool-call summary for the turn. Quota is read only through official interfaces. After 10 idle minutes it stops refreshing automatically, and you can refresh it by hand. Manual compaction asks for confirmation. It reduces context usage but does not restore quota you have already used.
+
+---
+
+## Files and search
+
+- The file panel docks to the right of the conversation and can be collapsed. `Ctrl+Shift+E` toggles the explorer and `Ctrl+Shift+F` toggles search.
+- `Ctrl+P` quickly opens a file by name.
+- The CodeMirror editor saves with `Ctrl+S` and jumps to a line with `Ctrl+G`. Diff views and conflict merging are supported.
+- From the file tree or the viewer, you can add a file path to the current chat draft.
+- Search uses `rg` on the target machine. If it is missing, import and manage a managed copy offline in **Settings → Plugins**.
+
+---
+
+## Git
+
+`Ctrl+Shift+G` opens source control, where you can view status, history, and diffs, and stage, commit, switch branches, pull, and push.
+
+Push and pull only use credentials already on the target machine, such as ssh-agent or a credential helper. When credentials would have to be entered, the operation fails fast with a message instead of hanging on a password prompt.
+
+---
+
+## Terminal
+
+- The conversation and file views share the **Terminal** button in the title bar. You can also toggle it with ``Ctrl+` `` or from the command palette.
+- Click **+** or run **New terminal** to start a shell. Recent tabs, panel height, and the maximized state are remembered per project.
+- Terminals are hosted by the target daemon. After closing the window or losing the network, reconnect to reattach to the same terminal.
+- Output can be searched, and selected output can be added to the current chat draft.
+- Linux targets use a Python PTY, falling back to `script` when needed. Windows targets can use the system ConPTY.
+
+---
+
+## Run configurations
+
+`Ctrl+Shift+R` opens the run panel. Click **New run configuration** to add a group of tasks, then start or stop the whole group in one click. Configurations are saved in the project's `.qingcode/run.json` and are compatible with the classic QingCode. Run configurations are disabled for untrusted projects.
+
+---
+
+## Scheduled tasks
+
+Open **Scheduled tasks** from the project toolbar or the command palette, or press `Ctrl+Shift+Y`.
+
+- Schedules can be daily, weekdays, or weekly, and run in the time zone saved with the task. The form previews the next three trigger times.
+- Only trusted projects can save, enable, or run tasks immediately. New tasks start paused, and you can tick Enable when saving.
+- Each run creates its own session, and the 50 most recent runs are kept. When a run needs approval or has a question, open the session from the run record to handle it.
+- Scheduling happens on the target machine. While enabled tasks exist, they keep running after the client disconnects. Every run uses your own agent quota.
+
+See [Scheduled tasks](docs/scheduled-tasks.md) (Chinese) for the detailed rules.
+
+---
+
+## Mobile (Android)
+
+### Pairing
+
+1. On the computer, open **Settings → Mobile**, enable mobile access, set a pairing password of 6–20 characters with no whitespace, and save.
+2. Install QingCode Next on the phone (Android 8.0 or later), choose **Scan QR code**, and scan the pairing QR code on the computer. You can also copy the connection info on the computer and choose **Paste from clipboard** on the phone.
+3. On the first connection the phone checks the certificate fingerprint, so another device cannot pose as this computer.
+
+The pairing info contains the password, so only send it to your own phone. The phone must be able to reach the computer over LAN or Tailscale, or through a forwarding address such as frp entered under **Public addresses**. The computer has to keep running for the phone to connect.
+
+Regenerating the certificate unpairs every device, and saved phone connections must be imported again.
+
+### What you can do
+
+- Browse projects and sessions on the computer's connected targets, create sessions, send messages, handle approvals and questions, pick models, and view plans and usage.
+- Browse, search, and download project files read-only.
+- Use terminals: first tick **Allow my paired phones to open terminals in projects** under **Mobile** on the computer. Phone terminals are isolated per paired device.
+- Save several computers and switch between them at any time. Adding targets and confirming SSH fingerprints must be done on the computer.
+- In-app updates, plus Dark, Gray, and Light themes and following the Android dark mode.
+
+---
+
+## Settings
+
+`Ctrl+,` opens settings, with a search box at the top.
+
+| Section | Contents |
+|---|---|
+| General | Send shortcut, sending while running, default permissions, connect on startup, auto-archive inactive sessions, theme, interface language, font size, interface density, composer shortcut chips |
+| Agent | Default agent for new sessions per target, enable or disable agents, detect versions, executable path (empty = auto-detect) |
+| Connections | Saved local and remote targets |
+| Plugins | Import and manage target-machine tools offline, such as `rg` |
+| Mobile | Mobile gateway, pairing, certificate, paired devices, and phone terminal permission |
+| About | Version and third-party notices |
+
+The interface supports Simplified Chinese and English, follows the system language by default, and reloads after you switch.
+
+---
+
+## Keyboard shortcuts
+
+| Shortcut | Action |
+|---|---|
+| `Ctrl+N` | New session |
+| `Ctrl+Shift+P` / `F1` | Command palette |
+| `Ctrl+P` | Quick open file |
+| `Ctrl+,` | Open settings |
+| `Ctrl+B` | Toggle sidebar |
+| `Ctrl+Shift+E` | Toggle explorer |
+| `Ctrl+Shift+F` | Toggle search |
+| `Ctrl+Shift+G` | Toggle source control |
+| `Ctrl+Shift+R` | Toggle run panel |
+| `Ctrl+Shift+Y` | Toggle scheduled tasks |
+| ``Ctrl+` `` | Toggle terminal |
+| `Ctrl+S` | Save file |
+| `Ctrl+G` | Go to line |
+
+---
+
+## FAQ
+
+### The agent is reported as not signed in or unavailable
+
+On the machine that runs the agent, sign in with the official program, for example `codex login` or `/login` inside `claude`. Check the executable path in **Settings → Agent**. QingCode Next never installs or upgrades agents for you.
+
+### SSH says the remote host needs Node 18 or later
+
+Install Node 18 or later on the remote host, or use an installer that bundles Node for that platform.
+
+### The SSH host fingerprint changed
+
+A changed fingerprint can mean the server was reinstalled, or it can mean a man-in-the-middle attack. Ask the administrator first, and accept the new fingerprint only once you have confirmed the reason.
+
+### Git push asks for authentication
+
+QingCode Next does not handle Git credentials. Set up ssh-agent or a credential helper on the target so that `git push` in a terminal completes without prompts.
+
+### Run configurations or Full access are unavailable
+
+The project is not trusted yet. Trust it from the project menu and try again.
+
+### The phone cannot connect to the computer
+
+- Check that mobile access is enabled on the computer and that the app is running.
+- Check that the phone can reach the computer's address and port. When using frp or port forwarding, enter the address the phone actually uses under **Public addresses**.
+- After changing the port on the computer, edit the saved connection on the phone. After regenerating the certificate, import the connection info again.
+
+### There is no terminal entry on the phone
+
+Tick the option that allows phones to open terminals under **Settings → Mobile** on the computer.
