@@ -23,6 +23,7 @@ export class ModelCache {
     private readonly stateDir: string | undefined,
     private readonly agent: 'claude' | 'pi',
     private readonly log: (message: string) => void,
+    private readonly formatVersion?: number,
   ) {}
 
   get(directory: string | undefined): Json | null {
@@ -57,6 +58,7 @@ export class ModelCache {
   }
 
   private file(): string | undefined {
-    return this.stateDir ? path.join(this.stateDir, 'model-list', `${this.agent}.json`) : undefined
+    const name = this.formatVersion === undefined ? this.agent : `${this.agent}-v${this.formatVersion}`
+    return this.stateDir ? path.join(this.stateDir, 'model-list', `${name}.json`) : undefined
   }
 }

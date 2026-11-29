@@ -4,7 +4,7 @@
  */
 import type { Options, PermissionMode, PermissionResult, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import { PROMPT_SUGGESTION_METHOD, type ServerMessage } from '@qn/protocol'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
@@ -253,13 +253,22 @@ describe('ClaudeBridge 端到端（假 query 工厂）', () => {
     }
   })
 
-  it('取到过的真实模型表落盘，重启后打开历史会话前不启动 Claude 也能给出', async () => {
+  it('跳过旧版模型名缓存，真实模型表重新落盘后可在重启时读取', async () => {
     const stateDir = mkdtempSync(path.join(tmpdir(), 'qn-claude-models-'))
     const h = harness({ stateDir })
     const restarted = harness({ stateDir })
     const models = (msg: { result?: unknown }) => (msg.result as Json).data as Json[]
     try {
+      const cacheDir = path.join(stateDir, 'model-list')
+      mkdirSync(cacheDir)
+      writeFileSync(path.join(cacheDir, 'claude.json'), JSON.stringify({
+        '': { data: [{ id: 'sonnet', model: 'sonnet', displayName: 'claude-sonnet-test (Sonnet)' }], nextCursor: null },
+      }))
       await h.bridge.open({})
+      request(h, 'before', 'model/list')
+      expect(models(await response(h, 'before'))[0]).toMatchObject({ model: 'default', displayName: '账号默认' })
+      expect(h.queries).toHaveLength(0)
+
       request(h, 'turn', 'turn/start', { threadId: 'old-1', input: [{ type: 'text', text: '开始', text_elements: [] }] })
       await response(h, 'turn')
       Object.assign(h.queries[0]!, { supportedModels: async () => [{
@@ -267,7 +276,7 @@ describe('ClaudeBridge 端到端（假 query 工厂）', () => {
       }] })
       request(h, 'live', 'model/list')
       const live = models(await response(h, 'live'))
-      expect(live).toMatchObject([{ id: 'sonnet', model: 'sonnet', displayName: 'claude-sonnet-test (Sonnet)' }])
+      expect(live).toMatchObject([{ id: 'sonnet', model: 'sonnet', displayName: 'Sonnet', resolvedModel: 'claude-sonnet-test' }])
 
       await restarted.bridge.open({})
       request(restarted, 'cached', 'model/list')

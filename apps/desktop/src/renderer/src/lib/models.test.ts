@@ -65,6 +65,11 @@ describe('filterModels', () => {
     expect(filterModels(models, 'legacy').map((m) => m.id)).toEqual(['old'])
     expect(filterModels(models, 'ASTRA').map((m) => m.id)).toEqual(['astra'])
   })
+
+  it('可按解析后的完整 ID 搜索 Claude 别名，展示 SDK 名称', () => {
+    const claude = toModelOptions([{ model: 'opus', displayName: 'Opus 5.5', resolvedModel: 'claude-opus-5-5' }])
+    expect(filterModels(claude, 'claude-opus-5-5')).toMatchObject([{ model: 'opus', displayName: 'Opus 5.5' }])
+  })
 })
 
 describe('effortLabel / fastTier', () => {

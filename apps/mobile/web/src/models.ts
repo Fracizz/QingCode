@@ -5,6 +5,7 @@ import type { AgentKind } from './types'
 export type ModelOption = {
   id: string
   model: string
+  resolvedModel?: string
   displayName: string
   description: string
   hidden: boolean
@@ -41,6 +42,7 @@ export function toModelOptions(raw: unknown): ModelOption[] {
     if (!isRecord(entry)) continue
     const model = text(entry.model) || text(entry.id)
     if (!model) continue
+    const resolvedModel = text(entry.resolvedModel)
     const efforts = Array.isArray(entry.supportedReasoningEfforts)
       ? entry.supportedReasoningEfforts
           .filter(isRecord)
@@ -56,6 +58,7 @@ export function toModelOptions(raw: unknown): ModelOption[] {
     options.push({
       id: text(entry.id) || model,
       model,
+      ...(resolvedModel ? { resolvedModel } : {}),
       displayName: text(entry.displayName) || model,
       description: text(entry.description),
       hidden: entry.hidden === true,
@@ -77,7 +80,8 @@ export function visibleModels(models: readonly ModelOption[], selected?: string 
   const term = query.trim().toLowerCase()
   if (!term) return visible
   return visible.filter((model) =>
-    [translateMessage(model.displayName), model.model, model.description, localizeModelDescription(model.description)].some((value) => value.toLowerCase().includes(term)),
+    [translateMessage(model.displayName), model.model, model.resolvedModel, model.description, localizeModelDescription(model.description)]
+      .some((value) => value?.toLowerCase().includes(term)),
   )
 }
 

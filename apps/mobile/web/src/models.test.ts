@@ -68,6 +68,11 @@ describe('model/list 归一化与选择', () => {
     expect(visibleModels(models, 'gpt-hidden', 'hidden').map((item) => item.model)).toEqual(['gpt-hidden'])
   })
 
+  it('可按解析后的完整 ID 搜索 Claude 别名，展示 SDK 名称', () => {
+    const claude = toModelOptions([{ model: 'opus', displayName: 'Opus 5.5', resolvedModel: 'claude-opus-5-5' }])
+    expect(visibleModels(claude, null, 'claude-opus-5-5')).toMatchObject([{ model: 'opus', displayName: 'Opus 5.5' }])
+  })
+
   it('换模型时清掉新模型不支持的强度', () => {
     expect(pickModel(models, { model: 'gpt-big', effort: 'high', fast: false }, 'gpt-small')).toEqual({
       model: 'gpt-small',

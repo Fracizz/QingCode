@@ -164,6 +164,8 @@ interface PendingApproval {
 }
 
 const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60 * 1000
+// 旧缓存的显示名已拼入模型 ID，新格式保存 SDK 原名和独立的 ID。
+const MODEL_CACHE_FORMAT_VERSION = 2
 
 let sdkPromise: Promise<ClaudeDeps> | null = null
 
@@ -259,7 +261,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     this.steerHistory = new SteerHistoryStore(options.stateDir, 'claude', parseClaudeSteer, (msg) => this.hub.log(msg))
     this.archives = new ArchiveStore(options.stateDir, 'claude', (msg) => this.hub.log(msg))
     this.contextWindows = new ContextWindowStore(options.stateDir, (msg) => this.hub.log(msg))
-    this.modelCache = new ModelCache(options.stateDir, 'claude', (msg) => this.hub.log(msg))
+    this.modelCache = new ModelCache(options.stateDir, 'claude', (msg) => this.hub.log(msg), MODEL_CACHE_FORMAT_VERSION)
   }
 
   protected async openAgent(options: AgentOpenOptions): Promise<{

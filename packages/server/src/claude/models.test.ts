@@ -92,6 +92,19 @@ describe('supportedModels() 结果映射', () => {
     expect((rows[2]?.supportedReasoningEfforts as unknown[]) ?? []).toHaveLength(CLAUDE_EFFORTS.length)
   })
 
+  it('保留 SDK 的原始名称和别名，完整模型 ID 单独返回', () => {
+    const rows = data(supportedModelList([
+      { value: 'default', displayName: 'Default (recommended)', resolvedModel: 'claude-opus-5-5' },
+      { value: 'opus', displayName: 'Opus 5.5', resolvedModel: 'claude-opus-5-5' },
+      { value: 'claude-fable-5-1', displayName: 'Fable 5.1' },
+    ]))
+    expect(rows.map(({ model, displayName, resolvedModel, isDefault }) => ({ model, displayName, resolvedModel, isDefault }))).toEqual([
+      { model: 'default', displayName: 'Default (recommended)', resolvedModel: 'claude-opus-5-5', isDefault: true },
+      { model: 'opus', displayName: 'Opus 5.5', resolvedModel: 'claude-opus-5-5', isDefault: false },
+      { model: 'claude-fable-5-1', displayName: 'Fable 5.1', resolvedModel: undefined, isDefault: false },
+    ])
+  })
+
   it('没有 default 时首项为默认；空表/坏数据返回 null 让调用方回退别名', () => {
     const rows = data(supportedModelList([null, { value: 'sonnet', displayName: 'Sonnet' }, { value: 'opus' }]))
     expect(rows).toHaveLength(2)
