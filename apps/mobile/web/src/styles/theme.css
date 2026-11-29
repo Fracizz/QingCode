@@ -53,6 +53,9 @@
   --color-qn-glow-amber: #dfa25f;
   --color-qn-glow-gold: #f3c978;
   --color-qn-glow-ember: #e2805f;
+  /* 左上角 Q 环：品牌青做光边，浅青做日冕。 */
+  --color-qn-glow-qing: #4ecdb5;
+  --color-qn-glow-mist: #9fe6d8;
   --color-qn-splash-tile: #0e0f11;
   --color-qn-splash-mark: #4ecdb5;
   --color-qn-splash-cursor: #ffffff;
