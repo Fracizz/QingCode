@@ -16,7 +16,8 @@
   --color-qn-control: #3e3f43;
   --color-qn-control-active: color-mix(in srgb, var(--color-qn-bg) 20%, var(--color-qn-control));
   --color-qn-control-danger: #ffac9e;
-  --color-qn-nav-selected: #353535;
+  /* 底部导航选中胶囊：品牌青浅调，比中性灰更能和普通卡片区分。 */
+  --color-qn-nav-selected: color-mix(in srgb, var(--color-qn-accent) 16%, var(--color-qn-panel));
   /* 微青的胶囊底色与聊天表面区分，告警色按胶囊上的对比度取值。 */
   --color-qn-status-dock: #394341;
   --color-qn-status-dock-warn: var(--color-qn-warn);
