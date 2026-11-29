@@ -120,7 +120,12 @@ export function App() {
 
   return (
     <div className="qn-app">
-      {showGlow && <div className="qn-glow" data-state={glow} data-page={showConnections ? 'hero' : 'ambient'} aria-hidden />}
+      {showGlow && (
+        <>
+          <div className="qn-glow-cool" data-state={glow} data-page={showConnections ? 'hero' : 'ambient'} aria-hidden />
+          <div className="qn-glow" data-state={glow} data-page={showConnections ? 'hero' : 'ambient'} aria-hidden />
+        </>
+      )}
       {connectionWarning && page !== 'form' && (
         <div className="qn-app-banner shrink-0 border-b border-qn-border bg-qn-panel px-3 pt-2" role="status">
           <Note message={connectionWarning} tone="warn" />

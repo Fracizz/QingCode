@@ -99,6 +99,9 @@
   --color-qn-glow-amber: #f0974a;
   --color-qn-glow-gold: #f2b640;
   --color-qn-glow-ember: #ee7f58;
+  /* 品牌青 #00584b 在白底上发脏，Q 环改用更亮的青。 */
+  --color-qn-glow-qing: #1fae95;
+  --color-qn-glow-mist: #5fd0bb;
   --color-qn-danger: #a02725;
   --color-qn-ok: #20633a;
   --color-qn-warn: #785016;
