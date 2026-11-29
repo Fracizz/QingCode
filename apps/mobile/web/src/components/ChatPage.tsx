@@ -1,4 +1,4 @@
-import { ArrowDown, ChevronDown, Copy, Ellipsis, FolderOpen, ListChecks, MessageCirclePlus, Play, Plug, UsersRound } from 'lucide-react'
+import { ArrowDown, Bot, ChevronDown, Copy, Ellipsis, FolderOpen, ListChecks, MessageCirclePlus, Play, Plug } from 'lucide-react'
 import { AGENT_CAPABILITIES, asyncQuestionReply, availablePromptSuggestion, branchPoint, canReviseMessage, chatCommands, chatCommandUnavailable, collectSubagents, includeWorkSummary, interruptTurnIdOf, mergeSlashCommands, parseAsyncQuestionReply, planApproval, readConversationDirectory, readConversationMarkdown, resolveAccessMode, sessionAccessOptions, sessionStatus, sessionStatusLabels, revisionNote, turnOpeningMessages, turnSteerBlock, type ChatCommandId, type ItemView, type UserInput, t, translateMessage } from '@qn/codex-client'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { agentLabel, agentPlaceholder, sessionKey } from '../agents'
@@ -57,7 +57,10 @@ export function ChatPage() {
   const planReturn = useApp(selectedPlanReturn)
   const models =useApp((s) => s.models[key]?.models)
   const prefsTable = useApp((s) => s.modelPrefs)
-  const savedConfig = useApp((s) => selectedThreadId ? s.sessions[key]?.state.threads[selectedThreadId]?.savedConfig : undefined)
+  const savedConfig = useApp((s) => {
+    const thread = selectedThreadId ? s.sessions[key]?.state.threads[selectedThreadId] : undefined
+    return thread?.lastTurnConfig ?? thread?.savedConfig
+  })
   const modelPrefs = useMemo(() => prefsFor(prefsTable, selectedAgent, key, selectedThreadId, models, savedConfig),
     [prefsTable, selectedAgent, key, selectedThreadId, models, savedConfig])
   const threads = useApp((s) => s.threads)
@@ -352,7 +355,7 @@ export function ChatPage() {
   // 状态胶囊折叠时，也可直接从顶栏“⋯”菜单查看子代理与任务清单。
   const dockActions = [
     ...copyActions,
-    ...(subagents.length ? [{ icon: UsersRound, label: `${t('子代理')} · ${subagents.length}`, onClick: () => changeDockSheet('subagents') }] : []),
+    ...(subagents.length ? [{ icon: Bot, label: `${t('子代理')} · ${subagents.length}`, onClick: () => changeDockSheet('subagents') }] : []),
     ...(view?.plan?.steps.length ? [{ icon: ListChecks, label: planLabel(view.plan), onClick: () => changeDockSheet('plan') }] : []),
     ...(mcpRpc ? [{ icon: Plug, label: t('MCP 服务状态'), onClick: () => setMcpOpen(chatKey) }] : []),
   ]

@@ -1,11 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
+import type { MobileTerminalMethod } from '@qn/protocol'
 import { RouterError } from '../router'
 import { mobileProject } from './projectAccess'
-
-export const MOBILE_TERMINAL_METHODS = new Set([
-  'mobile.term.list', 'mobile.term.open', 'mobile.term.attach', 'mobile.term.detach',
-  'mobile.term.write', 'mobile.term.resize', 'mobile.term.close',
-])
 
 type RecordValue = Record<string, unknown>
 const isRecord = (value: unknown): value is RecordValue => typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -63,7 +59,7 @@ export class MobileTerminals {
     }
   }
 
-  async run(invoke: Invoke, deviceId: string, method: string, raw: unknown): Promise<unknown> {
+  async run(invoke: Invoke, deviceId: string, method: MobileTerminalMethod, raw: unknown): Promise<unknown> {
     if (!this.enabled) throw new RouterError('terminal_disabled', '请在电脑的手机连接设置中启用手机终端')
     const revision = this.revision
     const project = await mobileProject(invoke, raw)

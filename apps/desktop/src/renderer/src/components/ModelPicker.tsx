@@ -45,7 +45,7 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
   const hasClaudeTurn = useCodex((s) => agent === 'claude' && threadId !== null &&
     s.sessions[key]?.state.threads[threadId]?.turns?.some((turn) => turn.outcome !== undefined) === true)
   const list = useModels((s) => s.lists[key])
-  // 每个会话各自记模型与强度；草稿（threadId 为 null）读写的是新会话默认。
+  // 草稿从最近一次发送的配置开始，手动改选只影响当前草稿或会话。
   const prefs = useModels((s) => prefsFor(s, targetId, agent, threadId))
   const load = useModels((s) => s.load)
   const setPrefs = useModels((s) => s.setPrefs)
@@ -59,7 +59,10 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
   const updateSettings = useSettings((s) => s.update)
   const searchRef = useRef<HTMLInputElement>(null)
 
-  const savedConfig = useCodex((s) => threadId ? s.sessions[key]?.state?.threads[threadId]?.savedConfig : undefined)
+  const savedConfig = useCodex((s) => {
+    const thread = threadId ? s.sessions[key]?.state?.threads[threadId] : undefined
+    return thread?.lastTurnConfig ?? thread?.savedConfig
+  })
   const seedFromHistory = useModels((s) => s.seedFromHistory)
   const scope = { targetId, threadId, saved: savedConfig }
   // 打开历史会话后，本机没记录就沿用该会话上次用的模型与强度，而不是最近一次在别处的选择。
@@ -237,7 +240,7 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
             {selection.model.efforts.length > 0 && (
               <div className="flex items-center justify-between gap-3">
                 <span className="shrink-0 text-ui text-qn-muted">{t('推理强度')}</span>
-                <div className="flex flex-wrap justify-end gap-1" role="radiogroup" aria-label={t('推理强度')}>
+                <div className="qn-segment flex flex-wrap justify-end gap-1" role="radiogroup" aria-label={t('推理强度')}>
                   {selection.model.efforts.map((effort) => {
                     const active = effort.value === selection.effort
                     const button = (
@@ -246,10 +249,7 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
                         type="button"
                         role="radio"
                         aria-checked={active}
-                        className={cn(
-                          'h-8 rounded-lg px-2.5 text-ui outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover',
-                          active ? 'qn-model-effort-selected font-semibold text-qn-text' : 'text-qn-muted hover:bg-qn-hover hover:text-qn-text',
-                        )}
+                        className="h-8 flex-1 whitespace-nowrap px-2.5 text-ui"
                         onClick={() => setPrefs(agent, { effort: effort.value }, scope)}
                       >
                         {effortLabel(effort.value)}

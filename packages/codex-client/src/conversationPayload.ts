@@ -1,0 +1,94 @@
+import type { RequestId } from './codex-types'
+
+export type JsonRecord = Record<string, unknown>
+
+function isRecord(value: unknown): value is JsonRecord {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+export function asRecord(value: unknown): JsonRecord | null {
+  return isRecord(value) ? value : null
+}
+
+export function scalarText(value: unknown): string {
+  if (typeof value === 'string') return value
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  return ''
+}
+
+export function idValue(value: unknown): string {
+  return typeof value === 'string' ? value : typeof value === 'number' ? String(value) : ''
+}
+
+export function asRequestId(value: unknown): RequestId | null {
+  return typeof value === 'string' || typeof value === 'number' ? value : null
+}
+
+export function indexValue(value: unknown, fallback = 0): number {
+  const candidate = typeof value === 'number' ? value : Number(value)
+  return Number.isInteger(candidate) && candidate >= 0 ? candidate : fallback
+}
+
+export function optionalNumber(value: unknown): number | null | undefined {
+  return typeof value === 'number' ? value : value === null ? null : undefined
+}
+
+export function safeStringify(value: unknown): string {
+  try {
+    return JSON.stringify(value) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+export function arrayOf(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : []
+}
+
+export function threadIdFrom(params: JsonRecord): string {
+  const nested = asRecord(params.thread)
+  return (
+    idValue(params.threadId) ||
+    idValue(nested?.id) ||
+    idValue(params.conversationId) ||
+    idValue(params.sessionId)
+  )
+}
+
+export function turnIdFrom(params: JsonRecord): string {
+  const nested = asRecord(params.turn)
+  return idValue(params.turnId) || idValue(nested?.id)
+}
+
+// clientId 标识同一次用户提交，实时事件和历史条目的原始 id 可能不同。
+export function userMessageClientId(item: JsonRecord | null): string {
+  return item?.type === 'userMessage' && typeof item.clientId === 'string' ? item.clientId : ''
+}
+
+export function itemIdFrom(params: JsonRecord): string {
+  const item = asRecord(params.item)
+  return (
+    userMessageClientId(item) ||
+    idValue(params.itemId) ||
+    idValue(item?.id) ||
+    idValue(params.callId) ||
+    idValue(params.approvalId)
+  )
+}
+
+export function commandText(value: unknown): string {
+  if (typeof value === 'string') return value
+  if (Array.isArray(value)) return value.map(scalarText).filter(Boolean).join(' ')
+  return ''
+}
+
+export function positive(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null
+}
+
+export function errorText(value: unknown): string | undefined {
+  if (typeof value === 'string') return value || undefined
+  const record = asRecord(value)
+  if (!record) return undefined
+  return scalarText(record.message) || undefined
+}

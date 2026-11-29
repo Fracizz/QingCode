@@ -146,14 +146,15 @@ describe('splitUserText', () => {
     expect(splitUserText(text)).toEqual({
       text: '看下这个',
       files: ['/tmp/a.log', 'C:\\x\\b c.txt'],
+      fileRefs: [{ name: 'a.log', path: '/tmp/a.log' }, { name: 'b c.txt', path: 'C:\\x\\b c.txt' }],
       skills: ['review', 'deploy'],
       images: [],
     })
   })
 
   it('普通文字原样返回', () => {
-    expect(splitUserText('你好 /tmp 路径')).toEqual({ text: '你好 /tmp 路径', files: [], skills: [], images: [] })
-    expect(splitUserText('/commit-push')).toEqual({ text: '', files: [], skills: ['commit-push'], images: [] })
+    expect(splitUserText('你好 /tmp 路径')).toEqual({ text: '你好 /tmp 路径', files: [], fileRefs: [], skills: [], images: [] })
+    expect(splitUserText('/commit-push')).toEqual({ text: '', files: [], fileRefs: [], skills: ['commit-push'], images: [] })
   })
 
   it('拆出附图编号与附件说明，编辑时两段都保留', () => {
@@ -162,6 +163,7 @@ describe('splitUserText', () => {
     expect(splitUserText(original)).toEqual({
       text: '对比 [a.png] 和 [a-2.png]',
       files: ['/t/x.log'],
+      fileRefs: [{ name: 'x.log', path: '/t/x.log' }],
       skills: [],
       images: ['a.png', 'a-2.png'],
     })

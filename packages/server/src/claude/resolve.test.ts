@@ -1,6 +1,6 @@
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { AgentHostError } from '../codexHost'
+import { AgentHostError } from '../agentHost'
 import { claudeCandidates, resolveClaudeExecutable } from './resolve'
 
 describe('claude 可执行文件解析', () => {

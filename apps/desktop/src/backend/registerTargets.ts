@@ -12,7 +12,7 @@ import { registerPluginMethods } from './registerPlugins'
 import { redactToken } from './remoteCommands'
 import { RouterError, type BackendRouter } from './router'
 import { validateTargetInput } from './targetInput'
-import { readTargets, setSshDirect, writeTargets } from './targetStore'
+import { readTargets, setSshDirect, withTargetMutation } from './targetStore'
 import { scheduleProjectMutation } from './scheduleProjects'
 import { TargetManager } from './targets'
 import type { BackendEmit, RemoteServerCommand, TargetCredentials } from './types'
@@ -138,35 +138,35 @@ export function registerTargetMethods(router: BackendRouter): void {
     const code = typeof granted?.code === 'string' ? decodeDirectCode(granted.code) : null
     const grantId = typeof granted?.grantId === 'string' ? granted.grantId : ''
     if (!code || !grantId) throw new RouterError('connect_failed', '远端未返回有效的直连授权')
-    const updated = setSshDirect(await readTargets(backendConfig.userData), id, {
-      host: dialHost,
-      port: code.port,
-      fingerprint: code.fingerprint,
-      grantId,
-    })
     const revoke = (idToRevoke: string) => manager.remoteServer(target, credentials, [['direct', 'revoke', '--id', idToRevoke]])
       .catch(() => undefined)
-    if (!updated) {
-      void revoke(grantId)
-      throw new RouterError('not_found', `目标 ${id} 不存在`)
-    }
+    let updated: SshTarget
     try {
-      const previousToken = await manager.setDirectToken(id, code.token)
-      try {
-        await writeTargets(backendConfig.userData, updated.targets)
-      } catch (err) {
-        await manager.setDirectToken(id, previousToken).catch(() => undefined)
-        throw err
-      }
+      updated = await withTargetMutation(backendConfig.userData, async (targets, write) => {
+        const previous = targets.find((item) => item.id === id)
+        const next = setSshDirect(targets, id, {
+          host: dialHost, port: code.port, fingerprint: code.fingerprint, grantId,
+        })
+        if (!next) throw new RouterError('not_found', `目标 ${id} 不存在`)
+        const previousToken = await manager.setDirectToken(id, code.token)
+        try {
+          await write(next.targets)
+        } catch (err) {
+          await manager.setDirectToken(id, previousToken).catch(() => undefined)
+          throw err
+        }
+        manager.updateTarget(next.target)
+        // 新授权落盘后再撤销旧授权，保存失败时旧授权仍可用。
+        const previousGrant = previous?.kind === 'ssh' ? previous.direct?.grantId : undefined
+        if (previousGrant && previousGrant !== grantId) void revoke(previousGrant)
+        return next.target
+      })
     } catch (err) {
       void revoke(grantId)
+      if (err instanceof RouterError && err.code === 'not_found') throw err
       throw connectFailed(err)
     }
-    manager.updateTarget(updated.target)
-    // 新授权落盘后再撤销旧授权，保存失败时旧授权仍可用。
-    const previousGrant = target.direct?.grantId
-    if (previousGrant && previousGrant !== grantId) void revoke(previousGrant)
-    return updated.target
+    return updated
   })
 
   router.register('target.disableDirect', async (params) => {
@@ -185,13 +185,18 @@ export function registerTargetMethods(router: BackendRouter): void {
         if (!message.includes('授权不存在')) throw connectFailed(err)
       }
     }
-    // 授权已撤销，凭据存储不可用时仍要清除本地直连配置。
-    await manager.setDirectToken(id, undefined).catch(() => undefined)
-    const updated = setSshDirect(await readTargets(backendConfig.userData), id, undefined)
-    if (!updated) throw new RouterError('not_found', `目标 ${id} 不存在`)
-    await writeTargets(backendConfig.userData, updated.targets)
-    manager.updateTarget(updated.target)
-    return updated.target
+    return withTargetMutation(backendConfig.userData, async (targets, write) => {
+      const current = targets.find((item) => item.id === id)
+      if (current?.kind !== 'ssh') throw new RouterError('not_found', `目标 ${id} 不存在`)
+      // SSH 撤销期间可能刚开启了新的授权，只清除本次撤销的授权。
+      if (current.direct?.grantId !== grantId) return current
+      const updated = setSshDirect(targets, id, undefined)!
+      // 授权已撤销，凭据存储不可用时仍要清除本地直连配置。
+      await manager.setDirectToken(id, undefined).catch(() => undefined)
+      await write(updated.targets)
+      manager.updateTarget(updated.target)
+      return updated.target
+    })
   })
 
   router.register('target.disconnect', (params) => {

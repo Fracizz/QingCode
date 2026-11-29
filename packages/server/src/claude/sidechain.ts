@@ -2,7 +2,7 @@
  * 子代理内部消息（带 parent_tool_use_id）归到主对话里发起它的 Agent 卡片（纯函数）。
  * 卡片按会话保留：后台子代理在发起轮次结束后仍会继续发消息。更新时返回新对象。
  */
-import { asRecord, scalarText, summarizeInput, type Json, type V2Item } from './v2'
+import { asRecord, scalarText, summarizeInput, type Json, type V2Item } from '../agentV2'
 
 export interface SubagentActivity {
   /** 子代理内部工具调用的 tool_use id。 */

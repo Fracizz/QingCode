@@ -2,12 +2,14 @@ import {
   planProgress, subagentStatusTone, t,
   type CodexRpcLike, type ItemView, type PlanView, type SubagentEntry, type ThreadView,
 } from '@qn/codex-client'
-import { Activity, ListChecks, UsersRound, type LucideIcon } from 'lucide-react'
+import { Bot, Layers, ListChecks, type LucideIcon } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { BackgroundTaskList, useBackgroundTasks } from './BackgroundTasks'
+import { Markdown } from './MessageItem'
 import { PlanSteps } from './PlanPanel'
 import { SubagentDialog } from './SubagentDetails'
 import { Dialog } from './ui'
+import { useStatusDockDrag } from './useStatusDockDrag'
 
 export type DockSheet = 'subagents' | 'plan' | 'tasks'
 
@@ -122,7 +124,7 @@ export function StatusDock({ sheet, onSheetChange, scrollRef, plan, running, sub
   if (subagents.length) {
     const tone = failed.length ? 'danger' : active.some((entry) => subagentStatusTone(entry.status) === 'warn') ? 'warn'
       : active.length ? 'accent' : 'plain'
-    entries.push({ sheet: 'subagents', icon: UsersRound, label: t('子代理'),
+    entries.push({ sheet: 'subagents', icon: Bot, label: t('子代理'),
       caption: failed.length || active.length || subagents.length, tone })
   }
   if (progress && progress.done < progress.total && (running || seenPlan !== planKey)) {
@@ -130,8 +132,9 @@ export function StatusDock({ sheet, onSheetChange, scrollRef, plan, running, sub
       tone: running ? 'accent' : 'plain' })
   }
   if (tasks.length) {
-    entries.push({ sheet: 'tasks', icon: Activity, label: t('后台任务（{count}）', { count: tasks.length }), caption: tasks.length, tone: 'accent' })
+    entries.push({ sheet: 'tasks', icon: Layers, label: t('后台任务（{count}）', { count: tasks.length }), caption: tasks.length, tone: 'accent' })
   }
+  const { dragging, position, handlers } = useStatusDockDrag(entries.length > 0)
 
   // 出现新的一类或新的告警时展开给用户看一眼；进度数字变化不打扰。
   const signals = entries.map((entry) => `${entry.sheet}${urgent(entry) ? '!' : ''}`).join()
@@ -142,10 +145,10 @@ export function StatusDock({ sheet, onSheetChange, scrollRef, plan, running, sub
     knownSignals.current = next
   }, [signals])
   useEffect(() => {
-    if (!expanded || sheet) return
+    if (!expanded || sheet || dragging) return
     const timer = setTimeout(collapse, DOCK_COLLAPSE_MS)
     return () => clearTimeout(timer)
-  }, [expanded, sheet, signals, collapse])
+  }, [expanded, sheet, dragging, signals, collapse])
 
   // 收回动画期间继续显示最后一批图标，不让胶囊先变空再滑走。
   const last = useRef<DockEntry[]>([])
@@ -158,15 +161,16 @@ export function StatusDock({ sheet, onSheetChange, scrollRef, plan, running, sub
   return (
     <>
       {primary && (
-        <div className="qn-status-dock" role="group" aria-label={t('会话状态')} data-state={entries.length ? 'open' : 'closed'}
-          data-collapsed={collapsed || undefined} data-tucked={tucked || undefined}>
+        <div {...handlers} className="qn-status-dock" role="group" aria-label={t('会话状态')} data-state={entries.length ? 'open' : 'closed'}
+          style={position ?? undefined} data-dragging={dragging || undefined}
+          data-collapsed={collapsed || undefined} data-tucked={(tucked && !position && !dragging) || undefined}>
           {collapsed
             ? <DockButton entry={primary} collapsed onClick={() => setExpanded(true)} />
             : shown.map((entry) => <DockButton key={entry.sheet} entry={entry} onClick={() => onSheetChange(entry.sheet)} />)}
         </div>
       )}
       {sheet === 'subagents' && (
-        <SubagentDialog entries={subagents} threads={threads} rpc={rpc} renderItem={renderItem} onClose={close} />
+        <SubagentDialog entries={subagents} threads={threads} rpc={rpc} Markdown={Markdown} renderItem={renderItem} onClose={close} />
       )}
       {sheet === 'plan' && plan && progress && (
         <Dialog title={planLabel(plan)} onClose={close}>

@@ -27,7 +27,7 @@ export function ZoomableImage({ src, alt, className, imageRef, allowOriginalSize
   const toolbar = (
     // 工具栏紧贴图片下方；sticky 让放大滚动时它仍停在可视区内，也不会压到窗口右上角的系统按钮。
     <div className="sticky inset-x-0 bottom-0 flex shrink-0 items-center justify-center gap-2 whitespace-nowrap">
-      <div role="group" aria-label={t('图片缩放')} className="flex items-center gap-1 rounded-lg border border-qn-border bg-qn-panel px-1 shadow-lg">
+      <div role="group" aria-label={t('图片缩放')} className="flex items-center gap-1 rounded-lg bg-qn-panel px-1 shadow-lg">
         <IconButton label={t('缩小')} tooltip={false} title={t('缩小')} disabled={step === 0}
           onClick={() => setStep((value) => Math.max(0, value - 1))}>
           <Minus size={16} aria-hidden />

@@ -131,7 +131,7 @@ export function PendingThreadRow({ title }: { title: string }) {
     <div
       role="status"
       aria-busy="true"
-      className="flex min-h-8 w-full cursor-default items-center gap-(--qn-tree-row-inset) rounded-lg bg-qn-active pl-(--qn-tree-row-inset) pr-2 text-[length:var(--qn-session-font-size)] leading-tight text-qn-text"
+      className="flex min-h-8 w-full cursor-default items-center gap-(--qn-tree-row-inset) rounded-lg bg-qn-nav-selected pl-(--qn-tree-row-inset) pr-2 text-[length:var(--qn-session-font-size)] leading-tight text-qn-text"
     >
       <ThreadStatusIcon status="opening" label={t('正在创建会话')} />
       <span className="min-w-0 flex-1 truncate py-px">{title}</span>
@@ -245,7 +245,7 @@ export const ThreadRow = memo(function ThreadRow({
         <ContextMenu.Trigger asChild>
           <div
             className={`group flex min-h-8 w-full cursor-default items-center gap-(--qn-tree-row-inset) rounded-lg pl-(--qn-tree-row-inset) pr-2 text-[length:var(--qn-session-font-size)] leading-tight data-[state=open]:bg-qn-hover ${
-              current ? 'bg-qn-active text-qn-text' : 'text-qn-text/80 hover:bg-qn-hover hover:text-qn-text'
+              current ? 'bg-qn-nav-selected font-semibold text-qn-text' : 'text-qn-text/80 hover:bg-qn-hover hover:text-qn-text'
             }`}
             onClick={(event) => {
               if (event.currentTarget.contains(event.target as Node)) open()

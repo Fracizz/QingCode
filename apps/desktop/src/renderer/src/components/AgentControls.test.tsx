@@ -6,6 +6,7 @@ import type { ApprovalView, FileRewindResult } from '@qn/codex-client'
 import { ApprovalCard } from './ApprovalCard'
 import { PlanPanel } from './PlanPanel'
 import { RewindDialog } from './RewindDialog'
+import { UserInputCard } from './UserInputCard'
 
 const rewind = vi.hoisted(() => vi.fn<(chat: unknown, turnId: string, dryRun: boolean) => Promise<FileRewindResult>>())
 
@@ -37,6 +38,21 @@ afterEach(async () => {
 })
 
 const button = (label: string) => Array.from(host.querySelectorAll('button')).find((item) => item.textContent === label)
+
+it.each([
+  ['行内编号', '范围： ① 接入； ② 上报。'],
+  ['原有换行', '范围：\n  ① 接入； ② 上报。\n\n确认吗？'],
+])('提问卡片按原文显示%s', async (_name, question) => {
+  const approval: ApprovalView = {
+    requestId: 'a', threadId: 't', kind: 'other', title: '提问', detail: question,
+    method: 'item/tool/requestUserInput', raw: {},
+    questions: [{ id: 'q', header: '', question, isOther: true, isSecret: false, multiSelect: false, options: [] }],
+  }
+  await act(() => root.render(<UserInputCard approval={approval} onSubmit={vi.fn()} />))
+  const legend = host.querySelector('legend')
+  expect(legend?.textContent).toBe(question)
+  expect(legend?.classList.contains('whitespace-pre-wrap')).toBe(true)
+})
 
 describe('计划审批卡', () => {
   const approval = {

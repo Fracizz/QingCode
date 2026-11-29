@@ -15,7 +15,7 @@ import {
   type AgentHost,
   type AgentHostHub,
   type AgentOpenOptions,
-} from '../codexHost'
+} from '../agentHost'
 import { redact } from '../log'
 import { ArchiveStore } from '../archiveStore'
 import { SteerHistoryStore } from '../steerHistory'
@@ -26,8 +26,8 @@ import { ContextWindowStore, resultModelWindow } from './contextWindows'
 import { ModelCache } from '../agentModelCache'
 import { lastContextUsage, lastReplyModel, parseClaudeSteer, sessionInfoToMeta, sessionMessagesToThread, threadListResponse, type ClaudeSteerHistory } from './history'
 import { backgroundTaskList, rewindResponse, slashCommandList, type BackgroundTask, type RewindResponse } from './controls'
-import { HistoryPageCache, listHistoryItems, listHistoryTurns } from './historyPages'
-import { BridgeRpcError } from './errors'
+import { HistoryPageCache, listHistoryItems, listHistoryTurns } from '../historyPages'
+import { AgentRpcError } from '../agentRpcError'
 import { liveItems, emptyMapState, finishPendingItems, mapSdkMessage, nextTurnState, type MapState } from './items'
 import { sidechainItemId, withActivity } from './sidechain'
 import { withdrawMessages } from './withdraw'
@@ -51,24 +51,20 @@ import { buildElicitationRequest, elicitationResult } from './elicitation'
 import { resolveClaudeExecutable, type ClaudeExecutable } from './resolve'
 import { readVersionAsync } from '../versionProbe'
 import {
-  activeSdkWindows,
   asRecord,
-  buildThread,
-  CLAUDE_SDK_WINDOWS_LIMIT_ID,
   buildTurn,
-  emptyRateLimitsResponse,
   finite,
   isRecord,
   itemCompleted,
-  nextSdkWindowReset,
-  rateLimitSnapshot,
   scalarText,
   userMessageContentItem,
   type Json,
   type SessionMeta,
   type V2Item,
   type V2Notification,
-} from './v2'
+} from '../agentV2'
+import { activeSdkWindows, CLAUDE_SDK_WINDOWS_LIMIT_ID, emptyRateLimitsResponse, nextSdkWindowReset, rateLimitSnapshot } from './rateLimits'
+import { buildClaudeThread } from './thread'
 
 export interface QueryLike extends AsyncIterable<unknown> {
   interrupt(): Promise<unknown>
@@ -471,7 +467,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       const result = await this.handleRequest(method, params, this.currentScope())
       this.emit({ id, result })
     } catch (err) {
-      const code = err instanceof BridgeRpcError ? err.code : -32603
+      const code = err instanceof AgentRpcError ? err.code : -32603
       const message = describe(err)
       this.hub.log(`claude ${method} 失败: ${redact(message)}`) // i18n-ignore: 仅进日志
       this.emit({ id, error: { code, message } })
@@ -495,8 +491,8 @@ export class ClaudeBridge extends JsonRpcAgentHost {
         const threadId = scalarText(params.threadId)
         const session = scope.sessions.get(threadId)
         if (!session) return { status: 'notLoaded' }
-        if (!session.meta.ephemeral) throw new BridgeRpcError(-32602, '仅可结束临时会话')
-        if (session.turnId || session.preparingTurn) throw new BridgeRpcError(-32602, '请先停止当前轮次')
+        if (!session.meta.ephemeral) throw new AgentRpcError(-32602, '仅可结束临时会话')
+        if (session.turnId || session.preparingTurn) throw new AgentRpcError(-32602, '请先停止当前轮次')
         this.closeQuery(session)
         this.forgetTemporary(session)
         return { status: 'unsubscribed' }
@@ -527,7 +523,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       case 'thread/archive':
       case 'thread/unarchive': {
         const threadId = scalarText(params.threadId)
-        if (!threadId) throw new BridgeRpcError(-32602, 'threadId 不能为空')
+        if (!threadId) throw new AgentRpcError(-32602, 'threadId 不能为空')
         const archive = method === 'thread/archive'
         // 广播与 Codex 同名的通知，同一目标上的电脑和手机都据此移出或恢复列表。
         if (this.archives.set(threadId, archive)) {
@@ -544,7 +540,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
         const ephemeral = params.ephemeral === true
         const settings = parseOverrides(params, NO_OVERRIDES)
         const meta: SessionMeta = { id, cwd: cwd || process.cwd(), preview: '', ephemeral }
-        const thread = buildThread(meta, [], threadModelConfig(settings))
+        const thread = buildClaudeThread(meta, [], threadModelConfig(settings))
         scope.sessions.set(id, makeSession(scope, meta, false, settings))
         scope.metas.set(id, meta)
         this.notify({ method: 'thread/started', params: { thread } })
@@ -557,7 +553,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       case 'thread/turns/list':
       case 'thread/items/list': {
         const threadId = scalarText(params.threadId)
-        if (!threadId) throw new BridgeRpcError(-32602, 'threadId 不能为空')
+        if (!threadId) throw new AgentRpcError(-32602, 'threadId 不能为空')
         const session = await this.sessionFor(scope, threadId, cwd)
         const metadataOnly = (method === 'thread/resume' && params.excludeTurns === true)
           || (method === 'thread/read' && params.includeTurns === false)
@@ -600,7 +596,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
           if (!session.settings.model && session.historyModel === undefined && !session.meta.ephemeral) {
             await scope.historyPages.read(threadId, false, load, true).catch(() => undefined)
           }
-          return { thread: { ...buildThread(session.meta, [], configOf()), status: this.threadStatus(scope, threadId), historyMode: 'paginated' } }
+          return { thread: { ...buildClaudeThread(session.meta, [], configOf()), status: this.threadStatus(scope, threadId), historyMode: 'paginated' } }
         }
         const saved = await (paged
           ? scope.historyPages.read(threadId, params.cursor != null || method === 'thread/items/list', load)
@@ -613,11 +609,11 @@ export class ClaudeBridge extends JsonRpcAgentHost {
         }] : saved
         if (method === 'thread/turns/list') return listHistoryTurns(threadId, turns, params)
         if (method === 'thread/items/list') return listHistoryItems(threadId, turns, params)
-        return { thread: { ...buildThread(session.meta, turns, configOf()), status: this.threadStatus(scope, threadId) } }
+        return { thread: { ...buildClaudeThread(session.meta, turns, configOf()), status: this.threadStatus(scope, threadId) } }
       }
       case 'thread/compact/start': {
         const threadId = scalarText(params.threadId)
-        if (!threadId) throw new BridgeRpcError(-32602, 'threadId 不能为空')
+        if (!threadId) throw new AgentRpcError(-32602, 'threadId 不能为空')
         const session = await this.sessionFor(scope, threadId, cwd)
         // Agent SDK 通过普通输入接收原生 /compact。沿用会话已有设置与权限。
         await this.startTurn(session, { blocks: [{ type: 'text', text: '/compact' }], echo: [], text: '/compact' },
@@ -626,7 +622,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       }
       case 'turn/start': {
         const threadId = scalarText(params.threadId)
-        if (!threadId) throw new BridgeRpcError(-32602, 'threadId 不能为空')
+        if (!threadId) throw new AgentRpcError(-32602, 'threadId 不能为空')
         const permissionMode = parsePermissionMode(params.claudePermissionMode)
         const content = await resolveTurnInput(params.input)
         const session = await this.sessionFor(scope, threadId, cwd)
@@ -638,11 +634,11 @@ export class ClaudeBridge extends JsonRpcAgentHost {
         const session = scope.sessions.get(scalarText(params.threadId))
         const turnId = scalarText(params.expectedTurnId)
         if (!session?.turnId || session.turnId !== turnId || session.compaction) {
-          throw new BridgeRpcError(-32602, '当前轮次已结束或切换，请重新发送')
+          throw new AgentRpcError(-32602, '当前轮次已结束或切换，请重新发送')
         }
         const content = await resolveTurnInput(params.input)
         if (session.turnId !== turnId || !session.input) {
-          throw new BridgeRpcError(-32602, '当前轮次已结束或切换，请重新发送')
+          throw new AgentRpcError(-32602, '当前轮次已结束或切换，请重新发送')
         }
         const clientId = clientMessageId(params.clientUserMessageId)
         const messageId = clientId ?? randomUUID()
@@ -662,34 +658,34 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       case 'turn/interrupt': {
         const threadId = scalarText(params.threadId)
         const session = scope.sessions.get(threadId)
-        if (!session?.query) throw new BridgeRpcError(-32602, '没有运行中的 turn')
+        if (!session?.query) throw new AgentRpcError(-32602, '没有运行中的 turn')
         await this.interrupt(session, session.query)
         this.hub.log(`claude turn 已请求中断 (thread=${threadId})`) // i18n-ignore: 仅进日志
         return {}
       }
       case 'qingcode/backgroundTasks/list': {
         const threadId = scalarText(params.threadId)
-        if (!threadId) throw new BridgeRpcError(-32602, 'threadId 不能为空')
+        if (!threadId) throw new AgentRpcError(-32602, 'threadId 不能为空')
         // 只读本进程的记录，不为此读历史或启动会话（R9）。
         return { tasks: scope.sessions.get(threadId)?.backgroundTasks ?? [] }
       }
       case 'qingcode/backgroundTasks/stop': {
         const threadId = scalarText(params.threadId)
         const taskId = scalarText(params.taskId)
-        if (!threadId || !taskId) throw new BridgeRpcError(-32602, 'threadId 与 taskId 不能为空')
+        if (!threadId || !taskId) throw new AgentRpcError(-32602, 'threadId 与 taskId 不能为空')
         const query = scope.sessions.get(threadId)?.query
-        if (!query?.stopTask) throw new BridgeRpcError(-32602, '该会话没有运行中的后台任务')
+        if (!query?.stopTask) throw new AgentRpcError(-32602, '该会话没有运行中的后台任务')
         await query.stopTask(taskId)
         return {}
       }
       case 'qingcode/commands/list': {
         const threadId = scalarText(params.threadId)
-        if (!threadId) throw new BridgeRpcError(-32602, 'threadId 不能为空')
+        if (!threadId) throw new AgentRpcError(-32602, 'threadId 不能为空')
         return this.listCommands(scope.sessions.get(threadId)?.query ?? null)
       }
       case 'qingcode/mcp/status': {
         const threadId = scalarText(params.threadId)
-        if (!threadId) throw new BridgeRpcError(-32602, 'threadId 不能为空')
+        if (!threadId) throw new AgentRpcError(-32602, 'threadId 不能为空')
         const query = scope.sessions.get(threadId)?.query
         if (!query?.mcpServerStatus) return { available: false, servers: [] }
         try {
@@ -699,13 +695,13 @@ export class ClaudeBridge extends JsonRpcAgentHost {
           })) }
         } catch (error) {
           this.hub.log(`claude MCP 状态读取失败: ${redact(describe(error))}`) // i18n-ignore: 仅进日志
-          throw new BridgeRpcError(-32603, '无法读取 MCP 服务状态')
+          throw new AgentRpcError(-32603, '无法读取 MCP 服务状态')
         }
       }
       case 'qingcode/files/rewind':
         return this.rewindFiles(scope, params, cwd)
       default:
-        throw new BridgeRpcError(-32601, `不支持的 v2 方法: ${method}`)
+        throw new AgentRpcError(-32601, `不支持的 v2 方法: ${method}`)
     }
   }
 
@@ -800,15 +796,15 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     const turnId = scalarText(params.turnId)
     const dryRun = params.dryRun
     if (!threadId || !turnId || typeof dryRun !== 'boolean') {
-      throw new BridgeRpcError(-32602, 'threadId、turnId 与 dryRun 不能为空')
+      throw new AgentRpcError(-32602, 'threadId、turnId 与 dryRun 不能为空')
     }
     const session = await this.sessionFor(scope, threadId, cwd)
-    if (session.meta.ephemeral) throw new BridgeRpcError(-32602, '临时会话不支持回滚文件')
+    if (session.meta.ephemeral) throw new AgentRpcError(-32602, '临时会话不支持回滚文件')
     const assertIdle = () => {
-      if (session.turnId || session.preparingTurn) throw new BridgeRpcError(-32602, '请先停止当前轮次')
+      if (session.turnId || session.preparingTurn) throw new AgentRpcError(-32602, '请先停止当前轮次')
     }
     assertIdle()
-    if (session.rewinding) throw new BridgeRpcError(-32602, '正在回滚文件，请稍后重试')
+    if (session.rewinding) throw new AgentRpcError(-32602, '正在回滚文件，请稍后重试')
     session.rewinding = true
     try {
       let messageId = session.turnStartIds.get(turnId)
@@ -819,7 +815,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
           messages.filter((message) => !session.pendingSteers.has(scalarText(asRecord(message)?.uuid))), {},
           session.state.taskNotifications.deliveryIds, session.steerHistory)
           .forkPoints.find((candidate) => candidate.turnId === turnId)
-        if (!point) throw new BridgeRpcError(-32602, '在 Claude 历史中找不到所选轮次')
+        if (!point) throw new AgentRpcError(-32602, '在 Claude 历史中找不到所选轮次')
         messageId = point.promptMessageId
         if (!messageId) return rewindResponse({ canRewind: false, error: '该轮没有可回滚的用户消息' })
       }
@@ -827,7 +823,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       assertIdle()
       this.ensureQuery(session, session.settings, session.permissionMode)
       const query = session.query
-      if (!query?.rewindFiles) throw new BridgeRpcError(-32603, 'Claude SDK 不支持回滚文件')
+      if (!query?.rewindFiles) throw new AgentRpcError(-32603, 'Claude SDK 不支持回滚文件')
       try {
         return rewindResponse(await query.rewindFiles(messageId, { dryRun }))
       } catch (err) {
@@ -848,7 +844,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     const changesModel = 'model' in diff
     const changesEffort = 'effort' in diff
     if ((changesModel && !query.setModel) || (changesEffort && !query.applyFlagSettings)) {
-      throw new BridgeRpcError(-32603, '当前 Claude SDK 不支持在线切换所选模型或推理强度')
+      throw new AgentRpcError(-32603, '当前 Claude SDK 不支持在线切换所选模型或推理强度')
     }
     let setting = '模型' // i18n-ignore: 按实际取值在词典登记整句
     try {
@@ -864,7 +860,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       }
     } catch (err) {
       this.hub.log(`claude 切换${setting}失败: ${redact(describe(err))}`) // i18n-ignore: 仅进日志
-      throw new BridgeRpcError(-32603, `Claude 切换${setting}失败，消息未发送`) // i18n-ignore: 按实际取值在词典登记整句
+      throw new AgentRpcError(-32603, `Claude 切换${setting}失败，消息未发送`) // i18n-ignore: 按实际取值在词典登记整句
     }
   }
 
@@ -873,23 +869,23 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     if (!query || mode === session.permissionMode) return
     if (mode === 'bypassPermissions' && !session.allowsBypass) {
       // SDK 要求启动时显式允许 bypass，保留默认启动行为并按用户选择恢复历史会话。
-      if (session.meta.ephemeral) throw new BridgeRpcError(-32602, '临时会话启动后无法启用跳过审批')
+      if (session.meta.ephemeral) throw new AgentRpcError(-32602, '临时会话启动后无法启用跳过审批')
       this.closeQuery(session)
       return
     }
-    if (!query.setPermissionMode) throw new BridgeRpcError(-32603, 'Claude SDK 不支持在线切换权限模式')
+    if (!query.setPermissionMode) throw new AgentRpcError(-32603, 'Claude SDK 不支持在线切换权限模式')
     await query.setPermissionMode(mode)
     session.permissionMode = mode
   }
 
   private async deleteThread(scope: ClaudeScope, params: Json): Promise<Json> {
     const threadId = scalarText(params.threadId)
-    if (!threadId) throw new BridgeRpcError(-32602, 'threadId 不能为空')
+    if (!threadId) throw new AgentRpcError(-32602, 'threadId 不能为空')
     const session = await this.sessionFor(scope, threadId)
-    if (session.meta.ephemeral) throw new BridgeRpcError(-32602, '临时会话不能删除')
-    if (session.turnId || session.preparingTurn) throw new BridgeRpcError(-32602, '请先停止当前轮次')
+    if (session.meta.ephemeral) throw new AgentRpcError(-32602, '临时会话不能删除')
+    if (session.turnId || session.preparingTurn) throw new AgentRpcError(-32602, '请先停止当前轮次')
     const reader = this.sessionReader(scope)
-    if (!reader.deleteSession) throw new BridgeRpcError(-32601, 'Claude 不支持删除会话')
+    if (!reader.deleteSession) throw new AgentRpcError(-32601, 'Claude 不支持删除会话')
     // 先关掉仍在运行的 query，避免删除后又把会话写回磁盘。
     if (session.idleTimer) clearTimeout(session.idleTimer)
     this.closeQuery(session)
@@ -905,11 +901,11 @@ export class ClaudeBridge extends JsonRpcAgentHost {
   private async renameThread(scope: ClaudeScope, params: Json): Promise<Json> {
     const threadId = scalarText(params.threadId)
     const name = scalarText(params.name).trim()
-    if (!threadId || !name) throw new BridgeRpcError(-32602, 'threadId 与会话名称不能为空')
+    if (!threadId || !name) throw new AgentRpcError(-32602, 'threadId 与会话名称不能为空')
     const session = await this.sessionFor(scope, threadId)
-    if (session.meta.ephemeral) throw new BridgeRpcError(-32602, '临时会话不能重命名')
+    if (session.meta.ephemeral) throw new AgentRpcError(-32602, '临时会话不能重命名')
     const reader = this.sessionReader(scope)
-    if (!reader.renameSession) throw new BridgeRpcError(-32601, 'Claude 不支持重命名会话')
+    if (!reader.renameSession) throw new AgentRpcError(-32601, 'Claude 不支持重命名会话')
     await reader.renameSession(threadId, name, { dir: session.meta.cwd })
     session.meta.name = name
     const meta = scope.metas.get(threadId)
@@ -920,14 +916,14 @@ export class ClaudeBridge extends JsonRpcAgentHost {
 
   private async forkThread(scope: ClaudeScope, params: Json): Promise<Json> {
     const threadId = scalarText(params.threadId)
-    if (!threadId) throw new BridgeRpcError(-32602, 'threadId 不能为空')
+    if (!threadId) throw new AgentRpcError(-32602, 'threadId 不能为空')
     const source = await this.sessionFor(scope, threadId)
     const lastTurnId = scalarText(params.lastTurnId)
     if (source.meta.ephemeral || (source.turnId && (!lastTurnId || source.turnId === lastTurnId))) {
-      throw new BridgeRpcError(-32602, '请选择已结束的会话轮次')
+      throw new AgentRpcError(-32602, '请选择已结束的会话轮次')
     }
     const reader = this.sessionReader(scope)
-    if (!reader.forkSession) throw new BridgeRpcError(-32601, 'Claude 不支持创建会话分支')
+    if (!reader.forkSession) throw new AgentRpcError(-32601, 'Claude 不支持创建会话分支')
     const dir = source.meta.cwd
     let boundary: string | undefined
     if (lastTurnId) {
@@ -936,7 +932,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       const messageId = source.turnMessageIds.get(lastTurnId)
       boundary = history.forkPoints.find((point) =>
         point.turnId === lastTurnId || (messageId && point.firstMessageId === messageId))?.lastMessageId
-      if (!boundary) throw new BridgeRpcError(-32602, '在 Claude 历史中找不到所选轮次')
+      if (!boundary) throw new AgentRpcError(-32602, '在 Claude 历史中找不到所选轮次')
     }
     const { sessionId } = await reader.forkSession(threadId, { dir, upToMessageId: boundary })
     const meta: SessionMeta = { id: sessionId, cwd: dir, preview: source.meta.preview }
@@ -960,13 +956,13 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     clientId: string | null,
     compact = false,
   ): Promise<Json> {
-    if (session.preparingTurn) throw new BridgeRpcError(-32602, '正在准备一轮对话，请稍后重试')
-    if (session.rewinding) throw new BridgeRpcError(-32602, '正在回滚文件，请稍后重试')
+    if (session.preparingTurn) throw new AgentRpcError(-32602, '正在准备一轮对话，请稍后重试')
+    if (session.rewinding) throw new AgentRpcError(-32602, '正在回滚文件，请稍后重试')
     const messageId = clientId ?? randomUUID()
     const userItem = userMessageContentItem(messageId, content.echo, clientId)
     // v2 规定追加输入到进行中的 turn 时忽略覆盖项，输入直接推入同一 query 的队列。
     const appendTo = (activeTurnId: string): Json => {
-      if (compact || session.compaction) throw new BridgeRpcError(-32602, '请先等待当前一轮结束')
+      if (compact || session.compaction) throw new AgentRpcError(-32602, '请先等待当前一轮结束')
       this.pushInput(session, content.blocks, messageId)
       session.queuedAppends.add(messageId)
       if (session.agentTurnId === activeTurnId) session.agentTurnId = null
@@ -1006,7 +1002,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
         const query = session.query
         const commands = await query?.supportedCommands?.()
         if (session.query !== query || !commands?.some((command) => asRecord(command)?.name === 'compact')) {
-          throw new BridgeRpcError(-32601, '当前 Claude 会话未提供 /compact')
+          throw new AgentRpcError(-32601, '当前 Claude 会话未提供 /compact')
         }
       }
       // 通知里带上本轮真正生效的配置；客户端会忽略 v2 形状之外的字段。
@@ -1038,7 +1034,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
   }
 
   private pushInput(session: BridgeSession, content: ContentBlock[], uuid: string, steer = false): void {
-    if (!session.input) throw new BridgeRpcError(-32603, 'claude 输入队列不可用')
+    if (!session.input) throw new AgentRpcError(-32603, 'claude 输入队列不可用')
     const message = {
       type: 'user',
       message: { role: 'user', content },
@@ -1461,7 +1457,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
         : (await reader.listSessions()).find((info) => asRecord(info)?.sessionId === threadId)
       const concurrent = scope.sessions.get(threadId)
       if (concurrent) return concurrent
-      if (!info) throw new BridgeRpcError(-32602, '未找到 Claude 会话')
+      if (!info) throw new AgentRpcError(-32602, '未找到 Claude 会话')
       meta = sessionInfoToMeta(info, cwdHint ?? process.cwd())
       scope.metas.set(threadId, meta)
     }
@@ -1596,7 +1592,7 @@ function clientMessageId(value: unknown): string | null {
 function parsePermissionMode(value: unknown): PermissionMode {
   if (value === undefined || value === 'default') return 'default'
   if (value === 'auto' || value === 'acceptEdits' || value === 'plan' || value === 'bypassPermissions') return value
-  throw new BridgeRpcError(-32602, '不支持的 Claude 访问模式')
+  throw new AgentRpcError(-32602, '不支持的 Claude 访问模式')
 }
 
 function threadStartResult(meta: SessionMeta, settings: ClaudeSettings, thread: Json): Json {

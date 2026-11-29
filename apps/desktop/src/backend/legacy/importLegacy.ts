@@ -15,10 +15,10 @@ import {
   defaultSecretCipher,
   parseStoredSecret,
   readSecretStore,
-  saveSecret,
+  updateSecret,
   type SecretCipher,
 } from '../secretStore'
-import { readTargets, upsertTarget, writeTargets } from '../targetStore'
+import { upsertTarget, withTargetMutation } from '../targetStore'
 import { decryptLegacySecrets } from './dpapi'
 import { readKnownHostsFile, writeKnownHostsFile } from './knownHosts'
 import {
@@ -90,24 +90,23 @@ export async function importLegacyData(
   if (!(await d.dbExists(dbPath))) throw new Error(`旧版数据库不存在：${dbPath}`)
   const snapshot = await d.readDb(dbPath)
 
-  const targets = await readTargets(d.userData)
   const projects = await readProjects(d.userData)
   const hosts = await readKnownHostsFile(d.userData)
-  const storedSecrets = await readSecretStore(d.userData)
-  const current: ExistingLegacyState = {
-    targetIds: new Set(targets.map((t) => t.id)),
-    projectKeys: new Set(projects.map((p) => projectKey(p.targetId, p.path))),
-    hostKeys: new Set(Object.keys(hosts)),
-    secretTargetIds: new Set(Object.keys(storedSecrets)),
-  }
-  const plan = planLegacyImport(snapshot, current, params.includeSecrets === true)
+  const plan = await withTargetMutation(d.userData, async (targets, write) => {
+    const storedSecrets = await readSecretStore(d.userData)
+    const current: ExistingLegacyState = {
+      targetIds: new Set(targets.map((t) => t.id)),
+      projectKeys: new Set(projects.map((p) => projectKey(p.targetId, p.path))),
+      hostKeys: new Set(Object.keys(hosts)),
+      secretTargetIds: new Set(Object.keys(storedSecrets)),
+    }
+    const plan = planLegacyImport(snapshot, current, params.includeSecrets === true)
+    let nextTargets = targets
+    for (const target of plan.targets) nextTargets = upsertTarget(nextTargets, target, target.id).targets
+    if (plan.targets.length > 0) await write(nextTargets)
+    return plan
+  })
   const skipped: LegacySkipped[] = [...plan.skipped]
-
-  let nextTargets = targets
-  for (const target of plan.targets) {
-    nextTargets = upsertTarget(nextTargets, target, target.id).targets
-  }
-  if (plan.targets.length > 0) await writeTargets(d.userData, nextTargets)
 
   let nextProjects = projects
   for (const project of plan.projects) {
@@ -139,8 +138,9 @@ export async function importLegacyData(
         continue
       }
       try {
-        await saveSecret(item.targetId, secret, { userData: d.userData, cipher: d.cipher })
-        importedSecrets++
+        const previous = await updateSecret(item.targetId, (current) => current ?? secret, { userData: d.userData, cipher: d.cipher })
+        if (previous) skipped.push({ kind: 'secret', name: item.legacyId, reason: '已存在' })
+        else importedSecrets++
       } catch {
         // safeStorage 不可用时不应让已导入的连接/项目整体失败。
         skipped.push({ kind: 'secret', name: item.legacyId, reason: '保存凭据失败' })

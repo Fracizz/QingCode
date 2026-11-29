@@ -50,7 +50,7 @@ function WindowRow({
 }) {
   const remaining = remainingQuotaPercent(value.usedPercent)
   return (
-    <div className="rounded-lg border border-qn-border/70 p-2">
+    <div className="rounded-lg bg-qn-inset p-2">
       <div className="flex items-center justify-between">
         <span>{label}</span>
         <span className={`font-mono ${percentClass(value.usedPercent)}`}>
@@ -121,7 +121,7 @@ function Body({
               {snapshot?.secondary && <WindowRow label={t('每周')} value={snapshot.secondary} now={now} />}
             </>
           ) : (
-            <div className="rounded-lg border border-qn-border/70 p-2">
+            <div className="rounded-lg bg-qn-inset p-2">
               <div className="flex items-center justify-between">
                 <span>{t('额度状态')}</span>
                 <span className={percentClass(snapshot?.primary?.usedPercent ?? 0)}>
@@ -167,7 +167,7 @@ function Body({
               )}
             </div>
           ) : (
-            <div className="rounded-lg border border-qn-border/70 p-3 text-center text-qn-muted">
+            <div className="rounded-lg bg-qn-inset p-3 text-center text-qn-muted">
               {t('暂无额度数据')}
             </div>
           )}
@@ -238,7 +238,7 @@ export function RateLimitBadge({
       <PopoverTrigger asChild>
         <button
           type="button"
-          className={`flex h-6 items-center gap-1.5 rounded-md border border-qn-border-strong bg-qn-fg/[0.03] px-2 text-ui-sm leading-4 hover:bg-qn-hover data-[state=open]:bg-qn-hover ${severityTextClass(level)}`}
+          className={`flex h-6 items-center gap-1.5 rounded-md bg-qn-hover px-2 text-ui-sm leading-4 hover:bg-qn-active data-[state=open]:bg-qn-active ${severityTextClass(level)}`}
           aria-label={t('查看 {agent} 额度详情', { agent: agentLabel(agent) })}
         >
           {remaining !== null && <ProgressRing percent={remaining} size={13} />}

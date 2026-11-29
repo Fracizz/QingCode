@@ -20,7 +20,7 @@ export function SettingRow({
   children: ReactNode
 }) {
   return (
-    <div className="flex flex-col gap-2 border-b border-qn-border py-3 last:border-b-0 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
+    <div className="flex flex-col gap-2 border-b border-qn-card-divider py-3 last:border-b-0 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
       <div className="min-w-0 flex-1">
         <div className="text-ui-md font-medium text-qn-text">{title}</div>
         {description && <p className="mt-1 text-ui-sm leading-5 text-qn-muted">{description}</p>}
@@ -45,7 +45,7 @@ export function Segmented<T extends string>({
   return (
     <div
       role="group"
-      className={cn('inline-grid auto-cols-fr grid-flow-col rounded-lg border border-qn-border-strong bg-qn-chrome p-0.5', className)}
+      className={cn('qn-segment inline-grid auto-cols-fr grid-flow-col gap-1', className)}
     >
       {options.map((option) => (
         <button
@@ -56,13 +56,7 @@ export function Segmented<T extends string>({
           onClick={() => {
             if (!option.disabled) onChange(option.value)
           }}
-          className={cn(
-            'rounded-md px-2.5 py-1 text-ui-sm outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover',
-            value === option.value
-              ? 'bg-qn-brand/10 font-semibold text-qn-brand ring-1 ring-inset ring-qn-border-strong'
-              : 'text-qn-muted hover:text-qn-text',
-            option.disabled && 'cursor-not-allowed text-qn-dim',
-          )}
+          className="min-h-7 px-2.5 py-1 text-ui-sm"
         >
           {option.label}
           {option.hint && <span className="ml-1 text-ui-xs text-qn-dim">{option.hint}</span>}
@@ -115,7 +109,7 @@ export function FieldLabel({ children }: { children: ReactNode }) {
 
 export function InfoBlock({ title, children }: { title?: string; children: ReactNode }) {
   return (
-    <div className="rounded-lg border border-qn-border bg-qn-panel px-3 py-2.5 text-ui-sm leading-5 text-qn-muted">
+    <div className="rounded-lg bg-qn-inset px-3 py-2.5 text-ui-sm leading-5 text-qn-muted">
       {title && <div className="mb-1 text-ui text-qn-text">{title}</div>}
       {children}
     </div>

@@ -1,5 +1,5 @@
-import { BridgeRpcError } from './errors'
-import { asRecord, isRecord, scalarText, type Json } from './v2'
+import { AgentRpcError } from './agentRpcError'
+import { asRecord, isRecord, scalarText, type Json } from './agentV2'
 
 const PAGE_BYTES = 768 * 1024
 const DEFAULT_PAGE_LIMIT = 20
@@ -7,7 +7,7 @@ const MAX_PAGE_LIMIT = 100
 const SNAPSHOT_MS = 15_000
 
 function invalidCursor(): never {
-  throw new BridgeRpcError(-32602, '历史分页游标无效，请重新打开会话')
+  throw new AgentRpcError(-32602, '历史分页游标无效，请重新打开会话')
 }
 
 function encodeCursor(scope: string, id: string): string {
@@ -43,12 +43,12 @@ function page<T>(
 ): Json {
   const direction = params.sortDirection ?? defaultDirection
   if (direction !== 'asc' && direction !== 'desc') {
-    throw new BridgeRpcError(-32602, '历史分页排序无效')
+    throw new AgentRpcError(-32602, '历史分页排序无效')
   }
   const step = direction === 'desc' ? -1 : 1
   const limit = params.limit ?? DEFAULT_PAGE_LIMIT
   if (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1) {
-    throw new BridgeRpcError(-32602, '历史分页大小无效')
+    throw new AgentRpcError(-32602, '历史分页大小无效')
   }
   let index = step === -1 ? entries.length - 1 : 0
   if (params.cursor != null) {
@@ -81,7 +81,7 @@ function page<T>(
 export function listHistoryTurns(threadId: string, turns: readonly Json[], params: Json): Json {
   const view = params.itemsView ?? 'summary'
   if (view !== 'full' && view !== 'summary' && view !== 'notLoaded') {
-    throw new BridgeRpcError(-32602, '历史轮次显示范围无效')
+    throw new AgentRpcError(-32602, '历史轮次显示范围无效')
   }
   return page(turns, (turn) => scalarText(turn.id), (turn) => {
     if (view === 'full') return turn

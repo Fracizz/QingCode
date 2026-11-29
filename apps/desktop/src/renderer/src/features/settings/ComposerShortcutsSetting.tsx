@@ -64,7 +64,7 @@ export function ComposerShortcutsSetting() {
       </div>
       {!editing && <ErrorNote message={error} onClose={() => setError(null)} />}
       {shortcuts.length > 0 && (
-        <ul className="mt-3 divide-y divide-qn-border rounded-lg border border-qn-border">
+        <ul className="mt-3 divide-y divide-qn-border rounded-lg bg-qn-inset px-2">
           {shortcuts.map((shortcut, index) => (
             <li
               key={shortcut.id}

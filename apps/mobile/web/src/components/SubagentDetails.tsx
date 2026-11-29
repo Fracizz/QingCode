@@ -5,15 +5,18 @@ import {
   t,
   translateMessage,
 } from '@qn/codex-client'
-import { Aperture, ArrowLeft, ChevronRight, Command, Crosshair, Hexagon, Radio, RotateCw, Shapes, Sparkle, UsersRound, Workflow, type LucideIcon } from 'lucide-react'
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Aperture, ArrowLeft, Bot, ChevronRight, Command, Crosshair, Hexagon, Radio, RotateCw, Shapes, Sparkle, Workflow, type LucideIcon } from 'lucide-react'
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import { streamingReplyId } from '../chatGroups'
 import { friendlyError } from '../state'
 import { Badge, Button, Dialog, Empty, Loading, Note } from './ui'
 
 export const SubagentRpcContext = createContext<CodexRpcLike | null>(null)
 
-type RenderItem = (item: ItemView, showStreamingDots: boolean) => ReactNode
+type SubagentRenderers = {
+  renderItem: (item: ItemView, showStreamingDots: boolean) => ReactNode
+  Markdown: ComponentType<{ text: string; streaming: boolean }>
+}
 type History = Awaited<ReturnType<typeof readSubagentThread>>
 const NO_ITEMS: readonly ItemView[] = []
 const HISTORY_BATCH = 40
@@ -39,12 +42,11 @@ function AgentAvatar({ seed, size = 17, className = 'size-8 rounded-lg' }: { see
   </span>
 }
 
-function AgentRecord({ entry, live, rpc, renderItem }: {
+function AgentRecord({ entry, live, rpc, renderItem, Markdown }: {
   entry: SubagentEntry
   live?: ThreadView
   rpc: CodexRpcLike | null
-  renderItem: RenderItem
-}) {
+} & SubagentRenderers) {
   const [request, setRequest] = useState(0)
   const [history, setHistory] = useState<{ data: History; beforeRead: readonly ItemView[] }>()
   const [error, setError] = useState<string>()
@@ -135,11 +137,15 @@ function AgentRecord({ entry, live, rpc, renderItem }: {
       </div>
       {task && <section className="space-y-1">
         <h4 className="text-xs font-medium text-qn-muted">{t('委派任务')}</h4>
-        <p className="whitespace-pre-wrap break-words qn-surface px-3 py-2 text-[13px]">{task}</p>
+        <div className="qn-markdown qn-surface min-w-0 px-3 py-2">
+          <Markdown text={task} streaming={false} />
+        </div>
       </section>}
       {entry.result && <section className="space-y-1">
         <h4 className="text-xs font-medium text-qn-muted">{t('返回结果')}</h4>
-        <div className="whitespace-pre-wrap break-words qn-surface px-3 py-2 text-[13px]">{entry.result}</div>
+        <div className="qn-markdown qn-surface min-w-0 px-3 py-2">
+          <Markdown text={entry.result} streaming={false} />
+        </div>
       </section>}
       {entry.activity.length > 0 && (
         <details className="qn-surface px-3 py-2 text-[13px]">
@@ -151,7 +157,11 @@ function AgentRecord({ entry, live, rpc, renderItem }: {
                   <span>{translateMessage(event.title)}</span>
                   {event.status && <AgentBadge status={event.status} />}
                 </div>
-                {event.detail && event.detail !== task && <p className="mt-1 whitespace-pre-wrap break-words text-qn-muted">{event.detail}</p>}
+                {event.detail && event.detail !== task && (
+                  <div className="qn-markdown mt-1 min-w-0 text-qn-muted">
+                    <Markdown text={event.detail} streaming={false} />
+                  </div>
+                )}
               </li>
             ))}
           </ol>
@@ -182,13 +192,12 @@ function AgentRecord({ entry, live, rpc, renderItem }: {
   )
 }
 
-export function SubagentDialog({ entries, threads, rpc, renderItem, onClose }: {
+export function SubagentDialog({ entries, threads, rpc, onClose, ...renderers }: {
   entries: readonly SubagentEntry[]
   threads?: Readonly<Record<string, ThreadView>>
   rpc: CodexRpcLike | null
-  renderItem: RenderItem
   onClose: () => void
-}) {
+} & SubagentRenderers) {
   const [selected, setSelected] = useState('')
   const entry = entries.find((item) => item.key === selected)
   const active = entries.filter(({ status }) => ['active', 'warn'].includes(subagentStatusTone(status))).length
@@ -201,7 +210,7 @@ export function SubagentDialog({ entries, threads, rpc, renderItem, onClose }: {
             <Button variant="ghost" className="mb-3 gap-1" onClick={() => setSelected('')}>
               <ArrowLeft size={16} aria-hidden /> {t('返回子代理列表')}
             </Button>
-            <AgentRecord entry={entry} live={entry.threadId ? threads?.[entry.threadId] : undefined} rpc={rpc} renderItem={renderItem} />
+            <AgentRecord entry={entry} live={entry.threadId ? threads?.[entry.threadId] : undefined} rpc={rpc} {...renderers} />
           </SubagentRpcContext.Provider>
         ) : entries.length > 0 ? (
           <>
@@ -227,10 +236,10 @@ export function SubagentDialog({ entries, threads, rpc, renderItem, onClose }: {
   )
 }
 
-export function SubagentDetails({ item, renderItem }: {
+export function SubagentDetails({ item, ...renderers }: {
   item: Extract<ItemView, { kind: 'subagent' }>
-  renderItem: RenderItem
-}) {
+} & SubagentRenderers) {
+  const { Markdown } = renderers
   const rpc = useContext(SubagentRpcContext)
   const [selected, setSelected] = useState<string | null>(null)
   const entries = collectSubagents([item])
@@ -241,7 +250,7 @@ export function SubagentDetails({ item, renderItem }: {
         onClick={() => setSelected(entries[0]?.key ?? '')}>
         {entries.length === 1
           ? <AgentAvatar seed={agentSeed(entries[0]!)} size={12} className="size-5 rounded-md" />
-          : <UsersRound size={16} strokeWidth={2} className="shrink-0 text-qn-muted" aria-hidden />}
+          : <Bot size={16} strokeWidth={1.8} className="shrink-0 text-qn-muted" aria-hidden />}
         <span className="min-w-0 flex-1 truncate">{translateMessage(item.title)}{entries.length > 1 ? ` · ${entries.length}` : ''}</span>
         {item.status && <AgentBadge status={item.status} />}
         <ChevronRight size={15} className="shrink-0 text-qn-dim" aria-hidden />
@@ -255,8 +264,10 @@ export function SubagentDetails({ item, renderItem }: {
             </Button>)}
           </div>}
           {entry
-            ? <AgentRecord key={entry.key} entry={entry} rpc={rpc} renderItem={renderItem} />
-            : <p className="whitespace-pre-wrap break-words text-sm text-qn-muted">{item.detail || t('暂无子代理详情。')}</p>}
+            ? <AgentRecord key={entry.key} entry={entry} rpc={rpc} {...renderers} />
+            : <div className="qn-markdown text-qn-muted">
+                <Markdown text={item.detail || t('暂无子代理详情。')} streaming={false} />
+              </div>}
         </Dialog>
       )}
     </div>

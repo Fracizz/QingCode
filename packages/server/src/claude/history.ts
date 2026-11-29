@@ -8,7 +8,6 @@ import type { ThreadStatus } from '../../../../vendor/codex-protocol/ts/v2/Threa
 import { isSteerPlacement, type SteerPlacement } from '../steerHistory'
 import {
   asRecord,
-  buildThread,
   buildTurn,
   finite,
   isRecord,
@@ -18,8 +17,9 @@ import {
   type SessionMeta,
   type ThreadConfig,
   type V2Item,
-  tokenBreakdown,
-} from './v2'
+} from '../agentV2'
+import { tokenBreakdown } from './tokenUsage'
+import { buildClaudeThread } from './thread'
 
 export interface HistoryResult {
   thread: Json
@@ -67,7 +67,7 @@ export function threadListResponse(sessions: SessionMeta[], limit?: number, stat
     .filter((meta) => meta.id.length > 0)
     .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
     .slice(0, limit)
-    .map((meta) => statusFor ? { ...buildThread(meta), status: statusFor(meta.id) } : buildThread(meta))
+    .map((meta) => statusFor ? { ...buildClaudeThread(meta), status: statusFor(meta.id) } : buildClaudeThread(meta))
   return { data, nextCursor: null, backwardsCursor: null }
 }
 
@@ -247,5 +247,5 @@ export function sessionMessagesToThread(
   const items = state.order.map((id) => state.items[id]).filter(isRecord)
   const forkPoints = open.map(({ id: turnId, firstMessageId, lastMessageId, promptMessageId }) => (
     { turnId, firstMessageId, lastMessageId, ...(promptMessageId ? { promptMessageId } : {}) }))
-  return { thread: buildThread(meta, finalTurns, config), turns: finalTurns, items, forkPoints, plan: state.plan }
+  return { thread: buildClaudeThread(meta, finalTurns, config), turns: finalTurns, items, forkPoints, plan: state.plan }
 }

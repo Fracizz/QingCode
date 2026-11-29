@@ -1,8 +1,9 @@
 import {
   AGENT_CAPABILITIES, attachmentTextPattern, chatCommandQuery, composeAttachmentText, exactChatCommand, hasSkillToken, imagePlaceholder,
-  insertImagePlaceholders, insertSkillToken, isSlashDraft, matchingChatCommands, removePlaceholder, runningSendMode, splitSkillTokens, t,
+  insertImagePlaceholders, insertSkillToken, isSlashDraft, matchingChatCommands, removePlaceholder, runningSendMode, splitComposerTokens, t,
   takeSkillTokens, translateMessage, uniqueImageName, type ChatCommandId, type SlashCommandView, type UserInput,
 } from '@qn/codex-client'
+import { syncComposerMirror } from '@qn/codex-client/browser/composer-mirror'
 import { ArrowUp, ChevronDown, ChevronUp, FileText, ImagePlus, ListTodo, Wand2, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { callDevice } from '../client'
@@ -151,11 +152,15 @@ export function Composer({
       input.setSelectionRange(pendingCaret.current, pendingCaret.current)
       pendingCaret.current = null
     }
-    if (mirror.current) {
-      mirror.current.style.insetInlineEnd = `${input.offsetWidth - input.clientWidth}px`
-      mirror.current.scrollTop = input.scrollTop
-    }
+    syncComposerMirror(input, mirror.current)
   })
+  useLayoutEffect(() => {
+    const input = textarea.current
+    if (!input || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => syncComposerMirror(input, mirror.current))
+    observer.observe(input)
+    return () => observer.disconnect()
+  }, [])
   useEffect(() => {
     if (!project || query === undefined) return
     let current = true
@@ -236,13 +241,7 @@ export function Composer({
     !imeActive && !picking && !images.length && !annotations.length && !quoteDraft && !planMode ? promptSuggestion : undefined
   // 手动敲出完整的 /技能名 与从菜单选中等效；选过的排在前面，技能列表还没加载时仍认得。
   const knownSkills = [...pickedSkills, ...(skills ?? [])]
-  const tokenParts = (imagePattern ? text.split(imagePattern) : [text]).flatMap((part, index) => {
-    if (index % 2) return [{ text: part, kind: 'image' }]
-    return splitSkillTokens(part, knownSkills).map(({ text, skill }) => ({
-      text,
-      kind: skill ? 'skill' : 'text',
-    }))
-  })
+  const tokenParts = splitComposerTokens(text, imagePattern, knownSkills)
   const highlightTokens = !imeActive && tokenParts.some((part) => part.kind !== 'text')
   // 按钮与占位文字显示消息实际的去向，引导不可用时会转入排队。
   const draft = takeSkillTokens(text, knownSkills)
@@ -281,8 +280,10 @@ export function Composer({
     setCaret(next.caret)
     requestAnimationFrame(() => {
       const input = textarea.current
-      input?.focus()
-      input?.setSelectionRange(next.caret, next.caret)
+      if (!input) return
+      input.focus()
+      input.setSelectionRange(next.caret, next.caret)
+      syncComposerMirror(input, mirror.current)
     })
   }
 
@@ -476,9 +477,16 @@ export function Composer({
             placeholder={suggestedText ? undefined : !busy ? placeholder : actualMode === 'steer' ? t('输入补充内容，发送后引导当前一轮')
               : actualMode === 'immediate' ? t('输入下一条，发送后打断本轮') : t('输入下一条，发送后排队')}
             onChange={(event) => { onChangeText(event.target.value); setCaret(event.target.selectionStart) }}
-            onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
+            onFocus={(event) => syncComposerMirror(event.currentTarget, mirror.current)}
+            onSelect={(event) => {
+              setCaret(event.currentTarget.selectionStart)
+              syncComposerMirror(event.currentTarget, mirror.current)
+            }}
             onScroll={(event) => { if (mirror.current) mirror.current.scrollTop = event.currentTarget.scrollTop }}
-            onBlur={(event) => { if (!commandList.current?.contains(event.relatedTarget)) setCaret(null) }}
+            onBlur={(event) => {
+              syncComposerMirror(event.currentTarget, mirror.current)
+              if (!commandList.current?.contains(event.relatedTarget)) setCaret(null)
+            }}
             onKeyDown={onKeyDown}
             onCompositionStart={() => { composing.current = true; setImeActive(true) }}
             onCompositionEnd={() => { composing.current = false; setImeActive(false) }}
@@ -486,7 +494,7 @@ export function Composer({
           {/* 普通文字与技能仍由 textarea 编辑，镜像层只让图片标签接收点击。 */}
           {highlightTokens && (
             <div ref={mirror} className="qn-textarea qn-composer-mirror">
-              {tokenParts.map((part, index) => part.kind === 'image' ? (
+              {tokenParts.map((part, index) => part.kind === 'attachment' ? (
                 <span key={index} role="button" tabIndex={0} className="qn-composer-attachment"
                   aria-label={t('查看图片：{alt}', { alt: imageTokens.get(part.text)! })} aria-haspopup="dialog"
                   onClick={() => imagePreviewTriggers.current.get(part.text)?.click()}
@@ -496,7 +504,7 @@ export function Composer({
                     imagePreviewTriggers.current.get(part.text)?.click()
                   }}>{part.text}</span>
               ) : part.kind === 'skill'
-                ? <mark key={index} className="qn-composer-skill" aria-hidden>{part.text}</mark>
+                ? <span key={index} className="qn-composer-skill" data-skill={part.text} aria-hidden>{part.text}</span>
                 : <span key={index} aria-hidden>{part.text}</span>)}
               {text.endsWith('\n') && <span aria-hidden>{'\u200b'}</span>}
             </div>
@@ -610,15 +618,15 @@ function SendButton({ running, actualMode, sending, disabled, canSteer, steerHin
       {/* 发送键旁不再放下拉箭头：手机上几乎不用，还挤占输入区；其他发送方式靠长按发送键。 */}
       {open && (
         <Dialog title={t('发送方式')} onClose={() => setOpen(false)}>
-          <div className="grid gap-2">
-            <Button className="justify-between!" onClick={() => select('queue')}>
-              <span>{t('排队')}</span><span className="text-xs text-qn-muted">{t('本轮结束后发送')}</span>
+          <div className="qn-sheet-options grid gap-2">
+            <Button className="justify-between! text-left" onClick={() => select('queue')}>
+              <span className="wrap-anywhere">{t('排队')}</span><span className="wrap-anywhere text-right text-xs text-qn-muted">{t('本轮结束后发送')}</span>
             </Button>
-            <Button className="justify-between!" disabled={!canSteer} onClick={() => select('steer')}>
-              <span>{t('引导')}</span><span className="text-xs text-qn-muted">{canSteer ? steerHint : t('当前无法引导')}</span>
+            <Button className="justify-between! text-left" disabled={!canSteer} onClick={() => select('steer')}>
+              <span className="wrap-anywhere">{t('引导')}</span><span className="wrap-anywhere text-right text-xs text-qn-muted">{canSteer ? steerHint : t('当前无法引导')}</span>
             </Button>
-            <Button className="justify-between!" onClick={() => select('immediate')}>
-              <span>{t('打断后发送')}</span><span className="text-xs text-qn-muted">{t('停止本轮后发送')}</span>
+            <Button className="justify-between! text-left" onClick={() => select('immediate')}>
+              <span className="wrap-anywhere">{t('打断后发送')}</span><span className="wrap-anywhere text-right text-xs text-qn-muted">{t('停止本轮后发送')}</span>
             </Button>
           </div>
         </Dialog>

@@ -2,7 +2,7 @@
  * Claude Code 以 user 身份写入、但并非用户原话的记录，以及套在用户原话外的标签（纯函数）。
  * 能按 SDK 字段识别的不匹配正文。
  */
-import { asRecord, scalarText, type Json } from './v2'
+import { asRecord, scalarText, type Json } from '../agentV2'
 
 function messageText(message: Json): string {
   const content = asRecord(message.message)?.content ?? message.content

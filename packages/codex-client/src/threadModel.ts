@@ -3,6 +3,7 @@
 import { t } from '../../protocol/src/i18n'
 import type { AgentKind } from '../../protocol/src/messages'
 import type { TurnOverrides } from './api'
+import { modelFastTier } from './modelSelection'
 
 export type ModelOptionLike = {
   model: string
@@ -38,6 +39,36 @@ export function inheritedModelPrefs(source: ThreadModelPrefs, overrides: TurnOve
   }
 }
 
+/** 用已确认的发送参数记默认值；省略的字段沿用发轮前已知的会话配置。 */
+export function sentModelPrefs(
+  agent: AgentKind,
+  models: readonly ModelOptionLike[],
+  overrides: TurnOverrides,
+  current?: SavedThreadConfig,
+): ThreadModelPrefs {
+  const model = overrides.model || (current && (matchModelOption(models, current.model) ?? current.model)) || null
+  const tier = overrides.serviceTier !== undefined ? overrides.serviceTier : current?.serviceTier
+  return {
+    model,
+    effort: overrides.effort || current?.effort || null,
+    fast: agent === 'codex' && !!tier && (
+      overrides.serviceTier !== undefined || tier === modelFastTier(models.find((option) => option.model === model))
+    ),
+  }
+}
+
+/** 只在本轮显式改变模型或强度时记录会话配置；省略的服务档位沿用已知值。 */
+export function confirmedModelConfig(
+  sent: ThreadModelPrefs,
+  overrides: TurnOverrides,
+  current?: SavedThreadConfig,
+): SavedThreadConfig | undefined {
+  const model = overrides.model || (overrides.effort ? sent.model : undefined)
+  if (!model) return
+  const serviceTier = overrides.serviceTier === undefined ? current?.serviceTier : overrides.serviceTier
+  return { model, effort: sent.effort, ...(serviceTier === undefined ? {} : { serviceTier }) }
+}
+
 /**
  * 历史回报的模型 → 选择器里的选项。精确匹配优先；Claude 历史记的是完整模型 ID（如 claude-opus-5-5），
  * 而选择器给的是别名（opus / sonnet[1m]），按去掉方括号后缀的别名被完整 ID 包含来对应，取最长的无后缀别名。
@@ -56,10 +87,6 @@ export function matchModelOption(models: readonly ModelOptionLike[], id: string)
     if (!best || (plain && !bestPlain) || (plain === bestPlain && alias.length > base(best.model).length)) best = item
   }
   return best?.model ?? null
-}
-
-function fastTierOf(model: ModelOptionLike | undefined): string | null {
-  return model?.serviceTiers.find((item) => /fast|priority|flex-fast/i.test(`${item.id} ${item.name}`))?.id ?? null
 }
 
 /** 配置 → 选项；模型为 null 表示跟随默认模型。 */
@@ -101,7 +128,7 @@ export function historyModelPrefs(
   const model = matchModelOption(models, saved.model)
   if (!model) return null
   const fast = agent === 'codex' && saved.serviceTier !== undefined
-    ? saved.serviceTier !== null && saved.serviceTier === fastTierOf(models.find((item) => item.model === model))
+    ? saved.serviceTier !== null && saved.serviceTier === modelFastTier(models.find((item) => item.model === model))
     : base.fast
   return {
     model,

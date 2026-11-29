@@ -21,7 +21,7 @@ export function ContextUsageDetails({ thread, agent }: { thread?: ThreadView; ag
             <div className={cn('h-full rounded-full', percent >= 90 ? 'bg-qn-danger' : percent >= 75 ? 'bg-qn-warn' : 'bg-qn-accent')}
               style={{ width: `${percent}%` }} />
           </div>
-          <dl className="grid grid-cols-3 gap-3 rounded-lg border border-qn-border px-3 py-2" aria-label="Tokens">
+          <dl className="grid grid-cols-3 gap-3 rounded-lg bg-qn-inset px-3 py-2" aria-label="Tokens">
             {overview.stats.map(({ label, count }) => (
               <div key={label} className="min-w-0">
                 <dt className="text-ui-xs text-qn-muted">{label}</dt>
@@ -55,7 +55,7 @@ export function ContextUsageDetails({ thread, agent }: { thread?: ThreadView; ag
             <h3>{tools.title}</h3>
             <span className="tabular-nums">{formatTokenCount(tools.total)}</span>
           </div>
-          <dl className="grid grid-cols-2 gap-x-4 gap-y-1 rounded-lg border border-qn-border px-3 py-2 text-ui-sm">
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-1 rounded-lg bg-qn-inset px-3 py-2 text-ui-sm">
             {tools.rows.map(({ label, count }, index) => (
               <div key={`${label}-${index}`} className="flex min-w-0 items-baseline justify-between gap-2">
                 <dt className="line-clamp-2 min-w-0 wrap-anywhere text-qn-muted" title={label}>{label}</dt>

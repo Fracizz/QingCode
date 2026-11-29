@@ -1,6 +1,9 @@
 // 浏览器开发模式：无 window.QnNative 时用内存假数据把全部页面点通（多 Agent、只读文件/差异；不触网、不打印凭据）。
-import { AGENT_CAPABILITIES, QUOTA_ACTIVITY_EVENT, resolveAccessMode, turnAccessOverride, type GlobalAccessMode } from '@qn/codex-client'
-import type { TermInfo, TermOutputChunk } from '@qn/protocol'
+import {
+  AGENT_CAPABILITIES, isMobileRpcMethod, isMobileServerMethod, isMobileTerminalMethod,
+  QUOTA_ACTIVITY_EVENT, resolveAccessMode, turnAccessOverride, type GlobalAccessMode, type MobileTerminalMethod,
+} from '@qn/codex-client'
+import type { TermInfo, TermOutputChunk, ThreadUnreadEntry } from '@qn/protocol'
 import { buildConnectionInfo, normalizeFingerprint } from './link'
 import type { NativeCallbacks, NativePort } from './native'
 import type { AgentKind, GatewayEvent, Project, Target } from './types'
@@ -322,6 +325,7 @@ export class MockNativePort implements NativePort {
   private nextStream = 1
 
   private globalAccessMode?: GlobalAccessMode
+  private readonly unread = new Map<string, Map<string, ThreadUnreadEntry>>()
 
   constructor(private readonly hub: NativeCallbacks) {}
 
@@ -404,7 +408,8 @@ export class MockNativePort implements NativePort {
   private handleRpc(request: JsonRecord): unknown {
     const method = str(request.method)
     const params = isRecord(request.params) ? request.params : {}
-    if (method.startsWith('mobile.term.')) return this.mockTerminal(method, params)
+    if (!isMobileRpcMethod(method)) throw new MockError('forbidden', '该方法不在手机网关白名单内')
+    if (isMobileTerminalMethod(method)) return this.mockTerminal(method, params)
     switch (method) {
       case 'targets.list':
         return MOCK_TARGETS
@@ -466,12 +471,16 @@ export class MockNativePort implements NativePort {
         this.codexSend({ ...params, msg: { ...msg, params: { ...inner, ...turnAccessOverride(agent, params.accessMode) } } }, agent)
         return null
       }
-      default:
+      case 'mobile.history.open':
+      case 'mobile.queue.put':
+      case 'mobile.queue.take':
+        // 浏览器模拟不宣告历史直读和后台代发，保留旧网关的回退路径供开发验证。
         throw new MockError('forbidden', '该方法不在手机网关白名单内')
     }
+    return method satisfies never
   }
 
-  private mockTerminal(method: string, params: JsonRecord): unknown {
+  private mockTerminal(method: MobileTerminalMethod, params: JsonRecord): unknown {
     const project = this.projects.find((item) => item.id === params.projectId && item.targetId === params.targetId)
     if (!project) throw new MockError('not_found', '项目不存在')
     if (method === 'mobile.term.list') {
@@ -535,8 +544,10 @@ export class MockNativePort implements NativePort {
 
   private serverReq(params: JsonRecord): unknown {
     const method = str(params.method)
+    if (!isMobileServerMethod(method)) throw new MockError('forbidden', '该 server.req 方法不在手机网关白名单内')
     const inner = isRecord(params.params) ? params.params : {}
     const agent = agentOf(inner.agent ?? params.agent)
+    const targetId = str(params.targetId, 'local')
     switch (method) {
       case 'ping':
         return { serverVersion: '0.0.1', protocol: 1 }
@@ -562,9 +573,27 @@ export class MockNativePort implements NativePort {
         return { running: agent !== 'pi', pid: 4242, activeTurns: 0 }
       case 'fs.read':
         return mockRead(str(inner.path), inner)
-      default:
-        throw new MockError('forbidden', '该 server.req 方法不在手机网关白名单内')
+      case 'thread.unread.list':
+        return { threads: [...(this.unread.get(targetId)?.values() ?? [])] }
+      case 'thread.unread.set':
+        if (typeof inner.threadId !== 'string' || !inner.threadId || typeof inner.unread !== 'boolean') {
+          throw new MockError('params', 'thread.unread.set 需要 threadId 与 unread')
+        }
+        return { changed: this.setUnread(targetId, agent, inner.threadId, inner.unread) }
     }
+    return method satisfies never
+  }
+
+  private setUnread(targetId: string, agent: AgentKind, threadId: string, unread: boolean): boolean {
+    const threads = this.unread.get(targetId) ?? new Map<string, ThreadUnreadEntry>()
+    const key = JSON.stringify([agent, threadId])
+    if (threads.has(key) === unread) return false
+    if (unread) threads.set(key, { agent, threadId, at: Date.now() })
+    else threads.delete(key)
+    if (threads.size) this.unread.set(targetId, threads)
+    else this.unread.delete(targetId)
+    this.emit({ name: 'server.evt', payload: { targetId, name: 'thread.unread', payload: { agent, threadId, unread } } })
+    return true
   }
 
   private codexSend(params: JsonRecord, agent: AgentKind): void {
@@ -947,6 +976,9 @@ export class MockNativePort implements NativePort {
 
   private recv(targetId: string, agent: AgentKind, msg: unknown): void {
     const response = isRecord(msg) && !msg.method && ('result' in msg || 'error' in msg)
+    if (isRecord(msg) && msg.method === 'turn/completed' && isRecord(msg.params) && typeof msg.params.threadId === 'string') {
+      this.setUnread(targetId, agent, msg.params.threadId, true)
+    }
     this.emit({ name: 'codex.recv', payload: { targetId, seq: response ? null : ++this.seq, msg, agent } })
     if (isRecord(msg) && (msg.method === 'turn/started' || msg.method === 'turn/completed')) {
       if (msg.method === 'turn/completed') this.lastQuotaActivity.set(JSON.stringify([targetId, agent]), Date.now())

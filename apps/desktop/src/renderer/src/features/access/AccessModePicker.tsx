@@ -90,7 +90,6 @@ export function AccessModePicker({
       </Menu>
       {pending?.warning && (
         <Modal
-          borderless
           title={t('启用{mode}？', { mode: pending.label })}
           description={pending.warning}
           onClose={() => setConfirm(null)}

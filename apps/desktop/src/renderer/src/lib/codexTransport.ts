@@ -1,5 +1,5 @@
 import { t } from '@qn/codex-client'
-import type { CodexTransport } from '@qn/codex-client'
+import type { CodexTransport, RequestId } from '@qn/codex-client'
 import type { AgentKind, BackendEvents } from '../../../shared/backendApi'
 import { call, on } from './backend'
 import { friendlyError, jsonRpcErrorCode } from './errors'
@@ -83,6 +83,11 @@ export class BackendCodexTransport implements CodexTransport {
     void this.io
       .send(this.targetId, this.agent, msg)
       .catch((err: unknown) => this.handleSendError(msg, err))
+  }
+
+  async respond(id: RequestId, result: unknown): Promise<void> {
+    if (this.disposed) throw new Error(t('该审批请求已失效'))
+    await this.io.send(this.targetId, this.agent, { id, result })
   }
 
   onMessage(cb: MessageListener): () => void {

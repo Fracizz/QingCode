@@ -1,5 +1,5 @@
 /** qingcode/* 请求与通知用到的 SDK 数据转换（纯函数）。 */
-import { asRecord, finite, scalarText, type Json } from './v2'
+import { asRecord, finite, scalarText, type Json } from '../agentV2'
 
 export interface BackgroundTask {
   id: string

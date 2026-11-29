@@ -106,7 +106,7 @@ function ImagePreviewDialog({ images, index, copyable, onClose, onStep }: {
         actions={<>
           {multiple && (
             <div ref={navigation} tabIndex={-1} role="group" aria-label={t('切换图片')}
-              className="flex shrink-0 items-center gap-1 rounded-lg border border-qn-border bg-qn-panel px-1 shadow-lg">
+              className="flex shrink-0 items-center gap-1 rounded-lg bg-qn-panel px-1 shadow-lg">
               <IconButton ref={previousButton} label={t('上一张图片')} tooltip={false} aria-disabled={index === 0}
                 className="aria-disabled:opacity-40" onClick={() => step(-1)}>
                 <ChevronLeft size={18} aria-hidden />

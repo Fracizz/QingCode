@@ -2,17 +2,20 @@ import { t } from '@qn/codex-client'
 import type { MouseEvent } from 'react'
 import { useImagePreview } from './ImagePreview'
 
-export function MessageImage({ src, label, compact = false, inline = false }: {
+export function MessageImage({ src, label, compact = false, inline = false, displayLabel = label, previewButtonRef }: {
   src: string
   label: string
   compact?: boolean
   inline?: boolean
+  displayLabel?: string
+  previewButtonRef?: (button: HTMLButtonElement | null) => void
 }) {
-  const preview = useImagePreview({ src, alt: label, label: t('{label}预览', { label }) })
+  const preview = useImagePreview({ src, alt: label, label: t('{label}预览', { label }) }, previewButtonRef)
   const trigger = {
     ref: preview.ref,
     type: 'button' as const,
     'aria-label': t('查看{label}', { label }),
+    title: label,
     'aria-haspopup': 'dialog' as const,
     onClick: (event: MouseEvent<HTMLButtonElement>) => preview.open(event.currentTarget),
   }
@@ -27,14 +30,14 @@ export function MessageImage({ src, label, compact = false, inline = false }: {
     <button {...trigger}
       className="inline-flex h-6 max-w-40 shrink-0 cursor-zoom-in items-center gap-1.5 rounded-md border border-qn-border-strong bg-qn-panel pl-0.5 pr-2 text-ui-sm text-qn-muted hover:bg-qn-hover hover:text-qn-text focus-visible:outline-2 focus-visible:outline-qn-outline-hover">
       <img src={src} alt="" className="size-5 shrink-0 rounded-sm bg-qn-bg object-cover" />
-      <span className="truncate">{label}</span>
+      <span className="truncate">{displayLabel}</span>
     </button>
   )
   return (
     <button {...trigger}
       className="max-w-[min(100%,16rem)] cursor-zoom-in overflow-hidden rounded-lg border border-qn-border bg-qn-panel text-qn-muted hover:text-qn-text focus-visible:outline-2 focus-visible:outline-qn-outline-hover focus-visible:outline-offset-2">
       <img src={src} alt="" className="mx-auto max-h-48 max-w-full object-contain" />
-      <span className="block truncate px-2 py-1 text-ui-sm">{label}</span>
+      <span className="block truncate px-2 py-1 text-ui-sm">{displayLabel}</span>
     </button>
   )
 }

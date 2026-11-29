@@ -1,7 +1,7 @@
 /** canUseTool ↔ v2 审批 server request 的纯函数转换。 */
 import type { PermissionResult, PermissionUpdate } from '@anthropic-ai/claude-agent-sdk'
 import { isBashTool, isFileEditTool } from './items'
-import { asRecord, summarizeInput, type Json } from './v2'
+import { asRecord, summarizeInput, type Json } from '../agentV2'
 
 export interface ApprovalRequestInput {
   requestId: string | number

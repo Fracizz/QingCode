@@ -1,0 +1,312 @@
+import { useLayoutEffect, useMemo, useRef, useState, type DragEvent } from 'react'
+import { t, takeSkillTokens, translateMessage } from '@qn/codex-client'
+import type { AgentKind, Target } from '../../../shared/backendApi'
+import { buildAnnotatedMessage, type Annotation } from '../lib/annotations'
+import {
+  attachmentsBlocking, buildUserInput, composeMessageText, imagePlaceholder, insertImagePlaceholders, isImageFile,
+  MAX_ATTACHMENTS, MAX_FILE_BYTES, removePlaceholder, stripAttachmentPlaceholders, uniqueImageName, type Attachment, type SkillRef,
+} from '../lib/attachments'
+import { readImage, uploadToTarget } from '../lib/attachmentIo'
+import { friendlyError } from '../lib/errors'
+import { screenFiles, useImageSupport } from '../features/composer'
+import { composerDraftKey, useCodex, type SendMode } from '../store/codex'
+
+type Draft = {
+  text: string
+  annotations: Annotation[]
+  attachments: Attachment[]
+  skills: Partial<Record<AgentKind, SkillRef[]>>
+}
+const emptyDraft: Draft = { text: '', annotations: [], attachments: [], skills: {} }
+const emptySkills: SkillRef[] = []
+
+function hasDraft(draft: Draft): boolean {
+  return !!(draft.text || draft.annotations.length || draft.attachments.length ||
+    Object.values(draft.skills).some((skills) => skills?.length))
+}
+
+export function useChatDraft({ draftKey, currentTargetId, currentThreadId, currentAgent, currentCwd, skillList, targets, sending, sendAndFollow }: {
+  draftKey: string
+  currentTargetId: string | null
+  currentThreadId: string | null
+  currentAgent: AgentKind
+  currentCwd: string | null
+  skillList?: { items: readonly SkillRef[] }
+  targets: readonly Target[]
+  sending: boolean
+  sendAndFollow: ReturnType<typeof useCodex.getState>['send']
+}) {
+  const annotationCounter = useRef(0)
+  const sendingDraftKey = useRef<string | null>(null)
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({})
+  const { text: draft, annotations, attachments, skills: draftSkills } = drafts[draftKey] ?? emptyDraft
+  const skills = draftSkills[currentAgent] ?? emptySkills
+  const updateDraft = (change: (previous: Draft) => Draft, key = draftKey) => {
+    if (key.startsWith('draft:') && key !== composerDraftKey(useCodex.getState()) && key !== sendingDraftKey.current) {
+      return
+    }
+    setDrafts((previous) => {
+      const next = change(previous[key] ?? emptyDraft)
+      const drafts = { ...previous }
+      if (hasDraft(next)) drafts[key] = next
+      else delete drafts[key]
+      return drafts
+    })
+  }
+  const setDraft = (value: string) => updateDraft((item) => ({
+    ...item,
+    text: value,
+    attachments: item.attachments.filter(({ name }) => {
+      const token = imagePlaceholder(name)
+      return !item.text.includes(token) || value.includes(token)
+    }),
+  }))
+  const setAnnotations = (change: (items: Annotation[]) => Annotation[]) =>
+    updateDraft((item) => ({ ...item, annotations: change(item.annotations) }))
+  const [highlights, setHighlights] = useState<Record<string, Range>>({})
+  const highlightRanges = useMemo(() => Object.values(highlights), [highlights])
+  const setAttachments = (change: (items: Attachment[]) => Attachment[]) =>
+    updateDraft((item) => ({ ...item, attachments: change(item.attachments) }))
+  const [readingImages, setReadingImages] = useState(0)
+  const attachmentReads = useRef(new Map<string, Set<string>>())
+  const setSkills = (skills: SkillRef[]) =>
+    updateDraft((item) => ({ ...item, skills: { ...item.skills, [currentAgent]: skills } }))
+  const [dragging, setDragging] = useState(false)
+  const dragDepth = useRef(0)
+  const imageSupport = useImageSupport(currentTargetId, currentAgent, !!currentTargetId, currentThreadId)
+
+  const knownSkills = useMemo(() => [...skills, ...(skillList?.items ?? [])], [skills, skillList?.items])
+  // 换会话后原消息节点会卸载，引用文本仍由对应的草稿保存。
+  useLayoutEffect(() => {
+    setHighlights({})
+  }, [draftKey])
+
+  const addAnnotation = (quote: string, comment: string, range?: Range) => {
+    annotationCounter.current += 1
+    const id = `annotation-${annotationCounter.current}`
+    setAnnotations((prev) => [...prev, { id, quote, comment }])
+    if (range) setHighlights((prev) => ({ ...prev, [id]: range }))
+  }
+
+  const removeAnnotation = (id: string) => {
+    setAnnotations((prev) => prev.filter((item) => item.id !== id))
+    setHighlights((prev) => {
+      const next = { ...prev }
+      delete next[id]
+      return next
+    })
+  }
+
+  const submit = async (text: string, mode: SendMode): Promise<boolean> => {
+    // 手输的已知技能也随消息发送。已选技能优先，保留当时选中的同名技能路径。
+    const { skills: used } = takeSkillTokens(text, knownSkills)
+    const message = buildAnnotatedMessage(annotations, composeMessageText(text, attachments))
+    const input = buildUserInput(message, attachments, used)
+    const newDraft = currentThreadId === null
+    if (input.length === 0 || (newDraft && sendingDraftKey.current)) return false
+    let createdKey: string | null = null
+    let accepted = false
+    if (newDraft) sendingDraftKey.current = draftKey
+    try {
+      accepted = await sendAndFollow(message, { input, mode, onThreadCreated: (threadId) => {
+        createdKey = JSON.stringify([currentTargetId, currentCwd, currentAgent, threadId])
+      } })
+    } catch (error) {
+      const state = useCodex.getState()
+      if (composerDraftKey(state) === (createdKey ?? draftKey)) {
+        useCodex.setState({ error: friendlyError(error, t('发送消息失败')) })
+      }
+    } finally {
+      if (newDraft) sendingDraftKey.current = null
+    }
+    const restoreDraft = !newDraft || createdKey !== null || draftKey === composerDraftKey(useCodex.getState())
+    // 新草稿的第一轮可能在建会话后发送失败，重试内容要留在已创建的会话里。
+    setDrafts((previous) => {
+      const source = previous[draftKey]
+      if (!source) return previous
+      const next = { ...previous }
+      delete next[draftKey]
+      const unsent = accepted ? {
+        text: source.text === text ? '' : stripAttachmentPlaceholders(source.text, attachments),
+        annotations: source.annotations.filter((item) => !annotations.includes(item)),
+        attachments: source.attachments.filter((item) => !attachments.includes(item)),
+        skills: {
+          ...source.skills,
+          [currentAgent]: source.skills[currentAgent]?.filter((item) => !skills.includes(item)),
+        },
+      } : source
+      const remaining = createdKey ? { ...unsent, skills: { [currentAgent]: unsent.skills[currentAgent] } } : unsent
+      if (restoreDraft && hasDraft(remaining)) {
+        const key = createdKey ?? draftKey
+        const dest = next[key]
+        next[key] = dest ? {
+          text: [remaining.text, dest.text].filter(Boolean).join('\n\n'),
+          annotations: [...remaining.annotations, ...dest.annotations],
+          attachments: [...remaining.attachments, ...dest.attachments],
+          skills: {
+            [currentAgent]: [...new Set([...(remaining.skills[currentAgent] ?? []), ...(dest.skills[currentAgent] ?? [])])],
+          },
+        } : remaining
+      }
+      return next
+    })
+    if (!accepted) return false
+    setHighlights((previous) => Object.fromEntries(Object.entries(previous)
+      .filter(([id]) => !annotations.some((item) => item.id === id))))
+    return true
+  }
+
+  const notify = (message: string) => useCodex.setState({ notice: message })
+
+  const patchAttachment = (id: string, patch: Partial<Attachment>) =>
+    setAttachments((prev) => prev.map((item) => (item.id === id ? ({ ...item, ...patch } as Attachment) : item)))
+
+  /** 返回通过校验的附件名（图片与文件），供输入框插入蓝色占位。 */
+  const addFiles = (files: File[]): string[] => {
+    if (!currentTargetId || sending || (!currentThreadId && sendingDraftKey.current)) return []
+    const targetId = currentTargetId
+    const pending = attachmentReads.current.get(draftKey) ?? new Set<string>()
+    const reads = pending.size
+    const { accepted, rejected } = screenFiles(files, {
+      existingImages: attachments.filter((item) => item.kind === 'image').length + reads,
+      imagesAllowed: imageSupport.allowed,
+      unsupportedReason: imageSupport.reason ?? undefined,
+    })
+    if (rejected.length > 0) {
+      const detail = rejected
+        .map((item) => t('{name}：{reason}', { name: item.name, reason: translateMessage(item.reason) }))
+        .join(t('；'))
+      notify(t('未添加 {count} 张图片（{detail}）', { count: rejected.length, detail }))
+    }
+    if (accepted.length === 0) return []
+    const room = MAX_ATTACHMENTS - attachments.length - reads
+    if (room <= 0) {
+      notify(t('最多添加 {max} 个附件', { max: MAX_ATTACHMENTS }))
+      return []
+    }
+    if (accepted.length > room) notify(
+      t('最多添加 {max} 个附件，已忽略多出的 {count} 个', { max: MAX_ATTACHMENTS, count: accepted.length - room }),
+    )
+    // 只有本机目标能直接引用本机路径；SSH 与直连目标都要先上传。
+    const isLocal = targets.find((item) => item.id === targetId)?.kind === 'local'
+    const taken = new Set([...pending, ...attachments.map((item) => item.name)])
+    for (const [, name] of draft.matchAll(/\[([^\]\n]+)\]/g)) if (name) taken.add(name)
+    const names: string[] = []
+    for (const file of accepted.slice(0, room)) {
+      const id = 'att-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7)
+      if (isImageFile(file)) {
+        const name = uniqueImageName(file.name, taken)
+        taken.add(name)
+        names.push(name)
+        pending.add(name)
+        attachmentReads.current.set(draftKey, pending)
+        setReadingImages(pending.size)
+        void readImage(file)
+          .then(({ dataUrl, size }) => {
+            updateDraft((item) => item.text.includes(imagePlaceholder(name))
+              ? { ...item, attachments: [...item.attachments, { id, kind: 'image', name, size, dataUrl }] }
+              : item)
+          })
+          .catch((err: unknown) => {
+            updateDraft((item) => ({ ...item, text: removePlaceholder(item.text, name) }))
+            if (draftKey === composerDraftKey(useCodex.getState())) {
+              notify(t('{name}：{reason}', {
+                name,
+                reason: err instanceof Error ? translateMessage(err.message) : t('读取失败'),
+              }))
+            }
+          })
+          .finally(() => {
+            pending.delete(name)
+            if (!pending.size) attachmentReads.current.delete(draftKey)
+            if (draftKey === composerDraftKey(useCodex.getState())) setReadingImages(pending.size)
+          })
+        continue
+      }
+      if (file.size > MAX_FILE_BYTES) {
+        notify(t('{name} 超过 {size} MB，未添加', { name: file.name, size: MAX_FILE_BYTES / 1024 / 1024 }))
+        continue
+      }
+      // 文件也要不重名：模型靠占位里的名字去附件说明里找路径。
+      const name = uniqueImageName(file.name, taken)
+      taken.add(name)
+      names.push(name)
+      const localPath = window.qn?.pathForFile?.(file) ?? ''
+      if (isLocal && localPath) {
+        setAttachments((prev) => [
+          ...prev,
+          { id, kind: 'file', name, size: file.size, localPath, targetPath: localPath, status: 'ready' },
+        ])
+        continue
+      }
+      setAttachments((prev) => [
+        ...prev,
+        { id, kind: 'file', name, size: file.size, localPath, targetPath: null, status: 'uploading' },
+      ])
+      uploadToTarget(targetId, file)
+        .then((path) => patchAttachment(id, { status: 'ready', targetPath: path }))
+        .catch((err: unknown) =>
+          patchAttachment(id, { status: 'error', error: err instanceof Error ? err.message : t('上传失败') }),
+        )
+    }
+    return names
+  }
+
+  const removeAttachment = (id: string) => updateDraft((item) => {
+    const attachment = item.attachments.find((entry) => entry.id === id)
+    return {
+      ...item,
+      text: attachment ? removePlaceholder(item.text, attachment.name) : item.text,
+      attachments: item.attachments.filter((entry) => entry.id !== id),
+    }
+  })
+
+  // 拖入文件：dragenter/leave 在子元素间会成对触发，用计数判断是否真正离开主区。
+  const hasFiles = (event: DragEvent) => event.dataTransfer.types.includes('Files')
+  const onDragEnter = (event: DragEvent) => {
+    if (!hasFiles(event) || !currentTargetId) return
+    event.preventDefault()
+    dragDepth.current += 1
+    setDragging(true)
+  }
+  const onDragLeave = (event: DragEvent) => {
+    if (!hasFiles(event)) return
+    dragDepth.current = Math.max(0, dragDepth.current - 1)
+    if (dragDepth.current === 0) setDragging(false)
+  }
+  const onDrop = (event: DragEvent) => {
+    if (!hasFiles(event)) return
+    dragDepth.current = 0
+    setDragging(false)
+    if (event.defaultPrevented) return
+    event.preventDefault()
+    const names = addFiles([...event.dataTransfer.files])
+    if (names.length > 0) {
+      updateDraft((item) => ({
+        ...item,
+        text: insertImagePlaceholders(item.text, names).value,
+      }))
+    }
+  }
+
+  // 切换草稿后只跟踪当前输入框的读图进度。
+  useLayoutEffect(() => {
+    setReadingImages(attachmentReads.current.get(draftKey)?.size ?? 0)
+    // 已开始发送的新草稿保留到 RPC 完成，以便把失败的输入留给刚创建的会话。
+    const pendingKey = sendingDraftKey.current
+    setDrafts((previous) => {
+      const entries = Object.entries(previous)
+      const kept = entries.filter(([key]) => !key.startsWith('draft:') || key === draftKey || key === pendingKey)
+      return kept.length === entries.length ? previous : Object.fromEntries(kept)
+    })
+  }, [draftKey])
+
+  return {
+    draft, annotations, skills, knownSkills, highlightRanges, setDraft, setSkills, addAnnotation, removeAnnotation, submit,
+    attach: {
+      attachments, imageSupport, onAddFiles: addFiles, onRemoveAttachment: removeAttachment,
+      blockedReason: readingImages > 0 ? t('正在读取图片…') : attachmentsBlocking(attachments),
+    },
+    dragging, hasFiles, onDragEnter, onDragLeave, onDrop,
+  }
+}

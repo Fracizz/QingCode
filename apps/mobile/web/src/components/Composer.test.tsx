@@ -75,6 +75,7 @@ it('输入 / 列出技能，发送时保留标记位置并附带 skill 输入', 
     expect(option).toBeDefined()
     await act(() => option!.click())
     expect(textarea().value).toBe('/pdf ')
+    expect(host.querySelector('.qn-composer-skill')?.getAttribute('data-skill')).toBe('/pdf')
 
     await type('请用 /pdf 总结一下')
     await act(() => button('发送')!.click())
@@ -93,7 +94,7 @@ it('输入 / 列出技能，发送时保留标记位置并附带 skill 输入', 
 
     // 手动敲出完整技能名：输入框里上色，发送时同样按 skill 输入。
     await type('/pdf all')
-    expect(host.querySelector('.qn-composer-skill')?.textContent).toBe('/pdf ')
+    expect(host.querySelector('.qn-composer-skill')?.textContent).toBe('/pdf')
     expect(host.querySelector('.qn-composer-mirror')?.textContent).toBe('/pdf all')
     await act(() => button('发送')!.click())
     expect(onSend.mock.calls[2]![0]).toBe('/pdf all')

@@ -60,30 +60,33 @@ export function AccessModePicker({ agent, mode, effectiveMode, inheritedMode, su
             <div className="space-y-2">
               {!supported && <p className="text-xs text-qn-muted">{t('当前电脑或目标服务版本暂不支持会话权限覆盖。')}</p>}
               {deferred && <p className="text-xs text-qn-muted">{t('本轮仍在运行，修改从下一轮开始生效。')}</p>}
-              {available.map((option) => {
-                // 选中与总控相同的档位即恢复跟随总控；总控未知时保持显式选择。
-                const next: SessionAccessSelection = option.mode === inheritedMode ? 'inherit' : option.mode
-                const OptionIcon = MODE_ICONS[option.mode]
-                return (
-                  <button key={option.mode} type="button" aria-pressed={option.mode === effectiveMode}
-                    className="qn-row qn-surface gap-3 px-3 py-2 disabled:opacity-50"
-                    disabled={disabled || (!supported && option.mode !== 'default')}
-                    onClick={() => {
-                      if (next === mode) close()
-                      else if (next !== 'inherit' && option.warning) setConfirm(option.mode)
-                      else select(next)
-                    }}>
-                    <OptionIcon size={18} strokeWidth={1.75} aria-hidden
-                      className={`shrink-0 ${option.warning ? 'text-qn-danger' : option.mode === 'auto' ? 'text-qn-warn'
-                        : option.mode === 'plan' ? 'text-qn-accent' : 'text-qn-muted'}`} />
-                    <span className="min-w-0 flex-1">
-                      <span className={`block text-sm font-medium${option.warning ? ' text-qn-danger' : ''}`}>{option.label}</span>
-                      <span className="block text-xs text-qn-muted">{option.hint}</span>
-                    </span>
-                    {option.mode === effectiveMode && <Check size={16} className="shrink-0 text-qn-accent" aria-hidden />}
-                  </button>
-                )
-              })}
+              <div className="qn-sheet-options grid gap-2">
+                {available.map((option) => {
+                  // 选中与总控相同的档位即恢复跟随总控；总控未知时保持显式选择。
+                  const next: SessionAccessSelection = option.mode === inheritedMode ? 'inherit' : option.mode
+                  const OptionIcon = MODE_ICONS[option.mode]
+                  const selected = option.mode === effectiveMode
+                  return (
+                    <button key={option.mode} type="button" aria-pressed={selected}
+                      className="qn-row qn-surface gap-3 px-3 py-2 disabled:opacity-50"
+                      disabled={disabled || (!supported && option.mode !== 'default')}
+                      onClick={() => {
+                        if (next === mode) close()
+                        else if (next !== 'inherit' && option.warning) setConfirm(option.mode)
+                        else select(next)
+                      }}>
+                      <OptionIcon size={18} strokeWidth={1.75} aria-hidden
+                        className={`shrink-0 ${option.warning ? 'text-qn-danger' : option.mode === 'auto' ? 'text-qn-warn'
+                          : option.mode === 'plan' ? 'text-qn-accent' : 'text-qn-muted'}`} />
+                      <span className="min-w-0 flex-1 wrap-anywhere">
+                        <span className={`block text-sm font-medium${option.warning ? ' text-qn-danger' : ''}`}>{option.label}</span>
+                        <span className="block text-xs text-qn-muted">{option.hint}</span>
+                      </span>
+                      <Check size={16} className={`shrink-0 text-qn-accent${selected ? '' : ' invisible'}`} aria-hidden />
+                    </button>
+                  )
+                })}
+              </div>
             </div>
           )}
         </Dialog>

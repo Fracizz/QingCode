@@ -1,0 +1,351 @@
+.qn-dialog-panel > :first-child {
+  flex-shrink: 0;
+}
+
+.qn-switcher-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.qn-pre {
+  max-width: 100%;
+  overflow-x: auto;
+  white-space: pre;
+  background: color-mix(in srgb, var(--color-qn-text) 6%, transparent);
+  border-radius: var(--qn-radius);
+  padding: 10px 12px;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.qn-markdown {
+  overflow-wrap: anywhere;
+  line-height: 1.7;
+  font-size: 14px;
+}
+
+.qn-streaming > :last-child::after,
+.qn-streaming:empty::after {
+  display: inline-block;
+  width: 6px;
+  height: 0.95em;
+  margin-left: 3px;
+  border-radius: 1px;
+  background: var(--color-qn-accent);
+  vertical-align: -0.1em;
+  animation: qn-caret 1s steps(2, start) infinite;
+  content: "";
+}
+
+.qn-streaming > :is(pre, ul, ol, table):last-child::after { display: none; }
+
+@keyframes qn-caret { to { visibility: hidden; } }
+
+.qn-markdown p {
+  margin: 0 0 12px;
+}
+
+.qn-markdown p:last-child {
+  margin-bottom: 0;
+}
+
+/* 用背景画圆点，复制消息或引用选区时不会混入指示文字。 */
+.qn-streaming > :is(p, h1, h2, h3, h4, h5, h6):last-child::after,
+.qn-streaming > :is(ul, ol):last-child > li:last-child::after,
+.qn-streaming:not(:has(> :is(p, h1, h2, h3, h4, h5, h6, ul, ol):last-child))::after {
+  content: '';
+  display: inline-block;
+  width: 1.05em;
+  height: 0.35em;
+  margin-inline-start: 0.3em;
+  vertical-align: 0.12em;
+  color: var(--color-qn-accent);
+  background: radial-gradient(circle closest-side, currentColor 70%, transparent 100%) left center / calc(100% / 3) 100% repeat-x;
+  opacity: 0.65;
+
+  @media (prefers-reduced-motion: no-preference) {
+    animation: qn-streaming-pulse 2.6s ease-in-out infinite;
+  }
+}
+
+@keyframes qn-streaming-pulse {
+  0%, 100% {
+    opacity: 0.42;
+  }
+
+  50% {
+    opacity: 0.78;
+  }
+}
+
+.qn-markdown a {
+  color: var(--color-qn-accent);
+  text-decoration: underline;
+}
+
+.qn-markdown ul,
+.qn-markdown ol {
+  padding-left: 20px;
+  margin: 4px 0 12px;
+}
+.qn-markdown li + li { margin-top: 4px; }
+.qn-markdown > :last-child { margin-bottom: 0; }
+
+.qn-markdown h1,
+.qn-markdown h2,
+.qn-markdown h3 {
+  font-weight: 600;
+  margin: 16px 0 6px;
+  line-height: 1.45;
+}
+.qn-markdown > :is(h1, h2, h3):first-child { margin-top: 0; }
+
+/*
+ * 行内代码：浅灰底、无边框，折行时每段各自带圆角底色；路径类长串允许任意位置断开，
+ * 不再整块换行。代码块里的 code 沿用 .qn-pre 的样式。
+ */
+.qn-md-code {
+  padding: 1px 5px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--color-qn-text) 8%, transparent);
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: var(--text-xs);
+  /* 优先整词换行，放不下的长路径才在任意位置断开。 */
+  overflow-wrap: anywhere;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.qn-pre > .qn-md-code {
+  padding: 0;
+  border-radius: 0;
+  background: none;
+}
+
+.qn-markdown table {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.qn-markdown th,
+.qn-markdown td {
+  border: 1px solid var(--color-qn-border);
+  padding: 4px 6px;
+}
+
+/* 文件预览按文档排版：标题分级、引用与分隔线；对话消息里保持紧凑，不受影响。 */
+.qn-markdown-file { padding: 2px 2px 16px; }
+.qn-markdown-file h1 { margin: 16px 0 8px; font-size: 1.45em; line-height: 1.3; }
+.qn-markdown-file h2 {
+  margin: 16px 0 8px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--color-qn-divider);
+  font-size: 1.25em;
+  line-height: 1.35;
+}
+.qn-markdown-file h3 { margin: 12px 0 6px; font-size: 1.1em; }
+.qn-markdown-file > :first-child { margin-top: 0; }
+.qn-markdown-file blockquote {
+  margin: 8px 0;
+  padding: 2px 0 2px 12px;
+  border-left: 3px solid var(--color-qn-border-strong);
+  color: var(--color-qn-muted);
+}
+.qn-markdown-file hr { margin: 16px 0; border: 0; border-top: 1px solid var(--color-qn-divider); }
+.qn-markdown-file li + li { margin-top: 2px; }
+
+.qn-bar {
+  height: 6px;
+  border-radius: 999px;
+  /* 与 .qn-meter 同一种浅灰轨道。 */
+  background: color-mix(in srgb, var(--color-qn-text) 10%, transparent);
+  overflow: hidden;
+}
+
+.qn-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.2s ease;
+}
+
+.qn-scroll::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+
+.qn-scroll::-webkit-scrollbar-thumb {
+  background: var(--color-qn-border);
+  border-radius: 4px;
+}
+
+/* 看图区：直接铺在页面底色上，不套舞台框；图片靠圆角和柔和投影与界面分开。 */
+.qn-image-stage {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  container-type: size;
+  padding: 8px 4px;
+}
+
+.qn-image-stage > img {
+  border-radius: var(--qn-radius);
+  box-shadow: var(--qn-float-shadow);
+}
+
+/* 图片预览的切换、缩放工具条共用同款胶囊样式。 */
+.qn-zoom-bar {
+  display: flex;
+  flex-shrink: 0;
+  align-self: center;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--color-qn-composer);
+  box-shadow: var(--qn-float-shadow);
+}
+
+.qn-image-stage + .qn-zoom-bar { margin-top: 10px; }
+.qn-zoom-bar > .qn-button { border-radius: 999px; }
+
+/* 消息里的可点击路径：保持行内排版，只加下划线与强调色。 */
+.qn-path-link {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-qn-accent);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.qn-path-link:focus-visible { border-radius: var(--radius-sm); outline: 2px solid var(--color-qn-accent); outline-offset: 1px; }
+
+/* 只读查看页：全屏覆盖在对话页之上，返回键先关闭它。 */
+.qn-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  padding: var(--qn-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
+  background: var(--color-qn-bg);
+}
+
+.qn-code {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  background: var(--color-qn-field);
+  border-radius: var(--qn-radius);
+  overflow-x: auto;
+  padding: 4px 0;
+}
+
+.qn-code-row {
+  display: flex;
+  min-width: max-content;
+  white-space: pre;
+}
+
+.qn-code-no {
+  position: sticky;
+  left: 0;
+  flex-shrink: 0;
+  min-width: 3.2em;
+  padding: 0 8px 0 6px;
+  text-align: right;
+  color: var(--color-qn-muted);
+  background: var(--color-qn-field);
+  user-select: none;
+}
+
+.qn-code-text {
+  padding-right: 12px;
+}
+
+.qn-code-row-hit {
+  background: color-mix(in srgb, var(--color-qn-warn) 18%, transparent);
+}
+
+.qn-diff-add {
+  background: rgb(16 185 129 / 12%);
+  color: var(--color-qn-diff-add);
+}
+
+.qn-diff-remove {
+  background: rgb(239 68 68 / 12%);
+  color: var(--color-qn-diff-remove);
+}
+
+.qn-diff-hunk {
+  color: var(--color-qn-accent);
+}
+
+.qn-diff-meta {
+  color: var(--color-qn-muted);
+}
+
+.qn-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 3px 12px;
+  /* 与分段控件轨道同一种浅灰填充，不画外框。 */
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--color-qn-text) 7%, transparent);
+  color: var(--color-qn-muted);
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.qn-chip-active {
+  color: var(--color-qn-accent);
+  font-weight: 600;
+  background: var(--qn-accent-surface);
+}
+
+.qn-agent-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-md);
+  font-size: 10px;
+  line-height: 1.5;
+  white-space: nowrap;
+  /* 标签统一为同色浅填充、无描边（与芯片、分段控件一致）。 */
+  border: 1px solid transparent;
+  background: color-mix(in srgb, currentColor 13%, transparent);
+  color: var(--color-qn-muted);
+}
+
+.qn-agent-tag-claude {
+  color: var(--color-qn-claude);
+}
+
+.qn-agent-tag-pi {
+  color: var(--color-qn-ok);
+}
+
+
+:where(button, input, textarea, select, a[href], summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--color-qn-outline-hover);
+  outline-offset: 2px;
+}
+
+:where(button, input, textarea, summary) {
+  touch-action: manipulation;
+}

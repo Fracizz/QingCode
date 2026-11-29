@@ -83,7 +83,7 @@ export function PluginsSection() {
   return (
     <div className="space-y-5">
       <ErrorNote message={error ?? null} onClose={() => setError(undefined)} />
-      <div className="space-y-3 rounded-lg border border-qn-border p-4">
+      <div className="space-y-3 rounded-lg bg-qn-inset p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="font-medium">ripgrep (rg)</h3>
@@ -106,7 +106,7 @@ export function PluginsSection() {
         </ul>}
       </div>
 
-      <div className="space-y-3 rounded-lg border border-qn-border p-4">
+      <div className="space-y-3 rounded-lg bg-qn-inset p-4">
         <div className="flex items-center gap-2">
           <Select className="w-72 max-w-full" value={id ?? ''} onValueChange={setSelection} disabled={pending}
             aria-label={t('选择安装目标')}

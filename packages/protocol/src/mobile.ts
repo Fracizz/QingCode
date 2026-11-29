@@ -1,0 +1,42 @@
+import type { ServerMethod, ServerParams } from './messages'
+
+export const MOBILE_TERMINAL_METHODS = [
+  'mobile.term.list', 'mobile.term.open', 'mobile.term.attach', 'mobile.term.detach',
+  'mobile.term.write', 'mobile.term.resize', 'mobile.term.close',
+] as const
+
+export const MOBILE_FILE_METHODS = ['mobile.files.list', 'mobile.files.search', 'mobile.files.read'] as const
+
+/** 手机网关公开的入口，项目文件和终端在网关内核对归属后再调用服务端。 */
+export const MOBILE_RPC_METHODS = [
+  'targets.list', 'target.connect', 'target.disconnect', 'projects.list', 'projects.save',
+  'server.req', 'codex.send', 'mobile.turn.start', 'mobile.agents', 'mobile.history.open',
+  'mobile.queue.put', 'mobile.queue.take', ...MOBILE_FILE_METHODS, ...MOBILE_TERMINAL_METHODS,
+] as const
+
+/** server.req 的下游白名单。保留已读状态写入和只读文件入口。 */
+export const MOBILE_SERVER_METHODS = [
+  'ping', 'fs.home', 'fs.list', 'codex.open', 'codex.attach', 'codex.status',
+  'thread.unread.list', 'thread.unread.set', 'fs.read',
+] as const satisfies readonly ServerMethod[]
+
+export type MobileFileMethod = typeof MOBILE_FILE_METHODS[number]
+export type MobileTerminalMethod = typeof MOBILE_TERMINAL_METHODS[number]
+export type MobileRpcMethod = typeof MOBILE_RPC_METHODS[number]
+export type MobileServerMethod = typeof MOBILE_SERVER_METHODS[number]
+export type MobileServerCall<M extends MobileServerMethod = MobileServerMethod> = {
+  [K in M]: { method: K } & (ServerParams<K> extends void
+    ? { params?: Record<string, never> }
+    : { params: ServerParams<K> })
+}[M]
+export type MobileServerRequest = { targetId: string } & MobileServerCall
+
+const rpcMethods: ReadonlySet<string> = new Set(MOBILE_RPC_METHODS)
+const serverMethods: ReadonlySet<string> = new Set(MOBILE_SERVER_METHODS)
+const fileMethods: ReadonlySet<string> = new Set(MOBILE_FILE_METHODS)
+const terminalMethods: ReadonlySet<string> = new Set(MOBILE_TERMINAL_METHODS)
+
+export const isMobileRpcMethod = (value: string): value is MobileRpcMethod => rpcMethods.has(value)
+export const isMobileServerMethod = (value: string): value is MobileServerMethod => serverMethods.has(value)
+export const isMobileFileMethod = (value: string): value is MobileFileMethod => fileMethods.has(value)
+export const isMobileTerminalMethod = (value: string): value is MobileTerminalMethod => terminalMethods.has(value)

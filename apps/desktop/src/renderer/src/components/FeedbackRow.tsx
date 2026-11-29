@@ -55,7 +55,7 @@ export function FeedbackRow({
 }
 
 const errorNoteVariants = {
-  default: 'rounded-lg border border-qn-border px-3 py-2 text-ui leading-5',
+  default: 'rounded-lg bg-qn-inset px-3 py-2 text-ui leading-5',
   compact: 'rounded-lg px-2.5 py-1.5 text-ui-sm leading-4',
   inline: 'shrink-0 border-b border-qn-border px-3 py-2 text-ui-sm leading-5',
 }

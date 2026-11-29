@@ -49,7 +49,6 @@ export function RewindDialog({ chat, turnId, onClose }: {
 
   return (
     <Modal
-      borderless
       title={t('回滚文件到此轮开始前')}
       description={t('只回滚 Write/Edit/NotebookEdit 造成的部分改动，Bash 与子代理改动基本不回滚，对话不回退。')}
       // 回滚执行中不允许关闭，避免看不到结果。
@@ -96,7 +95,7 @@ export function RewindDialog({ chat, turnId, onClose }: {
                 {t('将改动 {count} 个文件', { count: preview.filesChanged.length })}
                 <span className="ml-2 font-mono text-ui-sm text-qn-muted">+{preview.insertions} −{preview.deletions}</span>
               </p>
-              <ul className="qn-scroll max-h-56 overflow-auto rounded-lg border border-qn-border bg-qn-inset px-2 py-1.5 font-mono text-ui-sm leading-5">
+              <ul className="qn-scroll max-h-56 overflow-auto rounded-lg bg-qn-inset px-2 py-1.5 font-mono text-ui-sm leading-5">
                 {preview.filesChanged.map((path) => <li key={path} className="wrap-anywhere">{path}</li>)}
               </ul>
             </>

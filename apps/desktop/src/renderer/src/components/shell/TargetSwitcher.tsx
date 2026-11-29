@@ -52,7 +52,7 @@ export function TargetGlyph({
   const Icon = target.kind === 'ssh' ? Server : target.kind === 'direct' ? Zap : Monitor
   return (
     <span
-      className="relative inline-flex shrink-0 items-center justify-center rounded-lg border border-qn-border bg-qn-panel text-qn-muted"
+      className="relative inline-flex shrink-0 items-center justify-center rounded-lg bg-qn-panel text-qn-muted"
       style={{ width: size, height: size }}
     >
       <Icon size={Math.round(size * 0.5)} strokeWidth={1.7} />

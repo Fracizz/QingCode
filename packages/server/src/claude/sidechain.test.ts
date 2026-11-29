@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { sessionMessagesToThread } from './history'
 import { emptyMapState, mapSdkMessage, nextTurnState, type MapState } from './items'
 import { sidechainItemId, withActivity } from './sidechain'
-import type { Json, V2Notification } from './v2'
+import type { Json, V2Notification } from '../agentV2'
 
 const assistant = (parent: string | null, ...content: Json[]): Json => ({
   type: 'assistant', parent_tool_use_id: parent, message: { id: `m-${content[0]?.id ?? 'text'}`, role: 'assistant', content },

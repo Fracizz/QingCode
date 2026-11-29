@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { WorkspaceError } from '../registry'
-import { findWorkspaceHandler } from '../index'
+import { createWorkspaceHandlers } from '../index'
+import { RunManager } from '../run/manager'
 import { defaultProbeDeps, probeAgent, type ProbeDeps } from './probe'
 import type { ProbeEnv, VersionRun } from './logic'
 
@@ -96,7 +97,7 @@ describe('probeAgent', () => {
 })
 
 describe('workspace 登记', () => {
-  it('findWorkspaceHandler 能找到 agent.probe', () => {
-    expect(findWorkspaceHandler('agent.probe')).toBeTypeOf('function')
+  it('workspace 能找到 agent.probe', () => {
+    expect(createWorkspaceHandlers(new RunManager()).get('agent.probe')).toBeTypeOf('function')
   })
 })

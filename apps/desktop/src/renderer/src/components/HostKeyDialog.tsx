@@ -39,7 +39,7 @@ export function HostKeyDialog({
               : t('首次连接该主机，请核对指纹后再信任。')}
           </span>
         </div>
-        <div className="rounded-lg border border-qn-border bg-qn-inset p-3 text-ui-sm">
+        <div className="rounded-lg bg-qn-inset p-3 text-ui-sm">
           <div className="text-qn-muted">
             {t('主机：{host}:{port}', { host: prompt.host, port: prompt.port })}
           </div>

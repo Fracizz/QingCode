@@ -26,7 +26,7 @@ import {
   type SessionMeta,
   type V2Item,
   type V2Notification,
-} from '../claude/v2'
+} from '../agentV2'
 import { isSteerPlacement, type SteerPlacement } from '../steerHistory'
 import { unifiedDiff } from '../claude/items'
 import { piUserText } from './userText'
@@ -546,13 +546,11 @@ export function piThread(
   config: { model: string | null; thinkingLevel: string | null } = { model: null, thinkingLevel: null },
 ): Json {
   return {
-    ...buildThread(meta, turns),
+    ...buildThread(meta, { modelProvider: 'pi', cliVersion: 'pi-rpc' }, turns, {
+      model: config.model,
+      reasoningEffort: config.thinkingLevel,
+    }),
     path: meta.ephemeral ? null : meta.sessionFile ?? null,
-    modelProvider: 'pi',
-    cliVersion: 'pi-rpc',
-    source: { custom: 'pi-rpc' },
-    model: config.model,
-    reasoningEffort: config.thinkingLevel,
   }
 }
 

@@ -23,8 +23,8 @@ export function ImageAttachmentChip({
   return (
     <div
       className={cn(
-        'relative inline-flex shrink-0 rounded-lg border bg-qn-fg/[0.03] p-1.5',
-        problem ? 'border-qn-border-strong' : 'border-qn-border',
+        'relative inline-flex shrink-0 rounded-lg p-1.5',
+        problem ? 'bg-qn-warn/15' : 'bg-qn-fg/[0.07]',
       )}
     >
       <Tip label={`${item.name} · ${problem ?? formatBytes(item.size)}`}>
@@ -42,7 +42,7 @@ export function ImageAttachmentChip({
       <IconButton
         label={t('移除 {name}', { name: item.name })}
         size="sm"
-        className="absolute -right-1.5 -top-1.5 size-5 border border-qn-border-strong bg-qn-panel"
+        className="absolute -right-1.5 -top-1.5 size-5 bg-qn-active shadow"
         onClick={onRemove}
       >
         <X size={12} />

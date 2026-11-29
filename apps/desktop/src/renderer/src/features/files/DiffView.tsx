@@ -60,7 +60,7 @@ function UnifiedDiffBody({
           <button
             type="button"
             onClick={onOpenFile}
-            className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-qn-border-strong px-2.5 py-1 text-ui-sm text-qn-text hover:bg-qn-hover"
+            className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-qn-hover px-2.5 py-1 text-ui-sm text-qn-text hover:bg-qn-active"
           >
             <FileText size={13} />
             {t('打开文件')}

@@ -3,7 +3,6 @@ import {
   applyBackgroundTaskList,
   applyEarlierPlan,
   applyNotification,
-  applyRateLimitsUpdate,
   applyServerRequest,
   archiveThread,
   claudeQuotaBlocked,
@@ -11,7 +10,7 @@ import {
   codexQuotaResetDue,
   CodexRpc,
   completedPlanExit,
-  createResetCreditRedeemer,
+  confirmedModelConfig,
   createDeltaBuffer,
   emptyState,
   failActiveThreads,
@@ -31,15 +30,10 @@ import {
   noteTurnConfig,
   turnModelNote,
   openThreadHistory,
-  pickAccount,
-  pickAccountUsage,
   pickClaudeSnapshot,
-  pickResetCredits,
-  pickSnapshot,
   planSteer,
   prependThreadHistory,
   QUOTA_ACTIVITY_EVENT,
-  QuotaRefreshPolicy,
   readEarlierPlan,
   readLatestEndedTurnId,
   readQuotaActivity,
@@ -51,6 +45,7 @@ import {
   setThreadName,
   startThread,
   inheritedModelPrefs,
+  sentModelPrefs,
   startThreadCompaction,
   STEER_ECHO_GRACE_MS,
   steerOutcome,
@@ -66,15 +61,9 @@ import {
   type ItemView,
   type SessionAccessMode,
   type SessionAccessSelection,
-  type AccountSummary,
-  type AccountUsage,
   type ClaudeRateLimitSnapshot,
   type ConversationState,
-  type RateLimitSnapshot,
-  type QuotaRefreshReason,
   type RequestId,
-  type ResetCreditNotice,
-  type ResetCredits,
   type SendMode,
   type ServerNotification,
   type ServerRequest,
@@ -113,9 +102,9 @@ import {
   threadKey,
   type MobileAgentSettings,
 } from './agents'
-import { callDevice, getGateway, isMockGateway } from './client'
+import { callDevice, getGateway, isMockGateway, serverRpc } from './client'
 import type { DraftImage } from './composerLogic'
-import { isImagePath, normalizePath, pathStyle, type FileLocation } from './fileLinks'
+import { normalizePath, pathStyle } from './fileLinks'
 import {
   draftFromInfo,
   isValidPairingCode,
@@ -193,7 +182,12 @@ import type {
   Target,
   TargetStateEvent,
 } from './types'
-import { appendRead, nextOffset, parseFsRead, READ_CHUNK_BYTES, viewerError, type FsReadView } from './viewer'
+import type { MobileServerCall } from '@qn/codex-client'
+import { createFileViewer, type FileViewerActions, type ViewerState } from './store/fileViewer'
+import { createMobileQuota, type QuotaActions, type RateLimitEntry } from './store/quota'
+
+export type { DiffRequest, ViewerState } from './store/fileViewer'
+export type { RateLimitEntry } from './store/quota'
 
 declare global {
   interface Window {
@@ -249,23 +243,6 @@ export type DirectoryState = {
   saving: boolean
 }
 
-export type RateLimitEntry = {
-  snapshot: RateLimitSnapshot | null
-  account: AccountSummary | null
-  updatedAt: number | null
-  loading: boolean
-  error: string | null
-  /** Codex 账号级 token 总用量，仅在用户打开详情或点刷新时读取。 */
-  usage?: AccountUsage | null
-  usageLoading?: boolean
-  usageError?: string | null
-  usageUpdatedAt?: number | null
-  /** Codex 重置卡与最近一次兑换结果。 */
-  resetCredits?: ResetCredits | null
-  resetting?: boolean
-  resetNotice?: ResetCreditNotice | null
-}
-
 /** 一个目标上一个 Agent 的会话通道（键 = sessionKey(targetId, agent)）。 */
 export type AgentSession = {
   key: string
@@ -287,24 +264,6 @@ export type AgentSession = {
   lastSeq: number | null
 }
 
-/** 只读查看页：文件（fs.read）或改动卡片自带的差异。手机版不提供 Git 差异。 */
-export type ViewerState = {
-  mode: 'file' | 'diff'
-  targetId: string
-  path: string
-  cwd: string
-  line: number | null
-  loading: boolean
-  loadingMore: boolean
-  error: string | null
-  file: FsReadView | null
-  diff: string | null
-  diffSource: 'card' | null
-  diffTruncated: boolean
-  notice: string | null
-}
-
-export type DiffRequest = { path: string; diff?: string | null }
 export type { SendMode }
 export type QueuedThreadMode = 'start' | 'continue'
 
@@ -318,7 +277,7 @@ type WorkspaceProject = {
   threads: ThreadSummary[]
 }
 
-type AppState = {
+export type AppState = FileViewerActions & QuotaActions & {
   page: Page
   unanimatedNavigation: number
   targetsReturnPage: 'connections' | 'workspace'
@@ -451,20 +410,10 @@ type AppState = {
   /** 回答 Agent 的提问（item/tool/requestUserInput）；answers 为空对象表示跳过。 */
   respondUserInput: (requestId: RequestId, answers: Record<string, string[]>) => Promise<boolean>
   loadModels: (targetId: string, agent: AgentKind, force?: boolean) => Promise<void>
-  /** 带 threadId 时只改该会话；不带（草稿）时改 agent 默认，作为之后新会话的初始选择。 */
-  /** 用户手动改选：更新新会话默认；带 threadId 时同时记到该会话。 */
-  setModelPrefs: (targetId: string, agent: AgentKind, prefs: ModelPrefs, threadId?: string | null) => void
+  /** 用户手动改选只更新当前会话。 */
+  setModelPrefs: (targetId: string, agent: AgentKind, prefs: ModelPrefs, threadId: string | null) => void
   /** 只把选择固定到会话上（发送时使用），不改默认。 */
   rememberThreadPrefs: (targetId: string, agent: AgentKind, threadId: string, prefs: ModelPrefs) => void
-  refreshRateLimits: (targetId: string, reason?: QuotaRefreshReason) => Promise<void>
-  refreshClaudeRateLimits: (targetId: string, reason?: QuotaRefreshReason) => Promise<boolean>
-  refreshAccountUsage: (targetId: string, reason?: QuotaRefreshReason) => Promise<void>
-  /** 兑换一张 Codex 重置卡，只能在用户确认后调用；creditId 为 null 时由 Codex 选卡。 */
-  consumeResetCredit: (targetId: string, creditId: string | null) => Promise<void>
-  openFile: (location: FileLocation) => Promise<void>
-  loadMoreFile: () => Promise<void>
-  openDiff: (request: DiffRequest) => Promise<void>
-  closeViewer: () => void
   addAnnotation: (quote: string, comment?: string) => void
   updateAnnotation: (id: string, comment: string) => void
   removeAnnotation: (id: string) => void
@@ -473,14 +422,6 @@ type AppState = {
   clearError: () => void
   clearNotice: () => void
 }
-
-const emptyRateLimit = (): RateLimitEntry => ({
-  snapshot: null,
-  account: null,
-  updatedAt: null,
-  loading: false,
-  error: null,
-})
 
 const emptyForm = (
   mode: FormState['mode'], editId: string | null, returnPage: FormState['returnPage'], draft: ConnectionDraft,
@@ -519,8 +460,8 @@ function selectedSendAddress(state: AppState): SendAddress | null {
 /** 某会话当前生效的模型偏好：本机记录 > 会话历史配置 > agent 默认；threadId 为 null 表示草稿。 */
 export function modelPrefsOf(state: AppState, targetId: string, agent: AgentKind, threadId: string | null): ModelPrefs {
   const sessionId = sessionKey(targetId, agent)
-  const saved = threadId ? state.sessions[sessionId]?.state.threads[threadId]?.savedConfig : undefined
-  return prefsFor(state.modelPrefs, agent, sessionId, threadId, state.models[sessionId]?.models, saved)
+  const view = threadId ? state.sessions[sessionId]?.state.threads[threadId] : undefined
+  return prefsFor(state.modelPrefs, agent, sessionId, threadId, state.models[sessionId]?.models, view?.lastTurnConfig ?? view?.savedConfig)
 }
 
 export function selectedQueuedSends(state: AppState): QueuedSend[] | undefined {
@@ -645,12 +586,7 @@ const isTargetDisconnected = (err: unknown): boolean =>
 let initialized = false
 let controller: EventStreamController | null = null
 let refreshToken = 0
-let viewerToken = 0
 const opening = new Map<string, Promise<boolean>>()
-const rateRefresh = new Map<string, Promise<void>>()
-const redeemResetCredit = createResetCreditRedeemer(makeId)
-const usageRefresh = new Map<string, Promise<void>>()
-const ACCOUNT_USAGE_MIN_INTERVAL_MS = 60_000
 const OPEN_THREAD_TIMEOUT_MS = 30_000
 /** 打开会话时等待事件流恢复的上限（整体仍受 OPEN_THREAD_TIMEOUT_MS 约束）。 */
 const EVENTS_WAIT_MS = 15_000
@@ -702,9 +638,8 @@ export const useApp = create<AppState>((set, get) => {
   let restoreTask: Promise<void> | null = null
   let reconnectTask: Promise<void> | null = null
   const targetLinkEpochs = new Map<string, number>()
-  const claudeQuotaEpochs = new Map<string, number>()
-  const quotaRefreshPolicy = new QuotaRefreshPolicy()
   let desktopModelPrefs: Record<string, Record<string, ModelPrefs>> = {}
+  const modelLoads = new Map<string, Promise<void>>()
   const claudeCostPerTurn = new Map<string, number>()
   const completedTurns = new WeakMap<MobileCodexTransport, Set<string>>()
   const approvalFlights = new WeakMap<MobileCodexTransport, Map<RequestId, string>>()
@@ -719,7 +654,7 @@ export const useApp = create<AppState>((set, get) => {
   // 已交给电脑网关代发的会话队列：期间手机不再自己发送，回到前台时收回。
   const remoteQueues = new Set<string>()
   const handingOff = new Set<string>()
-  let takeBackTask: Promise<void> | null = null
+  const takeBackTasks = new Map<string, Promise<void>>()
   let appPaused = false
   /** 已提交、待确认送达的引导，按 clientUserMessageId 记录，仅存内存。 */
   const steers = new Map<string, SteerRecord>()
@@ -832,7 +767,7 @@ export const useApp = create<AppState>((set, get) => {
   const leaveChat = (threads = get().threads): void => {
     const page = get().chatReturnPage
     beginNavigation()
-    viewerToken += 1
+    fileViewer.invalidate()
     set({
       page,
       ...(page === 'workspace' ? { selectedTargetId: null, selectedProjectId: null } : {}),
@@ -1013,12 +948,23 @@ export const useApp = create<AppState>((set, get) => {
     persistArchives()
   }
 
-  const saveModelPrefs = (modelPrefs: Record<string, ModelPrefs>): void => {
-    const { activeId } = get()
-    if (!activeId) return
-    set({ modelPrefs })
-    desktopModelPrefs[activeId] = modelPrefs
+  const saveModelPrefs = (modelPrefs: Record<string, ModelPrefs>, desktopId = get().activeId): void => {
+    if (!desktopId) return
+    desktopModelPrefs[desktopId] = modelPrefs
+    if (get().activeId === desktopId) set({ modelPrefs })
     saveRecord(STORAGE_DESKTOP_MODEL_PREFS, desktopModelPrefs)
+  }
+
+  function rememberSentModelPrefs(address: SendAddress, sent: ModelPrefs, seen?: ModelPrefs['seen']): void {
+    const { desktopId, targetId, agent, threadId } = address
+    const sessionId = sessionKey(targetId, agent)
+    const state = get()
+    let table = state.activeId === desktopId ? state.modelPrefs : (desktopModelPrefs[desktopId] ?? {})
+    const key = threadPrefsKey(sessionId, threadId)
+    const own = table[key]
+    // 保留发送以后做的改选，只更新用来与历史对照的配置。
+    if (own && seen) table = putThreadPrefs(table, key, { ...own, seen })
+    saveModelPrefs({ ...table, [agent]: sent }, desktopId)
   }
 
   const removeSavedDesktopState = (id: string): void => {
@@ -1183,24 +1129,33 @@ export const useApp = create<AppState>((set, get) => {
     }
   }
 
-  function updateQueue(key: string, update: (list: QueuedSend[]) => QueuedSend[], persist = true): Promise<void> {
+  type QueueUpdate = (list: QueuedSend[]) => QueuedSend[]
+
+  function updateQueues(updates: ReadonlyArray<readonly [string, QueueUpdate]>, persist = true, desktopId = get().activeId): Promise<void> {
     let snapshot: AppState['queuedSends'] | undefined
     set((state) => {
-      const current = state.queuedSends[key] ?? []
-      const next = update(current)
-      if (next === current || (!next.length && !current.length)) return state
-      const queuedSends = { ...state.queuedSends }
-      if (next.length) queuedSends[key] = next
-      else delete queuedSends[key]
-      snapshot = queuedSends
-      return { queuedSends }
+      for (const [key, update] of updates) {
+        const current = (snapshot ?? state.queuedSends)[key] ?? []
+        const next = update(current)
+        if (next === current || (!next.length && !current.length)) continue
+        snapshot ??= { ...state.queuedSends }
+        if (next.length) snapshot[key] = next
+        else delete snapshot[key]
+      }
+      return snapshot ? { queuedSends: snapshot } : state
     })
     if (!snapshot || !persist) return Promise.resolve()
     const json = serializeQueues(snapshot, get().connections)
     const gateway = getGateway()
     const task = queueStorageWrite(QUEUE_STORAGE_KEY, () => gateway.storageSet(QUEUE_STORAGE_KEY, json))
-    void task.catch(() => set({ notice: t('无法写入本地发送队列，请检查手机存储') }))
+    void task.catch(() => {
+      if (get().activeId === desktopId) set({ notice: t('无法写入本地发送队列，请检查手机存储') })
+    })
     return task
+  }
+
+  function updateQueue(key: string, update: QueueUpdate, persist = true): Promise<void> {
+    return updateQueues([[key, update]], persist)
   }
 
   function dropQueuedSend(key: string, id: string): Promise<void> {
@@ -1255,7 +1210,7 @@ export const useApp = create<AppState>((set, get) => {
   function checkSteers(address: SendAddress): void {
     const key = sendKey(address)
     // 队列在电脑上时不能改：收回的结果会覆盖队首的暂停原因。收回后会再判断一次。
-    if (takeBackTask || remoteQueues.has(key) || handingOff.has(key)) return
+    if (takeBackTasks.has(address.desktopId) || remoteQueues.has(key) || handingOff.has(key)) return
     const { desktopId, targetId, agent, threadId } = address
     const sessionId = sessionKey(targetId, agent)
     deltaBuffers.get(sessionId)?.flush(sessionId)
@@ -1379,21 +1334,24 @@ export const useApp = create<AppState>((set, get) => {
     const clientUserMessageId = makeId()
     // 与上一轮相比换了模型或强度时，在本轮消息前留一行提示（参考 Codex）。
     const models = get().models[session.key]?.models ?? []
-    const modelNote = turnModelNote(agent, models, opened?.state.threads[threadId], overrides, clientUserMessageId,
+    const view = opened?.state.threads[threadId]
+    const config = view?.lastTurnConfig ?? view?.savedConfig
+    const sent = sentModelPrefs(agent, models, overrides, config)
+    const confirmed = confirmedModelConfig(sent, overrides, config)
+    const modelNote = turnModelNote(agent, models, view, confirmed ?? {}, clientUserMessageId,
       (config) => triggerLabel(resolveSelection(models, { ...EMPTY_PREFS, model: config.model, effort: config.effort })))
     const params = { threadId, input, clientUserMessageId, model: overrides.model || undefined, effort: overrides.effort || undefined,
       serviceTier: overrides.serviceTier, mobileAccessMode: access }
     const { turn } = accessMode === 'default' && inheritAccess === undefined
       ? await sendInput(session.rpc, threadId, input, overrides, clientUserMessageId)
       : await session.rpc.request('turn/start', params)
-    if (modelNote && get().sessions[session.key]?.transport === session.transport) {
-      patchSession(session.key, (value) => ({
-        ...value, state: noteTurnConfig(value.state, threadId, modelNote.config, modelNote.notice),
-      }), session)
-      // 本轮配置记为 seen：之后历史回报的就是它，不会被当成另一端的改动。
-      const recordKey = threadPrefsKey(session.key, threadId)
-      const own = get().modelPrefs[recordKey]
-      if (own) get().rememberThreadPrefs(targetId, agent, threadId, { ...own, seen: { ...modelNote.config } })
+    if (get().activeId === address.desktopId && get().sessions[session.key]?.transport === session.transport) {
+      if (confirmed) {
+        patchSession(session.key, (value) => ({
+          ...value, state: noteTurnConfig(value.state, threadId, confirmed, modelNote?.notice),
+        }), session)
+      }
+      rememberSentModelPrefs(address, sent, confirmed)
     }
     const current = get().sessions[session.key]
     if (current?.transport !== session.transport || completedTurns.get(session.transport)?.has(turn.id)) return
@@ -1443,6 +1401,7 @@ export const useApp = create<AppState>((set, get) => {
     const session = state.sessions[sessionKey(targetId, agent)]
     const view = session?.state.threads[threadId]
     if (state.activeId !== desktopId || !next || (!retry && next.error)) return
+    const takeBackTask = takeBackTasks.get(desktopId)
     if (takeBackTask) {
       void takeBackTask.then(() => flushQueue(address, retry), () => undefined)
       return
@@ -1546,7 +1505,7 @@ export const useApp = create<AppState>((set, get) => {
     const conn = activeConnection(state)
     const list = state.queuedSends[key]
     if (!conn || conn.id !== address.desktopId || !state.agentSettings?.backgroundQueue || !state.eventsConnected) return
-    if (remoteQueues.has(key) || handingOff.has(key) || submitting.has(key) || takeBackTask || !list?.length || list[0]!.error) return
+    if (remoteQueues.has(key) || handingOff.has(key) || submitting.has(key) || takeBackTasks.has(conn.id) || !list?.length || list[0]!.error) return
     if (list.some((item) => item.relayPending || item.sending || item.saving || editingQueue.has(item.id) || savingQueue.has(item.id))) return
     const { targetId, agent, threadId } = address
     // 计划模式的队列留在手机：批准后要按切回的档位发送，电脑代发拿不到这次切换。
@@ -1578,7 +1537,9 @@ export const useApp = create<AppState>((set, get) => {
         }
         if (epoch !== desktopEpoch) return
         remoteQueues.add(key)
-        await getGateway().rpc(conn, 'mobile.queue.put', { targetId, agent, threadId, id: item.id, running, request })
+        await getGateway().rpc(conn, 'mobile.queue.put', {
+          targetId, agent, threadId, id: item.id, running, activeTurnId: view.activeTurnId ?? undefined, request,
+        })
         if (epoch !== desktopEpoch) return
       }
     } catch {
@@ -1595,15 +1556,39 @@ export const useApp = create<AppState>((set, get) => {
     for (const address of pendingQueueAddresses(desktopId)) void handOffQueue(address)
   }
 
+  function rememberRelayedPrefs(address: SendAddress, sentIds: readonly string[], context: Pick<AppState, 'sessions' | 'models'>): void {
+    const { targetId, agent, threadId } = address
+    const state = get()
+    const list = state.queuedSends[sendKey(address)]
+    if (!list?.length) return
+    const pending = new Map(list.filter((item) => item.relayPending).map((item) => [item.id, item]))
+    let confirmed: QueuedSend | undefined
+    for (const id of sentIds) confirmed = pending.get(id) ?? confirmed
+    if (!confirmed) return
+    const key = sessionKey(targetId, agent)
+    const session = context.sessions[key]
+    const view = session?.state.threads[threadId]
+    const current = view?.lastTurnConfig ?? view?.savedConfig
+    const overrides = confirmed.overrides
+    const sent = sentModelPrefs(agent, context.models[key]?.models ?? [], overrides, current)
+    const config = confirmedModelConfig(sent, overrides, current)
+    if (state.activeId === address.desktopId && state.sessions[key]?.transport === session?.transport && view && config) {
+      patchSession(key, (value) => ({ ...value, state: noteTurnConfig(value.state, threadId, config) }), session)
+    }
+    rememberSentModelPrefs(address, sent, config)
+  }
+
   /**
    * 电脑代发过的会话：锁屏期间的轮次事件可能没收到，消息已移出队列却看不到气泡和运行动画。
    * 直接读一次历史；优先走 HTTP，事件流还没发现自己断开时也能拿到结果。
    */
-  async function syncRelayedThread(conn: Connection, address: SendAddress): Promise<void> {
+  async function syncRelayedThread(origin: Connection, address: SendAddress): Promise<void> {
     const { targetId, agent, threadId } = address
     const key = sessionKey(targetId, agent)
-    const session = get().sessions[key]
-    if (!session) return
+    const state = get()
+    const conn = activeConnection(state)
+    const session = state.sessions[key]
+    if (!conn || conn.id !== origin.id || conn.fp !== origin.fp || !session) return
     // 下次打开会话时重新读取，不沿用锁屏前的缓存。
     session.loadedThreads.delete(threadId)
     const before = session.state.threads[threadId]
@@ -1637,18 +1622,22 @@ export const useApp = create<AppState>((set, get) => {
 
   /** 回到前台：收回交给电脑的队列，去掉电脑已发出的消息，再由手机继续发送。 */
   function takeBackQueues(): Promise<void> {
-    if (takeBackTask) return takeBackTask
-    const conn = activeConnection(get())
-    if (!conn || !get().eventsConnected) return Promise.resolve()
+    const source = get()
+    const conn = activeConnection(source)
+    if (!conn || !source.eventsConnected) return Promise.resolve()
+    const existing = takeBackTasks.get(conn.id)
+    if (existing) return existing
     const epoch = desktopEpoch
+    const prefix = `[${JSON.stringify(conn.id)},`
+    const remainsPaired = () => get().connections.some(({ id, fp }) => id === conn.id && fp === conn.fp)
     const task = (async () => {
       // 先等进行中的交接结束，否则收回后还可能再交出一条。
-      while (handingOff.size > 0) await new Promise((resolve) => setTimeout(resolve, 50))
-      if (epoch !== desktopEpoch) return
+      while ([...handingOff].some((key) => key.startsWith(prefix))) await new Promise((resolve) => setTimeout(resolve, 50))
+      if (!remainsPaired()) return
       for (const [key, items] of Object.entries(get().queuedSends)) {
-        if (items.some((item) => item.relayPending)) remoteQueues.add(key)
+        if (key.startsWith(prefix) && items.some((item) => item.relayPending)) remoteQueues.add(key)
       }
-      const owned = [...remoteQueues].filter((key) => key.startsWith(`[${JSON.stringify(conn.id)},`))
+      const owned = [...remoteQueues].filter((key) => key.startsWith(prefix))
       let queues: unknown[] = []
       try {
         const result = await getGateway().rpc<unknown>(conn, 'mobile.queue.take', {})
@@ -1657,39 +1646,48 @@ export const useApp = create<AppState>((set, get) => {
         // 旧电脑没有代发能力时不会有已交出的队列；其他失败保留归属，下次回到前台再收。
         if (owned.length && !['forbidden', 'unknown_method', 'method_not_found', '-32601'].includes(errorCode(err))) return
       }
-      if (epoch !== desktopEpoch) return
+      if (!remainsPaired()) return
       const known = new Set<string>()
       const stale: SendAddress[] = []
+      const updates: [string, QueueUpdate][] = []
+      const context = epoch === desktopEpoch ? get() : source
+      // 网关收回后会删除回执。即使切换电脑，也要按来源写完这一批队列与模型记录。
       for (const entry of queues) {
         if (!isRecord(entry) || typeof entry.targetId !== 'string' || typeof entry.threadId !== 'string' || !isAgentKind(entry.agent)) continue
         const address = { desktopId: conn.id, targetId: entry.targetId, agent: entry.agent, threadId: entry.threadId }
         const key = sendKey(address)
         const sentIds = Array.isArray(entry.sentIds) ? entry.sentIds.filter((id): id is string => typeof id === 'string') : []
         known.add(key)
-        if (sentIds.length) stale.push(address)
+        if (sentIds.length) {
+          rememberRelayedPrefs(address, sentIds, context)
+          stale.push(address)
+        }
         const error = typeof entry.error === 'string' ? entry.error : undefined
-        await updateQueue(key, (list) => releaseRelayedSends(applyRelayResult(list, sentIds, error), true))
+        updates.push([key, (list) => releaseRelayedSends(applyRelayResult(list, sentIds, error), true)])
       }
       // 交出过但电脑已没有记录（电脑端重启）：无法确认发送情况，暂停等用户核对。
       for (const key of owned) {
         if (!known.has(key)) {
-          await updateQueue(key, (list) => releaseRelayedSends(list, false))
+          updates.push([key, (list) => releaseRelayedSends(list, false)])
           const [desktopId, targetId, agent, threadId] = JSON.parse(key) as [string, string, AgentKind, string]
           stale.push({ desktopId, targetId, agent, threadId })
         }
         remoteQueues.delete(key)
       }
+      await updateQueues(updates, true, conn.id)
       // 读完历史前收回任务不结束，手机续发时能看到电脑发起的轮次仍在运行。
       await Promise.all(stale.map((address) => syncRelayedThread(conn, address)))
     })()
-    takeBackTask = task
-    void task.catch(() => undefined).finally(() => {
-      if (takeBackTask === task) takeBackTask = null
+    takeBackTasks.set(conn.id, task)
+    const finish = () => {
+      takeBackTasks.delete(conn.id)
       // 读历史期间又进了后台时交接会被跳过，这里补交。
-      if (epoch === desktopEpoch && inBackground()) handOffQueues()
+      if (get().activeId !== conn.id) return
+      if (inBackground()) handOffQueues()
       // 代发期间暂缓判断的引导。
       for (const record of steers.values()) scheduleSteerCheck(record.address)
-    })
+    }
+    void task.then(finish, finish)
     return task
   }
 
@@ -1697,9 +1695,11 @@ export const useApp = create<AppState>((set, get) => {
   function applyRelayUpdate(payload: unknown): void {
     const desktopId = get().activeId
     if (!desktopId || !isRecord(payload) || typeof payload.targetId !== 'string' || typeof payload.threadId !== 'string' || !isAgentKind(payload.agent)) return
-    const key = sendKey({ desktopId, targetId: payload.targetId, agent: payload.agent, threadId: payload.threadId })
+    const address = { desktopId, targetId: payload.targetId, agent: payload.agent, threadId: payload.threadId }
+    const key = sendKey(address)
     if (!remoteQueues.has(key)) return
     const sentIds = Array.isArray(payload.sentIds) ? payload.sentIds.filter((id): id is string => typeof id === 'string') : []
+    rememberRelayedPrefs(address, sentIds, get())
     void updateQueue(key, (list) => applyRelayResult(list, sentIds, typeof payload.error === 'string' ? payload.error : undefined))
   }
 
@@ -1750,20 +1750,6 @@ export const useApp = create<AppState>((set, get) => {
     }
   }
 
-  const patchRate = (targetId: string, changes: Partial<RateLimitEntry>): void => {
-    set((state) => ({
-      rateLimits: {
-        ...state.rateLimits,
-        [targetId]: { ...(state.rateLimits[targetId] ?? emptyRateLimit()), ...changes },
-      },
-    }))
-  }
-
-  const patchViewer = (token: number, changes: Partial<ViewerState>): void => {
-    if (token !== viewerToken) return
-    set((state) => (state.viewer ? { viewer: { ...state.viewer, ...changes } } : state))
-  }
-
   const resetSessions = (): void => {
     freshThreads.clear()
     localThreads.clear()
@@ -1775,13 +1761,10 @@ export const useApp = create<AppState>((set, get) => {
       session.transport.dispose()
     }
     opening.clear()
-    rateRefresh.clear()
-    usageRefresh.clear()
     claudeCostPerTurn.clear()
     reconnectTask = null
     targetLinkEpochs.clear()
-    claudeQuotaEpochs.clear()
-    quotaRefreshPolicy.clear()
+    quota.clear()
     submitting.clear()
     replacing.clear()
     editingQueue.clear()
@@ -1789,36 +1772,28 @@ export const useApp = create<AppState>((set, get) => {
     set({ compactingThreads: {} })
   }
 
-  const serverReq = async <T>(targetId: string, method: string, params: unknown): Promise<T> => {
+  const serverReq = async (targetId: string, request: MobileServerCall): Promise<unknown> => {
     const conn = activeConnection(get())
     if (!conn) throw new Error(t('尚未选择电脑'))
     const epoch = desktopEpoch
     try {
-      return await getGateway().rpc<T>(conn, 'server.req', { targetId, method, params })
+      return await serverRpc(conn, { targetId, ...request })
     } catch (err) {
       markRepairError(conn, epoch, err)
       throw err
     }
   }
 
-  const handleRateLimitNotification = (targetId: string, msg: unknown): void => {
-    const record = isRecord(msg) ? msg : null
-    if (!record) return
-    if (record.method === 'account/rateLimits/updated') {
-      const current = get().rateLimits[targetId]?.snapshot ?? null
-      patchRate(targetId, {
-        snapshot: applyRateLimitsUpdate(current, msg),
-        updatedAt: Date.now(),
-        error: null,
-      })
-      const activeId = get().activeId
-      const snapshot = get().rateLimits[targetId]?.snapshot
-      if (activeId && codexQuotaBlocked(snapshot)) {
-        // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
-        pauseQueues([activeId, targetId, 'codex'], '当前额度已用完，队列已暂停')
-      }
-    }
-  }
+  const quota = createMobileQuota({
+    getState: get,
+    setState: set,
+    desktopEpoch: () => desktopEpoch,
+    eventStreamEpoch: () => eventStreamEpoch,
+    targetLinkEpoch: (targetId) => targetLinkEpochs.get(targetId),
+    inBackground,
+    pauseQueues,
+  })
+  const fileViewer = createFileViewer({ getState: get, setState: set }, currentCwd, serverReq)
 
   const sessionFor = (targetId: string, agent: AgentKind): AgentSession => {
     const key = sessionKey(targetId, agent)
@@ -1886,7 +1861,7 @@ export const useApp = create<AppState>((set, get) => {
       const rawParams: unknown = notification.params
       const params = isRecord(rawParams) ? rawParams : null
       const method = (notification as unknown as JsonRecord).method
-      if (quotaRefreshPolicy.observeLegacyTurn(key, notification) && agent === 'codex') {
+      if (quota.policy.observeLegacyTurn(key, notification) && agent === 'codex') {
         void get().refreshRateLimits(targetId)
       }
       const resolutionId = method === 'serverRequest/resolved' ? params?.requestId ?? params?.id : null
@@ -1914,7 +1889,7 @@ export const useApp = create<AppState>((set, get) => {
         leavePlan({ desktopId: conn.id, targetId, agent, threadId: planExit.threadId })
       }
       if (agent === 'codex') {
-        handleRateLimitNotification(targetId, notification)
+        quota.onCodexNotification(targetId, notification)
         if (typeof params?.threadId === 'string') {
           if (method === 'thread/closed' || method === 'thread/deleted') {
             session.resumedCodexThreads.delete(params.threadId)
@@ -1976,7 +1951,7 @@ export const useApp = create<AppState>((set, get) => {
       if (method === 'qingcode/models/updated') void get().loadModels(targetId, agent, true)
       if (agent === 'claude' && method === 'account/rateLimits/updated') {
         const snapshot = pickClaudeSnapshot(notification)
-        if (snapshot) applyClaudeQuota(conn.id, targetId, snapshot)
+        if (snapshot) quota.applyClaude(conn.id, targetId, snapshot)
       } else if (agent === 'claude' && method === 'thread/tokenUsage/updated') {
         const threadId = params?.threadId
         const turnId = params?.turnId
@@ -2059,66 +2034,14 @@ export const useApp = create<AppState>((set, get) => {
   }
 
   const attachSession = (conn: Connection, session: AgentSession, sinceSeq: number) =>
-    getGateway().rpc<unknown>(conn, 'server.req', {
+    serverRpc<unknown>(conn, {
       targetId: session.targetId,
       method: 'codex.attach',
       params: { agent: session.agent, sinceSeq },
     })
 
-  const applyClaudeQuota = (desktopId: string, targetId: string, snapshot: ClaudeRateLimitSnapshot): void => {
-    set((state) => ({ claudeRateLimits: { ...state.claudeRateLimits, [targetId]: snapshot } }))
-    // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
-    if (claudeQuotaBlocked(snapshot)) pauseQueues([desktopId, targetId, 'claude'], '当前额度已用完，队列已暂停')
-  }
-
-  const clearCodexQuota = (targetId: string): void => {
-    rateRefresh.delete(targetId)
-    usageRefresh.delete(targetId)
-    set((state) => {
-      if (!state.rateLimits[targetId]) return state
-      const rateLimits = { ...state.rateLimits }
-      delete rateLimits[targetId]
-      return { rateLimits }
-    })
-  }
-
-  const clearClaudeQuota = (targetId: string): void => {
-    claudeQuotaEpochs.set(targetId, (claudeQuotaEpochs.get(targetId) ?? 0) + 1)
-    set((state) => {
-      if (!state.claudeRateLimits[targetId]) return state
-      const claudeRateLimits = { ...state.claudeRateLimits }
-      delete claudeRateLimits[targetId]
-      return { claudeRateLimits }
-    })
-  }
-
-  const readClaudeRateLimits = async (session: AgentSession, reason: QuotaRefreshReason = 'automatic'): Promise<boolean> => {
-    const { key, targetId, rpc } = session
-    const epoch = desktopEpoch
-    const streamEpoch = eventStreamEpoch
-    const quotaEpoch = claudeQuotaEpochs.get(targetId)
-    const linkEpoch = targetLinkEpochs.get(targetId)
-    const { activeId, claudeRateLimits, eventsConnected } = get()
-    if (!activeId || !eventsConnected) return false
-    if (!quotaRefreshPolicy.begin(key, 'claude', reason, !inBackground())) return true
-    const previous = claudeRateLimits[targetId]
-    try {
-      // 只读取目标机缓存，读取期间可能收到新推送或切换连接。
-      const snapshot = pickClaudeSnapshot(await rpc.request('account/rateLimits/read', {}))
-      const state = get()
-      if (!snapshot || epoch !== desktopEpoch || streamEpoch !== eventStreamEpoch || quotaEpoch !== claudeQuotaEpochs.get(targetId)
-        || linkEpoch !== targetLinkEpochs.get(targetId)
-        || !state.sessions[key]?.opened || state.sessions[key].rpc !== rpc) return false
-      if (state.claudeRateLimits[targetId] === previous) applyClaudeQuota(activeId, targetId, snapshot)
-      return true
-    } catch {
-      // 旧版 daemon 或暂时断线时仍可等待下一次限额事件。
-      return false
-    }
-  }
-
   const attachExisting = async (conn: Connection, targetId: string, agent: AgentKind, epoch: number): Promise<AgentSession | null> => {
-    const status = await getGateway().rpc<unknown>(conn, 'server.req', { targetId, method: 'codex.status', params: { agent } })
+    const status = await serverRpc<unknown>(conn, { targetId, method: 'codex.status', params: { agent } })
     if (epoch !== desktopEpoch || !isRecord(status) || status.running !== true) return null
     const key = sessionKey(targetId, agent)
     const busy = opening.get(key)
@@ -2140,7 +2063,7 @@ export const useApp = create<AppState>((set, get) => {
             openError: null,
             lastSeq: attached.lastSeq,
           }), session)
-          if (agent === 'claude') void readClaudeRateLimits(session)
+          if (agent === 'claude') void quota.readClaude(session)
           return true
         } catch (err) {
           markRepairError(conn, epoch, err)
@@ -2373,7 +2296,7 @@ export const useApp = create<AppState>((set, get) => {
         },
         onClose: () => {
           eventStreamEpoch += 1
-          for (const session of Object.values(get().sessions)) quotaRefreshPolicy.detach(session.key)
+          for (const session of Object.values(get().sessions)) quota.policy.detach(session.key)
           set({ eventsConnected: false })
         },
         onUnavailable: () => set({ eventsError: EVENTS_UNAVAILABLE_MESSAGE }),
@@ -2730,7 +2653,7 @@ export const useApp = create<AppState>((set, get) => {
         pendingRestore = null
         restoreTask = null
         resetSessions()
-        viewerToken += 1
+        fileViewer.invalidate()
         set({
           sessions: {},
           models: {},
@@ -2794,7 +2717,7 @@ export const useApp = create<AppState>((set, get) => {
       desktopEpoch += 1
       beginNavigation()
       refreshToken += 1
-      viewerToken += 1
+      fileViewer.invalidate()
       resetSessions()
       pendingRestore = page === 'workspace' ? savedChats[id] ?? null : null
       restoreTask = null
@@ -2965,7 +2888,7 @@ export const useApp = create<AppState>((set, get) => {
         await getGateway().rpc(conn, 'target.disconnect', { id })
         if (epoch !== desktopEpoch) return
         set((state) => ({ targetStates: applyTargetState(state.targetStates, { id, state: 'idle' }) }))
-        clearClaudeQuota(id)
+        quota.clearClaude(id)
         // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
         pauseQueues([conn.id, id], '目标连接中断，队列已暂停')
       } catch (err) {
@@ -3048,7 +2971,7 @@ export const useApp = create<AppState>((set, get) => {
       const directory = { path: '', entries: [], parent: null, loading: true, error: null, saving: false }
       set({ directory })
       try {
-        const home = await getGateway().rpc<{ path: string }>(conn, 'server.req', {
+        const home = await serverRpc<{ path: string }>(conn, {
           targetId,
           method: 'fs.home',
           params: {},
@@ -3070,7 +2993,7 @@ export const useApp = create<AppState>((set, get) => {
       const pending = { path, entries: current?.entries ?? [], parent: parentPath(path), loading: true, error: null, saving: false }
       set({ directory: pending })
       try {
-        const result = await getGateway().rpc<FsListResult>(conn, 'server.req', {
+        const result = await serverRpc<FsListResult>(conn, {
           targetId,
           method: 'fs.list',
           params: { path, dirsOnly: true },
@@ -3162,7 +3085,7 @@ export const useApp = create<AppState>((set, get) => {
       const task = (async () => {
         try {
           // 可执行文件路径由网关按电脑设置补上，手机不传路径。
-          const opened = await getGateway().rpc<unknown>(conn, 'server.req', {
+          const opened = await serverRpc<unknown>(conn, {
             targetId,
             method: 'codex.open',
             params: { agent },
@@ -3202,7 +3125,7 @@ export const useApp = create<AppState>((set, get) => {
           }), session)
           if (truncated) void reloadActiveConversation(session)
           if (agent === 'codex') void get().refreshRateLimits(targetId)
-          else if (agent === 'claude') void readClaudeRateLimits(session)
+          else if (agent === 'claude') void quota.readClaude(session)
           // 打开即预取模型表，弹层打开时不必再等。
           void get().loadModels(targetId, agent, true)
           return true
@@ -3263,7 +3186,7 @@ export const useApp = create<AppState>((set, get) => {
             clearPendingApprovals(session)
             // 接回用户正在看的一条对话时才允许启动重启后还没恢复的 Agent。
             if (showsConversation(session)) {
-              const opened = await getGateway().rpc(conn, 'server.req', {
+              const opened = await serverRpc(conn, {
                 targetId: session.targetId,
                 method: 'codex.open',
                 params: { agent: session.agent },
@@ -3286,7 +3209,7 @@ export const useApp = create<AppState>((set, get) => {
           }), session)
           // 断线期间可能错过模型更新通知；重新接到已打开的 Agent 后立即补读。
           if (!restarted || showsConversation(session)) void get().loadModels(session.targetId, session.agent, true)
-          const quota = session.agent === 'claude' ? readClaudeRateLimits(session) : undefined
+          const quotaRead = session.agent === 'claude' ? quota.readClaude(session) : undefined
           const queueAddresses = queued()
           const threadIds = new Set(queueAddresses.map((address) => address.threadId))
           const selected = get().selectedThreadId
@@ -3307,7 +3230,7 @@ export const useApp = create<AppState>((set, get) => {
             // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
             else if (view?.status === 'error' || view?.activity === 'interrupted') pauseQueue(key, '上一轮未完成，队列已暂停')
           }))
-          if (queueAddresses.length) await quota
+          if (queueAddresses.length) await quotaRead
           if (isCurrent()) {
             patchSession(session.key, (value) => ({ ...value, linkInterrupted: false }), session)
             if (session.agent === 'codex') void get().refreshRateLimits(session.targetId)
@@ -3428,11 +3351,17 @@ export const useApp = create<AppState>((set, get) => {
       const session = await withSession(targetId, picked, navigation)
       if (!session || !isCurrent()) return false
       try {
+        const prefs = modelPrefsOf(get(), targetId, picked, null)
+        if (!get().models[session.key]?.models.length && (prefs.model || prefs.effort || prefs.fast)) {
+          await get().loadModels(targetId, picked)
+          if (!isCurrent()) return false
+        }
         const result = await startThread(session.rpc, cwd ? { cwd } : {})
         if (!isCurrent()) return false
         if (picked === 'codex') session.resumedCodexThreads.add(result.thread.id)
         freshThreads.set(sendKey({ desktopId: conn.id, targetId, agent: picked, threadId: result.thread.id }), cwd || result.thread.cwd || '')
         patchSession(session.key, (value) => ({ ...value, state: loadThread(value.state, result.thread) }), session)
+        get().rememberThreadPrefs(targetId, picked, result.thread.id, modelPrefsOf(get(), targetId, picked, null))
         const movedProject = workspace &&
           (source.selectedTargetId !== targetId || source.selectedProjectId !== workspace.project.id)
         set({
@@ -3497,7 +3426,7 @@ export const useApp = create<AppState>((set, get) => {
       const loadHistory = async (): Promise<boolean> => {
         if (!(await waitForEvents(conn.id, shouldLoad))) return false
         // 应用重开时先收回代发，再读历史，避免把代发期间的旧空闲状态当成可发送。
-        if (get().queuedSends[sendKey(openingThread)]?.length) await takeBackTask?.catch(() => undefined)
+        if (get().queuedSends[sendKey(openingThread)]?.length) await takeBackTasks.get(openingThread.desktopId)?.catch(() => undefined)
         if (!shouldLoad()) return false
         const ready = await get().ensureOpen(targetId, picked)
         if (!isCurrent() || archived()) return false
@@ -4012,7 +3941,9 @@ export const useApp = create<AppState>((set, get) => {
       // 发送（含排队）时把实际使用的选择固定到会话上，之后改默认不会再影响它。
       const rememberPrefs = (threadId: string) => {
         if (epoch !== desktopEpoch) return
-        const remembered = get().modelPrefs[threadPrefsKey(sessionId, threadId)]
+        const recordKey = threadPrefsKey(sessionId, threadId)
+        const remembered = get().modelPrefs[recordKey]
+        if (remembered !== initial.modelPrefs[recordKey]) return
         if (remembered?.model !== prefs.model || remembered?.effort !== prefs.effort || remembered?.fast !== prefs.fast) {
           get().rememberThreadPrefs(targetId, agent, threadId, prefs)
         }
@@ -4287,7 +4218,7 @@ export const useApp = create<AppState>((set, get) => {
       // 队列交给电脑代发期间不能再从手机发送，否则同一条会发两次。
       if (!session?.opened || session.linkInterrupted || view?.status !== 'running' || !item || item.compact || item.relayPending || item.sending || item.saving
         || submitting.has(key) || editingQueue.has(id) || savingQueue.has(id) || state.compactingThreads[key]
-        || remoteQueues.has(key) || handingOff.has(key) || takeBackTask) return false
+        || remoteQueues.has(key) || handingOff.has(key) || takeBackTasks.has(address.desktopId)) return false
       const turnId = view.activeTurnId
       if (!turnId) {
         set({ notice: t('暂未收到当前轮次，请稍后重试') })
@@ -4527,7 +4458,7 @@ export const useApp = create<AppState>((set, get) => {
       (approval) => userAnswerResponse(approval, answers),
     ),
 
-    loadModels: async (targetId, agent, force = false) => {
+    loadModels: (targetId, agent, force = false) => {
       const key = sessionKey(targetId, agent)
       const current = get().models[key]
       const staleEmpty =
@@ -4535,222 +4466,54 @@ export const useApp = create<AppState>((set, get) => {
         current.models.length === 0 &&
         Date.now() - (current.loadedAt ?? 0) > EMPTY_MODELS_RETRY_MS
       // 强制刷新（如 Claude 真实模型表就绪）不与进行中的请求合并：旧请求可能还会返回别名表。
-      if ((current?.loading && !force) || (current && !current.error && !force && !staleEmpty)) return
+      if (current?.loading && !force) return modelLoads.get(key) ?? Promise.resolve()
+      if (!force && current && !current.error && !staleEmpty) return Promise.resolve()
       const session = get().sessions[key]
-      if (!session?.opened) return
+      if (!session?.opened) return Promise.resolve()
       const pending = { models: current?.models ?? [], loading: true, error: null }
       // 只认最后一次发出的请求，较早返回的旧结果丢弃。
       const isCurrent = () => get().sessions[key]?.transport === session.transport && get().models[key] === pending
       set((state) => ({
         models: { ...state.models, [key]: pending },
       }))
-      try {
-        const models = toModelOptions(await listModels(session.rpc), agent)
-        if (!isCurrent()) return
-        set((state) => ({
-          models: { ...state.models, [key]: { models, loading: false, error: null, loadedAt: Date.now() } },
-        }))
-      } catch (err) {
-        if (!isCurrent()) return
-        // 不支持 model/list 的 Agent 视为没有可选模型，界面不显示选择器。
-        set((state) => ({
-          models: {
-            ...state.models,
-            [key]: { models: current?.models ?? [], loading: false, error: friendlyError(err, t('加载模型列表失败')), loadedAt: Date.now() },
-          },
-        }))
-      }
+      const task = (async () => {
+        try {
+          const models = toModelOptions(await listModels(session.rpc), agent)
+          if (!isCurrent()) return
+          set((state) => ({
+            models: { ...state.models, [key]: { models, loading: false, error: null, loadedAt: Date.now() } },
+          }))
+        } catch (err) {
+          if (!isCurrent()) return
+          // 不支持 model/list 的 Agent 视为没有可选模型，界面不显示选择器。
+          set((state) => ({
+            models: {
+              ...state.models,
+              [key]: { models: current?.models ?? [], loading: false, error: friendlyError(err, t('加载模型列表失败')), loadedAt: Date.now() },
+            },
+          }))
+        }
+      })().finally(() => { if (modelLoads.get(key) === task) modelLoads.delete(key) })
+      modelLoads.set(key, task)
+      return task
     },
 
     setModelPrefs: (targetId, agent, prefs, threadId) => {
       if (!get().activeId) return
       if (threadId) get().rememberThreadPrefs(targetId, agent, threadId, prefs)
-      const { seen: _seen, ...defaults } = prefs
-      saveModelPrefs({ ...get().modelPrefs, [agent]: defaults })
     },
 
     rememberThreadPrefs: (targetId, agent, threadId, prefs) => {
       const sessionId = sessionKey(targetId, agent)
       // 记下改选时会话历史的配置；之后历史变了才说明是另一端换过模型。
-      const saved = get().sessions[sessionId]?.state.threads[threadId]?.savedConfig
+      const view = get().sessions[sessionId]?.state.threads[threadId]
+      const saved = view?.lastTurnConfig ?? view?.savedConfig
       const record = !prefs.seen && saved ? { ...prefs, seen: { model: saved.model, effort: saved.effort } } : prefs
       saveModelPrefs(putThreadPrefs(get().modelPrefs, threadPrefsKey(sessionId, threadId), record))
     },
 
-    refreshRateLimits: async (targetId, reason = 'automatic') => {
-      const busy = rateRefresh.get(targetId)
-      if (busy) return busy
-      const { sessions, eventsConnected } = get()
-      const session = sessions[sessionKey(targetId, 'codex')]
-      if (!eventsConnected || !session?.opened || session.linkInterrupted
-        || !quotaRefreshPolicy.begin(session.key, 'codex', reason, !inBackground())) return
-      const epoch = desktopEpoch
-      const isCurrent = () => epoch === desktopEpoch && rateRefresh.get(targetId) === task && get().sessions[session.key]?.rpc === session.rpc
-      patchRate(targetId, { loading: true })
-      const task: Promise<void> = Promise.resolve().then(async () => {
-        try {
-          // 账号读取失败不应挡住额度显示，两个请求彼此独立。
-          const [limits, account] = await Promise.allSettled([
-            session.rpc.request('account/rateLimits/read', {}),
-            session.rpc.request('account/read', {}),
-          ])
-          if (!isCurrent()) return
-          const snapshot = limits.status === 'fulfilled' ? pickSnapshot(limits.value) : null
-          const accountInfo = account.status === 'fulfilled' ? pickAccount(account.value) : null
-          const changes: Partial<RateLimitEntry> = {
-            loading: false,
-            error: limits.status === 'rejected' ? friendlyError(limits.reason, t('读取额度失败')) : null,
-          }
-          if (snapshot) changes.snapshot = snapshot
-          if (accountInfo) changes.account = accountInfo
-          if (limits.status === 'fulfilled') changes.resetCredits = pickResetCredits(limits.value)
-          if (snapshot || accountInfo) changes.updatedAt = Date.now()
-          patchRate(targetId, changes)
-        } catch (err) {
-          if (isCurrent()) patchRate(targetId, { loading: false, error: friendlyError(err, t('读取额度失败')) })
-        } finally {
-          if (rateRefresh.get(targetId) === task) rateRefresh.delete(targetId)
-        }
-      })
-      rateRefresh.set(targetId, task)
-      return task
-    },
-
-    refreshAccountUsage: async (targetId, reason = 'automatic') => {
-      const busy = usageRefresh.get(targetId)
-      if (busy) return busy
-      const { sessions, eventsConnected } = get()
-      const session = sessions[sessionKey(targetId, 'codex')]
-      // 不为读用量单独启动 Codex（Agent 适配规范 R9），未打开时保持现状。
-      if (!eventsConnected || !session?.opened || session.linkInterrupted
-        || !quotaRefreshPolicy.allows(session.key, 'codex', reason, !inBackground())) return
-      // Agent 适配规范 §4：账号接口刷新间隔不少于 60 秒，期间沿用已读到的结果。
-      const last = get().rateLimits[targetId]?.usageUpdatedAt
-      if (last != null && Date.now() - last < ACCOUNT_USAGE_MIN_INTERVAL_MS) return
-      const epoch = desktopEpoch
-      const rpc = session.rpc
-      const isCurrent = () => epoch === desktopEpoch && usageRefresh.get(targetId) === task && get().sessions[session.key]?.rpc === rpc
-      patchRate(targetId, { usageLoading: true })
-      const task: Promise<void> = Promise.resolve().then(async () => {
-        try {
-          const usage = pickAccountUsage(await rpc.request('account/usage/read', {}))
-          if (!isCurrent()) return
-          patchRate(targetId, { usage, usageLoading: false, usageError: null, usageUpdatedAt: Date.now() })
-        } catch (err) {
-          // 旧版 Codex 没有该方法时同样落到这里，界面提示读取失败即可。
-          if (isCurrent()) patchRate(targetId, { usageLoading: false, usageError: friendlyError(err, t('读取总用量失败')) })
-        } finally {
-          if (usageRefresh.get(targetId) === task) usageRefresh.delete(targetId)
-        }
-      })
-      usageRefresh.set(targetId, task)
-      return task
-    },
-
-    consumeResetCredit: async (targetId, creditId) => {
-      const session = get().sessions[sessionKey(targetId, 'codex')]
-      if (!session?.opened || !get().eventsConnected || get().rateLimits[targetId]?.resetting) return
-      const epoch = desktopEpoch
-      patchRate(targetId, { resetting: true, resetNotice: null })
-      // 幂等键按电脑和目标区分，切换电脑后不串用。
-      const resetNotice = await redeemResetCredit(session.rpc, JSON.stringify([get().activeId, targetId]), creditId)
-      if (epoch !== desktopEpoch) return
-      patchRate(targetId, { resetNotice })
-      // 兑换前发起的读取结果已过时，等它结束后再读一次；读完才恢复按钮。
-      await rateRefresh.get(targetId)
-      await get().refreshRateLimits(targetId, 'manual')
-      if (epoch === desktopEpoch) patchRate(targetId, { resetting: false })
-    },
-
-    refreshClaudeRateLimits: async (targetId, reason) => {
-      const session = get().sessions[sessionKey(targetId, 'claude')]
-      return session?.opened && !session.linkInterrupted ? readClaudeRateLimits(session, reason) : false
-    },
-
-    openFile: async (location) => {
-      const targetId = get().selectedTargetId
-      if (!targetId || !location.path) return
-      const token = ++viewerToken
-      set({
-        viewer: {
-          mode: 'file',
-          targetId,
-          path: location.path,
-          cwd: currentCwd(get()),
-          line: location.line ?? null,
-          loading: true,
-          loadingMore: false,
-          error: null,
-          file: null,
-          diff: null,
-          diffSource: null,
-          diffTruncated: false,
-          notice: null,
-        },
-      })
-      try {
-        // 图片直接按 base64 读（server 上限 10 MiB），其他文件按块读文本。
-        const params = isImagePath(location.path)
-          ? { path: location.path, encoding: 'base64' }
-          : { path: location.path, length: READ_CHUNK_BYTES }
-        const result = parseFsRead(await serverReq<unknown>(targetId, 'fs.read', params), location.path)
-        if (!result) throw new Error(t('电脑返回的文件内容格式不正确'))
-        patchViewer(token, { loading: false, file: result })
-      } catch (err) {
-        patchViewer(token, { loading: false, error: viewerError(err, t('读取文件失败')) })
-      }
-    },
-
-    loadMoreFile: async () => {
-      const viewer = get().viewer
-      const file = viewer?.file
-      if (!viewer || viewer.mode !== 'file' || !file || !file.truncated || viewer.loadingMore) return
-      const token = viewerToken
-      patchViewer(token, { loadingMore: true, error: null })
-      try {
-        const raw = await serverReq<unknown>(viewer.targetId, 'fs.read', {
-          path: viewer.path,
-          offset: nextOffset(file),
-          length: READ_CHUNK_BYTES,
-        })
-        const next = parseFsRead(raw, viewer.path)
-        if (!next) throw new Error(t('电脑返回的文件内容格式不正确'))
-        const current = token === viewerToken ? get().viewer?.file : null
-        patchViewer(token, { loadingMore: false, file: current ? appendRead(current, next) : next })
-      } catch (err) {
-        patchViewer(token, { loadingMore: false, error: viewerError(err, t('加载更多失败')) })
-      }
-    },
-
-    openDiff: async (request) => {
-      const targetId = get().selectedTargetId
-      if (!targetId || !request.path) return
-      // 只显示 Agent 改动卡片自带的 diff，不再读取 Git 工作区。
-      const diff = typeof request.diff === 'string' && request.diff.trim() ? request.diff : null
-      viewerToken += 1
-      set({
-        viewer: {
-          mode: 'diff',
-          targetId,
-          path: request.path,
-          cwd: currentCwd(get()),
-          line: null,
-          loading: false,
-          loadingMore: false,
-          error: diff ? null : t('这次改动没有附带差异'),
-          file: null,
-          diff,
-          diffSource: diff ? 'card' : null,
-          diffTruncated: false,
-          notice: null,
-        },
-      })
-    },
-
-    closeViewer: () => {
-      viewerToken += 1
-      set({ viewer: null })
-    },
+    ...quota.actions,
+    ...fileViewer.actions,
 
     addAnnotation: (quote, comment = '') => {
       const value = quote.trim()
@@ -4799,7 +4562,7 @@ export const useApp = create<AppState>((set, get) => {
             targetLinkEpochs.set(id, (targetLinkEpochs.get(id) ?? 0) + 1)
             for (const session of Object.values(get().sessions)) {
               if (session.targetId !== id) continue
-              quotaRefreshPolicy.detach(session.key)
+              quota.policy.detach(session.key)
               session.loadedThreads.clear()
               session.resumedCodexThreads.clear()
               if (session.opened) patchSession(session.key, (value) => ({
@@ -4852,16 +4615,16 @@ export const useApp = create<AppState>((set, get) => {
           if (payload?.name === QUOTA_ACTIVITY_EVENT && targetId) {
             const activity = readQuotaActivity(payload.payload)
             if (activity) {
-              quotaRefreshPolicy.observe(sessionKey(targetId, activity.agent), activity)
+              quota.policy.observe(sessionKey(targetId, activity.agent), activity)
               if (activity.agent === 'codex') void get().refreshRateLimits(targetId)
               else if (activity.agent === 'claude' && activity.attached) void get().refreshClaudeRateLimits(targetId)
             }
             return
           }
           if (payload?.name === 'server.restarted' && targetId) {
-            for (const agent of ['codex', 'claude'] as const) quotaRefreshPolicy.reset(sessionKey(targetId, agent))
-            clearCodexQuota(targetId)
-            clearClaudeQuota(targetId)
+            for (const agent of ['codex', 'claude'] as const) quota.policy.reset(sessionKey(targetId, agent))
+            quota.clearCodex(targetId)
+            quota.clearClaude(targetId)
             for (const session of Object.values(get().sessions)) {
               if (session.targetId === targetId) {
                 patchSession(session.key, (value) => ({ ...value, accessSupported: undefined }), session)
@@ -4870,7 +4633,7 @@ export const useApp = create<AppState>((set, get) => {
           }
           if (payload?.name === 'codex.exited' && targetId) {
             const agent = exitedAgent(payload)
-            for (const kind of agent ? [agent] : ['codex', 'claude'] as const) quotaRefreshPolicy.reset(sessionKey(targetId, kind))
+            for (const kind of agent ? [agent] : ['codex', 'claude'] as const) quota.policy.reset(sessionKey(targetId, kind))
             const desktopId = get().activeId
             if (desktopId) {
               // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
@@ -4888,8 +4651,8 @@ export const useApp = create<AppState>((set, get) => {
                 openError: t('{agent} 进程已退出，下次操作将重新启动', { agent: agentLabel(value.agent) }),
               }))
             }
-            if (agent === null || agent === 'codex') clearCodexQuota(targetId)
-            if (agent === null || agent === 'claude') clearClaudeQuota(targetId)
+            if (agent === null || agent === 'codex') quota.clearCodex(targetId)
+            if (agent === null || agent === 'claude') quota.clearClaude(targetId)
           }
           return
         }

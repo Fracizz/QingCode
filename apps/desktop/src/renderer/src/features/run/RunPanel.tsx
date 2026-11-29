@@ -485,7 +485,7 @@ function DiscoveryPanel({
   }
 
   return (
-    <div className="mt-1 flex flex-col gap-2 rounded-lg border border-qn-border bg-qn-bg/50 p-2">
+    <div className="mt-1 flex flex-col gap-2 rounded-lg bg-qn-inset p-2">
       <div className="flex items-center gap-2">
         <span className="flex-1 text-ui-sm text-qn-muted">{t('从项目中发现（只生成建议，确认后才写入）')}</span>
         <IconButton label={t('关闭')} size="sm" onClick={onClose}>

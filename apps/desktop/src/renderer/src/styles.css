@@ -1,7 +1,7 @@
 @import "tailwindcss";
+@import "@qn/codex-client/browser/inline-skill.css";
 
-/* 色彩分层优先参考 Codex 桌面版石墨灰：
-   chrome（标题栏）< bg（对话区）< sidebar < panel（卡片/输入框/弹窗）< elevated（菜单浮层），相邻层只差一点明暗，靠细线分割。
+/* 标题栏、侧栏和对话区用中性底色分层；卡片、输入框和浮层沿用手机版的填充与柔和投影。
    brand 青色表达产品身份与当前上下文，accent 蓝色用于主操作和链接，边框与焦点轮廓使用中性色。 */
 @theme {
   /* 圆角档位（两端一致，见 docs/design/ui-shell.md §6）：用 px 固定，不随根字号缩放。 */
@@ -12,31 +12,37 @@
   --color-qn-chrome: #141414;
   --color-qn-bg: #181818;
   --color-qn-sidebar: #1b1b1b;
-  --color-qn-panel: #1f1f1f;
-  --color-qn-elevated: #242424;
-  --color-qn-float: #262626;
+  --color-qn-panel: #222222;
+  --color-qn-card: #232323;
+  --color-qn-card-divider: color-mix(in srgb, var(--color-qn-text) 12%, var(--color-qn-card));
+  --color-qn-elevated: #272729;
+  --color-qn-float: #29292b;
   --color-qn-hover: #262626;
   --color-qn-active: #2c2c2c;
-  --color-qn-border: #383838;
+  --color-qn-nav-selected: #353535;
+  --color-qn-segment-track: #2c2c2c;
+  --color-qn-segment-thumb: #424242;
+  --color-qn-segment-text: var(--color-qn-text);
+  --color-qn-border: #3b3b3b;
   --color-qn-border-strong: #4d4d4d;
   /* 表单字段、搜索框和复选框外框与所在表面的对比度至少为 3:1。 */
   --color-qn-outline: #7a7a7a;
-  --color-qn-outline-hover: #858585;
+  --color-qn-outline-hover: #929292;
   /* 对话输入框靠底色和投影分层，聚焦时显示轮廓。 */
-  --color-qn-composer: #2a2a2a;
-  --color-qn-composer-control: #3e3e42;
+  --color-qn-composer: #212226;
+  --color-qn-composer-control: #3e3f43;
   --color-qn-composer-stop: color-mix(in srgb, var(--color-qn-accent) 50%, var(--color-qn-composer));
   --color-qn-composer-stop-hover: color-mix(in srgb, var(--color-qn-text) 4%, var(--color-qn-composer-stop));
-  --color-qn-text: #e6e6e6;
+  --color-qn-text: #f3f3f5;
   /* 对话正文：原 #d0d0d0 在 #181818 上偏灰、发虚，提亮到接近界面文字，只比 qn-text 暗一点避免纯白刺眼。 */
   --color-qn-prose: #e2e2e2;
-  /* 用户消息气泡：要和对话背景明显区分，比 elevated 再亮两档并配细描边。 */
+  /* 用户消息气泡用独立填充与对话背景区分。 */
   --color-qn-bubble: #2e2e2e;
-  --color-qn-muted: #a0a0a0;
+  --color-qn-muted: #a1a1aa;
   --color-qn-dim: #8a8a8a;
-  --color-qn-brand: #4ecdb5;
+  --color-qn-brand: #68dfc6;
   --color-qn-accent: #4f8cff;
-  --color-qn-skill: #68dfc6;
+  --color-qn-connection-glow: #dfa25f;
   /* 输入框内图片标签与正文同色，避免蓝字在输入区显得突兀；悬停下划线提示可点击。 */
   --color-qn-composer-attachment: var(--color-qn-text);
   --color-qn-ok: #6fcf8f;
@@ -51,8 +57,8 @@
   --color-qn-inset: rgb(0 0 0 / 0.2);
   /* 代码面（代码块、编辑器、差异、图片预览） */
   --color-qn-code: #141414;
-  /* 输入框、分段控件底 */
-  --color-qn-field: #161616;
+  /* 表单字段底 */
+  --color-qn-field: #181818;
   /* 项目首字母头像实色底：配白字对比度均 ≥ 4.5:1，深浅主题通用，让项目行像分组标题、与会话行的状态点区分开。 */
   --color-qn-avatar-1: #3f72af;
   --color-qn-avatar-2: #2f8466;
@@ -80,13 +86,13 @@
   color-scheme: dark;
   /* 浮层子树内重定向的 hover/active/border，见 .qn-surface-float。 */
   --qn-float-hover: #333333;
-  --qn-float-active: #3b3b3b;
+  --qn-float-active: #383838;
   --qn-float-border: #454545;
-  --qn-float-edge: rgb(255 255 255 / 0.1);
-  --qn-float-shadow: 0 0 0 1px rgb(0 0 0 / 0.55), 0 16px 40px rgb(0 0 0 / 0.55);
-  --qn-chat-float-shadow: 0 4px 12px rgb(0 0 0 / 0.28), 0 16px 40px rgb(0 0 0 / 0.46);
+  --qn-card-shadow: 0 1px 2px rgb(0 0 0 / 0.24), 0 4px 14px rgb(0 0 0 / 0.14);
+  --qn-float-shadow: 0 3px 8px rgb(0 0 0 / 0.28), 0 10px 28px rgb(0 0 0 / 0.38);
+  --qn-chat-float-shadow: 0 2px 6px rgb(0 0 0 / 0.24), 0 8px 24px rgb(0 0 0 / 0.32);
   --qn-shadow-dialog: 0 24px 80px rgb(0 0 0 / 0.55);
-  --qn-composer-shadow: 0 4px 16px rgb(0 0 0 / 0.32);
+  --qn-composer-shadow: 0 2px 6px rgb(0 0 0 / 0.24), 0 6px 20px rgb(0 0 0 / 0.28);
   --qn-scrollbar: #3d3d3d;
   --qn-strong: #e4e4e4;
   --qn-selection: #264f78;
@@ -139,7 +145,7 @@
 
 /*
  * 灰色主题：在深色基础上整体抬亮一档的中性灰（偏冷一点点），层级关系与深色一致；语法色沿用深色。
- * 浅色主题：白底，层级改为 chrome < sidebar < bg，靠描边与轻投影分层；brand/accent 等加深以保证在白底上的对比度。
+ * 浅色主题：白底，层级改为 chrome < sidebar < bg，用填充与轻投影分层；brand/accent 等加深以保证在白底上的对比度。
  * 对比度实测见 docs/design/contrast.md §2.1。
  */
 html[data-theme="gray"] {
@@ -147,27 +153,31 @@ html[data-theme="gray"] {
   --color-qn-bg: #28292c;
   --color-qn-sidebar: #2b2c2f;
   --color-qn-panel: #2f3033;
+  --color-qn-card: #313235;
   --color-qn-elevated: #333437;
   --color-qn-float: #37383b;
   --color-qn-hover: #37383b;
   --color-qn-active: #3e3f43;
-  --color-qn-border: #48494d;
+  --color-qn-nav-selected: #45464a;
+  --color-qn-segment-track: #3d3e41;
+  --color-qn-segment-thumb: #535458;
+  --color-qn-segment-text: #ffffff;
+  --color-qn-border: #4d4e52;
   --color-qn-border-strong: #5b5c61;
-  --color-qn-outline: #838489;
-  --color-qn-outline-hover: #9b9ca1;
+  --color-qn-outline: #94959b;
+  --color-qn-outline-hover: #acadb3;
   --color-qn-composer: #37383b;
   --color-qn-composer-control: #4a4b4f;
   --color-qn-text: #ececec;
   --color-qn-prose: #e8e8e8;
   --color-qn-bubble: #424347;
-  --color-qn-skill: #78e8d0;
   --color-qn-muted: #b4b4b8;
   --color-qn-dim: #a0a0a5;
   --color-qn-inset: rgb(0 0 0 / 0.16);
   --color-qn-code: #232427;
   --color-qn-field: #252629;
-  --qn-float-hover: #45464a;
-  --qn-float-active: #4d4e52;
+  --qn-float-hover: #3e3f43;
+  --qn-float-active: #45464a;
   --qn-float-border: #55565b;
   --qn-scrollbar: #55565a;
   --qn-strong: #f2f2f2;
@@ -179,24 +189,29 @@ html[data-theme="light"] {
   --color-qn-bg: #ffffff;
   --color-qn-sidebar: #f5f5f5;
   --color-qn-panel: #fafafa;
+  --color-qn-card: #eeeeee;
+  --color-qn-card-divider: color-mix(in srgb, var(--color-qn-text) 20%, var(--color-qn-card));
   --color-qn-elevated: #ffffff;
   --color-qn-float: #ffffff;
   --color-qn-hover: #ececec;
   --color-qn-active: #e2e2e2;
+  --color-qn-nav-selected: #dbdbdb;
+  --color-qn-segment-track: #dadada;
+  --color-qn-segment-thumb: var(--color-qn-bg);
   --color-qn-border: #cfcfcf;
   --color-qn-border-strong: #b8b8b8;
-  --color-qn-outline: #858585;
-  --color-qn-outline-hover: #5f5f5f;
-  --color-qn-composer: #f6f6f6;
-  --color-qn-composer-control: color-mix(in srgb, var(--color-qn-fg) 6%, var(--color-qn-composer));
+  --color-qn-outline: #777777;
+  --color-qn-outline-hover: #555555;
+  --color-qn-composer: #ffffff;
+  --color-qn-composer-control: #dedede;
   --color-qn-text: #1a1a1a;
   --color-qn-prose: #242424;
   --color-qn-bubble: #efefef;
-  --color-qn-muted: #575757;
-  --color-qn-dim: #6b6b6b;
-  --color-qn-brand: #0e8f78;
+  --color-qn-muted: #555555;
+  --color-qn-dim: #666666;
+  --color-qn-brand: #00584b;
   --color-qn-accent: #2563eb;
-  --color-qn-skill: #00584b;
+  --color-qn-connection-glow: #b37b3f;
   --color-qn-ok: #18864b;
   --color-qn-warn: #9a5b00;
   --color-qn-danger: #d1242f;
@@ -209,11 +224,11 @@ html[data-theme="light"] {
   --qn-float-hover: #efefef;
   --qn-float-active: #e6e6e6;
   --qn-float-border: #dedede;
-  --qn-float-edge: rgb(0 0 0 / 0.1);
-  --qn-float-shadow: 0 0 0 1px rgb(0 0 0 / 0.02), 0 12px 32px rgb(0 0 0 / 0.14);
-  --qn-chat-float-shadow: 0 3px 10px rgb(0 0 0 / 0.11), 0 12px 32px rgb(0 0 0 / 0.14);
+  --qn-card-shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 4px 14px rgb(0 0 0 / 0.04);
+  --qn-float-shadow: 0 2px 8px rgb(0 0 0 / 0.09), 0 10px 28px rgb(0 0 0 / 0.14);
+  --qn-chat-float-shadow: 0 2px 6px rgb(0 0 0 / 0.08), 0 8px 24px rgb(0 0 0 / 0.12);
   --qn-shadow-dialog: 0 24px 64px rgb(0 0 0 / 0.18);
-  --qn-composer-shadow: 0 2px 6px rgb(0 0 0 / 0.06), 0 8px 24px rgb(0 0 0 / 0.10);
+  --qn-composer-shadow: 0 2px 6px rgb(0 0 0 / 0.08), 0 6px 20px rgb(0 0 0 / 0.12);
   --qn-scrollbar: #c8c8c8;
   --qn-strong: #111111;
   --qn-selection: #b6d6fd;
@@ -313,15 +328,44 @@ button:disabled {
   }
 
   .qn-composer-control[data-tone="muted"] { color: var(--color-qn-text); }
-  .qn-composer-control[data-tone="warn"] { color: var(--color-qn-warn); }
+  .qn-composer-control[data-tone="warn"] { color: color-mix(in srgb, var(--color-qn-warn) 70%, var(--color-qn-text)); }
   .qn-composer-control[data-tone="danger"] { color: color-mix(in srgb, var(--color-qn-danger) 45%, var(--color-qn-text)); }
   .qn-composer-control[data-tone="accent"] { color: color-mix(in srgb, var(--color-qn-accent) 48%, var(--color-qn-text)); }
 
-  html[data-theme="light"] .qn-composer-control[data-tone="danger"] { color: var(--color-qn-danger); }
-  html[data-theme="light"] .qn-composer-control[data-tone="accent"] { color: var(--color-qn-accent); }
+  .qn-segment {
+    border-radius: var(--radius-xl);
+    background: var(--color-qn-segment-track);
+    padding: 4px;
+  }
 
-  .qn-model-effort-selected { background: var(--color-qn-composer-control); }
-  html[data-theme="light"] .qn-model-effort-selected { background: var(--color-qn-active); }
+  .qn-segment > button {
+    border-radius: var(--radius-lg);
+    color: var(--color-qn-muted);
+  }
+
+  .qn-segment > button:enabled:hover {
+    color: var(--color-qn-text);
+  }
+
+  .qn-segment > button:is([aria-pressed="true"], [aria-checked="true"]) {
+    background: var(--color-qn-segment-thumb);
+    color: var(--color-qn-segment-text);
+    font-weight: 600;
+  }
+
+  .qn-segment > button:focus-visible {
+    outline-offset: 0;
+  }
+
+  .qn-draft-glow {
+    background: radial-gradient(closest-side, color-mix(in srgb, var(--color-qn-brand) 14%, transparent), transparent);
+  }
+
+  .qn-draft-glow[data-connection] {
+    background:
+      radial-gradient(closest-side at 60% 42%, color-mix(in srgb, var(--color-qn-connection-glow) 21%, transparent), transparent),
+      radial-gradient(closest-side at 40% 54%, color-mix(in srgb, var(--color-qn-brand) 12%, transparent), transparent);
+  }
 
   .qn-input {
     width: 100%;
@@ -362,9 +406,8 @@ button:disabled {
   }
 
   .qn-button-subtle {
-    border: 1px solid var(--color-qn-border-strong);
     border-radius: var(--radius-lg);
-    background: transparent;
+    background: color-mix(in srgb, var(--color-qn-active), var(--color-qn-fg) 4%);
     color: var(--color-qn-text);
     font-size: 14px;
     line-height: 20px;
@@ -372,7 +415,23 @@ button:disabled {
   }
 
   .qn-button-subtle:hover:not(:disabled) {
-    background: var(--color-qn-hover);
+    background: color-mix(in srgb, var(--color-qn-active), var(--color-qn-fg) 8%);
+  }
+
+  .qn-button-subtle:active:not(:disabled) {
+    background: color-mix(in srgb, var(--color-qn-active), var(--color-qn-fg) 12%);
+  }
+
+  @media (forced-colors: active) {
+    .qn-button-subtle {
+      outline: 1px solid ButtonText;
+      outline-offset: -1px;
+    }
+
+    .qn-button-subtle:focus-visible {
+      outline: 2px solid Highlight;
+      outline-offset: 2px;
+    }
   }
 
   /* 过程折叠头、工具行等：内边距留给悬停底色，负外边距抵消，让文字和图标与回复正文左对齐。 */
@@ -383,11 +442,9 @@ button:disabled {
 
   /*
    * 浮层表面（菜单、弹出面板、提示、斜杠菜单、划词工具条、Toast）：浮在正文之上，必须和下面的内容拉开层次。
-   * 比 elevated 再亮一档 + 亮描边 + 外圈暗边 + 大投影；并在子树内把 hover/active/border 重定向到更亮的值，
-   * 否则 bg-qn-hover 这类工具类在浮层里会和底色几乎一样，看不出高亮。
+   * 用独立底色与投影分层，子树内重定向 hover/active/border，以便行的状态在浮层上仍然清楚。
    */
   .qn-surface-float {
-    border: 1px solid var(--qn-float-edge);
     border-radius: var(--radius-xl);
     background: var(--color-qn-float);
     color: var(--color-qn-text);
@@ -397,16 +454,28 @@ button:disabled {
     --color-qn-border: var(--qn-float-border);
   }
 
-  /* 对话浮层用投影分层，保留共享菜单的行间分隔和焦点样式。 */
+  /* 对话浮层更贴近锚点，用更短的投影。 */
   .qn-surface-float.qn-chat-float {
-    border: 0;
     box-shadow: var(--qn-chat-float-shadow);
   }
 
   @media (forced-colors: active) {
     .qn-composer-surface,
-    .qn-surface-float.qn-chat-float {
+    .qn-surface-float {
       border: 1px solid CanvasText;
+    }
+
+    .qn-segment {
+      outline: 1px solid ButtonText;
+    }
+
+    .qn-segment > button:is([aria-pressed="true"], [aria-checked="true"]) {
+      border: 1px solid Highlight;
+    }
+
+    .qn-segment > button:focus-visible {
+      outline: 2px solid Highlight;
+      outline-offset: 1px;
     }
   }
 
@@ -646,15 +715,6 @@ body.qn-resizing webview {
   .qn-pop {
     animation: none;
   }
-}
-
-.qn-user-skill {
-  padding: 2px 0 2px 3px;
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--color-qn-skill) 16%, transparent);
-  color: var(--color-qn-skill);
-  -webkit-box-decoration-break: clone;
-  box-decoration-break: clone;
 }
 
 .qn-pre {

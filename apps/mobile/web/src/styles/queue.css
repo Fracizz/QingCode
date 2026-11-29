@@ -1,0 +1,41 @@
+/* 待审批卡片通过浅琥珀色底区分。 */
+.qn-card.qn-approval {
+  background: color-mix(in srgb, var(--color-qn-warn) 6%, var(--color-qn-card));
+}
+
+/* 排队卡片与输入框对齐，抬到底栏之上以完整显示投影。 */
+.qn-queue {
+  position: relative;
+  z-index: 1;
+  flex-shrink: 0;
+  margin: 6px 12px 0;
+  padding: 0 4px 0 12px;
+}
+.qn-queue-details > summary { min-height: 36px; font-size: 12.5px; }
+/* 展开清单后当前步骤已在列表里，摘要行不再重复。 */
+.qn-queue-list {
+  max-height: min(26dvh, 9rem);
+  margin: 0;
+  padding: 0 0 2px;
+  overflow-y: auto;
+  list-style: none;
+}
+.qn-queue-item {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 8px;
+  border-top: 1px solid var(--color-qn-divider);
+  font-size: 14px;
+}
+.qn-queue-list .qn-icon-button { min-width: 36px; min-height: 40px; color: var(--color-qn-muted); }
+/* 引导是本行主操作，用强调色浅底与图标按钮区分。 */
+.qn-queue-steer {
+  min-width: 0;
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-md);
+  background: var(--qn-accent-surface);
+  color: var(--color-qn-accent);
+  font-size: 12.5px;
+}

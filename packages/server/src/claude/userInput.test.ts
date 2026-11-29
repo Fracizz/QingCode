@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { BridgeRpcError } from './errors'
+import { AgentRpcError } from '../agentRpcError'
 import {
   attachmentNote,
   base64DecodedLength,
@@ -20,7 +20,7 @@ function rpcCode(fn: () => unknown): number | undefined {
   try {
     fn()
   } catch (err) {
-    return err instanceof BridgeRpcError ? err.code : -1
+    return err instanceof AgentRpcError ? err.code : -1
   }
   return undefined
 }
@@ -29,7 +29,7 @@ async function rpcCodeAsync(fn: () => Promise<unknown>): Promise<number | undefi
   try {
     await fn()
   } catch (err) {
-    return err instanceof BridgeRpcError ? err.code : -1
+    return err instanceof AgentRpcError ? err.code : -1
   }
   return undefined
 }

@@ -11,6 +11,7 @@ import {
   removeSecret,
   saveSecret,
   serializeStoredSecret,
+  updateSecret,
   withSecret,
   withoutSecret,
   writeSecretStore,
@@ -116,6 +117,40 @@ describe('createParentPortCipher', () => {
 })
 
 describe('saveSecret / loadSecret / removeSecret', () => {
+  it('并发修改同一凭据的不同字段、保存其他凭据与删除均保留各自结果', async () => {
+    const userData = await mkdtemp(join(tmpdir(), 'qn-secret-mutations-'))
+    tempDirs.push(userData)
+    const options = { userData, cipher: createParentPortCipher(new FakeParentPort()) }
+    await saveSecret('removed', { password: 'old' }, options)
+    await Promise.all([
+      updateSecret('first', (previous) => ({ ...previous, password: 'p' }), options),
+      updateSecret('first', (previous) => ({ ...previous, directToken: 't' }), options),
+      saveSecret('second', { passphrase: 's' }, options),
+      removeSecret('removed', options),
+    ])
+    await expect(loadSecret('first', options)).resolves.toEqual({ password: 'p', directToken: 't' })
+    await expect(loadSecret('second', options)).resolves.toEqual({ passphrase: 's' })
+    await expect(loadSecret('removed', options)).resolves.toBeNull()
+  })
+
+  it('更新保留无法解密的凭据，明确录入新值时可以替换', async () => {
+    const userData = await mkdtemp(join(tmpdir(), 'qn-secret-repair-'))
+    tempDirs.push(userData)
+    const cipher = {
+      encrypt: async (text: string) => Buffer.from(text).toString('base64'),
+      decrypt: async (encoded: string) => {
+        if (encoded === 'legacy') throw new Error('旧凭据无法解密')
+        return Buffer.from(encoded, 'base64').toString()
+      },
+    }
+    const options = { userData, cipher }
+    await writeSecretStore(userData, { remote: 'legacy' })
+    await expect(updateSecret('remote', () => null, options)).rejects.toThrow('旧凭据无法解密')
+    expect(await readSecretStore(userData)).toEqual({ remote: 'legacy' })
+    await updateSecret('remote', () => ({ password: 'replacement' }), { ...options, replaceUnreadable: true })
+    await expect(loadSecret('remote', options)).resolves.toEqual({ password: 'replacement' })
+  })
+
   it('加密后落盘、可读回、可删除，且文件不含明文', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'qn-secrets-'))
     tempDirs.push(dir)

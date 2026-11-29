@@ -1,6 +1,6 @@
 import os from 'node:os'
 import path from 'node:path'
-import { asRecord, finite } from './v2'
+import { asRecord, finite } from '../agentV2'
 
 const PUBLISH_INTERVAL_MS = 15_000
 

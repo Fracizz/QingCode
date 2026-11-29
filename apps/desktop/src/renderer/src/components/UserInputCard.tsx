@@ -23,9 +23,11 @@ type Answers = Record<string, string[]>
  */
 export function UserInputCard({
   approval,
+  submitting,
   onSubmit,
 }: {
   approval: ApprovalView
+  submitting?: boolean
   onSubmit: (answers: Answers) => void
 }) {
   const questions = approval.questions ?? []
@@ -41,11 +43,11 @@ export function UserInputCard({
     update(question, (draft) => typeUserInputOther(question, draft, other))
 
   return (
-    <div className="rounded-lg border border-qn-border-strong bg-qn-accent/5 p-3">
+    <div className="rounded-lg bg-qn-accent/10 p-3">
       <div className="mb-3 flex items-center gap-2">
         <MessageCircleQuestion size={15} className="text-qn-accent" />
         <span className="text-ui-md font-medium">{approval.title}</span>
-        <Badge tone="warn">{t('等待回答')}</Badge>
+        <Badge tone="warn">{submitting ? t('提交中…') : t('等待回答')}</Badge>
       </div>
       {approval.intro && (
         <p className="mb-3 max-h-32 overflow-auto whitespace-pre-wrap break-words text-ui-sm text-qn-muted">{approval.intro}</p>
@@ -54,7 +56,7 @@ export function UserInputCard({
         {questions.map((question) => {
           const draft = drafts[question.id] ?? initialUserInputDraft(question)
           return (
-            <fieldset key={question.id} className="min-w-0">
+            <fieldset key={question.id} className="min-w-0" disabled={submitting}>
               <legend className="mb-2 whitespace-pre-wrap break-words text-ui-md">
                 {question.header && <span className="mr-2 text-ui-sm text-qn-muted">{question.header}</span>}
                 {question.question}
@@ -102,7 +104,7 @@ export function UserInputCard({
                   aria-label={question.question}
                   onChange={(event) => type(question, event.target.value)}
                   onKeyDown={(event) => {
-                    if (event.key === 'Enter' && !event.nativeEvent.isComposing && complete) onSubmit(answers)
+                    if (event.key === 'Enter' && !event.nativeEvent.isComposing && complete && !submitting) onSubmit(answers)
                   }}
                 />
               )}
@@ -110,14 +112,14 @@ export function UserInputCard({
           )
         })}
       </div>
-      <div className="mt-3 flex flex-wrap gap-2">
+      <fieldset className="mt-3 flex flex-wrap gap-2" disabled={submitting}>
         <button className="qn-button disabled:opacity-50" disabled={!complete} onClick={() => onSubmit(answers)}>
           {t('提交回答')}
         </button>
         <button className="qn-button-subtle" onClick={() => onSubmit({})}>
           {approval.skipLabel ?? t('跳过')}
         </button>
-      </div>
+      </fieldset>
     </div>
   )
 }

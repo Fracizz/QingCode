@@ -563,13 +563,13 @@ export function WorkspaceHome() {
               </button>
               {projectFilterOpen && (
                 <Dialog title={t('按主机筛选项目')} onClose={() => setProjectFilterOpen(false)}>
-                  <div className="grid gap-1">
+                  <div className="qn-sheet-options grid gap-1">
                     {[{ id: null, name: t('全部主机') }, ...targets].map(({ id, name }) => (
                       <button type="button" key={id === null ? 'all' : `target:${id}`}
                         className="qn-row qn-project-filter-option" aria-pressed={id === activeProjectTarget}
                         onClick={() => { setProjectTargetId(id); setProjectFilterOpen(false) }}>
                         <span className="min-w-0 flex-1 wrap-anywhere">{name}</span>
-                        {id === activeProjectTarget && <Check size={16} className="shrink-0 text-qn-accent" aria-hidden />}
+                        <Check size={16} className={`shrink-0 text-qn-accent${id === activeProjectTarget ? '' : ' invisible'}`} aria-hidden />
                       </button>
                     ))}
                   </div>

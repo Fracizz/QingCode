@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import {
   accessOptions, AGENT_CAPABILITIES, alternateSendMode, attachmentTextPattern, exactChatCommand, hasSkillToken, insertSkillToken, isSlashDraft, resolveAccessMode,
-  runningSendMode, t, takeSkillTokens, translateMessage,
+  runningSendMode, splitComposerTokens, t, takeSkillTokens, translateMessage,
 } from '@qn/codex-client'
+import { syncComposerMirror } from '@qn/codex-client/browser/composer-mirror'
 import { ArrowUp, CircleAlert, FileText, ImageOff, ListTodo, Paperclip, Shield, ShieldAlert, ShieldOff, Wand2, X } from 'lucide-react'
 import type { AgentKind } from '../../../shared/backendApi'
 import { agentPlaceholder, sessionKey } from '../lib/agents'
@@ -35,6 +36,7 @@ import { appendProjectMention } from '../features/composer/mentions'
 import { receiveProjectMentions } from '../features/composer/projectMention'
 import { ComposerShortcutBar, type ShortcutAction } from '../features/composer/ComposerShortcutBar'
 import type { ComposerShortcut } from '../features/composer/shortcuts'
+import { openFile } from '../features/workspace/openers'
 import { useDock } from '../store/dock'
 import { ImageAttachmentChip } from '../features/composer/ImageAttachmentChip'
 import { Suggestions } from '../features/composer/Suggestions'
@@ -54,13 +56,6 @@ const TEXT_LAYOUT = 'whitespace-pre-wrap wrap-anywhere px-4 pt-3.5 text-[length:
 function fitTextarea(area: HTMLTextAreaElement): void {
   area.style.height = 'auto'
   area.style.height = `${Math.min(area.scrollHeight, Math.round(window.innerHeight * MAX_HEIGHT_RATIO))}px`
-}
-
-function syncImageText(area: HTMLTextAreaElement, layer: HTMLDivElement | null): void {
-  if (!layer) return
-  // 文本框出现滚动条时，两层仍需在相同的宽度换行。
-  layer.style.insetInlineEnd = `${area.offsetWidth - area.clientWidth}px`
-  layer.scrollTop = area.scrollTop
 }
 
 type AttachmentProps = {
@@ -166,7 +161,7 @@ export function Composer({
   const hasFocusedArea = useRef(false)
   const submittingShortcut = useRef<string | null>(null)
   const [pendingShortcutId, setPendingShortcutId] = useState<string | null>(null)
-  const imageTextRef = useRef<HTMLDivElement>(null)
+  const mirrorRef = useRef<HTMLDivElement>(null)
   const imagePreviewTriggers = useRef(new Map<string, HTMLButtonElement>())
   const fileRef = useRef<HTMLInputElement>(null)
   const suggestionAnchorRef = useRef<HTMLDivElement>(null)
@@ -175,19 +170,24 @@ export function Composer({
   const [active, setActive] = useState(0)
   // composing 是 ref，组合期间要让菜单收起需要一个能触发重渲染的状态。
   const [imeActive, setImeActive] = useState(false)
-  // 图片和文件占位都高亮成蓝色标签；只有图片标签可点击预览。
-  const { imageTextPattern, imageTokens } = useMemo(() => {
+  const { imageTextPattern, attachmentTokens } = useMemo(() => {
     const items = attach?.attachments ?? []
     return {
       imageTextPattern: attachmentTextPattern(items.map((item) => imagePlaceholder(item.name))),
-      imageTokens: new Map(items.flatMap((item) => item.kind === 'image' ? [[imagePlaceholder(item.name), item.name] as const] : [])),
+      attachmentTokens: new Map(items.map((item) => [imagePlaceholder(item.name), item] as const)),
     }
   }, [attach?.attachments])
-  const imageTextParts = !imeActive && imageTextPattern ? value.split(imageTextPattern) : []
-  const highlightImages = imageTextParts.length > 1
+  const tokenParts = useMemo(() => imeActive ? [] : splitComposerTokens(value, imageTextPattern, [
+    ...(slash?.skills ?? []), ...(slash?.knownSkills ?? []),
+  ]), [imeActive, value, imageTextPattern, slash?.skills, slash?.knownSkills])
+  const highlightTokens = tokenParts.some((part) => part.kind !== 'text')
   const pendingCaret = useRef<number | null>(null)
   // `@` 引用相对当前项目根；没有项目上下文时不启用。
   const targetId = useCodex((s) => s.currentTargetId)
+  const fileAction = (item: Attachment) => {
+    const path = item.kind === 'file' && item.status === 'ready' ? item.targetPath : null
+    return targetId && path ? () => openFile({ targetId, path }) : undefined
+  }
   const root = useCodex((s) => s.currentCwd)
   const threadId = useCodex((s) => s.currentThreadId)
   const draftRevision = useCodex((s) => s.access.draftRevision)
@@ -231,8 +231,8 @@ export function Composer({
   }, [value, contentWidthClassName, fontSize])
 
   useLayoutEffect(() => {
-    if (areaRef.current) syncImageText(areaRef.current, imageTextRef.current)
-  }, [highlightImages, value, contentWidthClassName, fontSize])
+    if (areaRef.current) syncComposerMirror(areaRef.current, mirrorRef.current)
+  }, [tokenParts, contentWidthClassName, fontSize])
 
   useLayoutEffect(() => {
     const area = areaRef.current
@@ -244,7 +244,7 @@ export function Composer({
         width = area.offsetWidth
         fitTextarea(area)
       }
-      syncImageText(area, imageTextRef.current)
+      syncComposerMirror(area, mirrorRef.current)
     })
     observer.observe(area)
     return () => observer.disconnect()
@@ -430,6 +430,27 @@ export function Composer({
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (!event.nativeEvent.isComposing && event.keyCode !== 229) endComposition()
     if (event.nativeEvent.isComposing || composing.current) return
+    if (imageTextPattern && (event.key === 'Backspace' || event.key === 'Delete')) {
+      const area = event.currentTarget
+      let { selectionStart: start, selectionEnd: end } = area
+      if (start === end) {
+        if (event.key === 'Backspace') start--
+        else end++
+      }
+      let includesAttachment = false
+      for (const match of value.matchAll(new RegExp(imageTextPattern, 'g'))) {
+        const tokenEnd = match.index + match[0].length
+        if (match.index >= end || tokenEnd <= start) continue
+        includesAttachment = true
+        start = Math.min(start, match.index)
+        end = Math.max(end, tokenEnd)
+      }
+      if (includesAttachment) {
+        // 扩大选区后交给 textarea 删除，沿用浏览器的文字编辑行为。
+        area.setSelectionRange(start, end)
+        return
+      }
+    }
     if (mentionOpen) {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault()
@@ -511,7 +532,12 @@ export function Composer({
     addFilesAtCaret([...event.dataTransfer.files])
   }
 
-  const syncCaret = () => setCaret(areaRef.current?.selectionStart ?? 0)
+  const syncCaret = () => {
+    const area = areaRef.current
+    if (!area) return
+    setCaret(area.selectionStart)
+    syncComposerMirror(area, mirrorRef.current)
+  }
   // pi 原生没有审批机制，必须如实提示，不能伪造审批卡片。
   const noApprovals = agent === 'pi' || capabilities?.approvals === false
   const inheritedLabel = compact ? accessOptions[agent].find((option) => option.mode === inheritedMode)?.label : undefined
@@ -540,8 +566,8 @@ export function Composer({
           <div className="mb-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 px-3 text-ui-sm leading-4">
             {noApprovals && !compact && (
               <span className={cn(
-                'inline-flex max-w-full items-center gap-1.5 rounded-md border px-2 py-0.5',
-                toolsDisabled ? 'border-qn-border-strong bg-qn-panel text-qn-muted' : 'border-qn-border bg-qn-warn/10 text-qn-warn',
+                'inline-flex max-w-full items-center gap-1.5 rounded-md px-2 py-0.5',
+                toolsDisabled ? 'bg-qn-panel text-qn-muted' : 'bg-qn-warn/10 text-qn-warn',
               )}>
                 {toolsDisabled ? (
                   <>
@@ -580,6 +606,7 @@ export function Composer({
                     item={item}
                     problem={item.kind === 'image' && !imageSupport.allowed ? imageSupport.reason : null}
                     onRemove={() => attach.onRemoveAttachment(item.id)}
+                    onOpen={fileAction(item)}
                     previewButtonRef={item.kind === 'image' ? (button) => {
                       const token = imagePlaceholder(item.name)
                       if (button) imagePreviewTriggers.current.set(token, button)
@@ -592,33 +619,41 @@ export function Composer({
           )}
           {context}
           <div className="relative">
-            {/* 只有图片标签接收点击，文件标签和普通文字仍由 textarea 处理选区和编辑。 */}
-            {highlightImages && (
+            {highlightTokens && (
               <div
-                ref={imageTextRef}
+                ref={mirrorRef}
                 className={cn(TEXT_LAYOUT, 'pointer-events-none absolute inset-0 overflow-hidden text-qn-text forced-colors:hidden')}
               >
-                {imageTextParts.map((part, index) => index % 2 === 0 ? (
-                  <span key={index} aria-hidden="true">{part}</span>
-                ) : !imageTokens.has(part) ? (
-                  <span key={index} aria-hidden="true" className="text-qn-composer-attachment">{part}</span>
-                ) : (
-                  <span
+                {tokenParts.map(({ text: part, kind }, index) => {
+                  if (kind === 'skill') return <span key={index} aria-hidden="true" className="qn-composer-skill" data-skill={part}>{part}</span>
+                  const item = kind === 'text' ? undefined : attachmentTokens.get(part)
+                  if (!item) return <span key={index} aria-hidden="true">{part}</span>
+                  const image = item.kind === 'image'
+                  const open = image ? () => imagePreviewTriggers.current.get(part)?.click() : fileAction(item)
+                  if (!open) return <span key={index} aria-hidden="true" className="text-qn-composer-attachment">{part}</span>
+                  return <span
                     key={index}
                     role="button"
                     tabIndex={0}
-                    aria-label={t('预览 {name}', { name: imageTokens.get(part)! })}
-                    title={imageTokens.get(part)}
-                    aria-haspopup="dialog"
-                    className="pointer-events-auto relative z-10 cursor-zoom-in text-qn-composer-attachment hover:underline focus-visible:outline-2 focus-visible:outline-qn-outline-hover"
-                    onClick={() => imagePreviewTriggers.current.get(part)?.click()}
+                    aria-label={image ? t('预览 {name}', { name: item.name }) : `${t('打开附件')} ${item.name}`}
+                    title={item.name}
+                    aria-haspopup={image ? 'dialog' : undefined}
+                    className={cn('pointer-events-auto relative z-10 text-qn-composer-attachment hover:underline focus-visible:outline-2 focus-visible:outline-qn-outline-hover',
+                      image ? 'cursor-zoom-in' : 'cursor-pointer')}
+                    onClick={open}
                     onKeyDown={(event) => {
+                      if (event.key === 'Backspace' || event.key === 'Delete') {
+                        event.preventDefault()
+                        attach?.onRemoveAttachment(item.id)
+                        areaRef.current?.focus()
+                        return
+                      }
                       if (event.key !== 'Enter' && event.key !== ' ') return
                       event.preventDefault()
-                      imagePreviewTriggers.current.get(part)?.click()
+                      open()
                     }}
                   >{part}</span>
-                ))}
+                })}
                 {value.endsWith('\n') && <span aria-hidden="true">{'\u200b'}</span>}
               </div>
             )}
@@ -628,7 +663,7 @@ export function Composer({
                 TEXT_LAYOUT,
                 'qn-scroll relative block w-full resize-none overflow-x-hidden bg-transparent outline-none placeholder:text-qn-dim',
                 'min-h-[56px] max-h-[max(56px,25cqh)]',
-                highlightImages
+                highlightTokens
                   ? 'text-transparent caret-qn-text selection:bg-[var(--qn-selection)] selection:text-qn-text forced-colors:text-qn-text'
                   : 'text-qn-text',
               )}
@@ -656,9 +691,12 @@ export function Composer({
                 setDismissed(false)
               }}
               onSelect={syncCaret}
-              onFocus={() => { hasFocusedArea.current = true }}
+              onFocus={(event) => {
+                hasFocusedArea.current = true
+                syncComposerMirror(event.currentTarget, mirrorRef.current)
+              }}
               onScroll={(event) => {
-                if (imageTextRef.current) imageTextRef.current.scrollTop = event.currentTarget.scrollTop
+                if (mirrorRef.current) mirrorRef.current.scrollTop = event.currentTarget.scrollTop
               }}
               onKeyDown={onKeyDown}
               onPaste={onPaste}
@@ -672,7 +710,10 @@ export function Composer({
                 setImeActive(false)
                 syncCaret()
               }}
-              onBlur={endComposition}
+              onBlur={(event) => {
+                endComposition()
+                syncComposerMirror(event.currentTarget, mirrorRef.current)
+              }}
             />
             {suggestedText && (
               <div className="pointer-events-none absolute inset-x-4 top-3.5 flex">
@@ -681,7 +722,7 @@ export function Composer({
                   className="pointer-events-auto inline-flex min-w-0 items-center gap-2 rounded-sm text-left text-[length:var(--qn-composer-font-size,15px)] leading-[1.7] text-qn-muted hover:text-qn-text focus-visible:outline focus-visible:outline-qn-outline-hover"
                 >
                   <span className="min-w-0 truncate">{suggestedText}</span>
-                  <kbd className="shrink-0 rounded-sm border border-qn-border px-1 text-ui-xs" aria-hidden>Tab</kbd>
+                  <kbd className="shrink-0 rounded-sm bg-qn-inset px-1 text-ui-xs" aria-hidden>Tab</kbd>
                 </button>
               </div>
             )}
@@ -802,22 +843,25 @@ function AttachmentChip({
   item,
   problem,
   onRemove,
+  onOpen,
   previewButtonRef,
 }: {
   item: Attachment
   /** 不能随消息发送的原因（如当前模型不支持图片），有值时标红提示。 */
   problem?: string | null
   onRemove: () => void
+  onOpen?: () => void
   previewButtonRef?: (button: HTMLButtonElement | null) => void
 }) {
   if (item.kind === 'image') {
     return <ImageAttachmentChip item={item} problem={problem} onRemove={onRemove} previewButtonRef={previewButtonRef} />
   }
+  const displayName = imagePlaceholder(item.name).slice(1, -1)
 
   const remove = (
     <button
       type="button"
-      className="absolute -right-1.5 -top-1.5 hidden h-5 w-5 items-center justify-center rounded-full border border-qn-border-strong bg-qn-elevated text-qn-muted shadow hover:text-qn-text group-hover/att:flex"
+      className="absolute -right-1.5 -top-1.5 hidden h-5 w-5 items-center justify-center rounded-full bg-qn-active text-qn-muted shadow hover:text-qn-text group-hover/att:flex"
       aria-label={`${t('移除')} ${item.name}`}
       onClick={onRemove}
     >
@@ -838,14 +882,18 @@ function AttachmentChip({
     )
   return (
     <div
-      className="group/att relative flex h-14 min-w-0 max-w-[min(100%,15rem)] items-center gap-2.5 rounded-lg border border-qn-border bg-qn-fg/[0.03] pl-2.5 pr-3"
+      className="group/att relative flex h-14 min-w-0 max-w-[min(100%,15rem)] items-center gap-2.5 rounded-lg bg-qn-fg/[0.07] pl-2.5 pr-3"
       title={item.targetPath ?? item.localPath ?? item.name}
     >
       <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-qn-accent/12 text-qn-accent">
         <FileText size={16} />
       </span>
       <span className="min-w-0 text-ui-sm leading-4">
-        <span className="block truncate text-ui text-qn-text">{item.name}</span>
+        {onOpen ? (
+          <button type="button" title={item.name} aria-label={`${t('打开附件')} ${item.name}`}
+            className="block max-w-full cursor-pointer truncate text-ui text-qn-text hover:underline focus-visible:outline-2 focus-visible:outline-qn-outline-hover"
+            onClick={onOpen}>{displayName}</button>
+        ) : <span className="block truncate text-ui text-qn-text">{displayName}</span>}
         {status}
       </span>
       {remove}

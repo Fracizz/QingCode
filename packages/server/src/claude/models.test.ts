@@ -10,7 +10,7 @@ import {
   supportedModelList,
   threadModelConfig,
 } from './models'
-import type { Json } from './v2'
+import type { Json } from '../agentV2'
 
 function data(list: Json | null): Json[] {
   return (list?.data ?? []) as Json[]

@@ -16,11 +16,11 @@ import {
 } from '@qn/protocol'
 import {
   AgentHostError,
-  CodexHost,
   parseAgentConfigDir,
   type AgentHost,
   type AgentHostHub,
-} from './codexHost'
+} from './agentHost'
+import { CodexHost } from './codexHost'
 import { ClaudeBridge, createClaudeHost } from './claude/bridge'
 import { createPiHost } from './pi/host'
 import { DirectListener } from './direct/listener'
@@ -37,7 +37,8 @@ import {
 import { SocketStream } from './socketStream'
 import { readSystemMetrics } from './systemMetrics'
 import { checkHello } from './validation'
-import { WorkspaceError, findWorkspaceHandler, type WorkspaceContext } from './workspace/index'
+import { WorkspaceError, createWorkspaceHandlers, type WorkspaceContext } from './workspace/index'
+import { RunManager } from './workspace/run/manager'
 import { terminalManager } from './terminal/index'
 import { UnreadStore } from './unreadStore'
 import { isScheduleClient, ScheduleRunner } from './schedule/runner'
@@ -96,6 +97,8 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   writeDaemonJson(paths, { pid: process.pid, version: options.version, startedAt: Date.now() })
   logger.info(`daemon 启动 v${options.version}`) // i18n-ignore: 仅进日志
 
+  const runs = new RunManager({ log: (message) => logger.info(message) })
+  const workspaceHandlers = createWorkspaceHandlers(runs)
   const clients = new Map<number, ClientSession>()
   const broadcastAll = (frame: ServerMessage): void => {
     for (const session of clients.values()) {
@@ -228,6 +231,8 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
 
   const handleReq = async (session: ClientSession, req: Req): Promise<void> => {
     const { id, method, params } = req
+    // 关停期间升级器仍用 ping 等待旧实例退出。
+    if (shuttingDown && method !== 'ping') return sendErr(session, id, 'server_busy', 'daemon 正在退出')
     const p = asRecord(params)
     const agent = parseAgent(p?.agent)
     if (agent === null) {
@@ -261,7 +266,6 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           const codexPath = typeof p?.codexPath === 'string' ? p.codexPath : undefined
           const claudePath = typeof p?.claudePath === 'string' ? p.claudePath : undefined
           const piPath = typeof p?.piPath === 'string' ? p.piPath : undefined
-          // piPath 是 pi 桥的注入点；AgentOpenOptions 未改，用交叉类型透传额外字段。
           const openOptions = {
             codexPath,
             claudePath,
@@ -330,14 +334,14 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
         case 'server.shutdown': {
           const whenIdle = p?.whenIdle === true
           if (whenIdle && hasActiveWork()) {
-            return sendErr(session, id, 'server_busy', '有进行中的对话或终端，稍后可再次升级')
+            return sendErr(session, id, 'server_busy', '有进行中的对话或终端，或有正在运行的配置，稍后可再次升级')
           }
           sendOk(session, id, {})
           scheduleShutdown('server.shutdown', whenIdle)
           return
         }
         default: {
-          const handler = findWorkspaceHandler(method)
+          const handler = workspaceHandlers.get(method)
           if (!handler) return sendErr(session, id, 'method', `未知方法: ${method}`)
           return sendOk(session, id, await handler(p ?? {}, workspaceContext(session)))
         }
@@ -360,7 +364,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     removeDaemonJson(paths)
   }
 
-  const shutdown = (reason: string): void => {
+  const shutdown = async (reason: string): Promise<void> => {
     if (shuttingDown) return
     shuttingDown = true
     logger.info(`daemon 退出: ${reason}`) // i18n-ignore: 仅进日志
@@ -369,6 +373,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     runner.stop()
     for (const host of allHosts) host.shutdown()
     terminalManager().shutdown()
+    await runs.shutdown()
     server.close()
     void direct.close()
     for (const session of clients.values()) session.conn.close()
@@ -380,12 +385,15 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   }
 
   const hasActiveWork = (): boolean =>
-    runner.blocksUpgrade || allHosts.some((host) => host.activeTurns > 0 || !!host.backgroundTasks) || terminalManager().activeCount > 0
+    runner.blocksUpgrade ||
+    allHosts.some((host) => host.activeTurns > 0 || !!host.backgroundTasks) ||
+    terminalManager().activeCount > 0 ||
+    runs.activeCount() > 0
 
   const scheduleShutdown = (reason: string, whenIdle = false): void => {
     // 先让 shutdown 的 res 帧送达调用方（ensure --replace 会等这个响应）。
     setTimeout(() => {
-      if (!whenIdle || !hasActiveWork()) shutdown(reason)
+      if (!whenIdle || !hasActiveWork()) void shutdown(reason)
     }, 100).unref()
   }
 
@@ -393,7 +401,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   let idleSince: number | null = null
   const idleTimer = setInterval(() => {
     // 开着直连时 daemon 就是对外服务，不能空闲退出（否则远端客户端无处可连）。
-    // 终端归 daemon 所有：还有运行中的终端时不回收，否则断线期间的会话会丢。
+    // 终端和运行配置归 daemon 所有，断线期间也要保留。
     const idle = clients.size === 0 && !direct.listening && !schedule.keepAlive && !hasActiveWork()
     if (!idle) {
       idleSince = null
@@ -403,7 +411,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
       idleSince = Date.now()
       return
     }
-    if (Date.now() - idleSince >= idleTimeoutMs) shutdown('空闲超时')
+    if (Date.now() - idleSince >= idleTimeoutMs) void shutdown('空闲超时')
   }, options.idleCheckMs ?? DEFAULT_IDLE_CHECK_MS)
   idleTimer.unref()
 
@@ -492,8 +500,8 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   }
   await direct.reload().then(afterDirectReload)
 
-  process.on('SIGINT', () => shutdown('SIGINT'))
-  process.on('SIGTERM', () => shutdown('SIGTERM'))
+  process.on('SIGINT', () => { void shutdown('SIGINT') })
+  process.on('SIGTERM', () => { void shutdown('SIGTERM') })
   return 'started'
 }
 

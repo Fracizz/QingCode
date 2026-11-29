@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { hasSkillToken, insertSkillToken, splitSkillTokens, takeSkillTokens } from './skillTokens'
+import { attachmentTextPattern } from './attachmentText'
+import { hasSkillToken, insertSkillToken, splitComposerTokens, splitSkillTokens, takeSkillTokens } from './skillTokens'
 
 describe('技能标记', () => {
   it('插入时左右各留一个空格', () => {
@@ -18,12 +19,31 @@ describe('技能标记', () => {
     expect(takeSkillTokens('第一行\n/plan 第二行', picked)).toEqual({ text: '第一行\n第二行', skills: [picked[1]] })
   })
 
-  it('技能标签包含紧随的一个空格，拼接后保留其他空白', () => {
+  it('只标出技能名，拼接后保留原有空白', () => {
     const text = '/plan  看看 a/plan\t/plan\n/plan'
     const parts = splitSkillTokens(text, [{ name: 'plan' }])
     expect(parts.map((part) => part.text).join('')).toBe(text)
-    expect(parts.filter((part) => part.skill).map((part) => part.text)).toEqual(['/plan ', '/plan', '/plan'])
-    expect(parts[1]).toEqual({ text: ' ', skill: false })
+    expect(parts.filter((part) => part.skill).map((part) => part.text)).toEqual(['/plan', '/plan', '/plan'])
+    expect(parts[1]).toEqual({ text: '  看看 a/plan\t', skill: false })
+  })
+
+  it('输入框的技能和附件分别标记，位置与原文一致', () => {
+    expect(splitComposerTokens('用 /review 检查 [a.png]\n /pdf ', attachmentTextPattern(['[a.png]']), [{ name: 'review' }, { name: 'pdf' }]))
+      .toEqual([
+        { text: '用 ', kind: 'text' },
+        { text: '/review', kind: 'skill' },
+        { text: ' 检查 ', kind: 'text' },
+        { text: '[a.png]', kind: 'attachment' },
+        { text: '\n ', kind: 'text' },
+        { text: '/pdf', kind: 'skill' },
+        { text: ' ', kind: 'text' },
+      ])
+    expect(splitComposerTokens('/review[a.png]/review', attachmentTextPattern(['[a.png]']), [{ name: 'review' }]))
+      .toEqual([
+        { text: '/review', kind: 'text' },
+        { text: '[a.png]', kind: 'attachment' },
+        { text: '/review', kind: 'text' },
+      ])
   })
 
   it('不是完整标记时保持原文', () => {

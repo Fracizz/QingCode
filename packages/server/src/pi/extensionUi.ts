@@ -2,7 +2,7 @@
  * pi 扩展对话框（官方 docs/rpc-extension-ui.md）↔ v2 item/tool/requestUserInput 的纯函数转换。
  * 只负责把问题交给用户、把用户的回答带回去；跳过或回答无效一律按 cancelled 返回，不代答。
  */
-import { asRecord, scalarText, type Json } from '../claude/v2'
+import { asRecord, scalarText, type Json } from '../agentV2'
 
 export type PiDialogMethod = 'select' | 'confirm' | 'input' | 'editor'
 

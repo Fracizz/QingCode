@@ -8,9 +8,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { AgentHostError, type AgentHostHub } from '../codexHost'
+import { AgentHostError, type AgentHostHub } from '../agentHost'
 import { AsyncQueue, ClaudeBridge, type ClaudeBridgeOptions, type ClaudeDeps, type QueryLike } from './bridge'
-import type { Json } from './v2'
+import type { Json } from '../agentV2'
 
 class FakeQuery implements QueryLike {
   mcpServerStatus?: QueryLike['mcpServerStatus']

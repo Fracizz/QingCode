@@ -2,8 +2,9 @@
 import { act, Profiler } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
-import { applyNotification, CodexRpc, type ItemView, type ThreadView } from '@qn/codex-client'
+import { applyNotification, applyServerRequest, CodexRpc, emptyState, type ItemView, type ThreadView } from '@qn/codex-client'
 import { useComposerShortcuts } from '../features/composer/shortcuts'
+import { subscribeOpen } from '../features/workspace/openers'
 import { sessionKey } from '../lib/agents'
 import * as clipboard from '../lib/clipboard'
 import { BackendCodexTransport } from '../lib/codexTransport'
@@ -70,6 +71,62 @@ it('会话菜单收起后，在顶栏显示复制进度、成功和失败', asyn
     transport.dispose()
     useCodex.setState(initial, true)
     write.mockRestore()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('提问提交期间禁用表单，发送失败后保留答案以便重试', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const initial = useCodex.getState()
+  const initialTargets = useTargets.getState()
+  const targetId = 'local'
+  const agent = 'codex'
+  const key = sessionKey(targetId, agent)
+  const threadId = 'thread'
+  let rejectDelivery!: (error: Error) => void
+  const delivery = new Promise((_, reject) => { rejectDelivery = reject })
+  const send = vi.fn((_targetId: string, _agent: string, msg: unknown) =>
+    typeof msg === 'object' && msg !== null && 'id' in msg && msg.id === 'question' ? delivery : Promise.resolve())
+  const transport = new BackendCodexTransport(targetId, agent, { send, onRecv: () => () => {} })
+  const rpc = new CodexRpc(transport)
+  const state = applyServerRequest(emptyState(), {
+    id: 'question',
+    method: 'item/tool/requestUserInput',
+    params: { threadId, turnId: 'turn', itemId: 'item', isBlocking: true, autoResolutionMs: null, questions: [
+      { id: 'choice', header: '', question: '选哪个？', isOther: false, isSecret: false, options: [{ label: '甲', description: '' }] },
+    ] },
+  })
+  useCodex.setState({
+    currentTargetId: targetId, currentAgent: agent, currentThreadId: threadId,
+    sessions: { [key]: {
+      key, targetId, agent, rpc, transport, state, threadsAwaitingResume: new Set(),
+      opened: true, openedConfig: null, opening: false, openError: null, openFailure: null, agentVersion: null, lastSeq: null,
+    } },
+  })
+  useTargets.setState({ states: { [targetId]: { id: targetId, state: 'ready' } } })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    await act(() => root.render(<TooltipProvider><ChatPanel onConnect={() => {}} onAddTarget={() => {}} /></TooltipProvider>))
+    const choice = host.querySelector<HTMLButtonElement>('button[role="radio"]')!
+    const submit = [...host.querySelectorAll('button')].find((button) => button.textContent === '提交回答')!
+    await act(() => choice.click())
+    await act(() => submit.click())
+    expect(send).toHaveBeenCalledWith(targetId, agent, { id: 'question', result: { answers: { choice: { answers: ['甲'] } } } })
+    expect(submit.matches(':disabled')).toBe(true)
+    expect(host.textContent).toContain('提交中…')
+    await act(() => rejectDelivery(new Error('模拟发送失败')))
+    expect(choice.getAttribute('aria-checked')).toBe('true')
+    expect(submit.matches(':disabled')).toBe(false)
+    expect(host.textContent).toContain('模拟发送失败')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    rpc.dispose()
+    transport.dispose()
+    useCodex.setState(initial, true)
+    useTargets.setState(initialTargets, true)
     vi.unstubAllGlobals()
   }
 })
@@ -329,14 +386,18 @@ it('同一目标的后台会话增量不会让主对话和侧边对话重绘', a
       const session = state.sessions[key]!
       const child: ThreadView = {
         ...makeThread('child'),
-        subagent: { parentThreadId: 'front', name: '检查助手', role: '', model: '', task: '' },
+        subagent: { parentThreadId: 'front', name: '检查助手', role: '', model: '', task: '**检查边界**\n\n- 查看 `src/chat.ts`' },
       }
       const next = { threads: { ...session.state.threads, child } }
       return { sessions: { ...state.sessions, [key]: { ...session, state: next } } }
     }))
-    const subagentButton = host.querySelector('button[aria-label="子代理"]')
+    const subagentButton = host.querySelector<HTMLButtonElement>('button[aria-label="子代理"]')
     expect(subagentButton?.textContent).toContain('1')
-    expect(subagentButton?.querySelector('svg.lucide-users-round')).toBeTruthy()
+    expect(subagentButton?.querySelector('svg.lucide-bot')).toBeTruthy()
+    await act(() => subagentButton?.click())
+    const details = document.querySelector('[aria-label="子代理详情"]')
+    expect(details?.querySelector('strong')?.textContent).toBe('检查边界')
+    expect(details?.querySelector('ul li code')?.textContent).toBe('src/chat.ts')
   } finally {
     await act(() => root.unmount())
     host.remove()
@@ -460,6 +521,12 @@ it.each(['paste', 'drop', 'picker'])('图片占位可以预览且随附件单独
   const decodeImage = vi.fn().mockRejectedValue(new Error('jsdom 不解码图片'))
   vi.stubGlobal('createImageBitmap', decodeImage)
   const initialState = useCodex.getState()
+  const initialTargets = useTargets.getState()
+  const open = vi.fn()
+  const stopListening = subscribeOpen(open)
+  const localPath = '/tmp/report-to-remove.log'
+  useTargets.setState({ targets: [{ id: 'local', kind: 'local', name: '本机' }] })
+  vi.stubGlobal('qn', { pathForFile: () => localPath, requestPort: vi.fn() })
   const send = vi.fn<typeof initialState.send>().mockResolvedValue(true)
   useCodex.setState({ currentTargetId: 'local', currentAgent: 'codex', currentThreadId: null, send })
   const dialogPrototype = HTMLDialogElement.prototype
@@ -485,6 +552,8 @@ it.each(['paste', 'drop', 'picker'])('图片占位可以预览且随附件单独
     })
     area.setSelectionRange(1, 2)
     const files = [new File(['image content'], 'image.png', { type: 'image/png' })]
+    if (source === 'drop') files.push(new File(['second image'], 'remove.png', { type: 'image/png' }))
+    if (source === 'picker') files.push(new File(['report'], 'report.log', { type: 'text/plain' }))
 
     await act(async () => {
       if (source === 'picker') {
@@ -497,8 +566,30 @@ it.each(['paste', 'drop', 'picker'])('图片占位可以预览且随附件单独
         Object.defineProperty(event, source === 'paste' ? 'clipboardData' : 'dataTransfer', { value: transfer })
         area.dispatchEvent(event)
       }
-      await vi.waitFor(() => expect(decodeImage).toHaveBeenCalledTimes(1))
+      await vi.waitFor(() => expect(decodeImage).toHaveBeenCalledTimes(source === 'drop' ? 2 : 1))
     })
+
+    if (source === 'picker') {
+      const fileLink = host.querySelector<HTMLElement>('[role="button"][aria-label="打开附件 report.log"]')!
+      await act(() => fileLink.click())
+      expect(open).toHaveBeenCalledWith({ kind: 'file', targetId: 'local', path: localPath })
+    }
+    if (source !== 'paste') {
+      const removedName = source === 'drop' ? 'remove.png' : 'report.log'
+      const start = area.value.indexOf(`[${removedName}]`)
+      const end = start + removedName.length + 2
+      expect(start).toBeGreaterThan(0)
+      expect(host.querySelector(`[aria-label="移除 ${removedName}"]`)).not.toBeNull()
+      area.setSelectionRange(end, end)
+      await act(() => area.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true })))
+      expect([area.selectionStart, area.selectionEnd]).toEqual([start, end])
+      // jsdom 不执行按键的原生文字删除，按展开后的选区模拟输入事件。
+      await act(() => {
+        area.setRangeText('', start, end + 1, 'end')
+        area.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' }))
+      })
+      expect(host.querySelector(`[aria-label="移除 ${removedName}"]`)).toBeNull()
+    }
 
     expect(area.value).toBe('看 [image.png] 图 [其他.png]')
     expect(area.selectionStart).toBe('看 [image.png] '.length)
@@ -540,6 +631,8 @@ it.each(['paste', 'drop', 'picker'])('图片占位可以预览且随附件单独
     }
     host.remove()
     useCodex.setState(initialState, true)
+    useTargets.setState(initialTargets, true)
+    stopListening()
     vi.unstubAllGlobals()
   }
 })

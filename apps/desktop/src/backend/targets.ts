@@ -1,7 +1,7 @@
 import type { AgentKind } from '../shared/backendApi'
 import { join } from 'node:path'
 import type { DirectTarget, SshTarget, Target, TargetProbe, TargetState } from '../shared/backendApi'
-import { loadTargetSecret, saveTargetSecret } from './credentials'
+import { loadTargetSecret, updateTargetSecret } from './credentials'
 import { HostKeyGate, type HostKeyDecider } from './hostKeyGate'
 import { connectDirectTarget } from './directTarget'
 import { connectLocalTarget } from './localTarget'
@@ -9,6 +9,7 @@ import { redactToken } from './remoteCommands'
 import { RouterError } from './router'
 import { ServerClientError } from './serverClient'
 import { connectSshTarget, runRemoteServerCommands, testSshTarget } from './sshTarget'
+import { withTargetMutation } from './targetStore'
 import type {
   BackendEmit,
   DirectLinkContext,
@@ -82,7 +83,7 @@ interface Session {
   retryTimer: ReturnType<typeof setTimeout> | null
   connectController: AbortController | null
   credentials: TargetCredentials
-  remember: boolean
+  remember: TargetCredentials | null
   /** 渲染进程 open/attach 过的 agent；重连后逐个补 attach。 */
   codexOpened: Set<AgentKind>
   everReady: boolean
@@ -120,7 +121,7 @@ export class TargetManager {
   private readonly testSsh: (context: SshTestContext) => Promise<TargetProbe>
   private readonly runRemote: NonNullable<TargetManagerOptions['runRemote']>
   private readonly loadSecret: (id: string, userData?: string) => Promise<TargetCredentials | null>
-  private readonly saveSecret: (id: string, credentials: TargetCredentials, userData?: string) => Promise<void>
+  private readonly updateSecret: typeof updateTargetSecret
 
   constructor(private readonly options: TargetManagerOptions) {
     this.gate = options.gate ?? new HostKeyGate({
@@ -134,7 +135,12 @@ export class TargetManager {
     this.testSsh = options.testSsh ?? testSshTarget
     this.runRemote = options.runRemote ?? runRemoteServerCommands
     this.loadSecret = options.loadSecret ?? loadTargetSecret
-    this.saveSecret = options.saveSecret ?? saveTargetSecret
+    const save = options.saveSecret
+    this.updateSecret = save ? async (id, update, userData) => {
+      const previous = await this.readSecret(id, userData)
+      await save(id, update(previous) ?? {}, userData)
+      return previous
+    } : updateTargetSecret
   }
 
   getState(id: string): TargetState {
@@ -160,7 +166,7 @@ export class TargetManager {
         retryTimer: null,
         connectController: null,
         credentials: {},
-        remember: false,
+        remember: null,
         codexOpened: new Set(),
         everReady: false,
         lastSeq: { codex: 0, claude: 0, pi: 0 },
@@ -171,7 +177,7 @@ export class TargetManager {
     }
     session.target = target
     session.desired = true
-    session.remember = remember
+    session.remember = remember && Object.keys(credentials).length > 0 ? { ...credentials } : null
     session.attempt = 0
     this.clearRetry(session)
     const generation = ++session.generation
@@ -270,15 +276,16 @@ export class TargetManager {
 
   /** 更新直连 token（undefined 为清除），保留其它已保存凭据。 */
   async setDirectToken(id: string, token: string | undefined): Promise<string | undefined> {
-    const saved = (await this.readSecret(id, this.options.userData)) ?? {}
-    const { directToken: previous, ...rest } = saved
-    await this.saveSecret(id, token ? { ...rest, directToken: token } : rest, this.options.userData)
+    const saved = await this.updateSecret(id, (current) => {
+      const { directToken: _previous, ...rest } = current ?? {}
+      return token ? { ...rest, directToken: token } : rest
+    }, this.options.userData, token !== undefined)
     const session = this.sessions.get(id)
     if (session) {
       const { directToken: _stale, ...creds } = session.credentials
       session.credentials = token ? { ...creds, directToken: token } : creds
     }
-    return previous
+    return saved?.directToken
   }
 
   /** 目标配置变更（如开启/关闭直连）后同步给现有会话，下次重连生效。 */
@@ -291,7 +298,7 @@ export class TargetManager {
     const session = this.sessions.get(id)
     if (!session) return
     session.desired = false
-    session.remember = false
+    session.remember = null
     session.everReady = false
     this.clearRetry(session)
     session.generation++
@@ -472,10 +479,15 @@ export class TargetManager {
       session.attempt = 0
       this.setState(session, 'ready', link.notice)
       this.resolveWaiters(session)
-      if (session.remember && Object.keys(session.credentials).length > 0) {
-        session.remember = false
+      const remember = session.remember
+      if (remember) {
+        session.remember = null
         // 等保存完成再返回，target.connect 回包后渲染进程刷新列表即可看到"已保存"。
-        await this.saveSecret(session.id, session.credentials, this.options.userData).catch(() => undefined)
+        const save = () => this.updateSecret(session.id, (current) => ({ ...current, ...remember }), this.options.userData, true)
+        if (this.options.saveSecret) await save().catch(() => undefined)
+        else await withTargetMutation(this.options.userData, async (targets) => {
+          if (isCurrent() && targets.some((target) => target.id === session.id)) await save()
+        }).catch(() => undefined)
       }
     } catch (err) {
       if (!isCurrent() || session.retryTimer) return

@@ -1,5 +1,6 @@
 import { win32, posix } from 'node:path'
-import { isAgentKind, type ScheduleRuntime } from '@qn/protocol'
+import { isAgentKind } from '@qn/protocol'
+import { agentRuntime } from '../shared/agentOpenConfig'
 import type { Project } from '../shared/backendApi'
 import { backendConfig } from './config'
 import { readProjects, writeProjects } from './projectStore'
@@ -54,8 +55,7 @@ export async function scheduleProjectMutation(
     const settings = await readAppSettings(backendConfig.userData)
     const prefs = settings.agents[targetId]?.[params.agent]
     if (prefs?.enabled === false) throw new RouterError('forbidden', '目标中的 Agent 已停用')
-    const runtime: ScheduleRuntime = params.agent === 'codex' ? { codexPath: prefs?.path, codexHome: prefs?.configDir }
-      : params.agent === 'claude' ? { claudePath: prefs?.path, claudeConfigDir: prefs?.configDir } : { piPath: prefs?.path }
+    const runtime = agentRuntime(params.agent, prefs?.path, prefs?.configDir)
     // 先记录项目可能有定时任务。即使连接在写入远端后断开，离线时也不会误报已停用。
     if (!project.hasSchedules) {
       await writeProjects(backendConfig.userData, projects.map((item) =>

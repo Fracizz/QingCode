@@ -296,7 +296,7 @@ describe('模拟网关全链路', () => {
     // 模型：Codex 有列表，选中后作为 turn/start 覆盖项发送。
     await state().loadModels('local', 'codex')
     expect(state().models['codex:local']?.models.map((item) => item.model)).toEqual(['gpt-5.5-codex', 'gpt-5.5-mini'])
-    state().setModelPrefs('local', 'codex', { model: 'gpt-5.5-mini', effort: 'minimal', fast: false })
+    state().setModelPrefs('local', 'codex', { model: 'gpt-5.5-mini', effort: 'minimal', fast: false }, state().selectedThreadId)
 
     await state().send('你好')
     await wait(600)
@@ -903,7 +903,7 @@ describe('模拟网关全链路', () => {
       await expect(state().send('文本模型', [image])).resolves.toBe(false)
       expect(state().error).toContain('当前模型不支持')
 
-      state().setModelPrefs('local', 'pi', { model: 'p/vision', effort: null, fast: false })
+      state().setModelPrefs('local', 'pi', { model: 'p/vision', effort: null, fast: false }, state().selectedThreadId)
       await expect(state().send('视觉模型', [image])).resolves.toBe(true)
       expect(rpc.mock.calls).toContainEqual([conn, 'codex.send', expect.objectContaining({
         agent: 'pi', msg: expect.objectContaining({ method: 'turn/start', params: expect.objectContaining({

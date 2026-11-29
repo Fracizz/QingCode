@@ -101,7 +101,7 @@ function ConflictDialog({ prompt }: { prompt: Extract<FilePrompt, { kind: 'confl
       }
     >
       <div className="flex flex-col gap-2 text-ui leading-6 text-qn-muted">
-        <div className="flex items-start gap-2 rounded-lg border border-qn-border bg-qn-warn/10 px-3 py-2 text-qn-warn">
+        <div className="flex items-start gap-2 rounded-lg bg-qn-warn/10 px-3 py-2 text-qn-warn">
           <TriangleAlert size={15} className="mt-1 shrink-0" />
           <span>{t('磁盘上的版本与打开时不同（可能由 Agent 或其他编辑器修改）。')}</span>
         </div>
@@ -139,7 +139,7 @@ function CompareDialog({ prompt }: { prompt: Extract<FilePrompt, { kind: 'compar
         </Footer>
       }
     >
-      <div className="flex h-[min(56vh,460px)] flex-col overflow-hidden rounded-lg border border-qn-border bg-qn-code">
+      <div className="flex h-[min(56vh,460px)] flex-col overflow-hidden rounded-lg bg-qn-code">
         <div className="flex shrink-0 items-center gap-4 border-b border-qn-border px-3 py-1 text-ui-xs text-qn-muted">
           <span className="flex-1 truncate">{t('左 · 本地改动（只读）')}</span>
           <span className="flex-1 truncate">{t('右 · 磁盘内容（可编辑，保存这一侧）')}</span>

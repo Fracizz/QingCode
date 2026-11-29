@@ -1,6 +1,6 @@
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads'
 import type { ForkSessionOptions, ForkSessionResult } from '@anthropic-ai/claude-agent-sdk'
-import { agentConfigEnv } from '../codexHost'
+import { agentConfigEnv } from '../agentHost'
 import { redact } from '../log'
 
 type SessionListOptions = { dir?: string; limit?: number; includeWorktrees?: boolean }

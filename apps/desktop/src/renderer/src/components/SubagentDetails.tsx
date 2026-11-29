@@ -4,8 +4,8 @@ import {
   subagentAvatar, subagentRecordStatus, subagentStatusTone,
   type CodexRpcLike, type ItemView, type SubagentEntry, type ThreadView,
 } from '@qn/codex-client'
-import { Aperture, ChevronRight, Command, Crosshair, Hexagon, Radio, Shapes, Sparkle, UsersRound, Workflow, X, type LucideIcon } from 'lucide-react'
-import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Aperture, Bot, ChevronRight, Command, Crosshair, Hexagon, Radio, Shapes, Sparkle, Workflow, X, type LucideIcon } from 'lucide-react'
+import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import { friendlyError } from '../lib/errors'
 import { streamingReplyId } from '../lib/turnGroups'
 import { RefreshIcon } from './LoadingIcon'
@@ -15,7 +15,10 @@ import { Badge, EmptyState, ErrorNote, IconButton, Modal, Spinner } from './ui'
 
 export const SubagentRpcContext = createContext<CodexRpcLike | null>(null)
 
-type RenderItem = (item: ItemView, showStreamingDots: boolean) => ReactNode
+type SubagentRenderers = {
+  renderItem: (item: ItemView, showStreamingDots: boolean) => ReactNode
+  Markdown: ComponentType<{ text: string; streaming: boolean }>
+}
 type History = Awaited<ReturnType<typeof readSubagentThread>>
 const NO_ITEMS: readonly ItemView[] = []
 const HISTORY_BATCH = 40
@@ -31,7 +34,7 @@ const AVATAR_ICONS = [Aperture, Command, Crosshair, Shapes, Radio, Workflow, Spa
 
 function AgentAvatar({ seed, size = 17, className = 'size-8 rounded-lg' }: { seed?: string; size?: number; className?: string }) {
   if (!seed) return <span className={`grid shrink-0 place-items-center bg-qn-hover text-qn-muted ${className}`} aria-hidden>
-    <UsersRound size={size} strokeWidth={2} />
+    <Bot size={size} strokeWidth={1.8} />
   </span>
   const { icon, color } = subagentAvatar(seed)
   const Icon = AVATAR_ICONS[icon % AVATAR_ICONS.length]!
@@ -44,12 +47,11 @@ function AgentAvatar({ seed, size = 17, className = 'size-8 rounded-lg' }: { see
   </span>
 }
 
-function AgentRecord({ entry, live, rpc, renderItem }: {
+function AgentRecord({ entry, live, rpc, renderItem, Markdown }: {
   entry: SubagentEntry
   live?: ThreadView
   rpc: CodexRpcLike | null
-  renderItem: RenderItem
-}) {
+} & SubagentRenderers) {
   const [request, setRequest] = useState(0)
   const [history, setHistory] = useState<{ data: History; beforeRead: readonly ItemView[] }>()
   const [error, setError] = useState<string>()
@@ -140,17 +142,19 @@ function AgentRecord({ entry, live, rpc, renderItem }: {
       </div>
       {task && <section className="space-y-1">
         <h4 className="text-ui-sm font-medium text-qn-muted">{t('委派任务')}</h4>
-        <p className="whitespace-pre-wrap break-words rounded-lg border border-qn-border bg-qn-bg/60 px-3 py-2 text-ui">{task}</p>
+        <div className="qn-markdown min-w-0 wrap-anywhere rounded-lg bg-qn-bg/60 px-3 py-2 text-ui">
+          <Markdown text={task} streaming={false} />
+        </div>
       </section>}
       {entry.result && <section className="space-y-1">
         <h4 className="text-ui-sm font-medium text-qn-muted">{t('返回结果')}</h4>
         {/* 结果多为 Markdown 报告，按回复同样的方式渲染（标题、列表、代码），并带复制按钮。 */}
-        <div className="min-w-0 rounded-lg border border-qn-border bg-qn-bg/60 px-3 py-2">
+        <div className="min-w-0 rounded-lg bg-qn-bg/60 px-3 py-2">
           {renderItem({ kind: 'agent', id: `${entry.key}:result`, text: entry.result, streaming: false }, false)}
         </div>
       </section>}
       {entry.activity.length > 0 && (
-        <details className="rounded-lg border border-qn-border px-3 py-2 text-ui">
+        <details className="rounded-lg bg-qn-inset px-3 py-2 text-ui">
           <summary className="cursor-pointer select-none font-medium text-qn-muted">{t('活动记录 · {count}', { count: entry.activity.length })}</summary>
           <ol className="mt-2 divide-y divide-qn-border">
             {entry.activity.map((event) => (
@@ -159,7 +163,11 @@ function AgentRecord({ entry, live, rpc, renderItem }: {
                   <span>{event.title}</span>
                   {event.status && <AgentBadge status={event.status} />}
                 </div>
-                {event.detail && event.detail !== task && <p className="mt-1 whitespace-pre-wrap break-words text-qn-muted">{event.detail}</p>}
+                {event.detail && event.detail !== task && (
+                  <div className="qn-markdown mt-1 min-w-0 wrap-anywhere text-qn-muted">
+                    <Markdown text={event.detail} streaming={false} />
+                  </div>
+                )}
               </li>
             ))}
           </ol>
@@ -188,12 +196,11 @@ function AgentRecord({ entry, live, rpc, renderItem }: {
   )
 }
 
-export function SubagentLauncher({ entries, threads, rpc, renderItem }: {
+export function SubagentLauncher({ entries, threads, rpc, ...renderers }: {
   entries: readonly SubagentEntry[]
   threads?: Readonly<Record<string, ThreadView>>
   rpc: CodexRpcLike | null
-  renderItem: RenderItem
-}) {
+} & SubagentRenderers) {
   const titleId = useId()
   const [selected, setSelected] = useState('')
   const entry = entries.find((item) => item.key === selected) ?? entries[0]
@@ -203,7 +210,7 @@ export function SubagentLauncher({ entries, threads, rpc, renderItem }: {
       <PopoverTrigger asChild>
         <IconButton label={t('子代理')} tooltipSide="bottom"
           className={entries.length ? 'w-auto gap-1.5 px-2 text-violet-300' : undefined}>
-          <UsersRound size={17} strokeWidth={2} aria-hidden />
+          <Bot size={17} strokeWidth={1.8} aria-hidden />
           {entries.length > 0 && <span className="text-ui-sm tabular-nums" aria-hidden>{entries.length}</span>}
           {active > 0 && <StatusDot className="bg-qn-accent" />}
         </IconButton>
@@ -237,7 +244,7 @@ export function SubagentLauncher({ entries, threads, rpc, renderItem }: {
             </div>
             <div className="qn-scroll min-h-0 overflow-y-auto overscroll-contain p-4" key={entry.key}>
               <SubagentRpcContext.Provider value={rpc}>
-                <AgentRecord entry={entry} live={entry.threadId ? threads?.[entry.threadId] : undefined} rpc={rpc} renderItem={renderItem} />
+                <AgentRecord entry={entry} live={entry.threadId ? threads?.[entry.threadId] : undefined} rpc={rpc} {...renderers} />
               </SubagentRpcContext.Provider>
             </div>
           </div>
@@ -247,10 +254,10 @@ export function SubagentLauncher({ entries, threads, rpc, renderItem }: {
   )
 }
 
-export function SubagentDetails({ item, renderItem }: {
+export function SubagentDetails({ item, ...renderers }: {
   item: Extract<ItemView, { kind: 'subagent' }>
-  renderItem: RenderItem
-}) {
+} & SubagentRenderers) {
+  const { Markdown } = renderers
   const rpc = useContext(SubagentRpcContext)
   const [selected, setSelected] = useState<string | null>(null)
   const entries = collectSubagents([item])
@@ -261,13 +268,13 @@ export function SubagentDetails({ item, renderItem }: {
         onClick={() => setSelected(entries[0]?.key ?? '')}>
         {entries.length === 1
           ? <AgentAvatar seed={agentSeed(entries[0]!)} size={12} className="size-5 rounded-md" />
-          : <UsersRound size={16} strokeWidth={2} className="shrink-0 text-qn-muted" aria-hidden />}
+          : <Bot size={16} strokeWidth={1.8} className="shrink-0 text-qn-muted" aria-hidden />}
         <span className="min-w-0 flex-1 truncate">{item.title}{entries.length > 1 ? ` · ${entries.length}` : ''}</span>
         {item.status && <AgentBadge status={item.status} />}
         <ChevronRight size={15} className="shrink-0 text-qn-dim" aria-hidden />
       </button>
       {selected !== null && (
-        <Modal borderless title={item.title} width="max-w-3xl" onClose={() => setSelected(null)}>
+        <Modal title={item.title} width="max-w-3xl" onClose={() => setSelected(null)}>
           {entries.length > 1 && <div className="mb-3 flex flex-wrap gap-2" aria-label={t('子代理列表')}>
             {entries.map((candidate) => <button type="button" key={candidate.key} aria-pressed={candidate === entry}
               className={`qn-button ${candidate === entry ? 'text-qn-accent' : ''}`} onClick={() => setSelected(candidate.key)}>
@@ -275,8 +282,10 @@ export function SubagentDetails({ item, renderItem }: {
             </button>)}
           </div>}
           {entry
-            ? <AgentRecord key={entry.key} entry={entry} rpc={rpc} renderItem={renderItem} />
-            : <p className="whitespace-pre-wrap break-words text-ui-md text-qn-muted">{item.detail || t('暂无子代理详情。')}</p>}
+            ? <AgentRecord key={entry.key} entry={entry} rpc={rpc} {...renderers} />
+            : <div className="qn-markdown wrap-anywhere text-ui-md text-qn-muted">
+                <Markdown text={item.detail || t('暂无子代理详情。')} streaming={false} />
+              </div>}
         </Modal>
       )}
     </div>

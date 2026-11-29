@@ -29,10 +29,11 @@ export function WelcomePane({ onConnect, onAddTarget }: { onConnect: (id: string
   return (
     // flex-1 而不是 h-full：父级是 min-h-full 的弹性列，百分比高度解析不出来，内容会贴顶。
     <div className="flex flex-1 flex-col items-center justify-center px-6 pb-6">
-      <div className="relative">
+      <div className="relative isolate">
         <div
-          className="pointer-events-none absolute -inset-16 -z-10"
-          style={{ background: 'radial-gradient(circle, rgba(78,205,181,0.12) 0%, rgba(78,205,181,0) 65%)' }}
+          aria-hidden="true"
+          className="qn-draft-glow pointer-events-none absolute -inset-16 -z-10"
+          data-connection={!active || undefined}
         />
         <Logo size={40} />
       </div>

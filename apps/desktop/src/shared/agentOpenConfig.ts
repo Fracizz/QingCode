@@ -1,0 +1,19 @@
+import type { AgentKind, ScheduleRuntime, ServerParams } from '@qn/protocol'
+
+type AgentPreferences = { path?: string | null; configDir?: string | null }
+
+export function agentRuntime(agent: AgentKind, path?: string, configDir?: string): ScheduleRuntime {
+  if (agent === 'codex') return { codexPath: path, codexHome: configDir }
+  if (agent === 'claude') return { claudePath: path, claudeConfigDir: configDir }
+  return { piPath: path }
+}
+
+export function configuredAgentOpen(
+  agent: AgentKind,
+  preferences: AgentPreferences,
+): ServerParams<'codex.open'> {
+  const path = preferences.path?.trim() || undefined
+  const directory = preferences.configDir?.trim() || undefined
+  const fields = agentRuntime(agent, path, directory)
+  return { agent, ...Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) }
+}

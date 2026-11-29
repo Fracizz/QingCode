@@ -22,10 +22,13 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
   const key = sessionKey(targetId, agent)
   const opened = useApp((s) => s.sessions[key]?.opened === true)
   const list = useApp((s) => s.models[key])
-  // 每个会话各自记模型与强度；草稿（没有选中会话）读写的是新会话默认。
+  // 手动改选只写入当前会话，发送确认后才更新新会话默认值。
   const threadId = useApp((s) => s.selectedThreadId)
   const table = useApp((s) => s.modelPrefs)
-  const saved = useApp((s) => threadId ? s.sessions[key]?.state.threads[threadId]?.savedConfig : undefined)
+  const saved = useApp((s) => {
+    const thread = threadId ? s.sessions[key]?.state.threads[threadId] : undefined
+    return thread?.lastTurnConfig ?? thread?.savedConfig
+  })
   const prefs = useMemo(() => prefsFor(table, agent, key, threadId, list?.models, saved),
     [table, agent, key, threadId, list?.models, saved])
   const load = useApp((s) => s.loadModels)
@@ -111,7 +114,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
               )}
               {/* 紧凑单行列表：只显示模型名。描述由关键词粗略翻译，常与模型不符，手机上不再展示。 */}
               {options.length > 0 && (
-                <div className="mb-3 qn-surface divide-y divide-qn-divider overflow-hidden" role="listbox" aria-label={t('模型')}>
+                <div className="qn-sheet-options mb-3 qn-surface divide-y divide-qn-divider overflow-hidden" role="listbox" aria-label={t('模型')}>
                   {options.map((model) => {
                     const selected = model.model === selection.model?.model
                     return (
@@ -124,7 +127,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
                         onClick={() => setPrefs(targetId, agent, pickModel(models, prefs, model.model))}
                       >
                         <span className={`min-w-0 flex-1 truncate text-[15px] ${selected ? 'font-medium' : ''}`}>{translateMessage(model.displayName)}</span>
-                        {selected && <Check size={16} className="shrink-0 text-qn-accent" aria-hidden />}
+                        <Check size={16} className={`shrink-0 text-qn-accent${selected ? '' : ' invisible'}`} aria-hidden />
                       </button>
                     )
                   })}
