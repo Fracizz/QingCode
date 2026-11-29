@@ -278,6 +278,7 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
                     // 能回退的 Agent 在原会话改写任意消息；只能分支的从开启一轮的消息分出新会话。
                     const editable = !!messageChat && item.kind === 'user' && canReviseMessage({ revert, fork }, running, item.id, turnOpeners)
                     return {
+                      availableSkills: skillList?.items,
                       onEdit: editable && messageChat ? (_text, input) => sendRevision(messageChat, item.id, input) : undefined,
                       editNote: editable ? revisionNote({ revert, fork }, item.id === startingMessage) : undefined,
                       onRewind: rewindFiles && !running && turnId && item.kind === 'user'

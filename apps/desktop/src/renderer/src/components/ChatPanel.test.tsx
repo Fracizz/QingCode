@@ -734,6 +734,21 @@ it.each(['paste', 'drop', 'picker'])('图片占位可以预览且随附件单独
     expect(highlighted[0]?.parentElement?.textContent).toBe(area.value)
 
     const token = host.querySelector<HTMLElement>('[role="button"][aria-label="预览 image.png"]')!
+    await act(() => area.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })))
+    const initialText = area.value
+    const input = (value: string, isComposing: boolean) => act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, value)
+      area.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing }))
+    })
+    await input(initialText + 'yan', true)
+    expect(host.querySelector('.text-qn-composer-attachment')).toBe(token)
+    expect(area.closest('[data-composing="true"]')).not.toBeNull()
+    await act(() => area.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, isComposing: true })))
+    expect(send).not.toHaveBeenCalled()
+    await act(() => area.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true })))
+    await input(initialText, false)
+    expect(host.querySelector('.text-qn-composer-attachment')).toBe(token)
+    expect(area.closest('[data-composing]')).toBeNull()
     await act(() => token.click())
     const dialog = host.querySelector<HTMLDialogElement>('dialog[open][aria-label="图片预览 image.png"]')!
     expect(dialog.querySelector('[aria-label="切换图片"]')).toBeNull()

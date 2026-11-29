@@ -2,7 +2,7 @@ import {
   AGENT_CAPABILITIES, displayAsyncQuestionReply, formatQueuedMessageText, isSlashInput, parseAsyncQuestionReply, resolveAccessMode, sessionAccessOptions,
   type SessionAccessSelection, t, translateMessage,
 } from '@qn/codex-client'
-import { CornerDownRight, GitBranch, ListOrdered, MessageSquarePlus, MoreHorizontal, Pencil, X, Zap } from 'lucide-react'
+import { CornerDownRight, GitBranch, ListOrdered, ListStart, MessageSquarePlus, MoreHorizontal, Pencil, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { UNCONFIRMED_QUEUED_SEND } from '../queuedSends'
 import { selectedAccessPreference, selectedQueuedSends, useApp, type QueuedThreadMode } from '../store'
@@ -183,7 +183,7 @@ export function QueuedMessages({ running, canSteer }: { running: boolean; canSte
                 onClick={() => { setActionsFor(null); void steer(actionMessage.id) }}>{t('引导')}</SheetAction>
             )}
             {running && !actionMessage.sending && (
-              <SheetAction icon={Zap} disabled={!connected}
+              <SheetAction icon={ListStart} disabled={!connected}
                 onClick={() => { setActionsFor(null); void insert(actionMessage.id) }}>{t('插入')}</SheetAction>
             )}
             {newChatActions.map(({ mode, label, Icon }) => (

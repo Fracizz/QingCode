@@ -38,6 +38,7 @@
   --color-qn-prose: #e2e2e2;
   /* 用户消息气泡用独立填充与对话背景区分。 */
   --color-qn-bubble: #2e2e2e;
+  --color-qn-user-skill: var(--color-qn-code);
   --color-qn-muted: #a1a1aa;
   --color-qn-dim: #8a8a8a;
   --color-qn-brand: #68dfc6;
@@ -48,6 +49,9 @@
   --color-qn-ok: #6fcf8f;
   --color-qn-warn: #e2b55d;
   --color-qn-danger: #ff6b63;
+  --color-qn-danger-button: #bb2b32;
+  --color-qn-danger-button-text: #ffffff;
+  --color-qn-danger-button-active: color-mix(in srgb, var(--color-qn-danger-button), var(--color-qn-danger-button-text) 8%);
   --color-qn-archive: #842536;
   --color-qn-archive-active: #982c3e;
   --color-qn-archive-text: #ffffff;
@@ -210,6 +214,7 @@ html[data-theme="light"] {
   --color-qn-text: #1a1a1a;
   --color-qn-prose: #242424;
   --color-qn-bubble: #efefef;
+  --color-qn-user-skill: var(--color-qn-segment-track);
   --color-qn-muted: #555555;
   --color-qn-dim: #666666;
   --color-qn-brand: #00584b;
@@ -434,6 +439,34 @@ button:disabled {
     .qn-button-subtle:focus-visible {
       outline: 2px solid Highlight;
       outline-offset: 2px;
+    }
+  }
+
+  .qn-user-skill {
+    --qn-skill-fill: var(--color-qn-user-skill);
+  }
+
+  @media (forced-colors: none) {
+    .qn-composer-editor:not([data-composing]) .qn-composer-mirrored {
+      -webkit-text-fill-color: transparent;
+    }
+
+    .qn-composer-editor:not([data-composing]) .qn-composer-mirrored::selection {
+      background-color: var(--qn-selection);
+      -webkit-text-fill-color: var(--color-qn-text);
+    }
+
+    /* 输入法绘制组字文字和选区。图片引用在上层用输入框底色盖住下方的普通字形。 */
+    .qn-composer-editor[data-composing] .qn-composer-mirror {
+      color: transparent;
+    }
+
+    .qn-composer-editor[data-composing] .qn-composer-skill::after {
+      visibility: hidden;
+    }
+
+    .qn-composer-editor[data-composing] .text-qn-composer-attachment {
+      background-color: var(--color-qn-composer);
     }
   }
 

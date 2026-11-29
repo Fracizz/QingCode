@@ -1,11 +1,13 @@
 import { useMemo, useState } from 'react'
 import { Binary, Download, ExternalLink } from 'lucide-react'
 import { t } from '@qn/codex-client'
+import type { FileDownloadProgress } from '../../../../shared/backendApi'
 import { ZoomableImage } from '../../components/ZoomableImage'
+import { formatBytes } from '../../lib/attachments'
 import { cn } from '../../lib/cn'
 import { basename, imageDataUrl } from './fileLinks'
 
-type DownloadAction = (openAfterDownload: boolean) => Promise<void>
+type DownloadAction = (openAfterDownload: boolean, onProgress: (progress: FileDownloadProgress) => void) => Promise<void>
 
 export function ImageView({
   content,
@@ -37,11 +39,13 @@ export function BinaryNotice({
   onDownload?: DownloadAction
 }) {
   const [downloading, setDownloading] = useState(false)
+  const [progress, setProgress] = useState<FileDownloadProgress | null>(null)
   const download = async (openAfterDownload: boolean) => {
     if (!onDownload) return
     setDownloading(true)
+    setProgress(null)
     try {
-      await onDownload(openAfterDownload)
+      await onDownload(openAfterDownload, setProgress)
     } finally {
       setDownloading(false)
     }
@@ -66,7 +70,13 @@ export function BinaryNotice({
           </button>
         </div>
       )}
-      {downloading && <div role="status" className="text-ui-sm text-qn-muted">{t('正在下载…')}</div>}
+      {downloading && <div role="status" className="text-ui-sm text-qn-muted tabular-nums">
+        {progress && progress.total > 0 ? t('正在下载 · {percent}%（{written} / {total}）', {
+          percent: Math.floor(progress.written / progress.total * 100),
+          written: formatBytes(progress.written),
+          total: formatBytes(progress.total),
+        }) : t('正在下载…')}
+      </div>}
     </div>
   )
 }

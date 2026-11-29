@@ -570,6 +570,7 @@ export default {
   'Agent 默认权限': 'Agent default access',
   '在侧边栏发送': 'Send in side panel',
   '侧边栏开始': 'Start in side chat',
+  '侧边栏继续': 'Continue in side chat',
   '在右侧打开空白侧边对话，用这条消息作为第一条消息；不继承本对话上下文，也不进入对话列表。': 'Open a blank side chat on the right with this message as the first message. It does not inherit this session’s context and is not added to the session list.',
   '新建对话继续': 'Continue in new chat',
   '继承最后一个已结束轮次的上下文，在右侧打开分支并发送这条消息。': 'Open a fork on the right with context up to the last finished turn, then send this message.',

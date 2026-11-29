@@ -1,14 +1,11 @@
 import { AGENT_CAPABILITIES, type UserInput } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
 
-/** 排队消息转到新会话的方式：空白会话开始，或继承已结束轮次的上下文继续。 */
-/**
- * 排队消息移出当前会话的去向：start 新会话开始；continue 分支继承上下文并在侧边打开；
- * side 在侧边栏开一个空白侧边对话发送（不支持分支的 Claude / pi 用它代替 continue）。
- */
-export type PendingThreadMode = 'start' | 'continue' | 'side'
+/** 排队消息可以在主区或侧边开始空白对话，也可以从已结束的轮次继续。 */
+export type PendingThreadMode = 'start' | 'continue' | 'side' | 'side-continue'
 
 export const canContinueQueued = (agent: AgentKind) => AGENT_CAPABILITIES[agent].fork
+export const isPendingBranch = (mode: PendingThreadMode) => mode === 'continue' || mode === 'side-continue'
 
 /**
  * 把排队消息的正文换成新文本，附件、图片和技能保持不变。

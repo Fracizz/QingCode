@@ -59,6 +59,9 @@
   /* 列表当前项、按下态的叠加底色（半透明，随所在表面自动适配）。 */
   --color-qn-hover: rgb(255 255 255 / 7%);
   --color-qn-danger: #ff9d8c;
+  --color-qn-danger-button: #bb2b32;
+  --color-qn-danger-button-text: #ffffff;
+  --color-qn-danger-button-active: color-mix(in srgb, var(--color-qn-danger-button), var(--color-qn-danger-button-text) 8%);
   --color-qn-ok: #6fcf8f;
   --color-qn-warn: #edcb8d;
   --color-qn-primary-text: #0c2923;

@@ -320,9 +320,9 @@ function ProjectRow({
 
   return (
     <div
-      className={`group/project flex min-h-8 items-center gap-(--qn-tree-row-inset) rounded-lg pl-(--qn-tree-row-inset) pr-2 text-[length:var(--qn-project-font-size)] leading-tight hover:bg-qn-hover ${
+      className={`group/project flex min-h-8 items-center gap-(--qn-tree-row-inset) rounded-lg pl-(--qn-tree-row-inset) pr-2 text-[length:var(--qn-project-font-size)] leading-tight hover:bg-qn-hover has-focus-visible:bg-qn-hover ${
         active ? 'text-qn-text' : 'text-qn-muted'
-      } ${expanded || menuOpen ? 'bg-qn-hover' : ''}`}
+      } ${menuOpen ? 'bg-qn-hover' : ''}`}
     >
       <button
         type="button"
@@ -332,12 +332,12 @@ function ProjectRow({
         aria-expanded={expanded}
         onClick={onToggle}
       >
-        {expanded ? <ChevronDown size={14} aria-hidden /> : (
-          <>
-            <span className="flex group-hover/project:hidden group-has-focus-visible/project:hidden" aria-hidden><ProjectInitial name={project.name} /></span>
-            <ChevronRight size={14} className="hidden group-hover/project:block group-has-focus-visible/project:block" aria-hidden />
-          </>
-        )}
+        <span className="flex group-hover/project:hidden group-has-focus-visible/project:hidden" aria-hidden>
+          <ProjectInitial name={project.name} />
+        </span>
+        <span className="hidden group-hover/project:block group-has-focus-visible/project:block" aria-hidden>
+          {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+        </span>
       </button>
       <button
         ref={projectButtonRef}

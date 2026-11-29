@@ -108,11 +108,19 @@ if (parent) {
     if (!port || !data || typeof data !== 'object' || !('type' in data)) return
     if (data.type === 'download' && 'targetId' in data && 'root' in data && 'path' in data &&
       'destination' in data && typeof data.destination === 'string') {
+      let lastProgressAt = -Infinity
       void downloadFile(data.destination, (offset, length, version) =>
         router.invoke('server.req', {
           targetId: data.targetId, method: 'fs.project.read',
           params: { root: data.root, path: data.path, offset, length, version },
         }) as Promise<ProjectFileChunk>,
+        (progress) => {
+          const now = Date.now()
+          if (progress.written === progress.total || now - lastProgressAt >= 200) {
+            port.postMessage({ progress })
+            lastProgressAt = now
+          }
+        },
       ).then(() => port.postMessage({ ok: true }), (error: unknown) =>
         port.postMessage({ ok: false, message: error instanceof Error ? error.message : '下载失败' }),
       ).finally(() => port.close())

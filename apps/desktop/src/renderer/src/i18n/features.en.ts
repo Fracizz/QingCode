@@ -257,6 +257,7 @@ export default {
   '这是二进制文件，无法按文本显示': 'Binary file. It cannot be shown as text',
   '下载并打开': 'Download and open',
   '正在下载…': 'Downloading…',
+  '正在下载 · {percent}%（{written} / {total}）': 'Downloading · {percent}% ({written} / {total})',
   'Markdown 预览操作': 'Markdown preview actions',
   '复制选中文字': 'Copy selection',
   '复制链接地址': 'Copy link address',

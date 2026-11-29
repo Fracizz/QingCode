@@ -132,7 +132,7 @@ export function SideChat() {
             <span className="shrink-0">{agentLabel(agent)}</span>
             <span aria-hidden>·</span>
             <span className={approvals.length && !side.ending && !side.expired ? 'truncate text-qn-warn' : 'truncate'} role="status">
-              {status ?? (side.forked ? t('新对话继续') : t('临时对话'))}
+              {status ?? (side.forked ? t('侧边栏继续') : t('临时对话'))}
             </span>
           </div>
         </div>

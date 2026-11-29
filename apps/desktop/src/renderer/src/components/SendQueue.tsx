@@ -1,5 +1,5 @@
 import type { UserInput } from '@qn/codex-client'
-import { CornerDownRight, FileText, GitBranch, Image as ImageIcon, ListEnd, MessageSquarePlus, PanelRightOpen, Pencil, Wand2, X, Zap } from 'lucide-react'
+import { CornerDownRight, FileText, GitBranch, Image as ImageIcon, ListEnd, ListStart, MessageSquarePlus, MoreHorizontal, PanelRightOpen, Pencil, Wand2, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { formatQueuedMessageText, isSlashInput, t, translateMessage, turnSteerBlock } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
@@ -8,9 +8,10 @@ import { openFile } from '../features/workspace/openers'
 import { sessionKey } from '../lib/agents'
 import { basename } from '../lib/attachments'
 import { pendingSendKey, useCodex } from '../store/codex'
-import { canContinueQueued, type PendingThreadMode } from '../store/pendingQueue'
+import { canContinueQueued, isPendingBranch, type PendingThreadMode } from '../store/pendingQueue'
 import { ImagePreviewGroup } from './ImagePreview'
 import { MessageImage } from './MessageImage'
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from './primitives'
 import { IconButton, Modal } from './ui'
 
 function attachmentPreviews(input: readonly UserInput[], targetId: string, cwd: string | null) {
@@ -37,17 +38,25 @@ function attachmentPreviews(input: readonly UserInput[], targetId: string, cwd: 
 
 const startAction = { mode: 'start', label: t('新对话开始'), Icon: MessageSquarePlus } as const
 const continueAction = { mode: 'continue', label: t('新对话继续'), Icon: GitBranch } as const
-const sideAction = { mode: 'side', label: t('侧边栏开始'), Icon: PanelRightOpen } as const
+const sideStartAction = { mode: 'side', label: t('侧边栏开始'), Icon: PanelRightOpen } as const
+const sideContinueAction = { mode: 'side-continue', label: t('侧边栏继续'), Icon: PanelRightOpen } as const
 
-/** 能分支的 Agent 可在侧边继续当前上下文；Claude / pi 另保留空白侧聊入口。 */
+/** 能分支的 Agent 可在主区或侧边继续，Claude / pi 也提供空白侧聊入口。 */
 export function newThreadActions(agent: AgentKind) {
-  return [startAction, ...(canContinueQueued(agent) ? [continueAction] : []), ...(agent === 'codex' ? [] : [sideAction])]
+  const canFork = canContinueQueued(agent)
+  return [
+    startAction,
+    ...(canFork ? [continueAction] : []),
+    ...(agent === 'codex' ? [] : [sideStartAction]),
+    ...(canFork ? [sideContinueAction] : []),
+  ]
 }
 
 const destinationText = {
   start: { title: t('新对话开始'), description: t('从空白对话开始，用这条消息作为第一条消息。'), submit: t('在新对话发送') },
-  continue: { title: t('新对话继续'), description: t('继承最后一个已结束轮次的上下文，在右侧打开分支并发送这条消息。'), submit: t('在侧边栏发送') },
+  continue: { title: t('新对话继续'), description: t('继承最后一个已结束轮次的上下文，在新对话里发送这条消息。'), submit: t('在新对话发送') },
   side: { title: t('侧边栏开始'), description: t('在右侧打开空白侧边对话，用这条消息作为第一条消息；不继承本对话上下文，也不进入对话列表。'), submit: t('在侧边栏发送') },
+  'side-continue': { title: t('侧边栏继续'), description: t('继承最后一个已结束轮次的上下文，在右侧打开分支并发送这条消息。'), submit: t('在侧边栏发送') },
 }
 
 export function SendQueue({
@@ -59,7 +68,7 @@ export function SendQueue({
   running: boolean
   resumeDisabled?: boolean
   compact?: boolean
-  /** 主对话允许把排队消息移到新会话；侧边对话是临时会话，不提供。 */
+  /** 只在主对话提供将排队消息移到新会话的入口。 */
   allowNewThread?: boolean
   contentWidthClassName?: string
 }) {
@@ -81,12 +90,14 @@ export function SendQueue({
   const [moving, setMoving] = useState(false)
   // 编辑或选择新会话期间暂停这条消息的自动发送，关闭弹窗时恢复。
   const release = useRef<((resume?: boolean) => void) | null>(null)
+  const menuTriggers = useRef(new Map<number, HTMLButtonElement>())
   useEffect(() => () => release.current?.(), [])
   if (!chat || !pending?.length) return null
 
   const canSteer = running && turnSteerBlock(agent, view) === null
   const canContinue = canContinueQueued(agent)
   const hasFinishedTurn = !!view?.turns?.some((turn) => turn.outcome)
+  const threadActions = allowNewThread ? newThreadActions(agent) : []
 
   const holdItem = (id: number) => {
     if (release.current) return false
@@ -125,8 +136,14 @@ export function SendQueue({
 
   const edited = pending.find((item) => item.id === edit?.id)
   const moved = pending.find((item) => item.id === destination?.id)
-  const continuing = destination?.mode === 'continue'
+  const continuing = destination !== null && isPendingBranch(destination.mode)
   const destinationBlocked = continuing && (!canContinue || !hasFinishedTurn)
+  const restoreMenuFocus = (event: Event, id: number) => {
+    const button = menuTriggers.current.get(id)
+    if (!button) return
+    event.preventDefault()
+    button.focus()
+  }
 
   return (
     <div className={`shrink-0 ${compact ? 'px-4' : 'px-6'}`}>
@@ -178,22 +195,38 @@ export function SendQueue({
                       title={t('打断当前一轮后立即发送')}
                       onClick={() => void insert(chat, item.id)}
                     >
-                      <Zap size={12} aria-hidden />{t('插入')}
+                      <ListStart size={12} aria-hidden />{t('插入')}
                     </button>
                   )}
-                  {!item.sending && !item.compact && allowNewThread && newThreadActions(agent).map(({ mode, label, Icon }) => (
-                    <IconButton key={mode} label={label} size="sm" onClick={() => {
-                      if (holdItem(item.id)) setDestination({ id: item.id, mode })
-                    }}>
-                      <Icon size={13} />
-                    </IconButton>
-                  ))}
                   {!item.sending && !item.compact && (
-                    <IconButton label={t('重新编辑')} size="sm" onClick={() => {
-                      if (holdItem(item.id)) setEdit({ id: item.id, text: item.text })
-                    }}>
-                      <Pencil size={13} />
-                    </IconButton>
+                    <Menu>
+                      <MenuTrigger asChild>
+                        <IconButton label={t('更多操作')} size="sm" ref={(button) => {
+                          if (!button) return
+                          menuTriggers.current.set(item.id, button)
+                          return () => { menuTriggers.current.delete(item.id) }
+                        }}>
+                          <MoreHorizontal size={14} aria-hidden />
+                        </IconButton>
+                      </MenuTrigger>
+                      <MenuContent align="end" onCloseAutoFocus={(event) => {
+                        if (release.current) event.preventDefault()
+                      }}>
+                        <MenuItem icon={<Pencil size={14} aria-hidden />} onSelect={() => {
+                          if (holdItem(item.id)) setEdit({ id: item.id, text: item.text })
+                        }}>
+                          {t('重新编辑')}
+                        </MenuItem>
+                        {threadActions.length > 0 && <MenuSeparator />}
+                        {threadActions.map(({ mode, label, Icon }) => (
+                          <MenuItem key={mode} icon={<Icon size={14} aria-hidden />} onSelect={() => {
+                            if (holdItem(item.id)) setDestination({ id: item.id, mode })
+                          }}>
+                            {label}
+                          </MenuItem>
+                        ))}
+                      </MenuContent>
+                    </Menu>
                   )}
                   <IconButton label={t('移除排队消息')} size="sm" disabled={item.sending} onClick={() => remove(chat, item.id)}>
                     <X size={13} />
@@ -209,6 +242,7 @@ export function SendQueue({
         <Modal
           title={t('重新编辑排队消息')}
           onClose={closeEdit}
+          onCloseAutoFocus={(event) => restoreMenuFocus(event, edit.id)}
           footer={
             <div className="flex justify-end gap-2">
               <button type="button" className="qn-button-subtle" onClick={closeEdit}>{t('取消')}</button>
@@ -241,6 +275,7 @@ export function SendQueue({
           title={destinationText[destination.mode].title}
           description={destinationText[destination.mode].description}
           onClose={closeDestination}
+          onCloseAutoFocus={(event) => restoreMenuFocus(event, destination.id)}
           footer={
             <div className="flex justify-end gap-2">
               <button type="button" className="qn-button-subtle" disabled={moving} onClick={closeDestination}>{t('取消')}</button>

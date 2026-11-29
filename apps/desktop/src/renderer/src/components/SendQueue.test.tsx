@@ -6,7 +6,8 @@ import { subscribeOpen } from '../features/workspace/openers'
 import { pendingSendKey, useCodex } from '../store/codex'
 import { SendQueue, newThreadActions } from './SendQueue'
 
-vi.mock('./ui', () => ({
+vi.mock('./ui', async (importOriginal) => ({
+  ...await importOriginal<typeof import('./ui')>(),
   IconButton: ({ label, size: _size, tooltip: _tooltip, ...props }: ComponentProps<'button'> & {
     label: string
     size?: string
@@ -87,8 +88,49 @@ it('排队消息用带标签的缩略图打开图片预览，用图标查看附�
   }
 })
 
-it('三端都能分支继续，Claude 与 pi 另保留侧边栏开始', () => {
-  expect(newThreadActions('codex').map(({ mode }) => mode)).toEqual(['start', 'continue'])
-  expect(newThreadActions('claude').map(({ mode }) => mode)).toEqual(['start', 'continue', 'side'])
-  expect(newThreadActions('pi').map(({ mode }) => mode)).toEqual(['start', 'continue', 'side'])
+it('三个 Agent 都可在主区或侧边继续，Claude 与 pi 另有空白侧聊', () => {
+  expect(newThreadActions('codex').map(({ mode }) => mode)).toEqual(['start', 'continue', 'side-continue'])
+  expect(newThreadActions('claude').map(({ mode }) => mode)).toEqual(['start', 'continue', 'side', 'side-continue'])
+  expect(newThreadActions('pi').map(({ mode }) => mode)).toEqual(['start', 'continue', 'side', 'side-continue'])
+})
+
+it('从更多菜单选择侧边栏继续，没有已结束轮次时保留消息，取消后焦点返回菜单', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const previous = useCodex.getState()
+  const chat = { targetId: 'remote', agent: 'codex', threadId: 'thread' } as const
+  const release = vi.fn()
+  const holdPendingSend = vi.fn(() => release)
+  const sendPendingInNewThread = vi.fn()
+  useCodex.setState({ holdPendingSend, sendPendingInNewThread, pendingSends: {
+    [pendingSendKey(chat)]: [{ id: 1, text: '接着做', overrides: {}, input: [] }],
+  } })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    await act(() => root.render(<SendQueue {...chat} running allowNewThread />))
+    const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="更多操作"]')!
+    expect(host.querySelector('button[aria-label="新对话继续"]')).toBeNull()
+    await act(() => {
+      trigger.focus()
+      trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+    })
+    const actions = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    expect(actions.map((action) => action.textContent)).toEqual(['重新编辑', '新对话开始', '新对话继续', '侧边栏继续'])
+    await act(() => actions.at(-1)!.click())
+    expect(holdPendingSend).toHaveBeenCalledExactlyOnceWith(chat, 1)
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.querySelector('h2')?.textContent).toBe('侧边栏继续')
+    const buttons = [...dialog.querySelectorAll<HTMLButtonElement>('button')]
+    expect(buttons.find((button) => button.textContent === '在侧边栏发送')?.disabled).toBe(true)
+    await act(() => buttons.find((button) => button.textContent === '取消')!.click())
+    expect(release).toHaveBeenCalledExactlyOnceWith(true)
+    expect(sendPendingInNewThread).not.toHaveBeenCalled()
+    await act(async () => { await vi.waitFor(() => expect(document.activeElement).toBe(trigger)) })
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useCodex.setState(previous)
+    vi.unstubAllGlobals()
+  }
 })

@@ -1,4 +1,5 @@
-import { contextBridge, ipcRenderer, webUtils } from 'electron'
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
+import type { FileDownloadProgress } from '../shared/backendApi'
 
 // MessagePort 不能经 contextBridge 传对象，只能由 preload 转发到页面主世界。
 ipcRenderer.on('backend-port', (event) => {
@@ -11,8 +12,20 @@ const isSmoke = new URLSearchParams(window.location.search).get('smoke') === '1'
 contextBridge.exposeInMainWorld('qn', {
   openFile: (kind?: 'sshKey' | 'legacyDb' | 'plugin'): Promise<string | null> =>
     ipcRenderer.invoke('dialog:openFile', kind ?? 'sshKey'),
-  downloadFile: (targetId: string, root: string, path: string, openAfterDownload = false): Promise<boolean> =>
-    ipcRenderer.invoke('file:download', targetId, root, path, openAfterDownload),
+  downloadFile: async (targetId: string, root: string, path: string, openAfterDownload = false,
+    onProgress?: (progress: FileDownloadProgress) => void): Promise<boolean> => {
+    if (!onProgress) return ipcRenderer.invoke('file:download', targetId, root, path, openAfterDownload)
+    const id = crypto.getRandomValues(new Uint32Array(4)).join('-')
+    const report = (_event: IpcRendererEvent, requestId: string, progress: FileDownloadProgress) => {
+      if (requestId === id) onProgress(progress)
+    }
+    ipcRenderer.on('file:download-progress', report)
+    try {
+      return await ipcRenderer.invoke('file:download', targetId, root, path, openAfterDownload, id)
+    } finally {
+      ipcRenderer.removeListener('file:download-progress', report)
+    }
+  },
   version: (): Promise<string> => ipcRenderer.invoke('app:version'),
   smokeDone: (): void => ipcRenderer.send('app:smokeDone'),
   requestPort: (): void => ipcRenderer.send('backend-port-request'),

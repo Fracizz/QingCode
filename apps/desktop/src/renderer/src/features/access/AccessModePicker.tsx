@@ -108,7 +108,7 @@ export function AccessModePicker({
               <button type="button" className="qn-button-subtle" onClick={() => setConfirm(null)}>{t('取消')}</button>
               <button
                 type="button"
-                className="qn-button bg-qn-danger hover:bg-qn-danger"
+                className="qn-button bg-qn-danger-button text-qn-danger-button-text enabled:hover:bg-qn-danger-button-active enabled:active:bg-qn-danger-button-active"
                 disabled={disabled || !supported}
                 onClick={() => {
                   onChange(pending.mode)

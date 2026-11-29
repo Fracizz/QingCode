@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react'
 import { t } from '@qn/codex-client'
+import type { FileDownloadProgress } from '../../../../shared/backendApi'
 import { ErrorNote, IconButton, Spinner } from '../../components/ui'
 import { cn } from '../../lib/cn'
 import { copyText } from '../../lib/clipboard'
@@ -76,7 +77,8 @@ function TabBody({
   }
   const kind = fileKind(tab.path)
   const onDownload = tab.status === 'ready'
-    ? (openAfterDownload: boolean) => downloadProjectFile(tab.targetId, projectRoot ?? dirname(tab.path), tab.path, openAfterDownload)
+    ? (openAfterDownload: boolean, onProgress: (progress: FileDownloadProgress) => void) =>
+      downloadProjectFile(tab.targetId, projectRoot ?? dirname(tab.path), tab.path, openAfterDownload, onProgress)
     : undefined
   let body
   if (tab.status === 'loading' && !tab.content) {
