@@ -88,7 +88,7 @@ export type DesktopConnectionActions = {
   saveEdit: () => Promise<void>
   closeForm: () => void
   removeConnection: (id: string) => Promise<void>
-  activate: (id: string, page?: 'workspace' | 'targets', options?: { startup?: boolean }) => Promise<void>
+  activate: (id: string, page?: 'connections' | 'workspace' | 'targets', options?: { startup?: boolean }) => Promise<void>
   deactivate: () => void
 }
 

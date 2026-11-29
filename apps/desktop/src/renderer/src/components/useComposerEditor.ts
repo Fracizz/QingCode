@@ -10,6 +10,7 @@ import { useRunningSend } from '../features/settings/runningSend'
 import { useSetting } from '../features/settings/settingsStore'
 import { applyMention, imageSendBlock, mentionToken, useMentionSearch, type ImageSupport, type MentionCandidate } from '../features/composer'
 import { appendProjectMention } from '../features/composer/mentions'
+import { readDraftClipboard, writeDraftClipboard, type DraftClipboardAttachment } from '../features/composer/draftClipboard'
 import { receiveProjectMentions } from '../features/composer/projectMention'
 import type { ShortcutAction } from '../features/composer/ComposerShortcutBar'
 import type { ComposerShortcut } from '../features/composer/shortcuts'
@@ -26,9 +27,13 @@ function fitTextarea(area: HTMLTextAreaElement): void {
 export type AttachmentProps = {
   attachments: Attachment[]
   imageSupport: ImageSupport
-  /** 返回通过校验的图片名，按添加顺序插入输入框。 */
+  /** 返回通过校验的附件名，按添加顺序插入输入框。 */
   onAddFiles: (files: File[]) => string[]
   onRemoveAttachment: (id: string) => void
+  clipboard?: {
+    getAttachments: () => DraftClipboardAttachment[]
+    paste: (attachments: DraftClipboardAttachment[], fromTarget: string) => string[]
+  }
   /** 还不能发送的原因（如附件上传中）。 */
   blockedReason?: string | null
 }
@@ -215,8 +220,9 @@ export function useComposerEditor({
     return isSlashDraft(agent, text, skills.length)
   }, [agent, value, slash?.knownSkills])
   // 按钮与提示显示消息实际的去向，引导不可用时会转入排队。
+  const canSteer = !steerBlocked && !compacting && !slashDraft && !compactionStarting
   const actualMode = (mode: SendMode): SendMode =>
-    compactionStarting || (mode === 'steer' && (steerBlocked || compacting || slashDraft)) ? 'queue' : mode
+    compactionStarting || (mode === 'steer' && !canSteer) ? 'queue' : mode
   const modeText: Record<SendMode, { label: string; hint: string }> = {
     steer: { label: t('引导'), hint: agent === 'claude' ? t('本轮结束时可能进入下一轮') : t('补充到当前一轮') },
     queue: { label: t('排队'), hint: t('本轮结束后发送') },
@@ -408,21 +414,51 @@ export function useComposerEditor({
     }
   }
 
-  const addFilesAtCaret = (files: File[], pastedText = '') => {
-    const names = attach?.onAddFiles(files) ?? []
-    const area = areaRef.current
-    if (!area || (!pastedText && names.length === 0)) return
-    const next = insertImagePlaceholders(value, names, { start: area.selectionStart, end: area.selectionEnd }, pastedText)
+  const applyClipboardEdit = (area: HTMLTextAreaElement, next: { value: string; caret: number }) => {
     if (next.value === value) area.setSelectionRange(next.caret, next.caret)
     else {
       pendingCaret.current = next.caret
       onChange(next.value)
     }
     setCaret(next.caret)
+    setDismissed(false)
+  }
+
+  const addFilesAtCaret = (files: File[], pastedText = '') => {
+    const names = attach?.onAddFiles(files) ?? []
+    const area = areaRef.current
+    if (!area || (!pastedText && names.length === 0)) return
+    const next = insertImagePlaceholders(value, names, { start: area.selectionStart, end: area.selectionEnd }, pastedText)
+    applyClipboardEdit(area, next)
+  }
+
+  const onCut = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (!targetId || !attach?.clipboard) return
+    const area = event.currentTarget
+    const selection = writeDraftClipboard(event.clipboardData, targetId, value, area.selectionStart, area.selectionEnd,
+      attach.clipboard.getAttachments())
+    if (!selection) return
+    event.preventDefault()
+    const { start, end } = selection
+    applyClipboardEdit(area, { value: value.slice(0, start) + value.slice(end), caret: start })
   }
 
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
-    if (!attach || event.clipboardData.files.length === 0) return
+    if (!attach) return
+    const draft = attach.clipboard && readDraftClipboard(event.clipboardData)
+    if (attach.clipboard && draft) {
+      event.preventDefault()
+      const names = attach.clipboard.paste(draft.attachments, draft.targetId)
+      if (names.length !== draft.attachments.length) return
+      const labels = new Map(draft.attachments.map(({ name }, index) => [imagePlaceholder(name), imagePlaceholder(names[index]!)]))
+      const pattern = attachmentTextPattern(labels.keys())!
+      const text = draft.text.replace(new RegExp(pattern, 'g'), (token) => labels.get(token) ?? token)
+      const area = event.currentTarget
+      const { selectionStart: start, selectionEnd: end } = area
+      applyClipboardEdit(area, { value: value.slice(0, start) + text + value.slice(end), caret: start + text.length })
+      return
+    }
+    if (event.clipboardData.files.length === 0) return
     event.preventDefault()
     addFilesAtCaret([...event.clipboardData.files], event.clipboardData.getData('text/plain'))
   }
@@ -457,6 +493,7 @@ export function useComposerEditor({
       if (mirrorRef.current) mirrorRef.current.scrollTop = event.currentTarget.scrollTop
     },
     onKeyDown,
+    onCut,
     onPaste,
     onDrop,
     onCompositionStart: () => {
@@ -478,7 +515,7 @@ export function useComposerEditor({
     areaRef, mirrorRef, suggestionAnchorRef, pendingShortcutId, imageSupport, imageBlock, attachmentTokens,
     tokenParts, highlightTokens, imeActive, attachments, hasAttachments, active, setActive, menuOpen, mentionOpen,
     mentionQuery, matches, candidates, mentionSearch, choose, chooseMention, blocked, busy, primary,
-    sendHint, canSend, stopInPrimarySlot, suggestedText, acceptPromptSuggestion, shortcutAction,
+    modeText, sendHint, canSend, canSteer, stopInPrimarySlot, suggestedText, acceptPromptSuggestion, shortcutAction,
     activateShortcut, addFilesAtCaret, textareaHandlers, submit,
   }
 }

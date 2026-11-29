@@ -10,9 +10,9 @@ import { isRecord, mobileEventFromRouter, parseBearerToken } from './gatewayPoli
 import { MobileWebPush } from './gatewayPush'
 import { MobileRpc, type RouterGateway } from './gatewayRpc'
 import { readWebCookie, serveMobileWeb, webCookie, webHostMatches } from './gatewayWeb'
-import { formatAddress } from './link'
+import { formatAddress, normalizeFingerprint } from './link'
 import type { DeviceStore, MobileDevice, PairFailureState } from './pairing'
-import { constantTimeEqual, isPairLocked, normalizePairFailure, recordPairFailure } from './pairing'
+import { constantTimeEqual, normalizePairFailure, PAIR_FAILURE_WINDOW_MS, PAIR_LOCK_MS, recordPairFailure } from './pairing'
 import { MobileTerminals } from './terminals'
 
 export type { RouterGateway } from './gatewayRpc'
@@ -38,6 +38,7 @@ export class MobileGateway {
   private readonly bindHost: string
   private readonly maxBodyBytes: number
   private readonly failures = new Map<string, PairFailureState>()
+  private nextFailureSweep = 0
   private readonly terminals = new MobileTerminals()
   private readonly events: MobileEventStreams
   private readonly rpc: MobileRpc
@@ -52,7 +53,7 @@ export class MobileGateway {
 
   constructor(private readonly options: MobileGatewayOptions) {
     this.now = options.now ?? (() => Date.now())
-    this.lockMs = options.lockMs ?? 60_000
+    this.lockMs = options.lockMs ?? PAIR_LOCK_MS
     this.bindHost = options.bindHost ?? '0.0.0.0'
     this.maxBodyBytes = options.maxBodyBytes ?? MAX_REQUEST_BYTES
     this.events = new MobileEventStreams(options.devices, this.now, options.heartbeatMs ?? EVENT_HEARTBEAT_MS,
@@ -180,13 +181,7 @@ export class MobileGateway {
       if (httpListener) return sendError(res, 404, 'not_found', '手机网关路由不存在')
       if (path === '/probe') {
         if (req.method !== 'GET') return this.methodNotAllowed(res, 'GET')
-        return sendJson(res, 200, {
-          name: this.options.desktopName,
-          desktopName: this.options.desktopName,
-          version: this.options.version,
-          protocol: 1,
-          fingerprint: this.fingerprint,
-        })
+        return this.sendProbe(res)
       }
       if (path === '/pair') {
         if (req.method !== 'POST') return this.methodNotAllowed(res, 'POST')
@@ -238,6 +233,10 @@ export class MobileGateway {
   }
 
   private async handleWeb(req: IncomingMessage, res: ServerResponse, path: string, origin: string, httpListener: boolean): Promise<void> {
+    if (path === '/web/probe') {
+      if (req.method !== 'GET') return this.methodNotAllowed(res, 'GET')
+      return this.sendProbe(res)
+    }
     const download = path === '/web/download'
     const ticket = WEB_DOWNLOAD_TICKET_PATH.exec(path)?.[1]
     const push = path === '/web/push'
@@ -287,20 +286,29 @@ export class MobileGateway {
     }
   }
 
+  private sendProbe(res: ServerResponse): void {
+    sendJson(res, 200, {
+      name: this.options.desktopName,
+      desktopName: this.options.desktopName,
+      version: this.options.version,
+      protocol: 1,
+      fingerprint: this.fingerprint,
+    })
+  }
+
+  private rejectLockedPair(req: IncomingMessage, res: ServerResponse, ip: string, now: number): boolean {
+    const lockedUntil = this.failures.get(ip)?.lockedUntil ?? 0
+    if (lockedUntil <= now) return false
+    req.resume()
+    sendError(res, 429, 'pair_locked', '尝试次数过多，请稍后再试', {
+      'Retry-After': String(Math.ceil((lockedUntil - now) / 1000)),
+    })
+    return true
+  }
+
   private async handlePair(req: IncomingMessage, res: ServerResponse, origin?: string): Promise<void> {
     const ip = clientIp(req)
-    const now = this.now()
-    const current = normalizePairFailure(this.failures.get(ip), now)
-    if (current && isPairLocked(current, now)) {
-      this.failures.set(ip, current)
-      req.resume()
-      const seconds = Math.max(1, Math.ceil((current.lockedUntil - now) / 1000))
-      return sendError(res, 429, 'pair_locked', '尝试次数过多，请稍后再试', {
-        'Retry-After': String(seconds),
-      })
-    }
-    if (current) this.failures.set(ip, current)
-    else this.failures.delete(ip)
+    if (this.rejectLockedPair(req, res, ip, this.now())) return
 
     const body = await readJsonBody(req, this.maxBodyBytes)
     if (!isRecord(body)) throw new HttpGatewayError(400, 'invalid_params', '配对请求格式不正确')
@@ -313,9 +321,22 @@ export class MobileGateway {
     if (!password) {
       return sendError(res, 409, 'pairing_unavailable', '请先在电脑上设置配对密码')
     }
+    // 读取请求体和密码期间可能有其他配对请求完成，须在校验前重新读取同一来源的计数。
+    const now = this.now()
+    if (this.rejectLockedPair(req, res, ip, now)) return
+    if (origin && body.fingerprint !== undefined && normalizeFingerprint(body.fingerprint) !== this.fingerprint) {
+      return sendError(res, 409, 'fingerprint', '地址指向了另一台电脑或证书已重新生成，请从电脑重新复制连接信息')
+    }
     const candidate = typeof body.code === 'string' ? body.code : ''
     if (!constantTimeEqual(candidate, password)) {
-      this.failures.set(ip, recordPairFailure(current, now, this.lockMs))
+      if (now >= this.nextFailureSweep) {
+        for (const [source, state] of this.failures) {
+          if (!normalizePairFailure(state, now)) this.failures.delete(source)
+        }
+        this.nextFailureSweep = now + PAIR_FAILURE_WINDOW_MS
+      }
+      this.failures.set(ip, recordPairFailure(this.failures.get(ip), now, this.lockMs))
+      if (this.rejectLockedPair(req, res, ip, now)) return
       return sendError(res, 401, 'pair_failed', '配对密码错误')
     }
     this.failures.delete(ip)

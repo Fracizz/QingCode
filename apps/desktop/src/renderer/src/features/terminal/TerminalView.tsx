@@ -2,6 +2,7 @@ import '@xterm/xterm/css/xterm.css'
 import type { TermInfo } from '@qn/protocol'
 import { ChevronDown, ChevronUp, ClipboardPaste, Copy, MessageSquarePlus, Search, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { t } from '@qn/codex-client'
 import { SearchField } from '../../components/SearchField'
 import { ErrorNote, IconButton } from '../../components/ui'
@@ -18,12 +19,14 @@ export default function TerminalView({
   info,
   ready,
   visible,
+  actionsHost,
 }: {
   targetId: string
   cwd: string
   info: TermInfo
   ready: boolean
   visible: boolean
+  actionsHost: HTMLDivElement | null
 }) {
   const host = useRef<HTMLDivElement>(null)
   const session = useRef<ReturnType<typeof mountTerminalSession> | null>(null)
@@ -85,13 +88,13 @@ export default function TerminalView({
 
   return (
     <div className={cn('absolute inset-0 flex min-h-0 flex-col', !visible && 'invisible pointer-events-none')} aria-hidden={!visible} data-terminal-input>
-      <div className="flex shrink-0 items-center gap-1 px-2 py-0.5">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 text-ui-xs text-qn-muted" aria-live="polite">
-          {exitLabel && <span>{exitLabel}</span>}
-          {status.attaching && <span>{t('正在接回终端…')}</span>}
-          {status.historyLost && <span className="text-qn-warn">{t('部分历史输出已丢失')}</span>}
-          {!status.supportsResize && <span>{t('当前终端尺寸固定')}</span>}
-        </div>
+      <div className="flex shrink-0 flex-wrap items-center gap-x-2 text-ui-xs text-qn-muted not-empty:px-2 not-empty:py-0.5" aria-live="polite">
+        {exitLabel && <span>{exitLabel}</span>}
+        {status.attaching && <span>{t('正在接回终端…')}</span>}
+        {status.historyLost && <span className="text-qn-warn">{t('部分历史输出已丢失')}</span>}
+        {!status.supportsResize && <span>{t('当前终端尺寸固定')}</span>}
+      </div>
+      {visible && actionsHost && createPortal(<>
         <IconButton size="sm" label={t('复制选中内容（Ctrl Shift C）')} onClick={() => void session.current?.copy()}>
           <Copy size={13} />
         </IconButton>
@@ -105,7 +108,7 @@ export default function TerminalView({
         <IconButton size="sm" label={t('搜索终端（Ctrl Shift F）')} aria-expanded={searchOpen} onClick={openSearch}>
           <Search size={13} />
         </IconButton>
-      </div>
+      </>, actionsHost)}
       {status.error && (
         <div className="shrink-0 px-2">
           <ErrorNote

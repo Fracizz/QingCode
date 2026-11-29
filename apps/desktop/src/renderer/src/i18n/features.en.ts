@@ -546,6 +546,8 @@ export default {
   '自动选择可用 Agent': 'Automatically select an available agent',
   '{agent} 已在此目标的设置中停用': '{agent} is disabled in this target’s settings',
   '自动归档不活跃的对话': 'Auto-archive inactive sessions',
+  '每个项目默认显示的对话数': 'Default sessions per project',
+  '{count}（默认）': '{count} (default)',
   '本机连接就绪时，定期归档超过所选天数未更新的对话，保留置顶和正在使用的对话。': 'While the local connection is ready, periodically archives sessions not updated within the selected period. Pinned and active sessions are kept.',
   '权限总控': 'Default permissions',
   '未单独设置的对话采用此档位，桌面与手机端同步生效。请求批准沿用 Agent 自身配置；替我批准对应 Codex 自动审查、Claude 自动模式；完全访问对应 Codex 关闭沙箱与审批、Claude 跳过审批。': 'Used by sessions without their own setting, on both desktop and mobile. Ask for approval follows the agent configuration. Approve for me maps to Codex auto review and Claude auto mode. Full access turns off the Codex sandbox and approvals, and skips approvals in Claude.',

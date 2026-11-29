@@ -10,6 +10,7 @@ import { errorCode, friendlyError } from '../state'
 import { useApp } from '../store'
 import type { ConnectionStatus } from '../types'
 import { BrowserDesktops } from './BrowserDesktops'
+import { BrowserLoginForm } from './BrowserLoginForm'
 import { MobileSettings } from './MobileSettings'
 import { PullToRefresh } from './PullToRefresh'
 import { Badge, Button, Card, Dialog, Field, Header, Loading, Note, SheetAction, StatusDot } from './ui'
@@ -37,6 +38,7 @@ export function ConnectionsPage() {
   const latencies = useApp((s) => s.connectionLatencyMs)
   const activeId = useApp((s) => s.activeId)
   const booting = useApp((s) => s.booting)
+  const loadError = useApp((s) => s.error)
   const mock = useApp((s) => s.mock)
   const eventsConnected = useApp((s) => s.eventsConnected)
   const needsRepair = useApp((s) => s.needsRepair)
@@ -51,6 +53,7 @@ export function ConnectionsPage() {
   const [pendingDelete, setPendingDelete] = useState<string | null>(null)
   const [signingOut, setSigningOut] = useState(false)
   const [settings, setSettings] = useState(false)
+  const webRepair = browserBuild && activeId !== null && Boolean(needsRepair[activeId])
   useEffect(() => {
     if (!booting && connections.length) void refreshStatuses()
   }, [booting, connections, refreshStatuses])
@@ -84,13 +87,13 @@ export function ConnectionsPage() {
   return (
     <>
       <PullToRefresh className="qn-body qn-scroll qn-workspace"
-        label={pageName('connections')} disabled={booting || connections.length === 0} onRefresh={refreshStatuses}>
+        label={pageName('connections')} disabled={booting || connections.length === 0 || webRepair} onRefresh={refreshStatuses}>
         <header className="qn-workspace-title">
           <div className="qn-workspace-context">
-            <span className="text-[13px]">{[connections.length === 0 ? t('尚未配对电脑') : connections.length === 1 ? t('已配对 1 台电脑')
+            <span className="text-[13px]">{[webRepair || connections.length === 0 ? t('尚未配对电脑') : connections.length === 1 ? t('已配对 1 台电脑')
               : t('已配对 {count} 台电脑', { count: connections.length }), mock && t('浏览器预览')].filter(Boolean).join(' · ')}</span>
             <div className="flex">
-              {connections.length > 0 && (
+              {connections.length > 0 && !webRepair && (
                 <Button variant="ghost" className="qn-list-action" onClick={() => void refreshStatuses()} aria-label={t('刷新连接')}>
                   <WorkspaceIcon name="refresh" />
                 </Button>
@@ -100,9 +103,11 @@ export function ConnectionsPage() {
               </Button>
             </div>
           </div>
-          {connections.length > 0 && <h1 className="qn-hero-title">QingCode</h1>}
+          {(browserBuild || connections.length > 0) && <h1 className="qn-hero-title">QingCode</h1>}
         </header>
-        {booting ? <Loading text={t('正在读取已保存的连接…')} /> : connections.length === 0 ? (
+        {booting ? <Loading text={t('正在读取已保存的连接…')} /> : browserBuild && (webRepair || connections.length === 0) ? (
+          <BrowserLoginForm needsRepair={webRepair} loadError={webRepair ? null : loadError} />
+        ) : connections.length === 0 ? (
           <div className="qn-onboard">
             <h1 className="qn-hero-title">QingCode</h1>
             <p className="qn-onboard-lead">{t('在手机上继续电脑里的 Agent 对话')}</p>
@@ -126,11 +131,10 @@ export function ConnectionsPage() {
                 const tone = repair ? 'danger' : statusTone(status)
                 const latency = !repair && status === 'online' ? latencies[conn.id] : null
                 return (
-                  <div key={conn.id} className="qn-connection-card" data-current={current || undefined}>
+                  <div key={conn.id} className="qn-connection-card pr-3" data-current={current || undefined}>
                     <button type="button" className="qn-row-trigger" onClick={() => void activate(conn.id, 'targets')}>
                       <span className="qn-connection-icon" aria-hidden>
                         <WorkspaceIcon name="connections" />
-                        <StatusDot tone={tone} />
                       </span>
                       <span className="qn-row-copy qn-connection-details">
                         <span className="qn-list-primary qn-clamp-2">{connectionName(conn.name)}</span>
@@ -145,15 +149,17 @@ export function ConnectionsPage() {
                       onClick={() => setMenu(conn.id)} aria-label={t('{name} 的连接操作', { name: connectionName(conn.name) })}>
                       <WorkspaceIcon name="more" />
                     </Button>
+                    <StatusDot tone={tone} />
                   </div>
                 )
               })}
             </div>
-            {browserBuild ? <BrowserDesktops /> : <Button variant="ghost" className="qn-connection-add" onClick={openAddForm}>
+            {!browserBuild && <Button variant="ghost" className="qn-connection-add" onClick={openAddForm}>
               <Plus size={17} aria-hidden />{t('添加连接')}
             </Button>}
           </>
         )}
+        {browserBuild && !booting && <BrowserDesktops />}
       </PullToRefresh>
       {settings && <MobileSettings onClose={() => setSettings(false)} />}
       {selected && (

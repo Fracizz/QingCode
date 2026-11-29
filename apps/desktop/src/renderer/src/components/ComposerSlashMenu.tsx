@@ -43,8 +43,10 @@ export function SlashMenu({
               item.kind === 'skill' ? 'bg-qn-brand/10 text-qn-brand' : 'bg-qn-fg/[0.06] text-qn-muted',
             )}
           >
-            {/* 命令用正文字体的「/」字形，与输入框里敲出的斜杠角度一致（矢量 Slash 图标是 45°）。 */}
-            {item.kind === 'skill' ? <Wand2 size={14} /> : <span className="text-[13px] font-semibold leading-none">/</span>}
+            {/* 将魔杖的 45° 杆身转得更竖，贴近正文字体「/」的角度。 */}
+            {item.kind === 'skill'
+              ? <Wand2 size={14} className="-rotate-[22.5deg]" />
+              : <span className="text-[13px] font-semibold leading-none">/</span>}
           </span>
           <span className="min-w-0 flex-1">
             <span className="block wrap-anywhere text-ui leading-5 text-qn-text">

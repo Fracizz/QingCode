@@ -435,7 +435,9 @@ export function Composer({
               className="qn-row qn-popover-row qn-slash-row"
               onMouseDown={(event) => event.preventDefault()} onClick={() => chooseSlash(entry)}>
               <span className="qn-slash-icon" data-kind={entry.kind} aria-hidden>
-                {entry.kind === 'skill' ? <Wand2 size={15} /> : <span className="qn-slash-glyph">/</span>}
+                {entry.kind === 'skill'
+                  ? <Wand2 size={15} className="-rotate-[22.5deg]" />
+                  : <span className="qn-slash-glyph">/</span>}
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate">

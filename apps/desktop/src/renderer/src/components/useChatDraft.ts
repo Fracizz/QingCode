@@ -9,6 +9,7 @@ import {
 import { readImage, uploadToTarget } from '../lib/attachmentIo'
 import { friendlyError } from '../lib/errors'
 import { screenFiles, useImageSupport } from '../features/composer'
+import type { DraftClipboardAttachment } from '../features/composer/draftClipboard'
 import { composerDraftKey, useCodex, type SendMode } from '../store/codex'
 
 type Draft = {
@@ -38,6 +39,8 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
 }) {
   const annotationCounter = useRef(0)
   const sendingDraftKey = useRef<string | null>(null)
+  const [readingImages, setReadingImages] = useState(0)
+  const attachmentReads = useRef(new Map<string, Map<string, DraftClipboardAttachment>>())
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   const { text: draft, annotations, attachments, skills: draftSkills } = drafts[draftKey] ?? emptyDraft
   const skills = draftSkills[currentAgent] ?? emptySkills
@@ -53,22 +56,30 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
       return drafts
     })
   }
-  const setDraft = (value: string) => updateDraft((item) => ({
-    ...item,
-    text: value,
-    attachments: item.attachments.filter(({ name }) => {
-      const token = imagePlaceholder(name)
-      return !item.text.includes(token) || value.includes(token)
-    }),
-  }))
+  const setDraft = (value: string) => {
+    const pending = attachmentReads.current.get(draftKey)
+    if (pending) {
+      for (const name of pending.keys()) {
+        if (!value.includes(imagePlaceholder(name))) pending.delete(name)
+      }
+      if (!pending.size) attachmentReads.current.delete(draftKey)
+      setReadingImages(pending.size)
+    }
+    updateDraft((item) => ({
+      ...item,
+      text: value,
+      attachments: item.attachments.filter(({ name }) => {
+        const token = imagePlaceholder(name)
+        return !item.text.includes(token) || value.includes(token)
+      }),
+    }))
+  }
   const setAnnotations = (change: (items: Annotation[]) => Annotation[]) =>
     updateDraft((item) => ({ ...item, annotations: change(item.annotations) }))
   const [highlights, setHighlights] = useState<Record<string, Range>>({})
   const highlightRanges = useMemo(() => Object.values(highlights), [highlights])
   const setAttachments = (change: (items: Attachment[]) => Attachment[]) =>
     updateDraft((item) => ({ ...item, attachments: change(item.attachments) }))
-  const [readingImages, setReadingImages] = useState(0)
-  const attachmentReads = useRef(new Map<string, Set<string>>())
   const setSkills = (skills: SkillRef[]) =>
     updateDraft((item) => ({ ...item, skills: { ...item.skills, [currentAgent]: skills } }))
   const [dragging, setDragging] = useState(false)
@@ -162,12 +173,17 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
     setAttachments((prev) => prev.map((item) => (item.id === id ? ({ ...item, ...patch } as Attachment) : item)))
 
   /** 返回通过校验的附件名（图片与文件），供输入框插入蓝色占位。 */
-  const addFiles = (files: File[]): string[] => {
-    if (!currentTargetId || sending || (!currentThreadId && sendingDraftKey.current)) return []
+  const addAttachments = (sources: DraftClipboardAttachment[], fromTarget?: string): string[] => {
+    if (!currentTargetId || sending || (!currentThreadId && sendingDraftKey.current)) {
+      if (fromTarget) notify(t('正在发送另一条消息，请稍后重试'))
+      return []
+    }
     const targetId = currentTargetId
-    const pending = attachmentReads.current.get(draftKey) ?? new Set<string>()
+    const pending = attachmentReads.current.get(draftKey) ?? new Map<string, DraftClipboardAttachment>()
     const reads = pending.size
-    const { accepted, rejected } = screenFiles(files, {
+    const { accepted, rejected } = screenFiles(sources.map((source) => ({
+      source, name: source.file.name, type: source.file.type, size: source.file.size,
+    })), {
       existingImages: attachments.filter((item) => item.kind === 'image').length + reads,
       imagesAllowed: imageSupport.allowed,
       unsupportedReason: imageSupport.reason ?? undefined,
@@ -177,10 +193,11 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
         .map((item) => t('{name}：{reason}', { name: item.name, reason: translateMessage(item.reason) }))
         .join(t('；'))
       notify(t('未添加 {count} 张图片（{detail}）', { count: rejected.length, detail }))
+      if (fromTarget) return []
     }
     if (accepted.length === 0) return []
     const room = MAX_ATTACHMENTS - attachments.length - reads
-    if (room <= 0) {
+    if (room <= 0 || (fromTarget && accepted.length > room)) {
       notify(t('最多添加 {max} 个附件', { max: MAX_ATTACHMENTS }))
       return []
     }
@@ -189,25 +206,38 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
     )
     // 只有本机目标能直接引用本机路径；SSH 与直连目标都要先上传。
     const isLocal = targets.find((item) => item.id === targetId)?.kind === 'local'
-    const taken = new Set([...pending, ...attachments.map((item) => item.name)])
+    const taken = new Set([...pending.keys(), ...attachments.map((item) => item.name)])
     for (const [, name] of draft.matchAll(/\[([^\]\n]+)\]/g)) if (name) taken.add(name)
     const names: string[] = []
-    for (const file of accepted.slice(0, room)) {
+    for (const { source: { file, name: preferredName, ready } } of accepted.slice(0, room)) {
       const id = 'att-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7)
-      if (isImageFile(file)) {
-        const name = uniqueImageName(file.name, taken)
-        taken.add(name)
-        names.push(name)
-        pending.add(name)
+      const image = isImageFile(file)
+      if (!image && file.size > MAX_FILE_BYTES) {
+        notify(t('{name} 超过 {size} MB，未添加', { name: file.name, size: MAX_FILE_BYTES / 1024 / 1024 }))
+        continue
+      }
+      const name = uniqueImageName(preferredName, taken)
+      taken.add(name)
+      names.push(name)
+      // 同目标的文件可以沿用已有路径，图片可以直接重用已读入的数据。
+      if (ready && (ready.kind === 'image' || fromTarget === targetId)) {
+        setAttachments((prev) => [...prev, { ...ready, id, name }])
+        continue
+      }
+      if (image) {
+        const reading = { name, file }
+        pending.set(name, reading)
         attachmentReads.current.set(draftKey, pending)
         setReadingImages(pending.size)
         void readImage(file)
           .then(({ dataUrl, size }) => {
+            if (pending.get(name) !== reading) return
             updateDraft((item) => item.text.includes(imagePlaceholder(name))
-              ? { ...item, attachments: [...item.attachments, { id, kind: 'image', name, size, dataUrl }] }
+              ? { ...item, attachments: [...item.attachments, { id, kind: 'image', name, size, dataUrl, sourceFile: file }] }
               : item)
           })
           .catch((err: unknown) => {
+            if (pending.get(name) !== reading) return
             updateDraft((item) => ({ ...item, text: removePlaceholder(item.text, name) }))
             if (draftKey === composerDraftKey(useCodex.getState())) {
               notify(t('{name}：{reason}', {
@@ -217,31 +247,24 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
             }
           })
           .finally(() => {
+            if (pending.get(name) !== reading) return
             pending.delete(name)
             if (!pending.size) attachmentReads.current.delete(draftKey)
             if (draftKey === composerDraftKey(useCodex.getState())) setReadingImages(pending.size)
           })
         continue
       }
-      if (file.size > MAX_FILE_BYTES) {
-        notify(t('{name} 超过 {size} MB，未添加', { name: file.name, size: MAX_FILE_BYTES / 1024 / 1024 }))
-        continue
-      }
-      // 文件也要不重名：模型靠占位里的名字去附件说明里找路径。
-      const name = uniqueImageName(file.name, taken)
-      taken.add(name)
-      names.push(name)
       const localPath = window.qn?.pathForFile?.(file) ?? ''
       if (isLocal && localPath) {
         setAttachments((prev) => [
           ...prev,
-          { id, kind: 'file', name, size: file.size, localPath, targetPath: localPath, status: 'ready' },
+          { id, kind: 'file', name, size: file.size, localPath, targetPath: localPath, status: 'ready', sourceFile: file },
         ])
         continue
       }
       setAttachments((prev) => [
         ...prev,
-        { id, kind: 'file', name, size: file.size, localPath, targetPath: null, status: 'uploading' },
+        { id, kind: 'file', name, size: file.size, localPath, targetPath: null, status: 'uploading', sourceFile: file },
       ])
       uploadToTarget(targetId, file)
         .then((path) => patchAttachment(id, { status: 'ready', targetPath: path }))
@@ -251,6 +274,16 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
     }
     return names
   }
+
+  const addFiles = (files: File[]): string[] => addAttachments(files.map((file) => ({ file, name: file.name })))
+
+  const clipboardAttachments = (): DraftClipboardAttachment[] => [
+    ...(attachmentReads.current.get(draftKey)?.values() ?? []),
+    ...attachments.flatMap((item) => item.sourceFile ? [{
+      name: item.name, file: item.sourceFile,
+      ready: item.kind === 'image' || item.status === 'ready' ? item : undefined,
+    }] : []),
+  ]
 
   const removeAttachment = (id: string) => updateDraft((item) => {
     const attachment = item.attachments.find((entry) => entry.id === id)
@@ -305,6 +338,7 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
     draft, annotations, skills, knownSkills, highlightRanges, setDraft, setSkills, addAnnotation, removeAnnotation, submit,
     attach: {
       attachments, imageSupport, onAddFiles: addFiles, onRemoveAttachment: removeAttachment,
+      clipboard: { getAttachments: clipboardAttachments, paste: addAttachments },
       blockedReason: readingImages > 0 ? t('正在读取图片…') : attachmentsBlocking(attachments),
     },
     dragging, hasFiles, onDragEnter, onDragLeave, onDrop,

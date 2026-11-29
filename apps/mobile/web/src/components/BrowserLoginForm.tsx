@@ -1,0 +1,123 @@
+import { t } from '@qn/codex-client'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { BrowserPairLockedError } from '../browserGateway'
+import { getGateway } from '../client'
+import { isValidPairingCode, parsePairingLink } from '../link'
+import { connectionName } from '../names'
+import { friendlyError } from '../state'
+import { Button, Card, Field, Note } from './ui'
+
+export function BrowserLoginForm({ needsRepair, loadError }: { needsRepair: boolean; loadError: string | null }) {
+  const [code, setCode] = useState('')
+  const [imported, setImported] = useState<{ name: string; fingerprint: string } | null>(null)
+  const [paste, setPaste] = useState('')
+  const [importing, setImporting] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [importError, setImportError] = useState<string | null>(null)
+  const [retryAfter, setRetryAfter] = useState(0)
+  const camera = useRef<HTMLInputElement>(null)
+  const busy = saving || importing
+
+  useEffect(() => {
+    if (!retryAfter) return
+    const timeout = setTimeout(() => setRetryAfter(0), retryAfter * 1000)
+    return () => clearTimeout(timeout)
+  }, [retryAfter])
+
+  function importInfo(value: string | null) {
+    const info = parsePairingLink(value)
+    if (!info || !isValidPairingCode(info.code)) {
+      setImportError(t('未识别到有效的 QingCode Next 连接信息。'))
+      return
+    }
+    setImported({ name: info.name, fingerprint: info.fp })
+    setCode(info.code)
+    setPaste('')
+    setError(null)
+    setImportError(null)
+  }
+
+  async function importFrom(read: () => Promise<string | null>, fallback: string) {
+    setImporting(true)
+    setImportError(null)
+    try {
+      importInfo(await read())
+    } catch (err) {
+      setImportError(friendlyError(err, fallback))
+    } finally {
+      setImporting(false)
+    }
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const browser = getGateway().browser
+    if (busy || retryAfter || !browser) return
+    if (!isValidPairingCode(code)) {
+      setError(t('配对密码需为 6–20 位且不含空白字符'))
+      return
+    }
+    setSaving(true)
+    setError(null)
+    try {
+      await browser.pair(code, imported?.fingerprint)
+      window.location.reload()
+    } catch (err) {
+      setSaving(false)
+      if (err instanceof BrowserPairLockedError) setRetryAfter(err.retryAfterSeconds)
+      else setError(friendlyError(err, t('登录失败')))
+    }
+  }
+
+  if (loadError) return (
+    <Card>
+      <Note tone="error" message={loadError} />
+      <Button variant="primary" onClick={() => window.location.reload()}>{t('重试')}</Button>
+    </Card>
+  )
+
+  const pairingError = retryAfter > 0
+    ? t('配对尝试次数过多，请 {minutes} 分钟后重试。', { minutes: Math.ceil(retryAfter / 60) })
+    : error
+  return (
+    <Card>
+      <form onSubmit={(event) => void submit(event)}>
+        {needsRepair && <Note tone="warn" message={t('网页登录已失效，请重新登录')} />}
+        {imported && <Note tone="ok" message={t('已导入 {name} 的连接信息', { name: connectionName(imported.name) })}
+          onClose={busy ? undefined : () => { setImported(null); setCode(''); setError(null) }} />}
+        <Field label={t('配对密码')} hint={t('使用电脑端「设置 → 手机连接」中的配对密码。')}>
+          <input className="qn-input" name="code" type="password" autoComplete="off" autoCapitalize="none"
+            spellCheck={false} required minLength={6} maxLength={20} disabled={busy} value={code}
+            onChange={(event) => { setCode(event.target.value); setError(null) }} />
+        </Field>
+        {pairingError && <div role="alert"><Note tone="error" message={pairingError} /></div>}
+        <Button type="submit" variant="primary" className="w-full" disabled={busy || retryAfter > 0 || !code}>
+          {saving ? t('正在登录…') : t('登录')}
+        </Button>
+      </form>
+      <details className="qn-details mt-2">
+        <summary>{t('导入连接信息')}</summary>
+        <div className="mb-3 flex flex-wrap gap-2">
+          <Button className="flex-1" disabled={busy} onClick={() => void importFrom(
+            () => getGateway().readClipboard(), t('请手动粘贴'))}>{t('从剪贴板导入')}</Button>
+          <input ref={camera} type="file" accept="image/*" hidden onChange={(event) => {
+            const file = event.target.files?.[0]
+            event.target.value = ''
+            if (file) void importFrom(async () => {
+              const { readWebQrFile } = await import('../browserQr')
+              return readWebQrFile(file, (value) => Boolean(parsePairingLink(value)))
+            }, t('二维码里没有可用的 QingCode Next 配对链接。'))
+          }} />
+          <Button className="flex-1" disabled={busy} onClick={() => camera.current?.click()}>{t('扫码导入')}</Button>
+        </div>
+        <Field label={t('连接信息')}>
+          <textarea className="qn-textarea" rows={2} value={paste} disabled={busy} autoComplete="off"
+            placeholder={t('粘贴电脑端复制的连接信息…')} onChange={(event) => { setPaste(event.target.value); setImportError(null) }} />
+        </Field>
+        {importError && <div role="alert"><Note tone="error" message={importError} /></div>}
+        <Button className="w-full" disabled={busy || !paste.trim()} onClick={() => importInfo(paste)}>{t('导入信息')}</Button>
+      </details>
+    </Card>
+  )
+}

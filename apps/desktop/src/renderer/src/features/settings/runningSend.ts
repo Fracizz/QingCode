@@ -5,8 +5,8 @@ import { create } from 'zustand'
 export const RUNNING_SEND_STORAGE_KEY = 'qn-running-send'
 
 export const RUNNING_SEND_SETTING_OPTIONS: ReadonlyArray<{ value: RunningSendPreference; label: string }> = [
-  { value: 'steer', label: t('引导') },
   { value: 'queue', label: t('排队') },
+  { value: 'steer', label: t('引导') },
   { value: 'interrupt', label: t('打断后发送') },
 ]
 

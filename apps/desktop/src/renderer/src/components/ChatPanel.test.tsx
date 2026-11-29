@@ -5,6 +5,7 @@ import { expect, it, vi } from 'vitest'
 import { applyNotification, applyServerRequest, CodexRpc, emptyState, type ItemView, type ThreadView } from '@qn/codex-client'
 import { useComposerShortcuts } from '../features/composer/shortcuts'
 import { subscribeOpen } from '../features/workspace/openers'
+import * as attachmentIo from '../lib/attachmentIo'
 import { sessionKey } from '../lib/agents'
 import * as clipboard from '../lib/clipboard'
 import { BackendCodexTransport } from '../lib/codexTransport'
@@ -16,6 +17,78 @@ import { TooltipProvider } from './primitives'
 import { RenderBoundary } from './RenderBoundary'
 import { SideChat } from './SideChat'
 import { MainHeader } from './shell/MainHeader'
+import { LOCAL_TARGET } from '../../../shared/backendApi'
+
+it.each(['local', 'remote'])('剪切选区后把图片和文件粘贴到另一条对话（%s）', async (targetId) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const initial = useCodex.getState()
+  const initialTargets = useTargets.getState()
+  const image = new File(['png'], 'shot.png', { type: 'image/png' })
+  const file = new File(['example'], 'report.txt', { type: 'text/plain' })
+  const dataUrl = 'data:image/png;base64,cG5n'
+  const readImage = vi.spyOn(attachmentIo, 'readImage').mockResolvedValue({ dataUrl, size: image.size })
+  const upload = vi.spyOn(attachmentIo, 'uploadToTarget').mockResolvedValue('/uploads/report.txt')
+  const pathForFile = vi.fn(() => '/local/report.txt')
+  vi.stubGlobal('qn', { pathForFile, requestPort: vi.fn() })
+  const send = vi.fn<typeof initial.send>().mockResolvedValue(true)
+  useCodex.setState({ currentTargetId: 'local', currentThreadId: 'source', currentCwd: null, currentAgent: 'codex', send })
+  useTargets.setState({ targets: [LOCAL_TARGET], states: {
+    local: { id: 'local', state: 'ready' }, remote: { id: 'remote', state: 'ready' },
+  } })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const input = () => host.querySelector('textarea')!
+  const clipboardEvent = (type: 'cut' | 'paste', data: Map<string, string>, files: File[] = []) => {
+    const event = new Event(type, { bubbles: true, cancelable: true })
+    Object.defineProperty(event, 'clipboardData', { value: {
+      files, getData: (format: string) => data.get(format) ?? '', setData: (format: string, value: string) => data.set(format, value),
+    } })
+    return event
+  }
+  try {
+    await act(() => root.render(<TooltipProvider><ChatPanel onConnect={() => {}} onAddTarget={() => {}} /></TooltipProvider>))
+    await act(() => input().dispatchEvent(clipboardEvent('paste', new Map([['text/plain', '保留正文']]), [image, file])))
+    expect(input().value).toBe('保留正文 [shot.png] [report.txt]')
+    expect(host.querySelector('button[aria-label="查看图片 shot.png"]')).toBeTruthy()
+
+    const clipboard = new Map<string, string>()
+    const cut = clipboardEvent('cut', clipboard)
+    await act(() => {
+      // 选区从图片标签中间开始，到文件标签中间结束。
+      input().setSelectionRange(7, input().value.length - 2)
+      input().dispatchEvent(cut)
+    })
+    expect(cut.defaultPrevented).toBe(true)
+    expect(clipboard.get('text/plain')).toBe('[shot.png] [report.txt]')
+    expect(input().value).toBe('保留正文 ')
+    expect(input().selectionStart).toBe(5)
+    expect(host.querySelector('[aria-label="查看图片 shot.png"], [title="report.txt"]')).toBeNull()
+
+    await act(() => useCodex.setState({ currentTargetId: targetId, currentThreadId: 'destination' }))
+    await act(() => input().dispatchEvent(clipboardEvent('paste', new Map(), [image])))
+    expect(input().value).toBe('[shot.png]')
+    await act(() => input().dispatchEvent(clipboardEvent('paste', clipboard)))
+    expect(input().value).toBe('[shot.png][shot-2.png] [report.txt]')
+    expect(readImage).toHaveBeenCalledTimes(2)
+    if (targetId === 'remote') expect(upload).toHaveBeenCalledExactlyOnceWith('remote', file)
+    else expect(upload).not.toHaveBeenCalled()
+
+    await act(() => input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+    expect(send).toHaveBeenCalledExactlyOnceWith('', expect.objectContaining({ input: [
+      { type: 'image', url: dataUrl }, { type: 'image', url: dataUrl },
+      { type: 'mention', name: 'report.txt', path: targetId === 'remote' ? '/uploads/report.txt' : '/local/report.txt' },
+    ] }))
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useCodex.setState(initial, true)
+    useTargets.setState(initialTargets, true)
+    readImage.mockRestore()
+    upload.mockRestore()
+    vi.unstubAllGlobals()
+  }
+})
 
 it('会话菜单收起后，在顶栏显示复制进度、成功和失败', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -555,11 +628,11 @@ it('手输已加载的技能会发送 skill 输入，未知名称和路径保留
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, body)
       area.dispatchEvent(new InputEvent('input', { bubbles: true }))
     })
-    const button = host.querySelector<HTMLButtonElement>('button[aria-label="引导"]')
+    const button = host.querySelector<HTMLButtonElement>('button[aria-label="排队"]')
     expect(button).not.toBeNull()
     await act(() => button!.click())
     expect(send).toHaveBeenCalledExactlyOnceWith(body, expect.objectContaining({
-      mode: 'steer', input: [
+      mode: 'queue', input: [
         { type: 'skill', name: skill.name, path: skill.path },
         { type: 'text', text: body, text_elements: [] },
       ],
@@ -631,6 +704,7 @@ it.each(['paste', 'drop', 'picker'])('图片占位可以预览且随附件单独
 
     if (source === 'picker') {
       const fileLink = host.querySelector<HTMLElement>('[role="button"][aria-label="打开附件 report.log"]')!
+      expect(fileLink.classList.contains('text-qn-composer-attachment')).toBe(false)
       await act(() => fileLink.click())
       expect(open).toHaveBeenCalledWith({ kind: 'file', targetId: 'local', path: localPath })
     }

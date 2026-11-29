@@ -37,7 +37,7 @@ const target: SshTarget = {
 const noop = () => {}
 const actions = { onAdd: noop, onEdit: noop, onSelect: noop, onConnect: noop, onDisconnect: noop, onForgetSecret: noop }
 
-it('目标展开后只在标题行显示未就绪的连接状态', async () => {
+it('主机状态点在标题行末尾，展开时省略就绪文字', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const original = useTargets.getState()
   const container = document.createElement('div')
@@ -47,14 +47,17 @@ it('目标展开后只在标题行显示未就绪的连接状态', async () => {
     <TargetSectionHeader target={target} actions={actions} collapsed={collapsed} onToggle={onToggle} />,
   )
   const visibleStatus = () => container.querySelector('button[aria-expanded] + span:not(:has(*))')?.textContent
+  const trailingDot = () => container.querySelector('button[aria-expanded]')?.parentElement?.lastElementChild
 
   try {
     useTargets.setState({ states: { [target.id]: { id: target.id, state: 'ready' } } })
     await act(() => render(true))
     expect(visibleStatus()).toBe('已就绪')
+    expect(trailingDot()?.classList.contains('bg-qn-ok')).toBe(true)
 
     await act(() => render(false))
     expect(visibleStatus()).toBeUndefined()
+    expect(trailingDot()?.classList.contains('bg-qn-ok')).toBe(true)
     const toggle = container.querySelector<HTMLButtonElement>('button[aria-expanded="true"]')!
     expect(toggle.querySelector('.sr-only')?.textContent).toBe('已就绪')
     await act(() => toggle.click())
@@ -62,6 +65,7 @@ it('目标展开后只在标题行显示未就绪的连接状态', async () => {
 
     await act(() => useTargets.setState({ states: { [target.id]: { id: target.id, state: 'deploying' } } }))
     expect(visibleStatus()).toBe('部署中')
+    expect(trailingDot()?.classList.contains('bg-qn-warn')).toBe(true)
   } finally {
     await act(() => root.unmount())
     useTargets.setState(original)

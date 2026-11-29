@@ -19,7 +19,7 @@ import {
   Zap,
 } from 'lucide-react'
 import { t, translateMessage } from '@qn/codex-client'
-import type { DirectTarget, SshTarget, Target, TargetState } from '../../../../shared/backendApi'
+import type { DirectTarget, SshTarget, Target } from '../../../../shared/backendApi'
 import { isTargetActive, matchTarget, targetDotClass, targetStateLabel } from '../../lib/targetStatus'
 import { useProjects } from '../../store/projects'
 import { sidebarTargets, useTargets } from '../../store/targets'
@@ -42,23 +42,18 @@ export type TargetActions = {
 
 export function TargetGlyph({
   target,
-  state,
   size = 28,
 }: {
   target: Target
-  state: TargetState
   size?: number
 }) {
   const Icon = target.kind === 'ssh' ? Server : target.kind === 'direct' ? Zap : Monitor
   return (
     <span
-      className="relative inline-flex shrink-0 items-center justify-center rounded-lg bg-qn-panel text-qn-muted"
+      className="inline-flex shrink-0 items-center justify-center rounded-lg bg-qn-panel text-qn-muted"
       style={{ width: size, height: size }}
     >
       <Icon size={Math.round(size * 0.5)} strokeWidth={1.7} />
-      <StatusDot
-        className={`absolute -bottom-0.5 -right-0.5 size-2.5 border-2 border-qn-sidebar ${targetDotClass[state]}`}
-      />
     </span>
   )
 }
@@ -136,7 +131,7 @@ function TargetMenu({
       {/* 关闭时悬停按钮可能先隐藏，菜单淡出期间也要随锚点隐藏，避免跳到左上角。 */}
       <MenuContent align="end" hideWhenDetached>
         {inSidebar && (
-          <MenuItem icon={<ChevronsDownUp size={14} />} onSelect={() => useProjects.getState().collapseAll(target.id)}>
+          <MenuItem icon={<ChevronsDownUp size={14} />} onSelect={() => void useProjects.getState().collapseAll(target.id)}>
             {t('收起全部对话')}
           </MenuItem>
         )}
@@ -246,7 +241,7 @@ export function TargetPicker(actions: TargetActions) {
                   className="flex min-w-0 flex-1 items-center gap-2.5 text-left outline-none"
                   onClick={() => run(() => actions.onSelect(target.id))}
                 >
-                  <TargetGlyph target={target} state={state} size={26} />
+                  <TargetGlyph target={target} size={26} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-ui text-qn-text">{targetDisplayName(target)}</span>
                     <span className="block truncate font-mono text-ui-xs leading-4 text-qn-dim">{targetSubtitle(target)}</span>
@@ -259,6 +254,7 @@ export function TargetPicker(actions: TargetActions) {
                 <div className="hidden shrink-0 items-center group-hover:flex group-has-[[data-state=open]]:flex">
                   <TargetMenu target={target} actions={{ ...actions, onEdit: (edited) => run(() => actions.onEdit(edited)) }} inSidebar={false} />
                 </div>
+                <StatusDot className={targetDotClass[state]} />
               </div>
             )
           })}
@@ -305,7 +301,7 @@ export function TargetSectionHeader({
   return (
     <div className="pt-1">
       <div
-        className={`group flex h-9 items-center gap-1 rounded-lg pl-1 pr-1 ${menuOpen ? 'bg-qn-hover' : 'hover:bg-qn-hover'}`}
+        className={`group flex h-9 items-center gap-1 rounded-lg pl-1 pr-2.5 ${menuOpen ? 'bg-qn-hover' : 'hover:bg-qn-hover'}`}
         title={`${targetDisplayName(target)} · ${targetSubtitle(target)}${detail && state !== 'error' ? ` · ${translateMessage(detail)}` : ''}`}
       >
         <button
@@ -319,18 +315,19 @@ export function TargetSectionHeader({
             className={`shrink-0 text-qn-dim transition-transform ${collapsed ? '' : 'rotate-90'}`}
           />
           {/* 展开与折叠统一显示主机图标 + 加粗名称，分组布局下主机标题更醒目 */}
-          <TargetGlyph target={target} state={state} size={22} />
+          <TargetGlyph target={target} size={22} />
           <span
             className={`min-w-0 flex-1 truncate text-[length:var(--qn-sidebar-list-font-size)] font-semibold ${current ? 'text-qn-text' : 'text-qn-text/80'}`}
           >
             {targetDisplayName(target)}
           </span>
           {hasActiveSessions && <StatusDot className="bg-qn-brand" title={t('有活动对话')} />}
-          {!showState && <span className="sr-only">{targetStateLabel[state]}</span>}
+          <span className="sr-only">{targetStateLabel[state]}</span>
         </button>
         {showState && (
           <span
-            className={`shrink-0 pr-1.5 text-[length:var(--qn-sidebar-list-detail-font-size)] group-hover:hidden ${menuOpen ? 'hidden' : ''} ${
+            aria-hidden
+            className={`shrink-0 text-[length:var(--qn-sidebar-list-detail-font-size)] group-hover:hidden ${menuOpen ? 'hidden' : ''} ${
               state === 'error' ? 'text-qn-danger' : collapsed ? 'text-qn-dim' : 'text-qn-muted'
             }`}
           >
@@ -354,6 +351,7 @@ export function TargetSectionHeader({
           )}
           <TargetMenu target={target} actions={actions} inSidebar onOpenChange={setMenuOpen} />
         </span>
+        <StatusDot className={targetDotClass[state]} />
       </div>
       <TargetConnectError targetId={target.id} onRetry={() => actions.onConnect(target.id)} />
     </div>

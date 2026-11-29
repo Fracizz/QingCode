@@ -9,7 +9,7 @@ import type {
   SettingsTheme,
 } from '../../../../shared/backendApi'
 import { DEFAULT_FONT_SIZES, FONT_SIZES_VERSION, resolveFontSizes, sanitizeFontSizes, type FontSizeKey } from '../../../../shared/fontSizes'
-import { isAutoArchiveDays } from '../../../../shared/backendApi'
+import { DEFAULT_SESSION_PREVIEW_COUNT, isAutoArchiveDays, isSessionPreviewCount } from '../../../../shared/backendApi'
 import { readDefaultAgents, sanitizeDefaultAgentsPatch } from '../../../../shared/defaultAgents'
 
 // 设置的纯逻辑：默认值/白名单/深合并与后端 settings/appSettings.ts 同形（两层各自独立，避免 renderer 打包 Node IO）。
@@ -46,6 +46,7 @@ export function defaultAppSettings(): AppSettings {
       sendKey: 'enter',
       autoConnectLast: true,
       autoArchiveDays: 0,
+      sessionPreviewCount: DEFAULT_SESSION_PREVIEW_COUNT,
       globalAccessMode: 'default',
       density: 'comfortable',
       theme: 'dark',
@@ -116,6 +117,7 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
           ? general.autoConnectLast
           : defaults.general.autoConnectLast,
       autoArchiveDays: isAutoArchiveDays(general.autoArchiveDays) ? general.autoArchiveDays : defaults.general.autoArchiveDays,
+      sessionPreviewCount: isSessionPreviewCount(general.sessionPreviewCount) ? general.sessionPreviewCount : defaults.general.sessionPreviewCount,
       density: isSettingsDensity(general.density) ? general.density : defaults.general.density,
       theme: isSettingsTheme(general.theme) ? general.theme : defaults.general.theme,
       globalAccessMode: isGlobalAccessMode(general.globalAccessMode) ? general.globalAccessMode : defaults.general.globalAccessMode,
@@ -140,6 +142,7 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
   if (isSettingsSendKey(general.sendKey)) nextGeneral.sendKey = general.sendKey
   if (typeof general.autoConnectLast === 'boolean') nextGeneral.autoConnectLast = general.autoConnectLast
   if (isAutoArchiveDays(general.autoArchiveDays)) nextGeneral.autoArchiveDays = general.autoArchiveDays
+  if (isSessionPreviewCount(general.sessionPreviewCount)) nextGeneral.sessionPreviewCount = general.sessionPreviewCount
   if (isGlobalAccessMode(general.globalAccessMode)) nextGeneral.globalAccessMode = general.globalAccessMode
   if (isSettingsDensity(general.density)) nextGeneral.density = general.density
   if (isSettingsTheme(general.theme)) nextGeneral.theme = general.theme
@@ -364,6 +367,12 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     section: 'general',
     title: t('自动归档不活跃的对话'),
     keywords: ['归档', '对话管理', '聊天', '本机', 'archive', '自动归档不活跃的对话', 'auto-archive inactive sessions', 'chat', 'local'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  },
+  {
+    id: 'sessionPreviewCount',
+    section: 'general',
+    title: t('每个项目默认显示的对话数'),
+    keywords: ['侧栏', '对话数', '显示更多', 'sidebar', 'session preview', 'default sessions per project'], // i18n-ignore: 搜索关键词，两种语言都能匹配
   },
   {
     id: 'globalAccessMode',

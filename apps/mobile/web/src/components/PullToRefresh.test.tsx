@@ -118,6 +118,8 @@ it.each([
   refreshStatuses.mockClear()
   await act(() => pull(host.querySelector(`main[aria-label="${label}"]`)!))
   if (tab === 'connections') {
+    expect(host.querySelector('.qn-connection-card > .qn-dot:last-child')).not.toBeNull()
+    expect(host.querySelector('.qn-connection-icon .qn-dot')).toBeNull()
     expect(refreshStatuses).toHaveBeenCalledTimes(1)
     expect(loadProjects).not.toHaveBeenCalled()
   } else {

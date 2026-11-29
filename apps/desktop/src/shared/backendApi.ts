@@ -189,9 +189,15 @@ export type SettingsAgentKind = AgentKind
 export type DefaultAgents = Partial<Record<string, SettingsAgentKind>>
 export const AUTO_ARCHIVE_DAYS = [0, 1, 7, 14, 30, 60, 90, 180] as const
 export type AutoArchiveDays = (typeof AUTO_ARCHIVE_DAYS)[number]
+export const DEFAULT_SESSION_PREVIEW_COUNT = 10
+export const SESSION_PREVIEW_COUNTS = Array.from({ length: 20 }, (_, index) => index + 1)
 
 export function isAutoArchiveDays(value: unknown): value is AutoArchiveDays {
   return AUTO_ARCHIVE_DAYS.some((days) => days === value)
+}
+
+export function isSessionPreviewCount(value: unknown): value is number {
+  return typeof value === 'number' && SESSION_PREVIEW_COUNTS.includes(value)
 }
 
 export type AgentPrefs = {
@@ -218,6 +224,7 @@ export type AppSettings = {
     sidebarFontSize: number
     projectFontSize: number
     sessionFontSize: number
+    sessionPreviewCount: number
     /** 用户在模型选择器里隐藏的模型 id，按 Agent 各一份；没有隐藏项时省略。手机经网关只读。 */
     hiddenModels?: HiddenModels
   }

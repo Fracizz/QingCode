@@ -15,7 +15,9 @@ import { restoreTerminalTabs } from './terminalModel'
 
 const TerminalView = lazy(() => import('./TerminalView'))
 
-function TerminalTab({ visible, ...props }: { visible: boolean; ready: boolean; targetId: string; cwd: string; info: TermInfo }) {
+function TerminalTab({ visible, ...props }: {
+  visible: boolean; ready: boolean; targetId: string; cwd: string; info: TermInfo; actionsHost: HTMLDivElement | null
+}) {
   const [visited, setVisited] = useState(visible)
   useEffect(() => {
     if (visible) setVisited(true)
@@ -39,6 +41,7 @@ function TerminalPanel({ targetId, cwd, open, expanded }: { targetId: string; cw
   const [unsupported, setUnsupported] = useState(false)
   const [reload, setReload] = useState(0)
   const [closingTab, setClosingTab] = useState<{ termId: string; label: string } | null>(null)
+  const [actionsHost, setActionsHost] = useState<HTMLDivElement | null>(null)
   const mounted = useRef(false)
   const listing = useRef(false)
 
@@ -161,6 +164,7 @@ function TerminalPanel({ targetId, cwd, open, expanded }: { targetId: string; cw
             )
           })}
         </div>
+        <div ref={setActionsHost} className="flex shrink-0 items-center gap-1 empty:hidden" data-terminal-input />
         <IconButton size="sm" label={t('新建终端')} disabled={disabled} onClick={() => void create()}>
           <Plus size={15} />
         </IconButton>
@@ -191,7 +195,8 @@ function TerminalPanel({ targetId, cwd, open, expanded }: { targetId: string; cw
           <EmptyState>{ready ? t('点击新建终端，在当前项目中启动 shell。') : t('连接目标后可打开终端。')}</EmptyState>
         )}
         {state.tabs.map((info) => (
-          <TerminalTab key={`${info.termId}:${info.startedAt}`} targetId={targetId} cwd={cwd} info={info} ready={ready} visible={open && info.termId === state.activeId} />
+          <TerminalTab key={`${info.termId}:${info.startedAt}`} targetId={targetId} cwd={cwd} info={info} ready={ready}
+            visible={open && info.termId === state.activeId} actionsHost={actionsHost} />
         ))}
       </div>
       {open && closingTab && (

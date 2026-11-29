@@ -10,14 +10,17 @@ import { TerminalDock } from './TerminalDock'
 
 const request = vi.hoisted(() => vi.fn<(targetId: string, method: string, params: unknown) => Promise<unknown>>())
 vi.mock('../workspace/serverCall', () => ({ serverCall: request }))
-vi.mock('./TerminalView', () => ({ default: () => null }))
+vi.mock('./terminalSession', async (importOriginal) => ({
+  ...await importOriginal<typeof import('./terminalSession')>(),
+  mountTerminalSession: () => ({ setReady() {}, setVisible() {}, setFontSize() {}, dispose() {} }),
+}))
 vi.mock('../../lib/cn', () => ({ cn: (...classes: unknown[]) => classes.filter(Boolean).join(' ') }))
 vi.mock('../../components/ui', () => ({
   EmptyState: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   ErrorNote: ({ message }: { message: string }) => <p>{message}</p>,
-  IconButton: ({ label, children, disabled, onClick }: {
-    label: string; children: ReactNode; disabled?: boolean; onClick?: () => void
-  }) => <button aria-label={label} disabled={disabled} onClick={onClick}>{children}</button>,
+  IconButton: ({ label, children, disabled, onClick, 'aria-expanded': expanded }: {
+    label: string; children: ReactNode; disabled?: boolean; onClick?: () => void; 'aria-expanded'?: boolean
+  }) => <button aria-label={label} aria-expanded={expanded} disabled={disabled} onClick={onClick}>{children}</button>,
   Spinner: ({ label }: { label: string }) => <p>{label}</p>,
   Modal: ({ title, footer }: { title: string; footer: ReactNode }) => <div role="dialog" aria-label={title}>{footer}</div>,
 }))
@@ -64,6 +67,19 @@ it('打开新终端时保留已有标签并选中新标签，切换面板时接�
     await act(() => dock.openNew(project))
     expect(request.mock.calls.filter(([, method]) => method === 'term.open')).toHaveLength(2)
     expect(selectedTab()).toBe('bash 3')
+
+    await act(async () => { await vi.dynamicImportSettled() })
+    const search = host.querySelectorAll<HTMLButtonElement>('[aria-label="搜索终端（Ctrl Shift F）"]')
+    const newTerminal = host.querySelector('[aria-label="新建终端"]')!
+    expect(search).toHaveLength(1)
+    expect(search[0]?.parentElement?.parentElement).toBe(newTerminal.parentElement)
+    await act(() => search[0]?.click())
+    expect(host.querySelector('input[aria-label="搜索终端输出"]')).not.toBeNull()
+    const firstTab = host.querySelector<HTMLButtonElement>('button[title="sh 1"]')!
+    await act(() => firstTab.click())
+    expect(host.querySelectorAll('[aria-label="搜索终端（Ctrl Shift F）"]')).toHaveLength(1)
+    expect(host.querySelector('[aria-label="搜索终端（Ctrl Shift F）"]')?.getAttribute('aria-expanded')).toBe('false')
+    await act(() => host.querySelector<HTMLButtonElement>('button[title="bash 3"]')!.click())
 
     const scope = terminalScope(project.targetId, project.cwd)
     await act(() => dock.remember(scope, { height: 320 }))

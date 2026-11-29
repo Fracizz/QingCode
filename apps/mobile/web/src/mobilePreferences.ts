@@ -1,4 +1,4 @@
-import { RUNNING_SEND_PREFERENCES, type RunningSendPreference } from '@qn/codex-client'
+import { DEFAULT_RUNNING_SEND, parseRunningSend, type RunningSendPreference } from '@qn/codex-client'
 import { useLayoutEffect, useState } from 'react'
 import { create } from 'zustand'
 import { callDevice } from './client'
@@ -24,13 +24,11 @@ type MobilePreferences = {
 
 const storageKey = 'qn.mobile.preferences'
 /**
- * 手机沿用以前的习惯：运行中点按排队，长按再由用户选引导或打断；电脑版默认引导，两端不共用默认值。
- * 选择存在 runningSendMode 字段：上一版把电脑版默认值「引导」写进过 runningSend，不能当作用户的选择。
+ * 选择存在 runningSendMode 字段：旧版把当时的默认值「引导」写进过 runningSend，不能当作用户的选择。
  */
-const MOBILE_RUNNING_SEND: RunningSendPreference = 'queue'
 const defaults: MobilePreferences = {
   theme: 'dark', followSystemDark: false, reduceMotion: false, sessionPreviewCount: 6,
-  sendKey: 'newline', runningSend: MOBILE_RUNNING_SEND, imageCompression: 'medium',
+  sendKey: 'newline', runningSend: DEFAULT_RUNNING_SEND, imageCompression: 'medium',
 }
 
 export function parseSessionPreviewCount(value: unknown): SessionPreviewCount {
@@ -39,10 +37,6 @@ export function parseSessionPreviewCount(value: unknown): SessionPreviewCount {
 
 export function parseImageCompression(value: unknown): ImageCompression {
   return IMAGE_COMPRESSIONS.find((item) => item === value) ?? defaults.imageCompression
-}
-
-export function parseMobileRunningSend(value: unknown): RunningSendPreference {
-  return RUNNING_SEND_PREFERENCES.find((item) => item === value) ?? MOBILE_RUNNING_SEND
 }
 
 /** 旧版存过「石墨灰」（graphite）和「跟随系统」（system）：前者并入灰色，后者回到默认深色。 */
@@ -61,7 +55,7 @@ function readPreferences(): MobilePreferences {
       reduceMotion: value?.reduceMotion === true,
       sessionPreviewCount: parseSessionPreviewCount(value?.sessionPreviewCount),
       sendKey: value?.sendKey === 'send' ? 'send' : defaults.sendKey,
-      runningSend: parseMobileRunningSend(value?.runningSendMode),
+      runningSend: parseRunningSend(value?.runningSendMode),
       imageCompression: parseImageCompression(value?.imageCompression),
     }
   } catch {

@@ -7,7 +7,7 @@ import { connect as connectTcp, createServer as createTcpServer, type Socket } f
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { PeerCertificate } from 'node:tls'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { AppSettings, BackendParams } from '../../shared/backendApi'
 import { defaultAppSettings } from '../settings/appSettings'
 import { BackendRouter, RouterError, type WirePort } from '../router'
@@ -69,6 +69,7 @@ let lastCodexSend: unknown = null
 let agentSettingsAvailable = true
 let handleCodexRequest: ((params: BackendParams<'codex.send'>) => void) | undefined
 let handleProjectRead: ((params: Record<string, unknown>) => unknown) | undefined
+let readPairingCode: (() => Promise<string>) | undefined
 
 function httpsOptions(
   path: string,
@@ -256,11 +257,10 @@ beforeAll(async () => {
   gateway = new MobileGateway({
     router,
     devices: deviceStore,
-    getPairingCode: () => settings.getPassword(),
+    getPairingCode: () => readPairingCode?.() ?? settings.getPassword(),
     desktopName: '测试电脑',
     version: '0.0.1',
     now: () => now,
-    lockMs: 60_000,
     heartbeatMs: 40,
     bindHost: '127.0.0.1',
     webRoot,
@@ -474,20 +474,21 @@ describe('手机网关 HTTPS 集成', () => {
     })
     expect(identityChecks).toBeGreaterThan(0)
 
-    for (let index = 0; index < 5; index += 1) {
+    for (let index = 0; index < 10; index += 1) {
       const failed = await requestJson('/pair', 'POST', {
         code: `wrong-${index}`,
         deviceName: '手机',
       })
-      expect(failed.status).toBe(401)
+      expect(failed.status).toBe(index === 9 ? 429 : 401)
     }
     const locked = await requestJson('/pair', 'POST', {
       code: PAIR_CODE,
       deviceName: '手机',
     })
     expect(locked.status).toBe(429)
+    expect(locked.headers['retry-after']).toBe('600')
 
-    now += 60_001
+    now += 600_000
     const paired = await requestJson('/pair', 'POST', {
       code: PAIR_CODE,
       deviceName: '我的手机',
@@ -734,11 +735,16 @@ describe('手机网关 HTTPS 集成', () => {
       expect(page.headers['content-security-policy']).toContain("frame-ancestors 'none'")
       expect((await get('/web')).headers.location).toBe('/web/')
       expect((await get('/web/', { Host: 'other.example.test' })).status).toBe(404)
+      expect((await get('/web/probe', { Host: 'other.example.test' })).status).toBe(404)
+      expect((await get('/web/probe')).json()).toMatchObject({ fingerprint: certificate?.fingerprint })
       expect((await get('/web/session')).status).toBe(401)
       expect((await get('/web/push')).status).toBe(401)
       expect((await post('/web/session', code, { ...host, Origin: 'https://other.example.test' })).status).toBe(403)
 
-      const paired = await post('/web/session', code, { ...host, Origin: origin })
+      const mismatch = await post('/web/session', { ...code, fingerprint: 'ab'.repeat(32) }, { ...host, Origin: origin })
+      expect(mismatch.status).toBe(409)
+      expect(mismatch.headers['set-cookie']).toBeUndefined()
+      const paired = await post('/web/session', { ...code, fingerprint: certificate!.fingerprint }, { ...host, Origin: origin })
       expect(paired.status).toBe(200)
       const session = paired.json() as { id: string }
       expect(session).toMatchObject({ id: expect.any(String), desktopName: '测试电脑', fingerprint: certificate?.fingerprint })
@@ -781,6 +787,42 @@ describe('手机网关 HTTPS 集成', () => {
     }
   })
 
+  it('网页和 Android 的并发配对共享失败次数，锁定后不延长等待时间', async () => {
+    const origin = 'https://qingcode.example.test'
+    const web = { Host: new URL(origin).host, Origin: origin }
+    gateway?.setWebOrigin(origin)
+    let release!: () => void
+    const barrier = new Promise<void>((resolve) => { release = resolve })
+    let reads = 0
+    readPairingCode = async () => {
+      reads += 1
+      await barrier
+      return PAIR_CODE
+    }
+    const requests = Promise.all(Array.from({ length: 12 }, (_, index) => index % 2
+      ? requestJson('/web/session', 'POST', { code: 'WrongCode' }, undefined, web)
+      : requestJson('/pair', 'POST', { code: 'WrongCode' })))
+    try {
+      try {
+        await vi.waitFor(() => expect(reads).toBe(12), { timeout: 3000 })
+      } finally {
+        release()
+      }
+      const responses = await requests
+      expect(responses.filter(({ status }) => status === 401)).toHaveLength(9)
+      expect(responses.filter(({ status }) => status === 429)).toHaveLength(3)
+      now += 599_999
+      const locked = await requestJson('/web/session', 'POST', { code: PAIR_CODE }, undefined, web)
+      expect(locked.status).toBe(429)
+      expect(locked.headers['retry-after']).toBe('1')
+      now += 1
+      expect((await requestJson('/web/session', 'POST', { code: PAIR_CODE }, undefined, web)).status).toBe(200)
+    } finally {
+      readPairingCode = undefined
+      gateway?.setWebOrigin('')
+    }
+  })
+
   it('浏览器和 Android 共用一个端口，明文只开放网页且可单独关闭', async () => {
     const httpPort = gateway!.boundPort!
     const origin = `http://127.0.0.1:${httpPort}`
@@ -791,6 +833,7 @@ describe('手机网关 HTTPS 集成', () => {
     try {
       expect((await send('/web/')).status).toBe(200)
       expect((await send('/web/', 'GET', undefined, { Host: `other.example.test:${httpPort}` })).status).toBe(404)
+      expect((await send('/web/probe')).json()).toMatchObject({ fingerprint: certificate?.fingerprint })
       expect((await send('/probe')).status).toBe(404)
       expect((await send('/web/events')).status).toBe(401)
       expect((await send('/web/rpc', 'POST', { method: 'targets.list' }, { Origin: origin })).status).toBe(401)

@@ -134,7 +134,7 @@ it('迟到的旧列表响应不覆盖其他目标，各目标的项目顺序独�
   expect(projectIds('remote')).toEqual(['d', 'c'])
 })
 
-it('重载后按目标恢复多个展开项目及当前项目', async () => {
+it('项目默认展开，重载后按目标恢复折叠记录及当前项目', async () => {
   const local = project('a', 1)
   const localOther = project('c', 2)
   const remote = project('b', 1, 'remote')
@@ -147,11 +147,12 @@ it('重载后按目标恢复多个展开项目及当前项目', async () => {
     .mockResolvedValueOnce([local, localOther]).mockResolvedValueOnce([remote])
   try {
     await load('local')
+    expect(useProjects.getState().treeByTarget.get('local')).toBeUndefined()
     await select(local)
     await select(localOther)
-    expect(useProjects.getState().treeByTarget.get('local')?.expandedIds).toEqual(['a', 'c'])
+    expect(useProjects.getState().treeByTarget.get('local')?.collapsedIds).toEqual([])
     setExpanded(local, false)
-    setExpanded(local, true)
+    expect(useProjects.getState().treeByTarget.get('local')?.collapsedIds).toEqual(['a'])
     expect(useProjects.getState().selectedId).toBe(localOther.id)
     await load('remote')
     await select(remote)
@@ -163,14 +164,14 @@ it('重载后按目标恢复多个展开项目及当前项目', async () => {
     useProjects.setState({ targetId: 'local' })
     await load('local')
     expect(useProjects.getState().selectedId).toBe(localOther.id)
-    expect(useProjects.getState().treeByTarget.get('local')?.expandedIds).toEqual(['c', 'a'])
+    expect(useProjects.getState().treeByTarget.get('local')?.collapsedIds).toEqual(['a'])
     expect(setContext).toHaveBeenLastCalledWith('local', localOther.path, true)
 
     await load('remote')
     expect(useProjects.getState().selectedId).toBe(localOther.id)
     useProjects.getState().setActiveTarget('remote')
     expect(useProjects.getState().selectedId).toBe(remote.id)
-    expect(useProjects.getState().treeByTarget.get('remote')?.expandedIds).toEqual(['b'])
+    expect(useProjects.getState().treeByTarget.get('remote')?.collapsedIds).toEqual([])
     expect(setContext).toHaveBeenLastCalledWith('remote', remote.path, false)
     expect(save.mock.calls.filter(([method]) => method === 'projects.save')).toHaveLength(3)
   } finally {
@@ -187,16 +188,16 @@ it.each([true, false])('恢复旧版项目展开记录（collapsed=%s）', async
   useProjects.setState({ targetId: 'local' })
   await useProjects.getState().load('local')
   expect(useProjects.getState().selectedId).toBe(local.id)
-  expect(useProjects.getState().treeByTarget.get('local')?.expandedIds).toEqual(collapsed ? [] : ['a'])
+  expect(useProjects.getState().treeByTarget.get('local')?.collapsedIds).toEqual(collapsed ? ['a'] : [])
 })
 
-it('当前项目已删除时保留其他展开项目', async () => {
-  const saved = { projectId: 'gone', expandedIds: ['gone', 'a'] }
+it('当前项目已删除时保留其他项目的折叠记录', async () => {
+  const saved = { projectId: 'gone', collapsedIds: ['gone', 'a'] }
   localStorage.setItem('qn.projects.tree.local', JSON.stringify(saved))
   save.mockResolvedValueOnce([project('a', 1)])
   await useProjects.getState().load('local')
   expect(useProjects.getState().selectedId).toBeNull()
-  expect(useProjects.getState().treeByTarget.get('local')).toEqual({ projectId: null, expandedIds: ['a'] })
+  expect(useProjects.getState().treeByTarget.get('local')).toEqual({ projectId: null, collapsedIds: ['a'] })
 })
 
 it('已删除的项目不会从上次展开状态恢复', async () => {
@@ -207,25 +208,20 @@ it('已删除的项目不会从上次展开状态恢复', async () => {
   expect(localStorage.getItem('qn.projects.tree.local')).toBeNull()
 })
 
-it('每个项目独立保存显示全部或仅显示最近会话的偏好', async () => {
-  const { setShowAllThreads } = useProjects.getState()
-  setShowAllThreads('a', true)
-  setShowAllThreads('b', true)
-  setShowAllThreads('b', false)
-
-  vi.resetModules()
-  const { useProjects: reloaded } = await import('./projects')
-  expect(reloaded.getState().fullThreadLists).toEqual(['a'])
-})
-
-it('收起全部会话只影响指定目标，未加载的目标也会改写本机记录', () => {
+it('收起全部会话只影响指定目标，未加载的目标也会改写本机记录', async () => {
   const saved = JSON.stringify({ projectId: 'a', expandedIds: ['a', 'b'] })
   localStorage.setItem('qn.projects.tree.local', saved)
   localStorage.setItem('qn.projects.tree.remote', saved)
-  useProjects.getState().collapseAll('local')
-  expect(useProjects.getState().treeByTarget.get('local')).toEqual({ projectId: 'a', expandedIds: [] })
-  expect(JSON.parse(localStorage.getItem('qn.projects.tree.local')!)).toEqual({ projectId: 'a', expandedIds: [] })
+  save.mockResolvedValueOnce([project('a', 1), project('b', 2)])
+    .mockResolvedValueOnce([project('a', 1), project('b', 2), project('c', 3)])
+  await useProjects.getState().collapseAll('local')
+  const folded = { projectId: 'a', collapsedIds: ['a', 'b'] }
+  expect(useProjects.getState().treeByTarget.get('local')).toEqual(folded)
+  expect(JSON.parse(localStorage.getItem('qn.projects.tree.local')!)).toEqual(folded)
   expect(localStorage.getItem('qn.projects.tree.remote')).toBe(saved)
+
+  await useProjects.getState().load('local')
+  expect(useProjects.getState().treeByTarget.get('local')).toEqual(folded)
 })
 
 it('隐藏写入后端并保留在列表里，删除项目时清掉置顶残留', async () => {

@@ -72,7 +72,7 @@ export interface StreamMessageHandler {
 export interface Gateway {
   browser?: {
     readSession(): Promise<Connection | null>
-    pair(code: string): Promise<void>
+    pair(code: string, fingerprint?: string): Promise<void>
     signOut(connection: Connection): Promise<void>
     downloadTicket(connection: Connection, file: { projectId: string; targetId: string; path: string }): Promise<unknown>
   }

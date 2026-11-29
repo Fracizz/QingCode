@@ -71,6 +71,7 @@ it('用量卡片和详情均可发起目标连接，保留缓存并显示连接�
   try {
     await act(() => root.render(<UsageHome />))
     expect(host.textContent).toContain('剩余 70%')
+    expect(connectButton()?.nextElementSibling?.classList.contains('qn-dot')).toBe(true)
     await act(() => connectButton()!.click())
     expect(connect).toHaveBeenCalledExactlyOnceWith(target.id, {})
     expect(connectButton()).toBeNull()
@@ -106,6 +107,7 @@ it('用量卡片和详情均可发起目标连接，保留缓存并显示连接�
     expect(host.querySelector('[role="meter"]')?.getAttribute('aria-valuenow')).toBe('70')
     await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="返回"]')!.click())
     expect(connectButton()).toBeNull()
+    expect(host.querySelector('.qn-usage-host-head > .qn-dot:last-child')).not.toBeNull()
     expect(host.textContent).toContain('剩余 70%')
     expect(refreshRateLimits).not.toHaveBeenCalled()
     expect(ensureOpen).not.toHaveBeenCalled()

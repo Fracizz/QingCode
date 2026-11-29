@@ -2,13 +2,14 @@ import { decodeWebQr, encodeWebQr } from '@qn/codex-client'
 import { describe, expect, it } from 'vitest'
 import { browserDesktopLink } from './browserDesktops'
 import { scanWebQr } from './browserQr'
+import { buildPairingLink, parsePairingLink } from './link'
 
 const ADDRESS = 'http://192.168.20.99:38501/web/'
 
 function raster(rows: string[], angle: number, perspective: number) {
   const width = 370
   const height = 358
-  const scale = 7
+  const scale = Math.min(7, 300 / rows.length)
   const data = new Uint8ClampedArray(width * height * 4)
   const cos = Math.cos(angle)
   const sin = Math.sin(angle)
@@ -49,6 +50,12 @@ describe('网页二维码', () => {
       const edge = rows.length - 1
       expect(decodeWebQr(rows.length, (x, y) => (rows[y]![x] === '1') !== (x === edge && damaged.has(y)))).toBe(address)
     }
+  })
+
+  it('从照片中读取 Android 也能导入的配对链接', () => {
+    const info = { host: '192.168.20.99', port: 38501, fp: 'ab'.repeat(32), name: '测试电脑', code: 'Pair.Code!' }
+    const rows = encodeWebQr(buildPairingLink(info))!
+    expect(parsePairingLink(scanWebQr(raster(rows, -0.08, 0)))).toEqual(info)
   })
 
   it('电脑快捷地址只接受新网页来源，拒绝携带凭据和参数的链接', () => {
