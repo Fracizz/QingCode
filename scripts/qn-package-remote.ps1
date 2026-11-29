@@ -156,13 +156,15 @@ try {
   $betaHistory = Get-BetaHistory $packages
   if (!$base) {
     $manifestBase = ((Get-Content apps/desktop/package.json -Raw | ConvertFrom-Json).version -split '-')[0]
-    $base = @([version]$manifestBase; $betaHistory.Keys | ForEach-Object { [version]$_ }) |
+    # 0.2.0 是一次误用的基础版本。默认打包继续使用原来的 Next 版本线。
+    $archivedBases = $betaHistory.Keys | Where-Object { $_ -ne '0.2.0' }
+    $base = @([version]$manifestBase; $archivedBases | ForEach-Object { [version]$_ }) |
       Sort-Object -Descending | Select-Object -First 1
     $base = $base.ToString()
     $base = node ./scripts/qn-release-version.mjs base $base
     if ($LASTEXITCODE -ne 0) { throw 'Cannot determine the release version' }
   } elseif ($base -ne (node ./scripts/qn-release-version.mjs base $base) -or $LASTEXITCODE -ne 0) {
-    throw 'The release version must be 0.2.0 or later'
+    throw 'The release version must be 0.0.3 or later'
   }
   if ($channel -eq 'beta' -and $base -in $packages.Version) {
     if ($env:QN_PACKAGE_BASE_VERSION) { throw 'Choose a base version newer than the stable release' }

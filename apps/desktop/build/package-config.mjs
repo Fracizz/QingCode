@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { releaseBase } from '../../../scripts/qn-release-version.mjs'
+import { minimumReleaseBase, releaseBase } from '../../../scripts/qn-release-version.mjs'
 import { pruneReleaseVersions } from './release-retention.mjs'
 
 function readGitHubOrigin(projectDir) {
@@ -55,7 +55,7 @@ export default function packageConfig(
     throw new Error('QINGCODE_PACKAGE_BASE_VERSION 必须为 X.Y.Z')
   }
   if (baseVersion !== releaseBase(baseVersion)) {
-    throw new Error('QINGCODE_PACKAGE_BASE_VERSION 必须为 0.2.0 或更高版本')
+    throw new Error(`QINGCODE_PACKAGE_BASE_VERSION 必须为 ${minimumReleaseBase} 或更高版本`)
   }
   const previousBeta = baseVersion === manifestBase ? Number(sourceBeta ?? 0) : 0
   const outputRoot = join('..', '..', 'release')
