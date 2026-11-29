@@ -1,11 +1,11 @@
 import {
-  AGENT_CAPABILITIES, displayAsyncQuestionReply, formatQueuedMessageText, isSlashInput, parseAsyncQuestionReply, resolveAccessMode, sessionAccessOptions,
+  AGENT_CAPABILITIES, accessForBranch, displayAsyncQuestionReply, formatQueuedMessageText, isSlashInput, parseAsyncQuestionReply, resolveAccessMode, sessionAccessOptions,
   type SessionAccessSelection, t, translateMessage,
 } from '@qn/codex-client'
 import { CornerDownRight, GitBranch, ListOrdered, ListStart, MessageSquarePlus, MoreHorizontal, Pencil, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { UNCONFIRMED_QUEUED_SEND } from '../queuedSends'
-import { selectedAccessPreference, selectedQueuedSends, useApp, type QueuedThreadMode } from '../store'
+import { chatPathUntrusted, selectedAccessPreference, selectedQueuedSends, useApp, type QueuedThreadMode } from '../store'
 import { toast } from '../toast'
 import { MODE_ICONS } from './AccessModePicker'
 import { Badge, Button, Dialog, Note, SheetAction } from './ui'
@@ -18,6 +18,7 @@ const newChatActions = [
 export function QueuedMessages({ running, canSteer }: { running: boolean; canSteer: boolean }) {
   const queue = useApp(selectedQueuedSends)
   const accessPreference = useApp(selectedAccessPreference)
+  const untrusted = useApp(chatPathUntrusted)
   const globalAccessMode = useApp((state) => state.agentSettings?.globalAccessMode)
   const connected = useApp((state) => state.eventsConnected)
   const remove = useApp((state) => state.removeQueuedSend)
@@ -104,10 +105,11 @@ export function QueuedMessages({ running, canSteer }: { running: boolean; canSte
   const destinationTitle = continuing ? t('新对话继续') : t('新对话开始')
   const destinationError = moveError ?? (movingMessage?.error === UNCONFIRMED_QUEUED_SEND ? movingMessage.error : null)
   const accessOption = (selection?: SessionAccessSelection) => {
-    const mode = resolveAccessMode(agent, globalAccessMode, selection)
+    const mode = untrusted ? 'default' : resolveAccessMode(agent, globalAccessMode, selection)
     return mode !== 'default' ? sessionAccessOptions(agent).find((option) => option.mode === mode) : undefined
   }
   const accessLabel = (selection?: SessionAccessSelection) => accessOption(selection)?.label
+  const destinationAccess = accessForBranch(agent, globalAccessMode, accessPreference ?? 'inherit')
   const actionMessage = queue.find((item) => item.id === actionsFor)
   // 引导的条件：本轮运行中、可引导、且不是斜杠命令（命令只能作为独立一轮发送）。
   const steerable = (message: (typeof queue)[number]) => running && canSteer && !message.compact
@@ -220,7 +222,8 @@ export function QueuedMessages({ running, canSteer }: { running: boolean; canSte
             </p>
           ) : <Note message={t('这条消息已离开队列。')} />}
           {movingMessage && accessLabel(accessPreference ?? movingMessage.accessMode) !== accessLabel('inherit') && (
-            <Note message={accessPreference === 'plan' ? t('新对话沿用计划模式。') : t('新对话将继承权限总控。')} tone="warn" />
+            <Note message={destinationAccess === 'plan' ? t('新对话沿用计划模式。')
+              : destinationAccess === 'inherit' ? t('新对话将继承权限总控。') : t('新对话沿用原对话的访问模式。')} tone="warn" />
           )}
           {destinationError && <Note message={destinationError} tone="error" />}
           {!connected && <Note message={t('连接电脑后可发送。')} tone="warn" />}

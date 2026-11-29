@@ -1,4 +1,4 @@
-import { claudeQuotaBlocked, codexQuotaBlocked, resolveAccessMode, t, type AccessSelection, type SessionAccessMode, type SessionAccessSelection } from '@qn/codex-client'
+import { claudeQuotaBlocked, codexQuotaBlocked, isPathUntrusted, resolveAccessMode, t, type AccessSelection, type SessionAccessMode, type SessionAccessSelection } from '@qn/codex-client'
 import { accessPreferenceKey, accessSelectionOf, type AccessAddress, type AccessPref } from '../accessPrefs'
 import { sessionKey } from '../agents'
 import { prefsFor, type ModelPrefs } from '../models'
@@ -60,11 +60,27 @@ export function selectedPlanReturn(state: AppState): AccessSelection {
   return typeof pref === 'object' ? pref.back : 'inherit'
 }
 
+export function chatPathUntrusted(state: AppState, address = selectedSendAddress(state)): boolean {
+  if (!address || address.targetId !== state.selectedTargetId) return false
+  const { targetId, agent, threadId } = address
+  const thread = state.threads.find((item) => item.agent === agent && item.id === threadId)
+  const selected = targetId === state.selectedTargetId && threadId === state.selectedThreadId
+  const cwd = thread?.cwd || (selected ? currentCwd(state) : '')
+  return isPathUntrusted(state.projects.filter((item) => item.targetId === targetId && item.trusted === false)
+    .map((item) => item.path), cwd)
+}
+
 export function selectedAccessMode(state: AppState): SessionAccessMode {
+  if (chatPathUntrusted(state)) return 'default'
   return resolveAccessMode(state.selectedAgent, state.agentSettings?.globalAccessMode, selectedAccessPreference(state))
 }
 
-export function mobileTurnAccess(state: AppState, agent: AgentKind, selection: SessionAccessSelection = 'inherit'): MobileTurnAccess {
+export function mobileTurnAccess(
+  state: AppState, agent: AgentKind, selection: SessionAccessSelection = 'inherit', address?: SendAddress,
+): MobileTurnAccess {
+  if (agent !== 'pi' && !state.legacyAgentSettings && chatPathUntrusted(state, address)) {
+    return { accessMode: 'default', inheritAccess: false }
+  }
   const globalMode = state.agentSettings?.globalAccessMode
   const accessMode = resolveAccessMode(agent, globalMode, selection)
   const managed = agent !== 'pi' && ((selection === 'inherit' && globalMode !== undefined)

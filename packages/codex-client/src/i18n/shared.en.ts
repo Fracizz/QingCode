@@ -1,5 +1,8 @@
 // 键为中文原文，值为英文。
 export default {
+  '历史已回退，修改后的消息已放入队列': 'History was rewound. The edited message is in its queue',
+  '历史回退结果未确认，请核对对话后再继续': 'History rewind was not confirmed. Check the chat before resuming',
+  '新对话沿用原对话的访问模式。': 'The new chat keeps the original chat’s access mode.',
   // 访问权限
   '请求批准': 'Ask for approval',
   '按 Agent 自身配置，需要时询问你': "Follows the Agent's own settings and asks you when needed",

@@ -105,7 +105,7 @@
   color: var(--color-qn-accent);
 }
 
-.qn-composer:focus-within {
+:where(:root:not([data-qn-pointer-focus])) .qn-composer:has(.qn-textarea:focus-visible) {
   box-shadow: 0 8px 30px var(--qn-composer-shadow-focus);
 }
 

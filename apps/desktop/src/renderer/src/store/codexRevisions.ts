@@ -1,6 +1,6 @@
 import {
   AGENT_CAPABILITIES, branchPoint, forkThread, loadRecentThreadHistory, loadThread, openThreadHistory,
-  prependThreadHistory, readThreadHistoryPage, setThreadName, startThread, t, turnOpeningMessages,
+  prependThreadHistory, readThreadHistoryPage, revisionOutcomeUnconfirmed, setThreadName, startThread, t, turnOpeningMessages,
   userItemFromInput, type UserInput,
 } from '@qn/codex-client'
 import { friendlyError } from '../lib/errors'
@@ -8,7 +8,7 @@ import { sessionKey } from '../lib/agents'
 import { useSettings } from '../features/settings/settingsStore'
 import { adaptTurnInput } from '../features/composer/agentInput'
 import { turnInputSizeProblem } from '../features/composer/images'
-import { branchAccessSelection, rememberAccessMode } from '../features/access/accessModel'
+import { inheritBranchAccess } from '../features/access/accessModel'
 import { overridesFor, prefsFor, useModels } from './models'
 import { markThreadUnread } from './unreadSync'
 import {
@@ -50,6 +50,7 @@ export function createCodexRevision({ get, set }: CodexStore, {
     const pendingUser = userItemFromInput(globalThis.crypto.randomUUID(), input)
     const view = () => get().sessions[session.key]?.state.threads[threadId]
     let branch: ChatAddress | null = null
+    let submitted = false
     submitting.add(key)
     try {
       let point = branchPoint(view(), itemId)
@@ -71,11 +72,7 @@ export function createCodexRevision({ get, set }: CodexStore, {
       submitting.add(pendingSendKey(branch))
       patchSession(session.key, (value) => ({ ...value, state: loadThread(value.state, thread) }))
       useModels.getState().rememberThreadPrefs(targetId, agent, thread.id, prefs)
-      const access = branchAccessSelection(get().access, chat, useSettings.getState().settings.general.globalAccessMode)
-      if (access !== 'inherit') {
-        const address = branch
-        set((state) => ({ access: rememberAccessMode(state.access, address, access) }))
-      }
+      set((state) => ({ access: inheritBranchAccess(state.access, chat, thread.id, useSettings.getState().settings.general.globalAccessMode) }))
       // 分支会复制原标题，自动加 (n) 后缀区分；改名失败不影响发送。
       const title = point.kind === 'turn' ? forkedThreadTitle(get(), targetId, agent, threadId) : null
       if (title) await setThreadName(session.rpc, thread.id, title).catch(() => undefined)
@@ -94,6 +91,7 @@ export function createCodexRevision({ get, set }: CodexStore, {
           notice: point.kind === 'turn' ? t('已从上一轮分出新对话发送，原对话保留') : t('已开新对话发送，原对话保留'),
         })
       }
+      submitted = true
       await startTurn(session, thread.id, input, overrides, pendingUser)
       return true
     } catch (error) {
@@ -104,11 +102,12 @@ export function createCodexRevision({ get, set }: CodexStore, {
       }
       // 新会话已经建好：消息留在它的队列里，由用户确认后再发。
       removePendingUser(session.key, [branch.threadId], pendingUser.id)
-      const failed = t('新对话已创建但消息未发送，修改后的消息已放入队列')
+      const failed = submitted && revisionOutcomeUnconfirmed(error) ? t('上次发送结果未确认，请核对对话后再继续')
+        : t('新对话已创建但消息未发送，修改后的消息已放入队列')
       const id = nextQueueId()
       updatePending(branch, (list) => [{ id, ...message, error: failed }, ...list])
       const address = branch
-      set((state) => failureFor(state, address, t('新对话已创建但消息未发送。{message}', { message: detail })))
+      set((state) => failureFor(state, address, `${failed} · ${detail}`))
       return false
     } finally {
       submitting.delete(key)
@@ -168,11 +167,14 @@ export function createCodexRevision({ get, set }: CodexStore, {
     if (!revert) return resendInBranch(chat, session, itemId, input, { isCurrent, isSessionCurrent, report })
     const overrides = overridesFor(targetId, agent, threadId)
     const pendingUser = userItemFromInput(globalThis.crypto.randomUUID(), input)
+    let revertRequested = false
     let reverted = false
+    let submitted = false
     submitting.add(key)
     try {
       // 与 Codex app 一致：在原会话里删掉这条消息所在轮次及之后的历史，再发送修改后的内容。
       // thread/revert 只改对话历史，不回退文件改动。
+      revertRequested = true
       const result = await session.rpc.request('thread/revert', { threadId, beforeTurnId: turn.id })
       if (result?.thread?.id !== threadId) throw new Error(t('返回的对话与所选对话不一致，请重试'))
       reverted = true
@@ -186,7 +188,9 @@ export function createCodexRevision({ get, set }: CodexStore, {
         const base = cleared ? { threads: { ...value.state.threads, [threadId]: cleared } } : value.state
         return { ...value, state: loadRecentThreadHistory(base, history.thread, history.earlier, cleared) }
       })
+      if (!isCurrent()) throw new Error(t('对话已切换，请重新打开后发送'))
       addPendingUser(session.key, threadId, pendingUser)
+      submitted = true
       await startTurn(session, threadId, input, overrides, pendingUser)
       if (isCurrent()) markThreadUnread(targetId, agent, threadId, false)
       refreshThreadListsFor(targetId, agent, threadId, history.thread.cwd || undefined)
@@ -194,6 +198,14 @@ export function createCodexRevision({ get, set }: CodexStore, {
     } catch (error) {
       removePendingUser(session.key, [threadId], pendingUser.id)
       const message = friendlyError(error, t('发送修订失败'))
+      const revertUnconfirmed = revertRequested && !reverted && revisionOutcomeUnconfirmed(error)
+      if (reverted || revertUnconfirmed) {
+        const text = input.find((item) => item.type === 'text')?.text ?? ''
+        const reason = revertUnconfirmed ? t('历史回退结果未确认，请核对对话后再继续')
+          : submitted && revisionOutcomeUnconfirmed(error) ? t('上次发送结果未确认，请核对对话后再继续')
+            : t('历史已回退，修改后的消息已放入队列')
+        updatePending(chat, (list) => [{ id: nextQueueId(), text, input, overrides, error: reason }, ...list])
+      }
       report(reverted ? t('历史已回退，但修改后的消息未确认发送成功。{message}', { message }) : message)
       return false
     } finally {

@@ -171,15 +171,17 @@ export function forwardRpcParams(body: JsonRecord, method: string): unknown {
   if (method === 'codex.send') {
     const next: JsonRecord = isRecord(params) ? { ...params } : {}
     if (agent && !hasOwn(next, 'agent')) next.agent = agent
-    if (isRecord(next.msg) && next.msg.method === 'turn/start' && isRecord(next.msg.params)) {
-      // 手机通过独立入口提交模式，由网关生成 Agent 权限字段。
-      const input = { ...next.msg.params }
-      delete input.claudePermissionMode
-      delete input.qingcodeAccessOverride
-      delete input.approvalPolicy
-      delete input.approvalsReviewer
-      delete input.sandboxPolicy
-      next.msg = { ...next.msg, params: input }
+    if (isRecord(next.msg) && isRecord(next.msg.params)) {
+      const { method: inner } = next.msg
+      const turn = inner === 'turn/start'
+      if (turn || inner === 'thread/start' || inner === 'thread/resume' || inner === 'thread/fork') {
+        // 每轮权限由网关决定，会话创建和恢复也沿用 Agent 的默认配置。
+        const input = { ...next.msg.params }
+        for (const key of ['claudePermissionMode', 'qingcodeAccessOverride', 'approvalPolicy',
+          'approvalsReviewer', 'sandboxPolicy', 'sandbox', 'config']) delete input[key]
+        if (turn) delete input.cwd
+        next.msg = { ...next.msg, params: input }
+      }
     }
     return next
   }
@@ -196,13 +198,13 @@ export function forwardRpcParams(body: JsonRecord, method: string): unknown {
   return params ?? {}
 }
 
-export function mobileTurnParams(params: unknown, settings?: unknown): JsonRecord {
+export function mobileTurnParams(params: unknown, settings?: unknown, forceDefault = false): JsonRecord {
   if (!isRecord(params) || typeof params.targetId !== 'string' || !isAgentKind(params.agent) ||
       !isRecord(params.msg) || params.msg.method !== 'turn/start' || typeof params.msg.id !== 'string' ||
       !isRecord(params.msg.params)) {
     throw new RouterError('invalid_params', '访问模式发送参数无效')
   }
-  if (params.inheritAccess === true) {
+  if (!forceDefault && params.inheritAccess === true) {
     if (resolveAccessMode(params.agent, mobileGlobalAccess(settings)) !== params.accessMode) {
       throw new RouterError('access_mode_changed', '权限总控已更新，请检查当前访问模式后重试')
     }
@@ -221,7 +223,7 @@ export function mobileTurnParams(params: unknown, settings?: unknown): JsonRecor
       id: params.msg.id,
       method: 'turn/start',
       params: {
-        threadId, input, ...access,
+        threadId, input, ...(forceDefault ? null : access),
         ...(typeof clientUserMessageId === 'string' ? { clientUserMessageId } : {}),
         ...(typeof model === 'string' ? { model } : {}),
         ...(typeof effort === 'string' ? { effort } : {}),

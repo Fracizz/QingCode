@@ -4,11 +4,93 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { readChatFont, saveChatFont } from '../chatFont'
+import { useMobilePreferences } from '../mobilePreferences'
 import { type AgentSession, useApp } from '../store'
 import { clearToasts, useToasts } from '../toast'
 import { MobileCodexTransport } from '../transport'
 import { closeTopSheet } from '../workspace'
 import { ChatPage } from './ChatPage'
+
+it('宽屏左栏拖动时限制宽度，松手保存，窄屏继续使用抽屉', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  let wide = true
+  let change: (() => void) | undefined
+  vi.stubGlobal('matchMedia', () => ({
+    get matches() { return wide },
+    addEventListener: (_: string, callback: () => void) => { change = callback },
+    removeEventListener: () => {},
+  }))
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const preferences = useMobilePreferences.getState()
+  const storageKey = 'qn.mobile.preferences'
+  const saved = localStorage.getItem(storageKey)
+  const layout = () => host.querySelector<HTMLElement>('.qn-chat-layout')!
+  const handle = () => host.querySelector<HTMLElement>('[role="separator"]')!
+  const width = () => layout().style.getPropertyValue('--qn-chat-sidebar-width')
+  const preview = () => layout().style.getPropertyValue('--qn-chat-sidebar-preview-width')
+  const pointer = (type: string, clientX: number, pointerId = 1) => act(() => {
+    handle().dispatchEvent(Object.assign(new MouseEvent(type, { bubbles: true, cancelable: true, clientX }), { pointerId }))
+  })
+  const key = (value: string) => act(() => handle().dispatchEvent(
+    new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: value }),
+  ))
+  try {
+    useMobilePreferences.setState({ chatSidebarWidth: 300 })
+    await act(() => root.render(<ChatPage />))
+    handle().setPointerCapture = vi.fn()
+    expect(width()).toBe('300px')
+    expect(handle().getAttribute('aria-controls')).toBe('qn-chat-session-sidebar')
+
+    await pointer('pointerdown', 300)
+    await pointer('pointermove', 100)
+    expect(preview()).toBe('240px')
+    expect(width()).toBe('300px')
+    await pointer('pointermove', 900, 2)
+    expect(preview()).toBe('240px')
+    await pointer('pointermove', 900)
+    expect(preview()).toBe('400px')
+    await pointer('pointerup', 900)
+    expect(preview()).toBe('')
+    expect(width()).toBe('400px')
+    expect(JSON.parse(localStorage.getItem(storageKey)!)).toMatchObject({ chatSidebarWidth: 400 })
+
+    await pointer('pointerdown', 400)
+    await pointer('pointermove', 350)
+    expect(preview()).toBe('350px')
+    await pointer('pointercancel', 350)
+    expect(preview()).toBe('')
+    expect(width()).toBe('400px')
+
+    await key('ArrowLeft')
+    expect(width()).toBe('390px')
+    await key('Home')
+    expect(width()).toBe('240px')
+    await key('Enter')
+    expect(width()).toBe('300px')
+    await key('End')
+    await pointer('pointerdown', 400)
+    await pointer('pointermove', 360)
+    expect(preview()).toBe('360px')
+
+    await act(() => { wide = false; change?.() })
+    expect(handle()).toBeNull()
+    expect(width()).toBe('')
+    expect(preview()).toBe('')
+    expect(host.querySelector('[aria-label="切换对话"]')).not.toBeNull()
+    await act(() => { wide = true; change?.() })
+    expect(width()).toBe('400px')
+    expect(handle().getAttribute('aria-valuenow')).toBe('400')
+  } finally {
+    await act(() => root.unmount())
+    useMobilePreferences.setState(preferences)
+    if (saved === null) localStorage.removeItem(storageKey)
+    else localStorage.setItem(storageKey, saved)
+    host.remove()
+    vi.unstubAllGlobals()
+  }
+})
 
 it('对话使用保存的字号，双指张合不会改变字号', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)

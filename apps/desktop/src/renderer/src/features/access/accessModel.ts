@@ -1,5 +1,5 @@
 import {
-  resolveAccessMode, sessionAccessOptions,
+  accessForBranch, resolveAccessMode, sessionAccessOptions,
   type AccessSelection, type GlobalAccessMode, type SessionAccessMode, type SessionAccessSelection,
 } from '@qn/codex-client'
 import type { AgentKind } from '../../../../shared/backendApi'
@@ -71,20 +71,22 @@ export function leavePlanMode(memory: AccessMemory, address: AccessAddress): Acc
   return rememberAccessMode(memory, address, planReturnSelection(memory, address))
 }
 
-const PERMISSIVENESS: Record<SessionAccessMode, number> = { plan: 0, default: 1, auto: 2, fullAccess: 3 }
-
-/**
- * 分支出的新会话按总控运行，不带走单独提升的权限；
- * 原会话比总控更严格时保留原选择，避免换了会话反而放宽。
- */
 export function branchAccessSelection(
   memory: AccessMemory,
   source: AccessAddress,
   globalMode?: GlobalAccessMode,
 ): SessionAccessSelection {
-  const inherited = resolveAccessMode(source.agent, globalMode)
-  return PERMISSIVENESS[getAccessMode(memory, source, globalMode)] < PERMISSIVENESS[inherited]
-    ? getAccessSelection(memory, source) : 'inherit'
+  return accessForBranch(source.agent, globalMode, getAccessSelection(memory, source))
+}
+
+/** 计划获批后的返回档位也应用同一条分支权限规则。 */
+export function inheritBranchAccess(
+  memory: AccessMemory, source: AccessAddress, threadId: string, globalMode?: GlobalAccessMode,
+): AccessMemory {
+  const access = branchAccessSelection(memory, source, globalMode)
+  if (access === 'inherit') return memory
+  const back = accessForBranch(source.agent, globalMode, planReturnSelection(memory, source))
+  return rememberAccessMode(memory, { ...source, threadId }, access, back)
 }
 
 export function resetDraftAccess(memory: AccessMemory): AccessMemory {

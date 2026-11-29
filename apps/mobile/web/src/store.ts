@@ -1,5 +1,6 @@
 // 手机端全局状态：连接、目标、项目、会话（按目标 + Agent）、对话、模型、文件查看、额度与事件流。IO 全部经 Gateway 注入。
 import {
+  accessForBranch,
   applyBackgroundTaskList,
   applyEarlierPlan,
   applyNotification,
@@ -27,6 +28,7 @@ import {
   readQuotaActivity,
   readThreadHistoryPage,
   resolveServerRequest,
+  retainDraftAttachments,
   sessionAccessOptions,
   setThreadName,
   startThread,
@@ -133,7 +135,7 @@ import type {
   TargetStateEvent,
 } from './types'
 import type { MobileServerCall } from '@qn/codex-client'
-import { accessPreference, activeConnection, currentCwd, modelPrefsOf, selectedSendAddress, sendKey, storedAccess, type SendAddress } from './store/chatState'
+import { accessPreference, activeConnection, chatPathUntrusted, currentCwd, modelPrefsOf, selectedSendAddress, sendKey, storedAccess, type SendAddress } from './store/chatState'
 import { createSendQueue, type SendActions } from './store/sendQueue'
 import { connectSavedTarget, createAgentSessions, isTargetDisconnected, type AgentSessionActions } from './store/agentSessions'
 import { createDesktopConnection, STORAGE_ACTIVE, STORAGE_CONNECTIONS, type DesktopConnectionActions, type FormState } from './store/desktopConnection'
@@ -145,7 +147,7 @@ export type { DiffRequest, ViewerState } from './store/fileViewer'
 export type { RateLimitEntry } from './store/quota'
 export type { QueuedThreadMode } from './store/sendQueue'
 export {
-  currentCwd, displayedAccessMode, modelPrefsOf, selectedAccessMode, selectedAccessPreference, selectedCompactionBlockedReason,
+  chatPathUntrusted, currentCwd, displayedAccessMode, modelPrefsOf, selectedAccessMode, selectedAccessPreference, selectedCompactionBlockedReason,
   selectedCompactionStarting, selectedPendingSteers, selectedPlanReturn, selectedQueuedSends,
 } from './store/chatState'
 
@@ -763,13 +765,20 @@ export const useApp = create<AppState>((set, get, api) => {
     leavePlan(address)
   }
 
-  /** 计划模式下分出的新会话沿用计划模式，避免换了会话就按总控直接执行；items 为新会话继承到的历史。 */
-  const carryPlanMode = (source: SendAddress, threadId: string, items: readonly ItemView[] | undefined): SessionAccessSelection | undefined => {
-    const connection = get().connections.find((item) => item.id === source.desktopId)
-    if (!connection || accessPreference(get(), source) !== 'plan') return undefined
+  /** 分支不继承单独提升的权限，并记录从历史继承来的计划批准。 */
+  const rememberBranchAccess = (source: SendAddress, threadId: string, items: readonly ItemView[] | undefined): SessionAccessSelection => {
+    const state = get()
+    const connection = state.connections.find((item) => item.id === source.desktopId)
+    if (!connection) return 'inherit'
+    const previous = storedAccess(state, source)
+    const global = state.agentSettings?.globalAccessMode
+    const mode = accessForBranch(source.agent, global, accessPreference(state, source) ?? 'inherit')
+    if (mode === 'inherit') return mode
     const key = accessPreferenceKey({ ...source, threadId }, connection.fp)
-    saveAccessPrefs(selectAccess(get().threadAccessModes, key, 'plan', latestPlanExit(items)))
-    return 'plan'
+    const back = typeof previous === 'object' ? accessForBranch(source.agent, global, previous.back) : 'inherit'
+    const prefs = mode === 'plan' ? { ...state.threadAccessModes, [key]: back } : state.threadAccessModes
+    saveAccessPrefs(selectAccess(prefs, key, mode, latestPlanExit(items)))
+    return mode
   }
 
   const readBackgroundTasks = async (session: AgentSession, threadId: string): Promise<void> => {
@@ -1099,7 +1108,7 @@ export const useApp = create<AppState>((set, get, api) => {
     flushDeltas: (key) => deltaBuffers.get(key)?.flush(key),
     turnCompleted: (session, turnId) => completedTurns.get(session.transport)?.has(turnId) === true,
     isArchived,
-    carryPlanMode,
+    rememberBranchAccess,
     rememberFreshThread: (key, cwd) => { freshThreads.set(key, cwd) },
     rememberLocalThread,
     rememberSentModelPrefs,
@@ -1932,16 +1941,19 @@ export const useApp = create<AppState>((set, get, api) => {
       return 'native'
     },
 
-    setDraftText: (text, images = get().draftImages) => {
-      const key = currentDraftKey()
-      if (key) saveDraft(key, { text, images, annotations: get().annotations })
+    setDraftText: (text, images) => {
+      const state = get()
+      const key = currentDraftKey(state)
+      if (key) saveDraft(key, { text,
+        images: retainDraftAttachments(state.draftText, text, images ?? state.draftImages),
+        annotations: state.annotations })
     },
 
     setAccessMode: (mode) => {
       const state = get()
       const address = selectedSendAddress(state)
       const connection = activeConnection(state)
-      if (!address || !connection || !state.eventsConnected || state.page !== 'chat' || state.sending) return
+      if (!address || !connection || !state.eventsConnected || state.page !== 'chat' || state.sending || chatPathUntrusted(state, address)) return
       const { targetId, agent, threadId } = address
       const key = sessionKey(targetId, agent)
       const threadKey = sendKey(address)
@@ -1992,12 +2004,15 @@ export const useApp = create<AppState>((set, get, api) => {
       const session = await conversationSession(targetId, agent, epoch)
       if (navigation !== navigationEpoch || epoch !== desktopConnection.desktopEpoch) return false
       // 历史由 openThread 重新读取，分支回包不带轮次，避免长会话超出手机的回包上限。
+      const prefs = modelPrefsOf(source, targetId, agent, threadId)
       const result = await session.rpc.request('thread/fork', { threadId, ...(lastTurnId ? { lastTurnId } : {}), excludeTurns: true })
       if (navigation !== navigationEpoch || epoch !== desktopConnection.desktopEpoch) return false
+      if (!result.thread?.id || result.thread.id === threadId) throw new Error(t('创建分支失败'))
       const opened = await get().openThread(result.thread.id, agent)
       if (epoch === desktopConnection.desktopEpoch) {
+        get().rememberThreadPrefs(targetId, agent, result.thread.id, { ...prefs, seen: undefined })
         // 读到分支历史后再记，继承来的批准记录不会被当成本次批准。
-        carryPlanMode(address, result.thread.id, get().sessions[session.key]?.state.threads[result.thread.id]?.items)
+        rememberBranchAccess(address, result.thread.id, get().sessions[session.key]?.state.threads[result.thread.id]?.items)
       }
       if (epoch === desktopConnection.desktopEpoch && get().selectedTargetId === targetId) void get().refreshThreads({ skipFailed: true })
       return opened

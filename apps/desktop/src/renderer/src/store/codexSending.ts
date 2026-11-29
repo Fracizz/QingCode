@@ -13,7 +13,7 @@ import { useRateLimits } from './rateLimits'
 import { adaptTurnInput } from '../features/composer/agentInput'
 import { turnInputSizeProblem } from '../features/composer/images'
 import {
-  getAccessSelection, planReturnSelection, rememberAccessMode, resetDraftAccess,
+  getAccessSelection, inheritBranchAccess, planReturnSelection, rememberAccessMode, resetDraftAccess,
 } from '../features/access/accessModel'
 import { overridesFor, prefsFor, useModels } from './models'
 import {
@@ -644,7 +644,9 @@ export function createCodexSending({ get, set }: CodexStore, {
         } else if (token === threadNavigationToken() && isMainChat(get(), chat)) {
           set({ currentThreadId: threadId, error: null })
         }
-        // 新会话不继承原会话的单独授权，按权限总控发送。
+        if (branching || mode === 'start') {
+          set((state) => ({ access: inheritBranchAccess(state.access, chat, threadId, useSettings.getState().settings.general.globalAccessMode) }))
+        }
         await startTurn(session, threadId, item.input, item.overrides, pendingUser)
         updatePending(chat, (list) => list.filter((entry) => entry.id !== id))
         return true

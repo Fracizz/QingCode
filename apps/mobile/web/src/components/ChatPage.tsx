@@ -6,12 +6,14 @@ import { readChatFont } from '../chatFont'
 import { dismissToast, toast } from '../toast'
 import { copyWithFeedback } from '../clipboard'
 import { prefsFor, resolveSelection } from '../models'
-import { currentCwd, displayedAccessMode, selectedAccessMode, selectedPendingSteers, selectedAccessPreference, selectedCompactionBlockedReason, selectedCompactionStarting, selectedPlanReturn, selectedQueuedSends, useApp } from '../store'
+import { useMobilePreferences } from '../mobilePreferences'
+import { chatPathUntrusted, currentCwd, displayedAccessMode, selectedAccessMode, selectedPendingSteers, selectedAccessPreference, selectedCompactionBlockedReason, selectedCompactionStarting, selectedPlanReturn, selectedQueuedSends, useApp } from '../store'
 import { chatTimeline, replyPhase } from '../chatGroups'
 import { friendlyError } from '../state'
 import { changeThreadPreference, threadPreferenceKey, useWorkspacePreferences } from '../workspace'
 import { AccessModePicker, NoApprovalNotice } from './AccessModePicker'
 import { ChatTranscript } from './ChatTranscript'
+import { ChatSidebarResizeHandle } from './ChatSidebarResizeHandle'
 import { Composer } from './Composer'
 import { ContextUsage } from './ContextUsage'
 import { FileActionsContext, MessageItem, type FileActions } from './MessageItem'
@@ -45,6 +47,7 @@ function isWideChat() {
 
 export function ChatPage() {
   const wide = useSyncExternalStore(subscribeToChatWidth, isWideChat)
+  const sidebarWidth = useMobilePreferences((s) => s.chatSidebarWidth)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const layout = useRef<HTMLDivElement>(null)
   const closeDrawer = () => setDrawerOpen(false)
@@ -55,8 +58,10 @@ export function ChatPage() {
   useEffect(() => { if (wide) setDrawerOpen(false) }, [wide])
 
   return (
-    <div ref={layout} className="qn-chat-layout" data-wide={wide}>
+    <div ref={layout} className="qn-chat-layout" data-wide={wide}
+      style={wide ? { '--qn-chat-sidebar-width': `${sidebarWidth}px` } as CSSProperties : undefined}>
       {(wide || drawerOpen) && <SessionSwitcher sidebar={wide} onClose={closeDrawer} />}
+      {wide && <ChatSidebarResizeHandle layout={layout} width={sidebarWidth} />}
       <div className="qn-chat-main">
         <ChatConversation wide={wide} drawerOpen={drawerOpen} switchSession={switchSession} />
       </div>
@@ -83,6 +88,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   // accessMode 是本轮实际生效的档位；选择器显示已选档位（运行中修改时下一轮才生效）。
   const accessMode = useApp(displayedAccessMode)
   const nextAccessMode = useApp(selectedAccessMode)
+  const untrusted = useApp(chatPathUntrusted)
   const accessSelection = useApp(selectedAccessPreference) ?? 'inherit'
   const inheritedAccessMode = useApp((s) => s.agentSettings || s.legacyAgentSettings
     ? resolveAccessMode(s.selectedAgent, s.agentSettings?.globalAccessMode) : undefined)
@@ -550,11 +556,11 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
             <>
               {selectedAgent === 'pi' && <NoApprovalNotice />}
               {selectedTargetId && selectedThreadId && selectedAgent !== 'pi' && (
-                <AccessModePicker key={chatKey} agent={selectedAgent} mode={accessSelection} effectiveMode={nextAccessMode}
+                <AccessModePicker key={chatKey} agent={selectedAgent} mode={untrusted ? 'default' : accessSelection} effectiveMode={nextAccessMode}
                   inheritedMode={inheritedAccessMode}
                   supported={session?.accessSupported === true}
                   // 运行中也可修改：手机网关在每轮发送时读取访问模式，当前这一轮不受影响。
-                  disabled={!eventsConnected || !session?.opened || sending || compacting}
+                  untrusted={untrusted} disabled={!eventsConnected || !session?.opened || sending || compacting}
                   deferred={running}
                   onChange={setAccessMode} />
               )}

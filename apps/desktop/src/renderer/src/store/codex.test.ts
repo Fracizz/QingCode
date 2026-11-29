@@ -135,12 +135,15 @@ describe('发送修订', () => {
     expect(viewItems(chat.threadId).map((item) => item.kind === 'user' && item.text)).toEqual(['保留的历史', '修订内容'])
   })
 
-  it('回退后发送失败时提示历史已回退，并移除待发送消息', async () => {
+  it('回退后发送失败时把修改留在待发队列，并移除发送中的气泡', async () => {
     fakeRevert({ error: { code: -32603, message: '发送失败' } })
 
     expect(await useCodex.getState().sendRevision(chat, 'original-message', input)).toBe(false)
     expect(useCodex.getState().error).toEqual(expect.stringContaining('历史已回退'))
     expect(viewItems(chat.threadId).map((item) => item.id)).toEqual(['prior-message'])
+    expect(Object.values(useCodex.getState().pendingSends).flat()).toMatchObject([{
+      text: '修订内容', input, error: '历史已回退，修改后的消息已放入队列',
+    }])
   })
 
   it('轮次运行中不回退历史', async () => {

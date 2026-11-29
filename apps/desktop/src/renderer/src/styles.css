@@ -28,7 +28,7 @@
   /* 表单字段、搜索框和复选框外框与所在表面的对比度至少为 3:1。 */
   --color-qn-outline: #7a7a7a;
   --color-qn-outline-hover: #929292;
-  /* 对话输入框靠底色和投影分层，聚焦时显示轮廓。 */
+  /* 对话输入框靠底色和投影分层，键盘导航时显示聚焦轮廓。 */
   --color-qn-composer: #212226;
   --color-qn-composer-control: #3e3f43;
   --color-qn-composer-stop: color-mix(in srgb, var(--color-qn-danger) 48%, var(--color-qn-composer));
@@ -308,13 +308,17 @@ button:disabled {
     outline-offset: 2px;
   }
 
+  :where(:root[data-qn-pointer-focus]) :is(input:not([type="checkbox"], [type="radio"]), textarea):focus {
+    outline: none;
+  }
+
   .qn-composer-surface {
     border-radius: var(--radius-xl);
     background: var(--color-qn-composer);
     box-shadow: var(--qn-composer-shadow);
   }
 
-  .qn-composer-surface:has(textarea:focus-visible) {
+  :where(:root:not([data-qn-pointer-focus])) .qn-composer-surface:has(textarea:focus-visible) {
     outline: 2px solid var(--color-qn-outline-hover);
     outline-offset: 2px;
   }
@@ -396,7 +400,12 @@ button:disabled {
     border-color: var(--color-qn-outline-hover);
   }
 
-  .qn-input:focus {
+  .qn-message-edit {
+    border-color: var(--color-qn-outline);
+  }
+
+  :where(:root:not([data-qn-pointer-focus])) .qn-input:focus-visible,
+  :where(:root:not([data-qn-pointer-focus])) .qn-message-edit:has(textarea:focus-visible) {
     border-color: var(--color-qn-outline-hover);
   }
 

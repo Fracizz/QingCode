@@ -1,7 +1,6 @@
 import { t } from '@qn/codex-client'
 import { ChartColumn, Check, ChevronDown, ChevronRight, Cloud, Ellipsis, Folder, MessageCircleMore, Monitor, Pin, RotateCw } from 'lucide-react'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { useMobilePreferences } from '../mobilePreferences'
 import { pageName } from '../names'
 import { useApp } from '../store'
 import { toast } from '../toast'
@@ -16,7 +15,6 @@ import {
   pinnedFirst,
   placeWorkspaceGroup,
   placeWorkspaceProject,
-  placeWorkspaceThread,
   setWorkspaceActivityPriority,
   displayPath,
   showWorkspaceProject,
@@ -26,7 +24,6 @@ import {
   visibleWorkspaceThreads,
   workspaceGroupKey,
   workspaceProjectKey,
-  workspaceThreadKey,
   type WorkspaceTab,
   type WorkspaceThread,
   toggleProjectCollapse,
@@ -38,7 +35,7 @@ import { PullToRefresh } from './PullToRefresh'
 import { SearchField } from './SearchField'
 import { SortableList } from './SortableList'
 import { ThreadListToggle } from './ThreadListToggle'
-import { WorkspaceThreadRow } from './WorkspaceThreadRow'
+import { ProjectThreadCount, WorkspaceThreadList } from './WorkspaceThreadList'
 
 export { WorkspaceThreadRow } from './WorkspaceThreadRow'
 
@@ -99,14 +96,14 @@ export function WorkspaceNav({ onScrollTop }: { onScrollTop: () => void }) {
   )
 }
 
-export function ProjectOrigin({ target }: { target?: Target }) {
+function ProjectOrigin({ target }: { target?: Target }) {
   const name = target?.kind === 'ssh' ? t('远端 · {name}', { name: target.name })
     : target?.kind === 'direct' ? t('直连 · {name}', { name: target.name }) : target?.name ?? t('目标已移除')
   return <span className="qn-origin" title={target?.kind === 'local' ? undefined : target?.host}>{name}</span>
 }
 
 /** 会话分组标题里的来源小标签（rust 版样式）：远端与直连带上主机地址，同名项目也能分清在哪台机器。远端靠颜色区分，只显示地址。 */
-function SourceTag({ target }: { target?: Target }) {
+export function ProjectSourceTag({ target }: { target?: Target }) {
   if (!target) return <span className="qn-source-tag">{t('目标已移除')}</span>
   const label = target.kind === 'ssh' ? target.host
     : target.kind === 'direct' ? t('直连 · {host}', { host: target.host }) : t('本机')
@@ -171,37 +168,6 @@ export function WorkspaceProjectRow({ project, target, onOpen, sortable = false 
       </button>
       {target && <NewSessionButton project={project} iconOnly className="qn-list-action qn-new-session" />}
       <ProjectTools project={project} compact sortable={sortable} />
-    </div>
-  )
-}
-
-function WorkspaceThreadList({ project, threads, searching, onOpen }: {
-  project: Project
-  threads: WorkspaceThread[]
-  searching: boolean
-  onOpen: (thread: WorkspaceThread) => void
-}) {
-  const desktopId = useApp((s) => s.activeId)
-  const previewCount = useMobilePreferences((state) => state.sessionPreviewCount)
-  const [expanded, setExpanded] = useState(false)
-  const shown = searching || expanded ? threads : threads.slice(0, previewCount)
-  const remaining = threads.length - previewCount
-  const label = expanded ? t('收起') : t('显示更多（{count} 条）', { count: remaining })
-
-  return (
-    <div className="qn-list-group qn-list-plain">
-      {/* 长按拖动排序；收起时只排前几条，序号与完整列表一致，保存时按完整列表算。 */}
-      <SortableList items={shown} itemKey={workspaceThreadKey} disabled={searching || !desktopId} className=""
-        label={t('{name} 的对话', { name: project.name })}
-        onMove={(from, to) => { if (desktopId) placeWorkspaceThread(desktopId, project, threads, from, to) }}>
-        {(thread) => <WorkspaceThreadRow thread={thread} onOpen={() => onOpen(thread)} />}
-      </SortableList>
-      {!searching && remaining > 0 && (
-        <button type="button" className="qn-session-more qn-pressable" aria-label={`${label} · ${project.name}`}
-          aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>
-          {label}<ChevronDown size={16} aria-hidden />
-        </button>
-      )}
     </div>
   )
 }
@@ -371,22 +337,11 @@ export function WorkspaceHome() {
                               && <Pin size={13} className="shrink-0 text-qn-muted" aria-label={t('已置顶')} />}
                           </div>
                           <div id={detailsId} className="qn-group-title-details">
-                            <SourceTag target={target} />
+                            <ProjectSourceTag target={target} />
                           </div>
                         </button>
-                        {/* 搜索时始终显示匹配的对话，计数仍显示在原位置。 */}
-                        {!searching && desktopId ? (
-                          <button type="button" className="qn-project-thread-count qn-group-count qn-project-thread-toggle"
-                            aria-label={t('{name}，{count} 条对话', { name: project.name, count: threads.length })}
-                            aria-controls={listId} aria-expanded={expanded} onClick={() => toggleProjectCollapse(desktopId, project)}>
-                            {threads.length}<ChevronDown size={16} aria-hidden />
-                          </button>
-                        ) : (
-                          <span className="qn-project-thread-count qn-group-count">
-                            <span aria-hidden>{threads.length}</span>
-                            <span className="sr-only">{t('{count} 条对话', { count: threads.length })}</span>
-                          </span>
-                        )}
+                        <ProjectThreadCount name={project.name} count={threads.length} expanded={expanded} controls={listId}
+                          onToggle={!searching && desktopId ? () => toggleProjectCollapse(desktopId, project) : undefined} />
                         {target && <NewSessionButton project={project} iconOnly className="qn-list-action qn-new-session" />}
                         <ProjectTools project={project} compact sortable={canSortGroups && groups.length > 1} />
                       </div>

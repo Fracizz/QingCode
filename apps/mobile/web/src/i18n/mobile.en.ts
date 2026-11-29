@@ -791,7 +791,9 @@ export default {
   // 用量页
   '{count} 台主机': '{count} hosts',
   '查看 {name} 的用量': 'View usage on {name}',
-  '未启用支持额度的 Agent': 'No agent with quota enabled',
+  '未启用 Agent': 'No agents enabled',
+  '不提供额度数据': 'Quota data unavailable',
+  '不提供账号额度数据。会话用量可在对话中查看。': 'Account quota data is unavailable. View session usage in the conversation.',
   '暂无数据': 'No data',
   '主机未连接，显示的是上次读取的数据。': 'Host not connected. Showing the last data read.',
   '% 剩余': '% left',

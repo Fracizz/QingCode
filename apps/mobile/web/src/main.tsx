@@ -1,5 +1,6 @@
 import './i18n'
 import { readLocalePreference } from '@qn/codex-client'
+import { trackPointerFocus } from '@qn/codex-client/browser/focusOrigin'
 import { createRoot } from 'react-dom/client'
 import { App } from './App'
 import { startBrowserCapabilities } from './browserCapabilities'
@@ -9,6 +10,7 @@ import { setNativeLocale } from './native'
 import { startSplash } from './startupSplash'
 
 setNativeLocale(readLocalePreference())
+trackPointerFocus(document)
 
 if (browserBuild) {
   setGateway(new BrowserGateway(window.location))

@@ -2,9 +2,9 @@ import {
   AGENT_CAPABILITIES, applyNotification, branchPoint, canReviseMessage, claudeQuotaBlocked, codexQuotaBlocked,
   codexQuotaResetDue, confirmedModelConfig, inheritedModelPrefs, interruptTurn, isSteerRejected,
   loadRecentThreadHistory, loadThread, noteTurnConfig, openThreadHistory, planSteer, prependThreadHistory,
-  readLatestEndedTurnId, readThreadHistoryPage, sendInput, sentModelPrefs, startThread, startThreadCompaction,
+  readLatestEndedTurnId, readThreadHistoryPage, revisionOutcomeUnconfirmed, sendInput, sentModelPrefs, startThread, startThreadCompaction,
   STEER_ECHO_GRACE_MS, steerOutcome, steerTurn, stripAttachmentPlaceholders, t, translateMessage, turnModelNote, turnOpeningMessages,
-  type ItemView, type SendMode, type ServerNotification, type SessionAccessSelection, type Thread, type TurnOverrides, type UserInput,
+  type ItemView, type SendMode, type ServerNotification, type SessionAccessSelection, type Thread, type ThreadView, type TurnOverrides, type UserInput,
 } from '@qn/codex-client'
 import type { StoreApi } from 'zustand'
 import { sessionKey } from '../agents'
@@ -45,6 +45,14 @@ export type SendActions = {
   retryQueuedSend: () => Promise<void>
 }
 
+/** 分支点之后的计划批准属于原对话，不能作为新分支的历史。 */
+function inheritedItems(view: ThreadView | undefined, turnId: string | null): ItemView[] | undefined {
+  const index = view?.turns?.findIndex((turn) => turn.id === turnId) ?? -1
+  if (!view || index < 0) return undefined
+  const ids = new Set(view.turns?.slice(0, index + 1).flatMap((turn) => turn.itemIds))
+  return view.items.filter((item) => ids.has(item.id))
+}
+
 type SendQueueContext = Pick<StoreApi<AppState>, 'getState' | 'setState'> & {
   epochs: { readonly desktop: number; readonly stream: number; readonly navigation: number }
   inBackground: () => boolean
@@ -62,7 +70,7 @@ type SendQueueContext = Pick<StoreApi<AppState>, 'getState' | 'setState'> & {
   flushDeltas: (key: string) => void
   turnCompleted: (session: AgentSession, turnId: string) => boolean
   isArchived: (desktopId: string, targetId: string, thread: Pick<ThreadSummary, 'agent' | 'id'>) => boolean
-  carryPlanMode: (source: SendAddress, threadId: string, items: readonly ItemView[] | undefined) => SessionAccessSelection | undefined
+  rememberBranchAccess: (source: SendAddress, threadId: string, items: readonly ItemView[] | undefined) => SessionAccessSelection
   rememberFreshThread: (key: string, cwd: string) => void
   rememberLocalThread: (address: SendAddress, input: UserInput[]) => void
   rememberSentModelPrefs: (address: SendAddress, sent: ModelPrefs, seen?: ModelPrefs['seen']) => void
@@ -71,7 +79,7 @@ type SendQueueContext = Pick<StoreApi<AppState>, 'getState' | 'setState'> & {
 
 export function createSendQueue({
   getState: get, setState: set, epochs, inBackground, reconnecting, queueStorageWrite, drafts, patchSession,
-  withSession, reloadConversation, flushDeltas, turnCompleted, isArchived, carryPlanMode, rememberFreshThread,
+  withSession, reloadConversation, flushDeltas, turnCompleted, isArchived, rememberBranchAccess, rememberFreshThread,
   rememberLocalThread, rememberSentModelPrefs, selectSentThread,
 }: SendQueueContext) {
   const submitting = new Set<string>()
@@ -262,6 +270,7 @@ export function createSendQueue({
 
   async function startMessageTurn(
     session: AgentSession, address: SendAddress, input: UserInput[], overrides: TurnOverrides, selection?: SessionAccessSelection,
+    onSubmit?: () => void,
   ): Promise<void> {
     const { targetId, agent, threadId } = address
     const quotaCheck = confirmExpiredQuota(targetId, agent)
@@ -272,7 +281,7 @@ export function createSendQueue({
       }
       if (queueLimited(address)) throw new Error(t('当前额度已用完'))
     }
-    const access = mobileTurnAccess(get(), agent, selection)
+    const access = mobileTurnAccess(get(), agent, selection, address)
     const { accessMode, inheritAccess } = access
     const opened = get().sessions[session.key]
     if (accessMode !== 'default' && !opened?.accessSupported) {
@@ -295,6 +304,7 @@ export function createSendQueue({
       (config) => triggerLabel(resolveSelection(models, { ...EMPTY_PREFS, model: config.model, effort: config.effort })))
     const params = { threadId, input, clientUserMessageId, model: overrides.model || undefined, effort: overrides.effort || undefined,
       serviceTier: overrides.serviceTier, mobileAccessMode: access }
+    onSubmit?.()
     const { turn } = accessMode === 'default' && inheritAccess === undefined
       ? await sendInput(session.rpc, threadId, input, overrides, clientUserMessageId)
       : await session.rpc.request('turn/start', params)
@@ -513,39 +523,49 @@ export function createSendQueue({
       const overrides = overridesFor(agent, models, prefs)
       const input = queuedInput(agent, { text, annotations: [], attachments, delegate: false })
       const selection = selectedAccessPreference(initial)
-      if (!mobileTurnFits(targetId, agent, threadId, input, overrides, undefined, mobileTurnAccess(initial, agent, selection))) {
+      if (!mobileTurnFits(targetId, agent, threadId, input, overrides, undefined, mobileTurnAccess(initial, agent, selection, address))) {
         return fail(t('消息和附件合计超过 1 MiB，请移除部分内容后再发送'))
       }
       const epoch = epochs.desktop
       const navigation = epochs.navigation
+      const connection = activeConnection(initial)
       const isCurrent = () => epoch === epochs.desktop && navigation === epochs.navigation
+      let revertRequested = false
       let reverted = false
+      let submitted = false
+      const didSubmit = () => { submitted = true }
       let branch: SendAddress | null = null
+      let destinationSession: AgentSession | undefined
       submitting.add(key)
       set({ sending: true, error: null })
       try {
         const session = await withSession(targetId, agent, navigation)
         if (!session || !isCurrent()) return false
+        destinationSession = session
+        const isSessionCurrent = () => epoch === epochs.desktop && get().sessions[session.key]?.transport === session.transport
         if (agent === 'codex' && !session.resumedCodexThreads.has(threadId)) {
           await resumeCodexConversation(session, threadId, isCurrent)
           if (!isCurrent()) return false
         }
         if (caps.revert) {
-          // 与 Codex app 一致：thread/revert 只改对话历史，不回退文件改动。
+          // 回退已送出后继续校对原会话历史，避免切换页面让界面停留在旧历史。
+          revertRequested = true
           const result = await session.rpc.request('thread/revert', { threadId, beforeTurnId: turn.id })
           if (result?.thread?.id !== threadId) throw new Error(t('电脑返回的对话与所选对话不一致，请重试'))
           reverted = true
-          if (!isCurrent()) return false
-          const history = await openThreadHistory(session.rpc, threadId, 'read', isCurrent)
-          if (!isCurrent()) return false
+          session.loadedThreads.delete(threadId)
+          const switched = () => new Error(t('对话已切换，请重新打开后发送'))
+          if (!isSessionCurrent()) throw switched()
+          const history = await openThreadHistory(session.rpc, threadId, 'read', isSessionCurrent)
+          if (!isSessionCurrent()) throw switched()
           patchSession(session.key, (value) => {
             const live = value.state.threads[threadId]
-            // 清空本地条目与轮次，避免被截掉的历史与新历史合并。
             const cleared = live ? { ...live, items: [], turns: [], plan: undefined } : undefined
             const base = cleared ? { threads: { ...value.state.threads, [threadId]: cleared } } : value.state
             return { ...value, state: loadRecentThreadHistory(base, history.thread, history.earlier, cleared) }
           }, session)
-          await startMessageTurn(session, address, input, overrides, selection)
+          if (!isCurrent()) throw switched()
+          await startMessageTurn(session, address, input, overrides, selection, didSubmit)
           return true
         }
         const live = () => get().sessions[session.key]?.state.threads[threadId]
@@ -560,31 +580,48 @@ export function createSendQueue({
           point = branchPoint(live(), itemId)
         }
         if (!point || point.kind === 'earlier') throw new Error(t('无法确定上一轮的位置，请重新打开对话后再试'))
-        const cwd = currentCwd(get())
+        const cwd = initial.threads.find((item) => item.id === threadId && item.agent === agent)?.cwd || currentCwd(initial)
         const { thread } = point.kind === 'turn'
           // 分支回包不带轮次，历史由 openThread 重新读取，避免长会话超出手机的回包上限。
           ? await session.rpc.request('thread/fork', { threadId, lastTurnId: point.turnId, excludeTurns: true })
           : await startThread(session.rpc, cwd ? { cwd } : {})
         if (!thread?.id || thread.id === threadId) throw new Error(t('未确认新对话已创建，修改后的消息未发送'))
-        if (!isCurrent()) return false
         branch = { ...address, threadId: thread.id }
+        if (!isSessionCurrent()) throw new Error(t('对话已切换，请重新打开后发送'))
         submitting.add(sendKey(branch))
-        rememberFreshThread(sendKey(branch), cwd || thread.cwd || '')
-        if (agent === 'codex') session.resumedCodexThreads.add(thread.id)
+        rememberFreshThread(sendKey(branch), thread.cwd || cwd)
         patchSession(session.key, (value) => ({ ...value, state: loadThread(value.state, thread) }), session)
+        rememberLocalThread(branch, input)
         get().rememberThreadPrefs(targetId, agent, thread.id, prefs)
-        const carried = carryPlanMode(address, thread.id, point.kind === 'turn' ? live()?.items : undefined)
-        await startMessageTurn(session, branch, input, overrides, carried ?? selection)
-        if (!isCurrent()) return true
-        const notice = point.kind === 'turn' ? t('已从上一轮分出新对话发送，原对话保留') : t('已开新对话发送，原对话保留')
-        await get().openThread(thread.id, agent)
-        if (epoch === epochs.desktop) set({ notice })
+        const carried = rememberBranchAccess(address, thread.id, inheritedItems(live(), point.kind === 'turn' ? point.turnId : null))
+        if (!isCurrent()) throw new Error(t('对话已切换，请重新打开后发送'))
+        await startMessageTurn(session, branch, input, overrides, carried, didSubmit)
+        if (isCurrent()) {
+          const opened = selectSentThread(thread.id)
+          if (point.kind === 'turn') void reloadConversation(session, thread.id, () => epoch === epochs.desktop && opened === epochs.navigation)
+          set({ notice: point.kind === 'turn' ? t('已从上一轮分出新对话发送，原对话保留') : t('已开新对话发送，原对话保留') })
+        }
         return true
       } catch (err) {
-        if (isCurrent()) {
-          const message = friendlyError(err, t('发送修订失败'))
-          set({ error: reverted ? t('历史已回退，但修改后的消息未确认发送成功。{message}', { message: translateMessage(message) }) : message })
-        }
+        const message = friendlyError(err, t('发送修订失败'))
+        const revertUnconfirmed = revertRequested && !reverted && revisionOutcomeUnconfirmed(err)
+        const stillPaired = connection && get().connections.some((item) => item.id === connection.id && item.fp === connection.fp)
+        if (stillPaired && (branch || reverted || revertUnconfirmed)) {
+          const destination = branch ?? address
+          const detail = revertUnconfirmed ? t('历史回退结果未确认，请核对对话后再继续')
+            : submitted && revisionOutcomeUnconfirmed(err) ? UNCONFIRMED_QUEUED_SEND
+              : branch ? t('新对话已创建但消息未发送，修改后的消息已放入队列')
+                : t('历史已回退，修改后的消息已放入队列')
+          const recovery = { id: makeId(), text, annotations: [], attachments, delegate: false, overrides, error: detail }
+          await updateQueue(sendKey(destination), (list) => [recovery, ...list]).catch(() => undefined)
+          if (isCurrent()) {
+            if (branch && destinationSession) {
+              const opened = selectSentThread(branch.threadId)
+              void reloadConversation(destinationSession, branch.threadId, () => epoch === epochs.desktop && opened === epochs.navigation)
+            }
+            set({ error: detail })
+          }
+        } else if (isCurrent()) set({ error: message })
         return false
       } finally {
         if (epoch === epochs.desktop) {
@@ -705,7 +742,7 @@ export function createSendQueue({
       // 引导不可用时的去向：轮次已结束就按普通消息发送，压缩中、斜杠命令等转入排队。
       const plan = mode === 'steer' && address ? planSteer({ agent, view, input, compactionStarting }) : null
       if (!mobileTurnFits(targetId, agent, initial.selectedThreadId, input, overrides,
-        plan?.route === 'steer' ? plan.turnId : undefined, mobileTurnAccess(initial, agent, accessSelection))) {
+        plan?.route === 'steer' ? plan.turnId : undefined, mobileTurnAccess(initial, agent, accessSelection, address ?? undefined))) {
         set({ error: t('消息和附件合计超过 1 MiB，请移除部分内容后再发送') })
         return false
       }
@@ -905,7 +942,7 @@ export function createSendQueue({
       const input = queuedInput(address.agent, edited)
       if ((!formatQuotedMessage(item.annotations, text).trim() && !item.attachments.length)
         || !mobileTurnFits(address.targetId, address.agent, address.threadId, input, item.overrides, undefined,
-          mobileTurnAccess(get(), address.agent, accessPreference(get(), address) ?? item.accessMode))) return false
+          mobileTurnAccess(get(), address.agent, accessPreference(get(), address) ?? item.accessMode, address))) return false
       savingQueue.add(id)
       try {
         await updateQueue(key, (list) => list.map((entry) => entry.id === id ? edited : entry))
@@ -1018,7 +1055,7 @@ export function createSendQueue({
       }
       const input = queuedInput(agent, item)
       const mode = accessPreference(state, address) ?? item.accessMode
-      if (!mobileTurnFits(targetId, agent, threadId, input, item.overrides, undefined, mobileTurnAccess(state, agent, mode))) {
+      if (!mobileTurnFits(targetId, agent, threadId, input, item.overrides, undefined, mobileTurnAccess(state, agent, mode, address))) {
         set({ error: t('消息和附件合计超过 1 MiB，请重新编辑后再发送') })
         return false
       }
@@ -1144,9 +1181,8 @@ export function createSendQueue({
         // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
         if (queueLimited(address)) throw new Error('当前额度已用完，排队消息已保留')
         // 原会话的授权只适用于原会话；计划模式更严格，带到新会话。
-        const selection = carryPlanMode(address, thread.id,
-          mode === 'continue' ? get().sessions[session.key]?.state.threads[threadId]?.items : undefined)
-        if (!mobileTurnFits(targetId, agent, thread.id, input, item.overrides, undefined, mobileTurnAccess(get(), agent, selection))) {
+        const selection = rememberBranchAccess(address, thread.id, inheritedItems(get().sessions[session.key]?.state.threads[threadId], lastTurnId))
+        if (!mobileTurnFits(targetId, agent, thread.id, input, item.overrides, undefined, mobileTurnAccess(get(), agent, selection, { ...address, threadId: thread.id }))) {
           // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
           throw new Error('消息和附件合计超过 1 MiB，请重新编辑后再发送')
         }

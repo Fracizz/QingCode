@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState, type DragEvent } from 'react'
-import { t, takeSkillTokens, translateMessage } from '@qn/codex-client'
+import { retainDraftAttachments, t, takeSkillTokens, translateMessage } from '@qn/codex-client'
 import type { AgentKind, Target } from '../../../shared/backendApi'
 import { buildAnnotatedMessage, type Annotation } from '../lib/annotations'
 import {
@@ -68,10 +68,7 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
     updateDraft((item) => ({
       ...item,
       text: value,
-      attachments: item.attachments.filter(({ name }) => {
-        const token = imagePlaceholder(name)
-        return !item.text.includes(token) || value.includes(token)
-      }),
+      attachments: retainDraftAttachments(item.text, value, item.attachments),
     }))
   }
   const setAnnotations = (change: (items: Annotation[]) => Annotation[]) =>

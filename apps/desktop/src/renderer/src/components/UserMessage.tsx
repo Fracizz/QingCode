@@ -112,7 +112,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
       )}
       {edit !== null ? (
         <form
-          className="w-full max-w-[80%] rounded-lg border border-qn-outline bg-qn-elevated px-3 py-2 focus-within:border-qn-outline-hover"
+          className="qn-message-edit w-full max-w-[80%] rounded-lg border bg-qn-elevated px-3 py-2"
           onSubmit={(event) => {
             event.preventDefault()
             void resend()

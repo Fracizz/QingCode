@@ -10,8 +10,9 @@ import { friendlyError } from '../lib/errors'
 import { isThreadInProgress, threadKey, type ThreadSummary } from '../lib/threads'
 import { DEFAULT_AGENT, sessionKey } from '../lib/agents'
 import {
-  emptyAccessMemory, leavePlanMode, rememberAccessMode, resetDraftAccess,
+  emptyAccessMemory, inheritBranchAccess, leavePlanMode, rememberAccessMode, resetDraftAccess,
 } from '../features/access/accessModel'
+import { useSettings } from '../features/settings/settingsStore'
 import { useDock } from './dock'
 import { prefsFor, useModels } from './models'
 import { useThreadPrefs } from './threadPrefs'
@@ -442,12 +443,17 @@ export const useCodex = create<CodexState>((set, get) => {
       const token = threadNavigationToken()
       const result = await withSession(agent, threadId, t('创建分支失败'), (session) => forkThread(session.rpc, threadId, lastTurnId))
       if (!result || !targetId) return false
-      // 分支沿用原会话的模型与推理强度。
-      useModels.getState().rememberThreadPrefs(targetId, agent, result.thread.id, prefsFor(useModels.getState(), targetId, agent, threadId))
+      const prefs = prefsFor(useModels.getState(), targetId, agent, threadId)
+      set((state) => ({ access: inheritBranchAccess(state.access, { targetId, agent, threadId }, result.thread.id,
+        useSettings.getState().settings.general.globalAccessMode) }))
       patchSession(sessionKey(targetId, agent), (value) => ({
         ...value,
         state: loadThread(value.state, result.thread),
       }))
+      const view = get().sessions[sessionKey(targetId, agent)]?.state.threads[result.thread.id]
+      const saved = view?.lastTurnConfig ?? view?.savedConfig
+      useModels.getState().rememberThreadPrefs(targetId, agent, result.thread.id,
+        { ...prefs, seen: saved && { model: saved.model, effort: saved.effort } })
       // 分支会复制原标题，自动加 (n) 后缀区分；改名失败只保留原标题。
       const title = forkedThreadTitle(get(), targetId, agent, threadId)
       const session = get().sessions[sessionKey(targetId, agent)]

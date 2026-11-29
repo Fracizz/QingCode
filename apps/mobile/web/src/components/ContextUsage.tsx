@@ -31,13 +31,12 @@ export function ContextUsage({ tokenUsage, agent, thread, compact, panel: contro
       <Button variant="ghost" className="qn-icon-button"
         aria-label={busy ? t('正在压缩对话') : !usage && sessionUsage ? t('查看对话用量') : t('查看上下文，{label}', { label })}
         aria-haspopup="dialog" onClick={() => setPanel('usage')}>
-        {/* 圆环比旁边的图标略大，给中间的数字留出空间。 */}
-        <span className={`relative grid size-[24px] shrink-0 place-items-center ${color}`} aria-hidden>
+        <span className={`relative shrink-0 ${color}`} aria-hidden>
           {busy ? <LoadingIcon size={18} /> : (
             <>
               <ProgressRing percent={percent} />
               {usage && (
-                <span className="absolute inset-0 grid place-items-center text-2xs leading-none font-medium tabular-nums">
+                <span className={`absolute inset-0 grid place-items-center text-2xs leading-none font-medium tabular-nums${percent === 100 ? ' scale-x-85' : ''}`}>
                   {percent}
                 </span>
               )}
@@ -130,7 +129,7 @@ export function ContextUsage({ tokenUsage, agent, thread, compact, panel: contro
 }
 
 function ProgressRing({ percent }: { percent: number }) {
-  const size = 24
+  const size = 22
   const center = size / 2
   const strokeWidth = 2.5
   const radius = center - strokeWidth / 2

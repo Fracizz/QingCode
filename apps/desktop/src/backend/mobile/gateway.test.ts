@@ -67,6 +67,7 @@ let identityChecks = 0
 let lastServerReq: unknown = null
 let lastCodexSend: unknown = null
 let agentSettingsAvailable = true
+let projectTrusted = true
 let handleCodexRequest: ((params: BackendParams<'codex.send'>) => void) | undefined
 let handleProjectRead: ((params: Record<string, unknown>) => unknown) | undefined
 let readPairingCode: (() => Promise<string>) | undefined
@@ -230,7 +231,7 @@ beforeAll(async () => {
   router.register('targets.list', () => [LOCAL_TARGET])
   router.register('projects.list', ({ targetId }) => targetId === 'local'
     ? [
-        { id: 'test-project', targetId, path: '/project', name: '测试项目', lastOpenedAt: 0, trusted: true },
+        { id: 'test-project', targetId, path: '/project', name: '测试项目', lastOpenedAt: 0, trusted: projectTrusted },
         { id: 'hidden-project', targetId, path: '/hidden', name: '隐藏项目', lastOpenedAt: 0, trusted: true, hidden: true },
       ]
     : [])
@@ -1035,6 +1036,54 @@ describe('手机网关 HTTPS 集成', () => {
       expect(taken.json()).toEqual({ queues: [{ ...address, sentIds: [] }] })
     } finally {
       stream.close()
+    }
+  })
+
+  it('未信任项目在手机直发和交接后代发时都使用默认权限', async () => {
+    const { token } = await deviceStore.add({ name: '权限测试手机', ip: '127.0.0.1', now })
+    const address = { targetId: 'local', agent: 'codex', threadId: 'trust-thread' } as const
+    const turnParams = { threadId: address.threadId, input: [] }
+    const request = { method: 'mobile.turn.start', params: {
+      ...address, accessMode: 'fullAccess', msg: { id: 'send', method: 'turn/start', params: turnParams },
+    } }
+    let cwd = '/project/src'
+    handleCodexRequest = ({ targetId, agent, msg }) => {
+      const { id, method } = msg as { id: string; method: string }
+      const result = method === 'thread/read'
+        ? { thread: { id: address.threadId, cwd } }
+        : { turn: { id: 'trust-new-turn', status: 'inProgress' } }
+      router.emit('codex.recv', { targetId, agent, seq: null, msg: { id, result } })
+    }
+    try {
+      const added = await requestJson('/rpc', 'POST', { method: 'mobile.queue.put', params: {
+        ...address, id: 'trust-queued', activeTurnId: 'trust-previous', running: true, request,
+      } }, token)
+      expect(added.status).toBe(200)
+
+      projectTrusted = false
+      const direct = await requestJson('/rpc', 'POST', request, token)
+      expect(direct.status).toBe(200)
+      expect(lastCodexSend).toMatchObject({ msg: { method: 'turn/start', params: turnParams } })
+      expect(lastCodexSend).toHaveProperty('msg.params', turnParams)
+      const legacy = await requestJson('/rpc', 'POST', { method: 'codex.send', params: {
+        ...address, msg: { ...request.params.msg, params: { ...turnParams, cwd: '/elsewhere' } },
+      } }, token)
+      expect(legacy.status).toBe(200)
+      expect(lastCodexSend).toHaveProperty('msg.params', turnParams)
+
+      router.emit('codex.recv', { ...address, seq: 20, msg: { method: 'turn/completed',
+        params: { threadId: address.threadId, turn: { id: 'trust-previous', status: 'completed' } },
+      } })
+      const taken = await requestJson('/rpc', 'POST', { method: 'mobile.queue.take' }, token)
+      expect(taken.json()).toEqual({ queues: [{ ...address, sentIds: ['trust-queued'] }] })
+      expect(lastCodexSend).toHaveProperty('msg.params', turnParams)
+
+      cwd = '/project-other'
+      expect((await requestJson('/rpc', 'POST', request, token)).status).toBe(200)
+      expect(lastCodexSend).toHaveProperty('msg.params.sandboxPolicy.type', 'dangerFullAccess')
+    } finally {
+      projectTrusted = true
+      handleCodexRequest = undefined
     }
   })
 

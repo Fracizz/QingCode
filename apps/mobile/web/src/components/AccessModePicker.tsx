@@ -10,17 +10,19 @@ export const MODE_ICONS: Record<SessionAccessMode, LucideIcon> = {
   default: Shield, auto: ShieldCheck, fullAccess: ShieldOff, plan: ListTodo,
 }
 
-export function AccessModePicker({ agent, mode, effectiveMode, inheritedMode, supported, disabled, deferred = false, onChange }: {
+export function AccessModePicker({ agent, mode, effectiveMode, inheritedMode, supported, disabled: locked, untrusted = false, deferred = false, onChange }: {
   agent: AgentKind
   mode: SessionAccessSelection
   effectiveMode: SessionAccessMode
   inheritedMode?: AccessMode
   supported: boolean
   disabled: boolean
+  untrusted?: boolean
   /** 当前一轮仍在运行：修改从下一轮开始生效，弹窗里说明。 */
   deferred?: boolean
   onChange: (mode: SessionAccessSelection) => void
 }) {
+  const disabled = locked || untrusted
   const [open, setOpen] = useState(false)
   const [confirm, setConfirm] = useState<SessionAccessMode | null>(null)
   const available = sessionAccessOptions(agent)
@@ -28,7 +30,7 @@ export function AccessModePicker({ agent, mode, effectiveMode, inheritedMode, su
   const pending = available.find((option) => option.mode === confirm)
   if (!current) return null
   const Icon = MODE_ICONS[current.mode]
-  const label = mode === 'inherit' ? t('{label}（跟随总控）', { label: current.label }) : current.label
+  const label = untrusted ? t('项目未信任') : mode === 'inherit' ? t('{label}（跟随总控）', { label: current.label }) : current.label
   const close = () => {
     setOpen(false)
     setConfirm(null)
