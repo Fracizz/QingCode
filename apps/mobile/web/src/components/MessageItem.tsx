@@ -5,7 +5,7 @@ import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markd
 import remarkGfm from 'remark-gfm'
 import { toolStatus, toolSummary, type ToolStatus, type WorkGroupEntry } from '../chatGroups'
 import { allowLocalUrl, isImagePath, parseFileHref, resolvePath, segmentPaths, type FileLocation } from '../fileLinks'
-import { copyText } from '../client'
+import { copyWithFeedback } from '../clipboard'
 import { ImagePreviewGroup, ImageThumbnail } from './ImageThumbnail'
 import { SubagentDetails } from './SubagentDetails'
 import { TerminalIcon } from './TerminalIcon'
@@ -224,34 +224,27 @@ function MessageActions({ text, onQuote, getPlainText, onEdit, onFork, open: con
   const [ownOpen, setOwnOpen] = useState(false)
   const open = controlledOpen ?? ownOpen
   const setOpen = (value: boolean) => { if (onOpenChange) onOpenChange(value); else setOwnOpen(value) }
-  const [status, setStatus] = useState('')
   const hasText = Boolean(text.trim())
   if (!hasText && !onEdit) return null
-  if (hideTrigger && !open && !status) return null
+  if (hideTrigger && !open) return null
 
-  async function copy(value: string) {
-    try {
-      await copyText(value)
-      setStatus(t('已复制'))
-      window.setTimeout(() => setStatus((current) => current === t('已复制') ? '' : current), 1600)
-    } catch {
-      setStatus(t('复制失败，可长按选中文字后复制'))
-    }
+  function copy(value: string) {
+    setOpen(false)
+    void copyWithFeedback(value)
   }
 
   return (
     <div className="qn-message-actions">
-      {status && <span className="text-xs text-qn-muted" role="status">{status}</span>}
-      {!hideTrigger && <Button variant="ghost" className="qn-icon-button qn-message-more" aria-label={t('消息操作')} onClick={() => { setStatus(''); setOpen(true) }}><Ellipsis size={16} /></Button>}
+      {!hideTrigger && <Button variant="ghost" className="qn-icon-button qn-message-more" aria-label={t('消息操作')}
+        aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}><Ellipsis size={16} aria-hidden /></Button>}
       {open && (
         <Dialog title={t('消息操作')} onClose={() => setOpen(false)}>
           <div className="qn-sheet-actions">
-            {hasText && <SheetAction icon={Copy} onClick={() => void copy(getPlainText ? getPlainText() : text)}>{getPlainText ? t('复制纯文本') : t('复制文本')}</SheetAction>}
-            {hasText && getPlainText && <SheetAction icon={FileCode} onClick={() => void copy(text)}>{t('复制 Markdown 源文')}</SheetAction>}
-            {hasText && onQuote && <SheetAction icon={Quote} onClick={() => { onQuote(text.slice(0, 4000)); setOpen(false) }}>{t('引用到对话')}</SheetAction>}
+            {hasText && <SheetAction icon={Copy} onClick={() => copy(getPlainText ? getPlainText() : text)}>{getPlainText ? t('复制纯文本') : t('复制文本')}</SheetAction>}
+            {hasText && getPlainText && <SheetAction icon={FileCode} onClick={() => copy(text)}>{t('复制 Markdown 源文')}</SheetAction>}
+            {hasText && onQuote && <SheetAction icon={Quote} onClick={() => { setOpen(false); onQuote(text.slice(0, 4000)) }}>{t('引用到对话')}</SheetAction>}
             {onFork && <SheetAction icon={Split} onClick={() => { setOpen(false); onFork() }}>{t('新建对话继续')}</SheetAction>}
             {onEdit && <SheetAction icon={Pencil} onClick={() => { setOpen(false); onEdit() }}>{t('编辑并重发')}</SheetAction>}
-            {status && <p className="text-xs text-qn-warn" role="alert">{status}</p>}
           </div>
         </Dialog>
       )}
@@ -479,7 +472,6 @@ function UserMessage({ item, onQuote, onResend, resendNote }: {
   const [menu, setMenu] = useState(false)
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
-  const [copied, setCopied] = useState(false)
   const parsed = splitUserText(item.text, item.skills)
   const body = formatSkillText(parsed.text, parsed.skills)
   const files = [...new Set([...(item.files ?? []), ...parsed.files])]
@@ -491,12 +483,6 @@ function UserMessage({ item, onQuote, onResend, resendNote }: {
   // 与电脑版一致：不改内容也能提交，即原样重新发送。
   const canSave = edit !== null && !localImage && Boolean(revised.trim() || attachments.length)
   const startEdit = onResend ? () => { setFailed(false); setEdit(parsed.text) } : undefined
-
-  async function copy() {
-    const ok = await copyText(parsed.text).then(() => true, () => false)
-    setCopied(ok)
-    if (ok) window.setTimeout(() => setCopied(false), 1600)
-  }
 
   async function submit() {
     if (!onResend || !canSave || saving) return
@@ -516,8 +502,9 @@ function UserMessage({ item, onQuote, onResend, resendNote }: {
       {item.steering && <span className="mb-1 text-xs text-qn-muted">
         {item.steering === 'nextTurn' ? t('引导 · 本轮结束后读取') : t('引导 · 已在本轮读取')}
       </span>}
-      {/* 用户消息不常驻「⋯」：长按气泡（或右键）打开操作，减少消息流里的按钮噪音。 */}
+      {/* 长按气泡或右键打开操作，已有选区时交给系统的文本菜单。 */}
       <div className="qn-user-bubble" onContextMenu={(event) => {
+        if (window.getSelection()?.toString().trim()) return
         event.preventDefault()
         navigator.vibrate?.(10)
         setMenu(true)
@@ -548,9 +535,9 @@ function UserMessage({ item, onQuote, onResend, resendNote }: {
       {(parsed.text.trim() || startEdit) && (
         <div className="qn-user-actions">
           {parsed.text.trim() && (
-            <Button variant="ghost" className="qn-icon-button qn-user-action" aria-label={copied ? t('已复制') : t('复制消息')}
-              onClick={() => void copy()}>
-              {copied ? <Check size={15} aria-hidden /> : <Copy size={15} aria-hidden />}
+            <Button variant="ghost" className="qn-icon-button qn-user-action" aria-label={t('复制消息')}
+              onClick={() => void copyWithFeedback(parsed.text)}>
+              <Copy size={15} aria-hidden />
             </Button>
           )}
           {startEdit && (

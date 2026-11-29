@@ -333,7 +333,7 @@ public final class NativeBridge {
       extras.putBoolean("android.content.extra.IS_SENSITIVE", true);
       clip.getDescription().setExtras(extras);
       clipboard.setPrimaryClip(clip);
-      return new JSONObject().put("ok", true);
+      return new JSONObject().put("ok", true).put("systemFeedback", Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU);
     });
   }
 

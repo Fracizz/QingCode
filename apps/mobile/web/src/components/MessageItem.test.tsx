@@ -2,6 +2,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
+import { clearToasts, useToasts } from '../toast'
 import { FileActionsContext, isLongUserText, MessageItem, ToolGroup } from './MessageItem'
 
 const toggle = (summary: HTMLElement) => act(async () => {
@@ -255,11 +256,27 @@ it('消息操作菜单可引用、复制纯文本或 Markdown，自己的消息�
     await act(() => toolbar().click())
     await act(async () => action('复制纯文本').click())
     expect(writeText).toHaveBeenLastCalledWith('原文')
+    expect(host.querySelector('dialog')).toBeNull()
+    expect(useToasts.getState().items).toMatchObject([{ message: '已复制', tone: 'ok' }])
+    await act(() => toolbar().click())
     await act(async () => action('复制 Markdown 源文').click())
     expect(writeText).toHaveBeenLastCalledWith(text)
-    expect(host.querySelector('[role="status"]')?.textContent).toBe('已复制')
+    expect(host.querySelector('dialog')).toBeNull()
+    expect(useToasts.getState().items).toHaveLength(1)
+
+    let rejectCopy!: (error: Error) => void
+    writeText.mockReturnValueOnce(new Promise<void>((_, reject) => { rejectCopy = reject }))
+    await act(() => toolbar().click())
+    await act(() => action('复制 Markdown 源文').click())
+    expect(host.querySelector('dialog')).toBeNull()
+    await act(() => toolbar().click())
+    await act(async () => rejectCopy(new Error('permission denied')))
+    expect(useToasts.getState().items).toMatchObject([{ message: '复制失败', tone: 'error' }])
+    expect(host.querySelector('dialog[open]')).not.toBeNull()
+    expect(host.querySelector('.qn-message-actions [role="status"]')).toBeNull()
     await act(() => action('引用到对话').click())
     expect(onQuote).toHaveBeenCalledWith(text)
+    expect(host.querySelector('dialog')).toBeNull()
     const onResend = vi.fn().mockResolvedValue(true)
     await act(() => root.render(<MessageItem item={{ kind: 'user', id: 'own', text }} onQuote={onQuote} onResend={onResend}
       resendNote="将从上一轮分出新会话发送，原会话保留。" />))
@@ -267,6 +284,7 @@ it('消息操作菜单可引用、复制纯文本或 Markdown，自己的消息�
     expect(buttons().map((button) => button.getAttribute('aria-label'))).toEqual(['复制消息', '编辑消息'])
     await act(async () => buttons()[0]!.click())
     expect(writeText).toHaveBeenLastCalledWith(text)
+    expect(useToasts.getState().items).toMatchObject([{ message: '已复制', tone: 'ok' }])
     // 不改内容也能提交，即原样重发；分支重发显示说明和对应按钮文案。
     await act(() => buttons()[1]!.click())
     expect(host.textContent).toContain('将从上一轮分出新会话发送，原会话保留。')
@@ -285,6 +303,7 @@ it('消息操作菜单可引用、复制纯文本或 Markdown，自己的消息�
     expect(buttons().map((button) => button.textContent)).toEqual(expect.arrayContaining(['编辑并重发', '引用到对话', '复制文本']))
   } finally {
     await act(() => root.unmount())
+    clearToasts()
     for (const { name, descriptor } of dialogMethods) {
       if (descriptor) Object.defineProperty(HTMLDialogElement.prototype, name, descriptor)
       else Reflect.deleteProperty(HTMLDialogElement.prototype, name)

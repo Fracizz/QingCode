@@ -301,6 +301,7 @@ describe('pi 桥端到端（daemon + 假 pi RPC）', () => {
     expect(((read.msg as Frame).result as Frame).thread).toMatchObject({
       id: historyId,
       cwd,
+      path: path.join(root, 'sessions', `${historyId}.jsonl`),
       turns: [{ items: [expect.objectContaining({ type: 'userMessage' }), expect.objectContaining({ type: 'agentMessage' })] }],
     })
     client.close()

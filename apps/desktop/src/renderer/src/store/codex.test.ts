@@ -577,43 +577,27 @@ describe('输入框 Agent 错误', () => {
   })
 })
 
-it('可在发送首条消息前启动 pi，首轮沿用该会话和所选模型', async () => {
+it('连接后预取 pi 模型，首条消息才创建会话并使用所选模型', async () => {
   const originalModels = useModels.getState()
   const key = sessionKey('local', 'pi')
   const model = { id: 'provider/model', model: 'provider/model', displayName: '测试模型' }
-  const listRequestIds: number[] = []
   callMock.mockImplementation((method: string, params?: CallParams) => {
     const msg = params?.msg
     if (method === 'codex.send' && msg?.method === 'model/list' && msg.id !== undefined) {
-      listRequestIds.push(msg.id)
+      queueMicrotask(() => emitRecv({ id: msg.id, result: { data: [model] } }, 'pi'))
       return Promise.resolve({})
     }
     return fakeCall(method, params)
   })
   const store = useCodex.getState
-  // 前面用例连接后预取过模型表，清掉缓存，这里要观察启动前后的两次请求。
   useModels.setState({ lists: {} })
-  store().startDraft('pi')
-  const onCreated = vi.fn()
   const requests = () => callMock.mock.calls.flatMap(([method, params]) => method === 'codex.send' ? [params.msg] : [])
   try {
     expect(await store().ensureOpen('local', 'pi')).toBe(true)
-    const session = store().sessions[key]
-    expect(session).toBeDefined()
-    const rpc = session!.rpc
-    const earlyList = useModels.getState().load('local', 'pi', rpc)
-
-    await store().newThread('pi', onCreated)
-    expect(onCreated).toHaveBeenCalledExactlyOnceWith('t1')
-    expect(store().currentThreadId).toBe('t1')
-    expect(requests().some((msg) => msg.method === 'turn/start')).toBe(false)
-
-    const currentList = useModels.getState().load('local', 'pi', rpc, true)
-    expect(listRequestIds).toHaveLength(2)
-    emitRecv({ id: listRequestIds[1], result: { data: [model] } }, 'pi')
-    await currentList
-    emitRecv({ id: listRequestIds[0], result: { data: [] } }, 'pi')
-    await earlyList
+    await vi.waitFor(() => expect(useModels.getState().lists[key]?.models).toHaveLength(1))
+    store().startDraft('pi')
+    expect(store().currentThreadId).toBeNull()
+    expect(requests().some((msg) => msg.method === 'thread/start' || msg.method === 'turn/start')).toBe(false)
 
     useModels.getState().setPrefs('pi', { model: model.model })
     expect(await store().send('首条消息')).toBe(true)

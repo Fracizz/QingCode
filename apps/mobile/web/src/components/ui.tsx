@@ -3,6 +3,7 @@ import { ChevronLeft, LoaderCircle, X, type LucideIcon, type LucideProps } from 
 import { useEffect, useRef, type ButtonHTMLAttributes, type ReactNode, type TouchEvent } from 'react'
 import { agentLabel } from '../agents'
 import type { AgentKind } from '../types'
+import { registerToastHost } from '../toast'
 import { registerBackHandler } from '../workspace'
 
 type Tone = 'muted' | 'ok' | 'warn' | 'danger' | 'accent'
@@ -171,35 +172,60 @@ export function Dialog({
     if (!node) return
     node.showModal()
     const unregister = registerBackHandler(() => close.current())
+    const unregisterToastHost = registerToastHost(node)
     return () => {
       unregister()
       node.close()
+      unregisterToastHost()
     }
   }, [])
 
   // 底部弹层：内容滚到顶时向下拖动跟手，超过 80px 松手关闭，否则回弹。
-  const drag = useRef<{ y: number; dy: number } | null>(null)
+  const drag = useRef<{ x: number; y: number; dy: number } | null>(null)
+  const dismissTimer = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(dismissTimer.current), [])
   const swipe = {
     onTouchStart: (event: TouchEvent<HTMLDivElement>) => {
-      drag.current = event.currentTarget.scrollTop <= 0 ? { y: event.touches[0]!.clientY, dy: 0 } : null
+      if (dismissTimer.current !== undefined || !(event.target instanceof Element) || event.target.closest('dialog') !== ref.current) return
+      const touch = event.touches[0]
+      drag.current = event.touches.length === 1 && touch && event.currentTarget.scrollTop <= 0
+        ? { x: touch.clientX, y: touch.clientY, dy: 0 } : null
+      if (!drag.current) event.currentTarget.style.transform = ''
     },
     onTouchMove: (event: TouchEvent<HTMLDivElement>) => {
-      if (!drag.current) return
-      drag.current.dy = Math.max(0, event.touches[0]!.clientY - drag.current.y)
+      const touch = event.touches[0]
+      if (!drag.current || !touch) return
+      const dy = touch.clientY - drag.current.y
+      if (dy <= 0 || Math.abs(touch.clientX - drag.current.x) >= dy || event.touches.length !== 1) {
+        drag.current = null
+        event.currentTarget.style.transform = ''
+        return
+      }
+      drag.current.dy = dy
       event.currentTarget.style.transition = 'none'
-      event.currentTarget.style.transform = `translateY(${drag.current.dy}px)`
+      event.currentTarget.style.transform = `translateY(${dy}px)`
     },
     onTouchEnd: (event: TouchEvent<HTMLDivElement>) => {
-      const dy = drag.current?.dy ?? 0
+      if (!drag.current) return
+      const { dy } = drag.current
       drag.current = null
       const panel = event.currentTarget
       panel.style.transition = 'transform var(--qn-motion-medium) var(--qn-ease-sheet)'
       if (dy > 80) {
         panel.style.transform = 'translateY(100%)'
-        window.setTimeout(() => close.current(), 180)
+        dismissTimer.current = window.setTimeout(() => {
+          dismissTimer.current = undefined
+          panel.style.transform = ''
+          close.current()
+        }, 180)
       } else {
         panel.style.transform = ''
       }
+    },
+    onTouchCancel: (event: TouchEvent<HTMLDivElement>) => {
+      if (!drag.current) return
+      drag.current = null
+      event.currentTarget.style.transform = ''
     },
   }
 
@@ -242,14 +268,14 @@ export function AgentTag({ agent }: { agent: AgentKind }) {
   return <span className={`qn-agent-tag ${cls}`}>{agentLabel(agent)}</span>
 }
 
-/** 底部弹层里的菜单行：圆形图标 + 文字，整行可点；需放在 .qn-sheet-actions 容器内。 */
+/** 底部弹层里的菜单行，整行可点。 */
 export function SheetAction({ icon: Icon, children, onClick, danger = false, disabled }: {
   icon: LucideIcon; children: ReactNode; onClick: () => void; danger?: boolean; disabled?: boolean
 }) {
   return (
     <button type="button" className={`qn-sheet-action${danger ? ' qn-sheet-action-danger' : ''}`} disabled={disabled} onClick={onClick}>
-      <span className="qn-sheet-action-label">{children}</span>
       <span className="qn-sheet-action-icon"><Icon size={18} strokeWidth={1.75} aria-hidden /></span>
+      <span className="qn-sheet-action-label">{children}</span>
     </button>
   )
 }

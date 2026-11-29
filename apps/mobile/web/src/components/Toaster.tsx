@@ -1,6 +1,7 @@
 import { t, translateMessage } from '@qn/codex-client'
 import { X } from 'lucide-react'
 import { useEffect } from 'react'
+import { createPortal } from 'react-dom'
 import { useApp } from '../store'
 import { dismissToast, toast, useToasts } from '../toast'
 
@@ -10,6 +11,7 @@ import { dismissToast, toast, useToasts } from '../toast'
  */
 export function Toaster() {
   const items = useToasts((s) => s.items)
+  const host = useToasts((s) => s.host)
   const notice = useApp((s) => s.notice)
   const error = useApp((s) => s.error)
 
@@ -25,8 +27,8 @@ export function Toaster() {
   }, [error])
 
   if (!items.length) return null
-  return (
-    <div className="qn-toaster" aria-live="polite">
+  const feedback = (
+    <div className="qn-toaster">
       {items.map((item) => (
         <div key={item.id} className="qn-toast" data-tone={item.tone} role={item.tone === 'error' ? 'alert' : 'status'}>
           {/* 提示可能来自电脑端、daemon 或原生层，统一在展示时翻译。 */}
@@ -43,4 +45,5 @@ export function Toaster() {
       ))}
     </div>
   )
+  return host ? createPortal(feedback, host) : feedback
 }

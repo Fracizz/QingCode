@@ -245,6 +245,16 @@ describe('threadPreviewLine', () => {
     expect(threadPreviewLine('确认子智能体适配状态', '适配子智能体了吗')).toBe('适配子智能体了吗')
     expect(threadPreviewLine('标题', '  ')).toBe('')
   })
+
+  it('摘要先被截断时仍隐藏重复行，保留独立内容', () => {
+    const title = '[Screenshot_2026-11-29-08-07-10-79.png] 请检查截图里的会话卡片' + '，核对标题与摘要'.repeat(20)
+    const excerpt = title.slice(0, 160)
+    expect(threadPreviewLine(title, `${excerpt}…`)).toBe('')
+    expect(threadPreviewLine(title, excerpt)).toBe('')
+    expect(threadPreviewLine(title, '[Screenshot_2026-11-29-08-07-10-79.png] 请检查截图里的字体')).toBe(
+      '[Screenshot_2026-11-29-08-07-10-79.png] 请检查截图里的字体',
+    )
+  })
 })
 
 describe('displayPath', () => {

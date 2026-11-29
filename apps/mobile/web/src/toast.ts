@@ -23,7 +23,7 @@ export type ToastItem = {
   onAction?: () => void
 }
 
-type ToastState = { items: ToastItem[] }
+type ToastState = { items: ToastItem[]; host: HTMLDialogElement | null }
 
 /** 同时最多显示的条数，超出时挤掉最早的一条，避免遮住页面。 */
 export const MAX_TOASTS = 3
@@ -35,7 +35,20 @@ export function toastDuration(message: string, tone: ToastTone): number {
   return Math.min(MAX_DURATION, BASE_DURATION[tone] + Math.max(0, message.length - 20) * 40)
 }
 
-export const useToasts = create<ToastState>(() => ({ items: [] }))
+export const useToasts = create<ToastState>(() => ({ items: [], host: null }))
+
+const dialogHosts: HTMLDialogElement[] = []
+
+/** 原生模态框在浏览器顶层，提示跟随最上层弹窗才能显示和点击。 */
+export function registerToastHost(host: HTMLDialogElement): () => void {
+  dialogHosts.push(host)
+  useToasts.setState({ host })
+  return () => {
+    const index = dialogHosts.lastIndexOf(host)
+    if (index >= 0) dialogHosts.splice(index, 1)
+    useToasts.setState({ host: dialogHosts.at(-1) ?? null })
+  }
+}
 
 let nextId = 1
 const timers = new Map<number, ReturnType<typeof setTimeout>>()

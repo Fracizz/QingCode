@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { PROTOCOL_VERSION, FrameDecoder, encodeFrame } from '@qn/protocol'
+import { PROTOCOL_VERSION, QUOTA_ACTIVITY_EVENT, FrameDecoder, encodeFrame } from '@qn/protocol'
 import { build, type Plugin } from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { VERSION } from './version'
@@ -282,6 +282,9 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
 
     const attached = await a.req('codex.attach', { sinceSeq: opened.lastSeq })
     expect(attached.truncated).toBe(false)
+    expect(await a.take((f) => f.t === 'evt' && f.name === QUOTA_ACTIVITY_EVENT)).toMatchObject({
+      payload: { agent: 'codex', active: false, idleForMs: null, attached: true },
+    })
 
     a.send({ t: 'codex.send', msg: { id: 7, method: 'thread/start', params: { cwd: root } } })
     const forwarded = await a.take(
@@ -290,6 +293,9 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     expect(recvMsg(forwarded).result).toMatchObject({ thread: { id: 'thread-1' } })
 
     await a.take((f) => f.t === 'codex.recv' && recvMsg(f).method === 'turn/started')
+    expect(await a.take((f) => f.t === 'evt' && f.name === QUOTA_ACTIVITY_EVENT)).toMatchObject({
+      payload: { agent: 'codex', active: true, attached: false },
+    })
     await a.take((f) => f.t === 'codex.recv' && recvMsg(f).method === 'item/agentMessage/delta')
     const approval = await a.take(
       (f) => f.t === 'codex.recv' && recvMsg(f).method === 'item/commandExecution/requestApproval',
@@ -306,6 +312,9 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     a.send({ t: 'codex.send', msg: { id: 'approval-1', result: { decision: 'accept' } } })
     a.send({ t: 'codex.send', msg: { id: 'approval-1', result: { decision: 'decline' } } })
     await a.take((f) => f.t === 'codex.recv' && recvMsg(f).method === 'turn/completed')
+    expect(await a.take((f) => f.t === 'evt' && f.name === QUOTA_ACTIVITY_EVENT)).toMatchObject({
+      payload: { agent: 'codex', active: false, idleForMs: expect.any(Number), attached: false },
+    })
     await sleep(200)
     const lines = fs.readFileSync(fakeLog, 'utf8').trim().split('\n').filter(Boolean)
     expect(lines).toHaveLength(1)
@@ -323,6 +332,8 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     const replay = await b.req('codex.attach', { sinceSeq: since })
     expect(replay.lastSeq).toBeGreaterThan(since)
     expect(replay.truncated).toBe(false)
+    const activity = await b.take((f) => f.t === 'evt' && f.name === QUOTA_ACTIVITY_EVENT)
+    expect(activity).toMatchObject({ payload: { agent: 'codex', active: false, idleForMs: expect.any(Number), attached: true } })
     const replayed = await b.take(
       (f) => f.t === 'codex.recv' && typeof f.seq === 'number' && f.seq > since,
     )
@@ -331,6 +342,7 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     const replayIndex = b.all.indexOf(replayed)
     const resIndex = b.all.findIndex((f) => f.t === 'res' && f.result === replay)
     expect(replayIndex).toBeGreaterThanOrEqual(0)
+    expect(b.all.indexOf(activity)).toBeLessThan(replayIndex)
     expect(resIndex).toBeGreaterThan(replayIndex)
     b.close()
   }, 60_000)

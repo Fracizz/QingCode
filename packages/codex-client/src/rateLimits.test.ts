@@ -7,6 +7,8 @@ import {
   claudeQuotaResetAt,
   claudeQuotaSource,
   claudeQuotaSummary,
+  codexQuotaBlocked,
+  codexQuotaResetDue,
   compactText,
   emptySnapshot,
   formatReset,
@@ -29,6 +31,21 @@ function makeWindow(usedPercent: number, extra: Partial<RateLimitWindow> = {}): 
 function snap(partial: Partial<RateLimitSnapshot> = {}): RateLimitSnapshot {
   return { ...emptySnapshot(), ...partial }
 }
+
+it('Codex 只有明确已经重置的限额可以用新读数确认', () => {
+  const now = 2_000_000
+  const reached = snap({
+    rateLimitReachedType: 'rate_limit_reached',
+    primary: makeWindow(100, { resetsAt: now / 1000 }),
+    secondary: makeWindow(12, { resetsAt: now / 1000 + 100 }),
+  })
+  expect(codexQuotaResetDue(reached, now - 1)).toBe(false)
+  expect(codexQuotaResetDue(reached, now)).toBe(true)
+  expect(codexQuotaBlocked(reached, now)).toBe(false)
+  expect(codexQuotaBlocked({ ...reached, secondary: makeWindow(100, { resetsAt: now / 1000 + 100 }) }, now)).toBe(true)
+  expect(codexQuotaBlocked({ ...reached, spendControlReached: true }, now)).toBe(true)
+  expect(codexQuotaBlocked({ ...reached, rateLimitReachedType: 'workspace_owner_credits_depleted' }, now)).toBe(true)
+})
 
 function response(snapshot: RateLimitSnapshot) {
   return {

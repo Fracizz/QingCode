@@ -87,7 +87,7 @@ Claude 订阅登录的灰区说明：Anthropic 允许"end user signing in to the
 - 额度只读官方接口：Codex `account/rateLimits/read` + `account/rateLimits/updated`。Claude 默认使用 SDK 的 `rate_limit_event`：新版 CLI 每轮在该事件的 `unifiedWindows.five_hour/seven_day` 带利用率（SDK 公开类型尚未声明，缺失时退回顶层 `utilization`），按 5 小时和每周窗口显示；费用使用 `result.total_cost_usd`（标注"估算"）。个人自用可以主动配置官方 CLI 的 [`statusLine`](https://code.claude.com/docs/en/statusline#rate-limit-usage) 转发两个订阅窗口；对外分发仍遵守 §3.3。不抓取网页、不调用私有用量接口。
 - 账号总用量只读 Codex `account/usage/read`（不带 `threadId`，取 `summary` 与 `dailyUsageBuckets`）。该方法在 codex-cli 0.172.0 的 `generate-ts` 稳定面生成物中（`vendor/codex-protocol/ts/v2/GetAccountTokenUsage*.ts`），不需要 `experimentalApi`。截至 2026-11-27，官方 app-server README 未单列此方法（`account/rateLimits/read` 同样未单列），依据为官方生成的 schema。只在 Codex 会话已打开且用户打开额度详情或点刷新时读取，同一目标 60 秒内最多一次，不为此启动 Agent（R9）。Claude、pi 没有对应的官方接口，不提供总用量。
 - Codex `account/rateLimitResetCredit/consume`、`account/sendAddCreditsNudgeEmail` 等有副作用的账户方法：只能由用户显式点击触发，带确认框，禁止自动调用。
-- 刷新频率：界面可见时 ≥60 秒一次；不可见时停止。禁止为"保持在线""预热"发送空 turn 或心跳 prompt。
+- 自动读取额度和账号总用量须满足界面可见，且同一目标的该 Agent 有运行中的轮次、运行中的后台任务，或最近 10 分钟内有上述活动结束。同一客户端对同一目标和 Agent 的自动额度查询间隔至少 60 秒。daemon 在接入时同步活动状态，并在轮次和后台任务变化时更新。打开历史、切换目标和回放旧事件不延长活动时间。空闲时沿用缓存并接收推送。用户手动刷新、重置卡兑换后补读，以及用户恢复操作时确认已到重置时间的限额，可按需读取。Claude 主动读取只查目标机缓存，pi 没有账号额度接口。禁止为"保持在线""预热"发送空 turn 或心跳 prompt。实施与验收见 [T44](tasks/T44-idle-quota.md)。
 - 触发限额（`usage_limit` / `rateLimitReachedType` 非空 / Claude 限额错误）时：**停止**、清晰告知重置时间；禁止自动重试风暴、禁止换号续跑。重试最多 1 次且需退避（≥ 官方给出的重置/`retry-after`）。
 - 并发：同一目标同一 Agent 的并发 turn 数由用户操作产生，不做后台批量派发；任何"批量/定时自动发 prompt"功能都必须用户显式开启，并在 UI 标注会消耗其额度。注意 Anthropic："Advertised usage limits… assume ordinary, individual usage"。
 

@@ -84,23 +84,19 @@ it('详情数字保留一位小数', () => {
   expect(formatTokensPrecise(1_250_000)).toBe('1.3M')
 })
 
-it('pi 草稿显示启动入口，会话启动后立即重取模型', async () => {
+it('pi 草稿自动显示模型，会话启动后立即重取模型', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const original = useModels.getState()
   const host = document.createElement('div')
   const root = createRoot(host)
-  const start = vi.fn()
   session.rpc.request
-    .mockResolvedValueOnce({ data: [] })
+    .mockResolvedValueOnce({ data: [{ model: 'provider/model', displayName: '启动时的模型' }] })
     .mockResolvedValueOnce({ data: [{ model: 'provider/model', displayName: '测试模型' }] })
   try {
     await act(() => root.render(
-      <ModelPicker targetId="local" agent="pi" threadId={null} piDraft={{ start, starting: false, disabled: false }} />,
+      <ModelPicker targetId="local" agent="pi" threadId={null} />,
     ))
-    expect(host.querySelector('button')?.textContent).toBe('启动 pi 以选择模型')
-    expect(start).not.toHaveBeenCalled()
-    await act(() => host.querySelector('button')?.click())
-    expect(start).toHaveBeenCalledOnce()
+    expect(host.querySelector('[aria-label="选择模型与推理强度"]')?.textContent).toContain('启动时的模型')
 
     await act(() => root.render(<ModelPicker targetId="local" agent="pi" threadId="first" />))
     expect(session.rpc.request).toHaveBeenCalledTimes(2)

@@ -26,6 +26,7 @@ import {
   userAnswerResponse,
   archiveThread,
   claudeQuotaBlocked,
+  codexQuotaBlocked,
   clearDraftThread,
   deleteThread,
   dropOptimisticUsers,
@@ -326,7 +327,6 @@ type CodexState = {
   refreshThreads: (scope?: ThreadListScope) => Promise<void>
   listArchivedThreads: (targetId: string) => Promise<{ threads: ThreadSummary[]; error: string | null }>
   restoreThread: (targetId: string, thread: ThreadSummary) => Promise<void>
-  newThread: (agent?: AgentKind, onDraftCreated?: (threadId: string) => void) => Promise<void>
   /** 回到"新会话"草稿态（参考 Codex 的 New thread）：不立即建会话，发第一条消息时再创建，避免留下空会话。 */
   startDraft: (agent?: AgentKind) => void
   /** 草稿态下切换下一条消息使用的 Agent；已打开会话时 Agent 跟随会话，不可切换。 */
@@ -912,38 +912,6 @@ export const useCodex = create<CodexState>((set, get) => {
     }
   }
 
-  const startNewThread = async (
-    targetId: string,
-    agent: AgentKind,
-    options: { cwd: string | null; ephemeral: boolean },
-  ): Promise<string | null> => {
-    const key = sessionKey(targetId, agent)
-    // 新建发起时所在的草稿；等待期间切走后，报错不能落到新界面上。
-    const origin = { targetId, agent, threadId: get().currentThreadId }
-    if (!(await ensureOpen(targetId, agent))) {
-      const message = get().sessions[key]?.openError ?? t('{agent} 未就绪', { agent: agentLabel(agent) })
-      set((state) => failureFor(state, origin, message))
-      return null
-    }
-    const session = get().sessions[key]
-    if (!session) return null
-    try {
-      const result = await startThread(session.rpc, {
-        ...(options.cwd ? { cwd: options.cwd } : {}),
-        ...(options.ephemeral ? { ephemeral: true } : {}),
-      })
-      patchSession(key, (value) => ({
-        ...value,
-        state: loadThread(value.state, result.thread),
-      }))
-      return result.thread.id
-    } catch (err) {
-      const message = friendlyError(err, t('新建会话失败'))
-      set((state) => failureFor(state, origin, message))
-      return null
-    }
-  }
-
   const interruptFor = async (
     targetId: string,
     agent: AgentKind,
@@ -1243,6 +1211,8 @@ export const useCodex = create<CodexState>((set, get) => {
   async function startTurn(
     session: TargetSession, threadId: string, input: UserInput[], overrides: TurnOverrides, pendingUser: PendingUser,
   ) {
+    const quotaCheck = useRateLimits.getState().confirmExpiredQuota(session.targetId, session.agent)
+    if (quotaCheck) await quotaCheck
     if (get().sessions[session.key]?.threadsAwaitingResume.has(threadId)) {
       await reopenThreadForSending(session, threadId, pendingUser)
     }
@@ -1695,40 +1665,6 @@ export const useCodex = create<CodexState>((set, get) => {
       } finally {
         changingParentThreads.delete(key)
       }
-    },
-
-    newThread: async (agent, onDraftCreated) => {
-      const initial = get()
-      const picked = agent ?? initial.currentAgent
-      if (onDraftCreated && (initial.currentThreadId || initial.sending || picked !== initial.currentAgent)) return
-      const token = ++openThreadToken
-      set({ openingThread: null })
-      const targetId = initial.currentTargetId
-      if (!targetId) {
-        set({ error: t('请先选择目标') })
-        return
-      }
-      const reason = statusFor(targetId, picked)
-      if (reason?.state === 'unavailable') {
-        set({ error: t('{agent} 不可用：{reason}', { agent: agentLabel(picked), reason: reason.detail ?? t('未安装') }) })
-        return
-      }
-      const threadId = await startNewThread(targetId, picked, {
-        cwd: initial.currentCwd,
-        ephemeral: false,
-      })
-      if (!threadId || token !== openThreadToken) return
-      if (onDraftCreated) {
-        const current = get()
-        if (
-          current.currentThreadId || current.sending || current.currentAgent !== picked ||
-          current.access.draftRevision !== initial.access.draftRevision
-        ) return
-        onDraftCreated(threadId)
-      }
-      clearAllDrafts()
-      set({ currentThreadId: threadId, currentAgent: picked, error: null })
-      void get().refreshThreads()
     },
 
     startDraft: (agent) => {
@@ -2644,7 +2580,7 @@ export const useCodex = create<CodexState>((set, get) => {
       }
       const quotas = useRateLimits.getState()
       const quota = (agent === 'codex' ? quotas.byTarget[targetId] : quotas.byAgent[key])?.snapshot
-      if (agent === 'claude' ? claudeQuotaBlocked(quota) : quota?.rateLimitReachedType || quota?.spendControlReached) {
+      if (agent === 'claude' ? claudeQuotaBlocked(quota) : codexQuotaBlocked(quota)) {
         set({ error: t('当前额度已用完') })
         return false
       }
@@ -2662,6 +2598,11 @@ export const useCodex = create<CodexState>((set, get) => {
       submitting.add(chatKey)
       set((state) => ({ compacting: { ...state.compacting, [chatKey]: true }, error: null }))
       try {
+        const quotaCheck = useRateLimits.getState().confirmExpiredQuota(targetId, agent)
+        if (quotaCheck) {
+          await quotaCheck
+          if (codexQuotaBlocked(useRateLimits.getState().byTarget[targetId]?.snapshot)) throw new Error(t('当前额度已用完'))
+        }
         if (agent === 'codex' && session.threadsAwaitingResume.has(threadId)) {
           await reopenThreadForSending(session, threadId)
         }

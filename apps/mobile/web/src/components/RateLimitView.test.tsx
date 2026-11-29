@@ -143,21 +143,24 @@ describe('手机目标额度展示', () => {
       await click('Claude 额度详情，上报剩余 25%')
       expect(host.querySelector('[aria-label="远端 · Claude 额度"]')?.textContent).toContain('上报剩余 25%')
       await click('刷新')
-      expect(state.refreshClaudeRateLimits).toHaveBeenCalledExactlyOnceWith('remote')
+      expect(state.refreshClaudeRateLimits).toHaveBeenCalledExactlyOnceWith('remote', 'manual')
       await click('关闭')
       await click('Codex 额度详情')
       expect(host.querySelector('[aria-label="远端 · Codex 额度"]')).toBeTruthy()
       expect(state.ensureOpen).not.toHaveBeenCalled()
       expect(state.refreshRateLimits).not.toHaveBeenCalled()
 
+      state.ensureOpen.mockImplementationOnce(async () => {
+        state.sessions['codex:remote'] = { opened: true }
+        return true
+      })
       await click('刷新')
       expect(state.ensureOpen).toHaveBeenCalledExactlyOnceWith('remote', 'codex')
-      expect(state.refreshRateLimits).not.toHaveBeenCalled()
+      expect(state.refreshRateLimits).toHaveBeenCalledExactlyOnceWith('remote', 'manual')
 
-      state.sessions['codex:remote'] = { opened: true }
       await click('刷新')
       expect(state.ensureOpen).toHaveBeenCalledTimes(1)
-      expect(state.refreshRateLimits).toHaveBeenCalledExactlyOnceWith('remote')
+      expect(state.refreshRateLimits).toHaveBeenCalledTimes(2)
     } finally {
       await act(() => root.unmount())
       vi.unstubAllGlobals()
@@ -199,8 +202,8 @@ describe('手机目标额度展示', () => {
 
       const button = [...host.querySelectorAll('button')].find((item) => item.textContent === '刷新')
       await act(() => button?.click())
-      expect(state.refreshRateLimits).toHaveBeenCalledExactlyOnceWith('remote')
-      expect(state.refreshAccountUsage).toHaveBeenCalledTimes(2)
+      expect(state.refreshRateLimits).toHaveBeenCalledExactlyOnceWith('remote', 'manual')
+      expect(state.refreshAccountUsage).toHaveBeenNthCalledWith(2, 'remote', 'manual')
     } finally {
       await act(() => root.unmount())
       vi.unstubAllGlobals()

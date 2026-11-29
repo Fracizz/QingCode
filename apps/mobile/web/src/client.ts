@@ -21,9 +21,14 @@ import type {
 
 type JsonRecord = Record<string, unknown>
 
-export async function copyText(text: string): Promise<void> {
-  if (getWindowNativePort()) await callDevice('clipboard.write', { text })
-  else await navigator.clipboard.writeText(text)
+/** 返回系统是否会自行确认复制成功。旧版原生桥只返回 ok。 */
+export async function copyText(text: string): Promise<boolean> {
+  if (getWindowNativePort()) {
+    const result = await callDevice<{ systemFeedback?: boolean }>('clipboard.write', { text })
+    return result?.systemFeedback === true
+  }
+  await navigator.clipboard.writeText(text)
+  return false
 }
 const isRecord = (value: unknown): value is JsonRecord =>
   typeof value === 'object' && value !== null && !Array.isArray(value)

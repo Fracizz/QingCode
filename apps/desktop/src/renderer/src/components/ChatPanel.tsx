@@ -2,7 +2,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragE
 import { ArrowDown, FolderGit2, ImagePlus, Monitor, Server } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import type { CodexRpcLike, ItemView, ThreadView } from '@qn/codex-client'
-import { AGENT_CAPABILITIES, availablePromptSuggestion, branchPoint, chatCommands, chatCommandUnavailable, claudeQuotaBlocked, collectSubagents, DRAFT_THREAD_ID,
+import { AGENT_CAPABILITIES, availablePromptSuggestion, branchPoint, chatCommands, chatCommandUnavailable, claudeQuotaBlocked, codexQuotaBlocked, collectSubagents, DRAFT_THREAD_ID,
   includeWorkSummary, mergeSlashCommands, planApproval, sessionAccessOptions, t, takeSkillTokens, translateMessage,
   canReviseMessage, revisionNote, turnOpeningMessages, turnSteerBlock, type ChatCommandId } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
@@ -163,7 +163,6 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
   const activeCommand = commandDialog?.key === draftKey ? commandDialog.id : null
   const commandMessage = commandFeedback?.key === draftKey ? commandFeedback.message : null
   const sendingDraftKey = useRef<string | null>(null)
-  const [startingPiDraft, setStartingPiDraft] = useState<string | null>(null)
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   const { text: draft, annotations, attachments, skills: draftSkills } = drafts[draftKey] ?? emptyDraft
   const skills = draftSkills[currentAgent] ?? emptySkills
@@ -188,9 +187,6 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
     updateDraft((item) => ({ ...item, attachments: change(item.attachments) }))
   const [readingImages, setReadingImages] = useState(0)
   const attachmentReads = useRef(new Map<string, Set<string>>())
-  const attachmentsUploading = attachments.some((item) =>
-    item.kind === 'file' && (item.status === 'pending' || item.status === 'uploading'),
-  )
   const setSkills = (skills: SkillRef[]) =>
     updateDraft((item) => ({ ...item, skills: { ...item.skills, [currentAgent]: skills } }))
   const [dragging, setDragging] = useState(false)
@@ -417,27 +413,6 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
 
   const notify = (message: string) => useCodex.setState({ notice: message })
 
-  const preparePiDraft = async () => {
-    if (sendingDraftKey.current || attachmentReads.current.has(draftKey) || attachmentsUploading) return
-    sendingDraftKey.current = draftKey
-    setStartingPiDraft(draftKey)
-    try {
-      await useCodex.getState().newThread('pi', (threadId) => {
-        const threadKey = JSON.stringify([currentTargetId, currentCwd, 'pi', threadId])
-        setDrafts((previous) => {
-          const draft = previous[draftKey]
-          if (!draft) return previous
-          const next = { ...previous, [threadKey]: draft }
-          delete next[draftKey]
-          return next
-        })
-      })
-    } finally {
-      sendingDraftKey.current = null
-      setStartingPiDraft(null)
-    }
-  }
-
   const patchAttachment = (id: string, patch: Partial<Attachment>) =>
     setAttachments((prev) => prev.map((item) => (item.id === id ? ({ ...item, ...patch } as Attachment) : item)))
 
@@ -578,7 +553,6 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
   const project = projects.find((item) => item.id === selectedProjectId)
   const TargetIcon = target && target.kind !== 'local' ? Server : Monitor
   const isDraft = !currentThreadId
-  const preparingPi = startingPiDraft === draftKey
 
   const loadSkills = useSkills((s) => s.load)
   const skillRpc = opened ? rpc : undefined
@@ -603,7 +577,7 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
     ? s.byTarget[currentTargetId]?.names[threadKey(currentAgent, currentThreadId)]
     : undefined)
   const latestReply = items.findLast((item) => item.kind === 'agent' && !item.streaming && item.text.trim())
-  const quotaBlocked = currentAgent === 'claude' ? claudeQuotaBlocked(quota) : !!(quota?.rateLimitReachedType || quota?.spendControlReached)
+  const quotaBlocked = currentAgent === 'claude' ? claudeQuotaBlocked(quota) : codexQuotaBlocked(quota)
   const compactBlocked = !currentThreadId || !opened || !view || openingThread ? t('请先打开会话')
     : compacting ? t('正在压缩会话…') : compactionQueued ? t('压缩已在排队')
     : quotaBlocked ? t('当前额度已用完') : null
@@ -726,7 +700,7 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
-      <MainHeader subagents={currentThreadId && sessionId && (
+      <MainHeader onCopyFeedback={showCommandMessage} subagents={currentThreadId && sessionId && (
         <ChatSubagents key={chatKey} sessionId={sessionId} threadId={currentThreadId} items={view?.items ?? noItems} rpc={skillRpc ?? null} />
       )} />
 
@@ -880,7 +854,7 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
         compacting={compacting}
         compactionStarting={compactionStarting}
         steerBlocked={running && turnSteerBlock(currentAgent, view) !== null}
-        sending={sending || preparingPi}
+        sending={sending}
         disabled={!currentTargetId}
         error={error}
         onClearError={clearError}
@@ -906,7 +880,7 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
           onCommand: runCommand,
           onOpen: refreshCommands,
         }}
-        leading={<AgentPicker targetId={currentTargetId} agent={currentAgent} locked={!isDraft || sending || preparingPi} />}
+        leading={<AgentPicker targetId={currentTargetId} agent={currentAgent} locked={!isDraft || sending} />}
         model={currentTargetId && (
           <ModelPicker
             targetId={currentTargetId}
@@ -914,11 +888,6 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
             threadId={currentThreadId}
             open={activeCommand === 'model'}
             onOpenChange={(open) => open ? showCommand('model') : closeCommand()}
-            piDraft={currentAgent === 'pi' && isDraft ? {
-              start: () => void preparePiDraft(),
-              starting: preparingPi,
-              disabled: sending || preparingPi || readingImages > 0 || attachmentsUploading,
-            } : undefined}
           />
         )}
         trailing={currentTargetId && <ContextRing tokenUsage={view?.tokenUsage}

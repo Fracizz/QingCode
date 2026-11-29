@@ -22,6 +22,7 @@ export interface ProjectToolAction {
   icon: LucideIcon
   label: string
   onClick: () => void
+  disabled?: boolean
 }
 
 export function ProjectTools({ project, compact = false, sortable = false, terminalShortcut = false, className = 'qn-list-action', actions = [] }: {
@@ -63,8 +64,8 @@ export function ProjectTools({ project, compact = false, sortable = false, termi
             {compact && <SheetAction icon={Folder} onClick={() => setTool('files')}>{t('浏览项目文件')}</SheetAction>}
             <SheetAction icon={Terminal} onClick={() => setTool('terminal')}>{t('打开项目终端')}</SheetAction>
             <SheetAction icon={Archive} onClick={() => setTool('archive')}>{t('已归档会话')}</SheetAction>
-            {actions.map(({ icon, label, onClick }) => (
-              <SheetAction key={label} icon={icon} onClick={() => { setTool(null); onClick() }}>{label}</SheetAction>
+            {actions.map(({ icon, label, onClick, disabled }) => (
+              <SheetAction key={label} icon={icon} disabled={disabled} onClick={() => { setTool(null); onClick() }}>{label}</SheetAction>
             ))}
           </div>
           {sortable && <p className="qn-hint mt-2">{t('长按项目行可拖动排序（仅此手机）')}</p>}

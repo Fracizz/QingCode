@@ -4,6 +4,7 @@
  * pi 没有审批机制：这里绝不生成审批请求。扩展 UI 对话框作为提问交给用户，不代答。
  */
 import { randomUUID } from 'node:crypto'
+import { homedir } from 'node:os'
 import { isDeepStrictEqual } from 'node:util'
 import { AGENT_CAPABILITIES, classifyJsonRpc, type AgentCapabilities, type JsonRpcId } from '@qn/protocol'
 import {
@@ -141,6 +142,10 @@ export class PiHost extends JsonRpcAgentHost {
   private readonly dialogs = new Map<JsonRpcId, OpenDialog>()
   private readonly modelCache: ModelCache
   private modelListRequest: Promise<Json> | null = null
+  private modelProbe: PiRpcProcess | null = null
+  private modelProbeRequest: Promise<Json> | null = null
+  private startupModels: Json | null = null
+  private modelProbeRetryAt = 0
   // 按 cwd 缓存最近一次取到的技能，进程空闲关闭后仍可选择
   private readonly cachedSkills = new Map<string, Json[]>()
 
@@ -211,6 +216,11 @@ export class PiHost extends JsonRpcAgentHost {
 
   protected closeAgent(): void {
     this.opened = false
+    this.modelProbe?.close()
+    this.modelProbe = null
+    this.modelProbeRequest = null
+    this.startupModels = null
+    this.modelProbeRetryAt = 0
     this.historyPages.clear()
     for (const session of this.sessions.values()) {
       if (session.idleTimer) clearTimeout(session.idleTimer)
@@ -606,20 +616,58 @@ export class PiHost extends JsonRpcAgentHost {
         return this.readModels(session.rpc)
       }
     }
-    // 只从已有会话进程读取；冷连接时先返回目标机上的上次结果。
-    return Promise.resolve(this.modelCache.get(this.pi?.path) ?? piModelList([], {}))
+    const cached = this.modelCache.get(this.pi?.path)
+    if (cached && !isDeepStrictEqual(cached, piModelList([], {}))) return Promise.resolve(cached)
+    if (this.startupModels) return Promise.resolve(this.startupModels)
+    if (this.modelProbeRequest) return this.modelProbeRequest
+    if (!this.pi || Date.now() < this.modelProbeRetryAt) return Promise.resolve(piModelList([], {}))
+    return this.prepareModels(this.pi)
+  }
+
+  private prepareModels(pi: PiExecutable): Promise<Json> {
+    const options: PiRpcOptions = {
+      command: { command: pi.command, args: pi.args, shell: pi.shell },
+      cwd: homedir(),
+      // 启动时只读本机模型元数据，避免载入扩展、运行工具或连接服务。
+      extraArgs: ['--no-session', '--no-tools', '--no-extensions', '--offline'],
+      commandTimeoutMs: 10_000,
+      log: (message) => this.hub.log(message),
+    }
+    const rpc = this.options.createRpc?.(options) ?? new PiRpcProcess(options)
+    this.modelProbe = rpc
+    this.modelProbeRequest = Promise.resolve().then(async () => {
+      rpc.start()
+      const list = await this.queryModels(rpc)
+      const data = asRecord(list)?.data
+      if (this.modelProbe === rpc && Array.isArray(data) && data.length > 0) this.startupModels = list
+      // 同时开启的正式会话可能已经拿到包含扩展模型的完整结果。
+      const cached = this.modelCache.get(pi.path)
+      return cached && !isDeepStrictEqual(cached, piModelList([], {})) ? cached : list ?? piModelList([], {})
+    }).catch((err: unknown) => {
+      this.hub.log(`pi 启动时读取模型失败: ${redact(describe(err))}`) // i18n-ignore: 仅进日志
+      return this.modelCache.get(pi.path) ?? piModelList([], {})
+    }).finally(() => {
+      rpc.close()
+      if (this.modelProbe === rpc) {
+        this.modelProbe = null
+        this.modelProbeRequest = null
+        this.modelProbeRetryAt = Date.now() + 10_000
+      }
+    })
+    return this.modelProbeRequest
   }
 
   private readModels(rpc: PiRpcProcess, notify = false): Promise<Json> {
     // 同一时刻多个客户端请求、会话启动只发一组 RPC。
     const path = this.pi?.path
     const previous = this.modelCache.get(path)
+    const visible = previous ?? this.startupModels ?? piModelList([], {})
     this.modelListRequest ??= this.fetchModelList(rpc, path, previous).finally(() => {
       this.modelListRequest = null
     })
     const task = this.modelListRequest
     if (notify) void task.then((list) => {
-      if (this.opened && !isDeepStrictEqual(previous ?? piModelList([], {}), list)) {
+      if (this.opened && !isDeepStrictEqual(visible, list)) {
         this.notify({ method: 'qingcode/models/updated', params: {} })
       }
     })
@@ -628,21 +676,27 @@ export class PiHost extends JsonRpcAgentHost {
 
   private async fetchModelList(rpc: PiRpcProcess, path: string | undefined, previous: Json | null): Promise<Json> {
     try {
-      const response = await rpc.command('get_available_models')
-      const models = asRecord(response.data)?.models
-      if (response.success === true && Array.isArray(models)) {
-        const state = asRecord((await rpc.command('get_state')).data) ?? {}
-        const levels = await rpc.command('get_available_thinking_levels')
-          .then((result) => asRecord(result.data)?.levels)
-          .catch(() => undefined)
-        const list = piModelList(models, { model: state.model, thinkingLevel: state.thinkingLevel, levels })
+      const list = await this.queryModels(rpc)
+      if (list) {
         if (!isDeepStrictEqual(previous, list)) this.modelCache.set(path, list)
         return list
       }
     } catch (err) {
       this.hub.log(`pi 模型表读取失败: ${redact(describe(err))}`) // i18n-ignore: 仅进日志
     }
-    return previous ?? piModelList([], {})
+    return previous ?? this.startupModels ?? piModelList([], {})
+  }
+
+  private async queryModels(rpc: PiRpcProcess): Promise<Json | null> {
+    const response = await rpc.command('get_available_models')
+    const models = asRecord(response.data)?.models
+    if (response.success !== true || !Array.isArray(models)) return null
+    if (models.length === 0) return piModelList([], {})
+    const state = asRecord((await rpc.command('get_state')).data) ?? {}
+    const levels = await rpc.command('get_available_thinking_levels')
+      .then((result) => asRecord(result.data)?.levels)
+      .catch(() => undefined)
+    return piModelList(models, { model: state.model, thinkingLevel: state.thinkingLevel, levels })
   }
 
   private async compactThread(params: Json): Promise<Json> {

@@ -701,15 +701,16 @@ export function recentThreadStatus(thread: WorkspaceThread, view?: Parameters<ty
 }
 
 /**
- * 会话标题多由首条消息截断而来，预览往往与标题相同或只是它的延续；
- * 这种情况下再显示一行预览只是重复，不提供新信息。
+ * 标题和摘要都可能由首条消息截断而来。两者互为前缀时隐藏重复的摘要。
  */
 export function threadPreviewLine(title: string, preview: string): string {
   const squash = (value: string) => value.replace(/\s+/g, ' ').trim()
+  const withoutEllipsis = (value: string) => value.replace(/(?:\.\.\.|…)$/, '').trimEnd()
   const body = squash(preview)
   if (!body) return ''
-  const head = squash(title).replace(/(\.\.\.|…)$/, '').trim()
-  return head && body.startsWith(head) ? '' : body
+  const head = withoutEllipsis(squash(title))
+  const excerpt = withoutEllipsis(body)
+  return head && (body.startsWith(head) || (excerpt && head.startsWith(excerpt))) ? '' : body
 }
 
 /** 远端 Windows 路径可能以 `/D:/code/x` 形式返回；显示成用户熟悉的 `D:\code\x`，打开时仍用原始路径。 */

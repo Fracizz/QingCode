@@ -176,6 +176,23 @@ export function pickSnapshot(resp: unknown): RateLimitSnapshot | null {
   return source === null ? null : mergeSnapshot(null, source)
 }
 
+/** 只有已知的限额窗口具备重置时间，积分耗尽或未知窗口继续沿用上次状态。 */
+export function codexQuotaResetDue(snapshot: RateLimitSnapshot | null | undefined, now = Date.now()): boolean {
+  if (!snapshot) return false
+  const elapsed = (reset: number | null | undefined) => !!reset && reset * 1000 <= now
+  if (snapshot.spendControlReached && !elapsed(snapshot.individualLimit?.resetsAt)) return false
+  if (!snapshot.rateLimitReachedType) return snapshot.spendControlReached === true
+  if (snapshot.rateLimitReachedType !== 'rate_limit_reached') return false
+  const windows = [snapshot.primary, snapshot.secondary].filter((window) => window !== null)
+  const exhausted = windows.filter((window) => window.usedPercent >= 100)
+  const affected = exhausted.length > 0 ? exhausted : windows
+  return affected.length > 0 && affected.every((window) => elapsed(window.resetsAt))
+}
+
+export function codexQuotaBlocked(snapshot: RateLimitSnapshot | null | undefined, now = Date.now()): boolean {
+  return Boolean((snapshot?.rateLimitReachedType || snapshot?.spendControlReached) && !codexQuotaResetDue(snapshot, now))
+}
+
 export function isClaudeStatusLine(snapshot: RateLimitSnapshot | null | undefined): boolean {
   return snapshot?.limitId === 'claude-statusline'
 }

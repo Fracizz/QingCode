@@ -36,8 +36,6 @@ import { AgentTag, Button, Empty, Header, Loading, Note, StatusDot } from './ui'
 
 type QuotaAgent = 'codex' | 'claude'
 
-/** 与 Agent 适配规范「刷新频率」一致：界面可见时额度最多 60 秒读一次。 */
-const RATE_REFRESH_MIN_MS = 60_000
 /** 切换页面与下拉刷新的防抖间隔。 */
 const REFRESH_DEBOUNCE_MS = 5_000
 const USAGE_DAYS = 7
@@ -55,19 +53,19 @@ async function debounced(key: string, run: () => Promise<void>): Promise<void> {
 
 /**
  * 读取一台主机已打开会话的额度，不为此启动 Agent（适配规范 R9）。
- * 自动刷新时 Codex 额度距上次读取不足 60 秒就跳过；返回 Claude 是否读取失败。
+ * 账号总用量只在详情或明确刷新时读取；返回 Claude 是否读取失败。
  */
-async function readQuota(targetId: string, manual: boolean): Promise<boolean> {
+async function readQuota(targetId: string, manual: boolean, detail = false): Promise<boolean> {
   const app = useApp.getState()
   const agents = quotaAgents(enabledAgents(app.agentSettings, targetId))
   const opened = (agent: QuotaAgent) => agents.includes(agent) && app.sessions[sessionKey(targetId, agent)]?.opened === true
   const tasks: Promise<void>[] = []
+  const reason = manual ? 'manual' : 'automatic'
   if (opened('codex')) {
-    const last = app.rateLimits[targetId]?.updatedAt
-    if (manual || last == null || Date.now() - last >= RATE_REFRESH_MIN_MS) tasks.push(app.refreshRateLimits(targetId))
-    tasks.push(app.refreshAccountUsage(targetId))
+    tasks.push(app.refreshRateLimits(targetId, reason))
+    if (detail) tasks.push(app.refreshAccountUsage(targetId, reason))
   }
-  const claude = opened('claude') ? app.refreshClaudeRateLimits(targetId) : null
+  const claude = opened('claude') ? app.refreshClaudeRateLimits(targetId, reason) : null
   const [claudeOk] = await Promise.all([claude, ...tasks])
   return claudeOk === false
 }
@@ -77,7 +75,7 @@ async function refreshHosts(manual: boolean): Promise<void> {
   await Promise.all([app.loadTargets(), app.loadAgentSettings()])
   const state = useApp.getState()
   await Promise.all(state.targets.filter((target) => targetAvailable(state, target))
-    .map((target) => readQuota(target.id, manual)))
+    .map((target) => readQuota(target.id, manual, manual)))
 }
 
 const toneText: Record<RateLimitSeverity, string> = {
@@ -221,15 +219,16 @@ function UsageDetail({ target, onBack }: { target: Target; onBack: () => void })
   useEffect(() => {
     // 打开详情即用户主动查看：补读已打开会话的额度和总用量。
     if (!available || (!codexOpened && !claudeOpened)) return
-    void debounced(`auto:${target.id}:${codexOpened}:${claudeOpened}`, async () => { await readQuota(target.id, false) })
+    void debounced(`auto:${target.id}:${codexOpened}:${claudeOpened}`, async () => { await readQuota(target.id, false, true) })
   }, [available, codexOpened, claudeOpened, target.id])
 
   const refresh = () => debounced(`pull:${target.id}`, async () => {
     setClaudeFailed(false)
-    // 用户下拉刷新才打开尚未运行的 Codex，打开后由会话通道发起首次读取。
-    const open = agents.includes('codex') && !codexOpened ? useApp.getState().ensureOpen(target.id, 'codex') : null
-    const [failed] = await Promise.all([readQuota(target.id, true), open])
-    setClaudeFailed(failed)
+    const app = useApp.getState()
+    // 用户下拉刷新才打开尚未运行的 Codex。
+    if (agents.includes('codex') && !codexOpened) await app.ensureOpen(target.id, 'codex')
+    if (useApp.getState().activeId !== app.activeId) return
+    setClaudeFailed(await readQuota(target.id, true, true))
   })
 
   return (

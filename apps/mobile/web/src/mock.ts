@@ -1,5 +1,5 @@
 // 浏览器开发模式：无 window.QnNative 时用内存假数据把全部页面点通（多 Agent、只读文件/差异；不触网、不打印凭据）。
-import { resolveAccessMode, turnAccessOverride, type GlobalAccessMode } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, QUOTA_ACTIVITY_EVENT, resolveAccessMode, turnAccessOverride, type GlobalAccessMode } from '@qn/codex-client'
 import type { TermInfo, TermOutputChunk } from '@qn/protocol'
 import { buildConnectionInfo, normalizeFingerprint } from './link'
 import type { NativeCallbacks, NativePort } from './native'
@@ -281,6 +281,7 @@ export class MockNativePort implements NativePort {
   private readonly projects: Project[] = [...MOCK_PROJECTS]
   private readonly terminals = new Map<string, MockTerminal>()
   private readonly turns = new Map<string, MockTurn[]>()
+  private readonly lastQuotaActivity = new Map<string, number>()
   private readonly claudeRateLimits = new Map<string, JsonRecord>()
   private readonly resetCredits = ['reset-credit-1', 'reset-credit-2']
   private readonly threads = new Map<AgentKind, JsonRecord[]>([
@@ -555,6 +556,7 @@ export class MockNativePort implements NativePort {
         if (agent === 'pi') throw new MockError('agent_unavailable', '未找到 pi（模拟）')
         return { initialize: { userAgent: `mock-${agent}` }, lastSeq: this.seq, agentVersion: '0.0.0-mock' }
       case 'codex.attach':
+        this.emitQuotaActivity(str(params.targetId, 'local'), agent, true)
         return { lastSeq: this.seq, truncated: false, mobileAccessModes: agent !== 'pi' }
       case 'codex.status':
         return { running: agent !== 'pi', pid: 4242, activeTurns: 0 }
@@ -946,6 +948,20 @@ export class MockNativePort implements NativePort {
   private recv(targetId: string, agent: AgentKind, msg: unknown): void {
     const response = isRecord(msg) && !msg.method && ('result' in msg || 'error' in msg)
     this.emit({ name: 'codex.recv', payload: { targetId, seq: response ? null : ++this.seq, msg, agent } })
+    if (isRecord(msg) && (msg.method === 'turn/started' || msg.method === 'turn/completed')) {
+      if (msg.method === 'turn/completed') this.lastQuotaActivity.set(JSON.stringify([targetId, agent]), Date.now())
+      this.emitQuotaActivity(targetId, agent, false)
+    }
+  }
+
+  private emitQuotaActivity(targetId: string, agent: AgentKind, attached: boolean): void {
+    if (!AGENT_CAPABILITIES[agent].rateLimits) return
+    const scope = JSON.stringify([targetId, agent])
+    const last = this.lastQuotaActivity.get(scope)
+    const active = [...this.turns].some(([key, turns]) => key.startsWith(`${scope.slice(0, -1)},`) && turns.at(-1)?.status === 'inProgress')
+    this.emit({ name: 'server.evt', payload: {
+      targetId, name: QUOTA_ACTIVITY_EVENT, payload: { agent, active, idleForMs: last === undefined ? null : Date.now() - last, attached },
+    } })
   }
 
   private emit(event: GatewayEvent): void {

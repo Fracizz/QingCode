@@ -40,6 +40,7 @@ export type {
 
 export { AGENT_CAPABILITIES, agentResumeCommand, PROMPT_SUGGESTION_METHOD } from './agents'
 export type { AgentCapabilities } from './agents'
+export { QUOTA_ACTIVITY_EVENT, type QuotaActivityEvent } from './quotaActivity'
 
 export { attachFramedStream } from './node'
 export type { FramedStream, FramedHandlers, FramedConnection } from './node'

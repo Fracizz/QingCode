@@ -71,7 +71,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
   // 模型不多时不显示搜索框，省出一行。
   const searchable = withoutHiddenModels(models, hidden, selection.model?.model).length > SEARCH_THRESHOLD || query !== ''
 
-  if (!opened || (!open && models.length === 0 && !list?.loading && !list?.error)) return null
+  if (!opened || (!open && agent !== 'pi' && models.length === 0 && !list?.loading && !list?.error)) return null
   const showFast = agent === 'codex' && selection.fastTier !== null
   const label = triggerLabel(selection) || t('模型')
   const close = () => {
@@ -81,7 +81,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
 
   return (
     <div className="qn-composer-model">
-      {/* 打开时补拉一次：首次列表为空（如 pi 刚启动）时，靠这里触发 store 的过期重取。 */}
+      {/* 空列表过期后，打开选择器可重新读取。 */}
       <Button variant="ghost" onClick={() => { setOpen(true); void load(targetId, agent) }}
         aria-label={t('选择模型与推理强度')} aria-haspopup="dialog" aria-expanded={open} title={label}>
         {list?.loading && models.length === 0 && <LoadingIcon size={13} />}

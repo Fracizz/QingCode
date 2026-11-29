@@ -2282,7 +2282,7 @@ input[type="radio"] {
   border-radius: var(--qn-radius);
 }
 
-/* 消息操作入口是次要操作：小尺寸、低对比，靠左贴着回复，不撑高消息。 */
+/* 次要操作靠左贴着回复，短行内保留清晰的图标和触控区。 */
 .qn-message-actions {
   display: flex;
   align-items: center;
@@ -2291,7 +2291,6 @@ input[type="radio"] {
   min-height: 28px;
 }
 
-.qn-user-bubble + .qn-message-actions { justify-content: flex-end; }
 /* 用户消息下的复制、编辑：小号淡色图标，不抢气泡的视线；触控区仍有 36px。 */
 .qn-user-actions {
   display: flex;
@@ -2311,7 +2310,7 @@ input[type="radio"] {
   min-width: 32px;
   min-height: 28px;
   margin-left: -6px;
-  color: var(--color-qn-dim);
+  color: var(--color-qn-muted);
 }
 
 .qn-message-more::before {
@@ -2320,15 +2319,14 @@ input[type="radio"] {
   content: "";
 }
 
-/* 底部弹层的菜单行：图标在前、行内左对齐，整组由 .qn-sheet-actions 居中；按下只叠状态色。 */
+/* 底部弹层的动作铺满内容区，图标与文字左对齐。 */
 .qn-sheet-action {
-  position: relative;
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 10px;
   width: 100%;
-  min-height: 56px;
-  padding: 6px 16px;
+  min-height: 48px;
+  padding: 6px 8px;
   border-radius: var(--qn-radius);
   color: var(--color-qn-text);
   font-size: 15px;
@@ -2338,33 +2336,29 @@ input[type="radio"] {
 
 .qn-sheet-action-label {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
-/* 图标放进圆形底座：给拇指一个明确的落点；视觉上排在文字前面。 */
 .qn-sheet-action-icon {
-  order: -1;
   display: grid;
   flex-shrink: 0;
   place-items: center;
-  width: 40px;
-  height: 40px;
+  width: 32px;
+  height: 32px;
   border-radius: 50%;
   background: var(--color-qn-raised);
-  color: var(--color-qn-text);
-  transition: background-color var(--qn-motion-short) ease, transform var(--qn-motion-short) ease;
+  color: var(--color-qn-muted);
 }
 
-/* 底部动作面板：宽度随最长一行并整体居中，各行图标对齐成一列；行间留细缝，按压态各自成块。 */
 .qn-sheet-actions {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 2px;
-  width: fit-content;
-  max-width: 100%;
-  margin-inline: auto;
+}
+
+.qn-dialog-panel:has(> .qn-sheet-actions) {
+  max-width: 440px;
 }
 
 /* 模型弹层的正文独立滚动，页脚不覆盖额度卡片。 */
@@ -2429,8 +2423,10 @@ input[type="radio"] {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
 }
-.qn-sheet-action:active { background: var(--qn-press); }
-.qn-sheet-action:active .qn-sheet-action-icon { transform: scale(0.94); }
+.qn-sheet-action:enabled:active { background: var(--qn-press); }
+@media (hover: hover) {
+  .qn-sheet-action:enabled:hover { background: var(--qn-press); }
+}
 .qn-sheet-action:disabled { opacity: 0.45; }
 .qn-sheet-action-danger { color: var(--color-qn-danger); }
 .qn-sheet-action-danger .qn-sheet-action-icon {
@@ -3294,8 +3290,8 @@ button.qn-file-change-path .qn-file-change-name { text-decoration: underline; te
   display: flex;
   align-items: center;
   gap: 8px;
-  width: 100%;
-  max-width: 480px;
+  width: fit-content;
+  max-width: min(100%, 480px);
   padding: 10px 14px;
   /* 悬浮提示与顶栏按钮组、输入框同一套悬浮表面。 */
   border: 0;

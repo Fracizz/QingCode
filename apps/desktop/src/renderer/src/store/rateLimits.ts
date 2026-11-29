@@ -2,11 +2,16 @@ import { t } from '@qn/codex-client'
 import { create } from 'zustand'
 import {
   applyRateLimitsUpdate,
+  codexQuotaResetDue,
   createResetCreditRedeemer,
   pickAccount,
   pickClaudeSnapshot,
   pickResetCredits,
   pickSnapshot,
+  QUOTA_ACTIVITY_EVENT,
+  QuotaRefreshPolicy,
+  readQuotaActivity,
+  type QuotaRefreshReason,
 } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
 import { on } from '../lib/backend'
@@ -28,7 +33,8 @@ type RateLimitsState = {
   activeTargetId: string | null
   init: () => () => void
   setActiveTarget: (targetId: string | null) => void
-  refresh: (targetId: string, agent?: AgentKind) => Promise<void>
+  refresh: (targetId: string, agent?: AgentKind, reason?: QuotaRefreshReason) => Promise<void>
+  confirmExpiredQuota: (targetId: string, agent: AgentKind) => Promise<void> | undefined
   /** 兑换一张 Codex 重置卡，只能在用户确认后调用；creditId 为 null 时由 Codex 选卡。 */
   consumeResetCredit: (targetId: string, creditId: string | null) => Promise<void>
   handleNotification: (targetId: string, agent: AgentKind, msg: unknown) => void
@@ -46,13 +52,15 @@ function emptyTarget(): TargetRateLimits {
   }
 }
 
-export const RATE_LIMIT_REFRESH_MINUTES = 5
+const RATE_LIMIT_REFRESH_MINUTES = 5
+const isVisible = (): boolean => typeof document === 'undefined' || document.visibilityState !== 'hidden'
 // 窗口重新获得焦点时的最小刷新间隔。
 const VISIBLE_REFRESH_MIN_MS = 60_000
 let subscribed = false
 
 export const useRateLimits = create<RateLimitsState>((set, get) => {
   const inFlight = new Map<string, Promise<void>>()
+  const refreshPolicy = new QuotaRefreshPolicy()
   const redeemResetCredit = createResetCreditRedeemer(() => globalThis.crypto.randomUUID())
 
   const patch = (
@@ -77,14 +85,14 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
     })
   }
 
-  const refresh = async (targetId: string, agent: AgentKind = DEFAULT_AGENT): Promise<void> => {
-    // pi 没有额度接口（capabilities.rateLimits=false），不去请求不存在的 account/* 方法。
-    if (agent === 'pi') return
+  const refresh = async (
+    targetId: string, agent: AgentKind = DEFAULT_AGENT, reason: QuotaRefreshReason = 'automatic',
+  ): Promise<void> => {
     const key = sessionKey(targetId, agent)
     const busy = inFlight.get(key)
     if (busy) return busy
     const session = useCodex.getState().sessions[key]
-    if (!session?.opened) return
+    if (!session?.opened || !refreshPolicy.begin(key, agent, reason, isVisible())) return
 
     const previous = get().byAgent[key]?.snapshot ?? null
     const isCurrent = () => {
@@ -146,7 +154,7 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
     patch(targetId, 'codex', { resetNotice })
     // 兑换前发起的读取结果已过时，等它结束后再读一次；读完才恢复按钮。
     await inFlight.get(key)
-    await refresh(targetId, 'codex')
+    await refresh(targetId, 'codex', 'manual')
     patch(targetId, 'codex', { resetting: false })
   }
 
@@ -176,11 +184,15 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
               ),
             })
           }
-          // codex.open 成功后立即读取，进程退出后清掉过期数据。
+          // 打开后按活动状态读取。临时断线保留最后一次读数，等 daemon 补发活动状态。
           if (session.opened && (before[key]?.opened !== true || before[key]?.rpc !== session.rpc)) {
             void get().refresh(targetId, agent)
           }
-          if (!session.opened && before[key]?.opened === true) get().reset(targetId, agent)
+          if (!session.opened && before[key]?.opened === true) {
+            refreshPolicy.detach(key)
+            inFlight.delete(key)
+            if (get().byAgent[key]?.loading) patch(targetId, agent, { loading: false })
+          }
         }
         for (const key of [...listeners.keys()]) {
           if (!current[key]) {
@@ -202,8 +214,6 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
           if (agent === 'codex') void get().refresh(targetId, agent)
         }
       }
-      const isVisible = (): boolean =>
-        typeof document === 'undefined' || document.visibilityState !== 'hidden'
       // 切窗口/切标签会频繁触发 focus 与 visibilitychange，节流后再读，避免反复打到上游额度接口。
       let lastVisibleRefresh = 0
       const onVisible = (): void => {
@@ -225,6 +235,17 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
         }
       })
       const offServerEvt = on('server.evt', (payload) => {
+        if (payload.name === QUOTA_ACTIVITY_EVENT) {
+          const event = readQuotaActivity(payload.payload)
+          if (!event) return
+          refreshPolicy.observe(sessionKey(payload.targetId, event.agent), event)
+          if (event.agent === 'codex' || event.attached) void refresh(payload.targetId, event.agent)
+          return
+        }
+        if (payload.name === 'server.restarted') {
+          get().reset(payload.targetId)
+          return
+        }
         const agent = exitedAgentOf(payload.name, payload.payload)
         if (agent) get().reset(payload.targetId, agent)
       })
@@ -252,6 +273,9 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
     },
 
     refresh,
+    confirmExpiredQuota: (targetId, agent) => {
+      if (agent === 'codex' && codexQuotaResetDue(get().byTarget[targetId]?.snapshot)) return refresh(targetId, agent, 'manual')
+    },
     consumeResetCredit,
 
     handleNotification: (targetId, agent, msg) => {
@@ -285,11 +309,13 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
         })
         return
       }
-      // turn 完成后服务端额度可能刚变化，主动重新读一次。
-      if (kind === 'turnCompleted' && agent === 'codex') void get().refresh(targetId, agent)
+      if (refreshPolicy.observeLegacyTurn(sessionKey(targetId, agent), msg) && agent === 'codex') {
+        void refresh(targetId, agent)
+      }
     },
 
     reset: (targetId, agent) => {
+      for (const kind of agent ? [agent] : ['codex', 'claude'] as const) refreshPolicy.reset(sessionKey(targetId, kind))
       const keys = Object.keys(get().byAgent).filter((key) => {
         const scope = parseSessionKey(key)
         return scope.targetId === targetId && (!agent || scope.agent === agent)
