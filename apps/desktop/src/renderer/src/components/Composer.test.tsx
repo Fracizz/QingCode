@@ -81,7 +81,7 @@ it.each(['selection', 'annotation', 'attachment'] as const)('快捷标签保留�
   }
 })
 
-it('空草稿用 Tab 填入提示词建议，发送仍走原来的操作', async () => {
+it.each(['claude', 'pi'] as const)('%s 空草稿用 Tab 填入提示词建议，发送仍走原来的操作', async (agent) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
@@ -90,7 +90,7 @@ it('空草稿用 Tab 填入提示词建议，发送仍走原来的操作', async
   const suggestion = '继续跑测试'
   function Harness() {
     const [value, onChange] = useState('')
-    return <Composer agent="claude" suggestionBoundaryRef={boundary} value={value} onChange={onChange}
+    return <Composer agent={agent} suggestionBoundaryRef={boundary} value={value} onChange={onChange}
       promptSuggestion={suggestion} onSend={onSend} onInterrupt={vi.fn()} running={false} sending={false}
       error={null} onClearError={vi.fn()} />
   }

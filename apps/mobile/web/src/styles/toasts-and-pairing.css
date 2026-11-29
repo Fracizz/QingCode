@@ -13,7 +13,7 @@
 }
 
 /* 对话页提示避开顶栏的操作按钮，弹层内仍按原来的位置显示。 */
-.qn-page:has(> .qn-chat-header) ~ .qn-toaster {
+.qn-page:has(> .qn-chat-layout) ~ .qn-toaster {
   top: calc(var(--qn-top) + var(--qn-chat-header-height) + 8px);
 }
 

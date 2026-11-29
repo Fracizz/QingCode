@@ -217,6 +217,51 @@ describe('ClaudeBridge 端到端（假 query 工厂）', () => {
     }
   })
 
+  it('后来打开对话的客户端能从最新历史轮次拿到建议，新一轮开始时旧建议失效', async () => {
+    const transcript: { uuid?: string; message: unknown }[] = []
+    const h = harness({ getSessionMessages: async () => transcript })
+    const threadId = 'old-1'
+    const input = [{ type: 'text', text: '开始检查' }]
+    try {
+      await h.bridge.open({})
+      request(h, 'send', 'turn/start', { threadId, input })
+      const { turn: { id: turnId } } = (await response(h, 'send')).result as { turn: { id: string } }
+      const query = h.queries[0]!
+      const { value } = await (query.prompt as AsyncIterable<SDKUserMessage>)[Symbol.asyncIterator]().next()
+      transcript.push({ uuid: value.uuid, message: value.message })
+      const reply = { id: 'msg-1', role: 'assistant', content: [{ type: 'text', text: '已检查' }] }
+      transcript.push({ uuid: 'reply-uuid', message: reply })
+      query.emit({ type: 'assistant', uuid: 'reply-uuid', message: reply })
+      query.emit({ type: 'result', subtype: 'success' })
+      await until(() => hasNote(h, 'turn/completed'))
+
+      request(h, 'before', 'thread/read', { threadId })
+      expect((await response(h, 'before')).result).toMatchObject({ thread: { turns: [
+        { id: `turn-${threadId}-0`, promptSuggestionTurnId: turnId },
+      ] } })
+      request(h, 'metadata', 'thread/resume', { threadId, excludeTurns: true })
+      await response(h, 'metadata')
+
+      query.emit({ type: 'prompt_suggestion', suggestion: '继续跑测试', session_id: threadId })
+      await until(() => hasNote(h, PROMPT_SUGGESTION_METHOD))
+      request(h, 'page', 'thread/turns/list', { threadId, itemsView: 'full' })
+      expect((await response(h, 'page')).result).toMatchObject({ data: [
+        { id: `turn-${threadId}-0`, promptSuggestionTurnId: turnId, promptSuggestion: '继续跑测试' },
+      ] })
+
+      transcript.push({ uuid: 'external-user', message: { role: 'user', content: '另一个客户端的新消息' } })
+      request(h, 'newer', 'thread/read', { threadId })
+      expect(JSON.stringify((await response(h, 'newer')).result)).not.toContain('promptSuggestion')
+
+      request(h, 'next', 'turn/start', { threadId, input })
+      await response(h, 'next')
+      request(h, 'active', 'thread/turns/list', { threadId, itemsView: 'full' })
+      expect(JSON.stringify((await response(h, 'active')).result)).not.toContain('继续跑测试')
+    } finally {
+      h.bridge.shutdown()
+    }
+  })
+
   it('归档记在目标机状态目录：列表排除、archived=true 只列归档、重启后保留并广播通知', async () => {
     const stateDir = mkdtempSync(path.join(tmpdir(), 'qn-claude-archive-'))
     const sessionInfos = [

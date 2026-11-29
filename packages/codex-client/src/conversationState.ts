@@ -40,6 +40,8 @@ export type ThreadView = {
 
 export type TurnMeta = {
   id: string
+  /** 时序通知沿用实时轮次 ID，即使历史已将该轮换成另一个 ID。 */
+  promptSuggestionTurnId?: string
   outcome?: ThreadOutcome
   startedAtMs: number | null
   durationMs: number | null
@@ -315,6 +317,8 @@ export function turnMeta(
   patch: { record?: JsonRecord | null; itemIds?: string[] },
 ): TurnMeta {
   const record = patch.record ?? null
+  const promptSuggestionTurnId = typeof record?.promptSuggestionTurnId === 'string'
+    ? record.promptSuggestionTurnId : existing?.promptSuggestionTurnId
   const outcome = isThreadOutcome(record?.status) ? record.status : existing?.outcome
   const startedSec = positive(record?.startedAt)
   const completedSec = positive(record?.completedAt)
@@ -332,6 +336,7 @@ export function turnMeta(
   for (const id of patch.itemIds ?? []) if (id) itemIds.add(id)
   if (
     existing &&
+    existing.promptSuggestionTurnId === promptSuggestionTurnId &&
     existing.outcome === outcome &&
     existing.startedAtMs === startedAtMs &&
     existing.durationMs === durationMs &&
@@ -339,7 +344,8 @@ export function turnMeta(
   ) {
     return existing
   }
-  return { id: turnId, ...(outcome ? { outcome } : {}), startedAtMs, durationMs, itemIds: [...itemIds] }
+  return { id: turnId, ...(promptSuggestionTurnId ? { promptSuggestionTurnId } : {}),
+    ...(outcome ? { outcome } : {}), startedAtMs, durationMs, itemIds: [...itemIds] }
 }
 
 /** 条目所属轮次已有结果：优先按 turnId 判断，缺 turnId 时按条目归属判断。 */

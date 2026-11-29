@@ -1,13 +1,15 @@
 import { t } from '@qn/codex-client'
-import { Check, KeyRound, Pencil, Plus, Settings, Trash2 } from 'lucide-react'
+import { Check, KeyRound, LogOut, Pencil, Plus, Settings, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { callDevice } from '../client'
+import { browserBuild } from '../browserGateway'
+import { callDevice, getGateway } from '../client'
 import { formatAddress, isValidPairingCode, normalizeFingerprint, parseAddress, parsePairingLink } from '../link'
 import { connectionName, pageName } from '../names'
 import { getWindowNativePort } from '../native'
-import { friendlyError } from '../state'
+import { errorCode, friendlyError } from '../state'
 import { useApp } from '../store'
 import type { ConnectionStatus } from '../types'
+import { BrowserDesktops } from './BrowserDesktops'
 import { MobileSettings } from './MobileSettings'
 import { PullToRefresh } from './PullToRefresh'
 import { Badge, Button, Card, Dialog, Field, Header, Loading, Note, SheetAction, StatusDot } from './ui'
@@ -47,6 +49,7 @@ export function ConnectionsPage() {
   const refreshStatuses = useApp((s) => s.refreshStatuses)
   const [menu, setMenu] = useState<string | null>(null)
   const [pendingDelete, setPendingDelete] = useState<string | null>(null)
+  const [signingOut, setSigningOut] = useState(false)
   const [settings, setSettings] = useState(false)
   useEffect(() => {
     if (!booting && connections.length) void refreshStatuses()
@@ -56,6 +59,27 @@ export function ConnectionsPage() {
   const addFromClipboard = () => {
     openAddForm()
     void pasteFromClipboard()
+  }
+  async function confirmRemoval(id: string) {
+    if (!browserBuild) {
+      setPendingDelete(null)
+      await removeConnection(id)
+      return
+    }
+    const connection = connections.find((item) => item.id === id)
+    const browser = getGateway().browser
+    if (!connection || !browser || signingOut) return
+    setSigningOut(true)
+    try {
+      await browser.signOut(connection)
+      window.location.reload()
+    } catch (err) {
+      if (errorCode(err) === 'unauthorized') window.location.reload()
+      else {
+        setSigningOut(false)
+        toast(friendlyError(err, t('退出登录失败')), { tone: 'error' })
+      }
+    }
   }
   return (
     <>
@@ -125,9 +149,9 @@ export function ConnectionsPage() {
                 )
               })}
             </div>
-            <Button variant="ghost" className="qn-connection-add" onClick={openAddForm}>
+            {browserBuild ? <BrowserDesktops /> : <Button variant="ghost" className="qn-connection-add" onClick={openAddForm}>
               <Plus size={17} aria-hidden />{t('添加连接')}
-            </Button>
+            </Button>}
           </>
         )}
       </PullToRefresh>
@@ -136,22 +160,24 @@ export function ConnectionsPage() {
         <Dialog title={connectionName(selected.name)} onClose={() => setMenu(null)}>
           <p className="mb-3 text-xs text-qn-muted">{formatAddress(selected.host, selected.port)}</p>
           <div className="qn-sheet-actions">
-            <SheetAction icon={Pencil} onClick={() => { setMenu(null); openEditForm(selected.id) }}>{t('编辑连接')}</SheetAction>
-            <SheetAction icon={KeyRound} onClick={() => { setMenu(null); beginRepair(selected.id) }}>{t('重新配对')}</SheetAction>
-            <SheetAction icon={Trash2} danger onClick={() => { setMenu(null); setPendingDelete(selected.id) }}>{t('删除连接')}</SheetAction>
+            {!browserBuild && <>
+              <SheetAction icon={Pencil} onClick={() => { setMenu(null); openEditForm(selected.id) }}>{t('编辑连接')}</SheetAction>
+              <SheetAction icon={KeyRound} onClick={() => { setMenu(null); beginRepair(selected.id) }}>{t('重新配对')}</SheetAction>
+            </>}
+            <SheetAction icon={browserBuild ? LogOut : Trash2} danger onClick={() => { setMenu(null); setPendingDelete(selected.id) }}>
+              {browserBuild ? t('退出登录') : t('删除连接')}
+            </SheetAction>
           </div>
         </Dialog>
       )}
       {pendingDelete && (
-        <Dialog title={t('删除连接')} onClose={() => setPendingDelete(null)}>
-          <p className="mb-4 text-sm text-qn-muted">{t('删除后需要重新配对才能访问这台电脑。')}</p>
+        <Dialog title={browserBuild ? t('退出登录') : t('删除连接')} onClose={() => { if (!signingOut) setPendingDelete(null) }}>
+          <p className="mb-4 text-sm text-qn-muted">{browserBuild ? t('退出后需要重新登录才能访问这台电脑。') : t('删除后需要重新配对才能访问这台电脑。')}</p>
           <div className="flex gap-2">
-            <Button className="flex-1" onClick={() => setPendingDelete(null)}>{t('取消')}</Button>
-            <Button className="flex-1" variant="danger" onClick={() => {
-              const id = pendingDelete
-              setPendingDelete(null)
-              void removeConnection(id)
-            }}>{t('删除')}</Button>
+            <Button className="flex-1" disabled={signingOut} onClick={() => setPendingDelete(null)}>{t('取消')}</Button>
+            <Button className="flex-1" variant="danger" disabled={signingOut} onClick={() => void confirmRemoval(pendingDelete)}>
+              {browserBuild ? t('退出登录') : t('删除')}
+            </Button>
           </div>
         </Dialog>
       )}

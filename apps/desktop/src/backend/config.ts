@@ -4,6 +4,7 @@ export type BackendConfig = {
   resourcesPath: string
   electronPath: string
   appVersion: string
+  mobileWebRoot: string
 }
 
 export const backendConfig: BackendConfig = {
@@ -11,4 +12,5 @@ export const backendConfig: BackendConfig = {
   resourcesPath: process.env['QN_RESOURCES_PATH'] ?? '',
   electronPath: process.env['QN_ELECTRON_PATH'] ?? process.execPath,
   appVersion: process.env['QN_APP_VERSION'] ?? '0.0.1',
+  mobileWebRoot: process.env['QN_MOBILE_WEB_ROOT'] ?? '',
 }

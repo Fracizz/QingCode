@@ -29,6 +29,7 @@
 | [T43](tasks/T43-desktop-composer-shortcuts.md) | 电脑端输入框快捷标签 | 已实现，自动化与 Electron 渲染层验收通过，待 Windows 实机验收 |
 | [T42](tasks/T42-offline-tool-plugins.md) | 离线工具插件管理（ripgrep） | 已实现；待多平台安装与发布验收 |
 | [T44](tasks/T44-idle-quota.md) | 桌面和手机按 Agent 活动自动读额度 | 待真机验收 |
+| [T45](tasks/T45-mobile-web.md) | iPhone Safari 手机网页版与登录 | 待实机验收局域网 HTTP 登录、键盘、换网和添加到主屏幕 |
 
 ## 3. 后续方向
 

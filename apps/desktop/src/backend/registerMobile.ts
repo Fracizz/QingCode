@@ -18,6 +18,7 @@ export function registerMobileMethods(router: BackendRouter): void {
     router,
     cipher: defaultSecretCipher(),
     version: backendConfig.appVersion,
+    webRoot: backendConfig.mobileWebRoot,
   })
   service = current
 
@@ -33,6 +34,15 @@ export function registerMobileMethods(router: BackendRouter): void {
     if (!address) throw new RouterError('invalid_params', '请选择连接地址')
     const info = await current.connectionInfo({ address })
     return { rows: encodePairQr(info.link) }
+  })
+  router.register('mobile.webQr', async (params) => {
+    const link = params?.link
+    const settings = await current.getSettings()
+    const external = settings.running && settings.webOrigin ? `${settings.webOrigin}/web/` : undefined
+    if (!link || (link !== external && !settings.webHttpAddresses?.includes(link))) {
+      throw new RouterError('invalid_params', '请选择已启用的手机网页地址')
+    }
+    return { rows: encodePairQr(link) }
   })
   router.register('mobile.devices', () => current.devices())
   router.register('mobile.revokeDevice', (params) => {

@@ -6,6 +6,8 @@ import {
 import { syncComposerMirror } from '@qn/codex-client/browser/composer-mirror'
 import { ArrowUp, ChevronDown, ChevronUp, FileText, ImagePlus, ListTodo, Wand2, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { browserBuild } from '../browserGateway'
+import { prepareBrowserImages } from '../browserImages'
 import { callDevice } from '../client'
 import { attachmentBytes, IMAGE_BYTES, insertFileMention, isDraftImage, MAX_IMAGES, mentionAt, type DraftImage } from '../composerLogic'
 import { useMobilePreferences } from '../mobilePreferences'
@@ -100,6 +102,10 @@ export function Composer({
   const [files, setFiles] = useState<ProjectFile[]>([])
   const [fileStatus, setFileStatus] = useState('')
   const textarea = useRef<HTMLTextAreaElement>(null)
+  const imageInput = useRef<HTMLInputElement>(null)
+  const imagePick = useRef<AbortController | null>(null)
+  const latestImages = useRef(images)
+  latestImages.current = images
   const mirror = useRef<HTMLDivElement>(null)
   const imagePreviewTriggers = useRef(new Map<string, HTMLButtonElement>())
   const pendingCaret = useRef<number | null>(null)
@@ -139,7 +145,10 @@ export function Composer({
 
   useEffect(() => {
     mounted.current = true
-    return () => { mounted.current = false }
+    return () => {
+      mounted.current = false
+      imagePick.current?.abort()
+    }
   }, [])
   useEffect(() => setComment(''), [quoteDraft])
   useLayoutEffect(() => {
@@ -183,29 +192,34 @@ export function Composer({
     if (mounted.current) setPickedSkills(next)
   }
 
-  async function pickImages() {
-    if (disabled || imageUnavailable || picking || images.length >= MAX_IMAGES) return
+  async function pickImages(browserFiles?: File[]) {
+    if (disabled || imageUnavailable || imagePick.current || images.length >= MAX_IMAGES) return
+    const request = new AbortController()
+    imagePick.current = request
     setPicking(true)
     try {
-      const result = await callDevice<{ images: unknown[]; skipped: number; overLimit?: number; heifUnsupported?: number }>('images.pick', {
+      const options = {
         maxCount: MAX_IMAGES - images.length,
         maxBytes: IMAGE_BYTES - attachmentBytes(images),
         compression: imageCompression,
-      }, 300_000)
-      if (!mounted.current) return
+      }
+      const result = browserFiles
+        ? await prepareBrowserImages(browserFiles, { ...options, signal: request.signal })
+        : await callDevice<{ images: unknown[]; skipped: number; overLimit?: number; heifUnsupported?: number }>('images.pick', options, 300_000)
+      if (!mounted.current || request.signal.aborted) return
+      const existing = latestImages.current
       const incoming = Array.isArray(result?.images) ? result.images.filter(isDraftImage) : []
-      const next = [...images, ...incoming].slice(0, MAX_IMAGES)
-      // 原生端截掉的和这里截掉的都算超出张数，统一提示上限。
-      const overLimit = (result?.overLimit ?? 0) + images.length + incoming.length - next.length
+      const next = [...existing, ...incoming].slice(0, MAX_IMAGES)
+      const overLimit = (result?.overLimit ?? 0) + existing.length + incoming.length - next.length
       if (attachmentBytes(next) > IMAGE_BYTES) {
         toast(t('图片超过可用空间，请选择较小的图片'), { tone: 'warn' })
         return
       }
-      const added = next.slice(images.length)
+      const added = next.slice(existing.length)
       if (added.length) {
         const input = textarea.current
         const value = input?.value ?? text
-        const taken = new Set(images.map((image) => image.name))
+        const taken = new Set(existing.map((image) => image.name))
         for (const [, name] of value.matchAll(/\[([^\]\n]+)\]/g)) if (name) taken.add(name)
         const selected = added.map((image) => {
           const name = uniqueImageName(image.name, taken)
@@ -215,21 +229,26 @@ export function Composer({
         const inserted = insertImagePlaceholders(value, selected.map((image) => image.name),
           input ? { start: input.selectionStart, end: input.selectionEnd } : undefined)
         pendingCaret.current = inserted.caret
-        onChangeText(inserted.value, [...images, ...selected])
+        onChangeText(inserted.value, [...existing, ...selected])
       }
       if (overLimit > 0) {
         toast(t('一条消息最多 {max} 张图片，已忽略多出的 {count} 张', { max: MAX_IMAGES, count: overLimit }), { tone: 'warn' })
       }
       if (result?.heifUnsupported) {
-        toast(t('有 {count} 张 HEIF 照片无法添加：需要 Android 9 及以上系统', { count: result.heifUnsupported }), { tone: 'warn' })
+        const params = { count: result.heifUnsupported }
+        toast(browserFiles ? t('有 {count} 张 HEIF 照片无法添加，请在浏览器中选择 JPEG 或 PNG', params)
+          : t('有 {count} 张 HEIF 照片无法添加：需要 Android 9 及以上系统', params), { tone: 'warn' })
       }
       if (result?.skipped) {
-        toast(result.skipped === 1 ? t('有 1 张图片无法添加，请选择较小的图片')
-          : t('有 {count} 张图片无法添加，请选择较小的图片', { count: result.skipped }), { tone: 'warn' })
+        const params = { count: result.skipped }
+        toast(browserFiles ? t('有 {count} 张图片无法添加，请检查图片格式或选择较小的图片', params)
+          : result.skipped === 1 ? t('有 1 张图片无法添加，请选择较小的图片')
+            : t('有 {count} 张图片无法添加，请选择较小的图片', params), { tone: 'warn' })
       }
     } catch (error) {
-      if (mounted.current) toast(friendlyError(error, t('无法选择图片')), { tone: 'warn' })
+      if (mounted.current && !request.signal.aborted) toast(friendlyError(error, t('无法选择图片')), { tone: 'warn' })
     } finally {
+      imagePick.current = null
       if (mounted.current) setPicking(false)
     }
   }
@@ -529,9 +548,19 @@ export function Composer({
           {/* 常用操作靠右、离拇指近：上下文环、添加图片、发送/停止；低频的访问模式与模型在左。 */}
           <div className="qn-composer-actions">
             {trailing}
+            {browserBuild && <input ref={imageInput} type="file" accept="image/*,.heic,.heif" multiple={images.length < MAX_IMAGES - 1} hidden
+              onChange={(event) => {
+                const files = Array.from(event.currentTarget.files ?? [])
+                event.currentTarget.value = ''
+                if (files.length > 0) void pickImages(files)
+              }} />}
             <Button variant="ghost" className="qn-icon-button" aria-label={t('添加图片')}
               title={imageUnavailable ?? (images.length >= MAX_IMAGES ? t('一条消息最多 {max} 张图片', { max: MAX_IMAGES }) : undefined)}
-              onClick={() => void pickImages()} disabled={Boolean(disabled || picking || sending || imageUnavailable || images.length >= MAX_IMAGES)}>
+              onClick={() => {
+                // Safari 要求系统选图在用户点击产生的激活期间打开。
+                if (browserBuild) imageInput.current?.click()
+                else void pickImages()
+              }} disabled={Boolean(disabled || picking || sending || imageUnavailable || images.length >= MAX_IMAGES)}>
               <ImagePlus size={20} strokeWidth={1.75} absoluteStrokeWidth aria-hidden />
             </Button>
             {/* 停止与发送共用一个位置（参考 Orca 手机版）：没有可发送内容时是停止键，一输入就换成发送键（排队）。 */}
@@ -621,7 +650,7 @@ function SendButton({ running, actualMode, sending, disabled, canSteer, steerHin
       {/* 发送键旁不再放下拉箭头：手机上几乎不用，还挤占输入区；其他发送方式靠长按发送键。 */}
       {open && (
         <Dialog title={t('发送方式')} onClose={() => setOpen(false)}>
-          <div className="qn-sheet-options grid gap-2">
+          <div className="qn-sheet-options gap-2">
             <Button className="justify-between! text-left" onClick={() => select('queue')}>
               <span className="wrap-anywhere">{t('排队')}</span><span className="wrap-anywhere text-right text-xs text-qn-muted">{t('本轮结束后发送')}</span>
             </Button>

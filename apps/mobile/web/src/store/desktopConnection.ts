@@ -276,17 +276,26 @@ export function createDesktopConnection({
         resumeQueues()
         reconcileAfterIdle()
       }
+      const onPause = () => {
+        appPaused = true
+        markHidden()
+        handOffQueues()
+      }
       if (typeof window !== 'undefined') {
         window.__qnBack = () => get().goBack()
         window.__qnResume = onResume
-        window.__qnPause = () => {
-          appPaused = true
-          markHidden()
-          handOffQueues()
-        }
+        window.__qnPause = onPause
         window.addEventListener('online', () => {
           if (document.visibilityState !== 'hidden') controller?.wake(true)
         })
+        if (gateway.browser) {
+          window.addEventListener('pagehide', onPause)
+          window.addEventListener('pageshow', (event) => {
+            if (!event.persisted || document.visibilityState === 'hidden') return
+            controller?.wake(true)
+            onResume()
+          })
+        }
       }
       controller = new EventStreamController(gateway, () => activeConnection(get()), {
         onEvent: (event) => get().handleGatewayEvent(event),
@@ -334,6 +343,7 @@ export function createDesktopConnection({
             return
           }
           appPaused = false
+          if (gateway.browser && hiddenAt !== null) controller?.wake(true)
           resumeQueues()
           reconcileAfterIdle()
         }

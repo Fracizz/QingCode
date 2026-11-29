@@ -142,9 +142,10 @@ export function applyNotification(s: ConversationState, n: ServerNotification): 
       return withThread(s, id, (thread) => {
         const latest = thread.turns?.at(-1)
         const lastItem = thread.items.at(-1)
-        if (thread.status !== 'idle' || latest?.id !== turnId || latest.outcome !== 'completed' ||
+        if (thread.status !== 'idle' || latest?.outcome !== 'completed' ||
+          (latest.id !== turnId && latest.promptSuggestionTurnId !== turnId) ||
           (lastItem?.kind === 'user' && lastItem.pending)) return thread
-        return { ...thread, promptSuggestion: { turnId, text } }
+        return { ...thread, promptSuggestion: { turnId: latest.id, text } }
       })
     }
     case 'thread/closed': {

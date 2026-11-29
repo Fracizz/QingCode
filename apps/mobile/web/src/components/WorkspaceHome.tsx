@@ -1,5 +1,5 @@
 import { t } from '@qn/codex-client'
-import { ChartColumn, Check, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Cloud, Ellipsis, Folder, MessageCircleMore, Monitor, Pin, RotateCw } from 'lucide-react'
+import { ChartColumn, Check, ChevronDown, ChevronRight, Cloud, Ellipsis, Folder, MessageCircleMore, Monitor, Pin, RotateCw } from 'lucide-react'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useMobilePreferences } from '../mobilePreferences'
 import { pageName } from '../names'
@@ -37,6 +37,7 @@ import { ProjectTools } from './ProjectTools'
 import { PullToRefresh } from './PullToRefresh'
 import { SearchField } from './SearchField'
 import { SortableList } from './SortableList'
+import { ThreadListToggle } from './ThreadListToggle'
 import { WorkspaceThreadRow } from './WorkspaceThreadRow'
 
 export { WorkspaceThreadRow } from './WorkspaceThreadRow'
@@ -222,7 +223,6 @@ export function WorkspaceHome() {
   const [query, setQuery] = useState('')
   const [threadListExpanded, setThreadListExpanded] = useState(true)
   const threadListId = useId()
-  const lastCountTap = useRef<Parameters<typeof isWorkspaceTabDoubleTap>[0]>(null)
   const [projectTargetId, setProjectTargetId] = useState<string | null>(null)
   const [projectFilterOpen, setProjectFilterOpen] = useState(false)
   const preferences = useWorkspacePreferences()
@@ -267,12 +267,7 @@ export function WorkspaceHome() {
   const pinnedGroupCount = groups.filter((group) => preferences?.pinnedProjects?.includes(workspaceGroupKey(group))).length
   const threadCount = groups.reduce((sum, group) => sum + group.threads.length, 0)
   const projectCount = projectGroups.reduce((sum, group) => sum + group.rows.length, 0)
-  const countHint = threadListExpanded ? t('双击收起对话列表') : t('双击展开对话列表')
-  const onCountClick = (pointerClick: boolean) => {
-    const tap = pointerClick ? { tab, at: performance.now() } : null
-    const toggle = tap === null || isWorkspaceTabDoubleTap(lastCountTap.current, tap)
-    lastCountTap.current = toggle ? null : tap
-    if (!toggle) return
+  const toggleThreadList = () => {
     setThreadListExpanded(!threadListExpanded)
     toast(threadListExpanded ? t('已收起对话列表') : t('已展开对话列表'), { key: 'workspace-thread-list' })
   }
@@ -303,16 +298,9 @@ export function WorkspaceHome() {
       {projectList?.loading && projects.length === 0 ? <Loading text={t('正在读取项目…')} /> : (
         <>
           {/* 新建会话从各项目分组标题的 + 进入，顶部不再放全局入口。 */}
-          {isSessions && <div className="qn-list-label flex-wrap items-center">
-            <span className="inline-flex items-center gap-1.5">
-              {t('全部对话')}
-              <button type="button" className="qn-thread-count-pill"
-                title={countHint} aria-label={t('{count} 个对话，{action}', { count: threadCount, action: countHint })}
-                aria-expanded={threadListExpanded} aria-controls={threadListId}
-                onClick={(event) => onCountClick(event.detail > 0)}>
-                {threadCount}
-              </button>
-            </span>
+          {isSessions && <div className="qn-list-label qn-session-toolbar">
+            <ThreadListToggle label={t('全部对话')} count={threadCount} expanded={threadListExpanded}
+              controls={threadListId} onToggle={toggleThreadList} />
             {desktopId && <div className="qn-segment qn-workspace-sort" role="group" aria-label={t('项目排序')}>
               <button type="button" aria-pressed={!activityPriority}
                 onClick={() => { if (activityPriority) setWorkspaceActivityPriority(desktopId, false) }}>{t('固定顺序')}</button>
@@ -336,7 +324,7 @@ export function WorkspaceHome() {
                 </button>
                 {projectFilterOpen && (
                   <Dialog title={t('按主机筛选项目')} onClose={() => setProjectFilterOpen(false)}>
-                    <div className="qn-sheet-options grid gap-1">
+                    <div className="qn-sheet-options gap-0.5">
                       {[null, ...targets].map((target) => {
                         const id = target?.id ?? null
                         const selected = id === activeProjectTarget
@@ -367,29 +355,42 @@ export function WorkspaceHome() {
                     if (desktopId && moved && anchor) placeWorkspaceGroup(desktopId, baseOrder, workspaceGroupKey(moved), workspaceGroupKey(anchor))
                   }}>
                   {({ project, threads }) => {
-                    const collapsed = preferences?.collapsedProjects?.includes(workspaceProjectKey(project)) ?? false
+                    const projectKey = workspaceProjectKey(project)
+                    const expanded = searching || !preferences?.collapsedProjects?.includes(projectKey)
+                    const listId = `${threadListId}-${encodeURIComponent(projectKey)}`
+                    const detailsId = `${listId}-details`
+                    const target = targets.find((item) => item.id === project.targetId)
                     return <section className="qn-workspace-group">
                       <div className="qn-group-heading">
+                        {/* 分开点按区域，标题仍可进入项目和长按排序。搜索时始终显示匹配结果。 */}
+                        {!searching && desktopId && <button type="button" className="qn-project-thread-toggle"
+                          aria-label={t('{name} 的对话', { name: project.name })} aria-controls={listId} aria-expanded={expanded}
+                          onClick={() => toggleProjectCollapse(desktopId, project)}>
+                          <ChevronDown size={20} aria-hidden />
+                        </button>}
                         <button type="button" className="qn-group-title" onClick={() => void showWorkspaceProject(project)}
-                          aria-label={t('进入 {name} 项目的对话', { name: project.name })}>
-                          <ProjectInitial name={project.name} />
-                          <h2 className="truncate">{project.name}</h2>
-                          {preferences?.pinnedProjects?.includes(workspaceProjectKey(project))
-                            && <Pin size={13} className="shrink-0 text-qn-muted" aria-label={t('已置顶')} />}
-                          <SourceTag target={targets.find((item) => item.id === project.targetId)} />
-                          <span className="qn-group-count">{threads.length}</span>
+                          aria-label={t('进入 {name} 项目的对话', { name: project.name })} aria-describedby={detailsId}>
+                          <div className="flex items-center gap-1.5">
+                            <ProjectInitial name={project.name} />
+                            <h2 className="min-w-0 truncate">{project.name}</h2>
+                            {preferences?.pinnedProjects?.includes(projectKey)
+                              && <Pin size={13} className="shrink-0 text-qn-muted" aria-label={t('已置顶')} />}
+                          </div>
+                          <div id={detailsId} className="qn-group-title-details">
+                            <SourceTag target={target} />
+                            <span className="qn-group-count inline-flex items-center gap-1" aria-hidden>
+                              <MessageCircleMore size={13} />{threads.length}
+                            </span>
+                            <span className="sr-only">{t('{count} 条对话', { count: threads.length })}</span>
+                          </div>
                         </button>
-                        {targets.some((item) => item.id === project.targetId) && <NewSessionButton project={project} iconOnly className="qn-list-action qn-new-session" />}
-                        {/* 搜索时总是展示匹配结果，收起操作此时看不出效果，不提供。 */}
-                        <ProjectTools project={project} compact sortable={canSortGroups && groups.length > 1}
-                          actions={searching || !desktopId ? undefined : [{
-                            icon: collapsed ? ChevronsUpDown : ChevronsDownUp,
-                            label: collapsed ? t('展开对话') : t('收起项目对话'),
-                            onClick: () => toggleProjectCollapse(desktopId, project),
-                          }]} />
+                        {target && <NewSessionButton project={project} iconOnly className="qn-list-action qn-new-session" />}
+                        <ProjectTools project={project} compact sortable={canSortGroups && groups.length > 1} />
                       </div>
-                      {(searching || !collapsed) && <WorkspaceThreadList project={project} threads={threads} searching={searching}
-                        onOpen={(thread) => void openWorkspaceThread(thread, project)} />}
+                      <div id={listId} hidden={!expanded}>
+                        {expanded && <WorkspaceThreadList project={project} threads={threads} searching={searching}
+                          onOpen={(thread) => void openWorkspaceThread(thread, project)} />}
+                      </div>
                     </section>
                   }}
                 </SortableList>

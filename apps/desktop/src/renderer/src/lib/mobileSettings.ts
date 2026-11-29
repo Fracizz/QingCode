@@ -2,10 +2,13 @@
 // 后端会再次校验，这里只做即时反馈，避免渲染层反向依赖 backend 目录。
 import { t, translateMessage } from '@qn/codex-client'
 import type { MobileSettings, MobileSettingsInput } from '../../../shared/backendApi'
+import { normalizeMobileWebOrigin } from '../../../shared/mobileWeb'
 
 export type SettingsDraft = {
   enabled: boolean
   terminalEnabled: boolean
+  webOrigin: string
+  webHttpEnabled: boolean
   port: string
   password: string
   publicAddresses: string[]
@@ -140,6 +143,8 @@ export function draftFromSettings(settings: MobileSettings): SettingsDraft {
   return {
     enabled: settings.enabled,
     terminalEnabled: settings.terminalEnabled === true,
+    webOrigin: settings.webOrigin ?? '',
+    webHttpEnabled: settings.webHttpEnabled === true,
     port: String(settings.port),
     password: '',
     publicAddresses: [...settings.publicAddresses],
@@ -156,6 +161,8 @@ export function buildSettingsPatch(
   if (draft.password && !isValidPairingCode(draft.password)) {
     return { ok: false, error: t('配对密码需为 6–20 位且不含空白字符') }
   }
+  const webOrigin = normalizeMobileWebOrigin(draft.webOrigin)
+  if (webOrigin === null) return { ok: false, error: t('网页版外部地址须为 HTTP 或 HTTPS 来源，例如 http://qingcode.example.com') }
   const addresses: string[] = []
   for (const raw of draft.publicAddresses) {
     const normalized = normalizePublicAddress(raw)
@@ -168,6 +175,8 @@ export function buildSettingsPatch(
   const patch: MobileSettingsInput = {}
   if (draft.enabled !== settings.enabled) patch.enabled = draft.enabled
   if (draft.terminalEnabled !== (settings.terminalEnabled === true)) patch.terminalEnabled = draft.terminalEnabled
+  if (webOrigin !== (settings.webOrigin ?? '')) patch.webOrigin = webOrigin
+  if (draft.webHttpEnabled !== (settings.webHttpEnabled === true)) patch.webHttpEnabled = draft.webHttpEnabled
   if (port !== settings.port) patch.port = port
   if (draft.password) patch.password = draft.password
   if (

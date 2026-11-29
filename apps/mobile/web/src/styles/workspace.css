@@ -173,8 +173,8 @@
 }
 
 .qn-project-filter-option {
-  padding: 8px 10px;
-  border-radius: var(--radius-md);
+  padding: 8px 12px;
+  border-radius: var(--qn-radius);
 }
 
 .qn-project-filter-option[aria-pressed="true"] {
@@ -188,11 +188,16 @@
   background: var(--qn-press);
 }
 
+.qn-project-filter-option:focus-visible {
+  outline: 2px solid var(--color-qn-outline-hover);
+  outline-offset: -2px;
+}
+
 .qn-workspace-group {
   margin-top: 12px;
 }
 
-/* 分组标题照搬 rust 版：图标（项目用首字母头像） + 粗体名称 + 描边来源标签 + 数量，右侧强调色 + 与次要操作。 */
+/* 分组标题右侧放新建对话和项目工具，来源和数量在项目名下方。 */
 .qn-group-heading {
   display: flex;
   align-items: center;
@@ -215,24 +220,35 @@
   font-variant-numeric: tabular-nums;
 }
 
-.qn-thread-count-pill {
-  min-width: 24px;
-  padding: 2px 7px;
-  border-radius: 9999px;
+.qn-thread-list-toggle,
+.qn-project-thread-toggle {
+  display: flex;
+  align-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: var(--qn-radius);
   background: var(--color-qn-control);
-  color: var(--color-qn-muted);
-  font-variant-numeric: tabular-nums;
-  line-height: 16px;
-  touch-action: manipulation;
-  user-select: none;
+  color: var(--color-qn-text);
   cursor: pointer;
 }
 
-.qn-thread-count-pill:active { background: var(--color-qn-control-active); }
-.qn-thread-count-pill:focus-visible { outline: 2px solid var(--color-qn-outline-hover); }
+.qn-thread-list-toggle {
+  flex: 1 0 auto;
+  gap: 8px;
+  padding: 6px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.qn-thread-list-toggle > .qn-group-count { color: inherit; }
+.qn-thread-list-toggle > svg { margin-inline-start: auto; }
+.qn-project-thread-toggle { flex-shrink: 0; justify-content: center; }
+:is(.qn-thread-list-toggle, .qn-project-thread-toggle):active { background: var(--color-qn-control-active); }
+:is(.qn-thread-list-toggle, .qn-project-thread-toggle)[aria-expanded="false"] > svg { transform: rotate(-90deg); }
 
 .qn-source-tag {
-  /* 带地址后可能较长：与项目名一起收缩，放不下时从开头截断（地址末尾最能区分机器），不把计数和按钮挤出去。 */
+  /* 长地址放不下时保留末尾，避免挤占同一行的其他内容。 */
   flex-shrink: 1;
   min-width: 0;
   max-width: 55%;
@@ -269,21 +285,30 @@
 .qn-search + .qn-list-label,
 .qn-project-filter ~ .qn-list-label { margin-top: 10px; }
 
+.qn-session-toolbar { flex-wrap: wrap; align-items: center; }
+
 /* 项目标题可点按或长按排序，右侧操作保留各自的点击区域。 */
 .qn-group-title {
   display: flex;
   flex: 1;
+  flex-direction: column;
+  justify-content: center;
   min-width: 0;
-  align-items: center;
-  gap: 6px;
+  gap: 2px;
   min-height: 44px;
-  padding: 0 4px 0 8px;
+  padding: 3px 4px 3px 8px;
   border-radius: var(--qn-radius);
   text-align: left;
 }
 
-.qn-group-title > h2 { min-width: 0; margin: 0; flex-shrink: 1; }
-.qn-group-title > .qn-origin { flex-shrink: 0; font-weight: 500; }
+.qn-group-title-details {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.qn-group-title-details > .qn-source-tag { max-width: none; }
 
 .qn-group-heading > :is(h2, h3) {
   min-width: 0;
@@ -595,7 +620,7 @@
   content: '';
 }
 
-/* 窄屏为较长的英文排序文案和左侧会话数留出空间。 */
+/* 窄屏为较长的英文排序文案和左侧对话列表按钮留出空间。 */
 @media (max-width: 360px) {
   .qn-workspace-sort > button {
     padding-inline: 4px;

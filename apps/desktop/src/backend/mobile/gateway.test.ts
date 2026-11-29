@@ -1,13 +1,16 @@
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { once } from 'node:events'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { request as httpRequest, type IncomingHttpHeaders } from 'node:http'
 import { request as httpsRequest, type RequestOptions } from 'node:https'
+import { connect as connectTcp, createServer as createTcpServer, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { PeerCertificate } from 'node:tls'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { AppSettings, BackendParams } from '../../shared/backendApi'
 import { defaultAppSettings } from '../settings/appSettings'
-import { BackendRouter, type WirePort } from '../router'
+import { BackendRouter, RouterError, type WirePort } from '../router'
 import type { SecretCipher } from '../secretStore'
 import { loadOrCreateCertificate, type MobileCertificate } from './cert'
 import { MobileGateway } from './gateway'
@@ -19,6 +22,8 @@ import { MobileSettingsStore, mobileDirectory } from './settings'
 
 type TestResponse = {
   status: number
+  headers: IncomingHttpHeaders
+  bytes: Buffer
   text: string
   json(): unknown
 }
@@ -63,6 +68,7 @@ let lastServerReq: unknown = null
 let lastCodexSend: unknown = null
 let agentSettingsAvailable = true
 let handleCodexRequest: ((params: BackendParams<'codex.send'>) => void) | undefined
+let handleProjectRead: ((params: Record<string, unknown>) => unknown) | undefined
 
 function httpsOptions(
   path: string,
@@ -92,27 +98,37 @@ function requestJson(
   path: string,
   method: string,
   body?: unknown,
-  token?: string
+  token?: string,
+  extraHeaders: Record<string, string> = {},
+  httpPort?: number,
+  forwardedHttpsPort?: number,
 ): Promise<TestResponse> {
   const payload = body === undefined ? null : JSON.stringify(body)
-  const headers: Record<string, string | number> = { Accept: 'application/json' }
+  const headers: Record<string, string | number> = { Accept: 'application/json', ...extraHeaders }
   if (payload !== null) {
     headers['Content-Type'] = 'application/json; charset=utf-8'
     headers['Content-Length'] = Buffer.byteLength(payload)
   }
   if (token) headers.Authorization = `Bearer ${token}`
   return new Promise((resolve, reject) => {
-    const req = httpsRequest(httpsOptions(path, method, headers), (res) => {
-      let text = ''
-      res.setEncoding('utf8')
-      res.on('data', (chunk: string) => {
-        text += chunk
+    const request = httpPort ? httpRequest : httpsRequest
+    const options = httpPort ? { host: '127.0.0.1', port: httpPort, method, path, headers, agent: false as const }
+      : { ...httpsOptions(path, method, headers), port: forwardedHttpsPort ?? port }
+    const req = request(options, (res) => {
+      const chunks: Buffer[] = []
+      res.on('data', (chunk: Buffer) => chunks.push(chunk))
+      res.on('error', reject)
+      res.on('end', () => {
+        const bytes = Buffer.concat(chunks)
+        const text = bytes.toString('utf8')
+        resolve({
+          status: res.statusCode ?? 0,
+          headers: res.headers,
+          bytes,
+          text,
+          json: () => (text ? JSON.parse(text) as unknown : null),
+        })
       })
-      res.on('end', () => resolve({
-        status: res.statusCode ?? 0,
-        text,
-        json: () => (text ? JSON.parse(text) as unknown : null),
-      }))
     })
     req.on('error', reject)
     if (payload !== null) req.write(payload)
@@ -120,7 +136,8 @@ function requestJson(
   })
 }
 
-function openEventStream(token: string, accept = (event: GatewayEvent) => event.name === 'target.state'): EventStreamHandles {
+function openEventStream(token: string, accept = (event: GatewayEvent) => event.name === 'target.state',
+  webHeaders?: Record<string, string>): EventStreamHandles {
   let resolveReady: () => void = () => undefined
   let rejectReady: (err: Error) => void = () => undefined
   let resolveEvent: (event: GatewayEvent) => void = () => undefined
@@ -136,9 +153,9 @@ function openEventStream(token: string, accept = (event: GatewayEvent) => event.
   let readySettled = false
   let eventSettled = false
   let buffer = ''
-  const options = httpsOptions('/events', 'GET', {
+  const options = httpsOptions(webHeaders ? '/web/events' : '/events', 'GET', {
     Accept: 'application/x-ndjson',
-    Authorization: `Bearer ${token}`,
+    ...(webHeaders ?? { Authorization: `Bearer ${token}` }),
   })
   const req = httpsRequest(options, (res) => {
     if (res.statusCode !== 200) {
@@ -200,6 +217,9 @@ function openEventStream(token: string, accept = (event: GatewayEvent) => event.
 
 beforeAll(async () => {
   userData = await mkdtemp(join(tmpdir(), 'qn-mobile-gateway-'))
+  const webRoot = join(userData, 'web')
+  await mkdir(webRoot)
+  await writeFile(join(webRoot, 'index.html'), '<!doctype html><title>QingCode</title>')
   const directory = mobileDirectory(userData)
   certificate = await loadOrCreateCertificate(directory, { commonName: 'localhost' })
   const settings = new MobileSettingsStore(userData, cipher)
@@ -215,6 +235,7 @@ beforeAll(async () => {
     : [])
   router.register('server.req', (params) => {
     lastServerReq = params
+    if (params.method === 'fs.project.read' && handleProjectRead) return handleProjectRead(params.params as Record<string, unknown>)
     if (params.method === 'term.open') return params.params
     if (params.method === 'codex.open' && params.targetId === 'ssh-93') {
       return { capabilities: { accessModes: true } }
@@ -242,6 +263,8 @@ beforeAll(async () => {
     lockMs: 60_000,
     heartbeatMs: 40,
     bindHost: '127.0.0.1',
+    webRoot,
+    webPushDirectory: directory,
   })
   await gateway.start(0, certificate)
   port = gateway.boundPort ?? 0
@@ -694,6 +717,239 @@ describe('手机网关 HTTPS 集成', () => {
     const revoked = await requestJson('/rpc', 'POST', { method: 'targets.list', params: {} }, token)
     expect(revoked.status).toBe(401)
   }, 20_000)
+
+  it('网页通过同源 Cookie 配对、恢复、读取事件和撤销，Android 接口仍使用 Bearer', async () => {
+    const origin = 'https://qingcode.example.test'
+    const host = { Host: 'qingcode.example.test' }
+    const code = { code: PAIR_CODE, deviceName: '浏览器测试' }
+    const body = { method: 'targets.list' }
+    const get = (path: string, headers = host) => requestJson(path, 'GET', undefined, undefined, headers)
+    const post = (path: string, params: unknown, headers: Record<string, string>) => requestJson(path, 'POST', params, undefined, headers)
+    expect((await get('/web/')).status).toBe(404)
+    gateway?.setWebOrigin(origin)
+    try {
+      const page = await get('/web/')
+      expect(page.status).toBe(200)
+      expect(page.text).toContain('<title>QingCode</title>')
+      expect(page.headers['content-security-policy']).toContain("frame-ancestors 'none'")
+      expect((await get('/web')).headers.location).toBe('/web/')
+      expect((await get('/web/', { Host: 'other.example.test' })).status).toBe(404)
+      expect((await get('/web/session')).status).toBe(401)
+      expect((await get('/web/push')).status).toBe(401)
+      expect((await post('/web/session', code, { ...host, Origin: 'https://other.example.test' })).status).toBe(403)
+
+      const paired = await post('/web/session', code, { ...host, Origin: origin })
+      expect(paired.status).toBe(200)
+      const session = paired.json() as { id: string }
+      expect(session).toMatchObject({ id: expect.any(String), desktopName: '测试电脑', fingerprint: certificate?.fingerprint })
+      expect(session).not.toHaveProperty('token')
+      const cookie = paired.headers['set-cookie']?.[0]
+      expect(cookie).toMatch(/^__Host-qn-mobile=[a-f0-9]{64}; Path=\/; HttpOnly; Secure; SameSite=Strict; Max-Age=\d+$/)
+      const web = { ...host, Cookie: cookie!.split(';')[0]!, 'X-QingCode-Device': session.id }
+      const writable = { ...web, Origin: origin }
+      expect((await get('/web/session', web)).json()).toEqual(session)
+      expect((await get('/web/push', web)).json()).toEqual({ publicKey: expect.stringMatching(/^[A-Za-z0-9_-]{87}$/), enabled: false })
+      expect((await post('/rpc', body, writable)).status).toBe(401)
+      expect((await post('/web/rpc', body, web)).status).toBe(403)
+      expect((await post('/web/rpc', body, { ...writable, 'X-QingCode-Device': 'another-tab' })).status).toBe(401)
+      expect((await post('/web/rpc', body, writable)).json()).toEqual([LOCAL_TARGET])
+      expect((await post('/web/rpc', { method: 'targets.remove' }, writable)).status).toBe(403)
+
+      const stream = openEventStream('', (event) => event.name === 'target.state', web)
+      try {
+        await stream.ready
+        router.emit('target.state', { id: 'local', state: 'ready' })
+        await expect(stream.event).resolves.toEqual({ name: 'target.state', payload: { id: 'local', state: 'ready' } })
+      } finally {
+        stream.close()
+      }
+
+      await deviceStore.revoke(session.id)
+      gateway?.disconnectDevice(session.id)
+      expect((await post('/web/rpc', body, writable)).status).toBe(401)
+      expect((await get('/web/session', web)).status).toBe(401)
+
+      const pairedAgain = await post('/web/session', code, { ...host, Origin: origin })
+      const renewed = { ...writable, Cookie: pairedAgain.headers['set-cookie']![0]!.split(';')[0]!,
+        'X-QingCode-Device': (pairedAgain.json() as { id: string }).id }
+      const signOut = await requestJson('/web/session', 'DELETE', undefined, undefined, renewed)
+      expect(signOut.status).toBe(200)
+      expect(signOut.headers['set-cookie']?.[0]).toContain('Max-Age=0')
+      expect((await get('/web/session', renewed)).status).toBe(401)
+    } finally {
+      gateway?.setWebOrigin('')
+    }
+  })
+
+  it('浏览器和 Android 共用一个端口，明文只开放网页且可单独关闭', async () => {
+    const httpPort = gateway!.boundPort!
+    const origin = `http://127.0.0.1:${httpPort}`
+    const send = (path: string, method = 'GET', body?: unknown, headers?: Record<string, string>) =>
+      requestJson(path, method, body, undefined, headers, httpPort)
+    await expect(send('/web/')).rejects.toThrow()
+    gateway!.configureWebHttp(true)
+    try {
+      expect((await send('/web/')).status).toBe(200)
+      expect((await send('/web/', 'GET', undefined, { Host: `other.example.test:${httpPort}` })).status).toBe(404)
+      expect((await send('/probe')).status).toBe(404)
+      expect((await send('/web/events')).status).toBe(401)
+      expect((await send('/web/rpc', 'POST', { method: 'targets.list' }, { Origin: origin })).status).toBe(401)
+      expect((await send('/web/session', 'POST', { code: 'WrongCode' }, { Origin: origin })).status).toBe(401)
+
+      const login = await send('/web/session', 'POST', { code: PAIR_CODE, deviceName: '浏览器 HTTP' }, { Origin: origin })
+      expect(login.status).toBe(200)
+      const session = login.json() as { id: string }
+      const cookie = login.headers['set-cookie']?.[0]
+      expect(cookie).toMatch(new RegExp(`^qn-mobile-${httpPort}=[a-f0-9]{64}; Path=/web; HttpOnly; SameSite=Strict; Max-Age=\\d+$`))
+      const headers = { Cookie: cookie!.split(';')[0]!, 'X-QingCode-Device': session.id, Origin: origin }
+      expect((await send('/web/session', 'GET', undefined, headers)).json()).toEqual(session)
+      expect((await send('/web/push', 'GET', undefined, headers)).status).toBe(404)
+      expect((await send('/web/rpc', 'POST', { method: 'targets.list' }, headers)).json()).toEqual([LOCAL_TARGET])
+      const logout = await send('/web/session', 'DELETE', undefined, headers)
+      expect(logout.status).toBe(200)
+      expect(logout.headers['set-cookie']?.[0]).toContain('Max-Age=0')
+      expect((await send('/web/session', 'GET', undefined, headers)).status).toBe(401)
+
+      const external = { Host: 'qingcode.example.test', Origin: 'http://qingcode.example.test' }
+      gateway?.setWebOrigin(external.Origin)
+      expect((await send('/web/', 'GET', undefined, external)).status).toBe(200)
+      expect((await requestJson('/web/', 'GET', undefined, undefined, external)).status).toBe(200)
+    } finally {
+      gateway?.setWebOrigin('')
+      gateway?.configureWebHttp(false)
+    }
+    await expect(send('/web/')).rejects.toThrow()
+    expect((await requestJson('/probe', 'GET')).status).toBe(200)
+  })
+
+  it('同一个 TCP 转发端口承载 App 的 TLS 和已配置对外地址的网页 HTTP', async () => {
+    const sockets = new Set<Socket>()
+    const proxy = createTcpServer((client) => {
+      const upstream = connectTcp(port, '127.0.0.1')
+      for (const [source, peer] of [[client, upstream], [upstream, client]] as const) {
+        sockets.add(source)
+        source.on('error', () => peer.destroy())
+        source.once('close', () => { sockets.delete(source); peer.destroy() })
+      }
+      upstream.pipe(client)
+      // TCP 不保证完整转发首个报文，拆开首字节验证两种协议都能接续。
+      client.once('data', (chunk: Buffer) => {
+        client.pause()
+        upstream.write(chunk.subarray(0, 1))
+        setTimeout(() => {
+          if (upstream.destroyed) return
+          upstream.write(chunk.subarray(1))
+          client.pipe(upstream)
+        }, 10)
+      })
+    })
+    proxy.listen(0, '127.0.0.1')
+    await once(proxy, 'listening')
+    const address = proxy.address()
+    if (!address || typeof address === 'string') throw new Error('测试转发端口不可用')
+    const remotePort = address.port
+    const host = `frp.example.test:${remotePort}`
+    const origin = `http://${host}`
+    const web = { Host: host }
+    try {
+      gateway!.configureWebHttp(true)
+      expect((await requestJson('/web/', 'GET', undefined, undefined, web, remotePort)).status).toBe(404)
+      gateway!.configureWebHttp(true, [host])
+      const [page, probe] = await Promise.all([
+        requestJson('/web', 'GET', undefined, undefined, web, remotePort),
+        requestJson('/probe', 'GET', undefined, undefined, web, undefined, remotePort),
+      ])
+      expect(page.headers.location).toBe('/web/')
+      expect(probe.json()).toMatchObject({ fingerprint: certificate?.fingerprint })
+      const paired = await requestJson('/web/session', 'POST', { code: PAIR_CODE }, undefined, { ...web, Origin: origin }, remotePort)
+      expect(paired.status).toBe(200)
+      const cookie = paired.headers['set-cookie']?.[0]?.split(';')[0]
+      const { id } = paired.json() as { id: string }
+      const headers = { ...web, Cookie: cookie!, 'X-QingCode-Device': id, Origin: origin }
+      expect((await requestJson('/web/rpc', 'POST', { method: 'targets.list' }, undefined, headers, remotePort)).json()).toEqual([LOCAL_TARGET])
+      expect((await requestJson('/web/session', 'DELETE', undefined, undefined, headers, remotePort)).status).toBe(200)
+    } finally {
+      gateway?.configureWebHttp(false)
+      const closed = new Promise<void>((resolve) => proxy.close(() => resolve()))
+      for (const socket of sockets) socket.destroy()
+      await closed
+    }
+  })
+
+  it.each(['http', 'https'] as const)('经 %s 下载项目原文件，票据仅限当前浏览器设备使用一次', async (scheme) => {
+    if (scheme === 'http') gateway!.configureWebHttp(true)
+    const httpPort = scheme === 'http' ? gateway!.boundPort! : undefined
+    const host = httpPort ? `127.0.0.1:${httpPort}` : 'qingcode.example.test'
+    const origin = `${scheme}://${host}`
+    if (scheme === 'https') gateway!.setWebOrigin(origin)
+    const send = (path: string, method = 'GET', body?: unknown, headers?: Record<string, string>) =>
+      requestJson(path, method, body, undefined, { Host: host, ...headers }, httpPort)
+    const pair = async () => {
+      const response = await send('/web/session', 'POST', { code: PAIR_CODE }, { Origin: origin })
+      expect(response.status).toBe(200)
+      const { id } = response.json() as { id: string }
+      return { id, cookie: response.headers['set-cookie']![0]!.split(';')[0]! }
+    }
+    const file = { targetId: 'local', projectId: 'test-project', path: '文档/原始 x.bin' }
+    const original = Buffer.from(Array.from({ length: 610_123 }, (_, index) => index % 251))
+    const reads: number[] = []
+    let version = '1'
+    handleProjectRead = (params) => {
+      expect(params.root).toBe('/project')
+      if (params.path === '../other') throw new RouterError('params', '请使用项目内的相对路径')
+      expect([file.path, '空文件']).toContain(params.path)
+      const data = params.path === '空文件' ? Buffer.alloc(0) : original
+      const offset = Number(params.offset)
+      reads.push(offset)
+      const chunk = data.subarray(offset, offset + Number(params.length))
+      return { content: chunk.toString('base64'), size: data.length, length: chunk.length, version }
+    }
+    try {
+      const owner = await pair()
+      const other = await pair()
+      const headers = { Origin: origin, Cookie: owner.cookie, 'X-QingCode-Device': owner.id }
+      expect((await send('/web/download', 'POST', file, { Origin: origin })).status).toBe(401)
+      expect((await send('/web/download', 'POST', file, { ...headers, Origin: 'https://other.example.test' })).status).toBe(403)
+      expect((await send('/web/download', 'POST', { ...file, projectId: 'other' }, headers)).status).toBe(404)
+      expect((await send('/web/download', 'POST', { ...file, path: '../other' }, headers)).status).toBe(400)
+      const prepare = async (path = file.path) => {
+        const response = await send('/web/download', 'POST', { ...file, path, root: '/attempted-override' }, headers)
+        expect(response.status).toBe(200)
+        return (response.json() as { path: string }).path
+      }
+      const url = await prepare()
+      expect(url).toMatch(/^\/web\/download\/[a-f0-9]{48}$/)
+      expect((await send(url)).status).toBe(401)
+      expect((await send(url, 'GET', undefined, { Cookie: other.cookie })).status).toBe(404)
+      const download = await send(url, 'GET', undefined, { Cookie: owner.cookie })
+      expect(download.status).toBe(200)
+      expect(download.headers['content-disposition']).toContain("filename*=UTF-8''%E5%8E%9F%E5%A7%8B%20x.bin")
+      expect(download.headers['content-length']).toBe(String(original.length))
+      expect(download.bytes.equals(original)).toBe(true)
+      expect(reads).toEqual([0, 0, 262_144, 524_288, original.length])
+      expect((await send(url, 'GET', undefined, { Cookie: owner.cookie })).status).toBe(404)
+
+      const empty = await send(await prepare('空文件'), 'GET', undefined, { Cookie: owner.cookie })
+      expect(empty.status).toBe(200)
+      expect(empty.bytes.length).toBe(0)
+      const stale = await prepare()
+      version = '2'
+      expect((await send(stale, 'GET', undefined, { Cookie: owner.cookie })).status).toBe(409)
+      const expired = await prepare()
+      now += 120_001
+      expect((await send(expired, 'GET', undefined, { Cookie: owner.cookie })).status).toBe(404)
+      const revoked = await prepare()
+      await deviceStore.revoke(owner.id)
+      gateway!.disconnectDevice(owner.id)
+      expect((await send(revoked, 'GET', undefined, { Cookie: owner.cookie })).status).toBe(401)
+      await deviceStore.revoke(other.id)
+      gateway!.disconnectDevice(other.id)
+    } finally {
+      handleProjectRead = undefined
+      if (scheme === 'http') gateway!.configureWebHttp(false)
+      else gateway!.setWebOrigin('')
+    }
+  })
 
   it('没有事件流时也能通过 HTTPS 确认该轮已提交', async () => {
     const { token } = await deviceStore.add({ name: '发送测试手机', ip: '127.0.0.1', now })

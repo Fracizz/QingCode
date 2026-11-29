@@ -6,6 +6,16 @@ import { friendlyError } from '../state'
 
 const HISTORY_BATCH_SIZE = 60
 
+type ReadingPosition = {
+  firstKey: string
+  top: number
+  anchor?: { key: string; offset: number }
+}
+
+function isAwayFromBottom(node: HTMLElement): boolean {
+  return node.scrollHeight - node.scrollTop - node.clientHeight > node.clientHeight / 2
+}
+
 type ChatScrollOptions = {
   chatKey: string
   timeline: ReturnType<typeof chatTimeline>
@@ -29,9 +39,13 @@ export function useChatScroll({
   const contentRef = useRef<HTMLDivElement>(null)
   const [awayFromBottom, setAwayFromBottom] = useState(false)
   const previousChat = useRef(chatKey)
+  const readingPositions = useRef(new Map<string, ReadingPosition>())
 
   const defaultStart = Math.max(0, timeline.length - HISTORY_BATCH_SIZE)
-  const firstVisible = includeWorkSummary(timeline, historyStart?.key === chatKey ? Math.min(historyStart.index, defaultStart) : defaultStart)
+  const saved = readingPositions.current.get(chatKey)
+  const savedStart = saved ? timeline.findIndex((entry) => entry.key === saved.firstKey) : -1
+  const revealedStart = historyStart?.key === chatKey ? historyStart.index : defaultStart
+  const firstVisible = includeWorkSummary(timeline, Math.min(defaultStart, revealedStart, savedStart < 0 ? defaultStart : savedStart))
   const historyLoading = historyLoad?.key === chatKey && historyLoad.error === undefined
   const historyError = historyLoad?.key === chatKey ? historyLoad.error : undefined
   // 打开会话时已有的历史直接显示，之后新到的消息才播放入场动画。
@@ -45,12 +59,22 @@ export function useChatScroll({
   }
 
   useLayoutEffect(() => {
+    const node = scrollRef.current
     if (previousChat.current !== chatKey) {
-      setAwayFromBottom(false)
       previousChat.current = chatKey
       following.current = true
+      if (node && saved && savedStart >= 0) {
+        // 窗口宽度变化后消息高度可能不同，优先对齐同一条消息，再用像素位置兜底。
+        const entries = contentRef.current?.querySelectorAll<HTMLElement>(':scope > [data-chat-entry]')
+        const anchor = Array.from(entries ?? []).find((entry) => entry.dataset.chatEntry === saved.anchor?.key)
+        node.scrollTop = saved.top
+        if (anchor && saved.anchor) {
+          node.scrollTop += anchor.getBoundingClientRect().top - node.getBoundingClientRect().top - saved.anchor.offset
+        }
+        following.current = nearBottom(node)
+      }
+      setAwayFromBottom(node ? isAwayFromBottom(node) && !following.current : false)
     }
-    const node = scrollRef.current
     if (node && following.current) node.scrollTop = node.scrollHeight
   }, [chatKey, timeline, approvalCount, progress, interrupted, turnError, pendingSteerCount])
 
@@ -74,10 +98,10 @@ export function useChatScroll({
   }, [])
 
   // 新发出的引导排在对话末尾：发出时直接滚到最新，确保能看到它和等待说明。
-  const steerCount = useRef(pendingSteerCount)
+  const steerCount = useRef({ key: chatKey, count: pendingSteerCount })
   useEffect(() => {
-    const grew = pendingSteerCount > steerCount.current
-    steerCount.current = pendingSteerCount
+    const grew = steerCount.current.key === chatKey && pendingSteerCount > steerCount.current.count
+    steerCount.current = { key: chatKey, count: pendingSteerCount }
     if (grew) jumpToLatest()
   })
 
@@ -85,14 +109,27 @@ export function useChatScroll({
     const node = scrollRef.current
     if (!node) return
     following.current = nearBottom(node)
+    const firstKey = timeline[firstVisible]?.key
+    const positions = readingPositions.current
+    positions.delete(chatKey)
+    if (!following.current && firstKey) {
+      const top = node.getBoundingClientRect().top
+      const entries = contentRef.current?.querySelectorAll<HTMLElement>(':scope > [data-chat-entry]')
+      const entry = Array.from(entries ?? []).find((child) => child.getBoundingClientRect().bottom > top)
+      const key = entry?.dataset.chatEntry
+      positions.set(chatKey, { firstKey, top: node.scrollTop,
+        anchor: entry && key !== undefined ? { key, offset: entry.getBoundingClientRect().top - top } : undefined })
+      if (positions.size > 50) positions.delete(positions.keys().next().value!)
+    }
     // 离底部超过约半屏才显示回到底部，贴底附近的小幅滚动不闪按钮。
-    const away = node.scrollHeight - node.scrollTop - node.clientHeight > node.clientHeight / 2
+    const away = isAwayFromBottom(node)
     setAwayFromBottom((current) => current === away ? current : away)
   }
 
   async function showEarlier() {
     if (historyLoading) return
     const reveal = () => {
+      if (previousChat.current !== chatKey) return
       const node = scrollRef.current
       if (node) historyScroll.current = { key: chatKey, height: node.scrollHeight, top: node.scrollTop }
       following.current = false
@@ -114,8 +151,9 @@ export function useChatScroll({
 
   function jumpToLatest() {
     const node = scrollRef.current
-    if (!node) return
+    if (!node || previousChat.current !== chatKey) return
     following.current = true
+    readingPositions.current.delete(chatKey)
     node.scrollTop = node.scrollHeight
     setAwayFromBottom(false)
   }

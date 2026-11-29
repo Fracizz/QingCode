@@ -2,13 +2,6 @@
   flex-shrink: 0;
 }
 
-.qn-switcher-list {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-
 .qn-pre {
   max-width: 100%;
   overflow-x: auto;

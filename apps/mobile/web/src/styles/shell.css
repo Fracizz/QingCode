@@ -250,7 +250,7 @@ input[type="radio"] {
 .qn-app {
   display: flex;
   flex-direction: column;
-  height: 100dvh;
+  height: var(--qn-viewport-height, 100dvh);
   overflow: hidden;
   padding: var(--qn-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
     env(safe-area-inset-left);
@@ -275,13 +275,15 @@ input[type="radio"] {
  */
 .qn-app-banner,
 .qn-app > .qn-page > .qn-header:first-child,
+.qn-chat-main > .qn-header:first-child,
 .qn-viewer > .qn-header:first-child {
   margin-top: calc(-1 * var(--qn-top));
   padding-top: calc(6px + var(--qn-top));
 }
 .qn-app-banner { padding-top: calc(8px + var(--qn-top)); }
 /* 提示条已经占住状态栏时，顶栏回到普通位置。 */
-.qn-app-banner ~ .qn-page > .qn-header:first-child {
+.qn-app-banner ~ .qn-page > .qn-header:first-child,
+.qn-app-banner ~ .qn-page .qn-chat-main > .qn-header:first-child {
   margin-top: 0;
   padding-top: 6px;
 }
@@ -440,6 +442,11 @@ input[type="radio"] {
   font-size: 14px;
   font-family: inherit;
   outline: none;
+}
+
+html[data-qn-browser] :is(.qn-input, .qn-textarea) {
+  /* iPhone Safari 聚焦较小的输入文字时会放大页面。 */
+  font-size: max(16px, var(--chat-font, 16px));
 }
 
 .qn-textarea {

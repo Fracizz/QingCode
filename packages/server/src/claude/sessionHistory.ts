@@ -16,6 +16,8 @@ export interface ClaudeHistorySession {
   turnId: string | null
   /** 当前轮次写进 SDK 历史的消息 UUID，读历史时据此认出本轮内容。 */
   liveMessageIds: Set<string>
+  /** SDK 的建议没有 turnId，按同一流中紧邻的成功结果补上。 */
+  promptSuggestion?: { turnId: string; text?: string }
   /** 轮次 → 开启它的用户消息 UUID，即该轮开始前的文件检查点。 */
   turnStartIds: Map<string, string>
   pendingSteers: Map<string, { item: V2Item; turnId: string }>
@@ -100,6 +102,11 @@ export async function readClaudeThread(
           modelContextWindow: session.state.contextWindow ?? contextWindows.lookup(threadId, session.historyModel, last.totalTokens) },
       } })
     }
+    const latest = history.turns.at(-1)
+    const latestMessageId = history.forkPoints.at(-1)?.lastMessageId
+    // 历史和实时的轮次 ID 不同。用 SDK 消息 UUID 对齐，也让刚打开的客户端能接收稍后发出的建议。
+    if (latest?.status === 'completed' && latestMessageId && session.liveMessageIds.has(latestMessageId) &&
+      session.promptSuggestion) latest.promptSuggestionTurnId = session.promptSuggestion.turnId
     return withActivity(history.turns, session.state.sidechains)
   }
   // 没有本进程的显式覆盖时，回报历史里最近一次回复的模型，客户端据此恢复该会话的选择。
@@ -118,10 +125,13 @@ export async function readClaudeThread(
     : load())
   const active = session.turnId
   const plan = session.state.turnPlan
+  const suggestion = session.promptSuggestion
+  const latest = saved.at(-1)
   const turns = active ? [...saved, {
     ...buildTurn(active, liveItems(session.state), 'inProgress'),
     ...(plan ? { plan: { explanation: null, plan } } : {}),
-  }] : saved
+  }] : suggestion?.text && latest?.promptSuggestionTurnId === suggestion.turnId
+    ? [...saved.slice(0, -1), { ...latest, promptSuggestion: suggestion.text }] : saved
   if (method === 'thread/turns/list') return listHistoryTurns(threadId, turns, params)
   if (method === 'thread/items/list') return listHistoryItems(threadId, turns, params)
   return { thread: { ...buildClaudeThread(session.meta, turns, configOf()), status: status() } }

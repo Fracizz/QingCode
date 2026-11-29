@@ -58,6 +58,16 @@ describe('设置纯逻辑', () => {
     expect(() => validateSettingsPatch({ port: 0 })).toThrow(/端口/)
     expect(() => validateSettingsPatch({ password: 'short' })).toThrow(/6–20/)
     expect(() => validateSettingsPatch({ publicAddresses: ['bad'] })).toThrow(/host:port/)
+    expect(validateSettingsPatch({ webOrigin: 'https://QingCode.example.com:443/' }))
+      .toEqual({ webOrigin: 'https://qingcode.example.com' })
+    expect(validateSettingsPatch({ webOrigin: 'http://QingCode.example.com:80/', webHttpEnabled: true }))
+      .toEqual({ webOrigin: 'http://qingcode.example.com', webHttpEnabled: true })
+    expect(validateSettingsPatch({ webHttpEnabled: false })).toEqual({ webHttpEnabled: false })
+    expect(() => validateSettingsPatch({ webHttpEnabled: 0 })).toThrow(/布尔值/)
+    expect(validateSettingsPatch({ webOrigin: '' })).toEqual({ webOrigin: '' })
+    for (const webOrigin of ['ftp://qingcode.example.com', 'http://qingcode.example.com/web/', 'https://name@qingcode.example.com']) {
+      expect(() => validateSettingsPatch({ webOrigin })).toThrow(/HTTP/)
+    }
   })
 
   it('只列非内部 IPv4 并去重', () => {
@@ -89,6 +99,8 @@ describe('MobileSettingsStore', () => {
     await store.write({
       enabled: false,
       port: 38500,
+      webOrigin: 'https://qingcode.example.com',
+      webHttpEnabled: true,
       publicAddresses: ['frp.example.com:7001'],
     })
     expect(await store.hasPassword()).toBe(true)
@@ -96,6 +108,8 @@ describe('MobileSettingsStore', () => {
     expect(await store.read()).toEqual({
       enabled: false,
       port: 38500,
+      webOrigin: 'https://qingcode.example.com',
+      webHttpEnabled: true,
       publicAddresses: ['frp.example.com:7001'],
     })
 

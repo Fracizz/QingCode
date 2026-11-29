@@ -34,13 +34,43 @@
 | `thread/archive` / `thread/unarchive` | 支持 | daemon 的 `archiveStore` 记录，不改 pi 会话文件 |
 | `thread/delete`、`thread/revert` | **不支持** → `-32601` | pi RPC 文档没有对应命令 |
 | 审批（`item/*/requestApproval`） | **不实现、不伪造** | pi 没有审批机制；`capabilities.approvals=false`，输入框上方提示「pi 不经审批直接执行工具」 |
-| `extension_ui_request` | 对话框交给用户，**不代答**；通知类忽略 | `select` / `confirm` / `input` / `editor` 转成 `item/tool/requestUserInput`；跳过、停止、轮次结束回 `cancelled`。依据 `docs/rpc-extension-ui.md` |
+| `extension_ui_request` | 展示对话框及输入建议 | `select` / `confirm` / `input` / `editor` 转成 `item/tool/requestUserInput`。在成功轮次结束时或之后收到 `set_editor_text`，将文字作为可选建议广播。依据 [RPC 扩展 UI](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc-extension-ui.md#set_editor_text) |
 | 其它未知 v2 方法 | **不支持** → `-32601` | 统一由 `handleRequest` 默认分支处理 |
 
 `codex.open {agent:'pi'}` → `{ initialize:null, lastSeq, agentVersion, capabilities }`，
 `capabilities` 取自 `packages/protocol/src/agents.ts`；三端对比见 `docs/agent-capabilities.md`。
 pi 未安装时抛 `AgentHostError('agent_unavailable', …)`，文案只提示用户用其原有方式安装/登录，
 **不自动下载、安装或升级**。
+
+## 提示词建议
+
+pi 自身的 RPC 没有建议生成命令。目标机上已启用的扩展可以通过 `ctx.ui.setEditorText()` 提供文字。QingCode 在成功轮次结束后把文字显示在空输入框，选中后可编辑，再由用户发送。目标服务用内存同步与最近一轮匹配的建议。
+
+例如，已安装 [pi-prompt-autocomplete](https://pi.dev/packages/@kliebhan/pi-prompt-autocomplete#next-prompt-for-rpc-hosts-t3-code) 的用户，可以让实际会话使用 `--prompt-autocomplete-next-prompt`。将下列启动脚本保存到目标机，把原 pi 路径换成实际安装位置，再把该脚本填入电脑端「设置 → Agent → pi」的可执行文件路径。Linux 脚本需有执行权限。扩展生成建议会额外调用模型，计入相应额度。
+
+```sh
+#!/bin/sh
+for arg do
+  case "$arg" in
+    --no-extensions|--version) exec /usr/local/bin/pi "$@" ;;
+  esac
+done
+exec /usr/local/bin/pi --prompt-autocomplete-next-prompt "$@"
+```
+
+Windows 可使用 `.cmd` 脚本。
+
+```bat
+@echo off
+for %%A in (%*) do (
+  if "%%~A"=="--no-extensions" goto plain
+  if "%%~A"=="--version" goto plain
+)
+"C:\path\to\pi.cmd" --prompt-autocomplete-next-prompt %*
+goto :eof
+:plain
+"C:\path\to\pi.cmd" %*
+```
 
 ## 进程与事件
 

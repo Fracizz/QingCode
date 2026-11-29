@@ -63,7 +63,7 @@ export function ChatTranscript({
       {timeline.slice(firstVisible).map((entry, offset) => {
         const index = firstVisible + offset
         if (entry.kind === 'work') return <WorkGroup key={entry.key} work={entry} onQuote={onQuote} />
-        if (entry.kind === 'stopped') return <TurnInterrupted key={entry.key}
+        if (entry.kind === 'stopped') return <TurnInterrupted key={entry.key} entryKey={entry.key}
           onContinue={entry.key === currentStopKey ? continueTurn : undefined} disabled={!canContinue} />
         const { block, trail, finalReply } = entry
         const questions = block.kind === 'item' && block.item.kind === 'agent'
@@ -71,7 +71,7 @@ export function ChatTranscript({
           : undefined
         const previous = offset > 0 ? timeline[index - 1] : undefined
         return (
-          <div key={entry.key}
+          <div key={entry.key} data-chat-entry={entry.key}
             className={index >= enterFrom ? 'qn-message-enter' : undefined}>
             {questions?.length
               ? <UserInputCard key={questions.map(({ id }) => id).join('\n')}
@@ -129,9 +129,9 @@ ${text}` : text)
   </>
 }
 
-function TurnInterrupted({ onContinue, disabled }: { onContinue?: () => Promise<void>; disabled: boolean }) {
+function TurnInterrupted({ onContinue, disabled, entryKey }: { onContinue?: () => Promise<void>; disabled: boolean; entryKey?: string }) {
   return (
-    <div className="qn-turn-interrupted">
+    <div className="qn-turn-interrupted" data-chat-entry={entryKey}>
       <span className="inline-flex items-center gap-2" role={onContinue ? 'status' : undefined}>
         <span className="qn-turn-interrupted-icon" aria-hidden />{t('本轮已中断')}
       </span>

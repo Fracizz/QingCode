@@ -70,6 +70,31 @@ it('提示词建议只跟随最近成功的轮次，新消息和旧轮次重放�
   expect(failActiveThreads(ready, '进程已退出').threads[threadId]?.promptSuggestion).toBeUndefined()
 })
 
+it('首开历史可恢复最新一轮的建议，也可接收迟到的实时建议', () => {
+  const threadId = 't'
+  const savedTurn = { id: 'history-id', status: 'completed', items: [], promptSuggestionTurnId: 'live-id' }
+  const withSuggestion = { ...savedTurn, promptSuggestion: '继续跑测试' }
+  const snapshot = { id: threadId, turns: [withSuggestion] } as unknown as Thread
+  const ready = loadRecentThreadHistory(emptyState(), snapshot, null, undefined)
+  expect(availablePromptSuggestion(ready.threads[threadId], true, false, false)).toBe('继续跑测试')
+
+  const before = loadThread(emptyState(), { id: threadId, turns: [savedTurn] } as unknown as Thread)
+  const arrived = applyNotification(before, note(PROMPT_SUGGESTION_METHOD, {
+    threadId, turnId: 'live-id', suggestion: '继续跑测试',
+  }))
+  expect(arrived.threads[threadId]?.promptSuggestion).toEqual({ turnId: savedTurn.id, text: '继续跑测试' })
+
+  const pending = addOptimisticUser(ready, threadId, { kind: 'user', id: 'next-user', text: '新消息', pending: true })
+  const refreshed = loadRecentThreadHistory(pending, snapshot, null, ready.threads[threadId])
+  expect(refreshed.threads[threadId]?.promptSuggestion).toBeUndefined()
+
+  const advanced = reduce(before, [
+    note('turn/started', { threadId, turn: { id: 'next', status: 'inProgress' } }),
+    note('turn/completed', { threadId, turn: { id: 'next', status: 'completed' } }),
+  ])
+  expect(loadRecentThreadHistory(advanced, snapshot, null, before.threads[threadId]).threads[threadId]?.promptSuggestion).toBeUndefined()
+})
+
 it('工具详情保留实时和历史中的状态与文本，并在最终回复后的工具仍可展开', () => {
   const threadId = 't'
   const turnId = 'turn'

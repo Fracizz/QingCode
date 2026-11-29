@@ -56,7 +56,7 @@
 | 图片、@ 文件 | ✓ | ✓ | ◐ | pi 不接收 http 图片 |
 | 技能 | ✓ | ✓ | ✓ | pi：`get_commands` 的 skill 项，需要运行中的会话进程 |
 | 原生斜杠命令列表 | ✓ | ◐ | ✓ | Claude、pi 读运行中会话的命令并入本地命令表；Codex 只有本地命令表 |
-| 下一条提示词建议 | ✓ | — | — | Claude 会话用 SDK 的 [`promptSuggestions`](https://code.claude.com/docs/en/agent-sdk/typescript#sdkpromptsuggestionmessage)。主聊、持久分支侧聊和手机可填入空草稿。生成建议计入 Claude 用量。 |
+| 下一条提示词建议 | ✓ | ✗ | ◐ | Claude 用 SDK 的 [`promptSuggestions`](https://code.claude.com/docs/en/agent-sdk/typescript#sdkpromptsuggestionmessage)。Codex CLI 0.172.0 的 [`thread/prediction/request`](https://github.com/openai/codex/blob/main/codex-rs/app-server-protocol/src/protocol/common.rs) 仍是实验接口，暂未接入。pi 接收用户已启用扩展通过公开 RPC 发来的建议，[配置说明](../packages/server/src/pi/README.md#提示词建议)。已接入的建议可在桌面和手机填入空草稿。 |
 | 子代理 | ✓ | ✓ | ✗ | Claude 内部工具归到子代理卡片；daemon 重启后历史不含这些活动 |
 | 后台任务 | ✓ | ✗ | ✗ | Claude：列表与逐个停止，运行期间保留会话进程；Codex 对应接口是实验性的 |
 | 手动压缩 | ✓ | ✓ | ✓ | |

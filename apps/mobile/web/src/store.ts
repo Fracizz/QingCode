@@ -252,6 +252,7 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
   claudeCosts: Record<string, number>
   viewer: ViewerState | null
   annotations: Annotation[]
+  draftKeys: readonly string[]
   draftText: string
   draftImages: readonly DraftImage[]
   approvalSubmitting: Record<string, boolean>
@@ -452,6 +453,10 @@ export const useApp = create<AppState>((set, get, api) => {
   }
 
   const persistDrafts = (): void => {
+    // 会话栏仅需知道哪些对话存在草稿，输入内容变化时无需重新计算列表。
+    const keys = Object.keys(drafts)
+    const previous = get().draftKeys
+    if (keys.length !== previous.length || keys.some((key, index) => key !== previous[index])) set({ draftKeys: keys })
     // 图片只留在进程内，重启恢复的文字也应去掉这些图片的标签。
     const stored = Object.fromEntries(Object.entries(drafts).flatMap(([key, { text, annotations, images }]) => {
       const body = images?.length ? stripAttachmentPlaceholders(text, images) : text
@@ -1111,9 +1116,10 @@ export const useApp = create<AppState>((set, get, api) => {
   async function hydrateDesktopState(gateway: Gateway): Promise<void> {
     try {
       const optional = (key: string) => gateway.storageGet(key).catch(() => null)
-      const [raw, active, legacyPrefs, prefs, storedDrafts, chats, archives, queues, accessPrefs] = await Promise.all([
-        gateway.storageGet(STORAGE_CONNECTIONS),
-        gateway.storageGet(STORAGE_ACTIVE),
+      const [webSession, raw, active, legacyPrefs, prefs, storedDrafts, chats, archives, queues, accessPrefs] = await Promise.all([
+        gateway.browser?.readSession(),
+        gateway.browser ? null : gateway.storageGet(STORAGE_CONNECTIONS),
+        gateway.browser ? null : gateway.storageGet(STORAGE_ACTIVE),
         optional(STORAGE_MODEL_PREFS),
         optional(STORAGE_DESKTOP_MODEL_PREFS),
         optional(STORAGE_DRAFTS),
@@ -1122,8 +1128,9 @@ export const useApp = create<AppState>((set, get, api) => {
         optional(QUEUE_STORAGE_KEY),
         optional(ACCESS_PREFS_STORAGE_KEY),
       ])
-      const connections = parseConnections(raw)
-      const activeId = active && connections.some((item) => item.id === active) ? active : null
+      const connections = webSession ? [webSession] : parseConnections(raw)
+      const selected = webSession?.id ?? active
+      const activeId = connections.some((item) => item.id === selected) ? selected : null
       drafts = parseDrafts(storedDrafts)
       savedChats = parseSavedChats(chats)
       desktopModelPrefs = Object.fromEntries(Object.entries(parseStoredRecord(prefs))
@@ -1134,7 +1141,7 @@ export const useApp = create<AppState>((set, get, api) => {
       }
       const archivedThreads = Object.fromEntries(Object.entries(parseStoredRecord(archives))
         .flatMap(([key, value]) => value === true ? [[key, true] as const] : []))
-      set({ connections, archivedThreads, queuedSends: restoreQueues(queues, connections, archivedThreads),
+      set({ connections, archivedThreads, draftKeys: Object.keys(drafts), queuedSends: restoreQueues(queues, connections, archivedThreads),
         threadAccessModes: restoreAccessPrefs(accessPrefs, connections, archivedThreads), booting: false })
       if (activeId) await get().activate(activeId, 'workspace', { startup: true })
       else void get().refreshStatuses()
@@ -1236,6 +1243,7 @@ export const useApp = create<AppState>((set, get, api) => {
     claudeCosts: {},
     viewer: null,
     annotations: [],
+    draftKeys: [],
     draftText: '',
     draftImages: noImages,
     approvalSubmitting: {},
@@ -1655,6 +1663,8 @@ export const useApp = create<AppState>((set, get, api) => {
         const result = await startThread(session.rpc, cwd ? { cwd } : {})
         if (!isCurrent()) return false
         if (picked === 'codex') session.resumedCodexThreads.add(result.thread.id)
+        // 尚未发送的会话可能不在服务端历史里，切回草稿时使用已打开的会话。
+        session.loadedThreads.add(result.thread.id)
         freshThreads.set(sendKey({ desktopId: conn.id, targetId, agent: picked, threadId: result.thread.id }), cwd || result.thread.cwd || '')
         patchSession(session.key, (value) => ({ ...value, state: loadThread(value.state, result.thread) }), session)
         get().rememberThreadPrefs(targetId, picked, result.thread.id, modelPrefsOf(get(), targetId, picked, null))

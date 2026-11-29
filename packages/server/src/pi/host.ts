@@ -5,7 +5,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { AGENT_CAPABILITIES, classifyJsonRpc, type AgentCapabilities, type JsonRpcId } from '@qn/protocol'
+import { AGENT_CAPABILITIES, classifyJsonRpc, PROMPT_SUGGESTION_METHOD, type AgentCapabilities, type JsonRpcId } from '@qn/protocol'
 import {
   AgentHostError,
   JsonRpcAgentHost,
@@ -54,7 +54,7 @@ import { piCommands, piSkills } from './skills'
 import { resolvePiPrompt } from './turnInput'
 import { userEcho } from './userText'
 import {
-  activeHistoryTurnIndex, historyTurnHasUserItem, messagesToThread, parsePiSteer, piThread, readPiMessages, readPiThread,
+  activeHistoryTurnIndex, historyTurnHasUserItem, messagesToThread, openingUserItemId, parsePiSteer, piThread, readPiMessages, readPiThread,
   type PiHistorySession, type PiSessionMeta, type UserMessageIdentity,
 } from './history'
 
@@ -445,6 +445,7 @@ export class PiHost extends JsonRpcAgentHost {
       // 准备期间 pi 可能已自行开跑（扩展触发或排队续跑），此时发 prompt 会被拒绝。
       if (session.turnId) throw new AgentRpcError(-32603, '对话已有准备中或运行中的 turn')
       session.turnId = turnId
+      delete session.promptSuggestion
       session.pendingUserItem = { id: userItemId, clientId }
       session.state = emptyMapState()
       session.state.items[userItemId] = userItem
@@ -557,6 +558,7 @@ export class PiHost extends JsonRpcAgentHost {
       const turnId = randomUUID()
       const item = { type: 'contextCompaction', id: `${turnId}-compact`, status: 'inProgress' }
       session.turnId = turnId
+      delete session.promptSuggestion
       session.compacting = true
       session.state = emptyMapState()
       session.state.items[item.id] = item
@@ -704,8 +706,19 @@ export class PiHost extends JsonRpcAgentHost {
   }
 
   private onPiEvent(session: PiSession, event: RpcRecord): void {
+    if (event.type === 'extension_ui_request' && event.method === 'set_editor_text') {
+      const suggestion = session.promptSuggestion
+      const text = typeof event.text === 'string' ? event.text.trim() : ''
+      if (!suggestion || !text || text === suggestion.text) return
+      // 扩展可以在 agent_settled 回调内同步给出建议，也可以在 RPC 事件送达后异步给出。
+      if (!session.turnId && (session.preparingTurn || session.starting)) return
+      session.promptSuggestion = { ...suggestion, text }
+      if (!session.turnId) this.notifyPromptSuggestion(session)
+      return
+    }
     // 只有运行事件能开轮次；空闲时的扩展消息、压缩、队列变化等不算运行。
     if (event.type === 'agent_start' || event.type === 'turn_start') {
+      delete session.promptSuggestion
       session.runActive = true
       if (!session.turnId) this.startAutonomousTurn(session)
     } else if (event.type === 'agent_settled') {
@@ -722,6 +735,9 @@ export class PiHost extends JsonRpcAgentHost {
       }
       return
     }
+    if (event.type === 'agent_end' && event.willRetry !== true && !session.meta.ephemeral) {
+      session.promptSuggestion = { turnId: session.turnId }
+    }
     if (event.type === 'message_start') {
       const message = asRecord(event.message)
       if (message?.role === 'user') this.onUserMessage(session, session.turnId, message)
@@ -733,11 +749,22 @@ export class PiHost extends JsonRpcAgentHost {
     if (mapped.turnEnd) {
       this.dismissDialogs((open) => open.session === session && open.turnId === ctx.turnId, true)
       session.turnId = null
+      if (mapped.turnEnd.status === 'completed' && !session.meta.ephemeral && session.stoppingTurnId !== ctx.turnId) {
+        session.promptSuggestion = { ...session.promptSuggestion, turnId: ctx.turnId, userItemId: openingUserItemId(session.state) }
+        this.notifyPromptSuggestion(session)
+      } else delete session.promptSuggestion
       delete session.pendingUserItem
       this.historyPages.clear(session.meta.id)
       this.touch(session)
       void this.reportContextUsage(session, ctx.turnId, session.state.totalUsage)
     }
+  }
+
+  private notifyPromptSuggestion(session: PiSession): void {
+    const suggestion = session.promptSuggestion
+    if (suggestion?.text) this.notify({ method: PROMPT_SUGGESTION_METHOD, params: {
+      threadId: session.meta.id, turnId: suggestion.turnId, suggestion: suggestion.text,
+    } })
   }
 
   /** 扩展触发或排队续跑的运行没有对应的客户端请求，为它建立轮次，agent_settled 时照常结束。 */
@@ -820,6 +847,7 @@ export class PiHost extends JsonRpcAgentHost {
     this.dismissDialogs((open) => open.session === session && open.turnId === turnId, true)
     for (const note of finishTurnNotifications(ctx, session.state, status, error)) this.notify(note)
     session.turnId = null
+    delete session.promptSuggestion
     delete session.pendingUserItem
     session.compacting = false
     this.historyPages.clear(session.meta.id)
@@ -896,7 +924,11 @@ export class PiHost extends JsonRpcAgentHost {
     delete session.model
     delete session.thinkingLevel
     // 已关闭的进程收尾时仍可能发事件，不能让它再开轮次。
-    rpc.onEvent((event) => { if (session.rpc === rpc) this.onPiEvent(session, event) })
+    rpc.onEvent((event) => {
+      if (session.rpc !== rpc) return
+      if (event.type === 'extension_ui_request' && this.sessions.get(session.meta.id) !== session) return
+      this.onPiEvent(session, event)
+    })
     rpc.onDialog((record) => this.onPiDialog(session, rpc, record))
     rpc.onExit((info) => this.onRpcExit(session, rpc, info))
     try {
