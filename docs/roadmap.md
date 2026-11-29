@@ -22,7 +22,7 @@
 | 卡 | 内容 | 状态 |
 |---|---|---|
 | A2 | 10.87 Windows 直连、93 Linux SSH 完整验收 | 已有分项记录，完整验收待补，按 [Windows 验收 §7](windows-acceptance.md) |
-| [T31](tasks/T31-windows-conpty.md) | 本机 Windows ConPTY | 代码已实现；缺 `@lydell/node-pty` 与同版本 `@lydell/node-pty-win32-x64`，由总管安装后在 10.87 验证 |
+| [T31](tasks/T31-windows-conpty.md) | Windows ConPTY | 10.87 的系统 ConPTY 已通过 daemon 实测，见 [Windows 验收 §9](windows-acceptance.md#9-桌面终端)。Electron 安装与升级、SSH 远端链路待验 |
 | [T39](tasks/T39-mobile-workspace.md) | 手机工作台与会话恢复 | 已实现；待验双电脑切换、换网、扫码、选图、下载、覆盖安装 |
 | [T40](tasks/T40-paseo-alignment.md) | 对齐 Paseo：引导、轮次、计划、后台任务 | 已实现，在 `0.0.3-beta.7` 中；待用真实 Claude、Codex、pi 验收 |
 | [T41](tasks/T41-scheduled-tasks.md) | 桌面定时任务（Codex、Claude、pi） | 已实现；待 Windows 本机与 Linux SSH 真机验收 |
@@ -52,7 +52,7 @@
 1. 只读高亮用 shiki，编辑器用 CodeMirror 6。
 2. 文件面板实现为右侧停靠栏，与对话并排、可收起。
 3. Git 推送、拉取只用目标机已有凭据（ssh-agent、credential helper），`GIT_TERMINAL_PROMPT=0` 加 `BatchMode=yes` 快速失败，返回 `auth_required`。
-4. 终端：远端 Python PTY 为主、`script` 兜底；本机 Windows 用预编译 node-pty 类包（见[终端技术验证](spikes/terminal.md)）。
+4. 终端：Linux 远端用 Python PTY 或 `script` 兜底。Windows 可用 PowerShell 宿主调用系统 ConPTY，本机 x64 Electron daemon 可优先加载随包提供的预编译模块。
 5. 手机只提供只读的文件浏览、搜索、下载及对话内查看；文件与 Git 写操作只在桌面。
 6. pi 模型列表只借用运行中的会话进程并缓存，无会话时不启动临时进程。
 7. 运行中发送默认引导，可改为排队或打断（T40）。

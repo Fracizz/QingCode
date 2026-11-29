@@ -60,6 +60,40 @@ describe('模拟网关全链路', () => {
     }
   })
 
+  it('快速切换电脑时按选择顺序保存当前连接，不重写已配对列表', async () => {
+    const gateway = createGateway()
+    setGateway(gateway)
+    const before = useApp.getState()
+    const first = {
+      id: 'desktop-first', name: '电脑 A', host: '192.168.1.2', port: 38500,
+      fp: MOCK_FP, token: 'mock-token', desktopName: '电脑 A', createdAt: 0,
+    }
+    const second = { ...first, id: 'desktop-second', name: '电脑 B', host: '192.168.1.3' }
+    useApp.setState({ connections: [first, second] })
+    const write = gateway.storageSet.bind(gateway)
+    let release!: () => void
+    const slow = new Promise<void>((resolve) => { release = resolve })
+    const storage = vi.spyOn(gateway, 'storageSet').mockImplementation(async (key, value) => {
+      if (key === 'active' && value === first.id) await slow
+      await write(key, value)
+    })
+    try {
+      await useApp.getState().activate(first.id)
+      await vi.waitFor(() => expect(storage).toHaveBeenCalledWith('active', first.id))
+      await useApp.getState().activate(second.id)
+      expect(useApp.getState().activeId).toBe(second.id)
+      expect(storage.mock.calls.filter(([key]) => key === 'active')).toEqual([['active', first.id]])
+      release()
+      await vi.waitFor(async () => expect(await gateway.storageGet('active')).toBe(second.id))
+      expect(storage.mock.calls.filter(([key]) => key === 'connections')).toHaveLength(0)
+    } finally {
+      release()
+      storage.mockRestore()
+      useApp.setState(before)
+      setGateway(null)
+    }
+  })
+
   it('从剪贴板导入到流式回复都能走通', async () => {
     const gateway = createGateway()
     const writeStorage = gateway.storageSet.bind(gateway)

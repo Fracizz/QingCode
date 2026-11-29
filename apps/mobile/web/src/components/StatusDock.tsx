@@ -2,7 +2,7 @@ import {
   planProgress, subagentStatusTone, t,
   type CodexRpcLike, type ItemView, type PlanView, type SubagentEntry, type ThreadView,
 } from '@qn/codex-client'
-import { Activity, ListChecks, Network, type LucideIcon } from 'lucide-react'
+import { Activity, ListChecks, UsersRound, type LucideIcon } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { BackgroundTaskList, useBackgroundTasks } from './BackgroundTasks'
 import { PlanSteps } from './PlanPanel'
@@ -67,9 +67,9 @@ function DockButton({ entry, collapsed = false, onClick }: { entry: DockEntry; c
 }
 
 /**
- * 对话右上角的状态胶囊：子代理、任务清单、后台任务只在需要关注时滑出。有新情况时展开几秒，
- * 之后或滑动消息时收成单个图标；只有一项时图标直达详情，没有内容时整体收回。
- * 收回后仍可从顶栏“⋯”菜单打开，所以详情弹层由外部控制。须按会话 key 重建。
+ * 对话右上角的状态胶囊：有新情况时展开几秒，之后或滑动消息时收成单个图标。
+ * 子代理结束后保留入口，便于打开任务结果；只有一项时图标直达详情，没有内容时整体收回。
+ * 顶栏“⋯”菜单也可打开详情，所以弹层由外部控制。须按会话 key 重建。
  */
 export function StatusDock({ sheet, onSheetChange, scrollRef, plan, running, subagents, threads, rpc, renderItem }: {
   sheet: DockSheet | null
@@ -119,9 +119,11 @@ export function StatusDock({ sheet, onSheetChange, scrollRef, plan, running, sub
   }, [emptied, onSheetChange])
 
   const entries: DockEntry[] = []
-  if (active.length || failed.length) {
-    entries.push({ sheet: 'subagents', icon: Network, label: t('子代理'), caption: failed.length || active.length,
-      tone: failed.length ? 'danger' : active.some((entry) => subagentStatusTone(entry.status) === 'warn') ? 'warn' : 'accent' })
+  if (subagents.length) {
+    const tone = failed.length ? 'danger' : active.some((entry) => subagentStatusTone(entry.status) === 'warn') ? 'warn'
+      : active.length ? 'accent' : 'plain'
+    entries.push({ sheet: 'subagents', icon: UsersRound, label: t('子代理'),
+      caption: failed.length || active.length || subagents.length, tone })
   }
   if (progress && progress.done < progress.total && (running || seenPlan !== planKey)) {
     entries.push({ sheet: 'plan', icon: ListChecks, label: planLabel(plan!), caption: `${progress.done}/${progress.total}`,

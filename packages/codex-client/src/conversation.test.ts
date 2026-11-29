@@ -744,7 +744,7 @@ describe('conversation reducer', () => {
             item('userMessage', 'u1', {
               content: [
                 { type: 'skill', name: 'commit-push', path: '/s/SKILL.md' },
-                { type: 'text', text: '看图' },
+                { type: 'text', text: '看图 /commit-push 继续' },
                 { type: 'image', url: 'data:image/png;base64,AAAA' },
                 { type: 'localImage', path: '/tmp/a.png' },
                 { type: 'mention', name: 'a.log', path: '/tmp/a.log' },
@@ -758,7 +758,7 @@ describe('conversation reducer', () => {
     expect(itemOf(state, 'u1')).toEqual({
       kind: 'user',
       id: 'u1',
-      text: '看图',
+      text: '看图 /commit-push 继续',
       images: ['data:image/png;base64,AAAA', '/tmp/a.png'],
       files: ['/tmp/a.log'],
       skills: ['commit-push'],
@@ -779,14 +779,14 @@ describe('乐观用户消息', () => {
   it('发送内容先转成占位气泡（含技能、图片、附件）', () => {
     const input: UserInput[] = [
       { type: 'skill', name: 'review', path: '/s/review' },
-      { type: 'text', text: '看图', text_elements: [] },
+      { type: 'text', text: '看图 /review 继续', text_elements: [] },
       { type: 'image', url: 'data:image/png;base64,AAAA' },
       { type: 'mention', name: 'a.log', path: '/tmp/a.log' },
     ]
     expect(userItemFromInput('local-1', input)).toEqual({
       kind: 'user',
       id: 'local-1',
-      text: '看图',
+      text: '看图 /review 继续',
       images: ['data:image/png;base64,AAAA'],
       files: ['/tmp/a.log'],
       skills: ['review'],

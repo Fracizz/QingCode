@@ -5,6 +5,7 @@ import type { AgentKind } from '../../protocol/src/messages'
 import type { UserInput } from './codex-types'
 import type { ThreadView } from './conversation'
 import { CodexRpcError } from './rpc'
+import { takeSkillTokens } from './skillTokens'
 
 /** 一次发送的处理方式：排队、引导当前一轮、打断当前一轮后发送。 */
 export type SendMode = 'queue' | 'steer' | 'immediate'
@@ -41,7 +42,9 @@ export function isSlashDraft(agent: AgentKind, text: string, skillCount = 0): bo
 
 export function isSlashInput(agent: AgentKind, input: readonly UserInput[]): boolean {
   const text = input.find((item) => item.type === 'text')
-  return isSlashDraft(agent, text?.type === 'text' ? text.text : '', input.filter((item) => item.type === 'skill').length)
+  const skills = input.filter((item) => item.type === 'skill')
+  const body = takeSkillTokens(text?.text ?? '', skills).text
+  return isSlashDraft(agent, body, skills.length)
 }
 
 /** 与具体消息无关、当前一轮不能引导的原因。 */

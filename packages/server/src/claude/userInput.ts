@@ -208,7 +208,12 @@ export function buildTurnContent(
   }
   // Claude Code 原生识别以斜杠开头的命令，所以 skill 必须排在 prompt 文本最前面。
   const prefix = parsed.skills.map((name) => `/${name}`).join(' ')
-  const body = [prefix, parsed.texts.join('\n')].filter(Boolean).join(' ')
+  const original = parsed.texts.join('\n')
+  const rest = original.slice(prefix.length)
+  // 原文已经以技能命令开头时，直接执行该命令，避免把命令名传成它自己的参数。
+  const startsWithSkills = prefix && original.startsWith(prefix) && (!rest || /^\s/.test(rest))
+  const hasInlineSkills = startsWithSkills && rest.split(/\s+/).some((token) => parsed.skills.some((name) => token === `/${name}`))
+  const body = startsWithSkills && !hasInlineSkills ? original : [prefix, original].filter(Boolean).join(' ')
   const note = attachmentNote(parsed.mentions)
   const text = body && note ? `${body}\n\n${note}` : body || note
   if (text) {

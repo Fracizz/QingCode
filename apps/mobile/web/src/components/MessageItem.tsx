@@ -1,6 +1,6 @@
 import { Check, ChevronDown, ChevronRight, CircleX, Copy, Ellipsis, FileCode, FilePen, FileText, GitCompare, Image, ListChecks, Pencil, Quote, Split, Terminal } from 'lucide-react'
-import { backgroundTaskLabel, editUserText, formatReplyTime, localReplyDay, splitMarkdownBlocks, splitUserText, subscribeToReplyDay, workSummaryLabel, type ItemView, type UserInput, getLocale, t, translateMessage } from '@qn/codex-client'
-import { createContext, Fragment, memo, useContext, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { backgroundTaskLabel, editUserText, formatReplyTime, formatSkillText, localReplyDay, splitMarkdownBlocks, splitSkillTokens, splitUserText, subscribeToReplyDay, workSummaryLabel, type ItemView, type UserInput, getLocale, t, translateMessage } from '@qn/codex-client'
+import { createContext, memo, useContext, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { toolStatus, toolSummary, type ToolStatus, type WorkGroupEntry } from '../chatGroups'
@@ -480,15 +480,14 @@ function UserMessage({ item, onQuote, onResend, resendNote }: {
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
   const [copied, setCopied] = useState(false)
-  const parsed = splitUserText(item.text)
-  // 与电脑版一致：发送中的气泡和 Codex 用 skill 输入项，Claude 回显把技能写在正文开头。
-  const skills = item.skills?.length ? item.skills : parsed.skills
+  const parsed = splitUserText(item.text, item.skills)
+  const body = formatSkillText(parsed.text, parsed.skills)
   const files = [...new Set([...(item.files ?? []), ...parsed.files])]
-  const hasBody = Boolean(parsed.text) || skills.length > 0
-  const long = isLongUserText(parsed.text)
+  const hasBody = Boolean(body)
+  const long = isLongUserText(body)
   const attachments = item.inputExtras ?? []
   const localImage = attachments.some((item) => item.type === 'localImage')
-  const revised = edit === null ? '' : editUserText(item.text, edit)
+  const revised = edit === null ? '' : editUserText(item.text, edit, item.skills)
   // 与电脑版一致：不改内容也能提交，即原样重新发送。
   const canSave = edit !== null && !localImage && Boolean(revised.trim() || attachments.length)
   const startEdit = onResend ? () => { setFailed(false); setEdit(parsed.text) } : undefined
@@ -530,12 +529,9 @@ function UserMessage({ item, onQuote, onResend, resendNote }: {
             </span>
           ))}
         </div>}
-        {/* 技能与正文连在一起，和输入框里的 /名字 写法一致；只发技能时气泡仍在，长按操作不丢。 */}
         {hasBody && <div className={`whitespace-pre-wrap break-words${long && !expanded ? ' line-clamp-8' : ''}`}>
-          {skills.map((name, index) => (
-            <Fragment key={name}>{index > 0 && ' '}<span className="qn-user-skill">/{name}</span></Fragment>
-          ))}
-          {skills.length > 0 && parsed.text && ' '}{parsed.text}
+          {parsed.skills.length > 0 ? splitSkillTokens(body, parsed.skills.map((name) => ({ name }))).map(({ skill, text }, index) =>
+            skill ? <span key={index} className="qn-user-skill">{text}</span> : text) : body}
         </div>}
         {long && (
           <button type="button" className="qn-fold-toggle" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>

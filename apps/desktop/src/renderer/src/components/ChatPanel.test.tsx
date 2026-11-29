@@ -274,7 +274,9 @@ it('同一目标的后台会话增量不会让主对话和侧边对话重绘', a
       const next = { threads: { ...session.state.threads, child } }
       return { sessions: { ...state.sessions, [key]: { ...session, state: next } } }
     }))
-    expect(host.querySelector('button[aria-label="子代理"]')?.textContent).toContain('1')
+    const subagentButton = host.querySelector('button[aria-label="子代理"]')
+    expect(subagentButton?.textContent).toContain('1')
+    expect(subagentButton?.querySelector('svg.lucide-users-round')).toBeTruthy()
   } finally {
     await act(() => root.unmount())
     host.remove()
@@ -364,12 +366,12 @@ it('手输已加载的技能会发送 skill 输入，未知名称和路径保留
   useSkills.setState({ lists: { [skillsKey(targetId, agent, cwd)]: { items: [skill], loading: false, error: null } } })
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
-  const body = '检查 /tmp/review 和 /reviewer'
+  const body = '检查 /review /tmp/review 和 /reviewer'
   try {
     await act(() => root.render(<TooltipProvider><ChatPanel onConnect={() => {}} onAddTarget={() => {}} /></TooltipProvider>))
     const area = host.querySelector('textarea')!
     await act(() => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, `/review ${body}`)
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, body)
       area.dispatchEvent(new InputEvent('input', { bubbles: true }))
     })
     const button = host.querySelector<HTMLButtonElement>('button[aria-label="引导"]')

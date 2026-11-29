@@ -56,7 +56,8 @@ function TerminalPanel({ targetId, cwd, open, expanded }: { targetId: string; cw
   }, [scope, state.activeId])
 
   useEffect(() => {
-    if (!ready) return
+    if (!ready || !open) return
+    // 收起时保留屏幕，重新展开时从目标同步其他客户端对标签的改动。
     let current = true
     listing.current = true
     setLoading(true)
@@ -81,7 +82,7 @@ function TerminalPanel({ targetId, cwd, open, expanded }: { targetId: string; cw
       current = false
       listing.current = false
     }
-  }, [targetId, cwd, scope, ready, reload])
+  }, [targetId, cwd, scope, ready, open, reload])
 
   const create = useCallback(async () => {
     setBusy(true)

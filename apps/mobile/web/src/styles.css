@@ -96,7 +96,8 @@
   --qn-motion-short: 150ms;
   --qn-motion-medium: 260ms;
   --qn-motion-long: 380ms;
-  --qn-motion-page: 1s;
+  --qn-motion-page: 300ms;
+  --qn-motion-splash: 750ms;
   --qn-ease-emphasized: cubic-bezier(0.05, 0.7, 0.1, 1);
   /* 底部弹层专用：起步斜率低、尾段长减速，整屏高度的位移也不会像 emphasized 那样首帧猛冲。 */
   --qn-ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
@@ -204,7 +205,7 @@ html { touch-action: pan-x pan-y; }
   background: radial-gradient(closest-side at 50% 43%,
     color-mix(in srgb, var(--color-qn-accent) 9%, var(--color-qn-bg)), var(--color-qn-bg));
   user-select: none;
-  transition: opacity var(--qn-motion-page) ease, transform var(--qn-motion-page) var(--qn-ease-emphasized);
+  transition: opacity var(--qn-motion-splash) ease, transform var(--qn-motion-splash) var(--qn-ease-emphasized);
 }
 
 .qn-splash[data-leaving] { opacity: 0; transform: scale(1.03); }
@@ -2991,7 +2992,7 @@ button.qn-file-change-path .qn-file-change-name { text-decoration: underline; te
   background: var(--color-qn-accent);
 }
 
-/* ===== 对话页状态胶囊：子代理、任务清单、后台任务，有事滑出、用完收回 ===== */
+/* ===== 对话页状态胶囊：子代理记录、任务清单与后台任务 ===== */
 .qn-status-dock {
   position: absolute;
   z-index: 2;

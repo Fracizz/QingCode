@@ -452,7 +452,7 @@ it('会话切换常驻顶栏，出现子代理时也可从顶栏查看记录和�
 
     await act(() => useApp.setState({ sessions: { [session.key]: session } }))
     const dockButton = '.qn-status-dock[data-state="open"] button[aria-label="子代理"]'
-    expect(host.querySelector(`${dockButton} svg.lucide-network`)).toBeTruthy()
+    expect(host.querySelector(`${dockButton} svg.lucide-users-round`)).toBeTruthy()
     expect(host.querySelector('header button[aria-label="子代理"]')).toBeNull()
     expect(host.querySelector('header button[aria-label="返回"]')).toBeNull()
     expect(host.querySelector('.qn-body')?.textContent).not.toContain('启动子代理')
@@ -492,7 +492,7 @@ it('会话切换常驻顶栏，出现子代理时也可从顶栏查看记录和�
     expect(dialog()?.textContent).not.toContain('服务器中的更早记录')
 
     await act(() => useApp.setState({ sessions: { [session.key]: { ...session, state: { threads: {
-      parent,
+      parent: { ...parent, status: 'idle', activeTurnId: null },
       child: { ...child, status: 'idle', activity: 'completed',
         items: [{ id: 'live', kind: 'agent', text: '实时检查完成', streaming: false }] },
     } } } } }))
@@ -500,10 +500,18 @@ it('会话切换常驻顶栏，出现子代理时也可从顶栏查看记录和�
     expect(dialog()?.textContent).toContain('已开始检查')
     await clickButton('返回子代理列表')
     expect(dialog()?.textContent).toContain('已完成')
+    await act(() => { expect(closeTopSheet()).toBe(true) })
+    expect(dialog()).toBeNull()
+    expect(host.querySelector(dockButton)?.getAttribute('data-tone')).toBe('plain')
+    await clickButton('子代理')
+    await clickButton('Review')
+    expect(dialog()?.textContent).toContain('实时检查完成')
     await act(() => useApp.setState({ selectedThreadId: 'other' }))
     expect(dialog()).toBeNull()
     expect(host.querySelector('.qn-status-dock')).toBeNull()
     expect(host.querySelector('header button[aria-label="切换会话"]')).toBe(switcher)
+    await act(() => useApp.setState({ selectedThreadId: 'parent' }))
+    expect(host.querySelector(dockButton)?.getAttribute('data-tone')).toBe('plain')
   } finally {
     await act(() => root.unmount())
     useApp.setState(initial)

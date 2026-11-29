@@ -262,13 +262,13 @@ export function Composer({
     }
     if (!canSend || composing.current) return
     setCaret(null)
-    // 技能以 /名字 留在正文里，发送时拆成 skill 输入，发给 Agent 的内容与选技能卡片时一致。
-    const { text: body, skills: used } = draft
+    // 正文保留输入位置，同时用 skill 输入让 Agent 加载技能。
+    const { skills: used } = draft
     const attachments: UserInput[] = [
       ...used.map((skill): UserInput => ({ type: 'skill', name: skill.name, path: skill.path })),
       ...images.map((image): UserInput => ({ type: 'image', url: image.dataUrl })),
     ]
-    const message = images.length ? composeAttachmentText(body, images) : body
+    const message = images.length ? composeAttachmentText(text, images) : text
     if (await onSend(message, attachments, mode)) updateSkills([])
   }
 

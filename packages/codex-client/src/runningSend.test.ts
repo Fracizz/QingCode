@@ -40,6 +40,9 @@ describe('运行中发送', () => {
 
   it('运行中的普通消息引导当前一轮', () => {
     expect(planSteer({ agent: 'codex', view: running(), input: input('补充') })).toEqual({ route: 'steer', turnId: 'turn' })
+    const withSkill: UserInput[] = [{ type: 'skill', name: 'review', path: '/skills/review/SKILL.md' }, ...input('/review 补充')]
+    expect(planSteer({ agent: 'codex', view: running(), input: withSkill })).toEqual({ route: 'steer', turnId: 'turn' })
+    expect(planSteer({ agent: 'claude', view: running(), input: withSkill })).toEqual({ route: 'queue', reason: 'slash' })
   })
 
   it('没有运行中的轮次时按普通消息发送', () => {

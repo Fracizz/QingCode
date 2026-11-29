@@ -23,10 +23,11 @@ it('排队消息用带标签的缩略图打开图片预览，用图标查看附�
   const openFile = vi.fn()
   const stopListening = subscribeOpen(openFile)
   const remove = vi.fn()
+  const text = '排队正文 /review 继续'
   const previous = useCodex.getState()
   useCodex.setState({ currentTargetId: chat.targetId, currentCwd: '/work', removePendingSend: remove, pendingSends: {
-    [pendingSendKey(chat)]: [{ id: 1, text: '排队正文', overrides: {}, input: [
-      { type: 'text', text: '排队正文', text_elements: [] },
+    [pendingSendKey(chat)]: [{ id: 1, text, overrides: {}, input: [
+      { type: 'text', text, text_elements: [] },
       { type: 'image', url: image },
       { type: 'mention', name: 'note#1.txt', path: notePath },
       { type: 'image', url: secondImage },
@@ -47,7 +48,7 @@ it('排队消息用带标签的缩略图打开图片预览，用图标查看附�
     await act(() => root.render(<SendQueue {...chat} running />))
     const [row, imageOnly] = Array.from(host.querySelectorAll('li'))
     const thumbnail = row!.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!
-    expect(row?.querySelector('span.truncate')?.textContent).toBe('/review 排队正文')
+    expect(row?.querySelector('span.truncate')?.textContent).toBe(text)
     expect(thumbnail.textContent).toBe('图片 1')
     expect(thumbnail.querySelector('img')?.getAttribute('src')).toBe(image)
     expect(imageOnly?.querySelector('button[aria-haspopup="dialog"]')).not.toBeNull()

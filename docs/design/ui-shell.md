@@ -19,7 +19,7 @@
 5. **只用档位**：颜色、字号、圆角、尺寸按 §6 的 token 和档位取值，不写临时值。
 6. **无边框优先**。品牌青只表示当前上下文，同一屏只突出一处。卡片、列表组、按钮和弹层默认用底色与间距分层。两端默认不使用侧边强调色竖线标记选中项。边线用于识别输入、焦点或区分内容。
 7. **对齐与节奏**：同类元素高度、间距一致，按 4px 网格排布。
-8. **动效只表达状态变化**：启动进场页淡出与手机整页转场默认 1 秒。展开与点按等局部反馈保持短促。开启 `prefers-reduced-motion` 时减弱或关闭。
+8. **动效只表达状态变化**：手机和电脑的启动页在界面就绪时开始淡出，默认 750ms。手机应用内整页转场默认 300ms。展开与点按等局部反馈保持短促。开启 `prefers-reduced-motion` 时减弱或关闭。
 
 **易用**
 
@@ -103,7 +103,7 @@
 - `titleBarStyle: 'hidden'` + `titleBarOverlay`（颜色 `#141414` / 图标 `#a1a1aa` / 高 38，与 `--color-qn-chrome` 和标题栏高度同步）；非 macOS `Menu.setApplicationMenu(null)`；开发态补回 F12 / Ctrl+R。
 - 标题栏 `qn-drag`，按钮等自动 `no-drag`；**所有 Radix 浮层与遮罩带 `qn-no-drag`**（它们 Portal 到 body，可能盖在拖动区上）。
 - 系统按钮占位用 `env(titlebar-area-*)`，不支持时按 138px；macOS 左侧留 76px。
-- 进场页：静态写在 `index.html`，React 只更新状态文字与淡出（`lib/splash.ts`、`hooks/useBootSplash.ts`）；最短 1200ms、最长 8s、`prefers-reduced-motion` 最短 300ms。
+- 进场页静态写在 `index.html`，React 负责状态和淡出（`lib/splash.ts`、`hooks/useBootSplash.ts`）。启动检查最多等待 8 秒。检查完成或超时后开始淡出，减少动效时淡出为 500ms。
 
 ## 6. 视觉语言
 

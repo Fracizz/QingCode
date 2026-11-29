@@ -1,32 +1,34 @@
-import { describe, expect, it } from 'vitest'
-import {
-  SPLASH_MIN_VISIBLE_MS,
-  SPLASH_REDUCED_MIN_VISIBLE_MS,
-  bootPhaseText,
-  splashDismissDelay,
-} from './splash'
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { bootPhaseText } from './splash'
 
-describe('splashDismissDelay', () => {
-  it('不足最短展示时补足剩余时间', () => {
-    expect(splashDismissDelay(200)).toBe(SPLASH_MIN_VISIBLE_MS - 200)
-  })
+afterEach(() => {
+  document.body.replaceChildren()
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
 
-  it('已超过最短展示时立即淡出', () => {
-    expect(splashDismissDelay(SPLASH_MIN_VISIBLE_MS + 500)).toBe(0)
-  })
+it.each([
+  { reducedMotion: false, fadeMs: 750 },
+  { reducedMotion: true, fadeMs: 500 },
+])('就绪后立即入场，并在 $fadeMs 毫秒淡出后移除启动页', async ({ reducedMotion, fadeMs }) => {
+  vi.resetModules()
+  const { dismissSplash } = await import('./splash')
+  vi.useFakeTimers()
+  vi.stubGlobal('matchMedia', () => ({ matches: reducedMotion }))
+  document.body.innerHTML = '<div id="qn-splash"><p id="qn-splash-status"></p></div>'
+  const splash = document.getElementById('qn-splash')!
+  const enter = vi.fn()
+  const finished = dismissSplash(enter)
 
-  it('减少动态效果时使用更短的展示时间', () => {
-    expect(splashDismissDelay(0, { reducedMotion: true })).toBe(SPLASH_REDUCED_MIN_VISIBLE_MS)
-  })
-
-  it('smoke 模式不等待', () => {
-    expect(splashDismissDelay(0, { smoke: true })).toBe(0)
-  })
-
-  it('异常的耗时按刚启动处理', () => {
-    expect(splashDismissDelay(Number.NaN)).toBe(SPLASH_MIN_VISIBLE_MS)
-    expect(splashDismissDelay(-5)).toBe(SPLASH_MIN_VISIBLE_MS)
-  })
+  expect(splash.textContent).toBe('准备就绪')
+  expect(splash.classList.contains('qn-splash--leave')).toBe(true)
+  expect(enter).toHaveBeenCalledOnce()
+  vi.advanceTimersByTime(fadeMs)
+  expect(splash.isConnected).toBe(true)
+  vi.advanceTimersByTime(40)
+  await finished
+  expect(splash.isConnected).toBe(false)
 })
 
 describe('bootPhaseText', () => {
