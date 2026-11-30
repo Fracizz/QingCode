@@ -343,7 +343,7 @@ function ProjectRow({
       <button
         ref={projectButtonRef}
         type="button"
-        className="group flex min-w-0 flex-1 items-center gap-(--qn-tree-row-inset) self-stretch rounded-md py-px text-left outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
+        className="flex min-w-0 flex-1 items-center gap-(--qn-tree-row-inset) self-stretch rounded-md py-px text-left outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
         aria-controls={listId}
         aria-expanded={expanded}
         aria-keyshortcuts={sortProps ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
@@ -351,21 +351,21 @@ function ProjectRow({
         onClick={onTitleClick}
         {...sortProps}
       >
-        <span className="flex shrink-0 group-hover:hidden group-focus-visible:hidden">
-          <ProjectInitial name={project.name} />
-        </span>
-        <span aria-hidden className="hidden size-(--qn-tree-icon-size) shrink-0 items-center justify-center text-qn-muted group-hover:flex group-focus-visible:flex">
-          {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-        </span>
+        <ProjectInitial name={project.name} />
         <span className="min-w-0 flex-1 truncate">{project.name}</span>
         {showRunningDot && <span className="sr-only">{t('有运行中的对话')}</span>}
         {showActiveDot && <StatusDot className="bg-qn-brand" title={t('有活动对话')} />}
         {pinned && <Pin size={11} className="shrink-0 text-qn-dim" aria-label={t('已置顶')} />}
-        {sortProps && (
-          <span aria-hidden className="hidden h-7 w-5 shrink-0 items-center justify-center text-qn-muted group-focus-visible:flex group-hover:flex">
-            <DragHandleIcon />
+        <span aria-hidden className={`shrink-0 items-center text-qn-muted ${expanded && !menuOpen ? 'hidden group-hover/project:flex group-has-focus-visible/project:flex' : 'flex'}`}>
+          {sortProps && (
+            <span className={`h-7 w-5 items-center justify-center ${menuOpen ? 'flex' : 'hidden group-hover/project:flex group-has-focus-visible/project:flex'}`}>
+              <DragHandleIcon />
+            </span>
+          )}
+          <span className="flex size-5 items-center justify-center">
+            {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
           </span>
-        )}
+        </span>
       </button>
       {hostActions && (
         <span

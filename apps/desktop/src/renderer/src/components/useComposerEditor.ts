@@ -358,9 +358,10 @@ export function useComposerEditor({
     setImeActive(false)
   }
 
-  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if ((event.target as HTMLElement).closest('[data-composer-reference]')) return
     if (!event.nativeEvent.isComposing && event.keyCode !== 229) endComposition()
-    if (event.nativeEvent.isComposing || composing.current || (queuedEdit && event.keyCode === 229)) return
+    if (event.nativeEvent.isComposing || composing.current || event.keyCode === 229) return
     if (queuedEdit && event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey) {
       event.preventDefault()
       event.stopPropagation()
@@ -368,7 +369,8 @@ export function useComposerEditor({
       return
     }
     if (imageTextPattern && (event.key === 'Backspace' || event.key === 'Delete')) {
-      const area = event.currentTarget
+      const area = areaRef.current
+      if (!area) return
       let { selectionStart: start, selectionEnd: end } = area
       if (start === end) {
         if (event.key === 'Backspace') start--
@@ -554,7 +556,7 @@ export function useComposerEditor({
   }
 
   return {
-    areaRef, mirrorRef, suggestionAnchorRef, pendingShortcutId, imageSupport, imageBlock, attachmentTokens,
+    areaRef, mirrorRef, syncCaret, onKeyDown, suggestionAnchorRef, pendingShortcutId, imageSupport, imageBlock, attachmentTokens,
     tokenParts, highlightTokens, imeActive, attachments, hasAttachments, active, setActive, menuOpen, mentionOpen,
     mentionQuery, matches, candidates, mentionSearch, choose, chooseMention, blocked, busy, primary,
     modeText, sendHint, canSend, canSteer, stopInPrimarySlot, suggestedText, acceptPromptSuggestion, shortcutAction,

@@ -1,5 +1,5 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { Archive, Bell, ChevronsDownUp, ChevronsUpDown, FolderCog, List, ListTree, Network, Plus, Search, Settings, Smartphone, SquarePen, Upload } from 'lucide-react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Archive, Bell, ChevronsDownUp, ChevronsUpDown, Ellipsis, FolderCog, List, ListTree, Network, Plus, Search, Settings, Smartphone, SquarePen, Upload } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import { t } from '@qn/codex-client'
 import type { Project } from '../../../../shared/backendApi'
@@ -15,7 +15,7 @@ import { useUi } from '../../store/ui'
 import { LegacyBanner } from '../LegacyImport'
 import { ResizeHandle } from '../ResizeHandle'
 import { SearchField } from '../SearchField'
-import { Menu, MenuContent, MenuItem, MenuTrigger } from '../primitives'
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '../primitives'
 import { targetDisplayName } from '../targetName'
 import { ErrorNote, IconButton } from '../ui'
 import { ArchivedThreadsDialog } from './ArchivedThreadsDialog'
@@ -26,6 +26,8 @@ import { WorkspaceSearchResults, type WorkspaceSearchScope } from './WorkspaceSe
 
 const COLLAPSED_KEY = 'qn-sidebar-collapsed-targets'
 const LAYOUT_KEY = 'qn-sidebar-workspace-layout'
+const workspaceButtonClass = 'h-7 w-7'
+const expandedWorkspaceButtonCount = 6
 function readLayout(): WorkspaceLayout {
   try {
     return localStorage.getItem(LAYOUT_KEY) === 'grouped' ? 'grouped' : 'mixed'
@@ -143,6 +145,12 @@ export function Sidebar({
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchScope, setSearchScope] = useState<WorkspaceSearchScope>('projects')
   const [query, setQuery] = useState('')
+  const [compactToolbar, setCompactToolbar] = useState(false)
+  const workspaceHeader = useRef<HTMLDivElement>(null)
+  const workspaceTitle = useRef<HTMLSpanElement>(null)
+  const workspaceLabel = t('工作区')
+  const layoutLabel = grouped ? t('按项目显示') : t('切换为按主机分组')
+  const LayoutIcon = grouped ? ListTree : List
   const revealTargetId = useUi((s) => s.threadListReveal?.focusProject ? s.threadListReveal.targetId : null)
   const keyword = searchOpen && !revealTargetId ? query.trim().toLowerCase() : ''
   const searchLabel = searchScope === 'projects' ? t('搜索项目') : t('搜索会话')
@@ -150,6 +158,26 @@ export function Sidebar({
   const searchButton = useRef<HTMLButtonElement>(null)
   const searchInput = useRef<HTMLInputElement>(null)
   const searchResults = useRef<HTMLDivElement>(null)
+
+  useLayoutEffect(() => {
+    const header = workspaceHeader.current!
+    const title = workspaceTitle.current!
+    const button = searchButton.current!
+    const measure = () => {
+      // 标题和工具栏之间也留一个按钮间距，标题宽度随语言和字体变化。
+      const gap = Number.parseFloat(getComputedStyle(header).columnGap) || 0
+      const buttonWidth = Number.parseFloat(getComputedStyle(button).width) || button.offsetWidth
+      const requiredWidth = title.getBoundingClientRect().width + (buttonWidth + gap) * expandedWorkspaceButtonCount
+      setCompactToolbar(header.getBoundingClientRect().width < requiredWidth)
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(header)
+    observer.observe(title)
+    observer.observe(button)
+    return () => observer.disconnect()
+  }, [])
 
   // 从创建项目对话框返回时，展开对应主机并让选中的项目可见。
   useEffect(() => {
@@ -221,13 +249,16 @@ export function Sidebar({
         </button>
       </div>
 
-      <div className="flex flex-wrap items-center gap-y-1 pb-0.5 pl-4 pr-2 pt-3">
-        <span className="font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-list-font-size)] text-qn-muted">{t('工作区')}</span>
-        <div className="ml-auto flex items-center gap-0.5">
+      <div className="pb-0.5 pl-4 pr-2 pt-3">
+        <div ref={workspaceHeader} className="flex items-center gap-0.5">
+          <div className="relative min-w-0 flex-1 font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-list-font-size)] text-qn-muted">
+            <span className="block truncate" data-qn-tip={workspaceLabel}>{workspaceLabel}</span>
+            <span ref={workspaceTitle} aria-hidden="true" className="invisible absolute left-0 top-0 w-max whitespace-nowrap">{workspaceLabel}</span>
+          </div>
           <IconButton
             ref={searchButton}
             label={t('搜索对话或项目')}
-            className="h-7 w-7 aria-expanded:bg-qn-active aria-expanded:text-qn-text"
+            className={`${workspaceButtonClass} aria-expanded:bg-qn-active aria-expanded:text-qn-text`}
             aria-expanded={searchOpen}
             aria-controls={searchId}
             onClick={() => {
@@ -242,7 +273,7 @@ export function Sidebar({
           </IconButton>
           <IconButton
             label={t('查看活动对话')}
-            className="h-7 w-7 aria-pressed:bg-qn-active aria-pressed:text-qn-text"
+            className={`${workspaceButtonClass} aria-pressed:bg-qn-active aria-pressed:text-qn-text`}
             aria-pressed={runningFirst}
             onClick={() => {
               if (!runningFirst && listRef.current) listRef.current.scrollTop = 0
@@ -253,8 +284,11 @@ export function Sidebar({
           </IconButton>
           <Menu>
             <MenuTrigger asChild>
-              <IconButton label={t('收起或展开对话')} className="h-7 w-7 data-[state=open]:bg-qn-active data-[state=open]:text-qn-text">
-                <ChevronsUpDown size={15} aria-hidden />
+              <IconButton
+                label={compactToolbar ? t('更多工作区操作') : t('收起或展开对话')}
+                className={`${workspaceButtonClass} data-[state=open]:bg-qn-active data-[state=open]:text-qn-text`}
+              >
+                {compactToolbar ? <Ellipsis size={15} aria-hidden /> : <ChevronsUpDown size={15} aria-hidden />}
               </IconButton>
             </MenuTrigger>
             <MenuContent side="bottom" align="start">
@@ -264,19 +298,26 @@ export function Sidebar({
               <MenuItem icon={<ChevronsUpDown size={14} />} onSelect={() => setAllExpanded(true)}>
                 {t('展开全部对话')}
               </MenuItem>
+              {compactToolbar && (
+                <>
+                  <MenuSeparator />
+                  <MenuItem icon={<LayoutIcon size={14} />} onSelect={toggleLayout}>{layoutLabel}</MenuItem>
+                  <MenuItem icon={<FolderCog size={14} />} onSelect={() => setManagerOpen(true)}>{t('项目管理')}</MenuItem>
+                </>
+              )}
             </MenuContent>
           </Menu>
-          <IconButton
-            label={grouped ? t('按项目显示') : t('切换为按主机分组')}
-            className="h-7 w-7"
-            onClick={toggleLayout}
-          >
-            {grouped ? <ListTree size={15} aria-hidden /> : <List size={15} aria-hidden />}
-          </IconButton>
-          <IconButton label={t('项目管理')} className="h-7 w-7" onClick={() => setManagerOpen(true)}>
-            <FolderCog size={15} aria-hidden />
-          </IconButton>
-          <IconButton label={t('新增项目')} className="h-7 w-7" aria-haspopup="dialog" onClick={(event) => onAddProject(event.currentTarget)}>
+          {!compactToolbar && (
+            <>
+              <IconButton label={layoutLabel} className={workspaceButtonClass} onClick={toggleLayout}>
+                <LayoutIcon size={15} aria-hidden />
+              </IconButton>
+              <IconButton label={t('项目管理')} className={workspaceButtonClass} onClick={() => setManagerOpen(true)}>
+                <FolderCog size={15} aria-hidden />
+              </IconButton>
+            </>
+          )}
+          <IconButton label={t('新增项目')} className={workspaceButtonClass} aria-haspopup="dialog" onClick={(event) => onAddProject(event.currentTarget)}>
             <Plus size={15} aria-hidden />
           </IconButton>
         </div>
@@ -330,50 +371,52 @@ export function Sidebar({
           </div>
         )}
       </div>
-      {keyword && <WorkspaceSearchResults query={keyword} scope={searchScope} targets={orderedTargets} listRef={searchResults}
-        onOpen={openSearchResult} onClose={closeSearch} />}
+      <div className="flex min-h-0 flex-1 flex-col border-y border-qn-border py-1">
+        {keyword && <WorkspaceSearchResults query={keyword} scope={searchScope} targets={orderedTargets} listRef={searchResults}
+          onOpen={openSearchResult} onClose={closeSearch} />}
 
-      <div ref={listRef} hidden={!!keyword} className="qn-scroll min-h-0 flex-1 overflow-y-auto px-2 pb-2">
-        {!loaded && !loadError && (
-          <div className="space-y-1.5 px-2 py-2">
-            {[0, 1, 2].map((key) => (
-              <div key={key} className="h-8 animate-pulse rounded-lg bg-qn-panel" />
-            ))}
-          </div>
-        )}
-        {grouped ? orderedTargets.map((target) => {
-          const isCollapsed = collapsed.includes(target.id) && revealTargetId !== target.id
-          return (
-            <section key={target.id} aria-label={targetDisplayName(target)}>
-              <TargetSectionHeader
-                target={target}
-                actions={targetActions}
-                collapsed={isCollapsed}
-                hasActiveSessions={isCollapsed && activePaths?.has(target.id)}
-                onToggle={() => setTargetCollapsed(target.id, !isCollapsed)}
-              />
-              {!isCollapsed && (
-                <ProjectTree
+        <div ref={listRef} hidden={!!keyword} className="qn-scroll min-h-0 flex-1 overflow-y-auto px-2 pb-1">
+          {!loaded && !loadError && (
+            <div className="space-y-1.5 px-2 py-2">
+              {[0, 1, 2].map((key) => (
+                <div key={key} className="h-8 animate-pulse rounded-lg bg-qn-panel" />
+              ))}
+            </div>
+          )}
+          {grouped ? orderedTargets.map((target) => {
+            const isCollapsed = collapsed.includes(target.id) && revealTargetId !== target.id
+            return (
+              <section key={target.id} aria-label={targetDisplayName(target)}>
+                <TargetSectionHeader
                   target={target}
-                  onSelectTarget={targetActions.onSelect}
-                  onOpenProject={onSearchProject}
-                  activeSessionPaths={activePaths ? activePaths.get(target.id) ?? noActivePaths : undefined}
+                  actions={targetActions}
+                  collapsed={isCollapsed}
+                  hasActiveSessions={isCollapsed && activePaths?.has(target.id)}
+                  onToggle={() => setTargetCollapsed(target.id, !isCollapsed)}
                 />
-              )}
-            </section>
-          )
-        }) : (
-          <div className="pt-1">
-            {orderedTargets.map((target) => (
-              <section key={target.id} aria-label={targetDisplayName(target)} className="mb-1 empty:hidden">
-                <TargetConnectError targetId={target.id} withName onRetry={() => targetActions.onConnect(target.id)} />
-                <ProjectTreeStatus target={target} showHost />
+                {!isCollapsed && (
+                  <ProjectTree
+                    target={target}
+                    onSelectTarget={targetActions.onSelect}
+                    onOpenProject={onSearchProject}
+                    activeSessionPaths={activePaths ? activePaths.get(target.id) ?? noActivePaths : undefined}
+                  />
+                )}
               </section>
-            ))}
-            <MixedProjectTree targets={shown} hostActions={targetActions} activePaths={activePaths} onOpenProject={onSearchProject} />
-          </div>
-        )}
-        <ErrorNote message={loadError} variant="compact" className="mx-1 mt-1.5" />
+            )
+          }) : (
+            <div className="pt-1">
+              {orderedTargets.map((target) => (
+                <section key={target.id} aria-label={targetDisplayName(target)} className="mb-1 empty:hidden">
+                  <TargetConnectError targetId={target.id} withName onRetry={() => targetActions.onConnect(target.id)} />
+                  <ProjectTreeStatus target={target} showHost />
+                </section>
+              ))}
+              <MixedProjectTree targets={shown} hostActions={targetActions} activePaths={activePaths} onOpenProject={onSearchProject} />
+            </div>
+          )}
+          <ErrorNote message={loadError} variant="compact" className="mx-1 mt-1.5" />
+        </div>
       </div>
       {/* 归档列表跟随活动目标：主区当前用的是哪台机器，就看哪台的归档。 */}
       {archiveOpen && selectedId && (

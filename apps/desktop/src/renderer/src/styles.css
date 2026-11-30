@@ -573,6 +573,11 @@ button:disabled {
     container-type: inline-size;
   }
 
+  .qn-image-preview-panel[data-expanded] {
+    width: 100%;
+    height: 100%;
+  }
+
   @media (forced-colors: none) {
     .qn-composer-editor:not([data-composing]) .qn-composer-mirrored {
       -webkit-text-fill-color: transparent;
@@ -1456,4 +1461,10 @@ html[data-qn-vt="settings-close"]::view-transition-old(qn-settings) {
 }
 @media (prefers-reduced-motion: no-preference) {
   [data-sorting] > [data-sort-row]:not([data-dragging]) { transition: transform 160ms ease; }
+}
+
+.qn-atomic-host {
+  font-family: var(--qn-composer-font-family, inherit);
+  font-size: var(--qn-composer-font-size, 15px);
+  line-height: 1.7;
 }

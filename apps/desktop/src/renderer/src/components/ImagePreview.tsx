@@ -1,6 +1,6 @@
 import { t } from '@qn/codex-client'
 import { createImagePreviewGroup, stepImagePreview, type ImagePreviewSelection } from '@qn/codex-client/browser/image-preview'
-import { Check, ChevronLeft, ChevronRight, Copy, Image as ImageIcon, X } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, Copy, Image as ImageIcon, Maximize2, Minimize2, X } from 'lucide-react'
 import { createContext, useContext, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { copyImage } from '../features/composer/imageClipboard'
 import { IconButton } from './ui'
@@ -47,6 +47,8 @@ function ImagePreviewDialog({ images, index, copyable, onClose, onStep }: {
   const restoreFocus = useRef<RefObject<HTMLElement | null> | null>(null)
   const image = images[index]!
   const multiple = images.length > 1
+  const [expanded, setExpanded] = useState(false)
+  const resizeLabel = expanded ? t('还原图片预览窗口') : t('最大化图片预览窗口')
   const [measurements, setMeasurements] = useState<Partial<Record<number, { width: number; height: number }>>>({})
   const size = measurements[index]
   const imageStyle = size && ({
@@ -85,7 +87,8 @@ function ImagePreviewDialog({ images, index, copyable, onClose, onStep }: {
         event.stopPropagation()
         step(event.key === 'ArrowLeft' ? -1 : 1)
       }}>
-      <div className="qn-image-preview-panel flex max-h-full flex-col rounded-xl bg-qn-panel shadow-[var(--qn-shadow-dialog)] forced-colors:border" style={imageStyle}>
+      <div className="qn-image-preview-panel flex max-h-full flex-col rounded-xl bg-qn-panel shadow-[var(--qn-shadow-dialog)] forced-colors:border"
+        data-expanded={expanded ? '' : undefined} style={imageStyle}>
         <header className="flex shrink-0 items-center gap-2.5 border-b border-qn-border px-3 py-1.5">
           <span className="grid size-7 shrink-0 place-items-center rounded-md bg-qn-segment-track text-qn-muted">
             <ImageIcon size={14} aria-hidden />
@@ -93,6 +96,9 @@ function ImagePreviewDialog({ images, index, copyable, onClose, onStep }: {
           <h2 className="min-w-0 flex-1 truncate text-ui font-semibold text-qn-text" data-qn-tip={image.alt}>{image.alt}</h2>
           {size && <span className="hidden shrink-0 text-ui-xs text-qn-muted tabular-nums sm:inline">{size.width} × {size.height}</span>}
           {copyable && <CopyPreviewButton key={index} imageRef={imageRef} />}
+          <IconButton label={resizeLabel} tooltip={false} data-qn-tip={resizeLabel} onClick={() => setExpanded((value) => !value)}>
+            {expanded ? <Minimize2 size={16} aria-hidden /> : <Maximize2 size={16} aria-hidden />}
+          </IconButton>
           <IconButton label={t('关闭图片预览')} tooltip={false} data-qn-tip={t('关闭图片预览')} onClick={onClose}>
             <X size={16} aria-hidden />
           </IconButton>

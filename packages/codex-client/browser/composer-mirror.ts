@@ -5,7 +5,7 @@ export function syncComposerMirror(
   mirror: HTMLDivElement | null,
   composition: ComposerComposition | null,
 ): void {
-  if (!mirror) return
+  if (!mirror || input.parentElement?.hasAttribute('data-atomic-composer')) return
   mirror.style.insetInlineEnd = `${input.offsetWidth - input.clientWidth}px`
   mirror.scrollTop = input.scrollTop
 

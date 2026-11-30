@@ -1,5 +1,5 @@
 import type { FsReadResult } from '@qn/protocol'
-import { t, translateMessage } from '@qn/codex-client'
+import { isHtmlPath, t, translateMessage } from '@qn/codex-client'
 import type { OpenRequest } from '../workspace/openers'
 import { basename, dirname, fileKind } from './fileLinks'
 import { applyDiskText, type Eol } from './editModel'
@@ -100,7 +100,8 @@ export function createTab(req: OpenRequest, id: string): Tab {
     truncated: false,
     binary: false,
     diff: '',
-    view: req.kind === 'file' && !req.line && fileKind(req.path) === 'markdown' ? 'preview' : 'source',
+    view: req.kind === 'file' && !req.line && (fileKind(req.path) === 'markdown' || (req.preview && isHtmlPath(req.path)))
+      ? 'preview' : 'source',
   }
   if (req.kind === 'file') {
     if (req.line !== undefined) tab.line = req.line
@@ -137,7 +138,8 @@ export function upsertTab(tabs: Tab[], incoming: Tab): UpsertResult {
   const retry = existing.status === 'error' && !existing.dirty
   const merged: Tab = {
     ...existing,
-    view: incoming.line ? 'source' : existing.view,
+    view: incoming.line ? 'source'
+      : incoming.kind === 'file' && incoming.view === 'preview' && isHtmlPath(incoming.path) ? 'preview' : existing.view,
     cwd: incoming.cwd ?? existing.cwd,
     line: incoming.line ?? existing.line,
     column: incoming.column ?? existing.column,

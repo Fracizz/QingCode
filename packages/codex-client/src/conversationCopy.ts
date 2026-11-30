@@ -70,16 +70,12 @@ export async function readConversationMarkdown({ rpc, threadId, view, title, age
   return sections.length ? `# ${inlineMarkdown(title.trim())}\n\n${sections.reverse().join('\n\n')}\n` : null
 }
 
-export async function readConversationDirectory(rpc: CodexRpcLike | undefined, threadId: string): Promise<string | null> {
+export async function readConversationStoragePath(rpc: CodexRpcLike | undefined, threadId: string): Promise<string | null> {
   if (!rpc) throw new Error(t('请先连接当前 Agent'))
   const { thread } = await rpc.request('thread/read', { threadId, includeTurns: false })
   if (thread?.id !== threadId) throw new Error(t('返回的对话与所选对话不一致，请重试'))
   const path = thread.path
-  if (typeof path !== 'string' || !path) return null
-  const driveRoot = /^(?:\\\\\?\\)?[a-z]:[\\/]/i.exec(path)?.[0]
-  const windows = Boolean(driveRoot) || path.startsWith('\\\\')
-  if (!windows && !path.startsWith('/')) return null
-  const split = windows ? Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/')) : path.lastIndexOf('/')
-  if (split === path.length - 1) return null
-  return path.slice(0, split === 0 || driveRoot?.length === split + 1 ? split + 1 : split)
+  if (thread.ephemeral || typeof path !== 'string' || !/^(?:\/|[a-z]:[\\/]|\\\\)/i.test(path)) return null
+  // 不按客户端系统转换路径，保留目标机返回的会话文件名和分隔符。
+  return path
 }

@@ -100,7 +100,7 @@ export function WorkspaceSearchResults({ query, scope, targets, listRef, onOpen,
   }, [projectsByTarget, threadLists, prefs, readyIds, targets, query, searchSessions])
 
   return (
-    <div ref={listRef} role="region" aria-label={t('搜索结果')} className="qn-scroll min-h-0 flex-1 overflow-y-auto px-2 pb-2"
+    <div ref={listRef} role="region" aria-label={t('搜索结果')} className="qn-scroll min-h-0 flex-1 overflow-y-auto px-2 pb-1"
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
           event.stopPropagation()

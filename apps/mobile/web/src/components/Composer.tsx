@@ -1,3 +1,4 @@
+import { useAtomicComposer } from '../../../../desktop/src/renderer/src/features/composer/atomicComposer'
 import {
   AGENT_CAPABILITIES, attachmentTextPattern, chatCommandQuery, composeAttachmentText, exactChatCommand, hasSkillToken, imagePlaceholder,
   insertImagePlaceholders, insertSkillToken, isSlashDraft, matchingChatCommands, planCommandTask, removePlaceholder, runningSendMode, splitComposerTokens, t,
@@ -112,6 +113,7 @@ export function Composer({
   latestImages.current = images
   const mirror = useRef<HTMLDivElement>(null)
   const imagePreviewTriggers = useRef(new Map<string, HTMLButtonElement>())
+  const editorHost = useAtomicComposer(textarea, mirror, () => setCaret(textarea.current?.selectionStart ?? null))
   const pendingCaret = useRef<number | null>(null)
   const { imageTokens, imagePattern } = useMemo(() => {
     const imageTokens = new Map(images.map((image) => [imagePlaceholder(image.name), image.name]))
@@ -327,8 +329,9 @@ export function Composer({
     fileList.current?.querySelector('[aria-current="true"]')?.scrollIntoView?.({ block: 'nearest' })
   }, [activeFile])
 
-  function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.nativeEvent.isComposing || composing.current) return
+  function onKeyDown(event: KeyboardEvent<HTMLElement>) {
+    if ((event.target as HTMLElement).closest('[data-composer-reference]')) return
+    if (event.nativeEvent.isComposing || event.keyCode === 229 || composing.current) return
     if (mention && files.length) {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault()
@@ -516,6 +519,7 @@ export function Composer({
           </ImagePreviewGroup>
         )}
         <div className="qn-composer-editor relative" data-composing={imeActive || undefined}>
+          <div ref={editorHost} className="qn-atomic-host" onKeyDownCapture={onKeyDown} />
           <textarea
             ref={textarea}
             className="qn-textarea"

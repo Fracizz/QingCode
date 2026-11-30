@@ -1,3 +1,4 @@
+import { useAtomicComposer } from '../features/composer/atomicComposer'
 import { useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react'
 import { AGENT_CAPABILITIES, accessOptions, resolveAccessMode, t, translateMessage } from '@qn/codex-client'
 import { ArrowUp, FileText, Image as ImageIcon, ImageOff, ListTodo, Paperclip, Shield, ShieldAlert, ShieldOff, X } from 'lucide-react'
@@ -126,7 +127,7 @@ export function Composer({
   const fileRef = useRef<HTMLInputElement>(null)
   const [sendMenuOffset, setSendMenuOffset] = useState({ side: 6, align: 0 })
   const {
-    areaRef, mirrorRef, suggestionAnchorRef, pendingShortcutId, imageSupport, imageBlock, attachmentTokens,
+    areaRef, mirrorRef, syncCaret, onKeyDown, suggestionAnchorRef, pendingShortcutId, imageSupport, imageBlock, attachmentTokens,
     tokenParts, highlightTokens, imeActive, attachments, hasAttachments, active, setActive, menuOpen, mentionOpen,
     mentionQuery, matches, candidates, mentionSearch, choose, chooseMention, blocked, busy, primary,
     modeText, sendHint, canSend, canSteer, stopInPrimarySlot, suggestedText, acceptPromptSuggestion, shortcutAction,
@@ -136,6 +137,7 @@ export function Composer({
     targetId, root, inPlanMode: accessMode === 'plan', annotationCount, onProjectQuote, onQueuedEditFileReference, fontSize, fontFamily,
     attach, slash, shortcuts, promptSuggestion, suggestionBoundaryRef, queuedEdit,
   })
+  const editorHost = useAtomicComposer(areaRef, mirrorRef, syncCaret)
   // pi 原生没有审批机制，必须如实提示，不能伪造审批卡片。
   const noApprovals = !AGENT_CAPABILITIES[agent].approvals || capabilities?.approvals === false
   const showNoApprovals = noApprovals && !compact
@@ -241,6 +243,7 @@ export function Composer({
           )}
           {context}
           <div className="qn-composer-editor relative" data-composing={imeActive || undefined}>
+            <div ref={editorHost} className="qn-atomic-host" onKeyDownCapture={onKeyDown} />
             {highlightTokens && (
               <div
                 ref={mirrorRef}

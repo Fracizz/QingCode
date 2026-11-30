@@ -1,4 +1,4 @@
-import { useRef, type RefObject } from 'react'
+import { useMemo, useRef, type RefObject } from 'react'
 import type { EditorView } from '@codemirror/view'
 import { openSearchPanel } from '@codemirror/search'
 import {
@@ -15,7 +15,8 @@ import {
   Search,
   X,
 } from 'lucide-react'
-import { t } from '@qn/codex-client'
+import { isHtmlPath, MAX_HTML_PREVIEW_BYTES, t } from '@qn/codex-client'
+import { htmlPreviewDocument } from '@qn/codex-client/browser/htmlPreview'
 import type { FileDownloadProgress } from '../../../../shared/backendApi'
 import { ErrorNote, IconButton, Spinner } from '../../components/ui'
 import { cn } from '../../lib/cn'
@@ -37,6 +38,16 @@ import { FileDialogs } from './dialogs'
 import { FileTabs } from './FileTabs'
 
 type ProjectScope = { targetId: string; cwd: string }
+
+function canPreviewHtml(tab: Tab): boolean {
+  return tab.kind === 'file' && isHtmlPath(tab.path) && tab.status === 'ready' && !tab.binary && !tab.truncated &&
+    tab.size <= MAX_HTML_PREVIEW_BYTES && tab.content.length <= MAX_HTML_PREVIEW_BYTES
+}
+
+function HtmlPreview({ content, title }: { content: string; title: string }) {
+  const srcDoc = useMemo(() => htmlPreviewDocument(content), [content])
+  return <iframe title={title} sandbox="" srcDoc={srcDoc} className="block min-h-0 w-full flex-1 border-0" />
+}
 
 function TabBody({
   tab,
@@ -98,6 +109,8 @@ function TabBody({
     ) : (
       <ImageView key={`${tab.id}:${tab.revision}`} content={tab.content} path={tab.path} onDownload={onDownload} />
     )
+  } else if (tab.view === 'preview' && canPreviewHtml(tab)) {
+    body = <HtmlPreview key={tab.id} title={tab.title} content={tab.content} />
   } else if (kind === 'markdown' && tab.view === 'preview') {
     body = <>
       <MarkdownPreview key={tab.id} content={tab.content} targetId={tab.targetId} cwd={tab.cwd ?? dirname(tab.path)}
@@ -161,9 +174,11 @@ export function FilePane({ className, scope, primary = false }: {
   const tabs = primary ? allTabs.filter(inProject) : allTabs
   const active = tabs.find((tab) => tab.id === activeId) ?? tabs[0] ?? null
   const markdown = active?.kind === 'file' && fileKind(active.path) === 'markdown'
+  const html = active !== null && canPreviewHtml(active)
+  const hasPreview = markdown || html
   const reason = active ? readOnlyReason(active) : null
   const sourceVisible = active?.kind === 'file' && active.status === 'ready' && !active.binary &&
-    fileKind(active.path) !== 'image' && !(markdown && active.view === 'preview')
+    fileKind(active.path) !== 'image' && !(hasPreview && active.view === 'preview')
   const copyPath = (path: string): void => {
     void copyText(path).then((copied) => {
       useTargets.setState({ notice: copied ? t('已复制路径') : t('复制失败') })
@@ -229,9 +244,9 @@ export function FilePane({ className, scope, primary = false }: {
                   <Save size={13} />
                 </IconButton>
               )}
-              {markdown && (
+              {hasPreview && (
                 <IconButton
-                  label={active.view === 'preview' ? t('查看源码') : t('Markdown 预览')}
+                  label={active.view === 'preview' ? t('查看源码') : html ? t('HTML 预览') : t('Markdown 预览')}
                   size="sm"
                   onClick={() => setView(active.id, active.view === 'preview' ? 'source' : 'preview')}
                 >

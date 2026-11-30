@@ -191,7 +191,6 @@ export type AgentSession = {
   linkInterrupted?: boolean
   restartEpoch?: number
   accessSupported?: boolean
-  mcpStatusSupported?: boolean
   activeTurnAccess?: Record<string, { turnId: string; mode: SessionAccessMode }>
   opening: boolean
   openError: string | null
