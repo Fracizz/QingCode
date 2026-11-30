@@ -685,6 +685,7 @@ button:disabled {
 .qn-project-tree,
 .qn-target-section {
   --qn-tree-row-inset: calc(var(--spacing) * 2);
+  --qn-tree-status-inset: calc(var(--spacing) * 2.5);
   --qn-tree-icon-size: 18px;
   --qn-tree-title-start: calc(var(--qn-tree-icon-size) + var(--qn-tree-row-inset) * 2);
 }

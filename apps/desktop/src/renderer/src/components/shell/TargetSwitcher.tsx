@@ -25,7 +25,7 @@ import { isTargetActive, matchTarget, targetDotClass, targetStateLabel } from '.
 import { useProjects } from '../../store/projects'
 import { sidebarTargets, useTargets } from '../../store/targets'
 import { useUi } from '../../store/ui'
-import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PopoverContent, PopoverRoot, PopoverTrigger, Tip } from '../primitives'
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PopoverContent, PopoverRoot, PopoverTrigger } from '../primitives'
 import { SearchField } from '../SearchField'
 import { StatusDot } from '../StatusDot'
 import { targetDisplayName } from '../targetName'
@@ -120,11 +120,12 @@ function TargetMenu({
   const active = isTargetActive(state)
   const showUpdate = target.kind !== 'direct' && (state === 'ready' || state === 'error')
   const upToDate = status?.serverUpToDate === true
+  const moreLabel = t('更多操作')
   if (target.kind === 'local' && !showUpdate && !inSidebar) return null
   return (
     <Menu onOpenChange={onOpenChange}>
       <MenuTrigger asChild>
-        <IconButton label={t('更多操作')} size="sm">
+        <IconButton label={moreLabel} size="sm" tooltip={!inSidebar} data-qn-tip={inSidebar ? moreLabel : undefined}>
           <MoreHorizontal size={14} />
         </IconButton>
       </MenuTrigger>
@@ -330,34 +331,37 @@ export function TargetSectionHeader({
   const name = targetDisplayName(target)
   const connectionTip = [name, targetSubtitle(target), detail && state !== 'error' ? translateMessage(detail) : null]
     .filter(Boolean).join(' · ')
+  const addLabel = t('添加项目')
+  const connectLabel = t('连接')
+  const disconnectLabel = t('断开')
 
   return (
     <div className="qn-target-section pt-1">
       <div
-        className={`group flex h-9 items-center gap-1 rounded-lg pl-(--qn-tree-row-inset) pr-2.5 ${menuOpen ? 'bg-qn-hover' : 'hover:bg-qn-hover'}`}
+        className={`group flex h-9 items-center gap-1 rounded-lg pl-(--qn-tree-row-inset) pr-(--qn-tree-status-inset) ${menuOpen ? 'bg-qn-hover' : 'hover:bg-qn-hover'}`}
       >
-        <Tip label={connectionTip} side="right" align="start">
-          <button
-            type="button"
-            className="flex h-full min-w-0 flex-1 items-center gap-(--qn-tree-row-inset) rounded-lg text-left outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
-            aria-expanded={!collapsed}
-            onClick={onToggle}
+        <button
+          type="button"
+          className="flex h-full min-w-0 flex-1 items-center gap-(--qn-tree-row-inset) rounded-lg text-left outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
+          aria-expanded={!collapsed}
+          data-qn-tip={connectionTip}
+          data-qn-tip-align="start"
+          onClick={onToggle}
+        >
+          <span className="flex size-(--qn-tree-icon-size) shrink-0 items-center justify-center rounded-md bg-qn-sidebar-host-fill text-qn-text" aria-hidden>
+            <TargetGlyph target={target} className="size-3.75 group-hover:hidden group-has-focus-visible:hidden" />
+            <ChevronRight
+              size={15}
+              className={`hidden transition-transform group-hover:block group-has-focus-visible:block ${collapsed ? '' : 'rotate-90'}`}
+            />
+          </span>
+          <span
+            className={`min-w-0 flex-1 truncate font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-list-font-size)] font-semibold ${current ? 'text-qn-text' : 'text-qn-text/80'}`}
           >
-            <span className="flex size-(--qn-tree-icon-size) shrink-0 items-center justify-center rounded-md bg-qn-sidebar-host-fill text-qn-text" aria-hidden>
-              <TargetGlyph target={target} className="size-3.75 group-hover:hidden group-has-focus-visible:hidden" />
-              <ChevronRight
-                size={15}
-                className={`hidden transition-transform group-hover:block group-has-focus-visible:block ${collapsed ? '' : 'rotate-90'}`}
-              />
-            </span>
-            <span
-              className={`min-w-0 flex-1 truncate font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-list-font-size)] font-semibold ${current ? 'text-qn-text' : 'text-qn-text/80'}`}
-            >
-              {name}
-            </span>
-            <span className="sr-only">{statusLabel}</span>
-          </button>
-        </Tip>
+            {name}
+          </span>
+          <span className="sr-only">{statusLabel}</span>
+        </button>
         {showState && (
           <span
             aria-hidden
@@ -369,17 +373,17 @@ export function TargetSectionHeader({
           </span>
         )}
         <span className={`shrink-0 items-center group-hover:flex ${menuOpen ? 'flex' : 'hidden'}`}>
-          <IconButton label={t('添加项目')} size="sm" onClick={() => openPicker(target.id)}>
+          <IconButton label={addLabel} size="sm" tooltip={false} data-qn-tip={addLabel} onClick={() => openPicker(target.id)}>
             <FolderPlus size={14} />
           </IconButton>
           {active ? (
             target.kind !== 'local' && (
-              <IconButton label={t('断开')} size="sm" onClick={() => actions.onDisconnect(target.id)}>
+              <IconButton label={disconnectLabel} size="sm" tooltip={false} data-qn-tip={disconnectLabel} onClick={() => actions.onDisconnect(target.id)}>
                 <Unplug size={14} />
               </IconButton>
             )
           ) : (
-            <IconButton label={t('连接')} size="sm" onClick={() => actions.onConnect(target.id)}>
+            <IconButton label={connectLabel} size="sm" tooltip={false} data-qn-tip={connectLabel} onClick={() => actions.onConnect(target.id)}>
               <Wifi size={14} />
             </IconButton>
           )}

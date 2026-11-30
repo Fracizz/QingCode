@@ -100,12 +100,14 @@ export function UserMessage({ item, onQuote, onResend, resendNote, continueActio
             if (kind === 'skill') return <code key={index} className="qn-user-skill">{text}</code>
             const link = kind === 'attachment' ? attachmentLinks.get(text) : undefined
             if (link) {
-              const label = <><link.Icon aria-hidden /><span>{imagePlaceholder(link.name)}</span></>
+              const displayName = imagePlaceholder(link.name)
+              const tooltip = displayName === text ? undefined : link.name
+              const label = <><link.Icon aria-hidden /><span>{displayName}</span></>
               return link.open ? (
-                <button key={index} type="button" className="qn-user-attachment" title={link.name}
+                <button key={index} type="button" className="qn-user-attachment" title={tooltip}
                   aria-label={link.Icon === ImageIcon ? t('查看图片：{alt}', { alt: link.name }) : `${t('打开附件')} ${link.name}`}
                   aria-haspopup={link.preview ? 'dialog' : undefined} onClick={link.open}>{label}</button>
-              ) : <span key={index} className="qn-user-attachment" title={link.name}>{label}</span>
+              ) : <span key={index} className="qn-user-attachment" title={tooltip}>{label}</span>
             }
             return text
           })}

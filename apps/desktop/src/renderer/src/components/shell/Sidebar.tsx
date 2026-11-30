@@ -23,6 +23,7 @@ import { ProjectManagerDialog } from './ProjectManagerDialog'
 import { MixedProjectTree, ProjectTree, ProjectTreeStatus } from './ProjectTree'
 import { ForceUpdateDialog, TargetConnectError, TargetSectionHeader, type TargetActions } from './TargetSwitcher'
 import { WorkspaceSearchResults, type WorkspaceSearchScope } from './WorkspaceSearchResults'
+import { useSidebarDragScroll } from './useSidebarDragScroll'
 
 const COLLAPSED_KEY = 'qn-sidebar-collapsed-targets'
 const LAYOUT_KEY = 'qn-sidebar-workspace-layout'
@@ -72,6 +73,7 @@ export function Sidebar({
   const shown = sidebarTargets(targets, sidebarIds, selectedId)
   const [runningFirst, setRunningFirst] = useState(false)
   const listRef = useRef<HTMLDivElement>(null)
+  const dragScroll = useSidebarDragScroll()
   const states = useTargets((s) => runningFirst ? s.states : null)
   const projectLists = useProjects((s) => runningFirst ? s.byTarget : null)
   const prefs = useThreadPrefs((s) => runningFirst ? s.byTarget : null)
@@ -109,9 +111,10 @@ export function Sidebar({
   }, [activeProjects])
   const orderedTargets = activePaths ? activeFirst(shown, (target) => activePaths.has(target.id)) : shown
   const [collapsed, setCollapsed] = useState(readCollapsed)
-  const toggleCollapsed = (id: string) =>
+  const setTargetCollapsed = (id: string, isCollapsed: boolean) =>
     setCollapsed((list) => {
-      const next = list.includes(id) ? list.filter((item) => item !== id) : [...list, id]
+      if (list.includes(id) === isCollapsed) return list
+      const next = isCollapsed ? [...list, id] : list.filter((item) => item !== id)
       try {
         localStorage.setItem(COLLAPSED_KEY, JSON.stringify(next))
       } catch {
@@ -142,12 +145,22 @@ export function Sidebar({
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchScope, setSearchScope] = useState<WorkspaceSearchScope>('projects')
   const [query, setQuery] = useState('')
-  const keyword = searchOpen ? query.trim().toLowerCase() : ''
+  const revealTargetId = useUi((s) => s.threadListReveal?.focusProject ? s.threadListReveal.targetId : null)
+  const keyword = searchOpen && !revealTargetId ? query.trim().toLowerCase() : ''
   const searchLabel = searchScope === 'projects' ? t('搜索项目') : t('搜索会话')
   const searchId = useId()
   const searchButton = useRef<HTMLButtonElement>(null)
   const searchInput = useRef<HTMLInputElement>(null)
   const searchResults = useRef<HTMLDivElement>(null)
+
+  // 从创建项目对话框返回时，展开对应主机并让选中的项目可见。
+  useEffect(() => {
+    if (!revealTargetId) return
+    if (grouped) setTargetCollapsed(revealTargetId, false)
+    setSearchOpen(false)
+    setSearchScope('projects')
+    setQuery('')
+  }, [revealTargetId, grouped])
 
   const closeSearch = () => {
     setSearchOpen(false)
@@ -159,7 +172,7 @@ export function Sidebar({
   const openSearchResult = (project: Project, thread?: ThreadSummary) => {
     const { targetId } = project
     if (useTargets.getState().selectedId !== targetId) targetActions.onSelect(targetId)
-    if (grouped && collapsed.includes(targetId)) toggleCollapsed(targetId)
+    if (grouped) setTargetCollapsed(targetId, false)
     const projects = useProjects.getState()
     const state = useCodex.getState()
     const inProject = state.currentTargetId === targetId && state.currentCwd === project.path && projects.selectedId === project.id
@@ -173,6 +186,8 @@ export function Sidebar({
       targetId, projectId: project.id, threadKey: thread ? threadKey(thread.agent, thread.id) : null, focusProject: !thread,
     })
   }
+  // 搜索词为空时仍显示项目树，点击项目沿用搜索结果的定位流程。
+  const onSearchProject = searchOpen && !keyword ? openSearchResult : undefined
 
   useEffect(() => {
     void window.qn?.version().then(setVersion).catch(() => undefined)
@@ -244,7 +259,7 @@ export function Sidebar({
                 <ChevronsUpDown size={15} aria-hidden />
               </IconButton>
             </MenuTrigger>
-            <MenuContent align="end">
+            <MenuContent side="bottom" align="start">
               <MenuItem icon={<ChevronsDownUp size={14} />} onSelect={() => setAllExpanded(false)}>
                 {t('收起全部对话')}
               </MenuItem>
@@ -320,7 +335,7 @@ export function Sidebar({
       {keyword && <WorkspaceSearchResults query={keyword} scope={searchScope} targets={orderedTargets} listRef={searchResults}
         onOpen={openSearchResult} onClose={closeSearch} />}
 
-      <div ref={listRef} hidden={!!keyword} className="qn-scroll min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+      <div ref={listRef} hidden={!!keyword} className="qn-scroll min-h-0 flex-1 overflow-y-auto px-2 pb-2" {...dragScroll}>
         {!loaded && !loadError && (
           <div className="space-y-1.5 px-2 py-2">
             {[0, 1, 2].map((key) => (
@@ -329,7 +344,7 @@ export function Sidebar({
           </div>
         )}
         {grouped ? orderedTargets.map((target) => {
-          const isCollapsed = collapsed.includes(target.id)
+          const isCollapsed = collapsed.includes(target.id) && revealTargetId !== target.id
           return (
             <section key={target.id} aria-label={targetDisplayName(target)}>
               <TargetSectionHeader
@@ -337,12 +352,13 @@ export function Sidebar({
                 actions={targetActions}
                 collapsed={isCollapsed}
                 hasActiveSessions={isCollapsed && activePaths?.has(target.id)}
-                onToggle={() => toggleCollapsed(target.id)}
+                onToggle={() => setTargetCollapsed(target.id, !isCollapsed)}
               />
               {!isCollapsed && (
                 <ProjectTree
                   target={target}
                   onSelectTarget={targetActions.onSelect}
+                  onOpenProject={onSearchProject}
                   activeSessionPaths={activePaths ? activePaths.get(target.id) ?? noActivePaths : undefined}
                 />
               )}
@@ -356,7 +372,7 @@ export function Sidebar({
                 <ProjectTreeStatus target={target} showHost />
               </section>
             ))}
-            <MixedProjectTree targets={shown} hostActions={targetActions} activePaths={activePaths} />
+            <MixedProjectTree targets={shown} hostActions={targetActions} activePaths={activePaths} onOpenProject={onSearchProject} />
           </div>
         )}
         <ErrorNote message={loadError} variant="compact" className="mx-1 mt-1.5" />

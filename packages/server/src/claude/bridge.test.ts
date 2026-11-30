@@ -1595,8 +1595,103 @@ describe('Claude 停止时撤回排队消息', () => {
 
 describe('Claude 会话空闲状态', () => {
   const idle = { type: 'system', subtype: 'session_state_changed', state: 'idle' }
+  const running = { ...idle, state: 'running' }
+  const steer = '00000000-0000-4000-8000-000000000002'
 
-  it('只收尾自行开始的轮次', async () => {
+  async function queueSteer(h: Harness) {
+    const turn = await startedTurn(h)
+    request(h, 'queued-steer', 'turn/steer', {
+      threadId: turn.threadId, expectedTurnId: turn.turnId, clientUserMessageId: steer,
+      input: [{ type: 'text', text: '补充问题' }],
+    })
+    expect((await response(h, 'queued-steer')).result).toEqual({ turnId: turn.turnId })
+    return turn
+  }
+
+  it.each([true, false])('空闲且没有读到引导时收尾预开的轮次（idle 先于 result=%s）', async (idleFirst) => {
+    const h = harness()
+    try {
+      const { first, threadId, query, notes } = await queueSteer(h)
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      if (idleFirst) query.emit(idle)
+      query.emit({ type: 'result', subtype: 'success', user_message_uuid: first, queued_turn_count: 1 })
+      if (!idleFirst) query.emit(idle)
+      query.emit({ type: 'stream_event', event: { type: 'ping' } })
+      await vi.advanceTimersByTimeAsync(0)
+      const waitingTurn = (notes('turn/started')[1]!.turn as Json).id
+      expect(h.bridge.activeTurns).toBe(1)
+      await vi.advanceTimersByTimeAsync(1500)
+      expect(h.bridge.activeTurns).toBe(0)
+      expect(notes('turn/completed')[1]).toMatchObject({ turn: { id: waitingTurn, items: [], status: 'completed' } })
+      expect(notes('item/completed')).toEqual([])
+      expect(query.interrupted).toBe(0)
+
+      query.emit({ type: 'user', uuid: steer, session_id: threadId, isReplay: true, parent_tool_use_id: null })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(notes('item/completed')).toHaveLength(1)
+      const nextTurn = (notes('turn/started')[2]!.turn as Json).id
+      expect(nextTurn).not.toBe(waitingTurn)
+      expect(notes('item/completed')[0]).toMatchObject({ turnId: nextTurn, item: { id: steer, steering: 'nextTurn' } })
+      query.emit({ type: 'result', subtype: 'success', user_message_uuid: steer })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(h.bridge.activeTurns).toBe(0)
+    } finally {
+      h.bridge.shutdown()
+      vi.useRealTimers()
+    }
+  })
+
+  it('预开的轮次收到运行状态时等实际结果', async () => {
+    const h = harness()
+    try {
+      const { first, query, notes } = await queueSteer(h)
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      query.emit({ type: 'result', subtype: 'success', user_message_uuid: first, queued_turn_count: 1 })
+      query.emit(idle)
+      query.emit(running)
+      await vi.advanceTimersByTimeAsync(1600)
+      const nextTurn = (notes('turn/started')[1]!.turn as Json).id
+      expect(h.bridge.activeTurns).toBe(1)
+      query.emit({ type: 'result', subtype: 'success', user_message_uuid: steer })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(h.bridge.activeTurns).toBe(0)
+      expect(notes('item/completed')[0]).toMatchObject({ turnId: nextTurn, item: { id: steer, steering: 'nextTurn' } })
+      expect(notes('turn/started')).toHaveLength(2)
+    } finally {
+      h.bridge.shutdown()
+      vi.useRealTimers()
+    }
+  })
+
+  it('等待撤回引导时保留该轮次，直到中断请求完成', async () => {
+    const h = harness()
+    try {
+      const { first, threadId, query, notes } = await queueSteer(h)
+      let finishWithdrawal!: (value: boolean) => void
+      const withdrawal = new Promise<boolean>((resolve) => { finishWithdrawal = resolve })
+      Object.assign(query, { cancelAsyncMessage: () => withdrawal })
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      query.emit({ type: 'result', subtype: 'success', user_message_uuid: first, queued_turn_count: 1 })
+      query.emit(idle)
+      await vi.advanceTimersByTimeAsync(0)
+      const nextTurn = (notes('turn/started')[1]!.turn as Json).id
+      request(h, 'stop-queued', 'turn/interrupt', { threadId })
+      await vi.advanceTimersByTimeAsync(1600)
+      expect(query.interrupted).toBe(0)
+      expect(h.bridge.activeTurns).toBe(1)
+
+      finishWithdrawal(true)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(query.interrupted).toBe(1)
+      expect(h.bridge.activeTurns).toBe(0)
+      expect(notes('turn/completed')[1]).toMatchObject({ turn: { id: nextTurn, status: 'interrupted' } })
+    } finally {
+      h.bridge.shutdown()
+      vi.useRealTimers()
+    }
+  })
+
+  it('普通轮次等待结果，自行开始的轮次可由空闲状态收尾', async () => {
     const h = harness()
     try {
       const { query, notes } = await startedTurn(h)

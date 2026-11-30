@@ -1,4 +1,5 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ContextMenu } from 'radix-ui'
 import { useShallow } from 'zustand/react/shallow'
 import type { GitFileStatus } from '@qn/protocol'
 import {
@@ -24,6 +25,8 @@ import { LoadingIcon, RefreshIcon } from '../../components/LoadingIcon'
 import { SearchField } from '../../components/SearchField'
 import { Badge, Checkbox, EmptyState, ErrorNote, IconButton, Modal, Spinner } from '../../components/ui'
 import {
+  ContextMenuContent,
+  ContextMenuItem,
   PopoverContent,
   PopoverRoot,
   PopoverTrigger,
@@ -67,7 +70,7 @@ const toneClass: Record<StatusTone, string> = {
   danger: 'text-qn-danger',
 }
 
-type ContextMenu = { x: number; y: number; file: GitFileStatus; group: GitGroupKey }
+type FileMenuTarget = { file: GitFileStatus; group: GitGroupKey }
 
 // 大量改动（如未忽略的构建产物）时分批渲染，避免一次挂上万行 DOM 卡死面板。
 const GROUP_PAGE = 200
@@ -104,7 +107,9 @@ export function GitPanel({ targetId, cwd }: { targetId: string; cwd: string }) {
   const [branchQuery, setBranchQuery] = useState('')
   const [newBranch, setNewBranch] = useState('')
   const [discardFiles, setDiscardFiles] = useState<GitFileStatus[] | null>(null)
-  const [menu, setMenu] = useState<ContextMenu | null>(null)
+  const [menu, setMenu] = useState<FileMenuTarget | null>(null)
+  // 列表共用一个菜单。行先记录文件，事件冒泡到触发器后再打开菜单。
+  const menuTarget = useRef<FileMenuTarget | null>(null)
   const [visible, setVisible] = useState(true)
   const rootRef = useRef<HTMLDivElement>(null)
 
@@ -139,15 +144,6 @@ export function GitPanel({ targetId, cwd }: { targetId: string; cwd: string }) {
     return startGitPolling(targetId, cwd)
   }, [targetId, cwd, visible])
 
-  useEffect(() => {
-    if (!menu) return
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setMenu(null)
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [menu])
-
   // 行组件用 memo，传入的回调必须稳定。
   const openRowDiff = useCallback(
     (file: GitFileStatus, group: GitGroupKey): void => {
@@ -165,17 +161,9 @@ export function GitPanel({ targetId, cwd }: { targetId: string; cwd: string }) {
     [unstage, targetId, cwd],
   )
   const askDiscard = useCallback((file: GitFileStatus) => setDiscardFiles([file]), [])
-  const openMenu = useCallback((event: MouseEvent, file: GitFileStatus, group: GitGroupKey) => {
-    event.preventDefault()
-    const rect = rootRef.current?.getBoundingClientRect()
-    setMenu({
-      x: event.clientX - (rect?.left ?? 0),
-      y: event.clientY - (rect?.top ?? 0),
-      file,
-      group,
-    })
+  const selectMenuTarget = useCallback((file: GitFileStatus, group: GitGroupKey) => {
+    menuTarget.current = { file, group }
   }, [])
-  const closeMenu = useCallback(() => setMenu(null), [])
 
   const selectBranch = async (name: string, remote: boolean): Promise<void> => {
     const branch = remote ? remoteCheckoutName(name) : name
@@ -214,7 +202,6 @@ export function GitPanel({ targetId, cwd }: { targetId: string; cwd: string }) {
     <div
       ref={rootRef}
       className="relative flex h-full min-h-0 flex-col bg-qn-panel text-qn-text"
-      onClick={closeMenu}
     >
       <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-qn-border px-2 py-2">
         <PopoverRoot
@@ -237,7 +224,7 @@ export function GitPanel({ targetId, cwd }: { targetId: string; cwd: string }) {
               <ChevronDown size={13} className="shrink-0 text-qn-dim" />
             </button>
           </PopoverTrigger>
-          <PopoverContent className="flex max-h-[min(70vh,480px)] w-80 flex-col overflow-hidden p-0" align="start">
+          <PopoverContent className="flex max-h-[min(70vh,480px,var(--radix-popover-content-available-height))] w-80 max-w-[calc(100vw-1rem)] flex-col overflow-hidden p-0" align="start">
             <SearchField
               autoFocus
               className="shrink-0 border-b border-qn-border px-3 py-2"
@@ -363,80 +350,60 @@ export function GitPanel({ targetId, cwd }: { targetId: string; cwd: string }) {
               committing={state.operation === 'commit'}
             />
 
-            <div className="qn-scroll min-h-0 flex-1 overflow-y-auto py-1" onScroll={menu ? closeMenu : undefined}>
-              {state.loading && !status && <Spinner label={t('读取 Git 状态…')} />}
-              {!state.loading && total === 0 && status && (
-                <EmptyState>{t('工作区干净，没有待提交的改动。')}</EmptyState>
+            <ContextMenu.Root modal={false} open={menu !== null} onOpenChange={(open) => setMenu(open ? menuTarget.current : null)}>
+              <ContextMenu.Trigger asChild>
+                <div
+                  className="qn-scroll min-h-0 flex-1 overflow-y-auto py-1"
+                  onScroll={menu ? () => setMenu(null) : undefined}
+                  onContextMenuCapture={() => { menuTarget.current = null }}
+                  onPointerDownCapture={() => { menuTarget.current = null }}
+                >
+                  {state.loading && !status && <Spinner label={t('读取 Git 状态…')} />}
+                  {!state.loading && total === 0 && status && (
+                    <EmptyState>{t('工作区干净，没有待提交的改动。')}</EmptyState>
+                  )}
+                  {gitGroups.map((group) => {
+                    const files = groups[group.key]
+                    if (files.length === 0) return null
+                    return (
+                      <FileGroup
+                        key={group.key}
+                        groupKey={group.key}
+                        label={group.label}
+                        files={files}
+                        busy={busy}
+                        onStageAll={() => void stage(targetId, cwd, pathsFor(files))}
+                        onUnstageAll={() => void unstage(targetId, cwd, pathsFor(files))}
+                        onOpen={openRowDiff}
+                        onStage={stageFile}
+                        onUnstage={unstageFile}
+                        onDiscard={askDiscard}
+                        onMenu={selectMenuTarget}
+                      />
+                    )
+                  })}
+                </div>
+              </ContextMenu.Trigger>
+              {menu && (
+                <ContextMenuContent collisionPadding={8}>
+                  <ContextMenuItem icon={<FileText size={13} />} onSelect={() => openFile({ targetId, path: joinRepoPath(root, menu.file.path) })}>
+                    {t('打开文件')}
+                  </ContextMenuItem>
+                  <ContextMenuItem icon={<Copy size={13} />} onSelect={() => void copyText(joinRepoPath(root, menu.file.path))}>
+                    {t('复制路径')}
+                  </ContextMenuItem>
+                  <ContextMenuItem icon={<Diff size={13} />} onSelect={() => openRowDiff(menu.file, menu.group)}>
+                    {t('查看差异')}
+                  </ContextMenuItem>
+                </ContextMenuContent>
               )}
-              {gitGroups.map((group) => {
-                const files = groups[group.key]
-                if (files.length === 0) return null
-                return (
-                  <FileGroup
-                    key={group.key}
-                    groupKey={group.key}
-                    label={group.label}
-                    files={files}
-                    busy={busy}
-                    onStageAll={() => void stage(targetId, cwd, pathsFor(files))}
-                    onUnstageAll={() => void unstage(targetId, cwd, pathsFor(files))}
-                    onOpen={openRowDiff}
-                    onStage={stageFile}
-                    onUnstage={unstageFile}
-                    onDiscard={askDiscard}
-                    onMenu={openMenu}
-                  />
-                )
-              })}
-            </div>
+            </ContextMenu.Root>
           </TabsContent>
 
           <TabsContent value="history" className="min-h-0 flex-1 overflow-hidden">
             <GitHistory targetId={targetId} cwd={cwd} />
           </TabsContent>
         </TabsRoot>
-      )}
-
-      {menu && (
-        <div
-          className="qn-surface-float absolute z-30 w-44 space-y-0.5 p-1 text-ui-sm"
-          style={{
-            left: Math.max(0, Math.min(menu.x, (rootRef.current?.clientWidth ?? 400) - 180)),
-            top: menu.y,
-          }}
-          onClick={(event) => event.stopPropagation()}
-        >
-          <button
-            type="button"
-            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-qn-hover"
-            onClick={() => {
-              openFile({ targetId, path: joinRepoPath(root, menu.file.path) })
-              setMenu(null)
-            }}
-          >
-            <FileText size={13} className="text-qn-muted" /> {t('打开文件')}
-          </button>
-          <button
-            type="button"
-            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-qn-hover"
-            onClick={() => {
-              void copyText(joinRepoPath(root, menu.file.path))
-              setMenu(null)
-            }}
-          >
-            <Copy size={13} className="text-qn-muted" /> {t('复制路径')}
-          </button>
-          <button
-            type="button"
-            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-qn-hover"
-            onClick={() => {
-              openRowDiff(menu.file, menu.group)
-              setMenu(null)
-            }}
-          >
-            <Diff size={13} className="text-qn-muted" /> {t('查看差异')}
-          </button>
-        </div>
       )}
 
       {discardFiles && (
@@ -550,7 +517,7 @@ type RowHandlers = {
   onStage: (file: GitFileStatus) => void
   onUnstage: (file: GitFileStatus) => void
   onDiscard: (file: GitFileStatus) => void
-  onMenu: (event: MouseEvent, file: GitFileStatus, group: GitGroupKey) => void
+  onMenu: (file: GitFileStatus, group: GitGroupKey) => void
 }
 
 function FileGroup({
@@ -622,7 +589,10 @@ const FileRow = memo(function FileRow({
   return (
     <div
       className="group flex items-center gap-1 rounded-lg px-2 py-1 hover:bg-qn-hover"
-      onContextMenu={(event) => onMenu(event, file, group)}
+      onContextMenu={() => onMenu(file, group)}
+      onPointerDown={(event) => {
+        if (event.pointerType !== 'mouse') onMenu(file, group)
+      }}
     >
       <button
         type="button"

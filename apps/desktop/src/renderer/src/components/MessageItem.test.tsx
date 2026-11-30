@@ -331,6 +331,7 @@ it('对话图片从点中的缩略图打开，方向键只在同一条消息内�
     expect(thumbnails).toHaveLength(4)
     expect(host.querySelector('.qn-markdown a img')?.getAttribute('alt')).toBe('链接图')
     const reference = host.querySelector<HTMLButtonElement>('.qn-user-attachment[aria-label="预览 image-2.webp"]')!
+    expect(reference.hasAttribute('data-qn-tip')).toBe(false)
     await act(() => reference.click())
     const dialog = host.querySelector('dialog[open]')!
     const press = (key: string) => act(() => dialog.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })))
@@ -354,6 +355,8 @@ it('对话图片从点中的缩略图打开，方向键只在同一条消息内�
     expect(replyPreview.querySelector('[aria-label="图片位置"]')?.textContent).toBe('1 / 2')
     await act(() => replyPreview.querySelector<HTMLButtonElement>('[aria-label="下一张图片"]')!.click())
     expect(replyPreview.querySelector('img')?.getAttribute('alt')).toBe('乙')
+    await act(() => replyPreview.dispatchEvent(new Event('cancel', { cancelable: true })))
+    expect(host.querySelector('dialog')).toBeNull()
     expect(host.textContent).toContain('看看这两张图')
   } finally {
     await act(() => root.unmount())

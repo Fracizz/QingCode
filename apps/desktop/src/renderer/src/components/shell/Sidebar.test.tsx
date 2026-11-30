@@ -85,6 +85,7 @@ it.each(['mixed', 'grouped'] as const)('工作区批量收起和展开当前布�
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const originalProjects = useProjects.getState()
   const originalTargets = useTargets.getState()
+  const originalCodex = useCodex.getState()
   const remote: SshTarget = { id: 'bulk-remote', kind: 'ssh', name: '远端', host: 'example', port: 22, username: 'dev', auth: { kind: 'agent' } }
   const keys = ['qn-sidebar-workspace-layout', 'qn-sidebar-collapsed-targets', 'qn.projects.tree.local', `qn.projects.tree.${remote.id}`] as const
   const storage = keys.map((key) => [key, localStorage.getItem(key)] as const)
@@ -99,11 +100,18 @@ it.each(['mixed', 'grouped'] as const)('工作区批量收起和展开当前布�
     targetId: LOCAL_TARGET.id, selectedId: local.id, mixedOrder: [], pinned: [],
     treeByTarget: new Map([[LOCAL_TARGET.id, { projectId: local.id, collapsedIds: [hidden.id] }]]),
     load: vi.fn(async () => undefined) })
-  useTargets.setState({ targets: [LOCAL_TARGET, remote], sidebarIds: [remote.id], selectedId: LOCAL_TARGET.id, loaded: true, states: {} })
+  useTargets.setState({ targets: [LOCAL_TARGET, remote], sidebarIds: [remote.id], selectedId: LOCAL_TARGET.id, loaded: true,
+    states: { [local.targetId]: { id: local.targetId, state: 'ready' } } })
+  useCodex.setState({ refreshThreads: vi.fn(async () => undefined), threadLists: { [JSON.stringify([local.targetId, local.path])]: {
+    targetId: local.targetId, cwd: local.path, loading: false, error: null,
+    threads: [{ id: 'bulk-session', agent: 'claude', title: '项目对话', preview: '', cwd: local.path, updatedAt: 0, activity: 'running' }],
+  } } })
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   const noop = () => {}
-  const branchState = (project: Project) => host.querySelector(`button[aria-expanded][data-qn-tip="${project.name}"]`)?.getAttribute('aria-expanded')
+  const branch = (project: Project) => host.querySelector(`button[aria-expanded][data-qn-tip="${project.name}"]`)
+  const branchState = (project: Project) => branch(project)?.getAttribute('aria-expanded')
+  const blueDot = () => branch(local)?.parentElement?.querySelector('.bg-qn-accent[aria-label="有运行中的对话"]')
 
   try {
     await act(() => root.render(<TooltipProvider><Sidebar onImport={noop} onMobile={noop} onRemoteConnections={noop} onSettings={noop}
@@ -121,11 +129,20 @@ it.each(['mixed', 'grouped'] as const)('工作区批量收起和展开当前布�
     await choose('收起全部对话')
     expect(branchState(local)).toBe('false')
     expect(branchState(other)).toBe(layout === 'mixed' ? 'false' : undefined)
+    expect(Boolean(blueDot())).toBe(layout === 'grouped')
+    if (layout === 'grouped') {
+      const dot = blueDot()!
+      expect(dot).toBe(branch(local)?.parentElement?.lastElementChild)
+      for (const container of [dot.parentElement, host.querySelector('.qn-target-section [aria-label="已就绪"]')?.parentElement]) {
+        expect(container?.classList.contains('pr-(--qn-tree-status-inset)')).toBe(true)
+      }
+    }
     expect(JSON.parse(localStorage.getItem(keys[2])!)).toEqual({ projectId: local.id, collapsedIds: [hidden.id, local.id] })
 
     await choose('展开全部对话')
     expect(branchState(local)).toBe('true')
     expect(branchState(other)).toBe(layout === 'mixed' ? 'true' : undefined)
+    expect(blueDot()).toBeNull()
     expect(useProjects.getState().selectedId).toBe(local.id)
     expect(JSON.parse(localStorage.getItem(keys[2])!)).toEqual({ projectId: local.id, collapsedIds: [hidden.id] })
     expect(localStorage.getItem(keys[1])).toBe(JSON.stringify([remote.id]))
@@ -138,12 +155,14 @@ it.each(['mixed', 'grouped'] as const)('工作区批量收起和展开当前布�
     }
     useProjects.setState(originalProjects, true)
     useTargets.setState(originalTargets, true)
+    useCodex.setState(originalCodex, true)
     vi.unstubAllGlobals()
   }
 })
 
 it('侧栏和项目管理共用跨主机顺序，两种布局分别保存', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] })
   const originalProjects = useProjects.getState()
   const originalTargets = useTargets.getState()
   const keys = ['qn-sidebar-workspace-layout', 'qn-sidebar-collapsed-targets', 'qn.projects.mixedOrder', 'qn.projects.order.local']
@@ -181,12 +200,41 @@ it('侧栏和项目管理共用跨主机顺序，两种布局分别保存', asyn
     const payload = new Map<string, string>()
     const transfer = { get types() { return [...payload.keys()] },
       setData: (type: string, value: string) => payload.set(type, value), getData: (type: string) => payload.get(type) ?? '' }
-    const drag = (row: HTMLElement, type: string) => act(() => {
-      const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientY: -1 })
+    const scrollList = host.querySelector<HTMLDivElement>('.qn-scroll')!
+    vi.spyOn(scrollList, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 260, 200))
+    const drag = (row: HTMLElement, type: string, clientY = -1, relatedTarget: EventTarget | null = null) => act(() => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientY, relatedTarget })
       Object.defineProperty(event, 'dataTransfer', { value: transfer })
       row.dispatchEvent(event)
     })
+    const nextFrame = () => act(() => { vi.advanceTimersToNextFrame() })
+
+    await drag(project('L2'), 'dragover', 290)
+    await nextFrame()
+    expect(scrollList.scrollTop).toBe(0)
+
     await drag(project('R2'), 'dragstart')
+    await drag(project('L2'), 'dragover', 290)
+    await nextFrame()
+    const firstScroll = scrollList.scrollTop
+    expect(firstScroll).toBeGreaterThan(0)
+    await drag(project('L2'), 'dragleave', 290, project('L1'))
+    await nextFrame()
+    const secondScroll = scrollList.scrollTop
+    expect(secondScroll).toBeGreaterThan(firstScroll)
+
+    // 进入另一行时，Chromium 可以先只发送 dragenter。
+    await drag(project('L1'), 'dragenter', 200)
+    await nextFrame()
+    expect(scrollList.scrollTop).toBe(secondScroll)
+    await drag(project('L1'), 'dragover', 110)
+    await nextFrame()
+    const scrolledUp = scrollList.scrollTop
+    expect(scrolledUp).toBeLessThan(secondScroll)
+    await drag(project('L1'), 'dragleave', 110, host)
+    await nextFrame()
+    expect(scrollList.scrollTop).toBe(scrolledUp)
+
     await drag(project('L1'), 'dragover')
     await drag(project('L1'), 'drop')
     expect(visible()).toEqual(['R2', 'L1', 'L2', 'R1'])
@@ -214,6 +262,7 @@ it('侧栏和项目管理共用跨主机顺序，两种布局分别保存', asyn
   } finally {
     await act(() => root.unmount())
     host.remove()
+    vi.useRealTimers()
     for (const [key, value] of storage) {
       if (value === null) localStorage.removeItem(key)
       else localStorage.setItem(key, value)
@@ -437,10 +486,22 @@ it.each(['grouped', 'mixed'] as const)('工作区搜索打开结果并定位到�
       projectQuery.dispatchEvent(new InputEvent('input', { bubbles: true }))
     })
     await act(() => host.querySelector<HTMLButtonElement>('button[data-search-result]')!.click())
-    const projectRow = host.querySelector('button[data-qn-tip="Alpha"]')
+    const projectRow = host.querySelector<HTMLButtonElement>('button[data-qn-tip="Alpha"]')!
     expect(document.activeElement).toBe(projectRow)
     expect(scrolled).toEqual([threadRow, projectRow])
     expect(open).toHaveBeenCalledOnce()
+    expect(useCodex.getState().currentThreadId).toBe(older.id)
+
+    // 搜索框为空时仍展示项目树，点击项目也应退出搜索并定位。
+    await act(() => button.click())
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="搜索项目"]')?.value).toBe('')
+    expect(host.querySelector('button[data-search-result]')).toBeNull()
+    await act(() => projectRow.click())
+    expect(button.getAttribute('aria-expanded')).toBe('false')
+    expect(projectRow.getAttribute('aria-expanded')).toBe('true')
+    expect(document.activeElement).toBe(projectRow)
+    expect(scrolled).toEqual([threadRow, projectRow, projectRow])
+    expect(select).toHaveBeenCalledOnce()
     expect(useCodex.getState().currentThreadId).toBe(older.id)
   } finally {
     await act(() => root.unmount())
@@ -556,6 +617,7 @@ it('项目默认展开并预览 10 条，增减条数时保留当前对话，显
   const cwd = project.path
   const threads: ThreadSummary[] = Array.from({ length: 22 }, (_, index) => ({
     id: String(index), title: `对话 ${index}`, preview: '', agent: 'codex', cwd, updatedAt: 21 - index,
+    activity: index >= 20 ? 'running' : 'idle',
   }))
   useProjects.setState({
     byTarget: { [targetId]: { projects: [project], loading: false, error: null } },
@@ -573,6 +635,7 @@ it('项目默认展开并预览 10 条，增减条数时保留当前对话，显
   const rows = () => host.querySelectorAll('[role="group"][aria-label="预览项目对话列表"] button[aria-busy]')
   const more = () => host.querySelector<HTMLButtonElement>('[role="group"][aria-label="预览项目对话列表"] button[aria-expanded]')!
   const disclosure = () => host.querySelector<HTMLButtonElement>('button[aria-controls][aria-expanded]')!
+  const sessionDot = () => disclosure().parentElement?.querySelector('[role="img"][aria-label="有运行中的对话"]')
   const setCount = (sessionPreviewCount: number) => useSettings.setState({
     settings: { ...originalSettings, general: { ...originalSettings.general, sessionPreviewCount } },
   })
@@ -599,8 +662,10 @@ it('项目默认展开并预览 10 条，增减条数时保留当前对话，显
     await act(() => more().click())
     await act(() => disclosure().click())
     expect(rows()).toHaveLength(0)
+    expect(sessionDot()?.classList.contains('bg-qn-accent')).toBe(true)
     await act(() => disclosure().click())
     expect(rows()).toHaveLength(1)
+    expect(sessionDot()).toBeNull()
 
     await act(() => disclosure().click())
     await act(() => root.render(null))
@@ -609,10 +674,19 @@ it('项目默认展开并预览 10 条，增减条数时保留当前对话，显
     })
     useCodex.setState({ threadLists: {}, refreshThreads })
     await act(renderTree)
-    expect(refreshThreads).not.toHaveBeenCalled()
-    expect(rows()).toHaveLength(0)
-    await act(() => disclosure().click())
     expect(refreshThreads).toHaveBeenCalledExactlyOnceWith({ targetId, cwd })
+    expect(rows()).toHaveLength(0)
+    expect(sessionDot()?.classList.contains('bg-qn-accent')).toBe(true)
+
+    await act(() => useCodex.setState({ threadLists: {
+      [JSON.stringify([targetId, cwd])]: { targetId, cwd, threads: [threads[21]!,
+        { ...threads[0]!, activity: 'completed' }, { ...threads[1]!, activity: 'pending' }, { ...threads[2]!, activity: 'input' },
+      ], loading: false, error: null },
+    } }))
+    expect(sessionDot()).toBeNull()
+
+    await act(() => disclosure().click())
+    expect(refreshThreads).toHaveBeenCalledTimes(2)
     expect(rows()).toHaveLength(1)
   } finally {
     await act(() => root.unmount())
@@ -755,6 +829,15 @@ it('用铃铛临时提前活动会话、项目和目标，再点恢复工作区�
     })
     return { sessions: { ...state.sessions, [agentKey]: { ...session, state: next } } }
   }))
+  const setLiveStatus = (type: 'active' | 'idle', activeFlags: ('waitingOnApproval' | 'waitingOnUserInput')[] = []) =>
+    act(() => useCodex.setState((state) => {
+      const session = state.sessions[agentKey]!
+      const next = applyNotification(session.state, {
+        method: 'thread/status/changed',
+        params: { threadId: activeThreadId, status: type === 'active' ? { type, activeFlags } : { type } },
+      })
+      return { sessions: { ...state.sessions, [agentKey]: { ...session, state: next } } }
+    }))
 
   try {
     await act(() => root.render(
@@ -790,13 +873,7 @@ it('用铃铛临时提前活动会话、项目和目标，再点恢复工作区�
     expect(useCodex.getState().sessions[agentKey]?.state.threads[activeThreadId]?.items[0]).toMatchObject({ text: '正文增量正文增量' })
     expect(render).not.toHaveBeenCalled()
 
-    await act(() => useCodex.setState((state) => {
-      const session = state.sessions[agentKey]!
-      const next = applyNotification(session.state, {
-        method: 'thread/status/changed', params: { threadId: activeThreadId, status: { type: 'active', activeFlags: [] } },
-      })
-      return { sessions: { ...state.sessions, [agentKey]: { ...session, state: next } } }
-    }))
+    await setLiveStatus('active')
     expect(host.querySelector('[aria-label="活动项目对话列表"] [role="img"][aria-label="运行中"]')).toBeTruthy()
     expect(firstThread()).toBe(`对话 ${activeThreadId}`)
 
@@ -805,6 +882,19 @@ it('用铃铛临时提前活动会话、项目和目标，再点恢复工作区�
     expect(targets()).toEqual(['本机', '远端'])
     expect(projects()).toEqual(['空闲项目', '活动项目'])
     expect(firstThread()).toBe('对话 0')
+
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="切换为按主机分组"]')!.click())
+    await act(() => useProjects.getState().setExpanded(busy, false))
+    const runningDot = () => host.querySelector('[aria-label="有运行中的对话"]')
+    expect(runningDot()).toBeTruthy()
+    await setLiveStatus('active', ['waitingOnApproval'])
+    expect(runningDot()).toBeNull()
+    await setLiveStatus('active')
+    expect(runningDot()).toBeTruthy()
+    await setLiveStatus('idle')
+    expect(runningDot()).toBeNull()
+    await act(() => useProjects.getState().setExpanded(busy, true))
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="按项目显示"]')!.click())
 
     await act(() => bell.click())
     await act(() => useCodex.setState({

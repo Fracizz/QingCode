@@ -15,7 +15,7 @@ export function TrustProjectDialog({
   return (
     <Modal
       title={t('信任此项目？')}
-      width="max-w-lg"
+      width="max-w-md"
       onClose={onClose}
       footer={
         <div className="flex justify-end gap-2">
