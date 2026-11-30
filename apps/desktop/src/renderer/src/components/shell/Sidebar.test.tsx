@@ -81,6 +81,79 @@ it('工作区新增项目按钮打开模态框入口', async () => {
   }
 })
 
+it('工作区工具栏按实际空间收起管理入口，并保留快捷按钮', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const observers: Array<() => void> = []
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(measure: () => void) { observers.push(measure) }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  })
+  const layoutKey = 'qn-sidebar-workspace-layout'
+  const originalLayout = localStorage.getItem(layoutKey)
+  const originalTargets = useTargets.getState()
+  useTargets.setState({ targets: [], loaded: true })
+  localStorage.setItem(layoutKey, 'mixed')
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const noop = () => {}
+  const onAddProject = vi.fn()
+  const button = (label: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!
+
+  try {
+    await act(() => root.render(<TooltipProvider><Sidebar onImport={noop} onMobile={noop} onRemoteConnections={noop} onSettings={noop}
+      onAdd={noop} onAddProject={onAddProject} onEdit={noop} onSelect={noop} onConnect={noop} onDisconnect={noop} onForgetSecret={noop} /></TooltipProvider>))
+    const search = button('搜索对话或项目')
+    const header = search.parentElement!
+    const title = header.querySelector('span[aria-hidden="true"]')!
+    const add = button('新增项目')
+    const labels = () => [...header.querySelectorAll('button')].map((element) => element.getAttribute('aria-label'))
+    let width = 260
+    let titleWidth = 50
+    vi.spyOn(header, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, width, 28))
+    vi.spyOn(title, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, titleWidth, 20))
+    vi.spyOn(search, 'offsetWidth', 'get').mockReturnValue(28)
+    const measure = () => act(observers[0]!)
+    const menuItems = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    const openMenu = () => act(() => button('更多工作区操作').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
+
+    await measure()
+    expect(labels()).toEqual(['搜索对话或项目', '查看活动对话', '收起或展开对话', '切换为按主机分组', '项目管理', '新增项目'])
+    await act(() => search.click())
+    width = 196
+    await measure()
+    expect(labels()).toEqual(['搜索对话或项目', '查看活动对话', '更多工作区操作', '新增项目'])
+    expect(search.getAttribute('aria-expanded')).toBe('true')
+    expect(header.lastElementChild).toBe(add)
+    await act(() => add.click())
+    expect(onAddProject).toHaveBeenCalledExactlyOnceWith(add)
+
+    await openMenu()
+    expect(menuItems().map((item) => item.textContent)).toEqual(['收起全部对话', '展开全部对话', '切换为按主机分组', '项目管理'])
+    await act(() => menuItems()[2]!.click())
+    expect(localStorage.getItem(layoutKey)).toBe('grouped')
+
+    width = 260
+    titleWidth = 110
+    await measure()
+    await openMenu()
+    expect(menuItems()[2]?.textContent).toBe('按项目显示')
+    await act(() => menuItems()[3]!.click())
+    expect(document.querySelector('[role="dialog"] h2')?.textContent).toBe('项目管理')
+    titleWidth = 50
+    await measure()
+    expect(labels()).toEqual(['搜索对话或项目', '查看活动对话', '收起或展开对话', '按项目显示', '项目管理', '新增项目'])
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    if (originalLayout === null) localStorage.removeItem(layoutKey)
+    else localStorage.setItem(layoutKey, originalLayout)
+    useTargets.setState(originalTargets, true)
+    vi.unstubAllGlobals()
+  }
+})
+
 it.each(['mixed', 'grouped'] as const)('工作区批量收起和展开当前布局中的项目对话（%s）', async (layout) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const originalProjects = useProjects.getState()
@@ -146,6 +219,15 @@ it.each(['mixed', 'grouped'] as const)('工作区批量收起和展开当前布�
     expect(useProjects.getState().selectedId).toBe(local.id)
     expect(JSON.parse(localStorage.getItem(keys[2])!)).toEqual({ projectId: local.id, collapsedIds: [hidden.id] })
     expect(localStorage.getItem(keys[1])).toBe(JSON.stringify([remote.id]))
+    if (layout === 'grouped') {
+      const heading = host.querySelector<HTMLButtonElement>(`.qn-target-section button[aria-expanded="false"][data-qn-tip^="${remote.name} ·"]`)!
+      const arrow = heading.querySelector('.lucide-chevron-right')!
+      expect(heading.firstElementChild?.querySelector('svg')).toBeTruthy()
+      expect(heading.lastElementChild?.contains(arrow)).toBe(true)
+      await act(() => arrow.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+      expect(heading.getAttribute('aria-expanded')).toBe('true')
+      expect(branchState(other)).toBe('true')
+    }
   } finally {
     await act(() => root.unmount())
     host.remove()
@@ -518,7 +600,7 @@ it.each(['grouped', 'mixed'] as const)('工作区搜索打开结果并定位到�
   }
 })
 
-it('点击项目图标和名称或使用项目菜单切换列表时保留当前会话', async () => {
+it('点击项目图标、名称、行尾箭头或使用项目菜单切换列表时保留当前会话', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const originalProjects = useProjects.getState()
   const originalTargets = useTargets.getState()
@@ -563,7 +645,8 @@ it('点击项目图标和名称或使用项目菜单切换列表时保留当前�
     const icon = header.querySelector('svg text')!
     expect(icon.textContent).toBe('Q')
     expect(header.parentElement?.querySelectorAll('button[aria-controls][aria-expanded]')).toHaveLength(1)
-    expect(header.querySelector('.lucide-chevron-down')).toBeTruthy()
+    expect(header.firstElementChild?.contains(icon)).toBe(true)
+    expect(header.lastElementChild?.querySelector('.lucide-chevron-down')).toBeTruthy()
     await selectAction('收起')
     expect(header.getAttribute('aria-expanded')).toBe('false')
     expect(header.querySelector('.lucide-chevron-right')).toBeTruthy()
@@ -582,6 +665,10 @@ it('点击项目图标和名称或使用项目菜单切换列表时保留当前�
     const projectName = [...header.children].find((element) => element.textContent === project.name)!
     await act(() => projectName.dispatchEvent(new MouseEvent('click', { bubbles: true })))
     expect(list(project.name)).toBeTruthy()
+    const arrow = header.querySelector('.lucide-chevron-down')!
+    await act(() => arrow.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    expect(list(project.name)).toBeNull()
+    expect(useCodex.getState().currentThreadId).toBe('current')
     expect(select).not.toHaveBeenCalled()
 
     await selectAction('连接')

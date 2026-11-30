@@ -1,8 +1,9 @@
 import { Children, createContext, isValidElement, memo, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { imageDataUrl, sandboxImagePath, SANDBOX_IMAGE_ROOT, SANDBOX_SCHEME, splitMarkdownBlocks, t } from '@qn/codex-client'
+import { imageDataUrl, sandboxImagePath, SANDBOX_IMAGE_ROOT, SANDBOX_SCHEME, splitMarkdownBlocks, t, visualizeReferenceInParagraph, VISUALIZE_REFERENCE_PREFIX } from '@qn/codex-client'
 import { createMarkdownLink, PathText, qnUrlTransform, type LinkContext } from '../features/files'
+import { openFile } from '../features/workspace/openers'
 import { serverCall } from '../features/workspace/serverCall'
 import { langFromClassName } from '../lib/highlight'
 import { CodeBlock } from './CodeBlock'
@@ -104,9 +105,28 @@ function markdownComponents(streaming: boolean, context: LinkContext | null): Co
 const remarkPlugins = [remarkGfm]
 
 /** 单块 Markdown：memo 后文本和组件不变就跳过重新解析。 */
-const MarkdownBlock = memo(function MarkdownBlock({ text, components }: { text: string; components: Components }) {
+const MarkdownBlock = memo(function MarkdownBlock({ text, components, targetId }: {
+  text: string
+  components: Components
+  targetId?: string
+}) {
+  const blockComponents = useMemo<Components>(() => {
+    if (!text.includes(VISUALIZE_REFERENCE_PREFIX)) return components
+    return {
+      ...components,
+      p: ({ children, node }) => {
+        const reference = visualizeReferenceInParagraph(text, node?.position)
+        if (!reference) return <p>{children}</p>
+        const label = reference.title ? t('查看预览：{name}', { name: reference.title }) : t('查看预览')
+        return <p>{targetId ? (
+          <button type="button" className="text-start text-qn-accent underline-offset-2 hover:underline"
+            onClick={() => openFile({ targetId, path: reference.path, preview: true })}>{label}</button>
+        ) : label}</p>
+      },
+    }
+  }, [components, targetId, text])
   return (
-    <ReactMarkdown remarkPlugins={remarkPlugins} components={components}
+    <ReactMarkdown remarkPlugins={remarkPlugins} components={blockComponents}
       urlTransform={(value, key) => key === 'src' && (RASTER_IMAGE_URL.test(value) || SANDBOX_SCHEME.test(value))
         ? value : qnUrlTransform(value)}>
       {text}
@@ -115,9 +135,9 @@ const MarkdownBlock = memo(function MarkdownBlock({ text, components }: { text: 
 })
 
 /** 流式消息按块渲染：已完成的块文本不变、走 memo，每个增量只重新解析末尾一块。 */
-function StreamingMarkdown({ text, components }: { text: string; components: Components }) {
+function StreamingMarkdown({ text, components, targetId }: { text: string; components: Components; targetId?: string }) {
   const blocks = useMemo(() => splitMarkdownBlocks(text), [text])
-  return blocks.map((block, index) => <MarkdownBlock key={index} text={block} components={components} />)
+  return blocks.map((block, index) => <MarkdownBlock key={index} text={block} components={components} targetId={targetId} />)
 }
 
 // 对话实时更新会重建消息操作回调，未变化的正文无需重新解析 Markdown。
@@ -131,7 +151,8 @@ export const ReplyMarkdown = memo(function ReplyMarkdown({ text, streaming }: { 
         key={streaming ? 'streaming' : 'complete'}
         fallback={<div className="whitespace-pre-wrap wrap-anywhere">{text}</div>}
       >
-        {streaming ? <StreamingMarkdown text={text} components={components} /> : <MarkdownBlock text={text} components={components} />}
+        {streaming ? <StreamingMarkdown text={text} components={components} targetId={context?.targetId} />
+          : <MarkdownBlock text={text} components={components} targetId={context?.targetId} />}
       </RenderBoundary>
     </ImagePreviewGroup>
   )

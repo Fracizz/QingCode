@@ -349,11 +349,7 @@ export function TargetSectionHeader({
           onClick={onToggle}
         >
           <span className="flex size-(--qn-tree-icon-size) shrink-0 items-center justify-center rounded-md bg-qn-sidebar-host-fill text-qn-text" aria-hidden>
-            <TargetGlyph target={target} className="size-3.75 group-hover:hidden group-has-focus-visible:hidden" />
-            <ChevronRight
-              size={15}
-              className={`hidden transition-transform group-hover:block group-has-focus-visible:block ${collapsed ? '' : 'rotate-90'}`}
-            />
+            <TargetGlyph target={target} className="size-3.75" />
           </span>
           <span
             className={`min-w-0 flex-1 truncate font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-list-font-size)] font-semibold ${current ? 'text-qn-text' : 'text-qn-text/80'}`}
@@ -361,6 +357,9 @@ export function TargetSectionHeader({
             {name}
           </span>
           <span className="sr-only">{statusLabel}</span>
+          <span aria-hidden className={`size-5 shrink-0 items-center justify-center text-qn-muted ${collapsed || menuOpen ? 'flex' : 'hidden group-hover:flex group-has-focus-visible:flex'}`}>
+            <ChevronRight size={15} className={`transition-transform ${collapsed ? '' : 'rotate-90'}`} />
+          </span>
         </button>
         {showState && (
           <span

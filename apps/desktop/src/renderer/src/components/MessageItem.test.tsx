@@ -309,7 +309,7 @@ it('不改内容也能直接重发原文和附件', async () => {
   }
 })
 
-it('对话图片从点中的缩略图打开，方向键只在同一条消息内切换', async () => {
+it('对话图片可最大化和用 Ctrl 滚轮缩放，方向键只在同一条消息内切换', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
@@ -342,13 +342,35 @@ it('对话图片从点中的缩略图打开，方向键只在同一条消息内�
     Object.defineProperties(second, { naturalWidth: { value: 690 }, naturalHeight: { value: 104 } })
     await act(() => second.dispatchEvent(new Event('load')))
     expect(dialog.querySelector('header')?.textContent).toContain('690 × 104')
+    const panel = dialog.querySelector('.qn-image-preview-panel')!
+    const zoom = () => dialog.querySelector('[aria-label="图片缩放"] output')?.textContent
+    const click = (label: string) => act(() => dialog.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click())
+    const scroll = async (deltaY: number, ctrlKey: boolean) => {
+      const event = new WheelEvent('wheel', { deltaY, ctrlKey, bubbles: true, cancelable: true })
+      await act(() => second.dispatchEvent(event))
+      return event.defaultPrevented
+    }
+    expect(await scroll(-100, false)).toBe(false)
+    expect(zoom()).toBe('100%')
+    expect(await scroll(-100, true)).toBe(true)
+    expect(zoom()).toBe('125%')
+    expect(await scroll(100, true)).toBe(true)
+    expect(zoom()).toBe('100%')
+    await click('放大')
+    await click('最大化图片预览窗口')
+    expect(panel.hasAttribute('data-expanded')).toBe(true)
+    expect(zoom()).toBe('125%')
     await press('ArrowRight')
     expect(position()).toBe('2 / 2')
     await press('ArrowLeft')
     expect(position()).toBe('1 / 2')
+    expect(zoom()).toBe('100%')
+    expect(panel.hasAttribute('data-expanded')).toBe(true)
+    await click('还原图片预览窗口')
+    expect(panel.hasAttribute('data-expanded')).toBe(false)
     expect(dialog.querySelector('img')?.getAttribute('src')).toBe(images[0])
     expect(dialog.querySelector('header')?.textContent).not.toContain('690 × 104')
-    await act(() => dialog.querySelector<HTMLButtonElement>('[aria-label="关闭图片预览"]')!.click())
+    await click('关闭图片预览')
 
     await act(() => thumbnails[2]!.click())
     const replyPreview = host.querySelector('dialog[open]')!

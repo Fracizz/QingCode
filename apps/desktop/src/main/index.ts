@@ -191,8 +191,9 @@ function createWindow(): void {
   }, 3000)
   if (isDev) installDevShortcuts(window)
 
-  window.webContents.on('did-start-loading', () => {
-    windowReady = false
+  window.webContents.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => {
+    // 文件预览会加载子框架，后端端口仍属于应用主文档。
+    if (isMainFrame && !isSameDocument) windowReady = false
   })
   window.webContents.on('did-finish-load', () => {
     windowReady = true

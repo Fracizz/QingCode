@@ -32,6 +32,7 @@
 | 能力 | Claude | Codex | pi | 说明 |
 |---|---|---|---|---|
 | 新建、恢复、列表、历史分页 | ✓ | ✓ | ✓ | |
+| 复制对话存储路径 | — | ✓ | ✓ | 按 `thread/read` 返回的原始路径复制，包含会话文件名。临时会话和缺少路径的会话无可复制路径。Claude SDK 的会话元数据不含存储路径 |
 | 模型速度档位 | — | ✓ | — | 读取每个模型的 `serviceTiers`，发送所选档位 ID |
 | 归档 / 恢复 | ✓ | ✓ | ✓ | Claude、pi 由 daemon 记录 |
 | 永久删除（仅桌面） | ✓ | ✓ | ✗ | Claude：SDK `deleteSession`；pi RPC 文档没有删除命令 |
@@ -49,7 +50,7 @@
 | 审批 | ✓ | ✓ | — | pi 不经审批直接执行工具，界面如实标注 |
 | Agent 提问 | ✓ | ✓ | ✓ | pi：扩展对话框 `select` / `confirm` / `input` / `editor` |
 | MCP elicitation | ✓ | ✓ | — | 表单转问答卡片；无字段与网址请求只有允许、拒绝 |
-| MCP 状态 | ◐ | ✓ | — | 桌面主聊、侧聊和手机按目标 daemon 的能力读取当前对话，可手动刷新并展开可见工具。Codex 用 `mcpServerStatus/list`，可显示来源插件；Claude 用已启动 query 的 `mcpServerStatus()` |
+| MCP 状态（仅桌面） | ◐ | ✓ | — | 桌面主聊和侧聊按目标 daemon 的能力读取当前对话，可手动刷新并展开可见工具。Codex 用 `mcpServerStatus/list`，可显示来源插件；Claude 用已启动 query 的 `mcpServerStatus()` |
 | MCP 重新加载（仅桌面） | ✗ | ◐ | — | 支持的本机或 SSH 目标由用户确认后重新加载已运行 Codex 进程的 MCP 配置。Claude 和 Codex 的配置与认证均由目标上的官方程序处理 |
 | 已安装的 Agent 插件（仅桌面） | — | ◐ | — | 用户在设置主动读取时，通过 `plugin/installed` 查询已运行 Codex 的插件名、有效启用状态、版本和来源 |
 | 访问模式 | ✓ | ✓ | — | 请求批准、替我批准、完全访问 |

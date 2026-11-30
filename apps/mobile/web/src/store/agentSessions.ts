@@ -1,4 +1,4 @@
-import { loadRecentThreadHistory, openThreadHistory, supportsMcpStatus, t } from '@qn/codex-client'
+import { loadRecentThreadHistory, openThreadHistory, t } from '@qn/codex-client'
 import type { StoreApi } from 'zustand'
 import { agentLabel, DEFAULT_AGENT, sessionKey } from '../agents'
 import { getGateway, serverRpc } from '../client'
@@ -231,7 +231,6 @@ export function createAgentSessions({
             ...value,
             opened: true,
             accessSupported,
-            mcpStatusSupported: supportsMcpStatus(opened),
             opening: false,
             openError: null,
             lastSeq,
@@ -292,7 +291,6 @@ export function createAgentSessions({
           let info = attachResult(attached)
           const restarted = info.lastSeq !== null && info.lastSeq < cursor
           let accessSupported = (!restarted && session.accessSupported) || supportsMobileAccess(attached)
-          let mcpStatusSupported = !restarted && session.mcpStatusSupported
           if (restarted) {
             session.transport.resetSequence()
             session.resumedCodexThreads.clear()
@@ -305,7 +303,6 @@ export function createAgentSessions({
                 params: { agent: session.agent },
               })
               accessSupported ||= supportsMobileAccess(opened)
-              mcpStatusSupported = supportsMcpStatus(opened)
               if (!isCurrent()) return
             }
             attached = await attachSession(conn, session, 0)
@@ -316,7 +313,6 @@ export function createAgentSessions({
             ...value,
             opened: true,
             accessSupported: accessSupported || supportsMobileAccess(attached) || (restarted ? undefined : session.accessSupported),
-            mcpStatusSupported,
             openError: null,
             lastSeq: restarted ? info.lastSeq : maxSeq(value.lastSeq, info.lastSeq),
           }), session)

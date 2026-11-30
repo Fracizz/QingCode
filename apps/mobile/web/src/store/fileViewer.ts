@@ -1,8 +1,8 @@
-import { isHtmlPath, t, type MobileServerCall } from '@qn/codex-client'
+import { isHtmlPath, MAX_HTML_PREVIEW_BYTES, t, type MobileServerCall } from '@qn/codex-client'
 import type { StoreApi } from 'zustand'
 import { isImagePath, type FileLocation } from '../fileLinks'
 import type { AppState } from '../store'
-import { appendRead, MAX_HTML_PREVIEW_BYTES, nextOffset, parseFsRead, READ_CHUNK_BYTES, viewerError, type FsReadView } from '../viewer'
+import { appendRead, nextOffset, parseFsRead, READ_CHUNK_BYTES, viewerError, type FsReadView } from '../viewer'
 
 /** 只读查看页：文件（fs.read）或改动卡片自带的差异。手机版不提供 Git 差异。 */
 export type ViewerState = {

@@ -1,5 +1,5 @@
-import { readConversationDirectory, readConversationMarkdown, sessionDisplayStatus, t } from '@qn/codex-client'
-import { Check, CircleAlert, Copy, FileText, FolderGit2, FolderOpen, ListTree, MessageCircleMore, MoreHorizontal, PanelRightOpen, Plug, RotateCw, SquarePen } from 'lucide-react'
+import { AGENT_CAPABILITIES, readConversationMarkdown, readConversationStoragePath, sessionDisplayStatus, t } from '@qn/codex-client'
+import { Check, CircleAlert, Copy, FileText, FolderGit2, ListTree, MessageCircleMore, MoreHorizontal, PanelRightOpen, Plug, RotateCw, SquarePen } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useFiles } from '../../features/files'
 import { useDock } from '../../store/dock'
@@ -79,7 +79,7 @@ export function MainHeader({ subagents }: { subagents?: ReactNode }) {
   const title = localName ?? thread?.title ?? (threadId ? t('未命名对话') : t('新对话'))
   const listLabel = threadId ? t('在侧栏定位当前对话') : t('打开项目对话列表')
 
-  async function copyConversation(format: 'markdown' | 'directory') {
+  async function copyConversation(format: 'markdown' | 'storagePath') {
     if (!targetId || !threadId || !actionKey || copying) return
     const sessionId = sessionKey(targetId, agent)
     const session = useCodex.getState().sessions[sessionId]
@@ -92,17 +92,17 @@ export function MainHeader({ subagents }: { subagents?: ReactNode }) {
     setCopyResult(null)
     setCopying(actionKey)
     try {
-      const content = format === 'directory'
-        ? await readConversationDirectory(rpc, threadId)
+      const content = format === 'storagePath'
+        ? await readConversationStoragePath(rpc, threadId)
         : await readConversationMarkdown({ rpc, threadId, view, title, agent: agentLabel(agent), isCurrent })
       if (!isCurrent()) return
       if (!content) {
         setCopyResult({ key: actionKey, tone: 'warn',
-          message: format === 'directory' ? t('当前对话没有可用的存储目录') : t('当前对话没有可复制的消息') })
+          message: format === 'storagePath' ? t('当前对话没有可用的存储路径') : t('当前对话没有可复制的消息') })
         return
       }
       const copied = await copyText(content)
-      const success = format === 'directory' ? t('已复制对话存储目录') : t('已复制完整对话 Markdown')
+      const success = format === 'storagePath' ? t('已复制对话存储路径') : t('已复制完整对话 Markdown')
       if (isCurrent()) setCopyResult({ key: actionKey, tone: copied ? 'ok' : 'error', message: copied ? success : t('复制失败') })
     } catch (error) {
       if (isCurrent()) setCopyResult({ key: actionKey, tone: 'error', message: friendlyError(error, t('复制失败')) })
@@ -195,8 +195,8 @@ export function MainHeader({ subagents }: { subagents?: ReactNode }) {
             {actionKey && <MenuItem icon={<Copy size={14} />} disabled={copying !== null} onSelect={() => void copyConversation('markdown')}>
               {t('复制完整对话为 Markdown')}
             </MenuItem>}
-            {actionKey && agent !== 'claude' && <MenuItem icon={<FolderOpen size={14} />} disabled={copying !== null} onSelect={() => void copyConversation('directory')}>
-              {t('复制对话存储目录')}
+            {actionKey && AGENT_CAPABILITIES[agent].sessionStoragePath && <MenuItem icon={<FileText size={14} />} disabled={copying !== null} onSelect={() => void copyConversation('storagePath')}>
+              {t('复制对话存储路径')}
             </MenuItem>}
             {mcpRpc && actionKey && <MenuItem icon={<Plug size={14} />} onSelect={() => setMcpOpen(actionKey)}>
               {t('MCP 服务状态')}

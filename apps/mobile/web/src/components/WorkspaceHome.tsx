@@ -276,7 +276,7 @@ export function WorkspaceHome() {
           </div>}
           <div id={isSessions ? threadListId : undefined} className={isSessions && !threadListExpanded ? 'hidden' : 'contents'}>
             <SearchField label={isSessions ? t('搜索对话或项目') : t('搜索项目、主机或路径')} query={query} onChange={setQuery} />
-            {isSessions && activityPriority && <p className="mx-1 mb-2 text-[13px] text-qn-muted">
+            {isSessions && activityPriority && <p className="mb-2 text-[13px] text-qn-muted">
               {t('运行中、待审批、待回答或有未读结果的项目按最近活动时间优先显示。下拉刷新更新顺序。')}
             </p>}
             {!isSessions && (

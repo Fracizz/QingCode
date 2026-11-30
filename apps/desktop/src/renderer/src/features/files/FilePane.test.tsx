@@ -4,11 +4,14 @@ import { act, createRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Composer } from '../../components/Composer'
+import { ReplyMarkdown } from '../../components/MessageMarkdown'
 import { TooltipProvider } from '../../components/primitives'
+import { MessageFileContext } from '../../components/useMessageFileContext'
 import { copyText } from '../../lib/clipboard'
 import { useCodex } from '../../store/codex'
 import { useDock } from '../../store/dock'
 import { useTargets } from '../../store/targets'
+import { serverCall } from '../workspace/serverCall'
 import { FilePane } from './FilePane'
 import { createTab } from './filesModel'
 import { useFiles } from './filesStore'
@@ -47,6 +50,45 @@ const menuItem = (label: string) => Array.from(document.querySelectorAll<HTMLEle
 async function openEditorMenu(element: Element, clientY = 60) {
   await act(() => element.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientY })))
 }
+
+it.each([
+  ['主聊', undefined, 'main-target'],
+  ['侧聊', { targetId: 'side-target', cwd: '/side' }, 'side-target'],
+] as const)('%s 的历史预览引用打开对应目标的 HTML，可以切换源码和重开', async (_label, context, targetId) => {
+  const path = '/workspace/.dev/feature_a_b 预览.html'
+  const reference = `\uE200visualize\uE202${JSON.stringify({ path, title: '平板布局' })}\uE201`
+  const content = '<details open><summary>Git 信息</summary>main</details><script>void 0</script>'
+  const size = new TextEncoder().encode(content).length
+  vi.mocked(serverCall).mockResolvedValue({
+    path, content, size, mtimeMs: 1, offset: 0, length: size, encoding: 'utf8', truncated: false, binary: false,
+  })
+  useCodex.setState({ currentTargetId: 'main-target', currentCwd: '/workspace' })
+  useDock.getState().setView('chat')
+
+  await act(() => root.render(<TooltipProvider>
+    <MessageFileContext.Provider value={context}>
+      <ReplyMarkdown text={`前文\n\n${reference}\n\n\`\`\`text\n${reference}\n\`\`\``} streaming={false} />
+    </MessageFileContext.Provider>
+    <FilePane />
+  </TooltipProvider>))
+  const links = [...host.querySelectorAll<HTMLButtonElement>('button')].filter((button) => button.textContent === '查看预览：平板布局')
+  expect(links).toHaveLength(1)
+  expect(serverCall).not.toHaveBeenCalled()
+  await act(() => links[0]!.click())
+  expect(serverCall).toHaveBeenCalledWith(targetId, 'fs.read', { path })
+  const frame = host.querySelector('iframe')!
+  expect(frame.getAttribute('sandbox')).toBe('')
+  expect(frame.srcdoc).toContain('<details open=""><summary>Git 信息</summary>')
+  expect(frame.srcdoc).not.toContain('<script>')
+  expect(host.querySelector('.cm-editor')).toBeNull()
+
+  await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="查看源码"]')!.click())
+  expect(host.querySelector('iframe')).toBeNull()
+  expect(host.querySelector('.cm-editor')).not.toBeNull()
+  await act(() => links[0]!.click())
+  expect(host.querySelector('iframe')).not.toBeNull()
+  expect(useFiles.getState().tabs).toHaveLength(1)
+})
 
 it.each([
   ['codex', 'local', '/work', '/work/src/my notes.md'],

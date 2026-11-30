@@ -86,3 +86,27 @@
     visibility: hidden;
   }
 }
+
+/* 编辑器文档是唯一的可见编辑层，textarea 继续承接现有草稿、剪贴板和命令接口。 */
+.qn-atomic-host:empty,
+.qn-composer-editor[data-atomic-composer] > :is(textarea, .qn-composer-mirror) { display: none; }
+.qn-atomic-host .cm-editor { color: var(--color-qn-text); background: transparent; }
+.qn-atomic-host .cm-editor.cm-focused { outline: none; }
+.qn-atomic-host .cm-editor .cm-scroller {
+  font: inherit;
+  max-height: var(--qn-input-max-height, min(40vh, max(56px, 25cqh)));
+  overflow: auto;
+}
+.qn-atomic-host .cm-editor .cm-content {
+  min-height: 56px;
+  padding: 14px 16px 4px;
+  caret-color: var(--color-qn-text);
+}
+.qn-atomic-host .cm-editor .cm-line { padding: 0; }
+.qn-atomic-host .cm-placeholder { color: var(--color-qn-muted); }
+.qn-atomic-host [data-composer-reference] {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: baseline;
+  line-height: 1.35;
+}

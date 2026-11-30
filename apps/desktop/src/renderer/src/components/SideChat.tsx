@@ -20,6 +20,7 @@ import { SendQueue } from './SendQueue'
 import { SubagentRpcContext } from './SubagentDetails'
 import { TurnErrorNote } from './TurnErrorNote'
 import { EmptyState, ErrorNote, IconButton, Modal } from './ui'
+import { MessageFileContext } from './useMessageFileContext'
 import { useQueuedMessageEdit } from './useQueuedMessageEdit'
 
 export function SideChat() {
@@ -177,9 +178,11 @@ export function SideChat() {
           ) : (
             <div className="space-y-4 pt-4">
               <SubagentRpcContext.Provider key={chatKey || undefined} value={rpc ?? null}>
-                <ChatTranscript entries={timeline} streamingId={streamingId}
-                  messageKeyPrefix={`${sideThreadId}:`} groupKeyPrefix={`${sideThreadId}:`} anchoredUsers
-                  messageOptions={() => ({ attachmentContext })} />
+                <MessageFileContext.Provider value={attachmentContext}>
+                  <ChatTranscript entries={timeline} streamingId={streamingId}
+                    messageKeyPrefix={`${sideThreadId}:`} groupKeyPrefix={`${sideThreadId}:`} anchoredUsers
+                    messageOptions={() => ({ attachmentContext })} />
+                </MessageFileContext.Provider>
               </SubagentRpcContext.Provider>
               {showProgress && <TurnProgress activity={running ? view.activity : undefined} />}
               {sideThreadId && chatKey && <ChatApprovals chat={{ targetId: sideTargetId, agent: sideAgent, threadId: sideThreadId }}

@@ -348,3 +348,9 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.qn-atomic-host {
+  --qn-input-max-height: min(220px, 35dvh);
+  font-size: var(--chat-font, 16px);
+  line-height: 1.5;
+}

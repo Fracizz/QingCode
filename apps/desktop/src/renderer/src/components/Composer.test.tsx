@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { EditorView } from '@codemirror/view'
+import { deleteCharBackward, undo } from '@codemirror/commands'
 import { act, createRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
@@ -11,6 +13,9 @@ import { TooltipProvider } from './primitives'
 
 it('输入框只给已识别的技能添加行内样式，编辑和发送继续使用原文', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  // jsdom 不做排版；补上测量接口以挂载实际编辑器并验证其文档选区。
+  const rangeRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+  Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [] })
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   const boundary = createRef<HTMLDivElement>()
@@ -30,11 +35,23 @@ it('输入框只给已识别的技能添加行内样式，编辑和发送继续�
     expect(mark?.getAttribute('data-inline-code')).toBe('/review')
     expect(mark?.parentElement?.textContent).toBe(draft)
     expect(area.value).toBe(draft)
-    await act(() => area.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+    const content = host.querySelector<HTMLElement>('.cm-content')!
+    const view = EditorView.findFromDOM(content)!
+    expect(content.querySelector<HTMLElement>('[data-composer-reference]')?.contentEditable).toBe('false')
+    await act(() => area.setSelectionRange(4, 4))
+    expect(view.state.selection.main.head).toBe(3)
+    await act(() => area.setSelectionRange(10, 10))
+    await act(() => { deleteCharBackward(view) })
+    expect(area.value).toBe('请用  检查 /tmp/file')
+    await act(() => { undo(view) })
+    expect(area.value).toBe(draft)
+    await act(() => content.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
     expect(onSend.mock.calls[0]?.[0]).toBe(draft)
   } finally {
     await act(() => root.unmount())
     host.remove()
+    if (rangeRects) Object.defineProperty(Range.prototype, 'getClientRects', rangeRects)
+    else Reflect.deleteProperty(Range.prototype, 'getClientRects')
     vi.unstubAllGlobals()
   }
 })

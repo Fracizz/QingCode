@@ -17,6 +17,8 @@ export type AgentCapabilities = {
   delete: boolean
   fork: boolean
   archive: boolean
+  /** thread/read 可返回对话在目标机上的原始存储路径。 */
+  sessionStoragePath: boolean
   /** 原会话内回退到某一轮之前（编辑重发）。 */
   revert: boolean
   /** 回退目标可为轮次内的引导消息，按该消息所属轮次回退。 */
@@ -49,17 +51,17 @@ export const PROMPT_SUGGESTION_METHOD = 'qingcode/promptSuggestion/updated'
 export const AGENT_CAPABILITIES: Readonly<Record<AgentKind, Readonly<AgentCapabilities>>> = {
   codex: {
     serviceTiers: true, approvals: true, rateLimits: true, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
-    rename: true, delete: true, fork: true, archive: true, revert: true, revertSteeredTurn: true, revertFirstTurn: true, compact: true, steer: true, skills: true,
+    rename: true, delete: true, fork: true, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: true, revertFirstTurn: true, compact: true, steer: true, skills: true,
     backgroundTasks: false, commandList: false, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: false, mcpStatus: true, mcpReload: true,
   },
   claude: {
     serviceTiers: false, approvals: true, rateLimits: true, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
-    rename: true, delete: true, fork: true, archive: true, revert: true, revertSteeredTurn: false, revertFirstTurn: false, compact: true, steer: true, skills: true,
+    rename: true, delete: true, fork: true, archive: true, sessionStoragePath: false, revert: true, revertSteeredTurn: false, revertFirstTurn: false, compact: true, steer: true, skills: true,
     backgroundTasks: true, commandList: true, rewindFiles: true, planMode: true, historyPlan: true, promptSuggestions: true, mcpStatus: true, mcpReload: false,
   },
   pi: {
     serviceTiers: false, approvals: false, rateLimits: false, accessModes: false, agentConfigDir: false, ephemeralNoTools: true,
-    rename: true, delete: false, fork: true, archive: true, revert: true, revertSteeredTurn: false, revertFirstTurn: true, compact: true, steer: true, skills: true,
+    rename: true, delete: false, fork: true, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: false, revertFirstTurn: true, compact: true, steer: true, skills: true,
     backgroundTasks: false, commandList: true, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: true, mcpStatus: false, mcpReload: false,
   },
 }

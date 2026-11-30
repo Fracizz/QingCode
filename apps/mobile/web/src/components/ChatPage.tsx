@@ -1,5 +1,5 @@
-import { ArrowDown, Bot, ChevronDown, Copy, Ellipsis, FolderOpen, ListChecks, MessageCirclePlus, Plug } from 'lucide-react'
-import { AGENT_CAPABILITIES, availablePromptSuggestion, branchPoint, canReviseMessage, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, interruptTurnIdOf, latestStoppedEntryKey, mergeSlashCommands, readConversationDirectory, readConversationMarkdown, resolveAccessMode, sessionAccessOptions, sessionDisplayStatus, sessionStatusLabels, turnOpeningMessages, turnSteerBlock, type ChatCommandId, type ItemView, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
+import { ArrowDown, Bot, ChevronDown, Copy, Ellipsis, FileText, ListChecks, MessageCirclePlus } from 'lucide-react'
+import { AGENT_CAPABILITIES, availablePromptSuggestion, branchPoint, canReviseMessage, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, interruptTurnIdOf, latestStoppedEntryKey, mergeSlashCommands, readConversationMarkdown, readConversationStoragePath, resolveAccessMode, sessionAccessOptions, sessionDisplayStatus, sessionStatusLabels, turnOpeningMessages, turnSteerBlock, type ChatCommandId, type ItemView, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties } from 'react'
 import { agentLabel, agentPlaceholder, sessionKey } from '../agents'
 import { readChatFont } from '../chatFont'
@@ -21,7 +21,6 @@ import { ContextUsage } from './ContextUsage'
 import { FileActionsContext, MessageItem, type FileActions } from './MessageItem'
 import { SandboxImageLoaderContext } from './MessageMarkdown'
 import { ModelPicker } from './ModelSheet'
-import { McpStatusDialog } from './McpStatusDialog'
 import { NewSessionButton } from './NewSessionButton'
 import { ProjectTools, type ProjectToolAction } from './ProjectTools'
 import { QueuedMessages } from './QueuedMessages'
@@ -138,7 +137,6 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const [quote, setQuote] = useState<{ key: string; text: string } | null>(null)
   const [stopRequest, setStopRequest] = useState<{ chatKey: string; turnId: string } | null>(null)
   const [dockSheet, setDockSheet] = useState<{ key: string; sheet: DockSheet } | null>(null)
-  const [mcpOpen, setMcpOpen] = useState<string | null>(null)
   const [conversationMenu, setConversationMenu] = useState<string | null>(null)
   const [copyProgress, setCopyProgress] = useState<number | null>(null)
   const copying = copyProgress !== null
@@ -315,18 +313,16 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   }
 
   const changeDockSheet = useCallback((sheet: DockSheet | null) => setDockSheet(sheet ? { key: chatKey, sheet } : null), [chatKey])
-  const mcpRpc = selectedThreadId && eventsConnected && session?.opened && session.mcpStatusSupported ? session.rpc : null
   const copyActions: ProjectToolAction[] = selectedThreadId ? [
     { icon: Copy, label: t('复制完整对话为 Markdown'), disabled: copying, onClick: () => void copyConversation('markdown') },
-    ...(selectedAgent === 'claude' ? [] : [{ icon: FolderOpen, label: t('复制对话存储目录'), disabled: copying,
-      onClick: () => void copyConversation('directory') }]),
+    ...(AGENT_CAPABILITIES[selectedAgent].sessionStoragePath ? [{ icon: FileText, label: t('复制对话存储路径'), disabled: copying,
+      onClick: () => void copyConversation('storagePath') }] : []),
   ] : []
   // 状态胶囊折叠时，也可直接从顶栏“⋯”菜单查看子代理与任务清单。
   const dockActions = [
     ...copyActions,
     ...(subagents.length ? [{ icon: Bot, label: `${t('子代理')} · ${subagents.length}`, onClick: () => changeDockSheet('subagents') }] : []),
     ...(view?.plan?.steps.length ? [{ icon: ListChecks, label: planLabel(view.plan), onClick: () => changeDockSheet('plan') }] : []),
-    ...(mcpRpc ? [{ icon: Plug, label: t('MCP 服务状态'), onClick: () => setMcpOpen(chatKey) }] : []),
   ]
   const latestReply = items.findLast((item) => item.kind === 'agent' && !item.streaming && item.text.trim())
   const planBlocked = !eventsConnected || !session?.opened ? t('请先连接当前 Agent')
@@ -345,7 +341,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   // 弹窗外的命令反馈走悬浮提示；弹窗内的失败原因留在弹窗里。
   const showCommandMessage = (message: string) => toast(message)
 
-  async function copyConversation(format: 'markdown' | 'directory') {
+  async function copyConversation(format: 'markdown' | 'storagePath') {
     if (!selectedThreadId || copying) return
     const rpc = eventsConnected && session?.opened ? session.rpc : undefined
     const isCurrent = () => {
@@ -356,17 +352,17 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     const preparing = toast(t('正在准备复制…'), { duration: 0 })
     setCopyProgress(preparing)
     try {
-      const content = format === 'directory'
-        ? await readConversationDirectory(rpc, selectedThreadId)
+      const content = format === 'storagePath'
+        ? await readConversationStoragePath(rpc, selectedThreadId)
         : await readConversationMarkdown({ rpc, threadId: selectedThreadId, view, title: threadTitle || t('未命名对话'),
           agent: agentLabel(selectedAgent), isCurrent })
       if (!isCurrent()) return
       if (!content) {
-        toast(format === 'directory' ? t('当前对话没有可用的存储目录') : t('当前对话没有可复制的消息'), { tone: 'warn' })
+        toast(format === 'storagePath' ? t('当前对话没有可用的存储路径') : t('当前对话没有可复制的消息'), { tone: 'warn' })
         return
       }
       await copyWithFeedback(content, { showSuccessInApp: true,
-        success: format === 'directory' ? t('已复制对话存储目录') : t('已复制完整对话 Markdown') })
+        success: format === 'storagePath' ? t('已复制对话存储路径') : t('已复制完整对话 Markdown') })
     } catch (error) {
       if (isCurrent()) toast(translateMessage(friendlyError(error, t('复制失败'))), { tone: 'error' })
     } finally {
@@ -628,8 +624,6 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
           }
         />
       </div>
-      {mcpRpc && selectedThreadId && mcpOpen === chatKey && <McpStatusDialog key={chatKey} threadId={selectedThreadId}
-        agent={selectedAgent} rpc={mcpRpc} onClose={() => setMcpOpen(null)} />}
       {activeCommand === 'help' && <Dialog title={t('对话命令')} onClose={closeCommand}>
         <ul className="space-y-2">{chatCommandsForAgent(selectedAgent).filter(({ id }) => !MOBILE_HIDDEN_COMMANDS.includes(id)).map(({ id, name, description }) => (
           <li key={name}><span className="font-medium">/{name}</span> <span className="text-sm text-qn-muted">{commandReason(id) ?? description}</span></li>

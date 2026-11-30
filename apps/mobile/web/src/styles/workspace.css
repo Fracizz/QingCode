@@ -278,6 +278,7 @@
 .qn-project-thread-toggle[aria-expanded="false"] .qn-project-thread-capsule > svg { transform: rotate(-90deg); }
 
 .qn-source-tag {
+  --qn-source-tag-padding: 6px;
   /* 长地址放不下时保留末尾，避免挤占同一行的其他内容。 */
   flex-shrink: 1;
   min-width: 0;
@@ -286,7 +287,7 @@
   direction: rtl;
   text-overflow: ellipsis;
   white-space: nowrap;
-  padding: 0 6px;
+  padding: 0 var(--qn-source-tag-padding);
   border-radius: var(--radius-md);
   background: color-mix(in srgb, currentColor 13%, transparent);
   color: var(--color-qn-muted);
@@ -343,7 +344,11 @@
   grid-column: 2;
 }
 
-.qn-group-title-details > .qn-source-tag { max-width: none; }
+.qn-group-title-details > .qn-source-tag {
+  /* 保留标签内边距，让地址文字与项目名对齐。 */
+  margin-left: calc(-1 * var(--qn-source-tag-padding));
+  max-width: none;
+}
 
 .qn-group-heading > :is(h2, h3) {
   min-width: 0;

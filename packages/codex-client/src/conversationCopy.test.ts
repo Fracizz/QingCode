@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import type { CodexRpcLike } from './api'
 import type { ThreadView } from './conversation'
-import { readConversationDirectory, readConversationMarkdown } from './conversationCopy'
+import { readConversationMarkdown, readConversationStoragePath } from './conversationCopy'
 
 it('把未加载的旧消息按时间顺序和当前消息一起复制，不改变界面历史', async () => {
   const view: ThreadView = {
@@ -36,17 +36,31 @@ it('更早一页读取失败时，不返回可能被当成完整对话的文本'
 })
 
 it.each([
-  ['/home/agent/.codex/sessions/2026/rollout.jsonl', '/home/agent/.codex/sessions/2026'],
-  ['/sessions\\with-backslash/rollout.jsonl', '/sessions\\with-backslash'],
-  ['/session.jsonl', '/'],
-  ['C:\\Users\\agent\\sessions\\rollout.jsonl', 'C:\\Users\\agent\\sessions'],
-  ['D:\\session.jsonl', 'D:\\'],
-  ['\\\\?\\D:\\session.jsonl', '\\\\?\\D:\\'],
-  ['\\\\host\\share\\session.jsonl', '\\\\host\\share'],
-  ['relative/session.jsonl', null],
-  [null, null],
-])('按目标机路径格式读取 %s 的对话存储目录', async (path, directory) => {
+  '/home/agent/.codex/sessions/2026/11/30/rollout-thread-a.jsonl',
+  '/home/agent/.codex/sessions/2026/11/30/rollout-thread-b.jsonl',
+  '/sessions\\with-backslash/pi-session 记录.jsonl',
+  '/session.jsonl',
+  'C:\\Users\\agent\\sessions\\rollout.jsonl',
+  'D:/sessions/current/session.jsonl',
+  '\\\\?\\D:\\session.jsonl',
+  '\\\\host\\share\\session.jsonl',
+])('保留目标机返回的完整会话路径 %s', async (path) => {
   const request = vi.fn().mockResolvedValue({ thread: { id: 'thread', path, cwd: '/work' } })
-  await expect(readConversationDirectory({ request }, 'thread')).resolves.toBe(directory)
+  await expect(readConversationStoragePath({ request }, 'thread')).resolves.toBe(path)
   expect(request).toHaveBeenCalledExactlyOnceWith('thread/read', { threadId: 'thread', includeTurns: false })
+})
+
+it.each([
+  { path: null },
+  { path: 'relative/session.jsonl' },
+  { path: 'D:session.jsonl' },
+  { ephemeral: true, path: '/temp/session.jsonl' },
+])('没有持久存储绝对路径时不使用工作目录代替（%j）', async (metadata) => {
+  const request = vi.fn().mockResolvedValue({ thread: { id: 'thread', cwd: '/work', ...metadata } })
+  await expect(readConversationStoragePath({ request }, 'thread')).resolves.toBeNull()
+})
+
+it('返回另一个会话时拒绝复制其路径', async () => {
+  const request = vi.fn().mockResolvedValue({ thread: { id: 'other', path: '/sessions/other.jsonl' } })
+  await expect(readConversationStoragePath({ request }, 'thread')).rejects.toThrow('返回的对话与所选对话不一致')
 })

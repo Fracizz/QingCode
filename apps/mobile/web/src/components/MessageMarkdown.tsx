@@ -2,7 +2,7 @@ import { Image } from 'lucide-react'
 import { createContext, memo, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { parseVisualizeReference, sandboxImagePath, SANDBOX_SCHEME, splitMarkdownBlocks, t } from '@qn/codex-client'
+import { sandboxImagePath, SANDBOX_SCHEME, splitMarkdownBlocks, t, visualizeReferenceInParagraph, VISUALIZE_REFERENCE_PREFIX } from '@qn/codex-client'
 import { allowLocalUrl, isImagePath, parseFileHref, resolvePath, segmentPaths, type FileLocation } from '../fileLinks'
 import { ImagePreviewGroup, ImageThumbnail } from './ImageThumbnail'
 import { Badge, Button } from './ui'
@@ -162,14 +162,11 @@ const MarkdownBlock = memo(function MarkdownBlock({ text, components, actions }:
   actions: FileActions | null
 }) {
   const blockComponents = useMemo<Components>(() => {
-    if (!text.includes('\uE200visualize\uE202')) return components
+    if (!text.includes(VISUALIZE_REFERENCE_PREFIX)) return components
     return {
       ...components,
       p: ({ children, node }) => {
-        // 使用段落的原始范围，避免 Markdown 把文件名中的下划线等字符拆开。
-        const start = node?.position?.start.offset
-        const end = node?.position?.end.offset
-        const reference = start !== undefined && end !== undefined ? parseVisualizeReference(text.slice(start, end)) : null
+        const reference = visualizeReferenceInParagraph(text, node?.position)
         if (!reference) return <p>{children}</p>
         const label = reference.title ? t('查看预览：{name}', { name: reference.title }) : t('查看预览')
         return <p>{actions
