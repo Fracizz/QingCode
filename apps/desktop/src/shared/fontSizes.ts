@@ -14,7 +14,7 @@ export type FontSizeKey = keyof typeof DEFAULT_FONT_SIZES
 
 const FONT_SIZES = [10, 11, 12, 12.5, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24] as const
 // 通用界面有固定高度的按钮和菜单，使用更窄的档位。
-const UI_FONT_SIZES = [12, 13, 14, 15, 16] as const
+const UI_FONT_SIZES = [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] as const
 
 /** 默认字号每调整一次加 1；设置文件里旧版本的"旧默认值"会被换成新默认值。 */
 export const FONT_SIZES_VERSION = 2

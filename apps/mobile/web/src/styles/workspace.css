@@ -262,11 +262,6 @@
   background: var(--color-qn-hover);
 }
 
-.qn-project-thread-toggle:active > .qn-project-thread-capsule {
-  background: var(--color-qn-control-active);
-  color: var(--color-qn-text);
-}
-
 .qn-thread-list-toggle:active { background: var(--color-qn-control-active); }
 :is(.qn-thread-list-toggle, .qn-project-thread-toggle):focus {
   outline: none;
@@ -436,6 +431,8 @@
 }
 .qn-group-sort .qn-workspace-group { margin-top: 0; }
 .qn-group-sort .qn-group-title { -webkit-touch-callout: none; user-select: none; }
+/* 对话页的项目图标与对话标题对齐到「全部对话」的文字左缘。 */
+.qn-group-sort :is(.qn-group-title, .qn-thread-content) { padding-left: 10px; }
 .qn-group-sort > .qn-sortable-item > .qn-workspace-group > .qn-group-heading {
   padding-right: 4px;
   border-radius: var(--qn-radius);
