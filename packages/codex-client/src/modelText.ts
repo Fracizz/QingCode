@@ -62,3 +62,10 @@ export function localizeModelDescription(text: string): string {
   if (MODEL_DESCRIPTIONS[key]) return MODEL_DESCRIPTIONS[key]
   return MODEL_KEYWORDS.find(([pattern]) => pattern.test(raw))?.[1] ?? raw
 }
+
+/** 保留模型目录给出的倍率，未识别的档位说明沿用原文。 */
+export function localizeModelSpeedDescription(text: string): string {
+  if (getLocale() === 'en') return translateMessage(text)
+  const multiplier = /^(\d+(?:\.\d+)?)\s*[x×]\s+speed,\s*increased usage[.!]?$/i.exec(text.trim())?.[1]
+  return multiplier ? t('{multiplier} 倍速度，用量增加', { multiplier }) : text
+}

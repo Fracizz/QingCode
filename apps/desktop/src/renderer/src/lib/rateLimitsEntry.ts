@@ -1,4 +1,4 @@
-import type { ClaudeRateLimitSnapshot, AccountSummary, ResetCreditNotice, ResetCredits } from '@qn/codex-client'
+import type { ClaudeRateLimitSnapshot, AccountSummary, AccountUsage, ResetCreditNotice, ResetCredits } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
 import { DEFAULT_AGENT, sessionKey } from './agents'
 
@@ -9,6 +9,11 @@ export type RateLimitEntry = {
   loading: boolean
   error: string | null
   costByThread: Record<string, number>
+  /** 仅 Codex：账号级 token 用量，独立于限额窗口。 */
+  usage?: AccountUsage | null
+  usageLoading?: boolean
+  usageError?: string | null
+  usageUpdatedAt?: number
   /** 仅 Codex：重置卡与最近一次兑换结果。 */
   resetCredits?: ResetCredits | null
   resetting?: boolean

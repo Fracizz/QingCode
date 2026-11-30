@@ -1,6 +1,7 @@
 import {
-  addOptimisticUser, claudeQuotaBlocked, codexQuotaBlocked, DRAFT_THREAD_ID, forkThread, isActiveThread,
-  isSteerRejected, loadThread, moveOptimisticUsers, pendingSteerItem, planSteer, queuedMessageBody, readLatestEndedTurnId,
+  addOptimisticUser, claudeQuotaBlocked, clearDraftThread, codexQuotaBlocked, DRAFT_THREAD_ID, forkThread, isActiveThread,
+  isMessageDeliveryUnconfirmed, isSteerRejected, loadThread, markOptimisticUserFailed, moveOptimisticUsers,
+  pendingSteerItem, planSteer, queuedMessageBody, readLatestEndedTurnId,
   requestSubagents, sessionStatus,
   setThreadName, startThread, startThreadCompaction, STEER_ECHO_GRACE_MS, steerOutcome, steerTurn,
   supportsSubagentRequests, t, userItemFromInput, type ServerNotification, type UserInput,
@@ -225,7 +226,7 @@ export function createCodexSending({ get, set }: CodexStore, {
       const key = sessionKey(targetId, agent)
       let threadId = options?.threadId ?? context.currentThreadId
       const draftMode = getAccessSelection(context.access, { targetId, agent, threadId: null })
-    const draftReturn = planReturnSelection(context.access, { targetId, agent, threadId: null })
+      const draftReturn = planReturnSelection(context.access, { targetId, agent, threadId: null })
       let chat = threadId ? { targetId, agent, threadId } : null
       let chatKey = chat ? pendingSendKey(chat) : null
       const mode = options?.mode ?? 'queue'
@@ -289,8 +290,8 @@ export function createCodexSending({ get, set }: CodexStore, {
 
       const pendingUser = userItemFromInput(globalThis.crypto.randomUUID(), input)
       const pendingSteer = plan?.route === 'steer' ? pendingSteerItem(agent, pendingUser.id, input) : undefined
-      // 等上一轮中断时先在界面显示气泡，避免旧轮次的回显替换这条新消息。
-      const preview = pendingSteer ?? (mode === 'immediate' && threadId ? pendingUser : undefined)
+      // 准备连接或等待上一轮中断时，旧轮次的回显不能替换这条新消息。
+      const preview = threadId ? pendingSteer ?? pendingUser : undefined
       // 新会话要等 Agent 启动和 thread/start 返回才有 id，冷启动可能数秒；先给侧栏一个占位行。
       const draft: PendingDraftThread | undefined = !threadId && !options?.sideKey
         ? { targetId, cwd: context.currentCwd, agent, title: trimmed.split('\n')[0]?.trim() || t('未命名对话') }
@@ -301,9 +302,17 @@ export function createCodexSending({ get, set }: CodexStore, {
       })
       if (chatKey) submitting.add(chatKey)
       sessionFor(targetId, agent)
-      if (!preview) addPendingUser(key, threadId ?? DRAFT_THREAD_ID, pendingUser)
+      if (!preview) {
+        patchSession(key, (session) => ({
+          ...session, state: addOptimisticUser(clearDraftThread(session.state), DRAFT_THREAD_ID, pendingUser),
+        }))
+      }
+      let committed = !preview
+      let submitted = false
+      let submittedSteer = false
       const commitPreview = (threadId: string, item = pendingUser) => {
         if (!preview) return
+        committed = true
         flushDeltas(key)
         set((state) => {
           const session = state.sessions[key]
@@ -397,6 +406,7 @@ export function createCodexSending({ get, set }: CodexStore, {
             }
             steers.set(record.clientId, record)
             try {
+              submittedSteer = true
               await steerTurn(session.rpc, threadId, latest.turnId, adaptTurnInput(agent, input), pendingUser.id)
               acceptSteer(record)
               return true
@@ -405,6 +415,7 @@ export function createCodexSending({ get, set }: CodexStore, {
               // 只有明确拒绝才改走其他路径；结果未确认时保留草稿，避免重复发送。
               if (!isSteerRejected(err)) throw err
               rejected = true
+              submittedSteer = false
               rollback()
             }
             view = get().sessions[key]?.state.threads[threadId]
@@ -438,10 +449,16 @@ export function createCodexSending({ get, set }: CodexStore, {
           }
         }
         commitPreview(threadId)
-        await startTurn(session, threadId, input, overrides, pendingUser)
+        await startTurn(session, threadId, input, overrides, pendingUser, () => { submitted = true })
         return true
       } catch (err) {
-        rollback()
+        const id = threadId ?? DRAFT_THREAD_ID
+        const sendError = submittedSteer || (submitted && isMessageDeliveryUnconfirmed(err))
+          ? 'unconfirmed' : 'failed'
+        patchSession(key, (session) => {
+          const state = committed ? session.state : addOptimisticUser(session.state, id, pendingUser)
+          return { ...session, state: markOptimisticUserFailed(state, id, pendingUser.id, sendError) }
+        })
         report(friendlyError(err, t('发送消息失败')))
         if (chat && mode === 'immediate') pausePending(chat, t('立即发送未完成，队列已暂停'))
         return false

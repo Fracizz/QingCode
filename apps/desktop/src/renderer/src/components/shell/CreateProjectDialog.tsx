@@ -67,12 +67,12 @@ export function CreateProjectDialog({
         }}
       >
         <div className="relative">
-          <span aria-hidden className="pointer-events-none absolute inset-y-px left-px grid w-9 place-items-center border-r border-qn-border text-qn-muted">
+          <span aria-hidden className="pointer-events-none absolute inset-y-px left-px grid w-9 place-items-center text-qn-muted">
             <Folder size={16} />
           </span>
           <input
             ref={nameInput}
-            className="qn-input pl-11 placeholder:text-qn-dim focus:border-qn-accent"
+            className="qn-input pl-11 placeholder:text-qn-dim"
             aria-label={t('项目名称')}
             placeholder={t('项目名称')}
             value={name}
@@ -82,7 +82,7 @@ export function CreateProjectDialog({
         </div>
         <section aria-labelledby={`${formId}-source`} className="space-y-2">
           <h3 id={`${formId}-source`} className="font-semibold">{t('源文件夹')}</h3>
-          <div className="flex min-h-27 flex-col items-center justify-center gap-1.5 rounded-xl border border-qn-border bg-qn-card px-3 py-4">
+          <div className="flex min-h-27 flex-col items-center justify-center gap-1.5 rounded-xl bg-qn-card px-3 py-4 shadow-[var(--qn-card-shadow)]">
             <ProjectHostPicker selectedTarget={target} onChange={onChangeHost} actions={actions} disabled={saving} />
             {path && <div className="max-w-full break-all text-center font-mono text-ui-sm text-qn-muted">{path}</div>}
             <button

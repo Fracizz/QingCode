@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { classifyJsonRpc, MAX_FRAME_BYTES } from '@qn/protocol'
+import { classifyJsonRpc, MAX_FRAME_BYTES, type CodexPluginInventory } from '@qn/protocol'
 import {
   AgentHostError,
   agentConfigEnv,
@@ -16,6 +16,7 @@ import {
 } from './agentHost'
 import { isRecord } from './agentV2'
 import { SCHEDULE_THREAD_BUSY, SCHEDULE_THREAD_BUSY_MESSAGE } from './agentRpcError'
+import { projectCodexPluginInventory } from './codexPlugins'
 import { forceAgentProcess } from './forceAgentProcess'
 import { redact } from './log'
 import { VERSION } from './version'
@@ -29,6 +30,7 @@ interface InitDeferred {
 
 type AccessSettings = { approvalPolicy: unknown; approvalsReviewer?: string; sandboxPolicy: Record<string, unknown> }
 type StartingTurn = { threadId: unknown; completed: Set<string> }
+type ManagedRequest = { resolve(result: unknown): void; reject(error: Error): void; timer: NodeJS.Timeout }
 
 export interface CodexCommand {
   command: string
@@ -70,6 +72,7 @@ export function quoteCmdToken(value: string): string {
 }
 
 const INIT_TIMEOUT_MS = 10_000
+const MANAGED_REQUEST_TIMEOUT_MS = 25_000
 const MAX_REPLAY_EVENT_BYTES = MAX_FRAME_BYTES - 512
 /**
  * 一个 daemon 只有一个 codex app-server 子进程；initialize / initialized 由 daemon 自己做，
@@ -88,11 +91,14 @@ export class CodexHost extends JsonRpcAgentHost {
   private readonly acknowledgedTurns = new Map<string, unknown>()
   private readonly threadAccess = new Map<string, AccessSettings>()
   private readonly managedAccess = new Set<string>()
+  private readonly managedRequests = new Map<string, ManagedRequest>()
+  private managedRequestId = 0
   private codexHome: string | undefined
   private configuredPath: string | undefined
   private openQueue: Promise<unknown> = Promise.resolve()
   private replacingChild = false
   private shuttingDown = false
+  private mcpReload: Promise<Record<string, never>> | null = null
 
   constructor(hub: AgentHostHub, version: string = VERSION, options: { stateDir?: string } = {}) {
     super(hub, version, 'codex app-server', 'codex', options.stateDir)
@@ -141,6 +147,31 @@ export class CodexHost extends JsonRpcAgentHost {
     return { running: false }
   }
 
+  listInstalledPlugins(configuredHome: unknown): Promise<CodexPluginInventory> {
+    const directory = parseAgentConfigDir(configuredHome, 'CODEX_HOME')
+    if (this.initDone && this.codexHome !== directory) {
+      throw new AgentHostError('config_dir_busy', 'Codex 当前使用其他配置目录，请打开目标配置的对话后刷新')
+    }
+    return this.requestManaged('plugin/installed', {}).then(projectCodexPluginInventory)
+  }
+
+  /** 设置页只使用已有握手的进程，读取和重载都不拉起子进程。 */
+  requestManaged(method: 'plugin/installed' | 'config/mcpServer/reload', params?: Record<string, unknown>): Promise<unknown> {
+    const stdin = this.child?.stdin
+    if (!this.initDone || this.replacingChild || this.shuttingDown || !stdin?.writable || stdin.destroyed) {
+      return Promise.reject(new AgentHostError('agent_unavailable', 'Codex 尚未运行'))
+    }
+    const id = `qn-management-${++this.managedRequestId}`
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.managedRequests.delete(id)
+        reject(new AgentHostError('timeout', '等待 Codex 响应超时，请刷新后重试'))
+      }, MANAGED_REQUEST_TIMEOUT_MS).unref()
+      this.managedRequests.set(id, { resolve, reject, timer })
+      this.sendToAgent({ id, method, ...(params === undefined ? {} : { params }) })
+    })
+  }
+
   protected sendToAgent(msg: Record<string, unknown>): void {
     const stdin = this.child?.stdin
     if (!stdin || stdin.destroyed || !stdin.writable) {
@@ -158,6 +189,20 @@ export class CodexHost extends JsonRpcAgentHost {
   }
 
   protected detachAgent(_clientId: number): void {}
+
+  reloadMcp(configuredHome: unknown): Promise<Record<string, never>> {
+    const directory = parseAgentConfigDir(configuredHome, 'CODEX_HOME')
+    if (this.initDone && this.codexHome !== directory) {
+      throw new AgentHostError('config_dir_busy', 'Codex 当前使用其他配置目录，请重新打开对话')
+    }
+    if (this.activeTurns > 0 || this.startingTurns.size > 0 || this.acknowledgedTurns.size > 0) {
+      throw new AgentHostError('agent_busy', '请在进行中的 Codex 轮次结束后重新加载 MCP 配置')
+    }
+    // 官方方法作用于整个进程。多个客户端同时确认时，共用当前请求。
+    this.mcpReload ??= this.requestManaged('config/mcpServer/reload')
+      .then(() => ({})).finally(() => { this.mcpReload = null })
+    return this.mcpReload
+  }
 
   protected closeAgent(): void {
     this.shuttingDown = true
@@ -264,7 +309,7 @@ export class CodexHost extends JsonRpcAgentHost {
         // 历史回包可接近协议帧上限，必须按整行计数，且跳过超长行的后续片段。
         if (this.stdoutRemainder.length + end - start > MAX_FRAME_BYTES) {
           const head = this.stdoutRemainder.slice(0, 128) + chunk.slice(start, Math.min(end, start + 128))
-          const responseId = /^\s*\{\s*"id"\s*:\s*"(qn-c\d+)"\s*,\s*"(?:result|error)"\s*:/.exec(head)?.[1]
+          const responseId = /^\s*\{\s*"id"\s*:\s*"(qn-(?:c|management-)\d+)"\s*,\s*"(?:result|error)"\s*:/.exec(head)?.[1]
           this.stdoutRemainder = ''
           this.skippingStdoutLine = true
           // app-server 的响应把 id 放在内容之前，超限时仍可结束这条请求。
@@ -321,6 +366,26 @@ export class CodexHost extends JsonRpcAgentHost {
       return
     }
     if (typeof msg.id === 'string' && ('result' in msg || 'error' in msg)) {
+      if (msg.id.startsWith('qn-management-')) {
+        const pending = this.managedRequests.get(msg.id)
+        if (pending) {
+          this.managedRequests.delete(msg.id)
+          clearTimeout(pending.timer)
+          if (msg.error !== undefined) {
+            // 部分版本反序列化未知方法时返回 Invalid Request，而不是 Method Not Found。
+            const missing = isRecord(msg.error) && (msg.error.code === -32601 || (
+              msg.error.code === -32600 && typeof msg.error.message === 'string' &&
+              /^Invalid request: unknown variant\b/.test(msg.error.message)
+            ))
+            pending.reject(missing
+              ? new AgentHostError('agent_method_unsupported', '当前 Codex 版本不支持此操作')
+              : new AgentHostError('agent_rpc_failed', 'Codex 未能完成操作，请刷新后重试'))
+          } else {
+            pending.resolve(msg.result)
+          }
+        }
+        return
+      }
       const pending = this.startingTurns.get(msg.id)
       if (pending) {
         this.startingTurns.delete(msg.id)
@@ -349,6 +414,14 @@ export class CodexHost extends JsonRpcAgentHost {
   }
 
   private prepareRequest(msg: Record<string, unknown>): Record<string, unknown> | null {
+    if (msg.method === 'config/mcpServer/reload' &&
+      (typeof msg.id !== 'string' || !this.managedRequests.has(msg.id))) {
+      // 重载会影响当前进程内的全部对话，统一走带管理权限与轮次检查的 daemon 方法。
+      if (typeof msg.id === 'string') {
+        this.emit({ id: msg.id, error: { code: -32000, message: '请在 MCP 服务状态面板中重新加载配置', data: 'forbidden' } })
+      }
+      return null
+    }
     if (typeof msg.id !== 'string') return msg
     if (msg.method === 'thread/start' || msg.method === 'thread/resume' || msg.method === 'thread/fork') {
       this.loadingThreads.add(msg.id)
@@ -398,6 +471,11 @@ export class CodexHost extends JsonRpcAgentHost {
   }
 
   private clearRequestState(): void {
+    for (const pending of this.managedRequests.values()) {
+      clearTimeout(pending.timer)
+      pending.reject(new AgentHostError('agent_unavailable', 'Codex 已退出，请重新打开后重试'))
+    }
+    this.managedRequests.clear()
     this.loadingThreads.clear()
     this.startingTurns.clear()
     this.acknowledgedTurns.clear()

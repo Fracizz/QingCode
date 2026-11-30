@@ -21,7 +21,7 @@ export type TargetSession = {
   approvalSubmissions?: ReadonlyMap<RequestId, { threadId: string; token: symbol }>
   threadsAwaitingResume: ReadonlySet<string>
   opened: boolean
-  openedConfig: { directory: string | undefined; accessModes: boolean; ephemeralNoTools?: boolean; mcpStatus?: boolean } | null
+  openedConfig: { directory: string | undefined; accessModes: boolean; ephemeralNoTools?: boolean; mcpStatus?: boolean; mcpReload?: boolean } | null
   opening: boolean
   openError: string | null
   openFailure: unknown
@@ -84,6 +84,8 @@ export type SideChatState = {
   annotations: Annotation[]
   open: boolean
   busy: boolean
+  /** 临时会话尚未建立时，先在侧聊显示首条消息。 */
+  initialSend?: PendingUser
   ending?: boolean
   firstMessage: string
   expired: boolean

@@ -1,11 +1,11 @@
-import { QUOTA_ACTIVITY_EVENT, QUOTA_IDLE_MS } from '@qn/codex-client'
+import { ACCOUNT_USAGE_MIN_INTERVAL_MS, QUOTA_ACTIVITY_EVENT, QUOTA_IDLE_MS } from '@qn/codex-client'
 import { expect, it, vi } from 'vitest'
 import { quotaReadingKey, useRateLimits } from './rateLimits'
 
 const backend = vi.hoisted(() => {
   const request = vi.fn().mockResolvedValue({ rateLimits: { primary: { usedPercent: 30 } } })
   const session = { opened: true, rpc: { request, onNotification: () => () => undefined } }
-  const sessions = { 'codex:local': session, 'claude:local': session }
+  const sessions: Record<string, typeof session> = { 'codex:local': session, 'claude:local': session }
   const listeners = new Map<string, (event: unknown) => void>()
   return { request, sessions, listeners }
 })
@@ -14,7 +14,8 @@ vi.mock('./codex', () => ({
   useCodex: { getState: () => ({ sessions: backend.sessions }), subscribe: () => () => undefined },
 }))
 
-vi.mock('../lib/backend', () => ({
+vi.mock('../lib/backend', async (importOriginal) => ({
+  ...await importOriginal(),
   on: (event: string, listener: (value: unknown) => void) => {
     backend.listeners.set(event, listener)
     return () => backend.listeners.delete(event)
@@ -85,5 +86,53 @@ it('桌面重开时从本地恢复最后一次有效读数，Agent 退出后仍�
   } finally {
     useRateLimits.setState({ byAgent: store.byAgent, byTarget: store.byTarget, quotaReadings: store.quotaReadings })
     vi.unstubAllGlobals()
+  }
+})
+
+it('Codex 总用量只读取已打开的目标，合并并发请求并对失败请求节流', async () => {
+  const store = useRateLimits.getState()
+  const targetId = 'usage-host'
+  const key = `codex:${targetId}`
+  const now = vi.spyOn(Date, 'now').mockReturnValue(100_000)
+  const request = vi.fn()
+  backend.sessions[key] = { opened: false, rpc: { request, onNotification: () => () => undefined } }
+  const response = { summary: { lifetimeTokens: 42 } }
+  try {
+    await store.refreshAccountUsage(targetId, 'manual')
+    backend.sessions[key].opened = true
+    await store.refreshAccountUsage(targetId)
+    expect(request).not.toHaveBeenCalled()
+
+    request.mockResolvedValueOnce(response)
+    await Promise.all([store.refreshAccountUsage(targetId, 'manual'), store.refreshAccountUsage(targetId, 'manual')])
+    expect(request).toHaveBeenCalledExactlyOnceWith('account/usage/read', {})
+    expect(useRateLimits.getState().byTarget[targetId]?.usage?.lifetimeTokens).toBe(42)
+    expect(useRateLimits.getState().byTarget.local?.usage).toBeUndefined()
+
+    now.mockReturnValue(100_000 + ACCOUNT_USAGE_MIN_INTERVAL_MS)
+    request.mockRejectedValueOnce(new Error('Method not found'))
+    await store.refreshAccountUsage(targetId, 'manual')
+    await store.refreshAccountUsage(targetId, 'manual')
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(useRateLimits.getState().byTarget[targetId]).toMatchObject({
+      usage: { lifetimeTokens: 42 },
+      usageLoading: false,
+      usageError: 'Method not found',
+    })
+
+    now.mockReturnValue(100_000 + 2 * ACCOUNT_USAGE_MIN_INTERVAL_MS)
+    let respond!: (value: unknown) => void
+    request.mockReturnValueOnce(new Promise((resolve) => { respond = resolve }))
+    const stale = store.refreshAccountUsage(targetId, 'manual')
+    await Promise.resolve()
+    expect(request).toHaveBeenCalledTimes(3)
+    store.reset(targetId, 'codex')
+    respond(response)
+    await stale
+    expect(useRateLimits.getState().byTarget[targetId]?.usage).toBeUndefined()
+  } finally {
+    store.reset(targetId, 'codex')
+    delete backend.sessions[key]
+    now.mockRestore()
   }
 })

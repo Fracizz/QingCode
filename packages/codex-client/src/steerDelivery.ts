@@ -1,7 +1,6 @@
 // 引导消息的送达判断：停止时被撤回的引导不会回显，轮次结束后要按“未送达”处理，不自动重发。
 
 import type { AgentKind } from '../../protocol/src/messages'
-import { formatAsyncQuestionReplies, parseAsyncQuestionReply } from './asyncQuestions'
 import type { UserInput } from './codex-types'
 import { userItemFromInput } from './conversationItems'
 import type { ThreadView } from './conversationState'
@@ -14,14 +13,8 @@ export type TrackedSteer = {
 }
 
 export function pendingSteerItem(agent: AgentKind, clientId: string, input: UserInput[]) {
-  const item = userItemFromInput(clientId, input)
-  const replies = parseAsyncQuestionReply(item.text)
   return {
-    ...item,
-    ...(replies ? {
-      text: formatAsyncQuestionReplies(replies),
-      answeredQuestionIds: replies.map(({ questionItemId }) => questionItemId),
-    } : {}),
+    ...userItemFromInput(clientId, input),
     pendingSteer: true,
     // Claude 和 pi 的引导始终带标识，不能将其他设备的无标识消息当成回显。
     ...(agent === 'codex' ? {} : { clientId }),

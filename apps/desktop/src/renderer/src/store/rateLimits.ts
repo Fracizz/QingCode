@@ -1,12 +1,14 @@
 import { t } from '@qn/codex-client'
 import { create } from 'zustand'
 import {
+  ACCOUNT_USAGE_MIN_INTERVAL_MS,
   applyRateLimitsUpdate,
   codexQuotaResetDue,
   createResetCreditRedeemer,
   hasQuotaReading,
   parseQuotaReadings,
   pickAccount,
+  pickAccountUsage,
   pickClaudeSnapshot,
   pickResetCredits,
   pickSnapshot,
@@ -40,6 +42,7 @@ type RateLimitsState = {
   init: () => () => void
   setActiveTarget: (targetId: string | null) => void
   refresh: (targetId: string, agent?: AgentKind, reason?: QuotaRefreshReason) => Promise<void>
+  refreshAccountUsage: (targetId: string, reason?: QuotaRefreshReason) => Promise<void>
   confirmExpiredQuota: (targetId: string, agent: AgentKind) => Promise<void> | undefined
   /** 兑换一张 Codex 重置卡，只能在用户确认后调用；creditId 为 null 时由 Codex 选卡。 */
   consumeResetCredit: (targetId: string, creditId: string | null) => Promise<void>
@@ -87,6 +90,7 @@ function saveQuotaCache(readings: Record<string, QuotaReading>): void {
 
 export const useRateLimits = create<RateLimitsState>((set, get) => {
   const inFlight = new Map<string, Promise<void>>()
+  const usageRequests = new Map<string, { startedAt: number; task?: Promise<void> }>()
   const refreshPolicy = new QuotaRefreshPolicy()
   const redeemResetCredit = createResetCreditRedeemer(() => globalThis.crypto.randomUUID())
 
@@ -180,6 +184,45 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
     return task
   }
 
+  const refreshAccountUsage = async (targetId: string, reason: QuotaRefreshReason = 'automatic'): Promise<void> => {
+    const key = sessionKey(targetId, 'codex')
+    const previous = usageRequests.get(key)
+    if (previous?.task) return previous.task
+    const session = useCodex.getState().sessions[key]
+    // 只由详情触发，沿用当前 Codex 会话和活动规则。
+    if (!session?.opened || session.opening || !refreshPolicy.allows(key, 'codex', reason, isVisible())) return
+    const startedAt = Date.now()
+    if (previous && startedAt - previous.startedAt < ACCOUNT_USAGE_MIN_INTERVAL_MS) return
+
+    const request: { startedAt: number; task?: Promise<void> } = { startedAt }
+    const isCurrent = () => {
+      const current = useCodex.getState().sessions[key]
+      return request.task && current?.opened && current.rpc === session.rpc
+    }
+    request.task = Promise.resolve().then(async () => {
+      try {
+        if (!isCurrent()) return
+        const usage = pickAccountUsage(await session.rpc.request('account/usage/read', {}))
+        if (isCurrent()) {
+          patch(targetId, 'codex', { usage, usageLoading: false, usageError: null, usageUpdatedAt: Date.now() })
+        }
+      } catch (err) {
+        if (isCurrent()) patch(targetId, 'codex', { usageLoading: false, usageError: friendlyError(err, t('读取总用量失败')) })
+      } finally {
+        request.task = undefined
+      }
+    })
+    usageRequests.set(key, request)
+    patch(targetId, 'codex', { usageLoading: true, usageError: null })
+    return request.task
+  }
+
+  const cancelUsageRead = (key: string): void => {
+    const request = usageRequests.get(key)
+    // 丢弃旧会话返回的数据，保留同一目标的请求间隔。
+    if (request) request.task = undefined
+  }
+
   const consumeResetCredit = async (targetId: string, creditId: string | null): Promise<void> => {
     const key = sessionKey(targetId, 'codex')
     const session = useCodex.getState().sessions[key]
@@ -214,6 +257,10 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
           if (!registered || registered.rpc !== session.rpc) {
             registered?.off()
             if (registered && agent === 'claude') get().reset(targetId, agent)
+            if (registered && agent === 'codex') {
+              cancelUsageRead(key)
+              patch(targetId, agent, { usage: undefined, usageLoading: false, usageError: null, usageUpdatedAt: undefined })
+            }
             listeners.set(key, {
               rpc: session.rpc,
               off: session.rpc.onNotification((msg) =>
@@ -229,6 +276,10 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
             refreshPolicy.detach(key)
             inFlight.delete(key)
             if (get().byAgent[key]?.loading) patch(targetId, agent, { loading: false })
+            if (agent === 'codex') {
+              cancelUsageRead(key)
+              if (get().byTarget[targetId]?.usageLoading) patch(targetId, agent, { usageLoading: false })
+            }
           }
         }
         for (const key of [...listeners.keys()]) {
@@ -237,6 +288,10 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
             listeners.get(key)?.off()
             listeners.delete(key)
             if (agent === 'claude') get().reset(targetId, agent)
+            if (agent === 'codex') {
+              cancelUsageRead(key)
+              patch(targetId, agent, { usage: undefined, usageLoading: false, usageError: null, usageUpdatedAt: undefined })
+            }
           }
         }
       }
@@ -310,6 +365,7 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
     },
 
     refresh,
+    refreshAccountUsage,
     confirmExpiredQuota: (targetId, agent) => {
       if (agent === 'codex' && codexQuotaResetDue(get().byTarget[targetId]?.snapshot)) return refresh(targetId, agent, 'manual')
     },
@@ -349,6 +405,7 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
     },
 
     reset: (targetId, agent) => {
+      if (!agent || agent === 'codex') cancelUsageRead(sessionKey(targetId, 'codex'))
       for (const kind of agent ? [agent] : ['codex', 'claude'] as const) refreshPolicy.reset(sessionKey(targetId, kind))
       const keys = Object.keys(get().byAgent).filter((key) => {
         const scope = parseSessionKey(key)

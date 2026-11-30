@@ -40,6 +40,8 @@ export type AgentCapabilities = {
   promptSuggestions: boolean
   /** 读取当前会话的 MCP 服务状态。 */
   mcpStatus: boolean
+  /** 通过官方接口重新读取 Codex 进程内所有会话的 MCP 配置。 */
+  mcpReload: boolean
 }
 
 export const PROMPT_SUGGESTION_METHOD = 'qingcode/promptSuggestion/updated'
@@ -48,17 +50,17 @@ export const AGENT_CAPABILITIES: Readonly<Record<AgentKind, Readonly<AgentCapabi
   codex: {
     serviceTiers: true, approvals: true, rateLimits: true, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
     rename: true, delete: true, fork: true, archive: true, revert: true, revertSteeredTurn: true, revertFirstTurn: true, compact: true, steer: true, skills: true,
-    backgroundTasks: false, commandList: false, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: false, mcpStatus: true,
+    backgroundTasks: false, commandList: false, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: false, mcpStatus: true, mcpReload: true,
   },
   claude: {
     serviceTiers: false, approvals: true, rateLimits: true, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
     rename: true, delete: true, fork: true, archive: true, revert: true, revertSteeredTurn: false, revertFirstTurn: false, compact: true, steer: true, skills: true,
-    backgroundTasks: true, commandList: true, rewindFiles: true, planMode: true, historyPlan: true, promptSuggestions: true, mcpStatus: true,
+    backgroundTasks: true, commandList: true, rewindFiles: true, planMode: true, historyPlan: true, promptSuggestions: true, mcpStatus: true, mcpReload: false,
   },
   pi: {
     serviceTiers: false, approvals: false, rateLimits: false, accessModes: false, agentConfigDir: false, ephemeralNoTools: true,
     rename: true, delete: false, fork: true, archive: true, revert: true, revertSteeredTurn: false, revertFirstTurn: true, compact: true, steer: true, skills: true,
-    backgroundTasks: false, commandList: true, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: true, mcpStatus: false,
+    backgroundTasks: false, commandList: true, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: true, mcpStatus: false, mcpReload: false,
   },
 }
 

@@ -24,7 +24,7 @@ export { mergeSubagentHistory, userItemFromInput } from './conversationItems'
 export {
   addOptimisticUser, applyBackgroundTaskList, applyEarlierPlan, availablePromptSuggestion, backgroundTaskLabel,
   clearDraftThread, DRAFT_THREAD_ID, dropOptimisticUsers, emptyState, failActiveThreads, interruptTurnIdOf, linkOptimisticUserToTurn,
-  moveOptimisticUsers, noteTurnConfig,
+  markOptimisticUserFailed, moveOptimisticUsers, noteTurnConfig,
   type ApprovalDecision, type ApprovalView, type ConversationState, type ItemView, type LoadableThread,
   type ThreadView, type TurnMeta,
 } from './conversationState'
@@ -176,7 +176,7 @@ export function applyNotification(s: ConversationState, n: ServerNotification): 
         const lastItem = thread.items.at(-1)
         if (thread.status !== 'idle' || latest?.outcome !== 'completed' ||
           (latest.id !== turnId && latest.promptSuggestionTurnId !== turnId) ||
-          (lastItem?.kind === 'user' && lastItem.pending)) return thread
+          (lastItem?.kind === 'user' && lastItem.pending && !lastItem.sendError)) return thread
         return { ...thread, promptSuggestion: { turnId: latest.id, text } }
       })
     }

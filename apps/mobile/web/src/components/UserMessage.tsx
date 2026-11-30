@@ -1,4 +1,4 @@
-import { Copy, FileText, ImageIcon, Pencil, Play } from 'lucide-react'
+import { CircleAlert, Copy, FileText, ImageIcon, Pencil, Play } from 'lucide-react'
 import { useContext, useRef, useState } from 'react'
 import { attachmentReferenceText, attachmentTextPattern, editUserText, embeddedImageName, formatSkillText, imagePlaceholder,
   splitComposerTokens, splitUserText, t, userFileReferences, type ItemView, type UserInput } from '@qn/codex-client'
@@ -82,7 +82,7 @@ export function UserMessage({ item, onQuote, onResend, resendNote, continueActio
         {item.steering === 'nextTurn' ? t('引导 · 本轮结束后读取') : t('引导 · 已在本轮读取')}
       </span>}
       {/* 长按气泡或右键打开操作，已有选区时交给系统的文本菜单。 */}
-      <div className="qn-user-bubble" onContextMenu={(event) => {
+      <div className="qn-user-bubble" data-send-error={item.sendError} onContextMenu={(event) => {
         if (window.getSelection()?.toString().trim()) return
         event.preventDefault()
         navigator.vibrate?.(10)
@@ -126,6 +126,12 @@ export function UserMessage({ item, onQuote, onResend, resendNote, continueActio
           </ImagePreviewGroup>
         </div>}
       </div>
+      {item.sendError && (
+        <span role="status" className="mt-1 flex items-center gap-1.5 text-xs text-qn-danger">
+          <CircleAlert size={14} aria-hidden />
+          {item.sendError === 'unconfirmed' ? t('消息送达未确认') : t('发送失败')}
+        </span>
+      )}
       {/* 与电脑版一致：气泡下常驻复制、编辑；能否编辑由会话状态决定（运行中不可改）。长按仍打开完整菜单。 */}
       {(parsed.text.trim() || startEdit || continueAction) && (
         <div className="qn-user-actions">

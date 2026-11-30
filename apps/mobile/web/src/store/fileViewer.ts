@@ -1,8 +1,8 @@
-import { t, type MobileServerCall } from '@qn/codex-client'
+import { isHtmlPath, t, type MobileServerCall } from '@qn/codex-client'
 import type { StoreApi } from 'zustand'
 import { isImagePath, type FileLocation } from '../fileLinks'
 import type { AppState } from '../store'
-import { appendRead, nextOffset, parseFsRead, READ_CHUNK_BYTES, viewerError, type FsReadView } from '../viewer'
+import { appendRead, MAX_HTML_PREVIEW_BYTES, nextOffset, parseFsRead, READ_CHUNK_BYTES, viewerError, type FsReadView } from '../viewer'
 
 /** 只读查看页：文件（fs.read）或改动卡片自带的差异。手机版不提供 Git 差异。 */
 export type ViewerState = {
@@ -64,10 +64,10 @@ export function createFileViewer(
         },
       })
       try {
-        // 图片直接按 base64 读（server 上限 10 MiB），其他文件按块读文本。
+        // HTML 预览需要完整内容，首次读取覆盖预览上限。普通文本继续按块读。
         const params = isImagePath(location.path)
           ? { path: location.path, encoding: 'base64' as const }
-          : { path: location.path, length: READ_CHUNK_BYTES }
+          : { path: location.path, length: isHtmlPath(location.path) ? MAX_HTML_PREVIEW_BYTES : READ_CHUNK_BYTES }
         const result = parseFsRead(await serverReq(targetId, { method: 'fs.read', params }), location.path)
         if (!result) throw new Error(t('电脑返回的文件内容格式不正确'))
         patchViewer(token, { loading: false, file: result })

@@ -13,6 +13,18 @@ export type RgPluginStatus = {
   installed?: RgPluginInfo
 }
 
+export type CodexPluginInventory = {
+  plugins: {
+    id: string
+    name: string
+    version: string | null
+    enabled: boolean | null
+    marketplace: string
+    source: 'local' | 'git' | 'npm' | 'remote' | null
+  }[]
+  partial: boolean
+}
+
 export function isRgPluginPlatform(value: unknown): value is RgPluginPlatform {
   return RG_PLUGIN_PLATFORMS.some((platform) => platform === value)
 }
@@ -32,4 +44,5 @@ export interface PluginMethods {
   'plugins.rgStatus': { params: undefined; result: RgPluginStatus }
   'plugins.rgInstall': { params: { info: RgPluginInfo; binary: string }; result: RgPluginStatus }
   'plugins.rgRemove': { params: undefined; result: RgPluginStatus }
+  'plugins.codexInstalled': { params: { codexHome?: string }; result: CodexPluginInventory }
 }

@@ -190,7 +190,7 @@ export function loadRecentThreadHistory(
       next.activity = live.activity
     }
   }
-  if (next.promptSuggestion && (next.status !== 'idle' || next.items.some((item) => item.kind === 'user' && item.pending))) {
+  if (next.promptSuggestion && (next.status !== 'idle' || next.items.some((item) => item.kind === 'user' && item.pending && !item.sendError))) {
     delete next.promptSuggestion
   }
   return { threads: { ...loaded.threads, [thread.id]: next } }

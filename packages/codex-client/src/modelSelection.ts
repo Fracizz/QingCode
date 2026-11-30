@@ -3,7 +3,7 @@ import { t } from '../../protocol/src/i18n'
 import { isRecord } from '../../protocol/src/guards'
 import type { AgentKind } from '../../protocol/src/messages'
 import type { TurnOverrides } from './api'
-import { modelDisplayFields } from './modelText'
+import { localizeModelSpeedDescription, modelDisplayFields } from './modelText'
 import type { ThreadModelPrefs } from './threadModel'
 
 export type ModelOption = {
@@ -72,7 +72,7 @@ export function modelSpeedOptions(agent: AgentKind, model: ModelOption | undefin
       let label = name || id
       if (names.includes('ultrafast')) label = t('超快')
       else if (names.includes('fast') || names.includes('priority')) label = t('快速')
-      return { id, label, description }
+      return { id, label, description: localizeModelSpeedDescription(description) }
     }),
   ]
 }

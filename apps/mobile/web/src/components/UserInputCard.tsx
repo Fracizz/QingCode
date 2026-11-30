@@ -97,7 +97,7 @@ export function UserInputCard({ approval, submitting, offline, onSubmit, allowSk
               )}
               {question.isOther && question.multiline && (
                 <textarea
-                  className={`qn-input min-h-24 w-full py-2 font-mono${question.options.length > 0 ? ' mt-1.5' : ''}`}
+                  className={`qn-input qn-answer-field min-h-24 w-full py-2 font-mono${question.options.length > 0 ? ' mt-1.5' : ''}`}
                   value={draft.other}
                   aria-label={question.question}
                   onChange={(event) => update(question, (value) => typeUserInputOther(question, value, event.target.value))}
@@ -105,7 +105,7 @@ export function UserInputCard({ approval, submitting, offline, onSubmit, allowSk
               )}
               {question.isOther && !question.multiline && (
                 <input
-                  className={`qn-input${question.options.length > 0 ? ' mt-1.5' : ''}`}
+                  className={`qn-input qn-answer-field${question.options.length > 0 ? ' mt-1.5' : ''}`}
                   type={question.isSecret ? 'password' : 'text'}
                   value={draft.other}
                   placeholder={question.options.length > 0 ? t('其他（自行输入）') : t('输入你的回答')}

@@ -110,7 +110,7 @@ export function SettingsPage({
       case 'connections':
         return <ConnectionSection onEditTarget={onEditTarget} onRemoveTarget={onRemoveTarget} />
       case 'plugins':
-        return <PluginsSection />
+        return <PluginsSection visible={visible} />
       case 'mobile':
         return <MobileSettings />
       case 'about':

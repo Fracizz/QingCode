@@ -76,6 +76,8 @@ export type ItemView =
       sentAt?: number
       /** 本地先渲染的占位消息，收到服务端回显后替换。 */
       pending?: boolean
+      /** 发送出错时保留本地消息，迟到的同 ID 回显仍可确认送达。 */
+      sendError?: 'failed' | 'unconfirmed'
       /** 已提交引导，等待 Agent 在实际处理的轮次中回显。 */
       pendingSteer?: boolean
     }
@@ -236,6 +238,20 @@ export function linkOptimisticUserToTurn(s: ConversationState, threadId: string,
   return withThread(s, threadId, (view) => upsertTurnMeta(view, turnId, { itemIds: [itemId] }))
 }
 
+export function markOptimisticUserFailed(
+  s: ConversationState, threadId: string, itemId: string,
+  sendError: NonNullable<Extract<ItemView, { kind: 'user' }>['sendError']> = 'failed',
+): ConversationState {
+  return withThread(s, threadId, (thread) => {
+    const index = thread.items.findIndex((item) => item.kind === 'user' && item.pending && item.id === itemId)
+    const item = thread.items[index]
+    if (item?.kind !== 'user') return thread
+    const items = thread.items.slice()
+    items[index] = { ...item, pendingSteer: undefined, sendError }
+    return { ...thread, items }
+  })
+}
+
 /** 新会话建好后把草稿里的占位搬进真实 thread，气泡位置不跳动。 */
 export function moveOptimisticUsers(
   s: ConversationState,
@@ -256,7 +272,7 @@ export function moveOptimisticUsers(
   return { threads }
 }
 
-/** 发送失败时撤掉占位，不留一条并未发出去的消息；顺手清掉空的草稿线程。 */
+/** 转入队列或离开草稿时撤掉占位；顺手清掉空的草稿线程。 */
 export function dropOptimisticUsers(s: ConversationState, threadIds: string[], itemId?: string): ConversationState {
   const threads = { ...s.threads }
   let changed = false

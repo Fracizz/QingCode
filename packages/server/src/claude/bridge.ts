@@ -548,7 +548,9 @@ export class ClaudeBridge extends JsonRpcAgentHost {
         try {
           const statuses = await query.mcpServerStatus()
           return { available: true, servers: statuses.map(({ name, status, tools }) => ({
-            name, status, ...(Array.isArray(tools) ? { toolCount: tools.length } : {}),
+            name, status, ...(Array.isArray(tools)
+              ? { toolCount: tools.length, toolNames: tools.map((tool) => tool?.name).filter((name) => typeof name === 'string') }
+              : {}),
           })) }
         } catch (error) {
           this.hub.log(`claude MCP 状态读取失败: ${redact(describe(error))}`) // i18n-ignore: 仅进日志

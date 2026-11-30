@@ -118,6 +118,10 @@ export interface ServerMethods extends WorkspaceMethods, ScheduleMethods, Plugin
     params: { agent?: AgentKind }
     result: { running: boolean; pid?: number; activeTurns: number }
   }
+  'codex.mcpReload': {
+    params: { codexHome?: string }
+    result: Record<string, never>
+  }
   'agent.restart': {
     params: ServerMethods['codex.open']['params'] & { agent: AgentKind }
     result: Record<string, never>

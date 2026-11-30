@@ -11,6 +11,7 @@ const num = (value: unknown, fallback = 0): number =>
 
 /** 手机上一次只拉 512 KiB：首屏快，DOM 行数可控；需要时"加载更多"。 */
 export const READ_CHUNK_BYTES = 512 * 1024
+export const MAX_HTML_PREVIEW_BYTES = 1024 * 1024
 /** 差异超过这么多行只显示前面部分，避免低端机卡死。 */
 export const MAX_DIFF_ROWS = 5000
 

@@ -477,13 +477,13 @@ export function TargetForm({
       <form id="target-form" className="space-y-2"
         onSubmit={(event) => void (directMode ? submitDirect(event) : submit(event))}>
         {!initial && (
-          <div className="flex gap-1 rounded-lg border border-qn-border bg-qn-bg p-1">
-            <button type="button" disabled={busy !== null} onClick={() => switchMode('ssh')}
-              className={`h-8 flex-1 rounded-lg px-3 text-ui outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover ${mode === 'ssh' ? 'bg-qn-hover text-qn-text' : 'text-qn-muted hover:text-qn-text'}`}>
+          <div className="qn-segment flex gap-1" role="group" aria-label={t('连接方式')}>
+            <button type="button" aria-pressed={mode === 'ssh'} disabled={busy !== null} onClick={() => switchMode('ssh')}
+              className="h-8 flex-1 px-3 text-ui">
               {t('SSH 连接')}
             </button>
-            <button type="button" disabled={busy !== null} onClick={() => switchMode('direct')}
-              className={`h-8 flex-1 rounded-lg px-3 text-ui outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover ${mode === 'direct' ? 'bg-qn-hover text-qn-text' : 'text-qn-muted hover:text-qn-text'}`}>
+            <button type="button" aria-pressed={mode === 'direct'} disabled={busy !== null} onClick={() => switchMode('direct')}
+              className="h-8 flex-1 px-3 text-ui">
               {t('直连（连接码）')}
             </button>
           </div>

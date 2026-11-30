@@ -49,8 +49,9 @@
 | 审批 | ✓ | ✓ | — | pi 不经审批直接执行工具，界面如实标注 |
 | Agent 提问 | ✓ | ✓ | ✓ | pi：扩展对话框 `select` / `confirm` / `input` / `editor` |
 | MCP elicitation | ✓ | ✓ | — | 表单转问答卡片；无字段与网址请求只有允许、拒绝 |
-| MCP 状态 | ◐ | ✓ | — | 桌面和手机按目标 daemon 返回的能力显示。Codex 用 `mcpServerStatus/list` 按会话读取，Claude 用已启动 query 的 `mcpServerStatus()`。显示状态及可见工具数 |
-| MCP 配置与管理 | ✗ | ✗ | — | 随 CLI 配置生效 |
+| MCP 状态 | ◐ | ✓ | — | 桌面主聊、侧聊和手机按目标 daemon 的能力读取当前对话，可手动刷新并展开可见工具。Codex 用 `mcpServerStatus/list`，可显示来源插件；Claude 用已启动 query 的 `mcpServerStatus()` |
+| MCP 重新加载（仅桌面） | ✗ | ◐ | — | 支持的本机或 SSH 目标由用户确认后重新加载已运行 Codex 进程的 MCP 配置。Claude 和 Codex 的配置与认证均由目标上的官方程序处理 |
+| 已安装的 Agent 插件（仅桌面） | — | ◐ | — | 用户在设置主动读取时，通过 `plugin/installed` 查询已运行 Codex 的插件名、有效启用状态、版本和来源 |
 | 访问模式 | ✓ | ✓ | — | 请求批准、替我批准、完全访问 |
 | plan 模式 | ✓ | ✗ | — | Codex 对应接口是实验性的 |
 | 模型、推理强度 | ✓ | ✓ | ✓ | pi 启动时可离线读取模型和默认推理强度；扩展模型在正式会话就绪后补齐并缓存 |

@@ -1,6 +1,7 @@
 import {
   CLAUDE_WAITING_FOR_QUOTA,
   accountReadErrorText,
+  accountUsageMetrics,
   claudeHasWindows,
   claudeQuotaReportedAt,
   claudeQuotaResetAt,
@@ -9,12 +10,12 @@ import {
   formatCachedQuotaTime,
   formatReset,
   formatTokens,
+  formatUsageDay,
   getLocale,
   recentUsageDays,
   remainingQuotaPercent,
   severity,
   severityForPercent,
-  sumUsageTokens,
   t,
   tightestPercent,
   translateMessage,
@@ -386,21 +387,10 @@ function CodexUsageSection({ targetId, opened }: { targetId: string; opened: boo
 
 function UsageStats({ usage }: { usage: AccountUsage }) {
   const days = recentUsageDays(usage, USAGE_DAYS)
-  const tiles: Array<{ label: string; value: string; unit?: string }> = []
-  if (usage.lifetimeTokens !== null) tiles.push({ label: t('累计'), value: formatTokens(usage.lifetimeTokens), unit: 'tokens' })
-  if (days.length > 0) tiles.push({ label: t('近 {days} 天', { days: days.length }), value: formatTokens(sumUsageTokens(days)), unit: 'tokens' })
-  if (usage.peakDailyTokens !== null) tiles.push({ label: t('单日峰值'), value: formatTokens(usage.peakDailyTokens), unit: 'tokens' })
-  if (usage.currentStreakDays !== null) {
-    tiles.push({
-      label: usage.longestStreakDays !== null ? t('连续使用（最长 {days} 天）', { days: usage.longestStreakDays }) : t('连续使用'),
-      value: String(usage.currentStreakDays),
-      unit: t('天'),
-    })
-  }
   return (
     <>
       <dl className="qn-usage-stats">
-        {tiles.map((tile) => (
+        {accountUsageMetrics(usage, days).map((tile) => (
           <div key={tile.label} className="qn-usage-stat">
             <dt>{tile.label}</dt>
             <dd><strong>{tile.value}</strong>{tile.unit && <span>{tile.unit}</span>}</dd>
@@ -421,15 +411,15 @@ function DailyChart({ days }: { days: AccountUsage['daily'] }) {
     <figure className="qn-usage-chart">
       <figcaption>
         <span>{t('每日用量')}</span>
-        <span className="tabular-nums">{shown ? `${shortDate(shown.date)} · ${formatTokens(shown.tokens)} tokens` : t('点按柱子查看当天')}</span>
+        <span className="tabular-nums">{shown ? `${formatUsageDay(shown.date)} · ${formatTokens(shown.tokens)} tokens` : t('点按柱子查看当天')}</span>
       </figcaption>
       <div className="qn-usage-bars" role="img" aria-label={t('近 {days} 天每日用量：{list}', {
         days: days.length,
-        list: days.map((day) => `${shortDate(day.date)} ${formatTokens(day.tokens)}`).join(', '),
+        list: days.map((day) => `${formatUsageDay(day.date)} ${formatTokens(day.tokens)}`).join(', '),
       })}>
         {days.map((day, index) => (
           <button type="button" key={day.date} className="qn-usage-bar-slot" aria-pressed={active === index}
-            aria-label={`${shortDate(day.date)} ${formatTokens(day.tokens)} tokens`}
+            aria-label={`${formatUsageDay(day.date)} ${formatTokens(day.tokens)} tokens`}
             onClick={() => setActive(active === index ? null : index)}>
             <span className="qn-usage-bar-col" data-empty={day.tokens === 0 || undefined}
               style={{ height: `${Math.max(4, (day.tokens / max) * 100)}%` }} />
@@ -437,30 +427,10 @@ function DailyChart({ days }: { days: AccountUsage['daily'] }) {
         ))}
       </div>
       <div className="qn-usage-axis" aria-hidden>
-        {days.map((day, index) => <span key={day.date} data-active={active === index || undefined}>{weekday(day.date)}</span>)}
+        {days.map((day, index) => <span key={day.date} data-active={active === index || undefined}>{formatUsageDay(day.date, 'weekday')}</span>)}
       </div>
     </figure>
   )
-}
-
-function parseDay(date: string): Date | null {
-  const [y, m, d] = date.slice(0, 10).split('-').map(Number)
-  if (!y || !m || !d) return null
-  return new Date(y, m - 1, d)
-}
-
-function shortDate(date: string): string {
-  const day = parseDay(date)
-  if (!day) return date
-  return getLocale() === 'en'
-    ? day.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
-    : `${day.getMonth() + 1}/${day.getDate()}`
-}
-
-function weekday(date: string): string {
-  const day = parseDay(date)
-  if (!day) return date.slice(5)
-  return day.toLocaleDateString(getLocale() === 'en' ? 'en-US' : 'zh-CN', { weekday: 'narrow' })
 }
 
 function CodexAccountSection({ targetId }: { targetId: string }) {

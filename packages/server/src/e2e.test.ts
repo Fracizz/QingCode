@@ -270,6 +270,17 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     expect(metrics.memoryUsed).toBeLessThanOrEqual(os.totalmem())
   })
 
+  it('读取插件状态不会启动 Codex', async () => {
+    const bridge = new Bridge(bundle, stateDir)
+    await bridge.hello(token)
+    try {
+      await expect(bridge.req('plugins.codexInstalled', {})).rejects.toThrow('Codex 尚未运行')
+      expect(await bridge.req('codex.status')).toMatchObject({ running: false })
+    } finally {
+      bridge.close()
+    }
+  })
+
   it('codex.open → 请求 id 还原 / 通知广播 / 审批首响应 / 重连 attach', async () => {
     const a = new Bridge(bundle, stateDir)
     expect((await a.hello(token)).t).toBe('welcome')
@@ -279,6 +290,11 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     expect(opened.lastSeq).toBeTypeOf('number')
     expect(opened.codexVersion).toBe('0.172.0')
     expect(opened.initialize).toMatchObject({ userAgent: 'fake-codex/0.172.0' })
+    expect(await a.req('plugins.codexInstalled', {})).toEqual({
+      plugins: [{ id: 'notes@configured', name: 'notes', version: '1.0.0', enabled: false, marketplace: 'configured', source: 'git' }],
+      partial: true,
+    })
+    await expect(a.req('plugins.codexInstalled', { codexHome: root })).rejects.toThrow('Codex 当前使用其他配置目录')
 
     const attached = await a.req('codex.attach', { sinceSeq: opened.lastSeq })
     expect(attached.truncated).toBe(false)

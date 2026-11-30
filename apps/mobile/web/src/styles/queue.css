@@ -3,6 +3,12 @@
   background: color-mix(in srgb, var(--color-qn-warn) 6%, var(--color-qn-card));
 }
 
+/* 自由回答靠底色与单条底边标出可输入区域。 */
+.qn-input.qn-answer-field {
+  border-inline-width: 0;
+  border-top-width: 0;
+}
+
 /* 排队卡片与输入框对齐，抬到底栏之上以完整显示投影。 */
 .qn-queue {
   position: relative;

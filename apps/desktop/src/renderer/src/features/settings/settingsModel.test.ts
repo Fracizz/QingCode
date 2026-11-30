@@ -206,6 +206,12 @@ describe('filterSettings', () => {
     expect(filterSettings('language').itemIds).toEqual(['language'])
   })
 
+  it('按关键词分别定位 Agent 插件和离线工具', () => {
+    expect(filterSettings('已安装插件').itemIds).toEqual(['agent-plugins'])
+    expect(filterSettings('ripgrep').itemIds).toEqual(['ripgrep'])
+    expect(filterSettings('插件').itemIds).toEqual(['agent-plugins', 'ripgrep'])
+  })
+
   it('无匹配时给出空结果', () => {
     const result = filterSettings('完全不存在的关键词')
     expect(result.empty).toBe(true)

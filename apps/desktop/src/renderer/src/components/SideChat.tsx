@@ -68,7 +68,7 @@ export function SideChat() {
   const sendingMessage = useCodex((s) => s.sendingMessage?.key === chatKey ? s.sendingMessage : null)
   const queueLength = useCodex((s) => chatKey ? s.pendingSends[chatKey]?.length : 0)
   const sendingQueued = useCodex((s) => !!(chatKey && s.pendingSends[chatKey]?.[0]?.sending))
-  const preview = sendingMessage?.preview
+  const preview = sendingMessage?.preview ?? side?.initialSend
   const items: ItemView[] = useMemo(() => preview ? [...(view?.items ?? []), preview] : view?.items ?? [], [preview, view?.items])
   const approvals = useCodex(currentSideApprovals)
   const running = !side?.expired && view?.status === 'running'
@@ -102,7 +102,7 @@ export function SideChat() {
   if (!sideOpen || !sideTargetId || !sideAgent) return null
 
   const status = side.ending ? t('正在结束') : side.expired ? (side.forked ? t('分支已断开') : t('对话已结束'))
-    : approvals.length ? (approvals.every((item) => item.questions?.length) ? t('等待回答') : t('等待审批')) : running ? t('正在运行') : side.busy ? t('正在处理') : null
+    : approvals.length ? (approvals.every((item) => item.questions?.length) ? t('等待回答') : t('等待审批')) : running ? t('正在运行') : side.busy && !side.initialSend ? t('正在处理') : null
   const showWelcome = timeline.length === 0 && approvals.length === 0 && !showProgress && !side.expired && !side.busy && !openError
   const annotationCount = side.annotations.filter((annotation) => annotation.quote.trim()).length
   const endDisabled = side.busy || sendingQueued || !!sendingMessage
@@ -153,7 +153,8 @@ export function SideChat() {
         </div>
       </header>
       {opened && mcpOpen && mcpStatus && rpc && sideThreadId && !side.expired && (
-        <McpStatusDialog threadId={sideThreadId} agent={agent} rpc={rpc} onClose={() => setMcpOpen(false)} />
+        <McpStatusDialog key={chatKey || undefined} targetId={sideTargetId} threadId={sideThreadId}
+          agent={agent} rpc={rpc} onClose={() => setMcpOpen(false)} />
       )}
       <SelectionLayer
         layoutKey={JSON.stringify([ownerKey, sideThreadId, width, contentWidthClassName])}

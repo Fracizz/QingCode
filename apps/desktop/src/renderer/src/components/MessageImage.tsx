@@ -29,14 +29,14 @@ export function MessageImage({ src, label, compact = false, inline = false, tool
   if (compact) return (
     // 紧凑模式用于排队列表：缩略图配文字标签，单靠 24px 小图看不清是什么。
     <button {...trigger} data-qn-tip={tooltip ?? label}
-      className="inline-flex h-5.5 max-w-40 shrink-0 cursor-zoom-in items-center gap-1 rounded-md border border-qn-border-strong bg-qn-panel pl-0.5 pr-1.5 text-ui-xs text-qn-muted hover:bg-qn-hover hover:text-qn-text focus-visible:outline-2 focus-visible:outline-qn-outline-hover">
+      className="inline-flex h-5.5 max-w-40 shrink-0 cursor-zoom-in items-center gap-1 rounded-md bg-qn-active pl-0.5 pr-1.5 text-ui-xs text-qn-muted hover:bg-qn-nav-selected hover:text-qn-text focus-visible:outline-2 focus-visible:outline-qn-outline-hover">
       <img src={src} alt="" className="size-4.5 shrink-0 rounded-sm bg-qn-bg object-cover" onError={onImageError} />
       <span className="truncate">{label}</span>
     </button>
   )
   return (
     <button {...trigger} data-qn-tip={label}
-      className="w-[clamp(6.5rem,30cqw,9rem)] max-w-full rounded-xl border border-qn-border-strong bg-qn-card p-1 text-start text-qn-muted transition-colors hover:border-qn-outline hover:bg-qn-hover hover:text-qn-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-qn-outline-hover">
+      className="w-[clamp(6.5rem,30cqw,9rem)] max-w-full rounded-xl bg-qn-card p-1 text-start text-qn-muted shadow-[var(--qn-card-shadow)] transition-colors hover:bg-qn-hover hover:text-qn-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-qn-outline-hover">
       <span className="block aspect-[16/10] overflow-hidden rounded-lg bg-qn-code">
         <img src={src} alt="" className="size-full object-contain" onError={onImageError} />
       </span>
