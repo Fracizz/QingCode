@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Check, ChevronRight, Circle, CircleDot, ListChecks } from 'lucide-react'
 import { planProgress, t, type PlanView } from '@qn/codex-client'
 import { cn } from '../lib/cn'
+import { Collapse } from './Collapse'
 import { LoadingIcon } from './LoadingIcon'
 
 /** 当前会话最新的计划 / TODO 清单，默认收起只显示进度与当前步骤。 */
@@ -31,26 +32,24 @@ export function PlanPanel({ plan, running, contentWidthClassName = 'max-w-3xl' }
           <span className="min-w-0 flex-1 truncate text-qn-text">{!expanded && (current?.step ?? t('全部完成'))}</span>
           <ChevronRight size={14} className={cn('shrink-0 transition-transform', expanded && 'rotate-90')} aria-hidden />
         </button>
-        {expanded && (
-          <>
-            {plan.explanation && <p className="wrap-anywhere pt-1 text-qn-muted">{plan.explanation}</p>}
-            <ol className="qn-scroll mt-1 max-h-40 space-y-0.5 overflow-y-auto">
-              {plan.steps.map((item, index) => (
-                <li key={index} className="flex items-start gap-1.5 py-0.5">
-                  <span className="mt-0.5 shrink-0" role="img"
-                    aria-label={item.status === 'completed' ? t('已完成') : item.status === 'inProgress' ? t('进行中') : t('未开始')}>
-                    {item.status === 'completed' ? <Check size={13} className="text-qn-ok" />
-                      : item.status === 'inProgress' ? (running ? <LoadingIcon size={13} /> : <CircleDot size={13} className="text-qn-brand" />)
-                        : <Circle size={13} className="text-qn-dim" />}
-                  </span>
-                  <span className={cn('min-w-0 wrap-anywhere', item.status === 'completed' ? 'text-qn-muted line-through' : 'text-qn-text')}>
-                    {item.step}
-                  </span>
-                </li>
-              ))}
-            </ol>
-          </>
-        )}
+        <Collapse open={expanded}>
+          {plan.explanation && <p className="wrap-anywhere pt-1 text-qn-muted">{plan.explanation}</p>}
+          <ol className="qn-scroll mt-1 max-h-40 space-y-0.5 overflow-y-auto">
+            {plan.steps.map((item, index) => (
+              <li key={index} className="flex items-start gap-1.5 py-0.5">
+                <span className="mt-0.5 shrink-0" role="img"
+                  aria-label={item.status === 'completed' ? t('已完成') : item.status === 'inProgress' ? t('进行中') : t('未开始')}>
+                  {item.status === 'completed' ? <Check size={13} className="text-qn-ok" />
+                    : item.status === 'inProgress' ? (running ? <LoadingIcon size={13} /> : <CircleDot size={13} className="text-qn-brand" />)
+                      : <Circle size={13} className="text-qn-dim" />}
+                </span>
+                <span className={cn('min-w-0 wrap-anywhere', item.status === 'completed' ? 'text-qn-muted line-through' : 'text-qn-text')}>
+                  {item.step}
+                </span>
+              </li>
+            ))}
+          </ol>
+        </Collapse>
       </section>
     </div>
   )

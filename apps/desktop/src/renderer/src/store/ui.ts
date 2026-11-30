@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { clampSidebarWidth, parseLayoutPrefs, type ChatWidth, type LayoutPrefs } from '../lib/layout'
+import { transitionLayout } from '../lib/viewTransition'
 
 const LAYOUT_KEY = 'qn-layout'
 
@@ -48,11 +49,11 @@ export const useUi = create<UiState>((set, get) => ({
     saveLayout(get())
   },
 
-  toggleSidebar: () => {
+  toggleSidebar: () => transitionLayout('layout', () => {
     const sidebarCollapsed = !get().sidebarCollapsed
     set({ sidebarCollapsed, threadListReveal: null })
     saveLayout(get())
-  },
+  }),
 
   revealThreadList: (threadListReveal) => {
     const wasCollapsed = get().sidebarCollapsed

@@ -150,6 +150,30 @@
   --qn-project-detail-font-size: max(10px, calc(var(--qn-project-font-size) - 1px));
   --qn-session-font-size: 14px;
   --qn-session-detail-font-size: max(10px, calc(var(--qn-session-font-size) - 1px));
+  /*
+   * 动效档位（两端一致，见 docs/design/ui-shell.md §8）：时长与曲线取值同手机版 shell.css。
+   * hover 只用于悬停进入，离开用 short，底色淡出得慢一点更柔和。
+   */
+  --qn-motion-hover: 80ms;
+  --qn-motion-short: 150ms;
+  --qn-motion-medium: 260ms;
+  --qn-motion-long: 380ms;
+  --qn-motion-page: 300ms;
+  --qn-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --qn-ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --qn-ease-emphasized: cubic-bezier(0.05, 0.7, 0.1, 1);
+  /* 面板、侧栏等大位移：起步平缓、尾段长减速，不回弹。 */
+  --qn-ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
+  /* 小元素（按钮回弹、浮层展开）：约 4% 过冲后回落。 */
+  --qn-ease-spring: linear(0, 0.009, 0.035 2.1%, 0.141 4.4%, 0.723 15.5%, 0.938 20.7%, 1.017 25.1%, 1.043 28.6%, 1.04 32.4%, 1.017 39.5%, 0.999 46.7%, 0.996 55.6%, 1);
+  --qn-press-scale: 0.97;
+}
+
+/* 减少动效：去掉缩放与位移，颜色淡入淡出保留（不属于运动）。 */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --qn-press-scale: 1;
+  }
 }
 
 /*
@@ -319,6 +343,23 @@ button:disabled {
   opacity: 0.55;
 }
 
+/*
+ * 可点元素统一颜色过渡，避免悬停底色硬切。放在 base 层，调用处的 transition-* 工具类仍可覆盖。
+ * 键盘逐项移动的列表、菜单和树保持即时高亮，否则方向键连按时高亮会拖尾。
+ */
+@layer base {
+  :where(button, [role="button"], [role="tab"], a[href], summary):not(:where([role="option"], [role^="menuitem"], [role="treeitem"]), :where([role="listbox"], [role="menu"], [role="tree"]) *) {
+    --qn-tint-duration: var(--qn-motion-short);
+    transition-property: color, background-color, border-color, box-shadow, opacity;
+    transition-duration: var(--qn-tint-duration);
+    transition-timing-function: var(--qn-ease-out);
+  }
+
+  :where(button, [role="button"], [role="tab"], a[href], summary):hover {
+    --qn-tint-duration: var(--qn-motion-hover);
+  }
+}
+
 /* 组件类放进 components 层：调用处的 Tailwind 工具类（px-2、text-[12px] 等）才能覆盖它们。 */
 @layer components {
   :where(button, input, textarea, select, a[href], summary, [tabindex]):focus-visible {
@@ -407,7 +448,7 @@ button:disabled {
     font-size: 14px;
     line-height: 20px;
     outline: none;
-    transition: border-color 120ms ease;
+    transition: border-color var(--qn-motion-short) var(--qn-ease-out);
   }
 
   html[data-density="compact"] .qn-input {
@@ -474,6 +515,26 @@ button:disabled {
   .qn-button-subtle:active:not(:disabled) {
     background: color-mix(in srgb, var(--color-qn-active), var(--color-qn-fg) 12%);
   }
+
+  /*
+   * 按钮按下缩到 0.97、松手弹簧回弹（同手机版 .qn-button）。整行可点的列表行只变底色，不缩放。
+   * 用独立的 scale 属性，不覆盖 transform 定位，也不和浮层的 transform 动画互相抵消。
+   */
+  :where(.qn-press, .qn-button, .qn-button-subtle, .qn-composer-control) {
+    transition-property: color, background-color, border-color, box-shadow, opacity, scale;
+    transition-duration: var(--qn-tint-duration, var(--qn-motion-short)), var(--qn-tint-duration, var(--qn-motion-short)),
+      var(--qn-tint-duration, var(--qn-motion-short)), var(--qn-tint-duration, var(--qn-motion-short)),
+      var(--qn-tint-duration, var(--qn-motion-short)), var(--qn-motion-medium);
+    transition-timing-function: var(--qn-ease-out), var(--qn-ease-out), var(--qn-ease-out), var(--qn-ease-out),
+      var(--qn-ease-out), var(--qn-ease-spring);
+  }
+
+  :where(.qn-press, .qn-button, .qn-button-subtle, .qn-composer-control):active:not(:disabled, [aria-disabled="true"]) {
+    scale: var(--qn-press-scale);
+    transition-duration: var(--qn-motion-short);
+    transition-timing-function: var(--qn-ease-emphasized);
+  }
+
 
   @media (forced-colors: active) {
     .qn-button-subtle,
@@ -653,19 +714,25 @@ button:disabled {
   }
 }
 
+/* 非 Radix 浮层（Toast、斜杠菜单、划词工具条、命令面板）出现：淡入同时从锚点方向轻微放大回弹。 */
 .qn-pop {
-  animation: qn-pop 140ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation:
+    qn-fade-in var(--qn-motion-short) var(--qn-ease-out) both,
+    qn-pop var(--qn-motion-medium) var(--qn-ease-spring) both;
   transform-origin: top center;
+}
+
+/* 用独立的 scale/translate 属性，不覆盖调用处用 transform 做的定位。 */
+/* 浮层在锚点上方时（输入框上方的候选列表）从下沿长出。 */
+.qn-pop.qn-pop-above {
+  --qn-pop-shift: 4px;
+  transform-origin: bottom center;
 }
 
 @keyframes qn-pop {
   from {
-    opacity: 0;
-    transform: translateY(-4px) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
+    translate: 0 var(--qn-pop-shift, -4px);
+    scale: 0.96;
   }
 }
 
@@ -921,20 +988,27 @@ body.qn-resizing webview {
 
 /* ---------- Radix 浮层动效（读 data-state / data-side） ---------- */
 
+/*
+ * 遮罩只淡入淡出；对话框淡入并从 0.96 弹簧放大，关闭时快速缩回淡出。
+ * 菜单、弹出面板、下拉选择从触发点长出：原点取 Radix 计算的 --radix-popper-transform-origin，
+ * 打开 0.95 → 1 弹簧放大，关闭 100ms 缩回淡出。提示只淡入并轻微放大，连续悬停切换（instant-open）不播动画。
+ */
 .qn-overlay[data-state="open"] {
-  animation: qn-fade-in 160ms ease-out both;
+  animation: qn-fade-in var(--qn-motion-medium) var(--qn-ease-out) both;
 }
 
 .qn-overlay[data-state="closed"] {
-  animation: qn-fade-out 120ms ease-in both;
+  animation: qn-fade-out var(--qn-motion-short) var(--qn-ease-exit) both;
 }
 
 .qn-dialog[data-state="open"] {
-  animation: qn-dialog-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation:
+    qn-fade-in var(--qn-motion-short) var(--qn-ease-out) both,
+    qn-dialog-in var(--qn-motion-long) var(--qn-ease-spring) both;
 }
 
 .qn-dialog[data-state="closed"] {
-  animation: qn-fade-out 120ms ease-in both;
+  animation: qn-shrink-out var(--qn-motion-short) var(--qn-ease-exit) both;
 }
 
 @supports (position-area: top span-left) {
@@ -954,17 +1028,24 @@ body.qn-resizing webview {
   }
 }
 
-.qn-float[data-state="open"],
-.qn-float[data-state="delayed-open"] {
-  animation: qn-pop 140ms cubic-bezier(0.22, 1, 0.36, 1) both;
+.qn-float {
+  transform-origin: var(--radix-popper-transform-origin, top center);
 }
 
-.qn-float[data-side="top"] {
-  transform-origin: bottom center;
+.qn-float[data-state="open"] {
+  animation:
+    qn-fade-in var(--qn-motion-short) var(--qn-ease-out) both,
+    qn-float-in var(--qn-motion-medium) var(--qn-ease-spring) both;
+}
+
+.qn-float[data-state="delayed-open"] {
+  animation:
+    qn-fade-in var(--qn-motion-short) var(--qn-ease-out) both,
+    qn-tip-in var(--qn-motion-short) var(--qn-ease-out) both;
 }
 
 .qn-float[data-state="closed"] {
-  animation: qn-fade-out 100ms ease-in both;
+  animation: qn-shrink-out 100ms var(--qn-ease-exit) both;
 }
 
 @keyframes qn-fade-in {
@@ -979,17 +1060,229 @@ body.qn-resizing webview {
   }
 }
 
+@keyframes qn-shrink-out {
+  to {
+    opacity: 0;
+    scale: 0.97;
+  }
+}
+
 @keyframes qn-dialog-in {
   from {
+    translate: 0 8px;
+    scale: 0.96;
+  }
+}
+
+@keyframes qn-float-in {
+  from {
+    scale: 0.95;
+  }
+}
+
+@keyframes qn-tip-in {
+  from {
+    scale: 0.98;
+  }
+}
+
+/* 复选框勾选：对勾从中心弹出。 */
+.qn-check-indicator[data-state="checked"] {
+  animation: qn-check-in var(--qn-motion-medium) var(--qn-ease-spring) both;
+}
+
+@keyframes qn-check-in {
+  from {
     opacity: 0;
-    transform: translateY(8px) scale(0.98);
+    scale: 0.5;
+  }
+}
+
+/* 命令面板等用 qn-pop 的 Radix 对话框，关闭时同样缩回淡出，否则内容会先于遮罩消失。 */
+.qn-pop[data-state="closed"] {
+  animation: qn-shrink-out var(--qn-motion-short) var(--qn-ease-exit) both;
+}
+
+/* 后出现的悬浮按钮（回到底部）：只用 scale，不和定位用的 translate 工具类冲突。 */
+.qn-appear {
+  animation:
+    qn-fade-in var(--qn-motion-short) var(--qn-ease-out) both,
+    qn-float-in var(--qn-motion-medium) var(--qn-ease-spring) both;
+}
+
+/* ---------- 展开收起 ---------- */
+
+/* 原生 <details>：内容槽高度在 0 与 auto 之间过渡，收起时 content-visibility 延后到过渡结束再隐藏。 */
+.qn-details {
+  interpolate-size: allow-keywords;
+}
+
+.qn-details::details-content {
+  block-size: 0;
+  opacity: 0;
+  overflow: clip;
+  overflow-clip-margin: 4px;
+  transition:
+    block-size var(--qn-motion-medium) var(--qn-ease-sheet),
+    opacity var(--qn-motion-short) var(--qn-ease-out),
+    content-visibility var(--qn-motion-medium) allow-discrete;
+}
+
+.qn-details[open]::details-content {
+  block-size: auto;
+  opacity: 1;
+}
+
+/* components/Collapse.tsx：首次挂载不过渡，open 变化后才带 qn-collapse-animate。 */
+.qn-collapse {
+  interpolate-size: allow-keywords;
+}
+
+.qn-collapse[data-open="false"] {
+  height: 0;
+  opacity: 0;
+}
+
+.qn-collapse-animate {
+  overflow: clip;
+  overflow-clip-margin: 4px;
+  transition:
+    height var(--qn-motion-medium) var(--qn-ease-sheet),
+    opacity var(--qn-motion-short) var(--qn-ease-out);
+}
+
+@starting-style {
+  .qn-collapse-animate[data-open="true"] {
+    height: 0;
+    opacity: 0;
+  }
+}
+
+/* ---------- 布局转场（lib/viewTransition.ts） ---------- */
+
+/*
+ * 只在转场期间给分区命名（<html data-qn-vt>），平时不产生额外的层叠上下文。
+ * layout：侧栏、停靠栏、对话/文件视图切换。侧栏从左、停靠栏从右滑入滑出，主区跟随改变宽度；
+ * 主区截图按原尺寸居中裁切，不随宽度拉伸文字。
+ * settings-*：仿 iOS 导航栈，设置页从右侧推入、工作区向左退后变暗；返回时反向。
+ */
+html[data-qn-vt] .qn-vt-titlebar { view-transition-name: qn-titlebar; }
+html[data-qn-vt="layout"] .qn-vt-sidebar { view-transition-name: qn-sidebar; }
+html[data-qn-vt="layout"] .qn-vt-main { view-transition-name: qn-main; }
+html[data-qn-vt="layout"] .qn-vt-dock { view-transition-name: qn-dock; }
+html[data-qn-vt^="settings"] .qn-vt-workspace { view-transition-name: qn-workspace; }
+html[data-qn-vt^="settings"] .qn-vt-settings { view-transition-name: qn-settings; }
+
+::view-transition-group(*) {
+  animation-duration: var(--qn-motion-medium);
+  animation-timing-function: var(--qn-ease-sheet);
+}
+
+::view-transition-old(root),
+::view-transition-new(root),
+::view-transition-old(qn-titlebar),
+::view-transition-new(qn-titlebar) {
+  animation-duration: var(--qn-motion-short);
+}
+
+::view-transition-image-pair(qn-main),
+::view-transition-image-pair(qn-dock) {
+  overflow: clip;
+}
+
+::view-transition-old(qn-main),
+::view-transition-new(qn-main),
+::view-transition-old(qn-dock),
+::view-transition-new(qn-dock) {
+  width: 100%;
+  height: 100%;
+  object-fit: none;
+  object-position: center;
+}
+
+::view-transition-new(qn-sidebar):only-child {
+  animation: qn-vt-from-left var(--qn-motion-medium) var(--qn-ease-sheet) both;
+}
+
+::view-transition-old(qn-sidebar):only-child {
+  animation: qn-vt-to-left var(--qn-motion-medium) var(--qn-ease-sheet) both;
+}
+
+::view-transition-new(qn-dock):only-child {
+  animation: qn-vt-from-right var(--qn-motion-medium) var(--qn-ease-sheet) both;
+}
+
+::view-transition-old(qn-dock):only-child {
+  animation: qn-vt-to-right var(--qn-motion-medium) var(--qn-ease-sheet) both;
+}
+
+html[data-qn-vt="settings-open"]::view-transition-new(qn-settings),
+html[data-qn-vt="settings-close"]::view-transition-new(qn-workspace) {
+  animation: var(--qn-motion-page) var(--qn-ease-sheet) both;
+  animation-name: qn-fade-in, qn-vt-push-from-right;
+}
+
+html[data-qn-vt="settings-close"]::view-transition-new(qn-workspace) {
+  animation-name: qn-fade-in, qn-vt-back-from-left;
+}
+
+html[data-qn-vt="settings-open"]::view-transition-old(qn-workspace) {
+  animation: qn-vt-recede var(--qn-motion-page) var(--qn-ease-sheet) both;
+}
+
+html[data-qn-vt="settings-close"]::view-transition-old(qn-settings) {
+  animation: qn-vt-push-to-right var(--qn-motion-page) var(--qn-ease-sheet) both;
+}
+
+@keyframes qn-vt-from-left {
+  from { translate: -100% 0; }
+}
+
+@keyframes qn-vt-to-left {
+  to { translate: -100% 0; }
+}
+
+@keyframes qn-vt-from-right {
+  from { translate: 100% 0; }
+}
+
+@keyframes qn-vt-to-right {
+  to { translate: 100% 0; }
+}
+
+@keyframes qn-vt-push-from-right {
+  from { translate: 48px 0; }
+}
+
+@keyframes qn-vt-push-to-right {
+  to { opacity: 0; translate: 48px 0; }
+}
+
+@keyframes qn-vt-back-from-left {
+  from { translate: -24px 0; }
+}
+
+@keyframes qn-vt-recede {
+  to { opacity: 0; translate: -24px 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qn-appear,
+  .qn-pop[data-state="closed"] {
+    animation: none;
+  }
+
+  .qn-details::details-content,
+  .qn-collapse-animate {
+    transition: none;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .qn-overlay,
   .qn-dialog,
-  .qn-float {
+  .qn-float,
+  .qn-check-indicator {
     animation: none !important;
   }
 }

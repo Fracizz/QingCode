@@ -523,7 +523,7 @@ function DiscoveryPanel({
         </div>
       )}
       {(result?.warnings.length ?? 0) > 0 && (
-        <details className="text-ui-xs text-qn-dim">
+        <details className="qn-details text-ui-xs text-qn-dim">
           <summary>{t('{count} 条提示', { count: result!.warnings.length })}</summary>
           <ul className="mt-1 list-disc pl-4">
             {result!.warnings.map((warning, index) => (
