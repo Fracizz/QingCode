@@ -17,6 +17,75 @@ import { openWorkspaceThread, showWorkspaceProject, startWorkspaceObserver, useW
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
 describe('模拟网关全链路', () => {
+  it.each(['codex', 'claude', 'pi'] as const)('%s 首条消息先于建会话显示，回显合并，提交出错时保留草稿', async (agent) => {
+    const gateway = createGateway()
+    setGateway(gateway)
+    const state = useApp.getState
+    const conn = {
+      id: 'optimistic-send', name: '电脑', host: '192.168.1.2', port: 38500,
+      fp: MOCK_FP, token: 'mock-token', desktopName: '电脑', createdAt: 0,
+    }
+    const controller = new EventStreamController(gateway, () => conn, {
+      onEvent: state().handleGatewayEvent,
+      onOpen: () => useApp.setState({ eventsConnected: true }),
+      onClose: () => useApp.setState({ eventsConnected: false }),
+    })
+    let releaseStart!: () => void
+    const startGate = new Promise<void>((resolve) => { releaseStart = resolve })
+    let rejectTurn = false
+    const invoke = gateway.rpc.bind(gateway)
+    const rpc = vi.spyOn(gateway, 'rpc').mockImplementation(async (...args) => {
+      const [, method, params] = args
+      const request = params as { method?: string; params?: { agent?: string }; msg?: { method?: string } } | undefined
+      if (method === 'server.req' && request?.method === 'codex.open' && request.params?.agent === 'pi') {
+        return { initialize: null, lastSeq: 0 }
+      }
+      if (request?.msg?.method === 'thread/start') await startGate
+      if (request?.msg?.method === 'turn/start' && rejectTurn) {
+        throw Object.assign(new Error('连接中断'), { code: 'network' })
+      }
+      return invoke(...args)
+    })
+    const view = () => state().sessions[sessionKey('local', agent)]?.state.threads[state().selectedThreadId ?? '']
+    const users = () => view()?.items.filter((item) => item.kind === 'user')
+    try {
+      useApp.setState({ connections: [...state().connections, conn] })
+      await state().activate(conn.id)
+      controller.start()
+      await vi.waitFor(() => expect(state().eventsConnected).toBe(true))
+      await state().selectTarget('local')
+      await state().selectProject('p-local')
+      useApp.setState({ page: 'chat', selectedAgent: agent, selectedThreadId: null })
+      const png = 'data:image/png;base64,QUJD'
+      const sending = state().send('第一条', [{ type: 'image', url: png }])
+      const key = draftKey(conn.id, 'local', 'p-local', agent, null, conn.fp)
+      const preview = state().sendPreviews[key]
+      expect(preview).toMatchObject({ text: '第一条', pending: true, images: [png] })
+      expect(state().selectedThreadId).toBeNull()
+
+      releaseStart()
+      await expect(sending).resolves.toBe(true)
+      await vi.waitFor(() => expect(view()?.status).toBe('idle'))
+      expect(state().sendPreviews).toEqual({})
+      expect(users()).toMatchObject([{ id: preview?.id, text: '第一条', images: [png] }])
+      expect(users()?.[0]).not.toHaveProperty('pending')
+
+      rejectTurn = true
+      state().setDraftText('第二条')
+      await expect(state().send('第二条')).resolves.toBe(false)
+      expect(state().draftText).toBe('第二条')
+      expect(users()).toMatchObject([
+        { id: preview?.id, text: '第一条' },
+        { text: '第二条', sendError: 'unconfirmed' },
+      ])
+    } finally {
+      releaseStart()
+      controller.stop()
+      rpc.mockRestore()
+      await state().removeConnection(conn.id)
+    }
+  })
+
   it('连续编辑只写一次最新草稿，离开对话立即补写', async () => {
     const gateway = createGateway()
     setGateway(gateway)

@@ -345,6 +345,10 @@ export class TargetManager {
     return this.requestManagement(id, 'agent.restart', params, '请通过本机或 SSH 连接重启 Agent')
   }
 
+  reloadMcp(id: string, params: unknown): Promise<unknown> {
+    return this.requestManagement(id, 'codex.mcpReload', params, '请通过本机或 SSH 连接重新加载 MCP 配置')
+  }
+
   private async requestManagement(id: string, method: string, params: unknown, forbidden: string): Promise<unknown> {
     const session = this.sessions.get(id)
     if (!session?.link) throw new RouterError('not_connected', '请先连接目标')

@@ -27,6 +27,18 @@ function handle(msg) {
     return
   }
   if (msg.method === 'initialized') return
+  if (msg.method === 'plugin/installed') {
+    write({ id: msg.id, result: {
+      marketplaces: [{
+        name: 'configured', path: '/fixture/private-marketplace.json', plugins: [{
+          id: 'notes@configured', name: 'notes', localVersion: '1.0.0', installed: true, enabled: false,
+          source: { type: 'git', url: 'https://user:fixture-secret@example.test/notes' },
+        }, { id: 'suggestion@configured', name: 'suggestion', installed: false }],
+      }],
+      marketplaceLoadErrors: [{ message: 'fixture-secret' }],
+    } })
+    return
+  }
   // 测试 codex 退出：hang 故意不响应，exit 主动结束进程。
   if (msg.method === 'fake/hang') return
   if (msg.method === 'fake/exit') {

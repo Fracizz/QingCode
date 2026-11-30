@@ -124,7 +124,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
                         type="button"
                         role="option"
                         aria-selected={selected}
-                        className={`qn-row px-3 py-2 active:bg-qn-raised ${selected ? 'bg-qn-accent/10' : ''}`}
+                        className="qn-row px-3 py-2 active:bg-qn-raised focus-visible:outline-offset-[-2px]"
                         onClick={() => setPrefs(targetId, agent, pickModel(models, prefs, model.model))}
                       >
                         <span className={`min-w-0 flex-1 truncate text-[15px] ${selected ? 'font-medium' : ''}`}>{translateMessage(model.displayName)}</span>
@@ -157,7 +157,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
                     })}
                   </div>
                   {selection.effort && effortHint(selection.effort) && (
-                    <p className="qn-hint">{effortHint(selection.effort)}</p>
+                    <p className="qn-hint text-qn-muted">{effortHint(selection.effort)}</p>
                   )}
                 </div>
               )}
@@ -173,7 +173,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
                       </button>
                     ))}
                   </div>
-                  {speedDescription && <p className="qn-hint">{speedDescription}</p>}
+                  {speedDescription && <p className="qn-hint text-qn-muted">{speedDescription}</p>}
                 </div>
               )}
             </div>

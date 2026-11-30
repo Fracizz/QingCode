@@ -1,7 +1,7 @@
 import { t } from '@qn/codex-client'
 import type { CodexTransport, RequestId } from '@qn/codex-client'
 import type { AgentKind, BackendEvents } from '../../../shared/backendApi'
-import { call, on } from './backend'
+import { BackendCallError, call, on } from './backend'
 import { friendlyError, jsonRpcErrorCode } from './errors'
 import { DEFAULT_AGENT, isAgentKind } from './agents'
 
@@ -133,6 +133,7 @@ export class BackendCodexTransport implements CodexTransport {
         error: {
           code: jsonRpcErrorCode(err),
           message: friendlyError(err, t('发送 Agent 消息失败')),
+          ...(err instanceof BackendCallError ? { data: { code: err.code } } : {}),
         },
       },
       null,

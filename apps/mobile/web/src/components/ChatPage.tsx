@@ -11,7 +11,7 @@ import { useMobilePreferences } from '../mobilePreferences'
 import { chatPathUntrusted, currentCwd, displayedAccessMode, selectedAccessMode, selectedAccessPreference, selectedCompactionBlockedReason, selectedCompactionStarting, selectedPlanReturn, selectedQueuedSends, useApp } from '../store'
 import { activeConnection } from '../store/chatState'
 import { chatTimeline, replyPhase } from '../chatGroups'
-import { friendlyError } from '../state'
+import { draftKey, friendlyError } from '../state'
 import { changeThreadPreference, threadPreferenceKey, useWorkspacePreferences } from '../workspace'
 import { AccessModePicker, NoApprovalNotice } from './AccessModePicker'
 import { ChatTranscript } from './ChatTranscript'
@@ -154,7 +154,14 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const [chatFont] = useState(readChatFont)
   const [selection, setSelection] = useState<{ key: string; text: string } | null>(null)
   const view = selectedThreadId ? session?.state.threads[selectedThreadId] : undefined
-  const items = view?.items ?? NO_ITEMS
+  const previewKey = activeId && selectedTargetId
+    ? draftKey(activeId, selectedTargetId, selectedProjectId, selectedAgent, selectedThreadId, fingerprint ?? null)
+    : null
+  const preview = useApp((s) => previewKey ? s.sendPreviews[previewKey] : undefined)
+  const items = useMemo(() => {
+    const entries = view?.items ?? NO_ITEMS
+    return preview && !entries.some((item) => item.id === preview.id) ? [...entries, preview] : entries
+  }, [view?.items, preview])
   const subagents = useMemo(() => collectSubagents(items, selectedThreadId ?? undefined, session?.state.threads),
     [items, selectedThreadId, session?.state.threads])
   const approvals = view?.pendingApprovals ?? []
@@ -560,9 +567,9 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
           promptSuggestion={availablePromptSuggestion(view, eventsConnected, queuedCount > 0, approvals.length > 0)}
           draftKey={chatKey}
           onChangeText={setDraftText}
-          onSend={async (text, images, mode) => {
-            const sent = await send(text, images, false, mode)
-            if (sent) jumpToLatest()
+          onSend={(text, images, mode) => {
+            const sent = send(text, images, false, mode)
+            jumpToLatest()
             return sent
           }}
           onInterrupt={() => void stopTurn()}

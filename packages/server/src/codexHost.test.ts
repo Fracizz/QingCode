@@ -11,6 +11,10 @@ const fakeCodex = JSON.stringify([process.execPath, '-e', `
     const { id, method, params } = JSON.parse(line);
     if (!id) return;
     if (method === 'initialize') return send({ id, result: { fakeHome: process.env.CODEX_HOME } });
+    if (method === 'plugin/installed') return send({ id, error: {
+      code: -32600, message: 'Invalid request: unknown variant plugin/installed',
+    } });
+    if (method === 'config/mcpServer/reload') return send({ id, result: {} });
     if (method === 'thread/resume' && params.historySize) {
       const history = (params.ascii ? 'a' : '历史😀').repeat(params.historySize);
       const bytes = Buffer.from(JSON.stringify({ id, result: { thread: { id: params.threadId, history } } }) + '\\n');
@@ -92,6 +96,19 @@ describe('codex 退出原因', () => {
     expect(describeCodexExit(1, null)).toBe('codex app-server 已退出（退出码 1）')
     expect(describeCodexExit(null, null)).toBe('codex app-server 已退出')
   })
+})
+
+it('旧 Codex 遇到未知插件方法时返回可降级的安全错误', async () => {
+  const { host, messages } = harness()
+  try {
+    await host.open({ codexPath: fakeCodex })
+    await expect(host.listInstalledPlugins(undefined)).rejects.toMatchObject({
+      code: 'agent_method_unsupported', message: '当前 Codex 版本不支持此操作',
+    })
+    expect(messages).toEqual([])
+  } finally {
+    host.shutdown()
+  }
 })
 
 describe('Codex 历史回包', () => {
@@ -234,4 +251,25 @@ describe('Agent 配置目录', () => {
       vi.unstubAllEnvs()
     }
   })
+})
+
+it('经管理入口重载 MCP 配置，活动轮次和不同配置目录都会拦截', async () => {
+  const { host, request } = harness()
+  const current = path.resolve('mcp-test-config')
+  try {
+    await expect(host.reloadMcp(undefined)).rejects.toMatchObject({ code: 'agent_unavailable' })
+    await host.open({ codexPath: fakeCodex, codexHome: current })
+    await expect(request('raw-reload', 'config/mcpServer/reload')).resolves.toMatchObject({ error: { data: 'forbidden' } })
+    expect(() => host.reloadMcp(path.resolve('other-config'))).toThrowError(expect.objectContaining({ code: 'config_dir_busy' }))
+    const starting = request('pending-turn', 'turn/start', { threadId: 'thread', input: [], replyFirst: true })
+    expect(() => host.reloadMcp(current)).toThrowError(expect.objectContaining({ code: 'agent_busy' }))
+    await starting
+    expect(() => host.reloadMcp(current)).toThrowError(expect.objectContaining({ code: 'agent_busy' }))
+    await request('finish', 'turn/interrupt', { turnId: 'reply-first' })
+    const reload = host.reloadMcp(current)
+    expect(host.reloadMcp(current)).toBe(reload)
+    await expect(reload).resolves.toEqual({})
+  } finally {
+    host.shutdown()
+  }
 })

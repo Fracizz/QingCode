@@ -1,0 +1,52 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { expect, it, vi } from 'vitest'
+import type { RgPluginInfo, RgPluginStatus } from '@qn/protocol'
+import { LOCAL_TARGET } from '../../../../shared/backendApi'
+import { TooltipProvider } from '../../components/primitives'
+import { call } from '../../lib/backend'
+import { useTargets } from '../../store/targets'
+import { PluginsSection } from './PluginsSection'
+
+vi.mock('../../lib/backend', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../lib/backend')>(),
+  call: vi.fn(),
+}))
+
+it('分别展示实际搜索引擎、托管版与缓存包，确认替换后刷新目标状态', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const previousTargets = useTargets.getState()
+  useTargets.setState({ targets: [LOCAL_TARGET], selectedId: 'local', states: { local: { id: 'local', state: 'ready' } } })
+  const previous: RgPluginInfo = { platform: 'linux-x64', version: '13.0.0', sha256: '0'.repeat(64) }
+  const candidate: RgPluginInfo = { ...previous, version: '14.0.0', sha256: '1'.repeat(64) }
+  const installed: RgPluginStatus = { platform: 'linux-x64', source: 'system', version: '15.0.0', installed: previous }
+  const updated = { ...installed, installed: candidate }
+  const request = vi.mocked(call)
+  request.mockResolvedValueOnce([candidate]).mockResolvedValueOnce(installed)
+    .mockResolvedValueOnce(updated).mockResolvedValueOnce(updated)
+
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    await act(() => root.render(<TooltipProvider><PluginsSection visible={(id) => id === 'ripgrep'} /></TooltipProvider>))
+    expect(Array.from(host.querySelectorAll('dd'), (entry) => entry.textContent)).toEqual(['系统 rg 15.0.0', '13.0.0', '14.0.0'])
+    const replace = Array.from(host.querySelectorAll('button')).find((button) => button.textContent === '替换托管版')!
+    await act(() => replace.click())
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.textContent).toContain('本机')
+    expect(dialog.textContent).toContain('当前托管版本 13.0.0，离线包版本 14.0.0')
+    const confirm = Array.from(dialog.querySelectorAll('button')).find((button) => button.textContent === '替换')!
+    await act(() => confirm.click())
+    expect(request).toHaveBeenNthCalledWith(3, 'plugins.install', { id: 'local', info: candidate })
+    expect(request).toHaveBeenNthCalledWith(4, 'plugins.status', { id: 'local' })
+    expect(Array.from(host.querySelectorAll('dd'), (entry) => entry.textContent)).toEqual(['系统 rg 15.0.0', '14.0.0', '14.0.0'])
+    expect(host.textContent).not.toContain('替换托管版')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useTargets.setState(previousTargets, true)
+    request.mockReset()
+    vi.unstubAllGlobals()
+  }
+})

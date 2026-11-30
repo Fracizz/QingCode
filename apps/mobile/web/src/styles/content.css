@@ -325,6 +325,11 @@
   outline-offset: 2px;
 }
 
+/* WebView 点按文本字段时也可能匹配 focus-visible，点按只显示编辑光标。 */
+:where(:root[data-qn-pointer-focus]) :is(input:not([type="checkbox"], [type="radio"]), textarea):focus {
+  outline: none;
+}
+
 :where(button, input, textarea, summary) {
   touch-action: manipulation;
 }

@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Check, Copy, FileText, ImageIcon, Pencil, Play, RotateCcw } from 'lucide-react'
+import { Check, CircleAlert, Copy, FileText, ImageIcon, Pencil, Play, RotateCcw } from 'lucide-react'
 import { attachmentReferenceText, attachmentTextPattern, embeddedImageName, formatSkillText, getLocale, splitComposerTokens, t,
   userFileReferences, type ItemView, type UserInput } from '@qn/codex-client'
 import { isAbsolutePath, joinPath } from '../features/files/fileLinks'
@@ -146,13 +146,17 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
           {editNote && <div className="px-1 text-ui-sm text-qn-muted">{editNote}</div>}
           {editFailed && <div role="status" className="px-1 text-ui-sm text-qn-warn">{t('发送失败，修改已保留')}</div>}
           <div className="mt-2 flex flex-wrap justify-end gap-1.5 text-ui-sm">
-            {/* 两个按钮同为 1px 边框，保证高度一致；取消用描边样式与主按钮区分。 */}
-            <button type="button" disabled={saving} className="rounded-md border border-qn-outline px-2.5 py-1 text-qn-text hover:border-qn-outline-hover hover:bg-qn-hover disabled:opacity-40" onClick={() => setEdit(null)}>{t('取消')}</button>
-            <button type="submit" disabled={!canSave || saving} className="rounded-md border border-transparent bg-qn-text px-2.5 py-1 text-qn-bg disabled:opacity-40">{saving ? t('提交中…') : t('重新发送')}</button>
+            <button type="button" disabled={saving} className="qn-button-subtle rounded-md px-2.5 py-1 text-ui-sm disabled:opacity-40"
+              onClick={() => setEdit(null)}>{t('取消')}</button>
+            <button type="submit" disabled={!canSave || saving}
+              className="qn-button rounded-md bg-qn-text px-2.5 py-1 text-ui-sm text-qn-bg hover:bg-qn-text/90 disabled:opacity-40">
+              {saving ? t('提交中…') : t('重新发送')}
+            </button>
           </div>
         </form>
       ) : body.trim() && (
-        <div className="max-w-[80%] whitespace-pre-wrap wrap-anywhere rounded-lg bg-qn-bubble px-4 py-2.5 font-(family-name:--qn-chat-font-family) text-[length:var(--qn-chat-font-size,15px)] leading-[1.7] text-qn-text">
+        <div className={cn('max-w-[80%] whitespace-pre-wrap wrap-anywhere rounded-lg bg-qn-bubble px-4 py-2.5 font-(family-name:--qn-chat-font-family) text-[length:var(--qn-chat-font-size,15px)] leading-[1.7] text-qn-text',
+          item.sendError && 'ring-1 ring-inset ring-qn-danger/60')}>
           {bodyParts.map(({ text, kind }, index) => {
             if (kind === 'skill') {
               const name = text.slice(1)
@@ -179,6 +183,12 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
             return text
           })}
         </div>
+      )}
+      {item.sendError && (
+        <span role="status" className="flex items-center gap-1.5 text-ui-sm text-qn-danger">
+          <CircleAlert size={14} aria-hidden />
+          {item.sendError === 'unconfirmed' ? t('消息送达未确认') : t('发送失败')}
+        </span>
       )}
       {edit === null && (timestamp || parsed.text.trim() || onEdit || onRewind || continueAction) && (
         <div className="flex h-6 items-center gap-1 text-ui-sm text-qn-muted">

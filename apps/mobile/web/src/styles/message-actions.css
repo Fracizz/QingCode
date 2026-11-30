@@ -119,9 +119,10 @@
 
 .qn-model-sheet-body:focus-visible { outline-offset: -2px; }
 
+:where(:root[data-qn-pointer-focus]) .qn-model-sheet-body:focus { outline: none; }
+
 .qn-model-sheet-footer {
   flex-shrink: 0;
-  border-top: 1px solid var(--color-qn-border);
   padding-bottom: var(--qn-overlay-bottom-padding);
 }
 

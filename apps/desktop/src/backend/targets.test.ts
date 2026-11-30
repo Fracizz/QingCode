@@ -80,7 +80,7 @@ describe('retryDelay', () => {
 })
 
 describe('TargetManager', () => {
-  it.each(['plugins.rgRemove', 'agent.restart'] as const)('SSH 加速目标的 %s 使用临时 SSH 通道，保留现有直连链路', async (method) => {
+  it.each(['plugins.rgRemove', 'agent.restart', 'codex.mcpReload'] as const)('SSH 加速目标的 %s 使用临时 SSH 通道，保留现有直连链路', async (method) => {
     const direct = Object.assign(new FakeLink(), { viaDirect: true as const })
     const ssh = new FakeLink()
     const createSsh = vi.fn(async (_context: SshLinkContext) => ssh)
@@ -95,10 +95,14 @@ describe('TargetManager', () => {
     } as const
     try {
       await manager.connect(target, { password: 'session-password' })
-      const result = method === 'agent.restart'
-        ? manager.restartAgent(target.id, { agent: 'pi' })
-        : manager.manageRg(target.id, method)
+      const action = {
+        'plugins.rgRemove': () => manager.manageRg(target.id, 'plugins.rgRemove'),
+        'agent.restart': () => manager.restartAgent(target.id, { agent: 'pi' }),
+        'codex.mcpReload': () => manager.reloadMcp(target.id, { codexHome: '/target/codex' }),
+      }[method]
+      const result = action()
       await expect(result).resolves.toMatchObject({ method })
+      if (method === 'codex.mcpReload') expect(ssh.requests).toEqual([{ method, params: { codexHome: '/target/codex' } }])
       expect(createSsh).toHaveBeenCalledOnce()
       expect(createSsh.mock.calls[0]?.[0].credentials.password).toBe('session-password')
       expect(ssh.closed).toBe(true)

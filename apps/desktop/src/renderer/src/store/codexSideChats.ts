@@ -1,4 +1,4 @@
-import { loadRecentThreadHistory, loadThread, openThreadHistory, startThread, t } from '@qn/codex-client'
+import { loadRecentThreadHistory, loadThread, openThreadHistory, startThread, t, userItemFromInput } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
 import { friendlyError } from '../lib/errors'
 import { sessionKey } from '../lib/agents'
@@ -137,7 +137,9 @@ export function createCodexSideChats({ get, set }: CodexStore, {
         changingParentThreads.has(pendingSendKey(parentAddress(side)))) return
       const message = buildAnnotatedMessage(side.annotations, text)
       if (!message) return
-      patchSide(key, { busy: true, error: null })
+      const initialSend = side.threadId ? undefined : userItemFromInput(globalThis.crypto.randomUUID(),
+        [{ type: 'text', text: message.trim(), text_elements: [] }])
+      patchSide(key, { busy: true, error: null, initialSend })
       const { targetId, agent } = side
       try {
         let threadId = side.threadId
@@ -146,8 +148,13 @@ export function createCodexSideChats({ get, set }: CodexStore, {
           patchSide(key, { threadId })
         }
         if (get().sending) throw new Error(t('正在提交另一条消息，请稍后重试'))
-        if (get().sideChats[key]?.expired) return
-        const sent = await get().send(message, { targetId, agent, threadId, sideKey: key, mode })
+        if (get().sideChats[key]?.expired) {
+          patchSide(key, { initialSend: initialSend && { ...initialSend, sendError: 'failed' } })
+          return
+        }
+        const sending = get().send(message, { targetId, agent, threadId, sideKey: key, mode })
+        patchSide(key, { initialSend: undefined })
+        const sent = await sending
         const latest = get().sideChats[key]
         if (sent && latest) {
           const sentAnnotations = new Set(side.annotations.map((annotation) => annotation.id))
@@ -158,7 +165,10 @@ export function createCodexSideChats({ get, set }: CodexStore, {
           })
         }
       } catch (err) {
-        patchSide(key, { error: friendlyError(err, t('侧聊发送失败')) })
+        patchSide(key, {
+          error: friendlyError(err, t('侧聊发送失败')),
+          initialSend: initialSend && { ...initialSend, sendError: 'failed' },
+        })
       } finally {
         patchSide(key, { busy: false })
       }

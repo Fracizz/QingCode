@@ -1,4 +1,5 @@
 import {
+  ACCOUNT_USAGE_MIN_INTERVAL_MS,
   applyRateLimitsUpdate,
   claudeQuotaBlocked,
   codexQuotaBlocked,
@@ -28,8 +29,6 @@ import { friendlyError, isRecord, makeId, parseStoredRecord, parseTargets } from
 import type { AgentSession, AppState } from '../store'
 import type { Connection } from '../types'
 import { activeConnection } from './chatState'
-
-const ACCOUNT_USAGE_MIN_INTERVAL_MS = 60_000
 
 export type RateLimitEntry = {
   snapshot: RateLimitSnapshot | null

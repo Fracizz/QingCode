@@ -110,12 +110,13 @@ it('MCP 状态只从运行中的 query 读取，不返回服务配置', async ()
     request(h, 'send', 'turn/start', { threadId, input: [{ type: 'text', text: '检查 MCP' }] })
     await response(h, 'send')
     const status = vi.fn(async () => [{
-      name: 'catalog', status: 'connected' as const, tools: [{ name: 'find' }], source: 'project',
+      name: 'catalog', status: 'connected' as const,
+      tools: [{ name: 'find', description: 'private metadata' }], source: 'project',
     }])
     h.queries[0]!.mcpServerStatus = status
     request(h, 'after', 'qingcode/mcp/status', { threadId })
     expect((await response(h, 'after')).result).toEqual({
-      available: true, servers: [{ name: 'catalog', status: 'connected', toolCount: 1 }],
+      available: true, servers: [{ name: 'catalog', status: 'connected', toolCount: 1, toolNames: ['find'] }],
     })
     expect(status).toHaveBeenCalledOnce()
     expect(h.queries).toHaveLength(1)

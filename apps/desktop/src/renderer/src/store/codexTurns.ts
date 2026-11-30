@@ -57,6 +57,7 @@ export function createCodexTurns({ get }: CodexStore, {
 
   async function startTurn(
     session: TargetSession, threadId: string, input: UserInput[], overrides: TurnOverrides, pendingUser: PendingUser,
+    onSubmit?: () => void,
   ) {
     const quotaCheck = useRateLimits.getState().confirmExpiredQuota(session.targetId, session.agent)
     if (quotaCheck) await quotaCheck
@@ -90,6 +91,8 @@ export function createCodexTurns({ get }: CodexStore, {
       const confirmed = confirmedModelConfig(sent, overrides, config)
       const modelNote = turnModelNote(session.agent, models, view, confirmed ?? {}, clientUserMessageId,
         (config) => triggerLabel(resolveSelection(models, { ...EMPTY_PREFS, model: config.model, effort: config.effort })))
+      addPendingUser(session.key, threadId, pendingUser)
+      onSubmit?.()
       const { turn } = access
         ? await session.rpc.request('turn/start', {
           threadId, input: adaptedInput, ...overrides, ...access, clientUserMessageId,

@@ -228,8 +228,8 @@ export function MainHeader({ subagents }: { subagents?: ReactNode }) {
           <span className="min-w-0 break-words">{feedback.message}</span>
         </div>
       )}
-      {mcpRpc && threadId && actionKey === mcpOpen && <McpStatusDialog key={actionKey} threadId={threadId} agent={agent}
-        rpc={mcpRpc} onClose={() => setMcpOpen(null)} />}
+      {mcpRpc && targetId && threadId && actionKey === mcpOpen && <McpStatusDialog key={actionKey} targetId={targetId}
+        threadId={threadId} agent={agent} rpc={mcpRpc} onClose={() => setMcpOpen(null)} />}
     </div>
   )
 }

@@ -114,4 +114,4 @@ export type {
 } from './schedule'
 
 export { MAX_RG_BINARY_BYTES, RG_PLUGIN_PLATFORMS, isRgPluginPlatform, isRgPluginVersion, parseRgPluginInfo } from './plugins'
-export type { PluginMethods, RgPluginInfo, RgPluginPlatform, RgPluginStatus } from './plugins'
+export type { CodexPluginInventory, PluginMethods, RgPluginInfo, RgPluginPlatform, RgPluginStatus } from './plugins'

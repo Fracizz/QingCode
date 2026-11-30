@@ -30,6 +30,7 @@
 | [T42](tasks/T42-offline-tool-plugins.md) | 离线工具插件管理（ripgrep） | 已实现；待多平台安装与发布验收 |
 | [T44](tasks/T44-idle-quota.md) | 桌面和手机按 Agent 活动自动读额度 | 待真机验收 |
 | [T45](tasks/T45-mobile-web.md) | iPhone Safari 手机网页版与登录 | 待实机验收局域网 HTTP 登录、键盘、换网和添加到主屏幕 |
+| [T46](tasks/T46-mcp-and-plugins.md) | MCP 会话详情、Codex 插件清单和离线工具状态 | 已实现；待多平台实机验收 |
 | 应用内更新 | Windows 与 Android 检查 GitHub 和已配置的 Gitee 镜像，显示双语升级说明，下载并验证平台安装包 | 待发布源与覆盖安装实机验收 |
 
 ## 3. 后续方向

@@ -363,6 +363,8 @@ describe('手机网关纯逻辑', () => {
       'agent.probe',
       'agent.restart',
       'direct.reload',
+      'codex.mcpReload',
+      'plugins.codexInstalled',
     ]) {
       expect(checkRpcWhitelist('server.req', { targetId: 'local', method })).toMatchObject({
         ok: false,
@@ -397,6 +399,10 @@ describe('手机网关纯逻辑', () => {
     // 文件回滚只在电脑上提供，试运行也不放行；新增的扩展方法默认拒绝。
     for (const method of ['qingcode/files/rewind', 'qingcode/anything']) {
       expect(send(method, { threadId: 't', turnId: 'u', dryRun: true })).toMatchObject({ ok: false, code: 'forbidden' })
+    }
+    for (const method of ['config/mcpServer/reload', 'plugin/installed']) {
+      expect(checkRpcWhitelist('codex.send', { targetId: 'local', agent: 'codex', msg: { id: 'c2', method } }))
+        .toMatchObject({ ok: false, code: 'forbidden' })
     }
     expect(send('thread/read', { threadId: 't' }).ok).toBe(true)
   })

@@ -109,7 +109,7 @@ export function SchedulePanel({ targetId, cwd }: { targetId?: string; cwd?: stri
   const trustedProjects = projects.filter(({ trusted }) => trusted)
 
   return <section className="flex min-h-0 flex-1 flex-col" aria-label={t('定时任务')}>
-    <div className="flex items-center gap-2 border-b border-qn-border px-3 py-2">
+    <div className="flex items-center gap-2 px-3 pt-3">
       <Select aria-label={t('项目')} value={selected?.id ?? ''} onValueChange={setSelectedId}
         options={projects.map(projectOption)} placeholder={t('选择项目')} disabled={!projects.length}
         className="min-w-0 flex-1" />
@@ -171,8 +171,8 @@ function ProjectSchedules({ project }: { project: ScheduleProject }) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex justify-end border-b border-qn-border px-3 py-1">
-        <IconButton label={t('刷新')} onClick={refresh}><RotateCw size={14} /></IconButton>
+      <div className="flex justify-end px-3 py-1">
+        <IconButton size="sm" label={t('刷新')} onClick={refresh}><RotateCw size={14} /></IconButton>
       </div>
       <div className="qn-scroll min-h-0 flex-1 overflow-auto px-3 py-2 text-ui">
         {error && <p role="alert" className="py-2 text-qn-danger">{error}</p>}
@@ -185,7 +185,7 @@ function ProjectSchedules({ project }: { project: ScheduleProject }) {
           const { rateLimitedUntil } = task
           const rateLimited = rateLimitedUntil !== null && rateLimitedUntil > now
           return (
-            <article key={task.id} className="space-y-2 border-b border-qn-border py-3 first:pt-1">
+            <article key={task.id} className="mb-3 space-y-2 rounded-xl bg-qn-card p-3 shadow-[var(--qn-card-shadow)] last:mb-0">
               <div className="flex flex-wrap items-start justify-between gap-1">
                 <h3 className="min-w-0 wrap-anywhere font-medium text-qn-text">{task.name}</h3>
                 <span className="text-ui-sm text-qn-muted">
@@ -469,8 +469,8 @@ function HistoryDialog({ project, task, close }: {
     {error && <p role="alert" className="text-qn-danger">{error}</p>}
     {!data && !error && <p className="text-qn-muted">{t('正在加载定时任务…')}</p>}
     {data?.length === 0 && <p className="text-qn-muted">{t('暂无运行记录')}</p>}
-    <ul className="divide-y divide-qn-border">
-      {data?.map((run: ScheduleRun) => <li key={run.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+    {data && data.length > 0 && <ul className="divide-y divide-qn-card-divider rounded-xl bg-qn-card px-3 shadow-[var(--qn-card-shadow)]">
+      {data.map((run: ScheduleRun) => <li key={run.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
         <div>
           <p className="text-qn-text">{statuses[run.status]}</p>
           <p className="text-qn-muted">
@@ -481,6 +481,6 @@ function HistoryDialog({ project, task, close }: {
         {run.threadId && <button type="button" className="qn-button-subtle inline-flex items-center gap-1.5"
           onClick={() => openRun(run.threadId!, run.agent)}><CalendarClock size={14} />{t('打开对话')}</button>}
       </li>)}
-    </ul>
+    </ul>}
   </Modal>
 }

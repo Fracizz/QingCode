@@ -43,10 +43,13 @@ export function userItemFromInput(id: string, input: UserInput[]): Extract<ItemV
         break
     }
   }
+  const text = texts.join('\n')
+  const replies = parseAsyncQuestionReply(text)
   const view: Extract<ItemView, { kind: 'user' }> = {
     kind: 'user',
     id,
-    text: texts.join('\n'),
+    text: replies ? formatAsyncQuestionReplies(replies) : text,
+    ...(replies ? { answeredQuestionIds: replies.map(({ questionItemId }) => questionItemId) } : {}),
     pending: true,
   }
   if (images.length > 0) view.images = images
@@ -60,7 +63,7 @@ export function userItemFromInput(id: string, input: UserInput[]): Extract<ItemV
 /** 旧回显可能带附件说明，引导按内容匹配，普通消息保留按顺序替换的兼容行为。 */
 function pendingUserIndex(items: ItemView[], echo: Extract<ItemView, { kind: 'user' }>): number {
   const indices = items.flatMap((item, index) =>
-    item.kind === 'user' && item.pending === true && !item.clientId ? [index] : [],
+    item.kind === 'user' && item.pending === true && !item.sendError && !item.clientId ? [index] : [],
   )
   if (indices.length === 0) return -1
   const matched = indices.find((index) => {
@@ -110,7 +113,8 @@ export function replaceItem(
   if (!existing || candidate === existing) return items
   const next = items.slice()
   // 轮次归属和位置以 Agent 消费输入时的事件为准。
-  if (existing.kind === 'user' && existing.pendingSteer && candidate.kind === 'user' && !candidate.pending) {
+  if (existing.kind === 'user' && candidate.kind === 'user' && !candidate.pending &&
+    (existing.pendingSteer || (existing.sendError && candidate.steering))) {
     next.splice(index, 1)
     return [...next, candidate]
   }

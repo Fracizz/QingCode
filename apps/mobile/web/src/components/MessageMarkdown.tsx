@@ -2,7 +2,7 @@ import { Image } from 'lucide-react'
 import { createContext, memo, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { sandboxImagePath, SANDBOX_SCHEME, splitMarkdownBlocks, t } from '@qn/codex-client'
+import { parseVisualizeReference, sandboxImagePath, SANDBOX_SCHEME, splitMarkdownBlocks, t } from '@qn/codex-client'
 import { allowLocalUrl, isImagePath, parseFileHref, resolvePath, segmentPaths, type FileLocation } from '../fileLinks'
 import { ImagePreviewGroup, ImageThumbnail } from './ImageThumbnail'
 import { Badge, Button } from './ui'
@@ -155,9 +155,30 @@ function markdownComponents(actions: FileActions | null, streaming: boolean): Co
 const remarkPlugins = [remarkGfm]
 
 /** 单块 Markdown：memo 后文本和组件不变就跳过重新解析。 */
-const MarkdownBlock = memo(function MarkdownBlock({ text, components }: { text: string; components: Components }) {
+const MarkdownBlock = memo(function MarkdownBlock({ text, components, actions }: {
+  text: string
+  components: Components
+  actions: FileActions | null
+}) {
+  const blockComponents = useMemo<Components>(() => {
+    if (!text.includes('\uE200visualize\uE202')) return components
+    return {
+      ...components,
+      p: ({ children, node }) => {
+        // 使用段落的原始范围，避免 Markdown 把文件名中的下划线等字符拆开。
+        const start = node?.position?.start.offset
+        const end = node?.position?.end.offset
+        const reference = start !== undefined && end !== undefined ? parseVisualizeReference(text.slice(start, end)) : null
+        if (!reference) return <p>{children}</p>
+        const label = reference.title ? t('查看预览：{name}', { name: reference.title }) : t('查看预览')
+        return <p>{actions
+          ? <PathLink onOpen={() => actions.openFile({ path: reference.path })}>{label}</PathLink>
+          : label}</p>
+      },
+    }
+  }, [actions, components, text])
   return (
-    <ReactMarkdown remarkPlugins={remarkPlugins} components={components} urlTransform={urlTransform}>
+    <ReactMarkdown remarkPlugins={remarkPlugins} components={blockComponents} urlTransform={urlTransform}>
       {text}
     </ReactMarkdown>
   )
@@ -173,8 +194,8 @@ export const Markdown = memo(function Markdown({ text, streaming }: { text: stri
   const blocks = useMemo(() => streaming ? splitMarkdownBlocks(text) : null, [streaming, text])
   return (
     <ImagePreviewGroup>
-      {blocks ? blocks.map((block, index) => <MarkdownBlock key={index} text={block} components={components} />)
-        : <MarkdownBlock text={text} components={components} />}
+      {blocks ? blocks.map((block, index) => <MarkdownBlock key={index} text={block} components={components} actions={actions} />)
+        : <MarkdownBlock text={text} components={components} actions={actions} />}
     </ImagePreviewGroup>
   )
 })

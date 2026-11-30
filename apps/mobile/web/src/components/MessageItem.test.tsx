@@ -11,6 +11,24 @@ const toggle = (summary: HTMLElement) => act(async () => {
   await new Promise<void>((resolve) => setTimeout(resolve, 0))
 })
 
+it('提交失败后在同一条用户气泡下显示状态，确认送达后清掉标记', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const message = { kind: 'user' as const, id: 'local-id', text: '保留这条消息' }
+  try {
+    await act(() => root.render(<MessageItem item={{ ...message, pending: true, sendError: 'failed' }} />))
+    expect(host.querySelector('.qn-user-bubble[data-send-error="failed"]')?.textContent).toBe(message.text)
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('发送失败')
+    await act(() => root.render(<MessageItem item={message} />))
+    expect(host.querySelector('.qn-user-bubble')?.textContent).toBe(message.text)
+    expect(host.querySelector('[role="status"]')).toBeNull()
+  } finally {
+    await act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
 it('沙箱图片在回复完成后加载，旧链接可预览，失败时保留替代文本', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.createElement('div')
@@ -38,6 +56,35 @@ it('沙箱图片在回复完成后加载，旧链接可预览，失败时保留�
     expect(host.textContent).toContain('目录外 · 无法加载图片')
     await act(() => preview.dispatchEvent(new Event('error')))
     expect(host.textContent).toContain('侧栏 · 无法加载图片')
+  } finally {
+    await act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
+it('历史回复里的可视化引用可打开项目 HTML，代码块和非法引用保留原文', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const openFile = vi.fn()
+  const path = '/repo/feature_a_b 预览.html'
+  const reference = (value: string) => `\uE200visualize\uE202${JSON.stringify({ path: value, title: '手机和平板' })}\uE201`
+  const fragment = reference(path)
+  const markdown = ['前文', fragment, '```text\n' + fragment + '\n```', reference('https://example.invalid/test.html')].join('\n\n')
+  try {
+    await act(() => root.render(
+      <FileActionsContext.Provider value={{ cwd: '/repo', openFile, openDiff: vi.fn() }}>
+        <MessageItem item={{ kind: 'agent', id: 'reply', text: markdown, streaming: false }} />
+      </FileActionsContext.Provider>,
+    ))
+    const links = [...host.querySelectorAll<HTMLElement>('[role="link"]')]
+      .filter((link) => link.textContent === '查看预览：手机和平板')
+    expect(links).toHaveLength(1)
+    expect(host.querySelector('pre')?.textContent).toContain(fragment)
+    expect(host.textContent).toContain('https://example.invalid/test.html')
+    expect(openFile).not.toHaveBeenCalled()
+    await act(() => links[0]!.click())
+    expect(openFile).toHaveBeenCalledExactlyOnceWith({ path })
   } finally {
     await act(() => root.unmount())
     vi.unstubAllGlobals()

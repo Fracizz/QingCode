@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { addEnglishMessages, getLocale, setLocale } from '../../protocol/src/i18n'
+import sharedEnglish from './i18n/shared.en'
 import { modelOverridesFor, modelSpeedOptions, parseModelPrefs, toModelOptions } from './modelSelection'
 import { confirmedModelConfig, historyModelPrefs, inheritedModelPrefs, matchModelOption, reconcileThreadPrefs, sameModelConfig, sentModelPrefs, turnModelNote, type ModelOptionLike } from './threadModel'
 
@@ -104,6 +106,34 @@ describe('会话模型配置', () => {
     expect(sentModelPrefs('codex', models, queued)).toEqual(prefs)
     const own = { ...prefs, serviceTier: 'priority', seen: { ...prefs, serviceTier: 'priority' } }
     expect(reconcileThreadPrefs('codex', models, own, prefs)?.serviceTier).toBe('ultrafast')
+  })
+
+  it('快速和超快的说明按界面语言显示，保留目录倍率及未知说明', () => {
+    const [model] = toModelOptions([{ model: 'sol', serviceTiers: [
+      { id: 'priority', name: 'Fast', description: '2x speed, increased usage' },
+      { id: 'ultrafast', name: 'Ultra Fast', description: '2.5× speed, increased usage.' },
+      { id: 'custom', name: 'Custom', description: 'Provider-defined speed' },
+    ] }])
+    const locale = getLocale()
+    addEnglishMessages(sharedEnglish)
+    try {
+      setLocale('zh')
+      expect(modelSpeedOptions('codex', model)).toEqual([
+        { id: null, label: '标准', description: '' },
+        { id: 'priority', label: '快速', description: '2 倍速度，用量增加' },
+        { id: 'ultrafast', label: '超快', description: '2.5 倍速度，用量增加' },
+        { id: 'custom', label: 'Custom', description: 'Provider-defined speed' },
+      ])
+      setLocale('en')
+      expect(modelSpeedOptions('codex', model)).toEqual([
+        { id: null, label: 'Standard', description: '' },
+        { id: 'priority', label: 'Fast', description: '2x speed, increased usage' },
+        { id: 'ultrafast', label: 'Ultrafast', description: '2.5× speed, increased usage.' },
+        { id: 'custom', label: 'Custom', description: 'Provider-defined speed' },
+      ])
+    } finally {
+      setLocale(locale)
+    }
   })
 
   it('换了模型或强度才生成提示，首轮或未显式指定模型时不提示', () => {

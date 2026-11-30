@@ -1,5 +1,10 @@
+import { formatTokens } from './contextUsage'
+import { getLocale, t } from '../../protocol/src/i18n'
+
 // Codex `account/usage/read` 的账号级 token 用量。协议类型把计数标成 bigint，
 // 但经 JSON 传输后实际是 number（极端情况下可能是字符串），这里统一归一成 number。
+
+export const ACCOUNT_USAGE_MIN_INTERVAL_MS = 60_000
 
 export type AccountUsageDay = { date: string; tokens: number }
 
@@ -58,4 +63,28 @@ export function recentUsageDays(usage: AccountUsage | null | undefined, days: nu
 
 export function sumUsageTokens(days: AccountUsageDay[]): number {
   return days.reduce((total, day) => total + day.tokens, 0)
+}
+
+export function accountUsageMetrics(usage: AccountUsage, days: AccountUsageDay[]) {
+  const metrics: Array<{ label: string; value: string; unit: string }> = []
+  if (usage.lifetimeTokens !== null) metrics.push({ label: t('累计'), value: formatTokens(usage.lifetimeTokens), unit: 'tokens' })
+  if (days.length > 0) metrics.push({ label: t('近 {days} 天', { days: days.length }), value: formatTokens(sumUsageTokens(days)), unit: 'tokens' })
+  if (usage.peakDailyTokens !== null) metrics.push({ label: t('单日峰值'), value: formatTokens(usage.peakDailyTokens), unit: 'tokens' })
+  if (usage.currentStreakDays !== null) {
+    metrics.push({
+      label: usage.longestStreakDays !== null ? t('连续使用（最长 {days} 天）', { days: usage.longestStreakDays }) : t('连续使用'),
+      value: String(usage.currentStreakDays),
+      unit: t('天'),
+    })
+  }
+  return metrics
+}
+
+export function formatUsageDay(date: string, style: 'date' | 'weekday' = 'date'): string {
+  const [year, month, day] = date.slice(0, 10).split('-').map(Number)
+  if (!year || !month || !day) return style === 'date' ? date : date.slice(5)
+  const value = new Date(year, month - 1, day)
+  const locale = getLocale() === 'en' ? 'en-US' : 'zh-CN'
+  if (style === 'weekday') return value.toLocaleDateString(locale, { weekday: 'narrow' })
+  return locale === 'en-US' ? value.toLocaleDateString(locale, { month: 'short', day: 'numeric' }) : `${month}/${day}`
 }

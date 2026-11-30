@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 import {
   t,
@@ -31,6 +31,7 @@ import { entryFor, type RateLimitEntry } from '../lib/rateLimitsEntry'
 import { agentLabel, DEFAULT_AGENT, sessionKey } from '../lib/agents'
 import { useCodex } from '../store/codex'
 import { quotaReadingKey, useRateLimits } from '../store/rateLimits'
+import { AccountUsageSummary } from './AccountUsageSummary'
 import { RefreshIcon } from './LoadingIcon'
 import { ProgressRing } from './ProgressRing'
 import { ResetCredits } from './ResetCredits'
@@ -66,8 +67,8 @@ function WindowRow({
 }) {
   const remaining = remainingQuotaPercent(value.usedPercent)
   return (
-    <div className="rounded-lg bg-qn-inset p-2">
-      <div className="flex items-center justify-between">
+    <div className="rounded-lg bg-qn-inset px-3 py-2">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-2">
         <span>{label}</span>
         <span className={`font-mono ${percentClass(value.usedPercent)}`}>
           {t('剩余 {percent}%', { percent: Math.round(remaining) })}
@@ -93,11 +94,13 @@ function Body({
   agent,
   entry,
   now,
+  popoverTitleId,
 }: {
   targetId: string
   agent: AgentKind
   entry: DisplayQuotaEntry | undefined
   now: number
+  popoverTitleId?: string
 }) {
   const snapshot = entry?.snapshot ?? null
   const liveClaude = claudeHasWindows(snapshot)
@@ -111,101 +114,129 @@ function Body({
   const opened = useCodex((state) => state.sessions[sessionKey(targetId, agent)]?.opened === true)
   const opening = useCodex((state) => state.sessions[sessionKey(targetId, agent)]?.opening === true)
   const refresh = useRateLimits((s) => s.refresh)
+  const refreshUsage = useRateLimits((s) => s.refreshAccountUsage)
+  const busy = entry?.loading === true || entry?.usageLoading === true || opening
+
+  useEffect(() => {
+    if (agent === 'codex' && opened && !opening) void refreshUsage(targetId)
+  }, [agent, opened, opening, refreshUsage, targetId])
 
   async function refreshManually() {
     if (agent === 'codex' && !opened && !await useCodex.getState().ensureOpen(targetId, agent)) return
-    await refresh(targetId, agent, 'manual')
+    await Promise.all([
+      refresh(targetId, agent, 'manual'),
+      agent === 'codex' ? refreshUsage(targetId, 'manual') : undefined,
+    ])
   }
 
   return (
-    <div className="qn-scroll max-h-[min(560px,calc(100vh-80px))] w-80 overflow-y-auto p-3 text-ui">
-      <div className="mb-2 flex items-center justify-between">
-        <span className="font-semibold">{`${agentLabel(agent)} ${t('额度')}`}</span>
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            className="qn-button-subtle flex items-center gap-1 px-2 py-1 text-ui-sm"
-            disabled={entry?.loading === true || opening || (agent === 'claude' && !opened)}
-            onClick={() => void refreshManually()}
-          >
-            <RefreshIcon size={12} loading={entry?.loading} /> {t('刷新')}
-          </button>
-        </div>
+    <div className="flex min-h-0 flex-col text-ui">
+      <div className={`flex shrink-0 items-center justify-between gap-2 ${popoverTitleId ? 'px-4 pb-2 pt-3' : 'mb-2'}`}>
+        <h2 id={popoverTitleId} className="font-semibold">
+          {agent === 'codex' ? t('Codex 用量') : `${agentLabel(agent)} ${t('额度')}`}
+        </h2>
+        <button
+          type="button"
+          className="qn-button-subtle flex shrink-0 items-center gap-1 px-2 py-1 text-ui-sm"
+          disabled={busy || (agent === 'claude' && !opened)}
+          onClick={() => void refreshManually()}
+        >
+          <RefreshIcon size={12} loading={busy} /> {t('刷新')}
+        </button>
       </div>
 
-      {agent === 'claude' ? (
-        <div className="space-y-2">
-          {liveClaude ? (
-            <>
-              {snapshot?.primary && <WindowRow label={t('5 小时')} value={snapshot.primary} now={now} />}
-              {snapshot?.secondary && <WindowRow label={t('每周')} value={snapshot.secondary} now={now} />}
-            </>
-          ) : (
-            <div className="rounded-lg bg-qn-inset p-2">
-              <div className="flex items-center justify-between">
-                <span>{t('额度状态')}</span>
-                <span className={percentClass(snapshot?.primary?.usedPercent ?? 0)}>
-                  {claudeRateLimitStatus(snapshot)}
-                </span>
+      <div className={popoverTitleId ? 'qn-scroll min-h-0 overflow-y-auto overscroll-contain px-4 pb-4' : undefined}>
+        {agent === 'claude' ? (
+          <div className="space-y-2">
+            {liveClaude ? (
+              <>
+                {snapshot?.primary && <WindowRow label={t('5 小时')} value={snapshot.primary} now={now} />}
+                {snapshot?.secondary && <WindowRow label={t('每周')} value={snapshot.secondary} now={now} />}
+              </>
+            ) : (
+              <div className="rounded-lg bg-qn-inset p-2">
+                <div className="flex items-center justify-between">
+                  <span>{t('额度状态')}</span>
+                  <span className={percentClass(snapshot?.primary?.usedPercent ?? 0)}>
+                    {claudeRateLimitStatus(snapshot)}
+                  </span>
+                </div>
+                {singleReset !== null && (
+                  <div className="mt-1.5 text-ui-sm text-qn-muted">
+                    {formatReset(singleReset, now)}
+                  </div>
+                )}
               </div>
-              {singleReset !== null && (
-                <div className="mt-1.5 text-ui-sm text-qn-muted">
-                  {formatReset(singleReset, now)}
+            )}
+            {source && <p className="text-ui-sm text-qn-muted">{source}</p>}
+            {entry?.error && <p className="text-ui-sm text-qn-danger">{accountReadErrorText(entry.error)}</p>}
+            <p className="text-ui-sm text-qn-muted">{time}</p>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <section className="space-y-2" aria-label={t('额度')}>
+              <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                <h3 className="font-semibold">{t('额度')}</h3>
+                <span className="text-ui-xs text-qn-muted">{time}</span>
+              </div>
+              {snapshot?.primary || snapshot?.secondary ? (
+                <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2">
+                  {snapshot.primary && (
+                    <WindowRow
+                      label={windowLabel(snapshot.primary.windowDurationMins ?? 300)}
+                      value={snapshot.primary}
+                      now={now}
+                    />
+                  )}
+                  {snapshot.secondary && (
+                    <WindowRow
+                      label={windowLabel(snapshot.secondary.windowDurationMins ?? 10080)}
+                      value={snapshot.secondary}
+                      now={now}
+                    />
+                  )}
+                </div>
+              ) : (
+                <div className="rounded-lg bg-qn-inset px-3 py-2 text-ui-sm text-qn-muted">
+                  {t('暂无额度数据')}
                 </div>
               )}
-            </div>
-          )}
-          {source && <p className="text-ui-sm text-qn-muted">{source}</p>}
-        </div>
-      ) : (
-        <>
-          {entry?.account && (
-            <div className="mb-2 space-y-0.5 rounded-lg bg-qn-inset p-2 text-ui-sm text-qn-muted">
-              <div>{t('套餐：{plan}', { plan: entry.account.planType ?? t('未知') })}</div>
-              {entry.account.email && <div className="truncate">{t('账号：{email}', { email: entry.account.email })}</div>}
-              {entry.account.workspaceName && (
-                <div className="truncate">{t('工作区：{name}', { name: entry.account.workspaceName })}</div>
-              )}
-            </div>
-          )}
 
-          {snapshot?.primary || snapshot?.secondary ? (
-            <div className="space-y-2">
-              {snapshot.primary && (
-                <WindowRow
-                  label={windowLabel(snapshot.primary.windowDurationMins ?? 300)}
-                  value={snapshot.primary}
-                  now={now}
-                />
+              {(snapshot?.rateLimitReachedType || snapshot?.spendControlReached === true) && (
+                <div className="mt-2 text-ui-sm text-qn-danger">
+                  {snapshot.rateLimitReachedType
+                    ? t('已达额度上限（{type}）', { type: snapshot.rateLimitReachedType })
+                    : t('已达额度上限')}
+                </div>
               )}
-              {snapshot.secondary && (
-                <WindowRow
-                  label={windowLabel(snapshot.secondary.windowDurationMins ?? 10080)}
-                  value={snapshot.secondary}
-                  now={now}
-                />
-              )}
-            </div>
-          ) : (
-            <div className="rounded-lg bg-qn-inset p-3 text-center text-qn-muted">
-              {t('暂无额度数据')}
-            </div>
-          )}
+              {entry?.error && <p className="text-ui-sm text-qn-danger">{accountReadErrorText(entry.error)}</p>}
+              <ResetCredits key={targetId} targetId={targetId} entry={entry} opened={opened} now={now} />
+            </section>
 
-          {(snapshot?.rateLimitReachedType || snapshot?.spendControlReached === true) && (
-            <div className="mt-2 text-ui-sm text-qn-danger">
-              {snapshot.rateLimitReachedType
-                ? t('已达额度上限（{type}）', { type: snapshot.rateLimitReachedType })
-                : t('已达额度上限')}
-            </div>
-          )}
-          <ResetCredits key={targetId} targetId={targetId} entry={entry} opened={opened} now={now} />
-        </>
-      )}
-      {entry?.error && <div className="mt-2 text-ui-sm text-qn-danger">{accountReadErrorText(entry.error)}</div>}
-
-      <div className="mt-3 flex items-center justify-between border-t border-qn-border pt-2 text-ui-sm text-qn-muted">
-        <span>{time}</span>
+            <AccountUsageSummary key={targetId} entry={entry} opened={opened} />
+            {entry?.account && (
+              <section className="space-y-2" aria-label={t('账号')}>
+                <h3 className="font-semibold">{t('账号')}</h3>
+                <dl className="divide-y divide-qn-border rounded-lg bg-qn-inset px-3 text-ui-sm">
+                  <div className="flex justify-between gap-3 py-2">
+                    <dt className="shrink-0 text-qn-muted">{t('账号')}</dt>
+                    <dd className="min-w-0 text-right wrap-anywhere">{entry.account.email ?? entry.account.type}</dd>
+                  </div>
+                  <div className="flex justify-between gap-3 py-2">
+                    <dt className="shrink-0 text-qn-muted">{t('套餐')}</dt>
+                    <dd className="min-w-0 text-right wrap-anywhere">{entry.account.planType ?? t('未知')}</dd>
+                  </div>
+                  {entry.account.workspaceName && (
+                    <div className="flex justify-between gap-3 py-2">
+                      <dt className="shrink-0 text-qn-muted">{t('工作区')}</dt>
+                      <dd className="min-w-0 text-right wrap-anywhere">{entry.account.workspaceName}</dd>
+                    </div>
+                  )}
+                </dl>
+              </section>
+            )}
+          </div>
+        )}
       </div>
     </div>
   )
@@ -231,6 +262,7 @@ export function RateLimitBadge({
   const entry = useQuotaEntry(targetId, agent)
   const [open, setOpen] = useState(false)
   const [now, setNow] = useState(() => Date.now())
+  const titleId = useId()
 
   useEffect(() => {
     if (!open) return
@@ -268,8 +300,9 @@ export function RateLimitBadge({
           <ChevronDown size={13} />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="end">
-        <Body targetId={targetId} agent={agent} entry={entry} now={now} />
+      <PopoverContent align="end" aria-labelledby={titleId}
+        className={`flex max-h-[min(600px,var(--radix-popover-content-available-height))] max-w-[calc(100vw-16px)] flex-col overflow-hidden ${agent === 'codex' ? 'w-[26rem]' : 'w-80'}`}>
+        <Body targetId={targetId} agent={agent} entry={entry} now={now} popoverTitleId={titleId} />
       </PopoverContent>
     </PopoverRoot>
   )

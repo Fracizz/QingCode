@@ -14,8 +14,7 @@
   --qn-edge: rgb(255 255 255 / 6%);
   --qn-elev-1: 0 1px 2px rgb(0 0 0 / 35%), 0 6px 18px rgb(0 0 0 / 18%);
   --qn-elev-3: 0 -8px 32px rgb(0 0 0 / 45%);
-  /* 深色系浮层与页面底只差一两档：黑色投影在暗底上几乎看不见，补一圈半透明亮描边勾出轮廓。 */
-  --qn-float-shadow: 0 0 0 0.5px rgb(255 255 255 / 9%), 0 1px 3px rgb(0 0 0 / 30%), 0 4px 16px rgb(0 0 0 / 32%);
+  --qn-float-shadow: 0 1px 3px rgb(0 0 0 / 30%), 0 4px 16px rgb(0 0 0 / 32%);
   --qn-float-radius: var(--radius-xl);
   --qn-composer-shadow: rgb(0 0 0 / 40%);
   --qn-composer-shadow-focus: rgb(0 0 0 / 52%);
@@ -118,7 +117,7 @@
   --qn-press: color-mix(in srgb, var(--color-qn-text) 5%, transparent);
   --qn-edge: color-mix(in srgb, var(--color-qn-text) 14%, transparent);
   /* 白色浮层叠在白底上：只靠大半径淡投影会糊成一片，补一圈发丝描边和贴边阴影勾出轮廓。 */
-  --qn-float-shadow: 0 0 0 0.5px rgb(0 0 0 / 9%), 0 1px 3px rgb(0 0 0 / 7%), 0 6px 20px rgb(0 0 0 / 11%);
+  --qn-float-shadow: 0 1px 3px rgb(0 0 0 / 7%), 0 6px 20px rgb(0 0 0 / 11%);
   --qn-composer-shadow: rgb(0 0 0 / 10%);
   --qn-composer-shadow-focus: rgb(0 0 0 / 16%);
 }
@@ -461,7 +460,8 @@ html[data-qn-browser] :is(.qn-input, .qn-textarea) {
 }
 
 :where(:root:not([data-qn-pointer-focus])) :is(.qn-input, .qn-textarea):focus-visible {
-  border-color: var(--color-qn-outline-hover);
+  outline: 2px solid var(--color-qn-outline-hover);
+  outline-offset: -2px;
 }
 
 .qn-input:disabled,

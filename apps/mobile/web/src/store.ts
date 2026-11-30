@@ -264,6 +264,7 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
   draftImages: readonly DraftImage[]
   approvalSubmitting: Record<string, boolean>
   sending: boolean
+  sendPreviews: Record<string, Extract<ItemView, { kind: 'user' }>>
   compactingThreads: Record<string, true>
   queuedSends: Record<string, QueuedSend[]>
   /** 已发出、等待 Agent 回显的引导消息，按 sendKey 分组，仅存内存。 */
@@ -1306,6 +1307,7 @@ export const useApp = create<AppState>((set, get, api) => {
     draftImages: noImages,
     approvalSubmitting: {},
     sending: false,
+    sendPreviews: {},
     compactingThreads: {},
     queuedSends: {},
     backgroundConnectionEnabled: true,

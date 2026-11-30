@@ -288,7 +288,7 @@ describe('聊天发送方式', () => {
     expect(await steer('不确定')).toBe(false)
     expect(methods()).toEqual(['turn/steer'])
     expect(pending()).toEqual([])
-    expect(userTexts()).toEqual([])
+    expect(view()?.items).toMatchObject([{ kind: 'user', text: '不确定', sendError: 'unconfirmed' }])
   })
 
   it('排队消息的引导被拒绝时原样留在队列，本轮结束后照常发送', async () => {

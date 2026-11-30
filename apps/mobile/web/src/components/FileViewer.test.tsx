@@ -49,6 +49,43 @@ it('Markdown 文件默认显示预览，可切到源码再切回', async () => {
   }
 })
 
+it('HTML 在禁用脚本的隔离框中预览，保留折叠和各布局，可切回完整源码', async () => {
+  const state = viewer('/repo/preview.html')
+  const html = `<style>summary { color: purple }</style><div class="viz-carousel">
+    <section data-variant="手机"><details open><summary>分支</summary>main</details></section>
+    <section data-variant="平板" hidden>右上角卡片</section></div>
+    <script>window.QnNative.postMessage('should not run')</script>
+    <meta http-equiv="refresh" content="0;url=https://example.invalid">
+    <link rel="preconnect" href="https://example.invalid">
+    <iframe srcdoc="<script>shouldNotRun()</script>"></iframe>
+    <img src="https://example.invalid/a.png" srcset="https://example.invalid/b.png" onerror="shouldNotRun()">
+    <img src="data:image/png;base64,AA==" alt="本地图">
+    <input type="file">
+    <a href="https://example.invalid" ping="https://example.invalid/ping" target="_top" onclick="shouldNotRun()">外链</a>`
+  const { host, root } = await mount({ ...state, file: { ...state.file!, content: html, size: html.length, length: html.length } })
+  try {
+    const iframe = host.querySelector('iframe')!
+    expect(iframe.getAttribute('sandbox')).toBe('')
+    const preview = new DOMParser().parseFromString(iframe.srcdoc, 'text/html')
+    expect(preview.querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute('content')).toContain("default-src 'none'")
+    expect(preview.querySelector('[data-variant="平板"]')?.hasAttribute('hidden')).toBe(false)
+    expect(preview.querySelector('details[open] summary')?.textContent).toBe('分支')
+    expect(preview.querySelector('body style')?.textContent).toContain('summary { color: purple }')
+    expect(preview.querySelector('img[alt="本地图"]')?.getAttribute('src')).toBe('data:image/png;base64,AA==')
+    expect(preview.querySelector('script, iframe, link, meta[http-equiv="refresh"], input, [srcset], [onclick], [onerror], [href], [ping]')).toBeNull()
+    expect(preview.querySelector('img[src^="http"]')).toBeNull()
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="查看源码"]')!.click())
+    expect(host.querySelector('iframe')).toBeNull()
+    expect(host.querySelector('.qn-code')?.textContent).toContain("window.QnNative.postMessage('should not run')")
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="HTML 预览"]')!.click())
+    expect(host.querySelector('iframe')).not.toBeNull()
+    await act(() => useApp.setState({ viewer: { ...state, file: { ...state.file!, truncated: true } } }))
+    expect(host.querySelector('iframe')).toBeNull()
+  } finally {
+    await act(() => root.unmount())
+  }
+})
+
 it('带行号打开 Markdown 时默认源码，非 Markdown 文件没有切换按钮', async () => {
   const { host, root } = await mount(viewer('/repo/README.md', 3))
   try {

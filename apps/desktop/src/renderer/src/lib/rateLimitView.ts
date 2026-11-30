@@ -15,9 +15,9 @@ export function notificationKind(msg: unknown): RateLimitNotificationKind {
 }
 
 export function severityTextClass(level: RateLimitSeverity): string {
-  if (level === 'danger') return 'border-qn-border-strong text-qn-quota-danger'
-  if (level === 'warn') return 'border-qn-border-strong text-qn-quota-warn'
-  return 'border-qn-border text-qn-muted'
+  if (level === 'danger') return 'text-qn-quota-danger'
+  if (level === 'warn') return 'text-qn-quota-warn'
+  return 'text-qn-muted'
 }
 
 export function severityBarClass(level: RateLimitSeverity): string {

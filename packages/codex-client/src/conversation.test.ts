@@ -15,6 +15,7 @@ import {
   interruptTurnIdOf,
   loadRecentThreadHistory,
   loadThread,
+  markOptimisticUserFailed,
   noteTurnConfig,
   moveOptimisticUsers,
   prependThreadHistory,
@@ -1016,7 +1017,7 @@ describe('乐观用户消息', () => {
     expect(threadOf(state).items.map((entry) => entry.id)).toEqual(['l1', 'u2'])
   })
 
-  it('发送失败时撤掉占位并清掉空草稿线程', () => {
+  it('转入队列或离开草稿时撤掉占位并清掉空草稿线程', () => {
     let state = addOptimisticUser(emptyState(), DRAFT_THREAD_ID, userItemFromInput('local-1', textInput('你好')))
     state = applyNotification(state, note('item/started', {
       threadId: 't1',
@@ -1026,6 +1027,25 @@ describe('乐观用户消息', () => {
     expect(state.threads[DRAFT_THREAD_ID]).toBeUndefined()
     expect(threadOf(state).items.map((item) => item.id)).toEqual(['a1'])
     expect(clearDraftThread(addOptimisticUser(emptyState(), DRAFT_THREAD_ID, userItemFromInput('l2', textInput('重试'))))).toEqual(emptyState())
+  })
+
+  it('送达未确认的气泡只由可关联的回显确认，不会吞掉下一条相同消息', () => {
+    const content = textInput('同一条正文')
+    let state = addOptimisticUser(emptyState(), 't1', userItemFromInput('request-1', content))
+    state = markOptimisticUserFailed(state, 't1', 'request-1', 'unconfirmed')
+    state = addOptimisticUser(state, 't1', userItemFromInput('request-2', content))
+    const receive = (raw: Params) => {
+      state = applyNotification(state, note('item/completed', { threadId: 't1', item: raw }))
+    }
+    receive(item('userMessage', 'legacy-echo', { content }))
+    expect(threadOf(state).items).toMatchObject([
+      { id: 'request-1', pending: true, sendError: 'unconfirmed' },
+      { id: 'legacy-echo' },
+    ])
+    receive(item('userMessage', 'late-echo', { content, clientId: 'request-1' }))
+    expect(threadOf(state).items).toHaveLength(2)
+    expect(threadOf(state).items[0]).not.toHaveProperty('sendError')
+    expect(threadOf(state).items[0]).not.toHaveProperty('pending')
   })
 })
 

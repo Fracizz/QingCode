@@ -1,17 +1,18 @@
-import { t } from '@qn/codex-client'
+import { isHtmlPath, t } from '@qn/codex-client'
 import { Code, Copy, Download, Eye } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { browserBuild } from '../browserGateway'
 import { copyWithFeedback } from '../clipboard'
 import { startProjectDownload } from '../downloads'
 import { basename, imageDataUrl, isImagePath } from '../fileLinks'
+import { htmlPreviewDocument } from '../htmlPreview'
 import { getWindowNativePort } from '../native'
 import { projectFileLocation } from '../projectApi'
 import { friendlyError } from '../state'
 import { useApp } from '../store'
 import { toast } from '../toast'
 import type { Project } from '../types'
-import { diffRows, formatBytes, isMarkdownPath, numberLines, parentDir, viewKind, type DiffRow } from '../viewer'
+import { diffRows, formatBytes, isMarkdownPath, MAX_HTML_PREVIEW_BYTES, numberLines, parentDir, viewKind, type DiffRow } from '../viewer'
 import { BrowserDownloadDialog } from './BrowserDownloadDialog'
 import { FileActionsContext, Markdown, type FileActions } from './MessageItem'
 import { Badge, Button, Header, Loading, LoadingIcon, Note } from './ui'
@@ -23,6 +24,11 @@ const DIFF_CLASS: Record<DiffRow['kind'], string> = {
   hunk: 'qn-diff-hunk',
   meta: 'qn-diff-meta',
   context: '',
+}
+
+function HtmlPreview({ content, title }: { content: string; title: string }) {
+  const srcDoc = useMemo(() => htmlPreviewDocument(content), [content])
+  return <iframe title={title} sandbox="" srcDoc={srcDoc} className="block min-h-0 w-full flex-1 border-0" />
 }
 
 function TextView({ content, line }: { content: string; line: number | null }) {
@@ -125,8 +131,11 @@ export function FileViewer() {
     : null
   const imageRequested = viewer.mode === 'file' && isImagePath(viewer.path)
   const markdown = viewer.mode === 'file' && kind === 'text' && isMarkdownPath(viewer.path)
-  // Markdown 默认预览；带行号跳转时默认源码，才能定位到目标行。
-  const preview = markdown && (!viewer.line) !== (flipped === viewKey)
+  const html = viewer.mode === 'file' && kind === 'text' && isHtmlPath(viewer.path) &&
+    !!file && !file.truncated && file.size <= MAX_HTML_PREVIEW_BYTES
+  // 带行号跳转时默认源码，预览只使用完整的 HTML 文件。
+  const preview = (markdown || html) && (!viewer.line) !== (flipped === viewKey)
+  const htmlPreview = preview && html
 
   return (
     <div className="qn-viewer" data-image={imageRequested || undefined}
@@ -141,9 +150,9 @@ export function FileViewer() {
               title={t('复制路径')} onClick={() => void copyWithFeedback(viewer.path, { success: t('已复制路径') })}>
               <Copy size={19} aria-hidden />
             </Button>
-            {markdown && (
+            {(markdown || html) && (
               <Button variant="ghost" className="qn-header-icon" aria-pressed={!preview}
-                aria-label={preview ? t('查看源码') : t('Markdown 预览')}
+                aria-label={preview ? t('查看源码') : html ? t('HTML 预览') : t('Markdown 预览')}
                 onClick={() => setFlipped(flipped === viewKey ? null : viewKey)}>
                 {preview ? <Code size={19} aria-hidden /> : <Eye size={19} aria-hidden />}
               </Button>
@@ -152,7 +161,7 @@ export function FileViewer() {
           </>
         )}
       />
-      <div className={`qn-body qn-scroll${kind === 'image' ? ' flex flex-col' : ''}`}>
+      <div className={`qn-body qn-scroll${kind === 'image' || htmlPreview ? ' flex flex-col' : ''}`}>
         {viewer.notice && <Note message={viewer.notice} tone="warn" />}
         {viewer.error && (viewer.mode === 'diff' ? <Note message={viewer.error} tone="warn" /> : (
           <Note
@@ -198,13 +207,14 @@ export function FileViewer() {
             {kind === 'binary' && (
               <Note message={t('这是二进制文件，无法以文本显示。')} />
             )}
-            {preview && (
+            {preview && markdown && (
               <FileActionsContext.Provider value={markdownActions}>
                 <div className="qn-markdown qn-markdown-file break-words text-sm">
                   <Markdown text={file.content} streaming={false} />
                 </div>
               </FileActionsContext.Provider>
             )}
+            {htmlPreview && <HtmlPreview content={file.content} title={title} />}
             {kind === 'text' && !preview && <TextView content={file.content} line={viewer.line} />}
             {kind === 'text' && file.truncated && (
               <div className="mt-3 flex items-center gap-2">

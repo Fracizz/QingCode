@@ -1108,7 +1108,7 @@ describe('发送时的乐观用户消息', () => {
     ])
   })
 
-  it('发送失败时撤回占位、复位 sending 并返回 false', async () => {
+  it('发送失败时保留带失败状态的气泡、复位 sending 并返回 false', async () => {
     callMock.mockImplementation(async (method: string, params?: CallParams) => {
       if (method === 'codex.send' && params?.msg?.method === 'turn/start') throw new Error('turn 失败')
       return fakeCall(method, params)
@@ -1116,11 +1116,32 @@ describe('发送时的乐观用户消息', () => {
     await expect(useCodex.getState().send('你好')).resolves.toBe(false)
     expect(useCodex.getState().sending).toBe(false)
     expect(useCodex.getState().sendingMessage).toBeNull()
-    expect(viewItems('t1').filter((item) => item.kind === 'user')).toEqual([])
+    expect(viewItems('t1').filter((item) => item.kind === 'user')).toMatchObject([
+      { kind: 'user', text: '你好', pending: true, sendError: 'failed' },
+    ])
   })
 })
 
 describe.each(['codex', 'claude', 'pi'] as const)('%s 侧边对话', (agent) => {
+  it('首次发送时在等待 Agent 启动之前显示消息，启动失败时保留气泡', async () => {
+    let failOpen!: (error: Error) => void
+    const opening = new Promise<never>((_, reject) => { failOpen = reject })
+    callMock.mockImplementation((method: string, params?: CallParams) =>
+      params?.method === 'codex.open' ? opening : fakeCall(method, params))
+    const store = useCodex.getState
+    useCodex.setState({ currentThreadId: 'parent', currentCwd: '/project', currentAgent: agent, sideChats: {} })
+    store().openSideChat()
+    store().setSideDraft('首条追问')
+    const side = () => store().sideChats[currentChatKey(store())]
+    const sending = store().sendSide('首条追问', 'queue')
+    expect(side()).toMatchObject({ threadId: null, initialSend: { text: '首条追问', pending: true } })
+    failOpen(new Error('无法启动 Agent'))
+    await sending
+    expect(side()).toMatchObject({
+      threadId: null, draft: '首条追问', busy: false, initialSend: { text: '首条追问', sendError: 'failed' },
+    })
+  })
+
   it('首次发送才开临时会话，切换主会话后能找回侧聊并独立结束', async () => {
     callMock.mockImplementation((method: string, params?: CallParams) =>
       params?.method === 'codex.open'

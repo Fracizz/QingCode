@@ -20,7 +20,7 @@ export function ScheduleTimeField({ value, onChange }: { value: string; onChange
       <label htmlFor={id} className="block">{t('运行时间')} <span aria-hidden="true">*</span></label>
       <PopoverRoot>
         <PopoverAnchor asChild>
-          <div className="qn-input flex items-center gap-2 focus-within:border-qn-outline-hover">
+          <div className="qn-input flex items-center gap-2">
             <input id={id} className="w-0 flex-1 bg-transparent p-0 tabular-nums focus-visible:outline-none placeholder:text-qn-dim"
               type="text" value={value} placeholder="HH:MM" pattern={timePattern} maxLength={5} required
               onChange={(event) => onChange(event.target.value)} />

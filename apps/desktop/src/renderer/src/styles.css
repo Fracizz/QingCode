@@ -485,6 +485,18 @@ button:disabled {
     border-color: var(--color-qn-outline-hover);
   }
 
+  .qn-input.qn-answer-field {
+    border-inline-width: 0;
+    border-top-width: 0;
+  }
+
+  /* 自由回答和复合字段的键盘焦点画在字段边界。 */
+  :where(:root:not([data-qn-pointer-focus])) .qn-answer-field:focus-visible,
+  :where(:root:not([data-qn-pointer-focus])) .qn-input:has(> input:focus-visible) {
+    outline: 2px solid var(--color-qn-outline-hover);
+    outline-offset: -2px;
+  }
+
   .qn-button {
     border-radius: var(--radius-lg);
     background: var(--color-qn-accent);
@@ -613,7 +625,8 @@ button:disabled {
     }
 
     .qn-segment > button:is([aria-pressed="true"], [aria-checked="true"]) {
-      border: 1px solid Highlight;
+      outline: 1px solid Highlight;
+      outline-offset: -1px;
     }
 
     .qn-segment > button:focus-visible {
@@ -1436,7 +1449,10 @@ html[data-qn-vt="settings-close"]::view-transition-old(qn-settings) {
   z-index: 2;
   border-radius: var(--radius-lg);
   background: var(--color-qn-panel);
-  box-shadow: 0 0 0 1px var(--color-qn-outline);
+  box-shadow: var(--qn-card-shadow);
+}
+@media (forced-colors: active) {
+  [data-sorting] > [data-dragging] { outline: 1px solid Highlight; }
 }
 @media (prefers-reduced-motion: no-preference) {
   [data-sorting] > [data-sort-row]:not([data-dragging]) { transition: transform 160ms ease; }

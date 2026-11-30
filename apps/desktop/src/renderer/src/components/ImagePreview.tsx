@@ -85,7 +85,7 @@ function ImagePreviewDialog({ images, index, copyable, onClose, onStep }: {
         event.stopPropagation()
         step(event.key === 'ArrowLeft' ? -1 : 1)
       }}>
-      <div className="qn-image-preview-panel flex max-h-full flex-col rounded-xl bg-qn-panel shadow-[var(--qn-shadow-dialog)] outline outline-qn-border" style={imageStyle}>
+      <div className="qn-image-preview-panel flex max-h-full flex-col rounded-xl bg-qn-panel shadow-[var(--qn-shadow-dialog)] forced-colors:border" style={imageStyle}>
         <header className="flex shrink-0 items-center gap-2.5 border-b border-qn-border px-3 py-1.5">
           <span className="grid size-7 shrink-0 place-items-center rounded-md bg-qn-segment-track text-qn-muted">
             <ImageIcon size={14} aria-hidden />

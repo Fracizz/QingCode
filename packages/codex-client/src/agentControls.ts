@@ -5,6 +5,7 @@ import type { AgentKind, BackgroundTask } from '../../protocol/src/messages'
 import type { CodexRpcLike } from './api'
 import { chatCommandsForAgent } from './chatCommands'
 import type { ListMcpServerStatusResponse } from './codex-types'
+import { CodexRpcError } from './rpc'
 
 export type BackgroundTaskView = BackgroundTask
 
@@ -26,7 +27,19 @@ const text = (value: unknown): string => typeof value === 'string' ? value : ''
 
 const count = (value: unknown): number => typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0
 
-export type McpServerView = { name: string; status: string; toolCount?: number; environmentId?: string }
+export type McpServerView = {
+  name: string
+  status: string
+  toolCount?: number
+  toolNames?: string[]
+  toolsUnavailable?: boolean
+  environmentId?: string
+  pluginId?: string
+}
+
+function mcpToolNames(names: readonly unknown[]): string[] {
+  return [...new Set(names.filter((name): name is string => typeof name === 'string' && !!name))].sort()
+}
 
 export function supportsMcpStatus(openResult: unknown): boolean {
   return isRecord(openResult) && isRecord(openResult.capabilities) && openResult.capabilities.mcpStatus === true
@@ -39,8 +52,10 @@ export async function listMcpStatus(rpc: CodexRpcLike, agent: AgentKind, threadI
     if (!result?.available) return null
     return Array.isArray(result.servers) ? result.servers.flatMap((value): McpServerView[] => {
       if (!isRecord(value) || !text(value.name)) return []
+      const toolNames = Array.isArray(value.toolNames) ? mcpToolNames(value.toolNames) : undefined
       return [{ name: text(value.name), status: text(value.status),
-        ...(typeof value.toolCount === 'number' ? { toolCount: count(value.toolCount) } : {}) }]
+        ...(toolNames ? { toolNames, toolCount: toolNames.length }
+          : typeof value.toolCount === 'number' ? { toolCount: count(value.toolCount) } : {}) }]
     }) : []
   }
   if (agent !== 'codex') return null
@@ -51,11 +66,17 @@ export async function listMcpStatus(rpc: CodexRpcLike, agent: AgentKind, threadI
     const result: ListMcpServerStatusResponse = await rpc.request('mcpServerStatus/list', { threadId, detail: 'toolsAndAuthOnly', cursor })
     for (const server of result?.data ?? []) {
       if (!server?.name) continue
+      const toolNames = server.tools && !server.toolsError
+        ? mcpToolNames(Object.entries(server.tools).map(([key, tool]) => tool?.name ?? key))
+        : undefined
       servers.push({
         name: server.name,
         status: server.runtimeStatus ?? (server.authStatus === 'notLoggedIn' ? 'authenticationRequired' : ''),
-        ...(server.tools && !server.toolsError ? { toolCount: Object.keys(server.tools).length } : {}),
+        ...(toolNames ? { toolNames, toolCount: toolNames.length } : {}),
+        // 上游错误可能含 URL 或凭据，仅保留失败状态供界面展示。
+        ...(server.toolsError ? { toolsUnavailable: true } : {}),
         ...(server.environmentId ? { environmentId: server.environmentId } : {}),
+        ...(server.pluginId ? { pluginId: server.pluginId } : {}),
       })
     }
     cursor = result?.nextCursor ?? null
@@ -68,16 +89,48 @@ export async function listMcpStatus(rpc: CodexRpcLike, agent: AgentKind, threadI
 export function mcpStatusLabel(status: string): string {
   switch (status) {
     case 'connected': return t('已连接')
-    case 'failed': return t('失败')
+    case 'failed': return t('连接失败')
     case 'needs-auth':
     case 'authenticationRequired': return t('需要认证')
     case 'pending':
     case 'starting': return t('连接中')
     case 'notStarted': return t('未启动')
+    case 'disconnected': return t('未连接')
     case 'disabled': return t('已禁用')
     case 'cancelled': return t('已取消')
     default: return t('状态未知')
   }
+}
+
+export function mcpStatusTone(status: string): 'ok' | 'warn' | 'danger' | 'muted' {
+  switch (status) {
+    case 'connected': return 'ok'
+    case 'needs-auth':
+    case 'authenticationRequired': return 'warn'
+    case 'failed': return 'danger'
+    default: return 'muted'
+  }
+}
+
+export function mcpStatusError(error: unknown): string {
+  return error instanceof CodexRpcError && error.code === -32601
+    ? t('当前目标不支持读取 MCP 服务状态') : t('无法读取 MCP 服务状态')
+}
+
+export function mcpCliHint(agent: AgentKind, status: string): string | undefined {
+  const tone = mcpStatusTone(status)
+  if (agent === 'claude') {
+    if (tone === 'warn') return t('在目标机的 Claude 终端中输入 /mcp 完成认证。')
+    if (tone === 'danger') return t('在目标机的项目目录运行 claude mcp list 检查配置。')
+  }
+  if (agent === 'codex' && tone === 'warn') return t('在目标机上用 Codex CLI 完成此服务的认证。')
+  return undefined
+}
+
+export function mcpSetupHint(agent: AgentKind): string | undefined {
+  if (agent === 'claude') return t('在目标机的项目目录通过 claude mcp add 添加服务。')
+  if (agent === 'codex') return t('在目标机上通过 codex mcp add 添加服务。')
+  return undefined
 }
 
 export function parseBackgroundTasks(value: unknown): BackgroundTaskView[] {

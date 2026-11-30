@@ -1,4 +1,4 @@
-import { MessageCircleQuestion } from 'lucide-react'
+import { Check, Circle, MessageCircleQuestion, Square } from 'lucide-react'
 import { useState } from 'react'
 import {
   initialUserInputDraft,
@@ -12,7 +12,6 @@ import {
   type UserInputDraft,
   type UserInputQuestion,
 } from '@qn/codex-client'
-import { cn } from '../lib/cn'
 import { Badge } from './ui'
 
 type Answers = Record<string, string[]>
@@ -55,6 +54,7 @@ export function UserInputCard({
       <div className="flex flex-col gap-4">
         {questions.map((question) => {
           const draft = drafts[question.id] ?? initialUserInputDraft(question)
+          const Unchecked = question.multiSelect ? Square : Circle
           return (
             <fieldset key={question.id} className="min-w-0" disabled={submitting}>
               <legend className="mb-2 whitespace-pre-wrap break-words text-ui-md">
@@ -74,13 +74,15 @@ export function UserInputCard({
                         role={question.multiSelect ? 'checkbox' : 'radio'}
                         aria-checked={selected}
                         onClick={() => pick(question, option.label)}
-                        className={cn(
-                          'rounded-lg border px-3 py-2 text-left transition-colors',
-                          selected ? 'border-qn-accent bg-qn-accent/10' : 'border-qn-outline hover:bg-qn-hover',
-                        )}
+                        className="qn-button-subtle flex items-start gap-2 px-3 py-2 text-left aria-checked:bg-qn-nav-selected"
                       >
-                        <div className="text-ui-md">{question.localizedOptions ? translateMessage(option.label) : option.label}</div>
-                        {option.description && <div className="mt-0.5 text-ui-sm text-qn-muted">{option.description}</div>}
+                        <div className="min-w-0 flex-1 wrap-anywhere">
+                          <div className="text-ui-md">{question.localizedOptions ? translateMessage(option.label) : option.label}</div>
+                          {option.description && <div className="mt-0.5 text-ui-sm text-qn-muted">{option.description}</div>}
+                        </div>
+                        {selected
+                          ? <Check size={14} className="mt-0.5 shrink-0 text-qn-text" aria-hidden />
+                          : <Unchecked size={14} className="mt-0.5 shrink-0 text-qn-muted" aria-hidden />}
                       </button>
                     )
                   })}
@@ -88,7 +90,7 @@ export function UserInputCard({
               )}
               {question.isOther && question.multiline && (
                 <textarea
-                  className="qn-input min-h-32 w-full resize-y py-2 font-mono"
+                  className="qn-input qn-answer-field min-h-32 w-full resize-y py-2 font-mono"
                   value={draft.other}
                   aria-label={question.question}
                   onChange={(event) => type(question, event.target.value)}
@@ -96,7 +98,7 @@ export function UserInputCard({
               )}
               {question.isOther && !question.multiline && (
                 <input
-                  className="qn-input"
+                  className="qn-input qn-answer-field"
                   type={question.isSecret ? 'password' : 'text'}
                   inputMode={question.inputType ? 'decimal' : undefined}
                   value={draft.other}

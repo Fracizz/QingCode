@@ -26,11 +26,31 @@ it('MCP 状态由目标能力控制，区分会话未启动和确实没有服务
   expect(await listMcpStatus(rpcWith({ available: false }).rpc, 'claude', 't')).toBeNull()
   expect(await listMcpStatus(rpcWith({ available: true, servers: [] }).rpc, 'claude', 't')).toEqual([])
   const request = rpcWith({ data: [{ name: 'catalog', runtimeStatus: null, authStatus: 'notLoggedIn',
-    tools: { read: {} }, environmentId: 'local' }], nextCursor: null })
+    tools: { mcp__catalog__read: { name: 'read', description: 'private metadata' } },
+    environmentId: 'local', pluginId: 'search@catalog' }], nextCursor: null })
   expect(await listMcpStatus(request.rpc, 'codex', 't')).toEqual([
-    { name: 'catalog', status: 'authenticationRequired', toolCount: 1, environmentId: 'local' },
+    { name: 'catalog', status: 'authenticationRequired', toolCount: 1, toolNames: ['read'], environmentId: 'local', pluginId: 'search@catalog' },
   ])
   expect(request.request).toHaveBeenCalledWith('mcpServerStatus/list', { threadId: 't', detail: 'toolsAndAuthOnly', cursor: null })
+})
+
+it('MCP 状态保留旧版 Claude 的工具数，并用固定状态表示 Codex 工具发现错误', async () => {
+  const claude = rpcWith({ available: true, servers: [
+    { name: 'old', status: 'connected', toolCount: 2 },
+    { name: 'new', status: 'connected', toolNames: ['write', 'read', false, 'write'] },
+  ] })
+  expect(await listMcpStatus(claude.rpc, 'claude', 't')).toEqual([
+    { name: 'old', status: 'connected', toolCount: 2 },
+    { name: 'new', status: 'connected', toolCount: 2, toolNames: ['read', 'write'] },
+  ])
+  const codex = rpcWith({ data: [
+    { name: 'offline', runtimeStatus: 'failed', tools: {}, toolsError: 'private details' },
+    { name: 'empty', runtimeStatus: 'connected', tools: {}, toolsError: null },
+  ] })
+  expect(await listMcpStatus(codex.rpc, 'codex', 't')).toEqual([
+    { name: 'offline', status: 'failed', toolsUnavailable: true },
+    { name: 'empty', status: 'connected', toolCount: 0, toolNames: [] },
+  ])
 })
 
 describe('后台任务', () => {

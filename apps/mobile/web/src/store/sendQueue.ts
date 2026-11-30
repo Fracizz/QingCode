@@ -1,9 +1,11 @@
 import {
   AGENT_CAPABILITIES, addOptimisticUser, applyNotification, canReviseMessage, claudeQuotaBlocked, codexQuotaBlocked,
-  codexQuotaResetDue, confirmedModelConfig, inheritedModelPrefs, interruptTurn, isSteerRejected,
-  dropOptimisticUsers, loadRecentThreadHistory, loadThread, noteTurnConfig, openThreadHistory, pendingSteerItem, planSteer,
+  codexQuotaResetDue, confirmedModelConfig, inheritedModelPrefs, interruptTurn, isMessageDeliveryUnconfirmed, isSteerRejected,
+  dropOptimisticUsers, linkOptimisticUserToTurn, loadRecentThreadHistory, loadThread, markOptimisticUserFailed, noteTurnConfig,
+  openThreadHistory, pendingSteerItem, planSteer,
   readLatestEndedTurnId, revisionOutcomeUnconfirmed, sendInput, sentModelPrefs, startThread, startThreadCompaction,
   STEER_ECHO_GRACE_MS, steerOutcome, steerTurn, stripAttachmentPlaceholders, t, translateMessage, turnModelNote, turnOpeningMessages, truncateThreadHistory,
+  userItemFromInput,
   type ItemView, type SendMode, type ServerNotification, type SessionAccessSelection, type Thread, type ThreadView, type TrackedSteer, type TurnOverrides, type UserInput,
 } from '@qn/codex-client'
 import type { StoreApi } from 'zustand'
@@ -46,6 +48,8 @@ type SteerRecord = TrackedSteer & {
   accepted?: boolean
   restoredId?: string
 }
+
+type PendingUser = Extract<ItemView, { kind: 'user' }>
 
 /** 分支点之后的计划批准属于原对话，不能作为新分支的历史。 */
 function inheritedItems(view: ThreadView | undefined, turnId: string | null): ItemView[] | undefined {
@@ -285,7 +289,7 @@ export function createSendQueue({
 
   async function startMessageTurn(
     session: AgentSession, address: SendAddress, input: UserInput[], overrides: TurnOverrides, selection?: SessionAccessSelection,
-    onSubmit?: () => void,
+    onSubmit?: () => void, preview?: PendingUser,
   ): Promise<void> {
     const { targetId, agent, threadId } = address
     const quotaCheck = confirmExpiredQuota(targetId, agent)
@@ -308,7 +312,8 @@ export function createSendQueue({
       throw new Error('消息和附件合计超过 1 MiB，请移除部分内容后再发送')
     }
     rememberLocalThread(address, input)
-    const clientUserMessageId = makeId()
+    const pendingUser = preview ?? userItemFromInput(makeId(), input)
+    const clientUserMessageId = pendingUser.id
     // 与上一轮相比换了模型或强度时，在本轮消息前留一行提示（参考 Codex）。
     const models = get().models[session.key]?.models ?? []
     const view = opened?.state.threads[threadId]
@@ -319,10 +324,20 @@ export function createSendQueue({
       (config) => triggerLabel(resolveSelection(models, { ...EMPTY_PREFS, model: config.model, effort: config.effort })))
     const params = { threadId, input, clientUserMessageId, model: overrides.model || undefined, effort: overrides.effort || undefined,
       serviceTier: overrides.serviceTier, mobileAccessMode: access }
+    patchSession(session.key, (value) => ({ ...value, state: addOptimisticUser(value.state, threadId, pendingUser) }), session)
     onSubmit?.()
-    const { turn } = accessMode === 'default' && inheritAccess === undefined
-      ? await sendInput(session.rpc, threadId, input, overrides, clientUserMessageId)
-      : await session.rpc.request('turn/start', params)
+    let turn
+    try {
+      ({ turn } = accessMode === 'default' && inheritAccess === undefined
+        ? await sendInput(session.rpc, threadId, input, overrides, clientUserMessageId)
+        : await session.rpc.request('turn/start', params))
+    } catch (err) {
+      // 排队消息和修订失败在原队列反馈；直接发送的气泡交由调用方标记。
+      if (!preview) patchSession(session.key, (value) => ({
+        ...value, state: dropOptimisticUsers(value.state, [threadId], clientUserMessageId),
+      }), session)
+      throw err
+    }
     if (get().activeId === address.desktopId && get().sessions[session.key]?.transport === session.transport) {
       if (confirmed) {
         patchSession(session.key, (value) => ({
@@ -332,9 +347,10 @@ export function createSendQueue({
       rememberSentModelPrefs(address, sent, confirmed)
     }
     const current = get().sessions[session.key]
-    if (current?.transport !== session.transport || turnCompleted(session, turn.id)) return
+    if (current?.transport !== session.transport) return
     // 极短的一轮可能先完成，轮次响应也可能已是终态。
-    if (turn.status === 'inProgress') {
+    const completed = turnCompleted(session, turn.id)
+    if (!completed && turn.status === 'inProgress') {
       // 由网关兜底时没有本轮的权限快照，等待设置刷新后再显示。
       if (inheritAccess !== undefined || (selection && selection !== 'inherit') || agent === 'pi' || get().legacyAgentSettings) {
         patchSession(session.key, (value) => ({
@@ -342,15 +358,19 @@ export function createSendQueue({
           activeTurnAccess: { ...value.activeTurnAccess, [threadId]: { turnId: turn.id, mode: accessMode } },
         }), session)
       }
-      if (current.state.threads[threadId]?.activeTurnId === turn.id) return
     }
-    const synthetic = {
+    const needsTurn = !completed && !(turn.status === 'inProgress' && current.state.threads[threadId]?.activeTurnId === turn.id)
+    const notification = {
       method: turn.status === 'inProgress' ? 'turn/started' : 'turn/completed',
       params: { threadId, turn },
     } as ServerNotification
-    patchSession(session.key, (value) => ({ ...value, state: applyNotification(value.state, synthetic) }), session)
+    patchSession(session.key, (value) => ({
+      ...value,
+      state: linkOptimisticUserToTurn(needsTurn ? applyNotification(value.state, notification) : value.state,
+        threadId, turn.id, clientUserMessageId),
+    }), session)
     // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
-    if (turn.status === 'failed' || turn.status === 'interrupted') pauseQueue(sendKey(address), '上一轮未完成，队列已暂停')
+    if (needsTurn && (turn.status === 'failed' || turn.status === 'interrupted')) pauseQueue(sendKey(address), '上一轮未完成，队列已暂停')
   }
 
   /** 执行排到队首的压缩；返回时压缩轮次已经开始。 */
@@ -718,6 +738,18 @@ export function createSendQueue({
         return false
       }
 
+      const pendingUser = userItemFromInput(makeId(), input)
+      let previewKey = key
+      const setPreview = (item?: PendingUser) => {
+        if (epoch !== epochs.desktop) return
+        set((state) => {
+          if (!item && state.sendPreviews[previewKey]?.id !== pendingUser.id) return state
+          const sendPreviews = { ...state.sendPreviews }
+          if (item) sendPreviews[previewKey] = item
+          else delete sendPreviews[previewKey]
+          return { sendPreviews }
+        })
+      }
       const clearSentDraft = (sentDraftKey: string) => {
         if (keepDraft) return
         const current = drafts.get(sentDraftKey)
@@ -758,6 +790,7 @@ export function createSendQueue({
           if (!keepDraft) queueingDrafts.delete(sentDraftKey)
         }
         void updateQueue(chatKey, (list) => list.map((entry) => entry.id === item.id ? { ...entry, saving: undefined } : entry), false)
+        setPreview()
         clearSentDraft(sentDraftKey)
         void flushQueue(chat)
         return true
@@ -776,10 +809,16 @@ export function createSendQueue({
       }
       if (initial.sending || (queueKey && submitting.has(queueKey))) return false
       if (!keepDraft) drafts.save(key, draft)
+      setPreview(plan?.route === 'steer' ? pendingSteerItem(agent, pendingUser.id, input) : pendingUser)
       set({ sending: true, error: null })
       if (queueKey) submitting.add(queueKey)
       // 引导本身结果未确认时不动队列；改走普通发送后，失败时与普通发送一样暂停队列。
-      let startingTurn = mode !== 'steer'
+      let startingTurn = plan?.route !== 'steer'
+      let submitted = false
+      const onSubmit = () => {
+        submitted = true
+        setPreview()
+      }
       try {
         const session = await withSession(targetId, agent, navigation)
         if (!session || epoch !== epochs.desktop || navigation !== epochs.navigation) return false
@@ -796,8 +835,12 @@ export function createSendQueue({
           submitting.add(queueKey)
           rememberFreshThread(queueKey, cwd || created.thread.cwd || '')
           if (agent === 'codex') session.resumedCodexThreads.add(threadId)
-          set({ selectedThreadId: threadId })
           sentDraftKey = draftKey(conn.id, targetId, initial.selectedProjectId, agent, threadId, conn.fp)
+          set((state) => {
+            const { [previewKey]: preview, ...sendPreviews } = state.sendPreviews
+            return { selectedThreadId: threadId, sendPreviews: { ...sendPreviews, [sentDraftKey]: preview ?? pendingUser } }
+          })
+          previewKey = sentDraftKey
           drafts.save(sentDraftKey, drafts.get(key) ?? draft)
           drafts.save(key, { text: '', annotations: [] })
           drafts.saveActiveChat()
@@ -814,8 +857,9 @@ export function createSendQueue({
           const latest = planSteer({ agent, view: current, input, expectedTurnId: plan.turnId })
           let rejected = false
           if (latest.route === 'steer') {
-            const steerId = makeId()
+            const steerId = pendingUser.id
             const record = trackSteer(session, address, steerId, latest.turnId, input, { ...message, overrides })
+            onSubmit()
             try {
               await steerTurn(session.rpc, threadId, latest.turnId, input, steerId)
               if (epoch === epochs.desktop) {
@@ -829,10 +873,12 @@ export function createSendQueue({
                   clearSentDraft(sentDraftKey)
                   return true
                 }
-                dropSteerItem(address, steerId)
               }
               // 只有明确拒绝才改走其他路径；结果未确认时保留草稿，避免重复发送。
               if (!isSteerRejected(err) || epoch !== epochs.desktop) throw err
+              dropSteerItem(address, steerId)
+              submitted = false
+              setPreview(pendingUser)
               rejected = true
             }
             current = get().sessions[session.key]?.state.threads[threadId]
@@ -864,11 +910,19 @@ export function createSendQueue({
             return await enqueue(address, sentDraftKey, '打断未成功，消息已保留在队列')
           }
         }
-        await startMessageTurn(session, address, input, overrides, accessSelection)
+        await startMessageTurn(session, address, input, overrides, accessSelection, onSubmit, pendingUser)
         if (epoch !== epochs.desktop) return true
         clearSentDraft(sentDraftKey)
         return true
       } catch (err) {
+        if (epoch === epochs.desktop && submitted && address) {
+          const { threadId } = address
+          const unconfirmed = !startingTurn || isMessageDeliveryUnconfirmed(err)
+          patchSession(sessionId, (value) => ({
+            ...value,
+            state: markOptimisticUserFailed(value.state, threadId, pendingUser.id, unconfirmed ? 'unconfirmed' : 'failed'),
+          }))
+        }
         if (epoch === epochs.desktop && navigation === epochs.navigation) {
           set({ error: friendlyError(err, t('未确认消息已发送，草稿已保留')) })
         }
@@ -879,6 +933,11 @@ export function createSendQueue({
         return false
       } finally {
         if (epoch === epochs.desktop) {
+          const preview = get().sendPreviews[previewKey]
+          if (preview?.id === pendingUser.id) {
+            if (navigation === epochs.navigation) setPreview({ ...preview, pendingSteer: undefined, sendError: 'failed' })
+            else setPreview()
+          }
           if (queueKey) {
             submitting.delete(queueKey)
             replacing.delete(queueKey)

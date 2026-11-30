@@ -80,6 +80,7 @@ interface ClientSession {
 // 管理方法和状态栏写入仅接受持有主 token 的 IPC 连接。
 const ADMIN_METHODS = new Set([
   'server.shutdown', 'direct.reload', 'direct.status', 'claude.statusline.publish',
+  'codex.mcpReload',
   'plugins.rgInstall', 'plugins.rgRemove', 'agent.restart',
 ])
 
@@ -285,6 +286,12 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           return sendOk(session, id, await rgPlugin.install(p?.info, p?.binary))
         case 'plugins.rgRemove':
           return sendOk(session, id, await rgPlugin.remove())
+        case 'plugins.codexInstalled': {
+          if (restarting.has('codex')) return sendErr(session, id, 'agent_restarting', 'Agent 正在重启，请稍后重试')
+          const host = hosts.codex
+          if (!(host instanceof CodexHost)) return sendErr(session, id, 'agent_unavailable', 'Codex 尚未运行')
+          return sendOk(session, id, await host.listInstalledPlugins(p?.codexHome))
+        }
         case 'fs.home':
           return sendOk(session, id, fsHome())
         case 'fs.list': {
@@ -389,6 +396,13 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
         }
         case 'codex.status':
           return sendOk(session, id, hosts[agent].status())
+        case 'codex.mcpReload': {
+          const host = hosts.codex
+          if (restarting.has('codex') || !(host instanceof CodexHost)) {
+            return sendErr(session, id, 'agent_restarting', 'Agent 正在重启，请稍后重试')
+          }
+          return sendOk(session, id, await host.reloadMcp(p?.codexHome))
+        }
         case 'schedule.capabilities':
         case 'schedule.list':
         case 'schedule.preview':

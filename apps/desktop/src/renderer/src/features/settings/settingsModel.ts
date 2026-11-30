@@ -325,7 +325,7 @@ export const SETTINGS_SECTIONS: ReadonlyArray<{
   { id: 'appearance', label: t('外观'), description: t('主题、界面密度与字体大小'), keywords: ['外观', 'appearance'] }, // i18n-ignore: 双语分类关键词
   { id: 'agents', label: 'Agent', description: t('按目标设置默认 Agent、可用性和路径'), keywords: ['agent'] },
   { id: 'connections', label: CONNECTIONS_LABEL, description: t('已保存的本机与远程目标'), keywords: ['连接', 'connections'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
-  { id: 'plugins', label: t('插件'), description: t('离线导入并管理目标机工具'), keywords: ['插件', 'plugin', 'offline', 'ripgrep', 'rg'] }, // i18n-ignore: 搜索关键词
+  { id: 'plugins', label: t('插件'), description: t('查看目标机的 Agent 插件和离线工具'), keywords: ['插件', 'plugin'] }, // i18n-ignore: 搜索关键词
   { id: 'mobile', label: t('手机连接'), description: t('手机网关、配对与证书'), keywords: ['手机连接', 'mobile'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
   { id: 'about', label: t('关于'), description: t('版本与第三方声明'), keywords: ['关于', 'about'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
 ]
@@ -430,6 +430,12 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     section: 'connections',
     title: t('已保存的连接'),
     keywords: ['连接', '目标', 'ssh', '主机', '编辑', '删除', '地址', 'connection', '直连', '已保存的连接', 'saved connections', 'target', 'host', 'edit', 'delete', 'address', 'direct'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  },
+  {
+    id: 'agent-plugins',
+    section: 'plugins',
+    title: t('Agent 插件'),
+    keywords: ['codex', 'agent plugin', '已安装插件', 'installed plugins'], // i18n-ignore: 搜索关键词
   },
   {
     id: 'ripgrep',

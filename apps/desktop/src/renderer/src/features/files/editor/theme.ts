@@ -13,6 +13,11 @@ export const qnEditorTheme = EditorView.theme(
       backgroundColor: 'var(--color-qn-code)',
       fontSize: 'var(--qn-editor-font-size, 13px)',
     },
+    '&.cm-focused': { outline: 'none' },
+    ':where(:root:not([data-qn-pointer-focus])) &.cm-focused:has(.cm-content:focus-visible)': {
+      outline: '2px solid var(--color-qn-outline-hover)',
+      outlineOffset: '-2px',
+    },
     '.cm-scroller': {
       fontFamily: 'var(--qn-editor-font-family, var(--font-mono))',
       lineHeight: '1.6',
@@ -49,8 +54,8 @@ export const qnEditorTheme = EditorView.theme(
     '.cm-foldGutter .cm-gutterElement': { color: 'var(--color-qn-dim)' },
     '.cm-foldPlaceholder': {
       backgroundColor: 'var(--color-qn-active)',
-      border: '1px solid var(--color-qn-border-strong)',
-      borderRadius: '4px',
+      border: '0',
+      borderRadius: 'var(--radius-sm)',
       color: 'var(--color-qn-muted)',
       padding: '0 4px',
     },
@@ -94,18 +99,27 @@ export const qnEditorTheme = EditorView.theme(
     },
     '.cm-textfield:focus': { borderColor: 'var(--color-qn-outline-hover)' },
     '.cm-button': {
-      backgroundColor: 'var(--color-qn-active)',
-      border: '1px solid var(--color-qn-border-strong)',
-      borderRadius: '6px',
+      background: 'color-mix(in srgb, var(--color-qn-active), var(--color-qn-fg) 4%)',
+      border: '0',
+      borderRadius: 'var(--radius-md)',
       color: 'var(--color-qn-text)',
       fontSize: '12px',
       padding: '3px 8px',
     },
-    '.cm-button:hover': { backgroundColor: 'var(--color-qn-hover)' },
+    '.cm-button:enabled:hover': {
+      background: 'color-mix(in srgb, var(--color-qn-active), var(--color-qn-fg) 8%)',
+    },
+    '.cm-button:enabled:active': {
+      background: 'color-mix(in srgb, var(--color-qn-active), var(--color-qn-fg) 12%)',
+    },
+    '.cm-button:focus-visible': {
+      outline: '2px solid var(--color-qn-outline-hover)',
+      outlineOffset: '2px',
+    },
     '.cm-panel.cm-gotoLine input': { minWidth: '8rem' },
     '.cm-tooltip': {
       backgroundColor: 'var(--color-qn-float)',
-      border: '1px solid var(--color-qn-border-strong)',
+      border: '0',
       borderRadius: '8px',
       color: 'var(--color-qn-text)',
       boxShadow: 'var(--qn-float-shadow)',
@@ -121,7 +135,7 @@ export const qnEditorTheme = EditorView.theme(
     '.cm-merge-revert button': {
       color: 'var(--color-qn-brand)',
       backgroundColor: 'var(--color-qn-panel)',
-      border: '1px solid var(--color-qn-border-strong)',
+      border: '0',
       borderRadius: '4px',
       fontSize: '12px',
       lineHeight: '16px',
@@ -130,6 +144,12 @@ export const qnEditorTheme = EditorView.theme(
     '.cm-deletedChunk button[name=accept]': { backgroundColor: '#2f6f46' },
     '.cm-deletedChunk button[name=reject]': { backgroundColor: '#8a3b38' },
     '.cm-collapsedLines': { color: 'var(--color-qn-muted)' },
+    '@media (forced-colors: active)': {
+      '.cm-tooltip': { border: '1px solid CanvasText' },
+      '.cm-foldPlaceholder': { textDecoration: 'underline' },
+      '.cm-button': { outline: '1px solid ButtonText', outlineOffset: '-1px' },
+      '.cm-button:focus-visible': { outline: '2px solid Highlight', outlineOffset: '2px' },
+    },
   },
   // 只影响 CodeMirror 内置的少量默认样式；用到的颜色上面都已覆盖，三套主题共用。
   { dark: true },

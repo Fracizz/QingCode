@@ -108,6 +108,14 @@ export class CodexRpcError extends Error {
   }
 }
 
+/** 提交后通道断开或超时，Agent 可能已经收到请求。 */
+export function isMessageDeliveryUnconfirmed(error: unknown): boolean {
+  if (!(error instanceof CodexRpcError)) return false
+  const code = isRecord(error.data) ? error.data.code : undefined
+  return code === 'network' || code === 'timeout' || code === 'port_replaced' ||
+    error.message.startsWith('Codex request timed out:')
+}
+
 type JsonRecord = Record<string, unknown>
 
 type PendingRequest = {
