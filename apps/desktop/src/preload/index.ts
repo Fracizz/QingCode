@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
+import type { AppUpdate, UpdateProgress, UpdateSource } from '../../../../packages/protocol/src/appUpdates'
 import type { FileDownloadProgress } from '../shared/backendApi'
 
 // MessagePort 不能经 contextBridge 传对象，只能由 preload 转发到页面主世界。
@@ -27,6 +28,19 @@ contextBridge.exposeInMainWorld('qn', {
     }
   },
   version: (): Promise<string> => ipcRenderer.invoke('app:version'),
+  updates: {
+    check: (refresh = false): Promise<AppUpdate | null> => ipcRenderer.invoke('updates:check', refresh),
+    download: async (version: string, source: UpdateSource, onProgress: (progress: UpdateProgress) => void): Promise<boolean> => {
+      const report = (_event: IpcRendererEvent, progress: UpdateProgress) => onProgress(progress)
+      ipcRenderer.on('updates:progress', report)
+      try {
+        return await ipcRenderer.invoke('updates:download', version, source)
+      } finally {
+        ipcRenderer.removeListener('updates:progress', report)
+      }
+    },
+    install: (version: string): Promise<boolean> => ipcRenderer.invoke('updates:install', version),
+  },
   smokeDone: (): void => ipcRenderer.send('app:smokeDone'),
   requestPort: (): void => ipcRenderer.send('backend-port-request'),
   setTheme: (theme: string): void => ipcRenderer.send('app:setTheme', theme),

@@ -31,6 +31,7 @@ let threadId = ''
 const chat = (agent: AgentKind = 'claude') => ({ targetId, threadId, agent })
 const pending = (agent: AgentKind = 'claude', id = threadId) =>
   useCodex.getState().pendingSends[pendingSendKey({ targetId, agent, threadId: id })] ?? []
+const pendingSteers = () => useCodex.getState().pendingSteers[pendingSendKey(chat())] ?? []
 const view = (id = threadId, agent: AgentKind = 'claude') =>
   useCodex.getState().sessions[sessionKey(targetId, agent)]?.state.threads[id]
 const calls = () => backend.send.mock.calls.map(([, msg]) => msg)
@@ -72,7 +73,7 @@ beforeEach(async () => {
   backend.send.mockReset()
   answer()
   useCodex.setState({
-    sessions: {}, pendingSends: {}, sideChats: {}, sending: false, threadLists: {},
+    sessions: {}, pendingSends: {}, pendingSteers: {}, sideChats: {}, sending: false, threadLists: {},
     currentTargetId: targetId, currentThreadId: threadId, currentAgent: 'claude', currentCwd: null, error: null, notice: null,
   })
   await useCodex.getState().ensureOpen(targetId, 'claude')
@@ -115,7 +116,9 @@ describe('撤回的引导', () => {
 
   it('本轮结束前已回显的引导不入队', async () => {
     const clientId = await steer()
+    expect(pendingSteers()).toMatchObject([{ id: clientId, text: '补充要求' }])
     notify('item/completed', { turnId: 'active', item: userItem(clientId, '补充要求') })
+    expect(pendingSteers()).toEqual([])
     turnNote('turn/completed', 'active', 'completed')
     await settle()
     expect(pending()).toEqual([])
@@ -148,9 +151,52 @@ describe('撤回的引导', () => {
     vi.useFakeTimers()
     expect(await useCodex.getState().steerPendingSend(chat(), pending()[0]!.id)).toBe(true)
     expect(pending()).toEqual([])
+    expect(pendingSteers()).toMatchObject([{ text: '先排队' }])
     turnNote('turn/completed', 'active', 'interrupted')
     await settle()
+    expect(pendingSteers()).toEqual([])
     expect(pending()).toMatchObject([{ text: '先排队', error: expect.stringContaining('未送达') }])
+  })
+
+  it('从队列引导后等待 Claude 确认，原队列等下一轮完成再发送', async () => {
+    turnNote('turn/started', 'active', 'inProgress')
+    const { send, steerPendingSend } = useCodex.getState()
+    await send('排队', chat())
+    await send('补充', chat())
+    vi.useFakeTimers()
+    expect(await steerPendingSend(chat(), pending()[1]!.id)).toBe(true)
+    const clientId = calls()[0]!.params.clientUserMessageId as string
+    expect(pendingSteers()).toMatchObject([{ id: clientId, text: '补充' }])
+
+    await vi.advanceTimersByTimeAsync(STEER_ECHO_GRACE_MS - 10)
+    turnNote('turn/completed', 'active', 'completed')
+    await vi.advanceTimersByTimeAsync(20)
+    expect(pendingSteers()).toHaveLength(1)
+    expect(methods()).toEqual(['turn/steer'])
+
+    turnNote('turn/started', 'next', 'inProgress')
+    notify('item/completed', { turnId: 'next', item: { ...userItem(clientId, '补充'), steering: 'nextTurn' } })
+    expect(pendingSteers()).toEqual([])
+    expect(view()?.items).toMatchObject([{ id: clientId, steering: 'nextTurn' }])
+    expect(methods()).toEqual(['turn/steer'])
+    turnNote('turn/completed', 'next', 'completed')
+    await vi.advanceTimersByTimeAsync(10)
+    expect(methods()).toEqual(['turn/steer', 'turn/start'])
+  })
+
+  it('引导回显先于请求回执时直接显示正式消息', async () => {
+    turnNote('turn/started', 'active', 'inProgress')
+    answer((msg) => {
+      if (msg.method !== 'turn/steer') return undefined
+      notify('item/completed', { turnId: 'active', item: userItem(msg.params.clientUserMessageId as string, '补充') })
+      return { result: { turnId: 'active' } }
+    })
+    const { send, steerPendingSend } = useCodex.getState()
+    await send('补充', chat())
+    expect(await steerPendingSend(chat(), pending()[0]!.id)).toBe(true)
+    expect(pendingSteers()).toEqual([])
+    expect(pending()).toEqual([])
+    expect(view()?.items).toMatchObject([{ text: '补充' }])
   })
 })
 

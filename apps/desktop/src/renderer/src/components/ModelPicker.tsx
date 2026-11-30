@@ -135,18 +135,18 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
       </PopoverTrigger>
       <PopoverContent
         side="top"
-        align="end"
-        className="qn-chat-float w-[min(420px,calc(100vw-32px))] overflow-hidden p-0"
+        align="start"
+        className="qn-chat-float flex max-h-[var(--radix-popover-content-available-height)] w-[min(420px,calc(100vw-32px))] flex-col overflow-hidden p-0"
         onOpenAutoFocus={(event) => {
           event.preventDefault()
-          searchRef.current?.focus()
+          searchRef.current?.focus({ preventScroll: true })
         }}
       >
         <SearchField
           ref={searchRef}
           label={t('搜索模型')}
           boxed
-          className="mx-3.5 my-3"
+          className="mx-3.5 my-3 shrink-0"
           inputClassName="text-ui-md"
           placeholder={t('搜索模型…')}
           value={query}
@@ -160,7 +160,7 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
           }}
         />
         {models.length > 0 && (
-          <div className="flex items-center justify-between gap-2 border-b border-qn-border px-3.5 py-1.5">
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-qn-border px-3.5 py-1.5">
             <span className="min-w-0 truncate text-ui text-qn-muted">
               {managing
                 ? t('隐藏的模型不会出现在电脑和手机的模型列表中')
@@ -180,7 +180,7 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
           </div>
         )}
 
-        <div className="qn-scroll max-h-[min(320px,45vh)] space-y-1 overflow-y-auto p-1.5" role="listbox" aria-label={t('模型')}>
+        <div className="qn-scroll min-h-0 max-h-80 space-y-1 overflow-y-auto p-1.5" role="listbox" aria-label={t('模型')}>
           <ErrorNote
             message={list?.error ?? null}
             variant="compact"
@@ -241,7 +241,7 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
         </div>
 
         {selection.model && (selection.model.efforts.length > 0 || selection.fastTier) && (
-          <div className="space-y-2 border-t border-qn-border px-3.5 py-3">
+          <div className="shrink-0 space-y-2 border-t border-qn-border px-3.5 py-3">
             {selection.model.efforts.length > 0 && (
               <div className="flex items-center justify-between gap-3">
                 <span className="shrink-0 text-ui text-qn-muted">{t('推理强度')}</span>

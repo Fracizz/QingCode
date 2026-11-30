@@ -1,4 +1,6 @@
 import { t } from '@qn/codex-client'
+import { appReleasePages } from '../../../../../../../packages/protocol/src/appUpdates'
+import { checkForAppUpdates } from '../updates/AppUpdateDialog'
 import { useSettings } from './settingsStore'
 import { InfoBlock, SettingRow } from './fields'
 
@@ -13,6 +15,18 @@ export function AboutSection() {
           <span className="ml-2 font-mono text-ui-sm text-qn-muted">
             v{appInfo?.version ?? '—'}
           </span>
+        </div>
+      </SettingRow>
+      {window.qn?.platform === 'win32' && window.qn.updates && (
+        <SettingRow title={t('软件更新')}>
+          <button type="button" className="qn-button-subtle" onClick={checkForAppUpdates}>{t('检查更新')}</button>
+        </SettingRow>
+      )}
+      <SettingRow title={t('发行版下载')}>
+        <div className="flex flex-wrap gap-2">
+          {appReleasePages.map(({ source, url }) => (
+            <a key={source} className="qn-button-subtle" href={url} target="_blank" rel="noreferrer">{source}</a>
+          ))}
         </div>
       </SettingRow>
 

@@ -82,6 +82,48 @@ it('打开有新结果的会话后移除未读图标，同时保留当前会话�
   }
 })
 
+it('运行中的 Codex 对话可用右键快捷键分支，归档须先确认', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const thread: ThreadSummary = {
+    id: 'live-thread', title: '正在运行的对话', preview: '', cwd: '/project', updatedAt: 0,
+    agent: 'codex', activity: 'running',
+  }
+  const before = useCodex.getState()
+  const forkThread = vi.fn(async () => true)
+  const archiveThread = vi.fn(async () => true)
+  useCodex.setState({ forkThread, archiveThread })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+
+  try {
+    await act(() => root.render(<TooltipProvider>
+      <ThreadRow thread={thread} targetId="local" current={false} onActivate={() => {}} />
+    </TooltipProvider>))
+    const title = host.querySelector('button')!
+    const openMenu = () => act(() => title.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
+    const press = (key: string) => act(() => document.querySelector('[role="menu"]')!
+      .dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })))
+
+    await openMenu()
+    await press('x')
+    expect(forkThread).toHaveBeenCalledExactlyOnceWith(thread.id, thread.agent)
+
+    await openMenu()
+    await press('a')
+    expect(archiveThread).not.toHaveBeenCalled()
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.textContent).toContain('归档会结束 Codex 正在执行的工作')
+    const confirm = [...dialog.querySelectorAll('button')].find((button) => button.textContent === '归档')!
+    await act(() => confirm.click())
+    expect(archiveThread).toHaveBeenCalledExactlyOnceWith(thread.id, thread.agent, { targetId: 'local', allowRunning: true })
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useCodex.setState({ forkThread: before.forkThread, archiveThread: before.archiveThread })
+    vi.unstubAllGlobals()
+  }
+})
+
 it('桌面收到 Claude 的回答确认后，侧栏将待回答切回运行中', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const thread: ThreadSummary = {

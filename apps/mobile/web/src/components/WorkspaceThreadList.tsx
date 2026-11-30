@@ -19,7 +19,9 @@ export function ProjectThreadCount({ name, count, expanded, controls, onToggle }
     <button type="button" className="qn-project-thread-count qn-group-count qn-project-thread-toggle"
       aria-label={t('{name}，{count} 条对话', { name, count })} aria-controls={controls}
       aria-expanded={expanded} onClick={onToggle}>
-      {count}<ChevronDown size={16} aria-hidden />
+      <span className="qn-project-thread-capsule">
+        {count}<ChevronDown size={16} aria-hidden />
+      </span>
     </button>
   ) : (
     <span className="qn-project-thread-count qn-group-count">

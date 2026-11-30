@@ -3,6 +3,7 @@
 import fs from 'node:fs'
 
 const logPath = process.argv[2] ?? ''
+const scheduleCwd = process.argv[2] === '--schedule-cwd' ? process.argv[3] : undefined
 const write = (msg) => process.stdout.write(`${JSON.stringify(msg)}\n`)
 const log = (text) => {
   if (logPath) fs.appendFileSync(logPath, `${text}\n`)
@@ -10,6 +11,7 @@ const log = (text) => {
 
 let input = ''
 let ticks = 0
+let scheduledThreadId
 
 function handle(msg) {
   if (msg.method === 'initialize') {
@@ -40,8 +42,22 @@ function handle(msg) {
     } })
     return
   }
-  if (msg.method === 'turn/start' && msg.params?.threadId === 'scheduled-thread') {
-    const params = { threadId: 'scheduled-thread', turn: { id: 'scheduled-turn', status: 'inProgress' } }
+  if (scheduleCwd && msg.params?.threadId === 'existing-thread' &&
+    ['thread/read', 'thread/resume'].includes(msg.method)) {
+    write({ id: msg.id, result: {
+      thread: { id: 'existing-thread', cwd: scheduleCwd, ephemeral: false, status: { type: 'idle' } },
+      sandbox: { type: 'workspaceWrite' }, approvalPolicy: 'never', approvalsReviewer: 'user',
+    } })
+    return
+  }
+  if (msg.method === 'turn/start' && ['scheduled-thread', 'existing-thread'].includes(msg.params?.threadId)) {
+    if (msg.params.sandboxPolicy?.type !== 'readOnly' || msg.params.sandboxPolicy?.networkAccess !== false ||
+      msg.params.approvalPolicy !== 'on-request' || msg.params.approvalsReviewer !== 'user' || 'qingcodeScheduledContinuation' in msg.params) {
+      write({ id: msg.id, error: { code: -32602, message: 'Missing scheduled access settings' } })
+      return
+    }
+    scheduledThreadId = msg.params.threadId
+    const params = { threadId: scheduledThreadId, turn: { id: 'scheduled-turn', status: 'inProgress' } }
     write({ id: msg.id, result: { turn: params.turn } })
     write({ method: 'turn/started', params })
     write({ id: 'scheduled-approval', method: 'item/commandExecution/requestApproval', params: {
@@ -51,7 +67,7 @@ function handle(msg) {
   }
   if (msg.id === 'scheduled-approval' && msg.result?.decision === 'decline') {
     write({ method: 'turn/completed', params: {
-      threadId: 'scheduled-thread', turn: { id: 'scheduled-turn', status: 'completed' },
+      threadId: scheduledThreadId, turn: { id: 'scheduled-turn', status: 'completed' },
     } })
     return
   }

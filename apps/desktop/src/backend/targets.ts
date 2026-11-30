@@ -1,6 +1,5 @@
-import type { AgentKind } from '../shared/backendApi'
 import { join } from 'node:path'
-import type { SshTarget, Target, TargetProbe, TargetState } from '../shared/backendApi'
+import type { AgentKind, BackendMethods, SshTarget, Target, TargetProbe, TargetState, TargetStateEvent } from '../shared/backendApi'
 import { loadTargetSecret, updateTargetSecret } from './credentials'
 import { HostKeyGate, type HostKeyDecider } from './hostKeyGate'
 import { connectDirectTarget } from './directTarget'
@@ -8,6 +7,7 @@ import { connectLocalTarget } from './localTarget'
 import { redactToken } from './remoteCommands'
 import { RouterError } from './router'
 import { ServerClientError } from './serverClient'
+import { readServerManifest } from './sshDeployment'
 import { connectSshWithFallback } from './sshFallback'
 import { connectSshTarget, runRemoteServerCommands, testSshTarget } from './sshTarget'
 import { withTargetMutation } from './targetStore'
@@ -108,8 +108,14 @@ export class TargetManager {
   private readonly runRemote: NonNullable<TargetManagerOptions['runRemote']>
   private readonly loadSecret: (id: string, userData?: string) => Promise<TargetCredentials | null>
   private readonly updateSecret: typeof updateTargetSecret
+  private readonly bundledServerVersion?: string
 
   constructor(private readonly options: TargetManagerOptions) {
+    try {
+      this.bundledServerVersion = readServerManifest(options.resourcesPath).runtimeVersion
+    } catch {
+      // 无法确认预期版本时，仍可连接已有直连 Server；部署会单独报告清单错误。
+    }
     this.gate = options.gate ?? new HostKeyGate({
       userData: options.userData,
       emit: (prompt) => options.emit('hostKey.prompt', prompt),
@@ -131,6 +137,18 @@ export class TargetManager {
 
   getState(id: string): TargetState {
     return this.sessions.get(id)?.state ?? 'idle'
+  }
+
+  getStateSnapshot(id: string): TargetStateEvent {
+    const session = this.sessions.get(id)
+    const state = session?.state ?? 'idle'
+    const version = session?.link?.server?.version
+    const expected = this.bundledServerVersion
+    return {
+      id, state,
+      ...(state === 'ready' && session?.target.kind !== 'direct' && version && expected
+        ? { serverUpToDate: version === expected } : {}),
+    }
   }
 
   async connect(target: Target, credentials: TargetCredentials, remember = false, startup = false): Promise<void> {
@@ -205,12 +223,16 @@ export class TargetManager {
     }
   }
 
-  async forceUpdate(id: string): Promise<void> {
+  async forceUpdate(id: string): Promise<BackendMethods['target.forceUpdate']['result']> {
     const session = this.sessions.get(id)
     if (!session?.desired) throw new RouterError('not_connected', '请先连接目标，再强制更新 Server')
     if (session.target.kind === 'direct') throw new RouterError('invalid_params', '强制更新 Server 需要本机或 SSH 连接')
     if (this.updating.has(id) || (session.state !== 'ready' && session.state !== 'error')) {
       throw new RouterError('target_busy', '目标正在连接或更新，请稍候')
+    }
+    const previousServer = session.link?.server
+    if (session.state === 'ready' && previousServer && previousServer.version === this.bundledServerVersion) {
+      return { version: previousServer.version, updated: false }
     }
 
     this.updating.add(id)
@@ -225,9 +247,14 @@ export class TargetManager {
     this.setState(session, 'deploying', '正在准备强制更新 Server')
     try {
       await this.open(session, generation, controller.signal, true)
-      if (session.generation === generation && session.lastError) {
-        throw new RouterError('update_failed', session.lastError)
+      if (session.generation !== generation || controller.signal.aborted) {
+        throw new RouterError('update_cancelled', '已取消强制更新 Server')
       }
+      const server = session.server
+      if (session.state !== 'ready' || !server?.version) {
+        throw new RouterError('update_failed', session.lastError || '无法确认更新后的 Server 版本')
+      }
+      return { version: server.version, updated: previousServer?.pid !== server.pid || previousServer?.version !== server.version }
     } finally {
       if (session.connectController === controller) session.connectController = null
       this.updating.delete(id)
@@ -447,6 +474,12 @@ export class TargetManager {
         link.close()
         return
       }
+      const runningVersion = link.server?.version
+      const expectedVersion = this.bundledServerVersion
+      if (forceReplace && (!runningVersion || (expectedVersion && runningVersion !== expectedVersion))) {
+        link.close()
+        throw new Error('无法确认更新后的 Server 版本')
+      }
       opened = true
       session.link = link
       if (link.server) {
@@ -522,8 +555,7 @@ export class TargetManager {
     session.state = state
     if (state === 'ready') session.lastError = ''
     this.options.emit('target.state', {
-      id: session.id,
-      state,
+      ...this.getStateSnapshot(session.id),
       ...(detail !== undefined ? { detail } : {}),
     })
   }

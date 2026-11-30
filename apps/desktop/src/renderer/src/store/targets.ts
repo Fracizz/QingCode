@@ -224,7 +224,8 @@ export const useTargets = create<TargetsState>((set, get) => ({
 
   forceUpdate: async (id) => {
     try {
-      await call('target.forceUpdate', { id })
+      const { version, updated } = await call('target.forceUpdate', { id })
+      set({ notice: updated ? t('Server 已更新至 {version}', { version }) : t('Server 已是当前版本 {version}', { version }) })
     } catch (err) {
       set({ notice: friendlyError(err, t('强制更新 Server 失败')) })
     }

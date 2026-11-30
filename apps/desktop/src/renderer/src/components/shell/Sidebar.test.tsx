@@ -6,7 +6,7 @@ import { applyNotification, CodexRpc } from '@qn/codex-client'
 import { LOCAL_TARGET, type Project, type SshTarget } from '../../../../shared/backendApi'
 import { useSettings } from '../../features/settings/settingsStore'
 import { sessionKey } from '../../lib/agents'
-import { parseThreadPrefs } from '../../lib/threadPrefs'
+import { emptyThreadPrefs, parseThreadPrefs } from '../../lib/threadPrefs'
 import { BackendCodexTransport } from '../../lib/codexTransport'
 import type { ThreadSummary } from '../../lib/threads'
 import { useCodex } from '../../store/codex'
@@ -53,6 +53,67 @@ it('侧栏底部图标提供可访问名称和应用内提示，并打开对应�
     await act(() => root.unmount())
     host.remove()
     vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each(['mixed', 'grouped'] as const)('工作区批量收起和展开当前布局中的项目对话（%s）', async (layout) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const originalProjects = useProjects.getState()
+  const originalTargets = useTargets.getState()
+  const remote: SshTarget = { id: 'bulk-remote', kind: 'ssh', name: '远端', host: 'example', port: 22, username: 'dev', auth: { kind: 'agent' } }
+  const keys = ['qn-sidebar-workspace-layout', 'qn-sidebar-collapsed-targets', 'qn.projects.tree.local', `qn.projects.tree.${remote.id}`] as const
+  const storage = keys.map((key) => [key, localStorage.getItem(key)] as const)
+  localStorage.setItem(keys[0], layout)
+  localStorage.setItem(keys[1], JSON.stringify([remote.id]))
+  const makeProject = (id: string, targetId: string): Project => ({ id, targetId, name: id, path: `/${id}`, lastOpenedAt: 0, trusted: true })
+  const local = makeProject('本地项目', LOCAL_TARGET.id)
+  const hidden = { ...makeProject('隐藏项目', LOCAL_TARGET.id), hidden: true }
+  const other = makeProject('远端项目', remote.id)
+  const list = (projects: Project[]) => ({ projects, loading: false, error: null })
+  useProjects.setState({ byTarget: { local: list([local, hidden]), [remote.id]: list([other]) },
+    targetId: LOCAL_TARGET.id, selectedId: local.id, mixedOrder: [], pinned: [],
+    treeByTarget: new Map([[LOCAL_TARGET.id, { projectId: local.id, collapsedIds: [hidden.id] }]]),
+    load: vi.fn(async () => undefined) })
+  useTargets.setState({ targets: [LOCAL_TARGET, remote], sidebarIds: [remote.id], selectedId: LOCAL_TARGET.id, loaded: true, states: {} })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const noop = () => {}
+  const branchState = (project: Project) => host.querySelector(`button[aria-expanded][aria-label*=" ${project.name} 的对话"]`)?.getAttribute('aria-expanded')
+
+  try {
+    await act(() => root.render(<TooltipProvider><Sidebar onImport={noop} onMobile={noop} onSettings={noop}
+      onAdd={noop} onEdit={noop} onSelect={noop} onConnect={noop} onDisconnect={noop} onForgetSecret={noop} /></TooltipProvider>))
+    const trigger = host.querySelector<HTMLButtonElement>('[aria-label="收起或展开对话"]')!
+    const choose = async (label: string) => {
+      await act(() => trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
+      const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((element) => element.textContent === label)
+      expect(item).toBeDefined()
+      await act(() => item!.click())
+    }
+
+    expect(branchState(local)).toBe('true')
+    expect(branchState(other)).toBe(layout === 'mixed' ? 'true' : undefined)
+    await choose('收起全部对话')
+    expect(branchState(local)).toBe('false')
+    expect(branchState(other)).toBe(layout === 'mixed' ? 'false' : undefined)
+    expect(JSON.parse(localStorage.getItem(keys[2])!)).toEqual({ projectId: local.id, collapsedIds: [hidden.id, local.id] })
+
+    await choose('展开全部对话')
+    expect(branchState(local)).toBe('true')
+    expect(branchState(other)).toBe(layout === 'mixed' ? 'true' : undefined)
+    expect(useProjects.getState().selectedId).toBe(local.id)
+    expect(JSON.parse(localStorage.getItem(keys[2])!)).toEqual({ projectId: local.id, collapsedIds: [hidden.id] })
+    expect(localStorage.getItem(keys[1])).toBe(JSON.stringify([remote.id]))
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    for (const [key, value] of storage) {
+      if (value === null) localStorage.removeItem(key)
+      else localStorage.setItem(key, value)
+    }
+    useProjects.setState(originalProjects, true)
+    useTargets.setState(originalTargets, true)
     vi.unstubAllGlobals()
   }
 })
@@ -313,7 +374,12 @@ it('从项目菜单收起和展开会话列表时保留当前会话', async () =
     targetId: target.id, selectedId: project.id, load: vi.fn(async () => undefined), select,
   })
   useTargets.setState({ selectedId: target.id })
-  useCodex.setState({ currentTargetId: target.id, currentCwd: project.path, currentThreadId: 'current' })
+  useCodex.setState({
+    currentTargetId: target.id, currentCwd: project.path, currentThreadId: 'current',
+    threadLists: { [JSON.stringify([target.id, project.path])]: {
+      targetId: target.id, cwd: project.path, threads: [], loading: false, error: null,
+    } },
+  })
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   const list = (name: string) => host.querySelector(`[aria-label="${name}对话列表"]`)
@@ -325,7 +391,7 @@ it('从项目菜单收起和展开会话列表时保留当前会话', async () =
     await act(() => root.render(<TooltipProvider><ProjectTree target={target} onSelectTarget={onSelectTarget} hostActions={actions} /></TooltipProvider>))
     const header = host.querySelector<HTMLElement>('[data-qn-tip="QingCode"]')!.closest('button')!
     const trigger = header.parentElement!.querySelector<HTMLButtonElement>('button[aria-label="更多操作"]')!
-    const disclosure = header.parentElement!.querySelector<HTMLButtonElement>('button[aria-expanded]')!
+    const disclosure = header.parentElement!.querySelector<HTMLButtonElement>('button[aria-controls][aria-expanded]')!
     const selectAction = async (label: string) => {
       await act(() => trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
       const action = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find((entry) => entry.textContent?.trim() === label)
@@ -334,12 +400,14 @@ it('从项目菜单收起和展开会话列表时保留当前会话', async () =
     }
 
     expect(list(project.name)).toBeTruthy()
-    expect(disclosure.querySelector('svg text')?.textContent).toBe('Q')
-    expect(disclosure.querySelector('.lucide-chevron-down')).toBeTruthy()
+    expect(header.parentElement?.querySelector('svg text')?.textContent).toBe('Q')
+    expect(disclosure.textContent).toBe('0')
+    expect(disclosure.getAttribute('aria-label')).toBe('收起 QingCode 的对话 · 0 条对话')
+    expect(disclosure.querySelector('.lucide-chevron-down')?.classList.contains('invisible')).toBe(true)
     await selectAction('收起')
     expect(disclosure.getAttribute('aria-expanded')).toBe('false')
-    expect(disclosure.querySelector('svg text')?.textContent).toBe('Q')
-    expect(disclosure.querySelector('.lucide-chevron-right')).toBeTruthy()
+    expect(disclosure.textContent).toBe('0')
+    expect(disclosure.querySelector('.lucide-chevron-right')?.classList.contains('invisible')).toBe(true)
     expect(list(project.name)).toBeNull()
     expect(list(other.name)).toBeTruthy()
     expect(useCodex.getState().currentThreadId).toBe('current')
@@ -351,6 +419,11 @@ it('从项目菜单收起和展开会话列表时保留当前会话', async () =
     expect(onSelectTarget).not.toHaveBeenCalled()
     await act(() => disclosure.click())
     expect(list(project.name)).toBeNull()
+    expect(useCodex.getState().currentThreadId).toBe('current')
+    await act(() => disclosure.click())
+    expect(list(project.name)).toBeTruthy()
+    expect(select).not.toHaveBeenCalled()
+    await act(() => disclosure.click())
     await act(() => header.click())
     expect(list(project.name)).toBeTruthy()
 
@@ -377,10 +450,11 @@ it('项目默认展开并预览 10 条，增减条数时保留当前对话，显
   const originalTargets = useTargets.getState()
   const originalCodex = useCodex.getState()
   const originalSettings = useSettings.getState().settings
+  const originalPrefs = useThreadPrefs.getState()
   const targetId = LOCAL_TARGET.id
   const project: Project = { id: 'preview', targetId, name: '预览项目', path: '/preview', lastOpenedAt: 0, trusted: true }
   const cwd = project.path
-  const threads: ThreadSummary[] = Array.from({ length: 21 }, (_, index) => ({
+  const threads: ThreadSummary[] = Array.from({ length: 22 }, (_, index) => ({
     id: String(index), title: `对话 ${index}`, preview: '', agent: 'codex', cwd, updatedAt: 21 - index,
   }))
   useProjects.setState({
@@ -388,6 +462,7 @@ it('项目默认展开并预览 10 条，增减条数时保留当前对话，显
     treeByTarget: new Map(), targetId, selectedId: project.id, load: vi.fn(async () => undefined),
   })
   useTargets.setState({ selectedId: targetId, states: { [targetId]: { id: targetId, state: 'ready' } } })
+  useThreadPrefs.setState({ byTarget: { [targetId]: { ...emptyThreadPrefs(), hidden: { 'codex:21': true } } } })
   useCodex.setState({
     currentTargetId: targetId, currentCwd: cwd, currentAgent: 'codex', currentThreadId: '20',
     threadLists: { [JSON.stringify([targetId, cwd])]: { targetId, cwd, threads, loading: false, error: null } },
@@ -401,10 +476,12 @@ it('项目默认展开并预览 10 条，增减条数时保留当前对话，显
   const setCount = (sessionPreviewCount: number) => useSettings.setState({
     settings: { ...originalSettings, general: { ...originalSettings.general, sessionPreviewCount } },
   })
+  const renderTree = () => root.render(<TooltipProvider><ProjectTree target={LOCAL_TARGET} onSelectTarget={vi.fn()} /></TooltipProvider>)
 
   try {
-    await act(() => root.render(<TooltipProvider><ProjectTree target={LOCAL_TARGET} onSelectTarget={vi.fn()} /></TooltipProvider>))
+    await act(renderTree)
     expect(disclosure().getAttribute('aria-expanded')).toBe('true')
+    expect(disclosure().textContent).toBe('21')
     expect(rows()).toHaveLength(10)
     expect(rows()[9]?.textContent).toBe('对话 20')
     expect(more().textContent).toBe('显示更多（11 条）')
@@ -423,13 +500,26 @@ it('项目默认展开并预览 10 条，增减条数时保留当前对话，显
     await act(() => more().click())
     await act(() => disclosure().click())
     expect(rows()).toHaveLength(0)
+    expect(disclosure().textContent).toBe('21')
     await act(() => disclosure().click())
     expect(rows()).toHaveLength(1)
+
+    await act(() => disclosure().click())
+    await act(() => root.render(null))
+    const refreshThreads = vi.fn(async () => {
+      useCodex.setState({ threadLists: { [JSON.stringify([targetId, cwd])]: { targetId, cwd, threads, loading: false, error: null } } })
+    })
+    useCodex.setState({ threadLists: {}, refreshThreads })
+    await act(renderTree)
+    expect(refreshThreads).toHaveBeenCalledExactlyOnceWith({ targetId, cwd })
+    expect(disclosure().textContent).toBe('21')
+    expect(rows()).toHaveLength(0)
   } finally {
     await act(() => root.unmount())
     host.remove()
     localStorage.removeItem(`qn.projects.tree.${targetId}`)
     useSettings.setState({ settings: originalSettings })
+    useThreadPrefs.setState(originalPrefs, true)
     useProjects.setState(originalProjects, true)
     useTargets.setState(originalTargets, true)
     useCodex.setState(originalCodex, true)

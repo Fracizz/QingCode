@@ -70,12 +70,15 @@ const useForceUpdate = create<{ target: Target | null }>(() => ({ target: null }
 export function ForceUpdateDialog() {
   const target = useForceUpdate((s) => s.target)
   const forceUpdate = useTargets((s) => s.forceUpdate)
+  const status = useTargets((s) => target ? s.states[target.id] : undefined)
   if (!target) return null
   const close = () => useForceUpdate.setState({ target: null })
+  const upToDate = status?.serverUpToDate === true
+  const canUpdate = !upToDate && (status?.state === 'ready' || status?.state === 'error')
   return (
     <Modal
       title={t('强制更新 Server？')}
-      description={t('如果「{name}」仍在运行旧版 Server，更新会重启 Server、中断正在进行的任务并关闭该目标的终端。', { name: targetDisplayName(target) })}
+      description={upToDate ? t('已是当前版本') : t('如果「{name}」仍在运行旧版 Server，更新会重启 Server、中断正在进行的任务并关闭该目标的终端。', { name: targetDisplayName(target) })}
       onClose={close}
       width="max-w-md"
       bodyClassName="hidden"
@@ -85,6 +88,7 @@ export function ForceUpdateDialog() {
           <button
             type="button"
             className="qn-button bg-qn-danger hover:bg-qn-danger"
+            disabled={!canUpdate}
             onClick={() => {
               close()
               void forceUpdate(target.id)
@@ -114,10 +118,12 @@ function TargetMenu({
 }) {
   const remove = useTargets((s) => s.remove)
   const hide = useTargets((s) => s.hideFromSidebar)
-  const state = useTargets((s) => s.states[target.id]?.state ?? 'idle')
+  const status = useTargets((s) => s.states[target.id])
+  const state = status?.state ?? 'idle'
   const active = isTargetActive(state)
-  const canUpdate = target.kind !== 'direct' && (state === 'ready' || state === 'error')
-  if (target.kind === 'local' && !canUpdate && !inSidebar) return null
+  const showUpdate = target.kind !== 'direct' && (state === 'ready' || state === 'error')
+  const upToDate = status?.serverUpToDate === true
+  if (target.kind === 'local' && !showUpdate && !inSidebar) return null
   return (
     <Menu onOpenChange={onOpenChange}>
       <MenuTrigger asChild>
@@ -132,13 +138,14 @@ function TargetMenu({
             {t('收起全部对话')}
           </MenuItem>
         )}
-        {inSidebar && (canUpdate || target.kind !== 'local') && <MenuSeparator />}
-        {canUpdate && (
-          <MenuItem danger icon={<Download size={14} />} onSelect={() => useForceUpdate.setState({ target })}>
+        {inSidebar && (showUpdate || target.kind !== 'local') && <MenuSeparator />}
+        {showUpdate && (
+          <MenuItem danger={!upToDate} disabled={upToDate} hint={upToDate ? t('已是当前版本') : undefined}
+            icon={<Download size={14} />} onSelect={() => useForceUpdate.setState({ target })}>
             {`${t('强制更新')} Server`}
           </MenuItem>
         )}
-        {canUpdate && target.kind !== 'local' && <MenuSeparator />}
+        {showUpdate && target.kind !== 'local' && <MenuSeparator />}
         {target.kind !== 'local' && (
           <>
           <MenuItem icon={<Pencil size={14} />} onSelect={() => actions.onEdit(target)}>

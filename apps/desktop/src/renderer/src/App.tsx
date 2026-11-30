@@ -19,6 +19,7 @@ import { CommandPalette, defaultCommands, registerCommands, storeCommandDeps, to
 import { openSettings, SettingsPage, useSettings, useSettingsDialog } from './features/settings'
 import { TerminalDock } from './features/terminal/TerminalDock'
 import { useTerminalDock, useTerminalDockExpanded } from './features/terminal/dockState'
+import { AppUpdateDialog } from './features/updates/AppUpdateDialog'
 import { useWorkspaceWatch } from './hooks/useWorkspaceWatch'
 import { useDock } from './store/dock'
 import { useBootSplash } from './hooks/useBootSplash'
@@ -342,6 +343,7 @@ export default function App() {
       )}
       <CommandPalette onError={(message) => useCodex.setState({ notice: message })} />
       <Notice />
+      <AppUpdateDialog ready={entered} />
     </div>
     </TooltipProvider>
   )

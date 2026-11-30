@@ -11,6 +11,7 @@ export interface RemoteProbe {
 
 export interface ServerManifest {
   version: string
+  runtimeVersion?: string
   sha256: string
 }
 
@@ -120,7 +121,11 @@ export function parseManifest(raw: unknown): ServerManifest {
       !SHA256_PATTERN.test(raw.sha256)) {
     throw new Error('server 包清单无效')
   }
-  return { version: raw.version, sha256: raw.sha256 }
+  const { version, runtimeVersion, sha256 } = raw
+  // 旧清单只有发行版本号，不能用它判断同一版本号下的不同构建。
+  const buildId = typeof runtimeVersion === 'string' && runtimeVersion.startsWith(`${version}+`)
+    ? runtimeVersion.slice(version.length + 1) : ''
+  return { version, sha256, ...(/^[a-f0-9]{12}$/.test(buildId) ? { runtimeVersion: `${version}+${buildId}` } : {}) }
 }
 
 export function buildShaCommand(sha256sumPath: string, file: string): string {

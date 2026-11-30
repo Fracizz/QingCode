@@ -240,3 +240,17 @@
 }
 
 .qn-select-option[aria-checked="true"] svg { visibility: visible; }
+
+.qn-dialog.qn-app-update[data-placement="bottom"] > .qn-dialog-panel {
+  display: flex;
+  flex-direction: column;
+  max-height: min(640px, calc(var(--qn-viewport-height, 100dvh) - max(var(--qn-top), 16px) - 12px));
+  overflow: clip;
+}
+
+.qn-app-update-body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-bottom: 12px;
+}

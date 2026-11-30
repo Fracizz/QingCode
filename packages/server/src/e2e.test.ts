@@ -515,14 +515,14 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     }
   }, 90_000)
 
-  it('Codex 定时会话等待用户审批，客户端断开后继续由 daemon 托管', async () => {
-    const scheduledState = path.join(root, 'schedule-state')
+  it.each([false, true])('Codex 定时会话等待用户审批并保留记录（继续已有对话=%s）', async (continuing) => {
+    const scheduledState = path.join(root, `schedule-state-${continuing}`)
     const windows = process.platform === 'win32'
-    const executable = path.join(root, windows ? 'scheduled-codex.cmd' : 'scheduled-codex')
+    const executable = path.join(root, `scheduled-codex-${continuing}${windows ? '.cmd' : ''}`)
     const quote = (value: string) => windows
       ? '"' + value.replace(/%/g, '%%') + '"'
       : "'" + value.replace(/'/g, "'\\''") + "'"
-    const command = [process.execPath, fakeCodex].map(quote).join(' ')
+    const command = [process.execPath, fakeCodex, '--schedule-cwd', root].map(quote).join(' ')
     fs.writeFileSync(executable, windows ? '@echo off\r\n' + command + ' %*\r\n'
       : '#!/bin/sh\nexec ' + command + ' "$@"\n', { mode: 0o700 })
 
@@ -535,8 +535,10 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     let viewer: Bridge | undefined
     try {
       await creator.hello(info.token)
+      const threadId = continuing ? 'existing-thread' : 'scheduled-thread'
       const task = await creator.req('schedule.upsert', {
         cwd: root, name: '检查报告', agent: 'codex', prompt: 'Run the test prompt', enabled: false,
+        ...(continuing ? { threadId } : {}),
         cadence: { frequency: 'daily', time: '09:00', timeZone: 'UTC' }, runtime: { codexPath: executable },
       })
       const params = { cwd: root, id: task.id }
@@ -555,10 +557,15 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
       await client.req('codex.open', { codexPath: executable })
       await client.req('codex.attach', { sinceSeq: 0 })
       await client.take((frame) => frame.t === 'codex.recv' && recvMsg(frame).id === 'scheduled-approval')
+      if (continuing) {
+        client.send({ t: 'codex.send', msg: { id: 99, method: 'turn/start', params: { threadId, input: [] } } })
+        const conflict = await client.take((frame) => frame.t === 'codex.recv' && recvMsg(frame).id === 99)
+        expect(recvMsg(conflict)).toMatchObject({ error: { code: -32020 } })
+      }
       client.send({ t: 'codex.send', msg: { id: 'scheduled-approval', result: { decision: 'decline' } } })
       await client.take((frame) => frame.t === 'codex.recv' && recvMsg(frame).method === 'turn/completed')
       expect(await client.req('schedule.runs', params)).toMatchObject([
-        { id: run.runId, agent: 'codex', threadId: 'scheduled-thread', status: 'succeeded' },
+        { id: run.runId, agent: 'codex', threadId, status: 'succeeded' },
       ])
     } finally {
       creator.close()

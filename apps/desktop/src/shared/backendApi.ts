@@ -258,7 +258,7 @@ export interface BackendMethods {
     params: { id: string; password?: string; passphrase?: string; remember?: boolean; startup?: boolean }
     result: void
   }
-  'target.forceUpdate': { params: { id: string }; result: void }
+  'target.forceUpdate': { params: { id: string }; result: { version: string; updated: boolean } }
   /** 用表单里的当前值试连，不保存、不部署；带 id 时未填的密码/口令取已保存的。 */
   'target.test': {
     params: SshTargetInput & { password?: string; passphrase?: string }

@@ -16,8 +16,8 @@ vi.mock('../primitives', async (importOriginal) => {
     MenuContent: childrenOnly,
     MenuTrigger: childrenOnly,
     MenuSeparator: () => null,
-    MenuItem: ({ children, onSelect }: { children: ReactNode; onSelect: () => void }) => (
-      <button onClick={onSelect}>{children}</button>
+    MenuItem: ({ children, disabled, hint, onSelect }: { children: ReactNode; disabled?: boolean; hint?: ReactNode; onSelect: () => void }) => (
+      <button disabled={disabled} onClick={onSelect}>{children}{hint && <span>{hint}</span>}</button>
     ),
     PopoverRoot: childrenOnly,
     PopoverTrigger: childrenOnly,
@@ -108,8 +108,9 @@ it('选中强制更新菜单项后，只有确认才提交目标 id', async () =
   useTargets.setState({ targets: [target], states: { [target.id]: { id: target.id, state: 'ready' } }, forceUpdate })
   const container = document.createElement('div')
   const root = createRoot(container)
+  const findButton = (text: string) => Array.from(container.querySelectorAll('button')).find((item) => item.textContent?.trim() === text)
   const click = async (text: string) => {
-    const button = Array.from(container.querySelectorAll('button')).find((item) => item.textContent?.trim() === text)
+    const button = findButton(text)
     expect(button).toBeDefined()
     await act(() => button?.click())
   }
@@ -122,10 +123,16 @@ it('选中强制更新菜单项后，只有确认才提交目标 id', async () =
     await click('强制更新 Server')
     expect(container.querySelector('[role="dialog"]')?.textContent).toContain('关闭该目标的终端')
     expect(forceUpdate).not.toHaveBeenCalled()
+
+    await act(() => useTargets.setState({ states: { [target.id]: { id: target.id, state: 'ready', serverUpToDate: true } } }))
+    expect(findButton('强制更新 Server已是当前版本')?.disabled).toBe(true)
+    expect(findButton('强制更新')?.disabled).toBe(true)
+    await click('强制更新')
+    expect(forceUpdate).not.toHaveBeenCalled()
     await click('取消')
     expect(container.querySelector('[role="dialog"]')).toBeNull()
-    expect(forceUpdate).not.toHaveBeenCalled()
 
+    await act(() => useTargets.setState({ states: { [target.id]: { id: target.id, state: 'ready', serverUpToDate: false } } }))
     await click('强制更新 Server')
     await click('强制更新')
     expect(forceUpdate).toHaveBeenCalledExactlyOnceWith(target.id)

@@ -5,13 +5,16 @@ import type {
   AgentKind, ScheduleCadence, ScheduleInput, ScheduleMethods, ScheduleRun,
   ScheduleRunReason, ScheduleRunStatus, ScheduleSummary,
 } from '@qn/protocol'
+import type { Project } from '../../../../shared/backendApi'
 import { Select } from '../../components/primitives'
 import { Checkbox, IconButton, Modal } from '../../components/ui'
 import { BackendCallError, call } from '../../lib/backend'
 import { applyThreadPrefs } from '../../lib/threadPrefs'
 import { threadListFor, useCodex } from '../../store/codex'
-import { useCwdUntrusted } from '../../store/projectTrust'
+import { useProjects } from '../../store/projects'
+import { useTargets } from '../../store/targets'
 import { useThreadPrefs } from '../../store/threadPrefs'
+import { isSamePath, toWorkspaceRoot } from '../explorer/treeModel'
 import { useSettings } from '../settings/settingsStore'
 import { onServerEvt } from '../workspace/serverCall'
 
@@ -26,7 +29,7 @@ const reasons: Record<ScheduleRunReason, string> = {
   permissionsUnavailable: t('Codex 未确认只读权限，提示词未发送'),
   timeout: t('运行超时'), agentExited: t('Agent 已退出'), daemonRestarted: t('目标服务已重启'),
   turnFailed: t('对话运行出错'), busy: t('目标上有另一项定时任务在运行'),
-  threadBusy: t('所选对话正在运行，任务已跳过'), threadUnavailable: t('所选对话不可用'),
+  threadBusy: t('所选对话正在运行'), threadUnavailable: t('所选对话不可用'),
 }
 
 function scheduleCall<M extends keyof ScheduleMethods>(
@@ -71,16 +74,73 @@ function useScheduleData<T>(targetId: string, load: () => Promise<T>) {
 
 type Confirmation = { task: ScheduleSummary; action: 'runNow' | 'delete' }
 
-export function SchedulePanel({ targetId, cwd }: { targetId: string; cwd: string }) {
+type ScheduleProject = Project & { targetName: string }
+
+function projectOption(project: ScheduleProject) {
+  return {
+    value: project.id,
+    label: <span className="block truncate">{project.name} · {project.targetName}</span>,
+    description: project.path,
+  }
+}
+
+export function SchedulePanel({ targetId, cwd }: { targetId?: string; cwd?: string }) {
+  const targets = useTargets((state) => state.targets)
+  const states = useTargets((state) => state.states)
+  const projectLists = useProjects((state) => state.byTarget)
+  const workspaceProjectId = useProjects((state) => state.targetId === targetId ? state.selectedId : null)
+  const loadProjects = useProjects((state) => state.load)
+  const [selectedId, setSelectedId] = useState('')
+  const [creating, setCreating] = useState(false)
+
+  useEffect(() => {
+    for (const target of targets) {
+      if (states[target.id]?.state === 'ready' && !useProjects.getState().byTarget[target.id]) void loadProjects(target.id)
+    }
+  }, [loadProjects, states, targets])
+
+  const projects = targets.flatMap((target) => states[target.id]?.state === 'ready'
+    ? (projectLists[target.id]?.projects ?? []).filter((project) => !project.hidden)
+      .map((project) => ({ ...project, targetName: target.name })) : [])
+  const current = projects.find((project) => project.targetId === targetId && project.id === workspaceProjectId) ??
+    projects.find((project) => cwd && project.targetId === targetId && isSamePath(cwd, toWorkspaceRoot(project.path)))
+  const selected = projects.find((project) => project.id === selectedId) ?? current
+  const trustedProjects = projects.filter(({ trusted }) => trusted)
+
+  return <section className="flex min-h-0 flex-1 flex-col" aria-label={t('定时任务')}>
+    <div className="flex items-center gap-2 border-b border-qn-border px-3 py-2">
+      <Select aria-label={t('项目')} value={selected?.id ?? ''} onValueChange={setSelectedId}
+        options={projects.map(projectOption)} placeholder={t('选择项目')} disabled={!projects.length}
+        className="min-w-0 flex-1" />
+      <button type="button" className="qn-button inline-flex shrink-0 items-center gap-1.5"
+        disabled={!trustedProjects.length} onClick={() => setCreating(true)}>
+        <Plus size={14} />{t('新建任务')}
+      </button>
+    </div>
+    {selected
+      ? <ProjectSchedules key={selected.id} project={selected} />
+      : <p className="px-3 py-4 text-ui text-qn-muted">{t('选择项目后查看定时任务。')}</p>}
+    {!trustedProjects.length && <p className="px-3 py-2 text-ui text-qn-muted">{t('新建定时任务需要已连接且受信任的项目。')}</p>}
+    {creating && <ScheduleEditor projects={trustedProjects} initialProject={selected} onClose={() => setCreating(false)}
+      onSave={async (project, input) => {
+        await scheduleCall(project.targetId, 'schedule.upsert', input)
+        setSelectedId(project.id)
+        setCreating(false)
+      }} />}
+  </section>
+}
+
+function ProjectSchedules({ project }: { project: ScheduleProject }) {
+  const { targetId, path: cwd } = project
   const load = useCallback(() => scheduleCall(targetId, 'schedule.list', { cwd }), [targetId, cwd])
   const { data, error, refresh } = useScheduleData(targetId, load)
-  const [edit, setEdit] = useState<ScheduleSummary | 'new'>()
+  const [edit, setEdit] = useState<ScheduleSummary>()
   const [history, setHistory] = useState<ScheduleSummary>()
   const [confirmation, setConfirmation] = useState<Confirmation>()
   const [saving, setSaving] = useState(false)
   const [actionError, setActionError] = useState('')
   const [now, setNow] = useState(Date.now)
-  const untrusted = useCwdUntrusted(targetId, cwd)
+  const untrusted = !project.trusted
   const panelBusy = data?.some((task) => task.activeRun)
   const nextRateLimitReset = Math.min(...(data ?? []).flatMap(({ rateLimitedUntil }) =>
     rateLimitedUntil !== null && rateLimitedUntil > now ? [rateLimitedUntil] : []))
@@ -109,11 +169,8 @@ export function SchedulePanel({ targetId, cwd }: { targetId: string; cwd: string
   }
 
   return (
-    <section className="flex min-h-0 flex-1 flex-col" aria-label={t('定时任务')}>
-      <div className="flex items-center justify-between border-b border-qn-border px-3 py-2">
-        <button type="button" className="qn-button inline-flex items-center gap-1.5" disabled={untrusted || !data || !!error} onClick={() => setEdit('new')}>
-          <Plus size={14} />{t('新建任务')}
-        </button>
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex justify-end border-b border-qn-border px-3 py-1">
         <IconButton label={t('刷新')} onClick={refresh}><RotateCw size={14} /></IconButton>
       </div>
       <div className="qn-scroll min-h-0 flex-1 overflow-auto px-3 py-2 text-ui">
@@ -139,7 +196,9 @@ export function SchedulePanel({ targetId, cwd }: { targetId: string; cwd: string
                   ? t('下次运行 {time}', { time: formatTime(task.nextRunAt, task.cadence.timeZone) }) : t('已暂停')}
                 {task.enabled && task.nextRunAt !== null && <span className="block wrap-anywhere">{task.cadence.timeZone}</span>}
               </p>
-              {currentRun && <p className="text-ui-sm text-qn-muted">{statuses[currentRun.status]}</p>}
+              {currentRun && <p className="text-ui-sm text-qn-muted">
+                {statuses[currentRun.status]}{currentRun.reason && <> · {reasons[currentRun.reason]}</>}
+              </p>}
               {rateLimited && <p className="text-ui-sm text-qn-warn">
                 {t('额度预计于 {time} 恢复', { time: formatTime(rateLimitedUntil, task.cadence.timeZone) })}
               </p>}
@@ -165,13 +224,13 @@ export function SchedulePanel({ targetId, cwd }: { targetId: string; cwd: string
           )
         })}
       </div>
-      {edit && <ScheduleEditor task={edit === 'new' ? undefined : edit} targetId={targetId} cwd={cwd}
-        onClose={() => setEdit(undefined)} onSave={async (input) => {
+      {edit && <ScheduleEditor task={edit} initialProject={project} projects={untrusted ? [] : [project]}
+        onClose={() => setEdit(undefined)} onSave={async (_, input) => {
           await scheduleCall(targetId, 'schedule.upsert', input)
           refresh()
           setEdit(undefined)
         }} />}
-      {history && <HistoryDialog targetId={targetId} cwd={cwd} task={history} close={() => setHistory(undefined)} />}
+      {history && <HistoryDialog project={project} task={history} close={() => setHistory(undefined)} />}
       {confirmation && <Modal title={confirmation.action === 'delete' ? t('删除定时任务') : t('立即运行')}
         onClose={saving ? undefined : () => setConfirmation(undefined)}
         footer={<div className="flex justify-end gap-2">
@@ -195,19 +254,23 @@ export function SchedulePanel({ targetId, cwd }: { targetId: string; cwd: string
         {confirmation.action === 'runNow' && confirmation.task.agent === 'pi' && <p className="mt-2 text-qn-warn">{t('pi 没有逐次审批，工具按 pi 自身配置执行。')}</p>}
         {actionError && <p role="alert" className="mt-2 text-qn-danger">{actionError}</p>}
       </Modal>}
-    </section>
+    </div>
   )
 }
 
-function ScheduleEditor({ task, targetId, cwd, onClose, onSave }: {
+function ScheduleEditor({ task, projects, initialProject, onClose, onSave }: {
   task?: ScheduleSummary
-  targetId: string
-  cwd: string
+  projects: readonly ScheduleProject[]
+  initialProject?: ScheduleProject
   onClose: () => void
-  onSave: (input: ScheduleInput) => Promise<void>
+  onSave: (project: ScheduleProject, input: ScheduleInput) => Promise<void>
 }) {
   const [name, setName] = useState(task?.name ?? '')
   const [prompt, setPrompt] = useState(task?.prompt ?? '')
+  const [projectId, setProjectId] = useState(initialProject?.trusted ? initialProject.id : '')
+  const project = projects.find(({ id }) => id === projectId)
+  const targetId = project?.targetId ?? ''
+  const cwd = project?.path ?? ''
   const settings = useSettings((state) => state.settings.agents[targetId])
   const agents = (Object.keys(AGENTS) as AgentKind[]).map((value) => ({
     value, label: AGENTS[value], disabled: settings?.[value]?.enabled === false,
@@ -219,7 +282,8 @@ function ScheduleEditor({ task, targetId, cwd, onClose, onSave }: {
   const refreshThreads = useCodex((state) => state.refreshThreads)
   const threadPrefs = useThreadPrefs((state) => state.byTarget[targetId])
   const continuing = conversationMode === 'continue'
-  const threads = continuing ? applyThreadPrefs(threadList?.threads ?? [], threadPrefs).filter((thread) => thread.agent === agent) : []
+  const threads = continuing ? applyThreadPrefs(threadList?.threads ?? [], threadPrefs, project?.id)
+    .filter((thread) => thread.agent === agent && isSamePath(toWorkspaceRoot(cwd), toWorkspaceRoot(thread.cwd))) : []
   const selectedThread = threads.find((thread) => thread.id === threadId)
   const [enabled, setEnabled] = useState(task?.enabled ?? false)
   const [piAcknowledged, setPiAcknowledged] = useState(false)
@@ -230,13 +294,13 @@ function ScheduleEditor({ task, targetId, cwd, onClose, onSave }: {
   const [previewError, setPreviewError] = useState('')
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
-  const previewReady = cadence.time && cadence.timeZone
-  const canSave = !saving && !!name.trim() && !!prompt.trim() && !!previewReady &&
+  const previewReady = targetId && cadence.time && cadence.timeZone
+  const canSave = !!project && !saving && !!name.trim() && !!prompt.trim() && !!previewReady &&
     !previewError && (!continuing || !!selectedThread) &&
     settings?.[agent]?.enabled !== false && (agent !== 'pi' || piAcknowledged)
 
   useEffect(() => {
-    if (continuing && !threadListFor(useCodex.getState(), targetId, cwd)?.loading) {
+    if (continuing && targetId && cwd && !threadListFor(useCodex.getState(), targetId, cwd)?.loading) {
       void refreshThreads({ targetId, cwd })
     }
   }, [continuing, refreshThreads, targetId, cwd])
@@ -266,11 +330,11 @@ function ScheduleEditor({ task, targetId, cwd, onClose, onSave }: {
 
   async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault()
-    if (!canSave) return
+    if (!canSave || !project) return
     setSaving(true)
     setError('')
     try {
-      await onSave({ id: task?.id, cwd, name, prompt, agent, threadId: continuing ? threadId : null, cadence, enabled, piAcknowledged })
+      await onSave(project, { id: task?.id, cwd, name, prompt, agent, threadId: continuing ? threadId : null, cadence, enabled, piAcknowledged })
     } catch (err) {
       setError(scheduleError(err))
       setSaving(false)
@@ -291,6 +355,13 @@ function ScheduleEditor({ task, targetId, cwd, onClose, onSave }: {
       <button type="submit" form="qn-schedule-form" className="qn-button" disabled={!canSave}>{t('保存')}</button>
     </div>}>
     <form id="qn-schedule-form" className="space-y-3" onSubmit={(event) => { void submit(event) }}>
+      <div className="space-y-1">
+        <span>{t('项目')}</span>
+        <Select aria-label={t('项目')} value={project?.id ?? ''} className="w-full"
+          options={projects.map(projectOption)} placeholder={t('选择已信任的项目')} disabled={!!task || saving}
+          onValueChange={(value) => { setProjectId(value); setThreadId(''); setPiAcknowledged(false); setPreview([]); setPreviewError('') }} />
+        {!project && <p className="text-qn-muted">{t('新建定时任务需要已连接且受信任的项目。')}</p>}
+      </div>
       <label className="block space-y-1">
         <span>{t('任务名称')}</span>
         <input className="qn-input w-full" value={name} maxLength={120} required onChange={(event) => setName(event.target.value)} />
@@ -312,7 +383,7 @@ function ScheduleEditor({ task, targetId, cwd, onClose, onSave }: {
           options={[{ value: 'new', label: t('每次新建对话') }, { value: 'continue', label: t('继续已有对话') }]}
           onValueChange={(value) => setConversationMode(value === 'continue' ? 'continue' : 'new')} />
       </div>
-      {continuing && <div className="space-y-1">
+      {continuing && project && <div className="space-y-1">
         <span>{t('选择对话')}</span>
         <Select aria-label={t('选择对话')} value={selectedThread?.id ?? ''} onValueChange={setThreadId}
           className="w-full" placeholder={t('选择当前项目的对话')} disabled={!threads.length}
@@ -362,11 +433,20 @@ function ScheduleEditor({ task, targetId, cwd, onClose, onSave }: {
   </Modal>
 }
 
-function HistoryDialog({ targetId, cwd, task, close }: {
-  targetId: string; cwd: string; task: ScheduleSummary; close: () => void
+function HistoryDialog({ project, task, close }: {
+  project: ScheduleProject; task: ScheduleSummary; close: () => void
 }) {
+  const { targetId, path: cwd } = project
   const load = useCallback(() => scheduleCall(targetId, 'schedule.runs', { id: task.id, cwd }), [targetId, task.id, cwd])
   const { data, error } = useScheduleData(targetId, load)
+  const openRun = (threadId: string, agent: AgentKind) => {
+    close()
+    const targets = useTargets.getState()
+    if (targets.selectedId !== targetId) targets.select(targetId)
+    const codex = useCodex.getState()
+    if (codex.currentTargetId !== targetId || codex.currentCwd !== cwd) void useProjects.getState().select(project)
+    void codex.openThread(threadId, agent)
+  }
   return <Modal title={t('运行记录')} description={task.name} onClose={close}>
     {error && <p role="alert" className="text-qn-danger">{error}</p>}
     {!data && !error && <p className="text-qn-muted">{t('正在加载定时任务…')}</p>}
@@ -380,10 +460,8 @@ function HistoryDialog({ targetId, cwd, task, close }: {
             {run.reason && <> · {reasons[run.reason]}</>}
           </p>
         </div>
-        {run.threadId && <button type="button" className="qn-button-subtle inline-flex items-center gap-1.5" onClick={() => {
-          close()
-          void useCodex.getState().openThread(run.threadId!, run.agent)
-        }}><CalendarClock size={14} />{t('打开对话')}</button>}
+        {run.threadId && <button type="button" className="qn-button-subtle inline-flex items-center gap-1.5"
+          onClick={() => openRun(run.threadId!, run.agent)}><CalendarClock size={14} />{t('打开对话')}</button>}
       </li>)}
     </ul>
   </Modal>

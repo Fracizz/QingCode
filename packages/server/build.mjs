@@ -40,16 +40,17 @@ const __qn_import_meta_url = require('node:url').pathToFileURL(__filename).href;
 const draft = await readFile(outFile, 'utf8')
 if (!draft.includes(BUILD_ID_PLACEHOLDER)) throw new Error('qn-server.cjs 中缺少构建 ID 占位符')
 const buildId = createHash('sha256').update(draft).digest('hex').slice(0, 12)
+const runtimeVersion = `${pkg.version}+${buildId}`
 await writeFile(outFile, draft.replaceAll(BUILD_ID_PLACEHOLDER, buildId), 'utf8')
 
 const bytes = await readFile(outFile)
 const sha256 = createHash('sha256').update(bytes).digest('hex')
 await writeFile(
   path.join(outDir, 'qn-server.json'),
-  `${JSON.stringify({ version: pkg.version, sha256 }, null, 2)}\n`,
+  `${JSON.stringify({ version: pkg.version, runtimeVersion, sha256 }, null, 2)}\n`,
   'utf8',
 )
-console.log(`built ${outFile} v${pkg.version}+${buildId} (${bytes.byteLength} bytes, sha256 ${sha256.slice(0, 12)})`)
+console.log(`built ${outFile} v${runtimeVersion} (${bytes.byteLength} bytes, sha256 ${sha256.slice(0, 12)})`)
 
 await prepareNodeRuntime(path.join(outDir, 'node-runtime'))
 

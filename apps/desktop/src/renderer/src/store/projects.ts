@@ -42,6 +42,7 @@ type ProjectsState = {
   setActiveTarget: (targetId: string) => void
   select: (project: Project) => Promise<void>
   setExpanded: (project: Project, expanded: boolean) => void
+  setVisibleProjectsExpanded: (targetIds: readonly string[], expanded: boolean) => void
   /** 收起某个目标下所有项目的会话列表。 */
   collapseAll: (targetId: string) => Promise<void>
   /** trusted 为用户在信任确认框里的选择。 */
@@ -329,6 +330,22 @@ export const useProjects = create<ProjectsState>((set, get) => {
       if (tree.collapsedIds.includes(id) !== expanded) return
       const collapsedIds = expanded ? tree.collapsedIds.filter((item) => item !== id) : [...tree.collapsedIds, id]
       set({ treeByTarget: rememberTree(treeByTarget, targetId, { ...tree, collapsedIds }) })
+    },
+
+    setVisibleProjectsExpanded: (targetIds, expanded) => {
+      const state = get()
+      let { treeByTarget } = state
+      for (const targetId of targetIds) {
+        const visibleIds = projectListOf(state, targetId).projects.filter(({ hidden }) => !hidden).map(({ id }) => id)
+        if (!visibleIds.length) continue
+        const tree = treeByTarget.get(targetId) ?? readTree(targetId) ?? { projectId: null, collapsedIds: [] }
+        const collapsedIds = expanded
+          ? tree.collapsedIds.filter((id) => !visibleIds.includes(id))
+          : [...tree.collapsedIds, ...visibleIds.filter((id) => !tree.collapsedIds.includes(id))]
+        if (collapsedIds.length === tree.collapsedIds.length) continue
+        treeByTarget = rememberTree(treeByTarget, targetId, { ...tree, collapsedIds })
+      }
+      if (treeByTarget !== state.treeByTarget) set({ treeByTarget })
     },
 
     collapseAll: async (targetId) => {

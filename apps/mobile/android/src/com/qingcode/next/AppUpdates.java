@@ -15,6 +15,7 @@ import android.provider.Settings;
 
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -22,11 +23,14 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.LongConsumer;
 
 import javax.net.ssl.HttpsURLConnection;
 
@@ -34,9 +38,12 @@ final class AppUpdates {
   private static final String APK_MIME = "application/vnd.android.package-archive";
   private static final long CHECK_TIME_MS = 4 * 60_000L;
   private static final long STAGED_LIFETIME_MS = 15 * 60_000L;
+  private static final int MAX_METADATA_BYTES = 8 * 1024 * 1024;
   private final Activity activity;
   private final ActivityRequests requests;
   private final AtomicBoolean busy = new AtomicBoolean();
+  private volatile long received;
+  private volatile long total = -1;
   private VerifiedArchive staged;
   private boolean closed;
 
@@ -50,18 +57,68 @@ final class AppUpdates {
     return versionDetails(installed).put("online", true);
   }
 
+  String releaseMetadata(JSONObject params) throws Exception {
+    URI uri = NativeFileRules.releaseMetadataUrl(params.optString("url"));
+    if (uri == null) throw new BridgeException("update_url", "更新源地址无效");
+    HttpsURLConnection connection = updateConnection(uri, 8_000);
+    long deadline = SystemClock.elapsedRealtime() + 10_000L;
+    try {
+      if (connection.getResponseCode() != HttpsURLConnection.HTTP_OK) throw new IOException("release metadata unavailable");
+      try (InputStream input = connection.getInputStream(); ByteArrayOutputStream buffer = new ByteArrayOutputStream()) {
+        byte[] bytes = new byte[8192];
+        int read;
+        while ((read = input.read(bytes)) != -1) {
+          if (buffer.size() + read > MAX_METADATA_BYTES || SystemClock.elapsedRealtime() >= deadline) {
+            throw new IOException("release metadata exceeds its limit");
+          }
+          buffer.write(bytes, 0, read);
+        }
+        return new String(buffer.toByteArray(), StandardCharsets.UTF_8);
+      }
+    } finally {
+      connection.disconnect();
+    }
+  }
+
+  JSONObject releaseDownload(JSONObject params) throws Exception {
+    String version = params.optString("version");
+    URI endpoint = NativeFileRules.releaseDownloadUrl(params.optString("url"), version);
+    if (endpoint == null) throw new BridgeException("update_url", "更新源地址无效");
+    long expectedSize = params.optLong("size", -1);
+    if (expectedSize <= 0 || expectedSize > NativeFileRules.MAX_DOWNLOAD_BYTES) expectedSize = -1;
+    String sha256 = params.optString("sha256");
+    if (!sha256.isEmpty() && !sha256.matches("[a-f0-9A-F]{64}")) throw new BridgeException("update_hash", "安装包校验失败");
+    return checkArchive(endpoint, version, expectedSize, sha256);
+  }
+
+  JSONObject progress() throws Exception {
+    long length = total;
+    JSONObject result = new JSONObject().put("received", received);
+    return length > 0 ? result.put("total", length) : result;
+  }
+
   JSONObject check(JSONObject params) throws Exception {
     URI endpoint = NativeFileRules.updateUrl(params.optString("url"));
     if (endpoint == null) throw new BridgeException("update_url", "请输入以 HTTPS 开头并直接指向 .apk 的地址");
+    return checkArchive(endpoint, "", -1, "");
+  }
+
+  private JSONObject checkArchive(URI endpoint, String version, long expectedSize, String sha256) throws Exception {
     beginOperation();
     File archive = null;
     boolean retained = false;
     try {
       discardStaged();
+      received = 0;
+      total = expectedSize;
       archive = File.createTempFile("online-update-", ".apk", activity.getCacheDir());
-      downloadArchive(endpoint, archive);
+      downloadArchive(endpoint, archive, !version.isEmpty(), expectedSize);
+      if (!sha256.isEmpty() && !matchesChecksum(archive, sha256)) throw new BridgeException("update_hash", "安装包校验失败");
       PackageManager packages = activity.getPackageManager();
       PackageInfo offered = verifyArchive(packages, activity.getPackageName(), archive);
+      if (!version.isEmpty() && !version.equals(offered.versionName)) {
+        throw new BridgeException("update_release_version", "安装包版本与发布版本不一致");
+      }
       boolean available = versionOf(offered) > installedVersion();
       JSONObject result = versionDetails(offered).put("available", available);
       if (available) {
@@ -98,7 +155,7 @@ final class AppUpdates {
         }
         archive = File.createTempFile("local-update-", ".apk", activity.getCacheDir());
         try (InputStream input = activity.getContentResolver().openInputStream(selected)) {
-          writeArchive(input, archive, -1, Long.MAX_VALUE);
+          writeArchive(input, archive, -1, Long.MAX_VALUE, null);
         }
       } else {
         archive = stagedArchive(id);
@@ -113,7 +170,7 @@ final class AppUpdates {
         throw new BridgeException("install_permission", "在系统设置允许 QingCode 安装应用后，请重试安装");
       }
       submitInstaller(packages.getPackageInstaller(), archive);
-      if (!id.isEmpty()) discardStaged();
+      // 系统安装界面可以取消，保留已校验的安装包供用户重试。
       return new JSONObject().put("started", true);
     } catch (IOException | SecurityException error) {
       throw new BridgeException("update", "无法读取或准备此 APK，请检查文件及手机剩余空间");
@@ -150,30 +207,55 @@ final class AppUpdates {
     return staged.file;
   }
 
-  private static void downloadArchive(URI endpoint, File archive) throws IOException, BridgeException {
+  private static HttpsURLConnection updateConnection(URI endpoint, int readTimeout) throws IOException {
     HttpsURLConnection connection = (HttpsURLConnection) endpoint.toURL().openConnection();
     connection.setInstanceFollowRedirects(false);
     connection.setConnectTimeout(8000);
-    connection.setReadTimeout(20000);
+    connection.setReadTimeout(readTimeout);
     connection.setUseCaches(false);
     connection.setRequestProperty("Accept-Encoding", "identity");
-    long deadline = SystemClock.elapsedRealtime() + CHECK_TIME_MS;
-    try {
-      int status = connection.getResponseCode();
-      if (status != HttpsURLConnection.HTTP_OK) {
-        String message = status >= 300 && status < 400
-          ? "更新地址发生重定向，请填写直接下载 APK 的 HTTPS 地址" : "更新服务器未返回 APK";
-        throw new BridgeException("update_network", message);
-      }
-      try (InputStream input = connection.getInputStream()) {
-        writeArchive(input, archive, connection.getContentLengthLong(), deadline);
-      }
-    } finally {
-      connection.disconnect();
-    }
+    connection.setRequestProperty("User-Agent", "QingCode-Next");
+    return connection;
   }
 
-  private static void writeArchive(InputStream input, File archive, long length, long deadline)
+  private void downloadArchive(URI endpoint, File archive, boolean release, long expectedSize) throws IOException, BridgeException {
+    boolean github = "github.com".equalsIgnoreCase(endpoint.getHost());
+    long deadline = SystemClock.elapsedRealtime() + CHECK_TIME_MS;
+    for (int redirects = 0; redirects <= 5 && SystemClock.elapsedRealtime() < deadline; redirects++) {
+      HttpsURLConnection connection = updateConnection(endpoint, 20_000);
+      try {
+        int status = connection.getResponseCode();
+        if (status == HttpsURLConnection.HTTP_OK) {
+          long length = expectedSize > 0 ? expectedSize : connection.getContentLengthLong();
+          total = length;
+          try (InputStream input = connection.getInputStream()) {
+            writeArchive(input, archive, length, deadline, count -> received = count);
+          }
+          return;
+        }
+        boolean redirect = status >= 300 && status < 400;
+        if (!redirect) throw new BridgeException("update_network", "更新服务器未返回 APK");
+        if (!release) throw new BridgeException("update_network", "更新地址发生重定向，请填写直接下载 APK 的 HTTPS 地址");
+        endpoint = NativeFileRules.releaseRedirectUrl(endpoint, connection.getHeaderField("Location"), github);
+        if (endpoint == null) break;
+      } finally {
+        connection.disconnect();
+      }
+    }
+    throw new BridgeException("update_network", "更新服务器未返回 APK");
+  }
+
+  private static boolean matchesChecksum(File archive, String expected) throws IOException, NoSuchAlgorithmException {
+    MessageDigest digest = MessageDigest.getInstance("SHA-256");
+    try (InputStream input = new FileInputStream(archive)) {
+      byte[] buffer = new byte[64 * 1024];
+      int read;
+      while ((read = input.read(buffer)) != -1) digest.update(buffer, 0, read);
+    }
+    return expected.equalsIgnoreCase(Fingerprints.toHex(digest.digest()));
+  }
+
+  private static void writeArchive(InputStream input, File archive, long length, long deadline, LongConsumer progress)
     throws IOException, BridgeException {
     if (input == null) throw new IOException("missing APK stream");
     if (length > NativeFileRules.MAX_DOWNLOAD_BYTES) throw new BridgeException("file_size", "APK 大小超过 512 MiB");
@@ -187,7 +269,9 @@ final class AppUpdates {
         }
         total += read;
         if (total > NativeFileRules.MAX_DOWNLOAD_BYTES) throw new BridgeException("file_size", "APK 大小超过 512 MiB");
+        if (length >= 0 && total > length) throw new BridgeException("update_size", "安装包为空或下载不完整");
         output.write(buffer, 0, read);
+        if (progress != null) progress.accept(total);
       }
       if (total == 0 || (length >= 0 && total != length)) {
         throw new BridgeException("update_size", "安装包为空或下载不完整");

@@ -5,7 +5,7 @@ import { formatQueuedMessageText, isSlashInput, t, translateMessage, turnSteerBl
 import type { AgentKind } from '../../../shared/backendApi'
 import { isAbsolutePath, joinPath } from '../features/files/fileLinks'
 import { openFile } from '../features/workspace/openers'
-import { sessionKey } from '../lib/agents'
+import { agentLabel, sessionKey } from '../lib/agents'
 import { basename } from '../lib/attachments'
 import { SIDE_CHAT_CONTENT_PADDING_CLASS } from '../lib/layout'
 import { pendingSendKey, useCodex } from '../store/codex'
@@ -36,6 +36,22 @@ function attachmentPreviews(input: readonly UserInput[], targetId: string, cwd: 
       </IconButton>
     )
   })
+}
+
+function QueueMessageContent({ text, input, targetId, cwd }: {
+  text: string; input: UserInput[]; targetId: string; cwd: string | null
+}) {
+  const attachments = attachmentPreviews(input, targetId, cwd)
+  return (
+    <div className="flex min-w-0 flex-1 items-center gap-1.5">
+      {(text || !attachments.length) && <span className="min-w-0 truncate" data-qn-tip={text || undefined}>{text || t('附件或技能')}</span>}
+      {attachments.length > 0 && (
+        <div className={`flex shrink-0 flex-wrap gap-1 py-0.5 ${text ? 'max-w-1/2' : 'max-w-full'}`}>
+          <ImagePreviewGroup>{attachments}</ImagePreviewGroup>
+        </div>
+      )}
+    </div>
+  )
 }
 
 const startAction = { mode: 'start', label: t('新对话开始'), Icon: MessageSquarePlus } as const
@@ -79,6 +95,7 @@ export function SendQueue({
   const chat = targetId && threadId ? { targetId, agent, threadId } : null
   const key = chat ? pendingSendKey(chat) : null
   const pending = useCodex((state) => key ? state.pendingSends[key] : undefined)
+  const pendingSteers = useCodex((state) => key ? state.pendingSteers[key] : undefined)
   const cwd = useCodex((state) => state.currentTargetId === targetId ? state.currentCwd : null)
   const view = useCodex((state) => targetId && threadId
     ? state.sessions[sessionKey(targetId, agent)]?.state.threads[threadId] : undefined)
@@ -95,7 +112,7 @@ export function SendQueue({
   const focusComposer = useRef(false)
   const menuTriggers = useRef(new Map<number, HTMLButtonElement>())
   useEffect(() => () => release.current?.(), [])
-  if (!chat || !pending?.length) return null
+  if (!chat || (!pending?.length && !pendingSteers?.length)) return null
 
   const canSteer = running && turnSteerBlock(agent, view) === null
   const canContinue = canContinueQueued(agent)
@@ -128,7 +145,7 @@ export function SendQueue({
     }
   }
 
-  const moved = pending.find((item) => item.id === destination?.id)
+  const moved = pending?.find((item) => item.id === destination?.id)
   const continuing = destination !== null && isPendingBranch(destination.mode)
   const destinationBlocked = continuing && (!canContinue || !hasFinishedTurn)
   const restoreMenuFocus = (event: Event, id: number) => {
@@ -144,23 +161,31 @@ export function SendQueue({
         aria-label={t('发送队列')}
         className={`qn-composer-surface mx-auto px-3 py-2 text-ui-sm shadow-(--qn-card-shadow) ${contentWidthClassName}`}
       >
-        <div className="flex items-center gap-1.5 text-qn-muted"><ListEnd size={14} /> {t('排队消息（{count}）', { count: pending.length })}</div>
-        <ul className="qn-scroll mt-1 max-h-32 space-y-0.5 overflow-auto">
+        {!!pendingSteers?.length && (
+          <ul aria-label={t('等待确认的引导消息')} className="qn-scroll max-h-32 space-y-0.5 overflow-auto">
+            {pendingSteers.map(({ id, text, input }) => (
+              <li key={id} className="rounded-md bg-qn-fg/5 px-2 py-1">
+                <QueueMessageContent text={formatQueuedMessageText(text, input)} input={input} targetId={chat.targetId} cwd={cwd} />
+                <div role="status" className="flex items-center gap-1.5 text-qn-muted">
+                  <CornerDownRight size={12} aria-hidden />{t('引导已发送，等待 {agent} 确认读取', { agent: agentLabel(agent) })}
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+        {!!pending?.length && (
+          <div className={`flex items-center gap-1.5 text-qn-muted ${pendingSteers?.length ? 'mt-2' : ''}`}>
+            <ListEnd size={14} /> {t('排队消息（{count}）', { count: pending.length })}
+          </div>
+        )}
+        {!!pending?.length && <ul className="qn-scroll mt-1 max-h-32 space-y-0.5 overflow-auto">
           {pending.map((item) => {
             const editing = editingId === item.id
             const text = item.compact ? t('压缩对话') : formatQueuedMessageText(item.text, item.input)
-            const attachments = attachmentPreviews(item.input, chat.targetId, cwd)
             return (
               <li key={item.id} aria-current={editing || undefined} className={`rounded-md px-2 ${editing ? 'bg-qn-accent/10' : 'bg-qn-fg/5'}`}>
                 <div className="flex min-h-7 items-center gap-1.5">
-                  <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                    {(text || !attachments.length) && <span className="min-w-0 truncate" data-qn-tip={text || undefined}>{text || t('附件或技能')}</span>}
-                    {attachments.length > 0 && (
-                      <div className={`flex shrink-0 flex-wrap gap-1 py-0.5 ${text ? 'max-w-1/2' : 'max-w-full'}`}>
-                        <ImagePreviewGroup>{attachments}</ImagePreviewGroup>
-                      </div>
-                    )}
-                  </div>
+                  <QueueMessageContent text={text} input={item.input} targetId={chat.targetId} cwd={cwd} />
                   {editing && <span className="shrink-0 text-qn-accent">{t('编辑中')}</span>}
                   {item.sending && <span role="status" className="shrink-0 text-qn-muted">{t('发送中…')}</span>}
                   {!editing && item.error && (
@@ -234,7 +259,7 @@ export function SendQueue({
               </li>
             )
           })}
-        </ul>
+        </ul>}
       </section>
       {destination && (
         <Modal

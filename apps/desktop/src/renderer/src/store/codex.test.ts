@@ -223,6 +223,38 @@ describe('归档会话', () => {
     expect(applyThreadPrefs(threads, prefs)).toHaveLength(2)
   })
 
+  it('确认后可单独归档其他目标上运行中的对话，永久删除仍受保护', async () => {
+    const store = useCodex.getState
+    const options = { targetId: 'local', allowRunning: true }
+    const threadId = 'running'
+    useCodex.setState({ currentThreadId: threadId })
+    await store().ensureOpen(options.targetId, 'codex')
+    emitRecv({ method: 'turn/started', params: { threadId, turn: { id: 'live', status: 'inProgress', items: [] } } })
+
+    await expect(store().deleteThread(threadId, 'codex')).resolves.toBe(false)
+    await expect(store().archiveThread(threadId, 'codex', { ...options, allowRunning: false })).resolves.toBe(false)
+    useCodex.setState({ currentTargetId: 'other', currentThreadId: threadId })
+    await expect(store().archiveThread(threadId, 'codex', options)).resolves.toBe(true)
+
+    const requests = callMock.mock.calls.filter(([, params]) => ['thread/archive', 'thread/delete'].includes(params?.msg?.method))
+    expect(requests.map(([, params]) => [params.targetId, params.msg.method, params.msg.params])).toEqual([
+      ['local', 'thread/archive', { threadId }],
+    ])
+    expect(store().currentThreadId).toBe(threadId)
+  })
+
+  it('归档运行中的对话时保留待处理审批', async () => {
+    const store = useCodex.getState
+    const threadId = 'awaiting-approval'
+    await store().ensureOpen('local', 'codex')
+    emitRecv({ method: 'thread/status/changed', params: {
+      threadId, status: { type: 'active', activeFlags: ['waitingOnApproval'] },
+    } })
+
+    await expect(store().archiveThread(threadId, 'codex', { targetId: 'local', allowRunning: true })).resolves.toBe(false)
+    expect(callMock.mock.calls.some(([, params]) => params?.msg?.method === 'thread/archive')).toBe(false)
+  })
+
   it('批量归档始终操作项目所在目标，单项失败后继续并合并列表刷新', async () => {
     const targetId = 'remote'
     const cwd = '/work'
@@ -298,6 +330,49 @@ describe('归档会话', () => {
       useTargets.setState(targetsBefore)
     }
   })
+})
+
+it.each([
+  { agent: 'codex', hasEnded: false },
+  { agent: 'claude', hasEnded: true },
+  { agent: 'pi', hasEnded: true },
+  { agent: 'pi', hasEnded: false },
+] as const)('从未打开的运行中对话创建分支（$agent，已有已结束轮次：$hasEnded）', async ({ agent, hasEnded }) => {
+  const store = useCodex.getState
+  const threadId = 'source'
+  const cwd = '/work'
+  const activeStatus = { type: 'active', activeFlags: [] }
+  const source = { id: threadId, cwd, status: activeStatus, turns: [] }
+  const threads = toThreadSummaries([source], agent)
+  useCodex.setState({ currentCwd: cwd, threadLists: {
+    [JSON.stringify(['local', cwd])]: { targetId: 'local', cwd, threads, error: null, loading: false },
+  } })
+  callMock.mockImplementation(async (method: string, params?: CallParams) => {
+    const msg = params?.msg
+    if (method !== 'codex.send' || !msg) return fakeCall(method, params)
+    const reply = (result: unknown) => emitRecv({ id: msg.id, result }, params?.agent, params?.targetId)
+    switch (msg.method) {
+      case 'thread/read': reply({ thread: source }); break
+      case 'thread/turns/list': reply({ data: [
+        { id: 'live', status: 'inProgress', items: [] },
+        ...(hasEnded ? [{ id: 'last-ended', status: 'completed', items: [] }] : []),
+      ], nextCursor: null }); break
+      case 'thread/fork': reply({ thread: { id: 'branch', cwd, status: { type: 'idle' }, turns: [] } }); break
+      default: return fakeCall(method, params)
+    }
+    return {}
+  })
+
+  const canBranch = agent === 'codex' || hasEnded
+  await expect(store().forkThread(threadId, agent)).resolves.toBe(canBranch)
+  const requests = callMock.mock.calls.flatMap(([, params]) => params?.msg ? [params.msg] : [])
+  expect(requests.find(({ method }) => method === 'thread/fork')?.params).toEqual(
+    agent === 'codex' ? { threadId } : hasEnded ? { threadId, lastTurnId: 'last-ended' } : undefined,
+  )
+  expect(requests.some(({ method }) => method === 'thread/read')).toBe(agent !== 'codex')
+  expect(requests.some(({ method }) => method === 'turn/interrupt')).toBe(false)
+  expect(store().currentThreadId).toBe(canBranch ? 'branch' : null)
+  if (!canBranch) expect(store().notice).toBe('请等待首轮对话结束后再创建分支')
 })
 
 it('本机和各远端的新会话独立选择默认 Agent', async () => {

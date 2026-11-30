@@ -361,17 +361,24 @@ describe('daemon 的 agent 分发与协议扩展', () => {
       const directory = path.join(root, 'other-claude-profile')
       const opened = await client.req('codex.open', { agent: 'claude', claudeConfigDir: directory })
       await client.req('codex.attach', { agent: 'claude', sinceSeq: opened.lastSeq })
-      const task = await client.req('schedule.upsert', {
+      const input = {
         cwd: root, name: '每日总结', prompt: '总结项目', enabled: false, agent: 'claude',
         runtime: { claudeConfigDir: directory },
         cadence: { frequency: 'daily', time: '09:00', timeZone: 'UTC' },
-      })
+      }
+      const task = await client.req('schedule.upsert', input)
       const args = { cwd: root, id: task.id }
       const run = await client.req('schedule.runNow', args)
       const completion = await client.wait((frame) => frame.t === 'codex.recv' &&
         frame.agent === 'claude' && (frame.msg as Frame)?.method === 'turn/completed')
       const threadId = ((completion.msg as Frame).params as Frame).threadId
       expect(await client.req('schedule.runs', args)).toMatchObject([
+        { id: run.runId, agent: 'claude', status: 'succeeded', threadId },
+      ])
+      await client.req('schedule.upsert', { ...input, id: task.id, threadId })
+      const continued = await client.req('schedule.runNow', args)
+      await expect.poll(() => client.req('schedule.runs', args)).toMatchObject([
+        { id: continued.runId, agent: 'claude', status: 'succeeded', threadId },
         { id: run.runId, agent: 'claude', status: 'succeeded', threadId },
       ])
     } finally {

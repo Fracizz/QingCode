@@ -242,26 +242,41 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
   min-width: 44px;
   min-height: 44px;
   padding-inline: 6px;
 }
 
 .qn-project-thread-toggle {
-  border-radius: var(--qn-radius);
+  padding-inline: 0;
   background: transparent;
+}
+
+.qn-project-thread-capsule {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding-inline: 6px;
+  border-radius: 999px;
+  background: var(--color-qn-hover);
+}
+
+.qn-project-thread-toggle:active > .qn-project-thread-capsule {
+  background: var(--color-qn-control-active);
+  color: var(--color-qn-text);
 }
 
 .qn-thread-list-toggle:active { background: var(--color-qn-control-active); }
 :is(.qn-thread-list-toggle, .qn-project-thread-toggle):focus {
   outline: none;
 }
-:where(:root:not([data-qn-pointer-focus])) :is(.qn-thread-list-toggle, .qn-project-thread-toggle):focus-visible {
+:where(:root:not([data-qn-pointer-focus])) :is(.qn-thread-list-toggle:focus-visible, .qn-project-thread-toggle:focus-visible > .qn-project-thread-capsule) {
   outline: 2px solid var(--color-qn-outline-hover);
   outline-offset: -2px;
 }
-:is(.qn-thread-list-toggle, .qn-project-thread-toggle)[aria-expanded="false"] > svg { transform: rotate(-90deg); }
+.qn-thread-list-toggle[aria-expanded="false"] > svg,
+.qn-project-thread-toggle[aria-expanded="false"] .qn-project-thread-capsule > svg { transform: rotate(-90deg); }
 
 .qn-source-tag {
   /* 长地址放不下时保留末尾，避免挤占同一行的其他内容。 */

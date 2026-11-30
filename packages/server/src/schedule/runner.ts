@@ -36,6 +36,7 @@ type Active = ScheduledExecution & {
   sending?: boolean
   resetAt?: number | null
   deadline?: ReturnType<typeof setTimeout>
+  earlyEvents: Json[]
   waiting: Set<JsonRpcId>
 }
 
@@ -91,7 +92,7 @@ export class ScheduleRunner {
   }
 
   start(options: ScheduledExecution): void {
-    const active: Active = { ...options, waiting: new Set() }
+    const active: Active = { ...options, earlyEvents: [], waiting: new Set() }
     this.active = active
     void this.launch(active)
   }
@@ -120,6 +121,14 @@ export class ScheduleRunner {
       return
     }
     if (!active.threadId || !active.sending) return
+    if (active.continueThreadId && !active.turnId) {
+      // 续用时同一会话也可能自行开轮。等回执确认轮次，再处理提前抵达的审批和结束事件。
+      if (active.earlyEvents.length < 256 && (msg.method === 'serverRequest/resolved' ||
+        (params.threadId === active.threadId && (msg.method === 'turn/completed' || classifyJsonRpc(msg) === 'request')))) {
+        active.earlyEvents.push(msg)
+      }
+      return
+    }
     if (msg.method === 'serverRequest/resolved') {
       const id = (params.requestId ?? params.id) as JsonRpcId
       if (active.waiting.delete(id) && !active.waiting.size && !active.stop) {
@@ -128,6 +137,7 @@ export class ScheduleRunner {
       return
     }
     if (params.threadId !== active.threadId) return
+    if (active.turnId && typeof params.turnId === 'string' && params.turnId !== active.turnId) return
     if (classifyJsonRpc(msg) === 'request') {
       active.waiting.add(msg.id as JsonRpcId)
       if (!active.stop) active.update({ status: 'waiting', threadId: active.threadId })
@@ -188,6 +198,8 @@ export class ScheduleRunner {
         return
       }
       active.turnId = turn.id
+      for (const msg of active.earlyEvents.splice(0)) this.receive(active.agent, msg)
+      if (this.active !== active) return
       if (turn.status !== 'inProgress') {
         this.completeTurn(active, turn)
       } else if (active.stop) {
