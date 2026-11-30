@@ -3,7 +3,7 @@ import { ChartColumn, Check, ChevronDown, ChevronRight, Cloud, Ellipsis, Folder,
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { pageName } from '../names'
 import { useApp } from '../store'
-import { useAttention } from '../threadAttention'
+import { attentionScope, useAttention } from '../threadAttention'
 import { toast } from '../toast'
 import type { Project, Target } from '../types'
 import {
@@ -29,7 +29,7 @@ import {
   type WorkspaceThread,
   toggleProjectCollapse,
 } from '../workspace'
-import { Dialog, Empty, Loading, Note } from './ui'
+import { Button, Dialog, Empty, Loading, Note } from './ui'
 import { NewSessionButton } from './NewSessionButton'
 import { ProjectTools } from './ProjectTools'
 import { PullToRefresh } from './PullToRefresh'
@@ -194,7 +194,9 @@ export function WorkspaceHome() {
   const [projectTargetId, setProjectTargetId] = useState<string | null>(null)
   const [projectFilterOpen, setProjectFilterOpen] = useState(false)
   const [attentionOpen, setAttentionOpen] = useState(false)
-  const attentionCount = useAttention((snapshot) => Object.values(snapshot).reduce((count, entries) => count + entries.length, 0))
+  const attentionCount = useAttention((snapshot) => desktopId
+    ? targets.reduce((count, target) => count + (snapshot[attentionScope(desktopId, target.id)]?.length ?? 0), 0)
+    : 0)
   const preferences = useWorkspacePreferences()
   const selectedProjectTarget = targets.find((target) => target.id === projectTargetId)
   const activeProjectTarget = selectedProjectTarget?.id ?? null
@@ -232,6 +234,7 @@ export function WorkspaceHome() {
   useEffect(() => { if (connected) void refresh() }, [connected, tab, refresh])
 
   const isSessions = tab === 'sessions'
+  const showSearch = !isSessions || threadListExpanded
   const searching = query.trim().length > 0
   const canSortGroups = !searching && !!desktopId && !activityPriority
   const pinnedGroupCount = groups.filter((group) => preferences?.pinnedProjects?.includes(workspaceGroupKey(group))).length
@@ -278,15 +281,19 @@ export function WorkspaceHome() {
                 onClick={() => { if (!activityPriority) setWorkspaceActivityPriority(desktopId, true) }}>{t('活动优先')}</button>
             </div>}
           </div>}
-          {isSessions && desktopId && <div className="mb-2 flex justify-end">
-            <button type="button" className="qn-chip" onClick={() => setAttentionOpen(true)}>
-              <Inbox size={15} className={attentionCount ? 'text-qn-warn' : undefined} aria-hidden />
-              {t('待处理')}{attentionCount > 0 && <span>{attentionCount}</span>}
-            </button>
+          {(showSearch || (isSessions && desktopId)) && <div className="qn-workspace-search">
+            {showSearch && <SearchField label={isSessions ? t('搜索对话或项目') : t('搜索项目、主机或路径')}
+              query={query} onChange={setQuery} />}
+            {isSessions && desktopId && <Button className="qn-workspace-attention" aria-haspopup="dialog" aria-expanded={attentionOpen}
+              aria-label={t('{label}，{count} 个对话', { label: t('待处理'), count: attentionCount })} onClick={() => setAttentionOpen(true)}>
+              <Inbox size={20} aria-hidden />
+              {attentionCount > 0 && <span className="qn-workspace-attention-count" aria-hidden>
+                {attentionCount > 99 ? '99+' : attentionCount}
+              </span>}
+            </Button>}
           </div>}
           {attentionOpen && isSessions && desktopId && <ThreadAttentionDialog key={desktopId} onClose={() => setAttentionOpen(false)} />}
           <div id={isSessions ? threadListId : undefined} className={isSessions && !threadListExpanded ? 'hidden' : 'contents'}>
-            <SearchField label={isSessions ? t('搜索对话或项目') : t('搜索项目、主机或路径')} query={query} onChange={setQuery} />
             {isSessions && activityPriority && <p className="mb-2 text-[13px] text-qn-muted">
               {t('运行中、待审批、待回答或有未读结果的项目按最近活动时间优先显示。下拉刷新更新顺序。')}
             </p>}

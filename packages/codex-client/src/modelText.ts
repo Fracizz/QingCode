@@ -63,9 +63,13 @@ export function localizeModelDescription(text: string): string {
   return MODEL_KEYWORDS.find(([pattern]) => pattern.test(raw))?.[1] ?? raw
 }
 
-/** 保留模型目录给出的倍率，未识别的档位说明沿用原文。 */
+/** 翻译已知档位说明并保留目录给出的倍率，未识别的说明沿用原文。 */
 export function localizeModelSpeedDescription(text: string): string {
   if (getLocale() === 'en') return translateMessage(text)
-  const multiplier = /^(\d+(?:\.\d+)?)\s*[x×]\s+speed,\s*increased usage[.!]?$/i.exec(text.trim())?.[1]
+  const raw = text.trim()
+  if (/^the fastest available responses for latency-sensitive work[.!]?$/i.test(raw)) {
+    return '响应速度最快，适合对延迟敏感的任务' // i18n-ignore: 仅中文界面使用
+  }
+  const multiplier = /^(\d+(?:\.\d+)?)\s*[x×]\s+speed,\s*increased usage[.!]?$/i.exec(raw)?.[1]
   return multiplier ? t('{multiplier} 倍速度，用量增加', { multiplier }) : text
 }

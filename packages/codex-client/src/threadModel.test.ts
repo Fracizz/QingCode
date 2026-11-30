@@ -109,10 +109,13 @@ describe('会话模型配置', () => {
   })
 
   it('快速和超快的说明按界面语言显示，保留目录倍率及未知说明', () => {
-    const [model] = toModelOptions([{ model: 'sol', serviceTiers: [
+    const ultrafastDescription = 'The fastest available responses for latency-sensitive work.'
+    const [model, astra] = toModelOptions([{ model: 'sol', serviceTiers: [
       { id: 'priority', name: 'Fast', description: '2x speed, increased usage' },
       { id: 'ultrafast', name: 'Ultra Fast', description: '2.5× speed, increased usage.' },
       { id: 'custom', name: 'Custom', description: 'Provider-defined speed' },
+    ] }, { model: 'astra', serviceTiers: [
+      { id: 'ultrafast', name: 'Ultra Fast', description: ultrafastDescription },
     ] }])
     const locale = getLocale()
     addEnglishMessages(sharedEnglish)
@@ -124,6 +127,7 @@ describe('会话模型配置', () => {
         { id: 'ultrafast', label: '超快', description: '2.5 倍速度，用量增加' },
         { id: 'custom', label: 'Custom', description: 'Provider-defined speed' },
       ])
+      expect(modelSpeedOptions('codex', astra)[1]?.description).toBe('响应速度最快，适合对延迟敏感的任务')
       setLocale('en')
       expect(modelSpeedOptions('codex', model)).toEqual([
         { id: null, label: 'Standard', description: '' },
@@ -131,6 +135,7 @@ describe('会话模型配置', () => {
         { id: 'ultrafast', label: 'Ultrafast', description: '2.5× speed, increased usage.' },
         { id: 'custom', label: 'Custom', description: 'Provider-defined speed' },
       ])
+      expect(modelSpeedOptions('codex', astra)[1]?.description).toBe(ultrafastDescription)
     } finally {
       setLocale(locale)
     }

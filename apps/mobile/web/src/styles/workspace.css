@@ -72,10 +72,9 @@
 
 /* 会话、项目页不再有顶部大标题，内容直接从顶部开始，留一点呼吸空间。 */
 .qn-workspace-home {
-  --qn-session-icon-inset: 4px;
   --qn-session-icon-size: 18px;
-  --qn-session-icon-gap: 6px;
-  --qn-session-text-inset: calc(var(--qn-session-icon-inset) + var(--qn-session-icon-size) + var(--qn-session-icon-gap));
+  --qn-session-icon-gap: 10px;
+  --qn-session-text-inset: calc(var(--qn-session-icon-size) + var(--qn-session-icon-gap));
   padding-top: 12px;
 }
 
@@ -322,7 +321,41 @@
   margin-inline-start: 0;
 }
 
-.qn-session-toolbar .qn-thread-list-toggle { padding-inline-start: var(--qn-session-text-inset); }
+.qn-session-toolbar .qn-thread-list-toggle { padding-inline-start: 0; }
+
+.qn-workspace-search {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.qn-workspace-search > .qn-search {
+  flex: 1;
+  min-width: 0;
+}
+
+.qn-workspace-attention {
+  position: relative;
+  flex: 0 0 46px;
+  min-height: 46px;
+  padding: 0;
+  color: var(--color-qn-muted);
+}
+
+.qn-workspace-attention-count {
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-end: 2px;
+  min-width: 16px;
+  padding-inline: 3px;
+  border-radius: 999px;
+  background: var(--color-qn-warn);
+  color: var(--color-qn-bg);
+  font-size: var(--text-3xs);
+  font-weight: 600;
+  line-height: 16px;
+  pointer-events: none;
+}
 
 /* 项目标题可点按或长按排序，右侧操作保留各自的点击区域。 */
 .qn-group-title {
@@ -334,7 +367,7 @@
   min-width: 0;
   gap: 2px var(--qn-session-icon-gap);
   min-height: 44px;
-  padding: 3px 4px 3px var(--qn-session-icon-inset);
+  padding: 3px 4px 3px 0;
   border-radius: var(--qn-radius);
   text-align: left;
 }
