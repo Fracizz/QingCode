@@ -406,7 +406,7 @@ export const ThreadRow = memo(function ThreadRow({
                   {t('复制工作目录')}
                 </ShortcutItem>
                 <ShortcutItem icon={<Copy size={14} />} onSelect={() => void copyText(resumeCommand)}>
-                  {t('复制恢复命令')}
+                  {t('复制 CLI 续聊命令')}
                 </ShortcutItem>
               </ContextMenu.SubContent>
             </ContextMenu.Portal>
