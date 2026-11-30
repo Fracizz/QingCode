@@ -38,13 +38,6 @@
     cursor: default;
   }
 
-  @media (hover: hover) and (forced-colors: none) {
-    button.qn-user-attachment:hover {
-      border-color: transparent;
-      background: transparent;
-    }
-  }
-
   button.qn-user-attachment:focus-visible {
     outline: 2px solid currentColor;
     outline-offset: 2px;

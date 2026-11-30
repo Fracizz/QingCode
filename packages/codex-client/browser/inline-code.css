@@ -61,9 +61,8 @@
   }
 
   .qn-composer-skill-reference::after {
-    padding-inline: min(4px, var(--qn-inline-code-padding, 4px));
-    /* 横向适配输入空间，保留和消息气泡里相同的字形高度。 */
-    transform: translate(-50%, -50%) scaleX(var(--qn-inline-code-scale, 1));
+    --qn-inline-code-fit-padding: 4px;
+    padding-inline: min(var(--qn-inline-code-fit-padding), var(--qn-inline-code-padding, var(--qn-inline-code-fit-padding)));
   }
 
   .qn-composer-editor:not([data-composing]) [data-inline-code]:not([data-fitted]) {

@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronUp, Copy, Ellipsis, EyeOff, FolderPlus, ListChecks, Pencil, Pin, PinOff, ShieldCheck, ShieldOff, SquarePen, Unplug, Wifi, X } from 'lucide-react'
-import { t } from '@qn/codex-client'
+import { sessionStatus, t } from '@qn/codex-client'
 import { useShallow } from 'zustand/react/shallow'
 import { ManageThreadsDialog } from '../../features/thread-management/ManageThreadsDialog'
 import { useSettings } from '../../features/settings/settingsStore'
@@ -23,19 +23,18 @@ import { targetDisplayName } from '../targetName'
 import { ErrorNote, IconButton, Spinner } from '../ui'
 import type { TargetActions } from './TargetSwitcher'
 import { PendingThreadRow, ThreadRow } from './ThreadRow'
-import { useSidebarSort, type SidebarSortProps } from './useSidebarSort'
+import { PROJECT_DRAG_TYPE, THREAD_DRAG_TYPE, useSidebarSort, type SidebarSortProps } from './useSidebarSort'
 
 const noThreads: ThreadSummary[] = []
-const PROJECT_DRAG_TYPE = 'application/x-qingcode-project'
-const THREAD_DRAG_TYPE = 'application/x-qingcode-thread'
 
 function DropLine({ placement }: { placement: ListPlacement }) {
   return <div aria-hidden className={`pointer-events-none absolute inset-x-0 z-10 h-0.5 rounded-full bg-qn-accent ${placement === 'before' ? 'top-0' : 'bottom-0'}`} />
 }
 /** 同一主机下的项目沿用自己的手动顺序。 */
-export function ProjectTree({ target, onSelectTarget, hostActions, activeSessionPaths }: {
+export function ProjectTree({ target, onSelectTarget, onOpenProject, hostActions, activeSessionPaths }: {
   target: Target
   onSelectTarget: (id: string) => void
+  onOpenProject?: (project: Project) => void
   hostActions?: TargetActions
   activeSessionPaths?: ReadonlySet<string>
 }) {
@@ -54,18 +53,19 @@ export function ProjectTree({ target, onSelectTarget, hostActions, activeSession
       <ProjectTreeStatus target={target} showHost={!!hostActions} />
       {ordered.map((project, index) => (
         <ProjectBranch key={project.id} project={project} target={target} index={index} sort={sort}
-          hasActiveSessions={isActive(project)} runningFirst={activeSessionPaths !== undefined}
-          onSelectTarget={onSelectTarget} hostActions={hostActions} />
+          showCollapsedRunningDot hasActiveSessions={isActive(project)} runningFirst={activeSessionPaths !== undefined}
+          onSelectTarget={onSelectTarget} onOpenProject={onOpenProject} hostActions={hostActions} />
       ))}
     </div>
   )
 }
 
 /** 按项目显示时，把各主机的可见项目放在同一份可排序列表里。 */
-export function MixedProjectTree({ targets, hostActions, activePaths }: {
+export function MixedProjectTree({ targets, hostActions, activePaths, onOpenProject }: {
   targets: readonly Target[]
   hostActions: TargetActions
   activePaths: ReadonlyMap<string, ReadonlySet<string>> | null
+  onOpenProject?: (project: Project) => void
 }) {
   const targetById = new Map(targets.map((target) => [target.id, target]))
   const projects = useProjects(useShallow((state) =>
@@ -84,7 +84,7 @@ export function MixedProjectTree({ targets, hostActions, activePaths }: {
       {ordered.map((project, index) => (
         <ProjectBranch key={project.id} project={project} target={targetById.get(project.targetId)!} index={index} sort={sort}
           hasActiveSessions={isActive(project)} runningFirst={activePaths !== null}
-          onSelectTarget={hostActions.onSelect} hostActions={hostActions} />
+          onSelectTarget={hostActions.onSelect} onOpenProject={onOpenProject} hostActions={hostActions} />
       ))}
     </div>
   )
@@ -139,14 +139,16 @@ export function ProjectTreeStatus({ target, showHost = false }: { target: Target
   )
 }
 
-function ProjectBranch({ project, target, index, sort, hasActiveSessions, runningFirst, onSelectTarget, hostActions }: {
+function ProjectBranch({ project, target, index, sort, showCollapsedRunningDot = false, hasActiveSessions, runningFirst, onSelectTarget, onOpenProject, hostActions }: {
   project: Project
   target: Target
   index: number
   sort: ReturnType<typeof useSidebarSort>
+  showCollapsedRunningDot?: boolean
   hasActiveSessions: boolean
   runningFirst: boolean
   onSelectTarget: (id: string) => void
+  onOpenProject?: (project: Project) => void
   hostActions?: TargetActions
 }) {
   const targetId = target.id
@@ -162,6 +164,9 @@ function ProjectBranch({ project, target, index, sort, hasActiveSessions, runnin
   const prefs = useThreadPrefs((s) => s.byTarget[targetId])
   const rawThreads = list?.threads ?? noThreads
   const defaultThreads = useMemo(() => applyThreadPrefs(rawThreads, prefs, project.id), [rawThreads, prefs, project.id])
+  const showRunningDot = useCodex(({ sessions }) => showCollapsedRunningDot && !expanded && targetState === 'ready' &&
+    defaultThreads.some((thread) => sessionStatus(sessions[sessionKey(targetId, thread.agent)]?.state.threads[thread.id], thread.activity) === 'running'),
+  )
   const reveal = useUi((s) => {
     const request = s.threadListReveal
     return request?.targetId === targetId && request.projectId === project.id ? request : null
@@ -179,11 +184,11 @@ function ProjectBranch({ project, target, index, sort, hasActiveSessions, runnin
 
   useEffect(() => {
     const cached = threadListFor(useCodex.getState(), targetId, cwd)
-    // 首次显示已收起的项目也要读取列表，才能判断是否显示蓝点。
-    if (targetState === 'ready' && (expanded || !cached) && !cached?.loading) {
+    // 按主机分组时，首次显示已收起的项目也需要读取列表来判断蓝点。
+    if (targetState === 'ready' && (expanded || (showCollapsedRunningDot && !cached)) && !cached?.loading) {
       void refreshThreads({ targetId, cwd })
     }
-  }, [targetState, expanded, refreshThreads, targetId, cwd])
+  }, [targetState, expanded, showCollapsedRunningDot, refreshThreads, targetId, cwd])
 
   const activateProject = () => {
     if (activeTarget !== targetId) onSelectTarget(targetId)
@@ -212,9 +217,16 @@ function ProjectBranch({ project, target, index, sort, hasActiveSessions, runnin
         active={active}
         expanded={expanded}
         listId={listId}
-        hasSessions={defaultThreads.length > 0}
-        hasActiveSessions={hasActiveSessions}
-        onActivate={activateProject}
+        showRunningDot={showRunningDot}
+        showActiveDot={!showCollapsedRunningDot && !expanded && hasActiveSessions}
+        onTitleClick={() => {
+          if (onOpenProject) {
+            onOpenProject(project)
+            return
+          }
+          activateProject()
+          setExpanded(project, !expanded)
+        }}
         onToggle={() => setExpanded(project, !expanded)}
         onNewDraft={newDraft}
         sortProps={sort.handle(index)}
@@ -239,9 +251,9 @@ function ProjectRow({
   active,
   expanded,
   listId,
-  hasSessions,
-  hasActiveSessions,
-  onActivate,
+  showRunningDot,
+  showActiveDot,
+  onTitleClick,
   onToggle,
   onNewDraft,
   sortProps,
@@ -255,9 +267,9 @@ function ProjectRow({
   active: boolean
   expanded: boolean
   listId: string
-  hasSessions: boolean
-  hasActiveSessions: boolean
-  onActivate: () => void
+  showRunningDot: boolean
+  showActiveDot: boolean
+  onTitleClick: () => void
   onToggle: () => void
   onNewDraft: () => void
   sortProps?: SidebarSortProps
@@ -328,9 +340,9 @@ function ProjectRow({
 
   return (
     <div
-      className={`group/project relative flex min-h-8 items-center rounded-lg pl-(--qn-tree-row-inset) pr-2 font-(family-name:--qn-project-font-family) text-[length:var(--qn-project-font-size)] leading-tight hover:bg-qn-hover has-focus-visible:bg-qn-hover ${
+      className={`group/project relative flex min-h-8 items-center rounded-lg pl-(--qn-tree-row-inset) font-(family-name:--qn-project-font-family) text-[length:var(--qn-project-font-size)] leading-tight hover:bg-qn-hover has-focus-visible:bg-qn-hover ${
         active ? 'text-qn-text' : 'text-qn-muted'
-      } ${hostActions ? 'gap-1' : 'gap-(--qn-tree-row-inset)'} ${menuOpen ? 'bg-qn-hover' : ''}`}
+      } ${hostActions ? 'gap-1 pr-2' : 'gap-(--qn-tree-row-inset) pr-(--qn-tree-status-inset)'} ${menuOpen ? 'bg-qn-hover' : ''}`}
     >
       <button
         ref={projectButtonRef}
@@ -341,10 +353,7 @@ function ProjectRow({
         aria-keyshortcuts={sortProps ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
         data-qn-tip={project.name}
         draggable={Boolean(sortProps)}
-        onClick={() => {
-          onActivate()
-          onToggle()
-        }}
+        onClick={onTitleClick}
         {...sortProps}
       >
         <span className="flex shrink-0 group-hover:hidden group-focus-visible:hidden">
@@ -354,9 +363,8 @@ function ProjectRow({
           {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
         </span>
         <span className="min-w-0 flex-1 truncate">{project.name}</span>
-        {!expanded && (hasSessions || hasActiveSessions) && (
-          <StatusDot className="bg-qn-accent" title={hasActiveSessions ? t('有活动对话') : t('有对话')} />
-        )}
+        {showRunningDot && <span className="sr-only">{t('有运行中的对话')}</span>}
+        {showActiveDot && <StatusDot className="bg-qn-brand" title={t('有活动对话')} />}
         {pinned && <Pin size={11} className="shrink-0 text-qn-dim" aria-label={t('已置顶')} />}
         {sortProps && (
           <span aria-hidden className="hidden h-7 w-5 shrink-0 items-center justify-center text-qn-muted group-focus-visible:flex group-hover:flex">
@@ -450,6 +458,7 @@ function ProjectRow({
           </MenuContent>
         </Menu>
       </span>
+      {showRunningDot && <StatusDot className="bg-qn-accent group-hover/project:hidden" title={t('有运行中的对话')} />}
       {manageThreadsOpen && (
         <ManageThreadsDialog
           project={project}
