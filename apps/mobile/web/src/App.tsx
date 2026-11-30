@@ -4,6 +4,7 @@ import { useCalmWarning } from './calmWarning'
 import { callDevice } from './client'
 import { AppUpdateDialog } from './components/AppUpdateDialog'
 import { ConnectionFormPage, ConnectionsPage } from './components/ConnectionPages'
+import { InkBloom } from './components/InkBloom'
 import { CredentialDialog, DirectoryDialog } from './components/Dialogs'
 import { Toaster } from './components/Toaster'
 import { WorkspaceHome, WorkspaceNav } from './components/WorkspaceHome'
@@ -120,6 +121,8 @@ export function App() {
 
   return (
     <div className="qn-app">
+      {/* 背景挂在页面外层，页面切换动画不会带着它一起滑动。 */}
+      {showConnections && <InkBloom />}
       {connectionWarning && page !== 'form' && (
         <div className="qn-app-banner shrink-0 border-b border-qn-border bg-qn-panel px-3 pt-2" role="status">
           <Note message={connectionWarning} tone="warn" />

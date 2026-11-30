@@ -50,6 +50,11 @@
   --color-qn-segment-sheet-track: #2c2c2c;
   --color-qn-segment-sheet-thumb: #424242;
   --color-qn-segment-text: var(--color-qn-text);
+  /* 连接页青墨晕的四种色调，按顺序轮换：青、天青、雾紫、藕粉。暗底上粉色偏蓝一些，否则淡开后发棕。 */
+  --color-qn-ink-1: #68dfc6;
+  --color-qn-ink-2: #6cb6f2;
+  --color-qn-ink-3: #9b8cf4;
+  --color-qn-ink-4: #ef9fd2;
   --color-qn-splash-tile: #0e0f11;
   --color-qn-splash-mark: #4ecdb5;
   --color-qn-splash-cursor: #ffffff;

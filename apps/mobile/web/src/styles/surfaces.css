@@ -97,6 +97,89 @@
   background: var(--color-qn-panel);
 }
 
+/*
+ * 连接页背景「青墨晕」：右上角像一滴青墨落进水里慢慢化开。
+ * 墨形是一张噪声位移后的 SVG，作为遮罩只算一次；遮罩下面四层色调（青、天青、雾紫、藕粉）
+ * 轮流淡入，每层停留约 4 秒，每层内部再从本色渐变到下一种颜色，换色时像墨色在水里流转。
+ * 整块墨形还在缓慢漂移、胀缩。动画只改 opacity 和 transform，不触发重绘。
+ *
+ * 可读性：墨核在右上角，只压在刷新、设置两个图标后面；左侧的副标题和 QingCode 标题
+ * 处在墨晕的淡边上，卡片自带不透明底色，次要文字对比度不受影响（见 docs/design/contrast.md）。
+ */
+.qn-ink {
+  --qn-ink-cycle: 24s;
+  position: fixed;
+  z-index: 0;
+  /* 向上、向右各多出一截：漂移位移后边缘仍在屏幕外，不会露出直边。 */
+  inset: -24px -32px auto 0;
+  height: calc(var(--qn-top) + 444px);
+  opacity: 0.85;
+  pointer-events: none;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 360 420' preserveAspectRatio='xMaxYMin slice'%3E%3Cdefs%3E%3Cfilter id='w' x='-50%25' y='-50%25' width='200%25' height='200%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.008' numOctaves='2' seed='3'/%3E%3CfeDisplacementMap in='SourceGraphic' scale='90' xChannelSelector='R' yChannelSelector='G'/%3E%3CfeGaussianBlur stdDeviation='34'/%3E%3C/filter%3E%3Cfilter id='i' x='-50%25' y='-50%25' width='200%25' height='200%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.018' numOctaves='4' seed='11'/%3E%3CfeDisplacementMap in='SourceGraphic' scale='110' xChannelSelector='R' yChannelSelector='G'/%3E%3CfeGaussianBlur stdDeviation='5'/%3E%3C/filter%3E%3ClinearGradient id='f' x2='0' y2='1'%3E%3Cstop offset='.25' stop-color='%23fff'/%3E%3Cstop offset='.6' stop-color='%23fff' stop-opacity='.5'/%3E%3Cstop offset='1' stop-color='%23fff' stop-opacity='0'/%3E%3C/linearGradient%3E%3Cmask id='m'%3E%3Crect width='360' height='420' fill='url(%23f)'/%3E%3C/mask%3E%3C/defs%3E%3Cg mask='url(%23m)'%3E%3Cg filter='url(%23w)'%3E%3Cellipse cx='330' cy='0' rx='190' ry='150' opacity='.22'/%3E%3Cellipse cx='230' cy='120' rx='110' ry='60' opacity='.1'/%3E%3C/g%3E%3Cg filter='url(%23i)'%3E%3Cellipse cx='320' cy='10' rx='150' ry='110' opacity='.16'/%3E%3Cellipse cx='260' cy='96' rx='70' ry='34' opacity='.1'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E") right top / 100% 100% no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 360 420' preserveAspectRatio='xMaxYMin slice'%3E%3Cdefs%3E%3Cfilter id='w' x='-50%25' y='-50%25' width='200%25' height='200%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.008' numOctaves='2' seed='3'/%3E%3CfeDisplacementMap in='SourceGraphic' scale='90' xChannelSelector='R' yChannelSelector='G'/%3E%3CfeGaussianBlur stdDeviation='34'/%3E%3C/filter%3E%3Cfilter id='i' x='-50%25' y='-50%25' width='200%25' height='200%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.018' numOctaves='4' seed='11'/%3E%3CfeDisplacementMap in='SourceGraphic' scale='110' xChannelSelector='R' yChannelSelector='G'/%3E%3CfeGaussianBlur stdDeviation='5'/%3E%3C/filter%3E%3ClinearGradient id='f' x2='0' y2='1'%3E%3Cstop offset='.25' stop-color='%23fff'/%3E%3Cstop offset='.6' stop-color='%23fff' stop-opacity='.5'/%3E%3Cstop offset='1' stop-color='%23fff' stop-opacity='0'/%3E%3C/linearGradient%3E%3Cmask id='m'%3E%3Crect width='360' height='420' fill='url(%23f)'/%3E%3C/mask%3E%3C/defs%3E%3Cg mask='url(%23m)'%3E%3Cg filter='url(%23w)'%3E%3Cellipse cx='330' cy='0' rx='190' ry='150' opacity='.22'/%3E%3Cellipse cx='230' cy='120' rx='110' ry='60' opacity='.1'/%3E%3C/g%3E%3Cg filter='url(%23i)'%3E%3Cellipse cx='320' cy='10' rx='150' ry='110' opacity='.16'/%3E%3Cellipse cx='260' cy='96' rx='70' ry='34' opacity='.1'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E") right top / 100% 100% no-repeat;
+  transform-origin: 100% 0;
+  animation: qn-ink-fade-in 900ms ease both, qn-ink-drift 22s ease-in-out infinite alternate;
+}
+
+:root[data-theme="light"] .qn-ink { opacity: 0.7; }
+
+/* 墨里的纸纹颗粒：只落在墨晕范围内，让色块有一点宣纸的质感而不是平涂。 */
+.qn-ink::after {
+  position: absolute;
+  inset: 0;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  mix-blend-mode: overlay;
+  opacity: 0.35;
+  content: '';
+}
+
+:root[data-theme="light"] .qn-ink::after { mix-blend-mode: multiply; opacity: 0.18; }
+
+.qn-ink-tone {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  animation: qn-ink-tone var(--qn-ink-cycle) ease-in-out infinite;
+}
+
+/* 第一层默认可见：减少动效时动画全停，墨晕停在品牌青上。 */
+.qn-ink-tone:nth-child(1) {
+  opacity: 1;
+  background: radial-gradient(120% 90% at 92% 0%, var(--color-qn-ink-1) 20%, var(--color-qn-ink-2));
+  animation-delay: -1.5s;
+}
+
+.qn-ink-tone:nth-child(2) {
+  background: radial-gradient(120% 90% at 92% 0%, var(--color-qn-ink-2) 20%, var(--color-qn-ink-3));
+  animation-delay: calc(var(--qn-ink-cycle) / 4 - 1.5s);
+}
+
+.qn-ink-tone:nth-child(3) {
+  background: radial-gradient(120% 90% at 92% 0%, var(--color-qn-ink-3) 20%, var(--color-qn-ink-4));
+  animation-delay: calc(var(--qn-ink-cycle) / 2 - 1.5s);
+}
+
+.qn-ink-tone:nth-child(4) {
+  background: radial-gradient(120% 90% at 92% 0%, var(--color-qn-ink-4) 20%, var(--color-qn-ink-1));
+  animation-delay: calc(var(--qn-ink-cycle) * 3 / 4 - 1.5s);
+}
+
+/* 每层占四分之一周期：约 2 秒淡入、停留、再约 2 秒淡出，与下一层交叠完成换色。 */
+@keyframes qn-ink-tone {
+  0% { opacity: 0; }
+  8% { opacity: 1; }
+  25% { opacity: 1; }
+  33% { opacity: 0; }
+  100% { opacity: 0; }
+}
+
+@keyframes qn-ink-drift {
+  from { transform: none; }
+  to { transform: translate(-14px, 6px) scale(1.06); }
+}
+
+@keyframes qn-ink-fade-in { from { opacity: 0; } }
+
 .qn-page,
 .qn-nav { position: relative; z-index: 1; }
 
