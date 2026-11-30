@@ -409,7 +409,7 @@ export default {
   '复制标题': 'Copy title',
   '复制对话 ID': 'Copy session ID',
   '复制工作目录': 'Copy working directory',
-  '复制恢复命令': 'Copy resume command',
+  '复制 CLI 续聊命令': 'Copy CLI resume command',
   '永久删除': 'Delete permanently',
   '永久删除对话？': 'Delete session permanently?',
   '「{title}」及其全部记录将从 {agent} 中删除，无法恢复。': '“{title}” and its entire history will be deleted from {agent}. This cannot be undone.',

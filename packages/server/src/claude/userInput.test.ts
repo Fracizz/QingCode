@@ -119,6 +119,7 @@ describe('buildTurnContent', () => {
       { type: 'text', text },
     ]))
     expect(build('/review 检查').text).toBe('/review 检查')
+    expect(build('\n /review   检查').text).toBe('/review   检查')
     expect(build('请用 /review 检查').echo).toEqual([
       { type: 'text', text: '/review 请用 /review 检查', text_elements: [] },
     ])
