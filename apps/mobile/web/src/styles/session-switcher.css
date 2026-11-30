@@ -119,29 +119,15 @@
 }
 
 .qn-dialog.qn-session-drawer[open] {
-  align-items: stretch;
-  justify-content: flex-start;
+  height: min(100%, var(--qn-viewport-height, 100dvh));
 }
 
 .qn-dialog.qn-session-drawer[data-placement="full"] > .qn-dialog-panel {
-  width: min(360px, 88%);
-  height: min(100%, var(--qn-viewport-height, 100dvh));
   gap: 8px;
   padding-top: calc(4px + var(--qn-top));
   background: var(--color-qn-panel);
-  box-shadow: var(--qn-elev-3);
-  --qn-drawer-start: -100%;
   --qn-segment-track: var(--color-qn-segment-sheet-track);
   --qn-segment-thumb: var(--color-qn-segment-sheet-thumb);
 }
 
-.qn-session-drawer[open][data-entering] > .qn-dialog-panel {
-  animation: qn-session-drawer-in var(--qn-motion-medium) var(--qn-ease-sheet) backwards;
-}
-
-.qn-session-drawer:dir(rtl) > .qn-dialog-panel { --qn-drawer-start: 100%; }
 .qn-session-drawer > .qn-dialog-panel > :first-child { margin-bottom: 0; }
-
-@keyframes qn-session-drawer-in {
-  from { transform: translateX(var(--qn-drawer-start)); }
-}
