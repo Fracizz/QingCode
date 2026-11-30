@@ -26,6 +26,7 @@ import {
   type SettingsAgentInfo,
 } from './settingsModel'
 import { useSettings } from './settingsStore'
+import { AgentPresetsSection } from './AgentPresetsSection'
 import { targetDisplayName } from '../../components/targetName'
 import { DeferredInput, FieldLabel, SettingRow } from './fields'
 
@@ -257,6 +258,7 @@ export function AgentSection({ visible, searching }: { visible: (itemId: string)
   const load = useTargets((state) => state.load)
   const showAgents = visible('agents')
   const showDefault = visible('defaultAgent')
+  const showPresets = visible('agentPresets')
   const defaultTitle = t('新对话默认 Agent')
 
   useEffect(() => {
@@ -299,7 +301,7 @@ export function AgentSection({ visible, searching }: { visible: (itemId: string)
         </details>
       )}
 
-      {(showAgents || showDefault) && (
+      {(showAgents || showDefault || showPresets) && (
         <div className="space-y-3">
           {targets.map((target) => {
             const state = states[target.id]?.state ?? 'idle'
@@ -340,6 +342,7 @@ export function AgentSection({ visible, searching }: { visible: (itemId: string)
                       />
                     </SettingRow>
                   )}
+                  {showPresets && <AgentPresetsSection targetId={target.id} />}
                   {showAgents && (
                     <div className="space-y-2">
                       {SETTINGS_AGENT_INFO.map((info) => (

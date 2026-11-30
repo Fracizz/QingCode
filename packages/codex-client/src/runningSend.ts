@@ -59,7 +59,9 @@ export function turnSteerBlock(agent: AgentKind, view: ThreadView | undefined, c
   const ids = new Set(view.turns?.find((turn) => turn.id === view.activeTurnId)?.itemIds)
   let reviewing = false
   for (const item of view.items) {
-    if (item.kind !== 'other' || !ids.has(item.id)) continue
+    if (!ids.has(item.id)) continue
+    if (item.kind === 'agent' && item.review && !item.streaming) reviewing = false
+    if (item.kind !== 'other') continue
     if (item.type === 'contextCompaction' && item.status === 'inProgress') return 'compacting'
     if (item.type === 'enteredReviewMode') reviewing = true
     else if (item.type === 'exitedReviewMode') reviewing = false

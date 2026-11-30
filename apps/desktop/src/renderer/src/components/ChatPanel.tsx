@@ -297,7 +297,8 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
                   </button>
                 )}
                 {historyError && <div role="alert" className="text-center text-ui-md text-qn-danger">{translateMessage(historyError)}</div>}
-                <ChatTranscript entries={visibleFlow} streamingId={streamingId} enterSince={chatShownAt}
+                <ChatTranscript entries={visibleFlow} items={items} chat={messageChat} streamingId={streamingId} enterSince={chatShownAt}
+                  replyDisabled={targetState !== 'ready' || !opened || !!openError || !!openingThread || sending}
                   messageKeyPrefix={`${currentTargetId}:${currentAgent}:${currentThreadId}:`} anchoredUsers onFork={forkFromMessage}
                   currentStopKey={currentStopKey} continueAction={stopContinueAction}
                   messageOptions={(item) => {
@@ -384,7 +385,8 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
         onChange={editing ? queueEdit.change : setDraft}
         agent={currentAgent}
         annotationCount={editing ? 0 : annotations.length}
-        onProjectQuote={editing ? undefined : (quote) => addAnnotation(quote, '')}
+        onProjectQuote={editing ? undefined : (quote, comment) => addAnnotation(quote, comment ?? '')}
+        projectQuoteKey={draftKey}
         onQueuedEditFileReference={editing ? (reference) => {
           setDraft(appendProjectFileReference(draft, reference))
           useTargets.setState({ notice: t('已添加到对话草稿') })

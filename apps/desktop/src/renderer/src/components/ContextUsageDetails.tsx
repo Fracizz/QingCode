@@ -2,7 +2,7 @@ import { contextUsageDetails, formatTokenCount, t, type AgentKind, type ThreadVi
 import { cn } from '../lib/cn'
 
 export function ContextUsageDetails({ thread, agent }: { thread?: ThreadView; agent: AgentKind }) {
-  const { overview, recent, tools } = contextUsageDetails(thread?.tokenUsage, agent, thread)
+  const { overview, recent, session, tools } = contextUsageDetails(thread?.tokenUsage, agent, thread)
   const percent = overview?.percent ?? 0
   return (
     <div className="space-y-2.5 text-ui-sm leading-[1.35]">
@@ -31,15 +31,15 @@ export function ContextUsageDetails({ thread, agent }: { thread?: ThreadView; ag
           </dl>
         </section>
       )}
-      {recent && (
-        <section className="space-y-1">
+      {[recent, session].map((usage) => usage && (
+        <section className="space-y-1" key={usage.title}>
           <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-            <h3 className="font-medium">{recent.title}</h3>
-            <span className="text-ui-xs tabular-nums text-qn-muted">{recent.tokens === null ? 'tokens' : `${formatTokenCount(recent.tokens)} tokens`}</span>
+            <h3 className="font-medium">{usage.title}</h3>
+            <span className="text-ui-xs tabular-nums text-qn-muted">{usage.tokens === null ? 'tokens' : `${formatTokenCount(usage.tokens)} tokens`}</span>
           </div>
-          {recent.rows.length > 0 && (
+          {usage.rows.length > 0 && (
             <dl className="space-y-0.5">
-              {recent.rows.map(({ label, count, included }) => (
+              {usage.rows.map(({ label, count, included }) => (
                 <div key={label} className={cn('flex justify-between gap-3', included && 'pl-3 text-ui-xs text-qn-muted')}>
                   <dt>{label}</dt>
                   <dd className="shrink-0 tabular-nums">{formatTokenCount(count)}</dd>
@@ -47,8 +47,11 @@ export function ContextUsageDetails({ thread, agent }: { thread?: ThreadView; ag
               ))}
             </dl>
           )}
+          {'estimatedCost' in usage && typeof usage.estimatedCost === 'string' && (
+            <p className="text-ui-xs text-qn-muted">{t('估算费用 {cost}', { cost: usage.estimatedCost })}</p>
+          )}
         </section>
-      )}
+      ))}
       {tools && (
         <section className="space-y-1" aria-label={tools.title}>
           <div className="flex items-baseline justify-between gap-3 font-medium">
@@ -65,7 +68,7 @@ export function ContextUsageDetails({ thread, agent }: { thread?: ThreadView; ag
           </dl>
         </section>
       )}
-      {!overview && !recent && !tools && <p className="text-ui-sm text-qn-muted">{t('尚无用量数据')}</p>}
+      {!overview && !recent && !session && !tools && <p className="text-ui-sm text-qn-muted">{t('尚无用量数据')}</p>}
     </div>
   )
 }

@@ -1,8 +1,9 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
-import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronUp, Copy, Ellipsis, EyeOff, FolderPlus, ListChecks, Pencil, Pin, PinOff, ShieldCheck, ShieldOff, SquarePen, Unplug, Wifi, X } from 'lucide-react'
+import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronUp, Copy, Ellipsis, EyeOff, FolderPlus, GitBranch, ListChecks, Pencil, Pin, PinOff, ShieldCheck, ShieldOff, SquarePen, Unplug, Wifi, X } from 'lucide-react'
 import { sessionDisplayStatus, t } from '@qn/codex-client'
 import { useShallow } from 'zustand/react/shallow'
 import { ManageThreadsDialog } from '../../features/thread-management/ManageThreadsDialog'
+import { WorktreeDialog } from '../../features/workspace/WorktreeDialog'
 import { useSettings } from '../../features/settings/settingsStore'
 import { copyText } from '../../lib/clipboard'
 import { moveId } from '../../lib/listOrder'
@@ -169,6 +170,7 @@ function ProjectBranch({ project, target, index, sort, showCollapsedRunningDot =
     return request?.targetId === targetId && request.projectId === project.id ? request : null
   })
   const listId = useId()
+  const [worktreesOpen, setWorktreesOpen] = useState(false)
   const projectButtonRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
@@ -225,6 +227,7 @@ function ProjectBranch({ project, target, index, sort, showCollapsedRunningDot =
         }}
         onToggle={() => setExpanded(project, !expanded)}
         onNewDraft={newDraft}
+        onWorktrees={() => setWorktreesOpen(true)}
         sortProps={sort.handle(index)}
         hostActions={hostActions}
       />
@@ -234,6 +237,18 @@ function ProjectBranch({ project, target, index, sort, showCollapsedRunningDot =
           defaultThreads={defaultThreads} prefs={prefs}
           reveal={reveal?.focusProject || !expanded ? null : reveal} onActivate={activateProject} onNewDraft={newDraft} />
       </Collapse>
+      {worktreesOpen && <WorktreeDialog project={project} onClose={() => setWorktreesOpen(false)} onNewDraft={async (worktree, label) => {
+        if (useTargets.getState().selectedId !== targetId) onSelectTarget(targetId)
+        const projects = useProjects.getState()
+        const cwd = worktree.projectCwd ?? worktree.cwd
+        const existing = projectListOf(projects, targetId).projects.find(({ path }) => path === cwd)
+        const saved = await projects.add(targetId, cwd, existing?.trusted ?? true,
+          label ?? existing?.name ?? t('{project} · 独立工作区 {id}', { project: project.name, id: worktree.id.slice(0, 8) }))
+        if (!saved) return false
+        useCodex.getState().startDraft()
+        projects.setExpanded(saved, true)
+        return true
+      }} />}
     </div>
   )
 }
@@ -252,6 +267,7 @@ function ProjectRow({
   onTitleClick,
   onToggle,
   onNewDraft,
+  onWorktrees,
   sortProps,
   hostActions,
 }: {
@@ -268,6 +284,7 @@ function ProjectRow({
   onTitleClick: () => void
   onToggle: () => void
   onNewDraft: () => void
+  onWorktrees: () => void
   sortProps?: SidebarSortProps
   hostActions?: TargetActions
 }) {
@@ -356,9 +373,9 @@ function ProjectRow({
         {showRunningDot && <span className="sr-only">{t('有运行中的对话')}</span>}
         {showActiveDot && <StatusDot className="bg-qn-brand" title={t('有活动对话')} />}
         {pinned && <Pin size={11} className="shrink-0 text-qn-dim" aria-label={t('已置顶')} />}
-        <span aria-hidden className={`shrink-0 items-center text-qn-muted ${expanded && !menuOpen ? 'hidden group-hover/project:flex group-has-focus-visible/project:flex' : 'flex'}`}>
+        <span aria-hidden className="hidden shrink-0 items-center text-qn-muted group-hover/project:flex group-has-focus-visible/project:flex">
           {sortProps && (
-            <span className={`h-7 w-5 items-center justify-center ${menuOpen ? 'flex' : 'hidden group-hover/project:flex group-has-focus-visible/project:flex'}`}>
+            <span className="flex h-7 w-5 items-center justify-center">
               <DragHandleIcon />
             </span>
           )}
@@ -406,6 +423,9 @@ function ProjectRow({
             </MenuItem>
             <MenuItem icon={<ListChecks size={14} />} onSelect={() => setManageThreadsOpen(true)}>
               {t('批量管理')}
+            </MenuItem>
+            <MenuItem icon={<GitBranch size={14} />} disabled={targetState !== 'ready' || !project.trusted} onSelect={onWorktrees}>
+              {t('独立工作区')}
             </MenuItem>
             <MenuItem icon={pinned ? <PinOff size={14} /> : <Pin size={14} />} hint="P" onSelect={() => togglePin(project.id)}>
               {pinned ? t('取消置顶') : t('置顶')}

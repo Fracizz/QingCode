@@ -259,6 +259,15 @@ export class MobileRpc {
 
   /** 发送一轮前补上访问模式：手机直发与锁屏代发共用，保证两条路径的权限一致。 */
   private async turnParams(method: 'codex.send' | 'mobile.turn.start', params: unknown): Promise<unknown> {
+    if (isRecord(params) && isRecord(params.msg) && isRecord(params.msg.params)) {
+      const { method: request, params: args } = params.msg
+      const mayStartWork = request === 'review/start' || (request === 'thread/goal/set' &&
+        (args.status !== 'paused' || args.objective !== undefined || args.tokenBudget !== undefined))
+      if (mayStartWork && typeof params.targetId === 'string' && typeof args.threadId === 'string' &&
+          await this.requiresDefaultAccess(params.targetId, 'codex', args.threadId)) {
+        throw new RouterError('forbidden', '项目未信任')
+      }
+    }
     if (!isRecord(params) || !isRecord(params.msg) || params.msg.method !== 'turn/start' || !isRecord(params.msg.params)) {
       return method === 'mobile.turn.start' ? mobileTurnParams(params) : params
     }

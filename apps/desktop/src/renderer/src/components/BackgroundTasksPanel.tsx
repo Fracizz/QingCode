@@ -1,18 +1,20 @@
 import { useEffect, useState } from 'react'
 import { Layers, Square } from 'lucide-react'
-import { AGENT_CAPABILITIES, backgroundTaskTypeLabel, t } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, backgroundTaskProgressLabel, backgroundTaskRows, backgroundTaskTypeLabel, t } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
 import { sessionKey } from '../lib/agents'
 import { cn } from '../lib/cn'
+import { SIDE_CHAT_CONTENT_PADDING_CLASS } from '../lib/layout'
 import { useCodex } from '../store/codex'
 import { LoadingIcon } from './LoadingIcon'
 import { Badge, IconButton } from './ui'
 
 /** 当前会话里轮次外仍在运行的后台任务，可逐个停止。 */
-export function BackgroundTasksPanel({ targetId, agent, threadId, contentWidthClassName = 'max-w-3xl' }: {
+export function BackgroundTasksPanel({ targetId, agent, threadId, compact, contentWidthClassName = 'max-w-3xl' }: {
   targetId: string
   agent: AgentKind
   threadId: string
+  compact?: boolean
   contentWidthClassName?: string
 }) {
   const supported = AGENT_CAPABILITIES[agent].backgroundTasks
@@ -32,16 +34,19 @@ export function BackgroundTasksPanel({ targetId, agent, threadId, contentWidthCl
 
   const stopTask = async (id: string) => {
     setStopping((current) => new Set(current).add(id))
-    if (await stop({ targetId, agent, threadId }, id)) return
-    setStopping((current) => {
-      const next = new Set(current)
-      next.delete(id)
-      return next
-    })
+    try {
+      await stop({ targetId, agent, threadId }, id)
+    } finally {
+      setStopping((current) => {
+        const next = new Set(current)
+        next.delete(id)
+        return next
+      })
+    }
   }
 
   return (
-    <div className="shrink-0 px-6 pb-1">
+    <div className={cn('shrink-0 pb-1', compact ? SIDE_CHAT_CONTENT_PADDING_CLASS : 'px-6')}>
       <section
         aria-label={t('后台任务')}
         className={cn('mx-auto rounded-lg bg-qn-panel px-3 py-2 text-ui-sm', contentWidthClassName)}
@@ -52,21 +57,23 @@ export function BackgroundTasksPanel({ targetId, agent, threadId, contentWidthCl
           <span>{t('· 停止当前轮次不会结束它们')}</span>
         </div>
         <ul className="qn-scroll mt-1 max-h-32 space-y-0.5 overflow-auto">
-          {tasks.map((task) => (
-            <li key={task.id} className="flex min-h-7 items-center gap-1.5 rounded-md bg-qn-elevated px-2">
-              <LoadingIcon size={11} />
-              <Badge>{backgroundTaskTypeLabel(task.type)}</Badge>
-              <span className="min-w-0 flex-1 truncate" data-qn-tip={task.description || task.id}>{task.description || task.id}</span>
-              <IconButton
-                label={t('停止任务 {name}', { name: task.description || task.id })}
-                size="sm"
-                disabled={!opened || stopping.has(task.id)}
-                onClick={() => void stopTask(task.id)}
-              >
-                <Square size={11} fill="currentColor" strokeWidth={0} />
-              </IconButton>
+          {backgroundTaskRows(tasks).map(({ task, depth }) => {
+            const progress = backgroundTaskProgressLabel(task)
+            return <li key={task.id} className={['', 'pl-4', 'pl-8', 'pl-12'][Math.min(depth, 3)]}>
+              <div className="flex min-h-7 items-center gap-1.5 rounded-md bg-qn-elevated px-2">
+                <LoadingIcon size={11} />
+                <Badge>{backgroundTaskTypeLabel(task.type)}</Badge>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate" data-qn-tip={task.description || task.id}>{task.description || task.id}</p>
+                  {progress && <p className="wrap-anywhere text-ui-xs text-qn-muted">{progress}</p>}
+                </div>
+                <IconButton label={t('停止任务 {name}', { name: task.description || task.id })} size="sm"
+                  disabled={!opened || stopping.has(task.id)} onClick={() => void stopTask(task.id)}>
+                  <Square size={11} fill="currentColor" strokeWidth={0} />
+                </IconButton>
+              </div>
             </li>
-          ))}
+          })}
         </ul>
       </section>
     </div>

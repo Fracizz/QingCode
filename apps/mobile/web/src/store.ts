@@ -1,5 +1,7 @@
 // 手机端全局状态：连接、目标、项目、会话（按目标 + Agent）、对话、模型、文件查看、额度与事件流。IO 全部经 Gateway 注入。
 import {
+  agentPresetModelAvailable,
+  type AgentPreset,
   mergeTargetListStates,
   accessForBranch,
   applyBackgroundTaskList,
@@ -288,8 +290,8 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
   /** skipFailed：后台刷新（如 turn 完成后）不重试已确认打不开的 Agent，避免反复拉起。 */
   refreshThreads: (options?: { skipFailed?: boolean }) => Promise<void>
   discoverWorkspaceSessions: (projects: readonly Project[]) => Promise<DiscoveredThread[]>
-  newThread: (agent?: AgentKind, workspace?: WorkspaceProject) => Promise<boolean>
-  openThread: (id: string, agent?: AgentKind, workspace?: WorkspaceProject, options?: { restoring?: boolean }) => Promise<boolean>
+  newThread: (agent?: AgentKind, workspace?: WorkspaceProject, preset?: AgentPreset) => Promise<boolean>
+  openThread: (id: string, agent?: AgentKind, workspace?: WorkspaceProject, options?: { restoring?: boolean; targetId?: string }) => Promise<boolean>
   loadEarlierHistory: (beforeApply: () => void) => Promise<void>
   archiveConversation: (targetId: string, thread: Pick<ThreadSummary, 'agent' | 'id'>) => Promise<void>
   listArchivedConversations: (project: Project) => Promise<{ threads: ThreadSummary[]; error: string | null }>
@@ -313,7 +315,7 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
   setModelPrefs: (targetId: string, agent: AgentKind, prefs: ModelPrefs, threadId: string | null) => void
   /** 只把选择固定到会话上（发送时使用），不改默认。 */
   rememberThreadPrefs: (targetId: string, agent: AgentKind, threadId: string, prefs: ModelPrefs) => void
-  addAnnotation: (quote: string, comment?: string) => void
+  addAnnotation: (quote: string, comment?: string, expectedDraftKey?: string) => void
   updateAnnotation: (id: string, comment: string) => void
   removeAnnotation: (id: string) => void
   handleGatewayEvent: (event: GatewayEvent) => void
@@ -1726,7 +1728,7 @@ export const useApp = create<AppState>((set, get, api) => {
       return discovery.flatMap((item) => item.status === 'fulfilled' ? item.value : [])
     },
 
-    newThread: async (agent, workspace) => {
+    newThread: async (agent, workspace, preset) => {
       const source = get()
       const conn = activeConnection(source)
       const targetId = workspace?.project.targetId ?? source.selectedTargetId
@@ -1738,26 +1740,45 @@ export const useApp = create<AppState>((set, get, api) => {
       const cwd = workspace?.project.path ?? currentCwd(source)
       const picked = agent ?? defaultAgentFor(source, targetId)
       set({ error: null })
+      if (preset && preset.agent !== picked) return false
       if (!targetAgents(get(), targetId).includes(picked)) {
         set({ error: t('{agent} 已在电脑设置中关闭', { agent: agentLabel(picked) }) })
+        return false
+      }
+      if (preset && preset.accessMode !== 'default' && workspace?.project.trusted !== true) {
+        set({ error: t('请先信任项目再应用此预设') })
         return false
       }
       const session = await agentSessions.withSession(targetId, picked, navigation)
       if (!session || !isCurrent()) return false
       try {
-        const prefs = modelPrefsOf(get(), targetId, picked, null)
+        const prefs = preset ? { model: preset.model, effort: preset.effort, serviceTier: null } : modelPrefsOf(get(), targetId, picked, null)
+        if (preset && preset.accessMode !== 'default' && (!session.accessSupported ||
+          !sessionAccessOptions(picked).some((option) => option.mode === preset.accessMode))) {
+          throw new Error(t('当前目标不支持预设中的访问模式'))
+        }
         if (!get().models[session.key]?.models.length && (prefs.model || prefs.effort || prefs.serviceTier)) {
           await get().loadModels(targetId, picked)
           if (!isCurrent()) return false
+        }
+        if (preset && !agentPresetModelAvailable(preset, get().models[session.key]?.models ?? [])) {
+          throw new Error(t('此目标没有预设中的模型或推理强度'))
         }
         const result = await startThread(session.rpc, cwd ? { cwd } : {})
         if (!isCurrent()) return false
         if (picked === 'codex') session.resumedCodexThreads.add(result.thread.id)
         // 尚未发送的会话可能不在服务端历史里，切回草稿时使用已打开的会话。
         session.loadedThreads.add(result.thread.id)
-        freshThreads.set(sendKey({ desktopId: conn.id, targetId, agent: picked, threadId: result.thread.id }), cwd || result.thread.cwd || '')
+        const address = { desktopId: conn.id, targetId, agent: picked, threadId: result.thread.id }
+        freshThreads.set(sendKey(address), cwd || result.thread.cwd || '')
         patchSession(session.key, (value) => ({ ...value, state: loadThread(value.state, result.thread) }), session)
-        get().rememberThreadPrefs(targetId, picked, result.thread.id, modelPrefsOf(get(), targetId, picked, null))
+        get().rememberThreadPrefs(targetId, picked, result.thread.id, preset ? prefs : modelPrefsOf(get(), targetId, picked, null))
+        if (preset && picked !== 'pi') {
+          const preferenceKey = accessPreferenceKey(address, conn.fp)
+          const access = get().threadAccessModes
+          const prefs = preset.accessMode === 'plan' ? selectAccess(access, preferenceKey, 'default') : access
+          saveAccessPrefs(selectAccess(prefs, preferenceKey, preset.accessMode))
+        }
         const movedProject = workspace &&
           (source.selectedTargetId !== targetId || source.selectedProjectId !== workspace.project.id)
         set({
@@ -1779,10 +1800,10 @@ export const useApp = create<AppState>((set, get, api) => {
       }
     },
 
-    openThread: async (id, agent, workspace, { restoring = false } = {}) => {
+    openThread: async (id, agent, workspace, { restoring = false, targetId: requestedTarget } = {}) => {
       const source = get()
       const conn = activeConnection(source)
-      const targetId = workspace?.project.targetId ?? source.selectedTargetId
+      const targetId = workspace?.project.targetId ?? requestedTarget ?? source.selectedTargetId
       if (!conn || !targetId) return false
       const picked = agent ?? source.threads.find((item) => item.id === id)?.agent ?? DEFAULT_AGENT
       const key = sessionKey(targetId, picked)
@@ -1802,6 +1823,8 @@ export const useApp = create<AppState>((set, get, api) => {
           (source.selectedTargetId !== targetId || source.selectedProjectId !== workspace.project.id)
         set({
           ...(movedProject ? workspaceSelection(conn.id, workspace) : {}),
+          ...(!workspace && requestedTarget ? { selectedTargetId: targetId, selectedProjectId: null,
+            projects: [], threads: [], threadsLoading: false, threadsError: null, agentErrors: {} } : {}),
           selectedThreadId: id,
           selectedAgent: picked,
           page: 'chat',
@@ -2178,10 +2201,10 @@ export const useApp = create<AppState>((set, get, api) => {
     ...quota.actions,
     ...fileViewer.actions,
 
-    addAnnotation: (quote, comment = '') => {
+    addAnnotation: (quote, comment = '', expectedDraftKey) => {
       const value = quote.trim()
       const key = currentDraftKey()
-      if (!value || !key) return
+      if (!value || !key || (expectedDraftKey !== undefined && expectedDraftKey !== key)) return
       const { draftText, draftImages, annotations } = get()
       saveDraft(key, { text: draftText, images: draftImages, annotations: [...annotations, { id: makeId(), quote: value, comment }] })
     },

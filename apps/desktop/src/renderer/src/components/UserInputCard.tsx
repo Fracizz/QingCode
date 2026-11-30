@@ -1,5 +1,7 @@
 import { Check, Circle, MessageCircleQuestion, Square } from 'lucide-react'
 import { useState } from 'react'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import {
   initialUserInputDraft,
   pickUserInputOption,
@@ -22,17 +24,22 @@ type Answers = Record<string, string[]>
  */
 export function UserInputCard({
   approval,
-  submitting,
+  submitting = false,
+  offline = false,
+  allowSkip = true,
   onSubmit,
 }: {
-  approval: ApprovalView
+  approval: Pick<ApprovalView, 'title' | 'questions' | 'intro' | 'skipLabel'>
   submitting?: boolean
+  offline?: boolean
+  allowSkip?: boolean
   onSubmit: (answers: Answers) => void
 }) {
   const questions = approval.questions ?? []
   const [drafts, setDrafts] = useState<Record<string, UserInputDraft>>({})
   const answers: Answers = userInputAnswers(questions, drafts)
   const complete = userInputComplete(questions, answers)
+  const disabled = submitting || offline
 
   const update = (question: UserInputQuestion, change: (draft: UserInputDraft) => UserInputDraft) =>
     setDrafts((current) => ({ ...current, [question.id]: change(current[question.id] ?? initialUserInputDraft(question)) }))
@@ -56,7 +63,7 @@ export function UserInputCard({
           const draft = drafts[question.id] ?? initialUserInputDraft(question)
           const Unchecked = question.multiSelect ? Square : Circle
           return (
-            <fieldset key={question.id} className="min-w-0" disabled={submitting}>
+            <fieldset key={question.id} className="min-w-0" disabled={disabled}>
               <legend className="mb-2 whitespace-pre-wrap break-words text-ui-md">
                 {question.header && <span className="mr-2 text-ui-sm text-qn-muted">{question.header}</span>}
                 {question.question}
@@ -67,23 +74,35 @@ export function UserInputCard({
                 <div className="mb-2 flex flex-col gap-1.5" role={question.multiSelect ? 'group' : 'radiogroup'}>
                   {question.options.map((option) => {
                     const selected = draft.picked.includes(option.label)
+                    const label = question.localizedOptions ? translateMessage(option.label) : option.label
                     return (
-                      <button
-                        key={option.label}
-                        type="button"
-                        role={question.multiSelect ? 'checkbox' : 'radio'}
-                        aria-checked={selected}
-                        onClick={() => pick(question, option.label)}
-                        className="qn-button-subtle flex items-start gap-2 px-3 py-2 text-left aria-checked:bg-qn-nav-selected"
-                      >
-                        <div className="min-w-0 flex-1 wrap-anywhere">
-                          <div className="text-ui-md">{question.localizedOptions ? translateMessage(option.label) : option.label}</div>
-                          {option.description && <div className="mt-0.5 text-ui-sm text-qn-muted">{option.description}</div>}
-                        </div>
-                        {selected
-                          ? <Check size={14} className="mt-0.5 shrink-0 text-qn-text" aria-hidden />
-                          : <Unchecked size={14} className="mt-0.5 shrink-0 text-qn-muted" aria-hidden />}
-                      </button>
+                      <div key={option.label}>
+                        <button
+                          type="button"
+                          role={question.multiSelect ? 'checkbox' : 'radio'}
+                          aria-checked={selected}
+                          onClick={() => pick(question, option.label)}
+                          className="qn-button-subtle flex w-full items-start gap-2 px-3 py-2 text-left aria-checked:bg-qn-nav-selected"
+                        >
+                          <div className="min-w-0 flex-1 wrap-anywhere">
+                            <div className="text-ui-md">{label}</div>
+                            {option.description && <div className="mt-0.5 text-ui-sm text-qn-muted">{option.description}</div>}
+                          </div>
+                          {selected
+                            ? <Check size={14} className="mt-0.5 shrink-0 text-qn-text" aria-hidden />
+                            : <Unchecked size={14} className="mt-0.5 shrink-0 text-qn-muted" aria-hidden />}
+                        </button>
+                        {option.preview && (
+                          <details className="qn-details px-3 py-1.5 text-ui-sm">
+                            <summary aria-label={t('预览选项 {option}', { option: label })} className="text-qn-muted">{t('预览')}</summary>
+                            <div className="qn-markdown qn-scroll mt-1.5 max-h-48 overflow-auto wrap-anywhere">
+                              <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={['img', 'a']} unwrapDisallowed>
+                                {option.preview}
+                              </ReactMarkdown>
+                            </div>
+                          </details>
+                        )}
+                      </div>
                     )
                   })}
                 </div>
@@ -106,7 +125,7 @@ export function UserInputCard({
                   aria-label={question.question}
                   onChange={(event) => type(question, event.target.value)}
                   onKeyDown={(event) => {
-                    if (event.key === 'Enter' && !event.nativeEvent.isComposing && complete && !submitting) onSubmit(answers)
+                    if (event.key === 'Enter' && !event.nativeEvent.isComposing && complete && !disabled) onSubmit(answers)
                   }}
                 />
               )}
@@ -114,11 +133,11 @@ export function UserInputCard({
           )
         })}
       </div>
-      <fieldset className="mt-3 flex flex-wrap justify-end gap-2" disabled={submitting}>
-        <button className="qn-button-subtle" onClick={() => onSubmit({})}>
+      <fieldset className="mt-3 flex flex-wrap justify-end gap-2" disabled={disabled} aria-busy={submitting}>
+        {allowSkip && <button type="button" className="qn-button-subtle" onClick={() => onSubmit({})}>
           {approval.skipLabel ?? t('跳过')}
-        </button>
-        <button className="qn-button disabled:opacity-50" disabled={!complete} onClick={() => onSubmit(answers)}>
+        </button>}
+        <button type="button" className="qn-button disabled:opacity-50" disabled={!complete} onClick={() => onSubmit(answers)}>
           {t('提交回答')}
         </button>
       </fieldset>

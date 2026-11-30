@@ -1,5 +1,5 @@
 import {
-  addOptimisticUser, claudeQuotaBlocked, clearDraftThread, codexQuotaBlocked, DRAFT_THREAD_ID, forkThread, isActiveThread,
+  addOptimisticUser, agentPresetModelAvailable, AGENT_CAPABILITIES, claudeQuotaBlocked, clearDraftThread, codexQuotaBlocked, DRAFT_THREAD_ID, forkThread, isActiveThread,
   isMessageDeliveryUnconfirmed, isSteerRejected, loadThread, markOptimisticUserFailed, moveOptimisticUsers,
   pendingSteerItem, planSteer, queuedMessageBody, readLatestEndedTurnId,
   requestSubagents, sessionStatus,
@@ -131,11 +131,14 @@ export function createCodexSending({ get, set }: CodexStore, {
   })
 
   /** 执行排到队首的压缩；返回时压缩轮次已经开始。 */
-  async function startQueuedCompaction(session: TargetSession, threadId: string): Promise<void> {
+  async function startQueuedCompaction(session: TargetSession, threadId: string, instructions?: string): Promise<void> {
     if (session.agent === 'codex' && session.threadsAwaitingResume.has(threadId)) {
       await reopenThreadForSending(session, threadId)
     }
-    await startThreadCompaction(session.rpc, threadId)
+    if (instructions && (!AGENT_CAPABILITIES[session.agent].compactInstructions || !session.state.threads[threadId]?.compactInstructions)) {
+      throw new Error(t('当前目标服务不支持填写压缩重点'))
+    }
+    await startThreadCompaction(session.rpc, threadId, instructions)
   }
 
   async function flushPending(chat: ChatAddress, retry = false): Promise<void> {
@@ -163,7 +166,7 @@ export function createCodexSending({ get, set }: CodexStore, {
     else setCompacting(key, true)
     try {
       if (pendingUser) await startTurn(session, chat.threadId, next.input, next.overrides, pendingUser)
-      else await startQueuedCompaction(session, chat.threadId)
+      else await startQueuedCompaction(session, chat.threadId, next.compactInstructions)
       updatePending(chat, (list) => list.filter((item) => item.id !== next.id))
     } catch (err) {
       if (pendingUser) removePendingUser(session.key, [chat.threadId], pendingUser.id)
@@ -235,6 +238,9 @@ export function createCodexSending({ get, set }: CodexStore, {
       const initialView = threadId ? context.sessions[key]?.state.threads[threadId] : undefined
       if (threadId) useModels.getState().seedFromHistory(targetId, agent, threadId, initialView?.lastTurnConfig ?? initialView?.savedConfig)
       const usedPrefs = prefsFor(useModels.getState(), targetId, agent, threadId)
+      const selectedPreset = useModels.getState().draftPreset
+      const draftPreset = !threadId && !side && selectedPreset?.targetId === targetId && selectedPreset.preset.agent === agent
+        ? selectedPreset.preset : undefined
       const needsModels = !useModels.getState().lists[key]?.models.length && !!(usedPrefs.model || usedPrefs.effort || usedPrefs.serviceTier)
       let overrides = overridesFor(targetId, agent, threadId, usedPrefs)
       if (threadId) useModels.getState().rememberThreadPrefs(targetId, agent, threadId, usedPrefs)
@@ -343,6 +349,9 @@ export function createCodexSending({ get, set }: CodexStore, {
           if (needsModels) {
             await useModels.getState().load(targetId, agent, session.rpc)
             overrides = overridesFor(targetId, agent, null, usedPrefs)
+          }
+          if (draftPreset && !agentPresetModelAvailable(draftPreset, useModels.getState().lists[key]?.models ?? [])) {
+            throw new Error(t('此目标没有预设中的模型或推理强度'))
           }
           const created = await startThread(session.rpc, context.currentCwd ? { cwd: context.currentCwd } : {})
           const createdThreadId = created.thread.id
@@ -718,7 +727,7 @@ export function createCodexSending({ get, set }: CodexStore, {
       }
     },
 
-    compactConversation: async () => {
+    compactConversation: async (instructions) => {
       const initial = get()
       const { currentTargetId: targetId, currentThreadId: threadId, currentAgent: agent } = initial
       if (!targetId || !threadId) return false
@@ -732,6 +741,11 @@ export function createCodexSending({ get, set }: CodexStore, {
         return false
       }
       if (initial.compacting[chatKey] || initial.pendingSends[chatKey]?.some((item) => item.compact)) return false
+      const compactInstructions = instructions?.trim() || undefined
+      if (compactInstructions && (!AGENT_CAPABILITIES[agent].compactInstructions || !view.compactInstructions)) {
+        set({ error: t('当前目标服务不支持填写压缩重点') })
+        return false
+      }
       if (changingParentThreads.has(chatKey)) {
         set({ error: t('正在更新该对话，请稍后重试') })
         return false
@@ -744,7 +758,8 @@ export function createCodexSending({ get, set }: CodexStore, {
       }
       // 会话在忙或前面还有排队内容时，压缩排到队尾。
       if (initial.sending || threadHasWork(chat) || view.pendingApprovals.length) {
-        const item: PendingSend = { id: ++nextPendingId, text: '/compact', input: [], overrides: {}, compact: true }
+        const item: PendingSend = { id: ++nextPendingId, text: '/compact', input: [], overrides: {}, compact: true,
+          ...(compactInstructions ? { compactInstructions } : {}) }
         updatePending(chat, (list) => [...list, item])
         set({ error: null })
         void flushPending(chat)
@@ -769,7 +784,7 @@ export function createCodexSending({ get, set }: CodexStore, {
         if (!current || current.status === 'running' || current.pendingApprovals.length) {
           throw new Error(t('请先等待当前一轮结束'))
         }
-        await startThreadCompaction(session.rpc, threadId)
+        await startThreadCompaction(session.rpc, threadId, compactInstructions)
         return true
       } catch (error) {
         if (isMainChat(get(), chat)) set({ error: friendlyError(error, t('压缩对话失败')) })

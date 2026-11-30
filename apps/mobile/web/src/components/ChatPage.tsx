@@ -1,4 +1,4 @@
-import { ArrowDown, Bot, ChevronDown, Copy, Ellipsis, FileText, ListChecks, MessageCirclePlus } from 'lucide-react'
+import { ArrowDown, Bot, ChevronDown, Copy, Ellipsis, FileText, ListChecks, MessageCirclePlus, Plug, Target } from 'lucide-react'
 import { AGENT_CAPABILITIES, availablePromptSuggestion, branchPoint, canReviseMessage, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, interruptTurnIdOf, latestStoppedEntryKey, mergeSlashCommands, readConversationMarkdown, readConversationStoragePath, resolveAccessMode, sessionAccessOptions, sessionDisplayStatus, sessionStatusLabels, turnOpeningMessages, turnSteerBlock, type ChatCommandId, type ItemView, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties } from 'react'
 import { agentLabel, agentPlaceholder, sessionKey } from '../agents'
@@ -16,9 +16,11 @@ import { changeThreadPreference, threadPreferenceKey, useWorkspacePreferences } 
 import { AccessModePicker, NoApprovalNotice } from './AccessModePicker'
 import { ChatTranscript } from './ChatTranscript'
 import { ChatSidebarResizeHandle } from './ChatSidebarResizeHandle'
+import { CodexThreadActions } from './CodexThreadActions'
 import { Composer } from './Composer'
 import { ContextUsage } from './ContextUsage'
 import { FileActionsContext, MessageItem, type FileActions } from './MessageItem'
+import { McpStatusDialog } from './McpStatusDialog'
 import { SandboxImageLoaderContext } from './MessageMarkdown'
 import { ModelPicker } from './ModelSheet'
 import { NewSessionButton } from './NewSessionButton'
@@ -138,6 +140,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const [stopRequest, setStopRequest] = useState<{ chatKey: string; turnId: string } | null>(null)
   const [dockSheet, setDockSheet] = useState<{ key: string; sheet: DockSheet } | null>(null)
   const [conversationMenu, setConversationMenu] = useState<string | null>(null)
+  const [mcpDialog, setMcpDialog] = useState<string | null>(null)
   const [copyProgress, setCopyProgress] = useState<number | null>(null)
   const copying = copyProgress !== null
   useEffect(() => () => { if (copyProgress !== null) dismissToast(copyProgress) }, [chatKey, copyProgress])
@@ -261,7 +264,9 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     skillPath: (name) => skills?.find((skill) => skill.name === name)?.path,
     openFile: (location) => void openFile(location),
     openDiff: (path, diff) => void openDiff({ path, diff: diff ?? null }),
-  }), [cwd, openFile, openDiff, skills])
+    annotateDiff: selectedThreadId && previewKey ? (text) => setQuote({ key: chatKey, text }) : undefined,
+    diffHasSourceLines: selectedAgent === 'codex',
+  }), [cwd, openFile, openDiff, skills, selectedThreadId, selectedAgent, previewKey, chatKey])
   const loadSandboxImage = useMemo(() => connection && selectedTargetId
     ? (url: string) => getGateway().rpc(connection, 'mobile.image.preview', { targetId: selectedTargetId, url })
     : null, [connection, selectedTargetId])
@@ -319,8 +324,14 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
       onClick: () => void copyConversation('storagePath') }] : []),
   ] : []
   // 状态胶囊折叠时，也可直接从顶栏“⋯”菜单查看子代理与任务清单。
-  const dockActions = [
+  const dockActions: ProjectToolAction[] = [
     ...copyActions,
+    ...(selectedThreadId && AGENT_CAPABILITIES[selectedAgent].threadGoals
+      ? [{ icon: Target, label: t('对话目标'), onClick: () => runCommand('goal') }] : []),
+    ...(selectedThreadId && AGENT_CAPABILITIES[selectedAgent].nativeReview
+      ? [{ icon: ListChecks, label: t('Codex 代码评审'), onClick: () => runCommand('review') }] : []),
+    ...(selectedThreadId && AGENT_CAPABILITIES[selectedAgent].mcpStatus ? [{ icon: Plug, label: t('MCP 服务状态'),
+      onClick: () => setMcpDialog(chatKey) }] : []),
     ...(subagents.length ? [{ icon: Bot, label: `${t('子代理')} · ${subagents.length}`, onClick: () => changeDockSheet('subagents') }] : []),
     ...(view?.plan?.steps.length ? [{ icon: ListChecks, label: planLabel(view.plan), onClick: () => changeDockSheet('plan') }] : []),
   ]
@@ -330,11 +341,15 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     : !session.accessSupported ? t('当前电脑或目标服务版本暂不支持对话权限覆盖。')
     : !selectedThreadId || !view ? t('请先打开对话')
     : sending || compacting ? t('请先等待当前操作结束') : null
+  const threadActionOffline = !eventsConnected || !session?.opened || !!session.linkInterrupted
+  const threadActionBlocked = threadActionOffline ? t('请先连接当前 Agent') : !view ? t('请先打开对话') : null
+  const reviewBlocked = untrusted ? t('项目未信任')
+    : turnBusy ? t('请先等待当前操作结束') : compactionBlockedReason
   const commandReason = (id: ChatCommandId) => {
     if (id === 'model' && !session?.opened) return t('请先连接当前 Agent')
     return chatCommandUnavailable(id, {
       agent: selectedAgent, thread: !!selectedThreadId, running, busy: sending || compacting || commandPending,
-      compactBlocked: compactionBlockedReason, hasReply: !!latestReply, planBlocked,
+      compactBlocked: compactionBlockedReason, hasReply: !!latestReply, planBlocked, threadActionBlocked, reviewBlocked,
     })
   }
   const closeCommand = () => setCommandDialog(null)
@@ -389,8 +404,10 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
         void state.refreshThreads()
         if (skillKey && skillRpc) void loadSkills(skillKey, cwd || null, skillRpc, true)
         return
-      // 压缩不再二次确认：命令和用量面板里的按钮都直接开始。
-      case 'compact': void compactConversation(); return
+      case 'compact':
+        if (AGENT_CAPABILITIES[selectedAgent].compactInstructions && view?.compactInstructions) setContextPanel({ key: chatKey, panel: 'usage' })
+        else void compactConversation()
+        return
       case 'context': setContextPanel({ key: chatKey, panel: 'usage' }); return
       case 'model':
         if (selectedTargetId) void state.loadModels(selectedTargetId, selectedAgent, true)
@@ -479,6 +496,10 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
           </div>
         )}
       />
+      {mcpDialog === chatKey && selectedThreadId && (
+        <McpStatusDialog key={chatKey} agent={selectedAgent} threadId={selectedThreadId}
+          rpc={eventsConnected && session?.opened && !session.linkInterrupted ? session.rpc : undefined} onClose={() => setMcpDialog(null)} />
+      )}
       {!project && conversationMenu === chatKey && (
         <Dialog title={t('对话操作')} onClose={() => setConversationMenu(null)}>
           <div className="qn-sheet-actions">
@@ -580,7 +601,10 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
           onUpdateAnnotation={updateAnnotation}
           onRemoveAnnotation={removeAnnotation}
           quoteDraft={quote?.key === chatKey ? quote.text : null}
-          onConfirmQuote={(text, comment) => { addAnnotation(text, comment); setQuote(null) }}
+          onConfirmQuote={(text, comment) => {
+            if (quote?.key === chatKey && previewKey) addAnnotation(text, comment, previewKey)
+            setQuote(null)
+          }}
           onCancelQuote={() => setQuote(null)}
           placeholder={agentPlaceholder(selectedAgent)}
           agent={selectedAgent}
@@ -619,7 +643,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
                 busy: compacting,
                 blockedReason: compactionBlockedReason,
                 willQueue: turnBusy,
-                onCompact: () => void compactConversation(),
+                onCompact: (instructions) => void compactConversation(instructions),
               } : undefined} />
           }
         />
@@ -636,6 +660,11 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
         <p className="text-sm">{sessionAccessOptions(selectedAgent).find((option) => option.mode === accessMode)?.label ?? t('pi 不经审批直接执行工具')}</p>
         <p className="text-sm text-qn-muted">{sessionAccessOptions(selectedAgent).find((option) => option.mode === accessMode)?.hint}</p>
       </Dialog>}
+      {(activeCommand === 'goal' || activeCommand === 'review') && session && selectedThreadId && (
+        <CodexThreadActions key={chatKey} action={activeCommand} rpc={session.rpc} threadId={selectedThreadId}
+          offline={threadActionOffline} untrusted={untrusted} reviewBlocked={commandReason('review')}
+          onClose={() => setCommandDialog((current) => current?.key === chatKey && current.id === activeCommand ? null : current)} />
+      )}
       {(activeCommand === 'rename' || activeCommand === 'archive' || activeCommand === 'fork') && (
         <Dialog title={activeCommand === 'rename' ? t('重命名对话') : activeCommand === 'archive' ? t('归档对话') : t('创建对话分支')} onClose={closeCommand}>
           <form onSubmit={(event) => { event.preventDefault(); void confirmCommand(activeCommand) }}>

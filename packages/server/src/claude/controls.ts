@@ -17,16 +17,33 @@ export interface RewindResponse {
 }
 
 /** background_tasks_changed 是全量快照（替换语义），不含 ambient 监听任务；其他消息返回 null。 */
-export function backgroundTaskList(message: Json): BackgroundTask[] | null {
-  if (message.type !== 'system' || message.subtype !== 'background_tasks_changed' || !Array.isArray(message.tasks)) {
-    return null
+export function updateBackgroundTasks(message: Json, current: readonly BackgroundTask[]): BackgroundTask[] | null {
+  if (message.type !== 'system') return null
+  if (message.subtype === 'background_tasks_changed' && Array.isArray(message.tasks)) {
+    const previous = new Map(current.map((task) => [task.id, task]))
+    return message.tasks.flatMap((raw) => {
+      const task = asRecord(raw)
+      const id = scalarText(task?.task_id)
+      if (!id || task?.ambient === true) return []
+      const runId = scalarText(task?.run_id) || undefined
+      const parentTaskId = scalarText(task?.parent_task_id)
+      const old = previous.get(id)
+      const progress = old?.runId === runId ? old?.progress : undefined
+      return [{ id, type: scalarText(task?.task_type), description: scalarText(task?.description),
+        ...(runId ? { runId } : {}), ...(parentTaskId ? { parentTaskId } : {}), ...(progress ? { progress } : {}) }]
+    })
   }
-  return message.tasks.flatMap((raw) => {
-    const task = asRecord(raw)
-    const id = scalarText(task?.task_id)
-    if (!id || task?.ambient === true) return []
-    return [{ id, type: scalarText(task?.task_type), description: scalarText(task?.description) }]
-  })
+  if (message.subtype !== 'task_progress') return null
+  const id = scalarText(message.task_id)
+  const runId = scalarText(message.run_id) || undefined
+  const task = current.find((entry) => entry.id === id && entry.runId === runId)
+  if (!task) return null
+  // 只为当前快照里的同一次运行补充进度，旧运行迟到的通知不会覆盖下一次运行。
+  const summary = scalarText(message.summary) || task.progress?.summary
+  const lastTool = scalarText(message.last_tool_name) || task.progress?.lastTool
+  const toolCalls = finite(asRecord(message.usage)?.tool_uses) ?? task.progress?.toolCalls
+  if (summary === task.progress?.summary && lastTool === task.progress?.lastTool && toolCalls === task.progress?.toolCalls) return null
+  return current.map((entry) => entry === task ? { ...entry, progress: { summary, lastTool, toolCalls } } : entry)
 }
 
 export function slashCommandList(raw: unknown[]): SlashCommandInfo[] {

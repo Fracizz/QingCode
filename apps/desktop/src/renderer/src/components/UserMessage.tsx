@@ -165,14 +165,14 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
               const open = skill?.path ? fileAction(skill.path) : undefined
               return open ? (
                 <button key={index} type="button" data-qn-tip={skill?.path} aria-label={`${t('查看技能')} ${name}`}
-                  className="qn-user-skill inline max-w-full text-start hover:underline focus-visible:outline-2 focus-visible:outline-qn-outline-hover"
+                  className="qn-user-skill hover:underline focus-visible:outline-2 focus-visible:outline-qn-outline-hover"
                   onClick={open}>{text}</button>
               ) : <code key={index} className="qn-user-skill">{text}</code>
             }
             const link = kind === 'attachment' ? attachmentLinks.get(text) : undefined
             if (link) {
-              const displayName = imagePlaceholder(link.name)
-              const tooltip = displayName === text ? undefined : link.name
+              const displayName = imagePlaceholder(link.name).slice(1, -1)
+              const tooltip = displayName === text.slice(1, -1) ? undefined : link.name
               const label = <><link.Icon className="qn-reference-icon" aria-hidden />{displayName}</>
               return link.open ? (
                 <button key={index} type="button" className="qn-user-attachment" data-qn-tip={tooltip}

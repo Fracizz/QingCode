@@ -421,7 +421,15 @@ describe('模拟网关全链路', () => {
     expect(state().selectedTargetId).toBeNull()
     const pages = new Set<string>()
     const observeNewSession = useApp.subscribe((next) => pages.add(next.page))
-    await expect(state().newThread('codex', { project, projects: [project], threads: [] })).resolves.toBe(true)
+    const workspace = { project, projects: [project], threads: [] }
+    const preset = { id: 'review', name: '审查', agent: 'codex', model: 'gpt-5.5-mini', effort: 'minimal', accessMode: 'default' } as const
+    const begin = vi.spyOn(gateway, 'rpc')
+    await expect(state().newThread('codex', workspace, { ...preset, model: 'unavailable-model' })).resolves.toBe(false)
+    await expect(state().newThread('codex', { ...workspace, project: { ...project, trusted: false } }, { ...preset, accessMode: 'fullAccess' }))
+      .resolves.toBe(false)
+    expect(begin.mock.calls.some(([, , params]) => (params as { msg?: { method?: string } })?.msg?.method === 'thread/start')).toBe(false)
+    begin.mockRestore()
+    await expect(state().newThread('codex', workspace, preset)).resolves.toBe(true)
     observeNewSession()
     expect([...pages]).toEqual(['workspace', 'chat'])
     expect(state().page).toBe('chat')
@@ -432,7 +440,7 @@ describe('模拟网关全链路', () => {
     // 模型：Codex 有列表，选中后作为 turn/start 覆盖项发送。
     await state().loadModels('local', 'codex')
     expect(state().models['codex:local']?.models.map((item) => item.model)).toEqual(['gpt-5.5-codex', 'gpt-5.5-mini'])
-    state().setModelPrefs('local', 'codex', { model: 'gpt-5.5-mini', effort: 'minimal', serviceTier: null }, state().selectedThreadId)
+    expect(selectedAccessMode(state())).toBe('default')
 
     await state().send('你好')
     await wait(600)

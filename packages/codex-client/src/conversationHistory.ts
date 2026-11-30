@@ -9,7 +9,7 @@ import { isThreadOutcome, threadActivityFromStatus, type ThreadOutcome } from '.
 
 /** 重新加载历史时，把本机插入的提示放回它所在的用户消息之前；找不到那条消息就丢弃。 */
 function restoreNotices(previous: readonly ItemView[] | undefined, items: ItemView[]): ItemView[] {
-  const notices = previous?.filter((item): item is Extract<ItemView, { kind: 'notice' }> => item.kind === 'notice' && !!item.anchor)
+  const notices = previous?.filter((item): item is Extract<ItemView, { kind: 'notice' }> => item.kind === 'notice')
   if (!notices?.length) return items
   const out: ItemView[] = []
   const placed = new Set<string>()
@@ -24,6 +24,8 @@ function restoreNotices(previous: readonly ItemView[] | undefined, items: ItemVi
     }
     if (item.kind !== 'notice' || !placed.has(item.id)) out.push(item)
   }
+  // Agent 实时通知不属于原生历史；重读时保留当前客户端已经收到的内容。
+  for (const item of notices) if (item.tone && !placed.has(item.id)) out.push(item)
   return out
 }
 
@@ -121,6 +123,8 @@ export function loadThread(s: ConversationState, thread: LoadableThread): Conver
   const reportedUsage = raw.tokenUsage
   if (reportedUsage != null && typeof reportedUsage === 'object') next.tokenUsage = reportedUsage
   else if (previous?.tokenUsage !== undefined) next.tokenUsage = previous.tokenUsage
+  if (previous?.sessionUsage) next.sessionUsage = previous.sessionUsage
+  if (raw.compactInstructions === true) next.compactInstructions = true
   // Codex 历史不带清单、分页可能不含最新清单：没读到时沿用已知的。
   const plan = historyPlan ?? previous?.plan
   if (plan) next.plan = plan

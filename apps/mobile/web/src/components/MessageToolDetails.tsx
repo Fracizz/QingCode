@@ -1,7 +1,8 @@
-import { Check, ChevronRight, CircleX, FilePen, GitCompare } from 'lucide-react'
-import { countDiffLines, getLocale, t, type ItemView } from '@qn/codex-client'
+import { Check, ChevronRight, CircleX, FilePen, GitCompare, MessageSquarePlus } from 'lucide-react'
+import { countDiffLines, diffLineNumber, diffSelectionQuote, getLocale, isAbsolutePath, parseUnifiedDiff, projectPathKey,
+  selectDiffLine, selectedDiffLine, t, type DiffSelection, type ItemView } from '@qn/codex-client'
 import { toolPage, updateDetailsOpen } from '@qn/codex-client/browser/message-tools'
-import { useContext, useState, type ReactNode } from 'react'
+import { useContext, useMemo, useState, type ReactNode } from 'react'
 import { toolStatus, type ToolStatus } from '../chatGroups'
 import { resolvePath } from '../fileLinks'
 import { MessageActions } from './MessageActions'
@@ -42,30 +43,54 @@ export function ToolPages<T>({ items, renderItem, className }: {
   )
 }
 
-function DiffBlock({ text }: { text: string }) {
-  const all = text.split('\n')
-  const lines = all.length > 200 ? all.slice(-200) : all
+function DiffBlock({ text, path, onAnnotate, numbered = false }: {
+  text: string; path: string; onAnnotate?: (quote: string) => void; numbered?: boolean
+}) {
+  const all = useMemo(() => parseUnifiedDiff(text), [text])
+  const offset = Math.max(0, all.length - 200)
+  const lines = all.slice(offset)
+  const [reviewing, setReviewing] = useState(false)
+  const [selected, setSelected] = useState<{ text: string; selection: DiffSelection | null } | null>(null)
+  const selection = selected?.text === text ? selected.selection : null
+  const canReview = !!onAnnotate && lines.some((row) => row.hunk !== null)
+  const selecting = canReview && reviewing
+  const quote = selecting ? diffSelectionQuote(path, all, selection, numbered) : ''
+  const Preview = selecting ? 'div' : 'pre'
   return (
     <div>
       {all.length > lines.length && (
         <div className="mb-1 text-3xs text-qn-muted">{t('仅显示末尾 {count} 行', { count: lines.length })}</div>
       )}
-      <pre className="qn-pre qn-scroll qn-diff-preview" tabIndex={0}>
-        {lines.map((line, index) => {
-          const tone = line.startsWith('+')
-            ? 'text-qn-diff-add'
-            : line.startsWith('-')
-              ? 'text-qn-diff-remove'
-              : line.startsWith('@@') || line.startsWith('---') || line.startsWith('+++')
-                ? 'text-qn-muted'
-                : ''
+      {canReview && <div className="mb-1 flex flex-wrap items-center gap-2">
+        <Button variant="ghost" onClick={() => {
+          if (!reviewing) setReviewing(true)
+          else if (quote) { onAnnotate(quote); setSelected(null); setReviewing(false) }
+        }} disabled={reviewing && !quote}>
+          <MessageSquarePlus size={14} aria-hidden />{reviewing ? t('添加批注') : t('批注差异')}
+        </Button>
+        {reviewing && <Button variant="ghost" onClick={() => { setSelected(null); setReviewing(false) }}>{t('取消')}</Button>}
+        {reviewing && <p className="w-full text-xs text-qn-muted">{t('点同一侧的首行和末行可选择连续多行。')}</p>}
+      </div>}
+      <Preview className="qn-pre qn-scroll qn-diff-preview font-mono whitespace-pre" tabIndex={0}>
+        {lines.map((row, index) => {
+          const tone = row.kind === 'add' ? 'text-qn-diff-add' : row.kind === 'remove' ? 'text-qn-diff-remove'
+            : row.kind === 'meta' ? 'text-qn-muted' : ''
+          const rowIndex = offset + index
           return (
-            <div key={index} className={tone}>
-              {line || ' '}
+            <div key={index} className={`${tone}${selecting ? ' flex min-w-max items-center' : ''}`}>
+              {selecting && (['old', 'new'] as const).map((side) => {
+                const line = diffLineNumber(row, side)
+                const label = side === 'old' ? t('旧版本第 {line} 行', { line: line ?? 0 }) : t('新版本第 {line} 行', { line: line ?? 0 })
+                return line === null ? <span key={side} className="w-10 shrink-0" /> :
+                  <button key={side} type="button" aria-label={label} aria-pressed={selectedDiffLine(selection, row, side, rowIndex)}
+                    className="h-9 w-10 shrink-0 text-xs text-qn-muted aria-pressed:bg-qn-accent/15 aria-pressed:text-qn-text"
+                    onClick={() => setSelected({ text, selection: selectDiffLine(all, selection, side, rowIndex, true) })}>{line}</button>
+              })}
+              {row.text || ' '}
             </div>
           )
         })}
-      </pre>
+      </Preview>
     </div>
   )
 }
@@ -188,6 +213,10 @@ function FileChangeDetails({ item, onQuote }: {
         const stat = diffStat(diff)
         const { dir, name } = splitPath(change.path)
         const linked = Boolean(actions && change.path && change.kind !== 'output')
+        const fullPath = linked && actions ? resolvePath(change.path, actions.cwd) : ''
+        const root = actions?.cwd ? projectPathKey(actions.cwd) : ''
+        const file = projectPathKey(fullPath)
+        const inWorkspace = !!root && isAbsolutePath(root) && file !== root && file.startsWith(root.endsWith('/') ? root : `${root}/`)
         return (
           <div key={`${change.path}-${change.kind}-${index}`} className="qn-file-change-row">
             <div className="flex min-h-9 items-center gap-2">
@@ -214,7 +243,8 @@ function FileChangeDetails({ item, onQuote }: {
                 </Button>
               )}
             </div>
-            {diff && <DiffBlock text={diff} />}
+            {diff && <DiffBlock text={diff} path={change.path} numbered={actions?.diffHasSourceLines}
+              onAnnotate={inWorkspace ? actions?.annotateDiff : undefined} />}
           </div>
         )
       }} />

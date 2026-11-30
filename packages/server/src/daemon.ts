@@ -41,8 +41,10 @@ import { readSystemMetrics } from './systemMetrics'
 import { checkHello } from './validation'
 import { WorkspaceError, createWorkspaceHandlers, type WorkspaceContext } from './workspace/index'
 import { RunManager } from './workspace/run/manager'
+import { createWorktreeHandlers } from './workspace/git/worktree'
 import { terminalManager } from './terminal/index'
 import { UnreadStore } from './unreadStore'
+import { ThreadAttention } from './threadAttention'
 import { isScheduleClient, ScheduleRunner } from './schedule/runner'
 import { ScheduleService } from './schedule/service'
 import { RgPlugin } from './rgPlugin'
@@ -105,7 +107,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   logger.info(`daemon 启动 v${options.version}`) // i18n-ignore: 仅进日志
 
   const runs = new RunManager({ log: (message) => logger.info(message) })
-  const workspaceHandlers = createWorkspaceHandlers(runs)
+  const workspaceHandlers = createWorkspaceHandlers(runs, createWorktreeHandlers(paths.stateDir, () => hasActiveWork()))
   const clients = new Map<number, ClientSession>()
   const broadcastAll = (frame: ServerMessage): void => {
     for (const session of clients.values()) {
@@ -114,10 +116,22 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   }
   // 未读状态由 daemon 统一记录：电脑与手机共用，一端看过另一端也算已读。
   const unread = new UnreadStore(paths.stateDir, (message) => logger.info(message))
-  const setUnread = (agent: AgentKind, threadId: string, value: boolean): boolean => {
-    if (!unread.set(agent, threadId, value)) return false
-    broadcastAll({ t: 'evt', name: 'thread.unread', payload: { agent, threadId, unread: value } })
-    return true
+  const attention = new ThreadAttention(paths.stateDir,
+    (payload) => broadcastAll({ t: 'evt', name: 'thread.attention.changed', payload }), (message) => logger.warn(message), Date.now,
+    (threadId, cursor, limit) => {
+      const host = hosts.codex
+      if (!(host instanceof CodexHost)) return Promise.resolve(null)
+      return host.requestManaged('thread/turns/list', { threadId, cursor, limit, sortDirection: 'asc', itemsView: 'full' })
+    })
+  const setUnread = (agent: AgentKind, threadId: string, value: boolean, failedAt?: number): boolean => {
+    // 旧版客户端的已读回执仍能同步未读标记，只有看见过这次失败的回执可以清掉它。
+    if (!value && failedAt !== undefined) attention.clearFailure(agent, threadId, failedAt)
+    const changed = unread.set(agent, threadId, value)
+    if (changed || (value && failedAt !== undefined)) {
+      broadcastAll({ t: 'evt', name: 'thread.unread', payload: { agent, threadId, unread: value,
+        ...(value && failedAt !== undefined ? { failedAt } : {}) } })
+    }
+    return changed
   }
   const quota = new QuotaActivity()
   const replay = { codex: new ReplayBuffer(), claude: new ReplayBuffer(), pi: new ReplayBuffer() }
@@ -140,10 +154,14 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     },
     broadcastRecv(seq, msg) {
       runner.receive(agent, msg)
+      attention.observe(agent, msg)
       // 先广播未读事件再转发 turn/completed，正在查看该会话的客户端随后会回写已读。
       if (msg.method === 'turn/completed') {
         const params = asRecord(msg.params)
-        if (typeof params?.threadId === 'string' && params.threadId) setUnread(agent, params.threadId, true)
+        if (typeof params?.threadId === 'string' && params.threadId) {
+          const failedAt = asRecord(params.turn)?.status === 'failed' ? attention.failureAt(agent, params.threadId) : undefined
+          setUnread(agent, params.threadId, true, failedAt)
+        }
       }
       const frame: ServerMessage =
         agent === 'codex'
@@ -160,6 +178,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     },
     broadcastEvt(name, payload) {
       if (name === 'codex.exited') {
+        attention.exited(agent)
         quota.clear(agent)
         runner.exited(agent)
       }
@@ -415,11 +434,14 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           return sendOk(session, id, schedule.request(method, p ?? {}))
         case 'thread.unread.list':
           return sendOk(session, id, { threads: unread.list() })
+        case 'thread.attention.list':
+          return sendOk(session, id, { threads: attention.list() })
         case 'thread.unread.set': {
           if (typeof p?.threadId !== 'string' || !p.threadId || typeof p.unread !== 'boolean') {
             return sendErr(session, id, 'params', 'thread.unread.set 需要 threadId 与 unread')
           }
-          return sendOk(session, id, { changed: setUnread(agent, p.threadId, p.unread) })
+          const failedAt = typeof p.failedAt === 'number' && Number.isSafeInteger(p.failedAt) && p.failedAt > 0 ? p.failedAt : undefined
+          return sendOk(session, id, { changed: setUnread(agent, p.threadId, p.unread, failedAt) })
         }
         case 'claude.statusline.publish': {
           const directory = parseAgentConfigDir(p?.directory, 'CLAUDE_CONFIG_DIR')

@@ -10,6 +10,25 @@ const question = (id: string) => ({
   isSecret: false, options: [{ label: `选项${id}`, description: '说明' }],
 })
 
+it('手机可独立展开选项预览，预览上没有外链', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const { options, ...base } = question('preview')
+  const approval = { title: '提问', questions: [{ ...base, options: [{ ...options[0]!, preview: '**示例** [文档](https://example.com)' }] }] }
+  try {
+    await act(() => root.render(<UserInputCard approval={approval} submitting={false} offline={false} onSubmit={vi.fn()} />))
+    const details = host.querySelector('details')!
+    expect(details.querySelector('strong')?.textContent).toBe('示例')
+    expect(details.querySelector('a')).toBeNull()
+    await act(() => details.querySelector('summary')!.click())
+    expect(host.querySelector('[role="radio"]')?.getAttribute('aria-checked')).toBe('false')
+  } finally {
+    await act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
 it.each([
   ['行内编号', '实施范围： ① 接口； ② 页面。是否授权？'],
   ['原有换行', '实施范围：\n  ① 接口； ② 页面。\n\n是否授权？'],

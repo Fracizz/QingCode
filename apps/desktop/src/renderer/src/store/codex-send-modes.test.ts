@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentKind } from '../../../shared/backendApi'
 import { sessionKey } from '../lib/agents'
 import { pendingSendKey, useCodex } from './codex'
+import { useModels } from './models'
 
 type RpcRequest = { id: string; method: string; params: Record<string, unknown> }
 
@@ -55,6 +56,21 @@ describe('聊天发送方式', () => {
     })
     await useCodex.getState().ensureOpen(targetId, 'codex')
     notifyTurn('turn/started', 'active', 'inProgress')
+  })
+
+  it('草稿预设的模型不可用时拦截首条发送，不创建对话', async () => {
+    const { send } = useCodex.getState()
+    const models = useModels.getState()
+    useCodex.setState({ currentTargetId: targetId, currentAgent: 'codex', currentThreadId: null })
+    models.applyDraftPreset({ id: 'missing', name: '旧模型', agent: 'codex', model: 'unavailable-model', effort: null, accessMode: 'default' }, targetId)
+    try {
+      expect(await send('检查预设')).toBe(false)
+      expect(useCodex.getState().error).toContain('此目标没有预设中的模型或推理强度')
+      expect(methods()).not.toContain('thread/start')
+    } finally {
+      models.clearDraftPrefs()
+      useModels.setState({ lists: models.lists })
+    }
   })
 
   it('默认入队，按顺序等待每一轮完成，并允许移除未发消息', async () => {

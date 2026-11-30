@@ -13,9 +13,7 @@ import { MobileCodexTransport } from '../transport'
 import { closeTopSheet } from '../workspace'
 import { ChatPage } from './ChatPage'
 
-it('Claude 从 /plan 进入计划模式并恢复权限，弹层只显示三档', async () => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+function stubDialogs() {
   const dialogMethods = Object.entries({
     showModal(this: HTMLDialogElement) { this.open = true },
     close(this: HTMLDialogElement) { this.open = false },
@@ -24,6 +22,64 @@ it('Claude 从 /plan 进入计划模式并恢复权限，弹层只显示三档',
     Object.defineProperty(HTMLDialogElement.prototype, name, { value, configurable: true })
     return { name, descriptor }
   })
+  return () => {
+    for (const { name, descriptor } of dialogMethods) {
+      if (descriptor) Object.defineProperty(HTMLDialogElement.prototype, name, descriptor)
+      else Reflect.deleteProperty(HTMLDialogElement.prototype, name)
+    }
+  }
+}
+
+it.each(['codex', 'claude'] as const)('手机版对话菜单按需读取 %s 当前会话的 MCP 状态', async (agent) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const restoreDialogs = stubDialogs()
+  const initial = useApp.getState()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const targetId = 'local'
+  const threadId = 'mcp-chat'
+  const transport = new MobileCodexTransport(targetId, async () => undefined, agent)
+  const rpc = new CodexRpc(transport)
+  const request = vi.spyOn(rpc, 'request').mockResolvedValue(agent === 'claude' ? {
+    available: true, servers: [{ name: 'tools', status: 'connected', toolNames: ['read'], canReconnect: true, canToggle: true }],
+  } : { data: [{ name: 'tools', runtimeStatus: 'connected', tools: { read: { name: 'read' } } }], nextCursor: null })
+  const session: AgentSession = {
+    key: `${agent}:${targetId}`, agent, targetId, rpc, transport, state: emptyState(),
+    opened: true, opening: false, openError: null, lastSeq: null, resumedCodexThreads: new Set(), loadedThreads: new Set(),
+  }
+  try {
+    await act(() => {
+      useApp.setState({ selectedAgent: agent, selectedTargetId: targetId, selectedThreadId: threadId,
+        selectedProjectId: null, eventsConnected: true, sessions: { [session.key]: session } })
+      root.render(<ChatPage />)
+    })
+    const method = agent === 'claude' ? 'qingcode/mcp/status' : 'mcpServerStatus/list'
+    expect(request.mock.calls.some(([name]) => name === method)).toBe(false)
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="对话操作"]')!.click())
+    const menuAction = [...host.querySelectorAll<HTMLButtonElement>('dialog button')].find((button) => button.textContent === 'MCP 服务状态')!
+    await act(() => menuAction.click())
+    expect(request.mock.calls.filter(([name]) => name === method)).toEqual([agent === 'claude'
+      ? [method, { threadId }] : [method, { threadId, detail: 'toolsAndAuthOnly', cursor: null }]])
+    const dialog = host.querySelector('dialog')!
+    expect(dialog.textContent).toContain('tools')
+    expect(dialog.textContent).toContain('已连接')
+    expect(dialog.textContent).toContain('read')
+    expect(dialog.textContent).not.toContain('停用')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    rpc.dispose()
+    useApp.setState(initial, true)
+    restoreDialogs()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('Claude 从 /plan 进入计划模式并恢复权限，弹层只显示三档', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const restoreDialogs = stubDialogs()
   const initial = useApp.getState()
   const saved = localStorage.getItem(ACCESS_PREFS_STORAGE_KEY)
   const host = document.body.appendChild(document.createElement('div'))
@@ -83,10 +139,7 @@ it('Claude 从 /plan 进入计划模式并恢复权限，弹层只显示三档',
     useApp.setState(initial, true)
     if (saved === null) localStorage.removeItem(ACCESS_PREFS_STORAGE_KEY)
     else localStorage.setItem(ACCESS_PREFS_STORAGE_KEY, saved)
-    for (const { name, descriptor } of dialogMethods) {
-      if (descriptor) Object.defineProperty(HTMLDialogElement.prototype, name, descriptor)
-      else Reflect.deleteProperty(HTMLDialogElement.prototype, name)
-    }
+    restoreDialogs()
     vi.unstubAllGlobals()
   }
 })

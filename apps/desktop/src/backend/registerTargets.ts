@@ -8,6 +8,7 @@ import {
   type Target,
 } from '../shared/backendApi'
 import { backendConfig } from './config'
+import { normalizeProjectPath, readProjects } from './projectStore'
 import { registerPluginMethods } from './registerPlugins'
 import { redactToken } from './remoteCommands'
 import { RouterError, type BackendRouter } from './router'
@@ -239,6 +240,13 @@ export function registerTargetMethods(router: BackendRouter): void {
     }
     if (method === 'agent.restart') return manager.restartAgent(targetId, args)
     if (method === 'codex.mcpReload') return manager.reloadMcp(targetId, args)
+    if (method.startsWith('git.worktree.')) {
+      const cwd = isRecord(args) && typeof args.cwd === 'string' ? normalizeProjectPath(args.cwd) : ''
+      if (!cwd || !(await readProjects(backendConfig.userData)).some((project) =>
+        project.targetId === targetId && project.path === cwd && project.trusted)) {
+        throw new RouterError('forbidden', '独立工作区需要已信任的项目')
+      }
+    }
     const forward = async (value: unknown) => {
       if (method === 'schedule.upsert' && isRecord(value) && typeof value.threadId === 'string') {
         // 旧目标会忽略新增字段，必须在写入前确认它识别继续对话的任务。

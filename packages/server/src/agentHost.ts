@@ -216,7 +216,7 @@ export abstract class JsonRpcAgentHost implements AgentHost {
     if (kind === 'request') {
       const originalId = msg.id as JsonRpcId
       const method = msg.method as string
-      const outgoing = direct ? directAgentRequest(method, msg) : msg
+      const outgoing = direct ? directAgentRequest(this.eventName, method, msg) : msg
       if (!outgoing) {
         this.hub.send(clientId, { t: 'codex.recv', seq: null, msg: { id: originalId, error: DIRECT_AGENT_FORBIDDEN } })
         return

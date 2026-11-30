@@ -131,6 +131,7 @@ export function piThread(
       reasoningEffort: config.thinkingLevel,
     }),
     path: meta.ephemeral ? null : meta.sessionFile ?? null,
+    compactInstructions: true,
   }
 }
 

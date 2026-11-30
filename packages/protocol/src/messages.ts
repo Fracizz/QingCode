@@ -44,7 +44,15 @@ export type Res = ResOk | ResErr
 export type Evt = { t: 'evt'; name: string; payload: unknown }
 export type CodexSend = { t: 'codex.send'; msg: unknown; agent?: AgentKind }
 export type CodexRecv = { t: 'codex.recv'; seq: number | null; msg: unknown; agent?: AgentKind; replay?: true }
-export type BackgroundTask = { id: string; type: string; description: string }
+export type McpControlAction = 'reconnect' | 'enable' | 'disable'
+export type BackgroundTask = {
+  id: string
+  type: string
+  description: string
+  runId?: string
+  parentTaskId?: string
+  progress?: { summary?: string; lastTool?: string; toolCalls?: number }
+}
 export type BackgroundTaskSnapshot = {
   method: 'qingcode/backgroundTasks/snapshot'
   params: { threads: { threadId: string; tasks: BackgroundTask[] }[] }
@@ -130,14 +138,25 @@ export interface ServerMethods extends WorkspaceMethods, ScheduleMethods, Plugin
   /** 目标机记录的会话未读状态，电脑和手机共用；变化时广播 evt `thread.unread`。 */
   'thread.unread.list': { params: void; result: { threads: ThreadUnreadEntry[] } }
   'thread.unread.set': {
-    params: { agent?: AgentKind; threadId: string; unread: boolean }
+    params: { agent?: AgentKind; threadId: string; unread: boolean; failedAt?: number }
     result: { changed: boolean }
   }
+  'thread.attention.list': { params: void; result: { threads: ThreadAttentionEntry[] } }
 }
 
 export type ThreadUnreadEntry = { agent: AgentKind; threadId: string; at: number }
 /** evt `thread.unread` 的负载：turn 完成时 daemon 自动标记未读，客户端查看后回写已读。 */
-export type ThreadUnreadEvent = { agent: AgentKind; threadId: string; unread: boolean }
+export type ThreadUnreadEvent = { agent: AgentKind; threadId: string; unread: boolean; failedAt?: number }
+export type ThreadAttentionEntry = {
+  agent: AgentKind
+  threadId: string
+  at: number
+  approvals: number
+  questions: number
+  failed: boolean
+  failedAt?: number
+}
+export type ThreadAttentionEvent = Pick<ThreadAttentionEntry, 'agent' | 'threadId'> & { entry: ThreadAttentionEntry | null }
 
 export type ServerMethod = keyof ServerMethods
 export type ServerParams<M extends ServerMethod> = ServerMethods[M]['params']

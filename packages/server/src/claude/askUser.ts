@@ -21,7 +21,7 @@ interface AskQuestion {
   question: string
   header: string
   multiSelect: boolean
-  options: { label: string; description: string }[]
+  options: { label: string; description: string; preview?: string }[]
 }
 
 function questionsOf(input: unknown): AskQuestion[] {
@@ -38,6 +38,7 @@ function questionsOf(input: unknown): AskQuestion[] {
           .map((option) => ({
             label: option.label as string,
             description: typeof option.description === 'string' ? option.description : '',
+            ...(typeof option.preview === 'string' && option.preview.trim() ? { preview: option.preview } : {}),
           }))
       : []
     result.push({

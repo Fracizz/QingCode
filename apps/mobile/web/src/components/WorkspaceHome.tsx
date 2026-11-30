@@ -1,8 +1,9 @@
 import { t } from '@qn/codex-client'
-import { ChartColumn, Check, ChevronDown, ChevronRight, Cloud, Ellipsis, Folder, MessageCircleMore, Monitor, Pin, RotateCw } from 'lucide-react'
+import { ChartColumn, Check, ChevronDown, ChevronRight, Cloud, Ellipsis, Folder, Inbox, MessageCircleMore, Monitor, Pin, RotateCw } from 'lucide-react'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { pageName } from '../names'
 import { useApp } from '../store'
+import { useAttention } from '../threadAttention'
 import { toast } from '../toast'
 import type { Project, Target } from '../types'
 import {
@@ -35,6 +36,7 @@ import { PullToRefresh } from './PullToRefresh'
 import { SearchField } from './SearchField'
 import { SortableList } from './SortableList'
 import { ThreadListToggle } from './ThreadListToggle'
+import { ThreadAttentionDialog } from './ThreadAttentionDialog'
 import { ProjectThreadCount, WorkspaceThreadList } from './WorkspaceThreadList'
 
 export { WorkspaceThreadRow } from './WorkspaceThreadRow'
@@ -191,6 +193,8 @@ export function WorkspaceHome() {
   const threadListId = useId()
   const [projectTargetId, setProjectTargetId] = useState<string | null>(null)
   const [projectFilterOpen, setProjectFilterOpen] = useState(false)
+  const [attentionOpen, setAttentionOpen] = useState(false)
+  const attentionCount = useAttention((snapshot) => Object.values(snapshot).reduce((count, entries) => count + entries.length, 0))
   const preferences = useWorkspacePreferences()
   const selectedProjectTarget = targets.find((target) => target.id === projectTargetId)
   const activeProjectTarget = selectedProjectTarget?.id ?? null
@@ -274,6 +278,13 @@ export function WorkspaceHome() {
                 onClick={() => { if (!activityPriority) setWorkspaceActivityPriority(desktopId, true) }}>{t('活动优先')}</button>
             </div>}
           </div>}
+          {isSessions && desktopId && <div className="mb-2 flex justify-end">
+            <button type="button" className="qn-chip" onClick={() => setAttentionOpen(true)}>
+              <Inbox size={15} className={attentionCount ? 'text-qn-warn' : undefined} aria-hidden />
+              {t('待处理')}{attentionCount > 0 && <span>{attentionCount}</span>}
+            </button>
+          </div>}
+          {attentionOpen && isSessions && desktopId && <ThreadAttentionDialog key={desktopId} onClose={() => setAttentionOpen(false)} />}
           <div id={isSessions ? threadListId : undefined} className={isSessions && !threadListExpanded ? 'hidden' : 'contents'}>
             <SearchField label={isSessions ? t('搜索对话或项目') : t('搜索项目、主机或路径')} query={query} onChange={setQuery} />
             {isSessions && activityPriority && <p className="mb-2 text-[13px] text-qn-muted">

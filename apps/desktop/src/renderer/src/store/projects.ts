@@ -234,8 +234,10 @@ export const useProjects = create<ProjectsState>((set, get) => {
     const projectId = state.treeByTarget.get(targetId)?.projectId
     const project = projectListOf(state, targetId).projects.find(({ id }) => id === projectId)
     if (!project) return
-    patch(() => ({ selectedId: project.id }))
     const chat = useCodex.getState()
+    // 待处理入口可能先打开未在列表中的对话，迟到的项目加载不能覆盖该导航。
+    if (chat.currentTargetId === targetId && !chat.currentCwd && (chat.currentThreadId || chat.openingThread)) return
+    patch(() => ({ selectedId: project.id }))
     if (chat.currentTargetId !== targetId || chat.currentCwd !== project.path) {
       chat.setContext(targetId, project.path, useTargets.getState().states[targetId]?.state === 'ready')
     }

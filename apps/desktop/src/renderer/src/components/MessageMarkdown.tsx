@@ -1,7 +1,7 @@
 import { Children, createContext, isValidElement, memo, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { imageDataUrl, sandboxImagePath, SANDBOX_IMAGE_ROOT, SANDBOX_SCHEME, splitMarkdownBlocks, t, visualizeReferenceInParagraph, VISUALIZE_REFERENCE_PREFIX } from '@qn/codex-client'
+import { basename, imageDataUrl, sandboxImagePath, SANDBOX_IMAGE_ROOT, SANDBOX_SCHEME, splitMarkdownBlocks, t, visualizeReferenceInParagraph, VISUALIZE_REFERENCE_PREFIX } from '@qn/codex-client'
 import { createMarkdownLink, PathText, qnUrlTransform, type LinkContext } from '../features/files'
 import { openFile } from '../features/workspace/openers'
 import { serverCall } from '../features/workspace/serverCall'
@@ -25,8 +25,8 @@ function UnavailableImage({ label }: { label: string }) {
   return <span className="text-qn-muted">{t('{label}（图片加载失败）', { label })}</span>
 }
 
-function SandboxMarkdownImage({ targetId, path, label, linked }: {
-  targetId: string; path: string; label: string; linked: boolean
+function SandboxMarkdownImage({ targetId, path, label, linked, children }: {
+  targetId: string; path: string; label: string; linked?: boolean; children?: ReactNode
 }) {
   const [src, setSrc] = useState<string | null>()
   useEffect(() => {
@@ -39,8 +39,9 @@ function SandboxMarkdownImage({ targetId, path, label, linked }: {
     return () => { active = false }
   }, [targetId, path])
 
-  if (src === undefined) return <span>{label}</span>
+  if (src === undefined) return <span>{children ?? label}</span>
   if (src === null) return <UnavailableImage label={label} />
+  if (children != null) return <MessageImage src={src} label={label}>{children}</MessageImage>
   return linked
     ? <img src={src} alt={label} onError={() => setSrc(null)} />
     : <MessageImage src={src} label={label} inline onImageError={() => setSrc(null)} />
@@ -66,7 +67,20 @@ function markdownComponents(streaming: boolean, context: LinkContext | null): Co
   const MarkdownLink = createMarkdownLink(() => context)
   return {
     // 本地文件链接在文件面板打开；外链仍走系统浏览器（main 的 setWindowOpenHandler）。
-    a: (props) => <LinkedImageContext.Provider value><MarkdownLink {...props} /></LinkedImageContext.Provider>,
+    a: (props) => {
+      const children = <LinkedImageContext.Provider value>{props.children}</LinkedImageContext.Provider>
+      if (props.href && SANDBOX_SCHEME.test(props.href)) {
+        const path = sandboxImagePath(props.href)
+        if (!path) return children
+        const label = plainText(props.children) || basename(path)
+        if (!context) return <UnavailableImage label={label} />
+        if (streaming) return children
+        return <SandboxMarkdownImage key={`${context.targetId}:${path}`} targetId={context.targetId} path={path} label={label}>
+          {children}
+        </SandboxMarkdownImage>
+      }
+      return <MarkdownLink {...props}>{children}</MarkdownLink>
+    },
     img: ({ src, alt }) => <MarkdownImage src={src} alt={alt} targetId={context?.targetId} streaming={streaming} />,
     // 围栏代码块交给 CodeBlock（语言条 + 复制 + shiki 高亮）；行内代码走下面的 code。
     pre: ({ children }) => {
@@ -127,7 +141,8 @@ const MarkdownBlock = memo(function MarkdownBlock({ text, components, targetId }
   }, [components, targetId, text])
   return (
     <ReactMarkdown remarkPlugins={remarkPlugins} components={blockComponents}
-      urlTransform={(value, key) => key === 'src' && (RASTER_IMAGE_URL.test(value) || SANDBOX_SCHEME.test(value))
+      urlTransform={(value, key) => ((key === 'src' || key === 'href') && SANDBOX_SCHEME.test(value)) ||
+        (key === 'src' && RASTER_IMAGE_URL.test(value))
         ? value : qnUrlTransform(value)}>
       {text}
     </ReactMarkdown>

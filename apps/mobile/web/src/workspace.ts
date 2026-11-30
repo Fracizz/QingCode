@@ -1,10 +1,11 @@
-import { isActiveThread, isThreadOutcome, type MobileServerCall } from '@qn/codex-client'
+import { attentionStatus, isActiveThread, isThreadOutcome, type MobileServerCall } from '@qn/codex-client'
 import { create } from 'zustand'
 import { sessionKey } from './agents'
 import { getGateway, serverRpc } from './client'
 import { reorder } from './sortable'
 import { parseProjects, parseStoredRecord } from './state'
 import { onServerEvt, onThreadArchived, useApp } from './store'
+import { observedFailureAt, startThreadAttention, threadAttentionFor } from './threadAttention'
 import { parseUnreadChange, unreadKeysFromList, unreadThreadKey } from './unread'
 import type { AgentKind, Project } from './types'
 import {
@@ -153,10 +154,11 @@ export function setWorkspaceActivityPriority(desktopId: string, enabled: boolean
       const times = new Map<string, number>()
       for (const thread of visibleWorkspaceThreads(threads[desktopId] ?? [], desktopId, archivedThreads)) {
         const view = sessions[sessionKey(thread.targetId, thread.agent)]?.state.threads[thread.id]
-        if (!thread.unread && !isActiveThread(recentThreadStatus(thread, view))) continue
+        const attention = threadAttentionFor(desktopId, thread.targetId, thread.agent, thread.id)
+        if (!thread.unread && !attention?.failed && !isActiveThread(attentionStatus(attention, recentThreadStatus(thread, view)))) continue
         const startedAt = view?.turns?.findLast((turn) => turn.id === view.activeTurnId)?.startedAtMs
         // 同一秒开始的项目按固定顺序排，避免不同 Agent 的时间精度影响先后。
-        const seconds = Math.floor((startedAt ?? thread.updatedAt) / 1000)
+        const seconds = Math.floor(Math.max(startedAt ?? thread.updatedAt, attention?.at ?? 0) / 1000)
         const key = workspaceProjectKey({ targetId: thread.targetId, id: thread.projectId })
         times.set(key, Math.max(times.get(key) ?? 0, seconds))
       }
@@ -263,6 +265,7 @@ export function placeWorkspaceThread(
 }
 
 export function startWorkspaceObserver(): () => void {
+  const stopAttention = startThreadAttention()
   let stop = false
   const removedDesktops = new Set<string>()
   storageRead = getGateway().storageGet(STORE_KEY).then((raw) => {
@@ -306,8 +309,11 @@ export function startWorkspaceObserver(): () => void {
     if (!conn) return Promise.reject(new Error('no connection'))
     return serverRpc(conn, { targetId, ...request })
   }
-  const markRead = (targetId: string, agent: AgentKind, threadId: string) => {
-    void unreadReq(targetId, { method: 'thread.unread.set', params: { agent, threadId, unread: false } }).catch(() => undefined)
+  const markRead = (targetId: string, agent: AgentKind, threadId: string, failedAt?: number) => {
+    const desktopId = useApp.getState().activeId
+    const seen = failedAt ?? (desktopId ? observedFailureAt(desktopId, targetId, agent, threadId) : undefined)
+    void unreadReq(targetId, { method: 'thread.unread.set', params: { agent, threadId, unread: false,
+      ...(seen !== undefined ? { failedAt: seen } : {}) } }).catch(() => undefined)
   }
   /** 只改未读标记，不动排序时间。 */
   const patchUnread = (desktopId: string, unreadOf: (thread: WorkspaceThread) => boolean | undefined) => {
@@ -392,7 +398,7 @@ export function startWorkspaceObserver(): () => void {
     if (pulling.has(targetKey(desktopId, targetId))) pulling.set(targetKey(desktopId, targetId), true)
     const thread = { targetId, agent: change.agent, id: change.threadId }
     if (change.unread && visibleChat(useApp.getState(), thread)) {
-      markRead(targetId, change.agent, change.threadId)
+      markRead(targetId, change.agent, change.threadId, change.failedAt)
       return
     }
     patchUnread(desktopId, (item) => (
@@ -502,6 +508,7 @@ export function startWorkspaceObserver(): () => void {
   })
   return () => {
     stop = true
+    stopAttention()
     unsubscribe()
     stopArchive()
     stopServerEvt()

@@ -248,6 +248,7 @@ it('选图在光标处插入可预览的省略标签，移除与发送都对应�
     })
     const label = host.querySelector<HTMLElement>('.qn-composer-image-reference')!
     expect(label.querySelector('svg.lucide-image.qn-reference-icon')).not.toBeNull()
+    expect(label.querySelector<HTMLElement>('[data-label]')?.dataset.label).toBe('12345678…abcdefg.png')
     expect(label.textContent).toBe('[12345678…abcdefg.png]')
     expect(label.dataset.inlineCode).toBe(label.textContent)
     expect(area.value).toBe('看 [12345678…abcdefg.png] [短图.png] 这里')

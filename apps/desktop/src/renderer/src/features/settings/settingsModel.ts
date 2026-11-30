@@ -1,4 +1,4 @@
-import { getLocale, mergeHiddenModels, readGlobalAccessModes, sanitizeGlobalAccessModesPatch, sanitizeHiddenModels, sanitizeHiddenModelsPatch, t } from '@qn/codex-client'
+import { getLocale, mergeHiddenModels, readGlobalAccessModes, sanitizeAgentPresets, sanitizeGlobalAccessModesPatch, sanitizeHiddenModels, sanitizeHiddenModelsPatch, t } from '@qn/codex-client'
 import type {
   AgentPrefs,
   AppSettings,
@@ -127,7 +127,12 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
     },
     agents,
     defaultAgents: readDefaultAgents(root.defaultAgents, general.defaultAgent),
+    ...agentPresetField(sanitizeAgentPresets(root.agentPresets)),
   }
+}
+
+function agentPresetField(value: AppSettings['agentPresets']): Pick<AppSettings, 'agentPresets'> {
+  return value ? { agentPresets: value } : {}
 }
 
 // 没有隐藏项时不写字段，保持旧设置文件形状。
@@ -189,6 +194,7 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
   if (hasAgents) patch.agents = agents
   const defaultAgents = sanitizeDefaultAgentsPatch(root.defaultAgents)
   if (Object.keys(defaultAgents).length > 0) patch.defaultAgents = defaultAgents
+  Object.assign(patch, agentPresetField(sanitizeAgentPresets(root.agentPresets, { keepEmpty: true })))
   return patch
 }
 
@@ -214,7 +220,8 @@ export function mergeAppSettings(current: AppSettings, patch: AppSettingsPatch):
     }
     agents[targetId] = merged
   }
-  return sanitizeAppSettings({ general, agents, defaultAgents: { ...base.defaultAgents, ...delta.defaultAgents } })
+  return sanitizeAppSettings({ general, agents, defaultAgents: { ...base.defaultAgents, ...delta.defaultAgents },
+    agentPresets: { ...base.agentPresets, ...delta.agentPresets } })
 }
 
 /** 未配置过的 agent 默认启用；关闭后不应出现在新建对话的选择器里。 */
@@ -371,6 +378,12 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     section: 'agents',
     title: t('新对话默认 Agent'),
     keywords: ['默认', '新对话', 'codex', 'claude', 'pi', 'agent', '新对话默认 Agent', 'default agent for new sessions'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  },
+  {
+    id: 'agentPresets',
+    section: 'agents',
+    title: t('对话预设'),
+    keywords: ['模型', '推理强度', '访问模式', 'agent', 'preset', 'model', 'effort'], // i18n-ignore: 搜索关键词
   },
   {
     id: 'autoArchiveDays',

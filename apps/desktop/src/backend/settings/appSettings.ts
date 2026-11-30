@@ -1,4 +1,4 @@
-import { mergeHiddenModels, readGlobalAccessModes, sanitizeGlobalAccessModesPatch, sanitizeHiddenModels, sanitizeHiddenModelsPatch } from '@qn/codex-client'
+import { mergeHiddenModels, readGlobalAccessModes, sanitizeAgentPresets, sanitizeGlobalAccessModesPatch, sanitizeHiddenModels, sanitizeHiddenModelsPatch } from '@qn/codex-client'
 import type {
   AgentPrefs,
   AppSettings,
@@ -131,7 +131,12 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
     },
     agents,
     defaultAgents: readDefaultAgents(root.defaultAgents, general.defaultAgent),
+    ...agentPresetField(sanitizeAgentPresets(root.agentPresets)),
   }
+}
+
+function agentPresetField(value: AppSettings['agentPresets']): Pick<AppSettings, 'agentPresets'> {
+  return value ? { agentPresets: value } : {}
 }
 
 // 没有隐藏项时不写字段，保持旧设置文件形状。
@@ -194,6 +199,7 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
   if (hasAgents) patch.agents = agents
   const defaultAgents = sanitizeDefaultAgentsPatch(root.defaultAgents)
   if (Object.keys(defaultAgents).length > 0) patch.defaultAgents = defaultAgents
+  Object.assign(patch, agentPresetField(sanitizeAgentPresets(root.agentPresets, { keepEmpty: true })))
   return patch
 }
 
@@ -221,5 +227,6 @@ export function mergeAppSettings(current: AppSettings, patch: AppSettingsPatch):
     }
     agents[targetId] = merged
   }
-  return sanitizeAppSettings({ general, agents, defaultAgents: { ...base.defaultAgents, ...delta.defaultAgents } })
+  return sanitizeAppSettings({ general, agents, defaultAgents: { ...base.defaultAgents, ...delta.defaultAgents },
+    agentPresets: { ...base.agentPresets, ...delta.agentPresets } })
 }

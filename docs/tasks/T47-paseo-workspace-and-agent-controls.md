@@ -1,0 +1,21 @@
+# T47 工作区、待处理与 Agent 操作
+
+在 T40 的对话能力上补齐桌面和手机的待处理入口、独立工作区、差异评审和 Agent 预设。协议保持向后兼容。Agent 原生能力以目标实际版本及公开接口为准。
+
+| 范围 | 实现与验收 |
+|---|---|
+| 待处理 | 工作区聚合已连接目标的待审批、待回答和未读失败。收到请求解决或异步答案的回显后两端同步。重连拉取状态，轮次结束后仍可回答异步问题。Codex 回退已追踪的会话后按公开历史校正异步提问。旧目标沿用会话行状态。 |
+| 独立工作区 | 在电脑的已信任 Git 项目选择基准创建 worktree 并新建对话。服务在目标机为每个 worktree 建独立分支。文件、终端、Git 和对话使用登记后的独立路径。手机以普通项目打开。清理前确认，保护未保存、未跟踪及忽略文件，保留分支。 |
+| 差异评审 | 桌面 Git 差异和聊天文件改动可以选行、填写批注并加入当前会话草稿。已有草稿和发送方式保留，换目标或会话时确认归属。 |
+| 命名预设 | 在电脑配置名称、Agent、模型、推理强度和受支持的访问模式。两端可选用于新对话，约束沿用原有权限确认。 |
+| Codex | `/goal` 管理目标、预算和状态，`/review` 评审工作区改动、基准分支、指定提交或自定义范围。走 app-server 稳定接口。 |
+| Claude | 提问选项使用 SDK 的 Markdown 预览。桌面在空闲会话重连和启停单个 MCP，手机只读。后台任务显示父子关系和进度。 |
+| pi | 通过公开 RPC 展示扩展通知、MCP 告警和原生重试。复用会话统计显示累计用量。手动压缩可指定保留重点。 |
+
+待处理文件只写会话、问题标识和时间。审批保留运行期间的生命周期。worktree 沿用 Git 和 Agent 本身的权限，配置、忽略文件及未提交改动留在原工作目录。pi 的扩展能力随用户自行安装的扩展而定。
+
+pi 的公开 RPC 只传通用工具名和结果。待办和子代理的专用界面可在兼容扩展提供可校验来源后单独适配。
+
+自动化验收运行 `pnpm check`、`pnpm build`、`node apps/mobile/web/build-both.mjs`。Windows 本机、Linux SSH 和已配对手机的实机联动检查作答同步、worktree 路径、差异回传和三种 Agent 的原生入口。
+
+参考 [Paseo Worktrees](https://paseo.sh/docs/worktrees)、[Paseo 评审反馈](https://github.com/getpaseo/paseo/pull/6455)、[Paseo Agent Profiles](https://paseo.sh/docs/agent-profiles)、[Codex App Server](https://learn.chatgpt.com/docs/app-server)、[Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/typescript) 和 [pi RPC](https://github.com/earendil-works/pi/blob/v1.6.1/packages/coding-agent/docs/rpc-commands.md)。

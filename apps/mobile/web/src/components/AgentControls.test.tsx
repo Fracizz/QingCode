@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { CodexRpc, type ApprovalView, type ThreadView, type UserInput } from '@qn/codex-client'
+import { CodexRpc, type ApprovalView, type ThreadActionRpc, type ThreadView, type UserInput } from '@qn/codex-client'
 import { act, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
@@ -8,8 +8,44 @@ import { type AgentSession, useApp } from '../store'
 import { MobileCodexTransport } from '../transport'
 import { closeTopSheet } from '../workspace'
 import { ApprovalCard } from './ApprovalCard'
+import { CodexThreadActions } from './CodexThreadActions'
 import { Composer } from './Composer'
 import { DOCK_COLLAPSE_MS, StatusDock, type DockSheet } from './StatusDock'
+
+it('手机版目标可读取和暂停，清除会先要求确认', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const dialog = HTMLDialogElement.prototype
+  const showModal = Object.getOwnPropertyDescriptor(dialog, 'showModal')
+  const close = Object.getOwnPropertyDescriptor(dialog, 'close')
+  Object.defineProperty(dialog, 'showModal', { configurable: true, value(this: HTMLDialogElement) { this.open = true } })
+  Object.defineProperty(dialog, 'close', { configurable: true, value(this: HTMLDialogElement) { this.open = false } })
+  const goal = { threadId: 't', objective: '跑完验收', status: 'active', tokenBudget: null, tokensUsed: 34 }
+  const request = vi.fn().mockResolvedValueOnce({ goal }).mockResolvedValueOnce({ goal: { ...goal, status: 'paused' } })
+    .mockResolvedValueOnce({ cleared: true })
+  const rpc = { request, onNotification: () => () => undefined } as ThreadActionRpc
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const button = (label: string) => [...host.querySelectorAll('button')].find((item) => item.textContent === label)
+  try {
+    await act(() => root.render(<CodexThreadActions action="goal" rpc={rpc} threadId="t" offline={false}
+      untrusted={false} reviewBlocked={null} onClose={() => {}} />))
+    expect(host.querySelector('textarea')?.value).toBe('跑完验收')
+    await act(() => button('暂停目标')!.click())
+    expect(request).toHaveBeenLastCalledWith('thread/goal/set', { threadId: 't', status: 'paused', origin: 'user' })
+    await act(() => button('清除目标')!.click())
+    expect(request).toHaveBeenCalledTimes(2)
+    await act(() => button('确认清除')!.click())
+    expect(request).toHaveBeenLastCalledWith('thread/goal/clear', { threadId: 't', origin: 'user' })
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    if (showModal) Object.defineProperty(dialog, 'showModal', showModal)
+    else Reflect.deleteProperty(dialog, 'showModal')
+    if (close) Object.defineProperty(dialog, 'close', close)
+    else Reflect.deleteProperty(dialog, 'close')
+    vi.unstubAllGlobals()
+  }
+})
 
 it('原生命令并入命令菜单，内置命令优先；计划模式在输入区常驻并可退出', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)

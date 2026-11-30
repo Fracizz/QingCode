@@ -3,7 +3,8 @@ import { askUserResult, buildUserInputRequest } from './askUser'
 
 const input = {
   questions: [
-    { question: '用哪个方案？', header: '方案', multiSelect: false, options: [{ label: 'A', description: '甲' }, { label: 'B', description: '乙' }] },
+    { question: '用哪个方案？', header: '方案', multiSelect: false,
+      options: [{ label: 'A', description: '甲', preview: '**示例 A**' }, { label: 'B', description: '乙' }] },
     { question: '启用哪些功能？', header: '功能', multiSelect: true, options: [{ label: 'X', description: '' }, { label: 'Y', description: '' }] },
   ],
 }
@@ -16,7 +17,8 @@ describe('AskUserQuestion 映射', () => {
       threadId: 't',
       isBlocking: true,
       questions: [
-        { id: 'q0', question: '用哪个方案？', header: '方案', isOther: true, multiSelect: false, options: [{ label: 'A', description: '甲' }, { label: 'B', description: '乙' }] },
+        { id: 'q0', question: '用哪个方案？', header: '方案', isOther: true, multiSelect: false,
+          options: [{ label: 'A', description: '甲', preview: '**示例 A**' }, { label: 'B', description: '乙' }] },
         { id: 'q1', multiSelect: true },
       ],
     })

@@ -11,6 +11,35 @@ const toggle = (summary: HTMLElement) => act(async () => {
   await new Promise<void>((resolve) => setTimeout(resolve, 0))
 })
 
+it('聊天 diff 可选连续新行送到批注栏，项目目录外不提供批注', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const annotateDiff = vi.fn()
+  const diff = '@@ -2 +5,2 @@\n-old\n+new\n+  more'
+  try {
+    await act(() => root.render(<FileActionsContext.Provider value={{ cwd: '/repo', openFile: vi.fn(), openDiff: vi.fn(),
+      annotateDiff, diffHasSourceLines: true }}>
+      <MessageItem item={{ kind: 'fileChange', id: 'change', status: 'completed', changes: [
+        { path: 'src/a.ts', kind: 'update', diff }, { path: '../outside/a.ts', kind: 'update', diff },
+      ] }} />
+    </FileActionsContext.Provider>))
+    await toggle(host.querySelector('summary')!)
+    const reviewButtons = [...host.querySelectorAll('button')].filter((button) => button.textContent === '批注差异')
+    expect(reviewButtons).toHaveLength(1)
+    await act(() => reviewButtons[0]!.click())
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="新版本第 5 行"]')?.click())
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="新版本第 6 行"]')?.click())
+    const submit = [...host.querySelectorAll('button')].find((button) => button.textContent === '添加批注')!
+    await act(() => submit.click())
+    expect(annotateDiff).toHaveBeenCalledExactlyOnceWith('src/a.ts#L5-L6 (差异中的新版本)\nnew\n  more')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
 it('提交失败后在同一条用户气泡下显示状态，确认送达后清掉标记', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.createElement('div')
@@ -192,7 +221,7 @@ it('图片预览按单条消息分组，并保持 Markdown 链接的点击动作
     await act(() => skill.click())
     expect(openFile).toHaveBeenCalledWith({ path: '/skills/review/SKILL.md' })
     const references = [...host.querySelectorAll<HTMLButtonElement>('button.qn-user-attachment')]
-    expect(references.map((label) => label.textContent)).toEqual(['[截图.webp]', '[报告]'])
+    expect(references.map((label) => label.textContent)).toEqual(['截图.webp', '报告'])
     expect(references.every((label) => !label.hasAttribute('title'))).toBe(true)
     expect(references[0]?.querySelector('svg.lucide-image.qn-reference-icon')).not.toBeNull()
     expect(references[1]?.querySelector('svg.lucide-file-text.qn-reference-icon')).not.toBeNull()

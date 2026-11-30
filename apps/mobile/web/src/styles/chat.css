@@ -188,6 +188,11 @@
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-qn-danger) 60%, transparent);
 }
 
+/* 手机等宽字的可见笔画略高于行盒中心。只移动图标，色块和输入光标继续跟随正文。 */
+.qn-user-attachment > .qn-reference-icon {
+  translate: 0 -0.04em;
+}
+
 /* 划词引用和回到最新共用右下角的位置，同时出现时并排。 */
 .qn-chat-float-actions {
   display: flex;

@@ -8,6 +8,10 @@ import type { AgentKind } from './messages'
 export type AgentCapabilities = {
   serviceTiers: boolean
   approvals: boolean
+  /** 对话消息可携带轮次结束后仍可回答的结构化提问。 */
+  asyncQuestions: boolean
+  threadGoals: boolean
+  nativeReview: boolean
   rateLimits: boolean
   accessModes: boolean
   agentConfigDir: boolean
@@ -26,6 +30,8 @@ export type AgentCapabilities = {
   /** 没有前序消息时也可从第一轮重新开始。 */
   revertFirstTurn: boolean
   compact: boolean
+  /** 原生手动压缩可以接受用户填写的保留重点。 */
+  compactInstructions: boolean
   steer: boolean
   skills: boolean
   /** 列出并停止轮次外仍在运行的后台任务。 */
@@ -47,22 +53,24 @@ export type AgentCapabilities = {
 }
 
 export const PROMPT_SUGGESTION_METHOD = 'qingcode/promptSuggestion/updated'
+export const PI_SESSION_NOTICE_METHOD = 'qingcode/pi/sessionNotice'
+export const COMPACT_INSTRUCTIONS_LIMIT = 4096
 
 export const AGENT_CAPABILITIES: Readonly<Record<AgentKind, Readonly<AgentCapabilities>>> = {
   codex: {
-    serviceTiers: true, approvals: true, rateLimits: true, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
+    serviceTiers: true, approvals: true, asyncQuestions: true, threadGoals: true, nativeReview: true, rateLimits: true, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
     rename: true, delete: true, fork: true, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: true, revertFirstTurn: true, compact: true, steer: true, skills: true,
-    backgroundTasks: false, commandList: false, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: false, mcpStatus: true, mcpReload: true,
+    compactInstructions: false, backgroundTasks: false, commandList: false, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: false, mcpStatus: true, mcpReload: true,
   },
   claude: {
-    serviceTiers: false, approvals: true, rateLimits: true, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
+    serviceTiers: false, approvals: true, asyncQuestions: false, threadGoals: false, nativeReview: false, rateLimits: true, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
     rename: true, delete: true, fork: true, archive: true, sessionStoragePath: false, revert: true, revertSteeredTurn: false, revertFirstTurn: false, compact: true, steer: true, skills: true,
-    backgroundTasks: true, commandList: true, rewindFiles: true, planMode: true, historyPlan: true, promptSuggestions: true, mcpStatus: true, mcpReload: false,
+    compactInstructions: false, backgroundTasks: true, commandList: true, rewindFiles: true, planMode: true, historyPlan: true, promptSuggestions: true, mcpStatus: true, mcpReload: false,
   },
   pi: {
-    serviceTiers: false, approvals: false, rateLimits: false, accessModes: false, agentConfigDir: false, ephemeralNoTools: true,
+    serviceTiers: false, approvals: false, asyncQuestions: false, threadGoals: false, nativeReview: false, rateLimits: false, accessModes: false, agentConfigDir: false, ephemeralNoTools: true,
     rename: true, delete: false, fork: true, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: false, revertFirstTurn: true, compact: true, steer: true, skills: true,
-    backgroundTasks: false, commandList: true, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: true, mcpStatus: false, mcpReload: false,
+    compactInstructions: true, backgroundTasks: false, commandList: true, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: true, mcpStatus: false, mcpReload: false,
   },
 }
 

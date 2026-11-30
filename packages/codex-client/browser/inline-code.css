@@ -62,9 +62,10 @@
     color: var(--color-qn-brand, var(--color-qn-accent));
   }
 
+  .qn-user-attachment,
   .qn-user-skill,
-  .qn-composer-editor .qn-composer-skill-reference:not([data-fitted]),
-  .qn-composer-editor .qn-composer-skill-reference > i {
+  .qn-composer-editor [data-inline-code]:not([data-fitted]),
+  .qn-composer-editor [data-inline-code] > i {
     color: var(--color-qn-brand, var(--color-qn-accent));
     background: color-mix(in srgb, currentColor 14%, var(--qn-inline-code-surface, transparent));
   }
@@ -104,9 +105,3 @@
 }
 .qn-atomic-host .cm-editor .cm-line { padding: 0; }
 .qn-atomic-host .cm-placeholder { color: var(--color-qn-muted); }
-.qn-atomic-host [data-composer-reference] {
-  display: inline-block;
-  max-width: 100%;
-  vertical-align: baseline;
-  line-height: 1.35;
-}

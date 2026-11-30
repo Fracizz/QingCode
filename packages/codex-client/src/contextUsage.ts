@@ -32,14 +32,8 @@ export function contextUsage(value: unknown): ContextUsage | null {
 
 type UsageReport = Partial<Record<'totalTokens' | 'inputTokens' | 'cachedInputTokens' | 'cacheWriteInputTokens' | 'outputTokens' | 'reasoningOutputTokens', unknown>>
 
-export function contextUsageDetails(value: unknown, agent: AgentKind, thread?: ThreadView) {
-  const usage = contextUsage(value)
-  const report = typeof value === 'object' && value !== null
-    ? value as { last?: UsageReport; total?: UsageReport; estimated?: unknown }
-    : undefined
-  // pi 的窗口占用来自单独的读数，分项依然是整轮用量。
-  const snapshot = agent === 'pi' && usage ? report?.total : report?.last
-  const rows = [
+function usageRows(snapshot?: UsageReport) {
+  return [
     { label: t('输入'), count: nonnegative(snapshot?.inputTokens), included: false },
     { label: t('其中缓存命中'), count: nonnegative(snapshot?.cachedInputTokens), included: true },
     { label: t('其中缓存写入'), count: nonnegative(snapshot?.cacheWriteInputTokens), included: true },
@@ -47,6 +41,16 @@ export function contextUsageDetails(value: unknown, agent: AgentKind, thread?: T
     { label: t('其中推理'), count: nonnegative(snapshot?.reasoningOutputTokens), included: true },
   ].flatMap(({ label, count, included }) => count === null || (included && count === 0)
     ? [] : [{ label, count, included }])
+}
+
+export function contextUsageDetails(value: unknown, agent: AgentKind, thread?: ThreadView) {
+  const usage = contextUsage(value)
+  const report = typeof value === 'object' && value !== null
+    ? value as { last?: UsageReport; total?: UsageReport; estimated?: unknown }
+    : undefined
+  // pi 的窗口占用来自单独的读数，分项依然是整轮用量。
+  const snapshot = agent === 'pi' && usage ? report?.total : report?.last
+  const rows = usageRows(snapshot)
 
   // pi 没有单轮统计时也会把窗口读数填到 total，仅有总数时不重复显示。
   const tokens = !usage || (agent === 'pi' && rows.length > 0) ? nonnegative(snapshot?.totalTokens) : null
@@ -55,6 +59,10 @@ export function contextUsageDetails(value: unknown, agent: AgentKind, thread?: T
     tokens,
     rows,
   }
+  const session = agent === 'pi' && typeof thread?.sessionUsage === 'object' && thread.sessionUsage !== null
+    ? thread.sessionUsage as (UsageReport & { estimatedCostUsd?: unknown }) : undefined
+  const sessionTokens = nonnegative(session?.totalTokens)
+  const sessionCost = nonnegative(session?.estimatedCostUsd)
   return {
     overview: usage && {
       ...usage,
@@ -66,8 +74,16 @@ export function contextUsageDetails(value: unknown, agent: AgentKind, thread?: T
       estimated: report?.estimated === true,
     },
     recent,
+    session: sessionTokens === null ? null : { title: t('对话累计用量'), tokens: sessionTokens, rows: usageRows(session),
+      estimatedCost: sessionCost === null ? null : formatEstimatedUsd(sessionCost) },
     tools: thread ? turnToolUsage(thread) : null,
   }
+}
+
+function formatEstimatedUsd(value: number): string {
+  return new Intl.NumberFormat(getLocale() === 'zh' ? 'zh-CN' : 'en-US', {
+    style: 'currency', currency: 'USD', maximumFractionDigits: 6,
+  }).format(value)
 }
 
 function toolName(item: ItemView): string | undefined {

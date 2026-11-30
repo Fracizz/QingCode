@@ -108,8 +108,8 @@ export function UserMessage({ item, onQuote, onResend, resendNote, continueActio
             }
             const link = kind === 'attachment' ? attachmentLinks.get(text) : undefined
             if (link) {
-              const displayName = imagePlaceholder(link.name)
-              const tooltip = displayName === text ? undefined : link.name
+              const displayName = imagePlaceholder(link.name).slice(1, -1)
+              const tooltip = displayName === text.slice(1, -1) ? undefined : link.name
               const label = <><link.Icon className="qn-reference-icon" aria-hidden />{displayName}</>
               return link.open ? (
                 <button key={index} type="button" className="qn-user-attachment" title={tooltip}

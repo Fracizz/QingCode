@@ -463,7 +463,7 @@ export function createCodexSessions({ get, set }: CodexStore, {
           const change = parseUnreadChange(payload.payload)
           if (!change) return
           if (change.unread && viewingThread(get(), { targetId: payload.targetId, agent: change.agent, threadId: change.threadId })) {
-            markThreadUnread(payload.targetId, change.agent, change.threadId, false)
+            markThreadUnread(payload.targetId, change.agent, change.threadId, false, change.failedAt)
           } else {
             useThreadPrefs.getState().setUnread(payload.targetId, threadKey(change.agent, change.threadId), change.unread)
           }

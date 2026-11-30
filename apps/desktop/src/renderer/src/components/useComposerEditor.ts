@@ -50,7 +50,7 @@ export type QueuedEditActions = { id: number; canSave: boolean; save: () => void
 
 export function useComposerEditor({
   value, onChange, onSend, agent, running, sending, compacting, compactionStarting, steerBlocked, disabled, compact,
-  targetId, root, inPlanMode, annotationCount, onProjectQuote, onQueuedEditFileReference, fontSize, fontFamily,
+  targetId, root, inPlanMode, annotationCount, onProjectQuote, projectQuoteKey, onQueuedEditFileReference, fontSize, fontFamily,
   attach, slash, shortcuts, promptSuggestion, suggestionBoundaryRef, queuedEdit,
 }: {
   value: string
@@ -68,7 +68,8 @@ export function useComposerEditor({
   root: string | null
   inPlanMode: boolean
   annotationCount: number
-  onProjectQuote?: (quote: string) => void
+  onProjectQuote?: (quote: string, comment?: string) => void
+  projectQuoteKey?: string
   onQueuedEditFileReference?: (reference: string) => void
   fontSize: number
   fontFamily: string
@@ -136,8 +137,9 @@ export function useComposerEditor({
     }
     return receiveProjectMentions(targetId, root, {
       mention: (relative) => append(appendProjectMention(value, relative)),
-      quote: onProjectQuote && ((quote) => {
-        onProjectQuote(quote)
+      quoteKey: projectQuoteKey,
+      quote: onProjectQuote && ((quote, comment) => {
+        onProjectQuote(quote, comment)
         useDock.getState().setView('chat')
         requestAnimationFrame(() => areaRef.current?.focus())
       }),
@@ -150,7 +152,7 @@ export function useComposerEditor({
         }
       },
     })
-  }, [compact, disabled, targetId, root, value, onChange, onProjectQuote, onQueuedEditFileReference])
+  }, [compact, disabled, targetId, root, value, onChange, onProjectQuote, projectQuoteKey, onQueuedEditFileReference])
 
   useLayoutEffect(() => {
     const area = areaRef.current

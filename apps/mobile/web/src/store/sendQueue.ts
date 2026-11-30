@@ -28,7 +28,7 @@ import { createQueueRelay } from './queueRelay'
 export type QueuedThreadMode = 'start' | 'continue'
 
 export type SendActions = {
-  compactConversation: () => Promise<boolean>
+  compactConversation: (instructions?: string) => Promise<boolean>
   /** 从所选用户消息回退原对话，再发送编辑后的内容。 */
   sendRevision: (itemId: string, text: string, attachments: UserInput[]) => Promise<boolean>
   send: (text: string, attachments?: UserInput[], delegate?: boolean, mode?: SendMode, options?: { keepDraft?: boolean }) => Promise<boolean>
@@ -374,12 +374,15 @@ export function createSendQueue({
   }
 
   /** 执行排到队首的压缩；返回时压缩轮次已经开始。 */
-  async function startQueuedCompaction(session: AgentSession, address: SendAddress): Promise<void> {
+  async function startQueuedCompaction(session: AgentSession, address: SendAddress, instructions?: string): Promise<void> {
     const key = sendKey(address)
     const epoch = epochs.desktop
     set((state) => ({ compactingThreads: { ...state.compactingThreads, [key]: true } }))
     try {
-      await startThreadCompaction(session.rpc, address.threadId)
+      if (instructions && (!AGENT_CAPABILITIES[address.agent].compactInstructions || !session.state.threads[address.threadId]?.compactInstructions)) {
+        throw new Error(t('当前目标服务不支持填写压缩重点'))
+      }
+      await startThreadCompaction(session.rpc, address.threadId, instructions)
     } finally {
       if (epoch === epochs.desktop) {
         set((state) => {
@@ -466,7 +469,7 @@ export function createSendQueue({
         submitted = true
         // 升级前的队列可能只有消息快照，显式修改会话权限后即以新设置为准。
         const mode = accessPreference(get(), address) ?? next.accessMode
-        if (next.compact) await startQueuedCompaction(session, address)
+        if (next.compact) await startQueuedCompaction(session, address, next.compactInstructions)
         else await startMessageTurn(session, address, queuedInput(agent, next), next.overrides, mode)
         if (epoch === epochs.desktop) void dropQueuedSend(key, next.id)
       }
@@ -625,7 +628,7 @@ export function createSendQueue({
       }
     },
 
-    compactConversation: async () => {
+    compactConversation: async (instructions) => {
       const initial = get()
       const address = selectedSendAddress(initial)
       if (!address || selectedCompactionBlockedReason(initial)) return false
@@ -636,16 +639,22 @@ export function createSendQueue({
       }
       const { targetId, agent, threadId } = address
       const session = initial.sessions[sessionKey(targetId, agent)]!
+      const view = session.state.threads[threadId]!
+      const compactInstructions = instructions?.trim() || undefined
+      if (compactInstructions && (!AGENT_CAPABILITIES[agent].compactInstructions || !view.compactInstructions)) {
+        set({ error: t('当前目标服务不支持填写压缩重点') })
+        return false
+      }
       // 会话在忙或前面还有排队内容时，压缩排到队尾。
       const enqueue = async () => {
-        const item: QueuedSend = { id: makeId(), text: '/compact', annotations: [], attachments: [], delegate: false, overrides: {}, compact: true }
+        const item: QueuedSend = { id: makeId(), text: '/compact', annotations: [], attachments: [], delegate: false, overrides: {}, compact: true,
+          ...(compactInstructions ? { compactInstructions } : {}) }
         set({ error: null })
         await updateQueue(key, (list) => list.some((entry) => entry.compact) ? list : [...list, item])
         void flushQueue(address)
         if (inBackground()) void relay.handOffQueue(address)
         return true
       }
-      const view = session.state.threads[threadId]!
       if (submitting.has(key) || initial.sending || view.status === 'running' || view.pendingApprovals.length > 0
         || initial.queuedSends[key]?.length) return enqueue()
       const epoch = epochs.desktop
@@ -673,7 +682,7 @@ export function createSendQueue({
         if (thread.status === 'running' || thread.pendingApprovals.length > 0) return await enqueue()
         if (queueLimited(address)) throw new Error(t('当前额度已用完'))
 
-        await startThreadCompaction(session.rpc, threadId)
+        await startThreadCompaction(session.rpc, threadId, compactInstructions)
         return true
       } catch (err) {
         if (isCurrent()) {

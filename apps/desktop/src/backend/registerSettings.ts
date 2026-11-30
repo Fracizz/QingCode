@@ -24,7 +24,7 @@ export function registerSettingsMethods(router: BackendRouter): void {
       if (GLOBAL_ACCESS_AGENTS.some((agent) => next.general.globalAccessModes[agent] !== current.general.globalAccessModes[agent])) {
         router.emit('settings.access', { globalAccessModes: next.general.globalAccessModes })
       }
-      if (Object.keys(patch.defaultAgents ?? {}).some((id) => next.defaultAgents[id] !== current.defaultAgents[id])) {
+      if (patch.agentPresets || Object.keys(patch.defaultAgents ?? {}).some((id) => next.defaultAgents[id] !== current.defaultAgents[id])) {
         router.emit('settings.defaultAgents', {})
       }
       return next

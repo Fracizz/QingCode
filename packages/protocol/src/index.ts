@@ -8,6 +8,9 @@ export type { TextEncoding } from './filePreview'
 
 export { classifyJsonRpc, isJsonRpcRequest, isJsonRpcNotification, isJsonRpcResponse } from './jsonrpc'
 export { agentInteractionFields, isRemoteAgentEvent, remoteAgentReply } from './remoteAgent'
+export { mcpFormFields } from './mcpForm'
+export { CODEX_THREAD_ACTION_FIELDS, isCodexThreadActionMethod, validCodexThreadActionParams } from './codexThreadActions'
+export { asyncQuestionId, parseAsyncQuestionReply } from './asyncQuestions'
 export type {
   JsonRpcId,
   JsonRpcRequest,
@@ -22,6 +25,7 @@ export type {
   AgentKind,
   BackgroundTask,
   BackgroundTaskSnapshot,
+  McpControlAction,
   ClientInfo,
   WireError,
   Hello,
@@ -46,9 +50,11 @@ export type {
   ServerResult,
   ThreadUnreadEntry,
   ThreadUnreadEvent,
+  ThreadAttentionEntry,
+  ThreadAttentionEvent,
 } from './messages'
 
-export { AGENT_CAPABILITIES, agentResumeCommand, PROMPT_SUGGESTION_METHOD } from './agents'
+export { AGENT_CAPABILITIES, agentResumeCommand, COMPACT_INSTRUCTIONS_LIMIT, PI_SESSION_NOTICE_METHOD, PROMPT_SUGGESTION_METHOD } from './agents'
 export type { AgentCapabilities } from './agents'
 export { QUOTA_ACTIVITY_EVENT, type QuotaActivityEvent } from './quotaActivity'
 export * from './mobile'
@@ -75,6 +81,7 @@ export type {
   GitFileStatus,
   GitStatusResult,
   GitBranch,
+  ManagedGitWorktree,
   GitRemoteAddress,
   GitCommit,
   WorkspaceMethods,

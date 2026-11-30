@@ -13,6 +13,7 @@ export type QueuedSend = ChatDraft & {
   accessMode?: AccessMode
   /** 排队的会话压缩：按队列顺序执行，不是发给 Agent 的消息。 */
   compact?: boolean
+  compactInstructions?: string
   saving?: boolean
   sending?: boolean
   /** 交给电脑的请求可能已送达，收回时要先核对代发结果。 */

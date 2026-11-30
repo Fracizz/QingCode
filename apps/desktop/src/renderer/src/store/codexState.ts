@@ -56,6 +56,7 @@ export type PendingSend = {
   overrides: TurnOverrides
   /** 排队的会话压缩：按队列顺序执行，不是发给 Agent 的消息。 */
   compact?: boolean
+  compactInstructions?: string
   sending?: boolean
   error?: string
 }
@@ -270,7 +271,7 @@ export type CodexState = {
   clearSideError: () => void
   closeSideChat: () => void
   interrupt: () => Promise<void>
-  compactConversation: () => Promise<boolean>
+  compactConversation: (instructions?: string) => Promise<boolean>
   interruptSide: () => Promise<void>
   respondApproval: (chat: ChatAddress, requestId: RequestId, decision: ApprovalDecision) => Promise<boolean>
   /** 回答 Agent 的提问（item/tool/requestUserInput）；answers 为空对象表示跳过不答。 */

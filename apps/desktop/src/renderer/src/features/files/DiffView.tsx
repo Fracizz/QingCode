@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Columns2, FileText, Rows3 } from 'lucide-react'
-import { t, translateMessage } from '@qn/codex-client'
-import { ErrorNote, Spinner, EmptyState } from '../../components/ui'
+import { Columns2, FileText, MessageSquarePlus, Rows3 } from 'lucide-react'
+import { diffLineNumber, diffSelectionQuote, selectDiffLine, selectedDiffLine, t, translateMessage, type DiffSelection } from '@qn/codex-client'
+import { ErrorNote, Modal, Spinner, EmptyState } from '../../components/ui'
 import { cn } from '../../lib/cn'
 import { parseUnifiedDiff } from './diffModel'
 import { loadDiffSides, type DiffSides } from './diffSides'
@@ -23,6 +23,9 @@ type Props = {
   truncated?: boolean
   onRetry?: () => void
   onOpenFile?: () => void
+  referencePath?: string
+  annotationScopeKey?: string
+  beginAnnotation?: (quote: string) => ((comment: string) => boolean) | null
   className?: string
 }
 
@@ -42,8 +45,24 @@ function UnifiedDiffBody({
   errorCode,
   onRetry,
   onOpenFile,
-}: Pick<Props, 'diff' | 'status' | 'path' | 'error' | 'errorCode' | 'onRetry' | 'onOpenFile'>) {
+  referencePath,
+  beginAnnotation,
+  numbered,
+}: Pick<Props, 'diff' | 'status' | 'path' | 'error' | 'errorCode' | 'onRetry' | 'onOpenFile' | 'referencePath' | 'beginAnnotation'> & { numbered: boolean }) {
   const rows = useMemo(() => parseUnifiedDiff(diff), [diff])
+  const [selection, setSelection] = useState<DiffSelection | null>(null)
+  const [annotation, setAnnotation] = useState<{ quote: string; submit: (comment: string) => boolean } | null>(null)
+  const [comment, setComment] = useState('')
+  const [annotationError, setAnnotationError] = useState('')
+  const canAnnotate = !!beginAnnotation && !!referencePath && rows.some((row) => row.hunk !== null)
+  const quote = canAnnotate ? diffSelectionQuote(referencePath, rows, selection, numbered) : ''
+  const startAnnotation = () => {
+    const submit = quote && beginAnnotation?.(quote)
+    if (!submit) return setAnnotationError(t('请先打开当前项目的对话'))
+    setAnnotationError('')
+    setComment('')
+    setAnnotation({ quote, submit })
+  }
   const canOpenInstead = errorCode === 'not_repo' || errorCode === 'git_missing'
   if (status === 'loading') {
     return (
@@ -69,7 +88,14 @@ function UnifiedDiffBody({
       </div>
     )
   }
-  return (
+  return <>
+    {canAnnotate && <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-qn-border px-2 py-1">
+      <button type="button" className="qn-button-subtle inline-flex items-center gap-1.5 text-ui-sm" onClick={startAnnotation} disabled={!quote}>
+        <MessageSquarePlus size={14} aria-hidden />{t('添加批注')}
+      </button>
+      <span className="text-ui-xs text-qn-muted">{t('点行号选中，再按住 Shift 点行号可选连续多行。')}</span>
+      {annotationError && !annotation && <p role="status" className="text-ui-xs text-qn-warn">{annotationError}</p>}
+    </div>}
     <div className="qn-scroll min-h-0 flex-1 overflow-auto bg-qn-code font-[family-name:var(--qn-editor-font-family,var(--font-mono))] text-[length:var(--qn-editor-font-size,13px)] leading-[1.6]">
       {rows.length === 0 ? (
         <EmptyState>{t('没有改动 · {path}', { path })}</EmptyState>
@@ -77,17 +103,41 @@ function UnifiedDiffBody({
         <div className="min-w-max py-1">
           {rows.map((row, index) => (
             <div key={index} className={cn('flex min-h-5 px-1', ROW_TONE[row.kind])}>
-              <span className="w-11 shrink-0 select-none pr-2 text-right text-qn-dim">{row.oldLine ?? ''}</span>
-              <span className="w-11 shrink-0 select-none border-r border-qn-border pr-2 text-right text-qn-dim">
-                {row.newLine ?? ''}
-              </span>
+              {(['old', 'new'] as const).map((side) => {
+                const number = diffLineNumber(row, side)
+                const label = side === 'old' ? t('旧版本第 {line} 行', { line: number ?? 0 }) : t('新版本第 {line} 行', { line: number ?? 0 })
+                const classes = cn('w-11 shrink-0 select-none pr-2 text-right text-qn-muted', side === 'new' && 'border-r border-qn-border')
+                return canAnnotate && number ? <button key={side} type="button" aria-label={label}
+                  className={cn(classes, 'qn-button-subtle rounded-none hover:text-qn-text aria-pressed:bg-qn-active aria-pressed:text-qn-text')}
+                  aria-pressed={selectedDiffLine(selection, row, side, index)}
+                  onClick={(event) => setSelection((previous) => selectDiffLine(rows, previous, side, index, event.shiftKey))}>{number}</button>
+                  : <span key={side} className={classes}>{number ?? ''}</span>
+              })}
               <span className="whitespace-pre pl-2 pr-4">{row.text || ' '}</span>
             </div>
           ))}
         </div>
       )}
     </div>
-  )
+    {annotation && <Modal title={t('差异批注')} onClose={() => setAnnotation(null)}>
+      <form onSubmit={(event) => {
+        event.preventDefault()
+        if (!comment.trim()) return
+        if (!annotation.submit(comment.trim())) return setAnnotationError(t('对话已切换，请返回原对话后添加批注'))
+        setAnnotation(null)
+        setSelection(null)
+      }}>
+        <pre className="qn-scroll max-h-40 overflow-auto whitespace-pre-wrap wrap-anywhere rounded-lg bg-qn-code p-2 text-ui-sm">{annotation.quote}</pre>
+        <textarea rows={3} className="qn-input mt-2 w-full" aria-label={t('批注内容')} value={comment}
+          onChange={(event) => setComment(event.target.value)} />
+        {annotationError && <p role="alert" className="mt-2 text-ui-sm text-qn-warn">{annotationError}</p>}
+        <div className="mt-3 flex justify-end gap-2">
+          <button type="button" className="qn-button-subtle" onClick={() => setAnnotation(null)}>{t('取消')}</button>
+          <button type="submit" className="qn-button" disabled={!comment.trim()}>{t('添加到对话草稿')}</button>
+        </div>
+      </form>
+    </Modal>}
+  </>
 }
 
 function MergeDiffBody({
@@ -164,9 +214,12 @@ export function DiffView({
   truncated,
   onRetry,
   onOpenFile,
+  referencePath,
+  beginAnnotation,
+  annotationScopeKey,
   className,
 }: Props) {
-  const [layout, setLayout] = useState<'side' | 'unified'>('side')
+  const [layout, setLayout] = useState<'side' | 'unified' | 'annotate'>('side')
   const [mergeError, setMergeError] = useState<string | null>(null)
   const mergeKey = `${targetId}\u0000${cwd ?? ''}\u0000${path}\u0000${mode}\u0000${commit ?? ''}\u0000${diff}`
   useEffect(() => setMergeError(null), [mergeKey])
@@ -211,6 +264,12 @@ export function DiffView({
           >
             <Rows3 size={12} /> {t('统一')}
           </button>
+          {beginAnnotation && /^@@ -\d/m.test(diff) && (
+            <button type="button" onClick={() => setLayout('annotate')} aria-pressed={layout === 'annotate'}
+              className="qn-button-subtle inline-flex items-center gap-1 px-2 py-0.5 text-ui-xs aria-pressed:bg-qn-active aria-pressed:text-qn-text">
+              <MessageSquarePlus size={12} aria-hidden />{t('批注差异')}
+            </button>
+          )}
         </div>
       )}
       {mergeError && (
@@ -218,10 +277,11 @@ export function DiffView({
           {t('{error} · 已退回 diff 文本', { error: translateMessage(mergeError) })}
         </div>
       )}
-      {canMerge && !mergeError ? (
+      {canMerge && !mergeError && layout !== 'annotate' ? (
         <MergeDiffBody key={mergeKey} request={request} layout={layout} onError={setMergeError} />
       ) : (
         <UnifiedDiffBody
+          key={`${mergeKey}\u0000${annotationScopeKey ?? ''}`}
           diff={diff}
           status={status}
           path={path}
@@ -229,6 +289,9 @@ export function DiffView({
           errorCode={errorCode}
           onRetry={onRetry}
           onOpenFile={onOpenFile}
+          referencePath={referencePath}
+          beginAnnotation={beginAnnotation}
+          numbered={mode !== 'text' && errorCode !== 'not_repo' && errorCode !== 'git_missing'}
         />
       )}
     </div>

@@ -2,7 +2,7 @@
 import { isSamePath, toWorkspaceRoot } from '../explorer/treeModel'
 
 type Receiver = (text: string) => void
-type ProjectReceivers = { mention: Receiver; quote?: Receiver; fileReference?: Receiver }
+type ProjectReceivers = { mention: Receiver; quote?: (text: string, comment?: string) => void; quoteKey?: string; fileReference?: Receiver }
 let active: ({ targetId: string; root: string } & ProjectReceivers) | null = null
 
 export function receiveProjectMentions(targetId: string, root: string, receivers: ProjectReceivers) {
@@ -33,6 +33,21 @@ export function addProjectTerminalQuote(targetId: string, root: string, quote: s
   if (!quote.trim() || !receive) return false
   receive(quote)
   return true
+}
+
+/** 批注确认前可切换会话，提交时重新查找输入框并校验原草稿。 */
+export function prepareProjectDiffAnnotation(targetId: string, root: string, draftKey: string, quote: string) {
+  const receiver = () => {
+    const current = projectReceiver(targetId, root)
+    return current?.quoteKey === draftKey ? current.quote : undefined
+  }
+  if (!quote.trim() || !receiver()) return null
+  return (comment: string): boolean => {
+    const receive = receiver()
+    if (!receive) return false
+    receive(quote, comment)
+    return true
+  }
 }
 
 export function addProjectFileReference(targetId: string, root: string, reference: string): boolean {

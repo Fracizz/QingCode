@@ -1,7 +1,7 @@
 // qingcode/* 扩展请求：后台任务、原生斜杠命令与文件回滚。入口按 AGENT_CAPABILITIES 决定是否提供。
 
 import { t } from '../../protocol/src/i18n'
-import type { AgentKind, BackgroundTask } from '../../protocol/src/messages'
+import type { AgentKind, BackgroundTask, McpControlAction } from '../../protocol/src/messages'
 import type { CodexRpcLike } from './api'
 import { chatCommandsForAgent } from './chatCommands'
 import type { ListMcpServerStatusResponse } from './codex-types'
@@ -35,6 +35,9 @@ export type McpServerView = {
   toolsUnavailable?: boolean
   environmentId?: string
   pluginId?: string
+  source?: string
+  canReconnect?: boolean
+  canToggle?: boolean
 }
 
 function mcpToolNames(names: readonly unknown[]): string[] {
@@ -54,6 +57,9 @@ export async function listMcpStatus(rpc: CodexRpcLike, agent: AgentKind, threadI
       if (!isRecord(value) || !text(value.name)) return []
       const toolNames = Array.isArray(value.toolNames) ? mcpToolNames(value.toolNames) : undefined
       return [{ name: text(value.name), status: text(value.status),
+        ...(text(value.source) ? { source: text(value.source) } : {}),
+        ...(value.canReconnect === true ? { canReconnect: true } : {}),
+        ...(value.canToggle === true ? { canToggle: true } : {}),
         ...(toolNames ? { toolNames, toolCount: toolNames.length }
           : typeof value.toolCount === 'number' ? { toolCount: count(value.toolCount) } : {}) }]
     }) : []
@@ -84,6 +90,10 @@ export async function listMcpStatus(rpc: CodexRpcLike, agent: AgentKind, threadI
     if (cursor) cursors.add(cursor)
   } while (cursor)
   return servers
+}
+
+export async function controlMcpServer(rpc: CodexRpcLike, threadId: string, name: string, action: McpControlAction): Promise<void> {
+  await rpc.request('qingcode/mcp/control', { threadId, name, action })
 }
 
 export function mcpStatusLabel(status: string): string {
@@ -135,8 +145,47 @@ export function mcpSetupHint(agent: AgentKind): string | undefined {
 
 export function parseBackgroundTasks(value: unknown): BackgroundTaskView[] {
   if (!Array.isArray(value)) return []
-  return value.flatMap((entry) => isRecord(entry) && text(entry.id)
-    ? [{ id: text(entry.id), type: text(entry.type), description: text(entry.description) }] : [])
+  return value.flatMap((entry) => {
+    if (!isRecord(entry) || !text(entry.id)) return []
+    const runId = text(entry.runId)
+    const parentTaskId = text(entry.parentTaskId)
+    const raw = isRecord(entry.progress) ? entry.progress : undefined
+    const summary = text(raw?.summary)
+    const lastTool = text(raw?.lastTool)
+    const toolCalls = typeof raw?.toolCalls === 'number' && Number.isFinite(raw.toolCalls) && raw.toolCalls >= 0 ? raw.toolCalls : undefined
+    return [{ id: text(entry.id), type: text(entry.type), description: text(entry.description),
+      ...(runId ? { runId } : {}), ...(parentTaskId ? { parentTaskId } : {}),
+      ...(summary || lastTool || toolCalls !== undefined ? { progress: { summary, lastTool, toolCalls } } : {}) }]
+  })
+}
+
+export function backgroundTaskRows(tasks: readonly BackgroundTaskView[]) {
+  const ids = new Set(tasks.map((task) => task.id))
+  const children = new Map<string, BackgroundTaskView[]>()
+  const rows: { task: BackgroundTaskView; depth: number }[] = []
+  const visited = new Set<string>()
+  for (const task of tasks) {
+    if (!task.parentTaskId || !ids.has(task.parentTaskId)) continue
+    const group = children.get(task.parentTaskId) ?? []
+    group.push(task)
+    children.set(task.parentTaskId, group)
+  }
+  function append(task: BackgroundTaskView, depth: number) {
+    if (visited.has(task.id)) return
+    visited.add(task.id)
+    rows.push({ task, depth })
+    for (const child of children.get(task.id) ?? []) append(child, depth + 1)
+  }
+  for (const task of tasks) if (!task.parentTaskId || !ids.has(task.parentTaskId)) append(task, 0)
+  // 自指或成环的旧数据也要保留停止入口。
+  for (const task of tasks) append(task, 0)
+  return rows
+}
+
+export function backgroundTaskProgressLabel({ progress }: BackgroundTaskView): string | undefined {
+  if (!progress) return undefined
+  return progress.summary || [progress.lastTool, progress.toolCalls !== undefined
+    ? t('{count} 次工具调用', { count: progress.toolCalls }) : undefined].filter(Boolean).join(' · ') || undefined
 }
 
 /** type 取自 Agent 的任务类型，未收录的原样显示。 */

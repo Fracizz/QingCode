@@ -137,17 +137,19 @@ describe('PiRpcProcess', () => {
     const promise = rpc.command('get_state')
     const sent = JSON.parse(child.written[0] ?? '{}') as { id: string; type: string }
     const editor = { type: 'extension_ui_request', id: 'edit', method: 'set_editor_text', text: '继续跑测试' }
+    const notice = { type: 'extension_ui_request', id: 'notice', method: 'notify', message: 'MCP 暂不可用', notifyType: 'warning' }
     expect(sent.type).toBe('get_state')
     child.emitStdout(
       `${JSON.stringify({ type: 'turn_start' })}\n` +
         `${JSON.stringify({ type: 'extension_ui_request', id: 'ui-1', method: 'confirm' })}\n` +
         `${JSON.stringify(editor)}\n` +
+        `${JSON.stringify(notice)}\n` +
         `${JSON.stringify({ type: 'response', id: 'other', command: 'get_state', success: true })}\n` +
         `${JSON.stringify({ type: 'response', id: sent.id, command: 'get_state', success: true, data: { sessionId: 's1' } })}\n`,
     )
     const response = await promise
     expect(response.data).toEqual({ sessionId: 's1' })
-    expect(events).toEqual([{ type: 'turn_start' }, editor])
+    expect(events).toEqual([{ type: 'turn_start' }, editor, notice])
     expect(child.written).toHaveLength(1)
     rpc.close()
   })

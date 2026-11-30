@@ -586,6 +586,8 @@ export class MockNativePort implements NativePort {
         return mockRead(str(inner.path), inner)
       case 'thread.unread.list':
         return { threads: [...(this.unread.get(targetId)?.values() ?? [])] }
+      case 'thread.attention.list':
+        return { threads: [] }
       case 'thread.unread.set':
         if (typeof inner.threadId !== 'string' || !inner.threadId || typeof inner.unread !== 'boolean') {
           throw new MockError('params', 'thread.unread.set 需要 threadId 与 unread')

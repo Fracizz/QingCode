@@ -1,5 +1,5 @@
-import { legacyGlobalAccessMode, readGlobalAccessModes, resolveAccessMode, sanitizeHiddenModels, turnAccessOverride, type GlobalAccessMode, type GlobalAccessModes, type HiddenModels } from '@qn/codex-client'
-import { classifyJsonRpc, isAgentKind, isMobileRpcMethod, isMobileServerMethod, isRemoteAgentEvent, parseAgent, type AgentKind, type MobileRpcMethod } from '@qn/protocol'
+import { COMPACT_INSTRUCTIONS_LIMIT, legacyGlobalAccessMode, readGlobalAccessModes, resolveAccessMode, sanitizeAgentPresets, sanitizeHiddenModels, turnAccessOverride, type AgentPresets, type GlobalAccessMode, type GlobalAccessModes, type HiddenModels } from '@qn/codex-client'
+import { CODEX_THREAD_ACTION_FIELDS, classifyJsonRpc, isAgentKind, isCodexThreadActionMethod, isMobileRpcMethod, isMobileServerMethod, isRemoteAgentEvent, parseAgent, validCodexThreadActionParams, type AgentKind, type MobileRpcMethod } from '@qn/protocol'
 import { configuredAgentRuntime } from '../../shared/agentOpenConfig'
 import type { DefaultAgents } from '../../shared/backendApi'
 import { sanitizeDefaultAgents } from '../../shared/defaultAgents'
@@ -27,11 +27,12 @@ const MOBILE_AGENT_METHODS = new Map<string, readonly string[]>([
   ['thread/turns/list', PAGE],
   ['thread/items/list', [...PAGE, 'turnId']],
   ['thread/name/set', ['threadId', 'name']],
+  ...Object.entries(CODEX_THREAD_ACTION_FIELDS),
   ['thread/archive', THREAD],
   ['thread/unarchive', THREAD],
   ['thread/fork', ['threadId', 'lastTurnId', 'excludeTurns']],
   ['thread/revert', ['threadId', 'beforeTurnId']],
-  ['thread/compact/start', THREAD],
+  ['thread/compact/start', [...THREAD, 'instructions']],
   ['turn/start', TURN_START],
   ['turn/steer', ['threadId', 'expectedTurnId', 'input', 'clientUserMessageId']],
   ['turn/interrupt', ['threadId', 'turnId']],
@@ -100,7 +101,7 @@ export function checkRpcWhitelist(method: unknown, params: unknown, agentOverrid
     }
     if (kind === 'response') return { ok: true, method } // 按网关观察到的审批请求校验。
     if (typeof inner !== 'string' || !MOBILE_AGENT_METHODS.has(inner) ||
-        AGENT_ONLY_METHODS.get(inner)?.includes(agent) === false) {
+        AGENT_ONLY_METHODS.get(inner)?.includes(agent) === false || (isCodexThreadActionMethod(inner) && agent !== 'codex')) {
       return { ok: false, code: 'forbidden', message: '该 Agent RPC 方法不在手机网关白名单内' }
     }
     if (kind === 'notification') {
@@ -116,6 +117,13 @@ export function checkRpcWhitelist(method: unknown, params: unknown, agentOverrid
     if (inner === 'mcpServerStatus/list' &&
       (!isRecord(args) || typeof args.threadId !== 'string' || !args.threadId || args.detail !== 'toolsAndAuthOnly')) {
       return { ok: false, code: 'invalid_params', message: '只支持读取当前对话的 MCP 状态' }
+    }
+    if (inner === 'thread/compact/start' && isRecord(args) && hasOwn(args, 'instructions') &&
+        (agent !== 'pi' || typeof args.instructions !== 'string' || args.instructions.length > COMPACT_INSTRUCTIONS_LIMIT)) {
+      return { ok: false, code: 'invalid_params', message: '压缩说明无效' }
+    }
+    if (isCodexThreadActionMethod(inner) && !validCodexThreadActionParams(inner, args)) {
+      return { ok: false, code: 'invalid_params', message: '无效的对话目标或评审参数' }
     }
     if (inner.startsWith('qingcode/')) {
       const required = MOBILE_AGENT_METHODS.get(inner) ?? []
@@ -177,6 +185,7 @@ export type MobileAgentsResult = {
   /** 旧版手机只读这个字段。 */
   defaultAgent: AgentKind
   defaultAgents?: DefaultAgents
+  agentPresets?: AgentPresets
   globalAccessModes?: GlobalAccessModes
   globalAccessMode?: GlobalAccessMode
   /** 电脑端设置的隐藏模型名单，手机只读。 */
@@ -189,6 +198,7 @@ export function mobileAgentsFromSettings(settings: unknown): MobileAgentsResult 
   const general = ownRecord(settings, 'general')
   const defaultAgent = isAgentKind(general?.defaultAgent) ? general.defaultAgent : 'codex'
   const defaultAgents = ownRecord(settings, 'defaultAgents')
+  const agentPresets = sanitizeAgentPresets(ownRecord(settings, 'agentPresets'))
   const agents: MobileAgentsResult['agents'] = Object.create(null) as MobileAgentsResult['agents']
   const source = ownRecord(settings, 'agents') ?? {}
   for (const targetId of Object.keys(source)) {
@@ -207,6 +217,7 @@ export function mobileAgentsFromSettings(settings: unknown): MobileAgentsResult 
   return {
     defaultAgent,
     ...(defaultAgents ? { defaultAgents: sanitizeDefaultAgents(defaultAgents) } : {}),
+    ...(agentPresets ? { agentPresets } : {}),
     agents,
     ...(globalAccessModes ? { globalAccessModes } : {}),
     ...(globalAccessMode ? { globalAccessMode } : {}),

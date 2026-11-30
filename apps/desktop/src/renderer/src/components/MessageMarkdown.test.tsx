@@ -79,3 +79,43 @@ it('沙箱图片缺失、超出读取上限或路径无效时显示替代文本'
     '上级目录（图片加载失败）', '转义斜杠（图片加载失败）', '格式不支持（图片加载失败）',
   ])
 })
+
+it('三张沙箱截图的文字链接可在消息内打开并按正文顺序翻页', async () => {
+  vi.mocked(serverCall).mockResolvedValue(imageFile)
+  const labels = ['桌面修改前', '桌面修改后', '手机网页截图']
+  const paths = ['desktop-before.png', 'desktop.png', 'mobile.png'].map((file) => 'qingcode-inline-labels/' + file)
+  const text = paths.map((path, index) => `[${labels[index]}](sandbox:/mnt/data/${path})`).join(' · ')
+  await act(() => root.render(<ReplyMarkdown text={text} streaming />))
+  expect(serverCall).not.toHaveBeenCalled()
+  await act(() => root.render(<ReplyMarkdown text={text} streaming={false} />))
+  expect(vi.mocked(serverCall).mock.calls).toEqual(paths.map((path) => [
+    'ssh-target', 'fs.project.preview', { root: '/mnt/data', path, encoding: 'base64' },
+  ]))
+  const buttons = [...host.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="dialog"]')]
+  expect(buttons.map((button) => button.textContent)).toEqual(labels)
+  expect(host.querySelector('img')).toBeNull()
+  const proto = HTMLDialogElement.prototype
+  const show = Object.getOwnPropertyDescriptor(proto, 'showModal')
+  Object.defineProperty(proto, 'showModal', { configurable: true, value(this: HTMLDialogElement) { this.open = true } })
+  try {
+    await act(() => buttons[1]!.click())
+    const dialog = host.querySelector('dialog[open]')!
+    expect(dialog.querySelector('img')?.getAttribute('src')).toBe(imageUrl)
+    expect(dialog.querySelector('h2')?.textContent).toBe('桌面修改后')
+    await act(() => dialog.querySelector<HTMLButtonElement>('[aria-label="下一张图片"]')!.click())
+    expect(dialog.querySelector('h2')?.textContent).toBe('手机网页截图')
+  } finally {
+    host.querySelector('dialog')?.removeAttribute('open')
+    if (show) Object.defineProperty(proto, 'showModal', show)
+    else Reflect.deleteProperty(proto, 'showModal')
+  }
+})
+
+it('文字链接遇到文件缺失时给出反馈，目录外路径不发起读取', async () => {
+  vi.mocked(serverCall).mockRejectedValue(new Error('文件不存在'))
+  await act(() => root.render(<ReplyMarkdown streaming={false}
+    text="[缺失](sandbox:/mnt/data/missing.png) · [目录外](sandbox:/mnt/data/%2e%2e/image.png)" />))
+  expect(serverCall).toHaveBeenCalledTimes(1)
+  expect(host.textContent).toBe('缺失（图片加载失败） · 目录外')
+  expect(host.querySelector('a, button')).toBeNull()
+})

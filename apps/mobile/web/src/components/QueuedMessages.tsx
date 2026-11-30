@@ -150,8 +150,9 @@ export function QueuedMessages({ running, canSteer }: { running: boolean; canSte
                     className={`shrink-0 ${access.warning ? 'text-qn-danger' : 'text-qn-warn'}`} />
                 )}
                 {message.compact ? (
-                  <p className="flex min-w-0 flex-1 items-center">
+                  <p className="flex min-w-0 flex-1 items-center gap-2">
                     <code className="qn-inline-code">{COMPACT_COMMAND}</code>
+                    {message.compactInstructions && <span className="truncate text-qn-muted">{message.compactInstructions}</span>}
                   </p>
                 ) : (
                   <p className="min-w-0 flex-1 truncate">

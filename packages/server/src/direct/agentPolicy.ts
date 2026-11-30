@@ -1,3 +1,5 @@
+import { CODEX_THREAD_ACTION_FIELDS, isCodexThreadActionMethod, validCodexThreadActionParams } from '@qn/protocol'
+
 // 直连授权只开放 QingCode 的对话功能。新增 Agent 能力时一并审核此列表。
 const METHODS = new Set([
   'thread/list', 'thread/start', 'thread/read', 'thread/resume', 'thread/turns/list', 'thread/items/list',
@@ -12,7 +14,13 @@ const METHODS = new Set([
 
 export const DIRECT_AGENT_FORBIDDEN = { code: -32000, message: '直连授权不允许此 Agent RPC 方法', data: 'forbidden' }
 
-export function directAgentRequest(method: string, msg: Record<string, unknown>): Record<string, unknown> | null {
+export function directAgentRequest(agent: string, method: string, msg: Record<string, unknown>): Record<string, unknown> | null {
+  if (isCodexThreadActionMethod(method)) {
+    const params = msg.params
+    if (agent !== 'codex' || !validCodexThreadActionParams(method, params)) return null
+    return { ...msg, params: Object.fromEntries(CODEX_THREAD_ACTION_FIELDS[method].flatMap((key) =>
+      Object.hasOwn(params, key) ? [[key, params[key]]] : [])) }
+  }
   if (!METHODS.has(method)) return null
   // 账号信息查询只读展示数据。明确关闭刷新并沿用官方用量接口。
   if (method === 'account/read') return { ...msg, params: { refreshToken: false } }

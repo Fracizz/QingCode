@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Archive, Bell, ChevronsDownUp, ChevronsUpDown, Ellipsis, FolderCog, List, ListTree, Network, Plus, Search, Settings, Smartphone, SquarePen, Upload } from 'lucide-react'
+import { Archive, Bell, ChevronsDownUp, ChevronsUpDown, Ellipsis, FolderCog, Inbox, List, ListTree, Network, Plus, Search, Settings, Smartphone, SquarePen, Upload } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import { t } from '@qn/codex-client'
 import type { Project } from '../../../../shared/backendApi'
@@ -11,6 +11,7 @@ import { useCodex } from '../../store/codex'
 import { useProjects, type WorkspaceLayout } from '../../store/projects'
 import { sidebarTargets, useTargets } from '../../store/targets'
 import { useThreadPrefs } from '../../store/threadPrefs'
+import { startThreadAttention, useAttention } from '../../store/threadAttention'
 import { useUi } from '../../store/ui'
 import { LegacyBanner } from '../LegacyImport'
 import { ResizeHandle } from '../ResizeHandle'
@@ -21,6 +22,7 @@ import { ErrorNote, IconButton } from '../ui'
 import { ArchivedThreadsDialog } from './ArchivedThreadsDialog'
 import { ProjectManagerDialog } from './ProjectManagerDialog'
 import { MixedProjectTree, ProjectTree, ProjectTreeStatus } from './ProjectTree'
+import { ThreadAttentionDialog } from './ThreadAttentionDialog'
 import { ForceUpdateDialog, TargetConnectError, TargetSectionHeader, type TargetActions } from './TargetSwitcher'
 import { WorkspaceSearchResults, type WorkspaceSearchScope } from './WorkspaceSearchResults'
 
@@ -73,10 +75,14 @@ export function Sidebar({
   const loadError = useTargets((s) => s.error)
   const shown = sidebarTargets(targets, sidebarIds, selectedId)
   const [runningFirst, setRunningFirst] = useState(false)
+  const [attentionOpen, setAttentionOpen] = useState(false)
+  const attentionCount = useAttention((snapshot) => Object.values(snapshot).reduce((count, entries) => count + entries.length, 0))
+  useEffect(startThreadAttention, [])
   const listRef = useRef<HTMLDivElement>(null)
   const states = useTargets((s) => runningFirst ? s.states : null)
   const projectLists = useProjects((s) => runningFirst ? s.byTarget : null)
   const prefs = useThreadPrefs((s) => runningFirst ? s.byTarget : null)
+  const activeAttention = useAttention((snapshot) => runningFirst ? snapshot : null)
   const projectPaths = useMemo(() => new Map(Object.entries(projectLists ?? {}).map(([targetId, list]) => [
     targetId, new Map(list.projects.map((project) => [project.path, project])),
   ])), [projectLists])
@@ -92,7 +98,8 @@ export function Sidebar({
         const project = scopedProject ?? knownPaths.get(thread.cwd)
         if (!project || result.has(project) || prefs?.[targetId]?.hidden[threadKey(thread.agent, thread.id)]) continue
         const view = sessions[sessionKey(targetId, thread.agent)]?.state.threads[thread.id]
-        if (!isThreadInProgress(thread, view)) continue
+        const attention = activeAttention?.[targetId]?.find(({ agent, threadId }) => agent === thread.agent && threadId === thread.id)
+        if (!attention?.approvals && !attention?.questions && !isThreadInProgress(thread, view)) continue
         result.add(project)
         if (scopedProject) break
       }
@@ -246,6 +253,12 @@ export function Sidebar({
         >
           <Archive size={16} className="text-qn-muted" aria-hidden="true" />
           {t('已归档对话')}
+        </button>
+        <button type="button" onClick={() => setAttentionOpen(true)}
+          className="flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 py-0.5 text-left font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-font-size)] leading-tight text-qn-text outline-none hover:bg-qn-hover focus-visible:ring-1 focus-visible:ring-qn-outline-hover">
+          <Inbox size={16} className={attentionCount ? 'text-qn-warn' : 'text-qn-muted'} aria-hidden />
+          <span className="flex-1">{t('待处理')}</span>
+          {attentionCount > 0 && <span className="text-qn-muted">{attentionCount}</span>}
         </button>
       </div>
 
@@ -422,6 +435,19 @@ export function Sidebar({
       {archiveOpen && selectedId && (
         <ArchivedThreadsDialog key={selectedId} targetId={selectedId} onClose={() => setArchiveOpen(false)} />
       )}
+      {attentionOpen && <ThreadAttentionDialog onClose={() => setAttentionOpen(false)} onOpen={(targetId, { agent, threadId }) => {
+        setAttentionOpen(false)
+        const state = useCodex.getState()
+        const thread = Object.values(state.threadLists).filter((list) => list.targetId === targetId)
+          .flatMap((list) => list.threads).find((item) => item.agent === agent && item.id === threadId)
+        const project = useProjects.getState().byTarget[targetId]?.projects.find(({ path }) => path === thread?.cwd)
+        if (project && thread) openSearchResult(project, thread)
+        else {
+          if (useTargets.getState().selectedId !== targetId) targetActions.onSelect(targetId)
+          if (useCodex.getState().currentTargetId !== targetId) state.setContext(targetId, null)
+          void state.openThread(threadId, agent)
+        }
+      }} />}
       {managerOpen && <ProjectManagerDialog initialLayout={layout} onClose={() => setManagerOpen(false)} />}
       <ForceUpdateDialog />
 
