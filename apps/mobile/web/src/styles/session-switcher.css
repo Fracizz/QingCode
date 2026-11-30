@@ -130,10 +130,13 @@
   padding-top: calc(4px + var(--qn-top));
   background: var(--color-qn-panel);
   box-shadow: var(--qn-elev-3);
-  animation: qn-session-drawer-in var(--qn-motion-medium) var(--qn-ease-sheet) backwards;
   --qn-drawer-start: -100%;
   --qn-segment-track: var(--color-qn-segment-sheet-track);
   --qn-segment-thumb: var(--color-qn-segment-sheet-thumb);
+}
+
+.qn-session-drawer[open][data-entering] > .qn-dialog-panel {
+  animation: qn-session-drawer-in var(--qn-motion-medium) var(--qn-ease-sheet) backwards;
 }
 
 .qn-session-drawer:dir(rtl) > .qn-dialog-panel { --qn-drawer-start: 100%; }

@@ -105,7 +105,7 @@ export function ComposerShortcutBar({ shortcuts, disabled, pendingId, actionFor,
                   disabled={disabled || pendingId === shortcut.id}
                   icon={shortcut.send ? <Send size={13} aria-hidden /> : undefined}
                   hint={actionLabel(actionFor(shortcut))}
-                  title={shortcut.name}
+                  data-qn-tip={shortcut.name}
                   onSelect={() => { selectedFromMenu.current = onActivate(shortcut) }}
                 >{shortcut.name}</MenuItem>
               ))}

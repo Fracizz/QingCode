@@ -849,7 +849,7 @@ describe('乐观用户消息', () => {
       text: '看图 /review 继续',
       images: ['data:image/png;base64,AAAA'],
       files: ['/tmp/a.log'],
-      inputExtras: [{ type: 'mention', name: 'a.log', path: '/tmp/a.log' }],
+      inputExtras: [input[0], input[2], input[3]],
       skills: ['review'],
       pending: true,
     })

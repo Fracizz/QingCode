@@ -32,7 +32,7 @@ describe('默认设置与白名单', () => {
       autoConnectLast: true,
       autoArchiveDays: 0,
       sessionPreviewCount: 10,
-      globalAccessMode: 'default',
+      globalAccessModes: { codex: 'default', claude: 'default' },
       density: 'comfortable',
       theme: 'dark',
       ...DEFAULT_FONT_SIZES,
@@ -60,7 +60,7 @@ describe('默认设置与白名单', () => {
       autoConnectLast: true,
       autoArchiveDays: 0,
       sessionPreviewCount: 10,
-      globalAccessMode: 'default',
+      globalAccessModes: { codex: 'default', claude: 'default' },
       density: 'compact',
       theme: 'dark',
       ...DEFAULT_FONT_SIZES,
@@ -81,8 +81,8 @@ describe('默认设置与白名单', () => {
     expect(filterSettings('每个项目默认显示的对话数').itemIds).toContain('sessionPreviewCount')
     expect(mergeAppSettings(defaultAppSettings(), { general: { sessionPreviewCount: 20 } }).general.sessionPreviewCount).toBe(20)
     expect(sanitizeSettingsPatch({ general: { sessionPreviewCount: 21 } })).toEqual({})
-    expect(sanitizeSettingsPatch({ general: { globalAccessMode: 'bypassPermissions' } })).toEqual({})
-    expect(sanitizeSettingsPatch({ general: { globalAccessMode: 'fullAccess' } })).toEqual({ general: { globalAccessMode: 'fullAccess' } })
+    expect(sanitizeSettingsPatch({ general: { globalAccessModes: { codex: 'bypassPermissions', pi: 'auto' } } })).toEqual({})
+    expect(sanitizeSettingsPatch({ general: { globalAccessModes: { claude: 'fullAccess' } } })).toEqual({ general: { globalAccessModes: { claude: 'fullAccess' } } })
     expect(sanitizeSettingsPatch({ general: { density: 'compact', theme: 'light' } })).toEqual({
       general: { density: 'compact', theme: 'light' },
     })
@@ -91,6 +91,13 @@ describe('默认设置与白名单', () => {
       agents: { local: { codex: { path: '' } } },
     })
     expect(sanitizeSettingsPatch('oops')).toEqual({})
+  })
+
+  it('新版权限表优先，缺失或损坏的档位使用 Agent 默认', () => {
+    expect(sanitizeAppSettings({ general: { globalAccessMode: 'fullAccess', globalAccessModes: { codex: 'auto' } } })
+      .general.globalAccessModes).toEqual({ codex: 'auto', claude: 'default' })
+    expect(sanitizeAppSettings({ general: { globalAccessMode: 'fullAccess', globalAccessModes: { claude: 'plan' } } })
+      .general.globalAccessModes).toEqual({ codex: 'default', claude: 'default' })
   })
 
   it('深合并保留未提交的字段，且能清空路径', () => {

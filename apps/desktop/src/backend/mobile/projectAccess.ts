@@ -1,3 +1,5 @@
+import path from 'node:path'
+import { normalizePath, pathStyle } from '@qn/codex-client'
 import { RouterError } from '../router'
 
 type RecordValue = Record<string, unknown>
@@ -42,4 +44,40 @@ export async function mobileProjectFiles(
       ...(query !== undefined ? { query, limit: params.limit } : {}),
     },
   })
+}
+
+export async function mobileProjectPreview(
+  invoke: (method: string, params: unknown) => Promise<unknown>,
+  raw: RecordValue,
+): Promise<unknown> {
+  const { targetId, params } = raw
+  if (typeof targetId !== 'string' || !targetId || !isRecord(params) ||
+      typeof params.path !== 'string' || !params.path || params.path.includes('\0')) {
+    throw new RouterError('invalid_params', '文件预览缺少目标或路径')
+  }
+  const requested = params.path
+  const projects = await invoke('projects.list', { targetId })
+  let scope: { root: string; path: string } | undefined
+  if (Array.isArray(projects)) {
+    for (const project of projects) {
+      if (!isRecord(project) || project.targetId !== targetId || typeof project.path !== 'string') continue
+      // 在桌面上用目标路径的语义比对。目标机仍用真实路径检查链接和凭据文件。
+      const style = /^[A-Za-z]:$/.test(project.path) ? 'windows' : pathStyle(project.path)
+      if (style !== pathStyle(requested) || project.path.includes('\0')) continue
+      const paths = style === 'windows' ? path.win32 : path.posix
+      const root = style === 'windows' ? normalizePath(project.path, style) : project.path
+      const absolute = style === 'windows' ? normalizePath(requested, style) : requested
+      if (!paths.isAbsolute(root) || !paths.isAbsolute(absolute)) continue
+      const relative = paths.relative(root, absolute)
+      if (!relative || relative === '..' || relative.startsWith(`..${paths.sep}`) || paths.isAbsolute(relative)) continue
+      if (!scope || relative.length < scope.path.length) scope = { root, path: relative.split(paths.sep).join('/') }
+    }
+  }
+  if (!scope) throw new RouterError('forbidden', '手机只能预览已添加项目中的文件')
+  const result = await invoke('server.req', {
+    targetId, method: 'fs.project.preview',
+    params: { ...scope, offset: params.offset, length: params.length, encoding: params.encoding },
+  })
+  // 保留旧客户端用于显示、复制和续读的目标路径。
+  return isRecord(result) ? { ...result, path: requested } : result
 }

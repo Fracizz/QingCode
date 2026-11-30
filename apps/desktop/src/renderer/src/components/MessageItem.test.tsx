@@ -173,8 +173,8 @@ it('已发送消息用短标签打开目标机文件和原图，保留完整名�
     await act(() => root.render(<MessageItem item={{ kind: 'user', id: 'user', text, images: [src] }}
       attachmentContext={{ targetId: 'ssh', cwd: '/remote/project' }} />))
     const body = host.querySelector('.bg-qn-bubble')!
-    const fileLink = body.querySelector<HTMLButtonElement>(`button[title="${file}"]`)!
-    const imageLink = body.querySelector<HTMLButtonElement>(`button[title="${image}"]`)!
+    const fileLink = body.querySelector<HTMLButtonElement>(`button[data-qn-tip="${file}"]`)!
+    const imageLink = body.querySelector<HTMLButtonElement>(`button[data-qn-tip="${image}"]`)!
     expect(fileLink.textContent).toMatch(/….*\.log\]$/)
     expect(imageLink.textContent).toMatch(/….*\.png\]$/)
     expect(body.textContent).toContain('[普通文本]')

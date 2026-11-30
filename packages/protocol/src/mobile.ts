@@ -37,7 +37,7 @@ export const MOBILE_RPC_METHODS = [
   'mobile.queue.put', 'mobile.queue.take', ...MOBILE_FILE_METHODS, ...MOBILE_TERMINAL_METHODS,
 ] as const
 
-/** server.req 的下游白名单。保留已读状态写入和只读文件入口。 */
+/** 手机 server.req 白名单。fs.read 是兼容入口，由网关转成受限的项目预览。 */
 export const MOBILE_SERVER_METHODS = [
   'ping', 'fs.home', 'fs.list', 'codex.open', 'codex.attach', 'codex.status',
   'thread.unread.list', 'thread.unread.set', 'fs.read',

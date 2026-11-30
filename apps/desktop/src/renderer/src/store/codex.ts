@@ -445,7 +445,7 @@ export const useCodex = create<CodexState>((set, get) => {
       if (!result || !targetId) return false
       const prefs = prefsFor(useModels.getState(), targetId, agent, threadId)
       set((state) => ({ access: inheritBranchAccess(state.access, { targetId, agent, threadId }, result.thread.id,
-        useSettings.getState().settings.general.globalAccessMode) }))
+        useSettings.getState().settings.general.globalAccessModes) }))
       patchSession(sessionKey(targetId, agent), (value) => ({
         ...value,
         state: loadThread(value.state, result.thread),

@@ -6,10 +6,90 @@ import { expect, it, vi } from 'vitest'
 import { readChatFont, saveChatFont } from '../chatFont'
 import { useMobilePreferences } from '../mobilePreferences'
 import { type AgentSession, useApp } from '../store'
+import { selectedAccessMode, sendKey } from '../store/chatState'
+import { ACCESS_PREFS_STORAGE_KEY } from '../accessPrefs'
 import { clearToasts, useToasts } from '../toast'
 import { MobileCodexTransport } from '../transport'
 import { closeTopSheet } from '../workspace'
 import { ChatPage } from './ChatPage'
+
+it('Claude 从 /plan 进入计划模式并恢复权限，弹层只显示三档', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const dialogMethods = Object.entries({
+    showModal(this: HTMLDialogElement) { this.open = true },
+    close(this: HTMLDialogElement) { this.open = false },
+  }).map(([name, value]) => {
+    const descriptor = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, name)
+    Object.defineProperty(HTMLDialogElement.prototype, name, { value, configurable: true })
+    return { name, descriptor }
+  })
+  const initial = useApp.getState()
+  const saved = localStorage.getItem(ACCESS_PREFS_STORAGE_KEY)
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const agent = 'claude'
+  const targetId = 'local'
+  const threadId = 'plan-chat'
+  const transport = new MobileCodexTransport(targetId, async () => undefined, agent)
+  const rpc = new CodexRpc(transport)
+  const send = vi.fn()
+  const thread: ThreadView = { id: threadId, status: 'idle', activeTurnId: null, pendingApprovals: [], items: [] }
+  const session: AgentSession = {
+    key: 'claude:local', agent, targetId, rpc, transport, state: { threads: { [threadId]: thread } },
+    opened: true, opening: false, openError: null, lastSeq: null, accessSupported: true,
+    resumedCodexThreads: new Set(), loadedThreads: new Set(),
+  }
+  try {
+    await act(() => {
+      useApp.setState({
+        page: 'chat', activeId: 'desktop', connections: [{ id: 'desktop', name: '电脑', host: 'local', port: 38500,
+          fp: 'test', desktopName: '电脑', createdAt: 0 }],
+        selectedAgent: agent, selectedTargetId: targetId, selectedThreadId: threadId, eventsConnected: true,
+        sessions: { [session.key]: session }, send, draftText: '',
+        setDraftText: (draftText) => useApp.setState({ draftText }),
+      })
+      useApp.getState().setAccessMode('auto')
+      root.render(<ChatPage />)
+    })
+    const shield = host.querySelector<HTMLButtonElement>('button[aria-label^="访问模式"]')!
+    await act(() => shield.click())
+    expect([...document.querySelectorAll('dialog [aria-pressed] .font-medium')].map((row) => row.textContent))
+      .toEqual(['请求批准', '替我批准', '完全访问'])
+    await act(() => closeTopSheet())
+    const input = host.querySelector('textarea')!
+    const type = (text: string) => act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, text)
+      input.setSelectionRange(text.length, text.length)
+      input.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    })
+    await type('/plan')
+    const entry = host.querySelector<HTMLButtonElement>('[aria-label="对话命令"] button')!
+    expect(entry.textContent).toContain('/plan')
+    await act(() => entry.click())
+    expect(selectedAccessMode(useApp.getState())).toBe('plan')
+    expect(input.value).toBe('')
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="退出计划模式"]')!.click())
+    expect(selectedAccessMode(useApp.getState())).toBe('auto')
+    await type('/plan 保留任务')
+    await act(() => host.querySelector<HTMLButtonElement>('.qn-send-button')!.click())
+    expect(selectedAccessMode(useApp.getState())).toBe('plan')
+    expect(input.value).toBe('保留任务')
+    expect(send).not.toHaveBeenCalled()
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    rpc.dispose()
+    useApp.setState(initial, true)
+    if (saved === null) localStorage.removeItem(ACCESS_PREFS_STORAGE_KEY)
+    else localStorage.setItem(ACCESS_PREFS_STORAGE_KEY, saved)
+    for (const { name, descriptor } of dialogMethods) {
+      if (descriptor) Object.defineProperty(HTMLDialogElement.prototype, name, descriptor)
+      else Reflect.deleteProperty(HTMLDialogElement.prototype, name)
+    }
+    vi.unstubAllGlobals()
+  }
+})
 
 it('宽屏左栏拖动时限制宽度，松手保存，窄屏继续使用抽屉', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -264,6 +344,56 @@ it('轮次结束后仍可回答 Codex 异步提问，回显后显示已发送的
   }
 })
 
+it('Claude 引导回显后在本轮仍运行时立即替换等待占位', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const initial = useApp.getState()
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const transport = new MobileCodexTransport('local', async () => undefined)
+  const rpc = new CodexRpc(transport)
+  const address = { desktopId: 'desktop', targetId: 'local', agent: 'claude', threadId: 'thread' } as const
+  const turnId = 'turn'
+  const item = {
+    type: 'userMessage' as const, id: 'steer', clientId: 'steer', steering: 'currentTurn',
+    content: [{ type: 'text' as const, text: '补充要求', text_elements: [] }],
+  }
+  const state = applyNotification(emptyState(), { method: 'turn/started', params: {
+    threadId: address.threadId, turn: {
+      id: turnId, rootTurnId: null, items: [], itemsView: 'full', status: 'inProgress',
+      error: null, startedAt: null, completedAt: null, durationMs: null,
+    },
+  } })
+  const session: AgentSession = {
+    key: 'claude:local', agent: 'claude', targetId: 'local', rpc, transport,
+    opened: true, opening: false, openError: null, lastSeq: null,
+    resumedCodexThreads: new Set(), loadedThreads: new Set(), state,
+  }
+  try {
+    await act(() => {
+      useApp.setState({ activeId: address.desktopId, selectedTargetId: address.targetId, selectedAgent: address.agent,
+        selectedThreadId: address.threadId, sessions: { [session.key]: session }, eventsConnected: true,
+        pendingSteers: { [sendKey(address)]: [{ id: item.id, text: '补充要求', attachments: 0, sentAt: Date.now() - 20_000 }] },
+      })
+      root.render(<ChatPage />)
+    })
+    expect(host.querySelector('.qn-steer-status')?.textContent).toMatch(/等待 Claude 确认读取 · \d+s 前发送/)
+    const received = applyNotification(state, { method: 'item/completed',
+      params: { threadId: address.threadId, turnId, item, completedAtMs: Date.now() } })
+    await act(() => useApp.setState({ sessions: { [session.key]: { ...session, state: received } } }))
+    expect(received.threads[address.threadId]?.activeTurnId).toBe(turnId)
+    expect(host.querySelector('.qn-steer-status')).toBeNull()
+    expect(host.querySelectorAll('.qn-user-bubble')).toHaveLength(1)
+    expect(host.textContent).toContain('引导 · 已在本轮读取')
+    expect(useApp.getState().pendingSteers[sendKey(address)]).toBeUndefined()
+  } finally {
+    await act(() => root.unmount())
+    rpc.dispose()
+    useApp.setState(initial)
+    vi.unstubAllGlobals()
+  }
+})
+
 it('最终回复所在分页保留工作用时和回复时间，展开后显示完整工作步骤', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
@@ -373,8 +503,16 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const initial = useApp.getState()
-  const host = document.createElement('div')
+  const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
+  const dialogMethods = Object.entries({
+    showModal(this: HTMLDialogElement) { this.open = true },
+    close(this: HTMLDialogElement) { this.open = false },
+  }).map(([name, value]) => {
+    const descriptor = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, name)
+    Object.defineProperty(HTMLDialogElement.prototype, name, { value, configurable: true })
+    return { name, descriptor }
+  })
   const transport = new MobileCodexTransport('local', async () => undefined)
   const rpc = new CodexRpc(transport)
   const thread: ThreadView = {
@@ -395,6 +533,7 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
     useApp.setState({ sending: true })
     return true
   })
+  const sendRevision = vi.fn<typeof initial.sendRevision>().mockResolvedValue(true)
   let rejectStop: (error: Error) => void
   interrupt.mockImplementation(() => new Promise((_, reject) => { rejectStop = reject }))
 
@@ -407,12 +546,12 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
     if (!button) throw new Error(`缺少按钮 ${label}`)
     return button
   }
-  const continueButton = () => host.querySelector<HTMLButtonElement>('.qn-turn-continue')
+  const continueButton = () => host.querySelector<HTMLButtonElement>('button[aria-label="继续"]')
 
   try {
     await act(() => {
       useApp.setState({ activeId: 'desktop', selectedTargetId: 'local', selectedThreadId: 'thread', eventsConnected: true,
-        draftText: '', interrupt, send })
+        draftText: '', interrupt, send, sendRevision })
       setTurn(thread)
       root.render(<ChatPage />)
     })
@@ -444,12 +583,30 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
     expect(send).not.toHaveBeenCalled()
     await act(() => useApp.setState({ eventsConnected: true, draftText: '未发送的草稿' }))
 
-    // 接着停掉还没回复的一轮，它的消息没有留下：两次停止仍只提示一条。
     const stopped = { startedAtMs: null, durationMs: null, outcome: 'interrupted' as const }
+    await act(() => setTurn({ ...thread, status: 'error', activity: 'interrupted', activeTurnId: null,
+      turns: [{ id: 'turn', ...stopped, itemIds: ['message', 'reply', 'command'] }],
+    }))
+    const row = continueButton()?.closest('.qn-user-actions')
+    expect(row?.querySelector('[aria-label="复制消息"]')).not.toBeNull()
+    const edit = row!.querySelector<HTMLButtonElement>('[aria-label="编辑消息"]')!
+    await act(() => edit.click())
+    const editor = host.querySelector<HTMLTextAreaElement>('dialog textarea')!
+    expect(editor.value).toBe('开始')
+    await act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(editor, '修改后开始')
+      editor.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(() => host.querySelector<HTMLButtonElement>('dialog button[type="submit"]')!.click())
+    expect(sendRevision).toHaveBeenCalledExactlyOnceWith('message', '修改后开始', [])
+    expect(host.querySelector('dialog')).toBeNull()
+
+    // 接着停掉还没回复的一轮，它的消息没有留下：两次停止仍只提示一条。
     await act(() => setTurn({ ...thread, status: 'error', activity: 'interrupted', activeTurnId: null,
       turns: [{ id: 'turn', ...stopped, itemIds: ['message', 'reply', 'command'] }, { id: 'retry', ...stopped, itemIds: ['gone'] }],
     }))
     expect(host.textContent?.match(/本轮已中断/g)).toHaveLength(1)
+    expect(continueButton()?.closest('.qn-turn-interrupted')).not.toBeNull()
     await act(() => setTurn({ ...thread, status: 'error', activity: 'interrupted', activeTurnId: null,
       turns: [{ id: 'turn', ...stopped, itemIds: ['message', 'reply', 'command'] }, { id: 'retry', ...stopped, itemIds: [] }],
     }))
@@ -474,8 +631,13 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
     expect(error).toContain('upstream down')
   } finally {
     await act(() => root.unmount())
+    host.remove()
     useApp.setState(initial)
     rpc.dispose()
+    for (const { name, descriptor } of dialogMethods) {
+      if (descriptor) Object.defineProperty(HTMLDialogElement.prototype, name, descriptor)
+      else Reflect.deleteProperty(HTMLDialogElement.prototype, name)
+    }
     vi.unstubAllGlobals()
   }
 })

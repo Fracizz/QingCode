@@ -58,7 +58,7 @@ export function ContextUsageDetails({ thread, agent }: { thread?: ThreadView; ag
           <dl className="grid grid-cols-2 gap-x-4 gap-y-1 rounded-lg bg-qn-inset px-3 py-2 text-ui-sm">
             {tools.rows.map(({ label, count }, index) => (
               <div key={`${label}-${index}`} className="flex min-w-0 items-baseline justify-between gap-2">
-                <dt className="line-clamp-2 min-w-0 wrap-anywhere text-qn-muted" title={label}>{label}</dt>
+                <dt className="line-clamp-2 min-w-0 wrap-anywhere text-qn-muted" data-qn-tip={label}>{label}</dt>
                 <dd className="shrink-0 tabular-nums">{formatTokenCount(count)}</dd>
               </div>
             ))}

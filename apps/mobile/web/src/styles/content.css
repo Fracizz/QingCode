@@ -95,25 +95,13 @@
 }
 .qn-markdown > :is(h1, h2, h3):first-child { margin-top: 0; }
 
-/*
- * 行内代码：浅灰底、无边框，折行时每段各自带圆角底色；路径类长串允许任意位置断开，
- * 不再整块换行。代码块里的 code 沿用 .qn-pre 的样式。
- */
-.qn-md-code {
-  padding: 1px 5px;
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--color-qn-text) 8%, transparent);
-  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
-  font-size: var(--text-xs);
-  /* 优先整词换行，放不下的长路径才在任意位置断开。 */
-  overflow-wrap: anywhere;
-  -webkit-box-decoration-break: clone;
-  box-decoration-break: clone;
-}
-.qn-pre > .qn-md-code {
+/* 围栏代码沿用外层代码块的排版。 */
+.qn-pre > .qn-inline-code {
   padding: 0;
   border-radius: 0;
   background: none;
+  font-family: inherit;
+  font-size: inherit;
 }
 
 .qn-markdown table {
@@ -217,7 +205,6 @@
   font: inherit;
   text-decoration: underline;
   text-underline-offset: 2px;
-  cursor: pointer;
   overflow-wrap: anywhere;
 }
 .qn-path-link:focus-visible { border-radius: var(--radius-sm); outline: 2px solid var(--color-qn-accent); outline-offset: 1px; }
@@ -302,7 +289,6 @@
   color: var(--color-qn-muted);
   font-size: 12px;
   font-family: inherit;
-  cursor: pointer;
 }
 
 .qn-chip-active {

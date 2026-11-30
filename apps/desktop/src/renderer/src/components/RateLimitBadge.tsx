@@ -258,7 +258,7 @@ export function RateLimitBadge({
       <PopoverTrigger asChild>
         <button
           type="button"
-          className={`flex h-6 items-center gap-1.5 rounded-md bg-qn-hover px-2 text-ui-sm leading-4 hover:bg-qn-active data-[state=open]:bg-qn-active ${severityTextClass(level)}`}
+          className={`flex h-6 items-center gap-1.5 rounded-md bg-qn-quota-badge px-2 text-ui-sm leading-4 hover:bg-qn-quota-badge-active data-[state=open]:bg-qn-quota-badge-active ${severityTextClass(level)}`}
           aria-label={t('查看 {agent} 额度详情', { agent: agentLabel(agent) })}
         >
           {remaining !== null && <ProgressRing percent={remaining} size={13} />}

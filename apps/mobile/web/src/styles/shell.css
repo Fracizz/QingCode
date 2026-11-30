@@ -1,6 +1,11 @@
 :root {
   /* 状态栏高度：Android 壳让页面画到状态栏下方并下发 --qn-safe-top，浏览器里退回 env()。 */
   --qn-top: var(--qn-safe-top, env(safe-area-inset-top, 0px));
+  /* Android 已从 WebView 尺寸扣除系统栏和键盘，原生只下发额外的圆角避让距离。 */
+  --qn-corner-clearance: calc(var(--qn-corner-gap, 0px) * 1.125);
+  --qn-bottom-control-padding: max(16px, var(--qn-corner-clearance));
+  /* 浮层不在 .qn-app 的安全区内，自行避开浏览器的底部系统区域。 */
+  --qn-overlay-bottom-padding: max(var(--qn-bottom-control-padding), env(safe-area-inset-bottom, 0px));
   --qn-chat-header-height: 56px;
   --qn-radius: var(--radius-lg);
   --qn-accent-surface: var(--color-qn-accent-surface);
@@ -376,7 +381,7 @@ input[type="radio"] {
   flex-shrink: 0;
   border-top: 1px solid var(--color-qn-border);
   background: var(--color-qn-panel);
-  padding: 8px 12px;
+  padding: 8px 12px var(--qn-bottom-control-padding);
 }
 
 .qn-card {
@@ -480,7 +485,6 @@ html[data-qn-browser] :is(.qn-input, .qn-textarea) {
   color: var(--color-qn-text);
   font-size: 14px;
   font-family: inherit;
-  cursor: pointer;
 }
 
 .qn-button-primary {
@@ -525,7 +529,6 @@ html[data-qn-browser] :is(.qn-input, .qn-textarea) {
   position: relative;
   min-height: 30px;
   padding: 4px 12px;
-  cursor: pointer;
   background: var(--color-qn-raised);
 }
 
@@ -629,7 +632,7 @@ html[data-qn-browser] :is(.qn-input, .qn-textarea) {
   max-height: none;
   margin: 0;
   padding: 0;
-  /* clip 不是滚动容器：showModal 聚焦关闭按钮时面板还在屏幕外，hidden 会被滚入视图后又随动画回弹，造成跳动。 */
+  /* clip 不建立滚动容器，弹层内容由面板自身滚动。 */
   overflow: clip;
   color: var(--color-qn-text);
   background: transparent;
@@ -657,7 +660,7 @@ html[data-qn-browser] :is(.qn-input, .qn-textarea) {
   background: var(--color-qn-panel);
   --qn-segment-track: var(--color-qn-segment-sheet-track);
   --qn-segment-thumb: var(--color-qn-segment-sheet-thumb);
-  padding: 12px max(14px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+  padding: 12px max(14px, env(safe-area-inset-right)) var(--qn-overlay-bottom-padding) max(14px, env(safe-area-inset-left));
 }
 
 /* 全屏弹窗与普通页面同底，底部弹层在自己的面板上恢复弹层配色。 */

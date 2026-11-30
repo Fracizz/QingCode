@@ -1,5 +1,5 @@
 import {
-  AGENT_CAPABILITIES, branchPoint, forkThread, loadRecentThreadHistory, loadThread, openThreadHistory,
+  AGENT_CAPABILITIES, branchPoint, forkThread, interruptedTurnUserId, loadRecentThreadHistory, loadThread, openThreadHistory,
   prependThreadHistory, readThreadHistoryPage, revisionOutcomeUnconfirmed, setThreadName, startThread, t, turnOpeningMessages,
   userItemFromInput, type UserInput,
 } from '@qn/codex-client'
@@ -72,7 +72,7 @@ export function createCodexRevision({ get, set }: CodexStore, {
       submitting.add(pendingSendKey(branch))
       patchSession(session.key, (value) => ({ ...value, state: loadThread(value.state, thread) }))
       useModels.getState().rememberThreadPrefs(targetId, agent, thread.id, prefs)
-      set((state) => ({ access: inheritBranchAccess(state.access, chat, thread.id, useSettings.getState().settings.general.globalAccessMode) }))
+      set((state) => ({ access: inheritBranchAccess(state.access, chat, thread.id, useSettings.getState().settings.general.globalAccessModes) }))
       // 分支会复制原标题，自动加 (n) 后缀区分；改名失败不影响发送。
       const title = point.kind === 'turn' ? forkedThreadTitle(get(), targetId, agent, threadId) : null
       if (title) await setThreadName(session.rpc, thread.id, title).catch(() => undefined)
@@ -151,12 +151,13 @@ export function createCodexRevision({ get, set }: CodexStore, {
       return !!live?.opened && live.rpc === session.rpc && live.openedConfig === session.openedConfig &&
         live.openedConfig?.directory === configDirFor(targetId, agent)
     }
-    const turn = view?.turns?.find((item) => item.itemIds.includes(itemId))
-    if (!turn || !view?.items.some((item) => item.id === itemId && item.kind === 'user' && !item.pending)) {
+    const interruptedOpening = interruptedTurnUserId(view) === itemId
+    const turn = interruptedOpening ? view?.turns?.at(-1) : view?.turns?.find((item) => item.itemIds.includes(itemId))
+    if (!turn || !view?.items.some((item) => item.id === itemId && item.kind === 'user' && (!item.pending || interruptedOpening))) {
       report(t('未找到原消息的轮次，请重新打开对话后再试'))
       return false
     }
-    if (!revert && !turnOpeningMessages(view).has(itemId)) {
+    if (!revert && !interruptedOpening && !turnOpeningMessages(view).has(itemId)) {
       report(t('只能从开启一轮的消息分支重发'))
       return false
     }

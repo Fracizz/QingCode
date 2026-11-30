@@ -1,12 +1,19 @@
+import { realpathSync } from 'node:fs'
+import path from 'node:path'
 import { classifyJsonRpc, type AgentKind, type JsonRpcId, type ScheduleRun, type ScheduleRuntime } from '@qn/protocol'
 import type { TurnStartParams } from '../../../../vendor/codex-protocol/ts/v2/TurnStartParams'
 import type { ThreadStartParams } from '../../../../vendor/codex-protocol/ts/v2/ThreadStartParams'
 import { AgentHostError, parseAgentConfigDir, type AgentHost } from '../agentHost'
+import { SCHEDULE_THREAD_BUSY } from '../agentRpcError'
+import { nativeAgentCwd, normalizePathForCompare } from '../workspace/paths'
 
 const CLIENT_ID = -1
 const START_TIMEOUT = 60_000
 const RUN_TIMEOUT = 60 * 60_000
 const INTERRUPT_TIMEOUT = 15_000
+const CONFLICTING_METHODS = new Set([
+  'turn/start', 'thread/compact/start', 'review/start', 'thread/archive', 'thread/delete', 'thread/unsubscribe',
+])
 
 type Json = Record<string, unknown>
 type RunUpdate = Pick<ScheduleRun, 'status' | 'reason' | 'threadId'>
@@ -14,6 +21,7 @@ export type ScheduledExecution = {
   taskId: string
   agent: AgentKind
   cwd: string
+  continueThreadId?: string
   prompt: string
   runtime: ScheduleRuntime
   update: (patch: RunUpdate, resetAt?: number | null) => boolean
@@ -38,6 +46,18 @@ class RequestError extends Error {
 const asRecord = (value: unknown): Json =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Json : {}
 
+function matchesProject(reportedCwd: unknown, cwd: string): boolean {
+  if (typeof reportedCwd !== 'string') return false
+  const native = nativeAgentCwd(reportedCwd)
+  if (!path.isAbsolute(native)) return false
+  try {
+    const reported = realpathSync.native(native)
+    return process.platform === 'win32' ? normalizePathForCompare(reported) === normalizePathForCompare(cwd) : reported === cwd
+  } catch {
+    return false
+  }
+}
+
 export function runtimeConfig(agent: AgentKind, options: ScheduleRuntime): string | undefined {
   if (agent === 'codex') return parseAgentConfigDir(options.codexHome, 'CODEX_HOME')
   if (agent === 'claude') return parseAgentConfigDir(options.claudeConfigDir, 'CLAUDE_CONFIG_DIR')
@@ -56,6 +76,12 @@ export class ScheduleRunner {
 
   get busy(): boolean { return this.active !== undefined }
   get blocksUpgrade(): boolean { return !!this.active && !this.active.uncertain }
+
+  blocksClientRequest(agent: AgentKind, msg: Json): boolean {
+    return !!this.active?.continueThreadId && this.active.agent === agent &&
+      asRecord(msg.params).threadId === this.active.continueThreadId &&
+      typeof msg.method === 'string' && CONFLICTING_METHODS.has(msg.method)
+  }
 
   matchesOpen(agent: AgentKind, options: ScheduleRuntime): boolean {
     const current = this.active
@@ -93,7 +119,7 @@ export class ScheduleRunner {
       }
       return
     }
-    if (!active.threadId) return
+    if (!active.threadId || !active.sending) return
     if (msg.method === 'serverRequest/resolved') {
       const id = (params.requestId ?? params.id) as JsonRpcId
       if (active.waiting.delete(id) && !active.waiting.size && !active.stop) {
@@ -134,20 +160,10 @@ export class ScheduleRunner {
     }
     if (this.active !== active) return
     try {
-      const params: ThreadStartParams = {
-        cwd: active.cwd, ephemeral: false,
-        ...(active.agent === 'codex' ? { sandbox: 'read-only', approvalPolicy: 'on-request', approvalsReviewer: 'user' } : {}),
-      }
-      const started = asRecord(await this.request(active, 'thread/start', params))
-      const threadId = asRecord(started.thread).id
-      if (typeof threadId !== 'string' || !threadId) throw new RequestError()
-      if (this.active !== active) return
-      active.threadId = threadId
-      if (active.agent === 'codex' && (asRecord(started.sandbox).type !== 'readOnly' ||
-        started.approvalPolicy !== 'on-request' || started.approvalsReviewer !== 'user')) {
-        this.finish(active, 'failed', 'permissionsUnavailable')
-        return
-      }
+      const threadId = active.continueThreadId
+        ? await this.resumeThread(active, active.continueThreadId)
+        : await this.createThread(active)
+      if (this.active !== active || !threadId) return
       if (!active.update({ status: 'running', threadId })) {
         this.finish(active, 'failed', 'startFailed')
         return
@@ -163,6 +179,7 @@ export class ScheduleRunner {
         threadId, input,
         ...(active.agent === 'codex' ? codexAccess : {}),
         ...(active.agent === 'claude' ? { claudePermissionMode: 'plan' } : {}),
+        ...(active.continueThreadId ? { qingcodeScheduledContinuation: true } : {}),
       }))
       if (this.active !== active) return
       const turn = asRecord(result.turn)
@@ -180,13 +197,61 @@ export class ScheduleRunner {
       }
     } catch (error) {
       if (this.active !== active) return
-      if (error instanceof RequestError && active.sending && (error.timedOut || active.turnId)) {
+      if (error instanceof RequestError && asRecord(error.data).code === SCHEDULE_THREAD_BUSY) {
+        this.finish(active, 'skipped', 'threadBusy')
+      } else if (error instanceof RequestError && active.sending && (error.timedOut || active.turnId)) {
         this.requestStop(active, isRateLimited(error.data) ? 'rateLimited' : 'timeout')
       } else {
         this.finish(active, error instanceof RequestError && isRateLimited(error.data) ? 'rateLimited' : 'failed',
-          error instanceof RequestError && error.timedOut ? 'timeout' : 'startFailed')
+          error instanceof RequestError && error.timedOut ? 'timeout'
+            : active.continueThreadId && !active.sending ? 'threadUnavailable' : 'startFailed')
       }
     }
+  }
+
+  private async createThread(active: Active): Promise<string | undefined> {
+    const params: ThreadStartParams = {
+      cwd: active.cwd, ephemeral: false,
+      ...(active.agent === 'codex' ? { sandbox: 'read-only', approvalPolicy: 'on-request', approvalsReviewer: 'user' } : {}),
+    }
+    const started = asRecord(await this.request(active, 'thread/start', params))
+    if (this.active !== active) return
+    const threadId = asRecord(started.thread).id
+    if (typeof threadId !== 'string' || !threadId) throw new RequestError()
+    active.threadId = threadId
+    if (active.agent === 'codex' && (asRecord(started.sandbox).type !== 'readOnly' ||
+      started.approvalPolicy !== 'on-request' || started.approvalsReviewer !== 'user')) {
+      this.finish(active, 'failed', 'permissionsUnavailable')
+      return
+    }
+    return threadId
+  }
+
+  private async resumeThread(active: Active, threadId: string): Promise<string | undefined> {
+    // 先读取原会话的目录，避免通过 resume 的 cwd 覆盖把其他项目的会话带进来。
+    const read = asRecord(await this.request(active, 'thread/read', { threadId, includeTurns: false }))
+    if (this.active !== active || !this.canResume(active, threadId, read.thread)) return
+    active.threadId = threadId
+    if (active.agent === 'codex') {
+      // 读取原生权限基线，后续手动发送会沿用该基线。Claude 和 pi 在 turn/start 内恢复。
+      const resumed = asRecord(await this.request(active, 'thread/resume', { threadId, excludeTurns: true }))
+      if (this.active !== active || !this.canResume(active, threadId, resumed.thread)) return
+    }
+    return threadId
+  }
+
+  private canResume(active: Active, threadId: string, value: unknown): boolean {
+    const thread = asRecord(value)
+    if (thread.id !== threadId || thread.ephemeral !== false || !matchesProject(thread.cwd, active.cwd)) {
+      this.finish(active, 'failed', 'threadUnavailable')
+      return false
+    }
+    if (asRecord(thread.status).type === 'active') {
+      active.threadId = threadId
+      this.finish(active, 'skipped', 'threadBusy')
+      return false
+    }
+    return true
   }
 
   private request(active: Active, method: string, params: Json): Promise<unknown> {

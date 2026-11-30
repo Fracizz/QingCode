@@ -321,7 +321,7 @@ function TrustedRunPanel({ targetId, cwd }: { targetId: string; cwd: string }) {
                 </Tip>
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-ui">{config.name || t('（未命名）')}</div>
-                  <div className="truncate font-mono text-ui-xs text-qn-dim" title={taskOverview(config)}>
+                  <div className="truncate font-mono text-ui-xs text-qn-dim" data-qn-tip={taskOverview(config)}>
                     {taskOverview(config)}
                   </div>
                 </div>
@@ -513,7 +513,7 @@ function DiscoveryPanel({
                   </Checkbox>
                 </div>
                 <div className="min-w-0 flex-1 pt-0.5 text-right">
-                  <div className="truncate font-mono text-ui-xs text-qn-dim" title={`${task.source}\n${task.detail}`}>
+                  <div className="truncate font-mono text-ui-xs text-qn-dim" data-qn-tip={`${task.source}\n${task.detail}`}>
                     {imported ? t('已添加') : task.task.target}
                   </div>
                 </div>
@@ -524,7 +524,7 @@ function DiscoveryPanel({
       )}
       {(result?.warnings.length ?? 0) > 0 && (
         <details className="text-ui-xs text-qn-dim">
-          <summary className="cursor-pointer">{t('{count} 条提示', { count: result!.warnings.length })}</summary>
+          <summary>{t('{count} 条提示', { count: result!.warnings.length })}</summary>
           <ul className="mt-1 list-disc pl-4">
             {result!.warnings.map((warning, index) => (
               <li key={index}>
@@ -610,7 +610,7 @@ function RunOutputArea({
                 aria-selected={selected}
                 tabIndex={0}
                 className={cn(
-                  'flex max-w-[180px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-ui-sm outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover',
+                  'flex max-w-[180px] shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-ui-sm outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover',
                   selected ? 'bg-qn-active text-qn-text' : 'text-qn-muted hover:bg-qn-hover',
                 )}
                 onClick={() => onSelect(run.runId)}
@@ -662,7 +662,7 @@ function RunOutputArea({
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-2 px-2 py-1 text-ui-xs text-qn-dim">
-        <span className="min-w-0 flex-1 truncate font-mono" title={`${active.workdir}\n${active.command}`}>
+        <span className="min-w-0 flex-1 truncate font-mono" data-qn-tip={`${active.workdir}\n${active.command}`}>
           {active.command}
         </span>
         <span className={cn('shrink-0', running ? 'text-qn-ok' : '')}>{runStatusText(active, Boolean(stopped[active.runId]))}</span>

@@ -234,7 +234,16 @@ export function registerTargetMethods(router: BackendRouter): void {
     if (method === 'plugins.rgInstall' || method === 'plugins.rgRemove') {
       throw new RouterError('forbidden', '请在插件管理中安装或移除插件')
     }
-    const forward = (value: unknown) => manager.request(targetId, method, value)
+    const forward = async (value: unknown) => {
+      if (method === 'schedule.upsert' && isRecord(value) && typeof value.threadId === 'string') {
+        // 旧目标会忽略新增字段，必须在写入前确认它识别继续对话的任务。
+        const capabilities = await manager.request(targetId, 'schedule.capabilities', {})
+        if (!isRecord(capabilities) || capabilities.continueThread !== true) {
+          throw new RouterError('method', '目标服务版本过旧，请升级后使用定时任务。')
+        }
+      }
+      return manager.request(targetId, method, value)
+    }
     if (method === 'schedule.upsert' || method === 'schedule.runNow' ||
       (method === 'schedule.setEnabled' && isRecord(args) && args.enabled === true)) {
       return scheduleProjectMutation(targetId, method, isRecord(args) ? args : {}, forward)

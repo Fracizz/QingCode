@@ -46,6 +46,7 @@ const emitRecv = (msg: unknown, agent = 'codex', targetId = 'local'): void => {
 /** 假 backend：codex.send 用事件回 JSON-RPC 响应，其余方法直接给结果。 */
 async function fakeCall(method: string, params?: CallParams): Promise<unknown> {
   if (method === 'server.req') {
+    if (params?.method === 'codex.probe') return { available: true }
     if (params?.method === 'codex.open') return { initialize: {}, lastSeq: 0 }
     if (params?.method === 'codex.attach') return { lastSeq: 0, truncated: false }
     return {}
@@ -132,6 +133,19 @@ describe('发送修订', () => {
     expect(sent().some((msg) => msg.method === 'thread/fork' || msg.method === 'thread/start')).toBe(false)
     expect(sent().filter((msg) => msg.method === 'turn/start')).toMatchObject([{ params: { threadId: chat.threadId, input } }])
     expect(useCodex.getState().currentThreadId).toBe(chat.threadId)
+    expect(viewItems(chat.threadId).map((item) => item.kind === 'user' && item.text)).toEqual(['保留的历史', '修订内容'])
+  })
+
+  it('启动已确认但原消息还未回显就停止时，按实际轮次回退并重发', async () => {
+    fakeRevert({ result: { turn: { id: 'stopped-early', status: 'interrupted', items: [] } } })
+    expect(await useCodex.getState().send('原消息未回显', chat)).toBe(true)
+    const pending = viewItems(chat.threadId).at(-1)!
+    expect(pending).toMatchObject({ kind: 'user', pending: true, text: '原消息未回显' })
+
+    fakeRevert({ result: { turn: { id: 'revision', status: 'inProgress', items: [] } } })
+    expect(await useCodex.getState().sendRevision(chat, pending.id, input)).toBe(true)
+    expect(sent().find((msg) => msg.method === 'thread/revert')?.params)
+      .toEqual({ threadId: chat.threadId, beforeTurnId: 'stopped-early' })
     expect(viewItems(chat.threadId).map((item) => item.kind === 'user' && item.text)).toEqual(['保留的历史', '修订内容'])
   })
 
@@ -364,7 +378,7 @@ it('恢复的项目在当前连接就绪后加载会话', () => {
   }
 })
 
-it('目标就绪后预取三个 Agent 的模型，重连后重新读取', async () => {
+it('目标就绪与重连只探测 Codex，实际打开时预取 Codex 模型', async () => {
   const stop = useCodex.getState().init()
   const targetId = 'remote'
   let version = 1
@@ -383,12 +397,16 @@ it('目标就绪后预取三个 Agent 的模型，重连后重新读取', async 
     useModels.getState().lists[sessionKey(targetId, agent)]?.models[0]?.model)
   try {
     changeTargetState('ready')
-    await vi.waitFor(() => expect(modelNames()).toEqual(['codex-model-v1', 'claude-model-v1', 'pi-model-v1']))
+    await vi.waitFor(() => expect(modelNames()).toEqual([undefined, 'claude-model-v1', 'pi-model-v1']))
+    expect(callMock.mock.calls.some(([, params]) => params?.method === 'codex.open' && params.params?.agent === 'codex')).toBe(false)
+    await expect(useCodex.getState().ensureOpen(targetId)).resolves.toBe(true)
+    await vi.waitFor(() => expect(modelNames()[0]).toBe('codex-model-v1'))
     changeTargetState('connecting')
     expect(modelNames()).toEqual([undefined, undefined, undefined])
     version = 2
     changeTargetState('ready')
-    await vi.waitFor(() => expect(modelNames()).toEqual(['codex-model-v2', 'claude-model-v2', 'pi-model-v2']))
+    await vi.waitFor(() => expect(modelNames()).toEqual([undefined, 'claude-model-v2', 'pi-model-v2']))
+    expect(callMock.mock.calls.filter(([, params]) => params?.method === 'codex.open' && params.params?.agent === 'codex')).toHaveLength(1)
   } finally {
     stop()
   }

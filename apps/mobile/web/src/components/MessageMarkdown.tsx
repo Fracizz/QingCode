@@ -100,7 +100,7 @@ function markdownComponents(actions: FileActions | null, streaming: boolean): Co
     img: ({ src, alt }) => <MessageImage src={src ?? ''} alt={alt || t('图片')} />,
     pre: ({ children }) => <pre className="qn-pre">{children}</pre>,
     code: ({ className, children }) => (
-      <code className={`qn-md-code ${className ?? ''}`}>
+      <code className={`qn-inline-code ${className ?? ''}`}>
         {/* 流式输出时文本还在变，等完成后再识别路径，避免链接闪动。 */}
         {actions && !streaming && typeof children === 'string' ? <PathText text={children} actions={actions} /> : children}
       </code>

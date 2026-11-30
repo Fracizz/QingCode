@@ -55,7 +55,9 @@
   --color-qn-archive: #842536;
   --color-qn-archive-active: #982c3e;
   --color-qn-archive-text: #ffffff;
-  /* 额度提醒：常驻在底栏，比通用警告/危险色降低饱和度，避免长时间刺眼；文字对比度仍 ≥ 4.5:1。 */
+  --color-qn-quota-badge: var(--color-qn-hover);
+  --color-qn-quota-badge-active: var(--color-qn-active);
+  /* 标题栏额度提醒降低警告色的饱和度，文字对比度仍 ≥ 4.5:1。 */
   --color-qn-quota-warn: #cdb27e;
   --color-qn-quota-danger: #e0928b;
   /* 叠加色基准：半透明高亮（bg-qn-fg/5 之类）在深色主题叠白、浅色主题叠黑。 */
@@ -223,6 +225,9 @@ html[data-theme="light"] {
   --color-qn-ok: #18864b;
   --color-qn-warn: #9a5b00;
   --color-qn-danger: #d1242f;
+  /* 通用悬停色接近浅色标题栏，额度胶囊用更亮的填充。 */
+  --color-qn-quota-badge: var(--color-qn-bg);
+  --color-qn-quota-badge-active: var(--color-qn-sidebar);
   --color-qn-quota-warn: #8a6420;
   --color-qn-quota-danger: #a5443d;
   --color-qn-fg: #000000;
@@ -285,6 +290,19 @@ body,
   margin: 0;
   background: var(--color-qn-bg);
   color: var(--color-qn-text);
+}
+
+@layer base {
+  a:any-link {
+    cursor: default;
+  }
+}
+
+/* 覆盖 xterm 为链接和滚动条箭头设置的手形光标。 */
+:root .xterm.xterm-cursor-pointer,
+:root .xterm .xterm-cursor-pointer,
+:root .xterm .xterm-scrollable-element > .scrollbar > .scra {
+  cursor: default;
 }
 
 /* 代码块 token：shiki 同时给出深浅两套颜色，按主题取用，切换主题不必重新着色。 */
@@ -400,6 +418,24 @@ button:disabled {
     border-color: var(--color-qn-outline-hover);
   }
 
+  .qn-select-trigger {
+    width: 100%;
+    border-radius: var(--radius-lg);
+    background: var(--color-qn-active);
+    color: var(--color-qn-text);
+    padding: 8px 11px;
+    font-size: var(--text-ui);
+    line-height: 20px;
+  }
+
+  html[data-density="compact"] .qn-select-trigger {
+    padding: 6px 10px;
+  }
+
+  .qn-select-trigger:enabled:is(:hover, [data-state="open"]) {
+    background: var(--color-qn-nav-selected);
+  }
+
   .qn-message-edit {
     border-color: var(--color-qn-outline);
   }
@@ -440,12 +476,14 @@ button:disabled {
   }
 
   @media (forced-colors: active) {
-    .qn-button-subtle {
+    .qn-button-subtle,
+    .qn-select-trigger {
       outline: 1px solid ButtonText;
       outline-offset: -1px;
     }
 
-    .qn-button-subtle:focus-visible {
+    .qn-button-subtle:focus-visible,
+    .qn-select-trigger:focus-visible {
       outline: 2px solid Highlight;
       outline-offset: 2px;
     }
@@ -453,6 +491,10 @@ button:disabled {
 
   .qn-user-skill {
     --qn-skill-fill: var(--color-qn-user-skill);
+  }
+
+  .qn-composer-image-reference {
+    --qn-inline-code-text: var(--color-qn-composer-attachment);
   }
 
   @media (forced-colors: none) {
@@ -465,17 +507,9 @@ button:disabled {
       -webkit-text-fill-color: var(--color-qn-text);
     }
 
-    /* 输入法绘制组字文字和选区。图片引用在上层用输入框底色盖住下方的普通字形。 */
+    /* 输入法绘制组字文字和选区。 */
     .qn-composer-editor[data-composing] .qn-composer-mirror {
       color: transparent;
-    }
-
-    .qn-composer-editor[data-composing] .qn-composer-skill::after {
-      visibility: hidden;
-    }
-
-    .qn-composer-editor[data-composing] .text-qn-composer-attachment {
-      background-color: var(--color-qn-composer);
     }
   }
 
@@ -544,7 +578,8 @@ button:disabled {
   }
 }
 
-.qn-project-tree {
+.qn-project-tree,
+.qn-target-section {
   --qn-tree-row-inset: calc(var(--spacing) * 2);
   --qn-tree-icon-size: 18px;
   --qn-tree-title-start: calc(var(--qn-tree-icon-size) + var(--qn-tree-row-inset) * 2);
@@ -900,6 +935,23 @@ body.qn-resizing webview {
 
 .qn-dialog[data-state="closed"] {
   animation: qn-fade-out 120ms ease-in both;
+}
+
+@supports (position-area: top span-left) {
+  .qn-context-ring {
+    anchor-name: --qn-context-ring;
+  }
+
+  /* 用量弹窗贴在输入框圆环上方，可用高度随圆环位置变化。 */
+  .qn-context-dialog {
+    position: fixed;
+    position-anchor: --qn-context-ring;
+    position-area: top span-left;
+    place-self: end;
+    width: calc(100% - 1.5rem);
+    max-height: min(680px, calc(100% - 2rem));
+    margin-bottom: 0.5rem;
+  }
 }
 
 .qn-float[data-state="open"],

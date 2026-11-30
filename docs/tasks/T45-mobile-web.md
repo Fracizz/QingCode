@@ -19,6 +19,8 @@ Web 登录和 Android 配对在网关按 TCP 对端 IP 共用失败计数。第 
 
 FRP 可用一个 TCP 映射同时转发 Android HTTPS 和网页 HTTP。例如 `localPort = 38500`、`remotePort = 7001`，在电脑「手机连接 → 对外地址」保存 `frp.example.com:7001`，并启用网页 HTTP。Android 使用 `frp.example.com:7001`，Safari 打开 `http://frp.example.com:7001/web/`。
 
+只给网页配置外部地址时，可直接在「网页版外部地址」粘贴上述完整链接，或填写 `http://frp.example.com:7001`，同时启用网页 HTTP。
+
 ```toml
 [[proxies]]
 name = "qingcode-mobile"
@@ -38,7 +40,7 @@ remotePort = 7001
 
 ## 反向代理
 
-如需用自定义地址访问，在「网页版外部地址」填写代理提供的 HTTP 或 HTTPS 地址，并在 Safari 打开该地址下的 `/web/`。将 `/web` 和 `/web/` 下的请求转发至手机网关。代理需保留客户端的 `Host` 和 `Origin`，关闭响应缓冲和缓存，以便 `/web/events` 持续接收事件。网关每 20 秒发送心跳。网关按 TCP 对端限速，多个浏览器经同一代理接入时会共用代理的 IP。
+如需用自定义地址访问，在「网页版外部地址」填写代理提供的 HTTP 或 HTTPS 网站地址，或直接粘贴带 `/web` 或 `/web/` 的页面链接。将 `/web` 和 `/web/` 下的请求转发至手机网关。代理需保留客户端的 `Host` 和 `Origin`，关闭响应缓冲和缓存，以便 `/web/events` 持续接收事件。网关每 20 秒发送心跳。网关按 TCP 对端限速，多个浏览器经同一代理接入时会共用代理的 IP。
 
 同一台电脑上的 Nginx 可将下面这段放入对外提供 HTTP 或 HTTPS 的 `server`，它通过 Android 网关端口与桌面通信。`proxy_ssl_trusted_certificate` 填写桌面用户数据目录下的 `mobile/cert.pem`。手机网关重新生成证书后，同步更新代理使用的证书，再重载代理。
 

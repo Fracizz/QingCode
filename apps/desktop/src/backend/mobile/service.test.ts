@@ -1,4 +1,5 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { get } from 'node:http'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -48,7 +49,7 @@ async function reservePort() {
   return { port: address.port, close: () => new Promise<void>((resolve) => server.close(() => resolve())) }
 }
 
-function createService(userData: string): MobileService {
+function createService(userData: string, webRoot?: string): MobileService {
   activeService = new MobileService({
     userData,
     router,
@@ -56,6 +57,7 @@ function createService(userData: string): MobileService {
     bindHost: '127.0.0.1',
     desktopName: 'TestDesktop',
     version: '0.0.1',
+    webRoot,
   })
   return activeService
 }
@@ -153,5 +155,32 @@ describe('MobileService', () => {
     } finally {
       await web.close()
     }
+  })
+
+  it('保存完整外部链接后在同一端口提供网页', async () => {
+    const userData = await tempDir()
+    const webRoot = await tempDir()
+    await writeFile(join(webRoot, 'index.html'), '<h1>QingCode</h1>')
+    const service = createService(userData, webRoot)
+    const listener = await reservePort()
+    await listener.close()
+    await service.saveSettings({ enabled: true, port: listener.port, password: 'Pair.Code!', webHttpEnabled: true })
+
+    const host = '192.0.2.1:38500'
+    const request = (path: string) => new Promise<{ status?: number; location?: string; body: string }>((resolve, reject) => {
+      get({ hostname: '127.0.0.1', port: listener.port, path, headers: { Host: host } }, (response) => {
+        response.setEncoding('utf8')
+        let body = ''
+        response.on('data', (chunk: string) => { body += chunk })
+        response.on('end', () => resolve({ status: response.statusCode, location: response.headers.location, body }))
+        response.on('error', reject)
+      }).on('error', reject)
+    })
+    expect((await request('/web')).status).toBe(404)
+    const saved = await service.saveSettings({ webOrigin: `http://${host}/web` })
+    expect(saved).toMatchObject({ running: true, port: listener.port, webOrigin: `http://${host}` })
+    expect(await request('/web')).toMatchObject({ status: 308, location: '/web/' })
+    expect(await request('/web/')).toMatchObject({ status: 200, body: '<h1>QingCode</h1>' })
+    expect((await request('/web/session')).status).toBe(401)
   })
 })

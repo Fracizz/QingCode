@@ -42,7 +42,7 @@ export function TurnErrorNote({ error, compact = false }: { error: string; compa
                     href={seg.url}
                     target="_blank"
                     rel="noreferrer"
-                    title={seg.url}
+                    data-qn-tip={seg.url}
                     className="text-qn-accent underline underline-offset-2 hover:opacity-80"
                   >
                     {seg.label}

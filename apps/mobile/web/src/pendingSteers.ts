@@ -11,8 +11,7 @@ export type SteerRecord = TrackedSteer & {
 }
 
 /**
- * 已发出但 Agent 还没回显的引导消息。Claude 只在实际消费输入后才回显（常见是本轮结束时），
- * 期间对话里没有任何痕迹，所以手机端先在输入框上方保留一条本地占位，避免看起来像消息被吞掉。
+ * 已发出但 Agent 还没回显的引导消息。手机端先用本地占位显示已发送的内容，收到确认后切换为正式消息。
  */
 export type PendingSteer = {
   /** 即 turn/steer 的 clientUserMessageId，服务端回显条目的 id / clientId 与之一致。 */

@@ -1,6 +1,6 @@
 import {
   addOptimisticUser, claudeQuotaBlocked, codexQuotaBlocked, DRAFT_THREAD_ID, forkThread, isActiveThread,
-  isSteerRejected, loadThread, moveOptimisticUsers, planSteer, requestSubagents, sessionStatus,
+  isSteerRejected, loadThread, moveOptimisticUsers, planSteer, queuedMessageBody, requestSubagents, sessionStatus,
   setThreadName, startThread, startThreadCompaction, STEER_ECHO_GRACE_MS, steerOutcome, steerTurn,
   supportsSubagentRequests, t, userItemFromInput, type ServerNotification, type UserInput,
 } from '@qn/codex-client'
@@ -460,9 +460,12 @@ export function createCodexSending({ get, set }: CodexStore, {
     editPendingSend: (chat, id, text) => {
       const item = get().pendingSends[pendingSendKey(chat)]?.find((entry) => entry.id === id)
       if (!item || item.compact || item.sending || !holdingPending.has(id)) return false
-      const input = replacePendingText(item.input, item.text, text)
+      // 输入框只编辑正文，保存时接回发给 Agent 的附件说明。
+      const notes = item.text.slice(queuedMessageBody(item.text, item.input).length).trim()
+      const nextText = text.trim() ? (notes ? `${text.trimEnd()}\n\n${notes}` : text) : ''
+      const input = replacePendingText(item.input, item.text, nextText)
       if (!input || turnInputSizeProblem(adaptTurnInput(chat.agent, input))) return false
-      updatePending(chat, (list) => list.map((entry) => entry.id === id ? { ...entry, text, input } : entry))
+      updatePending(chat, (list) => list.map((entry) => entry.id === id ? { ...entry, text: nextText, input } : entry))
       return true
     },
 
@@ -645,7 +648,7 @@ export function createCodexSending({ get, set }: CodexStore, {
           set({ currentThreadId: threadId, error: null })
         }
         if (branching || mode === 'start') {
-          set((state) => ({ access: inheritBranchAccess(state.access, chat, threadId, useSettings.getState().settings.general.globalAccessMode) }))
+          set((state) => ({ access: inheritBranchAccess(state.access, chat, threadId, useSettings.getState().settings.general.globalAccessModes) }))
         }
         await startTurn(session, threadId, item.input, item.overrides, pendingUser)
         updatePending(chat, (list) => list.filter((entry) => entry.id !== id))

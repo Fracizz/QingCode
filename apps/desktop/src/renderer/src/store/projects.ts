@@ -3,11 +3,15 @@ import { create } from 'zustand'
 import type { Project } from '../../../shared/backendApi'
 import { call } from '../lib/backend'
 import { friendlyError } from '../lib/errors'
+import { moveId, type ListPlacement } from '../lib/listOrder'
+import { activeFirst } from '../lib/threads'
 import { useCodex } from './codex'
 import { useProjectTrust } from './projectTrust'
 import { useTargets } from './targets'
 
-export type ProjectPlacement = 'before' | 'after'
+export type ProjectPlacement = ListPlacement
+/** 保留已保存的 mixed 值，对应「按项目显示」。 */
+export type WorkspaceLayout = 'grouped' | 'mixed'
 
 /** 单个目标上的项目列表：侧栏同时铺开多个目标，所以按目标分别缓存。 */
 export type ProjectList = {
@@ -22,6 +26,7 @@ type ProjectsState = {
   byTarget: Record<string, ProjectList>
   /** 各目标里普通项目的手动排序（含置顶项目原位置，取消置顶时据此恢复）。 */
   orderByTarget: Map<string, string[]>
+  mixedOrder: string[]
   /** 各目标上次打开的项目与主动收起的项目，重载后恢复。 */
   treeByTarget: Map<string, ProjectTreeState>
   /** 当前活动目标（与 useTargets.selectedId 同步），下面三个字段是它的列表镜像，供主区直接读取。 */
@@ -51,10 +56,13 @@ type ProjectsState = {
   move: (id: string, anchorId: string, placement: ProjectPlacement) => void
   /** 把某个目标的普通项目按最近打开时间重排（置顶组保持手动顺序）。 */
   sortByRecent: (targetId: string) => void
+  moveMixed: (id: string, anchorId: string, placement: ProjectPlacement) => void
+  sortMixedByRecent: (targetId?: string) => void
 }
 
 // 项目置顶、排序与展开状态只是本机显示偏好，不进后端。
 const PIN_KEY = 'qn.projects.pinned'
+const MIXED_ORDER_KEY = 'qn.projects.mixedOrder'
 const orderKey = (targetId: string) => `qn.projects.order.${targetId}`
 const treeKey = (targetId: string) => `qn.projects.tree.${targetId}`
 const EMPTY: ProjectList = { projects: [], loading: false, error: null }
@@ -134,19 +142,29 @@ function rememberOrder(orders: Map<string, string[]>, targetId: string, order: s
   return new Map(orders).set(targetId, order)
 }
 
-function moveId(order: string[], id: string, anchorId: string, placement: ProjectPlacement): string[] {
-  if (id === anchorId || !order.includes(id) || !order.includes(anchorId)) return order
-  const next = order.filter((entry) => entry !== id)
-  next.splice(next.indexOf(anchorId) + (placement === 'after' ? 1 : 0), 0, id)
-  return next.every((entry, index) => entry === order[index]) ? order : next
-}
-
 /** 读某个目标的项目列表（未加载时返回同一个空列表，引用稳定）。 */
 export function projectListOf(state: Pick<ProjectsState, 'byTarget'>, targetId: string): ProjectList {
   return state.byTarget[targetId] ?? EMPTY
 }
 
-type Patch = Partial<Pick<ProjectsState, 'byTarget' | 'orderByTarget' | 'treeByTarget' | 'targetId' | 'selectedId' | 'pinned'>>
+export function mixedProjectsOf(state: Pick<ProjectsState, 'byTarget' | 'mixedOrder' | 'pinned'>, targetIds: readonly string[]): Project[] {
+  const projects = targetIds.flatMap((id) => projectListOf(state, id).projects)
+  const pinned = new Set(state.pinned)
+  return activeFirst(orderProjects(projects, state.mixedOrder), ({ id }) => pinned.has(id))
+}
+
+function mixedOrderWithLoadedProjects(state: ProjectsState, projects: readonly Project[]): string[] {
+  // 保留暂时未加载或未显示的项目位置，新项目追加到各自分组末尾。
+  const saved = new Set(state.mixedOrder)
+  return [...state.mixedOrder, ...projects.filter(({ id }) => !saved.has(id)).map(({ id }) => id)]
+}
+
+function rememberMixedOrder(mixedOrder: string[]) {
+  writeIds(MIXED_ORDER_KEY, mixedOrder)
+  return { mixedOrder }
+}
+
+type Patch = Partial<Pick<ProjectsState, 'byTarget' | 'orderByTarget' | 'mixedOrder' | 'treeByTarget' | 'targetId' | 'selectedId' | 'pinned'>>
 
 /** 写入 byTarget / 活动目标后，同步活动目标的镜像字段。 */
 function withMirror(state: ProjectsState, patch: Patch): Partial<ProjectsState> {
@@ -208,6 +226,7 @@ export const useProjects = create<ProjectsState>((set, get) => {
   return {
     byTarget: {},
     orderByTarget: new Map(),
+    mixedOrder: readIds(MIXED_ORDER_KEY),
     treeByTarget: new Map(),
     targetId: null,
     projects: [],
@@ -234,6 +253,10 @@ export const useProjects = create<ProjectsState>((set, get) => {
             })),
             orderByTarget: rememberOrder(state.orderByTarget, targetId, ordered.map(({ id }) => id)),
             treeByTarget: pruneTree(state.treeByTarget, targetId, projects),
+          }
+          if (state.mixedOrder.length) {
+            const mixedOrder = mixedOrderWithLoadedProjects(state, ordered)
+            if (mixedOrder.length !== state.mixedOrder.length) Object.assign(next, rememberMixedOrder(mixedOrder))
           }
           // 当前项目被别处删掉时取消选中。
           const lost =
@@ -335,12 +358,16 @@ export const useProjects = create<ProjectsState>((set, get) => {
       const wasSelected = get().selectedId === id
       try {
         await call('projects.remove', { id })
-        // 删除即不再保留任何记录：清掉本机置顶里的残留 id（手动排序由 load 重算）。
+        // 删除后清理本机置顶及混排记录，主机内顺序由 load 重算。
         patch((state) => {
-          if (!state.pinned.includes(id)) return {}
-          const pinned = state.pinned.filter((item) => item !== id)
-          writeIds(PIN_KEY, pinned)
-          return { pinned }
+          const change: Patch = state.mixedOrder.includes(id)
+            ? rememberMixedOrder(state.mixedOrder.filter((item) => item !== id))
+            : {}
+          if (state.pinned.includes(id)) {
+            change.pinned = state.pinned.filter((item) => item !== id)
+            writeIds(PIN_KEY, change.pinned)
+          }
+          return change
         })
         if (targetId) await get().load(targetId)
         if (wasSelected) {
@@ -408,6 +435,30 @@ export const useProjects = create<ProjectsState>((set, get) => {
           ...updateList(state, targetId, (list) => ({ ...list, projects: orderProjects(sorted, state.pinned) })),
           orderByTarget: rememberOrder(state.orderByTarget, targetId, order),
         }
+      })
+    },
+
+    moveMixed: (id, anchorId, placement) => {
+      set((state) => {
+        if (state.pinned.includes(id) !== state.pinned.includes(anchorId)) return state
+        const projects = mixedProjectsOf(state, useTargets.getState().targets.map((target) => target.id))
+        if (!projects.some((item) => item.id === id) || !projects.some((item) => item.id === anchorId)) return state
+        const order = mixedOrderWithLoadedProjects(state, projects)
+        const next = moveId(order, id, anchorId, placement)
+        return next === order ? state : rememberMixedOrder(next)
+      })
+    },
+
+    sortMixedByRecent: (targetId) => {
+      set((state) => {
+        const projects = mixedProjectsOf(state, useTargets.getState().targets.map((target) => target.id))
+        const pinned = new Set(state.pinned)
+        const sorted = projects.filter((project) => !pinned.has(project.id) && (!targetId || project.targetId === targetId))
+          .sort((a, b) => b.lastOpenedAt - a.lastOpenedAt || a.id.localeCompare(b.id))
+        if (sorted.length < 2) return state
+        const sortedIds = new Set(sorted.map(({ id }) => id))
+        let index = 0
+        return rememberMixedOrder(mixedOrderWithLoadedProjects(state, projects).map((id) => sortedIds.has(id) ? sorted[index++]!.id : id))
       })
     },
 

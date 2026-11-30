@@ -1,11 +1,13 @@
 import { constants, promises as fs, type Stats } from 'node:fs'
+import type { FileHandle } from 'node:fs/promises'
 import path from 'node:path'
-import type { ProjectFileChunk, ProjectFileEntry, ProjectFileList } from '@qn/protocol'
+import type { FsReadResult, ProjectFileChunk, ProjectFileEntry, ProjectFileList } from '@qn/protocol'
 import { nativeAgentCwd } from '../paths'
 import { WorkspaceError } from '../registry'
 import { isSkippedDir } from './ignore'
-import { runFs } from './io'
-import { requireAbsolutePath } from './logic'
+import { readHandleRange, runFs } from './io'
+import { parseReadParams, requireAbsolutePath } from './logic'
+import { readFilePreview } from './ops'
 
 const MAX_DIRECTORY_ENTRIES = 2000
 const MAX_SEARCH_ENTRIES = 10_000
@@ -33,8 +35,8 @@ function inside(root: string, candidate: string): boolean {
 
 function agentCredential(candidate: string): boolean {
   const name = path.basename(candidate).toLowerCase()
-  const directory = path.basename(path.dirname(candidate)).toLowerCase()
-  return name === '.credentials.json' || (directory === '.codex' && name === 'auth.json')
+  // CODEX_HOME 可指向任意目录，不能只检查默认的 .codex。
+  return name === '.credentials.json' || name === 'auth.json'
 }
 
 async function projectPath(root: string, parts: string[]): Promise<string> {
@@ -134,42 +136,53 @@ function versionOf(stat: Stats): string {
 
 export function readProjectFile(params: Record<string, unknown>): Promise<ProjectFileChunk> {
   return runFs(async () => {
-    const root = await projectRoot(params.root)
-    const parts = pathParts(params.path)
-    const actual = await projectPath(root, parts)
     const offset = params.offset ?? 0
     const length = params.length ?? MAX_CHUNK
-    if (!parts.length || typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0 ||
+    if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0 ||
       typeof length !== 'number' || !Number.isInteger(length) || length < 1 || length > MAX_CHUNK ||
       (params.version !== undefined && (typeof params.version !== 'string' || params.version.length > 160))) {
       throw new WorkspaceError('params', '下载分块参数无效')
     }
-
-    // 预先排除设备文件和命名管道，再核对打开的文件仍在项目内。
-    if (!(await fs.lstat(actual)).isFile()) throw new WorkspaceError('params', '请选择普通文件')
-    const flags = process.platform === 'win32' ? constants.O_RDONLY : constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
-    const handle = await fs.open(actual, flags)
-    try {
-      const stat = await handle.stat()
-      const version = versionOf(stat)
-      if (!stat.isFile() || versionOf(await fs.stat(await projectPath(root, parts))) !== version ||
-        (params.version !== undefined && params.version !== version) || offset > stat.size) {
-        throw new WorkspaceError('conflict', '文件已变化，请重新下载')
-      }
-      const buffer = Buffer.allocUnsafe(Math.min(length, stat.size - offset))
-      let read = 0
-      while (read < buffer.length) {
-        const { bytesRead } = await handle.read(buffer, read, buffer.length - read, offset + read)
-        if (bytesRead === 0) break
-        read += bytesRead
-      }
-      if (read !== buffer.length || versionOf(await handle.stat()) !== version ||
-        versionOf(await fs.stat(await projectPath(root, parts))) !== version) {
-        throw new WorkspaceError('conflict', '文件已变化，请重新下载')
-      }
-      return { content: buffer.toString('base64'), length: read, size: stat.size, version }
-    } finally {
-      await handle.close()
-    }
+    return withProjectFile(params, async (handle, stat, version) => {
+      if ((params.version !== undefined && params.version !== version) || offset > stat.size) throw fileChanged()
+      const buffer = await readHandleRange(handle, stat.size, offset, length)
+      if (buffer.length !== Math.min(length, stat.size - offset)) throw fileChanged()
+      return { content: buffer.toString('base64'), length: buffer.length, size: stat.size, version }
+    })
   })
+}
+
+export function previewProjectFile(params: Record<string, unknown>): Promise<FsReadResult> {
+  return runFs(() => withProjectFile(params, (handle, stat, _version, actual) =>
+    readFilePreview(handle, stat, parseReadParams({ ...params, path: actual }))))
+}
+
+function fileChanged(): WorkspaceError {
+  return new WorkspaceError('conflict', '文件已变化，请重新读取')
+}
+
+async function withProjectFile<T>(
+  params: Record<string, unknown>,
+  read: (handle: FileHandle, stat: Stats, version: string, actual: string) => Promise<T>,
+): Promise<T> {
+  const root = await projectRoot(params.root)
+  const parts = pathParts(params.path)
+  if (!parts.length) throw new WorkspaceError('params', '请选择普通文件')
+  const actual = await projectPath(root, parts)
+  // 预先排除设备文件和命名管道，再核对打开的文件仍在项目内。
+  if (!(await fs.lstat(actual)).isFile()) throw new WorkspaceError('params', '请选择普通文件')
+  const flags = process.platform === 'win32' ? constants.O_RDONLY : constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
+  const handle = await fs.open(actual, flags)
+  try {
+    const stat = await handle.stat()
+    const version = versionOf(stat)
+    if (!stat.isFile() || versionOf(await fs.stat(await projectPath(root, parts))) !== version) throw fileChanged()
+    const result = await read(handle, stat, version, actual)
+    if (versionOf(await handle.stat()) !== version || versionOf(await fs.stat(await projectPath(root, parts))) !== version) {
+      throw fileChanged()
+    }
+    return result
+  } finally {
+    await handle.close()
+  }
 }

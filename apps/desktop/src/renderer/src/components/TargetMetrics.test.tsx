@@ -39,7 +39,7 @@ it('刷新目标机指标，窗口隐藏时暂停并在恢复可见后立即刷�
 
   expect(request).toHaveBeenCalledExactlyOnceWith('server.req', { targetId: 'remote', method: 'system.metrics' })
   expect(host.textContent).toContain('CPU 23.4%')
-  expect(host.querySelector('[title^="内存已用"]')?.getAttribute('title')).toBe('内存已用 12.5/32 GiB · 39.1%')
+  expect(host.querySelector('[data-qn-tip^="内存已用"]')?.getAttribute('data-qn-tip')).toBe('内存已用 12.5/32 GiB · 39.1%')
 
   request.mockResolvedValue({ ...snapshot, cpuUsage: 95 })
   await act(() => vi.advanceTimersByTimeAsync(5_000))

@@ -3,6 +3,8 @@ import net from 'node:net'
 import {
   PROTOCOL_VERSION,
   attachFramedStream,
+  classifyJsonRpc,
+  isRemoteAgentEvent,
   parseAgent,
   parseClientMessage,
   type AgentKind,
@@ -18,7 +20,8 @@ import {
   type AgentHost,
   type AgentHostHub,
 } from './agentHost'
-import { CodexHost } from './codexHost'
+import { CodexHost, isCodexAvailable } from './codexHost'
+import { SCHEDULE_THREAD_BUSY, SCHEDULE_THREAD_BUSY_MESSAGE } from './agentRpcError'
 import { ClaudeBridge, createClaudeHost } from './claude/bridge'
 import { createPiHost } from './pi/host'
 import { DirectListener } from './direct/listener'
@@ -121,6 +124,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
       }
       const session = clients.get(clientId)
       if (session?.hello) {
+        if (session.origin === 'direct' && msg.t === 'codex.recv' && msg.seq !== null && !isRemoteAgentEvent(msg.msg)) return
         session.conn.send(
           agent === 'codex' || msg.t !== 'codex.recv' ? msg : { ...msg, agent },
         )
@@ -138,7 +142,9 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           ? { t: 'codex.recv', seq, msg }
           : { t: 'codex.recv', seq, msg, agent }
       for (const session of clients.values()) {
-        if (session.hello && session.attached.has(agent)) session.conn.send(frame)
+        if (session.hello && session.attached.has(agent) && (session.origin === 'ipc' || isRemoteAgentEvent(msg))) {
+          session.conn.send(frame)
+        }
       }
       const activity = quota.observe(agent, msg.method, hosts[agent])
       if (activity) broadcastAll(activity)
@@ -240,6 +246,8 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           const result = await fsList({ path: p.path, ...(p.dirsOnly === true ? { dirsOnly: true } : {}) })
           return sendOk(session, id, result)
         }
+        case 'codex.probe':
+          return sendOk(session, id, { available: isCodexAvailable(p?.codexPath) })
         case 'codex.open': {
           const codexPath = typeof p?.codexPath === 'string' ? p.codexPath : undefined
           const claudePath = typeof p?.claudePath === 'string' ? p.claudePath : undefined
@@ -283,6 +291,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
         }
         case 'codex.status':
           return sendOk(session, id, hosts[agent].status())
+        case 'schedule.capabilities':
         case 'schedule.list':
         case 'schedule.preview':
         case 'schedule.upsert':
@@ -434,7 +443,15 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
         }
         if (parsed.t === 'hello') return
         if (parsed.t === 'req') void handleReq(session, parsed)
-        else hosts[parsed.agent ?? 'codex'].handleClientMessage(session.id, parsed.msg)
+        else {
+          const agent = parsed.agent ?? 'codex'
+          const msg = asRecord(parsed.msg)
+          if (msg && classifyJsonRpc(msg) === 'request' && runner.blocksClientRequest(agent, msg)) {
+            hubFor(agent).send(session.id, { t: 'codex.recv', seq: null, msg: {
+              id: msg.id, error: { code: SCHEDULE_THREAD_BUSY, message: SCHEDULE_THREAD_BUSY_MESSAGE },
+            } })
+          } else hosts[agent].handleClientMessage(session.id, parsed.msg, origin === 'direct')
+        }
       },
       onClose() {
         clients.delete(id)

@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Check, Copy, FileText, ImageIcon, Pencil, RotateCcw } from 'lucide-react'
+import { Check, Copy, FileText, ImageIcon, Pencil, Play, RotateCcw } from 'lucide-react'
 import { attachmentTextPattern, formatSkillText, getLocale, splitComposerTokens, t, type ItemView, type UserInput } from '@qn/codex-client'
 import { isAbsolutePath, joinPath } from '../features/files/fileLinks'
 import type { LinkContext } from '../features/files'
@@ -12,8 +12,10 @@ import { MessageImage } from './MessageImage'
 import { useMessageFileContext } from './useMessageFileContext'
 import { IconButton } from './ui'
 
+export type ContinueAction = { disabled: boolean; onClick: () => void }
+
 /** 用户消息：右侧灰色气泡，技能随原文显示；图片缩略图与附件标签放在气泡上方。 */
-export function UserMessage({ item, attachmentContext, availableSkills, onEdit, editNote, onRewind }: {
+export function UserMessage({ item, attachmentContext, availableSkills, onEdit, editNote, onRewind, continueAction }: {
   item: Extract<ItemView, { kind: 'user' }>
   attachmentContext?: LinkContext
   availableSkills?: readonly SkillRef[]
@@ -21,6 +23,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
   onEdit?: (text: string, input: UserInput[]) => Promise<boolean>
   editNote?: string
   onRewind?: () => void
+  continueAction?: ContinueAction
 }) {
   const [edit, setEdit] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -103,10 +106,10 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
             const className = 'inline-flex h-6 max-w-full items-center gap-1 rounded-md bg-qn-fg/[0.06] px-2 text-ui-sm text-qn-text'
             const key = `${Icon === ImageIcon ? 'i' : 'f'}-${path}`
             return open ? (
-              <button key={key} type="button" title={`${name}\n${path}`} aria-label={`${t('打开附件')} ${name}`}
-                className={cn(className, 'cursor-pointer hover:bg-qn-hover focus-visible:outline-2 focus-visible:outline-qn-outline-hover')}
+              <button key={key} type="button" data-qn-tip={`${name}\n${path}`} aria-label={`${t('打开附件')} ${name}`}
+                className={cn(className, 'hover:bg-qn-hover focus-visible:outline-2 focus-visible:outline-qn-outline-hover')}
                 onClick={open}>{label}</button>
-            ) : <span key={key} title={path} className={className}>{label}</span>
+            ) : <span key={key} data-qn-tip={path} className={className}>{label}</span>
           })}
         </div>
       )}
@@ -152,25 +155,24 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
               const skill = skillInputs?.find((entry) => entry.name === name) ?? availableSkills?.find((entry) => entry.name === name)
               const open = skill?.path ? fileAction(skill.path) : undefined
               return open ? (
-                <button key={index} type="button" title={skill?.path} aria-label={`${t('查看技能')} ${name}`}
-                  className="qn-user-skill inline max-w-full cursor-pointer text-start hover:underline focus-visible:outline-2 focus-visible:outline-qn-outline-hover"
+                <button key={index} type="button" data-qn-tip={skill?.path} aria-label={`${t('查看技能')} ${name}`}
+                  className="qn-user-skill inline max-w-full text-start hover:underline focus-visible:outline-2 focus-visible:outline-qn-outline-hover"
                   onClick={open}>{text}</button>
               ) : <code key={index} className="qn-user-skill">{text}</code>
             }
             const link = kind === 'attachment' ? attachmentLinks.get(text) : undefined
             if (link) return (
-              <button key={index} type="button" title={link.name}
+              <button key={index} type="button" data-qn-tip={link.name}
                 aria-label={link.image ? t('预览 {name}', { name: link.name }) : `${t('打开附件')} ${link.name}`}
                 aria-haspopup={link.image ? 'dialog' : undefined}
-                className={cn('text-left text-qn-text underline decoration-dotted underline-offset-2 hover:decoration-solid focus-visible:outline-2 focus-visible:outline-qn-outline-hover',
-                  link.image ? 'cursor-zoom-in' : 'cursor-pointer')}
+                className="text-left text-qn-text underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-qn-outline-hover"
                 onClick={link.open}>{imagePlaceholder(link.name)}</button>
             )
             return text
           })}
         </div>
       )}
-      {edit === null && (timestamp || parsed.text.trim() || onEdit || onRewind) && (
+      {edit === null && (timestamp || parsed.text.trim() || onEdit || onRewind || continueAction) && (
         <div className="flex h-6 items-center gap-1 text-ui-sm text-qn-muted">
           {timestamp && <time className="mr-1" dateTime={timestamp.toISOString()}>{timestamp.toLocaleString(getLocale() === 'en' ? 'en-US' : 'zh-CN', { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false })}</time>}
           {parsed.text.trim() && (
@@ -188,6 +190,9 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
             }}>
               <Pencil size={14} />
             </IconButton>
+          )}
+          {continueAction && (
+            <IconButton label={t('继续')} size="sm" {...continueAction}><Play size={14} aria-hidden /></IconButton>
           )}
           {onRewind && (
             <IconButton label={t('回滚文件到此轮开始前')} size="sm" onClick={onRewind}>

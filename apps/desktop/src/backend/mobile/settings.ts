@@ -1,7 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { RouterError } from '../router'
-import { normalizeMobileWebOrigin } from '../../shared/mobileWeb'
+import { normalizeMobileWebAddress } from '../../shared/mobileWeb'
 import type { SecretCipher } from '../secretStore'
 import { loadSecret, readSecretStore, saveSecret } from '../secretStore'
 import {
@@ -75,7 +75,7 @@ export function parseSettings(raw: unknown): MobileStoredSettings {
   const addresses = Array.isArray(record.publicAddresses)
     ? normalizePublicAddresses(record.publicAddresses) ?? []
     : []
-  const webOrigin = typeof record.webOrigin === 'string' ? normalizeMobileWebOrigin(record.webOrigin) : null
+  const webOrigin = typeof record.webOrigin === 'string' ? normalizeMobileWebAddress(record.webOrigin) : null
   // 旧版选择过独立网页端口的用户，继续在手机网关端口上启用 HTTP。
   const webHttpEnabled = typeof record.webHttpEnabled === 'boolean' ? record.webHttpEnabled : parsePort(record.webHttpPort) !== null
   return {
@@ -101,8 +101,8 @@ export function validateSettingsPatch(raw: unknown): MobileSettingsPatch {
     patch.terminalEnabled = raw.terminalEnabled
   }
   if ('webOrigin' in raw) {
-    const origin = typeof raw.webOrigin === 'string' ? normalizeMobileWebOrigin(raw.webOrigin) : null
-    if (origin === null) throw new RouterError('invalid_params', '网页版外部地址须为 HTTP 或 HTTPS 来源，例如 http://qingcode.example.com')
+    const origin = typeof raw.webOrigin === 'string' ? normalizeMobileWebAddress(raw.webOrigin) : null
+    if (origin === null) throw new RouterError('invalid_params', '请输入 HTTP 或 HTTPS 网站地址或网页入口，例如 http://qingcode.example.com/web/')
     patch.webOrigin = origin
   }
   if ('webHttpEnabled' in raw) {

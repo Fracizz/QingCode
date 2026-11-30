@@ -8,6 +8,7 @@ const PREFS_KEY = 'qn-thread-prefs'
 type ThreadPrefsState = {
   byTarget: Record<string, ThreadPrefs>
   setPinned: (targetId: string, key: string, pinned: boolean) => void
+  setProjectOrder: (targetId: string, projectId: string, order: string[]) => void
   setUnread: (targetId: string, key: string, unread: boolean) => void
   /** 用目标机的未读列表整体替换该目标的本地未读记录。 */
   replaceUnread: (targetId: string, keys: string[]) => void
@@ -48,6 +49,8 @@ export const useThreadPrefs = create<ThreadPrefsState>((set, get) => {
     byTarget: read(),
     setPinned: (targetId, key, pinned) =>
       patch(targetId, (prefs) => ({ ...prefs, pinned: toggleKey(prefs.pinned, key, pinned ? Date.now() : undefined) })),
+    setProjectOrder: (targetId, projectId, order) =>
+      patch(targetId, (prefs) => ({ ...prefs, orderByProject: { ...prefs.orderByProject, [projectId]: order } })),
     setUnread: (targetId, key, unread) => {
       // 打开会话时会频繁调用清除，没有变化就不写存储。
       if (!unread && !get().byTarget[targetId]?.unread[key]) return
@@ -88,6 +91,9 @@ export const useThreadPrefs = create<ThreadPrefsState>((set, get) => {
         hidden: toggleKey(prefs.hidden, key, undefined),
         restoredAt: toggleKey(prefs.restoredAt, key, undefined),
         revisionTurns: toggleKey(prefs.revisionTurns, key, undefined),
+        ...(prefs.orderByProject && { orderByProject: Object.fromEntries(Object.entries(prefs.orderByProject)
+          .map(([id, order]) => [id, order.filter((entry) => entry !== key)] as const)
+          .filter(([, order]) => order.length)) }),
       })),
   }
 })

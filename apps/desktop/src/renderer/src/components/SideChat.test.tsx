@@ -9,7 +9,11 @@ import { pendingSendKey, useCodex } from '../store/codex'
 import { TooltipProvider } from './primitives'
 import { SideChat } from './SideChat'
 
-it('侧聊运行时可点结束，有排队消息时先确认', async () => {
+it.each([
+  { running: true, queued: true, description: '当前回复会停止，未发送的内容会被丢弃。' },
+  { running: true, queued: false, description: '当前回复会停止。' },
+  { running: false, queued: false, description: '结束后将清除这次临时对话。' },
+])('结束临时侧聊先确认（运行 $running，排队 $queued）', async ({ running, queued, description }) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const initial = useCodex.getState()
@@ -22,11 +26,12 @@ it('侧聊运行时可点结束，有排队消息时先确认', async () => {
     currentTargetId: chat.targetId, currentAgent: chat.agent, currentThreadId: 'parent', currentCwd: '/work',
     sessions: { [key]: {
       key, targetId: chat.targetId, agent: chat.agent, rpc, transport,
-      state: { threads: { side: { id: 'side', status: 'running', activeTurnId: 'turn', items: [], pendingApprovals: [] } } },
+      state: { threads: { side: { id: 'side', status: running ? 'running' : 'idle', activeTurnId: running ? 'turn' : null,
+        items: [], pendingApprovals: [] } } },
       threadsAwaitingResume: new Set(), opened: true, openedConfig: null, opening: false,
       openError: null, openFailure: null, agentVersion: null, lastSeq: null,
     } },
-    pendingSends: { [pendingSendKey(chat)]: [{ id: 1, text: '排队消息', overrides: {}, input: [] }] },
+    pendingSends: queued ? { [pendingSendKey(chat)]: [{ id: 1, text: '排队消息', overrides: {}, input: [] }] } : {},
     endSideChat,
   })
   useCodex.getState().openSideChat()
@@ -42,7 +47,8 @@ it('侧聊运行时可点结束，有排队消息时先确认', async () => {
     const end = host.querySelector<HTMLButtonElement>('button[aria-label="结束侧边对话"]')!
     expect(end.disabled).toBe(false)
     await act(() => end.click())
-    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('当前回复会停止，未发送的内容会被丢弃。')
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(description)
+    expect(endSideChat).not.toHaveBeenCalled()
     await act(() => dialogButton('取消').click())
     expect(endSideChat).not.toHaveBeenCalled()
     await act(() => end.click())

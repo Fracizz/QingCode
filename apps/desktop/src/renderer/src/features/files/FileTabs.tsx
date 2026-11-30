@@ -33,7 +33,7 @@ export function FileTabs({ tabs, activeId }: { tabs: Tab[]; activeId: string | u
                 role="tab"
                 aria-selected={tab.id === activeId}
                 tabIndex={0}
-                title={tab.path}
+                data-qn-tip={tab.path}
                 onClick={() => activate(tab.id)}
                 onAuxClick={(event) => {
                   if (event.button === 1) requestClose(tab.id)
@@ -45,7 +45,7 @@ export function FileTabs({ tabs, activeId }: { tabs: Tab[]; activeId: string | u
                   }
                 }}
                 className={cn(
-                  'group/tab flex h-7 min-w-0 max-w-56 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-ui-sm outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover',
+                  'group/tab flex h-7 min-w-0 max-w-56 shrink-0 items-center gap-1.5 rounded-lg px-2 text-ui-sm outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover',
                   tab.id === activeId ? 'bg-qn-active text-qn-text' : 'text-qn-muted hover:bg-qn-hover',
                 )}
               >
@@ -60,7 +60,7 @@ export function FileTabs({ tabs, activeId }: { tabs: Tab[]; activeId: string | u
                 )}
                 {tab.dirty && <StatusDot className="bg-qn-warn" title={t('未保存')} />}
                 {tab.diskChanged && (
-                  <span className="shrink-0" title={t('磁盘已更改')} aria-label={t('磁盘已更改')}>
+                  <span className="shrink-0" data-qn-tip={t('磁盘已更改')} aria-label={t('磁盘已更改')}>
                     <TriangleAlert size={11} className="text-qn-danger" />
                   </span>
                 )}

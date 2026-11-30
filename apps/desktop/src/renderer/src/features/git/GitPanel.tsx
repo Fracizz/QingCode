@@ -628,11 +628,11 @@ const FileRow = memo(function FileRow({
         type="button"
         className="flex min-w-0 flex-1 items-center gap-2 text-left outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
         onClick={() => onOpen(file, group)}
-        title={t('查看差异')}
+        data-qn-tip={t('查看差异')}
       >
         <span
           className={cn('w-4 shrink-0 text-center font-mono text-ui-sm', toneClass[info.tone])}
-          title={info.label}
+          data-qn-tip={info.label}
         >
           {letter.trim() === '.' ? '·' : letter.trim()}
         </span>

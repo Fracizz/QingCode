@@ -94,6 +94,7 @@ export function createCodexThreads({ get, set }: CodexStore, {
 
   async function loadThreadList(targetId: string, cwd?: string, archived = false) {
     const lists = await Promise.all(AGENTS.map(async (agent) => {
+      if (agent === 'codex' && statusFor(targetId, agent)?.state !== 'unavailable') await ensureOpen(targetId, agent)
       const session = get().sessions[sessionKey(targetId, agent)]
       const status = statusFor(targetId, agent)
       if (status?.state !== 'ready' || !session?.opened) {
@@ -139,6 +140,7 @@ export function createCodexThreads({ get, set }: CodexStore, {
     const cutoff = Date.now() - days * 24 * HOUR_MS
     const changedDirectories = new Set<string>()
     await Promise.all(AGENTS.map(async (agent) => {
+      if (agent === 'codex' && statusFor(targetId, agent)?.state !== 'unavailable') await ensureOpen(targetId, agent)
       const session = get().sessions[sessionKey(targetId, agent)]
       if (!session) return
       const isSessionCurrent = () => {

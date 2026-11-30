@@ -6,9 +6,10 @@ import { availablePromptSuggestion, t, turnSteerBlock } from '@qn/codex-client'
 import { agentLabel, DEFAULT_AGENT, sessionKey } from '../lib/agents'
 import { annotationExcerpt, type Annotation } from '../lib/annotations'
 import { isAtBottom } from '../lib/diff'
-import { SIDE_CHAT_DEFAULT_WIDTH, sideChatLayout } from '../lib/layout'
+import { CHAT_CONTENT_WIDTH_CLASS, SIDE_CHAT_CONTENT_PADDING_CLASS, SIDE_CHAT_DEFAULT_WIDTH, sideChatLayout } from '../lib/layout'
 import { groupTurns, hasPendingSubmission, needsTurnProgress, streamingReplyId } from '../lib/turnGroups'
 import { currentSideApprovals, currentSideChat, pendingSendKey, currentChatKey, useCodex } from '../store/codex'
+import { useUi } from '../store/ui'
 import { ChatApprovals, ChatTranscript } from './ChatTranscript'
 import { Composer } from './Composer'
 import { TurnProgress } from './MessageItem'
@@ -18,7 +19,8 @@ import { SelectionLayer } from './SelectionLayer'
 import { SendQueue } from './SendQueue'
 import { SubagentRpcContext } from './SubagentDetails'
 import { TurnErrorNote } from './TurnErrorNote'
-import { ErrorNote, IconButton, Modal } from './ui'
+import { EmptyState, ErrorNote, IconButton, Modal } from './ui'
+import { useQueuedMessageEdit } from './useQueuedMessageEdit'
 
 export function SideChat() {
   const ownerKey = useCodex(currentChatKey)
@@ -51,6 +53,7 @@ export function SideChat() {
   const [confirmEnd, setConfirmEnd] = useState(false)
   const [mcpOpen, setMcpOpen] = useState(false)
   const { docked, min, max, width } = sideChatLayout(preferredWidth, availableWidth)
+  const contentWidthClassName = useUi((state) => CHAT_CONTENT_WIDTH_CLASS[state.chatWidth])
 
   // 只订阅侧聊所在会话里用到的字段，其他会话和无关字段的流式增量不触发重渲染。
   const sessionId = sideOpen && sideTargetId && sideAgent ? sessionKey(sideTargetId, sideAgent) : null
@@ -60,6 +63,8 @@ export function SideChat() {
       view: sideThreadId ? session?.state.threads[sideThreadId] : undefined, approvalSubmissions: session?.approvalSubmissions }
   }))
   const chatKey = sideTargetId && sideAgent && sideThreadId && pendingSendKey({ targetId: sideTargetId, agent: sideAgent, threadId: sideThreadId })
+  const queueEdit = useQueuedMessageEdit(sideOpen ? chatKey || null : null)
+  const editing = queueEdit.active
   const sendingMessage = useCodex((s) => s.sendingMessage?.key === chatKey ? s.sendingMessage : null)
   const queueLength = useCodex((s) => chatKey ? s.pendingSends[chatKey]?.length : 0)
   const sendingQueued = useCodex((s) => !!(chatKey && s.pendingSends[chatKey]?.[0]?.sending))
@@ -92,7 +97,7 @@ export function SideChat() {
   useLayoutEffect(() => {
     const scroll = scrollRef.current
     if (scroll && pinned.current) scroll.scrollTop = scroll.scrollHeight
-  }, [ownerKey, sideOpen, sideThreadId, timeline, approvals, showProgress, width])
+  }, [ownerKey, sideOpen, sideThreadId, timeline, approvals, showProgress, width, contentWidthClassName])
 
   if (!sideOpen || !sideTargetId || !sideAgent) return null
 
@@ -101,12 +106,13 @@ export function SideChat() {
   const showWelcome = timeline.length === 0 && approvals.length === 0 && !showProgress && !side.expired && !side.busy && !openError
   const annotationCount = side.annotations.filter((annotation) => annotation.quote.trim()).length
   const endDisabled = side.busy || sendingQueued || !!sendingMessage
+  const hasUnsentContent = !!sideDraft.trim() || side.annotations.length > 0 || (queueLength ?? 0) > 0
 
   return (
     <aside
       ref={panelRef}
       aria-label={t('侧边对话')}
-      className={`${docked ? 'relative' : 'absolute inset-y-0 right-0 shadow-[var(--qn-shadow-dialog)]'} qn-side-chat z-20 flex min-h-0 max-w-full shrink-0 flex-col border-l border-qn-border-strong bg-qn-panel [container-type:size]`}
+      className={`${docked ? 'relative' : 'absolute inset-y-0 right-0 shadow-[var(--qn-shadow-dialog)]'} qn-side-chat z-20 flex min-h-0 max-w-full shrink-0 flex-col border-l border-qn-border bg-qn-bg [container-type:size]`}
       style={{ width }}
     >
       {max > min && (
@@ -122,12 +128,10 @@ export function SideChat() {
           className="absolute inset-y-0 -left-[5px]"
         />
       )}
-      <header className="flex h-11 shrink-0 items-center gap-2 border-b border-qn-border px-4">
-        <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-qn-elevated text-qn-muted">
-          <MessagesSquare size={15} aria-hidden />
-        </span>
+      <header className="flex h-11 shrink-0 items-center gap-2 px-4 @max-[28rem]:gap-1 @max-[28rem]:px-2">
+        <MessagesSquare size={16} strokeWidth={1.75} className="shrink-0 text-qn-muted" aria-hidden />
         <div className="min-w-0 flex-1 leading-4">
-          <h2 className="truncate text-ui font-medium text-qn-text">{side.forked ? t('分支对话') : t('侧边对话')}</h2>
+          <h2 className="truncate text-ui-md font-medium text-qn-text">{side.forked ? t('分支对话') : t('侧边对话')}</h2>
           <div className="flex min-w-0 items-center gap-1.5 text-ui-xs text-qn-muted">
             <span className="shrink-0">{agentLabel(agent)}</span>
             <span aria-hidden>·</span>
@@ -136,7 +140,7 @@ export function SideChat() {
             </span>
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="qn-chat-tools flex shrink-0 items-center gap-0.5 rounded-xl bg-qn-panel p-0.5">
           {opened && mcpStatus && sideThreadId && !side.expired && (
             <IconButton label={t('MCP 服务状态')} tooltipSide="bottom" onClick={() => setMcpOpen(true)}><Plug size={15} /></IconButton>
           )}
@@ -144,10 +148,7 @@ export function SideChat() {
             <PanelRightClose size={16} />
           </IconButton>
           {!side.forked && (
-            <IconButton label={t('结束侧边对话')} tooltipSide="bottom" danger disabled={endDisabled} onClick={() => {
-              if (sideDraft.trim() || side.annotations.length || queueLength) setConfirmEnd(true)
-              else void endSideChat()
-            }}>
+            <IconButton label={t('结束侧边对话')} tooltipSide="bottom" danger disabled={endDisabled} onClick={() => setConfirmEnd(true)}>
               <X size={16} />
             </IconButton>
           )}
@@ -156,16 +157,10 @@ export function SideChat() {
       {opened && mcpOpen && mcpStatus && rpc && sideThreadId && !side.expired && (
         <McpStatusDialog threadId={sideThreadId} agent={agent} rpc={rpc} onClose={() => setMcpOpen(false)} />
       )}
-      {openError && (
-        <div className="px-4 pt-2"><ErrorNote message={openError} /></div>
-      )}
-      {!running && !interrupted && view?.error && (
-        <div className="px-4 pt-2"><TurnErrorNote error={view.error} compact /></div>
-      )}
       <SelectionLayer
-        layoutKey={JSON.stringify([ownerKey, sideThreadId, width])}
+        layoutKey={JSON.stringify([ownerKey, sideThreadId, width, contentWidthClassName])}
         containerRef={scrollRef}
-        className="qn-scroll min-h-0 flex-1 overflow-y-auto px-4 py-4 [scrollbar-gutter:stable_both-edges]"
+        className={`qn-scroll min-h-0 min-w-0 flex-1 overflow-y-auto pb-6 pt-2 [scrollbar-gutter:stable_both-edges] ${SIDE_CHAT_CONTENT_PADDING_CLASS}`}
         onScroll={({ currentTarget }) => {
           pinned.current = isAtBottom(currentTarget.scrollTop, currentTarget.scrollHeight, currentTarget.clientHeight)
         }}
@@ -173,50 +168,56 @@ export function SideChat() {
         onSide={() => undefined}
         onAdd={addSideAnnotation}
       >
-        {showWelcome && (
-          <div className="grid min-h-full place-items-center py-3 text-center">
-            <div className="max-w-64">
-              <span className="mx-auto mb-3 grid size-10 place-items-center rounded-lg bg-qn-elevated text-qn-muted">
-                <Quote size={19} aria-hidden />
-              </span>
-              <p className="text-ui leading-5 text-qn-muted">
-                {annotationCount ? t('引用会随追问发送。') : t('可以在主对话选中文字，引用到这里。')}
-              </p>
+        <div className={`mx-auto flex min-h-full flex-col ${contentWidthClassName}`}>
+          {openError && <div className="mb-3"><ErrorNote message={openError} /></div>}
+          {!running && !interrupted && view?.error && <div className="mb-3"><TurnErrorNote error={view.error} /></div>}
+          {showWelcome ? (
+            <div className="flex flex-1 items-center justify-center">
+              <EmptyState>{annotationCount ? t('引用会随追问发送。') : t('可以在主对话选中文字，引用到这里。')}</EmptyState>
             </div>
-          </div>
-        )}
-        <div className="space-y-4">
-          <SubagentRpcContext.Provider key={chatKey || undefined} value={rpc ?? null}>
-            <ChatTranscript entries={timeline} streamingId={streamingId}
-              messageKeyPrefix={`${sideThreadId}:`} groupKeyPrefix={`${sideThreadId}:`}
-              messageOptions={() => ({ attachmentContext })} />
-          </SubagentRpcContext.Provider>
-          {showProgress && <TurnProgress activity={running ? view.activity : undefined} />}
-          {sideThreadId && chatKey && <ChatApprovals chat={{ targetId: sideTargetId, agent: sideAgent, threadId: sideThreadId }}
-            chatKey={chatKey} approvals={approvals} view={view} submissions={approvalSubmissions}
-            respondApproval={respondApproval} respondUserInput={respondUserInput} />}
+          ) : (
+            <div className="space-y-4 pt-4">
+              <SubagentRpcContext.Provider key={chatKey || undefined} value={rpc ?? null}>
+                <ChatTranscript entries={timeline} streamingId={streamingId}
+                  messageKeyPrefix={`${sideThreadId}:`} groupKeyPrefix={`${sideThreadId}:`} anchoredUsers
+                  messageOptions={() => ({ attachmentContext })} />
+              </SubagentRpcContext.Provider>
+              {showProgress && <TurnProgress activity={running ? view.activity : undefined} />}
+              {sideThreadId && chatKey && <ChatApprovals chat={{ targetId: sideTargetId, agent: sideAgent, threadId: sideThreadId }}
+                chatKey={chatKey} approvals={approvals} view={view} submissions={approvalSubmissions}
+                respondApproval={respondApproval} respondUserInput={respondUserInput} />}
+            </div>
+          )}
         </div>
       </SelectionLayer>
-      <div className="shrink-0 border-t border-qn-border pt-2">
+      <div className="shrink-0">
         <div className="qn-scroll max-h-[25cqh] space-y-2 overflow-y-auto pb-1 empty:hidden">
-          <SendQueue targetId={sideTargetId} agent={agent} threadId={sideThreadId} running={running} resumeDisabled={side.expired || side.ending} compact />
+          <SendQueue key={chatKey || undefined} targetId={sideTargetId} agent={agent} threadId={sideThreadId} running={running}
+            resumeDisabled={side.expired || side.ending} editingId={editing?.id} onEdit={queueEdit.begin} compact
+            contentWidthClassName={contentWidthClassName} />
           {side.expired && (
-            <button type="button" className="qn-button-subtle mx-4 mb-2 text-ui-md" disabled={side.busy || sendingQueued}
-              onClick={() => void useCodex.getState().restartSideChat()}>
-              {side.forked ? t('重新打开分支') : t('重新开始侧聊')}
-            </button>
+            <div className={SIDE_CHAT_CONTENT_PADDING_CLASS}>
+              <div className={`mx-auto pb-2 ${contentWidthClassName}`}>
+                <button type="button" className="qn-button-subtle text-ui-md" disabled={side.busy || sendingQueued}
+                  onClick={() => void useCodex.getState().restartSideChat()}>
+                  {side.forked ? t('重新打开分支') : t('重新开始侧聊')}
+                </button>
+              </div>
+            </div>
           )}
         </div>
         <Composer
           key={ownerKey}
-          promptSuggestion={availablePromptSuggestion(view, !!opened && !!side.forked && !side.expired && !side.ending,
+          queuedEdit={queueEdit.actions}
+          promptSuggestion={editing ? undefined : availablePromptSuggestion(view, !!opened && !!side.forked && !side.expired && !side.ending,
             (queueLength ?? 0) > 0, approvals.length > 0)}
           suggestionBoundaryRef={scrollRef}
+          contentWidthClassName={contentWidthClassName}
           compact
           autoFocus
           placeholder={t('继续追问…')}
-          annotationCount={annotationCount}
-          context={side.annotations.length > 0 && (
+          annotationCount={editing ? 0 : annotationCount}
+          context={!editing && side.annotations.length > 0 && (
             <ul aria-label={t('引用上下文')} className="qn-scroll max-h-[min(8rem,22cqh)] space-y-1.5 overflow-y-auto px-3 pt-3">
               {side.annotations.map((annotation) => (
                 <SideQuote
@@ -238,17 +239,19 @@ export function SideChat() {
           running={running}
           steerBlocked={running && turnSteerBlock(agent, view) !== null}
           sending={sending || side.busy}
-          disabled={side.expired || side.busy}
-          error={sideError ?? null}
-          onClearError={clearSideError}
-          value={sideDraft}
-          onChange={setSideDraft}
+          disabled={!editing && (side.expired || side.busy)}
+          error={editing ? editing.error : sideError ?? null}
+          onClearError={editing ? queueEdit.clearError : clearSideError}
+          value={editing?.value ?? sideDraft}
+          onChange={editing ? queueEdit.change : setSideDraft}
           agent={agent}
         />
       </div>
       {confirmEnd && !side.forked && (
         <Modal title={t('结束侧边对话？')} onClose={() => setConfirmEnd(false)}
-          description={running ? t('当前回复会停止，未发送的内容会被丢弃。') : t('未发送的内容会被丢弃。')}
+          description={running
+            ? hasUnsentContent ? t('当前回复会停止，未发送的内容会被丢弃。') : t('当前回复会停止。')
+            : hasUnsentContent ? t('未发送的内容会被丢弃。') : t('结束后将清除这次临时对话。')}
           width="max-w-md"
           bodyClassName="hidden" children={null}
           footer={(
@@ -276,7 +279,7 @@ function SideQuote({ annotation, disabled, onEdit, onRemove }: {
   return (
     <li className="relative rounded-lg bg-qn-panel">
       <details className="group">
-        <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg py-2 pl-2.5 pr-9 text-ui-sm text-qn-muted hover:text-qn-text focus-visible:outline-2 focus-visible:outline-qn-outline-hover [&::-webkit-details-marker]:hidden">
+        <summary className="flex list-none items-center gap-2 rounded-lg py-2 pl-2.5 pr-9 text-ui-sm text-qn-muted hover:text-qn-text focus-visible:outline-2 focus-visible:outline-qn-outline-hover [&::-webkit-details-marker]:hidden">
           <Quote size={13} className="shrink-0" aria-hidden />
           <span className="shrink-0 font-medium text-qn-text">{t('引用')}</span>
           <span className="flex-1 truncate">{excerpt}</span>

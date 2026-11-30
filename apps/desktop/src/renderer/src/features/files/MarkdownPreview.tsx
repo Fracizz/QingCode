@@ -57,9 +57,10 @@ export function MarkdownPreview({ content, targetId, cwd, onCopyPath, onViewSour
   const components = useMemo<Components>(() => {
     const FileLink = createMarkdownLink(() => ({ targetId, cwd }))
     return {
-      a: ({ href, node, className, ...props }) => {
-        if (!href?.startsWith('#')) return <FileLink {...props} href={href} node={node} className={className} />
+      a: ({ href, node, className, title, ...props }) => {
+        if (!href?.startsWith('#')) return <FileLink {...props} href={href} node={node} className={className} title={title} />
         return <a {...props} href={href} className={cn('text-qn-accent underline-offset-2 hover:underline', className)}
+          data-qn-tip={title}
           onClick={(event) => {
             event.preventDefault()
             let id = href.slice(1)
@@ -75,6 +76,7 @@ export function MarkdownPreview({ content, targetId, cwd, onCopyPath, onViewSour
           }}
         />
       },
+      img: ({ node: _node, title, ...props }) => <img {...props} data-qn-tip={title} />,
     }
   }, [targetId, cwd])
   return (

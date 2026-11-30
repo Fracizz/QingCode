@@ -1,4 +1,4 @@
-import { Copy, FileText, Pencil } from 'lucide-react'
+import { Copy, FileText, Pencil, Play } from 'lucide-react'
 import { useState } from 'react'
 import { editUserText, formatSkillText, splitSkillTokens, splitUserText, t, type ItemView, type UserInput } from '@qn/codex-client'
 import { copyWithFeedback } from '../clipboard'
@@ -8,17 +8,19 @@ import { MessageImage } from './MessageMarkdown'
 import { Button, Dialog } from './ui'
 
 export type Resend = (text: string, attachments: UserInput[]) => Promise<boolean>
+export type ContinueAction = { disabled: boolean; onClick: () => void }
 
 /** 用户消息超过 8 行或 600 字时折叠（参考 Orca 手机版），粘贴的大段日志不再占满屏幕。 */
 export function isLongUserText(text: string): boolean {
   return text.length > 600 || text.split('\n').length > 8
 }
 
-export function UserMessage({ item, onQuote, onResend, resendNote }: {
+export function UserMessage({ item, onQuote, onResend, resendNote, continueAction }: {
   item: Extract<ItemView, { kind: 'user' }>
   onQuote?: (text: string) => void
   onResend?: Resend
   resendNote?: string
+  continueAction?: ContinueAction
 }) {
   const [expanded, setExpanded] = useState(false)
   const [edit, setEdit] = useState<string | null>(null)
@@ -34,7 +36,7 @@ export function UserMessage({ item, onQuote, onResend, resendNote }: {
   const localImage = attachments.some((item) => item.type === 'localImage')
   const revised = edit === null ? '' : editUserText(item.text, edit, item.skills)
   // 与电脑版一致：不改内容也能提交，即原样重新发送。
-  const canSave = edit !== null && !localImage && Boolean(revised.trim() || attachments.length)
+  const canSave = !!onResend && edit !== null && !localImage && Boolean(revised.trim() || attachments.length)
   const startEdit = onResend ? () => { setFailed(false); setEdit(parsed.text) } : undefined
 
   async function submit() {
@@ -85,7 +87,7 @@ export function UserMessage({ item, onQuote, onResend, resendNote }: {
         </div>}
       </div>
       {/* 与电脑版一致：气泡下常驻复制、编辑；能否编辑由会话状态决定（运行中不可改）。长按仍打开完整菜单。 */}
-      {(parsed.text.trim() || startEdit) && (
+      {(parsed.text.trim() || startEdit || continueAction) && (
         <div className="qn-user-actions">
           {parsed.text.trim() && (
             <Button variant="ghost" className="qn-icon-button qn-user-action" aria-label={t('复制消息')}
@@ -96,6 +98,11 @@ export function UserMessage({ item, onQuote, onResend, resendNote }: {
           {startEdit && (
             <Button variant="ghost" className="qn-icon-button qn-user-action" aria-label={t('编辑消息')} onClick={startEdit}>
               <Pencil size={15} aria-hidden />
+            </Button>
+          )}
+          {continueAction && (
+            <Button variant="ghost" className="qn-icon-button qn-user-action" aria-label={t('继续')} {...continueAction}>
+              <Play size={15} aria-hidden />
             </Button>
           )}
         </div>

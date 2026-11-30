@@ -26,8 +26,8 @@ it('输入框只给已识别的技能添加行内样式，编辑和发送继续�
   try {
     await act(() => root.render(<TooltipProvider><Harness /></TooltipProvider>))
     const area = host.querySelector('textarea')!
-    const mark = host.querySelector('.qn-composer-skill')
-    expect(mark?.getAttribute('data-skill')).toBe('/review')
+    const mark = host.querySelector('[data-inline-code]')
+    expect(mark?.getAttribute('data-inline-code')).toBe('/review')
     expect(mark?.parentElement?.textContent).toBe(draft)
     expect(area.value).toBe(draft)
     await act(() => area.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))

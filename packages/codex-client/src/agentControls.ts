@@ -3,7 +3,7 @@
 import { t } from '../../protocol/src/i18n'
 import type { AgentKind } from '../../protocol/src/messages'
 import type { CodexRpcLike } from './api'
-import { chatCommands } from './chatCommands'
+import { chatCommandsForAgent } from './chatCommands'
 import type { ListMcpServerStatusResponse } from './codex-types'
 
 export type BackgroundTaskView = { id: string; type: string; description: string }
@@ -123,10 +123,11 @@ export async function listSlashCommands(rpc: CodexRpcLike, threadId: string): Pr
  * （pi 的技能命令带 `skill:` 前缀）。
  */
 export function mergeSlashCommands(
+  agent: AgentKind,
   commands: readonly SlashCommandView[],
   skillNames: Iterable<string> = [],
 ): SlashCommandView[] {
-  const taken = new Set<string>(chatCommands.map((command) => command.name))
+  const taken = new Set<string>(chatCommandsForAgent(agent).map((command) => command.name))
   const skills = new Set(skillNames)
   return commands.filter(({ name }) => {
     if (taken.has(name) || skills.has(name) || skills.has(name.replace(/^skill:/, ''))) return false

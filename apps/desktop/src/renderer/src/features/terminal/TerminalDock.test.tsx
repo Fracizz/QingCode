@@ -75,11 +75,11 @@ it('打开新终端时保留已有标签并选中新标签，切换面板时接�
     expect(search[0]?.parentElement?.parentElement).toBe(newTerminal.parentElement)
     await act(() => search[0]?.click())
     expect(host.querySelector('input[aria-label="搜索终端输出"]')).not.toBeNull()
-    const firstTab = host.querySelector<HTMLButtonElement>('button[title="sh 1"]')!
+    const firstTab = host.querySelector<HTMLButtonElement>('button[data-qn-tip="sh 1"]')!
     await act(() => firstTab.click())
     expect(host.querySelectorAll('[aria-label="搜索终端（Ctrl Shift F）"]')).toHaveLength(1)
     expect(host.querySelector('[aria-label="搜索终端（Ctrl Shift F）"]')?.getAttribute('aria-expanded')).toBe('false')
-    await act(() => host.querySelector<HTMLButtonElement>('button[title="bash 3"]')!.click())
+    await act(() => host.querySelector<HTMLButtonElement>('button[data-qn-tip="bash 3"]')!.click())
 
     const scope = terminalScope(project.targetId, project.cwd)
     await act(() => dock.remember(scope, { height: 320 }))
@@ -105,8 +105,8 @@ it('打开新终端时保留已有标签并选中新标签，切换面板时接�
     tabs.splice(0, 1, { ...existing, termId: 'external', shell: '/bin/zsh', startedAt: 4 })
     await act(() => dock.toggle())
     expect(request.mock.calls.filter(([, method]) => method === 'term.open')).toHaveLength(2)
-    expect(host.querySelector('button[title="sh 1"]')).toBeNull()
-    expect(host.querySelector('button[title="zsh 3"]')).not.toBeNull()
+    expect(host.querySelector('button[data-qn-tip="sh 1"]')).toBeNull()
+    expect(host.querySelector('button[data-qn-tip="zsh 3"]')).not.toBeNull()
     expect(selectedTab()).toBe('bash 2')
   } finally {
     await act(() => root.unmount())

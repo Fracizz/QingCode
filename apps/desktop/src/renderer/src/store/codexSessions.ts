@@ -240,6 +240,7 @@ export function createCodexSessions({ get, set }: CodexStore, {
           agentVersion: version,
           lastSeq,
         }))
+        if (agent === 'codex') patchAgent(targetId, agent, { state: 'ready', ...(version ? { version } : {}) })
         // 每次打开都预取模型，重连时也重新读取；不等切换 Agent 或打开选择器。
         void useModels.getState().load(targetId, agent, session.rpc, true)
         const ready = get().sessions[key]
@@ -262,6 +263,9 @@ export function createCodexSessions({ get, set }: CodexStore, {
           openFailure: err,
           openFailedAt: Date.now(),
         }))
+        if (agent === 'codex' && (err as { code?: unknown })?.code !== 'config_dir_busy') {
+          patchAgent(targetId, agent, classifyAgentOpenError(agent, err))
+        }
         return false
       } finally {
         opening.delete(key)
@@ -281,7 +285,7 @@ export function createCodexSessions({ get, set }: CodexStore, {
       return probeAgents(targetId, true)
     }
     const task = (async () => {
-      // 三个 Agent 互不依赖，并行打开：首屏耗时取最慢的一个而不是三者之和（SSH 目标尤其明显）。
+      // 各 Agent 独立检测，Codex 可用性检查只读目标机文件。
       await Promise.all(AGENTS.map(async (agent) => {
         const key = sessionKey(targetId, agent)
         const session = get().sessions[key]
@@ -292,6 +296,23 @@ export function createCodexSessions({ get, set }: CodexStore, {
             state: 'ready',
             ...(session.agentVersion ? { version: session.agentVersion } : {}),
           })
+          return
+        }
+        if (agent === 'codex') {
+          patchAgent(targetId, agent, { state: 'checking' })
+          let status: AgentAvailability
+          try {
+            const { codexPath } = openParams(targetId, agent)
+            const result = await call('server.req', { targetId, method: 'codex.probe', params: { codexPath } })
+            const available = (result as ServerResult<'codex.probe'> | undefined)?.available
+            status = available === true ? { state: 'ready' }
+              : available === false ? { state: 'unavailable' } : { state: 'unknown' }
+          } catch (err) {
+            // 旧 daemon 没有此方法。保留未知状态，用户仍能正常打开对话。
+            status = (err as { code?: unknown })?.code === 'method' ? { state: 'unknown' } : classifyAgentOpenError(agent, err)
+          }
+          const current = get().sessions[key]
+          if (current === session && !current?.opening) patchAgent(targetId, agent, status)
           return
         }
         const status = statusFor(targetId, agent)

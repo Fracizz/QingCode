@@ -159,6 +159,7 @@ export interface WorkspaceMethods {
   'fs.project.list': { params: { root: string; path?: string; hidden?: boolean }; result: ProjectFileList }
   'fs.project.search': { params: { root: string; path?: string; query: string; hidden?: boolean; limit?: number }; result: ProjectFileList }
   'fs.project.read': { params: { root: string; path: string; offset?: number; length?: number; version?: string }; result: ProjectFileChunk }
+  'fs.project.preview': { params: FsReadParams & { root: string }; result: FsReadResult }
   /** 全量替换本连接的监听集合；空数组即取消全部 */
   'fs.watch': { params: { paths: string[] }; result: Record<string, never> }
 

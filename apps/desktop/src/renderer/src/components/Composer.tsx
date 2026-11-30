@@ -15,13 +15,14 @@ import type { ComposerShortcut } from '../features/composer/shortcuts'
 import { openFile } from '../features/workspace/openers'
 import { pendingSendKey, useCodex } from '../store/codex'
 import { cn } from '../lib/cn'
+import { SIDE_CHAT_CONTENT_PADDING_CLASS } from '../lib/layout'
 import type { SendMode } from '../store/codex'
 import { ImagePreviewGroup } from './ImagePreview'
 import { ContextMenuContent, ContextMenuItem, Tip } from './primitives'
 import { ErrorNote, IconButton } from './ui'
 import { AttachmentChip } from './ComposerAttachmentChip'
 import { SlashMenu } from './ComposerSlashMenu'
-import { useComposerEditor, type AttachmentProps, type SlashProps } from './useComposerEditor'
+import { useComposerEditor, type AttachmentProps, type QueuedEditActions, type SlashProps } from './useComposerEditor'
 
 const TEXT_LAYOUT = 'whitespace-pre-wrap wrap-anywhere px-4 pt-3.5 text-[length:var(--qn-composer-font-size,15px)] leading-[1.7]'
 
@@ -61,6 +62,7 @@ export function Composer({
   shortcuts,
   promptSuggestion,
   suggestionBoundaryRef,
+  queuedEdit,
 }: {
   onSend: (text: string, mode: SendMode) => void | Promise<boolean>
   onInterrupt: () => void
@@ -96,6 +98,7 @@ export function Composer({
   shortcuts?: { entries: readonly ComposerShortcut[]; sendBlocked: boolean; queued: boolean }
   promptSuggestion?: string
   suggestionBoundaryRef: RefObject<HTMLDivElement | null>
+  queuedEdit?: QueuedEditActions
 }) {
   const fontSize = useSetting((settings) => settings.general.composerFontSize)
   // `@` 引用相对当前项目根；没有项目上下文时不启用。
@@ -107,10 +110,10 @@ export function Composer({
   const root = useCodex((s) => s.currentCwd)
   const threadId = useCodex((s) => s.currentThreadId)
   const draftRevision = useCodex((s) => s.access.draftRevision)
-  const accessAddress: AccessAddress | null = !compact && targetId ? { targetId, agent, threadId } : null
+  const accessAddress: AccessAddress | null = !queuedEdit && !compact && targetId ? { targetId, agent, threadId } : null
   const accessMode = useCodex((s) => accessAddress ? getAccessSelection(s.access, accessAddress) : 'inherit')
   const planReturn = useCodex((s) => accessAddress ? planReturnSelection(s.access, accessAddress) : 'inherit')
-  const inheritedMode = resolveAccessMode(agent, useSetting((settings) => settings.general.globalAccessMode))
+  const inheritedMode = resolveAccessMode(agent, useSetting((settings) => settings.general.globalAccessModes))
   const setAccessMode = useCodex((s) => s.setAccessMode)
   const untrusted = useCwdUntrusted(targetId, root)
   const accessSupported = useCodex((s) => Boolean(targetId && s.sessions[sessionKey(targetId, agent)]?.openedConfig?.accessModes))
@@ -127,7 +130,7 @@ export function Composer({
   } = useComposerEditor({
     value, onChange, onSend, agent, running, sending, compacting, compactionStarting, steerBlocked, disabled, compact,
     targetId, root, inPlanMode: accessMode === 'plan', annotationCount, onProjectQuote, fontSize, contentWidthClassName,
-    attach, slash, shortcuts, promptSuggestion, suggestionBoundaryRef,
+    attach, slash, shortcuts, promptSuggestion, suggestionBoundaryRef, queuedEdit,
   })
   // pi 原生没有审批机制，必须如实提示，不能伪造审批卡片。
   const noApprovals = agent === 'pi' || capabilities?.approvals === false
@@ -152,8 +155,8 @@ export function Composer({
   )
 
   return (
-    <div className={cn('shrink-0 pb-3 pt-1', compact ? 'px-4' : 'px-6')}>
-      <div ref={suggestionAnchorRef} className={cn('relative mx-auto', !compact && contentWidthClassName)}>
+    <div className={cn('shrink-0 pb-3 pt-1', compact ? SIDE_CHAT_CONTENT_PADDING_CLASS : 'px-6')}>
+      <div ref={suggestionAnchorRef} className={cn('relative mx-auto', contentWidthClassName)}>
         <ErrorNote message={error} className="qn-scroll mb-2 max-h-[min(5rem,10cqh)] overflow-y-auto" onClose={onClearError} />
 
         {menuOpen && slash && (
@@ -171,7 +174,7 @@ export function Composer({
           />
         )}
 
-        {((noApprovals && !compact) || (attach && !imageSupport.allowed) || imageBlock) && (
+        {!queuedEdit && ((noApprovals && !compact) || (attach && !imageSupport.allowed) || imageBlock) && (
           <div className="mb-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 px-3 text-ui-sm leading-4">
             {noApprovals && !compact && (
               <span className={cn(
@@ -234,21 +237,22 @@ export function Composer({
                 className={cn(TEXT_LAYOUT, 'qn-composer-mirror pointer-events-none absolute inset-0 overflow-hidden text-qn-text forced-colors:hidden')}
               >
                 {tokenParts.map(({ text: part, kind }, index) => {
-                  if (kind === 'skill') return <span key={index} aria-hidden="true" className="qn-composer-skill" data-skill={part}>{part}</span>
+                  if (kind === 'skill') return <span key={index} aria-hidden="true" data-inline-code={part}>{part}</span>
                   const item = kind === 'text' ? undefined : attachmentTokens.get(part)
                   if (!item) return <span key={index} aria-hidden="true">{part}</span>
                   const image = item.kind === 'image'
                   const open = image ? () => imagePreviewTriggers.current.get(part)?.click() : fileAction(item)
-                  if (!open) return <span key={index} aria-hidden="true">{part}</span>
+                  if (!open) return <span key={index} aria-hidden="true" data-inline-code={part}>{part}</span>
                   return <span
                     key={index}
                     role="button"
                     tabIndex={0}
                     aria-label={image ? t('预览 {name}', { name: item.name }) : `${t('打开附件')} ${item.name}`}
-                    title={item.name}
+                    data-qn-tip={item.name}
+                    data-inline-code={part}
                     aria-haspopup={image ? 'dialog' : undefined}
-                    className={cn('pointer-events-auto relative z-10 hover:underline focus-visible:outline-2 focus-visible:outline-qn-outline-hover',
-                      image ? 'cursor-zoom-in text-qn-composer-attachment' : 'cursor-pointer')}
+                    className={cn('pointer-events-auto relative z-10 underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-qn-outline-hover',
+                      image && 'qn-composer-image-reference')}
                     onClick={open}
                     onKeyDown={(event) => {
                       if (event.key === 'Backspace' || event.key === 'Delete') {
@@ -282,9 +286,9 @@ export function Composer({
               value={value}
               disabled={disabled}
               autoFocus={autoFocus}
-              aria-label={placeholder ?? agentPlaceholder(agent)}
+              aria-label={queuedEdit ? t('排队消息正文') : placeholder ?? agentPlaceholder(agent)}
               placeholder={
-                suggestedText ? undefined : placeholder ?? (disabled
+                queuedEdit ? t('排队消息正文') : suggestedText ? undefined : placeholder ?? (disabled
                   ? t('请先连接目标')
                   : slash
                     ? targetId && root
@@ -306,7 +310,16 @@ export function Composer({
               </div>
             )}
           </div>
-          <div className="flex flex-wrap items-center gap-1.5 px-2 pb-2 pt-1 whitespace-nowrap">
+          {queuedEdit ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3 pb-2 pt-1">
+              <span className="text-ui-sm font-medium text-qn-muted">{t('重新编辑排队消息')}</span>
+              <div className="ml-auto flex items-center gap-1.5">
+                <button type="button" className="qn-button-subtle h-8" aria-keyshortcuts="Escape" onClick={queuedEdit.cancel}>{t('取消')}</button>
+                <button type="button" className="qn-button h-8" aria-keyshortcuts="Control+Enter Meta+Enter"
+                  onClick={queuedEdit.save} disabled={!queuedEdit.canSave}>{t('保存')}</button>
+              </div>
+            </div>
+          ) : <div className="flex flex-wrap items-center gap-1.5 px-2 pb-2 pt-1 whitespace-nowrap">
             <div className="flex min-w-0 grow basis-48 items-center gap-1.5 empty:hidden">
               {leading}
               {accessAddress && accessMode === 'plan' && !untrusted && !noApprovals && (
@@ -402,10 +415,11 @@ export function Composer({
                 </span>
               </Tip>}
             </div>
-          </div>
+          </div>}
         </div>
         {(compact || footer) && (
-          <div className={cn('mt-1.5 flex min-h-6 items-center gap-3 px-3 text-ui-sm', compact ? 'text-qn-muted' : 'text-qn-dim')}>
+          <div className={cn('mt-1.5 flex min-h-6 items-center px-3 text-qn-muted',
+            compact ? 'gap-3 text-ui-sm' : 'gap-x-2 text-ui-xs @max-[30rem]:flex-wrap @max-[30rem]:gap-y-1 @min-[30rem]:gap-x-3')}>
             {compact && (
               <span className={cn('flex min-w-0 items-center gap-1.5', !noApprovals && inheritedMode !== 'default' && 'text-qn-warn')}>
                 {toolsDisabled ? <ShieldOff size={13} className="shrink-0" aria-hidden />

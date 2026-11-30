@@ -31,6 +31,15 @@ export function turnOpeningMessages(view: Pick<ThreadView, 'items' | 'turns'> | 
   return result
 }
 
+/** 最新被中断的轮次可能没有收到消息回显，只用已归属该轮次的开场消息。 */
+export function interruptedTurnUserId(view: ThreadView | undefined): string | undefined {
+  const turn = view?.turns?.at(-1)
+  if (view?.status === 'running' || view?.activity !== 'interrupted' || turn?.outcome !== 'interrupted') return
+  const ids = new Set(turn.itemIds)
+  const first = view.items.find((item) => ids.has(item.id))
+  if (first?.kind === 'user' && first.steering !== 'currentTurn') return first.id
+}
+
 export type BranchPoint =
   /** 保留到 turnId 这一轮（含）。 */
   | { kind: 'turn'; turnId: string }

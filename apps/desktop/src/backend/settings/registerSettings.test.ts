@@ -41,7 +41,7 @@ describe('registerSettingsMethods', () => {
         autoConnectLast: true,
         autoArchiveDays: 0,
         sessionPreviewCount: 10,
-        globalAccessMode: 'default',
+        globalAccessModes: { codex: 'default', claude: 'default' },
         density: 'comfortable',
         theme: 'dark',
         ...DEFAULT_FONT_SIZES,
@@ -61,7 +61,7 @@ describe('registerSettingsMethods', () => {
     const events: unknown[] = []
     instance.onEmit((name, payload) => events.push({ name, payload }))
     const first = (await instance.invoke('settings.save', {
-      general: { sendKey: 'ctrlEnter', autoConnectLast: false, globalAccessMode: 'auto' },
+      general: { sendKey: 'ctrlEnter', autoConnectLast: false, globalAccessModes: { codex: 'auto' } },
       agents: { local: { codex: { enabled: false, path: 'C:\\bin\\codex.exe' } } },
     })) as AppSettings
     expect(first.general).toMatchObject({ sendKey: 'ctrlEnter', autoConnectLast: false, density: 'comfortable' })
@@ -80,7 +80,7 @@ describe('registerSettingsMethods', () => {
     expect(await instance.invoke('settings.get', undefined)).toEqual(second)
     const text = await readFile(join(userData, 'settings.json'), 'utf8')
     expect(JSON.parse(text)).toMatchObject({ general: { density: 'compact', autoArchiveDays: 90, theme: 'light' } })
-    expect(events).toEqual([{ name: 'settings.access', payload: { globalAccessMode: 'auto' } }])
+    expect(events).toEqual([{ name: 'settings.access', payload: { globalAccessModes: { codex: 'auto', claude: 'default' } } }])
   })
 
   it('并发保存左侧字号时合并有效设置', async () => {
@@ -92,6 +92,21 @@ describe('registerSettingsMethods', () => {
     const saved = { ...DEFAULT_FONT_SIZES, sidebarFontSize: 18, projectFontSize: 20, sessionFontSize: 16 }
     expect(await instance.invoke('settings.get', undefined)).toMatchObject({ general: saved })
     expect(JSON.parse(await readFile(join(userData, 'settings.json'), 'utf8'))).toMatchObject({ general: saved })
+  })
+
+  it('把旧权限总控迁移到两个 Agent，并发修改分别保存', async () => {
+    await writeFile(join(userData, 'settings.json'), '{"general":{"globalAccessMode":"auto"}}')
+    const instance = router()
+    expect(await instance.invoke('settings.get', undefined)).toMatchObject({
+      general: { globalAccessModes: { codex: 'auto', claude: 'auto' } },
+    })
+    await Promise.all([
+      instance.invoke('settings.save', { general: { globalAccessModes: { codex: 'default' } } }),
+      instance.invoke('settings.save', { general: { globalAccessModes: { claude: 'fullAccess', pi: 'auto' } } }),
+    ])
+    const saved = JSON.parse(await readFile(join(userData, 'settings.json'), 'utf8'))
+    expect(saved.general.globalAccessModes).toEqual({ codex: 'default', claude: 'fullAccess' })
+    expect(saved.general).not.toHaveProperty('globalAccessMode')
   })
 
   it('对话预览默认 10 条，仅保存 1 到 20 的整数', async () => {

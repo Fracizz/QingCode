@@ -2,7 +2,7 @@
 .qn-dialog.qn-terminal-page[data-placement="full"] > .qn-dialog-panel {
   background: var(--color-qn-bg);
   padding-block-start: calc(var(--qn-top) + 8px);
-  padding-block-end: max(18px, env(safe-area-inset-bottom), calc(var(--qn-corner-gap, 0px) * 1.125));
+  padding-block-end: max(18px, env(safe-area-inset-bottom), var(--qn-corner-clearance));
   padding-inline: max(16px, env(safe-area-inset-left), calc((100% - 760px) / 2))
     max(16px, env(safe-area-inset-right), calc((100% - 760px) / 2));
 }
@@ -72,6 +72,13 @@
 }
 
 .qn-terminal-host .xterm { height: 100%; }
+
+/* 覆盖 xterm 为链接和滚动条箭头设置的手形光标。 */
+.qn-terminal-host .xterm.xterm-cursor-pointer,
+.qn-terminal-host .xterm .xterm-cursor-pointer,
+.qn-terminal-host .xterm .xterm-scrollable-element > .scrollbar > .scra {
+  cursor: default;
+}
 
 .qn-terminal-follow.qn-button {
   position: absolute;
@@ -156,7 +163,7 @@
 @media (max-height: 420px) {
   .qn-dialog.qn-terminal-page[data-placement="full"] > .qn-dialog-panel {
     padding-block-start: calc(var(--qn-top) + 4px);
-    padding-block-end: max(8px, env(safe-area-inset-bottom), calc(var(--qn-corner-gap, 0px) * 1.125));
+    padding-block-end: max(8px, env(safe-area-inset-bottom), var(--qn-corner-clearance));
   }
 
   .qn-terminal-page > .qn-dialog-panel > :first-child { margin-block-end: 4px; }

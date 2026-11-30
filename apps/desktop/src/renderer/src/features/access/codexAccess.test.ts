@@ -79,7 +79,7 @@ beforeEach(() => {
 describe('桌面会话访问模式和配置目录', () => {
   it('草稿的首条消息继承总控，排队消息使用发送时的设置', async () => {
     const settings = defaultAppSettings()
-    settings.general.globalAccessMode = 'auto'
+    settings.general.globalAccessModes.codex = 'auto'
     useSettings.setState({ settings })
     const { send } = useCodex.getState()
     expect(await send('开始对话')).toBe(true)

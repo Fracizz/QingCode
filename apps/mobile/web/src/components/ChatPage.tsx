@@ -1,5 +1,5 @@
 import { ArrowDown, Bot, ChevronDown, Copy, Ellipsis, FolderOpen, ListChecks, MessageCirclePlus, Plug } from 'lucide-react'
-import { AGENT_CAPABILITIES, availablePromptSuggestion, branchPoint, canReviseMessage, chatCommands, chatCommandUnavailable, collectSubagents, interruptTurnIdOf, latestStoppedEntryKey, mergeSlashCommands, readConversationDirectory, readConversationMarkdown, resolveAccessMode, sessionAccessOptions, sessionStatus, sessionStatusLabels, revisionNote, turnOpeningMessages, turnSteerBlock, type ChatCommandId, type ItemView, type UserInput, t, translateMessage } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, availablePromptSuggestion, branchPoint, canReviseMessage, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, interruptTurnIdOf, latestStoppedEntryKey, mergeSlashCommands, readConversationDirectory, readConversationMarkdown, resolveAccessMode, sessionAccessOptions, sessionStatus, sessionStatusLabels, revisionNote, turnOpeningMessages, turnSteerBlock, type ChatCommandId, type ItemView, type UserInput, t, translateMessage } from '@qn/codex-client'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import { agentLabel, agentPlaceholder, sessionKey } from '../agents'
 import { readChatFont } from '../chatFont'
@@ -91,7 +91,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const untrusted = useApp(chatPathUntrusted)
   const accessSelection = useApp(selectedAccessPreference) ?? 'inherit'
   const inheritedAccessMode = useApp((s) => s.agentSettings || s.legacyAgentSettings
-    ? resolveAccessMode(s.selectedAgent, s.agentSettings?.globalAccessMode) : undefined)
+    ? resolveAccessMode(s.selectedAgent, s.agentSettings?.globalAccessModes) : undefined)
   const setAccessMode = useApp((s) => s.setAccessMode)
   const planReturn = useApp(selectedPlanReturn)
   const models =useApp((s) => s.models[key]?.models)
@@ -223,8 +223,8 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const commandKey = selectedThreadId && AGENT_CAPABILITIES[selectedAgent].commandList
     ? slashCommandsKey(key, selectedThreadId) : null
   const nativeList = useSlashCommands((s) => commandKey ? s.lists[commandKey] : undefined)
-  const nativeCommands = useMemo(() => mergeSlashCommands(nativeList ?? [], skills?.map((skill) => skill.name)),
-    [nativeList, skills])
+  const nativeCommands = useMemo(() => mergeSlashCommands(selectedAgent, nativeList ?? [], skills?.map((skill) => skill.name)),
+    [selectedAgent, nativeList, skills])
   const refreshCommands = () => {
     if (commandKey && selectedThreadId && skillRpc && eventsConnected) {
       void useSlashCommands.getState().load(commandKey, selectedThreadId, skillRpc)
@@ -293,11 +293,16 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     ...(mcpRpc ? [{ icon: Plug, label: t('MCP 服务状态'), onClick: () => setMcpOpen(chatKey) }] : []),
   ]
   const latestReply = items.findLast((item) => item.kind === 'agent' && !item.streaming && item.text.trim())
+  const planBlocked = !eventsConnected || !session?.opened ? t('请先连接当前 Agent')
+    : untrusted ? t('项目未信任')
+    : !session.accessSupported ? t('当前电脑或目标服务版本暂不支持对话权限覆盖。')
+    : !selectedThreadId || !view ? t('请先打开对话')
+    : sending || compacting ? t('请先等待当前操作结束') : null
   const commandReason = (id: ChatCommandId) => {
     if (id === 'model' && !session?.opened) return t('请先连接当前 Agent')
     return chatCommandUnavailable(id, {
       agent: selectedAgent, thread: !!selectedThreadId, running, busy: sending || compacting || commandPending,
-      compactBlocked: compactionBlockedReason, hasReply: !!latestReply,
+      compactBlocked: compactionBlockedReason, hasReply: !!latestReply, planBlocked,
     })
   }
   const closeCommand = () => setCommandDialog(null)
@@ -336,11 +341,16 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
 
   function runCommand(id: ChatCommandId) {
     const blocked = commandReason(id)
-    if (blocked) { showCommandMessage(blocked); return }
+    if (blocked) { showCommandMessage(blocked); return false }
     setCommandFeedback(null)
     const state = useApp.getState()
     switch (id) {
       case 'new': void state.newThread(); return
+      case 'plan':
+        state.setAccessMode('plan')
+        if (selectedAccessMode(useApp.getState()) === 'plan') return true
+        showCommandMessage(t('无法进入计划模式'))
+        return false
       case 'resume': switchSession(); return
       case 'stop': void stopTurn(); return
       case 'refresh':
@@ -584,7 +594,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
       {mcpRpc && selectedThreadId && mcpOpen === chatKey && <McpStatusDialog key={chatKey} threadId={selectedThreadId}
         agent={selectedAgent} rpc={mcpRpc} onClose={() => setMcpOpen(null)} />}
       {activeCommand === 'help' && <Dialog title={t('对话命令')} onClose={closeCommand}>
-        <ul className="space-y-2">{chatCommands.filter(({ id }) => !MOBILE_HIDDEN_COMMANDS.includes(id)).map(({ id, name, description }) => (
+        <ul className="space-y-2">{chatCommandsForAgent(selectedAgent).filter(({ id }) => !MOBILE_HIDDEN_COMMANDS.includes(id)).map(({ id, name, description }) => (
           <li key={name}><span className="font-medium">/{name}</span> <span className="text-sm text-qn-muted">{commandReason(id) ?? description}</span></li>
         ))}</ul>
       </Dialog>}

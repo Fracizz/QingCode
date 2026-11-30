@@ -2,28 +2,36 @@ import { useEffect } from 'react'
 import { GitBranch } from 'lucide-react'
 import { Tip } from '../../components/primitives'
 import { aheadBehindBadge, aheadBehindText, branchLabel, repoKey } from './gitModel'
-import { useGit } from './gitStore'
+import { startGitPolling, useGit } from './gitStore'
 
 /** 状态栏/标题栏用的紧凑徽标：分支名 + ahead/behind，悬停显示完整文案。 */
 export function GitBranchBadge({ targetId, cwd }: { targetId: string; cwd: string }) {
   const key = repoKey(targetId, cwd)
   const status = useGit((s) => s.repos[key]?.status)
   const refresh = useGit((s) => s.refresh)
+  const hasRepo = Boolean(status)
 
   useEffect(() => {
     void refresh(targetId, cwd, false)
   }, [targetId, cwd, refresh])
 
-  const ahead = status?.ahead ?? 0
-  const behind = status?.behind ?? 0
-  const badge = aheadBehindBadge(ahead, behind)
+  useEffect(() => {
+    // 普通目录只探测一次，仓库与 Git 面板共用同一轮询。
+    if (hasRepo) return startGitPolling(targetId, cwd)
+  }, [hasRepo, targetId, cwd])
+
+  if (!status) return null
+  const { ahead, behind, upstream } = status
+  const branch = branchLabel(status.branch)
+  const badge = upstream && aheadBehindBadge(ahead, behind)
 
   return (
-    <Tip label={aheadBehindText(ahead, behind)}>
-      <span className="inline-flex max-w-52 items-center gap-1 text-ui-sm text-qn-muted">
-        <GitBranch size={13} className="shrink-0" />
-        <span className="truncate">{branchLabel(status?.branch ?? null)}</span>
-        {badge && <span className="shrink-0 font-mono text-ui-xs text-qn-accent">{badge}</span>}
+    <Tip label={upstream ? `${branch} · ${aheadBehindText(ahead, behind)}` : branch}>
+      <span className="inline-flex min-w-0 max-w-40 items-center gap-1 rounded-md bg-qn-fg/5 px-1.5 py-0.5 text-ui-xs text-qn-muted @max-[30rem]:max-w-28"
+        tabIndex={0}>
+        <GitBranch size={12} className="shrink-0" aria-hidden />
+        <span className="truncate font-mono">{branch}</span>
+        {badge && <span className="shrink-0 font-mono text-qn-accent">{badge}</span>}
       </span>
     </Tip>
   )

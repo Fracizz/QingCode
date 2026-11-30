@@ -30,7 +30,7 @@ export function ActivityDetails({ summary, summaryClassName, inline, afterChevro
   return (
     <details className="text-ui" onToggle={(event) => updateDetailsOpen(event, setExpanded)}>
       <summary className={cn(
-        'qn-message-activity min-h-7 cursor-pointer list-none items-center text-qn-muted hover:text-qn-text [&::-webkit-details-marker]:hidden',
+        'qn-message-activity min-h-7 list-none items-center text-qn-muted hover:text-qn-text [&::-webkit-details-marker]:hidden',
         inline ? 'inline-flex gap-1' : 'flex gap-2',
         summaryClassName,
       )}>

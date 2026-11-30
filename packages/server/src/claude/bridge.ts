@@ -26,7 +26,7 @@ import { ModelCache } from '../agentModelCache'
 import { parseClaudeSteer, sessionInfoToMeta, sessionMessagesToThread, type ClaudeSteerHistory } from './history'
 import { backgroundTaskList, rewindResponse, slashCommandList, type BackgroundTask, type RewindResponse } from './controls'
 import { HistoryPageCache } from '../historyPages'
-import { AgentRpcError } from '../agentRpcError'
+import { AgentRpcError, SCHEDULE_THREAD_BUSY, SCHEDULE_THREAD_BUSY_MESSAGE } from '../agentRpcError'
 import { emptyMapState, finishPendingItems, mapSdkMessage, nextTurnState } from './items'
 import { withdrawMessages } from './withdraw'
 import {
@@ -457,7 +457,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
         const session = await this.sessionFor(scope, threadId, cwd)
         // SDK 将输入 UUID 持久化到 SessionMessage.uuid，历史与实时回显因此可以共用同一个条目 ID。
         return this.startTurn(session, content, parseOverrides(params, session.settings), permissionMode,
-          clientMessageId(params.clientUserMessageId))
+          clientMessageId(params.clientUserMessageId), false, params.qingcodeScheduledContinuation === true)
       }
       case 'turn/steer': {
         const session = scope.sessions.get(scalarText(params.threadId))
@@ -736,13 +736,16 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     permissionMode: PermissionMode,
     clientId: string | null,
     compact = false,
+    scheduledContinuation = false,
   ): Promise<Json> {
+    if (scheduledContinuation && session.preparingTurn) throw new AgentRpcError(SCHEDULE_THREAD_BUSY, SCHEDULE_THREAD_BUSY_MESSAGE)
     if (session.preparingTurn) throw new AgentRpcError(-32602, '正在准备一轮对话，请稍后重试')
     if (session.rewinding) throw new AgentRpcError(-32602, '正在回滚文件，请稍后重试')
     const messageId = clientId ?? randomUUID()
     const userItem = userMessageContentItem(messageId, content.echo, clientId)
     // v2 规定追加输入到进行中的 turn 时忽略覆盖项，输入直接推入同一 query 的队列。
     const appendTo = (activeTurnId: string): Json => {
+      if (scheduledContinuation) throw new AgentRpcError(SCHEDULE_THREAD_BUSY, SCHEDULE_THREAD_BUSY_MESSAGE)
       if (compact || session.compaction) throw new AgentRpcError(-32602, '请先等待当前一轮结束')
       this.pushInput(session, content.blocks, messageId)
       session.queuedAppends.add(messageId)
@@ -831,10 +834,13 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     if (session.query && session.input) return
     const deps = this.requireDeps()
     const input = new AsyncQueue<SDKUserMessage>()
+    let loggedStderr = false
     const options: Options = {
       ...queryOverrides(settings),
       cwd: session.meta.cwd,
       includePartialMessages: true,
+      // 官方回显可在引导被取用时返回原 UUID，常规轮次的回复可能要等到 result 才带这个 UUID。
+      extraArgs: { 'replay-user-messages': null },
       promptSuggestions: AGENT_CAPABILITIES.claude.promptSuggestions && !session.meta.ephemeral,
       // SDK 省略 systemPrompt 时发送空系统提示，须显式选预设才能与用户终端里的 claude 行为一致。
       systemPrompt: { type: 'preset', preset: 'claude_code' },
@@ -860,7 +866,12 @@ export class ClaudeBridge extends JsonRpcAgentHost {
         // 官方环境变量（code.claude.com/docs/en/env-vars）：推送 session_state_changed，用于收尾自发轮次。
         CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1',
       },
-      stderr: (data: string) => this.hub.log(`claude stderr: ${redact(data)}`),
+      // stderr 可能包含环境变量或原始请求，只记一次固定摘要。
+      stderr: () => {
+        if (loggedStderr) return
+        loggedStderr = true
+        this.hub.log('claude 有诊断输出') // i18n-ignore: 仅进日志
+      },
       // 首次用 sessionId 固定 UUID；空闲关闭后用 resume 重新拉起，保留会话历史。
       ...(session.queryCreated
         ? { resume: session.meta.id }
@@ -930,8 +941,16 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       (record.type === 'assistant' || record.type === 'stream_event' || record.type === 'result')) {
       session.queuedTurnId = null
       if (session.pendingSteers.size > 0 || session.stoppedSteers.size > 0 || session.queuedAppends.size > 0) {
-        this.confirmSteers(session, record)
+        const ids = new Set(consumedIds(record))
+        for (const id of ids) session.queuedAppends.delete(id)
+        this.confirmSteers(session, ids)
+        this.interruptStoppedSteers(session, record, [...ids])
       }
+    } else if (record?.type === 'user' && record.isReplay === true && !record.parent_tool_use_id &&
+      typeof record.uuid === 'string' && session.turnId &&
+      session.pendingSteers.get(record.uuid)?.turnId === session.turnId && !session.stoppedSteers.has(record.uuid)) {
+      // 只提前确认并入本轮的引导。换轮和停止仍按回复携带的整批 UUID 处理。
+      this.confirmSteers(session, new Set([record.uuid]))
     }
     const backgroundTasks = record ? backgroundTaskList(record) : null
     if (backgroundTasks !== null) {
@@ -1029,10 +1048,9 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     return turnId
   }
 
-  private confirmSteers(session: BridgeSession, record: Json): void {
-    // SDK 用 UUID 确认实际处理了哪些输入，顺序沿用提交顺序。
-    const ids = new Set(consumedIds(record))
-    for (const id of ids) session.queuedAppends.delete(id)
+  private confirmSteers(session: BridgeSession, ids: ReadonlySet<string>): void {
+    if (ids.size === 0) return
+    // SDK 用 UUID 确认实际处理了哪些输入，批量确认时沿用提交顺序。
     const pendingCount = session.pendingSteers.size
     for (const [id, pending] of session.pendingSteers) {
       if (!ids.has(id)) continue
@@ -1056,7 +1074,6 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     if (!session.meta.ephemeral && session.pendingSteers.size < pendingCount) {
       this.steerHistory.write(session.meta.id, session.steerHistory, session.scope.directory)
     }
-    this.interruptStoppedSteers(session, record, [...ids])
   }
 
   /** 先撤回还没开始处理的消息再中断；撤不回的记下来，CLI 开始处理时二次中断。 */

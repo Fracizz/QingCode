@@ -56,7 +56,7 @@ export function BackgroundTasksPanel({ targetId, agent, threadId, contentWidthCl
             <li key={task.id} className="flex min-h-7 items-center gap-1.5 rounded-md bg-qn-elevated px-2">
               <LoadingIcon size={11} />
               <Badge>{backgroundTaskTypeLabel(task.type)}</Badge>
-              <span className="min-w-0 flex-1 truncate" title={task.description || task.id}>{task.description || task.id}</span>
+              <span className="min-w-0 flex-1 truncate" data-qn-tip={task.description || task.id}>{task.description || task.id}</span>
               <IconButton
                 label={t('停止任务 {name}', { name: task.description || task.id })}
                 size="sm"

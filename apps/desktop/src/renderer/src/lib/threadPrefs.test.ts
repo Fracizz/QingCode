@@ -32,6 +32,19 @@ describe('applyThreadPrefs', () => {
   it('没有偏好时原样返回', () => {
     expect(applyThreadPrefs([thread('a', 1)], undefined).map((t) => t.id)).toEqual(['a'])
   })
+
+  it('恢复项目内的手动顺序，新对话沿用默认位置且普通对话排在置顶之后', () => {
+    const prefs = parseThreadPrefs(JSON.stringify({ local: {
+      pinned: { 'codex:pin': 1 },
+      orderByProject: { project: ['claude:same', 'codex:same', 'codex:pin'], invalid: [0] },
+    } })).local
+    const rows = [thread('same', 3), thread('new', 4), thread('same', 2, 'claude'), thread('pin', 1)]
+    expect(prefs?.orderByProject?.invalid).toBeUndefined()
+    expect(applyThreadPrefs(rows, prefs, 'project').map(({ agent, id }) => `${agent}:${id}`))
+      .toEqual(['codex:pin', 'codex:new', 'claude:same', 'codex:same'])
+    expect(applyThreadPrefs(rows, prefs, 'other').map(({ agent, id }) => `${agent}:${id}`))
+      .toEqual(['codex:pin', 'codex:same', 'codex:new', 'claude:same'])
+  })
 })
 
 it('归档列表直接采用目标机返回的归档会话，并保留本地名称', () => {

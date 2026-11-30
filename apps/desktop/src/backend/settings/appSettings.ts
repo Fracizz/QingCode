@@ -1,4 +1,4 @@
-import { isGlobalAccessMode, mergeHiddenModels, sanitizeHiddenModels, sanitizeHiddenModelsPatch } from '@qn/codex-client'
+import { mergeHiddenModels, readGlobalAccessModes, sanitizeGlobalAccessModesPatch, sanitizeHiddenModels, sanitizeHiddenModelsPatch } from '@qn/codex-client'
 import type {
   AgentPrefs,
   AppSettings,
@@ -47,7 +47,7 @@ export function defaultAppSettings(): AppSettings {
       autoConnectLast: true,
       autoArchiveDays: 0,
       sessionPreviewCount: DEFAULT_SESSION_PREVIEW_COUNT,
-      globalAccessMode: 'default',
+      globalAccessModes: { codex: 'default', claude: 'default' },
       density: 'comfortable',
       theme: 'dark',
       ...DEFAULT_FONT_SIZES,
@@ -123,7 +123,7 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
       sessionPreviewCount: isSessionPreviewCount(general.sessionPreviewCount) ? general.sessionPreviewCount : defaults.general.sessionPreviewCount,
       density: isSettingsDensity(general.density) ? general.density : defaults.general.density,
       theme: isSettingsTheme(general.theme) ? general.theme : defaults.general.theme,
-      globalAccessMode: isGlobalAccessMode(general.globalAccessMode) ? general.globalAccessMode : defaults.general.globalAccessMode,
+      globalAccessModes: readGlobalAccessModes(general.globalAccessModes, general.globalAccessMode) ?? defaults.general.globalAccessModes,
       ...resolveFontSizes(general),
       ...hiddenModelsField(sanitizeHiddenModels(general.hiddenModels)),
     },
@@ -142,12 +142,13 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
   const root = isRecord(raw) ? raw : {}
   const patch: AppSettingsPatch = {}
   const general = isRecord(root.general) ? root.general : {}
-  const nextGeneral: Partial<AppSettings['general']> = sanitizeFontSizes(general)
+  const nextGeneral: NonNullable<AppSettingsPatch['general']> = sanitizeFontSizes(general)
   if (isSettingsSendKey(general.sendKey)) nextGeneral.sendKey = general.sendKey
   if (typeof general.autoConnectLast === 'boolean') nextGeneral.autoConnectLast = general.autoConnectLast
   if (isAutoArchiveDays(general.autoArchiveDays)) nextGeneral.autoArchiveDays = general.autoArchiveDays
   if (isSessionPreviewCount(general.sessionPreviewCount)) nextGeneral.sessionPreviewCount = general.sessionPreviewCount
-  if (isGlobalAccessMode(general.globalAccessMode)) nextGeneral.globalAccessMode = general.globalAccessMode
+  const globalAccessModes = sanitizeGlobalAccessModesPatch(general.globalAccessModes)
+  if (globalAccessModes) nextGeneral.globalAccessModes = globalAccessModes
   if (isSettingsDensity(general.density)) nextGeneral.density = general.density
   if (isSettingsTheme(general.theme)) nextGeneral.theme = general.theme
   // 补丁里出现的 Agent 整份替换，空数组表示清空。
@@ -195,7 +196,10 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
 export function mergeAppSettings(current: AppSettings, patch: AppSettingsPatch): AppSettings {
   const base = sanitizeAppSettings(current)
   const delta = sanitizeSettingsPatch(patch)
-  const general = { ...base.general, ...(delta.general ?? {}) }
+  const general = {
+    ...base.general, ...delta.general,
+    globalAccessModes: { ...base.general.globalAccessModes, ...delta.general?.globalAccessModes },
+  }
   // hiddenModels 按 Agent 合并，而不是整张表覆盖。
   general.hiddenModels = mergeHiddenModels(base.general.hiddenModels, delta.general?.hiddenModels)
   const agents = emptyAgentMap()

@@ -1,6 +1,6 @@
 import {
   addOptimisticUser, applyNotification, confirmedModelConfig, dropOptimisticUsers, inheritedModelPrefs,
-  interruptTurn, loadRecentThreadHistory, noteTurnConfig, openThreadHistory, sendInput, sentModelPrefs,
+  interruptTurn, linkOptimisticUserToTurn, loadRecentThreadHistory, noteTurnConfig, openThreadHistory, sendInput, sentModelPrefs,
   t, turnModelNote, type TurnOverrides, type UserInput,
 } from '@qn/codex-client'
 import { sessionKey } from '../lib/agents'
@@ -74,7 +74,7 @@ export function createCodexTurns({ get }: CodexStore, {
       const mode = isCwdUntrusted(session.targetId, threadCwd(get(), session.targetId, session.agent, threadId))
         ? 'default'
         : getAccessMode(get().access, { targetId: session.targetId, agent: session.agent, threadId },
-          useSettings.getState().settings.general.globalAccessMode)
+          useSettings.getState().settings.general.globalAccessModes)
       const access = turnAccessOverride(session.agent, mode)
       if (access && session.openedConfig?.accessModes !== true) {
         throw new Error(t('目标服务暂不支持当前访问模式，请升级目标服务后重试'))
@@ -113,6 +113,11 @@ export function createCodexTurns({ get }: CodexStore, {
           pausePending({ targetId: session.targetId, agent: session.agent, threadId }, t('上一轮未完成，队列已暂停'), true)
         }
       }
+      patchSession(session.key, (value) => {
+        if (value.rpc !== session.rpc) return value
+        const state = linkOptimisticUserToTurn(value.state, threadId, turn.id, clientUserMessageId)
+        return state === value.state ? value : { ...value, state }
+      })
       return turn.id
     } finally {
       unsubscribe()

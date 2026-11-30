@@ -47,7 +47,7 @@ function markdownComponents(streaming: boolean, context: LinkContext | null): Co
     code: ({ className, children }) => {
       const text = typeof children === 'string' ? children : null
       return (
-        <code className={`rounded-md bg-qn-fg/[0.07] px-1.5 py-0.5 font-mono text-[0.86em] ${className ?? ''}`}>
+        <code className={`qn-inline-code ${className ?? ''}`}>
           {text !== null && context && !streaming ? (
             <PathText text={text} targetId={context.targetId} cwd={context.cwd} />
           ) : (

@@ -135,7 +135,7 @@ export function MainHeader({ subagents }: { subagents?: ReactNode }) {
         </>
       )}
       {project && (
-        <span className="hidden max-w-[16rem] shrink-0 items-center gap-1 truncate text-ui text-qn-dim @min-[32rem]:flex" title={project.path}>
+        <span className="hidden max-w-[16rem] shrink-0 items-center gap-1 truncate text-ui text-qn-dim @min-[32rem]:flex" data-qn-tip={project.path}>
           <FolderGit2 size={13} /> {project.name}
         </span>
       )}

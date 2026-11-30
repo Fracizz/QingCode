@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { UserInput } from '@qn/codex-client'
+import { appendImageNote, type UserInput } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
 import { currentSideChat, pendingSendKey, useCodex } from './codex'
 import { prefsFor, useModels } from './models'
@@ -104,19 +104,21 @@ describe('排队消息操作', () => {
 
   it('编辑期间暂停自动发送，保存后替换正文并保留附件', async () => {
     const image = { type: 'image', url: 'data:image/png;base64,AA==' } as const
-    await useCodex.getState().send('原文', { ...chat, input: [{ type: 'text', text: '原文', text_elements: [] }, image] })
+    const original = appendImageNote('原文 [image.png]', ['image.png'])
+    const edited = appendImageNote('新文 [image.png]', ['image.png'])
+    await useCodex.getState().send(original, { ...chat, input: [{ type: 'text', text: original, text_elements: [] }, image] })
     const id = pending()[0]!.id
     const release = useCodex.getState().holdPendingSend(chat, id)!
     expect(release).toBeTypeOf('function')
     notifyTurn('turn/completed', 'active', 'completed')
     await Promise.resolve()
     expect(methods()).toEqual([])
-    expect(useCodex.getState().editPendingSend(chat, id, '新文')).toBe(true)
-    expect(pending()[0]).toMatchObject({ text: '新文', input: [{ type: 'text', text: '新文' }, image] })
+    expect(useCodex.getState().editPendingSend(chat, id, '新文 [image.png]')).toBe(true)
+    expect(pending()[0]).toMatchObject({ text: edited, input: [{ type: 'text', text: edited }, image] })
     release()
     await vi.waitFor(() => expect(pending()).toEqual([]))
     expect(methods()).toEqual(['turn/start'])
-    expect(calls()[0]?.params.input).toMatchObject([{ type: 'text', text: '新文' }, image])
+    expect(calls()[0]?.params.input).toMatchObject([{ type: 'text', text: edited }, image])
   })
 
   it('新会话开始：在新会话发送并切换过去', async () => {

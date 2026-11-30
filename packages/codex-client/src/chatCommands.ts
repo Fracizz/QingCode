@@ -1,5 +1,6 @@
 import { AGENT_CAPABILITIES } from '../../protocol/src/agents'
 import { t } from '../../protocol/src/i18n'
+import type { AgentKind } from '../../protocol/src/messages'
 
 export const chatCommands = [
   { id: 'help', name: 'help', description: t('查看可用命令') },
@@ -15,6 +16,7 @@ export const chatCommands = [
   { id: 'context', name: 'context', description: t('查看上下文或最近一轮用量') },
   { id: 'model', name: 'model', description: t('选择模型和推理强度') },
   { id: 'permissions', name: 'permissions', description: t('查看对话访问权限') },
+  { id: 'plan', name: 'plan', description: t('进入计划模式') },
   { id: 'copy', name: 'copy', description: t('复制最近一条回复') },
   { id: 'diff', name: 'diff', description: t('查看项目的 Git 差异') },
   { id: 'rename', name: 'rename', description: t('重命名当前对话') },
@@ -25,28 +27,42 @@ export const chatCommands = [
 export type ChatCommand = (typeof chatCommands)[number]
 export type ChatCommandId = ChatCommand['id']
 
+export function chatCommandsForAgent(agent: AgentKind): readonly ChatCommand[] {
+  const capabilities = AGENT_CAPABILITIES[agent]
+  // 有原生命令列表的 Agent 可以自行提供 /plan，例如 pi 的扩展。
+  return capabilities.planMode || !capabilities.commandList ? chatCommands
+    : chatCommands.filter(({ id }) => id !== 'plan')
+}
+
 /** 原生命令名可含 `: . _`（如 `skill:名称`、`插件:命令`）；带第二个 `/` 的路径仍不算。 */
 export function chatCommandQuery(text: string): string | undefined {
   return /^\s*\/([\p{L}\p{N}_.:-]*)$/u.exec(text)?.[1]?.toLowerCase()
 }
 
-export function exactChatCommand(text: string): ChatCommand | undefined {
-  const name = chatCommandQuery(text.trim())
-  return chatCommands.find((command) => command.name === (name === '' ? 'help' : name))
+export function planCommandTask(text: string): string | undefined {
+  const match = /^\/plan(?:\s+([\s\S]*))?$/i.exec(text.trim())
+  return match ? match[1] ?? '' : undefined
 }
 
-export function matchingChatCommands(query: string): ChatCommand[] {
-  const matches = chatCommands.filter(({ name, description }) => name.includes(query) || description.toLowerCase().includes(query))
+export function exactChatCommand(text: string, agent: AgentKind): ChatCommand | undefined {
+  const name = chatCommandQuery(text.trim())
+  return chatCommandsForAgent(agent).find((command) => command.name === (name === '' ? 'help' : name) ||
+    (command.id === 'plan' && planCommandTask(text) !== undefined))
+}
+
+export function matchingChatCommands(query: string, agent: AgentKind): ChatCommand[] {
+  const matches = chatCommandsForAgent(agent).filter(({ name, description }) => name.includes(query) || description.toLowerCase().includes(query))
   return query ? matches.sort((a, b) => Number(b.name.startsWith(query)) - Number(a.name.startsWith(query))) : matches
 }
 
 export function chatCommandUnavailable(id: ChatCommandId, state: {
-  agent: 'codex' | 'claude' | 'pi'
+  agent: AgentKind
   thread: boolean
   running: boolean
   busy: boolean
   compactBlocked: string | null
   hasReply: boolean
+  planBlocked?: string | null
 }): string | null {
   if (id === 'stop') {
     return state.running ? null : t('当前没有运行中的轮次')
@@ -54,6 +70,7 @@ export function chatCommandUnavailable(id: ChatCommandId, state: {
   if (id === 'status' && state.agent === 'pi') return t('pi 暂无账号额度数据')
   if (id === 'fork' && !AGENT_CAPABILITIES[state.agent].fork) return t('当前对话不支持创建分支')
   if (id === 'compact') return state.compactBlocked
+  if (id === 'plan') return AGENT_CAPABILITIES[state.agent].planMode ? state.planBlocked ?? null : t('当前 Agent 不支持计划模式')
   if (id === 'copy' && !state.hasReply) return t('当前没有可复制的回复')
   if (id === 'archive' || id === 'rename' || id === 'fork') {
     if (!state.thread) return t('请先打开对话')

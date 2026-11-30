@@ -2,6 +2,7 @@ export { PROTOCOL_VERSION, MAX_FRAME_BYTES } from './constants'
 export { FrameError, encodeFrame, FrameDecoder } from './frame'
 
 export { classifyJsonRpc, isJsonRpcRequest, isJsonRpcNotification, isJsonRpcResponse } from './jsonrpc'
+export { agentInteractionFields, isRemoteAgentEvent, remoteAgentReply } from './remoteAgent'
 export type {
   JsonRpcId,
   JsonRpcRequest,

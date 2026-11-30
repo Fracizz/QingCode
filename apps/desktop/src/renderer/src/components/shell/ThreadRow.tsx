@@ -11,6 +11,7 @@ import {
   Eye,
   EyeOff,
   GitBranch,
+  GripVertical,
   MessageSquare,
   Pencil,
   Pin,
@@ -28,6 +29,7 @@ import { useThreadPrefs } from '../../store/threadPrefs'
 import { markThreadUnread } from '../../store/unreadSync'
 import { AgentIcon } from '../AgentIcon'
 import { LoadingIcon } from '../LoadingIcon'
+import type { SidebarSortProps } from './useSidebarSort'
 import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator, floatSurface, menuItemClass, MenuItemContent, Tip } from '../primitives'
 import { IconButton, Modal } from '../ui'
 
@@ -86,7 +88,7 @@ function useMinuteNow(): number {
   return useSyncExternalStore(subscribeMinute, () => minuteNow)
 }
 
-function ThreadPreview({ thread, statusLabel }: { thread: ThreadSummary; statusLabel: string }) {
+function ThreadPreview({ thread, statusLabel, sortable }: { thread: ThreadSummary; statusLabel: string; sortable: boolean }) {
   const preview = threadPreviewText(thread)
 
   return (
@@ -101,6 +103,7 @@ function ThreadPreview({ thread, statusLabel }: { thread: ThreadSummary; statusL
         <span>{statusLabel}</span>
         {thread.updatedAt > 0 && <span className="ml-auto">{t('更新于 {time}', { time: formatTime(thread.updatedAt) })}</span>}
       </span>
+      {sortable && <span className="mt-1 block text-qn-muted">{t('拖动排序，或按 Alt+↑ / Alt+↓ 移动')}</span>}
     </>
   )
 }
@@ -144,11 +147,13 @@ export const ThreadRow = memo(function ThreadRow({
   targetId,
   current,
   onActivate,
+  sortProps,
 }: {
   thread: ThreadSummary
   targetId: string
   current: boolean
   onActivate: () => void
+  sortProps?: SidebarSortProps
 }) {
   const openThread = useCodex((s) => s.openThread)
   const opening = useCodex(({ openingThread }) => openingThread?.targetId === targetId
@@ -245,7 +250,7 @@ export const ThreadRow = memo(function ThreadRow({
         <ContextMenu.Trigger asChild>
           <div
             className={`group flex min-h-8 w-full cursor-default items-center gap-(--qn-tree-row-inset) rounded-lg pl-(--qn-tree-row-inset) pr-2 text-[length:var(--qn-session-font-size)] leading-tight data-[state=open]:bg-qn-hover ${
-              current ? 'bg-qn-nav-selected font-semibold text-qn-text' : 'text-qn-text/80 hover:bg-qn-hover hover:text-qn-text'
+              current ? 'bg-qn-nav-selected text-qn-text' : 'text-qn-text/80 hover:bg-qn-hover hover:text-qn-text'
             }`}
             onClick={(event) => {
               if (event.currentTarget.contains(event.target as Node)) open()
@@ -253,7 +258,7 @@ export const ThreadRow = memo(function ThreadRow({
           >
             <ThreadStatusIcon status={opening ? 'opening' : status} label={statusLabel} />
             <Tip
-              label={<ThreadPreview thread={thread} statusLabel={statusLabel} />}
+              label={<ThreadPreview thread={thread} statusLabel={statusLabel} sortable={Boolean(sortProps)} />}
               side="right"
               align="start"
               className="w-80 max-w-[calc(100vw-16px)] rounded-xl px-3 py-2.5"
@@ -262,13 +267,24 @@ export const ThreadRow = memo(function ThreadRow({
                 type="button"
                 aria-busy={opening}
                 aria-current={current ? 'true' : undefined}
-                className="flex min-w-0 flex-1 cursor-default items-center gap-2 self-stretch rounded-lg py-px text-left outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-qn-outline-hover"
+                aria-keyshortcuts={sortProps ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
+                draggable={Boolean(sortProps)}
+                className={cn('flex min-w-0 flex-1 items-center gap-2 self-stretch rounded-lg py-px text-left outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-qn-outline-hover',
+                  sortProps ? 'cursor-grab' : 'cursor-default')}
+                onDragStart={sortProps?.onDragStart}
+                onDragEnd={sortProps?.onDragEnd}
                 onKeyDown={(event) => {
                   if (event.key === 'F2') beginRename()
+                  else sortProps?.onKeyDown?.(event)
                 }}
               >
                 <span className={cn('min-w-0 flex-1 truncate', unread && 'text-qn-text')}>{thread.title}</span>
                 {pinned && <Pin size={11} className="shrink-0 text-qn-dim" aria-label={t('已置顶')} />}
+                {sortProps && (
+                  <span className="hidden shrink-0 text-qn-muted group-hover:block group-has-focus-visible:block">
+                    <GripVertical size={14} aria-hidden />
+                  </span>
+                )}
               </button>
             </Tip>
             {showActions && (

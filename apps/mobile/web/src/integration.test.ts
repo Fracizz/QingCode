@@ -463,7 +463,7 @@ describe('模拟网关全链路', () => {
     }))
     await vi.waitFor(() => expect(state().sessions['codex:local']?.state.threads[threadId!]?.status).toBe('idle'))
     port.setGlobalAccessMode('auto')
-    await vi.waitFor(() => expect(state().agentSettings?.globalAccessMode).toBe('auto'))
+    await vi.waitFor(() => expect(state().agentSettings?.globalAccessModes).toEqual({ codex: 'auto', claude: 'auto' }))
     expect(selectedAccessMode(state())).toBe('default')
     await expect(state().send('继续使用 Agent 默认权限')).resolves.toBe(true)
     expect(accessRpc).toHaveBeenCalledWith(edited, 'mobile.turn.start', expect.objectContaining({
@@ -489,6 +489,18 @@ describe('模拟网关全链路', () => {
     await state().loadAgentSettings()
     await state().openThread(claudeThread!, 'claude')
     expect(selectedAccessMode(state())).toBe('auto')
+    port.setGlobalAccessMode({ codex: 'auto', claude: 'default' })
+    await vi.waitFor(() => expect(state().agentSettings?.globalAccessModes).toEqual({ codex: 'auto', claude: 'default' }))
+    expect(selectedAccessMode(state())).toBe('default')
+    await expect(state().send('Claude 使用自己的默认权限')).resolves.toBe(true)
+    expect(accessRpc).toHaveBeenCalledWith(edited, 'mobile.turn.start', expect.objectContaining({
+      targetId: 'local', agent: 'claude', inheritAccess: true, accessMode: 'default',
+    }))
+    expect(port.lastTurnParams).not.toHaveProperty('claudePermissionMode')
+    await vi.waitFor(() => expect(state().sessions['claude:local']?.state.threads[claudeThread!]?.status).toBe('idle'))
+    await state().openThread(threadId!, 'codex')
+    expect(selectedAccessMode(state())).toBe('auto')
+    await state().openThread(claudeThread!, 'claude')
     accessRpc.mockRestore()
 
     // 只读查看：文本分段续读、行号定位，差异只显示改动卡片自带的 diff，不读 Git。

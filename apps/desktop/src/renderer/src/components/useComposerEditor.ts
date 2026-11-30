@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState,
   type ClipboardEvent, type DragEvent, type KeyboardEvent, type RefObject, type TextareaHTMLAttributes } from 'react'
 import { AGENT_CAPABILITIES, alternateSendMode, attachmentTextPattern, exactChatCommand, hasSkillToken, insertSkillToken,
-  isSlashDraft, runningSendMode, splitComposerTokens, t, takeSkillTokens } from '@qn/codex-client'
-import { syncComposerMirror } from '@qn/codex-client/browser/composer-mirror'
+  isSlashDraft, planCommandTask, runningSendMode, splitComposerTokens, t, takeSkillTokens } from '@qn/codex-client'
+import { syncComposerMirror, type ComposerComposition } from '@qn/codex-client/browser/composer-mirror'
 import type { AgentKind } from '../../../shared/backendApi'
 import { consumeSlashToken, filterSlashItems, imagePlaceholder, insertImagePlaceholders, slashToken,
   type Attachment, type SkillRef, type SlashItem } from '../lib/attachments'
@@ -47,15 +47,17 @@ export type SlashProps = {
   /** 发送时也识别当前项目里已加载的技能。 */
   knownSkills: readonly SkillRef[]
   onSkillsChange: (skills: SkillRef[]) => void
-  onCommand: (id: string) => void
+  onCommand: (id: string) => boolean | void
   /** 菜单每次打开时调用，用于刷新随会话变化的原生命令。 */
   onOpen?: () => void
 }
 
+export type QueuedEditActions = { id: number; canSave: boolean; save: () => void; cancel: () => void }
+
 export function useComposerEditor({
   value, onChange, onSend, agent, running, sending, compacting, compactionStarting, steerBlocked, disabled, compact,
   targetId, root, inPlanMode, annotationCount, onProjectQuote, fontSize, contentWidthClassName,
-  attach, slash, shortcuts, promptSuggestion, suggestionBoundaryRef,
+  attach, slash, shortcuts, promptSuggestion, suggestionBoundaryRef, queuedEdit,
 }: {
   value: string
   onChange: (value: string) => void
@@ -80,14 +82,16 @@ export function useComposerEditor({
   shortcuts?: { entries: readonly ComposerShortcut[]; sendBlocked: boolean; queued: boolean }
   promptSuggestion?: string
   suggestionBoundaryRef: RefObject<HTMLDivElement | null>
+  queuedEdit?: QueuedEditActions
 }) {
   const sendKey = useSetting((settings) => settings.general.sendKey)
-  const composing = useRef(false)
+  const composing = useRef<ComposerComposition | null>(null)
   const areaRef = useRef<HTMLTextAreaElement>(null)
   const hasFocusedArea = useRef(false)
   const submittingShortcut = useRef<string | null>(null)
   const [pendingShortcutId, setPendingShortcutId] = useState<string | null>(null)
   const mirrorRef = useRef<HTMLDivElement>(null)
+  const syncMirror = (area: HTMLTextAreaElement) => syncComposerMirror(area, mirrorRef.current, composing.current)
   const suggestionAnchorRef = useRef<HTMLDivElement>(null)
   const [caret, setCaret] = useState(0)
   const [dismissed, setDismissed] = useState(false)
@@ -106,6 +110,22 @@ export function useComposerEditor({
   ]), [value, imageTextPattern, slash?.skills, slash?.knownSkills])
   const highlightTokens = tokenParts.some((part) => part.kind !== 'text')
   const pendingCaret = useRef<number | null>(null)
+  const queuedEditId = queuedEdit?.id
+  const wasEditing = useRef(false)
+  const draftSelection = useRef<{ start: number; end: number } | null>(null)
+
+  useLayoutEffect(() => {
+    const editing = queuedEditId !== undefined
+    const area = areaRef.current
+    if (area && (editing || wasEditing.current)) {
+      const selection = editing ? null : draftSelection.current
+      area.focus()
+      area.setSelectionRange(selection?.start ?? area.value.length, selection?.end ?? area.value.length)
+      setCaret(area.selectionStart)
+      setDismissed(true)
+    }
+    wasEditing.current = editing
+  }, [queuedEditId])
 
   useLayoutEffect(() => {
     if (compact || disabled || !targetId || !root) return
@@ -138,8 +158,8 @@ export function useComposerEditor({
   }, [value, contentWidthClassName, fontSize])
 
   useLayoutEffect(() => {
-    if (areaRef.current) syncComposerMirror(areaRef.current, mirrorRef.current)
-  }, [tokenParts, contentWidthClassName, fontSize])
+    if (areaRef.current) syncMirror(areaRef.current)
+  }, [tokenParts, contentWidthClassName, fontSize, imeActive])
 
   useLayoutEffect(() => {
     const area = areaRef.current
@@ -151,7 +171,7 @@ export function useComposerEditor({
         width = area.offsetWidth
         fitTextarea(area)
       }
-      syncComposerMirror(area, mirrorRef.current)
+      syncMirror(area)
     })
     observer.observe(area)
     return () => observer.disconnect()
@@ -249,8 +269,12 @@ export function useComposerEditor({
   }
 
   const submit = (mode: SendMode = running ? defaultMode : 'queue') => {
-    const command = slash && exactChatCommand(value)
+    const command = slash && exactChatCommand(value, agent)
     if (slash && command && !disabled && !composing.current) {
+      if (command.id === 'plan') {
+        if (slash.onCommand(command.name)) onChange(planCommandTask(value) ?? '')
+        return
+      }
       onChange('')
       slash.onCommand(command.name)
       return
@@ -261,7 +285,7 @@ export function useComposerEditor({
 
   const shortcutAction = (shortcut: ComposerShortcut): ShortcutAction => {
     if (!shortcut.send || value || hasDraft || slash?.skills.length || sending || blocked || shortcuts?.sendBlocked ||
-      pendingShortcutId || (slash && exactChatCommand(shortcut.text))) return 'fill'
+      pendingShortcutId || (slash && exactChatCommand(shortcut.text, agent))) return 'fill'
     return busy || shortcuts?.queued ? 'queue' : 'send'
   }
 
@@ -309,11 +333,12 @@ export function useComposerEditor({
       onChange(next.text)
       setCaret(next.caret)
     } else {
+      if (item.id === 'plan' && !slash.onCommand(item.id)) return
       // 命令只去掉当前这个 "/片段"，其余正文原样保留。
       const nextValue = consumeSlashToken(value, caret)
       onChange(nextValue)
       setCaret(nextValue.length)
-      slash.onCommand(item.id)
+      if (item.id !== 'plan') slash.onCommand(item.id)
     }
     areaRef.current?.focus()
   }
@@ -330,13 +355,19 @@ export function useComposerEditor({
   // 输入法组合被意外打断时可能收不到 compositionend，遇到明确不在组合中的事件就复位。
   const endComposition = () => {
     if (!composing.current) return
-    composing.current = false
+    composing.current = null
     setImeActive(false)
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (!event.nativeEvent.isComposing && event.keyCode !== 229) endComposition()
-    if (event.nativeEvent.isComposing || composing.current) return
+    if (event.nativeEvent.isComposing || composing.current || (queuedEdit && event.keyCode === 229)) return
+    if (queuedEdit && event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey) {
+      event.preventDefault()
+      event.stopPropagation()
+      if (queuedEdit.canSave && !event.repeat) queuedEdit.save()
+      return
+    }
     if (imageTextPattern && (event.key === 'Backspace' || event.key === 'Delete')) {
       const area = event.currentTarget
       let { selectionStart: start, selectionEnd: end } = area
@@ -397,6 +428,14 @@ export function useComposerEditor({
     if (suggestedText && event.key === 'Tab' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
       event.preventDefault()
       if (!event.repeat) acceptPromptSuggestion()
+      return
+    }
+    if (queuedEdit) {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        queuedEdit.cancel()
+      }
       return
     }
     if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
@@ -472,8 +511,9 @@ export function useComposerEditor({
   const syncCaret = () => {
     const area = areaRef.current
     if (!area) return
+    if (!queuedEdit) draftSelection.current = { start: area.selectionStart, end: area.selectionEnd }
     setCaret(area.selectionStart)
-    syncComposerMirror(area, mirrorRef.current)
+    syncMirror(area)
   }
 
   const textareaHandlers: TextareaHTMLAttributes<HTMLTextAreaElement> = {
@@ -486,7 +526,7 @@ export function useComposerEditor({
     onSelect: syncCaret,
     onFocus: (event) => {
       hasFocusedArea.current = true
-      syncComposerMirror(event.currentTarget, mirrorRef.current)
+      syncMirror(event.currentTarget)
     },
     onScroll: (event) => {
       if (mirrorRef.current) mirrorRef.current.scrollTop = event.currentTarget.scrollTop
@@ -495,18 +535,22 @@ export function useComposerEditor({
     onCut,
     onPaste,
     onDrop,
-    onCompositionStart: () => {
-      composing.current = true
+    onCompositionStart: ({ currentTarget }) => {
+      composing.current = { start: currentTarget.selectionStart, end: currentTarget.selectionEnd }
       setImeActive(true)
     },
+    onCompositionUpdate: ({ data }) => {
+      if (composing.current) composing.current.end = composing.current.start + data.length
+    },
     onCompositionEnd: () => {
-      composing.current = false
-      setImeActive(false)
+      endComposition()
       syncCaret()
     },
     onBlur: (event) => {
       endComposition()
-      syncComposerMirror(event.currentTarget, mirrorRef.current)
+      const area = event.currentTarget
+      if (!queuedEdit) draftSelection.current = { start: area.selectionStart, end: area.selectionEnd }
+      syncMirror(area)
     },
   }
 
