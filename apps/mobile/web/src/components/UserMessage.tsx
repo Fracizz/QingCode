@@ -97,12 +97,20 @@ export function UserMessage({ item, onQuote, onResend, resendNote, continueActio
         </div>}
         {hasBody && <div className={`whitespace-pre-wrap break-words${long && !expanded ? ' line-clamp-8' : ''}`}>
           {bodyParts.map(({ kind, text }, index) => {
-            if (kind === 'skill') return <code key={index} className="qn-user-skill">{text}</code>
+            if (kind === 'skill') {
+              const name = text.slice(1)
+              const skill = attachments.find((entry) => entry.type === 'skill' && entry.name === name)
+              const path = (skill?.type === 'skill' && skill.path) || fileActions?.skillPath?.(name)
+              return fileActions && path
+                ? <button key={index} type="button" className="qn-user-skill" aria-label={`${t('查看技能')} ${name}`}
+                    onClick={() => fileActions.openFile({ path })}>{text}</button>
+                : <code key={index} className="qn-user-skill">{text}</code>
+            }
             const link = kind === 'attachment' ? attachmentLinks.get(text) : undefined
             if (link) {
               const displayName = imagePlaceholder(link.name)
               const tooltip = displayName === text ? undefined : link.name
-              const label = link.Icon === ImageIcon ? displayName : <><link.Icon aria-hidden />{displayName}</>
+              const label = <><link.Icon className="qn-reference-icon" aria-hidden />{displayName}</>
               return link.open ? (
                 <button key={index} type="button" className="qn-user-attachment" title={tooltip}
                   aria-label={link.Icon === ImageIcon ? t('查看图片：{alt}', { alt: link.name }) : `${t('打开附件')} ${link.name}`}

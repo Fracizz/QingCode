@@ -12,7 +12,7 @@ import { useSetting } from '../features/settings/settingsStore'
 import { applyMention, imageSendBlock, mentionToken, useMentionSearch, type ImageSupport, type MentionCandidate } from '../features/composer'
 import { appendProjectMention } from '../features/composer/mentions'
 import { readDraftClipboard, writeDraftClipboard, type DraftClipboardAttachment } from '../features/composer/draftClipboard'
-import { receiveProjectMentions } from '../features/composer/projectMention'
+import { appendProjectFileReference, receiveProjectMentions } from '../features/composer/projectMention'
 import type { ShortcutAction } from '../features/composer/ComposerShortcutBar'
 import type { ComposerShortcut } from '../features/composer/shortcuts'
 import type { SendMode } from '../store/codex'
@@ -50,7 +50,7 @@ export type QueuedEditActions = { id: number; canSave: boolean; save: () => void
 
 export function useComposerEditor({
   value, onChange, onSend, agent, running, sending, compacting, compactionStarting, steerBlocked, disabled, compact,
-  targetId, root, inPlanMode, annotationCount, onProjectQuote, fontSize, fontFamily,
+  targetId, root, inPlanMode, annotationCount, onProjectQuote, onQueuedEditFileReference, fontSize, fontFamily,
   attach, slash, shortcuts, promptSuggestion, suggestionBoundaryRef, queuedEdit,
 }: {
   value: string
@@ -69,6 +69,7 @@ export function useComposerEditor({
   inPlanMode: boolean
   annotationCount: number
   onProjectQuote?: (quote: string) => void
+  onQueuedEditFileReference?: (reference: string) => void
   fontSize: number
   fontFamily: string
   attach?: AttachmentProps
@@ -127,26 +128,34 @@ export function useComposerEditor({
 
   useLayoutEffect(() => {
     if (compact || disabled || !targetId || !root) return
-    return receiveProjectMentions(targetId, root,
-      (relative) => {
-        const next = appendProjectMention(value, relative)
-        pendingCaret.current = next.length
-        setCaret(next.length)
-        useDock.getState().setView('chat')
-        onChange(next)
-      },
-      onProjectQuote && ((quote) => {
+    const append = (next: string) => {
+      pendingCaret.current = next.length
+      setCaret(next.length)
+      useDock.getState().setView('chat')
+      onChange(next)
+    }
+    return receiveProjectMentions(targetId, root, {
+      mention: (relative) => append(appendProjectMention(value, relative)),
+      quote: onProjectQuote && ((quote) => {
         onProjectQuote(quote)
         useDock.getState().setView('chat')
         requestAnimationFrame(() => areaRef.current?.focus())
       }),
-    )
-  }, [compact, disabled, targetId, root, value, onChange, onProjectQuote])
+      fileReference: (reference) => {
+        if (onQueuedEditFileReference) {
+          onQueuedEditFileReference(reference)
+          requestAnimationFrame(() => areaRef.current?.focus())
+        } else {
+          append(appendProjectFileReference(value, reference))
+        }
+      },
+    })
+  }, [compact, disabled, targetId, root, value, onChange, onProjectQuote, onQueuedEditFileReference])
 
   useLayoutEffect(() => {
     const area = areaRef.current
     if (!area) return
-    // 插入 `@路径` 后把光标放到插入内容之后（受控 textarea 改值后光标会跳到末尾）。
+    // 从文件面板添加引用时，切回对话后把光标放到新内容之后。
     if (pendingCaret.current !== null) {
       area.focus()
       area.setSelectionRange(pendingCaret.current, pendingCaret.current)

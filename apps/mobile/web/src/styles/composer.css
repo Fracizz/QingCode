@@ -161,12 +161,12 @@
 
 .qn-composer .qn-textarea:disabled + .qn-composer-mirror { opacity: 0.6; }
 
-.qn-composer-image-reference {
+.qn-composer-mirror [role="button"] {
   cursor: default;
   pointer-events: auto;
 }
 
-.qn-composer-image-reference:focus-visible {
+.qn-composer-mirror [role="button"]:focus-visible {
   outline: 2px solid var(--color-qn-outline-hover);
 }
 

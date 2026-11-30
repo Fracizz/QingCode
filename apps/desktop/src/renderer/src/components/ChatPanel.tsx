@@ -8,6 +8,7 @@ import { AGENT_CAPABILITIES, availablePromptSuggestion, branchPoint, collectSuba
 import { sideChatExcerpt } from '../lib/annotations'
 import { agentLabel, sessionKey } from '../lib/agents'
 import { getAccessMode } from '../features/access/accessModel'
+import { appendProjectFileReference } from '../features/composer/projectMention'
 import { useCwdUntrusted } from '../store/projectTrust'
 import { useComposerShortcuts } from '../features/composer/shortcuts'
 import { GitBranchBadge } from '../features/git'
@@ -384,6 +385,10 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
         agent={currentAgent}
         annotationCount={editing ? 0 : annotations.length}
         onProjectQuote={editing ? undefined : (quote) => addAnnotation(quote, '')}
+        onQueuedEditFileReference={editing ? (reference) => {
+          setDraft(appendProjectFileReference(draft, reference))
+          useTargets.setState({ notice: t('已添加到对话草稿') })
+        } : undefined}
         shortcuts={editing ? undefined : { entries: shortcuts, sendBlocked: targetState !== 'ready' || !!openingThread || !!openError, queued }}
         attach={editing ? undefined : attach}
         slash={editing ? undefined : {

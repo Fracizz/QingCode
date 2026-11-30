@@ -16,6 +16,38 @@ export function syncComposerMirror(
     offset += part.textContent?.length ?? 0
     if (part.dataset.inlineCode === undefined) continue
 
+    const label = part.querySelector<HTMLElement>('[data-label]')
+    if (label) {
+      const rects = part.getClientRects()
+      const first = rects[0]
+      const singleLine = rects.length === 1
+      const text = part.firstChild
+      const wrappedAttachment = rects.length > 1 && label.firstElementChild && text?.nodeType === 3
+      let visibleText = part.dataset.inlineCode
+      if (wrappedAttachment && text) {
+        // 找到原生输入框首行的断点，让图标与首行文字共用原有宽度。
+        const range = part.ownerDocument.createRange()
+        range.setStart(text, 0)
+        let low = 0
+        let high = text.textContent?.length ?? 0
+        while (low < high) {
+          const mid = Math.ceil((low + high) / 2)
+          range.setEnd(text, mid)
+          if (range.getClientRects().length <= 1) low = mid
+          else high = mid - 1
+        }
+        visibleText = visibleText.slice(0, low)
+      }
+      label.dataset.label = visibleText
+      const labelWidth = label.offsetWidth
+      part.toggleAttribute('data-fitted', singleLine && labelWidth > 0)
+      part.toggleAttribute('data-first-line', Boolean(wrappedAttachment && labelWidth))
+      if (first && labelWidth) {
+        part.style.setProperty('--qn-token-width', `${first.width}px`)
+        part.style.setProperty('--qn-token-scale', String(Math.min(1, first.width / labelWidth)))
+      }
+    }
+
     // 标签只在原有空间内绘制。组字范围由输入框绘制。
     const editing = focused && (
       (input.selectionStart < offset && input.selectionEnd > start) ||

@@ -5,7 +5,7 @@ import {
 } from '@qn/codex-client'
 import { bindImageSelection } from '@qn/codex-client/browser/image-selection'
 import { syncComposerMirror, type ComposerComposition } from '@qn/codex-client/browser/composer-mirror'
-import { ArrowUp, ChevronDown, ChevronUp, FileText, ImagePlus, ListTodo, Wand2, X } from 'lucide-react'
+import { ArrowUp, ChevronDown, ChevronUp, FileText, Image as ImageIcon, ImagePlus, ListTodo, Wand2, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { browserBuild } from '../browserGateway'
 import { prepareBrowserImages } from '../browserImages'
@@ -54,6 +54,7 @@ export type ComposerProps = {
   steerHint?: string
   commands?: { run: (id: ChatCommandId) => boolean | void; unavailable: (id: ChatCommandId) => string | null; hidden?: readonly ChatCommandId[] }
   /** 输入 / 时与对话命令一起列出的技能；选中后作为 skill 输入随消息发送。 */
+  onOpenSkill?: (path: string) => void
   skills?: readonly SkillItem[]
   /** Agent 原生斜杠命令（已与内置命令、技能去重）；选中后写进输入框随消息发送。 */
   nativeCommands?: readonly SlashCommandView[]
@@ -86,7 +87,7 @@ function rememberSkills(key: string, skills: SkillItem[]) {
 export function Composer({
   draftKey, text, images = NO_IMAGES, onChangeText, onSend, onInterrupt, interrupting, running, sending, compacting, disabled, imageUnavailable,
   project, annotations, onUpdateAnnotation, onRemoveAnnotation, quoteDraft, onConfirmQuote,
-  onCancelQuote, placeholder = t('和 Codex 一起工作'), toolbar, trailing, canSteer, steerHint, commands, skills, agent = 'codex',
+  onCancelQuote, placeholder = t('和 Codex 一起工作'), toolbar, trailing, canSteer, steerHint, commands, skills, onOpenSkill, agent = 'codex',
   nativeCommands, onCommandMenuOpen, planMode, promptSuggestion,
 }: ComposerProps) {
   const sendKey = useMobilePreferences((state) => state.sendKey)
@@ -548,21 +549,26 @@ export function Composer({
             }}
             onCompositionEnd={() => { composing.current = null; setImeActive(false) }}
           />
-          {/* 普通文字与技能仍由 textarea 编辑，镜像层只让图片标签接收点击。 */}
+          {/* 镜像层只让可打开的引用接收点击。 */}
           {highlightTokens && (
             <div ref={mirror} className="qn-textarea qn-composer-mirror">
-              {tokenParts.map((part, index) => part.kind === 'attachment' ? (
-                <span key={index} role="button" tabIndex={0} className="qn-composer-attachment-reference qn-composer-image-reference" data-inline-code={part.text}
-                  aria-label={t('查看图片：{alt}', { alt: imageTokens.get(part.text)! })} aria-haspopup="dialog"
-                  onClick={() => imagePreviewTriggers.current.get(part.text)?.click()}
+              {tokenParts.map(({ kind, text: token }, index) => {
+                if (kind === 'text') return <span key={index} aria-hidden>{token}</span>
+                const image = kind === 'attachment'
+                const skill = image ? undefined : knownSkills.find((entry) => entry.name === token.slice(1))
+                const open = image ? () => imagePreviewTriggers.current.get(token)?.click()
+                  : skill?.path && onOpenSkill ? () => onOpenSkill(skill.path) : undefined
+                const label = <>{token}<i aria-hidden><span data-label={token}>{image && <ImageIcon className="qn-reference-icon" />}</span></i></>
+                const className = image ? 'qn-composer-attachment-reference qn-composer-image-reference' : 'qn-composer-skill-reference'
+                return open ? <span key={index} role="button" tabIndex={0} className={className} data-inline-code={token}
+                  aria-label={image ? t('查看图片：{alt}', { alt: imageTokens.get(token)! }) : `${t('查看技能')} ${skill?.name}`}
+                  aria-haspopup={image ? 'dialog' : undefined} onClick={open}
                   onKeyDown={(event) => {
                     if (event.key !== 'Enter' && event.key !== ' ') return
                     event.preventDefault()
-                    imagePreviewTriggers.current.get(part.text)?.click()
-                  }}>{part.text}</span>
-              ) : part.kind === 'skill'
-                ? <span key={index} className="qn-composer-skill-reference" data-inline-code={part.text} aria-hidden>{part.text}</span>
-                : <span key={index} aria-hidden>{part.text}</span>)}
+                    open()
+                  }}>{label}</span> : <span key={index} aria-hidden className={className} data-inline-code={token}>{label}</span>
+              })}
               {text.endsWith('\n') && <span aria-hidden>{'\u200b'}</span>}
             </div>
           )}

@@ -179,19 +179,23 @@ it('图片预览按单条消息分组，并保持 Markdown 链接的点击动作
     await act(() => root.render(<>
       <FileActionsContext.Provider value={{ cwd: '/work', openFile, openDiff: vi.fn() }}>
         <MessageItem item={{ kind: 'user', id: 'user', text: userText, images: [image, otherImage], skills: ['review'],
-          inputExtras: [{ type: 'mention', name: '报告', path: 'docs/report.md' }] }} />
+          inputExtras: [{ type: 'mention', name: '报告', path: 'docs/report.md' },
+            { type: 'skill', name: 'review', path: '/skills/review/SKILL.md' }] }} />
       </FileActionsContext.Provider>
       <MessageItem item={{ kind: 'agent', id: 'agent', streaming: true,
         text: `![甲](${image})\n\n[![链接图](${image})](https://example.invalid)\n\n![乙](${otherImage})` }} />
       <MessageItem item={{ kind: 'user', id: 'another', text: '单张', images: [otherImage] }} />
     </>))
     expect(host.querySelector('.qn-markdown a img')?.getAttribute('alt')).toBe('链接图')
-    expect(host.querySelector('code.qn-user-skill')?.textContent).toBe('/review')
+    const skill = host.querySelector<HTMLButtonElement>('button.qn-user-skill')!
+    expect(skill.textContent).toBe('/review')
+    await act(() => skill.click())
+    expect(openFile).toHaveBeenCalledWith({ path: '/skills/review/SKILL.md' })
     const references = [...host.querySelectorAll<HTMLButtonElement>('button.qn-user-attachment')]
     expect(references.map((label) => label.textContent)).toEqual(['[截图.webp]', '[报告]'])
     expect(references.every((label) => !label.hasAttribute('title'))).toBe(true)
-    expect(references[0]?.querySelector('svg.lucide-image')).toBeNull()
-    expect(references[1]?.querySelector('svg.lucide-file-text')).not.toBeNull()
+    expect(references[0]?.querySelector('svg.lucide-image.qn-reference-icon')).not.toBeNull()
+    expect(references[1]?.querySelector('svg.lucide-file-text.qn-reference-icon')).not.toBeNull()
     expect(host.querySelector('.qn-user-bubble')?.textContent).toContain('[普通文本]')
     await act(() => references[1]!.click())
     expect(openFile).toHaveBeenCalledWith({ path: '/work/docs/report.md' })
