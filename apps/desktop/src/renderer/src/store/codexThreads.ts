@@ -232,9 +232,24 @@ export function createCodexThreads({ get, set }: CodexStore, {
     },
 
     listArchivedThreads: async (targetId, { signal, onProgress } = {}) => {
+      const agents = AGENTS.filter((agent) => AGENT_CAPABILITIES[agent].archive)
+      const pending = new Set(agents)
       const lists = new Map<AgentKind, ThreadSummary[]>()
       const snapshot = () => archivedThreadSummaries(mergeThreadSummaries([...lists.values()]), useThreadPrefs.getState().byTarget[targetId])
-      const errors = await Promise.all(AGENTS.map(async (agent) => {
+      const reportProgress = () => {
+        if (!onProgress || signal?.aborted || pending.size === 0) return
+        const pageEnds = new Set<string>()
+        for (const agent of pending) {
+          const last = lists.get(agent)?.at(-1)
+          if (!last) return
+          pageEnds.add(threadKey(agent, last.id))
+        }
+        // 归档页按更新时间降序返回。只显示排在所有未读页之前的对话，后续结果不会插到这些行上方。
+        const rows = snapshot()
+        const end = rows.findIndex(({ agent, id }) => pageEnds.has(threadKey(agent, id)))
+        if (end >= 0) onProgress(rows.slice(0, end + 1))
+      }
+      const errors = await Promise.all(agents.map(async (agent) => {
         const key = sessionKey(targetId, agent)
         const agentError = (detail: string) => t('{agent}：{detail}', { agent: agentLabel(agent), detail })
         try {
@@ -256,7 +271,6 @@ export function createCodexThreads({ get, set }: CodexStore, {
             return current?.opened && current.openedConfig === session.openedConfig &&
               current.openedConfig?.directory === configDirFor(targetId, agent)
           }
-          let laterPages = false
           try {
             await listThreads(session.rpc, undefined, undefined, {
               archived: true,
@@ -268,20 +282,21 @@ export function createCodexThreads({ get, set }: CodexStore, {
                 const previous = lists.get(agent)
                 if (previous) {
                   for (const thread of threads) previous.push(thread)
-                  laterPages = true
                 } else {
                   lists.set(agent, threads)
-                  if (onProgress) onProgress(snapshot())
+                  reportProgress()
                 }
               },
             })
           } finally {
-            const removed = !isCurrent() && lists.delete(agent)
-            if (onProgress && !signal?.aborted && (laterPages || removed)) onProgress(snapshot())
+            if (!isCurrent()) lists.delete(agent)
           }
           return null
         } catch (error) {
           return signal?.aborted ? null : agentError(friendlyError(error, t('加载已归档对话失败')))
+        } finally {
+          pending.delete(agent)
+          reportProgress()
         }
       }))
       return { threads: snapshot(), error: errors.find(Boolean) ?? null }

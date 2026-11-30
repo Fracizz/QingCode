@@ -4,7 +4,7 @@ import {
 } from '@qn/codex-client'
 import { CornerDownRight, GitBranch, ListOrdered, ListStart, MessageSquarePlus, MoreHorizontal, Pencil, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { UNCONFIRMED_QUEUED_SEND } from '../queuedSends'
+import { queuedInput, UNCONFIRMED_QUEUED_SEND } from '../queuedSends'
 import { chatPathUntrusted, selectedAccessPreference, selectedQueuedSends, useApp, type QueuedThreadMode } from '../store'
 import { MODE_ICONS } from './AccessModePicker'
 import { Badge, Button, Dialog, Note, SheetAction } from './ui'
@@ -107,9 +107,12 @@ export function QueuedMessages({ running, canSteer }: { running: boolean; canSte
   const accessLabel = (selection?: SessionAccessSelection) => accessOption(selection)?.label
   const destinationAccess = accessForBranch(agent, globalAccessModes, accessPreference ?? 'inherit')
   const actionMessage = queue.find((item) => item.id === actionsFor)
-  // 引导的条件：本轮运行中、可引导、且不是斜杠命令（命令只能作为独立一轮发送）。
-  const steerable = (message: (typeof queue)[number]) => running && canSteer && !message.compact
-    && !isSlashInput(agent, [{ type: 'text', text: message.text, text_elements: [] }, ...message.attachments])
+  const showSteer = (message: (typeof queue)[number]) => running && AGENT_CAPABILITIES[agent].steer &&
+    !message.compact && !message.relayPending && !message.sending && !message.saving
+  const steerBlock = (message: (typeof queue)[number]) => isSlashInput(agent, queuedInput(agent, message))
+    ? t('技能或斜杠命令需在新一轮发送') : !canSteer ? t('当前无法引导') : null
+  const showActionSteer = !!actionMessage && showSteer(actionMessage)
+  const actionSteerBlock = actionMessage && showActionSteer ? steerBlock(actionMessage) : null
   const startEdit = (id: string, text: string) => {
     if (unlock.current) return
     const release = beginEdit(id)
@@ -137,6 +140,8 @@ export function QueuedMessages({ running, canSteer }: { running: boolean; canSte
           {queue.map((message, index) => {
             const access = accessOption(accessPreference ?? message.accessMode)
             const AccessIcon = access ? MODE_ICONS[access.mode] : null
+            const showItemSteer = showSteer(message)
+            const itemSteerBlock = showItemSteer ? steerBlock(message) : null
             return (
               <li key={message.id} className="qn-queue-item">
                 {/* 访问模式与输入框一致只用盾牌图标，档位名留给读屏。 */}
@@ -155,9 +160,9 @@ export function QueuedMessages({ running, canSteer }: { running: boolean; canSte
                 )}
                 {message.relayPending || message.sending || message.saving ? <Badge>{message.saving ? t('保存中') : t('发送中')}</Badge> : (
                   <div className="flex shrink-0 items-center gap-0.5">
-                    {steerable(message) && (
-                      <Button variant="ghost" className="qn-queue-steer" disabled={!connected}
-                        title={agent === 'claude' ? t('本轮结束时可能进入下一轮') : t('补充到当前一轮')}
+                    {showItemSteer && (
+                      <Button variant="ghost" className="qn-queue-steer" disabled={!connected || !!itemSteerBlock}
+                        aria-description={itemSteerBlock ?? undefined}
                         onClick={() => void steer(message.id)}>{t('引导')}</Button>
                     )}
                     {!message.compact && !parseAsyncQuestionReply(message.text) && (
@@ -180,11 +185,12 @@ export function QueuedMessages({ running, canSteer }: { running: boolean; canSte
       {actionMessage && (
         <Dialog title={t('排队消息')} onClose={() => setActionsFor(null)}>
           <blockquote className="qn-sheet-quote">{formatQueuedMessageText(actionMessage.text, actionMessage.attachments) || t('附件或引用')}</blockquote>
+          {actionSteerBlock && <Note message={actionSteerBlock} />}
           {/* 与项目工具菜单同一套轻量动作行：操作项只是选择，不需要卡片套卡片和进入箭头。 */}
           <div className="qn-sheet-actions">
             {/* 引导（默认）：不打断，补进正在运行的一轮；插入：打断当前一轮后立即发送。 */}
-            {steerable(actionMessage) && (
-              <SheetAction icon={CornerDownRight} disabled={!connected}
+            {showActionSteer && (
+              <SheetAction icon={CornerDownRight} disabled={!connected || !!actionSteerBlock}
                 onClick={() => { setActionsFor(null); void steer(actionMessage.id) }}>{t('引导')}</SheetAction>
             )}
             {running && !actionMessage.sending && (

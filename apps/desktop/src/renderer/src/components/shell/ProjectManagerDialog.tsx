@@ -4,8 +4,9 @@ import { t } from '@qn/codex-client'
 import type { Project, Target } from '../../../../shared/backendApi'
 import { useShallow } from 'zustand/react/shallow'
 import { Segmented } from '../../features/settings/fields'
-import { mixedProjectsOf, projectListOf, useProjects, type ProjectPlacement, type WorkspaceLayout } from '../../store/projects'
+import { mixedProjectsOf, projectListOf, useProjects, type ProjectList, type ProjectPlacement, type WorkspaceLayout } from '../../store/projects'
 import { useTargets } from '../../store/targets'
+import { SearchField } from '../SearchField'
 import { Select } from '../primitives'
 import { targetDisplayName } from '../targetName'
 import { Badge, EmptyState, ErrorNote, IconButton, Modal, Spinner } from '../ui'
@@ -13,6 +14,11 @@ import { Badge, EmptyState, ErrorNote, IconButton, Modal, Spinner } from '../ui'
 const DRAG_TYPE = 'application/x-qingcode-manage-project'
 const ALL_HOSTS = 'all'
 type Drop = { id: string; placement: ProjectPlacement }
+
+function filterProjects(projects: Project[], keyword: string): Project[] {
+  if (!keyword) return projects
+  return projects.filter(({ name, path }) => name.toLowerCase().includes(keyword) || path.toLowerCase().includes(keyword))
+}
 
 /**
  * 项目管理：集中处理侧栏里分散的项目操作。
@@ -23,9 +29,15 @@ export function ProjectManagerDialog({ initialLayout, onClose }: { initialLayout
   const load = useProjects((s) => s.load)
   const [hostFilter, setHostFilter] = useState(ALL_HOSTS)
   const [layout, setLayout] = useState(initialLayout)
+  const [query, setQuery] = useState('')
+  const keyword = query.trim().toLowerCase()
+  const searchInput = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const selectedTarget = targets.find((target) => `target:${target.id}` === hostFilter)
   const visibleTargets = selectedTarget ? [selectedTarget] : targets
+  const scrollToTop = () => {
+    if (listRef.current) listRef.current.scrollTop = 0
+  }
 
   // 侧栏未展开的目标可能还没加载项目，打开对话框时补齐。
   useEffect(() => {
@@ -52,7 +64,7 @@ export function ProjectManagerDialog({ initialLayout, onClose }: { initialLayout
               ]}
               onChange={(next) => {
                 setLayout(next)
-                if (listRef.current) listRef.current.scrollTop = 0
+                scrollToTop()
               }}
             />
             <Select
@@ -61,19 +73,36 @@ export function ProjectManagerDialog({ initialLayout, onClose }: { initialLayout
               value={selectedTarget ? hostFilter : ALL_HOSTS}
               onValueChange={(value) => {
                 setHostFilter(value)
-                if (listRef.current) listRef.current.scrollTop = 0
+                scrollToTop()
               }}
               options={[
                 { value: ALL_HOSTS, label: t('全部主机') },
                 ...targets.map((target) => ({ value: `target:${target.id}`, label: <ProjectHostLabel target={target} /> })),
               ]}
             />
+            <SearchField
+              boxed
+              ref={searchInput}
+              className="w-full"
+              label={t('搜索项目名称或路径')}
+              placeholder={t('搜索项目名称或路径')}
+              value={query}
+              onChange={(event) => {
+                setQuery(event.target.value)
+                scrollToTop()
+              }}
+              onClear={query ? () => {
+                setQuery('')
+                scrollToTop()
+                searchInput.current?.focus()
+              } : undefined}
+            />
             <p className="text-ui-xs text-qn-muted">{t('拖动排序，或聚焦拖柄后按 Alt+↑/↓')}</p>
           </div>
           <div ref={listRef} className="qn-scroll min-h-0 flex-1 space-y-4 overflow-y-auto px-5 pb-4 pt-3">
             {layout === 'grouped'
-              ? visibleTargets.map((target) => <TargetProjects key={target.id} target={target} />)
-              : <MixedProjects key={selectedTarget ? hostFilter : ALL_HOSTS} targets={visibleTargets} targetId={selectedTarget?.id} />}
+              ? <GroupedProjects targets={visibleTargets} keyword={keyword} />
+              : <MixedProjects key={selectedTarget ? hostFilter : ALL_HOSTS} targets={visibleTargets} targetId={selectedTarget?.id} keyword={keyword} />}
           </div>
         </>
       )}
@@ -85,20 +114,30 @@ function ProjectHostLabel({ target }: { target: Target }) {
   const name = targetDisplayName(target)
   const host = target.kind !== 'local' && target.host !== name ? target.host : undefined
   return (
-    <span className="inline-flex max-w-full items-baseline gap-2 align-bottom">
-      <span className="min-w-0 truncate">{name}</span>
+    <span className="block min-w-0 leading-tight">
+      <span className="block truncate">{name}</span>
       {host && (
         <>
           {' '}
-          <span className="max-w-1/2 shrink-0 truncate font-mono text-ui-xs text-qn-muted">{host}</span>
+          <span className="mt-0.5 block wrap-anywhere font-mono text-ui-xs whitespace-normal text-qn-muted">{host}</span>
         </>
       )}
     </span>
   )
 }
 
-function TargetProjects({ target }: { target: Target }) {
-  const { projects, loading, error } = useProjects((s) => projectListOf(s, target.id))
+function GroupedProjects({ targets, keyword }: { targets: readonly Target[]; keyword: string }) {
+  const lists = useProjects(useShallow((s) => targets.map((target) => projectListOf(s, target.id))))
+  const sections = targets.flatMap((target, index) => {
+    const list = lists[index]!
+    const projects = filterProjects(list.projects, keyword)
+    return !keyword || projects.length || list.loading || list.error ? [{ target, list: { ...list, projects } }] : []
+  })
+  if (!sections.length) return <EmptyState>{t('没有匹配结果')}</EmptyState>
+  return sections.map(({ target, list }) => <TargetProjects key={target.id} target={target} list={list} />)
+}
+
+function TargetProjects({ target, list: { projects, loading, error } }: { target: Target; list: ProjectList }) {
   const load = useProjects((s) => s.load)
   const move = useProjects((s) => s.move)
   const sortByRecent = useProjects((s) => s.sortByRecent)
@@ -124,10 +163,10 @@ function TargetProjects({ target }: { target: Target }) {
   )
 }
 
-function MixedProjects({ targets, targetId }: { targets: readonly Target[]; targetId?: string }) {
+function MixedProjects({ targets, targetId, keyword }: { targets: readonly Target[]; targetId?: string; keyword: string }) {
   const targetNames = new Map(targets.map((target) => [target.id, targetDisplayName(target)]))
   const targetIds = [...targetNames.keys()]
-  const projects = useProjects(useShallow((s) => mixedProjectsOf(s, targetIds)))
+  const projects = useProjects(useShallow((s) => filterProjects(mixedProjectsOf(s, targetIds), keyword)))
   const lists = useProjects(useShallow((s) => targetIds.map((id) => projectListOf(s, id))))
   const pinned = useProjects((s) => s.pinned)
   const load = useProjects((s) => s.load)
@@ -146,7 +185,9 @@ function MixedProjects({ targets, targetId }: { targets: readonly Target[]; targ
         <div className="mb-1.5 flex justify-end"><RecentSortButton onClick={() => sortByRecent(targetId)} /></div>
       )}
       {projects.length > 0 ? <ManagedProjectList projects={projects} move={move} targetNames={targetNames} /> : (
-        loading ? <div className="py-2"><Spinner label={t('加载中…')} /></div> : !hasErrors && <EmptyState>{t('暂无项目。')}</EmptyState>
+        loading ? <div className="py-2"><Spinner label={t('加载中…')} /></div> : !hasErrors && (
+          <EmptyState>{keyword ? t('没有匹配结果') : t('暂无项目。')}</EmptyState>
+        )
       )}
     </>
   )

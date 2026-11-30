@@ -210,6 +210,23 @@ export const useProjects = create<ProjectsState>((set, get) => {
   const setError = (targetId: string, error: string) =>
     patch((state) => updateList(state, targetId, (list) => ({ ...list, error })))
 
+  const activate = (project: Project) => {
+    patch((state) => {
+      const { id, targetId } = project
+      const collapsedIds = state.treeByTarget.get(targetId)?.collapsedIds ?? readTree(targetId)?.collapsedIds ?? []
+      return {
+        targetId,
+        selectedId: id,
+        ...updateList(state, targetId, (list) => ({ ...list, error: null })),
+        treeByTarget: rememberTree(state.treeByTarget, targetId, {
+          projectId: id,
+          collapsedIds: collapsedIds.filter((item) => item !== id),
+        }),
+      }
+    })
+    useCodex.getState().setContext(project.targetId, project.path, true)
+  }
+
   /** 活动目标还没打开项目时，恢复它上次打开的项目（不刷新 lastOpenedAt）。 */
   const restoreSelection = (targetId: string) => {
     const state = get()
@@ -270,8 +287,8 @@ export const useProjects = create<ProjectsState>((set, get) => {
       } catch (err) {
         if (loadRevisions.get(targetId) !== revision) return
         patch((state) =>
-          updateList(state, targetId, () => ({
-            projects: [],
+          updateList(state, targetId, (list) => ({
+            ...list,
             loading: false,
             error: friendlyError(err, t('加载项目失败')),
           })),
@@ -296,20 +313,7 @@ export const useProjects = create<ProjectsState>((set, get) => {
     },
 
     select: async (project) => {
-      patch((state) => {
-        const { id, targetId } = project
-        const collapsedIds = state.treeByTarget.get(targetId)?.collapsedIds ?? readTree(targetId)?.collapsedIds ?? []
-        return {
-          targetId,
-          selectedId: id,
-          ...updateList(state, targetId, (list) => ({ ...list, error: null })),
-          treeByTarget: rememberTree(state.treeByTarget, targetId, {
-            projectId: id,
-            collapsedIds: collapsedIds.filter((item) => item !== id),
-          }),
-        }
-      })
-      useCodex.getState().setContext(project.targetId, project.path, true)
+      activate(project)
       // 打开项目时刷新 lastOpenedAt；后端暂未实现时仍然允许进入对话。
       try {
         const saved = await call('projects.save', {
@@ -359,15 +363,24 @@ export const useProjects = create<ProjectsState>((set, get) => {
     },
 
     add: async (targetId, path, trusted, name) => {
+      let project: Project
       try {
-        const project = await call('projects.save', { targetId, path, trusted, ...(name ? { name } : {}) })
-        await get().load(targetId)
-        await get().select(project)
-        return project
+        project = await call('projects.save', { targetId, path, trusted, hidden: false, ...(name ? { name } : {}) })
       } catch (err) {
         setError(targetId, friendlyError(err, t('添加项目失败')))
         return null
       }
+      // 保存已经完成，先用后端返回的记录更新侧栏和信任索引，再刷新完整列表。
+      patch((state) => updateList(state, targetId, (list) => ({
+        ...list,
+        projects: list.projects.some(({ id }) => id === project.id)
+          ? list.projects.map((item) => item.id === project.id ? project : item)
+          : [...list.projects, project],
+      })))
+      useProjectTrust.getState().setTargetProjects(targetId, projectListOf(get(), targetId).projects)
+      activate(project)
+      void get().load(targetId)
+      return project
     },
 
     remove: async (id) => {

@@ -1,11 +1,15 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { LOCAL_TARGET, type Project, type SshTarget } from '../../../shared/backendApi'
 import { useCodex } from './codex'
+import { isCwdUntrusted, useProjectTrust } from './projectTrust'
 import { mixedProjectsOf, projectListOf, useProjects } from './projects'
 import { useTargets } from './targets'
 
 const { save } = vi.hoisted(() => ({ save: vi.fn() }))
-vi.mock('../lib/backend', () => ({ call: save }))
+vi.mock('../lib/backend', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../lib/backend')>(),
+  call: save,
+}))
 
 const project = (id: string, lastOpenedAt: number, targetId = 'local'): Project =>
   ({ id, targetId, path: `/${id}`, name: id, lastOpenedAt, trusted: true })
@@ -73,6 +77,35 @@ it('打开项目只更新时间，刷新后继续沿用原有顺序', async () =
     expect(projectIds()).toEqual(['recent', 'older'])
   } finally {
     refresh.mockRestore()
+  }
+})
+
+it.each([true, false])('项目保存后立即可见，后续列表刷新失败仍保留项目（trusted=%s）', async (trusted) => {
+  const targetId = 'added-host'
+  const other = project('other', 2, targetId)
+  const added = { ...project('added', 3, targetId), trusted }
+  const { add, load } = useProjects.getState()
+  const originalTrust = useProjectTrust.getState()
+  const refresh = vi.spyOn(useCodex.getState(), 'refreshThreads').mockResolvedValue()
+  let failLoad!: (reason: Error) => void
+  save.mockResolvedValueOnce([other, { ...added, hidden: true, trusted: false }])
+    .mockResolvedValueOnce(added)
+    .mockReturnValueOnce(new Promise<Project[]>((_, reject) => { failLoad = reject }))
+  try {
+    await load(targetId)
+    expect(await add(targetId, added.path, trusted)).toEqual(added)
+    expect(save).toHaveBeenCalledTimes(3)
+    expect(save).toHaveBeenNthCalledWith(2, 'projects.save', { targetId, path: added.path, trusted, hidden: false })
+    expect(projectListOf(useProjects.getState(), targetId).projects).toEqual([other, added])
+    expect(useProjects.getState().selectedId).toBe(added.id)
+    expect(isCwdUntrusted(targetId, added.path)).toBe(!trusted)
+
+    failLoad(new Error('读取失败'))
+    await vi.waitFor(() => expect(projectListOf(useProjects.getState(), targetId).error).toBe('读取失败'))
+    expect(projectListOf(useProjects.getState(), targetId).projects).toEqual([other, added])
+  } finally {
+    refresh.mockRestore()
+    useProjectTrust.setState(originalTrust, true)
   }
 })
 

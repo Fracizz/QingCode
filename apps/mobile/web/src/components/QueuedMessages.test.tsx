@@ -72,7 +72,11 @@ it('行内只留引导、更多、移除，新会话入口在更多面板中且�
     expect(send).toHaveBeenCalledExactlyOnceWith('message', 'continue')
 
     await act(() => useApp.setState({ selectedAgent: 'claude' }))
+    expect(button('引导').disabled).toBe(true)
     await act(() => button('更多操作').click())
+    const actionSheet = host.querySelector('dialog')!
+    expect(actionSheet.textContent).toContain('技能或斜杠命令需在新一轮发送')
+    expect(Array.from(actionSheet.querySelectorAll('button')).find((item) => item.textContent === '引导')?.disabled).toBe(true)
     await act(() => button('新对话继续').click())
     expect(host.querySelector('dialog')?.textContent).toContain('首轮仍在运行时使用已保存的内容')
     expect(button('在新对话发送').disabled).toBe(false)

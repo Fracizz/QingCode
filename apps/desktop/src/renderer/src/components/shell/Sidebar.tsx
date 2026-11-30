@@ -109,9 +109,10 @@ export function Sidebar({
   }, [activeProjects])
   const orderedTargets = activePaths ? activeFirst(shown, (target) => activePaths.has(target.id)) : shown
   const [collapsed, setCollapsed] = useState(readCollapsed)
-  const toggleCollapsed = (id: string) =>
+  const setTargetCollapsed = (id: string, isCollapsed: boolean) =>
     setCollapsed((list) => {
-      const next = list.includes(id) ? list.filter((item) => item !== id) : [...list, id]
+      if (list.includes(id) === isCollapsed) return list
+      const next = isCollapsed ? [...list, id] : list.filter((item) => item !== id)
       try {
         localStorage.setItem(COLLAPSED_KEY, JSON.stringify(next))
       } catch {
@@ -142,12 +143,22 @@ export function Sidebar({
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchScope, setSearchScope] = useState<WorkspaceSearchScope>('projects')
   const [query, setQuery] = useState('')
-  const keyword = searchOpen ? query.trim().toLowerCase() : ''
+  const revealTargetId = useUi((s) => s.threadListReveal?.focusProject ? s.threadListReveal.targetId : null)
+  const keyword = searchOpen && !revealTargetId ? query.trim().toLowerCase() : ''
   const searchLabel = searchScope === 'projects' ? t('搜索项目') : t('搜索会话')
   const searchId = useId()
   const searchButton = useRef<HTMLButtonElement>(null)
   const searchInput = useRef<HTMLInputElement>(null)
   const searchResults = useRef<HTMLDivElement>(null)
+
+  // 从创建项目对话框返回时，展开对应主机并让选中的项目可见。
+  useEffect(() => {
+    if (!revealTargetId) return
+    if (grouped) setTargetCollapsed(revealTargetId, false)
+    setSearchOpen(false)
+    setSearchScope('projects')
+    setQuery('')
+  }, [revealTargetId, grouped])
 
   const closeSearch = () => {
     setSearchOpen(false)
@@ -159,7 +170,7 @@ export function Sidebar({
   const openSearchResult = (project: Project, thread?: ThreadSummary) => {
     const { targetId } = project
     if (useTargets.getState().selectedId !== targetId) targetActions.onSelect(targetId)
-    if (grouped && collapsed.includes(targetId)) toggleCollapsed(targetId)
+    if (grouped) setTargetCollapsed(targetId, false)
     const projects = useProjects.getState()
     const state = useCodex.getState()
     const inProject = state.currentTargetId === targetId && state.currentCwd === project.path && projects.selectedId === project.id
@@ -244,7 +255,7 @@ export function Sidebar({
                 <ChevronsUpDown size={15} aria-hidden />
               </IconButton>
             </MenuTrigger>
-            <MenuContent align="end">
+            <MenuContent side="bottom" align="start">
               <MenuItem icon={<ChevronsDownUp size={14} />} onSelect={() => setAllExpanded(false)}>
                 {t('收起全部对话')}
               </MenuItem>
@@ -329,7 +340,7 @@ export function Sidebar({
           </div>
         )}
         {grouped ? orderedTargets.map((target) => {
-          const isCollapsed = collapsed.includes(target.id)
+          const isCollapsed = collapsed.includes(target.id) && revealTargetId !== target.id
           return (
             <section key={target.id} aria-label={targetDisplayName(target)}>
               <TargetSectionHeader
@@ -337,7 +348,7 @@ export function Sidebar({
                 actions={targetActions}
                 collapsed={isCollapsed}
                 hasActiveSessions={isCollapsed && activePaths?.has(target.id)}
-                onToggle={() => toggleCollapsed(target.id)}
+                onToggle={() => setTargetCollapsed(target.id, !isCollapsed)}
               />
               {!isCollapsed && (
                 <ProjectTree

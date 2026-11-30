@@ -50,7 +50,7 @@ export function ProjectTree({ target, onSelectTarget, hostActions, activeSession
   })), PROJECT_DRAG_TYPE, move)
 
   return (
-    <div className="qn-project-tree pb-1">
+    <div className={`qn-project-tree ${projects.length ? 'mb-1 rounded-lg bg-qn-panel py-1' : 'pb-1'}`}>
       <ProjectTreeStatus target={target} showHost={!!hostActions} />
       {ordered.map((project, index) => (
         <ProjectBranch key={project.id} project={project} target={target} index={index} sort={sort}
@@ -179,7 +179,8 @@ function ProjectBranch({ project, target, index, sort, hasActiveSessions, runnin
 
   useEffect(() => {
     const cached = threadListFor(useCodex.getState(), targetId, cwd)
-    if (targetState === 'ready' && expanded && !cached?.loading) {
+    // 首次显示已收起的项目也要读取列表，才能判断是否显示蓝点。
+    if (targetState === 'ready' && (expanded || !cached) && !cached?.loading) {
       void refreshThreads({ targetId, cwd })
     }
   }, [targetState, expanded, refreshThreads, targetId, cwd])
@@ -211,7 +212,8 @@ function ProjectBranch({ project, target, index, sort, hasActiveSessions, runnin
         active={active}
         expanded={expanded}
         listId={listId}
-        hasActiveSessions={!expanded && hasActiveSessions}
+        hasSessions={defaultThreads.length > 0}
+        hasActiveSessions={hasActiveSessions}
         onActivate={activateProject}
         onToggle={() => setExpanded(project, !expanded)}
         onNewDraft={newDraft}
@@ -237,6 +239,7 @@ function ProjectRow({
   active,
   expanded,
   listId,
+  hasSessions,
   hasActiveSessions,
   onActivate,
   onToggle,
@@ -252,7 +255,8 @@ function ProjectRow({
   active: boolean
   expanded: boolean
   listId: string
-  hasActiveSessions?: boolean
+  hasSessions: boolean
+  hasActiveSessions: boolean
   onActivate: () => void
   onToggle: () => void
   onNewDraft: () => void
@@ -350,7 +354,9 @@ function ProjectRow({
           {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
         </span>
         <span className="min-w-0 flex-1 truncate">{project.name}</span>
-        {hasActiveSessions && <StatusDot className="bg-qn-brand" title={t('有活动对话')} />}
+        {!expanded && (hasSessions || hasActiveSessions) && (
+          <StatusDot className="bg-qn-accent" title={hasActiveSessions ? t('有活动对话') : t('有对话')} />
+        )}
         {pinned && <Pin size={11} className="shrink-0 text-qn-dim" aria-label={t('已置顶')} />}
         {sortProps && (
           <span aria-hidden className="hidden h-7 w-5 shrink-0 items-center justify-center text-qn-muted group-focus-visible:flex group-hover:flex">
@@ -360,7 +366,7 @@ function ProjectRow({
       </button>
       {hostActions && (
         <span
-          className="flex min-h-4.5 max-w-[36%] min-w-0 items-center gap-1 rounded-md bg-qn-active px-1 py-0.5 font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-list-detail-font-size)] leading-none text-qn-muted"
+          className={`min-h-4.5 max-w-[36%] min-w-0 items-center gap-1 rounded-md bg-qn-active px-1 py-0.5 font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-list-detail-font-size)] leading-none text-qn-muted ${menuOpen ? 'hidden' : 'flex group-hover/project:hidden group-has-focus-visible/project:hidden'}`}
           data-qn-tip={`${targetName} · ${targetStateLabel[targetState]}`}
         >
           <span className="truncate">{targetName}</span>
@@ -382,9 +388,16 @@ function ProjectRow({
               <Ellipsis size={15} />
             </button>
           </MenuTrigger>
-          <MenuContent align="start" className="min-w-52" onKeyDown={shortcut} onCloseAutoFocus={(event) => {
-            if (manageThreadsOpen) event.preventDefault()
-          }}>
+          <MenuContent
+            side="right"
+            align="start"
+            hideWhenDetached
+            className="qn-scroll min-w-52 max-h-(--radix-dropdown-menu-content-available-height) overflow-y-auto"
+            onKeyDown={shortcut}
+            onCloseAutoFocus={(event) => {
+              if (manageThreadsOpen) event.preventDefault()
+            }}
+          >
             <MenuItem icon={expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />} onSelect={onToggle}>
               {expanded ? t('收起') : t('展开')}
             </MenuItem>

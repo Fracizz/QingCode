@@ -1,5 +1,5 @@
 import { useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react'
-import { accessOptions, resolveAccessMode, t, translateMessage } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, accessOptions, resolveAccessMode, t, translateMessage } from '@qn/codex-client'
 import { ArrowUp, ImageOff, ListTodo, Paperclip, Shield, ShieldAlert, ShieldOff, X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import type { AgentKind } from '../../../shared/backendApi'
@@ -135,7 +135,8 @@ export function Composer({
     attach, slash, shortcuts, promptSuggestion, suggestionBoundaryRef, queuedEdit,
   })
   // pi 原生没有审批机制，必须如实提示，不能伪造审批卡片。
-  const noApprovals = agent === 'pi' || capabilities?.approvals === false
+  const noApprovals = !AGENT_CAPABILITIES[agent].approvals || capabilities?.approvals === false
+  const showNoApprovals = noApprovals && !compact
   const inheritedLabel = compact ? accessOptions[agent].find((option) => option.mode === inheritedMode)?.label : undefined
   const hasSendMenu = running && canSend && !compactionStarting
   const alignSendMenu = (event: MouseEvent<HTMLElement>) => {
@@ -181,9 +182,9 @@ export function Composer({
           />
         )}
 
-        {!queuedEdit && ((noApprovals && !compact) || (attach && !imageSupport.allowed) || imageBlock) && (
-          <div className="mb-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 px-3 text-ui-sm leading-4">
-            {noApprovals && !compact && (
+        {!queuedEdit && (showNoApprovals || (attach && !imageSupport.allowed) || imageBlock) && (
+          <div className={cn('mb-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-ui-sm leading-4', !showNoApprovals && 'px-3')}>
+            {showNoApprovals && (
               <span className={cn(
                 'inline-flex max-w-full items-center gap-1.5 rounded-md px-2 py-0.5',
                 toolsDisabled ? 'bg-qn-panel text-qn-muted' : 'bg-qn-warn/10 text-qn-warn',

@@ -223,31 +223,43 @@ describe('归档会话', () => {
     expect(applyThreadPrefs(threads, prefs)).toHaveLength(2)
   })
 
-  it('已打开的 Codex 在其他 Agent 就绪和后续页返回前显示归档首批结果', async () => {
+  it('等待各 Agent 的首批归档，只在后续页返回前显示顺序已确定的对话', async () => {
     const store = useCodex.getState
-    await store().ensureOpen('local', 'codex')
+    await Promise.all((['codex', 'claude', 'pi'] as const).map((agent) => store().ensureOpen('local', agent)))
     let settleClaude!: () => void
     let settlePage!: () => void
-    const openClaude = new Promise<void>((resolve) => { settleClaude = resolve })
+    const claudePage = new Promise<void>((resolve) => { settleClaude = resolve })
     const laterPage = new Promise<void>((resolve) => { settlePage = resolve })
+    const firstPages = {
+      claude: [{ ...oldThread('claude-newest'), updatedAt: 600 }, { ...oldThread('claude-oldest'), updatedAt: 100 }],
+      codex: [{ ...oldThread('codex-first'), updatedAt: 500 }],
+      pi: [{ ...oldThread('pi-first'), updatedAt: 300 }],
+    }
+    const sentPages = vi.fn()
     callMock.mockImplementation(async (method: string, params?: CallParams) => {
-      if (params?.method === 'codex.open' && params.params?.agent === 'claude') await openClaude
       const msg = params?.msg
-      const agent = params?.agent ?? 'codex'
+      const agent = (params?.agent ?? 'codex') as keyof typeof firstPages
       if (msg?.method !== 'thread/list' || !msg.params?.archived) return fakeCall(method, params)
+      if (agent === 'claude') await claudePage
       if (msg.params.cursor) await laterPage
-      const thread = agent === 'codex' && msg.params.cursor
-        ? { ...oldThread('codex-next'), updatedAt: 1 }
-        : oldThread(`${agent}-first`)
+      const data = msg.params.cursor ? [{ ...oldThread('codex-next'), updatedAt: 400 }] : firstPages[agent]
       const nextCursor = agent === 'codex' && !msg.params.cursor ? 'older' : null
-      emitRecv({ id: msg.id, result: { data: [thread], nextCursor } }, agent, params?.targetId)
+      sentPages(agent, msg.params.cursor)
+      emitRecv({ id: msg.id, result: { data, nextCursor } }, agent, params?.targetId)
       return {}
     })
     const onProgress = vi.fn()
     const loading = store().listArchivedThreads('local', { onProgress })
     try {
-      await vi.waitFor(() => expect(onProgress).toHaveBeenCalledWith([expect.objectContaining({ id: 'codex-first' })]))
-      expect(onProgress).toHaveBeenCalledTimes(1)
+      await vi.waitFor(() => {
+        expect(sentPages).toHaveBeenCalledWith('pi', undefined)
+        expect(sentPages).toHaveBeenCalledWith('codex', undefined)
+      })
+      expect(onProgress).not.toHaveBeenCalled()
+      settleClaude()
+      await vi.waitFor(() => expect(onProgress).toHaveBeenLastCalledWith([
+        expect.objectContaining({ id: 'claude-newest' }), expect.objectContaining({ id: 'codex-first' }),
+      ]))
     } finally {
       settlePage()
       settleClaude()
@@ -255,8 +267,7 @@ describe('归档会话', () => {
     }
     const result = await loading
     expect(result.error).toBeNull()
-    expect(result.threads.map(({ id }) => id).sort()).toEqual(['claude-first', 'codex-first', 'codex-next', 'pi-first'])
-    expect(result.threads.at(-1)?.id).toBe('codex-next')
+    expect(result.threads.map(({ id }) => id)).toEqual(['claude-newest', 'codex-first', 'codex-next', 'pi-first', 'claude-oldest'])
   })
 
   it('确认后可单独归档其他目标上运行中的对话', async () => {

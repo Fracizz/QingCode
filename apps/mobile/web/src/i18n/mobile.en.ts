@@ -570,6 +570,7 @@ export default {
   '输入补充内容，发送后引导当前一轮': 'Add details (will steer this turn)',
   '输入下一条，发送后打断本轮': 'Next message (will interrupt this turn)',
   '当前无法引导': 'Can’t steer right now',
+  '技能或斜杠命令需在新一轮发送': 'Skills and slash commands must start a new turn',
   '打断未成功，消息已保留在队列': 'Couldn’t interrupt. The message was kept in the queue',
   '当前无法引导，消息已排队': 'Can’t steer right now. Message queued',
   '当前无法引导，消息继续排队': 'Can’t steer right now. The message stays queued',

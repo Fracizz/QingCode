@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { t } from '@qn/codex-client'
-import { LOCAL_TARGET, type DirectTarget, type SshTarget } from '../../shared/backendApi'
+import { LOCAL_TARGET, type DirectTarget, type Project, type SshTarget } from '../../shared/backendApi'
 import { ChatPanel } from './components/ChatPanel'
 import { SideChat } from './components/SideChat'
 import { CredentialDialog } from './components/CredentialDialog'
@@ -69,6 +69,7 @@ export default function App() {
   const pickerTargetId = useUi((s) => s.directoryPickerTarget) ?? selectedId
   const projectTrigger = useRef<HTMLButtonElement | null>(null)
   const projectFolderTrigger = useRef<HTMLButtonElement | null>(null)
+  const createdProject = useRef<Project | null>(null)
   const [projectDraft, setProjectDraft] = useState<{ targetId: string; path: string } | null>(null)
   const [savingProject, setSavingProject] = useState(false)
   const [projectSaveError, setProjectSaveError] = useState<string | null>(null)
@@ -280,17 +281,26 @@ export default function App() {
     event.preventDefault()
     projectFolderTrigger.current?.focus()
   }
+  const revealProject = ({ targetId, id }: Project) => {
+    useUi.getState().revealThreadList({ targetId, projectId: id, threadKey: null, focusProject: true })
+  }
   const saveProject = async (project: NonNullable<typeof pendingProject>, trusted?: boolean) => {
     const { targetId, path, name, fromCreateDialog } = project
     if (fromCreateDialog) setSavingProject(true)
     const saved = await useProjects.getState().add(targetId, path, trusted, name)
-    if (!fromCreateDialog) return
-    setSavingProject(false)
+    if (fromCreateDialog) setSavingProject(false)
     if (saved) {
-      if (targetId !== selectedId) selectTarget(targetId)
-      setProjectDraft(null)
+      if (targetId !== useTargets.getState().selectedId) selectTarget(targetId)
+      if (fromCreateDialog) {
+        createdProject.current = saved
+        setProjectDraft(null)
+      } else {
+        revealProject(saved)
+      }
     } else {
-      setProjectSaveError(projectListOf(useProjects.getState(), targetId).error ?? t('添加项目失败'))
+      const error = projectListOf(useProjects.getState(), targetId).error ?? t('添加项目失败')
+      if (fromCreateDialog) setProjectSaveError(error)
+      else useCodex.setState({ notice: error })
     }
   }
   const confirmProject = async (targetId: string, path: string, fromCreateDialog: boolean, name?: string) => {
@@ -368,7 +378,10 @@ export default function App() {
           error={projectSaveError}
           onCloseAutoFocus={(event) => {
             event.preventDefault()
-            projectTrigger.current?.focus()
+            const project = createdProject.current
+            createdProject.current = null
+            if (project) revealProject(project)
+            else projectTrigger.current?.focus()
           }}
           actions={{
             ...targetActions,

@@ -167,12 +167,14 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
             }
             const link = kind === 'attachment' ? attachmentLinks.get(text) : undefined
             if (link) {
-              const label = <><link.Icon aria-hidden /><span>{imagePlaceholder(link.name)}</span></>
+              const displayName = imagePlaceholder(link.name)
+              const tooltip = displayName === text ? undefined : link.name
+              const label = <><link.Icon aria-hidden /><span>{displayName}</span></>
               return link.open ? (
-                <button key={index} type="button" className="qn-user-attachment" data-qn-tip={link.name}
+                <button key={index} type="button" className="qn-user-attachment" data-qn-tip={tooltip}
                   aria-label={link.preview ? t('预览 {name}', { name: link.name }) : `${t('打开附件')} ${link.name}`}
                   aria-haspopup={link.preview ? 'dialog' : undefined} onClick={link.open}>{label}</button>
-              ) : <span key={index} className="qn-user-attachment" data-qn-tip={link.name}>{label}</span>
+              ) : <span key={index} className="qn-user-attachment" data-qn-tip={tooltip}>{label}</span>
             }
             return text
           })}
