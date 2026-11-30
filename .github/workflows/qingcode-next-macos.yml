@@ -56,7 +56,7 @@ jobs:
           cd "$(mktemp -d)"
           curl --fail --silent --show-error --location --retry 3 --remote-name "$base/$asset"
           curl --fail --silent --show-error --location --retry 3 --remote-name "$base/SHASUMS256.txt"
-          awk -v artifact="$asset" '$2 == artifact' SHASUMS256.txt > electron.sha256
+          awk -v artifact="$asset" '$2 == artifact || $2 == "*" artifact { print $1 "  " artifact }' SHASUMS256.txt > electron.sha256
           test -s electron.sha256
           shasum -a 256 -c electron.sha256
           mkdir -p "$electron_package/dist"
