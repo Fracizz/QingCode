@@ -162,7 +162,7 @@ export function Composer({
   )
 
   return (
-    <div className={cn('shrink-0 pb-3 pt-1', compact ? SIDE_CHAT_CONTENT_PADDING_CLASS : 'px-6')}>
+    <div className={cn('qn-vt-composer shrink-0 pb-3 pt-1', compact ? SIDE_CHAT_CONTENT_PADDING_CLASS : 'px-6')}>
       <div ref={suggestionAnchorRef} className={cn('relative mx-auto', contentWidthClassName)}>
         <ErrorNote message={error} className="qn-scroll mb-2 max-h-[min(5rem,10cqh)] overflow-y-auto" onClose={onClearError} />
 
@@ -244,12 +244,12 @@ export function Composer({
                 className={cn(TEXT_LAYOUT, 'qn-composer-mirror pointer-events-none absolute inset-0 overflow-hidden text-qn-text forced-colors:hidden')}
               >
                 {tokenParts.map(({ text: part, kind }, index) => {
-                  if (kind === 'skill') return <span key={index} aria-hidden="true" data-inline-code={part}>{part}</span>
+                  if (kind === 'skill') return <span key={index} aria-hidden="true" className="qn-composer-skill-reference" data-inline-code={part}>{part}</span>
                   const item = kind === 'text' ? undefined : attachmentTokens.get(part)
                   if (!item) return <span key={index} aria-hidden="true">{part}</span>
                   const image = item.kind === 'image'
                   const open = image ? () => imagePreviewTriggers.current.get(part)?.click() : fileAction(item)
-                  if (!open) return <span key={index} aria-hidden="true" data-inline-code={part}>{part}</span>
+                  if (!open) return <span key={index} aria-hidden="true" className="qn-composer-attachment-reference" data-inline-code={part}>{part}</span>
                   return <span
                     key={index}
                     role="button"
@@ -259,7 +259,7 @@ export function Composer({
                     data-qn-tip-align="start"
                     data-inline-code={part}
                     aria-haspopup={image ? 'dialog' : undefined}
-                    className={cn('pointer-events-auto relative z-10 underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-qn-outline-hover',
+                    className={cn('qn-composer-attachment-reference pointer-events-auto relative z-10 underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-qn-outline-hover',
                       image && 'qn-composer-image-reference')}
                     onClick={open}
                     onKeyDown={(event) => {

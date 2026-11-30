@@ -7,7 +7,6 @@ import { FilePane, useFiles } from '../../features/files'
 import { GitPanel } from '../../features/git'
 import { RunPanel } from '../../features/run'
 import { SchedulePanel } from '../../features/schedule/SchedulePanel'
-import { cn } from '../../lib/cn'
 import { useCodex } from '../../store/codex'
 import { FILES_MAX, FILES_MIN, TOOL_MAX, TOOL_MIN, useDock, type DockTool } from '../../store/dock'
 import { useTargets } from '../../store/targets'
@@ -66,9 +65,9 @@ export function WorkspaceDock() {
   const meta = DOCK_TOOLS.find((item) => item.id === tool)
 
   return (
-    <div className="qn-vt-dock flex min-h-0 shrink-0 border-l border-qn-border bg-qn-bg">
+    <div className="qn-vt-dock flex min-h-0 shrink-0 bg-qn-bg">
       {filesOpen && (
-        <div className="relative flex min-h-0 flex-col" style={{ width: filesWidth }}>
+        <div className="qn-vt-dock-files relative flex min-h-0 flex-col border-l border-qn-border" style={{ width: filesWidth }}>
           <ResizeHandle
             orientation="vertical"
             direction={-1}
@@ -84,7 +83,7 @@ export function WorkspaceDock() {
       )}
       {tool && meta && (
         <div
-          className={cn('relative flex min-h-0 flex-col bg-qn-sidebar', filesOpen && 'border-l border-qn-border')}
+          className="qn-vt-dock-tool relative flex min-h-0 flex-col border-l border-qn-border bg-qn-sidebar"
           style={{ width: toolWidth }}
         >
           <ResizeHandle

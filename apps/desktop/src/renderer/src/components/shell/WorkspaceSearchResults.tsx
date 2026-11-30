@@ -104,13 +104,16 @@ export function WorkspaceSearchResults({ query, targets, listRef, onOpen, onClos
           className="flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left outline-none hover:bg-qn-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-qn-outline-hover"
           data-qn-tip={`${thread?.title ?? project.name}\n${targetName} · ${project.path}`}
           onClick={() => onOpen(project, thread)}>
-          {thread ? <AgentIcon agent={thread.agent} size={14} /> : <Folder size={14} className="shrink-0 text-qn-muted" aria-hidden />}
+          <span className="size-3.5 shrink-0 text-qn-muted" aria-hidden>
+            {!thread && <Folder size={14} />}
+          </span>
           <span className="min-w-0 flex-1">
             <span className="block truncate text-ui-sm text-qn-text">{thread?.title ?? project.name}</span>
             <span className="block truncate text-ui-xs text-qn-muted">
               {thread ? project.name : project.path} · {targetName}
             </span>
           </span>
+          {thread && <AgentIcon agent={thread.agent} />}
         </button>
       ))}
       {results.length > limit && (

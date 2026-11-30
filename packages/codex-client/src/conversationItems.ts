@@ -7,6 +7,7 @@ import {
 import type { ItemView, ThreadView } from './conversationState'
 import { planExitText } from './planMode'
 import { describeSubagentItem } from './subagents'
+import { splitUserText } from './userText'
 
 type FileChangeItem = Extract<ItemView, { kind: 'fileChange' }>
 type FileChange = FileChangeItem['changes'][number]
@@ -56,17 +57,29 @@ export function userItemFromInput(id: string, input: UserInput[]): Extract<ItemV
   return view
 }
 
-/** 回显文本可能被桥接加上技能前缀/附件说明，优先按包含原文找对应占位。 */
-function pendingUserIndex(items: ItemView[], text: string): number {
+/** 旧回显可能带附件说明，引导按内容匹配，普通消息保留按顺序替换的兼容行为。 */
+function pendingUserIndex(items: ItemView[], echo: Extract<ItemView, { kind: 'user' }>): number {
   const indices = items.flatMap((item, index) =>
-    item.kind === 'user' && item.pending === true ? [index] : [],
+    item.kind === 'user' && item.pending === true && !item.clientId ? [index] : [],
   )
   if (indices.length === 0) return -1
   const matched = indices.find((index) => {
     const item = items[index]
-    return item?.kind === 'user' && item.text.length > 0 && text.includes(item.text)
+    if (item?.kind !== 'user') return false
+    if (!item.pendingSteer) return item.text.length > 0 && echo.text.includes(item.text)
+    const expected = splitUserText(item.text, item.skills)
+    const received = splitUserText(echo.text, echo.skills)
+    const files = [...new Set([...(item.files ?? []), ...expected.files])]
+    const echoedFiles = [...new Set([...(echo.files ?? []), ...received.files])]
+    return expected.text === received.text
+      && files.length === echoedFiles.length && files.every((file, index) => file === echoedFiles[index])
+      && (item.images?.length ?? 0) === (echo.images?.length ?? 0)
+      && (item.images ?? []).every((image, index) => image === echo.images?.[index])
   })
-  return matched ?? indices[0] ?? -1
+  return matched ?? indices.find((index) => {
+    const item = items[index]
+    return item?.kind === 'user' && !item.pendingSteer
+  }) ?? -1
 }
 
 export function replaceItem(
@@ -81,9 +94,14 @@ export function replaceItem(
   const candidate = existing ? update(existing) : create()
   // 旧版回显没有 clientId，只为首次出现的条目匹配本地占位。
   if (index < 0 && candidate.kind === 'user' && !candidate.clientId && !candidate.pending) {
-    const pendingIndex = pendingUserIndex(items, candidate.text)
+    const pendingIndex = pendingUserIndex(items, candidate)
     if (pendingIndex >= 0) {
       const next = items.slice()
+      const pending = next[pendingIndex]
+      if (pending?.kind === 'user' && pending.pendingSteer) {
+        next.splice(pendingIndex, 1)
+        return [...next, { ...candidate, clientId: pending.id }]
+      }
       next[pendingIndex] = candidate
       return next
     }
@@ -91,6 +109,11 @@ export function replaceItem(
   if (index < 0) return [...items, candidate]
   if (!existing || candidate === existing) return items
   const next = items.slice()
+  // 轮次归属和位置以 Agent 消费输入时的事件为准。
+  if (existing.kind === 'user' && existing.pendingSteer && candidate.kind === 'user' && !candidate.pending) {
+    next.splice(index, 1)
+    return [...next, candidate]
+  }
   next[index] = candidate
   return next
 }

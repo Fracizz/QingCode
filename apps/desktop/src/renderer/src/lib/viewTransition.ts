@@ -5,7 +5,7 @@ import { motionEnabled } from './motion'
  * 布局级转场（侧栏、停靠栏、设置页）用 View Transitions：浏览器先截取新旧画面再在合成层做动画，
  * 动画期间不逐帧重排对话区。kind 写到 <html data-qn-vt>，styles.css 只在对应转场期间给分区命名。
  */
-export type LayoutTransitionKind = 'layout' | 'settings-open' | 'settings-close'
+export type LayoutTransitionKind = 'layout' | 'view' | 'dock' | 'side-chat' | 'terminal' | 'settings-open' | 'settings-close'
 
 let active: ViewTransition | null = null
 

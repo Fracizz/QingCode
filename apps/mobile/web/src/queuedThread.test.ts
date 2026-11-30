@@ -121,17 +121,20 @@ it('在空白会话或历史分支发送指定排队消息，原会话继续运�
     const freshId = state().selectedThreadId!
     expect(texts(freshId, 'claude')).toEqual(['Claude 排队消息'])
 
-    await expect(advance(state().send('首轮结束后发送'), 30)).resolves.toBe(true)
+    await expect(advance(state().send('首轮运行时继续'), 30)).resolves.toBe(true)
     const waiting = queue()[0]!
-    await expect(advance(state().sendQueuedInNewThread(waiting.id, 'continue'), 30)).resolves.toBe('no-finished-turn')
-    expect(state().selectedThreadId).toBe(freshId)
-    expect(state().error).toBeNull()
-    expect(queue()).toEqual([waiting])
-    expect(rpc.mock.calls.filter(([, method, params]) =>
-      method === 'codex.send' && (params as { msg?: { method?: string } })?.msg?.method === 'thread/fork')).toHaveLength(2)
-    await vi.advanceTimersByTimeAsync(1000)
-    expect(texts(freshId, 'claude')).toEqual(['Claude 排队消息', '首轮结束后发送'])
-    expect(queue()).toEqual([])
+    await expect(advance(state().sendQueuedInNewThread(waiting.id, 'continue'), 85)).resolves.toBe(true)
+    const firstTurnBranch = state().selectedThreadId!
+    expect(firstTurnBranch).not.toBe(freshId)
+    expect(texts(firstTurnBranch, 'claude')).toEqual(['Claude 排队消息', '首轮运行时继续'])
+    expect(texts(freshId, 'claude')).toEqual(['Claude 排队消息'])
+    expect(state().sessions['claude:local']?.state.threads[freshId]?.status).toBe('running')
+    expect(state().queuedSends[JSON.stringify([conn.id, 'local', 'claude', freshId])]).toBeUndefined()
+    expect(rpc.mock.calls).toContainEqual([
+      conn, 'codex.send', expect.objectContaining({ agent: 'claude', msg: expect.objectContaining({
+        method: 'thread/fork', params: { threadId: freshId, excludeTurns: true },
+      }) }),
+    ])
   } finally {
     controller.stop()
     await advance(state().removeConnection(conn.id))

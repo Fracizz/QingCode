@@ -1,14 +1,31 @@
 // 引导消息的送达判断：停止时被撤回的引导不会回显，轮次结束后要按“未送达”处理，不自动重发。
 
-import type { ThreadView } from './conversation'
+import type { AgentKind } from '../../protocol/src/messages'
+import { formatAsyncQuestionReplies, parseAsyncQuestionReply } from './asyncQuestions'
+import type { UserInput } from './codex-types'
+import { userItemFromInput } from './conversationItems'
+import type { ThreadView } from './conversationState'
 
 export type TrackedSteer = {
   /** 随 turn/steer 发送的 clientUserMessageId，服务端回显的用户消息带同一 ID。 */
   clientId: string
   /** 引导的目标轮次。 */
   turnId: string
-  /** 客户端是否先放了本地占位气泡；旧版回显不带 clientId 时占位会被直接替换掉。 */
-  optimistic?: boolean
+}
+
+export function pendingSteerItem(agent: AgentKind, clientId: string, input: UserInput[]) {
+  const item = userItemFromInput(clientId, input)
+  const replies = parseAsyncQuestionReply(item.text)
+  return {
+    ...item,
+    ...(replies ? {
+      text: formatAsyncQuestionReplies(replies),
+      answeredQuestionIds: replies.map(({ questionItemId }) => questionItemId),
+    } : {}),
+    pendingSteer: true,
+    // Claude 和 pi 的引导始终带标识，不能将其他设备的无标识消息当成回显。
+    ...(agent === 'codex' ? {} : { clientId }),
+  }
 }
 
 export type SteerOutcome = 'delivered' | 'waiting' | 'undelivered'
@@ -25,7 +42,6 @@ export function steerOutcome(view: ThreadView | undefined, steer: TrackedSteer):
   const echo = view.items.find((item) => item.kind === 'user'
     && (item.id === steer.clientId || item.clientId === steer.clientId))
   if (echo?.kind === 'user' && !echo.pending) return 'delivered'
-  if (!echo && steer.optimistic) return 'delivered'
   const turns = view.turns ?? []
   const index = turns.findIndex((turn) => turn.id === steer.turnId)
   if (index < 0 || !turns[index]!.outcome) return 'waiting'

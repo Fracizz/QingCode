@@ -4,11 +4,10 @@ import { useMemo, type RefObject } from 'react'
 import { agentLabel } from '../agents'
 import { streamingReplyId, type chatTimeline } from '../chatGroups'
 import { formatTurnError } from '../state'
-import { selectedPendingSteers, selectedQueuedSends, useApp } from '../store'
+import { selectedQueuedSends, useApp } from '../store'
 import type { AgentKind } from '../types'
 import { ApprovalCard } from './ApprovalCard'
 import { FileActionsContext, MessageItem, ToolGroup, WorkGroup, type FileActions } from './MessageItem'
-import { PendingSteers } from './PendingSteers'
 import { UserInputCard } from './UserInputCard'
 import { Button, LoadingIcon } from './ui'
 
@@ -28,7 +27,6 @@ type ChatTranscriptProps = {
   currentStopKey: string | undefined
   canContinue: boolean
   continueTurn: () => Promise<void>
-  running: boolean
   interrupted: boolean
   progress: string | null
   turnError: string | undefined
@@ -42,20 +40,20 @@ type ChatTranscriptProps = {
 
 export function ChatTranscript({
   chatKey, timeline, firstVisible, lastVisible, enterFrom, view, items, selectedAgent, activeItemIds, fileActions,
-  currentStopKey, canContinue, continueTurn, running, interrupted, progress, turnError, eventsConnected,
+  currentStopKey, canContinue, continueTurn, interrupted, progress, turnError, eventsConnected,
   replyOffline, approvalsRef, onQuote, revisionFor, forkAction,
 }: ChatTranscriptProps) {
   const queuedSends = useApp(selectedQueuedSends)
-  const pendingSteers = useApp(selectedPendingSteers)
   const send = useApp((s) => s.send)
-  const setDraftText = useApp((s) => s.setDraftText)
   const respondApproval = useApp((s) => s.respondApproval)
   const respondUserInput = useApp((s) => s.respondUserInput)
   const approvalSubmitting = useApp((s) => s.approvalSubmitting)
   const answeredQuestions = useMemo(() => new Set(items.flatMap((item) =>
-    item.kind === 'user' ? item.answeredQuestionIds ?? [] : [])), [items])
-  const pendingAnswers = useMemo(() => new Set([...(queuedSends ?? []), ...(pendingSteers ?? [])].flatMap(({ text }) =>
-    parseAsyncQuestionReply(text)?.map(({ questionItemId }) => questionItemId) ?? [])), [queuedSends, pendingSteers])
+    item.kind === 'user' && !item.pending ? item.answeredQuestionIds ?? [] : [])), [items])
+  const pendingAnswers = useMemo(() => new Set([
+    ...(queuedSends ?? []).flatMap(({ text }) => parseAsyncQuestionReply(text)?.map(({ questionItemId }) => questionItemId) ?? []),
+    ...items.flatMap((item) => item.kind === 'user' && item.pendingSteer ? item.answeredQuestionIds ?? [] : []),
+  ]), [items, queuedSends])
   const streamingId = streamingReplyId(view)
   const approvals = view?.pendingApprovals ?? []
   const active = useMemo(() => new Set(activeItemIds), [activeItemIds])
@@ -104,13 +102,6 @@ export function ChatTranscript({
         )
       })}
     </FileActionsContext.Provider>
-    <PendingSteers key={`steer:${chatKey}`} items={items} running={running} agentName={agentLabel(selectedAgent)}
-      onRestore={(text) => {
-        // 输入框已有内容时追加在后面，不覆盖用户正在写的草稿。
-        const current = useApp.getState().draftText
-        setDraftText(current.trim() ? `${current}
-${text}` : text)
-      }} />
     {progress && (
       <div className="qn-thinking qn-replying" role="status"><LoadingIcon aria-hidden />{progress}</div>
     )}

@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { Archive, Bell, ChevronsDownUp, ChevronsUpDown, FolderCog, List, ListTree, Search, Settings, Smartphone, SquarePen, Upload } from 'lucide-react'
+import { Archive, Bell, ChevronsDownUp, ChevronsUpDown, FolderCog, List, ListTree, Network, Search, Settings, Smartphone, SquarePen, Upload } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import { t } from '@qn/codex-client'
 import type { Project } from '../../../../shared/backendApi'
@@ -50,9 +50,17 @@ function readCollapsed(): string[] {
 export function Sidebar({
   onImport,
   onMobile,
+  onRemoteConnections,
   onSettings,
+  onAddProject,
   ...targetActions
-}: TargetActions & { onImport: () => void; onMobile: () => void; onSettings: () => void }) {
+}: TargetActions & {
+  onImport: () => void
+  onMobile: () => void
+  onRemoteConnections: () => void
+  onSettings: () => void
+  onAddProject: (targetId: string) => void
+}) {
   const width = useUi((s) => s.sidebarWidth)
   const setWidth = useUi((s) => s.setSidebarWidth)
   const targets = useTargets((s) => s.targets)
@@ -157,6 +165,9 @@ export function Sidebar({
     if (thread && !(inProject && state.currentAgent === thread.agent && state.currentThreadId === thread.id)) {
       void state.openThread(thread.id, thread.agent)
     }
+    useUi.getState().revealThreadList({
+      targetId, projectId: project.id, threadKey: thread ? threadKey(thread.agent, thread.id) : null, focusProject: !thread,
+    })
   }
 
   useEffect(() => {
@@ -202,7 +213,13 @@ export function Sidebar({
             className="h-7 w-7 aria-expanded:bg-qn-active aria-expanded:text-qn-text"
             aria-expanded={searchOpen}
             aria-controls={searchId}
-            onClick={() => searchOpen ? closeSearch() : setSearchOpen(true)}
+            onClick={() => {
+              if (searchOpen) closeSearch()
+              else {
+                useUi.setState({ threadListReveal: null })
+                setSearchOpen(true)
+              }
+            }}
           >
             <Search size={15} aria-hidden />
           </IconButton>
@@ -242,7 +259,7 @@ export function Sidebar({
           <IconButton label={t('项目管理')} className="h-7 w-7" onClick={() => setManagerOpen(true)}>
             <FolderCog size={15} aria-hidden />
           </IconButton>
-          <TargetPicker {...targetActions} />
+          <TargetPicker {...targetActions} onAddProject={onAddProject} />
         </div>
       </div>
 
@@ -338,6 +355,9 @@ export function Sidebar({
         <div className="flex max-w-full flex-wrap gap-0.5">
           <IconButton label={t('手机连接')} size="sm" onClick={onMobile}>
             <Smartphone size={14} aria-hidden />
+          </IconButton>
+          <IconButton label={t('远程连接')} size="sm" onClick={onRemoteConnections}>
+            <Network size={14} aria-hidden />
           </IconButton>
           <IconButton label={t('导入旧版')} size="sm" onClick={onImport}>
             <Upload size={14} aria-hidden />

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { t } from '@qn/codex-client'
 import type { DirectTarget, SshTarget } from '../../shared/backendApi'
 import { ChatPanel } from './components/ChatPanel'
 import { SideChat } from './components/SideChat'
@@ -12,7 +13,9 @@ import { SharedTooltip } from './components/SharedTooltip'
 import { Sidebar } from './components/shell/Sidebar'
 import { TitleBar } from './components/shell/TitleBar'
 import { TargetForm } from './components/TargetForm'
+import { targetDisplayName } from './components/targetName'
 import { TrustProjectDialog } from './components/TrustProjectDialog'
+import { ErrorNote, Modal, Spinner } from './components/ui'
 import { ProjectFilesView, useWorkspaceScope, WorkspaceDock } from './components/shell/WorkspaceDock'
 import { QuickOpen } from './features/explorer'
 import { CommandPalette, defaultCommands, registerCommands, storeCommandDeps, toggleCommandPalette } from './features/palette'
@@ -21,6 +24,7 @@ import { TerminalDock } from './features/terminal/TerminalDock'
 import { useTerminalDock, useTerminalDockExpanded } from './features/terminal/dockState'
 import { AppUpdateDialog } from './features/updates/AppUpdateDialog'
 import { useWorkspaceWatch } from './hooks/useWorkspaceWatch'
+import { isTargetBusy } from './lib/targetStatus'
 import { useDock } from './store/dock'
 import { useBootSplash } from './hooks/useBootSplash'
 import { useCodex } from './store/codex'
@@ -60,6 +64,9 @@ export default function App() {
   const sidebarCollapsed = useUi((s) => s.sidebarCollapsed)
   const pickerOpen = useUi((s) => s.directoryPickerOpen)
   const pickerTargetId = useUi((s) => s.directoryPickerTarget) ?? selectedId
+  const [projectHostId, setProjectHostId] = useState<string | null>(null)
+  const projectHost = targets.find(({ id }) => id === projectHostId)
+  const projectConnection = projectHost ? states[projectHost.id] : undefined
   // 选好目录后先询问是否信任，再保存项目。
   const [pendingProject, setPendingProject] = useState<{ targetId: string; path: string } | null>(null)
 
@@ -241,6 +248,12 @@ export default function App() {
   const openAddTarget = () => setTargetForm({ open: true, editing: null })
   const hostKeyPrompt = prompts[0]
 
+  useEffect(() => {
+    if (!projectHostId || projectConnection?.state !== 'ready' || credentialTarget || hostKeyPrompt) return
+    setProjectHostId(null)
+    if (!pickerOpen) useUi.getState().openDirectoryPicker(projectHostId)
+  }, [projectHostId, projectConnection?.state, credentialTarget, hostKeyPrompt, pickerOpen])
+
   return (
     <TooltipProvider delayDuration={tooltipDelay} skipDelayDuration={200}>
     <SharedTooltip />
@@ -254,9 +267,14 @@ export default function App() {
         {!sidebarCollapsed && (
           <Sidebar
             onAdd={openAddTarget}
+            onAddProject={(id) => {
+              setProjectHostId(id)
+              onSelect(id)
+            }}
             onEdit={(target) => setTargetForm({ open: true, editing: target })}
             onImport={() => useLegacy.getState().open()}
             onMobile={() => openSettings('mobile')}
+            onRemoteConnections={() => openSettings('connections')}
             onSettings={() => openSettings()}
             onSelect={onSelect}
             onConnect={requestConnect}
@@ -265,12 +283,12 @@ export default function App() {
           />
         )}
         <div className="qn-vt-main flex min-h-0 min-w-0 flex-1 flex-col justify-end">
-          <div className={chatVisible ? 'relative flex min-h-0 min-w-0 flex-1' : 'hidden'}>
+          <div className={chatVisible ? 'qn-vt-content relative flex min-h-0 min-w-0 flex-1' : 'hidden'}>
             <ChatPanel visible={chatVisible && !settingsOpen} onConnect={requestConnect} onAddTarget={openAddTarget} />
             <SideChat />
           </div>
           {view === 'files' && (
-            <div className={terminalExpanded ? 'hidden' : 'flex min-h-0 min-w-0 flex-1'}>
+            <div className={terminalExpanded ? 'hidden' : 'qn-vt-content flex min-h-0 min-w-0 flex-1'}>
               <ProjectFilesView onQuickOpen={() => setQuickOpen(true)} />
             </div>
           )}
@@ -297,7 +315,10 @@ export default function App() {
           key={credentialTarget.id}
           target={credentialTarget}
           initialRemember={rememberPrefs[credentialTarget.id] ?? true}
-          onClose={() => setCredentialTarget(null)}
+          onClose={() => {
+            if (projectHostId === credentialTarget.id) setProjectHostId(null)
+            setCredentialTarget(null)
+          }}
           onSubmit={(credentials) => {
             const target = credentialTarget
             setCredentialTarget(null)
@@ -312,6 +333,22 @@ export default function App() {
           prompt={hostKeyPrompt}
           onRespond={(accept) => void respondHostKey(hostKeyPrompt.promptId, accept)}
         />
+      )}
+      {projectHost && !pickerOpen && !credentialTarget && !hostKeyPrompt && projectConnection?.state !== 'ready' && (
+        <Modal
+          title={t('新增项目')}
+          description={t('连接到 {name}', { name: targetDisplayName(projectHost) })}
+          onClose={() => setProjectHostId(null)}
+        >
+          {projectConnection && isTargetBusy(projectConnection.state) ? (
+            <Spinner label={t('正在连接…')} />
+          ) : (
+            <ErrorNote
+              message={projectConnection?.detail ?? (projectConnection?.state === 'error' ? t('连接失败') : t('未连接'))}
+              onRetry={() => requestConnect(projectHost.id)}
+            />
+          )}
+        </Modal>
       )}
       {pickerOpen && (
         <DirectoryPicker

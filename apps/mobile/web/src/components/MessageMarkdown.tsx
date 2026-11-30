@@ -21,18 +21,27 @@ const RASTER_IMAGE_URL = /^data:image\/(?:jpeg|png|gif|webp);base64,/i
 const WEB_IMAGE_URL = /^(?:https?:)?\/\//i
 const MESSAGE_IMAGE_CLASS = 'max-h-36 max-w-full rounded-lg object-contain'
 
+export function canPreviewMessageImage(src: string): boolean {
+  return WEB_IMAGE_URL.test(src) || RASTER_IMAGE_URL.test(src)
+}
+
 const urlTransform = (value: string, key: string): string =>
   key === 'src' && RASTER_IMAGE_URL.test(value) ? value : allowLocalUrl(value, defaultUrlTransform(value))
 
-export function MessageImage({ src, alt }: { src: string; alt: string }) {
+export function MessageImage({ src, alt, buttonRef }: {
+  src: string
+  alt: string
+  buttonRef?: (button: HTMLButtonElement | null) => void
+}) {
   const actions = useContext(FileActionsContext)
   const linked = useContext(LinkedImageContext)
   const external = WEB_IMAGE_URL.test(src)
-  if (external || RASTER_IMAGE_URL.test(src)) {
+  if (canPreviewMessageImage(src)) {
     // Markdown 图片若已包在链接内，沿用链接动作，避免嵌套交互目标。
     return linked
       ? <img src={src} alt={alt} className={MESSAGE_IMAGE_CLASS} loading="lazy" />
-      : <ImageThumbnail src={src} alt={alt} className={MESSAGE_IMAGE_CLASS} loading="lazy" externalHref={external ? src : undefined} />
+      : <ImageThumbnail src={src} alt={alt} className={MESSAGE_IMAGE_CLASS} loading="lazy"
+        externalHref={external ? src : undefined} buttonRef={buttonRef} />
   }
   const location = actions && !linked ? parseFileHref(src, actions.cwd) : null
   if (actions && location && isImagePath(location.path)) {

@@ -1,15 +1,13 @@
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { MAX_BASE64_READ_BYTES, MAX_UTF8_READ_BYTES, looksBinary, utf8SafeLength } from '@qn/protocol'
 import { WorkspaceError } from '../registry'
 import {
   DEFAULT_MAX_RESULTS,
-  MAX_BASE64_READ_BYTES,
-  MAX_UTF8_READ_BYTES,
   indexOfText,
   isAbsolutePath,
   isProtectedPath,
-  looksBinary,
   mapNodeError,
   matchGlob,
   mtimeConflicts,
@@ -18,7 +16,6 @@ import {
   parseWatchPaths,
   parseWriteParams,
   truncateText,
-  utf8SafeLength,
   watchChangedPath,
 } from './logic'
 

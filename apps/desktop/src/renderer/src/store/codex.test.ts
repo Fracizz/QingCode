@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { DRAFT_THREAD_ID, STREAM_FLUSH_MS, type UserInput } from '@qn/codex-client'
+import { addOptimisticUser, DRAFT_THREAD_ID, pendingSteerItem, STREAM_FLUSH_MS, type UserInput } from '@qn/codex-client'
 import { defaultAppSettings } from '../features/settings/settingsModel'
 import { useSettings } from '../features/settings/settingsStore'
 import { sessionKey } from '../lib/agents'
@@ -288,6 +288,22 @@ describe('归档会话', () => {
     } })
 
     await expect(store().archiveThread(threadId, 'codex', { targetId: 'local', allowRunning: true })).resolves.toBe(false)
+    expect(callMock.mock.calls.some(([, params]) => params?.msg?.method === 'thread/archive')).toBe(false)
+  })
+
+  it('空闲对话有未送达的引导时不能直接归档', async () => {
+    const store = useCodex.getState
+    const chat = { targetId: 'local', agent: 'claude', threadId: 'awaiting-steer' } as const
+    await store().ensureOpen(chat.targetId, chat.agent)
+    const key = sessionKey(chat.targetId, chat.agent)
+    const session = store().sessions[key]!
+    const pending = pendingSteerItem(chat.agent, 'steer', [{ type: 'text', text: '补充说明', text_elements: [] }])
+    useCodex.setState({ sessions: { ...store().sessions, [key]: {
+      ...session, state: addOptimisticUser(session.state, chat.threadId, pending),
+    } } })
+
+    await expect(store().archiveThread(chat.threadId, chat.agent, { targetId: chat.targetId, allowRunning: false })).resolves.toBe(false)
+    expect(viewItems(chat.threadId, chat.agent)).toEqual([pending])
     expect(callMock.mock.calls.some(([, params]) => params?.msg?.method === 'thread/archive')).toBe(false)
   })
 

@@ -5,7 +5,7 @@ export { formatDuration, groupFlow, groupTurns, isEmptyReasoning, streamingReply
 export function hasPendingSubmission(items: ItemView[], submitting: boolean): boolean {
   if (!submitting) return false
   const item = items.findLast((entry) => entry.kind === 'user' || (entry.kind === 'agent' && entry.text.trim()))
-  return item?.kind === 'user' && item.pending === true
+  return item?.kind === 'user' && item.pending === true && !item.pendingSteer
 }
 
 export function needsTurnProgress(thread: ThreadView, visibleEntries: readonly TurnEntry[]): boolean {

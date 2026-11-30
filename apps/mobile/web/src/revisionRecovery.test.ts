@@ -4,7 +4,7 @@ import { MOCK_FP, type MockNativePort } from './mock'
 import { selectedAccessMode, useApp } from './store'
 import { EventStreamController } from './transport'
 
-it('回退后切走时把修改留在原队列，分支发送失败时把修改留在新队列', async () => {
+it('回退后切走或发送失败时把修改留在原对话队列', async () => {
   const gateway = createGateway()
   const port = (gateway as unknown as { native: { port: MockNativePort } }).native.port
   port.setGlobalAccessMode('default')
@@ -32,7 +32,7 @@ it('回退后切走时把修改留在原队列，分支发送失败时把修改�
     const msg = payload?.msg
     if ((method !== 'codex.send' && method !== 'mobile.turn.start') || !msg) return actualRpc(...args)
     const thread = { id: 't-demo', cwd: '/p', status: { type: 'idle' }, turns: [] }
-    if (msg.method === 'thread/revert') {
+    if (msg.method === 'thread/revert' && msg.params?.threadId === 't-demo') {
       await new Promise<void>((resolve) => { releaseRevert = resolve })
       reverted = true
       return { reply: { id: msg.id, result: { thread } } } as never
@@ -74,15 +74,18 @@ it('回退后切走时把修改留在原队列，分支发送失败时把修改�
     state().setAccessMode('fullAccess')
     expect(selectedAccessMode(state())).toBe('fullAccess')
     rejectClaude = true
-    expect(await advance(state().sendRevision('u-c-demo', '分支里的修改', []))).toBe(false)
-    const branch = state().selectedThreadId!
-    expect(branch).not.toBe('c-demo')
-    expect(queue('claude', 'c-demo')).toBeUndefined()
+    expect(await advance(state().sendRevision('u-c-demo', '原对话的修改', []))).toBe(false)
+    expect(state().selectedThreadId).toBe('c-demo')
+    expect(state().sessions['claude:local']?.state.threads['c-demo']?.items).toEqual([])
     expect(rpc.mock.calls).toContainEqual([conn, 'mobile.turn.start', expect.objectContaining({
-      agent: 'claude', accessMode: 'default', inheritAccess: true,
-      msg: expect.objectContaining({ method: 'turn/start', params: expect.objectContaining({ threadId: branch }) }),
+      agent: 'claude', accessMode: 'fullAccess',
+      msg: expect.objectContaining({ method: 'turn/start', params: expect.objectContaining({ threadId: 'c-demo' }) }),
     })])
-    expect(queue('claude', branch)).toMatchObject([{ text: '分支里的修改', error: '新对话已创建但消息未发送，修改后的消息已放入队列' }])
+    expect(rpc.mock.calls).not.toContainEqual([conn, 'codex.send', expect.objectContaining({
+      agent: 'claude',
+      msg: expect.objectContaining({ method: expect.stringMatching(/^thread\/(fork|start)$/) }),
+    })])
+    expect(queue('claude', 'c-demo')).toMatchObject([{ text: '原对话的修改', error: '历史已回退，修改后的消息已放入队列' }])
   } finally {
     controller.stop()
     await advance(state().removeConnection(conn.id))

@@ -232,18 +232,27 @@ describe('排队消息操作', () => {
     expect(pending()).toEqual([])
   })
 
-  it('侧边栏继续：在右侧分叉到最后一个已结束的轮次，主会话不切换', async () => {
-    await useCodex.getState().send('接着做', chat)
-    const id = pending()[0]!.id
-    expect(await useCodex.getState().sendPendingInNewThread(chat, id, 'side-continue')).toBe(false)
-    expect(methods()).toEqual([])
-    expect(pending()[0]?.error).toContain('还没有已结束的一轮')
-    expect(currentSideChat(useCodex.getState())).toBeUndefined()
+  it.each(['continue', 'side-continue'] as const)('首轮运行时可将排队消息移到分支（%s）', async (mode) => {
+    const source = { ...chat, agent: 'claude' } as const
+    await useCodex.getState().ensureOpen(targetId, source.agent)
+    useCodex.setState({ currentAgent: source.agent })
+    receive(source.agent, { method: 'turn/started', params: { threadId, turn: { id: 'first', status: 'inProgress', items: [] } } })
+    await useCodex.getState().send('接着做', source)
+    const key = pendingSendKey(source)
+    const id = useCodex.getState().pendingSends[key]![0]!.id
 
-    useCodex.getState().removePendingSend(chat, id)
-    await useCodex.getState().send('接着做', chat)
+    await expect(useCodex.getState().sendPendingInNewThread(source, id, mode)).resolves.toBe(true)
+    expect(calls().find((msg) => msg.method === 'thread/fork')?.params).toEqual({ threadId })
+    expect(calls().at(-1)).toMatchObject({ method: 'turn/start', params: { threadId: 'forked-thread' } })
+    const state = useCodex.getState()
+    expect(state.pendingSends[key]).toBeUndefined()
+    expect(state.sessions[sessionKey(targetId, source.agent)]?.state.threads[threadId]?.activeTurnId).toBe('first')
+    expect(state.currentThreadId).toBe(mode === 'continue' ? 'forked-thread' : threadId)
+    if (mode === 'side-continue') expect(currentSideChat(state)).toMatchObject({ threadId: 'forked-thread', forked: true, open: true })
+  })
+
+  it('侧边栏继续：在右侧分叉到最后一个已结束的轮次，主会话不切换', async () => {
     notifyTurn('turn/completed', 'active', 'completed')
-    await vi.waitFor(() => expect(methods()).toEqual(['turn/start']))
     notifyTurn('turn/started', 'second', 'inProgress')
     const input: UserInput[] = [
       { type: 'text', text: '分支里做', text_elements: [] },
@@ -289,6 +298,18 @@ describe('排队消息操作', () => {
     expect(methods()).toEqual([])
     expect(pending()[0]).toMatchObject({ text: '分支里做', error: '请先处理已有的侧边对话，再创建分支' })
     expect(currentSideChat(useCodex.getState())).toMatchObject({ draft: '侧聊草稿', open: true })
+  })
+
+  it('首轮尚无可分支的历史时保留排队消息并显示错误', async () => {
+    backend.send.mockImplementation((agent, request) => {
+      receive(agent, { id: request.id, error: { code: -32602, message: '目标尚未保存对话历史' } })
+    })
+    await useCodex.getState().send('接着做', chat)
+    const id = pending()[0]!.id
+    await expect(useCodex.getState().sendPendingInNewThread(chat, id, 'side-continue')).resolves.toBe(false)
+    expect(methods()).toEqual(['thread/fork'])
+    expect(pending()[0]).toMatchObject({ id, sending: false, error: expect.stringContaining('目标尚未保存对话历史') })
+    expect(currentSideChat(useCodex.getState())).toBeUndefined()
   })
 
   it('分支发送失败时在侧栏显示错误并保留原队列', async () => {

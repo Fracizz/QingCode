@@ -1,5 +1,5 @@
 import { ArrowDown, Bot, ChevronDown, Copy, Ellipsis, FolderOpen, ListChecks, MessageCirclePlus, Plug } from 'lucide-react'
-import { AGENT_CAPABILITIES, availablePromptSuggestion, branchPoint, canReviseMessage, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, interruptTurnIdOf, latestStoppedEntryKey, mergeSlashCommands, readConversationDirectory, readConversationMarkdown, resolveAccessMode, sessionAccessOptions, sessionStatus, sessionStatusLabels, revisionNote, turnOpeningMessages, turnSteerBlock, type ChatCommandId, type ItemView, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, availablePromptSuggestion, branchPoint, canReviseMessage, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, interruptTurnIdOf, latestStoppedEntryKey, mergeSlashCommands, readConversationDirectory, readConversationMarkdown, resolveAccessMode, sessionAccessOptions, sessionStatus, sessionStatusLabels, turnOpeningMessages, turnSteerBlock, type ChatCommandId, type ItemView, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties } from 'react'
 import { agentLabel, agentPlaceholder, sessionKey } from '../agents'
 import { readChatFont } from '../chatFont'
@@ -7,7 +7,7 @@ import { dismissToast, toast } from '../toast'
 import { copyWithFeedback } from '../clipboard'
 import { prefsFor, resolveSelection } from '../models'
 import { useMobilePreferences } from '../mobilePreferences'
-import { chatPathUntrusted, currentCwd, displayedAccessMode, selectedAccessMode, selectedPendingSteers, selectedAccessPreference, selectedCompactionBlockedReason, selectedCompactionStarting, selectedPlanReturn, selectedQueuedSends, useApp } from '../store'
+import { chatPathUntrusted, currentCwd, displayedAccessMode, selectedAccessMode, selectedAccessPreference, selectedCompactionBlockedReason, selectedCompactionStarting, selectedPlanReturn, selectedQueuedSends, useApp } from '../store'
 import { chatTimeline, replyPhase } from '../chatGroups'
 import { friendlyError } from '../state'
 import { changeThreadPreference, threadPreferenceKey, useWorkspacePreferences } from '../workspace'
@@ -186,7 +186,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     return entries
   }, [items, view?.error, view?.turns, running, activeItemIds])
   const currentStopKey = interrupted ? latestStoppedEntryKey(timeline, view?.turns) : undefined
-  const pendingSteerCount = useApp((state) => selectedPendingSteers(state)?.length ?? 0)
+  const pendingSteerCount = useMemo(() => items.filter((item) => item.kind === 'user' && item.pendingSteer).length, [items])
   const loadEarlierHistory = useApp((s) => s.loadEarlierHistory)
   const { scrollRef, contentRef, firstVisible, lastVisible, historyLoading, historyError, awayFromBottom, enterFrom,
     updateScroll, showEarlier, showNewer, jumpToLatest } = useChatScroll({
@@ -253,7 +253,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     openDiff: (path, diff) => void openDiff({ path, diff: diff ?? null }),
   }), [cwd, openFile, openDiff])
 
-  // 编辑并重发与电脑版同一套规则：能回退的原地改写，只能分支的从上一轮分出新会话；运行中不能改。
+  // 编辑重发从所选消息回退原对话。
   const revisionCaps = AGENT_CAPABILITIES[selectedAgent]
   const turnByItem = useMemo(() => {
     const ids = new Map<string, string>()
@@ -263,20 +263,20 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     return ids
   }, [view?.turns])
   const turnOpeners = useMemo(() => running ? NO_TURN_OPENERS : turnOpeningMessages(view), [running, view?.items, view?.turns])
-  // 整个会话的第一条消息分支重发时开新会话，说明文字不同。
+  // Claude SDK 恢复到已有消息边界；首轮之前没有可用边界。
   const startingMessage = useMemo(() => {
     const first = turnOpeners.keys().next().value
     return first && branchPoint(view, first)?.kind === 'start' ? first : null
   }, [turnOpeners, view?.historyCursor])
   const revisionFor = (itemId: string) => {
-    if (!selectedThreadId || !canReviseMessage(revisionCaps, running, itemId, turnOpeners)) return {}
+    if (!selectedThreadId || (!revisionCaps.revertFirstTurn && itemId === startingMessage) || !canReviseMessage(revisionCaps, running, itemId, turnOpeners)) return {}
     return {
       onResend: async (text: string, attachments: UserInput[]) => {
         const sent = await sendRevision(itemId, text, attachments)
         if (sent) jumpToLatest()
         return sent
       },
-      resendNote: revisionNote(revisionCaps, itemId === startingMessage),
+      resendNote: t('这条消息及之后的旧对话将被替换。'),
     }
   }
 
@@ -514,7 +514,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
               <ChatTranscript chatKey={chatKey} timeline={timeline} firstVisible={firstVisible} lastVisible={lastVisible} enterFrom={enterFrom}
                 view={view} items={items} selectedAgent={selectedAgent} activeItemIds={activeItemIds} fileActions={fileActions}
                 currentStopKey={currentStopKey} canContinue={canContinue} continueTurn={continueTurn}
-                running={running} interrupted={interrupted} progress={progress} turnError={turnError}
+                interrupted={interrupted} progress={progress} turnError={turnError}
                 eventsConnected={eventsConnected} replyOffline={!eventsConnected || !session?.opened || !!session.linkInterrupted || sending}
                 approvalsRef={approvalsRef} onQuote={(text) => setQuote({ key: chatKey, text })}
                 revisionFor={revisionFor} forkAction={forkAction} />

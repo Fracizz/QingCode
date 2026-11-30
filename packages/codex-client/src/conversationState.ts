@@ -76,6 +76,8 @@ export type ItemView =
       sentAt?: number
       /** 本地先渲染的占位消息，收到服务端回显后替换。 */
       pending?: boolean
+      /** 已提交引导，等待 Agent 在实际处理的轮次中回显。 */
+      pendingSteer?: boolean
     }
   | { kind: 'agent'; id: string; text: string; streaming: boolean; completedAtMs?: number; asyncQuestions?: UserInputQuestion[] }
   | { kind: 'reasoning'; id: string; summary: string; streaming: boolean }

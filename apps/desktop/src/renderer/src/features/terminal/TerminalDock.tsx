@@ -7,6 +7,7 @@ import { EmptyState, ErrorNote, IconButton, Spinner } from '../../components/ui'
 import { BackendCallError } from '../../lib/backend'
 import { cn } from '../../lib/cn'
 import { friendlyError } from '../../lib/errors'
+import { transitionLayout } from '../../lib/viewTransition'
 import { useCodex } from '../../store/codex'
 import { useTargets } from '../../store/targets'
 import { serverCall } from '../workspace/serverCall'
@@ -166,7 +167,10 @@ function TerminalPanel({ targetId, cwd, open, expanded }: { targetId: string; cw
         <IconButton
           size="sm"
           label={expanded ? t('还原终端面板') : t('最大化终端面板')}
-          onClick={() => useTerminalDock.getState().remember(scope, { expanded: !expanded })}
+          onClick={() => transitionLayout('terminal', () => {
+            const dock = useTerminalDock.getState()
+            dock.remember(scope, { expanded: !dock.preferences[scope]?.expanded })
+          })}
         >
           {expanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
         </IconButton>
@@ -224,7 +228,7 @@ export function TerminalDock() {
     <section
       id="qn-terminal-panel"
       aria-label={t('终端面板')}
-      className={cn('relative flex min-h-0 flex-col border-t border-qn-border bg-qn-bg',
+      className={cn('qn-vt-terminal relative flex min-h-0 flex-col border-t border-qn-border bg-qn-bg',
         expanded ? 'flex-1' : 'max-h-[65%] shrink-0', !open && 'hidden')}
       style={expanded ? undefined : { height }}
     >

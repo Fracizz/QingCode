@@ -87,6 +87,26 @@ function mergeTurnItems(thread: ThreadView, turn: unknown, streaming: boolean): 
   return upsertTurnMeta(plan ? { ...updated, plan } : updated, idValue(record.id), { record, itemIds: ids })
 }
 
+/** 清掉回退边界之后的条目，避免等待历史重读时还显示旧回复。 */
+export function truncateThreadHistory(s: ConversationState, threadId: string, beforeTurnId: string, beforeItemId?: string): ConversationState {
+  if (!ownThread(s, threadId)) return s
+  return withThread(s, threadId, (thread) => {
+    const turns = thread.turns ?? []
+    const turn = turns.find((value) => value.id === beforeTurnId || (beforeItemId && value.itemIds.includes(beforeItemId)))
+    const index = thread.items.findIndex((item) => turn?.itemIds.includes(item.id) || item.id === beforeItemId)
+    if (index < 0) return thread
+    const items = thread.items.slice(0, index)
+    const kept = new Set(items.map((item) => item.id))
+    return {
+      ...clearError(thread),
+      items,
+      turns: turns.filter((value) => value.itemIds.some((id) => kept.has(id))),
+      status: 'idle', activeTurnId: null, activity: undefined, pendingApprovals: [],
+      plan: undefined, tokenUsage: undefined, promptSuggestion: undefined,
+    }
+  })
+}
+
 export function applyNotification(s: ConversationState, n: ServerNotification): ConversationState {
   const envelope = asRecord(n as unknown)
   if (!envelope) return s
@@ -159,6 +179,11 @@ export function applyNotification(s: ConversationState, n: ServerNotification): 
         delete next.promptSuggestion
         return next
       })
+    }
+    case 'thread/reverted': {
+      const threadId = threadIdFrom(params)
+      const beforeTurnId = idValue(params.beforeTurnId)
+      return beforeTurnId ? truncateThreadHistory(s, threadId, beforeTurnId, idValue(params.beforeItemId)) : s
     }
     case 'turn/started': {
       const id = threadIdFrom(params)

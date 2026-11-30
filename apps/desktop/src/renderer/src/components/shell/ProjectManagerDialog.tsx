@@ -264,7 +264,7 @@ function ProjectManageRow({ project, pinned, hostName, onMoveUp, onMoveDown }: {
   }
 
   return (
-    <div className="flex items-center gap-2 px-2 py-1.5">
+    <div className="flex items-center gap-2 px-3 py-1.5">
       <span
         tabIndex={0}
         role="button"
@@ -291,12 +291,16 @@ function ProjectManageRow({ project, pinned, hostName, onMoveUp, onMoveDown }: {
             {project.name}
           </span>
           {hidden && <Badge>{t('已隐藏')}</Badge>}
-          {hostName && <span className="ml-auto max-w-1/3 shrink-0 truncate text-ui-xs text-qn-muted" data-qn-tip={hostName}>{hostName}</span>}
         </div>
         <p className="mt-0.5 truncate font-mono text-ui-xs leading-tight text-qn-muted" data-qn-tip={project.path}>
           {project.path}
         </p>
       </div>
+      {hostName && (
+        <span className="max-w-1/4 shrink-0 truncate rounded-md bg-qn-active px-2 text-ui-xs leading-5 text-qn-muted" data-qn-tip={hostName}>
+          {hostName}
+        </span>
+      )}
       {confirming ? (
         <div className="flex shrink-0 items-center gap-1">
           <button type="button" className="qn-button-subtle px-2 py-1 text-ui-xs text-qn-danger" disabled={removing} onClick={() => void confirmRemove()}>
@@ -307,11 +311,11 @@ function ProjectManageRow({ project, pinned, hostName, onMoveUp, onMoveDown }: {
           </button>
         </div>
       ) : (
-        <div className="flex shrink-0 items-center gap-0.5">
-          <IconButton label={hidden ? t('取消隐藏') : t('隐藏项目')} size="sm" onClick={() => void setHidden(project, !hidden)}>
+        <div className="flex shrink-0 items-center gap-1">
+          <IconButton label={hidden ? t('取消隐藏') : t('隐藏项目')} size="sm" className="hover:bg-qn-active" onClick={() => void setHidden(project, !hidden)}>
             {hidden ? <EyeOff size={14} aria-hidden /> : <Eye size={14} aria-hidden />}
           </IconButton>
-          <IconButton label={t('删除项目')} size="sm" danger onClick={() => setConfirming(true)}>
+          <IconButton label={t('删除项目')} size="sm" className="hover:bg-qn-active" danger onClick={() => setConfirming(true)}>
             <Trash2 size={14} aria-hidden />
           </IconButton>
         </div>

@@ -31,7 +31,7 @@ let threadId = ''
 const chat = (agent: AgentKind = 'claude') => ({ targetId, threadId, agent })
 const pending = (agent: AgentKind = 'claude', id = threadId) =>
   useCodex.getState().pendingSends[pendingSendKey({ targetId, agent, threadId: id })] ?? []
-const pendingSteers = () => useCodex.getState().pendingSteers[pendingSendKey(chat())] ?? []
+const pendingSteers = () => view()?.items.filter((item) => item.kind === 'user' && item.pendingSteer) ?? []
 const view = (id = threadId, agent: AgentKind = 'claude') =>
   useCodex.getState().sessions[sessionKey(targetId, agent)]?.state.threads[id]
 const calls = () => backend.send.mock.calls.map(([, msg]) => msg)
@@ -73,7 +73,7 @@ beforeEach(async () => {
   backend.send.mockReset()
   answer()
   useCodex.setState({
-    sessions: {}, pendingSends: {}, pendingSteers: {}, sideChats: {}, sending: false, threadLists: {},
+    sessions: {}, pendingSends: {}, sideChats: {}, sending: false, threadLists: {},
     currentTargetId: targetId, currentThreadId: threadId, currentAgent: 'claude', currentCwd: null, error: null, notice: null,
   })
   await useCodex.getState().ensureOpen(targetId, 'claude')
@@ -269,60 +269,58 @@ describe('计划模式', () => {
   })
 })
 
-describe('分支重发', () => {
+describe('原对话编辑重发', () => {
   const input = [{ type: 'text' as const, text: '改过的问题', text_elements: [] }]
-  const load = () => notify('thread/started', { thread: {
-    id: threadId, status: { type: 'idle' }, turns: [finished('turn-1', 'u1', 'a1'), finished('turn-2', 'u2', 'a2')],
-  } })
-  const branch = { id: 'branch', status: { type: 'idle' }, turns: [] }
-  const creating = (failTurn = false) => answer((msg) => {
-    if (msg.method === 'thread/fork' || msg.method === 'thread/start') return { result: { thread: branch } }
-    if (msg.method === 'turn/start' && failTurn) return { error: { code: -32000, message: '发送出错' } }
+  const first = finished('turn-1', 'u1', 'a1')
+  const second = finished('turn-2', 'u2', 'a2')
+  const third = finished('turn-3', 'u3', 'a3')
+  const load = (agent: AgentKind = 'claude') => notify('thread/started', { thread: {
+    id: threadId, status: { type: 'idle' }, turns: [first, second, third],
+  } }, agent)
+  const revise = (failTurn = false) => answer((msg) => {
+    if (msg.method === 'thread/revert' || msg.method === 'thread/read') {
+      return { result: { thread: { id: threadId, status: { type: 'idle' }, turns: msg.method === 'thread/read' ? [first] : [] } } }
+    }
+    if (msg.method === 'thread/turns/list') return { result: { data: [first], nextCursor: null } }
+    if (msg.method === 'turn/start' && failTurn) return { error: { code: -32603, message: '发送出错' } }
     return undefined
   })
 
-  it('从上一轮分出新会话发送，原会话保留', async () => {
-    load()
-    creating()
-    expect(await useCodex.getState().sendRevision(chat(), 'u2', input)).toBe(true)
-    expect(methods()).toEqual(['thread/fork', 'turn/start'])
-    expect(calls()[0]?.params).toEqual({ threadId, lastTurnId: 'turn-1' })
-    expect(calls()[1]?.params).toMatchObject({ threadId: 'branch', input })
-    expect(useCodex.getState().currentThreadId).toBe('branch')
-    expect(useCodex.getState().notice).toContain('原对话保留')
-    expect(view()?.items.map((item) => item.id)).toEqual(['u1', 'a1', 'u2', 'a2'])
+  it.each(['claude', 'pi'] as const)('%s 回退选中轮次并在原对话重发', async (agent) => {
+    if (agent === 'pi') {
+      await useCodex.getState().ensureOpen(targetId, agent)
+      useCodex.setState({ currentAgent: agent })
+    }
+    load(agent)
+    revise()
+    expect(await useCodex.getState().sendRevision(chat(agent), 'u2', input)).toBe(true)
+    expect(methods()).not.toContain('thread/fork')
+    expect(methods()).not.toContain('thread/start')
+    expect(calls()[0]?.params).toEqual({ threadId, beforeTurnId: 'turn-2' })
+    expect(calls().at(-1)?.params).toMatchObject({ threadId, input })
+    expect(useCodex.getState().currentThreadId).toBe(threadId)
+    expect(view(threadId, agent)?.items.map((item) => (item.kind === 'user' ? item.text : item.id)))
+      .toEqual(['u1', 'a1', '改过的问题'])
   })
 
-  it('修改第一条消息时开新会话', async () => {
+  it('原地重发沿用会话的计划模式', async () => {
     load()
-    creating()
-    expect(await useCodex.getState().sendRevision(chat(), 'u1', input)).toBe(true)
-    expect(methods()).toEqual(['thread/start', 'turn/start'])
-  })
-
-  it('分支不带走单独提升的权限，计划模式保留', async () => {
-    load()
-    creating()
+    revise()
     const state = useCodex.getState
-    state().setAccessMode(chat(), state().access.draftRevision, 'fullAccess')
-    await state().sendRevision(chat(), 'u2', input)
-    expect(calls().at(-1)?.params).not.toHaveProperty('claudePermissionMode')
-    useCodex.setState({ currentThreadId: threadId })
     state().setAccessMode(chat(), state().access.draftRevision, 'plan')
-    answer((msg) => msg.method === 'thread/fork' ? { result: { thread: { ...branch, id: 'branch-2' } } } : undefined)
     await state().sendRevision(chat(), 'u2', input)
-    expect(calls().at(-1)?.params).toMatchObject({ threadId: 'branch-2', claudePermissionMode: 'plan' })
+    expect(calls().at(-1)?.params).toMatchObject({ threadId, claudePermissionMode: 'plan' })
   })
 
-  it('新会话建好但发送失败时，消息留在新会话的队列里', async () => {
+  it('回退成功但发送失败时，消息留在原队列', async () => {
     load()
-    creating(true)
+    revise(true)
     expect(await useCodex.getState().sendRevision(chat(), 'u2', input)).toBe(false)
-    expect(pending('claude', 'branch')).toMatchObject([{ text: '改过的问题', error: expect.any(String) }])
-    expect(methods()).toEqual(['thread/fork', 'turn/start'])
+    expect(pending()).toMatchObject([{ text: '改过的问题', error: '历史已回退，修改后的消息已放入队列' }])
+    expect(view()?.items.map((item) => item.id)).toEqual(['u1', 'a1'])
   })
 
-  it('运行中或轮次中间的消息不能分支', async () => {
+  it('运行中及回复消息不能回退', async () => {
     load()
     turnNote('turn/started', 'active', 'inProgress')
     expect(await useCodex.getState().sendRevision(chat(), 'u2', input)).toBe(false)

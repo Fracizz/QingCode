@@ -7,8 +7,9 @@ import { motionEnabled } from '../lib/motion'
  * 收起时内容保留到过渡结束再卸载，关闭态加 inert 避免键盘聚焦到看不见的内容。
  * 首次挂载不播动画，只有 open 变化后才过渡；不播动画时（减少动效、测试环境）与条件渲染一致。
  */
-export function Collapse({ open, id, className, children }: {
+export function Collapse({ open, animate = true, id, className, children }: {
   open: boolean
+  animate?: boolean
   id?: string
   className?: string
   children: ReactNode
@@ -18,7 +19,7 @@ export function Collapse({ open, id, className, children }: {
   const [animated, setAnimated] = useState(false)
   if (open !== prevOpen) {
     setPrevOpen(open)
-    const enabled = motionEnabled()
+    const enabled = animate && motionEnabled()
     setAnimated(enabled)
     if (open) setPresent(true)
     else if (!enabled) setPresent(false)
@@ -34,7 +35,7 @@ export function Collapse({ open, id, className, children }: {
       hidden={!present}
       inert={!open}
       data-open={open}
-      className={cn('qn-collapse', animated && 'qn-collapse-animate', className)}
+      className={cn('qn-collapse', animated && animate && 'qn-collapse-animate', className)}
       onTransitionEnd={onTransitionEnd}
     >
       {present && children}

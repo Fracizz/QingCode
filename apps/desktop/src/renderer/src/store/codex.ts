@@ -206,8 +206,8 @@ export const useCodex = create<CodexState>((set, get) => {
       const view = state.sessions[sessionKey(targetId, agent)]?.state.threads[threadId]
       if (archiveRunning) {
         const status = sessionStatus(view)
-        return submitting.has(key) || !!state.pendingSends[key]?.length || !!state.pendingSteers[key]?.length ||
-          status === 'pending' || status === 'input'
+        return submitting.has(key) || !!state.pendingSends[key]?.length ||
+          !!view?.items.some((item) => item.kind === 'user' && item.pendingSteer) || status === 'pending' || status === 'input'
       }
       if (threadHasWork(chat)) return true
       if (!batch) return false
@@ -281,7 +281,6 @@ export const useCodex = create<CodexState>((set, get) => {
     access: emptyAccessMemory,
     composerDraftRevision: 0,
     pendingSends: {},
-    pendingSteers: {},
     compacting: {},
     error: null,
     notice: null,

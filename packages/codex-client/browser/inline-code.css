@@ -12,7 +12,7 @@
   }
 
   .qn-user-skill,
-  [data-inline-code]:not([data-fitted]) {
+  .qn-composer-skill-reference:not([data-fitted]) {
     border-radius: var(--radius-md);
     background: var(--qn-skill-fill, color-mix(in srgb, var(--color-qn-text) 8%, transparent));
     -webkit-box-decoration-break: clone;
@@ -55,9 +55,17 @@
   [data-inline-code][data-fitted]::after { visibility: visible; }
 
   @media (forced-colors: none) {
-    /* 组字时用同一个圆角底覆盖原生字形，其余文字仍由输入框绘制。 */
     .qn-composer-editor[data-composing] [data-inline-code][data-fitted] {
       z-index: 2;
+    }
+
+    /* 覆盖标签下的原生字形，上下各多盖 1px，左右各留 1px 给光标。 */
+    .qn-composer-editor[data-composing] [data-inline-code][data-fitted]::before {
+      content: '';
+      position: absolute;
+      inset: -1px 1px;
+      background: var(--color-qn-composer);
+      pointer-events: none;
     }
 
     .qn-composer-editor[data-composing] [data-inline-code]:not([data-fitted]) {

@@ -18,6 +18,10 @@ export type AgentCapabilities = {
   archive: boolean
   /** 原会话内回退到某一轮之前（编辑重发）。 */
   revert: boolean
+  /** 回退目标可为轮次内的引导消息，按该消息所属轮次回退。 */
+  revertSteeredTurn: boolean
+  /** 没有前序消息时也可从第一轮重新开始。 */
+  revertFirstTurn: boolean
   compact: boolean
   steer: boolean
   skills: boolean
@@ -42,17 +46,17 @@ export const PROMPT_SUGGESTION_METHOD = 'qingcode/promptSuggestion/updated'
 export const AGENT_CAPABILITIES: Readonly<Record<AgentKind, Readonly<AgentCapabilities>>> = {
   codex: {
     approvals: true, rateLimits: true, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
-    rename: true, delete: true, fork: true, archive: true, revert: true, compact: true, steer: true, skills: true,
+    rename: true, delete: true, fork: true, archive: true, revert: true, revertSteeredTurn: true, revertFirstTurn: true, compact: true, steer: true, skills: true,
     backgroundTasks: false, commandList: false, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: false, mcpStatus: true,
   },
   claude: {
     approvals: true, rateLimits: true, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
-    rename: true, delete: true, fork: true, archive: true, revert: false, compact: true, steer: true, skills: true,
+    rename: true, delete: true, fork: true, archive: true, revert: true, revertSteeredTurn: false, revertFirstTurn: false, compact: true, steer: true, skills: true,
     backgroundTasks: true, commandList: true, rewindFiles: true, planMode: true, historyPlan: true, promptSuggestions: true, mcpStatus: true,
   },
   pi: {
     approvals: false, rateLimits: false, accessModes: false, agentConfigDir: false, ephemeralNoTools: true,
-    rename: true, delete: false, fork: true, archive: true, revert: false, compact: true, steer: true, skills: true,
+    rename: true, delete: false, fork: true, archive: true, revert: true, revertSteeredTurn: false, revertFirstTurn: true, compact: true, steer: true, skills: true,
     backgroundTasks: false, commandList: true, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: true, mcpStatus: false,
   },
 }

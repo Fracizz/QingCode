@@ -50,6 +50,52 @@ class FakeQuery implements QueryLike {
   }
 }
 
+it('Claude 保留原会话 ID，并在 daemon 重开后从已保存的回退边界重发', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'qn-claude-revision-'))
+  const threadId = 'old-1'
+  const msg = (uuid: string, role: 'user' | 'assistant', text: string) =>
+    ({ uuid, message: { id: uuid, role, content: [{ type: 'text', text }] } })
+  const first = [msg('first-user', 'user', '先前问题'), msg('first-reply', 'assistant', '保留的回复')]
+  const revised = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
+  let saved = [...first, msg('old-user', 'user', '旧问题'), msg('old-reply', 'assistant', '旧回复'),
+    msg('tail-user', 'user', '后来问题'), msg('tail-reply', 'assistant', '后来回复')]
+  const options = { stateDir: dir, getSessionMessages: async () => saved, forkSession: vi.fn() }
+  const h = harness(options)
+  const reopened = harness(options)
+  const read = async (bridge: Harness, id: string) => {
+    request(bridge, id, 'thread/read', { threadId, includeTurns: true })
+    return (await response(bridge, id)).result as { thread: { turns: { items: Json[] }[] } }
+  }
+  try {
+    await h.bridge.open({})
+    request(h, 'cut', 'thread/revert', { threadId, beforeTurnId: 'turn-old-1-2' })
+    expect((await response(h, 'cut')).result).toMatchObject({ thread: { id: threadId, turns: [] } })
+    expect(h.recv.find(({ msg }) => msg.method === 'thread/reverted')?.msg.params)
+      .toMatchObject({ threadId, beforeItemId: 'old-user' })
+    expect(h.queries).toHaveLength(0)
+    expect((await read(h, 'read-cut')).thread.turns).toHaveLength(1)
+    h.bridge.shutdown()
+
+    await reopened.bridge.open({})
+    expect((await read(reopened, 'read-reopened')).thread.turns).toHaveLength(1)
+    request(reopened, 'revise', 'turn/start', {
+      threadId, clientUserMessageId: revised, input: [{ type: 'text', text: '修订后的问题' }],
+    })
+    expect((await response(reopened, 'revise')).error).toBeUndefined()
+    expect(reopened.queries[0]?.options).toMatchObject({ resume: threadId, resumeSessionAt: 'first-reply' })
+    expect(reopened.queries[0]?.options?.forkSession).toBeUndefined()
+    saved = [...first, msg(revised, 'user', '修订后的问题'), msg('new-reply', 'assistant', '新回复')]
+    reopened.queries[0]?.emit({ type: 'result', subtype: 'success', session_id: threadId, user_message_uuids: [revised] })
+    const { thread } = await read(reopened, 'read-revised')
+    expect(thread.turns.map((turn) => turn.items.at(-1)?.text)).toEqual(['保留的回复', '新回复'])
+    expect(options.forkSession).not.toHaveBeenCalled()
+  } finally {
+    h.bridge.shutdown()
+    reopened.bridge.shutdown()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 it('MCP 状态只从运行中的 query 读取，不返回服务配置', async () => {
   const h = harness()
   try {
@@ -416,6 +462,45 @@ describe('ClaudeBridge 端到端（假 query 工厂）', () => {
     }
   })
 
+  it.each([0, 1])('下一轮的引导回显先于回复时立即确认（queued_turn_count=%i）', async (queuedTurnCount) => {
+    const h = harness()
+    const steer = '00000000-0000-4000-8000-000000000002'
+    try {
+      const { threadId, turnId, first, query, notes } = await startedTurn(h)
+      request(h, 'steer-next', 'turn/steer', {
+        threadId, expectedTurnId: turnId, input: [{ type: 'text', text: '只读检查' }], clientUserMessageId: steer,
+      })
+      expect((await response(h, 'steer-next')).result).toEqual({ turnId })
+      query.emit({ type: 'result', subtype: 'success', user_message_uuid: first, queued_turn_count: queuedTurnCount })
+      await until(() => notes('turn/completed').length === 1)
+      expect(notes('item/completed')).toEqual([])
+
+      const echo = {
+        type: 'user', uuid: steer, session_id: threadId, isReplay: true, parent_tool_use_id: null,
+        message: { role: 'user', content: [{ type: 'text', text: '只读检查' }] },
+      }
+      query.emit(echo)
+      query.emit(echo)
+      query.emit({ type: 'assistant', message: { id: 'read-only-reply', content: [{ type: 'text', text: '只做只读查询' }] } })
+      await until(() => notes('item/completed').some((params) => (params.item as Json).type === 'agentMessage'))
+
+      expect(notes('turn/started')).toHaveLength(2)
+      const nextTurnId = (notes('turn/started')[1]!.turn as Json).id
+      expect(notes('item/completed')).toMatchObject([
+        { turnId: nextTurnId, item: { id: steer, clientId: steer, steering: 'nextTurn' } },
+        { turnId: nextTurnId, item: { type: 'agentMessage', text: '只做只读查询' } },
+      ])
+      expect(notes('turn/completed')).toHaveLength(1)
+
+      query.emit({ type: 'result', subtype: 'success', user_message_uuids: [steer], queued_turn_count: 0 })
+      await until(() => notes('turn/completed').length === 2)
+      expect(notes('item/completed').filter((params) => (params.item as Json).id === steer)).toHaveLength(1)
+      expect(h.bridge.activeTurns).toBe(0)
+    } finally {
+      h.bridge.shutdown()
+    }
+  })
+
   it('按历史轮次或实时轮次找到 Claude 消息边界，并打开独立的会话', async () => {
     const threadId = 'old-1'
     const message = (uuid: string, role: string, text: string) => ({
@@ -448,6 +533,10 @@ describe('ClaudeBridge 端到端（假 query 工厂）', () => {
       expect(forkSession).toHaveBeenLastCalledWith(threadId, { dir: '/work', upToMessageId: 'first-reply' })
       request(h, 'running-fork', 'thread/fork', { threadId, lastTurnId: liveTurnId })
       expect(await response(h, 'running-fork')).toMatchObject({ error: { code: -32602 } })
+      request(h, 'saved-fork', 'thread/fork', { threadId, excludeTurns: true })
+      expect(await response(h, 'saved-fork')).toMatchObject({ result: { thread: { id: 'branch', turns: [] } } })
+      expect(forkSession).toHaveBeenLastCalledWith(threadId, { dir: '/work', upToMessageId: undefined })
+      expect(h.bridge.activeTurns).toBe(1)
       query.emit({ type: 'result', subtype: 'success' })
       await until(() => hasNote(h, 'turn/completed'))
       request(h, 'live-fork', 'thread/fork', { threadId, lastTurnId: liveTurnId })
@@ -1355,6 +1444,10 @@ describe('Claude 停止时的待处理引导', () => {
     try {
       const { first, query, notes } = await steeredThenStopped(h)
       query.emit({ type: 'result', subtype: 'error_during_execution', user_message_uuids: [first], queued_turn_count: queued })
+      query.emit({ type: 'user', uuid: steer, isReplay: true, parent_tool_use_id: null })
+      request(h, 'read-after-stopped-replay', 'thread/read', { threadId: 'old-1' })
+      await response(h, 'read-after-stopped-replay')
+      expect(notes('item/completed')).toEqual([])
       query.emit(messageStart({ user_message_uuid: steer }))
       await until(() => query.interrupted === 2)
       query.emit({ type: 'assistant', user_message_uuid: steer, message: { id: 'auto-msg', content: [] } })
@@ -1474,14 +1567,24 @@ describe('Claude 停止时撤回排队消息', () => {
     }
   })
 
-  it('为排队引导预开的轮次在撤回后直接结束', async () => {
+  it.each([false, true])('停止为排队引导预开的轮次（已回显=%s）', async (confirmed) => {
     const h = harness()
     try {
-      const { threadId, first, query, notes } = await steered(h, async () => true)
+      const { threadId, first, query, notes, order } = await steered(h, async () => true)
       query.emit({ type: 'result', subtype: 'success', user_message_uuids: [first], queued_turn_count: 1 })
       await until(() => notes('turn/started').length === 2)
+      if (confirmed) {
+        query.emit({ type: 'user', uuid: steer, isReplay: true, parent_tool_use_id: null })
+        await until(() => notes('item/completed').length === 1)
+      }
       request(h, 'stop', 'turn/interrupt', { threadId })
       await response(h, 'stop')
+      expect(order).toEqual(confirmed ? ['interrupt'] : [`cancel:${steer}`, 'interrupt'])
+      if (confirmed) {
+        expect(h.bridge.activeTurns).toBe(1)
+        query.emit({ type: 'result', subtype: 'error_during_execution', user_message_uuid: steer })
+        await until(() => notes('turn/completed').length === 2)
+      }
       expect(h.bridge.activeTurns).toBe(0)
       expect(notes('turn/completed')[1]).toMatchObject({ turn: { status: 'interrupted' } })
     } finally {

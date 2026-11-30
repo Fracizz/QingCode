@@ -2,7 +2,6 @@ import { claudeQuotaBlocked, codexQuotaBlocked, isPathUntrusted, resolveAccessMo
 import { accessPreferenceKey, accessSelectionOf, type AccessAddress, type AccessPref } from '../accessPrefs'
 import { sessionKey } from '../agents'
 import { prefsFor, type ModelPrefs } from '../models'
-import type { PendingSteer } from '../pendingSteers'
 import type { QueuedSend, MobileTurnAccess } from '../queuedSends'
 import type { AgentKind, Connection } from '../types'
 import type { AppState } from '../store'
@@ -32,11 +31,6 @@ export function modelPrefsOf(state: AppState, targetId: string, agent: AgentKind
 export function selectedQueuedSends(state: AppState): QueuedSend[] | undefined {
   const address = selectedSendAddress(state)
   return address ? state.queuedSends[sendKey(address)] : undefined
-}
-
-export function selectedPendingSteers(state: AppState): PendingSteer[] | undefined {
-  const address = selectedSendAddress(state)
-  return address ? state.pendingSteers[sendKey(address)] : undefined
 }
 
 export function storedAccess(state: AppState, address: SendAddress): AccessPref | undefined {

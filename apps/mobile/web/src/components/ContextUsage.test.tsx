@@ -27,11 +27,15 @@ it('无用量数据也能打开压缩入口，点压缩会话直接发送请求�
     await click('查看上下文，暂无上下文用量')
     expect(onCompact).not.toHaveBeenCalled()
     expect(host.querySelector('dialog')?.textContent).toContain('尚无用量数据')
-    const compact = host.querySelector('dialog button > code.qn-inline-code')
-    expect(compact?.textContent).toBe('/compact')
-    expect(compact?.parentElement?.textContent).toContain('压缩对话')
-    await act(() => compact!.closest('button')!.click())
+    await click('压缩对话')
     expect(onCompact).toHaveBeenCalledTimes(1)
+    expect(host.querySelector('dialog')).toBeNull()
+
+    await act(() => root.render(<ContextUsage agent="codex" tokenUsage={null}
+      compact={{ busy: false, blockedReason: null, willQueue: true, onCompact }} />))
+    await click('查看上下文，暂无上下文用量')
+    await click('排队压缩')
+    expect(onCompact).toHaveBeenCalledTimes(2)
     expect(host.querySelector('dialog')).toBeNull()
 
     const tokenUsage = { last: { totalTokens: 128 }, modelContextWindow: null, estimated: true, estimatedCostUsd: 0.012 }

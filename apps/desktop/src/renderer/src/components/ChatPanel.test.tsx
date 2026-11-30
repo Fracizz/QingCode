@@ -2,7 +2,7 @@
 import { act, Profiler } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
-import { appendImageNote, applyNotification, applyServerRequest, CodexRpc, emptyState, type ItemView, type ThreadView } from '@qn/codex-client'
+import { appendImageNote, applyNotification, applyServerRequest, CodexRpc, emptyState, pendingSteerItem, type ItemView, type ThreadView, type UserInput } from '@qn/codex-client'
 import { useComposerShortcuts } from '../features/composer/shortcuts'
 import { getAccessSelection, rememberAccessMode } from '../features/access/accessModel'
 import { subscribeOpen } from '../features/workspace/openers'
@@ -19,6 +19,60 @@ import { RenderBoundary } from './RenderBoundary'
 import { SideChat } from './SideChat'
 import { MainHeader } from './shell/MainHeader'
 import { LOCAL_TARGET } from '../../../shared/backendApi'
+
+it.each(['claude', 'codex', 'pi'] as const)('%s 引导正文和附件在聊天中显示，回显后结束等待', async (agent) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const initial = useCodex.getState()
+  const targetId = 'local'
+  const threadId = 'thread'
+  const key = sessionKey(targetId, agent)
+  const transport = new BackendCodexTransport(targetId, agent, { send: vi.fn().mockResolvedValue(undefined), onRecv: () => () => {} })
+  const rpc = new CodexRpc(transport)
+  const input: UserInput[] = [
+    { type: 'text', text: '补充要求', text_elements: [] },
+    { type: 'mention', name: 'note.txt', path: '/tmp/note.txt' },
+  ]
+  const pending = pendingSteerItem(agent, 'steer', input)
+  const view: ThreadView = { id: threadId, status: 'running', activeTurnId: 'turn', items: [pending], pendingApprovals: [] }
+  const session = {
+    key, targetId, agent, rpc, transport, state: { threads: { [threadId]: view } }, threadsAwaitingResume: new Set<string>(),
+    opened: true, openedConfig: { directory: undefined, accessModes: true },
+    opening: false, openError: null, openFailure: null, agentVersion: null, lastSeq: null,
+  }
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    await act(() => {
+      useCodex.setState({ currentTargetId: targetId, currentAgent: agent, currentThreadId: threadId,
+        pendingSends: {}, sendingMessage: null, sessions: { [key]: session } })
+      root.render(<TooltipProvider><ChatPanel onConnect={() => {}} onAddTarget={() => {}} /></TooltipProvider>)
+    })
+    const bubble = host.querySelector('[data-turn-anchor="steer"]')
+    expect(bubble?.textContent).toContain('补充要求')
+    expect(bubble?.querySelector('button[aria-label="打开附件 note.txt"]')).toBeTruthy()
+    const status = bubble?.querySelector('[role="status"]')
+    expect(status?.textContent).toBe('等待读取引导…')
+    expect(status?.querySelector('svg')?.getAttribute('class')).toContain('animate-')
+    expect(host.querySelector('[aria-label="发送队列"]')).toBeNull()
+
+    const state = applyNotification(session.state, { method: 'item/completed', params: {
+      threadId, turnId: 'turn', completedAtMs: Date.now(),
+      item: { type: 'userMessage', id: 'server-id', clientId: pending.id, content: input },
+    } })
+    await act(() => useCodex.setState({ sessions: { [key]: { ...session, state } } }))
+    expect(host.querySelectorAll('[data-turn-anchor="steer"]')).toHaveLength(1)
+    expect(host.querySelector('[data-turn-anchor="steer"]')?.textContent).toContain('补充要求')
+    expect(host.textContent).not.toContain('等待读取引导…')
+  } finally {
+    await act(() => root.unmount())
+    rpc.dispose()
+    transport.dispose()
+    host.remove()
+    useCodex.setState(initial)
+    vi.unstubAllGlobals()
+  }
+})
 
 it('Claude 用 /plan 切换计划模式，盾牌菜单只显示权限档位', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -895,6 +949,7 @@ it.each(['paste', 'drop', 'picker'])('图片占位可以预览且随附件单独
     if (source === 'picker') {
       const fileLink = host.querySelector<HTMLElement>('[role="button"][aria-label="打开附件 report.log"]')!
       expect(fileLink.dataset.inlineCode).toBe('[report.log]')
+      expect(fileLink.classList.contains('qn-composer-attachment-reference')).toBe(true)
       expect(fileLink.classList.contains('qn-composer-image-reference')).toBe(false)
       await act(() => fileLink.click())
       expect(open).toHaveBeenCalledWith({ kind: 'file', targetId: 'local', path: localPath })
@@ -949,19 +1004,41 @@ it.each(['paste', 'drop', 'picker'])('图片占位可以预览且随附件单独
     await act(() => host.querySelector<HTMLButtonElement>('dialog[open] [aria-label="关闭图片预览"]')!.click())
     expect(send).not.toHaveBeenCalled()
 
+    const image = { type: 'image', url: 'data:image/png;base64,aW1hZ2UgY29udGVudA==' }
+    const secondImage = { type: 'image', url: 'data:image/png;base64,c2Vjb25kIGltYWdl' }
     if (source === 'paste') {
+      // 连续粘贴同名图片时，显示两个分隔的标签，并且每个标签都定位到对应图片。
+      await act(async () => {
+        const event = new Event('paste', { bubbles: true, cancelable: true })
+        Object.defineProperty(event, 'clipboardData', { value: {
+          files: [new File(['second image'], 'image.png', { type: 'image/png' })], getData: () => '', types: ['Files'],
+        } })
+        area.focus()
+        area.setSelectionRange('看 [image.png] '.length, '看 [image.png] '.length)
+        area.dispatchEvent(event)
+        await vi.waitFor(() => expect(decodeImage).toHaveBeenCalledTimes(2))
+      })
+      expect(area.value).toBe('看 [image.png] [image-2.png] 图 [其他.png]')
+      expect(area.selectionStart).toBe('看 [image.png] [image-2.png] '.length)
+      expect([...host.querySelectorAll('.qn-composer-image-reference')].map((node) => node.textContent))
+        .toEqual(['[image.png]', '[image-2.png]'])
+      await act(() => host.querySelector<HTMLElement>('[aria-label="预览 image-2.png"]')!.click())
+      expect(host.querySelector('dialog[open] [aria-label="图片位置"]')?.textContent).toBe('2 / 2')
+      expect(host.querySelector('dialog[open] img')?.getAttribute('src')).toBe(secondImage.url)
+      await act(() => host.querySelector('dialog[open]')!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowLeft' })))
+      expect(host.querySelector('dialog[open] img')?.getAttribute('src')).toBe(image.url)
+      await act(() => host.querySelector<HTMLButtonElement>('dialog[open] [aria-label="关闭图片预览"]')!.click())
       // 只有图片时也应发送，且新会话没有来自图片名的正文或标题。
       await act(() => {
-        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, '[image.png]')
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, '[image.png] [image-2.png]')
         area.dispatchEvent(new InputEvent('input', { bubbles: true }))
       })
     }
     await act(() => host.querySelector<HTMLButtonElement>('[aria-label="发送"]')!.click())
-    const image = { type: 'image', url: 'data:image/png;base64,aW1hZ2UgY29udGVudA==' }
     // 占位保留在正文里，并追加附图编号，模型才能知道用户指的是哪张图。
     const body = '看 [image.png] 图 [其他.png]\n\n附图编号（按本条消息中图片的先后顺序）：\n1. [image.png]'
     expect(send).toHaveBeenCalledExactlyOnceWith(source === 'paste' ? '' : body, expect.objectContaining({
-      input: source === 'paste' ? [image] : [{ type: 'text', text: body, text_elements: [] }, image],
+      input: source === 'paste' ? [image, secondImage] : [{ type: 'text', text: body, text_elements: [] }, image],
     }))
   } finally {
     await act(() => root.unmount())

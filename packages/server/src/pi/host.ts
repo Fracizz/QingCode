@@ -53,6 +53,7 @@ import { listPiSessions, sameCwd, type PiSessionInfo } from './sessions'
 import { piCommands, piSkills } from './skills'
 import { resolvePiPrompt } from './turnInput'
 import { userEcho } from './userText'
+import { PI_REVERT_COMMAND, piRevertArgs } from './historyRevert'
 import {
   activeHistoryTurnIndex, historyTurnHasUserItem, messagesToThread, openingUserItemId, parsePiSteer, piThread, readPiMessages, readPiThread,
   type PiHistorySession, type PiSessionMeta, type UserMessageIdentity,
@@ -116,6 +117,7 @@ export class PiHost extends JsonRpcAgentHost {
   private readonly idleTimeoutMs: number
   private readonly steerHistory: SteerHistoryStore<UserMessageIdentity>
   private readonly archives: ArchiveStore
+  private revertArgs?: string[]
   private counter = 0
   private readonly dialogs = new Map<JsonRpcId, OpenDialog>()
   private readonly models: PiModelCatalog
@@ -250,6 +252,8 @@ export class PiHost extends JsonRpcAgentHost {
         return this.threadStart(params)
       case 'thread/fork':
         return this.threadFork(params)
+      case 'thread/revert':
+        return this.threadRevert(params)
       case 'thread/resume':
       case 'thread/read':
       case 'thread/turns/list':
@@ -362,7 +366,7 @@ export class PiHost extends JsonRpcAgentHost {
     const meta = await this.metaFor(threadId)
     const source = this.sessionFor(threadId, meta)
     const turnId = scalarText(params.lastTurnId)
-    if (meta.ephemeral || !meta.sessionFile || (source.turnId && (!turnId || source.turnId === turnId))) {
+    if (meta.ephemeral || !meta.sessionFile || (turnId && source.turnId === turnId)) {
       throw new AgentRpcError(-32602, '请选择已保存且已结束的 pi 对话轮次')
     }
 
@@ -410,6 +414,10 @@ export class PiHost extends JsonRpcAgentHost {
     const next = turns[index + 1]
     if (!next) return undefined
     const user = asRecord(messages[Number(scalarText(next.id).slice(prefix.length))])
+    return (await this.piUserEntry(rpc, user)).id
+  }
+
+  private async piUserEntry(rpc: PiRpcProcess, user: Json | null): Promise<{ id: string; leaf: string }> {
     const response = await rpc.command('get_entries')
     const data = asRecord(response.data)
     if (!user || response.success !== true || !Array.isArray(data?.entries)) {
@@ -428,8 +436,56 @@ export class PiHost extends JsonRpcAgentHost {
       }
       leaf = scalarText(entry.parentId)
     }
-    if (!selected) throw new AgentRpcError(-32602, '在 pi 历史中找不到下一轮的开头')
-    return selected
+    if (!selected) throw new AgentRpcError(-32602, '在 pi 历史中找不到所选轮次的开头')
+    return { id: selected, leaf: scalarText(data.leafId) }
+  }
+
+  private async threadRevert(params: Json): Promise<Json> {
+    const threadId = scalarText(params.threadId)
+    const beforeTurnId = scalarText(params.beforeTurnId)
+    if (!threadId || !beforeTurnId) throw new AgentRpcError(-32602, 'threadId 与 beforeTurnId 不能为空')
+    const meta = await this.metaFor(threadId)
+    const session = this.sessionFor(threadId, meta)
+    const busy = () => session.turnId || session.runActive
+    if (meta.ephemeral || busy() || session.preparingTurn) {
+      throw new AgentRpcError(-32602, '请先结束当前轮次再修改消息')
+    }
+    session.preparingTurn = true
+    try {
+      const rpc = await this.ensureRpc(session)
+      const commands = await rpc.command('get_commands')
+      if (commands.success !== true || !piCommands(asRecord(commands.data)?.commands)
+        .some((command) => command.name === PI_REVERT_COMMAND)) {
+        throw new AgentRpcError(-32601, '当前 pi 进程未加载对话回退扩展')
+      }
+      const messages = await readPiMessages(rpc)
+      const turns = messagesToThread(meta, messages, session.userItemIds).turns
+      const turn = turns.find((entry) => entry.id === beforeTurnId || historyTurnHasUserItem(entry, `${beforeTurnId}-user`))
+      if (!turn) throw new AgentRpcError(-32602, '在 pi 历史中找不到所选轮次')
+      const index = Number(scalarText(turn.id).slice(`turn-${threadId}-`.length))
+      const entry = await this.piUserEntry(rpc, asRecord(messages[index]))
+      if (busy() || session.rpc !== rpc) throw new AgentRpcError(-32602, '请先结束当前轮次再修改消息')
+      const result = await rpc.command('prompt', { message: `/${PI_REVERT_COMMAND} ${entry.id}` })
+      const changed = await rpc.command('get_entries', { since: entry.leaf })
+      const data = asRecord(changed.data)
+      if (result.success !== true || changed.success !== true || !Array.isArray(data?.entries) ||
+        !data.entries.some((value) => {
+          const marker = asRecord(value)
+          return marker?.type === 'custom' && marker.customType === PI_REVERT_COMMAND &&
+            asRecord(marker.data)?.entryId === entry.id
+        })) {
+        throw new AgentRpcError(-32603, 'pi 未确认所选轮次已回退')
+      }
+      this.historyPages.clear(threadId)
+      session.state = emptyMapState()
+      delete session.promptSuggestion
+      const beforeItemId = Array.isArray(turn.items) ? asRecord(turn.items[0])?.id : undefined
+      this.notify({ method: 'thread/reverted', params: { threadId, beforeTurnId, beforeItemId } })
+      return { thread: piThread(meta), turnsBackwardsCursor: null, itemsBackwardsCursor: null }
+    } finally {
+      session.preparingTurn = false
+      this.touch(session)
+    }
   }
 
   private async turnStart(params: Json): Promise<Json> {
@@ -531,7 +587,8 @@ export class PiHost extends JsonRpcAgentHost {
     const rpc = this.sessions.get(threadId)?.rpc
     if (!rpc?.running) return { commands: [] }
     const response = await rpc.command('get_commands')
-    return { commands: response.success === true ? piCommands(asRecord(response.data)?.commands) : [] }
+    return { commands: response.success === true ? piCommands(asRecord(response.data)?.commands)
+      .filter((command) => command.name !== PI_REVERT_COMMAND) : [] }
   }
 
   /** 占用以 pi 自己的统计为准；取不到时保留事件流里的本轮用量。 */
@@ -923,10 +980,17 @@ export class PiHost extends JsonRpcAgentHost {
   private async startRpc(session: PiSession): Promise<PiRpcProcess> {
     const pi = this.pi
     if (!pi) throw new AgentHostError('agent_unavailable', 'pi 尚未就绪')
+    if (!session.meta.ephemeral && this.revertArgs === undefined && this.options.stateDir) {
+      try {
+        this.revertArgs = piRevertArgs(this.options.stateDir, pi.shell)
+      } catch {
+        this.hub.log('pi 对话回退扩展准备失败') // i18n-ignore: 仅进日志
+      }
+    }
     const rpcOptions: PiRpcOptions = {
       command: { command: pi.command, args: pi.args, shell: pi.shell },
       cwd: session.meta.cwd,
-      extraArgs: session.meta.ephemeral ? ['--no-session', '--no-tools', '--no-extensions'] : [],
+      extraArgs: session.meta.ephemeral ? ['--no-session', '--no-tools', '--no-extensions'] : this.revertArgs ?? [],
       log: (message) => this.hub.log(message),
     }
     const rpc = this.options.createRpc

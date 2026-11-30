@@ -22,6 +22,7 @@ import {
   userItemFromInput,
 } from './conversation'
 import type { ConversationState, ItemView, LoadableThread } from './conversation'
+import { pendingSteerItem, steerOutcome } from './steerDelivery'
 import { sessionStatus } from './threadStatus'
 import { groupTurns, streamingReplyId } from './turnGroups'
 
@@ -957,6 +958,35 @@ describe('乐观用户消息', () => {
     state = receive(state, item('userMessage', 'local-echo', { clientId: 'local-1', content: input }))
     expect(threadOf(state).items.map((entry) => entry.id)).toEqual(['old', 'local-1', 'external-1'])
     expect(threadOf(state).items[1]).not.toHaveProperty('pending', true)
+  })
+
+  it.each(['claude', 'pi'] as const)('%s 引导保持等待，直到在实际接收轮次中收到对应回显', (agent) => {
+    const input = textInput('补充要求')
+    const receive = (state: ConversationState, turnId: string, raw: Params) => applyNotification(state, note('item/completed', {
+      threadId: 't1', turnId, item: raw,
+    }))
+    let state = addOptimisticUser(emptyState(), 't1', pendingSteerItem(agent, 'local', input))
+    state = receive(state, 'current', item('userMessage', 'external', { content: input }))
+    expect(threadOf(state).items[0]).toMatchObject({ id: 'local', pendingSteer: true })
+
+    const echo = item('userMessage', 'server', { clientId: 'local', content: input, steering: 'nextTurn' })
+    state = receive(receive(state, 'next', echo), 'next', echo)
+    expect(threadOf(state).items.map(({ id }) => id)).toEqual(['external', 'local'])
+    expect(threadOf(state).items[1]).toMatchObject({ steering: 'nextTurn' })
+    expect(threadOf(state).items[1]).not.toHaveProperty('pendingSteer')
+    expect(threadOf(state).turns?.find(({ id }) => id === 'next')?.itemIds).toEqual(['local'])
+  })
+
+  it('旧版 Codex 的无标识回显按引导正文与附件确认送达', () => {
+    const image: UserInput = { type: 'image', url: 'data:image/png;base64,AAAA' }
+    const receive = (state: ConversationState, id: string, content: UserInput[]) =>
+      applyNotification(state, note('item/completed', { threadId: 't1', turnId: 'turn1', item: item('userMessage', id, { content }) }))
+    let state = addOptimisticUser(emptyState(), 't1', pendingSteerItem('codex', 'local', [image]))
+    state = receive(state, 'external', textInput('另一条消息'))
+    expect(threadOf(state).items[0]).toMatchObject({ pendingSteer: true })
+    state = receive(state, 'echo', [image])
+    expect(threadOf(state).items.map(({ id }) => id)).toEqual(['external', 'echo'])
+    expect(steerOutcome(threadOf(state), { clientId: 'local', turnId: 'turn1' })).toBe('delivered')
   })
 
   it('连续两条占位按到达顺序分别被回显替换', () => {

@@ -1,0 +1,70 @@
+@layer components {
+  .qn-user-attachment,
+  .qn-composer-attachment-reference {
+    --qn-attachment-color: var(--color-qn-brand, var(--color-qn-accent));
+    --qn-attachment-border: color-mix(in srgb, var(--qn-attachment-color) 72%, transparent);
+  }
+
+  .qn-user-attachment {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.28em;
+    max-inline-size: calc(100% - 0.24em);
+    margin-inline: 0.12em;
+    padding-inline: 0.38em;
+    border: 1px solid var(--qn-attachment-border);
+    border-radius: var(--radius-md);
+    background: color-mix(in srgb, var(--qn-attachment-color) 12%, transparent);
+    color: var(--qn-attachment-color);
+    font-size: 0.9em;
+    font-weight: 600;
+    line-height: 1.35;
+    vertical-align: baseline;
+  }
+
+  .qn-user-attachment > svg {
+    flex: none;
+    width: 0.95em;
+    height: 0.95em;
+  }
+
+  .qn-user-attachment > span {
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+    text-align: start;
+  }
+
+  button.qn-user-attachment {
+    cursor: default;
+  }
+
+  button.qn-user-attachment:hover {
+    border-color: currentColor;
+    background: color-mix(in srgb, var(--qn-attachment-color) 14%, transparent);
+  }
+
+  button.qn-user-attachment:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+  }
+
+  .qn-composer-attachment-reference {
+    --qn-inline-code-text: var(--qn-attachment-color);
+    /* 给原生光标和相邻标签留出间距。 */
+    --qn-inline-code-inset: 3px;
+  }
+
+  .qn-composer-attachment-reference::after,
+  .qn-composer-editor:not([data-composing]) .qn-composer-attachment-reference:not([data-fitted]) {
+    border-radius: var(--radius-sm);
+    background: color-mix(in srgb, var(--qn-attachment-color) 12%, var(--color-qn-composer));
+    box-shadow: inset 0 0 0 1px var(--qn-attachment-border);
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+  }
+
+  @media (forced-colors: active) {
+    .qn-user-attachment { border-color: CanvasText; }
+    button.qn-user-attachment:focus-visible { outline-color: Highlight; }
+  }
+}

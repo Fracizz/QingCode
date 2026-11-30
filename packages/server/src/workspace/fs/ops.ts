@@ -2,15 +2,12 @@ import { randomBytes } from 'node:crypto'
 import { promises as fsp, type Stats } from 'node:fs'
 import type { FileHandle } from 'node:fs/promises'
 import path from 'node:path'
-import type { FsKind, FsReadResult, FsStat } from '@qn/protocol'
+import { encodeText, readFilePreview, type FsKind, type FsReadResult, type FsStat } from '@qn/protocol'
 import { normalizePathForCompare } from '../paths'
 import { WorkspaceError } from '../registry'
-import { alignUtf16Offset, decodeText, detectTextEncoding, encodeText } from './encoding'
 import { readHandleRange, runFs, withReadFile } from './io'
 import {
-  BINARY_SAMPLE_BYTES,
   isProtectedPath,
-  looksBinary,
   mtimeConflicts,
   nodeErrorCode,
   parseDeleteParams,
@@ -39,65 +36,14 @@ export async function fsStat(p: Record<string, unknown>): Promise<FsStat> {
 
 export async function fsRead(p: Record<string, unknown>): Promise<FsReadResult> {
   const params = parseReadParams(p)
-  return runFs(() => withReadFile(params.path, (handle, stat) => readFilePreview(handle, stat, params)))
+  return runFs(() => withReadFile(params.path, (handle, stat) => previewOpenFile(handle, stat, params)))
 }
 
-export async function readFilePreview(handle: FileHandle, { size, mtimeMs }: Stats, params: ParsedRead): Promise<FsReadResult> {
-  if (params.encoding === 'base64') {
-    const data = await readHandleRange(handle, size, params.offset, params.length)
-    return {
-      path: params.path,
-      content: data.toString('base64'),
-      encoding: 'base64',
-      size,
-      mtimeMs,
-      offset: params.offset,
-      length: data.length,
-      truncated: params.offset + data.length < size,
-      binary: false,
-    }
-  }
-  // 文件头与正文共用一个句柄，文件被原子替换时不会混读两个版本。
-  const head = await readHandleRange(handle, size, 0, BINARY_SAMPLE_BYTES)
-  const detected = detectTextEncoding(head)
-  // BOM 之后仍可能是二进制内容；UTF-16 的 NUL 是正常码元，不参与二进制抽样。
-  const sample = detected?.encoding === 'utf8' && detected.bom
-    ? head.subarray(detected.bomBytes)
-    : head
-  const binary =
-    params.encoding === undefined &&
-    (detected === null || (detected.encoding === 'utf8' && looksBinary(sample)))
-  if (binary) {
-    return {
-      path: params.path,
-      content: '',
-      encoding: 'utf8',
-      size,
-      mtimeMs,
-      offset: params.offset,
-      length: 0,
-      truncated: params.offset < size,
-      binary: true,
-    }
-  }
-  const info = detected ?? { encoding: 'utf8' as const, bom: false, bomBytes: 0 }
-  const utf16 = info.encoding !== 'utf8'
-  const offset = utf16 ? alignUtf16Offset(params.offset, info.bomBytes) : params.offset
-  const data = await readHandleRange(handle, size, offset, params.length)
-  const decoded = decodeText(data, info, info.bom && offset === 0)
-  return {
-    path: params.path,
-    content: decoded.content,
-    encoding: 'utf8',
-    size,
-    mtimeMs,
-    offset,
-    length: decoded.length,
-    truncated: offset + decoded.length < size,
-    binary: false,
-    ...(info.bom ? { bom: true } : {}),
-    ...(utf16 ? { sourceEncoding: info.encoding as 'utf16le' | 'utf16be' } : {}),
-  }
+export async function previewOpenFile(
+  handle: FileHandle, { size, mtimeMs }: Stats, params: ParsedRead,
+): Promise<FsReadResult> {
+  const preview = await readFilePreview((offset, length) => readHandleRange(handle, size, offset, length), size, params)
+  return { path: params.path, mtimeMs, ...preview }
 }
 
 export async function fsWrite(p: Record<string, unknown>): Promise<{ mtimeMs: number }> {

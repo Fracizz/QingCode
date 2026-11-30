@@ -112,7 +112,7 @@ export function SideChat() {
     <aside
       ref={panelRef}
       aria-label={t('侧边对话')}
-      className={`${docked ? 'relative' : 'absolute inset-y-0 right-0 shadow-[var(--qn-shadow-dialog)]'} qn-side-chat z-20 flex min-h-0 max-w-full shrink-0 flex-col border-l border-qn-border bg-qn-bg [container-type:size]`}
+      className={`${docked ? 'relative' : 'absolute inset-y-0 right-0 shadow-[var(--qn-shadow-dialog)]'} qn-side-chat qn-vt-side-chat z-20 flex min-h-0 max-w-full shrink-0 flex-col border-l border-qn-border bg-qn-bg [container-type:size]`}
       style={{ width }}
     >
       {max > min && (
@@ -194,7 +194,7 @@ export function SideChat() {
         <div className="qn-scroll max-h-[25cqh] space-y-2 overflow-y-auto pb-1 empty:hidden">
           <SendQueue key={chatKey || undefined} targetId={sideTargetId} agent={agent} threadId={sideThreadId} running={running}
             resumeDisabled={side.expired || side.ending} editingId={editing?.id} onEdit={queueEdit.begin} compact
-            contentWidthClassName={contentWidthClassName} />
+            onSteer={() => { pinned.current = true }} contentWidthClassName={contentWidthClassName} />
           {side.expired && (
             <div className={SIDE_CHAT_CONTENT_PADDING_CLASS}>
               <div className={`mx-auto pb-2 ${contentWidthClassName}`}>

@@ -108,15 +108,20 @@ it('用户消息在原文位置显示技能，兼容缺少位置的旧消息', a
   }
 })
 
-it('收到无效的发送时间时仍显示用户消息', async () => {
+it.each([
+  { sentAt: new Date(2025, 0, 6, 14, 12, 4).getTime(), clock: '14:12:04' },
+  { sentAt: new Date(2025, 0, 6, 0, 2, 3).getTime(), clock: '00:02:03' },
+  { sentAt: 1e16, clock: null },
+  { sentAt: undefined, clock: null },
+])('用户消息显示本地发送时间 $clock', async ({ sentAt, clock }) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.createElement('div')
   const root = createRoot(host)
   try {
-    const item: ItemView = { kind: 'user', id: 'user', text: '继续检查', sentAt: 1e16 }
+    const item: ItemView = { kind: 'user', id: 'user', text: '继续检查', sentAt }
     await act(() => root.render(<MessageItem item={item} />))
     expect(host.textContent).toContain(item.text)
-    expect(host.querySelector('time')).toBeNull()
+    expect(host.querySelector('time')?.textContent ?? null).toBe(clock)
   } finally {
     await act(() => root.unmount())
     vi.unstubAllGlobals()
@@ -173,11 +178,14 @@ it('已发送消息用短标签打开目标机文件和原图，保留完整名�
     await act(() => root.render(<MessageItem item={{ kind: 'user', id: 'user', text, images: [src] }}
       attachmentContext={{ targetId: 'ssh', cwd: '/remote/project' }} />))
     const body = host.querySelector('.bg-qn-bubble')!
-    const fileLink = body.querySelector<HTMLButtonElement>(`button[data-qn-tip="${file}"]`)!
-    const imageLink = body.querySelector<HTMLButtonElement>(`button[data-qn-tip="${image}"]`)!
+    const fileLink = body.querySelector<HTMLButtonElement>(`button.qn-user-attachment[data-qn-tip="${file}"]`)!
+    const imageLink = body.querySelector<HTMLButtonElement>(`button.qn-user-attachment[data-qn-tip="${image}"]`)!
+    expect(fileLink.querySelector('svg.lucide-file-text')).not.toBeNull()
+    expect(imageLink.querySelector('svg.lucide-image')).not.toBeNull()
     expect(fileLink.textContent).toMatch(/….*\.log\]$/)
     expect(imageLink.textContent).toMatch(/….*\.png\]$/)
     expect(body.textContent).toContain('[普通文本]')
+    expect(body.querySelectorAll('.qn-user-attachment')).toHaveLength(2)
     await act(() => fileLink.click())
     expect(opened).toHaveBeenCalledWith({ kind: 'file', targetId: 'ssh', path })
     await act(() => imageLink.click())
@@ -314,25 +322,31 @@ it('对话图片从点中的缩略图打开，方向键只在同一条消息内�
   })
   try {
     await act(() => root.render(<>
-      <MessageItem item={{ kind: 'user', id: 'original', text: '看看这两张图', images }} />
+      <MessageItem item={{ kind: 'user', id: 'original', text: '[image-2.webp]看看这两张图', images }} />
       <MessageItem item={{ kind: 'agent', id: 'reply', streaming: true,
         text: `![甲](${images[0]})\n\n[![链接图](${images[0]})](https://example.invalid)\n\n![乙](${images[1]})` }} />
     </>))
-    const thumbnails = Array.from(host.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="dialog"]'))
-    expect(thumbnails.slice(0, 2).map((button) => button.textContent)).toEqual(['[image.png]', '[image-2.webp]'])
+    const thumbnails = Array.from(host.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="dialog"]:not(.qn-user-attachment)'))
+    expect(thumbnails.slice(0, 2).map((button) => button.textContent)).toEqual(['image.png', 'image-2.webp'])
     expect(thumbnails).toHaveLength(4)
     expect(host.querySelector('.qn-markdown a img')?.getAttribute('alt')).toBe('链接图')
-    await act(() => thumbnails[1]!.click())
+    const reference = host.querySelector<HTMLButtonElement>('.qn-user-attachment[aria-label="预览 image-2.webp"]')!
+    await act(() => reference.click())
     const dialog = host.querySelector('dialog[open]')!
     const press = (key: string) => act(() => dialog.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })))
     const position = () => dialog.querySelector('[aria-label="图片位置"]')?.textContent
     expect(position()).toBe('2 / 2')
-    expect(dialog.querySelector('img')?.getAttribute('src')).toBe(images[1])
+    const second = dialog.querySelector('img')!
+    expect(second.getAttribute('src')).toBe(images[1])
+    Object.defineProperties(second, { naturalWidth: { value: 690 }, naturalHeight: { value: 104 } })
+    await act(() => second.dispatchEvent(new Event('load')))
+    expect(dialog.querySelector('header')?.textContent).toContain('690 × 104')
     await press('ArrowRight')
     expect(position()).toBe('2 / 2')
     await press('ArrowLeft')
     expect(position()).toBe('1 / 2')
     expect(dialog.querySelector('img')?.getAttribute('src')).toBe(images[0])
+    expect(dialog.querySelector('header')?.textContent).not.toContain('690 × 104')
     await act(() => dialog.querySelector<HTMLButtonElement>('[aria-label="关闭图片预览"]')!.click())
 
     await act(() => thumbnails[2]!.click())

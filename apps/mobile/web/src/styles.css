@@ -1,5 +1,6 @@
 @import "tailwindcss";
-@import "@qn/codex-client/browser/inline-skill.css";
+@import "@qn/codex-client/browser/inline-code.css";
+@import "@qn/codex-client/browser/inline-attachment.css";
 
 /*
  * 组件样式放进 components 层：Tailwind 工具类在 utilities 层，才能按预期覆盖（如 px-2、text-xs）。

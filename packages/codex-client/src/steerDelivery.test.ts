@@ -29,9 +29,9 @@ describe('引导送达判断', () => {
     expect(steerOutcome(view('running', [turn('one', 'completed'), turn('two', 'completed'), turn('three')]), steer)).toBe('undelivered')
   })
 
-  it('本地占位仍在说明没有回显；占位被替换说明已回显', () => {
+  it('等待气泡本身不算送达', () => {
     const ended = [turn('one', 'interrupted')]
-    expect(steerOutcome(view('error', ended, [echo(true)]), { ...steer, optimistic: true })).toBe('undelivered')
-    expect(steerOutcome(view('error', ended), { ...steer, optimistic: true })).toBe('delivered')
+    expect(steerOutcome(view('error', ended, [echo(true)]), steer)).toBe('undelivered')
+    expect(steerOutcome(view('error', ended), steer)).toBe('undelivered')
   })
 })

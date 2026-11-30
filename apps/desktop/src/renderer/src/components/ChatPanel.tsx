@@ -4,7 +4,7 @@ import { useShallow } from 'zustand/react/shallow'
 import type { CodexRpcLike, ItemView, ThreadView } from '@qn/codex-client'
 import { AGENT_CAPABILITIES, availablePromptSuggestion, branchPoint, collectSubagents, DRAFT_THREAD_ID,
   interruptedTurnUserId, latestStoppedEntryKey, sessionAccessOptions, t, translateMessage,
-  canReviseMessage, changedStreamingReply, revisionNote, turnOpeningMessages, turnSteerBlock } from '@qn/codex-client'
+  canReviseMessage, changedStreamingReply, turnOpeningMessages, turnSteerBlock } from '@qn/codex-client'
 import { sideChatExcerpt } from '../lib/annotations'
 import { agentLabel, sessionKey } from '../lib/agents'
 import { getAccessMode } from '../features/access/accessModel'
@@ -132,14 +132,15 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
   const view = useCodex((s) => sessionId ? s.sessions[sessionId]?.state.threads[visibleThreadId] : undefined)
   const preview = sendingMessage?.preview
   const items: ItemView[] = useMemo(() => preview ? [...(view?.items ?? noItems), preview] : view?.items ?? noItems, [preview, view?.items])
-  const { revert, fork, rewindFiles } = AGENT_CAPABILITIES[currentAgent]
+  const revisionCaps = AGENT_CAPABILITIES[currentAgent]
+  const { rewindFiles } = revisionCaps
   const messageChat = currentTargetId && currentThreadId
     ? { targetId: currentTargetId, agent: currentAgent, threadId: currentThreadId } : null
-  // 回滚与分支重发只能从开启一轮的消息开始。
+  // 从开启一轮的消息定位回退边界。
   const running = view?.status === 'running'
   const turnOpeners = useMemo(() => running ? noTurnOpeners : turnOpeningMessages(view), [running, view?.items, view?.turns])
   const interruptedUserId = interruptedTurnUserId(view)
-  // 整个会话的第一条消息重发时开新会话，说明文字不同；只对它算一次，避免逐条扫描历史。
+  // Claude SDK 恢复到已有消息边界；首轮之前没有可用边界。
   const startingMessage = useMemo(() => {
     const first = turnOpeners.keys().next().value ?? interruptedUserId
     return first && branchPoint(view, first)?.kind === 'start' ? first : null
@@ -227,7 +228,7 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
 
   return (
     <main
-      className="qn-enter relative flex min-h-0 min-w-0 flex-1 flex-col bg-qn-bg [container-type:size]"
+      className="qn-enter qn-vt-chat relative flex min-h-0 min-w-0 flex-1 flex-col bg-qn-bg [container-type:size]"
       style={{ ['--qn-enter-order' as string]: 2 }}
       onDragEnter={editing ? undefined : onDragEnter}
       onDragOver={(event) => {
@@ -253,7 +254,7 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
         <SelectionLayer
           containerRef={scrollRef}
           layoutKey={JSON.stringify([chatWidth, draftKey])}
-          className={`qn-scroll min-w-0 flex-1 overflow-y-auto px-6 pb-6 pt-2 [scrollbar-gutter:stable_both-edges]${pinned ? ' [overflow-anchor:none]' : ''}`}
+          className={`qn-scroll min-w-0 flex-1 overflow-y-auto px-6 ${pinned && queued ? 'pb-3' : 'pb-6'} pt-2 [scrollbar-gutter:stable_both-edges]${pinned ? ' [overflow-anchor:none]' : ''}`}
           onScroll={onScroll}
           highlights={highlightRanges}
           onAdd={addAnnotation}
@@ -301,13 +302,15 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
                   messageOptions={(item) => {
                     const turnId = turnOpeners.get(item.id)
                     const stoppedUser = item.id === interruptedUserId
-                    const editable = !!messageChat && item.kind === 'user' && (stoppedUser ? revert || fork
-                      : !item.pending && canReviseMessage({ revert, fork }, running, item.id, turnOpeners))
+                    const editable = !!messageChat && item.kind === 'user' &&
+                      (revisionCaps.revertFirstTurn || item.id !== startingMessage) &&
+                      (stoppedUser ? revisionCaps.revert
+                        : !item.pending && canReviseMessage(revisionCaps, running, item.id, turnOpeners))
                     return {
                       availableSkills: skillList?.items,
                       continueAction: stoppedUser ? continueAction : undefined,
                       onEdit: editable && messageChat ? (_text, input) => sendRevision(messageChat, item.id, input) : undefined,
-                      editNote: editable ? revisionNote({ revert, fork }, item.id === startingMessage) : undefined,
+                      editNote: editable ? t('这条消息及之后的旧对话将被替换。') : undefined,
                       onRewind: rewindFiles && !running && turnId && item.kind === 'user'
                         ? () => setRewinding({ key: chatKey, turnId })
                         : undefined,
@@ -352,6 +355,7 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
           allowNewThread
           editingId={editing?.id}
           onEdit={queueEdit.begin}
+          onSteer={scrollToBottom}
           contentWidthClassName={contentWidthClassName}
         />
         {!editing && <AnnotationBar annotations={annotations} onRemove={removeAnnotation} contentWidthClassName={contentWidthClassName} />}

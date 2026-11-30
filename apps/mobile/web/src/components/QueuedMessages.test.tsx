@@ -4,9 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import type { QueuedSend } from '../queuedSends'
 import { useApp } from '../store'
-import { clearToasts } from '../toast'
 import { QueuedMessages } from './QueuedMessages'
-import { Toaster } from './Toaster'
 
 it('行内只留引导、更多、移除，新会话入口在更多面板中且需确认后发送', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -41,13 +39,13 @@ it('行内只留引导、更多、移除，新会话入口在更多面板中且�
         eventsConnected: true, queuedSends: { [key('codex')]: [message, skillOnly, compact, plain], [key('claude')]: [message] },
         beginQueuedEdit: () => release, sendQueuedInNewThread: send,
       })
-      root.render(<><QueuedMessages running canSteer /><Toaster /></>)
+      root.render(<QueuedMessages running canSteer />)
     })
     const [body, skillPreview, compactPreview, plainPreview] = host.querySelectorAll('li p')
     expect(body?.textContent).toBe(message.text)
     expect(skillPreview?.textContent).toBe('/review /plan')
     expect(compactPreview!.querySelector('code.qn-inline-code')?.textContent).toBe('/compact')
-    expect(compactPreview!.textContent).toContain('压缩对话')
+    expect(compactPreview!.textContent).toBe('/compact')
     expect(compactPreview!.parentElement!.querySelectorAll('button')).toHaveLength(1)
     expect(plainPreview?.textContent).toBe('/compact')
     expect(plainPreview!.querySelector('code')).toBeNull()
@@ -67,7 +65,7 @@ it('行内只留引导、更多、移除，新会话入口在更多面板中且�
 
     await act(() => button('更多操作').click())
     await act(() => button('新对话继续').click())
-    expect(host.querySelector('dialog')?.textContent).toContain('继承已结束轮次的上下文')
+    expect(host.querySelector('dialog')?.textContent).toContain('首轮仍在运行时使用已保存的内容')
     expect(send).not.toHaveBeenCalled()
     await act(() => button('在新对话发送').click())
     expect(release).toHaveBeenLastCalledWith(false)
@@ -76,22 +74,15 @@ it('行内只留引导、更多、移除，新会话入口在更多面板中且�
     await act(() => useApp.setState({ selectedAgent: 'claude' }))
     await act(() => button('更多操作').click())
     await act(() => button('新对话继续').click())
-    expect(host.querySelector('dialog')?.textContent).toContain('继承已结束轮次的上下文')
+    expect(host.querySelector('dialog')?.textContent).toContain('首轮仍在运行时使用已保存的内容')
     expect(button('在新对话发送').disabled).toBe(false)
 
-    vi.useFakeTimers()
-    send.mockResolvedValueOnce('no-finished-turn')
     await act(() => button('在新对话发送').click())
     expect(host.querySelector('dialog')).toBeNull()
-    expect(host.querySelector('.qn-toaster')?.textContent).toContain('当前还没有已结束的一轮')
-    expect(host.querySelector('.qn-queue')?.textContent).not.toContain('当前还没有已结束的一轮')
-    expect(host.querySelector('.qn-queue')?.textContent).toContain('排队正文')
-    await act(() => vi.advanceTimersByTime(8000))
-    expect(host.querySelector('.qn-toaster')).toBeNull()
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(send).toHaveBeenLastCalledWith('message', 'continue')
   } finally {
     await act(() => root.unmount())
-    clearToasts()
-    vi.useRealTimers()
     for (const name of ['showModal', 'close']) {
       if (methods[name]) Object.defineProperty(prototype, name, methods[name])
       else Reflect.deleteProperty(prototype, name)

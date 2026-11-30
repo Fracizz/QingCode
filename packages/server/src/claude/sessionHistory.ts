@@ -60,7 +60,7 @@ export async function listClaudeThreads(
 }
 
 interface HistoryContext {
-  reader(): ClaudeSessionReader
+  readMessages(): ReturnType<ClaudeSessionReader['getSessionMessages']>
   pages: HistoryPageCache
   status(): ThreadStatus
   contextWindows: ContextWindowStore
@@ -72,11 +72,11 @@ export async function readClaudeThread(
   params: Json,
   threadId: string,
   session: ClaudeHistorySession,
-  { reader, pages, status, contextWindows, notify }: HistoryContext,
+  { readMessages, pages, status, contextWindows, notify }: HistoryContext,
 ): Promise<Json> {
   const view = historyReadMode(method, params)
   const load = async () => {
-    const messages = await reader().getSessionMessages(threadId, { dir: session.meta.cwd })
+    const messages = await readMessages()
     session.historyModel = lastReplyModel(messages)
     // 进行中的轮次由实时条目提供：历史按另一套 ID 解析同样的内容，混在一起客户端会显示两遍。
     const liveStart = session.turnId

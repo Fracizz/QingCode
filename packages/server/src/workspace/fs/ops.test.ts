@@ -1,14 +1,12 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import type { FsReadResult, FsStat } from '@qn/protocol'
+import { encodeText, MAX_UTF8_READ_BYTES, type FsReadResult, type FsStat } from '@qn/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WorkspaceError } from '../registry'
 import { createWorkspaceHandlers } from '../index'
 import { RunManager } from '../run/manager'
 import { fsHandlers } from './index'
-import { encodeText } from './encoding'
-import { MAX_UTF8_READ_BYTES } from './logic'
 import { cleanupAll, fakeCtx, tempDir } from './testUtils'
 
 type Method = keyof typeof fsHandlers

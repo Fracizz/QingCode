@@ -1,5 +1,6 @@
 @import "tailwindcss";
-@import "@qn/codex-client/browser/inline-skill.css";
+@import "@qn/codex-client/browser/inline-code.css";
+@import "@qn/codex-client/browser/inline-attachment.css";
 
 /* 标题栏、侧栏和对话区用中性底色分层；卡片、输入框和浮层沿用手机版的填充与柔和投影。
    brand 青色表达产品身份与当前上下文，accent 蓝色用于主操作和链接，边框与焦点轮廓使用中性色。 */
@@ -19,6 +20,7 @@
   --color-qn-float: #29292b;
   --color-qn-hover: #262626;
   --color-qn-active: #2c2c2c;
+  --color-qn-sidebar-host-fill: color-mix(in srgb, var(--color-qn-text) 18%, var(--color-qn-sidebar));
   --color-qn-nav-selected: #353535;
   --color-qn-segment-track: #2c2c2c;
   --color-qn-segment-thumb: #424242;
@@ -44,8 +46,6 @@
   --color-qn-brand: #68dfc6;
   --color-qn-accent: #4f8cff;
   --color-qn-connection-glow: #dfa25f;
-  /* 图片标签沿用手机版的品牌青色，使预览入口和正文有区分。 */
-  --color-qn-composer-attachment: var(--color-qn-brand);
   --color-qn-ok: #6fcf8f;
   --color-qn-warn: #e2b55d;
   --color-qn-danger: #ff6b63;
@@ -66,7 +66,7 @@
   --color-qn-inset: rgb(0 0 0 / 0.2);
   /* 代码面（代码块、编辑器、差异、图片预览） */
   --color-qn-code: #141414;
-  --color-qn-image-scrim: rgb(0 0 0 / 0.68);
+  --color-qn-image-scrim: rgb(0 0 0 / 0.60);
   /* 表单字段底 */
   --color-qn-field: #181818;
   /* 项目首字母头像实色底：配白字对比度均 ≥ 4.5:1，深浅主题通用，让项目行像分组标题、与会话行的状态点区分开。 */
@@ -555,8 +555,20 @@ button:disabled {
     --qn-skill-fill: var(--color-qn-user-skill);
   }
 
-  .qn-composer-image-reference {
-    --qn-inline-code-text: var(--color-qn-composer-attachment);
+  .qn-composer-skill-reference {
+    --qn-inline-code-text: var(--color-qn-brand);
+  }
+
+  .qn-image-preview-panel {
+    --qn-preview-max-stage-height: min(62dvh, 42rem);
+    --qn-preview-max-image-width: calc(var(--qn-preview-max-stage-height) * var(--qn-preview-image-ratio, 2));
+    --qn-preview-viewport-basis: clamp(min(9rem, 25dvh),
+      calc(min(var(--qn-preview-image-height, 18rem), (100cqw - 2rem) / var(--qn-preview-image-ratio, 2)) + 2rem),
+      var(--qn-preview-max-stage-height));
+    /* 以适应窗口时的尺寸为基准，放大时只滚动画布。 */
+    width: clamp(min(100%, 24rem),
+      calc(min(var(--qn-preview-image-width, 40rem), var(--qn-preview-max-image-width)) + 2rem), min(100%, 64rem));
+    container-type: inline-size;
   }
 
   @media (forced-colors: none) {
@@ -1208,14 +1220,22 @@ body.qn-resizing webview {
 
 /*
  * 只在转场期间给分区命名（<html data-qn-vt>），平时不产生额外的层叠上下文。
- * layout：侧栏、停靠栏、对话/文件视图切换。侧栏从左、停靠栏从右滑入滑出，主区跟随改变宽度；
- * 主区截图按原尺寸居中裁切，不随宽度拉伸文字。
+ * 工作区只捕捉参与转场的分区。主区按原尺寸裁切，放大的空间用工作区底色填充。
  * settings-*：仿 iOS 导航栈，设置页从右侧推入、工作区向左退后变暗；返回时反向。
  */
-html[data-qn-vt] .qn-vt-titlebar { view-transition-name: qn-titlebar; }
+html[data-qn-vt]:not([data-qn-vt^="settings"]) { view-transition-name: none; }
+html[data-qn-vt^="settings"] .qn-vt-titlebar { view-transition-name: qn-titlebar; }
 html[data-qn-vt="layout"] .qn-vt-sidebar { view-transition-name: qn-sidebar; }
-html[data-qn-vt="layout"] .qn-vt-main { view-transition-name: qn-main; }
-html[data-qn-vt="layout"] .qn-vt-dock { view-transition-name: qn-dock; }
+html:is([data-qn-vt="layout"], [data-qn-vt="view"], [data-qn-vt="dock"]) .qn-vt-main { view-transition-name: qn-main; }
+html[data-qn-vt="view"] .qn-vt-dock { view-transition-name: qn-dock; }
+html[data-qn-vt="dock"] .qn-vt-dock-files { view-transition-name: qn-dock-files; }
+html[data-qn-vt="dock"] .qn-vt-dock-tool { view-transition-name: qn-dock-tool; }
+html[data-qn-vt="side-chat"] .qn-vt-chat { view-transition-name: qn-chat; }
+html[data-qn-vt="side-chat"] .qn-vt-side-chat { view-transition-name: qn-side-chat; }
+html[data-qn-vt="terminal"] .qn-vt-content { view-transition-name: qn-content; }
+html[data-qn-vt="terminal"] .qn-vt-chat .qn-vt-composer { view-transition-name: qn-composer; }
+html[data-qn-vt="terminal"] .qn-vt-side-chat .qn-vt-composer { view-transition-name: qn-side-composer; }
+html[data-qn-vt="terminal"] .qn-vt-terminal { view-transition-name: qn-terminal; }
 html[data-qn-vt^="settings"] .qn-vt-workspace { view-transition-name: qn-workspace; }
 html[data-qn-vt^="settings"] .qn-vt-settings { view-transition-name: qn-settings; }
 
@@ -1232,18 +1252,70 @@ html[data-qn-vt^="settings"] .qn-vt-settings { view-transition-name: qn-settings
 }
 
 ::view-transition-image-pair(qn-main),
-::view-transition-image-pair(qn-dock) {
+::view-transition-image-pair(qn-chat),
+::view-transition-image-pair(qn-content) {
   overflow: clip;
+  background: var(--color-qn-bg);
 }
 
-::view-transition-old(qn-main),
 ::view-transition-new(qn-main),
-::view-transition-old(qn-dock),
-::view-transition-new(qn-dock) {
+::view-transition-new(qn-chat),
+::view-transition-old(qn-content),
+::view-transition-new(qn-content),
+::view-transition-new(qn-terminal) {
   width: 100%;
   height: 100%;
   object-fit: none;
   object-position: center;
+}
+
+/* 终端伸缩时，主区顶栏留在上缘，输入框随自己的转场分区移动。 */
+::view-transition-new(qn-content),
+::view-transition-new(qn-terminal) {
+  object-position: center top;
+}
+
+::view-transition-new(qn-terminal) {
+  background: var(--color-qn-bg);
+}
+
+/* 调整尺寸的分区只显示新布局，避免文本和控件重影。 */
+::view-transition-old(qn-main),
+::view-transition-old(qn-chat),
+::view-transition-old(qn-content),
+::view-transition-old(qn-composer),
+::view-transition-old(qn-side-composer),
+::view-transition-old(qn-terminal),
+::view-transition-old(qn-dock-tool),
+::view-transition-old(qn-dock-files) {
+  display: none;
+}
+
+::view-transition-old(qn-content):only-child,
+::view-transition-old(qn-composer):only-child,
+::view-transition-old(qn-side-composer):only-child,
+::view-transition-old(qn-terminal):only-child,
+::view-transition-old(qn-dock-tool):only-child,
+::view-transition-old(qn-dock-files):only-child {
+  display: block;
+}
+
+::view-transition-new(qn-main),
+::view-transition-new(qn-chat),
+::view-transition-new(qn-content),
+::view-transition-new(qn-composer),
+::view-transition-new(qn-side-composer),
+::view-transition-new(qn-terminal),
+::view-transition-new(qn-dock-tool),
+::view-transition-new(qn-dock-files) {
+  animation: none;
+}
+
+html[data-qn-vt="view"]::view-transition-new(qn-main),
+::view-transition-new(qn-content):only-child,
+::view-transition-new(qn-composer):only-child,
+::view-transition-new(qn-side-composer):only-child {
+  animation: qn-fade-in var(--qn-motion-short) var(--qn-ease-out) both;
 }
 
 ::view-transition-new(qn-sidebar):only-child {
@@ -1254,12 +1326,26 @@ html[data-qn-vt^="settings"] .qn-vt-settings { view-transition-name: qn-settings
   animation: qn-vt-to-left var(--qn-motion-medium) var(--qn-ease-sheet) both;
 }
 
-::view-transition-new(qn-dock):only-child {
+::view-transition-new(qn-dock):only-child,
+::view-transition-new(qn-dock-tool):only-child,
+::view-transition-new(qn-dock-files):only-child,
+::view-transition-new(qn-side-chat):only-child {
   animation: qn-vt-from-right var(--qn-motion-medium) var(--qn-ease-sheet) both;
 }
 
-::view-transition-old(qn-dock):only-child {
+::view-transition-old(qn-dock):only-child,
+::view-transition-old(qn-dock-tool):only-child,
+::view-transition-old(qn-dock-files):only-child,
+::view-transition-old(qn-side-chat):only-child {
   animation: qn-vt-to-right var(--qn-motion-medium) var(--qn-ease-sheet) both;
+}
+
+::view-transition-new(qn-terminal):only-child {
+  animation: qn-vt-from-bottom var(--qn-motion-medium) var(--qn-ease-sheet) both;
+}
+
+::view-transition-old(qn-terminal):only-child {
+  animation: qn-vt-to-bottom var(--qn-motion-medium) var(--qn-ease-sheet) both;
 }
 
 html[data-qn-vt="settings-open"]::view-transition-new(qn-settings),
@@ -1289,11 +1375,21 @@ html[data-qn-vt="settings-close"]::view-transition-old(qn-settings) {
 }
 
 @keyframes qn-vt-from-right {
-  from { translate: 100% 0; }
+  from { translate: 100% 0; clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0); }
 }
 
 @keyframes qn-vt-to-right {
-  to { translate: 100% 0; }
+  from { clip-path: inset(0); }
+  to { translate: 100% 0; clip-path: inset(0 100% 0 0); }
+}
+
+@keyframes qn-vt-from-bottom {
+  from { translate: 0 100%; }
+}
+
+@keyframes qn-vt-to-bottom {
+  to { translate: 0 100%; }
 }
 
 @keyframes qn-vt-push-from-right {
