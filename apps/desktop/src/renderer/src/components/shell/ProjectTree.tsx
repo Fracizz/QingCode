@@ -5,7 +5,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { ManageThreadsDialog } from '../../features/thread-management/ManageThreadsDialog'
 import { useSettings } from '../../features/settings/settingsStore'
 import { copyText } from '../../lib/clipboard'
-import { moveId, type ListPlacement } from '../../lib/listOrder'
+import { moveId } from '../../lib/listOrder'
 import type { Project, Target, TargetState } from '../../../../shared/backendApi'
 import { sessionKey } from '../../lib/agents'
 import { isTargetActive, targetDotClass, targetStateLabel } from '../../lib/targetStatus'
@@ -23,13 +23,10 @@ import { targetDisplayName } from '../targetName'
 import { ErrorNote, IconButton, Spinner } from '../ui'
 import type { TargetActions } from './TargetSwitcher'
 import { PendingThreadRow, ThreadRow } from './ThreadRow'
-import { PROJECT_DRAG_TYPE, THREAD_DRAG_TYPE, useSidebarSort, type SidebarSortProps } from './useSidebarSort'
+import { useSidebarSort, type SidebarSortProps } from './useSidebarSort'
 
 const noThreads: ThreadSummary[] = []
 
-function DropLine({ placement }: { placement: ListPlacement }) {
-  return <div aria-hidden className={`pointer-events-none absolute inset-x-0 z-10 h-0.5 rounded-full bg-qn-accent ${placement === 'before' ? 'top-0' : 'bottom-0'}`} />
-}
 /** 同一主机下的项目沿用自己的手动顺序。 */
 export function ProjectTree({ target, onSelectTarget, onOpenProject, hostActions, activeSessionPaths }: {
   target: Target
@@ -46,10 +43,10 @@ export function ProjectTree({ target, onSelectTarget, onOpenProject, hostActions
   const ordered = activeSessionPaths ? activeFirst(projects, isActive) : projects
   const sort = useSidebarSort(ordered.map((project) => ({
     id: project.id, group: (isActive(project) ? 2 : 0) + (pinned.includes(project.id) ? 1 : 0),
-  })), PROJECT_DRAG_TYPE, move)
+  })), move)
 
   return (
-    <div className={`qn-project-tree ${projects.length ? 'mb-1 rounded-lg bg-qn-panel py-1' : 'pb-1'}`}>
+    <div className={`qn-project-tree ${projects.length ? 'mb-1 py-1' : 'pb-1'}`}>
       <ProjectTreeStatus target={target} showHost={!!hostActions} />
       {ordered.map((project, index) => (
         <ProjectBranch key={project.id} project={project} target={target} index={index} sort={sort}
@@ -77,7 +74,7 @@ export function MixedProjectTree({ targets, hostActions, activePaths, onOpenProj
   const ordered = activePaths ? activeFirst(projects, isActive) : projects
   const sort = useSidebarSort(ordered.map((project) => ({
     id: project.id, group: (isActive(project) ? 2 : 0) + (pinned.includes(project.id) ? 1 : 0),
-  })), PROJECT_DRAG_TYPE, move)
+  })), move)
 
   return (
     <div className="qn-project-tree pb-1">
@@ -204,10 +201,9 @@ function ProjectBranch({ project, target, index, sort, showCollapsedRunningDot =
 
   return (
     <div
-      className={`relative${index > 0 ? ' mt-2' : ''}${sort.draggedId === project.id ? ' opacity-50' : ''}`}
-      {...sort.zone(project.id)}
+      className={`relative${index > 0 ? ' mt-2' : ''}`}
+      data-sort-row={project.id}
     >
-      {sort.drop?.id === project.id && <DropLine placement={sort.drop.placement} />}
       <ProjectRow
         projectButtonRef={projectButtonRef}
         project={project}
@@ -352,7 +348,6 @@ function ProjectRow({
         aria-expanded={expanded}
         aria-keyshortcuts={sortProps ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
         data-qn-tip={project.name}
-        draggable={Boolean(sortProps)}
         onClick={onTitleClick}
         {...sortProps}
       >
@@ -557,7 +552,7 @@ function ThreadList({ project, active, runningFirst, list, defaultThreads, prefs
   const sort = useSidebarSort(shown.map((thread) => {
     const id = threadKey(thread.agent, thread.id)
     return { id, group: (activeThreads?.has(thread) ? 2 : 0) + (prefs?.pinned[id] !== undefined ? 1 : 0) }
-  }), THREAD_DRAG_TYPE, (id, anchorId, placement) => {
+  }), (id, anchorId, placement) => {
     const order = defaultThreads.map((thread) => threadKey(thread.agent, thread.id))
     const next = moveId(order, id, anchorId, placement)
     if (next !== order) useThreadPrefs.getState().setProjectOrder(targetId, project.id, next)
@@ -605,8 +600,7 @@ function ThreadList({ project, active, runningFirst, list, defaultThreads, prefs
       {shown.map((thread, index) => {
         const key = threadKey(thread.agent, thread.id)
         return (
-          <div key={key} className={`relative${sort.draggedId === key ? ' opacity-50' : ''}`} {...sort.zone(key)}>
-            {sort.drop?.id === key && <DropLine placement={sort.drop.placement} />}
+          <div key={key} className="relative" data-sort-row={key}>
             <ThreadRow thread={thread} targetId={targetId} current={key === currentKey} onActivate={onActivate} sortProps={sort.handle(index)} />
           </div>
         )

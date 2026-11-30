@@ -147,11 +147,9 @@ export function SideChat() {
           <IconButton label={t('收起侧边对话')} tooltipSide="bottom" onClick={closeSideChat}>
             <PanelRightClose size={16} />
           </IconButton>
-          {!side.forked && (
-            <IconButton label={t('结束侧边对话')} tooltipSide="bottom" danger disabled={endDisabled} onClick={() => setConfirmEnd(true)}>
-              <X size={16} />
-            </IconButton>
-          )}
+          <IconButton label={side.forked ? t('关闭分支对话') : t('结束侧边对话')} tooltipSide="bottom" danger disabled={endDisabled} onClick={() => setConfirmEnd(true)}>
+            <X size={16} />
+          </IconButton>
         </div>
       </header>
       {opened && mcpOpen && mcpStatus && rpc && sideThreadId && !side.expired && (
@@ -247,11 +245,11 @@ export function SideChat() {
           agent={agent}
         />
       </div>
-      {confirmEnd && !side.forked && (
-        <Modal title={t('结束侧边对话？')} onClose={() => setConfirmEnd(false)}
+      {confirmEnd && (
+        <Modal title={side.forked ? t('关闭分支对话？') : t('结束侧边对话？')} onClose={() => setConfirmEnd(false)}
           description={running
             ? hasUnsentContent ? t('当前回复会停止，未发送的内容会被丢弃。') : t('当前回复会停止。')
-            : hasUnsentContent ? t('未发送的内容会被丢弃。') : t('结束后将清除这次临时对话。')}
+            : hasUnsentContent ? t('未发送的内容会被丢弃。') : side.forked ? t('分支历史将保留，可在会话列表中继续。') : t('结束后将清除这次临时对话。')}
           width="max-w-md"
           bodyClassName="hidden" children={null}
           footer={(
@@ -261,7 +259,7 @@ export function SideChat() {
                 onClick={() => {
                   setConfirmEnd(false)
                   void endSideChat(true)
-                }}>{t('结束对话')}</button>
+                }}>{side.forked ? t('关闭分支对话') : t('结束对话')}</button>
             </div>
           )} />
       )}

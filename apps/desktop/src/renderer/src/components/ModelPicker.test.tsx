@@ -3,14 +3,14 @@ import { act, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
-import { useModels } from '../store/models'
+import { overridesFor, useModels } from '../store/models'
 import { ContextUsageDetails } from './ContextUsageDetails'
 import { ContextRing, ModelPicker, formatTokensPrecise } from './ModelPicker'
 
 const { session } = vi.hoisted(() => ({ session: { opened: true, rpc: { request: vi.fn() } } }))
 vi.mock('../store/codex', () => ({
   useCodex: (selector: (state: { sessions: Record<string, typeof session> }) => unknown) =>
-    selector({ sessions: { 'pi:local': session } }),
+    selector({ sessions: { 'pi:local': session, 'codex:local': session } }),
 }))
 vi.mock('../lib/cn', () => ({ cn: (...classes: unknown[]) => classes.filter(Boolean).join(' ') }))
 vi.mock('./primitives', () => ({
@@ -101,6 +101,30 @@ it('pi 草稿自动显示模型，会话启动后立即重取模型', async () =
     await act(() => root.render(<ModelPicker targetId="local" agent="pi" threadId="first" />))
     expect(session.rpc.request).toHaveBeenCalledTimes(2)
     expect(host.querySelector('[aria-label="选择模型与推理强度"]')?.textContent).toContain('测试模型')
+  } finally {
+    await act(() => root.unmount())
+    useModels.setState(original)
+    vi.unstubAllGlobals()
+  }
+})
+
+it('选择超快后发送原始服务档位 ID，并可切回标准速度', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const original = useModels.getState()
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  session.rpc.request.mockResolvedValueOnce({ data: [{
+    model: 'sol', serviceTiers: [{ id: 'priority', name: 'Fast' }, { id: 'ultrafast', name: 'Ultra Fast' }],
+  }] })
+  try {
+    await act(() => root.render(<ModelPicker targetId="local" agent="codex" threadId={null} open />))
+    const speeds = Array.from(host.querySelectorAll<HTMLButtonElement>('[aria-label="速度"] button'))
+    expect(speeds.map((button) => button.textContent)).toEqual(['标准', '快速', '超快'])
+    await act(() => speeds[2]!.click())
+    expect(speeds[2]!.getAttribute('aria-checked')).toBe('true')
+    expect(overridesFor('local', 'codex').serviceTier).toBe('ultrafast')
+    await act(() => speeds[0]!.click())
+    expect(overridesFor('local', 'codex').serviceTier).toBeNull()
   } finally {
     await act(() => root.unmount())
     useModels.setState(original)

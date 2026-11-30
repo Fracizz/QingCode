@@ -3,6 +3,7 @@ import {
   insertImagePlaceholders, insertSkillToken, isSlashDraft, matchingChatCommands, planCommandTask, removePlaceholder, runningSendMode, splitComposerTokens, t,
   takeSkillTokens, translateMessage, uniqueImageName, type ChatCommandId, type SlashCommandView, type UserInput,
 } from '@qn/codex-client'
+import { bindImageSelection } from '@qn/codex-client/browser/image-selection'
 import { syncComposerMirror, type ComposerComposition } from '@qn/codex-client/browser/composer-mirror'
 import { ArrowUp, ChevronDown, ChevronUp, FileText, ImagePlus, ListTodo, Wand2, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
@@ -115,6 +116,9 @@ export function Composer({
     const imageTokens = new Map(images.map((image) => [imagePlaceholder(image.name), image.name]))
     return { imageTokens, imagePattern: attachmentTextPattern(imageTokens.keys()) }
   }, [images])
+  useLayoutEffect(() => {
+    if (textarea.current && imagePattern) return bindImageSelection(textarea.current, imagePattern)
+  }, [imagePattern])
   const composing = useRef<ComposerComposition | null>(null)
   const syncMirror = (input: HTMLTextAreaElement) => syncComposerMirror(input, mirror.current, composing.current)
   const mounted = useRef(true)

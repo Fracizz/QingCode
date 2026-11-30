@@ -1,7 +1,7 @@
 import { getLocale, localizeModelDescription, translateMessage, type ModelOption, type ResolvedSelection } from '@qn/codex-client'
 
 export {
-  EMPTY_MODEL_PREFS as EMPTY_PREFS, modelFastTier as fastTier, modelTurnOverrides as turnOverrides,
+  EMPTY_MODEL_PREFS as EMPTY_PREFS, modelTurnOverrides as turnOverrides,
   parseModelPrefs as parsePrefs, resolveModelSelection as resolveSelection, toModelOptions,
   type ModelOption, type ResolvedSelection, type ThreadModelPrefs as ModelPrefs,
 } from '@qn/codex-client'

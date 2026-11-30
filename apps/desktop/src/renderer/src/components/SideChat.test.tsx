@@ -102,6 +102,13 @@ it('持久分支侧聊折叠工作过程，队列优先于下一条建议', asyn
     expect(host.textContent).not.toContain('继续检查配置')
     await act(() => useCodex.setState({ pendingSends: {} }))
     expect(host.textContent).toContain('继续检查配置')
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="关闭分支对话"]')!.click())
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.textContent).toContain('分支历史将保留')
+    const confirm = [...dialog.querySelectorAll('button')].find((button) => button.textContent === '关闭分支对话')!
+    await act(() => confirm.click())
+    expect(useCodex.getState().sideChats[sideKey]).toBeUndefined()
+    expect(useCodex.getState().sessions[key]?.state.threads.branch).toBeDefined()
   } finally {
     await act(() => root.unmount())
     host.remove()

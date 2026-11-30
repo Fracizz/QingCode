@@ -221,8 +221,6 @@ export const ThreadRow = memo(function ThreadRow({
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
-  const actionsRef = useRef<HTMLSpanElement>(null)
-  const pressedAction = useRef(false)
 
   useEffect(() => {
     if (!editing) return
@@ -293,16 +291,8 @@ export const ThreadRow = memo(function ThreadRow({
             className={cn('group flex min-h-8 w-full cursor-default items-center gap-(--qn-tree-row-inset) rounded-lg pl-(--qn-tree-row-inset) pr-2 font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-font-size)] leading-tight data-[state=open]:bg-qn-hover',
               current ? 'bg-qn-nav-selected text-qn-text' : 'text-qn-text/80 hover:bg-qn-hover hover:text-qn-text',
               sortProps && 'select-none')}
-            draggable={Boolean(sortProps)}
-            onPointerDown={(event) => {
-              pressedAction.current = actionsRef.current?.contains(event.target as Node) ?? false
-            }}
-            onDragStart={(event) => {
-              // 原生拖动的目标是整行，用按下位置保留行内按钮的点击行为。
-              if (pressedAction.current) event.preventDefault()
-              else sortProps?.onDragStart?.(event)
-            }}
-            onDragEnd={sortProps?.onDragEnd}
+            onPointerDown={sortProps?.onPointerDown}
+            onClickCapture={sortProps?.onClickCapture}
             onClick={(event) => {
               if (event.currentTarget.contains(event.target as Node)) open()
             }}
@@ -334,7 +324,7 @@ export const ThreadRow = memo(function ThreadRow({
                 )}
               </button>
             </Tip>
-            <span ref={actionsRef} className="hidden shrink-0 items-center group-hover:flex group-has-focus-visible:flex" onClick={(e) => e.stopPropagation()}>
+            <span data-sort-actions className="hidden shrink-0 items-center group-hover:flex group-has-focus-visible:flex" onClick={(e) => e.stopPropagation()}>
               <IconButton
                 label={pinned ? t('取消置顶') : t('置顶')}
                 className="h-6 w-6"

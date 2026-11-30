@@ -6,6 +6,7 @@ import type { AgentKind } from './messages'
  * Claude、pi 的方法级能力由 server/src/agentCapabilities.test.ts 核对，声明与实现须一起改。
  */
 export type AgentCapabilities = {
+  serviceTiers: boolean
   approvals: boolean
   rateLimits: boolean
   accessModes: boolean
@@ -45,17 +46,17 @@ export const PROMPT_SUGGESTION_METHOD = 'qingcode/promptSuggestion/updated'
 
 export const AGENT_CAPABILITIES: Readonly<Record<AgentKind, Readonly<AgentCapabilities>>> = {
   codex: {
-    approvals: true, rateLimits: true, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
+    serviceTiers: true, approvals: true, rateLimits: true, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
     rename: true, delete: true, fork: true, archive: true, revert: true, revertSteeredTurn: true, revertFirstTurn: true, compact: true, steer: true, skills: true,
     backgroundTasks: false, commandList: false, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: false, mcpStatus: true,
   },
   claude: {
-    approvals: true, rateLimits: true, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
+    serviceTiers: false, approvals: true, rateLimits: true, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
     rename: true, delete: true, fork: true, archive: true, revert: true, revertSteeredTurn: false, revertFirstTurn: false, compact: true, steer: true, skills: true,
     backgroundTasks: true, commandList: true, rewindFiles: true, planMode: true, historyPlan: true, promptSuggestions: true, mcpStatus: true,
   },
   pi: {
-    approvals: false, rateLimits: false, accessModes: false, agentConfigDir: false, ephemeralNoTools: true,
+    serviceTiers: false, approvals: false, rateLimits: false, accessModes: false, agentConfigDir: false, ephemeralNoTools: true,
     rename: true, delete: false, fork: true, archive: true, revert: true, revertSteeredTurn: false, revertFirstTurn: true, compact: true, steer: true, skills: true,
     backgroundTasks: false, commandList: true, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: true, mcpStatus: false,
   },

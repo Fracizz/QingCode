@@ -18,7 +18,7 @@ afterEach(async () => {
 
 const sample = (): AppSettings =>
   sanitizeAppSettings({
-    general: { sendKey: 'ctrlEnter', autoConnectLast: true, defaultAgent: 'claude', density: 'compact' },
+    general: { sendKey: 'ctrlEnter', restoreLastTargetOnStartup: true, defaultAgent: 'claude', density: 'compact' },
     agents: { local: { codex: { enabled: false, path: 'C:\\bin\\codex.exe' } } },
   })
 

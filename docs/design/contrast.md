@@ -28,7 +28,7 @@
 
 ### 2.1 电脑版主题（`html[data-theme]`）
 
-在「设置 → 通用 → 主题」可选深色（默认）、灰色或浅色。设置分组使用 `qn-card`，菜单使用 `qn-float`，两者用间距和投影分层。当前会话和设置分类用 `qn-nav-selected` 标出，分段控件用 `qn-segment-track` 和 `qn-segment-thumb` 区分轨道与当前项。
+在「设置 → 外观 → 主题」可选深色（默认）、灰色或浅色。设置分组使用 `qn-card`，菜单使用 `qn-float`，两者用间距和投影分层。当前会话和设置分类用 `qn-nav-selected` 标出，分段控件用 `qn-segment-track` 和 `qn-segment-thumb` 区分轨道与当前项。
 
 | Token | 深色 | 石墨灰 | 浅色 |
 |---|---|---|---|

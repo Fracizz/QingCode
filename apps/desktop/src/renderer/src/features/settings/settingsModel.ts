@@ -45,7 +45,7 @@ export function defaultAppSettings(): AppSettings {
   return {
     general: {
       sendKey: 'enter',
-      autoConnectLast: true,
+      restoreLastTargetOnStartup: false,
       autoArchiveDays: 0,
       sessionPreviewCount: DEFAULT_SESSION_PREVIEW_COUNT,
       globalAccessModes: { codex: 'default', claude: 'default' },
@@ -114,10 +114,7 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
   return {
     general: {
       sendKey: isSettingsSendKey(general.sendKey) ? general.sendKey : defaults.general.sendKey,
-      autoConnectLast:
-        typeof general.autoConnectLast === 'boolean'
-          ? general.autoConnectLast
-          : defaults.general.autoConnectLast,
+      restoreLastTargetOnStartup: general.restoreLastTargetOnStartup === true,
       autoArchiveDays: isAutoArchiveDays(general.autoArchiveDays) ? general.autoArchiveDays : defaults.general.autoArchiveDays,
       sessionPreviewCount: isSessionPreviewCount(general.sessionPreviewCount) ? general.sessionPreviewCount : defaults.general.sessionPreviewCount,
       density: isSettingsDensity(general.density) ? general.density : defaults.general.density,
@@ -147,7 +144,7 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
     ...sanitizeFontFamilies(general),
   }
   if (isSettingsSendKey(general.sendKey)) nextGeneral.sendKey = general.sendKey
-  if (typeof general.autoConnectLast === 'boolean') nextGeneral.autoConnectLast = general.autoConnectLast
+  if (typeof general.restoreLastTargetOnStartup === 'boolean') nextGeneral.restoreLastTargetOnStartup = general.restoreLastTargetOnStartup
   if (isAutoArchiveDays(general.autoArchiveDays)) nextGeneral.autoArchiveDays = general.autoArchiveDays
   if (isSessionPreviewCount(general.sessionPreviewCount)) nextGeneral.sessionPreviewCount = general.sessionPreviewCount
   const globalAccessModes = sanitizeGlobalAccessModesPatch(general.globalAccessModes)
@@ -312,7 +309,7 @@ export const DEFAULT_AGENT_OPTIONS: ReadonlyArray<{ value: SettingsAgentKind | '
 
 export const LANGUAGE_TITLE = '语言 / Language' // i18n-ignore: 双语标题，任何界面语言下都认得出
 
-export type SettingsSectionId = 'general' | 'agents' | 'connections' | 'plugins' | 'mobile' | 'about'
+export type SettingsSectionId = 'general' | 'appearance' | 'agents' | 'connections' | 'plugins' | 'mobile' | 'about'
 
 // i18n-ignore: 名词“连接”与连接按钮的动词同形，英文不同，不能共用词条
 export const CONNECTIONS_LABEL = getLocale() === 'en' ? 'Connections' : '连接'
@@ -324,7 +321,8 @@ export const SETTINGS_SECTIONS: ReadonlyArray<{
   /** 两种语言的分区名，供命令面板搜索 */
   keywords: readonly string[]
 }> = [
-  { id: 'general', label: t('通用'), description: t('发送、启动与界面'), keywords: ['通用', 'general'] }, // i18n-ignore: 搜索关键词，两种语言都能匹配
+  { id: 'general', label: t('通用'), description: t('语言、消息发送、对话管理与权限'), keywords: ['通用', 'general'] }, // i18n-ignore: 搜索关键词，两种语言都能匹配
+  { id: 'appearance', label: t('外观'), description: t('主题、界面密度与字体大小'), keywords: ['外观', 'appearance'] }, // i18n-ignore: 双语分类关键词
   { id: 'agents', label: 'Agent', description: t('按目标设置默认 Agent、可用性和路径'), keywords: ['agent'] },
   { id: 'connections', label: CONNECTIONS_LABEL, description: t('已保存的本机与远程目标'), keywords: ['连接', 'connections'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
   { id: 'plugins', label: t('插件'), description: t('离线导入并管理目标机工具'), keywords: ['插件', 'plugin', 'offline', 'ripgrep', 'rg'] }, // i18n-ignore: 搜索关键词
@@ -363,10 +361,10 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     keywords: ['快捷标签', '常用文字', '一键发送', 'composer shortcuts', 'quick text'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
   {
-    id: 'autoConnectLast',
+    id: 'restoreLastTargetOnStartup',
     section: 'general',
     title: t('启动时自动连接上次使用的目标'),
-    keywords: ['启动', '自动连接', '目标', '开机', 'startup', 'reconnect', '启动时自动连接上次使用的目标', 'connect to the last target on startup', 'auto connect'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+    keywords: ['启动', '自动连接', '本机', '目标', '开机', 'startup', 'local', 'reconnect', '启动时自动连接上次使用的目标', 'connect to the last target on startup', 'auto connect'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
   {
     id: 'defaultAgent',
@@ -394,13 +392,13 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
   },
   {
     id: 'density',
-    section: 'general',
+    section: 'appearance',
     title: t('界面密度'),
     keywords: ['密度', '舒适', '紧凑', '界面', 'density', 'compact', '界面密度', 'interface density', 'comfortable'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
   {
     id: 'theme',
-    section: 'general',
+    section: 'appearance',
     title: t('主题'),
     keywords: ['主题', '深色', '灰色', '浅色', '外观', '配色', 'theme', 'dark', 'gray', 'light', 'appearance', 'color'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
@@ -412,7 +410,7 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
   },
   ...FONT_SIZE_SETTINGS.map(({ id, title, familyTitle, keywords }) => ({
     id,
-    section: 'general' as const,
+    section: 'appearance' as const,
     title,
     keywords: ['字体', '字体与字号', '字体大小', '字号', 'font size', ...keywords, ...(familyTitle ? [familyTitle, 'font family'] : [])], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   })),
@@ -466,7 +464,8 @@ export function filterSettings(query: string): SettingsFilter {
   const tokens = normalized ? normalized.split(/\s+/) : []
   const matches = (item: SettingItem): boolean => {
     if (tokens.length === 0) return true
-    const haystack = `${item.title} ${item.keywords.join(' ')}`.toLowerCase()
+    const section = SETTINGS_SECTIONS.find(({ id }) => id === item.section)
+    const haystack = `${section?.label} ${section?.keywords.join(' ')} ${item.title} ${item.keywords.join(' ')}`.toLowerCase()
     return tokens.every((token) => haystack.includes(token))
   }
   const itemIds = SETTING_ITEMS.filter(matches).map((item) => item.id)

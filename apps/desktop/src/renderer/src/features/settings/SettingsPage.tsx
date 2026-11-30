@@ -4,6 +4,7 @@ import {
   Bot,
   Info,
   Network,
+  Palette,
   Puzzle,
   SlidersHorizontal,
   Smartphone,
@@ -14,6 +15,7 @@ import { cn } from '../../lib/cn'
 import { MobileSettings } from '../../components/MobileSettings'
 import { SearchField } from '../../components/SearchField'
 import { EmptyState, ErrorNote, Spinner } from '../../components/ui'
+import { AppearanceSection } from './AppearanceSection'
 import { AboutSection } from './AboutSection'
 import { AgentSection } from './AgentSection'
 import { ConnectionSection } from './ConnectionSection'
@@ -40,6 +42,8 @@ function SectionIcon({ id }: { id: SettingsSectionId }) {
   switch (id) {
     case 'general':
       return <SlidersHorizontal size={15} />
+    case 'appearance':
+      return <Palette size={15} />
     case 'agents':
       return <Bot size={15} />
     case 'connections':
@@ -65,6 +69,11 @@ export function SettingsPage({
 
   const active = useSettingsDialog((state) => state.section) ?? 'general'
   const [query, setQuery] = useState('')
+  const searchRef = useRef<HTMLInputElement>(null)
+  const clearSearch = () => {
+    setQuery('')
+    searchRef.current?.focus()
+  }
   const titleRef = useRef<HTMLHeadingElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
 
@@ -94,6 +103,8 @@ export function SettingsPage({
     switch (id) {
       case 'general':
         return <GeneralSection visible={visible} />
+      case 'appearance':
+        return <AppearanceSection visible={visible} />
       case 'agents':
         return <AgentSection visible={visible} searching={searching} />
       case 'connections':
@@ -115,7 +126,7 @@ export function SettingsPage({
         if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return
         if (!(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return
         event.preventDefault()
-        if (query) setQuery('')
+        if (query) clearSearch()
         else closeSettings()
       }}
     >
@@ -135,13 +146,14 @@ export function SettingsPage({
           {loading ? <Spinner label={t('加载设置…')} /> : saving ? <Spinner label={t('保存中…')} /> : null}
         </div>
         <SearchField
+          ref={searchRef}
           boxed
           className="w-72 max-w-[40vw] shrink"
           label={t('搜索设置')}
           placeholder={t('搜索设置…')}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          onClear={query ? () => setQuery('') : undefined}
+          onClear={query ? clearSearch : undefined}
         />
       </header>
 
@@ -151,14 +163,11 @@ export function SettingsPage({
           className="qn-scroll w-48 shrink-0 space-y-1 overflow-y-auto border-r border-qn-border bg-qn-sidebar px-3 py-4"
         >
           {SETTINGS_SECTIONS.map((section) => {
-            const count = filter.sections.find((item) => item.id === section.id)?.itemIds.length ?? 0
-            const disabled = searching && count === 0
             const current = active === section.id && !searching
             return (
               <button
                 key={section.id}
                 type="button"
-                disabled={disabled}
                 aria-current={current ? 'page' : undefined}
                 onClick={() => {
                   setQuery('')
@@ -175,7 +184,6 @@ export function SettingsPage({
                   <SectionIcon id={section.id} />
                 </span>
                 <span className="min-w-0 flex-1 truncate">{section.label}</span>
-                {searching && count > 0 && <span className="text-ui-xs text-qn-muted">{count}</span>}
               </button>
             )
           })}
@@ -184,6 +192,11 @@ export function SettingsPage({
         <div ref={scrollRef} className="qn-scroll min-w-0 flex-1 overflow-y-auto">
           <div className="mx-auto max-w-5xl px-8 py-6">
             <ErrorNote message={error} onClose={dismissError} />
+            {searching && (
+              <p role="status" className="mb-4 text-ui text-qn-muted">
+                {t('匹配到 {count} 项设置', { count: filter.itemIds.length })}
+              </p>
+            )}
             {shown.length === 0 ? (
               <EmptyState>{t('没有匹配的设置项，试试别的关键词。')}</EmptyState>
             ) : (

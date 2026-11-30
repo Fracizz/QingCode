@@ -18,7 +18,7 @@ describe('defaultAppSettings', () => {
     expect(first).toEqual({
       general: {
         sendKey: 'enter',
-        autoConnectLast: true,
+        restoreLastTargetOnStartup: false,
         autoArchiveDays: 0,
         sessionPreviewCount: 10,
         globalAccessModes: { codex: 'default', claude: 'default' },
@@ -56,7 +56,8 @@ describe('sanitizeAppSettings', () => {
     const result = sanitizeAppSettings({
       general: {
         sendKey: 'ctrlEnter',
-        autoConnectLast: 'yes',
+        autoConnectLast: true,
+        restoreLastTargetOnStartup: 'yes',
         defaultAgent: 'pi',
         globalAccessMode: 'bypassPermissions',
         density: 'compact',
@@ -75,7 +76,7 @@ describe('sanitizeAppSettings', () => {
     })
     expect(result.general).toEqual({
       sendKey: 'ctrlEnter',
-      autoConnectLast: true,
+      restoreLastTargetOnStartup: false,
       autoArchiveDays: 0,
       sessionPreviewCount: 10,
       globalAccessModes: { codex: 'default', claude: 'default' },
@@ -154,7 +155,7 @@ describe('mergeAppSettings', () => {
 
   it('general 与 agent 偏好分别深合并，不覆盖未提交的字段', () => {
     const current = sanitizeAppSettings({
-      general: { sendKey: 'enter', autoConnectLast: true, defaultAgent: 'claude', density: 'comfortable' },
+      general: { sendKey: 'enter', restoreLastTargetOnStartup: true, defaultAgent: 'claude', density: 'comfortable' },
       agents: {
         local: { codex: { enabled: false, path: 'C:\\codex.exe', configDir: 'C:\\cfg' } },
         'ssh-1': { claude: { enabled: true, path: '/opt/claude' } },
@@ -169,7 +170,7 @@ describe('mergeAppSettings', () => {
     })
     expect(next.general).toEqual({
       sendKey: 'enter',
-      autoConnectLast: true,
+      restoreLastTargetOnStartup: true,
       autoArchiveDays: 0,
       sessionPreviewCount: 10,
       globalAccessModes: { codex: 'auto', claude: 'default' },

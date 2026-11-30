@@ -5,7 +5,7 @@ import {
 import type { AgentKind } from './types'
 
 export {
-  modelFastTier as fastTier, modelOverridesFor as overridesFor, parseModelPrefs as parsePrefs,
+  modelOverridesFor as overridesFor, parseModelPrefs as parsePrefs,
   resolveModelSelection as resolveSelection, toModelOptions,
   type ModelOption, type ResolvedSelection, type ThreadModelPrefs as ModelPrefs,
 } from '@qn/codex-client'

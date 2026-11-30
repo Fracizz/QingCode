@@ -1,5 +1,8 @@
 // 键为中文原文，值为英文。
 export default {
+  '标准': 'Standard',
+  '快速': 'Fast',
+  '超快': 'Ultrafast',
   '软件更新': 'Software update',
   '发行版下载': 'Release downloads',
   '检查更新': 'Check for updates',

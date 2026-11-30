@@ -23,7 +23,6 @@ import { ProjectManagerDialog } from './ProjectManagerDialog'
 import { MixedProjectTree, ProjectTree, ProjectTreeStatus } from './ProjectTree'
 import { ForceUpdateDialog, TargetConnectError, TargetSectionHeader, type TargetActions } from './TargetSwitcher'
 import { WorkspaceSearchResults, type WorkspaceSearchScope } from './WorkspaceSearchResults'
-import { useSidebarDragScroll } from './useSidebarDragScroll'
 
 const COLLAPSED_KEY = 'qn-sidebar-collapsed-targets'
 const LAYOUT_KEY = 'qn-sidebar-workspace-layout'
@@ -73,7 +72,6 @@ export function Sidebar({
   const shown = sidebarTargets(targets, sidebarIds, selectedId)
   const [runningFirst, setRunningFirst] = useState(false)
   const listRef = useRef<HTMLDivElement>(null)
-  const dragScroll = useSidebarDragScroll()
   const states = useTargets((s) => runningFirst ? s.states : null)
   const projectLists = useProjects((s) => runningFirst ? s.byTarget : null)
   const prefs = useThreadPrefs((s) => runningFirst ? s.byTarget : null)
@@ -335,7 +333,7 @@ export function Sidebar({
       {keyword && <WorkspaceSearchResults query={keyword} scope={searchScope} targets={orderedTargets} listRef={searchResults}
         onOpen={openSearchResult} onClose={closeSearch} />}
 
-      <div ref={listRef} hidden={!!keyword} className="qn-scroll min-h-0 flex-1 overflow-y-auto px-2 pb-2" {...dragScroll}>
+      <div ref={listRef} hidden={!!keyword} className="qn-scroll min-h-0 flex-1 overflow-y-auto px-2 pb-2">
         {!loaded && !loadError && (
           <div className="space-y-1.5 px-2 py-2">
             {[0, 1, 2].map((key) => (

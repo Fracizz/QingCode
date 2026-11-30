@@ -48,7 +48,7 @@ it('在空白会话或历史分支发送指定排队消息，原会话继续运�
     await advance(state().selectProject('p-local'), 250)
     await expect(advance(state().openThread('t-demo', 'codex'))).resolves.toBe(true)
     await expect(advance(state().send('原对话正在运行'), 25)).resolves.toBe(true)
-    const chosen = { model: 'gpt-5.5-mini', effort: 'high', fast: false }
+    const chosen = { model: 'gpt-5.5-mini', effort: 'high', serviceTier: null }
     state().rememberThreadPrefs('local', 'codex', 't-demo', chosen)
 
     state().setDraftText('空白对话消息')

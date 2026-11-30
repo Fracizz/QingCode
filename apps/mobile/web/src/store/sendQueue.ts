@@ -739,7 +739,7 @@ export function createSendQueue({
         const recordKey = threadPrefsKey(sessionId, threadId)
         const remembered = get().modelPrefs[recordKey]
         if (remembered !== initial.modelPrefs[recordKey]) return
-        if (remembered?.model !== prefs.model || remembered?.effort !== prefs.effort || remembered?.fast !== prefs.fast) {
+        if (remembered?.model !== prefs.model || remembered?.effort !== prefs.effort || remembered?.serviceTier !== prefs.serviceTier) {
           get().rememberThreadPrefs(targetId, agent, threadId, prefs)
         }
       }

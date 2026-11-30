@@ -63,7 +63,7 @@ it('额度重置后可以立即运行对应任务，仍要求手动恢复的任�
   }
 })
 
-it('新任务默认使用当前受信任项目，换项目后只允许选择该项目的对话', async () => {
+it('新任务按项目选择已有对话，明确提示保存缺项和失败原因', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   const scrollIntoView = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
@@ -78,7 +78,11 @@ it('新任务默认使用当前受信任项目，换项目后只允许选择该�
     [threadListKey({ targetId: 'local', cwd: '/work' })]: list('/work', '工作对话'),
     [threadListKey({ targetId: 'local', cwd: '/other' })]: list('/other', '目标对话'),
   } })
-  call.mockResolvedValue([])
+  let rejectSave = true
+  call.mockImplementation(async (_, { method }) => {
+    if (method === 'schedule.upsert' && rejectSave) throw new Error('定时任务保存失败')
+    return []
+  })
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   const dialog = () => document.querySelector('[role="dialog"]')!
@@ -110,14 +114,50 @@ it('新任务默认使用当前受信任项目，换项目后只允许选择该�
     await open('选择对话')
     expect(option('工作对话')).toBeUndefined()
     await choose('目标对话')
-    await enter(dialog().querySelector('input[maxlength="120"]')!, '例行检查')
-    await enter(dialog().querySelector('textarea')!, '检查进展')
     const save = dialog().querySelector<HTMLButtonElement>('button[type="submit"]')!
+    const feedback = dialog().querySelector('[role="status"]')!
+    expect(feedback.closest('form')).toBeNull()
+    expect(save.disabled).toBe(true)
+    expect(feedback.textContent).toContain('请填写任务名称。')
+    await enter(dialog().querySelector('input[maxlength="120"]')!, '例行检查')
+    const prompt = dialog().querySelector('textarea')!
+    expect(save.disabled).toBe(true)
+    expect(feedback.textContent).toContain('请填写每次运行时要发送的提示词。')
+    await enter(prompt, '   ')
+    expect(save.disabled).toBe(true)
+    await enter(prompt, '检查进展')
+    const time = dialog().querySelector<HTMLInputElement>('input[placeholder="HH:MM"]')!
+    expect(time.value).toBe('09:00')
+    await enter(time, '24:00')
+    expect(save.disabled).toBe(true)
+    expect(feedback.textContent).toContain('HH:MM')
+    await enter(time, '23:00')
+
+    const timePicker = trigger('选择运行时间')
+    await act(() => timePicker.click())
+    const minuteOptions = [...document.querySelectorAll('[role="radiogroup"]')][1]!
+    expect(minuteOptions.querySelector('[aria-checked="true"]')?.textContent).toBe('00')
+    const minute = [...minuteOptions.querySelectorAll<HTMLButtonElement>('[role="radio"]')]
+      .find((option) => option.textContent === '59')!
+    await act(() => minute.click())
+    expect(time.value).toBe('23:59')
+    await act(() => timePicker.click())
     expect(save.disabled).toBe(false)
+    expect(feedback.textContent).toBe('')
     await act(async () => { save.click() })
     expect(call).toHaveBeenCalledWith('server.req', expect.objectContaining({
-      targetId: 'local', method: 'schedule.upsert', params: expect.objectContaining({ cwd: '/other', threadId: '/other' }),
+      targetId: 'local', method: 'schedule.upsert',
+      params: expect.objectContaining({
+        cwd: '/other', threadId: '/other', prompt: '检查进展', enabled: false,
+        cadence: expect.objectContaining({ time: '23:59' }),
+      }),
     }))
+    expect(feedback.textContent).toContain('定时任务保存失败')
+    expect(prompt.value).toBe('检查进展')
+    expect(save.disabled).toBe(false)
+    rejectSave = false
+    await act(async () => { save.click() })
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
   } finally {
     await act(() => root.unmount())
     host.remove()

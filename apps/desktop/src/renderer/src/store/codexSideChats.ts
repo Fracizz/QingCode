@@ -239,10 +239,6 @@ export function createCodexSideChats({ get, set }: CodexStore, {
       const key = currentChatKey(state)
       const side = state.sideChats[key]
       if (!side || changingParentThreads.has(pendingSendKey(parentAddress(side)))) return
-      if (side.forked) {
-        patchSide(key, { open: false })
-        return
-      }
       const { targetId, agent, threadId } = side
       const chat = threadId ? { targetId, agent, threadId } : null
       const chatKey = chat ? pendingSendKey(chat) : null
@@ -270,7 +266,7 @@ export function createCodexSideChats({ get, set }: CodexStore, {
             if (live?.status === 'running' || live?.pendingApprovals.length) {
               throw new Error(t('侧聊仍有活动轮次或待处理审批，请检查后重试'))
             }
-            await session.rpc.request('thread/unsubscribe', { threadId })
+            if (!side.forked) await session.rpc.request('thread/unsubscribe', { threadId })
           }
         }
         if (chat && chatKey && get().pendingSends[chatKey]?.length) updatePending(chat, () => [])

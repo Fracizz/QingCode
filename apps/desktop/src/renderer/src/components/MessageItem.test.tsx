@@ -181,7 +181,7 @@ it('已发送消息用短标签打开目标机文件和原图，保留完整名�
     const fileLink = body.querySelector<HTMLButtonElement>(`button.qn-user-attachment[data-qn-tip="${file}"]`)!
     const imageLink = body.querySelector<HTMLButtonElement>(`button.qn-user-attachment[data-qn-tip="${image}"]`)!
     expect(fileLink.querySelector('svg.lucide-file-text')).not.toBeNull()
-    expect(imageLink.querySelector('svg.lucide-image')).not.toBeNull()
+    expect(imageLink.querySelector('svg.lucide-image')).toBeNull()
     expect(fileLink.textContent).toMatch(/….*\.log\]$/)
     expect(imageLink.textContent).toMatch(/….*\.png\]$/)
     expect(body.textContent).toContain('[普通文本]')

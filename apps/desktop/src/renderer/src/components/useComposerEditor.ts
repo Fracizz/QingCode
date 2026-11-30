@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState,
   type ClipboardEvent, type DragEvent, type KeyboardEvent, type RefObject, type TextareaHTMLAttributes } from 'react'
 import { AGENT_CAPABILITIES, alternateSendMode, attachmentTextPattern, exactChatCommand, hasSkillToken, insertSkillToken,
   isSlashDraft, planCommandTask, runningSendMode, splitComposerTokens, t, takeSkillTokens } from '@qn/codex-client'
+import { bindImageSelection } from '@qn/codex-client/browser/image-selection'
 import { syncComposerMirror, type ComposerComposition } from '@qn/codex-client/browser/composer-mirror'
 import type { AgentKind } from '../../../shared/backendApi'
 import { consumeSlashToken, filterSlashItems, imagePlaceholder, insertImagePlaceholders, slashToken,
@@ -91,13 +92,17 @@ export function useComposerEditor({
   const [active, setActive] = useState(0)
   // composing 是 ref，组合期间要让菜单收起需要一个能触发重渲染的状态。
   const [imeActive, setImeActive] = useState(false)
-  const { imageTextPattern, attachmentTokens } = useMemo(() => {
+  const { imageTextPattern, caretImagePattern, attachmentTokens } = useMemo(() => {
     const items = attach?.attachments ?? []
     return {
+      caretImagePattern: attachmentTextPattern(items.filter((item) => item.kind === 'image').map((item) => imagePlaceholder(item.name))),
       imageTextPattern: attachmentTextPattern(items.map((item) => imagePlaceholder(item.name))),
       attachmentTokens: new Map(items.map((item) => [imagePlaceholder(item.name), item] as const)),
     }
   }, [attach?.attachments])
+  useLayoutEffect(() => {
+    if (areaRef.current && caretImagePattern) return bindImageSelection(areaRef.current, caretImagePattern)
+  }, [caretImagePattern])
   const tokenParts = useMemo(() => splitComposerTokens(value, imageTextPattern, [
     ...(slash?.skills ?? []), ...(slash?.knownSkills ?? []),
   ]), [value, imageTextPattern, slash?.skills, slash?.knownSkills])
