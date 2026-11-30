@@ -37,6 +37,13 @@ import { useUi } from './store/ui'
  */
 export default function App() {
   const entered = useBootSplash()
+  // 错峰入场只在启动时播一次；之后侧栏等分区重新挂载（收起再展开）不再重播。
+  const [entranceDone, setEntranceDone] = useState(false)
+  useEffect(() => {
+    if (!entered) return
+    const timer = setTimeout(() => setEntranceDone(true), 2000)
+    return () => clearTimeout(timer)
+  }, [entered])
 
   const targets = useTargets((s) => s.targets)
   const states = useTargets((s) => s.states)
@@ -239,11 +246,11 @@ export default function App() {
     <SharedTooltip />
     <div
       className="qn-shell flex h-screen w-screen flex-col overflow-hidden bg-qn-bg text-qn-text"
-      data-entered={entered}
+      data-entered={entranceDone ? 'done' : entered}
     >
       <TitleBar showWorkspace={!settingsOpen} />
       {/* 隐藏工作区时保留编辑器、终端和对话的组件状态。 */}
-      <div className={`min-h-0 flex-1 ${settingsOpen ? 'hidden' : 'flex'}`}>
+      <div className={`qn-vt-workspace min-h-0 flex-1 ${settingsOpen ? 'hidden' : 'flex'}`}>
         {!sidebarCollapsed && (
           <Sidebar
             onAdd={openAddTarget}
@@ -257,7 +264,7 @@ export default function App() {
             onForgetSecret={(id) => void forgetSecret(id)}
           />
         )}
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col justify-end">
+        <div className="qn-vt-main flex min-h-0 min-w-0 flex-1 flex-col justify-end">
           <div className={chatVisible ? 'relative flex min-h-0 min-w-0 flex-1' : 'hidden'}>
             <ChatPanel visible={chatVisible && !settingsOpen} onConnect={requestConnect} onAddTarget={openAddTarget} />
             <SideChat />

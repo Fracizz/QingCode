@@ -16,6 +16,7 @@ import { mixedProjectsOf, projectListOf, useProjects } from '../../store/project
 import { useTargets } from '../../store/targets'
 import { useThreadPrefs } from '../../store/threadPrefs'
 import { useUi, type ThreadListReveal } from '../../store/ui'
+import { Collapse } from '../Collapse'
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from '../primitives'
 import { StatusDot } from '../StatusDot'
 import { targetDisplayName } from '../targetName'
@@ -213,13 +214,11 @@ function ProjectBranch({ project, target, index, sort, hasActiveSessions, runnin
         sortProps={sort.handle(index)}
         hostActions={hostActions}
       />
-      <div id={listId} hidden={!expanded}>
-        {expanded && (
-          <ThreadList project={project} active={active} runningFirst={runningFirst} list={list}
-            defaultThreads={defaultThreads} prefs={prefs}
-            reveal={reveal} onActivate={activateProject} onNewDraft={newDraft} />
-        )}
-      </div>
+      <Collapse id={listId} open={expanded}>
+        <ThreadList project={project} active={active} runningFirst={runningFirst} list={list}
+          defaultThreads={defaultThreads} prefs={prefs}
+          reveal={reveal} onActivate={activateProject} onNewDraft={newDraft} />
+      </Collapse>
     </div>
   )
 }

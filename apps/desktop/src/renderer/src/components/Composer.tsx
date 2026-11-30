@@ -140,7 +140,7 @@ export function Composer({
     <button
       type="button"
       className={cn(
-        'inline-flex h-8 items-center justify-center gap-1 overflow-hidden text-ui-sm font-medium outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-qn-outline-hover',
+        'qn-press inline-flex h-8 items-center justify-center gap-1 overflow-hidden text-ui-sm font-medium outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-qn-outline-hover',
         busy ? 'rounded-lg pl-2.5 pr-3' : 'w-8 rounded-full',
         canSend ? 'bg-qn-text text-qn-bg hover:bg-qn-text/90' : 'bg-qn-fg/12 text-qn-dim',
       )}
@@ -380,7 +380,7 @@ export function Composer({
                 <IconButton
                   label={t('停止运行')}
                   className={cn(
-                    'rounded-full bg-qn-composer-stop text-qn-text transition-colors',
+                    'rounded-full bg-qn-composer-stop text-qn-text',
                     'hover:bg-qn-composer-stop-hover disabled:hover:bg-qn-composer-stop',
                     'focus-visible:ring-offset-2 focus-visible:ring-offset-qn-composer',
                   )}
