@@ -25,6 +25,20 @@
 - **够用的开发闭环**：文件树与编辑、差异、Git 面板、多标签终端、运行配置和定时任务都在同一个窗口。
 - **只用官方程序**：QingCode Next 不内置模型，也不代理请求。Agent 使用用户自己安装并登录的官方 CLI，认证和审批由用户完成。
 
+## 界面截图
+
+### Windows 桌面端
+
+[![Windows 全屏工作台，显示会话列表、对话和项目文件树](./docs/screenshots/windows-workspace.png)](./docs/screenshots/windows-workspace.png)
+
+### 手机端
+
+<p align="center">
+  <a href="./docs/screenshots/mobile-chat.png"><img src="./docs/screenshots/mobile-chat.png" alt="手机端打开同一条对话" width="320" /></a>
+</p>
+
+截图使用开发环境中的演示会话。手机图为手机版界面的开发预览。
+
 ## 核心能力
 
 | 能力 | 说明 |
