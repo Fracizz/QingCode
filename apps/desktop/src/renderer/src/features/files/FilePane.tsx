@@ -21,7 +21,7 @@ import { ErrorNote, IconButton, Spinner } from '../../components/ui'
 import { cn } from '../../lib/cn'
 import { copyText } from '../../lib/clipboard'
 import { useTargets } from '../../store/targets'
-import { addProjectMention } from '../composer/projectMention'
+import { addProjectFileReference, addProjectMention } from '../composer/projectMention'
 import { isWithinPath, relativePath, toWorkspaceRoot } from '../explorer/treeModel'
 import { downloadProjectFile } from '../workspace/download'
 import { openFile } from '../workspace/openers'
@@ -36,10 +36,12 @@ import type { Tab } from './filesModel'
 import { FileDialogs } from './dialogs'
 import { FileTabs } from './FileTabs'
 
+type ProjectScope = { targetId: string; cwd: string }
+
 function TabBody({
   tab,
   editorRef,
-  projectRoot,
+  project,
   onRefresh,
   onLoadMore,
   onOpenFile,
@@ -47,7 +49,7 @@ function TabBody({
 }: {
   tab: Tab
   editorRef: RefObject<EditorView | null>
-  projectRoot?: string
+  project?: ProjectScope
   onRefresh: () => void
   onLoadMore: () => void
   onOpenFile: () => void
@@ -78,7 +80,7 @@ function TabBody({
   const kind = fileKind(tab.path)
   const onDownload = tab.status === 'ready'
     ? (openAfterDownload: boolean, onProgress: (progress: FileDownloadProgress) => void) =>
-      downloadProjectFile(tab.targetId, projectRoot ?? dirname(tab.path), tab.path, openAfterDownload, onProgress)
+      downloadProjectFile(tab.targetId, project?.cwd ?? dirname(tab.path), tab.path, openAfterDownload, onProgress)
     : undefined
   let body
   if (tab.status === 'loading' && !tab.content) {
@@ -105,6 +107,8 @@ function TabBody({
       </button>}
     </>
   } else {
+    const path = toWorkspaceRoot(tab.path)
+    const referencePath = project ? relativePath(project.cwd, path).replaceAll('\\', '/') : path
     body = (
       <CodeEditor
         viewRef={editorRef}
@@ -112,6 +116,17 @@ function TabBody({
         onChange={(text) => edit(tab.id, text)}
         onSave={() => void save(tab.id)}
         onLoadMore={onLoadMore}
+        referencePath={tab.status === 'ready' ? referencePath : undefined}
+        onAddReference={(reference) => {
+          if (project && addProjectFileReference(project.targetId, project.cwd, reference)) return true
+          useTargets.setState({ notice: t('请先打开当前项目的对话') })
+          return false
+        }}
+        onCopyReference={(reference) => {
+          void copyText(reference).then((copied) => {
+            useTargets.setState({ notice: copied ? t('已复制引用') : t('复制失败') })
+          })
+        }}
       />
     )
   }
@@ -133,8 +148,6 @@ function TabBody({
 }
 
 /** 文件查看/编辑面板：标签栏 + 工具条 + 内容区；由总管放进布局（open=false 时不占位）。 */
-type ProjectScope = { targetId: string; cwd: string }
-
 export function FilePane({ className, scope, primary = false }: {
   className?: string
   scope?: ProjectScope
@@ -240,7 +253,7 @@ export function FilePane({ className, scope, primary = false }: {
         <TabBody
           editorRef={editorRef}
           tab={active}
-          projectRoot={scope && inProject(active) ? scope.cwd : undefined}
+          project={inProject(active) ? scope : undefined}
           onRefresh={() => refresh(active.id)}
           onLoadMore={() => loadMore(active.id)}
           onOpenFile={() => openFile({ targetId: active.targetId, path: active.path })}

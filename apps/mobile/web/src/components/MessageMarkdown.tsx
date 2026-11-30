@@ -10,6 +10,7 @@ import { Badge, Button } from './ui'
 /** 消息里的路径按会话 cwd 解析，点击后在只读查看页打开；没有提供时路径只是普通文本。 */
 export type FileActions = {
   cwd: string
+  skillPath?: (name: string) => string | undefined
   openFile: (location: FileLocation) => void
   openDiff: (path: string, diff?: string) => void
 }

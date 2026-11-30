@@ -1014,6 +1014,7 @@ it.each(['paste', 'drop', 'picker'])('图片占位可以预览且随附件单独
       expect(fileLink.dataset.inlineCode).toBe('[report.log]')
       expect(fileLink.classList.contains('qn-composer-attachment-reference')).toBe(true)
       expect(fileLink.classList.contains('qn-composer-image-reference')).toBe(false)
+      expect(fileLink.querySelector('svg.lucide-file-text.qn-reference-icon')).not.toBeNull()
       await act(() => fileLink.click())
       expect(open).toHaveBeenCalledWith({ kind: 'file', targetId: 'local', path: localPath })
     }
@@ -1043,6 +1044,7 @@ it.each(['paste', 'drop', 'picker'])('图片占位可以预览且随附件单独
     expect(highlighted[0]?.parentElement?.textContent).toBe(area.value)
 
     const token = host.querySelector<HTMLElement>('[role="button"][aria-label="预览 image.png"]')!
+    expect(token.querySelector('svg.lucide-image.qn-reference-icon')).not.toBeNull()
     await act(() => area.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })))
     const initialText = area.value
     const input = (value: string, isComposing: boolean) => act(() => {

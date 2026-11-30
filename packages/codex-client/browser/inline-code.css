@@ -1,5 +1,8 @@
 @layer components {
-  .qn-inline-code {
+  .qn-inline-code,
+  .qn-user-skill,
+  .qn-user-attachment,
+  .qn-composer-editor [data-inline-code] > i {
     border-radius: var(--radius-md);
     background: color-mix(in srgb, var(--color-qn-text) 8%, var(--qn-inline-code-surface, transparent));
     padding: 0.125rem 0.375rem;
@@ -10,24 +13,67 @@
     box-decoration-break: clone;
   }
 
-  .qn-user-skill,
-  .qn-composer-skill-reference,
-  .qn-user-attachment,
-  .qn-composer-attachment-reference {
-    font: inherit;
-    vertical-align: baseline;
-    border-radius: var(--radius-sm);
-    color: var(--color-qn-brand, var(--color-qn-accent));
-    -webkit-box-decoration-break: clone;
+  /* 原文负责 textarea 的换行和光标定位，单行标签在相同宽度内绘制。 */
+  .qn-composer-editor [data-inline-code] {
+    position: relative;
+    color: var(--color-qn-text);
+    border-radius: var(--radius-md);
+    background: color-mix(in srgb, var(--color-qn-text) 8%, var(--color-qn-composer));
     box-decoration-break: clone;
   }
 
+  .qn-composer-editor [data-inline-code] > i {
+    position: absolute;
+    left: 0;
+    top: 50%;
+    line-height: normal;
+    font-style: normal;
+    white-space: pre;
+    width: var(--qn-token-width);
+    padding-inline: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--color-qn-text);
+    --qn-inline-code-surface: var(--color-qn-composer);
+    transform: translateY(-50%);
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  /* 先收紧标签内的空白，再等比缩放字和图标，保留方形图标与文字笔画比例。 */
+  .qn-composer-editor [data-label] {
+    flex: none;
+    padding-inline: 0.12em;
+    transform: scale(var(--qn-token-scale, 1));
+  }
+  .qn-composer-editor [data-label]::after { content: attr(data-label); }
+  .qn-composer-editor [data-label] > svg { margin-inline-end: 0.12em; }
+  .qn-composer-editor [data-fitted] { color: transparent; background: transparent; }
+  .qn-composer-editor [data-fitted] > i { visibility: visible; }
+  .qn-composer-editor[data-composing] [data-native-edit] > i { visibility: hidden; }
+
+  .qn-reference-icon {
+    display: inline-block;
+    width: 1em;
+    height: 1em;
+    margin-inline-end: 0.25em;
+    vertical-align: -0.14em;
+    color: var(--color-qn-brand, var(--color-qn-accent));
+  }
+
   .qn-user-skill,
-  .qn-composer-skill-reference {
-    --qn-skill-background: color-mix(in srgb, var(--color-qn-text) 16%, var(--color-qn-composer));
-    background: var(--qn-skill-background);
-    /* 扩大底色的绘制范围，保留输入框镜像与原生光标的对齐。 */
-    box-shadow: 0 0 0 1.5px var(--qn-skill-background);
+  .qn-composer-editor .qn-composer-skill-reference:not([data-fitted]),
+  .qn-composer-editor .qn-composer-skill-reference > i {
+    color: var(--color-qn-brand, var(--color-qn-accent));
+    background: color-mix(in srgb, currentColor 14%, var(--qn-inline-code-surface, transparent));
+  }
+
+  /* 跨行附件在首行原文上绘制带图标的标签，其余行保留原生换行。 */
+  .qn-composer-editor [data-first-line] > i {
+    top: 0;
+    transform: none;
+    visibility: visible;
   }
 
   /* 组字时底层输入框绘制原文，只在未编辑的标签上覆盖同宽字形。 */

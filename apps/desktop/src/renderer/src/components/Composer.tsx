@@ -1,6 +1,6 @@
 import { useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react'
 import { AGENT_CAPABILITIES, accessOptions, resolveAccessMode, t, translateMessage } from '@qn/codex-client'
-import { ArrowUp, ImageOff, ListTodo, Paperclip, Shield, ShieldAlert, ShieldOff, X } from 'lucide-react'
+import { ArrowUp, FileText, Image as ImageIcon, ImageOff, ListTodo, Paperclip, Shield, ShieldAlert, ShieldOff, X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import type { AgentKind } from '../../../shared/backendApi'
 import { agentPlaceholder, sessionKey } from '../lib/agents'
@@ -45,6 +45,7 @@ export function Composer({
   toolsDisabled = false,
   annotationCount = 0,
   onProjectQuote,
+  onQueuedEditFileReference,
   compact = false,
   compacting = false,
   compactionStarting = false,
@@ -84,6 +85,7 @@ export function Composer({
   capabilities?: { approvals?: boolean; rateLimits?: boolean } | null
   annotationCount?: number
   onProjectQuote?: (quote: string) => void
+  onQueuedEditFileReference?: (reference: string) => void
   compact?: boolean
   contentWidthClassName?: string
   context?: ReactNode
@@ -131,7 +133,7 @@ export function Composer({
     activateShortcut, addFilesAtCaret, textareaHandlers, submit,
   } = useComposerEditor({
     value, onChange, onSend, agent, running, sending, compacting, compactionStarting, steerBlocked, disabled, compact,
-    targetId, root, inPlanMode: accessMode === 'plan', annotationCount, onProjectQuote, fontSize, fontFamily,
+    targetId, root, inPlanMode: accessMode === 'plan', annotationCount, onProjectQuote, onQueuedEditFileReference, fontSize, fontFamily,
     attach, slash, shortcuts, promptSuggestion, suggestionBoundaryRef, queuedEdit,
   })
   // pi 原生没有审批机制，必须如实提示，不能伪造审批卡片。
@@ -245,26 +247,30 @@ export function Composer({
                 className={cn(TEXT_LAYOUT, 'qn-composer-mirror pointer-events-none absolute inset-0 overflow-hidden text-qn-text forced-colors:hidden')}
               >
                 {tokenParts.map(({ text: part, kind }, index) => {
-                  if (kind === 'skill') return <span key={index} aria-hidden="true" className="qn-composer-skill-reference" data-inline-code={part}>{part}</span>
-                  const item = kind === 'text' ? undefined : attachmentTokens.get(part)
-                  if (!item) return <span key={index} aria-hidden="true">{part}</span>
-                  const image = item.kind === 'image'
-                  const open = image ? () => imagePreviewTriggers.current.get(part)?.click() : fileAction(item)
-                  if (!open) return <span key={index} aria-hidden="true" className="qn-composer-attachment-reference" data-inline-code={part}>{part}</span>
+                  if (kind === 'text') return <span key={index} aria-hidden="true">{part}</span>
+                  const item = kind === 'attachment' ? attachmentTokens.get(part) : undefined
+                  const skill = kind === 'skill' ? [...(slash?.skills ?? []), ...(slash?.knownSkills ?? [])].find((entry) => entry.name === part.slice(1)) : undefined
+                  const image = item?.kind === 'image'
+                  const open = skill?.path && targetId ? () => openFile({ targetId, path: skill.path })
+                    : image ? () => imagePreviewTriggers.current.get(part)?.click() : item ? fileAction(item) : undefined
+                  const Icon = image ? ImageIcon : FileText
+                  const label = <>{part}<i aria-hidden><span data-label={part}>{item && <Icon className="qn-reference-icon" />}</span></i></>
+                  const className = kind === 'skill' ? 'qn-composer-skill-reference' : 'qn-composer-attachment-reference'
+                  if (!open) return <span key={index} aria-hidden="true" className={className} data-inline-code={part}>{label}</span>
                   return <span
                     key={index}
                     role="button"
                     tabIndex={0}
-                    aria-label={image ? t('预览 {name}', { name: item.name }) : `${t('打开附件')} ${item.name}`}
-                    data-qn-tip={item.name}
+                    aria-label={item ? image ? t('预览 {name}', { name: item.name }) : `${t('打开附件')} ${item.name}` : `${t('查看技能')} ${skill?.name}`}
+                    data-qn-tip={item?.name ?? skill?.path}
                     data-qn-tip-align="start"
                     data-inline-code={part}
                     aria-haspopup={image ? 'dialog' : undefined}
-                    className={cn('qn-composer-attachment-reference pointer-events-auto relative z-10 underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-qn-outline-hover',
+                    className={cn(className, 'pointer-events-auto relative z-10 underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-qn-outline-hover',
                       image && 'qn-composer-image-reference')}
                     onClick={open}
                     onKeyDown={(event) => {
-                      if (event.key === 'Backspace' || event.key === 'Delete') {
+                      if (item && (event.key === 'Backspace' || event.key === 'Delete')) {
                         event.preventDefault()
                         attach?.onRemoveAttachment(item.id)
                         areaRef.current?.focus()
@@ -274,7 +280,7 @@ export function Composer({
                       event.preventDefault()
                       open()
                     }}
-                  >{part}</span>
+                  >{label}</span>
                 })}
                 {value.endsWith('\n') && <span aria-hidden="true">{'\u200b'}</span>}
               </div>

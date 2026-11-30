@@ -260,9 +260,10 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     ? t('当前模型不支持图片') : undefined
   const fileActions = useMemo<FileActions>(() => ({
     cwd,
+    skillPath: (name) => skills?.find((skill) => skill.name === name)?.path,
     openFile: (location) => void openFile(location),
     openDiff: (path, diff) => void openDiff({ path, diff: diff ?? null }),
-  }), [cwd, openFile, openDiff])
+  }), [cwd, openFile, openDiff, skills])
   const loadSandboxImage = useMemo(() => connection && selectedTargetId
     ? (url: string) => getGateway().rpc(connection, 'mobile.image.preview', { targetId: selectedTargetId, url })
     : null, [connection, selectedTargetId])
@@ -590,6 +591,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
           canSteer={canSteer}
           steerHint={selectedAgent === 'claude' ? t('本轮结束时可能进入下一轮') : undefined}
           commands={{ run: runCommand, unavailable: commandReason, hidden: MOBILE_HIDDEN_COMMANDS }}
+          onOpenSkill={(path) => fileActions.openFile({ path })}
           skills={skills}
           nativeCommands={nativeCommands}
           onCommandMenuOpen={refreshCommands}

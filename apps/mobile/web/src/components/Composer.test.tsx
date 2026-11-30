@@ -52,12 +52,13 @@ it('输入 / 列出技能，发送时保留标记位置并附带 skill 输入', 
   document.body.append(host)
   const root = createRoot(host)
   const onSend = vi.fn<(text: string, attachments: UserInput[]) => Promise<boolean>>().mockResolvedValue(true)
+  const onOpenSkill = vi.fn()
   function Harness() {
     const [text, setText] = useState('')
     return <Composer draftKey="skills-test" text={text} onChangeText={setText} onSend={onSend} onInterrupt={() => {}}
       running={false} sending={false} annotations={[]} onUpdateAnnotation={() => {}} onRemoveAnnotation={() => {}}
       quoteDraft={null} onConfirmQuote={() => {}} onCancelQuote={() => {}} canSteer={false}
-      commands={{ run: () => {}, unavailable: () => null }} skills={[skill]} />
+      commands={{ run: () => {}, unavailable: () => null }} skills={[skill]} onOpenSkill={onOpenSkill} />
   }
   const textarea = () => host.querySelector('textarea')!
   const type = async (value: string) => {
@@ -77,6 +78,9 @@ it('输入 / 列出技能，发送时保留标记位置并附带 skill 输入', 
     await act(() => option!.click())
     expect(textarea().value).toBe('/pdf ')
     expect(host.querySelector('[data-inline-code]')?.getAttribute('data-inline-code')).toBe('/pdf')
+
+    await act(() => host.querySelector<HTMLElement>('[role="button"][data-inline-code="/pdf"]')!.click())
+    expect(onOpenSkill).toHaveBeenCalledWith('/skills/pdf/SKILL.md')
 
     await type('请用 /pdf 总结一下')
     await act(() => button('发送')!.click())
@@ -243,6 +247,7 @@ it('选图在光标处插入可预览的省略标签，移除与发送都对应�
       host.querySelector<HTMLButtonElement>('[aria-label="添加图片"]')!.click()
     })
     const label = host.querySelector<HTMLElement>('.qn-composer-image-reference')!
+    expect(label.querySelector('svg.lucide-image.qn-reference-icon')).not.toBeNull()
     expect(label.textContent).toBe('[12345678…abcdefg.png]')
     expect(label.dataset.inlineCode).toBe(label.textContent)
     expect(area.value).toBe('看 [12345678…abcdefg.png] [短图.png] 这里')
