@@ -338,7 +338,7 @@ export function TargetSectionHeader({
   return (
     <div className="qn-target-section pt-1">
       <div
-        className={`group flex h-9 items-center gap-1 rounded-lg pl-(--qn-tree-row-inset) pr-2.5 ${menuOpen ? 'bg-qn-hover' : 'hover:bg-qn-hover'}`}
+        className={`group flex h-9 items-center gap-1 rounded-lg pl-(--qn-tree-row-inset) pr-(--qn-tree-status-inset) ${menuOpen ? 'bg-qn-hover' : 'hover:bg-qn-hover'}`}
       >
         <button
           type="button"

@@ -642,7 +642,7 @@ export default {
   '会话': 'Session',
   '搜索结果': 'Search results',
   '查看活动对话': 'Show active sessions',
-  '有对话': 'Has sessions',
+  '有运行中的对话': 'Has running sessions',
   '有活动对话': 'Has active sessions',
   'CPU 占用率': 'CPU usage',
   'CPU 占用率 · {count} 个逻辑核心': 'CPU usage · logical cores: {count}',
