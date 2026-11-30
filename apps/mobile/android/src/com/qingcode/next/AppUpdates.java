@@ -54,7 +54,7 @@ final class AppUpdates {
 
   JSONObject status() throws Exception {
     PackageInfo installed = activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0);
-    return versionDetails(installed).put("online", true);
+    return versionDetails(installed);
   }
 
   String releaseMetadata(JSONObject params) throws Exception {
@@ -88,22 +88,6 @@ final class AppUpdates {
     if (expectedSize <= 0 || expectedSize > NativeFileRules.MAX_DOWNLOAD_BYTES) expectedSize = -1;
     String sha256 = params.optString("sha256");
     if (!sha256.isEmpty() && !sha256.matches("[a-f0-9A-F]{64}")) throw new BridgeException("update_hash", "安装包校验失败");
-    return checkArchive(endpoint, version, expectedSize, sha256);
-  }
-
-  JSONObject progress() throws Exception {
-    long length = total;
-    JSONObject result = new JSONObject().put("received", received);
-    return length > 0 ? result.put("total", length) : result;
-  }
-
-  JSONObject check(JSONObject params) throws Exception {
-    URI endpoint = NativeFileRules.updateUrl(params.optString("url"));
-    if (endpoint == null) throw new BridgeException("update_url", "请输入以 HTTPS 开头并直接指向 .apk 的地址");
-    return checkArchive(endpoint, "", -1, "");
-  }
-
-  private JSONObject checkArchive(URI endpoint, String version, long expectedSize, String sha256) throws Exception {
     beginOperation();
     File archive = null;
     boolean retained = false;
@@ -112,11 +96,11 @@ final class AppUpdates {
       received = 0;
       total = expectedSize;
       archive = File.createTempFile("online-update-", ".apk", activity.getCacheDir());
-      downloadArchive(endpoint, archive, !version.isEmpty(), expectedSize);
+      downloadArchive(endpoint, archive, expectedSize);
       if (!sha256.isEmpty() && !matchesChecksum(archive, sha256)) throw new BridgeException("update_hash", "安装包校验失败");
       PackageManager packages = activity.getPackageManager();
       PackageInfo offered = verifyArchive(packages, activity.getPackageName(), archive);
-      if (!version.isEmpty() && !version.equals(offered.versionName)) {
+      if (!version.equals(offered.versionName)) {
         throw new BridgeException("update_release_version", "安装包版本与发布版本不一致");
       }
       boolean available = versionOf(offered) > installedVersion();
@@ -137,6 +121,12 @@ final class AppUpdates {
       if (archive != null && !retained) archive.delete();
       busy.set(false);
     }
+  }
+
+  JSONObject progress() throws Exception {
+    long length = total;
+    JSONObject result = new JSONObject().put("received", received);
+    return length > 0 ? result.put("total", length) : result;
   }
 
   JSONObject install(JSONObject params) throws Exception {
@@ -218,7 +208,7 @@ final class AppUpdates {
     return connection;
   }
 
-  private void downloadArchive(URI endpoint, File archive, boolean release, long expectedSize) throws IOException, BridgeException {
+  private void downloadArchive(URI endpoint, File archive, long expectedSize) throws IOException, BridgeException {
     boolean github = "github.com".equalsIgnoreCase(endpoint.getHost());
     long deadline = SystemClock.elapsedRealtime() + CHECK_TIME_MS;
     for (int redirects = 0; redirects <= 5 && SystemClock.elapsedRealtime() < deadline; redirects++) {
@@ -235,7 +225,6 @@ final class AppUpdates {
         }
         boolean redirect = status >= 300 && status < 400;
         if (!redirect) throw new BridgeException("update_network", "更新服务器未返回 APK");
-        if (!release) throw new BridgeException("update_network", "更新地址发生重定向，请填写直接下载 APK 的 HTTPS 地址");
         endpoint = NativeFileRules.releaseRedirectUrl(endpoint, connection.getHeaderField("Location"), github);
         if (endpoint == null) break;
       } finally {

@@ -91,11 +91,8 @@ export default {
   '下载失败': 'Download failed',
 
   // 应用更新
-  '请输入以 HTTPS 开头并直接指向 .apk 的地址': 'Enter an HTTPS URL that points directly to an .apk file',
   '无法下载或读取更新，请检查 HTTPS 地址、网络和手机空间':
     'Cannot download or read the update. Check the HTTPS URL, network, and phone storage',
-  '更新地址发生重定向，请填写直接下载 APK 的 HTTPS 地址':
-    'The update URL redirects. Enter an HTTPS URL that downloads the APK directly',
   '更新服务器未返回 APK': 'The update server did not return an APK',
   'APK 大小超过 512 MiB': 'The APK is larger than 512 MiB',
   '读取更新超时或已取消': 'Reading the update timed out or was canceled',

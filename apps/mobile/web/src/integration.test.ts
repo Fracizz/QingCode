@@ -1195,7 +1195,9 @@ describe('模拟网关全链路', () => {
       expect(state().sending).toBe(false)
       const png = 'data:image/png;base64,AA=='
       state().setDraftText('排队一', [{ name: 'img.png', mime: 'image/png', dataUrl: png }])
-      await expect(state().send(state().draftText, [{ type: 'image', url: png }])).resolves.toBe(true)
+      const image = { type: 'image', url: png } as const
+      const originalSkill = { type: 'skill', name: 'old-skill', path: '/skills/old-skill/SKILL.md' } as const
+      await expect(state().send(state().draftText, [originalSkill, image])).resolves.toBe(true)
       expect(state().draftText).toBe('')
       expect(state().draftImages).toEqual([])
       await expect(state().send('移除这条')).resolves.toBe(true)
@@ -1217,7 +1219,11 @@ describe('模拟网关全链路', () => {
 
       await vi.waitFor(() => expect(view()?.status).toBe('idle'))
       expect(turnMethods()).toEqual(['turn/start', 'turn/steer'])
+      const newSkill = { type: 'skill', name: 'new-skill', path: '/skills/new-skill/SKILL.md' } as const
+      await expect(state().editQueuedSend(editId, '/new-skill 排队一（替换技能）', [newSkill])).resolves.toBe(true)
+      expect(queue()[0]?.attachments).toEqual([newSkill, image])
       await expect(state().editQueuedSend(editId, '排队一（已编辑）')).resolves.toBe(true)
+      expect(queue()[0]?.attachments).toEqual([image])
       expect(queue().map((message) => message.text)).toEqual(['排队一（已编辑）', '排队二'])
       finishEdit()
       await vi.waitFor(() => expect(view()?.items).toContainEqual(expect.objectContaining({ text: '排队一（已编辑）', images: [png] })))

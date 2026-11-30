@@ -1,6 +1,6 @@
 import type { StoreApi } from 'zustand'
 import type {
-  ApprovalDecision, ApprovalView, CodexRpc, ConversationState, FileRewindResult, ItemView, RequestId,
+  ApprovalDecision, ApprovalView, CodexRpc, ConversationState, FileRewindResult, ItemView, QueuedMessageSkill, RequestId,
   SendMode, TrackedSteer, TurnOverrides, UserInput,
 } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
@@ -253,8 +253,8 @@ export type CodexState = {
   retryPendingSend: (chat: ChatAddress) => void
   /** 暂停该排队消息的自动发送并返回释放函数；消息正在发送或已被暂停时返回 null。 */
   holdPendingSend: (chat: ChatAddress, id: number) => ((resume?: boolean) => void) | null
-  /** 修改排队消息正文，附件与技能保留；需先 holdPendingSend。 */
-  editPendingSend: (chat: ChatAddress, id: number, text: string) => boolean
+  /** 修改排队消息正文和技能，保留图片与文件；需先 holdPendingSend。 */
+  editPendingSend: (chat: ChatAddress, id: number, text: string, availableSkills?: readonly QueuedMessageSkill[]) => boolean
   /** 把排队消息补充到当前一轮；现在不能引导时消息留在队列。 */
   steerPendingSend: (chat: ChatAddress, id: number) => Promise<boolean>
   /** 插入：打断当前一轮后立即发送这条排队消息，其余消息继续排队。 */

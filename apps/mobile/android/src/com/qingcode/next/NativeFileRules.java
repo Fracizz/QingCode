@@ -30,19 +30,6 @@ final class NativeFileRules {
     }
   }
 
-  static URI updateUrl(String raw) {
-    if (raw == null || raw.length() > 4096) return null;
-    try {
-      URI uri = URI.create(raw.trim());
-      if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null || uri.getRawUserInfo() != null
-        || uri.getPort() == 0 || uri.getPort() > 65535 || uri.getRawFragment() != null) return null;
-      String path = uri.getPath();
-      return path != null && path.toLowerCase(Locale.ROOT).endsWith(".apk") ? uri : null;
-    } catch (IllegalArgumentException ignored) {
-      return null;
-    }
-  }
-
   static URI releaseMetadataUrl(String raw) {
     URI uri = releaseHttpsUrl(raw);
     if (uri == null || !"per_page=100".equals(uri.getRawQuery())) return null;

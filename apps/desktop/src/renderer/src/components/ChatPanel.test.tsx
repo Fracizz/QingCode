@@ -227,13 +227,14 @@ it.each(['主对话', '侧边对话'])('%s用原输入框编辑队列，保存�
   const chat = panel === '主对话' ? owner : { ...owner, threadId: sideThreadId }
   const queueKey = pendingSendKey(chat)
   const image = { type: 'image', url: 'data:image/png;base64,AA==' } as const
+  const skill = { type: 'skill', name: 'review-docs', path: '/skills/review-docs/SKILL.md' } as const
   const body = '原文 [image.png]'
   const text = appendImageNote(body, ['image.png'])
   const send = vi.fn<typeof initial.send>()
   const sendSide = vi.fn<typeof initial.sendSide>()
   useCodex.setState({ currentTargetId: targetId, currentAgent: agent, currentCwd: null, currentThreadId: owner.threadId,
     send, sendSide, sessions: {}, pendingSends: {
-      [queueKey]: [{ id: 1, text, overrides: {}, input: [{ type: 'text', text, text_elements: [] }, image] }],
+      [queueKey]: [{ id: 1, text, overrides: {}, input: [skill, { type: 'text', text, text_elements: [] }, image] }],
     }, sideChats: {} })
   if (panel === '侧边对话') {
     useCodex.setState({ sideChats: { [currentChatKey(useCodex.getState())]: {
@@ -276,12 +277,13 @@ it.each(['主对话', '侧边对话'])('%s用原输入框编辑队列，保存�
     await editText('原来的草稿')
     await act(() => { area.focus(); area.setSelectionRange(1, 3) })
     await openEdit()
-    expect(area.value).toBe(body)
+    expect(area.value).toBe(`/review-docs ${body}`)
     await editText('取消这次修改')
     await press('Escape')
     expect(area.value).toBe('原来的草稿')
     expect([area.selectionStart, area.selectionEnd]).toEqual([1, 3])
     expect(queued().text).toBe(text)
+    expect(queued().input).toContainEqual(skill)
 
     await openEdit()
     const changed = '新正文 [image.png]\n第二行'

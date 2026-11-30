@@ -1,7 +1,7 @@
 import {
   addOptimisticUser, agentPresetModelAvailable, AGENT_CAPABILITIES, claudeQuotaBlocked, clearDraftThread, codexQuotaBlocked, DRAFT_THREAD_ID, forkThread, isActiveThread,
   isMessageDeliveryUnconfirmed, isSteerRejected, loadThread, markOptimisticUserFailed, moveOptimisticUsers,
-  pendingSteerItem, planSteer, queuedMessageBody, readLatestEndedTurnId,
+  editQueuedMessage, pendingSteerItem, planSteer, readLatestEndedTurnId,
   requestSubagents, sessionStatus,
   setThreadName, startThread, startThreadCompaction, STEER_ECHO_GRACE_MS, steerOutcome, steerTurn,
   supportsSubagentRequests, t, userItemFromInput, type ServerNotification, type UserInput,
@@ -508,15 +508,13 @@ export function createCodexSending({ get, set }: CodexStore, {
       }
     },
 
-    editPendingSend: (chat, id, text) => {
+    editPendingSend: (chat, id, draft, availableSkills) => {
       const item = get().pendingSends[pendingSendKey(chat)]?.find((entry) => entry.id === id)
       if (!item || item.compact || item.sending || !holdingPending.has(id)) return false
-      // 输入框只编辑正文，保存时接回发给 Agent 的附件说明。
-      const notes = item.text.slice(queuedMessageBody(item.text, item.input).length).trim()
-      const nextText = text.trim() ? (notes ? `${text.trimEnd()}\n\n${notes}` : text) : ''
-      const input = replacePendingText(item.input, item.text, nextText)
+      const edited = editQueuedMessage(item.text, draft, item.input, availableSkills)
+      const input = replacePendingText(edited.input, item.text, edited.text)
       if (!input || turnInputSizeProblem(adaptTurnInput(chat.agent, input))) return false
-      updatePending(chat, (list) => list.map((entry) => entry.id === id ? { ...entry, text: nextText, input } : entry))
+      updatePending(chat, (list) => list.map((entry) => entry.id === id ? { ...entry, text: edited.text, input } : entry))
       return true
     },
 

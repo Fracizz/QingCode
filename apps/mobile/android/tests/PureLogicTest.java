@@ -39,7 +39,7 @@ public final class PureLogicTest {
     check(Fingerprints.normalize(null) == null, "reject null fp");
     verifyPairingLinks();
     verifyDownloadInputs();
-    verifyUpdateUrl();
+    verifyApkSigners();
     verifyReleaseUrls();
     verifyLanguageRules();
     verifyScreenCorner();
@@ -116,15 +116,7 @@ public final class PureLogicTest {
     }
   }
 
-  private static void verifyUpdateUrl() {
-    check(NativeFileRules.updateUrl("https://example.com/Next.APK?edition=next") != null, "allows explicit HTTPS APK");
-    check(NativeFileRules.updateUrl("https://[2001:db8::1]:444/Next.apk") != null, "allows explicit IPv6 update endpoint");
-    check(NativeFileRules.updateUrl("http://example.com/Next.apk") == null, "rejects plaintext");
-    check(NativeFileRules.updateUrl("https://example.com/releases") == null, "requires APK path");
-    check(NativeFileRules.updateUrl("https://example.com/releases?apk=Next.apk") == null, "query cannot masquerade as APK path");
-    check(NativeFileRules.updateUrl("https://user@example.com/Next.apk") == null, "rejects authority credentials");
-    check(NativeFileRules.updateUrl("https://example.com:65536/Next.apk") == null, "rejects invalid port");
-    check(NativeFileRules.updateUrl("https://example.com/Next.apk#fragment") == null, "rejects fragments");
+  private static void verifyApkSigners() {
     check(NativeFileRules.matchingSigners(Set.of("A", "B"), Set.of("B", "A")), "requires same signer set");
     check(!NativeFileRules.matchingSigners(Set.of("A"), Set.of("A", "B")), "rejects new signer");
     check(!NativeFileRules.matchingSigners(Set.of("A", "B"), Set.of("A")), "rejects missing signer");
@@ -137,6 +129,7 @@ public final class PureLogicTest {
       + "/QingCode-Next-" + version + "-android.apk";
     URI asset = NativeFileRules.releaseDownloadUrl(github, version);
     check(asset != null, "accepts the official GitHub APK");
+    check(NativeFileRules.releaseDownloadUrl("https://example.com/Next.apk", version) == null, "rejects a custom APK URL");
     check(NativeFileRules.releaseDownloadUrl(github, "0.0.3") == null, "checks the GitHub release version");
     check(NativeFileRules.releaseDownloadUrl("https://gitee.com/owner/repo/releases/download/next-v0.0.3/file.apk", "0.0.3") != null,
       "accepts Gitee release attachments");

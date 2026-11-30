@@ -190,7 +190,7 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
     submit, attach, dragging, hasFiles, onDragEnter, onDragLeave, onDrop } = useChatDraft({
     draftKey, currentTargetId, currentThreadId, currentAgent, currentCwd, skillList, targets, sending, sendAndFollow,
   })
-  const queueEdit = useQueuedMessageEdit(visible ? chatKey : null)
+  const queueEdit = useQueuedMessageEdit(visible ? chatKey : null, skillList?.items)
   const editing = queueEdit.active
 
   const forkThread = useCodex((s) => s.forkThread)

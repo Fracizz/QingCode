@@ -1,6 +1,6 @@
 import {
   AGENT_CAPABILITIES, COMPACT_COMMAND, accessForBranch, displayAsyncQuestionReply, formatQueuedMessageText, isSlashInput, parseAsyncQuestionReply, resolveAccessMode, sessionAccessOptions,
-  type SessionAccessSelection, t, translateMessage,
+  type QueuedMessageSkill, type SessionAccessSelection, t, translateMessage,
 } from '@qn/codex-client'
 import { CornerDownRight, GitBranch, ListOrdered, ListStart, MessageSquarePlus, MoreHorizontal, Pencil, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
@@ -14,7 +14,7 @@ const newChatActions = [
   { mode: 'continue', label: t('新对话继续'), Icon: GitBranch },
 ] as const
 
-export function QueuedMessages({ running, canSteer }: { running: boolean; canSteer: boolean }) {
+export function QueuedMessages({ running, canSteer, skills }: { running: boolean; canSteer: boolean; skills?: readonly QueuedMessageSkill[] }) {
   const queue = useApp(selectedQueuedSends)
   const accessPreference = useApp(selectedAccessPreference)
   const untrusted = useApp(chatPathUntrusted)
@@ -29,7 +29,7 @@ export function QueuedMessages({ running, canSteer }: { running: boolean; canSte
   const sendInNewThread = useApp((state) => state.sendQueuedInNewThread)
   const agent = useApp((state) => state.selectedAgent)
   const canContinue = AGENT_CAPABILITIES[agent].fork
-  const [edit, setEdit] = useState<{ id: string; text: string } | null>(null)
+  const [edit, setEdit] = useState<{ id: string; text: string; initial: string } | null>(null)
   const [saving, setSaving] = useState(false)
   const [editError, setEditError] = useState(false)
   const [actionsFor, setActionsFor] = useState<string | null>(null)
@@ -87,7 +87,7 @@ export function QueuedMessages({ running, canSteer }: { running: boolean; canSte
     setSaving(true)
     setEditError(false)
     try {
-      if (await saveEdit(edit.id, edit.text)) closeEditor()
+      if (await saveEdit(edit.id, edit.text, skills)) closeEditor()
       else setEditError(true)
     } finally {
       setSaving(false)
@@ -119,7 +119,7 @@ export function QueuedMessages({ running, canSteer }: { running: boolean; canSte
     if (!release) return
     unlock.current = release
     setEditError(false)
-    setEdit({ id, text })
+    setEdit({ id, text, initial: text })
   }
   return (
     <section className="qn-queue" aria-label={t('发送队列')}>
@@ -201,7 +201,10 @@ export function QueuedMessages({ running, canSteer }: { running: boolean; canSte
             {newChatActions.map(({ mode, label, Icon }) => (
               <SheetAction key={mode} icon={Icon} onClick={() => { setActionsFor(null); chooseDestination(actionMessage.id, mode) }}>{label}</SheetAction>
             ))}
-            <SheetAction icon={Pencil} onClick={() => { setActionsFor(null); startEdit(actionMessage.id, actionMessage.text) }}>{t('重新编辑')}</SheetAction>
+            <SheetAction icon={Pencil} onClick={() => {
+              setActionsFor(null)
+              startEdit(actionMessage.id, formatQueuedMessageText(actionMessage.text, actionMessage.attachments, { trim: false }))
+            }}>{t('重新编辑')}</SheetAction>
           </div>
         </Dialog>
       )}
@@ -213,8 +216,8 @@ export function QueuedMessages({ running, canSteer }: { running: boolean; canSte
             {editError && <Note tone="error" message={t('无法保存修改，请检查消息大小或手机存储后重试。')} />}
             <div className="mt-2 flex justify-end gap-2">
               <Button type="button" disabled={saving} onClick={closeEditor}>{t('取消')}</Button>
-              <Button type="submit" variant="primary" disabled={saving || edit.text === edited.text ||
-                !(edit.text.trim() || edited.attachments.length || edited.annotations.length)}>{t('保存')}</Button>
+              <Button type="submit" variant="primary" disabled={saving || edit.text === edit.initial ||
+                !(edit.text.trim() || edited.attachments.some((item) => item.type !== 'skill') || edited.annotations.length)}>{t('保存')}</Button>
             </div>
           </form>
         </Dialog>

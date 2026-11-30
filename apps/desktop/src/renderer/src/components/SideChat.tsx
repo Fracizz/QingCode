@@ -11,6 +11,7 @@ import { groupTurns, hasPendingSubmission, needsTurnProgress, streamingReplyId }
 import { currentSideApprovals, currentSideChat, pendingSendKey, currentChatKey, useCodex } from '../store/codex'
 import { useCwdUntrusted } from '../store/projectTrust'
 import { useRateLimits } from '../store/rateLimits'
+import { skillsKey, useSkills } from '../store/skills'
 import { useTargets } from '../store/targets'
 import { useUi } from '../store/ui'
 import { BackgroundTasksPanel } from './BackgroundTasksPanel'
@@ -66,14 +67,17 @@ export function SideChat() {
 
   // 只订阅侧聊所在会话里用到的字段，其他会话和无关字段的流式增量不触发重渲染。
   const sessionId = sideOpen && sideTargetId && sideAgent ? sessionKey(sideTargetId, sideAgent) : null
-  const { opened, openError, rpc, mcpStatus, view, approvalSubmissions } = useCodex(useShallow((s) => {
+  const { opened, openError, rpc, directory, mcpStatus, view, approvalSubmissions } = useCodex(useShallow((s) => {
     const session = sessionId ? s.sessions[sessionId] : undefined
-    return { opened: session?.opened, openError: session?.openError, rpc: session?.rpc, mcpStatus: session?.openedConfig?.mcpStatus,
+    return { opened: session?.opened, openError: session?.openError, rpc: session?.rpc, directory: session?.openedConfig?.directory,
+      mcpStatus: session?.openedConfig?.mcpStatus,
       view: sideThreadId ? session?.state.threads[sideThreadId] : undefined, approvalSubmissions: session?.approvalSubmissions }
   }))
   const chat = sideTargetId && sideAgent && sideThreadId ? { targetId: sideTargetId, agent: sideAgent, threadId: sideThreadId } : null
   const chatKey = chat && pendingSendKey(chat)
-  const queueEdit = useQueuedMessageEdit(sideOpen ? chatKey || null : null)
+  const skillKey = sideTargetId && sideAgent ? skillsKey(sideTargetId, sideAgent, sideCwd || null, directory) : null
+  const availableSkills = useSkills((s) => skillKey ? s.lists[skillKey]?.items : undefined)
+  const queueEdit = useQueuedMessageEdit(sideOpen ? chatKey : null, availableSkills)
   const editing = queueEdit.active
   const sendingMessage = useCodex((s) => s.sendingMessage?.key === chatKey ? s.sendingMessage : null)
   const queueLength = useCodex((s) => chatKey ? s.pendingSends[chatKey]?.length : 0)
