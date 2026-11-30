@@ -5,7 +5,6 @@ import { sessionKey } from '../agents'
 import { effortHint, effortLabel, pickModel, prefsFor, resolveSelection, triggerLabel, visibleModels, type ModelPrefs } from '../models'
 import { useApp } from '../store'
 import type { AgentKind } from '../types'
-import { AgentQuota } from './RateLimitView'
 import { Button, Dialog, Loading, LoadingIcon, Note } from './ui'
 import { SearchField } from './SearchField'
 
@@ -54,7 +53,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
     if (!open || !scroll || !content) return
     const update = () => setHasMoreBelow(scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop > 1)
     update()
-    // 筛选模型、加载额度和窗口高度变化都可能改变剩余可滚动距离。
+    // 筛选模型、切换模型和窗口高度变化都可能改变剩余可滚动距离。
     const observer = new ResizeObserver(update)
     observer.observe(scroll)
     observer.observe(content)
@@ -134,8 +133,6 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
                   })}
                 </div>
               )}
-
-              <AgentQuota targetId={targetId} agent={agent} />
 
               {selection.model && selection.model.efforts.length > 0 && (
                 <div className="mb-3">

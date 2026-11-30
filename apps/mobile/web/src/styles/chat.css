@@ -416,8 +416,9 @@
   min-height: 32px;
   padding: 0 12px;
   border-radius: var(--radius-lg);
-  font-size: inherit;
+  font-size: var(--text-compact);
   font-weight: 600;
+  white-space: nowrap;
 }
 
 /* 扩到 44px 触控区，保持消息流的中断提示紧凑。 */

@@ -79,8 +79,8 @@ describe('node.en 词典', () => {
     ],
     ['不支持的图片类型 (无扩展名)：/tmp/a', 'Unsupported image type (no extension): /tmp/a'],
     [
-      '未找到 claude (/opt/claude)；请在目标机安装并登录 Claude Code，或用 claudePath 指定可执行文件',
-      'claude not found (/opt/claude). Install and sign in to Claude Code on the target, or set the executable with claudePath',
+      '未找到 claude (/opt/claude)；请在目标机安装官方 Claude CLI，或用 claudePath 指定可执行文件',
+      'claude not found (/opt/claude). Install the official Claude CLI on the target, or set the executable with claudePath',
     ],
     ['backend 只能是 auto、python、script、conpty', 'backend must be auto, python, script or conpty'],
     ['task.os.linux.type 只能是 command、ps1、bat、sh、script', 'task.os.linux.type must be command, ps1, bat, sh or script'],

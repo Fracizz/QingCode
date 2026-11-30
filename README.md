@@ -61,7 +61,7 @@
 
 - 桌面端：Windows x64。
 - 目标机：本机或可通过 SSH 访问的 Linux / Windows 主机。远端缺少 Node ≥ 18 时，若安装包带有对应平台的内置 Node，会自动推送使用。
-- Agent：目标机上已安装并登录官方 `codex`、`claude` 或 `pi`。QingCode Next 只检测登录状态，并提示到官方程序中登录。
+- Agent：在目标机安装官方 `codex`、`claude` 或 `pi`。Codex 和 pi 在官方程序中完成认证。Claude 需要为目标机的 QingCode 服务设置 `ANTHROPIC_API_KEY`，并重启服务以读取环境变量。
 - 手机端：Android 8.0 及以上，并且能通过局域网、Tailscale 或端口转发访问运行中的电脑。
 
 逐步操作、快捷键与常见问题见[使用说明（帮助文档）](./帮助文档.md)。

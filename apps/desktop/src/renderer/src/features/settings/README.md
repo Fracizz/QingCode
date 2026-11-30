@@ -76,7 +76,7 @@ type AppSettingsPatch = {
 
 - 侧栏和命令面板的「手机连接」入口打开设置页的手机连接分类。该分类直接渲染 `MobileSettings` 表单，修改后通过「保存设置」提交。
 - 关于页写明「QingCode Next 是第三方客户端，与 OpenAI、Anthropic 无隶属关系；所有用量计入用户自己的账号」（合规 §5），并给出开源组件占位。
-- 登录说明是静态文案：Codex `codex login`；Claude `claude` + `/login` 或 API key / Bedrock / Vertex，并提示「订阅登录仅限本人自用，推荐 API key」（§3.3）；pi `pi` 完成提供方配置，且标注「pi 不经审批直接执行工具」。不检测凭据、不提供登录入口。
+- 登录说明是静态文案。Codex 使用 `codex login`。Claude 使用目标机上的官方 `claude`，为 QingCode 服务设置 `ANTHROPIC_API_KEY` 后重启服务。pi 在官方程序中完成提供方配置，且标注「pi 不经审批直接执行工具」。设置页不读取凭据或提供登录入口。
 
 ## 假设
 

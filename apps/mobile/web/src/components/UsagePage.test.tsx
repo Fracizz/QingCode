@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
-import { addEnglishMessages, emptySnapshot, setLocale, t } from '@qn/codex-client'
+import { addEnglishMessages, CodexRpc, emptySnapshot, emptyState, pickResetCredits, setLocale, t, toModelOptions } from '@qn/codex-client'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import shared from '../../../../../packages/codex-client/src/i18n/shared.en'
 import mobile from '../i18n/mobile.en'
 import { useApp } from '../store'
+import { MobileCodexTransport } from '../transport'
 import type { SshTarget, TargetState } from '../types'
+import { ModelPicker } from './ModelSheet'
 import { UsageHome } from './UsagePage'
 
 const initial = useApp.getState()
@@ -85,6 +87,85 @@ it.each([
   } finally {
     await act(() => root.unmount())
     host.remove()
+  }
+})
+
+it('模型弹层只显示模型设置，Codex 重置卡在用量详情中经确认后使用', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const dialog = HTMLDialogElement.prototype
+  const methods = ['showModal', 'close'] as const
+  const descriptors = methods.map((method) => Object.getOwnPropertyDescriptor(dialog, method))
+  for (const method of methods) Object.defineProperty(dialog, method, { configurable: true, value: vi.fn() })
+  const targetId = 'local'
+  const key = `codex:${targetId}`
+  const transport = new MobileCodexTransport(targetId, async () => undefined, 'codex')
+  const rpc = new CodexRpc(transport)
+  const consumeResetCredit = vi.fn().mockResolvedValue(undefined)
+  const refreshRateLimits = vi.fn().mockResolvedValue(undefined)
+  const refreshAccountUsage = vi.fn().mockResolvedValue(undefined)
+  const weekly = { usedPercent: 91, windowDurationMins: 10_080, resetsAt: Math.floor(Date.now() / 1000) + 3600 }
+  useApp.setState({
+    activeId: 'usage-reset-desktop', eventsConnected: true, targets: [{ id: targetId, kind: 'local', name: '本机' }],
+    loadTargets: vi.fn().mockResolvedValue(undefined), loadAgentSettings: vi.fn().mockResolvedValue(undefined),
+    loadModels: vi.fn().mockResolvedValue(undefined), consumeResetCredit, refreshRateLimits, refreshAccountUsage,
+    sessions: { [key]: {
+      key, targetId, agent: 'codex', rpc, transport, state: emptyState(), opened: true, opening: false,
+      openError: null, lastSeq: null, resumedCodexThreads: new Set(), loadedThreads: new Set(),
+    } },
+    models: { [key]: { models: toModelOptions([{ id: 'test-model', displayName: 'Test Model', isDefault: true }]), loading: false, error: null } },
+    rateLimits: { [targetId]: {
+      snapshot: { ...emptySnapshot(), secondary: weekly }, account: null, loading: false, error: null, updatedAt: null,
+      resetCredits: pickResetCredits({ rateLimitResetCredits: {
+        availableCount: 2, credits: [{ id: 'card-1', title: 'Full reset', status: 'available' }],
+      } }),
+    } },
+  })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const button = (label: string) => [...host.querySelectorAll('button')].find((item) =>
+    item.getAttribute('aria-label') === label || item.textContent?.trim() === label)
+  const click = async (label: string) => {
+    const target = button(label)
+    expect(target).toBeDefined()
+    await act(() => target!.click())
+  }
+  try {
+    await act(() => root.render(<ModelPicker targetId={targetId} agent="codex" />))
+    await click('选择模型与推理强度')
+    const modelSheet = host.querySelector('dialog')
+    expect(modelSheet?.querySelector('[role="option"]')?.textContent).toBe('Test Model')
+    expect(modelSheet?.textContent).not.toMatch(/额度|重置卡|刷新/)
+
+    await act(() => root.render(<UsageHome />))
+    await click('查看 本机 的用量')
+    const quota = host.querySelector('.qn-usage-card[aria-label="Codex"] .qn-usage-section')
+    expect(quota?.querySelector('[role="meter"]')?.getAttribute('aria-valuenow')).toBe('9')
+    expect(quota?.textContent).toContain('后重置')
+    const toggle = quota?.querySelector<HTMLButtonElement>('[aria-expanded]')
+    expect(toggle?.getAttribute('aria-expanded')).toBe('false')
+    await act(() => toggle!.click())
+    expect(toggle?.getAttribute('aria-expanded')).toBe('true')
+    await click('使用')
+    expect(host.querySelector('dialog[aria-label="使用重置卡？"]')).not.toBeNull()
+    expect(consumeResetCredit).not.toHaveBeenCalled()
+    await click('确认使用')
+    expect(consumeResetCredit).toHaveBeenCalledExactlyOnceWith(targetId, 'card-1')
+
+    await pullToRefresh(host.querySelector('main')!)
+    expect(refreshRateLimits).toHaveBeenCalledWith(targetId, 'manual')
+    expect(refreshAccountUsage).toHaveBeenCalledWith(targetId, 'manual')
+    await act(() => useApp.setState({ eventsConnected: false }))
+    expect(button('使用')?.disabled).toBe(true)
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    rpc.dispose()
+    methods.forEach((method, index) => {
+      const descriptor = descriptors[index]
+      if (descriptor) Object.defineProperty(dialog, method, descriptor)
+      else Reflect.deleteProperty(dialog, method)
+    })
   }
 })
 
@@ -167,6 +248,18 @@ it('用量卡片和详情均可发起目标连接，保留缓存并显示连接�
   }
 })
 
+async function pullToRefresh(main: HTMLElement) {
+  const touch = async (type: string, clientY: number) => {
+    const point = { identifier: 1, clientX: 80, clientY }
+    const event = new Event(type, { bubbles: true, cancelable: true })
+    Object.assign(event, { touches: type === 'touchend' ? [] : [point], changedTouches: [point] })
+    await act(() => { main.dispatchEvent(event) })
+  }
+  await touch('touchstart', 60)
+  await touch('touchmove', 180)
+  await touch('touchend', 180)
+}
+
 it('用量页无大标题和刷新按钮，切页与下拉刷新各自防抖', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.useFakeTimers({ toFake: ['Date'] })
@@ -181,18 +274,7 @@ it('用量页无大标题和刷新按钮，切页与下拉刷新各自防抖', a
     await act(async () => root.render(<UsageHome />))
     return root
   }
-  async function pull() {
-    const main = host.querySelector('main')!
-    const touch = async (type: string, clientY: number) => {
-      const point = { identifier: 1, clientX: 80, clientY }
-      const event = new Event(type, { bubbles: true, cancelable: true })
-      Object.assign(event, { touches: type === 'touchend' ? [] : [point], changedTouches: [point] })
-      await act(async () => { main.dispatchEvent(event) })
-    }
-    await touch('touchstart', 60)
-    await touch('touchmove', 180)
-    await touch('touchend', 180)
-  }
+  const pull = () => pullToRefresh(host.querySelector('main')!)
 
   let root = await enter()
   expect(host.querySelector('h1')).toBeNull()

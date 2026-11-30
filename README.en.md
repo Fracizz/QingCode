@@ -61,7 +61,7 @@ See the [Agent capability matrix](docs/agent-capabilities.md) for per-agent cove
 
 - Desktop: Windows x64.
 - Targets: the local machine, or a Linux or Windows host reachable over SSH. If the remote host lacks Node 18 or later and the installer bundles Node for that platform, the bundled Node is pushed and used automatically.
-- Agents: the official `codex`, `claude`, or `pi` installed and signed in on the target. QingCode Next only checks whether you are signed in and tells you to sign in through the official program.
+- Agents: install the official `codex`, `claude`, or `pi` on the target. Authenticate Codex and pi in their official programs. For Claude, set `ANTHROPIC_API_KEY` for the QingCode service on the target and restart the service to pick up the environment variable.
 - Mobile: Android 8.0 or later, with network access to the running computer over LAN, Tailscale, or port forwarding.
 
 For step-by-step usage, shortcuts, and FAQs, see the [User guide](./HELP.md).

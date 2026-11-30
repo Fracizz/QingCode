@@ -600,7 +600,7 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
     if (!button) throw new Error(`缺少按钮 ${label}`)
     return button
   }
-  const continueButton = () => host.querySelector<HTMLButtonElement>('button[aria-label="继续"]')
+  const continueButton = () => host.querySelector<HTMLButtonElement>('button.qn-turn-continue')
 
   try {
     await act(() => {
@@ -641,6 +641,7 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
     await act(() => setTurn({ ...thread, status: 'error', activity: 'interrupted', activeTurnId: null,
       turns: [{ id: 'turn', ...stopped, itemIds: ['message', 'reply', 'command'] }],
     }))
+    expect(continueButton()?.textContent).toBe('继续')
     const row = continueButton()?.closest('.qn-user-actions')
     expect(row?.querySelector('[aria-label="复制消息"]')).not.toBeNull()
     const edit = row!.querySelector<HTMLButtonElement>('[aria-label="编辑消息"]')!
@@ -654,17 +655,7 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
     await act(() => host.querySelector<HTMLButtonElement>('dialog button[type="submit"]')!.click())
     expect(sendRevision).toHaveBeenCalledExactlyOnceWith('message', '修改后开始', [])
     expect(host.querySelector('dialog')).toBeNull()
-
-    // 接着停掉还没回复的一轮，它的消息没有留下：两次停止仍只提示一条。
-    await act(() => setTurn({ ...thread, status: 'error', activity: 'interrupted', activeTurnId: null,
-      turns: [{ id: 'turn', ...stopped, itemIds: ['message', 'reply', 'command'] }, { id: 'retry', ...stopped, itemIds: ['gone'] }],
-    }))
-    expect(host.textContent?.match(/本轮已中断/g)).toHaveLength(1)
-    expect(continueButton()?.closest('.qn-turn-interrupted')).not.toBeNull()
-    await act(() => setTurn({ ...thread, status: 'error', activity: 'interrupted', activeTurnId: null,
-      turns: [{ id: 'turn', ...stopped, itemIds: ['message', 'reply', 'command'] }, { id: 'retry', ...stopped, itemIds: [] }],
-    }))
-    expect(host.textContent?.match(/本轮已中断/g)).toHaveLength(1)
+    expect(host.querySelector('.qn-turn-interrupted button')).toBeNull()
     await act(() => {
       continueButton()?.click()
       continueButton()?.click()
@@ -672,6 +663,21 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
     expect(send).toHaveBeenCalledExactlyOnceWith('继续', [], false, 'queue', { keepDraft: true })
     expect(continueButton()?.disabled).toBe(true)
     expect(host.querySelector('textarea')?.value).toBe('未发送的草稿')
+
+    // 接着停掉还没回复的一轮，它的消息没有留下：两次停止仍只提示一条。
+    await act(() => {
+      useApp.setState({ sending: false })
+      setTurn({ ...thread, status: 'error', activity: 'interrupted', activeTurnId: null,
+        turns: [{ id: 'turn', ...stopped, itemIds: ['message', 'reply', 'command'] }, { id: 'retry', ...stopped, itemIds: ['gone'] }],
+      })
+    })
+    expect(host.textContent?.match(/本轮已中断/g)).toHaveLength(1)
+    expect(continueButton()?.closest('.qn-turn-interrupted')).not.toBeNull()
+    await act(() => setTurn({ ...thread, status: 'error', activity: 'interrupted', activeTurnId: null,
+      turns: [{ id: 'turn', ...stopped, itemIds: ['message', 'reply', 'command'] }, { id: 'retry', ...stopped, itemIds: [] }],
+    }))
+    expect(host.textContent?.match(/本轮已中断/g)).toHaveLength(1)
+    expect(continueButton()?.disabled).toBe(false)
 
     await act(() => setTurn({ ...thread, status: 'error', activity: 'failed', activeTurnId: null, error: '503: upstream down',
       items: [...thread.items, { kind: 'user', id: 'next', text: '开始下一轮' }],
