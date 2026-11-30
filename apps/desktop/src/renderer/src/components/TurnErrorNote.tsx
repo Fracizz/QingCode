@@ -3,6 +3,7 @@ import { Check, ChevronRight, CircleAlert, Copy } from 'lucide-react'
 import { t, translateMessage } from '@qn/codex-client'
 import { copyText } from '../lib/clipboard'
 import { describeTurnError, splitLinks } from '../lib/turnError'
+import { Collapse } from './Collapse'
 
 /** 对话失败提示：先给结论与建议，服务端原文折叠起来，链接可直接点开。 */
 export function TurnErrorNote({ error, compact = false }: { error: string; compact?: boolean }) {
@@ -69,10 +70,12 @@ export function TurnErrorNote({ error, compact = false }: { error: string; compa
               {copied ? t('已复制') : t('复制错误')}
             </button>
           </div>
-          {hasRaw && showRaw && (
-            <pre className="qn-scroll mt-1.5 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-md bg-qn-inset px-2 py-1.5 font-mono text-ui-xs leading-4 text-qn-muted">
-              {view.raw}
-            </pre>
+          {hasRaw && (
+            <Collapse open={showRaw}>
+              <pre className="qn-scroll mt-1.5 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-md bg-qn-inset px-2 py-1.5 font-mono text-ui-xs leading-4 text-qn-muted">
+                {view.raw}
+              </pre>
+            </Collapse>
           )}
         </div>
       </div>

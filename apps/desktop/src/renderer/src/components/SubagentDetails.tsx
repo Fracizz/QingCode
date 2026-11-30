@@ -79,7 +79,7 @@ function AgentRecord({ entry, live, rpc, renderItem, Markdown }: {
         </div>
       </section>}
       {entry.activity.length > 0 && (
-        <details className="rounded-lg bg-qn-inset px-3 py-2 text-ui">
+        <details className="qn-details rounded-lg bg-qn-inset px-3 py-2 text-ui">
           <summary className="select-none font-medium text-qn-muted">{t('活动记录 · {count}', { count: entry.activity.length })}</summary>
           <ol className="mt-2 divide-y divide-qn-border">
             {entry.activity.map((event) => (

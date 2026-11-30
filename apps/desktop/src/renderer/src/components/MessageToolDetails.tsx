@@ -5,6 +5,7 @@ import { toolPage, updateDetailsOpen } from '@qn/codex-client/browser/message-to
 import { FileChangeActions } from '../features/files'
 import { cn } from '../lib/cn'
 import { diffRows, lineCount, tailLines } from '../lib/diff'
+import { motionEnabled } from '../lib/motion'
 import { useMessageFileContext } from './useMessageFileContext'
 import { TerminalIcon } from './TerminalIcon'
 import { Badge } from './ui'
@@ -26,9 +27,22 @@ export function ActivityDetails({ summary, summaryClassName, inline, afterChevro
   children: ReactNode
 }) {
   const [expanded, setExpanded] = useState(false)
+  // 收起时内容保留到高度过渡结束再卸载（.qn-details::details-content），不播动画时立即卸载。
+  const [mounted, setMounted] = useState(false)
   const Chevron = inline ? ChevronDown : ChevronRight
   return (
-    <details className="text-ui" onToggle={(event) => updateDetailsOpen(event, setExpanded)}>
+    <details
+      className="qn-details text-ui"
+      onToggle={(event) => updateDetailsOpen(event, (open) => {
+        setExpanded(open)
+        if (open) setMounted(true)
+        else if (!motionEnabled()) setMounted(false)
+      })}
+      onTransitionEnd={(event) => {
+        if (event.target === event.currentTarget && event.pseudoElement === '::details-content'
+          && event.propertyName === 'block-size' && !event.currentTarget.open) setMounted(false)
+      }}
+    >
       <summary className={cn(
         'qn-message-activity min-h-7 list-none items-center text-qn-muted hover:text-qn-text [&::-webkit-details-marker]:hidden',
         inline ? 'inline-flex gap-1' : 'flex gap-2',
@@ -38,7 +52,7 @@ export function ActivityDetails({ summary, summaryClassName, inline, afterChevro
         <Chevron size={14} aria-hidden className={cn('shrink-0 text-qn-dim transition-transform', expanded && (inline ? 'rotate-180' : 'rotate-90'))} />
         {afterChevron}
       </summary>
-      {expanded && children}
+      {mounted && children}
     </details>
   )
 }
