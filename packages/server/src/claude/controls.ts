@@ -1,11 +1,6 @@
 /** qingcode/* 请求与通知用到的 SDK 数据转换（纯函数）。 */
+import type { BackgroundTask } from '@qn/protocol'
 import { asRecord, finite, scalarText, type Json } from '../agentV2'
-
-export interface BackgroundTask {
-  id: string
-  type: string
-  description: string
-}
 
 export interface SlashCommandInfo {
   name: string

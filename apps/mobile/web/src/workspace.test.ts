@@ -189,6 +189,13 @@ describe('移动工作台', () => {
     expect(recentThreadStatus(row)).toBe('running')
   })
 
+  it('Claude 轮次结束后会话行继续显示后台任务运行状态', () => {
+    const row = thread(laptop, { agent: 'claude', unread: true, activity: 'idle' })
+    const view = { status: 'idle' as const, activity: 'completed' as const, pendingApprovals: [] }
+    expect(recentThreadStatus(row, { ...view, backgroundTasks: [{ id: 'build', type: 'local_bash', description: '构建' }] })).toBe('running')
+    expect(recentThreadStatus(row, { ...view, backgroundTasks: [] })).toBe('unread')
+  })
+
   it('Android 返回键先关闭最上层弹层', () => {
     const order: number[] = []
     const first = registerBackHandler(() => order.push(1))

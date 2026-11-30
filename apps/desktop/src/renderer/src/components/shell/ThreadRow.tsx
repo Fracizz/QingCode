@@ -1,4 +1,4 @@
-import { AGENT_CAPABILITIES, agentResumeCommand, t, isActiveThread, sessionStatus, sessionStatusLabels, type SessionStatus } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, agentResumeCommand, t, isActiveThread, sessionDisplayStatus, sessionStatusLabels, type SessionStatus } from '@qn/codex-client'
 import { memo, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ComponentProps, type ReactNode } from 'react'
 import { ContextMenu } from 'radix-ui'
 import {
@@ -205,7 +205,7 @@ export const ThreadRow = memo(function ThreadRow({
   const pinned = prefs?.pinned[key] !== undefined
   const unread = prefs?.unread[key] === true && !current
   // 会话行只显示状态，正文增量无需重绘这一行。
-  const activity = useCodex((s) => sessionStatus(
+  const activity = useCodex((s) => sessionDisplayStatus(
     s.sessions[sessionKey(targetId, thread.agent)]?.state.threads[thread.id], thread.activity, unread,
   ))
   // 查看结果后，侧栏用空闲状态表示会话正在等待下一条消息。

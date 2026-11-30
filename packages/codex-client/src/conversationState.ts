@@ -171,6 +171,17 @@ export function applyBackgroundTaskList(
   return withThread(s, threadId, (thread) => ({ ...thread, backgroundTasks: tasks }))
 }
 
+export function applyBackgroundTaskSnapshot(s: ConversationState, tasksByThread: ReadonlyMap<string, BackgroundTaskView[]>): ConversationState {
+  const stale = Object.values(s.threads).filter((thread) => thread.backgroundTasks?.length && !tasksByThread.has(thread.id))
+  if (!stale.length && !tasksByThread.size) return s
+  const threads = { ...s.threads }
+  for (const thread of stale) threads[thread.id] = { ...thread, backgroundTasks: [] }
+  for (const [id, tasks] of tasksByThread) {
+    threads[id] = { ...(ownThread(s, id) ?? emptyThread(id)), backgroundTasks: tasks }
+  }
+  return { ...s, threads }
+}
+
 /** 补读到的更早清单只在还没有任何清单时采用。 */
 export function applyEarlierPlan(s: ConversationState, threadId: string, plan: PlanView): ConversationState {
   const current = ownThread(s, threadId)

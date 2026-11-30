@@ -71,25 +71,16 @@ function QueueMessageContent({ text, input, targetId, cwd, compact }: {
 
 const startAction = { mode: 'start', label: t('新对话开始'), Icon: MessageSquarePlus } as const
 const continueAction = { mode: 'continue', label: t('新对话继续'), Icon: GitBranch } as const
-const sideStartAction = { mode: 'side', label: t('侧边栏开始'), Icon: PanelRightOpen } as const
 const sideContinueAction = { mode: 'side-continue', label: t('侧边栏继续'), Icon: PanelRightOpen } as const
 
-/** 能分支的 Agent 可在主区或侧边继续，Claude / pi 也提供空白侧聊入口。 */
 export function newThreadActions(agent: AgentKind) {
-  const canFork = canContinueQueued(agent)
-  return [
-    startAction,
-    ...(canFork ? [continueAction] : []),
-    ...(agent === 'codex' ? [] : [sideStartAction]),
-    ...(canFork ? [sideContinueAction] : []),
-  ]
+  return canContinueQueued(agent) ? [startAction, continueAction, sideContinueAction] : [startAction]
 }
 
 const continueDescription = t('分支继承至最近结束的一轮。首轮仍在运行时使用已保存的内容。')
 const destinationText = {
   start: { title: t('新对话开始'), description: t('从空白对话开始，用这条消息作为第一条消息。'), submit: t('在新对话发送') },
   continue: { title: t('新对话继续'), description: continueDescription, submit: t('在新对话发送') },
-  side: { title: t('侧边栏开始'), description: t('在右侧打开空白侧边对话，用这条消息作为第一条消息；不继承本对话上下文，也不进入对话列表。'), submit: t('在侧边栏发送') },
   'side-continue': { title: t('侧边栏继续'), description: continueDescription, submit: t('在侧边栏发送') },
 }
 

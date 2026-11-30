@@ -76,6 +76,19 @@ export function isOversizeHistoryResponse(error: unknown): boolean {
   return error instanceof CodexRpcError && error.data === 'response_too_large'
 }
 
+export function describeCodexHistoryError(message: string): string {
+  if (/^(?:no rollout found for thread id |thread not loaded: )\S+$/.test(message)) {
+    return t('当前 Codex 找不到这条对话的历史。请确认目标主机和 Codex 配置目录，或新建对话继续。')
+  }
+  return message
+}
+
+function isUnmaterializedThread(error: unknown, thread: Thread): boolean {
+  return (thread.status?.type === 'idle' || thread.status?.type === 'active') &&
+    error instanceof CodexRpcError && error.code === -32600 &&
+    error.message === `thread ${thread.id} is not materialized yet; thread/turns/list is unavailable before first user message`
+}
+
 /** 先监听再请求，避免快于 RPC 回执的通知丢失。 */
 export async function startThreadCompaction(rpc: CodexRpc, threadId: string): Promise<void> {
   let unsubscribe = () => {}
@@ -292,9 +305,20 @@ export async function openThreadHistory(
   isCurrent?: () => boolean,
 ): Promise<{ thread: Thread; earlier: ThreadHistoryCursor | null }> {
   assertHistoryCurrent(isCurrent)
-  const result = mode === 'resume'
-    ? await rpc.request('thread/resume', { threadId, excludeTurns: true })
-    : await rpc.request('thread/read', { threadId, includeTurns: false })
+  let result: ThreadResumeResponse | ThreadReadResponse
+  let missingRollout: CodexRpcError | undefined
+  try {
+    result = mode === 'resume'
+      ? await rpc.request('thread/resume', { threadId, excludeTurns: true })
+      : await rpc.request('thread/read', { threadId, includeTurns: false })
+  } catch (error) {
+    if (mode !== 'resume' || !(error instanceof CodexRpcError) || error.code !== -32600 ||
+        error.message !== `no rollout found for thread id ${threadId}`) throw error
+    assertHistoryCurrent(isCurrent)
+    // 首条消息落盘前，Codex 仍可读取已加载的对话并接受发送，但还无法按 ID 恢复历史。
+    missingRollout = error
+    result = await rpc.request('thread/read', { threadId, includeTurns: false })
+  }
   assertHistoryCurrent(isCurrent)
   const raw = result?.thread
   if (raw?.id !== threadId) throw new Error(t('返回的对话与所选对话不一致，请重试'))
@@ -308,11 +332,15 @@ export async function openThreadHistory(
       : {}),
     ...(outer && 'serviceTier' in outer ? { serviceTier: outer.serviceTier ?? null } : {}),
   }
-  if (thread.turns?.length) return { thread, earlier: null }
+  if (thread.turns?.length) {
+    if (missingRollout) throw missingRollout
+    return { thread, earlier: null }
+  }
   const cursor = 'turnsBackwardsCursor' in result && typeof result.turnsBackwardsCursor === 'string'
     ? { turns: result.turnsBackwardsCursor } : null
   try {
     const page = await readThreadHistoryPage(rpc, threadId, cursor, isCurrent)
+    if (missingRollout) throw missingRollout
     let status = thread.status
     if (status?.type === 'active' && !page.turns.some((turn) => turn.status === 'inProgress')) {
       const latest = await rpc.request('thread/read', { threadId, includeTurns: false })
@@ -321,9 +349,12 @@ export async function openThreadHistory(
     }
     return { thread: { ...thread, turns: page.turns, status }, earlier: page.earlier }
   } catch (error) {
+    assertHistoryCurrent(isCurrent)
+    if (!cursor && isUnmaterializedThread(error, thread)) return { thread, earlier: null }
+    // 只有 Codex 确认首条消息尚未保存，才把已加载的对话视为可继续发送。
+    if (missingRollout && error instanceof CodexRpcError && error.code === -32601) throw missingRollout
     // 老版本没有历史分页时，恢复已完成，仍可通过原本的读历史接口获取内容。
     if (!(error instanceof CodexRpcError) || error.code !== -32601) throw error
-    assertHistoryCurrent(isCurrent)
     const legacy = await readThread(rpc, threadId, isCurrent)
     assertHistoryCurrent(isCurrent)
     if (legacy.thread?.id !== threadId) throw new Error(t('返回的对话与所选对话不一致，请重试'))

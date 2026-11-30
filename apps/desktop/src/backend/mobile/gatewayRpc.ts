@@ -99,6 +99,7 @@ export class MobileRpc {
       let lastSeq = 0
       let truncated = false
       let accessModes = false
+      let backgroundTaskSnapshot: AgentReplayPage['backgroundTaskSnapshot']
       do {
         signal.throwIfAborted()
         const request: AgentReplayCursor = cursor
@@ -118,6 +119,7 @@ export class MobileRpc {
         lastSeq = page.lastSeq
         truncated ||= page.truncated
         accessModes = page.accessModes
+        if (request.throughSeq === undefined) backgroundTaskSnapshot = page.backgroundTaskSnapshot
         for (const { seq, msg } of page.events) {
           if (!isRemoteAgentEvent(msg)) continue
           this.observeApproval(targetId, agent, msg)
@@ -128,6 +130,11 @@ export class MobileRpc {
           throw new RouterError('protocol', '事件回放游标未前进')
         }
       } while (cursor)
+      if (backgroundTaskSnapshot) {
+        await send({ name: 'codex.recv', payload: {
+          targetId, agent, seq: null, msg: backgroundTaskSnapshot, replay: true, backgroundTaskSeq: lastSeq,
+        } })
+      }
       return { lastSeq, truncated, accessModes, isolatedReplay: true }
     }).then((value) => value ?? this.options.router.invoke('server.req', params))
       .finally(() => { if (this.replays.get(key)?.result === result) this.replays.delete(key) })

@@ -1,4 +1,4 @@
-import { readConversationDirectory, readConversationMarkdown, sessionStatus, t } from '@qn/codex-client'
+import { readConversationDirectory, readConversationMarkdown, sessionDisplayStatus, t } from '@qn/codex-client'
 import { Check, CircleAlert, Copy, FileText, FolderGit2, FolderOpen, ListTree, MessageCircleMore, MoreHorizontal, PanelRightOpen, Plug, RotateCw, SquarePen } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useFiles } from '../../features/files'
@@ -139,7 +139,7 @@ export function MainHeader({ subagents }: { subagents?: ReactNode }) {
           <FolderGit2 size={13} /> {project.name}
         </span>
       )}
-      {threadId && <span role="status"><SessionStatusBadge status={sessionStatus(view, thread?.activity)} /></span>}
+      {threadId && <span role="status"><SessionStatusBadge status={sessionDisplayStatus(view, thread?.activity)} /></span>}
       <div className="flex-1" />
       {threadId && <AgentIcon agent={agent} size={13} label className="@max-[28rem]:[&>span]:hidden" />}
       {subagents}

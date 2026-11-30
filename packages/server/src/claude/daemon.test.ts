@@ -29,8 +29,9 @@ import { createClaudeHost } from './claude/bridge'
 import { publishClaudeStatusLine } from './claude/statusLineCli'
 
 class FakeQuery {
-  constructor(private readonly marker?: string) {}
+  constructor(private readonly marker?: string, private readonly background = false) {}
   private stop = () => {}
+  private stopBackground = () => {}
   async *[Symbol.asyncIterator]() {
     if (this.marker) {
       await new Promise<void>((resolve) => { this.stop = resolve })
@@ -38,11 +39,22 @@ class FakeQuery {
     }
     yield { type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: '你好' } } }
     yield { type: 'assistant', message: { id: 'm1', role: 'assistant', content: [{ type: 'text', text: '你好' }] } }
+    if (this.background) {
+      yield { type: 'system', subtype: 'background_tasks_changed', tasks: [
+        { task_id: 'build', task_type: 'local_bash', description: '构建' },
+      ] }
+    }
     yield { type: 'result', subtype: 'success', is_error: false, usage: { input_tokens: 1, output_tokens: 1 }, total_cost_usd: 0, result: '你好' }
+    if (this.background) {
+      await new Promise<void>((resolve) => { this.stopBackground = resolve })
+      yield { type: 'system', subtype: 'background_tasks_changed', tasks: [] }
+    }
   }
   async interrupt() {}
+  async stopTask() { this.stopBackground() }
   close() {
     this.stop()
+    this.stopBackground()
   }
   async return() {
     if (this.marker) fs.writeFileSync(this.marker, 'closed')
@@ -52,6 +64,7 @@ class FakeQuery {
 const deps = {
   query: ({ options }) => new FakeQuery(
     options.cwd?.endsWith('restart-claude') ? path.join(options.cwd, 'query-closed') : undefined,
+    options.cwd?.endsWith('background-claude'),
   ),
   listSessions: async () => [],
   getSessionMessages: async () => [],
@@ -312,6 +325,39 @@ describe('daemon 的 agent 分发与协议扩展', () => {
     expect(codexAttach.lastSeq).toBeGreaterThan(0)
     client.close()
   }, 30_000)
+
+  it('新的观察端跳过历史时仍能同步前台轮次结束后的后台任务', async () => {
+    const client = new Client(endpoint)
+    const observer = new Client(endpoint)
+    const untilCurrent = { agent: 'claude', sinceSeq: Number.MAX_SAFE_INTEGER }
+    const send = (id: string, method: string, params: Frame) =>
+      client.send({ t: 'codex.send', agent: 'claude', msg: { id, method, params } })
+    try {
+      await Promise.all([client.hello(token), observer.hello(token)])
+      await client.req('codex.open', { agent: 'claude' })
+      await client.req('codex.attach', untilCurrent)
+      const cwd = path.join(root, 'background-claude')
+      fs.mkdirSync(cwd, { recursive: true })
+      send('background-thread', 'thread/start', { cwd })
+      const created = await client.wait((f) => (f.msg as Frame)?.id === 'background-thread')
+      const threadId = (((created.msg as Frame).result as Frame).thread as Frame).id
+      send('background-turn', 'turn/start', { threadId, input: [{ type: 'text', text: '构建' }] })
+      await client.wait((f) => f.agent === 'claude' && (f.msg as Frame)?.method === 'turn/completed')
+      expect(await client.req('codex.status', { agent: 'claude' })).toMatchObject({ activeTurns: 0 })
+
+      const snapshot = (threads: unknown[]) => ({ method: 'qingcode/backgroundTasks/snapshot', params: { threads } })
+      const running = snapshot([{ threadId, tasks: [{ id: 'build', type: 'local_bash', description: '构建' }] }])
+      await observer.req('codex.attach', untilCurrent)
+      expect(observer.all).toContainEqual({ t: 'codex.recv', seq: null, agent: 'claude', replay: true, msg: running })
+      expect(await observer.req('codex.replay', untilCurrent)).toMatchObject({ events: [], backgroundTaskSnapshot: running })
+      send('background-stop', 'qingcode/backgroundTasks/stop', { threadId, taskId: 'build' })
+      await observer.wait((f) => (f.msg as Frame)?.method === 'qingcode/backgroundTasks/updated')
+      expect(await observer.req('codex.replay', untilCurrent)).toMatchObject({ events: [], backgroundTaskSnapshot: snapshot([]) })
+    } finally {
+      observer.close()
+      client.close()
+    }
+  }, 15_000)
 
   it('官方 CLI 状态栏通过本机 IPC 推送两个窗口，并按配置目录隔离', async () => {
     const client = new Client(endpoint)

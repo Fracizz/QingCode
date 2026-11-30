@@ -67,6 +67,7 @@ export type MobileSend = (msg: unknown) => Promise<unknown>
 type MessageListener = (msg: unknown, seq: number | null) => void
 
 export class MobileCodexTransport implements CodexTransport {
+  private backgroundTaskSeq: number | null = null
   private readonly listeners = new Set<MessageListener>()
   private readonly seen = new Set<number>()
   private readonly requestPrefix = `mobile-${makeId()}:`
@@ -113,6 +114,9 @@ export class MobileCodexTransport implements CodexTransport {
   handleRecv(payload: unknown): void {
     const recv = filterRecv(payload, this.targetId, this.agent)
     if (!recv) return
+    if (recv.seq === null && isRecord(recv.msg) && recv.msg.method === 'qingcode/backgroundTasks/snapshot' && isRecord(payload)) {
+      this.backgroundTaskSeq = seqOf(payload.backgroundTaskSeq)
+    }
     if (this.deferredLive && recv.seq !== null && (!isRecord(payload) || payload.replay !== true)) {
       const bytes = JSON.stringify(recv.msg)?.length ?? 0
       if (!this.replayOverflow && this.deferredLive.length < 2048 &&
@@ -159,6 +163,9 @@ export class MobileCodexTransport implements CodexTransport {
 
   private receive(recv: RecvMessage): void {
     const { msg } = recv
+    // 任务快照已经覆盖回放开始前进入客户端暂存区的旧通知。
+    if (this.backgroundTaskSeq !== null && recv.seq !== null && recv.seq <= this.backgroundTaskSeq &&
+        isRecord(msg) && msg.method === 'qingcode/backgroundTasks/updated') return
     if (recv.seq === null && isRecord(msg) && ('result' in msg || 'error' in msg)) {
       if (typeof msg.id === 'string' && msg.id.startsWith(this.requestPrefix)) {
         this.emit({ ...msg, id: msg.id.slice(this.requestPrefix.length) }, null)
@@ -185,6 +192,7 @@ export class MobileCodexTransport implements CodexTransport {
 
   resetSequence(): void {
     this.lastSeq = null
+    this.backgroundTaskSeq = null
     this.seen.clear()
   }
 

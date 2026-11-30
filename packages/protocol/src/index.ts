@@ -20,6 +20,8 @@ export type {
 export { parseClientMessage, parseServerMessage, parseAgent, isAgentKind } from './messages'
 export type {
   AgentKind,
+  BackgroundTask,
+  BackgroundTaskSnapshot,
   ClientInfo,
   WireError,
   Hello,

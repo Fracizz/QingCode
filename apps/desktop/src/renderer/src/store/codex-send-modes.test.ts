@@ -172,6 +172,44 @@ describe('聊天发送方式', () => {
     })
   })
 
+  it('重新打开首条消息尚未保存的 Codex 对话后，可以向原 ID 发送', async () => {
+    useCodex.setState({ currentTargetId: targetId })
+    const original = 'fresh'
+    backend.send.mockImplementation((agent, { id, method }) => {
+      if (method === 'thread/resume') {
+        receive(agent, { id, error: { code: -32600, message: `no rollout found for thread id ${original}` } })
+      } else if (method === 'thread/turns/list') {
+        receive(agent, { id, error: { code: -32600,
+          message: `thread ${original} is not materialized yet; thread/turns/list is unavailable before first user message`,
+        } })
+      } else {
+        const result = method === 'turn/start' ? { turn: { id, status: 'inProgress', items: [] } }
+          : { thread: { id: original, status: { type: 'idle' }, turns: [] } }
+        receive(agent, { id, result })
+      }
+    })
+    const { openThread, send } = useCodex.getState()
+    await openThread(original, 'codex')
+    expect(useCodex.getState()).toMatchObject({ currentThreadId: original, notice: null })
+    expect(await send('首条消息', { agent: 'codex' })).toBe(true)
+    expect(methods()).toEqual(['thread/resume', 'thread/read', 'thread/turns/list', 'turn/start'])
+    expect(backend.send.mock.lastCall?.[1].params.threadId).toBe(original)
+  })
+
+  it('Codex 已经找不到对话时保留当前对话，并显示可处理的提示', async () => {
+    useCodex.setState({ currentTargetId: targetId, currentThreadId: threadId })
+    backend.send.mockImplementation((agent, { id, method }) => {
+      const message = method === 'thread/resume' ? 'no rollout found for thread id missing' : 'thread not loaded: missing'
+      receive(agent, { id, error: { code: -32600, message } })
+    })
+    await useCodex.getState().openThread('missing', 'codex')
+    expect(useCodex.getState()).toMatchObject({
+      currentThreadId: threadId, openingThread: null,
+      notice: '当前 Codex 找不到这条对话的历史。请确认目标主机和 Codex 配置目录，或新建对话继续。',
+    })
+    expect(methods()).not.toContain('thread/start')
+  })
+
   const steer = (text: string) => useCodex.getState().send(text, { ...chat, mode: 'steer' })
   const view = () => useCodex.getState().sessions[sessionKey(targetId, 'codex')]?.state.threads[threadId]
   const userTexts = () => view()?.items.flatMap((item) => item.kind === 'user' ? [item.text] : [])

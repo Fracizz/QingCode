@@ -37,6 +37,8 @@ export default {
 
   // 会话历史
   '已取消打开对话': 'Opening the session was cancelled',
+  '当前 Codex 找不到这条对话的历史。请确认目标主机和 Codex 配置目录，或新建对话继续。':
+    'Codex cannot find this session’s history. Check the target host and Codex config directory, or start a new session to continue.',
   '返回的对话与所选对话不一致，请重试': 'The returned session does not match the selected one. Try again',
   '对话历史分页未前进，请重试': 'Session history paging stalled. Try again',
   '已取消加载对话历史': 'Loading session history was cancelled',

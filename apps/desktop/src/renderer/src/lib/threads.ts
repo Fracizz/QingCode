@@ -1,4 +1,4 @@
-import { getLocale, isActiveThread, projectPathKey, sessionStatus, stripUserAttachmentNotes, t, threadActivityFromStatus, type ThreadActivity, type ThreadView } from '@qn/codex-client'
+import { getLocale, isActiveThread, projectPathKey, sessionDisplayStatus, stripUserAttachmentNotes, t, threadActivityFromStatus, type ThreadActivity, type ThreadView } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
 import { DEFAULT_AGENT } from './agents'
 
@@ -72,7 +72,7 @@ export function threadKey(agent: AgentKind, id: string): string {
 }
 
 export function isThreadInProgress(thread: ThreadSummary, view?: ThreadView): boolean {
-  return isActiveThread(sessionStatus(view, thread.activity))
+  return isActiveThread(sessionDisplayStatus(view, thread.activity))
 }
 
 /** 临时将活动项提到前面，两组内部沿用当前顺序。 */

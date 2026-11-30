@@ -91,6 +91,23 @@ describe('MobileCodexTransport', () => {
     expect(seen).toEqual([11, 12, 5, 13])
     expect(transport.getLastSeq()).toBe(13)
   })
+
+  it('任务快照覆盖暂存的旧通知，随后到达的新通知仍生效', () => {
+    const transport = new MobileCodexTransport('local', vi.fn(async () => null), 'claude')
+    const seen: Array<number | null> = []
+    transport.onMessage((_msg, seq) => seen.push(seq))
+    const update = { method: 'qingcode/backgroundTasks/updated', params: { threadId: 't', tasks: [] } }
+    const base = { targetId: 'local', agent: 'claude' }
+    void transport.beginReplay(true)
+    transport.handleRecv({ ...base, seq: 2, msg: update })
+    transport.handleRecv({ ...base, seq: 4, msg: update })
+    transport.handleRecv({ ...base, seq: null, backgroundTaskSeq: 3,
+      msg: { method: 'qingcode/backgroundTasks/snapshot', params: { threads: [] } } })
+    transport.completeReplay(3)
+    expect(seen).toEqual([null, 4])
+    expect(transport.getLastSeq()).toBe(4)
+  })
+
   it('send 转发消息、handleRecv 只投递本目标并推进 lastSeq', () => {
     const send = vi.fn(async (_msg: unknown) => null)
     const transport = new MobileCodexTransport('local', send)

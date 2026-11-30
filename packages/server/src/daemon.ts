@@ -229,6 +229,8 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
         }
         cursor = page.next ?? (host.lastSeq > page.lastSeq ? { sinceSeq: page.lastSeq } : null)
       }
+      const snapshot = host.backgroundTaskSnapshot?.()
+      if (snapshot) session.conn.send({ t: 'codex.recv', seq: null, msg: snapshot, agent, replay: true })
       session.attached.add(agent)
       sendOk(session, id, { lastSeq: host.lastSeq, truncated, accessModes: AGENT_CAPABILITIES[agent].accessModes })
     } finally {
@@ -381,6 +383,8 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
             ...page,
             events: session.origin === 'ipc' ? page.events : page.events.filter(({ msg }) => isRemoteAgentEvent(msg)),
             accessModes: AGENT_CAPABILITIES[agent].accessModes,
+            ...(p.throughSeq === undefined && hosts[agent].backgroundTaskSnapshot
+              ? { backgroundTaskSnapshot: hosts[agent].backgroundTaskSnapshot() } : {}),
           })
         }
         case 'codex.status':
