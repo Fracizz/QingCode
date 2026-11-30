@@ -358,6 +358,8 @@ export function turnMeta(
 
 /** 条目所属轮次已有结果：优先按 turnId 判断，缺 turnId 时按条目归属判断。 */
 export function finishedTurn(thread: ThreadView, turnId: string, itemId: string): boolean {
+  const tail = thread.turns?.at(-1)
+  if (tail && turnId && tail.id === turnId) return tail.outcome !== undefined
   return thread.turns?.some((turn) => turn.outcome !== undefined &&
     (turnId ? turn.id === turnId : turn.itemIds.includes(itemId))) ?? false
 }
@@ -369,8 +371,10 @@ export function upsertTurnMeta(
 ): ThreadView {
   if (!turnId) return thread
   const turns = thread.turns ?? []
-  const index = turns.findIndex((turn) => turn.id === turnId)
+  const tail = turns.length - 1
+  const index = turns[tail]?.id === turnId ? tail : turns.findIndex((turn) => turn.id === turnId)
   const existing = turns[index]
+  if (existing && !patch.record && patch.itemIds?.length === 1 && existing.itemIds.at(-1) === patch.itemIds[0]) return thread
   const meta = turnMeta(existing, turnId, patch)
   if (meta === existing) return thread
   const next = turns.slice()

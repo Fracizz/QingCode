@@ -110,6 +110,7 @@ export class PiHost extends JsonRpcAgentHost {
   private pi: PiExecutable | null = null
   private configuredPath: string | undefined
   private readonly sessions = new Map<string, PiSession>()
+  private readonly rpcProcesses = new Set<PiRpcProcess>()
   private readonly metas = new Map<string, PiSessionMeta>()
   private readonly historyPages = new HistoryPageCache()
   private readonly idleTimeoutMs: number
@@ -193,7 +194,14 @@ export class PiHost extends JsonRpcAgentHost {
       if (session.idleTimer) clearTimeout(session.idleTimer)
       this.closeRpc(session)
     }
+    for (const rpc of this.rpcProcesses) rpc.close()
     this.sessions.clear()
+  }
+
+  protected override async stopAgentForRestart(): Promise<void> {
+    this.opened = false
+    await Promise.all([this.models.stopForRestart(), ...[...this.rpcProcesses].map((rpc) => rpc.forceClose())])
+    this.closeAgent()
   }
 
   private async dispatch(msg: RpcRecord): Promise<void> {
@@ -904,6 +912,7 @@ export class PiHost extends JsonRpcAgentHost {
   }
 
   private async ensureRpc(session: PiSession): Promise<PiRpcProcess> {
+    if (this.isClosed) throw new AgentHostError('agent_unavailable', 'Agent 已退出')
     if (session.starting) return session.starting
     const current = session.rpc
     if (current?.running) return current
@@ -933,7 +942,11 @@ export class PiHost extends JsonRpcAgentHost {
       this.onPiEvent(session, event)
     })
     rpc.onDialog((record) => this.onPiDialog(session, rpc, record))
-    rpc.onExit((info) => this.onRpcExit(session, rpc, info))
+    this.rpcProcesses.add(rpc)
+    rpc.onExit((info) => {
+      this.rpcProcesses.delete(rpc)
+      if (this.opened) this.onRpcExit(session, rpc, info)
+    })
     try {
       rpc.start()
       // 会话文件被移走或切换被扩展取消时，禁止把新进程当作原会话使用。

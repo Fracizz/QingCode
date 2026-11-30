@@ -9,6 +9,7 @@ import type {
   SettingsTheme,
 } from '../../shared/backendApi'
 import { DEFAULT_FONT_SIZES, FONT_SIZES_VERSION, resolveFontSizes, sanitizeFontSizes } from '../../shared/fontSizes'
+import { DEFAULT_FONT_FAMILIES, sanitizeFontFamilies } from '../../shared/fontFamilies'
 import { DEFAULT_SESSION_PREVIEW_COUNT, isAutoArchiveDays, isSessionPreviewCount } from '../../shared/backendApi'
 import { readDefaultAgents, sanitizeDefaultAgentsPatch } from '../../shared/defaultAgents'
 
@@ -51,6 +52,7 @@ export function defaultAppSettings(): AppSettings {
       density: 'comfortable',
       theme: 'dark',
       ...DEFAULT_FONT_SIZES,
+      ...DEFAULT_FONT_FAMILIES,
       fontSizesVersion: FONT_SIZES_VERSION,
     },
     agents: {},
@@ -125,6 +127,8 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
       theme: isSettingsTheme(general.theme) ? general.theme : defaults.general.theme,
       globalAccessModes: readGlobalAccessModes(general.globalAccessModes, general.globalAccessMode) ?? defaults.general.globalAccessModes,
       ...resolveFontSizes(general),
+      ...DEFAULT_FONT_FAMILIES,
+      ...sanitizeFontFamilies(general),
       ...hiddenModelsField(sanitizeHiddenModels(general.hiddenModels)),
     },
     agents,
@@ -142,7 +146,10 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
   const root = isRecord(raw) ? raw : {}
   const patch: AppSettingsPatch = {}
   const general = isRecord(root.general) ? root.general : {}
-  const nextGeneral: NonNullable<AppSettingsPatch['general']> = sanitizeFontSizes(general)
+  const nextGeneral: NonNullable<AppSettingsPatch['general']> = {
+    ...sanitizeFontSizes(general),
+    ...sanitizeFontFamilies(general),
+  }
   if (isSettingsSendKey(general.sendKey)) nextGeneral.sendKey = general.sendKey
   if (typeof general.autoConnectLast === 'boolean') nextGeneral.autoConnectLast = general.autoConnectLast
   if (isAutoArchiveDays(general.autoArchiveDays)) nextGeneral.autoArchiveDays = general.autoArchiveDays

@@ -73,6 +73,24 @@ describe('seq 与回放解析', () => {
 })
 
 describe('MobileCodexTransport', () => {
+  it('重连时先应用定向回放，再应用重叠的实时事件；保留旧序号的未决审批', () => {
+    const transport = new MobileCodexTransport('local', async () => null)
+    const seen: Array<number | null> = []
+    transport.onMessage((_msg, seq) => seen.push(seq))
+    const receive = (seq: number, replay = false) =>
+      transport.handleRecv({ targetId: 'local', seq, replay, msg: { method: 'event' } })
+    transport.setLastSeq(10)
+    transport.beginReplay(true)
+    receive(12)
+    receive(13)
+    expect(transport.getLastSeq()).toBe(10)
+    receive(11, true)
+    receive(12, true)
+    receive(5, true)
+    transport.completeReplay()
+    expect(seen).toEqual([11, 12, 5, 13])
+    expect(transport.getLastSeq()).toBe(13)
+  })
   it('send 转发消息、handleRecv 只投递本目标并推进 lastSeq', () => {
     const send = vi.fn(async (_msg: unknown) => null)
     const transport = new MobileCodexTransport('local', send)

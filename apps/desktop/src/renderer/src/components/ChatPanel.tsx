@@ -1,10 +1,10 @@
-import { memo, useMemo, useState } from 'react'
+import { memo, useMemo, useRef, useState } from 'react'
 import { ArrowDown, Folder, ImagePlus, Monitor, Server } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import type { CodexRpcLike, ItemView, ThreadView } from '@qn/codex-client'
 import { AGENT_CAPABILITIES, availablePromptSuggestion, branchPoint, collectSubagents, DRAFT_THREAD_ID,
   interruptedTurnUserId, latestStoppedEntryKey, sessionAccessOptions, t, translateMessage,
-  canReviseMessage, revisionNote, turnOpeningMessages, turnSteerBlock } from '@qn/codex-client'
+  canReviseMessage, changedStreamingReply, revisionNote, turnOpeningMessages, turnSteerBlock } from '@qn/codex-client'
 import { sideChatExcerpt } from '../lib/annotations'
 import { agentLabel, sessionKey } from '../lib/agents'
 import { getAccessMode } from '../features/access/accessModel'
@@ -47,6 +47,7 @@ import { useChatHistory } from './useChatHistory'
 import { useQueuedMessageEdit } from './useQueuedMessageEdit'
 
 const noItems: ItemView[] = []
+const noTurnOpeners = new Map<string, string>()
 
 const ChatSubagents = memo(function ChatSubagents({ sessionId, threadId, items, rpc }: {
   sessionId: string
@@ -135,7 +136,8 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
   const messageChat = currentTargetId && currentThreadId
     ? { targetId: currentTargetId, agent: currentAgent, threadId: currentThreadId } : null
   // 回滚与分支重发只能从开启一轮的消息开始。
-  const turnOpeners = useMemo(() => turnOpeningMessages(view), [view?.items, view?.turns])
+  const running = view?.status === 'running'
+  const turnOpeners = useMemo(() => running ? noTurnOpeners : turnOpeningMessages(view), [running, view?.items, view?.turns])
   const interruptedUserId = interruptedTurnUserId(view)
   // 整个会话的第一条消息重发时开新会话，说明文字不同；只对它算一次，避免逐条扫描历史。
   const startingMessage = useMemo(() => {
@@ -144,14 +146,22 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
   }, [turnOpeners, view?.historyCursor, interruptedUserId])
   const [rewinding,setRewinding] = useState<{ key: string | null; turnId: string } | null>(null)
   const approvals = useCodex(currentThreadApprovals)
-  const running = view?.status === 'running'
   const activeItems = running ? view.turns?.find((turn) => turn.id === view.activeTurnId)?.itemIds : undefined
   const compacting = compactionStarting || items.some((item) => item.kind === 'other' &&
     item.type === 'contextCompaction' && item.status === 'inProgress' && activeItems?.includes(item.id))
   const streamingId = streamingReplyId(view)
   const interrupted = !running && view?.activity === 'interrupted'
-  const flow = useMemo(() => groupTurns(items, view?.turns, running),
-    [items, view?.turns, running])
+  const previousFlow = useRef<{ items: ItemView[]; turns: ThreadView['turns']; running: boolean; entries: ReturnType<typeof groupTurns> }>(undefined)
+  const flow = useMemo(() => {
+    const previous = previousFlow.current
+    const tail = running && previous?.running && previous.turns === view?.turns ? changedStreamingReply(items, previous.items) : undefined
+    const last = previous?.entries.at(-1)
+    const entries = tail && last?.kind === 'item' && last.key === tail.id
+      ? [...previous!.entries.slice(0, -1), { ...last, item: tail }]
+      : groupTurns(items, view?.turns, running)
+    previousFlow.current = { items, turns: view?.turns, running, entries }
+    return entries
+  }, [items, view?.turns, running])
   const { scrollRef, contentRef, pinned, firstVisible, visibleFlow, historyLoading, historyError,
     jumpToTurn, showEarlier, onScroll, scrollToBottom } = useChatHistory({
     flow, chatKey, currentTargetId, currentAgent, currentThreadId, historyCursor: view?.historyCursor,

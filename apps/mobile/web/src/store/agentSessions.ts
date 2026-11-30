@@ -93,12 +93,23 @@ export function createAgentSessions({
     }
   }
 
-  const attachSession = (conn: Connection, session: AgentSession, sinceSeq: number) =>
-    serverRpc<unknown>(conn, {
-      targetId: session.targetId,
-      method: 'codex.attach',
-      params: { agent: session.agent, sinceSeq },
-    })
+  const attachSession = async (conn: Connection, session: AgentSession, sinceSeq: number) => {
+    const ready = session.transport.beginReplay()
+    try {
+      const result = await serverRpc<unknown>(conn, {
+        targetId: session.targetId,
+        method: 'codex.attach',
+        params: { agent: session.agent, sinceSeq },
+      })
+      if (!isRecord(result) || result.isolatedReplay !== true) session.transport.completeReplay()
+      else if (!(await ready)) throw new Error(t('事件连接已断开'))
+      return result
+    } catch (error) {
+      // 下次重连仍从已应用的回放游标继续，别把暂存的实时帧推进到游标里。
+      session.transport.cancelReplay(ready)
+      throw error
+    }
+  }
 
   const attachExisting = async (conn: Connection, targetId: string, agent: AgentKind, epoch: number): Promise<AgentSession | null> => {
     const status = await serverRpc<unknown>(conn, { targetId, method: 'codex.status', params: { agent } })
@@ -181,6 +192,7 @@ export function createAgentSessions({
         return false
       }
       const session = sessionFor(targetId, agent)
+      const isCurrent = () => epoch === connection().desktopEpoch && get().sessions[key]?.restartEpoch === session.restartEpoch
       patchSession(key, (value) => ({ ...value, opening: true, openError: null, openErrorCode: undefined }), session)
       const task = (async () => {
         try {
@@ -190,7 +202,7 @@ export function createAgentSessions({
             method: 'codex.open',
             params: { agent },
           })
-          if (epoch !== connection().desktopEpoch) return false
+          if (!isCurrent()) return false
           const hostSeq = openSeq(opened)
           const seen = session.transport.getLastSeq()
           const reset = seen !== null && hostSeq !== null && hostSeq < seen
@@ -211,8 +223,9 @@ export function createAgentSessions({
             truncated ||= info.truncated
           } catch (err) {
             if (!['unknown_method', 'method_not_found', '-32601'].includes(errorCode(err))) throw err
+            session.transport.completeReplay()
           }
-          if (epoch !== connection().desktopEpoch) return false
+          if (!isCurrent()) return false
           session.transport.setLastSeq(lastSeq)
           patchSession(key, (value) => ({
             ...value,
@@ -230,7 +243,7 @@ export function createAgentSessions({
           void get().loadModels(targetId, agent, true)
           return true
         } catch (err) {
-          if (epoch !== connection().desktopEpoch) return false
+          if (!isCurrent()) return false
           connection().markRepairError(conn, epoch, err)
           patchSession(key, (value) => ({
             ...value,
@@ -315,7 +328,7 @@ export function createAgentSessions({
           const selected = get().selectedThreadId
           // 断线期间可能错过 turn/completed：正在看的会话仍显示运行中时也重新读取，避免卡在运行中。
           const selectedView = selected ? get().sessions[session.key]?.state.threads[selected] : undefined
-          if ((session.linkInterrupted || restarted || info.truncated || selectedView?.status === 'running')
+          if ((session.linkInterrupted || restarted || info.truncated || session.transport.consumeReplayOverflow() || selectedView?.status === 'running')
             && selected && showsConversation(session)) threadIds.add(selected)
           // attach 的 HTTP 回包可能早于事件流；用当前会话状态判断队列能否继续。
           await Promise.all([...threadIds].map(async (threadId) => {

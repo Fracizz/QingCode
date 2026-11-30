@@ -2,6 +2,7 @@ import { t, type MobileRpcMethod } from '@qn/codex-client'
 import { unwrapRpcResult, type Gateway, type StreamMessageHandler } from './client'
 import { normalizeFingerprint } from './link'
 import { NativeRequestError } from './native'
+import { isRecord, makeId } from './state'
 import type { AgentKind, Connection, ProbeResult } from './types'
 
 export const browserBuild = import.meta.env.MODE === 'browser'
@@ -9,12 +10,12 @@ export const browserBuild = import.meta.env.MODE === 'browser'
 const STORAGE_PREFIX = 'qn-mobile-browser:'
 const REQUEST_TIMEOUT = 40_000
 const OPEN_TIMEOUT = 15_000
-const MAX_EVENT_LENGTH = 16 * 1024 * 1024
+const MAX_EVENT_LENGTH = 16 * 1024 * 1024 + 1024
 const MAX_KEEPALIVE_BODY = 16 * 1024
 
 type BrowserSession = { id: string; desktopName: string; version: string; fingerprint: string; createdAt: number }
 type Stream = { controller: AbortController; body: ReadableStream<Uint8Array>; started: boolean }
-type WebRequest = { method?: string; body?: unknown; deviceId?: string; keepalive?: boolean }
+type WebRequest = { method?: string; body?: unknown; deviceId?: string; keepalive?: boolean; eventClient?: string }
 
 export class BrowserPairLockedError extends NativeRequestError {
   constructor(readonly retryAfterSeconds: number) {
@@ -39,6 +40,8 @@ function readSession(value: BrowserSession): BrowserSession {
 export class BrowserGateway implements Gateway {
   private readonly listeners = new Set<StreamMessageHandler>()
   private readonly streams = new Map<string, Stream>()
+  // 同一配对设备可能在多个标签页同时打开。
+  private readonly eventClient = makeId()
   private nextStream = 0
 
   readonly browser: NonNullable<Gateway['browser']> = {
@@ -86,6 +89,7 @@ export class BrowserGateway implements Gateway {
     return this.json<T>('rpc', {
       method: 'POST', body: { method, params, ...(agent ? { agent } : {}) }, deviceId: conn.id, timeoutMs,
       keepalive: method === 'mobile.queue.put',
+      ...(method === 'server.req' && isRecord(params) && params.method === 'codex.attach' ? { eventClient: this.eventClient } : {}),
     })
   }
 
@@ -93,7 +97,7 @@ export class BrowserGateway implements Gateway {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), OPEN_TIMEOUT)
     try {
-      const response = await this.request('events', { deviceId: conn.id, signal: controller.signal })
+      const response = await this.request('events', { deviceId: conn.id, eventClient: this.eventClient, signal: controller.signal })
       if (!response.ok) await this.readJson(response)
       if (!response.body || !response.headers.get('Content-Type')?.startsWith('application/x-ndjson')) {
         throw new NativeRequestError(t('事件流建立失败'), 'events')
@@ -144,6 +148,7 @@ export class BrowserGateway implements Gateway {
   private request(path: string, options: WebRequest & { signal: AbortSignal }): Promise<Response> {
     const headers: Record<string, string> = { Accept: path === 'events' ? 'application/x-ndjson' : 'application/json' }
     if (options.deviceId) headers['X-QingCode-Device'] = options.deviceId
+    if (options.eventClient) headers['X-QingCode-Event-Client'] = options.eventClient
     const body = options.body === undefined ? undefined : JSON.stringify(options.body)
     if (body !== undefined) headers['Content-Type'] = 'application/json'
     // 让离开页面时的小消息继续交给电脑。图片不占用浏览器共用的 keepalive 配额。

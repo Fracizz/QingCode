@@ -14,10 +14,12 @@ export function SettingRow({
   title,
   description,
   children,
+  controlClassName,
 }: {
   title: string
   description?: ReactNode
   children: ReactNode
+  controlClassName?: string
 }) {
   return (
     <div className="flex flex-col gap-2 border-b border-qn-card-divider py-3 last:border-b-0 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
@@ -25,7 +27,7 @@ export function SettingRow({
         <div className="text-ui-md font-medium text-qn-text">{title}</div>
         {description && <p className="mt-1 text-ui-sm leading-5 text-qn-muted">{description}</p>}
       </div>
-      <div className="w-full shrink-0 sm:w-[17rem]">{children}</div>
+      <div className={cn('w-full shrink-0 sm:w-[17rem]', controlClassName)}>{children}</div>
     </div>
   )
 }

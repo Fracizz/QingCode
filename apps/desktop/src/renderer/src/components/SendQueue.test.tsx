@@ -6,6 +6,7 @@ import { appendImageNote } from '@qn/codex-client'
 import { subscribeOpen } from '../features/workspace/openers'
 import { pendingSendKey, useCodex } from '../store/codex'
 import { SendQueue, newThreadActions } from './SendQueue'
+import { SharedTooltip } from './SharedTooltip'
 
 vi.mock('./ui', async (importOriginal) => ({
   ...await importOriginal<typeof import('./ui')>(),
@@ -35,7 +36,9 @@ it('排队消息用带标签的缩略图打开图片预览，用图标查看附�
       { type: 'mention', name: 'note#1.txt', path: notePath },
       { type: 'image', url: secondImage },
       { type: 'skill', name: 'review', path: '.codex/skills/review/SKILL.md' },
-    ] }, { id: 2, text: '', overrides: {}, input: [{ type: 'image', url: image }] }],
+    ] }, { id: 2, text: '', overrides: {}, input: [{ type: 'image', url: image }] },
+    { id: 3, text: '/compact', overrides: {}, input: [], compact: true },
+    { id: 4, text: '/compact', overrides: {}, input: [{ type: 'text', text: '/compact', text_elements: [] }] }],
   } })
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
@@ -48,17 +51,29 @@ it('排队消息用带标签的缩略图打开图片预览，用图标查看附�
     close: { configurable: true, value: close },
   })
   try {
-    await act(() => root.render(<SendQueue {...chat} running onEdit={() => false} />))
-    const [row, imageOnly] = Array.from(host.querySelectorAll('li'))
-    const thumbnail = row!.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!
+    await act(() => root.render(<><SharedTooltip /><SendQueue {...chat} running onEdit={() => false} /></>))
+    const [row, imageOnly, command, plain] = Array.from(host.querySelectorAll('li'))
+    const thumbnail = row!.querySelector<HTMLButtonElement>('[aria-label="查看图片 1"]')!
+    const secondThumbnail = row!.querySelector<HTMLButtonElement>('[aria-label="查看图片 2"]')!
     const preview = row?.querySelector<HTMLSpanElement>('span.truncate')
     expect(preview?.textContent).toBe(body)
     expect(preview?.dataset.qnTip).toBe(body)
     expect(thumbnail.textContent).toBe('图片 1')
     expect(thumbnail.querySelector('img')?.getAttribute('src')).toBe(image)
+    expect(thumbnail.hasAttribute('title')).toBe(false)
+    expect(secondThumbnail.textContent).toBe('图片 2')
+    expect(row!.textContent).not.toContain('附图编号')
     expect(imageOnly?.querySelector('button[aria-haspopup="dialog"]')).not.toBeNull()
     expect(imageOnly?.textContent).not.toContain('附件或技能')
+    expect(command!.querySelector('code.qn-inline-code')?.textContent).toBe('/compact')
+    expect(command!.textContent).toContain('压缩对话')
+    expect(command!.querySelectorAll('button')).toHaveLength(1)
+    expect(plain!.querySelector('code')).toBeNull()
 
+    await act(() => thumbnail.focus())
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('图片 1 · [image.png]')
+    await act(() => secondThumbnail.focus())
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('图片 2 · [image-2.png]')
     await act(() => thumbnail.click())
     expect(showModal).toHaveBeenCalledOnce()
     const dialog = row!.querySelector('dialog[open]')!

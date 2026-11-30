@@ -26,7 +26,7 @@ export interface TargetLink {
 export interface LinkHooks {
   onState(state: TargetState, detail?: string): void
   onEvent(name: string, payload: unknown): void
-  onCodexRecv(seq: number | null, msg: unknown, agent: AgentKind): void
+  onCodexRecv(seq: number | null, msg: unknown, agent: AgentKind, replay?: boolean): void
   onClose(err?: Error): void
 }
 

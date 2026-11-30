@@ -1,4 +1,5 @@
 import type { ServerNotification } from './codex-types'
+import { asRecord } from './conversationPayload'
 
 /** 流式增量合并写入 store 的间隔：约 20 帧/秒，文字仍连贯，渲染次数降一个数量级。 */
 export const STREAM_FLUSH_MS = 50
@@ -6,6 +7,35 @@ export const STREAM_FLUSH_MS = 50
 /** 只有纯追加的流式增量（文本、命令输出等）可以延后合并；状态类通知会触发副作用，必须立即应用。 */
 export function isStreamDelta(notification: Pick<ServerNotification, 'method'>): boolean {
   return /(?:\/delta|Delta)$/.test(notification.method)
+}
+
+const CONCATENATED_DELTAS = new Set<string>([
+  'item/agentMessage/delta', 'item/commandExecution/outputDelta', 'item/fileChange/outputDelta',
+])
+
+/** 相邻纯追加事件合成一次 reducer 更新，交错条目、轮次和带分段语义的推理增量保留原顺序。 */
+function coalesceDeltas(notifications: ServerNotification[]): ServerNotification[] {
+  const merged: ServerNotification[] = []
+  let combined: Record<string, unknown> | undefined
+  for (const notification of notifications) {
+    const last = merged.at(-1)
+    const params = asRecord(notification.params)
+    const previous = asRecord(last?.params)
+    if (last && previous && params && typeof params.delta === 'string' && typeof previous.delta === 'string' &&
+        last.method === notification.method && CONCATENATED_DELTAS.has(last.method) &&
+        typeof params.threadId === 'string' && typeof params.itemId === 'string' &&
+        previous.threadId === params.threadId && previous.itemId === params.itemId && previous.turnId === params.turnId) {
+      if (!combined) {
+        combined = { ...previous }
+        merged[merged.length - 1] = { ...last, params: combined } as ServerNotification
+      }
+      combined.delta = (combined.delta as string) + params.delta
+    } else {
+      combined = undefined
+      merged.push(notification)
+    }
+  }
+  return merged
 }
 
 /**
@@ -23,7 +53,7 @@ export function createDeltaBuffer(
     const list = buffered.get(key)
     if (!list) return
     buffered.delete(key)
-    apply(key, list)
+    apply(key, list.length === 1 ? list : coalesceDeltas(list))
   }
 
   const flushAll = (): void => {

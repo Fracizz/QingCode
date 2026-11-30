@@ -1,24 +1,25 @@
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { browserBuild } from './browserGateway'
 import { useCalmWarning } from './calmWarning'
 import { callDevice } from './client'
 import { AppUpdateDialog } from './components/AppUpdateDialog'
-import { ChatPage } from './components/ChatPage'
 import { ConnectionFormPage, ConnectionsPage } from './components/ConnectionPages'
 import { CredentialDialog, DirectoryDialog } from './components/Dialogs'
-import { FileViewer } from './components/FileViewer'
-import { ProjectsPage } from './components/ProjectsPage'
-import { TargetsPage } from './components/TargetsPage'
 import { Toaster } from './components/Toaster'
-import { ThreadsPage } from './components/ThreadsPage'
-import { UsageHome } from './components/UsagePage'
 import { WorkspaceHome, WorkspaceNav } from './components/WorkspaceHome'
-import { Note } from './components/ui'
+import { Loading, Note } from './components/ui'
 import { parsePairingLink } from './link'
 import { useMobileAppearance } from './mobilePreferences'
 import { getWindowNativePort } from './native'
 import { useApp } from './store'
 import { closeTopSheet, startWorkspaceObserver, useWorkspace } from './workspace'
+
+const ChatPage = lazy(() => import('./components/ChatPage').then(({ ChatPage }) => ({ default: ChatPage })))
+const FileViewer = lazy(() => import('./components/FileViewer').then(({ FileViewer }) => ({ default: FileViewer })))
+const ProjectsPage = lazy(() => import('./components/ProjectsPage').then(({ ProjectsPage }) => ({ default: ProjectsPage })))
+const TargetsPage = lazy(() => import('./components/TargetsPage').then(({ TargetsPage }) => ({ default: TargetsPage })))
+const ThreadsPage = lazy(() => import('./components/ThreadsPage').then(({ ThreadsPage }) => ({ default: ThreadsPage })))
+const UsageHome = lazy(() => import('./components/UsagePage').then(({ UsageHome }) => ({ default: UsageHome })))
 
 const PAGE_DEPTH: Record<string, number> = { workspace: 0, connections: 0, form: 1, targets: 1, projects: 2, threads: 3, chat: 4 }
 type PageMotion = 'none' | 'forward' | 'back' | 'tab'
@@ -50,6 +51,7 @@ export function App() {
   const pageRef = useRef<HTMLDivElement>(null)
   const [pairLink, setPairLink] = useState<string | null>(null)
   const eventsConnected = useApp((s) => s.eventsConnected)
+  const fileViewerOpen = useApp((s) => s.viewer !== null)
   const rawConnectionWarning = useApp((s) => s.activeId && !s.needsRepair[s.activeId] ? s.eventsError : null)
   // 记录当前电脑本次是否连上过：连上过的短暂失联延迟提示，从未连上则立即提示。
   const [connectedDesktop, setConnectedDesktop] = useState<string | null>(null)
@@ -124,19 +126,21 @@ export function App() {
         </div>
       )}
       <div key={pageKey} ref={pageRef} className="qn-page" data-motion={nav.key === pageKey ? nav.motion : 'none'}>
-        {showConnections && <ConnectionsPage />}
-        {workspace && !showConnections && (tab === 'usage' ? <UsageHome /> : <WorkspaceHome />)}
-        {page === 'form' && <ConnectionFormPage />}
-        {page === 'targets' && <TargetsPage />}
-        {page === 'projects' && <ProjectsPage />}
-        {page === 'threads' && <ThreadsPage />}
-        {page === 'chat' && <ChatPage />}
+        <Suspense fallback={<div className="qn-body"><Loading /></div>}>
+          {showConnections && <ConnectionsPage />}
+          {workspace && !showConnections && (tab === 'usage' ? <UsageHome /> : <WorkspaceHome />)}
+          {page === 'form' && <ConnectionFormPage />}
+          {page === 'targets' && <TargetsPage />}
+          {page === 'projects' && <ProjectsPage />}
+          {page === 'threads' && <ThreadsPage />}
+          {page === 'chat' && <ChatPage />}
+        </Suspense>
       </div>
       {showWorkspaceNav && <WorkspaceNav onScrollTop={() => pageRef.current?.querySelector('main.qn-scroll')?.scrollTo({ top: 0 })} />}
       {!browserLogin && <>
         <CredentialDialog />
         <DirectoryDialog />
-        <FileViewer />
+        {fileViewerOpen && <Suspense fallback={null}><FileViewer /></Suspense>}
       </>}
       <Toaster />
       <AppUpdateDialog ready={!booting} />

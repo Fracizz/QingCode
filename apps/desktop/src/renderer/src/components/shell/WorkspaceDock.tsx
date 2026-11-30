@@ -97,14 +97,13 @@ export function WorkspaceDock() {
             label={t('调整工具栏宽度')}
             className="absolute inset-y-0 -left-1 z-10"
           />
-          <div className="flex h-9 shrink-0 items-center gap-1 border-b border-qn-border px-2">
+          <div className="qn-toolbar flex h-9 shrink-0 items-center gap-1 border-b border-qn-border bg-qn-sidebar px-2">
             {DOCK_TOOLS.map((item) => (
               <IconButton
                 key={item.id}
                 label={t('{label}（{hint}）', { label: item.label, hint: item.hint })}
                 aria-pressed={item.id === tool}
                 onClick={() => useDock.getState().toggleTool(item.id)}
-                className={item.id === tool ? 'bg-qn-active text-qn-text' : undefined}
               >
                 {item.icon}
               </IconButton>
@@ -128,16 +127,17 @@ export function ProjectFilesView({ onQuickOpen }: { onQuickOpen: () => void }) {
   const tool = useDock((s) => s.fileTool)
   const width = useDock((s) => s.toolWidth)
   if ('reason' in scope) return <div className="m-auto text-ui-md text-qn-muted">{scope.reason}</div>
+  const actionClass = 'qn-press rounded-lg px-3 py-1.5 text-ui leading-5 text-qn-muted hover:text-qn-text'
   return (
     <main aria-label={t('项目文件')} className="flex min-h-0 min-w-0 flex-1">
       <aside className="relative flex min-h-0 max-w-[45%] flex-col border-r border-qn-border bg-qn-sidebar" style={{ width }}>
-        <div className="flex flex-wrap items-center gap-1 border-b border-qn-border p-1.5 text-ui-sm">
-          <button type="button" className="qn-button-subtle aria-pressed:bg-qn-active" aria-pressed={tool === 'explorer'}
+        <div className="qn-toolbar flex flex-wrap items-center gap-1 border-b border-qn-border bg-qn-sidebar p-1.5 text-ui-sm">
+          <button type="button" className={actionClass} aria-pressed={tool === 'explorer'}
             onClick={() => useDock.getState().toggleTool('explorer')}>{t('目录')}</button>
           <Tip label="Ctrl+P">
-            <button type="button" className="qn-button-subtle" onClick={onQuickOpen} aria-keyshortcuts="Control+p">{t('找文件')}</button>
+            <button type="button" className={actionClass} onClick={onQuickOpen} aria-keyshortcuts="Control+p">{t('找文件')}</button>
           </Tip>
-          <button type="button" className="qn-button-subtle aria-pressed:bg-qn-active" aria-pressed={tool === 'search'}
+          <button type="button" className={actionClass} aria-pressed={tool === 'search'}
             onClick={() => useDock.getState().toggleTool('search')}>{t('搜内容')}</button>
         </div>
         <ToolBody tool={tool} primary />

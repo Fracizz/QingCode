@@ -52,7 +52,7 @@ describe('SDKSessionInfo → Thread 元数据', () => {
   it('thread/list 响应按 lastModified 降序，且不含无 id 的条目', () => {
     const response = threadListResponse(
       [
-        { sessionId: 'a', summary: 'A', lastModified: 1_000 },
+        { sessionId: 'a', summary: 'A', lastModified: 2_000, createdAt: 1_000 },
         { sessionId: 'b', summary: 'B', lastModified: 3_000 },
         { summary: '无 id', lastModified: 4_000 },
       ].map((info) => sessionInfoToMeta(info, '/fallback')),
@@ -60,6 +60,7 @@ describe('SDKSessionInfo → Thread 元数据', () => {
     expect(response.nextCursor).toBeNull()
     const data = response.data as Json[]
     expect(data.map((thread) => thread.id)).toEqual(['b', 'a'])
+    expect(data).toMatchObject([{ createdAt: 0, updatedAt: 3 }, { createdAt: 1, updatedAt: 2 }])
     expect(data[0]?.cwd).toBe('/fallback')
     expect(data[0]?.status).toEqual({ type: 'idle' })
     expect(data[0]?.turns).toEqual([])

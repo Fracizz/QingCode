@@ -70,7 +70,7 @@ function UnifiedDiffBody({
     )
   }
   return (
-    <div className="qn-scroll min-h-0 flex-1 overflow-auto bg-qn-code font-mono text-[length:var(--qn-editor-font-size,13px)] leading-[1.6]">
+    <div className="qn-scroll min-h-0 flex-1 overflow-auto bg-qn-code font-[family-name:var(--qn-editor-font-family,var(--font-mono))] text-[length:var(--qn-editor-font-size,13px)] leading-[1.6]">
       {rows.length === 0 ? (
         <EmptyState>{t('没有改动 · {path}', { path })}</EmptyState>
       ) : (

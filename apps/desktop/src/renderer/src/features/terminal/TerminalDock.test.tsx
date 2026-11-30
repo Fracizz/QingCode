@@ -12,7 +12,7 @@ const request = vi.hoisted(() => vi.fn<(targetId: string, method: string, params
 vi.mock('../workspace/serverCall', () => ({ serverCall: request }))
 vi.mock('./terminalSession', async (importOriginal) => ({
   ...await importOriginal<typeof import('./terminalSession')>(),
-  mountTerminalSession: () => ({ setReady() {}, setVisible() {}, setFontSize() {}, dispose() {} }),
+  mountTerminalSession: () => ({ setReady() {}, setVisible() {}, setFont() {}, dispose() {} }),
 }))
 vi.mock('../../lib/cn', () => ({ cn: (...classes: unknown[]) => classes.filter(Boolean).join(' ') }))
 vi.mock('../../components/ui', () => ({
@@ -22,10 +22,9 @@ vi.mock('../../components/ui', () => ({
     label: string; children: ReactNode; disabled?: boolean; onClick?: () => void; 'aria-expanded'?: boolean
   }) => <button aria-label={label} aria-expanded={expanded} disabled={disabled} onClick={onClick}>{children}</button>,
   Spinner: ({ label }: { label: string }) => <p>{label}</p>,
-  Modal: ({ title, footer }: { title: string; footer: ReactNode }) => <div role="dialog" aria-label={title}>{footer}</div>,
 }))
 
-it('打开新终端时保留已有标签并选中新标签，切换面板时接回原标签', async () => {
+it('终端标签支持新建、直接关闭及收起后接回', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const codex = useCodex.getState()
   const targets = useTargets.getState()
@@ -37,12 +36,17 @@ it('打开新终端时保留已有标签并选中新标签，切换面板时接�
     cols: 80, rows: 24, startedAt: 1,
   }
   const tabs = [existing]
-  request.mockImplementation(async (_targetId, method) => {
+  request.mockImplementation(async (_targetId, method, params) => {
     if (method === 'term.list') return { terminals: [...tabs] }
     if (method === 'term.open') {
       const info = { ...existing, termId: `new-${tabs.length}`, shell: '/bin/bash', startedAt: tabs.length + 1 }
       tabs.push(info)
       return info
+    }
+    if (method === 'term.close') {
+      const { termId } = params as { termId: string }
+      const index = tabs.findIndex((tab) => tab.termId === termId)
+      if (index !== -1) tabs.splice(index, 1)
     }
     return {}
   })
@@ -94,20 +98,20 @@ it('打开新终端时保留已有标签并选中新标签，切换面板时接�
     expect(host.querySelector('section')?.style.height).toBe('320px')
 
     await act(() => host.querySelector<HTMLButtonElement>('[aria-label="关闭 bash 3"]')!.click())
-    expect(host.querySelector('[role="dialog"]')).not.toBeNull()
-    const cancel = [...host.querySelectorAll('button')].find((button) => button.textContent === '取消')!
-    await act(() => cancel.click())
     expect(host.querySelector('[role="dialog"]')).toBeNull()
-    expect(request.mock.calls.some(([, method]) => method === 'term.close')).toBe(false)
+    expect(request.mock.calls.filter(([, method]) => method === 'term.close')).toEqual([['host', 'term.close', { termId: 'new-2' }]])
+    expect(host.querySelector('button[data-qn-tip="bash 3"]')).toBeNull()
+    expect(selectedTab()).toBe('sh 1')
 
     await act(() => dock.close())
     // 收起期间，目标上的另一个客户端新增了终端，旧标签也已从 daemon 清理。
     tabs.splice(0, 1, { ...existing, termId: 'external', shell: '/bin/zsh', startedAt: 4 })
     await act(() => dock.toggle())
     expect(request.mock.calls.filter(([, method]) => method === 'term.open')).toHaveLength(2)
+    expect(request.mock.calls.filter(([, method]) => method === 'term.close')).toHaveLength(1)
     expect(host.querySelector('button[data-qn-tip="sh 1"]')).toBeNull()
-    expect(host.querySelector('button[data-qn-tip="zsh 3"]')).not.toBeNull()
-    expect(selectedTab()).toBe('bash 2')
+    expect(host.querySelector('button[data-qn-tip="zsh 2"]')).not.toBeNull()
+    expect(selectedTab()).toBe('bash 1')
   } finally {
     await act(() => root.unmount())
     useCodex.setState(codex, true)

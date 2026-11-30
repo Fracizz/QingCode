@@ -16,6 +16,7 @@ import {
 } from './agentHost'
 import { isRecord } from './agentV2'
 import { SCHEDULE_THREAD_BUSY, SCHEDULE_THREAD_BUSY_MESSAGE } from './agentRpcError'
+import { forceAgentProcess } from './forceAgentProcess'
 import { redact } from './log'
 import { VERSION } from './version'
 
@@ -69,7 +70,7 @@ export function quoteCmdToken(value: string): string {
 }
 
 const INIT_TIMEOUT_MS = 10_000
-const MAX_REPLAY_EVENT_BYTES = MAX_FRAME_BYTES - 128
+const MAX_REPLAY_EVENT_BYTES = MAX_FRAME_BYTES - 512
 /**
  * 一个 daemon 只有一个 codex app-server 子进程；initialize / initialized 由 daemon 自己做，
  * 客户端只见 JSON-RPC 业务消息。
@@ -99,6 +100,7 @@ export class CodexHost extends JsonRpcAgentHost {
 
   protected openAgent(options: AgentOpenOptions): Promise<AgentRuntimeOpen> {
     const open = this.openQueue.then(async () => {
+      if (this.shuttingDown) throw new Error('Agent 已退出')
       const directory = parseAgentConfigDir(options.codexHome, 'CODEX_HOME')
       const executable = typeof options.codexPath === 'string' ? options.codexPath.trim() || undefined : undefined
       if (options.requireSameConfiguration && this.child &&
@@ -176,6 +178,16 @@ export class CodexHost extends JsonRpcAgentHost {
     } catch {
       // 同上。
     }
+  }
+
+  protected override async stopAgentForRestart(): Promise<void> {
+    this.shuttingDown = true
+    const child = this.child
+    if (!child?.pid) return
+    await forceAgentProcess(child, (onExit) => {
+      child.once('exit', onExit)
+      return () => child.removeListener('exit', onExit)
+    }, 'Codex 尚未退出，请稍后重试')
   }
 
   private async replaceChild(child: ChildProcess): Promise<void> {

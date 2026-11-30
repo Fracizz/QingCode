@@ -5,7 +5,7 @@ import { expect, it, vi } from 'vitest'
 import { sessionKey } from '../../lib/agents'
 import * as backend from '../../lib/backend'
 import { backendTransportIo } from '../../lib/codexTransport'
-import { threadKey, type ThreadSummary } from '../../lib/threads'
+import { threadKey, toThreadSummaries, type ThreadSummary } from '../../lib/threads'
 import { useCodex } from '../../store/codex'
 import { useThreadPrefs } from '../../store/threadPrefs'
 import { TooltipProvider } from '../primitives'
@@ -15,21 +15,27 @@ it.each([
   { agent: 'codex', label: 'Codex' },
   { agent: 'claude', label: 'Claude' },
   { agent: 'pi', label: 'pi' },
-] as const)('对话行显示 $label 的图标', async ({ agent, label }) => {
+] as const)('对话行显示 $label 的图标，提示卡显示精确到秒的创建与更新时间', async ({ agent, label }) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  const thread: ThreadSummary = {
-    id: 'thread', title: '拉取代码', preview: '', cwd: '/project', updatedAt: Date.now(), agent,
-  }
+  const createdAt = new Date(2026, 10, 30, 11, 23, 14).getTime()
+  const updatedAt = createdAt + 27_000
+  const [thread] = toThreadSummaries([{ id: 'thread', name: '拉取代码', cwd: '/project', createdAt: createdAt / 1000, updatedAt }], agent)
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
+  const render = (summary: ThreadSummary) => root.render(
+    <TooltipProvider><ThreadRow thread={summary} targetId="local" current={false} onActivate={() => {}} /></TooltipProvider>,
+  )
 
   try {
-    await act(() => root.render(
-      <TooltipProvider>
-        <ThreadRow thread={thread} targetId="local" current={false} onActivate={() => {}} />
-      </TooltipProvider>,
-    ))
+    await act(() => render(thread!))
     expect(host.querySelector(`[data-qn-tip="${label}"] > svg`)).toBeTruthy()
+    await act(() => host.querySelector('button')!.focus())
+    const preview = () => document.querySelector('[role="tooltip"]')?.textContent
+    expect(preview()).toMatch(/创建于 2026.*11:23:14/)
+    expect(preview()).toMatch(/更新于 2026.*11:23:41/)
+    await act(() => render({ ...thread!, createdAt: undefined }))
+    expect(preview()).not.toContain('创建于')
+    expect(preview()).toMatch(/更新于 2026.*11:23:41/)
   } finally {
     await act(() => root.unmount())
     host.remove()

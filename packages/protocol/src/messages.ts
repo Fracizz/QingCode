@@ -43,7 +43,15 @@ export type Res = ResOk | ResErr
 
 export type Evt = { t: 'evt'; name: string; payload: unknown }
 export type CodexSend = { t: 'codex.send'; msg: unknown; agent?: AgentKind }
-export type CodexRecv = { t: 'codex.recv'; seq: number | null; msg: unknown; agent?: AgentKind }
+export type CodexRecv = { t: 'codex.recv'; seq: number | null; msg: unknown; agent?: AgentKind; replay?: true }
+export type AgentReplayCursor = { sinceSeq: number; throughSeq?: number; approvalsAfter?: number }
+export type AgentReplayPage = {
+  events: { seq: number; msg: unknown }[]
+  lastSeq: number
+  truncated: boolean
+  next: AgentReplayCursor | null
+  accessModes: boolean
+}
 export type ErrorMsg = { t: 'error'; code: string | number; message: string }
 
 export type ClientMessage = Hello | Req | CodexSend
@@ -94,9 +102,18 @@ export interface ServerMethods extends WorkspaceMethods, ScheduleMethods, Plugin
     params: { sinceSeq: number; agent?: AgentKind }
     result: { lastSeq: number; truncated: boolean; accessModes?: boolean }
   }
+  /** 网关内部的定向回放。逐页返回，不向 daemon 连接广播历史帧。 */
+  'codex.replay': {
+    params: AgentReplayCursor & { agent?: AgentKind }
+    result: AgentReplayPage
+  }
   'codex.status': {
     params: { agent?: AgentKind }
     result: { running: boolean; pid?: number; activeTurns: number }
+  }
+  'agent.restart': {
+    params: ServerMethods['codex.open']['params'] & { agent: AgentKind }
+    result: Record<string, never>
   }
   'server.shutdown': { params: { whenIdle: true } | void; result: Record<string, never> }
   /** 目标机记录的会话未读状态，电脑和手机共用；变化时广播 evt `thread.unread`。 */
@@ -157,6 +174,7 @@ export function parseServerMessage(x: unknown): ServerMessage | null {
       if (x.seq !== null && !isNumber(x.seq)) return null
       if (!hasOwn(x, 'seq') || !hasOwn(x, 'msg') || !isRecord(x.msg)) return null
       if (hasOwn(x, 'agent') && !isAgentKind(x.agent)) return null
+      if (hasOwn(x, 'replay') && (x.seq === null || x.replay !== true)) return null
       return x as unknown as ServerMessage
     case 'error':
       if (!isErrorMessage(x)) return null

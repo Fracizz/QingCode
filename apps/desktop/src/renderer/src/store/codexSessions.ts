@@ -29,17 +29,19 @@ const AUTO_ARCHIVE_INTERVAL_MS = 60 * 60 * 1000
 const OPEN_RETRY_COOLDOWN_MS = 30_000
 
 export function createCodexSessions({ get, set }: CodexStore, {
-  onNotification, expireSides, flushPending, archiveInactiveLocalThreads,
+  onNotification, expireSides, flushPending, pausePending, archiveInactiveLocalThreads,
 }: {
   onNotification: (session: TargetSession, notification: ServerNotification) => void
   expireSides: (targetId: string, agent: AgentKind, threadId?: string) => void
   flushPending: (chat: ChatAddress) => Promise<void>
+  pausePending: (chat: ChatAddress, message: string) => void
   archiveInactiveLocalThreads: (days: number, isCurrent: () => boolean) => Promise<void>
 }) {
   let subscribed = false
   let offEvents: Array<() => void> = []
 
   const opening = new Map<string, Promise<boolean>>()
+  const restartEpochs = new Map<string, number>()
   const probing = new Map<string, Promise<void>>()
   // 流式增量先缓冲、定时合并成一次 set（见 createDeltaBuffer）；其他通知和任何会话写入前都会先冲刷，保证写入顺序不变。
   const deltas = createDeltaBuffer((key, list) => {
@@ -164,6 +166,7 @@ export function createCodexSessions({ get, set }: CodexStore, {
     if (current?.opened && current.openedConfig?.directory === directory) return true
 
     const session = sessionFor(targetId, agent)
+    const restartEpoch = restartEpochs.get(key)
     patchSession(key, (value) => ({ ...value, opening: true, openError: null }))
 
     const task = (async () => {
@@ -177,6 +180,7 @@ export function createCodexSessions({ get, set }: CodexStore, {
           await useTargets.getState().connect(targetId)
           return open()
         })
+        if (restartEpoch !== restartEpochs.get(key)) return false
         const version =
           typeof (opened as { agentVersion?: unknown })?.agentVersion === 'string'
             ? ((opened as { agentVersion: string }).agentVersion)
@@ -223,10 +227,12 @@ export function createCodexSessions({ get, set }: CodexStore, {
           if (info.truncated) {
             set({ notice: t('{agent} 历史缓冲已裁剪，请重新打开对话加载完整记录', { agent: agentLabel(agent) }) })
           }
-        } catch {
+        } catch (err) {
+          if ((err as { code?: unknown })?.code === 'agent_restarting') throw err
           // 旧版 daemon 没有 attach 时仍能正常对话。
         }
 
+        if (restartEpoch !== restartEpochs.get(key)) return false
         session.transport.setLastSeq(lastSeq)
         patchSession(key, (value) => ({
           ...value,
@@ -251,6 +257,7 @@ export function createCodexSessions({ get, set }: CodexStore, {
         }
         return true
       } catch (err) {
+        if (restartEpoch !== restartEpochs.get(key)) return false
         const message =
           agent === 'codex'
             ? describeCodexOpenError(err, targetId)
@@ -482,19 +489,33 @@ export function createCodexSessions({ get, set }: CodexStore, {
         if (!exitedAgent) return
         const key = sessionKey(payload.targetId, exitedAgent)
         const session = get().sessions[key]
+        const restarting = (payload.payload as { restarting?: unknown } | null)?.restarting === true
+        if (restarting) restartEpochs.set(key, (restartEpochs.get(key) ?? 0) + 1)
         // 只有真正打开过的会话才算"进程退出"；探测/启动失败（如目标机没装 codex）不是退出，
         // 否则在用 pi 时也会因为探测 codex 不停弹出提示。
-        if (!session?.opened) return
+        if (!session || (!session.opened && !restarting)) return
+        const message = restarting
+          ? t('{agent} 的运行任务因强制重启已中断', { agent: agentLabel(exitedAgent) })
+          : t('{agent} 进程已退出', { agent: agentLabel(exitedAgent) })
+        if (restarting) {
+          for (const threadId of Object.keys(session.state.threads)) {
+            pausePending({ targetId: payload.targetId, agent: exitedAgent, threadId }, t('Agent 已退出，队列已暂停'))
+          }
+        }
         useModels.getState().invalidate(payload.targetId, exitedAgent)
         patchSession(key, (value) => ({
           ...value,
-          state: failActiveThreads(value.state, t('{agent} 进程已退出', { agent: agentLabel(value.agent) })),
+          state: failActiveThreads(value.state, message),
           opened: false,
-          openError: t('{agent} 进程已退出，下次操作将重新启动', { agent: agentLabel(value.agent) }),
+          openError: restarting ? null : t('{agent} 进程已退出，下次操作将重新启动', { agent: agentLabel(value.agent) }),
+          ...(restarting ? {
+            threadsAwaitingResume: new Set(Object.keys(value.state.threads)),
+            openFailedAt: null,
+          } : {}),
         }))
         expireSides(payload.targetId, exitedAgent)
         patchAgent(payload.targetId, exitedAgent, { state: 'unknown' })
-        if (get().currentTargetId === payload.targetId && get().currentAgent === exitedAgent) {
+        if (!restarting && get().currentTargetId === payload.targetId && get().currentAgent === exitedAgent) {
           set({ notice: t('{agent} 进程已退出，请重试', { agent: agentLabel(exitedAgent) }) })
         }
       }),

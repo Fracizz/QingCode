@@ -1,4 +1,4 @@
-import { contextUsage, contextUsageDetails, estimatedTurnUsage, formatTokenCount, t, type AgentKind, type ThreadView } from '@qn/codex-client'
+import { COMPACT_COMMAND, contextUsage, contextUsageDetails, estimatedTurnUsage, formatTokenCount, t, type AgentKind, type ThreadView } from '@qn/codex-client'
 import { useState } from 'react'
 import { Button, Dialog, LoadingIcon } from './ui'
 
@@ -113,7 +113,8 @@ export function ContextUsage({ tokenUsage, agent, thread, compact, panel: contro
                   setPanel(null)
                   compact.onCompact()
                 }}>
-                  {busy ? t('正在压缩对话…') : compact.willQueue ? t('排队压缩') : t('压缩对话')}
+                  <span>{busy ? t('正在压缩对话…') : compact.willQueue ? t('排队压缩') : t('压缩对话')}</span>
+                  <code className="qn-inline-code whitespace-nowrap">{COMPACT_COMMAND}</code>
                 </Button>
                 <p className="qn-ctx-note">
                   {!busy && compact.blockedReason ? compact.blockedReason

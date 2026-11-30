@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { AppSettings } from '../../shared/backendApi'
 import { DEFAULT_FONT_SIZES, FONT_SIZES_VERSION } from '../../shared/fontSizes'
+import { DEFAULT_FONT_FAMILIES } from '../../shared/fontFamilies'
 import { backendConfig } from '../config'
 import { registerSettingsMethods } from '../registerSettings'
 import { BackendRouter, RouterError } from '../router'
@@ -45,6 +46,7 @@ describe('registerSettingsMethods', () => {
         density: 'comfortable',
         theme: 'dark',
         ...DEFAULT_FONT_SIZES,
+        ...DEFAULT_FONT_FAMILIES,
         fontSizesVersion: FONT_SIZES_VERSION,
       },
       agents: {},
@@ -83,15 +85,22 @@ describe('registerSettingsMethods', () => {
     expect(events).toEqual([{ name: 'settings.access', payload: { globalAccessModes: { codex: 'auto', claude: 'default' } } }])
   })
 
-  it('并发保存左侧字号时合并有效设置', async () => {
+  it('并发保存字体和字号时合并有效设置，字体可恢复默认', async () => {
     const instance = router()
     await Promise.all([
-      instance.invoke('settings.save', { general: { sidebarFontSize: 18, projectFontSize: 20 } }),
-      instance.invoke('settings.save', { general: { sessionFontSize: 16, projectFontSize: 25 } }),
+      instance.invoke('settings.save', { general: { uiFontSize: 13, sidebarFontSize: 18, projectFontSize: 20, projectFontFamily: ' 微软雅黑 ' } }),
+      instance.invoke('settings.save', { general: { uiFontSize: 20, sessionFontSize: 16, projectFontSize: 25, sessionFontFamily: 'Arial', sidebarFontFamily: 42 } }),
     ])
-    const saved = { ...DEFAULT_FONT_SIZES, sidebarFontSize: 18, projectFontSize: 20, sessionFontSize: 16 }
+    const saved = {
+      ...DEFAULT_FONT_SIZES,
+      ...DEFAULT_FONT_FAMILIES,
+      uiFontSize: 13, sidebarFontSize: 18, projectFontSize: 20, sessionFontSize: 16,
+      projectFontFamily: '微软雅黑', sessionFontFamily: 'Arial',
+    }
     expect(await instance.invoke('settings.get', undefined)).toMatchObject({ general: saved })
     expect(JSON.parse(await readFile(join(userData, 'settings.json'), 'utf8'))).toMatchObject({ general: saved })
+    expect(await instance.invoke('settings.save', { general: { projectFontFamily: '' } }))
+      .toMatchObject({ general: { ...saved, projectFontFamily: '' } })
   })
 
   it('把旧权限总控迁移到两个 Agent，并发修改分别保存', async () => {

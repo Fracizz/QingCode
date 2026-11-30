@@ -235,7 +235,8 @@ it('活动优先时允许同级项目和对话排序，并保存项目内的对�
     const rows = () => [...host.querySelectorAll<HTMLButtonElement>('button[aria-busy]')]
     const titles = () => rows().map((row) => row.textContent)
     expect(titles()).toEqual(['运行一', '运行二', '空闲一', '空闲二'])
-    expect(rows()[1]?.draggable).toBe(true)
+    const source = rows()[1]!.closest<HTMLDivElement>('div[draggable]')!
+    expect(source.draggable).toBe(true)
     const payload = new Map<string, string>()
     const transfer = { get types() { return [...payload.keys()] },
       setData: (type: string, value: string) => payload.set(type, value), getData: (type: string) => payload.get(type) ?? '' }
@@ -245,7 +246,12 @@ it('活动优先时允许同级项目和对话排序，并保存项目内的对�
       await act(() => { row.dispatchEvent(event) })
       return event.defaultPrevented
     }
-    await drag(rows()[1]!, 'dragstart')
+    await act(() => source.querySelector('[aria-label="归档"]')!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })))
+    expect(await drag(source, 'dragstart')).toBe(true)
+    expect(payload.size).toBe(0)
+
+    await act(() => source.firstElementChild!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })))
+    expect(await drag(source, 'dragstart')).toBe(false)
     expect(await drag(rows()[2]!, 'dragover')).toBe(false)
     expect(await drag(rows()[0]!, 'dragover')).toBe(true)
     await drag(rows()[0]!, 'drop')
@@ -254,6 +260,8 @@ it('活动优先时允许同级项目和对话排序，并保存项目内的对�
       .toEqual(['codex:0', 'codex:2', 'codex:1', 'codex:3'])
     await act(() => bell.click())
     expect(titles()).toEqual(['空闲一', '运行二', '运行一', '空闲二'])
+    await act(() => rows()[1]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true })))
+    expect(titles()).toEqual(['运行二', '空闲一', '运行一', '空闲二'])
   } finally {
     await act(() => root.unmount())
     host.remove()
@@ -511,9 +519,12 @@ it('项目默认展开并预览 10 条，增减条数时保留当前对话，显
     })
     useCodex.setState({ threadLists: {}, refreshThreads })
     await act(renderTree)
+    expect(refreshThreads).not.toHaveBeenCalled()
+    expect(rows()).toHaveLength(0)
+    await act(() => disclosure().click())
     expect(refreshThreads).toHaveBeenCalledExactlyOnceWith({ targetId, cwd })
     expect(disclosure().textContent).toBe('21')
-    expect(rows()).toHaveLength(0)
+    expect(rows()).toHaveLength(1)
   } finally {
     await act(() => root.unmount())
     host.remove()

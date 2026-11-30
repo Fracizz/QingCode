@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isPathUntrusted, legacyGlobalAccessMode, turnAccessOverride } from '@qn/codex-client'
-import { agentInteractionFields, isAgentKind, isJsonRpcRequest, isJsonRpcResponse, isMobileFileMethod, isMobileTerminalMethod, remoteAgentReply, type JsonRpcId } from '@qn/protocol'
+import { agentInteractionFields, isAgentKind, isJsonRpcRequest, isJsonRpcResponse, isMobileFileMethod, isMobileTerminalMethod, isRemoteAgentEvent, remoteAgentReply, type AgentReplayCursor, type AgentReplayPage, type JsonRpcId } from '@qn/protocol'
 import type { BackendMethod } from '../../shared/backendApi'
 import { redactToken } from '../remoteCommands'
 import { RouterError, toWireError, type CodexReplyRoute } from '../router'
-import type { MobileEventStreams } from './gatewayEvents'
+import { eventClientId, replayStreamKey, type MobileEventStreams } from './gatewayEvents'
 import { HttpGatewayError, readJsonBody, sendError, sendJson } from './gatewayHttp'
 import { checkRpcWhitelist, forwardRpcParams, injectAgentPath, isRecord, mobileAgentsFromSettings, mobileGlobalAccessModes, mobileTurnParams, type JsonRecord } from './gatewayPolicy'
 import { openMobileHistory } from './history'
@@ -29,6 +29,7 @@ interface MobileRpcOptions {
 
 export class MobileRpc {
   private readonly approvals = new Map<string, Map<JsonRpcId, readonly string[]>>()
+  private readonly replays = new Map<string, { sinceSeq: number; result: Promise<unknown>; signal: AbortSignal | undefined }>()
   private readonly queue = new MobileQueueRelay({
     send: (request, signal) => this.relaySend(request, signal),
     notify: (deviceId, update) => this.options.events.broadcast({ name: 'mobile.queue', payload: update }, deviceId),
@@ -40,19 +41,7 @@ export class MobileRpc {
     // 代发队列靠轮次事件判断何时续发；点对点回复（seq 为 null）不是轮次通知。
     if (name === 'codex.recv' && isRecord(payload) && typeof payload.seq === 'number' && typeof payload.targetId === 'string') {
       this.queue.onNotification(payload.targetId, payload.agent, payload.msg, payload.seq)
-      const { msg } = payload
-      const key = approvalKey(payload.targetId, payload.agent)
-      if (isJsonRpcRequest(msg)) {
-        const fields = agentInteractionFields(msg.method)
-        if (fields) {
-          const pending = this.approvals.get(key) ?? new Map<JsonRpcId, readonly string[]>()
-          pending.set(msg.id, fields)
-          this.approvals.set(key, pending)
-        }
-      } else if (isRecord(msg) && msg.method === 'serverRequest/resolved' && isRecord(msg.params)) {
-        const id = msg.params.requestId ?? msg.params.id
-        if (typeof id === 'string' || typeof id === 'number') this.approvals.get(key)?.delete(id)
-      }
+      this.observeApproval(payload.targetId, payload.agent, payload.msg)
     }
     if (name === 'target.state' && isRecord(payload) && typeof payload.id === 'string' && payload.state !== 'ready') {
       this.queue.clearObservedTurns(payload.id)
@@ -61,15 +50,89 @@ export class MobileRpc {
       if (isRecord(payload) && typeof payload.targetId === 'string') {
         if (payload.name === 'server.restarted') {
           this.queue.clearObservedTurns(payload.targetId)
-          for (const agent of ['codex', 'claude', 'pi']) this.approvals.delete(approvalKey(payload.targetId, agent))
+          for (const agent of ['codex', 'claude', 'pi']) this.approvals.delete(replayStreamKey(payload.targetId, agent))
         }
         if (payload.name === 'codex.exited') {
-          const agent = isRecord(payload.payload) ? payload.payload.agent : undefined
-          this.queue.clearObservedTurns(payload.targetId, isAgentKind(agent) ? agent : 'codex')
-          this.approvals.delete(approvalKey(payload.targetId, agent))
+          const body = isRecord(payload.payload) ? payload.payload : null
+          const agent = isAgentKind(body?.agent) ? body.agent : 'codex'
+          if (body?.restarting === true) this.queue.interruptAgent(payload.targetId, agent)
+          else this.queue.clearObservedTurns(payload.targetId, agent)
+          this.approvals.delete(replayStreamKey(payload.targetId, agent))
         }
       }
     }
+  }
+
+  private observeApproval(targetId: string, agent: unknown, msg: unknown): void {
+    const key = replayStreamKey(targetId, agent)
+    if (isJsonRpcRequest(msg)) {
+      const fields = agentInteractionFields(msg.method)
+      if (!fields) return
+      const pending = this.approvals.get(key) ?? new Map<JsonRpcId, readonly string[]>()
+      pending.set(msg.id, fields)
+      this.approvals.set(key, pending)
+    } else if (isRecord(msg) && msg.method === 'serverRequest/resolved' && isRecord(msg.params)) {
+      const id = msg.params.requestId ?? msg.params.id
+      if (typeof id === 'string' || typeof id === 'number') this.approvals.get(key)?.delete(id)
+    }
+  }
+
+  private async attach(deviceId: string, eventClient: string | undefined, params: JsonRecord): Promise<unknown> {
+    const { targetId } = params
+    const inner = isRecord(params.params) ? params.params : {}
+    const { sinceSeq } = inner
+    const agent = inner.agent ?? 'codex'
+    if (typeof targetId !== 'string' || !targetId || typeof sinceSeq !== 'number' || !Number.isFinite(sinceSeq) || !isAgentKind(agent)) {
+      throw new RouterError('invalid_params', '缺少目标、Agent 或事件游标')
+    }
+    const key = JSON.stringify([deviceId, eventClient, targetId, agent])
+    const stream = this.options.events.streamSignal(deviceId, eventClient)
+    if (eventClient && !stream) throw new RouterError('disconnected', '事件连接已断开')
+    const previous = this.replays.get(key)
+    if (previous && previous.signal === stream) {
+      if (previous.sinceSeq === sinceSeq) return previous.result
+      await previous.result.catch(() => undefined)
+      return this.attach(deviceId, eventClient, params)
+    }
+    const result = this.options.events.replay(deviceId, eventClient, targetId, agent, async (send, signal) => {
+      let cursor: AgentReplayCursor | null = { sinceSeq: Math.floor(sinceSeq) }
+      let lastSeq = 0
+      let truncated = false
+      let accessModes = false
+      do {
+        signal.throwIfAborted()
+        const request: AgentReplayCursor = cursor
+        let value: unknown
+        try {
+          value = await this.options.router.invoke('server.req', { targetId, method: 'codex.replay', params: { agent, ...request } })
+        } catch (error) {
+          if (request.throughSeq === undefined && ['method', 'unknown_method', 'method_not_found'].includes(String(toWireError(error).code))) return null
+          throw error
+        }
+        signal.throwIfAborted()
+        if (!isRecord(value) || !Array.isArray(value.events) || typeof value.lastSeq !== 'number' || !('next' in value)) {
+          if (request.throughSeq === undefined) return null
+          throw new RouterError('protocol', '事件回放响应无效')
+        }
+        const page = value as AgentReplayPage
+        lastSeq = page.lastSeq
+        truncated ||= page.truncated
+        accessModes = page.accessModes
+        for (const { seq, msg } of page.events) {
+          if (!isRemoteAgentEvent(msg)) continue
+          this.observeApproval(targetId, agent, msg)
+          await send({ name: 'codex.recv', payload: { targetId, agent, seq, msg, replay: true } })
+        }
+        cursor = page.next
+        if (cursor && cursor.sinceSeq === request.sinceSeq && cursor.approvalsAfter === request.approvalsAfter) {
+          throw new RouterError('protocol', '事件回放游标未前进')
+        }
+      } while (cursor)
+      return { lastSeq, truncated, accessModes, isolatedReplay: true }
+    }).then((value) => value ?? this.options.router.invoke('server.req', params))
+      .finally(() => { if (this.replays.get(key)?.result === result) this.replays.delete(key) })
+    this.replays.set(key, { sinceSeq, result, signal: stream })
+    return result
   }
 
   revokeDevice(deviceId: string): void {
@@ -161,7 +224,9 @@ export class MobileRpc {
         ? await mobileProjectFiles(invoke, method, params)
         : isMobileTerminalMethod(method)
           ? await this.options.terminals.run(invoke, deviceId, method, params)
-          : await invoke(method satisfies BackendMethod, params)
+          : method === 'server.req' && isRecord(params) && params.method === 'codex.attach'
+            ? await this.attach(deviceId, eventClientId(req), params)
+            : await invoke(method satisfies BackendMethod, params)
       // 电脑端隐藏的项目手机端同样不显示；按 id 访问文件、终端仍走未过滤的内部列表。
       if (method === 'projects.list' && Array.isArray(result)) {
         return sendJson(res, 200, result.filter((item) => !(isRecord(item) && item.hidden === true)))
@@ -284,7 +349,7 @@ export class MobileRpc {
   }
 
   private approvalParams(params: JsonRecord, msg: { id: JsonRpcId; result?: unknown }): JsonRecord {
-    const fields = this.approvals.get(approvalKey(params.targetId, params.agent))?.get(msg.id)
+    const fields = this.approvals.get(replayStreamKey(params.targetId, params.agent))?.get(msg.id)
     if (!fields) throw new RouterError('forbidden', '该 Agent 请求不允许由手机响应')
     if (!isRecord(msg.result) || !Object.keys(msg.result).length ||
         Object.keys(msg.result).some((key) => !fields.includes(key))) {
@@ -301,8 +366,4 @@ export class MobileRpc {
       return null
     }
   }
-}
-
-function approvalKey(targetId: unknown, agent: unknown): string {
-  return JSON.stringify([targetId, isAgentKind(agent) ? agent : 'codex'])
 }

@@ -95,7 +95,7 @@ export function SettingsPage({
       case 'general':
         return <GeneralSection visible={visible} />
       case 'agents':
-        return <AgentSection visible={visible} />
+        return <AgentSection visible={visible} searching={searching} />
       case 'connections':
         return <ConnectionSection onEditTarget={onEditTarget} onRemoveTarget={onRemoveTarget} />
       case 'plugins':

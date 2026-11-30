@@ -28,8 +28,9 @@ const tooltip = () => document.querySelector<HTMLElement>('[role="tooltip"]')
 const render = (children: ReactNode) => act(() => root.render(<><SharedTooltip />{children}</>))
 
 it('悬停后只显示当前项的提示，并允许指针移入浮层阅读', async () => {
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(100)
   await render(<div>
-    <button data-qn-tip="/repo/first"><span>第一项</span></button>
+    <button data-qn-tip="/repo/first" data-qn-tip-align="start"><span>第一项</span></button>
     <button data-qn-tip="/repo/second"><span>第二项</span></button>
     <span title="外部原生提示">无组件提示</span>
   </div>)
@@ -46,6 +47,7 @@ it('悬停后只显示当前项的提示，并允许指针移入浮层阅读', a
   expect(tooltip()).toBeNull()
   await act(() => { vi.advanceTimersByTime(1) })
   expect(tooltip()?.textContent).toBe('/repo/first')
+  expect(tooltip()?.style.left).toBe('20px')
 
   await act(() => {
     move(first!, tooltip()!)
@@ -59,6 +61,7 @@ it('悬停后只显示当前项的提示，并允许指针移入浮层阅读', a
   })
   expect(document.querySelectorAll('[role="tooltip"]')).toHaveLength(1)
   expect(tooltip()?.textContent).toBe('/repo/second')
+  expect(tooltip()?.style.left).toBe('95px')
   await act(() => second!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })))
   expect(tooltip()).toBeNull()
   expect(host.querySelector('[title]')?.getAttribute('title')).toBe('外部原生提示')

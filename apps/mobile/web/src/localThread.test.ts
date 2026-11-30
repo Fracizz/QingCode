@@ -1,10 +1,12 @@
 import { expect, it, vi } from 'vitest'
+import { sessionStatus } from '@qn/codex-client'
+import { sessionKey } from './agents'
 import { createGateway, setGateway } from './client'
 import { MOCK_FP } from './mock'
 import { useApp } from './store'
 import { EventStreamController } from './transport'
 
-/** 模拟 Codex 首轮落盘前 thread/list 查不到新会话。 */
+/** 模拟首轮落盘前 thread/list 查不到新会话。 */
 function hideThreads(value: unknown, hidden: ReadonlySet<string>): unknown {
   if (Array.isArray(value)) {
     return value.filter((item) => !hidden.has((item as { id?: string })?.id ?? '')).map((item) => hideThreads(item, hidden))
@@ -14,8 +16,18 @@ function hideThreads(value: unknown, hidden: ReadonlySet<string>): unknown {
   return Object.fromEntries(Object.entries(record).map(([key, item]) => [key, key === 'data' ? hideThreads(item, hidden) : key === 'msg' || key === 'result' || key === 'payload' ? hideThreads(item, hidden) : item]))
 }
 
-it('新会话发出首条消息后立即进列表，服务端列出前刷新也保留', async () => {
+it.each(['codex', 'claude', 'pi'] as const)('%s 新会话发出首条消息后立即进列表并显示运行中', async (agent) => {
   const gateway = createGateway()
+  const invoke = gateway.rpc.bind(gateway)
+  vi.spyOn(gateway, 'rpc').mockImplementation((...args) => {
+    const [, method, value] = args
+    const request = value as { method?: string; params?: { agent?: string } }
+    // 默认 mock 不安装 pi，此场景模拟目标已安装。
+    if (method === 'server.req' && request.method === 'codex.open' && request.params?.agent === 'pi') {
+      return Promise.resolve({ initialize: null, lastSeq: 0 }) as ReturnType<typeof gateway.rpc>
+    }
+    return invoke(...args)
+  })
   const conn = {
     id: 'local-thread-desktop', name: '测试电脑', host: '192.168.1.2', port: 38500,
     fp: MOCK_FP, token: 'mock-token', desktopName: '测试电脑', createdAt: 0,
@@ -44,20 +56,25 @@ it('新会话发出首条消息后立即进列表，服务端列出前刷新也�
     await advance(state().selectProject('p-local'))
 
     // 点“新建”后尚未发消息，不占列表位置。
-    await expect(advance(state().newThread('codex'))).resolves.toBe(true)
+    await expect(advance(state().newThread(agent))).resolves.toBe(true)
     const created = state().selectedThreadId!
     hidden.add(created)
     await advance(state().refreshThreads())
     expect(listed(created)).toHaveLength(0)
 
-    const task = state().send('第一条消息')
-    await advance(task)
-    expect(listed(created)).toMatchObject([{ title: '第一条消息', agent: 'codex' }])
+    const projects = state().projects
+    useApp.setState({ projects: projects.map((project) => project.id === 'p-local'
+      ? { ...project, path: '/D:/code/QingCode-Next' } : project) })
+    await expect(advance(state().send('第一条慢消息'))).resolves.toBe(true)
+    expect(listed(created)).toMatchObject([{ title: '第一条慢消息', agent }])
     await advance(state().refreshThreads())
     expect(listed(created)).toHaveLength(1)
+    const view = state().sessions[sessionKey('local', agent)]?.state.threads[created]
+    expect(sessionStatus(view, listed(created)[0]?.activity)).toBe('running')
 
     // 服务端列出后以服务端为准，不重复。
     hidden.clear()
+    useApp.setState({ projects })
     await advance(state().refreshThreads())
     expect(listed(created)).toHaveLength(1)
   } finally {

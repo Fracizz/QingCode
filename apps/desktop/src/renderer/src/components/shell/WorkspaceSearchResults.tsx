@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type Ref } from 'react'
 import { Folder } from 'lucide-react'
-import { normalizePath, pathStyle, t } from '@qn/codex-client'
+import { projectPathKey, t } from '@qn/codex-client'
 import { useShallow } from 'zustand/react/shallow'
 import type { Project, Target } from '../../../../shared/backendApi'
 import { applyThreadPrefs } from '../../lib/threadPrefs'
@@ -16,11 +16,6 @@ import { EmptyState, ErrorNote, Spinner } from '../ui'
 
 type Result = { project: Project; targetName: string; thread?: ThreadSummary }
 const PAGE_SIZE = 40
-
-function pathKey(path: string): string {
-  const normalized = normalizePath(path)
-  return pathStyle(path) === 'windows' ? normalized.replace(/\\/g, '/').toLowerCase() : normalized
-}
 
 export function WorkspaceSearchResults({ query, targets, listRef, onOpen, onClose }: {
   query: string
@@ -71,7 +66,7 @@ export function WorkspaceSearchResults({ query, targets, listRef, onOpen, onClos
 
       const byPath = new Map<string, ThreadSummary[]>()
       for (const thread of all?.threads ?? []) {
-        const path = pathKey(thread.cwd)
+        const path = projectPathKey(thread.cwd)
         const threads = byPath.get(path)
         if (threads) threads.push(thread)
         else byPath.set(path, [thread])
@@ -80,7 +75,7 @@ export function WorkspaceSearchResults({ query, targets, listRef, onOpen, onClos
         if (project.hidden) continue
         if (matches(project.name, project.path, targetName)) results.push({ project, targetName })
 
-        const summaries = byPath.get(pathKey(project.path)) ?? []
+        const summaries = byPath.get(projectPathKey(project.path)) ?? []
         const threads = new Map(summaries.map((thread) => [threadKey(thread.agent, thread.id), thread]))
         // 主机列表未就绪时继续搜索已有项目缓存。
         if (!ready || !all || all.loading || all.error) {

@@ -3,7 +3,7 @@ import { Maximize2, Minimize2, Plus, Terminal, X } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { t, translateMessage } from '@qn/codex-client'
 import { ResizeHandle } from '../../components/ResizeHandle'
-import { EmptyState, ErrorNote, IconButton, Modal, Spinner } from '../../components/ui'
+import { EmptyState, ErrorNote, IconButton, Spinner } from '../../components/ui'
 import { BackendCallError } from '../../lib/backend'
 import { cn } from '../../lib/cn'
 import { friendlyError } from '../../lib/errors'
@@ -40,7 +40,6 @@ function TerminalPanel({ targetId, cwd, open, expanded }: { targetId: string; cw
   const [warning, setWarning] = useState<string | null>(null)
   const [unsupported, setUnsupported] = useState(false)
   const [reload, setReload] = useState(0)
-  const [closingTab, setClosingTab] = useState<{ termId: string; label: string } | null>(null)
   const [actionsHost, setActionsHost] = useState<HTMLDivElement | null>(null)
   const mounted = useRef(false)
   const listing = useRef(false)
@@ -49,10 +48,6 @@ function TerminalPanel({ targetId, cwd, open, expanded }: { targetId: string; cw
     mounted.current = true
     return () => { mounted.current = false }
   }, [])
-
-  useEffect(() => {
-    if (!open) setClosingTab(null)
-  }, [open])
 
   useEffect(() => {
     if (state.activeId) useTerminalDock.getState().remember(scope, { activeId: state.activeId })
@@ -157,7 +152,7 @@ function TerminalPanel({ targetId, cwd, open, expanded }: { targetId: string; cw
                   {label}
                 </button>
                 <IconButton size="sm" label={t('关闭 {name}', { name: label })} disabled={disabled}
-                  onClick={() => setClosingTab({ termId: info.termId, label })}>
+                  onClick={() => void close(info.termId)}>
                   <X size={12} />
                 </IconButton>
               </div>
@@ -199,26 +194,6 @@ function TerminalPanel({ targetId, cwd, open, expanded }: { targetId: string; cw
             visible={open && info.termId === state.activeId} actionsHost={actionsHost} />
         ))}
       </div>
-      {open && closingTab && (
-        <Modal
-          title={t('关闭 {name}？', { name: closingTab.label })}
-          description={t('关闭后将结束此终端中仍在运行的进程，并清除这次会话的输出。')}
-          onClose={() => setClosingTab(null)}
-          width="max-w-sm"
-          bodyClassName="p-0!"
-          footer={(
-            <div className="flex justify-end gap-2">
-              <button type="button" className="qn-button-subtle" onClick={() => setClosingTab(null)}>{t('取消')}</button>
-              <button type="button" className="qn-button-subtle text-qn-danger" disabled={disabled} onClick={() => {
-                setClosingTab(null)
-                void close(closingTab.termId)
-              }}>{t('关闭终端')}</button>
-            </div>
-          )}
-        >
-          {null}
-        </Modal>
-      )}
     </>
   )
 }

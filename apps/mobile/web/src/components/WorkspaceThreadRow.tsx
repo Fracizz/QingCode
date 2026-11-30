@@ -218,7 +218,7 @@ export function WorkspaceThreadRow({
               {preview && <span className="qn-subtitle block">{preview}</span>}
               <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
                 <AgentTag agent={thread.agent} />
-                <span className="qn-subtitle">{formatTime(thread.updatedAt)}</span>
+                <span className="qn-subtitle qn-thread-time">{formatTime(thread.updatedAt)}</span>
               </span>
             </span>
             {/* 空闲、已完成、已中断是常态，不再逐行挂徽标；只标出需要注意的状态。 */}

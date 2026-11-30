@@ -112,13 +112,13 @@ export function MainHeader({ subagents }: { subagents?: ReactNode }) {
   }
 
   return (
-    <div className="relative flex h-11 shrink-0 items-center gap-2 px-4 text-ui-md @max-[28rem]:gap-1 @max-[28rem]:px-2">
+    <div className="qn-toolbar relative flex h-11 shrink-0 items-center gap-2 px-4 text-ui-md @max-[28rem]:gap-1 @max-[28rem]:px-2">
       {project ? (
         <Tip label={listLabel} side="bottom" align="start">
           <button
             type="button"
             aria-label={t('{label}：{title}', { label: listLabel, title })}
-            className="-ml-1.5 flex min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left font-medium text-qn-text outline-none hover:bg-qn-hover focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
+            className="-ml-1.5 flex min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left font-medium text-qn-text outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
             onClick={() => {
               useProjects.getState().setExpanded(project, true)
               useUi.getState().revealThreadList({ targetId: project.targetId, projectId: project.id, threadKey: key })
@@ -144,7 +144,7 @@ export function MainHeader({ subagents }: { subagents?: ReactNode }) {
       {threadId && <AgentIcon agent={agent} size={13} label className="@max-[28rem]:[&>span]:hidden" />}
       {subagents}
       {threadId && sideStatus && <span role="status" className="shrink-0 whitespace-nowrap text-ui-sm text-qn-muted @max-[28rem]:sr-only">{sideStatus}</span>}
-      <div className="qn-chat-tools flex shrink-0 items-center gap-0.5 rounded-xl bg-qn-panel p-0.5">
+      <div className="qn-toolbar qn-chat-tools flex shrink-0 items-center gap-0.5 rounded-xl bg-qn-panel p-0.5">
         {threadId && (
           <IconButton
             label={t('侧边对话')}

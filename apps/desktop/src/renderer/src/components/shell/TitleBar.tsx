@@ -1,7 +1,6 @@
 import { FolderOpen, MessageSquare, PanelLeft, Terminal } from 'lucide-react'
 import { t } from '@qn/codex-client'
 import { TERMINAL_SHORTCUT, terminalScope, useTerminalDock, useTerminalDockExpanded } from '../../features/terminal/dockState'
-import { cn } from '../../lib/cn'
 import { windowControlsSide } from '../../lib/layout'
 import { transitionLayout } from '../../lib/viewTransition'
 import { useCodex } from '../../store/codex'
@@ -32,7 +31,7 @@ export function TitleBar({ showWorkspace = true }: { showWorkspace?: boolean }) 
 
   return (
     <header
-      className="qn-drag qn-enter qn-vt-titlebar relative z-30 flex h-[38px] shrink-0 items-center gap-1 bg-qn-chrome pl-2 text-ui select-none"
+      className="qn-toolbar qn-drag qn-enter qn-vt-titlebar relative z-30 flex h-[38px] shrink-0 items-center gap-1 bg-qn-chrome pl-2 text-ui select-none"
       style={{ ['--qn-enter-order' as string]: 0 }}
     >
       {side === 'left' && <div className="qn-traffic-spacer" />}
@@ -53,13 +52,13 @@ export function TitleBar({ showWorkspace = true }: { showWorkspace?: boolean }) 
       </div>
 
       {showWorkspace && (
-        <nav aria-label={t('工作视图')} className="ml-4 flex shrink-0 gap-0.5 rounded-md bg-qn-sidebar p-0.5" data-no-drag>
+        <nav aria-label={t('工作视图')} className="qn-toolbar ml-4 flex shrink-0 gap-0.5 rounded-lg bg-qn-sidebar p-0.5" data-no-drag>
           {(['chat', 'files'] as const).map((mode) => (
             <button
               key={mode}
               type="button"
               aria-pressed={view === mode}
-              className={`flex items-center gap-1.5 rounded px-2.5 py-0.5 hover:bg-qn-hover ${view === mode ? 'bg-qn-active text-qn-text' : 'text-qn-muted'}`}
+              className="qn-press flex items-center gap-1.5 rounded-md px-2.5 py-0.5 text-qn-muted hover:text-qn-text"
               onClick={() => transitionLayout('layout', () => {
                 if (terminalExpanded) {
                   const { currentTargetId, currentCwd } = useCodex.getState()
@@ -83,7 +82,7 @@ export function TitleBar({ showWorkspace = true }: { showWorkspace?: boolean }) 
           tooltipSide="bottom"
           aria-expanded={terminalOpen}
           aria-controls={terminalOpen ? 'qn-terminal-panel' : undefined}
-          className={cn('h-7 w-auto gap-1.5 rounded-md px-2 text-ui-sm', terminalOpen && 'bg-qn-active text-qn-text')}
+          className="h-7 w-auto gap-1.5 rounded-md px-2 text-ui-sm"
           onClick={useTerminalDock.getState().toggle}
         >
           <Terminal size={14} aria-hidden />

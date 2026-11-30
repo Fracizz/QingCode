@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import {
-  AGENT_CAPABILITIES, chatCommandsForAgent, chatCommandUnavailable, claudeQuotaBlocked, codexQuotaBlocked,
+  AGENT_CAPABILITIES, COMPACT_COMMAND, chatCommandsForAgent, chatCommandUnavailable, claudeQuotaBlocked, codexQuotaBlocked,
   mergeSlashCommands, t, translateMessage, type ChatCommandId, type CodexRpcLike, type ItemView, type ThreadView,
 } from '@qn/codex-client'
 import type { AgentKind, Project } from '../../../shared/backendApi'
@@ -220,9 +220,10 @@ export function ChatCommandDialogs({ commands, currentTargetId, currentAgent, cu
           <div className="flex items-center justify-between gap-3">
             <p className="text-ui-xs leading-4 text-qn-muted">{compactBlocked ?? (compactWillQueue ? t('当前一轮和已排队的内容处理完后开始压缩。')
               : t('压缩会总结较早的对话，让后续回复使用更短的上下文。账号已用额度不会恢复。'))}</p>
-            <button type="button" className="qn-button shrink-0" disabled={!!compactBlocked}
+            <button type="button" className="qn-button inline-flex shrink-0 items-center gap-1.5" disabled={!!compactBlocked}
               onClick={() => void confirmCommand('compact')}>
-              {compacting ? t('正在压缩对话…') : compactWillQueue ? t('排队压缩') : t('压缩对话')}
+              <span>{compacting ? t('正在压缩对话…') : compactWillQueue ? t('排队压缩') : t('压缩对话')}</span>
+              <code className="qn-inline-code whitespace-nowrap bg-qn-code text-qn-text">{COMPACT_COMMAND}</code>
             </button>
           </div>
         )}>

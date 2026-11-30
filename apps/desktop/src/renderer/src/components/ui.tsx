@@ -15,6 +15,7 @@ export function IconButton({
   danger,
   tooltip = true,
   tooltipSide,
+  tooltipAlign,
   size = 'md',
   className,
   ref,
@@ -24,6 +25,7 @@ export function IconButton({
   danger?: boolean
   tooltip?: boolean
   tooltipSide?: ComponentProps<typeof Tip>['side']
+  tooltipAlign?: ComponentProps<typeof Tip>['align']
   /** md：32px 方钮（工具栏、标题栏）；sm：24px（面板头、行内操作）。 */
   size?: 'sm' | 'md'
 }) {
@@ -43,7 +45,7 @@ export function IconButton({
       {children}
     </button>
   )
-  return tooltip ? <Tip label={label} side={tooltipSide}>{button}</Tip> : button
+  return tooltip ? <Tip label={label} side={tooltipSide} align={tooltipAlign}>{button}</Tip> : button
 }
 
 export function Spinner({ label }: { label?: string }) {

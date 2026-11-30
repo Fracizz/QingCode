@@ -8,6 +8,7 @@ import {
   parseAgent,
   parseClientMessage,
   type AgentKind,
+  type AgentReplayCursor,
   type FramedConnection,
   type Req,
   type ScheduleChangedEvent,
@@ -46,6 +47,7 @@ import { isScheduleClient, ScheduleRunner } from './schedule/runner'
 import { ScheduleService } from './schedule/service'
 import { RgPlugin } from './rgPlugin'
 import { QuotaActivity } from './quotaActivity'
+import { ReplayBuffer } from './replayBuffer'
 
 export interface DaemonOptions {
   stateDir?: string
@@ -64,6 +66,8 @@ interface ClientSession {
   conn: FramedConnection
   hello: boolean
   attached: Set<AgentKind>
+  replaying: Set<AgentKind>
+  attachFlights: Map<AgentKind, Promise<void>>
   /** 文件/Git 处理函数登记的连接级清理（监听、搜索） */
   cleanups: Array<() => void>
   workspace?: WorkspaceContext
@@ -76,7 +80,7 @@ interface ClientSession {
 // 管理方法和状态栏写入仅接受持有主 token 的 IPC 连接。
 const ADMIN_METHODS = new Set([
   'server.shutdown', 'direct.reload', 'direct.status', 'claude.statusline.publish',
-  'plugins.rgInstall', 'plugins.rgRemove',
+  'plugins.rgInstall', 'plugins.rgRemove', 'agent.restart',
 ])
 
 const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60 * 1000
@@ -115,8 +119,11 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     return true
   }
   const quota = new QuotaActivity()
+  const replay = { codex: new ReplayBuffer(), claude: new ReplayBuffer(), pi: new ReplayBuffer() }
+  const restarting = new Set<AgentKind>()
   // 每个 agent 的 codex.recv 必须带上自己的 agent（缺省等同 codex），否则客户端无法分流。
   const hubFor = (agent: AgentKind): AgentHostHub => ({
+    replay: replay[agent],
     send(clientId, msg) {
       if (isScheduleClient(clientId) && msg.t === 'codex.recv') {
         runner.receiveResponse(agent, msg.msg)
@@ -142,7 +149,8 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           ? { t: 'codex.recv', seq, msg }
           : { t: 'codex.recv', seq, msg, agent }
       for (const session of clients.values()) {
-        if (session.hello && session.attached.has(agent) && (session.origin === 'ipc' || isRemoteAgentEvent(msg))) {
+        if (session.hello && session.attached.has(agent) && !session.replaying.has(agent) &&
+            (session.origin === 'ipc' || isRemoteAgentEvent(msg))) {
           session.conn.send(frame)
         }
       }
@@ -160,14 +168,16 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
       logger.info(message)
     },
   })
-  const hosts: Record<AgentKind, AgentHost> = {
-    codex: new CodexHost(hubFor('codex'), options.version, { stateDir: paths.stateDir }),
-    claude: options.createClaudeHost
-      ? options.createClaudeHost(hubFor('claude'), options.version)
-      : createClaudeHost(hubFor('claude'), options.version, { stateDir: paths.stateDir }),
-    pi: createPiHost(hubFor('pi'), options.version, { stateDir: paths.stateDir }),
+  const createHost = (agent: AgentKind): AgentHost => {
+    const hub = hubFor(agent)
+    const hostOptions = { stateDir: paths.stateDir }
+    if (agent === 'codex') return new CodexHost(hub, options.version, hostOptions)
+    if (agent === 'pi') return createPiHost(hub, options.version, hostOptions)
+    return options.createClaudeHost?.(hub, options.version) ?? createClaudeHost(hub, options.version, hostOptions)
   }
-  const allHosts = [hosts.codex, hosts.claude, hosts.pi]
+  const hosts: Record<AgentKind, AgentHost> = {
+    codex: createHost('codex'), claude: createHost('claude'), pi: createHost('pi'),
+  }
   const runner = new ScheduleRunner(hosts)
   const schedule = new ScheduleService(paths.stateDir, runner,
     (cwd) => broadcastAll({ t: 'evt', name: 'schedule.changed', payload: { cwd } satisfies ScheduleChangedEvent }),
@@ -188,6 +198,42 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   const sendErr = (session: ClientSession, id: number, code: string, message: string): void => {
     if (!clients.has(session.id)) return
     session.conn.send({ t: 'res', id, ok: false, error: { code, message } })
+  }
+
+  const replayDesktop = async (session: ClientSession, agent: AgentKind, id: number, sinceSeq: number): Promise<void> => {
+    const host = hosts[agent]
+    session.replaying.add(agent)
+    try {
+      const activity = quota.snapshot(agent, host, true)
+      if (activity) session.conn.send(activity)
+      let cursor: AgentReplayCursor | null = { sinceSeq }
+      let truncated = false
+      let sent = 0
+      const replayedApprovals = new Set<number>()
+      while (cursor) {
+        const page = host.replayPage(cursor)
+        truncated ||= page.truncated
+        for (const { seq, msg } of page.events) {
+          if (session.origin === 'direct' && !isRemoteAgentEvent(msg)) continue
+          if (classifyJsonRpc(msg) === 'request') {
+            if (replayedApprovals.has(seq)) continue
+            replayedApprovals.add(seq)
+          }
+          if (!(await session.conn.whenWritable())) return
+          session.conn.send({ t: 'codex.recv', seq, msg, replay: true, ...(agent === 'codex' ? {} : { agent }) })
+          if (++sent % 64 === 0) await new Promise<void>((resolve) => setImmediate(resolve))
+        }
+        if (!clients.has(session.id)) return
+        if (hosts[agent] !== host || restarting.has(agent)) {
+          return sendErr(session, id, 'agent_restarting', 'Agent 正在重启，请稍后重试')
+        }
+        cursor = page.next ?? (host.lastSeq > page.lastSeq ? { sinceSeq: page.lastSeq } : null)
+      }
+      session.attached.add(agent)
+      sendOk(session, id, { lastSeq: host.lastSeq, truncated, accessModes: AGENT_CAPABILITIES[agent].accessModes })
+    } finally {
+      session.replaying.delete(agent)
+    }
   }
 
   /** 错误帧必须写出后再 destroy，否则客户端只看得到断连。 */
@@ -248,7 +294,11 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
         }
         case 'codex.probe':
           return sendOk(session, id, { available: isCodexAvailable(p?.codexPath) })
+        case 'agent.restart':
         case 'codex.open': {
+          const restart = method === 'agent.restart'
+          if (restart && p?.agent === undefined) return sendErr(session, id, 'params', '请选择要重启的 Agent')
+          if (restarting.has(agent)) return sendErr(session, id, 'agent_restarting', 'Agent 正在重启，请稍后重试')
           const codexPath = typeof p?.codexPath === 'string' ? p.codexPath : undefined
           const claudePath = typeof p?.claudePath === 'string' ? p.claudePath : undefined
           const piPath = typeof p?.piPath === 'string' ? p.piPath : undefined
@@ -259,10 +309,28 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
             ...(agent === 'codex' ? { codexHome: p?.codexHome } : {}),
             ...(agent === 'claude' ? { claudeConfigDir: p?.claudeConfigDir } : {}),
           }
+          // 先校验目录，避免因无效设置中断正在运行的对话。
+          const codexHome = parseAgentConfigDir(openOptions.codexHome, 'CODEX_HOME')
+          const claudeConfigDir = parseAgentConfigDir(openOptions.claudeConfigDir, 'CLAUDE_CONFIG_DIR')
+          if (restart) {
+            restarting.add(agent)
+            try {
+              await hosts[agent].retire()
+              if (shuttingDown) return sendErr(session, id, 'server_busy', 'daemon 正在退出')
+              const next = createHost(agent)
+              try {
+                await next.open(openOptions)
+              } finally {
+                if (shuttingDown) next.shutdown()
+                else hosts[agent] = next
+              }
+              return sendOk(session, id, {})
+            } finally {
+              restarting.delete(agent)
+            }
+          }
           if (!runner.matchesOpen(agent, {
-            codexPath, claudePath, piPath,
-            codexHome: parseAgentConfigDir(openOptions.codexHome, 'CODEX_HOME'),
-            claudeConfigDir: parseAgentConfigDir(openOptions.claudeConfigDir, 'CLAUDE_CONFIG_DIR'),
+            codexPath, claudePath, piPath, codexHome, claudeConfigDir,
           })) return sendErr(session, id, 'config_dir_busy', '定时任务正在运行，请稍后切换 Agent 配置')
           const opened = await hosts[agent].open(openOptions)
           return sendOk(session, id, {
@@ -277,15 +345,41 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           })
         }
         case 'codex.attach': {
+          if (restarting.has(agent)) return sendErr(session, id, 'agent_restarting', 'Agent 正在重启，请稍后重试')
           if (typeof p?.sinceSeq !== 'number' || !Number.isFinite(p.sinceSeq)) {
             return sendErr(session, id, 'params', 'codex.attach 需要 sinceSeq')
           }
+          const sinceSeq = Math.floor(p.sinceSeq)
+          const previous = session.attachFlights.get(agent) ?? Promise.resolve()
+          const task = previous.catch(() => undefined).then(() => {
+            if (clients.has(session.id)) return replayDesktop(session, agent, id, sinceSeq)
+          })
+          session.attachFlights.set(agent, task)
+          try {
+            return await task
+          } finally {
+            if (session.attachFlights.get(agent) === task) session.attachFlights.delete(agent)
+          }
+        }
+        case 'codex.replay': {
+          if (restarting.has(agent)) return sendErr(session, id, 'agent_restarting', 'Agent 正在重启，请稍后重试')
+          if (typeof p?.sinceSeq !== 'number' || !Number.isSafeInteger(p.sinceSeq) ||
+              (p.throughSeq !== undefined && !Number.isSafeInteger(p.throughSeq)) ||
+              (p.approvalsAfter !== undefined && !Number.isSafeInteger(p.approvalsAfter))) {
+            return sendErr(session, id, 'params', 'codex.replay 游标无效')
+          }
           session.attached.add(agent)
-          // 回放前同步真实状态，旧轮次通知不会被当成新活动。
-          const activity = quota.snapshot(agent, hosts[agent], true)
-          if (activity) session.conn.send(activity)
+          if (p.throughSeq === undefined) {
+            const activity = quota.snapshot(agent, hosts[agent], true)
+            if (activity) session.conn.send(activity)
+          }
+          const page = hosts[agent].replayPage({ sinceSeq: p.sinceSeq,
+            ...(typeof p.throughSeq === 'number' ? { throughSeq: p.throughSeq } : {}),
+            ...(typeof p.approvalsAfter === 'number' ? { approvalsAfter: p.approvalsAfter } : {}),
+          })
           return sendOk(session, id, {
-            ...hosts[agent].attach(session.id, p.sinceSeq),
+            ...page,
+            events: session.origin === 'ipc' ? page.events : page.events.filter(({ msg }) => isRemoteAgentEvent(msg)),
             accessModes: AGENT_CAPABILITIES[agent].accessModes,
           })
         }
@@ -359,7 +453,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     clearInterval(idleTimer)
     schedule.stop()
     runner.stop()
-    for (const host of allHosts) host.shutdown()
+    for (const host of Object.values(hosts)) host.shutdown()
     terminalManager().shutdown()
     await runs.shutdown()
     server.close()
@@ -373,8 +467,8 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   }
 
   const hasActiveWork = (): boolean =>
-    runner.blocksUpgrade ||
-    allHosts.some((host) => host.activeTurns > 0 || !!host.backgroundTasks) ||
+    runner.blocksUpgrade || restarting.size > 0 ||
+    Object.values(hosts).some((host) => host.activeTurns > 0 || !!host.backgroundTasks) ||
     terminalManager().activeCount > 0 ||
     runs.activeCount() > 0
 
@@ -455,7 +549,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
       },
       onClose() {
         clients.delete(id)
-        for (const host of allHosts) host.detach(id)
+        for (const host of Object.values(hosts)) host.detach(id)
         for (const cleanup of session.cleanups.splice(0)) {
           try {
             cleanup()
@@ -471,6 +565,8 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
       conn,
       hello: false,
       attached: new Set(),
+      replaying: new Set(),
+      attachFlights: new Map(),
       cleanups: [],
       origin,
       ...(peer !== undefined ? { peer } : {}),

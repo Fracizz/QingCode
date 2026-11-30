@@ -244,7 +244,8 @@ export function buildThread(
   turns: Json[] = [],
   config: ThreadConfig = {},
 ): Json {
-  const createdAt = meta.createdAt ?? nowSeconds()
+  // v2 要求数字。历史缺少创建时间时用 0，避免误把读取时间当成创建时间。
+  const createdAt = meta.createdAt ?? 0
   const updatedAt = meta.updatedAt ?? createdAt
   return {
     id: meta.id,

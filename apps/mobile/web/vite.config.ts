@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { gzipSync } from 'node:zlib'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig, type Plugin } from 'vite'
@@ -40,7 +41,12 @@ const webAppMetadata = (): Plugin => ({
       ],
     }
   },
-  generateBundle() {
+  generateBundle: { order: 'post', handler(_, bundle) {
+    for (const asset of Object.values(bundle)) {
+      if (!/^assets\/[\w-]+\.(?:js|css)$/.test(asset.fileName)) continue
+      const source = asset.type === 'chunk' ? asset.code : asset.source
+      this.emitFile({ type: 'asset', fileName: asset.fileName + '.gz', source: gzipSync(source) })
+    }
     this.emitFile({ type: 'asset', fileName: 'icon.png', source: readFileSync(resolve(webRoot, '../../../branding/icon-512.png')) })
     this.emitFile({ type: 'asset', fileName: 'push-sw.js', source: readFileSync(resolve(webRoot, 'push-sw.js')) })
     this.emitFile({
@@ -49,7 +55,7 @@ const webAppMetadata = (): Plugin => ({
         icons: [{ src: 'icon.png', sizes: '512x512', type: 'image/png' }],
       }),
     })
-  },
+  } },
 })
 
 export default defineConfig(({ mode }) => {

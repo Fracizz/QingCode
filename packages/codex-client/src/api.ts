@@ -24,12 +24,13 @@ import { emptyState, loadRecentThreadHistory } from './conversation'
 import { isThreadOutcome } from './threadStatus'
 
 export type CodexRpcLike = Pick<CodexRpc, 'request'>
+export const THREAD_LIST_PAGE_SIZE = 40
 
 export async function listThreads(
   rpc: CodexRpcLike,
   cwd?: string | string[] | null,
   limit?: number,
-  options?: { archived?: boolean },
+  options?: { archived?: boolean; signal?: AbortSignal; onPage?: (threads: Thread[]) => void; pageSize?: number },
 ): Promise<ThreadListResponse> {
   if (limit !== undefined && limit <= 0) return { data: [], nextCursor: null, backwardsCursor: null }
   const threads = new Map<string, Thread>()
@@ -37,18 +38,26 @@ export async function listThreads(
   let nextCursor: string | null = null
   let backwardsCursor: string | null = null
   do {
+    options?.signal?.throwIfAborted()
+    const size = Math.min(limit === undefined ? Infinity : limit - threads.size, options?.pageSize ?? Infinity)
     const page: ThreadListResponse = await rpc.request('thread/list', {
       ...(cwd === undefined ? {} : { cwd }),
-      ...(limit === undefined ? {} : { limit: limit - threads.size }),
+      ...(Number.isFinite(size) ? { limit: size } : {}),
       ...(options?.archived === undefined ? {} : { archived: options.archived }),
       ...(nextCursor ? { cursor: nextCursor } : {}),
       sortKey: 'updated_at',
     })
+    options?.signal?.throwIfAborted()
     if (!nextCursor) backwardsCursor = page?.backwardsCursor ?? null
+    const added: Thread[] = []
     for (const thread of Array.isArray(page?.data) ? page.data : []) {
-      if (thread?.id && !threads.has(thread.id)) threads.set(thread.id, thread)
+      if (thread?.id && !threads.has(thread.id)) {
+        threads.set(thread.id, thread)
+        if (options?.onPage) added.push(thread)
+      }
       if (limit !== undefined && threads.size >= limit) break
     }
+    if (added.length) options?.onPage?.(added)
     nextCursor = page?.nextCursor ?? null
     if (!nextCursor || seenCursors.has(nextCursor) || (limit !== undefined && threads.size >= limit)) break
     seenCursors.add(nextCursor)

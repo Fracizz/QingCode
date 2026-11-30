@@ -1,9 +1,9 @@
-import { useState, type ComponentProps, type DragEvent } from 'react'
+import { useState, type ComponentProps, type DOMAttributes, type DragEvent } from 'react'
 import type { ListPlacement } from '../../lib/listOrder'
 
 type Row = { id: string; group: number }
 type Drop = { id: string; placement: ListPlacement }
-export type SidebarSortProps = Pick<ComponentProps<'button'>, 'onDragStart' | 'onDragEnd' | 'onKeyDown'>
+export type SidebarSortProps = Pick<DOMAttributes<HTMLElement>, 'onDragStart' | 'onDragEnd' | 'onKeyDown'>
 
 /** 项目和对话使用不同拖放类型，并且只允许在同一优先级内移动。 */
 export function useSidebarSort(rows: readonly Row[], dragType: string, move: (id: string, anchorId: string, placement: ListPlacement) => void) {

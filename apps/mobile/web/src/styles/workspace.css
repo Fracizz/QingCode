@@ -506,6 +506,7 @@
 }
 
 .qn-thread-content {
+  --qn-thread-title-font-size: 15px;
   position: relative;
   z-index: 1;
   background: var(--color-qn-card);
@@ -570,6 +571,14 @@
   margin-top: 1px;
   font-size: 12px;
   line-height: 1.5;
+}
+
+.qn-thread-title {
+  font-size: var(--qn-thread-title-font-size);
+}
+
+.qn-list-row .qn-thread-time {
+  font-size: calc(var(--qn-thread-title-font-size) - 1px);
 }
 
 .qn-list-primary.qn-clamp-2 {

@@ -303,6 +303,18 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     expect(recvMsg(approval).id).toBe('approval-1')
     expect(approval.seq).toBeTypeOf('number')
 
+    const replayClient = new Bridge(bundle, stateDir)
+    try {
+      await replayClient.hello(token)
+      const snapshot = await replayClient.req('codex.replay', { sinceSeq: Number.MAX_SAFE_INTEGER })
+      expect(snapshot).toMatchObject({ truncated: false, next: null,
+        events: [{ seq: approval.seq, msg: { id: 'approval-1' } }],
+      })
+      expect(replayClient.all.some((frame) => frame.t === 'codex.recv' && recvMsg(frame).id === 'approval-1')).toBe(false)
+    } finally {
+      replayClient.close()
+    }
+
     await until(async () => {
       const status = await a.req('codex.status')
       return status.running === true && Number(status.activeTurns) >= 1
@@ -338,6 +350,7 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
       (f) => f.t === 'codex.recv' && typeof f.seq === 'number' && f.seq > since,
     )
     expect(replayed.seq).toBeGreaterThan(since)
+    expect(replayed.replay).toBe(true)
     // 回放帧必须在 attach 的 res 之前下发。
     const replayIndex = b.all.indexOf(replayed)
     const resIndex = b.all.findIndex((f) => f.t === 'res' && f.result === replay)
@@ -366,6 +379,45 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     const reopened = await bridge.req('codex.open', { codexPath }, 15_000)
     expect(reopened.initialize).toMatchObject({ userAgent: 'fake-codex/0.172.0' })
     bridge.close()
+  }, 60_000)
+
+  it('强制重启正在运行的 Codex，取消未决请求并延续回放序号', async () => {
+    const bridge = new Bridge(bundle, stateDir)
+    const observer = new Bridge(bundle, stateDir)
+    try {
+      expect((await bridge.hello(token)).pid).toBe(daemonPid)
+      expect((await observer.hello(token)).pid).toBe(daemonPid)
+      const opened = await bridge.req('codex.open', { codexPath })
+      await bridge.req('codex.attach', { sinceSeq: opened.lastSeq })
+      bridge.send({ t: 'codex.send', msg: { id: 101, method: 'thread/start' } })
+      const approval = await bridge.take((frame) => frame.t === 'codex.recv' && recvMsg(frame).id === 'approval-1')
+      bridge.send({ t: 'codex.send', msg: { id: 102, method: 'fake/hang' } })
+      const before = await bridge.req('codex.status')
+      expect(before).toMatchObject({ pid: expect.any(Number), activeTurns: 1 })
+
+      await expect(bridge.req('agent.restart', { agent: 'codex', codexPath, codexHome: 'relative' }))
+        .rejects.toThrow('CODEX_HOME')
+      expect(await bridge.req('codex.status')).toEqual(before)
+      await bridge.req('agent.restart', { agent: 'codex', codexPath })
+      expect(await observer.take((frame) => frame.t === 'evt' && frame.name === 'codex.exited')).toMatchObject({
+        payload: { agent: 'codex', restarting: true },
+      })
+      expect(await bridge.take((frame) => frame.t === 'codex.recv' && recvMsg(frame).id === 102)).toMatchObject({
+        msg: { error: { code: -32000 } },
+      })
+      expect(alive(before.pid as number)).toBe(false)
+      expect(await bridge.req('codex.status')).toMatchObject({ running: true, activeTurns: 0 })
+      expect(await observer.req('codex.attach', { sinceSeq: 0 })).toMatchObject({ truncated: true })
+      expect(observer.all.some((frame) => frame.t === 'codex.recv' && recvMsg(frame).id === 'approval-1')).toBe(false)
+
+      bridge.send({ t: 'codex.send', msg: { id: 103, method: 'thread/start' } })
+      const next = await observer.take((frame) => frame.t === 'codex.recv' && recvMsg(frame).id === 'approval-1')
+      expect(next.seq).toBeGreaterThan(approval.seq as number)
+      bridge.send({ t: 'codex.send', msg: { id: 'approval-1', result: { decision: 'decline' } } })
+    } finally {
+      bridge.close()
+      observer.close()
+    }
   }, 60_000)
 
   const hasPythonPty = process.platform !== 'win32' &&

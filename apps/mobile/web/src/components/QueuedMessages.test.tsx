@@ -29,6 +29,8 @@ it('行内只留引导、更多、移除，新会话入口在更多面板中且�
     ],
   }
   const skillOnly = { ...message, id: 'skill-only', text: '' }
+  const plain = { ...message, id: 'plain', text: '/compact', attachments: [] }
+  const compact = { ...plain, id: 'compact', compact: true }
   const key = (agent: string) => JSON.stringify(['desktop', 'local', agent, 'thread'])
   const button = (text: string) => [...host.querySelectorAll('button')].find((item) =>
     (item.getAttribute('aria-label') ?? item.textContent) === text)!
@@ -36,13 +38,19 @@ it('行内只留引导、更多、移除，新会话入口在更多面板中且�
     await act(() => {
       useApp.setState({
         activeId: 'desktop', selectedTargetId: 'local', selectedAgent: 'codex', selectedThreadId: 'thread',
-        eventsConnected: true, queuedSends: { [key('codex')]: [message, skillOnly], [key('claude')]: [message] },
+        eventsConnected: true, queuedSends: { [key('codex')]: [message, skillOnly, compact, plain], [key('claude')]: [message] },
         beginQueuedEdit: () => release, sendQueuedInNewThread: send,
       })
       root.render(<><QueuedMessages running canSteer /><Toaster /></>)
     })
-    expect([...host.querySelectorAll('li p')].map((item) => item.textContent))
-      .toEqual([message.text, '/review /plan'])
+    const [body, skillPreview, compactPreview, plainPreview] = host.querySelectorAll('li p')
+    expect(body?.textContent).toBe(message.text)
+    expect(skillPreview?.textContent).toBe('/review /plan')
+    expect(compactPreview!.querySelector('code.qn-inline-code')?.textContent).toBe('/compact')
+    expect(compactPreview!.textContent).toContain('压缩对话')
+    expect(compactPreview!.parentElement!.querySelectorAll('button')).toHaveLength(1)
+    expect(plainPreview?.textContent).toBe('/compact')
+    expect(plainPreview!.querySelector('code')).toBeNull()
     expect([...host.querySelectorAll('li button')].slice(0, 3)
       .map((item) => item.getAttribute('aria-label') ?? item.textContent))
       .toEqual(['引导', '更多操作', '移除排队消息 1'])

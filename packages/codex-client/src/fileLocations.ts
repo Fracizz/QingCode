@@ -97,6 +97,13 @@ export function normalizePath(path: string, style: PathStyle = pathStyle(path)):
   return joined || (value.startsWith('.') ? '.' : '')
 }
 
+/** 项目保存的 SSH 路径和 Agent 返回的本机路径可能采用不同的 Windows 写法。 */
+export function projectPathKey(path: string): string {
+  const style = pathStyle(path)
+  const normalized = normalizePath(path, style)
+  return style === 'windows' ? normalized.replace(/\\/g, '/').toLowerCase() : normalized
+}
+
 export function isAbsolutePath(path: string): boolean {
   return /^(?:[A-Za-z]:[\\/]|[\\/])/.test(path.trim())
 }

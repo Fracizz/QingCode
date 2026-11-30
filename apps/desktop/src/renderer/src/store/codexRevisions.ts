@@ -5,6 +5,7 @@ import {
 } from '@qn/codex-client'
 import { friendlyError } from '../lib/errors'
 import { sessionKey } from '../lib/agents'
+import { toTimestamp } from '../lib/threads'
 import { useSettings } from '../features/settings/settingsStore'
 import { adaptTurnInput } from '../features/composer/agentInput'
 import { turnInputSizeProblem } from '../features/composer/images'
@@ -81,6 +82,7 @@ export function createCodexRevision({ get, set }: CodexStore, {
         title: title || thread.name || message.text.split('\n')[0]?.trim() || t('未命名对话'),
         preview: thread.preview || message.text,
         cwd: thread.cwd || cwd || '',
+        createdAt: toTimestamp(thread.createdAt) || undefined,
         updatedAt: Date.now(),
         agent,
       })

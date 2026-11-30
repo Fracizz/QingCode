@@ -71,6 +71,7 @@ describe('codex api', () => {
 
   it('跨页列出历史，保留项目过滤并去除重叠的会话', async () => {
     const calls: unknown[] = []
+    const pages: string[][] = []
     const rpc = {
       request: async (_method: string, params: { cursor?: string }) => {
         calls.push(params)
@@ -80,12 +81,31 @@ describe('codex api', () => {
       },
     } as CodexRpcLike
 
-    const { data } = await listThreads(rpc, ['/repo', '/other'], 2, { archived: true })
+    const { data } = await listThreads(rpc, ['/repo', '/other'], 2, {
+      archived: true,
+      onPage: (threads) => pages.push(threads.map(({ id }) => id)),
+    })
     expect(data.map((thread) => thread.id)).toEqual(['a', 'b'])
+    expect(pages).toEqual([['a'], ['b']])
     expect(calls).toEqual([
       { cwd: ['/repo', '/other'], sortKey: 'updated_at', limit: 2, archived: true },
       { cwd: ['/repo', '/other'], sortKey: 'updated_at', limit: 1, cursor: 'p2', archived: true },
     ])
+  })
+
+  it('归档查询取消后不请求下一页', async () => {
+    const controller = new AbortController()
+    let requests = 0
+    const rpc = {
+      request: async () => {
+        requests++
+        return { data: [{ id: 'first' }], nextCursor: 'next' }
+      },
+    } as CodexRpcLike
+    await expect(listThreads(rpc, undefined, undefined, {
+      archived: true, signal: controller.signal, onPage: () => controller.abort(),
+    })).rejects.toMatchObject({ name: 'AbortError' })
+    expect(requests).toBe(1)
   })
 
   it('整份历史超限时缩小单页，按时间顺序恢复完整条目', async () => {

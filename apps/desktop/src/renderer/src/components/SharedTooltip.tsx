@@ -157,7 +157,7 @@ export function SharedTooltip() {
       const above = top - offset - offsetHeight
       const below = bottom + offset
       const useTop = above >= viewportPadding || top > innerHeight - bottom
-      const x = left + (width - offsetWidth) / 2
+      const x = anchor.dataset.qnTipAlign === 'start' ? left : left + (width - offsetWidth) / 2
       element.dataset.side = useTop ? 'top' : 'bottom'
       element.style.left = `${Math.max(viewportPadding, Math.min(x, innerWidth - offsetWidth - viewportPadding))}px`
       element.style.top = `${Math.max(viewportPadding, Math.min(useTop ? above : below, innerHeight - offsetHeight - viewportPadding))}px`

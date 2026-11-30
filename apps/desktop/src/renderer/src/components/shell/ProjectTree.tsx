@@ -123,14 +123,14 @@ export function ProjectTreeStatus({ target, showHost = false }: { target: Target
       {!loading && projects.length === 0 && !error && (
         <button
           type="button"
-          className="flex min-h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[length:var(--qn-project-detail-font-size)] leading-tight text-qn-muted hover:bg-qn-hover hover:text-qn-text"
+          className="flex min-h-8 w-full items-center gap-2 rounded-lg px-2 text-left font-(family-name:--qn-project-font-family) text-[length:var(--qn-project-detail-font-size)] leading-tight text-qn-muted hover:bg-qn-hover hover:text-qn-text"
           onClick={() => openPicker(targetId)}
         >
           <FolderPlus size={14} /> {showHost ? t('在 {name} 添加项目', { name: targetName }) : t('添加项目')}
         </button>
       )}
       {!loading && projects.length > 0 && !hasVisibleProjects && (
-        <p className="px-2 py-1 text-[length:var(--qn-project-detail-font-size)] leading-tight text-qn-muted">
+        <p className="px-2 py-1 font-(family-name:--qn-project-font-family) text-[length:var(--qn-project-detail-font-size)] leading-tight text-qn-muted">
           {showHost ? t('{name} 的 {count} 个项目均已隐藏', { name: targetName, count: projects.length }) : t('{count} 个项目均已隐藏', { count: projects.length })}
         </p>
       )}
@@ -171,8 +171,7 @@ function ProjectBranch({ project, target, index, sort, hasActiveSessions, runnin
 
   useEffect(() => {
     const cached = threadListFor(useCodex.getState(), targetId, cwd)
-    // 收起时也加载一次列表供项目行显示数量，之后展开时照常刷新。
-    if (targetState === 'ready' && !cached?.loading && (expanded || !cached)) {
+    if (targetState === 'ready' && expanded && !cached?.loading) {
       void refreshThreads({ targetId, cwd })
     }
   }, [targetState, expanded, refreshThreads, targetId, cwd])
@@ -290,7 +289,7 @@ function ProjectRow({
           ref={inputRef}
           value={draft}
           aria-label={t('项目名称')}
-          className="qn-input min-h-7 min-w-0 flex-1 px-1.5 py-0 text-[length:var(--qn-project-detail-font-size)] leading-tight"
+          className="qn-input min-h-7 min-w-0 flex-1 px-1.5 py-0 font-(family-name:--qn-project-font-family) text-[length:var(--qn-project-detail-font-size)] leading-tight"
           onChange={(event) => setDraft(event.target.value)}
           onBlur={commit}
           onKeyDown={(event) => {
@@ -322,7 +321,7 @@ function ProjectRow({
 
   return (
     <div
-      className={`group/project flex min-h-8 items-center rounded-lg pl-(--qn-tree-row-inset) pr-2 text-[length:var(--qn-project-font-size)] leading-tight hover:bg-qn-hover has-focus-visible:bg-qn-hover ${
+      className={`group/project flex min-h-8 items-center rounded-lg pl-(--qn-tree-row-inset) pr-2 font-(family-name:--qn-project-font-family) text-[length:var(--qn-project-font-size)] leading-tight hover:bg-qn-hover has-focus-visible:bg-qn-hover ${
         active ? 'text-qn-text' : 'text-qn-muted'
       } ${hostActions ? 'gap-1' : 'gap-(--qn-tree-row-inset)'} ${menuOpen ? 'bg-qn-hover' : ''}`}
     >
@@ -419,7 +418,7 @@ function ProjectRow({
       </span>
       <button
         type="button"
-        className="flex h-6 min-w-10 shrink-0 items-center justify-center gap-0.5 rounded-full bg-qn-hover px-1.5 text-[length:var(--qn-sidebar-list-detail-font-size)] tabular-nums text-qn-muted outline-none hover:text-qn-text focus-visible:ring-1 focus-visible:ring-qn-outline-hover group-hover/project:bg-qn-active group-has-focus-visible/project:bg-qn-active"
+        className="flex h-6 min-w-10 shrink-0 items-center justify-center gap-0.5 rounded-full bg-qn-hover px-1.5 font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-list-detail-font-size)] tabular-nums text-qn-muted outline-none hover:text-qn-text focus-visible:ring-1 focus-visible:ring-qn-outline-hover group-hover/project:bg-qn-active group-has-focus-visible/project:bg-qn-active"
         aria-label={countLabel}
         aria-controls={listId}
         aria-expanded={expanded}
@@ -435,7 +434,7 @@ function ProjectRow({
       </button>
       {hostActions && (
         <span
-          className="flex max-w-[36%] min-w-0 items-center gap-1.5 rounded-md bg-qn-active px-1.5 py-0.5 text-[length:var(--qn-sidebar-list-detail-font-size)] text-qn-muted"
+          className="flex max-w-[36%] min-w-0 items-center gap-1.5 rounded-md bg-qn-active px-1.5 py-0.5 font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-list-detail-font-size)] text-qn-muted"
           data-qn-tip={`${targetName} · ${targetStateLabel[targetState]}`}
         >
           <span className="truncate">{targetName}</span>
@@ -575,7 +574,7 @@ function ThreadList({ project, active, runningFirst, list, defaultThreads, prefs
       {list && !threadsLoading && threads.length === 0 && !threadsError && !pendingDraft && (
         <button
           type="button"
-          className="flex min-h-8 w-full items-center rounded-lg py-0.5 pl-(--qn-tree-title-start) text-left text-[length:var(--qn-session-font-size)] leading-tight text-qn-muted hover:bg-qn-hover hover:text-qn-text"
+          className="flex min-h-8 w-full items-center rounded-lg py-0.5 pl-(--qn-tree-title-start) text-left font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-font-size)] leading-tight text-qn-muted hover:bg-qn-hover hover:text-qn-text"
           onClick={onNewDraft}
         >
           {t('暂无对话，开始一个')}
@@ -595,7 +594,7 @@ function ThreadList({ project, active, runningFirst, list, defaultThreads, prefs
       {remaining > 0 && (
         <button
           type="button"
-          className="min-h-7 w-full rounded-lg py-0.5 pl-(--qn-tree-title-start) text-left text-[length:var(--qn-session-detail-font-size)] leading-tight text-qn-muted hover:bg-qn-hover hover:text-qn-text"
+          className="min-h-7 w-full rounded-lg py-0.5 pl-(--qn-tree-title-start) text-left font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-detail-font-size)] leading-tight text-qn-muted hover:bg-qn-hover hover:text-qn-text"
           aria-expanded={showAll}
           aria-label={`${moreLabel} · ${project.name}`}
           onClick={() => setShowAll((value) => !value)}
@@ -615,7 +614,7 @@ function ThreadList({ project, active, runningFirst, list, defaultThreads, prefs
         />
       )}
       {threadsError && threadsError === openError && (
-        <div className="py-1 pl-(--qn-tree-title-start) text-[length:var(--qn-session-detail-font-size)] leading-tight text-qn-muted">{t('对话列表不可用')}</div>
+        <div className="py-1 pl-(--qn-tree-title-start) font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-detail-font-size)] leading-tight text-qn-muted">{t('对话列表不可用')}</div>
       )}
     </div>
   )

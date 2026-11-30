@@ -225,7 +225,10 @@ export type CodexState = {
   /** force 为 true（用户点"重新检测"）时忽略失败冷却，重新打开所有 Agent。 */
   probeAgents: (targetId: string, force?: boolean) => Promise<void>
   refreshThreads: (scope?: ThreadListScope) => Promise<void>
-  listArchivedThreads: (targetId: string) => Promise<{ threads: ThreadSummary[]; error: string | null }>
+  listArchivedThreads: (targetId: string, options?: {
+    signal?: AbortSignal
+    onProgress?: (threads: ThreadSummary[]) => void
+  }) => Promise<{ threads: ThreadSummary[]; error: string | null }>
   restoreThread: (targetId: string, thread: ThreadSummary) => Promise<void>
   /** 回到"新会话"草稿态（参考 Codex 的 New thread）：不立即建会话，发第一条消息时再创建，避免留下空会话。 */
   startDraft: (agent?: AgentKind) => void

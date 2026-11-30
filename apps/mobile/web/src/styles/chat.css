@@ -294,17 +294,35 @@
   background: var(--color-qn-card);
 }
 
+/* 工具摘要和回复进度共用图标缩进和文字间距。 */
+.qn-tool-row,
+.qn-thinking.qn-replying {
+  gap: 8px;
+  padding-inline: 10px;
+}
+
 .qn-tool-row {
   display: flex;
   align-items: center;
-  gap: 8px;
   min-height: 44px;
-  padding: 0 10px;
   border-radius: var(--qn-radius);
   color: var(--color-qn-muted);
   list-style: none;
   transition: background-color var(--qn-motion-short) ease;
 }
+
+.qn-thinking.qn-replying {
+  width: fit-content;
+  max-width: 100%;
+  min-height: 30px;
+  padding-block: 5px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--color-qn-accent) 10%, transparent);
+  color: var(--color-qn-text);
+  line-height: 1.4;
+}
+
+.qn-thinking.qn-replying > svg { color: var(--color-qn-accent); }
 
 .qn-tool-row::-webkit-details-marker { display: none; }
 .qn-tool-row:active { background: var(--qn-press); }

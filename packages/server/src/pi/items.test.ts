@@ -316,6 +316,8 @@ describe('用量与历史', () => {
       modelProvider: 'pi',
       cliVersion: 'pi-rpc',
       originator: 'qingcode-next',
+      createdAt: 0,
+      updatedAt: 0,
     })
     expect(thread.source).toEqual({ custom: 'pi-rpc' })
   })

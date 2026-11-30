@@ -53,6 +53,12 @@ it('Claude 用 /plan 切换计划模式，盾牌菜单只显示权限档位', as
     })
     const options = [...document.querySelectorAll('[aria-label="访问模式"] [role="menuitem"]')]
     expect(options.map((option) => option.textContent)).toEqual(['请求批准', '替我批准', '完全访问'])
+    expect(options[0]?.querySelector('.lucide-shield')).not.toBeNull()
+    expect(options[1]?.querySelector('.lucide-shield-check')).not.toBeNull()
+    expect(options[2]?.querySelector('.lucide-shield-off')).not.toBeNull()
+    expect(options.filter((option) => option.getAttribute('aria-current') === 'true')).toEqual([options[1]])
+    expect(options[1]?.querySelector('.lucide-check')).not.toBeNull()
+    expect(shield.querySelector('.lucide-shield-check')).not.toBeNull()
     await act(() => options[1]?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
     const area = host.querySelector('textarea')!
     const type = (text: string) => act(() => {

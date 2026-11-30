@@ -196,6 +196,7 @@ export type SelectGroup = { label?: ReactNode; options: SelectOption[] }
 export function Select({
   value,
   onValueChange,
+  onOpenChange,
   options,
   groups,
   placeholder = t('请选择'),
@@ -205,6 +206,7 @@ export function Select({
 }: {
   value: string
   onValueChange: (value: string) => void
+  onOpenChange?: (open: boolean) => void
   options?: SelectOption[]
   groups?: SelectGroup[]
   placeholder?: string
@@ -214,7 +216,7 @@ export function Select({
 }) {
   const list: SelectGroup[] = groups ?? [{ options: options ?? [] }]
   return (
-    <RadixSelect.Root value={value} onValueChange={onValueChange} disabled={disabled}>
+    <RadixSelect.Root value={value} onValueChange={onValueChange} onOpenChange={onOpenChange} disabled={disabled}>
       <RadixSelect.Trigger
         aria-label={ariaLabel}
         className={cn(

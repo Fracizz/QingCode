@@ -1,12 +1,27 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { once } from 'node:events'
+import { MAX_FRAME_BYTES } from '@qn/protocol'
 import { clientIp } from './gatewayHttp'
 import type { DeviceStore } from './pairing'
 
 export const EVENT_HEARTBEAT_MS = 20_000
+const MAX_PENDING_EVENT_BYTES = 2 * 1024 * 1024
 export type GatewayEvent = { name: string; payload?: unknown }
+
+export function replayStreamKey(targetId: unknown, agent: unknown): string {
+  return JSON.stringify([targetId, agent === 'claude' || agent === 'pi' ? agent : 'codex'])
+}
+
+export function eventClientId(req: IncomingMessage): string | undefined {
+  const id = req.headers['x-qingcode-event-client']
+  return typeof id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(id) ? id : undefined
+}
+
+type DeferredEvents = { items: Array<{ seq: number; line: string; bytes: number }> }
 
 type EventClient = {
   deviceId: string
+  eventClient: string | undefined
   webOrigin?: string
   ip: string
   res: ServerResponse
@@ -14,6 +29,11 @@ type EventClient = {
   closed: boolean
   pending: boolean
   replyLifetime: AbortController
+  lifetime: AbortController
+  replays: Map<string, DeferredEvents>
+  deferredBytes: number
+  largeWriteLimit: number
+  drain: Promise<unknown> | undefined
 }
 
 export class MobileEventStreams {
@@ -30,6 +50,7 @@ export class MobileEventStreams {
     const existing = [...this.eventClients].find((client) => client.deviceId === deviceId)
     const client: EventClient = {
       deviceId,
+      eventClient: eventClientId(req),
       ...(webOrigin ? { webOrigin } : {}),
       ip: clientIp(req),
       res,
@@ -37,6 +58,11 @@ export class MobileEventStreams {
       closed: false,
       pending: false,
       replyLifetime: existing?.replyLifetime ?? new AbortController(),
+      lifetime: new AbortController(),
+      replays: new Map(),
+      deferredBytes: 0,
+      largeWriteLimit: 0,
+      drain: undefined,
     }
     this.eventClients.add(client)
     const cleanup = () => this.closeClient(client)
@@ -53,6 +79,74 @@ export class MobileEventStreams {
       const timer = setInterval(() => void this.heartbeat(client), this.heartbeatMs)
       timer.unref?.()
       client.timer = timer
+    }
+  }
+
+  private replayClient(deviceId: string, eventClient: string | undefined): EventClient | undefined {
+    return [...this.eventClients].findLast((client) => client.deviceId === deviceId && client.eventClient === eventClient)
+  }
+
+  streamSignal(deviceId: string, eventClient: string | undefined): AbortSignal | undefined {
+    return this.replayClient(deviceId, eventClient)?.lifetime.signal
+  }
+
+  /** 回放占用这台设备的当前流，其余设备和其它 Agent 继续接收实时事件。 */
+  async replay<T extends { lastSeq: number }>(
+    deviceId: string, eventClient: string | undefined, targetId: string, agent: string,
+    run: (send: (event: GatewayEvent) => Promise<void>, signal: AbortSignal) => Promise<T | null>,
+  ): Promise<T | null> {
+    const client = this.replayClient(deviceId, eventClient)
+    if (!client) return null
+    const signal = client.lifetime.signal
+    const key = replayStreamKey(targetId, agent)
+    if (client.replays.has(key)) throw new Error('已有该 Agent 的事件回放')
+    const deferred: DeferredEvents = { items: [] }
+    client.replays.set(key, deferred)
+    let sent = false
+    const waitWritable = async () => {
+      while (client.res.writableNeedDrain) {
+        client.drain ??= once(client.res, 'drain', { signal }).finally(() => { client.drain = undefined })
+        await client.drain
+      }
+      signal.throwIfAborted()
+    }
+    const sendLine = async (line: string) => {
+      signal.throwIfAborted()
+      // 等待时其它 Agent 也可能写到同一条流，恢复后要重新检查。
+      while (client.res.writableNeedDrain) await waitWritable()
+      client.res.write(line)
+      sent = true
+    }
+    let offset = 0
+    try {
+      const result = await run((event) => sendLine(this.serialize(event)), signal)
+      // 实时事件可能与快照重叠。只保留快照之后的事件，按抵达顺序接回。
+      for (;;) {
+        while (offset < deferred.items.length) {
+          const item = deferred.items[offset]!
+          if (!result || item.seq > result.lastSeq) await sendLine(item.line)
+          client.deferredBytes -= item.bytes
+          offset++
+          if (offset >= 64) {
+            deferred.items.splice(0, offset)
+            offset = 0
+          }
+        }
+        if (!result || !client.res.writableNeedDrain) break
+        await waitWritable()
+      }
+      if (result) {
+        // 写分隔事件和恢复实时广播之间不能让出事件循环。
+        signal.throwIfAborted()
+        this.writeEvent(client, { name: 'mobile.replay.complete', payload: { targetId, agent, lastSeq: result.lastSeq } })
+      }
+      return result
+    } catch (error) {
+      if (sent || deferred.items.length) this.closeClient(client, undefined, true)
+      throw error
+    } finally {
+      client.replays.delete(key)
+      for (const item of deferred.items.slice(offset)) client.deferredBytes -= item.bytes
     }
   }
 
@@ -92,23 +186,51 @@ export class MobileEventStreams {
   }
 
   broadcast(event: GatewayEvent, deviceId?: string, maxPendingBytes?: number): void {
+    const line = this.serialize(event)
+    const bytes = Buffer.byteLength(line)
+    const recv = event.name === 'codex.recv' ? event.payload as { seq?: unknown; targetId?: unknown; agent?: unknown } | undefined : undefined
+    const key = typeof recv?.seq === 'number' && typeof recv.targetId === 'string' ? replayStreamKey(recv.targetId, recv.agent) : undefined
     for (const client of [...this.eventClients]) {
       if (deviceId !== undefined && client.deviceId !== deviceId) continue
-      if (maxPendingBytes !== undefined && client.res.writableLength > maxPendingBytes) this.closeClient(client)
-      else this.writeEvent(client, event)
+      const deferred = key ? client.replays.get(key) : undefined
+      if (deferred) {
+        if (client.deferredBytes > 0 && client.deferredBytes + bytes > MAX_PENDING_EVENT_BYTES) this.closeClient(client, undefined, true)
+        else {
+          deferred.items.push({ seq: recv!.seq as number, line, bytes })
+          client.deferredBytes += bytes
+        }
+      } else this.writeLine(client, line, bytes, maxPendingBytes ?? MAX_PENDING_EVENT_BYTES)
     }
   }
 
   private writeEvent(client: EventClient, event: GatewayEvent): void {
+    const line = this.serialize(event)
+    this.writeLine(client, line, Buffer.byteLength(line), MAX_PENDING_EVENT_BYTES)
+  }
+
+  private serialize(event: GatewayEvent): string {
+    try {
+      return `${JSON.stringify(event)}\n`
+    } catch {
+      return `${JSON.stringify({ name: 'event.error', payload: { message: '事件无法序列化' } })}\n`
+    }
+  }
+
+  private writeLine(client: EventClient, line: string, bytes: number, limit: number): void {
     if (client.closed || client.res.writableEnded) {
       this.closeClient(client)
       return
     }
-    let line: string
-    try {
-      line = `${JSON.stringify(event)}\n`
-    } catch {
-      line = `${JSON.stringify({ name: 'event.error', payload: { message: '事件无法序列化' } })}\n`
+    // 单条合法大事件可独占写缓冲。遇到持续积压时关闭慢流，由手机从实收游标恢复。
+    const pending = client.res.writableLength
+    if (pending <= limit) client.largeWriteLimit = 0
+    // 大历史回包仍可独占流，外加一个普通事件缓冲额度。
+    if (limit === MAX_PENDING_EVENT_BYTES && bytes > limit && pending <= 64 * 1024) {
+      client.largeWriteLimit = Math.min(MAX_FRAME_BYTES + limit + 4096, pending + bytes + limit)
+    }
+    if (pending + bytes > Math.max(limit, client.largeWriteLimit)) {
+      this.closeClient(client, undefined, true)
+      return
     }
     try {
       client.res.write(line)
@@ -117,7 +239,7 @@ export class MobileEventStreams {
     }
   }
 
-  private closeClient(client: EventClient, lastEvent?: GatewayEvent): void {
+  private closeClient(client: EventClient, lastEvent?: GatewayEvent, abort = false): void {
     if (client.closed) return
     if (lastEvent && !client.res.writableEnded) {
       try {
@@ -130,12 +252,14 @@ export class MobileEventStreams {
     if (client.timer) clearInterval(client.timer)
     client.timer = null
     this.eventClients.delete(client)
+    client.lifetime.abort()
     if (![...this.eventClients].some((candidate) => candidate.deviceId === client.deviceId)) {
       client.replyLifetime.abort()
       this.onDeviceClosed(client.deviceId)
     }
     try {
-      if (!client.res.writableEnded) client.res.end()
+      if (abort) client.res.destroy()
+      else if (!client.res.writableEnded) client.res.end()
     } catch {
       // 连接可能已断开。
     }

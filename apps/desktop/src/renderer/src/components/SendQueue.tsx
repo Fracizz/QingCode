@@ -1,7 +1,7 @@
 import type { UserInput } from '@qn/codex-client'
 import { CornerDownRight, FileText, GitBranch, Image as ImageIcon, ListEnd, ListStart, MessageSquarePlus, MoreHorizontal, PanelRightOpen, Pencil, Wand2, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { formatQueuedMessageText, isSlashInput, t, translateMessage, turnSteerBlock } from '@qn/codex-client'
+import { COMPACT_COMMAND, formatQueuedMessageText, isSlashInput, splitUserText, t, translateMessage, turnSteerBlock } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
 import { isAbsolutePath, joinPath } from '../features/files/fileLinks'
 import { openFile } from '../features/workspace/openers'
@@ -16,11 +16,14 @@ import { MessageImage } from './MessageImage'
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from './primitives'
 import { IconButton, Modal } from './ui'
 
-function attachmentPreviews(input: readonly UserInput[], targetId: string, cwd: string | null) {
+function attachmentPreviews(input: readonly UserInput[], imageNames: readonly string[], targetId: string, cwd: string | null) {
   let imageCount = 0
   return input.flatMap((entry, index) => {
+    if (entry.type === 'image' || entry.type === 'localImage') imageCount++
     if (entry.type === 'image' && 'url' in entry && entry.url.startsWith('data:image/')) {
-      return <MessageImage key={index} src={entry.url} label={`${t('图片')} ${++imageCount}`} compact />
+      const label = `${t('图片')} ${imageCount}`
+      const name = imageNames[imageCount - 1]
+      return <MessageImage key={index} src={entry.url} label={label} tooltip={name ? `${label} · [${name}]` : undefined} compact />
     }
     if (entry.type !== 'mention' && entry.type !== 'skill' && entry.type !== 'localImage' && entry.type !== 'localAudio') return []
 
@@ -38,15 +41,25 @@ function attachmentPreviews(input: readonly UserInput[], targetId: string, cwd: 
   })
 }
 
-function QueueMessageContent({ text, input, targetId, cwd }: {
-  text: string; input: UserInput[]; targetId: string; cwd: string | null
+function QueueMessageContent({ text, input, targetId, cwd, compact }: {
+  text: string; input: UserInput[]; targetId: string; cwd: string | null; compact?: boolean
 }) {
-  const attachments = attachmentPreviews(input, targetId, cwd)
+  if (compact) {
+    const label = t('压缩对话')
+    return (
+      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+        <code className="qn-inline-code shrink-0">{COMPACT_COMMAND}</code>
+        <span className="min-w-0 truncate text-qn-muted" data-qn-tip={label}>{label}</span>
+      </div>
+    )
+  }
+  const body = formatQueuedMessageText(text, input)
+  const attachments = attachmentPreviews(input, splitUserText(text).images, targetId, cwd)
   return (
     <div className="flex min-w-0 flex-1 items-center gap-1.5">
-      {(text || !attachments.length) && <span className="min-w-0 truncate" data-qn-tip={text || undefined}>{text || t('附件或技能')}</span>}
+      {(body || !attachments.length) && <span className="min-w-0 truncate" data-qn-tip={body || undefined}>{body || t('附件或技能')}</span>}
       {attachments.length > 0 && (
-        <div className={`flex shrink-0 flex-wrap gap-1 py-0.5 ${text ? 'max-w-1/2' : 'max-w-full'}`}>
+        <div className={`flex shrink-0 flex-wrap gap-1 py-0.5 ${body ? 'max-w-1/2' : 'max-w-full'}`}>
           <ImagePreviewGroup>{attachments}</ImagePreviewGroup>
         </div>
       )}
@@ -165,7 +178,7 @@ export function SendQueue({
           <ul aria-label={t('等待确认的引导消息')} className="qn-scroll max-h-32 space-y-0.5 overflow-auto">
             {pendingSteers.map(({ id, text, input }) => (
               <li key={id} className="rounded-md bg-qn-fg/5 px-2 py-1">
-                <QueueMessageContent text={formatQueuedMessageText(text, input)} input={input} targetId={chat.targetId} cwd={cwd} />
+                <QueueMessageContent text={text} input={input} targetId={chat.targetId} cwd={cwd} />
                 <div role="status" className="flex items-center gap-1.5 text-qn-muted">
                   <CornerDownRight size={12} aria-hidden />{t('引导已发送，等待 {agent} 确认读取', { agent: agentLabel(agent) })}
                 </div>
@@ -181,11 +194,10 @@ export function SendQueue({
         {!!pending?.length && <ul className="qn-scroll mt-1 max-h-32 space-y-0.5 overflow-auto">
           {pending.map((item) => {
             const editing = editingId === item.id
-            const text = item.compact ? t('压缩对话') : formatQueuedMessageText(item.text, item.input)
             return (
               <li key={item.id} aria-current={editing || undefined} className={`rounded-md px-2 ${editing ? 'bg-qn-accent/10' : 'bg-qn-fg/5'}`}>
                 <div className="flex min-h-7 items-center gap-1.5">
-                  <QueueMessageContent text={text} input={item.input} targetId={chat.targetId} cwd={cwd} />
+                  <QueueMessageContent text={item.text} input={item.input} targetId={chat.targetId} cwd={cwd} compact={item.compact} />
                   {editing && <span className="shrink-0 text-qn-accent">{t('编辑中')}</span>}
                   {item.sending && <span role="status" className="shrink-0 text-qn-muted">{t('发送中…')}</span>}
                   {!editing && item.error && (

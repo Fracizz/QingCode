@@ -223,6 +223,42 @@ describe('归档会话', () => {
     expect(applyThreadPrefs(threads, prefs)).toHaveLength(2)
   })
 
+  it('已打开的 Codex 在其他 Agent 就绪和后续页返回前显示归档首批结果', async () => {
+    const store = useCodex.getState
+    await store().ensureOpen('local', 'codex')
+    let settleClaude!: () => void
+    let settlePage!: () => void
+    const openClaude = new Promise<void>((resolve) => { settleClaude = resolve })
+    const laterPage = new Promise<void>((resolve) => { settlePage = resolve })
+    callMock.mockImplementation(async (method: string, params?: CallParams) => {
+      if (params?.method === 'codex.open' && params.params?.agent === 'claude') await openClaude
+      const msg = params?.msg
+      const agent = params?.agent ?? 'codex'
+      if (msg?.method !== 'thread/list' || !msg.params?.archived) return fakeCall(method, params)
+      if (msg.params.cursor) await laterPage
+      const thread = agent === 'codex' && msg.params.cursor
+        ? { ...oldThread('codex-next'), updatedAt: 1 }
+        : oldThread(`${agent}-first`)
+      const nextCursor = agent === 'codex' && !msg.params.cursor ? 'older' : null
+      emitRecv({ id: msg.id, result: { data: [thread], nextCursor } }, agent, params?.targetId)
+      return {}
+    })
+    const onProgress = vi.fn()
+    const loading = store().listArchivedThreads('local', { onProgress })
+    try {
+      await vi.waitFor(() => expect(onProgress).toHaveBeenCalledWith([expect.objectContaining({ id: 'codex-first' })]))
+      expect(onProgress).toHaveBeenCalledTimes(1)
+    } finally {
+      settlePage()
+      settleClaude()
+      await loading
+    }
+    const result = await loading
+    expect(result.error).toBeNull()
+    expect(result.threads.map(({ id }) => id).sort()).toEqual(['claude-first', 'codex-first', 'codex-next', 'pi-first'])
+    expect(result.threads.at(-1)?.id).toBe('codex-next')
+  })
+
   it('确认后可单独归档其他目标上运行中的对话，永久删除仍受保护', async () => {
     const store = useCodex.getState
     const options = { targetId: 'local', allowRunning: true }
@@ -487,7 +523,7 @@ it('目标就绪与重连只探测 Codex，实际打开时预取 Codex 模型', 
   }
 })
 
-it('同一目标的多个目录和不同目标的同名目录各自加载，迟到回包不会覆盖较新的列表', async () => {
+it('同范围会话列表复用在途请求，不同目标和目录仍各自加载', async () => {
   const replies: { targetId: string; cwd?: string; respond: (threadId: string) => void }[] = []
   callMock.mockImplementation((method: string, params?: CallParams) => {
     const msg = params?.msg
@@ -514,14 +550,13 @@ it('同一目标的多个目录和不同目标的同名目录各自加载，迟�
   const b = store().refreshThreads()
   const remoteB = store().refreshThreads({ targetId: 'remote', cwd: '/b' })
   const newA = store().refreshThreads({ targetId: 'local', cwd: '/a' })
-  await vi.waitFor(() => expect(replies).toHaveLength(4))
+  expect(newA).toBe(oldA)
+  await vi.waitFor(() => expect(replies).toHaveLength(3))
 
   replies.findLast((reply) => reply.cwd === '/a')?.respond('new-a')
   replies.find((reply) => reply.targetId === 'remote')?.respond('remote-b')
   replies.find((reply) => reply.targetId === 'local' && reply.cwd === '/b')?.respond('local-b')
-  await Promise.all([b, remoteB, newA])
-  replies[0]?.respond('old-a')
-  await oldA
+  await Promise.all([b, remoteB, newA, oldA])
 
   expect(threadListFor(store(), 'local', '/a')?.threads.map(({ id }) => id)).toEqual(['new-a'])
   expect(threadListFor(store(), 'remote', '/b')?.threads.map(({ id }) => id)).toEqual(['remote-b'])

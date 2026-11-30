@@ -32,6 +32,7 @@ export default function TerminalView({
   const session = useRef<ReturnType<typeof mountTerminalSession> | null>(null)
   const original = useRef(info)
   const fontSize = useSetting((settings) => settings.general.terminalFontSize)
+  const fontFamily = useSetting((settings) => settings.general.terminalFontFamily)
   const [status, setStatus] = useState(() => initialTerminalStatus(info))
   const [searchOpen, setSearchOpen] = useState(false)
   const [hasSelection, setHasSelection] = useState(false)
@@ -55,7 +56,7 @@ export default function TerminalView({
   }, [targetId])
   useEffect(() => session.current?.setReady(ready), [ready])
   useEffect(() => session.current?.setVisible(visible), [visible])
-  useEffect(() => session.current?.setFontSize(fontSize), [fontSize, targetId])
+  useEffect(() => session.current?.setFont(fontSize, fontFamily), [fontSize, fontFamily, targetId])
 
   useEffect(() => {
     if (searchOpen && visible) searchInput.current?.focus()

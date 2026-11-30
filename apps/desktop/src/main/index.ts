@@ -8,6 +8,7 @@ import {
   Menu,
   MessageChannelMain,
   nativeImage,
+  nativeTheme,
   shell,
   Tray,
   utilityProcess,
@@ -160,6 +161,8 @@ function installDevShortcuts(window: BrowserWindow): void {
 
 function createWindow(): void {
   const isMac = process.platform === 'darwin'
+  // 进场页固定深色，Windows 窗口按钮的原生悬停底色也从深色主题起步。
+  if (process.platform === 'win32') nativeTheme.themeSource = 'dark'
   const window = new BrowserWindow({
     width: 1280,
     height: 800,
@@ -338,6 +341,8 @@ function registerIpc(): void {
     const chrome = typeof theme === 'string' && Object.hasOwn(THEME_CHROME, theme) ? THEME_CHROME[theme] : undefined
     const target = BrowserWindow.fromWebContents(event.sender)
     if (!chrome || !target || target.isDestroyed()) return
+    // Electron 根据原生主题绘制最小化、最大化和还原按钮的悬停底色。
+    if (process.platform === 'win32') nativeTheme.themeSource = theme === 'light' ? 'light' : 'dark'
     target.setBackgroundColor(chrome.color)
     if (process.platform !== 'darwin') target.setTitleBarOverlay({ ...chrome, height: TITLEBAR_HEIGHT })
   })

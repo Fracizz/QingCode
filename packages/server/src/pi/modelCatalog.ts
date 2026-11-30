@@ -32,6 +32,10 @@ export class PiModelCatalog {
     this.modelProbeRetryAt = 0
   }
 
+  async stopForRestart(): Promise<void> {
+    await this.modelProbe?.forceClose()
+  }
+
   list(pi: PiExecutable | null, rpc?: PiRpcProcess): Promise<Json> {
     if (rpc) return this.read(rpc, pi?.path)
     const cached = this.modelCache.get(pi?.path)

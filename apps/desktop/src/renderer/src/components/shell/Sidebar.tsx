@@ -165,14 +165,14 @@ export function Sidebar({
 
   return (
     <aside
-      className="qn-enter qn-vt-sidebar relative flex shrink-0 flex-col border-r border-qn-border bg-qn-sidebar"
+      className="qn-enter qn-vt-sidebar relative flex shrink-0 flex-col bg-qn-sidebar"
       style={{ width, ['--qn-enter-order' as string]: 1 }}
     >
       <div className="px-2 pt-2">
         <button
           type="button"
           aria-current={isDraft ? 'page' : undefined}
-          className={`group flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 py-0.5 text-[length:var(--qn-sidebar-font-size)] leading-tight outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover ${
+          className={`group flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 py-0.5 font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-font-size)] leading-tight outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover ${
             isDraft ? 'bg-qn-nav-selected font-semibold text-qn-text' : 'text-qn-text/90 hover:bg-qn-hover'
           }`}
           onClick={() => startDraft()}
@@ -185,7 +185,7 @@ export function Sidebar({
         </button>
         <button
           type="button"
-          className="flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 py-0.5 text-left text-[length:var(--qn-sidebar-font-size)] leading-tight text-qn-text outline-none hover:bg-qn-hover focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
+          className="flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 py-0.5 text-left font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-font-size)] leading-tight text-qn-text outline-none hover:bg-qn-hover focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
           onClick={() => setArchiveOpen(true)}
         >
           <Archive size={16} className="text-qn-muted" aria-hidden="true" />
@@ -194,7 +194,7 @@ export function Sidebar({
       </div>
 
       <div className="flex flex-wrap items-center gap-y-1 pb-0.5 pl-4 pr-2 pt-3">
-        <span className="text-[length:var(--qn-sidebar-list-font-size)] text-qn-muted">{t('工作区')}</span>
+        <span className="font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-list-font-size)] text-qn-muted">{t('工作区')}</span>
         <div className="ml-auto flex items-center gap-0.5">
           <IconButton
             ref={searchButton}
@@ -334,7 +334,7 @@ export function Sidebar({
         <LegacyBanner />
       </div>
 
-      <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5 border-t border-qn-border px-2 py-1.5">
+      <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5 px-2 py-1.5">
         <div className="flex max-w-full flex-wrap gap-0.5">
           <IconButton label={t('手机连接')} size="sm" onClick={onMobile}>
             <Smartphone size={14} aria-hidden />
@@ -347,7 +347,7 @@ export function Sidebar({
           </IconButton>
         </div>
         {version && (
-          <span className="ml-auto max-w-full truncate px-1 text-[length:var(--qn-sidebar-list-detail-font-size)] text-qn-dim" data-qn-tip={`v${version}`}>
+          <span className="ml-auto max-w-full truncate px-1 font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-list-detail-font-size)] text-qn-dim" data-qn-tip={`v${version}`}>
             v{version}
           </span>
         )}

@@ -6,7 +6,7 @@ const mocked = vi.hoisted(() => {
   class FakeTerminal {
     cols = 80
     rows = 24
-    options = { disableStdin: true, fontSize: 13 }
+    options = { disableStdin: true, fontSize: 13, fontFamily: 'monospace' }
     unicode = { activeVersion: '' }
     _core = { _inputHandler: { _parser: { currentState: 1 }, _utf8Decoder: { interim: new Uint8Array(3) } } }
     output: string[] = []
@@ -103,8 +103,9 @@ describe('桌面终端连接', () => {
     const terminal = mocked.state.current!
     expect(terminal.output).toEqual(['prompt'])
     expect(status?.writable).toBe(true)
-    session.setFontSize(18)
+    session.setFont(18, 'JetBrains Mono')
     expect(terminal.options.fontSize).toBe(18)
+    expect(terminal.options.fontFamily).toBe('"JetBrains Mono", "Cascadia Mono", Consolas, "Courier New", monospace')
     expect(terminal.output).toEqual(['prompt'])
 
     emitData(2, 'other host', 'other')
@@ -124,6 +125,8 @@ describe('桌面终端连接', () => {
     completeAttach?.(replay(3, [[3, 'replayed']]))
     await Promise.resolve()
     expect(terminal.output).toEqual(['prompt', 'live', 'replayed', 'later'])
+    session.setFont(14, '')
+    expect(terminal.options.fontFamily).toBe('"Cascadia Mono", Consolas, "Courier New", monospace')
 
     terminal.onInput('中')
     expect(mocked.request).toHaveBeenLastCalledWith(

@@ -328,7 +328,7 @@ export class TargetManager {
     const session = this.sessions.get(id)
     if (!session?.link) throw new RouterError('not_connected', `目标 ${id} 未连接`)
     // 只有渲染进程用过 codex 的目标，重连后才需要自动补一次 attach。
-    if (method === 'codex.open' || method === 'codex.attach') session.codexOpened.add(agentOf(params))
+    if (method === 'codex.open' || method === 'codex.attach' || method === 'codex.replay') session.codexOpened.add(agentOf(params))
     try {
       return await session.link.request(method, params)
     } catch (err) {
@@ -337,10 +337,18 @@ export class TargetManager {
     }
   }
 
-  async manageRg(id: string, method: 'plugins.rgInstall' | 'plugins.rgRemove', params?: unknown): Promise<unknown> {
+  manageRg(id: string, method: 'plugins.rgInstall' | 'plugins.rgRemove', params?: unknown): Promise<unknown> {
+    return this.requestManagement(id, method, params, '直连目标需要由主机管理员安装或移除插件')
+  }
+
+  restartAgent(id: string, params: unknown): Promise<unknown> {
+    return this.requestManagement(id, 'agent.restart', params, '请通过本机或 SSH 连接重启 Agent')
+  }
+
+  private async requestManagement(id: string, method: string, params: unknown, forbidden: string): Promise<unknown> {
     const session = this.sessions.get(id)
     if (!session?.link) throw new RouterError('not_connected', '请先连接目标')
-    if (session.target.kind === 'direct') throw new RouterError('forbidden', '直连目标需要由主机管理员安装或移除插件')
+    if (session.target.kind === 'direct') throw new RouterError('forbidden', forbidden)
     if (session.target.kind !== 'ssh' || !session.link.viaDirect) return this.request(id, method, params)
     const generation = session.generation
     // 日常会话可能走 TLS 加速。管理写入经临时 SSH 通道执行，现有会话继续使用原通道。
@@ -422,10 +430,10 @@ export class TargetManager {
           this.options.emit('server.evt', { targetId: session.id, name, payload })
         }
       },
-      onCodexRecv: (seq, msg, agent) => {
+      onCodexRecv: (seq, msg, agent, replay) => {
         if (!isCurrent()) return
         if (typeof seq === 'number' && seq > session.lastSeq[agent]) session.lastSeq[agent] = seq
-        this.options.emit('codex.recv', { targetId: session.id, agent, seq, msg })
+        this.options.emit('codex.recv', { targetId: session.id, agent, seq, msg, ...(replay ? { replay: true } : {}) })
       },
       onClose: (err) => {
         if (!isCurrent() || !opened) return

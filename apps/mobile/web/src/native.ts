@@ -92,7 +92,15 @@ export class NativeCallbacks {
   }
 
   deliver(json: string): void {
-    const message = toCallbackMessage(safeParse(json))
+    const raw = safeParse(json)
+    if (isRecord(raw) && typeof raw.stream === 'string' && Array.isArray(raw.events)) {
+      for (const event of raw.events) this.dispatch(toCallbackMessage({ stream: raw.stream, event }))
+    } else {
+      this.dispatch(toCallbackMessage(raw))
+    }
+  }
+
+  private dispatch(message: NativeCallbackMessage | null): void {
     if (!message) return
     for (const cb of [...this.listeners]) {
       try {

@@ -17,6 +17,34 @@ import { openWorkspaceThread, showWorkspaceProject, startWorkspaceObserver, useW
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
 describe('模拟网关全链路', () => {
+  it('连续编辑只写一次最新草稿，离开对话立即补写', async () => {
+    const gateway = createGateway()
+    setGateway(gateway)
+    const state = useApp.getState
+    const conn = {
+      id: 'draft-coalescing', name: '电脑', host: '192.168.1.2', port: 38500,
+      fp: MOCK_FP, token: 'mock-token', desktopName: '电脑', createdAt: Date.now(),
+    }
+    useApp.setState({ connections: [...state().connections, conn] })
+    await state().activate(conn.id)
+    useApp.setState({ page: 'chat', selectedTargetId: 'local', selectedAgent: 'codex', selectedThreadId: 'typing' })
+    const storage = vi.spyOn(gateway, 'storageSet')
+    const writes = () => storage.mock.calls.filter(([key]) => key === 'chatDrafts')
+    try {
+      for (let n = 1; n <= 30; n++) state().setDraftText(`输入 ${n}`)
+      expect(writes()).toHaveLength(0)
+      await vi.waitFor(() => expect(writes()).toHaveLength(1))
+      expect(writes()[0]?.[1]).toContain('输入 30')
+      state().setDraftText('切换前的最后一次输入')
+      expect(state().goBack()).toBe(true)
+      await vi.waitFor(() => expect(writes()).toHaveLength(2))
+      expect(writes()[1]?.[1]).toContain('切换前的最后一次输入')
+    } finally {
+      storage.mockRestore()
+      await state().removeConnection(conn.id)
+    }
+  })
+
   it('手机先恢复指定电脑的额度缓存，再访问网关读取目标', async () => {
     const gateway = createGateway()
     setGateway(gateway)

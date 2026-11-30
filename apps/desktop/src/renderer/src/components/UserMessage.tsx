@@ -124,7 +124,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
           <textarea
             autoFocus
             aria-label={t('编辑已发送的消息')}
-            className="qn-scroll block min-h-20 w-full resize-y overflow-x-hidden wrap-anywhere bg-transparent px-1 text-[length:var(--qn-composer-font-size,15px)] leading-[1.7] outline-none"
+            className="qn-scroll block min-h-20 w-full resize-y overflow-x-hidden wrap-anywhere bg-transparent px-1 font-(family-name:--qn-composer-font-family) text-[length:var(--qn-composer-font-size,15px)] leading-[1.7] outline-none"
             wrap="soft"
             value={edit}
             disabled={saving}
@@ -147,7 +147,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
           </div>
         </form>
       ) : body.trim() && (
-        <div className="max-w-[80%] whitespace-pre-wrap wrap-anywhere rounded-lg bg-qn-bubble px-4 py-2.5 text-[length:var(--qn-chat-font-size,15px)] leading-[1.7] text-qn-text">
+        <div className="max-w-[80%] whitespace-pre-wrap wrap-anywhere rounded-lg bg-qn-bubble px-4 py-2.5 font-(family-name:--qn-chat-font-family) text-[length:var(--qn-chat-font-size,15px)] leading-[1.7] text-qn-text">
           {bodyParts.map(({ text, kind }, index) => {
             if (kind === 'skill') {
               const name = text.slice(1)

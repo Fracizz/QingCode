@@ -24,7 +24,7 @@ it('切回对话时保留正在阅读的历史，即使期间又收到消息和�
     return (
       <div ref={scroll.scrollRef} onScroll={scroll.updateScroll}>
         <div ref={scroll.contentRef}>
-          {timeline.slice(scroll.firstVisible).map(({ key }) => <div key={key} data-chat-entry={key} />)}
+          {timeline.slice(scroll.firstVisible, scroll.lastVisible).map(({ key }) => <div key={key} data-chat-entry={key} />)}
         </div>
       </div>
     )
@@ -45,6 +45,46 @@ it('切回对话时保留正在阅读的历史，即使期间又收到消息和�
     expect(scroller.scrollTop).toBe(240)
   } finally {
     await act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
+it('展开长历史时限制挂载范围，可继续前后翻页并回到最新', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class {
+    observe() {}
+    disconnect() {}
+  })
+  const timeline = chatTimeline(Array.from({ length: 600 }, (_, index) => ({
+    kind: 'user' as const, id: String(index), text: '消息',
+  })), undefined, false)
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  let actions!: ReturnType<typeof useChatScroll>
+  function History() {
+    actions = useChatScroll({
+      chatKey: 'long', timeline, historyCursor: null, approvalCount: 0,
+      progress: null, interrupted: false, turnError: undefined, pendingSteerCount: 0, loadEarlierHistory: async () => {},
+    })
+    return <div ref={actions.scrollRef}><div ref={actions.contentRef}>
+      {timeline.slice(actions.firstVisible, actions.lastVisible).map(({ key }) => <div key={key} data-chat-entry={key} />)}
+    </div></div>
+  }
+  try {
+    await act(() => root.render(<History />))
+    expect(actions.firstVisible).toBe(540)
+    for (let n = 0; n < 6; n++) await act(() => actions.showEarlier())
+    expect(actions.firstVisible).toBe(180)
+    expect(actions.lastVisible).toBe(360)
+    expect(host.querySelectorAll('[data-chat-entry]')).toHaveLength(180)
+    await act(() => actions.showNewer())
+    expect(actions.firstVisible).toBe(240)
+    await act(() => actions.jumpToLatest())
+    expect(actions.firstVisible).toBe(540)
+    expect(actions.lastVisible).toBe(600)
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
     vi.unstubAllGlobals()
   }
 })

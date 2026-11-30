@@ -137,7 +137,7 @@ export function checkRpcWhitelist(method: unknown, params: unknown, agentOverrid
 export function mobileEventFromRouter(name: string, payload: unknown): GatewayEvent | null {
   // 点对点回复由 router 匹配请求归属后直接投递，旁路只转发通知和审批。
   if (name === 'codex.recv' && isRecord(payload)) {
-    if (payload.seq === null || !isRemoteAgentEvent(payload.msg)) return null
+    if (payload.seq === null || payload.replay === true || !isRemoteAgentEvent(payload.msg)) return null
   }
   // 桌面终端由网关另行按设备分发，定时任务管理事件只供电脑版使用。
   if (name === 'server.evt' && isRecord(payload) && typeof payload.name === 'string' &&
