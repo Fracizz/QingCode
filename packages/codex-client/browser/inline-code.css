@@ -11,21 +11,6 @@
     box-decoration-break: clone;
   }
 
-  .qn-user-skill,
-  .qn-composer-skill-reference:not([data-fitted]) {
-    border-radius: var(--radius-md);
-    background: var(--qn-skill-fill, color-mix(in srgb, var(--color-qn-text) 8%, transparent));
-    -webkit-box-decoration-break: clone;
-    box-decoration-break: clone;
-  }
-
-  .qn-user-skill {
-    padding: 1px 4px;
-    font-family: var(--font-mono);
-    font-size: 0.88em;
-    overflow-wrap: anywhere;
-  }
-
   [data-inline-code] {
     position: relative;
   }
@@ -45,6 +30,40 @@
     white-space: pre;
     transform: translate(-50%, -50%) scale(var(--qn-inline-code-scale, 1));
     visibility: hidden;
+  }
+
+  .qn-user-skill,
+  .qn-composer-skill-reference {
+    --qn-inline-code-text: var(--color-qn-brand, var(--color-qn-accent));
+  }
+
+  .qn-user-skill,
+  .qn-composer-skill-reference::after,
+  .qn-composer-skill-reference:not([data-fitted]) {
+    border-radius: var(--radius-md);
+    background: color-mix(in srgb, var(--color-qn-text) 16%, var(--color-qn-composer));
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+  }
+
+  .qn-user-skill,
+  .qn-composer-skill-reference::after {
+    padding-block: 1px;
+    font-family: var(--font-mono);
+    font-size: 0.86em;
+    line-height: normal;
+  }
+
+  .qn-user-skill {
+    padding-inline: 4px;
+    color: var(--qn-inline-code-text);
+    overflow-wrap: anywhere;
+  }
+
+  .qn-composer-skill-reference::after {
+    padding-inline: min(4px, var(--qn-inline-code-padding, 4px));
+    /* 横向适配输入空间，保留和消息气泡里相同的字形高度。 */
+    transform: translate(-50%, -50%) scaleX(var(--qn-inline-code-scale, 1));
   }
 
   .qn-composer-editor:not([data-composing]) [data-inline-code]:not([data-fitted]) {

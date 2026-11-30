@@ -38,15 +38,18 @@ export function Segmented<T extends string>({
   options,
   onChange,
   className,
+  ariaLabel,
 }: {
   value: T
   options: ReadonlyArray<{ value: T; label: string; disabled?: boolean; hint?: string }>
   onChange: (value: T) => void
   className?: string
+  ariaLabel?: string
 }) {
   return (
     <div
       role="group"
+      aria-label={ariaLabel}
       className={cn('qn-segment inline-grid auto-cols-fr grid-flow-col gap-1', className)}
     >
       {options.map((option) => (

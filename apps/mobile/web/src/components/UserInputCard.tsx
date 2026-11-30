@@ -119,17 +119,17 @@ export function UserInputCard({ approval, submitting, offline, onSubmit, allowSk
           )
         })}
       </div>
-      <div className={`mt-3 grid gap-2${allowSkip ? ' grid-cols-2' : ''}`} aria-busy={submitting}>
+      <div className="mt-3 grid grid-cols-2 gap-2" aria-busy={submitting}>
         {allowSkip && <Button className="px-2 text-compact" disabled={disabled} onClick={() => onSubmit({})}>
           {approval.skipLabel ?? t('跳过')}
         </Button>}
         {/* 两个主按钮用不同 key：避免同一次点击先翻到末题、又落在提交按钮上。 */}
         {showNext ? (
-          <Button key="next" variant="primary" className="px-2 text-compact" onClick={() => setStep(index + 1)}>
+          <Button key="next" variant="primary" className="col-start-2 px-2 text-compact" onClick={() => setStep(index + 1)}>
             {t('下一题')}
           </Button>
         ) : (
-          <Button key="submit" variant="primary" className="px-2 text-compact" disabled={disabled || !complete} onClick={() => onSubmit(answers)}>
+          <Button key="submit" variant="primary" className="col-start-2 px-2 text-compact" disabled={disabled || !complete} onClick={() => onSubmit(answers)}>
             {t('提交回答')}
           </Button>
         )}

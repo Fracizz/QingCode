@@ -90,11 +90,11 @@ it('打开有新结果的会话后移除未读图标，同时保留当前会话�
   }
 })
 
-it('运行中的 Codex 对话可用右键快捷键分支，归档须先确认', async () => {
+it.each(['running', 'pending', 'input'] as const)('Codex 对话处于 %s 时可用右键快捷键分支，归档须先确认', async (activity) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const thread: ThreadSummary = {
     id: 'live-thread', title: '正在运行的对话', preview: '', cwd: '/project', updatedAt: 0,
-    agent: 'codex', activity: 'running',
+    agent: 'codex', activity,
   }
   const before = useCodex.getState()
   const forkThread = vi.fn(async () => true)
@@ -134,7 +134,9 @@ it('运行中的 Codex 对话可用右键快捷键分支，归档须先确认', 
 
 it.each([
   { agent: 'codex', activity: 'running', warning: '归档会结束 Codex 正在执行的工作' },
+  { agent: 'codex', activity: 'pending', warning: '归档会结束 Codex 正在执行的工作' },
   { agent: 'claude', activity: 'running', warning: 'Claude 会继续执行当前工作' },
+  { agent: 'claude', activity: 'input', warning: 'Claude 仍会等待你的回应' },
   { agent: 'pi', activity: 'running', warning: 'pi 会继续执行当前工作' },
   { agent: 'claude', activity: 'idle', warning: null },
 ] as const)('$agent 对话处于 $activity 时从侧栏归档', async ({ agent, activity, warning }) => {
@@ -179,6 +181,52 @@ it.each([
     await act(() => root.unmount())
     host.remove()
     useCodex.setState({ archiveThread: before.archiveThread })
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each(['codex', 'pi'] as const)('侧栏仅为支持删除的 Agent 确认删除工作中的会话（%s）', async (agent) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const thread: ThreadSummary = {
+    id: 'thread', title: '拉取代码', preview: '', cwd: '/project', updatedAt: 0,
+    agent, activity: agent === 'codex' ? 'pending' : 'running',
+  }
+  const { deleteThread } = useCodex.getState()
+  const remove = vi.fn(async () => true)
+  useCodex.setState({ deleteThread: remove })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    await act(() => root.render(<TooltipProvider>
+      <ThreadRow thread={thread} targetId="remote" current={false} onActivate={() => {}} />
+    </TooltipProvider>))
+    const openMenu = () => act(() => host.querySelector('button')!
+      .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
+    const removeItem = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+      .find((item) => item.textContent === '永久删除')!
+    const dialog = () => document.querySelector('[role="dialog"]')
+    const dialogButton = (label: string) => [...dialog()!.querySelectorAll('button')].find((button) => button.textContent === label)!
+
+    await openMenu()
+    expect(removeItem().hasAttribute('data-disabled')).toBe(agent === 'pi')
+    await act(() => removeItem().click())
+    expect(remove).not.toHaveBeenCalled()
+    if (agent === 'pi') {
+      expect(dialog()).toBeNull()
+      return
+    }
+    expect(dialog()?.textContent).toContain('永久删除会结束当前工作')
+    await act(() => dialogButton('取消').click())
+    expect(remove).not.toHaveBeenCalled()
+
+    await openMenu()
+    await act(() => removeItem().click())
+    await act(() => dialogButton('永久删除').click())
+    expect(remove).toHaveBeenCalledExactlyOnceWith(thread.id, agent, { targetId: 'remote', allowRunning: true })
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useCodex.setState({ deleteThread })
     vi.unstubAllGlobals()
   }
 })

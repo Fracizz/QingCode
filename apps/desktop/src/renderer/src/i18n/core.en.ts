@@ -31,7 +31,7 @@ export default {
   '正在更新该对话，请稍后重试': 'This session is being updated. Try again shortly',
   '请等待对话打开后重试': 'Wait for the session to open, then try again',
   '请先停止对话并处理审批或排队消息': 'Stop the session and resolve approvals or queued messages first',
-  '请先处理待确认、待回答或待发送的消息': 'Resolve approvals, questions, or pending messages first',
+  '请先处理待发送的消息': 'Handle pending messages first',
   '请先停止侧聊并处理审批或排队消息': 'Stop the side chat and resolve approvals or queued messages first',
   '归档失败': 'Failed to archive',
   '删除失败': 'Failed to delete',

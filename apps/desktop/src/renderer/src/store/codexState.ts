@@ -160,6 +160,7 @@ export function currentSideApprovals(state: CodexState): readonly ApprovalView[]
 type ThreadListScope = { targetId: string; cwd: string | null }
 type ThreadListState = ThreadListScope & { threads: ThreadSummary[]; loading: boolean; error: string | null }
 export type ThreadRemovalFailure = { message: string; notice?: true }
+export type ThreadRemovalOptions = { targetId: string; allowRunning: boolean }
 
 export const threadListKey = ({ targetId, cwd }: ThreadListScope) => JSON.stringify([targetId, cwd])
 export const noThreads: ThreadSummary[] = []
@@ -273,9 +274,9 @@ export type CodexState = {
   /** 回答 Agent 的提问（item/tool/requestUserInput）；answers 为空对象表示跳过不答。 */
   respondUserInput: (chat: ChatAddress, requestId: RequestId, answers: Record<string, string[]>) => Promise<boolean>
   renameThread: (threadId: string, agent: AgentKind, name: string) => Promise<boolean>
-  archiveThread: (threadId: string, agent: AgentKind, options?: { targetId: string; allowRunning: boolean }) => Promise<boolean>
+  archiveThread: (threadId: string, agent: AgentKind, options?: ThreadRemovalOptions) => Promise<boolean>
   archiveProjectThreads: (targetId: string, cwd: string, threads: readonly ThreadSummary[]) => Promise<Map<string, string>>
-  deleteThread: (threadId: string, agent: AgentKind) => Promise<boolean>
+  deleteThread: (threadId: string, agent: AgentKind, options?: ThreadRemovalOptions) => Promise<boolean>
   /** 分叉出新会话并切换过去。 */
   /** lastTurnId：只分叉到该轮为止（含），用于"从这条回复分支"。 */
   forkThread: (threadId: string, agent: AgentKind, lastTurnId?: string) => Promise<boolean>

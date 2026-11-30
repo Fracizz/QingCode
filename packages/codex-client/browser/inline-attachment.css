@@ -54,6 +54,13 @@
     --qn-inline-code-inset: 3px;
   }
 
+  .qn-composer-attachment-reference::after {
+    font-family: inherit;
+    font-size: inherit;
+    /* 只在水平方向为光标留白，附件文字的高度与输入正文一致。 */
+    transform: translate(-50%, -50%) scaleX(var(--qn-inline-code-scale, 1));
+  }
+
   .qn-composer-attachment-reference::after,
   .qn-composer-editor:not([data-composing]) .qn-composer-attachment-reference:not([data-fitted]) {
     border-radius: var(--radius-sm);

@@ -1,25 +1,31 @@
 # QingCode Next 开发约定
 
-先读 [MVP 设计](docs/mvp.md)，它是 MVP 架构、协议和接口的唯一依据，只读。再读对应的 `docs/tasks/Tn-*.md`，按卡片的范围修改、按验收项验证。文件工作区、Git、终端等后续功能可从[路线图](docs/roadmap.md)定位任务卡。文档未明确的细节采用最简单可行方案，交付时注明假设。
+`AGENTS.md` 与 `CLAUDE.md` 保持全文一致。修改任一文件时，在同一改动中同步另一份，用 `cmp -s AGENTS.md CLAUDE.md` 校验。
+
+先读只读的 [MVP 设计](docs/mvp.md)，再从[路线图](docs/roadmap.md)找到相关任务卡，按范围修改、按验收项验证。MVP 架构、协议和接口以设计为准。文档未明确的细节采用最简单可行方案，交付时注明假设。
+
+## Agent 与客户端适配
+
+- **Codex、Claude、pi**：先读 [Agent 适配规范](docs/agent-adapters.md)和[能力矩阵](docs/agent-capabilities.md)，合规条款优先。daemon 初始化并中继 Codex，Claude 与 pi 各由桥接层转换为共用协议。使用获准的公开接口，认证交给官方程序，审批由用户决定，日志禁止输出 token、密码或私钥。
+- **按能力适配**：变更对话功能时核对三种 Agent，按 `AGENT_CAPABILITIES` 和目标实际能力决定入口与降级。能力变化同步声明和矩阵，共用逻辑放在 `packages/codex-client`。
+- **电脑与手机**：共享行为变更时核对桌面主聊、侧聊和手机适用入口，验证受影响的 Agent 与客户端组合。交互按鼠标、键盘或触屏调整，变更记入[双端能力对齐](docs/client-capabilities.md)并注明平台差异。新增手机 RPC 时核对网关白名单。
 
 ## 改动从哪里入手
 
 桌面请求从 renderer 经 MessagePort 到 backend，再连接目标机上的 daemon。本机和 SSH 目标运行同一份 server。手机通过已配对电脑的网关访问目标。
 
-双端功能与交互变化记录在[电脑版与手机版能力对齐](docs/client-capabilities.md)。
-
 | 改动内容 | 代码入口 |
 | --- | --- |
 | backend 与 daemon 之间的帧、请求和事件类型 | `packages/protocol/src`。Codex 官方协议生成物在 `vendor/codex-protocol`，只读。 |
-| 目标机上的 Agent 会话、文件、Git、终端 | `packages/server/src`。文件和 Git 操作在 `workspace/`，终端在 `terminal/`。 |
+| 目标机上的 Agent 会话 | `packages/server/src` 下的 `codexHost.ts`、`claude/`、`pi/`。能力声明在 `packages/protocol/src/agents.ts`。 |
+| 目标机上的文件、Git、终端 | `packages/server/src` 下的 `workspace/` 与 `terminal/`。 |
 | 桌面与手机共用的对话状态、额度、RPC | `packages/codex-client/src`。两端共用的消息处理逻辑放在这里。 |
 | Electron 进程间调用、SSH、部署 | `apps/desktop/src/shared/backendApi.ts` 定义桌面调用契约；`apps/desktop/src` 下的 `backend/` 负责连接与部署，`main/` 负责原生窗口和 safeStorage，`preload/` 暴露桥接接口。 |
 | 桌面界面 | `apps/desktop/src/renderer/src`。文件、Git、终端、设置等功能在 `features/`，布局遵循[桌面 UI 规范](docs/design/ui-shell.md)。 |
-| 手机界面、原生能力、电脑侧网关 | `apps/mobile/web/src`、`apps/mobile/android`、`apps/desktop/src/backend/mobile`。新增手机 RPC 时核对网关白名单。 |
+| 手机 Web、Android、电脑侧网关 | `apps/mobile/web/src`、`apps/mobile/android`、`apps/desktop/src/backend/mobile`。 |
 
 ## 实现约束
 
-- 改 Codex、Claude 或 pi 前读 [Agent 适配规范](docs/agent-adapters.md)，合规条款优先。daemon 负责 Codex 初始化。适配器只用获准的公开接口，认证交给官方程序，审批由用户决定。日志禁止输出 token、密码或私钥。
 - TypeScript strict、ESM、两空格、单引号。分号沿用文件风格，默认省略。中文注释说明原因。纯逻辑与 I/O 分离，Vitest 单测就近放在 `*.test.ts`。
 - UI 颜色只用 `@theme` token。可输入控件外框对比度 ≥ 3:1，次要文字 ≥ 4.5:1，详见[对比度规范](docs/design/contrast.md)。
 - 电脑和手机界面的控件使用项目图标，禁止用系统或浏览器自带图标。按钮、链接和拖拽手柄沿用箭头光标，操作说明用界面内文案或应用内提示组件。详见[图标与光标规范](docs/design/ui-shell.md#图标与光标)。

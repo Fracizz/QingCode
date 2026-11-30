@@ -5,9 +5,11 @@ import { agentLabel, agentPlaceholder, sessionKey } from '../agents'
 import { readChatFont } from '../chatFont'
 import { dismissToast, toast } from '../toast'
 import { copyWithFeedback } from '../clipboard'
+import { getGateway } from '../client'
 import { prefsFor, resolveSelection } from '../models'
 import { useMobilePreferences } from '../mobilePreferences'
 import { chatPathUntrusted, currentCwd, displayedAccessMode, selectedAccessMode, selectedAccessPreference, selectedCompactionBlockedReason, selectedCompactionStarting, selectedPlanReturn, selectedQueuedSends, useApp } from '../store'
+import { activeConnection } from '../store/chatState'
 import { chatTimeline, replyPhase } from '../chatGroups'
 import { friendlyError } from '../state'
 import { changeThreadPreference, threadPreferenceKey, useWorkspacePreferences } from '../workspace'
@@ -17,6 +19,7 @@ import { ChatSidebarResizeHandle } from './ChatSidebarResizeHandle'
 import { Composer } from './Composer'
 import { ContextUsage } from './ContextUsage'
 import { FileActionsContext, MessageItem, type FileActions } from './MessageItem'
+import { SandboxImageLoaderContext } from './MessageMarkdown'
 import { ModelPicker } from './ModelSheet'
 import { McpStatusDialog } from './McpStatusDialog'
 import { NewSessionButton } from './NewSessionButton'
@@ -83,6 +86,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   switchSession: () => void
 }) {
   const activeId = useApp((s) => s.activeId)
+  const connection = useApp(activeConnection)
   const fingerprint = useApp((s) => s.connections.find((connection) => connection.id === s.activeId)?.fp)
   const projects = useApp((s) => s.projects)
   const selectedProjectId = useApp((s) => s.selectedProjectId)
@@ -252,6 +256,9 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     openFile: (location) => void openFile(location),
     openDiff: (path, diff) => void openDiff({ path, diff: diff ?? null }),
   }), [cwd, openFile, openDiff])
+  const loadSandboxImage = useMemo(() => connection && selectedTargetId
+    ? (url: string) => getGateway().rpc(connection, 'mobile.image.preview', { targetId: selectedTargetId, url })
+    : null, [connection, selectedTargetId])
 
   // 编辑重发从所选消息回退原对话。
   const revisionCaps = AGENT_CAPABILITIES[selectedAgent]
@@ -436,7 +443,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   }
 
   return (
-    <>
+    <SandboxImageLoaderContext.Provider value={loadSandboxImage}>
       <Header
         className="qn-chat-header"
         title={threadTitle || project?.name || t('对话')}
@@ -641,7 +648,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
           </form>
         </Dialog>
       )}
-    </>
+    </SandboxImageLoaderContext.Provider>
   )
 }
 

@@ -54,6 +54,17 @@ it.each([
   expect(legend?.classList.contains('whitespace-pre-wrap')).toBe(true)
 })
 
+it('提问卡片的提交按钮在右侧，跳过在它左边', async () => {
+  const approval: ApprovalView = {
+    requestId: 'a', threadId: 't', kind: 'other', title: '提问', detail: '',
+    method: 'item/tool/requestUserInput', raw: {},
+  }
+  await act(() => root.render(<UserInputCard approval={approval} onSubmit={vi.fn()} />))
+  const footer = button('提交回答')?.parentElement
+  expect(footer?.classList.contains('justify-end')).toBe(true)
+  expect(Array.from(footer!.querySelectorAll('button'), (item) => item.textContent)).toEqual(['跳过', '提交回答'])
+})
+
 describe('计划审批卡', () => {
   const approval = {
     requestId: 'a', threadId: 't', kind: 'command', title: '命令执行审批', detail: '$ ExitPlanMode {"plan":"截断…',

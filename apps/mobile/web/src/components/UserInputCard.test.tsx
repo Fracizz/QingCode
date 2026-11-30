@@ -35,7 +35,7 @@ it.each([
   }
 })
 
-it('多个问题分页作答，跳过在左、下一题或提交在右', async () => {
+it.each([true, false])('多个问题分页作答，下一题和提交始终在右侧（可跳过 %s）', async (allowSkip) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.createElement('div')
   const root = createRoot(host)
@@ -43,15 +43,19 @@ it('多个问题分页作答，跳过在左、下一题或提交在右', async (
   const approval = { requestId: 1, title: '提问', questions: [question('a'), question('b')] } as unknown as ApprovalView
   const button = (text: string) => [...host.querySelectorAll('button')].find((item) => item.textContent === text)!
   const footer = () => [...host.querySelectorAll('[aria-busy] button')].map((item) => item.textContent)
+  const skip = allowSkip ? ['跳过'] : []
   const click = (text: string) => act(() => { button(text).click() })
   try {
-    await act(() => root.render(<UserInputCard approval={approval} submitting={false} offline={false} onSubmit={onSubmit} />))
+    await act(() => root.render(<UserInputCard approval={approval} submitting={false} offline={false} onSubmit={onSubmit} allowSkip={allowSkip} />))
     expect(host.querySelectorAll('fieldset')).toHaveLength(1)
-    expect(footer()).toEqual(['跳过', '下一题'])
+    expect(host.querySelector('[aria-busy]')?.classList.contains('grid-cols-2')).toBe(true)
+    expect(footer()).toEqual([...skip, '下一题'])
+    expect(button('下一题').classList.contains('col-start-2')).toBe(true)
     await click('选项a说明')
     await click('下一题')
     expect(onSubmit).not.toHaveBeenCalled()
-    expect(footer()).toEqual(['跳过', '提交回答'])
+    expect(footer()).toEqual([...skip, '提交回答'])
+    expect(button('提交回答').classList.contains('col-start-2')).toBe(true)
     await click('选项b说明')
     await click('提交回答')
     expect(onSubmit).toHaveBeenCalledWith({ a: ['选项a'], b: ['选项b'] })

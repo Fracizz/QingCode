@@ -4,10 +4,44 @@ import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { clearToasts, useToasts } from '../toast'
 import { FileActionsContext, isLongUserText, MessageItem, ToolGroup } from './MessageItem'
+import { SandboxImageLoaderContext } from './MessageMarkdown'
 
 const toggle = (summary: HTMLElement) => act(async () => {
   summary.click()
   await new Promise<void>((resolve) => setTimeout(resolve, 0))
+})
+
+it('沙箱图片在回复完成后加载，旧链接可预览，失败时保留替代文本', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const src = 'data:image/png;base64,AA=='
+  const url = 'sandbox:/mnt/data/sub/preview%20image.png'
+  const load = vi.fn().mockResolvedValueOnce(src).mockResolvedValueOnce(src).mockRejectedValueOnce(new Error('not_found'))
+  const text = `![侧栏](${url})\n\n[![链接图](${url})](https://example.invalid)\n\n` +
+    '![文件缺失](sandbox:/mnt/data/missing.png)\n\n![目录外](sandbox:/mnt/data/%2e%2e/image.png)'
+  const render = (streaming: boolean) => act(() => root.render(
+    <SandboxImageLoaderContext.Provider value={load}>
+      <MessageItem item={{ kind: 'agent', id: 'reply', text, streaming }} />
+    </SandboxImageLoaderContext.Provider>,
+  ))
+  try {
+    await render(true)
+    expect(load).not.toHaveBeenCalled()
+    await render(false)
+    expect(load.mock.calls.map(([url]) => url)).toEqual([url, url, 'sandbox:/mnt/data/missing.png'])
+    const preview = host.querySelector('button[aria-label="查看图片：侧栏"] img')!
+    expect(preview.getAttribute('src')).toBe(src)
+    expect(host.querySelector('a img')?.getAttribute('src')).toBe(src)
+    expect(host.querySelector('a button')).toBeNull()
+    expect(host.textContent).toContain('文件缺失 · 无法加载图片')
+    expect(host.textContent).toContain('目录外 · 无法加载图片')
+    await act(() => preview.dispatchEvent(new Event('error')))
+    expect(host.textContent).toContain('侧栏 · 无法加载图片')
+  } finally {
+    await act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
 })
 
 it('后台任务卡片支持触摸展开 Markdown 结果，只有摘要时直接显示', async () => {

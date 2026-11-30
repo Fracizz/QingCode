@@ -44,6 +44,7 @@ import { cn } from '../../lib/cn'
 import { addProjectMention } from '../composer/projectMention'
 import { downloadProjectFile } from '../workspace/download'
 import { openFile } from '../workspace/openers'
+import { useSetting } from '../settings/settingsStore'
 import { explorerScopeKey, useExplorer } from './explorerStore'
 import {
   baseName,
@@ -61,7 +62,6 @@ import {
   type TreeDraft,
 } from './treeModel'
 
-const ROW_HEIGHT = 24
 const OVERSCAN = 8
 const EMPTY_TREE = createTreeState()
 
@@ -69,12 +69,12 @@ type Editing = { draft: TreeDraft; name: string; error: string | null }
 type DeleteTarget = { path: string; kind: ExplorerEntryKind }
 type MenuTarget = { path: string | null; dir: string; kind: ExplorerEntryKind | 'placeholder' }
 
-function scrollToRow(element: HTMLDivElement | null, index: number): void {
+function scrollToRow(element: HTMLDivElement | null, index: number, rowHeight: number): void {
   if (!element) return
-  const top = index * ROW_HEIGHT
+  const top = index * rowHeight
   if (top < element.scrollTop) element.scrollTop = top
-  else if (top + ROW_HEIGHT > element.scrollTop + element.clientHeight) {
-    element.scrollTop = Math.max(0, top + ROW_HEIGHT - element.clientHeight)
+  else if (top + rowHeight > element.scrollTop + element.clientHeight) {
+    element.scrollTop = Math.max(0, top + rowHeight - element.clientHeight)
   }
 }
 
@@ -144,6 +144,11 @@ export function FileExplorer({
 }) {
   const key = explorerScopeKey(targetId, root)
   const treeId = useId()
+  const fontSize = useSetting((settings) => settings.general.editorFontSize)
+  const lineHeight = Math.max(18, Math.ceil(fontSize * 1.3))
+  // 行内输入框需要留出边框，虚拟列表的定位和滚动统一使用同一个行高。
+  const rowHeight = lineHeight + 6
+  const detailFontSize = Math.max(10, fontSize - 1)
   const scope = useExplorer((state) => state.scopes[key])
   const actions = useExplorer((state) => state.actions)
   const tree = scope?.tree ?? EMPTY_TREE
@@ -197,19 +202,19 @@ export function FileExplorer({
   }, [rows.length])
 
   useEffect(() => {
-    scrollToRow(containerRef.current, selectedIndex)
-  }, [selectedIndex])
+    scrollToRow(containerRef.current, selectedIndex, rowHeight)
+  }, [selectedIndex, rowHeight])
 
   useLayoutEffect(() => {
     if (!pathToSelect) return
     const index = rows.findIndex((row) => row.kind === 'node' && row.node.path === pathToSelect)
     if (index >= 0) {
       setSelectedIndex(index)
-      scrollToRow(containerRef.current, index)
+      scrollToRow(containerRef.current, index, rowHeight)
       containerRef.current?.focus({ preventScroll: true })
     }
     setPathToSelect(null)
-  }, [pathToSelect, rows])
+  }, [pathToSelect, rows, rowHeight])
 
   useEffect(() => {
     if (!editing) return
@@ -375,10 +380,10 @@ export function FileExplorer({
     showNotice(t('已删除'))
   }
 
-  const start = Math.max(0, Math.floor(viewport.top / ROW_HEIGHT) - OVERSCAN)
+  const start = Math.max(0, Math.floor(viewport.top / rowHeight) - OVERSCAN)
   const end = Math.min(
     rows.length,
-    Math.ceil((viewport.top + viewport.height) / ROW_HEIGHT) + OVERSCAN,
+    Math.ceil((viewport.top + viewport.height) / rowHeight) + OVERSCAN,
   )
   const slice = rows.slice(start, end)
   const selectedRow = selectedIndex >= start && selectedIndex < end ? rows[selectedIndex] : undefined
@@ -388,8 +393,8 @@ export function FileExplorer({
     const selected = index === selectedIndex
     const position = {
       position: 'absolute' as const,
-      top: index * ROW_HEIGHT,
-      height: ROW_HEIGHT,
+      top: index * rowHeight,
+      height: rowHeight,
       left: 0,
       right: 0,
     }
@@ -403,7 +408,8 @@ export function FileExplorer({
         >
           <input
             autoFocus
-            className="qn-input h-[20px] min-w-0 flex-1 px-1.5 py-0 text-ui-sm"
+            className="qn-input min-w-0 flex-1 px-1.5 py-0"
+            style={{ height: rowHeight - 4, fontSize, lineHeight: `${lineHeight}px` }}
             value={editing?.name ?? ''}
             placeholder={row.draft.mode === 'create' ? (row.draft.kind === 'file' ? t('新文件名') : t('新文件夹名')) : t('新名称')}
             onChange={(event) =>
@@ -437,7 +443,7 @@ export function FileExplorer({
             <X size={13} />
           </button>
           {editing?.error && (
-            <span className="truncate text-ui-xs text-qn-danger">{editing.error}</span>
+            <span className="truncate text-qn-danger" style={{ fontSize: detailFontSize }}>{editing.error}</span>
           )}
         </div>
       )
@@ -457,7 +463,7 @@ export function FileExplorer({
         style={{ ...position, paddingLeft: 6 + node.depth * 14 }}
         data-qn-tip={node.kind === 'placeholder' ? undefined : node.path}
         className={cn(
-          'flex cursor-default select-none items-center gap-1 pr-2 text-ui-sm outline-none',
+          'flex cursor-default select-none items-center gap-1 pr-2 outline-none',
           selected ? 'bg-qn-accent/20' : 'hover:bg-qn-fg/5',
           node.kind === 'placeholder' && 'text-qn-muted',
         )}
@@ -484,7 +490,9 @@ export function FileExplorer({
         )}
         {entryIcon(node.name, node.kind, node.expanded)}
         <span className="min-w-0 flex-1 truncate">{node.name}</span>
-        {node.kind === 'symlink' && <span className="shrink-0 text-ui-2xs text-qn-dim">{t('链接')}</span>}
+        {node.kind === 'symlink' && (
+          <span className="shrink-0 text-qn-dim" style={{ fontSize: Math.max(10, fontSize - 2) }}>{t('链接')}</span>
+        )}
       </div>
     )
   }
@@ -509,7 +517,7 @@ export function FileExplorer({
           {tree.showHidden ? <Eye size={14} /> : <EyeOff size={14} />}
         </IconButton>
       </div>
-      <div className="truncate border-b border-qn-border px-3 py-1 font-mono text-ui-xs text-qn-dim" data-qn-tip={root}>
+      <div className="truncate border-b border-qn-border px-3 py-1 font-mono text-qn-dim" style={{ fontSize: detailFontSize }} data-qn-tip={root}>
         {root}
       </div>
       {notice && <div role="status" className="px-3 py-1 text-ui-xs text-qn-muted">{notice}</div>}
@@ -527,6 +535,7 @@ export function FileExplorer({
             role="tree"
             aria-label={t('文件树')}
             aria-activedescendant={selectedRow?.kind === 'node' ? treeItemId(selectedRow) : undefined}
+            style={{ fontSize, lineHeight: `${lineHeight}px` }}
             onScroll={(event) => {
               const top = event.currentTarget.scrollTop
               setViewport((value) => ({ ...value, top }))
@@ -535,7 +544,7 @@ export function FileExplorer({
             onContextMenuCapture={onContextMenuCapture}
             className="qn-scroll relative min-h-0 flex-1 overflow-y-auto outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-qn-outline-hover"
           >
-            <div style={{ height: rows.length * ROW_HEIGHT, position: 'relative' }}>
+            <div style={{ height: rows.length * rowHeight, position: 'relative' }}>
               {slice.map((row, offset) => renderRow(row, start + offset))}
             </div>
           </div>

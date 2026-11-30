@@ -40,7 +40,6 @@
   --color-qn-prose: #e2e2e2;
   /* 用户消息气泡用独立填充与对话背景区分。 */
   --color-qn-bubble: #2e2e2e;
-  --color-qn-user-skill: var(--color-qn-code);
   --color-qn-muted: #a1a1aa;
   --color-qn-dim: #8a8a8a;
   --color-qn-brand: #68dfc6;
@@ -241,7 +240,6 @@ html[data-theme="light"] {
   --color-qn-text: #1a1a1a;
   --color-qn-prose: #242424;
   --color-qn-bubble: #efefef;
-  --color-qn-user-skill: var(--color-qn-segment-track);
   --color-qn-muted: #555555;
   --color-qn-dim: #666666;
   --color-qn-brand: #00584b;
@@ -549,14 +547,6 @@ button:disabled {
       outline: 2px solid Highlight;
       outline-offset: 2px;
     }
-  }
-
-  .qn-user-skill {
-    --qn-skill-fill: var(--color-qn-user-skill);
-  }
-
-  .qn-composer-skill-reference {
-    --qn-inline-code-text: var(--color-qn-brand);
   }
 
   .qn-image-preview-panel {
@@ -1066,24 +1056,6 @@ body.qn-resizing webview {
 
 .qn-dialog[data-state="closed"] {
   animation: qn-shrink-out var(--qn-motion-short) var(--qn-ease-exit) both;
-}
-
-@supports (position-area: top span-left) {
-  .qn-context-ring {
-    anchor-name: --qn-context-ring;
-  }
-
-  /* 用量弹窗贴在输入框圆环上方，可用高度随圆环位置变化。 */
-  .qn-context-dialog {
-    position: fixed;
-    position-anchor: --qn-context-ring;
-    position-area: top span-left;
-    position-try-fallbacks: flip-block;
-    place-self: end;
-    width: calc(100% - 1.5rem);
-    max-height: min(680px, calc(100% - 2rem));
-    margin-bottom: 0.5rem;
-  }
 }
 
 .qn-float {

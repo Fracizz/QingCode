@@ -15,22 +15,26 @@ import { targetDisplayName } from '../targetName'
 import { EmptyState, ErrorNote, Spinner } from '../ui'
 
 type Result = { project: Project; targetName: string; thread?: ThreadSummary }
+export type WorkspaceSearchScope = 'projects' | 'sessions'
 const PAGE_SIZE = 40
 
-export function WorkspaceSearchResults({ query, targets, listRef, onOpen, onClose }: {
+export function WorkspaceSearchResults({ query, scope, targets, listRef, onOpen, onClose }: {
   query: string
+  scope: WorkspaceSearchScope
   targets: readonly Target[]
   listRef: Ref<HTMLDivElement>
   onOpen: (project: Project, thread?: ThreadSummary) => void
   onClose: () => void
 }) {
   const projectsByTarget = useProjects((s) => s.byTarget)
-  const threadLists = useCodex((s) => s.threadLists)
-  const prefs = useThreadPrefs((s) => s.byTarget)
-  const readyIds = useTargets(useShallow((s) => targets.map(({ id }) => id).filter((id) => s.states[id]?.state === 'ready')))
-  const [page, setPage] = useState({ query, size: PAGE_SIZE })
+  const searchSessions = scope === 'sessions'
+  const threadLists = useCodex((s) => searchSessions ? s.threadLists : null)
+  const prefs = useThreadPrefs((s) => searchSessions ? s.byTarget : null)
+  const readyIds = useTargets(useShallow((s) => searchSessions
+    ? targets.map(({ id }) => id).filter((id) => s.states[id]?.state === 'ready') : []))
+  const [page, setPage] = useState({ query, scope, size: PAGE_SIZE })
   const requested = useRef(new Set<string>())
-  const limit = page.query === query ? page.size : PAGE_SIZE
+  const limit = page.query === query && page.scope === scope ? page.size : PAGE_SIZE
 
   useEffect(() => {
     const { byTarget, load } = useProjects.getState()
@@ -39,6 +43,7 @@ export function WorkspaceSearchResults({ query, targets, listRef, onOpen, onClos
   }, [targets])
 
   useEffect(() => {
+    if (!searchSessions) return
     const state = useCodex.getState()
     // 每台已连接主机只取一次完整对话列表，避免按项目重复请求或边输入边查远端。
     for (const targetId of readyIds) {
@@ -47,7 +52,7 @@ export function WorkspaceSearchResults({ query, targets, listRef, onOpen, onClos
       }
     }
     requested.current = new Set(readyIds)
-  }, [readyIds])
+  }, [readyIds, searchSessions])
 
   const { results, loading, errors } = useMemo(() => {
     const results: Result[] = []
@@ -58,7 +63,7 @@ export function WorkspaceSearchResults({ query, targets, listRef, onOpen, onClos
       const targetId = target.id
       const targetName = targetDisplayName(target)
       const projects = projectsByTarget[targetId]
-      const all = threadLists[threadListKey({ targetId, cwd: null })]
+      const all = threadLists?.[threadListKey({ targetId, cwd: null })]
       const ready = readyIds.includes(targetId)
       if (!projects || projects.loading || (ready && (!all || all.loading))) loading = true
       if (projects?.error) errors.push({ message: projects.error, retry: () => void useProjects.getState().load(targetId) })
@@ -73,23 +78,26 @@ export function WorkspaceSearchResults({ query, targets, listRef, onOpen, onClos
       }
       for (const project of projects?.projects ?? []) {
         if (project.hidden) continue
-        if (matches(project.name, project.path, targetName)) results.push({ project, targetName })
+        if (!searchSessions) {
+          if (matches(project.name, project.path, targetName)) results.push({ project, targetName })
+          continue
+        }
 
         const summaries = byPath.get(projectPathKey(project.path)) ?? []
         const threads = new Map(summaries.map((thread) => [threadKey(thread.agent, thread.id), thread]))
         // 主机列表未就绪时继续搜索已有项目缓存。
         if (!ready || !all || all.loading || all.error) {
-          for (const thread of threadLists[threadListKey({ targetId, cwd: project.path })]?.threads ?? []) {
+          for (const thread of threadLists?.[threadListKey({ targetId, cwd: project.path })]?.threads ?? []) {
             threads.set(threadKey(thread.agent, thread.id), thread)
           }
         }
-        for (const thread of applyThreadPrefs([...threads.values()], prefs[targetId])) {
+        for (const thread of applyThreadPrefs([...threads.values()], prefs?.[targetId])) {
           if (matches(thread.title, thread.preview, thread.id)) results.push({ project, targetName, thread })
         }
       }
     }
     return { results, loading, errors }
-  }, [projectsByTarget, threadLists, prefs, readyIds, targets, query])
+  }, [projectsByTarget, threadLists, prefs, readyIds, targets, query, searchSessions])
 
   return (
     <div ref={listRef} role="region" aria-label={t('搜索结果')} className="qn-scroll min-h-0 flex-1 overflow-y-auto px-2 pb-2"
@@ -117,7 +125,7 @@ export function WorkspaceSearchResults({ query, targets, listRef, onOpen, onClos
         </button>
       ))}
       {results.length > limit && (
-        <button type="button" className="qn-button-subtle mt-1 w-full" onClick={() => setPage({ query, size: limit + PAGE_SIZE })}>
+        <button type="button" className="qn-button-subtle mt-1 w-full" onClick={() => setPage({ query, scope, size: limit + PAGE_SIZE })}>
           {t('显示更多（{count} 条）', { count: results.length - limit })}
         </button>
       )}

@@ -141,7 +141,7 @@ function ProjectInitial({ name }: { name: string }) {
   // 拉丁字母/数字以基线 + 约 0.36em 让大写字高居中；中日韩字符用 central 基线。
   const latin = /^[\p{Script=Latin}\p{N}]$/u.test(ch)
   return (
-    <span aria-hidden className={`inline-flex size-[18px] shrink-0 rounded-md text-white ${color}`}>
+    <span aria-hidden className={`inline-flex size-(--qn-session-icon-size) shrink-0 rounded-md text-white ${color}`}>
       <svg width="18" height="18" viewBox="0 0 18 18" className="block">
         <text x="9" y={latin ? 13 : 9} textAnchor="middle" dominantBaseline={latin ? 'alphabetic' : 'central'}
           fontSize="11" fontWeight="600" fill="currentColor">

@@ -36,6 +36,7 @@ const webAppMetadata = (): Plugin => ({
     return {
       html: html.replace(', maximum-scale=1, user-scalable=no', ''),
       tags: [
+        { tag: 'link', attrs: { rel: 'icon', type: 'image/png', sizes: '512x512', href: '/web/icon.png' } },
         { tag: 'link', attrs: { rel: 'manifest', href: '/web/manifest.webmanifest' } },
         { tag: 'link', attrs: { rel: 'apple-touch-icon', href: '/web/icon.png' } },
       ],

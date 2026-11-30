@@ -1,8 +1,9 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { Archive, Bell, ChevronsDownUp, ChevronsUpDown, FolderCog, List, ListTree, Network, Search, Settings, Smartphone, SquarePen, Upload } from 'lucide-react'
+import { Archive, Bell, ChevronsDownUp, ChevronsUpDown, FolderCog, List, ListTree, Network, Plus, Search, Settings, Smartphone, SquarePen, Upload } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import { t } from '@qn/codex-client'
 import type { Project } from '../../../../shared/backendApi'
+import { Segmented } from '../../features/settings/fields'
 import { sessionKey } from '../../lib/agents'
 import { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from '../../lib/layout'
 import { activeFirst, isThreadInProgress, threadKey, type ThreadSummary } from '../../lib/threads'
@@ -20,8 +21,8 @@ import { ErrorNote, IconButton } from '../ui'
 import { ArchivedThreadsDialog } from './ArchivedThreadsDialog'
 import { ProjectManagerDialog } from './ProjectManagerDialog'
 import { MixedProjectTree, ProjectTree, ProjectTreeStatus } from './ProjectTree'
-import { ForceUpdateDialog, TargetConnectError, TargetPicker, TargetSectionHeader, type TargetActions } from './TargetSwitcher'
-import { WorkspaceSearchResults } from './WorkspaceSearchResults'
+import { ForceUpdateDialog, TargetConnectError, TargetSectionHeader, type TargetActions } from './TargetSwitcher'
+import { WorkspaceSearchResults, type WorkspaceSearchScope } from './WorkspaceSearchResults'
 
 const COLLAPSED_KEY = 'qn-sidebar-collapsed-targets'
 const LAYOUT_KEY = 'qn-sidebar-workspace-layout'
@@ -59,7 +60,7 @@ export function Sidebar({
   onMobile: () => void
   onRemoteConnections: () => void
   onSettings: () => void
-  onAddProject: (targetId: string) => void
+  onAddProject: (trigger: HTMLButtonElement) => void
 }) {
   const width = useUi((s) => s.sidebarWidth)
   const setWidth = useUi((s) => s.setSidebarWidth)
@@ -139,8 +140,10 @@ export function Sidebar({
   const [archiveOpen, setArchiveOpen] = useState(false)
   const [managerOpen, setManagerOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
+  const [searchScope, setSearchScope] = useState<WorkspaceSearchScope>('projects')
   const [query, setQuery] = useState('')
   const keyword = searchOpen ? query.trim().toLowerCase() : ''
+  const searchLabel = searchScope === 'projects' ? t('搜索项目') : t('搜索会话')
   const searchId = useId()
   const searchButton = useRef<HTMLButtonElement>(null)
   const searchInput = useRef<HTMLInputElement>(null)
@@ -148,6 +151,7 @@ export function Sidebar({
 
   const closeSearch = () => {
     setSearchOpen(false)
+    setSearchScope('projects')
     setQuery('')
     searchButton.current?.focus()
   }
@@ -259,44 +263,61 @@ export function Sidebar({
           <IconButton label={t('项目管理')} className="h-7 w-7" onClick={() => setManagerOpen(true)}>
             <FolderCog size={15} aria-hidden />
           </IconButton>
-          <TargetPicker {...targetActions} onAddProject={onAddProject} />
+          <IconButton label={t('新增项目')} className="h-7 w-7" aria-haspopup="dialog" onClick={(event) => onAddProject(event.currentTarget)}>
+            <Plus size={15} aria-hidden />
+          </IconButton>
         </div>
       </div>
 
-      <div id={searchId} role="search" hidden={!searchOpen} className="shrink-0 px-2 pb-1 pt-1">
-        {searchOpen && <SearchField
-          ref={searchInput}
-          boxed
-          autoFocus
-          label={t('搜索对话或项目')}
-          placeholder={t('搜索对话或项目')}
-          inputClassName="w-full min-h-8 py-1 text-ui-sm"
-          value={query}
-          onChange={(event) => {
-            setQuery(event.target.value)
-            if (searchResults.current) searchResults.current.scrollTop = 0
-          }}
-          onClear={query ? () => {
-            setQuery('')
-            searchInput.current?.focus()
-          } : undefined}
-          onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing || event.keyCode === 229) return
-            if (event.key === 'Escape') {
-              event.preventDefault()
-              event.stopPropagation()
-              closeSearch()
-            }
-            if (event.key !== 'Enter' && event.key !== 'ArrowDown') return
-            const first = searchResults.current?.querySelector<HTMLButtonElement>('button[data-search-result]')
-            if (!first) return
-            event.preventDefault()
-            if (event.key === 'Enter') first.click()
-            else first.focus()
-          }}
-        />}
+      <div id={searchId} role="search" hidden={!searchOpen} className="shrink-0 px-2 pb-1 pt-1"
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape' || event.nativeEvent.isComposing || event.keyCode === 229) return
+          event.preventDefault()
+          event.stopPropagation()
+          closeSearch()
+        }}>
+        {searchOpen && (
+          <div className="flex min-h-8 items-center gap-1 rounded-lg border border-qn-outline bg-qn-field py-0.5 pl-2.5 pr-0.5 focus-within:border-qn-outline-hover">
+            <SearchField
+              ref={searchInput}
+              autoFocus
+              label={searchLabel}
+              placeholder={searchLabel}
+              className="flex-1"
+              inputClassName="w-full py-1 text-ui-sm outline-none"
+              value={query}
+              onChange={(event) => {
+                setQuery(event.target.value)
+                if (searchResults.current) searchResults.current.scrollTop = 0
+              }}
+              onClear={query ? () => {
+                setQuery('')
+                searchInput.current?.focus()
+              } : undefined}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || event.keyCode === 229) return
+                if (event.key !== 'Enter' && event.key !== 'ArrowDown') return
+                const first = searchResults.current?.querySelector<HTMLButtonElement>('button[data-search-result]')
+                if (!first) return
+                event.preventDefault()
+                if (event.key === 'Enter') first.click()
+                else first.focus()
+              }}
+            />
+            <Segmented<WorkspaceSearchScope>
+              value={searchScope}
+              ariaLabel={t('搜索范围')}
+              options={[{ value: 'projects', label: t('项目') }, { value: 'sessions', label: t('会话') }]}
+              className="shrink-0 gap-0.5 rounded-md p-0.5 whitespace-nowrap [&>button]:min-h-6 [&>button]:rounded-sm [&>button]:px-1.5 [&>button]:py-0 [&>button]:text-ui-xs"
+              onChange={(scope) => {
+                setSearchScope(scope)
+                if (searchResults.current) searchResults.current.scrollTop = 0
+              }}
+            />
+          </div>
+        )}
       </div>
-      {keyword && <WorkspaceSearchResults query={keyword} targets={orderedTargets} listRef={searchResults}
+      {keyword && <WorkspaceSearchResults query={keyword} scope={searchScope} targets={orderedTargets} listRef={searchResults}
         onOpen={openSearchResult} onClose={closeSearch} />}
 
       <div ref={listRef} hidden={!!keyword} className="qn-scroll min-h-0 flex-1 overflow-y-auto px-2 pb-2">

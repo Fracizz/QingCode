@@ -161,10 +161,6 @@
 
 .qn-composer .qn-textarea:disabled + .qn-composer-mirror { opacity: 0.6; }
 
-.qn-composer-skill-reference {
-  --qn-inline-code-text: var(--color-qn-accent);
-}
-
 .qn-composer-image-reference {
   cursor: default;
   pointer-events: auto;

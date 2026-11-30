@@ -1,11 +1,35 @@
 import path from 'node:path'
-import { normalizePath, pathStyle } from '@qn/codex-client'
+import { imageDataUrl, normalizePath, pathStyle, sandboxImagePath, SANDBOX_IMAGE_ROOT } from '@qn/codex-client'
 import { RouterError } from '../router'
 import { legacyProjectPreview } from './legacyProjectPreview'
 
 type RecordValue = Record<string, unknown>
 const isRecord = (value: unknown): value is RecordValue =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
+
+// Android 的 HTTP 响应上限为 8 MiB，需为 base64 和 JSON 留出空间。
+const MOBILE_IMAGE_BYTES = 5 * 1024 * 1024
+
+export async function mobileSandboxImage(
+  invoke: (method: string, params: unknown) => Promise<unknown>,
+  raw: unknown,
+): Promise<string> {
+  if (!isRecord(raw) || typeof raw.targetId !== 'string' || !raw.targetId || typeof raw.url !== 'string') {
+    throw new RouterError('invalid_params', '图片预览缺少目标或地址')
+  }
+  const path = sandboxImagePath(raw.url)
+  if (!path) throw new RouterError('forbidden', '仅支持沙箱目录中的图片预览')
+  const result = await invoke('server.req', {
+    targetId: raw.targetId, method: 'fs.project.preview',
+    params: { root: SANDBOX_IMAGE_ROOT, path, encoding: 'base64', length: MOBILE_IMAGE_BYTES },
+  })
+  if (isRecord(result) && result.truncated === true) throw new RouterError('too_large', '图片超过手机预览上限')
+  if (!isRecord(result) || result.encoding !== 'base64' || result.truncated !== false ||
+      typeof result.content !== 'string' || !result.content) {
+    throw new RouterError('protocol', '目标机返回的图片内容无效')
+  }
+  return imageDataUrl(result.content, path)
+}
 
 export async function mobileProject(
   invoke: (method: string, params: unknown) => Promise<unknown>,

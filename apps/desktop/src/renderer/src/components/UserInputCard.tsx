@@ -112,12 +112,12 @@ export function UserInputCard({
           )
         })}
       </div>
-      <fieldset className="mt-3 flex flex-wrap gap-2" disabled={submitting}>
-        <button className="qn-button disabled:opacity-50" disabled={!complete} onClick={() => onSubmit(answers)}>
-          {t('提交回答')}
-        </button>
+      <fieldset className="mt-3 flex flex-wrap justify-end gap-2" disabled={submitting}>
         <button className="qn-button-subtle" onClick={() => onSubmit({})}>
           {approval.skipLabel ?? t('跳过')}
+        </button>
+        <button className="qn-button disabled:opacity-50" disabled={!complete} onClick={() => onSubmit(answers)}>
+          {t('提交回答')}
         </button>
       </fieldset>
     </div>
