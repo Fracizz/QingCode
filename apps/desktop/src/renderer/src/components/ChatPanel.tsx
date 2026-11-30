@@ -156,6 +156,9 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
     jumpToTurn, showEarlier, onScroll, scrollToBottom } = useChatHistory({
     flow, chatKey, currentTargetId, currentAgent, currentThreadId, historyCursor: view?.historyCursor,
   })
+  // 进入当前对话的时刻：刚切换（含草稿建成会话、占位气泡换新 key）时不播新消息入场。
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const chatShownAt = useMemo(() => performance.now(), [chatKey])
   const showProgress = approvals.length === 0 && !openError
     && (running ? needsTurnProgress(view, visibleFlow) : hasPendingSubmission(items, !!sendingMessage || sendingQueued))
   const currentStopKey = interrupted ? latestStoppedEntryKey(flow, view?.turns) : undefined
@@ -282,7 +285,7 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
                   </button>
                 )}
                 {historyError && <div role="alert" className="text-center text-ui-md text-qn-danger">{translateMessage(historyError)}</div>}
-                <ChatTranscript entries={visibleFlow} streamingId={streamingId}
+                <ChatTranscript entries={visibleFlow} streamingId={streamingId} enterSince={chatShownAt}
                   messageKeyPrefix={`${currentTargetId}:${currentAgent}:${currentThreadId}:`} anchoredUsers onFork={forkFromMessage}
                   currentStopKey={currentStopKey} continueAction={stopContinueAction}
                   messageOptions={(item) => {
@@ -315,7 +318,7 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
         {!pinned && (
           <button
             type="button"
-            className="qn-surface-float qn-chat-float absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-1.5 rounded-lg px-3 py-1.5 text-ui-sm hover:bg-qn-hover"
+            className="qn-appear qn-surface-float qn-chat-float absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-1.5 rounded-lg px-3 py-1.5 text-ui-sm hover:bg-qn-hover"
             onClick={scrollToBottom}
           >
             <ArrowDown size={14} /> {t('回到底部')}

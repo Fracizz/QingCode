@@ -3,6 +3,7 @@ import { t } from '@qn/codex-client'
 import { TERMINAL_SHORTCUT, terminalScope, useTerminalDock, useTerminalDockExpanded } from '../../features/terminal/dockState'
 import { cn } from '../../lib/cn'
 import { windowControlsSide } from '../../lib/layout'
+import { transitionLayout } from '../../lib/viewTransition'
 import { useCodex } from '../../store/codex'
 import { useTargets } from '../../store/targets'
 import { useDock } from '../../store/dock'
@@ -31,7 +32,7 @@ export function TitleBar({ showWorkspace = true }: { showWorkspace?: boolean }) 
 
   return (
     <header
-      className="qn-drag qn-enter relative z-30 flex h-[38px] shrink-0 items-center gap-1 bg-qn-chrome pl-2 text-ui select-none"
+      className="qn-drag qn-enter qn-vt-titlebar relative z-30 flex h-[38px] shrink-0 items-center gap-1 bg-qn-chrome pl-2 text-ui select-none"
       style={{ ['--qn-enter-order' as string]: 0 }}
     >
       {side === 'left' && <div className="qn-traffic-spacer" />}
@@ -59,7 +60,7 @@ export function TitleBar({ showWorkspace = true }: { showWorkspace?: boolean }) 
               type="button"
               aria-pressed={view === mode}
               className={`flex items-center gap-1.5 rounded px-2.5 py-0.5 hover:bg-qn-hover ${view === mode ? 'bg-qn-active text-qn-text' : 'text-qn-muted'}`}
-              onClick={() => {
+              onClick={() => transitionLayout('layout', () => {
                 if (terminalExpanded) {
                   const { currentTargetId, currentCwd } = useCodex.getState()
                   useTerminalDock.getState().remember(terminalScope(currentTargetId, currentCwd), { expanded: false })
@@ -67,7 +68,7 @@ export function TitleBar({ showWorkspace = true }: { showWorkspace?: boolean }) 
                 } else {
                   useDock.getState().toggleView(mode)
                 }
-              }}
+              })}
             >
               {mode === 'chat' ? <MessageSquare size={13} /> : <FolderOpen size={13} />}
               {mode === 'chat' ? t('对话') : t('文件')}

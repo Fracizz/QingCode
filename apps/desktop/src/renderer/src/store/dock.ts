@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { transitionLayout } from '../lib/viewTransition'
 
 // 右侧工作区停靠栏：工具列（资源管理器 / 搜索 / Git）+ 文件查看面板（features/files 自管 open）。
 
@@ -85,10 +86,14 @@ export const useDock = create<DockState>((set, get) => {
         set({ fileTool: tool })
         return
       }
-      update({ view: 'chat', tool: view === 'chat' && currentTool === tool ? null : tool })
+      transitionLayout('layout', () => update({ view: 'chat', tool: view === 'chat' && currentTool === tool ? null : tool }))
     },
-    showTool: (tool) => update({ tool }),
-    hideTool: () => update({ tool: null }),
+    showTool: (tool) => {
+      if (get().tool !== tool) transitionLayout('layout', () => update({ tool }))
+    },
+    hideTool: () => {
+      if (get().tool) transitionLayout('layout', () => update({ tool: null }))
+    },
     setFilesWidth: (width) => update({ filesWidth: clamp(width, FILES_MIN, FILES_MAX, DEFAULT_DOCK.filesWidth) }),
     setToolWidth: (width) => update({ toolWidth: clamp(width, TOOL_MIN, TOOL_MAX, DEFAULT_DOCK.toolWidth) }),
   }

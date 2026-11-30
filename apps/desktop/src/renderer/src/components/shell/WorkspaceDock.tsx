@@ -66,7 +66,7 @@ export function WorkspaceDock() {
   const meta = DOCK_TOOLS.find((item) => item.id === tool)
 
   return (
-    <div className="flex min-h-0 shrink-0 border-l border-qn-border bg-qn-bg">
+    <div className="qn-vt-dock flex min-h-0 shrink-0 border-l border-qn-border bg-qn-bg">
       {filesOpen && (
         <div className="relative flex min-h-0 flex-col" style={{ width: filesWidth }}>
           <ResizeHandle

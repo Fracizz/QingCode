@@ -1,14 +1,25 @@
-import type { ComponentProps } from 'react'
+import { useLayoutEffect, useRef, type ComponentProps, type ReactNode } from 'react'
 import { planApproval, type ApprovalView, type ItemView, type ThreadView, type TurnEntry } from '@qn/codex-client'
+import { playEnter } from '../lib/motion'
 import type { useCodex } from '../store/codex'
 import { ApprovalCard } from './ApprovalCard'
 import { MessageItem, ToolGroup, TurnStopped, WorkGroup } from './MessageItem'
 
 type MessageOptions = Omit<ComponentProps<typeof MessageItem>, 'item' | 'showStreamingDots' | 'replyTimeInSummary'>
 
+const ENTER_SETTLE_MS = 400
+
+function UserAnchor({ anchor, enter, children }: { anchor: string; enter: boolean; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null)
+  // 只看挂载那一刻：气泡从右下角上浮淡入，之后状态变化不重播。
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => { if (enter) playEnter(ref.current, { distance: 10, scale: 0.96, origin: 'right bottom' }) }, [])
+  return <div ref={ref} data-turn-anchor={anchor}>{children}</div>
+}
+
 export function ChatTranscript({
   entries, streamingId, messageKeyPrefix, groupKeyPrefix = '', anchoredUsers = false, onFork, messageOptions,
-  currentStopKey, continueAction,
+  currentStopKey, continueAction, enterSince,
 }: {
   entries: readonly TurnEntry[]
   streamingId?: string
@@ -19,6 +30,8 @@ export function ChatTranscript({
   messageOptions?: (item: ItemView) => MessageOptions
   currentStopKey?: string
   continueAction?: ComponentProps<typeof TurnStopped>['continueAction']
+  /** 进入当前对话的时刻（performance.now）；传入后新发出的用户消息播放入场动画。 */
+  enterSince?: number
 }) {
   return entries.map((entry, index) => {
     const groupKey = groupKeyPrefix + entry.key
@@ -34,9 +47,10 @@ export function ChatTranscript({
         const message = <MessageItem key={key} item={entry.item} showStreamingDots={entry.item.id === streamingId}
           replyTimeInSummary={previous?.kind === 'work' && previous.reply?.id === entry.item.id}
           onFork={onFork} {...messageOptions?.(entry.item)} />
-        return anchoredUsers && entry.item.kind === 'user'
-          ? <div key={key} data-turn-anchor={entry.key}>{message}</div>
-          : message
+        if (!anchoredUsers || entry.item.kind !== 'user') return message
+        // 只有刚发出的本地占位气泡入场；历史、其他设备发来的消息和刚切换对话时不播。
+        const enter = enterSince !== undefined && entry.item.pending === true && performance.now() - enterSince > ENTER_SETTLE_MS
+        return <UserAnchor key={key} anchor={entry.key} enter={enter}>{message}</UserAnchor>
       }
     }
   })

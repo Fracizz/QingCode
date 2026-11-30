@@ -115,18 +115,9 @@ export function App() {
     const motion = nav.key !== pageKey && nav.unanimatedNavigation === unanimatedNavigation ? pageMotion(nav.key, pageKey) : 'none'
     setNav({ key: pageKey, motion, unanimatedNavigation })
   }
-  const glow = browserLogin || !activeId ? 'off' : eventsConnected ? 'online' : 'connecting'
-  // 氛围光挂在页面外层，工作台各标签页共用同一层，切换标签时不会重新淡入。
-  const showGlow = showConnections || showWorkspaceNav
 
   return (
     <div className="qn-app">
-      {showGlow && (
-        <>
-          <div className="qn-glow-cool" data-state={glow} data-page={showConnections ? 'hero' : 'ambient'} aria-hidden />
-          <div className="qn-glow" data-state={glow} data-page={showConnections ? 'hero' : 'ambient'} aria-hidden />
-        </>
-      )}
       {connectionWarning && page !== 'form' && (
         <div className="qn-app-banner shrink-0 border-b border-qn-border bg-qn-panel px-3 pt-2" role="status">
           <Note message={connectionWarning} tone="warn" />

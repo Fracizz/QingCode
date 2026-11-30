@@ -110,7 +110,7 @@ export function SettingsPage({
   return (
     <main
       aria-labelledby="settings-title"
-      className="flex min-h-0 flex-1 flex-col bg-qn-bg text-ui text-qn-text"
+      className="qn-vt-settings flex min-h-0 flex-1 flex-col bg-qn-bg text-ui text-qn-text"
       onKeyDown={(event) => {
         if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return
         if (!(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return

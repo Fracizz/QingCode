@@ -3,6 +3,7 @@ import { includeWorkSummary, t, type ThreadView, type TurnEntry } from '@qn/code
 import type { AgentKind } from '../../../shared/backendApi'
 import { isAtBottom } from '../lib/diff'
 import { friendlyError } from '../lib/errors'
+import { playEnter, smoothScroll } from '../lib/motion'
 import { useCodex } from '../store/codex'
 
 const HISTORY_BATCH_SIZE = 60
@@ -29,9 +30,22 @@ export function useChatHistory({ flow, chatKey, currentTargetId, currentAgent, c
   const historyLoading = historyLoad?.key === chatKey && historyLoad.error === undefined
   const historyError = historyLoad?.key === chatKey ? historyLoad.error : undefined
 
+  const scrollAnimation = useRef<(() => void) | null>(null)
+  const previousChat = useRef<{ threadId: string | null } | null>(null)
+  const stopScrollAnimation = () => {
+    scrollAnimation.current?.()
+    scrollAnimation.current = null
+  }
+  useLayoutEffect(() => stopScrollAnimation, [])
+
   // 切换会话时回到底部，不沿用上一个会话的滚动位置。
   useLayoutEffect(() => {
+    stopScrollAnimation()
     setPinned(true)
+    const previous = previousChat.current
+    previousChat.current = { threadId: currentThreadId }
+    // 切换会话时内容淡入上浮一点；首次挂载和从草稿进入（含发出首条消息建会话）时不播，避免闪动。
+    if (previous && previous.threadId !== null) playEnter(contentRef.current, { distance: 6, scale: 1, duration: 220, ease: '--qn-ease-out' })
   }, [currentTargetId, currentAgent, currentThreadId])
 
   useLayoutEffect(() => {
@@ -63,8 +77,11 @@ export function useChatHistory({ flow, chatKey, currentTargetId, currentAgent, c
       .find((node) => node.dataset.turnAnchor === jump.id)
     if (anchor) {
       // 只滚动消息区，保留外层工作区和其他面板的位置。
-      scroll.scrollTop += anchor.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 12
-      setPinned(isAtBottom(scroll.scrollTop, scroll.scrollHeight, scroll.clientHeight, 1))
+      const top = scroll.scrollTop + anchor.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 12
+      const destination = Math.max(0, Math.min(top, scroll.scrollHeight - scroll.clientHeight))
+      setPinned(isAtBottom(destination, scroll.scrollHeight, scroll.clientHeight, 1))
+      stopScrollAnimation()
+      scrollAnimation.current = smoothScroll(scroll, () => destination, { onDone: () => { scrollAnimation.current = null } })
     }
   }, [chatKey, firstVisible, historyStart, historyCursor])
 
@@ -101,9 +118,20 @@ export function useChatHistory({ flow, chatKey, currentTargetId, currentAgent, c
     setPinned(isAtBottom(node.scrollTop, node.scrollHeight, node.clientHeight))
   }
 
+  /** 平滑滑到底部，到达后再贴底跟随；不播动画时立即贴底。 */
   const scrollToBottom = () => {
-    setPinned(true)
-    if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight
+    stopScrollAnimation()
+    const scroll = scrollRef.current
+    if (!scroll) {
+      setPinned(true)
+      return
+    }
+    scrollAnimation.current = smoothScroll(scroll, () => scroll.scrollHeight - scroll.clientHeight, {
+      onDone: () => {
+        scrollAnimation.current = null
+        setPinned(true)
+      },
+    })
   }
 
   return { scrollRef, contentRef, pinned, firstVisible, visibleFlow, historyLoading, historyError,

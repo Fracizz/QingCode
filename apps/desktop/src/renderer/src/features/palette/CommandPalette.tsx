@@ -128,7 +128,7 @@ function PaletteBody({ onError, registry }: Required<Pick<CommandPaletteProps, '
   return (
     <DialogFrame
       onClose={close}
-      overlayClassName="flex items-start justify-center bg-black/40 px-4 pt-[12vh]"
+      overlayClassName="qn-overlay flex items-start justify-center bg-black/40 px-4 pt-[12vh]"
       className="qn-pop max-h-[min(520px,70vh)] w-full max-w-[640px] rounded-xl"
     >
       <VisuallyHidden.Root>

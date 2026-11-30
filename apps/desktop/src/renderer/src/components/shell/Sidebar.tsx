@@ -165,7 +165,7 @@ export function Sidebar({
 
   return (
     <aside
-      className="qn-enter relative flex shrink-0 flex-col border-r border-qn-border bg-qn-sidebar"
+      className="qn-enter qn-vt-sidebar relative flex shrink-0 flex-col border-r border-qn-border bg-qn-sidebar"
       style={{ width, ['--qn-enter-order' as string]: 1 }}
     >
       <div className="px-2 pt-2">
