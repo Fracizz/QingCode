@@ -81,9 +81,9 @@ jobs:
 
       - name: Verify the app and disk image
         run: |
-          set -euo pipefail
+          set -euxo pipefail
           output="$RUNNER_TEMP/qingcode-macos"
-          app="$(find "$output" -maxdepth 2 -name 'QingCode.app' -type d -print)"
+          app="$(find "$output" -maxdepth 2 -name 'qingcode.app' -type d -print)"
           test -d "$app"
           plist="$app/Contents/Info.plist"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")" = '0.0.3'
