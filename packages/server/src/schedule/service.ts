@@ -36,7 +36,7 @@ const samePath = (a: string, b: string): boolean => process.platform === 'win32'
 const unfinished = (run: ScheduleRun): boolean => run.status === 'running' || run.status === 'waiting'
 
 const validThreadId = (id: unknown): id is string =>
-  typeof id === 'string' && id.length > 0 && id.length <= 256 && id === id.trim() && !/\s/.test(id) && !id.includes('\0')
+  typeof id === 'string' && id.length > 0 && id.length <= 256 && !/[\s\0]/.test(id)
 
 export class ScheduleService {
   private readonly file: string

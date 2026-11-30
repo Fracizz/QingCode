@@ -42,6 +42,8 @@ function ToolBody({ tool, primary = false }: { tool: DockTool; primary?: boolean
     const active = visible.find((tab) => tab.id === activeId) ?? visible[0]
     return active?.kind === 'file' && inProject(active) ? toWorkspaceRoot(active.path) : undefined
   })
+  if (tool === 'schedule') return <SchedulePanel key={'reason' in scope ? 'schedule' : `${scope.targetId}:${scope.cwd}`}
+    targetId={'reason' in scope ? undefined : scope.targetId} cwd={'reason' in scope ? undefined : scope.cwd} />
   if ('reason' in scope) {
     return <div className="px-4 py-6 text-center text-ui text-qn-dim">{scope.reason}</div>
   }
@@ -50,7 +52,6 @@ function ToolBody({ tool, primary = false }: { tool: DockTool; primary?: boolean
   if (tool === 'explorer') return <FileExplorer key={key} targetId={scope.targetId} root={scope.cwd} activeFilePath={activeFilePath} className="min-h-0 flex-1" />
   if (tool === 'search') return <SearchPanel key={key} targetId={scope.targetId} root={scope.cwd} className="min-h-0 flex-1" />
   if (tool === 'run') return <RunPanel key={key} targetId={scope.targetId} cwd={scope.cwd} />
-  if (tool === 'schedule') return <SchedulePanel key={key} targetId={scope.targetId} cwd={scope.cwd} />
   return <GitPanel key={key} targetId={scope.targetId} cwd={scope.cwd} />
 }
 

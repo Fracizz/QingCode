@@ -1,11 +1,14 @@
+import { realpathSync } from 'node:fs'
+import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AgentKind } from '@qn/protocol'
 import type { AgentHost } from '../agentHost'
 import { ScheduleRunner } from './runner'
 
 const agents = ['codex', 'claude', 'pi'] as const
+const project = realpathSync.native(process.cwd())
 
-function setup(agent: AgentKind, sandbox = 'readOnly') {
+function setup(agent: AgentKind, sandbox = 'readOnly', existing = { cwd: project, status: 'idle' }) {
   const threadId = 'scheduled-thread'
   const turnId = 'scheduled-turn'
   const update = vi.fn(() => true)
@@ -14,6 +17,10 @@ function setup(agent: AgentKind, sandbox = 'readOnly') {
     if (msg.method === 'thread/start') {
       runner.receiveResponse(agent, { id: msg.id, result: {
         thread: { id: threadId }, sandbox: { type: sandbox }, approvalPolicy: 'on-request', approvalsReviewer: 'user',
+      } })
+    } else if (msg.method === 'thread/read' || msg.method === 'thread/resume') {
+      runner.receiveResponse(agent, { id: msg.id, result: {
+        thread: { id: threadId, cwd: existing.cwd, ephemeral: false, status: { type: existing.status } },
       } })
     } else if (msg.method === 'turn/start') {
       runner.receive(agent, { method: 'turn/started', params: { threadId, turn: { id: turnId } } })
@@ -26,7 +33,9 @@ function setup(agent: AgentKind, sandbox = 'readOnly') {
   const runner = new ScheduleRunner({ codex: host, claude: host, pi: host })
   return {
     runner, update, open, send, threadId, turnId,
-    start: () => runner.start({ taskId: 'task', agent, cwd: '/project', prompt: 'Hello', runtime: {}, update }),
+    start: (continueThreadId?: string) => runner.start({
+      taskId: 'task', agent, cwd: continueThreadId ? project : '/project', continueThreadId, prompt: 'Hello', runtime: {}, update,
+    }),
   }
 }
 
@@ -66,6 +75,31 @@ describe('定时会话执行器', () => {
       status: 'failed', reason: 'permissionsUnavailable',
     }), undefined))
     expect(send).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(agents)('继续 %s 对话时把提示词发到原 ID，并按实际轮次更新历史', async (agent) => {
+    const { runner, send, start, threadId, turnId, update } = setup(agent)
+    start(threadId)
+    expect(runner.blocksClientRequest(agent, { method: 'turn/start', params: { threadId } })).toBe(true)
+    expect(runner.blocksClientRequest(agent, { method: 'thread/read', params: { threadId } })).toBe(false)
+    await vi.waitFor(() => expect(send.mock.calls.at(-1)?.[1].method).toBe('turn/start'))
+    const expectedMethods = agent === 'codex' ? ['thread/read', 'thread/resume', 'turn/start'] : ['thread/read', 'turn/start']
+    expect(send.mock.calls.map(([, msg]) => msg.method)).toEqual(expectedMethods)
+    expect(send.mock.calls.at(-1)?.[1].params).toMatchObject({ threadId, qingcodeScheduledContinuation: true })
+    runner.receive(agent, { method: 'turn/completed', params: { threadId, turn: { id: 'other', status: 'completed' } } })
+    expect(runner.busy).toBe(true)
+    runner.receive(agent, { method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'completed' } } })
+    expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'succeeded', threadId }), undefined)
+  })
+
+  it.each([
+    { cwd: project, status: 'active', reason: 'threadBusy', outcome: 'skipped' },
+    { cwd: path.dirname(project), status: 'idle', reason: 'threadUnavailable', outcome: 'failed' },
+  ])('已有对话 $reason 时只读取元数据', async ({ cwd, status, reason, outcome }) => {
+    const { start, threadId, update, send } = setup('codex', 'readOnly', { cwd, status })
+    start(threadId)
+    await vi.waitFor(() => expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ status: outcome, reason }), undefined))
+    expect(send.mock.calls.map(([, msg]) => msg.method)).toEqual(['thread/read'])
   })
 
   it('保留 Claude 拒绝时给出的限额重置时间并中断轮次', async () => {

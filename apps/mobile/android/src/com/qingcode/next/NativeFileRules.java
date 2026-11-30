@@ -1,7 +1,9 @@
 package com.qingcode.next;
 
 import java.net.URI;
+import java.util.Arrays;
 import java.util.Base64;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
@@ -36,6 +38,54 @@ final class NativeFileRules {
         || uri.getPort() == 0 || uri.getPort() > 65535 || uri.getRawFragment() != null) return null;
       String path = uri.getPath();
       return path != null && path.toLowerCase(Locale.ROOT).endsWith(".apk") ? uri : null;
+    } catch (IllegalArgumentException ignored) {
+      return null;
+    }
+  }
+
+  static URI releaseMetadataUrl(String raw) {
+    URI uri = releaseHttpsUrl(raw);
+    if (uri == null || !"per_page=100".equals(uri.getRawQuery())) return null;
+    String path = uri.getRawPath();
+    if ("api.github.com".equalsIgnoreCase(uri.getHost()) && "/repos/Fracizz/QingCode/releases".equalsIgnoreCase(path)) return uri;
+    if ("gitee.com".equalsIgnoreCase(uri.getHost())
+      && path.matches("/api/v5/repos/[\\w.-]+/[\\w.-]+/releases(?:/[1-9]\\d*/attach_files)?")) return uri;
+    return null;
+  }
+
+  static URI releaseDownloadUrl(String raw, String version) {
+    URI uri = releaseHttpsUrl(raw);
+    if (uri == null || !version.matches("\\d+\\.\\d+\\.\\d+(?:-beta\\.\\d+)?")) return null;
+    String path = uri.getRawPath();
+    if ("github.com".equalsIgnoreCase(uri.getHost()) && path.equalsIgnoreCase(
+      "/Fracizz/QingCode/releases/download/next-v" + version + "/QingCode-Next-" + version + "-android.apk")) return uri;
+    if ("gitee.com".equalsIgnoreCase(uri.getHost())
+      && path.matches("/(?:api/v5/repos/)?[\\w.-]+/[\\w.-]+/releases/.+")) return uri;
+    return null;
+  }
+
+  static URI releaseRedirectUrl(URI from, String location, boolean github) {
+    if (location == null || location.isEmpty()) return null;
+    try {
+      URI uri = releaseHttpsUrl(from.resolve(location).toString());
+      if (uri == null) return null;
+      String host = uri.getHost().toLowerCase(Locale.ROOT);
+      boolean allowed = github
+        ? "github.com".equals(host) || "release-assets.githubusercontent.com".equals(host) || "objects.githubusercontent.com".equals(host)
+        : "gitee.com".equals(host) || "giteeusercontent.com".equals(host) || host.endsWith(".giteeusercontent.com")
+          || "gitee-objects.oschina.net".equals(host);
+      return allowed ? uri : null;
+    } catch (IllegalArgumentException ignored) {
+      return null;
+    }
+  }
+
+  private static URI releaseHttpsUrl(String raw) {
+    if (raw == null || raw.length() > 4096) return null;
+    try {
+      URI uri = URI.create(raw);
+      return "https".equalsIgnoreCase(uri.getScheme()) && uri.getHost() != null && uri.getRawUserInfo() == null
+        && uri.getPort() == -1 && uri.getRawFragment() == null ? uri : null;
     } catch (IllegalArgumentException ignored) {
       return null;
     }
@@ -129,7 +179,8 @@ final class NativeFileRules {
     return false;
   }
 
-  private static final Set<String> HEIF_BRANDS = Set.of("heic", "heix", "hevc", "hevx", "heim", "heis", "hevm", "hevs", "mif1", "msf1");
+  // 启动更新会加载此类，初始化也必须兼容最低支持的 Android API 26。
+  private static final List<String> HEIF_BRANDS = Arrays.asList("heic", "heix", "hevc", "hevx", "heim", "heis", "hevm", "hevs", "mif1", "msf1");
 
   private static boolean startsWith(byte[] bytes, int offset, int... signature) {
     if (bytes.length < offset + signature.length) return false;

@@ -183,6 +183,7 @@ export const ThreadRow = memo(function ThreadRow({
 
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(thread.title)
+  const [confirmArchive, setConfirmArchive] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -211,8 +212,12 @@ export const ThreadRow = memo(function ThreadRow({
     await renameThread(thread.id, thread.agent, name)
   }
 
-  const archive = async (): Promise<void> => {
-    await archiveThread(thread.id, thread.agent)
+  const archive = (): void => {
+    if (thread.agent === 'codex' && running) {
+      setConfirmArchive(true)
+      return
+    }
+    void archiveThread(thread.id, thread.agent, { targetId, allowRunning: thread.agent !== 'codex' })
   }
 
   const remove = async (): Promise<void> => {
@@ -296,11 +301,9 @@ export const ThreadRow = memo(function ThreadRow({
                 >
                   {pinned ? <PinOff size={13} /> : <Pin size={13} />}
                 </IconButton>
-                {!running && (
-                  <IconButton label={t('归档')} size="sm" className="qn-archive-action" onClick={() => void archive()}>
-                    <Archive size={13} />
-                  </IconButton>
-                )}
+                <IconButton label={t('归档')} size="sm" className="qn-archive-action" onClick={archive}>
+                  <Archive size={13} />
+                </IconButton>
               </span>
             )}
             {/* 悬停时让位给置顶/归档按钮。 */}
@@ -338,7 +341,7 @@ export const ThreadRow = memo(function ThreadRow({
           <ShortcutItem
             icon={<GitBranch size={14} />}
             hint="X"
-            disabled={!capabilities.fork || running}
+            disabled={!capabilities.fork}
             onSelect={() => {
               onActivate()
               void forkThread(thread.id, thread.agent)
@@ -369,7 +372,7 @@ export const ThreadRow = memo(function ThreadRow({
             </ContextMenu.Portal>
           </ContextMenu.Sub>
           <ContextMenuSeparator />
-          <ShortcutItem icon={<Archive size={14} />} hint="A" className="qn-archive-action" disabled={running} onSelect={() => void archive()}>
+          <ShortcutItem icon={<Archive size={14} />} hint="A" className="qn-archive-action" disabled={!showActions} onSelect={archive}>
             {t('归档')}
           </ShortcutItem>
           <ShortcutItem
@@ -382,6 +385,21 @@ export const ThreadRow = memo(function ThreadRow({
           </ShortcutItem>
         </ContextMenuContent>
       </ContextMenu.Root>
+
+      {confirmArchive && (
+        <Modal title={t('归档对话')} onClose={() => setConfirmArchive(false)} width="max-w-md"
+          footer={(
+            <div className="flex justify-end gap-2">
+              <button type="button" className="qn-button-subtle" onClick={() => setConfirmArchive(false)}>{t('取消')}</button>
+              <button type="button" className="qn-button qn-archive-action" onClick={() => {
+                setConfirmArchive(false)
+                void archiveThread(thread.id, thread.agent, { targetId, allowRunning: true })
+              }}>{t('归档')}</button>
+            </div>
+          )}>
+          <p className="text-qn-muted">{t('归档会结束 Codex 正在执行的工作。对话可在已归档对话中恢复。')}</p>
+        </Modal>
+      )}
 
       {confirmDelete && (
         <Modal

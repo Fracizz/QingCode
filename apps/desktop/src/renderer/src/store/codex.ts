@@ -1,8 +1,8 @@
 import { create } from 'zustand'
 import {
   AGENT_CAPABILITIES, applyBackgroundTaskList, approvalResponse, archiveThread, clearDraftThread,
-  CodexRpcError, completedPlanExit, deleteThread, forkThread, listBackgroundTasks, loadThread,
-  rewindFiles, setThreadName, stopBackgroundTask, t, userAnswerResponse, type ApprovalView,
+  CodexRpcError, completedPlanExit, deleteThread, forkThread, isActiveThread, listBackgroundTasks, loadThread,
+  openThreadHistory, rewindFiles, sessionStatus, setThreadName, stopBackgroundTask, t, userAnswerResponse, type ApprovalView,
   type RequestId, type ServerNotification,
 } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
@@ -18,7 +18,7 @@ import { prefsFor, useModels } from './models'
 import { useThreadPrefs } from './threadPrefs'
 import { markThreadUnread } from './unreadSync'
 import {
-  currentChatKey, currentSideChat, failureFor, forkedThreadTitle, isMainChat, openingAnotherChat,
+  currentChatKey, currentSideChat, currentThreads, failureFor, forkedThreadTitle, isMainChat, openingAnotherChat,
   parentAddress, pendingSendKey, threadListFor, viewingThread, type ChatAddress, type CodexState,
   type TargetSession, type ThreadRemovalFailure,
 } from './codexState'
@@ -188,7 +188,10 @@ export const useCodex = create<CodexState>((set, get) => {
   async function removeParentThread(
     chat: ChatAddress,
     action: 'archive' | 'delete',
-    batch?: { cwd: string; thread: ThreadSummary; refreshCwds: Set<string | null> },
+    { batch, archiveRunning = false }: {
+      batch?: { cwd: string; thread: ThreadSummary; refreshCwds: Set<string | null> }
+      archiveRunning?: boolean
+    } = {},
   ): Promise<ThreadRemovalFailure | null> {
     const { targetId, agent, threadId } = chat
     const key = pendingSendKey(chat)
@@ -198,13 +201,20 @@ export const useCodex = create<CodexState>((set, get) => {
       return { message: t('请等待对话打开后重试'), notice: true }
     }
     const hasWork = () => {
+      const state = get()
+      const view = state.sessions[sessionKey(targetId, agent)]?.state.threads[threadId]
+      if (archiveRunning) {
+        const status = sessionStatus(view)
+        return submitting.has(key) || !!state.pendingSends[key]?.length || !!state.pendingSteers[key]?.length ||
+          status === 'pending' || status === 'input'
+      }
       if (threadHasWork(chat)) return true
       if (!batch) return false
-      const state = get()
       const entry = threadListFor(state, targetId, batch.cwd)?.threads.find((thread) => thread.id === threadId && thread.agent === agent)
-      return isThreadInProgress(entry ?? batch.thread, state.sessions[sessionKey(targetId, agent)]?.state.threads[threadId])
+      return isThreadInProgress(entry ?? batch.thread, view)
     }
-    if (hasWork()) return { message: t('请先停止对话并处理审批或排队消息'), notice: true }
+    const busyMessage = archiveRunning ? t('请先处理待确认、待回答或待发送的消息') : t('请先停止对话并处理审批或排队消息')
+    if (hasWork()) return { message: busyMessage, notice: true }
     const sides = Object.entries(get().sideChats).filter(([, side]) => !side.forked && pendingSendKey(parentAddress(side)) === key)
     if (sides.some(([, side]) => sideHasWork(side))) {
       return { message: t('请先停止侧聊并处理审批或排队消息'), notice: true }
@@ -220,7 +230,7 @@ export const useCodex = create<CodexState>((set, get) => {
         await session.rpc.request('thread/unsubscribe', { threadId: side.threadId })
         patchSide(sideKey, { expired: true, error: t('侧聊已结束，可重新开始。') })
       }
-      if (hasWork()) throw new Error(t('请先停止对话并处理审批或排队消息'))
+      if (hasWork()) throw new Error(busyMessage)
       await (action === 'archive' ? archiveThread : deleteThread)(session.rpc, threadId)
       for (const [sideKey, side] of sides) dropSide(sideKey, side)
       for (const [sideKey, side] of Object.entries(get().sideChats)) {
@@ -241,14 +251,16 @@ export const useCodex = create<CodexState>((set, get) => {
     }
   }
 
-  async function removeCurrentThread(threadId: string, agent: AgentKind, action: 'archive' | 'delete'): Promise<boolean> {
-    const targetId = get().currentTargetId
+  async function removeThread(threadId: string, agent: AgentKind, action: 'archive' | 'delete',
+    options?: Parameters<CodexState['archiveThread']>[2],
+  ): Promise<boolean> {
+    const targetId = options?.targetId ?? get().currentTargetId
     if (!targetId) {
       set({ error: t('请先选择目标') })
       return false
     }
     const chat = { targetId, agent, threadId }
-    const failure = await removeParentThread(chat, action)
+    const failure = await removeParentThread(chat, action, { archiveRunning: options?.allowRunning })
     if (!failure) return true
     set((state) => failure.notice ? { notice: failure.message } : failureFor(state, chat, failure.message))
     return false
@@ -268,6 +280,7 @@ export const useCodex = create<CodexState>((set, get) => {
     access: emptyAccessMemory,
     composerDraftRevision: 0,
     pendingSends: {},
+    pendingSteers: {},
     compacting: {},
     error: null,
     notice: null,
@@ -422,26 +435,38 @@ export const useCodex = create<CodexState>((set, get) => {
       return true
     },
 
-    archiveThread: (threadId, agent) => removeCurrentThread(threadId, agent, 'archive'),
+    archiveThread: (threadId, agent, options) => removeThread(threadId, agent, 'archive', options),
 
     archiveProjectThreads: async (targetId, cwd, threads) => {
       const failures = new Map<string, string>()
       const refreshCwds = new Set<string | null>()
       // 逐项提交，避免中途失败影响其余会话。受影响的列表只在归档完成后刷新一次。
       for (const thread of threads) {
-        const failure = await removeParentThread({ targetId, agent: thread.agent, threadId: thread.id }, 'archive', { cwd, thread, refreshCwds })
+        const failure = await removeParentThread({ targetId, agent: thread.agent, threadId: thread.id }, 'archive', { batch: { cwd, thread, refreshCwds } })
         if (failure) failures.set(threadKey(thread.agent, thread.id), failure.message)
       }
       for (const path of refreshCwds) void get().refreshThreads({ targetId, cwd: path })
       return failures
     },
 
-    deleteThread: (threadId, agent) => removeCurrentThread(threadId, agent, 'delete'),
+    deleteThread: (threadId, agent) => removeThread(threadId, agent, 'delete'),
 
     forkThread: async (threadId, agent, lastTurnId) => {
       const { currentTargetId: targetId, currentCwd: cwd } = get()
       const token = threadNavigationToken()
-      const result = await withSession(agent, threadId, t('创建分支失败'), (session) => forkThread(session.rpc, threadId, lastTurnId))
+      const listed = currentThreads(get()).find((thread) => thread.id === threadId && thread.agent === agent)
+      const result = await withSession(agent, threadId, t('创建分支失败'), async (session) => {
+        const view = get().sessions[session.key]?.state.threads[threadId]
+        if (agent === 'codex' || lastTurnId || !isActiveThread(sessionStatus(view, listed?.activity))) {
+          return forkThread(session.rpc, threadId, lastTurnId)
+        }
+        // Claude 和 pi 需要一个已结束的轮次作为分支边界，未打开的会话从目标读取历史。
+        const cached = view?.turns?.findLast((turn) => turn.outcome)?.id
+        const boundary = cached ?? (await openThreadHistory(session.rpc, threadId, 'read'))
+          .thread.turns.findLast((turn) => turn.status !== 'inProgress')?.id
+        if (!boundary) throw new Error(t('请等待首轮对话结束后再创建分支'))
+        return forkThread(session.rpc, threadId, boundary)
+      })
       if (!result || !targetId) return false
       const prefs = prefsFor(useModels.getState(), targetId, agent, threadId)
       set((state) => ({ access: inheritBranchAccess(state.access, { targetId, agent, threadId }, result.thread.id,

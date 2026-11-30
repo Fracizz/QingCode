@@ -3,7 +3,10 @@ import { LOCAL_TARGET, type SshTarget, type TargetStateEvent } from '../../../sh
 import { useTargets } from './targets'
 
 const backend = vi.hoisted(() => ({ call: vi.fn(), on: vi.fn(), onBackendRestart: vi.fn() }))
-vi.mock('../lib/backend', () => backend)
+vi.mock('../lib/backend', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../lib/backend')>(),
+  ...backend,
+}))
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -49,4 +52,23 @@ it('选中的目标加入侧栏，从侧栏移除活动目标时回到本机', (
   expect(useTargets.getState().sidebarIds).toEqual(['remote'])
   expect(useTargets.getState().selectedId).toBe('local')
   expect(JSON.parse(stored.get('qn-sidebar-targets') ?? '[]')).toEqual(['remote'])
+})
+
+it('只在强制更新回包后展示版本，并区分已是当前版本和失败', async () => {
+  const version = '1.0.0+abcdef012345'
+  let finish!: (result: { version: string; updated: boolean }) => void
+  backend.call.mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
+  const pending = useTargets.getState().forceUpdate('local')
+  expect(useTargets.getState().notice).toBeNull()
+  finish({ version, updated: true })
+  await pending
+  expect(useTargets.getState().notice).toBe(`Server 已更新至 ${version}`)
+
+  backend.call.mockResolvedValueOnce({ version, updated: false })
+  await useTargets.getState().forceUpdate('local')
+  expect(useTargets.getState().notice).toBe(`Server 已是当前版本 ${version}`)
+
+  backend.call.mockRejectedValueOnce(new Error('无法确认更新后的 Server 版本'))
+  await useTargets.getState().forceUpdate('local')
+  expect(useTargets.getState().notice).toBe('无法确认更新后的 Server 版本')
 })

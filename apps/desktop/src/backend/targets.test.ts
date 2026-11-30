@@ -1,3 +1,6 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { LOCAL_TARGET } from '../shared/backendApi'
 import { describe, expect, it, vi } from 'vitest'
 import { RouterError } from './router'
@@ -105,14 +108,21 @@ describe('TargetManager', () => {
   })
 
   it('强制更新使用 SSH 和当前凭据，切到新 daemon 时从头回放', async () => {
+    const resourcesPath = await mkdtemp(join(tmpdir(), 'qn-target-update-'))
+    const expected = '1.0.0+abcdef012345'
+    const old = '1.0.0+012345abcdef'
+    await mkdir(join(resourcesPath, 'server'))
+    await writeFile(join(resourcesPath, 'server', 'qn-server.json'), JSON.stringify({
+      version: '1.0.0', runtimeVersion: expected, sha256: 'a'.repeat(64),
+    }))
     const direct = new FakeLink()
     const updated = new FakeLink()
     const events = vi.fn()
-    const createDirect = vi.fn(async (_context: DirectLinkContext) => Object.assign(direct, { server: { pid: 1, version: 'old' } }))
-    const createSsh = vi.fn(async (_context: SshLinkContext) => Object.assign(updated, { server: { pid: 2, version: 'new' } }))
+    const createDirect = vi.fn(async (_context: DirectLinkContext) => Object.assign(direct, { server: { pid: 1, version: old } }))
+    const createSsh = vi.fn(async (_context: SshLinkContext) => Object.assign(updated, { server: { pid: 2, version: expected } }))
     const gate = { verify: vi.fn(async () => true), respond: vi.fn(), close: vi.fn() }
     const manager = new TargetManager({
-      userData: '', resourcesPath: '', electronPath: '', appVersion: 'test', emit: events,
+      userData: '', resourcesPath, electronPath: '', appVersion: 'test', emit: events,
       createDirect, createSsh, gate, loadSecret: async () => ({ directToken: 'direct-token' }),
     })
     const target = {
@@ -121,11 +131,12 @@ describe('TargetManager', () => {
     } as const
     try {
       await manager.connect(target, { password: 'session-password' })
+      expect(manager.getStateSnapshot(target.id)).toEqual({ id: target.id, state: 'ready', serverUpToDate: false })
       await manager.request(target.id, 'codex.open')
       createDirect.mock.calls[0]?.[0].hooks.onCodexRecv(9, { method: 'turn/started' }, 'codex')
       const pending = manager.forceUpdate(target.id)
       await expect(manager.forceUpdate(target.id)).rejects.toMatchObject({ code: 'target_busy' })
-      await pending
+      await expect(pending).resolves.toEqual({ version: expected, updated: true })
       expect(createDirect).toHaveBeenCalledOnce()
       expect(direct.closed).toBe(true)
       expect(createSsh).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
@@ -133,7 +144,25 @@ describe('TargetManager', () => {
       }))
       expect(events).toHaveBeenCalledWith('server.evt', { targetId: target.id, name: 'server.restarted', payload: {} })
       expect(updated.requests).toEqual([{ method: 'codex.attach', params: { sinceSeq: 0 } }])
-      expect(manager.getState(target.id)).toBe('ready')
+      expect(events).toHaveBeenCalledWith('target.state', { id: target.id, state: 'ready', serverUpToDate: true })
+      await expect(manager.forceUpdate(target.id)).resolves.toEqual({ version: expected, updated: false })
+      expect(createSsh).toHaveBeenCalledOnce()
+      expect(updated.closed).toBe(false)
+    } finally {
+      manager.shutdown()
+      await rm(resourcesPath, { recursive: true, force: true })
+    }
+  })
+
+  it('强制更新尚未重新连接时断开目标，返回取消结果', async () => {
+    const { manager, links } = harness()
+    try {
+      await manager.connect(LOCAL_TARGET, {})
+      const pending = manager.forceUpdate('local')
+      manager.disconnect('local')
+      await expect(pending).rejects.toMatchObject({ code: 'update_cancelled' })
+      expect(links.at(-1)?.closed).toBe(true)
+      expect(manager.getState('local')).toBe('idle')
     } finally {
       manager.shutdown()
     }

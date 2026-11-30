@@ -88,6 +88,12 @@ cmd /d /c 'set QINGCODE_PACKAGE_BASE_VERSION=0.0.4&& pnpm package --publish neve
 
 GitHub 发布配置读取当前工作树的 `origin`，Beta 使用预发行，标签以 `next-v` 开头。
 
+### 应用内更新
+
+Windows 和 Android 每次冷启动检查一次 GitHub 的 Next 发行版，也可在「关于」中手动检查。构建两端前，将 `QINGCODE_GITEE_RELEASE_REPOSITORY` 设为官方 Gitee 仓库的 `owner/repo`，即可同时检查和显示该镜像的下载入口。两个发布源使用同一 `next-v<版本>` 标签，上传 `QingCode-Next-<版本>-x64.exe`、`QingCode-Next-<版本>-android.apk` 和 `SHA256SUMS-<版本>.txt`。Windows 也接受 GitHub 提供的 SHA-256 摘要。发行版正文用 `## 中文` 和 `## English` 分段，客户端按界面语言优先展示，并提供切换。
+
+正式版只接收正式更新，Beta 可接收更新的 Beta 或正式版。下载和校验完成后，用户可在 Windows 选择「安装并重启」，由 NSIS 覆盖安装。Android 交给系统确认安装。
+
 `rg` 离线插件包可随同版本作为独立附件发布。制作命令与平台清单见[离线工具插件](docs/tasks/T42-offline-tool-plugins.md#制作发布附件)。
 
 ## 技术栈

@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { Archive, Bell, FolderCog, List, ListTree, Search, Settings, Smartphone, SquarePen, Upload } from 'lucide-react'
+import { Archive, Bell, ChevronsDownUp, ChevronsUpDown, FolderCog, List, ListTree, Search, Settings, Smartphone, SquarePen, Upload } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import { t } from '@qn/codex-client'
 import type { Project } from '../../../../shared/backendApi'
@@ -14,6 +14,7 @@ import { useUi } from '../../store/ui'
 import { LegacyBanner } from '../LegacyImport'
 import { ResizeHandle } from '../ResizeHandle'
 import { SearchField } from '../SearchField'
+import { Menu, MenuContent, MenuItem, MenuTrigger } from '../primitives'
 import { targetDisplayName } from '../targetName'
 import { ErrorNote, IconButton } from '../ui'
 import { ArchivedThreadsDialog } from './ArchivedThreadsDialog'
@@ -111,6 +112,10 @@ export function Sidebar({
     })
   const [layout, setLayout] = useState(readLayout)
   const grouped = layout === 'grouped'
+  const setAllExpanded = (expanded: boolean) => {
+    const targetIds = shown.filter(({ id }) => !grouped || !collapsed.includes(id)).map(({ id }) => id)
+    useProjects.getState().setVisibleProjectsExpanded(targetIds, expanded)
+  }
   const toggleLayout = () => {
     const next: WorkspaceLayout = grouped ? 'mixed' : 'grouped'
     setLayout(next)
@@ -188,9 +193,9 @@ export function Sidebar({
         </button>
       </div>
 
-      <div className="flex items-center justify-between pb-0.5 pl-4 pr-2 pt-3">
+      <div className="flex flex-wrap items-center gap-y-1 pb-0.5 pl-4 pr-2 pt-3">
         <span className="text-[length:var(--qn-sidebar-list-font-size)] text-qn-muted">{t('工作区')}</span>
-        <div className="flex items-center gap-0.5">
+        <div className="ml-auto flex items-center gap-0.5">
           <IconButton
             ref={searchButton}
             label={t('搜索对话或项目')}
@@ -212,6 +217,21 @@ export function Sidebar({
           >
             <Bell size={15} aria-hidden />
           </IconButton>
+          <Menu>
+            <MenuTrigger asChild>
+              <IconButton label={t('收起或展开对话')} className="h-7 w-7 data-[state=open]:bg-qn-active data-[state=open]:text-qn-text">
+                <ChevronsUpDown size={15} aria-hidden />
+              </IconButton>
+            </MenuTrigger>
+            <MenuContent align="end">
+              <MenuItem icon={<ChevronsDownUp size={14} />} onSelect={() => setAllExpanded(false)}>
+                {t('收起全部对话')}
+              </MenuItem>
+              <MenuItem icon={<ChevronsUpDown size={14} />} onSelect={() => setAllExpanded(true)}>
+                {t('展开全部对话')}
+              </MenuItem>
+            </MenuContent>
+          </Menu>
           <IconButton
             label={grouped ? t('按项目显示') : t('切换为按主机分组')}
             className="h-7 w-7"

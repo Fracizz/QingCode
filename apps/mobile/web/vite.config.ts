@@ -56,6 +56,9 @@ export default defineConfig(({ mode }) => {
   const browser = mode === 'browser'
   return {
     root: webRoot,
+    define: {
+      __QN_GITEE_RELEASE_REPOSITORY__: JSON.stringify(process.env.QINGCODE_GITEE_RELEASE_REPOSITORY ?? ''),
+    },
     // APK 里页面从 assets/web/index.html 加载，资源必须走相对路径。
     base: browser ? '/web/' : './',
     plugins: [react(), tailwindcss(), browser ? webAppMetadata() : stripCrossOrigin()],

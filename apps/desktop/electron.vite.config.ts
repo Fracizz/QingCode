@@ -20,6 +20,9 @@ const devCspPlugin = (): Plugin => ({
 
 const r = (p: string) => resolve(__dirname, p)
 const desktopRequire = createRequire(r('package.json'))
+const updateDefines = {
+  __QN_GITEE_RELEASE_REPOSITORY__: JSON.stringify(process.env.QINGCODE_GITEE_RELEASE_REPOSITORY ?? ''),
+}
 
 // 主进程构建完成后生成网页，现有桌面打包规则会把 out/main 一起收进安装包。
 const mobileWebPlugin = (): Plugin => ({
@@ -36,6 +39,7 @@ const mobileWebPlugin = (): Plugin => ({
 
 export default defineConfig({
   main: {
+    define: updateDefines,
     plugins: [mobileWebPlugin()],
     build: {
       // 工作区包是 TS 源码必须打进产物，ssh2 及其子路径保持 external。
@@ -67,6 +71,7 @@ export default defineConfig({
     },
   },
   renderer: {
+    define: updateDefines,
     plugins: [react(), tailwindcss(), devCspPlugin()],
     server: process.env['QN_DEV_HOST'] ? { host: process.env['QN_DEV_HOST'] } : {},
   },

@@ -1,5 +1,6 @@
 package com.qingcode.next;
 
+import java.net.URI;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Set;
@@ -37,6 +38,7 @@ public final class PureLogicTest {
     verifyPairingLinks();
     verifyDownloadInputs();
     verifyUpdateUrl();
+    verifyReleaseUrls();
     verifyLanguageRules();
     verifyScreenCorner();
     System.out.println("pure logic tests passed");
@@ -109,6 +111,28 @@ public final class PureLogicTest {
     check(!NativeFileRules.matchingSigners(Set.of("A"), Set.of("A", "B")), "rejects new signer");
     check(!NativeFileRules.matchingSigners(Set.of("A", "B"), Set.of("A")), "rejects missing signer");
     check(!NativeFileRules.matchingSigners(Set.of(), Set.of()), "rejects unsigned packages");
+  }
+
+  private static void verifyReleaseUrls() {
+    String version = "0.0.3-beta.10";
+    String github = "https://github.com/Fracizz/QingCode/releases/download/next-v" + version
+      + "/QingCode-Next-" + version + "-android.apk";
+    URI asset = NativeFileRules.releaseDownloadUrl(github, version);
+    check(asset != null, "accepts the official GitHub APK");
+    check(NativeFileRules.releaseDownloadUrl(github, "0.0.3") == null, "checks the GitHub release version");
+    check(NativeFileRules.releaseDownloadUrl("https://gitee.com/owner/repo/releases/download/next-v0.0.3/file.apk", "0.0.3") != null,
+      "accepts Gitee release attachments");
+    check(NativeFileRules.releaseMetadataUrl("https://api.github.com/repos/Fracizz/QingCode/releases?per_page=100") != null,
+      "accepts GitHub metadata");
+    check(NativeFileRules.releaseMetadataUrl("https://gitee.com/api/v5/repos/owner/repo/releases/12/attach_files?per_page=100") != null,
+      "accepts Gitee attachment metadata");
+    check(NativeFileRules.releaseMetadataUrl("https://github.com/other/project/releases?per_page=100") == null,
+      "rejects an unrelated metadata endpoint");
+    check(NativeFileRules.releaseRedirectUrl(asset, "https://release-assets.githubusercontent.com/object?sig=abc", true) != null,
+      "allows GitHub asset delivery");
+    check(NativeFileRules.releaseRedirectUrl(asset, "https://release-assets.githubusercontent.com.evil.invalid/object", true) == null,
+      "rejects a deceptive redirect host");
+    check(NativeFileRules.releaseRedirectUrl(asset, "http://github.com/object", true) == null, "rejects a plaintext redirect");
   }
 
   private static void verifyLanguageRules() {

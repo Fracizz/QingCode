@@ -9,7 +9,7 @@ import { moveId, type ListPlacement } from '../../lib/listOrder'
 import type { Project, Target, TargetState } from '../../../../shared/backendApi'
 import { sessionKey } from '../../lib/agents'
 import { isTargetActive, targetDotClass, targetStateLabel } from '../../lib/targetStatus'
-import { applyThreadPrefs } from '../../lib/threadPrefs'
+import { applyThreadPrefs, type ThreadPrefs } from '../../lib/threadPrefs'
 import { activeFirst, isThreadInProgress, threadKey, type ThreadSummary } from '../../lib/threads'
 import { pendingDraftFor, threadListFor, useCodex } from '../../store/codex'
 import { mixedProjectsOf, projectListOf, useProjects } from '../../store/projects'
@@ -155,11 +155,26 @@ function ProjectBranch({ project, target, index, sort, hasActiveSessions, runnin
   const expanded = useProjects((s) => !s.treeByTarget.get(targetId)?.collapsedIds.includes(project.id))
   const select = useProjects((s) => s.select)
   const setExpanded = useProjects((s) => s.setExpanded)
+  const { path: cwd } = project
+  const list = useCodex((s) => threadListFor(s, targetId, cwd))
+  const refreshThreads = useCodex((s) => s.refreshThreads)
+  const prefs = useThreadPrefs((s) => s.byTarget[targetId])
+  const rawThreads = list?.threads ?? noThreads
+  const defaultThreads = useMemo(() => applyThreadPrefs(rawThreads, prefs, project.id), [rawThreads, prefs, project.id])
+  const count = list && (defaultThreads.length > 0 || (!list.loading && !list.error)) ? defaultThreads.length : undefined
   const reveal = useUi((s) => {
     const request = s.threadListReveal
     return request?.targetId === targetId && request.projectId === project.id ? request : null
   })
   const listId = useId()
+
+  useEffect(() => {
+    const cached = threadListFor(useCodex.getState(), targetId, cwd)
+    // 收起时也加载一次列表供项目行显示数量，之后展开时照常刷新。
+    if (targetState === 'ready' && !cached?.loading && (expanded || !cached)) {
+      void refreshThreads({ targetId, cwd })
+    }
+  }, [targetState, expanded, refreshThreads, targetId, cwd])
 
   const activateProject = () => {
     if (activeTarget !== targetId) onSelectTarget(targetId)
@@ -186,6 +201,7 @@ function ProjectBranch({ project, target, index, sort, hasActiveSessions, runnin
         targetState={targetState}
         active={active}
         expanded={expanded}
+        count={count}
         listId={listId}
         hasActiveSessions={!expanded && hasActiveSessions}
         onOpen={() => {
@@ -199,7 +215,8 @@ function ProjectBranch({ project, target, index, sort, hasActiveSessions, runnin
       />
       <div id={listId} hidden={!expanded}>
         {expanded && (
-          <ThreadList project={project} active={active} runningFirst={runningFirst}
+          <ThreadList project={project} active={active} runningFirst={runningFirst} list={list}
+            defaultThreads={defaultThreads} prefs={prefs}
             reveal={reveal} onActivate={activateProject} onNewDraft={newDraft} />
         )}
       </div>
@@ -214,6 +231,7 @@ function ProjectRow({
   targetState,
   active,
   expanded,
+  count,
   listId,
   hasActiveSessions,
   onOpen,
@@ -228,6 +246,7 @@ function ProjectRow({
   targetState: TargetState
   active: boolean
   expanded: boolean
+  count?: number
   listId: string
   hasActiveSessions?: boolean
   onOpen: () => void
@@ -299,6 +318,8 @@ function ProjectRow({
     setEditing(true)
   }
   const copyPath = () => void copyText(project.path)
+  const toggleLabel = expanded ? t('收起 {name} 的对话', { name: project.name }) : t('展开 {name} 的对话', { name: project.name })
+  const countLabel = count === undefined ? toggleLabel : `${toggleLabel} · ${t('{count} 条对话', { count })}`
 
   return (
     <div
@@ -306,25 +327,13 @@ function ProjectRow({
         active ? 'text-qn-text' : 'text-qn-muted'
       } ${hostActions ? 'gap-1' : 'gap-(--qn-tree-row-inset)'} ${menuOpen ? 'bg-qn-hover' : ''}`}
     >
-      <button
-        type="button"
-        className={`flex w-(--qn-tree-icon-size) shrink-0 items-center justify-center self-stretch rounded-md text-qn-muted outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover ${hostActions ? 'mr-1' : ''}`}
-        aria-label={expanded ? t('收起 {name} 的对话', { name: project.name }) : t('展开 {name} 的对话', { name: project.name })}
-        aria-controls={listId}
-        aria-expanded={expanded}
-        onClick={onToggle}
-      >
-        <span className="flex group-hover/project:hidden group-has-focus-visible/project:hidden" aria-hidden>
-          <ProjectInitial name={project.name} />
-        </span>
-        <span className="hidden group-hover/project:block group-has-focus-visible/project:block" aria-hidden>
-          {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-        </span>
-      </button>
+      <span className={`flex shrink-0${hostActions ? ' mr-1' : ''}`} aria-hidden>
+        <ProjectInitial name={project.name} />
+      </span>
       <button
         ref={projectButtonRef}
         type="button"
-        className={`group flex flex-1 items-center self-stretch rounded-md py-px text-left outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover ${hostActions ? 'min-w-14 gap-1' : 'min-w-0 gap-(--qn-tree-row-inset)'}`}
+        className={`group flex flex-1 items-center self-stretch rounded-md py-px text-left outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover ${hostActions ? 'min-w-10 gap-1' : 'min-w-0 gap-(--qn-tree-row-inset)'}`}
         aria-keyshortcuts={sortProps ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
         data-qn-tip={project.name}
         draggable={Boolean(sortProps)}
@@ -409,6 +418,22 @@ function ProjectRow({
           <SquarePen size={14} />
         </IconButton>
       </span>
+      <button
+        type="button"
+        className="flex h-6 min-w-10 shrink-0 items-center justify-center gap-0.5 rounded-full bg-qn-hover px-1.5 text-[length:var(--qn-sidebar-list-detail-font-size)] tabular-nums text-qn-muted outline-none hover:text-qn-text focus-visible:ring-1 focus-visible:ring-qn-outline-hover group-hover/project:bg-qn-active group-has-focus-visible/project:bg-qn-active"
+        aria-label={countLabel}
+        aria-controls={listId}
+        aria-expanded={expanded}
+        data-qn-tip={countLabel}
+        onClick={onToggle}
+      >
+        <span className="translate-x-2 group-hover/project:translate-x-0 group-has-focus-visible/project:translate-x-0">
+          {count ?? '—'}
+        </span>
+        {expanded
+          ? <ChevronDown size={14} className="invisible group-hover/project:visible group-has-focus-visible/project:visible" aria-hidden />
+          : <ChevronRight size={14} className="invisible group-hover/project:visible group-has-focus-visible/project:visible" aria-hidden />}
+      </button>
       {hostActions && (
         <span
           className="flex max-w-[36%] min-w-0 items-center gap-1.5 rounded-md bg-qn-active px-1.5 py-0.5 text-[length:var(--qn-sidebar-list-detail-font-size)] text-qn-muted"
@@ -470,17 +495,19 @@ function ProjectInitial({ name }: { name: string }) {
   )
 }
 
-function ThreadList({ project, active, runningFirst, reveal, onActivate, onNewDraft }: {
+function ThreadList({ project, active, runningFirst, list, defaultThreads, prefs, reveal, onActivate, onNewDraft }: {
   project: Project
   active: boolean
   runningFirst: boolean
+  list: ReturnType<typeof threadListFor>
+  defaultThreads: ThreadSummary[]
+  prefs?: ThreadPrefs
   reveal: ThreadListReveal | null
   onActivate: () => void
   onNewDraft: () => void
 }) {
   const { targetId, path: cwd } = project
   const ready = useTargets((s) => s.states[targetId]?.state === 'ready')
-  const list = useCodex((s) => threadListFor(s, targetId, cwd))
   const threadsLoading = list?.loading ?? ready
   const threadsError = list?.error
   const currentKey = useCodex((s) => active && s.currentTargetId === targetId && s.currentCwd === cwd && s.currentThreadId
@@ -491,18 +518,8 @@ function ThreadList({ project, active, runningFirst, reveal, onActivate, onNewDr
   const pendingDraft = useCodex((s) => pendingDraftFor(s, targetId, cwd))
   const previewCount = useSettings((s) => s.settings.general.sessionPreviewCount)
   const [showAll, setShowAll] = useState(false)
-  const prefs = useThreadPrefs((s) => s.byTarget[targetId])
   const listRef = useRef<HTMLDivElement>(null)
 
-  useEffect(() => {
-    if (ready && !threadListFor(useCodex.getState(), targetId, cwd)?.loading) {
-      void refreshThreads({ targetId, cwd })
-    }
-  }, [ready, refreshThreads, targetId, cwd])
-
-  const rawThreads = list?.threads ?? noThreads
-  // 本地偏好：置顶在前、隐藏本地归档、套用本地名称。
-  const defaultThreads = useMemo(() => applyThreadPrefs(rawThreads, prefs, project.id), [rawThreads, prefs, project.id])
   const activeThreads = useCodex(useShallow((s) => {
     if (!runningFirst || !ready) return null
     return new Set(defaultThreads.filter((thread) =>

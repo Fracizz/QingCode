@@ -31,11 +31,13 @@ export default {
   '正在更新该对话，请稍后重试': 'This session is being updated. Try again shortly',
   '请等待对话打开后重试': 'Wait for the session to open, then try again',
   '请先停止对话并处理审批或排队消息': 'Stop the session and resolve approvals or queued messages first',
+  '请先处理待确认、待回答或待发送的消息': 'Resolve approvals, questions, or pending messages first',
   '请先停止侧聊并处理审批或排队消息': 'Stop the side chat and resolve approvals or queued messages first',
   '归档失败': 'Failed to archive',
   '删除失败': 'Failed to delete',
   '重命名失败': 'Failed to rename',
   '创建分支失败': 'Failed to create a branch',
+  '请等待首轮对话结束后再创建分支': 'Wait for the first turn to finish before branching',
   '已创建聊天分支': 'Chat branch created',
 
   // 轮次与发送队列
@@ -91,6 +93,8 @@ export default {
   '正在连接…': 'Connecting…',
   '加载目标列表失败': 'Failed to load targets',
   '强制更新 Server 失败': 'Failed to force-update the Server',
+  'Server 已更新至 {version}': 'Server updated to {version}',
+  'Server 已是当前版本 {version}': 'Server is already on the current version, {version}',
   '断开连接失败': 'Failed to disconnect',
   '已删除本机保存的密码/口令': 'Removed the password/passphrase saved on this computer',
   '忘记已保存的密码失败': 'Failed to forget the saved password',
@@ -245,6 +249,8 @@ export default {
   '更新项目信任失败': 'Failed to update project trust',
   // 引导未送达、分支重发、后台任务与文件回滚
   '引导消息未送达，检查后可继续发送': 'The steering message was not delivered. Check it, then continue',
+  '等待确认的引导消息': 'Steering messages awaiting confirmation',
+  '引导已发送，等待 {agent} 确认读取': 'Steer sent, waiting for {agent} to confirm receipt',
   '引导消息未送达，已放回发送队列': 'The steering message was not delivered and is back in the queue',
   '只能从开启一轮的消息分支重发': 'Only a message that started a turn can be resent in a branch',
   '无法确定上一轮的位置，请重新打开对话后再试': 'Cannot locate the previous turn. Reopen the session and retry',

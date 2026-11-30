@@ -82,7 +82,10 @@ export function registerTargetMethods(router: BackendRouter): void {
       const hasSavedSecret = target.auth.kind === 'password' ? Boolean(secret?.password) : Boolean(secret?.passphrase)
       return { ...target, hasSavedSecret }
     }))
-    return entries.map((target) => ({ ...target, connectionState: manager.getState(target.id) }))
+    return entries.map((target) => {
+      const { state, serverUpToDate } = manager.getStateSnapshot(target.id)
+      return { ...target, connectionState: state, ...(serverUpToDate !== undefined ? { serverUpToDate } : {}) }
+    })
   })
 
   router.register('target.connect', async (params) => {

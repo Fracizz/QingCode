@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { browserBuild } from './browserGateway'
 import { useCalmWarning } from './calmWarning'
 import { callDevice } from './client'
+import { AppUpdateDialog } from './components/AppUpdateDialog'
 import { ChatPage } from './components/ChatPage'
 import { ConnectionFormPage, ConnectionsPage } from './components/ConnectionPages'
 import { CredentialDialog, DirectoryDialog } from './components/Dialogs'
@@ -147,6 +148,7 @@ export function App() {
         <FileViewer />
       </>}
       <Toaster />
+      <AppUpdateDialog ready={!booting} />
     </div>
   )
 }

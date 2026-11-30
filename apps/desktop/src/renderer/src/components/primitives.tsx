@@ -214,7 +214,7 @@ export function Select({
 }) {
   const list: SelectGroup[] = groups ?? [{ options: options ?? [] }]
   return (
-    <RadixSelect.Root value={value || undefined} onValueChange={onValueChange} disabled={disabled}>
+    <RadixSelect.Root value={value} onValueChange={onValueChange} disabled={disabled}>
       <RadixSelect.Trigger
         aria-label={ariaLabel}
         className={cn(

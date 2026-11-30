@@ -60,6 +60,8 @@ export type PendingSend = {
   error?: string
 }
 
+export type PendingSteer = Pick<PendingSend, 'text' | 'input'> & { id: string }
+
 /** 已提交、还没确认送达的引导；queuedId 有值表示判定未送达、已放回队列。 */
 export type SteerRecord = TrackedSteer & {
   chat: ChatAddress
@@ -212,6 +214,7 @@ export type CodexState = {
   access: AccessMemory
   composerDraftRevision: number
   pendingSends: Record<string, PendingSend[]>
+  pendingSteers: Record<string, PendingSteer[]>
   compacting: Record<string, true>
   error: string | null
   notice: string | null
@@ -270,7 +273,7 @@ export type CodexState = {
   /** 回答 Agent 的提问（item/tool/requestUserInput）；answers 为空对象表示跳过不答。 */
   respondUserInput: (chat: ChatAddress, requestId: RequestId, answers: Record<string, string[]>) => Promise<boolean>
   renameThread: (threadId: string, agent: AgentKind, name: string) => Promise<boolean>
-  archiveThread: (threadId: string, agent: AgentKind) => Promise<boolean>
+  archiveThread: (threadId: string, agent: AgentKind, options?: { targetId: string; allowRunning: boolean }) => Promise<boolean>
   archiveProjectThreads: (targetId: string, cwd: string, threads: readonly ThreadSummary[]) => Promise<Map<string, string>>
   deleteThread: (threadId: string, agent: AgentKind) => Promise<boolean>
   /** 分叉出新会话并切换过去。 */

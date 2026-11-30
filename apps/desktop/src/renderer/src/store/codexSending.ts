@@ -19,7 +19,7 @@ import { overridesFor, prefsFor, useModels } from './models'
 import {
   currentThreads, forkedThreadTitle, isMainChat, newSideChat, openingAnotherChat, parentAddress,
   pendingSendKey, type ChatAddress, type CodexState, type CodexStore, type PendingDraftThread,
-  type PendingSend, type PendingUser, type SteerRecord, type TargetSession,
+  type PendingSend, type PendingSteer, type PendingUser, type SteerRecord, type TargetSession,
 } from './codexState'
 import type { createCodexSessions } from './codexSessions'
 import type { createCodexThreads } from './codexThreads'
@@ -43,14 +43,38 @@ export function createCodexSending({ get, set }: CodexStore, {
   const { addPendingUser, removePendingUser, reopenThreadForSending, startTurn, interruptAndWait, inheritThreadPrefs } = turns
 
   const steers = new Map<string, SteerRecord>()
+  const steerTimers = new Map<string, ReturnType<typeof setTimeout>>()
   const steerKeys = (chat: ChatAddress) => [...steers.values()].filter((record) => pendingSendKey(record.chat) === pendingSendKey(chat))
 
+  const updateSteerPreviews = (chat: ChatAddress, update: (list: PendingSteer[]) => PendingSteer[]) => {
+    const key = pendingSendKey(chat)
+    set((state) => {
+      const pendingSteers = { ...state.pendingSteers }
+      const list = update(pendingSteers[key] ?? [])
+      if (list.length) pendingSteers[key] = list
+      else delete pendingSteers[key]
+      return { pendingSteers }
+    })
+  }
+
   const scheduleSteerCheck = (chat: ChatAddress) => {
-    if (steerKeys(chat).length) setTimeout(() => checkSteers(chat), STEER_ECHO_GRACE_MS)
+    if (!steerKeys(chat).some((record) => record.accepted && record.queuedId === undefined)) return
+    const key = pendingSendKey(chat)
+    clearTimeout(steerTimers.get(key))
+    steerTimers.set(key, setTimeout(() => {
+      steerTimers.delete(key)
+      checkSteers(chat)
+    }, STEER_ECHO_GRACE_MS))
   }
 
   const acceptSteer = (record: SteerRecord) => {
+    // 回显可能早于请求回执，已确认的消息无需等待占位。
+    if (!steers.has(record.clientId)) return
     record.accepted = true
+    if (!record.optimistic) {
+      const { text, input } = record.message
+      updateSteerPreviews(record.chat, (list) => [...list, { id: record.clientId, text, input }])
+    }
     // 轮次可能在回执到达前就结束了。
     scheduleSteerCheck(record.chat)
   }
@@ -61,31 +85,27 @@ export function createCodexSending({ get, set }: CodexStore, {
     flushDeltas(sessionId)
     const view = get().sessions[sessionId]?.state.threads[chat.threadId]
     const lost: SteerRecord[] = []
+    const finished = new Set<string>()
     for (const record of steerKeys(chat)) {
       if (!record.accepted || record.queuedId !== undefined) continue
       const outcome = steerOutcome(view, record)
       if (outcome === 'delivered') steers.delete(record.clientId)
       else if (outcome === 'undelivered') lost.push(record)
+      if (outcome !== 'waiting' && !record.optimistic) finished.add(record.clientId)
     }
-    if (!lost.length) return
-    const queued = lost.map((record): PendingSend => {
-      record.queuedId = ++nextPendingId
-      if (record.optimistic) removePendingUser(sessionId, [chat.threadId], record.clientId)
-      return { id: record.queuedId, ...record.message, error: t('引导消息未送达，检查后可继续发送') }
-    })
-    updatePending(chat, (list) => [...queued, ...list])
-    set({ notice: t('引导消息未送达，已放回发送队列') })
-  }
-
-  /** 判定未送达之后又收到回显，说明已经送达，撤掉队列里的副本。 */
-  function confirmLateSteer(notification: ServerNotification): void {
-    if (notification.method !== 'item/started' && notification.method !== 'item/completed') return
-    const item = notification.params?.item
-    if (item?.type !== 'userMessage') return
-    const record = steers.get(item.clientId || item.id)
-    if (record?.queuedId === undefined) return
-    steers.delete(record.clientId)
-    updatePending(record.chat, (list) => list.filter((entry) => entry.id !== record.queuedId || entry.sending))
+    if (lost.length) {
+      const queued = lost.map((record): PendingSend => {
+        record.queuedId = ++nextPendingId
+        if (record.optimistic) removePendingUser(sessionId, [chat.threadId], record.clientId)
+        return { id: record.queuedId, ...record.message, error: t('引导消息未送达，检查后可继续发送') }
+      })
+      updatePending(chat, (list) => [...queued, ...list])
+      set({ notice: t('引导消息未送达，已放回发送队列') })
+    }
+    if (finished.size) {
+      updateSteerPreviews(chat, (list) => list.filter((entry) => !finished.has(entry.id)))
+      void flushPending(chat)
+    }
   }
 
   const replacing = new Set<string>()
@@ -135,11 +155,17 @@ export function createCodexSending({ get, set }: CodexStore, {
   async function flushPending(chat: ChatAddress, retry = false): Promise<void> {
     const key = pendingSendKey(chat)
     if (changingParentThreads.has(key)) return
-    if (Object.values(get().sideChats).some((side) => !side.forked && side.expired && side.targetId === chat.targetId &&
+    const state = get()
+    if (Object.values(state.sideChats).some((side) => !side.forked && side.expired && side.targetId === chat.targetId &&
       side.agent === chat.agent && side.threadId === chat.threadId)) return
-    const session = get().sessions[sessionKey(chat.targetId, chat.agent)]
+    const session = state.sessions[sessionKey(chat.targetId, chat.agent)]
     const view = session?.state.threads[chat.threadId]
-    const next = get().pendingSends[key]?.[0]
+    if (state.pendingSteers[key]?.length) {
+      // 重开对话可能只加载到历史中的回显；也给它一次确认机会。
+      if (view && view.status !== 'running' && !steerTimers.has(key)) scheduleSteerCheck(chat)
+      return
+    }
+    const next = state.pendingSends[key]?.[0]
     if (!session?.opened || !view || !next || submitting.has(key) || holdingPending.has(next.id)) return
     if (session.openedConfig?.directory !== configDirFor(chat.targetId, chat.agent)) return
     if (view.status === 'running' || (!retry && (view.status !== 'idle' || next.error))) return
@@ -168,7 +194,21 @@ export function createCodexSending({ get, set }: CodexStore, {
 
   function observeSteerNotification({ targetId, agent }: Pick<TargetSession, 'targetId' | 'agent'>, notification: ServerNotification) {
     if (!steers.size) return
-    confirmLateSteer(notification)
+    if ((notification.method === 'item/started' || notification.method === 'item/completed') && notification.params) {
+      const { item, threadId } = notification.params
+      if (item?.type !== 'userMessage') return
+      const record = steers.get(item.clientId ?? item.id) ?? steers.get(item.id)
+      if (!record || record.chat.targetId !== targetId || record.chat.agent !== agent || record.chat.threadId !== threadId) return
+      steers.delete(record.clientId)
+      if (record.queuedId !== undefined) {
+        // 迟到的回显已经确认送达，移除先前恢复的队列副本。
+        updatePending(record.chat, (list) => list.filter((entry) => entry.id !== record.queuedId || entry.sending))
+      } else if (record.accepted && !record.optimistic) {
+        updateSteerPreviews(record.chat, (list) => list.filter((entry) => entry.id !== record.clientId))
+        void flushPending(record.chat)
+      }
+      return
+    }
     if (notification.method === 'turn/completed' && notification.params?.threadId) {
       scheduleSteerCheck({ targetId, agent, threadId: notification.params.threadId })
     }
@@ -253,7 +293,8 @@ export function createCodexSending({ get, set }: CodexStore, {
 
       if (chat && chatKey && context.sessions[key]?.openedConfig?.directory === configDirFor(targetId, agent)) {
         const busy = submitting.has(chatKey)
-        const waiting = busy || initialView?.status === 'running' || !!context.pendingSends[chatKey]?.length
+        const waiting = busy || initialView?.status === 'running' ||
+          !!context.pendingSends[chatKey]?.length || !!context.pendingSteers[chatKey]?.length
         if (compactionStarting || plan?.route === 'queue' || (plan?.route === 'steer' && busy) ||
           ((mode === 'queue' || plan?.route === 'send') && waiting)) return enqueue(chat)
       }
@@ -376,7 +417,7 @@ export function createCodexSending({ get, set }: CodexStore, {
               acceptSteer(record)
               return true
             } catch (err) {
-              steers.delete(record.clientId)
+              if (!steers.delete(record.clientId)) return true
               // 只有明确拒绝才改走其他路径；结果未确认时保留草稿，避免重复发送。
               if (!isSteerRejected(err)) throw err
               rejected = true
@@ -494,11 +535,14 @@ export function createCodexSending({ get, set }: CodexStore, {
       steers.set(record.clientId, record)
       try {
         await steerTurn(session.rpc, chat.threadId, plan.turnId, adaptTurnInput(chat.agent, item.input), pendingUser.id)
-        updatePending(chat, (list) => list.filter((entry) => entry.id !== id))
         acceptSteer(record)
+        updatePending(chat, (list) => list.filter((entry) => entry.id !== id))
         return true
       } catch (err) {
-        steers.delete(record.clientId)
+        if (!steers.delete(record.clientId)) {
+          updatePending(chat, (list) => list.filter((entry) => entry.id !== id))
+          return true
+        }
         removePendingUser(session.key, [chat.threadId], pendingUser.id)
         if (isSteerRejected(err)) {
           // 被拒绝的消息照常排队；本轮若是被停止或失败结束，暂停等用户确认，不自动续发。

@@ -313,11 +313,12 @@ describe('pi 桥端到端（daemon + 假 pi RPC）', () => {
     const viewer = new Client(endpoint)
     try {
       await creator.hello(token)
-      const task = await creator.req('schedule.upsert', {
+      const input = {
         cwd: root, name: 'pi 报告', prompt: '列出当前目录', agent: 'pi', enabled: false,
         piAcknowledged: true, cadence: { frequency: 'daily', time: '09:00', timeZone: 'UTC' },
         runtime: { piPath },
-      })
+      }
+      const task = await creator.req('schedule.upsert', input)
       const args = { cwd: root, id: task.id }
       const run = await creator.req('schedule.runNow', args)
       creator.close()
@@ -329,6 +330,14 @@ describe('pi 桥端到端（daemon + 假 pi RPC）', () => {
         (frame.msg as Frame)?.method === 'turn/completed')
       await expect.poll(() => viewer.req('schedule.runs', args)).toMatchObject([
         { id: run.runId, agent: 'pi', status: 'succeeded', threadId: expect.any(String) },
+      ])
+      const [first] = await viewer.req('schedule.runs', args) as unknown as { threadId: string }[]
+      const threadId = first!.threadId
+      await viewer.req('schedule.upsert', { ...input, id: task.id, threadId })
+      const continued = await viewer.req('schedule.runNow', args)
+      await expect.poll(() => viewer.req('schedule.runs', args)).toMatchObject([
+        { id: continued.runId, agent: 'pi', status: 'succeeded', threadId },
+        { id: run.runId, agent: 'pi', status: 'succeeded', threadId },
       ])
     } finally {
       creator.close()

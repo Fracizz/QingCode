@@ -83,6 +83,32 @@ describe('目标机定时任务', () => {
     expect(list()[0]!.nextRunAt).toBe(Date.parse('2026-11-29T09:00:00Z'))
   })
 
+  it('手动和定时运行复用所选对话，旧任务和切回新建的任务仍默认新建', async () => {
+    const legacy = create({ enabled: false })
+    expect(JSON.parse(fs.readFileSync(path.join(cwd, 'schedules.json'), 'utf8')).version).toBe(1)
+    expect(() => create({ threadId: 'wrong id' })).toThrow('请选择此 Agent 的已有对话')
+    const task = create({ threadId: 'existing-thread' })
+    service.stop()
+    service = new ScheduleService(cwd, runner, vi.fn(), vi.fn())
+
+    expect(list().find(({ id }) => id === legacy.id)?.threadId).toBeUndefined()
+    expect(list().find(({ id }) => id === task.id)?.threadId).toBe('existing-thread')
+    service.request('schedule.runNow', { cwd, id: task.id })
+    expect(start.mock.lastCall?.[0].continueThreadId).toBe('existing-thread')
+    start.mock.lastCall![0].update({ status: 'succeeded', threadId: 'existing-thread' })
+    running = undefined
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(start.mock.lastCall?.[0].continueThreadId).toBe('existing-thread')
+    start.mock.lastCall![0].update({ status: 'succeeded', threadId: 'existing-thread' })
+    running = undefined
+    expect(history(task.id).map(({ threadId }) => threadId)).toEqual(['existing-thread', 'existing-thread'])
+
+    const edited = create({ id: task.id, threadId: null })
+    expect(edited.threadId).toBeUndefined()
+    service.request('schedule.runNow', { cwd, id: task.id })
+    expect(start).toHaveBeenLastCalledWith(expect.objectContaining({ continueThreadId: undefined }))
+  })
+
   it('要求确认 pi 权限，立即运行不改变周期，取消项目信任时中断本项目任务', () => {
     expect(() => create({ agent: 'pi' })).toThrow()
     const task = create({ agent: 'pi', piAcknowledged: true })

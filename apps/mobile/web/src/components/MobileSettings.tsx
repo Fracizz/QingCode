@@ -5,6 +5,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { appReleasePages } from '../../../../../packages/protocol/src/appUpdates'
 import {
   browserPushUnavailable, browserWakeLockAvailable, browserWakeLockEnabled, readBrowserPushSettings,
   setBrowserPushEnabled, setBrowserWakeLock, type BrowserPushSettings,
@@ -16,6 +17,7 @@ import { SESSION_PREVIEW_COUNTS, useMobilePreferences, type MobileTheme } from '
 import { getWindowNativePort, NativeRequestError, setNativeLocale } from '../native'
 import { friendlyError } from '../state'
 import { releaseEventStream, useApp } from '../store'
+import { checkForAppUpdates } from './AppUpdateDialog'
 import { Button, Dialog, Field, Note } from './ui'
 import { toast } from '../toast'
 
@@ -392,9 +394,16 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
             <RowText title="QingCode Next" />
             {version && <span className="qn-setting-value">{version}</span>}
           </div>
+          {native && (
+            <button type="button" className="qn-setting-row qn-setting-link" disabled={busy !== null} onClick={checkForAppUpdates}>
+              <RowIcon icon={Download} />
+              <RowText title={t('检查更新')} />
+              <ChevronRight className="qn-setting-chevron" size={18} aria-hidden />
+            </button>
+          )}
           {online && (
             <div className="qn-setting-block">
-              <Field label={t('更新地址')} hint={t('填写你信任的 HTTPS APK 下载地址。')}>
+              <Field label={t('自定义 APK 地址')} hint={t('填写你信任的 HTTPS APK 下载地址。')}>
                 <input className="qn-input" type="url" value={url} disabled={busy !== null}
                   onChange={(event) => { setUrl(event.target.value); setCandidate(null) }}
                   autoCapitalize="off" spellCheck={false} placeholder="https://…" />
@@ -405,7 +414,7 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
                 </Button>
               ) : (
                 <Button className="w-full" variant="primary" disabled={busy !== null || !url.trim()} onClick={() => void check()}>
-                  {busy === 'check' ? t('正在下载并验证更新…') : t('检查更新')}
+                  {busy === 'check' ? t('正在下载并验证更新…') : t('检查此 APK')}
                 </Button>
               )}
             </div>
@@ -417,6 +426,13 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
               <ChevronRight className="qn-setting-chevron" size={18} aria-hidden />
             </button>
           )}
+          {appReleasePages.map(({ source, url }) => (
+            <a key={source} className="qn-setting-row qn-setting-link" href={url} target={native ? undefined : '_blank'} rel="noreferrer">
+              <RowIcon icon={Download} />
+              <RowText title={t('从 {source} 下载', { source })} />
+              <ChevronRight className="qn-setting-chevron" size={18} aria-hidden />
+            </a>
+          ))}
         </SettingGroup>
       </div>
     </Dialog>

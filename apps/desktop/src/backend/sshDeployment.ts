@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { createReadStream } from 'node:fs'
+import { createReadStream, readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Client } from 'ssh2'
@@ -36,6 +36,7 @@ import {
   type EnsureResult,
   type RemoteProbe,
   type RuntimeManifest,
+  type ServerManifest,
   windowsSftpPath,
 } from './remoteCommands'
 import { execChecked, execCommand, sftpUpload } from './sshTransport'
@@ -49,10 +50,13 @@ interface ServerBundle {
   version: string
 }
 
+export function readServerManifest(resourcesPath: string): ServerManifest {
+  return parseManifest(JSON.parse(readFileSync(join(resourcesPath, 'server', 'qn-server.json'), 'utf8')) as unknown)
+}
+
 export async function readServerBundle(resourcesPath: string): Promise<ServerBundle> {
-  const dir = join(resourcesPath, 'server')
-  const manifest = parseManifest(JSON.parse(await readFile(join(dir, 'qn-server.json'), 'utf8')) as unknown)
-  const path = join(dir, 'qn-server.cjs')
+  const manifest = readServerManifest(resourcesPath)
+  const path = join(resourcesPath, 'server', 'qn-server.cjs')
   const bytes = await readFile(path)
   const sha256 = createHash('sha256').update(bytes).digest('hex')
   // 本地文件与清单不符时不上传，避免远端执行不可信二进制。

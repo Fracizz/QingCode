@@ -2,8 +2,8 @@ import type { ServerMethod, ServerParams } from './messages'
 
 const targetStates = ['idle', 'connecting', 'deploying', 'ready', 'error'] as const
 export type TargetState = typeof targetStates[number]
-export type TargetStateEvent = { id: string; state: TargetState; detail?: string }
-export type TargetListState = { id: string; connectionState?: TargetState }
+export type TargetStateEvent = { id: string; state: TargetState; detail?: string; serverUpToDate?: boolean }
+export type TargetListState = { id: string; connectionState?: TargetState; serverUpToDate?: boolean }
 
 export function isTargetState(value: unknown): value is TargetState {
   return targetStates.some((state) => state === value)
@@ -15,10 +15,16 @@ export function mergeTargetListStates(
   targets: readonly TargetListState[],
 ): Record<string, TargetStateEvent> {
   const updates: Array<[string, TargetStateEvent]> = []
-  for (const { id, connectionState } of targets) {
+  for (const { id, connectionState, serverUpToDate } of targets) {
     // 列表读取期间实时事件可能已经更新了状态，优先使用实时事件。
-    if (!connectionState || current[id] !== beforeRequest[id] || current[id]?.state === connectionState) continue
-    updates.push([id, { id, state: connectionState }])
+    const previous = current[id]
+    if (!connectionState || previous !== beforeRequest[id]) continue
+    if (previous?.state === connectionState && previous.serverUpToDate === serverUpToDate) continue
+    const detail = previous?.state === connectionState ? previous.detail : undefined
+    updates.push([id, { id, state: connectionState,
+      ...(detail !== undefined ? { detail } : {}),
+      ...(serverUpToDate !== undefined ? { serverUpToDate } : {}),
+    }])
   }
   return updates.length ? { ...current, ...Object.fromEntries(updates) } : current
 }

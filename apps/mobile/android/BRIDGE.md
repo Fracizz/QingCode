@@ -63,6 +63,9 @@
 | `download.cancel` | `{id}` | 取消指定下载并清理未完成文件，返回 `{ok:true}`。通知栏也可取消。 |
 | `updates.status` | `{}` | `{versionName,versionCode,online:true}`。`online` 表示支持用户配置更新地址。 |
 | `updates.check` | `{url}` | 从用户填写的直达 HTTPS `.apk` 地址下载、暂存并核对包名和签名。返回 `{available,versionName,versionCode,id?}`，存在新版本时的 `id` 有效期为 15 分钟。 |
+| `updates.releaseMetadata` | `{url}` | 读取 GitHub 或已配置 Gitee 发布仓库的发行版及附件信息，返回 JSON 字符串。 |
+| `updates.releaseDownload` | `{version,url,size?,sha256?}` | 下载官方发行版 APK，核对版本、包名、签名及提供的校验数据。返回 `{available,versionName,versionCode,id?}`。 |
+| `updates.progress` | `{}` | 返回当前下载的 `{received,total?}`，数值单位为字节。 |
 | `updates.install` | `{id?}` | 使用已检查更新的 `id`，或在缺省时打开系统选择器读取本地 APK。安装前再次核对包名、签名和更高版本，通过 Android 界面确认。返回 `{started}`。 |
 | `storage.get` | `{key}` | 明文字符串或 `null` |
 | `storage.set` | `{key, value?}` | `{ok:true}`；省略或 `value:null` 表示删除 |

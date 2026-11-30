@@ -98,6 +98,35 @@ it('三个 Agent 都可在主区或侧边继续，Claude 与 pi 另有空白侧�
   expect(newThreadActions('pi').map(({ mode }) => mode)).toEqual(['start', 'continue', 'side', 'side-continue'])
 })
 
+it('发送队列为空时仍保留等待 Claude 确认的引导正文与附件', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const previous = useCodex.getState()
+  const chat = { targetId: 'remote', agent: 'claude', threadId: 'thread' } as const
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    useCodex.setState({ pendingSends: {}, pendingSteers: {
+      [pendingSendKey(chat)]: [{ id: 'steer', text: '补充要求', input: [
+        { type: 'mention', name: 'note.txt', path: '/tmp/note.txt' },
+      ] }],
+    } })
+    await act(() => root.render(<SendQueue {...chat} running onEdit={() => false} />))
+    const waiting = host.querySelector('[aria-label="等待确认的引导消息"]')!
+    expect(waiting.textContent).toContain('补充要求')
+    expect(waiting.querySelector('[role="status"]')?.textContent).toBe('引导已发送，等待 Claude 确认读取')
+    expect(waiting.querySelector('button[aria-label="打开附件 note.txt"]')).toBeTruthy()
+    expect(waiting.querySelector('button[aria-label="移除排队消息"]')).toBeNull()
+
+    await act(() => useCodex.setState({ pendingSteers: {} }))
+    expect(host.textContent).toBe('')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useCodex.setState(previous)
+    vi.unstubAllGlobals()
+  }
+})
+
 it('从更多菜单选择侧边栏继续，没有已结束轮次时保留消息，取消后焦点返回菜单', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })

@@ -61,6 +61,8 @@ export default {
   '强制更新 Server 需要本机或 SSH 连接': 'Forcing a Server update requires a local or SSH connection',
   '目标正在连接或更新，请稍候': 'The target is connecting or updating. Please wait',
   '正在准备强制更新 Server': 'Preparing to force update the Server',
+  '已取消强制更新 Server': 'The forced Server update was cancelled',
+  '无法确认更新后的 Server 版本': 'Could not verify the Server version after the update',
   '连接已断开': 'Connection lost',
   '重新连接（第 {attempt} 次）': 'Reconnecting (attempt {attempt})',
   'SSH 更新或连接超时': 'SSH update or connection timed out',

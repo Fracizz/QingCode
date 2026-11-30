@@ -14,6 +14,7 @@ import {
 } from 'electron'
 import { addEnglishMessages, resolveLocale, setLocale, t } from '@qn/protocol'
 import nodeMessages from '../../../../packages/codex-client/src/i18n/node.en'
+import { registerAppUpdates } from './appUpdates'
 import { registerSecretHandlers } from './secrets'
 
 addEnglishMessages(nodeMessages)
@@ -255,6 +256,7 @@ function updateTrayMenu(): void {
 }
 
 function registerIpc(): void {
+  registerAppUpdates(() => win?.webContents, smoke)
   // 渲染进程持有语言偏好，加载时同步过来，原生对话框与托盘跟随界面语言。
   ipcMain.on('app:setLocale', (_event, locale: unknown) => {
     if (locale !== 'zh' && locale !== 'en') return

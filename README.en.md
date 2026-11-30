@@ -84,6 +84,12 @@ cmd /d /c 'set QINGCODE_PACKAGE_BASE_VERSION=0.0.2&& pnpm package --publish neve
 
 The GitHub publish configuration reads the current worktree's `origin`. Betas are published as prereleases with tags starting with `next-v`.
 
+### In-app updates
+
+Windows and Android check GitHub for Next releases on every cold launch. Users can also check manually from About. Set `QINGCODE_GITEE_RELEASE_REPOSITORY` to the official Gitee `owner/repo` before building both apps to enable the mirror. Publish the same `next-v<version>` tag on both providers with `QingCode-Next-<version>-x64.exe`, `QingCode-Next-<version>-android.apk`, and `SHA256SUMS-<version>.txt`. Windows also accepts the SHA-256 digest supplied by GitHub. Use `## 中文` and `## English` headings in the release body. The update dialog opens in the app’s language and lets users switch when both translations are available.
+
+Stable builds offer stable updates. Beta builds can receive newer beta or stable releases. After the download is verified, users can select Install and restart on Windows to upgrade with NSIS. Android opens the system installation prompt.
+
 The offline `rg` plugin package can be published as a separate asset with the same version. See [Offline tool plugins](docs/tasks/T42-offline-tool-plugins.md#制作发布附件) for the build commands and platform list.
 
 ## Tech stack
