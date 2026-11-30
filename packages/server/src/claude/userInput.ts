@@ -208,7 +208,8 @@ export function buildTurnContent(
   }
   // Claude Code 原生识别以斜杠开头的命令，所以 skill 必须排在 prompt 文本最前面。
   const prefix = parsed.skills.map((name) => `/${name}`).join(' ')
-  const original = parsed.texts.join('\n')
+  // 开头空白不影响命令识别，去掉后再比对，否则会把同一技能拼成两遍。
+  const original = parsed.texts.join('\n').trimStart()
   const rest = original.slice(prefix.length)
   // 原文已经以技能命令开头时，直接执行该命令，避免把命令名传成它自己的参数。
   const startsWithSkills = prefix && original.startsWith(prefix) && (!rest || /^\s/.test(rest))
