@@ -20,8 +20,8 @@ it('普通新会话沿用最近确认发送的模型和推理强度', async () =
     await vi.advanceTimersByTimeAsync(ms)
     return task
   }
-  const earlier = { model: 'gpt-5.5-codex', effort: 'high', fast: false }
-  const queued = { model: 'gpt-5.5-mini', effort: 'low', fast: false }
+  const earlier = { model: 'gpt-5.5-codex', effort: 'high', serviceTier: null }
+  const queued = { model: 'gpt-5.5-mini', effort: 'low', serviceTier: null }
   const unsent = { ...earlier, effort: 'medium' }
   const prefs = (id: string | null) => modelPrefsOf(state(), 'local', 'codex', id)
   const actualRpc = gateway.rpc.bind(gateway)

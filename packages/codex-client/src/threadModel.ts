@@ -3,7 +3,7 @@
 import { t } from '../../protocol/src/i18n'
 import type { AgentKind } from '../../protocol/src/messages'
 import type { TurnOverrides } from './api'
-import { modelFastTier } from './modelSelection'
+import { AGENT_CAPABILITIES } from '../../protocol/src/agents'
 
 export type ModelOptionLike = {
   model: string
@@ -24,18 +24,18 @@ export type ModelConfig = { model: string | null; effort: string | null }
  * 本机对某个会话的选择。seen 是写入这条记录时会话历史里的配置（或本机最近一次发送的配置），
  * 之后历史与它不同，说明另一端用别的模型发过消息。
  */
-export type ThreadModelPrefs = { model: string | null; effort: string | null; fast: boolean; seen?: ModelConfig }
+export type ThreadModelPrefs = { model: string | null; effort: string | null; serviceTier: string | null; seen?: ModelConfig & { serviceTier?: string | null } }
 
 /**
  * 从原会话开出新会话时沿用的选择：以原会话当前选择为底，叠上首轮实际发送的覆盖项（排队消息按排队时的配置发送）。
  * seen 属于原会话的历史，不带过去。
  */
 export function inheritedModelPrefs(source: ThreadModelPrefs, overrides: TurnOverrides = {}): ThreadModelPrefs {
-  const { model, effort, fast } = source
+  const { model, effort, serviceTier } = source
   return {
     model: overrides.model || model,
     effort: overrides.effort || effort,
-    fast: overrides.serviceTier === undefined ? fast : overrides.serviceTier !== null,
+    serviceTier: overrides.serviceTier === undefined ? serviceTier : overrides.serviceTier,
   }
 }
 
@@ -51,19 +51,17 @@ export function sentModelPrefs(
   return {
     model,
     effort: overrides.effort || current?.effort || null,
-    fast: agent === 'codex' && !!tier && (
-      overrides.serviceTier !== undefined || tier === modelFastTier(models.find((option) => option.model === model))
-    ),
+    serviceTier: AGENT_CAPABILITIES[agent].serviceTiers ? tier ?? null : null,
   }
 }
 
-/** 只在本轮显式改变模型或强度时记录会话配置；省略的服务档位沿用已知值。 */
+/** 只在本轮显式指定模型、强度或速度时记录会话配置；省略的服务档位沿用已知值。 */
 export function confirmedModelConfig(
   sent: ThreadModelPrefs,
   overrides: TurnOverrides,
   current?: SavedThreadConfig,
 ): SavedThreadConfig | undefined {
-  const model = overrides.model || (overrides.effort ? sent.model : undefined)
+  const model = overrides.model || (overrides.effort || overrides.serviceTier !== undefined ? sent.model : undefined)
   if (!model) return
   const serviceTier = overrides.serviceTier === undefined ? current?.serviceTier : overrides.serviceTier
   return { model, effort: sent.effort, ...(serviceTier === undefined ? {} : { serviceTier }) }
@@ -127,14 +125,11 @@ export function historyModelPrefs(
   if (!saved || models.length === 0) return null
   const model = matchModelOption(models, saved.model)
   if (!model) return null
-  const fast = agent === 'codex' && saved.serviceTier !== undefined
-    ? saved.serviceTier !== null && saved.serviceTier === modelFastTier(models.find((item) => item.model === model))
-    : base.fast
   return {
     model,
     effort: agent === 'codex' ? saved.effort : (saved.effort ?? base.effort),
-    fast,
-    seen: { model: saved.model, effort: saved.effort },
+    serviceTier: AGENT_CAPABILITIES[agent].serviceTiers ? (saved.serviceTier === undefined ? base.serviceTier : saved.serviceTier) : null,
+    seen: { ...saved },
   }
 }
 
@@ -151,8 +146,16 @@ export function reconcileThreadPrefs(
   saved: SavedThreadConfig | undefined,
 ): ThreadModelPrefs | null {
   if (!saved || models.length === 0) return null
-  if (own.seen && sameModelConfig(models, own.seen, saved, agent)) return null
-  const seen = { model: saved.model, effort: saved.effort }
+  if (AGENT_CAPABILITIES[agent].serviceTiers && saved.serviceTier !== undefined &&
+      own.seen?.serviceTier !== undefined && saved.serviceTier !== own.seen.serviceTier) {
+    return historyModelPrefs(agent, models, own, saved)
+  }
+  if (own.seen && sameModelConfig(models, own.seen, saved, agent)) {
+    // 老记录只记了模型和强度，首次获得速度时补上比较基准，保留尚未发送的选择。
+    return own.seen.serviceTier === undefined && saved.serviceTier !== undefined
+      ? { ...own, seen: { ...saved } } : null
+  }
+  const seen = { ...saved }
   if (sameModelConfig(models, own, saved, agent)) return { ...own, seen }
   return historyModelPrefs(agent, models, own, saved) ?? null
 }

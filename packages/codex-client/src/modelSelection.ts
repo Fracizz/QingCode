@@ -1,3 +1,5 @@
+import { AGENT_CAPABILITIES } from '../../protocol/src/agents'
+import { t } from '../../protocol/src/i18n'
 import { isRecord } from '../../protocol/src/guards'
 import type { AgentKind } from '../../protocol/src/messages'
 import type { TurnOverrides } from './api'
@@ -18,7 +20,7 @@ export type ModelOption = {
   imageInput?: boolean
 }
 
-export const EMPTY_MODEL_PREFS: ThreadModelPrefs = { model: null, effort: null, fast: false }
+export const EMPTY_MODEL_PREFS: ThreadModelPrefs = { model: null, effort: null, serviceTier: null }
 
 const text = (value: unknown): string => typeof value === 'string' ? value : ''
 
@@ -60,18 +62,25 @@ export function toModelOptions(raw: unknown, agent?: AgentKind): ModelOption[] {
   return options
 }
 
-/** "快速"档：id/名称里带 fast/priority 的服务档位；没有就认为该模型不支持加速。 */
-export function modelFastTier(model: { serviceTiers: readonly { id: string; name: string }[] } | undefined): string | null {
-  if (!model) return null
-  const tier = model.serviceTiers.find((item) => /fast|priority|flex-fast/i.test(`${item.id} ${item.name}`))
-  return tier?.id ?? null
+/** 协议用 null 表示标准速度，其他选项保留目标模型返回的原始 ID。 */
+export function modelSpeedOptions(agent: AgentKind, model: ModelOption | undefined) {
+  if (!AGENT_CAPABILITIES[agent].serviceTiers || !model?.serviceTiers.length) return []
+  return [
+    { id: null, label: t('标准'), description: '' },
+    ...model.serviceTiers.map(({ id, name, description }) => {
+      const names = [id, name].map((value) => value.toLowerCase().replace(/[ _-]/g, ''))
+      let label = name || id
+      if (names.includes('ultrafast')) label = t('超快')
+      else if (names.includes('fast') || names.includes('priority')) label = t('快速')
+      return { id, label, description }
+    }),
+  ]
 }
 
 export type ResolvedSelection = {
   model: ModelOption | undefined
   effort: string | null
-  fastTier: string | null
-  fast: boolean
+  serviceTier: string | null
 }
 
 /** 偏好里的模型已下线时回落默认模型；强度不被支持时回落模型默认强度。 */
@@ -86,8 +95,11 @@ export function resolveModelSelection(models: readonly ModelOption[], prefs: Thr
     prefs.effort && (supported.length === 0 || supported.includes(prefs.effort))
       ? prefs.effort
       : (model?.defaultEffort ?? supported[0] ?? null)
-  const tier = modelFastTier(model)
-  return { model, effort, fastTier: tier, fast: prefs.fast && tier !== null }
+  // 旧版快速开关迁移为 priority；部分旧目录用 fast 或自定义 ID 表示同一档位。
+  const tiers = model?.serviceTiers ?? []
+  const tier = tiers.find((item) => item.id === prefs.serviceTier) ??
+    (prefs.serviceTier === 'priority' ? tiers.find((item) => /^(fast|flex-fast)$/i.test(item.id) || /^fast$/i.test(item.name)) : undefined)
+  return { model, effort, serviceTier: tier?.id ?? null }
 }
 
 export function modelTurnOverrides(selection: ResolvedSelection): TurnOverrides {
@@ -95,7 +107,7 @@ export function modelTurnOverrides(selection: ResolvedSelection): TurnOverrides 
   return {
     model: selection.model.model,
     ...(selection.effort ? { effort: selection.effort } : {}),
-    ...(selection.fastTier ? { serviceTier: selection.fast ? selection.fastTier : null } : {}),
+    ...(selection.model.serviceTiers.length ? { serviceTier: selection.serviceTier } : {}),
   }
 }
 
@@ -107,7 +119,7 @@ export function modelOverridesFor(
 ): TurnOverrides {
   const selection = resolveModelSelection(models, prefs)
   if (!selection.model) return {}
-  if (agent === 'codex') return modelTurnOverrides(selection)
+  if (AGENT_CAPABILITIES[agent].serviceTiers) return modelTurnOverrides(selection)
   return {
     ...(prefs.model ? { model: selection.model.model } : {}),
     ...(prefs.effort && selection.effort ? { effort: selection.effort } : {}),
@@ -126,7 +138,7 @@ export function parseModelPrefs(raw: string | null | undefined): Record<string, 
       result[key] = {
         model: text(entry.model) || null,
         effort: text(entry.effort) || null,
-        fast: entry.fast === true,
+        serviceTier: 'serviceTier' in entry ? text(entry.serviceTier) || null : entry.fast === true ? 'priority' : null,
         ...parseSeen(entry.seen),
       }
     }
@@ -137,7 +149,12 @@ export function parseModelPrefs(raw: string | null | undefined): Record<string, 
 }
 
 /** 会话记录里的 seen（写入时会话历史的配置），见 @qn/codex-client 的 ThreadModelPrefs。 */
-function parseSeen(value: unknown): { seen?: { model: string | null; effort: string | null } } {
+function parseSeen(value: unknown): Pick<ThreadModelPrefs, 'seen'> {
   if (!isRecord(value)) return {}
-  return { seen: { model: text(value.model) || null, effort: text(value.effort) || null } }
+  const seen = {
+    model: text(value.model) || null,
+    effort: text(value.effort) || null,
+    ...('serviceTier' in value ? { serviceTier: text(value.serviceTier) || null } : {}),
+  }
+  return { seen }
 }

@@ -1,8 +1,7 @@
-import { useRef, useState } from 'react'
-import { GLOBAL_ACCESS_AGENTS, accessOptions, isGlobalAccessMode, readLocalePreference, saveLocalePreference, t, type GlobalAccessAgent, type LocalePreference } from '@qn/codex-client'
+import { useState } from 'react'
+import { GLOBAL_ACCESS_AGENTS, alternateSendMode, accessOptions, isGlobalAccessMode, readLocalePreference, saveLocalePreference, t, type GlobalAccessAgent, type LocalePreference } from '@qn/codex-client'
 import { Select } from '../../components/primitives'
 import { Checkbox, Modal } from '../../components/ui'
-import { DEFAULT_FONT_SIZES, fontSizeOptions, isFontSize } from '../../../../shared/fontSizes'
 import { AUTO_ARCHIVE_DAYS, DEFAULT_SESSION_PREVIEW_COUNT, SESSION_PREVIEW_COUNTS, isAutoArchiveDays, isSessionPreviewCount } from '../../../../shared/backendApi'
 import { agentLabel } from '../../lib/agents'
 import { useFiles } from '../files/filesStore'
@@ -10,17 +9,11 @@ import { ComposerShortcutsSetting } from './ComposerShortcutsSetting'
 import { RUNNING_SEND_SETTING_OPTIONS, useRunningSend } from './runningSend'
 import { useSettings } from './settingsStore'
 import {
-  DENSITY_OPTIONS,
-  FONT_SIZE_SETTINGS,
   LANGUAGE_TITLE,
   SEND_KEY_OPTIONS,
-  THEME_OPTIONS,
-  isSettingsDensity,
   isSettingsSendKey,
-  isSettingsTheme,
 } from './settingsModel'
-import { SectionHeading, Segmented, SettingRow } from './fields'
-import { readLocalFontFamilies, type LocalFontFamily } from './localFonts'
+import { Segmented, SettingRow } from './fields'
 
 const archiveOptions = AUTO_ARCHIVE_DAYS.map((days) => ({
   value: String(days),
@@ -39,45 +32,20 @@ const languageOptions: Array<{ value: LocalePreference; label: string }> = [
   { value: 'en', label: 'English' },
 ]
 
-const genericFontFamilies = [
-  { name: '', label: t('默认字体'), monospace: true },
-  { name: 'sans-serif', label: t('无衬线字体'), monospace: false },
-  { name: 'serif', label: t('衬线字体'), monospace: false },
-  { name: 'monospace', label: t('等宽字体'), monospace: true },
-]
+const runningSendHints = {
+  queue: t('当前回复结束后，再发送新消息。'),
+  steer: t('尝试把新消息补充到当前一轮。无法引导时，消息会直接发送或排队。'),
+  interrupt: t('先停止当前回复，再发送新消息。'),
+}
 
 export function GeneralSection({ visible }: { visible: (itemId: string) => boolean }) {
   const general = useSettings((state) => state.settings.general)
   const update = useSettings((state) => state.update)
   const runningSend = useRunningSend((state) => state.preference)
   const setRunningSend = useRunningSend((state) => state.setPreference)
-  const fontSizes = FONT_SIZE_SETTINGS.filter(({ id }) => visible(id))
-  const [localFonts, setLocalFonts] = useState<LocalFontFamily[]>([])
-  const loadingFonts = useRef(false)
   const [confirmFullAccess, setConfirmFullAccess] = useState<GlobalAccessAgent | null>(null)
   const [language, setLanguage] = useState(readLocalePreference)
   const [languagePending, setLanguagePending] = useState(false)
-
-  const openFontList = (open: boolean) => {
-    if (!open || localFonts.length || loadingFonts.current) return
-    loadingFonts.current = true
-    // 在打开菜单的手势中读取本机字体。接口不可用时仍能选通用字体。
-    void readLocalFontFamilies().then(setLocalFonts, () => {}).finally(() => {
-      loadingFonts.current = false
-    })
-  }
-
-  const fontOptions = (selected: string, monospaceOnly: boolean) => {
-    const options = new Map<string, string>()
-    for (const font of genericFontFamilies) {
-      if (!monospaceOnly || font.monospace) options.set(font.name, font.label)
-    }
-    for (const font of localFonts) {
-      if ((!monospaceOnly || font.monospace) && !options.has(font.name)) options.set(font.name, font.name)
-    }
-    if (selected && !options.has(selected)) options.set(selected, selected)
-    return Array.from(options, ([name, label]) => ({ value: `font:${name}`, label }))
-  }
 
   const changeLanguage = (value: string) => {
     const next = languageOptions.find((option) => option.value === value)?.value
@@ -91,6 +59,22 @@ export function GeneralSection({ visible }: { visible: (itemId: string) => boole
 
   return (
     <div>
+      {visible('language') && (
+        <SettingRow
+          title={LANGUAGE_TITLE}
+          description={languagePending
+            ? <span role="status" className="text-qn-warn">{t('保存文件并重启应用后生效')}</span>
+            : t('切换后重新加载界面。')}
+        >
+          <Select
+            aria-label={LANGUAGE_TITLE}
+            value={language}
+            options={languageOptions}
+            onValueChange={changeLanguage}
+          />
+        </SettingRow>
+      )}
+
       {visible('sendKey') && (
         <SettingRow title={t('发送快捷键')} description={t('决定输入框里 Enter 与 Ctrl+Enter 的行为。')}>
           <Select
@@ -107,9 +91,18 @@ export function GeneralSection({ visible }: { visible: (itemId: string) => boole
       {visible('runningSend') && (
         <SettingRow
           title={t('运行中发送')}
-          description={t('对话运行时发送消息的默认处理，仅保存在本机。无法引导时直接发送或排队，不会打断当前一轮。Ctrl+Enter 临时改用另一种方式（发送键为 Ctrl+Enter 时用 Ctrl+Shift+Enter）。')}
+          description={(
+            <>
+              <span className="block">{runningSendHints[runningSend]}</span>
+              {t('仅在本机生效。按 {shortcut} 可临时改用「{mode}」。', {
+                shortcut: general.sendKey === 'ctrlEnter' ? 'Ctrl+Shift+Enter' : 'Ctrl+Enter',
+                mode: alternateSendMode(runningSend) === 'steer' ? t('引导') : t('排队'),
+              })}
+            </>
+          )}
         >
           <Segmented
+            ariaLabel={t('运行中发送')}
             value={runningSend}
             options={RUNNING_SEND_SETTING_OPTIONS}
             onChange={setRunningSend}
@@ -119,11 +112,11 @@ export function GeneralSection({ visible }: { visible: (itemId: string) => boole
 
       {visible('composerShortcuts') && <ComposerShortcutsSetting />}
 
-      {visible('autoConnectLast') && (
-        <SettingRow title={t('启动时自动连接上次使用的目标')} description={t('在后台尝试连接，并通过 SSH 检查远端 Server 更新。')}>
+      {visible('restoreLastTargetOnStartup') && (
+        <SettingRow title={t('启动时自动连接上次使用的目标')} description={t('启动时默认连接本机。开启后也会连接并切换到上次使用的目标。')}>
           <Checkbox
-            checked={general.autoConnectLast}
-            onChange={(value) => void update({ general: { autoConnectLast: value } })}
+            checked={general.restoreLastTargetOnStartup}
+            onChange={(value) => void update({ general: { restoreLastTargetOnStartup: value } })}
           >
             {t('启动时自动连接')}
           </Checkbox>
@@ -187,86 +180,6 @@ export function GeneralSection({ visible }: { visible: (itemId: string) => boole
         </SettingRow>
       )}
 
-      {visible('density') && (
-        <SettingRow
-          title={t('界面密度')}
-          description={t('紧凑模式缩小界面间距，字体大小可单独调整。')}
-        >
-          <Segmented
-            value={general.density}
-            options={DENSITY_OPTIONS}
-            onChange={(value) => {
-              if (isSettingsDensity(value)) void update({ general: { density: value } })
-            }}
-          />
-        </SettingRow>
-      )}
-
-      {visible('theme') && (
-        <SettingRow title={t('主题')} description={t('深色为默认；灰色整体抬亮一档，浅色为白底。立即生效。')}>
-          <Segmented
-            value={general.theme}
-            options={THEME_OPTIONS}
-            onChange={(value) => {
-              if (isSettingsTheme(value)) void update({ general: { theme: value } })
-            }}
-          />
-        </SettingRow>
-      )}
-
-      {visible('language') && (
-        <SettingRow
-          title={LANGUAGE_TITLE}
-          description={languagePending
-            ? <span role="status" className="text-qn-warn">{t('保存文件并重启应用后生效')}</span>
-            : t('切换后重新加载界面。')}
-        >
-          <Select
-            aria-label={LANGUAGE_TITLE}
-            value={language}
-            options={languageOptions}
-            onValueChange={changeLanguage}
-          />
-        </SettingRow>
-      )}
-
-      {fontSizes.length > 0 && (
-        <section className="mt-6">
-          <SectionHeading title={t('字体与字号')} />
-          {fontSizes.map(({ id, title, familyId, familyTitle, description }) => {
-            const sizeSelect = (
-              <Select
-                aria-label={title}
-                value={String(general[id])}
-                options={fontSizeOptions(id).map((size) => ({
-                  value: String(size),
-                  label: size === DEFAULT_FONT_SIZES[id] ? t('{size} px（默认）', { size }) : `${size} px`,
-                }))}
-                onValueChange={(value) => {
-                  const size = Number(value)
-                  if (isFontSize(id, size)) void update({ general: { [id]: size } })
-                }}
-              />
-            )
-            return (
-              <SettingRow key={id} title={familyTitle ?? title} description={description} controlClassName={familyId ? 'sm:w-80' : 'sm:w-36'}>
-                {familyId ? (
-                  <div className="grid grid-cols-[minmax(0,1fr)_9rem] gap-2">
-                    <Select
-                      aria-label={familyTitle}
-                      value={`font:${general[familyId]}`}
-                      options={fontOptions(general[familyId], familyId === 'terminalFontFamily')}
-                      onOpenChange={openFontList}
-                      onValueChange={(value) => void update({ general: { [familyId]: value.slice('font:'.length) } })}
-                    />
-                    {sizeSelect}
-                  </div>
-                ) : sizeSelect}
-              </SettingRow>
-            )
-          })}
-        </section>
-      )}
       {confirmFullAccess && (
         <Modal
           title={t('将 {agent} 的权限总控设为完全访问？', { agent: agentLabel(confirmFullAccess) })}

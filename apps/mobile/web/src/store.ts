@@ -1745,7 +1745,7 @@ export const useApp = create<AppState>((set, get, api) => {
       if (!session || !isCurrent()) return false
       try {
         const prefs = modelPrefsOf(get(), targetId, picked, null)
-        if (!get().models[session.key]?.models.length && (prefs.model || prefs.effort || prefs.fast)) {
+        if (!get().models[session.key]?.models.length && (prefs.model || prefs.effort || prefs.serviceTier)) {
           await get().loadModels(targetId, picked)
           if (!isCurrent()) return false
         }
@@ -2170,7 +2170,7 @@ export const useApp = create<AppState>((set, get, api) => {
       // 记下改选时会话历史的配置；之后历史变了才说明是另一端换过模型。
       const view = get().sessions[sessionId]?.state.threads[threadId]
       const saved = view?.lastTurnConfig ?? view?.savedConfig
-      const record = !prefs.seen && saved ? { ...prefs, seen: { model: saved.model, effort: saved.effort } } : prefs
+      const record = !prefs.seen && saved ? { ...prefs, seen: { ...saved } } : prefs
       saveModelPrefs(putThreadPrefs(get().modelPrefs, threadPrefsKey(sessionId, threadId), record))
     },
 

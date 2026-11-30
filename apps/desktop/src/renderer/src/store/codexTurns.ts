@@ -164,7 +164,7 @@ export function createCodexTurns({ get }: CodexStore, {
     // 记下新会话开出时的配置，避免首轮发送前被当成另一端换过模型。
     const saved = threads?.[threadId]?.savedConfig
     useModels.getState().rememberThreadPrefs(targetId, agent, threadId,
-      saved ? { ...prefs, seen: { model: saved.model, effort: saved.effort } } : prefs)
+      saved ? { ...prefs, seen: { ...saved } } : prefs)
   }
 
   return { addPendingUser, removePendingUser, reopenThreadForSending, startTurn, interruptAndWait, inheritThreadPrefs }

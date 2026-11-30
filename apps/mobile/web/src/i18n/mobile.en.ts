@@ -712,8 +712,6 @@ export default {
   '滑动查看更多': 'Swipe to see more',
   '推理强度': 'Reasoning effort',
   '速度': 'Speed',
-  '标准': 'Standard',
-  '快速': 'Fast',
   '快速档响应更快，额度消耗更多': 'Fast responds quicker but uses more quota',
   '最低': 'Min',
   '低': 'Low',

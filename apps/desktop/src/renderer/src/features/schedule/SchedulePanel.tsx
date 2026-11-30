@@ -17,6 +17,7 @@ import { useThreadPrefs } from '../../store/threadPrefs'
 import { isSamePath, toWorkspaceRoot } from '../explorer/treeModel'
 import { useSettings } from '../settings/settingsStore'
 import { onServerEvt } from '../workspace/serverCall'
+import { ScheduleTimeField, scheduleTimeFormat } from './ScheduleTimeField'
 
 const AGENTS = { codex: 'Codex', claude: 'Claude', pi: 'pi' } satisfies Record<AgentKind, string>
 const statuses: Record<ScheduleRunStatus, string> = {
@@ -294,10 +295,24 @@ function ScheduleEditor({ task, projects, initialProject, onClose, onSave }: {
   const [previewError, setPreviewError] = useState('')
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
-  const previewReady = targetId && cadence.time && cadence.timeZone
-  const canSave = !!project && !saving && !!name.trim() && !!prompt.trim() && !!previewReady &&
-    !previewError && (!continuing || !!selectedThread) &&
-    settings?.[agent]?.enabled !== false && (agent !== 'pi' || piAcknowledged)
+  const validTime = scheduleTimeFormat.test(cadence.time)
+  const previewReady = !!targetId && validTime && !!cadence.timeZone
+
+  function saveBlocker(): string {
+    if (!project) return t('新建定时任务需要已连接且受信任的项目。')
+    if (!name.trim()) return t('请填写任务名称。')
+    if (settings?.[agent]?.enabled === false) return t('请选择已启用的 Agent。')
+    if (agent === 'pi' && !piAcknowledged) return t('请确认 pi 的工具执行权限')
+    if (continuing && !selectedThread) return t('请选择此 Agent 的已有对话')
+    if (!prompt.trim()) return t('请填写每次运行时要发送的提示词。')
+    if (!cadence.time) return t('请填写运行时间。')
+    if (!validTime) return t('请以 HH:MM 格式填写运行时间。')
+    if (!cadence.timeZone) return t('请填写时区。')
+    return previewError
+  }
+  const blocker = saveBlocker()
+  const feedback = saving ? t('保存中…') : blocker || error
+  const feedbackFailed = !saving && !!feedback && feedback === (blocker ? previewError : error)
 
   useEffect(() => {
     if (continuing && targetId && cwd && !threadListFor(useCodex.getState(), targetId, cwd)?.loading) {
@@ -330,7 +345,7 @@ function ScheduleEditor({ task, projects, initialProject, onClose, onSave }: {
 
   async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault()
-    if (!canSave || !project) return
+    if (saving || blocker || !project) return
     setSaving(true)
     setError('')
     try {
@@ -350,9 +365,16 @@ function ScheduleEditor({ task, projects, initialProject, onClose, onSave }: {
 
   return <Modal title={task ? t('编辑定时任务') : t('新建定时任务')} onClose={saving ? undefined : onClose}
     description={t('每次运行都会消耗你的 Agent 额度。')}
-    footer={<div className="flex justify-end gap-2">
-      <button type="button" className="qn-button-subtle" disabled={saving} onClick={onClose}>{t('取消')}</button>
-      <button type="submit" form="qn-schedule-form" className="qn-button" disabled={!canSave}>{t('保存')}</button>
+    footer={<div className="flex items-center gap-3">
+      <p id="qn-schedule-feedback" role="status"
+        className={`min-w-0 flex-1 wrap-anywhere text-ui-sm ${feedbackFailed ? 'text-qn-danger' : 'text-qn-muted'}`}>
+        {feedback}
+      </p>
+      <div className="flex shrink-0 gap-2">
+        <button type="button" className="qn-button-subtle" disabled={saving} onClick={onClose}>{t('取消')}</button>
+        <button type="submit" form="qn-schedule-form" className="qn-button" disabled={saving || !!blocker}
+          aria-describedby={feedback ? 'qn-schedule-feedback' : undefined}>{t('保存')}</button>
+      </div>
     </div>}>
     <form id="qn-schedule-form" className="space-y-3" onSubmit={(event) => { void submit(event) }}>
       <div className="space-y-1">
@@ -363,7 +385,7 @@ function ScheduleEditor({ task, projects, initialProject, onClose, onSave }: {
         {!project && <p className="text-qn-muted">{t('新建定时任务需要已连接且受信任的项目。')}</p>}
       </div>
       <label className="block space-y-1">
-        <span>{t('任务名称')}</span>
+        <span>{t('任务名称')} <span aria-hidden="true">*</span></span>
         <input className="qn-input w-full" value={name} maxLength={120} required onChange={(event) => setName(event.target.value)} />
       </label>
       <div className="space-y-1">
@@ -398,8 +420,9 @@ function ScheduleEditor({ task, projects, initialProject, onClose, onSave }: {
           : !threads.length && <p className="text-qn-muted">{t('当前项目没有此 Agent 的已有对话。')}</p>)}
       </div>}
       <label className="block space-y-1">
-        <span>{t('提示词')}</span>
+        <span>{t('提示词')} <span aria-hidden="true">*</span></span>
         <textarea className="qn-input min-h-24 w-full resize-y" value={prompt} maxLength={16_000} required
+          placeholder={t('输入每次运行时要发送给 Agent 的消息')}
           onChange={(event) => setPrompt(event.target.value)} />
       </label>
       <div className="grid grid-cols-2 gap-2">
@@ -411,16 +434,12 @@ function ScheduleEditor({ task, projects, initialProject, onClose, onSave }: {
             ]}
             onValueChange={(value) => setCadence({ ...cadence, frequency: value as ScheduleCadence['frequency'], weekday: cadence.weekday ?? 1 })} />
         </div>
-        <label className="block space-y-1">
-          <span>{t('运行时间')}</span>
-          <input type="time" className="qn-input w-full" required value={cadence.time}
-            onChange={(event) => setCadence({ ...cadence, time: event.target.value })} />
-        </label>
+        <ScheduleTimeField value={cadence.time} onChange={(time) => setCadence({ ...cadence, time })} />
       </div>
       {cadence.frequency === 'weekly' && <Select aria-label={t('星期')} value={String(cadence.weekday ?? 1)} className="w-full"
         options={weekdays} onValueChange={(day) => setCadence({ ...cadence, weekday: Number(day) })} />}
       <label className="block space-y-1">
-        <span>{t('时区')}</span>
+        <span>{t('时区')} <span aria-hidden="true">*</span></span>
         <input className="qn-input w-full" required maxLength={100} value={cadence.timeZone} placeholder="Asia/Shanghai"
           onChange={(event) => { setPreview([]); setCadence({ ...cadence, timeZone: event.target.value }) }} />
       </label>
@@ -428,7 +447,6 @@ function ScheduleEditor({ task, projects, initialProject, onClose, onSave }: {
         {t('接下来三次运行')} {preview.map((at) => formatTime(at, cadence.timeZone)).join(' · ')}
       </p>}
       <Checkbox checked={enabled} onChange={setEnabled}>{t('启用后，目标机将自动发送这段提示词')}</Checkbox>
-      {(error || previewError) && <p role="alert" className="text-qn-danger">{error || previewError}</p>}
     </form>
   </Modal>
 }

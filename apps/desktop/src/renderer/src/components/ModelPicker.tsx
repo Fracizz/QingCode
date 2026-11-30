@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ComponentPropsWithRef } from 'react'
-import { estimatedTurnUsage, t, toggleHiddenModel, translateMessage, withoutHiddenModels, type HiddenModels } from '@qn/codex-client'
+import { modelSpeedOptions, estimatedTurnUsage, t, toggleHiddenModel, translateMessage, withoutHiddenModels, type HiddenModels } from '@qn/codex-client'
 import { Check, ChevronDown, Eye, EyeOff, SlidersHorizontal, Zap } from 'lucide-react'
 import type { AgentKind } from '../../../shared/backendApi'
 import { sessionKey } from '../lib/agents'
@@ -26,7 +26,7 @@ import { EmptyState, ErrorNote, IconButton, Spinner } from './ui'
 const triggerClass = 'qn-composer-control inline-flex h-8 min-w-0 max-w-[16rem] items-center gap-1 rounded-lg px-2 text-ui text-qn-text'
 
 /**
- * 输入框里的模型选择器（参考 Codex）：搜索模型 → 选模型 → 推理强度分段 → 速度（Fast）开关。
+ * 输入框里的模型选择器（参考 Codex）：搜索模型 → 选模型 → 推理强度分段 → 速度档位。
  * 选择按 agent 记在本机，发送时作为 turn/start 的 model / effort / serviceTier 覆盖项。
  */
 export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, onOpenChange }: {
@@ -83,6 +83,7 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
 
   const models = list?.models ?? []
   const selection = useMemo(() => resolveSelection(models, prefs), [models, prefs])
+  const speeds = modelSpeedOptions(agent, selection.model)
   const effort = effortLabel(selection.effort)
   const filtered = useMemo(() => filterModels(models, query), [models, query])
   const visible = useMemo(
@@ -127,7 +128,7 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
           {list?.loading && models.length === 0 ? (
             <LoadingIcon size={13} />
           ) : (
-            selection.fast && <Zap size={13} className="shrink-0 text-qn-warn" />
+            selection.serviceTier && <Zap size={13} className="shrink-0 text-qn-warn" />
           )}
           <span className="truncate">{selection.model ? translateMessage(selection.model.displayName) : t('模型')}</span>
           {effort && <span className="shrink-0">· {effort}</span>}
@@ -241,7 +242,7 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
           })}
         </div>
 
-        {selection.model && (selection.model.efforts.length > 0 || selection.fastTier) && (
+        {selection.model && (selection.model.efforts.length > 0 || speeds.length > 0) && (
           <div className="shrink-0 space-y-2 border-t border-qn-border px-3.5 py-3">
             {selection.model.efforts.length > 0 && (
               <div className="flex items-center justify-between gap-3">
@@ -273,24 +274,20 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
                 </div>
               </div>
             )}
-            {selection.fastTier && (
+            {speeds.length > 0 && (
               <div className="flex items-center justify-between gap-3">
                 <span className="shrink-0 text-ui-sm text-qn-muted">{t('速度')}</span>
-                <Tip label={t('优先处理请求，响应更快，额度消耗更多')}>
-                <button
-                  type="button"
-                  aria-pressed={selection.fast}
-                  className={cn(
-                    'inline-flex h-8 items-center gap-1.5 rounded-lg border border-qn-border-strong px-3 text-ui-sm outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover',
-                    selection.fast
-                      ? 'bg-qn-warn/10 text-qn-warn'
-                      : 'text-qn-muted hover:bg-qn-hover hover:text-qn-text',
-                  )}
-                  onClick={() => setPrefs(agent, { fast: !selection.fast }, scope)}
-                >
-                  <Zap size={14} /> {t('快速')}
-                </button>
-                </Tip>
+                <div className="qn-segment flex flex-wrap justify-end gap-1" role="radiogroup" aria-label={t('速度')}>
+                  {speeds.map((speed) => (
+                    <button key={speed.id ?? ''} type="button" role="radio"
+                      aria-checked={selection.serviceTier === speed.id}
+                      data-qn-tip={speed.description || undefined}
+                      className="h-8 whitespace-nowrap px-2.5 text-ui-sm"
+                      onClick={() => setPrefs(agent, { serviceTier: speed.id }, scope)}>
+                      {speed.label}
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
           </div>

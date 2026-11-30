@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Archive } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import { t } from '@qn/codex-client'
@@ -30,6 +30,7 @@ export function ManageThreadsDialog({ project, targetName, onClose, restoreFocus
   const rawThreads = list?.threads ?? noThreads
   const threads = useMemo(() => applyThreadPrefs(rawThreads, prefs), [rawThreads, prefs])
   const [selected, setSelected] = useState<Set<string>>(new Set())
+  const selectionAnchor = useRef<string | null>(null)
   const [archiving, setArchiving] = useState(false)
   const [archived, setArchived] = useState(0)
   const [batchError, setBatchError] = useState<string | null>(null)
@@ -56,12 +57,15 @@ export function ManageThreadsDialog({ project, targetName, onClose, restoreFocus
     }
   }, [ready, refreshThreads, targetId, cwd])
 
-  const toggle = (key: string, checked: boolean) => setSelected((previous) => {
-    const next = new Set(previous)
-    if (checked) next.add(key)
-    else next.delete(key)
-    return next
-  })
+  const toggle = (key: string, checked: boolean) => {
+    selectionAnchor.current = key
+    setSelected((previous) => {
+      const next = new Set(previous)
+      if (checked) next.add(key)
+      else next.delete(key)
+      return next
+    })
+  }
 
   const archive = async () => {
     if (!canSelect || !selection.length) return
@@ -77,6 +81,7 @@ export function ManageThreadsDialog({ project, targetName, onClose, restoreFocus
         else nextFailures.delete(key)
       }
       setFailures(nextFailures)
+      selectionAnchor.current = null
       setSelected(new Set(errors.keys()))
       setArchived((total) => total + selection.length - errors.size)
     } catch (error) {
@@ -101,7 +106,10 @@ export function ManageThreadsDialog({ project, targetName, onClose, restoreFocus
           <Checkbox
             checked={allSelected}
             disabled={!canSelect || !eligible.length}
-            onChange={(checked) => setSelected(new Set(checked ? eligible.map(keyOf) : []))}
+            onChange={(checked) => {
+              selectionAnchor.current = null
+              setSelected(new Set(checked ? eligible.map(keyOf) : []))
+            }}
           >
             {t('全选可归档对话')}
           </Checkbox>
@@ -123,12 +131,28 @@ export function ManageThreadsDialog({ project, targetName, onClose, restoreFocus
       {ready && loading && !rows.length && <div className="py-5"><Spinner label={t('加载对话…')} /></div>}
       {ready && !loading && !list?.error && !rows.length && <EmptyState>{t('此项目没有可管理的对话。')}</EmptyState>}
       <ul className="divide-y divide-qn-border">
-        {rows.map((thread) => {
+        {rows.map((thread, index) => {
           const key = keyOf(thread)
           const active = activeKeys.has(key)
           const message = failures.get(key)?.message
           return (
-            <li key={key} className="py-2 [&_label>span]:min-w-0" data-qn-tip={thread.title}>
+            <li
+              key={key}
+              className="py-2 [&_label]:select-none [&_label>span]:min-w-0"
+              data-qn-tip={thread.title}
+              onClickCapture={(event) => {
+                if (!event.shiftKey || !canSelect || active || !(event.target instanceof Element) || !event.target.closest('label')) return
+                const anchor = selectionAnchor.current
+                if (anchor === null || activeKeys.has(anchor)) return
+                const start = rows.findIndex((row) => keyOf(row) === anchor)
+                if (start < 0) return
+                // 在标签将点击转发给复选框前处理范围选择。
+                event.preventDefault()
+                const range = rows.slice(Math.min(start, index), Math.max(start, index) + 1)
+                  .map(keyOf).filter((rowKey) => !activeKeys.has(rowKey))
+                setSelected((previous) => new Set([...previous, ...range]))
+              }}
+            >
               <Checkbox checked={selected.has(key) && !active} onChange={(checked) => toggle(key, checked)} disabled={!canSelect || active}>
                 <span className="block truncate font-medium">{thread.title}</span>
                 <span className="block text-ui-sm text-qn-muted">{agentLabel(thread.agent)} · {formatTime(thread.updatedAt)}</span>

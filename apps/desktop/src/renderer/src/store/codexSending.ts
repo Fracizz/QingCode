@@ -234,7 +234,7 @@ export function createCodexSending({ get, set }: CodexStore, {
       const initialView = threadId ? context.sessions[key]?.state.threads[threadId] : undefined
       if (threadId) useModels.getState().seedFromHistory(targetId, agent, threadId, initialView?.lastTurnConfig ?? initialView?.savedConfig)
       const usedPrefs = prefsFor(useModels.getState(), targetId, agent, threadId)
-      const needsModels = !useModels.getState().lists[key]?.models.length && !!(usedPrefs.model || usedPrefs.effort || usedPrefs.fast)
+      const needsModels = !useModels.getState().lists[key]?.models.length && !!(usedPrefs.model || usedPrefs.effort || usedPrefs.serviceTier)
       let overrides = overridesFor(targetId, agent, threadId, usedPrefs)
       if (threadId) useModels.getState().rememberThreadPrefs(targetId, agent, threadId, usedPrefs)
       const report = (error: string | null) => {
@@ -357,7 +357,7 @@ export function createCodexSending({ get, set }: CodexStore, {
           const selected = (isCurrentDraft(get()) ? modelState.draftPrefs[agent] : undefined) ?? usedPrefs
           const saved = get().sessions[key]?.state.threads[createdThreadId]?.savedConfig
           modelState.rememberThreadPrefs(targetId, agent, createdThreadId,
-            saved ? { ...selected, seen: { model: saved.model, effort: saved.effort } } : selected)
+            saved ? { ...selected, seen: { ...saved } } : selected)
           options?.onThreadCreated?.(createdThreadId)
           threadId = createdThreadId
           chat = { targetId, agent, threadId: createdThreadId }

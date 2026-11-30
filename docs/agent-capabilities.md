@@ -32,6 +32,7 @@
 | 能力 | Claude | Codex | pi | 说明 |
 |---|---|---|---|---|
 | 新建、恢复、列表、历史分页 | ✓ | ✓ | ✓ | |
+| 模型速度档位 | — | ✓ | — | 读取每个模型的 `serviceTiers`，发送所选档位 ID |
 | 归档 / 恢复 | ✓ | ✓ | ✓ | Claude、pi 由 daemon 记录 |
 | 永久删除（仅桌面） | ✓ | ✓ | ✗ | Claude：SDK `deleteSession`；pi RPC 文档没有删除命令 |
 | 重命名 | ✓ | ✓ | ✓ | Claude：SDK `renameSession`；pi：`set_session_name`，会启动会话进程 |

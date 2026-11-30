@@ -12,9 +12,9 @@ it('切换电脑后仍把已收回的代发结果保存到来源电脑', async (
     fp: MOCK_FP, token: 'mock-token', desktopName: '电脑 A', createdAt: 0,
   }
   const other = { ...source, id: 'desktop-b', name: '电脑 B', host: '192.168.1.3' }
-  const first = { model: 'gpt-5.5-codex', effort: 'high', fast: false }
-  const last = { model: 'gpt-5.5-mini', effort: 'low', fast: false }
-  const otherPrefs = { model: 'gpt-5.5-codex', effort: 'medium', fast: false }
+  const first = { model: 'gpt-5.5-codex', effort: 'high', serviceTier: null }
+  const last = { model: 'gpt-5.5-mini', effort: 'low', serviceTier: null }
+  const otherPrefs = { model: 'gpt-5.5-codex', effort: 'medium', serviceTier: null }
   const threads = [{ id: 'first-thread', prefs: first }, { id: 'second-thread', prefs: last }]
   const queued = Object.fromEntries(threads.map(({ id, prefs }) => [JSON.stringify([source.id, 'local', 'codex', id]), {
     fp: source.fp,

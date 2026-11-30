@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-import { act } from 'react'
+import { act, StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { LOCAL_TARGET, type Project, type SshTarget } from '../../shared/backendApi'
 import App from './App'
-import { useSettingsDialog } from './features/settings'
+import { useSettings, useSettingsDialog } from './features/settings'
 import { call } from './lib/backend'
 import { useCodex } from './store/codex'
 import { useProjectTrust } from './store/projectTrust'
@@ -189,6 +189,52 @@ it('侧栏底部的远程连接图标直达设置的连接管理', async () => {
     useSettingsDialog.setState(originalSettingsDialog, true)
     useUi.setState(originalUi, true)
     useTargets.setState(originalTargets, true)
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each([
+  { label: '默认设置', general: {}, restoresRemote: false },
+  { label: '升级前保存的设置', general: { autoConnectLast: true }, restoresRemote: false },
+  { label: '明确开启恢复上次目标', general: { restoreLastTargetOnStartup: true }, restoresRemote: true },
+])('$label，启动时连接本机', async ({ general, restoresRemote }) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const originalTargets = useTargets.getState()
+  const originalSettings = useSettings.getState()
+  const originalProjects = useProjects.getState()
+  const originalCodex = useCodex.getState()
+  const remote: SshTarget = { id: 'last-remote', name: '远程主机', kind: 'ssh', host: 'dev.example', username: 'dev', port: 22, auth: { kind: 'agent' } }
+  const savedKeys = ['qn-last-target', 'qn-sidebar-targets'].map((key) => [key, localStorage.getItem(key)] as const)
+  localStorage.setItem('qn-last-target', remote.id)
+  const rpc = vi.mocked(call)
+  const fallback = rpc.getMockImplementation()!
+  rpc.mockClear().mockImplementation(async (method, params) => {
+    if (method === 'targets.list') return [LOCAL_TARGET, remote].map((target) => ({ ...target, connectionState: 'idle' }))
+    if (method === 'settings.get') return { general }
+    return fallback(method, params)
+  })
+  useTargets.setState(useTargets.getInitialState(), true)
+  useSettings.setState(useSettings.getInitialState(), true)
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+
+  try {
+    await act(() => root.render(<StrictMode><App /></StrictMode>))
+    const connections = rpc.mock.calls.filter(([method]) => method === 'target.connect')
+    expect(connections).toContainEqual(['target.connect', { id: LOCAL_TARGET.id }])
+    expect(connections).toHaveLength(restoresRemote ? 2 : 1)
+    if (restoresRemote) expect(connections).toContainEqual(['target.connect', { id: remote.id, startup: true }])
+    expect(useTargets.getState().selectedId).toBe(restoresRemote ? remote.id : LOCAL_TARGET.id)
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useCodex.setState(originalCodex, true)
+    useProjects.setState(originalProjects, true)
+    useSettings.setState(originalSettings, true)
+    useTargets.setState(originalTargets, true)
+    rpc.mockImplementation(fallback)
+    savedKeys.forEach(([key, value]) => value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value))
     vi.unstubAllGlobals()
   }
 })

@@ -213,7 +213,7 @@ export type AgentPrefs = {
 export type AppSettings = {
   general: Record<FontFamilyKey, string> & Record<FontSizeKey, number> & {
     sendKey: SettingsSendKey
-    autoConnectLast: boolean
+    restoreLastTargetOnStartup: boolean
     autoArchiveDays: AutoArchiveDays
     globalAccessModes: GlobalAccessModes
     density: SettingsDensity

@@ -169,7 +169,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
             if (link) {
               const displayName = imagePlaceholder(link.name)
               const tooltip = displayName === text ? undefined : link.name
-              const label = <><link.Icon aria-hidden /><span>{displayName}</span></>
+              const label = link.Icon === ImageIcon ? displayName : <><link.Icon aria-hidden />{displayName}</>
               return link.open ? (
                 <button key={index} type="button" className="qn-user-attachment" data-qn-tip={tooltip}
                   aria-label={link.preview ? t('预览 {name}', { name: link.name }) : `${t('打开附件')} ${link.name}`}

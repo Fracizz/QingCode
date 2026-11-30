@@ -50,7 +50,7 @@ const SANDBOX_IMAGE_REQUEST = { method: 'mobile.image.preview', params: {
 const SANDBOX_IMAGE_SRC = 'data:image/png;base64,AA=='
 const APP_SETTINGS: AppSettings = {
   general: {
-    ...defaultAppSettings().general, autoConnectLast: false, globalAccessModes: { codex: 'auto', claude: 'auto' },
+    ...defaultAppSettings().general, globalAccessModes: { codex: 'auto', claude: 'auto' },
   },
   agents: {
     local: {

@@ -5,7 +5,6 @@ import type { AgentKind } from '../../../shared/backendApi'
 import { sessionKey } from '../lib/agents'
 import {
   EMPTY_PREFS,
-  fastTier,
   parsePrefs,
   toModelOptions,
   type ModelOption,
@@ -120,8 +119,8 @@ export function historyPrefs(
 }
 
 const samePrefs = (a: ModelPrefs | undefined, b: ModelPrefs) =>
-  a !== undefined && a.model === b.model && a.effort === b.effort && a.fast === b.fast &&
-  a.seen?.model === b.seen?.model && a.seen?.effort === b.seen?.effort
+  a !== undefined && a.model === b.model && a.effort === b.effort && a.serviceTier === b.serviceTier &&
+  a.seen?.model === b.seen?.model && a.seen?.effort === b.seen?.effort && a.seen?.serviceTier === b.seen?.serviceTier
 
 export const useModels = create<ModelsState>((set, get) => ({
   lists: {},
@@ -176,7 +175,7 @@ export const useModels = create<ModelsState>((set, get) => ({
     if (scope?.threadId) {
       // 记下改选时会话历史的配置；之后历史变了才说明是另一端换过模型。
       const saved = scope.saved
-      if (!next.seen && saved) next.seen = { model: saved.model, effort: saved.effort }
+      if (!next.seen && saved) next.seen = { ...saved }
       state.rememberThreadPrefs(scope.targetId, agent, scope.threadId, next)
     } else {
       set({ draftPrefs: { ...state.draftPrefs, [agent]: next } })

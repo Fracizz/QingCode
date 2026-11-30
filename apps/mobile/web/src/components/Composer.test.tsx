@@ -247,6 +247,16 @@ it('选图在光标处插入可预览的省略标签，移除与发送都对应�
     expect(label.dataset.inlineCode).toBe(label.textContent)
     expect(area.value).toBe('看 [12345678…abcdefg.png] [短图.png] 这里')
     expect(area.selectionStart).toBe(area.value.indexOf('这里'))
+    const start = area.value.indexOf(label.textContent!)
+    const end = start + label.textContent!.length
+    area.setSelectionRange(end, end)
+    await act(() => area.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowLeft' })))
+    expect([area.selectionStart, area.selectionEnd]).toEqual([start, start])
+    await act(() => area.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowRight', shiftKey: true })))
+    expect([area.selectionStart, area.selectionEnd]).toEqual([start, end])
+    area.setSelectionRange(start + 1, start + 1)
+    await act(() => area.dispatchEvent(new Event('selectionchange')))
+    expect([area.selectionStart, area.selectionEnd]).toEqual([start, start])
     await act(() => label.click())
     const dialog = host.querySelector('dialog[open]')!
     expect(dialog.getAttribute('aria-label')).toBe(name)

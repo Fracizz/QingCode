@@ -39,7 +39,7 @@ describe('registerSettingsMethods', () => {
     expect(await instance.invoke('settings.get', undefined)).toEqual({
       general: {
         sendKey: 'enter',
-        autoConnectLast: true,
+        restoreLastTargetOnStartup: false,
         autoArchiveDays: 0,
         sessionPreviewCount: 10,
         globalAccessModes: { codex: 'default', claude: 'default' },
@@ -63,10 +63,10 @@ describe('registerSettingsMethods', () => {
     const events: unknown[] = []
     instance.onEmit((name, payload) => events.push({ name, payload }))
     const first = (await instance.invoke('settings.save', {
-      general: { sendKey: 'ctrlEnter', autoConnectLast: false, globalAccessModes: { codex: 'auto' } },
+      general: { sendKey: 'ctrlEnter', restoreLastTargetOnStartup: true, globalAccessModes: { codex: 'auto' } },
       agents: { local: { codex: { enabled: false, path: 'C:\\bin\\codex.exe' } } },
     })) as AppSettings
-    expect(first.general).toMatchObject({ sendKey: 'ctrlEnter', autoConnectLast: false, density: 'comfortable' })
+    expect(first.general).toMatchObject({ sendKey: 'ctrlEnter', restoreLastTargetOnStartup: true, density: 'comfortable' })
     expect(first.agents.local?.codex).toEqual({ enabled: false, path: 'C:\\bin\\codex.exe' })
 
     const second = (await instance.invoke('settings.save', {
@@ -74,6 +74,7 @@ describe('registerSettingsMethods', () => {
       agents: { local: { codex: { path: 'D:\\codex.exe' } }, 'ssh-1': { pi: { enabled: true } } },
     })) as AppSettings
     expect(second.general.sendKey).toBe('ctrlEnter')
+    expect(second.general.restoreLastTargetOnStartup).toBe(true)
     expect(second.general.density).toBe('compact')
     expect(second.agents.local?.codex).toEqual({ enabled: false, path: 'D:\\codex.exe' })
     expect(second.agents['ssh-1']?.pi).toEqual({ enabled: true })

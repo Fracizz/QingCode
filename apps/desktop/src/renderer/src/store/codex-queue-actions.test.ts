@@ -133,8 +133,8 @@ describe('排队消息操作', () => {
   })
 
   it.each(['start', 'continue', 'side-continue'] as const)('排队消息移到新会话（%s）沿用原会话的模型与推理强度', async (mode) => {
-    const chosen = { model: 'gpt-own', effort: 'high', fast: false }
-    useModels.setState({ prefs: { codex: { model: 'gpt-default', effort: 'low', fast: false } }, threadPrefs: {} })
+    const chosen = { model: 'gpt-own', effort: 'high', serviceTier: null }
+    useModels.setState({ prefs: { codex: { model: 'gpt-default', effort: 'low', serviceTier: null } }, threadPrefs: {} })
     useModels.getState().rememberThreadPrefs(targetId, 'codex', threadId, chosen)
     useCodex.setState((state) => ({ sessions: Object.fromEntries(Object.entries(state.sessions).map(([key, session]) => {
       const view = session.state.threads[threadId]!
@@ -148,8 +148,8 @@ describe('排队消息操作', () => {
   })
 
   it('侧边对话沿用原会话的模型与推理强度', async () => {
-    useModels.setState({ prefs: { codex: { model: 'gpt-default', effort: 'low', fast: false } }, threadPrefs: {} })
-    useModels.getState().rememberThreadPrefs(targetId, 'codex', threadId, { model: 'gpt-own', effort: 'high', fast: false })
+    useModels.setState({ prefs: { codex: { model: 'gpt-default', effort: 'low', serviceTier: null } }, threadPrefs: {} })
+    useModels.getState().rememberThreadPrefs(targetId, 'codex', threadId, { model: 'gpt-own', effort: 'high', serviceTier: null })
     useCodex.getState().openSideChat()
     await useCodex.getState().sendSide('追问', 'queue')
     expect(prefsFor(useModels.getState(), targetId, 'codex', 'new-thread')).toMatchObject({ model: 'gpt-own', effort: 'high' })

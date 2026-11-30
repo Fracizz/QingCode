@@ -143,7 +143,7 @@ it('图片预览按单条消息分组，并保持 Markdown 链接的点击动作
     const references = [...host.querySelectorAll<HTMLButtonElement>('button.qn-user-attachment')]
     expect(references.map((label) => label.textContent)).toEqual(['[截图.webp]', '[报告]'])
     expect(references.every((label) => !label.hasAttribute('title'))).toBe(true)
-    expect(references[0]?.querySelector('svg.lucide-image')).not.toBeNull()
+    expect(references[0]?.querySelector('svg.lucide-image')).toBeNull()
     expect(references[1]?.querySelector('svg.lucide-file-text')).not.toBeNull()
     expect(host.querySelector('.qn-user-bubble')?.textContent).toContain('[普通文本]')
     await act(() => references[1]!.click())

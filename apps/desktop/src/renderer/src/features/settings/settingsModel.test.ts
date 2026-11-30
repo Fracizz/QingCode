@@ -30,7 +30,7 @@ describe('默认设置与白名单', () => {
     const first = defaultAppSettings()
     expect(first.general).toEqual({
       sendKey: 'enter',
-      autoConnectLast: true,
+      restoreLastTargetOnStartup: false,
       autoArchiveDays: 0,
       sessionPreviewCount: 10,
       globalAccessModes: { codex: 'default', claude: 'default' },
@@ -59,7 +59,7 @@ describe('默认设置与白名单', () => {
     })
     expect(result.general).toEqual({
       sendKey: 'enter',
-      autoConnectLast: true,
+      restoreLastTargetOnStartup: false,
       autoArchiveDays: 0,
       sessionPreviewCount: 10,
       globalAccessModes: { codex: 'default', claude: 'default' },
@@ -105,14 +105,14 @@ describe('默认设置与白名单', () => {
 
   it('深合并保留未提交的字段，且能清空路径', () => {
     const current = sanitizeAppSettings({
-      general: { sendKey: 'enter', autoConnectLast: true, defaultAgent: 'claude' },
+      general: { sendKey: 'enter', restoreLastTargetOnStartup: true, defaultAgent: 'claude' },
       agents: { local: { codex: { enabled: false, path: 'C:\\codex.exe', configDir: 'C:\\cfg' } } },
     })
     const next = mergeAppSettings(current, {
       general: { density: 'compact' },
       agents: { local: { codex: { path: 'D:\\codex.exe' } }, 'ssh-1': { pi: { enabled: true } } },
     })
-    expect(next.general.autoConnectLast).toBe(true)
+    expect(next.general.restoreLastTargetOnStartup).toBe(true)
     expect(next.agents.local?.codex).toEqual({
       enabled: false,
       path: 'D:\\codex.exe',
@@ -160,7 +160,7 @@ describe('界面元数据与合规文案', () => {
 
   it('分类与设置项一一对应，section 校验只认已知 id', () => {
     expect(SETTINGS_SECTIONS.map((item) => item.id)).toEqual([
-      'general', 'agents', 'connections', 'plugins', 'mobile', 'about',
+      'general', 'appearance', 'agents', 'connections', 'plugins', 'mobile', 'about',
     ])
     expect(new Set(SETTING_ITEMS.map((item) => item.id)).size).toBe(SETTING_ITEMS.length)
     expect(SETTING_ITEMS.every((item) => SETTINGS_SECTIONS.some((s) => s.id === item.section))).toBe(true)
@@ -179,6 +179,8 @@ describe('filterSettings', () => {
   })
 
   it('按标题或关键字匹配，多关键字按 AND 语义', () => {
+    expect(filterSettings('外观 终端').itemIds).toEqual(['terminalFontSize'])
+    expect(filterSettings('appearance').sections.map(({ id }) => id)).toEqual(['appearance'])
     expect(filterSettings('快捷键').itemIds).toEqual(['sendKey'])
     expect(filterSettings('ctrl+enter').itemIds).toEqual(['sendKey'])
     expect(filterSettings('手机 证书').itemIds).toEqual(['mobile'])

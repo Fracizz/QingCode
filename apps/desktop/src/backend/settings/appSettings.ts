@@ -45,7 +45,7 @@ export function defaultAppSettings(): AppSettings {
   return {
     general: {
       sendKey: 'enter',
-      autoConnectLast: true,
+      restoreLastTargetOnStartup: false,
       autoArchiveDays: 0,
       sessionPreviewCount: DEFAULT_SESSION_PREVIEW_COUNT,
       globalAccessModes: { codex: 'default', claude: 'default' },
@@ -117,10 +117,8 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
   return {
     general: {
       sendKey: isSettingsSendKey(general.sendKey) ? general.sendKey : defaults.general.sendKey,
-      autoConnectLast:
-        typeof general.autoConnectLast === 'boolean'
-          ? general.autoConnectLast
-          : defaults.general.autoConnectLast,
+      // 旧字段默认即为 true，无法区分默认值与主动开启。
+      restoreLastTargetOnStartup: general.restoreLastTargetOnStartup === true,
       autoArchiveDays: isAutoArchiveDays(general.autoArchiveDays) ? general.autoArchiveDays : defaults.general.autoArchiveDays,
       sessionPreviewCount: isSessionPreviewCount(general.sessionPreviewCount) ? general.sessionPreviewCount : defaults.general.sessionPreviewCount,
       density: isSettingsDensity(general.density) ? general.density : defaults.general.density,
@@ -151,7 +149,7 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
     ...sanitizeFontFamilies(general),
   }
   if (isSettingsSendKey(general.sendKey)) nextGeneral.sendKey = general.sendKey
-  if (typeof general.autoConnectLast === 'boolean') nextGeneral.autoConnectLast = general.autoConnectLast
+  if (typeof general.restoreLastTargetOnStartup === 'boolean') nextGeneral.restoreLastTargetOnStartup = general.restoreLastTargetOnStartup
   if (isAutoArchiveDays(general.autoArchiveDays)) nextGeneral.autoArchiveDays = general.autoArchiveDays
   if (isSessionPreviewCount(general.sessionPreviewCount)) nextGeneral.sessionPreviewCount = general.sessionPreviewCount
   const globalAccessModes = sanitizeGlobalAccessModesPatch(general.globalAccessModes)

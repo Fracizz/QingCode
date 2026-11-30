@@ -66,8 +66,8 @@ it('锁屏期间电脑代发的消息，即使事件丢失，回到前台也显�
     await expect(advance(state().openThread('t-demo', 'codex'))).resolves.toBe(true)
     await advance(state().loadModels('local', 'codex'))
 
-    const first = { model: 'gpt-5.5-codex', effort: 'high', fast: false }
-    const relayedPrefs = { model: 'gpt-5.5-mini', effort: 'minimal', fast: false }
+    const first = { model: 'gpt-5.5-codex', effort: 'high', serviceTier: null }
+    const relayedPrefs = { model: 'gpt-5.5-mini', effort: 'minimal', serviceTier: null }
     const defaults = () => modelPrefsOf(state(), 'local', 'codex', null)
     state().setModelPrefs('local', 'codex', first, 't-demo')
     await expect(advance(state().send('第一轮'), 30)).resolves.toBe(true)

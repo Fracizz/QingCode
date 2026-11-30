@@ -1,5 +1,5 @@
 import { Check, ChevronDown, Zap } from 'lucide-react'
-import { t, translateMessage, withoutHiddenModels } from '@qn/codex-client'
+import { modelSpeedOptions, t, translateMessage, withoutHiddenModels } from '@qn/codex-client'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { sessionKey } from '../agents'
 import { effortHint, effortLabel, pickModel, prefsFor, resolveSelection, triggerLabel, visibleModels, type ModelPrefs } from '../models'
@@ -75,7 +75,8 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
   const searchable = withoutHiddenModels(models, hidden, selection.model?.model).length > SEARCH_THRESHOLD || query !== ''
 
   if (!opened || (!open && agent !== 'pi' && models.length === 0 && !list?.loading && !list?.error)) return null
-  const showFast = agent === 'codex' && selection.fastTier !== null
+  const speeds = modelSpeedOptions(agent, selection.model)
+  const speedDescription = speeds.find((speed) => speed.id === selection.serviceTier)?.description
   const label = triggerLabel(selection) || t('模型')
   const close = () => {
     setOpen(false)
@@ -88,7 +89,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
       <Button variant="ghost" onClick={() => { setOpen(true); void load(targetId, agent) }}
         aria-label={t('选择模型与推理强度')} aria-haspopup="dialog" aria-expanded={open} title={label}>
         {list?.loading && models.length === 0 && <LoadingIcon size={13} />}
-        {selection.fast && <Zap size={13} className="shrink-0 text-qn-warn" aria-hidden />}
+        {selection.serviceTier && <Zap size={13} className="shrink-0 text-qn-warn" aria-hidden />}
         {/* 窄屏只截断模型名，推理强度始终可见，避免截成「Opus 5.5 ·…」。 */}
         {selection.model ? (
           <>
@@ -161,20 +162,18 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
                 </div>
               )}
 
-              {showFast && (
+              {speeds.length > 0 && (
                 <div className="mb-3">
                   <div className="qn-label">{t('速度')}</div>
                   <div className="qn-segment" role="radiogroup" aria-label={t('速度')}>
-                    <button type="button" role="radio" aria-checked={!selection.fast}
-                      onClick={() => setPrefs(targetId, agent, { ...prefs, fast: false })}>
-                      {t('标准')}
-                    </button>
-                    <button type="button" role="radio" aria-checked={selection.fast}
-                      onClick={() => setPrefs(targetId, agent, { ...prefs, fast: true })}>
-                      <Zap size={14} className="text-qn-warn" aria-hidden /> {t('快速')}
-                    </button>
+                    {speeds.map((speed) => (
+                      <button key={speed.id ?? ''} type="button" role="radio" aria-checked={selection.serviceTier === speed.id}
+                        onClick={() => setPrefs(targetId, agent, { ...prefs, serviceTier: speed.id })}>
+                        {speed.label}
+                      </button>
+                    ))}
                   </div>
-                  <p className="qn-hint">{t('快速档响应更快，额度消耗更多')}</p>
+                  {speedDescription && <p className="qn-hint">{speedDescription}</p>}
                 </div>
               )}
             </div>

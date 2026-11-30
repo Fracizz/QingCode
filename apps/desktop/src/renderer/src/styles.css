@@ -1321,22 +1321,26 @@ html[data-qn-vt="view"]::view-transition-new(qn-main),
   animation: qn-vt-to-bottom var(--qn-motion-medium) var(--qn-ease-sheet) both;
 }
 
-html[data-qn-vt="settings-open"]::view-transition-new(qn-settings),
-html[data-qn-vt="settings-close"]::view-transition-new(qn-workspace) {
-  animation: var(--qn-motion-page) var(--qn-ease-sheet) both;
-  animation-name: qn-fade-in, qn-vt-push-from-right;
+/* 进出时都把设置页叠在工作区上，避免返回时工作区快照盖住退出动画。 */
+::view-transition-group(qn-settings) {
+  z-index: 1;
 }
 
-html[data-qn-vt="settings-close"]::view-transition-new(qn-workspace) {
-  animation-name: qn-fade-in, qn-vt-back-from-left;
+html[data-qn-vt="settings-close"]::view-transition-group(*) {
+  animation-duration: var(--qn-motion-short);
 }
 
-html[data-qn-vt="settings-open"]::view-transition-old(qn-workspace) {
-  animation: qn-vt-recede var(--qn-motion-page) var(--qn-ease-sheet) both;
+html[data-qn-vt="settings-open"]::view-transition-old(qn-workspace),
+html[data-qn-vt="settings-close"]::view-transition-new(qn-workspace) {
+  animation: none;
+}
+
+html[data-qn-vt="settings-open"]::view-transition-new(qn-settings) {
+  animation: qn-vt-settings-enter var(--qn-motion-medium) var(--qn-ease-out) both;
 }
 
 html[data-qn-vt="settings-close"]::view-transition-old(qn-settings) {
-  animation: qn-vt-push-to-right var(--qn-motion-page) var(--qn-ease-sheet) both;
+  animation: qn-vt-settings-enter var(--qn-motion-short) var(--qn-ease-out) reverse both;
 }
 
 @keyframes qn-vt-from-left {
@@ -1365,20 +1369,8 @@ html[data-qn-vt="settings-close"]::view-transition-old(qn-settings) {
   to { translate: 0 100%; }
 }
 
-@keyframes qn-vt-push-from-right {
-  from { translate: 48px 0; }
-}
-
-@keyframes qn-vt-push-to-right {
-  to { opacity: 0; translate: 48px 0; }
-}
-
-@keyframes qn-vt-back-from-left {
-  from { translate: -24px 0; }
-}
-
-@keyframes qn-vt-recede {
-  to { opacity: 0; translate: -24px 0; }
+@keyframes qn-vt-settings-enter {
+  from { opacity: 0; translate: 16px 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1435,4 +1427,17 @@ html[data-qn-vt="settings-close"]::view-transition-old(qn-settings) {
   .qn-archive-action:enabled:hover {
     background: var(--color-qn-archive-active);
   }
+}
+
+.qn-project-tree [data-sort-row] { position: relative; }
+.qn-project-tree [aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"] { user-select: none; }
+.qn-project-tree[data-sort-compact] > [data-sort-row] > .qn-collapse { display: none; }
+[data-sorting] > [data-dragging] {
+  z-index: 2;
+  border-radius: var(--radius-lg);
+  background: var(--color-qn-panel);
+  box-shadow: 0 0 0 1px var(--color-qn-outline);
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-sorting] > [data-sort-row]:not([data-dragging]) { transition: transform 160ms ease; }
 }

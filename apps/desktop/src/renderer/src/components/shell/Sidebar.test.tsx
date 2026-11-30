@@ -197,46 +197,32 @@ it('侧栏和项目管理共用跨主机顺序，两种布局分别保存', asyn
     expect(visible()).toEqual(['L1', 'L2', 'R1', 'R2'])
     expect(projectControls()).toEqual(['R1', '远端', '在此项目新建对话', '更多操作'])
 
-    const payload = new Map<string, string>()
-    const transfer = { get types() { return [...payload.keys()] },
-      setData: (type: string, value: string) => payload.set(type, value), getData: (type: string) => payload.get(type) ?? '' }
     const scrollList = host.querySelector<HTMLDivElement>('.qn-scroll')!
     vi.spyOn(scrollList, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 260, 200))
-    const drag = (row: HTMLElement, type: string, clientY = -1, relatedTarget: EventTarget | null = null) => act(() => {
-      const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientY, relatedTarget })
-      Object.defineProperty(event, 'dataTransfer', { value: transfer })
-      row.dispatchEvent(event)
+    visible().forEach((title, i) => {
+      vi.spyOn(project(title!).closest('[data-sort-row]')!, 'getBoundingClientRect')
+        .mockImplementation(() => new DOMRect(0, 110 + i * 40 - scrollList.scrollTop, 250, 32))
+    })
+    const pointer = (element: EventTarget, type: string, clientY: number) => act(() => {
+      element.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 10, clientY }))
     })
     const nextFrame = () => act(() => { vi.advanceTimersToNextFrame() })
 
-    await drag(project('L2'), 'dragover', 290)
-    await nextFrame()
-    expect(scrollList.scrollTop).toBe(0)
-
-    await drag(project('R2'), 'dragstart')
-    await drag(project('L2'), 'dragover', 290)
+    await pointer(project('R2'), 'pointerdown', 245)
+    await pointer(window, 'pointermove', 290)
     await nextFrame()
     const firstScroll = scrollList.scrollTop
     expect(firstScroll).toBeGreaterThan(0)
-    await drag(project('L2'), 'dragleave', 290, project('L1'))
     await nextFrame()
-    const secondScroll = scrollList.scrollTop
-    expect(secondScroll).toBeGreaterThan(firstScroll)
-
-    // 进入另一行时，Chromium 可以先只发送 dragenter。
-    await drag(project('L1'), 'dragenter', 200)
+    expect(scrollList.scrollTop).toBeGreaterThan(firstScroll)
+    await pointer(window, 'pointermove', 200)
+    const stopped = scrollList.scrollTop
     await nextFrame()
-    expect(scrollList.scrollTop).toBe(secondScroll)
-    await drag(project('L1'), 'dragover', 110)
+    expect(scrollList.scrollTop).toBe(stopped)
+    await pointer(window, 'pointermove', 110)
     await nextFrame()
-    const scrolledUp = scrollList.scrollTop
-    expect(scrolledUp).toBeLessThan(secondScroll)
-    await drag(project('L1'), 'dragleave', 110, host)
-    await nextFrame()
-    expect(scrollList.scrollTop).toBe(scrolledUp)
-
-    await drag(project('L1'), 'dragover')
-    await drag(project('L1'), 'drop')
+    expect(scrollList.scrollTop).toBeLessThan(stopped)
+    await pointer(window, 'pointerup', 112)
     expect(visible()).toEqual(['R2', 'L1', 'L2', 'R1'])
 
     await act(() => host.querySelector<HTMLButtonElement>('[aria-label="项目管理"]')!.click())
@@ -304,35 +290,45 @@ it('活动优先时允许同级项目和对话排序，并保存项目内的对�
     const bell = host.querySelector<HTMLButtonElement>('button[aria-label="查看活动对话"]')!
     await act(() => bell.click())
     const project = (name: string) => host.querySelector(`[data-qn-tip="${name}"]`)!.closest('button')!
-    expect(project(third.name).draggable).toBe(true)
+    expect(project(third.name).hasAttribute('aria-keyshortcuts')).toBe(true)
     await act(() => { project(third.name).dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true })) })
     expect(useProjects.getState().mixedOrder).toEqual([first.id, third.id, second.id])
     expect(useProjects.getState().byTarget.local?.projects.map(({ id }) => id)).toEqual([first.id, second.id, third.id])
-    expect(project(first.name).draggable).toBe(false)
+    expect(project(first.name).hasAttribute('aria-keyshortcuts')).toBe(false)
 
     const rows = () => [...host.querySelectorAll<HTMLButtonElement>('button[aria-busy]')]
     const titles = () => rows().map((row) => row.textContent)
     expect(titles()).toEqual(['运行一', '运行二', '空闲一', '空闲二'])
-    const source = rows()[1]!.closest<HTMLDivElement>('div[draggable]')!
-    expect(source.draggable).toBe(true)
-    const payload = new Map<string, string>()
-    const transfer = { get types() { return [...payload.keys()] },
-      setData: (type: string, value: string) => payload.set(type, value), getData: (type: string) => payload.get(type) ?? '' }
-    const drag = async (row: HTMLElement, type: string) => {
-      const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientY: -1 })
-      Object.defineProperty(event, 'dataTransfer', { value: transfer })
-      await act(() => { row.dispatchEvent(event) })
-      return event.defaultPrevented
-    }
-    await act(() => source.querySelector('[aria-label="归档"]')!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })))
-    expect(await drag(source, 'dragstart')).toBe(true)
-    expect(payload.size).toBe(0)
+    const zones = rows().map((row) => row.closest<HTMLElement>('[data-sort-row]')!)
+    const source = zones[1]!
+    const list = source.parentElement!
+    vi.spyOn(source.closest('.qn-scroll')!, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 250, 400))
+    zones.forEach((zone, i) => vi.spyOn(zone, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100 + 34 * i, 250, 32)))
+    const pointer = (element: EventTarget, type: string, clientY: number) => act(() => {
+      element.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 10, clientY }))
+    })
+    await pointer(source.querySelector('[aria-label="归档"]')!, 'pointerdown', 150)
+    await pointer(window, 'pointermove', 109)
+    expect(list.dataset.sorting).toBeUndefined()
+    await pointer(window, 'pointerup', 109)
 
-    await act(() => source.firstElementChild!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })))
-    expect(await drag(source, 'dragstart')).toBe(false)
-    expect(await drag(rows()[2]!, 'dragover')).toBe(false)
-    expect(await drag(rows()[0]!, 'dragover')).toBe(true)
-    await drag(rows()[0]!, 'drop')
+    await pointer(rows()[1]!, 'pointerdown', 150)
+    await pointer(window, 'pointermove', 180)
+    await pointer(window, 'pointerup', 180)
+    expect(titles()).toEqual(['运行一', '运行二', '空闲一', '空闲二'])
+    await pointer(rows()[1]!, 'pointerdown', 150)
+    await pointer(window, 'pointermove', 109)
+    expect(source.style.transform).toBe('translateY(-41px)')
+    expect(zones[0]!.style.transform).toBe('translateY(34px)')
+    await pointer(window, 'pointercancel', 109)
+    expect(source.style.transform).toBe('')
+    expect(titles()).toEqual(['运行一', '运行二', '空闲一', '空闲二'])
+    await pointer(rows()[1]!, 'pointerdown', 150)
+    await pointer(window, 'pointermove', 109)
+    await pointer(window, 'pointerup', 109)
+    const click = new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })
+    await act(() => rows()[0]!.dispatchEvent(click))
+    expect(click.defaultPrevented).toBe(true)
     expect(titles()).toEqual(['运行二', '运行一', '空闲一', '空闲二'])
     expect(parseThreadPrefs(localStorage.getItem('qn-thread-prefs')).local?.orderByProject?.[first.id])
       .toEqual(['codex:0', 'codex:2', 'codex:1', 'codex:3'])
@@ -701,7 +697,7 @@ it('项目默认展开并预览 10 条，增减条数时保留当前对话，显
   }
 })
 
-it('从项目菜单进入批量管理后可多选，全选时跳过活动项并保留归档失败项供重试', async () => {
+it('批量管理支持 Shift 范围选择和全选，跳过活动项并保留归档失败项供重试', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const originalProjects = useProjects.getState()
   const originalTargets = useTargets.getState()
@@ -712,8 +708,9 @@ it('从项目菜单进入批量管理后可多选，全选时跳过活动项并�
   const key = JSON.stringify([targetId, cwd])
   const first: ThreadSummary = { id: 'idle', title: '空闲对话', agent: 'codex', cwd, updatedAt: 0, preview: '' }
   const blocked: ThreadSummary = { ...first, id: 'blocked', title: '可以重试的对话', agent: 'claude' }
+  const middle: ThreadSummary = { ...first, id: 'middle', title: '中间对话', agent: 'pi' }
   const active: ThreadSummary = { ...first, id: 'running', title: '活动对话', activity: 'running' }
-  const list = { targetId, cwd, threads: [first, blocked, active], loading: false, error: null }
+  const list = { targetId, cwd, threads: [first, active, middle, blocked], loading: false, error: null }
   const archiveProjectThreads = vi.fn()
     .mockImplementationOnce(async () => {
       useCodex.setState({ threadLists: { [key]: { ...list, threads: [blocked, active] } } })
@@ -747,17 +744,30 @@ it('从项目菜单进入批量管理后可多选，全选时跳过活动项并�
     expect(dialog.querySelector('h2')?.textContent).toBe('批量管理')
     expect(checkbox('活动对话').disabled).toBe(true)
     expect(archive.disabled).toBe(true)
+    await act(() => checkbox('可以重试的对话').click())
+    const shiftClick = (element: Element) => element.dispatchEvent(
+      new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true }),
+    )
+    await act(() => { shiftClick(checkbox('空闲对话').nextElementSibling!.firstElementChild!) })
+    expect(checkbox('空闲对话').getAttribute('aria-checked')).toBe('true')
+    expect(checkbox('中间对话').getAttribute('aria-checked')).toBe('true')
+    expect(checkbox('活动对话').getAttribute('aria-checked')).toBe('false')
+    await act(() => checkbox('空闲对话').click())
+    await act(() => { shiftClick(checkbox('可以重试的对话')) })
+    expect(checkbox('空闲对话').getAttribute('aria-checked')).toBe('true')
+    expect(checkbox('可以重试的对话').getAttribute('aria-checked')).toBe('true')
+    await act(() => checkbox('全选可归档对话').click())
     await act(() => checkbox('全选可归档对话').click())
     expect(checkbox('空闲对话').getAttribute('aria-checked')).toBe('true')
     expect(checkbox('活动对话').getAttribute('aria-checked')).toBe('false')
     await act(() => archive.click())
-    expect(archiveProjectThreads).toHaveBeenNthCalledWith(1, targetId, cwd, [first, blocked])
-    expect(dialog.textContent).toContain('已归档 1 个对话')
+    expect(archiveProjectThreads).toHaveBeenNthCalledWith(1, targetId, cwd, [first, middle, blocked])
+    expect(dialog.textContent).toContain('已归档 2 个对话')
     expect(dialog.textContent).toContain('对话暂时不可归档')
     expect(checkbox('可以重试的对话').getAttribute('aria-checked')).toBe('true')
     await act(() => archive.click())
     expect(archiveProjectThreads).toHaveBeenNthCalledWith(2, targetId, cwd, [blocked])
-    expect(dialog.textContent).toContain('已归档 2 个对话')
+    expect(dialog.textContent).toContain('已归档 3 个对话')
     expect(dialog.querySelector('[role="alert"]')).toBeNull()
   } finally {
     await act(() => root.unmount())

@@ -38,7 +38,7 @@ type SettingsDensity = 'comfortable' | 'compact'
 type SettingsAgentKind = 'codex' | 'claude' | 'pi'
 type AgentPrefs = { enabled: boolean; path?: string; configDir?: string }
 type AppSettings = {
-  general: { sendKey; autoConnectLast: boolean; density: SettingsDensity }
+  general: { sendKey; restoreLastTargetOnStartup: boolean; density: SettingsDensity }
   agents: { [targetId]: { codex?: AgentPrefs; claude?: AgentPrefs; pi?: AgentPrefs } }
   defaultAgents: Partial<Record<string, SettingsAgentKind>>
 }
@@ -59,7 +59,7 @@ type AppSettingsPatch = {
 | 设置 | 消费方式 |
 |---|---|
 | `general.sendKey` | 输入框 `Composer` 决定 Enter / Ctrl+Enter 的发送与换行行为 |
-| `general.autoConnectLast` | 启动时记住上次 `selectedId`，启动时自动连接该目标（凭据仍走既有流程） |
+| `general.restoreLastTargetOnStartup` | 桌面启动时默认打开并连接本机。开启此项后，同时连接并切换到上次使用的远程目标。升级时此项默认为关闭，可在通用设置重新开启 |
 | `defaultAgents[targetId]` | 「设置 → Agent」和草稿输入框共用同一份默认选项。补丁传 `null` 恢复该目标的自动选择。手机通过 `mobile.agents` 读取 |
 | `general.density` | 写入 `html[data-density="comfortable"\|"compact"]`，**只提供 token 钩子**；具体间距/字号覆盖写在 `styles.css`（本卡不改）。store 在 `load()` 与 `update()` 时自动设置 |
 | `agents[targetId][agent].enabled` | 新建会话的 Agent 选择器过滤：关闭后不出现 |
