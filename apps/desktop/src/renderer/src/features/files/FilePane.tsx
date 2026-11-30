@@ -15,14 +15,15 @@ import {
   Search,
   X,
 } from 'lucide-react'
-import { isHtmlPath, MAX_HTML_PREVIEW_BYTES, t } from '@qn/codex-client'
+import { isHtmlPath, MAX_HTML_PREVIEW_BYTES, projectPathKey, t } from '@qn/codex-client'
 import { htmlPreviewDocument } from '@qn/codex-client/browser/htmlPreview'
 import type { FileDownloadProgress } from '../../../../shared/backendApi'
 import { ErrorNote, IconButton, Spinner } from '../../components/ui'
 import { cn } from '../../lib/cn'
 import { copyText } from '../../lib/clipboard'
+import { composerDraftKey, useCodex } from '../../store/codex'
 import { useTargets } from '../../store/targets'
-import { addProjectFileReference, addProjectMention } from '../composer/projectMention'
+import { addProjectFileReference, addProjectMention, prepareProjectDiffAnnotation } from '../composer/projectMention'
 import { isWithinPath, relativePath, toWorkspaceRoot } from '../explorer/treeModel'
 import { downloadProjectFile } from '../workspace/download'
 import { openFile } from '../workspace/openers'
@@ -68,8 +69,10 @@ function TabBody({
 }) {
   const edit = useFiles((state) => state.edit)
   const save = useFiles((state) => state.save)
+  const annotationScopeKey = useCodex((state) => tab.kind === 'diff' ? composerDraftKey(state) : undefined)
 
   if (tab.kind === 'diff') {
+    const scope = project && tab.cwd && projectPathKey(tab.cwd) === projectPathKey(project.cwd) ? project : undefined
     return (
       <DiffView
         diff={tab.diff}
@@ -85,6 +88,19 @@ function TabBody({
         truncated={tab.diffTruncated}
         onRetry={onRefresh}
         onOpenFile={onOpenFile}
+        referencePath={scope && relativePath(scope.cwd, toWorkspaceRoot(tab.path)).replaceAll('\\', '/')}
+        annotationScopeKey={annotationScopeKey}
+        beginAnnotation={scope && ((quote) => {
+          const chat = useCodex.getState()
+          if (chat.currentTargetId !== scope.targetId || !chat.currentCwd ||
+            projectPathKey(chat.currentCwd) !== projectPathKey(scope.cwd) || chat.openingThread) return null
+          const key = composerDraftKey(chat)
+          const submit = prepareProjectDiffAnnotation(scope.targetId, scope.cwd, key, quote)
+          return submit && ((comment) => {
+            const current = useCodex.getState()
+            return !current.openingThread && composerDraftKey(current) === key && submit(comment)
+          })
+        })}
       />
     )
   }

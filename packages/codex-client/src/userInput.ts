@@ -5,7 +5,7 @@ import type { ToolRequestUserInputResponse } from './codex-types'
 
 export const USER_INPUT_METHOD = 'item/tool/requestUserInput'
 
-export type UserInputOption = { label: string; description: string }
+export type UserInputOption = { label: string; description: string; preview?: string }
 
 export type UserInputQuestion = {
   id: string
@@ -47,7 +47,8 @@ export function parseUserInputQuestions(params: unknown): UserInputQuestion[] {
       ? record.options
           .map((option) => asRecord(option))
           .filter((option): option is JsonRecord => option !== null && text(option.label) !== '')
-          .map((option) => ({ label: text(option.label), description: text(option.description) }))
+          .map((option) => ({ label: text(option.label), description: text(option.description),
+            ...(text(option.preview).trim() ? { preview: text(option.preview) } : {}) }))
       : []
     result.push({
       id: text(record.id) || `q${index}`,

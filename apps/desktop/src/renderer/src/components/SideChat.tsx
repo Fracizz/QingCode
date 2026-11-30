@@ -1,19 +1,25 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, MessagesSquare, PanelRightClose, Plug, Quote, X } from 'lucide-react'
+import { ChevronDown, ListChecks, MessagesSquare, MoreHorizontal, PanelRightClose, Plug, Quote, Target, X } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
-import type { ItemView } from '@qn/codex-client'
-import { availablePromptSuggestion, t, turnSteerBlock } from '@qn/codex-client'
+import type { CodexThreadAction, ItemView } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, availablePromptSuggestion, codexQuotaBlocked, t, turnSteerBlock } from '@qn/codex-client'
 import { agentLabel, DEFAULT_AGENT, sessionKey } from '../lib/agents'
 import { annotationExcerpt, type Annotation } from '../lib/annotations'
 import { isAtBottom } from '../lib/diff'
 import { CHAT_CONTENT_WIDTH_CLASS, SIDE_CHAT_CONTENT_PADDING_CLASS, SIDE_CHAT_DEFAULT_WIDTH, sideChatLayout } from '../lib/layout'
 import { groupTurns, hasPendingSubmission, needsTurnProgress, streamingReplyId } from '../lib/turnGroups'
 import { currentSideApprovals, currentSideChat, pendingSendKey, currentChatKey, useCodex } from '../store/codex'
+import { useCwdUntrusted } from '../store/projectTrust'
+import { useRateLimits } from '../store/rateLimits'
+import { useTargets } from '../store/targets'
 import { useUi } from '../store/ui'
+import { BackgroundTasksPanel } from './BackgroundTasksPanel'
 import { ChatApprovals, ChatTranscript } from './ChatTranscript'
+import { CodexThreadActions } from './CodexThreadActions'
 import { Composer } from './Composer'
 import { TurnProgress } from './MessageItem'
 import { McpStatusDialog } from './McpStatusDialog'
+import { Menu, MenuContent, MenuItem, MenuTrigger } from './primitives'
 import { ResizeHandle } from './ResizeHandle'
 import { SelectionLayer } from './SelectionLayer'
 import { SendQueue } from './SendQueue'
@@ -28,6 +34,7 @@ export function SideChat() {
   const side = useCodex(currentSideChat)
   const sideOpen = side?.open
   const sideTargetId = side?.targetId
+  const targetState = useTargets((s) => sideTargetId ? s.states[sideTargetId]?.state : undefined)
   const sideCwd = side?.cwd ?? ''
   const attachmentContext = useMemo(() => sideTargetId ? { targetId: sideTargetId, cwd: sideCwd } : undefined, [sideTargetId, sideCwd])
   const sideAgent = side?.agent
@@ -53,6 +60,7 @@ export function SideChat() {
   const [availableWidth, setAvailableWidth] = useState(SIDE_CHAT_DEFAULT_WIDTH + 48)
   const [confirmEnd, setConfirmEnd] = useState(false)
   const [mcpOpen, setMcpOpen] = useState(false)
+  const [threadAction, setThreadAction] = useState<CodexThreadAction | null>(null)
   const { docked, min, max, width } = sideChatLayout(preferredWidth, availableWidth)
   const contentWidthClassName = useUi((state) => CHAT_CONTENT_WIDTH_CLASS[state.chatWidth])
 
@@ -63,7 +71,8 @@ export function SideChat() {
     return { opened: session?.opened, openError: session?.openError, rpc: session?.rpc, mcpStatus: session?.openedConfig?.mcpStatus,
       view: sideThreadId ? session?.state.threads[sideThreadId] : undefined, approvalSubmissions: session?.approvalSubmissions }
   }))
-  const chatKey = sideTargetId && sideAgent && sideThreadId && pendingSendKey({ targetId: sideTargetId, agent: sideAgent, threadId: sideThreadId })
+  const chat = sideTargetId && sideAgent && sideThreadId ? { targetId: sideTargetId, agent: sideAgent, threadId: sideThreadId } : null
+  const chatKey = chat && pendingSendKey(chat)
   const queueEdit = useQueuedMessageEdit(sideOpen ? chatKey || null : null)
   const editing = queueEdit.active
   const sendingMessage = useCodex((s) => s.sendingMessage?.key === chatKey ? s.sendingMessage : null)
@@ -79,6 +88,10 @@ export function SideChat() {
   const showProgress = approvals.length === 0 && !openError
     && (running ? needsTurnProgress(view, timeline) : hasPendingSubmission(items, !!sendingMessage || sendingQueued))
   const agent = sideAgent ?? DEFAULT_AGENT
+  const capabilities = AGENT_CAPABILITIES[agent]
+  const untrusted = useCwdUntrusted(sideTargetId ?? null, sideCwd)
+  const quotaBlocked = useRateLimits((s) => capabilities.nativeReview && !!sideTargetId && codexQuotaBlocked(s.byTarget[sideTargetId]?.snapshot))
+  const compacting = useCodex((s) => !!chatKey && !!s.compacting[chatKey])
 
   useLayoutEffect(() => {
     const container = panelRef.current?.parentElement
@@ -94,6 +107,7 @@ export function SideChat() {
     pinned.current = true
     setConfirmEnd(false)
     setMcpOpen(false)
+    setThreadAction(null)
   }, [ownerKey, sideOpen, sideThreadId])
   useLayoutEffect(() => {
     const scroll = scrollRef.current
@@ -108,6 +122,11 @@ export function SideChat() {
   const annotationCount = side.annotations.filter((annotation) => annotation.quote.trim()).length
   const endDisabled = side.busy || sendingQueued || !!sendingMessage
   const hasUnsentContent = !!sideDraft.trim() || side.annotations.length > 0 || (queueLength ?? 0) > 0
+  const offline = targetState !== 'ready' || !opened || !!openError
+  const reviewBlocked = offline ? t('请先连接当前 Agent') : untrusted ? t('项目未信任')
+    : quotaBlocked ? t('当前额度已用完')
+    : running || sending || !!queueLength || !!approvals.length || compacting || side.busy || side.ending
+      ? t('请先等待当前操作结束') : null
 
   return (
     <aside
@@ -145,6 +164,17 @@ export function SideChat() {
           {opened && mcpStatus && sideThreadId && !side.expired && (
             <IconButton label={t('MCP 服务状态')} tooltipSide="bottom" onClick={() => setMcpOpen(true)}><Plug size={15} /></IconButton>
           )}
+          {rpc && sideThreadId && !side.expired && (capabilities.nativeReview || (capabilities.threadGoals && side.forked)) && (
+            <Menu>
+              <MenuTrigger asChild><IconButton label={t('对话命令')} tooltipSide="bottom"><MoreHorizontal size={16} /></IconButton></MenuTrigger>
+              <MenuContent align="end">
+                {capabilities.threadGoals && side.forked && <MenuItem icon={<Target size={15} />} disabled={offline}
+                  onSelect={() => setThreadAction('goal')}>{t('对话目标')}</MenuItem>}
+                {capabilities.nativeReview && <MenuItem icon={<ListChecks size={15} />} disabled={!!reviewBlocked}
+                  onSelect={() => setThreadAction('review')}>{t('Codex 代码评审')}</MenuItem>}
+              </MenuContent>
+            </Menu>
+          )}
           <IconButton label={t('收起侧边对话')} tooltipSide="bottom" onClick={closeSideChat}>
             <PanelRightClose size={16} />
           </IconButton>
@@ -156,6 +186,10 @@ export function SideChat() {
       {opened && mcpOpen && mcpStatus && rpc && sideThreadId && !side.expired && (
         <McpStatusDialog key={chatKey || undefined} targetId={sideTargetId} threadId={sideThreadId}
           agent={agent} rpc={rpc} onClose={() => setMcpOpen(false)} />
+      )}
+      {threadAction && rpc && sideThreadId && !side.expired && (
+        <CodexThreadActions key={chatKey ?? undefined} action={threadAction} rpc={rpc} threadId={sideThreadId}
+          offline={offline} untrusted={untrusted} reviewBlocked={reviewBlocked} onClose={() => setThreadAction(null)} />
       )}
       <SelectionLayer
         layoutKey={JSON.stringify([ownerKey, sideThreadId, width, contentWidthClassName])}
@@ -179,13 +213,14 @@ export function SideChat() {
             <div className="space-y-4 pt-4">
               <SubagentRpcContext.Provider key={chatKey || undefined} value={rpc ?? null}>
                 <MessageFileContext.Provider value={attachmentContext}>
-                  <ChatTranscript entries={timeline} streamingId={streamingId}
+                  <ChatTranscript entries={timeline} items={items} chat={chat} sideKey={ownerKey} streamingId={streamingId}
+                    replyDisabled={targetState !== 'ready' || !opened || !!openError || sending || side.busy || side.expired || side.ending}
                     messageKeyPrefix={`${sideThreadId}:`} groupKeyPrefix={`${sideThreadId}:`} anchoredUsers
                     messageOptions={() => ({ attachmentContext })} />
                 </MessageFileContext.Provider>
               </SubagentRpcContext.Provider>
               {showProgress && <TurnProgress activity={running ? view.activity : undefined} />}
-              {sideThreadId && chatKey && <ChatApprovals chat={{ targetId: sideTargetId, agent: sideAgent, threadId: sideThreadId }}
+              {chat && chatKey && <ChatApprovals chat={chat}
                 chatKey={chatKey} approvals={approvals} view={view} submissions={approvalSubmissions}
                 respondApproval={respondApproval} respondUserInput={respondUserInput} />}
             </div>
@@ -193,6 +228,10 @@ export function SideChat() {
         </div>
       </SelectionLayer>
       <div className="shrink-0">
+        {side.forked && sideThreadId && !side.expired && (
+          <BackgroundTasksPanel key={chatKey || undefined} targetId={sideTargetId} agent={agent} threadId={sideThreadId}
+            compact contentWidthClassName={contentWidthClassName} />
+        )}
         <div className="qn-scroll max-h-[25cqh] space-y-2 overflow-y-auto pb-1 empty:hidden">
           <SendQueue key={chatKey || undefined} targetId={sideTargetId} agent={agent} threadId={sideThreadId} running={running}
             resumeDisabled={side.expired || side.ending} editingId={editing?.id} onEdit={queueEdit.begin} compact

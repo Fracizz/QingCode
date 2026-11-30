@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { PROMPT_SUGGESTION_METHOD } from '../../protocol/src/agents'
+import { PI_SESSION_NOTICE_METHOD, PROMPT_SUGGESTION_METHOD } from '../../protocol/src/agents'
 import type { RequestId, ServerNotification, ServerRequest, Thread, Turn, UserInput } from './codex-types'
 import {
   DRAFT_THREAD_ID,
@@ -45,6 +45,36 @@ function reduce(s: ConversationState, notifications: ServerNotification[]): Conv
   for (const n of notifications) s = applyNotification(s, n)
   return s
 }
+
+it('Codex 评审结果作为可见最终正文，过程仍能折叠', () => {
+  const threadId = 'review-thread'
+  const turn = { id: 'review-turn', status: 'completed', items: [
+    item('userMessage', 'prompt', { content: [{ type: 'text', text: '评审未提交改动' }] }),
+    item('enteredReviewMode', 'entered', { review: '未提交改动' }),
+    item('commandExecution', 'git', { command: 'git diff' }),
+    item('exitedReviewMode', 'exited', { review: '## 问题\n\n检查诊断数据。' }),
+  ] }
+  const view = applyNotification(emptyState(), note('turn/completed', { threadId, turn })).threads[threadId]!
+  expect(groupTurns(view.items, view.turns, false).at(-1)).toMatchObject({
+    kind: 'item', key: 'exited', item: { kind: 'agent', streaming: false, text: '## 问题\n\n检查诊断数据。', review: true },
+  })
+})
+
+it('pi 会话通知不改变空闲状态，重读和新一轮用量保留会话统计', () => {
+  const thread = { id: 'pi-thread', status: { type: 'idle' }, turns: [], compactInstructions: true } as unknown as LoadableThread
+  const threadId = 'pi-thread'
+  let state = loadThread(emptyState(), thread)
+  const notice = note(PI_SESSION_NOTICE_METHOD, { threadId, itemId: 'notice', text: 'MCP 仍在连接', tone: 'warning' })
+  state = applyNotification(applyNotification(state, notice), notice)
+  const sessionUsage = { totalTokens: 25, estimatedCostUsd: 0.01 }
+  state = applyNotification(state, note('thread/tokenUsage/updated', { threadId, tokenUsage: { sessionUsage } }))
+  const tokenUsage = { last: { totalTokens: 12 }, modelContextWindow: 100 }
+  state = applyNotification(state, note('thread/tokenUsage/updated', { threadId, tokenUsage }))
+  state = loadThread(state, thread)
+  expect(state.threads[threadId]).toMatchObject({ status: 'idle', activeTurnId: null, sessionUsage, tokenUsage, compactInstructions: true,
+    items: [{ kind: 'notice', id: 'notice', text: 'MCP 仍在连接', tone: 'warning' }],
+  })
+})
 
 it('提示词建议只跟随最近成功的轮次，新消息和旧轮次重放不会恢复它', () => {
   const threadId = 't'

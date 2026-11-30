@@ -2,7 +2,7 @@
 import { act, Profiler } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
-import { appendImageNote, applyNotification, applyServerRequest, CodexRpc, emptyState, pendingSteerItem, type ItemView, type ThreadView, type UserInput } from '@qn/codex-client'
+import { appendImageNote, applyNotification, applyServerRequest, CodexRpc, emptyState, parseAsyncQuestionReply, pendingSteerItem, type ItemView, type ServerNotification, type ThreadView, type UserInput } from '@qn/codex-client'
 import { useComposerShortcuts } from '../features/composer/shortcuts'
 import { getAccessSelection, rememberAccessMode } from '../features/access/accessModel'
 import { subscribeOpen } from '../features/workspace/openers'
@@ -20,12 +20,11 @@ import { SideChat } from './SideChat'
 import { MainHeader } from './shell/MainHeader'
 import { LOCAL_TARGET } from '../../../shared/backendApi'
 
-it('用量环和 /context 打开同一个浮层，压缩时关闭浮层', async () => {
+it.each(['codex', 'pi'] as const)('%s 从输入框打开对话用量，压缩时关闭浮层', async (agent) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const initial = useCodex.getState()
   const targetId = 'local'
-  const agent = 'codex'
   const threadId = 'context-thread'
   const key = sessionKey(targetId, agent)
   const transport = new BackendCodexTransport(targetId, agent, { send: vi.fn().mockResolvedValue(undefined), onRecv: () => () => {} })
@@ -33,7 +32,8 @@ it('用量环和 /context 打开同一个浮层，压缩时关闭浮层', async 
   const compactConversation = vi.fn().mockResolvedValue(undefined)
   const view: ThreadView = {
     id: threadId, status: 'running', activeTurnId: 'turn', items: [], pendingApprovals: [],
-    tokenUsage: { last: { inputTokens: 27, totalTokens: 27 }, modelContextWindow: 100 },
+    tokenUsage: { last: { inputTokens: 27, totalTokens: 27 }, total: { inputTokens: 27, totalTokens: 27 }, modelContextWindow: 100 },
+    ...(agent === 'pi' ? { compactInstructions: true, sessionUsage: { totalTokens: 54, estimatedCostUsd: 0.015 } } : {}),
   }
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
@@ -55,23 +55,32 @@ it('用量环和 /context 打开同一个浮层，压缩时关闭浮层', async 
     expect(panel()?.id).toBe(ring.getAttribute('aria-controls'))
     expect(panel()?.getAttribute('data-side')).toBe('top')
     expect(panel()?.getAttribute('data-align')).toBe('end')
-    expect(panel()?.textContent).toContain('最近上报明细')
+    expect(panel()?.textContent).toContain(agent === 'pi' ? '对话累计用量' : '最近上报明细')
     await act(() => panel()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
     expect(panel()).toBeNull()
 
     const area = host.querySelector('textarea')!
+    const inputCommand = agent === 'pi' ? '/compact' : '/context'
     await act(() => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, '/context')
-      area.setSelectionRange(8, 8)
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, inputCommand)
+      area.setSelectionRange(inputCommand.length, inputCommand.length)
       area.dispatchEvent(new InputEvent('input', { bubbles: true }))
     })
     const command = [...host.querySelectorAll<HTMLElement>('[role="option"]')]
-      .find((option) => option.textContent?.includes('/context'))!
+      .find((option) => option.textContent?.includes(inputCommand))!
     await act(() => command.click())
     expect(panel()?.id).toBe(ring.getAttribute('aria-controls'))
+    const instructions = panel()?.querySelector('textarea')
+    if (agent === 'pi') {
+      expect(instructions).not.toBeNull()
+      await act(() => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(instructions, '保留测试结论')
+        instructions?.dispatchEvent(new InputEvent('input', { bubbles: true }))
+      })
+    } else expect(instructions).toBeNull()
     const compact = [...panel()!.querySelectorAll('button')].find((button) => button.textContent === '排队压缩')!
     await act(() => compact.click())
-    expect(compactConversation).toHaveBeenCalledOnce()
+    expect(compactConversation).toHaveBeenCalledExactlyOnceWith(...(agent === 'pi' ? ['保留测试结论'] : []))
     expect(panel()).toBeNull()
   } finally {
     await act(() => root.unmount())
@@ -571,6 +580,89 @@ it('提问提交期间禁用表单，发送失败后保留答案以便重试', a
   }
 })
 
+it.each(['主对话', '侧边对话'])('%s可以在轮次结束后回答 Codex 异步提问', async (panel) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const initial = useCodex.getState()
+  const initialTargets = useTargets.getState()
+  const targetId = 'local'
+  const agent = 'codex' as const
+  const key = sessionKey(targetId, agent)
+  const parentThreadId = 'main-question'
+  const side = panel === '侧边对话'
+  const threadId = side ? 'side-question' : parentThreadId
+  const chat = { targetId, agent, threadId } as const
+  const transport = new BackendCodexTransport(targetId, agent, { send: vi.fn().mockResolvedValue(undefined), onRecv: () => () => {} })
+  const rpc = new CodexRpc(transport)
+  const send = vi.fn<typeof initial.send>().mockResolvedValue(false)
+  const question = '你看到的是哪一处没对齐？'
+  const choices = ['行内图标和文件名', '输入框和上方缩略图']
+  const note = (method: string, params: object) => ({ method, params: { threadId, turnId: 'turn', ...params } }) as ServerNotification
+  const state = applyNotification(emptyState(), note('turn/completed', { turn: {
+    id: 'turn', status: 'completed', items: [
+      { type: 'reasoning', id: 'reasoning', summary: ['检查范围'] },
+      { type: 'agentMessage', id: 'question', text: [question, ...choices].join('\n\n'),
+        delivery: 'async', questions: [{ title: question, options: choices }] },
+      { type: 'agentMessage', id: 'final', text: '等你选好后继续。' },
+    ],
+  } }))
+  const session = {
+    key, targetId, agent, rpc, transport, state, threadsAwaitingResume: new Set<string>(),
+    opened: true, openedConfig: null, opening: false, openError: null, openFailure: null, agentVersion: null, lastSeq: null,
+  }
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    useCodex.setState({ currentTargetId: targetId, currentAgent: agent, currentThreadId: parentThreadId, currentCwd: null,
+      sessions: { [key]: session }, sideChats: {}, pendingSends: {}, send })
+    const sideKey = currentChatKey(useCodex.getState())
+    if (side) useCodex.setState({ sideChats: { [sideKey]: {
+      ...chat, parentThreadId, cwd: null, open: true, busy: false, expired: false, error: null,
+      draft: '未发送的草稿', firstMessage: '', annotations: [],
+    } } })
+    useTargets.setState({ states: { [targetId]: { id: targetId, state: 'ready' } } })
+    await act(() => root.render(<TooltipProvider>{side ? <SideChat /> : <ChatPanel onConnect={() => {}} onAddTarget={() => {}} />}</TooltipProvider>))
+
+    const options = [...host.querySelectorAll<HTMLButtonElement>('button[role="radio"]')]
+    expect(options.map((option) => option.textContent)).toEqual(choices)
+    const submit = [...host.querySelectorAll('button')].find((button) => button.textContent === '提交回答')!
+    expect(submit.matches(':disabled')).toBe(true)
+    expect(host.textContent).not.toContain('跳过')
+    await act(() => options[0]!.click())
+    await act(() => submit.click())
+    const reply = send.mock.calls[0]![0]
+    expect(parseAsyncQuestionReply(reply)).toEqual([{
+      questionItemId: '["request_user_input_async","question",0]', question, answer: choices[0],
+    }])
+    expect(send).toHaveBeenCalledExactlyOnceWith(reply, { ...chat, sideKey: side ? sideKey : undefined, mode: 'steer' })
+    expect(submit.matches(':disabled')).toBe(false)
+    expect(options[0]!.getAttribute('aria-checked')).toBe('true')
+    if (side) expect(host.querySelector('textarea')?.value).toBe('未发送的草稿')
+
+    const input = [{ type: 'text', text: reply, text_elements: [] }] satisfies UserInput[]
+    await act(() => useCodex.setState({ pendingSends: { [pendingSendKey(chat)]: [{ id: 1, text: reply, input, overrides: {} }] } }))
+    expect(submit.matches(':disabled')).toBe(true)
+    const queue = host.querySelector('[aria-label="发送队列"]')
+    expect(queue?.textContent).toContain(choices[0])
+    expect(queue?.textContent).not.toContain('send_user_message_question_reply')
+
+    await act(() => useCodex.setState({ pendingSends: {}, sessions: { [key]: { ...session, state: applyNotification(state,
+      note('item/completed', { item: { type: 'userMessage', id: 'answer', content: input } })),
+    } } }))
+    expect(host.querySelector('[role="radio"]')).toBeNull()
+    expect(host.querySelector('[data-turn-anchor="answer"]')?.textContent).toContain(choices[0])
+    expect(host.textContent).not.toContain('send_user_message_question_reply')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    rpc.dispose()
+    transport.dispose()
+    useCodex.setState(initial, true)
+    useTargets.setState(initialTargets, true)
+    vi.unstubAllGlobals()
+  }
+})
+
 it.each(['draft', 'running', 'disconnected'] as const)('从主对话快捷标签提交普通文字（%s）', async (initialMode) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
@@ -1045,6 +1137,7 @@ it.each(['paste', 'drop', 'picker'])('图片占位可以预览且随附件单独
 
     const token = host.querySelector<HTMLElement>('[role="button"][aria-label="预览 image.png"]')!
     expect(token.querySelector('svg.lucide-image.qn-reference-icon')).not.toBeNull()
+    expect(token.querySelector<HTMLElement>('[data-label]')?.dataset.label).toBe('image.png')
     await act(() => area.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })))
     const initialText = area.value
     const input = (value: string, isComposing: boolean) => act(() => {

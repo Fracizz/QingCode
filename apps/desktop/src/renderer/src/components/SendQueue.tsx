@@ -1,7 +1,7 @@
 import type { UserInput } from '@qn/codex-client'
 import { CornerDownRight, FileText, GitBranch, Image as ImageIcon, ListEnd, ListStart, MessageSquarePlus, MoreHorizontal, PanelRightOpen, Pencil, Wand2, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { AGENT_CAPABILITIES, COMPACT_COMMAND, formatQueuedMessageText, isSlashInput, splitUserText, t, translateMessage, turnSteerBlock } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, COMPACT_COMMAND, formatAsyncQuestionReplies, formatQueuedMessageText, isSlashInput, parseAsyncQuestionReply, splitUserText, t, translateMessage, turnSteerBlock } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
 import { isAbsolutePath, joinPath } from '../features/files/fileLinks'
 import { openFile } from '../features/workspace/openers'
@@ -41,13 +41,14 @@ function attachmentPreviews(input: readonly UserInput[], imageNames: readonly st
   })
 }
 
-function QueueMessageContent({ text, input, targetId, cwd, compact }: {
-  text: string; input: UserInput[]; targetId: string; cwd: string | null; compact?: boolean
+function QueueMessageContent({ text, input, targetId, cwd, compact, compactInstructions }: {
+  text: string; input: UserInput[]; targetId: string; cwd: string | null; compact?: boolean; compactInstructions?: string
 }) {
   if (compact) {
     return (
-      <div className="flex min-w-0 flex-1 items-center">
+      <div className="flex min-w-0 flex-1 items-center gap-2">
         <code className="qn-inline-code">{COMPACT_COMMAND}</code>
+        {compactInstructions && <span className="truncate text-qn-muted" data-qn-tip={compactInstructions}>{compactInstructions}</span>}
       </div>
     )
   }
@@ -173,13 +174,15 @@ export function SendQueue({
         {!!pending?.length && <ul className="qn-scroll mt-1 max-h-32 space-y-0.5 overflow-auto">
           {pending.map((item) => {
             const editing = editingId === item.id
+            const replies = parseAsyncQuestionReply(item.text)
             const showItemSteer = showSteer && !editing && !item.sending && !item.compact
             const steerBlocked = showItemSteer && isSlashInput(agent, item.input)
               ? t('技能或斜杠命令需在新一轮发送') : turnSteerHint
             return (
               <li key={item.id} aria-current={editing || undefined} className={`rounded-md px-2 ${editing ? 'bg-qn-accent/10' : 'bg-qn-bg'}`}>
                 <div className="flex min-h-7 items-center gap-1.5">
-                  <QueueMessageContent text={item.text} input={item.input} targetId={chat.targetId} cwd={cwd} compact={item.compact} />
+                  <QueueMessageContent text={replies ? formatAsyncQuestionReplies(replies) : item.text}
+                    input={item.input} targetId={chat.targetId} cwd={cwd} compact={item.compact} compactInstructions={item.compactInstructions} />
                   {editing && <span className="shrink-0 font-medium text-qn-text">{t('编辑中')}</span>}
                   {item.sending && <span role="status" className="shrink-0 text-qn-muted">{t('发送中…')}</span>}
                   {!editing && item.error && (
@@ -207,7 +210,7 @@ export function SendQueue({
                       <CornerDownRight size={12} aria-hidden />{t('引导')}
                     </button>
                   )}
-                  {!editing && !item.sending && !item.compact && running && (
+                  {!editing && !item.sending && !item.compact && !replies && running && (
                     <button
                       type="button"
                       className="inline-flex shrink-0 items-center gap-0.5 rounded px-1 text-qn-accent hover:underline"
@@ -217,7 +220,7 @@ export function SendQueue({
                       <ListStart size={12} aria-hidden />{t('插入')}
                     </button>
                   )}
-                  {!editing && !item.sending && !item.compact && (
+                  {!editing && !item.sending && !item.compact && !replies && (
                     <Menu>
                       <MenuTrigger asChild>
                         <IconButton label={t('更多操作')} size="sm" ref={(button) => {

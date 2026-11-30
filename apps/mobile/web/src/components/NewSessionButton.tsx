@@ -1,4 +1,4 @@
-import { t, translateMessage } from '@qn/codex-client'
+import { sessionAccessOptions, t, translateMessage, type AgentPreset } from '@qn/codex-client'
 import { ChevronRight, Plus, type LucideIcon } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { agentLabel, sessionKey } from '../agents'
@@ -89,27 +89,45 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
   const targetError = useApp((s) => s.targetErrors[targetId])
   const requestConnect = useApp((s) => s.requestConnect)
   const [creating, setCreating] = useState(false)
+  const [pendingPreset, setPendingPreset] = useState<AgentPreset>()
   const [error, setError] = useState<string>()
   const creatingRef = useRef(false)
   const agents = targetAgents({ agentSettings: settings }, targetId)
   const preferred = defaultAgentFor({ agentSettings: settings, sessions }, targetId)
   const connecting = targetState === 'connecting' || targetState === 'deploying'
   const needsTarget = targetState === 'idle' || targetState === 'error'
+  const presets = settings?.agentPresets?.[targetId] ?? []
+  const warning = pendingPreset && sessionAccessOptions(pendingPreset.agent).find((option) => option.mode === pendingPreset.accessMode)?.warning
 
-  async function create(agent: AgentKind) {
+  async function create(agent: AgentKind, preset?: AgentPreset) {
     const app = useApp.getState()
     if (creatingRef.current || !app.activeId) return
     creatingRef.current = true
     setCreating(true)
     setError(undefined)
     try {
-      if (await app.newThread(agent, workspaceProject(project, app.activeId))) onCreated()
+      const workspace = workspaceProject(project, app.activeId)
+      if (await (preset ? app.newThread(agent, workspace, preset) : app.newThread(agent, workspace))) onCreated()
       else setError(useApp.getState().error ?? t('无法新建对话，请重试。'))
     } finally {
       creatingRef.current = false
       setCreating(false)
     }
   }
+
+  if (pendingPreset && warning) return (
+    <Dialog title={t('应用预设 {name}？', { name: pendingPreset.name })} onClose={() => setPendingPreset(undefined)}>
+      <p className="text-sm text-qn-text">{warning}</p>
+      <p className="mt-1 text-sm text-qn-muted">{t('仅应用于当前对话。')}</p>
+      <div className="mt-3 flex justify-end gap-2">
+        <Button onClick={() => setPendingPreset(undefined)}>{t('取消')}</Button>
+        <Button variant="primary" onClick={() => {
+          setPendingPreset(undefined)
+          void create(pendingPreset.agent, pendingPreset)
+        }}>{t('启用')}</Button>
+      </div>
+    </Dialog>
+  )
 
   return (
     <Dialog title={t('新建对话')} onClose={() => { if (!creatingRef.current) onClose() }}>
@@ -142,6 +160,27 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
           )
         })}
       </div>
+      {presets.length > 0 && <div className="mt-3">
+        <h3 className="mb-1 text-sm text-qn-muted">{t('对话预设')}</h3>
+        <div className="qn-list-group">
+          {presets.map((preset) => {
+            const locked = preset.accessMode !== 'default' && project.trusted !== true
+            const unavailable = !agents.includes(preset.agent) || !!sessions[sessionKey(targetId, preset.agent)]?.openError
+            return <button key={preset.id} type="button" className="qn-row qn-list-row w-full text-left"
+              disabled={locked || unavailable || !connected || connecting || needsTarget || creating} onClick={() => {
+                if (sessionAccessOptions(preset.agent).find((option) => option.mode === preset.accessMode)?.warning) setPendingPreset(preset)
+                else void create(preset.agent, preset)
+              }}>
+              <span className="qn-row-copy">
+                <span className="qn-list-primary">{preset.name}</span>
+                <span className="qn-subtitle block">{locked ? t('请先信任项目再应用此预设') : [agentLabel(preset.agent), preset.model, preset.effort,
+                  sessionAccessOptions(preset.agent).find((option) => option.mode === preset.accessMode)?.label].filter(Boolean).join(' · ')}</span>
+              </span>
+              <ChevronRight size={16} className="shrink-0 text-qn-dim" aria-hidden />
+            </button>
+          })}
+        </div>
+      </div>}
     </Dialog>
   )
 }

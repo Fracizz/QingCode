@@ -426,6 +426,15 @@ describe('手机网关纯逻辑', () => {
     } })).toEqual({ id: 'c1', result: { account: { type: 'chatgpt', planType: 'pro' } } })
   })
 
+  it('只向 pi 转发手机压缩重点', () => {
+    const body = { params: { targetId: 'local', agent: 'pi', msg: { id: 'compact', method: 'thread/compact/start',
+      params: { threadId: 't', instructions: '保留测试结论', unknown: 'discard' } } } }
+    expect(checkRpcWhitelist('codex.send', body.params).ok).toBe(true)
+    expect(forwardRpcParams(body, 'codex.send')).toMatchObject({ msg: { params: { threadId: 't', instructions: '保留测试结论' } } })
+    expect(forwardRpcParams(body, 'codex.send')).not.toMatchObject({ msg: { params: { unknown: 'discard' } } })
+    expect(checkRpcWhitelist('codex.send', { ...body.params, agent: 'codex' })).toMatchObject({ ok: false, code: 'invalid_params' })
+  })
+
   it('mobile.agents 只返回启用状态与默认 Agent，不含路径与配置目录', () => {
     const result = mobileAgentsFromSettings(APP_SETTINGS)
     expect(result).toEqual({

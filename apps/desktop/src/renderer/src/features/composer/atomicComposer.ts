@@ -5,8 +5,8 @@ import { useLayoutEffect, useRef, type RefObject } from 'react'
 
 /** 文档保留发送用的原文，引用节点只负责显示；点击交给当前草稿的附件/技能操作。 */
 class ReferenceWidget extends WidgetType {
-  constructor(readonly source: HTMLElement, readonly signature: string) { super() }
-  override eq(other: ReferenceWidget) { return this.source === other.source && this.signature === other.signature }
+  constructor(readonly source: HTMLElement, readonly label: string, readonly signature: string) { super() }
+  override eq(other: ReferenceWidget) { return this.source === other.source && this.label === other.label && this.signature === other.signature }
   toDOM() {
     const el = document.createElement('span')
     el.className = this.source.classList.contains('qn-composer-skill-reference') ? 'qn-user-skill' : 'qn-user-attachment'
@@ -17,7 +17,7 @@ class ReferenceWidget extends WidgetType {
     }
     const icon = this.source.querySelector('svg')
     if (icon) el.append(icon.cloneNode(true))
-    el.append(this.source.dataset.inlineCode ?? '')
+    el.append(this.label)
     if (this.source.getAttribute('role') === 'button') {
       el.addEventListener('click', () => this.source.click())
       el.addEventListener('keydown', (event) => {
@@ -56,7 +56,8 @@ function readReferences(source: HTMLElement | null) {
     const token = part.dataset.inlineCode
     const end = offset + (part.textContent?.length ?? 0)
     if (token && end > offset) {
-      const widget = new ReferenceWidget(part, [token, part.getAttribute('role'), part.getAttribute('aria-label'),
+      const label = part.querySelector<HTMLElement>('[data-label]')?.dataset.label ?? token
+      const widget = new ReferenceWidget(part, label, [token, part.getAttribute('role'), part.getAttribute('aria-label'),
         part.getAttribute('data-qn-tip'), part.querySelector('svg')?.getAttribute('class')].join('\n'))
       ranges.push(Decoration.replace({ widget }).range(offset, end))
     }

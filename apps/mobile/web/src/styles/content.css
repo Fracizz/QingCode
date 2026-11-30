@@ -162,6 +162,16 @@
   border-radius: 4px;
 }
 
+.qn-subagent-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* 滚动区向外多留 8px，避免悬浮滚动条盖住状态标签和记录按钮。 */
+  margin-inline-end: -8px;
+  padding-inline-end: 8px;
+}
+
 /* 看图区：直接铺在页面底色上，不套舞台框；图片靠圆角和柔和投影与界面分开。 */
 .qn-image-stage {
   display: flex;

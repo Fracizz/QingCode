@@ -12,6 +12,8 @@ import {
 } from '@qn/codex-client'
 import { Check, MessageCircleQuestion } from 'lucide-react'
 import { useState } from 'react'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import { twoColumnOptions } from '../userInputLayout'
 import { Badge, Button, Card } from './ui'
 
@@ -73,24 +75,37 @@ export function UserInputCard({ approval, submitting, offline, onSubmit, allowSk
                 {question.optional && <span className="ml-1 whitespace-nowrap text-xs text-qn-muted">{t('（选填）')}</span>}
               </legend>
               {question.options.length > 0 && (
-                <div className={twoColumnOptions(question.options) ? 'grid grid-cols-2 gap-1.5' : 'flex flex-col gap-1.5'}
+                <div className={question.options.some((option) => option.preview) || !twoColumnOptions(question.options)
+                  ? 'flex flex-col gap-1.5' : 'grid grid-cols-2 gap-1.5'}
                   role={question.multiSelect ? 'group' : 'radiogroup'}>
                   {question.options.map((option) => {
                     const selected = draft.picked.includes(option.label)
+                    const label = question.localizedOptions ? translateMessage(option.label) : option.label
                     return (
-                      <button
-                        key={option.label}
-                        type="button"
-                        role={question.multiSelect ? 'checkbox' : 'radio'}
-                        aria-checked={selected}
-                        onClick={() => update(question, (value) => pickUserInputOption(question, value, option.label))}
-                        className="qn-choice"
-                      >
-                        {selected && <Check size={14} strokeWidth={2.25} className="qn-choice-check" aria-hidden />}
-                        <div className="text-compact break-words">{question.localizedOptions ? translateMessage(option.label) : option.label}</div>
-                        {/* 说明始终显示全文：选中时再展开会让卡片高度跳动。 */}
-                        {option.description && <div className="text-xs text-qn-muted break-words">{option.description}</div>}
-                      </button>
+                      <div key={option.label}>
+                        <button
+                          type="button"
+                          role={question.multiSelect ? 'checkbox' : 'radio'}
+                          aria-checked={selected}
+                          onClick={() => update(question, (value) => pickUserInputOption(question, value, option.label))}
+                          className="qn-choice w-full"
+                        >
+                          {selected && <Check size={14} strokeWidth={2.25} className="qn-choice-check" aria-hidden />}
+                          <div className="text-compact break-words">{label}</div>
+                          {/* 说明始终显示全文：选中时再展开会让卡片高度跳动。 */}
+                          {option.description && <div className="text-xs text-qn-muted break-words">{option.description}</div>}
+                        </button>
+                        {option.preview && (
+                          <details className="qn-details px-2 py-1.5 text-xs">
+                            <summary aria-label={t('预览选项 {option}', { option: label })} className="text-qn-muted">{t('预览')}</summary>
+                            <div className="qn-markdown qn-scroll mt-1.5 max-h-40 overflow-auto wrap-anywhere">
+                              <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={['img', 'a']} unwrapDisallowed>
+                                {option.preview}
+                              </ReactMarkdown>
+                            </div>
+                          </details>
+                        )}
+                      </div>
                     )
                   })}
                 </div>

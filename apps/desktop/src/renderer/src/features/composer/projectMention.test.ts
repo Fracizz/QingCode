@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { addProjectFileReference, addProjectMention, addProjectTerminalQuote, receiveProjectMentions } from './projectMention'
+import { addProjectFileReference, addProjectMention, addProjectTerminalQuote, prepareProjectDiffAnnotation, receiveProjectMentions } from './projectMention'
 
 it('只向同一目标、同一项目的活动输入框添加路径', () => {
   const receive = vi.fn()
@@ -59,4 +59,30 @@ it('行引用只发送给同一个项目，路径和行范围原样交给对话'
     close()
   }
   expect(addProjectFileReference('ssh', '/D:/Work/repo', reference)).toBe(false)
+})
+
+it('差异批注只写入打开时绑定的草稿，输入框重渲染后仍可确认', () => {
+  const mention = vi.fn()
+  const initial = vi.fn()
+  const current = vi.fn()
+  const other = vi.fn()
+  const code = 'src/demo.ts#L8-L9\ncode'
+  const close = receiveProjectMentions('ssh', '/repo', { mention, quote: initial, quoteKey: 'draft:a' })
+  try {
+    expect(prepareProjectDiffAnnotation('local', '/repo', 'draft:a', code)).toBeNull()
+    expect(prepareProjectDiffAnnotation('ssh', '/nested', 'draft:a', code)).toBeNull()
+    const submit = prepareProjectDiffAnnotation('ssh', '/repo', 'draft:a', code)!
+    const closeOther = receiveProjectMentions('ssh', '/repo', { mention, quote: other, quoteKey: 'draft:b' })
+    expect(submit('调整命名')).toBe(false)
+    expect(other).not.toHaveBeenCalled()
+    closeOther()
+    const closeCurrent = receiveProjectMentions('ssh', '/repo', { mention, quote: current, quoteKey: 'draft:a' })
+    expect(submit('调整命名')).toBe(true)
+    expect(current).toHaveBeenCalledExactlyOnceWith(code, '调整命名')
+    expect(initial).not.toHaveBeenCalled()
+    closeCurrent()
+    expect(submit('调整命名')).toBe(false)
+  } finally {
+    close()
+  }
 })

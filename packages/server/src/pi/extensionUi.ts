@@ -3,6 +3,19 @@
  * 只负责把问题交给用户、把用户的回答带回去；跳过或回答无效一律按 cancelled 返回，不代答。
  */
 import { asRecord, scalarText, type Json } from '../agentV2'
+import { redact } from '../log'
+
+/** 扩展通知可能包含 OAuth 回跳地址。只保留 URL 的公开部分，并脱敏其它常见凭据。 */
+export function piNoticeText(value: unknown): string {
+  return redact(scalarText(value).replace(/https?:\/\/[^\s<>"'`]+/gi, (url) => {
+    try {
+      const parsed = new URL(url)
+      return parsed.origin + parsed.pathname
+    } catch {
+      return '[redacted]'
+    }
+  })).trim().slice(0, 8192)
+}
 
 export type PiDialogMethod = 'select' | 'confirm' | 'input' | 'editor'
 

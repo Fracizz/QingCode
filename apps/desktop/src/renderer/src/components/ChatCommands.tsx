@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from 'react'
 import { X } from 'lucide-react'
 import {
-  AGENT_CAPABILITIES, chatCommandsForAgent, chatCommandUnavailable, claudeQuotaBlocked, codexQuotaBlocked,
+  AGENT_CAPABILITIES, COMPACT_INSTRUCTIONS_LIMIT, chatCommandsForAgent, chatCommandUnavailable, claudeQuotaBlocked, codexQuotaBlocked,
   mergeSlashCommands, t, translateMessage, type ChatCommandId, type CodexRpcLike, type ItemView, type ThreadView,
 } from '@qn/codex-client'
 import type { AgentKind, Project } from '../../../shared/backendApi'
@@ -18,8 +18,10 @@ import { useCwdUntrusted } from '../store/projectTrust'
 import { useRateLimits } from '../store/rateLimits'
 import { useSkills } from '../store/skills'
 import { useThreadPrefs } from '../store/threadPrefs'
+import { useTargets } from '../store/targets'
 import { useUi } from '../store/ui'
 import { ContextUsageDetails } from './ContextUsageDetails'
+import { CodexThreadActions } from './CodexThreadActions'
 import { ContextRing } from './ModelPicker'
 import { PopoverAnchor, PopoverClose, PopoverContent, PopoverRoot, PopoverTrigger } from './primitives'
 import { RateLimitDetails } from './RateLimitBadge'
@@ -56,6 +58,8 @@ export function useChatCommands({
   const refreshThreads = useCodex((s) => s.refreshThreads)
   const draftRevision = useCodex((s) => s.access.draftRevision)
   const accessSupported = useCodex((s) => !!sessionId && s.sessions[sessionId]?.openedConfig?.accessModes === true)
+  const rpc = useCodex((s) => sessionId ? s.sessions[sessionId]?.rpc : undefined)
+  const targetReady = useTargets((state) => !!currentTargetId && state.states[currentTargetId]?.state === 'ready')
   const untrusted = useCwdUntrusted(currentTargetId, currentCwd)
   const [commandDialog, setCommandDialog] = useState<{ key: string; id: ChatCommandId } | null>(null)
   const [commandFeedback, setCommandFeedback] = useState<{ key: string; message: string } | null>(null)
@@ -99,12 +103,17 @@ export function useChatCommands({
     : !accessSupported ? t('目标服务暂不支持当前访问模式，请升级目标服务后重试')
     : sending || compacting || openingThread ? t('请先等待当前操作结束') : null
   const localCommands = chatCommandsForAgent(currentAgent)
+  const threadActionBlocked = !opened || !targetReady || !rpc ? t('请先连接当前 Agent')
+    : !view || openingThread ? t('请先打开对话') : null
+  const reviewBlocked = untrusted ? t('项目未信任') : quotaBlocked ? t('当前额度已用完')
+    : queued || hasApprovals ? t('请先等待当前操作结束') : null
   const commandReason = (id: ChatCommandId) => {
     if (id === 'model' && !opened) return t('请先连接当前 Agent')
     if (id === 'diff' && !currentCwd) return t('请先选择项目')
     return chatCommandUnavailable(id, {
       agent: currentAgent, thread: !!currentThreadId, running,
       busy: sending || compacting || !!openingThread || commandPending, compactBlocked, hasReply: !!latestReply, planBlocked,
+      threadActionBlocked, reviewBlocked,
     })
   }
   const slashItems: SlashItem[] = [
@@ -158,13 +167,15 @@ export function useChatCommands({
       case 'copy':
         if (latestReply?.kind === 'agent') void copyText(latestReply.text).then((ok) => showCommandMessage(ok ? t('已复制最近一条回复') : t('复制失败')))
         return
-      // 压缩不再二次确认，命令与用量面板里的按钮都直接开始。
-      case 'compact': void confirmCommand('compact'); return
+      case 'compact':
+        if (AGENT_CAPABILITIES[currentAgent].compactInstructions && view?.compactInstructions) showCommand('context')
+        else void confirmCommand('compact')
+        return
     }
     showCommand(id)
   }
 
-  async function confirmCommand(id: 'rename' | 'archive' | 'fork' | 'compact') {
+  async function confirmCommand(id: 'rename' | 'archive' | 'fork' | 'compact', instructions?: string) {
     if (!currentTargetId || !currentThreadId || commandReason(id)) return
     const name = commandName.trim()
     if (id === 'rename' && !name) return
@@ -172,8 +183,10 @@ export function useChatCommands({
     setCommandPending(true)
     if (id === 'compact') closeCommand()
     try {
-      if (id === 'compact') await state.compactConversation()
-      else {
+      if (id === 'compact') {
+        if (instructions?.trim()) await state.compactConversation(instructions)
+        else await state.compactConversation()
+      } else {
         let ok: boolean
         if (id === 'archive') ok = await state.archiveThread(currentThreadId, currentAgent)
         else if (id === 'fork') ok = await state.forkThread(currentThreadId, currentAgent)
@@ -190,9 +203,14 @@ export function useChatCommands({
     }
   }
 
+  const threadAction = (activeCommand === 'goal' || activeCommand === 'review') && rpc && currentThreadId ? {
+    action: activeCommand, rpc, threadId: currentThreadId, offline: !targetReady || !opened, untrusted,
+    reviewBlocked: commandReason('review'),
+    onClose: () => setCommandDialog((current) => current?.key === draftKey && current.id === activeCommand ? null : current),
+  } : undefined
   return {
     activeCommand, commandMessage, commandName, commandPending, setCommandName, compactBlocked, compactWillQueue,
-    commandReason, slashItems, closeCommand, showCommand, runCommand, confirmCommand, refreshCommands, threads,
+    commandReason, slashItems, closeCommand, showCommand, runCommand, confirmCommand, refreshCommands, threads, threadAction,
   }
 }
 
@@ -204,8 +222,11 @@ export function ChatContextUsage({ commands, currentAgent, currentThreadId, comp
   view?: ThreadView
 }) {
   const titleId = useId()
+  const [instructions, setInstructions] = useState('')
   const { activeCommand, showCommand, closeCommand, compactBlocked, compactWillQueue, confirmCommand } = commands
   const open = activeCommand === 'context'
+  const supportsInstructions = AGENT_CAPABILITIES[currentAgent].compactInstructions && view?.compactInstructions
+  useEffect(() => { if (!open) setInstructions('') }, [open, currentThreadId])
   return (
     <PopoverRoot open={open} onOpenChange={(value) => value ? showCommand('context') : closeCommand()}>
       {currentThreadId ? (
@@ -231,13 +252,20 @@ export function ChatContextUsage({ commands, currentAgent, currentThreadId, comp
           <ContextUsageDetails thread={view} agent={currentAgent} />
         </div>
         {currentThreadId && (
-          <div className="flex shrink-0 items-center justify-between gap-2.5 border-t border-qn-border px-3 py-2">
-            <p className="min-w-0 text-ui-xs leading-4 text-qn-muted">{compactBlocked ?? (compactWillQueue ? t('当前一轮和已排队的内容处理完后开始压缩。')
-              : t('压缩会总结较早的对话，让后续回复使用更短的上下文。账号已用额度不会恢复。'))}</p>
-            <button type="button" className="qn-button shrink-0 px-2.5 py-1 text-ui-sm" disabled={!!compactBlocked}
-              onClick={() => void confirmCommand('compact')}>
-              {compacting ? t('正在压缩对话…') : compactWillQueue ? t('排队压缩') : t('压缩对话')}
-            </button>
+          <div className="shrink-0 border-t border-qn-border px-3 py-2">
+            {supportsInstructions && <label className="mb-2 block text-ui-xs text-qn-muted">
+              {t('压缩时保留的重点（选填）')}
+              <textarea rows={2} className="qn-input mt-1 w-full resize-y" value={instructions} maxLength={COMPACT_INSTRUCTIONS_LIMIT}
+                disabled={!!compactBlocked} onChange={(event) => setInstructions(event.target.value)} />
+            </label>}
+            <div className="flex items-center justify-between gap-2.5">
+              <p className="min-w-0 text-ui-xs leading-4 text-qn-muted">{compactBlocked ?? (compactWillQueue ? t('当前一轮和已排队的内容处理完后开始压缩。')
+                : t('压缩会总结较早的对话，让后续回复使用更短的上下文。账号已用额度不会恢复。'))}</p>
+              <button type="button" className="qn-button shrink-0 px-2.5 py-1 text-ui-sm" disabled={!!compactBlocked}
+                onClick={() => void confirmCommand('compact', supportsInstructions ? instructions : undefined)}>
+                {compacting ? t('正在压缩对话…') : compactWillQueue ? t('排队压缩') : t('压缩对话')}
+              </button>
+            </div>
           </div>
         )}
       </PopoverContent>
@@ -255,6 +283,7 @@ export function ChatCommandDialogs({ commands, currentTargetId, currentAgent, ac
     commandName, commandMessage, commandPending, setCommandName } = commands
   return (
     <>
+      {commands.threadAction && <CodexThreadActions {...commands.threadAction} />}
       {activeCommand === 'help' && <Modal title={t('对话命令')} onClose={closeCommand}>
         <ul className="space-y-2">{chatCommandsForAgent(currentAgent).map(({ id, name, description }) => (
           <li key={name}><span className="font-medium">/{name}</span> <span className="text-qn-muted">{commandReason(id) ?? description}</span></li>

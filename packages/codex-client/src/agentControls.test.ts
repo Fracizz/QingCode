@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
-  backgroundTaskTypeLabel, listBackgroundTasks, listMcpStatus, listSlashCommands, mergeSlashCommands, parseBackgroundTasks,
+  backgroundTaskProgressLabel, backgroundTaskRows, backgroundTaskTypeLabel, listBackgroundTasks, listMcpStatus, listSlashCommands, mergeSlashCommands, parseBackgroundTasks,
   rewindFiles, stopBackgroundTask, supportsMcpStatus,
 } from './agentControls'
 import type { CodexRpcLike } from './api'
@@ -54,6 +54,17 @@ it('MCP 状态保留旧版 Claude 的工具数，并用固定状态表示 Codex 
 })
 
 describe('后台任务', () => {
+  it('后台任务先展示父任务，再展示子任务，并保留缺少父项的旧数据', () => {
+    const child = { id: 'test', parentTaskId: task.id, type: 'local_bash', description: '测试',
+      progress: { summary: '正在验证', lastTool: 'Bash', toolCalls: 2 } }
+    const orphan = { id: 'orphan', parentTaskId: 'removed', type: 'local_bash', description: '上报' }
+    const tasks = parseBackgroundTasks([child, orphan, task])
+    expect(backgroundTaskRows(tasks)).toEqual([
+      { task: orphan, depth: 0 }, { task, depth: 0 }, { task: child, depth: 1 },
+    ])
+    expect(backgroundTaskProgressLabel(tasks[0]!)).toBe('正在验证')
+  })
+
   it('解析时丢弃缺少 ID 的条目', () => {
     expect(parseBackgroundTasks([task, { type: 'x' }, null])).toEqual([task])
     expect(parseBackgroundTasks(undefined)).toEqual([])

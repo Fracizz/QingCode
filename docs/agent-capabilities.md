@@ -49,8 +49,11 @@
 | 轮次外运行 | ✓ | ✓ | ✓ | Claude 自行续跑、pi 扩展触发或队列续跑显示为独立轮次 |
 | 审批 | ✓ | ✓ | — | pi 不经审批直接执行工具，界面如实标注 |
 | Agent 提问 | ✓ | ✓ | ✓ | pi：扩展对话框 `select` / `confirm` / `input` / `editor` |
+| 异步提问 | — | ✓ | — | 按消息里的结构化问题展示，轮次结束后仍可向原对话发送答案 |
+| 会话目标与原生评审 | — | ✓ | — | Codex 的稳定 `thread/goal/*` 和 `review/start`。临时侧聊支持评审，目标需要持久会话 |
 | MCP elicitation | ✓ | ✓ | — | 表单转问答卡片；无字段与网址请求只有允许、拒绝 |
-| MCP 状态（仅桌面） | ◐ | ✓ | — | 桌面主聊和侧聊按目标 daemon 的能力读取当前对话，可手动刷新并展开可见工具。Codex 用 `mcpServerStatus/list`，可显示来源插件；Claude 用已启动 query 的 `mcpServerStatus()` |
+| MCP 状态 | ◐ | ✓ | ◐ | 桌面主聊、侧聊和手机可查看 Codex、Claude 当前对话的服务和工具。Codex 用 `mcpServerStatus/list`，Claude 用已启动 query 的 `mcpServerStatus()`。pi 原生命令和扩展通知在时间线显示 |
+| MCP 单服务操作 | ✓ | — | — | Claude 空闲会话在桌面显式重连或启停，操作范围为该会话 |
 | MCP 重新加载（仅桌面） | ✗ | ◐ | — | 支持的本机或 SSH 目标由用户确认后重新加载已运行 Codex 进程的 MCP 配置。Claude 和 Codex 的配置与认证均由目标上的官方程序处理 |
 | 已安装的 Agent 插件（仅桌面） | — | ◐ | — | 用户在设置主动读取时，通过 `plugin/installed` 查询已运行 Codex 的插件名、有效启用状态、版本和来源 |
 | 访问模式 | ✓ | ✓ | — | 请求批准、替我批准、完全访问 |
@@ -61,8 +64,9 @@
 | 原生斜杠命令列表 | ✓ | ◐ | ✓ | Claude、pi 读运行中会话的命令并入本地命令表；Codex 只有本地命令表 |
 | 下一条提示词建议 | ✓ | ✗ | ◐ | Claude 用 SDK 的 [`promptSuggestions`](https://code.claude.com/docs/en/agent-sdk/typescript#sdkpromptsuggestionmessage)。Codex CLI 0.172.0 的 [`thread/prediction/request`](https://github.com/openai/codex/blob/main/codex-rs/app-server-protocol/src/protocol/common.rs) 仍是实验接口，暂未接入。pi 接收用户已启用扩展通过公开 RPC 发来的建议，[配置说明](../packages/server/src/pi/README.md#提示词建议)。已接入的建议可在桌面和手机填入空草稿。 |
 | 子代理 | ✓ | ✓ | ✗ | Claude 内部工具归到子代理卡片；daemon 重启后历史不含这些活动 |
-| 后台任务 | ✓ | ✗ | ✗ | Claude：列表与逐个停止，运行期间保留会话进程；Codex 对应接口是实验性的 |
-| 手动压缩 | ✓ | ✓ | ✓ | |
+| 后台任务 | ✓ | ✗ | ✗ | Claude：根据 SDK 事件显示父子关系、进度及逐个停止，运行期间保留会话进程；Codex 对应接口是实验性的 |
+| 手动压缩 | ✓ | ✓ | ✓ | pi 可填写压缩时保留的重点 |
+| 会话累计用量 | ◐ | ✓ | ✓ | pi 从 `get_session_stats` 展示输入、输出、缓存及估算费用。账户额度另计 |
 | 上下文占用 | ◐ | ✓ | ✓ | Claude 为估算；pi 在轮次结束后读 `get_session_stats` |
 | 额度 | ◐ | ✓ | — | 只用官方接口，见适配规范 §4 |
 

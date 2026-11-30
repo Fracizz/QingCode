@@ -23,7 +23,9 @@ export function syncComposerMirror(
       const singleLine = rects.length === 1
       const text = part.firstChild
       const wrappedAttachment = rects.length > 1 && label.firstElementChild && text?.nodeType === 3
-      let visibleText = part.dataset.inlineCode
+      const token = part.dataset.inlineCode
+      const attachment = part.classList.contains('qn-composer-attachment-reference')
+      let visibleText = attachment ? token.slice(1, -1) : token
       if (wrappedAttachment && text) {
         // 找到原生输入框首行的断点，让图标与首行文字共用原有宽度。
         const range = part.ownerDocument.createRange()
@@ -36,7 +38,7 @@ export function syncComposerMirror(
           if (range.getClientRects().length <= 1) low = mid
           else high = mid - 1
         }
-        visibleText = visibleText.slice(0, low)
+        visibleText = visibleText.slice(0, attachment ? Math.max(0, low - 1) : low)
       }
       label.dataset.label = visibleText
       const labelWidth = label.offsetWidth

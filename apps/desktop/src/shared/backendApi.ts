@@ -1,4 +1,4 @@
-import type { AgentKind, GlobalAccessModes, HiddenModels } from '@qn/codex-client'
+import type { AgentKind, AgentPresets, GlobalAccessModes, HiddenModels } from '@qn/codex-client'
 import type { RgPluginInfo, RgPluginPlatform, RgPluginStatus, TargetListState, TargetStateEvent } from '@qn/protocol'
 import type { FontFamilyKey } from './fontFamilies'
 import type { FontSizeKey } from './fontSizes'
@@ -228,6 +228,7 @@ export type AppSettings = {
   agents: Record<string, Partial<Record<SettingsAgentKind, AgentPrefs>>>
   /** 每个目标独立保存新会话的默认 Agent，缺省时自动选择。 */
   defaultAgents: DefaultAgents
+  agentPresets?: AgentPresets
 }
 export type AppSettingsPatch = {
   general?: Omit<Partial<AppSettings['general']>, 'globalAccessModes'> & {
@@ -236,6 +237,8 @@ export type AppSettingsPatch = {
   agents?: Record<string, Partial<Record<SettingsAgentKind, Partial<AgentPrefs>>>>
   /** null 清除该目标的默认项。 */
   defaultAgents?: Partial<Record<string, SettingsAgentKind | null>>
+  /** 按目标替换该目标的预设，空数组表示清除。 */
+  agentPresets?: AgentPresets
 }
 export type AppInfo = { name: string; version: string }
 

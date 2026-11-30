@@ -46,6 +46,7 @@ export function Composer({
   toolsDisabled = false,
   annotationCount = 0,
   onProjectQuote,
+  projectQuoteKey,
   onQueuedEditFileReference,
   compact = false,
   compacting = false,
@@ -85,7 +86,8 @@ export function Composer({
   toolsDisabled?: boolean
   capabilities?: { approvals?: boolean; rateLimits?: boolean } | null
   annotationCount?: number
-  onProjectQuote?: (quote: string) => void
+  onProjectQuote?: (quote: string, comment?: string) => void
+  projectQuoteKey?: string
   onQueuedEditFileReference?: (reference: string) => void
   compact?: boolean
   contentWidthClassName?: string
@@ -134,7 +136,7 @@ export function Composer({
     activateShortcut, addFilesAtCaret, textareaHandlers, submit,
   } = useComposerEditor({
     value, onChange, onSend, agent, running, sending, compacting, compactionStarting, steerBlocked, disabled, compact,
-    targetId, root, inPlanMode: accessMode === 'plan', annotationCount, onProjectQuote, onQueuedEditFileReference, fontSize, fontFamily,
+    targetId, root, inPlanMode: accessMode === 'plan', annotationCount, onProjectQuote, projectQuoteKey, onQueuedEditFileReference, fontSize, fontFamily,
     attach, slash, shortcuts, promptSuggestion, suggestionBoundaryRef, queuedEdit,
   })
   const editorHost = useAtomicComposer(areaRef, mirrorRef, syncCaret)
@@ -257,7 +259,7 @@ export function Composer({
                   const open = skill?.path && targetId ? () => openFile({ targetId, path: skill.path })
                     : image ? () => imagePreviewTriggers.current.get(part)?.click() : item ? fileAction(item) : undefined
                   const Icon = image ? ImageIcon : FileText
-                  const label = <>{part}<i aria-hidden><span data-label={part}>{item && <Icon className="qn-reference-icon" />}</span></i></>
+                  const label = <>{part}<i aria-hidden><span data-label={item ? part.slice(1, -1) : part}>{item && <Icon className="qn-reference-icon" />}</span></i></>
                   const className = kind === 'skill' ? 'qn-composer-skill-reference' : 'qn-composer-attachment-reference'
                   if (!open) return <span key={index} aria-hidden="true" className={className} data-inline-code={part}>{label}</span>
                   return <span

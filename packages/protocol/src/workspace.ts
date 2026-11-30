@@ -152,6 +152,8 @@ export type GitCommit = {
   subject: string
 }
 
+export type ManagedGitWorktree = { id: string; root: string; cwd: string; branch: string; projectCwd?: string }
+
 export interface WorkspaceMethods {
   'fs.stat': { params: { path: string }; result: FsStat }
   'fs.read': { params: FsReadParams; result: FsReadResult }
@@ -170,6 +172,9 @@ export interface WorkspaceMethods {
   'fs.watch': { params: { paths: string[] }; result: Record<string, never> }
 
   'git.status': { params: { cwd: string }; result: GitStatusResult }
+  'git.worktree.list': { params: { cwd: string }; result: { worktrees: ManagedGitWorktree[] } }
+  'git.worktree.create': { params: { cwd: string; id: string; base?: string }; result: ManagedGitWorktree }
+  'git.worktree.remove': { params: { cwd: string; id: string }; result: Record<string, never> }
   'git.diff': {
     params: { cwd: string; path?: string; staged?: boolean; contextLines?: number; commit?: string }
     result: { diff: string; truncated: boolean }

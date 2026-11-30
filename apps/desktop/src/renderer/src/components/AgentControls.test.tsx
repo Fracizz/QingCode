@@ -4,6 +4,8 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ApprovalView, FileRewindResult } from '@qn/codex-client'
 import { ApprovalCard } from './ApprovalCard'
+import { CodexThreadActions } from './CodexThreadActions'
+import type { ThreadActionRpc } from '@qn/codex-client'
 import { PlanPanel } from './PlanPanel'
 import { RewindDialog } from './RewindDialog'
 import { UserInputCard } from './UserInputCard'
@@ -39,6 +41,21 @@ afterEach(async () => {
 
 const button = (label: string) => Array.from(host.querySelectorAll('button')).find((item) => item.textContent === label)
 
+it('Codex 评审在确认后才提交，失败仍可重试', async () => {
+  const request = vi.fn().mockRejectedValueOnce(new Error('暂时无法评审')).mockResolvedValue({})
+  const rpc = { request, onNotification: () => () => undefined } as ThreadActionRpc
+  const close = vi.fn()
+  await act(() => root.render(<CodexThreadActions action="review" rpc={rpc} threadId="t" offline={false}
+    untrusted={false} reviewBlocked={null} onClose={close} />))
+  expect(request).not.toHaveBeenCalled()
+  await act(() => button('开始评审')!.click())
+  expect(request).toHaveBeenCalledWith('review/start', { threadId: 't', target: { type: 'uncommittedChanges' } })
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe('暂时无法评审')
+  expect(close).not.toHaveBeenCalled()
+  await act(() => button('开始评审')!.click())
+  expect(close).toHaveBeenCalledOnce()
+})
+
 it.each([
   ['行内编号', '范围： ① 接入； ② 上报。'],
   ['原有换行', '范围：\n  ① 接入； ② 上报。\n\n确认吗？'],
@@ -63,6 +80,25 @@ it('提问卡片的提交按钮在右侧，跳过在它左边', async () => {
   const footer = button('提交回答')?.parentElement
   expect(footer?.classList.contains('justify-end')).toBe(true)
   expect(Array.from(footer!.querySelectorAll('button'), (item) => item.textContent)).toEqual(['跳过', '提交回答'])
+})
+
+it('提问选项的 Markdown 预览可查看，提交只回传选项文本', async () => {
+  const onSubmit = vi.fn()
+  const preview = '**字段**\n\n![图片](https://example.com/image.png)'
+  await act(() => root.render(<UserInputCard approval={{ title: '提问', questions: [{
+    id: 'q', header: '', question: '使用哪套布局？', isOther: false, isSecret: false, multiSelect: false,
+    options: [{ label: '方案 A', description: '', preview }],
+  }] }} onSubmit={onSubmit} />))
+  const details = host.querySelector('details')!
+  expect(details.open).toBe(false)
+  expect(details.querySelector('strong')?.textContent).toBe('字段')
+  expect(details.querySelector('img')).toBeNull()
+  const option = host.querySelector<HTMLButtonElement>('[role="radio"]')!
+  await act(() => details.querySelector('summary')!.click())
+  expect(option.getAttribute('aria-checked')).toBe('false')
+  await act(() => option.click())
+  await act(() => button('提交回答')!.click())
+  expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ q: ['方案 A'] })
 })
 
 describe('计划审批卡', () => {

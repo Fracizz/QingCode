@@ -24,7 +24,7 @@ import { nativeAgentCwd } from '../workspace/paths'
 import { ContextWindowStore, resultModelWindow } from './contextWindows'
 import { ModelCache } from '../agentModelCache'
 import { parseClaudeSteer, sessionInfoToMeta, sessionMessagesToThread, type ClaudeSteerHistory } from './history'
-import { backgroundTaskList, rewindResponse, slashCommandList, type RewindResponse } from './controls'
+import { updateBackgroundTasks, rewindResponse, slashCommandList, type RewindResponse } from './controls'
 import { HistoryPageCache } from '../historyPages'
 import { AgentRpcError, SCHEDULE_THREAD_BUSY, SCHEDULE_THREAD_BUSY_MESSAGE } from '../agentRpcError'
 import { emptyMapState, finishPendingItems, mapSdkMessage, nextTurnState } from './items'
@@ -73,6 +73,8 @@ export interface QueryLike extends AsyncIterable<unknown> {
   supportedModels?(): Promise<unknown[]>
   supportedCommands?(): Promise<unknown[]>
   mcpServerStatus?(): Promise<McpServerStatus[]>
+  reconnectMcpServer?(serverName: string): Promise<void>
+  toggleMcpServer?(serverName: string, enabled: boolean): Promise<void>
   setModel?(model?: string): Promise<void>
   setPermissionMode?(mode: PermissionMode): Promise<void>
   applyFlagSettings?(settings: Record<string, unknown>): Promise<void>
@@ -97,6 +99,7 @@ export interface ClaudeBridgeOptions {
 interface BridgeSession extends ClaudeHistorySession {
   scope: ClaudeScope
   query: QueryLike | null
+  mcpChanging?: boolean
   input: AsyncQueue<SDKUserMessage> | null
   turnMessageIds: Map<string, string>
   historyCut?: ClaudeHistoryCut
@@ -547,8 +550,11 @@ export class ClaudeBridge extends JsonRpcAgentHost {
         if (!query?.mcpServerStatus) return { available: false, servers: [] }
         try {
           const statuses = await query.mcpServerStatus()
-          return { available: true, servers: statuses.map(({ name, status, tools }) => ({
-            name, status, ...(Array.isArray(tools)
+          return { available: true, servers: statuses.map(({ name, status, tools, source }) => ({
+            name, status, ...(source ? { source } : {}),
+            ...(typeof query.reconnectMcpServer === 'function' ? { canReconnect: true } : {}),
+            ...(typeof query.toggleMcpServer === 'function' ? { canToggle: true } : {}),
+            ...(Array.isArray(tools)
               ? { toolCount: tools.length, toolNames: tools.map((tool) => tool?.name).filter((name) => typeof name === 'string') }
               : {}),
           })) }
@@ -557,10 +563,46 @@ export class ClaudeBridge extends JsonRpcAgentHost {
           throw new AgentRpcError(-32603, '无法读取 MCP 服务状态')
         }
       }
+      case 'qingcode/mcp/control':
+        return this.controlMcp(scope, params)
       case 'qingcode/files/rewind':
         return this.rewindFiles(scope, params, cwd)
       default:
         throw new AgentRpcError(-32601, `不支持的 v2 方法: ${method}`)
+    }
+  }
+
+  private async controlMcp(scope: ClaudeScope, params: Json): Promise<Json> {
+    const { threadId, name, action } = params
+    if (typeof threadId !== 'string' || !threadId || typeof name !== 'string' || !name.trim() || name.length > 512 ||
+      (action !== 'reconnect' && action !== 'enable' && action !== 'disable')) {
+      throw new AgentRpcError(-32602, 'MCP 服务操作参数无效')
+    }
+    const session = scope.sessions.get(threadId)
+    const query = session?.query
+    if (!session || !query?.mcpServerStatus) throw new AgentRpcError(-32602, '请先在此对话中发送一条消息')
+    const control = action === 'reconnect' ? query.reconnectMcpServer : query.toggleMcpServer
+    if (!control) throw new AgentRpcError(-32601, '当前目标不支持此 MCP 服务操作')
+    if (session.turnId || session.preparingTurn || session.rewinding || session.backgroundTasks.length || session.mcpChanging) {
+      throw new AgentRpcError(-32602, '请等待当前对话空闲后再操作 MCP 服务')
+    }
+    session.mcpChanging = true
+    try {
+      const servers = await query.mcpServerStatus()
+      if (!servers.some((server) => server.name === name)) throw new AgentRpcError(-32602, '当前对话没有此 MCP 服务')
+      if (session.query !== query || session.turnId || session.backgroundTasks.length) {
+        throw new AgentRpcError(-32602, '请等待当前对话空闲后再操作 MCP 服务')
+      }
+      if (action === 'reconnect') await query.reconnectMcpServer!(name)
+      else await query.toggleMcpServer!(name, action === 'enable')
+      return {}
+    } catch (error) {
+      if (error instanceof AgentRpcError) throw error
+      this.hub.log(`claude MCP 服务操作失败: ${redact(describe(error))}`) // i18n-ignore: 仅进日志
+      throw new AgentRpcError(-32603, '无法操作 MCP 服务，请检查目标机配置')
+    } finally {
+      session.mcpChanging = false
+      this.touch(session)
     }
   }
 
@@ -829,8 +871,9 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     compact = false,
     scheduledContinuation = false,
   ): Promise<Json> {
-    if (scheduledContinuation && session.preparingTurn) throw new AgentRpcError(SCHEDULE_THREAD_BUSY, SCHEDULE_THREAD_BUSY_MESSAGE)
+    if (scheduledContinuation && (session.preparingTurn || session.mcpChanging)) throw new AgentRpcError(SCHEDULE_THREAD_BUSY, SCHEDULE_THREAD_BUSY_MESSAGE)
     if (session.preparingTurn) throw new AgentRpcError(-32602, '正在准备一轮对话，请稍后重试')
+    if (session.mcpChanging) throw new AgentRpcError(-32602, '正在调整 MCP 服务，请稍后重试')
     if (session.rewinding) throw new AgentRpcError(-32602, '正在回滚文件，请稍后重试')
     const messageId = clientId ?? randomUUID()
     const userItem = userMessageContentItem(messageId, content.echo, clientId)
@@ -1056,7 +1099,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       // 回显也可能是下一轮的首个事件。已请求停止的引导仍由回复里的整批 UUID 一起判断。
       this.confirmSteers(session, new Set([record.uuid]))
     }
-    const backgroundTasks = record ? backgroundTaskList(record) : null
+    const backgroundTasks = record ? updateBackgroundTasks(record, session.backgroundTasks) : null
     if (backgroundTasks !== null) {
       this.setBackgroundTasks(session, backgroundTasks)
       this.touch(session)
@@ -1329,7 +1372,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     session.idleTimer = setTimeout(() => {
       session.idleTimer = null
       // 关闭 query 会结束 CLI 进程及其后台任务；任务数变化时会重新计时。
-      if (session.turnId || session.preparingTurn || session.rewinding || session.backgroundTasks.length) return
+      if (session.turnId || session.preparingTurn || session.rewinding || session.mcpChanging || session.backgroundTasks.length) return
       this.closeQuery(session)
     }, this.idleTimeoutMs)
     session.idleTimer.unref?.()

@@ -276,7 +276,7 @@ export class PiRpcProcess {
       // 通知类扩展 UI 记录不需要回应；对话框会阻塞 pi，交给上层展示给用户。
       if (kind === 'extension_ui') {
         if (isPiDialogRequest(record)) this.openDialog(record)
-        if (record.type !== 'extension_ui_request' || record.method !== 'set_editor_text') continue
+        if (record.type !== 'extension_ui_request' || (record.method !== 'set_editor_text' && record.method !== 'notify')) continue
       }
       for (const cb of [...this.eventListeners]) cb(record)
     }

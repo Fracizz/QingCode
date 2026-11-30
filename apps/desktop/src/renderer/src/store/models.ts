@@ -1,4 +1,4 @@
-import { t, translateMessage } from '@qn/codex-client'
+import { t, translateMessage, type AgentPreset } from '@qn/codex-client'
 import { create } from 'zustand'
 import { historyModelPrefs, listModels, modelOverridesFor, reconcileThreadPrefs, type CodexRpcLike, type SavedThreadConfig, type TurnOverrides } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
@@ -44,6 +44,7 @@ type ModelsState = {
   prefs: Record<string, ModelPrefs>
   /** 当前新会话里尚未发送的选择，离开草稿时丢弃。 */
   draftPrefs: Partial<Record<AgentKind, ModelPrefs>>
+  draftPreset?: { targetId: string; preset: AgentPreset }
   /** 已有会话各自的选择，键见 threadPrefsKey；会话之间互不影响。 */
   threadPrefs: Record<string, ModelPrefs>
   load: (targetId: string, agent: AgentKind, rpc: CodexRpcLike, force?: boolean) => Promise<void>
@@ -51,6 +52,7 @@ type ModelsState = {
   invalidate: (targetId: string, agent: AgentKind) => void
   /** 用户手动改选只写入当前会话或草稿。 */
   setPrefs: (agent: AgentKind, patch: Partial<ModelPrefs>, scope?: PrefsScope) => void
+  applyDraftPreset: (preset: AgentPreset, targetId: string) => void
   clearDraftPrefs: () => void
   /** 把发送时实际使用的选择记到会话上，之后改默认不会再影响它。 */
   rememberThreadPrefs: (targetId: string, agent: AgentKind, threadId: string, prefs: ModelPrefs) => void
@@ -178,11 +180,17 @@ export const useModels = create<ModelsState>((set, get) => ({
       if (!next.seen && saved) next.seen = { ...saved }
       state.rememberThreadPrefs(scope.targetId, agent, scope.threadId, next)
     } else {
-      set({ draftPrefs: { ...state.draftPrefs, [agent]: next } })
+      set({ draftPrefs: { ...state.draftPrefs, [agent]: next },
+        ...(state.draftPreset?.preset.agent === agent ? { draftPreset: undefined } : {}) })
     }
   },
 
-  clearDraftPrefs: () => set((state) => Object.keys(state.draftPrefs).length ? { draftPrefs: {} } : state),
+  applyDraftPreset: (preset, targetId) => set((state) => ({
+    draftPrefs: { ...state.draftPrefs, [preset.agent]: { model: preset.model, effort: preset.effort, serviceTier: null } },
+    draftPreset: { targetId, preset },
+  })),
+
+  clearDraftPrefs: () => set((state) => Object.keys(state.draftPrefs).length ? { draftPrefs: {}, draftPreset: undefined } : state),
 
   rememberThreadPrefs: (targetId, agent, threadId, prefs) => {
     const state = get()

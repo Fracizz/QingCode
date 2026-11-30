@@ -12,6 +12,18 @@ import {
   sanitizeSettingsPatch,
 } from './appSettings'
 
+it('按目标保存预设并过滤不支持的权限或额外字段', () => {
+  const preset = { id: 'review', name: ' 审查 ', agent: 'claude', model: 'sonnet', effort: 'high', accessMode: 'plan' } as const
+  const first = mergeAppSettings(defaultAppSettings(), sanitizeSettingsPatch({
+    agentPresets: { local: [{ ...preset, configDir: '/private' }, { ...preset, id: 'invalid', agent: 'pi' }] },
+  }))
+  expect(first.agentPresets).toEqual({ local: [{ ...preset, name: '审查' }] })
+  const second = mergeAppSettings(first, { agentPresets: { other: [{ ...preset, agent: 'codex', accessMode: 'default' }] } })
+  expect(Object.keys(second.agentPresets ?? {})).toEqual(['local', 'other'])
+  const cleared = mergeAppSettings(second, { agentPresets: { local: [] } })
+  expect(Object.keys(cleared.agentPresets ?? {})).toEqual(['other'])
+})
+
 describe('defaultAppSettings', () => {
   it('给出完整的默认形状，每次返回独立对象', () => {
     const first = defaultAppSettings()

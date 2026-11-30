@@ -31,11 +31,12 @@
 | [T44](tasks/T44-idle-quota.md) | 桌面和手机按 Agent 活动自动读额度 | 待真机验收 |
 | [T45](tasks/T45-mobile-web.md) | iPhone Safari 手机网页版与登录 | 待实机验收局域网 HTTP 登录、键盘、换网和添加到主屏幕 |
 | [T46](tasks/T46-mcp-and-plugins.md) | MCP 会话详情、Codex 插件清单和离线工具状态 | 已实现；待多平台实机验收 |
+| [T47](tasks/T47-paseo-workspace-and-agent-controls.md) | 待处理、worktree、差异批注、命名预设及三种 Agent 的公开操作 | 待 Windows、SSH 和手机联动验收 |
 | 应用内更新 | Windows 与 Android 检查 GitHub 和已配置的 Gitee 镜像，显示双语升级说明，下载并验证平台安装包 | 待发布源与覆盖安装实机验收 |
 
 ## 3. 后续方向
 
-按[产品方向 §3](product-direction.md) 排序：可靠性与实机验收 → 按对话隔离 worktree → 评审闭环 → 手机待处理收件箱。定时任务由 [T41](tasks/T41-scheduled-tasks.md) 跟踪。
+继续 [T47](tasks/T47-paseo-workspace-and-agent-controls.md) 的两端实机验收。后续方向见[产品方向 §3](product-direction.md)。定时任务由 [T41](tasks/T41-scheduled-tasks.md) 跟踪。
 
 **延后**：远端 server 管理（日志、重启、升级）与系统指标、文件上传和拖放到文件树、桌面安装包签名、浅色主题、多窗口、手机 Git 写操作、连接预热。
 

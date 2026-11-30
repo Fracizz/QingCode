@@ -1,11 +1,12 @@
 import { t } from '@qn/codex-client'
 import { ImageIcon } from 'lucide-react'
-import type { MouseEvent } from 'react'
+import type { MouseEvent, ReactNode } from 'react'
 import { useImagePreview } from './ImagePreview'
 
-export function MessageImage({ src, label, compact = false, inline = false, tooltip, previewButtonRef, onImageError }: {
+export function MessageImage({ src, label, compact = false, inline = false, tooltip, previewButtonRef, onImageError, children }: {
   src: string
   label: string
+  children?: ReactNode
   compact?: boolean
   inline?: boolean
   tooltip?: string
@@ -21,6 +22,11 @@ export function MessageImage({ src, label, compact = false, inline = false, tool
     onClick: (event: MouseEvent<HTMLButtonElement>) => preview.open(event.currentTarget),
   }
 
+  if (children != null) return (
+    <button {...trigger} className="max-w-full text-start text-qn-accent underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-qn-outline-hover">
+      {children}
+    </button>
+  )
   if (inline) return (
     <button {...trigger} data-qn-tip={label} className="max-w-full cursor-zoom-in focus-visible:outline-2 focus-visible:outline-qn-outline-hover">
       <img src={src} alt={label} className="max-w-full" onError={onImageError} />

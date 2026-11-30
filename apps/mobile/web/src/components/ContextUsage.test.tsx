@@ -60,10 +60,11 @@ it('无用量数据也能打开压缩入口，点压缩会话直接发送请求�
       expect(button(`查看上下文，上下文已用 ${percent}%`)?.textContent).toBe(String(percent))
     }
 
-    await act(() => root.render(<ContextUsage agent="pi" tokenUsage={{
+    await act(() => root.render(<ContextUsage agent="pi" compact={{ busy: false, blockedReason: null, onCompact }} tokenUsage={{
       last: { totalTokens: 8_000 }, total: { totalTokens: 1_250, inputTokens: 1_200, outputTokens: 50 },
       modelContextWindow: 10_000, estimated: true,
-    }} thread={{ id: 'thread', status: 'running', activeTurnId: 'turn', pendingApprovals: [],
+    }} thread={{ id: 'thread', status: 'running', activeTurnId: 'turn', pendingApprovals: [], compactInstructions: true,
+      sessionUsage: { totalTokens: 2_500, inputTokens: 2_400, outputTokens: 100, estimatedCostUsd: 0.012 },
       items: [{ kind: 'other', type: 'dynamicToolCall', id: 'file', summary: 'read' }],
       turns: [{ id: 'turn', itemIds: ['file'], startedAtMs: null, durationMs: null }],
     }} />))
@@ -71,8 +72,17 @@ it('无用量数据也能打开压缩入口，点压缩会话直接发送请求�
     expect(panel?.querySelector('progress')?.value).toBe(80)
     expect(panel?.textContent).toContain('剩余2,000')
     expect(panel?.textContent).toContain('最近一轮用量1,250 tokens')
+    expect(panel?.textContent).toContain('对话累计用量2,500 tokens')
+    expect(panel?.textContent).toContain('估算费用')
     expect(panel?.querySelector('[aria-label="本轮工具调用"]')?.textContent).toContain('read1')
     expect(panel?.textContent).not.toContain('使用建议')
+    const input = panel?.querySelector('textarea')!
+    await act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(input, '保留测试结论')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await click('压缩对话')
+    expect(onCompact).toHaveBeenLastCalledWith('保留测试结论')
   } finally {
     await act(() => root.unmount())
     host.remove()

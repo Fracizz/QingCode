@@ -1,5 +1,6 @@
 import type { ServerNotification } from './codex-types'
-import { PROMPT_SUGGESTION_METHOD } from '../../protocol/src/agents'
+import { PI_SESSION_NOTICE_METHOD, PROMPT_SUGGESTION_METHOD } from '../../protocol/src/agents'
+import { t } from '../../protocol/src/i18n'
 import { parseBackgroundTasks } from './agentControls'
 import { resolveServerRequest } from './conversationApprovals'
 import {
@@ -102,7 +103,7 @@ export function truncateThreadHistory(s: ConversationState, threadId: string, be
       items,
       turns: turns.filter((value) => value.itemIds.some((id) => kept.has(id))),
       status: 'idle', activeTurnId: null, activity: undefined, pendingApprovals: [],
-      plan: undefined, tokenUsage: undefined, promptSuggestion: undefined,
+      plan: undefined, tokenUsage: undefined, sessionUsage: undefined, promptSuggestion: undefined,
     }
   })
 }
@@ -380,10 +381,31 @@ export function applyNotification(s: ConversationState, n: ServerNotification): 
     case 'thread/tokenUsage/updated': {
       const id = threadIdFrom(params)
       if (!id) return s
+      const stats = asRecord(params.tokenUsage)
+      const sessionUsage = asRecord(stats?.sessionUsage)
       return withThread(s, id, (thread) => ({
         ...thread,
-        tokenUsage: params.tokenUsage ?? thread.tokenUsage,
+        tokenUsage: sessionUsage && !stats?.last ? thread.tokenUsage : params.tokenUsage ?? thread.tokenUsage,
+        ...(sessionUsage ? { sessionUsage } : {}),
       }))
+    }
+    case PI_SESSION_NOTICE_METHOD: {
+      const threadId = threadIdFrom(params)
+      const id = itemIdFrom(params)
+      const text = scalarText(params.text)
+      const tone = params.tone === 'warning' || params.tone === 'error' ? params.tone : 'info'
+      const attempt = positive(params.attempt)
+      const maximum = positive(params.maxAttempts)
+      const delayMs = positive(params.delayMs)
+      const retry = params.kind === 'retry' ? [
+        attempt && maximum ? t('pi 正在重试（第 {attempt}/{total} 次）', { attempt, total: maximum }) : t('pi 正在重试'),
+        delayMs ? t('{seconds} 秒后继续', { seconds: Math.ceil(delayMs / 1000) }) : '',
+        text,
+      ].filter(Boolean).join('\n') : undefined
+      const message = retry ?? (params.kind === 'retryRecovered' ? t('pi 重试后已恢复') : text)
+      if (!threadId || !id || !message) return s
+      return withThread(s, threadId, (thread) => thread.items.some((item) => item.id === id) ? thread
+        : { ...thread, items: [...thread.items, { kind: 'notice', id, text: message, tone }] })
     }
     case 'error': {
       const id = threadIdFrom(params)

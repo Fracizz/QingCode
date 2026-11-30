@@ -1,4 +1,4 @@
-import { AGENT_CAPABILITIES, backgroundTaskTypeLabel, t, type BackgroundTaskView } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, backgroundTaskProgressLabel, backgroundTaskRows, backgroundTaskTypeLabel, t, type BackgroundTaskView } from '@qn/codex-client'
 import { Square } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { sessionKey } from '../agents'
@@ -30,12 +30,15 @@ export function useBackgroundTasks() {
 
   const stop = async (id: string) => {
     setStopping((current) => new Set(current).add(id))
-    if (await stopTask(id)) return
-    setStopping((current) => {
-      const next = new Set(current)
-      next.delete(id)
-      return next
-    })
+    try {
+      await stopTask(id)
+    } finally {
+      setStopping((current) => {
+        const next = new Set(current)
+        next.delete(id)
+        return next
+      })
+    }
   }
 
   return { tasks: (supported && tasks) || NO_TASKS, ready, stopping, stop }
@@ -52,18 +55,24 @@ export function BackgroundTaskList({ tasks, ready, stopping, onStop }: {
     <>
       <p className="mb-2 text-xs text-qn-muted">{t('停止当前轮次不会结束后台任务。')}</p>
       <ul>
-        {tasks.map((task) => (
-          <li key={task.id} className="qn-queue-item">
-            <LoadingIcon size={13} />
-            <Badge>{backgroundTaskTypeLabel(task.type)}</Badge>
-            <span className="min-w-0 flex-1 py-2 wrap-anywhere">{task.description || task.id}</span>
-            <Button variant="ghost" className="qn-icon-button shrink-0"
-              aria-label={t('停止任务 {name}', { name: task.description || task.id })}
-              disabled={!ready || stopping.has(task.id)} onClick={() => onStop(task.id)}>
-              <Square size={13} fill="currentColor" aria-hidden />
-            </Button>
+        {backgroundTaskRows(tasks).map(({ task, depth }) => {
+          const progress = backgroundTaskProgressLabel(task)
+          return <li key={task.id} className={['', 'pl-3', 'pl-6', 'pl-9'][Math.min(depth, 3)]}>
+            <div className="qn-queue-item">
+              <LoadingIcon size={13} />
+              <Badge>{backgroundTaskTypeLabel(task.type)}</Badge>
+              <div className="min-w-0 flex-1 py-2 wrap-anywhere">
+                <p>{task.description || task.id}</p>
+                {progress && <p className="text-xs text-qn-muted">{progress}</p>}
+              </div>
+              <Button variant="ghost" className="qn-icon-button shrink-0"
+                aria-label={t('停止任务 {name}', { name: task.description || task.id })}
+                disabled={!ready || stopping.has(task.id)} onClick={() => onStop(task.id)}>
+                <Square size={13} fill="currentColor" aria-hidden />
+              </Button>
+            </div>
           </li>
-        ))}
+        })}
       </ul>
     </>
   )

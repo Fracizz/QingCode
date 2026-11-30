@@ -229,6 +229,11 @@ export function itemViewFromRaw(raw: unknown, index: number, streaming: boolean,
         ...(questions.length ? { asyncQuestions: questions } : {}),
         ...(completedAtMs ? { completedAtMs } : {}) }
     }
+    case 'exitedReviewMode': {
+      const completedAtMs = positive(item.completedAtMs) ?? completionTime
+      return { kind: 'agent', id, text: scalarText(item.review), streaming, review: true,
+        ...(completedAtMs ? { completedAtMs } : {}) }
+    }
     case 'reasoning':
       return {
         kind: 'reasoning',

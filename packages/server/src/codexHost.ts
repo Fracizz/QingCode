@@ -155,8 +155,8 @@ export class CodexHost extends JsonRpcAgentHost {
     return this.requestManaged('plugin/installed', {}).then(projectCodexPluginInventory)
   }
 
-  /** 设置页只使用已有握手的进程，读取和重载都不拉起子进程。 */
-  requestManaged(method: 'plugin/installed' | 'config/mcpServer/reload', params?: Record<string, unknown>): Promise<unknown> {
+  /** 管理与历史读取只使用已有握手的进程。 */
+  requestManaged(method: 'plugin/installed' | 'config/mcpServer/reload' | 'thread/turns/list', params?: Record<string, unknown>): Promise<unknown> {
     const stdin = this.child?.stdin
     if (!this.initDone || this.replacingChild || this.shuttingDown || !stdin?.writable || stdin.destroyed) {
       return Promise.reject(new AgentHostError('agent_unavailable', 'Codex 尚未运行'))
@@ -377,8 +377,9 @@ export class CodexHost extends JsonRpcAgentHost {
               msg.error.code === -32600 && typeof msg.error.message === 'string' &&
               /^Invalid request: unknown variant\b/.test(msg.error.message)
             ))
-            pending.reject(missing
-              ? new AgentHostError('agent_method_unsupported', '当前 Codex 版本不支持此操作')
+            const oversized = isRecord(msg.error) && msg.error.code === OVERSIZE_RESPONSE.code && msg.error.data === OVERSIZE_RESPONSE.data
+            pending.reject(missing ? new AgentHostError('agent_method_unsupported', '当前 Codex 版本不支持此操作')
+              : oversized ? new AgentHostError('agent_response_too_large', OVERSIZE_RESPONSE.message)
               : new AgentHostError('agent_rpc_failed', 'Codex 未能完成操作，请刷新后重试'))
           } else {
             pending.resolve(msg.result)

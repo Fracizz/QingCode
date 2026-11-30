@@ -1,6 +1,7 @@
 // mcpServer/elicitation/request（MCP 服务向用户索取信息）的纯逻辑。
 // Codex 原生发出，Claude 由桥映射。表单转成问答卡片，无字段的请求按允许/拒绝处理。
 import { t } from '../../protocol/src/i18n'
+import { mcpFormChoices, mcpFormFields } from '../../protocol/src/mcpForm'
 import type { UserInputOption, UserInputQuestion } from './userInput'
 
 export const ELICITATION_METHOD = 'mcpServer/elicitation/request'
@@ -18,22 +19,6 @@ const text = (value: unknown): string => (typeof value === 'string' ? value : ''
 const YES = '是'
 // i18n-ignore: 同上
 const NO = '否'
-
-/** 枚举的几种官方写法：enum（可带 enumNames）、oneOf / anyOf 的 const + title。 */
-function choices(schema: JsonRecord): { label: string; value: string }[] | null {
-  const titled = Array.isArray(schema.oneOf) ? schema.oneOf : Array.isArray(schema.anyOf) ? schema.anyOf : null
-  const names = Array.isArray(schema.enumNames) ? schema.enumNames : []
-  const list = titled
-    ? titled.map((entry) => ({ value: text(asRecord(entry)?.const), label: text(asRecord(entry)?.title) }))
-    : Array.isArray(schema.enum)
-      ? schema.enum.map((value, index) => ({ value: text(value), label: text(names[index]) }))
-      : null
-  if (!list?.length || list.some((entry) => !entry.value)) return null
-  const labels = list.map((entry) => entry.label || entry.value)
-  // 标题重复时无法按标题反查取值，改为直接显示取值。
-  const unique = new Set(labels).size === labels.length
-  return list.map((entry, index) => ({ value: entry.value, label: unique ? labels[index]! : entry.value }))
-}
 
 function field(key: string, schema: JsonRecord, required: boolean): Field | null {
   const title = text(schema.title)
@@ -59,7 +44,7 @@ function field(key: string, schema: JsonRecord, required: boolean): Field | null
     return { question: build({ inputType: schema.type }), toValue: (values) => Number(values[0]) }
   }
   if (schema.type === 'array') {
-    const list = choices(asRecord(schema.items) ?? {})
+    const list = mcpFormChoices(asRecord(schema.items) ?? {})
     if (!list) return null
     return {
       question: build({ multiSelect: true }, options(list)),
@@ -67,7 +52,7 @@ function field(key: string, schema: JsonRecord, required: boolean): Field | null
     }
   }
   if (schema.type !== 'string') return null
-  const list = choices(schema)
+  const list = mcpFormChoices(schema)
   if (list) {
     return {
       question: build({}, options(list)),
@@ -80,19 +65,8 @@ function field(key: string, schema: JsonRecord, required: boolean): Field | null
 
 /** 可呈现的表单字段；必填字段里有认不出的类型时返回 null。 */
 function formFields(params: unknown): Field[] | null {
-  const data = asRecord(params)
-  if (!data || data.mode === 'url') return []
-  const schema = asRecord(data.requestedSchema)
-  const properties = asRecord(schema?.properties)
-  if (!schema || !properties) return null
-  const required = new Set(Array.isArray(schema.required) ? schema.required : [])
-  const fields: Field[] = []
-  for (const [key, value] of Object.entries(properties)) {
-    const parsed = field(key, asRecord(value) ?? {}, required.has(key))
-    if (parsed) fields.push(parsed)
-    else if (required.has(key)) return null
-  }
-  return fields
+  const fields = mcpFormFields(params)
+  return fields ? fields.flatMap(({ key, schema, required }) => field(key, schema, required) ?? []) : null
 }
 
 export function elicitationDetail(params: unknown): string {

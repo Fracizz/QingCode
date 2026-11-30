@@ -1,25 +1,21 @@
+import { ASYNC_QUESTION_REPLY_END, ASYNC_QUESTION_REPLY_START, asyncQuestionId, parseAsyncQuestionReply, type AnsweredQuestion } from '../../protocol/src/asyncQuestions'
 import { parseUserInputQuestions, type UserInputQuestion } from './userInput'
+import type { ItemView } from './conversationState'
 
-const REPLY_START = '<send_user_message_question_reply>'
-const REPLY_END = '</send_user_message_question_reply>'
+export { parseAsyncQuestionReply }
+
 const FIELD_BYTES = 512
 const encoder = new TextEncoder()
 const decoder = new TextDecoder('utf-8', { ignoreBOM: true })
-
-type AnsweredQuestion = {
-  questionItemId: string
-  question: string
-  answer: string
-}
 
 export function parseAsyncQuestions(itemId: string, value: unknown): UserInputQuestion[] {
   if (!Array.isArray(value)) return []
   return parseUserInputQuestions({
     questions: value.map((entry: unknown, index) => {
-      if (!entry || typeof entry !== 'object' || !('title' in entry) || typeof entry.title !== 'string') return null
+      if (!entry || typeof entry !== 'object' || !('title' in entry) || typeof entry.title !== 'string' || !entry.title.trim()) return null
       const options = 'options' in entry && Array.isArray(entry.options) ? entry.options : []
       return {
-        id: JSON.stringify(['request_user_input_async', itemId, index]),
+        id: asyncQuestionId(itemId, index),
         question: entry.title,
         isOther: true,
         options: [...new Set(options)].map((label) => ({ label })),
@@ -43,25 +39,7 @@ export function asyncQuestionReply(questions: readonly UserInputQuestion[], answ
   }
   if (!replies.length) return ''
   if (replies.some(({ questionItemId }) => encoder.encode(questionItemId).length > FIELD_BYTES)) return formatAsyncQuestionReplies(replies)
-  return `${REPLY_START}\n${JSON.stringify(replies)}\n${REPLY_END}`
-}
-
-export function parseAsyncQuestionReply(text: string): AnsweredQuestion[] | null {
-  const value = text.trim()
-  if (!value.startsWith(REPLY_START) || !value.endsWith(REPLY_END)) return null
-  try {
-    const decoded: unknown = JSON.parse(value.slice(REPLY_START.length, -REPLY_END.length))
-    const entries = Array.isArray(decoded) ? decoded : [decoded]
-    const replies = entries.filter((entry: unknown): entry is AnsweredQuestion =>
-      entry !== null && typeof entry === 'object' &&
-      'questionItemId' in entry && typeof entry.questionItemId === 'string' && entry.questionItemId !== '' &&
-      'question' in entry && typeof entry.question === 'string' &&
-      'answer' in entry && typeof entry.answer === 'string' && entry.answer.trim() !== '',
-    )
-    return replies.length === entries.length && replies.length > 0 ? replies : null
-  } catch {
-    return null
-  }
+  return `${ASYNC_QUESTION_REPLY_START}\n${JSON.stringify(replies)}\n${ASYNC_QUESTION_REPLY_END}`
 }
 
 export function formatAsyncQuestionReplies(replies: readonly AnsweredQuestion[]): string {
@@ -71,4 +49,18 @@ export function formatAsyncQuestionReplies(replies: readonly AnsweredQuestion[])
 export function displayAsyncQuestionReply(text: string): string {
   const replies = parseAsyncQuestionReply(text)
   return replies ? formatAsyncQuestionReplies(replies) : text
+}
+
+export function asyncQuestionAnswerState(items: readonly ItemView[], queue?: readonly { text: string }[]) {
+  const answered = new Set<string>()
+  const pending = new Set<string>()
+  for (const item of items) {
+    if (item.kind !== 'user' || !item.answeredQuestionIds || item.sendError) continue
+    const ids = item.pending ? pending : answered
+    for (const id of item.answeredQuestionIds) ids.add(id)
+  }
+  for (const { text } of queue ?? []) {
+    for (const reply of parseAsyncQuestionReply(text) ?? []) pending.add(reply.questionItemId)
+  }
+  return { answered, pending }
 }

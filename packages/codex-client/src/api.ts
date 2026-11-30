@@ -90,7 +90,7 @@ function isUnmaterializedThread(error: unknown, thread: Thread): boolean {
 }
 
 /** 先监听再请求，避免快于 RPC 回执的通知丢失。 */
-export async function startThreadCompaction(rpc: CodexRpc, threadId: string): Promise<void> {
+export async function startThreadCompaction(rpc: CodexRpc, threadId: string, instructions?: string): Promise<void> {
   let unsubscribe = () => {}
   let timer: ReturnType<typeof setTimeout> | undefined
   const started = new Promise<boolean>((resolve) => {
@@ -102,7 +102,8 @@ export async function startThreadCompaction(rpc: CodexRpc, threadId: string): Pr
     timer = setTimeout(() => resolve(false), 30_000)
   })
   try {
-    await rpc.request('thread/compact/start', { threadId })
+    const params = instructions ? { threadId, instructions } : { threadId }
+    await rpc.request('thread/compact/start', params)
     if (!(await started)) throw new Error(t('尚未收到压缩进度，请检查当前对话'))
   } finally {
     unsubscribe()

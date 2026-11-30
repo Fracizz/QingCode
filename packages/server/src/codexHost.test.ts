@@ -98,6 +98,19 @@ describe('codex 退出原因', () => {
   })
 })
 
+it('管理历史读取不拉起进程，已打开时经现有握手读取公开分页', async () => {
+  const { host } = harness()
+  const params = { threadId: 't', cursor: null, limit: 8, sortDirection: 'asc', itemsView: 'full' }
+  await expect(host.requestManaged('thread/turns/list', params)).rejects.toMatchObject({ code: 'agent_unavailable' })
+  expect(host.status().running).toBe(false)
+  try {
+    await host.open({ codexPath: fakeCodex })
+    await expect(host.requestManaged('thread/turns/list', params)).resolves.toEqual(params)
+  } finally {
+    host.shutdown()
+  }
+})
+
 it('旧 Codex 遇到未知插件方法时返回可降级的安全错误', async () => {
   const { host, messages } = harness()
   try {

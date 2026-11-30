@@ -13,6 +13,8 @@ export type FileActions = {
   skillPath?: (name: string) => string | undefined
   openFile: (location: FileLocation) => void
   openDiff: (path: string, diff?: string) => void
+  annotateDiff?: (quote: string) => void
+  diffHasSourceLines?: boolean
 }
 
 export const FileActionsContext = createContext<FileActions | null>(null)

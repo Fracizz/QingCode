@@ -1,9 +1,10 @@
-import { sessionStatusLabels, t, translateMessage, type SessionStatus } from '@qn/codex-client'
+import { attentionStatus, sessionStatusLabels, t, translateMessage, type SessionStatus } from '@qn/codex-client'
 import { Archive, Ellipsis, Pencil, Pin, PinOff } from 'lucide-react'
-import { useEffect, useRef, useState, type PointerEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import { sessionKey } from '../agents'
 import { formatTime, friendlyError } from '../state'
 import { useApp } from '../store'
+import { attentionScope, useAttention } from '../threadAttention'
 import { ARCHIVE_ACTION_WIDTH, threadSwipeAxis, threadSwipeOffset } from '../threadSwipe'
 import {
   changeThreadPreference, recentThreadStatus, renameCachedThread, threadPreferenceKey,
@@ -16,6 +17,63 @@ const statusTone: Record<SessionStatus, 'muted' | 'accent' | 'warn' | 'danger'> 
   failed: 'danger', interrupted: 'muted', unread: 'accent',
 }
 const QUIET_STATUS = new Set<SessionStatus>(['idle', 'completed', 'interrupted'])
+const graphemes = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter() : undefined
+let textMetrics: CanvasRenderingContext2D | null | undefined
+
+function throughFirstDifference(line: string, sharedLength: number): string {
+  let end = sharedLength
+  for (const character of line.slice(sharedLength)) {
+    end += character.length
+    if (character.trim()) break
+  }
+  const cluster = graphemes?.segment(line).containing(end - 1)
+  return line.slice(0, cluster ? cluster.index + cluster.segment.length : end)
+}
+
+function truncatesBeforeDifference(line: HTMLElement, distinctPrefix: string): boolean {
+  const width = line.clientWidth
+  if (!width || line.scrollWidth <= width) return false
+  textMetrics ??= line.ownerDocument.createElement('canvas').getContext('2d')
+  if (!textMetrics) return false
+  const { fontStyle, fontWeight, fontSize, fontFamily } = getComputedStyle(line)
+  textMetrics.font = `${fontStyle} ${fontWeight} ${fontSize} ${fontFamily}`
+  return textMetrics.measureText(`${distinctPrefix}…`).width > width
+}
+
+function useRepeatedPreview(title: string, preview: string) {
+  const titleLine = useRef<HTMLSpanElement>(null)
+  const previewLine = useRef<HTMLSpanElement>(null)
+  const [hidePreview, setHidePreview] = useState(false)
+
+  useLayoutEffect(() => {
+    const titleNode = titleLine.current
+    const previewNode = previewLine.current
+    const normalizedTitle = title.replace(/\s+/g, ' ').trim()
+    let sharedLength = 0
+    for (const character of normalizedTitle) {
+      if (!preview.startsWith(character, sharedLength)) break
+      sharedLength += character.length
+    }
+    if (!titleNode || !previewNode || !sharedLength) {
+      setHidePreview(false)
+      return
+    }
+
+    // 字号和可用宽度各不相同，任一行的差异被省略时，预览就只会重复可见的开头。
+    const titlePrefix = throughFirstDifference(normalizedTitle, sharedLength)
+    const previewPrefix = throughFirstDifference(preview, sharedLength)
+    const update = () => setHidePreview(truncatesBeforeDifference(titleNode, titlePrefix)
+      || truncatesBeforeDifference(previewNode, previewPrefix))
+    update()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(update)
+    observer.observe(titleNode)
+    observer.observe(previewNode)
+    return () => observer.disconnect()
+  }, [title, preview])
+
+  return { titleLine, previewLine, hidePreview }
+}
 
 export function WorkspaceThreadRow({
   thread, onOpen, selected = false,
@@ -34,9 +92,12 @@ export function WorkspaceThreadRow({
     item.id === thread.id && item.agent === thread.agent && item.targetId === thread.targetId && item.projectId === thread.projectId,
   )?.unread : undefined)
   // 只订阅派生出的状态字符串：订阅整个线程视图时，流式增量每次都会让这一行重渲染。
-  const status = useApp((s) => recentThreadStatus({ ...thread, unread: unread ?? thread.unread },
-    s.sessions[sessionKey(thread.targetId, thread.agent)]?.state.threads[thread.id]))
+  const attention = useAttention((snapshot) => desktopId ? snapshot[attentionScope(desktopId, thread.targetId)]
+    ?.find(({ agent, threadId }) => agent === thread.agent && threadId === thread.id) : undefined)
+  const status = attentionStatus(attention, useApp((s) => recentThreadStatus({ ...thread, unread: unread ?? thread.unread },
+    s.sessions[sessionKey(thread.targetId, thread.agent)]?.state.threads[thread.id])))
   const preview = threadPreviewLine(thread.title, thread.preview)
+  const { titleLine, previewLine, hidePreview } = useRepeatedPreview(thread.title, preview)
   const row = useRef<HTMLDivElement>(null)
   const gesture = useRef<{ id: number; x: number; y: number; axis: ReturnType<typeof threadSwipeAxis> } | null>(null)
   const suppressClick = useRef(false)
@@ -212,10 +273,11 @@ export function WorkspaceThreadRow({
             }}>
             <span className="qn-row-copy">
               <span className="qn-list-primary qn-thread-title">
-                <span className="truncate">{thread.title}</span>
+                <span ref={titleLine} className="truncate">{thread.title}</span>
                 {preference?.pinned && <Pin size={13} className="inline shrink-0 text-qn-muted" aria-label={t('已置顶')} />}
               </span>
-              {preview && <span className="qn-subtitle block">{preview}</span>}
+              {preview && <span ref={previewLine} className="qn-subtitle qn-thread-preview block"
+                data-redundant={hidePreview} aria-hidden={hidePreview || undefined}>{preview}</span>}
               <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
                 <AgentTag agent={thread.agent} />
                 <span className="qn-subtitle qn-thread-time">{formatTime(thread.updatedAt)}</span>

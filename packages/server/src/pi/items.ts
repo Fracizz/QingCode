@@ -339,6 +339,27 @@ export function piContextTokenUsage(context: unknown, total: PiUsage | null): Js
   return { ...base, total: base.total ?? last, last, modelContextWindow: window }
 }
 
+/** pi 官方 get_session_stats 的整段会话统计，独立于本轮上下文占用。 */
+export function piSessionTokenUsage(value: unknown): Json | null {
+  const data = asRecord(value)
+  const tokens = asRecord(data?.tokens)
+  const totalTokens = finite(tokens?.total)
+  if (totalTokens === null || totalTokens < 0) return null
+  const input = finite(tokens?.input)
+  const cacheRead = finite(tokens?.cacheRead)
+  const cacheWrite = finite(tokens?.cacheWrite)
+  const output = finite(tokens?.output)
+  const estimatedCostUsd = finite(data?.cost)
+  return {
+    totalTokens,
+    ...(input !== null && input >= 0 ? { inputTokens: input + Math.max(0, cacheRead ?? 0) + Math.max(0, cacheWrite ?? 0) } : {}),
+    ...(cacheRead !== null && cacheRead >= 0 ? { cachedInputTokens: cacheRead } : {}),
+    ...(cacheWrite !== null && cacheWrite >= 0 ? { cacheWriteInputTokens: cacheWrite } : {}),
+    ...(output !== null && output >= 0 ? { outputTokens: output } : {}),
+    ...(estimatedCostUsd !== null && estimatedCostUsd >= 0 ? { estimatedCostUsd } : {}),
+  }
+}
+
 /** turn 结束通知（turn/completed + tokenUsage）由纯函数生成，实时流与异常兜底共用。 */
 export function finishTurnNotifications(
   ctx: MapContext,

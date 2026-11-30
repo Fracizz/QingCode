@@ -1,4 +1,4 @@
-import { contextUsage, contextUsageDetails, estimatedTurnUsage, formatTokenCount, t, type AgentKind, type ThreadView } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, COMPACT_INSTRUCTIONS_LIMIT, contextUsage, contextUsageDetails, estimatedTurnUsage, formatTokenCount, t, type AgentKind, type ThreadView } from '@qn/codex-client'
 import { useState } from 'react'
 import { Button, Dialog, LoadingIcon } from './ui'
 
@@ -6,26 +6,28 @@ export function ContextUsage({ tokenUsage, agent, thread, compact, panel: contro
   tokenUsage: unknown
   agent: AgentKind
   thread?: ThreadView
-  /** 压缩不再二次确认：点按钮即关闭面板并开始压缩。 */
-  compact?: { busy: boolean; blockedReason: string | null; willQueue?: boolean; onCompact: () => void }
+  compact?: { busy: boolean; blockedReason: string | null; willQueue?: boolean; onCompact: (instructions?: string) => void }
   panel?: 'usage' | null
   onPanelChange?: (panel: 'usage' | null) => void
 }) {
   const [ownPanel, setOwnPanel] = useState<'usage' | null>(null)
+  const [instructions, setInstructions] = useState('')
   const panel = controlledPanel === undefined ? ownPanel : controlledPanel
   const setPanel = onPanelChange ?? setOwnPanel
   const usage = contextUsage(tokenUsage)
   const turn = estimatedTurnUsage(tokenUsage)
-  if (!usage && !turn && !compact && !panel) return null
+  if (!usage && !turn && !thread?.sessionUsage && !compact && !panel) return null
 
   const percent = usage?.percent ?? 0
   const label = usage ? t('上下文已用 {percent}%', { percent }) : t('暂无上下文用量')
-  const sessionUsage = turn !== null
+  const sessionUsage = turn !== null || !!thread?.sessionUsage
   const color = percent >= 90 ? 'text-qn-danger' : percent >= 75 ? 'text-qn-warn' : 'text-qn-muted'
   // 进度条正常时用品牌色，接近上限才换成警示色。
   const meterColor = percent >= 90 ? 'text-qn-danger' : percent >= 75 ? 'text-qn-warn' : 'text-qn-accent'
   const busy = compact?.busy === true
   const details = panel ? contextUsageDetails(tokenUsage, agent, thread) : null
+  const supportsInstructions = AGENT_CAPABILITIES[agent].compactInstructions && thread?.compactInstructions
+  const close = () => { setInstructions(''); setPanel(null) }
   return (
     <>
       <Button variant="ghost" className="qn-icon-button"
@@ -46,7 +48,7 @@ export function ContextUsage({ tokenUsage, agent, thread, compact, panel: contro
         </span>
       </Button>
       {details && (
-        <Dialog title={t('对话用量')} onClose={() => setPanel(null)}>
+        <Dialog title={t('对话用量')} onClose={close}>
           <div className="qn-ctx-sheet">
             {details.overview && (
               <section className="qn-ctx" aria-label={t('上下文占用')}>
@@ -68,17 +70,17 @@ export function ContextUsage({ tokenUsage, agent, thread, compact, panel: contro
                 </dl>
               </section>
             )}
-            {details.recent && (
-              <section className="space-y-1.5">
+            {[details.recent, details.session].map((section) => section && (
+              <section className="space-y-1.5" key={section.title}>
                 <div className="qn-ctx-head flex-wrap">
-                  <h3>{details.recent.title}</h3>
+                  <h3>{section.title}</h3>
                   <span className="text-xs font-normal tabular-nums text-qn-muted">
-                    {details.recent.tokens === null ? 'tokens' : `${formatTokenCount(details.recent.tokens)} tokens`}
+                    {section.tokens === null ? 'tokens' : `${formatTokenCount(section.tokens)} tokens`}
                   </span>
                 </div>
-                {details.recent.rows.length > 0 && (
+                {section.rows.length > 0 && (
                   <dl className="qn-settings-group space-y-1 px-3 py-2">
-                    {details.recent.rows.map(({ label, count, included }) => (
+                    {section.rows.map(({ label, count, included }) => (
                       <div key={label} className={`flex justify-between gap-3 ${included ? 'pl-3 text-xs text-qn-muted' : 'text-sm'}`}>
                         <dt>{label}</dt>
                         <dd className="shrink-0 tabular-nums">{formatTokenCount(count)}</dd>
@@ -86,8 +88,11 @@ export function ContextUsage({ tokenUsage, agent, thread, compact, panel: contro
                     ))}
                   </dl>
                 )}
+                {'estimatedCost' in section && typeof section.estimatedCost === 'string' && (
+                  <p className="qn-ctx-note">{t('估算费用 {cost}', { cost: section.estimatedCost })}</p>
+                )}
               </section>
-            )}
+            ))}
             {details.tools && (
               <section className="space-y-1.5" aria-label={details.tools.title}>
                 <div className="qn-ctx-head">
@@ -104,14 +109,20 @@ export function ContextUsage({ tokenUsage, agent, thread, compact, panel: contro
                 </dl>
               </section>
             )}
-            {!details.overview && !details.recent && !details.tools && (
+            {!details.overview && !details.recent && !details.session && !details.tools && (
               <p className="qn-ctx-note">{t('尚无用量数据')}</p>
             )}
             {compact && (
               <div className="grid gap-2">
+                {supportsInstructions && <label className="qn-ctx-note">
+                  {t('压缩时保留的重点（选填）')}
+                  <textarea rows={2} className="qn-input mt-1 w-full" value={instructions} maxLength={COMPACT_INSTRUCTIONS_LIMIT}
+                    disabled={busy || !!compact.blockedReason} onChange={(event) => setInstructions(event.target.value)} />
+                </label>}
                 <Button disabled={busy || !!compact.blockedReason} onClick={() => {
-                  setPanel(null)
-                  compact.onCompact()
+                  close()
+                  if (supportsInstructions && instructions.trim()) compact.onCompact(instructions)
+                  else compact.onCompact()
                 }}>
                   {busy ? t('正在压缩对话…') : compact.willQueue ? t('排队压缩') : t('压缩对话')}
                 </Button>

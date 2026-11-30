@@ -79,9 +79,12 @@ export class ScheduleRunner {
   get blocksUpgrade(): boolean { return !!this.active && !this.active.uncertain }
 
   blocksClientRequest(agent: AgentKind, msg: Json): boolean {
+    const params = asRecord(msg.params)
+    const changesActiveGoal = msg.method === 'thread/goal/set' &&
+      (params.status !== 'paused' || params.objective !== undefined || params.tokenBudget !== undefined)
     return !!this.active?.continueThreadId && this.active.agent === agent &&
-      asRecord(msg.params).threadId === this.active.continueThreadId &&
-      typeof msg.method === 'string' && CONFLICTING_METHODS.has(msg.method)
+      params.threadId === this.active.continueThreadId &&
+      (changesActiveGoal || (typeof msg.method === 'string' && CONFLICTING_METHODS.has(msg.method)))
   }
 
   matchesOpen(agent: AgentKind, options: ScheduleRuntime): boolean {

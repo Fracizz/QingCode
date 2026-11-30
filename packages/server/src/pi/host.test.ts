@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { AGENT_CAPABILITIES, PROMPT_SUGGESTION_METHOD, type ServerMessage } from '@qn/protocol'
+import { AGENT_CAPABILITIES, COMPACT_INSTRUCTIONS_LIMIT, PI_SESSION_NOTICE_METHOD, PROMPT_SUGGESTION_METHOD, type ServerMessage } from '@qn/protocol'
 import type { AgentHostHub } from '../agentHost'
 import { createPiHost } from './host'
 import { PI_REVERT_COMMAND } from './historyRevert'
@@ -515,13 +515,21 @@ describe('PiHost（v2 JSON-RPC 外观）', () => {
       { meta: { id: threadId, cwd: '/work' }, sessionFile: '/tmp/fake-session.jsonl' },
     ])
     let finish!: (response: RpcRecord) => void
+    const compactPayloads: RpcRecord[] = []
+    state.handleCommand = (type, payload) => {
+      if (type === 'compact') compactPayloads.push(payload)
+      return undefined
+    }
     state.compact = () => new Promise((resolve) => { finish = resolve })
     try {
       await host.open({})
-      host.handleClientMessage(1, { id: 1, method: 'thread/compact/start', params: { threadId } })
+      host.handleClientMessage(1, { id: 0, method: 'thread/compact/start', params: { threadId, instructions: 'x'.repeat(COMPACT_INSTRUCTIONS_LIMIT + 1) } })
+      host.handleClientMessage(1, { id: 1, method: 'thread/compact/start', params: { threadId, instructions: '  保留测试结论  ' } })
       await flush()
+      expect(responseFor(sent, 0)?.error).toMatchObject({ code: -32602 })
       expect(responseFor(sent, 1)?.result).toEqual({})
       expect(state.commands).toEqual(['switch_session', 'get_state', 'get_available_models', 'compact'])
+      expect(compactPayloads).toEqual([{ customInstructions: '保留测试结论' }])
       expect(host.activeTurns).toBe(1)
       host.handleClientMessage(2, { id: 2, method: 'thread/compact/start', params: { threadId } })
       await flush()
@@ -538,6 +546,48 @@ describe('PiHost（v2 JSON-RPC 外观）', () => {
       }))
     } finally {
       host.shutdown()
+    }
+  })
+
+  it('显示 pi MCP 通知和原生重试，结算时单独上报会话用量', async () => {
+    const h = harness()
+    const threadId = 'fake-session'
+    h.state.handleCommand = (type) => {
+      if (type === 'new_session') {
+        h.rpc().emit({ type: 'extension_ui_request', id: 'startup', method: 'notify', message: 'MCP 等待准备' })
+        return { success: true }
+      }
+      if (type === 'get_session_stats') return { success: true, data: {
+        tokens: { input: 20, output: 2, cacheRead: 5, cacheWrite: 3, total: 30 }, cost: 0.012,
+      } }
+    }
+    try {
+      await h.host.open({})
+      h.host.handleClientMessage(1, { id: 1, method: 'thread/start', params: { cwd: '/work' } })
+      await flush()
+      expect(responseFor(h.sent, 1)?.result).toMatchObject({ thread: { id: threadId, compactInstructions: true } })
+      h.rpc().emit({ type: 'extension_ui_request', id: 'notice', method: 'notify', notifyType: 'warning',
+        message: 'MCP 连接异常\nhttps://root:password@host.test/callback?code=raw-code#raw-fragment token=raw-token' })
+      expect(h.host.activeTurns).toBe(0)
+      h.rpc().emit({ type: 'agent_start' })
+      h.rpc().emit({ type: 'auto_retry_start', attempt: 1, maxAttempts: 2, delayMs: 1000, errorMessage: '暂时限流' })
+      h.rpc().emit({ type: 'auto_retry_end', success: true })
+      h.rpc().emit({ type: 'agent_settled' })
+      await flush()
+
+      const notices = h.broadcasts.filter(({ msg }) => msg.method === PI_SESSION_NOTICE_METHOD).map(({ msg }) => msg.params)
+      expect(notices).toMatchObject([
+        { threadId, text: 'MCP 等待准备' },
+        { threadId, tone: 'warning', text: 'MCP 连接异常\nhttps://host.test/callback token=[redacted]' },
+        { threadId, kind: 'retry', attempt: 1, maxAttempts: 2, delayMs: 1000 },
+        { threadId, kind: 'retryRecovered' },
+      ])
+      expect(h.broadcasts.find(({ msg }) => msg.method === 'thread/tokenUsage/updated')?.msg.params).toMatchObject({
+        threadId, tokenUsage: { sessionUsage: { totalTokens: 30, inputTokens: 28, outputTokens: 2,
+          cachedInputTokens: 5, cacheWriteInputTokens: 3, estimatedCostUsd: 0.012 } },
+      })
+    } finally {
+      h.host.shutdown()
     }
   })
 

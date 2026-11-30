@@ -213,6 +213,7 @@ export default {
   '该 Agent RPC 方法不在手机网关白名单内': 'This Agent RPC method is unavailable through the mobile gateway',
   'Agent RPC 请求需要 ID': 'Agent RPC requests require an ID',
   'Agent RPC 参数无效': 'Invalid Agent RPC parameters',
+  '无效的对话目标或评审参数': 'Invalid session goal or review parameters',
   '发送消息缺少对话或输入': 'Sending a message requires a session and input',
   '额度兑换缺少有效的请求标识': 'Redeeming a quota credit requires a valid request identifier',
   '读取 Agent 账户信息失败': 'Could not read Agent account information',

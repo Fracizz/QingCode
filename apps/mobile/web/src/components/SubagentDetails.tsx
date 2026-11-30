@@ -129,7 +129,7 @@ export function SubagentDialog({ entries, threads, rpc, onClose, ...renderers }:
 
   return (
     <Dialog title={t('子代理')} placement="full" onClose={onClose}>
-      <div className="qn-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain" key={entry?.key ?? 'list'}>
+      <div className="qn-scroll qn-subagent-body" key={entry?.key ?? 'list'}>
         {entry ? (
           <SubagentRpcContext.Provider value={rpc}>
             <Button variant="ghost" className="mb-3 gap-1" onClick={() => setSelected('')}>
@@ -182,17 +182,19 @@ export function SubagentDetails({ item, ...renderers }: {
       </button>
       {selected !== null && (
         <Dialog title={translateMessage(item.title)} placement="full" onClose={() => setSelected(null)}>
-          {entries.length > 1 && <div className="mb-3 flex flex-wrap gap-2" aria-label={t('子代理列表')}>
-            {entries.map((candidate) => <Button key={candidate.key} aria-pressed={candidate === entry}
-              variant={candidate === entry ? 'primary' : 'ghost'} onClick={() => setSelected(candidate.key)}>
-              {candidate.name}
-            </Button>)}
-          </div>}
-          {entry
-            ? <AgentRecord key={entry.key} entry={entry} rpc={rpc} {...renderers} />
-            : <div className="qn-markdown text-qn-muted">
-                <Markdown text={item.detail || t('暂无子代理详情。')} streaming={false} />
-              </div>}
+          <div className="qn-scroll qn-subagent-body">
+            {entries.length > 1 && <div className="mb-3 flex flex-wrap gap-2" aria-label={t('子代理列表')}>
+              {entries.map((candidate) => <Button key={candidate.key} aria-pressed={candidate === entry}
+                variant={candidate === entry ? 'primary' : 'ghost'} onClick={() => setSelected(candidate.key)}>
+                {candidate.name}
+              </Button>)}
+            </div>}
+            {entry
+              ? <AgentRecord key={entry.key} entry={entry} rpc={rpc} {...renderers} />
+              : <div className="qn-markdown text-qn-muted">
+                  <Markdown text={item.detail || t('暂无子代理详情。')} streaming={false} />
+                </div>}
+          </div>
         </Dialog>
       )}
     </div>

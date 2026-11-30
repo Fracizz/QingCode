@@ -20,6 +20,8 @@ export const chatCommands = [
   { id: 'model', name: 'model', description: t('选择模型和推理强度') },
   { id: 'permissions', name: 'permissions', description: t('查看对话访问权限') },
   { id: 'plan', name: 'plan', description: t('进入计划模式') },
+  { id: 'goal', name: 'goal', description: t('设置或管理对话目标') },
+  { id: 'review', name: 'review', description: t('运行 Codex 代码评审') },
   { id: 'copy', name: 'copy', description: t('复制最近一条回复') },
   { id: 'diff', name: 'diff', description: t('查看项目的 Git 差异') },
   { id: 'rename', name: 'rename', description: t('重命名当前对话') },
@@ -33,8 +35,12 @@ export type ChatCommandId = ChatCommand['id']
 export function chatCommandsForAgent(agent: AgentKind): readonly ChatCommand[] {
   const capabilities = AGENT_CAPABILITIES[agent]
   // 有原生命令列表的 Agent 可以自行提供 /plan，例如 pi 的扩展。
-  return capabilities.planMode || !capabilities.commandList ? chatCommands
-    : chatCommands.filter(({ id }) => id !== 'plan')
+  return chatCommands.filter(({ id }) => {
+    if (id === 'plan') return capabilities.planMode || !capabilities.commandList
+    if (id === 'goal') return capabilities.threadGoals
+    if (id === 'review') return capabilities.nativeReview
+    return true
+  })
 }
 
 /** 原生命令名可含 `: . _`（如 `skill:名称`、`插件:命令`）；带第二个 `/` 的路径仍不算。 */
@@ -66,6 +72,8 @@ export function chatCommandUnavailable(id: ChatCommandId, state: {
   compactBlocked: string | null
   hasReply: boolean
   planBlocked?: string | null
+  threadActionBlocked?: string | null
+  reviewBlocked?: string | null
 }): string | null {
   if (id === 'stop') {
     return state.running ? null : t('当前没有运行中的轮次')
@@ -74,6 +82,12 @@ export function chatCommandUnavailable(id: ChatCommandId, state: {
   if (id === 'fork' && !AGENT_CAPABILITIES[state.agent].fork) return t('当前对话不支持创建分支')
   if (id === 'compact') return state.compactBlocked
   if (id === 'plan') return AGENT_CAPABILITIES[state.agent].planMode ? state.planBlocked ?? null : t('当前 Agent 不支持计划模式')
+  if (id === 'goal' || id === 'review') {
+    if (!state.thread) return t('请先打开对话')
+    if (state.threadActionBlocked) return state.threadActionBlocked
+    if (id === 'review' && state.reviewBlocked) return state.reviewBlocked
+    if (id === 'review' && (state.busy || state.running)) return t('请先等待当前操作结束')
+  }
   if (id === 'copy' && !state.hasReply) return t('当前没有可复制的回复')
   if (id === 'archive' || id === 'rename' || id === 'fork') {
     if (!state.thread) return t('请先打开对话')

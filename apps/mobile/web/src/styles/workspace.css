@@ -585,6 +585,13 @@
   font-size: var(--qn-thread-title-font-size);
 }
 
+.qn-thread-preview[data-redundant="true"] {
+  /* 保留测量用的行宽，侧栏调整宽度后可以恢复显示。 */
+  height: 0;
+  margin-top: 0;
+  visibility: hidden;
+}
+
 .qn-list-row .qn-thread-time {
   font-size: calc(var(--qn-thread-title-font-size) - 1px);
 }

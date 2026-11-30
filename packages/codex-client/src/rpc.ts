@@ -1,3 +1,4 @@
+import type { McpControlAction } from '../../protocol/src/messages'
 import type {
   ConsumeAccountRateLimitResetCreditParams,
   ConsumeAccountRateLimitResetCreditResponse,
@@ -12,6 +13,8 @@ import type {
   ModelListParams,
   ModelListResponse,
   RequestId,
+  ReviewStartParams,
+  ReviewStartResponse,
   SkillsListParams,
   SkillsListResponse,
   ServerNotification,
@@ -26,6 +29,12 @@ import type {
   ThreadDeleteResponse,
   ThreadForkParams,
   ThreadForkResponse,
+  ThreadGoalClearParams,
+  ThreadGoalClearResponse,
+  ThreadGoalGetParams,
+  ThreadGoalGetResponse,
+  ThreadGoalSetParams,
+  ThreadGoalSetResponse,
   ThreadListParams,
   ThreadListResponse,
   ThreadItemsListParams,
@@ -60,6 +69,9 @@ export type ClientRequestMap = {
   'thread/turns/list': { params: ThreadTurnsListParams; result: ThreadTurnsListResponse }
   'thread/items/list': { params: ThreadItemsListParams; result: ThreadItemsListResponse }
   'thread/name/set': { params: ThreadSetNameParams; result: ThreadSetNameResponse }
+  'thread/goal/get': { params: ThreadGoalGetParams; result: ThreadGoalGetResponse }
+  'thread/goal/set': { params: ThreadGoalSetParams; result: ThreadGoalSetResponse }
+  'thread/goal/clear': { params: ThreadGoalClearParams; result: ThreadGoalClearResponse }
   'thread/unsubscribe': { params: ThreadUnsubscribeParams; result: ThreadUnsubscribeResponse }
   'thread/archive': { params: ThreadArchiveParams; result: ThreadArchiveResponse }
   'thread/unarchive': { params: ThreadUnarchiveParams; result: ThreadUnarchiveResponse }
@@ -70,6 +82,7 @@ export type ClientRequestMap = {
   'turn/start': { params: TurnStartParams; result: TurnStartResponse }
   'turn/interrupt': { params: TurnInterruptParams; result: TurnInterruptResponse }
   'turn/steer': { params: TurnSteerParams; result: TurnSteerResponse }
+  'review/start': { params: ReviewStartParams; result: ReviewStartResponse }
   'model/list': { params: ModelListParams; result: ModelListResponse }
   'mcpServerStatus/list': { params: ListMcpServerStatusParams; result: ListMcpServerStatusResponse }
   'skills/list': { params: SkillsListParams; result: SkillsListResponse }
@@ -88,6 +101,7 @@ export type ClientRequestMap = {
   'qingcode/backgroundTasks/stop': { params: { threadId: string; taskId: string }; result: unknown }
   'qingcode/commands/list': { params: { threadId: string }; result: { commands?: unknown } }
   'qingcode/mcp/status': { params: { threadId: string }; result: { available: boolean; servers?: unknown } }
+  'qingcode/mcp/control': { params: { threadId: string; name: string; action: McpControlAction }; result: unknown }
   'qingcode/files/rewind': { params: { threadId: string; turnId: string; dryRun: boolean }; result: unknown }
 }
 

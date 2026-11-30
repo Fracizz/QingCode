@@ -121,6 +121,8 @@ function MessageContent({ item, attachmentContext, availableSkills, showStreamin
     case 'fileChange':
       return <FileChangeItem item={item} />
     case 'notice':
+      if (item.tone) return <div role="status" className={`whitespace-pre-wrap wrap-anywhere rounded-lg bg-qn-panel px-3 py-2 text-ui-sm ${
+        item.tone === 'error' ? 'text-qn-danger' : item.tone === 'warning' ? 'text-qn-warn' : 'text-qn-muted'}`}>{item.text}</div>
       // 本机提示（如中途切换模型）：居中细线分隔，不当作消息或工具步骤。
       return (
         <div role="status" className="flex items-center gap-3 text-ui text-qn-muted">

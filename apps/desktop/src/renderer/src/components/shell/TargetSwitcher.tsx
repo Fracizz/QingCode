@@ -357,7 +357,7 @@ export function TargetSectionHeader({
             {name}
           </span>
           <span className="sr-only">{statusLabel}</span>
-          <span aria-hidden className={`size-5 shrink-0 items-center justify-center text-qn-muted ${collapsed || menuOpen ? 'flex' : 'hidden group-hover:flex group-has-focus-visible:flex'}`}>
+          <span aria-hidden className="hidden size-5 shrink-0 items-center justify-center text-qn-muted group-hover:flex group-has-focus-visible:flex">
             <ChevronRight size={15} className={`transition-transform ${collapsed ? '' : 'rotate-90'}`} />
           </span>
         </button>

@@ -1,5 +1,5 @@
 import { Play } from 'lucide-react'
-import { asyncQuestionReply, interruptedTurnUserId, parseAsyncQuestionReply, planApproval, t, translateMessage, type ItemView, type ThreadView, type UserInput } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, asyncQuestionAnswerState, asyncQuestionReply, interruptedTurnUserId, planApproval, t, translateMessage, type ItemView, type ThreadView, type UserInput } from '@qn/codex-client'
 import { useMemo, type RefObject } from 'react'
 import { agentLabel } from '../agents'
 import { streamingReplyId, type chatTimeline } from '../chatGroups'
@@ -48,12 +48,9 @@ export function ChatTranscript({
   const respondApproval = useApp((s) => s.respondApproval)
   const respondUserInput = useApp((s) => s.respondUserInput)
   const approvalSubmitting = useApp((s) => s.approvalSubmitting)
-  const answeredQuestions = useMemo(() => new Set(items.flatMap((item) =>
-    item.kind === 'user' && !item.pending ? item.answeredQuestionIds ?? [] : [])), [items])
-  const pendingAnswers = useMemo(() => new Set([
-    ...(queuedSends ?? []).flatMap(({ text }) => parseAsyncQuestionReply(text)?.map(({ questionItemId }) => questionItemId) ?? []),
-    ...items.flatMap((item) => item.kind === 'user' && item.pendingSteer ? item.answeredQuestionIds ?? [] : []),
-  ]), [items, queuedSends])
+  const supportsAsyncQuestions = AGENT_CAPABILITIES[selectedAgent].asyncQuestions
+  const answerState = useMemo(() => supportsAsyncQuestions ? asyncQuestionAnswerState(items, queuedSends) : null,
+    [supportsAsyncQuestions, items, queuedSends])
   const streamingId = streamingReplyId(view)
   const approvals = view?.pendingApprovals ?? []
   const active = useMemo(() => new Set(activeItemIds), [activeItemIds])
@@ -70,17 +67,17 @@ export function ChatTranscript({
           current={entry.key === currentStopKey}
           onContinue={!actionInMessage && entry.key === currentStopKey ? continueTurn : undefined} disabled={!canContinue} />
         const { block, trail, finalReply } = entry
-        const questions = block.kind === 'item' && block.item.kind === 'agent'
-          ? block.item.asyncQuestions?.filter(({ id }) => !answeredQuestions.has(id))
+        const questions = answerState && block.kind === 'item' && block.item.kind === 'agent'
+          ? block.item.asyncQuestions?.filter(({ id }) => !answerState.answered.has(id))
           : undefined
         const previous = offset > 0 ? timeline[index - 1] : undefined
         return (
           <div key={entry.key} data-chat-entry={entry.key}
             className={index >= enterFrom ? 'qn-message-enter' : undefined}>
-            {questions?.length
+            {answerState && questions?.length
               ? <UserInputCard key={questions.map(({ id }) => id).join('\n')}
                 approval={{ title: t('Agent 需要你的回答'), questions }}
-                submitting={questions.some(({ id }) => pendingAnswers.has(id))}
+                submitting={questions.some(({ id }) => answerState.pending.has(id))}
                 offline={replyOffline}
                 allowSkip={false}
                 onSubmit={(answers) => {

@@ -562,7 +562,7 @@ export function Composer({
                 const skill = image ? undefined : knownSkills.find((entry) => entry.name === token.slice(1))
                 const open = image ? () => imagePreviewTriggers.current.get(token)?.click()
                   : skill?.path && onOpenSkill ? () => onOpenSkill(skill.path) : undefined
-                const label = <>{token}<i aria-hidden><span data-label={token}>{image && <ImageIcon className="qn-reference-icon" />}</span></i></>
+                const label = <>{token}<i aria-hidden><span data-label={image ? token.slice(1, -1) : token}>{image && <ImageIcon className="qn-reference-icon" />}</span></i></>
                 const className = image ? 'qn-composer-attachment-reference qn-composer-image-reference' : 'qn-composer-skill-reference'
                 return open ? <span key={index} role="button" tabIndex={0} className={className} data-inline-code={token}
                   aria-label={image ? t('查看图片：{alt}', { alt: imageTokens.get(token)! }) : `${t('查看技能')} ${skill?.name}`}

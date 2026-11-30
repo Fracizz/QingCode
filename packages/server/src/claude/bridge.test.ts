@@ -116,7 +116,7 @@ it('MCP 状态只从运行中的 query 读取，不返回服务配置', async ()
     h.queries[0]!.mcpServerStatus = status
     request(h, 'after', 'qingcode/mcp/status', { threadId })
     expect((await response(h, 'after')).result).toEqual({
-      available: true, servers: [{ name: 'catalog', status: 'connected', toolCount: 1, toolNames: ['find'] }],
+      available: true, servers: [{ name: 'catalog', status: 'connected', source: 'project', toolCount: 1, toolNames: ['find'] }],
     })
     expect(status).toHaveBeenCalledOnce()
     expect(h.queries).toHaveLength(1)
@@ -1737,6 +1737,68 @@ describe('Claude 的 qingcode 方法', () => {
     request(h, id, method, params)
     return (await response(h, id)) as { result?: unknown; error?: { code: number; message: string } }
   }
+
+  it('MCP 操作只管理空闲会话中已发现的服务', async () => {
+    const h = harness()
+    try {
+      await h.bridge.open({})
+      const method = 'qingcode/mcp/control'
+      const { threadId, query } = await startedTurn(h)
+      const reconnectMcpServer = vi.fn(async (_name: string) => undefined)
+      const toggleMcpServer = vi.fn(async (_name: string, _enabled: boolean) => undefined)
+      Object.assign(query, { reconnectMcpServer, toggleMcpServer, mcpServerStatus: async () => [
+        { name: 'catalog', status: 'connected' },
+      ] })
+      const target = { threadId, name: 'catalog' }
+      expect((await call(h, 'busy', method, { ...target, action: 'disable' })).error?.code).toBe(-32602)
+      expect(toggleMcpServer).not.toHaveBeenCalled()
+      query.emit({ type: 'result', subtype: 'success', session_id: threadId })
+      await until(() => h.bridge.activeTurns === 0)
+      expect((await call(h, 'unknown', method, { ...target, name: 'other', action: 'enable' })).error?.code).toBe(-32602)
+      expect((await call(h, 'invalid', method, { ...target, action: 'start' })).error?.code).toBe(-32602)
+      expect((await call(h, 'status', 'qingcode/mcp/status', { threadId })).result).toMatchObject({
+        servers: [{ canReconnect: true, canToggle: true }],
+      })
+      expect((await call(h, 'reconnect', method, { ...target, action: 'reconnect' })).result).toEqual({})
+      expect((await call(h, 'enable', method, { ...target, action: 'enable' })).result).toEqual({})
+      expect((await call(h, 'disable', method, { ...target, action: 'disable' })).result).toEqual({})
+      expect(reconnectMcpServer.mock.calls).toEqual([['catalog']])
+      expect(toggleMcpServer.mock.calls).toEqual([['catalog', true], ['catalog', false]])
+    } finally {
+      h.bridge.shutdown()
+    }
+  })
+
+  it('保留背景任务父任务和当前运行的进度，忽略旧运行的通知', async () => {
+    const h = harness()
+    try {
+      await h.bridge.open({})
+      const { threadId, query, notes } = await startedTurn(h)
+      const snapshot = (id: string) => taskLevel(
+        { task_id: 'parent', task_type: 'local_agent', description: '实施' },
+        { task_id: 'child', parent_task_id: 'parent', run_id: id, task_type: 'local_bash', description: '验收' },
+      )
+      const progress = (runId: string, summary: string) => query.emit({ type: 'system', subtype: 'task_progress',
+        task_id: 'child', run_id: runId, summary, last_tool_name: 'Bash', usage: { tool_uses: 3 } })
+      const updates = () => notes('qingcode/backgroundTasks/updated')
+      query.emit(snapshot('run-1'))
+      progress('run-1', '检查完成')
+      query.emit(snapshot('run-1'))
+      await until(() => updates().length === 3)
+      expect(updates().at(-1)).toMatchObject({ threadId, tasks: [{ id: 'parent' }, {
+        id: 'child', parentTaskId: 'parent', runId: 'run-1', progress: { summary: '检查完成', lastTool: 'Bash', toolCalls: 3 },
+      }] })
+      query.emit(snapshot('run-2'))
+      progress('run-1', '旧结果')
+      await until(() => updates().length === 4)
+      expect((await call(h, 'list', 'qingcode/backgroundTasks/list', { threadId })).result).toEqual({ tasks: [
+        { id: 'parent', type: 'local_agent', description: '实施' },
+        { id: 'child', parentTaskId: 'parent', runId: 'run-2', type: 'local_bash', description: '验收' },
+      ] })
+    } finally {
+      h.bridge.shutdown()
+    }
+  })
 
   it('推送并列出后台任务、按 ID 停止，进程结束后清空', async () => {
     const h = harness()

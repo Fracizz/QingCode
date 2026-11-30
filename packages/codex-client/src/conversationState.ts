@@ -21,6 +21,8 @@ export type ThreadView = {
   pendingApprovals: ApprovalView[]
   error?: string
   tokenUsage?: unknown
+  sessionUsage?: unknown
+  compactInstructions?: true
   subagent?: SubagentThreadMetadata
   historyCursor?: ThreadHistoryCursor | null
   /** 每轮的结果、计时与所含条目，用于显示工作过程和停止提示。 */
@@ -81,7 +83,7 @@ export type ItemView =
       /** 已提交引导，等待 Agent 在实际处理的轮次中回显。 */
       pendingSteer?: boolean
     }
-  | { kind: 'agent'; id: string; text: string; streaming: boolean; completedAtMs?: number; asyncQuestions?: UserInputQuestion[] }
+  | { kind: 'agent'; id: string; text: string; streaming: boolean; completedAtMs?: number; asyncQuestions?: UserInputQuestion[]; review?: true }
   | { kind: 'reasoning'; id: string; summary: string; streaming: boolean }
   | { kind: 'command'; id: string; command: string; cwd?: string; output: string; exitCode?: number | null; status: string }
   | { kind: 'fileChange'; id: string; changes: { path: string; kind: string; diff?: string }[]; status: string }
@@ -90,8 +92,8 @@ export type ItemView =
   /** plan 仅退出计划模式的工具条目带有：待批准的完整计划。 */
   | { kind: 'other'; id: string; type: string; summary: string; status?: string; plan?: string;
     toolDetails?: { name: string; result: string } }
-  /** 本机插入的提示（如中途切换模型），不来自 Agent；anchor 为它所在那条用户消息的 clientId。 */
-  | { kind: 'notice'; id: string; text: string; anchor?: string }
+  /** 本机提示的 anchor 为对应用户消息 ID；带 tone 的通知来自 Agent。 */
+  | { kind: 'notice'; id: string; text: string; anchor?: string; tone?: 'info' | 'warning' | 'error' }
 
 export function backgroundTaskLabel(status: Extract<ItemView, { kind: 'backgroundTask' }>['status']): string {
   if (status === 'failed') return t('后台任务失败')

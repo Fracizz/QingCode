@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { ChevronDown, RotateCw } from 'lucide-react'
 import {
-  listMcpStatus, mcpCliHint, mcpSetupHint, mcpStatusError, mcpStatusLabel, mcpStatusTone, t,
+  controlMcpServer, listMcpStatus, mcpCliHint, mcpSetupHint, mcpStatusError, mcpStatusLabel, mcpStatusTone, t,
   type AgentKind, type CodexRpcLike, type McpServerView,
 } from '@qn/codex-client'
+import type { McpControlAction } from '@qn/protocol'
 import { sessionKey } from '../lib/agents'
 import { BackendCallError, call } from '../lib/backend'
 import { useCodex } from '../store/codex'
@@ -24,11 +25,31 @@ export function McpStatusDialog({ agent, targetId, threadId, rpc, onClose }: {
   const [reloading, setReloading] = useState(false)
   const [unsupported, setUnsupported] = useState(false)
   const [reloadNotice, setReloadNotice] = useState<{ message: string; error?: boolean }>()
+  const [controlling, setControlling] = useState(false)
+  const [controlError, setControlError] = useState(false)
   const target = useTargets((state) => state.targets.find((item) => item.id === targetId))
   const config = useCodex((state) => state.sessions[sessionKey(targetId, agent)]?.openedConfig)
+  const busy = useCodex((state) => {
+    const view = state.sessions[sessionKey(targetId, agent)]?.state.threads[threadId]
+    return view?.status === 'running' || !!view?.backgroundTasks?.length
+  })
   const allowReload = config?.mcpReload && target && target.kind !== 'direct' && !unsupported
   const loading = read?.revision !== revision
   const refresh = () => setRevision((value) => value + 1)
+
+  const control = async (name: string, action: McpControlAction) => {
+    if (loading || busy || controlling) return
+    setControlling(true)
+    setControlError(false)
+    try {
+      await controlMcpServer(rpc, threadId, name, action)
+    } catch {
+      setControlError(true)
+    } finally {
+      refresh()
+      setControlling(false)
+    }
+  }
 
   useEffect(() => {
     let watching = true
@@ -86,18 +107,22 @@ export function McpStatusDialog({ agent, targetId, threadId, rpc, onClose }: {
     }>
       <div className="mb-1 flex min-h-8 items-center justify-between gap-2">
         <span className="min-w-0 break-words text-ui text-qn-muted">{target && targetDisplayName(target)}</span>
-        <IconButton label={t('刷新 MCP 状态')} disabled={loading || reloading} onClick={refresh}>
+        <IconButton label={t('刷新 MCP 状态')} disabled={loading || reloading || controlling} onClick={refresh}>
           <RotateCw size={15} aria-hidden />
         </IconButton>
       </div>
       {loading && <Spinner label={t('正在读取 MCP 服务状态…')} />}
       {!loading && read?.error && <p role="alert" className="mb-2 text-ui text-qn-danger">{read.error}</p>}
+      {controlError && <p role="alert" className="mb-2 text-ui text-qn-danger">{t('无法操作 MCP 服务，请检查目标机配置')}</p>}
+      {controlling && <p role="status" className="mb-2 text-ui text-qn-muted">{t('正在调整 MCP 服务…')}</p>}
       {read?.servers?.length ? (
         <>
           {(loading || read.error) && <p className="text-ui-sm text-qn-muted">{t('上次读取的 MCP 状态')}</p>}
           <ul className="divide-y divide-qn-border">
             {read.servers.map((server) => (
-              <McpServerRow key={JSON.stringify([server.name, server.environmentId])} agent={agent} server={server} />
+              <McpServerRow key={JSON.stringify([server.name, server.environmentId])} agent={agent} server={server}
+                onControl={target && target.kind !== 'direct' ? (action) => void control(server.name, action) : undefined}
+                controlDisabled={loading || controlling || busy || !!read.error} />
             ))}
           </ul>
         </>
@@ -122,8 +147,10 @@ export function McpStatusDialog({ agent, targetId, threadId, rpc, onClose }: {
   )
 }
 
-function McpServerRow({ agent, server }: { agent: AgentKind; server: McpServerView }) {
-  const { name, status, toolCount, toolNames, toolsUnavailable, environmentId, pluginId } = server
+function McpServerRow({ agent, server, onControl, controlDisabled }: {
+  agent: AgentKind; server: McpServerView; onControl?: (action: McpControlAction) => void; controlDisabled: boolean
+}) {
+  const { name, status, toolCount, toolNames, toolsUnavailable, environmentId, pluginId, source, canReconnect, canToggle } = server
   const hint = mcpCliHint(agent, status)
   const count = toolCount === undefined ? undefined : t('工具数 {count}', { count: toolCount })
   return (
@@ -133,6 +160,7 @@ function McpServerRow({ agent, server }: { agent: AgentKind; server: McpServerVi
         <Badge tone={mcpStatusTone(status)}>{mcpStatusLabel(status)}</Badge>
       </div>
       {pluginId && <p className="break-words text-ui-sm text-qn-muted">{t('来源插件 {plugin}', { plugin: pluginId })}</p>}
+      {source && <p className="break-words text-ui-sm text-qn-muted">{t('来源 {source}', { source })}</p>}
       {environmentId && <p className="break-words text-ui-sm text-qn-muted">{t('MCP 环境 {environment}', { environment: environmentId })}</p>}
       {hint && <p className="text-ui-sm text-qn-muted">{hint}</p>}
       {toolsUnavailable && <p className="text-ui-sm text-qn-danger">{t('无法读取工具列表')}</p>}
@@ -147,6 +175,16 @@ function McpServerRow({ agent, server }: { agent: AgentKind; server: McpServerVi
           </ul>
         </details>
       ) : count && <p className="text-ui-sm text-qn-muted">{count}</p>}
+      {onControl && (canReconnect || canToggle) && (
+        <div className="flex flex-wrap justify-end gap-2">
+          {canReconnect && status !== 'disabled' && <button type="button" className="qn-button-subtle" disabled={controlDisabled}
+            onClick={() => onControl('reconnect')}>{t('重新连接')}</button>}
+          {canToggle && <button type="button" className="qn-button-subtle" disabled={controlDisabled}
+            onClick={() => onControl(status === 'disabled' ? 'enable' : 'disable')}>
+            {status === 'disabled' ? t('启用') : t('停用')}
+          </button>}
+        </div>
+      )}
     </li>
   )
 }
