@@ -25,6 +25,20 @@
 - **A practical dev loop**: file tree and editor, diffs, a Git panel, tabbed terminals, run configurations, and scheduled tasks all sit in one window.
 - **Official programs only**: QingCode Next ships no model and proxies no requests. Agents run through the official CLIs you installed and signed in to yourself, and you handle authentication and approvals.
 
+## Screenshots
+
+### Windows desktop
+
+[![Full-screen Windows workbench showing the session list, conversation, and project files](./docs/screenshots/windows-workspace.png)](./docs/screenshots/windows-workspace.png)
+
+### Mobile
+
+<p align="center">
+  <a href="./docs/screenshots/mobile-chat.png"><img src="./docs/screenshots/mobile-chat.png" alt="The same conversation open on mobile" width="320" /></a>
+</p>
+
+Both screenshots show a demo conversation. The mobile screenshot was captured in the development preview.
+
 ## Features
 
 | Feature | Details |
