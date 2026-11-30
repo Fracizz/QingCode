@@ -322,6 +322,10 @@
 }
 
 .qn-session-toolbar .qn-thread-list-toggle { padding-inline-start: 0; }
+.qn-session-toolbar .qn-thread-list-toggle:active { background: transparent; }
+.qn-session-toolbar .qn-thread-list-toggle:active > svg {
+  color: color-mix(in srgb, var(--color-qn-muted), var(--color-qn-text));
+}
 
 .qn-workspace-search {
   display: flex;

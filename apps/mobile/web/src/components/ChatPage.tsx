@@ -579,7 +579,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
             </div>
           )}
         </div>
-        <QueuedMessages key={`queue:${chatKey}`} running={running} canSteer={canSteer} />
+        <QueuedMessages key={`queue:${chatKey}`} running={running} canSteer={canSteer} skills={skills} />
         <ChatComposer
           key={chatKey}
           promptSuggestion={availablePromptSuggestion(view, eventsConnected, queuedCount > 0, approvals.length > 0)}

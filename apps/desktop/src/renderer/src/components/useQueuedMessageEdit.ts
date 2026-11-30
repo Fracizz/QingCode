@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { queuedMessageBody, t } from '@qn/codex-client'
+import { formatQueuedMessageText, t, type QueuedMessageSkill } from '@qn/codex-client'
 import { pendingSendKey, useCodex } from '../store/codex'
 import type { ChatAddress, PendingSend } from '../store/codexState'
 
@@ -12,7 +12,7 @@ type Edit = {
   error: string | null
 }
 
-export function useQueuedMessageEdit(chatKey: string | null) {
+export function useQueuedMessageEdit(chatKey: string | null, availableSkills?: readonly QueuedMessageSkill[]) {
   const [edit, setEdit] = useState<Edit | null>(null)
   const release = useRef<(() => void) | null>(null)
   const exists = useCodex((state) => !!edit && state.pendingSends[edit.key]?.some((item) => item.id === edit.id))
@@ -36,7 +36,7 @@ export function useQueuedMessageEdit(chatKey: string | null) {
     const resume = useCodex.getState().holdPendingSend(chat, item.id)
     if (!resume) return false
     release.current = resume
-    const initial = queuedMessageBody(item.text, item.input)
+    const initial = formatQueuedMessageText(item.text, item.input, { trim: false })
     setEdit({ key, chat, id: item.id, initial, value: initial, error: null })
     return true
   }
@@ -44,7 +44,7 @@ export function useQueuedMessageEdit(chatKey: string | null) {
   const canSave = !!active && active.value !== active.initial
   const save = () => {
     if (!active || !canSave) return
-    if (useCodex.getState().editPendingSend(active.chat, active.id, active.value)) cancel()
+    if (useCodex.getState().editPendingSend(active.chat, active.id, active.value, availableSkills)) cancel()
     else setEdit({ ...active, error: t('无法保存：消息为空或超过大小上限。') })
   }
 

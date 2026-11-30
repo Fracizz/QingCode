@@ -12,17 +12,14 @@ import {
 } from '../browserCapabilities'
 import { browserBuild } from '../browserGateway'
 import { DEFAULT_CHAT_FONT, MAX_CHAT_FONT, MIN_CHAT_FONT, readChatFont, saveChatFont } from '../chatFont'
-import { callDevice, getGateway } from '../client'
+import { callDevice } from '../client'
 import { SESSION_PREVIEW_COUNTS, useMobilePreferences, type MobileTheme } from '../mobilePreferences'
 import { getWindowNativePort, NativeRequestError, setNativeLocale } from '../native'
 import { friendlyError } from '../state'
 import { releaseEventStream, useApp } from '../store'
 import { checkForAppUpdates } from './AppUpdateDialog'
-import { Button, Dialog, Field, Note } from './ui'
+import { Dialog, Note } from './ui'
 import { toast } from '../toast'
-
-type UpdateCheck = { available: boolean; versionName: string; versionCode: number; id?: string }
-const UPDATE_URL = 'mobile.updateUrl'
 
 // 与电脑版主题一致：深色（默认）、灰色、浅色。
 const themes: readonly { value: MobileTheme; label: string }[] = [
@@ -161,10 +158,7 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
   const [chatFont, setChatFont] = useState(readChatFont)
   const [localError, setLocalError] = useState<string | null>(null)
   const [version, setVersion] = useState<string | null>(null)
-  const [online, setOnline] = useState(false)
-  const [url, setUrl] = useState('')
-  const [busy, setBusy] = useState<'check' | 'install' | null>(null)
-  const [candidate, setCandidate] = useState<UpdateCheck | null>(null)
+  const [installing, setInstalling] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const background = useApp((state) => state.backgroundConnectionEnabled)
   const deviceId = useApp((state) => state.activeId)
@@ -184,17 +178,11 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     if (!native) return
     let cancelled = false
-    void callDevice<{ versionName: string; online: boolean }>('updates.status').then((result) => {
-      if (!cancelled) {
-        setVersion(result.versionName)
-        setOnline(result.online)
-      }
+    void callDevice<{ versionName: string }>('updates.status').then((result) => {
+      if (!cancelled) setVersion(result.versionName)
     }).catch((err: unknown) => {
       if (!cancelled) setError(friendlyError(err, t('无法读取应用版本')))
     })
-    void getGateway().storageGet(UPDATE_URL).then((value) => {
-      if (!cancelled && value) setUrl(value)
-    }).catch(() => undefined)
     void callDevice<boolean>('screen.get').then((value) => {
       if (!cancelled) setKeepScreenOn(value)
     }).catch((err: unknown) => {
@@ -264,40 +252,16 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
     reportLocalSave(saveChatFont(value))
   }
 
-  const check = async () => {
+  const installLocalApk = async () => {
     setError(null)
-    setCandidate(null)
-    let endpoint: URL
+    setInstalling(true)
     try {
-      endpoint = new URL(url.trim())
-      if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || endpoint.hash) throw new Error()
-    } catch {
-      setError(t('请输入 HTTPS APK 下载地址。'))
-      return
-    }
-    setBusy('check')
-    try {
-      await getGateway().storageSet(UPDATE_URL, endpoint.href)
-      const result = await callDevice<UpdateCheck>('updates.check', { url: endpoint.href }, 300_000)
-      setCandidate(result)
-      if (!result.available) toast(t('当前已是此地址提供的最新版本。'), { tone: 'ok' })
-    } catch (err) {
-      setError(friendlyError(err, t('检查更新失败')))
-    } finally {
-      setBusy(null)
-    }
-  }
-
-  const install = async (id?: string) => {
-    setError(null)
-    setBusy('install')
-    try {
-      const result = await callDevice<{ started: boolean }>('updates.install', id ? { id } : {}, 300_000)
+      const result = await callDevice<{ started: boolean }>('updates.install', {}, 300_000)
       if (result.started) toast(t('在 Android 系统界面中确认安装。'))
     } catch (err) {
       setError(friendlyError(err, t('无法安装所选 APK')))
     } finally {
-      setBusy(null)
+      setInstalling(false)
     }
   }
 
@@ -308,7 +272,7 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
         <SettingGroup title={t('外观')}>
           {/* i18n-ignore: 语言入口固定双语，看不懂当前语言时也能找到 */}
           <ChoiceRow icon={Languages} title="语言 / Language" value={readLocalePreference()} options={languages}
-            disabled={busy !== null} onChange={changeLanguage} />
+            disabled={installing} onChange={changeLanguage} />
           <ChoiceRow icon={Palette} title={t('主题')} value={theme} options={themes}
             onChange={(value) => reportLocalSave(update({ theme: value }))} />
           <SwitchRow icon={Moon} title={t('跟随系统深色模式')} checked={followSystemDark}
@@ -395,32 +359,14 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
             {version && <span className="qn-setting-value">{version}</span>}
           </div>
           {native && (
-            <button type="button" className="qn-setting-row qn-setting-link" disabled={busy !== null} onClick={checkForAppUpdates}>
+            <button type="button" className="qn-setting-row qn-setting-link" disabled={installing} onClick={checkForAppUpdates}>
               <RowIcon icon={Download} />
               <RowText title={t('检查更新')} />
               <ChevronRight className="qn-setting-chevron" size={18} aria-hidden />
             </button>
           )}
-          {online && (
-            <div className="qn-setting-block">
-              <Field label={t('自定义 APK 地址')} hint={t('填写你信任的 HTTPS APK 下载地址。')}>
-                <input className="qn-input" type="url" value={url} disabled={busy !== null}
-                  onChange={(event) => { setUrl(event.target.value); setCandidate(null) }}
-                  autoCapitalize="off" spellCheck={false} placeholder="https://…" />
-              </Field>
-              {candidate?.available && candidate.id ? (
-                <Button className="w-full" variant="primary" disabled={busy !== null} onClick={() => void install(candidate.id)}>
-                  {busy === 'install' ? t('正在检查安装包…') : t('安装 {version}', { version: candidate.versionName })}
-                </Button>
-              ) : (
-                <Button className="w-full" variant="primary" disabled={busy !== null || !url.trim()} onClick={() => void check()}>
-                  {busy === 'check' ? t('正在下载并验证更新…') : t('检查此 APK')}
-                </Button>
-              )}
-            </div>
-          )}
           {native && (
-            <button type="button" className="qn-setting-row qn-setting-link" disabled={busy !== null} onClick={() => void install()}>
+            <button type="button" className="qn-setting-row qn-setting-link" disabled={installing} onClick={() => void installLocalApk()}>
               <RowIcon icon={Download} />
               <RowText title={t('从本地 APK 更新')} />
               <ChevronRight className="qn-setting-chevron" size={18} aria-hidden />

@@ -85,6 +85,14 @@ it('行内只留引导、更多、移除，新会话入口在更多面板中且�
     expect(host.querySelector('dialog')).toBeNull()
     expect(send).toHaveBeenCalledTimes(2)
     expect(send).toHaveBeenLastCalledWith('message', 'continue')
+
+    await act(() => useApp.setState({ selectedAgent: 'codex' }))
+    const skillOnlyMenu = host.querySelectorAll<HTMLButtonElement>('button[aria-label="更多操作"]')[1]!
+    await act(() => skillOnlyMenu.click())
+    await act(() => button('重新编辑').click())
+    expect(host.querySelector('textarea')?.value).toBe('/review /plan')
+    expect(button('保存').disabled).toBe(true)
+    await act(() => button('取消').click())
   } finally {
     await act(() => root.unmount())
     for (const name of ['showModal', 'close']) {

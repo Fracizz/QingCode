@@ -1,5 +1,5 @@
 import type { UserInput } from './codex-types'
-import { hasSkillToken } from './skillTokens'
+import { hasSkillToken, takeSkillTokens } from './skillTokens'
 
 // i18n-ignore: 写进发给模型的正文，也用于解析历史消息
 const ATTACHMENT_NOTE = '附件文件（请按需读取）：'
@@ -20,8 +20,23 @@ export function queuedMessageBody(text: string, input: readonly UserInput[]): st
   return hasAttachments ? splitNotes(text).body : text
 }
 
-export function formatQueuedMessageText(text: string, input: readonly UserInput[]): string {
-  return formatSkillText(queuedMessageBody(text, input).trim(), input.flatMap((item) => item.type === 'skill' ? [item.name] : []))
+export function formatQueuedMessageText(text: string, input: readonly UserInput[], { trim = true } = {}): string {
+  const body = queuedMessageBody(text, input)
+  return formatSkillText(trim ? body.trim() : body, input.flatMap((item) => item.type === 'skill' ? [item.name] : []))
+}
+
+export type QueuedMessageSkill = Pick<Extract<UserInput, { type: 'skill' }>, 'name' | 'path'>
+
+export function editQueuedMessage(original: string, draft: string, input: readonly UserInput[], availableSkills: readonly QueuedMessageSkill[] = []) {
+  const selected = input.filter((item) => item.type === 'skill')
+  // 队列里已有的路径优先，即使技能表还没加载，也能保留用户原先选中的技能。
+  const { skills } = takeSkillTokens(draft, [...selected, ...availableSkills])
+  const notes = original.slice(queuedMessageBody(original, input).length).trim()
+  return {
+    text: draft.trim() ? (notes ? `${draft.trimEnd()}\n\n${notes}` : draft) : '',
+    input: [...skills.map(({ name, path }): UserInput => ({ type: 'skill', name, path })),
+      ...input.filter((item) => item.type !== 'skill')],
+  }
 }
 
 /**

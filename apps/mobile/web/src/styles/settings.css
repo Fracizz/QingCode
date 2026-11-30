@@ -125,11 +125,6 @@
   color: var(--color-qn-muted);
 }
 
-/* 卡片里的表单区（更新地址），与行同样的内边距。 */
-.qn-setting-block {
-  padding: 4px 16px 14px;
-}
-
 /* 开关：轨道全圆端点；关闭态用描边保证 3:1 外框对比度。 */
 .qn-switch {
   position: relative;
