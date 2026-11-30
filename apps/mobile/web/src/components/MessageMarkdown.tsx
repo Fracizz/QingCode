@@ -1,8 +1,8 @@
 import { Image } from 'lucide-react'
-import { createContext, memo, useContext, useMemo, type ReactNode } from 'react'
+import { createContext, memo, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { splitMarkdownBlocks, t } from '@qn/codex-client'
+import { sandboxImagePath, SANDBOX_SCHEME, splitMarkdownBlocks, t } from '@qn/codex-client'
 import { allowLocalUrl, isImagePath, parseFileHref, resolvePath, segmentPaths, type FileLocation } from '../fileLinks'
 import { ImagePreviewGroup, ImageThumbnail } from './ImageThumbnail'
 import { Badge, Button } from './ui'
@@ -16,6 +16,9 @@ export type FileActions = {
 
 export const FileActionsContext = createContext<FileActions | null>(null)
 
+type SandboxImageLoader = (url: string) => Promise<unknown>
+export const SandboxImageLoaderContext = createContext<SandboxImageLoader | null>(null)
+
 const LinkedImageContext = createContext(false)
 const RASTER_IMAGE_URL = /^data:image\/(?:jpeg|png|gif|webp);base64,/i
 const WEB_IMAGE_URL = /^(?:https?:)?\/\//i
@@ -26,12 +29,35 @@ export function canPreviewMessageImage(src: string): boolean {
 }
 
 const urlTransform = (value: string, key: string): string =>
-  key === 'src' && RASTER_IMAGE_URL.test(value) ? value : allowLocalUrl(value, defaultUrlTransform(value))
+  key === 'src' && (RASTER_IMAGE_URL.test(value) || SANDBOX_SCHEME.test(value))
+    ? value : allowLocalUrl(value, defaultUrlTransform(value))
 
-export function MessageImage({ src, alt, buttonRef }: {
+function SandboxMarkdownImage({ url, alt, streaming }: { url: string; alt: string; streaming: boolean }) {
+  const load = useContext(SandboxImageLoaderContext)
+  const valid = sandboxImagePath(url) !== null
+  const [result, setResult] = useState<{ load: SandboxImageLoader; src: string | null }>()
+  useEffect(() => {
+    if (!load || !valid || streaming) return
+    let active = true
+    void load(url).then((src) => {
+      if (active) setResult({ load, src: typeof src === 'string' && RASTER_IMAGE_URL.test(src) ? src : null })
+    }, () => { if (active) setResult({ load, src: null }) })
+    return () => { active = false }
+  }, [load, url, valid, streaming])
+
+  // 项目文件查看器仍按原方式打开其中的图片链接。
+  if (!load) return <MessageImage src={url} alt={alt} />
+  const src = result?.load === load ? result?.src : undefined
+  if (!valid || src === null) return <span className="text-qn-muted">{alt} · {t('无法加载图片')}</span>
+  if (streaming || !src) return <span>{alt}</span>
+  return <MessageImage src={src} alt={alt} onImageError={() => setResult({ load, src: null })} />
+}
+
+export function MessageImage({ src, alt, buttonRef, onImageError }: {
   src: string
   alt: string
   buttonRef?: (button: HTMLButtonElement | null) => void
+  onImageError?: () => void
 }) {
   const actions = useContext(FileActionsContext)
   const linked = useContext(LinkedImageContext)
@@ -39,9 +65,9 @@ export function MessageImage({ src, alt, buttonRef }: {
   if (canPreviewMessageImage(src)) {
     // Markdown 图片若已包在链接内，沿用链接动作，避免嵌套交互目标。
     return linked
-      ? <img src={src} alt={alt} className={MESSAGE_IMAGE_CLASS} loading="lazy" />
+      ? <img src={src} alt={alt} className={MESSAGE_IMAGE_CLASS} loading="lazy" onError={onImageError} />
       : <ImageThumbnail src={src} alt={alt} className={MESSAGE_IMAGE_CLASS} loading="lazy"
-        externalHref={external ? src : undefined} buttonRef={buttonRef} />
+        externalHref={external ? src : undefined} buttonRef={buttonRef} onImageError={onImageError} />
   }
   const location = actions && !linked ? parseFileHref(src, actions.cwd) : null
   if (actions && location && isImagePath(location.path)) {
@@ -106,7 +132,9 @@ function markdownComponents(actions: FileActions | null, streaming: boolean): Co
       if (!actions || !location) return children
       return <PathLink onOpen={() => actions.openFile(location)}>{linked}</PathLink>
     },
-    img: ({ src, alt }) => <MessageImage src={src ?? ''} alt={alt || t('图片')} />,
+    img: ({ src, alt }) => src && SANDBOX_SCHEME.test(src)
+      ? <SandboxMarkdownImage key={src} url={src} alt={alt || t('图片')} streaming={streaming} />
+      : <MessageImage src={src ?? ''} alt={alt || t('图片')} />,
     pre: ({ children }) => <pre className="qn-pre">{children}</pre>,
     code: ({ className, children }) => (
       <code className={`qn-inline-code ${className ?? ''}`}>

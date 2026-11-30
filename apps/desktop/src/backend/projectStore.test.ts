@@ -1,7 +1,7 @@
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { platform, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   basenameOf,
   createProjectId,
@@ -17,9 +17,13 @@ import {
   writeProjects,
 } from './projectStore'
 
+vi.mock('node:fs/promises', { spy: true })
+vi.mock('node:os', { spy: true })
+
 const tempDirs: string[] = []
 
 afterEach(async () => {
+  vi.resetAllMocks()
   for (const dir of tempDirs.splice(0)) await rm(dir, { recursive: true, force: true })
 })
 
@@ -158,6 +162,47 @@ describe('readProjects / writeProjects', () => {
     expect(await readProjects(dir)).toEqual([])
     await writeProjects(dir, list)
     expect(JSON.parse(await readFile(join(dir, 'projects.json'), 'utf8'))).toEqual(list)
+  })
+
+  it('Windows 重命名遇到短暂占用后自动重试并完成保存', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'qn-projects-'))
+    tempDirs.push(dir)
+    const before = [project('a', 'local', '/a')]
+    const after = [...before, project('b', 'local', '/b')]
+    await writeProjects(dir, before)
+
+    vi.mocked(platform).mockReturnValue('win32')
+    vi.mocked(rename).mockClear().mockRejectedValueOnce(Object.assign(new Error('文件暂时被占用'), { code: 'EPERM' }))
+    await writeProjects(dir, after)
+
+    const { calls } = vi.mocked(rename).mock
+    expect(calls).toHaveLength(2)
+    expect(calls[0]?.[0]).toMatch(/projects\.json\.tmp-.+$/)
+    expect(calls[1]).toEqual(calls[0])
+    expect(await readProjects(dir)).toEqual(after)
+    expect(await readdir(dir)).toEqual(['projects.json'])
+  })
+
+  it('Windows 重命名持续失败时保留原文件并清理临时文件', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'qn-projects-'))
+    tempDirs.push(dir)
+    const before = [project('a', 'local', '/a')]
+    await writeProjects(dir, before)
+
+    const error = Object.assign(new Error('文件持续被占用'), { code: 'EPERM' })
+    vi.mocked(platform).mockReturnValue('win32')
+    vi.mocked(rename).mockClear().mockRejectedValue(error)
+    await expect(writeProjects(dir, [])).rejects.toBe(error)
+
+    expect(rename).toHaveBeenCalledTimes(6)
+    expect(await readProjects(dir)).toEqual(before)
+    expect(await readdir(dir)).toEqual(['projects.json'])
+  })
+
+  it('读取权限错误不会返回空项目列表', async () => {
+    const error = Object.assign(new Error('文件无法读取'), { code: 'EACCES' })
+    vi.mocked(readFile).mockRejectedValueOnce(error)
+    await expect(readProjects('unused')).rejects.toBe(error)
   })
 })
 

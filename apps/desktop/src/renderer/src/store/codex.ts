@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import {
   AGENT_CAPABILITIES, applyBackgroundTaskList, approvalResponse, archiveThread, clearDraftThread,
-  CodexRpcError, completedPlanExit, deleteThread, forkThread, isActiveThread, listBackgroundTasks, loadThread,
+  CodexRpcError, completedPlanExit, deleteThread, forkThread, interruptTurnIdOf, isActiveThread, listBackgroundTasks, loadThread,
   openThreadHistory, rewindFiles, sessionStatus, setThreadName, stopBackgroundTask, t, userAnswerResponse, type ApprovalView,
   type RequestId, type ServerNotification,
 } from '@qn/codex-client'
@@ -20,7 +20,7 @@ import { markThreadUnread } from './unreadSync'
 import {
   currentChatKey, currentSideChat, currentThreads, failureFor, forkedThreadTitle, isMainChat, openingAnotherChat,
   parentAddress, pendingSendKey, threadListFor, viewingThread, type ChatAddress, type CodexState,
-  type TargetSession, type ThreadRemovalFailure,
+  type TargetSession, type ThreadRemovalFailure, type ThreadRemovalOptions,
 } from './codexState'
 import { createCodexSessions } from './codexSessions'
 import { createCodexThreads } from './codexThreads'
@@ -189,9 +189,9 @@ export const useCodex = create<CodexState>((set, get) => {
   async function removeParentThread(
     chat: ChatAddress,
     action: 'archive' | 'delete',
-    { batch, archiveRunning = false }: {
+    { batch, allowRunning = false }: {
       batch?: { cwd: string; thread: ThreadSummary; refreshCwds: Set<string | null> }
-      archiveRunning?: boolean
+      allowRunning?: boolean
     } = {},
   ): Promise<ThreadRemovalFailure | null> {
     const { targetId, agent, threadId } = chat
@@ -204,17 +204,17 @@ export const useCodex = create<CodexState>((set, get) => {
     const hasWork = () => {
       const state = get()
       const view = state.sessions[sessionKey(targetId, agent)]?.state.threads[threadId]
-      if (archiveRunning) {
-        const status = sessionStatus(view)
+      if (allowRunning) {
+        // 单个会话经用户确认后可移除，仍须保留未发出的消息。
         return submitting.has(key) || !!state.pendingSends[key]?.length ||
-          !!view?.items.some((item) => item.kind === 'user' && item.pendingSteer) || status === 'pending' || status === 'input'
+          !!view?.items.some((item) => item.kind === 'user' && item.pendingSteer)
       }
       if (threadHasWork(chat)) return true
       if (!batch) return false
       const entry = threadListFor(state, targetId, batch.cwd)?.threads.find((thread) => thread.id === threadId && thread.agent === agent)
       return isThreadInProgress(entry ?? batch.thread, view)
     }
-    const busyMessage = archiveRunning ? t('请先处理待确认、待回答或待发送的消息') : t('请先停止对话并处理审批或排队消息')
+    const busyMessage = allowRunning ? t('请先处理待发送的消息') : t('请先停止对话并处理审批或排队消息')
     if (hasWork()) return { message: busyMessage, notice: true }
     const sides = Object.entries(get().sideChats).filter(([, side]) => !side.forked && pendingSendKey(parentAddress(side)) === key)
     if (sides.some(([, side]) => sideHasWork(side))) {
@@ -223,6 +223,14 @@ export const useCodex = create<CodexState>((set, get) => {
     changingParentThreads.add(key)
     try {
       const session = await requireThreadSession(targetId, agent)
+      if (hasWork()) throw new Error(busyMessage)
+      if (action === 'delete' && allowRunning && agent === 'claude') {
+        // Claude SDK 删除前要求轮次停止。侧栏会话可能只加载过列表，必要时从目标读取进行中的轮次。
+        const cached = get().sessions[session.key]?.state.threads[threadId]
+        const turnId = interruptTurnIdOf(cached) || (await openThreadHistory(session.rpc, threadId, 'read'))
+          .thread.turns.findLast((turn) => turn.status === 'inProgress')?.id
+        if (turnId) await sending.interruptAndWait(session, threadId, turnId, 'end')
+      }
       // Claude 与 pi 的归档也由目标机 server 记录（archiveStore），与 Codex 一样电脑和手机同步。
       for (const [sideKey] of sides) {
         const side = get().sideChats[sideKey]
@@ -253,7 +261,7 @@ export const useCodex = create<CodexState>((set, get) => {
   }
 
   async function removeThread(threadId: string, agent: AgentKind, action: 'archive' | 'delete',
-    options?: Parameters<CodexState['archiveThread']>[2],
+    options?: ThreadRemovalOptions,
   ): Promise<boolean> {
     const targetId = options?.targetId ?? get().currentTargetId
     if (!targetId) {
@@ -261,7 +269,7 @@ export const useCodex = create<CodexState>((set, get) => {
       return false
     }
     const chat = { targetId, agent, threadId }
-    const failure = await removeParentThread(chat, action, { archiveRunning: options?.allowRunning })
+    const failure = await removeParentThread(chat, action, { allowRunning: options?.allowRunning })
     if (!failure) return true
     set((state) => failure.notice ? { notice: failure.message } : failureFor(state, chat, failure.message))
     return false
@@ -449,7 +457,7 @@ export const useCodex = create<CodexState>((set, get) => {
       return failures
     },
 
-    deleteThread: (threadId, agent) => removeThread(threadId, agent, 'delete'),
+    deleteThread: (threadId, agent, options) => removeThread(threadId, agent, 'delete', options),
 
     forkThread: async (threadId, agent, lastTurnId) => {
       const { currentTargetId: targetId, currentCwd: cwd } = get()

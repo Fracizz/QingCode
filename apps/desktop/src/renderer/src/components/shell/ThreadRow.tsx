@@ -212,7 +212,7 @@ export const ThreadRow = memo(function ThreadRow({
   const status = activity === 'completed' ? 'idle' : activity
   const statusLabel = opening ? t('正在打开对话') : sessionStatusLabels[status]
   const running = isActiveThread(status)
-  const showActions = status !== 'pending' && status !== 'input'
+  const awaitingResponse = status === 'pending' || status === 'input'
   const capabilities = AGENT_CAPABILITIES[thread.agent]
 
   const [editing, setEditing] = useState(false)
@@ -258,7 +258,7 @@ export const ThreadRow = memo(function ThreadRow({
 
   const remove = async (): Promise<void> => {
     setDeleting(true)
-    const ok = await deleteThread(thread.id, thread.agent)
+    const ok = await deleteThread(thread.id, thread.agent, { targetId, allowRunning: true })
     setDeleting(false)
     setConfirmDelete(false)
     if (ok) forget(targetId, key)
@@ -334,22 +334,20 @@ export const ThreadRow = memo(function ThreadRow({
                 )}
               </button>
             </Tip>
-            {showActions && (
-              <span ref={actionsRef} className="hidden shrink-0 items-center group-hover:flex group-has-focus-visible:flex" onClick={(e) => e.stopPropagation()}>
-                <IconButton
-                  label={pinned ? t('取消置顶') : t('置顶')}
-                  className="h-6 w-6"
-                  onClick={() => setPinned(targetId, key, !pinned)}
-                >
-                  {pinned ? <PinOff size={13} /> : <Pin size={13} />}
-                </IconButton>
-                <IconButton label={t('归档')} size="sm" className="qn-archive-action" onClick={archive}>
-                  <Archive size={13} />
-                </IconButton>
-              </span>
-            )}
+            <span ref={actionsRef} className="hidden shrink-0 items-center group-hover:flex group-has-focus-visible:flex" onClick={(e) => e.stopPropagation()}>
+              <IconButton
+                label={pinned ? t('取消置顶') : t('置顶')}
+                className="h-6 w-6"
+                onClick={() => setPinned(targetId, key, !pinned)}
+              >
+                {pinned ? <PinOff size={13} /> : <Pin size={13} />}
+              </IconButton>
+              <IconButton label={t('归档')} size="sm" className="qn-archive-action" onClick={archive}>
+                <Archive size={13} />
+              </IconButton>
+            </span>
             {/* 悬停时让位给置顶/归档按钮。 */}
-            {showActions && thread.updatedAt > 0 && (
+            {thread.updatedAt > 0 && (
               <span
                 className="shrink-0 text-[length:calc(var(--qn-session-font-size)_-_1px)] text-qn-muted group-hover:hidden group-has-focus-visible:hidden"
                 aria-hidden="true"
@@ -414,13 +412,13 @@ export const ThreadRow = memo(function ThreadRow({
             </ContextMenu.Portal>
           </ContextMenu.Sub>
           <ContextMenuSeparator />
-          <ShortcutItem icon={<Archive size={14} />} hint="A" className="qn-archive-action" disabled={!showActions} onSelect={archive}>
+          <ShortcutItem icon={<Archive size={14} />} hint="A" className="qn-archive-action" onSelect={archive}>
             {t('归档')}
           </ShortcutItem>
           <ShortcutItem
             icon={<Trash2 size={14} />}
             danger
-            disabled={!capabilities.delete || running}
+            disabled={!capabilities.delete || deleting}
             onSelect={() => setConfirmDelete(true)}
           >
             {t('永久删除')}
@@ -442,7 +440,9 @@ export const ThreadRow = memo(function ThreadRow({
           <p className="text-qn-muted">
             {thread.agent === 'codex'
               ? t('归档会结束 Codex 正在执行的工作。对话可在已归档对话中恢复。')
-              : t('归档后，{agent} 会继续执行当前工作。对话可在已归档对话中恢复。', { agent: agentLabel(thread.agent) })}
+              : awaitingResponse
+                ? t('归档后，{agent} 仍会等待你的回应。可从已归档对话中恢复后处理。', { agent: agentLabel(thread.agent) })
+                : t('归档后，{agent} 会继续执行当前工作。对话可在已归档对话中恢复。', { agent: agentLabel(thread.agent) })}
           </p>
         </Modal>
       )}
@@ -451,13 +451,14 @@ export const ThreadRow = memo(function ThreadRow({
         <Modal
           title={t('永久删除对话？')}
           description={t('「{title}」及其全部记录将从 {agent} 中删除，无法恢复。', { title: thread.title, agent: agentLabel(thread.agent) })}
-          onClose={() => setConfirmDelete(false)}
+          onClose={() => { if (!deleting) setConfirmDelete(false) }}
           width="max-w-md"
           footer={
             <div className="flex justify-end gap-2">
               <button
                 type="button"
                 className="qn-button-subtle"
+                disabled={deleting}
                 onClick={() => setConfirmDelete(false)}
               >
                 {t('取消')}
@@ -473,7 +474,9 @@ export const ThreadRow = memo(function ThreadRow({
             </div>
           }
         >
-          <p className="text-qn-muted">{t('如只是不想在列表里看到它，可以改用「归档」。')}</p>
+          <p className="text-qn-muted">{running
+            ? t('永久删除会结束当前工作。如需保留对话记录，可以改用「归档」。')
+            : t('如只是不想在列表里看到它，可以改用「归档」。')}</p>
         </Modal>
       )}
     </>

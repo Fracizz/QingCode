@@ -1,6 +1,6 @@
 import {
   decodeFileLocation, findPathsInText as findFilePaths, isAbsolutePath, isDrivePath, isFileWithLineSuffix,
-  joinPath, normalizePath, parseFileHref as parseHref, unwrapFileHref, type FileLocation, type PathMatch,
+  joinPath, normalizePath, parseFileHref as parseHref, SANDBOX_IMAGE_ROOT, SANDBOX_SCHEME, unwrapFileHref, type FileLocation, type PathMatch,
 } from '@qn/codex-client'
 
 export {
@@ -8,8 +8,7 @@ export {
   pathStyle, splitLocation, type FileLocation, type PathMatch, type PathStyle,
 } from '@qn/codex-client'
 
-const SANDBOX_SCHEME = /^sandbox:/i
-const SANDBOX_FILES = '/mnt/data/'
+const SANDBOX_FILES = `${SANDBOX_IMAGE_ROOT}/`
 
 export function parseFileHref(href: string, cwd: string): FileLocation | null {
   const raw = unwrapFileHref(href)

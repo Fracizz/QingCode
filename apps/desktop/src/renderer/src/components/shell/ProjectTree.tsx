@@ -162,7 +162,6 @@ function ProjectBranch({ project, target, index, sort, hasActiveSessions, runnin
   const prefs = useThreadPrefs((s) => s.byTarget[targetId])
   const rawThreads = list?.threads ?? noThreads
   const defaultThreads = useMemo(() => applyThreadPrefs(rawThreads, prefs, project.id), [rawThreads, prefs, project.id])
-  const count = list && (defaultThreads.length > 0 || (!list.loading && !list.error)) ? defaultThreads.length : undefined
   const reveal = useUi((s) => {
     const request = s.threadListReveal
     return request?.targetId === targetId && request.projectId === project.id ? request : null
@@ -211,13 +210,9 @@ function ProjectBranch({ project, target, index, sort, hasActiveSessions, runnin
         targetState={targetState}
         active={active}
         expanded={expanded}
-        count={count}
         listId={listId}
         hasActiveSessions={!expanded && hasActiveSessions}
-        onOpen={() => {
-          activateProject()
-          setExpanded(project, true)
-        }}
+        onActivate={activateProject}
         onToggle={() => setExpanded(project, !expanded)}
         onNewDraft={newDraft}
         sortProps={sort.handle(index)}
@@ -241,10 +236,9 @@ function ProjectRow({
   targetState,
   active,
   expanded,
-  count,
   listId,
   hasActiveSessions,
-  onOpen,
+  onActivate,
   onToggle,
   onNewDraft,
   sortProps,
@@ -257,10 +251,9 @@ function ProjectRow({
   targetState: TargetState
   active: boolean
   expanded: boolean
-  count?: number
   listId: string
   hasActiveSessions?: boolean
-  onOpen: () => void
+  onActivate: () => void
   onToggle: () => void
   onNewDraft: () => void
   sortProps?: SidebarSortProps
@@ -328,28 +321,34 @@ function ProjectRow({
     setEditing(true)
   }
   const copyPath = () => void copyText(project.path)
-  const toggleLabel = expanded ? t('收起 {name} 的对话', { name: project.name }) : t('展开 {name} 的对话', { name: project.name })
-  const countLabel = count === undefined ? toggleLabel : `${toggleLabel} · ${t('{count} 条对话', { count })}`
 
   return (
     <div
-      className={`group/project flex min-h-8 items-center rounded-lg pl-(--qn-tree-row-inset) pr-2 font-(family-name:--qn-project-font-family) text-[length:var(--qn-project-font-size)] leading-tight hover:bg-qn-hover has-focus-visible:bg-qn-hover ${
+      className={`group/project relative flex min-h-8 items-center rounded-lg pl-(--qn-tree-row-inset) pr-2 font-(family-name:--qn-project-font-family) text-[length:var(--qn-project-font-size)] leading-tight hover:bg-qn-hover has-focus-visible:bg-qn-hover ${
         active ? 'text-qn-text' : 'text-qn-muted'
       } ${hostActions ? 'gap-1' : 'gap-(--qn-tree-row-inset)'} ${menuOpen ? 'bg-qn-hover' : ''}`}
     >
-      <span className={`flex shrink-0${hostActions ? ' mr-1' : ''}`} aria-hidden>
-        <ProjectInitial name={project.name} />
-      </span>
       <button
         ref={projectButtonRef}
         type="button"
-        className={`group flex flex-1 items-center self-stretch rounded-md py-px text-left outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover ${hostActions ? 'min-w-10 gap-1' : 'min-w-0 gap-(--qn-tree-row-inset)'}`}
+        className="group flex min-w-0 flex-1 items-center gap-(--qn-tree-row-inset) self-stretch rounded-md py-px text-left outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
+        aria-controls={listId}
+        aria-expanded={expanded}
         aria-keyshortcuts={sortProps ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
         data-qn-tip={project.name}
         draggable={Boolean(sortProps)}
-        onClick={onOpen}
+        onClick={() => {
+          onActivate()
+          onToggle()
+        }}
         {...sortProps}
       >
+        <span className="flex shrink-0 group-hover:hidden group-focus-visible:hidden">
+          <ProjectInitial name={project.name} />
+        </span>
+        <span aria-hidden className="hidden size-(--qn-tree-icon-size) shrink-0 items-center justify-center text-qn-muted group-hover:flex group-focus-visible:flex">
+          {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+        </span>
         <span className="min-w-0 flex-1 truncate">{project.name}</span>
         {hasActiveSessions && <StatusDot className="bg-qn-brand" title={t('有活动对话')} />}
         {pinned && <Pin size={11} className="shrink-0 text-qn-dim" aria-label={t('已置顶')} />}
@@ -359,7 +358,20 @@ function ProjectRow({
           </span>
         )}
       </button>
-      <span className={`shrink-0 items-center group-hover/project:flex group-has-focus-visible/project:flex ${menuOpen ? 'flex' : 'hidden'}`}>
+      {hostActions && (
+        <span
+          className="flex min-h-4.5 max-w-[36%] min-w-0 items-center gap-1 rounded-md bg-qn-active px-1 py-0.5 font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-list-detail-font-size)] leading-none text-qn-muted"
+          data-qn-tip={`${targetName} · ${targetStateLabel[targetState]}`}
+        >
+          <span className="truncate">{targetName}</span>
+          <StatusDot className={targetDotClass[targetState]} title={targetStateLabel[targetState]} />
+        </span>
+      )}
+      {/* 默认隐藏按钮但保留 Tab 顺序，焦点从标题移到按钮时不会中断。 */}
+      <span className={`flex shrink-0 items-center ${menuOpen ? '' : 'pointer-events-none absolute right-2 opacity-0 group-hover/project:pointer-events-auto group-hover/project:static group-hover/project:opacity-100 group-has-focus-visible/project:pointer-events-auto group-has-focus-visible/project:static group-has-focus-visible/project:opacity-100'}`}>
+        <IconButton label={t('在此项目新建对话')} className={hostActions ? 'h-6 w-6' : 'h-7 w-7'} onClick={onNewDraft}>
+          <SquarePen size={14} />
+        </IconButton>
         <Menu open={menuOpen} onOpenChange={setMenuOpen}>
           <MenuTrigger asChild>
             <button
@@ -424,37 +436,7 @@ function ProjectRow({
             </>}
           </MenuContent>
         </Menu>
-        <IconButton label={t('在此项目新建对话')} className={hostActions ? 'h-6 w-6' : 'h-7 w-7'} onClick={onNewDraft}>
-          <SquarePen size={14} />
-        </IconButton>
       </span>
-      <button
-        type="button"
-        className="flex min-h-6 shrink-0 items-center justify-center rounded-full font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-list-detail-font-size)] leading-none tabular-nums text-qn-muted outline-none hover:text-qn-text focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
-        aria-label={countLabel}
-        aria-controls={listId}
-        aria-expanded={expanded}
-        data-qn-tip={countLabel}
-        onClick={onToggle}
-      >
-        <span className="flex min-h-4.5 min-w-7 items-center justify-center gap-0.5 rounded-full bg-qn-hover px-1 py-0.5 group-hover/project:bg-qn-active group-has-focus-visible/project:bg-qn-active">
-          <span className="translate-x-1.5 group-hover/project:translate-x-0 group-has-focus-visible/project:translate-x-0">
-            {count ?? '—'}
-          </span>
-          {expanded
-            ? <ChevronDown size={10} className="invisible group-hover/project:visible group-has-focus-visible/project:visible" aria-hidden />
-            : <ChevronRight size={10} className="invisible group-hover/project:visible group-has-focus-visible/project:visible" aria-hidden />}
-        </span>
-      </button>
-      {hostActions && (
-        <span
-          className="flex min-h-4.5 max-w-[36%] min-w-0 items-center gap-1 rounded-md bg-qn-active px-1 py-0.5 font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-list-detail-font-size)] leading-none text-qn-muted"
-          data-qn-tip={`${targetName} · ${targetStateLabel[targetState]}`}
-        >
-          <span className="truncate">{targetName}</span>
-          <StatusDot className={targetDotClass[targetState]} title={targetStateLabel[targetState]} />
-        </span>
-      )}
       {manageThreadsOpen && (
         <ManageThreadsDialog
           project={project}

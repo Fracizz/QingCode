@@ -29,10 +29,12 @@ const absolutePath = /^(?:[A-Za-z]:[\\/]|\/|\\\\)/
 export function DirectoryPicker({
   targetId,
   onClose,
+  onCloseAutoFocus,
   onConfirm,
 }: {
   targetId: string
   onClose: () => void
+  onCloseAutoFocus?: (event: Event) => void
   onConfirm: (path: string) => void
 }) {
   const [history, setHistory] = useState<PathHistory>({ entries: [], index: -1 })
@@ -188,6 +190,7 @@ export function DirectoryPicker({
       title={t('选择项目目录')}
       width="max-w-2xl"
       onClose={saving ? undefined : onClose}
+      onCloseAutoFocus={onCloseAutoFocus}
       footer={
         <div className="flex items-center justify-between gap-3">
           <span className="min-w-0 truncate font-mono text-ui-sm text-qn-muted">

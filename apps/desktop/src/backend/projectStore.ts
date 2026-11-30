@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Project } from '../shared/backendApi'
+import { writeFileAtomically } from './fileMutation'
 
 const PROJECTS_FILE = 'projects.json'
 
@@ -133,16 +134,13 @@ export async function readProjects(userData: string): Promise<Project[]> {
   try {
     const text = await readFile(join(userData, PROJECTS_FILE), 'utf8')
     return normalizeProjects(JSON.parse(text) as unknown)
-  } catch {
-    // 文件缺失或损坏时不应让整个 backend 启动失败。
-    return []
+  } catch (error) {
+    // 文件缺失或 JSON 损坏时沿用空列表。读取失败必须中止更新，避免覆盖已有项目。
+    if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw error
   }
 }
 
 export async function writeProjects(userData: string, projects: readonly Project[]): Promise<void> {
-  const file = join(userData, PROJECTS_FILE)
-  const tmp = `${file}.tmp`
-  await mkdir(userData, { recursive: true })
-  await writeFile(tmp, serializeProjects(projects), 'utf8')
-  await rename(tmp, file)
+  await writeFileAtomically(join(userData, PROJECTS_FILE), serializeProjects(projects))
 }

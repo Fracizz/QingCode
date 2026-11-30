@@ -44,6 +44,10 @@ const cipher: SecretCipher = {
 
 const PAIR_CODE = 'Pair.Code!'
 const LOCAL_TARGET = { id: 'local' as const, kind: 'local' as const, name: '本机' }
+const SANDBOX_IMAGE_REQUEST = { method: 'mobile.image.preview', params: {
+  targetId: 'ssh-93', url: 'sandbox:/mnt/data/sub/preview%20image.png',
+} }
+const SANDBOX_IMAGE_SRC = 'data:image/png;base64,AA=='
 const APP_SETTINGS: AppSettings = {
   general: {
     ...defaultAppSettings().general, autoConnectLast: false, globalAccessModes: { codex: 'auto', claude: 'auto' },
@@ -244,6 +248,10 @@ beforeAll(async () => {
     : [])
   router.register('server.req', (params) => {
     lastServerReq = params
+    const preview = params.params as { root?: string; path?: string } | undefined
+    if (params.method === 'fs.project.preview' && preview?.root === '/mnt/data') {
+      return { encoding: 'base64', content: 'AA==', truncated: preview.path === 'large.png' }
+    }
     if (params.method === 'fs.project.preview' && (params.params as { path?: string })?.path === 'legacy-installer.exe') {
       throw new RouterError('method', '未知方法: fs.project.preview')
     }
@@ -772,6 +780,28 @@ describe('手机网关 HTTPS 集成', () => {
     expect(writeFile.status).toBe(403)
     expect(lastServerReq).toBe(scopedRead)
 
+    expect((await requestJson('/rpc', 'POST', SANDBOX_IMAGE_REQUEST)).status).toBe(401)
+    const sandboxImage = await requestJson('/rpc', 'POST', { ...SANDBOX_IMAGE_REQUEST, params: {
+      ...SANDBOX_IMAGE_REQUEST.params, root: '/outside', encoding: 'utf8', offset: 16, length: 10,
+    } }, token)
+    expect(sandboxImage.json()).toBe(SANDBOX_IMAGE_SRC)
+    expect(lastServerReq).toEqual({ targetId: 'ssh-93', method: 'fs.project.preview', params: {
+      root: '/mnt/data', path: 'sub/preview image.png', encoding: 'base64', length: 5 * 1024 * 1024,
+    } })
+    const scopedImage = lastServerReq
+    for (const url of ['sandbox:/mnt/data/%2e%2e/image.png', 'sandbox:/mnt/data/sub%2fimage.png',
+      'sandbox:/mnt/data/image.svg', 'sandbox:/mnt/other/image.png', '/mnt/data/image.png']) {
+      const blocked = await requestJson('/rpc', 'POST', { ...SANDBOX_IMAGE_REQUEST, params: {
+        ...SANDBOX_IMAGE_REQUEST.params, url,
+      } }, token)
+      expect(blocked.status).toBe(403)
+      expect(lastServerReq).toBe(scopedImage)
+    }
+    const largeImage = await requestJson('/rpc', 'POST', { ...SANDBOX_IMAGE_REQUEST, params: {
+      ...SANDBOX_IMAGE_REQUEST.params, url: 'sandbox:/mnt/data/large.png',
+    } }, token)
+    expect(largeImage.json()).toMatchObject({ error: { code: 'too_large' } })
+
     const tooLarge = await requestJson('/pair', 'POST', {
       code: PAIR_CODE,
       deviceName: '手机',
@@ -870,6 +900,7 @@ describe('手机网关 HTTPS 集成', () => {
       expect((await post('/web/rpc', body, { ...writable, 'X-QingCode-Device': 'another-tab' })).status).toBe(401)
       expect((await post('/web/rpc', body, writable)).json()).toEqual([LOCAL_TARGET])
       expect((await post('/web/rpc', { method: 'targets.remove' }, writable)).status).toBe(403)
+      expect((await post('/web/rpc', SANDBOX_IMAGE_REQUEST, writable)).json()).toBe(SANDBOX_IMAGE_SRC)
 
       const stream = openEventStream('', (event) => event.name === 'target.state', web)
       try {

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { t } from '@qn/codex-client'
-import type { DirectTarget, SshTarget } from '../../shared/backendApi'
+import { LOCAL_TARGET, type DirectTarget, type SshTarget } from '../../shared/backendApi'
 import { ChatPanel } from './components/ChatPanel'
 import { SideChat } from './components/SideChat'
 import { CredentialDialog } from './components/CredentialDialog'
@@ -10,6 +10,7 @@ import { LegacyDialog } from './components/LegacyImport'
 import { Notice } from './components/Notice'
 import { TooltipProvider, tooltipDelay } from './components/primitives'
 import { SharedTooltip } from './components/SharedTooltip'
+import { CreateProjectDialog } from './components/shell/CreateProjectDialog'
 import { Sidebar } from './components/shell/Sidebar'
 import { TitleBar } from './components/shell/TitleBar'
 import { TargetForm } from './components/TargetForm'
@@ -24,6 +25,8 @@ import { TerminalDock } from './features/terminal/TerminalDock'
 import { useTerminalDock, useTerminalDockExpanded } from './features/terminal/dockState'
 import { AppUpdateDialog } from './features/updates/AppUpdateDialog'
 import { useWorkspaceWatch } from './hooks/useWorkspaceWatch'
+import { call } from './lib/backend'
+import { friendlyError } from './lib/errors'
 import { isTargetBusy } from './lib/targetStatus'
 import { useDock } from './store/dock'
 import { useBootSplash } from './hooks/useBootSplash'
@@ -64,13 +67,24 @@ export default function App() {
   const sidebarCollapsed = useUi((s) => s.sidebarCollapsed)
   const pickerOpen = useUi((s) => s.directoryPickerOpen)
   const pickerTargetId = useUi((s) => s.directoryPickerTarget) ?? selectedId
+  const projectTrigger = useRef<HTMLButtonElement | null>(null)
+  const projectFolderTrigger = useRef<HTMLButtonElement | null>(null)
+  const [projectDraft, setProjectDraft] = useState<{ targetId: string; path: string } | null>(null)
+  const [savingProject, setSavingProject] = useState(false)
+  const [projectSaveError, setProjectSaveError] = useState<string | null>(null)
+  const projectTarget = targets.find(({ id }) => id === projectDraft?.targetId)
   const [projectHostId, setProjectHostId] = useState<string | null>(null)
   const projectHost = targets.find(({ id }) => id === projectHostId)
   const projectConnection = projectHost ? states[projectHost.id] : undefined
   // 选好目录后先询问是否信任，再保存项目。
-  const [pendingProject, setPendingProject] = useState<{ targetId: string; path: string } | null>(null)
+  const [pendingProject, setPendingProject] = useState<{
+    targetId: string
+    path: string
+    name?: string
+    fromCreateDialog: boolean
+  } | null>(null)
 
-  const [targetForm, setTargetForm] = useState<{ open: boolean; editing: SshTarget | DirectTarget | null }>({
+  const [targetForm, setTargetForm] = useState<{ open: boolean; editing: SshTarget | DirectTarget | null; forProject?: boolean }>({
     open: false,
     editing: null,
   })
@@ -235,7 +249,8 @@ export default function App() {
 
   const onSaved = (target: SshTarget | DirectTarget, credentials: ConnectCredentials) => {
     setRememberPrefs((prefs) => ({ ...prefs, [target.id]: credentials.remember === true }))
-    selectTarget(target.id)
+    if (!targetForm.forProject) selectTarget(target.id)
+    else if (!targetForm.editing) setProjectDraft((draft) => draft && { targetId: target.id, path: '' })
     // 走到这里说明试连已通过（密码来自输入或已保存），直接连接即可。
     void (async () => {
       // 改过配置的活动连接要先断开，否则 backend 认为已就绪而沿用旧配置。
@@ -246,13 +261,59 @@ export default function App() {
   }
 
   const openAddTarget = () => setTargetForm({ open: true, editing: null })
+  const targetActions = {
+    onAdd: openAddTarget,
+    onEdit: (target: SshTarget | DirectTarget) => setTargetForm({ open: true, editing: target }),
+    onSelect,
+    onConnect: requestConnect,
+    onDisconnect: (id: string) => void disconnect(id),
+    onForgetSecret: (id: string) => void forgetSecret(id),
+  }
   const hostKeyPrompt = prompts[0]
+  const browsingProject = projectDraft && projectHost && !credentialTarget && !hostKeyPrompt
+  const choosingProjectFolder = browsingProject && projectConnection?.state === 'ready'
 
-  useEffect(() => {
-    if (!projectHostId || projectConnection?.state !== 'ready' || credentialTarget || hostKeyPrompt) return
+  const closeProjectBrowser = () => {
     setProjectHostId(null)
-    if (!pickerOpen) useUi.getState().openDirectoryPicker(projectHostId)
-  }, [projectHostId, projectConnection?.state, credentialTarget, hostKeyPrompt, pickerOpen])
+  }
+  const restoreProjectFolderFocus = (event: Event) => {
+    event.preventDefault()
+    projectFolderTrigger.current?.focus()
+  }
+  const saveProject = async (project: NonNullable<typeof pendingProject>, trusted?: boolean) => {
+    const { targetId, path, name, fromCreateDialog } = project
+    if (fromCreateDialog) setSavingProject(true)
+    const saved = await useProjects.getState().add(targetId, path, trusted, name)
+    if (!fromCreateDialog) return
+    setSavingProject(false)
+    if (saved) {
+      if (targetId !== selectedId) selectTarget(targetId)
+      setProjectDraft(null)
+    } else {
+      setProjectSaveError(projectListOf(useProjects.getState(), targetId).error ?? t('添加项目失败'))
+    }
+  }
+  const confirmProject = async (targetId: string, path: string, fromCreateDialog: boolean, name?: string) => {
+    if (!fromCreateDialog && targetId !== selectedId) selectTarget(targetId)
+    const project = { targetId, path, name, fromCreateDialog }
+    if (fromCreateDialog) setSavingProject(true)
+    try {
+      // 主机可能尚未加入侧栏，读取保存的项目以判断是否需要信任确认。
+      const projects = fromCreateDialog
+        ? await call('projects.list', { targetId })
+        : projectListOf(useProjects.getState(), targetId).projects
+      const trimmed = path.trim()
+      const savedPath = trimmed.replace(/[\\/]+$/, '') || trimmed
+      const existing = projects.some((item) => item.path === savedPath)
+      // 已保存的项目由后端保留当时的信任状态。
+      if (existing) await saveProject(project)
+      else setPendingProject(project)
+    } catch (err) {
+      setProjectSaveError(friendlyError(err, t('加载项目失败')))
+    } finally {
+      if (fromCreateDialog) setSavingProject(false)
+    }
+  }
 
   return (
     <TooltipProvider delayDuration={tooltipDelay} skipDelayDuration={200}>
@@ -266,20 +327,16 @@ export default function App() {
       <div className={`qn-vt-workspace min-h-0 flex-1 ${settingsOpen ? 'hidden' : 'flex'}`}>
         {!sidebarCollapsed && (
           <Sidebar
-            onAdd={openAddTarget}
-            onAddProject={(id) => {
-              setProjectHostId(id)
-              onSelect(id)
+            {...targetActions}
+            onAddProject={(trigger) => {
+              projectTrigger.current = trigger
+              setProjectSaveError(null)
+              setProjectDraft({ targetId: LOCAL_TARGET.id, path: '' })
             }}
-            onEdit={(target) => setTargetForm({ open: true, editing: target })}
             onImport={() => useLegacy.getState().open()}
             onMobile={() => openSettings('mobile')}
             onRemoteConnections={() => openSettings('connections')}
             onSettings={() => openSettings()}
-            onSelect={onSelect}
-            onConnect={requestConnect}
-            onDisconnect={(id) => void disconnect(id)}
-            onForgetSecret={(id) => void forgetSecret(id)}
           />
         )}
         <div className="qn-vt-main flex min-h-0 min-w-0 flex-1 flex-col justify-end">
@@ -303,6 +360,41 @@ export default function App() {
         />
       )}
 
+      {projectDraft && (
+        <CreateProjectDialog
+          target={projectTarget}
+          path={projectDraft.path}
+          saving={savingProject}
+          error={projectSaveError}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault()
+            projectTrigger.current?.focus()
+          }}
+          actions={{
+            ...targetActions,
+            onAdd: () => setTargetForm({ open: true, editing: null, forProject: true }),
+            onEdit: (editing) => setTargetForm({ open: true, editing, forProject: true }),
+          }}
+          folderButtonRef={projectFolderTrigger}
+          onClose={() => {
+            closeProjectBrowser()
+            setProjectDraft(null)
+          }}
+          onChangeHost={(targetId) => {
+            setProjectSaveError(null)
+            setProjectDraft((draft) => draft?.targetId === targetId ? draft : { targetId, path: '' })
+          }}
+          onBrowse={(id) => {
+            setProjectSaveError(null)
+            setProjectHostId(id)
+            requestConnect(id)
+          }}
+          onCreate={(targetId, path, name) => {
+            setProjectSaveError(null)
+            void confirmProject(targetId, path, true, name)
+          }}
+        />
+      )}
       {targetForm.open && (
         <TargetForm
           initial={targetForm.editing ?? undefined}
@@ -334,11 +426,14 @@ export default function App() {
           onRespond={(accept) => void respondHostKey(hostKeyPrompt.promptId, accept)}
         />
       )}
-      {projectHost && !pickerOpen && !credentialTarget && !hostKeyPrompt && projectConnection?.state !== 'ready' && (
+      {browsingProject && !choosingProjectFolder && (
         <Modal
-          title={t('新增项目')}
+          title={t('选择项目目录')}
           description={t('连接到 {name}', { name: targetDisplayName(projectHost) })}
-          onClose={() => setProjectHostId(null)}
+          onClose={closeProjectBrowser}
+          onCloseAutoFocus={(event) => {
+            if (useTargets.getState().states[projectHost.id]?.state !== 'ready') restoreProjectFolderFocus(event)
+          }}
         >
           {projectConnection && isTargetBusy(projectConnection.state) ? (
             <Spinner label={t('正在连接…')} />
@@ -350,6 +445,18 @@ export default function App() {
           )}
         </Modal>
       )}
+      {choosingProjectFolder && (
+        <DirectoryPicker
+          key={projectHost.id}
+          targetId={projectHost.id}
+          onClose={closeProjectBrowser}
+          onCloseAutoFocus={restoreProjectFolderFocus}
+          onConfirm={(path) => {
+            setProjectDraft((draft) => draft && { ...draft, path })
+            closeProjectBrowser()
+          }}
+        />
+      )}
       {pickerOpen && (
         <DirectoryPicker
           key={pickerTargetId}
@@ -357,12 +464,7 @@ export default function App() {
           onClose={() => useUi.getState().closeDirectoryPicker()}
           onConfirm={(path) => {
             useUi.getState().closeDirectoryPicker()
-            if (pickerTargetId !== selectedId) selectTarget(pickerTargetId)
-            const existing = projectListOf(useProjects.getState(), pickerTargetId).projects
-              .find((project) => project.path.replace(/[\\/]+$/, '') === path.trim().replace(/[\\/]+$/, ''))
-            // 已存在的项目保留原信任状态，不再重复询问。
-            if (existing) void useProjects.getState().add(pickerTargetId, path, existing.trusted)
-            else setPendingProject({ targetId: pickerTargetId, path })
+            void confirmProject(pickerTargetId, path, false)
           }}
         />
       )}
@@ -372,7 +474,7 @@ export default function App() {
           onClose={() => setPendingProject(null)}
           onChoose={(trusted) => {
             setPendingProject(null)
-            void useProjects.getState().add(pendingProject.targetId, pendingProject.path, trusted)
+            void saveProject(pendingProject, trusted)
           }}
         />
       )}

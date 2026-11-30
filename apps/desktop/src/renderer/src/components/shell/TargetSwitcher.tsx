@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { create } from 'zustand'
 import {
   Check,
+  ChevronDown,
   ChevronRight,
   ChevronsDownUp,
   Download,
@@ -179,10 +180,18 @@ function TargetMenu({
   )
 }
 
-/**
- * 从工作区新增项目时先选主机。已有连接与新增 SSH 连接共用列表入口。
- */
-export function TargetPicker({ onAddProject, ...actions }: TargetActions & { onAddProject: (targetId: string) => void }) {
+/** 创建项目时选择源文件夹所在的主机。 */
+export function ProjectHostPicker({
+  selectedTarget,
+  onChange,
+  actions,
+  disabled,
+}: {
+  selectedTarget: Target | undefined
+  onChange: (targetId: string) => void
+  actions: TargetActions
+  disabled: boolean
+}) {
   const targets = useTargets((s) => s.targets)
   const states = useTargets((s) => s.states)
   const sidebarIds = useTargets((s) => s.sidebarIds)
@@ -208,18 +217,25 @@ export function TargetPicker({ onAddProject, ...actions }: TargetActions & { onA
       }}
     >
       <PopoverTrigger asChild>
-        <IconButton label={t('新增项目')} className="h-7 w-7">
-          <Plus size={15} aria-hidden />
-        </IconButton>
+        <button
+          type="button"
+          disabled={disabled}
+          className="inline-flex max-w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-ui text-qn-muted hover:bg-qn-hover hover:text-qn-text"
+        >
+          <span className="min-w-0 truncate">
+            {selectedTarget?.kind === 'local' ? t('在此电脑上添加文件夹') : selectedTarget ? targetDisplayName(selectedTarget) : t('选择主机')}
+          </span>
+          <ChevronDown size={15} className="shrink-0" aria-hidden />
+        </button>
       </PopoverTrigger>
       <PopoverContent
-        align="end"
-        className="flex max-h-[min(70vh,540px)] w-80 flex-col overflow-hidden p-0"
-        aria-label={t('新增项目')}
+        align="center"
+        className="flex max-h-[min(var(--radix-popover-content-available-height),360px)] w-80 max-w-[calc(100vw-2rem)] flex-col overflow-hidden p-0"
+        aria-label={t('选择主机')}
       >
-        <p className="px-3 pt-2.5 text-ui font-semibold text-qn-text">{t('新增项目')}</p>
         <SearchField
           autoFocus
+          boxed
           label={t('搜索目标')}
           className="border-b border-qn-border px-3 py-2.5"
           placeholder={t('搜索 {count} 个目标（名称 / 主机 / 用户）', { count: targets.length })}
@@ -228,48 +244,48 @@ export function TargetPicker({ onAddProject, ...actions }: TargetActions & { onA
           onKeyDown={(event) => {
             const first = visible[0]
             if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229 && first) {
-              run(() => onAddProject(first.id))
+              event.preventDefault()
+              run(() => onChange(first.id))
             }
           }}
         />
 
-        <div className="qn-scroll min-h-0 flex-1 space-y-1 overflow-y-auto p-1.5" role="listbox">
-          {visible.length === 0 && <EmptyState className="py-4 leading-5">{t('没有匹配的目标')}</EmptyState>}
+        <ul className="qn-scroll min-h-0 flex-1 space-y-1 overflow-y-auto p-1.5">
+          {visible.length === 0 && <li><EmptyState className="py-4 leading-5">{t('没有匹配的目标')}</EmptyState></li>}
           {visible.map((target) => {
             const state = states[target.id]?.state ?? 'idle'
             const inSidebar = shown.has(target.id)
             return (
-              <div
+              <li
                 key={target.id}
-                role="option"
-                aria-selected={inSidebar}
-                className="group flex items-center gap-1 rounded-lg px-2 py-1.5 hover:bg-qn-hover has-[[data-state=open]]:bg-qn-hover"
+                className="group flex items-center gap-1 rounded-lg px-2 py-1.5 hover:bg-qn-hover focus-within:bg-qn-hover has-[[data-state=open]]:bg-qn-hover"
               >
                 <button
                   type="button"
-                  className="flex min-w-0 flex-1 items-center gap-2.5 text-left outline-none"
-                  onClick={() => run(() => onAddProject(target.id))}
+                  aria-pressed={target.id === selectedTarget?.id}
+                  className="flex min-w-0 flex-1 items-center gap-2.5 rounded-md text-left outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
+                  onClick={() => run(() => onChange(target.id))}
                 >
                   <span className="inline-flex size-6.5 shrink-0 items-center justify-center rounded-lg bg-qn-panel text-qn-muted" aria-hidden>
                     <TargetGlyph target={target} className="size-1/2 stroke-[1.7]" />
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-ui text-qn-text">{targetDisplayName(target)}</span>
-                    <span className="block truncate font-mono text-ui-xs leading-4 text-qn-dim">{targetSubtitle(target)}</span>
+                    <span className="block truncate font-mono text-ui-xs leading-4 text-qn-muted">{targetSubtitle(target)}</span>
                   </span>
-                  <span className={`shrink-0 text-ui-xs ${state === 'error' ? 'text-qn-danger' : 'text-qn-dim'} group-hover:hidden`}>
+                  <span className={`shrink-0 text-ui-xs ${state === 'error' ? 'text-qn-danger' : 'text-qn-muted'}`}>
                     {targetStateLabel[state]}
                   </span>
                   {inSidebar && <Check size={14} className="shrink-0 text-qn-brand group-hover:hidden" aria-label={t('已在侧栏')} />}
                 </button>
-                <div className="hidden shrink-0 items-center group-hover:flex group-has-[[data-state=open]]:flex">
+                <div className="hidden shrink-0 items-center group-hover:flex group-focus-within:flex group-has-[[data-state=open]]:flex">
                   <TargetMenu target={target} actions={{ ...actions, onEdit: (edited) => run(() => actions.onEdit(edited)) }} inSidebar={false} />
                 </div>
                 <StatusDot className={targetDotClass[state]} title={targetStateLabel[state]} />
-              </div>
+              </li>
             )
           })}
-        </div>
+        </ul>
 
         <div className="border-t border-qn-border p-1.5">
           <button

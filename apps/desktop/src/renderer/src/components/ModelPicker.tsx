@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ComponentPropsWithRef } from 'react'
 import { estimatedTurnUsage, t, toggleHiddenModel, translateMessage, withoutHiddenModels, type HiddenModels } from '@qn/codex-client'
 import { Check, ChevronDown, Eye, EyeOff, SlidersHorizontal, Zap } from 'lucide-react'
 import type { AgentKind } from '../../../shared/backendApi'
@@ -347,11 +347,11 @@ function ContextUsageCard({ tokenUsage }: { tokenUsage: unknown }) {
  * 用量统一显示为圆环，随 tokenUsage 实时更新；悬浮显示详情卡，点击打开会话用量面板。
  * 没有窗口大小（Claude、pi 只有单轮统计）时只画底环。
  */
-export function ContextRing({ tokenUsage, onClick }: { tokenUsage: unknown; onClick?: () => void }) {
+export function ContextRing({ tokenUsage, ...buttonProps }: { tokenUsage: unknown } & ComponentPropsWithRef<'button'>) {
   const usage = contextUsage(tokenUsage)
   const turn = usage ? null : estimatedTurnUsage(tokenUsage)
   // 草稿没有会话也没有用量时不占位置。
-  if (!onClick && !usage && !turn) return null
+  if (!buttonProps.onClick && !usage && !turn) return null
   const percent = usage?.percent ?? 0
   const label = usage ? t('上下文已用 {percent}%', { percent })
     : turn ? t('查看最近一轮用量') : t('查看对话用量')
@@ -369,10 +369,10 @@ export function ContextRing({ tokenUsage, onClick }: { tokenUsage: unknown; onCl
   )
   const card = <ContextUsageCard tokenUsage={tokenUsage} />
   const cardClass = 'w-56 px-3 py-2.5'
-  if (onClick) {
+  if (buttonProps.onClick) {
     return (
       <Tip label={card} side="top" align="end" className={cardClass}>
-        <IconButton label={label} tooltip={false} className="qn-context-ring" onClick={onClick}>{ring}</IconButton>
+        <IconButton label={label} tooltip={false} className="data-[state=open]:bg-qn-active" {...buttonProps}>{ring}</IconButton>
       </Tip>
     )
   }

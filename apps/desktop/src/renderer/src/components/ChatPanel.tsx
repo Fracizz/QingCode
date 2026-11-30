@@ -23,12 +23,12 @@ import { useUi } from '../store/ui'
 import { AgentPicker } from './AgentPicker'
 import { AnnotationBar } from './AnnotationBar'
 import { ChatApprovals, ChatTranscript } from './ChatTranscript'
-import { ChatCommandDialogs, useChatCommands } from './ChatCommands'
+import { ChatCommandDialogs, ChatContextUsage, useChatCommands } from './ChatCommands'
 import { BackgroundTasksPanel } from './BackgroundTasksPanel'
 import { Composer } from './Composer'
 import { LoadingIcon } from './LoadingIcon'
 import { MessageItem, ReplyMarkdown, TurnProgress, TurnStopped } from './MessageItem'
-import { ContextRing, ModelPicker } from './ModelPicker'
+import { ModelPicker } from './ModelPicker'
 import { PlanPanel } from './PlanPanel'
 import { RewindDialog } from './RewindDialog'
 import { SelectionLayer } from './SelectionLayer'
@@ -405,8 +405,8 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
             onOpenChange={(open) => open ? showCommand('model') : closeCommand()}
           />
         )}
-        trailing={currentTargetId && <ContextRing tokenUsage={view?.tokenUsage}
-          onClick={currentThreadId ? () => showCommand('context') : undefined} />}
+        trailing={currentTargetId && <ChatContextUsage commands={commands} currentAgent={currentAgent}
+          currentThreadId={currentThreadId} compacting={compacting} view={view} />}
         footer={
           <>
             <span className="flex min-w-0 max-w-40 items-center gap-1.5 @max-[30rem]:max-w-28" data-qn-tip={target ? targetDisplayName(target) : undefined}>
@@ -431,8 +431,7 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
           </>
         }
       />
-      <ChatCommandDialogs commands={commands} currentTargetId={currentTargetId} currentAgent={currentAgent}
-        currentThreadId={currentThreadId} compacting={compacting} view={view} access={access} />
+      <ChatCommandDialogs commands={commands} currentTargetId={currentTargetId} currentAgent={currentAgent} access={access} />
       {rewinding && rewinding.key === chatKey && messageChat && (
         <RewindDialog chat={messageChat} turnId={rewinding.turnId} onClose={() => setRewinding(null)} />
       )}

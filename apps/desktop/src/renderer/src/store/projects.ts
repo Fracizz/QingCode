@@ -45,8 +45,8 @@ type ProjectsState = {
   setVisibleProjectsExpanded: (targetIds: readonly string[], expanded: boolean) => void
   /** 收起某个目标下所有项目的会话列表。 */
   collapseAll: (targetId: string) => Promise<void>
-  /** trusted 为用户在信任确认框里的选择。 */
-  add: (targetId: string, path: string, trusted: boolean) => Promise<Project | null>
+  /** trusted 为用户在信任确认框里的选择，省略时沿用已保存的状态。 */
+  add: (targetId: string, path: string, trusted?: boolean, name?: string) => Promise<Project | null>
   setTrusted: (project: Project, trusted: boolean) => Promise<void>
   remove: (id: string) => Promise<void>
   rename: (project: Project, name: string) => Promise<void>
@@ -358,9 +358,9 @@ export const useProjects = create<ProjectsState>((set, get) => {
       set({ treeByTarget: rememberTree(treeByTarget, targetId, { projectId: tree?.projectId ?? null, collapsedIds }) })
     },
 
-    add: async (targetId, path, trusted) => {
+    add: async (targetId, path, trusted, name) => {
       try {
-        const project = await call('projects.save', { targetId, path, trusted })
+        const project = await call('projects.save', { targetId, path, trusted, ...(name ? { name } : {}) })
         await get().load(targetId)
         await get().select(project)
         return project

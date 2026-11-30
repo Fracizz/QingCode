@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
+import { X } from 'lucide-react'
 import {
   AGENT_CAPABILITIES, chatCommandsForAgent, chatCommandUnavailable, claudeQuotaBlocked, codexQuotaBlocked,
   mergeSlashCommands, t, translateMessage, type ChatCommandId, type CodexRpcLike, type ItemView, type ThreadView,
@@ -19,8 +20,10 @@ import { useSkills } from '../store/skills'
 import { useThreadPrefs } from '../store/threadPrefs'
 import { useUi } from '../store/ui'
 import { ContextUsageDetails } from './ContextUsageDetails'
+import { ContextRing } from './ModelPicker'
+import { PopoverAnchor, PopoverClose, PopoverContent, PopoverRoot, PopoverTrigger } from './primitives'
 import { RateLimitDetails } from './RateLimitBadge'
-import { EmptyState, Modal } from './ui'
+import { EmptyState, IconButton, Modal } from './ui'
 
 export function useChatCommands({
   draftKey, currentTargetId, currentAgent, currentThreadId, currentCwd, project, sessionId,
@@ -193,16 +196,62 @@ export function useChatCommands({
   }
 }
 
-export function ChatCommandDialogs({ commands, currentTargetId, currentAgent, currentThreadId, compacting, view, access }: {
+export function ChatContextUsage({ commands, currentAgent, currentThreadId, compacting, view }: {
   commands: ReturnType<typeof useChatCommands>
-  currentTargetId: string | null
   currentAgent: AgentKind
   currentThreadId: string | null
   compacting: boolean
   view?: ThreadView
+}) {
+  const titleId = useId()
+  const { activeCommand, showCommand, closeCommand, compactBlocked, compactWillQueue, confirmCommand } = commands
+  const open = activeCommand === 'context'
+  return (
+    <PopoverRoot open={open} onOpenChange={(value) => value ? showCommand('context') : closeCommand()}>
+      {currentThreadId ? (
+        <PopoverTrigger asChild><ContextRing tokenUsage={view?.tokenUsage} /></PopoverTrigger>
+      ) : (
+        <>
+          {open && <PopoverAnchor asChild><span aria-hidden className="w-0 self-stretch" /></PopoverAnchor>}
+          <ContextRing tokenUsage={view?.tokenUsage} />
+        </>
+      )}
+      <PopoverContent
+        side="top"
+        align="end"
+        aria-labelledby={titleId}
+        onOpenAutoFocus={currentThreadId ? undefined : (event) => event.preventDefault()}
+        className="qn-chat-float flex max-h-(--radix-popover-content-available-height) w-[min(368px,calc(100vw-32px))] flex-col overflow-hidden"
+      >
+        <div className="flex shrink-0 items-center justify-between gap-2 px-3 pb-1 pt-2">
+          <h2 id={titleId} className="text-ui-sm font-semibold">{t('对话用量')}</h2>
+          <PopoverClose asChild><IconButton label={t('关闭')} tooltip={false} size="sm"><X size={14} /></IconButton></PopoverClose>
+        </div>
+        <div className="qn-scroll min-h-0 overflow-y-auto overscroll-contain px-3 pb-2 pt-1">
+          <ContextUsageDetails thread={view} agent={currentAgent} />
+        </div>
+        {currentThreadId && (
+          <div className="flex shrink-0 items-center justify-between gap-2.5 border-t border-qn-border px-3 py-2">
+            <p className="min-w-0 text-ui-xs leading-4 text-qn-muted">{compactBlocked ?? (compactWillQueue ? t('当前一轮和已排队的内容处理完后开始压缩。')
+              : t('压缩会总结较早的对话，让后续回复使用更短的上下文。账号已用额度不会恢复。'))}</p>
+            <button type="button" className="qn-button shrink-0 px-2.5 py-1 text-ui-sm" disabled={!!compactBlocked}
+              onClick={() => void confirmCommand('compact')}>
+              {compacting ? t('正在压缩对话…') : compactWillQueue ? t('排队压缩') : t('压缩对话')}
+            </button>
+          </div>
+        )}
+      </PopoverContent>
+    </PopoverRoot>
+  )
+}
+
+export function ChatCommandDialogs({ commands, currentTargetId, currentAgent, access }: {
+  commands: ReturnType<typeof useChatCommands>
+  currentTargetId: string | null
+  currentAgent: AgentKind
   access?: { label: string; hint?: string }
 }) {
-  const { activeCommand, closeCommand, commandReason, compactBlocked, compactWillQueue, confirmCommand, threads,
+  const { activeCommand, closeCommand, commandReason, confirmCommand, threads,
     commandName, commandMessage, commandPending, setCommandName } = commands
   return (
     <>
@@ -213,20 +262,6 @@ export function ChatCommandDialogs({ commands, currentTargetId, currentAgent, cu
       </Modal>}
       {activeCommand === 'status' && currentTargetId && <Modal title={t('账号额度')} onClose={closeCommand}>
         <RateLimitDetails targetId={currentTargetId} agent={currentAgent} />
-      </Modal>}
-      {activeCommand === 'context' && <Modal title={t('对话用量')} onClose={closeCommand} width="max-w-md"
-        className={currentThreadId && currentTargetId ? 'qn-context-dialog' : undefined}
-        footer={currentThreadId && (
-          <div className="flex items-center justify-between gap-3">
-            <p className="text-ui-xs leading-4 text-qn-muted">{compactBlocked ?? (compactWillQueue ? t('当前一轮和已排队的内容处理完后开始压缩。')
-              : t('压缩会总结较早的对话，让后续回复使用更短的上下文。账号已用额度不会恢复。'))}</p>
-            <button type="button" className="qn-button shrink-0" disabled={!!compactBlocked}
-              onClick={() => void confirmCommand('compact')}>
-              {compacting ? t('正在压缩对话…') : compactWillQueue ? t('排队压缩') : t('压缩对话')}
-            </button>
-          </div>
-        )}>
-        <ContextUsageDetails thread={view} agent={currentAgent} />
       </Modal>}
       {activeCommand === 'permissions' && <Modal title={t('对话访问权限')} onClose={closeCommand}>
         <p>{access?.label ?? t('pi 不经审批直接执行工具')}</p>

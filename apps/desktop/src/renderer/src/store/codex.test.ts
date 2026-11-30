@@ -259,7 +259,7 @@ describe('归档会话', () => {
     expect(result.threads.at(-1)?.id).toBe('codex-next')
   })
 
-  it('确认后可单独归档其他目标上运行中的对话，永久删除仍受保护', async () => {
+  it('确认后可单独归档其他目标上运行中的对话', async () => {
     const store = useCodex.getState
     const options = { targetId: 'local', allowRunning: true }
     const threadId = 'running'
@@ -267,7 +267,6 @@ describe('归档会话', () => {
     await store().ensureOpen(options.targetId, 'codex')
     emitRecv({ method: 'turn/started', params: { threadId, turn: { id: 'live', status: 'inProgress', items: [] } } })
 
-    await expect(store().deleteThread(threadId, 'codex')).resolves.toBe(false)
     await expect(store().archiveThread(threadId, 'codex', { ...options, allowRunning: false })).resolves.toBe(false)
     useCodex.setState({ currentTargetId: 'other', currentThreadId: threadId })
     await expect(store().archiveThread(threadId, 'codex', options)).resolves.toBe(true)
@@ -279,16 +278,26 @@ describe('归档会话', () => {
     expect(store().currentThreadId).toBe(threadId)
   })
 
-  it('归档运行中的对话时保留待处理审批', async () => {
+  it.each([
+    { agent: 'codex', flag: 'waitingOnApproval' },
+    { agent: 'codex', flag: 'waitingOnUserInput' },
+    { agent: 'claude', flag: 'waitingOnUserInput' },
+  ] as const)('确认后可归档 $flag 的 $agent 对话并从目标机恢复', async ({ agent, flag }) => {
     const store = useCodex.getState
-    const threadId = 'awaiting-approval'
-    await store().ensureOpen('local', 'codex')
+    const threadId = 'awaiting-user'
+    const thread = oldThread(threadId)
+    mockHistory(agent === 'codex' ? [thread] : [], agent === 'claude' ? [thread] : [])
+    await store().ensureOpen('local', agent)
     emitRecv({ method: 'thread/status/changed', params: {
-      threadId, status: { type: 'active', activeFlags: ['waitingOnApproval'] },
-    } })
+      threadId, status: { type: 'active', activeFlags: [flag] },
+    } }, agent)
 
-    await expect(store().archiveThread(threadId, 'codex', { targetId: 'local', allowRunning: true })).resolves.toBe(false)
-    expect(callMock.mock.calls.some(([, params]) => params?.msg?.method === 'thread/archive')).toBe(false)
+    await expect(store().archiveThread(threadId, agent, { targetId: 'local', allowRunning: false })).resolves.toBe(false)
+    await expect(store().archiveThread(threadId, agent, { targetId: 'local', allowRunning: true })).resolves.toBe(true)
+    const { threads } = await store().listArchivedThreads('local')
+    expect(threads.map(({ id, agent }) => ({ id, agent }))).toEqual([{ id: threadId, agent }])
+    await store().restoreThread('local', threads[0]!)
+    expect((await store().listArchivedThreads('local')).threads).toEqual([])
   })
 
   it('空闲对话有未送达的引导时不能直接归档', async () => {
@@ -382,6 +391,57 @@ describe('归档会话', () => {
       useTargets.setState(targetsBefore)
     }
   })
+})
+
+it('确认后在侧栏会话所在目标永久删除待审批的 Codex 对话', async () => {
+  const store = useCodex.getState
+  const chat = { targetId: 'remote', agent: 'codex', threadId: 'shared-id' } as const
+  const key = pendingSendKey(chat)
+  const pendingSends = { [key]: [{ id: 1, text: '待发送', input: [], overrides: {} }] }
+  await store().ensureOpen(chat.targetId, chat.agent)
+  emitRecv({ method: 'thread/status/changed', params: {
+    threadId: chat.threadId, status: { type: 'active', activeFlags: ['waitingOnApproval'] },
+  } }, chat.agent, chat.targetId)
+  useCodex.setState({ currentThreadId: chat.threadId, pendingSends })
+  const deletes = () => callMock.mock.calls.filter(([, params]) => params?.msg?.method === 'thread/delete')
+
+  await expect(store().deleteThread(chat.threadId, chat.agent, { ...chat, allowRunning: false })).resolves.toBe(false)
+  await expect(store().deleteThread(chat.threadId, chat.agent, { ...chat, allowRunning: true })).resolves.toBe(false)
+  expect(store().notice).toContain('请先处理待发送的消息')
+  expect(store().pendingSends).toEqual(pendingSends)
+  expect(deletes()).toHaveLength(0)
+
+  useCodex.setState({ pendingSends: {} })
+  await expect(store().deleteThread(chat.threadId, chat.agent, { ...chat, allowRunning: true })).resolves.toBe(true)
+  expect(deletes()).toEqual([['codex.send', expect.objectContaining({
+    targetId: 'remote', msg: expect.objectContaining({ method: 'thread/delete', params: { threadId: chat.threadId } }),
+  })]])
+  expect(store().currentThreadId).toBe(chat.threadId)
+})
+
+it('从未打开过的 Claude 会话读取活动轮次，等待停止后再永久删除', async () => {
+  const store = useCodex.getState
+  const chat = { targetId: 'remote', agent: 'claude', threadId: 'live-claude' } as const
+  const turn = { id: 'active-turn', status: 'inProgress', items: [] }
+  const methods: string[] = []
+  callMock.mockImplementation(async (method: string, params?: CallParams) => {
+    const msg = params?.msg
+    if (msg?.method === 'thread/read') {
+      methods.push(msg.method)
+      emitRecv({ id: msg.id, result: { thread: { id: chat.threadId, status: { type: 'active' }, turns: [turn] } } }, chat.agent, chat.targetId)
+      return {}
+    }
+    if (msg?.method === 'turn/interrupt' || msg?.method === 'thread/delete') methods.push(msg.method)
+    return fakeCall(method, params)
+  })
+
+  const removal = store().deleteThread(chat.threadId, chat.agent, { ...chat, allowRunning: true })
+  await vi.waitFor(() => expect(methods).toEqual(['thread/read', 'turn/interrupt']))
+  expect(callMock.mock.calls.find(([, params]) => params?.msg?.method === 'turn/interrupt')?.[1])
+    .toMatchObject({ targetId: chat.targetId, agent: chat.agent, msg: { params: { threadId: chat.threadId, turnId: turn.id } } })
+  emitRecv({ method: 'turn/completed', params: { threadId: chat.threadId, turn: { ...turn, status: 'interrupted' } } }, chat.agent, chat.targetId)
+  await expect(removal).resolves.toBe(true)
+  expect(methods).toEqual(['thread/read', 'turn/interrupt', 'thread/delete'])
 })
 
 it.each([

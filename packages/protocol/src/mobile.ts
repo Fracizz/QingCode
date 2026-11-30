@@ -40,7 +40,7 @@ export const MOBILE_FILE_METHODS = ['mobile.files.list', 'mobile.files.search', 
 export const MOBILE_RPC_METHODS = [
   'targets.list', 'target.connect', 'target.disconnect', 'projects.list', 'projects.save',
   'server.req', 'codex.send', 'mobile.turn.start', 'mobile.agents', 'mobile.history.open',
-  'mobile.queue.put', 'mobile.queue.take', ...MOBILE_FILE_METHODS, ...MOBILE_TERMINAL_METHODS,
+  'mobile.queue.put', 'mobile.queue.take', 'mobile.image.preview', ...MOBILE_FILE_METHODS, ...MOBILE_TERMINAL_METHODS,
 ] as const
 
 /** 手机 server.req 白名单。fs.read 是兼容入口，由网关转成受限的项目预览。 */

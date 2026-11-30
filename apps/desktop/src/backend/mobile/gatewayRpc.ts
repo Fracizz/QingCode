@@ -10,7 +10,7 @@ import { HttpGatewayError, readJsonBody, sendError, sendJson } from './gatewayHt
 import { checkRpcWhitelist, forwardRpcParams, injectAgentPath, isRecord, mobileAgentsFromSettings, mobileGlobalAccessModes, mobileTurnParams, type JsonRecord } from './gatewayPolicy'
 import { openMobileHistory } from './history'
 import type { DeviceStore } from './pairing'
-import { mobileProjectFiles, mobileProjectPreview } from './projectAccess'
+import { mobileProjectFiles, mobileProjectPreview, mobileSandboxImage } from './projectAccess'
 import { MobileQueueRelay, parseRelayPut, type RelayRequest } from './queue'
 import type { MobileTerminals } from './terminals'
 
@@ -219,6 +219,9 @@ export class MobileRpc {
       }
       if (method === 'server.req' && isRecord(params) && params.method === 'fs.read') {
         return sendJson(res, 200, await mobileProjectPreview(invoke, params))
+      }
+      if (method === 'mobile.image.preview') {
+        return sendJson(res, 200, await mobileSandboxImage(invoke, params))
       }
       const result = isMobileFileMethod(method)
         ? await mobileProjectFiles(invoke, method, params)

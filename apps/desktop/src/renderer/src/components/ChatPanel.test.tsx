@@ -20,6 +20,69 @@ import { SideChat } from './SideChat'
 import { MainHeader } from './shell/MainHeader'
 import { LOCAL_TARGET } from '../../../shared/backendApi'
 
+it('用量环和 /context 打开同一个浮层，压缩时关闭浮层', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const initial = useCodex.getState()
+  const targetId = 'local'
+  const agent = 'codex'
+  const threadId = 'context-thread'
+  const key = sessionKey(targetId, agent)
+  const transport = new BackendCodexTransport(targetId, agent, { send: vi.fn().mockResolvedValue(undefined), onRecv: () => () => {} })
+  const rpc = new CodexRpc(transport)
+  const compactConversation = vi.fn().mockResolvedValue(undefined)
+  const view: ThreadView = {
+    id: threadId, status: 'running', activeTurnId: 'turn', items: [], pendingApprovals: [],
+    tokenUsage: { last: { inputTokens: 27, totalTokens: 27 }, modelContextWindow: 100 },
+  }
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const panel = () => document.body.querySelector('[role="dialog"][aria-labelledby]')
+  try {
+    await act(() => {
+      useCodex.setState({
+        currentTargetId: targetId, currentAgent: agent, currentThreadId: threadId, currentCwd: null, compactConversation,
+        sessions: { [key]: {
+          key, targetId, agent, rpc, transport, state: { threads: { [threadId]: view } }, threadsAwaitingResume: new Set(),
+          opened: true, openedConfig: null, opening: false, openError: null, openFailure: null, agentVersion: null, lastSeq: null,
+        } },
+      })
+      root.render(<TooltipProvider><ChatPanel onConnect={() => {}} onAddTarget={() => {}} /></TooltipProvider>)
+    })
+    const ring = host.querySelector<HTMLButtonElement>('button[aria-label="上下文已用 27%"]')!
+    await act(() => ring.click())
+    expect(ring.getAttribute('aria-expanded')).toBe('true')
+    expect(panel()?.id).toBe(ring.getAttribute('aria-controls'))
+    expect(panel()?.getAttribute('data-side')).toBe('top')
+    expect(panel()?.getAttribute('data-align')).toBe('end')
+    expect(panel()?.textContent).toContain('最近上报明细')
+    await act(() => panel()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    expect(panel()).toBeNull()
+
+    const area = host.querySelector('textarea')!
+    await act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, '/context')
+      area.setSelectionRange(8, 8)
+      area.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    })
+    const command = [...host.querySelectorAll<HTMLElement>('[role="option"]')]
+      .find((option) => option.textContent?.includes('/context'))!
+    await act(() => command.click())
+    expect(panel()?.id).toBe(ring.getAttribute('aria-controls'))
+    const compact = [...panel()!.querySelectorAll('button')].find((button) => button.textContent === '排队压缩')!
+    await act(() => compact.click())
+    expect(compactConversation).toHaveBeenCalledOnce()
+    expect(panel()).toBeNull()
+  } finally {
+    await act(() => root.unmount())
+    rpc.dispose()
+    transport.dispose()
+    host.remove()
+    useCodex.setState(initial)
+    vi.unstubAllGlobals()
+  }
+})
+
 it.each(['claude', 'codex', 'pi'] as const)('%s 引导正文和附件在聊天中显示，回显后结束等待', async (agent) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })

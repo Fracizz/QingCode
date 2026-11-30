@@ -608,7 +608,7 @@ export default {
   '输入框字号': 'Composer font size',
   '主对话和侧边聊天的消息输入框，以及编辑历史消息时的输入框。': 'Message boxes in the main and side chats, and the box for editing earlier messages.',
   '文件与差异字号': 'File and diff font size',
-  '代码编辑器、文件预览和差异内容。': 'Code editor, file previews and diffs.',
+  '代码编辑器、文件预览和差异内容。字号也应用于文件树。': 'Code editor, file previews, and diffs. The font size also applies to the file tree.',
   '终端字号': 'Terminal font size',
   '集成终端的命令输入和输出。': 'Input and output in the integrated terminal.',
   '侧栏导航字号': 'Sidebar navigation font size',
