@@ -78,22 +78,18 @@
   color: var(--color-qn-muted);
 }
 
+/* 底部菜单按最宽的一行定宽，整组居中，行内沿同一左边缘排列。 */
 .qn-sheet-actions,
 .qn-sheet-options {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-}
-
-/* 操作菜单按内容收宽。选择列表使用弹层内容区的宽度，避免短标签缩小点击区。 */
-.qn-sheet-actions {
-  gap: 2px;
   width: fit-content;
   max-width: 100%;
   margin-inline: auto;
 }
 
-.qn-sheet-options {
-  width: 100%;
+.qn-sheet-actions {
+  gap: 2px;
 }
 
 .qn-dialog-panel:has(> .qn-sheet-actions) {

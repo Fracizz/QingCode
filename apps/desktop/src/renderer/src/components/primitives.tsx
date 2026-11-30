@@ -137,7 +137,7 @@ export function PopoverContent({
 
 export const TooltipProvider = Tooltip.Provider
 export const tooltipDelay = 400
-export const tooltipSurface = 'qn-no-drag qn-float qn-surface-float z-[60] max-w-[min(20rem,calc(100vw-1rem))] rounded-lg px-2.5 py-1.5 text-ui-sm leading-4 wrap-anywhere'
+export const tooltipSurface = 'qn-no-drag qn-float qn-surface-float z-[60] max-w-[min(20rem,calc(100vw-1rem))] rounded-lg px-2.5 py-1.5 text-ui-sm leading-[max(1rem,1.2em)] wrap-anywhere'
 export const tooltipEvents = new EventTarget()
 
 /** 悬停提示，替代原生 title（原生提示延迟长、样式不可控）。children 必须是能接收 ref 的单个元素。 */

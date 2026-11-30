@@ -88,13 +88,13 @@ describe('registerSettingsMethods', () => {
   it('并发保存字体和字号时合并有效设置，字体可恢复默认', async () => {
     const instance = router()
     await Promise.all([
-      instance.invoke('settings.save', { general: { uiFontSize: 13, sidebarFontSize: 18, projectFontSize: 20, projectFontFamily: ' 微软雅黑 ' } }),
-      instance.invoke('settings.save', { general: { uiFontSize: 20, sessionFontSize: 16, projectFontSize: 25, sessionFontFamily: 'Arial', sidebarFontFamily: 42 } }),
+      instance.invoke('settings.save', { general: { uiFontSize: 20, sidebarFontSize: 18, projectFontSize: 20, projectFontFamily: ' 微软雅黑 ' } }),
+      instance.invoke('settings.save', { general: { uiFontSize: 21, sessionFontSize: 16, projectFontSize: 25, sessionFontFamily: 'Arial', sidebarFontFamily: 42 } }),
     ])
     const saved = {
       ...DEFAULT_FONT_SIZES,
       ...DEFAULT_FONT_FAMILIES,
-      uiFontSize: 13, sidebarFontSize: 18, projectFontSize: 20, sessionFontSize: 16,
+      uiFontSize: 20, sidebarFontSize: 18, projectFontSize: 20, sessionFontSize: 16,
       projectFontFamily: '微软雅黑', sessionFontFamily: 'Arial',
     }
     expect(await instance.invoke('settings.get', undefined)).toMatchObject({ general: saved })
