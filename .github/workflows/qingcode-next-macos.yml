@@ -1,0 +1,112 @@
+name: QingCode Next macOS 0.0.3
+
+on:
+  push:
+    branches: [ci/next-macos-0.0.3]
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: macOS ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+          - arch: x64
+            runner: macos-15-intel
+    env:
+      QN_MAC_ARCH: ${{ matrix.arch }}
+      QINGCODE_PACKAGE_CHANNEL: stable
+      QINGCODE_PACKAGE_BASE_VERSION: 0.0.3
+    steps:
+      - name: Check out the 0.0.3 release
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: refs/tags/next-v0.0.3
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+
+      - name: Restore locked build dependencies
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '7c7c20c2da0a61eb7f6612bdeadc77181053cd42'
+          corepack enable
+          pnpm install --frozen-lockfile --reporter=append-only
+          git diff --exit-code -- pnpm-lock.yaml
+
+      - name: Verify and unpack Electron
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./apps/desktop/package.json').devDependencies.electron")"
+          asset="electron-v${version}-darwin-${QN_MAC_ARCH}.zip"
+          base="https://github.com/electron/electron/releases/download/v${version}"
+          electron_package="$(pnpm --filter @qn/desktop exec node -p "require('node:path').dirname(require.resolve('electron/package.json'))")"
+          cd "$(mktemp -d)"
+          curl --fail --silent --show-error --location --retry 3 --remote-name "$base/$asset"
+          curl --fail --silent --show-error --location --retry 3 --remote-name "$base/SHASUMS256.txt"
+          awk -v artifact="$asset" '$2 == artifact' SHASUMS256.txt > electron.sha256
+          test -s electron.sha256
+          shasum -a 256 -c electron.sha256
+          mkdir -p "$electron_package/dist"
+          ditto -x -k "$asset" "$electron_package/dist"
+          printf '%s\n' 'Electron.app/Contents/MacOS/Electron' > "$electron_package/path.txt"
+
+      - name: Build the desktop and server bundles
+        run: pnpm build
+
+      - name: Package the macOS preview
+        run: |
+          set -euo pipefail
+          # 临时签名供 runner 验证启动。正式 Developer ID 签名和公证另行配置。
+          entitlements="$RUNNER_TEMP/qingcode-macos-entitlements.plist"
+          /usr/libexec/PlistBuddy \
+            -c 'Add :com.apple.security.cs.disable-library-validation bool true' \
+            -c 'Add :com.apple.security.cs.allow-jit bool true' "$entitlements"
+          pnpm --filter @qn/desktop exec electron-builder --mac dmg "--$QN_MAC_ARCH" --publish never \
+            "-c.directories.output=$RUNNER_TEMP/qingcode-macos" "-c.mac.entitlements=$entitlements" \
+            "-c.mac.entitlementsInherit=$entitlements" -c.mac.identity=- -c.mac.hardenedRuntime=false \
+            -c.mac.notarize=false '-c.mac.artifactName=QingCode-Next-${version}-macos-${arch}-preview.${ext}'
+
+      - name: Verify the app and disk image
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/qingcode-macos"
+          app="$(find "$output" -maxdepth 2 -name 'QingCode.app' -type d -print)"
+          test -d "$app"
+          plist="$app/Contents/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")" = '0.0.3'
+          executable="$app/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")"
+          expected_arch="$QN_MAC_ARCH"
+          if [ "$expected_arch" = 'x64' ]; then expected_arch='x86_64'; fi
+          test "$(lipo -archs "$executable")" = "$expected_arch"
+          test -s "$app/Contents/Resources/server/qn-server.cjs"
+          codesign --verify --deep --strict "$app"
+          node -e 'require("node:child_process").execFileSync(process.argv[1], ["--smoke", "--user-data-dir=" + process.env.RUNNER_TEMP + "/qn-smoke"], { stdio: "inherit", timeout: 45000 })' "$executable"
+          cd "$output"
+          image="QingCode-Next-0.0.3-macos-$QN_MAC_ARCH-preview.dmg"
+          test -s "$image"
+          hdiutil verify "$image"
+          shasum -a 256 "$image" > "SHA256SUMS-0.0.3-macos-$QN_MAC_ARCH-preview.txt"
+
+      - name: Upload verified macOS preview
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: QingCode-Next-0.0.3-macos-${{ matrix.arch }}-preview
+          path: |
+            ${{ runner.temp }}/qingcode-macos/QingCode-Next-0.0.3-macos-${{ matrix.arch }}-preview.dmg
+            ${{ runner.temp }}/qingcode-macos/SHA256SUMS-0.0.3-macos-${{ matrix.arch }}-preview.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
