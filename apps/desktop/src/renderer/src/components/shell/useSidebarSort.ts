@@ -3,6 +3,8 @@ import type { ListPlacement } from '../../lib/listOrder'
 
 type Row = { id: string; group: number }
 type Drop = { id: string; placement: ListPlacement }
+export const PROJECT_DRAG_TYPE = 'application/x-qingcode-project'
+export const THREAD_DRAG_TYPE = 'application/x-qingcode-thread'
 export type SidebarSortProps = Pick<DOMAttributes<HTMLElement>, 'onDragStart' | 'onDragEnd' | 'onKeyDown'>
 
 /** 项目和对话使用不同拖放类型，并且只允许在同一优先级内移动。 */

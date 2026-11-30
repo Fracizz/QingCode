@@ -1,7 +1,7 @@
 import type { UserInput } from '@qn/codex-client'
 import { CornerDownRight, FileText, GitBranch, Image as ImageIcon, ListEnd, ListStart, MessageSquarePlus, MoreHorizontal, PanelRightOpen, Pencil, Wand2, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { COMPACT_COMMAND, formatQueuedMessageText, isSlashInput, splitUserText, t, translateMessage, turnSteerBlock } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, COMPACT_COMMAND, formatQueuedMessageText, isSlashInput, splitUserText, t, translateMessage, turnSteerBlock } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
 import { isAbsolutePath, joinPath } from '../features/files/fileLinks'
 import { openFile } from '../features/workspace/openers'
@@ -55,7 +55,11 @@ function QueueMessageContent({ text, input, targetId, cwd, compact }: {
   const attachments = attachmentPreviews(input, splitUserText(text).images, targetId, cwd)
   return (
     <div className="flex min-w-0 flex-1 items-center gap-1.5">
-      {(body || !attachments.length) && <span className="min-w-0 truncate" data-qn-tip={body || undefined}>{body || t('附件或技能')}</span>}
+      {(body || !attachments.length) && (
+        <span className="min-w-0 truncate" data-qn-tip={body || undefined} data-qn-tip-align="start" data-qn-tip-size="compact">
+          {body || t('附件或技能')}
+        </span>
+      )}
       {attachments.length > 0 && (
         <div className={`flex shrink-0 flex-wrap gap-1 py-0.5 ${body ? 'max-w-1/2' : 'max-w-full'}`}>
           <ImagePreviewGroup>{attachments}</ImagePreviewGroup>
@@ -126,7 +130,8 @@ export function SendQueue({
   useEffect(() => () => release.current?.(), [])
   if (!chat || !pending?.length) return null
 
-  const canSteer = running && turnSteerBlock(agent, view) === null
+  const showSteer = running && AGENT_CAPABILITIES[agent].steer
+  const turnSteerHint = turnSteerBlock(agent, view) === null ? null : t('当前无法引导')
   const canContinue = canContinueQueued(agent)
   const threadActions = allowNewThread ? newThreadActions(agent) : []
 
@@ -177,6 +182,9 @@ export function SendQueue({
         {!!pending?.length && <ul className="qn-scroll mt-1 max-h-32 space-y-0.5 overflow-auto">
           {pending.map((item) => {
             const editing = editingId === item.id
+            const showItemSteer = showSteer && !editing && !item.sending && !item.compact
+            const steerBlocked = showItemSteer && isSlashInput(agent, item.input)
+              ? t('技能或斜杠命令需在新一轮发送') : turnSteerHint
             return (
               <li key={item.id} aria-current={editing || undefined} className={`rounded-md px-2 ${editing ? 'bg-qn-accent/10' : 'bg-qn-bg'}`}>
                 <div className="flex min-h-7 items-center gap-1.5">
@@ -193,12 +201,14 @@ export function SendQueue({
                       {t('继续发送')}
                     </button>
                   )}
-                  {!editing && !item.sending && !item.compact && canSteer && !isSlashInput(agent, item.input) && (
+                  {showItemSteer && (
                     <button
                       type="button"
-                      className="inline-flex shrink-0 items-center gap-0.5 rounded px-1 text-qn-accent hover:underline"
-                      data-qn-tip={agent === 'claude' ? t('本轮结束时可能进入下一轮') : t('补充到当前一轮')}
+                      className={`inline-flex shrink-0 items-center gap-0.5 rounded px-1 ${steerBlocked ? 'text-qn-muted' : 'text-qn-accent hover:underline'}`}
+                      aria-disabled={!!steerBlocked}
+                      data-qn-tip={steerBlocked ?? (agent === 'claude' ? t('本轮结束时可能进入下一轮') : t('补充到当前一轮'))}
                       onClick={() => {
+                        if (steerBlocked) return
                         onSteer?.()
                         void steer(chat, item.id)
                       }}

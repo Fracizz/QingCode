@@ -2,8 +2,10 @@
 import { act, type ComponentProps } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
-import { appendImageNote } from '@qn/codex-client'
+import { appendImageNote, CodexRpc, type UserInput } from '@qn/codex-client'
 import { subscribeOpen } from '../features/workspace/openers'
+import { sessionKey } from '../lib/agents'
+import { BackendCodexTransport } from '../lib/codexTransport'
 import { pendingSendKey, useCodex } from '../store/codex'
 import { SendQueue, newThreadActions } from './SendQueue'
 import { SharedTooltip } from './SharedTooltip'
@@ -58,6 +60,8 @@ it('排队消息用带标签的缩略图打开图片预览，用图标查看附�
     const preview = row?.querySelector<HTMLSpanElement>('span.truncate')
     expect(preview?.textContent).toBe(body)
     expect(preview?.dataset.qnTip).toBe(body)
+    expect(preview?.dataset.qnTipSize).toBe('compact')
+    expect(preview?.dataset.qnTipAlign).toBe('start')
     expect(thumbnail.textContent).toBe('图片 1')
     expect(thumbnail.querySelector('img')?.getAttribute('src')).toBe(image)
     expect(thumbnail.hasAttribute('title')).toBe(false)
@@ -111,6 +115,55 @@ it('三个 Agent 都可在主区或侧边继续，Claude 与 pi 另有空白侧�
   expect(newThreadActions('codex').map(({ mode }) => mode)).toEqual(['start', 'continue', 'side-continue'])
   expect(newThreadActions('claude').map(({ mode }) => mode)).toEqual(['start', 'continue', 'side', 'side-continue'])
   expect(newThreadActions('pi').map(({ mode }) => mode)).toEqual(['start', 'continue', 'side', 'side-continue'])
+})
+
+it.each(['claude', 'codex', 'pi'] as const)('%s 保留排队消息的引导入口并标出技能限制', async (agent) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const previous = useCodex.getState()
+  const chat = { targetId: 'remote', agent, threadId: 'thread' }
+  const key = sessionKey(chat.targetId, agent)
+  const transport = new BackendCodexTransport(chat.targetId, agent, { send: vi.fn().mockResolvedValue(undefined), onRecv: () => () => {} })
+  const steerPendingSend = vi.fn().mockResolvedValue(true)
+  const text = '补充说明 /review'
+  const body: UserInput = { type: 'text', text, text_elements: [] }
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    await act(() => {
+      useCodex.setState({
+        steerPendingSend,
+        sessions: { [key]: {
+          key, targetId: chat.targetId, agent, rpc: new CodexRpc(transport), transport,
+          state: { threads: { [chat.threadId]: {
+            id: chat.threadId, status: 'running', activeTurnId: 'turn', items: [], pendingApprovals: [],
+          } } },
+          threadsAwaitingResume: new Set(), opened: true, openedConfig: { directory: undefined, accessModes: true },
+          opening: false, openError: null, openFailure: null, agentVersion: null, lastSeq: null,
+        } },
+        pendingSends: {
+          [pendingSendKey(chat)]: [
+            { id: 1, text, overrides: {}, input: [body, { type: 'skill', name: 'review', path: '/skills/review/SKILL.md' }] },
+            { id: 2, text, overrides: {}, input: [body] },
+          ],
+        },
+      })
+      root.render(<SendQueue {...chat} running onEdit={() => false} />)
+    })
+    const [withSkill, plain] = Array.from(host.querySelectorAll('button')).filter((button) => button.textContent === '引导')
+    expect(withSkill?.getAttribute('aria-disabled')).toBe(String(agent !== 'codex'))
+    expect(plain?.getAttribute('aria-disabled')).toBe('false')
+    if (agent !== 'codex') expect(withSkill?.dataset.qnTip).toBe('技能或斜杠命令需在新一轮发送')
+    await act(() => {
+      withSkill?.click()
+      plain?.click()
+    })
+    expect(steerPendingSend.mock.calls).toEqual(agent === 'codex' ? [[chat, 1], [chat, 2]] : [[chat, 2]])
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useCodex.setState(previous)
+    vi.unstubAllGlobals()
+  }
 })
 
 it.each([

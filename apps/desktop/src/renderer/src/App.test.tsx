@@ -2,11 +2,13 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
-import { LOCAL_TARGET, type SshTarget } from '../../shared/backendApi'
+import { LOCAL_TARGET, type Project, type SshTarget } from '../../shared/backendApi'
 import App from './App'
 import { useSettingsDialog } from './features/settings'
 import { call } from './lib/backend'
-import { useProjects } from './store/projects'
+import { useCodex } from './store/codex'
+import { useProjectTrust } from './store/projectTrust'
+import { projectListOf, useProjects } from './store/projects'
 import { useTargets } from './store/targets'
 import { useUi } from './store/ui'
 
@@ -26,19 +28,40 @@ it('创建项目模态框可搜索主机，等待连接后选目录，再确认�
   const originalTargets = useTargets.getState()
   const originalUi = useUi.getState()
   const originalProjects = useProjects.getState()
+  const originalTrust = useProjectTrust.getState()
+  const originalCodex = useCodex.getState()
+  const refresh = vi.spyOn(originalCodex, 'refreshThreads').mockResolvedValue()
   const remote: SshTarget = { id: 'project-host', name: '远程主机', kind: 'ssh', host: 'dev.example', username: 'dev', port: 22, auth: { kind: 'agent' } }
   const setRemoteState = (state: 'connecting' | 'ready') => useTargets.setState(({ states }) => ({
     states: { ...states, [remote.id]: { id: remote.id, state } },
   }))
   const connect = vi.fn(async () => setRemoteState('connecting'))
-  const add = vi.fn(async () => ({
-    id: 'new-project', targetId: remote.id, path: '/projects', name: '我的项目', lastOpenedAt: 0, trusted: false,
-  }))
-  useProjects.setState({ add })
+  const rpc = vi.mocked(call)
+  const fallback = rpc.getMockImplementation()!
+  let saved: Project | undefined
+  let failSave = true
+  rpc.mockClear().mockImplementation(async (method, params) => {
+    if (method === 'projects.list') return saved && (params as { targetId: string }).targetId === saved.targetId ? [saved] : []
+    if (method === 'projects.save') {
+      if (failSave) throw new Error('无法写入项目记录')
+      const input = params as { targetId: string; path: string; name: string; trusted: boolean }
+      saved = { id: 'new-project', lastOpenedAt: 1, ...input }
+      return saved
+    }
+    return fallback(method, params)
+  })
+  const keys = ['qn-sidebar-workspace-layout', 'qn-sidebar-collapsed-targets', 'qn-sidebar-targets', 'qn-last-target',
+    'qn.projects.order.local', `qn.projects.order.${remote.id}`, `qn.projects.tree.${remote.id}`]
+  const savedKeys = keys.map((key) => [key, localStorage.getItem(key)] as const)
+  localStorage.setItem(keys[0]!, 'grouped')
+  localStorage.setItem(keys[1]!, JSON.stringify([remote.id]))
+  const scrollIntoView = vi.fn()
+  const previousScroll = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView')
+  Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: scrollIntoView })
   useTargets.setState({ targets: [LOCAL_TARGET, remote], loaded: true, selectedId: LOCAL_TARGET.id,
     states: { local: { id: LOCAL_TARGET.id, state: 'ready' } }, prompts: [], sidebarIds: [], connect,
-    load: vi.fn(async () => undefined), select: (id) => useTargets.setState({ selectedId: id }) })
-  useUi.setState({ sidebarCollapsed: false, directoryPickerOpen: false, directoryPickerTarget: null })
+    load: vi.fn(async () => undefined) })
+  useUi.setState({ sidebarCollapsed: false, directoryPickerOpen: false, directoryPickerTarget: null, threadListReveal: null })
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   const dialog = (title: string) => [...document.querySelectorAll('[role="dialog"]')].find((element) =>
@@ -89,18 +112,35 @@ it('创建项目模态框可搜索主机，等待连接后选目录，再确认�
     await act(() => button(dialog('选择项目目录'), '选择当前目录').click())
     expect(modal.textContent).toContain('/projects')
     expect(name.value).toBe(' 我的项目 ')
-    expect(add).not.toHaveBeenCalled()
+    const saves = () => rpc.mock.calls.filter(([method]) => method === 'projects.save')
+    expect(saves()).toHaveLength(0)
 
     await act(() => button(modal, '创建项目').click())
     expect(dialog('信任此项目？')).toBeTruthy()
     await act(() => dialog('信任此项目？').querySelector<HTMLButtonElement>('[aria-label="关闭"]')!.click())
     expect(name.value).toBe(' 我的项目 ')
-    expect(add).not.toHaveBeenCalled()
+    expect(saves()).toHaveLength(0)
     await act(() => button(modal, '创建项目').click())
-    await act(() => button(dialog('信任此项目？'), '暂不信任').click())
-    expect(add).toHaveBeenCalledExactlyOnceWith(remote.id, '/projects', false, '我的项目')
+    await act(() => button(dialog('信任此项目？'), '信任').click())
+    expect(modal.textContent).toContain('无法写入项目记录')
+    expect(name.value).toBe(' 我的项目 ')
+    expect(saves()).toHaveLength(1)
+
+    failSave = false
+    await act(() => button(modal, '创建项目').click())
+    await act(() => button(dialog('信任此项目？'), '信任').click())
+    expect(saves()).toHaveLength(2)
+    expect(saves().at(-1)).toEqual(['projects.save', { targetId: remote.id, path: '/projects', trusted: true, hidden: false, name: '我的项目' }])
     expect(modal.isConnected).toBe(false)
     expect(useTargets.getState().selectedId).toBe(remote.id)
+    expect(useTargets.getState().sidebarIds).toContain(remote.id)
+    expect(projectListOf(useProjects.getState(), remote.id).projects).toEqual([expect.objectContaining({ trusted: true })])
+    expect(useProjects.getState().selectedId).toBe(saved?.id)
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
+    const projectButton = host.querySelector<HTMLButtonElement>('aside button[data-qn-tip="我的项目"]')!
+    expect(projectButton).toBeTruthy()
+    expect(projectButton.getAttribute('aria-expanded')).toBe('true')
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' })
 
     await act(() => trigger.click())
     expect(dialog('创建项目').querySelector<HTMLInputElement>('[aria-label="项目名称"]')!.value).toBe('')
@@ -113,6 +153,13 @@ it('创建项目模态框可搜索主机，等待连接后选目录，再确认�
     useUi.setState(originalUi, true)
     useTargets.setState(originalTargets, true)
     useProjects.setState(originalProjects, true)
+    useProjectTrust.setState(originalTrust, true)
+    useCodex.setState(originalCodex, true)
+    refresh.mockRestore()
+    rpc.mockImplementation(fallback)
+    savedKeys.forEach(([key, value]) => value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value))
+    if (previousScroll) Object.defineProperty(Element.prototype, 'scrollIntoView', previousScroll)
+    else Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
     vi.unstubAllGlobals()
   }
 })
