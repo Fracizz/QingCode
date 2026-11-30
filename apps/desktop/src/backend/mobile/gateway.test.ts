@@ -244,6 +244,9 @@ beforeAll(async () => {
     : [])
   router.register('server.req', (params) => {
     lastServerReq = params
+    if (params.method === 'fs.project.preview' && (params.params as { path?: string })?.path === 'legacy-installer.exe') {
+      throw new RouterError('method', '未知方法: fs.project.preview')
+    }
     if (params.method === 'fs.project.read' && handleProjectRead) return handleProjectRead(params.params as Record<string, unknown>)
     if (params.method === 'codex.replay' && handleAgentReplay) return handleAgentReplay(params.params as Record<string, unknown>)
     if (params.method === 'term.open') return params.params
@@ -798,6 +801,26 @@ describe('手机网关 HTTPS 集成', () => {
     const revoked = await requestJson('/rpc', 'POST', { method: 'targets.list', params: {} }, token)
     expect(revoked.status).toBe(401)
   }, 20_000)
+
+  it('兼容缺少预览方法的目标服务，已配对手机能打开安装包预览', async () => {
+    const { token, device } = await deviceStore.add({ name: '预览测试手机', ip: '127.0.0.1', now })
+    const path = '/project/legacy-installer.exe'
+    handleProjectRead = (params) => {
+      expect(params).toMatchObject({ root: '/project', path: 'legacy-installer.exe', offset: 0 })
+      return { content: 'TVoAAA==', size: 4, length: 4, version: 'fixture' }
+    }
+    try {
+      const preview = await requestJson('/rpc', 'POST', {
+        method: 'server.req', params: { targetId: 'local', method: 'fs.read', params: { path, length: 512 * 1024 } },
+      }, token)
+      expect(preview.status).toBe(200)
+      expect(preview.json()).toMatchObject({ path, size: 4, content: '', binary: true })
+    } finally {
+      handleProjectRead = undefined
+      await deviceStore.revoke(device.id)
+      gateway?.disconnectDevice(device.id)
+    }
+  })
 
   it('网页通过同源 Cookie 配对、恢复、读取事件和撤销，Android 接口仍使用 Bearer', async () => {
     const origin = 'https://qingcode.example.test'

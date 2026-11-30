@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronUp, Copy, Ellipsis, EyeOff, FolderPlus, ListChecks, Pencil, Pin, PinOff, ShieldCheck, ShieldOff, SquarePen, Unplug, Wifi, X } from 'lucide-react'
 import { t } from '@qn/codex-client'
 import { useShallow } from 'zustand/react/shallow'
@@ -168,6 +168,15 @@ function ProjectBranch({ project, target, index, sort, hasActiveSessions, runnin
     return request?.targetId === targetId && request.projectId === project.id ? request : null
   })
   const listId = useId()
+  const projectButtonRef = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    const button = projectButtonRef.current
+    if (!reveal?.focusProject || !active || !expanded || !button) return
+    button.focus({ preventScroll: true })
+    button.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    useUi.getState().finishThreadListReveal(reveal)
+  }, [reveal, active, expanded])
 
   useEffect(() => {
     const cached = threadListFor(useCodex.getState(), targetId, cwd)
@@ -195,6 +204,7 @@ function ProjectBranch({ project, target, index, sort, hasActiveSessions, runnin
     >
       {sort.drop?.id === project.id && <DropLine placement={sort.drop.placement} />}
       <ProjectRow
+        projectButtonRef={projectButtonRef}
         project={project}
         targetName={targetDisplayName(target)}
         targetKind={target.kind}
@@ -213,16 +223,18 @@ function ProjectBranch({ project, target, index, sort, hasActiveSessions, runnin
         sortProps={sort.handle(index)}
         hostActions={hostActions}
       />
-      <Collapse id={listId} open={expanded}>
+      {/* 定位时要立即获得完整高度，避免会话行仍被展开动画裁切。 */}
+      <Collapse id={listId} open={expanded} animate={!reveal}>
         <ThreadList project={project} active={active} runningFirst={runningFirst} list={list}
           defaultThreads={defaultThreads} prefs={prefs}
-          reveal={reveal} onActivate={activateProject} onNewDraft={newDraft} />
+          reveal={reveal?.focusProject || !expanded ? null : reveal} onActivate={activateProject} onNewDraft={newDraft} />
       </Collapse>
     </div>
   )
 }
 
 function ProjectRow({
+  projectButtonRef,
   project,
   targetName,
   targetKind,
@@ -238,6 +250,7 @@ function ProjectRow({
   sortProps,
   hostActions,
 }: {
+  projectButtonRef: RefObject<HTMLButtonElement | null>
   project: Project
   targetName: string
   targetKind: Target['kind']
@@ -267,7 +280,6 @@ function ProjectRow({
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(project.name)
   const inputRef = useRef<HTMLInputElement>(null)
-  const projectButtonRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
     if (!editing) return
@@ -418,23 +430,25 @@ function ProjectRow({
       </span>
       <button
         type="button"
-        className="flex h-6 min-w-10 shrink-0 items-center justify-center gap-0.5 rounded-full bg-qn-hover px-1.5 font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-list-detail-font-size)] tabular-nums text-qn-muted outline-none hover:text-qn-text focus-visible:ring-1 focus-visible:ring-qn-outline-hover group-hover/project:bg-qn-active group-has-focus-visible/project:bg-qn-active"
+        className="flex min-h-6 shrink-0 items-center justify-center rounded-full font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-list-detail-font-size)] leading-none tabular-nums text-qn-muted outline-none hover:text-qn-text focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
         aria-label={countLabel}
         aria-controls={listId}
         aria-expanded={expanded}
         data-qn-tip={countLabel}
         onClick={onToggle}
       >
-        <span className="translate-x-2 group-hover/project:translate-x-0 group-has-focus-visible/project:translate-x-0">
-          {count ?? '—'}
+        <span className="flex min-h-4.5 min-w-7 items-center justify-center gap-0.5 rounded-full bg-qn-hover px-1 py-0.5 group-hover/project:bg-qn-active group-has-focus-visible/project:bg-qn-active">
+          <span className="translate-x-1.5 group-hover/project:translate-x-0 group-has-focus-visible/project:translate-x-0">
+            {count ?? '—'}
+          </span>
+          {expanded
+            ? <ChevronDown size={10} className="invisible group-hover/project:visible group-has-focus-visible/project:visible" aria-hidden />
+            : <ChevronRight size={10} className="invisible group-hover/project:visible group-has-focus-visible/project:visible" aria-hidden />}
         </span>
-        {expanded
-          ? <ChevronDown size={14} className="invisible group-hover/project:visible group-has-focus-visible/project:visible" aria-hidden />
-          : <ChevronRight size={14} className="invisible group-hover/project:visible group-has-focus-visible/project:visible" aria-hidden />}
       </button>
       {hostActions && (
         <span
-          className="flex max-w-[36%] min-w-0 items-center gap-1.5 rounded-md bg-qn-active px-1.5 py-0.5 font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-list-detail-font-size)] text-qn-muted"
+          className="flex min-h-4.5 max-w-[36%] min-w-0 items-center gap-1 rounded-md bg-qn-active px-1 py-0.5 font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-list-detail-font-size)] leading-none text-qn-muted"
           data-qn-tip={`${targetName} · ${targetStateLabel[targetState]}`}
         >
           <span className="truncate">{targetName}</span>
@@ -510,6 +524,8 @@ function ThreadList({ project, active, runningFirst, list, defaultThreads, prefs
   const threadsError = list?.error
   const currentKey = useCodex((s) => active && s.currentTargetId === targetId && s.currentCwd === cwd && s.currentThreadId
     ? threadKey(s.currentAgent, s.currentThreadId) : null)
+  const openingKey = useCodex(({ openingThread }) => reveal && openingThread?.targetId === targetId
+    ? threadKey(openingThread.agent, openingThread.threadId) : null)
   // 只取打开错误这一项：订阅整个 sessions 会让每个流式增量都重渲染整棵会话树。
   const openError = useCodex((s) => active ? s.sessions[sessionKey(targetId, s.currentAgent)]?.openError ?? null : null)
   const refreshThreads = useCodex((s) => s.refreshThreads)
@@ -547,6 +563,7 @@ function ThreadList({ project, active, runningFirst, list, defaultThreads, prefs
     if (!reveal) return
     const finish = useUi.getState().finishThreadListReveal
     if (!active || reveal.threadKey !== currentKey) {
+      if (active && reveal.threadKey && reveal.threadKey === openingKey) return
       finish(reveal)
       return
     }
@@ -554,12 +571,12 @@ function ThreadList({ project, active, runningFirst, list, defaultThreads, prefs
     if (!container) return
     const row = currentKey ? container.querySelector<HTMLButtonElement>('button[aria-current="true"]') : null
     // 展开项目时列表可能刚开始加载，等会话行出现后再定位。
-    if (currentKey && !row && threadListFor(useCodex.getState(), targetId, cwd)?.loading) return
+    if (currentKey && !row && threadsLoading) return
     const element = row ?? container
     element.focus({ preventScroll: true })
     element.scrollIntoView({ block: row ? 'nearest' : 'start', inline: 'nearest' })
     finish(reveal)
-  }, [reveal, active, currentKey, threads, threadsLoading, targetId, cwd])
+  }, [reveal, active, currentKey, openingKey, threads, threadsLoading])
 
   return (
     <div ref={listRef} role="group" aria-label={t('{name}对话列表', { name: project.name })} tabIndex={-1} className="flex flex-col gap-0.5 pt-0.5 pb-1.5">

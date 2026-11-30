@@ -58,6 +58,11 @@ function splitNotes(text: string): { body: string; fileRefs: FileRef[]; images: 
   return { body, fileRefs: files?.items ?? [], images: images?.items ?? [] }
 }
 
+/** 摘要只展示用户输入，保留正文原有的附件引用和技能命令。 */
+export function stripUserAttachmentNotes(text: string): string {
+  return splitNotes(text).body
+}
+
 /** 桥接历史把附件、附图编号和技能写入正文，先拆开才能只编辑用户输入。 */
 export function splitUserText(text: string, structuredSkills: readonly string[] = []) {
   const notes = splitNotes(text)

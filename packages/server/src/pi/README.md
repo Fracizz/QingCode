@@ -32,7 +32,8 @@
 | `account/read`、`account/rateLimits/read` | **不支持** → `-32601` | pi 没有官方额度接口；`capabilities.rateLimits=false`，前端不显示额度徽标 |
 | `thread/name/set` | 支持 | 官方 RPC `set_session_name`（会启动该会话进程）；列表从会话文件头尾读取最近一次 `session_info`，改名记录落在两块之外时仍显示旧名 |
 | `thread/archive` / `thread/unarchive` | 支持 | daemon 的 `archiveStore` 记录，不改 pi 会话文件 |
-| `thread/delete`、`thread/revert` | **不支持** → `-32601` | pi RPC 文档没有对应命令 |
+| `thread/revert` | 支持 | 在持久会话进程内加载 QingCode 的扩展，使用官方 `ctx.navigateTree` 导航到所选用户消息之前，再用 `pi.appendEntry` 保存新的会话树位置。无需生成摘要或发送模型请求 |
+| `thread/delete` | **不支持** → `-32601` | pi RPC 文档没有对应命令 |
 | 审批（`item/*/requestApproval`） | **不实现、不伪造** | pi 没有审批机制；`capabilities.approvals=false`，输入框上方提示「pi 不经审批直接执行工具」 |
 | `extension_ui_request` | 展示对话框及输入建议 | `select` / `confirm` / `input` / `editor` 转成 `item/tool/requestUserInput`。在成功轮次结束时或之后收到 `set_editor_text`，将文字作为可选建议广播。依据 [RPC 扩展 UI](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc-extension-ui.md#set_editor_text) |
 | 其它未知 v2 方法 | **不支持** → `-32601` | 统一由 `handleRequest` 默认分支处理 |

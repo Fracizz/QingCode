@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { ChevronDown, Send } from 'lucide-react'
-import { COMPACT_COMMAND, t } from '@qn/codex-client'
+import { t } from '@qn/codex-client'
 import { Menu, MenuContent, MenuItem, MenuTrigger, Tip } from '../../components/primitives'
 import { cn } from '../../lib/cn'
 import type { ComposerShortcut } from './shortcuts'
@@ -12,16 +12,6 @@ const previewClass = 'qn-scroll max-h-[min(16rem,50vh)] overflow-y-auto'
 
 function actionLabel(action: ShortcutAction) {
   return action === 'fill' ? t('填入文字') : action === 'send' ? t('发送') : t('排队')
-}
-
-function ShortcutLabel({ name, command }: { name: string; command?: string }) {
-  if (!command) return <span className="truncate">{name}</span>
-  return (
-    <span className="flex min-w-0 items-center gap-1.5">
-      {name !== command && <span className="min-w-0 truncate">{name}</span>}
-      <code className="qn-inline-code shrink-0">{command}</code>
-    </span>
-  )
 }
 
 export function ComposerShortcutBar({ shortcuts, disabled, pendingId, actionFor, onActivate }: {
@@ -69,18 +59,14 @@ export function ComposerShortcutBar({ shortcuts, disabled, pendingId, actionFor,
     return () => observer.disconnect()
   }, [shortcuts])
 
-  const entries = shortcuts.map((shortcut) => ({
-    shortcut, command: shortcut.text.trim().toLowerCase() === COMPACT_COMMAND ? COMPACT_COMMAND : undefined,
-  }))
-  const overflow = entries.slice(visibleCount)
+  const overflow = shortcuts.slice(visibleCount)
   const more = <>{t('更多')}<ChevronDown size={13} className="shrink-0" aria-hidden /></>
 
   return (
     <div className="relative mb-1.5 min-w-0">
       <div ref={rowRef} role="group" aria-label={t('输入框快捷标签')} className="flex min-w-0 items-center gap-1.5">
-        {entries.slice(0, visibleCount).map(({ shortcut, command }) => {
+        {shortcuts.slice(0, visibleCount).map((shortcut) => {
           const action = actionLabel(actionFor(shortcut))
-          const label = command && command !== shortcut.name ? `${shortcut.name} ${command}` : shortcut.name
           return (
             <Tip key={shortcut.id} align="start" className={previewClass} label={
               <>
@@ -91,7 +77,7 @@ export function ComposerShortcutBar({ shortcuts, disabled, pendingId, actionFor,
               <button
                 type="button"
                 className={cn(chipClass, buttonClass)}
-                aria-label={`${label} · ${action}`}
+                aria-label={`${shortcut.name} · ${action}`}
                 disabled={disabled || pendingId === shortcut.id}
                 onKeyDown={(event) => {
                   if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault()
@@ -101,7 +87,7 @@ export function ComposerShortcutBar({ shortcuts, disabled, pendingId, actionFor,
                 }}
               >
                 {shortcut.send && <Send size={13} className="shrink-0" aria-hidden />}
-                <ShortcutLabel name={shortcut.name} command={command} />
+                <span className="truncate">{shortcut.name}</span>
               </button>
             </Tip>
           )
@@ -120,7 +106,7 @@ export function ComposerShortcutBar({ shortcuts, disabled, pendingId, actionFor,
                 selectedFromMenu.current = false
               }}
             >
-              {overflow.map(({ shortcut, command }) => (
+              {overflow.map((shortcut) => (
                 <Tip key={shortcut.id} side="right" align="start" className={cn(previewClass, 'whitespace-pre-wrap')}
                   label={shortcut.text}>
                   <MenuItem
@@ -129,7 +115,7 @@ export function ComposerShortcutBar({ shortcuts, disabled, pendingId, actionFor,
                     icon={shortcut.send ? <Send size={13} aria-hidden /> : undefined}
                     hint={actionLabel(actionFor(shortcut))}
                     onSelect={() => { selectedFromMenu.current = onActivate(shortcut) }}
-                  ><ShortcutLabel name={shortcut.name} command={command} /></MenuItem>
+                  ><span className="truncate">{shortcut.name}</span></MenuItem>
                 </Tip>
               ))}
             </MenuContent>
@@ -138,10 +124,10 @@ export function ComposerShortcutBar({ shortcuts, disabled, pendingId, actionFor,
       </div>
       <div aria-hidden className="pointer-events-none invisible absolute inset-x-0 top-0 h-0 overflow-hidden">
         <div ref={probeRef} className="flex w-max gap-1.5">
-          {entries.map(({ shortcut, command }) => (
+          {shortcuts.map((shortcut) => (
             <span key={shortcut.id} className={chipClass}>
               {shortcut.send && <Send size={13} className="shrink-0" />}
-              <ShortcutLabel name={shortcut.name} command={command} />
+              <span className="truncate">{shortcut.name}</span>
             </span>
           ))}
           <span className={chipClass}>{more}</span>

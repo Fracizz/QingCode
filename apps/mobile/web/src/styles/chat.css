@@ -184,35 +184,6 @@
   line-height: 1.6;
 }
 
-/* 引导状态用浅色气泡配合下方状态文字，回显到达后由正式消息接替。 */
-.qn-user-bubble-pending {
-  background: color-mix(in srgb, var(--color-qn-accent) 8%, var(--color-qn-card));
-  color: var(--color-qn-muted);
-}
-.qn-user-bubble-pending[data-stale] {
-  background: color-mix(in srgb, var(--color-qn-warn) 10%, var(--color-qn-card));
-}
-.qn-steer-status {
-  margin-top: 6px;
-  margin-left: 14%;
-  color: var(--color-qn-muted);
-  font-size: var(--text-xs);
-  line-height: 1.5;
-  text-align: right;
-}
-/* 图标跟着首行文字走，说明换行时不会和文字分开。 */
-.qn-steer-status > svg { display: inline-block; margin-right: 5px; vertical-align: -2px; }
-.qn-steer-status[data-tone="warn"] > svg { color: var(--color-qn-warn); }
-.qn-steer-hint { display: block; color: var(--color-qn-dim); }
-.qn-steer-actions { display: flex; gap: 4px; margin-top: 2px; }
-.qn-steer-action.qn-button {
-  min-height: 32px;
-  gap: 4px;
-  padding: 0 8px;
-  color: var(--color-qn-muted);
-  font-size: var(--text-xs);
-}
-
 /* 划词引用和回到最新共用右下角的位置，同时出现时并排。 */
 .qn-chat-float-actions {
   display: flex;

@@ -81,9 +81,9 @@ export function MessageItem({
   agentName?: string
   active?: boolean
   showStreamingDots?: boolean
-  /** 编辑并重发；不传表示这条消息现在不能改（运行中、或只能分支的 Agent 落在轮次中间的消息）。 */
+  /** 编辑并重发；不传表示这条消息现在不能改（运行中或该消息无法定位到回退边界）。 */
   onResend?: Resend
-  /** 重发会分出新会话时的说明，编辑框里常驻显示。 */
+  /** 编辑时显示的历史回退说明。 */
   resendNote?: string
   continueAction?: ContinueAction
   /** 从这条回复所在轮次分叉；仅回复消息使用。 */

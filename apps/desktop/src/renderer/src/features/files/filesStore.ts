@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { transitionLayout } from '../../lib/viewTransition'
 import { useDock } from '../../store/dock'
 import type { FsReadParams, FsWriteParams } from '@qn/protocol'
 import { t } from '@qn/codex-client'
@@ -73,22 +74,36 @@ export type FilesState = {
 
 let nextTabId = 1
 
+function updateFileDock(visibilityChanged: boolean, update: () => void): void {
+  // 文件主视图共用标签，但右侧停靠栏只在对话视图显示。
+  if (visibilityChanged && useDock.getState().view === 'chat') transitionLayout('dock', update)
+  else update()
+}
+
 export const useFiles = create<FilesState>((set, get) => ({
   tabs: [],
   activeId: null,
   open: false,
   prompt: null,
 
-  setOpen: (open) => set((state) => ({ open: open && state.tabs.length > 0 })),
-  activate: (id) => set((state) => {
-    if (!state.tabs.some((tab) => tab.id === id)) return state
-    return { activeId: id, open: state.open || useDock.getState().view === 'chat' }
-  }),
+  setOpen: (open) => {
+    const state = get()
+    if (state.open === open || (open && !state.tabs.length)) return
+    updateFileDock(true, () => set((latest) => ({ open: open && latest.tabs.length > 0 })))
+  },
+  activate: (id) => {
+    const state = get()
+    if (!state.tabs.some((tab) => tab.id === id)) return
+    updateFileDock(!state.open, () => set((latest) => {
+      if (!latest.tabs.some((tab) => tab.id === id)) return latest
+      return { activeId: id, open: latest.open || useDock.getState().view === 'chat' }
+    }))
+  },
   close: (id) => forceClose(id),
-  closeAll: () => {
+  closeAll: () => updateFileDock(get().open, () => {
     set({ tabs: [], activeId: null, open: false, prompt: null })
     clearEditorStates()
-  },
+  }),
   setView: (id, view) =>
     set((state) => ({ tabs: state.tabs.map((tab) => (tab.id === id ? { ...tab, view } : tab)) })),
 
@@ -112,15 +127,19 @@ export const useFiles = create<FilesState>((set, get) => ({
 
   handleOpen: (req) => {
     const incoming = createTab(req, `tab-${nextTabId++}`)
-    const result = upsertTab(get().tabs, incoming)
-    const { view, setView } = useDock.getState()
-    set({ tabs: result.tabs, activeId: result.id, open: get().open || view !== 'files' })
-    // 收起工作视图后，仍可通过快速打开直接看到文件。
-    if (view === null) setView('chat')
-    const tab = result.tabs.find((item) => item.id === result.id)
-    if (!tab || !(result.created || result.retry)) return
-    if (tab.kind === 'file') startRead(tab.id, false)
-    else if (tab.status === 'loading') startDiff(tab.id)
+    const openTab = () => {
+      const result = upsertTab(get().tabs, incoming)
+      const { view, setView } = useDock.getState()
+      set({ tabs: result.tabs, activeId: result.id, open: get().open || view !== 'files' })
+      // 收起工作视图后，仍可通过快速打开直接看到文件。
+      if (view === null) setView('chat')
+      const tab = result.tabs.find((item) => item.id === result.id)
+      if (!tab || !(result.created || result.retry)) return
+      if (tab.kind === 'file') startRead(tab.id, false)
+      else if (tab.status === 'loading') startDiff(tab.id)
+    }
+    if (useDock.getState().view === null) transitionLayout('view', openTab)
+    else updateFileDock(!get().open, openTab)
   },
 
   edit: (id, text) =>
@@ -153,11 +172,15 @@ function patchTab(id: string, patch: Partial<Tab>): void {
 }
 
 function forceClose(id: string): void {
-  const { tabs, activeId, open } = useFiles.getState()
-  const result = closeTab(tabs, activeId, id)
-  if (result.tabs === tabs) return
-  useFiles.setState({ ...result, open: open && result.tabs.length > 0 })
-  forgetEditorState(id)
+  const state = useFiles.getState()
+  if (!state.tabs.some((tab) => tab.id === id)) return
+  updateFileDock(state.open && state.tabs.length === 1, () => {
+    const { tabs, activeId, open } = useFiles.getState()
+    const result = closeTab(tabs, activeId, id)
+    if (result.tabs === tabs) return
+    useFiles.setState({ ...result, open: open && result.tabs.length > 0 })
+    forgetEditorState(id)
+  })
 }
 
 /** 保留已显示内容时只置 busy，避免刷新把编辑器卸载、丢掉滚动位置。 */

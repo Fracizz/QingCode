@@ -48,11 +48,7 @@ function TargetGlyph({
   className: string
 }) {
   const Icon = target.kind === 'ssh' ? Server : target.kind === 'direct' ? Zap : Monitor
-  return (
-    <span className={`inline-flex shrink-0 items-center justify-center rounded-lg bg-qn-panel text-qn-muted ${className}`} aria-hidden>
-      <Icon className="size-1/2" strokeWidth={1.7} />
-    </span>
-  )
+  return <Icon className={className} aria-hidden />
 }
 
 export function targetSubtitle(target: Target): string {
@@ -132,7 +128,14 @@ function TargetMenu({
         </IconButton>
       </MenuTrigger>
       {/* 关闭时悬停按钮可能先隐藏，菜单淡出期间也要随锚点隐藏，避免跳到左上角。 */}
-      <MenuContent align="end" hideWhenDetached>
+      <MenuContent
+        side={inSidebar ? 'right' : 'bottom'}
+        align={inSidebar ? 'start' : 'end'}
+        // 留出侧栏右内边距及滚动条的空间，使浮层落在主区。
+        sideOffset={inSidebar ? 32 : undefined}
+        className={inSidebar ? 'qn-scroll max-h-(--radix-dropdown-menu-content-available-height) overflow-y-auto' : undefined}
+        hideWhenDetached
+      >
         {inSidebar && (
           <MenuItem icon={<ChevronsDownUp size={14} />} onSelect={() => void useProjects.getState().collapseAll(target.id)}>
             {t('收起全部对话')}
@@ -177,10 +180,9 @@ function TargetMenu({
 }
 
 /**
- * 侧栏"工作区"标题右侧的 + 按钮：可搜索的全部目标列表（导入后常有几十条），
- * 点选即加入侧栏铺开并连接；底部"添加 SSH 连接"。
+ * 从工作区新增项目时先选主机。已有连接与新增 SSH 连接共用列表入口。
  */
-export function TargetPicker(actions: TargetActions) {
+export function TargetPicker({ onAddProject, ...actions }: TargetActions & { onAddProject: (targetId: string) => void }) {
   const targets = useTargets((s) => s.targets)
   const states = useTargets((s) => s.states)
   const sidebarIds = useTargets((s) => s.sidebarIds)
@@ -206,15 +208,16 @@ export function TargetPicker(actions: TargetActions) {
       }}
     >
       <PopoverTrigger asChild>
-        <IconButton label={t('打开连接')} className="h-7 w-7">
-          <Plus size={15} />
+        <IconButton label={t('新增项目')} className="h-7 w-7">
+          <Plus size={15} aria-hidden />
         </IconButton>
       </PopoverTrigger>
       <PopoverContent
         align="end"
         className="flex max-h-[min(70vh,540px)] w-80 flex-col overflow-hidden p-0"
-        aria-label={t('打开连接')}
+        aria-label={t('新增项目')}
       >
+        <p className="px-3 pt-2.5 text-ui font-semibold text-qn-text">{t('新增项目')}</p>
         <SearchField
           autoFocus
           label={t('搜索目标')}
@@ -224,7 +227,9 @@ export function TargetPicker(actions: TargetActions) {
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
             const first = visible[0]
-            if (event.key === 'Enter' && first) run(() => actions.onSelect(first.id))
+            if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229 && first) {
+              run(() => onAddProject(first.id))
+            }
           }}
         />
 
@@ -243,9 +248,11 @@ export function TargetPicker(actions: TargetActions) {
                 <button
                   type="button"
                   className="flex min-w-0 flex-1 items-center gap-2.5 text-left outline-none"
-                  onClick={() => run(() => actions.onSelect(target.id))}
+                  onClick={() => run(() => onAddProject(target.id))}
                 >
-                  <TargetGlyph target={target} className="size-6.5" />
+                  <span className="inline-flex size-6.5 shrink-0 items-center justify-center rounded-lg bg-qn-panel text-qn-muted" aria-hidden>
+                    <TargetGlyph target={target} className="size-1/2 stroke-[1.7]" />
+                  </span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-ui text-qn-text">{targetDisplayName(target)}</span>
                     <span className="block truncate font-mono text-ui-xs leading-4 text-qn-dim">{targetSubtitle(target)}</span>
@@ -320,11 +327,11 @@ export function TargetSectionHeader({
             aria-expanded={!collapsed}
             onClick={onToggle}
           >
-            <span className="flex size-(--qn-tree-icon-size) shrink-0 items-center justify-center" aria-hidden>
-              <TargetGlyph target={target} className="size-full group-hover:hidden group-has-focus-visible:hidden" />
+            <span className="flex size-(--qn-tree-icon-size) shrink-0 items-center justify-center rounded-md bg-qn-sidebar-host-fill text-qn-text" aria-hidden>
+              <TargetGlyph target={target} className="size-3.75 group-hover:hidden group-has-focus-visible:hidden" />
               <ChevronRight
-                size={14}
-                className={`hidden text-qn-muted transition-transform group-hover:block group-has-focus-visible:block ${collapsed ? '' : 'rotate-90'}`}
+                size={15}
+                className={`hidden transition-transform group-hover:block group-has-focus-visible:block ${collapsed ? '' : 'rotate-90'}`}
               />
             </span>
             <span
@@ -362,7 +369,7 @@ export function TargetSectionHeader({
           )}
           <TargetMenu target={target} actions={actions} inSidebar onOpenChange={setMenuOpen} />
         </span>
-        <StatusDot className={dotClass} title={statusLabel} />
+        <StatusDot className={`${dotClass} group-hover:hidden ${menuOpen ? 'hidden' : ''}`} title={statusLabel} />
       </div>
       <TargetConnectError targetId={target.id} onRetry={() => actions.onConnect(target.id)} />
     </div>

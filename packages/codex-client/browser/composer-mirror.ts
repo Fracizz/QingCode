@@ -22,12 +22,15 @@ export function syncComposerMirror(
       (composition !== null && composition.start < offset && composition.end > start)
     )
     const boxes = editing ? null : part.getClientRects()
-    const width = boxes?.length === 1 ? boxes[0]?.width : 0
-    const monoWidth = width ? Number.parseFloat(getComputedStyle(part, '::after').width) : 0
-    if (width && monoWidth > 0) {
-      // 保持字形比例，圆角底最多向原文字两侧各延伸 2px，避免盖住参数。
-      const scale = Math.min(1, width / monoWidth)
-      const padding = ((width + 4) / scale - monoWidth) / 2
+    const box = boxes?.length === 1 ? boxes[0] : undefined
+    const style = box && getComputedStyle(part, '::after')
+    // 原生光标可能贴在文字框边缘，默认两侧各留 1px。
+    const inset = Number.parseFloat(style?.getPropertyValue('--qn-inline-code-inset') ?? '') || 1
+    const width = (box?.width ?? 0) - inset * 2
+    const monoWidth = Number.parseFloat(style?.width ?? '')
+    if (width > 0 && monoWidth > 0) {
+      const scale = Math.min(1, width / (monoWidth + 4))
+      const padding = (width / scale - monoWidth) / 2
       part.style.setProperty('--qn-inline-code-scale', String(scale))
       part.style.setProperty('--qn-inline-code-padding', `${padding}px`)
       part.setAttribute('data-fitted', '')

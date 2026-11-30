@@ -284,6 +284,7 @@ export class MockNativePort implements NativePort {
   private readonly projects: Project[] = [...MOCK_PROJECTS]
   private readonly terminals = new Map<string, MockTerminal>()
   private readonly turns = new Map<string, MockTurn[]>()
+  private readonly revertedHistory = new Set<string>()
   private readonly lastQuotaActivity = new Map<string, number>()
   private readonly claudeRateLimits = new Map<string, JsonRecord>()
   private readonly resetCredits = ['reset-credit-1', 'reset-credit-2']
@@ -620,7 +621,7 @@ export class MockNativePort implements NativePort {
     const turns = this.turns.get(key) ?? []
     const last = turns.at(-1)
     const active = last?.status === 'inProgress' ? last : null
-    const history = (): MockTurn[] => threadId === 't-demo' || threadId === 'c-demo' ? [
+    const history = (): MockTurn[] => !this.revertedHistory.has(key) && (threadId === 't-demo' || threadId === 'c-demo') ? [
       {
         id: `turn-history-${threadId}`, status: 'completed',
         items: [
@@ -685,19 +686,34 @@ export class MockNativePort implements NativePort {
         recv({ method: 'thread/started', params: { thread } })
         return
       }
+      case 'thread/revert': {
+        const thread = threads.find((entry) => entry.id === threadId)
+        const allTurns = history()
+        const before = allTurns.findIndex((turn) => turn.id === inner.beforeTurnId)
+        if (!thread || before < 0 || active) {
+          recv({ id, error: { code: -32602, message: '无法回退所选轮次' } })
+          return
+        }
+        this.revertedHistory.add(key)
+        this.turns.set(key, allTurns.slice(0, before))
+        recv({ method: 'thread/reverted', params: { threadId, beforeTurnId: inner.beforeTurnId } })
+        recv({ id, result: { thread: { ...thread, turns: [], status: { type: 'idle' } } } })
+        return
+      }
       case 'thread/fork': {
-        if (agent !== 'codex') {
+        if (!AGENT_CAPABILITIES[agent].fork) {
           recv({ id, error: { code: -32601, message: '当前 Agent 不支持对话分支' } })
           return
         }
         const source = threads.find((entry) => entry.id === threadId)
         const sourceTurns = history()
         const end = inner.lastTurnId ? sourceTurns.findIndex((turn) => turn.id === inner.lastTurnId) : sourceTurns.length - 1
-        if (!source || (inner.lastTurnId && end < 0) || sourceTurns[end]?.status === 'inProgress') {
+        if (!source || (inner.lastTurnId && (end < 0 || sourceTurns[end]?.status === 'inProgress'))) {
           recv({ id, error: { code: -32602, message: '无法从指定轮次创建分支' } })
           return
         }
-        const branchTurns = structuredClone(sourceTurns.slice(0, end + 1))
+        const branchTurns = structuredClone(sourceTurns.slice(0, end + 1)).map((turn) =>
+          turn.status === 'inProgress' ? { ...turn, status: 'interrupted' as const } : turn)
         const created = { id: `t-${++this.counter}`, cwd: source.cwd, name: '', preview: source.preview, updatedAt: nowSec }
         threads.unshift(created)
         this.turns.set(JSON.stringify([targetId, agent, created.id]), branchTurns)

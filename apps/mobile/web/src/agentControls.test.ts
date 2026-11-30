@@ -3,7 +3,7 @@ import { expect, it, vi } from 'vitest'
 import { createGateway, setGateway } from './client'
 import { MOCK_FP } from './mock'
 import { serializeConnections } from './state'
-import { selectedAccessMode, selectedPendingSteers, selectedPlanReturn, selectedQueuedSends, useApp } from './store'
+import { selectedAccessMode, selectedPlanReturn, selectedQueuedSends, useApp } from './store'
 
 type Msg = { id: string; method: string; params: Record<string, unknown> }
 
@@ -135,14 +135,14 @@ it('计划模式随批准切回、后台任务可停止、撤回的引导放回�
     await expect(advance(state().send('慢任务'), 30)).resolves.toBe(true)
     swallowSteer = true
     await expect(advance(state().send('补充要求', [], false, 'steer'), 30)).resolves.toBe(true)
-    expect(selectedPendingSteers(state())?.map((steer) => steer.text)).toEqual(['补充要求'])
+    expect(view()?.items).toContainEqual(expect.objectContaining({ text: '补充要求', pendingSteer: true }))
     const steerId = sent.findLast((msg) => msg.method === 'turn/steer')!.params.clientUserMessageId
     const before = turnStarts().length
     await advance(state().interrupt(), 30)
     expect(queue()).toEqual([])
     await vi.advanceTimersByTimeAsync(2000)
     expect(queue()).toEqual([expect.objectContaining({ text: '补充要求', error: '引导消息未送达，检查后可继续发送' })])
-    expect(selectedPendingSteers(state())).toBeUndefined()
+    expect(view()?.items.some((item) => item.kind === 'user' && item.pendingSteer)).toBe(false)
     expect(state().notice).toBe('引导消息未送达，已放回发送队列')
     await vi.advanceTimersByTimeAsync(5000)
     expect(turnStarts()).toHaveLength(before)

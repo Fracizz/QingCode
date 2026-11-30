@@ -6,7 +6,6 @@ import { CornerDownRight, GitBranch, ListOrdered, ListStart, MessageSquarePlus, 
 import { useEffect, useRef, useState } from 'react'
 import { UNCONFIRMED_QUEUED_SEND } from '../queuedSends'
 import { chatPathUntrusted, selectedAccessPreference, selectedQueuedSends, useApp, type QueuedThreadMode } from '../store'
-import { toast } from '../toast'
 import { MODE_ICONS } from './AccessModePicker'
 import { Badge, Button, Dialog, Note, SheetAction } from './ui'
 
@@ -74,9 +73,6 @@ export function QueuedMessages({ running, canSteer }: { running: boolean; canSte
       const result = await sendInNewThread(destination.id, destination.mode)
       if (result) {
         setDestination(null)
-        if (result === 'no-finished-turn') {
-          toast(t('当前还没有已结束的一轮，可用「新对话开始」'), { tone: 'warn' })
-        }
       } else {
         unlock.current = beginEdit(destination.id)
         setMoveError(useApp.getState().error ?? t('暂时无法在新对话发送，请重试。'))
@@ -149,9 +145,8 @@ export function QueuedMessages({ running, canSteer }: { running: boolean; canSte
                     className={`shrink-0 ${access.warning ? 'text-qn-danger' : 'text-qn-warn'}`} />
                 )}
                 {message.compact ? (
-                  <p className="flex min-w-0 flex-1 items-center gap-1.5">
-                    <code className="qn-inline-code shrink-0">{COMPACT_COMMAND}</code>
-                    <span className="min-w-0 truncate text-qn-muted">{t('压缩对话')}</span>
+                  <p className="flex min-w-0 flex-1 items-center">
+                    <code className="qn-inline-code">{COMPACT_COMMAND}</code>
                   </p>
                 ) : (
                   <p className="min-w-0 flex-1 truncate">
@@ -221,7 +216,7 @@ export function QueuedMessages({ running, canSteer }: { running: boolean; canSte
         <Dialog title={destinationTitle} onClose={closeDestination}>
           <p className="mb-2 text-sm text-qn-muted">
             {continuing
-              ? canContinue ? t('继承已结束轮次的上下文，在新对话里发送这条消息。') : t('当前对话不支持创建分支')
+              ? canContinue ? t('分支继承至最近结束的一轮。首轮仍在运行时使用已保存的内容。') : t('当前对话不支持创建分支')
               : t('从空白对话开始，用这条消息作为第一条消息。')}
           </p>
           {movingMessage ? (

@@ -109,6 +109,12 @@ export type ProjectFileEntry = { path: string; name: string; kind: 'dir' | 'file
 export type ProjectFileList = { entries: ProjectFileEntry[]; truncated: boolean }
 export type ProjectFileChunk = { content: string; length: number; size: number; version: string }
 
+export function isProjectCredentialFile(name: string): boolean {
+  // CODEX_HOME 可指向任意目录，不能只检查默认的 .codex。
+  const lower = name.toLowerCase()
+  return lower === 'auth.json' || lower === '.credentials.json'
+}
+
 export type GitFileStatus = {
   /** 相对仓库根，`/` 分隔 */
   path: string

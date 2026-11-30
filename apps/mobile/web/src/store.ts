@@ -124,7 +124,6 @@ import {
 } from './transport'
 import { QUEUE_STORAGE_KEY, restoreQueues, type QueuedSend } from './queuedSends'
 import { deliverTerminalEvent } from './terminalEvents'
-import type { PendingSteer } from './pendingSteers'
 import type {
   AgentKind,
   Connection,
@@ -151,7 +150,7 @@ export type { RateLimitEntry } from './store/quota'
 export type { QueuedThreadMode } from './store/sendQueue'
 export {
   chatPathUntrusted, currentCwd, displayedAccessMode, modelPrefsOf, selectedAccessMode, selectedAccessPreference, selectedCompactionBlockedReason,
-  selectedCompactionStarting, selectedPendingSteers, selectedPlanReturn, selectedQueuedSends,
+  selectedCompactionStarting, selectedPlanReturn, selectedQueuedSends,
 } from './store/chatState'
 
 type JsonRecord = Record<string, unknown>
@@ -268,7 +267,6 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
   compactingThreads: Record<string, true>
   queuedSends: Record<string, QueuedSend[]>
   /** 已发出、等待 Agent 回显的引导消息，按 sendKey 分组，仅存内存。 */
-  pendingSteers: Record<string, PendingSteer[]>
   backgroundConnectionEnabled: boolean
   error: string | null
   notice: string | null
@@ -961,7 +959,7 @@ export const useApp = create<AppState>((set, get, api) => {
         state: resolved !== null ? resolveServerRequest(current.state, resolved) : applyNotification(current.state, notification),
       }), session)
       if (sendQueue.hasPendingSteers()) {
-        sendQueue.confirmLateSteer(notification)
+        sendQueue.confirmSteer({ desktopId: conn.id, targetId, agent }, notification)
         if (method === 'turn/completed' && typeof params?.threadId === 'string') {
           sendQueue.scheduleSteerCheck({ desktopId: conn.id, targetId, agent, threadId: params.threadId })
         }
@@ -978,8 +976,6 @@ export const useApp = create<AppState>((set, get, api) => {
           if (method === 'thread/closed' || method === 'thread/deleted') {
             session.resumedCodexThreads.delete(params.threadId)
             session.loadedThreads.delete(params.threadId)
-          } else if (method === 'thread/reverted') {
-            session.loadedThreads.delete(params.threadId)
           }
         }
         if (method === 'thread/name/updated' && typeof params?.threadName === 'string' && get().selectedTargetId === targetId) {
@@ -988,6 +984,7 @@ export const useApp = create<AppState>((set, get, api) => {
           set(({ threads }) => ({ threads: threads.map((item) => item.agent === agent && item.id === threadId ? { ...item, title: threadName } : item) }))
         }
       }
+      if (method === 'thread/reverted' && typeof params?.threadId === 'string') session.loadedThreads.delete(params.threadId)
       // Claude/pi 的 server 同样发出归档通知，电脑端归档后手机也要随之隐藏。
       if (method === 'thread/archived' && typeof params?.threadId === 'string') {
         session.resumedCodexThreads.delete(params.threadId)
@@ -1311,7 +1308,6 @@ export const useApp = create<AppState>((set, get, api) => {
     sending: false,
     compactingThreads: {},
     queuedSends: {},
-    pendingSteers: {},
     backgroundConnectionEnabled: true,
     error: null,
     notice: null,

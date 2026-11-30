@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ItemView, TurnMeta } from './conversation'
-import { branchPoint, canReviseMessage, revisionNote, turnOpeningMessages } from './turnPoints'
+import { branchPoint, canReviseMessage, turnOpeningMessages } from './turnPoints'
 
 const user = (id: string, extra: Partial<Extract<ItemView, { kind: 'user' }>> = {}): ItemView =>
   ({ kind: 'user', id, text: id, ...extra })
@@ -29,7 +29,7 @@ describe('轮次定位', () => {
       .toBe('turn-x-0')
   })
 
-  it('分支点是上一轮；第一条消息开新会话', () => {
+  it('识别有前序轮次与无前序轮次的边界', () => {
     expect(branchPoint({ items, turns }, 'u2')).toEqual({ kind: 'turn', turnId: 'one' })
     expect(branchPoint({ items, turns }, 'u1')).toEqual({ kind: 'start' })
   })
@@ -50,17 +50,12 @@ describe('轮次定位', () => {
 describe('编辑重发规则（两端共用）', () => {
   const openers = turnOpeningMessages({ items, turns })
 
-  it('运行中都不能改；能回退的任意消息，只能分支的只限开启一轮的消息', () => {
-    expect(canReviseMessage({ revert: true, fork: true }, true, 'u1', openers)).toBe(false)
-    expect(canReviseMessage({ revert: true, fork: true }, false, 's2', openers)).toBe(true)
-    expect(canReviseMessage({ revert: false, fork: true }, false, 'u2', openers)).toBe(true)
-    expect(canReviseMessage({ revert: false, fork: true }, false, 's2', openers)).toBe(false)
-    expect(canReviseMessage({ revert: false, fork: false }, false, 'u1', openers)).toBe(false)
+  it('运行中都不能改；支持轮内消息回退的 Agent 可修改引导消息', () => {
+    expect(canReviseMessage({ revert: true, revertSteeredTurn: true }, true, 'u1', openers)).toBe(false)
+    expect(canReviseMessage({ revert: true, revertSteeredTurn: true }, false, 's2', openers)).toBe(true)
+    expect(canReviseMessage({ revert: true, revertSteeredTurn: false }, false, 'u2', openers)).toBe(true)
+    expect(canReviseMessage({ revert: true, revertSteeredTurn: false }, false, 's2', openers)).toBe(false)
+    expect(canReviseMessage({ revert: false, revertSteeredTurn: false }, false, 'u1', openers)).toBe(false)
   })
 
-  it('只有分支重发才在编辑框里说明', () => {
-    expect(revisionNote({ revert: true, fork: true }, true)).toBeUndefined()
-    expect(revisionNote({ revert: false, fork: true }, true)).toContain('第一条消息')
-    expect(revisionNote({ revert: false, fork: true }, false)).toContain('上一轮')
-  })
 })

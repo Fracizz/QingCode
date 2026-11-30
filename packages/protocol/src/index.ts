@@ -1,5 +1,10 @@
 export { PROTOCOL_VERSION, MAX_FRAME_BYTES } from './constants'
 export { FrameError, encodeFrame, FrameDecoder } from './frame'
+export {
+  BINARY_SAMPLE_BYTES, MAX_BASE64_READ_BYTES, MAX_UTF8_READ_BYTES,
+  alignUtf16Offset, decodeText, decodeUtf16, detectTextEncoding, encodeText, looksBinary, readFilePreview, utf8SafeLength,
+} from './filePreview'
+export type { TextEncoding } from './filePreview'
 
 export { classifyJsonRpc, isJsonRpcRequest, isJsonRpcNotification, isJsonRpcResponse } from './jsonrpc'
 export { agentInteractionFields, isRemoteAgentEvent, remoteAgentReply } from './remoteAgent'
@@ -49,6 +54,7 @@ export * from './mobile'
 export { attachFramedStream } from './node'
 export type { FramedStream, FramedHandlers, FramedConnection } from './node'
 
+export { isProjectCredentialFile } from './workspace'
 export type {
   WorkspaceErrorCode,
   FsKind,

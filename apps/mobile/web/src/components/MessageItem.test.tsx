@@ -79,6 +79,8 @@ it('图片预览按单条消息分组，并保持 Markdown 链接的点击动作
   const root = createRoot(host)
   const image = 'data:image/png;base64,AA=='
   const otherImage = 'data:image/png;base64,AQ=='
+  const openFile = vi.fn()
+  const userText = '/review [截图.webp] [报告] [普通文本]\n\n附图编号（按本条消息中图片的先后顺序）：\n1. [首图.png]\n2. [截图.webp]'
   const click = (label: string) => act(() => host.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click())
   const current = () => host.querySelector('dialog[open]')
   const position = () => current()?.querySelector('[aria-label="图片位置"]')?.textContent
@@ -94,13 +96,24 @@ it('图片预览按单条消息分组，并保持 Markdown 链接的点击动作
   })
   try {
     await act(() => root.render(<>
-      <MessageItem item={{ kind: 'user', id: 'user', text: '附件', images: [image, otherImage] }} />
+      <FileActionsContext.Provider value={{ cwd: '/work', openFile, openDiff: vi.fn() }}>
+        <MessageItem item={{ kind: 'user', id: 'user', text: userText, images: [image, otherImage], skills: ['review'],
+          inputExtras: [{ type: 'mention', name: '报告', path: 'docs/report.md' }] }} />
+      </FileActionsContext.Provider>
       <MessageItem item={{ kind: 'agent', id: 'agent', streaming: true,
         text: `![甲](${image})\n\n[![链接图](${image})](https://example.invalid)\n\n![乙](${otherImage})` }} />
       <MessageItem item={{ kind: 'user', id: 'another', text: '单张', images: [otherImage] }} />
     </>))
     expect(host.querySelector('.qn-markdown a img')?.getAttribute('alt')).toBe('链接图')
-    await click('查看图片：附件图片 2')
+    expect(host.querySelector('code.qn-user-skill')?.textContent).toBe('/review')
+    const references = [...host.querySelectorAll<HTMLButtonElement>('button.qn-user-attachment')]
+    expect(references.map((label) => label.textContent)).toEqual(['[截图.webp]', '[报告]'])
+    expect(references[0]?.querySelector('svg.lucide-image')).not.toBeNull()
+    expect(references[1]?.querySelector('svg.lucide-file-text')).not.toBeNull()
+    expect(host.querySelector('.qn-user-bubble')?.textContent).toContain('[普通文本]')
+    await act(() => references[1]!.click())
+    expect(openFile).toHaveBeenCalledWith({ path: '/work/docs/report.md' })
+    await act(() => references[0]!.click())
     expect(current()?.querySelector('h2')?.parentElement?.querySelector('[aria-label="切换图片"]')).not.toBeNull()
     expect(position()).toBe('2 / 2')
     await swipe(-100)
@@ -279,16 +292,16 @@ it('消息操作菜单可引用、复制纯文本或 Markdown，自己的消息�
     expect(host.querySelector('dialog')).toBeNull()
     const onResend = vi.fn().mockResolvedValue(true)
     await act(() => root.render(<MessageItem item={{ kind: 'user', id: 'own', text }} onQuote={onQuote} onResend={onResend}
-      resendNote="将从上一轮分出新对话发送，原对话保留。" />))
+      resendNote="这条消息及之后的旧对话将被替换。" />))
     // 与电脑版一致：气泡下常驻复制、编辑。
     expect(buttons().map((button) => button.getAttribute('aria-label'))).toEqual(['复制消息', '编辑消息'])
     await act(async () => buttons()[0]!.click())
     expect(writeText).toHaveBeenLastCalledWith(text)
     expect(useToasts.getState().items).toMatchObject([{ message: '已复制', tone: 'ok' }])
-    // 不改内容也能提交，即原样重发；分支重发显示说明和对应按钮文案。
+    // 不改内容也能提交，即原样重发；编辑时说明哪些历史会被替换。
     await act(() => buttons()[1]!.click())
-    expect(host.textContent).toContain('将从上一轮分出新对话发送，原对话保留。')
-    expect(action('在新分支发送').disabled).toBe(false)
+    expect(host.textContent).toContain('这条消息及之后的旧对话将被替换。')
+    expect(action('重新发送').disabled).toBe(false)
     // host 未挂到文档上，jsdom 不会因点击提交按钮触发表单提交，直接派发 submit。
     await act(async () => { host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
     expect(onResend).toHaveBeenCalledWith(text, [])

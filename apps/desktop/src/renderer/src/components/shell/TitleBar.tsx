@@ -59,7 +59,7 @@ export function TitleBar({ showWorkspace = true }: { showWorkspace?: boolean }) 
               type="button"
               aria-pressed={view === mode}
               className="qn-press flex items-center gap-1.5 rounded-md px-2.5 py-0.5 text-qn-muted hover:text-qn-text"
-              onClick={() => transitionLayout('layout', () => {
+              onClick={() => transitionLayout('view', () => {
                 if (terminalExpanded) {
                   const { currentTargetId, currentCwd } = useCodex.getState()
                   useTerminalDock.getState().remember(terminalScope(currentTargetId, currentCwd), { expanded: false })

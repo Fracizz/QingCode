@@ -3,6 +3,7 @@ import type { AgentKind } from '../../../shared/backendApi'
 import { friendlyError } from '../lib/errors'
 import { sessionKey } from '../lib/agents'
 import { buildAnnotatedMessage, type Annotation } from '../lib/annotations'
+import { transitionLayout } from '../lib/viewTransition'
 import {
   currentChatKey, currentSideChat, currentThreads, newSideChat, parentAddress, pendingSendKey,
   type ChatAddress, type CodexState, type CodexStore, type PendingSend, type SideChatState,
@@ -95,8 +96,14 @@ export function createCodexSideChats({ get, set }: CodexStore, {
         targetId: state.currentTargetId, agent: state.currentAgent, threadId: state.currentThreadId,
       }, parent?.cwd || state.currentCwd)
       if (side.ending) return
-      const annotations = quote?.trim() ? [...side.annotations, sideAnnotation(quote)] : side.annotations
-      set({ sideChats: { ...state.sideChats, [key]: { ...side, open: true, annotations } } })
+      const show = () => set((latest) => {
+        const current = latest.sideChats[key] ?? side
+        if (current.ending || changingParentThreads.has(pendingSendKey(parentAddress(current)))) return latest
+        const annotations = quote?.trim() ? [...current.annotations, sideAnnotation(quote)] : current.annotations
+        return { sideChats: { ...latest.sideChats, [key]: { ...current, open: true, annotations } } }
+      })
+      if (side.open) show()
+      else transitionLayout('side-chat', show)
     },
 
     addSideAnnotation: (quote, comment) => {
@@ -159,7 +166,11 @@ export function createCodexSideChats({ get, set }: CodexStore, {
 
     setSideDraft: (draft) => patchSide(currentChatKey(get()), { draft }),
     clearSideError: () => patchSide(currentChatKey(get()), { error: null }),
-    closeSideChat: () => patchSide(currentChatKey(get()), { open: false }),
+    closeSideChat: () => {
+      const state = get()
+      const key = currentChatKey(state)
+      if (state.sideChats[key]?.open) transitionLayout('side-chat', () => patchSide(key, { open: false }))
+    },
     restartSideChat: async () => {
       const state = get()
       const side = currentSideChat(state)

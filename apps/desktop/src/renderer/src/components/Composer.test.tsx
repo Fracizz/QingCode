@@ -84,7 +84,7 @@ it.each(['selection', 'annotation', 'attachment'] as const)('快捷标签聚焦�
   }
 })
 
-it('压缩快捷标签显示命令，填入后由用户确认执行', async () => {
+it('压缩快捷标签只显示名称，预览和填入仍使用命令原文', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
@@ -105,9 +105,11 @@ it('压缩快捷标签显示命令，填入后由用户确认执行', async () =
   try {
     await act(() => root.render(<TooltipProvider><Harness /></TooltipProvider>))
     const area = host.querySelector('textarea')!
-    const shortcut = host.querySelector<HTMLButtonElement>('button[aria-label="压缩对话 /compact · 填入文字"]')!
-    expect(shortcut.querySelector('code.qn-inline-code')?.textContent).toBe('/compact')
-    expect(host.querySelector('button[aria-label="介绍压缩 · 填入文字"] code')).toBeNull()
+    const shortcut = host.querySelector<HTMLButtonElement>('button[aria-label="压缩对话 · 填入文字"]')!
+    expect(shortcut.textContent).toBe('压缩对话')
+    expect(host.querySelector('button[aria-label="介绍压缩 · 填入文字"]')?.textContent).toBe('介绍压缩')
+    await act(() => shortcut.focus())
+    expect(document.querySelector('[role="tooltip"]')?.firstElementChild?.textContent).toBe('/compact')
     await act(() => shortcut.click())
     expect(area.value).toBe('/compact')
     expect(onCommand).not.toHaveBeenCalled()

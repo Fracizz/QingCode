@@ -4,10 +4,9 @@ import type { Stats } from 'node:fs'
 import type { Readable } from 'node:stream'
 import path from 'node:path'
 import readline from 'node:readline'
-import type { FsSearchResultEvt } from '@qn/protocol'
+import { decodeText, detectTextEncoding, looksBinary, type FsSearchResultEvt, type TextEncoding } from '@qn/protocol'
 import { findSystemRg } from '../../rgPlugin'
 import type { WorkspaceContext } from '../registry'
-import { decodeText, detectTextEncoding, type TextEncoding } from './encoding'
 import {
   MAX_IGNORE_FILE_BYTES,
   isIgnored,
@@ -18,7 +17,6 @@ import {
 import { readByteRange } from './io'
 import {
   indexOfText,
-  looksBinary,
   matchGlob,
   MAX_SEARCH_FILE_BYTES,
   nodeErrorCode,

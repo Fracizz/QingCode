@@ -548,7 +548,7 @@ export function Composer({
           {highlightTokens && (
             <div ref={mirror} className="qn-textarea qn-composer-mirror">
               {tokenParts.map((part, index) => part.kind === 'attachment' ? (
-                <span key={index} role="button" tabIndex={0} className="qn-composer-image-reference" data-inline-code={part.text}
+                <span key={index} role="button" tabIndex={0} className="qn-composer-attachment-reference qn-composer-image-reference" data-inline-code={part.text}
                   aria-label={t('查看图片：{alt}', { alt: imageTokens.get(part.text)! })} aria-haspopup="dialog"
                   onClick={() => imagePreviewTriggers.current.get(part.text)?.click()}
                   onKeyDown={(event) => {
@@ -557,7 +557,7 @@ export function Composer({
                     imagePreviewTriggers.current.get(part.text)?.click()
                   }}>{part.text}</span>
               ) : part.kind === 'skill'
-                ? <span key={index} data-inline-code={part.text} aria-hidden>{part.text}</span>
+                ? <span key={index} className="qn-composer-skill-reference" data-inline-code={part.text} aria-hidden>{part.text}</span>
                 : <span key={index} aria-hidden>{part.text}</span>)}
               {text.endsWith('\n') && <span aria-hidden>{'\u200b'}</span>}
             </div>

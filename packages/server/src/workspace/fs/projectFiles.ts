@@ -1,13 +1,13 @@
 import { constants, promises as fs, type Stats } from 'node:fs'
 import type { FileHandle } from 'node:fs/promises'
 import path from 'node:path'
-import type { FsReadResult, ProjectFileChunk, ProjectFileEntry, ProjectFileList } from '@qn/protocol'
+import { isProjectCredentialFile, type FsReadResult, type ProjectFileChunk, type ProjectFileEntry, type ProjectFileList } from '@qn/protocol'
 import { nativeAgentCwd } from '../paths'
 import { WorkspaceError } from '../registry'
 import { isSkippedDir } from './ignore'
 import { readHandleRange, runFs } from './io'
 import { parseReadParams, requireAbsolutePath } from './logic'
-import { readFilePreview } from './ops'
+import { previewOpenFile } from './ops'
 
 const MAX_DIRECTORY_ENTRIES = 2000
 const MAX_SEARCH_ENTRIES = 10_000
@@ -33,12 +33,6 @@ function inside(root: string, candidate: string): boolean {
   return relative === '' || (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith(`..${path.sep}`))
 }
 
-function agentCredential(candidate: string): boolean {
-  const name = path.basename(candidate).toLowerCase()
-  // CODEX_HOME 可指向任意目录，不能只检查默认的 .codex。
-  return name === '.credentials.json' || name === 'auth.json'
-}
-
 async function projectPath(root: string, parts: string[]): Promise<string> {
   let candidate = root
   for (const part of parts) {
@@ -47,7 +41,7 @@ async function projectPath(root: string, parts: string[]): Promise<string> {
     if (stat.isSymbolicLink()) throw new WorkspaceError('permission', '无法打开项目中的链接')
   }
   const actual = await fs.realpath(candidate)
-  if (!inside(root, actual) || agentCredential(actual)) throw new WorkspaceError('permission', '无法访问此路径')
+  if (!inside(root, actual) || isProjectCredentialFile(path.basename(actual))) throw new WorkspaceError('permission', '无法访问此路径')
   return actual
 }
 
@@ -76,7 +70,7 @@ async function readEntries(actual: string, parts: string[], hidden: boolean, lim
     if ((!hidden && name.startsWith('.')) || entry.isSymbolicLink() || (entry.isDirectory() && isSkippedDir(name))) continue
     if (/[:\\\u0000-\u001f]/.test(name)) continue
     const child = path.join(actual, name)
-    if (agentCredential(child)) continue
+    if (isProjectCredentialFile(name)) continue
     try {
       const result = entryFrom(parts, name, await fs.lstat(child))
       if (result) entries.push(result)
@@ -154,7 +148,7 @@ export function readProjectFile(params: Record<string, unknown>): Promise<Projec
 
 export function previewProjectFile(params: Record<string, unknown>): Promise<FsReadResult> {
   return runFs(() => withProjectFile(params, (handle, stat, _version, actual) =>
-    readFilePreview(handle, stat, parseReadParams({ ...params, path: actual }))))
+    previewOpenFile(handle, stat, parseReadParams({ ...params, path: actual }))))
 }
 
 function fileChanged(): WorkspaceError {

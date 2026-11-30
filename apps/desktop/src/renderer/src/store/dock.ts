@@ -69,10 +69,31 @@ const persist = (prefs: DockPrefs): void => {
 }
 
 export const useDock = create<DockState>((set, get) => {
+  let pendingTool: Pick<DockPrefs, 'tool'> | undefined
+  const requestedTool = () => pendingTool ? pendingTool.tool : get().tool
   const update = (patch: Partial<DockPrefs & { view: DockView }>): void => {
     set(patch)
     const { tool, filesWidth, toolWidth } = get()
     persist({ tool, filesWidth, toolWidth })
+  }
+  const setTool = (tool: DockTool | null): void => {
+    if (tool === requestedTool()) return
+    // 截图后的更新是异步的，较早的点击不能覆盖刚选中的工具。
+    pendingTool = undefined
+    const { view, tool: currentTool } = get()
+    if (tool === currentTool) return
+    // 工具互换时宽度相同，直接更新内容即可。
+    if (view !== 'chat' || (tool && currentTool)) {
+      update({ tool })
+      return
+    }
+    const change = { tool }
+    pendingTool = change
+    transitionLayout('dock', () => {
+      if (pendingTool !== change) return
+      pendingTool = undefined
+      update(change)
+    })
   }
   return {
     ...read(),
@@ -81,19 +102,20 @@ export const useDock = create<DockState>((set, get) => {
     setView: (view) => set({ view }),
     toggleView: (view) => set((state) => ({ view: state.view === view ? null : view })),
     toggleTool: (tool) => {
-      const { view, tool: currentTool } = get()
+      const { view } = get()
       if (view === 'files' && (tool === 'explorer' || tool === 'search')) {
         set({ fileTool: tool })
         return
       }
-      transitionLayout('layout', () => update({ view: 'chat', tool: view === 'chat' && currentTool === tool ? null : tool }))
+      if (view === 'chat') {
+        setTool(requestedTool() === tool ? null : tool)
+      } else {
+        pendingTool = undefined
+        transitionLayout('view', () => update({ view: 'chat', tool }))
+      }
     },
-    showTool: (tool) => {
-      if (get().tool !== tool) transitionLayout('layout', () => update({ tool }))
-    },
-    hideTool: () => {
-      if (get().tool) transitionLayout('layout', () => update({ tool: null }))
-    },
+    showTool: setTool,
+    hideTool: () => setTool(null),
     setFilesWidth: (width) => update({ filesWidth: clamp(width, FILES_MIN, FILES_MAX, DEFAULT_DOCK.filesWidth) }),
     setToolWidth: (width) => update({ toolWidth: clamp(width, TOOL_MIN, TOOL_MAX, DEFAULT_DOCK.toolWidth) }),
   }

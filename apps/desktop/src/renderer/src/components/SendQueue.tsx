@@ -5,7 +5,7 @@ import { COMPACT_COMMAND, formatQueuedMessageText, isSlashInput, splitUserText, 
 import type { AgentKind } from '../../../shared/backendApi'
 import { isAbsolutePath, joinPath } from '../features/files/fileLinks'
 import { openFile } from '../features/workspace/openers'
-import { agentLabel, sessionKey } from '../lib/agents'
+import { sessionKey } from '../lib/agents'
 import { basename } from '../lib/attachments'
 import { SIDE_CHAT_CONTENT_PADDING_CLASS } from '../lib/layout'
 import { pendingSendKey, useCodex } from '../store/codex'
@@ -45,11 +45,9 @@ function QueueMessageContent({ text, input, targetId, cwd, compact }: {
   text: string; input: UserInput[]; targetId: string; cwd: string | null; compact?: boolean
 }) {
   if (compact) {
-    const label = t('压缩对话')
     return (
-      <div className="flex min-w-0 flex-1 items-center gap-1.5">
-        <code className="qn-inline-code shrink-0">{COMPACT_COMMAND}</code>
-        <span className="min-w-0 truncate text-qn-muted" data-qn-tip={label}>{label}</span>
+      <div className="flex min-w-0 flex-1 items-center">
+        <code className="qn-inline-code">{COMPACT_COMMAND}</code>
       </div>
     )
   }
@@ -83,15 +81,16 @@ export function newThreadActions(agent: AgentKind) {
   ]
 }
 
+const continueDescription = t('分支继承至最近结束的一轮。首轮仍在运行时使用已保存的内容。')
 const destinationText = {
   start: { title: t('新对话开始'), description: t('从空白对话开始，用这条消息作为第一条消息。'), submit: t('在新对话发送') },
-  continue: { title: t('新对话继续'), description: t('继承最后一个已结束轮次的上下文，在新对话里发送这条消息。'), submit: t('在新对话发送') },
+  continue: { title: t('新对话继续'), description: continueDescription, submit: t('在新对话发送') },
   side: { title: t('侧边栏开始'), description: t('在右侧打开空白侧边对话，用这条消息作为第一条消息；不继承本对话上下文，也不进入对话列表。'), submit: t('在侧边栏发送') },
-  'side-continue': { title: t('侧边栏继续'), description: t('继承最后一个已结束轮次的上下文，在右侧打开分支并发送这条消息。'), submit: t('在侧边栏发送') },
+  'side-continue': { title: t('侧边栏继续'), description: continueDescription, submit: t('在侧边栏发送') },
 }
 
 export function SendQueue({
-  targetId, agent, threadId, running, resumeDisabled, compact, allowNewThread, contentWidthClassName = 'max-w-3xl', editingId, onEdit,
+  targetId, agent, threadId, running, resumeDisabled, compact, allowNewThread, contentWidthClassName = 'max-w-3xl', editingId, onEdit, onSteer,
 }: {
   targetId: string | null
   agent: AgentKind
@@ -104,11 +103,11 @@ export function SendQueue({
   contentWidthClassName?: string
   editingId?: number
   onEdit: (chat: ChatAddress, item: PendingSend) => boolean
+  onSteer?: () => void
 }) {
   const chat = targetId && threadId ? { targetId, agent, threadId } : null
   const key = chat ? pendingSendKey(chat) : null
   const pending = useCodex((state) => key ? state.pendingSends[key] : undefined)
-  const pendingSteers = useCodex((state) => key ? state.pendingSteers[key] : undefined)
   const cwd = useCodex((state) => state.currentTargetId === targetId ? state.currentCwd : null)
   const view = useCodex((state) => targetId && threadId
     ? state.sessions[sessionKey(targetId, agent)]?.state.threads[threadId] : undefined)
@@ -125,11 +124,10 @@ export function SendQueue({
   const focusComposer = useRef(false)
   const menuTriggers = useRef(new Map<number, HTMLButtonElement>())
   useEffect(() => () => release.current?.(), [])
-  if (!chat || (!pending?.length && !pendingSteers?.length)) return null
+  if (!chat || !pending?.length) return null
 
   const canSteer = running && turnSteerBlock(agent, view) === null
   const canContinue = canContinueQueued(agent)
-  const hasFinishedTurn = !!view?.turns?.some((turn) => turn.outcome)
   const threadActions = allowNewThread ? newThreadActions(agent) : []
 
   const holdItem = (id: number) => {
@@ -160,7 +158,6 @@ export function SendQueue({
 
   const moved = pending?.find((item) => item.id === destination?.id)
   const continuing = destination !== null && isPendingBranch(destination.mode)
-  const destinationBlocked = continuing && (!canContinue || !hasFinishedTurn)
   const restoreMenuFocus = (event: Event, id: number) => {
     const button = menuTriggers.current.get(id)
     if (!button) return
@@ -172,33 +169,19 @@ export function SendQueue({
     <div className={`shrink-0 py-1.5 ${compact ? SIDE_CHAT_CONTENT_PADDING_CLASS : 'px-6'}`}>
       <section
         aria-label={t('发送队列')}
-        className={`qn-composer-surface mx-auto px-3 py-2 text-ui-sm shadow-(--qn-card-shadow) ${contentWidthClassName}`}
+        className={`qn-composer-surface mx-auto rounded-lg bg-qn-card px-3 py-2 text-ui-sm shadow-(--qn-card-shadow) ${contentWidthClassName}`}
       >
-        {!!pendingSteers?.length && (
-          <ul aria-label={t('等待确认的引导消息')} className="qn-scroll max-h-32 space-y-0.5 overflow-auto">
-            {pendingSteers.map(({ id, text, input }) => (
-              <li key={id} className="rounded-md bg-qn-fg/5 px-2 py-1">
-                <QueueMessageContent text={text} input={input} targetId={chat.targetId} cwd={cwd} />
-                <div role="status" className="flex items-center gap-1.5 text-qn-muted">
-                  <CornerDownRight size={12} aria-hidden />{t('引导已发送，等待 {agent} 确认读取', { agent: agentLabel(agent) })}
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-        {!!pending?.length && (
-          <div className={`flex items-center gap-1.5 text-qn-muted ${pendingSteers?.length ? 'mt-2' : ''}`}>
-            <ListEnd size={14} /> {t('排队消息（{count}）', { count: pending.length })}
-          </div>
-        )}
+        <div className="flex items-center gap-1.5 text-ui font-medium text-qn-text">
+          <ListEnd size={14} /> {t('排队消息（{count}）', { count: pending.length })}
+        </div>
         {!!pending?.length && <ul className="qn-scroll mt-1 max-h-32 space-y-0.5 overflow-auto">
           {pending.map((item) => {
             const editing = editingId === item.id
             return (
-              <li key={item.id} aria-current={editing || undefined} className={`rounded-md px-2 ${editing ? 'bg-qn-accent/10' : 'bg-qn-fg/5'}`}>
+              <li key={item.id} aria-current={editing || undefined} className={`rounded-md px-2 ${editing ? 'bg-qn-accent/10' : 'bg-qn-bg'}`}>
                 <div className="flex min-h-7 items-center gap-1.5">
                   <QueueMessageContent text={item.text} input={item.input} targetId={chat.targetId} cwd={cwd} compact={item.compact} />
-                  {editing && <span className="shrink-0 text-qn-accent">{t('编辑中')}</span>}
+                  {editing && <span className="shrink-0 font-medium text-qn-text">{t('编辑中')}</span>}
                   {item.sending && <span role="status" className="shrink-0 text-qn-muted">{t('发送中…')}</span>}
                   {!editing && item.error && (
                     <button
@@ -215,7 +198,10 @@ export function SendQueue({
                       type="button"
                       className="inline-flex shrink-0 items-center gap-0.5 rounded px-1 text-qn-accent hover:underline"
                       data-qn-tip={agent === 'claude' ? t('本轮结束时可能进入下一轮') : t('补充到当前一轮')}
-                      onClick={() => void steer(chat, item.id)}
+                      onClick={() => {
+                        onSteer?.()
+                        void steer(chat, item.id)
+                      }}
                     >
                       <CornerDownRight size={12} aria-hidden />{t('引导')}
                     </button>
@@ -282,7 +268,7 @@ export function SendQueue({
           footer={
             <div className="flex justify-end gap-2">
               <button type="button" className="qn-button-subtle" disabled={moving} onClick={closeDestination}>{t('取消')}</button>
-              <button type="button" className="qn-button disabled:opacity-40" disabled={!moved || moving || destinationBlocked}
+              <button type="button" className="qn-button disabled:opacity-40" disabled={!moved || moving || (continuing && !canContinue)}
                 onClick={() => void submitDestination()}>{moving ? t('正在发送…') : destinationText[destination.mode].submit}</button>
             </div>
           }
@@ -293,9 +279,6 @@ export function SendQueue({
             </p>
           ) : <p className="text-qn-muted">{t('这条消息已离开队列。')}</p>}
           {continuing && !canContinue && <p role="status" className="mt-2 text-ui-sm text-qn-warn">{t('当前对话不支持创建分支')}</p>}
-          {continuing && canContinue && !hasFinishedTurn && (
-            <p role="status" className="mt-2 text-ui-sm text-qn-warn">{t('当前还没有已结束的一轮，可用「新对话开始」。')}</p>
-          )}
           <p className="mt-2 text-ui-sm text-qn-muted">{t('新对话按权限总控运行，不继承本对话单独设置的访问模式。')}</p>
         </Modal>
       )}

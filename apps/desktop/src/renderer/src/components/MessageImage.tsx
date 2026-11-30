@@ -1,13 +1,13 @@
 import { t } from '@qn/codex-client'
+import { ImageIcon } from 'lucide-react'
 import type { MouseEvent } from 'react'
 import { useImagePreview } from './ImagePreview'
 
-export function MessageImage({ src, label, compact = false, inline = false, displayLabel = label, tooltip, previewButtonRef }: {
+export function MessageImage({ src, label, compact = false, inline = false, tooltip, previewButtonRef }: {
   src: string
   label: string
   compact?: boolean
   inline?: boolean
-  displayLabel?: string
   tooltip?: string
   previewButtonRef?: (button: HTMLButtonElement | null) => void
 }) {
@@ -16,13 +16,12 @@ export function MessageImage({ src, label, compact = false, inline = false, disp
     ref: preview.ref,
     type: 'button' as const,
     'aria-label': t('查看{label}', { label }),
-    title: compact ? undefined : label,
     'aria-haspopup': 'dialog' as const,
     onClick: (event: MouseEvent<HTMLButtonElement>) => preview.open(event.currentTarget),
   }
 
   if (inline) return (
-    <button {...trigger} className="max-w-full cursor-zoom-in focus-visible:outline-2 focus-visible:outline-qn-outline-hover">
+    <button {...trigger} data-qn-tip={label} className="max-w-full cursor-zoom-in focus-visible:outline-2 focus-visible:outline-qn-outline-hover">
       <img src={src} alt={label} className="max-w-full" />
     </button>
   )
@@ -31,14 +30,19 @@ export function MessageImage({ src, label, compact = false, inline = false, disp
     <button {...trigger} data-qn-tip={tooltip ?? label}
       className="inline-flex h-5.5 max-w-40 shrink-0 cursor-zoom-in items-center gap-1 rounded-md border border-qn-border-strong bg-qn-panel pl-0.5 pr-1.5 text-ui-xs text-qn-muted hover:bg-qn-hover hover:text-qn-text focus-visible:outline-2 focus-visible:outline-qn-outline-hover">
       <img src={src} alt="" className="size-4.5 shrink-0 rounded-sm bg-qn-bg object-cover" />
-      <span className="truncate">{displayLabel}</span>
+      <span className="truncate">{label}</span>
     </button>
   )
   return (
-    <button {...trigger}
-      className="max-w-[min(100%,16rem)] cursor-zoom-in overflow-hidden rounded-lg border border-qn-border bg-qn-panel text-qn-muted hover:text-qn-text focus-visible:outline-2 focus-visible:outline-qn-outline-hover focus-visible:outline-offset-2">
-      <img src={src} alt="" className="mx-auto max-h-48 max-w-full object-contain" />
-      <span className="block truncate px-2 py-1 text-ui-sm">{displayLabel}</span>
+    <button {...trigger} data-qn-tip={label}
+      className="w-[clamp(6.5rem,30cqw,9rem)] max-w-full rounded-xl border border-qn-border-strong bg-qn-card p-1 text-start text-qn-muted transition-colors hover:border-qn-outline hover:bg-qn-hover hover:text-qn-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-qn-outline-hover">
+      <span className="block aspect-[16/10] overflow-hidden rounded-lg bg-qn-code">
+        <img src={src} alt="" className="size-full object-contain" />
+      </span>
+      <span className="flex min-w-0 items-center gap-1.5 px-1.5 py-1 text-ui-xs">
+        <ImageIcon size={12} className="shrink-0" aria-hidden />
+        <span className="truncate">{label}</span>
+      </span>
     </button>
   )
 }

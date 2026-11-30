@@ -60,8 +60,6 @@ export type PendingSend = {
   error?: string
 }
 
-export type PendingSteer = Pick<PendingSend, 'text' | 'input'> & { id: string }
-
 /** 已提交、还没确认送达的引导；queuedId 有值表示判定未送达、已放回队列。 */
 export type SteerRecord = TrackedSteer & {
   chat: ChatAddress
@@ -214,7 +212,6 @@ export type CodexState = {
   access: AccessMemory
   composerDraftRevision: number
   pendingSends: Record<string, PendingSend[]>
-  pendingSteers: Record<string, PendingSteer[]>
   compacting: Record<string, true>
   error: string | null
   notice: string | null

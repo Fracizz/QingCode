@@ -1,4 +1,4 @@
-import { useState, type MouseEvent, type ReactNode, type Ref } from 'react'
+import { useState, type MouseEvent, type ReactNode, type Ref, type SyntheticEvent } from 'react'
 import { Minus, Plus } from 'lucide-react'
 import { t } from '@qn/codex-client'
 import { cn } from '../lib/cn'
@@ -6,12 +6,15 @@ import { IconButton } from './ui'
 
 const ZOOM_LEVELS = [25, 50, 75, 100, 125, 150, 200, 300, 400]
 const FIT_INDEX = ZOOM_LEVELS.indexOf(100)
+const ZOOM_MODE_CLASS = 'qn-press h-6 whitespace-nowrap rounded-md px-2 text-ui-xs text-qn-muted outline-none hover:bg-qn-hover hover:text-qn-text focus-visible:ring-1 focus-visible:ring-qn-outline-hover aria-pressed:bg-qn-segment-thumb aria-pressed:font-semibold aria-pressed:text-qn-segment-text'
 
-export function ZoomableImage({ src, alt, className, imageRef, allowOriginalSize, onBlankClick, actions }: {
+export function ZoomableImage({ src, alt, className, viewportClassName, imageRef, onImageLoad, allowOriginalSize, onBlankClick, actions }: {
   src: string
   alt: string
   className?: string
+  viewportClassName?: string
   imageRef?: Ref<HTMLImageElement>
+  onImageLoad?: (event: SyntheticEvent<HTMLImageElement>) => void
   allowOriginalSize?: boolean
   onBlankClick?: () => void
   actions?: ReactNode
@@ -30,13 +33,13 @@ export function ZoomableImage({ src, alt, className, imageRef, allowOriginalSize
 
   return (
     <div className={cn('flex min-h-0 min-w-0 flex-1 flex-col', className)}>
-      <div className="qn-scroll flex min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain [--qn-image-gutter:1rem] [container-type:size] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-qn-outline-hover"
+      <div className={cn('qn-scroll flex min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain [--qn-image-gutter:1rem] [container-type:size] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-qn-outline-hover', viewportClassName)}
         tabIndex={0} aria-label={t('图片查看区域')} role="region" onClick={blankClick}>
         <div className="m-auto shrink-0 p-(--qn-image-gutter)" onClick={blankClick}>
           {/* CSS zoom 参与布局，放大后可以滚到图片的四条边。适应窗口时给描边留出空间。 */}
-          <img ref={imageRef} src={src} alt={alt} loading="lazy" draggable={false}
+          <img ref={imageRef} src={src} alt={alt} loading="lazy" draggable={false} onLoad={onImageLoad}
             className={cn(
-              'block h-auto w-auto shadow-[var(--qn-card-shadow)] outline outline-qn-outline',
+              'block h-auto w-auto rounded-sm shadow-[var(--qn-card-shadow)] outline outline-qn-border-strong',
               originalSize ? 'max-h-none max-w-none'
                 : 'max-h-[calc(100cqh-2*var(--qn-image-gutter))] max-w-[calc(100cqw-2*var(--qn-image-gutter))]',
               allowOriginalSize && (originalSize ? 'cursor-zoom-out' : 'cursor-zoom-in'),
@@ -46,23 +49,23 @@ export function ZoomableImage({ src, alt, className, imageRef, allowOriginalSize
         </div>
       </div>
       {/* 只有图片区域参与滚动，缩放与翻页始终可用。 */}
-      <div className="flex shrink-0 flex-wrap items-center justify-center gap-x-3 gap-y-1 border-t border-qn-border bg-qn-panel px-2 py-2">
-        <div role="group" aria-label={t('图片缩放')} className="flex flex-wrap items-center justify-center gap-1 rounded-lg bg-qn-hover p-1">
+      <div className="flex shrink-0 flex-wrap items-center justify-center gap-x-4 gap-y-1 border-t border-qn-border bg-qn-panel px-2 py-1.5">
+        <div role="group" aria-label={t('图片缩放')} className="flex flex-wrap items-center justify-center gap-0.5 rounded-lg bg-qn-segment-track p-0.5">
           <IconButton label={t('缩小')} tooltip={false} data-qn-tip={t('缩小')} disabled={step === 0}
-            className="text-qn-text hover:bg-qn-active" onClick={() => setStep((value) => Math.max(0, value - 1))}>
-            <Minus size={16} aria-hidden />
+            size="sm" className="hover:bg-qn-segment-thumb" onClick={() => setStep((value) => Math.max(0, value - 1))}>
+            <Minus size={14} aria-hidden />
           </IconButton>
-          <output className="min-w-10 text-center text-ui-sm font-medium text-qn-muted tabular-nums">{ZOOM_LEVELS[step]}%</output>
+          <output className="min-w-9 text-center text-ui-xs font-medium text-qn-muted tabular-nums">{ZOOM_LEVELS[step]}%</output>
           <IconButton label={t('放大')} tooltip={false} data-qn-tip={t('放大')} disabled={step === ZOOM_LEVELS.length - 1}
-            className="text-qn-text hover:bg-qn-active" onClick={() => setStep((value) => Math.min(ZOOM_LEVELS.length - 1, value + 1))}>
-            <Plus size={16} aria-hidden />
+            size="sm" className="hover:bg-qn-segment-thumb" onClick={() => setStep((value) => Math.min(ZOOM_LEVELS.length - 1, value + 1))}>
+            <Plus size={14} aria-hidden />
           </IconButton>
-          <button type="button" className="qn-button-subtle h-8 whitespace-nowrap outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover aria-pressed:bg-qn-nav-selected aria-pressed:font-semibold"
+          <button type="button" className={ZOOM_MODE_CLASS}
             aria-pressed={!originalSize && step === FIT_INDEX} onClick={() => reset(false)}>
             {t('适应窗口')}
           </button>
           {allowOriginalSize && (
-            <button type="button" className="qn-button-subtle h-8 whitespace-nowrap outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover aria-pressed:bg-qn-nav-selected aria-pressed:font-semibold"
+            <button type="button" className={ZOOM_MODE_CLASS}
               aria-pressed={originalSize && step === FIT_INDEX} onClick={() => reset(true)}>
               {t('原始尺寸')}
             </button>

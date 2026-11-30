@@ -1,4 +1,30 @@
-import { appendImageNote } from './userText'
+import type { ItemView } from './conversationState'
+import { basename } from './fileLocations'
+import { appendImageNote, type splitUserText } from './userText'
+
+/** 从结构化附件和旧版正文说明中恢复文件路径及显示名。 */
+export function userFileReferences(
+  item: Pick<Extract<ItemView, { kind: 'user' }>, 'files' | 'inputExtras'>,
+  parsed: Pick<ReturnType<typeof splitUserText>, 'fileRefs'>,
+): { path: string; name: string }[] {
+  const files = new Map((item.files ?? []).map((path) => [path, basename(path) || path]))
+  for (const entry of item.inputExtras ?? []) {
+    if (entry.type === 'mention') files.set(entry.path, entry.name)
+  }
+  for (const { name, path } of parsed.fileRefs) files.set(path, name)
+  return Array.from(files, ([path, name]) => ({ path, name }))
+}
+
+/** 内嵌图片没有保存文件名时，沿用对话缩略图的默认名。 */
+export function embeddedImageName(src: string, index: number): string {
+  const format = /^data:image\/([^;,]+)/.exec(src)?.[1]
+  const name = index === 0 ? 'image' : `image-${index + 1}`
+  return format ? `${name}.${format}` : name
+}
+
+export function attachmentReferenceText(name: string): string {
+  return `[${name.replace(/[\r\n]+/g, ' ')}]`
+}
 
 const NAME_LENGTH = 20
 const HEAD_LENGTH = 8
@@ -7,10 +33,6 @@ const segmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter() : 
 function splitFileName(name: string): [stem: string, extension: string] {
   const dot = name.lastIndexOf('.')
   return dot > 0 && /^\.[a-z\d]{1,7}$/i.test(name.slice(dot)) ? [name.slice(0, dot), name.slice(dot)] : [name, '']
-}
-
-function fullPlaceholder(name: string): string {
-  return `[${name.replace(/[\r\n]+/g, ' ')}]`
 }
 
 /** 缩短可编辑的标签，预览和发送仍能通过附件取到完整名称。 */
@@ -99,7 +121,7 @@ export function composeAttachmentText(
   images: readonly { name: string }[] = attachments,
 ): string {
   if (!stripAttachmentPlaceholders(value, attachments).trim()) return ''
-  const labels = new Map(attachments.map(({ name }) => [imagePlaceholder(name), fullPlaceholder(name)]))
+  const labels = new Map(attachments.map(({ name }) => [imagePlaceholder(name), attachmentReferenceText(name)]))
   const pattern = attachmentTextPattern(labels.keys())
   const text = pattern ? value.split(pattern).map((part, index) => index % 2 ? labels.get(part) ?? part : part).join('') : value
   return appendImageNote(text, images.map(({ name }) => name.replace(/[\r\n]+/g, ' ')))

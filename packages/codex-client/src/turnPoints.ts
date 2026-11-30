@@ -1,6 +1,5 @@
-// 按用户消息定位轮次：文件回滚与“从上一轮分支后重发”共用。
+// 按用户消息定位轮次：文件回滚与编辑重发共用。
 
-import { t } from '../../protocol/src/i18n'
 import type { ThreadView, TurnMeta } from './conversation'
 import { CodexRpcError } from './rpc'
 
@@ -73,24 +72,12 @@ export function branchPoint(
   return unknown ? null : { kind: 'start' }
 }
 
-/** 编辑重发需要的 Agent 能力：能回退的原地改写，只能分支的从上一轮分出新会话。 */
-export type RevisionCapabilities = { revert: boolean; fork: boolean }
-
-/**
- * 用户消息能否“编辑并重发”，电脑版与手机版共用。
- * 运行中不能改（截断历史会打断本轮）；能回退的 Agent 任意消息都可以，只能分支的只限开启一轮的消息。
- */
+/** 运行期间不能回退。以轮次起始消息为边界的 Agent 只为开场消息提供编辑。 */
 export function canReviseMessage(
-  caps: RevisionCapabilities, running: boolean, itemId: string, turnOpeners: ReadonlyMap<string, string>,
+  caps: { revert: boolean; revertSteeredTurn: boolean }, running: boolean, itemId: string,
+  turnOpeners: ReadonlyMap<string, string>,
 ): boolean {
-  if (running) return false
-  return caps.revert || (caps.fork && turnOpeners.has(itemId))
-}
-
-/** 编辑框里常驻的说明：分支重发会开新会话，原会话保留；原地回退时不需要说明。 */
-export function revisionNote(caps: RevisionCapabilities, firstMessage: boolean): string | undefined {
-  if (caps.revert) return undefined
-  return firstMessage ? t('这是第一条消息：将开新对话发送，原对话保留。') : t('将从上一轮分出新对话发送，原对话保留。')
+  return !running && caps.revert && (caps.revertSteeredTurn || turnOpeners.has(itemId))
 }
 
 /** 超时或断线时，Agent 可能已经执行，恢复队列前由用户核对。 */

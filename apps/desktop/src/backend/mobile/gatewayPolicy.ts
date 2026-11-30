@@ -49,7 +49,6 @@ const MOBILE_AGENT_METHODS = new Map<string, readonly string[]>([
 ])
 
 const AGENT_ONLY_METHODS = new Map<string, readonly AgentKind[]>([
-  ['thread/revert', ['codex']],
   ['account/read', ['codex']],
   ['account/rateLimits/read', ['codex', 'claude']],
   ['account/usage/read', ['codex']],

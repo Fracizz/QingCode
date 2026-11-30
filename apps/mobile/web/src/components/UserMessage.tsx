@@ -1,11 +1,13 @@
-import { Copy, FileText, Pencil, Play } from 'lucide-react'
-import { useState } from 'react'
-import { editUserText, formatSkillText, splitSkillTokens, splitUserText, t, type ItemView, type UserInput } from '@qn/codex-client'
+import { Copy, FileText, ImageIcon, Pencil, Play } from 'lucide-react'
+import { useContext, useRef, useState } from 'react'
+import { attachmentReferenceText, attachmentTextPattern, editUserText, embeddedImageName, formatSkillText, imagePlaceholder,
+  splitComposerTokens, splitUserText, t, userFileReferences, type ItemView, type UserInput } from '@qn/codex-client'
 import { copyWithFeedback } from '../clipboard'
+import { basename, isAbsolutePath, isImagePath, parseFileHref, resolvePath } from '../fileLinks'
 import { ImagePreviewGroup } from './ImageThumbnail'
 import { MessageActions } from './MessageActions'
-import { MessageImage } from './MessageMarkdown'
-import { Button, Dialog } from './ui'
+import { canPreviewMessageImage, FileActionsContext, MessageImage } from './MessageMarkdown'
+import { Button, Dialog, LoadingIcon } from './ui'
 
 export type Resend = (text: string, attachments: UserInput[]) => Promise<boolean>
 export type ContinueAction = { disabled: boolean; onClick: () => void }
@@ -27,9 +29,29 @@ export function UserMessage({ item, onQuote, onResend, resendNote, continueActio
   const [menu, setMenu] = useState(false)
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
+  const fileActions = useContext(FileActionsContext)
+  const imagePreviewTriggers = useRef(new Map<number, HTMLButtonElement>())
   const parsed = splitUserText(item.text, item.skills)
   const body = formatSkillText(parsed.text, parsed.skills)
-  const files = [...new Set([...(item.files ?? []), ...parsed.files])]
+  const files = userFileReferences(item, parsed)
+  const attachmentLinks = new Map<string, { name: string; Icon: typeof ImageIcon; open?: () => void; preview?: boolean }>()
+  for (const { name, path } of files) {
+    const token = attachmentReferenceText(name)
+    if (attachmentLinks.has(token)) continue
+    const canOpen = fileActions && (isAbsolutePath(path) || (fileActions.cwd && path.trim() && !/^[\w+.-]+:/.test(path)))
+    const open = canOpen ? () => fileActions.openFile({ path: resolvePath(path, fileActions.cwd) }) : undefined
+    attachmentLinks.set(token, { name, Icon: FileText, open })
+  }
+  const images = (item.images ?? []).map((src, index) => {
+    const preview = canPreviewMessageImage(src)
+    const name = parsed.images[index] ?? (src.startsWith('data:image/') ? embeddedImageName(src, index) : basename(src))
+    const location = !preview && fileActions ? parseFileHref(src, fileActions.cwd) : null
+    const open = preview ? () => imagePreviewTriggers.current.get(index)?.click()
+      : fileActions && location && isImagePath(location.path) ? () => fileActions.openFile(location) : undefined
+    if (name) attachmentLinks.set(attachmentReferenceText(name), { name, Icon: ImageIcon, open, preview })
+    return { src, alt: parsed.images[index] ?? t('附件图片 {index}', { index: index + 1 }) }
+  })
+  const bodyParts = splitComposerTokens(body, attachmentTextPattern(attachmentLinks.keys()), parsed.skills.map((name) => ({ name })))
   const hasBody = Boolean(body)
   const long = isLongUserText(body)
   const attachments = item.inputExtras ?? []
@@ -54,7 +76,9 @@ export function UserMessage({ item, onQuote, onResend, resendNote, continueActio
   return (
     <div className="flex flex-col items-end">
       {/* 说明引导何时被读取：本轮中途读到，或本轮结束后作为下一轮开场。 */}
-      {item.steering && <span className="mb-1 text-xs text-qn-muted">
+      {item.pendingSteer ? <span role="status" className="mb-1 flex items-center gap-1.5 text-xs text-qn-muted">
+        <LoadingIcon size={12} className="motion-reduce:animate-none" />{t('等待读取引导…')}
+      </span> : item.steering && <span className="mb-1 text-xs text-qn-muted">
         {item.steering === 'nextTurn' ? t('引导 · 本轮结束后读取') : t('引导 · 已在本轮读取')}
       </span>}
       {/* 长按气泡或右键打开操作，已有选区时交给系统的文本菜单。 */}
@@ -65,24 +89,38 @@ export function UserMessage({ item, onQuote, onResend, resendNote, continueActio
         setMenu(true)
       }}>
         {files.length > 0 && <div className={`flex flex-wrap gap-1.5${hasBody ? ' mb-1' : ''}`}>
-          {files.map((path) => (
+          {files.map(({ path, name }) => (
             <span key={`f-${path}`} title={path} className="inline-flex max-w-full items-center gap-1 rounded-md bg-qn-bg px-2 text-xs leading-6 text-qn-muted">
-              <FileText size={12} className="shrink-0" aria-hidden /> <span className="truncate">{path.split(/[\\/]/).pop() || path}</span>
+              <FileText size={12} className="shrink-0" aria-hidden /> <span className="truncate">{name}</span>
             </span>
           ))}
         </div>}
         {hasBody && <div className={`whitespace-pre-wrap break-words${long && !expanded ? ' line-clamp-8' : ''}`}>
-          {parsed.skills.length > 0 ? splitSkillTokens(body, parsed.skills.map((name) => ({ name }))).map(({ skill, text }, index) =>
-            skill ? <code key={index} className="qn-user-skill">{text}</code> : text) : body}
+          {bodyParts.map(({ kind, text }, index) => {
+            if (kind === 'skill') return <code key={index} className="qn-user-skill">{text}</code>
+            const link = kind === 'attachment' ? attachmentLinks.get(text) : undefined
+            if (link) {
+              const label = <><link.Icon aria-hidden /><span>{imagePlaceholder(link.name)}</span></>
+              return link.open ? (
+                <button key={index} type="button" className="qn-user-attachment" title={link.name}
+                  aria-label={link.Icon === ImageIcon ? t('查看图片：{alt}', { alt: link.name }) : `${t('打开附件')} ${link.name}`}
+                  aria-haspopup={link.preview ? 'dialog' : undefined} onClick={link.open}>{label}</button>
+              ) : <span key={index} className="qn-user-attachment" title={link.name}>{label}</span>
+            }
+            return text
+          })}
         </div>}
         {long && (
           <button type="button" className="qn-fold-toggle" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>
             {expanded ? t('收起') : t('展开全文')}
           </button>
         )}
-        {item.images && item.images.length > 0 && <div className="mt-1 flex flex-wrap gap-2">
+        {images.length > 0 && <div className="mt-1 flex flex-wrap gap-2">
           <ImagePreviewGroup>
-            {item.images.map((url, index) => <MessageImage key={index} src={url} alt={t('附件图片 {index}', { index: index + 1 })} />)}
+            {images.map(({ src, alt }, index) => <MessageImage key={index} src={src} alt={alt} buttonRef={(button) => {
+              if (button) imagePreviewTriggers.current.set(index, button)
+              else imagePreviewTriggers.current.delete(index)
+            }} />)}
           </ImagePreviewGroup>
         </div>}
       </div>
@@ -117,7 +155,7 @@ export function UserMessage({ item, onQuote, onResend, resendNote, continueActio
             {localImage && <p className="mt-2 text-xs text-qn-warn">{t('此消息含目标机本地图片，请在电脑上重发。')}</p>}
             {failed && <p className="mt-2 text-xs text-qn-warn" role="status">{t('发送失败，修改已保留。')}</p>}
             <Button type="submit" variant="primary" className="mt-3 w-full" disabled={!canSave || saving}>
-              {saving ? t('提交中…') : resendNote ? t('在新分支发送') : t('重新发送')}
+              {saving ? t('提交中…') : t('重新发送')}
             </Button>
           </form>
         </Dialog>

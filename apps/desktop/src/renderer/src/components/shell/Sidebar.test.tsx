@@ -13,6 +13,7 @@ import { useCodex } from '../../store/codex'
 import { useProjects } from '../../store/projects'
 import { useTargets } from '../../store/targets'
 import { useThreadPrefs } from '../../store/threadPrefs'
+import { useUi } from '../../store/ui'
 import { TooltipProvider, tooltipDelay } from '../primitives'
 import { ProjectTree } from './ProjectTree'
 import { Sidebar } from './Sidebar'
@@ -23,13 +24,14 @@ it('侧栏底部图标提供可访问名称和应用内提示，并打开对应�
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   const onMobile = vi.fn()
+  const onRemoteConnections = vi.fn()
   const onImport = vi.fn()
   const onSettings = vi.fn()
   const noop = () => {}
 
   try {
-    await act(() => root.render(<TooltipProvider delayDuration={tooltipDelay}><Sidebar onMobile={onMobile} onImport={onImport} onSettings={onSettings}
-      onAdd={noop} onEdit={noop} onSelect={noop} onConnect={noop} onDisconnect={noop} onForgetSecret={noop} /></TooltipProvider>))
+    await act(() => root.render(<TooltipProvider delayDuration={tooltipDelay}><Sidebar onMobile={onMobile} onRemoteConnections={onRemoteConnections} onImport={onImport} onSettings={onSettings}
+      onAdd={noop} onAddProject={noop} onEdit={noop} onSelect={noop} onConnect={noop} onDisconnect={noop} onForgetSecret={noop} /></TooltipProvider>))
 
     const mobileButton = host.querySelector('button[aria-label="手机连接"]')!
     await act(() => {
@@ -40,7 +42,7 @@ it('侧栏底部图标提供可访问名称和应用内提示，并打开对应�
     await act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
     expect(document.querySelector('[role="tooltip"]')).toBeNull()
 
-    for (const [label, onClick] of [['手机连接', onMobile], ['导入旧版', onImport], ['设置', onSettings]] as const) {
+    for (const [label, onClick] of [['手机连接', onMobile], ['远程连接', onRemoteConnections], ['导入旧版', onImport], ['设置', onSettings]] as const) {
       const button = host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!
       expect(button.textContent).toBe('')
       expect(button.querySelector('svg[aria-hidden="true"]')).not.toBeNull()
@@ -53,6 +55,59 @@ it('侧栏底部图标提供可访问名称和应用内提示，并打开对应�
     await act(() => root.unmount())
     host.remove()
     vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('工作区新增项目可选择本机或搜索远程主机，并可添加 SSH 连接', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const originalTargets = useTargets.getState()
+  const originalProjects = useProjects.getState()
+  const remote: SshTarget = { id: 'project-host', kind: 'ssh', name: '远程主机', host: 'dev.example', port: 22, username: 'dev', auth: { kind: 'agent' } }
+  useTargets.setState({ targets: [LOCAL_TARGET, remote], selectedId: LOCAL_TARGET.id, sidebarIds: [], loaded: true, states: {} })
+  useProjects.setState({ load: vi.fn(async () => undefined) })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const onAddProject = vi.fn()
+  const onAdd = vi.fn()
+  const onSelect = vi.fn()
+  const noop = () => {}
+
+  try {
+    await act(() => root.render(<TooltipProvider><Sidebar onMobile={noop} onRemoteConnections={noop} onImport={noop} onSettings={noop}
+      onAdd={onAdd} onAddProject={onAddProject} onEdit={noop} onSelect={onSelect} onConnect={noop}
+      onDisconnect={noop} onForgetSecret={noop} /></TooltipProvider>))
+    const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="新增项目"]')!
+    const picker = () => document.querySelector('[role="dialog"][aria-label="新增项目"]')
+    const openPicker = () => act(() => trigger.click())
+    await openPicker()
+    await act(() => picker()!.querySelector<HTMLButtonElement>('[role="option"] button')!.click())
+    expect(onAddProject).toHaveBeenLastCalledWith(LOCAL_TARGET.id)
+    expect(picker()).toBeNull()
+
+    await openPicker()
+    const search = picker()!.querySelector<HTMLInputElement>('[aria-label="搜索目标"]')!
+    await act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, remote.host)
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(picker()?.querySelectorAll('[role="option"]')).toHaveLength(1)
+    await act(() => search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, isComposing: true })))
+    expect(onAddProject).toHaveBeenCalledTimes(1)
+    await act(() => search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+    expect(onAddProject).toHaveBeenLastCalledWith(remote.id)
+    expect(onSelect).not.toHaveBeenCalled()
+    expect(picker()).toBeNull()
+
+    await openPicker()
+    const addSsh = [...picker()!.querySelectorAll('button')].find((button) => button.textContent?.trim() === '添加 SSH 连接')!
+    await act(() => addSsh.click())
+    expect(onAdd).toHaveBeenCalledOnce()
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useTargets.setState(originalTargets, true)
+    useProjects.setState(originalProjects, true)
     vi.unstubAllGlobals()
   }
 })
@@ -82,8 +137,8 @@ it.each(['mixed', 'grouped'] as const)('工作区批量收起和展开当前布�
   const branchState = (project: Project) => host.querySelector(`button[aria-expanded][aria-label*=" ${project.name} 的对话"]`)?.getAttribute('aria-expanded')
 
   try {
-    await act(() => root.render(<TooltipProvider><Sidebar onImport={noop} onMobile={noop} onSettings={noop}
-      onAdd={noop} onEdit={noop} onSelect={noop} onConnect={noop} onDisconnect={noop} onForgetSecret={noop} /></TooltipProvider>))
+    await act(() => root.render(<TooltipProvider><Sidebar onImport={noop} onMobile={noop} onRemoteConnections={noop} onSettings={noop}
+      onAdd={noop} onAddProject={noop} onEdit={noop} onSelect={noop} onConnect={noop} onDisconnect={noop} onForgetSecret={noop} /></TooltipProvider>))
     const trigger = host.querySelector<HTMLButtonElement>('[aria-label="收起或展开对话"]')!
     const choose = async (label: string) => {
       await act(() => trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
@@ -146,8 +201,8 @@ it('侧栏和项目管理共用跨主机顺序，两种布局分别保存', asyn
   })
 
   try {
-    await act(() => root.render(<TooltipProvider><Sidebar onImport={noop} onMobile={noop} onSettings={noop}
-      onAdd={noop} onEdit={noop} onSelect={noop} onConnect={noop} onDisconnect={noop} onForgetSecret={noop} /></TooltipProvider>))
+    await act(() => root.render(<TooltipProvider><Sidebar onImport={noop} onMobile={noop} onRemoteConnections={noop} onSettings={noop}
+      onAdd={noop} onAddProject={noop} onEdit={noop} onSelect={noop} onConnect={noop} onDisconnect={noop} onForgetSecret={noop} /></TooltipProvider>))
     expect(visible()).toEqual(['L1', 'L2', 'R1', 'R2'])
 
     const payload = new Map<string, string>()
@@ -221,8 +276,8 @@ it('活动优先时允许同级项目和对话排序，并保存项目内的对�
   const noop = () => {}
 
   try {
-    await act(() => root.render(<TooltipProvider><Sidebar onImport={noop} onMobile={noop} onSettings={noop}
-      onAdd={noop} onEdit={noop} onSelect={noop} onConnect={noop} onDisconnect={noop} onForgetSecret={noop} /></TooltipProvider>))
+    await act(() => root.render(<TooltipProvider><Sidebar onImport={noop} onMobile={noop} onRemoteConnections={noop} onSettings={noop}
+      onAdd={noop} onAddProject={noop} onEdit={noop} onSelect={noop} onConnect={noop} onDisconnect={noop} onForgetSecret={noop} /></TooltipProvider>))
     const bell = host.querySelector<HTMLButtonElement>('button[aria-label="查看活动对话"]')!
     await act(() => bell.click())
     const project = (name: string) => host.querySelector(`[data-qn-tip="${name}"]`)!.closest('button')!
@@ -277,51 +332,70 @@ it('活动优先时允许同级项目和对话排序，并保存项目内的对�
   }
 })
 
-it('工作区搜索读取折叠主机的完整列表，跳过隐藏项目并打开较旧的对话', async () => {
+it.each(['grouped', 'mixed'] as const)('工作区搜索打开结果并定位到项目或较旧的对话（%s）', async (layout) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const originalProjects = useProjects.getState()
   const originalTargets = useTargets.getState()
   const originalCodex = useCodex.getState()
+  const originalUi = useUi.getState()
   const collapsedKey = 'qn-sidebar-collapsed-targets'
   const layoutKey = 'qn-sidebar-workspace-layout'
   const originalCollapsed = localStorage.getItem(collapsedKey)
   const originalLayout = localStorage.getItem(layoutKey)
   const remote: SshTarget = { id: 'search-remote', kind: 'ssh', name: '远端', host: 'example', port: 22, username: 'dev', auth: { kind: 'agent' } }
   const project: Project = { id: 'alpha', targetId: remote.id, name: 'Alpha', path: '/D:/Work/Alpha', lastOpenedAt: 0, trusted: true }
+  const projectTreeKey = `qn.projects.tree.${remote.id}`
+  const originalProjectTree = localStorage.getItem(projectTreeKey)
   const hidden = { ...project, id: 'hidden', name: '隐藏项目', path: '/hidden', hidden: true }
   const older: ThreadSummary = { id: 'old', agent: 'claude', title: '历史对话', preview: 'Old summary', cwd: 'd:\\work\\alpha', updatedAt: 1 }
   const hiddenThread = { ...older, id: 'hidden-thread', title: '隐藏对话', cwd: hidden.path }
-  const open = vi.fn(async () => undefined)
-  const select = vi.fn(async () => undefined)
+  const recent = Array.from({ length: 25 }, (_, index) => ({ ...older, id: `new-${index}`, title: `近期对话 ${index}`, preview: '', updatedAt: 2 + index }))
+  const open = vi.fn<typeof originalCodex.openThread>(async (threadId, agent = older.agent) => {
+    useCodex.setState({ openingThread: { targetId: remote.id, threadId, agent } })
+  })
+  const select = vi.fn(async (picked: Project) => {
+    useProjects.setState({ targetId: picked.targetId, selectedId: picked.id })
+    useProjects.getState().setExpanded(picked, true)
+    useCodex.setState({ currentTargetId: picked.targetId, currentCwd: picked.path, currentThreadId: null })
+  })
   const load = vi.fn(async () => undefined)
   const targetListKey = JSON.stringify([remote.id, null])
+  const projectListKey = JSON.stringify([remote.id, project.path])
   let finishLoading!: () => void
   const waiting = new Promise<void>((resolve) => { finishLoading = resolve })
   const refreshThreads = vi.fn<typeof originalCodex.refreshThreads>(async (scope) => {
     if (scope?.targetId !== remote.id || scope.cwd !== null) return
     await waiting
     useCodex.setState({ threadLists: { [targetListKey]: { targetId: remote.id, cwd: null,
-      threads: [older, hiddenThread], loading: false, error: null } } })
+      threads: [older, hiddenThread, ...recent], loading: false, error: null } } })
   })
   localStorage.setItem(collapsedKey, JSON.stringify([remote.id]))
-  localStorage.setItem(layoutKey, 'grouped')
+  localStorage.setItem(layoutKey, layout)
+  useUi.setState({ sidebarCollapsed: false, threadListReveal: null })
   useTargets.setState({ targets: [LOCAL_TARGET, remote], sidebarIds: [remote.id], selectedId: LOCAL_TARGET.id, loaded: true,
     states: { [remote.id]: { id: remote.id, state: 'ready' } } })
   useProjects.setState({ byTarget: {
     [LOCAL_TARGET.id]: { projects: [], loading: false, error: null },
     [remote.id]: { projects: [project, hidden], loading: false, error: null },
-  }, select, load })
-  useCodex.setState({ currentTargetId: LOCAL_TARGET.id, currentCwd: null, threadLists: {}, refreshThreads, openThread: open })
+  }, treeByTarget: new Map([[remote.id, { projectId: null, collapsedIds: [project.id] }]]), select, load })
+  useCodex.setState({ currentTargetId: LOCAL_TARGET.id, currentCwd: null, currentThreadId: null, openingThread: null,
+    threadLists: {}, refreshThreads, openThread: open })
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   const noop = () => {}
-  const onSelect = vi.fn()
+  const onSelect = vi.fn((id: string) => useTargets.setState({ selectedId: id }))
+  const scrolled: HTMLElement[] = []
+  const originalScroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+    configurable: true, value(this: HTMLElement) { scrolled.push(this) },
+  })
 
   try {
-    await act(() => root.render(<TooltipProvider><Sidebar onImport={noop} onMobile={noop} onSettings={noop}
-      onAdd={noop} onEdit={noop} onSelect={onSelect} onConnect={noop} onDisconnect={noop} onForgetSecret={noop} /></TooltipProvider>))
+    await act(() => root.render(<TooltipProvider><Sidebar onImport={noop} onMobile={noop} onRemoteConnections={noop} onSettings={noop}
+      onAdd={noop} onAddProject={noop} onEdit={noop} onSelect={onSelect} onConnect={noop} onDisconnect={noop} onForgetSecret={noop} /></TooltipProvider>))
     const button = host.querySelector<HTMLButtonElement>('button[aria-label="搜索对话或项目"]')!
-    expect(host.querySelector('[aria-label="远端"] button[aria-expanded]')?.getAttribute('aria-expanded')).toBe('false')
+    const groupState = () => host.querySelector('[aria-label="远端"] button[aria-expanded]')?.getAttribute('aria-expanded')
+    if (layout === 'grouped') expect(groupState()).toBe('false')
     await act(() => button.click())
     const input = host.querySelector<HTMLInputElement>('input[aria-label="搜索对话或项目"]')!
     expect(document.activeElement).toBe(input)
@@ -333,8 +407,9 @@ it('工作区搜索读取折叠主机的完整列表，跳过隐藏项目并打�
     await query(' OLD ')
     expect(host.textContent).toContain('正在搜索…')
     expect(refreshThreads).toHaveBeenCalledExactlyOnceWith({ targetId: remote.id, cwd: null })
-    await act(() => { finishLoading() })
+    await act(async () => { finishLoading() })
     expect(results()).toEqual(['历史对话Alpha · 远端'])
+    expect(host.querySelector('[data-search-result]')?.lastElementChild?.getAttribute('data-qn-tip')).toBe('Claude')
     await query('Alpha')
     expect(results()).toEqual(['Alpha/D:/Work/Alpha · 远端'])
     await query('隐藏')
@@ -342,7 +417,7 @@ it('工作区搜索读取折叠主机的完整列表，跳过隐藏项目并打�
     expect(host.textContent).toContain('没有匹配结果')
     await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="清空搜索"]')!.click())
     expect(document.activeElement).toBe(input)
-    expect(host.querySelector('[aria-label="远端"] button[aria-expanded]')?.getAttribute('aria-expanded')).toBe('false')
+    if (layout === 'grouped') expect(groupState()).toBe('false')
 
     await query('历史对话')
     await act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })) })
@@ -350,7 +425,33 @@ it('工作区搜索读取折叠主机的完整列表，跳过隐藏项目并打�
     expect(select).toHaveBeenCalledExactlyOnceWith(project)
     expect(open).toHaveBeenCalledExactlyOnceWith(older.id, older.agent)
     expect(button.getAttribute('aria-expanded')).toBe('false')
-    expect(host.querySelector('[aria-label="远端"] button[aria-expanded]')?.getAttribute('aria-expanded')).toBe('true')
+    if (layout === 'grouped') expect(groupState()).toBe('true')
+    expect(scrolled).toEqual([])
+    expect(useUi.getState().threadListReveal?.threadKey).toBe('claude:old')
+
+    await act(() => useCodex.setState({ currentAgent: older.agent, currentThreadId: older.id, openingThread: null }))
+    expect(scrolled).toEqual([])
+    await act(() => useCodex.setState(({ threadLists }) => ({ threadLists: { ...threadLists, [projectListKey]: {
+      targetId: remote.id, cwd: project.path, threads: [...recent, older], loading: false, error: null,
+    } } })))
+    const threadRow = host.querySelector('button[aria-current="true"]')
+    expect(threadRow?.textContent).toBe(older.title)
+    expect(document.activeElement).toBe(threadRow)
+    expect(scrolled).toEqual([threadRow])
+    expect(useUi.getState().threadListReveal).toBeNull()
+
+    await act(() => button.click())
+    const projectQuery = host.querySelector<HTMLInputElement>('input[aria-label="搜索对话或项目"]')!
+    await act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(projectQuery, 'Alpha')
+      projectQuery.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    })
+    await act(() => host.querySelector<HTMLButtonElement>('button[data-search-result]')!.click())
+    const projectRow = host.querySelector('button[data-qn-tip="Alpha"]')
+    expect(document.activeElement).toBe(projectRow)
+    expect(scrolled).toEqual([threadRow, projectRow])
+    expect(open).toHaveBeenCalledOnce()
+    expect(useCodex.getState().currentThreadId).toBe(older.id)
   } finally {
     await act(() => root.unmount())
     host.remove()
@@ -358,6 +459,11 @@ it('工作区搜索读取折叠主机的完整列表，跳过隐藏项目并打�
     else localStorage.setItem(collapsedKey, originalCollapsed)
     if (originalLayout === null) localStorage.removeItem(layoutKey)
     else localStorage.setItem(layoutKey, originalLayout)
+    if (originalProjectTree === null) localStorage.removeItem(projectTreeKey)
+    else localStorage.setItem(projectTreeKey, originalProjectTree)
+    if (originalScroll) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', originalScroll)
+    else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
+    useUi.setState(originalUi, true)
     useProjects.setState(originalProjects, true)
     useTargets.setState(originalTargets, true)
     useCodex.setState(originalCodex, true)
@@ -671,8 +777,8 @@ it('用铃铛临时提前活动会话、项目和目标，再点恢复工作区�
     await act(() => root.render(
       <TooltipProvider>
         <Profiler id="sidebar" onRender={render}>
-          <Sidebar onImport={noop} onMobile={noop} onSettings={noop}
-            onAdd={noop} onEdit={noop} onSelect={noop} onConnect={noop} onDisconnect={noop} onForgetSecret={noop} />
+          <Sidebar onImport={noop} onMobile={noop} onRemoteConnections={noop} onSettings={noop}
+            onAdd={noop} onAddProject={noop} onEdit={noop} onSelect={noop} onConnect={noop} onDisconnect={noop} onForgetSecret={noop} />
         </Profiler>
       </TooltipProvider>,
     ))

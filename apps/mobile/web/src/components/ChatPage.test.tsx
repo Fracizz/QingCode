@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
-import { applyNotification, CodexRpc, emptyState, loadRecentThreadHistory, parseAsyncQuestionReply, type ServerNotification, type Thread, type ThreadView } from '@qn/codex-client'
+import { addOptimisticUser, applyNotification, CodexRpc, emptyState, loadRecentThreadHistory, parseAsyncQuestionReply, pendingSteerItem, type ServerNotification, type Thread, type ThreadView } from '@qn/codex-client'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { readChatFont, saveChatFont } from '../chatFont'
 import { useMobilePreferences } from '../mobilePreferences'
 import { type AgentSession, useApp } from '../store'
-import { selectedAccessMode, sendKey } from '../store/chatState'
+import { selectedAccessMode } from '../store/chatState'
 import { ACCESS_PREFS_STORAGE_KEY } from '../accessPrefs'
 import { clearToasts, useToasts } from '../toast'
 import { MobileCodexTransport } from '../transport'
@@ -344,7 +344,7 @@ it('轮次结束后仍可回答 Codex 异步提问，回显后显示已发送的
   }
 })
 
-it('Claude 引导回显后在本轮仍运行时立即替换等待占位', async () => {
+it.each(['claude', 'codex', 'pi'] as const)('%s 引导在对话内显示加载，收到回显后保留一条消息', async (agent) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const initial = useApp.getState()
@@ -352,10 +352,11 @@ it('Claude 引导回显后在本轮仍运行时立即替换等待占位', async 
   const root = createRoot(host)
   const transport = new MobileCodexTransport('local', async () => undefined)
   const rpc = new CodexRpc(transport)
-  const address = { desktopId: 'desktop', targetId: 'local', agent: 'claude', threadId: 'thread' } as const
+  const address = { desktopId: 'desktop', targetId: 'local', agent, threadId: 'thread' } as const
   const turnId = 'turn'
   const item = {
-    type: 'userMessage' as const, id: 'steer', clientId: 'steer', steering: 'currentTurn',
+    type: 'userMessage' as const, id: 'steer', clientId: 'steer',
+    ...(agent === 'codex' ? {} : { steering: 'currentTurn' }),
     content: [{ type: 'text' as const, text: '补充要求', text_elements: [] }],
   }
   const state = applyNotification(emptyState(), { method: 'turn/started', params: {
@@ -364,28 +365,28 @@ it('Claude 引导回显后在本轮仍运行时立即替换等待占位', async 
       error: null, startedAt: null, completedAt: null, durationMs: null,
     },
   } })
+  const pending = addOptimisticUser(state, address.threadId, pendingSteerItem(agent, item.id, item.content))
   const session: AgentSession = {
-    key: 'claude:local', agent: 'claude', targetId: 'local', rpc, transport,
+    key: `${agent}:local`, agent, targetId: 'local', rpc, transport,
     opened: true, opening: false, openError: null, lastSeq: null,
-    resumedCodexThreads: new Set(), loadedThreads: new Set(), state,
+    resumedCodexThreads: new Set(), loadedThreads: new Set(), state: pending,
   }
   try {
     await act(() => {
       useApp.setState({ activeId: address.desktopId, selectedTargetId: address.targetId, selectedAgent: address.agent,
         selectedThreadId: address.threadId, sessions: { [session.key]: session }, eventsConnected: true,
-        pendingSteers: { [sendKey(address)]: [{ id: item.id, text: '补充要求', attachments: 0, sentAt: Date.now() - 20_000 }] },
       })
       root.render(<ChatPage />)
     })
-    expect(host.querySelector('.qn-steer-status')?.textContent).toMatch(/等待 Claude 确认读取 · \d+s 前发送/)
-    const received = applyNotification(state, { method: 'item/completed',
+    expect(host.querySelector('.qn-user-bubble')?.textContent).toContain('补充要求')
+    expect(host.querySelector('[role="status"] svg.qn-spin')?.parentElement?.textContent).toBe('等待读取引导…')
+    const received = applyNotification(pending, { method: 'item/completed',
       params: { threadId: address.threadId, turnId, item, completedAtMs: Date.now() } })
     await act(() => useApp.setState({ sessions: { [session.key]: { ...session, state: received } } }))
     expect(received.threads[address.threadId]?.activeTurnId).toBe(turnId)
-    expect(host.querySelector('.qn-steer-status')).toBeNull()
+    expect(host.textContent).not.toContain('等待读取引导…')
     expect(host.querySelectorAll('.qn-user-bubble')).toHaveLength(1)
-    expect(host.textContent).toContain('引导 · 已在本轮读取')
-    expect(useApp.getState().pendingSteers[sendKey(address)]).toBeUndefined()
+    if (agent !== 'codex') expect(host.textContent).toContain('引导 · 已在本轮读取')
   } finally {
     await act(() => root.unmount())
     rpc.dispose()

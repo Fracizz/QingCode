@@ -86,13 +86,6 @@ export function composeMessageText(value: string, attachments: readonly Attachme
   return composeAttachmentText(value, attachments, attachments.filter((item) => item.kind === 'image'))
 }
 
-/** 历史消息的内嵌图片只带数据，用格式和序号生成预览标签。 */
-export function embeddedImageLabel(src: string, index: number): string {
-  const format = /^data:image\/([^;,]+)/.exec(src)?.[1]
-  const name = index === 0 ? 'image' : `image-${index + 1}`
-  return imagePlaceholder(`${name}${format ? `.${format}` : ''}`)
-}
-
 export type SkillRef = { name: string; path: string }
 
 /** 拼 turn/start 的 input：多个技能按选择顺序在最前（Claude 桥接会转成 /name 前缀），然后文字、图片、附件文件。 */

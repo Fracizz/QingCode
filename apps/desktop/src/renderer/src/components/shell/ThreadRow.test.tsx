@@ -22,20 +22,22 @@ it.each([
   const [thread] = toThreadSummaries([{ id: 'thread', name: '拉取代码', cwd: '/project', createdAt: createdAt / 1000, updatedAt }], agent)
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
-  const render = (summary: ThreadSummary) => root.render(
-    <TooltipProvider><ThreadRow thread={summary} targetId="local" current={false} onActivate={() => {}} /></TooltipProvider>,
+  const render = (summary: ThreadSummary, sortable = false) => root.render(
+    <TooltipProvider><ThreadRow thread={summary} targetId="local" current={false} onActivate={() => {}} sortProps={sortable ? {} : undefined} /></TooltipProvider>,
   )
 
   try {
-    await act(() => render(thread!))
+    await act(() => render(thread!, true))
     expect(host.querySelector(`[data-qn-tip="${label}"] > svg`)).toBeTruthy()
     await act(() => host.querySelector('button')!.focus())
     const preview = () => document.querySelector('[role="tooltip"]')?.textContent
-    expect(preview()).toMatch(/创建于 2026.*11:23:14/)
-    expect(preview()).toMatch(/更新于 2026.*11:23:41/)
+    expect(preview()).toMatch(/创建时间\s*2026.*11:23:14/)
+    expect(preview()).toMatch(/更新时间\s*2026.*11:23:41/)
+    expect([...document.querySelectorAll('[role="tooltip"] kbd')].map((key) => key.textContent)).toEqual(['Alt+↑', 'Alt+↓'])
     await act(() => render({ ...thread!, createdAt: undefined }))
-    expect(preview()).not.toContain('创建于')
-    expect(preview()).toMatch(/更新于 2026.*11:23:41/)
+    expect(preview()).not.toContain('创建时间')
+    expect(preview()).toMatch(/更新时间\s*2026.*11:23:41/)
+    expect(preview()).not.toContain('拖动排序')
   } finally {
     await act(() => root.unmount())
     host.remove()
@@ -126,6 +128,57 @@ it('运行中的 Codex 对话可用右键快捷键分支，归档须先确认', 
     await act(() => root.unmount())
     host.remove()
     useCodex.setState({ forkThread: before.forkThread, archiveThread: before.archiveThread })
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each([
+  { agent: 'codex', activity: 'running', warning: '归档会结束 Codex 正在执行的工作' },
+  { agent: 'claude', activity: 'running', warning: 'Claude 会继续执行当前工作' },
+  { agent: 'pi', activity: 'running', warning: 'pi 会继续执行当前工作' },
+  { agent: 'claude', activity: 'idle', warning: null },
+] as const)('$agent 对话处于 $activity 时从侧栏归档', async ({ agent, activity, warning }) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const thread: ThreadSummary = {
+    id: 'thread', title: '拉取代码', preview: '', cwd: '/project', updatedAt: 0, agent, activity,
+  }
+  const targetId = 'remote'
+  const before = useCodex.getState()
+  const archiveThread = vi.fn(async () => true)
+  const onActivate = vi.fn()
+  useCodex.setState({ archiveThread })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+
+  try {
+    await act(() => root.render(<TooltipProvider>
+      <ThreadRow thread={thread} targetId={targetId} current={false} onActivate={onActivate} />
+    </TooltipProvider>))
+    const archive = host.querySelector<HTMLButtonElement>('[aria-label="归档"]')!
+    const dialog = () => document.querySelector('[role="dialog"]')
+    const dialogButton = (label: string) => [...dialog()!.querySelectorAll('button')].find((button) => button.textContent === label)!
+
+    await act(() => archive.click())
+    expect(onActivate).not.toHaveBeenCalled()
+    if (!warning) {
+      expect(dialog()).toBeNull()
+      expect(archiveThread).toHaveBeenCalledExactlyOnceWith(thread.id, agent, { targetId, allowRunning: false })
+      return
+    }
+
+    expect(archiveThread).not.toHaveBeenCalled()
+    expect(dialog()?.textContent).toContain(warning)
+    await act(() => dialogButton('取消').click())
+    expect(dialog()).toBeNull()
+    expect(archiveThread).not.toHaveBeenCalled()
+
+    await act(() => archive.click())
+    await act(() => dialogButton('归档').click())
+    expect(archiveThread).toHaveBeenCalledExactlyOnceWith(thread.id, agent, { targetId, allowRunning: true })
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useCodex.setState({ archiveThread: before.archiveThread })
     vi.unstubAllGlobals()
   }
 })

@@ -88,28 +88,57 @@ function useMinuteNow(): number {
   return useSyncExternalStore(subscribeMinute, () => minuteNow)
 }
 
-function ThreadPreview({ thread, statusLabel, sortable }: { thread: ThreadSummary; statusLabel: string; sortable: boolean }) {
+function ThreadPreview({ thread, status, statusLabel, sortable }: {
+  thread: ThreadSummary
+  status: ThreadRowStatus | 'idle'
+  statusLabel: string
+  sortable: boolean
+}) {
   const preview = threadPreviewText(thread)
+  const { createdAt, updatedAt } = thread
+  const hasTime = Boolean(createdAt) || updatedAt > 0
 
   return (
-    <>
-      <span className="line-clamp-6 font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-font-size)] leading-[1.5] font-medium wrap-anywhere">{thread.title}</span>
-      {preview && (
-        <span className="mt-1 line-clamp-4 wrap-anywhere whitespace-pre-line text-qn-muted">{preview}</span>
-      )}
-      <span className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-qn-border pt-2 text-qn-muted">
-        <span>{agentLabel(thread.agent)}</span>
-        <span aria-hidden="true">·</span>
-        <span>{statusLabel}</span>
-        {(thread.createdAt || thread.updatedAt > 0) && (
-          <span className="ml-auto grid gap-1 text-right tabular-nums">
-            {thread.createdAt && <span>{t('创建于 {time}', { time: formatTime(thread.createdAt, true) })}</span>}
-            {thread.updatedAt > 0 && <span>{t('更新于 {time}', { time: formatTime(thread.updatedAt, true) })}</span>}
+    <span className="grid gap-2.5">
+      <span className="grid gap-1.5">
+        <span className="line-clamp-3 font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-font-size)] leading-snug font-semibold wrap-anywhere">{thread.title}</span>
+        <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-ui-xs text-qn-muted">
+          <AgentIcon agent={thread.agent} label className="pointer-events-none" />
+          <span className="inline-flex items-center gap-1.5 rounded-md bg-qn-hover px-1.5 py-0.5">
+            {status !== 'idle' && statusIcons[status]}
+            {statusLabel}
           </span>
-        )}
+        </span>
       </span>
-      {sortable && <span className="mt-1 block text-qn-muted">{t('拖动排序，或按 Alt+↑ / Alt+↓ 移动')}</span>}
-    </>
+      {preview && (
+        <span className="line-clamp-4 font-(family-name:--qn-session-font-family) leading-relaxed wrap-anywhere whitespace-pre-line text-qn-muted">{preview}</span>
+      )}
+      {(hasTime || sortable) && (
+        <span className="grid gap-2.5 border-t border-qn-border pt-2.5 text-ui-xs leading-snug text-qn-muted">
+          {hasTime && (
+            <span className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1 tabular-nums">
+              {createdAt ? <>
+                <span>{t('创建时间')}</span>
+                <span className="text-right text-qn-text">{formatTime(createdAt, true)}</span>
+              </> : null}
+              {updatedAt > 0 && <>
+                <span>{t('更新时间')}</span>
+                <span className="text-right text-qn-text">{formatTime(updatedAt, true)}</span>
+              </>}
+            </span>
+          )}
+          {sortable && (
+            <span className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+              <span className="inline-flex items-center gap-1.5"><GripVertical size={12} aria-hidden />{t('拖动排序')}</span>
+              <span className="flex gap-1">
+                <kbd className="rounded bg-qn-hover px-1.5 py-0.5 font-sans">Alt+↑</kbd>
+                <kbd className="rounded bg-qn-hover px-1.5 py-0.5 font-sans">Alt+↓</kbd>
+              </span>
+            </span>
+          )}
+        </span>
+      )}
+    </span>
   )
 }
 
@@ -220,11 +249,11 @@ export const ThreadRow = memo(function ThreadRow({
   }
 
   const archive = (): void => {
-    if (thread.agent === 'codex' && running) {
+    if (running) {
       setConfirmArchive(true)
       return
     }
-    void archiveThread(thread.id, thread.agent, { targetId, allowRunning: thread.agent !== 'codex' })
+    void archiveThread(thread.id, thread.agent, { targetId, allowRunning: false })
   }
 
   const remove = async (): Promise<void> => {
@@ -280,10 +309,10 @@ export const ThreadRow = memo(function ThreadRow({
           >
             <ThreadStatusIcon status={opening ? 'opening' : status} label={statusLabel} />
             <Tip
-              label={<ThreadPreview thread={thread} statusLabel={statusLabel} sortable={Boolean(sortProps)} />}
+              label={<ThreadPreview thread={thread} status={opening ? 'opening' : status} statusLabel={statusLabel} sortable={Boolean(sortProps)} />}
               side="right"
               align="start"
-              className="w-80 max-w-[calc(100vw-16px)] rounded-xl px-3 py-2.5"
+              className="w-80 max-w-[calc(100vw-16px)] rounded-xl px-3.5 py-3"
             >
               <button
                 type="button"
@@ -322,7 +351,7 @@ export const ThreadRow = memo(function ThreadRow({
             {/* 悬停时让位给置顶/归档按钮。 */}
             {showActions && thread.updatedAt > 0 && (
               <span
-                className="shrink-0 font-(family-name:--qn-session-font-family) text-[length:calc(1em-1px)] text-qn-muted group-hover:hidden group-has-focus-visible:hidden"
+                className="shrink-0 text-[length:calc(var(--qn-session-font-size)_-_1px)] text-qn-muted group-hover:hidden group-has-focus-visible:hidden"
                 aria-hidden="true"
               >
                 {formatRelative(thread.updatedAt, now)}
@@ -410,7 +439,11 @@ export const ThreadRow = memo(function ThreadRow({
               }}>{t('归档')}</button>
             </div>
           )}>
-          <p className="text-qn-muted">{t('归档会结束 Codex 正在执行的工作。对话可在已归档对话中恢复。')}</p>
+          <p className="text-qn-muted">
+            {thread.agent === 'codex'
+              ? t('归档会结束 Codex 正在执行的工作。对话可在已归档对话中恢复。')
+              : t('归档后，{agent} 会继续执行当前工作。对话可在已归档对话中恢复。', { agent: agentLabel(thread.agent) })}
+          </p>
         </Modal>
       )}
 

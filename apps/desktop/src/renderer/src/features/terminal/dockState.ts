@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { transitionLayout } from '../../lib/viewTransition'
 import { useCodex } from '../../store/codex'
 
 export const TERMINAL_SHORTCUT = 'Ctrl+`'
@@ -46,7 +47,11 @@ export const useTerminalDock = create<{
   open: false,
   preferences: readPreferences(),
   newRequest: null,
-  openNew: (project) => set({ open: true, newRequest: project }),
+  openNew: (project) => {
+    const update = () => set({ open: true, newRequest: project })
+    if (get().open) update()
+    else transitionLayout('terminal', update)
+  },
   remember: (scope, patch) => {
     const { [scope]: current, ...other } = get().preferences
     if (Object.entries(patch).every(([key, value]) => current?.[key as keyof TerminalPreferences] === value)) return
@@ -57,8 +62,8 @@ export const useTerminalDock = create<{
       try { localStorage.setItem(PREFS_KEY, JSON.stringify(preferences)) } catch { /* 当前窗口仍保留面板状态。 */ }
     }, 100)
   },
-  toggle: () => set((state) => ({ open: !state.open, newRequest: null })),
-  close: () => set({ open: false, newRequest: null }),
+  toggle: () => transitionLayout('terminal', () => set((state) => ({ open: !state.open, newRequest: null }))),
+  close: () => transitionLayout('terminal', () => set({ open: false, newRequest: null })),
 }))
 
 export function useTerminalDockExpanded(): boolean {

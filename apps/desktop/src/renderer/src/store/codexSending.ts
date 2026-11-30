@@ -1,6 +1,7 @@
 import {
   addOptimisticUser, claudeQuotaBlocked, codexQuotaBlocked, DRAFT_THREAD_ID, forkThread, isActiveThread,
-  isSteerRejected, loadThread, moveOptimisticUsers, planSteer, queuedMessageBody, requestSubagents, sessionStatus,
+  isSteerRejected, loadThread, moveOptimisticUsers, pendingSteerItem, planSteer, queuedMessageBody, readLatestEndedTurnId,
+  requestSubagents, sessionStatus,
   setThreadName, startThread, startThreadCompaction, STEER_ECHO_GRACE_MS, steerOutcome, steerTurn,
   supportsSubagentRequests, t, userItemFromInput, type ServerNotification, type UserInput,
 } from '@qn/codex-client'
@@ -20,7 +21,7 @@ import { overridesFor, prefsFor, useModels } from './models'
 import {
   currentThreads, forkedThreadTitle, isMainChat, newSideChat, openingAnotherChat, parentAddress,
   pendingSendKey, type ChatAddress, type CodexState, type CodexStore, type PendingDraftThread,
-  type PendingSend, type PendingSteer, type PendingUser, type SteerRecord, type TargetSession,
+  type PendingSend, type PendingUser, type SteerRecord, type TargetSession,
 } from './codexState'
 import type { createCodexSessions } from './codexSessions'
 import type { createCodexThreads } from './codexThreads'
@@ -47,17 +48,6 @@ export function createCodexSending({ get, set }: CodexStore, {
   const steerTimers = new Map<string, ReturnType<typeof setTimeout>>()
   const steerKeys = (chat: ChatAddress) => [...steers.values()].filter((record) => pendingSendKey(record.chat) === pendingSendKey(chat))
 
-  const updateSteerPreviews = (chat: ChatAddress, update: (list: PendingSteer[]) => PendingSteer[]) => {
-    const key = pendingSendKey(chat)
-    set((state) => {
-      const pendingSteers = { ...state.pendingSteers }
-      const list = update(pendingSteers[key] ?? [])
-      if (list.length) pendingSteers[key] = list
-      else delete pendingSteers[key]
-      return { pendingSteers }
-    })
-  }
-
   const scheduleSteerCheck = (chat: ChatAddress) => {
     if (!steerKeys(chat).some((record) => record.accepted && record.queuedId === undefined)) return
     const key = pendingSendKey(chat)
@@ -69,13 +59,9 @@ export function createCodexSending({ get, set }: CodexStore, {
   }
 
   const acceptSteer = (record: SteerRecord) => {
-    // 回显可能早于请求回执，已确认的消息无需等待占位。
+    // 回显可能早于请求回执。
     if (!steers.has(record.clientId)) return
     record.accepted = true
-    if (!record.optimistic) {
-      const { text, input } = record.message
-      updateSteerPreviews(record.chat, (list) => [...list, { id: record.clientId, text, input }])
-    }
     // 轮次可能在回执到达前就结束了。
     scheduleSteerCheck(record.chat)
   }
@@ -86,27 +72,24 @@ export function createCodexSending({ get, set }: CodexStore, {
     flushDeltas(sessionId)
     const view = get().sessions[sessionId]?.state.threads[chat.threadId]
     const lost: SteerRecord[] = []
-    const finished = new Set<string>()
+    let finished = false
     for (const record of steerKeys(chat)) {
       if (!record.accepted || record.queuedId !== undefined) continue
       const outcome = steerOutcome(view, record)
       if (outcome === 'delivered') steers.delete(record.clientId)
       else if (outcome === 'undelivered') lost.push(record)
-      if (outcome !== 'waiting' && !record.optimistic) finished.add(record.clientId)
+      if (outcome !== 'waiting') finished = true
     }
     if (lost.length) {
       const queued = lost.map((record): PendingSend => {
         record.queuedId = ++nextPendingId
-        if (record.optimistic) removePendingUser(sessionId, [chat.threadId], record.clientId)
+        removePendingUser(sessionId, [chat.threadId], record.clientId)
         return { id: record.queuedId, ...record.message, error: t('引导消息未送达，检查后可继续发送') }
       })
       updatePending(chat, (list) => [...queued, ...list])
       set({ notice: t('引导消息未送达，已放回发送队列') })
     }
-    if (finished.size) {
-      updateSteerPreviews(chat, (list) => list.filter((entry) => !finished.has(entry.id)))
-      void flushPending(chat)
-    }
+    if (finished) void flushPending(chat)
   }
 
   const replacing = new Set<string>()
@@ -117,7 +100,8 @@ export function createCodexSending({ get, set }: CodexStore, {
     const state = get()
     const key = pendingSendKey(chat)
     const view = state.sessions[sessionKey(chat.targetId, chat.agent)]?.state.threads[chat.threadId]
-    return submitting.has(key) || !!state.pendingSends[key]?.length || view?.status === 'running' || isActiveThread(sessionStatus(view))
+    return submitting.has(key) || !!state.pendingSends[key]?.length || view?.status === 'running' ||
+      view?.items.some((item) => item.kind === 'user' && item.pendingSteer) || isActiveThread(sessionStatus(view))
   }
 
   const updatePending = (chat: ChatAddress, update: (list: PendingSend[]) => PendingSend[]) => {
@@ -161,7 +145,7 @@ export function createCodexSending({ get, set }: CodexStore, {
       side.agent === chat.agent && side.threadId === chat.threadId)) return
     const session = state.sessions[sessionKey(chat.targetId, chat.agent)]
     const view = session?.state.threads[chat.threadId]
-    if (state.pendingSteers[key]?.length) {
+    if (view?.items.some((item) => item.kind === 'user' && item.pendingSteer)) {
       // 重开对话可能只加载到历史中的回显；也给它一次确认机会。
       if (view && view.status !== 'running' && !steerTimers.has(key)) scheduleSteerCheck(chat)
       return
@@ -204,8 +188,7 @@ export function createCodexSending({ get, set }: CodexStore, {
       if (record.queuedId !== undefined) {
         // 迟到的回显已经确认送达，移除先前恢复的队列副本。
         updatePending(record.chat, (list) => list.filter((entry) => entry.id !== record.queuedId || entry.sending))
-      } else if (record.accepted && !record.optimistic) {
-        updateSteerPreviews(record.chat, (list) => list.filter((entry) => entry.id !== record.clientId))
+      } else if (record.accepted) {
         void flushPending(record.chat)
       }
       return
@@ -295,7 +278,7 @@ export function createCodexSending({ get, set }: CodexStore, {
       if (chat && chatKey && context.sessions[key]?.openedConfig?.directory === configDirFor(targetId, agent)) {
         const busy = submitting.has(chatKey)
         const waiting = busy || initialView?.status === 'running' ||
-          !!context.pendingSends[chatKey]?.length || !!context.pendingSteers[chatKey]?.length
+          !!context.pendingSends[chatKey]?.length || initialView?.items.some((item) => item.kind === 'user' && item.pendingSteer)
         if (compactionStarting || plan?.route === 'queue' || (plan?.route === 'steer' && busy) ||
           ((mode === 'queue' || plan?.route === 'send') && waiting)) return enqueue(chat)
       }
@@ -305,8 +288,9 @@ export function createCodexSending({ get, set }: CodexStore, {
       }
 
       const pendingUser = userItemFromInput(globalThis.crypto.randomUUID(), input)
+      const pendingSteer = plan?.route === 'steer' ? pendingSteerItem(agent, pendingUser.id, input) : undefined
       // 等上一轮中断时先在界面显示气泡，避免旧轮次的回显替换这条新消息。
-      const preview = (mode === 'immediate' || plan?.route === 'steer') && threadId ? pendingUser : undefined
+      const preview = pendingSteer ?? (mode === 'immediate' && threadId ? pendingUser : undefined)
       // 新会话要等 Agent 启动和 thread/start 返回才有 id，冷启动可能数秒；先给侧栏一个占位行。
       const draft: PendingDraftThread | undefined = !threadId && !options?.sideKey
         ? { targetId, cwd: context.currentCwd, agent, title: trimmed.split('\n')[0]?.trim() || t('未命名对话') }
@@ -318,7 +302,7 @@ export function createCodexSending({ get, set }: CodexStore, {
       if (chatKey) submitting.add(chatKey)
       sessionFor(targetId, agent)
       if (!preview) addPendingUser(key, threadId ?? DRAFT_THREAD_ID, pendingUser)
-      const commitPreview = (threadId: string) => {
+      const commitPreview = (threadId: string, item = pendingUser) => {
         if (!preview) return
         flushDeltas(key)
         set((state) => {
@@ -328,7 +312,7 @@ export function createCodexSending({ get, set }: CodexStore, {
             sendingMessage: { key: pendingSendKey({ targetId, agent, threadId }) },
             sessions: { ...state.sessions, [key]: {
               ...session,
-              state: addOptimisticUser(session.state, threadId, preview),
+              state: addOptimisticUser(session.state, threadId, item),
             } },
           }
         })
@@ -406,12 +390,10 @@ export function createCodexSending({ get, set }: CodexStore, {
           const latest = planSteer({ agent, view, input, expectedTurnId: plan.turnId })
           let rejected = false
           if (latest.route === 'steer') {
-            // Claude 和 pi 由实际接收消息的轮次回显，避免在旧轮次留下占位。
-            const echoLocally = agent === 'codex'
-            if (echoLocally) commitPreview(threadId)
+            commitPreview(threadId, pendingSteer)
             const record: SteerRecord = {
               chat: { targetId, agent, threadId }, clientId: pendingUser.id, turnId: latest.turnId,
-              message: { text, input, overrides }, optimistic: echoLocally,
+              message: { text, input, overrides },
             }
             steers.set(record.clientId, record)
             try {
@@ -527,12 +509,11 @@ export function createCodexSending({ get, set }: CodexStore, {
       }
       submitting.add(key)
       updatePending(chat, (list) => list.map((entry) => entry.id === id ? { ...entry, sending: true, error: undefined } : entry))
-      const pendingUser = userItemFromInput(globalThis.crypto.randomUUID(), item.input)
-      const echoLocally = chat.agent === 'codex'
-      if (echoLocally) addPendingUser(session.key, chat.threadId, pendingUser)
+      const pendingUser = pendingSteerItem(chat.agent, globalThis.crypto.randomUUID(), item.input)
+      addPendingUser(session.key, chat.threadId, pendingUser)
       const record: SteerRecord = {
         chat, clientId: pendingUser.id, turnId: plan.turnId,
-        message: { text: item.text, input: item.input, overrides: item.overrides }, optimistic: echoLocally,
+        message: { text: item.text, input: item.input, overrides: item.overrides },
       }
       steers.set(record.clientId, record)
       try {
@@ -648,10 +629,11 @@ export function createCodexSending({ get, set }: CodexStore, {
       try {
         let thread
         if (branching) {
-          // 只分叉到最后一个已结束的轮次，不带入原会话正在执行的工作。
-          const lastTurn = session.state.threads[chat.threadId]?.turns?.filter((turn) => turn.outcome).at(-1)
-          if (!lastTurn) throw new Error(t('当前还没有已结束的一轮，可用「新对话开始」'))
-          ;({ thread } = await forkThread(session.rpc, chat.threadId, lastTurn.id))
+          // 首轮尚未结束时省略轮次边界，由 Agent 复制已保存的历史。
+          const source = get().sessions[session.key]?.state.threads[chat.threadId]
+          const lastTurnId = source?.turns?.findLast((turn) => turn.outcome)?.id
+            ?? ((!source || source.historyCursor) ? await readLatestEndedTurnId(session.rpc, chat.threadId) : null)
+          ;({ thread } = await forkThread(session.rpc, chat.threadId, lastTurnId ?? undefined))
           // 分支会复制原标题，自动加 (n) 后缀区分；改名失败不影响发送。
           const title = thread?.id ? forkedThreadTitle(get(), chat.targetId, chat.agent, chat.threadId) : null
           if (title) {

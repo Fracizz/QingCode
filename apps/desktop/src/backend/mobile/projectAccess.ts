@@ -1,6 +1,7 @@
 import path from 'node:path'
 import { normalizePath, pathStyle } from '@qn/codex-client'
 import { RouterError } from '../router'
+import { legacyProjectPreview } from './legacyProjectPreview'
 
 type RecordValue = Record<string, unknown>
 const isRecord = (value: unknown): value is RecordValue =>
@@ -74,10 +75,15 @@ export async function mobileProjectPreview(
     }
   }
   if (!scope) throw new RouterError('forbidden', '手机只能预览已添加项目中的文件')
-  const result = await invoke('server.req', {
-    targetId, method: 'fs.project.preview',
-    params: { ...scope, offset: params.offset, length: params.length, encoding: params.encoding },
-  })
-  // 保留旧客户端用于显示、复制和续读的目标路径。
-  return isRecord(result) ? { ...result, path: requested } : result
+  const request = (method: string, params: RecordValue) => invoke('server.req', { targetId, method, params })
+  try {
+    const result = await request('fs.project.preview', {
+      ...scope, offset: params.offset, length: params.length, encoding: params.encoding,
+    })
+    // 保留旧客户端用于显示、复制和续读的目标路径。
+    return isRecord(result) ? { ...result, path: requested } : result
+  } catch (error) {
+    if (!(error instanceof RouterError) || error.code !== 'method') throw error
+    return legacyProjectPreview(request, scope, requested, params, pathStyle(requested) === 'windows')
+  }
 }

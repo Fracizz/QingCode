@@ -1,13 +1,15 @@
 import { useRef, useState } from 'react'
 import { Check, Copy, FileText, ImageIcon, Pencil, Play, RotateCcw } from 'lucide-react'
-import { attachmentTextPattern, formatSkillText, getLocale, splitComposerTokens, t, type ItemView, type UserInput } from '@qn/codex-client'
+import { attachmentReferenceText, attachmentTextPattern, embeddedImageName, formatSkillText, getLocale, splitComposerTokens, t,
+  userFileReferences, type ItemView, type UserInput } from '@qn/codex-client'
 import { isAbsolutePath, joinPath } from '../features/files/fileLinks'
 import type { LinkContext } from '../features/files'
 import { openFile } from '../features/workspace/openers'
-import { basename, editUserText, embeddedImageLabel, imagePlaceholder, splitUserText, type SkillRef } from '../lib/attachments'
+import { basename, editUserText, imagePlaceholder, splitUserText, type SkillRef } from '../lib/attachments'
 import { copyText } from '../lib/clipboard'
 import { cn } from '../lib/cn'
 import { ImagePreviewGroup } from './ImagePreview'
+import { LoadingIcon } from './LoadingIcon'
 import { MessageImage } from './MessageImage'
 import { useMessageFileContext } from './useMessageFileContext'
 import { IconButton } from './ui'
@@ -19,7 +21,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
   item: Extract<ItemView, { kind: 'user' }>
   attachmentContext?: LinkContext
   availableSkills?: readonly SkillRef[]
-  /** 从这条消息开始重来：原地回退后发送，或分出新会话发送（editNote 说明）。 */
+  /** 回退原对话后发送修改后的消息。 */
   onEdit?: (text: string, input: UserInput[]) => Promise<boolean>
   editNote?: string
   onRewind?: () => void
@@ -33,15 +35,15 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
   const context = attachmentContext ?? currentContext
   const imagePreviewTriggers = useRef(new Map<number, HTMLButtonElement>())
   const parsed = splitUserText(item.text, item.skills)
-  const fileNames = new Map((item.inputExtras ?? []).flatMap((entry) => entry.type === 'mention' ? [[entry.path, entry.name] as const] : []))
-  for (const { name, path } of parsed.fileRefs) fileNames.set(path, name)
-  const files = [...new Set([...(item.files ?? []), ...parsed.files])]
+  const files = userFileReferences(item, parsed)
   const { skills } = parsed
   const skillInputs = item.inputExtras?.filter((entry) => entry.type === 'skill')
   const body = formatSkillText(parsed.text, skills)
   const images = item.images ?? []
-  const visible = images.flatMap((src, index) => src.startsWith('data:image/') ? [{ src, name: parsed.images[index] }] : [])
-  const named = images.filter((src) => !src.startsWith('data:image/'))
+  const visible = images.flatMap((src, index) => src.startsWith('data:image/')
+    ? [{ src, name: parsed.images[index] ?? embeddedImageName(src, index) }] : [])
+  const named = images.flatMap((path, index) => path.startsWith('data:image/')
+    ? [] : [{ path, name: parsed.images[index] ?? basename(path) }])
   const fileAction = (path: string) => {
     if (!context) return undefined
     const resolved = isAbsolutePath(path) ? path : context.cwd && path.trim() && !/^[\w+.-]+:/.test(path)
@@ -49,15 +51,17 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
     return resolved ? () => openFile({ targetId: context.targetId, path: resolved }) : undefined
   }
   const pathAttachments = [
-    ...named.map((path) => ({ path, Icon: ImageIcon })),
-    ...files.map((path) => ({ path, Icon: FileText })),
-  ].map((entry) => ({ ...entry, name: fileNames.get(entry.path) ?? basename(entry.path), open: fileAction(entry.path) }))
-  const attachmentLinks = new Map<string, { name: string; open: () => void; image?: boolean }>()
-  for (const { name, open } of pathAttachments) {
-    if (open && !attachmentLinks.has(`[${name}]`)) attachmentLinks.set(`[${name}]`, { name, open })
+    ...named.map((entry) => ({ ...entry, Icon: ImageIcon })),
+    ...files.map((entry) => ({ ...entry, Icon: FileText })),
+  ].map((entry) => ({ ...entry, open: fileAction(entry.path) }))
+  const attachmentLinks = new Map<string, { name: string; Icon: typeof ImageIcon; open?: () => void; preview?: boolean }>()
+  for (const { name, Icon, open } of pathAttachments) {
+    const token = attachmentReferenceText(name)
+    if (!attachmentLinks.has(token)) attachmentLinks.set(token, { name, Icon, open })
   }
   visible.forEach(({ name }, index) => {
-    if (name) attachmentLinks.set(`[${name}]`, { name, image: true, open: () => imagePreviewTriggers.current.get(index)?.click() })
+    attachmentLinks.set(attachmentReferenceText(name), { name, Icon: ImageIcon, preview: true,
+      open: () => imagePreviewTriggers.current.get(index)?.click() })
   })
   const bodyParts = splitComposerTokens(body, attachmentTextPattern(attachmentLinks.keys()), skills.map((name) => ({ name })))
   const revisedText = edit === null || edit === parsed.text ? item.text : editUserText(item.text, edit, item.skills)
@@ -82,15 +86,16 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
 
   return (
     <div className="flex flex-col items-end gap-1.5">
-      {item.steering && <span className="text-ui-sm text-qn-muted">
+      {item.pendingSteer ? <span role="status" className="flex items-center gap-1.5 text-ui-sm text-qn-muted">
+        <LoadingIcon />{t('等待读取引导…')}
+      </span> : item.steering && <span className="text-ui-sm text-qn-muted">
         {item.steering === 'nextTurn' ? t('引导 · 下一轮') : t('引导 · 当前轮')}
       </span>}
       {visible.length > 0 && (
-        <div className="flex max-w-[80%] flex-wrap justify-end gap-1.5">
+        <div className="flex max-w-[80%] flex-wrap justify-end gap-2">
           <ImagePreviewGroup>
             {visible.map(({ src, name }, index) => (
-              <MessageImage key={index} src={src} label={name ? `[${name}]` : embeddedImageLabel(src, index)}
-                displayLabel={name ? imagePlaceholder(name) : undefined}
+              <MessageImage key={index} src={src} label={name}
                 previewButtonRef={(button) => {
                   if (button) imagePreviewTriggers.current.set(index, button)
                   else imagePreviewTriggers.current.delete(index)
@@ -143,7 +148,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
           <div className="mt-2 flex flex-wrap justify-end gap-1.5 text-ui-sm">
             {/* 两个按钮同为 1px 边框，保证高度一致；取消用描边样式与主按钮区分。 */}
             <button type="button" disabled={saving} className="rounded-md border border-qn-outline px-2.5 py-1 text-qn-text hover:border-qn-outline-hover hover:bg-qn-hover disabled:opacity-40" onClick={() => setEdit(null)}>{t('取消')}</button>
-            <button type="submit" disabled={!canSave || saving} className="rounded-md border border-transparent bg-qn-text px-2.5 py-1 text-qn-bg disabled:opacity-40">{saving ? t('提交中…') : editNote ? t('在新分支发送') : t('重新发送')}</button>
+            <button type="submit" disabled={!canSave || saving} className="rounded-md border border-transparent bg-qn-text px-2.5 py-1 text-qn-bg disabled:opacity-40">{saving ? t('提交中…') : t('重新发送')}</button>
           </div>
         </form>
       ) : body.trim() && (
@@ -161,20 +166,27 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
               ) : <code key={index} className="qn-user-skill">{text}</code>
             }
             const link = kind === 'attachment' ? attachmentLinks.get(text) : undefined
-            if (link) return (
-              <button key={index} type="button" data-qn-tip={link.name}
-                aria-label={link.image ? t('预览 {name}', { name: link.name }) : `${t('打开附件')} ${link.name}`}
-                aria-haspopup={link.image ? 'dialog' : undefined}
-                className="text-left text-qn-text underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-qn-outline-hover"
-                onClick={link.open}>{imagePlaceholder(link.name)}</button>
-            )
+            if (link) {
+              const label = <><link.Icon aria-hidden /><span>{imagePlaceholder(link.name)}</span></>
+              return link.open ? (
+                <button key={index} type="button" className="qn-user-attachment" data-qn-tip={link.name}
+                  aria-label={link.preview ? t('预览 {name}', { name: link.name }) : `${t('打开附件')} ${link.name}`}
+                  aria-haspopup={link.preview ? 'dialog' : undefined} onClick={link.open}>{label}</button>
+              ) : <span key={index} className="qn-user-attachment" data-qn-tip={link.name}>{label}</span>
+            }
             return text
           })}
         </div>
       )}
       {edit === null && (timestamp || parsed.text.trim() || onEdit || onRewind || continueAction) && (
         <div className="flex h-6 items-center gap-1 text-ui-sm text-qn-muted">
-          {timestamp && <time className="mr-1" dateTime={timestamp.toISOString()}>{timestamp.toLocaleString(getLocale() === 'en' ? 'en-US' : 'zh-CN', { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false })}</time>}
+          {timestamp && (
+            <time className="mr-1 tabular-nums" dateTime={timestamp.toISOString()}>
+              {timestamp.toLocaleTimeString(getLocale() === 'en' ? 'en-US' : 'zh-CN', {
+                hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+              })}
+            </time>
+          )}
           {parsed.text.trim() && (
             <IconButton label={copied ? t('已复制') : t('复制消息')} size="sm" onClick={() => void copyText(parsed.text).then((ok) => {
               setCopied(ok)

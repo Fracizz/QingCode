@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { AGENT_CAPABILITIES, PROMPT_SUGGESTION_METHOD, type ServerMessage } from '@qn/protocol'
 import type { AgentHostHub } from '../agentHost'
 import { createPiHost } from './host'
+import { PI_REVERT_COMMAND } from './historyRevert'
 import type { PiRpcProcess, PiRpcOptions, RpcRecord } from './rpc'
 import type { PiSessionInfo } from './sessions'
 
@@ -291,6 +292,54 @@ describe('PiHost（v2 JSON-RPC 外观）', () => {
     }
   })
 
+  it.each([0, 2])('从第 %i 条 pi 消息回退时保留原会话及所选边界之前的历史', async (index) => {
+    const threadId = 'fake-session'
+    const stateDir = mkdtempSync(join(tmpdir(), 'qn-pi-revise-'))
+    const { host, sent, state, rpcOptions } = harness([
+      { meta: { id: threadId, cwd: '/work' }, sessionFile: '/tmp/fake-session.jsonl' },
+    ], stateDir)
+    const messages = [
+      { role: 'user', content: '问题一', timestamp: 1000 },
+      { role: 'assistant', content: [{ type: 'text', text: '回答一' }], timestamp: 2000 },
+      { role: 'user', content: '问题二', timestamp: 3000 },
+      { role: 'assistant', content: [{ type: 'text', text: '回答二' }], timestamp: 4000 },
+    ]
+    const entries = messages.map((message, i) => ({
+      type: 'message', id: `abc${i}`, parentId: i ? `abc${i - 1}` : null, message,
+    }))
+    let reverted = false
+    state.messages = messages
+    state.handleCommand = (type, params) => {
+      if (type === 'get_commands') return { success: true, data: { commands: [{ name: PI_REVERT_COMMAND }] } }
+      if (type === 'get_entries') return { success: true, data: {
+        leafId: params.since ? 'cut' : 'abc3',
+        entries: params.since && reverted
+          ? [{ id: 'cut', type: 'custom', customType: PI_REVERT_COMMAND, data: { entryId: `abc${index}` } }] : entries,
+      } }
+      if (type === 'prompt' && params.message === `/${PI_REVERT_COMMAND} abc${index}`) {
+        state.messages = messages.slice(0, index)
+        reverted = true
+        return { success: true, data: { disposition: 'handled' } }
+      }
+    }
+    try {
+      await host.open({})
+      host.handleClientMessage(1, { id: 1, method: 'thread/revert', params: { threadId, beforeTurnId: `turn-${threadId}-${index}` } })
+      await flush()
+      expect(rpcOptions.some((options) => options.extraArgs?.includes('--extension'))).toBe(true)
+      expect(responseFor(sent, 1)?.result).toMatchObject({ thread: { id: threadId } })
+      host.handleClientMessage(1, { id: 2, method: 'thread/read', params: { threadId, includeTurns: true } })
+      await flush()
+      const result = responseFor(sent, 2)?.result as { thread: { turns: unknown[] } }
+      expect(result.thread.turns).toHaveLength(index / 2)
+      expect(state.commands).not.toContain('fork')
+      expect(state.commands).not.toContain('new_session')
+    } finally {
+      host.shutdown()
+      rmSync(stateDir, { recursive: true, force: true })
+    }
+  })
+
   it.each([
     ['turn-fake-session-0', 'fork', { entryId: 'entry-2' }, '回答一'],
     ['turn-fake-session-2', 'clone', {}, '回答二'],
@@ -343,7 +392,7 @@ describe('PiHost（v2 JSON-RPC 外观）', () => {
     }
   })
 
-  it('当前轮已写入 pi 历史时仍只允许从上一轮分支', async () => {
+  it('pi 运行时可克隆已保存的历史，指定轮次时仍须选择已结束的一轮', async () => {
     const threadId = 'fake-session'
     const { host, sent, rpc, state } = harness([
       { meta: { id: threadId, cwd: '/work' }, sessionFile: '/tmp/fake-session.jsonl' },
@@ -376,16 +425,23 @@ describe('PiHost（v2 JSON-RPC 外观）', () => {
       expect(responseFor(sent, 3)?.error).toMatchObject({ code: -32602 })
       expect(state.commands).not.toContain('clone')
 
+      let branchId: string | undefined
       state.handleCommand = (type, payload) => {
+        if (type === 'switch_session') branchId = undefined
         if (type === 'get_entries') return { success: true, data: {
           leafId: 'active', entries: [{ id: 'active', type: 'message', message: activeUser }],
         } }
         if (type === 'fork') {
           expect(payload).toEqual({ entryId: 'active' })
+          branchId = 'pi-branch'
           return { success: true }
         }
-        if (type === 'get_state' && state.commands.includes('fork')) {
-          return { success: true, data: { sessionId: 'pi-branch', sessionFile: '/tmp/pi-branch.jsonl' } }
+        if (type === 'clone') {
+          branchId = 'pi-clone'
+          return { success: true }
+        }
+        if (type === 'get_state' && branchId) {
+          return { success: true, data: { sessionId: branchId, sessionFile: `/tmp/${branchId}.jsonl` } }
         }
       }
       host.handleClientMessage(1, {
@@ -393,6 +449,10 @@ describe('PiHost（v2 JSON-RPC 外观）', () => {
       })
       await flush()
       expect(responseFor(sent, 4)?.result).toMatchObject({ thread: { id: 'pi-branch', turns: [] } })
+      host.handleClientMessage(1, { id: 5, method: 'thread/fork', params: { threadId, excludeTurns: true } })
+      await flush()
+      expect(state.commands).toContain('clone')
+      expect(responseFor(sent, 5)?.result).toMatchObject({ thread: { id: 'pi-clone', turns: [] } })
       expect(host.activeTurns).toBe(1)
     } finally {
       host.shutdown()
