@@ -100,11 +100,11 @@
   --color-qn-segment-thumb: var(--color-qn-bg);
   --color-qn-segment-sheet-track: #e8e8e8;
   --color-qn-segment-sheet-thumb: var(--color-qn-bg);
-  /* 白底吃色，青墨晕换成更亮更饱和的一组，才不会压成灰。 */
-  --color-qn-ink-1: #1fae95;
-  --color-qn-ink-2: #3a98e3;
-  --color-qn-ink-3: #8673ea;
-  --color-qn-ink-4: #e57fa6;
+  /* 白底吃色，青墨晕换成更亮更饱和的一组，才不会压成灰；色相略偏暖（青偏玉、紫偏藕荷、粉偏珊瑚）。 */
+  --color-qn-ink-1: #34b894;
+  --color-qn-ink-2: #4fa3e3;
+  --color-qn-ink-3: #9c80ea;
+  --color-qn-ink-4: #ee8f9e;
   --color-qn-danger: #a02725;
   --color-qn-ok: #20633a;
   --color-qn-warn: #785016;
