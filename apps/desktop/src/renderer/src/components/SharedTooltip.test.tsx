@@ -54,6 +54,8 @@ it('悬停后只显示当前项的提示，并允许指针移入浮层阅读', a
     vi.advanceTimersByTime(500)
   })
   expect(tooltip()?.textContent).toBe('/repo/first')
+  await act(() => tooltip()?.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })))
+  expect(tooltip()?.textContent).toBe('/repo/first')
 
   await act(() => {
     move(tooltip()!, second!)
@@ -65,6 +67,18 @@ it('悬停后只显示当前项的提示，并允许指针移入浮层阅读', a
   await act(() => second!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })))
   expect(tooltip()).toBeNull()
   expect(host.querySelector('[title]')?.getAttribute('title')).toBe('外部原生提示')
+})
+
+it('紧凑预览保留完整长文本并限制滚动区域的高度', async () => {
+  const body = '排队消息正文\n'.repeat(200)
+  await render(<span data-qn-tip={body} data-qn-tip-size="compact">排队消息</span>)
+  await act(() => {
+    host.querySelector('span')?.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }))
+    vi.advanceTimersByTime(400)
+  })
+  expect(tooltip()?.textContent).toBe(body)
+  expect(tooltip()?.classList.contains('max-h-[min(12rem,25vh)]')).toBe(true)
+  expect(tooltip()?.classList.contains('overflow-auto')).toBe(true)
 })
 
 it('键盘聚焦文件树时跟随活动行，并在 Esc 后恢复原有的无障碍描述', async () => {
@@ -86,6 +100,18 @@ it('键盘聚焦文件树时跟随活动行，并在 Esc 后恢复原有的无�
   expect(tooltip()).toBeNull()
   expect(focused.getAttribute('aria-describedby')).toBe('tree-help')
   expect(document.activeElement).toBe(focused)
+})
+
+it('原生对话框内的提示收起时保留 Esc 的默认行为', async () => {
+  await render(<dialog open><button data-qn-tip="关闭图片预览">关闭</button></dialog>)
+  const button = host.querySelector('button')!
+  await act(() => button.focus())
+  expect(tooltip()?.textContent).toBe('关闭图片预览')
+
+  const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+  await act(() => document.dispatchEvent(escape))
+  expect(escape.defaultPrevented).toBe(false)
+  expect(tooltip()).toBeNull()
 })
 
 it('普通控件的 Tip 和共享列表提示互相收起', async () => {

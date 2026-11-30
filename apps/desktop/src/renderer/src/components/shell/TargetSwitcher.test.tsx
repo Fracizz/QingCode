@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import type { SshTarget } from '../../../../shared/backendApi'
 import { useTargets } from '../../store/targets'
+import { SharedTooltip } from '../SharedTooltip'
 import { TooltipProvider } from '../primitives'
 import { ForceUpdateDialog, TargetSectionHeader } from './TargetSwitcher'
 
@@ -48,6 +49,7 @@ it('主机状态点在标题行末尾，展开时省略就绪文字', async () =
   const onToggle = vi.fn()
   const render = (collapsed: boolean, hasActiveSessions = false) => root.render(
     <TooltipProvider>
+      <SharedTooltip />
       <TargetSectionHeader target={target} actions={actions} collapsed={collapsed} hasActiveSessions={hasActiveSessions} onToggle={onToggle} />
     </TooltipProvider>,
   )
@@ -76,8 +78,11 @@ it('主机状态点在标题行末尾，展开时省略就绪文字', async () =
     const toggle = container.querySelector<HTMLButtonElement>('button[aria-expanded="true"]')!
     expect(toggle.querySelector('.sr-only')?.textContent).toBe('已就绪')
     expect(toggle.closest('[title]')).toBeNull()
+    vi.spyOn(toggle, 'getBoundingClientRect').mockReturnValue(new DOMRect(16, 100, 200, 36))
     await act(() => toggle.focus())
-    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('hy-Ubuntu26 · user@host · 直连加速')
+    const tip = document.querySelector<HTMLElement>('[role="tooltip"]')
+    expect(tip?.textContent).toBe('hy-Ubuntu26 · user@host · 直连加速')
+    expect(tip?.dataset.side).toMatch(/^(top|bottom)$/)
     await act(() => toggle.click())
     expect(onToggle).toHaveBeenCalledOnce()
 
@@ -97,6 +102,7 @@ it('主机状态点在标题行末尾，展开时省略就绪文字', async () =
     await act(() => root.unmount())
     container.remove()
     useTargets.setState(original)
+    vi.restoreAllMocks()
     vi.unstubAllGlobals()
   }
 })

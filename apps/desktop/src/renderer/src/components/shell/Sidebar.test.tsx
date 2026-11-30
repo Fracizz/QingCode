@@ -343,6 +343,7 @@ it.each(['grouped', 'mixed'] as const)('工作区搜索打开结果并定位到�
     useCodex.setState({ threadLists: { [targetListKey]: { targetId: remote.id, cwd: null,
       threads: [older, hiddenThread, ...recent], loading: false, error: null } } })
   })
+  const searchRefreshes = () => refreshThreads.mock.calls.filter(([scope]) => scope?.cwd === null)
   localStorage.setItem(collapsedKey, JSON.stringify([remote.id]))
   localStorage.setItem(layoutKey, layout)
   useUi.setState({ sidebarCollapsed: false, threadListReveal: null })
@@ -385,13 +386,13 @@ it.each(['grouped', 'mixed'] as const)('工作区搜索打开结果并定位到�
     expect(results()).toEqual(['Alpha/D:/Work/Alpha · 远端'])
     await query(' OLD ')
     expect(results()).toEqual([])
-    expect(refreshThreads).not.toHaveBeenCalled()
+    expect(searchRefreshes()).toEqual([])
     await act(() => sessionsScope!.click())
     expect(sessionsScope?.getAttribute('aria-pressed')).toBe('true')
     expect(input.getAttribute('aria-label')).toBe('搜索会话')
     expect(input.value).toBe(' OLD ')
     expect(host.textContent).toContain('正在搜索…')
-    expect(refreshThreads).toHaveBeenCalledExactlyOnceWith({ targetId: remote.id, cwd: null })
+    expect(searchRefreshes()).toEqual([[{ targetId: remote.id, cwd: null }]])
     await act(async () => { finishLoading() })
     expect(results()).toEqual(['历史对话Alpha · 远端'])
     expect(host.querySelector('[data-search-result]')?.lastElementChild?.getAttribute('data-qn-tip')).toBe('Claude')
@@ -401,7 +402,7 @@ it.each(['grouped', 'mixed'] as const)('工作区搜索打开结果并定位到�
     expect(results()).toEqual(['Alpha/D:/Work/Alpha · 远端'])
     await act(() => sessionsScope!.click())
     expect(results()).toEqual(['历史对话Alpha · 远端'])
-    expect(refreshThreads).toHaveBeenCalledOnce()
+    expect(searchRefreshes()).toHaveLength(1)
     await query('隐藏')
     expect(results()).toEqual([])
     expect(host.textContent).toContain('没有匹配结果')
@@ -573,6 +574,7 @@ it('项目默认展开并预览 10 条，增减条数时保留当前对话，显
   const rows = () => host.querySelectorAll('[role="group"][aria-label="预览项目对话列表"] button[aria-busy]')
   const more = () => host.querySelector<HTMLButtonElement>('[role="group"][aria-label="预览项目对话列表"] button[aria-expanded]')!
   const disclosure = () => host.querySelector<HTMLButtonElement>('button[aria-controls][aria-expanded]')!
+  const sessionDot = () => disclosure().querySelector('[role="img"][aria-label="有对话"]')
   const setCount = (sessionPreviewCount: number) => useSettings.setState({
     settings: { ...originalSettings, general: { ...originalSettings.general, sessionPreviewCount } },
   })
@@ -599,8 +601,10 @@ it('项目默认展开并预览 10 条，增减条数时保留当前对话，显
     await act(() => more().click())
     await act(() => disclosure().click())
     expect(rows()).toHaveLength(0)
+    expect(sessionDot()?.classList.contains('bg-qn-accent')).toBe(true)
     await act(() => disclosure().click())
     expect(rows()).toHaveLength(1)
+    expect(sessionDot()).toBeNull()
 
     await act(() => disclosure().click())
     await act(() => root.render(null))
@@ -609,10 +613,17 @@ it('项目默认展开并预览 10 条，增减条数时保留当前对话，显
     })
     useCodex.setState({ threadLists: {}, refreshThreads })
     await act(renderTree)
-    expect(refreshThreads).not.toHaveBeenCalled()
-    expect(rows()).toHaveLength(0)
-    await act(() => disclosure().click())
     expect(refreshThreads).toHaveBeenCalledExactlyOnceWith({ targetId, cwd })
+    expect(rows()).toHaveLength(0)
+    expect(sessionDot()?.classList.contains('bg-qn-accent')).toBe(true)
+
+    await act(() => useCodex.setState({ threadLists: {
+      [JSON.stringify([targetId, cwd])]: { targetId, cwd, threads: [threads[21]!], loading: false, error: null },
+    } }))
+    expect(sessionDot()).toBeNull()
+
+    await act(() => disclosure().click())
+    expect(refreshThreads).toHaveBeenCalledTimes(2)
     expect(rows()).toHaveLength(1)
   } finally {
     await act(() => root.unmount())

@@ -67,7 +67,7 @@ export function ArchivedThreadsDialog({ targetId, onClose }: { targetId: string;
     setLoadError(null)
     void listArchivedThreads(targetId, {
       signal,
-      // 首次打开可立即显示已返回的行；刷新时等新结果完整再替换，避免列表跳动。
+      // 首次打开可先显示顺序已确定的行；刷新时等新结果完整再替换，避免列表跳动。
       onProgress: hasLoadedRows.current ? undefined : applyRows,
     }).then(({ threads, error }) => {
       if (signal.aborted) return

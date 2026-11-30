@@ -56,6 +56,10 @@ export function SharedTooltip() {
 
     const isContent = (target: EventTarget | null) => target instanceof Node && content.current?.contains(target)
 
+    const onPointerDown = (event: PointerEvent) => {
+      if (!isContent(event.target)) close()
+    }
+
     const onPointerOver = (event: PointerEvent) => {
       if (event.pointerType === 'touch' || event.buttons) return
       if (isContent(event.target)) {
@@ -106,7 +110,8 @@ export function SharedTooltip() {
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || !current) return
-      if (shown) {
+      // 原生弹窗需要 Esc 的默认行为来触发 cancel，例如关闭图片预览。
+      if (shown && !document.querySelector('dialog[open]')) {
         event.preventDefault()
         event.stopPropagation()
       }
@@ -119,7 +124,7 @@ export function SharedTooltip() {
 
     document.addEventListener('pointerover', onPointerOver)
     document.addEventListener('pointerout', onPointerOut)
-    document.addEventListener('pointerdown', close, true)
+    document.addEventListener('pointerdown', onPointerDown, true)
     document.addEventListener('focusin', onFocusIn)
     document.addEventListener('focusout', onFocusOut)
     document.addEventListener('keydown', onKeyDown, true)
@@ -131,7 +136,7 @@ export function SharedTooltip() {
       focusObserver?.disconnect()
       document.removeEventListener('pointerover', onPointerOver)
       document.removeEventListener('pointerout', onPointerOut)
-      document.removeEventListener('pointerdown', close, true)
+      document.removeEventListener('pointerdown', onPointerDown, true)
       document.removeEventListener('focusin', onFocusIn)
       document.removeEventListener('focusout', onFocusOut)
       document.removeEventListener('keydown', onKeyDown, true)
@@ -189,9 +194,14 @@ export function SharedTooltip() {
     }
   }, [active, id])
 
-  return active && createPortal(
+  if (!active) return null
+  const maxHeight = active.anchor.dataset.qnTipSize === 'compact'
+    ? 'max-h-[min(12rem,25vh)]'
+    : 'max-h-[calc(100vh-1rem)]'
+
+  return createPortal(
     <div ref={content} id={id} role="tooltip" data-state="open"
-      className={`${tooltipSurface} qn-scroll pointer-events-auto fixed max-h-[calc(100vh-1rem)] overflow-auto overscroll-contain whitespace-pre-line text-qn-text`}>
+      className={`${tooltipSurface} ${maxHeight} qn-scroll pointer-events-auto fixed overflow-auto overscroll-contain whitespace-pre-line text-qn-text`}>
       {active.label}
     </div>,
     active.anchor.closest('dialog[open]') ?? document.body,
