@@ -23,7 +23,7 @@
 - **Sessions survive disconnects**: a resident daemon on the target machine hosts sessions and terminals. If you close the window or lose the network, the agent keeps running, and you reattach when you reconnect.
 - **Continue on your phone**: the Android app reaches targets through a paired computer. You can follow progress, answer approvals, keep sending messages, and open terminals.
 - **A practical dev loop**: file tree and editor, diffs, a Git panel, tabbed terminals, run configurations, and scheduled tasks all sit in one window.
-- **Official programs only**: QingCode Next ships no model and proxies no requests. Agents run through the official CLIs you installed and signed in to yourself, and you handle authentication and approvals.
+- **Official programs only**: QingCode Next uses public interfaces to run the official agents you install. The official programs on your target machine make the model requests, and you decide what to approve.
 
 ## Screenshots
 
@@ -68,7 +68,9 @@ For step-by-step usage, shortcuts, and FAQs, see the [User guide](./HELP.md).
 
 ## Compliance
 
-QingCode Next is only a front end for official agents that you install and sign in to yourself. It does not read or store agent credentials, impersonate official clients, call private APIs, or make approval decisions for you. Logs never contain tokens, passwords, or private keys. See the [Agent adapter rules](docs/agent-adapters.md) (Chinese) for the full terms.
+QingCode Next is an independent third-party client with no affiliation with OpenAI or Anthropic. You install the official agents on a target machine you manage and sign in or configure an API key through the official program. For Claude, QingCode Next uses the official Agent SDK to start your installed, unmodified copy of Claude Code.
+
+QingCode Next does not manage agent accounts, subscriptions, quotas, or billing. It does not read or store agent sign-in credentials or call private APIs. The provider applies usage and charges to your own account under its terms. See the [Agent adapter rules](docs/agent-adapters.md) (Chinese) for details.
 
 ## Running from source
 

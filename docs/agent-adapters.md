@@ -56,19 +56,19 @@
 - 进程环境：原样继承用户环境即可；**不得注入**用户未配置的凭据变量（`ANTHROPIC_API_KEY`、`OPENAI_API_KEY`、`CODEX_API_KEY`、`CLAUDE_CODE_OAUTH_TOKEN`、`ANTHROPIC_BASE_URL` 等），也不得把一个目标的环境变量带到另一个目标。
 - 多账号只支持官方方式：用户自行设置 `CODEX_HOME` / `CLAUDE_CONFIG_DIR`（不要改 `HOME`，否则钥匙串路径失效）。QingCode 可以让用户为某目标指定这两个变量，但**不提供自动切换/轮换**（R6）。
 
-### 3.3 分发形态与认证（发版闸门）
+### 3.3 分发形态与认证
 
 | 分发形态 | Codex（ChatGPT 登录） | Claude（订阅登录 Free/Pro/Max） | Claude（API key / 云厂商） |
 |---|---|---|---|
-| 个人/团队内部自用，驱动本人已登录的官方程序 | 可（OpenAI：本地/开源应用可继续使用） | **灰区**，见下 | 可 |
-| 对外发布（开源下载） | 可，但官方建议迁移 SIWC | **需先获 Anthropic 确认** | 可 |
+| 个人自用，驱动本人已登录的官方程序 | 可（OpenAI：本地/开源应用可继续使用） | 用户本人在官方 CLI 登录 | 可 |
+| 对外发布（开源下载、用户自托管） | 可，但官方建议迁移 SIWC | 遵守下列自托管发行条件 | 可 |
 | 商业产品 / 托管服务 / 帮他人使用 | **不允许**，须走 SIWC 伙伴计划 | **不允许**（"unless previously approved"） | 可（每个终端用户用自己的 key） |
 
-Claude 订阅登录的灰区说明：Anthropic 允许"end user signing in to the unmodified Claude Code binary with their own Claude subscription"，但 Agent SDK 文档写明"Unless previously approved, Anthropic does not allow third party developers to offer claude.ai login or rate limits for their products, including agents built on the Claude Agent SDK"。我们当前（mvp §11）用 Agent SDK 驱动用户已登录的 `claude`，属于该灰区。要求：
+Anthropic 的[合规说明](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use)允许用户在原版 Claude Code 中登录自己的订阅，[Agent SDK 文档](https://code.claude.com/docs/en/agent-sdk/overview#get-started)对第三方产品提供 Claude.ai 登录或订阅额度另有批准要求。QingCode 参考 [Paseo 的自托管接入方式](https://paseo.sh/docs/supported-providers/claude-code)，为公开发行保留以下使用范围：
 
-1. 现阶段仅限**用户本人**在**自己的机器/自己的服务器**上使用自己的账号；手机网关只服务同一用户的设备（配对 token 不可转给他人）。
-2. 设置中提供并推荐"使用 API key / Bedrock / Vertex / Foundry"路径（由用户在 `claude` 自身配置，QingCode 不保存）。
-3. 对外发布或商业化前，必须取得 Anthropic 书面确认，否则 Claude 默认只开放 API key 路径。此条为发版闸门。
+1. 用户本人在自己管理的目标机安装并登录原版 Claude Code。QingCode 通过官方 Agent SDK 调用该程序，认证和模型请求由官方程序处理。手机网关仅服务同一用户的设备（配对 token 不可转给他人）。
+2. QingCode 不提供 Claude.ai 登录，不接管 Agent 凭据、订阅、额度或计费。用户可在 Claude 自身配置 API Key、Bedrock、Vertex 或 Foundry。
+3. README 和发行说明应准确说明以上范围及第三方客户端身份。扩展为托管推理、替他人调用或提供内置订阅登录时，须另行核对服务商条款并取得所需许可。
 
 ## 4. 用量、限额与并发
 
@@ -143,7 +143,7 @@ Claude 订阅登录的灰区说明：Anthropic 允许"end user signing in to the
 | 额度来源 `account/rateLimits/read`、`rate_limit_event` | 合规 |
 | 手机端 Codex 总用量来源 `account/usage/read`（稳定面，用户打开详情时读取，60 秒节流） | 合规 |
 | 界面无 "Claude Code" 品牌字样 | 合规 |
-| Claude 走订阅登录 + Agent SDK | **灰区**，按 §3.3 闸门处理 |
+| Claude 走官方 CLI 登录 + Agent SDK | 按 §3.3 自托管发行条件核对 |
 | 手机网关可被他人配对使用 | 需在配对流程与文案中限定为本人设备（R6） |
 
 ## 10. 官方依据
