@@ -24,7 +24,10 @@
 
   .qn-user-skill,
   .qn-composer-skill-reference {
-    background: color-mix(in srgb, var(--color-qn-text) 16%, var(--color-qn-composer));
+    --qn-skill-background: color-mix(in srgb, var(--color-qn-text) 16%, var(--color-qn-composer));
+    background: var(--qn-skill-background);
+    /* 扩大底色的绘制范围，保留输入框镜像与原生光标的对齐。 */
+    box-shadow: 0 0 0 1.5px var(--qn-skill-background);
   }
 
   /* 组字时底层输入框绘制原文，只在未编辑的标签上覆盖同宽字形。 */
