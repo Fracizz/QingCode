@@ -3,6 +3,7 @@
  * 纯逻辑：严格 LF 分帧与记录分类；IO：spawn / stdin / stdout / stderr / 退出清理。
  */
 import { spawn } from 'node:child_process'
+import { forceAgentProcess } from '../forceAgentProcess'
 import { redact } from '../log'
 import { isPiDialogRequest } from './extensionUi'
 import type { PiCommand } from './resolve'
@@ -59,7 +60,7 @@ export interface PiProcessLike {
   stderr: { on(event: 'data', cb: (chunk: Buffer | string) => void): void } | null
   on(event: 'error', cb: (err: Error) => void): void
   on(event: 'exit', cb: (code: number | null, signal: NodeJS.Signals | null) => void): void
-  kill(): void
+  kill(signal?: NodeJS.Signals): void
   readonly pid?: number
 }
 
@@ -124,11 +125,11 @@ export class PiRpcProcess {
   }
 
   get pid(): number | undefined {
-    return this.child?.pid
+    return this.closed ? undefined : this.child?.pid
   }
 
   start(): void {
-    if (this.child || this.closed) return
+    if (this.child || this.closed || this.exited) return
     const spawnProcess = this.options.spawnProcess ?? defaultSpawn
     const child = spawnProcess({
       command: this.options.command.command,
@@ -143,6 +144,7 @@ export class PiRpcProcess {
     child.stderr?.on('data', (chunk) => this.onStderr(toText(chunk)))
     child.on('error', (err) => {
       this.options.log(`pi RPC 启动失败: ${redact(err.message)}`) // i18n-ignore: 仅进日志
+      if (child.pid === undefined) this.handleExit(null, null)
     })
     child.on('exit', (code, signal) => this.handleExit(code, signal))
   }
@@ -213,9 +215,8 @@ export class PiRpcProcess {
     if (this.closed) return
     this.closed = true
     const child = this.child
-    // 预期关闭：置空后 exit 回调里的会话状态不会误判为崩溃。
-    this.child = null
     this.rejectPending(new Error('pi RPC 已关闭'))
+    if (!child) return
     try {
       child?.stdin?.end()
     } catch {
@@ -223,12 +224,20 @@ export class PiRpcProcess {
     }
     const timer = setTimeout(() => {
       try {
-        child?.kill()
+        if (!this.exited) child.kill()
       } catch {
         // 同上。
       }
     }, 1_000)
     timer.unref?.()
+  }
+
+  async forceClose(): Promise<void> {
+    this.closed = true
+    this.rejectPending(new Error('pi RPC 已关闭'))
+    const child = this.child
+    if (!child || this.exited) return
+    await forceAgentProcess(child, (onExit) => this.onExit(onExit), 'pi 尚未退出，请稍后重试')
   }
 
   private write(record: RpcRecord): void {
@@ -242,6 +251,7 @@ export class PiRpcProcess {
   }
 
   private onStdout(chunk: string): void {
+    if (this.closed) return
     this.stdoutRemainder += chunk
     if (this.stdoutRemainder.length > MAX_LINE_BYTES) {
       this.stdoutRemainder = ''

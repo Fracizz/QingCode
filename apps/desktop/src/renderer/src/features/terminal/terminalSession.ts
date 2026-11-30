@@ -7,6 +7,7 @@ import type { TermDataEvt, TermErrorEvt, TermExitEvt, TermExitInfo, TermInfo, Te
 import { t, translateMessage } from '@qn/codex-client'
 import { SerializeAddon } from '../../../../../../../vendor/xterm-addon-serialize/serialize.mjs'
 import { DEFAULT_FONT_SIZES } from '../../../../shared/fontSizes'
+import { fontFamilyStack } from '../../../../shared/fontFamilies'
 import { copyText } from '../../lib/clipboard'
 import { friendlyError } from '../../lib/errors'
 import { THEME_CHANGE_EVENT } from '../../lib/theme'
@@ -60,6 +61,7 @@ export function initialTerminalStatus(info: TermInfo): TerminalStatus {
 const MAX_INPUT_BYTES = 1024 * 1024
 const MAX_SNAPSHOT_BYTES = 512 * 1024
 const SNAPSHOT_INTERVAL_MS = 500
+const DEFAULT_TERMINAL_FONT = '"Cascadia Mono", Consolas, "Courier New", monospace'
 const encoder = new TextEncoder()
 const rawBytes = (data: string): Uint8Array => Uint8Array.from(data, (character) => character.charCodeAt(0))
 
@@ -101,7 +103,7 @@ export function mountTerminalSession(
     cursorBlink: true,
     disableStdin: true,
     allowProposedApi: true,
-    fontFamily: '"Cascadia Mono", Consolas, "Courier New", monospace',
+    fontFamily: DEFAULT_TERMINAL_FONT,
     fontSize: DEFAULT_FONT_SIZES.terminalFontSize,
     scrollback: 3000,
     theme: terminalTheme(host),
@@ -372,8 +374,9 @@ export function mountTerminalSession(
   observer.observe(host)
 
   return {
-    setFontSize(fontSize: number) {
+    setFont(fontSize: number, fontFamily: string) {
       terminal.options.fontSize = fontSize
+      terminal.options.fontFamily = fontFamilyStack(fontFamily, DEFAULT_TERMINAL_FONT)
       scheduleFit()
     },
     setReady(next: boolean) {

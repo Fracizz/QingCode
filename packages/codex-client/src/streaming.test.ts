@@ -52,4 +52,21 @@ describe('createDeltaBuffer', () => {
     buffer.flushAll()
     expect(applied).toHaveLength(2)
   })
+
+  it('只合并同一条目的相邻纯追加增量', () => {
+    const applied: unknown[] = []
+    const buffer = createDeltaBuffer((_, list) => applied.push(...list))
+    const push = (itemId: string, delta: string) =>
+      buffer.push('session', { method: 'item/agentMessage/delta', params: { threadId: 't', turnId: 'r', itemId, delta } })
+    push('a', 'one')
+    push('a', ' two')
+    push('b', 'other')
+    push('a', ' again')
+    buffer.flushAll()
+    expect(applied).toMatchObject([
+      { params: { itemId: 'a', delta: 'one two' } },
+      { params: { itemId: 'b', delta: 'other' } },
+      { params: { itemId: 'a', delta: ' again' } },
+    ])
+  })
 })

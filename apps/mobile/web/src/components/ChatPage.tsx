@@ -1,6 +1,6 @@
 import { ArrowDown, Bot, ChevronDown, Copy, Ellipsis, FolderOpen, ListChecks, MessageCirclePlus, Plug } from 'lucide-react'
-import { AGENT_CAPABILITIES, availablePromptSuggestion, branchPoint, canReviseMessage, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, interruptTurnIdOf, latestStoppedEntryKey, mergeSlashCommands, readConversationDirectory, readConversationMarkdown, resolveAccessMode, sessionAccessOptions, sessionStatus, sessionStatusLabels, revisionNote, turnOpeningMessages, turnSteerBlock, type ChatCommandId, type ItemView, type UserInput, t, translateMessage } from '@qn/codex-client'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
+import { AGENT_CAPABILITIES, availablePromptSuggestion, branchPoint, canReviseMessage, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, interruptTurnIdOf, latestStoppedEntryKey, mergeSlashCommands, readConversationDirectory, readConversationMarkdown, resolveAccessMode, sessionAccessOptions, sessionStatus, sessionStatusLabels, revisionNote, turnOpeningMessages, turnSteerBlock, type ChatCommandId, type ItemView, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties } from 'react'
 import { agentLabel, agentPlaceholder, sessionKey } from '../agents'
 import { readChatFont } from '../chatFont'
 import { dismissToast, toast } from '../toast'
@@ -31,6 +31,7 @@ import { Badge, Button, Dialog, Empty, Header, Note, SheetAction } from './ui'
 import { useChatScroll } from './useChatScroll'
 
 const NO_ITEMS: ItemView[] = []
+const NO_TURN_OPENERS = new Map<string, string>()
 // 手机版不提供 Git 差异，/diff 不出现在命令列表里，输入后按普通文本发送。
 const MOBILE_HIDDEN_COMMANDS: readonly ChatCommandId[] = ['diff']
 const WIDE_CHAT = '(min-width: 900px)'
@@ -69,6 +70,13 @@ export function ChatPage() {
   )
 }
 
+function ChatComposer(props: Omit<ComponentProps<typeof Composer>, 'text' | 'images' | 'annotations'>) {
+  const text = useApp((state) => state.draftText)
+  const images = useApp((state) => state.draftImages)
+  const annotations = useApp((state) => state.annotations)
+  return <Composer {...props} text={text} images={images} annotations={annotations} />
+}
+
 function ChatConversation({ wide, drawerOpen, switchSession }: {
   wide: boolean
   drawerOpen: boolean
@@ -105,9 +113,6 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const threads = useApp((s) => s.threads)
   const preferences = useWorkspacePreferences()
   const sending = useApp((s) => s.sending)
-  const annotations = useApp((s) => s.annotations)
-  const draftText = useApp((s) => s.draftText)
-  const draftImages = useApp((s) => s.draftImages)
   const setDraftText = useApp((s) => s.setDraftText)
   const eventsConnected = useApp((s) => s.eventsConnected)
   const needsRepair = useApp((s) => (activeId ? s.needsRepair[activeId] : undefined))
@@ -169,13 +174,22 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const turnBusy = running || sending || approvals.length > 0 || queuedCount > 0
   const canContinue = interrupted && !!activeId && eventsConnected && session?.opened === true
     && !session.linkInterrupted && !compacting && !turnBusy
-  const timeline = useMemo(() => chatTimeline(withoutErrorEcho(items, view?.error, running), view?.turns, running, activeItemIds),
-    [items, view?.error, view?.turns, running, activeItemIds])
+  const previousTimeline = useRef<{ items: ItemView[]; turns: ThreadView['turns']; running: boolean; entries: ReturnType<typeof chatTimeline> }>(undefined)
+  const timeline = useMemo(() => {
+    const previous = previousTimeline.current
+    const tail = running && previous?.running && previous.turns === view?.turns ? changedStreamingReply(items, previous.items) : undefined
+    const last = previous?.entries.at(-1)
+    const entries = tail && last?.kind === 'visible' && last.block.kind === 'item' && last.key === tail.id
+      ? [...previous!.entries.slice(0, -1), { ...last, block: { kind: 'item' as const, item: tail } }]
+      : chatTimeline(withoutErrorEcho(items, view?.error, running), view?.turns, running, activeItemIds)
+    previousTimeline.current = { items, turns: view?.turns, running, entries }
+    return entries
+  }, [items, view?.error, view?.turns, running, activeItemIds])
   const currentStopKey = interrupted ? latestStoppedEntryKey(timeline, view?.turns) : undefined
   const pendingSteerCount = useApp((state) => selectedPendingSteers(state)?.length ?? 0)
   const loadEarlierHistory = useApp((s) => s.loadEarlierHistory)
-  const { scrollRef, contentRef, firstVisible, historyLoading, historyError, awayFromBottom, enterFrom,
-    updateScroll, showEarlier, jumpToLatest } = useChatScroll({
+  const { scrollRef, contentRef, firstVisible, lastVisible, historyLoading, historyError, awayFromBottom, enterFrom,
+    updateScroll, showEarlier, showNewer, jumpToLatest } = useChatScroll({
     chatKey, timeline, historyCursor: view?.historyCursor, approvalCount: approvals.length,
     progress, interrupted, turnError, pendingSteerCount, loadEarlierHistory,
   })
@@ -241,7 +255,14 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
 
   // 编辑并重发与电脑版同一套规则：能回退的原地改写，只能分支的从上一轮分出新会话；运行中不能改。
   const revisionCaps = AGENT_CAPABILITIES[selectedAgent]
-  const turnOpeners = useMemo(() => turnOpeningMessages(view), [view?.items, view?.turns])
+  const turnByItem = useMemo(() => {
+    const ids = new Map<string, string>()
+    for (const turn of view?.turns ?? []) {
+      for (const itemId of turn.itemIds) if (!ids.has(itemId)) ids.set(itemId, turn.id)
+    }
+    return ids
+  }, [view?.turns])
+  const turnOpeners = useMemo(() => running ? NO_TURN_OPENERS : turnOpeningMessages(view), [running, view?.items, view?.turns])
   // 整个会话的第一条消息分支重发时开新会话，说明文字不同。
   const startingMessage = useMemo(() => {
     const first = turnOpeners.keys().next().value
@@ -374,10 +395,10 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   }
 
   function forkAction(itemId: string) {
-    const turn = view?.turns?.find((candidate) => candidate.itemIds.includes(itemId))
+    const turnId = turnByItem.get(itemId)
     // 进行中的一轮还没有完整回复，不能作为分叉点。
-    if (!selectedThreadId || !turn || turn.id === view?.activeTurnId) return undefined
-    return () => void forkFromTurn(turn.id)
+    if (!selectedThreadId || !turnId || turnId === view?.activeTurnId) return undefined
+    return () => void forkFromTurn(turnId)
   }
 
   async function forkFromTurn(turnId: string) {
@@ -490,13 +511,16 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
                 </Button>
               )}
               {historyError && <Note message={historyError} tone="error" />}
-              <ChatTranscript chatKey={chatKey} timeline={timeline} firstVisible={firstVisible} enterFrom={enterFrom}
+              <ChatTranscript chatKey={chatKey} timeline={timeline} firstVisible={firstVisible} lastVisible={lastVisible} enterFrom={enterFrom}
                 view={view} items={items} selectedAgent={selectedAgent} activeItemIds={activeItemIds} fileActions={fileActions}
                 currentStopKey={currentStopKey} canContinue={canContinue} continueTurn={continueTurn}
                 running={running} interrupted={interrupted} progress={progress} turnError={turnError}
                 eventsConnected={eventsConnected} replyOffline={!eventsConnected || !session?.opened || !!session.linkInterrupted || sending}
                 approvalsRef={approvalsRef} onQuote={(text) => setQuote({ key: chatKey, text })}
                 revisionFor={revisionFor} forkAction={forkAction} />
+              {lastVisible < timeline.length && (
+                <Button variant="ghost" className="mx-auto flex" onClick={showNewer}>{t('查看较新消息')}</Button>
+              )}
             </div>
           </div>
           {/* 右上角保留子代理记录入口，也会提示任务清单与后台任务。 */}
@@ -524,12 +548,10 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
           )}
         </div>
         <QueuedMessages key={`queue:${chatKey}`} running={running} canSteer={canSteer} />
-        <Composer
+        <ChatComposer
           key={chatKey}
           promptSuggestion={availablePromptSuggestion(view, eventsConnected, queuedCount > 0, approvals.length > 0)}
           draftKey={chatKey}
-          text={draftText}
-          images={draftImages}
           onChangeText={setDraftText}
           onSend={async (text, images, mode) => {
             const sent = await send(text, images, false, mode)
@@ -544,7 +566,6 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
           disabled={!selectedTargetId}
           imageUnavailable={imageUnavailable}
           project={project}
-          annotations={annotations}
           onUpdateAnnotation={updateAnnotation}
           onRemoveAnnotation={removeAnnotation}
           quoteDraft={quote?.key === chatKey ? quote.text : null}

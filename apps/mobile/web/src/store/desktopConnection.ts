@@ -114,6 +114,7 @@ type DesktopConnectionContext = Pick<StoreApi<AppState>, 'getState' | 'setState'
   pauseQueues: (scope: string[], message: string) => void
   discardDesktopQueue: (id: string) => void
   handOffQueues: () => void
+  flushDrafts: () => void
   takeBackQueues: () => Promise<void>
   pendingQueueAddresses: (id: string) => SendAddress[]
   flushQueue: (address: SendAddress) => Promise<void>
@@ -126,7 +127,7 @@ export function createDesktopConnection({
   getState: get, setState: set, subscribe, navigationEpoch, beginNavigation, noImages, queueStorageWrite, hydrate,
   savedChat, modelPrefs, saveSavedChats, clearSavedChat, clearDesktopAccessPrefs, clearArchivedThreads,
   removeSavedDesktopState, resetSessions, invalidateViewer, invalidateThreadRefresh, reconcileSelectedRunning,
-  isArchived, targetAgents, pauseQueues, discardDesktopQueue, handOffQueues, takeBackQueues, pendingQueueAddresses, flushQueue, detachQuota,
+  isArchived, targetAgents, pauseQueues, discardDesktopQueue, handOffQueues, flushDrafts, takeBackQueues, pendingQueueAddresses, flushQueue, detachQuota,
   restoreQuotaReadings, removeQuotaReadings,
 }: DesktopConnectionContext) {
   let desktopEpoch = 0
@@ -282,6 +283,7 @@ export function createDesktopConnection({
       const onPause = () => {
         appPaused = true
         markHidden()
+        flushDrafts()
         handOffQueues()
       }
       if (typeof window !== 'undefined') {
@@ -329,7 +331,10 @@ export function createDesktopConnection({
         },
         onClose: () => {
           eventStreamEpoch += 1
-          for (const session of Object.values(get().sessions)) detachQuota(session.key)
+          for (const session of Object.values(get().sessions)) {
+            detachQuota(session.key)
+            if (session.opened) session.transport.beginReplay(true)
+          }
           set({ eventsConnected: false })
         },
         onUnavailable: () => set({ eventsError: EVENTS_UNAVAILABLE_MESSAGE }),
@@ -344,6 +349,7 @@ export function createDesktopConnection({
           controller?.setForeground(foreground)
           if (!foreground) {
             markHidden()
+            flushDrafts()
             handOffQueues()
             return
           }

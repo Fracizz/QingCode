@@ -39,6 +39,7 @@ export const useCodex = create<CodexState>((set, get) => {
     onNotification: onSessionNotification,
     expireSides: (targetId, agent) => expireSides(targetId, agent),
     flushPending: (chat) => flushPending(chat),
+    pausePending: (chat, message) => sending.pausePending(chat, message),
     archiveInactiveLocalThreads: (days, isCurrent) => archiveInactiveLocalThreads(days, isCurrent),
   })
   const { patchSession, ensureOpen, defaultFor, configDirFor, probeAgents, interruptFor, requireThreadSession, withSession, init } = sessions

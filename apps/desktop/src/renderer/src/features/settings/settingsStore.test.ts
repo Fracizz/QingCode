@@ -60,7 +60,7 @@ afterEach(() => {
 describe('settingsStore', () => {
   it('load 读取设置与应用信息，并写入密度 token 钩子', async () => {
     stored = mergeAppSettings(stored, {
-      general: { density: 'compact', chatFontSize: 18, sidebarFontSize: 17, projectFontSize: 20, sessionFontSize: 22 },
+      general: { density: 'compact', chatFontSize: 18, sidebarFontSize: 17, projectFontSize: 20, sessionFontSize: 22, chatFontFamily: 'Noto Sans CJK SC' },
     })
     await useSettings.getState().load()
     const state = useSettings.getState()
@@ -71,6 +71,7 @@ describe('settingsStore', () => {
     expect(setAttribute).toHaveBeenCalledWith('data-density', 'compact')
     expect(setAttribute).toHaveBeenCalledWith('data-theme', 'dark')
     expect(setProperty).toHaveBeenCalledWith('--qn-chat-font-size', '18px')
+    expect(setProperty).toHaveBeenCalledWith('--qn-chat-font-family', '"Noto Sans CJK SC", var(--qn-ui-font-family)')
     expect(setProperty).toHaveBeenCalledWith('--qn-sidebar-font-size', '17px')
     expect(setProperty).toHaveBeenCalledWith('--qn-project-font-size', '20px')
     expect(setProperty).toHaveBeenCalledWith('--qn-session-font-size', '22px')
@@ -120,6 +121,19 @@ describe('settingsStore', () => {
     expect(useSettings.getState().error).toBeNull()
   })
 
+  it('界面字号立即生效并保存，输入框仍沿用自己的字号', async () => {
+    const { update, load } = useSettings.getState()
+    const pending = update({ general: { uiFontSize: 13 } })
+    expect(setProperty).toHaveBeenCalledWith('--qn-ui-font-size', '13px')
+    expect(setProperty).toHaveBeenCalledWith('--qn-composer-font-size', `${DEFAULT_FONT_SIZES.composerFontSize}px`)
+    await pending
+    expect(stored.general.uiFontSize).toBe(13)
+
+    setProperty.mockClear()
+    await load()
+    expect(setProperty).toHaveBeenCalledWith('--qn-ui-font-size', '13px')
+  })
+
   it('保存失败回滚到更新前的设置', async () => {
     callMock.mockImplementation(async (method: string) => {
       if (method === 'settings.get') return stored
@@ -128,10 +142,11 @@ describe('settingsStore', () => {
       throw new Error(`未知方法 ${method}`)
     })
     const update = useSettings.getState().update({
-      general: { density: 'compact', theme: 'light', editorFontSize: 16, sessionFontSize: 24 },
+      general: { density: 'compact', theme: 'light', editorFontSize: 16, sessionFontSize: 24, editorFontFamily: 'JetBrains Mono' },
       defaultAgents: { local: 'pi' },
     })
     expect(setProperty).toHaveBeenCalledWith('--qn-editor-font-size', '16px')
+    expect(setProperty).toHaveBeenCalledWith('--qn-editor-font-family', '"JetBrains Mono", var(--font-mono)')
     expect(setProperty).toHaveBeenCalledWith('--qn-session-font-size', '24px')
     expect(setAttribute).toHaveBeenLastCalledWith('data-theme', 'light')
     setProperty.mockClear()
@@ -144,6 +159,7 @@ describe('settingsStore', () => {
       ['data-theme', 'dark'],
     ])
     expect(setProperty).toHaveBeenCalledWith('--qn-editor-font-size', `${DEFAULT_FONT_SIZES.editorFontSize}px`)
+    expect(setProperty).toHaveBeenCalledWith('--qn-editor-font-family', 'var(--font-mono)')
     expect(setProperty).toHaveBeenCalledWith('--qn-session-font-size', `${DEFAULT_FONT_SIZES.sessionFontSize}px`)
   })
 

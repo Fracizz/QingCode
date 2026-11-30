@@ -19,6 +19,16 @@ type TimelineEntry = MessageEntry | StoppedTurnEntry
 
 export type FlowEntry = MessageEntry | { kind: 'tools'; key: string; items: ItemView[] }
 
+/** 只有最新一条正在输出的正文变化时，已完成轮次和工具分组可原样复用。 */
+export function changedStreamingReply(items: readonly ItemView[], previous: readonly ItemView[]) {
+  const last = items.at(-1)
+  const before = previous.at(-1)
+  if (items.length !== previous.length || last?.kind !== 'agent' || before?.kind !== 'agent' || last.id !== before.id ||
+      !last.streaming || !before.streaming || last.asyncQuestions !== before.asyncQuestions) return
+  for (let index = 0; index < items.length - 1; index++) if (items[index] !== previous[index]) return
+  return last
+}
+
 export type TurnEntry =
   | FlowEntry
   | StoppedTurnEntry

@@ -7,6 +7,7 @@ import {
 import { canContinueQueued, isPendingBranch, replacePendingText } from './pendingQueue'
 import { friendlyError } from '../lib/errors'
 import { agentLabel, sessionKey } from '../lib/agents'
+import { toTimestamp } from '../lib/threads'
 import { agentPrefs } from '../features/settings/settingsModel'
 import { useSettings } from '../features/settings/settingsStore'
 import { useRateLimits } from './rateLimits'
@@ -384,6 +385,7 @@ export function createCodexSending({ get, set }: CodexStore, {
               title: trimmed.split('\n')[0]?.trim() || t('未命名对话'),
               preview: trimmed,
               cwd: created.thread.cwd || context.currentCwd || '',
+              createdAt: toTimestamp(created.thread.createdAt) || undefined,
               updatedAt: Date.now(),
               agent,
             })
@@ -678,6 +680,7 @@ export function createCodexSending({ get, set }: CodexStore, {
             title: thread.name || pendingUser.text.split('\n')[0]?.trim() || t('未命名对话'),
             preview: thread.preview || pendingUser.text,
             cwd: thread.cwd || cwd || '',
+            createdAt: toTimestamp(thread.createdAt) || undefined,
             updatedAt: Date.now(),
             agent: chat.agent,
           })

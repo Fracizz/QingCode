@@ -52,6 +52,7 @@ import {
   finite,
   isRecord,
   itemCompleted,
+  nowSeconds,
   scalarText,
   userMessageContentItem,
   type Json,
@@ -66,6 +67,7 @@ import { buildClaudeThread } from './thread'
 export interface QueryLike extends AsyncIterable<unknown> {
   interrupt(): Promise<unknown>
   close(): void
+  return?(value: undefined): Promise<unknown>
   // 以下为流式输入模式下的控制接口；测试替身可以不实现。
   supportedModels?(): Promise<unknown[]>
   supportedCommands?(): Promise<unknown[]>
@@ -305,6 +307,14 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     this.scopes.clear()
   }
 
+  protected override async stopAgentForRestart(): Promise<void> {
+    const queries = [...this.scopes.values()].flatMap((scope) =>
+      [...scope.sessions.values()].flatMap(({ query }) => query ? [query] : []))
+    this.closeAgent()
+    // SDK 的迭代器清理会等待 CLI 子进程退出。
+    await Promise.all(queries.map((query) => query.return?.(undefined)))
+  }
+
   private currentScope(): ClaudeScope {
     const directory = (this.configDir ?? process.env.CLAUDE_CONFIG_DIR) || undefined
     return this.scopeFor(directory)
@@ -416,7 +426,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
         const id = randomUUID()
         const ephemeral = params.ephemeral === true
         const settings = parseOverrides(params, NO_OVERRIDES)
-        const meta: SessionMeta = { id, cwd: cwd || process.cwd(), preview: '', ephemeral }
+        const meta: SessionMeta = { id, cwd: cwd || process.cwd(), preview: '', ephemeral, createdAt: nowSeconds() }
         const thread = buildClaudeThread(meta, [], threadModelConfig(settings))
         scope.sessions.set(id, makeSession(scope, meta, false, settings))
         scope.metas.set(id, meta)
@@ -716,7 +726,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       if (!boundary) throw new AgentRpcError(-32602, '在 Claude 历史中找不到所选轮次')
     }
     const { sessionId } = await reader.forkSession(threadId, { dir, upToMessageId: boundary })
-    const meta: SessionMeta = { id: sessionId, cwd: dir, preview: source.meta.preview }
+    const meta: SessionMeta = { id: sessionId, cwd: dir, preview: source.meta.preview, createdAt: nowSeconds() }
     const settings = source.settings
     const branch = makeSession(scope, meta, true, settings)
     branch.steerHistory = new Map(source.steerHistory)
@@ -831,6 +841,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
   }
 
   private ensureQuery(session: BridgeSession, settings: ClaudeSettings, permissionMode: PermissionMode): void {
+    if (this.isClosed) throw new AgentHostError('agent_unavailable', 'Agent 已退出')
     if (session.query && session.input) return
     const deps = this.requireDeps()
     const input = new AsyncQueue<SDKUserMessage>()

@@ -1,11 +1,16 @@
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
-import { t } from '@qn/codex-client'
+import { t, type ItemView } from '@qn/codex-client'
 import { splitUserText } from '../lib/attachments'
 import { isAtBottom } from '../lib/diff'
 import type { TurnEntry } from '../lib/turnGroups'
 import { Tip } from './primitives'
 
 type TurnLink = { id: string; index: number; prompt: string; reply?: string }
+const MAX_BUTTONS = 32
+const OVERSCAN = 8
+const ROW_HEIGHT_REM = 1.25
+const replyExcerpts = new WeakMap<ItemView, string>()
+const prompts = new WeakMap<ItemView, { text: string; files: ReturnType<typeof splitUserText>['files']; skills: string[] }>()
 
 const excerpt = (text: string, limit: number) => {
   const compact = text.trim().replace(/\s+/g, ' ')
@@ -18,8 +23,14 @@ function turnLinks(flow: TurnEntry[]): TurnLink[] {
     if (entry.kind !== 'item') return
     const { item } = entry
     if (item.kind === 'user') {
-      const { text, files, skills } = splitUserText(item.text, item.skills)
-      const prompt = excerpt(text, 180) || [
+      let parts = prompts.get(item)
+      if (!parts) {
+        const { text, files, skills } = splitUserText(item.text, item.skills)
+        parts = { text: excerpt(text, 180), files, skills }
+        prompts.set(item, parts)
+      }
+      const { text, files, skills } = parts
+      const prompt = text || [
         item.images?.length ? t('图片') : '',
         item.files?.length || files.length ? t('附件') : '',
         ...skills.map((name) => '/' + name),
@@ -27,7 +38,8 @@ function turnLinks(flow: TurnEntry[]): TurnLink[] {
       links.push({ id: entry.key, index, prompt })
     } else if (item.kind === 'agent') {
       const link = links.at(-1)
-      const reply = excerpt(item.text, 320)
+      const reply = replyExcerpts.get(item) ?? excerpt(item.text, 320)
+      if (!item.streaming) replyExcerpts.set(item, reply)
       if (link && reply) link.reply = reply
     }
   })
@@ -47,11 +59,33 @@ export function TurnNavigation({
   const railRef = useRef<HTMLElement>(null)
   const [activeId, setActiveId] = useState<string>()
   const [focusedId, setFocusedId] = useState<string>()
+  const [windowStart, setWindowStart] = useState(() => Math.max(0, links.length - MAX_BUTTONS))
+  const pendingFocus = useRef<number | null>(null)
   const lastId = links.at(-1)?.id
   // 本地分页可以从一轮的中间开始；用户消息尚未挂载时仍能标出当前轮。
   const leadingId = (links.findLast(({ index }) => index < firstVisible) ?? links[0])?.id
-  const currentId = links.some(({ id }) => id === activeId) ? activeId : lastId
-  const tabId = links.some(({ id }) => id === focusedId) ? focusedId : currentId
+  const activeIndex = links.findIndex(({ id }) => id === activeId)
+  const currentIndex = activeIndex < 0 ? links.length - 1 : activeIndex
+  const currentId = links[currentIndex]?.id
+  const first = Math.min(windowStart, Math.max(0, links.length - MAX_BUTTONS))
+  const end = Math.min(links.length, first + MAX_BUTTONS)
+  const visible = links.slice(first, end)
+  const tabId = visible.find(({ id }) => id === focusedId)?.id ??
+    visible.find(({ id }) => id === currentId)?.id ?? visible[0]?.id
+
+  function updateWindow(rail: HTMLElement) {
+    const height = rail.querySelector('button')?.offsetHeight || 20
+    setWindowStart(Math.max(0, Math.floor(rail.scrollTop / height) - OVERSCAN))
+  }
+
+  function revealButton(rail: HTMLElement, position: number) {
+    const height = rail.querySelector('button')?.offsetHeight || 20
+    const top = position * height
+    const bottom = top + height
+    if (top < rail.scrollTop) rail.scrollTop = top
+    else if (bottom > rail.scrollTop + rail.clientHeight) rail.scrollTop = bottom - rail.clientHeight
+    updateWindow(rail)
+  }
 
   useLayoutEffect(() => {
     const scroll = scrollRef.current
@@ -64,12 +98,15 @@ export function TurnNavigation({
         return
       }
       const readingLine = scroll.getBoundingClientRect().top + Math.min(24, scroll.clientHeight / 3)
-      let current = leadingId
-      for (const anchor of content.querySelectorAll<HTMLElement>('[data-turn-anchor]')) {
-        if (anchor.getBoundingClientRect().top > readingLine) break
-        current = anchor.dataset.turnAnchor ?? current
+      const anchors = content.querySelectorAll<HTMLElement>('[data-turn-anchor]')
+      let low = 0
+      let high = anchors.length
+      while (low < high) {
+        const middle = (low + high) >>> 1
+        if (anchors[middle]!.getBoundingClientRect().top <= readingLine) low = middle + 1
+        else high = middle
       }
-      setActiveId(current)
+      setActiveId(anchors[low - 1]?.dataset.turnAnchor ?? leadingId)
     }
     update()
     scroll.addEventListener('scroll', update, { passive: true })
@@ -89,13 +126,18 @@ export function TurnNavigation({
 
   useLayoutEffect(() => {
     const rail = railRef.current
-    const button = rail?.querySelector<HTMLElement>('[aria-current="location"]')
-    if (!rail || !button || rail.querySelector(':focus-visible')) return
-    const top = button.offsetTop
-    const bottom = top + button.offsetHeight
-    if (top < rail.scrollTop) rail.scrollTop = top
-    else if (bottom > rail.scrollTop + rail.clientHeight) rail.scrollTop = bottom - rail.clientHeight
-  }, [currentId, links.length])
+    if (!rail || currentIndex < 0 || rail.contains(document.activeElement)) return
+    revealButton(rail, currentIndex)
+  }, [currentIndex, links.length])
+
+  useLayoutEffect(() => {
+    if (pendingFocus.current === null) return
+    const button = railRef.current?.querySelector<HTMLElement>(`[data-turn-position="${pendingFocus.current}"]`)
+    if (button) {
+      pendingFocus.current = null
+      button.focus({ preventScroll: true })
+    }
+  }, [first, end])
 
   const moveFocus = (event: KeyboardEvent<HTMLButtonElement>, position: number) => {
     const rail = railRef.current
@@ -118,39 +160,53 @@ export function TurnNavigation({
         return
     }
     event.preventDefault()
-    rail.querySelectorAll('button')[next]?.focus()
+    const button = rail.querySelector<HTMLElement>(`[data-turn-position="${next}"]`)
+    if (button) {
+      button.focus({ preventScroll: true })
+      revealButton(rail, next)
+    } else {
+      pendingFocus.current = next
+      revealButton(rail, next)
+    }
   }
 
   if (links.length === 0) return null
 
   return (
     <nav ref={railRef} aria-label={t('对话轮次')}
-      className="absolute left-0 top-1/2 z-10 flex max-h-[min(100%,18rem)] w-6 -translate-y-1/2 flex-col items-center overflow-y-auto overscroll-contain py-0.5 [scrollbar-width:none]"
+      className="absolute left-0 top-1/2 z-10 flex max-h-[min(100%,18rem)] w-6 -translate-y-1/2 flex-col items-center overflow-y-auto overscroll-contain py-0.5 [overflow-anchor:none] [scrollbar-width:none]"
+      onScroll={(event) => updateWindow(event.currentTarget)}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setFocusedId(undefined)
       }}
     >
-      {links.map(({ id, index, prompt, reply }, position) => (
-        <Tip key={id} side="right" className="w-72 max-w-[calc(100vw-3rem)] p-3"
-          label={<>
-            <p className="line-clamp-2 font-semibold">{prompt}</p>
-            {reply && <p className="mt-1 line-clamp-3 text-qn-muted">{reply}</p>}
-          </>}
-        >
-          <button
-            type="button"
-            aria-label={t('跳转到第 {index} 轮，{prompt}', { index: position + 1, prompt: excerpt(prompt, 64) })}
-            aria-current={id === currentId ? 'location' : undefined}
-            tabIndex={id === tabId ? 0 : -1}
-            className="group grid size-5 shrink-0 place-items-center rounded-md hover:bg-qn-hover focus-visible:outline-offset-[-2px]"
-            onClick={() => onJump(id, index)}
-            onFocus={() => setFocusedId(id)}
-            onKeyDown={(event) => moveFocus(event, position)}
+      {first > 0 && <div aria-hidden className="shrink-0" style={{ height: `${first * ROW_HEIGHT_REM}rem` }} />}
+      {visible.map(({ id, index, prompt, reply }, offset) => {
+        const position = first + offset
+        return (
+          <Tip key={id} side="right" className="w-72 max-w-[calc(100vw-3rem)] p-3"
+            label={<>
+              <p className="line-clamp-2 font-semibold">{prompt}</p>
+              {reply && <p className="mt-1 line-clamp-3 text-qn-muted">{reply}</p>}
+            </>}
           >
-            <span aria-hidden="true" className={`h-0.5 rounded-full group-hover:w-4 group-hover:bg-qn-text ${id === currentId ? 'w-4 bg-qn-text' : 'w-2.5 bg-qn-muted'}`} />
-          </button>
-        </Tip>
-      ))}
+            <button
+              type="button"
+              data-turn-position={position}
+              aria-label={t('跳转到第 {index} 轮，{prompt}', { index: position + 1, prompt: excerpt(prompt, 64) })}
+              aria-current={id === currentId ? 'location' : undefined}
+              tabIndex={id === tabId ? 0 : -1}
+              className="group grid size-5 shrink-0 place-items-center rounded-md hover:bg-qn-hover focus-visible:outline-offset-[-2px]"
+              onClick={() => onJump(id, index)}
+              onFocus={() => setFocusedId(id)}
+              onKeyDown={(event) => moveFocus(event, position)}
+            >
+              <span aria-hidden="true" className={`h-0.5 rounded-full group-hover:w-4 group-hover:bg-qn-text ${id === currentId ? 'w-4 bg-qn-text' : 'w-2.5 bg-qn-muted'}`} />
+            </button>
+          </Tip>
+        )
+      })}
+      {end < links.length && <div aria-hidden className="shrink-0" style={{ height: `${(links.length - end) * ROW_HEIGHT_REM}rem` }} />}
     </nav>
   )
 }

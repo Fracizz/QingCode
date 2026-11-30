@@ -23,7 +23,7 @@ export function ImageView({
   const src = useMemo(() => imageDataUrl(content, path), [content, path])
   if (!src) return <BinaryNotice path={path} className={className} onDownload={onDownload} />
   return (
-    <ZoomableImage src={src} alt={basename(path)} allowOriginalSize className={cn('bg-qn-code p-4', className)} />
+    <ZoomableImage src={src} alt={basename(path)} allowOriginalSize className={cn('bg-qn-code', className)} />
   )
 }
 

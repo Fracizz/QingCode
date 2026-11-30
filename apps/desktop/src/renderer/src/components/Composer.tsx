@@ -1,4 +1,4 @@
-import { useRef, type ReactNode, type RefObject } from 'react'
+import { useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react'
 import { accessOptions, resolveAccessMode, t, translateMessage } from '@qn/codex-client'
 import { ArrowUp, ImageOff, ListTodo, Paperclip, Shield, ShieldAlert, ShieldOff, X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
@@ -24,7 +24,7 @@ import { AttachmentChip } from './ComposerAttachmentChip'
 import { SlashMenu } from './ComposerSlashMenu'
 import { useComposerEditor, type AttachmentProps, type QueuedEditActions, type SlashProps } from './useComposerEditor'
 
-const TEXT_LAYOUT = 'whitespace-pre-wrap wrap-anywhere px-4 pt-3.5 text-[length:var(--qn-composer-font-size,15px)] leading-[1.7]'
+const TEXT_LAYOUT = 'whitespace-pre-wrap wrap-anywhere px-4 pt-3.5 font-(family-name:--qn-composer-font-family) text-[length:var(--qn-composer-font-size,15px)] leading-[1.7]'
 
 /**
  * 输入框底部左侧放会话设置，右侧放上下文用量、附件和发送操作。
@@ -101,6 +101,7 @@ export function Composer({
   queuedEdit?: QueuedEditActions
 }) {
   const fontSize = useSetting((settings) => settings.general.composerFontSize)
+  const fontFamily = useSetting((settings) => settings.general.composerFontFamily)
   // `@` 引用相对当前项目根；没有项目上下文时不启用。
   const targetId = useCodex((s) => s.currentTargetId)
   const fileAction = (item: Attachment) => {
@@ -121,6 +122,7 @@ export function Composer({
 
   const imagePreviewTriggers = useRef(new Map<string, HTMLButtonElement>())
   const fileRef = useRef<HTMLInputElement>(null)
+  const [sendMenuOffset, setSendMenuOffset] = useState({ side: 6, align: 0 })
   const {
     areaRef, mirrorRef, suggestionAnchorRef, pendingShortcutId, imageSupport, imageBlock, attachmentTokens,
     tokenParts, highlightTokens, imeActive, attachments, hasAttachments, active, setActive, menuOpen, mentionOpen,
@@ -129,13 +131,18 @@ export function Composer({
     activateShortcut, addFilesAtCaret, textareaHandlers, submit,
   } = useComposerEditor({
     value, onChange, onSend, agent, running, sending, compacting, compactionStarting, steerBlocked, disabled, compact,
-    targetId, root, inPlanMode: accessMode === 'plan', annotationCount, onProjectQuote, fontSize, contentWidthClassName,
+    targetId, root, inPlanMode: accessMode === 'plan', annotationCount, onProjectQuote, fontSize, fontFamily,
     attach, slash, shortcuts, promptSuggestion, suggestionBoundaryRef, queuedEdit,
   })
   // pi 原生没有审批机制，必须如实提示，不能伪造审批卡片。
   const noApprovals = agent === 'pi' || capabilities?.approvals === false
   const inheritedLabel = compact ? accessOptions[agent].find((option) => option.mode === inheritedMode)?.label : undefined
   const hasSendMenu = running && canSend && !compactionStarting
+  const alignSendMenu = (event: MouseEvent<HTMLElement>) => {
+    const button = event.currentTarget.getBoundingClientRect()
+    // 右键菜单以指针为锚点，偏移到按钮的右上角，避免点击位置改变摆放。
+    setSendMenuOffset({ side: event.clientY - button.top + 6, align: event.clientX - button.right })
+  }
   const sendButton = (
     <button
       type="button"
@@ -205,7 +212,7 @@ export function Composer({
           </div>
         )}
         {shortcuts && shortcuts.entries.length > 0 && (
-          <ComposerShortcutBar shortcuts={shortcuts.entries} disabled={!!disabled || imeActive} pendingId={pendingShortcutId}
+          <ComposerShortcutBar shortcuts={shortcuts.entries} disabled={!!disabled} pendingId={pendingShortcutId}
             actionFor={shortcutAction} onActivate={activateShortcut} />
         )}
         <div className={cn('qn-composer-surface', disabled && 'opacity-70')}>
@@ -249,6 +256,7 @@ export function Composer({
                     tabIndex={0}
                     aria-label={image ? t('预览 {name}', { name: item.name }) : `${t('打开附件')} ${item.name}`}
                     data-qn-tip={item.name}
+                    data-qn-tip-align="start"
                     data-inline-code={part}
                     aria-haspopup={image ? 'dialog' : undefined}
                     className={cn('pointer-events-auto relative z-10 underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-qn-outline-hover',
@@ -275,7 +283,7 @@ export function Composer({
               className={cn(
                 TEXT_LAYOUT,
                 'qn-scroll relative block w-full resize-none overflow-x-hidden bg-transparent outline-none placeholder:text-qn-dim',
-                'min-h-[56px] max-h-[max(56px,25cqh)]',
+                'min-h-[56px] max-h-[min(40vh,max(56px,25cqh))] [field-sizing:content]',
                 'text-qn-text',
                 highlightTokens && 'qn-composer-mirrored',
               )}
@@ -302,7 +310,7 @@ export function Composer({
               <div className="pointer-events-none absolute inset-x-4 top-3.5 flex">
                 <button type="button" onClick={acceptPromptSuggestion}
                   aria-label={t('填入建议：{text}', { text: suggestedText })}
-                  className="pointer-events-auto inline-flex min-w-0 items-center gap-2 rounded-sm text-left text-[length:var(--qn-composer-font-size,15px)] leading-[1.7] text-qn-muted hover:text-qn-text focus-visible:outline focus-visible:outline-qn-outline-hover"
+                  className="pointer-events-auto inline-flex min-w-0 items-center gap-2 rounded-sm text-left font-(family-name:--qn-composer-font-family) text-[length:var(--qn-composer-font-size,15px)] leading-[1.7] text-qn-muted hover:text-qn-text focus-visible:outline focus-visible:outline-qn-outline-hover"
                 >
                   <span className="min-w-0 truncate">{suggestedText}</span>
                   <kbd className="shrink-0 rounded-sm bg-qn-inset px-1 text-ui-xs" aria-hidden>Tab</kbd>
@@ -358,7 +366,7 @@ export function Composer({
               {trailing}
               {attach && (
                 <>
-                  <Tip label={imageSupport.allowed ? t('添加图片或文件（也可粘贴、拖入）') : t('{reason}，只能添加文件', { reason: translateMessage(imageSupport.reason ?? '') })}>
+                  <Tip align="end" label={imageSupport.allowed ? t('添加图片或文件（也可粘贴、拖入）') : t('{reason}，只能添加文件', { reason: translateMessage(imageSupport.reason ?? '') })}>
                     <IconButton label={t('添加附件')} tooltip={false} disabled={disabled} onClick={() => fileRef.current?.click()}>
                       <Paperclip size={18} strokeWidth={1.75} absoluteStrokeWidth aria-hidden />
                     </IconButton>
@@ -379,6 +387,7 @@ export function Composer({
               {running && (
                 <IconButton
                   label={t('停止运行')}
+                  tooltipAlign="end"
                   className={cn(
                     'rounded-full bg-qn-composer-stop text-qn-text',
                     'hover:bg-qn-composer-stop-hover disabled:hover:bg-qn-composer-stop',
@@ -390,15 +399,18 @@ export function Composer({
                   <span className="size-[12px] rounded-[2.5px] bg-current" aria-hidden />
                 </IconButton>
               )}
-              {!stopInPrimarySlot && <Tip label={blocked ? translateMessage(blocked) : hasSendMenu ? (
+              {!stopInPrimarySlot && <Tip align="end" label={blocked ? translateMessage(blocked) : hasSendMenu ? (
                 <>{sendHint}<br />{t('右键选择发送方式')}</>
               ) : sendHint}>
                 <span className="inline-flex">
                   {hasSendMenu ? (
                     <ContextMenu.Root>
-                      <ContextMenu.Trigger asChild>{sendButton}</ContextMenu.Trigger>
-                      <ContextMenuContent aria-label={t('发送方式')} side="top" sideOffset={20} align="end"
-                        collisionPadding={8} className="qn-chat-float">
+                      <ContextMenu.Trigger asChild onContextMenu={alignSendMenu} onPointerDown={(event) => {
+                        if (event.pointerType !== 'mouse') alignSendMenu(event)
+                      }}>{sendButton}</ContextMenu.Trigger>
+                      <ContextMenuContent aria-label={t('发送方式')} side="top" sideOffset={sendMenuOffset.side}
+                        align="end" alignOffset={sendMenuOffset.align} collisionPadding={8}
+                        className="qn-chat-float qn-scroll max-h-(--radix-context-menu-content-available-height) overflow-y-auto overscroll-contain">
                         <ContextMenuItem hint={modeText.queue.hint} onSelect={() => submit('queue')}>
                           {modeText.queue.label}
                         </ContextMenuItem>

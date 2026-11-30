@@ -121,7 +121,8 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
           type="button"
           className={triggerClass}
           aria-label={t('选择模型与推理强度')}
-          data-qn-tip={triggerLabel(selection) || undefined}
+          data-qn-tip={open ? undefined : triggerLabel(selection) || undefined}
+          data-qn-tip-align="start"
         >
           {list?.loading && models.length === 0 ? (
             <LoadingIcon size={13} />
@@ -136,7 +137,7 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
       <PopoverContent
         side="top"
         align="start"
-        className="qn-chat-float flex max-h-[var(--radix-popover-content-available-height)] w-[min(420px,calc(100vw-32px))] flex-col overflow-hidden p-0"
+        className="qn-chat-float qn-scroll flex max-h-(--radix-popover-content-available-height) w-[min(420px,calc(100vw-32px))] flex-col overflow-y-auto overscroll-contain p-0"
         onOpenAutoFocus={(event) => {
           event.preventDefault()
           searchRef.current?.focus({ preventScroll: true })
@@ -147,7 +148,7 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
           label={t('搜索模型')}
           boxed
           className="mx-3.5 my-3 shrink-0"
-          inputClassName="text-ui-md"
+          inputClassName="text-ui"
           placeholder={t('搜索模型…')}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
@@ -161,7 +162,7 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
         />
         {models.length > 0 && (
           <div className="flex shrink-0 items-center justify-between gap-2 border-b border-qn-border px-3.5 py-1.5">
-            <span className="min-w-0 truncate text-ui text-qn-muted">
+            <span className="min-w-0 truncate text-ui-sm text-qn-muted">
               {managing
                 ? t('隐藏的模型不会出现在电脑和手机的模型列表中')
                 : hiddenList?.length ? t('{count} 个模型已隐藏', { count: hiddenList.length }) : ''}
@@ -170,7 +171,7 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
               type="button"
               aria-pressed={managing}
               className={cn(
-                'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-ui outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover',
+                'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-ui-sm outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover',
                 managing ? 'bg-qn-active text-qn-text' : 'text-qn-muted hover:bg-qn-hover hover:text-qn-text',
               )}
               onClick={() => setManaging((value) => !value)}
@@ -180,7 +181,7 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
           </div>
         )}
 
-        <div className="qn-scroll min-h-0 max-h-80 space-y-1 overflow-y-auto p-1.5" role="listbox" aria-label={t('模型')}>
+        <div className="qn-scroll min-h-12 max-h-80 space-y-1 overflow-y-auto p-1.5" role="listbox" aria-label={t('模型')}>
           <ErrorNote
             message={list?.error ?? null}
             variant="compact"
@@ -212,7 +213,7 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
                 className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left outline-none hover:bg-qn-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-qn-outline-hover"
                 onClick={() => toggleHidden(model.model)}
               >
-                <span className={cn('min-w-0 flex-1 truncate text-ui-md', hidden ? 'text-qn-muted line-through' : 'font-medium text-qn-text')}>{name}</span>
+                <span className={cn('min-w-0 flex-1 truncate text-ui', hidden ? 'text-qn-muted line-through' : 'font-medium text-qn-text')}>{name}</span>
                 {hidden ? <EyeOff size={15} className="shrink-0 text-qn-muted" aria-hidden /> : <Eye size={15} className="shrink-0 text-qn-text" aria-hidden />}
               </button>
             )
@@ -227,9 +228,9 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
                 onClick={() => pick(model.model)}
               >
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-ui-md font-medium text-qn-text">{translateMessage(model.displayName)}</span>
+                  <span className="block truncate text-ui font-medium text-qn-text">{translateMessage(model.displayName)}</span>
                   {model.description && (
-                    <span className="mt-0.5 line-clamp-2 block text-ui leading-5 text-qn-muted">
+                    <span className="mt-0.5 line-clamp-2 block text-ui-sm leading-5 text-qn-muted">
                       {localizeModelDescription(model.description)}
                     </span>
                   )}
@@ -244,7 +245,7 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
           <div className="shrink-0 space-y-2 border-t border-qn-border px-3.5 py-3">
             {selection.model.efforts.length > 0 && (
               <div className="flex items-center justify-between gap-3">
-                <span className="shrink-0 text-ui text-qn-muted">{t('推理强度')}</span>
+                <span className="shrink-0 text-ui-sm text-qn-muted">{t('推理强度')}</span>
                 <div className="qn-segment flex flex-wrap justify-end gap-1" role="radiogroup" aria-label={t('推理强度')}>
                   {selection.model.efforts.map((effort) => {
                     const active = effort.value === selection.effort
@@ -254,7 +255,7 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
                         type="button"
                         role="radio"
                         aria-checked={active}
-                        className="h-8 flex-1 whitespace-nowrap px-2.5 text-ui"
+                        className="h-8 flex-1 whitespace-nowrap px-2.5 text-ui-sm"
                         onClick={() => setPrefs(agent, { effort: effort.value }, scope)}
                       >
                         {effortLabel(effort.value)}
@@ -274,13 +275,13 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
             )}
             {selection.fastTier && (
               <div className="flex items-center justify-between gap-3">
-                <span className="shrink-0 text-ui text-qn-muted">{t('速度')}</span>
+                <span className="shrink-0 text-ui-sm text-qn-muted">{t('速度')}</span>
                 <Tip label={t('优先处理请求，响应更快，额度消耗更多')}>
                 <button
                   type="button"
                   aria-pressed={selection.fast}
                   className={cn(
-                    'inline-flex h-8 items-center gap-1.5 rounded-lg border border-qn-border-strong px-3 text-ui outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover',
+                    'inline-flex h-8 items-center gap-1.5 rounded-lg border border-qn-border-strong px-3 text-ui-sm outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover',
                     selection.fast
                       ? 'bg-qn-warn/10 text-qn-warn'
                       : 'text-qn-muted hover:bg-qn-hover hover:text-qn-text',

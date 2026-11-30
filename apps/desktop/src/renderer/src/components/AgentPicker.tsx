@@ -51,7 +51,8 @@ export function AgentPicker({ targetId, agent, locked }: { targetId: string | nu
           <ChevronDown size={14} />
         </button>
       </MenuTrigger>
-      <MenuContent side="top" className="qn-chat-float w-72">
+      <MenuContent side="top" align="start"
+        className="qn-chat-float qn-scroll max-h-(--radix-dropdown-menu-content-available-height) w-72 overflow-y-auto overscroll-contain">
         <MenuLabel>{t('新对话使用的 Agent')}</MenuLabel>
         {visible.map((item) => {
           const status = statuses?.[item]

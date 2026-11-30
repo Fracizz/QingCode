@@ -27,7 +27,10 @@ it('无用量数据也能打开压缩入口，点压缩会话直接发送请求�
     await click('查看上下文，暂无上下文用量')
     expect(onCompact).not.toHaveBeenCalled()
     expect(host.querySelector('dialog')?.textContent).toContain('尚无用量数据')
-    await click('压缩对话')
+    const compact = host.querySelector('dialog button > code.qn-inline-code')
+    expect(compact?.textContent).toBe('/compact')
+    expect(compact?.parentElement?.textContent).toContain('压缩对话')
+    await act(() => compact!.closest('button')!.click())
     expect(onCompact).toHaveBeenCalledTimes(1)
     expect(host.querySelector('dialog')).toBeNull()
 

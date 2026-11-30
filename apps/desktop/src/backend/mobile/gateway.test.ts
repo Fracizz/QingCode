@@ -7,6 +7,7 @@ import { connect as connectTcp, createServer as createTcpServer, type Socket } f
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { PeerCertificate } from 'node:tls'
+import { gzipSync, gunzipSync } from 'node:zlib'
 import { remoteAgentReply } from '@qn/protocol'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { AppSettings, BackendParams } from '../../shared/backendApi'
@@ -72,6 +73,7 @@ let agentSettingsAvailable = true
 let projectTrusted = true
 let handleCodexRequest: ((params: BackendParams<'codex.send'>) => void) | undefined
 let handleProjectRead: ((params: Record<string, unknown>) => unknown) | undefined
+let handleAgentReplay: ((params: Record<string, unknown>) => unknown) | undefined
 let readPairingCode: (() => Promise<string>) | undefined
 
 function httpsOptions(
@@ -224,6 +226,9 @@ beforeAll(async () => {
   const webRoot = join(userData, 'web')
   await mkdir(webRoot)
   await writeFile(join(webRoot, 'index.html'), '<!doctype html><title>QingCode</title>')
+  await mkdir(join(webRoot, 'assets'))
+  await writeFile(join(webRoot, 'assets', 'index-example.js'), 'export const example = true')
+  await writeFile(join(webRoot, 'assets', 'index-example.js.gz'), gzipSync('export const example = true'))
   const directory = mobileDirectory(userData)
   certificate = await loadOrCreateCertificate(directory, { commonName: 'localhost' })
   const settings = new MobileSettingsStore(userData, cipher)
@@ -240,6 +245,7 @@ beforeAll(async () => {
   router.register('server.req', (params) => {
     lastServerReq = params
     if (params.method === 'fs.project.read' && handleProjectRead) return handleProjectRead(params.params as Record<string, unknown>)
+    if (params.method === 'codex.replay' && handleAgentReplay) return handleAgentReplay(params.params as Record<string, unknown>)
     if (params.method === 'term.open') return params.params
     if (params.method === 'codex.open' && params.targetId === 'ssh-93') {
       return { capabilities: { accessModes: true } }
@@ -344,6 +350,7 @@ describe('手机网关纯逻辑', () => {
       'schedule.upsert',
       'schedule.runNow',
       'agent.probe',
+      'agent.restart',
       'direct.reload',
     ]) {
       expect(checkRpcWhitelist('server.req', { targetId: 'local', method })).toMatchObject({
@@ -797,7 +804,7 @@ describe('手机网关 HTTPS 集成', () => {
     const host = { Host: 'qingcode.example.test' }
     const code = { code: PAIR_CODE, deviceName: '浏览器测试' }
     const body = { method: 'targets.list' }
-    const get = (path: string, headers = host) => requestJson(path, 'GET', undefined, undefined, headers)
+    const get = (path: string, headers: Record<string, string> = host) => requestJson(path, 'GET', undefined, undefined, headers)
     const post = (path: string, params: unknown, headers: Record<string, string>) => requestJson(path, 'POST', params, undefined, headers)
     expect((await get('/web/')).status).toBe(404)
     gateway?.setWebOrigin(origin)
@@ -806,6 +813,13 @@ describe('手机网关 HTTPS 集成', () => {
       expect(page.status).toBe(200)
       expect(page.text).toContain('<title>QingCode</title>')
       expect(page.headers['content-security-policy']).toContain("frame-ancestors 'none'")
+      const asset = '/web/assets/index-example.js'
+      const gzip = await get(asset, { ...host, 'Accept-Encoding': 'br, gzip' })
+      expect(gzip.headers).toMatchObject({ 'content-encoding': 'gzip', vary: 'Accept-Encoding' })
+      expect(gunzipSync(gzip.bytes).toString()).toBe('export const example = true')
+      const plain = await get(asset, { ...host, 'Accept-Encoding': 'gzip;q=0, *;q=1' })
+      expect(plain.headers['content-encoding']).toBeUndefined()
+      expect(plain.text).toBe('export const example = true')
       expect((await get('/web')).headers.location).toBe('/web/')
       expect((await get('/web/', { Host: 'other.example.test' })).status).toBe(404)
       expect((await get('/web/probe', { Host: 'other.example.test' })).status).toBe(404)
@@ -1352,6 +1366,54 @@ describe('手机网关 HTTPS 集成', () => {
       second.close()
     }
   }, 20_000)
+
+  it('Agent 回放只到请求设备，实时时序与游标前的审批保留', async () => {
+    const a = await deviceStore.add({ name: '重连手机', ip: '127.0.0.1', now })
+    const b = await deviceStore.add({ name: '在线手机', ip: '127.0.0.1', now })
+    const seen: GatewayEvent[] = []
+    const other: GatewayEvent[] = []
+    const accept = (log: GatewayEvent[]) => (event: GatewayEvent) => {
+      if (event.name === 'codex.recv' || event.name === 'mobile.replay.complete') log.push(event)
+      return event.name === 'target.state'
+    }
+    const first = openEventStream(a.token, accept(seen))
+    const second = openEventStream(b.token, accept(other))
+    const targetId = 'directed-replay'
+    const delta = { method: 'item/agentMessage/delta', params: { threadId: 't', turnId: 'r', itemId: 'i', delta: 'test' } }
+    const request = { id: 19, method: 'item/commandExecution/requestApproval', params: { threadId: 't' } }
+    const cursors: number[] = []
+    handleAgentReplay = (params) => {
+      cursors.push(params.sinceSeq as number)
+      if (params.sinceSeq === 2) {
+        router.emit('codex.recv', { targetId, seq: 5, msg: delta })
+        return { events: [{ seq: 3, msg: delta }], lastSeq: 4, truncated: false,
+          next: { sinceSeq: 3, throughSeq: 4 }, accessModes: true }
+      }
+      return { events: [{ seq: 4, msg: delta }, { seq: 1, msg: request }], lastSeq: 4, truncated: false, next: null, accessModes: true }
+    }
+    try {
+      await Promise.all([first.ready, second.ready])
+      const attached = await requestJson('/rpc', 'POST', { method: 'server.req', params: {
+        targetId, method: 'codex.attach', params: { sinceSeq: 2 },
+      } }, a.token)
+      expect(attached.json()).toMatchObject({ lastSeq: 4, truncated: false, isolatedReplay: true, mobileAccessModes: true })
+      router.emit('target.state', { id: targetId, state: 'ready' })
+      await Promise.all([first.event, second.event])
+      expect(cursors).toEqual([2, 3])
+      expect(seen).toMatchObject([
+        { payload: { seq: 3, replay: true } },
+        { payload: { seq: 4, replay: true } },
+        { payload: { seq: 1, replay: true, msg: request } },
+        { payload: { seq: 5 } },
+        { name: 'mobile.replay.complete' },
+      ])
+      expect(other).toMatchObject([{ payload: { seq: 5 } }])
+    } finally {
+      handleAgentReplay = undefined
+      first.close()
+      second.close()
+    }
+  })
 
   it('手机只收到自己接回的终端事件，其他设备不能接回同一终端', async () => {
     const owner = await deviceStore.add({ name: '本人手机', ip: '127.0.0.1', now })

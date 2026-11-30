@@ -18,6 +18,7 @@ type ChatTranscriptProps = {
   chatKey: string
   timeline: readonly TimelineEntry[]
   firstVisible: number
+  lastVisible: number
   enterFrom: number
   view: ThreadView | undefined
   items: ItemView[]
@@ -40,7 +41,7 @@ type ChatTranscriptProps = {
 }
 
 export function ChatTranscript({
-  chatKey, timeline, firstVisible, enterFrom, view, items, selectedAgent, activeItemIds, fileActions,
+  chatKey, timeline, firstVisible, lastVisible, enterFrom, view, items, selectedAgent, activeItemIds, fileActions,
   currentStopKey, canContinue, continueTurn, running, interrupted, progress, turnError, eventsConnected,
   replyOffline, approvalsRef, onQuote, revisionFor, forkAction,
 }: ChatTranscriptProps) {
@@ -57,7 +58,8 @@ export function ChatTranscript({
     parseAsyncQuestionReply(text)?.map(({ questionItemId }) => questionItemId) ?? [])), [queuedSends, pendingSteers])
   const streamingId = streamingReplyId(view)
   const approvals = view?.pendingApprovals ?? []
-  const visible = timeline.slice(firstVisible)
+  const active = useMemo(() => new Set(activeItemIds), [activeItemIds])
+  const visible = timeline.slice(firstVisible, lastVisible)
   const interruptedUserId = interruptedTurnUserId(view)
   const actionInMessage = !!interruptedUserId && visible.some((entry) => entry.kind === 'visible' && entry.key === interruptedUserId)
 
@@ -65,7 +67,7 @@ export function ChatTranscript({
     <FileActionsContext.Provider key={chatKey} value={fileActions}>
       {visible.map((entry, offset) => {
         const index = firstVisible + offset
-        if (entry.kind === 'work') return <WorkGroup key={entry.key} work={entry} onQuote={onQuote} />
+        if (entry.kind === 'work') return <div key={entry.key} data-chat-entry={entry.key}><WorkGroup work={entry} onQuote={onQuote} /></div>
         if (entry.kind === 'stopped') return <TurnInterrupted key={entry.key} entryKey={entry.key}
           current={entry.key === currentStopKey}
           onContinue={!actionInMessage && entry.key === currentStopKey ? continueTurn : undefined} disabled={!canContinue} />
@@ -89,13 +91,13 @@ export function ChatTranscript({
                 }} />
               : block.kind === 'item'
               ? <MessageItem item={block.item} onQuote={onQuote} agentName={agentLabel(selectedAgent)}
-                active={activeItemIds?.includes(block.item.id)}
+                active={active.has(block.item.id)}
                 showStreamingDots={block.item.id === streamingId}
                 showActions={finalReply}
                 replyTimeInSummary={previous?.kind === 'work' && previous.reply?.id === block.item.id}
                 {...(block.item.kind === 'user' ? revisionFor(block.item.id) : {})}
                 continueAction={block.item.id === interruptedUserId ? { disabled: !canContinue, onClick: () => void continueTurn() } : undefined}
-                onFork={forkAction(block.item.id)} />
+                onFork={finalReply ? forkAction(block.item.id) : undefined} />
               : <ToolGroup items={block.items} onQuote={onQuote} />}
             {trail && <ToolGroup trail items={trail} onQuote={onQuote} />}
           </div>

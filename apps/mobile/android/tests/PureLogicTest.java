@@ -1,6 +1,8 @@
 package com.qingcode.next;
 
 import java.net.URI;
+import java.io.IOException;
+import java.io.StringReader;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Set;
@@ -41,7 +43,23 @@ public final class PureLogicTest {
     verifyReleaseUrls();
     verifyLanguageRules();
     verifyScreenCorner();
+    verifyEventLines();
     System.out.println("pure logic tests passed");
+  }
+
+  private static void verifyEventLines() throws Exception {
+    String longLine = "中".repeat(8193);
+    EventLines reader = new EventLines(new StringReader("short\r\n" + longLine + "\n\nend"), longLine.length());
+    check("short".equals(reader.next()), "NDJSON CRLF");
+    check(longLine.equals(reader.next()), "NDJSON retains multi-chunk lines");
+    check("".equals(reader.next()), "NDJSON empty line");
+    check("end".equals(reader.next()) && reader.next() == null, "NDJSON final line");
+    try {
+      new EventLines(new StringReader(longLine), longLine.length() - 1).next();
+      throw new AssertionError("NDJSON must enforce the line limit");
+    } catch (IOException expected) {
+      check(expected.getMessage() != null, "NDJSON overlong line reports error");
+    }
   }
 
   private static void verifyPairingLinks() {

@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { agentInteractionFields, classifyJsonRpc, FrameError, remoteAgentReply, type JsonRpcId, type ServerMessage } from '@qn/protocol'
+import { agentInteractionFields, classifyJsonRpc, FrameError, remoteAgentReply, type AgentReplayCursor, type AgentReplayPage, type JsonRpcId, type ServerMessage } from '@qn/protocol'
 import { isRecord } from './agentV2'
 import { directAgentRequest, DIRECT_AGENT_FORBIDDEN } from './direct/agentPolicy'
 import { IdMapper } from './idMapper'
@@ -11,6 +11,7 @@ import { TurnTiming } from './turnTiming'
 import { VERSION } from './version'
 
 export interface AgentHostHub {
+  replay?: ReplayBuffer
   send(clientId: number, msg: ServerMessage): void
   broadcastRecv(seq: number, msg: Record<string, unknown>): void
   broadcastEvt(name: string, payload: Record<string, unknown>): void
@@ -40,9 +41,11 @@ export interface AgentHost {
   readonly backgroundTasks?: number
   open(options?: AgentOpenOptions): Promise<AgentOpenResult>
   attach(clientId: number, sinceSeq: number): { lastSeq: number; truncated: boolean }
+  replayPage(cursor: AgentReplayCursor): Omit<AgentReplayPage, 'accessModes'>
   handleClientMessage(clientId: number, msg: unknown, direct?: boolean): void
   detach(clientId: number): void
   status(): { running: boolean; pid?: number; activeTurns: number }
+  retire(): Promise<void>
   shutdown(): void
 }
 
@@ -104,6 +107,7 @@ export const OVERSIZE_RESPONSE = {
   message: '对话数据超过传输大小上限',
   data: 'response_too_large',
 }
+const REPLAY_PAGE_BYTES = 512 * 1024
 
 /**
  * 一个 agent 独占一套 id 映射 / 回放缓冲 / 未决请求 / turn 计数。
@@ -113,7 +117,7 @@ export abstract class JsonRpcAgentHost implements AgentHost {
   private turns = 0
   private closed = false
   private readonly ids = new IdMapper()
-  private readonly buffer = new ReplayBuffer()
+  private readonly buffer: ReplayBuffer
   private readonly pending = new PendingRequests()
   private readonly turnTiming = new TurnTiming()
   private readonly threadUsage: ThreadUsage
@@ -126,6 +130,7 @@ export abstract class JsonRpcAgentHost implements AgentHost {
     /** 给出时会话用量落盘，daemon 重启后打开历史会话仍有读数。 */
     usageStateDir?: string,
   ) {
+    this.buffer = hub.replay ?? new ReplayBuffer()
     this.threadUsage = new ThreadUsage({ stateDir: usageStateDir, agent: eventName, log: (message) => hub.log(message) })
   }
 
@@ -137,14 +142,19 @@ export abstract class JsonRpcAgentHost implements AgentHost {
     return this.turns
   }
 
+  protected get isClosed(): boolean {
+    return this.closed
+  }
+
   status(): { running: boolean; pid?: number; activeTurns: number } {
-    return { ...this.agentStatus(), activeTurns: this.turns }
+    return { ...(this.closed ? { running: false } : this.agentStatus()), activeTurns: this.turns }
   }
 
   /** 懒启动 agent，等内部 initialize 完成后返回缓存的 InitializeResponse。 */
   async open(options: AgentOpenOptions = {}): Promise<AgentOpenResult> {
-    if (this.closed) throw new Error('server 正在退出')
+    if (this.closed) throw new AgentHostError('agent_unavailable', 'Agent 已退出')
     const opened = await this.openAgent(options)
+    if (this.closed) throw new Error('Agent 已退出')
     const result: AgentOpenResult = {
       initialize: opened.initialize ?? null,
       lastSeq: this.buffer.lastSeq,
@@ -167,6 +177,32 @@ export abstract class JsonRpcAgentHost implements AgentHost {
       this.hub.send(clientId, { t: 'codex.recv', seq: request.seq, msg: request.msg })
     }
     return { lastSeq: this.buffer.lastSeq, truncated }
+  }
+
+  replayPage({ sinceSeq, throughSeq, approvalsAfter }: AgentReplayCursor): Omit<AgentReplayPage, 'accessModes'> {
+    const lastSeq = Math.min(throughSeq ?? this.lastSeq, this.lastSeq)
+    const page = approvalsAfter === undefined
+      ? this.buffer.range(sinceSeq, lastSeq, REPLAY_PAGE_BYTES)
+      : { messages: [], bytes: 0, more: false, truncated: false }
+    if (page.more) return {
+      events: page.messages, lastSeq, truncated: page.truncated,
+      next: { sinceSeq: page.messages.at(-1)!.seq, throughSeq: lastSeq },
+    }
+    const included = new Set(page.messages.map(({ seq }) => seq))
+    let bytes = page.bytes
+    let after = approvalsAfter ?? 0
+    for (const { seq, msg } of this.pending.snapshot()) {
+      if (seq <= after || seq > lastSeq || included.has(seq)) continue
+      const size = Buffer.byteLength(JSON.stringify(msg)) + 64
+      if (page.messages.length && bytes + size > REPLAY_PAGE_BYTES) return {
+        events: page.messages, lastSeq, truncated: page.truncated,
+        next: { sinceSeq, throughSeq: lastSeq, approvalsAfter: after },
+      }
+      page.messages.push({ seq, msg })
+      bytes += size
+      after = seq
+    }
+    return { events: page.messages, lastSeq, truncated: page.truncated, next: null }
   }
 
   handleClientMessage(clientId: number, msg: unknown, direct = false): void {
@@ -193,7 +229,7 @@ export abstract class JsonRpcAgentHost implements AgentHost {
         })
         return
       }
-      if (!this.agentStatus().running) {
+      if (!this.status().running) {
         this.hub.send(clientId, {
           t: 'codex.recv',
           seq: null,
@@ -207,6 +243,7 @@ export abstract class JsonRpcAgentHost implements AgentHost {
       this.sendToAgent({ ...outgoing, id: daemonId })
       return
     }
+    if (this.closed) return
     if (kind === 'notification') {
       if (direct || msg.method === 'initialized') return
       this.sendToAgent(msg)
@@ -237,6 +274,17 @@ export abstract class JsonRpcAgentHost implements AgentHost {
     this.turnTiming.clear()
     this.threadUsage.clear()
     this.closeAgent()
+  }
+
+  async retire(): Promise<void> {
+    if (!this.closed) {
+      this.emitExit({ code: null, signal: null }, true)
+      this.closed = true
+      // 客户端保留回放游标，下一实例继续使用同一套递增序号。
+      this.clearReplay()
+      this.threadUsage.clear()
+    }
+    await this.stopAgentForRestart()
   }
 
   /** 子类把 agent→client 的原始 JSON-RPC 交给这里统一分配 seq、回放与广播。 */
@@ -292,7 +340,8 @@ export abstract class JsonRpcAgentHost implements AgentHost {
   }
 
   /** 进程/SDK 退出：未完成请求全部报错，并广播退出事件。 */
-  protected emitExit(info: AgentExitInfo): void {
+  protected emitExit(info: AgentExitInfo, restarting = false): void {
+    if (this.closed) return
     this.turns = 0
     this.pending.clear()
     this.turnTiming.clearRunning()
@@ -312,6 +361,7 @@ export abstract class JsonRpcAgentHost implements AgentHost {
       agent: this.eventName,
       code: info.code ?? null,
       signal: info.signal ?? null,
+      ...(restarting ? { restarting: true } : {}),
       ...(info.message ? { message: redact(info.message) } : {}),
     })
     this.hub.log(
@@ -337,6 +387,9 @@ export abstract class JsonRpcAgentHost implements AgentHost {
   protected abstract sendToAgent(msg: Record<string, unknown>): void
   protected abstract detachAgent(clientId: number): void
   protected abstract closeAgent(): void
+  protected stopAgentForRestart(): void | Promise<void> {
+    this.closeAgent()
+  }
 }
 
 function deriveAgentVersion(initialize: unknown): string | undefined {

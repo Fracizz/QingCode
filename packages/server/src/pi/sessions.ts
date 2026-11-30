@@ -141,6 +141,30 @@ const defaultIo: SessionIo = {
   },
 }
 
+type FlatSessionHeader = {
+  stamp: string
+  mtimeMs: number
+  parsed: ParsedSessionHeader | null
+  tailTitle?: string | null
+}
+
+const flatSessionHeaders = new Map<string, FlatSessionHeader>()
+
+function flatSessionHeader(file: string): FlatSessionHeader | undefined {
+  const stat = fs.lstatSync(file)
+  if (!stat.isFile()) return
+  const stamp = `${stat.dev}:${stat.ino}:${stat.size}:${stat.ctimeMs}:${stat.mtimeMs}`
+  const previous = flatSessionHeaders.get(file)
+  const header = previous?.stamp === stamp ? previous : {
+    stamp, mtimeMs: stat.mtimeMs, parsed: parseSessionLines(defaultIo.readHead(file, HEAD_BYTES).split('\n')),
+  }
+  // 平铺目录按项目筛选时会反复经过同一批文件，复用未变化的公开会话头部。
+  flatSessionHeaders.delete(file)
+  flatSessionHeaders.set(file, header)
+  if (flatSessionHeaders.size > MAX_SESSIONS * 2) flatSessionHeaders.delete(flatSessionHeaders.keys().next().value!)
+  return header
+}
+
 /** 末尾一块里最后一次改名；没有改名记录时返回 null。 */
 function tailName(io: SessionIo, file: string): string | null {
   let tail: string
@@ -185,13 +209,18 @@ export function listPiSessions(
     for (const entry of entries) {
       if (!entry.endsWith('.jsonl')) continue
       const file = path.join(dir, entry)
-      let head: string
+      let flat: FlatSessionHeader | undefined
+      let parsed: ParsedSessionHeader | null | undefined
       try {
-        head = io.readHead(file, HEAD_BYTES)
+        if (io === defaultIo && dir === root) {
+          flat = flatSessionHeader(file)
+          parsed = flat?.parsed
+        } else {
+          parsed = parseSessionLines(io.readHead(file, HEAD_BYTES).split('\n'))
+        }
       } catch {
         continue
       }
-      const parsed = parseSessionLines(head.split('\n'))
       if (!parsed || (threadId && parsed.id !== threadId)) continue
       // 自定义 session-dir 会把文件平铺，按 header 的 cwd 过滤保证只列当前项目。
       if (cwds && !cwds.some((dir) => parsed.cwd ? sameCwd(parsed.cwd, dir) : cwds.length === 1)) continue
@@ -199,11 +228,12 @@ export function listPiSessions(
       if (!sessionCwd) continue
       let updatedAt: number | undefined
       try {
-        updatedAt = Math.floor(io.stat(file).mtimeMs / 1000)
+        updatedAt = Math.floor((flat?.mtimeMs ?? io.stat(file).mtimeMs) / 1000)
       } catch {
         updatedAt = undefined
       }
-      const name = tailName(io, file) ?? parsed.name
+      if (flat && flat.tailTitle === undefined) flat.tailTitle = tailName(io, file)
+      const name = (flat ? flat.tailTitle : tailName(io, file)) ?? parsed.name
       const meta: SessionMeta = {
         id: parsed.id,
         cwd: sessionCwd,

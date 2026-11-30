@@ -384,7 +384,7 @@ it('处理提示用加载圆环，命令组用闪烁的终端图标，停止后�
   const command: ItemView = { kind: 'command', id: 'cmd', command: '测试命令', status: 'inProgress', output: '' }
   try {
     await act(() => root.render(<>
-      <LoadingIcon />
+      <LoadingIcon size={14} />
       <ToolGroup items={[command]} />
       <TurnProgress />
     </>))
@@ -392,6 +392,7 @@ it('处理提示用加载圆环，命令组用闪烁的终端图标，停止后�
     expect(reference).toContain('viewBox="0 0 12 12"')
     // 命令组改用终端图标，运行中光标闪烁表示进行中。
     expect(host.querySelector('summary svg .qn-terminal-cursor')).not.toBeNull()
+    expect(host.querySelector('summary svg')?.getAttribute('width')).toBe('14')
     expect(host.querySelector('[role="status"]')?.previousElementSibling?.querySelector('svg')?.outerHTML).toBe(reference)
 
     await act(() => root.render(<>

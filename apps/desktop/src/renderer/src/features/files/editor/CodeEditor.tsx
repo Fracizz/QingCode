@@ -35,6 +35,7 @@ type Props = {
 export function CodeEditor({ viewRef, tab, onChange, onSave, onLoadMore, className }: Props) {
   const hostRef = useRef<HTMLDivElement>(null)
   const fontSize = useSetting((settings) => settings.general.editorFontSize)
+  const fontFamily = useSetting((settings) => settings.general.editorFontFamily)
   const jumped = useRef<string | null>(null)
   const reason = readOnlyReason(tab)
   const readOnly = reason !== null
@@ -45,7 +46,7 @@ export function CodeEditor({ viewRef, tab, onChange, onSave, onLoadMore, classNa
   useEffect(() => {
     const host = hostRef.current
     if (!host) return
-    const state = getEditorState(tab.id) ?? createEditorState(tab.content, readOnly)
+    const state = getEditorState(tab.id) ?? createEditorState(tab.content, readOnly, tab.path)
     const view = new EditorView({ state, parent: host })
     viewRef.current = view
 
@@ -65,7 +66,7 @@ export function CodeEditor({ viewRef, tab, onChange, onSave, onLoadMore, classNa
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab.id])
 
-  useEffect(() => viewRef.current?.requestMeasure(), [fontSize])
+  useEffect(() => viewRef.current?.requestMeasure(), [fontSize, fontFamily])
 
   useEffect(() => {
     const view = viewRef.current

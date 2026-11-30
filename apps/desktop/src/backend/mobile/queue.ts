@@ -178,6 +178,20 @@ export class MobileQueueRelay {
     }
   }
 
+  interruptAgent(targetId: string, agent: RelayAgent): void {
+    const prefix = JSON.stringify([targetId, agent]).slice(0, -1) + ','
+    for (const [key, turn] of this.observedTurns) {
+      if (key.startsWith(prefix) && turn.status === 'inProgress') this.observedTurns.set(key, { ...turn, status: 'interrupted' })
+    }
+    for (const lane of this.lanes.values()) {
+      if (lane.address.targetId !== targetId || lane.address.agent !== agent || !lane.items.length) continue
+      lane.running = false
+      lane.activeTurnId = undefined
+      lane.error ??= RELAY_TURN_FAILED
+      this.emit(lane)
+    }
+  }
+
   revokeDevice(deviceId: string): void {
     for (const [key, lane] of this.lanes) {
       if (lane.deviceId === deviceId) this.lanes.delete(key)
@@ -210,7 +224,7 @@ export class MobileQueueRelay {
       const { signal } = lane.lifetime
       try {
         signal.throwIfAborted()
-        if (lane.running) return
+        if (lane.running || lane.error) return
         const reply = await this.options.send(item.request, signal)
         if (isRecord(reply) && isRecord(reply.error)) {
           lane.error = errorMessage(reply.error)

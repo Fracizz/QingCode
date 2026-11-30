@@ -39,13 +39,13 @@ it('输入框只给已识别的技能添加行内样式，编辑和发送继续�
   }
 })
 
-it.each(['selection', 'annotation', 'attachment'] as const)('快捷标签保留已有草稿（%s）', async (draftType) => {
+it.each(['selection', 'annotation', 'attachment'] as const)('快捷标签聚焦时预览正文，填入时保留已有草稿（%s）', async (draftType) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   const onSend = vi.fn()
   const boundary = createRef<HTMLDivElement>()
-  const text = '检查\n继续'
+  const text = '检查\n  继续'
   const entries = [{ id: 'review', name: '检查', text, send: true }]
   const attachments: Attachment[] = draftType === 'attachment'
     ? [{ id: 'a', name: 'a.txt', kind: 'file', size: 1, localPath: '/a.txt', targetPath: '/a.txt', status: 'ready' }]
@@ -68,11 +68,51 @@ it.each(['selection', 'annotation', 'attachment'] as const)('快捷标签保留�
         area.setSelectionRange(1, 3)
       }
       shortcut.focus()
-      shortcut.click()
     })
+    const preview = document.querySelector('[role="tooltip"]')
+    expect(preview?.firstElementChild?.textContent).toBe(text)
+    expect(preview?.textContent).toContain('填入文字')
+    await act(() => shortcut.click())
     expect(area.value).toBe(draftType === 'selection' ? `abc${text}DEF` : text)
     expect(area.selectionStart).toBe((draftType === 'selection' ? 3 : 0) + text.length)
     expect(document.activeElement).toBe(area)
+    expect(onSend).not.toHaveBeenCalled()
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('压缩快捷标签显示命令，填入后由用户确认执行', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const boundary = createRef<HTMLDivElement>()
+  const onSend = vi.fn()
+  const onCommand = vi.fn()
+  const entries = [
+    { id: 'compact', name: '压缩对话', text: '/compact', send: true },
+    { id: 'prompt', name: '介绍压缩', text: '介绍 /compact', send: false },
+  ]
+  function Harness() {
+    const [value, onChange] = useState('')
+    return <Composer agent="codex" suggestionBoundaryRef={boundary} value={value} onChange={onChange}
+      shortcuts={{ entries, sendBlocked: false, queued: false }}
+      slash={{ items: [], skills: [], knownSkills: [], onSkillsChange: vi.fn(), onCommand }}
+      onSend={onSend} onInterrupt={vi.fn()} running={false} sending={false} error={null} onClearError={vi.fn()} />
+  }
+  try {
+    await act(() => root.render(<TooltipProvider><Harness /></TooltipProvider>))
+    const area = host.querySelector('textarea')!
+    const shortcut = host.querySelector<HTMLButtonElement>('button[aria-label="压缩对话 /compact · 填入文字"]')!
+    expect(shortcut.querySelector('code.qn-inline-code')?.textContent).toBe('/compact')
+    expect(host.querySelector('button[aria-label="介绍压缩 · 填入文字"] code')).toBeNull()
+    await act(() => shortcut.click())
+    expect(area.value).toBe('/compact')
+    expect(onCommand).not.toHaveBeenCalled()
+    await act(() => area.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+    expect(onCommand).toHaveBeenCalledExactlyOnceWith('compact')
     expect(onSend).not.toHaveBeenCalled()
   } finally {
     await act(() => root.unmount())

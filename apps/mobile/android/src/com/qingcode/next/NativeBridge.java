@@ -11,6 +11,7 @@ import android.os.PersistableBundle;
 import android.webkit.JavascriptInterface;
 
 import org.json.JSONException;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.IOException;
@@ -79,6 +80,9 @@ public final class NativeBridge {
   private final EventStream.Sink streamSink = new EventStream.Sink() {
     @Override public void event(String stream, JSONObject event) {
       deliver("{\"stream\":" + Json.quote(stream) + ",\"event\":" + Json.stringify(event) + "}");
+    }
+    @Override public void events(String stream, JSONArray events) {
+      deliver("{\"stream\":" + Json.quote(stream) + ",\"events\":" + Json.stringify(events) + "}");
     }
 
     @Override public void closed(String stream, String error) {
@@ -291,7 +295,7 @@ public final class NativeBridge {
     URL target = PinnedHttps.url(params, "/events");
     HttpsURLConnection connection = PinnedHttps.openEvents(target, fingerprint, token);
     String id = "s" + streamSequence.incrementAndGet();
-    EventStream stream = new EventStream(id, connection, streamSink);
+    EventStream stream = new EventStream(id, connection, streamSink, watchdog);
     streams.put(id, stream);
     if (closed.get()) {
       streams.remove(id);

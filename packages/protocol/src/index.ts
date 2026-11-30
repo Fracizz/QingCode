@@ -26,6 +26,8 @@ export type {
   Evt,
   CodexSend,
   CodexRecv,
+  AgentReplayCursor,
+  AgentReplayPage,
   ErrorMsg,
   ClientMessage,
   ServerMessage,

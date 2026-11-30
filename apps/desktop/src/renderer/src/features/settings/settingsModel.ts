@@ -9,6 +9,7 @@ import type {
   SettingsTheme,
 } from '../../../../shared/backendApi'
 import { DEFAULT_FONT_SIZES, FONT_SIZES_VERSION, resolveFontSizes, sanitizeFontSizes, type FontSizeKey } from '../../../../shared/fontSizes'
+import { DEFAULT_FONT_FAMILIES, sanitizeFontFamilies, type FontFamilyKey } from '../../../../shared/fontFamilies'
 import { DEFAULT_SESSION_PREVIEW_COUNT, isAutoArchiveDays, isSessionPreviewCount } from '../../../../shared/backendApi'
 import { readDefaultAgents, sanitizeDefaultAgentsPatch } from '../../../../shared/defaultAgents'
 
@@ -51,6 +52,7 @@ export function defaultAppSettings(): AppSettings {
       density: 'comfortable',
       theme: 'dark',
       ...DEFAULT_FONT_SIZES,
+      ...DEFAULT_FONT_FAMILIES,
       fontSizesVersion: FONT_SIZES_VERSION,
     },
     agents: {},
@@ -122,6 +124,8 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
       theme: isSettingsTheme(general.theme) ? general.theme : defaults.general.theme,
       globalAccessModes: readGlobalAccessModes(general.globalAccessModes, general.globalAccessMode) ?? defaults.general.globalAccessModes,
       ...resolveFontSizes(general),
+      ...DEFAULT_FONT_FAMILIES,
+      ...sanitizeFontFamilies(general),
       ...hiddenModelsField(sanitizeHiddenModels(general.hiddenModels)),
     },
     agents,
@@ -138,7 +142,10 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
   const root = isRecord(raw) ? raw : {}
   const patch: AppSettingsPatch = {}
   const general = isRecord(root.general) ? root.general : {}
-  const nextGeneral: NonNullable<AppSettingsPatch['general']> = sanitizeFontSizes(general)
+  const nextGeneral: NonNullable<AppSettingsPatch['general']> = {
+    ...sanitizeFontSizes(general),
+    ...sanitizeFontFamilies(general),
+  }
   if (isSettingsSendKey(general.sendKey)) nextGeneral.sendKey = general.sendKey
   if (typeof general.autoConnectLast === 'boolean') nextGeneral.autoConnectLast = general.autoConnectLast
   if (isAutoArchiveDays(general.autoArchiveDays)) nextGeneral.autoArchiveDays = general.autoArchiveDays
@@ -279,14 +286,15 @@ export const FONT_SIZE_SETTINGS: ReadonlyArray<{
   title: string
   description: string
   keywords: readonly string[]
-}> = [
-  { id: 'chatFontSize', title: t('对话字号'), description: t('用户消息、回复正文和推理摘要。'), keywords: ['对话', '聊天', '消息', 'chat', '对话字号', 'chat font size', 'conversation', 'message'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
-  { id: 'composerFontSize', title: t('输入框字号'), description: t('主对话和侧边聊天的消息输入框，以及编辑历史消息时的输入框。'), keywords: ['输入框', '编辑消息', 'composer', '输入框字号', 'composer font size', 'input'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
-  { id: 'editorFontSize', title: t('文件与差异字号'), description: t('代码编辑器、文件预览和差异内容。'), keywords: ['文件', '编辑器', '代码', '差异', 'editor', 'diff', '文件与差异字号', 'file and diff font size', 'code'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
-  { id: 'terminalFontSize', title: t('终端字号'), description: t('集成终端的命令输入和输出。'), keywords: ['终端', '命令行', 'terminal', '终端字号', 'terminal font size'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
-  { id: 'sidebarFontSize', title: t('侧栏导航字号'), description: t('左侧的目标切换器、新对话、已归档对话和底部入口。'), keywords: ['左侧', '侧栏', '导航', '目标', 'sidebar', '侧栏导航字号', 'sidebar navigation font size', 'target'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
-  { id: 'projectFontSize', title: t('项目字号'), description: t('左侧项目列表中的项目名称和重命名输入框。'), keywords: ['左侧', '侧栏', '项目', 'project', '项目字号', 'project font size', 'sidebar'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
-  { id: 'sessionFontSize', title: t('对话列表字号'), description: t('左侧对话列表中的对话标题、时间和重命名输入框，以及归档列表中的对话标题。'), keywords: ['左侧', '侧栏', '对话', '历史', 'thread', 'session', '对话列表字号', 'session font size', 'sidebar', 'history'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
+} & ({ familyId: FontFamilyKey; familyTitle: string } | { familyId?: never; familyTitle?: never })> = [
+  { id: 'uiFontSize', title: t('界面字号'), description: t('调整模型弹层、菜单、按钮和设置页等界面文字，立即生效。'), keywords: ['界面', '模型', '菜单', '按钮', 'interface', 'ui', 'model', 'menu', 'button'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  { id: 'chatFontSize', title: t('对话字号'), familyId: 'chatFontFamily', familyTitle: t('对话字体'), description: t('用户消息、回复正文和推理摘要。'), keywords: ['对话', '聊天', '消息', 'chat', '对话字号', 'chat font size', 'conversation', 'message'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  { id: 'composerFontSize', title: t('输入框字号'), familyId: 'composerFontFamily', familyTitle: t('输入框字体'), description: t('主对话和侧边聊天的消息输入框，以及编辑历史消息时的输入框。'), keywords: ['输入框', '编辑消息', 'composer', '输入框字号', 'composer font size', 'input'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  { id: 'editorFontSize', title: t('文件与差异字号'), familyId: 'editorFontFamily', familyTitle: t('文件与差异字体'), description: t('代码编辑器、文件预览和差异内容。'), keywords: ['文件', '编辑器', '代码', '差异', 'editor', 'diff', '文件与差异字号', 'file and diff font size', 'code'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  { id: 'terminalFontSize', title: t('终端字号'), familyId: 'terminalFontFamily', familyTitle: t('终端字体'), description: t('集成终端的命令输入和输出。'), keywords: ['终端', '命令行', 'terminal', '终端字号', 'terminal font size'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  { id: 'sidebarFontSize', title: t('侧栏导航字号'), familyId: 'sidebarFontFamily', familyTitle: t('侧栏导航字体'), description: t('左侧的目标切换器、新对话、已归档对话和底部入口。'), keywords: ['左侧', '侧栏', '导航', '目标', 'sidebar', '侧栏导航字号', 'sidebar navigation font size', 'target'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  { id: 'projectFontSize', title: t('项目字号'), familyId: 'projectFontFamily', familyTitle: t('项目字体'), description: t('左侧项目列表中的项目名称和重命名输入框。'), keywords: ['左侧', '侧栏', '项目', 'project', '项目字号', 'project font size', 'sidebar'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  { id: 'sessionFontSize', title: t('对话列表字号'), familyId: 'sessionFontFamily', familyTitle: t('对话列表字体'), description: t('左侧对话列表中的对话标题、时间和重命名输入框，以及归档列表中的对话标题。'), keywords: ['左侧', '侧栏', '对话', '历史', 'thread', 'session', '对话列表字号', 'session font size', 'sidebar', 'history'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
 ]
 
 export const THEME_OPTIONS: ReadonlyArray<{ value: SettingsTheme; label: string }> = [
@@ -402,11 +410,11 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     title: LANGUAGE_TITLE,
     keywords: ['语言', '中文', '英文', '国际化', '跟随系统', 'language', 'chinese', 'english', 'locale', 'system'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
-  ...FONT_SIZE_SETTINGS.map(({ id, title, keywords }) => ({
+  ...FONT_SIZE_SETTINGS.map(({ id, title, familyTitle, keywords }) => ({
     id,
     section: 'general' as const,
     title,
-    keywords: ['字体', '字体大小', '字号', 'font size', ...keywords], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+    keywords: ['字体', '字体与字号', '字体大小', '字号', 'font size', ...keywords, ...(familyTitle ? [familyTitle, 'font family'] : [])], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   })),
   {
     id: 'agents',
@@ -415,6 +423,7 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     keywords: [
       'agent', 'codex', 'claude', 'pi', '启用', '可执行文件', '路径', '检测', '版本', // i18n-ignore: 搜索关键词，两种语言都要能匹配
       'codex_home', 'claude_config_dir', '登录', '凭据', '审批', 'probe', // i18n-ignore: 搜索关键词，两种语言都要能匹配
+      '重启', '强制重启', 'restart', 'force restart', // i18n-ignore: 搜索关键词，两种语言都要能匹配
       'Agent 可用性与路径', 'agent availability and paths', 'enable', 'executable', 'version', 'sign in', 'credentials', 'approval', // i18n-ignore: 搜索关键词，两种语言都要能匹配
     ],
   },

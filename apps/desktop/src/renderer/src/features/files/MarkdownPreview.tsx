@@ -90,7 +90,7 @@ export function MarkdownPreview({ content, targetId, cwd, onCopyPath, onViewSour
             const link = event.target instanceof Element ? event.target.closest('a[href]') : null
             setMenu({ selection: withinPreview ? selection.toString() : '', href: link?.getAttribute('href') ?? '' })
           }}
-          className="qn-scroll qn-markdown min-h-0 flex-1 overflow-auto px-4 py-3 text-[length:var(--qn-editor-font-size,13px)] leading-[1.8] text-qn-text">
+          className="qn-scroll qn-markdown qn-file-preview min-h-0 flex-1 overflow-auto px-4 py-3 font-(family-name:--qn-file-preview-font-family) text-[length:var(--qn-editor-font-size,13px)] leading-[1.8] text-qn-text">
           <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[addHeadingIds]} urlTransform={qnUrlTransform} components={components}>
             {content}
           </ReactMarkdown>

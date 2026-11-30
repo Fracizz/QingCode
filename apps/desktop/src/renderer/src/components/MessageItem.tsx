@@ -30,7 +30,7 @@ function AgentMessage({ id, text, streaming, completedAtMs, showStreamingDots, o
   return (
     <div className="group/msg">
       {!streaming && completedAtMs !== undefined && <ReplyTime completedAtMs={completedAtMs} className="mb-1 block text-ui-sm tabular-nums text-qn-muted" />}
-      <div className={cn('qn-markdown break-words text-[length:var(--qn-chat-font-size,15px)] leading-[1.7] text-qn-prose', streaming && showStreamingDots && 'qn-streaming')}>
+      <div className={cn('qn-markdown break-words font-(family-name:--qn-chat-font-family) text-[length:var(--qn-chat-font-size,15px)] leading-[1.7] text-qn-prose', streaming && showStreamingDots && 'qn-streaming')}>
         <ReplyMarkdown text={text} streaming={streaming} />
       </div>
       {!streaming && <MessageActions markdown={text} onContinue={onFork?.(id)} />}
@@ -43,7 +43,7 @@ export function TurnProgress({ activity }: { activity?: ThreadActivity }) {
   return (
     <FeedbackRow
       message={message}
-      icon={<LoadingIcon />}
+      icon={<LoadingIcon size={14} />}
       className="qn-message-activity text-ui leading-6 text-qn-muted"
     />
   )
@@ -106,11 +106,11 @@ function MessageContent({ item, attachmentContext, availableSkills, showStreamin
     case 'reasoning':
       return (
         <ToolRow
-          icon={item.streaming ? <LoadingIcon /> : <Lightbulb size={14} strokeWidth={1.75} />}
+          icon={item.streaming ? <LoadingIcon size={14} /> : <Lightbulb size={14} strokeWidth={1.75} />}
           summary={item.streaming ? t('正在思考…') : t('思考过程')}
         >
           {item.summary.trim() && (
-            <div className="whitespace-pre-wrap break-words border-l border-qn-border pl-3 text-[length:calc(var(--qn-chat-font-size,15px)_-_1px)] leading-[1.8] text-qn-muted">
+            <div className="whitespace-pre-wrap break-words border-l border-qn-border pl-3 font-(family-name:--qn-chat-font-family) text-[length:calc(var(--qn-chat-font-size,15px)_-_1px)] leading-[1.8] text-qn-muted">
               {item.summary}
             </div>
           )}
@@ -185,7 +185,7 @@ export const ToolGroup = memo(function ToolGroup({ items }: { items: ItemView[] 
   return (
     <ActivityDetails summary={
       <>
-        {hasCommands ? <TerminalIcon running={running} /> : running ? <LoadingIcon /> : <ListChecks size={14} />}
+        {hasCommands ? <TerminalIcon running={running} /> : running ? <LoadingIcon size={14} /> : <ListChecks size={14} />}
         <span className="min-w-0 truncate">{summarizeTools(items)}</span>
       </>
     }>

@@ -1,8 +1,8 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { GLOBAL_ACCESS_AGENTS, accessOptions, isGlobalAccessMode, readLocalePreference, saveLocalePreference, t, type GlobalAccessAgent, type LocalePreference } from '@qn/codex-client'
 import { Select } from '../../components/primitives'
 import { Checkbox, Modal } from '../../components/ui'
-import { DEFAULT_FONT_SIZES, FONT_SIZES, isFontSize } from '../../../../shared/fontSizes'
+import { DEFAULT_FONT_SIZES, fontSizeOptions, isFontSize } from '../../../../shared/fontSizes'
 import { AUTO_ARCHIVE_DAYS, DEFAULT_SESSION_PREVIEW_COUNT, SESSION_PREVIEW_COUNTS, isAutoArchiveDays, isSessionPreviewCount } from '../../../../shared/backendApi'
 import { agentLabel } from '../../lib/agents'
 import { useFiles } from '../files/filesStore'
@@ -20,6 +20,7 @@ import {
   isSettingsTheme,
 } from './settingsModel'
 import { SectionHeading, Segmented, SettingRow } from './fields'
+import { readLocalFontFamilies, type LocalFontFamily } from './localFonts'
 
 const archiveOptions = AUTO_ARCHIVE_DAYS.map((days) => ({
   value: String(days),
@@ -38,15 +39,45 @@ const languageOptions: Array<{ value: LocalePreference; label: string }> = [
   { value: 'en', label: 'English' },
 ]
 
+const genericFontFamilies = [
+  { name: '', label: t('默认字体'), monospace: true },
+  { name: 'sans-serif', label: t('无衬线字体'), monospace: false },
+  { name: 'serif', label: t('衬线字体'), monospace: false },
+  { name: 'monospace', label: t('等宽字体'), monospace: true },
+]
+
 export function GeneralSection({ visible }: { visible: (itemId: string) => boolean }) {
   const general = useSettings((state) => state.settings.general)
   const update = useSettings((state) => state.update)
   const runningSend = useRunningSend((state) => state.preference)
   const setRunningSend = useRunningSend((state) => state.setPreference)
   const fontSizes = FONT_SIZE_SETTINGS.filter(({ id }) => visible(id))
+  const [localFonts, setLocalFonts] = useState<LocalFontFamily[]>([])
+  const loadingFonts = useRef(false)
   const [confirmFullAccess, setConfirmFullAccess] = useState<GlobalAccessAgent | null>(null)
   const [language, setLanguage] = useState(readLocalePreference)
   const [languagePending, setLanguagePending] = useState(false)
+
+  const openFontList = (open: boolean) => {
+    if (!open || localFonts.length || loadingFonts.current) return
+    loadingFonts.current = true
+    // 在打开菜单的手势中读取本机字体。接口不可用时仍能选通用字体。
+    void readLocalFontFamilies().then(setLocalFonts, () => {}).finally(() => {
+      loadingFonts.current = false
+    })
+  }
+
+  const fontOptions = (selected: string, monospaceOnly: boolean) => {
+    const options = new Map<string, string>()
+    for (const font of genericFontFamilies) {
+      if (!monospaceOnly || font.monospace) options.set(font.name, font.label)
+    }
+    for (const font of localFonts) {
+      if ((!monospaceOnly || font.monospace) && !options.has(font.name)) options.set(font.name, font.name)
+    }
+    if (selected && !options.has(selected)) options.set(selected, selected)
+    return Array.from(options, ([name, label]) => ({ value: `font:${name}`, label }))
+  }
 
   const changeLanguage = (value: string) => {
     const next = languageOptions.find((option) => option.value === value)?.value
@@ -201,23 +232,39 @@ export function GeneralSection({ visible }: { visible: (itemId: string) => boole
 
       {fontSizes.length > 0 && (
         <section className="mt-6">
-          <SectionHeading title={t('字体大小')} />
-          {fontSizes.map(({ id, title, description }) => (
-            <SettingRow key={id} title={title} description={description}>
+          <SectionHeading title={t('字体与字号')} />
+          {fontSizes.map(({ id, title, familyId, familyTitle, description }) => {
+            const sizeSelect = (
               <Select
                 aria-label={title}
                 value={String(general[id])}
-                options={FONT_SIZES.map((size) => ({
+                options={fontSizeOptions(id).map((size) => ({
                   value: String(size),
                   label: size === DEFAULT_FONT_SIZES[id] ? t('{size} px（默认）', { size }) : `${size} px`,
                 }))}
                 onValueChange={(value) => {
                   const size = Number(value)
-                  if (isFontSize(size)) void update({ general: { [id]: size } })
+                  if (isFontSize(id, size)) void update({ general: { [id]: size } })
                 }}
               />
-            </SettingRow>
-          ))}
+            )
+            return (
+              <SettingRow key={id} title={familyTitle ?? title} description={description} controlClassName={familyId ? 'sm:w-80' : 'sm:w-36'}>
+                {familyId ? (
+                  <div className="grid grid-cols-[minmax(0,1fr)_9rem] gap-2">
+                    <Select
+                      aria-label={familyTitle}
+                      value={`font:${general[familyId]}`}
+                      options={fontOptions(general[familyId], familyId === 'terminalFontFamily')}
+                      onOpenChange={openFontList}
+                      onValueChange={(value) => void update({ general: { [familyId]: value.slice('font:'.length) } })}
+                    />
+                    {sizeSelect}
+                  </div>
+                ) : sizeSelect}
+              </SettingRow>
+            )
+          })}
         </section>
       )}
       {confirmFullAccess && (

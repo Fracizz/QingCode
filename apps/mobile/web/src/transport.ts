@@ -71,6 +71,11 @@ export class MobileCodexTransport implements CodexTransport {
   private readonly seen = new Set<number>()
   private readonly requestPrefix = `mobile-${makeId()}:`
   private lastSeq: number | null = null
+  private deferredLive: RecvMessage[] | null = null
+  private deferredBytes = 0
+  private replayOverflow = false
+  private replayReady: Promise<boolean> | null = null
+  private finishReplay: ((completed: boolean) => void) | undefined
   private disposed = false
 
   constructor(
@@ -108,6 +113,51 @@ export class MobileCodexTransport implements CodexTransport {
   handleRecv(payload: unknown): void {
     const recv = filterRecv(payload, this.targetId, this.agent)
     if (!recv) return
+    if (this.deferredLive && recv.seq !== null && (!isRecord(payload) || payload.replay !== true)) {
+      const bytes = JSON.stringify(recv.msg)?.length ?? 0
+      if (!this.replayOverflow && this.deferredLive.length < 2048 &&
+          (this.deferredBytes === 0 || this.deferredBytes + bytes <= 2 * 1024 * 1024)) {
+        this.deferredLive.push(recv)
+        this.deferredBytes += bytes
+      } else this.replayOverflow = true
+      return
+    }
+    this.receive(recv)
+  }
+
+  beginReplay(reconnected = false): Promise<boolean> {
+    if (reconnected || !this.replayReady) {
+      this.finishReplay?.(false)
+      this.deferredLive = []
+      this.deferredBytes = 0
+      this.replayOverflow = false
+      this.replayReady = new Promise((resolve) => { this.finishReplay = resolve })
+    }
+    return this.replayReady
+  }
+
+  completeReplay(lastSeq?: number): void {
+    const saved = this.deferredLive
+    this.deferredLive = null
+    this.deferredBytes = 0
+    if (lastSeq !== undefined) this.setLastSeq(lastSeq)
+    for (const recv of saved ?? []) this.receive(recv)
+    this.finishReplay?.(true)
+    this.finishReplay = undefined
+    this.replayReady = null
+  }
+
+  cancelReplay(ready: Promise<boolean>): void {
+    if (this.replayReady === ready) void this.beginReplay(true)
+  }
+
+  consumeReplayOverflow(): boolean {
+    const overflow = this.replayOverflow
+    this.replayOverflow = false
+    return overflow
+  }
+
+  private receive(recv: RecvMessage): void {
     const { msg } = recv
     if (recv.seq === null && isRecord(msg) && ('result' in msg || 'error' in msg)) {
       if (typeof msg.id === 'string' && msg.id.startsWith(this.requestPrefix)) {
@@ -142,6 +192,10 @@ export class MobileCodexTransport implements CodexTransport {
     if (this.disposed) return
     this.disposed = true
     this.listeners.clear()
+    this.deferredLive = null
+    this.finishReplay?.(false)
+    this.finishReplay = undefined
+    this.replayReady = null
   }
 
   private handleSendError(msg: unknown, err: unknown): void {

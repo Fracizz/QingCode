@@ -17,13 +17,6 @@ import type { ComposerShortcut } from '../features/composer/shortcuts'
 import type { SendMode } from '../store/codex'
 import { useDock } from '../store/dock'
 
-/** 输入框最高占视口 40%，再长就内部滚动，不把消息区挤没。 */
-const MAX_HEIGHT_RATIO = 0.4
-function fitTextarea(area: HTMLTextAreaElement): void {
-  area.style.height = 'auto'
-  area.style.height = `${Math.min(area.scrollHeight, Math.round(window.innerHeight * MAX_HEIGHT_RATIO))}px`
-}
-
 export type AttachmentProps = {
   attachments: Attachment[]
   imageSupport: ImageSupport
@@ -56,7 +49,7 @@ export type QueuedEditActions = { id: number; canSave: boolean; save: () => void
 
 export function useComposerEditor({
   value, onChange, onSend, agent, running, sending, compacting, compactionStarting, steerBlocked, disabled, compact,
-  targetId, root, inPlanMode, annotationCount, onProjectQuote, fontSize, contentWidthClassName,
+  targetId, root, inPlanMode, annotationCount, onProjectQuote, fontSize, fontFamily,
   attach, slash, shortcuts, promptSuggestion, suggestionBoundaryRef, queuedEdit,
 }: {
   value: string
@@ -76,7 +69,7 @@ export function useComposerEditor({
   annotationCount: number
   onProjectQuote?: (quote: string) => void
   fontSize: number
-  contentWidthClassName: string
+  fontFamily: string
   attach?: AttachmentProps
   slash?: SlashProps
   shortcuts?: { entries: readonly ComposerShortcut[]; sendBlocked: boolean; queued: boolean }
@@ -148,31 +141,23 @@ export function useComposerEditor({
   useLayoutEffect(() => {
     const area = areaRef.current
     if (!area) return
-    fitTextarea(area)
     // 插入 `@路径` 后把光标放到插入内容之后（受控 textarea 改值后光标会跳到末尾）。
     if (pendingCaret.current !== null) {
       area.focus()
       area.setSelectionRange(pendingCaret.current, pendingCaret.current)
       pendingCaret.current = null
     }
-  }, [value, contentWidthClassName, fontSize])
+  }, [value])
 
   useLayoutEffect(() => {
     if (areaRef.current) syncMirror(areaRef.current)
-  }, [tokenParts, contentWidthClassName, fontSize, imeActive])
+  }, [tokenParts, fontSize, fontFamily, imeActive])
 
   useLayoutEffect(() => {
     const area = areaRef.current
     if (!area || typeof ResizeObserver === 'undefined') return
-    let width = area.offsetWidth
-    const observer = new ResizeObserver(() => {
-      // 只因宽度变化重新量高，避免写入高度后触发观察循环。
-      if (width !== area.offsetWidth) {
-        width = area.offsetWidth
-        fitTextarea(area)
-      }
-      syncMirror(area)
-    })
+    // 高度由原生控件随文字调整，避免重设高度时输入框和镜像层滚动跳动。
+    const observer = new ResizeObserver(() => syncMirror(area))
     observer.observe(area)
     return () => observer.disconnect()
   }, [])

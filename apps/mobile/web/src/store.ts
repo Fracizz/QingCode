@@ -24,6 +24,7 @@ import {
   openThreadHistory,
   pickClaudeSnapshot,
   prependThreadHistory,
+  projectPathKey,
   QUOTA_ACTIVITY_EVENT,
   readEarlierPlan,
   readQuotaActivity,
@@ -35,6 +36,7 @@ import {
   startThread,
   stopBackgroundTask,
   stripAttachmentPlaceholders,
+  THREAD_LIST_PAGE_SIZE,
   userAnswerResponse,
   type ApprovalView,
   AGENT_CAPABILITIES,
@@ -80,7 +82,6 @@ import {
 } from './agents'
 import { getGateway, serverRpc, type Gateway } from './client'
 import type { DraftImage } from './composerLogic'
-import { normalizePath, pathStyle } from './fileLinks'
 import {
   parsePrefs,
   putThreadPrefs,
@@ -189,6 +190,7 @@ export type AgentSession = {
   state: ConversationState
   opened: boolean
   linkInterrupted?: boolean
+  restartEpoch?: number
   accessSupported?: boolean
   mcpStatusSupported?: boolean
   activeTurnAccess?: Record<string, { turnId: string; mode: SessionAccessMode }>
@@ -376,8 +378,10 @@ export type ComposerDraft = ChatDraft & { images?: readonly DraftImage[] }
 
 export const useApp = create<AppState>((set, get, api) => {
   let agentSettingsRequest = 0
+  let threadRefresh: { scope: string; agents: AgentKind[]; promise: Promise<void>; controller: AbortController } | undefined
   let navigationEpoch = 0
   const beginNavigation = (openingThread: SendAddress | null = null): number => {
+    flushDrafts()
     const navigation = ++navigationEpoch
     if (get().openingThread !== openingThread) set({ openingThread })
     return navigation
@@ -458,25 +462,56 @@ export const useApp = create<AppState>((set, get, api) => {
     set({ draftText: value?.text ?? '', draftImages: value?.images ?? noImages, annotations: value?.annotations ?? [], approvalSubmitting })
   }
 
-  const persistDrafts = (): void => {
-    // 会话栏仅需知道哪些对话存在草稿，输入内容变化时无需重新计算列表。
-    const keys = Object.keys(drafts)
-    const previous = get().draftKeys
-    if (keys.length !== previous.length || keys.some((key, index) => key !== previous[index])) set({ draftKeys: keys })
+  let draftTimer: ReturnType<typeof setTimeout> | undefined
+  let draftsDirty = false
+  let draftWriting = false
+  let draftFlushPending = false
+
+  const flushDrafts = (): void => {
+    clearTimeout(draftTimer)
+    draftTimer = undefined
+    if (!draftsDirty) return
+    if (draftWriting) {
+      draftFlushPending = true
+      return
+    }
+    draftsDirty = false
+    draftWriting = true
     // 图片只留在进程内，重启恢复的文字也应去掉这些图片的标签。
     const stored = Object.fromEntries(Object.entries(drafts).flatMap(([key, { text, annotations, images }]) => {
       const body = images?.length ? stripAttachmentPlaceholders(text, images) : text
       return body || annotations.length ? [[key, { text: body, annotations }]] : []
     }))
-    saveRecord(STORAGE_DRAFTS, stored)
+    // 网页存储同步执行，离开页面时可直接落盘。原生写入期间只保留最新的待写快照。
+    void getGateway().storageSet(STORAGE_DRAFTS, JSON.stringify(stored)).catch(() => undefined).finally(() => {
+      draftWriting = false
+      if (draftFlushPending) {
+        draftFlushPending = false
+        flushDrafts()
+      }
+    })
   }
 
-  const saveDraft = (key: string, draft: ComposerDraft): void => {
+  const persistDrafts = (defer = false, keysChanged = true): void => {
+    // 会话栏仅需知道哪些对话存在草稿，输入内容变化时无需重新计算列表。
+    if (keysChanged) {
+      const keys = Object.keys(drafts)
+      const previous = get().draftKeys
+      if (keys.length !== previous.length || keys.some((key, index) => key !== previous[index])) set({ draftKeys: keys })
+    }
+    draftsDirty = true
+    if (defer) draftTimer ??= setTimeout(flushDrafts, 250)
+    else flushDrafts()
+  }
+
+  const saveDraft = (key: string, draft: ComposerDraft, defer = false): void => {
+    const existed = Object.hasOwn(drafts, key)
     if (draft.text || draft.annotations.length || draft.images?.length) drafts[key] = draft
     else delete drafts[key]
     photoDraftKeys.delete(key)
     if (draft.images?.length) photoDraftKeys.add(key)
-    if (photoDraftKeys.size > 12) {
+    const evictPhotoDraft = photoDraftKeys.size > 12
+    if (evictPhotoDraft) {
       const oldest = photoDraftKeys.values().next().value!
       const { text, annotations, images } = drafts[oldest]!
       const body = stripAttachmentPlaceholders(text, images ?? noImages)
@@ -484,7 +519,7 @@ export const useApp = create<AppState>((set, get, api) => {
       else delete drafts[oldest]
       photoDraftKeys.delete(oldest)
     }
-    persistDrafts()
+    persistDrafts(defer, evictPhotoDraft || existed !== Object.hasOwn(drafts, key))
     if (currentDraftKey() === key) set({ draftText: draft.text, draftImages: draft.images ?? noImages, annotations: draft.annotations })
   }
 
@@ -541,7 +576,8 @@ export const useApp = create<AppState>((set, get, api) => {
     }
     localThreads.set(key, { address, summary })
     const state = get()
-    if (state.activeId !== address.desktopId || state.selectedTargetId !== address.targetId || currentCwd(state) !== cwd) return
+    if (state.activeId !== address.desktopId || state.selectedTargetId !== address.targetId ||
+      projectPathKey(currentCwd(state)) !== projectPathKey(cwd)) return
     if (state.threads.some((item) => item.id === summary.id && item.agent === summary.agent)) return
     set({ threads: mergeThreadSummaries([[summary], state.threads]) })
   }
@@ -549,11 +585,12 @@ export const useApp = create<AppState>((set, get, api) => {
   /** 把本地占位补进服务端列表；服务端已返回的以服务端为准。 */
   const withLocalThreads = (desktopId: string, targetId: string, cwd: string | undefined, listed: ThreadSummary[]): ThreadSummary[] => {
     const known = new Set(listed.map((item) => threadKey(item.agent, item.id)))
+    const path = cwd === undefined ? undefined : projectPathKey(cwd)
     const missing: ThreadSummary[] = []
     for (const [key, { address, summary }] of localThreads) {
       if (address.desktopId !== desktopId || address.targetId !== targetId) continue
       if (known.has(threadKey(summary.agent, summary.id))) localThreads.delete(key)
-      else if (cwd === undefined || summary.cwd === cwd) missing.push(summary)
+      else if (path === undefined || projectPathKey(summary.cwd) === path) missing.push(summary)
     }
     return missing.length ? mergeThreadSummaries([missing, listed]) : listed
   }
@@ -660,9 +697,10 @@ export const useApp = create<AppState>((set, get, api) => {
     return session
   }
 
-  const listVisibleThreads = async (desktopId: string, session: AgentSession, cwd?: string | string[], limit?: number) => {
+  const listVisibleThreads = async (desktopId: string, session: AgentSession, cwd?: string | string[], limit?: number,
+    options?: Parameters<typeof listThreads>[3]) => {
     const before = get().archivedThreads
-    const threads = toThreadSummaries(await listThreads(session.rpc, cwd, limit), session.agent)
+    const threads = toThreadSummaries(await listThreads(session.rpc, cwd, limit, options), session.agent)
     if (session.agent === 'codex' && get().activeId === desktopId && get().sessions[session.key]?.transport === session.transport) {
       // 归档之后发出的查询可以确认用户已在电脑上恢复会话。
       const restored = threads.map((thread) => archivedThreadKey(desktopId, session.targetId, thread))
@@ -1198,13 +1236,18 @@ export const useApp = create<AppState>((set, get, api) => {
     removeSavedDesktopState,
     resetSessions,
     invalidateViewer: fileViewer.invalidate,
-    invalidateThreadRefresh: () => { refreshToken += 1 },
+    invalidateThreadRefresh: () => {
+      refreshToken += 1
+      threadRefresh?.controller.abort()
+      threadRefresh = undefined
+    },
     reconcileSelectedRunning: agentSessions.reconcileSelectedRunning,
     isArchived,
     targetAgents,
     pauseQueues: sendQueue.pauseQueues,
     discardDesktopQueue: sendQueue.discardDesktopQueue,
     handOffQueues: sendQueue.handOffQueues,
+    flushDrafts,
     takeBackQueues: sendQueue.takeBackQueues,
     pendingQueueAddresses: sendQueue.pendingQueueAddresses,
     flushQueue: sendQueue.flushQueue,
@@ -1577,54 +1620,85 @@ export const useApp = create<AppState>((set, get, api) => {
 
     ...agentSessions.actions,
 
-    refreshThreads: async (options) => {
-      const token = ++refreshToken
+    refreshThreads: (options) => {
       const { activeId, selectedProjectId, selectedTargetId: targetId } = get()
       if (!activeId || !targetId) {
+        threadRefresh?.controller.abort()
+        threadRefresh = undefined
+        refreshToken += 1
         set({ threads: [], threadsLoading: false, threadsError: null, agentErrors: {} })
-        return
+        return Promise.resolve()
       }
       const cwd = currentCwd(get()) || undefined
       const all = targetAgents(get(), targetId)
       const skipped = options?.skipFailed ? unavailableAgents(get(), targetId, all) : new Set<AgentKind>()
       const agents = all.filter((agent) => !skipped.has(agent))
-      const previousErrors = get().agentErrors
-      set({ threadsLoading: true, threadsError: null })
-      // 各 Agent 并行打开、各自列会话；某个失败只记在它自己名下。
-      const results = await Promise.all(
-        agents.map(async (agent): Promise<{ agent: AgentKind; threads: ThreadSummary[]; error: string | null }> => {
-          if (!(await get().ensureOpen(targetId, agent))) {
-            const message = get().sessions[sessionKey(targetId, agent)]?.openError ?? t('{agent} 未就绪', { agent: agentLabel(agent) })
-            return { agent, threads: [], error: message }
-          }
-          const session = get().sessions[sessionKey(targetId, agent)]
-          if (!session) return { agent, threads: [], error: t('{agent} 未就绪', { agent: agentLabel(agent) }) }
-          try {
-            return { agent, threads: await listVisibleThreads(activeId, session, cwd), error: null }
-          } catch (err) {
-            return { agent, threads: [], error: friendlyError(err, t('加载对话列表失败')) }
-          }
-        }),
-      )
-      if (token !== refreshToken || get().selectedTargetId !== targetId || get().selectedProjectId !== selectedProjectId) return
-      const agentErrors: Partial<Record<AgentKind, string>> = {}
-      for (const agent of skipped) {
-        const previous = previousErrors[agent] ?? get().sessions[sessionKey(targetId, agent)]?.openError
-        if (previous) agentErrors[agent] = previous
+      const scope = JSON.stringify([activeId, targetId, selectedProjectId, cwd])
+      const inFlight = threadRefresh
+      const sameScope = () => get().activeId === activeId && get().selectedTargetId === targetId &&
+        get().selectedProjectId === selectedProjectId && (currentCwd(get()) || undefined) === cwd
+      if (inFlight?.scope === scope) {
+        if (agents.every((agent) => inFlight.agents.includes(agent))) return inFlight.promise
+        return inFlight.promise.then(() => { if (sameScope()) return get().refreshThreads(options) })
       }
-      for (const result of results) if (result.error) agentErrors[result.agent] = result.error
-      const allFailed = skipped.size === 0 && results.length > 0 && results.every((result) => result.error !== null)
-      set({
-        threads: withLocalThreads(activeId, targetId, cwd, mergeThreadSummaries(results.map((result) => result.threads)))
-          .filter((thread) => !isArchived(activeId, targetId, thread)),
-        threadsLoading: false,
-        agentErrors,
-        threadsError: allFailed
-          ? results.map((result) => t('{name}：{message}', {
-              name: agentLabel(result.agent), message: translateMessage(result.error ?? ''),
-            })).join('\n')
-          : null,
-      })
+      inFlight?.controller.abort()
+      const controller = new AbortController()
+      const token = ++refreshToken
+      const isCurrent = () => token === refreshToken && sameScope()
+      const promise = Promise.resolve().then(async () => {
+        if (!isCurrent()) return
+        const previousErrors = get().agentErrors
+        set({ threadsLoading: true, threadsError: null })
+        // 各 Agent 并行打开、各自列会话；某个失败只记在它自己名下。
+        const results = await Promise.all(
+          agents.map(async (agent): Promise<{ agent: AgentKind; threads: ThreadSummary[]; error: string | null }> => {
+            if (!(await get().ensureOpen(targetId, agent))) {
+              const message = get().sessions[sessionKey(targetId, agent)]?.openError ?? t('{agent} 未就绪', { agent: agentLabel(agent) })
+              return { agent, threads: [], error: message }
+            }
+            const session = get().sessions[sessionKey(targetId, agent)]
+            if (!session) return { agent, threads: [], error: t('{agent} 未就绪', { agent: agentLabel(agent) }) }
+            let firstPage: ThreadSummary[] = []
+            try {
+              const threads = await listVisibleThreads(activeId, session, cwd, undefined, {
+                signal: controller.signal,
+                // Claude 和 pi 的旧版单页接口没有游标，需保留整页。
+                ...(agent === 'codex' ? { pageSize: THREAD_LIST_PAGE_SIZE } : {}),
+                onPage: (page) => {
+                  if (!isCurrent() || firstPage.length) return
+                  firstPage = toThreadSummaries(page, agent)
+                    .filter((thread) => !isArchived(activeId, targetId, thread))
+                  set((state) => ({ threads: mergeThreadSummaries([firstPage, state.threads]) }))
+                },
+              })
+              return { agent, threads, error: null }
+            } catch (err) {
+              return { agent, threads: firstPage, error: friendlyError(err, t('加载对话列表失败')) }
+            }
+          }),
+        )
+        if (!isCurrent()) return
+        const agentErrors: Partial<Record<AgentKind, string>> = {}
+        for (const agent of skipped) {
+          const previous = previousErrors[agent] ?? get().sessions[sessionKey(targetId, agent)]?.openError
+          if (previous) agentErrors[agent] = previous
+        }
+        for (const result of results) if (result.error) agentErrors[result.agent] = result.error
+        const allFailed = skipped.size === 0 && results.length > 0 && results.every((result) => result.error !== null && !result.threads.length)
+        set({
+          threads: withLocalThreads(activeId, targetId, cwd, mergeThreadSummaries(results.map((result) => result.threads)))
+            .filter((thread) => !isArchived(activeId, targetId, thread)),
+          threadsLoading: false,
+          agentErrors,
+          threadsError: allFailed
+            ? results.map((result) => t('{name}：{message}', {
+                name: agentLabel(result.agent), message: translateMessage(result.error ?? ''),
+              })).join('\n')
+            : null,
+        })
+      }).finally(() => { if (threadRefresh?.promise === promise) threadRefresh = undefined })
+      threadRefresh = { scope, agents, promise, controller }
+      return promise
     },
 
     discoverWorkspaceSessions: async (projects) => {
@@ -1632,15 +1706,10 @@ export const useApp = create<AppState>((set, get, api) => {
       if (!conn || get().page !== 'workspace' || !get().eventsConnected || !projects.length) return []
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return []
       const epoch = desktopConnection.desktopEpoch
-      const normalized = (path: string) => {
-        const kind = pathStyle(path)
-        const value = normalizePath(path, kind).replace(/\\/g, '/')
-        return kind === 'windows' ? value.toLowerCase() : value
-      }
       const candidates = new Map<string, Map<string, Project>>()
       for (const project of projects) {
         const paths = candidates.get(project.targetId) ?? new Map<string, Project>()
-        paths.set(normalized(project.path), project)
+        paths.set(projectPathKey(project.path), project)
         candidates.set(project.targetId, paths)
       }
       await get().loadAgentSettings()
@@ -1651,7 +1720,7 @@ export const useApp = create<AppState>((set, get, api) => {
           if (!session || get().page !== 'workspace') return []
           const threads = await listVisibleThreads(conn.id, session, [...paths.values()].map((project) => project.path), 100)
           return threads.flatMap((thread) => {
-            const project = paths.get(normalized(thread.cwd))
+            const project = paths.get(projectPathKey(thread.cwd))
             return project ? [{ ...thread, targetId, projectId: project.id }] : []
           })
         }),
@@ -1961,7 +2030,7 @@ export const useApp = create<AppState>((set, get, api) => {
       const key = currentDraftKey(state)
       if (key) saveDraft(key, { text,
         images: retainDraftAttachments(state.draftText, text, images ?? state.draftImages),
-        annotations: state.annotations })
+        annotations: state.annotations }, true)
     },
 
     setAccessMode: (mode) => {
@@ -2162,9 +2231,12 @@ export const useApp = create<AppState>((set, get, api) => {
               quota.policy.detach(session.key)
               session.loadedThreads.clear()
               session.resumedCodexThreads.clear()
-              if (session.opened) patchSession(session.key, (value) => ({
-                ...value, opened: record?.state !== 'idle', linkInterrupted: record?.state !== 'idle',
-              }), session)
+              if (session.opened) {
+                void session.transport.beginReplay(true)
+                patchSession(session.key, (value) => ({
+                  ...value, opened: record?.state !== 'idle', linkInterrupted: record?.state !== 'idle',
+                }), session)
+              }
             }
           }
           if (record?.state === 'error') {
@@ -2202,6 +2274,12 @@ export const useApp = create<AppState>((set, get, api) => {
           if (key) get().sessions[key]?.transport.handleRecv(event.payload)
           return
         }
+        case 'mobile.replay.complete': {
+          const key = recvSessionKey(event.payload)
+          const seq = isRecord(event.payload) && typeof event.payload.lastSeq === 'number' ? event.payload.lastSeq : undefined
+          if (key) get().sessions[key]?.transport.completeReplay(seq)
+          return
+        }
         case 'server.evt': {
           const payload = isRecord(event.payload) ? event.payload : null
           const targetId = typeof payload?.targetId === 'string' ? payload.targetId : ''
@@ -2230,6 +2308,7 @@ export const useApp = create<AppState>((set, get, api) => {
           }
           if (payload?.name === 'codex.exited' && targetId) {
             const agent = exitedAgent(payload)
+            const restarting = isRecord(payload.payload) && payload.payload.restarting === true
             for (const kind of agent ? [agent] : ['codex', 'claude'] as const) quota.policy.reset(sessionKey(targetId, kind))
             const desktopId = get().activeId
             if (desktopId) {
@@ -2245,7 +2324,8 @@ export const useApp = create<AppState>((set, get, api) => {
                 ...value,
                 state: failActiveThreads(value.state, t('{agent} 进程已退出', { agent: agentLabel(value.agent) })),
                 opened: false,
-                openError: t('{agent} 进程已退出，下次操作将重新启动', { agent: agentLabel(value.agent) }),
+                openError: restarting ? null : t('{agent} 进程已退出，下次操作将重新启动', { agent: agentLabel(value.agent) }),
+                ...(restarting ? { restartEpoch: (value.restartEpoch ?? 0) + 1, openErrorCode: undefined } : {}),
               }))
             }
             if (agent === null || agent === 'codex') quota.clearCodex(targetId)

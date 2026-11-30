@@ -140,7 +140,7 @@ export function SideChat() {
             </span>
           </div>
         </div>
-        <div className="qn-chat-tools flex shrink-0 items-center gap-0.5 rounded-xl bg-qn-panel p-0.5">
+        <div className="qn-toolbar qn-chat-tools flex shrink-0 items-center gap-0.5 rounded-xl bg-qn-panel p-0.5">
           {opened && mcpStatus && sideThreadId && !side.expired && (
             <IconButton label={t('MCP 服务状态')} tooltipSide="bottom" onClick={() => setMcpOpen(true)}><Plug size={15} /></IconButton>
           )}

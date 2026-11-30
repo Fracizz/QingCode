@@ -22,22 +22,37 @@ const fakeCodex = path.resolve(srcDir, '../../test/fake-codex.mjs')
 
 /** 自定义 daemon 入口：假 query 工厂，避免拉起真实 claude。 */
 const TEST_ENTRY = `
+import fs from 'node:fs'
+import path from 'node:path'
 import { runDaemon } from './daemon'
 import { createClaudeHost } from './claude/bridge'
 import { publishClaudeStatusLine } from './claude/statusLineCli'
 
 class FakeQuery {
+  constructor(private readonly marker?: string) {}
+  private stop = () => {}
   async *[Symbol.asyncIterator]() {
+    if (this.marker) {
+      await new Promise<void>((resolve) => { this.stop = resolve })
+      return
+    }
     yield { type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: '你好' } } }
     yield { type: 'assistant', message: { id: 'm1', role: 'assistant', content: [{ type: 'text', text: '你好' }] } }
     yield { type: 'result', subtype: 'success', is_error: false, usage: { input_tokens: 1, output_tokens: 1 }, total_cost_usd: 0, result: '你好' }
   }
   async interrupt() {}
-  close() {}
+  close() {
+    this.stop()
+  }
+  async return() {
+    if (this.marker) fs.writeFileSync(this.marker, 'closed')
+  }
 }
 
 const deps = {
-  query: () => new FakeQuery(),
+  query: ({ options }) => new FakeQuery(
+    options.cwd?.endsWith('restart-claude') ? path.join(options.cwd, 'query-closed') : undefined,
+  ),
   listSessions: async () => [],
   getSessionMessages: async () => [],
 }
@@ -400,5 +415,38 @@ describe('daemon 的 agent 分发与协议扩展', () => {
     const error = await invalid.wait((f) => f.t === 'error')
     expect(error.code).toBe('protocol')
     invalid.close()
+  }, 30_000)
+
+  it('强制重启 Claude 关闭旧查询，正在运行的 Codex 保持同一进程', async () => {
+    const client = new Client(endpoint)
+    try {
+      await client.hello(token)
+      const cwd = fs.mkdtempSync(path.join(root, 'project-'))
+      const project = path.join(cwd, 'restart-claude')
+      fs.mkdirSync(project)
+      await client.req('codex.open', { codexPath })
+      const codex = await client.req('codex.status')
+      expect(codex.pid).toBeTypeOf('number')
+      const opened = await client.req('codex.open', { agent: 'claude' })
+      await client.req('codex.attach', { agent: 'claude', sinceSeq: opened.lastSeq })
+      client.send({ t: 'codex.send', agent: 'claude', msg: { id: 'start', method: 'thread/start', params: { cwd: project } } })
+      const started = await client.wait((frame) => frame.t === 'codex.recv' && (frame.msg as Frame).id === 'start')
+      const threadId = (((started.msg as Frame).result as Frame).thread as Frame).id
+      client.send({ t: 'codex.send', agent: 'claude', msg: { id: 'turn', method: 'turn/start', params: {
+        threadId, input: [{ type: 'text', text: '等待' }],
+      } } })
+      await client.wait((frame) => frame.t === 'codex.recv' && (frame.msg as Frame).id === 'turn')
+      expect(await client.req('codex.status', { agent: 'claude' })).toMatchObject({ activeTurns: 1 })
+
+      await client.req('agent.restart', { agent: 'claude' })
+      expect(fs.readFileSync(path.join(project, 'query-closed'), 'utf8')).toBe('closed')
+      expect(await client.wait((frame) => frame.t === 'evt' && frame.name === 'codex.exited')).toMatchObject({
+        payload: { agent: 'claude', restarting: true },
+      })
+      expect(await client.req('codex.status', { agent: 'claude' })).toMatchObject({ running: true, activeTurns: 0 })
+      expect(await client.req('codex.status')).toEqual(codex)
+    } finally {
+      client.close()
+    }
   }, 30_000)
 })

@@ -41,6 +41,18 @@ export function webCookie(token: string | null, origin: string): string {
   return `${cookieName(origin)}=${token ?? ''}; ${attrs}; SameSite=Strict; Max-Age=${token ? COOKIE_MAX_AGE : 0}`
 }
 
+function acceptsGzip(value: string | undefined): boolean {
+  let wildcard = false
+  for (const part of value?.toLowerCase().split(',') ?? []) {
+    const [coding, ...params] = part.trim().split(';')
+    const quality = params.find((param) => param.trim().startsWith('q='))?.trim().slice(2)
+    const allowed = quality === undefined || (Number(quality) > 0 && Number(quality) <= 1)
+    if (coding?.trim() === 'gzip') return allowed
+    if (coding?.trim() === '*') wildcard = allowed
+  }
+  return wildcard
+}
+
 export async function serveMobileWeb(req: IncomingMessage, res: ServerResponse, path: string, root: string): Promise<void> {
   const asset = path === '/web/' ? 'index.html' : path.slice('/web/'.length)
   const isBundleAsset = /^assets\/[\w-]+\.(?:js|css|png)$/.test(asset)
@@ -55,11 +67,16 @@ export async function serveMobileWeb(req: IncomingMessage, res: ServerResponse, 
     return
   }
   if (!root) return sendError(res, 503, 'web_unavailable', '手机网页资源不可用')
-  const data = await readFile(join(root, asset)).catch(() => null)
+  const compressible = isBundleAsset && /\.(?:js|css)$/.test(asset)
+  const gzip = compressible && acceptsGzip(req.headers['accept-encoding'])
+    ? await readFile(join(root, asset + '.gz')).catch(() => null) : null
+  const data = gzip ?? await readFile(join(root, asset)).catch(() => null)
   if (!data) return sendError(res, asset === 'index.html' ? 503 : 404, 'web_unavailable', '手机网页资源不可用')
   res.writeHead(200, {
     'Content-Type': CONTENT_TYPES[extname(asset)]!,
     'Content-Length': data.length,
+    ...(compressible ? { Vary: 'Accept-Encoding' } : {}),
+    ...(gzip ? { 'Content-Encoding': 'gzip' } : {}),
     'Cache-Control': isBundleAsset ? 'public, max-age=31536000, immutable' : 'no-store',
     'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'",
     'X-Content-Type-Options': 'nosniff',

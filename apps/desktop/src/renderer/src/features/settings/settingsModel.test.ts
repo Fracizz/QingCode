@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_FONT_SIZES, FONT_SIZES_VERSION } from '../../../../shared/fontSizes'
+import { DEFAULT_FONT_FAMILIES } from '../../../../shared/fontFamilies'
 import {
   DEFAULT_AGENT_OPTIONS,
   DENSITY_OPTIONS,
@@ -36,6 +37,7 @@ describe('默认设置与白名单', () => {
       density: 'comfortable',
       theme: 'dark',
       ...DEFAULT_FONT_SIZES,
+      ...DEFAULT_FONT_FAMILIES,
       fontSizesVersion: FONT_SIZES_VERSION,
     })
     first.agents.local = { codex: { enabled: false } }
@@ -64,6 +66,7 @@ describe('默认设置与白名单', () => {
       density: 'compact',
       theme: 'dark',
       ...DEFAULT_FONT_SIZES,
+      ...DEFAULT_FONT_FAMILIES,
       fontSizesVersion: FONT_SIZES_VERSION,
     })
     expect(result.agents.local?.codex).toEqual({
@@ -181,9 +184,12 @@ describe('filterSettings', () => {
     expect(filterSettings('手机 证书').itemIds).toEqual(['mobile'])
     expect(filterSettings('codex_home').itemIds).toEqual(['agents'])
     expect(filterSettings('字体大小 终端').itemIds).toEqual(['terminalFontSize'])
+    expect(filterSettings('终端字体').itemIds).toEqual(['terminalFontSize'])
     expect(filterSettings('左侧 字号').itemIds).toEqual(['sidebarFontSize', 'projectFontSize', 'sessionFontSize'])
     expect(filterSettings('项目 字号').itemIds).toEqual(['projectFontSize'])
     expect(filterSettings('对话列表 字号').itemIds).toEqual(['sessionFontSize'])
+    expect(filterSettings('模型 字号').itemIds).toEqual(['uiFontSize'])
+    expect(filterSettings('interface font size').itemIds).toEqual(['uiFontSize'])
     expect(filterSettings('agent codex').sections.map((s) => s.id)).toContain('agents')
     expect(filterSettings('新对话默认 Agent').sections).toEqual([{ id: 'agents', itemIds: ['defaultAgent'] }])
   })

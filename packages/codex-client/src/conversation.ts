@@ -50,7 +50,8 @@ function withItem(
     const isRunning = markRunning && !otherTurn && !finished
     // 新条目出现说明之前的文本/推理已经输出完：有的 Agent 不会为每条消息发 item/completed，
     // 不收尾的话上一条消息的流式光标会一直挂着。
-    const base = backgroundTask || otherTurn || thread.items.some((item) => item.id === itemId) ? thread : finalizeItems(thread)
+    const base = backgroundTask || otherTurn || thread.items.at(-1)?.id === itemId ||
+      thread.items.some((item) => item.id === itemId) ? thread : finalizeItems(thread)
     let next: ThreadView = {
       ...thread,
       items: replaceItem(base.items, itemId, () => create(itemId), update),
@@ -194,7 +195,6 @@ export function applyNotification(s: ConversationState, n: ServerNotification): 
         // 旧轮次的中断结果可能迟到，此时只合并历史，保留当前轮的运行状态和审批。
         if (current.status === 'running' && current.activeTurnId && completedId !== current.activeTurnId) return next
         next = finalizeItems(next)
-        if (failed || next.promptSuggestion?.turnId !== next.turns?.at(-1)?.id) delete next.promptSuggestion
         next = {
           ...next,
           status: failed ? 'error' : 'idle',
@@ -202,6 +202,7 @@ export function applyNotification(s: ConversationState, n: ServerNotification): 
           activeTurnId: null,
           pendingApprovals: [],
         }
+        if (failed || next.promptSuggestion?.turnId !== next.turns?.at(-1)?.id) delete next.promptSuggestion
         if (message) next.error = message
         else delete next.error
         return next

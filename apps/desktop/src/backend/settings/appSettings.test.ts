@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_FONT_SIZES, FONT_SIZES_VERSION } from '../../shared/fontSizes'
+import { DEFAULT_FONT_FAMILIES } from '../../shared/fontFamilies'
 import {
   defaultAppSettings,
   isSettingsAgent,
@@ -24,6 +25,7 @@ describe('defaultAppSettings', () => {
         density: 'comfortable',
         theme: 'dark',
         ...DEFAULT_FONT_SIZES,
+        ...DEFAULT_FONT_FAMILIES,
         fontSizesVersion: FONT_SIZES_VERSION,
       },
       agents: {},
@@ -80,6 +82,7 @@ describe('sanitizeAppSettings', () => {
       density: 'compact',
       theme: 'light',
       ...DEFAULT_FONT_SIZES,
+      ...DEFAULT_FONT_FAMILIES,
       fontSizesVersion: FONT_SIZES_VERSION,
     })
     expect(sanitizeAppSettings({ general: { theme: 'sepia' } }).general.theme).toBe('dark')
@@ -173,6 +176,7 @@ describe('mergeAppSettings', () => {
       density: 'compact',
       theme: 'dark',
       ...DEFAULT_FONT_SIZES,
+      ...DEFAULT_FONT_FAMILIES,
       fontSizesVersion: FONT_SIZES_VERSION,
     })
     expect(next.agents.local?.codex).toEqual({

@@ -257,6 +257,13 @@ describe('pi 桥端到端（daemon + 假 pi RPC）', () => {
 
     const status = await client.req('codex.status', { agent: 'pi' })
     expect(status.activeTurns).toBe(0)
+    expect(status.pid).toBeTypeOf('number')
+    await client.req('agent.restart', { agent: 'pi', piPath })
+    expect(await client.wait((frame) => frame.t === 'evt' && frame.name === 'codex.exited')).toMatchObject({
+      payload: { agent: 'pi', restarting: true },
+    })
+    expect(await client.req('codex.status', { agent: 'pi' })).toEqual({ running: true, activeTurns: 0 })
+    expect(() => process.kill(status.pid as number, 0)).toThrow()
     client.close()
   }, 40_000)
 

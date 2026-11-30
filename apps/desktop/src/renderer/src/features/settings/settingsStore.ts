@@ -7,6 +7,7 @@ import type {
   SettingsDensity,
 } from '../../../../shared/backendApi'
 import { sanitizeDefaultAgents } from '../../../../shared/defaultAgents'
+import { fontFamilyStack } from '../../../../shared/fontFamilies'
 import { call } from '../../lib/backend'
 import { friendlyError } from '../../lib/errors'
 import { applyTheme } from '../../lib/theme'
@@ -51,12 +52,21 @@ function applyAppearance(general: AppSettings['general']): void {
   applyDensity(general.density)
   applyTheme(general.theme)
   const { style } = document.documentElement
+  style.setProperty('--qn-ui-font-size', `${general.uiFontSize}px`)
   style.setProperty('--qn-chat-font-size', `${general.chatFontSize}px`)
   style.setProperty('--qn-composer-font-size', `${general.composerFontSize}px`)
   style.setProperty('--qn-editor-font-size', `${general.editorFontSize}px`)
   style.setProperty('--qn-sidebar-font-size', `${general.sidebarFontSize}px`)
   style.setProperty('--qn-project-font-size', `${general.projectFontSize}px`)
   style.setProperty('--qn-session-font-size', `${general.sessionFontSize}px`)
+  const uiFont = 'var(--qn-ui-font-family)'
+  style.setProperty('--qn-chat-font-family', fontFamilyStack(general.chatFontFamily, uiFont))
+  style.setProperty('--qn-composer-font-family', fontFamilyStack(general.composerFontFamily, uiFont))
+  style.setProperty('--qn-editor-font-family', fontFamilyStack(general.editorFontFamily, 'var(--font-mono)'))
+  style.setProperty('--qn-file-preview-font-family', fontFamilyStack(general.editorFontFamily, uiFont))
+  style.setProperty('--qn-sidebar-font-family', fontFamilyStack(general.sidebarFontFamily, uiFont))
+  style.setProperty('--qn-project-font-family', fontFamilyStack(general.projectFontFamily, uiFont))
+  style.setProperty('--qn-session-font-family', fontFamilyStack(general.sessionFontFamily, uiFont))
 }
 
 type SettingsState = {

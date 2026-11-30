@@ -1,5 +1,5 @@
 import {
-  AGENT_CAPABILITIES, accessForBranch, displayAsyncQuestionReply, formatQueuedMessageText, isSlashInput, parseAsyncQuestionReply, resolveAccessMode, sessionAccessOptions,
+  AGENT_CAPABILITIES, COMPACT_COMMAND, accessForBranch, displayAsyncQuestionReply, formatQueuedMessageText, isSlashInput, parseAsyncQuestionReply, resolveAccessMode, sessionAccessOptions,
   type SessionAccessSelection, t, translateMessage,
 } from '@qn/codex-client'
 import { CornerDownRight, GitBranch, ListOrdered, ListStart, MessageSquarePlus, MoreHorizontal, Pencil, X } from 'lucide-react'
@@ -148,8 +148,16 @@ export function QueuedMessages({ running, canSteer }: { running: boolean; canSte
                   <AccessIcon size={14} strokeWidth={1.9} role="img" aria-label={access.label}
                     className={`shrink-0 ${access.warning ? 'text-qn-danger' : 'text-qn-warn'}`} />
                 )}
-                <p className="min-w-0 flex-1 truncate">{message.compact ? t('压缩对话') :
-                  formatQueuedMessageText(displayAsyncQuestionReply(message.text), message.attachments) || t('附件或引用')}</p>
+                {message.compact ? (
+                  <p className="flex min-w-0 flex-1 items-center gap-1.5">
+                    <code className="qn-inline-code shrink-0">{COMPACT_COMMAND}</code>
+                    <span className="min-w-0 truncate text-qn-muted">{t('压缩对话')}</span>
+                  </p>
+                ) : (
+                  <p className="min-w-0 flex-1 truncate">
+                    {formatQueuedMessageText(displayAsyncQuestionReply(message.text), message.attachments) || t('附件或引用')}
+                  </p>
+                )}
                 {message.relayPending || message.sending || message.saving ? <Badge>{message.saving ? t('保存中') : t('发送中')}</Badge> : (
                   <div className="flex shrink-0 items-center gap-0.5">
                     {steerable(message) && (

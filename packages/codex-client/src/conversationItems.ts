@@ -75,7 +75,8 @@ export function replaceItem(
   create: () => ItemView,
   update: (item: ItemView) => ItemView,
 ): ItemView[] {
-  const index = items.findIndex((item) => item.id === id)
+  const tail = items.length - 1
+  const index = items[tail]?.id === id ? tail : items.findIndex((item) => item.id === id)
   const existing = index >= 0 ? items[index] : undefined
   const candidate = existing ? update(existing) : create()
   // 旧版回显没有 clientId，只为首次出现的条目匹配本地占位。
@@ -356,12 +357,15 @@ export function mergeSubagentHistory(
 }
 
 export function finalizeItems(thread: ThreadView): ThreadView {
-  return {
-    ...thread,
-    items: thread.items.map((item) =>
-      item.kind === 'agent' || item.kind === 'reasoning' ? { ...item, streaming: false } : item,
-    ),
+  let items: ItemView[] | undefined
+  for (let index = 0; index < thread.items.length; index++) {
+    const item = thread.items[index]!
+    if ((item.kind === 'agent' || item.kind === 'reasoning') && item.streaming) {
+      items ??= thread.items.slice()
+      items[index] = { ...item, streaming: false }
+    }
   }
+  return items ? { ...thread, items } : thread
 }
 
 function summaryParts(summary: string, index: number): string[] {

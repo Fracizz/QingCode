@@ -1,5 +1,7 @@
 import type { AgentKind, GlobalAccessModes, HiddenModels } from '@qn/codex-client'
 import type { RgPluginInfo, RgPluginPlatform, RgPluginStatus, TargetListState, TargetStateEvent } from '@qn/protocol'
+import type { FontFamilyKey } from './fontFamilies'
+import type { FontSizeKey } from './fontSizes'
 
 /** 目标上可用的对话 Agent（mvp §11、T22）；缺省为 codex。 */
 export type { AgentKind }
@@ -209,22 +211,15 @@ export type AgentPrefs = {
   configDir?: string
 }
 export type AppSettings = {
-  general: {
+  general: Record<FontFamilyKey, string> & Record<FontSizeKey, number> & {
     sendKey: SettingsSendKey
     autoConnectLast: boolean
     autoArchiveDays: AutoArchiveDays
     globalAccessModes: GlobalAccessModes
     density: SettingsDensity
     theme: SettingsTheme
-    chatFontSize: number
-    composerFontSize: number
-    editorFontSize: number
-    terminalFontSize: number
     /** 字号默认值的版本，用于把旧默认值迁移到新默认（见 shared/fontSizes.ts），界面不展示 */
     fontSizesVersion: number
-    sidebarFontSize: number
-    projectFontSize: number
-    sessionFontSize: number
     sessionPreviewCount: number
     /** 用户在模型选择器里隐藏的模型 id，按 Agent 各一份；没有隐藏项时省略。手机经网关只读。 */
     hiddenModels?: HiddenModels
@@ -312,7 +307,7 @@ export interface BackendEvents {
   'settings.defaultAgents': Record<string, never>
   'target.state': TargetStateEvent
   'hostKey.prompt': HostKeyPrompt
-  'codex.recv': { targetId: string; agent?: AgentKind; seq: number | null; msg: unknown }
+  'codex.recv': { targetId: string; agent?: AgentKind; seq: number | null; msg: unknown; replay?: true }
   'server.evt': { targetId: string; name: string; payload: unknown }
 }
 

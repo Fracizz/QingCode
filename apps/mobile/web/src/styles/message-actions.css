@@ -223,14 +223,7 @@ button.qn-file-change-path .qn-file-change-name { text-decoration: underline; te
   overflow-wrap: anywhere;
 }
 
-/* 正在回复：三点跳动的小气泡，让用户一眼看出对方还在输出。 */
-.qn-replying {
-  width: fit-content;
-  padding: 6px 12px 6px 10px;
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--color-qn-accent) 10%, transparent);
-  color: var(--color-qn-text);
-}
+/* 正在回复时的三点动效。 */
 .qn-typing-dots { display: inline-flex; gap: 3px; }
 .qn-typing-dots i {
   width: 5px;
@@ -279,18 +272,3 @@ button.qn-file-change-path .qn-file-change-name { text-decoration: underline; te
   border-radius: 1.5px;
   background: var(--color-qn-muted);
 }
-
-/* 回复进度胶囊：须写在 .qn-thinking 之后并提高优先级，否则内边距与文字色会被上面的通用规则覆盖。 */
-.qn-thinking.qn-replying {
-  max-width: 100%;
-  min-height: 30px;
-  gap: 7px;
-  padding: 5px 11px 5px 9px;
-  /* 状态条是矮元素，用小圆角档；扁平只留淡底不描边。 */
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--color-qn-accent) 10%, transparent);
-  color: var(--color-qn-text);
-  line-height: 1.4;
-}
-
-.qn-thinking.qn-replying > svg { color: var(--color-qn-accent); }

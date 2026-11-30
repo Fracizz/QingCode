@@ -2,6 +2,9 @@ import { AGENT_CAPABILITIES } from '../../protocol/src/agents'
 import { t } from '../../protocol/src/i18n'
 import type { AgentKind } from '../../protocol/src/messages'
 
+const COMPACT_COMMAND_NAME = 'compact'
+export const COMPACT_COMMAND = `/${COMPACT_COMMAND_NAME}`
+
 export const chatCommands = [
   { id: 'help', name: 'help', description: t('查看可用命令') },
   { id: 'new', name: 'new', description: t('开始新对话') },
@@ -9,7 +12,7 @@ export const chatCommands = [
   { id: 'resume', name: 'resume', description: t('切换已有对话') },
   { id: 'stop', name: 'stop', description: t('停止当前运行') },
   { id: 'refresh', name: 'refresh', description: t('刷新对话列表') },
-  { id: 'compact', name: 'compact', description: t('压缩当前对话的上下文') },
+  { id: 'compact', name: COMPACT_COMMAND_NAME, description: t('压缩当前对话的上下文') },
   { id: 'status', name: 'status', description: t('查看账号额度与重置时间') },
   { id: 'status', name: 'usage', description: t('查看账号额度与重置时间') },
   { id: 'status', name: 'quota', description: t('查看账号额度与重置时间') },

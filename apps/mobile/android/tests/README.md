@@ -7,6 +7,7 @@ $jdk = 'D:\code\.qn-toolchain\jdk'
 New-Item -ItemType Directory -Force -Path apps/mobile/android/build/test-classes | Out-Null
 & "$jdk\bin\javac.exe" --release 17 -encoding UTF-8 -d apps/mobile/android/build/test-classes `
   apps/mobile/android/src/com/qingcode/next/Json.java `
+  apps/mobile/android/src/com/qingcode/next/EventLines.java `
   apps/mobile/android/src/com/qingcode/next/Fingerprints.java `
   apps/mobile/android/src/com/qingcode/next/BridgeException.java `
   apps/mobile/android/src/com/qingcode/next/NativeFileRules.java `

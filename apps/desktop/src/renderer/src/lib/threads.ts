@@ -1,4 +1,4 @@
-import { getLocale, isActiveThread, sessionStatus, t, threadActivityFromStatus, type ThreadActivity, type ThreadView } from '@qn/codex-client'
+import { getLocale, isActiveThread, projectPathKey, sessionStatus, t, threadActivityFromStatus, type ThreadActivity, type ThreadView } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
 import { DEFAULT_AGENT } from './agents'
 
@@ -9,6 +9,7 @@ export type ThreadSummary = {
   title: string
   preview: string
   cwd: string
+  createdAt?: number
   updatedAt: number
   agent: AgentKind
   activity?: ThreadActivity
@@ -43,6 +44,7 @@ export function toThreadSummaries(
       title: text(entry.name) || preview.split('\n')[0]?.trim() || t('未命名对话'),
       preview: preview.length > PREVIEW_LENGTH ? `${preview.slice(0, PREVIEW_LENGTH)}…` : preview,
       cwd: text(entry.cwd),
+      createdAt: toTimestamp(entry.createdAt) || undefined,
       updatedAt: toTimestamp(entry.updatedAt ?? entry.recencyAt ?? entry.createdAt),
       agent,
       ...(activity ? { activity } : {}),
@@ -110,12 +112,14 @@ export function refreshThreadOrder(previous: ThreadSummary[], incoming: ThreadSu
  * 把本地记下的会话补进列表，cwd 为 null 的列表不限项目；服务端已返回的以服务端为准。
  */
 export function withLocalThreads(incoming: ThreadSummary[], local: readonly ThreadSummary[], cwd: string | null): ThreadSummary[] {
+  if (!local.length) return incoming
   const known = new Set(incoming.map((thread) => threadKey(thread.agent, thread.id)))
-  const missing = local.filter((thread) => !known.has(threadKey(thread.agent, thread.id)) && (cwd === null || thread.cwd === cwd))
+  const path = cwd === null ? null : projectPathKey(cwd)
+  const missing = local.filter((thread) => !known.has(threadKey(thread.agent, thread.id)) && (path === null || projectPathKey(thread.cwd) === path))
   return missing.length ? mergeThreadSummaries([missing, incoming]) : incoming
 }
 
-export function formatTime(ms: number): string {
+export function formatTime(ms: number, detailed = false): string {
   if (!Number.isFinite(ms) || ms <= 0) return '—'
   const date = new Date(ms)
   return date.toLocaleString(getLocale() === 'en' ? 'en-US' : 'zh-CN', {
@@ -123,6 +127,7 @@ export function formatTime(ms: number): string {
     day: '2-digit',
     hour: '2-digit',
     minute: '2-digit',
+    ...(detailed ? { year: 'numeric', second: '2-digit' } : {}),
   })
 }
 

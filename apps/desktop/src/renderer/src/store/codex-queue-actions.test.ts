@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { appendImageNote, type UserInput } from '@qn/codex-client'
+import { appendImageNote, sessionStatus, type UserInput } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
-import { currentSideChat, pendingSendKey, useCodex } from './codex'
+import { sessionKey } from '../lib/agents'
+import { currentSideChat, pendingSendKey, threadListFor, useCodex } from './codex'
+import { threadListKey } from './codexState'
 import { prefsFor, useModels } from './models'
 
 type RpcRequest = { id: string; method: string; params: Record<string, unknown> }
@@ -153,24 +155,43 @@ describe('排队消息操作', () => {
     expect(prefsFor(useModels.getState(), targetId, 'codex', 'new-thread')).toMatchObject({ model: 'gpt-own', effort: 'high' })
   })
 
-  it('新会话创建后立即出现在已加载的会话列表，不等 thread/list 返回', async () => {
+  it.each(['codex', 'claude', 'pi'] as const)('%s 新会话以 Windows 本机路径返回时，侧栏立即显示其运行状态', async (agent) => {
     const reply = backend.send.getMockImplementation()
-    // thread/list 一直不返回，模拟服务端列表慢或首轮未落盘。
-    backend.send.mockImplementation((agent, request) => {
-      if (request.method !== 'thread/list') reply?.(agent, request)
+    // 首轮落盘前，项目列表只返回旧会话。
+    const cwd = `/D:/code/QingCode/${agent}`
+    const nativeCwd = `D:\\code\\qingcode\\${agent}`
+    const created = 'new-windows-thread'
+    const old = { id: 'old', title: '旧对话', preview: '', cwd, updatedAt: 1, agent }
+    const scope = { targetId, cwd }
+    backend.send.mockImplementation((kind, request) => {
+      if (request.method === 'thread/start') {
+        receive(kind, { id: request.id, result: { thread: { id: created, cwd: nativeCwd, status: { type: 'idle' }, turns: [] } } })
+      } else if (request.method === 'thread/list') {
+        receive(kind, { id: request.id, result: { data: kind === agent ? [{ ...old, name: old.title }] : [] } })
+      } else {
+        reply?.(kind, request)
+      }
     })
-    const old = { id: 'old', title: '旧对话', preview: '', cwd: '/p', updatedAt: 1, agent: 'codex' as const }
     useCodex.setState({
-      currentThreadId: null, currentCwd: '/p',
+      currentThreadId: null, currentCwd: cwd,
       threadLists: {
-        all: { targetId, cwd: null, threads: [old], loading: false, error: null },
-        other: { targetId, cwd: '/q', threads: [], loading: false, error: null },
+        [threadListKey(scope)]: { ...scope, threads: [old], loading: false, error: null },
+        [threadListKey({ targetId, cwd: '/q' })]: { targetId, cwd: '/q', threads: [], loading: false, error: null },
       },
     })
-    await useCodex.getState().send('第一句\n第二句', { targetId, agent: 'codex' })
-    const lists = useCodex.getState().threadLists
-    expect(lists.all?.threads.map((thread) => [thread.id, thread.title])).toEqual([['new-thread', '第一句'], ['old', '旧对话']])
-    expect(lists.other?.threads).toEqual([])
+    await expect(useCodex.getState().send('第一句\n第二句', { targetId, agent })).resolves.toBe(true)
+    const checkList = () => {
+      const state = useCodex.getState()
+      expect(state.currentThreadId).toBe(created)
+      const rows = threadListFor(state, targetId, cwd)?.threads
+      expect(rows?.map((thread) => [thread.id, thread.title])).toEqual([[created, '第一句'], ['old', '旧对话']])
+      expect(threadListFor(state, targetId, '/q')?.threads).toEqual([])
+      const view = state.sessions[sessionKey(targetId, agent)]?.state.threads[created]
+      expect(sessionStatus(view, rows?.[0]?.activity)).toBe('running')
+    }
+    checkList()
+    await useCodex.getState().refreshThreads(scope)
+    checkList()
   })
 
   it('运行中发起压缩：排进队列按顺序执行，压缩结束后才发后面的消息', async () => {

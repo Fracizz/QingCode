@@ -93,7 +93,7 @@ function ThreadPreview({ thread, statusLabel, sortable }: { thread: ThreadSummar
 
   return (
     <>
-      <span className="line-clamp-6 text-[length:var(--qn-session-font-size)] leading-[1.5] font-medium wrap-anywhere">{thread.title}</span>
+      <span className="line-clamp-6 font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-font-size)] leading-[1.5] font-medium wrap-anywhere">{thread.title}</span>
       {preview && (
         <span className="mt-1 line-clamp-4 wrap-anywhere whitespace-pre-line text-qn-muted">{preview}</span>
       )}
@@ -101,7 +101,12 @@ function ThreadPreview({ thread, statusLabel, sortable }: { thread: ThreadSummar
         <span>{agentLabel(thread.agent)}</span>
         <span aria-hidden="true">·</span>
         <span>{statusLabel}</span>
-        {thread.updatedAt > 0 && <span className="ml-auto">{t('更新于 {time}', { time: formatTime(thread.updatedAt) })}</span>}
+        {(thread.createdAt || thread.updatedAt > 0) && (
+          <span className="ml-auto grid gap-1 text-right tabular-nums">
+            {thread.createdAt && <span>{t('创建于 {time}', { time: formatTime(thread.createdAt, true) })}</span>}
+            {thread.updatedAt > 0 && <span>{t('更新于 {time}', { time: formatTime(thread.updatedAt, true) })}</span>}
+          </span>
+        )}
       </span>
       {sortable && <span className="mt-1 block text-qn-muted">{t('拖动排序，或按 Alt+↑ / Alt+↓ 移动')}</span>}
     </>
@@ -134,7 +139,7 @@ export function PendingThreadRow({ title }: { title: string }) {
     <div
       role="status"
       aria-busy="true"
-      className="flex min-h-8 w-full cursor-default items-center gap-(--qn-tree-row-inset) rounded-lg bg-qn-nav-selected pl-(--qn-tree-row-inset) pr-2 text-[length:var(--qn-session-font-size)] leading-tight text-qn-text"
+      className="flex min-h-8 w-full cursor-default items-center gap-(--qn-tree-row-inset) rounded-lg bg-qn-nav-selected pl-(--qn-tree-row-inset) pr-2 font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-font-size)] leading-tight text-qn-text"
     >
       <ThreadStatusIcon status="opening" label={t('正在创建对话')} />
       <span className="min-w-0 flex-1 truncate py-px">{title}</span>
@@ -187,6 +192,8 @@ export const ThreadRow = memo(function ThreadRow({
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
+  const actionsRef = useRef<HTMLSpanElement>(null)
+  const pressedAction = useRef(false)
 
   useEffect(() => {
     if (!editing) return
@@ -237,7 +244,7 @@ export const ThreadRow = memo(function ThreadRow({
           ref={inputRef}
           value={draft}
           aria-label={t('对话名称')}
-          className="qn-input min-h-7 min-w-0 flex-1 px-1.5 py-0 text-[length:var(--qn-session-font-size)] leading-tight"
+          className="qn-input min-h-7 min-w-0 flex-1 px-1.5 py-0 font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-font-size)] leading-tight"
           onChange={(event) => setDraft(event.target.value)}
           onBlur={() => void commitRename()}
           onKeyDown={(event) => {
@@ -254,9 +261,19 @@ export const ThreadRow = memo(function ThreadRow({
       <ContextMenu.Root>
         <ContextMenu.Trigger asChild>
           <div
-            className={`group flex min-h-8 w-full cursor-default items-center gap-(--qn-tree-row-inset) rounded-lg pl-(--qn-tree-row-inset) pr-2 text-[length:var(--qn-session-font-size)] leading-tight data-[state=open]:bg-qn-hover ${
-              current ? 'bg-qn-nav-selected text-qn-text' : 'text-qn-text/80 hover:bg-qn-hover hover:text-qn-text'
-            }`}
+            className={cn('group flex min-h-8 w-full cursor-default items-center gap-(--qn-tree-row-inset) rounded-lg pl-(--qn-tree-row-inset) pr-2 font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-font-size)] leading-tight data-[state=open]:bg-qn-hover',
+              current ? 'bg-qn-nav-selected text-qn-text' : 'text-qn-text/80 hover:bg-qn-hover hover:text-qn-text',
+              sortProps && 'select-none')}
+            draggable={Boolean(sortProps)}
+            onPointerDown={(event) => {
+              pressedAction.current = actionsRef.current?.contains(event.target as Node) ?? false
+            }}
+            onDragStart={(event) => {
+              // 原生拖动的目标是整行，用按下位置保留行内按钮的点击行为。
+              if (pressedAction.current) event.preventDefault()
+              else sortProps?.onDragStart?.(event)
+            }}
+            onDragEnd={sortProps?.onDragEnd}
             onClick={(event) => {
               if (event.currentTarget.contains(event.target as Node)) open()
             }}
@@ -273,11 +290,7 @@ export const ThreadRow = memo(function ThreadRow({
                 aria-busy={opening}
                 aria-current={current ? 'true' : undefined}
                 aria-keyshortcuts={sortProps ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
-                draggable={Boolean(sortProps)}
-                className={cn('flex min-w-0 flex-1 items-center gap-2 self-stretch rounded-lg py-px text-left outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-qn-outline-hover',
-                  sortProps ? 'cursor-grab' : 'cursor-default')}
-                onDragStart={sortProps?.onDragStart}
-                onDragEnd={sortProps?.onDragEnd}
+                className="flex min-w-0 flex-1 items-center gap-2 self-stretch rounded-lg py-px text-left outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-qn-outline-hover"
                 onKeyDown={(event) => {
                   if (event.key === 'F2') beginRename()
                   else sortProps?.onKeyDown?.(event)
@@ -293,7 +306,7 @@ export const ThreadRow = memo(function ThreadRow({
               </button>
             </Tip>
             {showActions && (
-              <span className="hidden shrink-0 items-center group-hover:flex group-has-focus-visible:flex" onClick={(e) => e.stopPropagation()}>
+              <span ref={actionsRef} className="hidden shrink-0 items-center group-hover:flex group-has-focus-visible:flex" onClick={(e) => e.stopPropagation()}>
                 <IconButton
                   label={pinned ? t('取消置顶') : t('置顶')}
                   className="h-6 w-6"
@@ -309,7 +322,7 @@ export const ThreadRow = memo(function ThreadRow({
             {/* 悬停时让位给置顶/归档按钮。 */}
             {showActions && thread.updatedAt > 0 && (
               <span
-                className="shrink-0 text-[length:var(--qn-session-detail-font-size)] text-qn-muted group-hover:hidden group-has-focus-visible:hidden"
+                className="shrink-0 font-(family-name:--qn-session-font-family) text-[length:calc(1em-1px)] text-qn-muted group-hover:hidden group-has-focus-visible:hidden"
                 aria-hidden="true"
               >
                 {formatRelative(thread.updatedAt, now)}

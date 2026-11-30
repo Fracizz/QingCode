@@ -391,6 +391,7 @@ export default {
   '已在侧栏': 'In sidebar',
   '添加 SSH 连接': 'Add SSH connection',
   '断开': 'Disconnect',
+  '创建于 {time}': 'Created {time}',
   '更新于 {time}': 'Updated {time}',
   '正在打开对话': 'Opening session',
   '正在创建对话': 'Creating session',

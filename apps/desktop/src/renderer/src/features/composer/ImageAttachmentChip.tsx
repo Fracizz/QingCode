@@ -27,7 +27,7 @@ export function ImageAttachmentChip({
         problem ? 'bg-qn-warn/15' : 'bg-qn-fg/[0.07]',
       )}
     >
-      <Tip label={`${item.name} · ${problem ?? formatBytes(item.size)}`}>
+      <Tip label={`${item.name} · ${problem ?? formatBytes(item.size)}`} align="start">
         <button
           ref={preview.ref}
           type="button"
@@ -41,6 +41,7 @@ export function ImageAttachmentChip({
       </Tip>
       <IconButton
         label={t('移除 {name}', { name: item.name })}
+        tooltipAlign="end"
         size="sm"
         className="absolute -right-1.5 -top-1.5 size-5 bg-qn-active shadow"
         onClick={onRemove}

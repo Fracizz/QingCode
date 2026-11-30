@@ -92,6 +92,26 @@ describe('锁屏排队代发', () => {
     expect(relay.size).toBe(0)
   })
 
+  it('强制重启只暂停所选 Agent 的队列，晚到的同轮交接也保留为暂停', async () => {
+    const send = vi.fn(async () => reply('next'))
+    const { relay } = setup(send)
+    const other = { ...address, agent: 'codex' as const }
+    relay.onNotification('local', 'claude', started('stopping'), 10)
+    relay.put('phone', address, item('a'), true, 'stopping')
+    relay.put('phone', other, item('b'), true, 'codex-turn')
+    relay.interruptAgent('local', 'claude')
+    relay.put('late-phone', address, item('c'), true, 'stopping')
+    relay.onNotification('local', 'codex', completed('codex-turn'))
+    relay.onNotification('local', 'claude', completed('new-turn'), 11)
+    await flush()
+    expect(send).toHaveBeenCalledOnce()
+    await expect(relay.take('phone')).resolves.toEqual([
+      { ...address, sentIds: [], error: RELAY_TURN_FAILED },
+      { ...other, sentIds: ['b'] },
+    ])
+    await expect(relay.take('late-phone')).resolves.toEqual([{ ...address, sentIds: [], error: RELAY_TURN_FAILED }])
+  })
+
   it('空闲时立即发送；回包前已结束的轮次不会卡住后续消息', async () => {
     const sent: string[] = []
     const { relay } = setup(async (request) => {

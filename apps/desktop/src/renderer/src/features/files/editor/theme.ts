@@ -14,7 +14,7 @@ export const qnEditorTheme = EditorView.theme(
       fontSize: 'var(--qn-editor-font-size, 13px)',
     },
     '.cm-scroller': {
-      fontFamily: 'var(--font-mono)',
+      fontFamily: 'var(--qn-editor-font-family, var(--font-mono))',
       lineHeight: '1.6',
       overflow: 'auto',
     },

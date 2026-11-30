@@ -22,7 +22,7 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-it('本地数据快速就绪时补足 750 毫秒展示再淡出', () => {
+it('本地数据就绪即允许操作，进场页同时淡出', () => {
   const splash = document.getElementById('qn-splash')!
   const root = document.getElementById('root')!
   startSplash(root)
@@ -32,13 +32,10 @@ it('本地数据快速就绪时补足 750 毫秒展示再淡出', () => {
   useApp.setState({ booting: false })
   expect(splash.textContent).toBe('准备就绪')
   expect(splash.hasAttribute('data-ready')).toBe(true)
-  vi.advanceTimersByTime(549)
-  expect(splash.hasAttribute('data-leaving')).toBe(false)
-  vi.advanceTimersByTime(1)
   expect(splash.hasAttribute('data-leaving')).toBe(true)
+  expect(root.hasAttribute('inert')).toBe(false)
   vi.advanceTimersByTime(749)
   expect(splash.isConnected).toBe(true)
-  expect(root.hasAttribute('inert')).toBe(true)
   vi.advanceTimersByTime(1)
   expect(splash.isConnected).toBe(false)
   expect(root.hasAttribute('inert')).toBe(false)
@@ -52,8 +49,8 @@ it('本地数据一直未就绪时，超时后淡出且不显示就绪', () => {
   vi.advanceTimersByTime(1)
   expect(splash.hasAttribute('data-ready')).toBe(false)
   expect(splash.hasAttribute('data-leaving')).toBe(true)
-  vi.advanceTimersByTime(750)
   expect(document.getElementById('root')?.hasAttribute('inert')).toBe(false)
+  vi.advanceTimersByTime(750)
 })
 
 it('减少动效时在就绪后立即开始 500 毫秒淡出', () => {
@@ -63,8 +60,9 @@ it('减少动效时在就绪后立即开始 500 毫秒淡出', () => {
   startSplash(root)
   useApp.setState({ booting: false })
   expect(splash.hasAttribute('data-leaving')).toBe(true)
-  vi.advanceTimersByTime(499)
-  expect(root.hasAttribute('inert')).toBe(true)
-  vi.advanceTimersByTime(1)
   expect(root.hasAttribute('inert')).toBe(false)
+  vi.advanceTimersByTime(499)
+  expect(splash.isConnected).toBe(true)
+  vi.advanceTimersByTime(1)
+  expect(splash.isConnected).toBe(false)
 })

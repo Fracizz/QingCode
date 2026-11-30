@@ -1,5 +1,6 @@
 // 默认值按 1920×1080、100% 缩放调校。
 export const DEFAULT_FONT_SIZES = {
+  uiFontSize: 14,
   chatFontSize: 15,
   composerFontSize: 15,
   editorFontSize: 13,
@@ -11,13 +12,15 @@ export const DEFAULT_FONT_SIZES = {
 
 export type FontSizeKey = keyof typeof DEFAULT_FONT_SIZES
 
-export const FONT_SIZES = [10, 11, 12, 12.5, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24] as const
+const FONT_SIZES = [10, 11, 12, 12.5, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24] as const
+// 通用界面有固定高度的按钮和菜单，使用更窄的档位。
+const UI_FONT_SIZES = [12, 13, 14, 15, 16] as const
 
 /** 默认字号每调整一次加 1；设置文件里旧版本的"旧默认值"会被换成新默认值。 */
 export const FONT_SIZES_VERSION = 2
 
 // 版本 1 的默认值。保存任意设置都会把完整 general 落盘，旧默认值因此被固化进文件，不迁移就永远看不到新默认。
-const LEGACY_DEFAULT_FONT_SIZES: Record<FontSizeKey, number> = {
+const LEGACY_DEFAULT_FONT_SIZES: Partial<Record<FontSizeKey, number>> = {
   chatFontSize: 14,
   composerFontSize: 14,
   editorFontSize: 12.5,
@@ -28,15 +31,19 @@ const LEGACY_DEFAULT_FONT_SIZES: Record<FontSizeKey, number> = {
   sessionFontSize: 13,
 }
 
-export function isFontSize(value: unknown): value is number {
-  return FONT_SIZES.some((size) => size === value)
+export function fontSizeOptions(key: FontSizeKey): readonly number[] {
+  return key === 'uiFontSize' ? UI_FONT_SIZES : FONT_SIZES
+}
+
+export function isFontSize(key: FontSizeKey, value: unknown): value is number {
+  return fontSizeOptions(key).some((size) => size === value)
 }
 
 export function sanitizeFontSizes(general: Record<string, unknown>): Partial<Record<FontSizeKey, number>> {
   const sizes: Partial<Record<FontSizeKey, number>> = {}
   for (const key of Object.keys(DEFAULT_FONT_SIZES) as FontSizeKey[]) {
     const value = general[key]
-    if (isFontSize(value)) sizes[key] = value
+    if (isFontSize(key, value)) sizes[key] = value
   }
   return sizes
 }

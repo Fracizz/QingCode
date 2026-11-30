@@ -1,9 +1,13 @@
 import { useRef, useState } from 'react'
-import { Check, ListTodo, Shield, ShieldOff } from 'lucide-react'
+import { Check, ListTodo, Shield, ShieldCheck, ShieldOff, type LucideIcon } from 'lucide-react'
 import { Menu, MenuContent, MenuItem, MenuTrigger, Tip } from '../../components/primitives'
 import { Modal } from '../../components/ui'
 import type { AgentKind } from '../../../../shared/backendApi'
-import { t, accessOptions, planAccessOption, type AccessMode, type SessionAccessSelection } from '@qn/codex-client'
+import { t, accessOptions, planAccessOption, type AccessMode, type SessionAccessMode, type SessionAccessSelection } from '@qn/codex-client'
+
+const MODE_ICONS: Record<SessionAccessMode, LucideIcon> = {
+  default: Shield, auto: ShieldCheck, fullAccess: ShieldOff, plan: ListTodo,
+}
 
 export function AccessModePicker({
   agent, mode, inheritedMode, supported, disabled, deferred = false, lockedReason, onChange,
@@ -29,7 +33,7 @@ export function AccessModePicker({
   const pending = available.find((option) => option.mode === confirm)
   if (!current) return null
   // 完全访问用划掉的盾牌和警示色提示没有沙箱限制。
-  const Icon = current.warning ? ShieldOff : effectiveMode === 'plan' ? ListTodo : Shield
+  const Icon = MODE_ICONS[current.mode]
   const label = lockedReason
     ? t('{mode}（{reason}）', { mode: current.label, reason: lockedReason })
     : mode === 'inherit' ? t('{mode}（跟随总控）', { mode: current.label }) : current.label
@@ -41,7 +45,7 @@ export function AccessModePicker({
     <>
       <Menu>
         {/* 仅显示图标节省输入区空间，完整模式名放在悬停提示和无障碍标签里。 */}
-        <Tip label={tip}>
+        <Tip label={tip} align="start">
           <MenuTrigger asChild>
             <button
               ref={trigger}
@@ -57,8 +61,8 @@ export function AccessModePicker({
         </Tip>
         <MenuContent
           side="top"
-          align="end"
-          className="qn-chat-float"
+          align="start"
+          className="qn-chat-float qn-scroll max-h-(--radix-dropdown-menu-content-available-height) overflow-y-auto overscroll-contain"
           aria-label={t('访问模式')}
           onCloseAutoFocus={(event) => {
             if (!openingConfirmation.current) return
@@ -70,10 +74,14 @@ export function AccessModePicker({
           {available.map((option) => {
             // 选中与总控相同的档位即恢复跟随总控，菜单只保留三档。
             const next: SessionAccessSelection = option.mode === inheritedMode ? 'inherit' : option.mode
+            const OptionIcon = MODE_ICONS[option.mode]
+            const selected = effectiveMode === option.mode
             return (
               <MenuItem
                 key={option.mode}
-                icon={effectiveMode === option.mode ? <Check size={14} /> : <span className="w-3.5" />}
+                icon={<OptionIcon size={16} aria-hidden className={option.mode === 'auto' ? 'text-qn-warn' : undefined} />}
+                hint={selected && <Check size={14} aria-hidden className="text-qn-accent" />}
+                aria-current={selected || undefined}
                 danger={Boolean(option.warning)}
                 disabled={!supported && option.mode !== 'default'}
                 onSelect={() => {
