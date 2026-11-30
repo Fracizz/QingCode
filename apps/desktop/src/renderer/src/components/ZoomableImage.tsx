@@ -28,20 +28,21 @@ export function ZoomableImage({ src, alt, className, imageRef, allowOriginalSize
     // 工具栏紧贴图片下方；sticky 让放大滚动时它仍停在可视区内，也不会压到窗口右上角的系统按钮。
     <div className="sticky inset-x-0 bottom-0 flex shrink-0 items-center justify-center gap-2 whitespace-nowrap">
       <div role="group" aria-label={t('图片缩放')} className="flex items-center gap-1 rounded-lg bg-qn-panel px-1 shadow-lg">
-        <IconButton label={t('缩小')} tooltip={false} title={t('缩小')} disabled={step === 0}
+        <IconButton label={t('缩小')} tooltip={false} data-qn-tip={t('缩小')} disabled={step === 0}
           onClick={() => setStep((value) => Math.max(0, value - 1))}>
           <Minus size={16} aria-hidden />
         </IconButton>
         <output className="min-w-10 text-center text-ui-sm text-qn-muted tabular-nums">{ZOOM_LEVELS[step]}%</output>
-        <IconButton label={t('放大')} tooltip={false} title={t('放大')} disabled={step === ZOOM_LEVELS.length - 1}
+        <IconButton label={t('放大')} tooltip={false} data-qn-tip={t('放大')} disabled={step === ZOOM_LEVELS.length - 1}
           onClick={() => setStep((value) => Math.min(ZOOM_LEVELS.length - 1, value + 1))}>
           <Plus size={16} aria-hidden />
         </IconButton>
-        <button type="button" className="qn-button-subtle h-8 whitespace-nowrap" onClick={() => reset(false)}>
+        <button type="button" className="qn-button-subtle h-8 whitespace-nowrap aria-pressed:bg-qn-nav-selected aria-pressed:font-semibold"
+          aria-pressed={!originalSize && step === FIT_INDEX} onClick={() => reset(false)}>
           {t('适应窗口')}
         </button>
         {allowOriginalSize && (
-          <button type="button" className="qn-button-subtle h-8 whitespace-nowrap"
+          <button type="button" className="qn-button-subtle h-8 whitespace-nowrap aria-pressed:bg-qn-nav-selected aria-pressed:font-semibold"
             aria-pressed={originalSize && step === FIT_INDEX} onClick={() => reset(true)}>
             {t('原始尺寸')}
           </button>

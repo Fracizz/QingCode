@@ -128,9 +128,9 @@ export function ManageThreadsDialog({ project, targetName, onClose, restoreFocus
           const active = activeKeys.has(key)
           const message = failures.get(key)?.message
           return (
-            <li key={key} className="py-2 [&_label>span]:min-w-0">
+            <li key={key} className="py-2 [&_label>span]:min-w-0" data-qn-tip={thread.title}>
               <Checkbox checked={selected.has(key) && !active} onChange={(checked) => toggle(key, checked)} disabled={!canSelect || active}>
-                <span className="block truncate font-medium" title={thread.title}>{thread.title}</span>
+                <span className="block truncate font-medium">{thread.title}</span>
                 <span className="block text-ui-sm text-qn-muted">{agentLabel(thread.agent)} · {formatTime(thread.updatedAt)}</span>
               </Checkbox>
               {active && <p className="pl-6 text-ui-sm text-qn-muted">{t('对话有进行中的任务或待处理请求')}</p>}

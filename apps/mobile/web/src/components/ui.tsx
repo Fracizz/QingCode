@@ -1,6 +1,6 @@
 import { t, translateMessage } from '@qn/codex-client'
 import { ChevronLeft, LoaderCircle, X, type LucideIcon, type LucideProps } from 'lucide-react'
-import { useEffect, useRef, type ButtonHTMLAttributes, type ReactNode, type TouchEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, type ButtonHTMLAttributes, type ReactNode, type TouchEvent } from 'react'
 import { agentLabel } from '../agents'
 import type { AgentKind } from '../types'
 import { registerToastHost } from '../toast'
@@ -158,14 +158,17 @@ export function Dialog({
   const ref = useRef<HTMLDialogElement>(null)
   const close = useRef(onClose)
   useEffect(() => { close.current = onClose }, [onClose])
-  useEffect(() => {
+  useLayoutEffect(() => {
     const node = ref.current
     if (!node) return
+    // 先让原生弹窗在面板的最终位置完成聚焦，再在同一帧开启入场动画。
     node.showModal()
+    node.dataset.entering = ''
     const unregister = registerBackHandler(() => close.current())
     const unregisterToastHost = registerToastHost(node)
     return () => {
       unregister()
+      delete node.dataset.entering
       node.close()
       unregisterToastHost()
     }

@@ -15,8 +15,13 @@ export function formatSkillText(text: string, skills: readonly string[]): string
   return [...missing.map((name) => `/${name}`), text].filter(Boolean).join(' ')
 }
 
+export function queuedMessageBody(text: string, input: readonly UserInput[]): string {
+  const hasAttachments = input.some(({ type }) => type === 'image' || type === 'localImage' || type === 'mention')
+  return hasAttachments ? splitNotes(text).body : text
+}
+
 export function formatQueuedMessageText(text: string, input: readonly UserInput[]): string {
-  return formatSkillText(text.trim(), input.flatMap((item) => item.type === 'skill' ? [item.name] : []))
+  return formatSkillText(queuedMessageBody(text, input).trim(), input.flatMap((item) => item.type === 'skill' ? [item.name] : []))
 }
 
 /**

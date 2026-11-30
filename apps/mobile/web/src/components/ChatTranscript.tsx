@@ -1,5 +1,5 @@
 import { Play } from 'lucide-react'
-import { asyncQuestionReply, parseAsyncQuestionReply, planApproval, t, translateMessage, type ItemView, type ThreadView, type UserInput } from '@qn/codex-client'
+import { asyncQuestionReply, interruptedTurnUserId, parseAsyncQuestionReply, planApproval, t, translateMessage, type ItemView, type ThreadView, type UserInput } from '@qn/codex-client'
 import { useMemo, type RefObject } from 'react'
 import { agentLabel } from '../agents'
 import { streamingReplyId, type chatTimeline } from '../chatGroups'
@@ -57,14 +57,18 @@ export function ChatTranscript({
     parseAsyncQuestionReply(text)?.map(({ questionItemId }) => questionItemId) ?? [])), [queuedSends, pendingSteers])
   const streamingId = streamingReplyId(view)
   const approvals = view?.pendingApprovals ?? []
+  const visible = timeline.slice(firstVisible)
+  const interruptedUserId = interruptedTurnUserId(view)
+  const actionInMessage = !!interruptedUserId && visible.some((entry) => entry.kind === 'visible' && entry.key === interruptedUserId)
 
   return <>
     <FileActionsContext.Provider key={chatKey} value={fileActions}>
-      {timeline.slice(firstVisible).map((entry, offset) => {
+      {visible.map((entry, offset) => {
         const index = firstVisible + offset
         if (entry.kind === 'work') return <WorkGroup key={entry.key} work={entry} onQuote={onQuote} />
         if (entry.kind === 'stopped') return <TurnInterrupted key={entry.key} entryKey={entry.key}
-          onContinue={entry.key === currentStopKey ? continueTurn : undefined} disabled={!canContinue} />
+          current={entry.key === currentStopKey}
+          onContinue={!actionInMessage && entry.key === currentStopKey ? continueTurn : undefined} disabled={!canContinue} />
         const { block, trail, finalReply } = entry
         const questions = block.kind === 'item' && block.item.kind === 'agent'
           ? block.item.asyncQuestions?.filter(({ id }) => !answeredQuestions.has(id))
@@ -90,6 +94,7 @@ export function ChatTranscript({
                 showActions={finalReply}
                 replyTimeInSummary={previous?.kind === 'work' && previous.reply?.id === block.item.id}
                 {...(block.item.kind === 'user' ? revisionFor(block.item.id) : {})}
+                continueAction={block.item.id === interruptedUserId ? { disabled: !canContinue, onClick: () => void continueTurn() } : undefined}
                 onFork={forkAction(block.item.id)} />
               : <ToolGroup items={block.items} onQuote={onQuote} />}
             {trail && <ToolGroup trail items={trail} onQuote={onQuote} />}
@@ -108,7 +113,7 @@ ${text}` : text)
       <div className="qn-thinking qn-replying" role="status"><LoadingIcon aria-hidden />{progress}</div>
     )}
     {/* 刚停掉的一轮没留下任何内容时补一条提示；末尾已经是停止提示就不再重复。 */}
-    {interrupted && !currentStopKey && <TurnInterrupted onContinue={continueTurn} disabled={!canContinue} />}
+    {interrupted && !currentStopKey && <TurnInterrupted current onContinue={actionInMessage ? undefined : continueTurn} disabled={!canContinue} />}
     {turnError && <TurnErrorCard message={turnError} />}
     {approvals.length > 0 && (
       <div ref={approvalsRef} className="space-y-3">
@@ -129,14 +134,16 @@ ${text}` : text)
   </>
 }
 
-function TurnInterrupted({ onContinue, disabled, entryKey }: { onContinue?: () => Promise<void>; disabled: boolean; entryKey?: string }) {
+function TurnInterrupted({ current, onContinue, disabled, entryKey }: {
+  current: boolean; onContinue?: () => Promise<void>; disabled: boolean; entryKey?: string
+}) {
   return (
     <div className="qn-turn-interrupted" data-chat-entry={entryKey}>
-      <span className="inline-flex items-center gap-2" role={onContinue ? 'status' : undefined}>
+      <span className="inline-flex items-center gap-2" role={current ? 'status' : undefined}>
         <span className="qn-turn-interrupted-icon" aria-hidden />{t('本轮已中断')}
       </span>
       {onContinue && (
-        <Button className="qn-turn-continue" disabled={disabled} onClick={() => void onContinue()}>
+        <Button className="qn-turn-continue" aria-label={t('继续')} disabled={disabled} onClick={() => void onContinue()}>
           <Play size={14} aria-hidden />{t('继续')}
         </Button>
       )}

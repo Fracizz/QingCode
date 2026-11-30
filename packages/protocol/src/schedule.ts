@@ -14,7 +14,7 @@ export type ScheduleRunStatus =
 
 export type ScheduleRunReason =
   | 'agentUnavailable' | 'profileChanged' | 'projectUnavailable' | 'startFailed' | 'permissionsUnavailable'
-  | 'timeout' | 'agentExited' | 'daemonRestarted' | 'turnFailed' | 'busy'
+  | 'timeout' | 'agentExited' | 'daemonRestarted' | 'turnFailed' | 'busy' | 'threadBusy' | 'threadUnavailable'
 
 export type ScheduleRun = {
   id: string
@@ -32,14 +32,17 @@ export type ScheduleInput = {
   cwd: string
   name: string
   agent: AgentKind
+  /** 已有会话 ID。null 切回每次新建，省略时保留已保存的选择。 */
+  threadId?: string | null
   prompt: string
   cadence: ScheduleCadence
   enabled: boolean
   piAcknowledged?: boolean
 }
 
-export type ScheduleSummary = Omit<ScheduleInput, 'id' | 'piAcknowledged'> & {
+export type ScheduleSummary = Omit<ScheduleInput, 'id' | 'piAcknowledged' | 'threadId'> & {
   id: string
+  threadId?: string
   nextRunAt: number | null
   rateLimitedUntil: number | null
   requiresManualResume: boolean
@@ -56,6 +59,7 @@ export type ScheduleRuntime = {
 }
 
 export interface ScheduleMethods {
+  'schedule.capabilities': { params: Record<string, never>; result: { continueThread: true } }
   'schedule.list': { params: { cwd: string }; result: ScheduleSummary[] }
   'schedule.preview': { params: { cadence: ScheduleCadence }; result: number[] }
   'schedule.upsert': { params: ScheduleInput & { runtime?: ScheduleRuntime }; result: ScheduleSummary }

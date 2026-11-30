@@ -91,9 +91,12 @@ describe('原生斜杠命令', () => {
   })
 
   it('内置命令优先，已列出的技能与重复项不再出现', () => {
-    const names = ['help', 'compact', 'commit', 'skill:deploy', 'skill:unlisted', 'review', 'review']
-    expect(mergeSlashCommands(names.map((name) => ({ name, description: '' })), ['commit', 'deploy']).map(({ name }) => name))
+    const names = ['help', 'compact', 'commit', 'skill:deploy', 'skill:unlisted', 'review', 'review', 'plan']
+    const commands = names.map((name) => ({ name, description: '' }))
+    expect(mergeSlashCommands('claude', commands, ['commit', 'deploy']).map(({ name }) => name))
       .toEqual(['skill:unlisted', 'review'])
+    expect(mergeSlashCommands('pi', commands, ['commit', 'deploy']).map(({ name }) => name))
+      .toEqual(['skill:unlisted', 'review', 'plan'])
   })
 })
 

@@ -141,6 +141,7 @@ export function MobileSettings() {
   const submit = async (event: FormEvent) => {
     event.preventDefault()
     if (!draft || !settings) return
+    dismissNotice()
     const result = buildSettingsPatch(draft, settings)
     if (!result.ok) {
       setFormError(result.error)
@@ -257,9 +258,9 @@ export function MobileSettings() {
               <Checkbox checked={draft?.webHttpEnabled ?? false} onChange={(value) => patch({ webHttpEnabled: value })}>
                 {t('启用网页 HTTP，与 Android 共用监听端口')}
               </Checkbox>
-              <FormField label={t('网页版外部地址')} hint={t('使用反向代理时填写 HTTP 或 HTTPS 来源。')}>
+              <FormField label={t('网页版外部地址')} hint={t('可填写 HTTP 或 HTTPS 网站地址，也可粘贴以 /web/ 结尾的完整链接。')}>
                 {(control) => <input {...control} className="qn-input" type="url" autoComplete="off"
-                  placeholder="https://qingcode.example.com" value={draft?.webOrigin ?? ''}
+                  placeholder="https://qingcode.example.com/web/" value={draft?.webOrigin ?? ''}
                   onChange={(event) => patch({ webOrigin: event.target.value })} />}
               </FormField>
               {[...webLinks].map((webLink) => (

@@ -334,7 +334,7 @@ describe('ClaudeBridge 端到端（假 query 工厂）', () => {
     }
   })
 
-  it('以 SDK 回显确认引导归属，并在 Claude 已排好下一轮时保持会话运行', async () => {
+  it.each([true, false])('以 SDK 回显确认引导归属并保留下一轮（实时回显=%s）', async (earlyReplay) => {
     const transcript: { uuid: string; message: unknown }[] = []
     const stateDir = mkdtempSync(path.join(tmpdir(), 'qn-claude-steering-'))
     const options = { stateDir, getSessionMessages: async () => transcript }
@@ -351,6 +351,7 @@ describe('ClaudeBridge 端到端（假 query 工厂）', () => {
       request(h, 'start-steer-test', 'turn/start', { threadId, input: input('开始'), clientUserMessageId: first })
       const turnId = ((await response(h, 'start-steer-test')).result as { turn: { id: string } }).turn.id
       const query = h.queries[0]!
+      expect(query.options?.extraArgs).toMatchObject({ 'replay-user-messages': null })
       const prompt = (query.prompt as AsyncIterable<SDKUserMessage>)[Symbol.asyncIterator]()
       transcript.push({ uuid: first, message: (await prompt.next()).value.message })
 
@@ -365,6 +366,25 @@ describe('ClaudeBridge 端到端（假 query 工厂）', () => {
         transcript.push({ uuid: id, message: value.message })
       }
       expect(notifications('item/completed')).toEqual([])
+
+      if (earlyReplay) {
+        const echo = { type: 'user', uuid: same, isReplay: true, parent_tool_use_id: null }
+        query.emit({ ...echo, uuid: first })
+        query.emit({ ...echo, isReplay: false })
+        query.emit({ ...echo, parent_tool_use_id: 'subagent' })
+        request(h, 'still-pending', 'thread/read', { threadId })
+        await response(h, 'still-pending')
+        expect(notifications('item/completed')).toEqual([])
+
+        query.emit(echo)
+        query.emit(echo)
+        await until(() => notifications('item/completed').length === 1)
+        expect(notifications('item/completed')).toMatchObject([
+          { turnId, item: { id: same, steering: 'currentTurn' } },
+        ])
+        expect(notifications('turn/completed')).toEqual([])
+        expect(h.bridge.activeTurns).toBe(1)
+      }
 
       query.emit({ type: 'result', subtype: 'success', user_message_uuids: [first, same], queued_turn_count: 1 })
       await until(() => notifications('turn/started').length === 2)

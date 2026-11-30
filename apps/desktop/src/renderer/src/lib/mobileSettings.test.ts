@@ -141,8 +141,10 @@ describe('设置草稿与补丁', () => {
   })
 
   it('网页 HTTP 与外部地址分别启用，独立保存开关', () => {
-    expect(buildSettingsPatch({ ...draft(), webHttpEnabled: true, webOrigin: 'HTTP://Example.COM:80/' }, settings()))
-      .toEqual({ ok: true, patch: { webHttpEnabled: true, webOrigin: 'http://example.com' } })
+    expect(buildSettingsPatch({ ...draft(), webHttpEnabled: true, webOrigin: 'HTTP://Example.COM:38500/web' }, settings()))
+      .toEqual({ ok: true, patch: { webHttpEnabled: true, webOrigin: 'http://example.com:38500' } })
+    expect(buildSettingsPatch({ ...draft(), webOrigin: 'https://example.com/web/' }, settings({ webOrigin: 'https://example.com' })))
+      .toEqual({ ok: true, patch: {} })
     expect(buildSettingsPatch(draft(), settings({ webHttpEnabled: true })))
       .toEqual({ ok: true, patch: { webHttpEnabled: false } })
   })

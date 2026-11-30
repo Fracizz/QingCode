@@ -13,7 +13,7 @@ export function PasswordInput({ className, ...props }: Omit<ComponentPropsWithou
         type="button"
         tabIndex={-1}
         aria-label={visible ? t('隐藏密码') : t('显示密码')}
-        title={visible ? t('隐藏密码') : t('显示密码')}
+        data-qn-tip={visible ? t('隐藏密码') : t('显示密码')}
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => setVisible((value) => !value)}
         className="absolute inset-y-0 right-1 my-auto inline-flex h-7 w-7 items-center justify-center rounded-md text-qn-muted hover:bg-qn-hover hover:text-qn-text"

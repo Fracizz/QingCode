@@ -84,7 +84,7 @@ export function SearchPanel({
           <div key={group.path} className="border-b border-qn-border/60 py-1">
             <div
               className="flex items-center gap-2 px-3 py-1 text-ui-sm font-medium text-qn-text"
-              title={group.path}
+              data-qn-tip={group.path}
             >
               <span className="min-w-0 flex-1 truncate font-mono">
                 {relativePath(root, group.path, style) || group.path}

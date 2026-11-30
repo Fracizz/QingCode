@@ -151,7 +151,7 @@ function TerminalPanel({ targetId, cwd, open, expanded }: { targetId: string; cw
                   type="button"
                   className="max-w-32 truncate rounded px-1.5 py-1 text-ui-sm hover:text-qn-text focus-visible:outline-qn-outline-hover"
                   aria-pressed={active}
-                  title={label}
+                  data-qn-tip={label}
                   onClick={() => setState((previous) => ({ ...previous, activeId: info.termId }))}
                 >
                   {label}

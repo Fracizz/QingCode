@@ -29,7 +29,7 @@ it.each([
         <ThreadRow thread={thread} targetId="local" current={false} onActivate={() => {}} />
       </TooltipProvider>,
     ))
-    expect(host.querySelector(`[title="${label}"] > svg`)).toBeTruthy()
+    expect(host.querySelector(`[data-qn-tip="${label}"] > svg`)).toBeTruthy()
   } finally {
     await act(() => root.unmount())
     host.remove()

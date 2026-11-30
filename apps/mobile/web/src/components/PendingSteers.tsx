@@ -7,13 +7,12 @@ import { Button } from './ui'
 
 // 本轮结束到 Claude 接着开下一轮之间会短暂空闲，留一点余量再判定未被接收，避免闪一下警告。
 const STALE_AFTER_MS = 2000
-// 等待超过这个时长才显示已等待多久，短等待只显示状态。
+// 只在发送达到这个时长时显示已经过了多久。
 const ELAPSED_AFTER_MS = 10_000
 
 /**
  * 已发出、Agent 尚未回显的引导消息，以半透明用户气泡排在对话末尾。
- * Claude 只在当前一步（工具调用、一段回复）结束后才读取引导，期间对话里没有任何痕迹；
- * 这里如实说明在等什么、已等多久，回显到达后占位消失，真正的消息出现在同一位置。
+ * 等待期间显示距发送的时长，收到回显后立即用正式消息替换占位。
  */
 export function PendingSteers({ items, running, agentName, onRestore }: {
   items: readonly ItemView[]
@@ -44,7 +43,7 @@ export function PendingSteers({ items, running, agentName, onRestore }: {
   const waiting = running || !stale
   const hasVisible = visible.length > 0
 
-  // 只在有等待中的引导时走表，用来更新“已等待”与延迟出现的说明。
+  // 只在等待读取确认时更新发送耗时。
   useEffect(() => {
     if (!hasVisible || !waiting) return
     setNow(Date.now())
@@ -54,11 +53,11 @@ export function PendingSteers({ items, running, agentName, onRestore }: {
 
   if (!hasVisible) return null
   const oldest = Math.min(...visible.map((steer) => steer.sentAt))
-  const waited = Math.max(0, now - oldest)
+  const elapsed = Math.max(0, now - oldest)
 
   return (
     <section className="qn-steer-pending" aria-label={t('引导消息')} aria-live="polite">
-      <ul className="space-y-3" aria-label={t('等待接收的引导消息')}>
+      <ul className="space-y-3" aria-label={t('等待确认的引导消息')}>
         {visible.map((steer) => (
           <li key={steer.id} className="flex flex-col items-end">
             <div className="qn-user-bubble qn-user-bubble-pending" data-stale={waiting ? undefined : 'true'}>
@@ -86,10 +85,9 @@ export function PendingSteers({ items, running, agentName, onRestore }: {
         <div className="qn-steer-status" role="status">
           <Clock3 size={13} aria-hidden />
           <span>
-            {t('引导已发送，等待 {agent} 读取', { agent: agentName })}
-            {waited >= ELAPSED_AFTER_MS && <span className="tabular-nums"> · {t('已等待 {time}', { time: formatDuration(waited) })}</span>}
-            {/* 只有 Claude / pi 会留占位（Codex 收到即回显），说明直接显示，不再延迟出现。 */}
-            <span className="qn-steer-hint">{t('{agent} 做完当前这一步（一段回复或一次工具调用）后才会读取，不会打断它。', { agent: agentName })}</span>
+            {t('引导已发送，等待 {agent} 确认读取', { agent: agentName })}
+            {elapsed >= ELAPSED_AFTER_MS && <span className="tabular-nums"> · {t('{time} 前发送', { time: formatDuration(elapsed) })}</span>}
+            <span className="qn-steer-hint">{t('{agent} 会在当前步骤结束后读取，确认可能稍晚显示。', { agent: agentName })}</span>
           </span>
         </div>
       ) : (

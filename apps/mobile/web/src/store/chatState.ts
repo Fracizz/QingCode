@@ -72,7 +72,7 @@ export function chatPathUntrusted(state: AppState, address = selectedSendAddress
 
 export function selectedAccessMode(state: AppState): SessionAccessMode {
   if (chatPathUntrusted(state)) return 'default'
-  return resolveAccessMode(state.selectedAgent, state.agentSettings?.globalAccessMode, selectedAccessPreference(state))
+  return resolveAccessMode(state.selectedAgent, state.agentSettings?.globalAccessModes, selectedAccessPreference(state))
 }
 
 export function mobileTurnAccess(
@@ -81,9 +81,9 @@ export function mobileTurnAccess(
   if (agent !== 'pi' && !state.legacyAgentSettings && chatPathUntrusted(state, address)) {
     return { accessMode: 'default', inheritAccess: false }
   }
-  const globalMode = state.agentSettings?.globalAccessMode
-  const accessMode = resolveAccessMode(agent, globalMode, selection)
-  const managed = agent !== 'pi' && ((selection === 'inherit' && globalMode !== undefined)
+  const defaults = state.agentSettings?.globalAccessModes
+  const accessMode = resolveAccessMode(agent, defaults, selection)
+  const managed = agent !== 'pi' && ((selection === 'inherit' && defaults !== undefined)
     || (selection === 'default' && !state.legacyAgentSettings))
   return { accessMode, ...(managed ? { inheritAccess: selection === 'inherit' } : {}) }
 }

@@ -58,7 +58,7 @@ export function WelcomePane({ onConnect, onAddTarget }: { onConnect: (id: string
                 key={item.id}
                 icon={<Folder size={14} />}
                 hint={item.id === projectId ? <Check size={14} className="text-qn-text" /> : undefined}
-                title={item.path}
+                data-qn-tip={item.path}
                 onSelect={() => void selectProject(item)}
               >
                 {item.name}

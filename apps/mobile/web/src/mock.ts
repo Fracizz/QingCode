@@ -1,7 +1,7 @@
 // 浏览器开发模式：无 window.QnNative 时用内存假数据把全部页面点通（多 Agent、只读文件/差异；不触网、不打印凭据）。
 import {
   AGENT_CAPABILITIES, isMobileRpcMethod, isMobileServerMethod, isMobileTerminalMethod,
-  QUOTA_ACTIVITY_EVENT, resolveAccessMode, turnAccessOverride, type GlobalAccessMode, type MobileTerminalMethod,
+  QUOTA_ACTIVITY_EVENT, legacyGlobalAccessMode, resolveAccessMode, turnAccessOverride, type AccessDefaults, type MobileTerminalMethod,
 } from '@qn/codex-client'
 import type { TermInfo, TermOutputChunk, ThreadUnreadEntry } from '@qn/protocol'
 import { buildConnectionInfo, normalizeFingerprint } from './link'
@@ -324,14 +324,22 @@ export class MockNativePort implements NativePort {
   private counter = 0
   private nextStream = 1
 
-  private globalAccessMode?: GlobalAccessMode
+  private accessDefaults?: AccessDefaults
   private readonly unread = new Map<string, Map<string, ThreadUnreadEntry>>()
 
   constructor(private readonly hub: NativeCallbacks) {}
 
-  setGlobalAccessMode(mode: GlobalAccessMode): void {
-    this.globalAccessMode = mode
-    this.emit({ name: 'settings.access', payload: { globalAccessMode: mode } })
+  setGlobalAccessMode(defaults: AccessDefaults): void {
+    this.accessDefaults = defaults
+    this.emit({ name: 'settings.access', payload: this.mobileAccessSettings() })
+  }
+
+  private mobileAccessSettings() {
+    const defaults = this.accessDefaults
+    return {
+      globalAccessMode: legacyGlobalAccessMode(defaults),
+      globalAccessModes: typeof defaults === 'object' ? defaults : undefined,
+    }
   }
 
   request(json: string): string {
@@ -420,7 +428,7 @@ export class MockNativePort implements NativePort {
         this.emit({ name: 'target.state', payload: { id: str(params.id), state: 'idle' } })
         return null
       case 'mobile.agents':
-        return { ...MOCK_AGENT_SETTINGS, globalAccessMode: this.globalAccessMode }
+        return { ...MOCK_AGENT_SETTINGS, ...this.mobileAccessSettings() }
       case 'mobile.files.list':
       case 'mobile.files.search':
       case 'mobile.files.read': {
@@ -454,7 +462,7 @@ export class MockNativePort implements NativePort {
       case 'codex.send': {
         const agent = agentOf(params.agent ?? request.agent)
         const msg = isRecord(params.msg) ? params.msg : {}
-        const access = turnAccessOverride(agent, resolveAccessMode(agent, this.globalAccessMode))
+        const access = turnAccessOverride(agent, legacyGlobalAccessMode(this.accessDefaults))
         const scoped = msg.method === 'turn/start' && isRecord(msg.params) && access
           ? { ...params, msg: { ...msg, params: { ...msg.params, ...access } } } : params
         this.codexSend(scoped, agent)
@@ -463,7 +471,7 @@ export class MockNativePort implements NativePort {
       case 'mobile.turn.start': {
         const agent = agentOf(params.agent ?? request.agent)
         if (params.inheritAccess === true &&
-            (this.globalAccessMode === undefined || resolveAccessMode(agent, this.globalAccessMode) !== params.accessMode)) {
+            (this.accessDefaults === undefined || resolveAccessMode(agent, this.accessDefaults) !== params.accessMode)) {
           throw new MockError('access_mode_changed', '权限总控已更新，请检查当前访问模式后重试')
         }
         const msg = isRecord(params.msg) ? params.msg : {}

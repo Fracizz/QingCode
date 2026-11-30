@@ -22,6 +22,7 @@
 - 改 Codex、Claude 或 pi 前读 [Agent 适配规范](docs/agent-adapters.md)，合规条款优先。daemon 负责 Codex 初始化。适配器只用获准的公开接口，认证交给官方程序，审批由用户决定。日志禁止输出 token、密码或私钥。
 - TypeScript strict、ESM、两空格、单引号。分号沿用文件风格，默认省略。中文注释说明原因。纯逻辑与 I/O 分离，Vitest 单测就近放在 `*.test.ts`。
 - UI 颜色只用 `@theme` token。可输入控件外框对比度 ≥ 3:1，次要文字 ≥ 4.5:1，详见[对比度规范](docs/design/contrast.md)。
+- 电脑和手机界面的控件使用项目图标，禁止用系统或浏览器自带图标。按钮、链接和拖拽手柄沿用箭头光标，操作说明用界面内文案或应用内提示组件。详见[图标与光标规范](docs/design/ui-shell.md#图标与光标)。
 - Node 侧仅用内置模块和任务卡允许的已装依赖。禁止运行 `pnpm install`、`pnpm add`、`npm install` 或下载资源。任何 `package.json`、`pnpm-lock.yaml` 和根配置均不得修改。缺依赖时报告名称和用途，由总管处理。
 - 旧项目 `D:\code\qingcode` 只读。禁止执行 `git commit`、`git push`、`git checkout`、`git stash`，由总管审查后提交。
 

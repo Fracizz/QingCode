@@ -49,10 +49,9 @@ export function userItemFromInput(id: string, input: UserInput[]): Extract<ItemV
     pending: true,
   }
   if (images.length > 0) view.images = images
-  if (files.length > 0) {
-    view.files = files.map(({ path }) => path)
-    view.inputExtras = files
-  }
+  if (files.length > 0) view.files = files.map(({ path }) => path)
+  const extras = input.filter((entry) => entry.type !== 'text')
+  if (extras.length > 0) view.inputExtras = extras
   if (skills.length > 0) view.skills = skills
   return view
 }

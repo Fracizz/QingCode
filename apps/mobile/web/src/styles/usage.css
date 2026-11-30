@@ -36,7 +36,6 @@
   gap: 10px;
   min-width: 0;
   text-align: left;
-  cursor: pointer;
 }
 
 /* 用量详情仍可从卡片任意位置打开，连接按钮拥有独立的命中区。 */

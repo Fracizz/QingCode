@@ -2,7 +2,7 @@
 // 后端会再次校验，这里只做即时反馈，避免渲染层反向依赖 backend 目录。
 import { t, translateMessage } from '@qn/codex-client'
 import type { MobileSettings, MobileSettingsInput } from '../../../shared/backendApi'
-import { normalizeMobileWebOrigin } from '../../../shared/mobileWeb'
+import { normalizeMobileWebAddress } from '../../../shared/mobileWeb'
 
 export type SettingsDraft = {
   enabled: boolean
@@ -161,8 +161,8 @@ export function buildSettingsPatch(
   if (draft.password && !isValidPairingCode(draft.password)) {
     return { ok: false, error: t('配对密码需为 6–20 位且不含空白字符') }
   }
-  const webOrigin = normalizeMobileWebOrigin(draft.webOrigin)
-  if (webOrigin === null) return { ok: false, error: t('网页版外部地址须为 HTTP 或 HTTPS 来源，例如 http://qingcode.example.com') }
+  const webOrigin = normalizeMobileWebAddress(draft.webOrigin)
+  if (webOrigin === null) return { ok: false, error: t('请输入 HTTP 或 HTTPS 网站地址或网页入口，例如 http://qingcode.example.com/web/') }
   const addresses: string[] = []
   for (const raw of draft.publicAddresses) {
     const normalized = normalizePublicAddress(raw)

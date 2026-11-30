@@ -41,6 +41,8 @@ describe('设置纯逻辑', () => {
       .toEqual({ enabled: true, port: 7001, publicAddresses: ['frp.example.com:7001'] })
     expect(parseSettings({ publicAddresses: ['bad'] }))
       .toEqual({ ...DEFAULT_MOBILE_SETTINGS, publicAddresses: [] })
+    expect(parseSettings({ webOrigin: 'https://qingcode.example.com/web/' }).webOrigin)
+      .toBe('https://qingcode.example.com')
     expect(normalizePublicAddresses(['[::1]:7002', 'frp.example.com:7001', 'frp.example.com:7001']))
       .toEqual(['[::1]:7002', 'frp.example.com:7001'])
     expect(normalizePublicAddresses(['bad'])).toBeNull()
@@ -62,10 +64,20 @@ describe('设置纯逻辑', () => {
       .toEqual({ webOrigin: 'https://qingcode.example.com' })
     expect(validateSettingsPatch({ webOrigin: 'http://QingCode.example.com:80/', webHttpEnabled: true }))
       .toEqual({ webOrigin: 'http://qingcode.example.com', webHttpEnabled: true })
+    for (const path of ['/web', '/web/']) {
+      expect(validateSettingsPatch({ webOrigin: `http://192.0.2.1:38500${path}` }))
+        .toEqual({ webOrigin: 'http://192.0.2.1:38500' })
+    }
     expect(validateSettingsPatch({ webHttpEnabled: false })).toEqual({ webHttpEnabled: false })
     expect(() => validateSettingsPatch({ webHttpEnabled: 0 })).toThrow(/布尔值/)
     expect(validateSettingsPatch({ webOrigin: '' })).toEqual({ webOrigin: '' })
-    for (const webOrigin of ['ftp://qingcode.example.com', 'http://qingcode.example.com/web/', 'https://name@qingcode.example.com']) {
+    for (const webOrigin of [
+      'ftp://qingcode.example.com/web/',
+      'http://qingcode.example.com/web/session',
+      'http://qingcode.example.com/web/?code=example',
+      'http://qingcode.example.com/web/#example',
+      'https://name@qingcode.example.com/web/',
+    ]) {
       expect(() => validateSettingsPatch({ webOrigin })).toThrow(/HTTP/)
     }
   })

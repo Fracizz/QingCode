@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { Project } from '../../../shared/backendApi'
+import { LOCAL_TARGET, type Project, type SshTarget } from '../../../shared/backendApi'
 import { useCodex } from './codex'
-import { projectListOf, useProjects } from './projects'
+import { mixedProjectsOf, projectListOf, useProjects } from './projects'
 import { useTargets } from './targets'
 
 const { save } = vi.hoisted(() => ({ save: vi.fn() }))
@@ -252,4 +252,33 @@ it('按最近打开重排普通项目，置顶项目仍排在前面', async () =
   sortByRecent('local')
   expect(projectIds()).toEqual(['c', 'a', 'b'])
   expect(localStorage.getItem('qn.projects.order.local')).toBe('["a","b","c"]')
+})
+
+it('混排按筛选主机重置最近顺序，保留置顶、其他主机和新项目的位置', async () => {
+  const previous = useTargets.getState().targets
+  const remote: SshTarget = { id: 'remote', kind: 'ssh', name: 'Remote', host: 'host', port: 22, username: 'user', auth: { kind: 'agent' } }
+  useTargets.setState({ targets: [LOCAL_TARGET, remote] })
+  const local = [project('a', 2), project('b', 3), project('c', 1)]
+  const other = [project('remote-a', 4, remote.id), project('remote-b', 1, remote.id)]
+  const { load, moveMixed, sortMixedByRecent, togglePin } = useProjects.getState()
+  const mixedIds = () => mixedProjectsOf(useProjects.getState(), [LOCAL_TARGET.id, remote.id]).map(({ id }) => id)
+  try {
+    save.mockResolvedValueOnce(local).mockResolvedValueOnce(other)
+    await load(LOCAL_TARGET.id)
+    await load(remote.id)
+    togglePin('c')
+    moveMixed('remote-a', 'a', 'after')
+    moveMixed('c', 'remote-b', 'after')
+    expect(mixedIds()).toEqual(['c', 'a', 'remote-a', 'b', 'remote-b'])
+    sortMixedByRecent(LOCAL_TARGET.id)
+    expect(mixedIds()).toEqual(['c', 'b', 'remote-a', 'a', 'remote-b'])
+    expect(projectIds()).toEqual(['c', 'a', 'b'])
+
+    save.mockResolvedValueOnce([project('new', 10), ...local])
+    await load(LOCAL_TARGET.id)
+    expect(mixedIds()).toEqual(['c', 'b', 'remote-a', 'a', 'remote-b', 'new'])
+    expect(JSON.parse(localStorage.getItem('qn.projects.mixedOrder')!)).toEqual(mixedIds())
+  } finally {
+    useTargets.setState({ targets: previous })
+  }
 })

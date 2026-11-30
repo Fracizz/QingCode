@@ -15,6 +15,7 @@ import {
   type RuntimeStatus,
 } from './agentHost'
 import { isRecord } from './agentV2'
+import { SCHEDULE_THREAD_BUSY, SCHEDULE_THREAD_BUSY_MESSAGE } from './agentRpcError'
 import { redact } from './log'
 import { VERSION } from './version'
 
@@ -68,7 +69,6 @@ export function quoteCmdToken(value: string): string {
 }
 
 const INIT_TIMEOUT_MS = 10_000
-const MAX_STDERR_CHARS = 1024 * 1024
 const MAX_REPLAY_EVENT_BYTES = MAX_FRAME_BYTES - 128
 /**
  * 一个 daemon 只有一个 codex app-server 子进程；initialize / initialized 由 daemon 自己做，
@@ -78,14 +78,13 @@ export class CodexHost extends JsonRpcAgentHost {
   private child: ChildProcess | null = null
   private stdoutRemainder = ''
   private skippingStdoutLine = false
-  private stderrRemainder = ''
   private init: InitDeferred | null = null
   private initDone = false
   private initializeResult: unknown = null
   private initCounter = 0
   private readonly loadingThreads = new Set<string>()
   private readonly startingTurns = new Map<string, StartingTurn>()
-  private readonly acknowledgedTurns = new Set<string>()
+  private readonly acknowledgedTurns = new Map<string, unknown>()
   private readonly threadAccess = new Map<string, AccessSettings>()
   private readonly managedAccess = new Set<string>()
   private codexHome: string | undefined
@@ -212,7 +211,6 @@ export class CodexHost extends JsonRpcAgentHost {
     this.codexHome = directory
     this.stdoutRemainder = ''
     this.skippingStdoutLine = false
-    this.stderrRemainder = ''
     this.initializeResult = null
 
     const initId = `qn-init-${++this.initCounter}`
@@ -222,9 +220,11 @@ export class CodexHost extends JsonRpcAgentHost {
     child.stdout?.setEncoding('utf8').on('data', (chunk: string) => {
       if (this.child === child) this.onStdout(chunk)
     })
-    child.stderr?.on('data', (chunk: unknown) => {
-      if (this.child === child) this.onStderr(toText(chunk))
+    // Agent 的 stderr 可能包含环境变量或原始请求。持续排空管道，只记一次固定摘要。
+    child.stderr?.once('data', () => {
+      if (this.child === child) this.hub.log('codex app-server 有诊断输出') // i18n-ignore: 仅进日志
     })
+    child.stderr?.resume()
     child.stdin?.on('error', () => this.hub.log('codex stdin 写入失败')) // i18n-ignore: 仅进日志
     child.on('error', (err: Error) => {
       if (this.child !== child) return
@@ -239,7 +239,7 @@ export class CodexHost extends JsonRpcAgentHost {
     this.sendToAgent({
       id: initId,
       method: 'initialize',
-      params: { clientInfo: { name: 'qingcode-next', version: this.version } },
+      params: { clientInfo: { name: 'qingcode-next', title: 'QingCode Next', version: this.version } },
     })
   }
 
@@ -268,21 +268,6 @@ export class CodexHost extends JsonRpcAgentHost {
       this.skippingStdoutLine = false
       if (line) this.consumeLine(line)
       start = end + 1
-    }
-  }
-
-  private onStderr(chunk: string): void {
-    this.stderrRemainder += chunk
-    if (this.stderrRemainder.length > MAX_STDERR_CHARS) {
-      this.hub.log(`codex stderr: ${redact(this.stderrRemainder)}`)
-      this.stderrRemainder = ''
-      return
-    }
-    let index: number
-    while ((index = this.stderrRemainder.indexOf('\n')) >= 0) {
-      const line = this.stderrRemainder.slice(0, index).trim()
-      this.stderrRemainder = this.stderrRemainder.slice(index + 1)
-      if (line) this.hub.log(`codex stderr: ${redact(line)}`)
     }
   }
 
@@ -330,15 +315,18 @@ export class CodexHost extends JsonRpcAgentHost {
         const turn = isRecord(msg.result) && isRecord(msg.result.turn) ? msg.result.turn : null
         // RPC 响应可能先于 turn/started 通知抵达，配置目录切换也要保护这段间隔。
         if (turn?.status === 'inProgress' && typeof turn.id === 'string' && !pending.completed.has(turn.id)) {
-          this.acknowledgedTurns.add(turn.id)
+          this.acknowledgedTurns.set(turn.id, pending.threadId)
         }
       }
       if (this.loadingThreads.delete(msg.id)) this.readThreadAccess(msg.result)
     }
-    if (msg.method === 'turn/completed' && isRecord(msg.params) && isRecord(msg.params.turn)) {
+    if ((msg.method === 'turn/started' || msg.method === 'turn/completed') &&
+      isRecord(msg.params) && isRecord(msg.params.turn)) {
       const id = msg.params.turn.id
       const threadId = msg.params.threadId
-      if (typeof id === 'string') {
+      if (typeof id === 'string' && msg.method === 'turn/started') {
+        this.acknowledgedTurns.set(id, threadId)
+      } else if (typeof id === 'string') {
         this.acknowledgedTurns.delete(id)
         for (const pending of this.startingTurns.values()) {
           if (pending.threadId === threadId) pending.completed.add(id)
@@ -354,11 +342,19 @@ export class CodexHost extends JsonRpcAgentHost {
       this.loadingThreads.add(msg.id)
     }
     if (msg.method !== 'turn/start' || !isRecord(msg.params)) return msg
-    const { qingcodeAccessOverride, ...params } = msg.params
+    const { qingcodeAccessOverride, qingcodeScheduledContinuation, ...params } = msg.params
     const threadId = params.threadId
     if (typeof threadId === 'string') {
       const baseline = this.threadAccess.get(threadId)
-      if (qingcodeAccessOverride === true) {
+      if (qingcodeScheduledContinuation === true && (
+        [...this.startingTurns.values()].some((pending) => pending.threadId === threadId) ||
+        [...this.acknowledgedTurns.values()].includes(threadId)
+      )) {
+        // Codex 会把 turn/start 追加到活动轮次并忽略权限覆盖，定时续用必须等待下一次触发。
+        this.emit({ id: msg.id, error: { code: SCHEDULE_THREAD_BUSY, message: SCHEDULE_THREAD_BUSY_MESSAGE } })
+        return null
+      }
+      if (qingcodeAccessOverride === true || qingcodeScheduledContinuation === true) {
         if (!baseline) {
           this.emit({ id: msg.id, error: { code: -32602, message: '无法确认对话默认权限，请重新打开对话后重试' } })
           return null
@@ -422,10 +418,6 @@ export function describeCodexExit(code: number | null, errorMessage: string | nu
   }
   if (errorMessage) return `codex 启动失败: ${redact(errorMessage)}`
   return code === null ? 'codex app-server 已退出' : `codex app-server 已退出（退出码 ${String(code)}）`
-}
-
-function toText(chunk: unknown): string {
-  return Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk)
 }
 
 function makeDeferred(id: string, timeoutMs: number): InitDeferred {
@@ -539,10 +531,24 @@ export function resolveCodexCommand(
 function isExecutable(file: string): boolean {
   try {
     fs.accessSync(file, fs.constants.X_OK)
-    return true
+    return fs.statSync(file).isFile()
   } catch {
     return false
   }
+}
+
+/** 可用性探测只检查目标机文件，沿用启动时的路径与 Windows 脚本规则。 */
+export function isCodexAvailable(codexPath: unknown, env: CodexResolveEnv = defaultCodexResolveEnv()): boolean {
+  const explicit = typeof codexPath === 'string' ? codexPath.trim() || undefined : undefined
+  const win = env.platform === 'win32'
+  const pathApi = win ? path.win32 : path.posix
+  const candidates = codexCandidates(explicit, env)
+  if (explicit && !/[\\/]/.test(explicit)) {
+    const names = win && !pathApi.extname(explicit) ? [`${explicit}.exe`, `${explicit}.cmd`, `${explicit}.bat`] : [explicit]
+    candidates.push(...env.pathValue.split(env.delimiter).filter(Boolean).flatMap((dir) =>
+      names.map((name) => pathApi.join(dir, name))))
+  }
+  return candidates.some((file) => isExecutable(file) && (!win || !/\.(cmd|bat)$/i.test(file) || !CMD_UNSAFE.test(file)))
 }
 
 /**

@@ -12,7 +12,7 @@ import { MessageActions } from './MessageActions'
 import { ReplyMarkdown } from './MessageMarkdown'
 import { ActivityDetails, CommandItem, FileChangeItem, isRunning, statusTone, ToolPages, ToolRow } from './MessageToolDetails'
 import { SubagentDetails } from './SubagentDetails'
-import { UserMessage } from './UserMessage'
+import { UserMessage, type ContinueAction } from './UserMessage'
 import { Badge } from './ui'
 
 export { ReplyMarkdown } from './MessageMarkdown'
@@ -20,7 +20,7 @@ export { ReplyMarkdown } from './MessageMarkdown'
 function ReplyTime({ completedAtMs, className }: { completedAtMs: number; className: string }) {
   const day = useSyncExternalStore(subscribeToReplyDay, localReplyDay, localReplyDay)
   const time = formatReplyTime(completedAtMs, day)
-  return time && <time className={className} dateTime={time.dateTime} title={time.full}>{time.label}</time>
+  return time && <time className={className} dateTime={time.dateTime} data-qn-tip={time.full}>{time.label}</time>
 }
 
 function AgentMessage({ id, text, streaming, completedAtMs, showStreamingDots, onFork }: {
@@ -51,7 +51,7 @@ export function TurnProgress({ activity }: { activity?: ThreadActivity }) {
 
 export function TurnStopped({ durationMs, continueAction }: {
   durationMs: number | null
-  continueAction?: { disabled: boolean; onClick: () => void }
+  continueAction?: ContinueAction
 }) {
   const message = durationMs === null ? t('你已停止') : t('你已停止，已用时 {duration}', { duration: formatStoppedDuration(durationMs) })
   return (
@@ -80,6 +80,7 @@ type MessageItemProps = {
   replyTimeInSummary?: boolean
   onFork?: (itemId: string) => (() => void) | undefined
   onEdit?: (text: string, input: UserInput[]) => Promise<boolean>
+  continueAction?: ContinueAction
   /** 重发会分出新会话时的说明；有值时编辑框里常驻显示。 */
   editNote?: string
   /** 把文件回到这条消息所在轮次开始前。 */
@@ -91,11 +92,11 @@ export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
   return <div data-chat-item={props.item.id} className="contents"><MessageContent {...props} /></div>
 })
 
-function MessageContent({ item, attachmentContext, availableSkills, showStreamingDots, replyTimeInSummary, onFork, onEdit, editNote, onRewind }: MessageItemProps) {
+function MessageContent({ item, attachmentContext, availableSkills, showStreamingDots, replyTimeInSummary, onFork, onEdit, editNote, onRewind, continueAction }: MessageItemProps) {
   switch (item.kind) {
     case 'user':
       return <UserMessage item={item} attachmentContext={attachmentContext} availableSkills={availableSkills}
-        onEdit={item.pending ? undefined : onEdit} editNote={editNote}
+        onEdit={onEdit} editNote={editNote} continueAction={continueAction}
         onRewind={item.pending ? undefined : onRewind} />
     case 'agent':
       return item.text.trim()

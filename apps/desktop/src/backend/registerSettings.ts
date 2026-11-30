@@ -1,3 +1,4 @@
+import { GLOBAL_ACCESS_AGENTS } from '@qn/codex-client'
 import { backendConfig } from './config'
 import { RouterError, type BackendRouter } from './router'
 import { mergeAppSettings, sanitizeSettingsPatch } from './settings/appSettings'
@@ -20,8 +21,8 @@ export function registerSettingsMethods(router: BackendRouter): void {
       const current = await readAppSettings(backendConfig.userData)
       const next = mergeAppSettings(current, patch)
       await writeAppSettings(backendConfig.userData, next)
-      if (next.general.globalAccessMode !== current.general.globalAccessMode) {
-        router.emit('settings.access', { globalAccessMode: next.general.globalAccessMode })
+      if (GLOBAL_ACCESS_AGENTS.some((agent) => next.general.globalAccessModes[agent] !== current.general.globalAccessModes[agent])) {
+        router.emit('settings.access', { globalAccessModes: next.general.globalAccessModes })
       }
       if (Object.keys(patch.defaultAgents ?? {}).some((id) => next.defaultAgents[id] !== current.defaultAgents[id])) {
         router.emit('settings.defaultAgents', {})

@@ -35,8 +35,9 @@ export function ContextUsage({ tokenUsage, agent, thread, compact, panel: contro
           {busy ? <LoadingIcon size={18} /> : (
             <>
               <ProgressRing percent={percent} />
+              {/* 数字字形在行框内偏下，微调到圆心。 */}
               {usage && (
-                <span className={`absolute inset-0 grid place-items-center text-3xs leading-none font-medium tabular-nums${percent === 100 ? ' scale-x-85' : ''}`}>
+                <span className={`absolute inset-0 grid -translate-y-[0.5px] place-items-center text-3xs leading-none font-medium tabular-nums${percent === 100 ? ' scale-x-85' : ''}`}>
                   {percent}
                 </span>
               )}

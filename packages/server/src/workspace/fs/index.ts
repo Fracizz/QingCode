@@ -1,7 +1,7 @@
 import type { WorkspaceHandlers } from '../registry'
 import { fsCreateFile, fsDelete, fsMkdir, fsRead, fsRename, fsStat, fsWrite } from './ops'
 import { fsSearch, fsSearchCancel } from './search'
-import { listProjectFiles, readProjectFile, searchProjectFiles } from './projectFiles'
+import { listProjectFiles, previewProjectFile, readProjectFile, searchProjectFiles } from './projectFiles'
 import { fsWatch } from './watch'
 
 export const fsHandlers: WorkspaceHandlers = {
@@ -17,5 +17,6 @@ export const fsHandlers: WorkspaceHandlers = {
   'fs.project.list': listProjectFiles,
   'fs.project.search': searchProjectFiles,
   'fs.project.read': readProjectFile,
+  'fs.project.preview': previewProjectFile,
   'fs.watch': fsWatch,
 }

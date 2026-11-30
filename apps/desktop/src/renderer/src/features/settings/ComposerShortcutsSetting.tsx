@@ -56,7 +56,7 @@ export function ComposerShortcutsSetting() {
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
           <h3 id={headingId} className="text-ui-md font-medium text-qn-text">{t('输入框快捷标签')}</h3>
-          <p className="mt-1 text-ui-sm leading-5 text-qn-muted">{t('在主对话输入框上方显示常用文字。拖动调整顺序。')}</p>
+          <p className="mt-1 text-ui-sm leading-5 text-qn-muted">{t('在主对话输入框上方显示常用文字。拖动调整顺序，或聚焦拖柄后按 Alt+↑/↓。')}</p>
         </div>
         <button type="button" className="qn-button-subtle flex shrink-0 items-center gap-1.5" onClick={(event) => edit(event.currentTarget)}>
           <Plus size={14} aria-hidden />{t('添加')}
@@ -93,10 +93,8 @@ export function ComposerShortcutsSetting() {
               {drop?.id === shortcut.id && <span aria-hidden className={cn('pointer-events-none absolute inset-x-0 z-10 h-0.5 rounded-full bg-qn-accent', drop.after ? 'bottom-0' : 'top-0')} />}
               <IconButton
                 label={t('拖动排序 {name}', { name: shortcut.name })}
-                title={t('拖动排序，或按 Alt+↑/↓')}
                 tooltip={false}
                 size="sm"
-                className="cursor-grab active:cursor-grabbing"
                 aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
                 draggable={shortcuts.length > 1}
                 onDragStart={(event) => {
@@ -118,7 +116,7 @@ export function ComposerShortcutsSetting() {
               </IconButton>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5 text-ui font-medium text-qn-text">
-                  <span className="truncate" title={shortcut.name}>{shortcut.name}</span>
+                  <span className="truncate" data-qn-tip={shortcut.name}>{shortcut.name}</span>
                   {shortcut.send && <Send size={13} className="shrink-0 text-qn-muted" aria-label={t('一键发送')} />}
                 </div>
                 <p className="truncate text-ui-sm text-qn-muted">{shortcut.text}</p>

@@ -74,7 +74,7 @@ function AgentRecord({ entry, live, rpc, renderItem, Markdown }: {
       </section>}
       {entry.activity.length > 0 && (
         <details className="qn-surface px-3 py-2 text-[13px]">
-          <summary className="cursor-pointer select-none font-medium text-qn-muted">{t('活动记录 · {count}', { count: entry.activity.length })}</summary>
+          <summary className="select-none font-medium text-qn-muted">{t('活动记录 · {count}', { count: entry.activity.length })}</summary>
           <ol className="mt-2 divide-y divide-qn-border">
             {entry.activity.map((event) => (
               <li key={event.id} className="py-2">
@@ -171,7 +171,7 @@ export function SubagentDetails({ item, ...renderers }: {
   const entry = entries.find((candidate) => candidate.key === selected) ?? entries[0]
   return (
     <div className="qn-tool">
-      <button type="button" className="qn-tool-row w-full cursor-pointer text-left" aria-haspopup="dialog"
+      <button type="button" className="qn-tool-row w-full text-left" aria-haspopup="dialog"
         onClick={() => setSelected(entries[0]?.key ?? '')}>
         {entries.length === 1
           ? <AgentAvatar seed={agentSeed(entries[0]!)} size={12} className="size-5 rounded-md" />

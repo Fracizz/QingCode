@@ -1,12 +1,14 @@
-import { useEffect, useState, type DragEvent } from 'react'
-import { Clock, Eye, EyeOff, GripVertical, Pin, Trash2 } from 'lucide-react'
+import { useEffect, useRef, useState, type DragEvent } from 'react'
+import { Clock, Eye, EyeOff, GripVertical, Monitor, Pin, Server, Trash2, Zap } from 'lucide-react'
 import { t } from '@qn/codex-client'
 import type { Project, Target } from '../../../../shared/backendApi'
-import { projectListOf, useProjects, type ProjectPlacement } from '../../store/projects'
+import { useShallow } from 'zustand/react/shallow'
+import { Segmented } from '../../features/settings/fields'
+import { mixedProjectsOf, projectListOf, useProjects, type ProjectPlacement, type WorkspaceLayout } from '../../store/projects'
 import { useTargets } from '../../store/targets'
 import { Select } from '../primitives'
 import { targetDisplayName } from '../targetName'
-import { EmptyState, ErrorNote, IconButton, Modal, Spinner } from '../ui'
+import { Badge, EmptyState, ErrorNote, IconButton, Modal, Spinner } from '../ui'
 
 const DRAG_TYPE = 'application/x-qingcode-manage-project'
 const ALL_HOSTS = 'all'
@@ -16,10 +18,12 @@ type Drop = { id: string; placement: ProjectPlacement }
  * 项目管理：集中处理侧栏里分散的项目操作。
  * 删除与隐藏写入 projects.json（手机端经网关同样不显示隐藏项目）；排序是本机显示偏好。
  */
-export function ProjectManagerDialog({ onClose }: { onClose: () => void }) {
+export function ProjectManagerDialog({ initialLayout, onClose }: { initialLayout: WorkspaceLayout; onClose: () => void }) {
   const targets = useTargets((s) => s.targets)
   const load = useProjects((s) => s.load)
   const [hostFilter, setHostFilter] = useState(ALL_HOSTS)
+  const [layout, setLayout] = useState(initialLayout)
+  const listRef = useRef<HTMLDivElement>(null)
   const selectedTarget = targets.find((target) => `target:${target.id}` === hostFilter)
   const visibleTargets = selectedTarget ? [selectedTarget] : targets
 
@@ -32,20 +36,46 @@ export function ProjectManagerDialog({ onClose }: { onClose: () => void }) {
   return (
     <Modal
       title={t('项目管理')}
-      description={t('拖动调整顺序。删除只移除项目记录，不删除磁盘文件；隐藏的项目在电脑侧栏和手机端都不显示。')}
+      description={t('隐藏状态会同步到手机端。删除只移除项目记录。')}
       onClose={onClose}
-      width="max-w-2xl"
+      width="max-w-xl"
+      bodyClassName="flex flex-col overflow-hidden p-0"
     >
       {targets.length === 0 ? <EmptyState>{t('暂无项目。')}</EmptyState> : (
-        <div className="space-y-4">
-          <Select aria-label={t('按主机筛选项目')} className="w-full max-w-lg"
-            value={selectedTarget ? hostFilter : ALL_HOSTS} onValueChange={setHostFilter}
-            options={[
-              { value: ALL_HOSTS, label: t('全部主机') },
-              ...targets.map((target) => ({ value: `target:${target.id}`, label: <ProjectHostLabel target={target} /> })),
-            ]} />
-          {visibleTargets.map((target) => <TargetProjects key={target.id} target={target} />)}
-        </div>
+        <>
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-qn-border px-5 pb-3 pt-1">
+            <Segmented<WorkspaceLayout>
+              value={layout}
+              options={[
+                { value: 'grouped', label: t('按主机分组') },
+                { value: 'mixed', label: t('按项目显示') },
+              ]}
+              onChange={(next) => {
+                setLayout(next)
+                if (listRef.current) listRef.current.scrollTop = 0
+              }}
+            />
+            <Select
+              aria-label={t('按主机筛选项目')}
+              className="w-60 min-w-0 max-w-full py-1.5"
+              value={selectedTarget ? hostFilter : ALL_HOSTS}
+              onValueChange={(value) => {
+                setHostFilter(value)
+                if (listRef.current) listRef.current.scrollTop = 0
+              }}
+              options={[
+                { value: ALL_HOSTS, label: t('全部主机') },
+                ...targets.map((target) => ({ value: `target:${target.id}`, label: <ProjectHostLabel target={target} /> })),
+              ]}
+            />
+            <p className="text-ui-xs text-qn-muted">{t('拖动排序，或聚焦拖柄后按 Alt+↑/↓')}</p>
+          </div>
+          <div ref={listRef} className="qn-scroll min-h-0 flex-1 space-y-4 overflow-y-auto px-5 pb-4 pt-3">
+            {layout === 'grouped'
+              ? visibleTargets.map((target) => <TargetProjects key={target.id} target={target} />)
+              : <MixedProjects key={selectedTarget ? hostFilter : ALL_HOSTS} targets={visibleTargets} targetId={selectedTarget?.id} />}
+          </div>
+        </>
       )}
     </Modal>
   )
@@ -56,11 +86,11 @@ function ProjectHostLabel({ target }: { target: Target }) {
   const host = target.kind !== 'local' && target.host !== name ? target.host : undefined
   return (
     <span className="inline-flex max-w-full items-baseline gap-2 align-bottom">
-      <span className="truncate" title={name}>{name}</span>
+      <span className="min-w-0 truncate">{name}</span>
       {host && (
         <>
           {' '}
-          <span className="max-w-4/5 shrink-0 truncate font-mono text-ui-xs text-qn-muted" title={host}>{host}</span>
+          <span className="max-w-1/2 shrink-0 truncate font-mono text-ui-xs text-qn-muted">{host}</span>
         </>
       )}
     </span>
@@ -69,11 +99,74 @@ function ProjectHostLabel({ target }: { target: Target }) {
 
 function TargetProjects({ target }: { target: Target }) {
   const { projects, loading, error } = useProjects((s) => projectListOf(s, target.id))
-  const pinned = useProjects((s) => s.pinned)
   const load = useProjects((s) => s.load)
   const move = useProjects((s) => s.move)
   const sortByRecent = useProjects((s) => s.sortByRecent)
   const name = targetDisplayName(target)
+  const HostIcon = target.kind === 'local' ? Monitor : target.kind === 'ssh' ? Server : Zap
+
+  return (
+    <section aria-label={name}>
+      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+        <h3 className="flex min-w-0 items-center gap-2 text-ui font-semibold text-qn-text" data-qn-tip={name}>
+          <HostIcon size={15} className="shrink-0 text-qn-muted" aria-hidden />
+          <span className="truncate">{name}</span>
+        </h3>
+        {projects.length > 1 && <RecentSortButton onClick={() => sortByRecent(target.id)} />}
+      </div>
+      <ErrorNote message={error} onRetry={() => void load(target.id)} />
+      {loading && projects.length === 0 ? <div className="py-2"><Spinner label={t('加载中…')} /></div> : (
+        projects.length === 0 && !error ? <p className="py-1 text-ui text-qn-muted">{t('暂无项目。')}</p> : (
+          <ManagedProjectList projects={projects} move={move} />
+        )
+      )}
+    </section>
+  )
+}
+
+function MixedProjects({ targets, targetId }: { targets: readonly Target[]; targetId?: string }) {
+  const targetNames = new Map(targets.map((target) => [target.id, targetDisplayName(target)]))
+  const targetIds = [...targetNames.keys()]
+  const projects = useProjects(useShallow((s) => mixedProjectsOf(s, targetIds)))
+  const lists = useProjects(useShallow((s) => targetIds.map((id) => projectListOf(s, id))))
+  const pinned = useProjects((s) => s.pinned)
+  const load = useProjects((s) => s.load)
+  const move = useProjects((s) => s.moveMixed)
+  const sortByRecent = useProjects((s) => s.sortMixedByRecent)
+  const loading = lists.some((list) => list.loading)
+  const hasErrors = lists.some((list) => list.error)
+
+  return (
+    <>
+      {lists.map(({ error }, index) => {
+        const id = targetIds[index]!
+        return error && <ErrorNote key={id} message={`${targetNames.get(id)} · ${error}`} onRetry={() => void load(id)} />
+      })}
+      {projects.filter(({ id }) => !pinned.includes(id)).length > 1 && (
+        <div className="mb-1.5 flex justify-end"><RecentSortButton onClick={() => sortByRecent(targetId)} /></div>
+      )}
+      {projects.length > 0 ? <ManagedProjectList projects={projects} move={move} targetNames={targetNames} /> : (
+        loading ? <div className="py-2"><Spinner label={t('加载中…')} /></div> : !hasErrors && <EmptyState>{t('暂无项目。')}</EmptyState>
+      )}
+    </>
+  )
+}
+
+function RecentSortButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button type="button" className="qn-button-subtle inline-flex min-h-7 shrink-0 items-center gap-1.5 px-2.5 py-1 text-ui-xs" onClick={onClick}>
+      <Clock size={13} className="shrink-0 text-qn-muted" aria-hidden />
+      {t('按最近打开排序')}
+    </button>
+  )
+}
+
+function ManagedProjectList({ projects, move, targetNames }: {
+  projects: readonly Project[]
+  move: (id: string, anchorId: string, placement: ProjectPlacement) => void
+  targetNames?: ReadonlyMap<string, string>
+}) {
+  const pinned = useProjects((s) => s.pinned)
   const [draggedId, setDraggedId] = useState<string | null>(null)
   const [drop, setDrop] = useState<Drop | null>(null)
 
@@ -91,79 +184,66 @@ function TargetProjects({ target }: { target: Target }) {
   }
 
   return (
-    <section aria-label={name}>
-      <div className="flex items-center justify-between gap-2 pb-1">
-        <h3 className="truncate text-ui font-medium text-qn-text" title={name}>{name}</h3>
-        {projects.length > 1 && (
-          <button type="button" className="qn-button-subtle shrink-0 gap-1.5" onClick={() => sortByRecent(target.id)}>
-            <Clock size={14} aria-hidden="true" /> {t('按最近打开排序')}
-          </button>
-        )}
-      </div>
-      <ErrorNote message={error} onRetry={() => void load(target.id)} />
-      {loading && projects.length === 0 ? <div className="py-2"><Spinner label={t('加载中…')} /></div> : (
-        projects.length === 0 && !error ? <p className="py-1 text-ui text-qn-muted">{t('暂无项目。')}</p> : (
-          <ul className="divide-y divide-qn-border rounded-lg bg-qn-inset">
-            {projects.map((project, index) => {
-              const isPinned = pinned.includes(project.id)
-              const previous = projects[index - 1]
-              const next = projects[index + 1]
-              const indicator = drop?.id === project.id ? drop.placement : null
-              return (
-                <li
-                  key={project.id}
-                  className={`relative${draggedId === project.id ? ' opacity-50' : ''}`}
-                  draggable
-                  onDragStart={(event) => {
-                    event.dataTransfer.effectAllowed = 'move'
-                    event.dataTransfer.setData(DRAG_TYPE, project.id)
-                    setDraggedId(project.id)
-                  }}
-                  onDragEnd={clearDrag}
-                  onDragOver={(event) => {
-                    const target = locateDrop(event, project.id)
-                    if (target) {
-                      event.preventDefault()
-                      event.dataTransfer.dropEffect = 'move'
-                    }
-                    setDrop((current) => current?.id === target?.id && current?.placement === target?.placement ? current : target)
-                  }}
-                  onDragLeave={(event) => {
-                    if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return
-                    setDrop((current) => current?.id === project.id ? null : current)
-                  }}
-                  onDrop={(event) => {
-                    const target = locateDrop(event, project.id)
-                    if (target && draggedId && event.dataTransfer.getData(DRAG_TYPE) === draggedId) {
-                      event.preventDefault()
-                      move(draggedId, target.id, target.placement)
-                    }
-                    clearDrag()
-                  }}
-                >
-                  {indicator && (
-                    <div aria-hidden className={`pointer-events-none absolute inset-x-0 z-10 h-0.5 rounded-full bg-qn-accent ${indicator === 'before' ? 'top-0' : 'bottom-0'}`} />
-                  )}
-                  <ProjectManageRow
-                    project={project}
-                    pinned={isPinned}
-                    // 拖放之外保留 Alt+↑/↓ 键盘排序，不额外占用按钮。
-                    onMoveUp={previous && pinned.includes(previous.id) === isPinned ? () => move(project.id, previous.id, 'before') : undefined}
-                    onMoveDown={next && pinned.includes(next.id) === isPinned ? () => move(project.id, next.id, 'after') : undefined}
-                  />
-                </li>
-              )
-            })}
-          </ul>
+    <ul className="divide-y divide-qn-border rounded-lg bg-qn-inset">
+      {projects.map((project, index) => {
+        const isPinned = pinned.includes(project.id)
+        const previous = projects[index - 1]
+        const next = projects[index + 1]
+        const indicator = drop?.id === project.id ? drop.placement : null
+        return (
+          <li
+            key={project.id}
+            className={`relative first:rounded-t-lg last:rounded-b-lg hover:bg-qn-hover focus-within:bg-qn-hover${draggedId === project.id ? ' opacity-50' : ''}`}
+            draggable
+            onDragStart={(event) => {
+              event.dataTransfer.effectAllowed = 'move'
+              event.dataTransfer.setData(DRAG_TYPE, project.id)
+              setDraggedId(project.id)
+            }}
+            onDragEnd={clearDrag}
+            onDragOver={(event) => {
+              const target = locateDrop(event, project.id)
+              if (target) {
+                event.preventDefault()
+                event.dataTransfer.dropEffect = 'move'
+              }
+              setDrop((current) => current?.id === target?.id && current?.placement === target?.placement ? current : target)
+            }}
+            onDragLeave={(event) => {
+              if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return
+              setDrop((current) => current?.id === project.id ? null : current)
+            }}
+            onDrop={(event) => {
+              const target = locateDrop(event, project.id)
+              if (target && draggedId && event.dataTransfer.getData(DRAG_TYPE) === draggedId) {
+                event.preventDefault()
+                move(draggedId, target.id, target.placement)
+              }
+              clearDrag()
+            }}
+          >
+            {indicator && (
+              <div aria-hidden className={`pointer-events-none absolute inset-x-0 z-10 h-0.5 rounded-full bg-qn-accent ${indicator === 'before' ? 'top-0' : 'bottom-0'}`} />
+            )}
+            <ProjectManageRow
+              project={project}
+              pinned={isPinned}
+              hostName={targetNames?.get(project.targetId)}
+              // 拖放之外保留 Alt+↑/↓ 键盘排序，不额外占用按钮。
+              onMoveUp={previous && pinned.includes(previous.id) === isPinned ? () => move(project.id, previous.id, 'before') : undefined}
+              onMoveDown={next && pinned.includes(next.id) === isPinned ? () => move(project.id, next.id, 'after') : undefined}
+            />
+          </li>
         )
-      )}
-    </section>
+      })}
+    </ul>
   )
 }
 
-function ProjectManageRow({ project, pinned, onMoveUp, onMoveDown }: {
+function ProjectManageRow({ project, pinned, hostName, onMoveUp, onMoveDown }: {
   project: Project
   pinned: boolean
+  hostName?: string
   onMoveUp?: (() => void) | undefined
   onMoveDown?: (() => void) | undefined
 }) {
@@ -184,13 +264,13 @@ function ProjectManageRow({ project, pinned, onMoveUp, onMoveDown }: {
   }
 
   return (
-    <div className="flex items-center gap-2 py-2 pl-1 pr-3">
+    <div className="flex items-center gap-2 px-2 py-1.5">
       <span
         tabIndex={0}
         role="button"
         aria-label={t('拖动排序 {name}', { name: project.name })}
-        title={t('拖动排序，或按 Alt+↑/↓')}
-        className="flex h-6 w-5 shrink-0 cursor-grab items-center justify-center rounded text-qn-dim outline-none hover:text-qn-text focus-visible:ring-1 focus-visible:ring-qn-outline-hover active:cursor-grabbing"
+        aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+        className="flex size-6 shrink-0 items-center justify-center rounded-md text-qn-muted outline-none hover:text-qn-text focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
         onKeyDown={(event) => {
           if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
           if (event.key === 'ArrowUp' && onMoveUp) {
@@ -204,22 +284,25 @@ function ProjectManageRow({ project, pinned, onMoveUp, onMoveDown }: {
       >
         <GripVertical size={14} aria-hidden />
       </span>
-      <div className={`min-w-0 flex-1${hidden ? ' opacity-60' : ''}`}>
-        <p className="flex items-center gap-1.5 truncate text-ui leading-tight text-qn-text" title={project.name}>
-          {pinned && <Pin size={11} className="shrink-0 text-qn-dim" aria-label={t('已置顶')} />}
-          <span className="truncate">{project.name}</span>
-          {hidden && <span className="shrink-0 text-qn-muted">{t('（已隐藏）')}</span>}
-        </p>
-        <p className="truncate text-[length:var(--qn-project-detail-font-size)] leading-tight text-qn-muted" title={project.path}>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-1.5">
+          {pinned && <Pin size={12} className="shrink-0 text-qn-muted" aria-label={t('已置顶')} />}
+          <span className={`truncate text-ui font-medium leading-tight ${hidden ? 'text-qn-muted' : 'text-qn-text'}`} data-qn-tip={project.name}>
+            {project.name}
+          </span>
+          {hidden && <Badge>{t('已隐藏')}</Badge>}
+          {hostName && <span className="ml-auto max-w-1/3 shrink-0 truncate text-ui-xs text-qn-muted" data-qn-tip={hostName}>{hostName}</span>}
+        </div>
+        <p className="mt-0.5 truncate font-mono text-ui-xs leading-tight text-qn-muted" data-qn-tip={project.path}>
           {project.path}
         </p>
       </div>
       {confirming ? (
         <div className="flex shrink-0 items-center gap-1">
-          <button type="button" className="qn-button-subtle text-qn-danger" disabled={removing} onClick={() => void confirmRemove()}>
+          <button type="button" className="qn-button-subtle px-2 py-1 text-ui-xs text-qn-danger" disabled={removing} onClick={() => void confirmRemove()}>
             {removing ? t('删除中…') : t('确认删除')}
           </button>
-          <button type="button" className="qn-button-subtle" disabled={removing} onClick={() => setConfirming(false)}>
+          <button type="button" className="qn-button-subtle px-2 py-1 text-ui-xs" disabled={removing} onClick={() => setConfirming(false)}>
             {t('取消')}
           </button>
         </div>

@@ -76,7 +76,7 @@ it('输入 / 列出技能，发送时保留标记位置并附带 skill 输入', 
     expect(option).toBeDefined()
     await act(() => option!.click())
     expect(textarea().value).toBe('/pdf ')
-    expect(host.querySelector('.qn-composer-skill')?.getAttribute('data-skill')).toBe('/pdf')
+    expect(host.querySelector('[data-inline-code]')?.getAttribute('data-inline-code')).toBe('/pdf')
 
     await type('请用 /pdf 总结一下')
     await act(() => button('发送')!.click())
@@ -95,17 +95,18 @@ it('输入 / 列出技能，发送时保留标记位置并附带 skill 输入', 
 
     // 手动敲出完整技能名：输入框里上色，发送时同样按 skill 输入。
     await type('/pdf all')
-    expect(host.querySelector('.qn-composer-skill')?.textContent).toBe('/pdf')
+    expect(host.querySelector('[data-inline-code]')?.textContent).toBe('/pdf')
     expect(host.querySelector('.qn-composer-mirror')?.textContent).toBe('/pdf all')
-    const skill = host.querySelector('.qn-composer-skill')
+    const skill = host.querySelector('[data-inline-code]')
+    const editor = textarea().closest<HTMLElement>('.qn-composer-editor')!
     await act(() => textarea().dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })))
-    expect(textarea().dataset.composing).toBe('true')
+    expect(editor.dataset.composing).toBe('true')
     await type('/pdf all zong')
-    expect(host.querySelector('.qn-composer-skill')).toBe(skill)
+    expect(host.querySelector('[data-inline-code]')).toBe(skill)
     await type('/pdf all 总结')
     await act(() => textarea().dispatchEvent(new CompositionEvent('compositionend', { bubbles: true })))
-    expect(textarea().dataset.composing).toBeUndefined()
-    expect(host.querySelector('.qn-composer-skill')).toBe(skill)
+    expect(editor.dataset.composing).toBeUndefined()
+    expect(host.querySelector('[data-inline-code]')).toBe(skill)
     await type('/pdf all')
     await act(() => button('发送')!.click())
     expect(onSend.mock.calls[2]![0]).toBe('/pdf all')
@@ -241,8 +242,9 @@ it('选图在光标处插入可预览的省略标签，移除与发送都对应�
       area.setSelectionRange(1, 1)
       host.querySelector<HTMLButtonElement>('[aria-label="添加图片"]')!.click()
     })
-    const label = host.querySelector<HTMLElement>('.qn-composer-attachment')!
+    const label = host.querySelector<HTMLElement>('.qn-composer-image-reference')!
     expect(label.textContent).toBe('[12345678…abcdefg.png]')
+    expect(label.dataset.inlineCode).toBe(label.textContent)
     expect(area.value).toBe('看 [12345678…abcdefg.png] [短图.png] 这里')
     expect(area.selectionStart).toBe(area.value.indexOf('这里'))
     await act(() => label.click())
@@ -282,7 +284,7 @@ it('选图在光标处插入可预览的省略标签，移除与发送都对应�
     await act(() => host.querySelector<HTMLButtonElement>('.qn-send-button')!.click())
     expect(onSend).toHaveBeenCalledWith(`看 [${name}] 这里\n\n附图编号（按本条消息中图片的先后顺序）：\n1. [${name}]`,
       [{ type: 'image', url: first.dataUrl }], 'queue')
-    expect(host.querySelectorAll('.qn-composer-attachment')).toHaveLength(1)
+    expect(host.querySelectorAll('.qn-composer-image-reference')).toHaveLength(1)
   } finally {
     await act(() => root.unmount())
     host.remove()

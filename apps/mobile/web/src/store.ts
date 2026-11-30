@@ -775,11 +775,11 @@ export const useApp = create<AppState>((set, get, api) => {
     const connection = state.connections.find((item) => item.id === source.desktopId)
     if (!connection) return 'inherit'
     const previous = storedAccess(state, source)
-    const global = state.agentSettings?.globalAccessMode
-    const mode = accessForBranch(source.agent, global, accessPreference(state, source) ?? 'inherit')
+    const defaults = state.agentSettings?.globalAccessModes
+    const mode = accessForBranch(source.agent, defaults, accessPreference(state, source) ?? 'inherit')
     if (mode === 'inherit') return mode
     const key = accessPreferenceKey({ ...source, threadId }, connection.fp)
-    const back = typeof previous === 'object' ? accessForBranch(source.agent, global, previous.back) : 'inherit'
+    const back = typeof previous === 'object' ? accessForBranch(source.agent, defaults, previous.back) : 'inherit'
     const prefs = mode === 'plan' ? { ...state.threadAccessModes, [key]: back } : state.threadAccessModes
     saveAccessPrefs(selectAccess(prefs, key, mode, latestPlanExit(items)))
     return mode
@@ -1308,7 +1308,7 @@ export const useApp = create<AppState>((set, get, api) => {
         const result = await getGateway().rpc<unknown>(conn, 'mobile.agents', {})
         if (epoch === desktopConnection.desktopEpoch && request === agentSettingsRequest) {
           const agentSettings = parseMobileAgents(result)
-          if (agentSettings) set({ agentSettings, legacyAgentSettings: agentSettings.globalAccessMode === undefined })
+          if (agentSettings) set({ agentSettings, legacyAgentSettings: agentSettings.globalAccessModes === undefined })
         }
       } catch (err) {
         // 旧桌面版本没有 mobile.agents：只用 Codex。

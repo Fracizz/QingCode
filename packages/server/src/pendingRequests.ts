@@ -17,6 +17,10 @@ export class PendingRequests {
     return this.map.size
   }
 
+  get(id: JsonRpcId): PendingRequest | undefined {
+    return this.map.get(idKey(id))
+  }
+
   add(id: JsonRpcId, msg: Record<string, unknown>, seq: number): void {
     const key = idKey(id)
     if (!this.map.has(key)) this.map.set(key, { id, msg, seq })

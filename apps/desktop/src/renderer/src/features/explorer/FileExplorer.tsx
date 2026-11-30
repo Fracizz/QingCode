@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -142,6 +143,7 @@ export function FileExplorer({
   className?: string
 }) {
   const key = explorerScopeKey(targetId, root)
+  const treeId = useId()
   const scope = useExplorer((state) => state.scopes[key])
   const actions = useExplorer((state) => state.actions)
   const tree = scope?.tree ?? EMPTY_TREE
@@ -379,6 +381,8 @@ export function FileExplorer({
     Math.ceil((viewport.top + viewport.height) / ROW_HEIGHT) + OVERSCAN,
   )
   const slice = rows.slice(start, end)
+  const selectedRow = selectedIndex >= start && selectedIndex < end ? rows[selectedIndex] : undefined
+  const treeItemId = (row: DisplayRow) => `${treeId}-${encodeURIComponent(row.key)}`
 
   const renderRow = (row: DisplayRow, index: number): ReactNode => {
     const selected = index === selectedIndex
@@ -444,13 +448,14 @@ export function FileExplorer({
     return (
       <div
         key={row.key}
+        id={treeItemId(row)}
         data-tree-key={row.key}
         data-tree-path={node.path}
         role="treeitem"
         aria-selected={selected}
         aria-expanded={expandable ? node.expanded : undefined}
         style={{ ...position, paddingLeft: 6 + node.depth * 14 }}
-        title={node.kind === 'placeholder' ? undefined : node.path}
+        data-qn-tip={node.kind === 'placeholder' ? undefined : node.path}
         className={cn(
           'flex cursor-default select-none items-center gap-1 pr-2 text-ui-sm outline-none',
           selected ? 'bg-qn-accent/20' : 'hover:bg-qn-fg/5',
@@ -504,7 +509,7 @@ export function FileExplorer({
           {tree.showHidden ? <Eye size={14} /> : <EyeOff size={14} />}
         </IconButton>
       </div>
-      <div className="truncate border-b border-qn-border px-3 py-1 font-mono text-ui-xs text-qn-dim" title={root}>
+      <div className="truncate border-b border-qn-border px-3 py-1 font-mono text-ui-xs text-qn-dim" data-qn-tip={root}>
         {root}
       </div>
       {notice && <div role="status" className="px-3 py-1 text-ui-xs text-qn-muted">{notice}</div>}
@@ -521,6 +526,7 @@ export function FileExplorer({
             tabIndex={0}
             role="tree"
             aria-label={t('文件树')}
+            aria-activedescendant={selectedRow?.kind === 'node' ? treeItemId(selectedRow) : undefined}
             onScroll={(event) => {
               const top = event.currentTarget.scrollTop
               setViewport((value) => ({ ...value, top }))

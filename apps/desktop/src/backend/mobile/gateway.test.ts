@@ -7,6 +7,7 @@ import { connect as connectTcp, createServer as createTcpServer, type Socket } f
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { PeerCertificate } from 'node:tls'
+import { remoteAgentReply } from '@qn/protocol'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { AppSettings, BackendParams } from '../../shared/backendApi'
 import { defaultAppSettings } from '../settings/appSettings'
@@ -16,8 +17,9 @@ import { loadOrCreateCertificate, type MobileCertificate } from './cert'
 import { MobileGateway } from './gateway'
 import type { GatewayEvent } from './gatewayEvents'
 import { MAX_REQUEST_BYTES } from './gatewayHttp'
-import { checkRpcWhitelist, injectAgentPath, mobileAgentsFromSettings, mobileEventFromRouter, parseBearerToken } from './gatewayPolicy'
+import { checkRpcWhitelist, forwardRpcParams, injectAgentPath, mobileAgentsFromSettings, mobileEventFromRouter, mobileTurnParams, parseBearerToken } from './gatewayPolicy'
 import { DeviceStore, deviceFilePath, hashToken } from './pairing'
+import { mobileProjectPreview } from './projectAccess'
 import { MobileSettingsStore, mobileDirectory } from './settings'
 
 type TestResponse = {
@@ -43,7 +45,7 @@ const PAIR_CODE = 'Pair.Code!'
 const LOCAL_TARGET = { id: 'local' as const, kind: 'local' as const, name: '本机' }
 const APP_SETTINGS: AppSettings = {
   general: {
-    ...defaultAppSettings().general, autoConnectLast: false, globalAccessMode: 'auto',
+    ...defaultAppSettings().general, autoConnectLast: false, globalAccessModes: { codex: 'auto', claude: 'auto' },
   },
   agents: {
     local: {
@@ -277,6 +279,24 @@ afterAll(async () => {
 })
 
 describe('手机网关纯逻辑', () => {
+  it('Windows 预览使用同一目标下最具体的项目，保留请求路径', async () => {
+    const targetId = 'win'
+    const path = 'd:\\WORK\\repo\\a.png'
+    const invoke = vi.fn(async (method: string) => method === 'projects.list'
+      ? [
+          { targetId, path: 'D:\\work' },
+          { targetId, path: '/D:/work/repo' },
+          { targetId: 'other', path: path },
+        ]
+      : { path: 'actual', content: 'AAH/', encoding: 'base64' })
+    await expect(mobileProjectPreview(invoke, { targetId, params: { path, encoding: 'base64' } }))
+      .resolves.toEqual({ path, content: 'AAH/', encoding: 'base64' })
+    expect(invoke).toHaveBeenLastCalledWith('server.req', {
+      targetId, method: 'fs.project.preview',
+      params: { root: 'D:/work/repo', path: 'a.png', encoding: 'base64' },
+    })
+  })
+
   it('严格限制 RPC 白名单与 Bearer token', () => {
     expect(checkRpcWhitelist('targets.list', {}).ok).toBe(true)
     expect(checkRpcWhitelist('server.req', { method: 'codex.open' }).ok).toBe(true)
@@ -338,7 +358,8 @@ describe('手机网关纯逻辑', () => {
 
   it('codex.send 里只放行手机用到的 qingcode 方法，并要求会话与任务 ID', () => {
     const send = (method: string, params?: unknown) =>
-      checkRpcWhitelist('codex.send', { targetId: 'local', agent: 'claude', msg: { id: 'c1', method, params } })
+      checkRpcWhitelist('codex.send', { targetId: 'local', agent: method === 'mcpServerStatus/list' ? 'codex' : 'claude',
+        msg: { id: 'c1', method, params } })
     expect(send('qingcode/backgroundTasks/list', { threadId: 't' }).ok).toBe(true)
     expect(send('qingcode/backgroundTasks/stop', { threadId: 't', taskId: 'build' }).ok).toBe(true)
     expect(send('qingcode/commands/list', { threadId: 't' }).ok).toBe(true)
@@ -362,11 +383,31 @@ describe('手机网关纯逻辑', () => {
     expect(send('thread/read', { threadId: 't' }).ok).toBe(true)
   })
 
+  it('按 Agent 限制账户请求，并且只转发手机使用的账户字段', () => {
+    const body = (method: string, params: unknown = {}) => ({
+      method: 'codex.send', params: { targetId: 'local', msg: { id: 'c1', method, params } },
+    })
+    for (const method of ['getAuthStatus', 'account/login/start', 'account/logout', 'account/sendAddCreditsNudgeEmail', 'config/read']) {
+      const call = body(method)
+      expect(checkRpcWhitelist(call.method, call.params)).toMatchObject({ ok: false, code: 'forbidden' })
+    }
+    const read = body('account/read', { refreshToken: true })
+    expect(checkRpcWhitelist(read.method, read.params, 'pi')).toMatchObject({ ok: false, code: 'forbidden' })
+    expect(forwardRpcParams(read, 'codex.send')).toMatchObject({ msg: { params: {} } })
+    const redeem = body('account/rateLimitResetCredit/consume')
+    expect(checkRpcWhitelist(redeem.method, redeem.params)).toMatchObject({ ok: false, code: 'invalid_params' })
+    expect(checkRpcWhitelist(redeem.method, body('account/rateLimitResetCredit/consume', { idempotencyKey: 'test-id' }).params).ok).toBe(true)
+    expect(remoteAgentReply('account/read', { id: 'c1', result: {
+      account: { type: 'chatgpt', planType: 'pro', authToken: 'synthetic-marker' }, accessToken: 'synthetic-marker',
+    } })).toEqual({ id: 'c1', result: { account: { type: 'chatgpt', planType: 'pro' } } })
+  })
+
   it('mobile.agents 只返回启用状态与默认 Agent，不含路径与配置目录', () => {
     const result = mobileAgentsFromSettings(APP_SETTINGS)
     expect(result).toEqual({
       defaultAgent: 'codex',
       defaultAgents: { local: 'claude', 'ssh-93': 'pi' },
+      globalAccessModes: { codex: 'auto', claude: 'auto' },
       globalAccessMode: 'auto',
       agents: {
         local: { codex: { enabled: true }, claude: { enabled: true }, pi: { enabled: false } },
@@ -385,6 +426,23 @@ describe('手机网关纯逻辑', () => {
     const polluted = JSON.parse('{"agents":{"__proto__":{"codex":{"enabled":false}}}}') as unknown
     expect(Object.keys(mobileAgentsFromSettings(polluted).agents)).toEqual(['__proto__'])
     expect(({} as Record<string, unknown>).codex).toBeUndefined()
+  })
+
+  it('按本轮 Agent 核对继承档位，两者不同时省略旧版的统一档位', () => {
+    const globalAccessModes = { codex: 'auto', claude: 'default' }
+    const settings = { general: { globalAccessModes } }
+    expect(mobileAgentsFromSettings(settings)).toHaveProperty('globalAccessModes', globalAccessModes)
+    expect(mobileAgentsFromSettings(settings)).not.toHaveProperty('globalAccessMode')
+    const turn = {
+      targetId: 'local', inheritAccess: true,
+      msg: { id: 'turn', method: 'turn/start', params: { threadId: 'thread', input: [] } },
+    }
+    expect(mobileTurnParams({ ...turn, agent: 'codex', accessMode: 'auto' }, settings))
+      .toHaveProperty('msg.params.approvalsReviewer', 'auto_review')
+    expect(mobileTurnParams({ ...turn, agent: 'claude', accessMode: 'default' }, settings))
+      .not.toHaveProperty('msg.params.claudePermissionMode')
+    expect(() => mobileTurnParams({ ...turn, agent: 'claude', accessMode: 'auto' }, settings))
+      .toThrow(expect.objectContaining({ code: 'access_mode_changed' }))
   })
 
   it('mobile.agents 下发隐藏模型名单，坏数据丢弃', () => {
@@ -540,7 +598,7 @@ describe('手机网关 HTTPS 集成', () => {
       'POST',
       {
         method: 'codex.send',
-        params: { targetId: 'local', msg: { method: 'thread/list' } },
+        params: { targetId: 'local', msg: { id: 'agent-list', method: 'thread/list' } },
         agent: 'claude',
       },
       token
@@ -677,10 +735,24 @@ describe('手机网关 HTTPS 集成', () => {
     const fileRead = await requestJson(
       '/rpc',
       'POST',
-      { method: 'server.req', params: { targetId: 'local', method: 'fs.read', params: { path: 'C:\\a.txt' } } },
+      { method: 'server.req', params: { targetId: 'local', method: 'fs.read',
+        params: { path: '/project/src/a.txt', offset: 5, length: 20, root: '/outside' } } },
       token
     )
     expect(fileRead.status).toBe(200)
+    expect(fileRead.json()).toMatchObject({ path: '/project/src/a.txt' })
+    const scopedRead = lastServerReq
+    expect(scopedRead).toMatchObject({
+      targetId: 'local', method: 'fs.project.preview',
+      params: { root: '/project', path: 'src/a.txt', offset: 5, length: 20 },
+    })
+    for (const path of ['/project-neighbor/a.txt', '/project/../outside/a.txt']) {
+      const blocked = await requestJson('/rpc', 'POST', {
+        method: 'server.req', params: { targetId: 'local', method: 'fs.read', params: { path } },
+      }, token)
+      expect(blocked.status).toBe(403)
+      expect(lastServerReq).toBe(scopedRead)
+    }
     const writeFile = await requestJson(
       '/rpc',
       'POST',
@@ -688,7 +760,7 @@ describe('手机网关 HTTPS 集成', () => {
       token
     )
     expect(writeFile.status).toBe(403)
-    expect(lastServerReq).toMatchObject({ method: 'fs.read' })
+    expect(lastServerReq).toBe(scopedRead)
 
     const tooLarge = await requestJson('/pair', 'POST', {
       code: PAIR_CODE,
@@ -786,6 +858,26 @@ describe('手机网关 HTTPS 集成', () => {
     } finally {
       gateway?.setWebOrigin('')
     }
+  })
+
+  it('只向手机转发用户交互，并且回复必须属于同一目标和 Agent 的审批', async () => {
+    const { token } = await deviceStore.add({ name: '审批测试手机', ip: '127.0.0.1', now })
+    const reply = (agent: string, id: number, result: unknown) => requestJson('/rpc', 'POST', {
+      method: 'codex.send', params: { targetId: 'local', agent, msg: { id, result } },
+    }, token)
+    const auth = { targetId: 'local', agent: 'codex' as const, seq: 1,
+      msg: { id: 19, method: 'account/chatgptAuthTokens/refresh', params: {} } }
+    router.emit('codex.recv', auth)
+    expect(mobileEventFromRouter('codex.recv', auth)).toBeNull()
+    expect((await reply('codex', 19, { decision: 'accept' })).status).toBe(403)
+    const approval = { ...auth, seq: 2, msg: { id: 20, method: 'item/fileChange/requestApproval', params: { threadId: 't' } } }
+    router.emit('codex.recv', approval)
+    expect((await reply('claude', 20, { decision: 'decline' })).status).toBe(403)
+    expect((await reply('codex', 20, { decision: 'decline', authToken: 'synthetic-marker' })).status).toBe(400)
+    expect((await reply('codex', 20, { decision: 'decline' })).status).toBe(200)
+    expect(lastCodexSend).toMatchObject({ msg: { id: 20, result: { decision: 'decline' } } })
+    router.emit('codex.recv', { ...approval, seq: 3, msg: { method: 'serverRequest/resolved', params: { requestId: 20 } } })
+    expect((await reply('codex', 20, { decision: 'accept' })).status).toBe(403)
   })
 
   it('网页和 Android 的并发配对共享失败次数，锁定后不延长等待时间', async () => {

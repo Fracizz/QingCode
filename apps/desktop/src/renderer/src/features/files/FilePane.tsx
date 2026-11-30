@@ -90,10 +90,11 @@ function TabBody({
   } else if (tab.binary) {
     body = <BinaryNotice key={tab.id} path={tab.path} onDownload={onDownload} />
   } else if (kind === 'image') {
+    // 打开或刷新图片时，从适应窗口重新开始。
     body = tab.truncated ? (
       <BinaryNotice key={tab.id} path={tab.path} message={t('图片过大，仅能读取前 10 MiB')} onDownload={onDownload} />
     ) : (
-      <ImageView key={tab.id} content={tab.content} path={tab.path} onDownload={onDownload} />
+      <ImageView key={`${tab.id}:${tab.revision}`} content={tab.content} path={tab.path} onDownload={onDownload} />
     )
   } else if (kind === 'markdown' && tab.view === 'preview') {
     body = <>
@@ -166,7 +167,7 @@ export function FilePane({ className, scope, primary = false }: {
               {reason && (
                 <span
                   className="inline-flex h-6 items-center gap-1 rounded-md px-1 text-ui-xs text-qn-muted"
-                  title={t('只读 · {reason}', { reason: readOnlyLabel(reason) })}
+                  data-qn-tip={t('只读 · {reason}', { reason: readOnlyLabel(reason) })}
                 >
                   <LockKeyhole size={12} />
                 </span>

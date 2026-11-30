@@ -1,16 +1,18 @@
 import { memo, useMemo, useState } from 'react'
-import { ArrowDown, FolderGit2, ImagePlus, Monitor, Server } from 'lucide-react'
+import { ArrowDown, Folder, ImagePlus, Monitor, Server } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import type { CodexRpcLike, ItemView, ThreadView } from '@qn/codex-client'
 import { AGENT_CAPABILITIES, availablePromptSuggestion, branchPoint, collectSubagents, DRAFT_THREAD_ID,
-  latestStoppedEntryKey, sessionAccessOptions, t, translateMessage,
+  interruptedTurnUserId, latestStoppedEntryKey, sessionAccessOptions, t, translateMessage,
   canReviseMessage, revisionNote, turnOpeningMessages, turnSteerBlock } from '@qn/codex-client'
 import { sideChatExcerpt } from '../lib/annotations'
 import { agentLabel, sessionKey } from '../lib/agents'
 import { getAccessMode } from '../features/access/accessModel'
 import { useCwdUntrusted } from '../store/projectTrust'
 import { useComposerShortcuts } from '../features/composer/shortcuts'
-import { useSettings } from '../features/settings/settingsStore'
+import { GitBranchBadge } from '../features/git'
+import { useSetting } from '../features/settings/settingsStore'
+import { CHAT_CONTENT_WIDTH_CLASS } from '../lib/layout'
 import { targetDotClass, targetStateLabel } from '../lib/targetStatus'
 import { groupTurns, hasPendingSubmission, needsTurnProgress, streamingReplyId } from '../lib/turnGroups'
 import { composerDraftKey, currentThreadApprovals, pendingSendKey, useCodex } from '../store/codex'
@@ -42,6 +44,7 @@ import { TurnNavigation } from './TurnNavigation'
 import { EmptyState, ErrorNote } from './ui'
 import { useChatDraft } from './useChatDraft'
 import { useChatHistory } from './useChatHistory'
+import { useQueuedMessageEdit } from './useQueuedMessageEdit'
 
 const noItems: ItemView[] = []
 
@@ -103,7 +106,7 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
   const projects = useProjects((s) => s.projects)
   const chatWidth = useUi((s) => s.chatWidth)
   const shortcuts = useComposerShortcuts((s) => s.shortcuts)
-  const contentWidthClassName = chatWidth === 'wide' ? 'max-w-5xl' : 'max-w-3xl'
+  const contentWidthClassName = CHAT_CONTENT_WIDTH_CLASS[chatWidth]
 
   const draftKey = useCodex(composerDraftKey)
   // 只订阅当前会话里用到的字段：订阅整个 sessions 时，后台会话的每个流式增量也会让对话区整体重渲染。
@@ -133,11 +136,12 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
     ? { targetId: currentTargetId, agent: currentAgent, threadId: currentThreadId } : null
   // 回滚与分支重发只能从开启一轮的消息开始。
   const turnOpeners = useMemo(() => turnOpeningMessages(view), [view?.items, view?.turns])
+  const interruptedUserId = interruptedTurnUserId(view)
   // 整个会话的第一条消息重发时开新会话，说明文字不同；只对它算一次，避免逐条扫描历史。
   const startingMessage = useMemo(() => {
-    const first = turnOpeners.keys().next().value
+    const first = turnOpeners.keys().next().value ?? interruptedUserId
     return first && branchPoint(view, first)?.kind === 'start' ? first : null
-  }, [turnOpeners, view?.historyCursor])
+  }, [turnOpeners, view?.historyCursor, interruptedUserId])
   const [rewinding,setRewinding] = useState<{ key: string | null; turnId: string } | null>(null)
   const approvals = useCodex(currentThreadApprovals)
   const running = view?.status === 'running'
@@ -164,11 +168,15 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
     disabled: targetState !== 'ready' || !opened || !!openError || !!openingThread || sending || queued || compacting || approvals.length > 0,
     onClick: () => void sendAndFollow(t('继续'), messageChat),
   } : undefined
+  const actionInMessage = !!interruptedUserId && visibleFlow.some((entry) => entry.kind === 'item' && entry.key === interruptedUserId)
+  const stopContinueAction = actionInMessage ? undefined : continueAction
 
   const { draft, annotations, skills, knownSkills, highlightRanges, setDraft, setSkills, addAnnotation, removeAnnotation,
     submit, attach, dragging, hasFiles, onDragEnter, onDragLeave, onDrop } = useChatDraft({
     draftKey, currentTargetId, currentThreadId, currentAgent, currentCwd, skillList, targets, sending, sendAndFollow,
   })
+  const queueEdit = useQueuedMessageEdit(visible ? chatKey : null)
+  const editing = queueEdit.active
 
   const forkThread = useCodex((s) => s.forkThread)
   const forkFromMessage = (itemId: string) => {
@@ -192,9 +200,10 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
 
   // 未信任项目显示与实际发送一致的默认档位。
   const untrustedCwd = useCwdUntrusted(currentTargetId, currentCwd)
+  const accessDefaults = useSetting((settings) => settings.general.globalAccessModes)
   const accessMode = useCodex((state) => untrustedCwd ? 'default' : currentTargetId ? getAccessMode(state.access,
     { targetId: currentTargetId, agent: currentAgent, threadId: currentThreadId },
-    useSettings.getState().settings.general.globalAccessMode) : 'default')
+    accessDefaults) : 'default')
   const access = sessionAccessOptions(currentAgent).find((option) => option.mode === accessMode)
 
   const agentStatus = opening
@@ -207,12 +216,15 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
     <main
       className="qn-enter relative flex min-h-0 min-w-0 flex-1 flex-col bg-qn-bg [container-type:size]"
       style={{ ['--qn-enter-order' as string]: 2 }}
-      onDragEnter={onDragEnter}
+      onDragEnter={editing ? undefined : onDragEnter}
       onDragOver={(event) => {
         if (hasFiles(event)) event.preventDefault()
       }}
       onDragLeave={onDragLeave}
-      onDrop={onDrop}
+      onDrop={(event) => {
+        if (editing && hasFiles(event)) event.preventDefault()
+        onDrop(event)
+      }}
     >
       <MainHeader subagents={currentThreadId && sessionId && (
         <ChatSubagents key={chatKey} sessionId={sessionId} threadId={currentThreadId} items={view?.items ?? noItems} rpc={skillRpc ?? null} />
@@ -272,13 +284,15 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
                 {historyError && <div role="alert" className="text-center text-ui-md text-qn-danger">{translateMessage(historyError)}</div>}
                 <ChatTranscript entries={visibleFlow} streamingId={streamingId}
                   messageKeyPrefix={`${currentTargetId}:${currentAgent}:${currentThreadId}:`} anchoredUsers onFork={forkFromMessage}
-                  currentStopKey={currentStopKey} continueAction={continueAction}
+                  currentStopKey={currentStopKey} continueAction={stopContinueAction}
                   messageOptions={(item) => {
                     const turnId = turnOpeners.get(item.id)
-                    // 能回退的 Agent 在原会话改写任意消息；只能分支的从开启一轮的消息分出新会话。
-                    const editable = !!messageChat && item.kind === 'user' && canReviseMessage({ revert, fork }, running, item.id, turnOpeners)
+                    const stoppedUser = item.id === interruptedUserId
+                    const editable = !!messageChat && item.kind === 'user' && (stoppedUser ? revert || fork
+                      : !item.pending && canReviseMessage({ revert, fork }, running, item.id, turnOpeners))
                     return {
                       availableSkills: skillList?.items,
+                      continueAction: stoppedUser ? continueAction : undefined,
                       onEdit: editable && messageChat ? (_text, input) => sendRevision(messageChat, item.id, input) : undefined,
                       editNote: editable ? revisionNote({ revert, fork }, item.id === startingMessage) : undefined,
                       onRewind: rewindFiles && !running && turnId && item.kind === 'user'
@@ -286,7 +300,7 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
                         : undefined,
                     }
                   }} />
-                {interrupted && !currentStopKey && <TurnStopped durationMs={null} continueAction={continueAction} />}
+                {interrupted && !currentStopKey && <TurnStopped durationMs={null} continueAction={stopContinueAction} />}
                 {showProgress && <TurnProgress activity={running ? view.activity : undefined} />}
                 {messageChat && chatKey && <ChatApprovals chat={messageChat} chatKey={chatKey} approvals={approvals} view={view}
                   submissions={approvalSubmissions} respondApproval={respondApproval} respondUserInput={respondUserInput} />}
@@ -317,21 +331,25 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
             threadId={currentThreadId} contentWidthClassName={contentWidthClassName} />
         )}
         <SendQueue
+          key={chatKey}
           targetId={currentTargetId}
           agent={currentAgent}
           threadId={currentThreadId}
           running={running}
           allowNewThread
+          editingId={editing?.id}
+          onEdit={queueEdit.begin}
           contentWidthClassName={contentWidthClassName}
         />
-        <AnnotationBar annotations={annotations} onRemove={removeAnnotation} contentWidthClassName={contentWidthClassName} />
+        {!editing && <AnnotationBar annotations={annotations} onRemove={removeAnnotation} contentWidthClassName={contentWidthClassName} />}
       </div>
       {commandMessage && !activeCommand && (
         <div role="status" className="mx-auto w-full max-w-3xl px-4 py-1 text-ui text-qn-muted">{commandMessage}</div>
       )}
       <Composer
         key={draftKey}
-        promptSuggestion={availablePromptSuggestion(view, !!opened && !openError, queued, approvals.length > 0)}
+        queuedEdit={queueEdit.actions}
+        promptSuggestion={editing ? undefined : availablePromptSuggestion(view, !!opened && !openError, queued, approvals.length > 0)}
         suggestionBoundaryRef={scrollRef}
         contentWidthClassName={contentWidthClassName}
         onSend={submit}
@@ -342,16 +360,16 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
         steerBlocked={running && turnSteerBlock(currentAgent, view) !== null}
         sending={sending}
         disabled={!currentTargetId}
-        error={error}
-        onClearError={clearError}
-        value={draft}
-        onChange={setDraft}
+        error={editing ? editing.error : error}
+        onClearError={editing ? queueEdit.clearError : clearError}
+        value={editing?.value ?? draft}
+        onChange={editing ? queueEdit.change : setDraft}
         agent={currentAgent}
-        annotationCount={annotations.length}
-        onProjectQuote={(quote) => addAnnotation(quote, '')}
-        shortcuts={{ entries: shortcuts, sendBlocked: targetState !== 'ready' || !!openingThread || !!openError, queued }}
-        attach={attach}
-        slash={{
+        annotationCount={editing ? 0 : annotations.length}
+        onProjectQuote={editing ? undefined : (quote) => addAnnotation(quote, '')}
+        shortcuts={editing ? undefined : { entries: shortcuts, sendBlocked: targetState !== 'ready' || !!openingThread || !!openError, queued }}
+        attach={editing ? undefined : attach}
+        slash={editing ? undefined : {
           items: slashItems,
           loading: skillList?.loading,
           skills,
@@ -374,16 +392,20 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
           onClick={currentThreadId ? () => showCommand('context') : undefined} />}
         footer={
           <>
-            <span className="flex min-w-0 items-center gap-1.5">
+            <span className="flex min-w-0 max-w-40 items-center gap-1.5 @max-[30rem]:max-w-28" data-qn-tip={target ? targetDisplayName(target) : undefined}>
               <StatusDot className={targetDotClass[targetState]} title={targetStateLabel[targetState]} />
-              <TargetIcon size={13} className="shrink-0" />
-              <span className="truncate">{target ? targetDisplayName(target) : t('未选择目标')}</span>
+              <TargetIcon size={13} className="shrink-0" aria-hidden />
+              <span className="truncate text-qn-text">{target ? targetDisplayName(target) : t('未选择目标')}</span>
             </span>
             {project && (
-              <span className="flex min-w-0 items-center gap-1.5" title={project.path}>
-                <FolderGit2 size={13} className="shrink-0" />
-                <span className="truncate font-mono text-ui-xs">{project.path}</span>
+              <span className="flex min-w-0 items-center gap-1.5 @max-[30rem]:max-w-28" data-qn-tip={project.path}>
+                <Folder size={13} className="shrink-0" aria-hidden />
+                <span className="truncate font-mono @max-[30rem]:hidden">{project.path}</span>
+                <span className="hidden truncate @max-[30rem]:inline">{project.name}</span>
               </span>
+            )}
+            {visible && currentTargetId && project?.targetId === currentTargetId && targetState === 'ready' && (
+              <GitBranchBadge targetId={currentTargetId} cwd={project.path} />
             )}
             {visible && currentTargetId && targetState === 'ready' && (
               <TargetMetrics key={currentTargetId} targetId={currentTargetId} />
@@ -397,7 +419,7 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
       {rewinding && rewinding.key === chatKey && messageChat && (
         <RewindDialog chat={messageChat} turnId={rewinding.turnId} onClose={() => setRewinding(null)} />
       )}
-      {dragging && (
+      {dragging && !editing && (
         <div className="pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-qn-outline bg-qn-bg/85 text-ui-md text-qn-text">
           <ImagePlus size={28} className="text-qn-accent" />
           {t('松开以添加图片或文件')}

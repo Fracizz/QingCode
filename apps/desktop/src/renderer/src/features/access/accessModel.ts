@@ -1,6 +1,6 @@
 import {
   accessForBranch, resolveAccessMode, sessionAccessOptions,
-  type AccessSelection, type GlobalAccessMode, type SessionAccessMode, type SessionAccessSelection,
+  type AccessSelection, type AccessDefaults, type SessionAccessMode, type SessionAccessSelection,
 } from '@qn/codex-client'
 import type { AgentKind } from '../../../../shared/backendApi'
 
@@ -27,8 +27,8 @@ export function getAccessSelection(memory: AccessMemory, address: AccessAddress)
   return memory.modes[key] ?? 'inherit'
 }
 
-export function getAccessMode(memory: AccessMemory, address: AccessAddress, globalMode?: GlobalAccessMode): SessionAccessMode {
-  return resolveAccessMode(address.agent, globalMode, getAccessSelection(memory, address))
+export function getAccessMode(memory: AccessMemory, address: AccessAddress, defaults?: AccessDefaults): SessionAccessMode {
+  return resolveAccessMode(address.agent, defaults, getAccessSelection(memory, address))
 }
 
 /** 退出计划模式后应恢复的选择。 */
@@ -74,18 +74,18 @@ export function leavePlanMode(memory: AccessMemory, address: AccessAddress): Acc
 export function branchAccessSelection(
   memory: AccessMemory,
   source: AccessAddress,
-  globalMode?: GlobalAccessMode,
+  defaults?: AccessDefaults,
 ): SessionAccessSelection {
-  return accessForBranch(source.agent, globalMode, getAccessSelection(memory, source))
+  return accessForBranch(source.agent, defaults, getAccessSelection(memory, source))
 }
 
 /** 计划获批后的返回档位也应用同一条分支权限规则。 */
 export function inheritBranchAccess(
-  memory: AccessMemory, source: AccessAddress, threadId: string, globalMode?: GlobalAccessMode,
+  memory: AccessMemory, source: AccessAddress, threadId: string, defaults?: AccessDefaults,
 ): AccessMemory {
-  const access = branchAccessSelection(memory, source, globalMode)
+  const access = branchAccessSelection(memory, source, defaults)
   if (access === 'inherit') return memory
-  const back = accessForBranch(source.agent, globalMode, planReturnSelection(memory, source))
+  const back = accessForBranch(source.agent, defaults, planReturnSelection(memory, source))
   return rememberAccessMode(memory, { ...source, threadId }, access, back)
 }
 

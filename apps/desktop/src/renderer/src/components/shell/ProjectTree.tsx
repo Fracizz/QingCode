@@ -1,17 +1,18 @@
-import { useEffect, useId, useMemo, useRef, useState, type ComponentProps, type DragEvent, type KeyboardEvent } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronUp, Copy, Ellipsis, EyeOff, FolderPlus, ListChecks, Pencil, Pin, PinOff, ShieldCheck, ShieldOff, SquarePen, Unplug, Wifi, X } from 'lucide-react'
 import { t } from '@qn/codex-client'
 import { useShallow } from 'zustand/react/shallow'
 import { ManageThreadsDialog } from '../../features/thread-management/ManageThreadsDialog'
 import { useSettings } from '../../features/settings/settingsStore'
 import { copyText } from '../../lib/clipboard'
+import { moveId, type ListPlacement } from '../../lib/listOrder'
 import type { Project, Target, TargetState } from '../../../../shared/backendApi'
 import { sessionKey } from '../../lib/agents'
 import { isTargetActive, targetDotClass, targetStateLabel } from '../../lib/targetStatus'
 import { applyThreadPrefs } from '../../lib/threadPrefs'
 import { activeFirst, isThreadInProgress, threadKey, type ThreadSummary } from '../../lib/threads'
 import { pendingDraftFor, threadListFor, useCodex } from '../../store/codex'
-import { projectListOf, useProjects, type ProjectPlacement } from '../../store/projects'
+import { mixedProjectsOf, projectListOf, useProjects } from '../../store/projects'
 import { useTargets } from '../../store/targets'
 import { useThreadPrefs } from '../../store/threadPrefs'
 import { useUi, type ThreadListReveal } from '../../store/ui'
@@ -21,58 +22,85 @@ import { targetDisplayName } from '../targetName'
 import { ErrorNote, IconButton, Spinner } from '../ui'
 import type { TargetActions } from './TargetSwitcher'
 import { PendingThreadRow, ThreadRow } from './ThreadRow'
+import { useSidebarSort, type SidebarSortProps } from './useSidebarSort'
 
 const noThreads: ThreadSummary[] = []
 const PROJECT_DRAG_TYPE = 'application/x-qingcode-project'
+const THREAD_DRAG_TYPE = 'application/x-qingcode-thread'
 
-type ProjectDrop = { id: string; placement: ProjectPlacement }
-type SortProps = Pick<ComponentProps<'button'>, 'onDragStart' | 'onDragEnd' | 'onKeyDown'>
-/** 侧栏散开时没有主机分组标题，主机级操作挂在每个项目行的菜单里。 */
-type HostMenu = {
-  targetId: string
-  targetKind: Target['kind']
-  actions: TargetActions
-  onCollapseTarget: () => void
+function DropLine({ placement }: { placement: ListPlacement }) {
+  return <div aria-hidden className={`pointer-events-none absolute inset-x-0 z-10 h-0.5 rounded-full bg-qn-accent ${placement === 'before' ? 'top-0' : 'bottom-0'}`} />
 }
-
-/**
- * 某个目标下的项目 → 会话两级树（参考 Codex 侧栏）：侧栏里每个铺开的目标各渲染一份。
- * 分组布局下挂在主机标题下；混排布局（传 mixed）不带标题，多份首尾相接成一个列表，
- * 此时项目行标注主机名，主机级操作放进项目菜单。
- * 每个展开的项目按自己的 cwd 读会话列表，可同时展开多个。
- */
-export function ProjectTree({ target, onSelectTarget, mixed, activeSessionPaths }: {
+/** 同一主机下的项目沿用自己的手动顺序。 */
+export function ProjectTree({ target, onSelectTarget, hostActions, activeSessionPaths }: {
   target: Target
   onSelectTarget: (id: string) => void
-  mixed?: { actions: TargetActions; onCollapseTarget: () => void }
+  hostActions?: TargetActions
   activeSessionPaths?: ReadonlySet<string>
 }) {
-  const targetId = target.id
-  const targetName = targetDisplayName(target)
-  const targetState = useTargets((s) => s.states[targetId]?.state ?? 'idle')
-  const { projects: allProjects, loading, error: projectError } = useProjects((s) => projectListOf(s, targetId))
-  // 隐藏的项目不进侧栏，排序与拖放都按可见项目计算。
+  const allProjects = useProjects((s) => projectListOf(s, target.id).projects)
   const projects = useMemo(() => allProjects.filter((project) => !project.hidden), [allProjects])
-  const hiddenCount = allProjects.length - projects.length
-  const selectedId = useProjects((s) => (s.targetId === targetId ? s.selectedId : null))
-  const load = useProjects((s) => s.load)
-  const select = useProjects((s) => s.select)
-  const collapsedIds = useProjects((s) => s.treeByTarget.get(targetId)?.collapsedIds)
-  const setExpanded = useProjects((s) => s.setExpanded)
   const move = useProjects((s) => s.move)
   const pinned = useProjects((s) => s.pinned)
+  const isActive = (project: Project) => activeSessionPaths?.has(project.path) ?? false
+  const ordered = activeSessionPaths ? activeFirst(projects, isActive) : projects
+  const sort = useSidebarSort(ordered.map((project) => ({
+    id: project.id, group: (isActive(project) ? 2 : 0) + (pinned.includes(project.id) ? 1 : 0),
+  })), PROJECT_DRAG_TYPE, move)
+
+  return (
+    <div className="qn-project-tree pb-1">
+      <ProjectTreeStatus target={target} showHost={!!hostActions} />
+      {ordered.map((project, index) => (
+        <ProjectBranch key={project.id} project={project} target={target} index={index} sort={sort}
+          hasActiveSessions={isActive(project)} runningFirst={activeSessionPaths !== undefined}
+          onSelectTarget={onSelectTarget} hostActions={hostActions} />
+      ))}
+    </div>
+  )
+}
+
+/** 按项目显示时，把各主机的可见项目放在同一份可排序列表里。 */
+export function MixedProjectTree({ targets, hostActions, activePaths }: {
+  targets: readonly Target[]
+  hostActions: TargetActions
+  activePaths: ReadonlyMap<string, ReadonlySet<string>> | null
+}) {
+  const targetById = new Map(targets.map((target) => [target.id, target]))
+  const projects = useProjects(useShallow((state) =>
+    mixedProjectsOf(state, [...targetById.keys()]).filter((project) => !project.hidden),
+  ))
+  const move = useProjects((s) => s.moveMixed)
+  const pinned = useProjects((s) => s.pinned)
+  const isActive = (project: Project) => activePaths?.get(project.targetId)?.has(project.path) ?? false
+  const ordered = activePaths ? activeFirst(projects, isActive) : projects
+  const sort = useSidebarSort(ordered.map((project) => ({
+    id: project.id, group: (isActive(project) ? 2 : 0) + (pinned.includes(project.id) ? 1 : 0),
+  })), PROJECT_DRAG_TYPE, move)
+
+  return (
+    <div className="qn-project-tree pb-1">
+      {ordered.map((project, index) => (
+        <ProjectBranch key={project.id} project={project} target={targetById.get(project.targetId)!} index={index} sort={sort}
+          hasActiveSessions={isActive(project)} runningFirst={activePaths !== null}
+          onSelectTarget={hostActions.onSelect} hostActions={hostActions} />
+      ))}
+    </div>
+  )
+}
+
+export function ProjectTreeStatus({ target, showHost = false }: { target: Target; showHost?: boolean }) {
+  const targetId = target.id
+  const targetName = targetDisplayName(target)
+  const { projects, loading, error } = useProjects((s) => projectListOf(s, targetId))
+  const hasVisibleProjects = projects.some((project) => !project.hidden)
+  const selectedId = useProjects((s) => (s.targetId === targetId ? s.selectedId : null))
+  const collapsedIds = useProjects((s) => s.treeByTarget.get(targetId)?.collapsedIds)
+  const load = useProjects((s) => s.load)
   const openPicker = useUi((s) => s.openDirectoryPicker)
   const reveal = useUi((s) => s.threadListReveal)
-  const activeTarget = useTargets((s) => s.selectedId)
-  const orderedProjects = activeSessionPaths ? activeFirst(projects, (project) => activeSessionPaths.has(project.path)) : projects
-
-  const [draggedId, setDraggedId] = useState<string | null>(null)
-  const [dropTarget, setDropTarget] = useState<ProjectDrop | null>(null)
-  const treeId = useId()
 
   useEffect(() => {
-    setDraggedId(null)
-    setDropTarget(null)
     void load(targetId)
   }, [targetId, load])
 
@@ -82,147 +110,99 @@ export function ProjectTree({ target, onSelectTarget, mixed, activeSessionPaths 
     }
   }, [reveal, targetId, selectedId, collapsedIds])
 
-  /** 切到项目所在目标（未连接时会发起连接），再打开项目。 */
-  const activateProject = (project: Project) => {
-    if (activeTarget !== targetId) onSelectTarget(targetId)
-    if (project.id !== selectedId) void select(project)
-  }
-
-  const newDraftIn = (project: Project) => {
-    // 先切到该项目再进入草稿态：会话在发第一条消息时才创建，不留空会话。
-    activateProject(project)
-    useCodex.getState().startDraft()
-    setExpanded(project, true)
-  }
-
-  const clearDrag = () => {
-    setDraggedId(null)
-    setDropTarget(null)
-  }
-
-  const locateDrop = (event: DragEvent<HTMLDivElement>, id: string): ProjectDrop | null => {
-    if (!draggedId || draggedId === id || !event.dataTransfer.types.includes(PROJECT_DRAG_TYPE)
-      || pinned.includes(draggedId) !== pinned.includes(id)) return null
-    const rect = event.currentTarget.getBoundingClientRect()
-    return { id, placement: event.clientY < rect.top + rect.height / 2 ? 'before' : 'after' }
-  }
-
   return (
-    <div className="qn-project-tree pb-1">
-      {loading && projects.length === 0 && (
+    <>
+      {loading && !hasVisibleProjects && (
         <div className="space-y-1.5 px-2 py-1">
           {[0, 1].map((key) => (
             <div key={key} className="h-7 animate-pulse rounded-lg bg-qn-panel" />
           ))}
         </div>
       )}
-
-      {!loading && allProjects.length === 0 && !projectError && (
+      {!loading && projects.length === 0 && !error && (
         <button
           type="button"
           className="flex min-h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[length:var(--qn-project-detail-font-size)] leading-tight text-qn-muted hover:bg-qn-hover hover:text-qn-text"
           onClick={() => openPicker(targetId)}
         >
-          <FolderPlus size={14} /> {mixed ? t('在 {name} 添加项目', { name: targetName }) : t('添加项目')}
+          <FolderPlus size={14} /> {showHost ? t('在 {name} 添加项目', { name: targetName }) : t('添加项目')}
         </button>
       )}
-
-      {!loading && allProjects.length > 0 && projects.length === 0 && (
+      {!loading && projects.length > 0 && !hasVisibleProjects && (
         <p className="px-2 py-1 text-[length:var(--qn-project-detail-font-size)] leading-tight text-qn-muted">
-          {mixed ? t('{name} 的 {count} 个项目均已隐藏', { name: targetName, count: hiddenCount }) : t('{count} 个项目均已隐藏', { count: hiddenCount })}
+          {showHost ? t('{name} 的 {count} 个项目均已隐藏', { name: targetName, count: projects.length }) : t('{count} 个项目均已隐藏', { count: projects.length })}
         </p>
       )}
+      <ErrorNote message={error} variant="compact" className="mx-1 mt-1" onRetry={() => void load(targetId)} />
+    </>
+  )
+}
 
-      {orderedProjects.map((project, index) => {
-        const active = project.id === selectedId
-        const expanded = !collapsedIds?.includes(project.id)
-        const listId = `${treeId}-${project.id}`
-        const isPinned = pinned.includes(project.id)
-        const previous = projects[index - 1]
-        const next = projects[index + 1]
-        const canMoveUp = previous && pinned.includes(previous.id) === isPinned
-        const canMoveDown = next && pinned.includes(next.id) === isPinned
-        const sortProps: SortProps | undefined = !activeSessionPaths && (canMoveUp || canMoveDown) ? {
-          onDragStart: (event) => {
-            event.dataTransfer.effectAllowed = 'move'
-            event.dataTransfer.setData(PROJECT_DRAG_TYPE, project.id)
-            setDraggedId(project.id)
-          },
-          onDragEnd: clearDrag,
-          onKeyDown: (event) => {
-            if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
-            if (event.key === 'ArrowUp' && canMoveUp) {
-              event.preventDefault()
-              move(project.id, previous.id, 'before')
-            } else if (event.key === 'ArrowDown' && canMoveDown) {
-              event.preventDefault()
-              move(project.id, next.id, 'after')
-            }
-          },
-        } : undefined
-        const indicator = dropTarget?.id === project.id ? dropTarget.placement : null
-        return (
-          <div
-            key={project.id}
-            className={`relative${index > 0 ? ' mt-2' : ''}${draggedId === project.id ? ' opacity-50' : ''}`}
-            onDragOver={(event) => {
-              const target = locateDrop(event, project.id)
-              if (target) {
-                event.preventDefault()
-                event.dataTransfer.dropEffect = 'move'
-              }
-              setDropTarget((current) => current?.id === target?.id && current?.placement === target?.placement ? current : target)
-            }}
-            onDragLeave={(event) => {
-              if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return
-              setDropTarget((current) => current?.id === project.id ? null : current)
-            }}
-            onDrop={(event) => {
-              const target = locateDrop(event, project.id)
-              if (target && draggedId && event.dataTransfer.getData(PROJECT_DRAG_TYPE) === draggedId) {
-                event.preventDefault()
-                move(draggedId, target.id, target.placement)
-                clearDrag()
-              }
-            }}
-          >
-            {indicator && (
-              <div aria-hidden className={`pointer-events-none absolute inset-x-0 z-10 h-0.5 rounded-full bg-qn-accent ${indicator === 'before' ? 'top-0' : 'bottom-0'}`} />
-            )}
-            <ProjectRow
-              project={project}
-              targetName={targetName}
-              targetState={targetState}
-              active={active}
-              expanded={expanded}
-              listId={listId}
-              hasActiveSessions={!expanded && activeSessionPaths?.has(project.path)}
-              onOpen={() => {
-                activateProject(project)
-                setExpanded(project, true)
-              }}
-              onToggle={() => setExpanded(project, !expanded)}
-              onNewDraft={() => newDraftIn(project)}
-              sortProps={sortProps}
-              host={mixed && { targetId, targetKind: target.kind, ...mixed }}
-            />
-            <div id={listId} hidden={!expanded}>
-              {expanded && (
-                <ThreadList
-                  project={project}
-                  active={active}
-                  runningFirst={activeSessionPaths !== undefined}
-                  reveal={reveal?.targetId === targetId && reveal.projectId === project.id ? reveal : null}
-                  onActivate={() => activateProject(project)}
-                  onNewDraft={() => newDraftIn(project)}
-                />
-              )}
-            </div>
-          </div>
-        )
-      })}
+function ProjectBranch({ project, target, index, sort, hasActiveSessions, runningFirst, onSelectTarget, hostActions }: {
+  project: Project
+  target: Target
+  index: number
+  sort: ReturnType<typeof useSidebarSort>
+  hasActiveSessions: boolean
+  runningFirst: boolean
+  onSelectTarget: (id: string) => void
+  hostActions?: TargetActions
+}) {
+  const targetId = target.id
+  const targetState = useTargets((s) => s.states[targetId]?.state ?? 'idle')
+  const activeTarget = useTargets((s) => s.selectedId)
+  const active = useProjects((s) => s.targetId === targetId && s.selectedId === project.id)
+  const expanded = useProjects((s) => !s.treeByTarget.get(targetId)?.collapsedIds.includes(project.id))
+  const select = useProjects((s) => s.select)
+  const setExpanded = useProjects((s) => s.setExpanded)
+  const reveal = useUi((s) => {
+    const request = s.threadListReveal
+    return request?.targetId === targetId && request.projectId === project.id ? request : null
+  })
+  const listId = useId()
 
-      <ErrorNote message={projectError} variant="compact" className="mx-1 mt-1" onRetry={() => void load(targetId)} />
+  const activateProject = () => {
+    if (activeTarget !== targetId) onSelectTarget(targetId)
+    if (!active) void select(project)
+  }
+
+  const newDraft = () => {
+    // 先切到该项目再进入草稿态：会话在发第一条消息时才创建，不留空会话。
+    activateProject()
+    useCodex.getState().startDraft()
+    setExpanded(project, true)
+  }
+
+  return (
+    <div
+      className={`relative${index > 0 ? ' mt-2' : ''}${sort.draggedId === project.id ? ' opacity-50' : ''}`}
+      {...sort.zone(project.id)}
+    >
+      {sort.drop?.id === project.id && <DropLine placement={sort.drop.placement} />}
+      <ProjectRow
+        project={project}
+        targetName={targetDisplayName(target)}
+        targetKind={target.kind}
+        targetState={targetState}
+        active={active}
+        expanded={expanded}
+        listId={listId}
+        hasActiveSessions={!expanded && hasActiveSessions}
+        onOpen={() => {
+          activateProject()
+          setExpanded(project, true)
+        }}
+        onToggle={() => setExpanded(project, !expanded)}
+        onNewDraft={newDraft}
+        sortProps={sort.handle(index)}
+        hostActions={hostActions}
+      />
+      <div id={listId} hidden={!expanded}>
+        {expanded && (
+          <ThreadList project={project} active={active} runningFirst={runningFirst}
+            reveal={reveal} onActivate={activateProject} onNewDraft={newDraft} />
+        )}
+      </div>
     </div>
   )
 }
@@ -230,6 +210,7 @@ export function ProjectTree({ target, onSelectTarget, mixed, activeSessionPaths 
 function ProjectRow({
   project,
   targetName,
+  targetKind,
   targetState,
   active,
   expanded,
@@ -239,10 +220,11 @@ function ProjectRow({
   onToggle,
   onNewDraft,
   sortProps,
-  host,
+  hostActions,
 }: {
   project: Project
   targetName: string
+  targetKind: Target['kind']
   targetState: TargetState
   active: boolean
   expanded: boolean
@@ -251,8 +233,8 @@ function ProjectRow({
   onOpen: () => void
   onToggle: () => void
   onNewDraft: () => void
-  sortProps?: SortProps
-  host?: HostMenu | undefined
+  sortProps?: SidebarSortProps
+  hostActions?: TargetActions
 }) {
   const openPicker = useUi((s) => s.openDirectoryPicker)
   const collapseAll = useProjects((s) => s.collapseAll)
@@ -320,13 +302,13 @@ function ProjectRow({
 
   return (
     <div
-      className={`group/project flex min-h-8 items-center gap-(--qn-tree-row-inset) rounded-lg pl-(--qn-tree-row-inset) pr-2 text-[length:var(--qn-project-font-size)] leading-tight hover:bg-qn-hover has-focus-visible:bg-qn-hover ${
+      className={`group/project flex min-h-8 items-center rounded-lg pl-(--qn-tree-row-inset) pr-2 text-[length:var(--qn-project-font-size)] leading-tight hover:bg-qn-hover has-focus-visible:bg-qn-hover ${
         active ? 'text-qn-text' : 'text-qn-muted'
-      } ${menuOpen ? 'bg-qn-hover' : ''}`}
+      } ${hostActions ? 'gap-1' : 'gap-(--qn-tree-row-inset)'} ${menuOpen ? 'bg-qn-hover' : ''}`}
     >
       <button
         type="button"
-        className="flex w-(--qn-tree-icon-size) shrink-0 cursor-pointer items-center justify-center self-stretch rounded-md text-qn-muted outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
+        className={`flex w-(--qn-tree-icon-size) shrink-0 items-center justify-center self-stretch rounded-md text-qn-muted outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover ${hostActions ? 'mr-1' : ''}`}
         aria-label={expanded ? t('收起 {name} 的对话', { name: project.name }) : t('展开 {name} 的对话', { name: project.name })}
         aria-controls={listId}
         aria-expanded={expanded}
@@ -342,35 +324,29 @@ function ProjectRow({
       <button
         ref={projectButtonRef}
         type="button"
-        className="group flex min-w-0 flex-1 cursor-pointer items-center gap-(--qn-tree-row-inset) self-stretch rounded-md py-px text-left outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
+        className={`group flex flex-1 items-center self-stretch rounded-md py-px text-left outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover ${hostActions ? 'min-w-14 gap-1' : 'min-w-0 gap-(--qn-tree-row-inset)'}`}
         aria-keyshortcuts={sortProps ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
+        data-qn-tip={project.name}
         draggable={Boolean(sortProps)}
         onClick={onOpen}
         {...sortProps}
       >
-        <span className="min-w-0 flex-1 truncate" title={project.name}>{project.name}</span>
+        <span className="min-w-0 flex-1 truncate">{project.name}</span>
         {hasActiveSessions && <StatusDot className="bg-qn-brand" title={t('有活动对话')} />}
         {pinned && <Pin size={11} className="shrink-0 text-qn-dim" aria-label={t('已置顶')} />}
         {sortProps && (
-          <span title={t('拖动排序，或按 Alt+↑ / Alt+↓ 移动')} className="hidden h-7 w-5 shrink-0 items-center justify-center text-qn-muted group-focus-visible:flex group-hover:flex">
+          <span aria-hidden className="hidden h-7 w-5 shrink-0 items-center justify-center text-qn-muted group-focus-visible:flex group-hover:flex">
             <DragHandleIcon />
           </span>
         )}
       </button>
-      {host && <span
-        className={`max-w-[36%] min-w-0 shrink-0 items-center gap-1.5 text-[length:var(--qn-sidebar-list-detail-font-size)] text-qn-muted group-hover/project:hidden group-has-focus-visible/project:hidden ${menuOpen ? 'hidden' : 'flex'}`}
-        title={`${targetName} · ${targetStateLabel[targetState]}`}
-      >
-        <span className="truncate">{targetName}</span>
-        <StatusDot className={targetDotClass[targetState]} title={targetStateLabel[targetState]} />
-      </span>}
       <span className={`shrink-0 items-center group-hover/project:flex group-has-focus-visible/project:flex ${menuOpen ? 'flex' : 'hidden'}`}>
         <Menu open={menuOpen} onOpenChange={setMenuOpen}>
           <MenuTrigger asChild>
             <button
               type="button"
               aria-label={t('更多操作')}
-              className="flex h-7 w-7 items-center justify-center rounded-md text-qn-muted outline-none hover:bg-qn-hover hover:text-qn-text focus-visible:ring-1 focus-visible:ring-qn-outline-hover data-[state=open]:text-qn-text"
+              className={`flex items-center justify-center rounded-md text-qn-muted outline-none hover:bg-qn-hover hover:text-qn-text focus-visible:ring-1 focus-visible:ring-qn-outline-hover data-[state=open]:text-qn-text ${hostActions ? 'size-6' : 'size-7'}`}
             >
               <Ellipsis size={15} />
             </button>
@@ -395,47 +371,53 @@ function ProjectRow({
             </MenuItem>
             <MenuItem
               icon={project.trusted ? <ShieldOff size={14} /> : <ShieldCheck size={14} />}
-              title={t('未信任的项目不能启动运行配置，Agent 只能用默认权限')}
+              data-qn-tip={t('未信任的项目不能启动运行配置，Agent 只能用默认权限')}
               onSelect={() => void setTrusted(project, !project.trusted)}
             >
               {project.trusted ? t('取消信任') : t('信任项目')}
             </MenuItem>
             <MenuSeparator />
-            <MenuItem icon={<EyeOff size={14} />} title={t('可在项目管理中恢复显示')} onSelect={() => void setHidden(project, true)}>
+            <MenuItem icon={<EyeOff size={14} />} data-qn-tip={t('可在项目管理中恢复显示')} onSelect={() => void setHidden(project, true)}>
               {t('隐藏项目')}
             </MenuItem>
-            <MenuItem icon={<X size={14} />} title={t('不删除磁盘文件')} onSelect={() => void remove(project.id)}>
+            <MenuItem icon={<X size={14} />} data-qn-tip={t('不删除磁盘文件')} onSelect={() => void remove(project.id)}>
               {t('移除项目')}
             </MenuItem>
-            {host && <>
-            <MenuSeparator />
-            <MenuLabel className="truncate">{targetName}</MenuLabel>
-            {!targetActive && (
-              <MenuItem icon={<Wifi size={14} />} onSelect={() => host.actions.onConnect(host.targetId)}>
-                {t('连接')}
+            {hostActions && <>
+              <MenuSeparator />
+              <MenuLabel className="truncate">{targetName}</MenuLabel>
+              {!targetActive && (
+                <MenuItem icon={<Wifi size={14} />} onSelect={() => hostActions.onConnect(project.targetId)}>
+                  {t('连接')}
+                </MenuItem>
+              )}
+              {targetActive && targetKind !== 'local' && (
+                <MenuItem icon={<Unplug size={14} />} onSelect={() => hostActions.onDisconnect(project.targetId)}>
+                  {t('断开')}
+                </MenuItem>
+              )}
+              <MenuItem icon={<FolderPlus size={14} />} onSelect={() => openPicker(project.targetId)}>
+                {t('添加项目')}
               </MenuItem>
-            )}
-            {targetActive && host.targetKind !== 'local' && (
-              <MenuItem icon={<Unplug size={14} />} onSelect={() => host.actions.onDisconnect(host.targetId)}>
-                {t('断开')}
+              <MenuItem icon={<ChevronsDownUp size={14} />} onSelect={() => void collapseAll(project.targetId)}>
+                {t('收起全部对话')}
               </MenuItem>
-            )}
-            <MenuItem icon={<FolderPlus size={14} />} onSelect={() => openPicker(host.targetId)}>
-              {t('添加项目')}
-            </MenuItem>
-            <MenuItem icon={<ChevronsDownUp size={14} />} onSelect={() => void collapseAll(host.targetId)}>
-              {t('收起全部对话')}
-            </MenuItem>
-            <MenuItem icon={<ChevronUp size={14} />} onSelect={host.onCollapseTarget}>
-              {t('折叠此主机')}
-            </MenuItem>
             </>}
           </MenuContent>
         </Menu>
-        <IconButton label={t('在此项目新建对话')} className="h-7 w-7" onClick={onNewDraft}>
+        <IconButton label={t('在此项目新建对话')} className={hostActions ? 'h-6 w-6' : 'h-7 w-7'} onClick={onNewDraft}>
           <SquarePen size={14} />
         </IconButton>
       </span>
+      {hostActions && (
+        <span
+          className="flex max-w-[36%] min-w-0 items-center gap-1.5 rounded-md bg-qn-active px-1.5 py-0.5 text-[length:var(--qn-sidebar-list-detail-font-size)] text-qn-muted"
+          data-qn-tip={`${targetName} · ${targetStateLabel[targetState]}`}
+        >
+          <span className="truncate">{targetName}</span>
+          <StatusDot className={targetDotClass[targetState]} title={targetStateLabel[targetState]} />
+        </span>
+      )}
       {manageThreadsOpen && (
         <ManageThreadsDialog
           project={project}
@@ -520,7 +502,7 @@ function ThreadList({ project, active, runningFirst, reveal, onActivate, onNewDr
 
   const rawThreads = list?.threads ?? noThreads
   // 本地偏好：置顶在前、隐藏本地归档、套用本地名称。
-  const defaultThreads = useMemo(() => applyThreadPrefs(rawThreads, prefs), [rawThreads, prefs])
+  const defaultThreads = useMemo(() => applyThreadPrefs(rawThreads, prefs, project.id), [rawThreads, prefs, project.id])
   const activeThreads = useCodex(useShallow((s) => {
     if (!runningFirst || !ready) return null
     return new Set(defaultThreads.filter((thread) =>
@@ -537,6 +519,14 @@ function ThreadList({ project, active, runningFirst, reveal, onActivate, onNewDr
   // 当前对话较旧时占用预览的最后一个位置，保留定位且不超出条数。
   if (!showAll && currentIndex >= previewCount) shown[previewCount - 1] = threads[currentIndex]!
   const moreLabel = showAll ? t('收起') : t('显示更多（{count} 条）', { count: remaining })
+  const sort = useSidebarSort(shown.map((thread) => {
+    const id = threadKey(thread.agent, thread.id)
+    return { id, group: (activeThreads?.has(thread) ? 2 : 0) + (prefs?.pinned[id] !== undefined ? 1 : 0) }
+  }), THREAD_DRAG_TYPE, (id, anchorId, placement) => {
+    const order = defaultThreads.map((thread) => threadKey(thread.agent, thread.id))
+    const next = moveId(order, id, anchorId, placement)
+    if (next !== order) useThreadPrefs.getState().setProjectOrder(targetId, project.id, next)
+  })
 
   useEffect(() => {
     if (!reveal) return
@@ -576,16 +566,13 @@ function ThreadList({ project, active, runningFirst, reveal, onActivate, onNewDr
         </button>
       )}
 
-      {shown.map((thread) => {
+      {shown.map((thread, index) => {
         const key = threadKey(thread.agent, thread.id)
         return (
-          <ThreadRow
-            key={key}
-            thread={thread}
-            targetId={targetId}
-            current={key === currentKey}
-            onActivate={onActivate}
-          />
+          <div key={key} className={`relative${sort.draggedId === key ? ' opacity-50' : ''}`} {...sort.zone(key)}>
+            {sort.drop?.id === key && <DropLine placement={sort.drop.placement} />}
+            <ThreadRow thread={thread} targetId={targetId} current={key === currentKey} onActivate={onActivate} sortProps={sort.handle(index)} />
+          </div>
         )
       })}
 

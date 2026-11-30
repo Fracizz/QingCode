@@ -1,4 +1,4 @@
-/** 设置只接受 HTTP 或 HTTPS 来源，应用路径固定为 /web/。 */
+/** 网关按来源匹配 Host，来访地址不能包含路径。 */
 export function normalizeMobileWebOrigin(value: string): string | null {
   const text = value.trim()
   if (!text) return ''
@@ -9,4 +9,11 @@ export function normalizeMobileWebOrigin(value: string): string | null {
   } catch {
     return null
   }
+}
+
+/** 设置也接受可直接在浏览器打开的固定入口。 */
+export function normalizeMobileWebAddress(value: string): string | null {
+  const text = value.trim()
+  const origin = /^([^/]+:\/\/[^/\s]+)\/web\/?$/.exec(text)?.[1] ?? text
+  return normalizeMobileWebOrigin(origin)
 }

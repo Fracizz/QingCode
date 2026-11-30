@@ -7,6 +7,10 @@ import type { TurnStartParams } from './codex-types'
 export type AccessMode = 'default' | 'auto' | 'fullAccess'
 export type AccessSelection = AccessMode | 'inherit'
 export type GlobalAccessMode = AccessMode
+export const GLOBAL_ACCESS_AGENTS = ['codex', 'claude'] as const
+export type GlobalAccessAgent = typeof GLOBAL_ACCESS_AGENTS[number]
+export type GlobalAccessModes = Record<GlobalAccessAgent, GlobalAccessMode>
+export type AccessDefaults = GlobalAccessModes | GlobalAccessMode
 /** 单个会话还能选计划模式（能力 planMode）；总控没有这一档。 */
 export type SessionAccessMode = AccessMode | 'plan'
 export type SessionAccessSelection = SessionAccessMode | 'inherit'
@@ -46,7 +50,7 @@ export const planAccessOption: AccessOption<'plan'> = {
   mode: 'plan', label: t('计划模式'), hint: t('只分析并给出计划，批准后才动手'),
 }
 
-/** 会话访问模式菜单的全部选项：三档之外，支持计划模式的 Agent 多一项。 */
+/** 会话可用的模式，含由 /plan 进入的计划模式。 */
 export function sessionAccessOptions(agent: AgentKind): readonly AccessOption<SessionAccessMode>[] {
   return AGENT_CAPABILITIES[agent].planMode ? [...accessOptions[agent], planAccessOption] : accessOptions[agent]
 }
@@ -55,24 +59,49 @@ export function isGlobalAccessMode(value: unknown): value is GlobalAccessMode {
   return value === 'default' || value === 'auto' || value === 'fullAccess'
 }
 
-export function resolveAccessMode(agent: AgentKind, globalMode: GlobalAccessMode | undefined, selection?: AccessSelection): AccessMode
-export function resolveAccessMode(agent: AgentKind, globalMode: GlobalAccessMode | undefined, selection?: SessionAccessSelection): SessionAccessMode
-export function resolveAccessMode(agent: AgentKind, globalMode: GlobalAccessMode | undefined, selection: SessionAccessSelection = 'inherit'): SessionAccessMode {
+export function sanitizeGlobalAccessModesPatch(value: unknown): Partial<GlobalAccessModes> | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const raw = value as Record<string, unknown>
+  const modes: Partial<GlobalAccessModes> = {}
+  for (const agent of GLOBAL_ACCESS_AGENTS) {
+    if (!Object.hasOwn(raw, agent)) continue
+    const mode = raw[agent]
+    if (isGlobalAccessMode(mode)) modes[agent] = mode
+  }
+  return Object.keys(modes).length > 0 ? modes : undefined
+}
+
+/** 旧版的一档沿用到两个 Agent，新版缺失的档位使用各自的默认权限。 */
+export function readGlobalAccessModes(value: unknown, legacy: unknown): GlobalAccessModes | undefined {
+  const modes = sanitizeGlobalAccessModesPatch(value)
+  if (modes) return { codex: 'default', claude: 'default', ...modes }
+  return value === undefined && isGlobalAccessMode(legacy) ? { codex: legacy, claude: legacy } : undefined
+}
+
+/** 只能识别单一档位的旧手机在两者不同时使用 Agent 自身默认。 */
+export function legacyGlobalAccessMode(defaults: AccessDefaults | undefined): GlobalAccessMode | undefined {
+  if (typeof defaults !== 'object') return defaults
+  return defaults.codex === defaults.claude ? defaults.codex : undefined
+}
+
+export function resolveAccessMode(agent: AgentKind, defaults: AccessDefaults | undefined, selection?: AccessSelection): AccessMode
+export function resolveAccessMode(agent: AgentKind, defaults: AccessDefaults | undefined, selection?: SessionAccessSelection): SessionAccessMode
+export function resolveAccessMode(agent: AgentKind, defaults: AccessDefaults | undefined, selection: SessionAccessSelection = 'inherit'): SessionAccessMode {
   if (selection !== 'inherit') return selection
-  if (agent === 'pi' || !globalMode) return 'default'
-  return globalMode
+  if (agent === 'pi' || !defaults) return 'default'
+  return typeof defaults === 'string' ? defaults : defaults[agent]
 }
 
 const PERMISSIVENESS: Record<SessionAccessMode, number> = { plan: 0, default: 1, auto: 2, fullAccess: 3 }
 
 /** 分支保留比总控严格的选择，单独提升的权限回到总控。 */
-export function accessForBranch(agent: AgentKind, globalMode: GlobalAccessMode | undefined, selection: AccessSelection): AccessSelection
-export function accessForBranch(agent: AgentKind, globalMode: GlobalAccessMode | undefined, selection: SessionAccessSelection): SessionAccessSelection
+export function accessForBranch(agent: AgentKind, defaults: AccessDefaults | undefined, selection: AccessSelection): AccessSelection
+export function accessForBranch(agent: AgentKind, defaults: AccessDefaults | undefined, selection: SessionAccessSelection): SessionAccessSelection
 export function accessForBranch(
-  agent: AgentKind, globalMode: GlobalAccessMode | undefined, selection: SessionAccessSelection,
+  agent: AgentKind, defaults: AccessDefaults | undefined, selection: SessionAccessSelection,
 ): SessionAccessSelection {
-  const inherited = resolveAccessMode(agent, globalMode)
-  return PERMISSIVENESS[resolveAccessMode(agent, globalMode, selection)] < PERMISSIVENESS[inherited] ? selection : 'inherit'
+  const inherited = resolveAccessMode(agent, defaults)
+  return PERMISSIVENESS[resolveAccessMode(agent, defaults, selection)] < PERMISSIVENESS[inherited] ? selection : 'inherit'
 }
 
 type CodexAccessOverride = Required<Pick<TurnStartParams, 'approvalPolicy' | 'approvalsReviewer' | 'sandboxPolicy'>> & {

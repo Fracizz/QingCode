@@ -20,7 +20,7 @@ describe('defaultAppSettings', () => {
         autoConnectLast: true,
         autoArchiveDays: 0,
         sessionPreviewCount: 10,
-        globalAccessMode: 'default',
+        globalAccessModes: { codex: 'default', claude: 'default' },
         density: 'comfortable',
         theme: 'dark',
         ...DEFAULT_FONT_SIZES,
@@ -76,7 +76,7 @@ describe('sanitizeAppSettings', () => {
       autoConnectLast: true,
       autoArchiveDays: 0,
       sessionPreviewCount: 10,
-      globalAccessMode: 'default',
+      globalAccessModes: { codex: 'default', claude: 'default' },
       density: 'compact',
       theme: 'light',
       ...DEFAULT_FONT_SIZES,
@@ -158,7 +158,7 @@ describe('mergeAppSettings', () => {
       },
     })
     const next = mergeAppSettings(current, {
-      general: { density: 'compact', globalAccessMode: 'auto' },
+      general: { density: 'compact', globalAccessModes: { codex: 'auto' } },
       agents: {
         local: { codex: { path: 'D:\\new\\codex.exe' } },
         'ssh-2': { pi: { enabled: true } },
@@ -169,7 +169,7 @@ describe('mergeAppSettings', () => {
       autoConnectLast: true,
       autoArchiveDays: 0,
       sessionPreviewCount: 10,
-      globalAccessMode: 'auto',
+      globalAccessModes: { codex: 'auto', claude: 'default' },
       density: 'compact',
       theme: 'dark',
       ...DEFAULT_FONT_SIZES,

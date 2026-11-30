@@ -52,6 +52,7 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
   const [ownOpen, setOwnOpen] = useState(false)
   const open = controlledOpen ?? ownOpen
   const setOpen = onOpenChange ?? setOwnOpen
+  const ensureOpen = useCodex((s) => s.ensureOpen)
   const [query, setQuery] = useState('')
   // 管理模式：列出全部模型，点行切换隐藏；名单存在电脑设置里，手机经网关只读同一份。
   const [managing, setManaging] = useState(false)
@@ -75,6 +76,10 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
   useEffect(() => {
     if (rpc) void load(targetId, agent, rpc, agent === 'claude' || (agent === 'pi' && threadId !== null))
   }, [rpc, threadId, directory, hasClaudeTurn, load, targetId, agent])
+
+  useEffect(() => {
+    if (open && agent === 'codex' && !rpc) void ensureOpen(targetId, agent)
+  }, [open, agent, rpc, targetId, ensureOpen])
 
   const models = list?.models ?? []
   const selection = useMemo(() => resolveSelection(models, prefs), [models, prefs])
@@ -116,7 +121,7 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
           type="button"
           className={triggerClass}
           aria-label={t('选择模型与推理强度')}
-          title={triggerLabel(selection) || undefined}
+          data-qn-tip={triggerLabel(selection) || undefined}
         >
           {list?.loading && models.length === 0 ? (
             <LoadingIcon size={13} />
@@ -310,17 +315,18 @@ function ContextUsageCard({ tokenUsage }: { tokenUsage: unknown }) {
   const usage = contextUsage(tokenUsage)
   const turn = estimatedTurnUsage(tokenUsage)
   if (usage) {
-    const fill = usage.percent >= 75 ? usageTone(usage.percent) : 'var(--color-qn-text)'
+    const fill = usage.percent >= 90 ? 'bg-qn-danger' : usage.percent >= 75 ? 'bg-qn-warn' : 'bg-qn-accent'
     return (
-      <div className="space-y-2.5">
-        <div className="flex items-baseline justify-between gap-6">
-          <span className="text-ui font-medium text-qn-text">{t('上下文')}</span>
-          <span className="text-ui tabular-nums text-qn-muted">
+      <div className="space-y-1.5">
+        <div className="flex items-baseline justify-between gap-3">
+          <span className="font-medium text-qn-text">{t('上下文')}</span>
+          <span className="shrink-0 tabular-nums text-qn-muted">
             {formatTokensPrecise(usage.used)}/{formatTokensPrecise(usage.window)}
           </span>
         </div>
-        <div className="h-1.5 overflow-hidden rounded-full bg-qn-border-strong" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={usage.percent}>
-          <div className="h-full rounded-full transition-[width] duration-300" style={{ width: `${usage.percent}%`, background: fill }} />
+        <div className="h-1.5 overflow-hidden rounded-full bg-qn-text/10" role="progressbar"
+          aria-label={t('上下文占用')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={usage.percent}>
+          <div className={cn('h-full rounded-full transition-[width] duration-300', fill)} style={{ width: `${usage.percent}%` }} />
         </div>
       </div>
     )
@@ -328,7 +334,7 @@ function ContextUsageCard({ tokenUsage }: { tokenUsage: unknown }) {
   if (turn) {
     return (
       <div className="space-y-1">
-        <p className="text-ui font-medium text-qn-text">{t('最近上报的单轮用量')}</p>
+        <p className="font-medium text-qn-text">{t('最近上报的单轮用量')}</p>
         <p className="tabular-nums text-qn-muted">{formatTokensPrecise(turn.tokens)} tokens</p>
       </div>
     )
@@ -352,19 +358,20 @@ export function ContextRing({ tokenUsage, onClick }: { tokenUsage: unknown; onCl
     <span className="relative shrink-0" style={{ color: usageTone(percent) }} aria-hidden>
       <ProgressRing percent={percent} size={22} fillBounds />
       {/* 高用量数字沿用额度提示红，确保在石墨灰输入框上仍清晰。 */}
+      {/* 数字字形在行框内偏下，微调到圆心。 */}
       {usage && <span className={cn(
-        'absolute inset-0 grid place-items-center text-[10px] leading-none font-medium tabular-nums',
+        'absolute inset-0 grid -translate-y-[0.5px] place-items-center text-[10px] leading-none font-medium tabular-nums',
         percent >= 90 && 'text-qn-quota-danger',
         percent === 100 && 'scale-x-85',
       )}>{percent}</span>}
     </span>
   )
   const card = <ContextUsageCard tokenUsage={tokenUsage} />
-  const cardClass = 'w-64 rounded-xl px-3.5 py-3'
+  const cardClass = 'w-56 px-3 py-2.5'
   if (onClick) {
     return (
       <Tip label={card} side="top" align="end" className={cardClass}>
-        <IconButton label={label} tooltip={false} onClick={onClick}>{ring}</IconButton>
+        <IconButton label={label} tooltip={false} className="qn-context-ring" onClick={onClick}>{ring}</IconButton>
       </Tip>
     )
   }

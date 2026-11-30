@@ -1,9 +1,10 @@
 import { useState } from 'react'
-import { isGlobalAccessMode, readLocalePreference, saveLocalePreference, t, type LocalePreference } from '@qn/codex-client'
+import { GLOBAL_ACCESS_AGENTS, accessOptions, isGlobalAccessMode, readLocalePreference, saveLocalePreference, t, type GlobalAccessAgent, type LocalePreference } from '@qn/codex-client'
 import { Select } from '../../components/primitives'
 import { Checkbox, Modal } from '../../components/ui'
 import { DEFAULT_FONT_SIZES, FONT_SIZES, isFontSize } from '../../../../shared/fontSizes'
 import { AUTO_ARCHIVE_DAYS, DEFAULT_SESSION_PREVIEW_COUNT, SESSION_PREVIEW_COUNTS, isAutoArchiveDays, isSessionPreviewCount } from '../../../../shared/backendApi'
+import { agentLabel } from '../../lib/agents'
 import { useFiles } from '../files/filesStore'
 import { ComposerShortcutsSetting } from './ComposerShortcutsSetting'
 import { RUNNING_SEND_SETTING_OPTIONS, useRunningSend } from './runningSend'
@@ -19,12 +20,6 @@ import {
   isSettingsTheme,
 } from './settingsModel'
 import { SectionHeading, Segmented, SettingRow } from './fields'
-
-const globalAccessOptions = [
-  { value: 'default', label: t('请求批准') },
-  { value: 'auto', label: t('替我批准') },
-  { value: 'fullAccess', label: t('完全访问') },
-]
 
 const archiveOptions = AUTO_ARCHIVE_DAYS.map((days) => ({
   value: String(days),
@@ -49,7 +44,7 @@ export function GeneralSection({ visible }: { visible: (itemId: string) => boole
   const runningSend = useRunningSend((state) => state.preference)
   const setRunningSend = useRunningSend((state) => state.setPreference)
   const fontSizes = FONT_SIZE_SETTINGS.filter(({ id }) => visible(id))
-  const [confirmFullAccess, setConfirmFullAccess] = useState(false)
+  const [confirmFullAccess, setConfirmFullAccess] = useState<GlobalAccessAgent | null>(null)
   const [language, setLanguage] = useState(readLocalePreference)
   const [languagePending, setLanguagePending] = useState(false)
 
@@ -135,22 +130,29 @@ export function GeneralSection({ visible }: { visible: (itemId: string) => boole
         </SettingRow>
       )}
 
-      {visible('globalAccessMode') && (
+      {visible('globalAccessModes') && (
         <SettingRow
           title={t('权限总控')}
-          description={t('未单独设置的对话采用此档位，桌面与手机端同步生效。请求批准沿用 Agent 自身配置；替我批准对应 Codex 自动审查、Claude 自动模式；完全访问对应 Codex 关闭沙箱与审批、Claude 跳过审批。')}
+          description={t('未单独设置权限的对话继承对应 Agent 的档位，桌面和手机同步生效。')}
         >
-          <Select
-            aria-label={t('权限总控')}
-            value={general.globalAccessMode}
-            options={globalAccessOptions}
-            onValueChange={(value) => {
-              if (!isGlobalAccessMode(value) || value === general.globalAccessMode) return
-              // 完全访问会关闭沙箱与审批，切换前需二次确认。
-              if (value === 'fullAccess') setConfirmFullAccess(true)
-              else void update({ general: { globalAccessMode: value } })
-            }}
-          />
+          <div className="space-y-2">
+            {GLOBAL_ACCESS_AGENTS.map((agent) => (
+              <div key={agent} className="grid grid-cols-[3.75rem_minmax(0,1fr)] items-center gap-2">
+                <span className="text-qn-muted">{agentLabel(agent)}</span>
+                <Select
+                  aria-label={t('{agent} 权限总控', { agent: agentLabel(agent) })}
+                  value={general.globalAccessModes[agent]}
+                  options={accessOptions[agent].map(({ mode, label, hint }) => ({ value: mode, label, description: hint }))}
+                  onValueChange={(value) => {
+                    if (!isGlobalAccessMode(value) || value === general.globalAccessModes[agent]) return
+                    if (value === 'fullAccess') setConfirmFullAccess(agent)
+                    else void update({ general: { globalAccessModes: { [agent]: value } } })
+                  }}
+                />
+              </div>
+            ))}
+            <p className="text-ui-sm text-qn-muted">{t('pi 不经审批直接执行工具。')}</p>
+          </div>
         </SettingRow>
       )}
 
@@ -220,25 +222,25 @@ export function GeneralSection({ visible }: { visible: (itemId: string) => boole
       )}
       {confirmFullAccess && (
         <Modal
-          title={t('将权限总控设为完全访问？')}
-          description={t('所有未单独设置访问模式的对话（含手机端发起的）将关闭沙箱与审批：Agent 能直接访问对话所在主机的文件、运行命令并访问网络。')}
-          onClose={() => setConfirmFullAccess(false)}
+          title={t('将 {agent} 的权限总控设为完全访问？', { agent: agentLabel(confirmFullAccess) })}
+          description={t('此设置作用于桌面和手机上继承权限总控的 {agent} 对话。', { agent: agentLabel(confirmFullAccess) })}
+          onClose={() => setConfirmFullAccess(null)}
           width="max-w-md"
           footer={(
             <div className="flex justify-end gap-2">
-              <button type="button" className="qn-button-subtle" onClick={() => setConfirmFullAccess(false)}>{t('取消')}</button>
+              <button type="button" className="qn-button-subtle" onClick={() => setConfirmFullAccess(null)}>{t('取消')}</button>
               <button
                 type="button"
-                className="qn-button bg-qn-danger hover:bg-qn-danger"
+                className="qn-button bg-qn-danger-button text-qn-danger-button-text enabled:hover:bg-qn-danger-button-active enabled:active:bg-qn-danger-button-active"
                 onClick={() => {
-                  setConfirmFullAccess(false)
-                  void update({ general: { globalAccessMode: 'fullAccess' } })
+                  setConfirmFullAccess(null)
+                  void update({ general: { globalAccessModes: { [confirmFullAccess]: 'fullAccess' } } })
                 }}
               >{t('启用')}</button>
             </div>
           )}
         >
-          {t('已单独指定访问模式的对话不受影响。')}
+          {accessOptions[confirmFullAccess].find((option) => option.mode === 'fullAccess')?.warning}
         </Modal>
       )}
     </div>

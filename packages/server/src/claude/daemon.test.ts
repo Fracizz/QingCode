@@ -207,6 +207,9 @@ describe('daemon 的 agent 分发与协议扩展', () => {
     expect((await client.hello(token)).t).toBe('welcome')
     expect(await client.req('ping')).toMatchObject({ protocol: PROTOCOL_VERSION })
 
+    expect(await client.req('codex.probe', { codexPath: process.execPath })).toEqual({ available: true })
+    expect(await client.req('codex.probe', { codexPath: path.join(root, 'missing-codex') })).toEqual({ available: false })
+    expect(await client.req('codex.status')).toMatchObject({ running: false })
     const codex = await client.req('codex.open', { agent: 'codex', codexPath })
     expect(codex.codexVersion).toBe('0.172.0')
     expect(codex.agentVersion).toBe('0.172.0')

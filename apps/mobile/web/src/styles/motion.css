@@ -74,9 +74,9 @@
 .qn-message-enter { animation: qn-rise var(--qn-motion-medium) var(--qn-ease-emphasized) backwards; }
 
 /* ===== 弹层 ===== */
-.qn-dialog[open]::backdrop { animation: qn-fade var(--qn-motion-medium) ease backwards; }
-.qn-dialog[open] .qn-dialog-panel { animation: qn-sheet-up 340ms var(--qn-ease-sheet) backwards; }
-.qn-dialog[data-placement="full"][open] > .qn-dialog-panel { animation: qn-push-in var(--qn-motion-long) var(--qn-ease-emphasized) backwards; }
+.qn-dialog[open][data-entering]::backdrop { animation: qn-fade var(--qn-motion-medium) ease backwards; }
+.qn-dialog[open][data-entering] > .qn-dialog-panel { animation: qn-sheet-up 340ms var(--qn-ease-sheet) backwards; }
+.qn-dialog[data-placement="full"][open][data-entering] > .qn-dialog-panel { animation: qn-push-in var(--qn-motion-long) var(--qn-ease-emphasized) backwards; }
 
 .qn-dialog-panel {
   border: 0;
@@ -84,8 +84,7 @@
 }
 
 /* 底部弹层顶部拖动条，提示可下滑关闭。 */
-.qn-dialog:not([data-placement]) .qn-dialog-panel::before,
-.qn-dialog[data-placement="bottom"] .qn-dialog-panel::before {
+.qn-dialog[data-placement="bottom"] > .qn-dialog-panel::before {
   display: block;
   width: 36px;
   height: 4px;
@@ -119,7 +118,8 @@
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
-  *::after {
+  *::after,
+  dialog::backdrop {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;

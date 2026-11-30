@@ -8,3 +8,5 @@ export class AgentRpcError extends Error {
     this.name = 'AgentRpcError'
   }
 }
+export const SCHEDULE_THREAD_BUSY = -32020
+export const SCHEDULE_THREAD_BUSY_MESSAGE = '该对话正在运行定时任务或其他轮次'

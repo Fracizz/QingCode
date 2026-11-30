@@ -215,6 +215,14 @@ export function addOptimisticUser(
   })
 }
 
+/** turn/start 已应答，但快速中断可能早于消息回显。保留占位以便回显合并，并记录归属。 */
+export function linkOptimisticUserToTurn(s: ConversationState, threadId: string, turnId: string, itemId: string): ConversationState {
+  const thread = ownThread(s, threadId)
+  if (!thread?.turns?.some((turn) => turn.id === turnId) ||
+    !thread.items.some((item) => item.id === itemId && item.kind === 'user' && item.pending)) return s
+  return withThread(s, threadId, (view) => upsertTurnMeta(view, turnId, { itemIds: [itemId] }))
+}
+
 /** 新会话建好后把草稿里的占位搬进真实 thread，气泡位置不跳动。 */
 export function moveOptimisticUsers(
   s: ConversationState,

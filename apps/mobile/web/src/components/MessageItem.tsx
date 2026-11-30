@@ -7,7 +7,7 @@ import { FileActionsContext, Markdown } from './MessageMarkdown'
 import { CommandItem, FileChangeItem, LazyDetails, ToolPages, ToolStatusIcon } from './MessageToolDetails'
 import { SubagentDetails } from './SubagentDetails'
 import { TerminalIcon } from './TerminalIcon'
-import { UserMessage, type Resend } from './UserMessage'
+import { UserMessage, type ContinueAction, type Resend } from './UserMessage'
 import { Badge, LoadingIcon } from './ui'
 
 export { FileActionsContext, Markdown, type FileActions } from './MessageMarkdown'
@@ -71,6 +71,7 @@ export function MessageItem({
   showStreamingDots,
   onResend,
   resendNote,
+  continueAction,
   onFork,
   showActions = true,
   replyTimeInSummary = false,
@@ -84,6 +85,7 @@ export function MessageItem({
   onResend?: Resend
   /** 重发会分出新会话时的说明，编辑框里常驻显示。 */
   resendNote?: string
+  continueAction?: ContinueAction
   /** 从这条回复所在轮次分叉；仅回复消息使用。 */
   onFork?: () => void
   /** 只在每轮最后一条回复下常驻操作入口；中间的过程说明不再逐条挂「⋯」。 */
@@ -93,7 +95,8 @@ export function MessageItem({
   const markdownRef = useRef<HTMLDivElement>(null)
   switch (item.kind) {
     case 'user':
-      return <UserMessage item={item} onQuote={onQuote} onResend={item.pending ? undefined : onResend} resendNote={resendNote} />
+      return <UserMessage item={item} onQuote={onQuote} onResend={item.pending ? undefined : onResend}
+        resendNote={resendNote} continueAction={continueAction} />
     case 'agent':
       return (
         <div className="px-1 py-1" aria-label={agentName}>

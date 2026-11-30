@@ -24,7 +24,7 @@ import { isTargetActive, matchTarget, targetDotClass, targetStateLabel } from '.
 import { useProjects } from '../../store/projects'
 import { sidebarTargets, useTargets } from '../../store/targets'
 import { useUi } from '../../store/ui'
-import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PopoverContent, PopoverRoot, PopoverTrigger } from '../primitives'
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PopoverContent, PopoverRoot, PopoverTrigger, Tip } from '../primitives'
 import { SearchField } from '../SearchField'
 import { StatusDot } from '../StatusDot'
 import { targetDisplayName } from '../targetName'
@@ -40,20 +40,17 @@ export type TargetActions = {
   onForgetSecret: (id: string) => void
 }
 
-export function TargetGlyph({
+function TargetGlyph({
   target,
-  size = 28,
+  className,
 }: {
   target: Target
-  size?: number
+  className: string
 }) {
   const Icon = target.kind === 'ssh' ? Server : target.kind === 'direct' ? Zap : Monitor
   return (
-    <span
-      className="inline-flex shrink-0 items-center justify-center rounded-lg bg-qn-panel text-qn-muted"
-      style={{ width: size, height: size }}
-    >
-      <Icon size={Math.round(size * 0.5)} strokeWidth={1.7} />
+    <span className={`inline-flex shrink-0 items-center justify-center rounded-lg bg-qn-panel text-qn-muted ${className}`} aria-hidden>
+      <Icon className="size-1/2" strokeWidth={1.7} />
     </span>
   )
 }
@@ -241,7 +238,7 @@ export function TargetPicker(actions: TargetActions) {
                   className="flex min-w-0 flex-1 items-center gap-2.5 text-left outline-none"
                   onClick={() => run(() => actions.onSelect(target.id))}
                 >
-                  <TargetGlyph target={target} size={26} />
+                  <TargetGlyph target={target} className="size-6.5" />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-ui text-qn-text">{targetDisplayName(target)}</span>
                     <span className="block truncate font-mono text-ui-xs leading-4 text-qn-dim">{targetSubtitle(target)}</span>
@@ -297,33 +294,40 @@ export function TargetSectionHeader({
   const [menuOpen, setMenuOpen] = useState(false)
   const active = isTargetActive(state)
   const showState = collapsed || state !== 'ready'
+  const stateLabel = targetStateLabel[state]
+  const statusLabel = hasActiveSessions ? `${stateLabel} · ${t('有活动对话')}` : stateLabel
+  const dotClass = hasActiveSessions && state === 'ready' ? `${targetDotClass[state]} animate-pulse` : targetDotClass[state]
+  const name = targetDisplayName(target)
+  const connectionTip = [name, targetSubtitle(target), detail && state !== 'error' ? translateMessage(detail) : null]
+    .filter(Boolean).join(' · ')
 
   return (
-    <div className="pt-1">
+    <div className="qn-target-section pt-1">
       <div
-        className={`group flex h-9 items-center gap-1 rounded-lg pl-1 pr-2.5 ${menuOpen ? 'bg-qn-hover' : 'hover:bg-qn-hover'}`}
-        title={`${targetDisplayName(target)} · ${targetSubtitle(target)}${detail && state !== 'error' ? ` · ${translateMessage(detail)}` : ''}`}
+        className={`group flex h-9 items-center gap-1 rounded-lg pl-(--qn-tree-row-inset) pr-2.5 ${menuOpen ? 'bg-qn-hover' : 'hover:bg-qn-hover'}`}
       >
-        <button
-          type="button"
-          className="flex h-full min-w-0 flex-1 items-center gap-2 text-left outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover rounded-lg"
-          aria-expanded={!collapsed}
-          onClick={onToggle}
-        >
-          <ChevronRight
-            size={13}
-            className={`shrink-0 text-qn-dim transition-transform ${collapsed ? '' : 'rotate-90'}`}
-          />
-          {/* 展开与折叠统一显示主机图标 + 加粗名称，分组布局下主机标题更醒目 */}
-          <TargetGlyph target={target} size={22} />
-          <span
-            className={`min-w-0 flex-1 truncate text-[length:var(--qn-sidebar-list-font-size)] font-semibold ${current ? 'text-qn-text' : 'text-qn-text/80'}`}
+        <Tip label={connectionTip} side="right" align="start">
+          <button
+            type="button"
+            className="flex h-full min-w-0 flex-1 items-center gap-(--qn-tree-row-inset) rounded-lg text-left outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
+            aria-expanded={!collapsed}
+            onClick={onToggle}
           >
-            {targetDisplayName(target)}
-          </span>
-          {hasActiveSessions && <StatusDot className="bg-qn-brand" title={t('有活动对话')} />}
-          <span className="sr-only">{targetStateLabel[state]}</span>
-        </button>
+            <span className="flex size-(--qn-tree-icon-size) shrink-0 items-center justify-center" aria-hidden>
+              <TargetGlyph target={target} className="size-full group-hover:hidden group-has-focus-visible:hidden" />
+              <ChevronRight
+                size={14}
+                className={`hidden text-qn-muted transition-transform group-hover:block group-has-focus-visible:block ${collapsed ? '' : 'rotate-90'}`}
+              />
+            </span>
+            <span
+              className={`min-w-0 flex-1 truncate text-[length:var(--qn-sidebar-list-font-size)] font-semibold ${current ? 'text-qn-text' : 'text-qn-text/80'}`}
+            >
+              {name}
+            </span>
+            <span className="sr-only">{statusLabel}</span>
+          </button>
+        </Tip>
         {showState && (
           <span
             aria-hidden
@@ -331,7 +335,7 @@ export function TargetSectionHeader({
               state === 'error' ? 'text-qn-danger' : collapsed ? 'text-qn-dim' : 'text-qn-muted'
             }`}
           >
-            {targetStateLabel[state]}
+            {stateLabel}
           </span>
         )}
         <span className={`shrink-0 items-center group-hover:flex ${menuOpen ? 'flex' : 'hidden'}`}>
@@ -351,19 +355,19 @@ export function TargetSectionHeader({
           )}
           <TargetMenu target={target} actions={actions} inSidebar onOpenChange={setMenuOpen} />
         </span>
-        <StatusDot className={targetDotClass[state]} title={targetStateLabel[state]} />
+        <StatusDot className={dotClass} title={statusLabel} />
       </div>
       <TargetConnectError targetId={target.id} onRetry={() => actions.onConnect(target.id)} />
     </div>
   )
 }
 
-/** 目标连接失败提示：主机标题下与混排列表里共用。 */
+/** 目标连接失败提示：主机标题下与按项目显示的列表共用。 */
 export function TargetConnectError({ targetId, withName, onRetry }: { targetId: string; withName?: boolean; onRetry: () => void }) {
   const error = useTargets((s) => s.connectErrors[targetId])
   const target = useTargets((s) => s.targets.find((item) => item.id === targetId))
   if (!error) return null
-  // 混排时没有分组标题，错误前缀主机名才知道是哪台机器连不上；先翻译再拼，否则整句匹配不到译文。
+  // 按项目显示时在错误前加主机名。先翻译错误再拼接，确保能匹配译文。
   const message = withName && target ? `${targetDisplayName(target)}: ${translateMessage(error)}` : error
   return <ErrorNote message={message} variant="compact" className="mx-1 mb-1 mt-0.5" onRetry={onRetry} />
 }

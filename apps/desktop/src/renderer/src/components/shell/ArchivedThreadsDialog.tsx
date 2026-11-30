@@ -78,10 +78,10 @@ export function ArchivedThreadsDialog({ targetId, onClose }: { targetId: string;
                 {threads.map((thread) => {
                   const key = threadKey(thread.agent, thread.id)
                   return (
-                    <li key={key} className="flex items-center gap-3 py-3">
+                    <li key={key} className="flex items-center gap-3 py-3" data-qn-tip={[thread.title, thread.cwd].filter(Boolean).join('\n')}>
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-[length:var(--qn-session-font-size)] leading-tight font-medium text-qn-text" title={thread.title}>{thread.title}</p>
-                        <p className="truncate text-[length:var(--qn-session-detail-font-size)] leading-tight text-qn-muted" title={thread.cwd}>
+                        <p className="truncate text-[length:var(--qn-session-font-size)] leading-tight font-medium text-qn-text">{thread.title}</p>
+                        <p className="truncate text-[length:var(--qn-session-detail-font-size)] leading-tight text-qn-muted">
                           {agentLabel(thread.agent)} · {formatTime(thread.updatedAt)}{thread.cwd && ` · ${thread.cwd}`}
                         </p>
                       </div>

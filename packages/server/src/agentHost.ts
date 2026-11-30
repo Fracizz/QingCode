@@ -1,6 +1,7 @@
 import path from 'node:path'
-import { classifyJsonRpc, FrameError, type JsonRpcId, type ServerMessage } from '@qn/protocol'
+import { agentInteractionFields, classifyJsonRpc, FrameError, remoteAgentReply, type JsonRpcId, type ServerMessage } from '@qn/protocol'
 import { isRecord } from './agentV2'
+import { directAgentRequest, DIRECT_AGENT_FORBIDDEN } from './direct/agentPolicy'
 import { IdMapper } from './idMapper'
 import { redact } from './log'
 import { PendingRequests } from './pendingRequests'
@@ -39,7 +40,7 @@ export interface AgentHost {
   readonly backgroundTasks?: number
   open(options?: AgentOpenOptions): Promise<AgentOpenResult>
   attach(clientId: number, sinceSeq: number): { lastSeq: number; truncated: boolean }
-  handleClientMessage(clientId: number, msg: unknown): void
+  handleClientMessage(clientId: number, msg: unknown, direct?: boolean): void
   detach(clientId: number): void
   status(): { running: boolean; pid?: number; activeTurns: number }
   shutdown(): void
@@ -168,7 +169,7 @@ export abstract class JsonRpcAgentHost implements AgentHost {
     return { lastSeq: this.buffer.lastSeq, truncated }
   }
 
-  handleClientMessage(clientId: number, msg: unknown): void {
+  handleClientMessage(clientId: number, msg: unknown, direct = false): void {
     if (!isRecord(msg)) return
     const kind = classifyJsonRpc(msg)
     if (kind === 'invalid') {
@@ -177,6 +178,12 @@ export abstract class JsonRpcAgentHost implements AgentHost {
     }
     if (kind === 'request') {
       const originalId = msg.id as JsonRpcId
+      const method = msg.method as string
+      const outgoing = direct ? directAgentRequest(method, msg) : msg
+      if (!outgoing) {
+        this.hub.send(clientId, { t: 'codex.recv', seq: null, msg: { id: originalId, error: DIRECT_AGENT_FORBIDDEN } })
+        return
+      }
       if (msg.method === 'initialize') {
         // initialize 已由 daemon 完成，重复握手会破坏 agent 状态。
         this.hub.send(clientId, {
@@ -195,17 +202,24 @@ export abstract class JsonRpcAgentHost implements AgentHost {
         return
       }
       const threadId = msg.method === 'thread/turns/list' && isRecord(msg.params) ? msg.params.threadId : undefined
-      const daemonId = this.ids.allocate(clientId, originalId, typeof threadId === 'string' ? threadId : undefined)
-      this.sendToAgent({ ...msg, id: daemonId })
+      const daemonId = this.ids.allocate(clientId, originalId, typeof threadId === 'string' ? threadId : undefined,
+        direct ? method : undefined)
+      this.sendToAgent({ ...outgoing, id: daemonId })
       return
     }
     if (kind === 'notification') {
-      if (msg.method === 'initialized') return
+      if (direct || msg.method === 'initialized') return
       this.sendToAgent(msg)
       return
     }
     // 客户端对 server→client 请求的响应：第一个生效，其余忽略。
     const id = msg.id as JsonRpcId
+    if (direct) {
+      const method = this.pending.get(id)?.msg.method
+      const fields = typeof method === 'string' ? agentInteractionFields(method) : undefined
+      if (!fields || !isRecord(msg.result) || !Object.keys(msg.result).some((key) => fields.includes(key)) ||
+          Object.keys(msg.result).some((key) => !fields.includes(key))) return
+    }
     if (!this.pending.resolve(id)) return
     this.sendToAgent(msg)
   }
@@ -242,7 +256,7 @@ export abstract class JsonRpcAgentHost implements AgentHost {
         this.hub.send(forwarded.clientId, {
           t: 'codex.recv',
           seq: null,
-          msg: { ...response, id: forwarded.originalId },
+          msg: remoteAgentReply(forwarded.remoteMethod, { ...response, id: forwarded.originalId }),
         })
       } catch (err) {
         if (!(err instanceof FrameError) || err.code !== 'oversize') throw err

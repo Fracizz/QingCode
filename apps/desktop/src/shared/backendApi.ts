@@ -1,4 +1,4 @@
-import type { AgentKind, GlobalAccessMode, HiddenModels } from '@qn/codex-client'
+import type { AgentKind, GlobalAccessModes, HiddenModels } from '@qn/codex-client'
 import type { RgPluginInfo, RgPluginPlatform, RgPluginStatus, TargetListState, TargetStateEvent } from '@qn/protocol'
 
 /** 目标上可用的对话 Agent（mvp §11、T22）；缺省为 codex。 */
@@ -213,7 +213,7 @@ export type AppSettings = {
     sendKey: SettingsSendKey
     autoConnectLast: boolean
     autoArchiveDays: AutoArchiveDays
-    globalAccessMode: GlobalAccessMode
+    globalAccessModes: GlobalAccessModes
     density: SettingsDensity
     theme: SettingsTheme
     chatFontSize: number
@@ -235,7 +235,9 @@ export type AppSettings = {
   defaultAgents: DefaultAgents
 }
 export type AppSettingsPatch = {
-  general?: Partial<AppSettings['general']>
+  general?: Omit<Partial<AppSettings['general']>, 'globalAccessModes'> & {
+    globalAccessModes?: Partial<GlobalAccessModes>
+  }
   agents?: Record<string, Partial<Record<SettingsAgentKind, Partial<AgentPrefs>>>>
   /** null 清除该目标的默认项。 */
   defaultAgents?: Partial<Record<string, SettingsAgentKind | null>>
@@ -306,7 +308,7 @@ export type BackendParams<M extends BackendMethod> = BackendMethods[M]['params']
 export type BackendResult<M extends BackendMethod> = BackendMethods[M]['result']
 
 export interface BackendEvents {
-  'settings.access': { globalAccessMode: AppSettings['general']['globalAccessMode'] }
+  'settings.access': { globalAccessModes: GlobalAccessModes }
   'settings.defaultAgents': Record<string, never>
   'target.state': TargetStateEvent
   'hostKey.prompt': HostKeyPrompt

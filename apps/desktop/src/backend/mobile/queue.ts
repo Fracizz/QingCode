@@ -12,7 +12,10 @@ import { isAgentKind, type AgentKind } from '@qn/protocol'
 export type RelayAgent = AgentKind
 export type RelayAddress = { targetId: string; agent: RelayAgent; threadId: string }
 /** 手机原本会发给网关的发送请求（mobile.turn.start 或 codex.send），msg.id 由网关生成。 */
-export type RelayRequest = { method: 'mobile.turn.start' | 'codex.send'; params: Record<string, unknown> }
+export type RelayRequest = {
+  method: 'mobile.turn.start' | 'codex.send'
+  params: Record<string, unknown> & { msg: Record<string, unknown> }
+}
 export type RelayItem = { id: string; request: RelayRequest }
 export type RelayUpdate = RelayAddress & { sentIds: string[]; remaining: number; error?: string }
 export type RelayTake = RelayAddress & { sentIds: string[]; error?: string }
@@ -266,7 +269,7 @@ export function parseRelayPut(params: unknown): { address: RelayAddress; item: R
   const msg = body.msg
   if (!isRecord(msg) || msg.method !== 'turn/start' || !isRecord(msg.params) || msg.params.threadId !== threadId) return null
   return {
-    address: { targetId, agent, threadId }, item: { id, request: { method: request.method, params: body } },
+    address: { targetId, agent, threadId }, item: { id, request: { method: request.method, params: { ...body, msg } } },
     running, ...(activeTurnId ? { activeTurnId } : {}),
   }
 }

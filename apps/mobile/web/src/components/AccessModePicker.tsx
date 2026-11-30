@@ -1,4 +1,4 @@
-import { sessionAccessOptions, type AccessMode, type SessionAccessMode, type SessionAccessSelection, t } from '@qn/codex-client'
+import { accessOptions, planAccessOption, type AccessMode, type SessionAccessMode, type SessionAccessSelection, t } from '@qn/codex-client'
 import { Check, ListTodo, Shield, ShieldCheck, ShieldOff, type LucideIcon } from 'lucide-react'
 import { useState } from 'react'
 import type { AgentKind } from '../types'
@@ -24,9 +24,9 @@ export function AccessModePicker({ agent, mode, effectiveMode, inheritedMode, su
 }) {
   const disabled = locked || untrusted
   const [open, setOpen] = useState(false)
-  const [confirm, setConfirm] = useState<SessionAccessMode | null>(null)
-  const available = sessionAccessOptions(agent)
-  const current = available.find((option) => option.mode === effectiveMode)
+  const [confirm, setConfirm] = useState<AccessMode | null>(null)
+  const available = accessOptions[agent]
+  const current = effectiveMode === 'plan' ? planAccessOption : available.find((option) => option.mode === effectiveMode)
   const pending = available.find((option) => option.mode === confirm)
   if (!current) return null
   const Icon = MODE_ICONS[current.mode]
@@ -83,8 +83,7 @@ export function AccessModePicker({ agent, mode, effectiveMode, inheritedMode, su
                         else select(next)
                       }}>
                       <OptionIcon size={18} strokeWidth={1.75} aria-hidden
-                        className={`shrink-0 ${option.warning ? 'text-qn-danger' : option.mode === 'auto' ? 'text-qn-warn'
-                          : option.mode === 'plan' ? 'text-qn-accent' : 'text-qn-muted'}`} />
+                        className={`shrink-0 ${option.warning ? 'text-qn-danger' : option.mode === 'auto' ? 'text-qn-warn' : 'text-qn-muted'}`} />
                       <span className="min-w-0 flex-1 wrap-anywhere">
                         <span className={`block text-sm font-medium${option.warning ? ' text-qn-danger' : ''}`}>{option.label}</span>
                         <span className="block text-xs text-qn-muted">{option.hint}</span>

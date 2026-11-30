@@ -18,10 +18,10 @@ function parseMetrics(result: unknown): Metrics | null {
 }
 
 function usageClass(percent: number | null): string {
-  if (percent === null) return ''
+  if (percent === null) return 'text-qn-muted'
   if (percent >= 90) return 'text-qn-danger'
   if (percent >= 70) return 'text-qn-warn'
-  return ''
+  return 'text-qn-text'
 }
 
 export function TargetMetrics({ targetId }: { targetId: string }) {
@@ -80,11 +80,11 @@ export function TargetMetrics({ targetId }: { targetId: string }) {
   const memoryPercentLabel = `${memoryPercent.toFixed(1)}%`
 
   return (
-    <span className="flex shrink-0 items-center gap-3 whitespace-nowrap text-ui-xs text-qn-muted tabular-nums">
-      <span title={cpuThreads > 0 ? t('CPU 占用率 · {count} 个逻辑核心', { count: cpuThreads }) : t('CPU 占用率')}>
-        CPU <span className={`inline-block text-right ${usageClass(cpuUsage)}`} style={{ minWidth: '6ch' }}>{cpuPercent}</span>
+    <span className="flex shrink-0 items-center gap-2 whitespace-nowrap text-ui-xs text-qn-muted tabular-nums @min-[30rem]:border-l @min-[30rem]:border-qn-border @min-[30rem]:pl-2">
+      <span className="inline-flex items-baseline gap-1" data-qn-tip={cpuThreads > 0 ? t('CPU 占用率 · {count} 个逻辑核心', { count: cpuThreads }) : t('CPU 占用率')}>
+        CPU <span className={`min-w-[6ch] ${usageClass(cpuUsage)}`}>{cpuPercent}</span>
       </span>
-      <span title={t('内存已用 {capacity} · {percent}', { capacity, percent: memoryPercentLabel })}>
+      <span data-qn-tip={t('内存已用 {capacity} · {percent}', { capacity, percent: memoryPercentLabel })}>
         {t('内存')}{' '}
         <span className={usageClass(memoryPercent)}>
           <span className="@max-[26rem]:hidden">

@@ -1,9 +1,9 @@
 import {
   AGENT_CAPABILITIES, attachmentTextPattern, chatCommandQuery, composeAttachmentText, exactChatCommand, hasSkillToken, imagePlaceholder,
-  insertImagePlaceholders, insertSkillToken, isSlashDraft, matchingChatCommands, removePlaceholder, runningSendMode, splitComposerTokens, t,
+  insertImagePlaceholders, insertSkillToken, isSlashDraft, matchingChatCommands, planCommandTask, removePlaceholder, runningSendMode, splitComposerTokens, t,
   takeSkillTokens, translateMessage, uniqueImageName, type ChatCommandId, type SlashCommandView, type UserInput,
 } from '@qn/codex-client'
-import { syncComposerMirror } from '@qn/codex-client/browser/composer-mirror'
+import { syncComposerMirror, type ComposerComposition } from '@qn/codex-client/browser/composer-mirror'
 import { ArrowUp, ChevronDown, ChevronUp, FileText, ImagePlus, ListTodo, Wand2, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { browserBuild } from '../browserGateway'
@@ -51,7 +51,7 @@ export type ComposerProps = {
   trailing?: ReactNode
   canSteer: boolean
   steerHint?: string
-  commands?: { run: (id: ChatCommandId) => void; unavailable: (id: ChatCommandId) => string | null; hidden?: readonly ChatCommandId[] }
+  commands?: { run: (id: ChatCommandId) => boolean | void; unavailable: (id: ChatCommandId) => string | null; hidden?: readonly ChatCommandId[] }
   /** 输入 / 时与对话命令一起列出的技能；选中后作为 skill 输入随消息发送。 */
   skills?: readonly SkillItem[]
   /** Agent 原生斜杠命令（已与内置命令、技能去重）；选中后写进输入框随消息发送。 */
@@ -115,7 +115,8 @@ export function Composer({
     const imageTokens = new Map(images.map((image) => [imagePlaceholder(image.name), image.name]))
     return { imageTokens, imagePattern: attachmentTextPattern(imageTokens.keys()) }
   }, [images])
-  const composing = useRef(false)
+  const composing = useRef<ComposerComposition | null>(null)
+  const syncMirror = (input: HTMLTextAreaElement) => syncComposerMirror(input, mirror.current, composing.current)
   const mounted = useRef(true)
   const mention = project && !disabled && !imeActive && caret !== null ? mentionAt(text, caret) : null
   const query = mention?.query
@@ -124,13 +125,13 @@ export function Composer({
   const skillQuery = skills?.length && slashOpen ? SKILL_QUERY.exec(text)?.[1] : undefined
   const slashQuery = commandQuery ?? skillQuery
   const commandMatches: SlashEntry[] = [
-    ...(commandQuery === undefined ? [] : matchingChatCommands(commandQuery)
+    ...(commandQuery === undefined ? [] : matchingChatCommands(commandQuery, agent)
       .filter(({ id }) => !commands?.hidden?.includes(id))
       .map(({ id, name, description }) => ({ kind: 'command' as const, id, name, description }))),
     ...(commandQuery === undefined || !nativeCommands ? [] : matchingSlashCommands(nativeCommands, commandQuery)
       .map((command) => ({ kind: 'native' as const, command }))),
     ...(skillQuery === undefined || !skills ? [] : matchingSkills(skills, skillQuery)
-      .filter((skill) => !hasSkillToken(text, skill.name))
+      .filter((skill) => !hasSkillToken(text, skill.name) && (skill.name !== 'plan' || !commands || !exactChatCommand('/plan', agent)))
       .map((skill) => ({ kind: 'skill' as const, skill }))),
   ]
   const commandMenu = commandQuery !== undefined
@@ -163,12 +164,12 @@ export function Composer({
       input.setSelectionRange(pendingCaret.current, pendingCaret.current)
       pendingCaret.current = null
     }
-    syncComposerMirror(input, mirror.current)
+    syncMirror(input)
   })
   useLayoutEffect(() => {
     const input = textarea.current
     if (!input || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(() => syncComposerMirror(input, mirror.current))
+    const observer = new ResizeObserver(() => syncMirror(input))
     observer.observe(input)
     return () => observer.disconnect()
   }, [])
@@ -273,7 +274,7 @@ export function Composer({
     ? 'queue' : defaultMode
 
   async function submit(mode: SendMode = running ? defaultMode : 'queue') {
-    const command = exactChatCommand(text)
+    const command = exactChatCommand(text, agent)
     if (commands && !disabled && !composing.current && command && !commands.hidden?.includes(command.id)) {
       chooseCommand(command.id)
       return
@@ -305,15 +306,16 @@ export function Composer({
       if (!input) return
       input.focus()
       input.setSelectionRange(next.caret, next.caret)
-      syncComposerMirror(input, mirror.current)
+      syncMirror(input)
     })
   }
 
   function chooseCommand(id: ChatCommandId) {
     if (!commands || composing.current) return
-    onChangeText('')
+    if (id === 'plan' && !commands.run(id)) return
+    onChangeText(id === 'plan' ? planCommandTask(text) ?? '' : '')
     setCaret(null)
-    commands.run(id)
+    if (id !== 'plan') commands.run(id)
   }
 
   useEffect(() => {
@@ -508,11 +510,10 @@ export function Composer({
             </ul>
           </ImagePreviewGroup>
         )}
-        <div className="relative">
+        <div className="qn-composer-editor relative" data-composing={imeActive || undefined}>
           <textarea
             ref={textarea}
             className="qn-textarea"
-            data-composing={imeActive || undefined}
             rows={1}
             value={text}
             disabled={disabled}
@@ -521,27 +522,33 @@ export function Composer({
             placeholder={suggestedText ? undefined : !busy ? placeholder : actualMode === 'steer' ? t('输入补充内容，发送后引导当前一轮')
               : actualMode === 'immediate' ? t('输入下一条，发送后打断本轮') : t('输入下一条，发送后排队')}
             onChange={(event) => { onChangeText(event.target.value); setCaret(event.target.selectionStart) }}
-            onFocus={(event) => syncComposerMirror(event.currentTarget, mirror.current)}
+            onFocus={(event) => syncMirror(event.currentTarget)}
             onSelect={(event) => {
               setCaret(event.currentTarget.selectionStart)
-              syncComposerMirror(event.currentTarget, mirror.current)
+              syncMirror(event.currentTarget)
             }}
             onScroll={(event) => { if (mirror.current) mirror.current.scrollTop = event.currentTarget.scrollTop }}
             onBlur={(event) => {
-              composing.current = false
+              composing.current = null
               setImeActive(false)
-              syncComposerMirror(event.currentTarget, mirror.current)
+              syncMirror(event.currentTarget)
               if (!commandList.current?.contains(event.relatedTarget)) setCaret(null)
             }}
             onKeyDown={onKeyDown}
-            onCompositionStart={() => { composing.current = true; setImeActive(true) }}
-            onCompositionEnd={() => { composing.current = false; setImeActive(false) }}
+            onCompositionStart={({ currentTarget }) => {
+              composing.current = { start: currentTarget.selectionStart, end: currentTarget.selectionEnd }
+              setImeActive(true)
+            }}
+            onCompositionUpdate={({ data }) => {
+              if (composing.current) composing.current.end = composing.current.start + data.length
+            }}
+            onCompositionEnd={() => { composing.current = null; setImeActive(false) }}
           />
           {/* 普通文字与技能仍由 textarea 编辑，镜像层只让图片标签接收点击。 */}
           {highlightTokens && (
             <div ref={mirror} className="qn-textarea qn-composer-mirror">
               {tokenParts.map((part, index) => part.kind === 'attachment' ? (
-                <span key={index} role="button" tabIndex={0} className="qn-composer-attachment"
+                <span key={index} role="button" tabIndex={0} className="qn-composer-image-reference" data-inline-code={part.text}
                   aria-label={t('查看图片：{alt}', { alt: imageTokens.get(part.text)! })} aria-haspopup="dialog"
                   onClick={() => imagePreviewTriggers.current.get(part.text)?.click()}
                   onKeyDown={(event) => {
@@ -550,7 +557,7 @@ export function Composer({
                     imagePreviewTriggers.current.get(part.text)?.click()
                   }}>{part.text}</span>
               ) : part.kind === 'skill'
-                ? <span key={index} className="qn-composer-skill" data-skill={part.text} aria-hidden>{part.text}</span>
+                ? <span key={index} data-inline-code={part.text} aria-hidden>{part.text}</span>
                 : <span key={index} aria-hidden>{part.text}</span>)}
               {text.endsWith('\n') && <span aria-hidden>{'\u200b'}</span>}
             </div>

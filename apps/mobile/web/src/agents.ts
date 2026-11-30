@@ -1,5 +1,5 @@
 // 多 Agent 纯逻辑：会话键、事件路由、启用状态、会话列表合并。思路移植自桌面 lib/agents.ts，不跨包 import。
-import { isGlobalAccessMode, sanitizeHiddenModels, type GlobalAccessMode, type HiddenModels, t } from '@qn/codex-client'
+import { readGlobalAccessModes, sanitizeHiddenModels, type GlobalAccessModes, type HiddenModels, t } from '@qn/codex-client'
 import { byCreatedAt, type ThreadSummary } from './state'
 import type { AgentKind } from './types'
 
@@ -54,7 +54,7 @@ export type MobileAgentSettings = {
   fastHistoryOpen?: true
   /** 电脑网关支持锁屏后代发排队消息（mobile.queue.put / take）。 */
   backgroundQueue?: true
-  globalAccessMode?: GlobalAccessMode
+  globalAccessModes?: GlobalAccessModes
   /** 电脑端设置的隐藏模型名单（只读）。 */
   hiddenModels?: HiddenModels
   agents: Record<string, Partial<Record<AgentKind, { enabled: boolean }>>>
@@ -80,12 +80,13 @@ export function parseMobileAgents(value: unknown): MobileAgentSettings | null {
     }
   }
   const hiddenModels = sanitizeHiddenModels(value.hiddenModels)
+  const globalAccessModes = readGlobalAccessModes(value.globalAccessModes, value.globalAccessMode)
   return {
     defaultAgent: isAgentKind(value.defaultAgent) ? value.defaultAgent : DEFAULT_AGENT,
     ...(isRecord(value.defaultAgents) ? { defaultAgents } : {}),
     ...(value.fastHistoryOpen === true ? { fastHistoryOpen: true } : {}),
     ...(value.backgroundQueue === true ? { backgroundQueue: true } : {}),
-    ...(isGlobalAccessMode(value.globalAccessMode) ? { globalAccessMode: value.globalAccessMode } : {}),
+    ...(globalAccessModes ? { globalAccessModes } : {}),
     ...(hiddenModels ? { hiddenModels } : {}),
     agents,
   }

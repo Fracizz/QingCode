@@ -57,7 +57,6 @@
 }
 
 .qn-setting-link {
-  cursor: pointer;
   transition: background-color var(--qn-motion-medium) ease;
 }
 
@@ -107,7 +106,6 @@
   color: var(--color-qn-accent);
   font-size: 12px;
   font-weight: 600;
-  cursor: pointer;
 }
 
 .qn-setting-value {
@@ -186,7 +184,6 @@
   border-radius: var(--radius-md);
   background: transparent;
   color: var(--color-qn-text);
-  cursor: pointer;
 }
 
 .qn-stepper button:active:not(:disabled) { background: var(--qn-press); }
@@ -222,7 +219,6 @@
   font: inherit;
   font-size: 15px;
   text-align: left;
-  cursor: pointer;
   transition: background-color var(--qn-motion-medium) ease, color var(--qn-motion-medium) ease;
 }
 

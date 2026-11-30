@@ -23,13 +23,13 @@ type AnchorProps = ComponentPropsWithoutRef<'a'> & { node?: unknown }
 
 /** 传给 ReactMarkdown 的 components.a；本地链接在面板打开，外链保持新窗口。 */
 export function createMarkdownLink(getContext: () => LinkContext | null) {
-  return function MarkdownFileLink({ href, children, className, onClick, node: _node, ...rest }: AnchorProps) {
+  return function MarkdownFileLink({ href, children, className, onClick, title, node: _node, ...rest }: AnchorProps) {
     const context = getContext()
     const location = context ? parseFileHref(href ?? '', context.cwd) : null
     const anchorClass = cn('text-qn-accent underline-offset-2 hover:underline', className)
     if (!context || !location) {
       return (
-        <a {...rest} href={href} target="_blank" rel="noreferrer" className={anchorClass} onClick={onClick}>
+        <a {...rest} href={href} target="_blank" rel="noreferrer" className={anchorClass} data-qn-tip={title} onClick={onClick}>
           {children}
         </a>
       )
@@ -41,7 +41,7 @@ export function createMarkdownLink(getContext: () => LinkContext | null) {
         target="_blank"
         rel="noreferrer"
         className={anchorClass}
-        title={t('打开文件 {path}', { path: location.path })}
+        data-qn-tip={t('打开文件 {path}', { path: location.path })}
         onClick={(event) => {
           onClick?.(event)
           if (event.defaultPrevented) return
@@ -95,8 +95,8 @@ export function PathText({
       <button
         key={`p-${match.start}-${match.end}`}
         type="button"
-        title={t('打开文件 {path}', { path: `${match.path}${match.line ? `:${match.line}` : ''}` })}
-        className="cursor-pointer rounded-sm text-qn-accent underline decoration-dotted underline-offset-2 hover:bg-qn-accent/10"
+        data-qn-tip={t('打开文件 {path}', { path: `${match.path}${match.line ? `:${match.line}` : ''}` })}
+        className="rounded-sm text-qn-accent underline decoration-dotted underline-offset-2 hover:bg-qn-accent/10"
         onClick={(event) => {
           event.stopPropagation()
           open(match)

@@ -7,7 +7,9 @@ import { isAbsolutePath, joinPath } from '../features/files/fileLinks'
 import { openFile } from '../features/workspace/openers'
 import { sessionKey } from '../lib/agents'
 import { basename } from '../lib/attachments'
+import { SIDE_CHAT_CONTENT_PADDING_CLASS } from '../lib/layout'
 import { pendingSendKey, useCodex } from '../store/codex'
+import type { ChatAddress, PendingSend } from '../store/codexState'
 import { canContinueQueued, isPendingBranch, type PendingThreadMode } from '../store/pendingQueue'
 import { ImagePreviewGroup } from './ImagePreview'
 import { MessageImage } from './MessageImage'
@@ -60,7 +62,7 @@ const destinationText = {
 }
 
 export function SendQueue({
-  targetId, agent, threadId, running, resumeDisabled, compact, allowNewThread, contentWidthClassName = 'max-w-3xl',
+  targetId, agent, threadId, running, resumeDisabled, compact, allowNewThread, contentWidthClassName = 'max-w-3xl', editingId, onEdit,
 }: {
   targetId: string | null
   agent: AgentKind
@@ -71,6 +73,8 @@ export function SendQueue({
   /** 只在主对话提供将排队消息移到新会话的入口。 */
   allowNewThread?: boolean
   contentWidthClassName?: string
+  editingId?: number
+  onEdit: (chat: ChatAddress, item: PendingSend) => boolean
 }) {
   const chat = targetId && threadId ? { targetId, agent, threadId } : null
   const key = chat ? pendingSendKey(chat) : null
@@ -81,15 +85,14 @@ export function SendQueue({
   const remove = useCodex((state) => state.removePendingSend)
   const retry = useCodex((state) => state.retryPendingSend)
   const hold = useCodex((state) => state.holdPendingSend)
-  const saveEdit = useCodex((state) => state.editPendingSend)
   const steer = useCodex((state) => state.steerPendingSend)
   const insert = useCodex((state) => state.interruptPendingSend)
   const sendInNewThread = useCodex((state) => state.sendPendingInNewThread)
-  const [edit, setEdit] = useState<{ id: number; text: string; error?: boolean } | null>(null)
   const [destination, setDestination] = useState<{ id: number; mode: PendingThreadMode } | null>(null)
   const [moving, setMoving] = useState(false)
-  // 编辑或选择新会话期间暂停这条消息的自动发送，关闭弹窗时恢复。
+  // 选择新会话期间暂停这条消息的自动发送，关闭弹窗时恢复。
   const release = useRef<((resume?: boolean) => void) | null>(null)
+  const focusComposer = useRef(false)
   const menuTriggers = useRef(new Map<number, HTMLButtonElement>())
   useEffect(() => () => release.current?.(), [])
   if (!chat || !pending?.length) return null
@@ -108,19 +111,10 @@ export function SendQueue({
     release.current?.(resume)
     release.current = null
   }
-  const closeEdit = () => {
-    releaseItem()
-    setEdit(null)
-  }
   const closeDestination = () => {
     if (moving) return
     releaseItem()
     setDestination(null)
-  }
-  const submitEdit = () => {
-    if (!edit) return
-    if (saveEdit(chat, edit.id, edit.text)) closeEdit()
-    else setEdit({ ...edit, error: true })
   }
   const submitDestination = async () => {
     if (!destination || moving) return
@@ -134,7 +128,6 @@ export function SendQueue({
     }
   }
 
-  const edited = pending.find((item) => item.id === edit?.id)
   const moved = pending.find((item) => item.id === destination?.id)
   const continuing = destination !== null && isPendingBranch(destination.mode)
   const destinationBlocked = continuing && (!canContinue || !hasFinishedTurn)
@@ -146,29 +139,31 @@ export function SendQueue({
   }
 
   return (
-    <div className={`shrink-0 ${compact ? 'px-4' : 'px-6'}`}>
+    <div className={`shrink-0 py-1.5 ${compact ? SIDE_CHAT_CONTENT_PADDING_CLASS : 'px-6'}`}>
       <section
         aria-label={t('发送队列')}
-        className={`qn-composer-surface mx-auto px-3 py-2 text-ui-sm ${contentWidthClassName}`}
+        className={`qn-composer-surface mx-auto px-3 py-2 text-ui-sm shadow-(--qn-card-shadow) ${contentWidthClassName}`}
       >
         <div className="flex items-center gap-1.5 text-qn-muted"><ListEnd size={14} /> {t('排队消息（{count}）', { count: pending.length })}</div>
         <ul className="qn-scroll mt-1 max-h-32 space-y-0.5 overflow-auto">
           {pending.map((item) => {
+            const editing = editingId === item.id
             const text = item.compact ? t('压缩对话') : formatQueuedMessageText(item.text, item.input)
             const attachments = attachmentPreviews(item.input, chat.targetId, cwd)
             return (
-              <li key={item.id} className="rounded-md bg-qn-elevated px-2">
+              <li key={item.id} aria-current={editing || undefined} className={`rounded-md px-2 ${editing ? 'bg-qn-accent/10' : 'bg-qn-fg/5'}`}>
                 <div className="flex min-h-7 items-center gap-1.5">
                   <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                    {(text || !attachments.length) && <span className="min-w-0 truncate" title={text || undefined}>{text || t('附件或技能')}</span>}
+                    {(text || !attachments.length) && <span className="min-w-0 truncate" data-qn-tip={text || undefined}>{text || t('附件或技能')}</span>}
                     {attachments.length > 0 && (
                       <div className={`flex shrink-0 flex-wrap gap-1 py-0.5 ${text ? 'max-w-1/2' : 'max-w-full'}`}>
                         <ImagePreviewGroup>{attachments}</ImagePreviewGroup>
                       </div>
                     )}
                   </div>
+                  {editing && <span className="shrink-0 text-qn-accent">{t('编辑中')}</span>}
                   {item.sending && <span role="status" className="shrink-0 text-qn-muted">{t('发送中…')}</span>}
-                  {item.error && (
+                  {!editing && item.error && (
                     <button
                       type="button"
                       disabled={running || resumeDisabled || item.sending}
@@ -178,27 +173,27 @@ export function SendQueue({
                       {t('继续发送')}
                     </button>
                   )}
-                  {!item.sending && !item.compact && canSteer && !isSlashInput(agent, item.input) && (
+                  {!editing && !item.sending && !item.compact && canSteer && !isSlashInput(agent, item.input) && (
                     <button
                       type="button"
                       className="inline-flex shrink-0 items-center gap-0.5 rounded px-1 text-qn-accent hover:underline"
-                      title={agent === 'claude' ? t('本轮结束时可能进入下一轮') : t('补充到当前一轮')}
+                      data-qn-tip={agent === 'claude' ? t('本轮结束时可能进入下一轮') : t('补充到当前一轮')}
                       onClick={() => void steer(chat, item.id)}
                     >
                       <CornerDownRight size={12} aria-hidden />{t('引导')}
                     </button>
                   )}
-                  {!item.sending && !item.compact && running && (
+                  {!editing && !item.sending && !item.compact && running && (
                     <button
                       type="button"
                       className="inline-flex shrink-0 items-center gap-0.5 rounded px-1 text-qn-accent hover:underline"
-                      title={t('打断当前一轮后立即发送')}
+                      data-qn-tip={t('打断当前一轮后立即发送')}
                       onClick={() => void insert(chat, item.id)}
                     >
                       <ListStart size={12} aria-hidden />{t('插入')}
                     </button>
                   )}
-                  {!item.sending && !item.compact && (
+                  {!editing && !item.sending && !item.compact && (
                     <Menu>
                       <MenuTrigger asChild>
                         <IconButton label={t('更多操作')} size="sm" ref={(button) => {
@@ -210,10 +205,11 @@ export function SendQueue({
                         </IconButton>
                       </MenuTrigger>
                       <MenuContent align="end" onCloseAutoFocus={(event) => {
-                        if (release.current) event.preventDefault()
+                        if (release.current || focusComposer.current) event.preventDefault()
+                        focusComposer.current = false
                       }}>
-                        <MenuItem icon={<Pencil size={14} aria-hidden />} onSelect={() => {
-                          if (holdItem(item.id)) setEdit({ id: item.id, text: item.text })
+                        <MenuItem disabled={editingId !== undefined} icon={<Pencil size={14} aria-hidden />} onSelect={() => {
+                          focusComposer.current = onEdit(chat, item)
                         }}>
                           {t('重新编辑')}
                         </MenuItem>
@@ -228,9 +224,11 @@ export function SendQueue({
                       </MenuContent>
                     </Menu>
                   )}
-                  <IconButton label={t('移除排队消息')} size="sm" disabled={item.sending} onClick={() => remove(chat, item.id)}>
-                    <X size={13} />
-                  </IconButton>
+                  {!editing && (
+                    <IconButton label={t('移除排队消息')} size="sm" disabled={item.sending} onClick={() => remove(chat, item.id)}>
+                      <X size={13} />
+                    </IconButton>
+                  )}
                 </div>
                 {item.error && <div role="status" className="wrap-anywhere pb-1 text-qn-warn">{translateMessage(item.error)}</div>}
               </li>
@@ -238,38 +236,6 @@ export function SendQueue({
           })}
         </ul>
       </section>
-      {edit && (
-        <Modal
-          title={t('重新编辑排队消息')}
-          onClose={closeEdit}
-          onCloseAutoFocus={(event) => restoreMenuFocus(event, edit.id)}
-          footer={
-            <div className="flex justify-end gap-2">
-              <button type="button" className="qn-button-subtle" onClick={closeEdit}>{t('取消')}</button>
-              <button type="button" className="qn-button disabled:opacity-40" onClick={submitEdit}
-                disabled={!edited || edit.text === edited.text}>{t('保存')}</button>
-            </div>
-          }
-        >
-          {edited ? (
-            <>
-              <textarea
-                autoFocus
-                aria-label={t('排队消息正文')}
-                className="qn-input qn-scroll min-h-28 resize-y overflow-x-hidden wrap-anywhere"
-                wrap="soft"
-                value={edit.text}
-                onChange={(event) => setEdit({ id: edit.id, text: event.target.value })}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) submitEdit()
-                }}
-              />
-              <p className="mt-1.5 text-ui-sm text-qn-muted">{t('附件与技能保持不变。')}</p>
-              {edit.error && <p role="status" className="mt-1 text-ui-sm text-qn-warn">{t('无法保存：消息为空或超过大小上限。')}</p>}
-            </>
-          ) : <p className="text-qn-muted">{t('这条消息已离开队列。')}</p>}
-        </Modal>
-      )}
       {destination && (
         <Modal
           title={destinationText[destination.mode].title}

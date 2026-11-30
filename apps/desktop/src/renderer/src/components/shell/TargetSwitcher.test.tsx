@@ -4,12 +4,14 @@ import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import type { SshTarget } from '../../../../shared/backendApi'
 import { useTargets } from '../../store/targets'
+import { TooltipProvider } from '../primitives'
 import { ForceUpdateDialog, TargetSectionHeader } from './TargetSwitcher'
 
 vi.mock('../../lib/cn', () => ({ cn: (...classes: string[]) => classes.filter(Boolean).join(' ') }))
-vi.mock('../primitives', () => {
+vi.mock('../primitives', async (importOriginal) => {
   const childrenOnly = ({ children }: { children: ReactNode }) => children
   return {
+    ...await importOriginal<typeof import('../primitives')>(),
     Menu: childrenOnly,
     MenuContent: childrenOnly,
     MenuTrigger: childrenOnly,
@@ -33,6 +35,7 @@ vi.mock('../ui', () => ({
 
 const target: SshTarget = {
   id: 'remote', kind: 'ssh', name: 'hy-Ubuntu26', host: 'host', port: 22, username: 'user', auth: { kind: 'agent' },
+  direct: { host: 'host', port: 47390, fingerprint: 'fingerprint', grantId: 'grant' },
 }
 const noop = () => {}
 const actions = { onAdd: noop, onEdit: noop, onSelect: noop, onConnect: noop, onDisconnect: noop, onForgetSecret: noop }
@@ -40,11 +43,13 @@ const actions = { onAdd: noop, onEdit: noop, onSelect: noop, onConnect: noop, on
 it('主机状态点在标题行末尾，展开时省略就绪文字', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const original = useTargets.getState()
-  const container = document.createElement('div')
+  const container = document.body.appendChild(document.createElement('div'))
   const root = createRoot(container)
   const onToggle = vi.fn()
-  const render = (collapsed: boolean) => root.render(
-    <TargetSectionHeader target={target} actions={actions} collapsed={collapsed} onToggle={onToggle} />,
+  const render = (collapsed: boolean, hasActiveSessions = false) => root.render(
+    <TooltipProvider>
+      <TargetSectionHeader target={target} actions={actions} collapsed={collapsed} hasActiveSessions={hasActiveSessions} onToggle={onToggle} />
+    </TooltipProvider>,
   )
   const visibleStatus = () => container.querySelector('button[aria-expanded] + span:not(:has(*))')?.textContent
   const trailingDot = () => container.querySelector('button[aria-expanded]')?.parentElement?.lastElementChild
@@ -55,12 +60,24 @@ it('主机状态点在标题行末尾，展开时省略就绪文字', async () =
     expect(visibleStatus()).toBe('已就绪')
     expect(trailingDot()?.classList.contains('bg-qn-ok')).toBe(true)
     expect(trailingDot()?.getAttribute('aria-label')).toBe('已就绪')
+    expect(trailingDot()?.classList.contains('animate-pulse')).toBe(false)
+
+    await act(() => render(true, true))
+    expect(visibleStatus()).toBe('已就绪')
+    expect(container.querySelectorAll('[role="img"]')).toHaveLength(1)
+    expect(trailingDot()?.classList.contains('bg-qn-ok')).toBe(true)
+    expect(trailingDot()?.classList.contains('animate-pulse')).toBe(true)
+    expect(trailingDot()?.getAttribute('data-qn-tip')).toBe('已就绪 · 有活动对话')
+    expect(container.querySelector('button[aria-expanded] .sr-only')?.textContent).toBe('已就绪 · 有活动对话')
 
     await act(() => render(false))
     expect(visibleStatus()).toBeUndefined()
     expect(trailingDot()?.classList.contains('bg-qn-ok')).toBe(true)
     const toggle = container.querySelector<HTMLButtonElement>('button[aria-expanded="true"]')!
     expect(toggle.querySelector('.sr-only')?.textContent).toBe('已就绪')
+    expect(toggle.closest('[title]')).toBeNull()
+    await act(() => toggle.focus())
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('hy-Ubuntu26 · user@host · 直连加速')
     await act(() => toggle.click())
     expect(onToggle).toHaveBeenCalledOnce()
 
@@ -78,6 +95,7 @@ it('主机状态点在标题行末尾，展开时省略就绪文字', async () =
     expect(trailingDot()?.getAttribute('aria-label')).toBe('未连接')
   } finally {
     await act(() => root.unmount())
+    container.remove()
     useTargets.setState(original)
     vi.unstubAllGlobals()
   }
@@ -97,10 +115,10 @@ it('选中强制更新菜单项后，只有确认才提交目标 id', async () =
   }
 
   try {
-    await act(() => root.render(<>
+    await act(() => root.render(<TooltipProvider>
       <TargetSectionHeader target={target} actions={actions} collapsed={false} onToggle={noop} />
       <ForceUpdateDialog />
-    </>))
+    </TooltipProvider>))
     await click('强制更新 Server')
     expect(container.querySelector('[role="dialog"]')?.textContent).toContain('关闭该目标的终端')
     expect(forceUpdate).not.toHaveBeenCalled()

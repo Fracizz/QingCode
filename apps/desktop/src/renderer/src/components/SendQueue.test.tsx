@@ -2,6 +2,7 @@
 import { act, type ComponentProps } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
+import { appendImageNote } from '@qn/codex-client'
 import { subscribeOpen } from '../features/workspace/openers'
 import { pendingSendKey, useCodex } from '../store/codex'
 import { SendQueue, newThreadActions } from './SendQueue'
@@ -24,7 +25,8 @@ it('排队消息用带标签的缩略图打开图片预览，用图标查看附�
   const openFile = vi.fn()
   const stopListening = subscribeOpen(openFile)
   const remove = vi.fn()
-  const text = '排队正文 /review 继续'
+  const body = '排队正文 /review 继续 [image.png]'
+  const text = appendImageNote(body, ['image.png', 'image-2.png'])
   const previous = useCodex.getState()
   useCodex.setState({ currentTargetId: chat.targetId, currentCwd: '/work', removePendingSend: remove, pendingSends: {
     [pendingSendKey(chat)]: [{ id: 1, text, overrides: {}, input: [
@@ -46,10 +48,12 @@ it('排队消息用带标签的缩略图打开图片预览，用图标查看附�
     close: { configurable: true, value: close },
   })
   try {
-    await act(() => root.render(<SendQueue {...chat} running />))
+    await act(() => root.render(<SendQueue {...chat} running onEdit={() => false} />))
     const [row, imageOnly] = Array.from(host.querySelectorAll('li'))
     const thumbnail = row!.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!
-    expect(row?.querySelector('span.truncate')?.textContent).toBe(text)
+    const preview = row?.querySelector<HTMLSpanElement>('span.truncate')
+    expect(preview?.textContent).toBe(body)
+    expect(preview?.dataset.qnTip).toBe(body)
     expect(thumbnail.textContent).toBe('图片 1')
     expect(thumbnail.querySelector('img')?.getAttribute('src')).toBe(image)
     expect(imageOnly?.querySelector('button[aria-haspopup="dialog"]')).not.toBeNull()
@@ -108,7 +112,7 @@ it('从更多菜单选择侧边栏继续，没有已结束轮次时保留消息�
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   try {
-    await act(() => root.render(<SendQueue {...chat} running allowNewThread />))
+    await act(() => root.render(<SendQueue {...chat} running allowNewThread onEdit={() => false} />))
     const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="更多操作"]')!
     expect(host.querySelector('button[aria-label="新对话继续"]')).toBeNull()
     await act(() => {

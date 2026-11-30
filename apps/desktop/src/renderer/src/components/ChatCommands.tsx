@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import {
-  AGENT_CAPABILITIES, chatCommands, chatCommandUnavailable, claudeQuotaBlocked, codexQuotaBlocked,
+  AGENT_CAPABILITIES, chatCommandsForAgent, chatCommandUnavailable, claudeQuotaBlocked, codexQuotaBlocked,
   mergeSlashCommands, t, translateMessage, type ChatCommandId, type CodexRpcLike, type ItemView, type ThreadView,
 } from '@qn/codex-client'
 import type { AgentKind, Project } from '../../../shared/backendApi'
+import { getAccessSelection } from '../features/access/accessModel'
 import type { SkillRef, SlashItem } from '../lib/attachments'
 import { agentLabel } from '../lib/agents'
 import { copyText } from '../lib/clipboard'
@@ -12,6 +13,7 @@ import { currentThreads, useCodex } from '../store/codex'
 import { commandsKey, useCommands } from '../store/commands'
 import { useDock } from '../store/dock'
 import { useProjects } from '../store/projects'
+import { useCwdUntrusted } from '../store/projectTrust'
 import { useRateLimits } from '../store/rateLimits'
 import { useSkills } from '../store/skills'
 import { useThreadPrefs } from '../store/threadPrefs'
@@ -49,6 +51,9 @@ export function useChatCommands({
   const startDraft = useCodex((s) => s.startDraft)
   const interrupt = useCodex((s) => s.interrupt)
   const refreshThreads = useCodex((s) => s.refreshThreads)
+  const draftRevision = useCodex((s) => s.access.draftRevision)
+  const accessSupported = useCodex((s) => !!sessionId && s.sessions[sessionId]?.openedConfig?.accessModes === true)
+  const untrusted = useCwdUntrusted(currentTargetId, currentCwd)
   const [commandDialog, setCommandDialog] = useState<{ key: string; id: ChatCommandId } | null>(null)
   const [commandFeedback, setCommandFeedback] = useState<{ key: string; message: string } | null>(null)
   const [commandName, setCommandName] = useState('')
@@ -86,38 +91,51 @@ export function useChatCommands({
     : compacting ? t('正在压缩对话…') : compactionQueued ? t('压缩已在排队')
     : quotaBlocked ? t('当前额度已用完') : null
   const compactWillQueue = running || sending || queued || hasApprovals
+  const planBlocked = !opened || !currentTargetId ? t('请先连接当前 Agent')
+    : untrusted ? t('项目未信任')
+    : !accessSupported ? t('目标服务暂不支持当前访问模式，请升级目标服务后重试')
+    : sending || compacting || openingThread ? t('请先等待当前操作结束') : null
+  const localCommands = chatCommandsForAgent(currentAgent)
   const commandReason = (id: ChatCommandId) => {
     if (id === 'model' && !opened) return t('请先连接当前 Agent')
     if (id === 'diff' && !currentCwd) return t('请先选择项目')
     return chatCommandUnavailable(id, {
       agent: currentAgent, thread: !!currentThreadId, running,
-      busy: sending || compacting || !!openingThread || commandPending, compactBlocked, hasReply: !!latestReply,
+      busy: sending || compacting || !!openingThread || commandPending, compactBlocked, hasReply: !!latestReply, planBlocked,
     })
   }
   const slashItems: SlashItem[] = [
-    ...chatCommands.map(({ id, name, description }) => ({
+    ...localCommands.map(({ id, name, description }) => ({
       id: name, name, description: id === 'refresh' ? t('刷新对话列表与技能') : description,
       kind: 'command' as const, reason: commandReason(id),
     })),
-    ...mergeSlashCommands(nativeCommands ?? [], skillList?.items.map((item) => item.name)).map((command) => ({
+    ...mergeSlashCommands(currentAgent, nativeCommands ?? [], skillList?.items.map((item) => item.name)).map((command) => ({
       id: `native:${command.name}`, kind: 'native' as const, name: command.name, description: command.description,
       argumentHint: command.argumentHint, scope: t('Agent 命令'),
     })),
-    ...(skillList?.items ?? []),
+    ...(skillList?.items.filter(({ name }) => name !== 'plan' || !localCommands.some((command) => command.id === 'plan')) ?? []),
   ]
   const closeCommand = () => setCommandDialog(null)
   const showCommandMessage = (message: string) => setCommandFeedback({ key: draftKey, message })
   const showCommand = (id: ChatCommandId) => setCommandDialog({ key: draftKey, id })
 
   const runCommand = (name: string) => {
-    const command = chatCommands.find((entry) => entry.name === name)
+    const command = localCommands.find((entry) => entry.name === name)
     if (!command) return
     const { id } = command
     const blocked = commandReason(id)
-    if (blocked) { showCommandMessage(blocked); return }
+    if (blocked) { showCommandMessage(blocked); return false }
     setCommandFeedback(null)
     switch (id) {
       case 'new': startDraft(); return
+      case 'plan': {
+        if (!currentTargetId) return false
+        const address = { targetId: currentTargetId, agent: currentAgent, threadId: currentThreadId }
+        useCodex.getState().setAccessMode(address, draftRevision, 'plan')
+        if (getAccessSelection(useCodex.getState().access, address) === 'plan') return true
+        showCommandMessage(t('无法进入计划模式'))
+        return false
+      }
       case 'stop': void interrupt(); return
       case 'refresh':
         void refreshThreads()
@@ -189,7 +207,7 @@ export function ChatCommandDialogs({ commands, currentTargetId, currentAgent, cu
   return (
     <>
       {activeCommand === 'help' && <Modal title={t('对话命令')} onClose={closeCommand}>
-        <ul className="space-y-2">{chatCommands.map(({ id, name, description }) => (
+        <ul className="space-y-2">{chatCommandsForAgent(currentAgent).map(({ id, name, description }) => (
           <li key={name}><span className="font-medium">/{name}</span> <span className="text-qn-muted">{commandReason(id) ?? description}</span></li>
         ))}</ul>
       </Modal>}
@@ -197,6 +215,7 @@ export function ChatCommandDialogs({ commands, currentTargetId, currentAgent, cu
         <RateLimitDetails targetId={currentTargetId} agent={currentAgent} />
       </Modal>}
       {activeCommand === 'context' && <Modal title={t('对话用量')} onClose={closeCommand} width="max-w-md"
+        className={currentThreadId && currentTargetId ? 'qn-context-dialog' : undefined}
         footer={currentThreadId && (
           <div className="flex items-center justify-between gap-3">
             <p className="text-ui-xs leading-4 text-qn-muted">{compactBlocked ?? (compactWillQueue ? t('当前一轮和已排队的内容处理完后开始压缩。')

@@ -19,7 +19,7 @@ export function QueuedMessages({ running, canSteer }: { running: boolean; canSte
   const queue = useApp(selectedQueuedSends)
   const accessPreference = useApp(selectedAccessPreference)
   const untrusted = useApp(chatPathUntrusted)
-  const globalAccessMode = useApp((state) => state.agentSettings?.globalAccessMode)
+  const globalAccessModes = useApp((state) => state.agentSettings?.globalAccessModes)
   const connected = useApp((state) => state.eventsConnected)
   const remove = useApp((state) => state.removeQueuedSend)
   const retry = useApp((state) => state.retryQueuedSend)
@@ -105,11 +105,11 @@ export function QueuedMessages({ running, canSteer }: { running: boolean; canSte
   const destinationTitle = continuing ? t('新对话继续') : t('新对话开始')
   const destinationError = moveError ?? (movingMessage?.error === UNCONFIRMED_QUEUED_SEND ? movingMessage.error : null)
   const accessOption = (selection?: SessionAccessSelection) => {
-    const mode = untrusted ? 'default' : resolveAccessMode(agent, globalAccessMode, selection)
+    const mode = untrusted ? 'default' : resolveAccessMode(agent, globalAccessModes, selection)
     return mode !== 'default' ? sessionAccessOptions(agent).find((option) => option.mode === mode) : undefined
   }
   const accessLabel = (selection?: SessionAccessSelection) => accessOption(selection)?.label
-  const destinationAccess = accessForBranch(agent, globalAccessMode, accessPreference ?? 'inherit')
+  const destinationAccess = accessForBranch(agent, globalAccessModes, accessPreference ?? 'inherit')
   const actionMessage = queue.find((item) => item.id === actionsFor)
   // 引导的条件：本轮运行中、可引导、且不是斜杠命令（命令只能作为独立一轮发送）。
   const steerable = (message: (typeof queue)[number]) => running && canSteer && !message.compact

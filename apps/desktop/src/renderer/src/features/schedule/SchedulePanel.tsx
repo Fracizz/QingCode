@@ -8,8 +8,10 @@ import type {
 import { Select } from '../../components/primitives'
 import { Checkbox, IconButton, Modal } from '../../components/ui'
 import { BackendCallError, call } from '../../lib/backend'
-import { useCodex } from '../../store/codex'
+import { applyThreadPrefs } from '../../lib/threadPrefs'
+import { threadListFor, useCodex } from '../../store/codex'
 import { useCwdUntrusted } from '../../store/projectTrust'
+import { useThreadPrefs } from '../../store/threadPrefs'
 import { useSettings } from '../settings/settingsStore'
 import { onServerEvt } from '../workspace/serverCall'
 
@@ -24,6 +26,7 @@ const reasons: Record<ScheduleRunReason, string> = {
   permissionsUnavailable: t('Codex 未确认只读权限，提示词未发送'),
   timeout: t('运行超时'), agentExited: t('Agent 已退出'), daemonRestarted: t('目标服务已重启'),
   turnFailed: t('对话运行出错'), busy: t('目标上有另一项定时任务在运行'),
+  threadBusy: t('所选对话正在运行，任务已跳过'), threadUnavailable: t('所选对话不可用'),
 }
 
 function scheduleCall<M extends keyof ScheduleMethods>(
@@ -127,7 +130,9 @@ export function SchedulePanel({ targetId, cwd }: { targetId: string; cwd: string
             <article key={task.id} className="space-y-2 border-b border-qn-border py-3 first:pt-1">
               <div className="flex flex-wrap items-start justify-between gap-1">
                 <h3 className="min-w-0 wrap-anywhere font-medium text-qn-text">{task.name}</h3>
-                <span className="text-ui-sm text-qn-muted">{AGENTS[task.agent]}</span>
+                <span className="text-ui-sm text-qn-muted">
+                  {AGENTS[task.agent]} · {task.threadId ? t('继续已有对话') : t('每次新建对话')}
+                </span>
               </div>
               <p className="text-ui-sm text-qn-muted">
                 {task.enabled && task.nextRunAt !== null
@@ -184,7 +189,9 @@ export function SchedulePanel({ targetId, cwd }: { targetId: string; cwd: string
         <p className="text-qn-text">{confirmation.task.name}</p>
         <p className="mt-2 text-qn-muted">{confirmation.action === 'delete'
           ? t('删除会移除任务及运行记录，已有 Agent 对话仍可在项目中查看。')
-          : t('本次会创建一个新对话，并消耗你的 Agent 额度。')}</p>
+          : confirmation.task.threadId
+            ? t('本次会向所选对话发送提示词，并消耗你的 Agent 额度。')
+            : t('本次会创建一个新对话，并消耗你的 Agent 额度。')}</p>
         {confirmation.action === 'runNow' && confirmation.task.agent === 'pi' && <p className="mt-2 text-qn-warn">{t('pi 没有逐次审批，工具按 pi 自身配置执行。')}</p>}
         {actionError && <p role="alert" className="mt-2 text-qn-danger">{actionError}</p>}
       </Modal>}
@@ -206,6 +213,14 @@ function ScheduleEditor({ task, targetId, cwd, onClose, onSave }: {
     value, label: AGENTS[value], disabled: settings?.[value]?.enabled === false,
   }))
   const [agent, setAgent] = useState<AgentKind>(task?.agent ?? agents.find((item) => !item.disabled)?.value ?? 'codex')
+  const [conversationMode, setConversationMode] = useState<'new' | 'continue'>(task?.threadId ? 'continue' : 'new')
+  const [threadId, setThreadId] = useState(task?.threadId ?? '')
+  const threadList = useCodex((state) => threadListFor(state, targetId, cwd))
+  const refreshThreads = useCodex((state) => state.refreshThreads)
+  const threadPrefs = useThreadPrefs((state) => state.byTarget[targetId])
+  const continuing = conversationMode === 'continue'
+  const threads = continuing ? applyThreadPrefs(threadList?.threads ?? [], threadPrefs).filter((thread) => thread.agent === agent) : []
+  const selectedThread = threads.find((thread) => thread.id === threadId)
   const [enabled, setEnabled] = useState(task?.enabled ?? false)
   const [piAcknowledged, setPiAcknowledged] = useState(false)
   const [cadence, setCadence] = useState<ScheduleCadence>(task?.cadence ?? {
@@ -217,7 +232,14 @@ function ScheduleEditor({ task, targetId, cwd, onClose, onSave }: {
   const [saving, setSaving] = useState(false)
   const previewReady = cadence.time && cadence.timeZone
   const canSave = !saving && !!name.trim() && !!prompt.trim() && !!previewReady &&
-    !previewError && settings?.[agent]?.enabled !== false && (agent !== 'pi' || piAcknowledged)
+    !previewError && (!continuing || !!selectedThread) &&
+    settings?.[agent]?.enabled !== false && (agent !== 'pi' || piAcknowledged)
+
+  useEffect(() => {
+    if (continuing && !threadListFor(useCodex.getState(), targetId, cwd)?.loading) {
+      void refreshThreads({ targetId, cwd })
+    }
+  }, [continuing, refreshThreads, targetId, cwd])
 
   useEffect(() => {
     if (!previewReady) {
@@ -248,7 +270,7 @@ function ScheduleEditor({ task, targetId, cwd, onClose, onSave }: {
     setSaving(true)
     setError('')
     try {
-      await onSave({ id: task?.id, cwd, name, prompt, agent, cadence, enabled, piAcknowledged })
+      await onSave({ id: task?.id, cwd, name, prompt, agent, threadId: continuing ? threadId : null, cadence, enabled, piAcknowledged })
     } catch (err) {
       setError(scheduleError(err))
       setSaving(false)
@@ -263,7 +285,7 @@ function ScheduleEditor({ task, targetId, cwd, onClose, onSave }: {
     : agent === 'claude' ? t('Claude 使用计划模式。') : t('pi 没有逐次审批，工具按 pi 自身配置执行。')
 
   return <Modal title={task ? t('编辑定时任务') : t('新建定时任务')} onClose={saving ? undefined : onClose}
-    description={t('每次运行会在目标机创建新对话，并消耗你的 Agent 额度。')}
+    description={t('每次运行都会消耗你的 Agent 额度。')}
     footer={<div className="flex justify-end gap-2">
       <button type="button" className="qn-button-subtle" disabled={saving} onClick={onClose}>{t('取消')}</button>
       <button type="submit" form="qn-schedule-form" className="qn-button" disabled={!canSave}>{t('保存')}</button>
@@ -276,7 +298,7 @@ function ScheduleEditor({ task, targetId, cwd, onClose, onSave }: {
       <div className="space-y-1">
         <span>Agent</span>
         <Select value={agent} aria-label="Agent" className="w-full"
-          onValueChange={(value) => { setAgent(value as AgentKind); setPiAcknowledged(false) }}
+          onValueChange={(value) => { setAgent(value as AgentKind); setThreadId(''); setPiAcknowledged(false) }}
           options={agents} />
         <p className={agent === 'pi' ? 'text-qn-warn' : 'text-qn-muted'}>{mode}</p>
         {settings?.[agent]?.enabled === false && <p className="text-qn-warn">{t('目标中的 Agent 已停用')}</p>}
@@ -284,6 +306,26 @@ function ScheduleEditor({ task, targetId, cwd, onClose, onSave }: {
       {agent === 'pi' && <Checkbox checked={piAcknowledged} onChange={setPiAcknowledged}>
         {t('我确认允许 pi 在此项目中按自身配置执行工具')}
       </Checkbox>}
+      <div className="space-y-1">
+        <span>{t('对话方式')}</span>
+        <Select aria-label={t('对话方式')} value={conversationMode} className="w-full"
+          options={[{ value: 'new', label: t('每次新建对话') }, { value: 'continue', label: t('继续已有对话') }]}
+          onValueChange={(value) => setConversationMode(value === 'continue' ? 'continue' : 'new')} />
+      </div>
+      {continuing && <div className="space-y-1">
+        <span>{t('选择对话')}</span>
+        <Select aria-label={t('选择对话')} value={selectedThread?.id ?? ''} onValueChange={setThreadId}
+          className="w-full" placeholder={t('选择当前项目的对话')} disabled={!threads.length}
+          options={threads.map((thread) => ({
+            value: thread.id, label: <span className="block truncate">{thread.title}</span>,
+            description: thread.updatedAt > 0 ? formatTime(thread.updatedAt) : undefined,
+          }))} />
+        {threadList?.loading && <p className="text-qn-muted">{t('正在加载对话…')}</p>}
+        {threadList?.error && <p role="alert" className="text-qn-danger">{threadList.error}</p>}
+        {threadList && !threadList.loading && !threadList.error && (threadId && !selectedThread
+          ? <p className="text-qn-warn">{t('所选对话已不可用，请重新选择。')}</p>
+          : !threads.length && <p className="text-qn-muted">{t('当前项目没有此 Agent 的已有对话。')}</p>)}
+      </div>}
       <label className="block space-y-1">
         <span>{t('提示词')}</span>
         <textarea className="qn-input min-h-24 w-full resize-y" value={prompt} maxLength={16_000} required

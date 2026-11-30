@@ -68,6 +68,10 @@ export interface ServerMethods extends WorkspaceMethods, ScheduleMethods, Plugin
     params: { path: string; dirsOnly?: boolean }
     result: { path: string; entries: FsEntry[] }
   }
+  'codex.probe': {
+    params: { codexPath?: string }
+    result: { available: boolean }
+  }
   'codex.open': {
     params: {
       codexPath?: string

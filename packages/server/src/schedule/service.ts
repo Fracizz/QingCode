@@ -16,14 +16,15 @@ const MAX_SLEEP = 60_000
 const LATE_GRACE = 90_000
 
 type Json = Record<string, unknown>
-type Task = Omit<ScheduleInput, 'id' | 'piAcknowledged'> & {
+type Task = Omit<ScheduleInput, 'id' | 'piAcknowledged' | 'threadId'> & {
   id: string
+  threadId?: string
   realCwd: string
   runtime: ScheduleRuntime
   nextRunAt: number | null
   runs: ScheduleRun[]
 }
-type Store = { version: 1; tasks: Task[]; blockedUntil: Partial<Record<AgentKind, number | null>> }
+type Store = { version: 1 | 2; tasks: Task[]; blockedUntil: Partial<Record<AgentKind, number | null>> }
 
 const asRecord = (value: unknown): Json =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Json : {}
@@ -33,6 +34,9 @@ const samePath = (a: string, b: string): boolean => process.platform === 'win32'
   : a === b
 
 const unfinished = (run: ScheduleRun): boolean => run.status === 'running' || run.status === 'waiting'
+
+const validThreadId = (id: unknown): id is string =>
+  typeof id === 'string' && id.length > 0 && id.length <= 256 && id === id.trim() && !/\s/.test(id) && !id.includes('\0')
 
 export class ScheduleService {
   private readonly file: string
@@ -65,6 +69,7 @@ export class ScheduleService {
   }
 
   request(method: string, params: Json): unknown {
+    if (method === 'schedule.capabilities') return { continueThread: true }
     if (method === 'schedule.preview') {
       const cadence = parseCadence(params.cadence)
       if (!cadence) throw new WorkspaceError('params', '定时规则无效')
@@ -130,13 +135,18 @@ export class ScheduleService {
     if (agent === 'pi' && params.piAcknowledged !== true) {
       throw new WorkspaceError('params', '请确认 pi 的工具执行权限')
     }
+    const selection = params.threadId === undefined ? previous?.threadId : params.threadId
+    if ((selection != null && !validThreadId(selection)) ||
+      (params.threadId === undefined && previous?.threadId && previous.agent !== agent)) {
+      throw new WorkspaceError('params', '请选择此 Agent 的已有对话')
+    }
     if (!previous && this.data.tasks.length >= MAX_TASKS) throw new WorkspaceError('conflict', '当前目标的定时任务已达上限')
     if (previous?.runs.some(unfinished)) throw new WorkspaceError('conflict', '任务正在运行，请等待结束后再编辑')
     const realCwd = resolveProject(cwd)
     const runtime = parseRuntime(agent, params.runtime)
     const task: Task = {
       id: previous?.id ?? randomUUID(), cwd, realCwd, name, agent, prompt, cadence, enabled,
-      runtime, nextRunAt: null, runs: previous?.runs ?? [],
+      threadId: selection ?? undefined, runtime, nextRunAt: null, runs: previous?.runs ?? [],
     }
     task.nextRunAt = enabled ? this.next(task) : null
     this.put(task, enabled)
@@ -144,9 +154,9 @@ export class ScheduleService {
   }
 
   private summary(task: Task): ScheduleSummary {
-    const { id, cwd, name, agent, prompt, cadence, enabled, nextRunAt, runs } = task
+    const { id, cwd, name, agent, threadId, prompt, cadence, enabled, nextRunAt, runs } = task
     return {
-      id, cwd, name, agent, prompt, cadence, enabled, nextRunAt,
+      id, cwd, name, agent, threadId, prompt, cadence, enabled, nextRunAt,
       rateLimitedUntil: this.blockedUntil(agent), requiresManualResume: this.data.blockedUntil[agent] === null,
       activeRun: runs.find(unfinished), lastRun: runs[0],
     }
@@ -176,19 +186,20 @@ export class ScheduleService {
       throw err
     }
     const parsed = asRecord(JSON.parse(raw))
-    if (parsed.version !== 1 || !Array.isArray(parsed.tasks)) throw new Error('Invalid schedule store version')
+    if ((parsed.version !== 1 && parsed.version !== 2) || !Array.isArray(parsed.tasks)) throw new Error('Invalid schedule store version')
     for (const item of parsed.tasks) {
       const task = asRecord(item)
       if (typeof task.id !== 'string' || !isAgentKind(task.agent) || !parseCadence(task.cadence) ||
         typeof task.cwd !== 'string' || typeof task.realCwd !== 'string' || typeof task.name !== 'string' ||
         typeof task.prompt !== 'string' || typeof task.enabled !== 'boolean' || !Array.isArray(task.runs) ||
+        (task.threadId !== undefined && !validThreadId(task.threadId)) ||
         (task.nextRunAt !== null && typeof task.nextRunAt !== 'number')) throw new Error('Invalid schedule store contents')
     }
     const blockedUntil: Store['blockedUntil'] = {}
     for (const [agent, until] of Object.entries(asRecord(parsed.blockedUntil))) {
       if (isAgentKind(agent) && (until === null || (typeof until === 'number' && Number.isFinite(until)))) blockedUntil[agent] = until
     }
-    this.data = { version: 1, tasks: parsed.tasks, blockedUntil }
+    this.data = { version: parsed.version, tasks: parsed.tasks, blockedUntil }
     const now = this.now()
     const recovered = this.data.tasks.map((task): Task => {
       const runs = task.runs.map((run): ScheduleRun => unfinished(run)
@@ -247,7 +258,8 @@ export class ScheduleService {
     // 游标和运行记录先在同一原子写入里落盘，再调用 Agent。
     this.put({ ...this.withRun(task, run), nextRunAt: scheduledAt === null ? task.nextRunAt : this.next(task) })
     this.runner.start({
-      taskId: task.id, agent: task.agent, cwd: task.realCwd, prompt: task.prompt, runtime: task.runtime,
+      taskId: task.id, agent: task.agent, cwd: task.realCwd, continueThreadId: task.threadId,
+      prompt: task.prompt, runtime: task.runtime,
       update: (update, resetAt) => {
         if (this.stopped || this.storageFailed) return false
         try {
@@ -315,6 +327,8 @@ export class ScheduleService {
   }
 
   private write(data: Store): void {
+    // 旧 daemon 遇到续用任务时应拒绝读取，避免降级后把它当作新建对话任务运行。
+    data = { ...data, version: data.tasks.some(({ threadId }) => !!threadId) ? 2 : 1 }
     const tmp = `${this.file}.${process.pid}.tmp`
     try {
       const fd = fs.openSync(tmp, 'w', 0o600)

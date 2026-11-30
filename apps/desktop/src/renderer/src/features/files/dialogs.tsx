@@ -89,7 +89,7 @@ function ConflictDialog({ prompt }: { prompt: Extract<FilePrompt, { kind: 'confl
             type="button"
             className={`${button} qn-button-subtle inline-flex items-center gap-1.5 disabled:opacity-50`}
             disabled={prompt.diskText === undefined}
-            title={prompt.diskText === undefined ? t('未能读取磁盘内容') : undefined}
+            data-qn-tip={prompt.diskText === undefined ? t('未能读取磁盘内容') : undefined}
             onClick={() => useFiles.getState().resolveConflict('compare')}
           >
             <GitCompareArrows size={13} /> {t('对比')}

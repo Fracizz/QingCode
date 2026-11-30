@@ -3,7 +3,7 @@ import { Check, ListTodo, Shield, ShieldOff } from 'lucide-react'
 import { Menu, MenuContent, MenuItem, MenuTrigger, Tip } from '../../components/primitives'
 import { Modal } from '../../components/ui'
 import type { AgentKind } from '../../../../shared/backendApi'
-import { t, sessionAccessOptions, type AccessMode, type SessionAccessMode, type SessionAccessSelection } from '@qn/codex-client'
+import { t, accessOptions, planAccessOption, type AccessMode, type SessionAccessSelection } from '@qn/codex-client'
 
 export function AccessModePicker({
   agent, mode, inheritedMode, supported, disabled, deferred = false, lockedReason, onChange,
@@ -19,13 +19,13 @@ export function AccessModePicker({
   lockedReason?: string
   onChange: (mode: SessionAccessSelection) => void
 }) {
-  const [confirm, setConfirm] = useState<SessionAccessMode | null>(null)
+  const [confirm, setConfirm] = useState<AccessMode | null>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const openingConfirmation = useRef(false)
-  const available = sessionAccessOptions(agent)
+  const available = accessOptions[agent]
   if (!available.length) return null
   const effectiveMode = lockedReason ? 'default' : mode === 'inherit' ? inheritedMode : mode
-  const current = available.find((option) => option.mode === effectiveMode)
+  const current = effectiveMode === 'plan' ? planAccessOption : available.find((option) => option.mode === effectiveMode)
   const pending = available.find((option) => option.mode === confirm)
   if (!current) return null
   // 完全访问用划掉的盾牌和警示色提示没有沙箱限制。

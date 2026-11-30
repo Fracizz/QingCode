@@ -7,7 +7,8 @@ import { DirectoryPicker } from './components/DirectoryPicker'
 import { HostKeyDialog } from './components/HostKeyDialog'
 import { LegacyDialog } from './components/LegacyImport'
 import { Notice } from './components/Notice'
-import { TooltipProvider } from './components/primitives'
+import { TooltipProvider, tooltipDelay } from './components/primitives'
+import { SharedTooltip } from './components/SharedTooltip'
 import { Sidebar } from './components/shell/Sidebar'
 import { TitleBar } from './components/shell/TitleBar'
 import { TargetForm } from './components/TargetForm'
@@ -233,7 +234,8 @@ export default function App() {
   const hostKeyPrompt = prompts[0]
 
   return (
-    <TooltipProvider delayDuration={400} skipDelayDuration={200}>
+    <TooltipProvider delayDuration={tooltipDelay} skipDelayDuration={200}>
+    <SharedTooltip />
     <div
       className="qn-shell flex h-screen w-screen flex-col overflow-hidden bg-qn-bg text-qn-text"
       data-entered={entered}

@@ -22,6 +22,12 @@
 @import "./styles/workspace-dialogs.css";
 @import "./styles/quota.css";
 
+@layer base {
+  a:any-link {
+    cursor: default;
+  }
+}
+
 .qn-archive-action {
   background: var(--color-qn-archive);
   color: var(--color-qn-archive-text);

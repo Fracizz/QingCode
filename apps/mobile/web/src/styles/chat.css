@@ -135,7 +135,7 @@
 /* 顶栏叠在对话区上方时，胶囊排在右侧按钮组正下方。 */
 .qn-chat-header + .qn-chat-surface .qn-status-dock { --qn-status-dock-top: 64px; right: 16px; }
 .qn-status-dock[data-state="open"] { animation: qn-dock-in var(--qn-motion-medium) var(--qn-ease-emphasized) backwards; }
-.qn-status-dock[data-dragging] { cursor: grabbing; animation: none; transition: none; }
+.qn-status-dock[data-dragging] { animation: none; transition: none; }
 /* 滑动消息时大半退到屏幕外并变淡，露出的一截仍可点。 */
 .qn-status-dock[data-tucked] { opacity: 0.45; transform: translateX(34px); }
 .qn-status-dock[data-state="closed"] { visibility: hidden; opacity: 0; transform: translateX(60px); }
@@ -303,7 +303,6 @@
   border-radius: var(--qn-radius);
   color: var(--color-qn-muted);
   list-style: none;
-  cursor: pointer;
   transition: background-color var(--qn-motion-short) ease;
 }
 
@@ -373,7 +372,7 @@
   font-size: var(--chat-font, 16px);
 }
 
-.qn-chat-surface .qn-markdown :is(code, pre, table),
+.qn-chat-surface .qn-markdown :is(pre, table),
 .qn-chat-surface .qn-tool-row,
 .qn-chat-surface .qn-tool-body :is(pre, .qn-mono),
 .qn-chat-surface .qn-diff-preview {

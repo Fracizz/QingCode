@@ -1,5 +1,5 @@
-import { isGlobalAccessMode, resolveAccessMode, sanitizeHiddenModels, turnAccessOverride, type GlobalAccessMode, type HiddenModels } from '@qn/codex-client'
-import { isAgentKind, isMobileRpcMethod, isMobileServerMethod, type AgentKind, type MobileRpcMethod } from '@qn/protocol'
+import { legacyGlobalAccessMode, readGlobalAccessModes, resolveAccessMode, sanitizeHiddenModels, turnAccessOverride, type GlobalAccessMode, type GlobalAccessModes, type HiddenModels } from '@qn/codex-client'
+import { classifyJsonRpc, isAgentKind, isMobileRpcMethod, isMobileServerMethod, isRemoteAgentEvent, parseAgent, type AgentKind, type MobileRpcMethod } from '@qn/protocol'
 import { configuredAgentRuntime } from '../../shared/agentOpenConfig'
 import type { DefaultAgents } from '../../shared/backendApi'
 import { sanitizeDefaultAgents } from '../../shared/defaultAgents'
@@ -14,16 +14,57 @@ export const isRecord = (value: unknown): value is JsonRecord =>
 const hasOwn = (value: object, key: string): boolean =>
   Object.prototype.hasOwnProperty.call(value, key)
 
-/**
- * codex.send 里手机可用的 qingcode/* 扩展方法及其必填参数；未列出的一律拒绝。
- * qingcode/files/rewind 会改写目标机文件，只在电脑上提供。
- */
-const MOBILE_QINGCODE_METHODS = new Map<string, readonly string[]>([
-  ['qingcode/backgroundTasks/list', ['threadId']],
+const THREAD = ['threadId']
+const PAGE = ['threadId', 'cursor', 'limit', 'sortDirection', 'itemsView']
+const TURN_START = ['threadId', 'input', 'model', 'effort', 'serviceTier', 'clientUserMessageId']
+
+// 只转发手机实际构造的字段。运行配置、Agent 权限和认证参数不可由原始 RPC 指定。
+const MOBILE_AGENT_METHODS = new Map<string, readonly string[]>([
+  ['thread/list', ['cwd', 'limit', 'archived', 'cursor', 'sortKey']],
+  ['thread/start', ['cwd']],
+  ['thread/read', ['threadId', 'includeTurns']],
+  ['thread/resume', ['threadId', 'excludeTurns']],
+  ['thread/turns/list', PAGE],
+  ['thread/items/list', [...PAGE, 'turnId']],
+  ['thread/name/set', ['threadId', 'name']],
+  ['thread/archive', THREAD],
+  ['thread/unarchive', THREAD],
+  ['thread/fork', ['threadId', 'lastTurnId', 'excludeTurns']],
+  ['thread/revert', ['threadId', 'beforeTurnId']],
+  ['thread/compact/start', THREAD],
+  ['turn/start', TURN_START],
+  ['turn/steer', ['threadId', 'expectedTurnId', 'input', 'clientUserMessageId']],
+  ['turn/interrupt', ['threadId', 'turnId']],
+  ['model/list', ['cursor']],
+  ['skills/list', ['cwds']],
+  ['account/read', []],
+  ['account/rateLimits/read', []],
+  ['account/usage/read', []],
+  ['account/rateLimitResetCredit/consume', ['idempotencyKey', 'creditId']],
+  ['mcpServerStatus/list', ['threadId', 'detail', 'cursor']],
+  ['qingcode/backgroundTasks/list', THREAD],
   ['qingcode/backgroundTasks/stop', ['threadId', 'taskId']],
-  ['qingcode/commands/list', ['threadId']],
-  ['qingcode/mcp/status', ['threadId']],
+  ['qingcode/commands/list', THREAD],
+  ['qingcode/mcp/status', THREAD],
 ])
+
+const AGENT_ONLY_METHODS = new Map<string, readonly AgentKind[]>([
+  ['thread/revert', ['codex']],
+  ['account/read', ['codex']],
+  ['account/rateLimits/read', ['codex', 'claude']],
+  ['account/usage/read', ['codex']],
+  ['account/rateLimitResetCredit/consume', ['codex']],
+  ['mcpServerStatus/list', ['codex']],
+  ['skills/list', ['codex', 'claude']],
+  ['qingcode/backgroundTasks/list', ['claude']],
+  ['qingcode/backgroundTasks/stop', ['claude']],
+  ['qingcode/commands/list', ['claude', 'pi']],
+  ['qingcode/mcp/status', ['claude']],
+])
+
+function pickFields(value: JsonRecord, fields: readonly string[]): JsonRecord {
+  return Object.fromEntries(fields.filter((key) => hasOwn(value, key)).map((key) => [key, value[key]]))
+}
 
 const FORWARDED_EVENTS = new Set(['target.state', 'codex.recv', 'server.evt', 'settings.access', 'settings.defaultAgents'])
 
@@ -32,7 +73,7 @@ export type RpcWhitelistResult =
   | { ok: false; code: 'invalid_params' | 'forbidden'; message: string }
 
 /** 白名单收紧在网关层，避免手机借 server.req 调用任意 backend 方法。 */
-export function checkRpcWhitelist(method: unknown, params: unknown): RpcWhitelistResult {
+export function checkRpcWhitelist(method: unknown, params: unknown, agentOverride?: unknown): RpcWhitelistResult {
   if (typeof method !== 'string' || method === '') {
     return { ok: false, code: 'invalid_params', message: '缺少 RPC 方法名' }
   }
@@ -47,18 +88,46 @@ export function checkRpcWhitelist(method: unknown, params: unknown): RpcWhitelis
       return { ok: false, code: 'forbidden', message: '该 server.req 方法不在手机网关白名单内' }
     }
   }
-  if (method === 'codex.send' && isRecord(params) && isRecord(params.msg)) {
+  if (method === 'codex.send' || method === 'mobile.turn.start') {
+    if (!isRecord(params) || typeof params.targetId !== 'string' || !params.targetId || !isRecord(params.msg)) {
+      return { ok: false, code: 'invalid_params', message: '缺少目标或 Agent RPC 消息' }
+    }
+    const agent = parseAgent(hasOwn(params, 'agent') ? params.agent : agentOverride)
+    const kind = classifyJsonRpc(params.msg)
+    if (!agent || kind === 'invalid') return { ok: false, code: 'invalid_params', message: 'Agent RPC 消息无效' }
     const { method: inner, params: args } = params.msg
+    if (method === 'mobile.turn.start' && (kind !== 'request' || inner !== 'turn/start')) {
+      return { ok: false, code: 'invalid_params', message: '访问模式发送参数无效' }
+    }
+    if (kind === 'response') return { ok: true, method } // 按网关观察到的审批请求校验。
+    if (typeof inner !== 'string' || !MOBILE_AGENT_METHODS.has(inner) ||
+        AGENT_ONLY_METHODS.get(inner)?.includes(agent) === false) {
+      return { ok: false, code: 'forbidden', message: '该 Agent RPC 方法不在手机网关白名单内' }
+    }
+    if (kind === 'notification') {
+      return { ok: false, code: 'invalid_params', message: 'Agent RPC 请求需要 ID' }
+    }
+    if (args !== undefined && args !== null && !isRecord(args)) {
+      return { ok: false, code: 'invalid_params', message: 'Agent RPC 参数无效' }
+    }
+    if (inner === 'turn/start' &&
+        (!isRecord(args) || typeof args.threadId !== 'string' || !args.threadId || !Array.isArray(args.input))) {
+      return { ok: false, code: 'invalid_params', message: '发送消息缺少对话或输入' }
+    }
     if (inner === 'mcpServerStatus/list' &&
       (!isRecord(args) || typeof args.threadId !== 'string' || !args.threadId || args.detail !== 'toolsAndAuthOnly')) {
       return { ok: false, code: 'invalid_params', message: '只支持读取当前对话的 MCP 状态' }
     }
-    if (typeof inner === 'string' && inner.startsWith('qingcode/')) {
-      const required = MOBILE_QINGCODE_METHODS.get(inner)
-      if (!required) return { ok: false, code: 'forbidden', message: '该方法不在手机网关白名单内' }
+    if (inner.startsWith('qingcode/')) {
+      const required = MOBILE_AGENT_METHODS.get(inner) ?? []
       if (!isRecord(args) || required.some((key) => typeof args[key] !== 'string' || !args[key])) {
         return { ok: false, code: 'invalid_params', message: '缺少对话或任务 ID' }
       }
+    }
+    if (inner === 'account/rateLimitResetCredit/consume' &&
+        (!isRecord(args) || typeof args.idempotencyKey !== 'string' || !args.idempotencyKey.trim() ||
+          (args.creditId != null && (typeof args.creditId !== 'string' || !args.creditId.trim())))) {
+      return { ok: false, code: 'invalid_params', message: '额度兑换缺少有效的请求标识' }
     }
   }
   return { ok: true, method }
@@ -67,7 +136,9 @@ export function checkRpcWhitelist(method: unknown, params: unknown): RpcWhitelis
 /** 主机指纹确认只能发生在电脑端；手机只收到不含 promptId 的提示。 */
 export function mobileEventFromRouter(name: string, payload: unknown): GatewayEvent | null {
   // 点对点回复由 router 匹配请求归属后直接投递，旁路只转发通知和审批。
-  if (name === 'codex.recv' && isRecord(payload) && payload.seq === null) return null
+  if (name === 'codex.recv' && isRecord(payload)) {
+    if (payload.seq === null || !isRemoteAgentEvent(payload.msg)) return null
+  }
   // 桌面终端由网关另行按设备分发，定时任务管理事件只供电脑版使用。
   if (name === 'server.evt' && isRecord(payload) && typeof payload.name === 'string' &&
     (payload.name.startsWith('term.') || payload.name === 'schedule.changed')) return null
@@ -107,6 +178,7 @@ export type MobileAgentsResult = {
   /** 旧版手机只读这个字段。 */
   defaultAgent: AgentKind
   defaultAgents?: DefaultAgents
+  globalAccessModes?: GlobalAccessModes
   globalAccessMode?: GlobalAccessMode
   /** 电脑端设置的隐藏模型名单，手机只读。 */
   hiddenModels?: HiddenModels
@@ -130,13 +202,15 @@ export function mobileAgentsFromSettings(settings: unknown): MobileAgentsResult 
     }
     agents[targetId] = picked
   }
-  const globalAccessMode = general?.globalAccessMode
+  const globalAccessModes = readGlobalAccessModes(general?.globalAccessModes, general?.globalAccessMode)
+  const globalAccessMode = legacyGlobalAccessMode(globalAccessModes)
   const hiddenModels = sanitizeHiddenModels(general?.hiddenModels)
   return {
     defaultAgent,
     ...(defaultAgents ? { defaultAgents: sanitizeDefaultAgents(defaultAgents) } : {}),
     agents,
-    ...(isGlobalAccessMode(globalAccessMode) ? { globalAccessMode } : {}),
+    ...(globalAccessModes ? { globalAccessModes } : {}),
+    ...(globalAccessMode ? { globalAccessMode } : {}),
     ...(hiddenModels ? { hiddenModels } : {}),
   }
 }
@@ -168,20 +242,14 @@ export function injectAgentPath(serverReqParams: unknown, settings: unknown): un
 export function forwardRpcParams(body: JsonRecord, method: string): unknown {
   const params = body.params
   const agent = isAgentKind(body.agent) ? body.agent : undefined
-  if (method === 'codex.send') {
+  if (method === 'codex.send' || method === 'mobile.turn.start') {
     const next: JsonRecord = isRecord(params) ? { ...params } : {}
     if (agent && !hasOwn(next, 'agent')) next.agent = agent
-    if (isRecord(next.msg) && isRecord(next.msg.params)) {
-      const { method: inner } = next.msg
-      const turn = inner === 'turn/start'
-      if (turn || inner === 'thread/start' || inner === 'thread/resume' || inner === 'thread/fork') {
-        // 每轮权限由网关决定，会话创建和恢复也沿用 Agent 的默认配置。
-        const input = { ...next.msg.params }
-        for (const key of ['claudePermissionMode', 'qingcodeAccessOverride', 'approvalPolicy',
-          'approvalsReviewer', 'sandboxPolicy', 'sandbox', 'config']) delete input[key]
-        if (turn) delete input.cwd
-        next.msg = { ...next.msg, params: input }
-      }
+    if (isRecord(next.msg) && typeof next.msg.method === 'string') {
+      const fields = MOBILE_AGENT_METHODS.get(next.msg.method)
+      const msg = pickFields(next.msg, ['jsonrpc', 'id', 'method'])
+      if (fields && isRecord(next.msg.params)) msg.params = pickFields(next.msg.params, fields)
+      next.msg = msg
     }
     return next
   }
@@ -205,7 +273,7 @@ export function mobileTurnParams(params: unknown, settings?: unknown, forceDefau
     throw new RouterError('invalid_params', '访问模式发送参数无效')
   }
   if (!forceDefault && params.inheritAccess === true) {
-    if (resolveAccessMode(params.agent, mobileGlobalAccess(settings)) !== params.accessMode) {
+    if (resolveAccessMode(params.agent, mobileGlobalAccessModes(settings)) !== params.accessMode) {
       throw new RouterError('access_mode_changed', '权限总控已更新，请检查当前访问模式后重试')
     }
   }
@@ -233,8 +301,9 @@ export function mobileTurnParams(params: unknown, settings?: unknown, forceDefau
   }
 }
 
-export function mobileGlobalAccess(settings: unknown): GlobalAccessMode {
-  const mode = ownRecord(settings, 'general')?.globalAccessMode
-  if (!isGlobalAccessMode(mode)) throw new RouterError('access_settings_unavailable', '暂时无法读取电脑的权限总控，请重试')
-  return mode
+export function mobileGlobalAccessModes(settings: unknown): GlobalAccessModes {
+  const general = ownRecord(settings, 'general')
+  const modes = readGlobalAccessModes(general?.globalAccessModes, general?.globalAccessMode)
+  if (!modes) throw new RouterError('access_settings_unavailable', '暂时无法读取电脑的权限总控，请重试')
+  return modes
 }

@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { listProjectFiles, readProjectFile, searchProjectFiles } from './projectFiles'
+import { listProjectFiles, previewProjectFile, readProjectFile, searchProjectFiles } from './projectFiles'
 
 const temp: string[] = []
 afterEach(async () => {
@@ -43,7 +43,23 @@ describe('项目只读文件', () => {
     await expect(readProjectFile({ root, path: '/etc/passwd' })).rejects.toMatchObject({ code: 'params' })
     await symlink(directory, join(root, 'external'), process.platform === 'win32' ? 'junction' : 'dir')
     await expect(readProjectFile({ root, path: 'external/outside' })).rejects.toMatchObject({ code: 'permission' })
+    await expect(previewProjectFile({ root, path: '../outside' })).rejects.toMatchObject({ code: 'params' })
+    await expect(previewProjectFile({ root, path: 'external/outside' })).rejects.toMatchObject({ code: 'permission' })
     expect((await listProjectFiles({ root })).entries.map((entry) => entry.path)).not.toContain('external')
+  })
+
+  it('预览复用项目边界和凭据保护，并保留文本续读与图片编码', async () => {
+    const { root } = await fixture()
+    await writeFile(join(root, 'src', 'auth.json'), 'synthetic fixture')
+    await writeFile(join(root, 'src', '.credentials.json'), 'synthetic fixture')
+    await writeFile(join(root, 'src', 'image.png'), Buffer.from([0, 1, 255]))
+    await expect(previewProjectFile({ root, path: 'src/Demo.ts', offset: 2, length: 3 }))
+      .resolves.toMatchObject({ content: 'cde', encoding: 'utf8', offset: 2, truncated: true })
+    await expect(previewProjectFile({ root, path: 'src/image.png', encoding: 'base64' }))
+      .resolves.toMatchObject({ content: 'AAH/', encoding: 'base64', truncated: false })
+    for (const path of ['.codex/auth.json', 'src/auth.json', 'src/.credentials.json']) {
+      await expect(previewProjectFile({ root, path })).rejects.toMatchObject({ code: 'permission' })
+    }
   })
 
   it.runIf(process.platform === 'win32')('接受旧版 SFTP 形式的 Windows 项目根', async () => {

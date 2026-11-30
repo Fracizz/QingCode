@@ -34,7 +34,7 @@ import { ArchiveStore } from '../archiveStore'
 import { SteerHistoryStore } from '../steerHistory'
 import { VERSION } from '../version'
 import { nativeAgentCwd } from '../workspace/paths'
-import { AgentRpcError } from '../agentRpcError'
+import { AgentRpcError, SCHEDULE_THREAD_BUSY, SCHEDULE_THREAD_BUSY_MESSAGE } from '../agentRpcError'
 import { parsePiDialog, piDialogQuestions, piDialogResponse, type PiDialog } from './extensionUi'
 import {
   emptyMapState,
@@ -430,7 +430,10 @@ export class PiHost extends JsonRpcAgentHost {
     const { prompt, echo } = await resolvePiPrompt(params.input)
     const meta = await this.metaFor(threadId, typeof params.cwd === 'string' ? nativeAgentCwd(params.cwd) : undefined)
     const session = this.sessionFor(threadId, meta)
-    if (session.turnId || session.preparingTurn) throw new AgentRpcError(-32603, '对话已有准备中或运行中的 turn')
+    const busyError = () => params.qingcodeScheduledContinuation === true
+      ? new AgentRpcError(SCHEDULE_THREAD_BUSY, SCHEDULE_THREAD_BUSY_MESSAGE)
+      : new AgentRpcError(-32603, '对话已有准备中或运行中的 turn')
+    if (session.turnId || session.preparingTurn) throw busyError()
 
     const turnId = randomUUID()
     const clientId = typeof params.clientUserMessageId === 'string' ? params.clientUserMessageId || null : null
@@ -443,7 +446,7 @@ export class PiHost extends JsonRpcAgentHost {
       const rpc = await this.ensureRpc(session)
       await this.applyModel(session, rpc, params)
       // 准备期间 pi 可能已自行开跑（扩展触发或排队续跑），此时发 prompt 会被拒绝。
-      if (session.turnId) throw new AgentRpcError(-32603, '对话已有准备中或运行中的 turn')
+      if (session.turnId) throw busyError()
       session.turnId = turnId
       delete session.promptSuggestion
       session.pendingUserItem = { id: userItemId, clientId }

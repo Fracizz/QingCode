@@ -1,4 +1,4 @@
-import type { ComponentProps, ReactNode } from 'react'
+import { useEffect, useState, type ComponentProps, type ReactNode } from 'react'
 import { Check, ChevronDown } from 'lucide-react'
 import { ContextMenu, DropdownMenu, Popover, Select as RadixSelect, Tabs, Tooltip } from 'radix-ui'
 import { t } from '@qn/codex-client'
@@ -136,6 +136,9 @@ export function PopoverContent({
 // ---------- 提示 ----------
 
 export const TooltipProvider = Tooltip.Provider
+export const tooltipDelay = 400
+export const tooltipSurface = 'qn-no-drag qn-float qn-surface-float z-[60] max-w-[min(20rem,calc(100vw-1rem))] rounded-lg px-2.5 py-1.5 text-ui-sm leading-4 wrap-anywhere'
+export const tooltipEvents = new EventTarget()
 
 /** 悬停提示，替代原生 title（原生提示延迟长、样式不可控）。children 必须是能接收 ref 的单个元素。 */
 export function Tip({
@@ -151,16 +154,28 @@ export function Tip({
   className?: string
   children: ReactNode
 }) {
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    if (!open) return
+    const close = () => setOpen(false)
+    // 鼠标进入另一个需要提示的列表项时，不保留 Radix 的悬停过渡区域。
+    tooltipEvents.addEventListener('shared-open', close)
+    return () => tooltipEvents.removeEventListener('shared-open', close)
+  }, [open])
+
   return (
-    <Tooltip.Root>
-      <Tooltip.Trigger asChild>{children}</Tooltip.Trigger>
+    <Tooltip.Root open={open} onOpenChange={(value) => {
+      if (value) tooltipEvents.dispatchEvent(new Event('tip-open'))
+      setOpen(value)
+    }}>
+      <Tooltip.Trigger asChild data-qn-tip-trigger="">{children}</Tooltip.Trigger>
       <Tooltip.Portal>
         <Tooltip.Content
           side={side}
           align={align}
           sideOffset={6}
           collisionPadding={8}
-          className={cn('qn-no-drag qn-float qn-surface-float z-[60] max-w-[min(20rem,calc(100vw-1rem))] rounded-lg px-2.5 py-1.5 text-ui-sm leading-4 whitespace-normal wrap-anywhere', className)}
+          className={cn(tooltipSurface, 'whitespace-normal', className)}
         >
           {label}
         </Tooltip.Content>
@@ -176,7 +191,7 @@ export type SelectGroup = { label?: ReactNode; options: SelectOption[] }
 
 /**
  * 下拉选择（Radix Select），替代原生 <select>：原生下拉在 Windows 上是系统白底高亮、圆角与字号都不受控。
- * 触发器外观与 .qn-input 一致；下拉面板用浮层表面，宽度跟随触发器。传 options 或分组 groups 二选一。
+ * 触发器用底色与箭头标明可选择；下拉面板用浮层表面，宽度跟随触发器。传 options 或分组 groups 二选一。
  */
 export function Select({
   value,
@@ -203,7 +218,7 @@ export function Select({
       <RadixSelect.Trigger
         aria-label={ariaLabel}
         className={cn(
-          'qn-input flex items-center justify-between gap-2 text-left data-[placeholder]:text-qn-dim data-[state=open]:border-qn-outline-hover disabled:cursor-not-allowed disabled:opacity-55',
+          'qn-select-trigger flex items-center justify-between gap-2 text-left data-[placeholder]:text-qn-muted',
           className,
         )}
       >

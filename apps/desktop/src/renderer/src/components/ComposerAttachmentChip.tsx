@@ -48,15 +48,15 @@ export function AttachmentChip({
   return (
     <div
       className="group/att relative flex h-14 min-w-0 max-w-[min(100%,15rem)] items-center gap-2.5 rounded-lg bg-qn-fg/[0.07] pl-2.5 pr-3"
-      title={item.targetPath ?? item.localPath ?? item.name}
+      data-qn-tip={item.targetPath ?? item.localPath ?? item.name}
     >
       <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-qn-accent/12 text-qn-accent">
         <FileText size={16} />
       </span>
       <span className="min-w-0 text-ui-sm leading-4">
         {onOpen ? (
-          <button type="button" title={item.name} aria-label={`${t('打开附件')} ${item.name}`}
-            className="block max-w-full cursor-pointer truncate text-ui text-qn-text hover:underline focus-visible:outline-2 focus-visible:outline-qn-outline-hover"
+          <button type="button" data-qn-tip={item.name} aria-label={`${t('打开附件')} ${item.name}`}
+            className="block max-w-full truncate text-ui text-qn-text hover:underline focus-visible:outline-2 focus-visible:outline-qn-outline-hover"
             onClick={onOpen}>{displayName}</button>
         ) : <span className="block truncate text-ui text-qn-text">{displayName}</span>}
         {status}

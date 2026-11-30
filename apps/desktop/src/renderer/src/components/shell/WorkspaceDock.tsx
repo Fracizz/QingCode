@@ -11,6 +11,7 @@ import { cn } from '../../lib/cn'
 import { useCodex } from '../../store/codex'
 import { FILES_MAX, FILES_MIN, TOOL_MAX, TOOL_MIN, useDock, type DockTool } from '../../store/dock'
 import { useTargets } from '../../store/targets'
+import { Tip } from '../primitives'
 import { ResizeHandle } from '../ResizeHandle'
 import { IconButton } from '../ui'
 
@@ -132,7 +133,9 @@ export function ProjectFilesView({ onQuickOpen }: { onQuickOpen: () => void }) {
         <div className="flex flex-wrap items-center gap-1 border-b border-qn-border p-1.5 text-ui-sm">
           <button type="button" className="qn-button-subtle aria-pressed:bg-qn-active" aria-pressed={tool === 'explorer'}
             onClick={() => useDock.getState().toggleTool('explorer')}>{t('目录')}</button>
-          <button type="button" className="qn-button-subtle" onClick={onQuickOpen} title="Ctrl+P">{t('找文件')}</button>
+          <Tip label="Ctrl+P">
+            <button type="button" className="qn-button-subtle" onClick={onQuickOpen} aria-keyshortcuts="Control+p">{t('找文件')}</button>
+          </Tip>
           <button type="button" className="qn-button-subtle aria-pressed:bg-qn-active" aria-pressed={tool === 'search'}
             onClick={() => useDock.getState().toggleTool('search')}>{t('搜内容')}</button>
         </div>
