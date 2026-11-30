@@ -32,7 +32,7 @@ export function AboutSection() {
 
       <div className="mt-3 space-y-2.5">
         <InfoBlock title={t('第三方声明')}>
-          {t('QingCode Next 是第三方客户端，与 OpenAI、Anthropic 无隶属关系；所有用量计入用户自己的账号。 应用只驱动用户自己已安装、已登录的官方 Agent，不提供登录流程、不保存凭据。')}
+          {t('QingCode Next 是独立的第三方客户端，与 OpenAI 和 Anthropic 无隶属关系。应用驱动用户自行安装的官方 Agent，认证由官方程序处理，用量计入用户自己的账号。')}
         </InfoBlock>
         <InfoBlock title={t('开源组件')}>
           {t('使用 React、Electron、Radix Primitives、Tailwind CSS、lucide-react、zustand 等开源组件； 各组件的许可证清单将在发版前整理补充。')}

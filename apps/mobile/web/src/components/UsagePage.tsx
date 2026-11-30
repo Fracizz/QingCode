@@ -36,6 +36,7 @@ import { displayTargetState, gatewayAvailable, targetStateLabel, targetStateTone
 import type { AgentKind, Target } from '../types'
 import { registerBackHandler } from '../workspace'
 import { PullToRefresh } from './PullToRefresh'
+import { ResetCreditsSummary } from './RateLimitView'
 import { AgentTag, Button, Empty, Header, Loading, Note, StatusDot } from './ui'
 
 type QuotaAgent = 'codex' | 'claude'
@@ -149,7 +150,7 @@ export function UsageHome() {
   // 详情是标签页内的二级视图，系统返回键先回到主机列表。
   useEffect(() => selected ? registerBackHandler(() => setSelectedId(null)) : undefined, [selected])
 
-  if (selected) return <UsageDetail target={selected} onBack={() => setSelectedId(null)} />
+  if (selected) return <UsageDetail key={JSON.stringify([activeId, selected.id])} target={selected} onBack={() => setSelectedId(null)} />
 
   return (
     <PullToRefresh className="qn-body qn-scroll qn-workspace qn-workspace-home" label={pageName('usage')}
@@ -239,10 +240,10 @@ function UsageDetail({ target, onBack }: { target: Target; onBack: () => void })
     void debounced(`auto:${target.id}:${codexOpened}:${claudeOpened}`, async () => { await readQuota(target.id, false, true) })
   }, [available, codexOpened, claudeOpened, target.id])
 
-  const refresh = () => debounced(`pull:${target.id}`, async () => {
+  const refresh = () => debounced(JSON.stringify(['manual', useApp.getState().activeId, target.id]), async () => {
     setClaudeFailed(false)
     const app = useApp.getState()
-    // 用户下拉刷新才打开尚未运行的 Codex。
+    // 用户点击读取或下拉刷新时，才打开尚未运行的 Codex。
     if (codexEnabled && !codexOpened) await app.ensureOpen(target.id, 'codex')
     if (useApp.getState().activeId !== app.activeId) return
     setClaudeFailed(await readQuota(target.id, true, true))
@@ -263,7 +264,7 @@ function UsageDetail({ target, onBack }: { target: Target; onBack: () => void })
         {agents.length === 0 && <Empty>{t('未启用 Agent')}</Empty>}
         {codexEnabled && (
           <UsageCard agent="codex">
-            <CodexQuotaSection targetId={target.id} available={available} opened={codexOpened} />
+            <CodexQuotaSection targetId={target.id} available={available} opened={codexOpened} onRead={refresh} />
             <CodexUsageSection targetId={target.id} opened={codexOpened} />
             <CodexAccountSection targetId={target.id} />
           </UsageCard>
@@ -331,7 +332,9 @@ function QuotaWindow({ label, window, now }: { label: string; window: RateLimitW
   )
 }
 
-function CodexQuotaSection({ targetId, available, opened }: { targetId: string; available: boolean; opened: boolean }) {
+function CodexQuotaSection({ targetId, available, opened, onRead }: {
+  targetId: string; available: boolean; opened: boolean; onRead: () => Promise<void>
+}) {
   const entry = useApp((s) => s.rateLimits[targetId])
   const snapshot = useApp((s) => displayedQuota(s, targetId, 'codex'))
   const cached = useApp((s) => cachedQuotaReading(s, targetId, 'codex'))
@@ -353,7 +356,7 @@ function CodexQuotaSection({ targetId, available, opened }: { targetId: string; 
         <div className="qn-usage-empty">
           <p className="min-w-0">{loading ? t('正在读取额度…') : opened ? t('暂无额度数据') : t('Codex 尚未打开，点击读取额度')}</p>
           {!opened && !loading && (
-            <Button className="ms-auto px-3 py-1.5 text-sm" disabled={!available} onClick={() => void useApp.getState().ensureOpen(targetId, 'codex')}>
+            <Button className="ms-auto px-3 py-1.5 text-sm" disabled={!available} onClick={() => void onRead()}>
               {t('读取额度')}
             </Button>
           )}
@@ -367,6 +370,7 @@ function CodexQuotaSection({ targetId, available, opened }: { targetId: string; 
       {!cached && entry?.updatedAt != null && <p className="qn-usage-note">{t('最后更新：{time}', {
         time: new Date(entry.updatedAt).toLocaleString(getLocale() === 'en' ? 'en-US' : 'zh-CN'),
       })}</p>}
+      <ResetCreditsSummary targetId={targetId} available={available} now={now} />
     </UsageSection>
   )
 }

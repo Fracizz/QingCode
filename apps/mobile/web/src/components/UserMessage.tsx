@@ -155,8 +155,8 @@ export function UserMessage({ item, onQuote, onResend, resendNote, continueActio
             </Button>
           )}
           {continueAction && (
-            <Button variant="ghost" className="qn-icon-button qn-user-action" aria-label={t('继续')} {...continueAction}>
-              <Play size={15} aria-hidden />
+            <Button className="qn-turn-continue" {...continueAction}>
+              <Play size={14} aria-hidden />{t('继续')}
             </Button>
           )}
         </div>

@@ -51,8 +51,8 @@
 
 ### 3.2 认证归属
 
-- **认证永远发生在官方程序里，由用户本人完成**：Codex 用 `codex login`（或 app-server 官方 `account/login/start` 由用户在官方页面完成——仅限非商业/自用分发，见 §3.3）；Claude 用 `claude` 内的 `/login`（或用户自行配置 API key / Bedrock / Vertex / Foundry）。
-- QingCode 只做两件事：**检测**是否已登录（Codex `account/read`；Claude 以 SDK 初始化结果/报错判定），以及**提示**用户去终端运行官方登录命令。不在 QingCode 内输入、展示、保存任何 Agent 凭据。
+- **认证由目标机上的官方程序完成**。Codex 用 `codex login`，或通过 app-server 的 `account/login/start` 在官方页面完成自用登录，见 §3.3。Claude 使用用户在 QingCode 服务的环境中配置的 `ANTHROPIC_API_KEY`。
+- Claude 桥只检查变量是否非空，并通过官方 Agent SDK 的 `accountInfo()` 检查实际使用的认证来源。输入队列在检查通过前保持为空。QingCode 界面不接收凭据，服务不保存或记录凭据。
 - 进程环境：原样继承用户环境即可；**不得注入**用户未配置的凭据变量（`ANTHROPIC_API_KEY`、`OPENAI_API_KEY`、`CODEX_API_KEY`、`CLAUDE_CODE_OAUTH_TOKEN`、`ANTHROPIC_BASE_URL` 等），也不得把一个目标的环境变量带到另一个目标。
 - 多账号只支持官方方式：用户自行设置 `CODEX_HOME` / `CLAUDE_CONFIG_DIR`（不要改 `HOME`，否则钥匙串路径失效）。QingCode 可以让用户为某目标指定这两个变量，但**不提供自动切换/轮换**（R6）。
 
@@ -64,11 +64,7 @@
 | 对外发布（开源下载） | 可，但官方建议迁移 SIWC | **需先获 Anthropic 确认** | 可 |
 | 商业产品 / 托管服务 / 帮他人使用 | **不允许**，须走 SIWC 伙伴计划 | **不允许**（"unless previously approved"） | 可（每个终端用户用自己的 key） |
 
-Claude 订阅登录的灰区说明：Anthropic 允许"end user signing in to the unmodified Claude Code binary with their own Claude subscription"，但 Agent SDK 文档写明"Unless previously approved, Anthropic does not allow third party developers to offer claude.ai login or rate limits for their products, including agents built on the Claude Agent SDK"。我们当前（mvp §11）用 Agent SDK 驱动用户已登录的 `claude`，属于该灰区。要求：
-
-1. 现阶段仅限**用户本人**在**自己的机器/自己的服务器**上使用自己的账号；手机网关只服务同一用户的设备（配对 token 不可转给他人）。
-2. 设置中提供并推荐"使用 API key / Bedrock / Vertex / Foundry"路径（由用户在 `claude` 自身配置，QingCode 不保存）。
-3. 对外发布或商业化前，必须取得 Anthropic 书面确认，否则 Claude 默认只开放 API key 路径。此条为发版闸门。
+从 0.0.4 起，QingCode 的 Claude 对话使用 API key 路径。官方 CLI 仍由用户安装、认证和管理。手机网关只服务同一用户的设备。公开分发若要支持 Claude 订阅登录，须先取得 Anthropic 书面确认。依据见 [Claude Code 认证优先级](https://code.claude.com/docs/en/authentication#authentication-precedence)和 [Agent SDK 说明](https://code.claude.com/docs/en/agent-sdk/overview)。
 
 ## 4. 用量、限额与并发
 
@@ -87,18 +83,12 @@ Claude 订阅登录的灰区说明：Anthropic 允许"end user signing in to the
 - Claude 通过公开的 [`toolConfig.askUserQuestion.previewFormat`](https://code.claude.com/docs/en/agent-sdk/user-input#option-previews-typescript) 请求 Markdown 选项预览。当前会话 MCP 调用 [`reconnectMcpServer`、`toggleMcpServer`](https://code.claude.com/docs/en/agent-sdk/typescript#query) 由用户显式发起；任务归属及进度读 SDK 任务事件。
 - pi 透过官方 RPC 显示扩展通知、重试和已运行会话的 `get_session_stats` 累计读数。压缩说明通过 `compact.customInstructions` 发送。MCP 登录仍由目标机的 pi 处理。参见 [pi RPC](https://github.com/earendil-works/pi/blob/v1.6.1/packages/coding-agent/docs/rpc-commands.md)。
 
-- 额度只读官方接口：Codex `account/rateLimits/read` + `account/rateLimits/updated`。Claude 默认使用 SDK 的 `rate_limit_event`：新版 CLI 每轮在该事件的 `unifiedWindows.five_hour/seven_day` 带利用率（SDK 公开类型尚未声明，缺失时退回顶层 `utilization`），按 5 小时和每周窗口显示；费用使用 `result.total_cost_usd`（标注"估算"）。个人自用可以主动配置官方 CLI 的 [`statusLine`](https://code.claude.com/docs/en/statusline#rate-limit-usage) 转发两个订阅窗口；对外分发仍遵守 §3.3。不抓取网页、不调用私有用量接口。
+- 额度只读官方接口：Codex `account/rateLimits/read` + `account/rateLimits/updated`。Claude 显示 API key 会话的 SDK `rate_limit_event` 以及 `result.total_cost_usd` 费用估算。QingCode 在 API key 模式下拒绝接收 CLI 转发的订阅额度。
 - 账号总用量只读 Codex `account/usage/read`（不带 `threadId`，取 `summary` 与 `dailyUsageBuckets`）。该方法见 [Codex 0.172.0 官方 app-server 协议](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/app-server-protocol/src/protocol/common.rs#L1423-L1437)及其 `generate-ts` 稳定面生成物（`vendor/codex-protocol/ts/v2/GetAccountTokenUsage*.ts`），不需要 `experimentalApi`。截至 2026-11-27，官方 app-server README 未单列此方法（`account/rateLimits/read` 同样未单列），依据为官方生成的 schema。只在 Codex 会话已打开且用户打开额度详情或点刷新时读取，同一目标 60 秒内最多一次，不为此启动 Agent（R9）。Claude、pi 没有对应的官方接口，不提供总用量。
 - Codex `account/rateLimitResetCredit/consume`、`account/sendAddCreditsNudgeEmail` 等有副作用的账户方法：只能由用户显式点击触发，带确认框，禁止自动调用。
 - 自动读取额度和账号总用量须满足界面可见，且同一目标的该 Agent 有运行中的轮次、运行中的后台任务，或最近 10 分钟内有上述活动结束。同一客户端对同一目标和 Agent 的自动额度查询间隔至少 60 秒。daemon 在接入时同步活动状态，并在轮次和后台任务变化时更新。打开历史、切换目标和回放旧事件不延长活动时间。空闲时沿用缓存并接收推送。用户手动刷新、重置卡兑换后补读，以及用户恢复操作时确认已到重置时间的限额，可按需读取。Claude 主动读取只查目标机缓存，pi 没有账号额度接口。禁止为"保持在线""预热"发送空 turn 或心跳 prompt。实施与验收见 [T44](tasks/T44-idle-quota.md)。
 - 触发限额（`usage_limit` / `rateLimitReachedType` 非空 / Claude 限额错误）时：**停止**、清晰告知重置时间；禁止自动重试风暴、禁止换号续跑。重试最多 1 次且需退避（≥ 官方给出的重置/`retry-after`）。
 - 并发：同一目标同一 Agent 的并发 turn 数由用户操作产生，不做后台批量派发；任何"批量/定时自动发 prompt"功能都必须用户显式开启，并在 UI 标注会消耗其额度。注意 Anthropic："Advertised usage limits… assume ordinary, individual usage"。
-
-### Claude CLI 状态栏（个人自用）
-
-在运行 Claude CLI 的同一台目标机上，将官方状态栏传给脚本的 stdin JSON 交给 `node "/目标机上的/qn-server.cjs" claude-statusline`。自定义 daemon 目录加 `--state-dir <目录>`。已有状态栏时，在自己的脚本内将同一份 JSON 分别传给原脚本和此命令。
-
-命令只通过已有本机 IPC 发送 5 小时和每周窗口的百分比、重置时间及配置目录。daemon 按配置目录隔离，每 15 秒最多推送一次有变化的读数，保留期间最新值，窗口过期后移除。互动终端执行正常请求后才可能有读数；SDK 的限额事件仍可独立使用。QingCode 不自动安装状态栏或启动 Claude 来刷新额度。
 
 ## 5. 品牌与界面文案
 
@@ -146,7 +136,7 @@ Claude 订阅登录的灰区说明：Anthropic 允许"end user signing in to the
 | 额度来源 `account/rateLimits/read`、`rate_limit_event` | 合规 |
 | 桌面和手机的 Codex 总用量来源 `account/usage/read`（稳定面，用户打开详情时读取，60 秒节流） | 合规 |
 | 界面无 "Claude Code" 品牌字样 | 合规 |
-| Claude 走订阅登录 + Agent SDK | **灰区**，按 §3.3 闸门处理 |
+| Claude 使用 Agent SDK 和目标机官方 CLI 的 API key 路径 | 见 §3.3 |
 | 手机网关可被他人配对使用 | 需在配对流程与文案中限定为本人设备（R6） |
 
 ## 10. 官方依据

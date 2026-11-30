@@ -181,7 +181,7 @@ describe('手机目标额度展示', () => {
     }
   })
 
-  it('Codex 详情展示账号总用量，模型弹层默认不展示', () => {
+  it('对话额度详情展示 Codex 账号总用量', () => {
     state.sessions['codex:local'] = { opened: true }
     state.rateLimits.local = {
       snapshot: null, account: null, updatedAt: null, loading: false, error: null,
@@ -197,7 +197,6 @@ describe('手机目标额度展示', () => {
     expect(html).toContain('452K tokens')
     expect(html).toContain('5 天（最长 23 天）')
     expect(html).toContain('近 2 天每日用量：11-26 100K, 11-27 20K')
-    expect(renderToStaticMarkup(<AgentQuota targetId="local" agent="codex" />)).not.toContain('总用量')
   })
 
   it('Codex 会话打开后才读取总用量，刷新按钮同时刷新', async () => {

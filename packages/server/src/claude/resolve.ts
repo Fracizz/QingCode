@@ -112,6 +112,6 @@ export function resolveClaudeExecutable(
   }
   throw new AgentHostError(
     'agent_unavailable',
-    `未找到 claude${explicit ? ` (${explicit})` : ''}；请在目标机安装并登录 Claude Code，或用 claudePath 指定可执行文件`,
+    `未找到 claude${explicit ? ` (${explicit})` : ''}；请在目标机安装官方 Claude CLI，或用 claudePath 指定可执行文件`,
   )
 }

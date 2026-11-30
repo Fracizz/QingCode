@@ -2,6 +2,11 @@
 // 对应 packages/server、packages/protocol 与桌面 backend / main / preload / shared 发出的提示，由展示端用 translateMessage 翻译。
 // 模板按整句匹配、固定文字长的优先：固定部分太短的句子按实际取值登记整句；嵌套组合另登记更长的组合模板。
 export default {
+  '请在运行 QingCode 服务的目标机配置 ANTHROPIC_API_KEY，再重启服务后使用 Claude':
+    'To use Claude, set ANTHROPIC_API_KEY on the target machine running the QingCode service, then restart the service.',
+  'Claude 未使用 ANTHROPIC_API_KEY 认证，请在目标机检查官方 CLI 的认证配置':
+    'Claude did not authenticate with ANTHROPIC_API_KEY. Check the official CLI authentication settings on the target machine.',
+  'QingCode 不接收 Claude 订阅额度': 'QingCode does not receive Claude subscription limits',
   // 通用参数校验
   '参数无效': 'Invalid parameters',
   '连接参数无效': 'Invalid connection parameters',
@@ -413,8 +418,8 @@ export default {
   '最轻量，适合快速、简单任务': 'Lightest, for quick and simple tasks',
   '100 万 token 上下文': '1M token context',
   '规划用 Opus、执行用 Sonnet': 'Opus for planning, Sonnet for execution',
-  '未找到 claude{path}；请在目标机安装并登录 Claude Code，或用 claudePath 指定可执行文件':
-    'claude not found{path}. Install and sign in to Claude Code on the target, or set the executable with claudePath',
+  '未找到 claude{path}；请在目标机安装官方 Claude CLI，或用 claudePath 指定可执行文件':
+    'claude not found{path}. Install the official Claude CLI on the target, or set the executable with claudePath',
   'Claude 历史读取 worker 未返回结果': 'The Claude history worker returned no result',
   '图片超过 {size} MiB 上限': 'The image exceeds the {size} MiB limit',
   '不支持的图片类型 {type}，仅支持 png/jpeg/gif/webp':

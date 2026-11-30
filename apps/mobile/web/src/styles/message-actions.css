@@ -96,7 +96,7 @@
   max-width: 440px;
 }
 
-/* 模型弹层的正文独立滚动，页脚不覆盖额度卡片。 */
+/* 模型弹层的正文独立滚动，避免固定页脚遮住选项。 */
 .qn-dialog[data-placement="bottom"] > .qn-dialog-panel:has(> .qn-model-sheet-body) {
   display: flex;
   flex-direction: column;

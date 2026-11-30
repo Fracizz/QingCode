@@ -13,6 +13,7 @@ import { AsyncQueue, ClaudeBridge, type ClaudeBridgeOptions, type ClaudeDeps, ty
 import type { Json } from '../agentV2'
 
 class FakeQuery implements QueryLike {
+  accountInfo?: QueryLike['accountInfo']
   mcpServerStatus?: QueryLike['mcpServerStatus']
   readonly messages = new AsyncQueue<unknown>()
   readonly permissionChanges: PermissionMode[] = []
@@ -135,6 +136,8 @@ interface Harness {
 
 function harness(options: {
   failResolve?: boolean
+  requireApiKey?: true
+  accountInfo?: QueryLike['accountInfo']
   listSessions?: ClaudeDeps['listSessions']
   getSessionMessages?: ClaudeDeps['getSessionMessages']
   forkSession?: ClaudeDeps['forkSession']
@@ -156,6 +159,7 @@ function harness(options: {
   const deps: ClaudeDeps = {
     query: (params) => {
       const query = new FakeQuery(params.prompt, params.options)
+      query.accountInfo = options.accountInfo
       queries.push(query)
       return query
     },
@@ -173,6 +177,7 @@ function harness(options: {
   }
   const bridge = new ClaudeBridge(hub, '0.0.1', {
     deps,
+    requireApiKey: options.requireApiKey,
     sessionReader: options.sessionReader,
     stateDir: options.stateDir,
     resolve: (claudePath) => {
@@ -228,6 +233,40 @@ function note(h: Harness, method: string): Json {
 }
 
 describe('ClaudeBridge 端到端（假 query 工厂）', () => {
+  it('没有 API key 时不打开桥，CLI 采用订阅认证时在交付用户输入前关闭会话', async () => {
+    const accountInfo = vi.fn<NonNullable<QueryLike['accountInfo']>>()
+      .mockResolvedValueOnce({ apiProvider: 'firstParty', apiKeySource: 'none', tokenSource: 'claude.ai' })
+      .mockResolvedValueOnce({ apiProvider: 'firstParty', apiKeySource: 'ANTHROPIC_API_KEY' })
+    const h = harness({ requireApiKey: true, accountInfo })
+    vi.stubEnv('ANTHROPIC_API_KEY', undefined)
+    vi.stubEnv('ANTHROPIC_AUTH_TOKEN', undefined)
+    try {
+      await expect(h.bridge.open()).rejects.toThrow('配置 ANTHROPIC_API_KEY')
+      expect(h.queries).toHaveLength(0)
+
+      vi.stubEnv('ANTHROPIC_API_KEY', 'test-only-key')
+      vi.stubEnv('ANTHROPIC_AUTH_TOKEN', 'test-only-token')
+      await expect(h.bridge.open()).rejects.toThrow('未使用 ANTHROPIC_API_KEY')
+      vi.stubEnv('ANTHROPIC_AUTH_TOKEN', undefined)
+      await h.bridge.open()
+
+      const params = { threadId: 'old-1', input: [{ type: 'text', text: '测试输入' }] }
+      request(h, 'subscription', 'turn/start', params)
+      expect((await response(h, 'subscription')).error).toMatchObject({ message: expect.stringContaining('未使用 ANTHROPIC_API_KEY') })
+      expect(h.queries[0]?.closed).toBe(true)
+      expect(await (h.queries[0]?.prompt as AsyncIterable<SDKUserMessage>)[Symbol.asyncIterator]().next()).toMatchObject({ done: true })
+      expect(hasNote(h, 'turn/started')).toBe(false)
+
+      request(h, 'api-key', 'turn/start', params)
+      expect((await response(h, 'api-key')).result).toHaveProperty('turn')
+      expect(await (h.queries[1]?.prompt as AsyncIterable<SDKUserMessage>)[Symbol.asyncIterator]().next()).toMatchObject({ done: false })
+      expect(() => h.bridge.ingestStatusLine('/work', {})).toThrow('Claude 订阅额度')
+    } finally {
+      h.bridge.shutdown()
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('只在成功结果之后转发一条属于同一会话的提示词建议', async () => {
     const h = harness()
     const threadId = 'old-1'

@@ -32,6 +32,7 @@
 | 能力 | Claude | Codex | pi | 说明 |
 |---|---|---|---|---|
 | 新建、恢复、列表、历史分页 | ✓ | ✓ | ✓ | |
+| 认证 | API key | 官方 CLI | 官方 CLI | Claude 在目标机的 QingCode 服务环境配置 `ANTHROPIC_API_KEY`，由官方 CLI 验证并使用 |
 | 复制对话存储路径 | — | ✓ | ✓ | 按 `thread/read` 返回的原始路径复制，包含会话文件名。临时会话和缺少路径的会话无可复制路径。Claude SDK 的会话元数据不含存储路径 |
 | 模型速度档位 | — | ✓ | — | 读取每个模型的 `serviceTiers`，发送所选档位 ID |
 | 归档 / 恢复 | ✓ | ✓ | ✓ | Claude、pi 由 daemon 记录 |

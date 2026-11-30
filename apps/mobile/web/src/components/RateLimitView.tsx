@@ -40,7 +40,6 @@ function ClaudeQuotaDetails({ targetId, snapshot, available, label }: {
   targetId: string
   snapshot?: ClaudeRateLimitSnapshot
   available: boolean
-  /** 嵌在模型弹层时把「额度」标题与刷新按钮并成一行，省出高度，避免被吸底区遮住。 */
   label?: string
 }) {
   const refreshQuota = useApp((s) => s.refreshClaudeRateLimits)
@@ -158,7 +157,7 @@ export function TargetRateLimits({ targetId, targetName, available }: {
   )
 }
 
-/** 对话里模型弹层下方的额度区：只看当前目标、当前 Agent，比在连接页单独开入口更贴近使用场景。 */
+/** 对话的 /status 命令展示当前目标和 Agent 的账号额度。 */
 export function AgentQuota({ targetId, agent, showUsage }: { targetId: string; agent: string; showUsage?: boolean }) {
   const opened = useApp((s) => s.sessions[sessionKey(targetId, 'codex')]?.opened === true)
   const claudeAvailable = useApp((s) => s.eventsConnected && s.sessions[sessionKey(targetId, 'claude')]?.opened === true)
@@ -204,7 +203,6 @@ export function RateLimitDetails({ targetId, available, showUsage, label }: {
   targetId: string
   available: boolean
   showUsage?: boolean
-  /** 嵌在模型弹层时显示「额度」小标题，与刷新按钮同一行。 */
   label?: string
 }) {
   const entry = useApp((s) => s.rateLimits[targetId])
@@ -286,7 +284,7 @@ export function RateLimitDetails({ targetId, available, showUsage, label }: {
 }
 
 /** Codex 额度重置卡：查看与使用。使用必须经确认框，不做任何自动兑换。 */
-function ResetCreditsSummary({ targetId, available, now }: { targetId: string; available: boolean; now: number }) {
+export function ResetCreditsSummary({ targetId, available, now }: { targetId: string; available: boolean; now: number }) {
   const entry = useApp((s) => s.rateLimits[targetId])
   const ready = useApp((s) => s.eventsConnected && s.sessions[sessionKey(targetId, 'codex')]?.opened === true)
   const consume = useApp((s) => s.consumeResetCredit)
