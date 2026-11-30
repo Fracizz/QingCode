@@ -1,12 +1,12 @@
 // qingcode/* 扩展请求：后台任务、原生斜杠命令与文件回滚。入口按 AGENT_CAPABILITIES 决定是否提供。
 
 import { t } from '../../protocol/src/i18n'
-import type { AgentKind } from '../../protocol/src/messages'
+import type { AgentKind, BackgroundTask } from '../../protocol/src/messages'
 import type { CodexRpcLike } from './api'
 import { chatCommandsForAgent } from './chatCommands'
 import type { ListMcpServerStatusResponse } from './codex-types'
 
-export type BackgroundTaskView = { id: string; type: string; description: string }
+export type BackgroundTaskView = BackgroundTask
 
 export type SlashCommandView = { name: string; description: string; argumentHint?: string }
 

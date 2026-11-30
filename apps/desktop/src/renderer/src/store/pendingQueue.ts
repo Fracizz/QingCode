@@ -1,8 +1,8 @@
 import { AGENT_CAPABILITIES, type UserInput } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
 
-/** 排队消息可以在主区或侧边开始空白对话，也可以继承上下文继续。 */
-export type PendingThreadMode = 'start' | 'continue' | 'side' | 'side-continue'
+/** 排队消息可以在主区开始新对话，或在主区和侧边打开分支。 */
+export type PendingThreadMode = 'start' | 'continue' | 'side-continue'
 
 export const canContinueQueued = (agent: AgentKind) => AGENT_CAPABILITIES[agent].fork
 export const isPendingBranch = (mode: PendingThreadMode) => mode === 'continue' || mode === 'side-continue'

@@ -1,5 +1,5 @@
 // 手机端状态纯逻辑：未知 JSON 的归一化、事件折叠、注释拼接。无 DOM / 网络依赖。
-import { ELICITATION_METHOD, approvalResponse, isTargetState, threadActivityFromStatus, type ApprovalDecision, type ApprovalView, type TargetListState, type ThreadActivity, type UserInput, getLocale, t, translateMessage } from '@qn/codex-client'
+import { ELICITATION_METHOD, approvalResponse, describeCodexHistoryError, isTargetState, threadActivityFromStatus, type ApprovalDecision, type ApprovalView, type TargetListState, type ThreadActivity, type UserInput, getLocale, t, translateMessage } from '@qn/codex-client'
 import { isValidHost, normalizeFingerprint, parsePort } from './link'
 import type { AgentKind, Connection, Project, SshAuth, Target, TargetState, TargetStateEvent } from './types'
 
@@ -292,10 +292,10 @@ export function makeId(): string {
 }
 
 export function friendlyError(err: unknown, fallback: string): string {
-  if (typeof err === 'string' && err.trim()) return err.trim()
+  if (typeof err === 'string' && err.trim()) return describeCodexHistoryError(err.trim())
   if (isRecord(err)) {
     const message = text(err.message) || text(err.error)
-    if (message) return message
+    if (message) return describeCodexHistoryError(message)
   }
   return fallback
 }

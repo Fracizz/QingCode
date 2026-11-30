@@ -5,7 +5,7 @@
 import { randomUUID } from 'node:crypto'
 import type { McpServerStatus, Options, PermissionMode, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import type { ThreadStatus } from '../../../../vendor/codex-protocol/ts/v2/ThreadStatus'
-import { AGENT_CAPABILITIES, classifyJsonRpc, PROMPT_SUGGESTION_METHOD, type JsonRpcId } from '@qn/protocol'
+import { AGENT_CAPABILITIES, classifyJsonRpc, PROMPT_SUGGESTION_METHOD, type BackgroundTask, type BackgroundTaskSnapshot, type JsonRpcId } from '@qn/protocol'
 import {
   AgentHostError,
   agentConfigEnv,
@@ -24,7 +24,7 @@ import { nativeAgentCwd } from '../workspace/paths'
 import { ContextWindowStore, resultModelWindow } from './contextWindows'
 import { ModelCache } from '../agentModelCache'
 import { parseClaudeSteer, sessionInfoToMeta, sessionMessagesToThread, type ClaudeSteerHistory } from './history'
-import { backgroundTaskList, rewindResponse, slashCommandList, type BackgroundTask, type RewindResponse } from './controls'
+import { backgroundTaskList, rewindResponse, slashCommandList, type RewindResponse } from './controls'
 import { HistoryPageCache } from '../historyPages'
 import { AgentRpcError, SCHEDULE_THREAD_BUSY, SCHEDULE_THREAD_BUSY_MESSAGE } from '../agentRpcError'
 import { emptyMapState, finishPendingItems, mapSdkMessage, nextTurnState } from './items'
@@ -283,6 +283,16 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       for (const session of scope.sessions.values()) count += session.backgroundTasks.length
     }
     return count
+  }
+
+  backgroundTaskSnapshot(): BackgroundTaskSnapshot {
+    const threads: BackgroundTaskSnapshot['params']['threads'] = []
+    for (const scope of this.scopes.values()) {
+      for (const session of scope.sessions.values()) {
+        if (session.backgroundTasks.length) threads.push({ threadId: session.meta.id, tasks: session.backgroundTasks })
+      }
+    }
+    return { method: 'qingcode/backgroundTasks/snapshot', params: { threads } }
   }
 
   protected agentStatus(): { running: boolean; pid?: number } {

@@ -132,7 +132,7 @@ describe('排队消息操作', () => {
     expect(useCodex.getState().currentThreadId).toBe('new-thread')
   })
 
-  it.each(['start', 'continue', 'side', 'side-continue'] as const)('排队消息移到新会话（%s）沿用原会话的模型与推理强度', async (mode) => {
+  it.each(['start', 'continue', 'side-continue'] as const)('排队消息移到新会话（%s）沿用原会话的模型与推理强度', async (mode) => {
     const chosen = { model: 'gpt-own', effort: 'high', fast: false }
     useModels.setState({ prefs: { codex: { model: 'gpt-default', effort: 'low', fast: false } }, threadPrefs: {} })
     useModels.getState().rememberThreadPrefs(targetId, 'codex', threadId, chosen)
@@ -143,7 +143,7 @@ describe('排队消息操作', () => {
     })) }))
     await useCodex.getState().send('另起', chat)
     expect(await useCodex.getState().sendPendingInNewThread(chat, pending()[0]!.id, mode)).toBe(true)
-    const created = mode === 'start' || mode === 'side' ? 'new-thread' : 'forked-thread'
+    const created = mode === 'start' ? 'new-thread' : 'forked-thread'
     expect(prefsFor(useModels.getState(), targetId, 'codex', created)).toMatchObject(chosen)
   })
 

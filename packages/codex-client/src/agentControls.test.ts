@@ -8,6 +8,7 @@ import {
   applyBackgroundTaskList, applyNotification, emptyState, failActiveThreads, loadThread, type ConversationState,
 } from './conversation'
 import type { ServerNotification } from './codex-types'
+import { sessionDisplayStatus, sessionStatus } from './threadStatus'
 
 const task = { id: 'build', type: 'local_bash', description: '构建' }
 const notify = (state: ConversationState, method: string, params: unknown) =>
@@ -58,6 +59,24 @@ describe('后台任务', () => {
     // 只有后台任务的空闲会话不应显示为失败。
     expect(failed.status).toBe('idle')
     expect(notify(state, 'thread/closed', { threadId: 't' }).threads.t?.backgroundTasks).toBeUndefined()
+  })
+
+  it('重新接入时同步后台任务，任务结束后恢复原有结果和未读状态', () => {
+    const snapshot = (state: ConversationState, threads: unknown[]) =>
+      notify(state, 'qingcode/backgroundTasks/snapshot', { threads })
+    const finished = notify(emptyState(), 'turn/completed', { threadId: 't', turn: { id: 'turn', status: 'completed', items: [] } })
+    const running = snapshot(finished, [{ threadId: 't', tasks: [task] }, { threadId: 'other', tasks: [task] }])
+    const view = running.threads.t!
+    expect(sessionDisplayStatus(view, undefined, true)).toBe('running')
+    expect(sessionStatus(view)).toBe('completed')
+    expect(view.status).toBe('idle')
+    expect(view.activeTurnId).toBeNull()
+    expect(sessionDisplayStatus({ ...view, activity: 'pending' })).toBe('pending')
+    expect(sessionDisplayStatus({ ...view, activity: 'input' })).toBe('input')
+    expect(sessionDisplayStatus(running.threads.other)).toBe('running')
+    expect(sessionDisplayStatus(running.threads.other, 'pending')).toBe('pending')
+    expect(sessionDisplayStatus(updated(running, []).threads.t, undefined, true)).toBe('unread')
+    expect(sessionDisplayStatus(snapshot(running, []).threads.t)).toBe('completed')
   })
 
   it('列表回包比期间收到的通知旧时丢弃', () => {

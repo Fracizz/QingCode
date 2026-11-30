@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronUp, Copy, Ellipsis, EyeOff, FolderPlus, ListChecks, Pencil, Pin, PinOff, ShieldCheck, ShieldOff, SquarePen, Unplug, Wifi, X } from 'lucide-react'
-import { sessionStatus, t } from '@qn/codex-client'
+import { sessionDisplayStatus, t } from '@qn/codex-client'
 import { useShallow } from 'zustand/react/shallow'
 import { ManageThreadsDialog } from '../../features/thread-management/ManageThreadsDialog'
 import { useSettings } from '../../features/settings/settingsStore'
@@ -165,7 +165,7 @@ function ProjectBranch({ project, target, index, sort, showCollapsedRunningDot =
   const rawThreads = list?.threads ?? noThreads
   const defaultThreads = useMemo(() => applyThreadPrefs(rawThreads, prefs, project.id), [rawThreads, prefs, project.id])
   const showRunningDot = useCodex(({ sessions }) => showCollapsedRunningDot && !expanded && targetState === 'ready' &&
-    defaultThreads.some((thread) => sessionStatus(sessions[sessionKey(targetId, thread.agent)]?.state.threads[thread.id], thread.activity) === 'running'),
+    defaultThreads.some((thread) => sessionDisplayStatus(sessions[sessionKey(targetId, thread.agent)]?.state.threads[thread.id], thread.activity) === 'running'),
   )
   const reveal = useUi((s) => {
     const request = s.threadListReveal

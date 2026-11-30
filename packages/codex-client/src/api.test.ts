@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   interruptTurn,
   listModels,
@@ -177,6 +177,32 @@ describe('codex api', () => {
     const earlier = await readThreadHistoryPage(rpc, 'long', result.earlier)
     expect(earlier).toEqual({ turns: [{ id: 'first' }, { id: 'older' }], earlier: null })
     expect(calls.at(-1)).toMatchObject({ params: { cursor: 'older' } })
+  })
+
+  it.each(['resume', 'read'] as const)('通过 %s 打开仍加载在 Codex 中的未保存对话', async (mode) => {
+    const thread = { id: 'fresh', status: { type: 'idle' }, turns: [] }
+    const request = vi.fn(async (method: string) => {
+      if (method === 'thread/resume') throw new CodexRpcError('no rollout found for thread id fresh', -32600)
+      if (method === 'thread/read') return { thread }
+      throw new CodexRpcError('thread fresh is not materialized yet; thread/turns/list is unavailable before first user message', -32600)
+    })
+    await expect(openThreadHistory({ request } as CodexRpcLike, thread.id, mode)).resolves.toEqual({ thread, earlier: null })
+    expect(request.mock.calls.map(([method]) => method)).toEqual(mode === 'resume'
+      ? ['thread/resume', 'thread/read', 'thread/turns/list']
+      : ['thread/read', 'thread/turns/list'])
+  })
+
+  it('恢复失败后即使旧历史可读，也不把旧对话当作已恢复', async () => {
+    const missing = new CodexRpcError('no rollout found for thread id history', -32600)
+    const thread = { id: 'history', status: { type: 'notLoaded' }, turns: [] }
+    const request = vi.fn(async (method: string) => {
+      if (method === 'thread/resume') throw missing
+      if (method === 'thread/read') return { thread }
+      return { data: [{ id: 'saved-turn' }], nextCursor: null }
+    })
+    const rpc = { request } as CodexRpcLike
+    await expect(openThreadHistory(rpc, thread.id, 'resume')).rejects.toBe(missing)
+    await expect(openThreadHistory(rpc, thread.id, 'read')).resolves.toMatchObject({ thread: { turns: [{ id: 'saved-turn' }] } })
   })
 
   it('单轮超出帧上限时按条目向前分页并继续早期轮次', async () => {

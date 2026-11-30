@@ -607,7 +607,7 @@ export function createCodexSending({ get, set }: CodexStore, {
       const token = threadNavigationToken()
       const cwd = currentThreads(state).find((thread) => thread.id === chat.threadId && thread.agent === chat.agent)?.cwd ||
         state.currentCwd
-      const sideKey = mode === 'side' || mode === 'side-continue'
+      const sideKey = mode === 'side-continue'
         ? JSON.stringify([chat.targetId, isMainChat(state, chat) ? state.currentCwd : cwd, chat.agent, chat.threadId])
         : null
       const previousSide = sideKey ? state.sideChats[sideKey] : undefined
@@ -640,10 +640,6 @@ export function createCodexSending({ get, set }: CodexStore, {
             const renamed = await setThreadName(session.rpc, thread.id, title).then(() => true, () => false)
             if (renamed) thread = { ...thread, name: title }
           }
-        } else if (mode === 'side') {
-          // 与侧边对话一致：临时会话，不进会话列表；pi 需目标服务支持无工具临时会话。
-          if (chat.agent === 'pi' && !session.openedConfig?.ephemeralNoTools) throw new Error(t('请升级目标服务以使用 Pi 无工具侧聊'))
-          ;({ thread } = await startThread(session.rpc, { ...(cwd ? { cwd } : {}), ephemeral: true }))
         } else {
           ;({ thread } = await startThread(session.rpc, cwd ? { cwd } : {}))
         }
@@ -669,16 +665,12 @@ export function createCodexSending({ get, set }: CodexStore, {
         }
         if (sideKey) {
           patchSide(sideKey, {
-            threadId, forked: branching ? true : undefined, open: true, expired: false, error: null,
-            // 空白侧聊重开时用首条消息回填输入框，分支不需要。
-            firstMessage: mode === 'side' ? pendingUser.text : '',
+            threadId, forked: true, open: true, expired: false, error: null, firstMessage: '',
           })
         } else if (token === threadNavigationToken() && isMainChat(get(), chat)) {
           set({ currentThreadId: threadId, error: null })
         }
-        if (branching || mode === 'start') {
-          set((state) => ({ access: inheritBranchAccess(state.access, chat, threadId, useSettings.getState().settings.general.globalAccessModes) }))
-        }
+        set((state) => ({ access: inheritBranchAccess(state.access, chat, threadId, useSettings.getState().settings.general.globalAccessModes) }))
         await startTurn(session, threadId, item.input, item.overrides, pendingUser)
         updatePending(chat, (list) => list.filter((entry) => entry.id !== id))
         return true

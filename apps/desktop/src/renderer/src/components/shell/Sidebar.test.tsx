@@ -2,7 +2,7 @@
 import { act, Profiler } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
-import { applyNotification, CodexRpc } from '@qn/codex-client'
+import { applyNotification, CodexRpc, type ServerNotification } from '@qn/codex-client'
 import { LOCAL_TARGET, type Project, type SshTarget } from '../../../../shared/backendApi'
 import { useSettings } from '../../features/settings/settingsStore'
 import { sessionKey } from '../../lib/agents'
@@ -769,7 +769,7 @@ it('从项目菜单进入批量管理后可多选，全选时跳过活动项并�
   }
 })
 
-it('用铃铛临时提前活动会话、项目和目标，再点恢复工作区顺序', async () => {
+it.each(['codex', 'claude', 'pi'] as const)('用铃铛临时提前活动会话、项目和目标，再点恢复工作区顺序（%s）', async (agent) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const layoutKey = 'qn-sidebar-workspace-layout'
   const collapsedKey = 'qn-sidebar-collapsed-targets'
@@ -789,7 +789,7 @@ it('用铃铛临时提前活动会话、项目和目标，再点恢复工作区�
   const projectList = { projects: [quiet, busy], loading: false, error: null }
   const activeThreadId = '10'
   const threads: ThreadSummary[] = Array.from({ length: 11 }, (_, index) => ({
-    id: String(index), title: `对话 ${index}`, preview: '', agent: 'codex', cwd: busy.path, updatedAt: 11 - index,
+    id: String(index), title: `对话 ${index}`, preview: '', agent, cwd: busy.path, updatedAt: 11 - index,
     activity: String(index) === activeThreadId ? 'pending' : 'idle',
   }))
   const key = JSON.stringify([remote.id, busy.path])
@@ -803,13 +803,13 @@ it('用铃铛临时提前活动会话、项目和目标，再点恢复工作区�
     treeByTarget: new Map([[remote.id, { projectId: null, collapsedIds: [quiet.id] }]]),
     load: vi.fn(async () => undefined),
   })
-  const agentKey = sessionKey(remote.id, 'codex')
-  const transport = new BackendCodexTransport(remote.id)
+  const agentKey = sessionKey(remote.id, agent)
+  const transport = new BackendCodexTransport(remote.id, agent)
   const rpc = new CodexRpc(transport)
   useCodex.setState({
     threadLists: { [key]: list }, refreshThreads: vi.fn(async () => undefined),
     sessions: { [agentKey]: {
-      key: agentKey, targetId: remote.id, agent: 'codex', transport, rpc,
+      key: agentKey, targetId: remote.id, agent, transport, rpc,
       state: { threads: { [activeThreadId]: {
         id: activeThreadId, activity: 'pending', status: 'running', activeTurnId: 'turn', pendingApprovals: [],
         items: [{ id: 'reply', kind: 'agent', text: '', streaming: true }],
@@ -822,22 +822,21 @@ it('用铃铛临时提前活动会话、项目和目标，再点恢复工作区�
   const root = createRoot(host)
   const noop = () => {}
   const render = vi.fn()
-  const append = () => act(() => useCodex.setState((state) => {
+  const notify = (note: ServerNotification) => act(() => useCodex.setState((state) => {
     const session = state.sessions[agentKey]!
-    const next = applyNotification(session.state, {
-      method: 'item/agentMessage/delta', params: { threadId: activeThreadId, turnId: 'turn', itemId: 'reply', delta: '正文增量' },
-    })
+    const next = applyNotification(session.state, note)
     return { sessions: { ...state.sessions, [agentKey]: { ...session, state: next } } }
   }))
+  const append = () => notify({
+    method: 'item/agentMessage/delta', params: { threadId: activeThreadId, turnId: 'turn', itemId: 'reply', delta: '正文增量' },
+  })
   const setLiveStatus = (type: 'active' | 'idle', activeFlags: ('waitingOnApproval' | 'waitingOnUserInput')[] = []) =>
-    act(() => useCodex.setState((state) => {
-      const session = state.sessions[agentKey]!
-      const next = applyNotification(session.state, {
-        method: 'thread/status/changed',
-        params: { threadId: activeThreadId, status: type === 'active' ? { type, activeFlags } : { type } },
-      })
-      return { sessions: { ...state.sessions, [agentKey]: { ...session, state: next } } }
-    }))
+    notify({ method: 'thread/status/changed',
+      params: { threadId: activeThreadId, status: type === 'active' ? { type, activeFlags } : { type } },
+    })
+  const updateBackground = (tasks: unknown[]) => notify({
+    method: 'qingcode/backgroundTasks/updated', params: { threadId: activeThreadId, tasks },
+  } as unknown as ServerNotification)
 
   try {
     await act(() => root.render(
@@ -874,8 +873,18 @@ it('用铃铛临时提前活动会话、项目和目标，再点恢复工作区�
     expect(render).not.toHaveBeenCalled()
 
     await setLiveStatus('active')
-    expect(host.querySelector('[aria-label="活动项目对话列表"] [role="img"][aria-label="运行中"]')).toBeTruthy()
+    const runningRow = () => host.querySelector('[aria-label="活动项目对话列表"] [role="img"][aria-label="运行中"]')
+    expect(runningRow()).toBeTruthy()
     expect(firstThread()).toBe(`对话 ${activeThreadId}`)
+    if (agent === 'claude') {
+      await updateBackground([{ id: 'build', type: 'local_bash', description: '构建' }])
+      await setLiveStatus('idle')
+      expect(runningRow()).toBeTruthy()
+      expect(firstThread()).toBe(`对话 ${activeThreadId}`)
+      await updateBackground([])
+      expect(runningRow()).toBeNull()
+      await setLiveStatus('active')
+    }
 
     await act(() => bell.click())
     expect(bell.getAttribute('aria-pressed')).toBe('false')

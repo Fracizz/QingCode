@@ -1340,6 +1340,29 @@ describe('手机网关 HTTPS 集成', () => {
     }
   })
 
+  it('快速打开尚无历史的 Codex 对话后，手机可使用原对话发送', async () => {
+    const { token } = await deviceStore.add({ name: '未保存对话测试手机', ip: '127.0.0.1', now })
+    const thread = { id: 'fresh-thread', status: { type: 'idle' }, turns: [] }
+    handleCodexRequest = ({ targetId, agent, msg }) => {
+      const { id, method } = msg as { id: string; method: string }
+      const reply = method === 'thread/read' ? { result: { thread } } : { error: {
+        code: -32600,
+        message: method === 'thread/resume' ? `no rollout found for thread id ${thread.id}`
+          : `thread ${thread.id} is not materialized yet; thread/turns/list is unavailable before first user message`,
+      } }
+      router.emit('codex.recv', { targetId, agent, seq: null, msg: { id, ...reply } })
+    }
+    try {
+      const response = await requestJson('/rpc', 'POST', {
+        method: 'mobile.history.open', params: { targetId: 'local', agent: 'codex', threadId: thread.id },
+      }, token)
+      expect(response.status).toBe(200)
+      expect(response.json()).toEqual({ resumed: true, thread, earlier: null })
+    } finally {
+      handleCodexRequest = undefined
+    }
+  })
+
   it('长历史只到发起设备，同名请求、桌面请求与审批互不干扰', async () => {
     const a = await deviceStore.add({ name: '本人手机', ip: '127.0.0.1', now })
     const b = await deviceStore.add({ name: '备用手机', ip: '127.0.0.1', now })
@@ -1433,22 +1456,27 @@ describe('手机网关 HTTPS 集成', () => {
     const first = openEventStream(a.token, accept(seen))
     const second = openEventStream(b.token, accept(other))
     const targetId = 'directed-replay'
+    const agent = 'claude'
     const delta = { method: 'item/agentMessage/delta', params: { threadId: 't', turnId: 'r', itemId: 'i', delta: 'test' } }
     const request = { id: 19, method: 'item/commandExecution/requestApproval', params: { threadId: 't' } }
+    const backgroundTaskSnapshot = { method: 'qingcode/backgroundTasks/snapshot', params: {
+      threads: [{ threadId: 't', tasks: [{ id: 'build', type: 'local_bash', description: '构建' }] }],
+    } }
+    const finished = { method: 'qingcode/backgroundTasks/updated', params: { threadId: 't', tasks: [] } }
     const cursors: number[] = []
     handleAgentReplay = (params) => {
       cursors.push(params.sinceSeq as number)
       if (params.sinceSeq === 2) {
-        router.emit('codex.recv', { targetId, seq: 5, msg: delta })
+        router.emit('codex.recv', { targetId, agent, seq: 5, msg: finished })
         return { events: [{ seq: 3, msg: delta }], lastSeq: 4, truncated: false,
-          next: { sinceSeq: 3, throughSeq: 4 }, accessModes: true }
+          next: { sinceSeq: 3, throughSeq: 4 }, accessModes: true, backgroundTaskSnapshot }
       }
       return { events: [{ seq: 4, msg: delta }, { seq: 1, msg: request }], lastSeq: 4, truncated: false, next: null, accessModes: true }
     }
     try {
       await Promise.all([first.ready, second.ready])
       const attached = await requestJson('/rpc', 'POST', { method: 'server.req', params: {
-        targetId, method: 'codex.attach', params: { sinceSeq: 2 },
+        targetId, method: 'codex.attach', params: { sinceSeq: 2, agent },
       } }, a.token)
       expect(attached.json()).toMatchObject({ lastSeq: 4, truncated: false, isolatedReplay: true, mobileAccessModes: true })
       router.emit('target.state', { id: targetId, state: 'ready' })
@@ -1458,10 +1486,11 @@ describe('手机网关 HTTPS 集成', () => {
         { payload: { seq: 3, replay: true } },
         { payload: { seq: 4, replay: true } },
         { payload: { seq: 1, replay: true, msg: request } },
-        { payload: { seq: 5 } },
+        { payload: { seq: null, replay: true, msg: backgroundTaskSnapshot, backgroundTaskSeq: 4 } },
+        { payload: { agent, seq: 5, msg: finished } },
         { name: 'mobile.replay.complete' },
       ])
-      expect(other).toMatchObject([{ payload: { seq: 5 } }])
+      expect(other).toMatchObject([{ payload: { agent, seq: 5, msg: finished } }])
     } finally {
       handleAgentReplay = undefined
       first.close()

@@ -44,6 +44,11 @@ export type Res = ResOk | ResErr
 export type Evt = { t: 'evt'; name: string; payload: unknown }
 export type CodexSend = { t: 'codex.send'; msg: unknown; agent?: AgentKind }
 export type CodexRecv = { t: 'codex.recv'; seq: number | null; msg: unknown; agent?: AgentKind; replay?: true }
+export type BackgroundTask = { id: string; type: string; description: string }
+export type BackgroundTaskSnapshot = {
+  method: 'qingcode/backgroundTasks/snapshot'
+  params: { threads: { threadId: string; tasks: BackgroundTask[] }[] }
+}
 export type AgentReplayCursor = { sinceSeq: number; throughSeq?: number; approvalsAfter?: number }
 export type AgentReplayPage = {
   events: { seq: number; msg: unknown }[]
@@ -51,6 +56,8 @@ export type AgentReplayPage = {
   truncated: boolean
   next: AgentReplayCursor | null
   accessModes: boolean
+  /** 首页的快照覆盖到本次回放的 lastSeq。 */
+  backgroundTaskSnapshot?: BackgroundTaskSnapshot
 }
 export type ErrorMsg = { t: 'error'; code: string | number; message: string }
 

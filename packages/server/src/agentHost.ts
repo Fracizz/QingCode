@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { agentInteractionFields, classifyJsonRpc, FrameError, remoteAgentReply, type AgentReplayCursor, type AgentReplayPage, type JsonRpcId, type ServerMessage } from '@qn/protocol'
+import { agentInteractionFields, classifyJsonRpc, FrameError, remoteAgentReply, type AgentReplayCursor, type AgentReplayPage, type BackgroundTaskSnapshot, type JsonRpcId, type ServerMessage } from '@qn/protocol'
 import { isRecord } from './agentV2'
 import { directAgentRequest, DIRECT_AGENT_FORBIDDEN } from './direct/agentPolicy'
 import { IdMapper } from './idMapper'
@@ -39,6 +39,7 @@ export interface AgentHost {
   readonly activeTurns: number
   /** 轮次外仍在运行的后台任务数；不支持后台任务的 agent 省略。 */
   readonly backgroundTasks?: number
+  backgroundTaskSnapshot?(): BackgroundTaskSnapshot
   open(options?: AgentOpenOptions): Promise<AgentOpenResult>
   attach(clientId: number, sinceSeq: number): { lastSeq: number; truncated: boolean }
   replayPage(cursor: AgentReplayCursor): Omit<AgentReplayPage, 'accessModes'>

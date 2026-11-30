@@ -111,10 +111,8 @@ it('排队消息用带标签的缩略图打开图片预览，用图标查看附�
   }
 })
 
-it('三个 Agent 都可在主区或侧边继续，Claude 与 pi 另有空白侧聊', () => {
-  expect(newThreadActions('codex').map(({ mode }) => mode)).toEqual(['start', 'continue', 'side-continue'])
-  expect(newThreadActions('claude').map(({ mode }) => mode)).toEqual(['start', 'continue', 'side', 'side-continue'])
-  expect(newThreadActions('pi').map(({ mode }) => mode)).toEqual(['start', 'continue', 'side', 'side-continue'])
+it.each(['codex', 'claude', 'pi'] as const)('%s 的排队消息可在主区开始，或在主区和侧边继续', (agent) => {
+  expect(newThreadActions(agent).map(({ mode }) => mode)).toEqual(['start', 'continue', 'side-continue'])
 })
 
 it.each(['claude', 'codex', 'pi'] as const)('%s 保留排队消息的引导入口并标出技能限制', async (agent) => {

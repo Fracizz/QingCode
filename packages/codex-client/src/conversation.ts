@@ -11,7 +11,7 @@ import {
   optionalNumber, positive, scalarText, threadIdFrom, turnIdFrom, type JsonRecord,
 } from './conversationPayload'
 import {
-  clearError, finishedTurn, ownThread, statusFromActivity, upsertTurnMeta, withStatus, withThread,
+  applyBackgroundTaskSnapshot, clearError, finishedTurn, ownThread, statusFromActivity, upsertTurnMeta, withStatus, withThread,
   type ConversationState, type ItemView, type ThreadView,
 } from './conversationState'
 import { parsePlan } from './plan'
@@ -154,6 +154,17 @@ export function applyNotification(s: ConversationState, n: ServerNotification): 
       // 没打开过的会话收到空列表时不必为它建视图。
       if (!tasks.length && !ownThread(s, id)) return s
       return withThread(s, id, (thread) => ({ ...thread, backgroundTasks: tasks }))
+    }
+    case 'qingcode/backgroundTasks/snapshot': {
+      if (!Array.isArray(params.threads)) return s
+      const tasksByThread = new Map<string, ReturnType<typeof parseBackgroundTasks>>()
+      for (const raw of params.threads) {
+        const entry = asRecord(raw)
+        const id = idValue(entry?.threadId)
+        const tasks = parseBackgroundTasks(entry?.tasks)
+        if (id && tasks.length) tasksByThread.set(id, tasks)
+      }
+      return applyBackgroundTaskSnapshot(s, tasksByThread)
     }
     case PROMPT_SUGGESTION_METHOD: {
       const id = threadIdFrom(params)

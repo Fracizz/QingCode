@@ -1,4 +1,4 @@
-import { t, translateMessage } from '@qn/codex-client'
+import { describeCodexHistoryError, t, translateMessage } from '@qn/codex-client'
 import { BackendCallError } from './backend'
 
 const rawMessage = (err: unknown): string => {
@@ -37,7 +37,7 @@ export function friendlyError(err: unknown, fallback = t('操作失败')): strin
     return t('{fallback}：后端功能尚未接入，当前版本暂不可用', { fallback })
   }
   // 上面的判断都基于原始文本，只在返回展示时翻译。
-  return translateMessage(raw)
+  return translateMessage(describeCodexHistoryError(raw))
 }
 
 export function describeCodexOpenError(err: unknown, targetId: string): string {

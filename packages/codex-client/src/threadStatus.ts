@@ -48,8 +48,10 @@ function isQuestion(approval: unknown): boolean {
   return Array.isArray(questions) && questions.length > 0
 }
 
+type SessionView = Pick<ThreadView, 'activity' | 'status' | 'backgroundTasks'> & { pendingApprovals: readonly unknown[] }
+
 export function sessionStatus(
-  view?: Pick<ThreadView, 'activity' | 'status'> & { pendingApprovals: readonly unknown[] },
+  view?: SessionView,
   listed?: ThreadActivity,
   unread = false,
 ): SessionStatus {
@@ -58,4 +60,13 @@ export function sessionStatus(
   const activity = view?.activity ?? (view ? runtimeActivity[view.status] : listed) ?? 'idle'
   if (unread && (activity === 'idle' || activity === 'completed')) return 'unread'
   return activity
+}
+
+/** 会话状态包括后台任务，发送和中断仍依据当前轮次。 */
+export function sessionDisplayStatus(view?: SessionView, listed?: ThreadActivity, unread = false): SessionStatus {
+  // 后台任务可能在读取对话前到达。只有任务的视图仍借用会话列表的轮次状态。
+  const onlyBackground = view?.backgroundTasks && view.activity === undefined && view.status === 'idle' && !view.pendingApprovals.length
+  const status = sessionStatus(onlyBackground ? undefined : view, listed, unread)
+  if (view?.backgroundTasks?.length && status !== 'pending' && status !== 'input') return 'running'
+  return status
 }
