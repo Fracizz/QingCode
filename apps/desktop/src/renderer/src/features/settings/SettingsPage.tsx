@@ -34,6 +34,8 @@ import {
 import { useSettings } from './settingsStore'
 
 export type SettingsPageProps = {
+  /** 复用宿主的 SSH 凭据和主机指纹确认流程。 */
+  onConnectTarget?: (id: string) => void
   /** 编辑连接表单由宿主提供；不传时只隐藏编辑按钮。 */
   onEditTarget?: (target: SshTarget) => void
   /** 删除连接由宿主确认后执行；不传时只隐藏删除按钮。 */
@@ -62,6 +64,7 @@ function SectionIcon({ id }: { id: SettingsSectionId }) {
 }
 
 export function SettingsPage({
+  onConnectTarget,
   onEditTarget,
   onRemoveTarget,
 }: SettingsPageProps) {
@@ -112,7 +115,7 @@ export function SettingsPage({
       case 'agents':
         return <AgentSection visible={visible} searching={searching} />
       case 'connections':
-        return <ConnectionSection onEditTarget={onEditTarget} onRemoveTarget={onRemoveTarget} />
+        return <ConnectionSection onConnectTarget={onConnectTarget} onEditTarget={onEditTarget} onRemoveTarget={onRemoveTarget} />
       case 'plugins':
         return <PluginsSection visible={visible} />
       case 'usage':

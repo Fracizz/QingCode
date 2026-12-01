@@ -110,6 +110,7 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 运行状态实时更新已收�
     opened: true, opening: false, openError: null, lastSeq: null, resumedCodexThreads: new Set(), loadedThreads: new Set(),
   }
   const dot = () => host.querySelector('[role="img"][aria-label="有运行中的对话"]')
+  const title = () => host.querySelector<HTMLButtonElement>('button.qn-group-title')
   const toggle = () => host.querySelector<HTMLButtonElement>('button.qn-project-thread-toggle')
   const updateStatus = (status: { type: 'idle' } | { type: 'active'; activeFlags: ('waitingOnApproval' | 'waitingOnUserInput')[] }) =>
     act(() => useApp.setState(({ sessions }) => {
@@ -138,8 +139,11 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 运行状态实时更新已收�
     expect(dot()).toBeNull()
 
     await updateStatus({ type: 'active', activeFlags: [] })
+    const details = title()?.querySelector('.qn-group-title-details')
     expect(dot()).not.toBeNull()
-    expect(toggle()?.getAttribute('aria-describedby')).toBe(dot()?.id)
+    expect(details?.firstElementChild?.firstElementChild).toBe(dot())
+    expect(title()?.getAttribute('aria-describedby')).toBe(details?.id)
+    expect(toggle()?.contains(dot())).toBe(false)
     await updateStatus({ type: 'active', activeFlags: ['waitingOnApproval'] })
     expect(dot()).toBeNull()
     await updateStatus({ type: 'active', activeFlags: ['waitingOnUserInput'] })

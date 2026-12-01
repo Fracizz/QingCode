@@ -129,7 +129,7 @@ export function GeneralSection({ visible }: { visible: (itemId: string) => boole
       )}
 
       {visible('restoreLastTargetOnStartup') && (
-        <SettingRow title={t('启动时自动连接上次使用的目标')} description={t('启动时默认连接本机。开启后也会连接并切换到上次使用的目标。')}>
+        <SettingRow title={t('启动时自动连接上次使用的目标')} description={t('开启后会连接并切换到上次使用的目标。SSH 主机需开启该主机的自动连接。')}>
           <Checkbox
             checked={general.restoreLastTargetOnStartup}
             onChange={(value) => void update({ general: { restoreLastTargetOnStartup: value } })}

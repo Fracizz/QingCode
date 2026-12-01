@@ -45,8 +45,8 @@ export function rateLimitSnapshot(info: unknown = null): Json {
       limitId: CLAUDE_SDK_WINDOWS_LIMIT_ID,
       limitName: 'Claude SDK 限额窗口',
       normalModelSlug: null,
-      primary: fiveHour ?? (type === 'five_hour' ? sdkWindow(record, 300) : null),
-      secondary: sevenDay ?? (type === 'seven_day' ? sdkWindow(record, 10080) : null),
+      primary: fiveHour ?? (type === 'five_hour' ? sdkWindow(record, 300, true) : null),
+      secondary: sevenDay ?? (type === 'seven_day' ? sdkWindow(record, 10080, true) : null),
       credits: null,
       individualLimit: null,
       spendControlReached: null,
@@ -73,7 +73,7 @@ export function rateLimitSnapshot(info: unknown = null): Json {
 
 export const CLAUDE_SDK_WINDOWS_LIMIT_ID = 'claude-sdk-windows'
 
-/** utilization 为 0~1 的比例；resetsAt 兼容秒与毫秒。allowNullReset 仅用于旧版顶层字段。 */
+/** utilization 为 0~1 的比例；resetsAt 兼容秒与毫秒。SDK 顶层 resetsAt 为可选。 */
 function sdkWindow(value: unknown, windowDurationMins: number | null, allowNullReset = false): Json | null {
   const row = asRecord(value)
   const utilization = finite(row?.utilization)
@@ -163,23 +163,29 @@ export class ClaudeQuota {
     const value = asRecord(raw)
     if (!value) return
     const reset = finite(value.resetsAt)
-    if (reset === null && source !== 'usage') return
-    // 重置时间未知的读数只展示到下一次允许补查的时间。
-    const expiresAt = reset === null ? now + CLAUDE_USAGE_PROBE_MIN_INTERVAL_MS : reset * 1000
-    if (expiresAt > now) this.windows[key] = { value, source, observedAt: now, expiresAt }
+    // 新读数未附重置时间时，不延长同一窗口已知的重置时间。
+    const previousReset = finite(this.windows[key]?.value.resetsAt)
+    const knownReset = reset ?? (previousReset !== null && previousReset * 1000 > now ? previousReset : null)
+    const resetAt = knownReset === null ? Infinity : knownReset * 1000
+    const expiresAt = reset === null ? Math.min(now + CLAUDE_USAGE_PROBE_MIN_INTERVAL_MS, resetAt) : resetAt
+    if (expiresAt > now) {
+      this.windows[key] = { value: { ...value, resetsAt: knownReset }, source, observedAt: now, expiresAt }
+    }
   }
 
   ingest(info: unknown): void {
     const record = asRecord(info)
     const reset = finite(record?.resetsAt)
-    this.sdkRateLimits = rateLimitSnapshot(info)
+    const snapshot = rateLimitSnapshot(info)
     this.sdkObservedAt = Date.now()
     this.sdkResetsAt = reset === null ? null : Math.abs(reset) > 1e11 ? reset / 1000 : reset
-    const { limitId, primary, secondary } = this.sdkRateLimits
-    const hasBothKinds = limitId === CLAUDE_SDK_WINDOWS_LIMIT_ID
+    const { limitId, primary, secondary } = snapshot
+    const windowed = limitId === CLAUDE_SDK_WINDOWS_LIMIT_ID
     // 旧版顶层 SDK 事件只有一个窗口，仅补入明确属于全账户的五小时或每周读数。
-    const fiveHour = hasBothKinds || record?.rateLimitType === 'five_hour' ? primary : null
-    const sevenDay = hasBothKinds ? secondary : record?.rateLimitType === 'seven_day' ? primary : null
+    const fiveHour = windowed || record?.rateLimitType === 'five_hour' ? primary : null
+    const sevenDay = windowed ? secondary : record?.rateLimitType === 'seven_day' ? primary : null
+    // 有明确窗口的读数由窗口缓存负责过期，避免再从 SDK 概况显示已过期的数值。
+    this.sdkRateLimits = !snapshot.rateLimitReachedType && (fiveHour || sevenDay) ? rateLimitSnapshot() : snapshot
     this.rememberWindow('primary', fiveHour, 'sdk', this.sdkObservedAt)
     this.rememberWindow('secondary', sevenDay, 'sdk', this.sdkObservedAt)
     this.scheduleReset()

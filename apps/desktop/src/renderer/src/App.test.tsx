@@ -63,7 +63,7 @@ it('可选择主机和目录创建项目，信任随项目移除', async () => {
   const scrollIntoView = vi.fn()
   const previousScroll = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView')
   Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: scrollIntoView })
-  useTargets.setState({ targets: [LOCAL_TARGET, remote], loaded: true, selectedId: LOCAL_TARGET.id,
+  useTargets.setState({ targets: [LOCAL_TARGET, { ...remote, autoConnectOnStartup: false }], loaded: true, selectedId: LOCAL_TARGET.id,
     states: { local: { id: LOCAL_TARGET.id, state: 'ready' } }, prompts: [], sidebarIds: [], connect,
     load: vi.fn(async () => undefined) })
   useUi.setState({ sidebarCollapsed: false, directoryPickerOpen: false, directoryPickerTarget: null, threadListReveal: null })
@@ -180,17 +180,20 @@ it('可选择主机和目录创建项目，信任随项目移除', async () => {
   }
 })
 
-it('侧栏远程连接提示待更新，设置连接可确认更新对应主机', async () => {
+it('可在设置连接页连接 SSH 主机并确认其 Server 更新', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   const originalTargets = useTargets.getState()
   const originalUi = useUi.getState()
   const originalSettingsDialog = useSettingsDialog.getState()
-  const remote: SshTarget = { id: 'saved-connection', name: '远程主机', kind: 'ssh', host: 'dev.example', username: 'dev', port: 22, auth: { kind: 'agent' } }
+  const remote: SshTarget = { id: 'saved-connection', name: '远程主机', kind: 'ssh', host: 'dev.example', username: 'dev', port: 22, auth: { kind: 'password' } }
+  const connect = vi.fn(async () => useTargets.setState(({ states }) => ({
+    states: { ...states, [remote.id]: { id: remote.id, state: 'connecting' } },
+  })))
   const forceUpdate = vi.fn(async () => undefined)
   useTargets.setState({ targets: [LOCAL_TARGET, remote], loaded: true, selectedId: LOCAL_TARGET.id,
     states: { local: { id: LOCAL_TARGET.id, state: 'ready', serverUpToDate: true } },
-    load: vi.fn(async () => undefined), forceUpdate })
+    load: vi.fn(async () => undefined), connect, forceUpdate })
   useUi.setState({ sidebarCollapsed: false })
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
@@ -202,18 +205,41 @@ it('侧栏远程连接提示待更新，设置连接可确认更新对应主机'
 
   try {
     await act(() => root.render(<App />))
-    expect(host.querySelector('[aria-label="远程连接"]')).toBeTruthy()
-    await act(() => setRemoteVersion(false))
-    const connections = host.querySelector<HTMLButtonElement>('[aria-label="远程连接 · Server 待更新"]')!
-    expect(connections.querySelector('.bg-qn-warn')).toBeTruthy()
-    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    const connections = host.querySelector<HTMLButtonElement>('[aria-label="远程连接"]')!
     await act(() => connections.click())
     await act(() => vi.dynamicImportSettled())
     const settings = host.querySelector('main[aria-labelledby="settings-title"]')!
     expect(settings.querySelector('nav [aria-current="page"]')?.textContent).toBe('连接')
     const [localRow, remoteRow] = [...settings.querySelectorAll('section ul li')]
     expect(findButton(localRow!, '强制更新 Server')?.disabled).toBe(true)
-    expect(remoteRow?.textContent).toContain(remote.name)
+    expect(findButton(localRow!, '连接')).toBeUndefined()
+    expect(findButton(remoteRow!, '强制更新 Server')).toBeUndefined()
+    expect(remoteRow!.textContent).toContain('自动连接需要已保存的 SSH 密码')
+    expect(localRow!.querySelector('[role="checkbox"]')).toBeNull()
+    const autoConnect = remoteRow!.querySelector<HTMLButtonElement>('[role="checkbox"]')!
+    expect(autoConnect.getAttribute('aria-checked')).toBe('true')
+    await act(() => autoConnect.click())
+    expect(call).toHaveBeenCalledWith('target.setAutoConnectOnStartup', { id: remote.id, enabled: false })
+    expect(autoConnect.getAttribute('aria-checked')).toBe('false')
+
+    await act(() => findButton(remoteRow!, '连接')!.click())
+    const credentials = document.querySelector('[role="dialog"]')!
+    expect(credentials.textContent).toContain(`连接到 ${remote.name}`)
+    expect(connect).not.toHaveBeenCalled()
+    const password = credentials.querySelector<HTMLInputElement>('input[type="password"]')!
+    await act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(password, 'test-password')
+      password.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(() => findButton(credentials, '连接')!.click())
+    expect(connect).toHaveBeenCalledExactlyOnceWith(remote.id, { password: 'test-password', remember: true })
+    expect(useTargets.getState().selectedId).toBe(LOCAL_TARGET.id)
+    expect(findButton(remoteRow!, '连接中')?.disabled).toBe(true)
+
+    await act(() => setRemoteVersion(false))
+    expect(findButton(remoteRow!, '连接')).toBeUndefined()
+    expect(host.querySelector('[aria-label="远程连接 · Server 待更新"] .bg-qn-warn')).toBeTruthy()
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
     expect(remoteRow?.textContent).toContain('Server 待更新')
 
     await act(() => useUi.setState({ sidebarCollapsed: true }))
@@ -243,11 +269,60 @@ it('侧栏远程连接提示待更新，设置连接可确认更新对应主机'
   }
 })
 
+it('SSH 后台连接失败时汇总提示，可打开连接页查看原因并重试', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const originalTargets = useTargets.getState()
+  const originalUi = useUi.getState()
+  const originalSettingsDialog = useSettingsDialog.getState()
+  const remote: SshTarget = { id: 'offline-host', name: '离线主机', kind: 'ssh', host: 'offline.example', username: 'dev', port: 22, auth: { kind: 'agent' }, autoConnectOnStartup: false }
+  const other = { ...remote, id: 'other-host', name: '另一台主机' }
+  const reason = 'SSH 连接被拒绝，请检查远程主机的 SSH 服务和端口'
+  const connect = vi.fn(async () => undefined)
+  const localState = { id: LOCAL_TARGET.id, state: 'ready' } as const
+  const fail = (...targets: SshTarget[]) => useTargets.setState({
+    states: { local: localState, ...Object.fromEntries(targets.map(({ id }) => [id, { id, state: 'error', detail: reason } as const])) },
+  })
+  useTargets.setState({ targets: [LOCAL_TARGET, remote, other], loaded: true, selectedId: LOCAL_TARGET.id,
+    states: { local: localState }, connectErrors: {}, load: vi.fn(async () => undefined), connect })
+  useUi.setState({ sidebarCollapsed: true })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('button')]
+    .find((item) => item.textContent?.trim() === label || item.getAttribute('aria-label') === label)
+
+  try {
+    await act(() => root.render(<App />))
+    await act(() => fail(remote, other))
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('2 台 SSH 主机连接失败')
+    await act(() => button('关闭提示')!.click())
+    expect(button('查看连接')).toBeUndefined()
+
+    await act(() => fail(remote))
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(`无法连接到「${remote.name}」`)
+    await act(() => button('查看连接')!.click())
+    await act(() => vi.dynamicImportSettled())
+    const settings = host.querySelector('main[aria-labelledby="settings-title"]')!
+    const failedRow = [...settings.querySelectorAll('li')].find((row) => row.textContent?.includes(remote.name))
+    expect(failedRow?.querySelector('[role="alert"]')?.textContent).toBe(`连接失败\n${reason}`)
+    await act(() => button('重试连接')!.click())
+    expect(connect).toHaveBeenCalledExactlyOnceWith(remote.id)
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useSettingsDialog.setState(originalSettingsDialog, true)
+    useUi.setState(originalUi, true)
+    useTargets.setState(originalTargets, true)
+    vi.unstubAllGlobals()
+  }
+})
+
 it.each([
   { label: '默认设置', general: {}, restoresRemote: false },
   { label: '升级前保存的设置', general: { autoConnectLast: true }, restoresRemote: false },
   { label: '明确开启恢复上次目标', general: { restoreLastTargetOnStartup: true }, restoresRemote: true },
-])('$label，启动时连接本机', async ({ general, restoresRemote }) => {
+  { label: '上次 SSH 主机关闭自动连接', general: { restoreLastTargetOnStartup: true }, restoresRemote: false, remoteDisabled: true },
+])('$label，启动时连接本机和允许自动连接的 SSH 主机', async ({ general, restoresRemote, remoteDisabled }) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   const originalTargets = useTargets.getState()
@@ -255,12 +330,15 @@ it.each([
   const originalProjects = useProjects.getState()
   const originalCodex = useCodex.getState()
   const remote: SshTarget = { id: 'last-remote', name: '远程主机', kind: 'ssh', host: 'dev.example', username: 'dev', port: 22, auth: { kind: 'agent' } }
+  const savedPassword: SshTarget = { ...remote, id: 'saved-password', auth: { kind: 'password' }, hasSavedSecret: true }
+  const missingPassword: SshTarget = { ...remote, id: 'missing-password', auth: { kind: 'password' } }
+  const targets = [LOCAL_TARGET, remoteDisabled ? { ...remote, autoConnectOnStartup: false } : remote, savedPassword, missingPassword]
   const savedKeys = ['qn-last-target', 'qn-sidebar-targets'].map((key) => [key, localStorage.getItem(key)] as const)
   localStorage.setItem('qn-last-target', remote.id)
   const rpc = vi.mocked(call)
   const fallback = rpc.getMockImplementation()!
   rpc.mockClear().mockImplementation(async (method, params) => {
-    if (method === 'targets.list') return [LOCAL_TARGET, remote].map((target) => ({ ...target, connectionState: 'idle' }))
+    if (method === 'targets.list') return targets.map((target) => ({ ...target, connectionState: 'idle' }))
     if (method === 'settings.get') return { general }
     return fallback(method, params)
   })
@@ -273,8 +351,9 @@ it.each([
     await act(() => root.render(<StrictMode><App /></StrictMode>))
     const connections = rpc.mock.calls.filter(([method]) => method === 'target.connect')
     expect(connections).toContainEqual(['target.connect', { id: LOCAL_TARGET.id }])
-    expect(connections).toHaveLength(restoresRemote ? 2 : 1)
-    if (restoresRemote) expect(connections).toContainEqual(['target.connect', { id: remote.id, startup: true }])
+    expect(connections).toContainEqual(['target.connect', { id: savedPassword.id, startup: true }])
+    expect(connections).toHaveLength(remoteDisabled ? 2 : 3)
+    if (!remoteDisabled) expect(connections).toContainEqual(['target.connect', { id: remote.id, startup: true }])
     expect(useTargets.getState().selectedId).toBe(restoresRemote ? remote.id : LOCAL_TARGET.id)
   } finally {
     await act(() => root.unmount())

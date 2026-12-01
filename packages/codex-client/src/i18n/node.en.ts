@@ -115,6 +115,10 @@ export default {
   // SSH 与部署
   'SSH 握手超时（或主机指纹确认未在 20 秒内完成）':
     'SSH handshake timed out (or the host fingerprint was not confirmed within 20 seconds)',
+  'SSH 握手超时，请检查主机是否在线、网络是否可达': 'SSH handshake timed out. Check that the host and network are reachable',
+  'SSH 主机指纹未通过验证，请手动连接并核对指纹': 'SSH host fingerprint verification failed. Connect manually and verify the fingerprint',
+  'SSH 连接被拒绝，请检查远程主机的 SSH 服务和端口': 'SSH connection refused. Check the SSH service and port on the remote host',
+  '无法解析 SSH 主机名，请检查主机地址和 DNS': 'Could not resolve the SSH hostname. Check the host address and DNS',
   '；请确认 ssh-agent 已运行（Windows 管道 {pipe}）': '; make sure ssh-agent is running (Windows pipe {pipe})',
   '；请检查密码、私钥文件与口令': '; check the password, private key file and passphrase',
   'SSH 认证失败{hint}：{detail}': 'SSH authentication failed{hint}: {detail}',

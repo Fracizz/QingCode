@@ -10,25 +10,31 @@ import { placeWorkspaceThread, recentThreadStatus, workspaceThreadKey, type Work
 import { SortableList } from './SortableList'
 import { WorkspaceThreadRow } from './WorkspaceThreadRow'
 
-export function ProjectThreadCount({ project, threads, expanded, controls, onToggle }: {
-  project: Project
-  threads: WorkspaceThread[]
-  expanded: boolean
-  controls: string
-  onToggle?: () => void
-}) {
+export function useProjectRunning(targetId: string, threads: WorkspaceThread[]): boolean {
   const desktopId = useApp((s) => s.activeId)
-  const { name, targetId } = project
   const attention = useAttention((snapshot) => desktopId ? snapshot[attentionScope(desktopId, targetId)] : undefined)
-  const running = useApp((s) => s.eventsConnected && s.targetStates[targetId]?.state === 'ready' && threads.some((thread) => {
+  return useApp((s) => s.eventsConnected && s.targetStates[targetId]?.state === 'ready' && threads.some((thread) => {
     const status = recentThreadStatus(thread, s.sessions[sessionKey(targetId, thread.agent)]?.state.threads)
     const entry = attention?.find(({ agent, threadId }) => agent === thread.agent && threadId === thread.id)
     return attentionStatus(entry, status) === 'running'
   }))
-  const count = threads.length
+}
+
+export function ProjectRunningDot({ id }: { id?: string }) {
+  return <span id={id} className="size-1.5 shrink-0 rounded-full bg-qn-status-dot-running"
+    role="img" aria-label={t('有运行中的对话')} />
+}
+
+export function ProjectThreadCount({ name, count, expanded, controls, onToggle, running = false }: {
+  name: string
+  count: number
+  expanded: boolean
+  controls: string
+  onToggle?: () => void
+  running?: boolean
+}) {
   const statusId = useId()
-  const dot = running ? <span id={statusId} className="size-1.5 shrink-0 rounded-full bg-qn-status-dot-running"
-    role="img" aria-label={t('有运行中的对话')} /> : null
+  const dot = running ? <ProjectRunningDot id={statusId} /> : null
 
   return onToggle ? (
     <button type="button" className="qn-project-thread-count qn-group-count qn-project-thread-toggle gap-1"

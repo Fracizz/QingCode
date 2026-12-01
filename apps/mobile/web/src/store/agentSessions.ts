@@ -391,10 +391,16 @@ export function createAgentSessions({
         if (!address) return
         const key = sendKey(address)
         const view = get().sessions[session.key]?.state.threads[threadId]
-        // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
-        if (!loaded) pauseQueue(key, '未能确认对话状态，队列已暂停')
-        // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
-        else if (view?.status === 'error' || view?.activity === 'interrupted') pauseQueue(key, '上一轮未完成，队列已暂停')
+        if (!loaded) {
+          // 已交接的队列先由电脑继续管理，收回时会再核对当前轮次。
+          if (!get().queuedSends[key]?.some((item) => item.relayPending)) {
+            // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
+            pauseQueue(key, '未能确认对话状态，队列已暂停')
+          }
+        } else if (view?.status === 'error' || view?.activity === 'interrupted') {
+          // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
+          pauseQueue(key, '上一轮未完成，队列已暂停')
+        }
       }))
       if (queueAddresses.length) await quotaRead
       if (isCurrent()) {

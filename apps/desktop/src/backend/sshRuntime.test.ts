@@ -11,6 +11,7 @@ import { connectSshTarget, testSshTarget } from './sshTarget'
 import { ServerClient } from './serverClient'
 
 let home: string
+let connectError: Error | undefined
 const uploads: string[] = []
 const exec = promisify(execFile)
 type Channel = EventEmitter & { stderr: EventEmitter }
@@ -19,7 +20,12 @@ type Sftp = { end(): void; fastPut(local: string, remote: string, done: Done): v
 
 vi.mock('ssh2', () => ({
   Client: class extends EventEmitter {
-    connect() { queueMicrotask(() => this.emit('ready')) }
+    connect() {
+      queueMicrotask(() => {
+        if (connectError) this.emit('error', connectError)
+        else this.emit('ready')
+      })
+    }
     end() {}
     exec(command: string, cb: (error: null, channel: Channel) => void) {
       const channel = Object.assign(new EventEmitter(), { stderr: new EventEmitter() })
@@ -48,6 +54,24 @@ vi.mock('ssh2', () => ({
 }))
 
 const sha = (data: string) => createHash('sha256').update(data).digest('hex')
+
+it.each([
+  { error: new Error('Timed out while waiting for handshake'), hint: 'SSH 握手超时' },
+  { error: new Error('Host denied (verification failed)'), hint: 'SSH 主机指纹未通过验证' },
+  { error: Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }), hint: 'SSH 连接被拒绝' },
+  { error: Object.assign(new Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' }), hint: '无法解析 SSH 主机名' },
+])('SSH 握手失败提示 $hint', async ({ error, hint }) => {
+  connectError = error
+  try {
+    await expect(testSshTarget({
+      resourcesPath: '',
+      target: { id: 'test', kind: 'ssh', name: '测试主机', host: 'host.invalid', port: 22, username: 'u', auth: { kind: 'password' } },
+      credentials: { password: 'test' }, gate: { verify: async () => true },
+    })).rejects.toThrow(hint)
+  } finally {
+    connectError = undefined
+  }
+})
 
 it.skipIf(process.platform !== 'linux').each(['node-runtime', 'server/node-runtime'])(
   '默认 SSH 在缺少系统 Node 时，从 %s 试连、部署并复用已校验的运行时',

@@ -860,6 +860,8 @@ export function createSendQueue({
         void updateQueue(chatKey, (list) => list.map((entry) => entry.id === item.id ? { ...entry, saving: undefined } : entry), false)
         setPreview()
         clearSentDraft(sentDraftKey)
+        // 锁屏可能发生在消息写入本地队列期间，保存后再检查一次能否交给电脑。
+        if (inBackground()) void relay.handOffQueue(chat)
         void flushQueue(chat)
         return true
       }

@@ -8,6 +8,7 @@ import { ForceUpdateDialog } from './components/ForceUpdateDialog'
 import { HostKeyDialog } from './components/HostKeyDialog'
 import { LegacyDialog } from './components/LegacyImport'
 import { Notice } from './components/Notice'
+import { SshConnectionNotice } from './components/SshConnectionNotice'
 import { TooltipProvider, tooltipDelay } from './components/primitives'
 import { SharedTooltip } from './components/SharedTooltip'
 import { CreateProjectDialog } from './components/shell/CreateProjectDialog'
@@ -71,7 +72,6 @@ export default function App() {
   const selectedId = useTargets((s) => s.selectedId)
   const prompts = useTargets((s) => s.prompts)
   const load = useTargets((s) => s.load)
-  const restoreLast = useTargets((s) => s.restoreLast)
   const select = useTargets((s) => s.select)
   const connect = useTargets((s) => s.connect)
   const disconnect = useTargets((s) => s.disconnect)
@@ -111,7 +111,7 @@ export default function App() {
   const chatVisible = view === 'chat' && !terminalExpanded
   const workspace = useWorkspaceScope()
   const settingsOpen = useSettingsDialog((s) => s.open)
-  const autoConnectDone = useRef(false)
+  const selectedTargetDuringStartup = useRef(false)
   // 命令只登记一次，快速打开是否可用通过 ref 读最新的工作区状态。
   const workspaceReadyRef = useRef(false)
   workspaceReadyRef.current = !('reason' in workspace)
@@ -139,12 +139,10 @@ export default function App() {
     // 自动连接后会立即读取模型和额度，先取目标配置里的 Agent 路径与配置目录。
     let active = true
     void Promise.all([load(), useSettings.getState().load()]).then(() => {
-      // 目标列表也会返回明确的 idle 状态，启动时同样需要连接本机。
       if (!active || window.qn?.isSmoke) return
-      const state = useTargets.getState()
-      if ((state.states[LOCAL_TARGET.id]?.state ?? 'idle') === 'idle') {
-        void state.connect(LOCAL_TARGET.id)
-      }
+      const { loaded, settings } = useSettings.getState()
+      const restoreLast = loaded && settings.general.restoreLastTargetOnStartup && !selectedTargetDuringStartup.current
+      useTargets.getState().connectOnStartup(restoreLast)
     })
     void useLegacy.getState().detectNow()
     const stop = useCodex.getState().init()
@@ -251,7 +249,7 @@ export default function App() {
     })
 
   const selectTarget = (id: string) => {
-    autoConnectDone.current = true
+    selectedTargetDuringStartup.current = true
     select(id)
   }
 
@@ -259,14 +257,6 @@ export default function App() {
     selectTarget(id)
     requestConnect(id)
   }
-
-  const settingsLoaded = useSettings((s) => s.loaded)
-  const restoreLastTargetOnStartup = useSettings((s) => s.settings.general.restoreLastTargetOnStartup)
-  useEffect(() => {
-    if (autoConnectDone.current || !settingsLoaded || targets.length === 0 || window.qn?.isSmoke) return
-    autoConnectDone.current = true
-    if (restoreLastTargetOnStartup) restoreLast()
-  }, [settingsLoaded, targets, restoreLastTargetOnStartup, restoreLast])
 
   const onSaved = (target: SshTarget | DirectTarget, credentials: ConnectCredentials) => {
     setRememberPrefs((prefs) => ({ ...prefs, [target.id]: credentials.remember === true }))
@@ -370,6 +360,7 @@ export default function App() {
           />
         )}
         <div className="qn-vt-main flex min-h-0 min-w-0 flex-1 flex-col justify-end">
+          <SshConnectionNotice onOpenConnections={() => openSettings('connections')} />
           <div className={chatVisible ? 'qn-vt-content relative flex min-h-0 min-w-0 flex-1' : 'hidden'}>
             <ChatPanel visible={chatVisible && !settingsOpen} onConnect={requestConnect} onAddTarget={openAddTarget} />
             <WorkspaceSideChat visible={chatVisible && !settingsOpen} onConnect={requestConnect} />
@@ -393,6 +384,7 @@ export default function App() {
       {settingsOpen && (
         <Suspense fallback={<div className="m-auto"><Spinner label={t('正在加载…')} /></div>}>
           <SettingsPage
+            onConnectTarget={requestConnect}
             onEditTarget={(target) => setTargetForm({ open: true, editing: target })}
             onRemoveTarget={(id) => void useTargets.getState().remove(id)}
           />

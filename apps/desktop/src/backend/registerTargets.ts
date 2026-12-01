@@ -93,6 +93,19 @@ export function registerTargetMethods(router: BackendRouter): void {
     })
   })
 
+  router.register('target.setAutoConnectOnStartup', (params) => {
+    const id = requireId(params)
+    const { enabled } = params
+    if (typeof enabled !== 'boolean') throw new RouterError('invalid_params', 'enabled 必须是布尔值')
+    return withTargetMutation(backendConfig.userData, async (current, write) => {
+      const target = current.find((item) => item.id === id)
+      if (!target) throw new RouterError('not_found', `目标 ${id} 不存在`)
+      if (target.kind !== 'ssh') throw new RouterError('invalid_params', '只有 SSH 目标支持此设置')
+      if ((target.autoConnectOnStartup !== false) === enabled) return
+      await write(current.map((item) => item.id === id ? { ...target, autoConnectOnStartup: enabled } : item))
+    })
+  })
+
   router.register('target.connect', async (params) => {
     const id = requireId(params)
     if (!isRecord(params)) throw new RouterError('invalid_params', '连接参数无效')
@@ -111,6 +124,11 @@ export function registerTargetMethods(router: BackendRouter): void {
     if (!target) throw new RouterError('not_found', `目标 ${id} 不存在`)
 
     const startup = target.kind !== 'local' && params.startup === true
+    if (target.kind === 'ssh') {
+      // 这个偏好仅用于启动调度，修改它不应让进行中的同一连接失去复用。
+      const { autoConnectOnStartup: _preference, ...transportTarget } = target
+      target = transportTarget
+    }
     await manager.connect(target, credentials, remember, startup).catch((err: unknown) => {
       emit('target.state', {
         id,

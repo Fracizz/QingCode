@@ -24,6 +24,7 @@ const settingsOpen = useSettingsDialog((state) => state.open)
 {settingsOpen && (
   <Suspense fallback={<Spinner />}>
     <SettingsPage
+      onConnectTarget={requestConnect}
       onEditTarget={(target: SshTarget) => setTargetForm({ open: true, editing: target })}
       onRemoveTarget={(id) => void useTargets.getState().remove(id)}
     />
@@ -31,7 +32,7 @@ const settingsOpen = useSettingsDialog((state) => state.open)
 )}
 ```
 
-`onEditTarget` / `onRemoveTarget` 是可选回调：**不传时对应按钮隐藏**，本卡不实现连接表单与删除确认。
+`onConnectTarget`、`onEditTarget` 和 `onRemoveTarget` 是可选回调。传入回调后显示相应操作，SSH 认证、编辑表单和删除操作由宿主处理。
 调用 `openSettings(section?)` 可以直接打开指定分类。顶部搜索框按设置标题和关键词匹配。
 
 ## 数据形状（`apps/desktop/src/shared/backendApi.ts` 追加）
@@ -63,7 +64,7 @@ type AppSettingsPatch = {
 | 设置 | 消费方式 |
 |---|---|
 | `general.sendKey` | 输入框 `Composer` 决定 Enter / Ctrl+Enter 的发送与换行行为 |
-| `general.restoreLastTargetOnStartup` | 桌面启动时默认打开并连接本机。开启此项后，同时连接并切换到上次使用的远程目标。升级时此项默认为关闭，可在通用设置重新开启 |
+| `general.restoreLastTargetOnStartup` | 桌面启动时默认打开本机。开启此项后，切换到上次使用的远程目标。关闭了自动连接的 SSH 主机跳过恢复。此项默认关闭 |
 | `defaultAgents[targetId]` | 「设置 → Agent」和草稿输入框共用同一份默认选项。补丁传 `null` 恢复该目标的自动选择。手机通过 `mobile.agents` 读取 |
 | `general.density` | 写入 `html[data-density="comfortable"\|"compact"]`，**只提供 token 钩子**；具体间距/字号覆盖写在 `styles.css`（本卡不改）。store 在 `load()` 与 `update()` 时自动设置 |
 | `agents[targetId][agent].enabled` | 新建会话的 Agent 选择器过滤：关闭后不出现 |

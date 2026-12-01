@@ -20,9 +20,14 @@ interface ExecResult {
 const WINDOWS_AGENT_PIPE = '\\\\.\\pipe\\openssh-ssh-agent'
 
 function decorateSshError(err: Error, agent: boolean): Error {
-  const level = (err as Error & { level?: string }).level
+  const { level, code } = err as NodeJS.ErrnoException & { level?: string }
   const detail = redactToken(err.message)
-  if (level === 'client-timeout') return new Error('SSH 握手超时（或主机指纹确认未在 20 秒内完成）')
+  if (level === 'client-timeout' || detail === 'Timed out while waiting for handshake') {
+    return new Error('SSH 握手超时，请检查主机是否在线、网络是否可达')
+  }
+  if (detail === 'Host denied (verification failed)') return new Error('SSH 主机指纹未通过验证，请手动连接并核对指纹')
+  if (code === 'ECONNREFUSED') return new Error('SSH 连接被拒绝，请检查远程主机的 SSH 服务和端口')
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return new Error('无法解析 SSH 主机名，请检查主机地址和 DNS')
   if (level === 'client-authentication' || /authentication/i.test(detail)) {
     const hint = agent
       ? `；请确认 ssh-agent 已运行（Windows 管道 ${WINDOWS_AGENT_PIPE}）`
