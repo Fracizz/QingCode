@@ -79,6 +79,16 @@ describe('手机目标额度展示', () => {
     expect(renderToStaticMarkup(<AgentQuota targetId="local" agent="pi" />)).toBe('')
   })
 
+  it('Claude 仅上报周额度时仍显示 5 小时窗口的缺失状态', () => {
+    state.claudeRateLimits.local = pickClaudeSnapshot({ rateLimits: {
+      limitId: 'claude-cli-usage', secondary: { usedPercent: 3, windowDurationMins: 10_080 },
+    } })!
+    const html = renderToStaticMarkup(<AgentQuota targetId="local" agent="claude" />)
+    expect(html).toContain('5 小时')
+    expect(html).toContain('暂无额度数据')
+    expect(html).toContain('剩余 97%')
+  })
+
   it('同一目标的 Codex 和 Claude 各自显示剩余额度，pi 不显示额度', () => {
     state.agentSettings = { defaultAgent: 'pi', agents: {} }
     state.rateLimits.local = {

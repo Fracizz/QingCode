@@ -473,6 +473,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
             ...page,
             events: session.origin === 'ipc' ? page.events : page.events.filter(({ msg }) => isRemoteAgentEvent(msg)),
             accessModes: AGENT_CAPABILITIES[agent].accessModes,
+            ...(p.throughSeq === undefined ? { pendingInteractionIds: hosts[agent].pendingInteractionIds() } : {}),
             ...(p.throughSeq === undefined && hosts[agent].backgroundTaskSnapshot
               ? { backgroundTaskSnapshot: hosts[agent].backgroundTaskSnapshot() } : {}),
           })

@@ -5,6 +5,7 @@ import type { PluginMethods } from './plugins'
 import type { AgentInstallParams, AgentInstallResult } from './agentInstall'
 import { PROTOCOL_VERSION } from './constants'
 import { hasOwn, isErrorMessage, isNumber, isRecord, isString } from './guards'
+import type { JsonRpcId } from './jsonrpc'
 
 export type ClientInfo = { name: string; version: string }
 export type WireError = { code: string | number; message: string }
@@ -70,6 +71,8 @@ export type AgentReplayPage = {
   accessModes: boolean
   /** 首页的快照覆盖到本次回放的 lastSeq。 */
   backgroundTaskSnapshot?: BackgroundTaskSnapshot
+  /** 首页提供该游标处仍待处理的远程交互请求编号。 */
+  pendingInteractionIds?: JsonRpcId[]
 }
 export type ErrorMsg = { t: 'error'; code: string | number; message: string }
 

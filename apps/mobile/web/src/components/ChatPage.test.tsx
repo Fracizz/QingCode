@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { readChatFont, saveChatFont } from '../chatFont'
 import { useMobilePreferences } from '../mobilePreferences'
+import { UNCONFIRMED_QUEUED_SEND } from '../queuedSends'
 import { skillsKey, useSkills } from '../skills'
 import { type AgentSession, useApp } from '../store'
 import { selectedAccessMode } from '../store/chatState'
@@ -544,9 +545,18 @@ it('轮次结束后仍可回答 Codex 异步提问，回显后显示已发送的
     }])
     expect(send).toHaveBeenCalledExactlyOnceWith(reply, [], false, 'steer', { keepDraft: true })
 
+    await act(() => useApp.setState({ activeId: 'desktop', queuedSends: {
+      [JSON.stringify(['desktop', 'local', 'codex', threadId])]: [{
+        id: 'retained', text: reply, annotations: [], attachments: [], delegate: false, overrides: {}, error: UNCONFIRMED_QUEUED_SEND,
+      }],
+    } }))
+    expect(host.textContent).toContain('回答已保留')
+    expect(host.querySelector('.qn-queue-item')?.textContent).toContain(choices[0])
+    expect([...host.querySelectorAll('button')].find((button) => button.textContent === '继续发送')?.disabled).toBe(false)
+
     await act(() => useApp.setState({ sessions: { [session.key]: { ...session, state: applyNotification(finished,
       note('item/completed', { item: { type: 'userMessage', id: 'answer', content: [{ type: 'text', text: reply }] } })),
-    } } }))
+    } }, queuedSends: {} }))
     expect(host.querySelector('[role="radio"]')).toBeNull()
     const answer = [...host.querySelectorAll('.qn-user-bubble')].at(-1)
     expect(answer?.querySelector('blockquote')?.textContent).toBe(title)

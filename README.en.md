@@ -157,3 +157,14 @@ Stable builds offer stable updates. Beta builds can receive newer beta or stable
 ## Tech stack
 
 Electron · React 19 · TypeScript · Vite · Tailwind CSS · Zustand · CodeMirror 6 · xterm.js · ssh2. The target server uses only Node built-in modules. The Android app is a native Java shell around a WebView.
+
+## Acknowledgments
+
+Thank you to the maintainers and contributors who share their work as open source and provide public interfaces. Their designs, tools, and interfaces help make QingCode Next possible.
+
+- The remote connection architecture and Codex quota display draw inspiration from [Orca](https://github.com/stablyai/orca).
+- Conversation steering, plans, and background task interactions draw inspiration from [Paseo](https://github.com/getpaseo/paseo).
+- The usage history view can read daily reports generated on the target machine by [ccusage](https://github.com/ccusage/ccusage).
+- QingCode Next connects to pi, an open-source coding agent, through its official RPC mode. [pi source](https://github.com/earendil-works/pi) · [RPC documentation](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc.md)
+- Thanks to Anthropic for the public Agent SDK and CLI interfaces that QingCode Next uses to integrate Claude Code. [Agent SDK](https://code.claude.com/docs/en/agent-sdk/typescript) · [Claude Code CLI](https://code.claude.com/docs/en/cli-reference)
+- Thanks to OpenAI for open-sourcing the Codex CLI and publishing the App Server protocol that QingCode Next uses to connect to Codex sessions. [Codex CLI source](https://github.com/openai/codex) · [App Server documentation](https://learn.chatgpt.com/docs/app-server)

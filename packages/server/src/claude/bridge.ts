@@ -60,8 +60,8 @@ import {
   type V2Item,
   type V2Notification,
 } from '../agentV2'
-import { activeSdkWindows, ClaudeQuota, emptyRateLimitsResponse } from './rateLimits'
-import { readClaudeUsage } from './usageCli'
+import { ClaudeQuota, emptyRateLimitsResponse } from './rateLimits'
+import { CLAUDE_USAGE_PROBE_MIN_INTERVAL_MS, readClaudeUsage } from './usageCli'
 import { ClaudeServerRequests } from './serverRequests'
 import { buildClaudeThread } from './thread'
 import { ClaudeHistoryCutStore, type ClaudeHistoryCut } from './historyCut'
@@ -145,7 +145,6 @@ interface ClaudeScope {
 
 const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60 * 1000
 const QUEUED_TURN_IDLE_GRACE_MS = 1500
-const CLAUDE_USAGE_PROBE_MIN_INTERVAL_MS = 15 * 60_000
 // 旧缓存的显示名已拼入模型 ID，新格式保存 SDK 原名和独立的 ID。
 const MODEL_CACHE_FORMAT_VERSION = 2
 
@@ -463,11 +462,10 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       case 'qingcode/claude/quota/read':
       case 'account/rateLimits/read': {
         const snapshot = scope.quota.snapshot()
-        const activeWindows = activeSdkWindows(snapshot)
         // 旧版客户端继续用原方法刷新；新版在补读成功后仍通过原通知接收额度。
         if (method === 'account/rateLimits/read' ||
           (params.mode === 'detail' && !snapshot.rateLimitReachedType &&
-            (!activeWindows?.primary || !activeWindows.secondary))) this.probeUsage(scope)
+            (!snapshot.primary || !snapshot.secondary))) this.probeUsage(scope)
         return { ...emptyRateLimitsResponse(), rateLimits: snapshot, rateLimitsByLimitId: { claude: snapshot } }
       }
       case 'thread/unsubscribe': {

@@ -21,12 +21,13 @@ import { Badge, Button, Card } from './ui'
  * 手机端回答 Agent 的提问（含 Claude 的 AskUserQuestion、pi 扩展对话框与 MCP 表单）。
  * 手机屏幕矮，多个问题分页显示，一次只看一题；"跳过"或"拒绝"提交空答案。
  */
-export function UserInputCard({ approval, submitting, offline, onSubmit, allowSkip = true }: {
+export function UserInputCard({ approval, submitting, offline, onSubmit, allowSkip = true, retained = false }: {
   approval: Pick<ApprovalView, 'title' | 'questions' | 'intro' | 'skipLabel'>
   submitting: boolean
   offline: boolean
   onSubmit: (answers: Record<string, string[]>) => void
   allowSkip?: boolean
+  retained?: boolean
 }) {
   const questions = approval.questions ?? []
   const [drafts, setDrafts] = useState<Record<string, UserInputDraft>>({})
@@ -46,7 +47,7 @@ export function UserInputCard({ approval, submitting, offline, onSubmit, allowSk
       <div className="mb-2 flex items-center gap-2">
         <MessageCircleQuestion size={16} className="shrink-0 text-qn-accent" aria-hidden />
         <span className="min-w-0 flex-1 text-sm font-medium break-words">{translateMessage(approval.title)}</span>
-        <Badge tone="warn">{submitting ? t('正在提交') : t('等待回答')}</Badge>
+        <Badge tone="warn">{retained ? t('回答已保留') : submitting ? t('正在提交') : t('等待回答')}</Badge>
       </div>
       {approval.intro && (
         <p className="mb-2 max-h-20 overflow-auto whitespace-pre-wrap break-words text-xs text-qn-muted">{approval.intro}</p>
@@ -134,7 +135,7 @@ export function UserInputCard({ approval, submitting, offline, onSubmit, allowSk
           )
         })}
       </div>
-      <div className="mt-3 grid grid-cols-2 gap-2" aria-busy={submitting}>
+      <div className="mt-3 grid grid-cols-2 gap-2" aria-busy={submitting && !retained}>
         {allowSkip && <Button className="px-2 text-compact" disabled={disabled} onClick={() => onSubmit({})}>
           {approval.skipLabel ?? t('跳过')}
         </Button>}

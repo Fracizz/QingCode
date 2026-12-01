@@ -420,6 +420,7 @@ export function createAgentSessions({
     withSession,
     reloadConversation,
     isRecovering: (key: string) => currentRecovery(key) !== undefined,
+    waitForRecovery: (key: string) => currentRecovery(key)?.task,
     clearOpening: () => {
       opening.clear()
       recovering.clear()

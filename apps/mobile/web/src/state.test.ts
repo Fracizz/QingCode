@@ -203,7 +203,8 @@ describe('会话恢复、草稿和审批', () => {
       wrong: { text: 1, annotations: [] },
     }))).toEqual({ [key]: { text: '草稿', annotations: [annotation] } })
     const chat = { targetId: 'local', projectId: 'project', threadId: 'thread', agent: 'claude' }
-    expect(parseSavedChats(JSON.stringify({ ok: chat, bad: { ...chat, agent: 'wrong' } }))).toEqual({ ok: chat })
+    const direct = { ...chat, projectId: null }
+    expect(parseSavedChats(JSON.stringify({ ok: chat, direct, bad: { ...chat, agent: 'wrong' } }))).toEqual({ ok: chat, direct })
   })
 
   it('只有电脑授权或证书错误需要重新配对', () => {

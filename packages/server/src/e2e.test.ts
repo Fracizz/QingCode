@@ -347,6 +347,7 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
       const snapshot = await replayClient.req('codex.replay', { sinceSeq: Number.MAX_SAFE_INTEGER })
       expect(snapshot).toMatchObject({ truncated: false, next: null,
         events: [{ seq: approval.seq, msg: { id: 'approval-1' } }],
+        pendingInteractionIds: ['approval-1'],
       })
       expect(replayClient.all.some((frame) => frame.t === 'codex.recv' && recvMsg(frame).id === 'approval-1')).toBe(false)
     } finally {
@@ -362,6 +363,7 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     a.send({ t: 'codex.send', msg: { id: 'approval-1', result: { decision: 'accept' } } })
     a.send({ t: 'codex.send', msg: { id: 'approval-1', result: { decision: 'decline' } } })
     await a.take((f) => f.t === 'codex.recv' && recvMsg(f).method === 'turn/completed')
+    expect(await a.req('codex.replay', { sinceSeq: Number.MAX_SAFE_INTEGER })).toMatchObject({ pendingInteractionIds: [] })
     expect(await a.take((f) => f.t === 'evt' && f.name === QUOTA_ACTIVITY_EVENT)).toMatchObject({
       payload: { agent: 'codex', active: false, idleForMs: expect.any(Number), attached: false },
     })

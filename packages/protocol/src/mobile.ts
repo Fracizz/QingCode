@@ -36,6 +36,13 @@ export const MOBILE_TERMINAL_METHODS = [
 
 export const MOBILE_FILE_METHODS = ['mobile.files.list', 'mobile.files.search', 'mobile.files.searchCancel', 'mobile.files.read'] as const
 
+// 对话控制可能已在目标机生效，回包跟随原 HTTP 请求，避免事件流重连丢失结果。
+const agentHttpReplyMethods = new Set([
+  'thread/start', 'thread/compact/start', 'turn/start', 'turn/steer', 'turn/interrupt', 'qingcode/backgroundTasks/stop',
+])
+
+export const usesMobileAgentHttpReply = (method: string): boolean => agentHttpReplyMethods.has(method)
+
 /** 手机网关公开的入口，项目文件和终端在网关内核对归属后再调用服务端。 */
 export const MOBILE_RPC_METHODS = [
   'targets.list', 'target.connect', 'target.disconnect', 'projects.list', 'projects.save',

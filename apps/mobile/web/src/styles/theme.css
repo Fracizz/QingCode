@@ -66,6 +66,7 @@
   --color-qn-danger-button-active: color-mix(in srgb, var(--color-qn-danger-button), var(--color-qn-danger-button-text) 8%);
   --color-qn-ok: #6fcf8f;
   --color-qn-status-dot-ok: #22c55e;
+  --color-qn-status-dot-running: #4f8cff;
   --color-qn-warn: #edcb8d;
   --color-qn-primary-text: #0c2923;
   /* 项目来源按种类分色（rust 版）：本机辅助灰、SSH 豆沙绿。 */

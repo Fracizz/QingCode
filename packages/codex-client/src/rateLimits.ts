@@ -8,6 +8,8 @@ export type ClaudeRateLimitSnapshot = RateLimitSnapshot & {
   observedAt?: number
   /** SDK 拒绝时可能只给重置时间和状态。 */
   rejectionResetsAt?: number
+  /** 五小时与每周窗口来自不同的官方读数。 */
+  mixedSources?: boolean
 }
 
 export type QuotaReading = { snapshot: ClaudeRateLimitSnapshot; updatedAt: number }
@@ -246,6 +248,7 @@ export function pickClaudeSnapshot(message: unknown): ClaudeRateLimitSnapshot | 
     ...snapshot,
     ...(observedAt !== null && observedAt > 0 ? { observedAt } : {}),
     ...(rejectionResetsAt !== null && rejectionResetsAt > 0 ? { rejectionResetsAt } : {}),
+    ...(raw?.mixedSources === true ? { mixedSources: true } : {}),
   }
 }
 
@@ -267,8 +270,9 @@ export function claudeQuotaSummary(snapshot: RateLimitSnapshot | null | undefine
   return used == null ? null : t('上报剩余 {percent}%', { percent: Math.round(remainingQuotaPercent(used)) })
 }
 
-export function claudeQuotaSource(snapshot: RateLimitSnapshot | null | undefined): string | null {
+export function claudeQuotaSource(snapshot: ClaudeRateLimitSnapshot | null | undefined): string | null {
   if (claudeQuotaSummary(snapshot) === null) return null
+  if (snapshot?.mixedSources) return t('综合 Claude 官方额度读数')
   if (snapshot?.limitId === CLAUDE_CLI_USAGE_LIMIT_ID) return t('来源为 Claude CLI /usage 订阅额度')
   return isClaudeStatusLine(snapshot) ? t('来源为 Claude CLI 状态栏') : t('来源为 Claude SDK 限额事件')
 }

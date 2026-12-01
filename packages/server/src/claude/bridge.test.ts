@@ -241,8 +241,14 @@ it('缓存读取不启动 CLI，详情只有周额度时补查，手动刷新共
     expect(h.queries).toHaveLength(2)
     const probe = h.queries[1]!
     expect(probe.options).toMatchObject({ persistSession: false, maxTurns: 1, settingSources: [] })
+    h.queries[0]!.emit({
+      type: 'rate_limit_event',
+      rate_limit_info: { status: 'allowed', rateLimitType: 'five_hour', utilization: 0.27, resetsAt: Date.parse(resetsAt) / 1000 },
+    })
+    await until(() => h.recv.some(({ msg }) =>
+      (((msg.params as Json | undefined)?.rateLimits as Json | undefined)?.primary as Json | undefined)?.usedPercent === 27))
+    advance = 2
     probe.emit({ type: 'assistant', usage_report: { rate_limits: { limits: [
-      { kind: 'session', percent: 27, resets_at: resetsAt, scope: null },
       { kind: 'weekly_all', percent: 93, resets_at: resetsAt, scope: null },
     ] } } })
     probe.emit({ type: 'result', subtype: 'success', local_command: 'usage', num_turns: 0 })
@@ -253,7 +259,8 @@ it('缓存读取不启动 CLI，详情只有周额度时补查，手动刷新共
     advance = 895_000
     request(h, 'r2', 'account/rateLimits/read', {})
     expect(((await response(h, 'r2')).result as Json).rateLimits).toMatchObject({
-      limitId: 'claude-cli-usage', primary: { usedPercent: 27, windowDurationMins: 300 }, secondary: { usedPercent: 93 },
+      limitId: 'claude-cli-usage', mixedSources: true,
+      primary: { usedPercent: 27, windowDurationMins: 300 }, secondary: { usedPercent: 93 },
     })
     expect(h.queries).toHaveLength(2)
 

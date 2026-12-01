@@ -49,7 +49,7 @@ export function mobileTurnFits(targetId: string, agent: AgentKind, threadId: str
   const managed = !expectedTurnId && access && (access.inheritAccess !== undefined || access.accessMode !== 'default')
   const body = {
     method: managed ? 'mobile.turn.start' : 'codex.send',
-    params: { targetId, agent, msg, ...(managed ? access : {}), ...(expectedTurnId ? {} : { replyViaHttp: true }) },
+    params: { targetId, agent, msg, ...(managed ? access : {}), replyViaHttp: true },
     agent,
   }
   return new TextEncoder().encode(JSON.stringify(body)).length <= 1_048_576

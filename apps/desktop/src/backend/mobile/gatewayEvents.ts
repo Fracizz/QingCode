@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { once } from 'node:events'
-import { MAX_FRAME_BYTES } from '@qn/protocol'
+import { MAX_FRAME_BYTES, type JsonRpcId } from '@qn/protocol'
 import { clientIp } from './gatewayHttp'
 import type { DeviceStore } from './pairing'
 
@@ -91,7 +91,7 @@ export class MobileEventStreams {
   }
 
   /** 回放占用这台设备的当前流，其余设备和其它 Agent 继续接收实时事件。 */
-  async replay<T extends { lastSeq: number }>(
+  async replay<T extends { lastSeq: number; pendingInteractionIds?: JsonRpcId[] }>(
     deviceId: string, eventClient: string | undefined, targetId: string, agent: string,
     run: (send: (event: GatewayEvent) => Promise<void>, signal: AbortSignal) => Promise<T | null>,
   ): Promise<T | null> {
@@ -138,7 +138,8 @@ export class MobileEventStreams {
       if (result) {
         // 写分隔事件和恢复实时广播之间不能让出事件循环。
         signal.throwIfAborted()
-        this.writeEvent(client, { name: 'mobile.replay.complete', payload: { targetId, agent, lastSeq: result.lastSeq } })
+        const { lastSeq, pendingInteractionIds } = result
+        this.writeEvent(client, { name: 'mobile.replay.complete', payload: { targetId, agent, lastSeq, pendingInteractionIds } })
       }
       return result
     } catch (error) {

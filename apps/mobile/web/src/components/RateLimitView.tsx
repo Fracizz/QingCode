@@ -83,8 +83,8 @@ function ClaudeQuotaDetails({ targetId, snapshot, available, label }: {
       <div className="qn-surface qn-quota-card">
         {live ? (
           <>
-            {snapshot?.primary && <WindowRow label={t('5 小时')} window={snapshot.primary} now={now} />}
-            {snapshot?.secondary && <WindowRow label={t('每周')} window={snapshot.secondary} now={now} />}
+            <WindowRow label={t('5 小时')} window={snapshot?.primary ?? null} now={now} />
+            <WindowRow label={t('每周')} window={snapshot?.secondary ?? null} now={now} />
           </>
         ) : (
           <div>
@@ -181,7 +181,15 @@ export function AgentQuota({ targetId, agent, showUsage }: { targetId: string; a
   )
 }
 
-function WindowRow({ label, window, now }: { label: string; window: RateLimitWindow; now: number }) {
+function WindowRow({ label, window, now }: { label: string; window: RateLimitWindow | null; now: number }) {
+  if (!window) return (
+    <div className="qn-quota-window">
+      <div className="qn-quota-window-head">
+        <span>{label}</span>
+        <span className="text-qn-muted">{t('暂无额度数据')}</span>
+      </div>
+    </div>
+  )
   const level = severityForPercent(window.usedPercent)
   const remaining = remainingQuotaPercent(window.usedPercent)
   return (

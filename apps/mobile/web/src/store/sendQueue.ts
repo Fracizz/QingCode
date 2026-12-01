@@ -1,8 +1,8 @@
 import {
-  AGENT_CAPABILITIES, addOptimisticUser, applyNotification, canReviseMessage, claudeQuotaBlocked, codexQuotaBlocked,
+  AGENT_CAPABILITIES, addOptimisticUser, applyNotification, asyncQuestionAnswerState, canReviseMessage, claudeQuotaBlocked, codexQuotaBlocked,
   codexQuotaResetDue, confirmedModelConfig, inheritedModelPrefs, interruptTurn, isMessageDeliveryUnconfirmed, isSteerRejected,
   dropOptimisticUsers, editQueuedMessage, linkOptimisticUserToTurn, loadRecentThreadHistory, loadThread, markOptimisticUserFailed, noteTurnConfig,
-  openThreadHistory, pendingSteerItem, planSteer,
+  openThreadHistory, parseAsyncQuestionReply, pendingSteerItem, planSteer,
   readLatestEndedTurnId, revisionOutcomeUnconfirmed, sendInput, sentModelPrefs, startThread, startThreadCompaction,
   STEER_ECHO_GRACE_MS, steerOutcome, steerTurn, stripAttachmentPlaceholders, t, translateMessage, turnModelNote, turnOpeningMessages, truncateThreadHistory,
   userItemFromInput,
@@ -45,11 +45,15 @@ export type SendActions = {
 type SteerRecord = TrackedSteer & {
   address: SendAddress
   message: Pick<QueuedSend, 'text' | 'annotations' | 'attachments' | 'delegate' | 'overrides'>
+  answerQueueId?: string
   accepted?: boolean
   restoredId?: string
 }
 
 type PendingUser = Extract<ItemView, { kind: 'user' }>
+
+// i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
+const UNDELIVERED_STEER = '引导消息未送达，检查后可继续发送'
 
 /** 分支点之后的计划批准属于原对话，不能作为新分支的历史。 */
 function inheritedItems(view: ThreadView | undefined, turnId: string | null): ItemView[] | undefined {
@@ -141,8 +145,9 @@ export function createSendQueue({
 
   function trackSteer(
     session: AgentSession, address: SendAddress, clientId: string, turnId: string, input: UserInput[], message: SteerRecord['message'],
+    answerQueueId?: string,
   ): SteerRecord {
-    const record: SteerRecord = { address, clientId, turnId, message }
+    const record: SteerRecord = { address, clientId, turnId, message, answerQueueId }
     steers.set(clientId, record)
     patchSession(session.key, (value) => ({
       ...value, state: addOptimisticUser(value.state, address.threadId, pendingSteerItem(address.agent, clientId, input)),
@@ -165,7 +170,32 @@ export function createSendQueue({
   const waitingSteers = (key: string): SteerRecord[] => [...steers.values()]
     .filter((record) => record.accepted && !record.restoredId && sendKey(record.address) === key)
 
+  function reconcileQuestionAnswers(address: SendAddress): void {
+    if (!AGENT_CAPABILITIES[address.agent].asyncQuestions) return
+    const key = sendKey(address)
+    const answers = (get().queuedSends[key] ?? []).flatMap((item) => {
+      const reply = !item.relayPending && parseAsyncQuestionReply(item.text)
+      return reply ? [{ id: item.id, reply }] : []
+    })
+    if (!answers.length) return
+    const view = get().sessions[sessionKey(address.targetId, address.agent)]?.state.threads[address.threadId]
+    if (!view) return
+    const { answered } = asyncQuestionAnswerState(view.items.filter((item) => item.kind !== 'user' || !item.pending))
+    const confirmed = new Set(answers.filter(({ reply }) => reply.every(({ questionItemId }) => answered.has(questionItemId)))
+      .map(({ id }) => id))
+    if (!confirmed.size) return
+    for (const record of steers.values()) {
+      if (record.answerQueueId && confirmed.has(record.answerQueueId) && sendKey(record.address) === key) {
+        steers.delete(record.clientId)
+      }
+    }
+    for (const id of confirmed) dropSteerItem(address, id)
+    void updateQueue(key, (list) => list.filter(({ id }) => !confirmed.has(id)))
+    void flushQueue(address)
+  }
+
   function scheduleSteerCheck(address: SendAddress): void {
+    reconcileQuestionAnswers(address)
     const key = sendKey(address)
     if (!waitingSteers(key).length) return
     const epoch = epochs.desktop
@@ -184,9 +214,13 @@ export function createSendQueue({
     const { desktopId, targetId, agent, threadId } = address
     const sessionId = sessionKey(targetId, agent)
     flushDeltas(sessionId)
-    const view = get().sessions[sessionId]?.state.threads[threadId]
+    const state = get()
+    const session = state.sessions[sessionId]
+    if (!state.eventsConnected || session?.linkInterrupted) return
+    const view = session?.state.threads[threadId]
     const archived = isArchived(desktopId, targetId, { agent, id: threadId })
     const lost: SteerRecord[] = []
+    const unconfirmedAnswers = new Set<string>()
     let delivered = false
     for (const record of waitingSteers(key)) {
       // 归档会话的队列已清空，不再追踪。
@@ -195,31 +229,45 @@ export function createSendQueue({
         steers.delete(record.clientId)
         delivered = true
         if (archived) dropSteerItem(address, record.clientId)
+        if (record.answerQueueId) void dropQueuedSend(key, record.answerQueueId)
       } else if (outcome === 'undelivered') {
         lost.push(record)
+      } else if (record.answerQueueId && view && view.status !== 'running' && !view.turns?.some((turn) => turn.id === record.turnId)) {
+        // 长时间断线后，已结束的原轮次可能已不在最近历史里。
+        lost.push(record)
+        unconfirmedAnswers.add(record.answerQueueId)
       }
     }
     if (!lost.length) {
       if (delivered) void flushQueue(address)
       return
     }
-    const restored = lost.map((record): QueuedSend => {
+    const pausedAnswers = new Set(lost.flatMap(({ answerQueueId }) => answerQueueId ? [answerQueueId] : []))
+    const restored = lost.flatMap((record): QueuedSend[] => {
+      if (record.answerQueueId) {
+        steers.delete(record.clientId)
+        return []
+      }
       record.restoredId = makeId()
-      // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
-      return { ...record.message, id: record.restoredId, error: '引导消息未送达，检查后可继续发送' }
+      return [{ ...record.message, id: record.restoredId, error: UNDELIVERED_STEER }]
     })
-    void updateQueue(key, (list) => [...restored, ...list])
+    void updateQueue(key, (list) => [...restored, ...list.map((item) => pausedAnswers.has(item.id)
+      ? { ...item, sending: false, error: unconfirmedAnswers.has(item.id) ? UNCONFIRMED_QUEUED_SEND : UNDELIVERED_STEER }
+      : item)])
     for (const record of lost) dropSteerItem(address, record.clientId)
-    set({ notice: t('引导消息未送达，已放回发送队列') })
+    set({ notice: unconfirmedAnswers.size ? t('未确认回答已送达，请核对发送队列') : t('引导消息未送达，已放回发送队列') })
   }
 
   function confirmSteer(address: Omit<SendAddress, 'threadId'>, notification: ServerNotification): void {
     if (notification.method !== 'item/started' && notification.method !== 'item/completed') return
     const item = notification.params?.item
     if (item?.type !== 'userMessage') return
+    const thread = { ...address, threadId: notification.params.threadId }
+    reconcileQuestionAnswers(thread)
     const record = steers.get(item.clientId ?? item.id) ?? steers.get(item.id)
-    if (!record || sendKey(record.address) !== sendKey({ ...address, threadId: notification.params.threadId })) return
+    if (!record || sendKey(record.address) !== sendKey(thread)) return
     steers.delete(record.clientId)
+    if (record.answerQueueId) void dropQueuedSend(sendKey(thread), record.answerQueueId)
     if (record.restoredId) {
       // 迟到回显已确认送达，撤掉队列里的副本。
       void updateQueue(sendKey(record.address), (list) => list.filter((entry) => entry.id !== record.restoredId || entry.sending))
@@ -733,6 +781,7 @@ export function createSendQueue({
       const hasLocalImage = attachments.some((item) => item.type === 'localImage')
       const message = { text, annotations, attachments, delegate }
       const input = queuedInput(agent, message)
+      const isQuestionAnswer = keepDraft && AGENT_CAPABILITIES[agent].asyncQuestions && !!parseAsyncQuestionReply(text)
       let overrides = overridesFor(agent, modelList?.models ?? [], prefs)
       const accessSelection = selectedAccessPreference(initial)
       const compactionStarting = !!(queueKey && initial.compactingThreads[queueKey])
@@ -753,6 +802,7 @@ export function createSendQueue({
       if (!validateInput(modelList?.models ?? [])) return false
 
       const pendingUser = userItemFromInput(makeId(), input)
+      let answerQueueId: string | undefined
       let previewKey = key
       const setPreview = (item?: PendingUser) => {
         if (epoch !== epochs.desktop) return
@@ -792,13 +842,17 @@ export function createSendQueue({
       const enqueue = async (chat: SendAddress, sentDraftKey: string, error?: string) => {
         const chatKey = sendKey(chat)
         rememberPrefs(chat.threadId)
-        const item: QueuedSend = { ...message, id: makeId(), overrides, saving: true, ...(error ? { error } : {}) }
+        const item: QueuedSend = { ...message, id: answerQueueId ?? makeId(), overrides, saving: true, ...(error ? { error } : {}) }
         if (!keepDraft) queueingDrafts.add(sentDraftKey)
         try {
           // 带错误入队的是打断失败的消息，本来就要优先送出：放到队首并暂停，等用户确认。
-          await updateQueue(chatKey, (list) => error ? [item, ...list] : [...list, item])
+          await updateQueue(chatKey, (list) => {
+            const remaining = answerQueueId ? list.filter((entry) => entry.id !== answerQueueId) : list
+            return error ? [item, ...remaining] : [...remaining, item]
+          })
+          answerQueueId = undefined
         } catch {
-          void dropQueuedSend(chatKey, item.id)
+          if (!answerQueueId) void dropQueuedSend(chatKey, item.id)
           return false
         } finally {
           if (!keepDraft) queueingDrafts.delete(sentDraftKey)
@@ -815,6 +869,7 @@ export function createSendQueue({
         const waiting = busy || offline || view?.status === 'running' || !!initial.queuedSends[queueKey]?.length ||
           view?.items.some((item) => item.kind === 'user' && item.pendingSteer)
         if (compactionStarting || plan?.route === 'queue' || (plan?.route === 'steer' && (busy || offline)) ||
+          (isQuestionAnswer && relay.ownsOrIsTakingQueue(address.desktopId, queueKey)) ||
           ((mode === 'queue' || plan?.route === 'send') && waiting)) {
           if (!keepDraft) drafts.save(key, draft)
           set({ error: null })
@@ -823,17 +878,32 @@ export function createSendQueue({
       }
       if (initial.sending || (queueKey && submitting.has(queueKey))) return false
       if (!keepDraft) drafts.save(key, draft)
-      setPreview(plan?.route === 'steer' ? pendingSteerItem(agent, pendingUser.id, input) : pendingUser)
+      setPreview(plan?.route === 'steer' && !isQuestionAnswer ? pendingSteerItem(agent, pendingUser.id, input) : pendingUser)
       set({ sending: true, error: null })
       if (queueKey) submitting.add(queueKey)
       // 引导本身结果未确认时不动队列；改走普通发送后，失败时与普通发送一样暂停队列。
       let startingTurn = plan?.route !== 'steer'
       let submitted = false
+      let waitingForAnswerEcho = false
+      // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
+      let answerError = '回答尚未发送，已保留在队列'
       const onSubmit = () => {
         submitted = true
         setPreview()
       }
       try {
+        if (isQuestionAnswer && queueKey) {
+          // 答案不属于输入框草稿。先存进队列，再等连接和 Agent 回执，应用关闭后仍可核对或继续发送。
+          const item: QueuedSend = { ...message, id: pendingUser.id, overrides, sending: true }
+          try {
+            await updateQueue(queueKey, (list) => [item, ...list])
+          } catch {
+            void dropQueuedSend(queueKey, item.id)
+            return false
+          }
+          answerQueueId = item.id
+          if (epoch !== epochs.desktop || navigation !== epochs.navigation) return false
+        }
         // 先显示用户消息，再等新会话的模型表，确保首轮用上已记住的选择。
         const modelsReady = queueKey && isFreshThread(queueKey) && modelList?.loading && !modelList.models.length &&
           (prefs.model || prefs.effort || prefs.serviceTier) ? get().loadModels(targetId, agent) : undefined
@@ -877,6 +947,8 @@ export function createSendQueue({
           if (epoch !== epochs.desktop || navigation !== epochs.navigation) return false
         }
         if (!address || !queueKey) return false
+        // 回放可能已补到同一问题的答案，已确认的队列项会被移除。
+        if (answerQueueId && !get().queuedSends[queueKey]?.some((item) => item.id === answerQueueId)) return true
         rememberPrefs(threadId)
         let current = get().sessions[session.key]?.state.threads[threadId]
         if (plan?.route === 'steer') {
@@ -885,12 +957,13 @@ export function createSendQueue({
           let rejected = false
           if (latest.route === 'steer') {
             const steerId = pendingUser.id
-            const record = trackSteer(session, address, steerId, latest.turnId, input, { ...message, overrides })
+            const record = trackSteer(session, address, steerId, latest.turnId, input, { ...message, overrides }, answerQueueId)
             onSubmit()
             try {
               await steerTurn(session.rpc, threadId, latest.turnId, input, steerId)
               if (epoch === epochs.desktop) {
                 clearSentDraft(sentDraftKey)
+                waitingForAnswerEcho = !!answerQueueId
                 acceptSteer(record)
               }
               return true
@@ -910,7 +983,7 @@ export function createSendQueue({
             }
             current = get().sessions[session.key]?.state.threads[threadId]
           }
-          if (current?.status === 'running' || get().queuedSends[queueKey]?.length) {
+          if (current?.status === 'running' || get().queuedSends[queueKey]?.some((item) => item.id !== answerQueueId)) {
             if (rejected) set({ notice: t('当前无法引导，消息已排队') })
             return await enqueue(address, sentDraftKey)
           }
@@ -939,19 +1012,24 @@ export function createSendQueue({
         }
         await startMessageTurn(session, address, input, overrides, accessSelection, onSubmit, pendingUser)
         if (epoch !== epochs.desktop) return true
+        if (answerQueueId) void dropQueuedSend(queueKey, answerQueueId)
+        answerQueueId = undefined
         clearSentDraft(sentDraftKey)
         return true
       } catch (err) {
         if (epoch === epochs.desktop && submitted && address) {
           const { threadId } = address
           const unconfirmed = !startingTurn || isMessageDeliveryUnconfirmed(err)
-          patchSession(sessionId, (value) => ({
+          if (unconfirmed) answerError = UNCONFIRMED_QUEUED_SEND
+          if (answerQueueId) dropSteerItem(address, pendingUser.id)
+          else patchSession(sessionId, (value) => ({
             ...value,
             state: markOptimisticUserFailed(value.state, threadId, pendingUser.id, unconfirmed ? 'unconfirmed' : 'failed'),
           }))
         }
         if (epoch === epochs.desktop && navigation === epochs.navigation) {
-          set({ error: friendlyError(err, t('未确认消息已发送，草稿已保留')) })
+          set({ error: answerQueueId && answerError === UNCONFIRMED_QUEUED_SEND
+            ? t('未确认回答已送达，请核对发送队列') : friendlyError(err, t('未确认消息已发送，草稿已保留')) })
         }
         if (epoch === epochs.desktop && queueKey && startingTurn) {
           // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
@@ -962,12 +1040,16 @@ export function createSendQueue({
         if (epoch === epochs.desktop) {
           const preview = get().sendPreviews[previewKey]
           if (preview?.id === pendingUser.id) {
-            if (navigation === epochs.navigation) setPreview({ ...preview, pendingSteer: undefined, sendError: 'failed' })
+            if (!answerQueueId && navigation === epochs.navigation) setPreview({ ...preview, pendingSteer: undefined, sendError: 'failed' })
             else setPreview()
           }
           if (queueKey) {
             submitting.delete(queueKey)
             replacing.delete(queueKey)
+            if (answerQueueId && !waitingForAnswerEcho) {
+              void updateQueue(queueKey, (list) => list.map((item) => item.id === answerQueueId
+                ? { ...item, sending: false, saving: undefined, error: answerError } : item))
+            }
           }
           set({ sending: false })
           if (address) void flushQueue(address)
@@ -1023,14 +1105,15 @@ export function createSendQueue({
     steerQueuedSend: async (id) => {
       const state = get()
       const address = selectedSendAddress(state)
-      if (!address || !state.eventsConnected) return false
+      if (!address || !state.eventsConnected || reconnecting()) return false
       const { targetId, agent, threadId } = address
       const key = sendKey(address)
       const session = state.sessions[sessionKey(targetId, agent)]
       const view = session?.state.threads[threadId]
       const item = state.queuedSends[key]?.find((entry) => entry.id === id)
-      if (!session?.opened || !item || item.compact || item.relayPending || item.sending || item.saving
+      if (!session?.opened || session.linkInterrupted || !item || item.compact || item.relayPending || item.sending || item.saving
         || submitting.has(key) || editingQueue.has(id) || savingQueue.has(id)) return false
+      const questionAnswer = AGENT_CAPABILITIES[agent].asyncQuestions && !!parseAsyncQuestionReply(item.text)
       const input = queuedInput(agent, item)
       const plan = planSteer({ agent, view, input, compactionStarting: !!state.compactingThreads[key] })
       if (plan.route !== 'steer') {
@@ -1054,26 +1137,30 @@ export function createSendQueue({
         if (navigation === epochs.navigation) set({ notice: t('当前无法引导，消息继续排队') })
         return false
       }
-      const steerId = makeId()
+      const steerId = questionAnswer ? id : makeId()
       let record: SteerRecord | undefined
       submitting.add(key)
       set({ error: null })
       try {
         await updateQueue(key, (list) => list.map((entry) => entry.id === id ? { ...entry, sending: true } : entry))
         if (epoch !== epochs.desktop) return false
+        if (questionAnswer && item.error) {
+          if (!(await reloadConversation(session, threadId, () => epoch === epochs.desktop && navigation === epochs.navigation))) return keepQueued()
+        }
         const current = get().sessions[session.key]
-        if (!get().eventsConnected || !current?.opened) {
+        if (!get().eventsConnected || reconnecting() || !current?.opened || current.linkInterrupted || current.transport !== session.transport) {
           // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
           throw new Error('连接已中断，排队消息已保留')
         }
         if (current.state.threads[threadId]?.activeTurnId !== turnId) return keepQueued()
+        if (questionAnswer && !get().queuedSends[key]?.some((entry) => entry.id === id)) return true
         // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
         if (queueLimited(address)) throw new Error('当前额度已用完，排队消息已保留')
         const { text, annotations, attachments, delegate, overrides } = item
-        record = trackSteer(session, address, steerId, turnId, input, { text, annotations, attachments, delegate, overrides })
+        record = trackSteer(session, address, steerId, turnId, input, { text, annotations, attachments, delegate, overrides }, questionAnswer ? id : undefined)
         await steerTurn(session.rpc, threadId, turnId, input, steerId)
         if (epoch === epochs.desktop) {
-          void dropQueuedSend(key, id)
+          if (!questionAnswer) void dropQueuedSend(key, id)
           acceptSteer(record)
         }
         return true
@@ -1086,7 +1173,7 @@ export function createSendQueue({
           if (record) dropSteerItem(address, steerId)
           if (isSteerRejected(err)) return keepQueued()
           // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
-          const error = friendlyError(err, '未确认引导成功，排队消息已保留')
+          const error = questionAnswer && record ? UNCONFIRMED_QUEUED_SEND : friendlyError(err, '未确认引导成功，排队消息已保留')
           void updateQueue(key, (list) => list.map((entry) => entry.id === id ? { ...entry, sending: false, error } : entry))
           if (navigation === epochs.navigation) set({ error })
         }
@@ -1307,6 +1394,8 @@ export function createSendQueue({
         patchSession(session.key, (value) => ({
           ...value, state: loadRecentThreadHistory(value.state, thread, earlier, before),
         }), session)
+        reconcileQuestionAnswers(address)
+        if (!isCurrent()) return
       } catch (err) {
         if (epoch === epochs.desktop && navigation === epochs.navigation) set({ error: friendlyError(err, t('无法恢复队列')) })
         return
@@ -1330,7 +1419,6 @@ export function createSendQueue({
     applyRelayUpdate: relay.applyRelayUpdate,
     scheduleSteerCheck,
     confirmSteer,
-    hasPendingSteers: () => steers.size > 0,
     isReplacing: (key: string) => replacing.has(key),
     takeBackTask: relay.getTakeBackTask,
     resetFlights: () => {

@@ -60,13 +60,8 @@ export class ClaudeStatusLine {
 
   constructor(private readonly onChange: () => void) {}
 
-  snapshot(): Windows & { observedAt: number | null } {
-    const { primary, secondary } = merge(this.windows, EMPTY, Date.now())
-    return {
-      primary: primary?.window ?? null,
-      secondary: secondary?.window ?? null,
-      observedAt: Math.max(primary?.at ?? 0, secondary?.at ?? 0) || null,
-    }
+  snapshot(now = Date.now()): Windows<ObservedWindow> {
+    return merge(this.windows, EMPTY, now)
   }
 
   ingest(value: unknown): void {

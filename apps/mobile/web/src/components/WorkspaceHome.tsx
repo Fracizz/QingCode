@@ -358,7 +358,7 @@ export function WorkspaceHome() {
                             <ProjectSourceTag target={target} />
                           </div>
                         </button>
-                        <ProjectThreadCount name={project.name} count={threads.length} expanded={expanded} controls={listId}
+                        <ProjectThreadCount project={project} threads={threads} expanded={expanded} controls={listId}
                           onToggle={!searching && desktopId ? () => toggleProjectCollapse(desktopId, project) : undefined} />
                         {target && <NewSessionButton project={project} iconOnly className="qn-list-action qn-new-session" />}
                         <ProjectTools project={project} compact sortable={canSortGroups && groups.length > 1} />

@@ -101,7 +101,7 @@ type DesktopConnectionContext = Pick<StoreApi<AppState>, 'getState' | 'setState'
   beginNavigation: () => number
   noImages: readonly DraftImage[]
   queueStorageWrite: (key: string, write: () => Promise<void>) => Promise<void>
-  hydrate: (gateway: Gateway) => Promise<void>
+  hydrate: (gateway: Gateway) => Promise<boolean>
   savedChat: (id: string) => SavedChat | undefined
   modelPrefs: (id: string) => Record<string, ModelPrefs> | undefined
   saveSavedChats: () => void
@@ -144,6 +144,7 @@ export function createDesktopConnection({
 
   const invalidateEventStream = (): void => {
     eventStreamEpoch += 1
+    restoreTask = null
     useSkills.getState().invalidate()
     for (const session of Object.values(get().sessions)) session.transport.interruptReplay(session.opened)
   }
@@ -175,27 +176,32 @@ export function createDesktopConnection({
   }
 
   const restoreSavedChat = async (conn: Connection): Promise<void> => {
-    if (restoreTask || !pendingRestore) return
+    if (restoreTask || !pendingRestore || get().page !== 'workspace') return
     const chat = pendingRestore
     const epoch = desktopEpoch
+    const streamEpoch = eventStreamEpoch
     const navigation = navigationEpoch()
-    const isCurrent = () => epoch === desktopEpoch && navigation === navigationEpoch() && get().page === 'workspace'
+    const isCurrent = () => epoch === desktopEpoch && streamEpoch === eventStreamEpoch && navigation === navigationEpoch()
+      && pendingRestore === chat && get().page === 'workspace'
     const task = (async () => {
       try {
         const [result] = await Promise.all([
-          getGateway().rpc<unknown>(conn, 'projects.list', { targetId: chat.targetId }),
+          chat.projectId === null ? [] : getGateway().rpc<unknown>(conn, 'projects.list', { targetId: chat.targetId }),
           get().loadAgentSettings('reuse'),
         ])
-        const projects = parseProjects(result)
         if (!isCurrent()) return
+        const projects = parseProjects(result)
+        const state = get()
+        if (chat.agent !== DEFAULT_AGENT && !state.agentSettings && !state.legacyAgentSettings) return
         if (isArchived(conn.id, chat.targetId, { id: chat.threadId, agent: chat.agent })
-          || !projects.some((project) => project.id === chat.projectId) || !targetAgents(get(), chat.targetId).includes(chat.agent)) {
+          || (chat.projectId !== null && !projects.some((project) => project.id === chat.projectId))
+          || !targetAgents(state, chat.targetId).includes(chat.agent)) {
           pendingRestore = null
           return
         }
         set({ projects, selectedTargetId: chat.targetId, selectedProjectId: chat.projectId })
-        await get().openThread(chat.threadId, chat.agent, undefined, { restoring: true })
-        if (epoch === desktopEpoch && get().page === 'chat') pendingRestore = null
+        const restored = await get().openThread(chat.threadId, chat.agent, undefined, { restoring: true })
+        if (restored && epoch === desktopEpoch && pendingRestore === chat) pendingRestore = null
       } catch (err) {
         if (isCurrent()) markRepairError(conn, epoch, err)
       }
@@ -253,6 +259,18 @@ export function createDesktopConnection({
       if (initialized) return () => undefined
       initialized = true
       const gateway = getGateway()
+      let hydration: Promise<boolean> | undefined
+      const hydrateConnection = (retryInFlight = false) => {
+        if (hydration) {
+          // 网络恢复信号可能早于旧请求报错，旧请求失败后立即补一次读取。
+          if (retryInFlight && gateway.browser) void hydration.then((loaded) => { if (!loaded) hydrateConnection() })
+          return
+        }
+        hydration = hydrate(gateway).then((loaded) => {
+          if (!loaded && gateway.browser) hydration = undefined
+          return loaded
+        })
+      }
       const mock = isMockGateway()
       set({ mock })
       if (!mock && typeof window !== 'undefined' && window.QnNative) {
@@ -314,6 +332,7 @@ export function createDesktopConnection({
         hiddenAt = null
         networkChanged = false
         controller?.setForeground(true, force)
+        hydrateConnection(true)
         resumeQueues()
         refreshVisibleQuota()
       }
@@ -332,7 +351,10 @@ export function createDesktopConnection({
       }
       const onNetworkAvailable = () => {
         if (inBackground()) networkChanged = true
-        else controller?.wake(true)
+        else {
+          controller?.wake(true)
+          hydrateConnection(true)
+        }
       }
       if (typeof window !== 'undefined') {
         window.__qnBack = () => get().goBack()
@@ -343,7 +365,11 @@ export function createDesktopConnection({
         if (gateway.browser) {
           window.addEventListener('pagehide', onPause)
           window.addEventListener('pageshow', (event) => {
-            if (event.persisted) onResume()
+            if (event.persisted) {
+              // 从往返缓存返回时，浏览器可能已暂停旧事件流的读取。
+              networkChanged = true
+              onResume()
+            }
           })
         }
       }
@@ -391,10 +417,11 @@ export function createDesktopConnection({
         document.addEventListener('visibilitychange', updateForeground)
         updateForeground()
       }
-      void hydrate(gateway)
+      hydrateConnection()
       setInterval(() => {
         if (inBackground()) return
         controller?.wake()
+        hydrateConnection()
       }, CONNECTION_WAKE_INTERVAL_MS)
       setInterval(refreshVisibleQuota, QUOTA_POLL_CHECK_MS)
       // WebView 生命周期内不拆除事件流，避免 React 开发态重复挂载造成重连风暴。
