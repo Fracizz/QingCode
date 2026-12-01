@@ -1,5 +1,5 @@
 import { Play } from 'lucide-react'
-import { AGENT_CAPABILITIES, asyncQuestionAnswerState, asyncQuestionReply, interruptedTurnUserId, planApproval, t, translateMessage, type ItemView, type ThreadView, type UserInput } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, asyncQuestionAnswerState, asyncQuestionReply, interruptedTurnUserId, parseAsyncQuestionReply, planApproval, t, translateMessage, type ItemView, type ThreadView, type UserInput } from '@qn/codex-client'
 import { useMemo, type RefObject } from 'react'
 import { agentLabel } from '../agents'
 import { streamingReplyId, type chatTimeline } from '../chatGroups'
@@ -51,6 +51,9 @@ export function ChatTranscript({
   const supportsAsyncQuestions = AGENT_CAPABILITIES[selectedAgent].asyncQuestions
   const answerState = useMemo(() => supportsAsyncQuestions ? asyncQuestionAnswerState(items, queuedSends) : null,
     [supportsAsyncQuestions, items, queuedSends])
+  const retainedAnswers = useMemo(() => new Set(supportsAsyncQuestions ? queuedSends?.flatMap((item) => item.error
+    ? parseAsyncQuestionReply(item.text)?.map(({ questionItemId }) => questionItemId) ?? [] : []) : undefined),
+  [supportsAsyncQuestions, queuedSends])
   const streamingId = streamingReplyId(view)
   const approvals = view?.pendingApprovals ?? []
   const active = useMemo(() => new Set(activeItemIds), [activeItemIds])
@@ -78,6 +81,7 @@ export function ChatTranscript({
               ? <UserInputCard key={questions.map(({ id }) => id).join('\n')}
                 approval={{ title: t('Agent 需要你的回答'), questions }}
                 submitting={questions.some(({ id }) => answerState.pending.has(id))}
+                retained={questions.some(({ id }) => retainedAnswers.has(id))}
                 offline={replyOffline}
                 allowSkip={false}
                 onSubmit={(answers) => {

@@ -5,8 +5,9 @@ import { asRecord, finite } from '../agentV2'
 
 const USAGE_TIMEOUT_MS = 20_000
 const USAGE_COMMAND = 'usage'
+export const CLAUDE_USAGE_PROBE_MIN_INTERVAL_MS = 15 * 60_000
 
-type Window = { usedPercent: number; resetsAt: number; windowDurationMins: number }
+type Window = { usedPercent: number; resetsAt: number | null; windowDurationMins: number }
 export type ClaudeUsageWindows = { primary: Window | null; secondary: Window | null }
 
 export interface UsageQuery extends AsyncIterable<unknown> {
@@ -20,8 +21,11 @@ export type UsageQueryFactory = (params: { prompt: AsyncIterable<SDKUserMessage>
 function parseLimit(value: unknown, windowDurationMins: number): Window | null {
   const row = asRecord(value)
   const usedPercent = finite(row?.percent)
+  if (usedPercent === null || usedPercent < 0 || usedPercent > 100) return null
+  // CLI 可能给出真实的使用率，但尚未提供重置时间。
+  if (row?.resets_at === null) return { usedPercent, resetsAt: null, windowDurationMins }
   const resetsAt = typeof row?.resets_at === 'string' ? Date.parse(row.resets_at) / 1000 : NaN
-  if (usedPercent === null || usedPercent < 0 || usedPercent > 100 || !Number.isFinite(resetsAt) || resetsAt <= 0) return null
+  if (!Number.isFinite(resetsAt) || resetsAt <= 0) return null
   return { usedPercent, resetsAt, windowDurationMins }
 }
 

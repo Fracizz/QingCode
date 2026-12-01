@@ -24,13 +24,13 @@ it('计划模式随批准切回、后台任务可停止、撤回的引导放回�
   const push = (msg: unknown) => state().handleGatewayEvent({
     name: 'codex.recv', payload: { targetId: 'local', agent: 'claude', seq: ++seq, msg },
   })
-  const reply = (id: string, result: unknown, error?: unknown) => state().handleGatewayEvent({
+  const reply = (id: string, result: unknown) => state().handleGatewayEvent({
     name: 'codex.recv',
-    payload: { targetId: 'local', agent: 'claude', seq: null, msg: error ? { id, error } : { id, result } },
+    payload: { targetId: 'local', agent: 'claude', seq: null, msg: { id, result } },
   })
   const rpc = vi.spyOn(gateway, 'rpc').mockImplementation(async (...args) => {
     const [, method, params] = args
-    const request = params as { msg?: Msg; method?: string }
+    const request = params as { msg?: Msg; method?: string; replyViaHttp?: boolean }
     const msg = request?.msg
     if (method === 'codex.send' && msg?.method) {
       sent.push(msg)
@@ -39,13 +39,13 @@ it('计划模式随批准切回、后台任务可停止、撤回的引导放回�
         return null as never
       }
       if (msg.method === 'qingcode/backgroundTasks/stop') {
-        if (stopFails) reply(msg.id, undefined, { code: -32602, message: '该对话没有运行中的后台任务' })
-        else reply(msg.id, {})
-        return null as never
+        expect(request.replyViaHttp).toBe(true)
+        const response = stopFails ? { error: { code: -32602, message: '该对话没有运行中的后台任务' } } : { result: {} }
+        return { reply: { id: msg.id, ...response } } as never
       }
       if (msg.method === 'turn/steer' && swallowSteer) {
-        reply(msg.id, { turnId: msg.params.expectedTurnId })
-        return null as never
+        expect(request.replyViaHttp).toBe(true)
+        return { reply: { id: msg.id, result: { turnId: msg.params.expectedTurnId } } } as never
       }
     }
     if (method === 'mobile.queue.put') {

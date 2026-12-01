@@ -62,9 +62,15 @@ function WindowRow({
   now,
 }: {
   label: string
-  value: RateLimitWindow
+  value: RateLimitWindow | null
   now: number
 }) {
+  if (!value) return (
+    <div className="flex flex-wrap items-baseline justify-between gap-x-2 rounded-lg bg-qn-inset px-3 py-2">
+      <span>{label}</span>
+      <span className="text-ui-sm text-qn-muted">{t('暂无额度数据')}</span>
+    </div>
+  )
   const remaining = remainingQuotaPercent(value.usedPercent)
   return (
     <div className="rounded-lg bg-qn-inset px-3 py-2">
@@ -151,8 +157,8 @@ function Body({
           <div className="space-y-2">
             {liveClaude ? (
               <>
-                {snapshot?.primary && <WindowRow label={t('5 小时')} value={snapshot.primary} now={now} />}
-                {snapshot?.secondary && <WindowRow label={t('每周')} value={snapshot.secondary} now={now} />}
+                <WindowRow label={t('5 小时')} value={snapshot?.primary ?? null} now={now} />
+                <WindowRow label={t('每周')} value={snapshot?.secondary ?? null} now={now} />
               </>
             ) : (
               <div className="rounded-lg bg-qn-inset p-2">

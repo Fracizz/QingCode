@@ -30,7 +30,7 @@ export type ThreadSummary = {
 
 export type Annotation = { id: string; quote: string; comment: string }
 export type ChatDraft = { text: string; annotations: Annotation[] }
-export type SavedChat = { targetId: string; projectId: string; agent: AgentKind; threadId: string }
+export type SavedChat = { targetId: string; projectId: string | null; agent: AgentKind; threadId: string }
 export type RepairReason = 'fingerprint' | 'unauthorized'
 export type MobileApprovalDecision = ApprovalDecision | 'cancel'
 
@@ -66,7 +66,7 @@ export function parseSavedChats(raw: string | null): Record<string, SavedChat> {
   for (const [key, entry] of Object.entries(parseStoredRecord(raw))) {
     if (!isRecord(entry)) continue
     const { targetId, projectId, threadId, agent } = entry
-    if (typeof targetId !== 'string' || !targetId || typeof projectId !== 'string' || !projectId
+    if (typeof targetId !== 'string' || !targetId || (projectId !== null && (typeof projectId !== 'string' || !projectId))
       || typeof threadId !== 'string' || !threadId || (agent !== 'codex' && agent !== 'claude' && agent !== 'pi')) continue
     chats[key] = { targetId, projectId, threadId, agent }
   }

@@ -42,6 +42,7 @@ import {
   stopBackgroundTask,
   stripAttachmentPlaceholders,
   THREAD_LIST_PAGE_SIZE,
+  usesMobileAgentHttpReply,
   userAnswerResponse,
   type ApprovalView,
   AGENT_CAPABILITIES,
@@ -417,7 +418,7 @@ export const useApp = create<AppState>((set, get, api) => {
   const modelLoads = new Map<string, Promise<void>>()
   const claudeCostPerTurn = new Map<string, number>()
   const completedTurns = new WeakMap<MobileCodexTransport, Set<string>>()
-  const approvalFlights = new WeakMap<MobileCodexTransport, Map<RequestId, string>>()
+  const approvalFlights = new WeakMap<MobileCodexTransport, Map<RequestId, { threadId: string }>>()
   const archiveFlights = new Set<string>()
   const storageWrites = new Map<string, Promise<void>>()
   /** 已处理过退出计划模式的条目，避免回放或历史读取时又改掉用户之后的选择。 */
@@ -479,7 +480,7 @@ export const useApp = create<AppState>((set, get, api) => {
     const session = state.selectedTargetId && state.sessions[sessionKey(state.selectedTargetId, state.selectedAgent)]
     const flights = session ? approvalFlights.get(session.transport) : undefined
     const approvalSubmitting = Object.fromEntries([...(flights ?? [])]
-      .filter(([, threadId]) => threadId === state.selectedThreadId)
+      .filter(([, flight]) => flight.threadId === state.selectedThreadId)
       .map(([requestId]) => [String(requestId), true]))
     set({ draftText: value?.text ?? '', draftImages: value?.images ?? noImages, annotations: value?.annotations ?? [], approvalSubmitting })
   }
@@ -548,7 +549,7 @@ export const useApp = create<AppState>((set, get, api) => {
   const saveActiveChat = (): void => {
     const { activeId, selectedTargetId, selectedProjectId, selectedThreadId, selectedAgent } = get()
     if (!activeId) return
-    if (selectedTargetId && selectedProjectId && selectedThreadId) {
+    if (selectedTargetId && selectedThreadId) {
       savedChats[activeId] = { targetId: selectedTargetId, projectId: selectedProjectId, threadId: selectedThreadId, agent: selectedAgent }
     } else {
       delete savedChats[activeId]
@@ -926,8 +927,7 @@ export const useApp = create<AppState>((set, get, api) => {
             }
             return await getGateway().rpc(current, 'codex.send', { targetId, agent, msg, replyViaHttp: true })
           }
-          if (isRecord(msg) && msg.method === 'thread/start') {
-            // 锁屏或换网时事件流可能先重连，让创建结果随原请求返回。
+          if (isRecord(msg) && typeof msg.method === 'string' && usesMobileAgentHttpReply(msg.method)) {
             return await getGateway().rpc(current, 'codex.send', { targetId, agent, msg, replyViaHttp: true })
           }
           return await getGateway().rpc(current, 'codex.send', { targetId, agent, msg })
@@ -990,11 +990,9 @@ export const useApp = create<AppState>((set, get, api) => {
         ...current,
         state: resolved !== null ? resolveServerRequest(current.state, resolved) : applyNotification(current.state, notification),
       }), session)
-      if (sendQueue.hasPendingSteers()) {
-        sendQueue.confirmSteer({ desktopId: conn.id, targetId, agent }, notification)
-        if (method === 'turn/completed' && typeof params?.threadId === 'string') {
-          sendQueue.scheduleSteerCheck({ desktopId: conn.id, targetId, agent, threadId: params.threadId })
-        }
+      sendQueue.confirmSteer({ desktopId: conn.id, targetId, agent }, notification)
+      if (method === 'turn/completed' && typeof params?.threadId === 'string') {
+        sendQueue.scheduleSteerCheck({ desktopId: conn.id, targetId, agent, threadId: params.threadId })
       }
       // 另一端或本机批准了计划，访问模式切回选计划模式前的档位。
       const planExit = completedPlanExit(notification)
@@ -1108,7 +1106,29 @@ export const useApp = create<AppState>((set, get, api) => {
     }
   }
 
-  /** 提交审批/提问类 server request 的回复：去重、等重连、只在仍未决时发送，等 Agent 的 resolved 广播收尾。 */
+  const reconcilePendingApprovals = (session: AgentSession, pending: Set<RequestId>): void => {
+    const flights = approvalFlights.get(session.transport)
+    const selected = get()
+    const visible = selected.selectedTargetId === session.targetId && selected.selectedAgent === session.agent
+    const submitting = { ...selected.approvalSubmitting }
+    let changed = false
+    for (const [id, flight] of flights ?? []) {
+      if (pending.has(id)) continue
+      flights?.delete(id)
+      if (visible && flight.threadId === selected.selectedThreadId) {
+        delete submitting[String(id)]
+        changed = true
+      }
+    }
+    patchSession(session.key, (value) => {
+      const stale = new Set(Object.values(value.state.threads).flatMap(({ pendingApprovals }) =>
+        pendingApprovals.filter(({ requestId }) => !pending.has(requestId)).map(({ requestId }) => requestId)))
+      return stale.size ? { ...value, state: [...stale].reduce(resolveServerRequest, value.state) } : value
+    }, session)
+    if (changed) set({ approvalSubmitting: submitting })
+  }
+
+  /** 对所选 Agent 仍未决的请求提交回复，由 resolved 事件或回放快照收尾。 */
   const replyServerRequest = async (
     requestId: RequestId,
     check: (approval: ApprovalView, agent: AgentKind) => string | null,
@@ -1125,31 +1145,43 @@ export const useApp = create<AppState>((set, get, api) => {
       set({ error: invalid })
       return false
     }
-    const flights = approvalFlights.get(session.transport) ?? new Map<RequestId, string>()
+    const flight = { threadId: selectedThreadId }
+    const flights = approvalFlights.get(session.transport) ?? new Map<RequestId, typeof flight>()
     if (flights.has(requestId)) return false
-    flights.set(requestId, selectedThreadId)
+    flights.set(requestId, flight)
     approvalFlights.set(session.transport, flights)
     const epoch = desktopConnection.desktopEpoch
     const navigation = navigationEpoch
+    const isCurrent = () => epoch === desktopConnection.desktopEpoch && navigation === navigationEpoch
     let acknowledged = false
     set({ approvalSubmitting: { ...approvalSubmitting, [submittingKey]: true }, error: null })
     try {
-      if (desktopConnection.reconnectTask) await desktopConnection.reconnectTask
-      if (epoch !== desktopConnection.desktopEpoch || navigation !== navigationEpoch) return false
-      const pending = get().sessions[session.key]?.state.threads[selectedThreadId]?.pendingApprovals
+      const desktopId = get().activeId
+      if (!desktopId || !(await desktopConnection.waitForEvents(desktopId, isCurrent))) {
+        if (isCurrent()) set({ error: t('事件连接已断开') })
+        return false
+      }
+      await agentSessions.waitForRecovery(session.key)
+      if (!isCurrent() || flights.get(requestId) !== flight) return false
+      const current = get().sessions[session.key]
+      if (!get().eventsConnected || current?.transport !== session.transport || !current.opened || current.linkInterrupted) {
+        set({ error: t('对话连接已断开，操作时会尝试重新连接') })
+        return false
+      }
+      const pending = current.state.threads[selectedThreadId]?.pendingApprovals
       if (!pending?.some((item) => item.requestId === requestId)) return false
       await session.transport.respond(approval.requestId, build(approval))
       acknowledged = true
-      // HTTP 仅确认网关收到响应，桌面也可能先处理，等待 Agent 的 resolved 广播。
+      // HTTP 确认网关收到响应。桌面也可能先处理，等目标服务同步待处理状态。
       return true
     } catch (err) {
-      if (epoch !== desktopConnection.desktopEpoch || navigation !== navigationEpoch) return false
+      if (!isCurrent()) return false
       const pending = get().sessions[session.key]?.state.threads[selectedThreadId]?.pendingApprovals
       if (!pending?.some((item) => item.requestId === requestId)) return true
       set({ error: friendlyError(err, t('提交审批失败')) })
       return false
     } finally {
-      if (!acknowledged) {
+      if (!acknowledged && flights.get(requestId) === flight) {
         flights.delete(requestId)
         const current = get()
         if (epoch === desktopConnection.desktopEpoch && current.selectedTargetId === selectedTargetId
@@ -1195,7 +1227,7 @@ export const useApp = create<AppState>((set, get, api) => {
     },
   })
 
-  async function hydrateDesktopState(gateway: Gateway): Promise<void> {
+  async function hydrateDesktopState(gateway: Gateway): Promise<boolean> {
     try {
       const optional = (key: string) => gateway.storageGet(key).catch(() => null)
       const [webSession, raw, active, legacyPrefs, prefs, storedDrafts, chats, archives, queues, accessPrefs] = await Promise.all([
@@ -1224,11 +1256,13 @@ export const useApp = create<AppState>((set, get, api) => {
       const archivedThreads = Object.fromEntries(Object.entries(parseStoredRecord(archives))
         .flatMap(([key, value]) => value === true ? [[key, true] as const] : []))
       set({ connections, archivedThreads, draftKeys: Object.keys(drafts), queuedSends: restoreQueues(queues, connections, archivedThreads),
-        threadAccessModes: restoreAccessPrefs(accessPrefs, connections, archivedThreads), booting: false })
+        threadAccessModes: restoreAccessPrefs(accessPrefs, connections, archivedThreads), booting: false, error: null })
       if (activeId) await get().activate(activeId, webSession ? 'connections' : 'workspace', { startup: true })
       else void get().refreshStatuses('reuse')
+      return true
     } catch (err) {
       set({ booting: false, error: friendlyError(err, t('读取本地连接失败')) })
+      return false
     }
   }
 
@@ -1954,7 +1988,7 @@ export const useApp = create<AppState>((set, get, api) => {
         && source.eventsConnected && !cached.linkInterrupted && !agentSessions.isRecovering(key)
       const openingThread = { desktopId: conn.id, targetId, agent: picked, threadId: id }
       const navigation = beginNavigation(hasFreshHistory ? null : openingThread)
-      if (workspace) desktopConnection.clearRestore()
+      if (!restoring) desktopConnection.clearRestore()
       const isCurrent = () => navigation === navigationEpoch
         && get().openingThread === openingThread && get().page === source.page
       const shouldLoad = () => isCurrent() && !archived()
@@ -2490,8 +2524,14 @@ export const useApp = create<AppState>((set, get, api) => {
         }
         case 'mobile.replay.complete': {
           const key = recvSessionKey(event.payload)
-          const seq = isRecord(event.payload) && typeof event.payload.lastSeq === 'number' ? event.payload.lastSeq : undefined
-          if (key) get().sessions[key]?.transport.completeReplay(seq)
+          const session = key ? get().sessions[key] : undefined
+          const payload = isRecord(event.payload) ? event.payload : null
+          const seq = typeof payload?.lastSeq === 'number' ? payload.lastSeq : undefined
+          const ids: unknown = payload?.pendingInteractionIds
+          if (session) session.transport.completeReplay(seq,
+            Array.isArray(ids) && ids.every((id) => typeof id === 'string' || typeof id === 'number')
+              ? () => reconcilePendingApprovals(session, new Set<RequestId>(ids))
+              : undefined)
           return
         }
         case 'server.evt': {

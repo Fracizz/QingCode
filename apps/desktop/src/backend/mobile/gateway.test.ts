@@ -1226,6 +1226,39 @@ describe('手机网关 HTTPS 集成', () => {
     }
   })
 
+  it('对话控制请求在事件流中断后仍返回 Agent 的成功或拒绝结果', async () => {
+    const { device, token } = await deviceStore.add({ name: '控制测试手机', ip: '127.0.0.1', now })
+    const stream = openEventStream(token)
+    void stream.event.catch(() => undefined)
+    const error = { code: -32602, message: '当前轮次已变化' }
+    handleCodexRequest = ({ targetId, agent, msg }) => {
+      const { id, method } = msg as { id: string; method: string }
+      if (method === 'turn/steer') gateway!.disconnectDevice(device.id)
+      const response = method === 'turn/interrupt' ? { error } : { result: {} }
+      router.emit('codex.recv', { targetId, agent, seq: null, msg: { id, ...response } })
+    }
+    try {
+      await stream.ready
+      for (const [agent, method, params, expected] of [
+        ['codex', 'turn/steer', { expectedTurnId: 'turn', input: [] }, { result: {} }],
+        ['pi', 'turn/interrupt', { turnId: 'turn' }, { error }],
+        ['pi', 'thread/compact/start', { instructions: '重点' }, { result: {} }],
+        ['claude', 'qingcode/backgroundTasks/stop', { taskId: 'build' }, { result: {} }],
+      ] as const) {
+        const id = `${method}-request`
+        const result = await requestJson('/rpc', 'POST', { method: 'codex.send', params: {
+          targetId: 'local', agent, replyViaHttp: true,
+          msg: { id, method, params: { threadId: 'thread', ...params } },
+        } }, token)
+        expect(result.status).toBe(200)
+        expect(result.json()).toEqual({ reply: { id, ...expected } })
+      }
+    } finally {
+      stream.close()
+      handleCodexRequest = undefined
+    }
+  })
+
   it('监听端口和证书不变时保留事件流及正在等待的代发队列', async () => {
     const { token } = await deviceStore.add({ name: '代发测试手机', ip: '127.0.0.1', now })
     const address = { targetId: 'local', agent: 'pi', threadId: 'queued-thread' }
@@ -1521,7 +1554,7 @@ describe('手机网关 HTTPS 集成', () => {
       if (params.sinceSeq === 2) {
         router.emit('codex.recv', { targetId, agent, seq: 5, msg: finished })
         return { events: [{ seq: 3, msg: delta }], lastSeq: 4, truncated: false,
-          next: { sinceSeq: 3, throughSeq: 4 }, accessModes: true, backgroundTaskSnapshot }
+          next: { sinceSeq: 3, throughSeq: 4 }, accessModes: true, backgroundTaskSnapshot, pendingInteractionIds: [19] }
       }
       return { events: [{ seq: 4, msg: delta }, { seq: 1, msg: request }], lastSeq: 4, truncated: false, next: null, accessModes: true }
     }
@@ -1540,7 +1573,7 @@ describe('手机网关 HTTPS 集成', () => {
         { payload: { seq: 1, replay: true, msg: request } },
         { payload: { seq: null, replay: true, msg: backgroundTaskSnapshot, backgroundTaskSeq: 4 } },
         { payload: { agent, seq: 5, msg: finished } },
-        { name: 'mobile.replay.complete' },
+        { name: 'mobile.replay.complete', payload: { pendingInteractionIds: [19] } },
       ])
       expect(other).toMatchObject([{ payload: { agent, seq: 5, msg: finished } }])
     } finally {

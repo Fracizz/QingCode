@@ -861,6 +861,37 @@ describe('模拟网关全链路', () => {
     expect(state().approvalSubmitting).toEqual({})
     expect(pending()).toHaveLength(0)
 
+    const approval = (id: number) => ({
+      id, method: 'item/commandExecution/requestApproval',
+      params: { threadId: claudeThread, turnId: null, command: 'git status' },
+    })
+    approvalEvent(approval(98766), 10002)
+    approvalEvent(approval(98767), 10003)
+    await expect(state().respondApproval(98766, 'decline')).resolves.toBe(true)
+    const transport = state().sessions['claude:local']!.transport
+    const approvalReplay = transport.beginReplay(true)
+    approvalEvent(approval(98768), 10004)
+    approvalEvent(approval(98769), 10006)
+    // 已答请求的 resolved 帧过期。以快照清理旧卡，再接回快照以后的新请求。
+    state().handleGatewayEvent({ name: 'mobile.replay.complete', payload: {
+      targetId: 'local', agent: 'claude', lastSeq: 10005, pendingInteractionIds: [98767],
+    } })
+    await expect(approvalReplay).resolves.toBe(true)
+    expect(state().approvalSubmitting).toEqual({})
+    expect(pending()?.map((item) => item.requestId)).toEqual([98767, 98769])
+
+    const sendApproval = vi.spyOn(transport, 'respond')
+    useApp.setState({ eventsConnected: false })
+    const approvalWhileOffline = state().respondApproval(98767, 'decline')
+    expect(sendApproval).not.toHaveBeenCalled()
+    void transport.beginReplay(true)
+    state().handleGatewayEvent({ name: 'mobile.replay.complete', payload: {
+      targetId: 'local', agent: 'claude', lastSeq: 10007, pendingInteractionIds: [98769],
+    } })
+    useApp.setState({ eventsConnected: true })
+    await expect(approvalWhileOffline).resolves.toBe(false)
+    expect(sendApproval).not.toHaveBeenCalled()
+
     const codexThread = { id: 't-demo', agent: 'codex' } as const
     const claudeConversation = { id: claudeThread!, agent: 'claude' } as const
     const archiveRpc = vi.spyOn(gateway, 'rpc').mockRejectedValueOnce(new Error('模拟归档网络失败'))

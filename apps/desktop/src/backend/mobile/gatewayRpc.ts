@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isPathUntrusted, legacyGlobalAccessMode, turnAccessOverride } from '@qn/codex-client'
-import { agentInteractionFields, isAgentKind, isJsonRpcRequest, isJsonRpcResponse, isMobileFileMethod, isMobileTerminalMethod, isRemoteAgentEvent, remoteAgentReply, type AgentReplayCursor, type AgentReplayPage, type JsonRpcId } from '@qn/protocol'
+import { agentInteractionFields, isAgentKind, isJsonRpcRequest, isJsonRpcResponse, isMobileFileMethod, isMobileTerminalMethod, isRemoteAgentEvent, remoteAgentReply, usesMobileAgentHttpReply, type AgentReplayCursor, type AgentReplayPage, type JsonRpcId } from '@qn/protocol'
 import type { BackendMethod } from '../../shared/backendApi'
 import { redactToken } from '../remoteCommands'
 import { RouterError, toWireError, type CodexReplyRoute } from '../router'
@@ -100,6 +100,7 @@ export class MobileRpc {
       let truncated = false
       let accessModes = false
       let backgroundTaskSnapshot: AgentReplayPage['backgroundTaskSnapshot']
+      let pendingInteractionIds: AgentReplayPage['pendingInteractionIds']
       do {
         signal.throwIfAborted()
         const request: AgentReplayCursor = cursor
@@ -119,7 +120,10 @@ export class MobileRpc {
         lastSeq = page.lastSeq
         truncated ||= page.truncated
         accessModes = page.accessModes
-        if (request.throughSeq === undefined) backgroundTaskSnapshot = page.backgroundTaskSnapshot
+        if (request.throughSeq === undefined) {
+          backgroundTaskSnapshot = page.backgroundTaskSnapshot
+          pendingInteractionIds = page.pendingInteractionIds
+        }
         for (const { seq, msg } of page.events) {
           if (!isRemoteAgentEvent(msg)) continue
           this.observeApproval(targetId, agent, msg)
@@ -135,7 +139,7 @@ export class MobileRpc {
           targetId, agent, seq: null, msg: backgroundTaskSnapshot, replay: true, backgroundTaskSeq: lastSeq,
         } })
       }
-      return { lastSeq, truncated, accessModes, isolatedReplay: true }
+      return { lastSeq, truncated, accessModes, isolatedReplay: true, pendingInteractionIds }
     }).then((value) => value ?? this.options.router.invoke('server.req', params))
       .finally(() => { if (this.replays.get(key)?.result === result) this.replays.delete(key) })
     this.replays.set(key, { sinceSeq, result, signal: stream })
@@ -212,11 +216,9 @@ export class MobileRpc {
         if (!this.options.devices.isPaired(deviceId)) {
           return sendError(res, 401, 'unauthorized', '设备未配对或令牌已失效')
         }
-        if (isRecord(body.params) && body.params.replyViaHttp === true && isRecord(params) && isJsonRpcRequest(params.msg)) {
-          const request = params.msg.method
-          if (request === 'turn/start' || request === 'thread/start') {
-            return sendJson(res, 200, { reply: await this.invokeAgentRequest(res, params, request) })
-          }
+        if (isRecord(body.params) && body.params.replyViaHttp === true && isRecord(params) && isJsonRpcRequest(params.msg) &&
+            usesMobileAgentHttpReply(params.msg.method)) {
+          return sendJson(res, 200, { reply: await this.invokeAgentRequest(res, params, params.msg.method) })
         }
         const result = await this.invokeCodex(deviceId, params)
         return sendJson(res, 200, result ?? null)
@@ -330,13 +332,14 @@ export class MobileRpc {
     }
   }
 
-  private async invokeAgentRequest(res: ServerResponse, params: JsonRecord, method: 'turn/start' | 'thread/start'): Promise<unknown> {
+  private async invokeAgentRequest(res: ServerResponse, params: JsonRecord, method: string): Promise<unknown> {
     const lifetime = new AbortController()
     const close = () => lifetime.abort()
     res.once('close', close)
     try {
       const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(25_000)])
-      const timeoutMessage = method === 'thread/start' ? '新建对话结果未确认，请检查电脑连接后重试' : undefined
+      const timeoutMessage = method === 'thread/start' ? '新建对话结果未确认，请检查电脑连接后重试'
+        : method === 'turn/start' || method === 'turn/steer' ? undefined : '操作结果未确认，请检查对话后重试'
       return remoteAgentReply(method, await this.awaitAgentReply(params, signal, timeoutMessage))
     } finally {
       res.off('close', close)

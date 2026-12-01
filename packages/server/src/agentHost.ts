@@ -42,6 +42,7 @@ export interface AgentHost {
   /** 轮次外仍在运行的后台任务数；不支持后台任务的 agent 省略。 */
   readonly backgroundTasks?: number
   backgroundTaskSnapshot?(): BackgroundTaskSnapshot
+  pendingInteractionIds(): JsonRpcId[] | undefined
   open(options?: AgentOpenOptions): Promise<AgentOpenResult>
   attach(clientId: number, sinceSeq: number): { lastSeq: number; truncated: boolean }
   replayPage(cursor: AgentReplayCursor, budget?: number): Omit<AgentReplayPage, 'accessModes'>
@@ -180,6 +181,13 @@ export abstract class JsonRpcAgentHost implements AgentHost {
       this.hub.send(clientId, { t: 'codex.recv', seq: request.seq, msg: request.msg })
     }
     return { lastSeq: this.buffer.lastSeq, truncated }
+  }
+
+  pendingInteractionIds(): JsonRpcId[] | undefined {
+    const ids = this.pending.snapshot().flatMap(({ id, msg }) =>
+      typeof msg.method === 'string' && agentInteractionFields(msg.method) ? [id] : [])
+    // 留出帧空间。请求编号过大时省略整份快照，避免把省略的请求误当成已处理。
+    return Buffer.byteLength(JSON.stringify(ids)) <= 64 * 1024 ? ids : undefined
   }
 
   replayPage({ sinceSeq, throughSeq, approvalsAfter }: AgentReplayCursor, budget = REPLAY_PAGE_BYTES): Omit<AgentReplayPage, 'accessModes'> {

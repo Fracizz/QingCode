@@ -330,6 +330,7 @@ export default {
   '来源为 Claude CLI 状态栏': 'Source: Claude CLI status line',
   '来源为 Claude SDK 限额事件': 'Source: Claude SDK limit event',
   '来源为 Claude CLI /usage 订阅额度': 'Source: Claude CLI /usage subscription quota',
+  '综合 Claude 官方额度读数': 'Combined Claude quota readings',
   '上报时间 {time}': 'Reported {time}',
   '上次读取：{time}': 'Last read: {time}',
   '引用原文': 'Quoted text',

@@ -352,7 +352,15 @@ function SeverityBadge({ level, children }: { level: RateLimitSeverity; children
 }
 
 /** 单个额度窗口：大号剩余百分比 + 进度条 + 重置时间。 */
-function QuotaWindow({ label, window, now }: { label: string; window: RateLimitWindow; now: number }) {
+function QuotaWindow({ label, window, now }: { label: string; window: RateLimitWindow | null; now: number }) {
+  if (!window) return (
+    <div className="qn-usage-window">
+      <div className="qn-usage-window-top">
+        <span className="qn-usage-window-label">{label}</span>
+        <span className="qn-usage-note">{t('暂无额度数据')}</span>
+      </div>
+    </div>
+  )
   const level = severityForPercent(window.usedPercent)
   const remaining = remainingQuotaPercent(window.usedPercent)
   return (
@@ -553,8 +561,8 @@ function ClaudeQuotaSection({ targetId, opened, failed }: { targetId: string; op
       {failed && <p className="qn-usage-error">{t('读取额度失败')}</p>}
       {live ? (
         <>
-          {snapshot?.primary && <QuotaWindow label={t('5 小时')} window={snapshot.primary} now={now} />}
-          {snapshot?.secondary && <QuotaWindow label={t('每周')} window={snapshot.secondary} now={now} />}
+          <QuotaWindow label={t('5 小时')} window={snapshot?.primary ?? null} now={now} />
+          <QuotaWindow label={t('每周')} window={snapshot?.secondary ?? null} now={now} />
         </>
       ) : (
         <div className="qn-usage-empty">

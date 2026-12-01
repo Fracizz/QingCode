@@ -158,7 +158,7 @@ function SwitcherProjectGroup({ project, target, threads, searching, expanded, s
           <h3 className="truncate" title={project.name}>{project.name}</h3>
           <div className="qn-group-title-details"><ProjectSourceTag target={target} /></div>
         </div>
-        <ProjectThreadCount name={project.name} count={threads.length} expanded={expanded} controls={listId} onToggle={onToggle} />
+        <ProjectThreadCount project={project} threads={threads} expanded={expanded} controls={listId} onToggle={onToggle} />
       </div>
       <div id={listId} hidden={!expanded}>
         {expanded && <WorkspaceThreadList project={project} threads={threads} searching={searching}

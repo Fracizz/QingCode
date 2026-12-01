@@ -1,30 +1,47 @@
-import { t } from '@qn/codex-client'
+import { attentionStatus, t } from '@qn/codex-client'
 import { ChevronDown } from 'lucide-react'
-import { useState } from 'react'
+import { useId, useState } from 'react'
+import { sessionKey } from '../agents'
 import { useMobilePreferences } from '../mobilePreferences'
 import { useApp } from '../store'
+import { attentionScope, useAttention } from '../threadAttention'
 import type { Project } from '../types'
-import { placeWorkspaceThread, workspaceThreadKey, type WorkspaceThread } from '../workspace'
+import { placeWorkspaceThread, recentThreadStatus, workspaceThreadKey, type WorkspaceThread } from '../workspace'
 import { SortableList } from './SortableList'
 import { WorkspaceThreadRow } from './WorkspaceThreadRow'
 
-export function ProjectThreadCount({ name, count, expanded, controls, onToggle }: {
-  name: string
-  count: number
+export function ProjectThreadCount({ project, threads, expanded, controls, onToggle }: {
+  project: Project
+  threads: WorkspaceThread[]
   expanded: boolean
   controls: string
   onToggle?: () => void
 }) {
+  const desktopId = useApp((s) => s.activeId)
+  const { name, targetId } = project
+  const attention = useAttention((snapshot) => desktopId ? snapshot[attentionScope(desktopId, targetId)] : undefined)
+  const running = useApp((s) => s.eventsConnected && s.targetStates[targetId]?.state === 'ready' && threads.some((thread) => {
+    const status = recentThreadStatus(thread, s.sessions[sessionKey(targetId, thread.agent)]?.state.threads)
+    const entry = attention?.find(({ agent, threadId }) => agent === thread.agent && threadId === thread.id)
+    return attentionStatus(entry, status) === 'running'
+  }))
+  const count = threads.length
+  const statusId = useId()
+  const dot = running ? <span id={statusId} className="size-1.5 shrink-0 rounded-full bg-qn-status-dot-running"
+    role="img" aria-label={t('有运行中的对话')} /> : null
+
   return onToggle ? (
-    <button type="button" className="qn-project-thread-count qn-group-count qn-project-thread-toggle"
+    <button type="button" className="qn-project-thread-count qn-group-count qn-project-thread-toggle gap-1"
       aria-label={t('{name}，{count} 条对话', { name, count })} aria-controls={controls}
-      aria-expanded={expanded} onClick={onToggle}>
+      aria-describedby={running ? statusId : undefined} aria-expanded={expanded} onClick={onToggle}>
+      {dot}
       <span className="qn-project-thread-capsule">
         {count}<ChevronDown size={16} aria-hidden />
       </span>
     </button>
   ) : (
-    <span className="qn-project-thread-count qn-group-count">
+    <span className="qn-project-thread-count qn-group-count gap-1">
+      {dot}
       <span aria-hidden>{count}</span>
       <span className="sr-only">{t('{count} 条对话', { count })}</span>
     </span>

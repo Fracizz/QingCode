@@ -159,3 +159,14 @@ Windows 和 Android 每次冷启动检查一次 GitHub 的 Next 发行版，也�
 ## 技术栈
 
 Electron · React 19 · TypeScript · Vite · Tailwind CSS · Zustand · CodeMirror 6 · xterm.js · ssh2。目标机 server 只使用 Node 内置模块。Android 端由 Java 原生外壳加 WebView 组成。
+
+## 开源致谢
+
+感谢这些项目的维护者和贡献者分享开源成果、提供公开接口，让 QingCode Next 得以借鉴设计、使用工具并接入编程 Agent。
+
+- 远程连接架构和 Codex 额度展示参考了 [Orca](https://github.com/stablyai/orca)。
+- 对话引导、计划和后台任务交互参考了 [Paseo](https://github.com/getpaseo/paseo)。
+- 目标机的历史用量页面支持读取 [ccusage](https://github.com/ccusage/ccusage) 生成的逐日报表。
+- QingCode Next 通过开源编程 Agent pi 的官方 RPC 模式接入会话。[pi 源码](https://github.com/earendil-works/pi) · [RPC 文档](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc.md)
+- 感谢 Anthropic 提供公开的 Agent SDK 和 CLI 接口，供 QingCode Next 接入 Claude Code。[Agent SDK](https://code.claude.com/docs/en/agent-sdk/typescript) · [Claude Code CLI](https://code.claude.com/docs/en/cli-reference)
+- 感谢 OpenAI 开源 Codex CLI 并提供公开的 App Server 协议，供 QingCode Next 接入 Codex 会话。[Codex CLI 源码](https://github.com/openai/codex) · [App Server 文档](https://learn.chatgpt.com/docs/app-server)

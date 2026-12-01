@@ -340,6 +340,11 @@ describe('Claude 额度窗口', () => {
     expect(claudeQuotaSource(usage)).toBe('来源为 Claude CLI /usage 订阅额度')
   })
 
+  it('解析合并读数并注明来自多项官方数据', () => {
+    const mixed = pickClaudeSnapshot({ rateLimits: { limitId: 'claude-cli-usage', mixedSources: true, ...windows } })
+    expect(claudeQuotaSource(mixed)).toBe('综合 Claude 官方额度读数')
+  })
+
   it('旧版单窗口事件和空快照不按窗口显示', () => {
     expect(claudeHasWindows(snap({ limitId: 'claude', primary: makeWindow(90) }))).toBe(false)
     expect(claudeHasWindows(snap({ limitId: 'claude-sdk-windows' }))).toBe(false)

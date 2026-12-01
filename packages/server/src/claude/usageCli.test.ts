@@ -30,6 +30,14 @@ describe('Claude CLI /usage 额度', () => {
     expect(usageFromMessages([assistant, { ...result, local_command: undefined }])).toBeNull()
   })
 
+  it('保留已明确上报的 0%，允许重置时间未知', () => {
+    const session = { kind: 'session', percent: 0, resets_at: null }
+    expect(usageReportWindows({ rate_limits: { limits: [session] } })).toEqual({
+      primary: { usedPercent: 0, resetsAt: null, windowDurationMins: 300 }, secondary: null,
+    })
+    expect(usageReportWindows({ rate_limits: { limits: [{ ...session, percent: null }] } })).toBeNull()
+  })
+
   it('只认订阅登录', () => {
     expect(isSubscription({ subscriptionType: 'max', apiKeySource: 'none', apiProvider: 'firstParty' })).toBe(true)
     expect(isSubscription({ subscriptionType: 'max' })).toBe(true)

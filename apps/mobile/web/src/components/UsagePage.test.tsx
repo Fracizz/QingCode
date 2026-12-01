@@ -101,6 +101,9 @@ it.each([
     activeId: 'desktop',
     targets: [{ id: 'local', kind: 'local', name: 'Local' }],
     agentSettings: { defaultAgent: 'codex', agents: {} },
+    claudeRateLimits: { local: {
+      ...emptySnapshot(), limitId: 'claude-cli-usage', secondary: { usedPercent: 3, windowDurationMins: 10_080, resetsAt: null },
+    } },
     rateLimits: { local: {
       snapshot: null, account: null, loading: false, updatedAt: null,
       error: 'chatgpt authentication required to read rate limits',
@@ -121,6 +124,10 @@ it.each([
     expect([...codexCard.querySelectorAll('h2')].map((node) => node.textContent)).toEqual([t('额度'), t('总用量'), t('账号')])
     expect([...codexCard.querySelectorAll('.qn-usage-error')].map((node) => node.textContent)).toEqual([quotaHint, usageHint])
     expect(codexCard.querySelector('.qn-usage-empty-text')?.textContent).toBe(t('账号信息不可用'))
+    const claudeCard = host.querySelector('.qn-usage-card[aria-label="Claude"]')!
+    expect([...claudeCard.querySelectorAll('.qn-usage-window-label')].map((node) => node.textContent)).toEqual([t('5 小时'), t('每周')])
+    expect(claudeCard.querySelector('.qn-usage-window')?.textContent).toContain(t('暂无额度数据'))
+    expect(claudeCard.querySelector('[role="meter"]')?.getAttribute('aria-valuenow')).toBe('97')
 
     await act(() => useApp.setState({
       agentSettings: { defaultAgent: 'pi', agents: { local: { codex: { enabled: false }, claude: { enabled: false } } } },

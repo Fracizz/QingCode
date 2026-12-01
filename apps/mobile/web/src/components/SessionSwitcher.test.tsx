@@ -32,11 +32,13 @@ it('平板左栏和手机抽屉共用项目折叠和预览条数，预览始终�
   const threads = Array.from({ length: 12 }, (_, index): WorkspaceThread => ({
     id: `thread-${index}`, title: `对话 ${index + 1}`, preview: '', cwd: project.path,
     updatedAt: 20 - index, agent: 'codex', targetId: project.targetId, projectId: project.id,
+    activity: index === 9 ? 'running' : 'idle',
   }))
   const rows = () => container.querySelectorAll('.qn-thread-row')
   const selected = () => container.querySelector('.qn-thread-content[aria-current="true"]')
   const more = () => container.querySelector<HTMLButtonElement>('.qn-session-more')!
   const toggle = () => container.querySelector<HTMLButtonElement>('.qn-project-thread-toggle')
+  const dot = () => container.querySelector('[role="img"][aria-label="有运行中的对话"]')
   const collapsed = () => useWorkspace.getState().preferences[desktopId]?.collapsedProjects
   const search = (query: string) => {
     const input = container.querySelector<HTMLInputElement>('input[type="search"]')!
@@ -47,7 +49,8 @@ it('平板左栏和手机抽屉共用项目折叠和预览条数，预览始终�
   try {
     await act(() => {
       useApp.setState({
-        activeId: desktopId, connections: [connection], eventsConnected: false,
+        activeId: desktopId, connections: [connection], eventsConnected: true,
+        targetStates: { local: { id: 'local', state: 'ready' } },
         selectedTargetId: project.targetId, selectedProjectId: project.id, selectedAgent: 'codex',
         selectedThreadId: threads.at(-1)!.id, projects: [project], threads,
       })
@@ -58,6 +61,7 @@ it('平板左栏和手机抽屉共用项目折叠和预览条数，预览始终�
     expect(rows()).toHaveLength(6)
     expect(selected()?.textContent).toContain('对话 12')
     expect(toggle()?.getAttribute('aria-label')).toBe('示例项目，12 条对话')
+    expect(dot()).not.toBeNull()
     expect(more().textContent).toBe('显示更多（6 条）')
 
     await act(() => more().click())
@@ -71,10 +75,12 @@ it('平板左栏和手机抽屉共用项目折叠和预览条数，预览始终�
 
     await act(() => toggle()!.click())
     expect(rows()).toHaveLength(0)
+    expect(dot()).not.toBeNull()
     expect(collapsed()).toEqual([projectKey])
     await search('示例项目')
     expect(rows()).toHaveLength(12)
     expect(toggle()).toBeNull()
+    expect(dot()).not.toBeNull()
     expect(container.querySelector('.qn-session-more')).toBeNull()
     expect(collapsed()).toEqual([projectKey])
     await search('')
@@ -83,6 +89,7 @@ it('平板左栏和手机抽屉共用项目折叠和预览条数，预览始终�
     await act(() => root.render(<SessionSwitcher sidebar={false} onClose={onClose} />))
     expect(container.querySelector('dialog.qn-session-drawer')).not.toBeNull()
     expect(rows()).toHaveLength(0)
+    expect(dot()).not.toBeNull()
     await act(() => toggleProjectCollapse(desktopId, project))
     expect(rows()).toHaveLength(2)
     expect(toggle()?.getAttribute('aria-expanded')).toBe('true')

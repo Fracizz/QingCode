@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
+import { applyNotification, CodexRpc, emptyState } from '@qn/codex-client'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
+import { archivedThreadKey, sessionKey } from '../agents'
 import { App } from '../App'
 import { useMobilePreferences } from '../mobilePreferences'
-import { useApp } from '../store'
+import { useApp, type AgentSession } from '../store'
+import { MobileCodexTransport } from '../transport'
 import type { Connection } from '../types'
 import { useWorkspace, type WorkspaceThread } from '../workspace'
 import { WorkspaceHome } from './WorkspaceHome'
@@ -82,6 +85,77 @@ it('项目对话数控制整组折叠，显示更多只调整预览条数，搜�
     useApp.setState(app)
     useWorkspace.setState(workspace)
     useMobilePreferences.setState(preferences)
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each(['codex', 'claude', 'pi'] as const)('%s 运行状态实时更新已收起项目的蓝点', async (agent) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const app = useApp.getState()
+  const workspace = useWorkspace.getState()
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const desktopId = 'running-desktop'
+  const connection = { id: desktopId, host: 'localhost', port: 38500, name: '电脑', desktopName: '电脑', fp: 'test', createdAt: 0 }
+  const project = { id: 'demo', targetId: 'local', name: '示例项目', path: '/demo', lastOpenedAt: 0 }
+  const thread: WorkspaceThread = {
+    id: 'active-thread', agent, title: '会话', preview: '', cwd: project.path, updatedAt: 0,
+    targetId: project.targetId, projectId: project.id, activity: 'idle',
+  }
+  const archived = { ...thread, id: 'archived-thread', activity: 'running' } as const
+  const key = sessionKey(project.targetId, agent)
+  const transport = new MobileCodexTransport(project.targetId, async () => undefined, agent)
+  const session: AgentSession = {
+    key, agent, targetId: project.targetId, rpc: new CodexRpc(transport), transport, state: emptyState(),
+    opened: true, opening: false, openError: null, lastSeq: null, resumedCodexThreads: new Set(), loadedThreads: new Set(),
+  }
+  const dot = () => host.querySelector('[role="img"][aria-label="有运行中的对话"]')
+  const toggle = () => host.querySelector<HTMLButtonElement>('button.qn-project-thread-toggle')
+  const updateStatus = (status: { type: 'idle' } | { type: 'active'; activeFlags: ('waitingOnApproval' | 'waitingOnUserInput')[] }) =>
+    act(() => useApp.setState(({ sessions }) => {
+      const current = sessions[key]!
+      const state = applyNotification(current.state, { method: 'thread/status/changed', params: { threadId: thread.id, status } })
+      return { sessions: { ...sessions, [key]: { ...current, state } } }
+    }))
+
+  try {
+    await act(() => {
+      useApp.setState({
+        activeId: desktopId, connections: [connection], eventsConnected: true, loadTargets: vi.fn().mockResolvedValue(undefined),
+        targetStates: { local: { id: 'local', state: 'ready' } }, sessions: { [key]: session },
+        archivedThreads: { [archivedThreadKey(desktopId, project.targetId, archived)]: true },
+      })
+      useWorkspace.setState({
+        tab: 'sessions', loadProjects: vi.fn().mockResolvedValue(undefined),
+        projects: { [desktopId]: { loading: false, error: false, loaded: true, items: [project] } },
+        threads: { [desktopId]: [thread, archived] },
+      })
+      root.render(<WorkspaceHome />)
+    })
+    await act(() => toggle()?.click())
+    expect(toggle()?.getAttribute('aria-expanded')).toBe('false')
+    expect(toggle()?.getAttribute('aria-label')).toBe('示例项目，1 条对话')
+    expect(dot()).toBeNull()
+
+    await updateStatus({ type: 'active', activeFlags: [] })
+    expect(dot()).not.toBeNull()
+    expect(toggle()?.getAttribute('aria-describedby')).toBe(dot()?.id)
+    await updateStatus({ type: 'active', activeFlags: ['waitingOnApproval'] })
+    expect(dot()).toBeNull()
+    await updateStatus({ type: 'active', activeFlags: ['waitingOnUserInput'] })
+    expect(dot()).toBeNull()
+    await updateStatus({ type: 'active', activeFlags: [] })
+    expect(dot()).not.toBeNull()
+    await updateStatus({ type: 'idle' })
+    expect(dot()).toBeNull()
+
+    await updateStatus({ type: 'active', activeFlags: [] })
+    await act(() => useApp.setState({ eventsConnected: false }))
+    expect(dot()).toBeNull()
+  } finally {
+    await act(() => root.unmount())
+    useApp.setState(app)
+    useWorkspace.setState(workspace)
     vi.unstubAllGlobals()
   }
 })

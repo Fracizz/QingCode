@@ -145,12 +145,17 @@ export class MobileCodexTransport implements CodexTransport {
     if (opened || this.replayReady) void this.beginReplay(true)
   }
 
-  completeReplay(lastSeq?: number): void {
+  completeReplay(lastSeq?: number, reconcilePending?: () => void): void {
     const saved = this.deferredLive
     this.deferredLive = null
     this.deferredBytes = 0
     if (lastSeq !== undefined) this.setLastSeq(lastSeq)
-    for (const recv of saved ?? []) this.receive(recv)
+    if (saved) reconcilePending?.()
+    for (const recv of saved ?? []) {
+      // 网关回放已覆盖到快照游标，暂存的旧帧不能再恢复已处理的请求。
+      if (reconcilePending && lastSeq !== undefined && recv.seq !== null && recv.seq <= lastSeq) continue
+      this.receive(recv)
+    }
     this.finishReplay?.(true)
     this.finishReplay = undefined
     this.replayReady = null
