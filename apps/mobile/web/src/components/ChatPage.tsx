@@ -1,5 +1,5 @@
 import { ArrowDown, Bot, ChevronDown, Copy, Ellipsis, FileText, ListChecks, MessageCirclePlus, Plug, Target } from 'lucide-react'
-import { AGENT_CAPABILITIES, availablePromptSuggestion, branchPoint, canReviseMessage, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, interruptTurnIdOf, latestStoppedEntryKey, mergeSlashCommands, readConversationMarkdown, readConversationStoragePath, resolveAccessMode, sessionAccessOptions, sessionDisplayStatus, sessionStatusLabels, turnOpeningMessages, turnSteerBlock, type ChatCommandId, type ItemView, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, availablePromptSuggestion, branchPoint, canReviseMessage, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, interruptTurnIdOf, latestStoppedEntryKey, mergeSlashCommands, readConversationMarkdown, readConversationStoragePath, resolveAccessMode, sessionAccessOptions, sessionDisplayStatus, sessionStatusLabels, turnOpeningMessages, turnSteerBlock, withoutContinuePrompts, type ChatCommandId, type ItemView, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties } from 'react'
 import { agentLabel, agentPlaceholder, sessionKey } from '../agents'
 import { readChatFont } from '../chatFont'
@@ -186,17 +186,19 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const turnBusy = running || sending || approvals.length > 0 || queuedCount > 0
   const canContinue = interrupted && !!activeId && eventsConnected && session?.opened === true
     && !session.linkInterrupted && !compacting && !turnBusy
-  const previousTimeline = useRef<{ items: ItemView[]; turns: ThreadView['turns']; running: boolean; entries: ReturnType<typeof chatTimeline> }>(undefined)
+  // 停止后补发的"继续"不显示气泡，续跑内容接在停止提示之后。
+  const flowItems = useMemo(() => withoutContinuePrompts(items, view?.turns), [items, view?.turns])
+  const previousTimeline = useRef<{ items: readonly ItemView[]; turns: ThreadView['turns']; running: boolean; entries: ReturnType<typeof chatTimeline> }>(undefined)
   const timeline = useMemo(() => {
     const previous = previousTimeline.current
-    const tail = running && previous?.running && previous.turns === view?.turns ? changedStreamingReply(items, previous.items) : undefined
+    const tail = running && previous?.running && previous.turns === view?.turns ? changedStreamingReply(flowItems, previous.items) : undefined
     const last = previous?.entries.at(-1)
     const entries = tail && last?.kind === 'visible' && last.block.kind === 'item' && last.key === tail.id
       ? [...previous!.entries.slice(0, -1), { ...last, block: { kind: 'item' as const, item: tail } }]
-      : chatTimeline(withoutErrorEcho(items, view?.error, running), view?.turns, running, activeItemIds)
-    previousTimeline.current = { items, turns: view?.turns, running, entries }
+      : chatTimeline(withoutErrorEcho(flowItems, view?.error, running), view?.turns, running, activeItemIds)
+    previousTimeline.current = { items: flowItems, turns: view?.turns, running, entries }
     return entries
-  }, [items, view?.error, view?.turns, running, activeItemIds])
+  }, [flowItems, view?.error, view?.turns, running, activeItemIds])
   const currentStopKey = interrupted ? latestStoppedEntryKey(timeline, view?.turns) : undefined
   const pendingSteerCount = useMemo(() => items.filter((item) => item.kind === 'user' && item.pendingSteer).length, [items])
   const loadEarlierHistory = useApp((s) => s.loadEarlierHistory)
@@ -591,6 +593,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
             return sent
           }}
           onInterrupt={() => void stopTurn()}
+          continueAction={interrupted ? { disabled: !canContinue, onClick: () => void continueTurn() } : undefined}
           interrupting={stopping}
           running={running}
           sending={sending}

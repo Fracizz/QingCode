@@ -7,7 +7,7 @@ import { isAbsolutePath, joinPath } from '../features/files/fileLinks'
 import { openFile } from '../features/workspace/openers'
 import { sessionKey } from '../lib/agents'
 import { basename } from '../lib/attachments'
-import { SIDE_CHAT_CONTENT_PADDING_CLASS } from '../lib/layout'
+import { CHAT_CONTENT_WIDTH_CLASS, SIDE_CHAT_CONTENT_PADDING_CLASS } from '../lib/layout'
 import { pendingSendKey, useCodex } from '../store/codex'
 import type { ChatAddress, PendingSend } from '../store/codexState'
 import { canContinueQueued, isPendingBranch, type PendingThreadMode } from '../store/pendingQueue'
@@ -86,7 +86,7 @@ const destinationText = {
 }
 
 export function SendQueue({
-  targetId, agent, threadId, running, resumeDisabled, compact, allowNewThread, contentWidthClassName = 'max-w-3xl', editingId, onEdit, onSteer,
+  targetId, agent, threadId, running, resumeDisabled, compact, allowNewThread, contentWidthClassName = CHAT_CONTENT_WIDTH_CLASS.default, editingId, onEdit, onSteer,
 }: {
   targetId: string | null
   agent: AgentKind

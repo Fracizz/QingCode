@@ -130,8 +130,9 @@ export function formatTokenCount(value: number): string {
   return value.toLocaleString(getLocale() === 'zh' ? 'zh-CN' : 'en-US')
 }
 
+/** 缩写 token 数：中文按万、亿进位，英文按 K、M、B。 */
 export function formatTokens(value: number): string {
-  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`
-  if (value >= 1000) return `${(value / 1000).toFixed(value >= 10_000 ? 0 : 1).replace(/\.0$/, '')}K`
-  return String(value)
+  return new Intl.NumberFormat(getLocale() === 'en' ? 'en-US' : 'zh-CN', {
+    notation: 'compact', maximumFractionDigits: 2,
+  }).format(value)
 }

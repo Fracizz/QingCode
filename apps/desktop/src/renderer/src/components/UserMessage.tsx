@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { Check, CircleAlert, Copy, FileText, ImageIcon, Pencil, Play, RotateCcw } from 'lucide-react'
-import { attachmentReferenceText, attachmentTextPattern, embeddedImageName, formatSkillText, getLocale, splitComposerTokens, t,
+import { attachmentReferenceText, attachmentTextPattern, embeddedImageName, formatSentTime, formatSkillText, splitComposerTokens, t,
   userFileReferences, type ItemView, type UserInput } from '@qn/codex-client'
 import { isAbsolutePath, joinPath } from '../features/files/fileLinks'
 import type { LinkContext } from '../features/files'
@@ -67,8 +67,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
   const revisedText = edit === null || edit === parsed.text ? item.text : editUserText(item.text, edit, item.skills)
   const hasText = Boolean(revisedText.trim())
   const canSave = Boolean(onEdit) && edit !== null && (hasText || Boolean(item.inputExtras?.length))
-  const sentAt = item.sentAt ? new Date(item.sentAt) : null
-  const timestamp = sentAt && Number.isFinite(sentAt.getTime()) ? sentAt : null
+  const timestamp = formatSentTime(item.sentAt)
 
   const resend = async () => {
     if (!onEdit || edit === null || !canSave || saving) return
@@ -126,6 +125,12 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
             void resend()
           }}
         >
+          {/* 技能写在原文开头，编辑时放在输入框上方，与发送后的阅读顺序一致。 */}
+          {skills.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 px-1 pb-1 text-[length:var(--qn-composer-font-size,15px)]">
+              {skills.map((name) => <code key={name} className="qn-user-skill">/{name}</code>)}
+            </div>
+          )}
           <textarea
             autoFocus
             aria-label={t('编辑已发送的消息')}
@@ -142,7 +147,6 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
               if (event.key === 'Escape' && !event.nativeEvent.isComposing && !saving) setEdit(null)
             }}
           />
-          {skills.length > 0 && <div className="px-1 text-ui-sm text-qn-brand">{skills.map((name) => '/' + name).join(' ')}</div>}
           {editNote && <div className="px-1 text-ui-sm text-qn-muted">{editNote}</div>}
           {editFailed && <div role="status" className="px-1 text-ui-sm text-qn-warn">{t('发送失败，修改已保留')}</div>}
           <div className="mt-2 flex flex-wrap justify-end gap-1.5 text-ui-sm">
@@ -193,11 +197,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
       {edit === null && (timestamp || parsed.text.trim() || onEdit || onRewind || continueAction) && (
         <div className="flex h-6 items-center gap-1 text-ui-sm text-qn-muted">
           {timestamp && (
-            <time className="mr-1 tabular-nums" dateTime={timestamp.toISOString()}>
-              {timestamp.toLocaleTimeString(getLocale() === 'en' ? 'en-US' : 'zh-CN', {
-                hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
-              })}
-            </time>
+            <time className="mr-1 tabular-nums" dateTime={timestamp.dateTime}>{timestamp.label}</time>
           )}
           {parsed.text.trim() && (
             <IconButton label={copied ? t('已复制') : t('复制消息')} size="sm" onClick={() => void copyText(parsed.text).then((ok) => {

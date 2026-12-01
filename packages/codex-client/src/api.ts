@@ -76,11 +76,27 @@ export function isOversizeHistoryResponse(error: unknown): boolean {
   return error instanceof CodexRpcError && error.data === 'response_too_large'
 }
 
+const missingHistoryPattern = /^(?:no rollout found for thread id |thread not loaded: )\S+$/
+
+/** Codex 在当前配置目录里找不到这条对话的 rollout，重试同一目标也无法恢复。 */
+export function isCodexHistoryMissing(error: unknown): boolean {
+  const message = typeof error === 'string' ? error : error instanceof Error ? error.message : ''
+  return missingHistoryPattern.test(message)
+}
+
 export function describeCodexHistoryError(message: string): string {
-  if (/^(?:no rollout found for thread id |thread not loaded: )\S+$/.test(message)) {
+  if (isCodexHistoryMissing(message)) {
     return t('当前 Codex 找不到这条对话的历史。请确认目标主机和 Codex 配置目录，或新建对话继续。')
   }
   return message
+}
+
+/** 打开失败横幅的文案，带上对话标题，方便确认是哪一条。 */
+export function describeMissingThread(title: string | null | undefined): string {
+  const name = title?.trim()
+  return name
+    ? t('当前 Codex 找不到「{title}」的历史。请确认目标主机和 Codex 配置目录，或归档这条对话。', { title: name })
+    : t('当前 Codex 找不到这条对话的历史。请确认目标主机和 Codex 配置目录，或归档这条对话。')
 }
 
 function isUnmaterializedThread(error: unknown, thread: Thread): boolean {

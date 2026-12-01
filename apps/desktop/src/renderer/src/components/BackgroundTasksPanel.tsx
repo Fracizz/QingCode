@@ -4,13 +4,13 @@ import { AGENT_CAPABILITIES, backgroundTaskProgressLabel, backgroundTaskRows, ba
 import type { AgentKind } from '../../../shared/backendApi'
 import { sessionKey } from '../lib/agents'
 import { cn } from '../lib/cn'
-import { SIDE_CHAT_CONTENT_PADDING_CLASS } from '../lib/layout'
+import { CHAT_CONTENT_WIDTH_CLASS, SIDE_CHAT_CONTENT_PADDING_CLASS } from '../lib/layout'
 import { useCodex } from '../store/codex'
 import { LoadingIcon } from './LoadingIcon'
 import { Badge, IconButton } from './ui'
 
 /** 当前会话里轮次外仍在运行的后台任务，可逐个停止。 */
-export function BackgroundTasksPanel({ targetId, agent, threadId, compact, contentWidthClassName = 'max-w-3xl' }: {
+export function BackgroundTasksPanel({ targetId, agent, threadId, compact, contentWidthClassName = CHAT_CONTENT_WIDTH_CLASS.default }: {
   targetId: string
   agent: AgentKind
   threadId: string

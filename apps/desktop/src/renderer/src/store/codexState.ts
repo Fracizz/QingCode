@@ -47,6 +47,7 @@ type SendOptions = {
 }
 
 export type ChatAddress = { targetId: string; agent: AgentKind; threadId: string }
+export type MissingThread = ChatAddress & { title: string | null }
 export type PendingUser = Extract<ItemView, { kind: 'user' }>
 
 export type PendingSend = {
@@ -239,6 +240,11 @@ export type CodexState = {
   openThread: (threadId: string, agent?: AgentKind) => Promise<void>
   loadEarlierHistory: (beforeApply: () => void) => Promise<void>
   openingThread: ChatAddress | null
+  /** Codex 找不到历史、无法打开的对话；主区显示横幅，提供归档、重试和新建对话。 */
+  missingThread: MissingThread | null
+  /** 归档无法打开的对话；目标机也找不到它时改为本机归档。 */
+  archiveMissingThread: () => Promise<void>
+  dismissMissingThread: () => void
   /** 返回是否成功提交；失败时调用方要把输入框内容还回去。 */
   send: (text: string, options?: SendOptions) => Promise<boolean>
   /** 修改已发送的消息后重发：支持回退的 Agent 在原会话截断历史，其他支持分支的 Agent 分出新会话。 */

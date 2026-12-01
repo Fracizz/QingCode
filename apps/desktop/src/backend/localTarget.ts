@@ -116,7 +116,7 @@ export async function connectLocalTarget(context: LocalLinkContext): Promise<Tar
     return {
       server: { pid: server.pid, version: server.serverVersion },
       ...(ensure.stale ? { notice: STALE_SERVER_NOTICE } : {}),
-      request: (method, params) => server.request(method, params),
+      request: (method, params, timeoutMs) => server.request(method, params, timeoutMs),
       codexSend: (msg, agent) => server.codexSend(msg, agent),
       close: () => {
         server.close()

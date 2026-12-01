@@ -31,6 +31,7 @@ function defaultEnv(): ProbeEnv {
     home: os.homedir(),
     delimiter: path.delimiter,
     ...(process.env['LOCALAPPDATA'] ? { localAppData: process.env['LOCALAPPDATA'] } : {}),
+    ...(process.env['APPDATA'] ? { appData: process.env['APPDATA'] } : {}),
   }
 }
 

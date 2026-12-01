@@ -4,7 +4,6 @@ import { act, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { subscribeOpen } from '../features/workspace/openers'
-import { LoadingIcon } from './LoadingIcon'
 import { MessageItem, ToolGroup, TurnProgress, TurnStopped, WorkGroup } from './MessageItem'
 
 const renderCodeBlock = vi.hoisted(() => vi.fn())
@@ -347,13 +346,17 @@ it('对话图片可最大化和用 Ctrl 滚轮缩放，方向键只在同一条�
     const click = (label: string) => act(() => dialog.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click())
     const scroll = async (deltaY: number, ctrlKey: boolean) => {
       const event = new WheelEvent('wheel', { deltaY, ctrlKey, bubbles: true, cancelable: true })
-      await act(() => second.dispatchEvent(event))
+      // Ctrl 滚轮缩放按动画帧合并，等一帧让缩放生效。
+      await act(async () => {
+        second.dispatchEvent(event)
+        await new Promise((resolve) => requestAnimationFrame(resolve))
+      })
       return event.defaultPrevented
     }
     expect(await scroll(-100, false)).toBe(false)
     expect(zoom()).toBe('100%')
     expect(await scroll(-100, true)).toBe(true)
-    expect(zoom()).toBe('125%')
+    expect(zoom()).toBe('122%')
     expect(await scroll(100, true)).toBe(true)
     expect(zoom()).toBe('100%')
     await click('放大')
@@ -416,29 +419,32 @@ it('没有摘要时只显示进行中的思考提示，收到摘要后可以展�
   }
 })
 
-it('处理提示用加载圆环，命令组用闪烁的终端图标，停止后显示用时', async () => {
+it('处理提示用呼吸星芒，等待时静止，命令组用闪烁的终端图标，停止后显示用时', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.createElement('div')
   const root = createRoot(host)
   const command: ItemView = { kind: 'command', id: 'cmd', command: '测试命令', status: 'inProgress', output: '' }
+  const progressIcon = () => host.querySelector('[role="status"]')?.previousElementSibling?.querySelector('svg')
   try {
     await act(() => root.render(<>
-      <LoadingIcon size={14} />
       <ToolGroup items={[command]} />
       <TurnProgress />
     </>))
-    const reference = host.querySelector('svg')!.outerHTML
-    expect(reference).toContain('viewBox="0 0 12 12"')
     // 命令组改用终端图标，运行中光标闪烁表示进行中。
     expect(host.querySelector('summary svg .qn-terminal-cursor')).not.toBeNull()
     expect(host.querySelector('summary svg')?.getAttribute('width')).toBe('14')
-    expect(host.querySelector('[role="status"]')?.previousElementSibling?.querySelector('svg')?.outerHTML).toBe(reference)
+    expect(progressIcon()?.classList.contains('qn-thinking-indicator')).toBe(true)
+    expect(progressIcon()?.getAttribute('width')).toBe('14')
+    expect(progressIcon()?.hasAttribute('data-paused')).toBe(false)
+
+    await act(() => root.render(<TurnProgress activity="pending" />))
+    expect(progressIcon()?.hasAttribute('data-paused')).toBe(true)
 
     await act(() => root.render(<>
       <ToolGroup items={[{ ...command, status: 'completed' }]} />
       <TurnStopped durationMs={0} />
     </>))
-    expect(host.innerHTML).not.toContain(reference)
+    expect(host.querySelector('.qn-thinking-indicator')).toBeNull()
     expect(host.querySelectorAll('summary > svg:first-child path')).toHaveLength(2)
     expect(host.querySelector('.qn-terminal-cursor')).toBeNull()
     expect(host.querySelector('[role="status"]')?.textContent).toBe('你已停止，已用时 0秒')

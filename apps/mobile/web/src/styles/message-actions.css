@@ -22,10 +22,17 @@
 /* 用户消息下的复制、编辑：小号淡色图标，不抢气泡的视线；触控区仍有 36px。 */
 .qn-user-actions {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
   gap: 2px;
   margin-top: 2px;
   margin-right: -6px;
+}
+.qn-user-time {
+  margin-right: 4px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-qn-muted);
 }
 .qn-user-action {
   min-width: 36px;

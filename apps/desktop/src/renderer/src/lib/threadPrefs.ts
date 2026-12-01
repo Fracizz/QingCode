@@ -7,7 +7,7 @@ import { threadKey } from './threads'
  * - pinned：置顶，值为置顶时间，越晚置顶越靠前
  * - unread：手动标记为未读，打开会话即清除
  * - names：agent 不支持 thread/name/set 时（如 Claude）的本地重命名
- * - hidden：旧版 Claude/pi 的本地归档；加载列表时补写到目标机后清除
+ * - hidden：只在本机的归档（旧版 Claude/pi，或目标机找不到历史的 Codex 对话）；加载列表时补写到目标机后清除
  * - restoredAt：恢复后重新计算自动归档的等待时间
  * - revisionTurns：修订分支中开始新对话的轮次 ID
  * - orderByProject：按项目记录拖动后的顺序

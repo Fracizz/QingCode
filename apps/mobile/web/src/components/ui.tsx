@@ -248,6 +248,20 @@ export function LoadingIcon({ className = '', ...props }: LucideProps) {
   return <LoaderCircle size={14} strokeWidth={2.5} aria-hidden="true" className={`qn-spin shrink-0 ${className}`} {...props} />
 }
 
+// 四角星：四边内凹，旋转 90° 后与自身重合，动画旋转半圈即可无缝循环。与桌面 ThinkingIndicator 同形。
+const STAR_PATH = 'M8 1.5C8.6 5.6 10.4 7.4 14.5 8C10.4 8.6 8.6 10.4 8 14.5C7.4 10.4 5.6 8.6 1.5 8C5.6 7.4 7.4 5.6 8 1.5Z'
+
+/** 对话「正在处理」专用的呼吸星芒；其余加载场景继续用 LoadingIcon。 */
+export function ThinkingIndicator({ size = 14, className = '' }: { size?: number; className?: string }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" className={`qn-thinking-indicator shrink-0 ${className}`}>
+      <path className="qn-thinking-star" d={STAR_PATH} />
+      <circle className="qn-thinking-spark" cx="13.5" cy="2.5" r="1.1" />
+      <circle className="qn-thinking-spark" cx="2.5" cy="13.5" r="0.9" />
+    </svg>
+  )
+}
+
 export function Loading({ text = t('正在加载…') }: { text?: string }) {
   return (
     <div className="flex items-center justify-center gap-2 py-6 text-center text-sm text-qn-muted" role="status">

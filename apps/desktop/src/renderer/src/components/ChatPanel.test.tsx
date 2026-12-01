@@ -475,11 +475,16 @@ it('在当前中断消息的操作行继续或编辑，保留输入框草稿', a
   useTargets.setState({ states: { [targetId]: { id: targetId, state: 'ready' } } })
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
+  // 输入框为空时发送键也是继续，这里只数对话区里的入口。
   const continueButtons = () => [...host.querySelectorAll('button')]
-    .filter((button) => button.getAttribute('aria-label') === '继续' || button.textContent === '继续')
+    .filter((button) => !button.closest('.qn-vt-composer') &&
+      (button.getAttribute('aria-label') === '继续' || button.textContent === '继续'))
+  const composerButton = () => host.querySelector<HTMLButtonElement>('.qn-vt-composer button[aria-label="继续"], .qn-vt-composer button[aria-label="发送"]')
   try {
     await act(() => root.render(<TooltipProvider><ChatPanel onConnect={() => {}} onAddTarget={() => {}} /></TooltipProvider>))
     expect(continueButtons()).toHaveLength(1)
+    expect(composerButton()?.getAttribute('aria-label')).toBe('继续')
+    expect(composerButton()?.disabled).toBe(false)
     const stoppedMessage = host.querySelector('[data-chat-item="second"]')!
     const edit = stoppedMessage.querySelector<HTMLButtonElement>('button[aria-label="编辑消息"]')!
     expect(continueButtons()[0]?.parentElement).toBe(edit.parentElement)
@@ -489,6 +494,8 @@ it('在当前中断消息的操作行继续或编辑，保留输入框草稿', a
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, '未发送的草稿')
       input.dispatchEvent(new Event('input', { bubbles: true }))
     })
+    // 有草稿时发送键恢复为发送。
+    expect(composerButton()?.getAttribute('aria-label')).toBe('发送')
     await act(() => edit.click())
     const editor = stoppedMessage.querySelector<HTMLTextAreaElement>('textarea')!
     expect(editor.value).toBe('第二轮')
@@ -515,6 +522,12 @@ it('在当前中断消息的操作行继续或编辑，保留输入框草稿', a
     expect(stoppedMessage.querySelector('[aria-label="编辑消息"]')).toBeNull()
     await act(() => setView({ ...view, status: 'running', activity: 'running', activeTurnId: 'next' }))
     expect(continueButtons()).toHaveLength(0)
+    // 续跑的"继续"消息不占气泡。
+    await act(() => setView({ ...view, status: 'idle', activity: 'idle',
+      items: [...view.items, { kind: 'user', id: 'resume', text: '继续' }, { kind: 'agent', id: 'reply', text: '接着做完了', streaming: false }],
+      turns: [...view.turns!, { id: 'resumed', outcome: 'completed', startedAtMs: null, durationMs: null, itemIds: ['resume', 'reply'] }] }))
+    expect(host.querySelector('[data-chat-item="resume"]')).toBeNull()
+    expect(host.textContent).toContain('接着做完了')
   } finally {
     await act(() => root.unmount())
     host.remove()

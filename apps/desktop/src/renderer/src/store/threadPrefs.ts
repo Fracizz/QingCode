@@ -14,7 +14,9 @@ type ThreadPrefsState = {
   replaceUnread: (targetId: string, keys: string[]) => void
   setLocalName: (targetId: string, key: string, name: string | null) => void
   setArchived: (targetId: string, agent: AgentKind, threadId: string, archived: boolean) => void
-  /** 旧版本地归档已补写到目标机后清除。 */
+  /** 目标机无法归档时只在本机隐藏，加载列表时再尝试补写到目标机。 */
+  hideLocally: (targetId: string, key: string) => void
+  /** 本地归档已补写到目标机后清除。 */
   clearHidden: (targetId: string, key: string) => void
   setRevisionTurn: (targetId: string, key: string, turnId: string) => void
   /** 会话被永久删除后清掉它的所有本地偏好。 */
@@ -77,6 +79,12 @@ export const useThreadPrefs = create<ThreadPrefsState>((set, get) => {
         restoredAt: toggleKey(prefs.restoredAt, key, archived ? undefined : Date.now()),
       }))
     },
+    hideLocally: (targetId, key) =>
+      patch(targetId, (prefs) => ({
+        ...prefs,
+        hidden: toggleKey(prefs.hidden, key, true),
+        pinned: toggleKey(prefs.pinned, key, undefined),
+      })),
     clearHidden: (targetId, key) => {
       if (!get().byTarget[targetId]?.hidden[key]) return
       patch(targetId, (prefs) => ({ ...prefs, hidden: toggleKey(prefs.hidden, key, undefined) }))

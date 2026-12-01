@@ -178,7 +178,8 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 8px 8px;
+  /* 左侧与缩略图、正文同为 16px，三者起始位置对齐；右侧保留 8px 给发送按钮触控区。 */
+  padding: 2px 8px 8px 16px;
 }
 
 .qn-composer-tools {

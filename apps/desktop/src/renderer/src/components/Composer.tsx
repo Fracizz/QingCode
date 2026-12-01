@@ -1,7 +1,7 @@
 import { useAtomicComposer } from '../features/composer/atomicComposer'
 import { useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react'
 import { AGENT_CAPABILITIES, accessOptions, resolveAccessMode, t, translateMessage } from '@qn/codex-client'
-import { ArrowUp, FileText, Image as ImageIcon, ImageOff, ListTodo, Paperclip, Shield, ShieldAlert, ShieldOff, X } from 'lucide-react'
+import { ArrowUp, FileText, Image as ImageIcon, ImageOff, ListTodo, Paperclip, Play, Shield, ShieldAlert, ShieldOff, X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import type { AgentKind } from '../../../shared/backendApi'
 import { agentPlaceholder, sessionKey } from '../lib/agents'
@@ -16,13 +16,14 @@ import type { ComposerShortcut } from '../features/composer/shortcuts'
 import { openFile } from '../features/workspace/openers'
 import { pendingSendKey, useCodex } from '../store/codex'
 import { cn } from '../lib/cn'
-import { SIDE_CHAT_CONTENT_PADDING_CLASS } from '../lib/layout'
+import { CHAT_CONTENT_WIDTH_CLASS, SIDE_CHAT_CONTENT_PADDING_CLASS } from '../lib/layout'
 import type { SendMode } from '../store/codex'
 import { ImagePreviewGroup } from './ImagePreview'
 import { ContextMenuContent, ContextMenuItem, Tip } from './primitives'
 import { ErrorNote, IconButton } from './ui'
 import { AttachmentChip } from './ComposerAttachmentChip'
 import { SlashMenu } from './ComposerSlashMenu'
+import type { ContinueAction } from './UserMessage'
 import { useComposerEditor, type AttachmentProps, type QueuedEditActions, type SlashProps } from './useComposerEditor'
 
 const TEXT_LAYOUT = 'whitespace-pre-wrap wrap-anywhere px-4 pt-3.5 font-(family-name:--qn-composer-font-family) text-[length:var(--qn-composer-font-size,15px)] leading-[1.7]'
@@ -34,6 +35,7 @@ const TEXT_LAYOUT = 'whitespace-pre-wrap wrap-anywhere px-4 pt-3.5 font-(family-
 export function Composer({
   onSend,
   onInterrupt,
+  continueAction,
   running,
   sending,
   disabled,
@@ -52,7 +54,7 @@ export function Composer({
   compacting = false,
   compactionStarting = false,
   steerBlocked = false,
-  contentWidthClassName = 'max-w-3xl',
+  contentWidthClassName = CHAT_CONTENT_WIDTH_CLASS.default,
   context,
   placeholder,
   autoFocus,
@@ -69,6 +71,8 @@ export function Composer({
 }: {
   onSend: (text: string, mode: SendMode) => void | Promise<boolean>
   onInterrupt: () => void
+  /** 上一轮被停止时，输入框为空的发送键改为继续。 */
+  continueAction?: ContinueAction
   running: boolean
   sending: boolean
   compacting?: boolean
@@ -150,20 +154,24 @@ export function Composer({
     // 右键菜单以指针为锚点，偏移到按钮的右上角，避免点击位置改变摆放。
     setSendMenuOffset({ side: event.clientY - button.top + 6, align: event.clientX - button.right })
   }
+  // 没有待发内容时才接管发送键，有草稿仍按正常发送。
+  const continuing = !!continueAction && !busy && !canSend && !value.trim() && !hasAttachments &&
+    annotationCount === 0 && !slash?.skills.length
+  const sendEnabled = continuing ? !continueAction.disabled : canSend
   const sendButton = (
     <button
       type="button"
       className={cn(
         'qn-press inline-flex h-8 items-center justify-center gap-1 overflow-hidden text-ui-sm font-medium outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-qn-outline-hover',
         busy ? 'rounded-lg pl-2.5 pr-3' : 'w-8 rounded-full',
-        canSend ? 'bg-qn-text text-qn-bg hover:bg-qn-text/90' : 'bg-qn-fg/12 text-qn-dim',
+        sendEnabled ? 'bg-qn-text text-qn-bg hover:bg-qn-text/90' : 'bg-qn-fg/12 text-qn-dim',
       )}
-      disabled={!canSend}
-      aria-label={busy ? primary.label : t('发送')}
+      disabled={!sendEnabled}
+      aria-label={busy ? primary.label : continuing ? t('继续') : t('发送')}
       aria-haspopup={hasSendMenu ? 'menu' : undefined}
-      onClick={() => submit()}
+      onClick={() => continuing ? continueAction.onClick() : submit()}
     >
-      <ArrowUp size={18} strokeWidth={2.2} aria-hidden />
+      {continuing ? <Play size={16} strokeWidth={2.2} aria-hidden /> : <ArrowUp size={18} strokeWidth={2.2} aria-hidden />}
       {busy && <span>{primary.label}</span>}
     </button>
   )
@@ -331,7 +339,7 @@ export function Composer({
             )}
           </div>
           {queuedEdit ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 px-3 pb-2 pt-1">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 pl-4 pr-3 pt-1">
               <span className="text-ui-sm font-medium text-qn-muted">{t('重新编辑排队消息')}</span>
               <div className="ml-auto flex items-center gap-1.5">
                 <button type="button" className="qn-button-subtle h-8" aria-keyshortcuts="Escape" onClick={queuedEdit.cancel}>{t('取消')}</button>
@@ -339,7 +347,7 @@ export function Composer({
                   onClick={queuedEdit.save} disabled={!queuedEdit.canSave}>{t('保存')}</button>
               </div>
             </div>
-          ) : <div className="flex flex-wrap items-center gap-1.5 px-2 pb-2 pt-1 whitespace-nowrap">
+          ) : <div className="flex flex-wrap items-center gap-1.5 pb-2 pl-4 pr-2 pt-1 whitespace-nowrap">
             <div className="flex min-w-0 grow basis-48 items-center gap-1.5 empty:hidden">
               {leading}
               {accessAddress && accessMode === 'plan' && !untrusted && !noApprovals && (
@@ -411,7 +419,7 @@ export function Composer({
                   <span className="size-[12px] rounded-[2.5px] bg-current" aria-hidden />
                 </IconButton>
               )}
-              {!stopInPrimarySlot && <Tip align="end" label={blocked ? translateMessage(blocked) : hasSendMenu ? (
+              {!stopInPrimarySlot && <Tip align="end" label={continuing ? t('继续上一轮') : blocked ? translateMessage(blocked) : hasSendMenu ? (
                 <>{sendHint}<br />{t('右键选择发送方式')}</>
               ) : sendHint}>
                 <span className="inline-flex">

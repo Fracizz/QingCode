@@ -1,6 +1,6 @@
-import { CircleAlert, Copy, FileText, ImageIcon, Pencil, Play } from 'lucide-react'
-import { useContext, useRef, useState } from 'react'
-import { attachmentReferenceText, attachmentTextPattern, editUserText, embeddedImageName, formatSkillText, imagePlaceholder,
+import { Check, CircleAlert, Copy, FileText, ImageIcon, Pencil, Play } from 'lucide-react'
+import { useContext, useEffect, useRef, useState } from 'react'
+import { attachmentReferenceText, attachmentTextPattern, editUserText, embeddedImageName, formatSentTime, formatSkillText, imagePlaceholder,
   splitComposerTokens, splitUserText, t, userFileReferences, type ItemView, type UserInput } from '@qn/codex-client'
 import { copyWithFeedback } from '../clipboard'
 import { basename, isAbsolutePath, isImagePath, parseFileHref, resolvePath } from '../fileLinks'
@@ -29,9 +29,17 @@ export function UserMessage({ item, onQuote, onResend, resendNote, continueActio
   const [menu, setMenu] = useState(false)
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
+  const [copied, setCopied] = useState(false)
   const fileActions = useContext(FileActionsContext)
   const imagePreviewTriggers = useRef(new Map<number, HTMLButtonElement>())
   const parsed = splitUserText(item.text, item.skills)
+  const timestamp = formatSentTime(item.sentAt)
+  // 与电脑版一致：复制成功后按钮短暂显示对勾，再恢复复制图标。
+  useEffect(() => {
+    if (!copied) return
+    const timer = window.setTimeout(() => setCopied(false), 1600)
+    return () => window.clearTimeout(timer)
+  }, [copied])
   const body = formatSkillText(parsed.text, parsed.skills)
   const files = userFileReferences(item, parsed)
   const attachmentLinks = new Map<string, { name: string; Icon: typeof ImageIcon; open?: () => void; preview?: boolean }>()
@@ -140,13 +148,14 @@ export function UserMessage({ item, onQuote, onResend, resendNote, continueActio
           {item.sendError === 'unconfirmed' ? t('消息送达未确认') : t('发送失败')}
         </span>
       )}
-      {/* 与电脑版一致：气泡下常驻复制、编辑；能否编辑由会话状态决定（运行中不可改）。长按仍打开完整菜单。 */}
-      {(parsed.text.trim() || startEdit || continueAction) && (
+      {/* 与电脑版一致：气泡下常驻发送时间、复制、编辑；能否编辑由会话状态决定（运行中不可改）。长按仍打开完整菜单。 */}
+      {(timestamp || parsed.text.trim() || startEdit || continueAction) && (
         <div className="qn-user-actions">
+          {timestamp && <time className="qn-user-time" dateTime={timestamp.dateTime}>{timestamp.label}</time>}
           {parsed.text.trim() && (
-            <Button variant="ghost" className="qn-icon-button qn-user-action" aria-label={t('复制消息')}
-              onClick={() => void copyWithFeedback(parsed.text)}>
-              <Copy size={15} aria-hidden />
+            <Button variant="ghost" className="qn-icon-button qn-user-action" aria-label={copied ? t('已复制') : t('复制消息')}
+              onClick={() => void copyWithFeedback(parsed.text).then(setCopied)}>
+              {copied ? <Check size={15} aria-hidden /> : <Copy size={15} aria-hidden />}
             </Button>
           )}
           {startEdit && (

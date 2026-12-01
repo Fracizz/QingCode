@@ -1,6 +1,6 @@
 // 按用户消息定位轮次：文件回滚与编辑重发共用。
 
-import type { ThreadView, TurnMeta } from './conversation'
+import type { ItemView, ThreadView, TurnMeta } from './conversation'
 import { CodexRpcError } from './rpc'
 
 /** 条目 → 所属轮次。重新载入后同一条目可能同时有实时记录和历史记录，后写入的（历史）优先。 */
@@ -37,6 +37,35 @@ export function interruptedTurnUserId(view: ThreadView | undefined): string | un
   const ids = new Set(turn.itemIds)
   const first = view.items.find((item) => ids.has(item.id))
   if (first?.kind === 'user' && first.steering !== 'currentTurn') return first.id
+}
+
+// 停止后的"继续"只为续跑上一轮，不占消息气泡。按中英文原文识别，切换语言后历史里的也能认出。
+const CONTINUE_TEXTS = new Set(['继续', 'Continue']) // i18n-ignore: 识别历史消息原文
+
+function isContinuePrompt(item: ItemView): boolean {
+  return item.kind === 'user' && CONTINUE_TEXTS.has(item.text.trim()) && !item.sendError && !item.steering && !item.pendingSteer &&
+    !item.images?.length && !item.files?.length && !item.skills?.length && !item.inputExtras?.length
+}
+
+/**
+ * 去掉紧接在被中断轮次之后的"继续"消息。往前找最近一条已归属轮次的条目，
+ * 它所在的轮次被中断、且与这条消息不是同一轮时才隐藏；本地占位消息尚无轮次也适用。
+ */
+export function withoutContinuePrompts<T extends ItemView>(items: readonly T[], turns: readonly TurnMeta[] | undefined): readonly T[] {
+  if (!turns?.some((turn) => turn.outcome === 'interrupted') || !items.some(isContinuePrompt)) return items
+  const owners = turnsByItem(turns)
+  const hidden = new Set<number>()
+  items.forEach((item, index) => {
+    if (!isContinuePrompt(item)) return
+    const own = owners.get(item.id)
+    for (let i = index - 1; i >= 0; i--) {
+      const previous = owners.get(items[i]!.id)
+      if (!previous) continue
+      if (previous !== own && previous.outcome === 'interrupted') hidden.add(index)
+      return
+    }
+  })
+  return hidden.size ? items.filter((_, index) => !hidden.has(index)) : items
 }
 
 export type BranchPoint =

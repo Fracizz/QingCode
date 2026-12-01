@@ -39,7 +39,7 @@ export function TitleBar({ showWorkspace = true }: { showWorkspace?: boolean }) 
         <IconButton
           label={collapsed ? t('展开侧栏 (Ctrl+B)') : t('收起侧栏 (Ctrl+B)')}
           className="h-7 w-7"
-          aria-pressed={!collapsed}
+          // 侧栏展开是常态，不用 aria-pressed，避免按钮长期高亮；状态由标签文案说明。
           onClick={toggleSidebar}
         >
           <PanelLeft size={16} strokeWidth={1.6} />

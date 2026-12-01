@@ -60,7 +60,7 @@ export function CreateProjectDialog({
     >
       <form
         id={formId}
-        className="space-y-4"
+        className="space-y-5"
         onSubmit={(event) => {
           event.preventDefault()
           if (!saving && target && path) onCreate(target.id, path, name.trim() || undefined)
@@ -72,7 +72,7 @@ export function CreateProjectDialog({
           </span>
           <input
             ref={nameInput}
-            className="qn-input pl-11 placeholder:text-qn-dim"
+            className="qn-input pl-9 placeholder:text-qn-dim"
             aria-label={t('项目名称')}
             placeholder={t('项目名称')}
             value={name}
@@ -81,13 +81,19 @@ export function CreateProjectDialog({
           />
         </div>
         <section aria-labelledby={`${formId}-source`} className="space-y-2">
-          <h3 id={`${formId}-source`} className="font-semibold">{t('源文件夹')}</h3>
-          <div className="flex min-h-27 flex-col items-center justify-center gap-1.5 rounded-xl bg-qn-card px-3 py-4 shadow-[var(--qn-card-shadow)]">
+          <h3 id={`${formId}-source`} className="text-ui-sm font-medium text-qn-muted">{t('源文件夹')}</h3>
+          {/* 虚线框表达“待放入文件夹”的落点；选好后路径以标签展示，按钮改为更换。 */}
+          <div className="flex flex-col items-center gap-2.5 rounded-xl border border-dashed border-qn-outline bg-qn-field px-4 py-5">
             <ProjectHostPicker selectedTarget={target} onChange={onChangeHost} actions={actions} disabled={saving} />
-            {path && <div className="max-w-full break-all text-center font-mono text-ui-sm text-qn-muted">{path}</div>}
+            {path && (
+              <div className="flex max-w-full items-start gap-1.5 rounded-lg bg-qn-active px-2.5 py-1.5 font-mono text-ui-sm text-qn-text">
+                <Folder size={14} aria-hidden className="mt-0.5 shrink-0 text-qn-muted" />
+                <span className="min-w-0 break-all">{path}</span>
+              </div>
+            )}
             <button
               ref={folderButtonRef}
-              className="qn-button-subtle inline-flex items-center gap-1.5 rounded-full"
+              className="qn-button-subtle inline-flex items-center gap-1.5 px-3.5"
               type="button"
               disabled={saving || !target}
               onClick={() => target && onBrowse(target.id)}

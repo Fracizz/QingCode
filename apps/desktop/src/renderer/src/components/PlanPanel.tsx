@@ -2,11 +2,12 @@ import { useState } from 'react'
 import { Check, ChevronRight, Circle, CircleDot, ListChecks } from 'lucide-react'
 import { planProgress, t, type PlanView } from '@qn/codex-client'
 import { cn } from '../lib/cn'
+import { CHAT_CONTENT_WIDTH_CLASS } from '../lib/layout'
 import { Collapse } from './Collapse'
 import { LoadingIcon } from './LoadingIcon'
 
 /** 当前会话最新的计划 / TODO 清单，默认收起只显示进度与当前步骤。 */
-export function PlanPanel({ plan, running, contentWidthClassName = 'max-w-3xl' }: {
+export function PlanPanel({ plan, running, contentWidthClassName = CHAT_CONTENT_WIDTH_CLASS.default }: {
   plan: PlanView | undefined
   /** 轮次运行中时，进行中的步骤显示转圈。 */
   running: boolean

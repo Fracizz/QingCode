@@ -103,6 +103,25 @@
 .qn-spin { animation: qn-spin 2s linear infinite; }
 @keyframes qn-spin { to { transform: rotate(360deg); } }
 
+/*
+ * 对话「正在处理」的呼吸星芒：星芒边转边缩放，两颗火花在星芒轴向对齐时错开闪烁。
+ * 默认样式即静止形态；减少动效时下方全局规则停掉动画，直接落到静止形态。
+ */
+.qn-thinking-indicator :is(.qn-thinking-star, .qn-thinking-spark) { transform-box: fill-box; transform-origin: center; }
+.qn-thinking-indicator .qn-thinking-star { transform: scale(0.88); animation: qn-thinking-star 2.4s cubic-bezier(0.45, 0, 0.55, 1) infinite; }
+.qn-thinking-indicator .qn-thinking-spark { opacity: 0; animation: qn-thinking-spark 2.4s ease-out infinite; }
+.qn-thinking-indicator .qn-thinking-spark + .qn-thinking-spark { animation-delay: -1.2s; }
+@keyframes qn-thinking-star {
+  0% { opacity: 0.75; transform: rotate(0deg) scale(0.72); }
+  50% { opacity: 1; transform: rotate(90deg) scale(1); }
+  100% { opacity: 0.75; transform: rotate(180deg) scale(0.72); }
+}
+@keyframes qn-thinking-spark {
+  0%, 36%, 100% { opacity: 0; transform: scale(0.2); }
+  50% { opacity: 1; transform: scale(1); }
+  70% { opacity: 0; transform: scale(0.5); }
+}
+
 /* ===== 减少动效：入场与弹跳不播放，指示块直接切换 ===== */
 :root[data-reduce-motion] *,
 :root[data-reduce-motion] *::before,

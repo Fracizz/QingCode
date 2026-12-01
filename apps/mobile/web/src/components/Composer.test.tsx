@@ -46,6 +46,42 @@ it('只有空草稿显示建议，点按后填入可编辑的消息', async () =
   }
 })
 
+it('上一轮被停止且草稿为空时，发送键改为继续', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const onSend = vi.fn().mockResolvedValue(true)
+  const onContinue = vi.fn()
+  function Harness() {
+    const [text, onChangeText] = useState('')
+    return <Composer draftKey="continue-test" agent="claude" text={text} onChangeText={onChangeText}
+      onSend={onSend} onInterrupt={vi.fn()} running={false} sending={false}
+      continueAction={{ disabled: false, onClick: onContinue }}
+      annotations={[]} onUpdateAnnotation={vi.fn()} onRemoveAnnotation={vi.fn()}
+      quoteDraft={null} onConfirmQuote={vi.fn()} onCancelQuote={vi.fn()} canSteer={false} />
+  }
+  const sendButton = () => host.querySelector<HTMLButtonElement>('.qn-send-button')!
+  try {
+    await act(() => root.render(<Harness />))
+    expect(sendButton().getAttribute('aria-label')).toBe('继续')
+    await act(() => sendButton().click())
+    expect(onContinue).toHaveBeenCalledOnce()
+    const textarea = host.querySelector('textarea')!
+    await act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, '换个方向')
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(sendButton().getAttribute('aria-label')).toBe('发送')
+    await act(() => sendButton().click())
+    expect(onSend).toHaveBeenCalledOnce()
+    expect(onContinue).toHaveBeenCalledOnce()
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
 it('输入 / 列出技能，发送时保留标记位置并附带 skill 输入', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.createElement('div')

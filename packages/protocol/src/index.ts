@@ -56,6 +56,11 @@ export type {
 
 export { AGENT_CAPABILITIES, agentResumeCommand, COMPACT_INSTRUCTIONS_LIMIT, PI_SESSION_NOTICE_METHOD, PROMPT_SUGGESTION_METHOD } from './agents'
 export type { AgentCapabilities } from './agents'
+export {
+  AGENT_INSTALL_PACKAGES, AGENT_INSTALL_REGISTRIES, AGENT_INSTALL_SOURCES, AGENT_INSTALL_TIMEOUT_MS,
+  agentInstallArgs, agentInstallCommandText, isAgentInstallSource,
+} from './agentInstall'
+export type { AgentInstallParams, AgentInstallResult, AgentInstallSource } from './agentInstall'
 export { QUOTA_ACTIVITY_EVENT, type QuotaActivityEvent } from './quotaActivity'
 export * from './mobile'
 
