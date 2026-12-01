@@ -48,7 +48,7 @@ export function ProjectManagerDialog({ initialLayout, onClose }: { initialLayout
   return (
     <Modal
       title={t('项目管理')}
-      description={t('隐藏状态会同步到手机端。删除只移除项目记录。')}
+      description={t('隐藏状态会同步到手机端。删除会移除项目及其信任，保留磁盘文件。')}
       onClose={onClose}
       width="max-w-xl"
       bodyClassName="flex flex-col overflow-hidden p-0"

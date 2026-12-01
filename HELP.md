@@ -60,8 +60,8 @@ Use **Add direct target** to connect straight to the remote server's TLS port, s
 ## Projects and trust
 
 - Each target can hold several project folders, and sessions are organized by project folder.
-- Drag projects in the project settings to reorder them. Deleting a project only removes its record, not the files on disk. Hidden projects do not appear in the desktop sidebar or on the phone.
-- Only trust projects whose source you know. Untrusted projects cannot start run configurations or save scheduled tasks, and the agent can only work in Ask for approval mode. You can change trust later from the project menu.
+- Drag projects in the project settings to reorder them. Deleting a project removes its record and revokes its trust while keeping the files on disk. Hidden projects do not appear in the desktop sidebar or on the phone.
+- Only trust projects whose source you know. Untrusted projects cannot start run configurations or save scheduled tasks, and the agent can only work in Ask for approval mode. You can grant trust later from the project menu. Adding a removed folder again requires a new trust decision.
 
 ---
 

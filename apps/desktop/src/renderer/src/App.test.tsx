@@ -22,7 +22,7 @@ vi.mock('./lib/backend', async (importOriginal) => ({
   }),
 }))
 
-it('创建项目模态框可搜索主机，等待连接后选目录，再确认名称和信任', async () => {
+it('可选择主机和目录创建项目，信任随项目移除', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   const originalTargets = useTargets.getState()
@@ -42,6 +42,11 @@ it('创建项目模态框可搜索主机，等待连接后选目录，再确认�
   let failSave = true
   rpc.mockClear().mockImplementation(async (method, params) => {
     if (method === 'projects.list') return saved && (params as { targetId: string }).targetId === saved.targetId ? [saved] : []
+    if (method === 'projects.remove') {
+      expect(params).toEqual({ id: saved?.id })
+      saved = undefined
+      return undefined
+    }
     if (method === 'projects.save') {
       if (failSave) throw new Error('无法写入项目记录')
       const input = params as { targetId: string; path: string; name: string; trusted: boolean }
@@ -147,6 +152,17 @@ it('创建项目模态框可搜索主机，等待连接后选目录，再确认�
     await act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
     expect(dialog('创建项目')).toBeUndefined()
     await vi.waitFor(() => expect(document.activeElement).toBe(trigger))
+
+    const more = projectButton.parentElement!.querySelector<HTMLButtonElement>('button[aria-label="更多操作"]')!
+    await act(() => more.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })))
+    const menu = document.getElementById(more.getAttribute('aria-controls')!)!
+    const actions = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    expect(actions.map((item) => item.textContent?.trim())).not.toContain('取消信任')
+    const remove = actions.find((item) => item.textContent?.trim() === '移除项目')!
+    await act(() => remove.click())
+    expect(projectListOf(useProjects.getState(), remote.id).projects).toEqual([])
+    expect(useProjects.getState().selectedId).toBeNull()
+    expect(useCodex.getState().currentCwd).toBeNull()
   } finally {
     await act(() => root.unmount())
     host.remove()

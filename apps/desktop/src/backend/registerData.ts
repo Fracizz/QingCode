@@ -62,6 +62,7 @@ export function registerDataMethods(router: BackendRouter): void {
     const current = await readProjects(backendConfig.userData)
     const project = current.find((item) => item.id === id)
     if (project?.trusted || project?.hasSchedules) await pauseProjectSchedules(router, project)
+    // 信任随项目记录一起移除，重新添加同一路径时按新项目处理。
     await writeProjects(backendConfig.userData, removeProject(current, id))
   }))
 

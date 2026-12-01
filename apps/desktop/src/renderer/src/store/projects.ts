@@ -385,10 +385,10 @@ export const useProjects = create<ProjectsState>((set, get) => {
 
     remove: async (id) => {
       const targetId = targetOfProject(get(), id) ?? get().targetId
-      const wasSelected = get().selectedId === id
       try {
         await call('projects.remove', { id })
-        // 删除后清理本机置顶及混排记录，主机内顺序由 load 重算。
+        const wasSelected = get().selectedId === id
+        // 后端已移除项目，刷新失败时侧栏也不能保留旧记录与信任状态。
         patch((state) => {
           const change: Patch = state.mixedOrder.includes(id)
             ? rememberMixedOrder(state.mixedOrder.filter((item) => item !== id))
@@ -397,12 +397,20 @@ export const useProjects = create<ProjectsState>((set, get) => {
             change.pinned = state.pinned.filter((item) => item !== id)
             writeIds(PIN_KEY, change.pinned)
           }
+          if (targetId) {
+            const list = projectListOf(state, targetId)
+            const projects = list.projects.filter((item) => item.id !== id)
+            Object.assign(change, updateList(state, targetId, () => ({ ...list, projects })), {
+              treeByTarget: pruneTree(state.treeByTarget, targetId, projects),
+            })
+          }
+          if (wasSelected) change.selectedId = null
           return change
         })
-        if (targetId) await get().load(targetId)
-        if (wasSelected) {
-          patch(() => ({ selectedId: null }))
-          useCodex.getState().setContext(targetId, null)
+        if (wasSelected) useCodex.getState().setContext(targetId, null)
+        if (targetId) {
+          useProjectTrust.getState().setTargetProjects(targetId, projectListOf(get(), targetId).projects)
+          await get().load(targetId)
         }
       } catch (err) {
         if (targetId) setError(targetId, friendlyError(err, t('删除项目失败')))

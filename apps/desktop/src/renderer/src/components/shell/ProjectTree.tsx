@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
-import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronUp, Copy, Ellipsis, EyeOff, FolderPlus, GitBranch, ListChecks, Pencil, Pin, PinOff, ShieldCheck, ShieldOff, SquarePen, Unplug, Wifi, X } from 'lucide-react'
+import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronUp, Copy, Ellipsis, EyeOff, FolderPlus, GitBranch, ListChecks, Pencil, Pin, PinOff, ShieldCheck, SquarePen, Unplug, Wifi, X } from 'lucide-react'
 import { isActiveThread, threadDisplayStatus, t } from '@qn/codex-client'
 import { useShallow } from 'zustand/react/shallow'
 import { ManageThreadsDialog } from '../../features/thread-management/ManageThreadsDialog'
@@ -454,18 +454,20 @@ function ProjectRow({
             <MenuItem icon={<Copy size={14} />} hint="C" onSelect={copyPath}>
               {t('复制路径')}
             </MenuItem>
-            <MenuItem
-              icon={project.trusted ? <ShieldOff size={14} /> : <ShieldCheck size={14} />}
-              data-qn-tip={t('未信任的项目不能启动运行配置，Agent 只能用默认权限')}
-              onSelect={() => void setTrusted(project, !project.trusted)}
-            >
-              {project.trusted ? t('取消信任') : t('信任项目')}
-            </MenuItem>
+            {!project.trusted && (
+              <MenuItem
+                icon={<ShieldCheck size={14} />}
+                data-qn-tip={t('未信任的项目不能启动运行配置，Agent 只能用默认权限')}
+                onSelect={() => void setTrusted(project, true)}
+              >
+                {t('信任项目')}
+              </MenuItem>
+            )}
             <MenuSeparator />
             <MenuItem icon={<EyeOff size={14} />} data-qn-tip={t('可在项目管理中恢复显示')} onSelect={() => void setHidden(project, true)}>
               {t('隐藏项目')}
             </MenuItem>
-            <MenuItem icon={<X size={14} />} data-qn-tip={t('不删除磁盘文件')} onSelect={() => void remove(project.id)}>
+            <MenuItem icon={<X size={14} />} data-qn-tip={t('移除项目及其信任，保留磁盘文件')} onSelect={() => void remove(project.id)}>
               {t('移除项目')}
             </MenuItem>
             {hostActions && <>
