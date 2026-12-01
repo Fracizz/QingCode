@@ -18,6 +18,7 @@ import { registerDataMethods } from './registerData'
 import { registerMobileMethods } from './registerMobile'
 import { registerSettingsMethods } from './registerSettings'
 import { registerTargetMethods } from './registerTargets'
+import { clearImportedUsageReports } from './registerUsageReports'
 
 export const router = new BackendRouter()
 
@@ -54,6 +55,7 @@ router.register('targets.remove', ({ id }) => withTargetMutation(backendConfig.u
   await write(removeTarget(current, id))
   // 连接删除后不应留下可解密的旧凭据。
   await removeSecret(id).catch(() => undefined)
+  await clearImportedUsageReports(backendConfig.userData, id).catch(() => undefined)
 }))
 
 const notImplemented: BackendMethod[] = [

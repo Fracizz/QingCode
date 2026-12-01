@@ -146,6 +146,8 @@ cmd /d /c 'set QINGCODE_PACKAGE_BASE_VERSION=0.0.4&& pnpm package --publish neve
 
 推送 `next-vX.Y.Z` 或 `next-vX.Y.Z-beta.N` 标签后，[发布工作流](.github/workflows/qingcode-next-release.yml)从标签对应的提交构建上表所有产物，生成统一的 SHA-256 清单，再发布到同一个 GitHub Release。Beta 使用预发行。双语发行说明可放在 `docs/release-notes/<标签>.md`。
 
+正式版打包完成后会输出[插件下载清单](docs/plugin-downloads.md)地址。GitHub 正式版发布说明会自动链接该标签下的清单。有已校验的 `.qnplugin` 和 `.sha256` 时，也可作为独立附件随版发布。 [离线插件打包命令](docs/tasks/T42-offline-tool-plugins.md#制作发布附件)
+
 Android 签名沿用旧版发布密钥。GitHub Actions 需配置 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD` 和 `ANDROID_KEY_ALIAS`。密钥口令不同时还需配置 `ANDROID_KEY_PASSWORD`。
 
 ### 应用内更新
@@ -153,8 +155,6 @@ Android 签名沿用旧版发布密钥。GitHub Actions 需配置 `ANDROID_KEYST
 Windows 和 Android 每次冷启动检查一次 GitHub 的 Next 发行版，也可在「关于」中手动检查。将同一 `next-v<版本>` 标签的产物和校验清单同步到 Gitee 后，可在 GitHub Actions 仓库变量中把 `QINGCODE_GITEE_RELEASE_REPOSITORY` 设为该仓库的 `owner/repo`，构建后的应用会同时检查并显示镜像下载入口。Windows 也接受 GitHub 提供的 SHA-256 摘要。发行版正文用 `## 中文` 和 `## English` 分段，客户端按界面语言优先展示，并提供切换。
 
 正式版只接收正式更新，Beta 可接收更新的 Beta 或正式版。下载和校验完成后，用户可在 Windows 选择「安装并重启」，由 NSIS 覆盖安装。Android 交给系统确认安装。
-
-`rg` 离线插件包可随同版本作为独立附件发布。制作命令与平台清单见[离线工具插件](docs/tasks/T42-offline-tool-plugins.md#制作发布附件)。
 
 ## 技术栈
 

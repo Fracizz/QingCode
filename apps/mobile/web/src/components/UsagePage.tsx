@@ -12,6 +12,9 @@ import {
   formatTokens,
   formatUsageDay,
   getLocale,
+  importedUsageMetrics,
+  importedUsageSummary,
+  parseUsageReports,
   recentUsageDays,
   remainingQuotaPercent,
   severity,
@@ -19,8 +22,12 @@ import {
   t,
   tightestPercent,
   translateMessage,
+  usageReportSource,
+  usageReportTime,
   windowLabel,
   type AccountUsage,
+  type UsageReport,
+  type UsageReports,
   type RateLimitSeverity,
   type RateLimitSnapshot,
   type RateLimitWindow,
@@ -28,8 +35,10 @@ import {
 import { ChevronRight } from 'lucide-react'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { agentLabel, enabledAgents, sessionKey } from '../agents'
+import { getGateway } from '../client'
 import { formatAddress } from '../link'
 import { pageName } from '../names'
+import { NativeRequestError } from '../native'
 import { useApp, type AppState } from '../store'
 import { cachedQuotaReading, displayedQuota } from '../store/quota'
 import { displayTargetState, gatewayAvailable, targetStateLabel, targetStateTone } from '../targetConnection'
@@ -233,6 +242,10 @@ function UsageDetail({ target, onBack }: { target: Target; onBack: () => void })
   const codexEnabled = agents.includes('codex')
   const claudeEnabled = agents.includes('claude')
   const [claudeFailed, setClaudeFailed] = useState(false)
+  const reportConnection = useApp((s) => gatewayAvailable(s) ? s.connections.find((item) => item.id === s.activeId) : undefined)
+  const [reports, setReports] = useState<UsageReports>({})
+  const [reportReadFailed, setReportReadFailed] = useState(false)
+  const [reportRevision, setReportRevision] = useState(0)
 
   useEffect(() => {
     // 打开详情即用户主动查看：补读已打开会话的额度和总用量。
@@ -240,7 +253,23 @@ function UsageDetail({ target, onBack }: { target: Target; onBack: () => void })
     void debounced(`auto:${target.id}:${codexOpened}:${claudeOpened}`, async () => { await readQuota(target.id, false, true) })
   }, [available, codexOpened, claudeOpened, target.id])
 
+  useEffect(() => {
+    if (!reportConnection) return
+    let active = true
+    void getGateway().rpc<unknown>(reportConnection, 'usageReports.list', { targetId: target.id, preferLive: true }).then((value) => {
+      if (!active) return
+      setReports(parseUsageReports(value))
+      setReportReadFailed(false)
+    }, (error: unknown) => {
+      // 老版本电脑尚未开放读取，保留原用量界面。
+      if (active) setReportReadFailed(!(error instanceof NativeRequestError && error.code === 'forbidden'))
+    })
+    return () => { active = false }
+  }, [reportConnection, reportRevision, target.id])
+
   const refresh = () => debounced(JSON.stringify(['manual', useApp.getState().activeId, target.id]), async () => {
+    setReportRevision((value) => value + 1)
+    if (!available) return
     setClaudeFailed(false)
     const app = useApp.getState()
     // 用户点击读取或下拉刷新时，才打开尚未运行的 Codex。
@@ -254,7 +283,7 @@ function UsageDetail({ target, onBack }: { target: Target; onBack: () => void })
       <Header title={target.name} onBack={onBack}
         subtitle={target.kind === 'local' ? undefined : `${targetKindLabel(target)} · ${formatAddress(target.host, target.port)}`} />
       <PullToRefresh className="qn-body qn-scroll qn-usage-detail qn-rise" label={pageName('usage')}
-        disabled={!available || (!codexEnabled && !claudeEnabled)} onRefresh={refresh}>
+        disabled={!reportConnection && (!available || (!codexEnabled && !claudeEnabled))} onRefresh={refresh}>
         {!available && <div>
           <Note message={progress ?? error ?? t('主机未连接，显示的是上次读取的数据。')}
             tone={error ? 'error' : 'muted'} actionLabel={canConnect ? t('连接主机') : undefined}
@@ -262,16 +291,19 @@ function UsageDetail({ target, onBack }: { target: Target; onBack: () => void })
           {progress && target.kind === 'ssh' && <p className="qn-usage-note">{t('首次连接或 SSH 指纹变化时，请在电脑上确认指纹。')}</p>}
         </div>}
         {agents.length === 0 && <Empty>{t('未启用 Agent')}</Empty>}
+        {reportReadFailed && <p className="qn-usage-error" role="status">{t('无法读取已导入的用量报表')}</p>}
         {codexEnabled && (
           <UsageCard agent="codex">
             <CodexQuotaSection targetId={target.id} available={available} opened={codexOpened} onRead={refresh} />
             <CodexUsageSection targetId={target.id} opened={codexOpened} />
             <CodexAccountSection targetId={target.id} />
+            {reports.codex && <ImportedUsageSection report={reports.codex} />}
           </UsageCard>
         )}
         {claudeEnabled && (
           <UsageCard agent="claude">
             <ClaudeQuotaSection targetId={target.id} opened={claudeOpened} failed={claudeFailed && available} />
+            {reports.claude && <ImportedUsageSection report={reports.claude} />}
           </UsageCard>
         )}
         {agents.includes('pi') && (
@@ -279,6 +311,7 @@ function UsageDetail({ target, onBack }: { target: Target; onBack: () => void })
             <UsageSection agent="pi" title={t('额度')}>
               <p className="qn-usage-empty-text">{t('不提供账号额度数据。会话用量可在对话中查看。')}</p>
             </UsageSection>
+            {reports.pi && <ImportedUsageSection report={reports.pi} />}
           </UsageCard>
         )}
       </PullToRefresh>
@@ -403,6 +436,28 @@ function UsageStats({ usage }: { usage: AccountUsage }) {
       </dl>
       {days.length > 1 && <DailyChart days={days} />}
     </>
+  )
+}
+
+function ImportedUsageSection({ report }: { report: UsageReport }) {
+  const summary = importedUsageSummary(report)
+  const { tiles, breakdown } = importedUsageMetrics(summary)
+  return (
+    <UsageSection title={t('目标机历史用量')} badge={<span className="qn-usage-note ml-auto">{usageReportSource(report)}</span>}>
+      <p className="qn-usage-note">{usageReportTime(report)}</p>
+      {summary.first && <p className="qn-usage-note">{summary.first} – {summary.last}</p>}
+      {report.daily.length === 0 ? <p className="qn-usage-empty-text">{t('报表中没有用量记录')}</p> : <>
+        <dl className="qn-usage-stats">
+          {tiles.map(({ label, value, unit }) => <div key={label} className="qn-usage-stat">
+            <dt>{label}</dt><dd><strong>{value}</strong>{unit && <span>{unit}</span>}</dd>
+          </div>)}
+        </dl>
+        {summary.daily.length > 0 && <DailyChart days={summary.daily} />}
+        <dl className="qn-usage-rows">
+          {breakdown.map(({ label, value }) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+        </dl>
+      </>}
+    </UsageSection>
   )
 }
 

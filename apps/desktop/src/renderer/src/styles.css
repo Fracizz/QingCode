@@ -485,13 +485,13 @@ button:disabled {
     background: var(--color-qn-nav-selected);
   }
 
-  .qn-message-edit {
-    border-color: var(--color-qn-outline);
+  :where(:root:not([data-qn-pointer-focus])) .qn-input:focus-visible {
+    border-color: var(--color-qn-outline-hover);
   }
 
-  :where(:root:not([data-qn-pointer-focus])) .qn-input:focus-visible,
   :where(:root:not([data-qn-pointer-focus])) .qn-message-edit:has(:is(textarea, .cm-content):focus-visible) {
-    border-color: var(--color-qn-outline-hover);
+    outline: 2px solid var(--color-qn-outline-hover);
+    outline-offset: 2px;
   }
 
   .qn-input.qn-answer-field {

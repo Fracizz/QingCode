@@ -39,6 +39,7 @@ export const MOBILE_FILE_METHODS = ['mobile.files.list', 'mobile.files.search', 
 /** 手机网关公开的入口，项目文件和终端在网关内核对归属后再调用服务端。 */
 export const MOBILE_RPC_METHODS = [
   'targets.list', 'target.connect', 'target.disconnect', 'projects.list', 'projects.save',
+  'usageReports.list',
   'server.req', 'codex.send', 'mobile.turn.start', 'mobile.agents', 'mobile.history.open',
   'mobile.queue.put', 'mobile.queue.take', 'mobile.image.preview', ...MOBILE_FILE_METHODS, ...MOBILE_TERMINAL_METHODS,
 ] as const

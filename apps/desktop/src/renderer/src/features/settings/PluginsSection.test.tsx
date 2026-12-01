@@ -50,3 +50,64 @@ it('分别展示实际搜索引擎、托管版与缓存包，确认替换后刷�
     vi.unstubAllGlobals()
   }
 })
+
+it('在选中目标导入 PowerShell 导出的报表，随后可移除', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const previousTargets = useTargets.getState()
+  useTargets.setState({ targets: [LOCAL_TARGET], selectedId: 'local', states: {} })
+  const day = { date: '2026-12-01', totalTokens: 35, inputTokens: 5, outputTokens: 10, cacheReadTokens: 15, cacheCreationTokens: 5 }
+  const text = JSON.stringify({ daily: [day] })
+  const bytes = Uint16Array.from([0xfeff, ...Array.from(text, (char) => char.charCodeAt(0))])
+  const file = { size: bytes.byteLength, arrayBuffer: async () => bytes.buffer }
+  const request = vi.mocked(call)
+  request.mockResolvedValueOnce({}).mockResolvedValueOnce({ importedAt: Date.now(), daily: [day] }).mockResolvedValueOnce(undefined)
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    await act(() => root.render(<PluginsSection visible={(id) => id === 'ccusage-reports'} />))
+    const input = host.querySelector('input[type="file"]')!
+    Object.defineProperty(input, 'files', { value: [file] })
+    await act(() => input.dispatchEvent(new Event('change', { bubbles: true })))
+    expect(request).toHaveBeenCalledWith('usageReports.import', { targetId: 'local', agent: 'claude', text })
+    expect(host.textContent).toContain('35tokens')
+    const remove = [...host.querySelectorAll('button')].find((button) => button.textContent === '移除报表')!
+    await act(() => remove.click())
+    expect(request).toHaveBeenCalledWith('usageReports.remove', { targetId: 'local', agent: 'claude' })
+    expect(host.textContent).not.toContain('35tokens')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useTargets.setState(previousTargets, true)
+    request.mockReset()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('目标连通时优先显示 ccusage，刷新不可用时改用已导入的报表', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const previousTargets = useTargets.getState()
+  useTargets.setState({ targets: [LOCAL_TARGET], selectedId: 'local', states: { local: { id: 'local', state: 'ready' } } })
+  const day = { date: '2026-12-01', totalTokens: 50, inputTokens: 50, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0 }
+  const manual = { importedAt: Date.now(), daily: [{ ...day, totalTokens: 20, inputTokens: 20 }] }
+  const live = { source: 'ccusage', readAt: Date.now(), daily: [day] }
+  const request = vi.mocked(call)
+  request.mockResolvedValueOnce({ claude: manual }).mockResolvedValueOnce(live).mockResolvedValueOnce(null)
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    await act(() => root.render(<PluginsSection visible={(id) => id === 'ccusage-reports'} />))
+    expect(request).toHaveBeenCalledWith('usageReports.read', { targetId: 'local', agent: 'claude' })
+    expect(host.textContent).toContain('来源 ccusage · 读取时间')
+    expect(host.textContent).toContain('50tokens')
+    const refresh = [...host.querySelectorAll('button')].find((button) => button.textContent === '刷新用量报表')!
+    await act(() => refresh.click())
+    expect(host.textContent).toContain('来源 ccusage 导入报表')
+    expect(host.textContent).toContain('20tokens')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useTargets.setState(previousTargets, true)
+    request.mockReset()
+    vi.unstubAllGlobals()
+  }
+})

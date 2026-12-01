@@ -1,6 +1,15 @@
 import { expect, it } from 'vitest'
 import { checkRpcWhitelist, forwardRpcParams } from './gatewayPolicy'
 
+it('手机可以按目标读取 ccusage 报表，导入和移除仅限桌面', () => {
+  const params = { targetId: 'remote', agent: 'pi', text: '{}', preferLive: true, configDir: '/other' }
+  expect(checkRpcWhitelist('usageReports.list', params).ok).toBe(true)
+  expect(forwardRpcParams({ params }, 'usageReports.list')).toEqual({ targetId: 'remote', preferLive: true })
+  expect(checkRpcWhitelist('usageReports.read', params).ok).toBe(false)
+  expect(checkRpcWhitelist('usageReports.import', params).ok).toBe(false)
+  expect(checkRpcWhitelist('usageReports.remove', params).ok).toBe(false)
+})
+
 it('手机可查询 pi 技能列表，并只转发工作目录', () => {
   const request = (params: object) => ({
     targetId: 'local', agent: 'pi', msg: { id: 's', method: 'skills/list', params },

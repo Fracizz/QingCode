@@ -212,7 +212,8 @@ describe('filterSettings', () => {
   it('按关键词分别定位 Agent 插件和离线工具', () => {
     expect(filterSettings('已安装插件').itemIds).toEqual(['agent-plugins'])
     expect(filterSettings('ripgrep').itemIds).toEqual(['ripgrep'])
-    expect(filterSettings('插件').itemIds).toEqual(['agent-plugins', 'ripgrep'])
+    expect(filterSettings('ccusage').itemIds).toEqual(['ccusage-reports'])
+    expect(filterSettings('插件').itemIds).toEqual(['agent-plugins', 'ripgrep', 'ccusage-reports'])
   })
 
   it('无匹配时给出空结果', () => {

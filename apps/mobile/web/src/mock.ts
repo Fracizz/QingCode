@@ -430,6 +430,8 @@ export class MockNativePort implements NativePort {
         return null
       case 'mobile.agents':
         return { ...MOCK_AGENT_SETTINGS, ...this.mobileAccessSettings() }
+      case 'usageReports.list':
+        return {}
       case 'mobile.image.preview':
         throw new MockError('not_found', '文件不存在')
       case 'mobile.files.searchCancel':

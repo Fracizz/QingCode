@@ -78,6 +78,9 @@ export default function packageConfig(
       const installer = join(directory, `QingCode-Next-${version}-x64.exe`)
       if (dirname(directory) === releaseDir && artifactPaths.some((file) => resolve(file) === installer)) {
         for (const name of pruneReleaseVersions(releaseDir)) console.log(`已移除旧版本 ${name}`)
+        if (channel === 'stable') {
+          console.log('插件下载清单：https://github.com/Fracizz/QingCode/blob/next/docs/plugin-downloads.md')
+        }
       }
     },
     publish: repository && {

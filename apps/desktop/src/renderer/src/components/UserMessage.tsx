@@ -158,7 +158,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
       )}
       {edit !== null ? (
         <form
-          className="qn-message-edit w-full max-w-[80%] rounded-lg border bg-qn-elevated px-3 py-2"
+          className="w-full max-w-[80%] rounded-lg bg-qn-elevated px-3 py-2 shadow-(--qn-card-shadow)"
           onSubmit={(event) => {
             event.preventDefault()
             void resend()
@@ -167,7 +167,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
           <RevisionEditor
             autoFocus
             label={t('编辑已发送的消息')}
-            className="px-1 font-(family-name:--qn-composer-font-family) text-[length:var(--qn-composer-font-size,15px)] leading-[1.7]"
+            className="qn-message-edit rounded-md px-1 font-(family-name:--qn-composer-font-family) text-[length:var(--qn-composer-font-size,15px)] leading-[1.7]"
             value={edit}
             skills={skillTokens}
             disabled={saving}

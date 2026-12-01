@@ -10,6 +10,7 @@ import { call } from '../../lib/backend'
 import { friendlyError } from '../../lib/errors'
 import { useTargets } from '../../store/targets'
 import { AgentPluginsSection } from './AgentPluginsSection'
+import { UsageReportsSection } from './UsageReportsSection'
 
 const sourceLabel = (status: RgPluginStatus): string => {
   if (status.source === 'system') return t('系统 rg {version}', { version: status.version ?? '' }).trim()
@@ -35,6 +36,7 @@ export function PluginsSection({ visible }: { visible: (itemId: string) => boole
       </div>
       {visible('agent-plugins') && <AgentPluginsSection targetId={id} targetName={name} ready={ready} />}
       {visible('ripgrep') && <OfflineToolsSection target={target} targetName={name} ready={ready} />}
+      {id && visible('ccusage-reports') && <UsageReportsSection key={id} targetId={id} ready={ready} />}
     </div>
   )
 }

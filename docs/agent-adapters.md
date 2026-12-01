@@ -15,7 +15,7 @@
 |---|---|---|
 | R1 | 读取、复制、上传、缓存、解析任何 Agent 凭据：`~/.codex/auth.json`、`%USERPROFILE%\.claude\.credentials.json`、系统钥匙串、`CLAUDE_CODE_OAUTH_TOKEN` 等 | Anthropic："developers may not collect, store, or intermediate Claude.ai credentials or session tokens"；OpenAI：auth.json 等同密码 |
 | R2 | 自己实现或代理厂商登录流程（OAuth、设备码、token 刷新）；在自家界面提供"用 Claude.ai / ChatGPT 账号登录" | Anthropic 不允许第三方提供 Claude.ai 登录；OpenAI："App-server authentication has never been permitted for commercial or hosted services"，SIWC 仅限受邀伙伴 |
-| R3 | 直接调用厂商私有 HTTP 接口（ChatGPT backend、claude.ai 内部 API、用量/额度抓取接口等），或解析 Agent 的私有存储来"补功能" | 只允许官方公开协议（§2）；t3code 同样禁止"private vendor RPC or HTTP calls, and readers for a vendor CLI's credentials" |
+| R3 | 直接调用厂商私有 HTTP 接口（ChatGPT backend、claude.ai 内部 API、用量/额度抓取接口等），或由 QingCode 解析 Agent 的私有存储来补功能 | Agent 接入只用官方公开协议（§2）。目标机已安装的 ccusage 可作为独立离线报表来源，边界见 §4 |
 | R4 | 伪造客户端身份：`clientInfo.name` 用 `codex_vscode`/`codex_cli_rs` 等官方名，伪造 User-Agent、伪造 Claude Code 指纹/请求头 | Codex 用 `clientInfo.name` 归属合规日志；冒充即身份欺骗 |
 | R5 | 修改、打补丁、反编译、替换官方可执行文件，或打包分发 `claude`/`codex` 二进制 | Anthropic 仅豁免"unmodified Claude Code binary"；预装/内置 Claude Code 需另签商业条款 |
 | R6 | 多账号轮换、自动切号、共享账号池、把一个账号的额度提供给他人（含经手机网关给第三方用） | 双方条款均禁止共享凭据、规避限额；Anthropic AUP 明确禁止"route requests through consumer subscriptions" |
@@ -44,6 +44,8 @@
 **所有 QingCode 发起的 Claude 集成操作都须使用 Anthropic 官方公开且适用于该用途的能力。** 会话、历史、工具操作、只读认证查询、额度探测及回退路径均适用。可使用当前 SDK 和目标 Claude Code 版本支持的公开 SDK 接口，或目标版本支持的官方 CLI 命令和选项。缺少对应的公开能力时，按实际支持情况提供降级或显示不可用。禁止用未公开的 SDK 成员、私有协议或解析私有存储实现功能。见 [TypeScript SDK 参考](https://code.claude.com/docs/en/agent-sdk/typescript)及 [Claude Code CLI 参考](https://code.claude.com/docs/en/cli-reference)。
 
 接入范围限于 QingCode 的项目、Claude 对话会话及其运行过程，并遵守 §3.2 的认证边界。新增能力在 PR 中注明官方文档、所需版本、触发条件和不可用时的界面行为。公开实验能力还须注明实验状态和回退方式，未满足官方启用条件时不得调用。
+
+目标机的 ccusage 属于独立离线报表工具，按 §4 读取已汇总的数字。
 
 - **对话与历史**包括启动、续接和中断会话，发送输入并读取流式事件。可用官方接口列出、读取、重命名、分支和删除对话历史。持久化按会话设置，删除按界面确认执行。
 - **会话配置与工具**包括读取可用模型、命令和技能，应用用户所选模型、推理强度和会话权限，转发工具审批及提问，展示子代理和后台任务，以及管理当前会话的 MCP 运行状态。保持 SDK 原生的审批和作用范围。文件回滚、压缩和 MCP 操作按 §4 的触发条件执行。
@@ -102,6 +104,7 @@ Claude 接入面向用户本人驱动目标机上已安装并登录的官方 CLI
 - Claude 的自动读取只返回 daemon 缓存。用户打开额度详情且缺少尚未重置的五小时或每周窗口，并且没有有效限额状态时，才补查一次；手动刷新可按需补查。统一用 SDK 驱动已安装的官方 CLI 执行 `/usage`，每个目标机的同一配置目录至少间隔 15 分钟，并发请求共用一次探测，超时 20 秒。返回已有读数，收到新结果后通过原通知推送。
 - `/usage` 先用 `supportedCommands()` 确认可用，再用 `accountInfo()` 返回的必要只读状态字段确认适用订阅额度。子进程不加载用户、项目设置或 MCP，不落盘会话，`maxTurns: 1`。只采信零轮次且 `local_command` 为 `usage` 的 [`usage_report`](https://code.claude.com/docs/en/agent-sdk/typescript#sdkusagereport)，取 `session` 和 `weekly_all` 两个额度窗口，经 `account/rateLimits/updated` 推送并注明来源。该字段从 SDK 0.3.273 起公开，结构仍为实验性。旧 CLI 缺命令或结构化结果时沿用事件、状态栏或缓存。
 - 额度查询沿用目标机的认证环境，由官方 CLI 决定认证优先级。见 [额度读取代码](../packages/server/src/claude/usageCli.ts)。
+- 目标机历史用量可读取用户已安装的 [ccusage](https://ccusage.com/guide/cli-options) 逐日 JSON。此入口归属离线工具，展示目标机的文件历史统计。只在用户打开报表或刷新时启动固定的 `daily --json --offline --no-cost` 查询。QingCode 仅接收汇总计数，子进程使用限定环境、独立空配置和超时，Agent 的认证与订阅额度仍走上述官方接口。查询不可用时展示已有的手动报表。见 [T42](tasks/T42-offline-tool-plugins.md#ccusage-逐日报表)。
 - 账号总用量只读 Codex `account/usage/read`（不带 `threadId`，取 `summary` 与 `dailyUsageBuckets`）。该方法见 [Codex 0.172.0 官方 app-server 协议](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/app-server-protocol/src/protocol/common.rs#L1423-L1437)及其 `generate-ts` 稳定面生成物（`vendor/codex-protocol/ts/v2/GetAccountTokenUsage*.ts`），不需要 `experimentalApi`。截至 2026-11-27，官方 app-server README 未单列此方法（`account/rateLimits/read` 同样未单列），依据为官方生成的 schema。只在 Codex 会话已打开且用户打开额度详情或点刷新时读取，同一客户端对同一目标至少间隔 2 分钟，不为此启动 Agent（R9）。Claude、pi 没有对应的官方接口，不提供总用量。
 - Codex `account/rateLimitResetCredit/consume`、`account/sendAddCreditsNudgeEmail` 等有副作用的账户方法：只能由用户显式点击触发，带确认框，禁止自动调用。
 - Codex 自动读取须满足界面可见，并且该目标有运行中的轮次或后台任务，或距上述活动结束不足 15 分钟。同一客户端对同一目标的自动查询默认至少间隔 30 分钟，可选 5 分钟至 6 小时的档位。手动刷新可在空闲时发起，最短间隔 2 分钟。连接、切换目标和历史回放不延长活动时间。兑换重置卡后、恢复操作时确认已重置的额度可即时读取。实施与验收见 [T44](tasks/T44-idle-quota.md)。

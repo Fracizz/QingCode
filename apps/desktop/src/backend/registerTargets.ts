@@ -10,6 +10,7 @@ import {
 import { backendConfig } from './config'
 import { normalizeProjectPath, readProjects } from './projectStore'
 import { registerPluginMethods } from './registerPlugins'
+import { registerUsageReportMethods } from './registerUsageReports'
 import { redactToken } from './remoteCommands'
 import { RouterError, type BackendRouter } from './router'
 import { loadSecret } from './secretStore'
@@ -73,6 +74,7 @@ export function registerTargetMethods(router: BackendRouter): void {
   })
   const connecting = new Map<string, symbol>()
   registerPluginMethods(router, manager, backendConfig.userData)
+  registerUsageReportMethods(router, backendConfig.userData, (id, agent, configDir) => manager.readCcusage(id, agent, configDir))
 
   router.register('targets.list', async () => {
     const targets = await readTargets(backendConfig.userData)

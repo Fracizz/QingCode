@@ -71,6 +71,7 @@
 | 会话累计用量 | ◐ | ✓ | ✓ | pi 从 `get_session_stats` 展示输入、输出、缓存及估算费用。账户额度另计 |
 | 上下文占用 | ◐ | ✓ | ✓ | Claude 为估算；pi 用 `get_session_stats` 补读，每会话至少间隔 2 分钟 |
 | 账号额度 | ◐ | ✓ | — | Claude 支持 SDK 事件、CLI 状态栏与按需 `/usage`；Codex 用 app-server；pi 只提供会话用量。节流及旧版兼容见 [T44](tasks/T44-idle-quota.md) |
+| 目标机历史用量报表 | ✓ | ✓ | ✓ | 优先读取已连接目标上的 ccusage，手动导入逐日 JSON 作为降级。报表数据范围由目标机历史决定。见 [T42](tasks/T42-offline-tool-plugins.md#ccusage-逐日报表) |
 
 表中结论来自代码与单测，没有逐项实机验证。
 

@@ -1,3 +1,6 @@
+import type { AgentKind } from './messages'
+import type { CcusageReport } from './usageReports'
+
 export const RG_PLUGIN_PLATFORMS = ['win32-x64', 'win32-arm64', 'linux-x64', 'linux-arm64', 'darwin-x64', 'darwin-arm64'] as const
 export const MAX_RG_BINARY_BYTES = 8 * 1024 * 1024
 export type RgPluginPlatform = (typeof RG_PLUGIN_PLATFORMS)[number]
@@ -41,6 +44,7 @@ export function parseRgPluginInfo(value: unknown): RgPluginInfo | null {
 }
 
 export interface PluginMethods {
+  'plugins.ccusageRead': { params: { agent: AgentKind; configDir?: string }; result: CcusageReport | null }
   'plugins.rgStatus': { params: undefined; result: RgPluginStatus }
   'plugins.rgInstall': { params: { info: RgPluginInfo; binary: string }; result: RgPluginStatus }
   'plugins.rgRemove': { params: undefined; result: RgPluginStatus }
