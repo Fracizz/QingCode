@@ -34,7 +34,7 @@ export type SendActions = {
   send: (text: string, attachments?: UserInput[], delegate?: boolean, mode?: SendMode, options?: { keepDraft?: boolean }) => Promise<boolean>
   removeQueuedSend: (id: string) => void
   beginQueuedEdit: (id: string) => ((resume?: boolean) => void) | null
-  editQueuedSend: (id: string, text: string, availableSkills?: readonly QueuedMessageSkill[]) => Promise<boolean>
+  editQueuedSend: (id: string, text: string, availableSkills?: readonly QueuedMessageSkill[], removedImages?: readonly number[]) => Promise<boolean>
   steerQueuedSend: (id: string) => Promise<boolean>
   /** 插入：打断当前一轮后立即发送这条排队消息，其余消息继续排队。 */
   interruptQueuedSend: (id: string) => Promise<boolean>
@@ -978,13 +978,13 @@ export function createSendQueue({
       }
     },
 
-    editQueuedSend: async (id, draft, availableSkills) => {
+    editQueuedSend: async (id, draft, availableSkills, removedImages) => {
       const address = selectedSendAddress(get())
       if (!address || !editingQueue.has(id) || savingQueue.has(id)) return false
       const key = sendKey(address)
       const item = get().queuedSends[key]?.find((entry) => entry.id === id)
       if (!item || item.sending) return false
-      const { text, input: attachments } = editQueuedMessage(item.text, draft, item.attachments, availableSkills)
+      const { text, input: attachments } = editQueuedMessage(item.text, draft, item.attachments, availableSkills, removedImages)
       const edited = { ...item, text, attachments }
       const input = queuedInput(address.agent, edited)
       if ((!formatQuotedMessage(item.annotations, text).trim() && !attachments.length)

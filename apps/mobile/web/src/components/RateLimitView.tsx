@@ -53,6 +53,10 @@ function ClaudeQuotaDetails({ targetId, snapshot, available, label }: {
   const time = cached ? formatCachedQuotaTime(cached.updatedAt) : claudeQuotaReportedAt(snapshot) ?? t('暂无上报时间')
 
   useEffect(() => {
+    if (available) void refreshQuota(targetId, 'detail')
+  }, [available, refreshQuota, targetId])
+
+  useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 30_000)
     return () => clearInterval(timer)
   }, [])

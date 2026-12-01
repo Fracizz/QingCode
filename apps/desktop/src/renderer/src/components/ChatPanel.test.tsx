@@ -385,6 +385,11 @@ it.each(['主对话', '侧边对话'])('%s用原输入框编辑队列，保存�
     await act(() => { area.focus(); area.setSelectionRange(1, 3) })
     await openEdit()
     expect(area.value).toBe(`/review-docs ${body}`)
+    const thumbnail = host.querySelector<HTMLButtonElement>('button[aria-label="查看图片 image.png"]')!
+    expect(thumbnail.querySelector('img')?.getAttribute('src')).toBe(image.url)
+    expect(host.querySelector('[role="button"][aria-label="预览 image.png"][data-inline-code="[image.png]"]')).toBeTruthy()
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="移除 image.png"]')!.click())
+    expect(area.value).toBe('/review-docs 原文')
     await editText('取消这次修改')
     await press('Escape')
     expect(area.value).toBe('原来的草稿')
@@ -406,10 +411,16 @@ it.each(['主对话', '侧边对话'])('%s用原输入框编辑队列，保存�
     expect(sendSide).not.toHaveBeenCalled()
 
     await openEdit()
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="移除 image.png"]')!.click())
+    await press('Enter', { ctrlKey: true })
+    const withoutImage = '新正文\n第二行'
+    expect(queued()).toMatchObject({ text: withoutImage, input: [{ type: 'text', text: withoutImage }] })
+
+    await openEdit()
     await editText('切换会话时丢弃未保存修改')
     await act(() => useCodex.setState({ currentThreadId: 'another-chat' }))
     expect(host.querySelector('[aria-label="排队消息正文"]')).toBeNull()
-    expect(queued().text).toBe(saved)
+    expect(queued().text).toBe(withoutImage)
     const release = useCodex.getState().holdPendingSend(chat, 1)
     expect(release).toBeTypeOf('function')
     release?.(false)

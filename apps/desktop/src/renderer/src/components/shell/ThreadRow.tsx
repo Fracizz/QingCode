@@ -334,7 +334,7 @@ export const ThreadRow = memo(function ThreadRow({
               >
                 {pinned ? <PinOff size={13} /> : <Pin size={13} />}
               </IconButton>
-              <IconButton label={t('归档')} size="sm" className="qn-archive-action" onClick={archive}>
+              <IconButton label={t('归档')} size="sm" className="hover:bg-qn-archive-active hover:text-qn-archive-text" onClick={archive}>
                 <Archive size={13} />
               </IconButton>
             </span>

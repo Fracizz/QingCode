@@ -94,19 +94,29 @@ export function createAgentSessions({
   }
 
   const attachSession = async (conn: Connection, session: AgentSession, sinceSeq: number) => {
+    const streamClosed = () => new Error(t('事件连接已断开'))
+    if (!get().eventsConnected) throw streamClosed()
+    const streamEpoch = connection().eventStreamEpoch
     const ready = session.transport.beginReplay()
     try {
-      const result = await serverRpc<unknown>(conn, {
+      const request = serverRpc<unknown>(conn, {
         targetId: session.targetId,
         method: 'codex.attach',
         params: { agent: session.agent, sinceSeq },
       })
-      if (!isRecord(result) || result.isolatedReplay !== true) session.transport.completeReplay()
-      else if (!(await ready)) throw new Error(t('事件连接已断开'))
+      // 事件流和 HTTP 回包各自抵达，任一阶段断线都要结束这次接入。
+      const result = await Promise.race([request, ready.then((completed) => {
+        if (!completed) throw streamClosed()
+        return request
+      })])
+      const isolatedReplay = isRecord(result) && result.isolatedReplay === true
+      if ((isolatedReplay && !(await ready)) || streamEpoch !== connection().eventStreamEpoch) throw streamClosed()
+      if (!isolatedReplay) session.transport.completeReplay()
       return result
     } catch (error) {
       // 下次重连仍从已应用的回放游标继续，别把暂存的实时帧推进到游标里。
       session.transport.cancelReplay(ready)
+      if (streamEpoch !== connection().eventStreamEpoch) throw streamClosed()
       throw error
     }
   }

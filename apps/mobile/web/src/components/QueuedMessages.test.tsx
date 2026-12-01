@@ -2,6 +2,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
+import { appendImageNote } from '@qn/codex-client'
 import type { QueuedSend } from '../queuedSends'
 import { useApp } from '../store'
 import { QueuedMessages } from './QueuedMessages'
@@ -20,6 +21,7 @@ it('行内只留引导、更多、移除，新会话入口在更多面板中且�
   })
   const release = vi.fn()
   const send = vi.fn().mockResolvedValue(true)
+  const save = vi.fn().mockResolvedValue(true)
   const message: QueuedSend = {
     id: 'message', text: '排队正文 /plan 继续 /review', annotations: [], delegate: false, overrides: {}, attachments: [
       { type: 'skill', name: 'review', path: '/review/SKILL.md' },
@@ -29,6 +31,8 @@ it('行内只留引导、更多、移除，新会话入口在更多面板中且�
   const skillOnly = { ...message, id: 'skill-only', text: '' }
   const plain = { ...message, id: 'plain', text: '/compact', attachments: [] }
   const compact = { ...plain, id: 'compact', compact: true }
+  const image = { type: 'image', url: 'data:image/png;base64,AA==' } as const
+  const imageMessage = { ...plain, id: 'with-image', text: appendImageNote('看 [shot.png]', ['shot.png']), attachments: [image] }
   const key = (agent: string) => JSON.stringify(['desktop', 'local', agent, 'thread'])
   const button = (text: string) => [...host.querySelectorAll('button')].find((item) =>
     (item.getAttribute('aria-label') ?? item.textContent) === text)!
@@ -36,8 +40,8 @@ it('行内只留引导、更多、移除，新会话入口在更多面板中且�
     await act(() => {
       useApp.setState({
         activeId: 'desktop', selectedTargetId: 'local', selectedAgent: 'codex', selectedThreadId: 'thread',
-        eventsConnected: true, queuedSends: { [key('codex')]: [message, skillOnly, compact, plain], [key('claude')]: [message] },
-        beginQueuedEdit: () => release, sendQueuedInNewThread: send,
+        eventsConnected: true, queuedSends: { [key('codex')]: [message, skillOnly, compact, plain, imageMessage], [key('claude')]: [message] },
+        beginQueuedEdit: () => release, editQueuedSend: save, sendQueuedInNewThread: send,
       })
       root.render(<QueuedMessages running canSteer />)
     })
@@ -93,6 +97,20 @@ it('行内只留引导、更多、移除，新会话入口在更多面板中且�
     expect(host.querySelector('textarea')?.value).toBe('/review /plan')
     expect(button('保存').disabled).toBe(true)
     await act(() => button('取消').click())
+
+    const imageMenu = [...host.querySelectorAll<HTMLButtonElement>('button[aria-label="更多操作"]')].at(-1)!
+    await act(() => imageMenu.click())
+    await act(() => button('重新编辑').click())
+    expect(host.querySelector('img[alt="shot.png"]')?.getAttribute('src')).toBe(image.url)
+    const reference = host.querySelector<HTMLElement>('[role="button"][data-inline-code="[shot.png]"]')!
+    await act(() => reference.click())
+    expect(host.querySelectorAll('dialog[open]')).toHaveLength(2)
+    const viewer = [...host.querySelectorAll('dialog[open]')].at(-1)!
+    await act(() => viewer.querySelector<HTMLButtonElement>('button[aria-label="关闭"]')!.click())
+    await act(() => button('移除 shot.png').click())
+    expect(host.querySelector('textarea')?.value).toBe('看')
+    await act(() => button('保存').click())
+    expect(save).toHaveBeenCalledExactlyOnceWith('with-image', '看', undefined, [0])
   } finally {
     await act(() => root.unmount())
     for (const name of ['showModal', 'close']) {

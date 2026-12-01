@@ -4,6 +4,8 @@
 >
 > **English** · [简体中文](./帮助文档.md)
 
+On desktop, click the question mark next to Settings at the bottom of the left sidebar to open this guide offline.
+
 ## Contents
 
 - [Quick start](#quick-start)
@@ -83,7 +85,7 @@ Use **Add direct target** to connect straight to the remote server's TLS port, s
 
 ### Sending while running
 
-While the agent is running, a new message **steers** the current turn by default. You can **queue** it to send after the turn ends, or **interrupt and send** right away. Queued messages can be edited and survive restarts. The stop button interrupts the current turn. After an interruption, send "continue" in the same session to resume.
+While the agent is running, new messages are **queued** by default and sent after the current turn ends. You can also **steer** the current turn or **interrupt and send** right away. Queued messages can be edited and survive restarts. The stop button interrupts the current turn. After an interruption, send "continue" in the same session to resume.
 
 ### Approvals and access modes
 

@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { encodeFrame, MAX_FRAME_BYTES, type ServerMessage } from '@qn/protocol'
+import { encodeFrame, MAX_FRAME_BYTES, PROMPT_SUGGESTION_METHOD, type ServerMessage } from '@qn/protocol'
 import { describe, expect, it, vi } from 'vitest'
 import { CodexHost, describeCodexExit } from './codexHost'
 import { agentConfigEnv, parseAgentConfigDir } from './agentHost'
@@ -7,10 +7,38 @@ import { agentConfigEnv, parseAgentConfigDir } from './agentHost'
 const fakeCodex = JSON.stringify([process.execPath, '-e', `
   const readline = require('node:readline');
   const send = (message) => process.stdout.write(JSON.stringify(message) + '\\n');
+  const samples = [];
+  const cancellations = [];
+  let held;
   readline.createInterface({ input: process.stdin }).on('line', (line) => {
     const { id, method, params } = JSON.parse(line);
     if (!id) return;
-    if (method === 'initialize') return send({ id, result: { fakeHome: process.env.CODEX_HOME } });
+    if (method === 'initialize') return send({ id, result: {
+      fakeHome: process.env.CODEX_HOME,
+      ...(params.capabilities ? { capabilities: params.capabilities, userAgent: 'qingcode-next/0.172.0' } : {}),
+    } });
+    if (method === 'turn/start' && params.testTurnId) {
+      const threadId = params.threadId;
+      const turn = { id: params.testTurnId, status: 'inProgress' };
+      const completed = { method: 'turn/completed', params: { threadId, turn: { ...turn, status: params.testOutcome || 'completed' } } };
+      send({ method: 'turn/started', params: { threadId, turn } });
+      if (params.testEarly) send(completed);
+      send({ id, result: { turn } });
+      if (!params.testEarly) send(completed);
+      return;
+    }
+    if (method === 'thread/sample') {
+      samples.push(params);
+      const reply = { id, result: { sourceTurnId: params.expectedTurnId, text: JSON.stringify({ suggestion: '继续跑测试' }) } };
+      if (params.expectedTurnId === 'stale') { held = reply; return; }
+      return send(reply);
+    }
+    if (method === 'thread/sample/cancel') {
+      cancellations.push(params.requestId);
+      if (held) { send(held); held = undefined; }
+      return send({ id, result: {} });
+    }
+    if (method === 'test/sampleState') return send({ id, result: { samples, cancellations } });
     if (method === 'account/read' && params.refreshToken === false) return send({ id, result: {
       account: { type: 'chatgpt', email: 'local@example.test' }, requiresOpenaiAuth: true,
     } });
@@ -45,6 +73,64 @@ const fakeCodex = JSON.stringify([process.execPath, '-e', `
     send({ id, result: params });
   });
 `])
+
+it('按已完成的用户轮次走官方采样，建议可从分页历史恢复，迟到的采样被取消', async () => {
+  const { host, request, broadcasts } = harness()
+  const suggestions = () => broadcasts.filter((message) => message.method === PROMPT_SUGGESTION_METHOD)
+  const turn = (turnId: string, fields?: Record<string, unknown>) => request(turnId, 'turn/start', {
+    threadId: 'thread', clientUserMessageId: turnId, testTurnId: turnId, ...fields,
+  })
+  try {
+    const opened = await host.open({ codexPath: fakeCodex, codexPromptSuggestions: true })
+    expect(opened.initialize).toMatchObject({ capabilities: { experimentalApi: true } })
+    expect(host.promptSuggestionsAvailable).toBe(true)
+    await turn('early', { testEarly: true })
+    await vi.waitFor(() => expect(suggestions()).toEqual([{
+      method: PROMPT_SUGGESTION_METHOD, params: { threadId: 'thread', turnId: 'early', suggestion: '继续跑测试' },
+    }]))
+    await turn('timed')
+    await vi.waitFor(() => expect(suggestions().at(-1)?.params).toMatchObject({ turnId: 'timed' }))
+    const page = { threadId: 'thread', measure: true }
+    const withSuggestion = { data: [expect.objectContaining({ id: 'timed', promptSuggestion: '继续跑测试' })] }
+    await expect(host.requestManaged('thread/turns/list', page)).resolves.toMatchObject(withSuggestion)
+    await expect(request('history', 'thread/turns/list', page)).resolves.toMatchObject({ result: withSuggestion })
+
+    await turn('stale')
+    expect(await request('poll-sample', 'test/sampleState')).toMatchObject({
+      result: { samples: expect.arrayContaining([expect.objectContaining({ expectedTurnId: 'stale' })]) },
+    })
+    await turn('next')
+    await vi.waitFor(() => expect(suggestions().at(-1)?.params).toMatchObject({ turnId: 'next' }))
+    expect(suggestions().map((message) => message.params)).not.toContainEqual(expect.objectContaining({ turnId: 'stale' }))
+    await turn('failed', { testOutcome: 'failed' })
+    await turn('scheduled', { clientUserMessageId: undefined })
+    const sample = (turnId: string) => expect.objectContaining({
+      threadId: 'thread', expectedTurnId: turnId, disableMcp: true, interruptOnCancel: true,
+    })
+    expect(await request('samples', 'test/sampleState')).toMatchObject({
+      result: { samples: ['early', 'timed', 'stale', 'next'].map(sample), cancellations: [expect.any(String)] },
+    })
+  } finally {
+    host.shutdown()
+  }
+})
+
+it.each([undefined, '0.171.0'])('默认关闭或 CLI 版本 %s 太旧时不采样', async (oldVersion) => {
+  const { host, request, broadcasts } = harness()
+  try {
+    const opened = await host.open({
+      codexPath: oldVersion ? fakeCodex.replace('0.172.0', oldVersion) : fakeCodex,
+      codexPromptSuggestions: !!oldVersion,
+    })
+    if (!oldVersion) expect(opened.initialize).not.toHaveProperty('capabilities')
+    expect(host.promptSuggestionsAvailable).toBe(false)
+    await request('ordinary', 'turn/start', { threadId: 'thread', clientUserMessageId: 'u', testTurnId: 'turn' })
+    expect(await request('samples', 'test/sampleState')).toMatchObject({ result: { samples: [] } })
+    expect(broadcasts.some((message) => message.method === PROMPT_SUGGESTION_METHOD)).toBe(false)
+  } finally {
+    host.shutdown()
+  }
+})
 
 function harness() {
   const messages: ServerMessage[] = []

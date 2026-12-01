@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { checkRpcWhitelist } from './gatewayPolicy'
+import { checkRpcWhitelist, forwardRpcParams } from './gatewayPolicy'
 
 it('手机对话目标与代码评审只转给 Codex，目标写入需声明用户来源', () => {
   const check = (agent: string, method: string, params?: object) =>
@@ -12,4 +12,17 @@ it('手机对话目标与代码评审只转给 Codex，目标写入需声明用�
   expect(check('pi', 'review/start', { threadId: 't', target: { type: 'uncommittedChanges' } }).ok).toBe(false)
   expect(check('codex', 'review/start', { threadId: 't', target: { type: 'baseBranch', branch: 'main' } }).ok).toBe(true)
   expect(check('codex', 'review/start', { threadId: 't', target: { type: 'baseBranch', branch: 'main', cwd: '/elsewhere' } }).ok).toBe(false)
+})
+
+it('手机 Claude 额度读取只转发缓存或详情模式', () => {
+  const request = (agent: string, params: unknown) => ({
+    targetId: 'local', agent, msg: { id: 'q', method: 'qingcode/claude/quota/read', params },
+  })
+  const source = request('claude', { mode: 'detail', configDir: '/somewhere' })
+  expect(checkRpcWhitelist('codex.send', source).ok).toBe(true)
+  expect(forwardRpcParams({ params: source }, 'codex.send')).toEqual(request('claude', { mode: 'detail' }))
+  expect(checkRpcWhitelist('codex.send', request('claude', { mode: 'cache' })).ok).toBe(true)
+  expect(checkRpcWhitelist('codex.send', request('claude', { mode: 'manual' })).ok).toBe(false)
+  expect(checkRpcWhitelist('codex.send', request('codex', { mode: 'cache' })).ok).toBe(false)
+  expect(checkRpcWhitelist('codex.send', request('pi', { mode: 'cache' })).ok).toBe(false)
 })

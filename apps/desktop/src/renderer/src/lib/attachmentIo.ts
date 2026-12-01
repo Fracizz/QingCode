@@ -15,7 +15,7 @@ function readAsDataUrl(blob: Blob): Promise<string> {
 }
 
 /** data URL 的实际字节数（base64 部分 × 3/4）。 */
-function dataUrlBytes(dataUrl: string): number {
+export function dataUrlBytes(dataUrl: string): number {
   const comma = dataUrl.indexOf(',')
   return Math.floor(((dataUrl.length - comma - 1) * 3) / 4)
 }

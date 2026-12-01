@@ -33,7 +33,7 @@
 
 ## Quick start
 
-1. Download and install the Windows build from the [release page](https://github.com/Fracizz/QingCode/releases). See [Get the app](#get-the-app) for the files.
+1. Download the build for your computer from the [release page](https://github.com/Fracizz/QingCode/releases). See [Get the app](#get-the-app) for the files.
 2. Install and authenticate the official agent on the target machine. For Codex, run `codex login`. For Claude, run `/login` inside the official `claude` program. For pi, configure a provider in the official program.
 3. Open QingCode Next. The local target is available by default. Add remote machines from the sidebar or **Settings → Connections**.
 4. Click **Add project (+)** next to Workspaces in the sidebar and pick a host and project directory. Confirm whether to trust the project the first time you open it.
@@ -61,7 +61,7 @@ Both screenshots show a demo conversation. The mobile screenshot was captured in
 | Feature | Details |
 |---|---|
 | Multi-agent sessions | Create, resume, page through history, rename, archive, fork, and edit and resend. Set a default agent for new sessions per target |
-| Sending while running | Messages sent during a run steer the current turn by default. You can queue them or interrupt and send instead. Queued messages can be edited and survive restarts |
+| Sending while running | Messages sent during a run are queued by default. You can also steer the current turn or interrupt and send. Queued messages can be edited and survive restarts |
 | Approvals and access | Three levels: Ask for approval, Approve for me, and Full access. Agent questions and MCP requests appear as cards for you to handle |
 | Models and usage | Model and reasoning effort options follow the agent and target. Shows context usage, account quota, and a tool-call summary, with manual compaction |
 | Remote targets | SSH supports passwords, key files, and ssh-agent. The first connection confirms the host fingerprint, then the remote server is deployed and started automatically. TLS direct connections pin the certificate fingerprint and authorize each client separately |
@@ -81,20 +81,25 @@ Download a release whose tag starts with `next-v` from [GitHub Releases](https:/
 | Platform | File |
 |---|---|
 | Windows x64 | `QingCode-Next-<version>-x64.exe` (NSIS installer) |
-| Android 8.0+ | `QingCode-Next-<version>-android.apk`, which works with a running Windows desktop app |
+| Android 8.0+ | `QingCode-Next-<version>-android.apk`, which works with a running desktop app |
+| Linux x64 | `QingCode-Next-<version>-linux-x64.tar.gz`, extract and run `qingcode` |
+| macOS Apple Silicon | `QingCode-Next-<version>-macos-arm64.dmg` |
+| macOS Intel | `QingCode-Next-<version>-macos-x64.dmg` |
 | Checksums | `SHA256SUMS-<version>.txt` |
 
-- Betas are published as prereleases. Once installed, the app checks for updates on every cold launch, and you can check manually from About. See [In-app updates](#in-app-updates).
+- Betas are published as prereleases. [In-app updates](#in-app-updates) are available on Windows and Android. Download updates for Linux and macOS from the release page.
 - The Android app is distributed through Releases only. Updates install over the existing app with the same release signature.
+- On Ubuntu systems that restrict unprivileged user namespaces, configure an AppArmor profile for the `qingcode` executable. See the [Ubuntu release notes](https://github.com/ubuntu/ubuntu-release-notes/blob/main/docs/24.04/index.md#unprivileged-user-namespace-restrictions).
+- The macOS packages are ad-hoc signed. Gatekeeper may block the first launch.
 
 ## Requirements
 
-- Desktop: Windows x64.
+- Desktop: Windows x64, Linux x64, or macOS on Apple Silicon or Intel.
 - Targets: the local machine, or a Linux or Windows host reachable over SSH. If the remote host lacks Node 18 or later and the installer bundles Node for that platform, the bundled Node is pushed and used automatically.
 - Install the official `codex`, `claude`, or `pi` program on the target machine. Sign in or configure a provider in the official program.
 - Mobile: Android 8.0 or later, with network access to the running computer over LAN, Tailscale, or port forwarding.
 
-For step-by-step usage, shortcuts, and FAQs, see the [User guide](./HELP.md).
+On desktop, click the question mark next to Settings at the bottom of the left sidebar to read the guide offline. The same instructions, shortcuts, and FAQs are available in the [User guide](./HELP.md).
 
 ## Migrating from the old version
 
@@ -135,11 +140,15 @@ The base version comes from `apps/desktop/package.json`, with a minimum of 0.0.3
 cmd /d /c 'set QINGCODE_PACKAGE_BASE_VERSION=0.0.4&& pnpm package --publish never'
 ```
 
-The GitHub publish configuration reads the current worktree's `origin`. Betas are published as prereleases with tags starting with `next-v`.
+### GitHub releases
+
+Pushing a `next-vX.Y.Z` or `next-vX.Y.Z-beta.N` tag starts the [release workflow](.github/workflows/qingcode-next-release.yml). It builds all listed packages from the tagged commit, generates a shared SHA-256 manifest, and uploads them to the same GitHub Release. Betas are marked as prereleases. Add bilingual release notes in `docs/release-notes/<tag>.md`.
+
+Android uses the existing release key. Set `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, and `ANDROID_KEY_ALIAS` in GitHub Actions secrets. Set `ANDROID_KEY_PASSWORD` if the key has a separate password.
 
 ### In-app updates
 
-Windows and Android check GitHub for Next releases on every cold launch. Users can also check manually from About. Set `QINGCODE_GITEE_RELEASE_REPOSITORY` to the official Gitee `owner/repo` before building both apps to enable the mirror. Publish the same `next-v<version>` tag on both providers with `QingCode-Next-<version>-x64.exe`, `QingCode-Next-<version>-android.apk`, and `SHA256SUMS-<version>.txt`. Windows also accepts the SHA-256 digest supplied by GitHub. Use `## 中文` and `## English` headings in the release body. The update dialog opens in the app’s language and lets users switch when both translations are available.
+Windows and Android check GitHub for Next releases on every cold launch. Users can also check manually from About. To enable a Gitee mirror, sync the packages and checksum manifest under the same `next-v<version>` tag and set the GitHub Actions repository variable `QINGCODE_GITEE_RELEASE_REPOSITORY` to the mirror’s `owner/repo`. Windows also accepts the SHA-256 digest supplied by GitHub. Use `## 中文` and `## English` headings in the release body. The update dialog opens in the app’s language and lets users switch when both translations are available.
 
 Stable builds offer stable updates. Beta builds can receive newer beta or stable releases. After the download is verified, users can select Install and restart on Windows to upgrade with NSIS. Android opens the system installation prompt.
 

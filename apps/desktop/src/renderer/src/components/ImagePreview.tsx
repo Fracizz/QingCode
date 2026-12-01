@@ -59,6 +59,8 @@ function ImagePreviewDialog({ images, index, copyable, onClose, onStep }: {
   useLayoutEffect(() => {
     const dialog = dialogRef.current!
     dialog.showModal()
+    // 预览打开时先聚焦弹窗本身，按 Tab 再进入工具按钮。
+    dialog.focus({ preventScroll: true })
     return () => { if (dialog.open) dialog.close() }
   }, [])
   useLayoutEffect(() => {

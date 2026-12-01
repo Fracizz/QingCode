@@ -191,7 +191,7 @@
   background: var(--qn-press);
 }
 
-.qn-project-filter-option:focus-visible {
+:where(:root:not([data-qn-pointer-focus])) .qn-project-filter-option:focus-visible {
   outline: 2px solid var(--color-qn-outline-hover);
   outline-offset: -2px;
 }

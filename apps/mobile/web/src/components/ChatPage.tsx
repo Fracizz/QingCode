@@ -1,5 +1,5 @@
-import { ArrowDown, Bot, ChevronDown, Copy, Ellipsis, FileText, ListChecks, MessageCirclePlus, Plug, Target } from 'lucide-react'
-import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, branchPoint, canReviseMessage, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, interruptTurnIdOf, latestStoppedEntryKey, mergeSlashCommands, readConversationMarkdown, readConversationStoragePath, resolveAccessMode, sessionAccessOptions, sessionStatusLabels, threadDisplayStatus, turnOpeningMessages, turnSteerBlock, withoutContinuePrompts, type ChatCommandId, type ItemView, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
+import { ArrowDown, Bot, ChevronDown, CircleHelp, Copy, Ellipsis, FileText, ListChecks, MessageCirclePlus, Plug, Target } from 'lucide-react'
+import { AGENT_CAPABILITIES, agentCapabilityGuidance, availablePromptSuggestion, backgroundWorkLabel, branchPoint, canReviseMessage, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, interruptTurnIdOf, latestStoppedEntryKey, mergeSlashCommands, readConversationMarkdown, readConversationStoragePath, resolveAccessMode, sessionAccessOptions, sessionStatusLabels, threadDisplayStatus, turnOpeningMessages, turnSteerBlock, withoutContinuePrompts, type ChatCommandId, type ItemView, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { agentLabel, agentPlaceholder, sessionKey } from '../agents'
@@ -75,7 +75,7 @@ export function ChatPage() {
   )
 }
 
-function ChatComposer(props: Omit<ComponentProps<typeof Composer>, 'text' | 'images' | 'annotations'>) {
+function ChatComposer(props: Omit<Extract<ComponentProps<typeof Composer>, { queuedEdit?: undefined }>, 'text' | 'images' | 'annotations'>) {
   const text = useApp((state) => state.draftText)
   const images = useApp((state) => state.draftImages)
   const annotations = useApp((state) => state.annotations)
@@ -145,6 +145,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const [dockSheet, setDockSheet] = useState<{ key: string; sheet: DockSheet } | null>(null)
   const [conversationMenu, setConversationMenu] = useState<string | null>(null)
   const [mcpDialog, setMcpDialog] = useState<string | null>(null)
+  const [capabilitiesDialog, setCapabilitiesDialog] = useState<string | null>(null)
   const [copyProgress, setCopyProgress] = useState<number | null>(null)
   const copying = copyProgress !== null
   useEffect(() => () => { if (copyProgress !== null) dismissToast(copyProgress) }, [chatKey, copyProgress])
@@ -349,6 +350,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   // 状态胶囊折叠时，也可直接从顶栏“⋯”菜单查看子代理与任务清单。
   const dockActions: ProjectToolAction[] = [
     ...copyActions,
+    { icon: CircleHelp, label: t('Agent 能力'), onClick: () => setCapabilitiesDialog(chatKey) },
     ...(selectedThreadId && AGENT_CAPABILITIES[selectedAgent].threadGoals
       ? [{ icon: Target, label: t('对话目标'), onClick: () => runCommand('goal') }] : []),
     ...(selectedThreadId && AGENT_CAPABILITIES[selectedAgent].nativeReview
@@ -522,6 +524,23 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
       {mcpDialog === chatKey && selectedThreadId && (
         <McpStatusDialog key={chatKey} agent={selectedAgent} threadId={selectedThreadId}
           rpc={eventsConnected && session?.opened && !session.linkInterrupted ? session.rpc : undefined} onClose={() => setMcpDialog(null)} />
+      )}
+      {capabilitiesDialog === chatKey && (
+        <Dialog key={chatKey} title={t('{agent} 能力', { agent: agentLabel(selectedAgent) })} onClose={() => setCapabilitiesDialog(null)}>
+          <dl className="space-y-4 text-sm">
+            {agentCapabilityGuidance(selectedAgent).map(({ label, detail, command, link }) => (
+              <div key={label}>
+                <dt className="font-medium text-qn-text">{label}</dt>
+                <dd className="space-y-1 text-qn-muted">
+                  <p>{detail}</p>
+                  {command && <code className="block wrap-anywhere text-qn-text">{command}</code>}
+                  {link && <a className="inline-block cursor-default py-1.5 text-qn-text underline"
+                    href={link.href} target="_blank" rel="noreferrer">{link.label}</a>}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </Dialog>
       )}
       {!project && conversationMenu === chatKey && (
         <Dialog title={t('对话操作')} onClose={() => setConversationMenu(null)}>

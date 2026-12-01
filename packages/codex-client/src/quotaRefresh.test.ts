@@ -1,5 +1,7 @@
-import { describe, expect, it } from 'vitest'
-import { QUOTA_IDLE_MS, QuotaRefreshPolicy, readQuotaActivity } from './quotaRefresh'
+import { describe, expect, it, vi } from 'vitest'
+import { QUOTA_IDLE_MS, QuotaRefreshPolicy, readQuotaActivity, requestClaudeRateLimits } from './quotaRefresh'
+import { pickClaudeSnapshot } from './rateLimits'
+import { CodexRpcError } from './rpc'
 
 describe('自动读取额度', () => {
   it('只在支持额度的 Agent 活跃且界面可见时自动读取', () => {
@@ -45,5 +47,43 @@ describe('自动读取额度', () => {
     policy.observe(key, { agent: 'codex', active: false, idleForMs: null, attached: true }, now)
     expect(policy.observeLegacyTurn(key, completion(now / 1000), now)).toBe(false)
     expect(policy.allows(key, 'codex', 'automatic', true, now)).toBe(false)
+  })
+
+  it('Claude 详情可在空闲时补读，和缓存读取分别节流', () => {
+    const policy = new QuotaRefreshPolicy()
+    const key = 'local:claude'
+    const now = 2_000_000
+    expect(policy.begin(key, 'claude', 'detail', false, now)).toBe(false)
+    expect(policy.begin(key, 'claude', 'detail', true, now)).toBe(true)
+    policy.observe(key, { agent: 'claude', active: true, idleForMs: null, attached: true }, now)
+    expect(policy.begin(key, 'claude', 'automatic', true, now)).toBe(true)
+    expect(policy.begin(key, 'claude', 'detail', true, now + 119_999)).toBe(false)
+    expect(policy.begin(key, 'claude', 'detail', true, now + 120_000)).toBe(true)
+  })
+
+  it.each([
+    new CodexRpcError('Method not found', -32601),
+    new CodexRpcError('Unsupported gateway method', -32000, { code: 'forbidden' }),
+  ])('兼容旧 daemon 或手机网关，缺读数的详情沿用旧刷新方法', async (unsupported) => {
+    const request = vi.fn()
+    const rpc = { request }
+    const reading = { rateLimits: { primary: { usedPercent: 23, resetsAt: Date.now() / 1000 + 60 } } }
+    request.mockRejectedValueOnce(unsupported)
+    await expect(requestClaudeRateLimits(rpc, 'automatic', undefined)).resolves.toBeUndefined()
+    expect(request).toHaveBeenCalledExactlyOnceWith('qingcode/claude/quota/read', { mode: 'cache' })
+
+    request.mockRejectedValueOnce(unsupported)
+    await expect(requestClaudeRateLimits(rpc, 'detail', pickClaudeSnapshot(reading))).resolves.toBeUndefined()
+    expect(request).toHaveBeenCalledTimes(2)
+
+    request.mockRejectedValueOnce(unsupported).mockResolvedValueOnce(reading)
+    await expect(requestClaudeRateLimits(rpc, 'detail', undefined)).resolves.toEqual(reading)
+    expect(request.mock.calls.slice(2)).toEqual([
+      ['qingcode/claude/quota/read', { mode: 'detail' }], ['account/rateLimits/read', {}],
+    ])
+
+    request.mockResolvedValueOnce(reading)
+    await expect(requestClaudeRateLimits(rpc, 'manual', undefined)).resolves.toEqual(reading)
+    expect(request).toHaveBeenLastCalledWith('account/rateLimits/read', {})
   })
 })

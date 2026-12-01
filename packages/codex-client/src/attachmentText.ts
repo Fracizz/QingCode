@@ -1,6 +1,16 @@
 import type { ItemView } from './conversationState'
 import { basename } from './fileLocations'
-import { appendImageNote, type splitUserText } from './userText'
+import type { splitUserText } from './userText'
+
+// i18n-ignore: 写进发给模型的正文，也用于解析历史消息
+export const IMAGE_NOTE = '附图编号（按本条消息中图片的先后顺序）：'
+
+/** 图片随消息单独发送，编号让模型能按文件名引用原图。 */
+export function appendImageNote(text: string, imageNames: readonly string[]): string {
+  if (!imageNames.some((name) => text.includes(`[${name}]`))) return text
+  const lines = imageNames.map((name, index) => `${index + 1}. [${name}]`).join('\n')
+  return `${text}\n\n${IMAGE_NOTE}\n${lines}`
+}
 
 /** 从结构化附件和旧版正文说明中恢复文件路径及显示名。 */
 export function userFileReferences(

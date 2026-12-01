@@ -1,9 +1,11 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Archive, ArrowUpDown, Bell, ChevronsDownUp, ChevronsUpDown, Clock, Ellipsis, FolderCog, Funnel, List, ListTree, Network, Plus, Search, Settings, Smartphone, SquarePen, Upload } from 'lucide-react'
+import { Archive, ArrowUpDown, Bell, ChevronsDownUp, ChevronsUpDown, CircleQuestionMark, Clock, Ellipsis, FolderCog, Funnel, List, ListTree, Network, Plus, Search, Settings, Smartphone, SquarePen, Upload } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import { isActiveThread, t, threadDisplayStatus } from '@qn/codex-client'
 import type { Project } from '../../../../shared/backendApi'
+import { HelpDialog } from '../../features/help/HelpDialog'
 import { Segmented } from '../../features/settings/fields'
+import { checkForAppUpdates } from '../../features/updates/AppUpdateDialog'
 import { sessionKey } from '../../lib/agents'
 import { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from '../../lib/layout'
 import { projectRecency } from '../../lib/projectRecency'
@@ -17,7 +19,7 @@ import { useUi } from '../../store/ui'
 import { LegacyBanner } from '../LegacyImport'
 import { ResizeHandle } from '../ResizeHandle'
 import { SearchField } from '../SearchField'
-import { Menu, MenuContent, MenuItem, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger } from '../primitives'
+import { Menu, MenuContent, MenuItem, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger, Tip } from '../primitives'
 import { targetDisplayName } from '../targetName'
 import { ErrorNote, IconButton } from '../ui'
 import { ArchivedThreadsDialog } from './ArchivedThreadsDialog'
@@ -31,6 +33,7 @@ const LAYOUT_KEY = 'qn-sidebar-workspace-layout'
 const SORT_KEY = 'qn-sidebar-project-sort'
 type ProjectSort = 'manual' | 'recent'
 const workspaceButtonClass = 'h-7 w-7'
+const versionClass = 'ml-auto max-w-full truncate px-1 font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-list-detail-font-size)]'
 const expandedWorkspaceButtonCount = 6
 function readLayout(): WorkspaceLayout {
   try {
@@ -188,6 +191,8 @@ export function Sidebar({
   const startDraft = useCodex((s) => s.startDraft)
   const isDraft = useCodex((s) => s.currentThreadId === null)
   const [version, setVersion] = useState('')
+  const [helpOpen, setHelpOpen] = useState(false)
+  const helpButton = useRef<HTMLButtonElement>(null)
   const [archiveOpen, setArchiveOpen] = useState(false)
   const [managerOpen, setManagerOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
@@ -279,6 +284,10 @@ export function Sidebar({
   useEffect(() => {
     void window.qn?.version().then(setVersion).catch(() => undefined)
   }, [])
+
+  const versionLabel = `v${version}`
+  const checkUpdateLabel = t('检查更新')
+  const canCheckUpdates = window.qn?.platform === 'win32' && window.qn.updates
 
   return (
     <aside
@@ -508,13 +517,27 @@ export function Sidebar({
           <IconButton label={t('设置')} size="sm" onClick={onSettings}>
             <Settings size={14} aria-hidden />
           </IconButton>
+          <IconButton ref={helpButton} label={t('帮助文档')} size="sm" aria-haspopup="dialog" onClick={() => setHelpOpen(true)}>
+            <CircleQuestionMark size={14} aria-hidden />
+          </IconButton>
         </div>
-        {version && (
-          <span className="ml-auto max-w-full truncate px-1 font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-list-detail-font-size)] text-qn-dim" data-qn-tip={`v${version}`}>
-            v{version}
-          </span>
-        )}
+        {version && (canCheckUpdates ? (
+          <Tip label={checkUpdateLabel} align="end">
+            <button
+              type="button"
+              className={`${versionClass} qn-press min-h-6 rounded-md text-qn-muted hover:bg-qn-hover hover:text-qn-text`}
+              aria-label={`${versionLabel} · ${checkUpdateLabel}`}
+              aria-haspopup="dialog"
+              onClick={checkForAppUpdates}
+            >
+              {versionLabel}
+            </button>
+          </Tip>
+        ) : (
+          <span className={`${versionClass} text-qn-dim`} data-qn-tip={versionLabel}>{versionLabel}</span>
+        ))}
       </div>
+      {helpOpen && <HelpDialog trigger={helpButton} onClose={() => setHelpOpen(false)} />}
 
       <ResizeHandle
         orientation="vertical"

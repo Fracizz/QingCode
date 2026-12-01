@@ -429,7 +429,7 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
           useTargets.setState({ notice: t('已添加到对话草稿') })
         } : undefined}
         shortcuts={editing ? undefined : { entries: shortcuts, sendBlocked: targetState !== 'ready' || !!openingThread || !!openError, queued }}
-        attach={editing ? undefined : attach}
+        attach={editing ? queueEdit.attach : attach}
         slash={editing ? undefined : {
           items: slashItems,
           loading: skillList?.loading,

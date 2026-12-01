@@ -24,6 +24,7 @@
 | R9 | 后台探测（版本、可用性、额度）时开启会话、启动 MCP、触发 hooks 或登录流程 | t3code 同条；后台无意中消耗额度/触发风控。例外：Claude 订阅额度可运行官方 CLI 本地命令 `/usage`，条件见 §4 |
 | R10 | 产品、功能、图标使用 "Claude Code"、"Codex" 作为自有名称或仿制其视觉 | 商标/品牌规则（§5） |
 | R11 | 日志、错误报告、遥测中出现 token、API key、完整 prompt 以外的凭据字段 | 已有 `redact()`，新增日志点必须走它 |
+| R12 | 代办任何 Claude 用户的认证变更，或读取其鉴权配置、接触凭据。官方 SDK 和 CLI 同样受此限制。只读状态查询按 §3.2 执行 | 用户在目标机自行管理认证，Claude Code 在运行时使用既有认证 |
 
 ## 2. 允许的接入方式（白名单）
 
@@ -31,12 +32,22 @@
 
 | Agent | 接口 | 说明 |
 |---|---|---|
-| Codex | `codex app-server`（JSON-RPC over **stdio**） | 只用 v2 稳定面；schema 来自 `codex app-server generate-ts / generate-json-schema`，固定在 `vendor/codex-protocol`，升级 codex 版本时重新生成 |
-| Claude | `@anthropic-ai/claude-agent-sdk`（固定版本），`pathToClaudeCodeExecutable` 指向目标机**用户自己安装的未修改** `claude` | 不用 SDK 自带二进制（已在构建中排除）；备选为官方 `claude -p --output-format stream-json`，不得逆向其它私有协议 |
+| Codex | `codex app-server`（JSON-RPC over **stdio**） | 使用 v2 稳定面和 §3.1 中单列的公开实验能力。稳定 schema 来自 `codex app-server generate-ts / generate-json-schema`，固定在 `vendor/codex-protocol`，升级 codex 版本时重新生成 |
+| Claude | `@anthropic-ai/claude-agent-sdk`（固定版本），`pathToClaudeCodeExecutable` 指向目标机**用户自己安装的未修改** `claude` | 使用范围见 §2.1。不用 SDK 自带二进制（已在构建中排除）。备选为官方 `claude -p --output-format stream-json`，同样遵守 §2.1 和 §3.2 |
 | pi | `pi --mode rpc`（官方 RPC 模式，JSONL over stdio；文档见 pi 包内 `docs/rpc.md`、`docs/rpc-commands.md`） | 驱动用户已安装的 pi；会话列表可只读解析其官方公开的会话格式（`docs/session-format.md`），不碰认证文件；pi 无审批机制，界面须如实标注，不得伪造审批 |
 | 其他 | ACP（Agent Client Protocol）标准实现 | 严格按规范：不做 agent-id 特判、不加厂商私有扩展 |
 
 禁止：WebSocket 等官方标注 experimental/unsupported 的传输（Codex WebSocket 传输明确 "experimental and unsupported"）；未开启前提下调用 experimental 方法。
+
+### 2.1 Claude Agent SDK 使用范围
+
+**所有 QingCode 发起的 Claude 集成操作都须使用 Anthropic 官方公开且适用于该用途的能力。** 会话、历史、工具操作、只读认证查询、额度探测及回退路径均适用。可使用当前 SDK 和目标 Claude Code 版本支持的公开 SDK 接口，或目标版本支持的官方 CLI 命令和选项。缺少对应的公开能力时，按实际支持情况提供降级或显示不可用。禁止用未公开的 SDK 成员、私有协议或解析私有存储实现功能。见 [TypeScript SDK 参考](https://code.claude.com/docs/en/agent-sdk/typescript)及 [Claude Code CLI 参考](https://code.claude.com/docs/en/cli-reference)。
+
+接入范围限于 QingCode 的项目、Claude 对话会话及其运行过程，并遵守 §3.2 的认证边界。新增能力在 PR 中注明官方文档、所需版本、触发条件和不可用时的界面行为。公开实验能力还须注明实验状态和回退方式，未满足官方启用条件时不得调用。
+
+- **对话与历史**包括启动、续接和中断会话，发送输入并读取流式事件。可用官方接口列出、读取、重命名、分支和删除对话历史。持久化按会话设置，删除按界面确认执行。
+- **会话配置与工具**包括读取可用模型、命令和技能，应用用户所选模型、推理强度和会话权限，转发工具审批及提问，展示子代理和后台任务，以及管理当前会话的 MCP 运行状态。保持 SDK 原生的审批和作用范围。文件回滚、压缩和 MCP 操作按 §4 的触发条件执行。
+- **运行数据**包括对话产生的 token 用量、上下文用量、费用估算、限额事件及 §4 允许的额度数据。官方认证状态只读查询按 §3.2 执行。
 
 **待迁移的存量实现**：Claude 撤回排队消息依赖 SDK 运行时提供、公开类型未声明的 `Query.cancelAsyncMessage`。方法缺失、返回 false、抛错或超时时退回公开的 `interrupt()` 加二次中断。后续改动不得新增对此方法的依赖，迁移以官方公开能力为准。见 [Claude 撤回实现](../packages/server/src/claude/withdraw.ts)。
 
@@ -46,13 +57,17 @@
 
 - Codex `initialize`：`clientInfo = { name: 'qingcode-next', title: 'QingCode Next', version: <应用版本> }`，**名称固定、全局唯一**，不随环境变化，不得使用官方客户端名。每条 stdio 连接只发一次 `initialize` + `initialized`，由 daemon 完成（已实现，客户端不得再发）。
 - 默认**不声明** `capabilities.experimentalApi`。确需实验接口时：单独评审、注明方法名与官方说明、在 `codex.open` 结果里暴露开关，默认关。
+- Codex 下一条提示词建议可按目标显式启用，默认关闭。在 0.172.0 及以上使用官方公开的 [`thread/sample` 和 `thread/sample/cancel`](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/app-server-protocol/src/protocol/v2/thread_sample.rs)。用户开启后随进程初始化协商 `experimentalApi`，在 `codex.open.capabilities.promptSuggestions` 回传实际可用性。采样只随用户消息完成的成功轮次触发一次，继承当前提供方并计入其额度。官方采样不执行工具调用，建议只供用户填入草稿。超时、新一轮开始或会话结束时取消，无自动重试。
 - 若面向企业分发：先联系 OpenAI 加入 known clients list（官方文档要求）。
 - Claude：不设置任何伪装请求头/User-Agent；SDK 与 CLI 自带的标识原样保留。
 
 ### 3.2 认证归属
 
 - **用户在开始对话前按官方方式为目标机上的 Agent 完成认证**。Codex 用 `codex login`，或通过 app-server 的 `account/login/start` 在官方页面完成自用登录，见 §3.3。用户在官方 `claude` 中运行 `/login`，在官方 `pi` 中完成提供方配置。
-- Claude 桥运行目标机上用户已登录的官方 CLI，由 CLI 使用已有登录状态和官方认证优先级。QingCode 界面不接收凭据，桥接层不检查 API key 或指定认证来源。见 [Claude Code 认证说明](https://code.claude.com/docs/en/authentication#authentication-precedence)。
+- Claude 登录、登出、切换账号、提供方鉴权配置和凭据维护，由用户在目标机上按官方方式操作。桥接层启动用户指定的官方 CLI，既有登录状态和认证优先级由 CLI 自己处理。用户可指定现有 `CLAUDE_CONFIG_DIR`，QingCode 仅把目录路径交给 CLI。见 [Claude Code 认证说明](https://code.claude.com/docs/en/authentication#authentication-precedence)。
+- **允许通过官方接口只读查询 Claude 认证状态**。`claude auth status --json` 用于判断是否已认证及认证方式，`query.accountInfo()` 可用于 §4 的订阅额度适用性判断。只使用必要的非敏感字段，例如登录状态、认证方式和订阅类型。丢弃邮箱、组织等无关字段，禁止缓存、转发或记录官方接口的原始输出。
+- **QingCode 各层均禁止代办 Claude 用户的认证变更**。禁止代发登录或登出命令、发起 OAuth、主动设置或切换凭据来源、刷新或撤销 token，以及读写、复制或删除鉴权配置和凭据。官方公开接口同样受此限制。
+- 界面可以提示用户在目标机的官方程序中完成认证，也可以提示会话启动或运行时已返回的认证错误。安装检测仅依赖可执行文件或 `--version`。斜杠命令入口不得提供或转发 Claude 登录、登出及其他用户鉴权操作。
 - 进程环境：原样继承用户环境即可；**不得注入**用户未配置的凭据变量（`ANTHROPIC_API_KEY`、`OPENAI_API_KEY`、`CODEX_API_KEY`、`CLAUDE_CODE_OAUTH_TOKEN`、`ANTHROPIC_BASE_URL` 等），也不得把一个目标的环境变量带到另一个目标。
 - 多账号只支持官方方式：用户自行设置 `CODEX_HOME` / `CLAUDE_CONFIG_DIR`（不要改 `HOME`，否则钥匙串路径失效）。QingCode 可以让用户为某目标指定这两个变量，但**不提供自动切换/轮换**（R6）。
 
@@ -83,11 +98,13 @@ Claude 接入面向用户本人驱动目标机上已安装并登录的官方 CLI
 - Claude 通过公开的 [`toolConfig.askUserQuestion.previewFormat`](https://code.claude.com/docs/en/agent-sdk/user-input#option-previews-typescript) 请求 Markdown 选项预览。当前会话 MCP 调用 [`reconnectMcpServer`、`toggleMcpServer`](https://code.claude.com/docs/en/agent-sdk/typescript#query) 由用户显式发起；任务归属及进度读 SDK 任务事件。
 - pi 透过官方 RPC 显示扩展通知、重试和已运行会话的 `get_session_stats` 累计读数。压缩说明通过 `compact.customInstructions` 发送。MCP 登录仍由目标机的 pi 处理。参见 [pi RPC](https://github.com/earendil-works/pi/blob/v1.6.1/packages/coding-agent/docs/rpc-commands.md)。
 
-- 额度只读官方接口：Codex `account/rateLimits/read` + `account/rateLimits/updated`。Claude 显示 SDK `rate_limit_event`、`result.total_cost_usd` 费用估算，以及官方 CLI 状态栏或 `/usage` 提供的订阅额度。
-- Claude 订阅额度可由官方 CLI 本地命令 `/usage` 读取（R9 的限定例外）。客户端读取额度时，daemon 先返回缓存，再用 Agent SDK 流式输入在后台运行一次 `/usage`。读到后经 `account/rateLimits/updated` 推送，`limitId` 为 `claude-cli-usage`。每个配置目录 60 秒内最多运行一次，超时 20 秒。这个额度探测子进程不继承 `ANTHROPIC_API_KEY`，CLI 使用自己的 claude.ai 登录。不加载用户和项目设置（`settingSources: []`）及 MCP（`strictMcpConfig`），不落盘会话，`maxTurns: 1`。`supportedCommands()` 含 `usage` 且 `accountInfo()` 为第一方订阅登录时才发送命令，否则直接关闭。只采信零轮次、`local_command` 为 `usage` 的结果，从 `usage_report.rate_limits.limits` 取 `session` 与 `weekly_all`。该结构 SDK 标注为实验性，升级时复核。实测本地命令不调用模型，不消耗额度。界面注明额度来自 CLI 订阅账号。
+- Codex 额度使用官方 `account/rateLimits/read` 与 `account/rateLimits/updated`。Claude 优先接收 SDK `rate_limit_event` 和[官方 CLI 状态栏](https://code.claude.com/docs/en/statusline)；会话费用仍取 SDK 的估算值。pi 只提供 `get_session_stats` 会话用量。
+- Claude 的自动读取只返回 daemon 缓存。用户打开额度详情且没有尚未重置的窗口或有效限额状态时，才补查一次；手动刷新可按需补查。统一用 SDK 驱动已安装的官方 CLI 执行 `/usage`，每个目标机的同一配置目录至少间隔 2 分钟，并发请求共用一次探测，超时 20 秒。返回已有读数，收到新结果后通过原通知推送。
+- `/usage` 先用 `supportedCommands()` 确认可用，再用 `accountInfo()` 返回的必要只读状态字段确认适用订阅额度。子进程不加载用户、项目设置或 MCP，不落盘会话，`maxTurns: 1`。只采信零轮次且 `local_command` 为 `usage` 的 [`usage_report`](https://code.claude.com/docs/en/agent-sdk/typescript#sdkusagereport)，取 `session` 和 `weekly_all` 两个额度窗口，经 `account/rateLimits/updated` 推送并注明来源。该字段从 SDK 0.3.273 起公开，结构仍为实验性。旧 CLI 缺命令或结构化结果时沿用事件、状态栏或缓存。
+- 额度查询沿用目标机的认证环境，由官方 CLI 决定认证优先级。见 [额度读取代码](../packages/server/src/claude/usageCli.ts)。
 - 账号总用量只读 Codex `account/usage/read`（不带 `threadId`，取 `summary` 与 `dailyUsageBuckets`）。该方法见 [Codex 0.172.0 官方 app-server 协议](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/app-server-protocol/src/protocol/common.rs#L1423-L1437)及其 `generate-ts` 稳定面生成物（`vendor/codex-protocol/ts/v2/GetAccountTokenUsage*.ts`），不需要 `experimentalApi`。截至 2026-11-27，官方 app-server README 未单列此方法（`account/rateLimits/read` 同样未单列），依据为官方生成的 schema。只在 Codex 会话已打开且用户打开额度详情或点刷新时读取，同一目标 60 秒内最多一次，不为此启动 Agent（R9）。Claude、pi 没有对应的官方接口，不提供总用量。
 - Codex `account/rateLimitResetCredit/consume`、`account/sendAddCreditsNudgeEmail` 等有副作用的账户方法：只能由用户显式点击触发，带确认框，禁止自动调用。
-- 自动读取额度和账号总用量须满足界面可见，且同一目标的该 Agent 有运行中的轮次、运行中的后台任务，或最近 10 分钟内有上述活动结束。同一客户端对同一目标和 Agent 的自动额度查询间隔至少 60 秒。daemon 在接入时同步活动状态，并在轮次和后台任务变化时更新。打开历史、切换目标和回放旧事件不延长活动时间。空闲时沿用缓存并接收推送。用户手动刷新、重置卡兑换后补读，以及用户恢复操作时确认已到重置时间的限额，可按需读取。Claude 主动读取返回目标机缓存，并按上条规则在后台运行 CLI `/usage`。pi 没有账号额度接口。禁止为"保持在线""预热"发送空 turn 或心跳 prompt。实施与验收见 [T44](tasks/T44-idle-quota.md)。
+- Codex 自动读取须满足界面可见，并且该目标有运行中的轮次或后台任务，或距上述活动结束不足 10 分钟；同一客户端对同一目标的自动读取间隔至少 60 秒。连接、切换目标和历史回放不延长活动时间。手动刷新、兑换重置卡后补读和恢复操作时确认已重置的额度可按需读取。实施与验收见 [T44](tasks/T44-idle-quota.md)。
 - 触发限额（`usage_limit` / `rateLimitReachedType` 非空 / Claude 限额错误）时：**停止**、清晰告知重置时间；禁止自动重试风暴、禁止换号续跑。重试最多 1 次且需退避（≥ 官方给出的重置/`retry-after`）。
 - 并发：同一目标同一 Agent 的并发 turn 数由用户操作产生，不做后台批量派发；任何"批量/定时自动发 prompt"功能都必须用户显式开启，并在 UI 标注会消耗其额度。注意 Anthropic："Advertised usage limits… assume ordinary, individual usage"。
 
@@ -110,15 +127,16 @@ Claude 接入面向用户本人驱动目标机上已安装并登录的官方 CLI
 - 可执行文件只做**解析**（参数 → PATH → 常见安装目录），不自动下载、不自动安装、不自动升级。升级只提示用户用其原安装方式（npm / 官方安装器 / brew 等）执行。
 - 例外：「设置 → Agent」在检测到未安装时提供用户确认后的一次性安装（`agent.install`，仅本机 IPC 与 SSH）。只运行 `npm install --global <官方包>@latest --registry=<官方源或 npmmirror 镜像>`，包名与源地址为常量（`packages/protocol/src/agentInstall.ts`），确认框展示完整命令；不改包内容、不打包分发二进制（R5）、不安装后自动登录或开会话（R2、R9）。npm 原始输出不进日志，只把裁剪后的错误行返回发起方。
 - 安装检测只检查文件是否存在或运行官方 CLI 的 `--version`。认证状态由目标机在用户打开或刷新检测入口时查询，沿用对话的运行用户、程序路径、配置目录和环境。
-- Codex 优先复用相同配置的现有 app-server，调用 [`account/read`](https://learn.chatgpt.com/docs/app-server#1-check-auth-state) 并设置 `refreshToken: false`，其余情况运行 [`codex login status`](https://learn.chatgpt.com/docs/developer-commands?surface=cli#codex-login)。Claude 2.1.268 及以上运行 [`claude auth status --json`](https://code.claude.com/docs/en/cli-reference#cli-commands)。pi 1.6.0 及以上按指定提供方运行 [`pi auth check --provider <id> --json --no-refresh --offline`](https://github.com/earendil-works/pi/blob/v1.6.1/packages/coding-agent/docs/cli.md#authentication-commands)。
+- Codex 优先复用相同配置的现有 app-server，调用 [`account/read`](https://learn.chatgpt.com/docs/app-server#1-check-auth-state) 并设置 `refreshToken: false`，其余情况运行 [`codex login status`](https://learn.chatgpt.com/docs/developer-commands?surface=cli#codex-login)。pi 1.6.0 及以上按指定提供方运行 [`pi auth check --provider <id> --json --no-refresh --offline`](https://github.com/earendil-works/pi/blob/v1.6.1/packages/coding-agent/docs/cli.md#authentication-commands)。
+- Claude 2.1.268 及以上通过官方 `claude auth status --json` 只读查询认证状态，按 §3.2 处理结果。见 [认证检测代码](../packages/server/src/workspace/agents/authStatus.ts)。
 - 认证检测不开会话、不发 prompt、不主动刷新 token。daemon 只返回状态枚举，CLI 原始输出不进日志。认证状态表示目标机上官方程序可见的配置。超时或不支持时显示「无法确认认证状态」。TLS 直连仅支持目标的默认程序和配置，自定义路径或目录须经本机 IPC 或 SSH。
 - 子进程：stdio 管道、不经 shell（Windows `.cmd` 例外需转义，已实现）；daemon 退出时结束子进程；空闲会话按 mvp 规则关闭（Claude 30 分钟 `close()`）；有运行中的后台任务（SDK `background_tasks_changed`，不含 ambient）时不算空闲，会话与 daemon 保持运行。
 - 版本固定：Agent SDK 版本、vendor schema 对应的 codex 版本写在 mvp 与本文 §8；升级时同步更新 schema 生成物与映射表并回归 e2e。
 
 ## 8. 新增或修改适配器检查清单（PR 必填）
 
-1. 使用的协议/方法及官方文档链接（§2 白名单内）。
-2. 是否触碰凭据、配置文件、私有存储？（必须为"否"）
+1. 列出主流程、探测与回退用到的协议或方法，以及各自的官方文档链接和最低支持版本。均须符合 §2 的接入范围。
+2. 是否触碰凭据、配置文件、私有存储，或代办 Claude 认证变更？（须为"否"）Claude 认证状态查询须符合 §3.2 的只读范围。
 3. `clientInfo` / 标识是否未变？是否新增 experimental 能力？
 4. 审批：新工具/新请求类型如何映射，是否可拒绝？
 5. 是否有自动发送 prompt、自动重试、自动审批？（默认必须为"否"）

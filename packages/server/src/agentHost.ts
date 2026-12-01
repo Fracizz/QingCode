@@ -30,6 +30,7 @@ export interface AgentOpenOptions {
   claudePath?: unknown
   piPath?: unknown
   codexHome?: unknown
+  codexPromptSuggestions?: boolean
   claudeConfigDir?: unknown
   requireSameConfiguration?: boolean
 }
@@ -300,7 +301,9 @@ export abstract class JsonRpcAgentHost implements AgentHost {
     if (kind === 'response') {
       const forwarded = this.ids.take(msg.id)
       if (!forwarded) return
-      const result = this.threadUsage.history(this.turnTiming.history(msg.result, forwarded.historyThreadId))
+      const result = this.decorateHistory(
+        this.threadUsage.history(this.turnTiming.history(msg.result, forwarded.historyThreadId)), forwarded.historyThreadId,
+      )
       const response = result === msg.result ? msg : { ...msg, result }
       try {
         this.hub.send(forwarded.clientId, {
@@ -339,6 +342,10 @@ export abstract class JsonRpcAgentHost implements AgentHost {
       }
     }
     this.hub.broadcastRecv(seq, msg)
+  }
+
+  protected decorateHistory(result: unknown, _threadId?: string): unknown {
+    return result
   }
 
   /** 进程/SDK 退出：未完成请求全部报错，并广播退出事件。 */

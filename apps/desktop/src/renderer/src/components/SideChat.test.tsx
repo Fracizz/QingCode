@@ -71,11 +71,11 @@ it.each([
   }
 })
 
-it('持久分支侧聊折叠工作过程，队列优先于下一条建议', async () => {
+it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程，队列优先于下一条建议', async (agent) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const initial = useCodex.getState()
-  const chat = { targetId: 'local', agent: 'claude', threadId: 'branch' } as const
+  const chat = { targetId: 'local', agent, threadId: 'branch' } as const
   const key = sessionKey(chat.targetId, chat.agent)
   const transport = new BackendCodexTransport(chat.targetId, chat.agent)
   const rpc = new CodexRpc(transport)

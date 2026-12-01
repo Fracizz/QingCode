@@ -11,6 +11,22 @@ import {
   sanitizeAppSettings,
   sanitizeSettingsPatch,
 } from './appSettings'
+import { configuredAgentOpen } from '../../shared/agentOpenConfig'
+import { injectAgentPath } from '../mobile/gatewayPolicy'
+
+it('Codex 建议默认关闭，按目标保存并由电脑向手机网关注入', () => {
+  const defaults = defaultAppSettings()
+  const updated = mergeAppSettings(defaults, { agents: { local: {
+    codex: { promptSuggestions: true }, claude: { promptSuggestions: true },
+  } } })
+  expect(configuredAgentOpen('codex', updated.agents.local!.codex!)).toEqual({ agent: 'codex', codexPromptSuggestions: true })
+  expect(updated.agents.local?.claude?.promptSuggestions).toBeUndefined()
+  const request = { targetId: 'local', method: 'codex.open', params: { agent: 'codex', codexPromptSuggestions: true } }
+  expect(injectAgentPath(request, defaults)).toEqual({ ...request, params: { agent: 'codex' } })
+  expect(injectAgentPath(request, updated)).toEqual(request)
+  const disabled = mergeAppSettings(updated, { agents: { local: { codex: { promptSuggestions: false } } } })
+  expect(injectAgentPath(request, disabled)).toEqual({ ...request, params: { agent: 'codex' } })
+})
 
 it('按目标保存预设并过滤不支持的权限或额外字段', () => {
   const preset = { id: 'review', name: ' 审查 ', agent: 'claude', model: 'sonnet', effort: 'high', accessMode: 'plan' } as const

@@ -217,7 +217,7 @@
   text-underline-offset: 2px;
   overflow-wrap: anywhere;
 }
-.qn-path-link:focus-visible { border-radius: var(--radius-sm); outline: 2px solid var(--color-qn-accent); outline-offset: 1px; }
+:where(:root:not([data-qn-pointer-focus])) .qn-path-link:focus-visible { border-radius: var(--radius-sm); outline: 2px solid var(--color-qn-accent); outline-offset: 1px; }
 
 /* 只读查看页：全屏覆盖在对话页之上，返回键先关闭它。 */
 .qn-viewer {
@@ -330,7 +330,7 @@
 }
 
 
-:where(button, input, textarea, select, a[href], summary, [tabindex]):focus-visible {
+:where(:root:not([data-qn-pointer-focus])) :where(button, input, textarea, select, a[href], summary, [tabindex]):focus-visible {
   outline: 2px solid var(--color-qn-outline-hover);
   outline-offset: 2px;
 }

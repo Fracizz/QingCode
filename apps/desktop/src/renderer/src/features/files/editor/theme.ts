@@ -112,7 +112,7 @@ export const qnEditorTheme = EditorView.theme(
     '.cm-button:enabled:active': {
       background: 'color-mix(in srgb, var(--color-qn-active), var(--color-qn-fg) 12%)',
     },
-    '.cm-button:focus-visible': {
+    ':where(:root:not([data-qn-pointer-focus])) & .cm-button:focus-visible': {
       outline: '2px solid var(--color-qn-outline-hover)',
       outlineOffset: '2px',
     },
@@ -148,7 +148,7 @@ export const qnEditorTheme = EditorView.theme(
       '.cm-tooltip': { border: '1px solid CanvasText' },
       '.cm-foldPlaceholder': { textDecoration: 'underline' },
       '.cm-button': { outline: '1px solid ButtonText', outlineOffset: '-1px' },
-      '.cm-button:focus-visible': { outline: '2px solid Highlight', outlineOffset: '2px' },
+      ':where(:root:not([data-qn-pointer-focus])) & .cm-button:focus-visible': { outline: '2px solid Highlight', outlineOffset: '2px' },
     },
   },
   // 只影响 CodeMirror 内置的少量默认样式；用到的颜色上面都已覆盖，三套主题共用。

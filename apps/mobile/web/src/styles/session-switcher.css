@@ -64,7 +64,7 @@
   background: var(--color-qn-accent);
 }
 
-.qn-session-resizer:focus-visible {
+:where(:root:not([data-qn-pointer-focus])) .qn-session-resizer:focus-visible {
   outline: 2px solid var(--color-qn-outline-hover);
   outline-offset: -2px;
 }
@@ -107,8 +107,7 @@
   padding-inline: 10px 4px;
 }
 
-.qn-session-sidebar .qn-thread-content:focus-visible,
-.qn-session-drawer .qn-thread-content:focus-visible {
+:where(:root:not([data-qn-pointer-focus])) :is(.qn-session-sidebar, .qn-session-drawer) .qn-thread-content:focus-visible {
   outline: 2px solid var(--color-qn-outline-hover);
   outline-offset: -2px;
 }

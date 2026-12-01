@@ -390,6 +390,7 @@ export default {
   '远程连接': 'Remote connections',
   '导入旧版': 'Import',
   '设置': 'Settings',
+  '帮助文档': 'User guide',
   '调整侧栏宽度': 'Resize sidebar',
   '直连': 'Direct',
   '直连加速': 'Direct acceleration',

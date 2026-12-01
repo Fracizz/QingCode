@@ -70,7 +70,7 @@ async function readQuota(targetId: string, manual: boolean, detail = false): Pro
     tasks.push(app.refreshRateLimits(targetId, reason))
     if (detail) tasks.push(app.refreshAccountUsage(targetId, reason))
   }
-  const claude = opened('claude') ? app.refreshClaudeRateLimits(targetId, reason) : null
+  const claude = opened('claude') ? app.refreshClaudeRateLimits(targetId, !manual && detail ? 'detail' : reason) : null
   const [claudeOk] = await Promise.all([claude, ...tasks])
   return claudeOk === false
 }

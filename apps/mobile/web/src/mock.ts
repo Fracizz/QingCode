@@ -820,6 +820,7 @@ export class MockNativePort implements NativePort {
         }
         recv({ id, result: { data: MOCK_MODELS[agent], nextCursor: null } })
         return
+      case 'qingcode/claude/quota/read':
       case 'account/rateLimits/read':
         if (agent === 'claude') {
           recv({ id, result: { rateLimits: this.claudeRateLimits.get(targetId) ?? { primary: null, secondary: null } } })

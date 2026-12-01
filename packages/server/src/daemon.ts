@@ -23,7 +23,7 @@ import {
 } from './agentHost'
 import { CodexHost, isCodexAvailable } from './codexHost'
 import { SCHEDULE_THREAD_BUSY, SCHEDULE_THREAD_BUSY_MESSAGE } from './agentRpcError'
-import { ClaudeBridge, createClaudeHost } from './claude/bridge'
+import { ClaudeBridge, createClaudeHost, type ClaudeUsageProbe } from './claude/bridge'
 import { createPiHost } from './pi/host'
 import { DirectListener } from './direct/listener'
 import { fsHome, fsList } from './fs'
@@ -195,12 +195,15 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
       logger.info(message)
     },
   })
+  // 强制重启 Claude 桥时保留目标机的额度查询间隔和在途状态。
+  const claudeUsageProbes = new Map<string, ClaudeUsageProbe>()
   const createHost = (agent: AgentKind): AgentHost => {
     const hub = hubFor(agent)
     const hostOptions = { stateDir: paths.stateDir }
     if (agent === 'codex') return new CodexHost(hub, options.version, hostOptions)
     if (agent === 'pi') return createPiHost(hub, options.version, hostOptions)
-    return options.createClaudeHost?.(hub, options.version) ?? createClaudeHost(hub, options.version, hostOptions)
+    return options.createClaudeHost?.(hub, options.version)
+      ?? createClaudeHost(hub, options.version, { ...hostOptions, usageProbes: claudeUsageProbes })
   }
   const hosts: Record<AgentKind, AgentHost> = {
     codex: createHost('codex'), claude: createHost('claude'), pi: createHost('pi'),
@@ -368,7 +371,10 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
             codexPath,
             claudePath,
             ...(piPath ? { piPath } : {}),
-            ...(agent === 'codex' ? { codexHome: p?.codexHome } : {}),
+            ...(agent === 'codex' ? {
+              codexHome: p?.codexHome,
+              codexPromptSuggestions: session.origin === 'ipc' && p?.codexPromptSuggestions === true,
+            } : {}),
             ...(agent === 'claude' ? { claudeConfigDir: p?.claudeConfigDir } : {}),
           }
           // 先校验目录，避免因无效设置中断正在运行的对话。
@@ -394,7 +400,8 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           if (!runner.matchesOpen(agent, {
             codexPath, claudePath, piPath, codexHome, claudeConfigDir,
           })) return sendErr(session, id, 'config_dir_busy', '定时任务正在运行，请稍后切换 Agent 配置')
-          const opened = await hosts[agent].open(openOptions)
+          const host = hosts[agent]
+          const opened = await host.open(openOptions)
           return sendOk(session, id, {
             initialize: opened.initialize ?? null,
             lastSeq: opened.lastSeq,
@@ -403,7 +410,8 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
               ? { codexVersion: opened.codexVersion }
               : {}),
             ...(opened.agentVersion ? { agentVersion: opened.agentVersion } : {}),
-            capabilities: AGENT_CAPABILITIES[agent],
+            capabilities: host instanceof CodexHost
+              ? { ...AGENT_CAPABILITIES.codex, promptSuggestions: host.promptSuggestionsAvailable } : AGENT_CAPABILITIES[agent],
           })
         }
         case 'codex.attach': {

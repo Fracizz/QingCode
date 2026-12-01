@@ -1,6 +1,6 @@
 import type { AgentKind, ScheduleRuntime, ServerParams } from '@qn/protocol'
 
-type AgentPreferences = { path?: string | null; configDir?: string | null }
+type AgentPreferences = { path?: string | null; configDir?: string | null; promptSuggestions?: boolean }
 
 export function agentRuntime(agent: AgentKind, path?: string, configDir?: string): ScheduleRuntime {
   if (agent === 'codex') return { codexPath: path, codexHome: configDir }
@@ -16,5 +16,8 @@ export function configuredAgentRuntime(agent: AgentKind, preferences: AgentPrefe
 }
 
 export function configuredAgentOpen(agent: AgentKind, preferences: AgentPreferences): ServerParams<'codex.open'> {
-  return { agent, ...configuredAgentRuntime(agent, preferences) }
+  return {
+    agent, ...configuredAgentRuntime(agent, preferences),
+    ...(agent === 'codex' && preferences.promptSuggestions ? { codexPromptSuggestions: true } : {}),
+  }
 }

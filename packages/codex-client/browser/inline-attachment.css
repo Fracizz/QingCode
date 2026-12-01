@@ -16,14 +16,13 @@
 
   .qn-user-attachment > .qn-reference-icon { flex: none; }
 
-  button.qn-user-skill:focus-visible,
-  button.qn-user-attachment:focus-visible {
+  :where(:root:not([data-qn-pointer-focus])) button:is(.qn-user-skill, .qn-user-attachment):focus-visible {
     outline: 2px solid currentColor;
     outline-offset: 2px;
   }
 
   @media (forced-colors: active) {
     .qn-user-attachment { outline: 1px solid CanvasText; }
-    button.qn-user-attachment:focus-visible { outline-color: Highlight; }
+    :where(:root:not([data-qn-pointer-focus])) button.qn-user-attachment:focus-visible { outline-color: Highlight; }
   }
 }

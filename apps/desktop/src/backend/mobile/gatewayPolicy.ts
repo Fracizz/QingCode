@@ -40,6 +40,7 @@ const MOBILE_AGENT_METHODS = new Map<string, readonly string[]>([
   ['skills/list', ['cwds']],
   ['account/read', []],
   ['account/rateLimits/read', []],
+  ['qingcode/claude/quota/read', ['mode']],
   ['account/usage/read', []],
   ['account/rateLimitResetCredit/consume', ['idempotencyKey', 'creditId']],
   ['mcpServerStatus/list', ['threadId', 'detail', 'cursor']],
@@ -52,6 +53,7 @@ const MOBILE_AGENT_METHODS = new Map<string, readonly string[]>([
 const AGENT_ONLY_METHODS = new Map<string, readonly AgentKind[]>([
   ['account/read', ['codex']],
   ['account/rateLimits/read', ['codex', 'claude']],
+  ['qingcode/claude/quota/read', ['claude']],
   ['account/usage/read', ['codex']],
   ['account/rateLimitResetCredit/consume', ['codex']],
   ['mcpServerStatus/list', ['codex']],
@@ -125,7 +127,11 @@ export function checkRpcWhitelist(method: unknown, params: unknown, agentOverrid
     if (isCodexThreadActionMethod(inner) && !validCodexThreadActionParams(inner, args)) {
       return { ok: false, code: 'invalid_params', message: '无效的对话目标或评审参数' }
     }
-    if (inner.startsWith('qingcode/')) {
+    if (inner === 'qingcode/claude/quota/read') {
+      if (!isRecord(args) || (args.mode !== 'cache' && args.mode !== 'detail')) {
+        return { ok: false, code: 'invalid_params', message: 'Agent RPC 参数无效' }
+      }
+    } else if (inner.startsWith('qingcode/')) {
       const required = MOBILE_AGENT_METHODS.get(inner) ?? []
       if (!isRecord(args) || required.some((key) => typeof args[key] !== 'string' || !args[key])) {
         return { ok: false, code: 'invalid_params', message: '缺少对话或任务 ID' }
@@ -233,14 +239,18 @@ export function injectAgentPath(serverReqParams: unknown, settings: unknown): un
   if (!isRecord(serverReqParams) || (serverReqParams.method !== 'codex.open' && serverReqParams.method !== 'agent.authStatus')) return serverReqParams
   const raw = isRecord(serverReqParams.params) ? serverReqParams.params : {}
   const inner = serverReqParams.method === 'agent.authStatus' ? pickFields(raw, ['agent', 'provider']) : { ...raw }
-  for (const key of ['codexPath', 'claudePath', 'piPath', 'codexHome', 'claudeConfigDir']) delete inner[key]
+  for (const key of ['codexPath', 'claudePath', 'piPath', 'codexHome', 'claudeConfigDir', 'codexPromptSuggestions']) delete inner[key]
   const agent: AgentKind = isAgentKind(inner.agent) ? inner.agent : 'codex'
   const targetId = typeof serverReqParams.targetId === 'string' ? serverReqParams.targetId : ''
   const prefs = targetId ? ownRecord(ownRecord(ownRecord(settings, 'agents'), targetId), agent) : null
   const path = typeof prefs?.path === 'string' ? prefs.path : undefined
   const configDir = typeof prefs?.configDir === 'string' ? prefs.configDir : undefined
   const runtime = configuredAgentRuntime(agent, { path, configDir })
-  return { ...serverReqParams, params: { ...inner, ...runtime } }
+  return { ...serverReqParams, params: {
+    ...inner, ...runtime,
+    ...(serverReqParams.method === 'codex.open' && agent === 'codex' && prefs?.promptSuggestions === true
+      ? { codexPromptSuggestions: true } : {}),
+  } }
 }
 
 /** T14 的 agent 字段可能由原生桥放在 /rpc 顶层；补进目标方法的 params，不改 backend 类型。 */

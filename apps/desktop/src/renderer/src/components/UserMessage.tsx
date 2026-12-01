@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Check, CircleAlert, Copy, FileText, ImageIcon, Pencil, Play, RotateCcw } from 'lucide-react'
+import { Check, CircleAlert, Copy, FileText, ImageIcon, Pencil, Play, Quote, RotateCcw } from 'lucide-react'
 import { attachmentReferenceText, attachmentTextPattern, embeddedImageName, formatSentTime, sentMessageParts,
   splitComposerTokens, splitSentInlineCode, t,
   userFileReferences, type ItemView, type UserInput } from '@qn/codex-client'
@@ -191,12 +191,27 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
       ) : parts.some(({ kind, text }) => kind !== 'text' || text.trim()) && (
         <div className={cn('max-w-[80%] whitespace-pre-wrap wrap-anywhere rounded-lg bg-qn-bubble px-4 py-2.5 font-(family-name:--qn-chat-font-family) text-[length:var(--qn-chat-font-size,15px)] leading-[1.7] text-qn-text',
           item.sendError && 'ring-1 ring-inset ring-qn-danger/60')}>
-          {parts.map((part, index) => part.kind === 'text'
-            ? <div key={index} className="qn-sent-text">{renderText(part.text)}</div>
-            : <div key={index} className={`qn-sent-context${part.kind === 'annotation' ? ' qn-sent-annotation' : ''}`}>
+          {parts.map((part, index) => {
+            if (part.kind === 'text') return <div key={index} className="qn-sent-text">{renderText(part.text)}</div>
+            if (part.kind === 'annotation') return (
+              <div key={index} className="qn-sent-context qn-sent-annotation">
+                <figure className="qn-sent-source">
+                  <figcaption className="qn-sent-label"><Quote size={12} aria-hidden />{t('引用原文')}</figcaption>
+                  <blockquote className="qn-sent-quote">{renderText(part.quote, true)}</blockquote>
+                </figure>
+                {part.text && <div className="qn-sent-comment">
+                  <div className="qn-sent-label">{t('评论')}</div>
+                  <div className="qn-sent-response">{renderText(part.text, true)}</div>
+                </div>}
+              </div>
+            )
+            return (
+              <div key={index} className="qn-sent-context">
                 <blockquote className="qn-sent-quote">{renderText(part.quote, true)}</blockquote>
                 {part.text && <div className="qn-sent-response">{renderText(part.text, true)}</div>}
-              </div>)}
+              </div>
+            )
+          })}
         </div>
       )}
       {item.sendError && (

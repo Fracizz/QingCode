@@ -163,6 +163,8 @@ export function Dialog({
     if (!node) return
     // 先让原生弹窗在面板的最终位置完成聚焦，再在同一帧开启入场动画。
     node.showModal()
+    // 自动打开时先聚焦弹窗，按 Tab 再进入面板内的控件。
+    node.focus({ preventScroll: true })
     node.dataset.entering = ''
     const unregister = registerBackHandler(() => close.current())
     const unregisterToastHost = registerToastHost(node)
@@ -224,7 +226,7 @@ export function Dialog({
   }
 
   return (
-    <dialog ref={ref} className={`qn-dialog ${className}`} data-placement={placement} aria-label={title}
+    <dialog ref={ref} className={`qn-dialog outline-none ${className}`} data-placement={placement} aria-label={title}
       // 嵌套弹层（如设置页里的选项面板）取消时只关自己，不冒泡到外层。
       onCancel={(event) => { event.preventDefault(); event.stopPropagation(); onClose() }}
       onClick={(event) => {
@@ -234,7 +236,7 @@ export function Dialog({
         <div className={`mb-3 min-h-11 items-center gap-2 ${headerActions ? 'grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]' : 'flex'}`}>
           <h2 className="qn-title flex-1">{title}</h2>
           {headerActions}
-          <Button autoFocus variant="ghost" className="qn-header-icon justify-self-end" onClick={onClose} aria-label={t('关闭')}>
+          <Button variant="ghost" className="qn-header-icon justify-self-end" onClick={onClose} aria-label={t('关闭')}>
             <X size={20} />
           </Button>
         </div>
@@ -248,18 +250,16 @@ export function LoadingIcon({ className = '', ...props }: LucideProps) {
   return <LoaderCircle size={14} strokeWidth={2.5} aria-hidden="true" className={`qn-spin shrink-0 ${className}`} {...props} />
 }
 
-// 星群：大中小三颗内凹四角星，与桌面 ThinkingIndicator 同形。
-const STAR_PATHS = [
-  'M6 4.9Q6.49 9.01 10.6 9.5Q6.49 9.99 6 14.1Q5.51 9.99 1.4 9.5Q5.51 9.01 6 4.9Z',
-  'M12.3 1.4Q12.62 3.88 15.1 4.2Q12.62 4.52 12.3 7Q11.98 4.52 9.5 4.2Q11.98 3.88 12.3 1.4Z',
-  'M12.8 10.7Q13.01 12.39 14.7 12.6Q13.01 12.81 12.8 14.5Q12.59 12.81 10.9 12.6Q12.59 12.39 12.8 10.7Z',
-]
+// 四角星：四边内凹，旋转 90° 后与自身重合，动画旋转半圈即可无缝循环。与桌面 ThinkingIndicator 同形。
+const STAR_PATH = 'M8 1.5C8.6 5.6 10.4 7.4 14.5 8C10.4 8.6 8.6 10.4 8 14.5C7.4 10.4 5.6 8.6 1.5 8C5.6 7.4 7.4 5.6 8 1.5Z'
 
-/** 对话「正在处理」专用的星群；其余加载场景继续用 LoadingIcon。 */
+/** 对话「正在处理」专用的呼吸星芒；其余加载场景继续用 LoadingIcon。 */
 export function ThinkingIndicator({ size = 14, className = '' }: { size?: number; className?: string }) {
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" className={`qn-thinking-indicator shrink-0 ${className}`}>
-      {STAR_PATHS.map((d) => <path key={d} className="qn-thinking-star" d={d} />)}
+      <path className="qn-thinking-star" d={STAR_PATH} />
+      <circle className="qn-thinking-spark" cx="13.5" cy="2.5" r="1.1" />
+      <circle className="qn-thinking-spark" cx="2.5" cy="13.5" r="0.9" />
     </svg>
   )
 }

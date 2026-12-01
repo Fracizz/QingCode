@@ -138,6 +138,11 @@ export function createDesktopConnection({
   const connectionProbes = new Map<Connection, Promise<void>>()
   let appPaused = false
 
+  const invalidateEventStream = (): void => {
+    eventStreamEpoch += 1
+    for (const session of Object.values(get().sessions)) session.transport.interruptReplay(session.opened)
+  }
+
   const markRepair = (id: string, reason: RepairReason, message: string): void => {
     set((state) => {
       const active = state.activeId === id
@@ -149,7 +154,7 @@ export function createDesktopConnection({
       }
     })
     if (get().activeId === id) {
-      eventStreamEpoch += 1
+      invalidateEventStream()
       // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
       pauseQueues([id], '电脑需要重新配对，队列已暂停')
       controller?.stop()
@@ -330,11 +335,8 @@ export function createDesktopConnection({
           if (conn && pendingRestore) void restoreSavedChat(conn)
         },
         onClose: () => {
-          eventStreamEpoch += 1
-          for (const session of Object.values(get().sessions)) {
-            detachQuota(session.key)
-            if (session.opened) session.transport.beginReplay(true)
-          }
+          invalidateEventStream()
+          for (const session of Object.values(get().sessions)) detachQuota(session.key)
           set({ eventsConnected: false })
         },
         onUnavailable: () => set({ eventsError: EVENTS_UNAVAILABLE_MESSAGE }),
@@ -634,7 +636,7 @@ export function createDesktopConnection({
         ...(changedEndpoint ? { connectionLatencyMs: { ...state.connectionLatencyMs, [updated.id]: null } } : {}),
       }))
       if (get().activeId === previous.id && changedEndpoint) {
-        eventStreamEpoch += 1
+        invalidateEventStream()
         set({ eventsConnected: false, eventsError: null, targets: [], error: null })
         controller?.stop()
         // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译

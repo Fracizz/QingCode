@@ -468,12 +468,17 @@ it('消息操作菜单可引用、复制纯文本或 Markdown，自己的消息�
     expect(onQuote).toHaveBeenCalledWith(text)
     expect(host.querySelector('dialog')).toBeNull()
     const onResend = vi.fn().mockResolvedValue(true)
-    await act(() => root.render(<MessageItem item={{ kind: 'user', id: 'own', text }} onQuote={onQuote} onResend={onResend}
+    const annotated = '> 60 秒节流\n加大一点'
+    await act(() => root.render(<MessageItem item={{ kind: 'user', id: 'own', text: annotated }} onQuote={onQuote} onResend={onResend}
       resendNote="这条消息及之后的旧对话将被替换。" />))
+    expect(host.querySelector('figcaption')?.textContent).toBe('引用原文')
+    expect(host.querySelector('blockquote')?.textContent).toBe('60 秒节流')
+    expect(host.querySelector('.qn-sent-comment .qn-sent-label')?.textContent).toBe('评论')
+    expect(host.querySelector('.qn-sent-comment .qn-sent-response')?.textContent).toBe('加大一点')
     // 与电脑版一致：气泡下常驻复制、编辑。
     expect(buttons().map((button) => button.getAttribute('aria-label'))).toEqual(['复制消息', '编辑消息'])
     await act(async () => buttons()[0]!.click())
-    expect(writeText).toHaveBeenLastCalledWith(text)
+    expect(writeText).toHaveBeenLastCalledWith(annotated)
     expect(useToasts.getState().items).toMatchObject([{ message: '已复制', tone: 'ok' }])
     // 不改内容也能提交，即原样重发；编辑时说明哪些历史会被替换。
     await act(() => buttons()[1]!.click())
@@ -481,7 +486,7 @@ it('消息操作菜单可引用、复制纯文本或 Markdown，自己的消息�
     expect(action('重新发送').disabled).toBe(false)
     // host 未挂到文档上，jsdom 不会因点击提交按钮触发表单提交，直接派发 submit。
     await act(async () => { host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
-    expect(onResend).toHaveBeenCalledWith(text, [])
+    expect(onResend).toHaveBeenCalledWith(annotated, [])
     // 不能编辑时（如运行中）只剩复制。
     await act(() => root.render(<MessageItem item={{ kind: 'user', id: 'own', text }} onQuote={onQuote} />))
     expect(buttons()).toHaveLength(1)

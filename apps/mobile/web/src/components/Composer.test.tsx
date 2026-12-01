@@ -157,6 +157,15 @@ it('输入 / 列出技能，发送时保留标记位置并附带 skill 输入', 
 
   try {
     await act(() => root.render(<Harness />))
+    await type('/')
+    const slashRows = [...host.querySelectorAll('.qn-slash-row')]
+    const command = slashRows.find((row) => row.textContent?.includes('/refresh'))
+    expect(command?.firstElementChild?.textContent).toContain('/refresh')
+    expect(command?.lastElementChild?.textContent).toBe('内置命令')
+    const labeledRows = slashRows.filter((row) => row.lastElementChild?.textContent === '技能')
+    expect(labeledRows).toHaveLength(1)
+    expect(labeledRows[0]?.firstElementChild?.textContent).toContain('/pdf')
+
     await type('/pd')
     const option = button('处理 PDF')
     expect(option).toBeDefined()

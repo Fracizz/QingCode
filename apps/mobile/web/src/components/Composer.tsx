@@ -6,7 +6,7 @@ import {
 } from '@qn/codex-client'
 import { bindImageSelection } from '@qn/codex-client/browser/image-selection'
 import { syncComposerMirror, type ComposerComposition } from '@qn/codex-client/browser/composer-mirror'
-import { ArrowUp, Blocks, ChevronDown, ChevronUp, FileText, Image as ImageIcon, ImagePlus, ListTodo, Play, X } from 'lucide-react'
+import { ArrowUp, ChevronDown, ChevronUp, FileText, Image as ImageIcon, ImagePlus, ListTodo, Play, X } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { browserBuild } from '../browserGateway'
 import { prepareBrowserImages } from '../browserImages'
@@ -23,15 +23,21 @@ import { ImagePreviewGroup, ImageThumbnail } from './ImageThumbnail'
 import { Button, Dialog, LoadingIcon } from './ui'
 import { toast } from '../toast'
 
-export type ComposerProps = {
+export type ComposerProps = ({
+  queuedEdit?: undefined
+  onSend: (text: string, attachments: UserInput[], mode: SendMode) => Promise<boolean>
+  onInterrupt: () => void
+} | {
+  queuedEdit: { canSave: boolean; save: () => void; cancel: () => void }
+  onSend?: never
+  onInterrupt?: never
+}) & {
   draftKey: string
   text: string
   images?: readonly DraftImage[]
   onChangeText: (text: string, images?: readonly DraftImage[]) => void
-  onSend: (text: string, attachments: UserInput[], mode: SendMode) => Promise<boolean>
   /** 用于判断斜杠命令；缺省按 Codex。 */
   agent?: AgentKind
-  onInterrupt: () => void
   /** 上一轮被停止时，输入框为空的发送键改为继续。 */
   continueAction?: { disabled: boolean; onClick: () => void }
   interrupting?: boolean
@@ -97,7 +103,7 @@ export function Composer({
   draftKey, text, images = NO_IMAGES, onChangeText, onSend, onInterrupt, continueAction, interrupting, running, sending, compacting, disabled, imageUnavailable,
   project, annotations, onUpdateAnnotation, onRemoveAnnotation, quoteDraft, onConfirmQuote,
   onCancelQuote, placeholder = t('和 Codex 一起工作'), toolbar, trailing, canSteer, steerHint, commands, skills, onOpenSkill, agent = 'codex',
-  nativeCommands, onCommandMenuOpen, planMode, promptSuggestion,
+  nativeCommands, onCommandMenuOpen, planMode, promptSuggestion, queuedEdit,
 }: ComposerProps) {
   const sendKey = useMobilePreferences((state) => state.sendKey)
   const imageCompression = useMobilePreferences((state) => state.imageCompression)
@@ -318,7 +324,7 @@ export function Composer({
       chooseCommand(command.id)
       return
     }
-    if (!canSend || composing.current) return
+    if (!onSend || !canSend || composing.current) return
     setCaret(null)
     // 正文保留输入位置，同时用 skill 输入让 Agent 加载技能。
     const { skills: used } = draft
@@ -364,6 +370,13 @@ export function Composer({
   function onKeyDown(event: KeyboardEvent<HTMLElement>) {
     if ((event.target as HTMLElement).closest('[data-composer-reference]')) return
     if (event.nativeEvent.isComposing || event.keyCode === 229 || composing.current) return
+    if (queuedEdit) {
+      if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey) {
+        event.preventDefault()
+        if (queuedEdit.canSave && !event.repeat) queuedEdit.save()
+      }
+      return
+    }
     if (mention && files.length) {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault()
@@ -434,7 +447,7 @@ export function Composer({
   }
 
   return (
-    <div className="qn-footer qn-composer-footer relative">
+    <div className={queuedEdit ? 'relative' : 'qn-footer qn-composer-footer relative'}>
       {quoteDraft && (
         <div className="qn-quote-draft">
           <div className="qn-quote-draft-text">{quoteDraft}</div>
@@ -498,11 +511,6 @@ export function Composer({
               aria-current={index === activeCommand ? true : undefined}
               className="qn-row qn-popover-row qn-slash-row"
               onMouseDown={(event) => event.preventDefault()} onClick={() => chooseSlash(entry)}>
-              <span className="qn-slash-icon" data-kind={entry.kind} aria-hidden>
-                {entry.kind === 'skill'
-                  ? <Blocks size={17} />
-                  : <span className="qn-slash-glyph">/</span>}
-              </span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate">
                   {entry.kind === 'skill'
@@ -512,12 +520,12 @@ export function Composer({
                 </span>
                 <span className="block truncate text-xs text-qn-muted">
                   {entry.kind === 'command' ? commands?.unavailable(entry.id) ?? entry.description
-                    : entry.kind === 'native' ? entry.command.description || t('Agent 命令') : entry.skill.description}
+                    : entry.kind === 'native' ? entry.command.description || t('Agent 命令') : entry.skill.description || entry.skill.scope}
                 </span>
               </span>
-              {entry.kind === 'skill' && entry.skill.scope && (
-                <span className="max-w-1/4 shrink-0 truncate rounded-md bg-qn-raised px-1.5 py-0.5 text-xs text-qn-muted">
-                  {entry.skill.scope}
+              {entry.kind !== 'native' && (
+                <span className="shrink-0 rounded-full bg-qn-text/10 px-2 text-xs leading-5 whitespace-nowrap text-qn-text/85">
+                  {entry.kind === 'skill' ? t('技能') : t('内置命令')}
                 </span>
               )}
             </button>
@@ -547,7 +555,7 @@ export function Composer({
                     if (button) imagePreviewTriggers.current.set(token, button)
                     else imagePreviewTriggers.current.delete(token)
                   }} />
-                  <button type="button" className="qn-composer-image-remove" disabled={sending || picking}
+                  <button type="button" className="qn-composer-image-remove" disabled={disabled || sending || picking}
                     onClick={() => onChangeText(removePlaceholder(text, image.name), images.filter((item) => item !== image))}
                     aria-label={t('移除 {name}', { name: image.name })}>
                     <X size={12} strokeWidth={2.5} aria-hidden />
@@ -565,8 +573,8 @@ export function Composer({
             rows={1}
             value={text}
             disabled={disabled}
-            aria-label={t('消息')}
-            enterKeyHint={sendKey === 'send' ? 'send' : 'enter'}
+            aria-label={queuedEdit ? t('排队消息正文') : t('消息')}
+            enterKeyHint={!queuedEdit && sendKey === 'send' ? 'send' : 'enter'}
             placeholder={suggestedText ? undefined : !busy ? placeholder : actualMode === 'steer' ? t('输入补充内容，发送后引导当前一轮')
               : actualMode === 'immediate' ? t('输入下一条，发送后打断本轮') : t('输入下一条，发送后排队')}
             onChange={(event) => { onChangeText(event.target.value); setCaret(event.target.selectionStart) }}
@@ -627,7 +635,12 @@ export function Composer({
             </div>
           )}
         </div>
-        <div className="qn-composer-toolbar">
+        {queuedEdit ? (
+          <div className="qn-composer-toolbar justify-end gap-2">
+            <Button type="button" disabled={sending} onClick={queuedEdit.cancel}>{t('取消')}</Button>
+            <Button type="button" variant="primary" disabled={!queuedEdit.canSave} onClick={queuedEdit.save}>{t('保存')}</Button>
+          </div>
+        ) : <div className="qn-composer-toolbar">
           <div className="qn-composer-tools">{toolbar}</div>
           {/* 常用操作靠右、离拇指近：上下文环、添加图片、发送/停止；低频的访问模式与模型在左。 */}
           <div className="qn-composer-actions">
@@ -660,7 +673,7 @@ export function Composer({
                 onSend={(mode) => continuing ? continueAction!.onClick() : void submit(mode)} />
             )}
           </div>
-        </div>
+        </div>}
         {picking && <div className="px-3 pb-2 text-xs text-qn-muted" role="status">{t('选图中…')}</div>}
       </div>
     </div>
