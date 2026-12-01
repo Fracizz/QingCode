@@ -54,7 +54,7 @@
 | 异步提问 | — | ✓ | — | 按消息里的结构化问题展示，轮次结束后仍可向原对话发送答案，改发普通消息视为跳过此前未答的题 |
 | 会话目标与原生评审 | — | ✓ | — | Codex 的稳定 `thread/goal/*` 和 `review/start`。临时侧聊支持评审，目标需要持久会话 |
 | MCP elicitation | ✓ | ✓ | — | 表单转问答卡片；无字段与网址请求只有允许、拒绝 |
-| MCP 状态 | ◐ | ✓ | ◐ | 桌面主聊和手机可查看 Codex、Claude 当前对话的服务和工具。Codex 用 `mcpServerStatus/list`，Claude 用已启动 query 的 `mcpServerStatus()`。pi 原生命令和扩展通知在时间线显示 |
+| MCP 状态 | ◐ | ✓ | ◐ | 桌面主聊可查看 Codex、Claude 当前对话的服务和工具。Codex 用 `mcpServerStatus/list`，Claude 用已启动 query 的 `mcpServerStatus()`。pi 原生命令和扩展通知在时间线显示 |
 | MCP 单服务操作 | ✓ | — | — | Claude 空闲会话在桌面显式重连或启停，操作范围为该会话 |
 | MCP 重新加载（仅桌面） | ✗ | ◐ | — | 支持的本机或 SSH 目标由用户确认后重新加载已运行 Codex 进程的 MCP 配置。Claude 和 Codex 的配置与认证均由目标上的官方程序处理 |
 | 已安装的 Agent 插件（仅桌面） | — | ◐ | — | 用户在设置主动读取时，通过 `plugin/installed` 查询已运行 Codex 的插件名、有效启用状态、版本和来源 |

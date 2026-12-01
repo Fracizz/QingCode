@@ -123,82 +123,35 @@ it.each(['codex', 'claude', 'pi'] as const)('同目标的后台 %s 对话输出�
   }
 })
 
-it.each(['codex', 'claude'] as const)('手机版对话菜单按需读取 %s 当前会话的 MCP 状态', async (agent) => {
+it.each([
+  { agent: 'codex', storagePath: ['复制对话存储路径'] },
+  { agent: 'claude', storagePath: [] },
+  { agent: 'pi', storagePath: ['复制对话存储路径'] },
+] as const)('手机版 $agent 的对话菜单保留项目工具和复制操作', async ({ agent, storagePath }) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const restoreDialogs = stubDialogs()
   const initial = useApp.getState()
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
-  const targetId = 'local'
-  const threadId = 'mcp-chat'
-  const transport = new MobileCodexTransport(targetId, async () => undefined, agent)
-  const rpc = new CodexRpc(transport)
-  const request = vi.spyOn(rpc, 'request').mockResolvedValue(agent === 'claude' ? {
-    available: true, servers: [{ name: 'tools', status: 'connected', toolNames: ['read'], canReconnect: true, canToggle: true }],
-  } : { data: [{ name: 'tools', runtimeStatus: 'connected', tools: { read: { name: 'read' } } }], nextCursor: null })
-  const session: AgentSession = {
-    key: `${agent}:${targetId}`, agent, targetId, rpc, transport, state: emptyState(),
-    opened: true, opening: false, openError: null, lastSeq: null, resumedCodexThreads: new Set(), loadedThreads: new Set(),
+  const project = { id: 'project', targetId: 'local', name: 'QingCode', path: '/work/QingCode', lastOpenedAt: 0 }
+  const copyActions = ['复制完整对话为 Markdown', ...storagePath]
+  const openMenu = async (label: string) => {
+    await act(() => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click())
+    return [...host.querySelectorAll('dialog .qn-sheet-action-label')].map((item) => item.textContent)
   }
   try {
     await act(() => {
-      useApp.setState({ selectedAgent: agent, selectedTargetId: targetId, selectedThreadId: threadId,
-        selectedProjectId: null, eventsConnected: true, sessions: { [session.key]: session } })
+      useApp.setState({ activeId: 'menu-desktop', selectedAgent: agent, selectedTargetId: project.targetId,
+        selectedThreadId: 'menu-chat', selectedProjectId: project.id, projects: [project] })
       root.render(<ChatPage />)
     })
-    const method = agent === 'claude' ? 'qingcode/mcp/status' : 'mcpServerStatus/list'
-    expect(request.mock.calls.some(([name]) => name === method)).toBe(false)
-    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="对话操作"]')!.click())
-    const menuAction = [...host.querySelectorAll<HTMLButtonElement>('dialog button')].find((button) => button.textContent === 'MCP 服务状态')!
-    await act(() => menuAction.click())
-    expect(request.mock.calls.filter(([name]) => name === method)).toEqual([agent === 'claude'
-      ? [method, { threadId }] : [method, { threadId, detail: 'toolsAndAuthOnly', cursor: null }]])
-    const dialog = host.querySelector('dialog')!
-    expect(dialog.textContent).toContain('tools')
-    expect(dialog.textContent).toContain('已连接')
-    expect(dialog.textContent).toContain('read')
-    expect(dialog.textContent).not.toContain('停用')
-  } finally {
-    await act(() => root.unmount())
-    host.remove()
-    rpc.dispose()
-    useApp.setState(initial, true)
-    restoreDialogs()
-    vi.unstubAllGlobals()
-  }
-})
+    expect(await openMenu('QingCode 的项目工具')).toEqual([
+      '置顶（仅此手机）', '浏览项目文件', '打开项目终端', '已归档对话', ...copyActions,
+    ])
 
-it('手机版在对话菜单查看当前 Agent 的能力说明，切换 Agent 时关闭说明', async () => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
-  const restoreDialogs = stubDialogs()
-  const initial = useApp.getState()
-  const host = document.body.appendChild(document.createElement('div'))
-  const root = createRoot(host)
-  const openGuidance = async () => {
-    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="对话操作"]')!.click())
-    const action = [...host.querySelectorAll<HTMLButtonElement>('dialog button')].find((button) => button.textContent === 'Agent 能力')!
-    await act(() => action.click())
-    return host.querySelector('dialog')!
-  }
-  try {
-    await act(() => {
-      useApp.setState({ selectedAgent: 'pi', selectedTargetId: 'local', selectedThreadId: 'pi-chat', selectedProjectId: null })
-      root.render(<ChatPage />)
-    })
-    const pi = await openGuidance()
-    expect(pi.textContent).toContain('pi 能力')
-    expect(pi.querySelector('code')?.textContent).toBe('pi install npm:@kliebhan/pi-prompt-autocomplete')
-    expect(pi.textContent).toContain('--prompt-autocomplete-next-prompt')
-    expect(pi.querySelector('a[href$="/permission-gate.ts"]')?.textContent).toBe('pi 官方命令确认示例')
-
-    await act(() => useApp.setState({ selectedAgent: 'codex', selectedThreadId: 'codex-chat' }))
-    expect(host.querySelector('dialog')).toBeNull()
-    const codex = await openGuidance()
-    expect(codex.textContent).toContain('Codex 能力')
-    expect(codex.textContent).toContain('需要 Codex CLI 0.172.0 或更新版本')
-    expect(codex.querySelector('code')).toBeNull()
+    await act(() => useApp.setState({ selectedProjectId: null }))
+    expect(await openMenu('对话操作')).toEqual(copyActions)
   } finally {
     await act(() => root.unmount())
     host.remove()
