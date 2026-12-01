@@ -8,6 +8,7 @@ import { USAGE_MIN_INTERVAL_MS } from '../../protocol/src/quotaActivity'
 export const ACCOUNT_USAGE_MIN_INTERVAL_MS = USAGE_MIN_INTERVAL_MS
 
 export type AccountUsageDay = { date: string; tokens: number }
+export type AccountUsageMetric = { label: string; value: string; unit: string; source?: string }
 
 export type AccountUsage = {
   lifetimeTokens: number | null
@@ -67,7 +68,7 @@ export function sumUsageTokens(days: AccountUsageDay[]): number {
 }
 
 export function accountUsageMetrics(usage: AccountUsage, days: AccountUsageDay[]) {
-  const metrics: Array<{ label: string; value: string; unit: string }> = []
+  const metrics: AccountUsageMetric[] = []
   if (usage.lifetimeTokens !== null) metrics.push({ label: t('累计'), value: formatTokens(usage.lifetimeTokens), unit: 'tokens' })
   if (days.length > 0) metrics.push({ label: t('近 {days} 天', { days: days.length }), value: formatTokens(sumUsageTokens(days)), unit: 'tokens' })
   if (usage.peakDailyTokens !== null) metrics.push({ label: t('单日峰值'), value: formatTokens(usage.peakDailyTokens), unit: 'tokens' })
@@ -79,6 +80,11 @@ export function accountUsageMetrics(usage: AccountUsage, days: AccountUsageDay[]
     })
   }
   return metrics
+}
+
+export function localUsageDate(date: Date): string {
+  return [date.getFullYear(), date.getMonth() + 1, date.getDate()]
+    .map((part) => String(part).padStart(2, '0')).join('-')
 }
 
 export function formatUsageDay(date: string, style: 'date' | 'weekday' = 'date'): string {

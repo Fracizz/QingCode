@@ -581,6 +581,8 @@ export default {
   '启动时自动连接上次使用的目标': 'Connect to the last used target on startup',
   '开启后会连接并切换到上次使用的目标。SSH 主机需开启该主机的自动连接。': 'Connect to and switch to the last used target. For SSH hosts, Connect on startup must be enabled for that host.',
   '启动时自动连接': 'Connect on startup',
+  'enabled 必须是布尔值': 'The enabled value must be a boolean',
+  '只有 SSH 目标支持此设置': 'This setting is available only for SSH targets',
   '新对话默认 Agent': 'Default agent for new sessions',
   '{target}的新对话默认 Agent': 'Default agent for new sessions on {target}',
   '自动选择可用 Agent': 'Automatically select an available agent',

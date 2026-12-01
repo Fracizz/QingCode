@@ -18,6 +18,8 @@ export type QueuedSend = ChatDraft & {
   sending?: boolean
   /** 交给电脑的请求可能已送达，收回时要先核对代发结果。 */
   relayPending?: true
+  relaySession?: string
+  relayAccepted?: true
   error?: string
 }
 
@@ -26,6 +28,8 @@ export const QUEUE_STORAGE_KEY = 'queuedSends'
 export const UNCONFIRMED_QUEUED_SEND = '上次发送结果未确认，请核对对话后再继续'
 // i18n-ignore: 兼容旧版持久化的恢复提示
 const LEGACY_RESTORED_QUEUE = '已恢复排队消息，等待继续发送'
+// i18n-ignore: 旧版本接入失败时只暂停尚未发送的消息，恢复后重新核对会话。
+const LEGACY_RECONNECT_PAUSE = '对话连接未能恢复，队列已暂停'
 // i18n-ignore: 兼容旧版误存为暂停原因的分支提示
 const LEGACY_QUEUE_FORK_UNAVAILABLE = '当前还没有已结束的一轮，可用「新会话开始」'
 
@@ -101,7 +105,7 @@ export function releaseRelayedSends(list: QueuedSend[], known: boolean): QueuedS
   if (!list.some((item) => item.relayPending)) return list
   return list.map((item) => {
     if (!item.relayPending) return item
-    const { relayPending: _relayPending, ...rest } = item
+    const { relayPending: _relayPending, relaySession: _session, relayAccepted: _accepted, ...rest } = item
     return known ? rest : { ...rest, error: UNCONFIRMED_QUEUED_SEND }
   })
 }
@@ -134,7 +138,8 @@ export function restoreQueues(raw: string | null, connections: readonly Connecti
     // 普通待发项继续排队。正在直发的消息没有可供收回的回执，需要保留原文供核对。
     queues[key] = items.map((item) => {
       const accessMode = accessOptions[agent].find((option) => option.mode === item.accessMode)?.mode
-      let error = typeof item.error === 'string' && item.error !== LEGACY_RESTORED_QUEUE ? item.error : undefined
+      let error = typeof item.error === 'string' ? item.error : undefined
+      if (error === LEGACY_RESTORED_QUEUE || error === LEGACY_RECONNECT_PAUSE) error = undefined
       // 保留旧记录的暂停状态，避免升级后把用户想带到新会话的消息自动发回原会话。
       // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
       if (error === LEGACY_QUEUE_FORK_UNAVAILABLE) error = '队列已暂停'
@@ -143,6 +148,8 @@ export function restoreQueues(raw: string | null, connections: readonly Connecti
         accessMode,
         sending: false,
         relayPending: item.relayPending === true ? true : undefined,
+        relaySession: item.relayPending === true && typeof item.relaySession === 'string' ? item.relaySession : undefined,
+        relayAccepted: item.relayPending === true && item.relayAccepted === true ? true : undefined,
         error: item.sending ? UNCONFIRMED_QUEUED_SEND : error,
       }
     })

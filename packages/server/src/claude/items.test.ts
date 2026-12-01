@@ -373,7 +373,7 @@ describe('result / rate_limit_event / turn 收尾', () => {
     expect((next[0]?.params.tokenUsage as Json).modelContextWindow).toBe(200_000)
   })
 
-  it('error_during_execution → interrupted，其他 error → failed + error.message', () => {
+  it('区分执行中断与执行失败，并保留所有错误原文', () => {
     const interrupted = notes({ type: 'result', subtype: 'error_during_execution', errors: [] })
     expect((interrupted[0]?.params.turn as Json).status).toBe('interrupted')
     const failed = notes({
@@ -384,6 +384,19 @@ describe('result / rate_limit_event / turn 收尾', () => {
     })
     expect((failed[0]?.params.turn as Json).status).toBe('failed')
     expect(((failed[0]?.params.turn as Json).error as Json).message).toBe('达到最大轮次')
+    const upstream = { type: 'result', subtype: 'error_during_execution', errors: ['429 Too Many Requests', 'request_id=req-123'] }
+    expect(notes(upstream)[0]?.params.turn).toMatchObject({
+      status: 'failed', error: { message: '429 Too Many Requests\nrequest_id=req-123' },
+    })
+    expect(mapSdkMessage(upstream, ctx, emptyMapState(), { interrupted: true }).notifications[0]?.params.turn)
+      .toMatchObject({ status: 'interrupted', error: null })
+  })
+
+  it('把公开的 API 重试通知及其状态码和错误类型转成轮次错误', () => {
+    const [retry] = notes({ type: 'system', subtype: 'api_retry', error_status: 429, error: 'rate_limit' })
+    expect(retry).toMatchObject({ method: 'error', params: {
+      threadId: ctx.threadId, turnId: ctx.turnId, willRetry: true, error: { message: '429: rate_limit' },
+    } })
   })
 
   it('rate_limit_event → account/rateLimits/updated 的 primary 利用率与重置时间', () => {

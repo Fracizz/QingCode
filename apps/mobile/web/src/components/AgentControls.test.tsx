@@ -150,7 +150,7 @@ it('状态胶囊显示清单与后台任务，停止失败后可再次点击，�
   const session: AgentSession = {
     key: 'claude:local', agent: 'claude', targetId: 'local', rpc, transport,
     opened: true, opening: false, openError: null, lastSeq: null,
-    resumedCodexThreads: new Set(), loadedThreads: new Set(), state: { threads: { bg: thread } },
+    resumedCodexThreads: new Set(), loadedThreads: new Set(), queueHistoryPending: new Set(), state: { threads: { bg: thread } },
   }
   const refresh = vi.fn().mockResolvedValue(undefined)
   const stop = vi.fn().mockResolvedValue(false)

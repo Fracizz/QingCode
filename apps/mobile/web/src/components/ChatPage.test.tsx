@@ -4,6 +4,7 @@ import { act, Profiler } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { readChatFont, saveChatFont } from '../chatFont'
+import * as clipboard from '../clipboard'
 import { useMobilePreferences } from '../mobilePreferences'
 import { UNCONFIRMED_QUEUED_SEND } from '../queuedSends'
 import { skillsKey, useSkills } from '../skills'
@@ -54,7 +55,7 @@ it('手机技能按配对电脑和当前会话通道隔离，断线旧回包不�
     .mockResolvedValue(reply('reconnected') as never)
   const session: AgentSession = {
     key: 'codex:local', agent: 'codex', targetId, rpc: firstRpc, transport, state: emptyState(),
-    opened: true, opening: false, openError: null, lastSeq: null, resumedCodexThreads: new Set(), loadedThreads: new Set(),
+    opened: true, opening: false, openError: null, lastSeq: null, resumedCodexThreads: new Set(), loadedThreads: new Set(), queueHistoryPending: new Set(),
   }
   const namesFor = (fp: string) => useSkills.getState().lists[skillsKey(connection.id, fp, targetId, 'codex', cwd)]?.items?.map(({ name }) => name)
   try {
@@ -108,7 +109,7 @@ it('手机 /model 复用模型列表，模型按钮随速度档位显示对应�
   const loadModels = vi.fn().mockResolvedValue(undefined)
   const session: AgentSession = {
     key: 'codex:local', agent: 'codex', targetId: 'local', rpc, transport, state: emptyState(),
-    opened: true, opening: false, openError: null, lastSeq: null, resumedCodexThreads: new Set(), loadedThreads: new Set(),
+    opened: true, opening: false, openError: null, lastSeq: null, resumedCodexThreads: new Set(), loadedThreads: new Set(), queueHistoryPending: new Set(),
   }
   const models = toModelOptions([{ model: 'sol', serviceTiers: [
     { id: 'priority', name: 'Fast' }, { id: 'ultrafast', name: 'Ultra Fast' },
@@ -167,7 +168,7 @@ it.each(['codex', 'claude', 'pi'] as const)('同目标的后台 %s 对话输出�
   })
   const session: AgentSession = {
     key: `${agent}:local`, agent, targetId: 'local', rpc, transport, opened: false, opening: false, openError: null,
-    lastSeq: null, resumedCodexThreads: new Set(), loadedThreads: new Set(),
+    lastSeq: null, resumedCodexThreads: new Set(), loadedThreads: new Set(), queueHistoryPending: new Set(),
     state: { threads: { front: makeThread('front'), back: makeThread('back') } },
   }
   const append = (threadId: string) => act(() => useApp.setState(({ sessions }) => {
@@ -257,7 +258,7 @@ it('Claude 从 /plan 进入计划模式并恢复权限，弹层只显示三档',
   const session: AgentSession = {
     key: 'claude:local', agent, targetId, rpc, transport, state: { threads: { [threadId]: thread } },
     opened: true, opening: false, openError: null, lastSeq: null, accessSupported: true,
-    resumedCodexThreads: new Set(), loadedThreads: new Set(),
+    resumedCodexThreads: new Set(), loadedThreads: new Set(), queueHistoryPending: new Set(),
   }
   try {
     await act(() => {
@@ -473,7 +474,7 @@ it.each(['codex', 'claude', 'pi'] as const)('首次打开已完成的 %s 对话�
   const session: AgentSession = {
     key: `${agent}:local`, agent, targetId: 'local', rpc, transport,
     opened: true, opening: false, openError: null, lastSeq: null,
-    resumedCodexThreads: new Set(), loadedThreads: new Set(), state: loadRecentThreadHistory(emptyState(), thread, null, undefined),
+    resumedCodexThreads: new Set(), loadedThreads: new Set(), queueHistoryPending: new Set(), state: loadRecentThreadHistory(emptyState(), thread, null, undefined),
   }
   try {
     await act(() => {
@@ -526,7 +527,7 @@ it('轮次结束后仍可回答 Codex 异步提问，回显后显示已发送的
   const session: AgentSession = {
     key: 'codex:local', agent: 'codex', targetId: 'local', rpc, transport,
     opened: true, opening: false, openError: null, lastSeq: null,
-    resumedCodexThreads: new Set(), loadedThreads: new Set(), state: finished,
+    resumedCodexThreads: new Set(), loadedThreads: new Set(), queueHistoryPending: new Set(), state: finished,
   }
   try {
     await act(() => {
@@ -596,7 +597,7 @@ it.each(['claude', 'codex', 'pi'] as const)('%s 引导在对话内显示加载�
   const session: AgentSession = {
     key: `${agent}:local`, agent, targetId: 'local', rpc, transport,
     opened: true, opening: false, openError: null, lastSeq: null,
-    resumedCodexThreads: new Set(), loadedThreads: new Set(), state: pending,
+    resumedCodexThreads: new Set(), loadedThreads: new Set(), queueHistoryPending: new Set(), state: pending,
   }
   try {
     await act(() => {
@@ -652,7 +653,7 @@ it('最终回复所在分页保留工作用时和回复时间，展开后显示�
   const session: AgentSession = {
     key: 'codex:local', agent: 'codex', targetId: 'local', rpc, transport,
     opened: true, opening: false, openError: null, lastSeq: null,
-    resumedCodexThreads: new Set(), loadedThreads: new Set(), state: { threads: { timed: thread } },
+    resumedCodexThreads: new Set(), loadedThreads: new Set(), queueHistoryPending: new Set(), state: { threads: { timed: thread } },
   }
   try {
     await act(() => {
@@ -697,7 +698,7 @@ it('长会话先显示最新消息，可以逐批查看完整历史', async () =
   const session: AgentSession = {
     key: 'codex:local', agent: 'codex', targetId: 'local', rpc, transport,
     opened: true, opening: false, openError: null, lastSeq: null,
-    resumedCodexThreads: new Set(), loadedThreads: new Set(), state: { threads: { long: thread } },
+    resumedCodexThreads: new Set(), loadedThreads: new Set(), queueHistoryPending: new Set(), state: { threads: { long: thread } },
   }
   const earlier = () => [...host.querySelectorAll('button')].find((button) => button.textContent === '查看更早消息')
   try {
@@ -754,7 +755,7 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
   const session: AgentSession = {
     key: 'codex:local', agent: 'codex', targetId: 'local', rpc, transport,
     opened: true, opening: false, openError: null, lastSeq: null,
-    resumedCodexThreads: new Set(), loadedThreads: new Set(), state: { threads: { thread } },
+    resumedCodexThreads: new Set(), loadedThreads: new Set(), queueHistoryPending: new Set(), state: { threads: { thread } },
   }
   const interrupt = vi.fn<() => Promise<void>>()
   const send = vi.fn<typeof initial.send>().mockImplementation(async () => {
@@ -775,6 +776,7 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
     return button
   }
   const continueButton = () => host.querySelector<HTMLButtonElement>('button.qn-turn-continue')
+  const copyError = vi.spyOn(clipboard, 'copyWithFeedback').mockResolvedValue(true)
 
   try {
     await act(() => {
@@ -789,8 +791,31 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
     expect(progressIcon?.querySelectorAll('path.qn-thinking-star')).toHaveLength(1)
     expect(progressIcon?.querySelectorAll('circle.qn-thinking-spark')).toHaveLength(2)
     expect(continueButton()).toBeNull()
+    const retryError = 'Reconnecting... 2/5\n429: {"message":"Rate limit exceeded","request_id":"req-123"}'
+    await act(() => setTurn({ ...thread, error: retryError }))
+    expect(progress()).toBeUndefined()
+    expect(host.querySelector('.qn-turn-error[role="status"]')?.textContent).toContain('正在自动重试')
+    const rawError = () => host.querySelector('[aria-label="原始错误"]')?.textContent
+    const expandError = () => host.querySelector<HTMLButtonElement>('.qn-turn-error button[aria-expanded]')
+    expect(rawError()).toBe(retryError)
+    expect(expandError()).toBeNull()
+    const longError = '429 Too Many Requests\nretry after 458s\nheaders:\ncontent-type=application/json\nrequest_id=req-456'
+    await act(() => setTurn({ ...thread, error: longError }))
+    expect(expandError()?.getAttribute('aria-expanded')).toBe('false')
+    expect(rawError()).not.toContain('req-456')
+    const copyButton = [...host.querySelectorAll<HTMLButtonElement>('.qn-turn-error button')].find((button) => button.textContent === '复制错误')
+    expect(copyButton).toBeDefined()
+    await act(() => copyButton?.click())
+    expect(copyError).toHaveBeenCalledExactlyOnceWith(longError)
+    await act(() => expandError()?.click())
+    expect(expandError()?.getAttribute('aria-expanded')).toBe('true')
+    expect(rawError()).toBe(longError)
+    await act(() => expandError()?.click())
+    expect(rawError()).not.toContain('req-456')
+    expect(stopButton('停止运行').disabled).toBe(false)
     await act(() => setTurn({ ...thread, activity: 'input' }))
     expect(progress()).toContain('等待输入…')
+    expect(host.querySelector('.qn-turn-error')).toBeNull()
     await act(() => setTurn(thread))
     await act(() => stopButton('停止运行').click())
     expect(stopButton('正在中断').disabled).toBe(true)
@@ -869,6 +894,7 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
     expect(error).toContain('模型服务暂时不可用（503）')
     expect(error).toContain('upstream down')
   } finally {
+    copyError.mockRestore()
     await act(() => root.unmount())
     host.remove()
     useApp.setState(initial)
@@ -943,7 +969,7 @@ it('会话切换常驻顶栏，出现子代理时也可从顶栏查看记录和�
   const session: AgentSession = {
     key: 'codex:local', agent: 'codex', targetId: 'local', rpc, transport,
     opened: true, opening: false, openError: null, lastSeq: null,
-    resumedCodexThreads: new Set(), loadedThreads: new Set(), state: { threads: { parent, child } },
+    resumedCodexThreads: new Set(), loadedThreads: new Set(), queueHistoryPending: new Set(), state: { threads: { parent, child } },
   }
 
   const dialog = () => host.querySelector('dialog[open]')
@@ -1108,7 +1134,7 @@ it('已结束轮次的回复可以新建对话继续，进行中的回复不提�
   const session: AgentSession = {
     key: 'codex:local', agent: 'codex', targetId: 'local', rpc, transport,
     opened: true, opening: false, openError: null, lastSeq: null,
-    resumedCodexThreads: new Set(), loadedThreads: new Set(), state: { threads: { forkable: thread } },
+    resumedCodexThreads: new Set(), loadedThreads: new Set(), queueHistoryPending: new Set(), state: { threads: { forkable: thread } },
   }
   const buttons = () => [...document.querySelectorAll('button')]
   const forkButton = () => buttons().find((button) => button.textContent === '新建对话继续')

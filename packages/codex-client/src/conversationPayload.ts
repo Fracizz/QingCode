@@ -1,4 +1,5 @@
 import type { RequestId } from './codex-types'
+import { redact } from '../../protocol/src/redact'
 
 export type JsonRecord = Record<string, unknown>
 
@@ -87,8 +88,13 @@ export function positive(value: unknown): number | null {
 }
 
 export function errorText(value: unknown): string | undefined {
-  if (typeof value === 'string') return value || undefined
+  if (typeof value === 'string') return value.trim() ? redact(value) : undefined
   const record = asRecord(value)
   if (!record) return undefined
-  return scalarText(record.message) || undefined
+  const message = scalarText(record.message)
+  const details = scalarText(record.additionalDetails)
+  // Codex 的重试通知把重连提示放在 message，服务端原始错误放在 additionalDetails。
+  const text = details.trim() && !message.includes(details)
+    ? [message, details].filter((part) => part.trim()).join('\n') : message
+  return text.trim() ? redact(text) : undefined
 }

@@ -17,8 +17,9 @@ import {
   serializeQueues, UNCONFIRMED_QUEUED_SEND, type QueuedSend,
 } from '../queuedSends'
 import { draftKey, errorCode, formatQuotedMessage, friendlyError, isRecord, makeId, type ThreadSummary } from '../state'
-import type { AgentKind } from '../types'
+import type { AgentKind, Connection } from '../types'
 import type { AgentSession, AppState, ComposerDraft } from '../store'
+import { isRetryableSessionRecovery } from './agentSessions'
 import {
   accessPreference, activeConnection, currentCwd, mobileTurnAccess, modelPrefsOf, selectedAccessPreference,
   selectedCompactionBlockedReason, selectedSendAddress, sendKey, type SendAddress,
@@ -33,7 +34,7 @@ export type SendActions = {
   sendRevision: (itemId: string, text: string, attachments: UserInput[]) => Promise<boolean>
   send: (text: string, attachments?: UserInput[], delegate?: boolean, mode?: SendMode, options?: { keepDraft?: boolean }) => Promise<boolean>
   removeQueuedSend: (id: string) => void
-  beginQueuedEdit: (id: string) => ((resume?: boolean) => void) | null
+  beginQueuedEdit: (id: string) => QueueEditRelease | null | Promise<QueueEditRelease | null>
   editQueuedSend: (id: string, text: string, availableSkills?: readonly QueuedMessageSkill[], removedImages?: readonly number[]) => Promise<boolean>
   steerQueuedSend: (id: string) => Promise<boolean>
   /** 插入：打断当前一轮后立即发送这条排队消息，其余消息继续排队。 */
@@ -41,6 +42,8 @@ export type SendActions = {
   sendQueuedInNewThread: (id: string, mode: QueuedThreadMode) => Promise<boolean>
   retryQueuedSend: () => Promise<void>
 }
+
+type QueueEditRelease = (resume?: boolean) => void
 
 type SteerRecord = TrackedSteer & {
   address: SendAddress
@@ -76,6 +79,7 @@ type SendQueueContext = Pick<StoreApi<AppState>, 'getState' | 'setState'> & {
   }
   patchSession: (key: string, update: (session: AgentSession) => AgentSession, source?: AgentSession) => void
   withSession: (targetId: string, agent: AgentKind, navigation: number) => Promise<AgentSession | null>
+  retryQueueHistory: (conn: Connection, session: AgentSession, threadId: string) => void
   reloadConversation: (session: AgentSession, threadId: string, isCurrent?: () => boolean) => Promise<boolean>
   flushDeltas: (key: string) => void
   turnCompleted: (session: AgentSession, turnId: string) => boolean
@@ -90,10 +94,11 @@ type SendQueueContext = Pick<StoreApi<AppState>, 'getState' | 'setState'> & {
 
 export function createSendQueue({
   getState: get, setState: set, epochs, inBackground, reconnecting, queueStorageWrite, drafts, patchSession,
-  withSession, reloadConversation, flushDeltas, turnCompleted, isArchived, rememberBranchAccess, isFreshThread, rememberFreshThread,
+  withSession, reloadConversation, retryQueueHistory, flushDeltas, turnCompleted, isArchived, rememberBranchAccess, isFreshThread, rememberFreshThread,
   rememberLocalThread, rememberSentModelPrefs, selectSentThread,
 }: SendQueueContext) {
   const submitting = new Set<string>()
+  const reclaiming = new Set<string>()
   const replacing = new Set<string>()
   const editingQueue = new Set<string>()
   const savingQueue = new Set<string>()
@@ -104,7 +109,7 @@ export function createSendQueue({
 
   type QueueUpdate = (list: QueuedSend[]) => QueuedSend[]
 
-  function updateQueues(updates: ReadonlyArray<readonly [string, QueueUpdate]>, persist = true, desktopId = get().activeId): Promise<void> {
+  function updateQueues(updates: ReadonlyArray<readonly [string, QueueUpdate]>, persist = true, desktopId = get().activeId, forcePersist = false): Promise<void> {
     let snapshot: AppState['queuedSends'] | undefined
     set((state) => {
       for (const [key, update] of updates) {
@@ -117,8 +122,8 @@ export function createSendQueue({
       }
       return snapshot ? { queuedSends: snapshot } : state
     })
-    if (!snapshot || !persist) return Promise.resolve()
-    const json = serializeQueues(snapshot, get().connections)
+    if ((!snapshot && !forcePersist) || !persist) return Promise.resolve()
+    const json = serializeQueues(snapshot ?? get().queuedSends, get().connections)
     const gateway = getGateway()
     const task = queueStorageWrite(QUEUE_STORAGE_KEY, () => gateway.storageSet(QUEUE_STORAGE_KEY, json))
     void task.catch(() => {
@@ -451,17 +456,24 @@ export function createSendQueue({
     const session = state.sessions[sessionKey(targetId, agent)]
     const view = session?.state.threads[threadId]
     if (state.activeId !== desktopId || !next || (!retry && next.error)) return
+    if ((!retry && reclaiming.has(key)) || isArchived(desktopId, targetId, { agent, id: threadId })) return
     if (view?.items.some((item) => item.kind === 'user' && item.pendingSteer)) return
     const takeBackTask = relay.getTakeBackTask(desktopId)
     if (takeBackTask) {
       void takeBackTask.then(() => flushQueue(address, retry), () => undefined)
       return
     }
-    if (relay.ownsQueue(key)) return
+    if (!retry && !reconnecting()) void relay.handOffQueue(address)
+    if (relay.ownsQueue(key)) {
+      if (!inBackground() && relay.drainedQueue(key)) {
+        void relay.takeBackQueues().then((complete) => { if (complete) void flushQueue(address, retry) }, () => undefined)
+      }
+      return
+    }
     if (next.relayPending || next.sending || next.saving || submitting.has(key) || state.compactingThreads[key]
-      || editingQueue.has(next.id) || savingQueue.has(next.id)
-      || isArchived(desktopId, targetId, { agent, id: threadId })) return
-    if (!session?.opened || session.linkInterrupted || !state.eventsConnected || reconnecting() || !view || !canSendInBackground()) return
+      || editingQueue.has(next.id) || savingQueue.has(next.id)) return
+    if (!session?.opened || session.linkInterrupted || session.queueHistoryPending.has(threadId)
+      || !state.eventsConnected || reconnecting() || !view || !canSendInBackground()) return
     if (queueLimited(address)) {
       // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
       pauseQueue(key, '当前额度已用完，队列已暂停')
@@ -485,7 +497,7 @@ export function createSendQueue({
     const readyToSend = (): boolean => {
       if (!get().eventsConnected || reconnecting() || !canSendInBackground()) return false
       const current = get().sessions[session.key]
-      if (!current?.opened || current.linkInterrupted || current.transport !== session.transport) return false
+      if (!current?.opened || current.linkInterrupted || current.queueHistoryPending.has(threadId) || current.transport !== session.transport) return false
       // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
       if (queueLimited(address)) throw new Error('当前额度已用完，队列已暂停')
       const thread = current.state.threads[threadId]
@@ -531,6 +543,12 @@ export function createSendQueue({
         const replyLost = code === 'network' || code === 'timeout' || message.startsWith('Codex request timed out:')
         // turn/start 的回包不参加事件回放，发出后丢失回包可能已经在电脑执行。
         const linkInterrupted = get().sessions[session.key]?.linkInterrupted
+        if (preparing && isRetryableSessionRecovery(err)) {
+          const conn = activeConnection(get())
+          if (!streamChanged && !linkInterrupted && conn) retryQueueHistory(conn, session, threadId)
+          void settle(next.error)
+          return
+        }
         void settle(code === 'not_connected' || (preparing && (streamChanged || linkInterrupted)) ? next.error
           : submitted && (streamChanged || replyLost) ? UNCONFIRMED_QUEUED_SEND : message)
         // not_connected 由 backend 在转发前返回，等目标就绪事件再试。
@@ -573,13 +591,50 @@ export function createSendQueue({
 
   const relay = createQueueRelay({
     get, epochs, inBackground, pendingQueueAddresses, queueLimited, updateQueue, updateQueues, pauseQueue,
-    scheduleSteerCheck, rememberSentModelPrefs, patchSession,
-    isSubmitting: (key) => submitting.has(key),
+    scheduleSteerCheck, rememberSentModelPrefs, patchSession, retryQueueHistory,
+    isSubmitting: (key) => submitting.has(key) || reclaiming.has(key),
     isEditing: (id) => editingQueue.has(id) || savingQueue.has(id),
     scheduleAllSteerChecks: () => {
       for (const record of steers.values()) scheduleSteerCheck(record.address)
     },
+    advanceQueueSession: (desktopId, prior, next) => {
+      const { activeId, agentSettings } = get()
+      if (activeId === desktopId && agentSettings?.queueSession === prior) {
+        set({ agentSettings: { ...agentSettings, queueSession: next } })
+      } else if (activeId === desktopId && !agentSettings?.queueSession) {
+        void get().loadAgentSettings('invalidate')
+      }
+    },
+    resumeQueue: (address) => { void flushQueue(address) },
   })
+
+  function withLocalQueue<T>(address: SendAddress | null, operation: () => T | Promise<T>, unavailable: T): T | Promise<T> {
+    if (!address) return operation()
+    const key = sendKey(address)
+    const state = get()
+    const versioned = state.queuedSends[key]?.some((item) => item.relaySession) ||
+      (!!state.agentSettings?.queueSession && relay.ownsQueue(key))
+    if (!versioned) return operation()
+    if (reclaiming.has(key) || submitting.has(key)) return Promise.resolve(unavailable)
+    const navigation = epochs.navigation
+    const epoch = epochs.desktop
+    reclaiming.add(key)
+    return (async () => {
+      try {
+        if (!(await relay.takeBackQueues())) {
+          if (epoch === epochs.desktop && navigation === epochs.navigation) set({ error: t('无法恢复队列') })
+          return unavailable
+        }
+        if (epoch !== epochs.desktop || navigation !== epochs.navigation) return unavailable
+        return await operation()
+      } finally {
+        if (epoch === epochs.desktop) {
+          reclaiming.delete(key)
+          for (const pending of pendingQueueAddresses(address.desktopId)) void flushQueue(pending)
+        }
+      }
+    })()
+  }
 
   const actions: SendActions = {
     sendRevision: async (itemId, text, attachments) => {
@@ -860,8 +915,6 @@ export function createSendQueue({
         void updateQueue(chatKey, (list) => list.map((entry) => entry.id === item.id ? { ...entry, saving: undefined } : entry), false)
         setPreview()
         clearSentDraft(sentDraftKey)
-        // 锁屏可能发生在消息写入本地队列期间，保存后再检查一次能否交给电脑。
-        if (inBackground()) void relay.handOffQueue(chat)
         void flushQueue(chat)
         return true
       }
@@ -1409,15 +1462,32 @@ export function createSendQueue({
   }
 
   return {
-    actions,
+    actions: {
+      ...actions,
+      send: (...args) => args[3] && args[3] !== 'queue'
+        ? Promise.resolve(withLocalQueue(selectedSendAddress(get()), () => actions.send(...args), false))
+        : actions.send(...args),
+      removeQueuedSend: (id) => { void withLocalQueue(selectedSendAddress(get()), () => actions.removeQueuedSend(id), undefined) },
+      beginQueuedEdit: (id) => withLocalQueue(selectedSendAddress(get()), () => actions.beginQueuedEdit(id), null),
+      steerQueuedSend: (id) => Promise.resolve(withLocalQueue(selectedSendAddress(get()), () => actions.steerQueuedSend(id), false)),
+      interruptQueuedSend: (id) => Promise.resolve(withLocalQueue(selectedSendAddress(get()), () => actions.interruptQueuedSend(id), false)),
+      sendQueuedInNewThread: (id, mode) => Promise.resolve(withLocalQueue(selectedSendAddress(get()), () => actions.sendQueuedInNewThread(id, mode), false)),
+      retryQueuedSend: () => Promise.resolve(withLocalQueue(selectedSendAddress(get()), actions.retryQueuedSend, undefined)),
+    } satisfies SendActions,
     updateQueue,
     pauseQueue,
     pauseQueues,
     discardDesktopQueue,
     pendingQueueAddresses,
     flushQueue,
+    resumeQueue: (address: SendAddress) => {
+      if (inBackground()) void relay.handOffQueue(address)
+      void flushQueue(address)
+    },
     handOffQueues: relay.handOffQueues,
     takeBackQueues: relay.takeBackQueues,
+    hasVersionedQueue: relay.hasVersionedQueue,
+    withLocalQueue,
     applyRelayUpdate: relay.applyRelayUpdate,
     scheduleSteerCheck,
     confirmSteer,
@@ -1425,6 +1495,8 @@ export function createSendQueue({
     takeBackTask: relay.getTakeBackTask,
     resetFlights: () => {
       submitting.clear()
+      reclaiming.clear()
+      relay.clearHandoffTimers()
       replacing.clear()
       editingQueue.clear()
       steers.clear()

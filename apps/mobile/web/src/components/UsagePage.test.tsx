@@ -22,6 +22,8 @@ afterEach(() => {
 })
 
 it.each([false, true])('手机读取历史报表，仅在确认缺少 ccusage 时给 Claude 和 pi 提示（%s）', async (missing) => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date(2026, 11, 1, 12))
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const desktop = {
     id: 'reports-desktop', name: 'Desktop', host: 'example.invalid', port: 38500,
@@ -46,6 +48,10 @@ it.each([false, true])('手机读取历史报表，仅在确认缺少 ccusage �
     await act(() => root.render(<UsageHome />))
     await act(() => host.querySelector<HTMLButtonElement>('.qn-usage-host-open')!.click())
     expect(rpc).toHaveBeenCalledWith(desktop, 'usageReports.list', { targetId: target.id, preferLive: true })
+    const today = [...host.querySelectorAll('.qn-usage-card[aria-label="Codex"] .qn-usage-stat')]
+      .find((tile) => tile.querySelector('dt')?.textContent === '目标机今日用量')
+    expect(today?.textContent).toContain('27tokens')
+    expect(today?.textContent).toContain('来源 ccusage 导入报表')
     for (const agent of ['Codex', 'Claude', 'pi']) {
       const card = host.querySelector(`.qn-usage-card[aria-label="${agent}"]`)
       expect(card?.textContent).toContain('目标机历史用量')
@@ -163,7 +169,7 @@ it('模型弹层只显示模型设置，Codex 重置卡在用量详情中经确�
     loadModels: vi.fn().mockResolvedValue(undefined), consumeResetCredit, refreshRateLimits, refreshAccountUsage,
     sessions: { [key]: {
       key, targetId, agent: 'codex', rpc, transport, state: emptyState(), opened: true, opening: false,
-      openError: null, lastSeq: null, resumedCodexThreads: new Set(), loadedThreads: new Set(),
+      openError: null, lastSeq: null, resumedCodexThreads: new Set(), loadedThreads: new Set(), queueHistoryPending: new Set(),
     } },
     models: { [key]: { models: toModelOptions([{ id: 'test-model', displayName: 'Test Model', isDefault: true }]), loading: false, error: null } },
     rateLimits: { [targetId]: {

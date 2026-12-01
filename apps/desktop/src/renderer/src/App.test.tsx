@@ -55,7 +55,7 @@ it('可选择主机和目录创建项目，信任随项目移除', async () => {
     }
     return fallback(method, params)
   })
-  const keys = ['qn-sidebar-workspace-layout', 'qn-sidebar-collapsed-targets', 'qn-sidebar-targets', 'qn-last-target',
+  const keys = ['qn-first-run-complete', 'qn-sidebar-workspace-layout', 'qn-sidebar-collapsed-targets', 'qn-sidebar-targets', 'qn-last-target',
     'qn.projects.order.local', `qn.projects.order.${remote.id}`, `qn.projects.tree.${remote.id}`]
   const savedKeys = keys.map((key) => [key, localStorage.getItem(key)] as const)
   localStorage.setItem(keys[0]!, 'grouped')
@@ -174,6 +174,122 @@ it('可选择主机和目录创建项目，信任随项目移除', async () => {
     refresh.mockRestore()
     rpc.mockImplementation(fallback)
     savedKeys.forEach(([key, value]) => value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value))
+    if (previousScroll) Object.defineProperty(Element.prototype, 'scrollIntoView', previousScroll)
+    else Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each(['本机', '远程', '稍后'])('空白工作区可从引导选择%s', async (option) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const previousScroll = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView')
+  Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() })
+  const originalTargets = useTargets.getState()
+  const originalProjects = useProjects.getState()
+  const originalCodex = useCodex.getState()
+  const originalUi = useUi.getState()
+  const originalTrust = useProjectTrust.getState()
+  const stored = Object.entries(localStorage)
+  const rpc = vi.mocked(call)
+  const fallback = rpc.getMockImplementation()!
+  const remote: SshTarget = {
+    id: 'first-ssh', kind: 'ssh', name: 'dev', host: 'dev.example', port: 22, username: 'root', auth: { kind: 'password' },
+  }
+  let finishConnection: (() => void) | undefined
+  let failDirect: ((error: Error) => void) | undefined
+  let project: Project | undefined
+  localStorage.removeItem('qn-first-run-complete')
+  rpc.mockClear().mockImplementation(async (method, params) => {
+    if (method === 'target.test') return { os: 'Linux', nodeVersion: '26' }
+    if (method === 'targets.save') return remote
+    if (method === 'target.connect') {
+      await new Promise<void>((resolve) => { finishConnection = resolve })
+      useTargets.setState(({ states }) => ({ states: { ...states, [remote.id]: { id: remote.id, state: 'ready' } } }))
+      return
+    }
+    if (method === 'target.enableDirect') return new Promise((_resolve, reject) => { failDirect = reject })
+    if (method === 'projects.save') {
+      const input = params as Pick<Project, 'targetId' | 'path' | 'trusted'>
+      project = { ...input, id: 'first-project', name: 'projects', lastOpenedAt: 1 }
+      return project
+    }
+    if (method === 'projects.list') return project?.targetId === (params as { targetId: string }).targetId ? [project] : []
+    return fallback(method, params)
+  })
+  useTargets.setState({
+    targets: [LOCAL_TARGET], loaded: true, selectedId: LOCAL_TARGET.id, prompts: [], notice: null, sidebarIds: [],
+    states: { local: { id: LOCAL_TARGET.id, state: 'ready' } }, load: vi.fn(async () => undefined),
+  })
+  useProjects.setState({ byTarget: {}, selectedId: null })
+  useUi.setState({ sidebarCollapsed: false, directoryPickerOpen: false, directoryPickerTarget: null })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const button = (parent: ParentNode, label: string) => [...parent.querySelectorAll('button')]
+    .find((item) => item.textContent?.trim() === label || item.querySelector('span > span')?.textContent === label)!
+  const dialog = (title: string) => [...document.querySelectorAll('[role="dialog"]')]
+    .find((item) => item.querySelector('h2')?.textContent === title)!
+  const fill = (input: HTMLInputElement, value: string) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  }
+
+  try {
+    await act(() => root.render(<App />))
+    expect(host.textContent).toContain('欢迎使用 QingCode Next')
+    if (option === '稍后') {
+      await act(() => button(host, '稍后设置').click())
+      expect(host.textContent).toContain('开始构建')
+      expect(localStorage.getItem('qn-first-run-complete')).toBe('1')
+      await act(() => root.render(<App key="restart" />))
+      expect(host.textContent).not.toContain('欢迎使用 QingCode Next')
+      return
+    }
+
+    if (option === '本机') {
+      await act(() => button(host, '打开本机文件夹').click())
+      expect(rpc).not.toHaveBeenCalledWith('target.connect', expect.anything())
+    } else {
+      await act(() => button(host, '连接远程主机').click())
+      const form = dialog('添加 SSH 连接')
+      const address = form.querySelector<HTMLInputElement>('[placeholder="主机"]')!
+      expect(document.activeElement).toBe(address)
+      await act(() => {
+        fill(address, remote.host)
+        fill(form.querySelector<HTMLInputElement>('input[type="password"]')!, 'test-password')
+      })
+      await act(() => button(form, '保存并连接').click())
+      expect(dialog('确认开启直连加速')).toBeUndefined()
+      expect(dialog('选择项目目录').textContent).toContain('正在连接…')
+      expect(rpc).not.toHaveBeenCalledWith('target.enableDirect', expect.anything())
+      expect(rpc).not.toHaveBeenCalledWith('server.req', expect.objectContaining({ method: 'fs.home' }))
+      await act(() => finishConnection!())
+      expect(rpc).toHaveBeenCalledWith('target.enableDirect', { id: remote.id, reuseListener: true, password: 'test-password' })
+      expect(rpc).toHaveBeenCalledWith('server.req', { targetId: remote.id, method: 'fs.home', params: {} })
+      await act(() => failDirect!(new Error('端口已被占用')))
+      expect(useTargets.getState().notice).toContain('端口已被占用')
+      expect(useTargets.getState().states[remote.id]?.state).toBe('ready')
+    }
+
+    const targetId = option === '本机' ? LOCAL_TARGET.id : remote.id
+    expect(rpc).toHaveBeenCalledWith('server.req', { targetId, method: 'fs.home', params: {} })
+    await act(() => button(dialog('选择项目目录'), '选择当前目录').click())
+    await act(() => button(dialog('信任此项目？'), '信任').click())
+    expect(useTargets.getState().selectedId).toBe(targetId)
+    expect(useCodex.getState().currentCwd).toBe('/projects')
+    expect(host.textContent).not.toContain('欢迎使用 QingCode Next')
+    expect(localStorage.getItem('qn-first-run-complete')).toBe('1')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useTargets.setState(originalTargets, true)
+    useProjects.setState(originalProjects, true)
+    useProjectTrust.setState(originalTrust, true)
+    useCodex.setState(originalCodex, true)
+    useUi.setState(originalUi, true)
+    localStorage.clear()
+    stored.forEach(([key, value]) => localStorage.setItem(key, value))
+    rpc.mockImplementation(fallback)
     if (previousScroll) Object.defineProperty(Element.prototype, 'scrollIntoView', previousScroll)
     else Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
     vi.unstubAllGlobals()

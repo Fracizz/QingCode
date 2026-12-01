@@ -28,7 +28,7 @@ const withDirect: SshTarget = {
   ...ssh, direct: { host: 'host', port: 47390, fingerprint: 'ab'.repeat(32), grantId: 'grant' },
 }
 
-describe('SSH 直连加速确认', () => {
+describe('SSH 直连加速选择', () => {
   const original = useTargets.getState()
   const save = vi.fn()
   const test = vi.fn()
@@ -74,32 +74,18 @@ describe('SSH 直连加速确认', () => {
   const autoDirect = () => Array.from(host.querySelectorAll('label'))
     .find((label) => label.textContent?.trim() === '开启直连加速')?.querySelector('input')
 
-  it('新 SSH 默认勾选，测试通过后等待确认，确认后用直连配置连接', async () => {
+  it('新 SSH 先测试再保存，默认在连接就绪后配置直连', async () => {
     await render()
     expect(autoDirect()?.checked).toBe(true)
     await fill('[placeholder="主机"]', ssh.host)
     await fill('[type="password"]', 'test-password')
-    await click('保存')
+    await click('保存并连接')
 
-    expect(test).toHaveBeenCalledWith(expect.objectContaining({ id: ssh.id }), { password: 'test-password', remember: true })
-    expect(host.textContent).toContain('确认开启直连加速')
+    expect(test).toHaveBeenCalledWith(expect.objectContaining({ host: ssh.host }), { password: 'test-password', remember: true })
+    expect(test).toHaveBeenCalledBefore(save)
+    expect(host.textContent).not.toContain('确认开启直连加速')
     expect(enableDirect).not.toHaveBeenCalled()
-    expect(onSaved).not.toHaveBeenCalled()
-
-    await click('确认并开启')
-    expect(enableDirect).toHaveBeenCalledExactlyOnceWith({ id: ssh.id, reuseListener: true, password: 'test-password' })
-    expect(onSaved).toHaveBeenCalledExactlyOnceWith(withDirect, { password: 'test-password', remember: true })
-    expect(onClose).toHaveBeenCalledOnce()
-  })
-
-  it('可在首次确认时跳过直连并完成 SSH 连接', async () => {
-    await render()
-    await fill('[placeholder="主机"]', ssh.host)
-    await click('保存')
-    await click('仅使用 SSH')
-
-    expect(enableDirect).not.toHaveBeenCalled()
-    expect(onSaved).toHaveBeenCalledExactlyOnceWith(ssh, { remember: true })
+    expect(onSaved).toHaveBeenCalledExactlyOnceWith(ssh, { password: 'test-password', remember: true }, true)
     expect(onClose).toHaveBeenCalledOnce()
   })
 
@@ -107,35 +93,29 @@ describe('SSH 直连加速确认', () => {
     await render()
     await fill('[placeholder="主机"]', ssh.host)
     await act(() => autoDirect()?.click())
-    await click('保存')
+    await click('保存并连接')
 
     expect(host.textContent).not.toContain('确认开启直连加速')
     expect(enableDirect).not.toHaveBeenCalled()
-    expect(onSaved).toHaveBeenCalledExactlyOnceWith(ssh, { remember: true })
+    expect(onSaved).toHaveBeenCalledExactlyOnceWith(ssh, { remember: true }, false)
   })
 
-  it('自动配置失败时给出提示并继续 SSH 连接', async () => {
-    enableDirect.mockRejectedValue(new Error('端口已被占用'))
+  it('新 SSH 测试失败时保留表单和输入，重试通过后才保存', async () => {
+    test.mockRejectedValueOnce(new Error('认证失败'))
     await render()
     await fill('[placeholder="主机"]', ssh.host)
-    await click('保存')
-    await click('确认并开启')
+    await click('保存并连接')
 
-    expect(useTargets.getState().notice).toContain('端口已被占用')
-    expect(onSaved).toHaveBeenCalledExactlyOnceWith(ssh, { remember: true })
-  })
-
-  it('SSH 测试失败时保留表单，等待重试', async () => {
-    test.mockRejectedValue(new Error('认证失败'))
-    await render()
-    await fill('[placeholder="主机"]', ssh.host)
-    await click('保存')
-
-    expect(host.textContent).toContain('配置已保存，但连接测试失败')
-    expect(host.textContent).not.toContain('确认开启直连加速')
+    expect(host.textContent).toContain('认证失败')
+    expect(save).not.toHaveBeenCalled()
     expect(enableDirect).not.toHaveBeenCalled()
     expect(onSaved).not.toHaveBeenCalled()
     expect(onClose).not.toHaveBeenCalled()
+    expect(host.querySelector<HTMLInputElement>('[placeholder="主机"]')?.value).toBe(ssh.host)
+
+    await click('保存并连接')
+    expect(save).toHaveBeenCalledOnce()
+    expect(onSaved).toHaveBeenCalledOnce()
   })
 
   it('编辑已有连接时可确认手动开启，并直接显示开启状态', async () => {

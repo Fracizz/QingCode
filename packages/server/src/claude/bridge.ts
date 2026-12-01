@@ -1180,7 +1180,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
         session.state.items[id]?.type === 'contextCompaction' && session.state.items[id]?.status === 'completed')
     const mapped = mapSdkMessage(missingCompaction ? {
       ...record, is_error: true, errors: [scalarText(record.result) || 'Claude 未返回压缩结果'],
-    } : message, ctx, session.state)
+    } : message, ctx, session.state, { interrupted: !!session.turnId && session.interruptedTurnId === session.turnId })
     session.state = mapped.state
     for (const note of mapped.notifications) {
       if (note.method !== 'account/rateLimits/updated') this.notify(note)

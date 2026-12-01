@@ -130,7 +130,7 @@ export function applyNotification(s: ConversationState, n: ServerNotification): 
         }
         const subagent = thread && subagentThreadMetadata(thread)
         if (subagent) next.subagent = subagent
-        if (status !== 'error') next = clearError(next)
+        if (status !== 'error' && (status !== 'running' || current.status !== 'running')) next = clearError(next)
         if (thread && Array.isArray(thread.turns)) {
           for (const turn of thread.turns) next = mergeTurnItems(next, turn, false)
         }
@@ -210,7 +210,7 @@ export function applyNotification(s: ConversationState, n: ServerNotification): 
           return mergeTurnItems(current, params.turn, false)
         }
         let next: ThreadView = {
-          ...clearError(current),
+          ...(turnId && current.activeTurnId === turnId ? current : clearError(current)),
           status: 'running',
           activity: current.activity === 'pending' || current.activity === 'input' ? current.activity : 'running',
           activeTurnId: turnId || current.activeTurnId,
@@ -225,9 +225,7 @@ export function applyNotification(s: ConversationState, n: ServerNotification): 
       const turn = asRecord(params.turn)
       const turnStatus = scalarText(turn?.status) || 'completed'
       const failed = turnStatus === 'failed' || turnStatus === 'interrupted'
-      const message =
-        errorText(turn?.error) ??
-        (turnStatus === 'interrupted' ? 'Turn interrupted' : turnStatus === 'failed' ? 'Turn failed' : undefined)
+      const reportedError = errorText(turn?.error)
       return withThread(s, id, (current) => {
         let next = mergeTurnItems(current, params.turn, false)
         const completedId = idValue(turn?.id) || idValue(params.turnId) || current.activeTurnId || ''
@@ -243,7 +241,10 @@ export function applyNotification(s: ConversationState, n: ServerNotification): 
           pendingApprovals: [],
         }
         if (failed || next.promptSuggestion?.turnId !== next.turns?.at(-1)?.id) delete next.promptSuggestion
-        if (message) next.error = message
+        const currentTurnError = completedId === (current.activeTurnId ?? current.turns?.at(-1)?.id) ? current.error : undefined
+        if (reportedError) next.error = reportedError
+        else if (turnStatus === 'failed') next.error = currentTurnError ?? 'Turn failed'
+        else if (turnStatus === 'interrupted') next.error = 'Turn interrupted'
         else delete next.error
         return next
       })
@@ -418,6 +419,7 @@ export function applyNotification(s: ConversationState, n: ServerNotification): 
       const willRetry = params.willRetry === true
       return withThread(s, id, (thread) => {
         if (thread.status === 'running' && thread.activeTurnId && turnId && turnId !== thread.activeTurnId) return thread
+        if (willRetry && turnId && finishedTurn(thread, turnId, '')) return thread
         return {
           ...thread,
           status: willRetry ? 'running' : 'error',

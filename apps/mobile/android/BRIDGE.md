@@ -69,7 +69,7 @@
 | `storage.get` | `{key}` | 明文字符串或 `null` |
 | `storage.set` | `{key, value?}` | `{ok:true}`；省略或 `value:null` 表示删除 |
 
-`port` 缺省为 38500；`host` 支持域名、IPv4、裸 IPv6 或 `[IPv6]`（不支持 IPv6 zone id），也可内嵌端口；同时提供 `port` 参数时以该参数为准。`fp` 接受 64 位十六进制，可带冒号、大小写；`SHA256:` base64 形式不接受。HTTPS 的 `HostnameVerifier` 一律放行，身份只由证书指纹保证，以兼容 frp / IP / 域名。连接超时 8 秒；普通 JSON 请求读超时 30 秒；events 不设读超时，由 20 秒心跳与 60 秒无数据看门狗断开。
+`port` 缺省为 38500；`host` 支持域名、IPv4、裸 IPv6 或 `[IPv6]`（不支持 IPv6 zone id），也可内嵌端口；同时提供 `port` 参数时以该参数为准。`fp` 接受 64 位十六进制，可带冒号、大小写；`SHA256:` base64 形式不接受。HTTPS 的 `HostnameVerifier` 一律放行，身份只由证书指纹保证，以兼容 frp / IP / 域名。连接超时 8 秒；普通 JSON 请求读超时 30 秒；events 使用同一读超时，另外由 20 秒心跳与 60 秒无数据看门狗检查。开启后台连接时，界面事件流断开后前台服务可按相同的证书指纹在后台重拨。返回前台后界面重新接入并补齐事件。关闭开关后，Activity 切后台会关闭原生事件流。
 
 `storage.*` 的值用 Android Keystore AES/GCM 密钥加密后存 SharedPreferences；`token` 不会写入日志、URL 或错误正文。
 

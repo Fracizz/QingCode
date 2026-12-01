@@ -56,6 +56,8 @@ export type MobileAgentSettings = {
   fastHistoryOpen?: true
   /** 电脑网关支持锁屏后代发排队消息（mobile.queue.put / take）。 */
   backgroundQueue?: true
+  /** 新网关分配、收回后轮换的代发会话标识。 */
+  queueSession?: string
   globalAccessModes?: GlobalAccessModes
   /** 电脑端设置的隐藏模型名单（只读）。 */
   hiddenModels?: HiddenModels
@@ -93,6 +95,7 @@ export function parseMobileAgents(value: unknown): MobileAgentSettings | null {
     ...(value.agentAuthRuntimeIds === true ? { agentAuthRuntimeIds: true } : {}),
     ...(value.fastHistoryOpen === true ? { fastHistoryOpen: true } : {}),
     ...(value.backgroundQueue === true ? { backgroundQueue: true } : {}),
+    ...(typeof value.queueSession === 'string' ? { queueSession: value.queueSession } : {}),
     ...(globalAccessModes ? { globalAccessModes } : {}),
     ...(hiddenModels ? { hiddenModels } : {}),
     agents,

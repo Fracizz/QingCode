@@ -14,6 +14,7 @@ import {
   getLocale,
   importedUsageMetrics,
   importedUsageSummary,
+  localUsageDate,
   parseUsageReports,
   recentUsageDays,
   remainingQuotaPercent,
@@ -21,6 +22,7 @@ import {
   severityForPercent,
   t,
   tightestPercent,
+  todayAccountUsageMetric,
   translateMessage,
   usageReportSource,
   usageReportTime,
@@ -306,7 +308,7 @@ function UsageDetail({ target, onBack }: { target: Target; onBack: () => void })
         {codexEnabled && (
           <UsageCard agent="codex">
             <CodexQuotaSection targetId={target.id} available={available} opened={codexOpened} onRead={refresh} />
-            <CodexUsageSection targetId={target.id} opened={codexOpened} />
+            <CodexUsageSection targetId={target.id} opened={codexOpened} report={reports.codex} />
             <CodexAccountSection targetId={target.id} />
             <UsageHistorySection report={reports.codex} />
           </UsageCard>
@@ -427,33 +429,44 @@ function CodexQuotaSection({ targetId, available, opened, onRead }: {
   )
 }
 
-function CodexUsageSection({ targetId, opened }: { targetId: string; opened: boolean }) {
+function CodexUsageSection({ targetId, opened, report }: { targetId: string; opened: boolean; report?: UsageReport }) {
   const usage = useApp((s) => s.rateLimits[targetId]?.usage)
   const loading = useApp((s) => s.rateLimits[targetId]?.usageLoading === true)
   const error = useApp((s) => s.rateLimits[targetId]?.usageError ?? null)
+  const now = useNow()
+  const today = todayAccountUsageMetric(usage, report, new Date(now))
   return (
     <UsageSection title={t('总用量')} badge={loading && <span className="qn-usage-note ml-auto">{t('刷新中…')}</span>}>
       {error && <p className="qn-usage-error">{accountReadErrorText(error)}</p>}
-      {usage ? <UsageStats usage={usage} /> : !loading && !error && (
+      {(usage || today.source) && <UsageStats usage={usage} today={today} now={now} />}
+      {!usage && !loading && !error && (
         <p className="qn-usage-empty-text">{opened ? t('暂无用量数据') : t('打开 Codex 后可查看')}</p>
       )}
     </UsageSection>
   )
 }
 
-function UsageStats({ usage }: { usage: AccountUsage }) {
+function UsageStats({ usage, today, now }: {
+  usage: AccountUsage | null | undefined; today: ReturnType<typeof todayAccountUsageMetric>; now: number
+}) {
   const days = recentUsageDays(usage, USAGE_DAYS)
+  const metrics = usage ? accountUsageMetrics(usage, days) : []
   return (
     <>
       <dl className="qn-usage-stats">
-        {accountUsageMetrics(usage, days).map((tile) => (
+        <div className="qn-usage-stat qn-usage-stat-today">
+          <dt>{today.label}</dt>
+          <dd><strong>{today.value}</strong>{today.unit && <span>{today.unit}</span>}</dd>
+          {today.source && <dd className="qn-usage-note">{today.source}</dd>}
+        </div>
+        {metrics.map((tile) => (
           <div key={tile.label} className="qn-usage-stat">
             <dt>{tile.label}</dt>
             <dd><strong>{tile.value}</strong>{tile.unit && <span>{tile.unit}</span>}</dd>
           </div>
         ))}
       </dl>
-      {days.length > 1 && <DailyChart days={days} />}
+      {days.length > 0 && <DailyChart days={days} now={now} />}
     </>
   )
 }
@@ -491,10 +504,11 @@ function ImportedUsageDetails({ report }: { report: UsageReport }) {
 }
 
 /** 近几天每日 token 柱状图：单系列不需要图例；点按柱子查看当天数值。 */
-function DailyChart({ days }: { days: AccountUsage['daily'] }) {
-  const [active, setActive] = useState<number | null>(null)
+function DailyChart({ days, now = Date.now() }: { days: AccountUsage['daily']; now?: number }) {
+  const [active, setActive] = useState<string | null>(null)
   const max = Math.max(1, ...days.map((day) => day.tokens))
-  const shown = active === null ? null : days[active]
+  const shown = days.find(({ date }) => date === active)
+  const today = localUsageDate(new Date(now))
   return (
     <figure className="qn-usage-chart">
       <figcaption>
@@ -505,17 +519,21 @@ function DailyChart({ days }: { days: AccountUsage['daily'] }) {
         days: days.length,
         list: days.map((day) => `${formatUsageDay(day.date)} ${formatTokens(day.tokens)}`).join(', '),
       })}>
-        {days.map((day, index) => (
-          <button type="button" key={day.date} className="qn-usage-bar-slot" aria-pressed={active === index}
+        {days.map((day) => (
+          <button type="button" key={day.date} className="qn-usage-bar-slot" aria-pressed={active === day.date}
             aria-label={`${formatUsageDay(day.date)} ${formatTokens(day.tokens)} tokens`}
-            onClick={() => setActive(active === index ? null : index)}>
+            onClick={() => setActive(active === day.date ? null : day.date)}>
             <span className="qn-usage-bar-col" data-empty={day.tokens === 0 || undefined}
               style={{ height: `${Math.max(4, (day.tokens / max) * 100)}%` }} />
           </button>
         ))}
       </div>
       <div className="qn-usage-axis" aria-hidden>
-        {days.map((day, index) => <span key={day.date} data-active={active === index || undefined}>{formatUsageDay(day.date, 'weekday')}</span>)}
+        {days.map(({ date }) => (
+          <span key={date} data-active={active === date || undefined}>
+            {date.slice(0, 10) === today ? t('今天') : formatUsageDay(date, 'weekday')}
+          </span>
+        ))}
       </div>
     </figure>
   )

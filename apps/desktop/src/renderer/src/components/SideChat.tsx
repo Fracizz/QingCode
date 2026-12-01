@@ -107,7 +107,8 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
   })
   const streamingId = running ? streamingReplyId(view) : undefined
   const interrupted = !running && view?.activity === 'interrupted'
-  const showProgress = approvals.length === 0 && !openError
+  const turnError = interrupted ? undefined : view?.error
+  const showProgress = approvals.length === 0 && !openError && !(running && turnError)
     && (running ? needsTurnProgress(view, visibleFlow) : backgroundLabel || hasPendingSubmission(items, !!sendingMessage || sendingQueued))
   const agent = sideAgent ?? DEFAULT_AGENT
   const capabilities = AGENT_CAPABILITIES[agent]
@@ -247,7 +248,6 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
           <div ref={contentRef} className={`mx-auto flex min-h-full flex-col ${contentWidthClassName}`}>
             {!side.expired && targetState !== 'ready' && <ChatTargetNote targetId={sideTargetId} onConnect={onConnect} />}
             {targetState === 'ready' && openError && <div className="mb-3"><ErrorNote message={openError} /></div>}
-            {!running && !interrupted && view?.error && <div className="mb-3"><TurnErrorNote error={view.error} /></div>}
             {showWelcome ? (
               <div className="flex flex-1 items-center justify-center">
                 <EmptyState>{annotationCount ? t('引用会随追问发送。') : t('可以在主对话选中文字，引用到这里。')}</EmptyState>
@@ -277,6 +277,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
                   respondApproval={respondApproval} respondUserInput={respondUserInput} />}
               </div>
             )}
+            {turnError && <div className="mt-4"><TurnErrorNote error={turnError} retrying={running} /></div>}
           </div>
         </SelectionLayer>
         {!pinned && <ChatJumpToBottom onClick={scrollToBottom} contentWidthClassName={contentWidthClassName} compact />}

@@ -75,7 +75,9 @@ public final class NativeBridge {
   private final ScheduledExecutorService watchdog;
   private final ConcurrentHashMap<String, EventStream> streams = new ConcurrentHashMap<>();
   private final AtomicLong streamSequence = new AtomicLong();
+  private final AtomicLong eventGeneration = new AtomicLong();
   private final AtomicBoolean closed = new AtomicBoolean(false);
+  private volatile boolean eventsEnabled = true;
 
   private final EventStream.Sink streamSink = new EventStream.Sink() {
     @Override public void event(String stream, JSONObject event) {
@@ -180,12 +182,28 @@ public final class NativeBridge {
 
   void close() {
     if (!closed.compareAndSet(false, true)) return;
+    DesktopConnectionService.clearEndpoint(this);
     activityRequests.close();
     updates.close();
     for (EventStream stream : streams.values()) stream.stop(null, false);
     streams.clear();
     executor.shutdownNow();
     watchdog.shutdownNow();
+  }
+
+  void setEventsEnabled(boolean enabled) {
+    eventsEnabled = enabled;
+    if (!enabled) restartEvents();
+  }
+
+  void restartEvents() {
+    eventGeneration.incrementAndGet();
+    DesktopConnectionService.bridgeInterrupted(this);
+    for (EventStream stream : streams.values()) {
+      try {
+        executor.execute(() -> stream.stop(null, true));
+      } catch (RejectedExecutionException ignored) { }
+    }
   }
 
   void onActivityResult(int requestCode, int resultCode, Intent data) {
@@ -208,7 +226,10 @@ public final class NativeBridge {
       Object value = params.opt(setting ? "enabled" : "active");
       if (!(value instanceof Boolean)) throw new BridgeException("bad_request", "后台连接设置无效");
       if (setting) callback.setBackgroundConnectionEnabled((Boolean) value);
-      else callback.setDesktopConnectionActive((Boolean) value);
+      else {
+        if (!(Boolean) value) DesktopConnectionService.clearEndpoint(this);
+        callback.setDesktopConnectionActive((Boolean) value);
+      }
       return value;
     }
     if ("screen.get".equals(method)) return callback.keepScreenOn();
@@ -289,21 +310,28 @@ public final class NativeBridge {
   }
 
   private void openEvents(Object requestId, JSONObject params) throws Exception {
+    long generation = eventGeneration.get();
+    if (!eventsEnabled) throw new BridgeException("network", "事件流已断开");
     String fingerprint = requireFingerprint(params);
     String token = requireToken(params);
     URL target = PinnedHttps.url(params, "/events");
-    HttpsURLConnection connection = PinnedHttps.openEvents(target, fingerprint, token);
-    String id = "s" + streamSequence.incrementAndGet();
-    EventStream stream = new EventStream(id, connection, streamSink, watchdog);
-    streams.put(id, stream);
-    if (closed.get()) {
-      streams.remove(id);
-      stream.stop(null, false);
-      throw new BridgeException("internal", "应用已关闭");
+    DesktopConnectionService.Endpoint source = DesktopConnectionService.bridgeOpening(this, target, fingerprint, token);
+    try {
+      HttpsURLConnection connection = PinnedHttps.openEvents(target, fingerprint, token);
+      String id = "s" + streamSequence.incrementAndGet();
+      EventStream stream = new EventStream(id, connection, streamSink, watchdog);
+      streams.put(id, stream);
+      if (closed.get() || !eventsEnabled || generation != eventGeneration.get()) {
+        streams.remove(id);
+        stream.stop(null, false);
+        throw new BridgeException("network", "事件流已断开");
+      }
+      // 用同一工作线程先投递编号，WebView 才能识别紧随其后的首帧或断开回调。
+      replySuccess(requestId, id);
+      stream.run();
+    } finally {
+      DesktopConnectionService.bridgeClosed(source);
     }
-    // 用同一工作线程先投递编号，WebView 才能识别紧随其后的首帧或断开回调。
-    replySuccess(requestId, id);
-    stream.run();
   }
 
   private Object closeEvents(JSONObject params) throws Exception {

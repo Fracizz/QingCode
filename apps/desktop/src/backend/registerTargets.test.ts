@@ -100,7 +100,7 @@ describe('registerTargetMethods', () => {
   it.each([
     { enabled: false, port: 47390 },
     { enabled: true, port: 48000 },
-  ])('自动配置沿用远端监听（已有监听 $enabled），保存后首次连接即可用直连', async ({ enabled, port }) => {
+  ])('SSH 就绪后配置直连（已有监听 $enabled），下次连接优先直连', async ({ enabled, port }) => {
     const userData = await mkdtemp(join(tmpdir(), 'qn-direct-target-'))
     const previousUserData = backendConfig.userData
     backendConfig.userData = userData
@@ -112,6 +112,8 @@ describe('registerTargetMethods', () => {
     const executed: Array<readonly string[]> = []
     const remote = vi.mocked(runRemoteServerCommands)
     const direct = vi.mocked(connectDirectTarget)
+    const ssh = vi.mocked(connectSshTarget)
+    const sshClose = vi.fn()
     const load = vi.mocked(loadSecret)
     const save = vi.mocked(updateSecret)
     let saved: SavedSecret = { password: 'saved-password' }
@@ -131,12 +133,17 @@ describe('registerTargetMethods', () => {
       }
       return results
     })
+    ssh.mockResolvedValue({ request: vi.fn(), codexSend: vi.fn(), close: sshClose })
     direct.mockResolvedValue({ request: vi.fn(), codexSend: vi.fn(), close: vi.fn() })
     const router = new BackendRouter()
     registerTargetMethods(router)
     try {
       await writeTargets(userData, [target])
+      await router.invoke('target.connect', { id: target.id })
+      expect(ssh).toHaveBeenCalledOnce()
+      expect(direct).not.toHaveBeenCalled()
       const updated = await router.invoke('target.enableDirect', { id: target.id, reuseListener: true })
+      expect(sshClose).not.toHaveBeenCalled()
       expect(updated).toMatchObject({ direct: { host: target.host, port, fingerprint, grantId: 'grant' } })
       expect(remote).toHaveBeenCalledOnce()
       expect(executed).toEqual([
@@ -147,14 +154,46 @@ describe('registerTargetMethods', () => {
       expect(await readTargets(userData)).toContainEqual(updated)
       expect(saved).toEqual({ password: 'saved-password', directToken: token })
 
+      await router.invoke('target.disconnect', { id: target.id })
       await router.invoke('target.connect', { id: target.id })
       expect(direct).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
         target: expect.objectContaining({ host: target.host, port, fingerprint }), token,
       }))
-      expect(connectSshTarget).not.toHaveBeenCalled()
+      expect(ssh).toHaveBeenCalledOnce()
     } finally {
       await router.invoke('target.disconnect', { id: target.id })
-      for (const mock of [remote, direct, load, save]) mock.mockReset()
+      for (const mock of [remote, direct, ssh, load, save]) mock.mockReset()
+      backendConfig.userData = previousUserData
+      await rm(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('配置期间主机地址改变时撤销旧主机的直连授权', async () => {
+    const userData = await mkdtemp(join(tmpdir(), 'qn-direct-target-'))
+    const previousUserData = backendConfig.userData
+    backendConfig.userData = userData
+    const target: SshTarget = { id: 'remote', name: '远程', kind: 'ssh', host: 'old', port: 22, username: 'user', auth: { kind: 'agent' } }
+    const changed = { ...target, host: 'new' }
+    const code = encodeDirectCode({ v: 1, hosts: [target.host], port: 47390, token: 't'.repeat(43), fingerprint: 'ab'.repeat(32) })
+    const remote = vi.mocked(runRemoteServerCommands)
+    remote.mockImplementationOnce(async () => {
+      await writeTargets(userData, [changed])
+      return [{ code, grantId: 'old-host-grant' }]
+    }).mockResolvedValueOnce([])
+    const router = new BackendRouter()
+    registerTargetMethods(router)
+    try {
+      await writeTargets(userData, [target])
+      await expect(router.invoke('target.enableDirect', { id: target.id, reuseListener: true }))
+        .rejects.toThrow('SSH 连接配置已更改')
+      expect((await readTargets(userData)).find(({ id }) => id === target.id)).toEqual(changed)
+      expect(updateSecret).not.toHaveBeenCalled()
+      await vi.waitFor(() => expect(remote).toHaveBeenLastCalledWith(
+        expect.objectContaining({ target }),
+        [['direct', 'revoke', '--id', 'old-host-grant']],
+      ))
+    } finally {
+      remote.mockReset()
       backendConfig.userData = previousUserData
       await rm(userData, { recursive: true, force: true })
     }

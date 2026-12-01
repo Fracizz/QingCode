@@ -16,12 +16,14 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.view.RoundedCorner;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.window.OnBackInvokedDispatcher;
 import android.webkit.PermissionRequest;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -102,6 +104,7 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
       @Override public void onAvailable(Network network) {
         if (destroyed || network.equals(defaultNetwork)) return;
         defaultNetwork = network;
+        if (!resumed && connectionServiceStarted && bridge != null) bridge.restartEvents();
         // 默认路由变化后旧 socket 可能还没报错，立即让页面检查连接。
         if (webView != null) webView.evaluateJavascript(
           "if (typeof window.__qnNetworkAvailable === 'function') window.__qnNetworkAvailable()", null);
@@ -110,6 +113,7 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
       @Override public void onLost(Network network) {
         if (destroyed || !network.equals(defaultNetwork)) return;
         defaultNetwork = null;
+        if (!resumed && connectionServiceStarted && bridge != null) bridge.restartEvents();
         if (webView != null) webView.evaluateJavascript(
           "if (typeof window.__qnNetworkLost === 'function') window.__qnNetworkLost()", null);
       }
@@ -120,6 +124,8 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
   @Override protected void onResume() {
     super.onResume();
     resumed = true;
+    DesktopConnectionService.setBackground(false);
+    if (bridge != null) bridge.setEventsEnabled(true);
     updateConnectionService();
     if (webView != null) {
       long awayMs = pausedAt < 0 ? 0 : SystemClock.elapsedRealtime() - pausedAt;
@@ -132,10 +138,14 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
 
   @Override protected void onPause() {
     resumed = false;
+    DesktopConnectionService.setBackground(connectionServiceStarted);
     pausedAt = SystemClock.elapsedRealtime();
     // 后台连接开启时 WebView 不暂停，页面可能仍是 visible；显式通知页面把排队消息交给电脑代发。
     if (webView != null) webView.evaluateJavascript("if (typeof window.__qnPause === 'function') window.__qnPause()", null);
-    if (webView != null && !connectionServiceStarted) webView.onPause();
+    if (!connectionServiceStarted) {
+      if (bridge != null) bridge.setEventsEnabled(false);
+      if (webView != null) webView.onPause();
+    }
     super.onPause();
   }
 
@@ -259,7 +269,11 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
       if (connectionServiceStarted) {
         stopService(intent);
         connectionServiceStarted = false;
-        if (!resumed && webView != null) webView.onPause();
+        DesktopConnectionService.setBackground(false);
+        if (!resumed) {
+          if (bridge != null) bridge.setEventsEnabled(false);
+          if (webView != null) webView.onPause();
+        }
       }
     } else if (resumed && !connectionServiceStarted) {
       try {
@@ -426,6 +440,17 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
       }
     });
     view.setWebViewClient(new WebViewClient() {
+      @Override public boolean onRenderProcessGone(WebView current, RenderProcessGoneDetail detail) {
+        if (current != webView) return true;
+        if (current.getParent() instanceof ViewGroup) ((ViewGroup) current.getParent()).removeView(current);
+        current.destroy();
+        webView = null;
+        if (bridge != null) bridge.close();
+        bridge = null;
+        if (!destroyed && !isFinishing()) recreate();
+        return true;
+      }
+
       @Override public boolean shouldOverrideUrlLoading(WebView current, String url) {
         return overrideUrl(url);
       }

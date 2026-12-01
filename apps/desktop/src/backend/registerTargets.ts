@@ -1,5 +1,6 @@
 import { readAppSettings } from './settings/settingsStore'
 import { hostname } from 'node:os'
+import { isDeepStrictEqual } from 'node:util'
 import { decodeDirectCode, isPluginManagementMethod } from '@qn/protocol'
 import {
   LOCAL_TARGET,
@@ -184,6 +185,12 @@ export function registerTargetMethods(router: BackendRouter): void {
     try {
       updated = await withTargetMutation(backendConfig.userData, async (targets, write) => {
         const previous = targets.find((item) => item.id === id)
+        if (previous?.kind !== 'ssh') throw new RouterError('not_found', `目标 ${id} 不存在`)
+        // 配置直连期间可能修改主机或授权，旧远端的授权不能覆盖新配置。
+        if (previous.host !== target.host || previous.port !== target.port || previous.username !== target.username ||
+            !isDeepStrictEqual(previous.auth, target.auth) || !isDeepStrictEqual(previous.direct, target.direct)) {
+          throw new RouterError('connect_failed', 'SSH 连接配置已更改，请重新开启直连加速')
+        }
         const next = setSshDirect(targets, id, {
           host: dialHost, port: code.port, fingerprint: code.fingerprint, grantId,
         })
@@ -197,7 +204,7 @@ export function registerTargetMethods(router: BackendRouter): void {
         }
         manager.updateTarget(next.target)
         // 新授权落盘后再撤销旧授权，保存失败时旧授权仍可用。
-        const previousGrant = previous?.kind === 'ssh' ? previous.direct?.grantId : undefined
+        const previousGrant = previous.direct?.grantId
         if (previousGrant && previousGrant !== grantId) void revoke(previousGrant)
         return next.target
       })

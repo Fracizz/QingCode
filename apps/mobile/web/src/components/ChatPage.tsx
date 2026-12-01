@@ -187,14 +187,14 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const approvals = view?.pendingApprovals ?? []
   const running = view?.status === 'running'
   const interrupted = !running && view?.activity === 'interrupted'
-  const turnError = !running && !interrupted ? view?.error : undefined
+  const turnError = interrupted ? undefined : view?.error
   const currentStop = running && stopRequest?.chatKey === chatKey && stopRequest.turnId === interruptTurnIdOf(view) ? stopRequest : null
   const stopping = currentStop !== null
   // 中断失败回来时本轮可能已结束或已切走，只对仍在运行的同一轮提示失败。
   const liveTurn = useRef<string | null>(null)
   liveTurn.current = running ? JSON.stringify([chatKey, interruptTurnIdOf(view)]) : null
   const activeItemIds = running ? view.turns?.find((turn) => turn.id === view.activeTurnId)?.itemIds : undefined
-  const progress = approvals.length > 0 ? null
+  const progress = approvals.length > 0 || (running && turnError) ? null
     : running ? view.activity === 'input' ? t('等待输入…')
       : view.activity === 'pending' ? t('等待审批…')
         : t('{agent} {phase}…', { agent: agentLabel(selectedAgent), phase: replyPhase(items, activeItemIds) })

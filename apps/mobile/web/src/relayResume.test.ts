@@ -21,6 +21,7 @@ it('锁屏时保存完成后补交排队消息，解锁后重连并收回电脑�
   let sentIds: string[] = []
   let historyReadsBeforeTake = 0
   let historyReadsAfterTake = 0
+  let readAfterTakeFailures = 0
   let checkHistoryRecovery = false
   let tookRemainingQueue = false
   let locked = false
@@ -52,9 +53,13 @@ it('锁屏时保存完成后补交排队消息，解锁后重连并收回电脑�
         return { reply: { id: request.msg.id, result: { thread: { id: 'resumed-create', turns: [] } } } }
       }
       if (checkHistoryRecovery && request.msg?.method === 'thread/read') {
-        if (tookRemainingQueue) historyReadsAfterTake++
-        else {
+        if (!tookRemainingQueue) {
           historyReadsBeforeTake++
+          throw Object.assign(new Error('历史请求超时'), { code: 'timeout' })
+        }
+        historyReadsAfterTake++
+        if (readAfterTakeFailures > 0) {
+          readAfterTakeFailures--
           throw Object.assign(new Error('历史请求超时'), { code: 'timeout' })
         }
       }
@@ -163,6 +168,7 @@ it('锁屏时保存完成后补交排队消息，解锁后重连并收回电脑�
     await vi.advanceTimersByTimeAsync(100)
     expect(relayed).toHaveLength(2)
     checkHistoryRecovery = true
+    readAfterTakeFailures = 1
     window.__qnResume?.(30_000)
     await vi.advanceTimersByTimeAsync(300)
     expect(opened).toHaveBeenCalledTimes(3)
@@ -172,22 +178,32 @@ it('锁屏时保存完成后补交排队消息，解锁后重连并收回电脑�
     expect(queue()[0]?.text).toBe('收回后续发')
     expect(queue()[0]?.relayPending).toBeUndefined()
     expect(queue()[0]?.error).toBeUndefined()
+    expect(view()?.items.filter((item) => item.kind === 'user' && item.text === '收回后续发')).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(1600)
+    expect(historyReadsAfterTake).toBeGreaterThan(1)
     checkHistoryRecovery = false
     await vi.advanceTimersByTimeAsync(30_000)
     expect(queue()).toEqual([])
     expect(view()?.items.filter((item) => item.kind === 'user' && item.text === '收回后续发')).toHaveLength(1)
 
+    await expect(advance(state().send('切换网络前的一轮'), 30)).resolves.toBe(true)
+    window.__qnNetworkLost?.()
+    await expect(advance(state().send('后台联网后交接'), 30)).resolves.toBe(true)
     window.__qnPause?.()
+    expect(relayed).toHaveLength(2)
     window.__qnNetworkAvailable?.()
-    expect(opened).toHaveBeenCalledTimes(3)
-    window.__qnResume?.()
     await vi.advanceTimersByTimeAsync(300)
     expect(opened).toHaveBeenCalledTimes(4)
+    expect(relayed).toHaveLength(3)
+    expect(relayed[2]?.request.params.msg.params.input).toEqual([expect.objectContaining({ text: '后台联网后交接' })])
+    window.__qnResume?.()
+    await vi.advanceTimersByTimeAsync(300)
+    expect(opened).toHaveBeenCalledTimes(5)
 
     // 系统已暂停 WebView，页面没收到隐藏通知，仍按原生上报的时长恢复。
     window.__qnResume?.(30_000)
     await vi.advanceTimersByTimeAsync(300)
-    expect(opened).toHaveBeenCalledTimes(5)
+    expect(opened).toHaveBeenCalledTimes(6)
 
     useApp.setState({ backgroundConnectionEnabled: true })
     const creating = state().newThread('codex')
@@ -197,7 +213,7 @@ it('锁屏时保存完成后补交排队消息，解锁后重连并收回电脑�
     // 短暂锁屏也可能漏掉暂停通知，回包随原请求返回时仍能确认这次新建。
     window.__qnResume?.(5_000)
     await vi.advanceTimersByTimeAsync(300)
-    expect(opened).toHaveBeenCalledTimes(6)
+    expect(opened).toHaveBeenCalledTimes(7)
     expect(state().selectedThreadId).toBe('t-demo')
     completeCreate?.()
     await expect(advance(creating)).resolves.toBe(true)

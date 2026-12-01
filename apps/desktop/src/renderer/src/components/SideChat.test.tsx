@@ -30,7 +30,7 @@ it.each([
     sessions: { [key]: {
       key, targetId: chat.targetId, agent: chat.agent, rpc, transport,
       state: { threads: { side: { id: 'side', status: running ? 'running' : 'idle', activeTurnId: running ? 'turn' : null,
-        items: [], pendingApprovals: [] } } },
+        items: [], pendingApprovals: [], error: running ? '503: {"message":"provider unavailable"}' : undefined } } },
       threadsAwaitingResume: new Set(), opened: true,
       openedConfig: { directory: undefined, accessModes: true, mcpStatus: true }, opening: false,
       openError: null, openFailure: null, agentVersion: null, lastSeq: null,
@@ -48,6 +48,7 @@ it.each([
     .find((button) => button.textContent === label)!
   try {
     await act(() => root.render(<TooltipProvider><SideChat /></TooltipProvider>))
+    expect(host.querySelector('[aria-label="原始错误"]')?.textContent).toBe(running ? '503: {"message":"provider unavailable"}' : undefined)
     expect(host.querySelector('button[aria-label="MCP 服务状态"]')).toBeNull()
     const composer = host.querySelector('.qn-vt-composer')!
     expect(composer.querySelector('button[aria-label^="访问模式"]')).not.toBeNull()

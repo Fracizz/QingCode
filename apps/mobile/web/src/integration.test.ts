@@ -1354,7 +1354,7 @@ describe('模拟网关全链路', () => {
       expect(queue().map((message) => message.text)).toEqual(['排队一', '移除这条', '排队二'])
       state().removeQueuedSend(queue()[1]!.id)
       const editId = queue()[0]!.id
-      const finishEdit = state().beginQueuedEdit(editId)!
+      const finishEdit = (await state().beginQueuedEdit(editId))!
       expect(turnMethods()).toEqual(['turn/start'])
 
       await expect(state().send('补充方向', [], false, 'steer')).resolves.toBe(true)

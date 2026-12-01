@@ -43,20 +43,22 @@ export class MobileRpc {
       this.queue.onNotification(payload.targetId, payload.agent, payload.msg, payload.seq)
       this.observeApproval(payload.targetId, payload.agent, payload.msg)
     }
-    if (name === 'target.state' && isRecord(payload) && typeof payload.id === 'string' && payload.state !== 'ready') {
-      this.queue.clearObservedTurns(payload.id)
+    if (name === 'target.state' && isRecord(payload) && typeof payload.id === 'string') {
+      this.queue.setTargetAvailable(payload.id, payload.state === 'ready')
     }
     if (name === 'server.evt') {
       if (isRecord(payload) && typeof payload.targetId === 'string') {
         if (payload.name === 'server.restarted') {
+          for (const agent of ['codex', 'claude', 'pi'] as const) {
+            this.queue.interruptAgent(payload.targetId, agent)
+            this.approvals.delete(replayStreamKey(payload.targetId, agent))
+          }
           this.queue.clearObservedTurns(payload.targetId)
-          for (const agent of ['codex', 'claude', 'pi']) this.approvals.delete(replayStreamKey(payload.targetId, agent))
         }
         if (payload.name === 'codex.exited') {
           const body = isRecord(payload.payload) ? payload.payload : null
           const agent = isAgentKind(body?.agent) ? body.agent : 'codex'
-          if (body?.restarting === true) this.queue.interruptAgent(payload.targetId, agent)
-          else this.queue.clearObservedTurns(payload.targetId, agent)
+          this.queue.interruptAgent(payload.targetId, agent)
           this.approvals.delete(replayStreamKey(payload.targetId, agent))
         }
       }
@@ -173,7 +175,8 @@ export class MobileRpc {
       if (method === 'mobile.agents') {
         const settings = await this.readSettings()
         mobileGlobalAccessModes(settings)
-        return sendJson(res, 200, { ...mobileAgentsFromSettings(settings), fastHistoryOpen: true, backgroundQueue: true, agentAuthRuntimeIds: true })
+        return sendJson(res, 200, { ...mobileAgentsFromSettings(settings), fastHistoryOpen: true, backgroundQueue: true,
+          queueSession: this.queue.sessionFor(deviceId), agentAuthRuntimeIds: true })
       }
       if (method === 'mobile.queue.put') {
         const put = parseRelayPut(params)
@@ -185,11 +188,24 @@ export class MobileRpc {
         if (!this.options.devices.isPaired(deviceId)) {
           return sendError(res, 401, 'unauthorized', '设备未配对或令牌已失效')
         }
-        this.queue.put(deviceId, put.address, put.item, put.running, put.activeTurnId)
+        const session = this.readQueueSession(params)
+        if (!this.queue.put(deviceId, put.address, put.item, put.running, put.activeTurnId, session)) {
+          throw new RouterError('queue_session_changed', '上次发送结果未确认，请核对对话后再继续')
+        }
         return sendJson(res, 200, { ok: true })
       }
       if (method === 'mobile.queue.take') {
-        return sendJson(res, 200, { queues: await this.queue.take(deviceId) })
+        const session = this.readQueueSession(params)
+        if (!session) return sendJson(res, 200, { queues: await this.queue.take(deviceId) })
+        const receipt = this.queue.takeSession(deviceId, session)
+        if (!receipt) throw new RouterError('queue_session_changed', '上次发送结果未确认，请核对对话后再继续')
+        return sendJson(res, 200, await receipt)
+      }
+      if (method === 'mobile.queue.ack') {
+        const session = this.readQueueSession(params)
+        if (!session) throw new RouterError('invalid_params', '排队消息参数无效')
+        this.queue.acknowledge(deviceId, session)
+        return sendJson(res, 200, { ok: true })
       }
       if (method === 'mobile.history.open') {
         if (!isRecord(params) || typeof params.targetId !== 'string' || !params.targetId ||
@@ -255,10 +271,19 @@ export class MobileRpc {
     } catch (err) {
       const error = toWireError(err)
       const status = error.code === 'invalid_params' ? 400 : error.code === 'not_found' ? 404 : error.code === 'access_mode_changed' ? 409
+        : error.code === 'queue_session_changed' ? 409
         : error.code === 'access_settings_unavailable' ? 503
         : error.code === 'forbidden' || error.code === 'permission' || error.code === 'terminal_disabled' ? 403 : 502
       return sendError(res, status, error.code, redactToken(error.message) || '电脑端请求失败')
     }
+  }
+
+  private readQueueSession(params: unknown): string | undefined {
+    if (!isRecord(params) || params.session === undefined) return undefined
+    if (typeof params.session !== 'string' || !/^[0-9a-f-]{36}$/.test(params.session)) {
+      throw new RouterError('invalid_params', '排队消息参数无效')
+    }
+    return params.session
   }
 
   /** 发送一轮前补上访问模式：手机直发与锁屏代发共用，保证两条路径的权限一致。 */
