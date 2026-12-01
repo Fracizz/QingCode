@@ -5,7 +5,7 @@
 ## 边界
 
 - 只借鉴行为，不复制 Paseo 源码（许可不同）。参照仓库在 `%TEMP%\paseo-research-26493\paseo`，工作区未检出，用 `git show HEAD:<路径>`、`git grep <模式> HEAD` 读取，不要在里面安装或构建。
-- 只用官方公开接口。唯一经用户批准的例外是 Claude 的 `cancelAsyncMessage`（SDK 运行时提供，公开类型未声明）。
+- 后续开发只用官方公开接口。Claude 的 `cancelAsyncMessage` 是本任务已交付的存量实现（SDK 运行时提供，公开类型未声明），后续迁移以官方公开能力为准。见 [Agent 适配规范 §2](../agent-adapters.md#2-允许的接入方式白名单)。
 - 不读凭据、不调私有接口、不改 `clientInfo`、不开 `experimentalApi`、不自动应答审批。
 - 工作区里有其他人未提交的改动。只做定点编辑，不回退、不重排、不格式化无关代码，不执行任何改动 git 状态的命令。
 - 不改任何 `package.json`、锁文件、根配置、`docs/mvp.md`、`vendor/`。

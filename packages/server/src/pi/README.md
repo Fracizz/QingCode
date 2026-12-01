@@ -21,7 +21,7 @@
 | `thread/fork` | 支持 | 通过 [官方会话 RPC](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc-commands.md#fork) 创建新会话。历史轮次以后一条用户消息为边界；最新轮次使用 `clone` |
 | `thread/unsubscribe` | 支持临时会话 | 空闲时释放进程并通知 `thread/closed` |
 | `thread/resume` / `thread/read` | 支持 | 元数据请求直接返回会话信息。完整历史经 `switch_session {sessionPath}` + `get_messages` 读取 |
-| `thread/turns/list` / `thread/items/list` | 支持 | `get_messages` 历史按用户消息切分，按游标返回轮次或条目，连续分页短期复用同一快照。展开进正文的技能和 `@文件` 收回成标签，中断、压缩和直接执行的命令单独标示 |
+| `thread/turns/list` / `thread/items/list` | 支持 | `get_messages` 历史按用户消息切分，按游标返回轮次或条目，连续分页短期复用同一快照。pi 的原生历史响应上限为 64 MiB，超过时立即报错，客户端仍沿用 QingCode 协议分帧。展开进正文的技能和 `@文件` 收回成标签，中断、压缩和直接执行的命令单独标示 |
 | `thread/compact/start` | 支持 | 官方 RPC `compact`，通过轮次和 `contextCompaction` 条目播报结果，可用 `abort` 中断 |
 | `turn/start` | 支持**纯文本与 base64 图片** | `prompt {message, images?}`；`disposition=handled` 时本次输入不启动 run，桥自行收尾（扩展命令另行启动了 run 则等 `agent_settled`）。发送前 pi 已自行开跑时拒绝 |
 | `turn/steer` | 支持**纯文本与 base64 图片** | 校验 `expectedTurnId`，调用官方 `steer {message, images?}`，以原生 `message_start` 确认用户消息送达 |

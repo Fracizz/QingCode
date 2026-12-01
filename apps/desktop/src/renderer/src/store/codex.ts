@@ -10,7 +10,7 @@ import { friendlyError } from '../lib/errors'
 import { isThreadInProgress, threadKey, type ThreadSummary } from '../lib/threads'
 import { DEFAULT_AGENT, sessionKey } from '../lib/agents'
 import {
-  emptyAccessMemory, inheritBranchAccess, leavePlanMode, rememberAccessMode, resetDraftAccess,
+  emptyAccessMemory, inheritBranchAccess, leavePlanMode, rememberAccessMode, resetDraftAccess, sessionAccessOptions,
 } from '../features/access/accessModel'
 import { useSettings } from '../features/settings/settingsStore'
 import { useDock } from './dock'
@@ -18,7 +18,7 @@ import { prefsFor, useModels } from './models'
 import { useThreadPrefs } from './threadPrefs'
 import { markThreadUnread } from './unreadSync'
 import {
-  currentChatKey, currentSideChat, currentThreads, failureFor, forkedThreadTitle, isMainChat, openingAnotherChat,
+  currentChatKey, currentSideChat, currentThreads, failureFor, forkedThreadTitle, isMainChat, isOpeningChat,
   parentAddress, pendingSendKey, threadListFor, viewingThread, type ChatAddress, type CodexState,
   type TargetSession, type ThreadRemovalFailure, type ThreadRemovalOptions,
 } from './codexState'
@@ -116,12 +116,12 @@ export const useCodex = create<CodexState>((set, get) => {
     const inSide = side?.open && !side.expired && !side.ending && side.targetId === chat.targetId
       && side.agent === chat.agent && side.threadId === chat.threadId
     // 旧卡片可能在切换会话后才触发事件，审批仍须来自当前可见会话。
-    if (openingAnotherChat(state) || (!main && !inSide)) return false
+    if (state.openingThread || (!main && !inSide)) return false
 
     const sideKey = currentChatKey(state)
     const report = (error: string | null) => {
       if (main) {
-        if (isMainChat(get(), chat) && !openingAnotherChat(get())) set({ error })
+        if (isMainChat(get(), chat) && !get().openingThread) set({ error })
       } else if (get().sideChats[sideKey]?.threadId === chat.threadId) {
         patchSide(sideKey, { error })
       }
@@ -197,8 +197,7 @@ export const useCodex = create<CodexState>((set, get) => {
     const { targetId, agent, threadId } = chat
     const key = pendingSendKey(chat)
     if (changingParentThreads.has(key)) return { message: t('正在更新该对话，请稍后重试'), notice: true }
-    const openingChat = get().openingThread
-    if (openingChat && pendingSendKey(openingChat) === key) {
+    if (isOpeningChat(get(), chat)) {
       return { message: t('请等待对话打开后重试'), notice: true }
     }
     const hasWork = () => {
@@ -343,26 +342,36 @@ export const useCodex = create<CodexState>((set, get) => {
       })
     },
 
-    setAccessMode: (address, draftRevision, mode) => {
+    setAccessMode: (address, draftRevision, mode, sideKey) => {
       set((state) => {
         const { targetId, agent, threadId } = address
         const session = state.sessions[sessionKey(targetId, agent)]
+        const side = sideKey === currentChatKey(state) ? state.sideChats[sideKey] : undefined
+        const activeSide = side?.open && !side.expired && !side.busy && side.targetId === targetId &&
+          side.agent === agent && side.threadId === threadId
         if (
-          state.currentTargetId !== targetId || state.currentAgent !== agent || state.currentThreadId !== threadId ||
+          (sideKey ? !activeSide : state.currentTargetId !== targetId || state.currentAgent !== agent || state.currentThreadId !== threadId) ||
           !session?.opened || (mode !== 'default' && mode !== 'inherit' && session.openedConfig?.accessModes !== true) ||
           // 运行中允许修改，新档位从下一轮 turn/start 开始生效。
           state.sending || (threadId === null && state.access.draftRevision !== draftRevision)
         ) return state
+        if (sideKey && side && threadId === null) {
+          // 侧聊首发才创建会话，暂存三档权限并避免改写主聊草稿。
+          if (mode === 'plan' || (mode !== 'inherit' && !sessionAccessOptions(agent).some((option) => option.mode === mode))) return state
+          return { sideChats: { ...state.sideChats, [sideKey]: { ...side, draftAccess: mode } } }
+        }
         return { access: rememberAccessMode(state.access, address, mode) }
       })
     },
 
     interrupt: async () => {
-      const { currentTargetId, currentThreadId, currentAgent } = get()
+      const state = get()
+      const { currentTargetId, currentThreadId, currentAgent } = state
       if (!currentTargetId || !currentThreadId) {
         set({ notice: t('当前没有运行中的 turn') })
         return
       }
+      if (isOpeningChat(state, { targetId: currentTargetId, agent: currentAgent, threadId: currentThreadId })) return
       await interruptFor(currentTargetId, currentAgent, currentThreadId)
     },
 
@@ -388,8 +397,9 @@ export const useCodex = create<CodexState>((set, get) => {
     },
 
     stopBackgroundTask: async (chat, taskId) => {
-      const session = get().sessions[sessionKey(chat.targetId, chat.agent)]
-      if (!AGENT_CAPABILITIES[chat.agent].backgroundTasks || !session?.opened) return false
+      const state = get()
+      const session = state.sessions[sessionKey(chat.targetId, chat.agent)]
+      if (isOpeningChat(state, chat) || !AGENT_CAPABILITIES[chat.agent].backgroundTasks || !session?.opened) return false
       try {
         await stopBackgroundTask(session.rpc, chat.threadId, taskId)
         return true
@@ -404,7 +414,9 @@ export const useCodex = create<CodexState>((set, get) => {
 
     rewindFiles: async (chat, turnId, dryRun) => {
       const key = pendingSendKey(chat)
-      const session = get().sessions[sessionKey(chat.targetId, chat.agent)]
+      const state = get()
+      const session = state.sessions[sessionKey(chat.targetId, chat.agent)]
+      if (isOpeningChat(state, chat)) throw new Error(t('请等待对话打开后重试'))
       if (!AGENT_CAPABILITIES[chat.agent].rewindFiles) throw new Error(t('当前对话不支持回滚文件'))
       if (!session?.opened || session.openedConfig?.directory !== configDirFor(chat.targetId, chat.agent)) {
         throw new Error(t('连接未就绪或配置目录已切换，请重新打开对话'))

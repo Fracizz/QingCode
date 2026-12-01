@@ -16,6 +16,6 @@
 
 pi 的公开 RPC 只传通用工具名和结果。待办和子代理的专用界面可在兼容扩展提供可校验来源后单独适配。
 
-自动化验收运行 `pnpm check`、`pnpm build`、`node apps/mobile/web/build-both.mjs`。Windows 本机、Linux SSH 和已配对手机的实机联动检查作答同步、worktree 路径、差异回传和三种 Agent 的原生入口。
+自动化验收运行 `pnpm check`、`pnpm build`、`node apps/mobile/web/build-both.mjs`。Windows 本机、Linux SSH 和已配对手机的实机联动检查作答同步、worktree 路径、差异回传和三种 Agent 的原生入口。认证状态检查覆盖已登录、需要认证、旧版 CLI 和 pi 提供方选择，确认查询不开会话也不发送消息。
 
 参考 [Paseo Worktrees](https://paseo.sh/docs/worktrees)、[Paseo 评审反馈](https://github.com/getpaseo/paseo/pull/6455)、[Paseo Agent Profiles](https://paseo.sh/docs/agent-profiles)、[Codex App Server](https://learn.chatgpt.com/docs/app-server)、[Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/typescript) 和 [pi RPC](https://github.com/earendil-works/pi/blob/v1.6.1/packages/coding-agent/docs/rpc-commands.md)。

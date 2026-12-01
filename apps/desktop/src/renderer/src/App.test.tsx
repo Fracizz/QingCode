@@ -180,6 +180,7 @@ it('侧栏底部的远程连接图标直达设置的连接管理', async () => {
   try {
     await act(() => root.render(<App />))
     await act(() => host.querySelector<HTMLButtonElement>('[aria-label="远程连接"]')!.click())
+    await act(() => vi.dynamicImportSettled())
     const settings = host.querySelector('main[aria-labelledby="settings-title"]')!
     expect(settings.querySelector('nav [aria-current="page"]')?.textContent).toBe('连接')
     expect(settings.querySelector('section ul')?.textContent).toContain(remote.name)

@@ -36,6 +36,25 @@ const toggle = (summary: HTMLElement) => act(async () => {
   await new Promise<void>((resolve) => setTimeout(resolve, 0))
 })
 
+it('已发送的评论和选中的内容放在同一引用块，后续正文单独显示', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  try {
+    await act(() => root.render(<MessageItem item={{ kind: 'user', id: 'review',
+      text: '> 检查 `src/a.ts`\n这一行可以简化\n\n请一起处理',
+    }} />))
+    const annotation = host.querySelector('.qn-sent-annotation')
+    expect(annotation?.querySelector('blockquote')?.textContent).toBe('检查 src/a.ts')
+    expect(annotation?.querySelector('blockquote code')?.textContent).toBe('src/a.ts')
+    expect(annotation?.querySelector('.qn-sent-response')?.textContent).toBe('这一行可以简化')
+    expect(annotation?.nextElementSibling?.textContent).toBe('请一起处理')
+  } finally {
+    await act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
 it('后台任务独立显示状态，展开后按 Markdown 显示完整结果', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.createElement('div')
@@ -201,12 +220,12 @@ it('已发送消息用短标签打开目标机文件和原图，保留完整名�
   }
 })
 
-it('流式 Markdown 解析失败时显示原文，保留其他消息并在结束时重新渲染', async () => {
+it('流式 Markdown 长块保留原文并跳过解析，短块正常格式化', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.createElement('div')
   const onCaughtError = vi.fn()
   const root = createRoot(host, { onCaughtError })
-  const text = '> '.repeat(6000) + '回复内容'
+  const text = '**前文**\n\n' + '> '.repeat(6000) + '回复内容'
   const reply: ItemView = { kind: 'agent', id: 'reply', text, streaming: true }
   const render = (item: ItemView) => act(() => root.render(
     <>
@@ -216,13 +235,14 @@ it('流式 Markdown 解析失败时显示原文，保留其他消息并在结束
   ))
   try {
     await render(reply)
-    expect(onCaughtError).toHaveBeenCalledTimes(1)
+    expect(onCaughtError).not.toHaveBeenCalled()
     expect(host.textContent).toContain('继续检查')
-    expect(host.textContent).toContain(text)
+    expect(host.querySelector('strong')?.textContent).toBe('前文')
+    expect(host.textContent).toContain('> '.repeat(6000) + '回复内容')
 
     await render({ ...reply, text: text + '，仍在生成' })
     expect(host.textContent).toContain('仍在生成')
-    expect(onCaughtError).toHaveBeenCalledTimes(1)
+    expect(onCaughtError).not.toHaveBeenCalled()
 
     await render({ ...reply, text: '**检查完成**', streaming: false })
     expect(host.querySelector('strong')?.textContent).toBe('检查完成')
@@ -447,9 +467,9 @@ it('处理提示用呼吸星芒，等待时静止，命令组用闪烁的终端�
     expect(host.querySelector('.qn-thinking-indicator')).toBeNull()
     expect(host.querySelectorAll('summary > svg:first-child path')).toHaveLength(2)
     expect(host.querySelector('.qn-terminal-cursor')).toBeNull()
-    expect(host.querySelector('[role="status"]')?.textContent).toBe('你已停止，已用时 0秒')
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('本轮已中断，已用时 0秒')
     await act(() => root.render(<TurnStopped durationMs={null} />))
-    expect(host.querySelector('[role="status"]')?.textContent).toBe('你已停止')
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('本轮已中断')
   } finally {
     await act(() => root.unmount())
     vi.unstubAllGlobals()

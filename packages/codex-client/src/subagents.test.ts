@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { UserInput } from './codex-types'
 import { applyNotification, emptyState, mergeSubagentHistory, type ItemView } from './conversation'
-import { collectSubagents, describeSubagentItem, requestSubagents, subagentAvatar, SUBAGENT_AVATAR_VARIANTS, supportsSubagentRequests } from './subagents'
+import { collectSubagents, describeSubagentItem, requestSubagents, subagentAvatar, subagentAvatars, SUBAGENT_AVATAR_VARIANTS, supportsSubagentRequests } from './subagents'
 
 describe('随本条消息请求子代理', () => {
   it('只为 Codex 和 Claude 提供入口', () => {
@@ -126,9 +126,22 @@ describe('子代理头像', () => {
       expect(icon).toBeGreaterThanOrEqual(0)
       expect(icon).toBeLessThan(SUBAGENT_AVATAR_VARIANTS)
       expect(color).toBeGreaterThanOrEqual(0)
-      expect(color).toBeLessThan(SUBAGENT_AVATAR_VARIANTS)
+      expect(color).toBeLessThan(8)
     }
     expect(new Set(avatars.map(({ icon }) => icon)).size).toBeGreaterThan(4)
     expect(new Set(avatars.map(({ color }) => color)).size).toBeGreaterThan(4)
+  })
+
+  it('同一列表优先排满不同形状，新增子代理时保留已分配的头像', () => {
+    const entries = Array.from({ length: SUBAGENT_AVATAR_VARIANTS * 2 + 1 }, (_, i) => ({ key: `item:call-${i}` }))
+    const avatars = subagentAvatars(entries)
+    const icons = [...avatars.values()].map(({ icon }) => icon)
+    const firstRound = icons.slice(0, SUBAGENT_AVATAR_VARIANTS)
+    const secondRound = icons.slice(SUBAGENT_AVATAR_VARIANTS, SUBAGENT_AVATAR_VARIANTS * 2)
+    expect(new Set(firstRound).size).toBe(SUBAGENT_AVATAR_VARIANTS)
+    expect(new Set(secondRound).size).toBe(SUBAGENT_AVATAR_VARIANTS)
+    expect(icons.every((icon, i) => icon !== icons[i - 1])).toBe(true)
+    expect([...avatars.entries()].slice(0, 3)).toEqual([...subagentAvatars(entries.slice(0, 3))])
+    expect([...avatars.values()].map(({ color }) => color)).toEqual(entries.map(({ key }) => subagentAvatar(key).color))
   })
 })

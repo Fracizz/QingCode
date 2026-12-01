@@ -127,18 +127,21 @@ it('工作区工具栏按实际空间收起管理入口，并保留快捷按钮'
     const openMenu = () => act(() => button('更多工作区操作').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
 
     await measure()
-    expect(labels()).toEqual(['搜索对话或项目', '查看活动对话', '收起或展开对话', '筛选', '项目管理', '新增项目'])
+    expect(labels()).toEqual(['搜索对话或项目', '查看活动对话', '展开全部对话', '筛选', '项目管理', '新增项目'])
+    const toggle = button('展开全部对话')
+    expect(toggle.disabled).toBe(true)
     await act(() => search.click())
     width = 196
     await measure()
-    expect(labels()).toEqual(['搜索对话或项目', '查看活动对话', '更多工作区操作', '新增项目'])
+    expect(labels()).toEqual(['搜索对话或项目', '查看活动对话', '展开全部对话', '更多工作区操作', '新增项目'])
+    expect(button('展开全部对话')).toBe(toggle)
     expect(search.getAttribute('aria-expanded')).toBe('true')
     expect(header.lastElementChild).toBe(add)
     await act(() => add.click())
     expect(onAddProject).toHaveBeenCalledExactlyOnceWith(add)
 
     await openMenu()
-    expect(menuItems().map((item) => item.textContent)).toEqual(['收起全部对话', '展开全部对话', '项目管理'])
+    expect(menuItems().map((item) => item.textContent)).toEqual(['项目管理'])
     const radios = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
     expect(radios.map((item) => [item.textContent, item.getAttribute('aria-checked')])).toEqual([
       ['按项目显示', 'true'], ['按主机分组', 'false'], ['手动排序', 'true'], ['最近更新', 'false'],
@@ -151,11 +154,11 @@ it('工作区工具栏按实际空间收起管理入口，并保留快捷按钮'
     await measure()
     await openMenu()
     expect(document.querySelector('[role="menuitemradio"][aria-checked="true"]')?.textContent).toBe('按主机分组')
-    await act(() => menuItems()[2]!.click())
+    await act(() => menuItems()[0]!.click())
     expect(document.querySelector('[role="dialog"] h2')?.textContent).toBe('项目管理')
     titleWidth = 50
     await measure()
-    expect(labels()).toEqual(['搜索对话或项目', '查看活动对话', '收起或展开对话', '筛选', '项目管理', '新增项目'])
+    expect(labels()).toEqual(['搜索对话或项目', '查看活动对话', '展开全部对话', '筛选', '项目管理', '新增项目'])
   } finally {
     await act(() => root.unmount())
     host.remove()
@@ -201,20 +204,21 @@ it.each(['mixed', 'grouped'] as const)('工作区批量收起和展开当前布�
   try {
     await act(() => root.render(<TooltipProvider><Sidebar onImport={noop} onMobile={noop} onRemoteConnections={noop} onSettings={noop}
       onAdd={noop} onAddProject={noop} onEdit={noop} onSelect={noop} onConnect={noop} onDisconnect={noop} onForgetSecret={noop} /></TooltipProvider>))
-    const trigger = host.querySelector<HTMLButtonElement>('[aria-label="收起或展开对话"]')!
-    const choose = async (label: string) => {
-      await act(() => trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
-      const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((element) => element.textContent === label)
-      expect(item).toBeDefined()
-      await act(() => item!.click())
-    }
+    const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="收起全部对话"]')!
 
     expect(branchState(local)).toBe('true')
     expect(branchState(other)).toBe(layout === 'mixed' ? 'true' : undefined)
-    await choose('收起全部对话')
+    expect(Boolean(blueDot())).toBe(layout === 'mixed')
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(toggle.querySelector('.lucide-chevrons-down-up')).toBeTruthy()
+    await act(() => toggle.click())
+    expect(document.querySelector('[role="menu"]')).toBeNull()
+    expect(toggle.getAttribute('aria-label')).toBe('展开全部对话')
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(toggle.querySelector('.lucide-chevrons-up-down')).toBeTruthy()
     expect(branchState(local)).toBe('false')
     expect(branchState(other)).toBe(layout === 'mixed' ? 'false' : undefined)
-    expect(Boolean(blueDot())).toBe(layout === 'grouped')
+    expect(blueDot()).toBeTruthy()
     if (layout === 'grouped') {
       const dot = blueDot()!
       expect(dot).toBe(branch(local)?.parentElement?.lastElementChild)
@@ -224,10 +228,15 @@ it.each(['mixed', 'grouped'] as const)('工作区批量收起和展开当前布�
     }
     expect(JSON.parse(localStorage.getItem(keys[2])!)).toEqual({ projectId: local.id, collapsedIds: [hidden.id, local.id] })
 
-    await choose('展开全部对话')
+    await act(() => useProjects.getState().setExpanded(local, true))
+    expect(toggle.getAttribute('aria-label')).toBe('收起全部对话')
+    expect(toggle.querySelector('.lucide-chevrons-down-up')).toBeTruthy()
+    await act(() => toggle.click())
+    await act(() => toggle.click())
+    expect(toggle.getAttribute('aria-label')).toBe('收起全部对话')
     expect(branchState(local)).toBe('true')
     expect(branchState(other)).toBe(layout === 'mixed' ? 'true' : undefined)
-    expect(blueDot()).toBeNull()
+    expect(Boolean(blueDot())).toBe(layout === 'mixed')
     expect(useProjects.getState().selectedId).toBe(local.id)
     expect(JSON.parse(localStorage.getItem(keys[2])!)).toEqual({ projectId: local.id, collapsedIds: [hidden.id] })
     expect(localStorage.getItem(keys[1])).toBe(JSON.stringify([remote.id]))
@@ -508,7 +517,12 @@ it.each(['grouped', 'mixed'] as const)('工作区搜索打开结果并定位到�
       onAdd={noop} onAddProject={noop} onEdit={noop} onSelect={onSelect} onConnect={noop} onDisconnect={noop} onForgetSecret={noop} /></TooltipProvider>))
     const button = host.querySelector<HTMLButtonElement>('button[aria-label="搜索对话或项目"]')!
     const groupState = () => host.querySelector('[aria-label="远端"] button[aria-expanded]')?.getAttribute('aria-expanded')
-    if (layout === 'grouped') expect(groupState()).toBe('false')
+    if (layout === 'grouped') {
+      expect(groupState()).toBe('false')
+    } else {
+      expect(refreshThreads).toHaveBeenCalledExactlyOnceWith({ targetId: remote.id, cwd: project.path })
+      refreshThreads.mockClear()
+    }
     await act(() => button.click())
     const input = host.querySelector<HTMLInputElement>('input[aria-label="搜索项目"]')!
     expect(document.activeElement).toBe(input)
@@ -960,12 +974,15 @@ it.each(['codex', 'claude', 'pi'] as const)('用铃铛临时提前活动会话�
     const targets = () => Array.from(host.querySelectorAll('section[aria-label]'), (section) => section.getAttribute('aria-label'))
     const projects = () => Array.from(host.querySelectorAll('.qn-project-tree button[aria-expanded][data-qn-tip$="项目"]'), (project) => project.getAttribute('data-qn-tip'))
     const firstThread = () => host.querySelector('[aria-label="活动项目对话列表"] button')?.textContent
+    const projectBadge = (name: string) => host.querySelector(`button[data-qn-tip="${name}"]`)?.parentElement?.querySelector('[data-qn-tip^="远端 · "]')
+    const busyDot = () => projectBadge(busy.name)?.querySelector('[role="img"]')
     expect(bell.getAttribute('aria-pressed')).toBe('false')
     expect(targets()).toEqual(['本机', '远端'])
     expect(host.querySelector('.qn-target-section button[aria-expanded]')).toBeNull()
     expect(projects()).toEqual(['空闲项目', '活动项目'])
     expect(firstThread()).toBe('对话 0')
     expect(host.textContent).not.toContain(`对话 ${activeThreadId}`)
+    expect(busyDot()?.classList.contains('bg-qn-ok')).toBe(true)
     render.mockClear()
     await append()
     expect(render).not.toHaveBeenCalled()
@@ -984,14 +1001,27 @@ it.each(['codex', 'claude', 'pi'] as const)('用铃铛临时提前活动会话�
     await setLiveStatus('active')
     const runningRow = () => host.querySelector('[aria-label="活动项目对话列表"] [role="img"][aria-label="运行中"]')
     expect(runningRow()).toBeTruthy()
+    expect(busyDot()?.classList.contains('bg-qn-accent')).toBe(true)
+    expect(busyDot()?.getAttribute('aria-label')).toBe('有运行中的对话')
+    expect(projectBadge(busy.name)?.textContent).toBe(remote.name)
+    expect(projectBadge(quiet.name)?.querySelector('.bg-qn-ok')).toBeTruthy()
+    await act(() => useTargets.setState({ states: { [remote.id]: { id: remote.id, state: 'error' } } }))
+    expect(busyDot()?.classList.contains('bg-qn-danger')).toBe(true)
+    await act(() => useTargets.setState({ states: { [remote.id]: { id: remote.id, state: 'ready' } } }))
+    expect(busyDot()?.classList.contains('bg-qn-accent')).toBe(true)
+    await setLiveStatus('active', ['waitingOnUserInput'])
+    expect(busyDot()?.classList.contains('bg-qn-ok')).toBe(true)
+    await setLiveStatus('active')
     expect(firstThread()).toBe(`对话 ${activeThreadId}`)
     if (agent === 'claude') {
       await updateBackground([{ id: 'build', type: 'local_bash', description: '构建' }])
       await setLiveStatus('idle')
       expect(runningRow()).toBeTruthy()
+      expect(busyDot()?.classList.contains('bg-qn-accent')).toBe(true)
       expect(firstThread()).toBe(`对话 ${activeThreadId}`)
       await updateBackground([])
       expect(runningRow()).toBeNull()
+      expect(busyDot()?.classList.contains('bg-qn-ok')).toBe(true)
       await setLiveStatus('active')
     }
 
@@ -1013,6 +1043,7 @@ it.each(['codex', 'claude', 'pi'] as const)('用铃铛临时提前活动会话�
     expect(runningDot()).toBeNull()
     await act(() => useProjects.getState().setExpanded(busy, true))
     await pickFilter(host, '按项目显示')
+    expect(busyDot()?.classList.contains('bg-qn-ok')).toBe(true)
 
     await act(() => bell.click())
     await act(() => useCodex.setState({

@@ -1,7 +1,8 @@
-import { Children, createContext, isValidElement, memo, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { Children, createContext, isValidElement, memo, startTransition, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { basename, imageDataUrl, sandboxImagePath, SANDBOX_IMAGE_ROOT, SANDBOX_SCHEME, splitMarkdownBlocks, t, visualizeReferenceInParagraph, VISUALIZE_REFERENCE_PREFIX } from '@qn/codex-client'
+import { ASYNC_MARKDOWN_LIMIT, basename, canKeepMarkdownPreview, imageDataUrl, markdownPreview, sandboxImagePath, SANDBOX_IMAGE_ROOT, SANDBOX_SCHEME, STREAM_MARKDOWN_BLOCK_LIMIT, t, visualizeReferenceInParagraph, VISUALIZE_REFERENCE_PREFIX, type MarkdownPreview } from '@qn/codex-client'
+import { createMarkdownParser, markdownTreePlugin, type MarkdownTree } from '@qn/codex-client/browser/markdownWorker'
 import { createMarkdownLink, PathText, qnUrlTransform, type LinkContext } from '../features/files'
 import { openFile } from '../features/workspace/openers'
 import { serverCall } from '../features/workspace/serverCall'
@@ -19,6 +20,7 @@ function plainText(children: ReactNode): string {
 }
 
 const LinkedImageContext = createContext(false)
+const MarkdownPreviewContext = createContext(false)
 const RASTER_IMAGE_URL = /^data:image\/(?:jpeg|png|gif|webp);base64,/i
 
 function UnavailableImage({ label }: { label: string }) {
@@ -28,8 +30,10 @@ function UnavailableImage({ label }: { label: string }) {
 function SandboxMarkdownImage({ targetId, path, label, linked, children }: {
   targetId: string; path: string; label: string; linked?: boolean; children?: ReactNode
 }) {
+  const preview = useContext(MarkdownPreviewContext)
   const [src, setSrc] = useState<string | null>()
   useEffect(() => {
+    if (preview) return
     let active = true
     // 复用限定根目录的预览接口，避免读取目录外路径或跟随文件符号链接。
     void serverCall(targetId, 'fs.project.preview', { root: SANDBOX_IMAGE_ROOT, path, encoding: 'base64' }).then((file) => {
@@ -37,8 +41,9 @@ function SandboxMarkdownImage({ targetId, path, label, linked, children }: {
       setSrc(file.encoding === 'base64' && !file.truncated ? imageDataUrl(file.content, path) || null : null)
     }, () => { if (active) setSrc(null) })
     return () => { active = false }
-  }, [targetId, path])
+  }, [preview, targetId, path])
 
+  if (preview) return children ?? <span>{label}</span>
   if (src === undefined) return <span>{children ?? label}</span>
   if (src === null) return <UnavailableImage label={label} />
   if (children != null) return <MessageImage src={src} label={label}>{children}</MessageImage>
@@ -47,15 +52,14 @@ function SandboxMarkdownImage({ targetId, path, label, linked, children }: {
     : <MessageImage src={src} label={label} inline onImageError={() => setSrc(null)} />
 }
 
-function MarkdownImage({ src, alt, targetId, streaming }: {
-  src?: string; alt?: string; targetId?: string; streaming: boolean
+function MarkdownImage({ src, alt, targetId }: {
+  src?: string; alt?: string; targetId?: string
 }) {
   const linked = useContext(LinkedImageContext)
   if (src && SANDBOX_SCHEME.test(src)) {
     const label = alt || t('图片')
     const path = sandboxImagePath(src)
     if (!path || !targetId) return <UnavailableImage label={label} />
-    if (streaming) return <span>{label}</span>
     return <SandboxMarkdownImage key={`${targetId}:${path}`} targetId={targetId} path={path} label={label} linked={linked} />
   }
   return src && !linked && RASTER_IMAGE_URL.test(src)
@@ -63,7 +67,17 @@ function MarkdownImage({ src, alt, targetId, streaming }: {
     : <img src={src} alt={alt} />
 }
 
-function markdownComponents(streaming: boolean, context: LinkContext | null): Components {
+function MarkdownCodeBlock({ code, lang }: { code: string; lang: string | null }) {
+  const preview = useContext(MarkdownPreviewContext)
+  return <CodeBlock code={code} lang={lang} streaming={preview} />
+}
+
+function InlineCodeText({ text, context }: { text: string; context: LinkContext }) {
+  const preview = useContext(MarkdownPreviewContext)
+  return preview ? text : <PathText text={text} targetId={context.targetId} cwd={context.cwd} />
+}
+
+function markdownComponents(context: LinkContext | null): Components {
   const MarkdownLink = createMarkdownLink(() => context)
   return {
     // 本地文件链接在文件面板打开；外链仍走系统浏览器（main 的 setWindowOpenHandler）。
@@ -74,23 +88,21 @@ function markdownComponents(streaming: boolean, context: LinkContext | null): Co
         if (!path) return children
         const label = plainText(props.children) || basename(path)
         if (!context) return <UnavailableImage label={label} />
-        if (streaming) return children
         return <SandboxMarkdownImage key={`${context.targetId}:${path}`} targetId={context.targetId} path={path} label={label}>
           {children}
         </SandboxMarkdownImage>
       }
       return <MarkdownLink {...props}>{children}</MarkdownLink>
     },
-    img: ({ src, alt }) => <MarkdownImage src={src} alt={alt} targetId={context?.targetId} streaming={streaming} />,
+    img: ({ src, alt }) => <MarkdownImage src={src} alt={alt} targetId={context?.targetId} />,
     // 围栏代码块交给 CodeBlock（语言条 + 复制 + shiki 高亮）；行内代码走下面的 code。
     pre: ({ children }) => {
       const child = Children.toArray(children)[0]
       if (!isValidElement<{ className?: string; children?: ReactNode }>(child)) return <pre className="qn-pre">{children}</pre>
       return (
-        <CodeBlock
+        <MarkdownCodeBlock
           code={plainText(child.props.children)}
           lang={langFromClassName(child.props.className)}
-          streaming={streaming}
         />
       )
     },
@@ -98,8 +110,8 @@ function markdownComponents(streaming: boolean, context: LinkContext | null): Co
       const text = typeof children === 'string' ? children : null
       return (
         <code className={`qn-inline-code ${className ?? ''}`}>
-          {text !== null && context && !streaming ? (
-            <PathText text={text} targetId={context.targetId} cwd={context.cwd} />
+          {text !== null && context ? (
+            <InlineCodeText text={text} context={context} />
           ) : (
             children
           )}
@@ -117,12 +129,15 @@ function markdownComponents(streaming: boolean, context: LinkContext | null): Co
 }
 
 const remarkPlugins = [remarkGfm]
+const parseLongMarkdown = createMarkdownParser(() => new Worker(new URL('./markdown.worker.ts', import.meta.url), { type: 'module' }))
 
 /** 单块 Markdown：memo 后文本和组件不变就跳过重新解析。 */
-const MarkdownBlock = memo(function MarkdownBlock({ text, components, targetId }: {
+const MarkdownBlock = memo(function MarkdownBlock({ text, components, targetId, tree, preview }: {
   text: string
   components: Components
   targetId?: string
+  tree?: MarkdownTree | null
+  preview?: boolean
 }) {
   const blockComponents = useMemo<Components>(() => {
     if (!text.includes(VISUALIZE_REFERENCE_PREFIX)) return components
@@ -139,35 +154,62 @@ const MarkdownBlock = memo(function MarkdownBlock({ text, components, targetId }
       },
     }
   }, [components, targetId, text])
+  if (preview && text.length > STREAM_MARKDOWN_BLOCK_LIMIT) return <div className="whitespace-pre-wrap wrap-anywhere">{text}</div>
   return (
-    <ReactMarkdown remarkPlugins={remarkPlugins} components={blockComponents}
+    <ReactMarkdown remarkPlugins={tree ? undefined : remarkPlugins} components={blockComponents}
+      rehypePlugins={tree ? [markdownTreePlugin(tree)] : undefined}
       urlTransform={(value, key) => ((key === 'src' || key === 'href') && SANDBOX_SCHEME.test(value)) ||
         (key === 'src' && RASTER_IMAGE_URL.test(value))
         ? value : qnUrlTransform(value)}>
-      {text}
+      {tree ? '' : text}
     </ReactMarkdown>
   )
 })
 
-/** 流式消息按块渲染：已完成的块文本不变、走 memo，每个增量只重新解析末尾一块。 */
-function StreamingMarkdown({ text, components, targetId }: { text: string; components: Components; targetId?: string }) {
-  const blocks = useMemo(() => splitMarkdownBlocks(text), [text])
-  return blocks.map((block, index) => <MarkdownBlock key={index} text={block} components={components} targetId={targetId} />)
+/** 流式消息只拆分新追加的行，已完成的解析块继续复用。 */
+function StreamingMarkdown({ blocks: { settled, tail }, components, targetId }: {
+  blocks: MarkdownPreview; components: Components; targetId?: string
+}) {
+  return <>
+    {settled.map((block, index) => <MarkdownBlock key={index} text={block} components={components} targetId={targetId} preview />)}
+    {tail !== undefined && <MarkdownBlock key={settled.length} text={tail} components={components} targetId={targetId} preview />}
+  </>
 }
 
 // 对话实时更新会重建消息操作回调，未变化的正文无需重新解析 Markdown。
 export const ReplyMarkdown = memo(function ReplyMarkdown({ text, streaming }: { text: string; streaming: boolean }) {
   const context = useMessageFileContext()
-  const components = useMemo(() => markdownComponents(streaming, context), [streaming, context])
+  const previous = useRef<MarkdownPreview>(undefined)
+  const [parsed, setParsed] = useState<{ text: string; tree: MarkdownTree | null }>()
+  const long = text.length > ASYNC_MARKDOWN_LIMIT
+  const canReuse = long && previous.current !== undefined && text.startsWith(previous.current.text)
+  const blocks = streaming || canReuse ? markdownPreview(text, previous.current) : undefined
+  if (streaming) previous.current = blocks
+  const keepBlocks = !streaming && canReuse && blocks && canKeepMarkdownPreview(blocks)
+  const needsWorker = !streaming && long && !keepBlocks
+  const preview = streaming || (needsWorker && parsed?.text !== text)
+  const useBlocks = blocks && (preview || keepBlocks)
+  useEffect(() => {
+    if (!needsWorker) return
+    let active = true
+    void parseLongMarkdown(text).then((tree) => {
+      if (active) startTransition(() => setParsed({ text, tree }))
+    })
+    return () => { active = false }
+  }, [needsWorker, text])
+  const components = useMemo(() => markdownComponents(context), [context])
   return (
     // 流式解析失败后继续显示原文，最后一帧再尝试格式化。
     <ImagePreviewGroup>
       <RenderBoundary
-        key={streaming ? 'streaming' : 'complete'}
+        key={useBlocks || preview ? 'streaming' : 'complete'}
         fallback={<div className="whitespace-pre-wrap wrap-anywhere">{text}</div>}
       >
-        {streaming ? <StreamingMarkdown text={text} components={components} targetId={context?.targetId} />
-          : <MarkdownBlock text={text} components={components} targetId={context?.targetId} />}
+        <MarkdownPreviewContext.Provider value={preview}>
+          {useBlocks ? <StreamingMarkdown blocks={blocks} components={components} targetId={context?.targetId} />
+            : preview ? <div className="whitespace-pre-wrap wrap-anywhere">{text}</div>
+            : <MarkdownBlock text={text} components={components} targetId={context?.targetId} tree={needsWorker ? parsed?.tree : undefined} />}
+        </MarkdownPreviewContext.Provider>
       </RenderBoundary>
     </ImagePreviewGroup>
   )

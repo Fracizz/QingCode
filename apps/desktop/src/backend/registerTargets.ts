@@ -240,6 +240,11 @@ export function registerTargetMethods(router: BackendRouter): void {
     }
     if (method === 'agent.restart') return manager.restartAgent(targetId, args)
     if (method === 'agent.install') return manager.installAgent(targetId, args)
+    if (method === 'agent.authStatus') {
+      const configured = isRecord(args) && ['codexPath', 'claudePath', 'piPath', 'codexHome', 'claudeConfigDir']
+        .some((field) => args[field] !== undefined)
+      return manager.probeAgentAuth(targetId, args, configured)
+    }
     if (method === 'codex.mcpReload') return manager.reloadMcp(targetId, args)
     if (method.startsWith('git.worktree.')) {
       const cwd = isRecord(args) && typeof args.cwd === 'string' ? normalizeProjectPath(args.cwd) : ''

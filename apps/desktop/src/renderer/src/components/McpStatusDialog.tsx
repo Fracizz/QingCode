@@ -166,8 +166,8 @@ function McpServerRow({ agent, server, onControl, controlDisabled }: {
       {toolsUnavailable && <p className="text-ui-sm text-qn-danger">{t('无法读取工具列表')}</p>}
       {toolNames?.length ? (
         <details className="qn-details group">
-          <summary className="flex list-none items-center gap-1 rounded px-1 py-1 text-ui-sm text-qn-muted hover:bg-qn-hover focus-visible:outline-qn-outline-hover [&::-webkit-details-marker]:hidden">
-            <ChevronDown size={14} className="shrink-0 group-open:rotate-180" aria-hidden />
+          <summary className="group/disclosure flex list-none items-center gap-1 rounded px-1 py-1 text-ui-sm text-qn-muted focus-visible:outline-qn-outline-hover [&::-webkit-details-marker]:hidden">
+            <ChevronDown size={14} className="shrink-0 group-open:rotate-180 group-hover/disclosure:text-qn-text" aria-hidden />
             {count}
           </summary>
           <ul className="space-y-1 py-1 pl-6 font-mono text-ui-sm">

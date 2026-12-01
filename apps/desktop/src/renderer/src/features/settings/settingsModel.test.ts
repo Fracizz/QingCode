@@ -33,6 +33,7 @@ describe('默认设置与白名单', () => {
       restoreLastTargetOnStartup: false,
       autoArchiveDays: 0,
       sessionPreviewCount: 10,
+      showTurnDelivery: true,
       globalAccessModes: { codex: 'default', claude: 'default' },
       density: 'comfortable',
       theme: 'dark',
@@ -62,6 +63,7 @@ describe('默认设置与白名单', () => {
       restoreLastTargetOnStartup: false,
       autoArchiveDays: 0,
       sessionPreviewCount: 10,
+      showTurnDelivery: true,
       globalAccessModes: { codex: 'default', claude: 'default' },
       density: 'compact',
       theme: 'dark',
@@ -137,8 +139,8 @@ describe('界面元数据与合规文案', () => {
     expect(SETTINGS_AGENT_INFO[0]?.loginCommand).toBe('codex login')
     expect(SETTINGS_AGENT_INFO[0]?.configEnv).toBe('CODEX_HOME')
     expect(SETTINGS_AGENT_INFO[1]?.loginCommand).toBe('claude')
-    expect(SETTINGS_AGENT_INFO[1]?.loginSuffix).toContain('ANTHROPIC_API_KEY')
-    expect(SETTINGS_AGENT_INFO[1]?.notes.join(' ')).toContain('使用 API key 认证')
+    expect(SETTINGS_AGENT_INFO[1]?.loginPrefix).toContain('目标机')
+    expect(SETTINGS_AGENT_INFO[1]?.loginSuffix).toContain('/login')
     expect(SETTINGS_AGENT_INFO[1]?.configEnv).toBe('CLAUDE_CONFIG_DIR')
     expect(SETTINGS_AGENT_INFO[2]?.loginCommand).toBe('pi')
     expect(SETTINGS_AGENT_INFO[2]?.notes.join(' ')).toContain('pi 不经审批直接执行工具')

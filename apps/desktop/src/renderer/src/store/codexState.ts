@@ -7,7 +7,9 @@ import type { AgentKind } from '../../../shared/backendApi'
 import type { AccessAddress, AccessMemory, SessionAccessSelection } from '../features/access/accessModel'
 import { sessionKey, type AgentAvailability } from '../lib/agents'
 import type { Annotation } from '../lib/annotations'
+import type { Attachment, SkillRef } from '../lib/attachments'
 import type { BackendCodexTransport } from '../lib/codexTransport'
+import type { ModelPrefs } from '../lib/models'
 import { nextCopyTitle, type ThreadSummary } from '../lib/threads'
 import type { PendingThreadMode } from './pendingQueue'
 
@@ -83,6 +85,11 @@ export type SideChatState = {
   /** 排队消息创建的分支是持久会话，侧栏只是它的打开位置。 */
   forked?: true
   draft: string
+  draftId: symbol
+  attachments?: Attachment[]
+  skills?: SkillRef[]
+  draftModel?: ModelPrefs
+  draftAccess?: SessionAccessSelection
   annotations: Annotation[]
   open: boolean
   busy: boolean
@@ -97,7 +104,7 @@ export type SideChatState = {
 export function newSideChat({ targetId, agent, threadId }: ChatAddress, cwd: string | null): SideChatState {
   return {
     targetId, agent, cwd, parentThreadId: threadId, threadId: null,
-    draft: '', annotations: [], open: false, busy: false, firstMessage: '', expired: false, error: null,
+    draft: '', draftId: Symbol(), annotations: [], open: false, busy: false, firstMessage: '', expired: false, error: null,
   }
 }
 
@@ -125,15 +132,16 @@ export function parentAddress(side: SideChatState): ChatAddress {
   return { targetId: side.targetId, agent: side.agent, threadId: side.parentThreadId }
 }
 
+export function isOpeningChat(state: CodexState, { targetId, agent, threadId }: ChatAddress): boolean {
+  const opening = state.openingThread
+  return opening?.targetId === targetId && opening.agent === agent && opening.threadId === threadId
+}
+
 export function viewingThread(state: CodexState, chat: ChatAddress): boolean {
-  return isMainChat(state, chat) || Object.values(state.sideChats).some((side) =>
+  return (isMainChat(state, chat) && !isOpeningChat(state, chat)) || Object.values(state.sideChats).some((side) =>
     side.targetId === chat.targetId && side.agent === chat.agent && side.threadId === chat.threadId
     && (!side.forked || (side.open && isMainChat(state, parentAddress(side)))),
   )
-}
-
-export function openingAnotherChat(state: CodexState): boolean {
-  return !!state.openingThread && !isMainChat(state, state.openingThread)
 }
 
 /** 草稿态 threadId 为 null。 */
@@ -145,19 +153,19 @@ type ViewAddress = { targetId: string; agent: AgentKind; threadId: string | null
  */
 export function failureFor(state: CodexState, chat: ViewAddress, message: string): Partial<CodexState> {
   const visible = state.currentTargetId === chat.targetId && state.currentAgent === chat.agent &&
-    state.currentThreadId === chat.threadId && !openingAnotherChat(state)
+    state.currentThreadId === chat.threadId && !state.openingThread
   return visible ? { error: message } : { notice: message }
 }
 
 export function currentThreadApprovals(state: CodexState): readonly ApprovalView[] {
   const { currentTargetId, currentAgent, currentThreadId } = state
-  if (!currentTargetId || !currentThreadId || openingAnotherChat(state)) return noApprovals
+  if (!currentTargetId || !currentThreadId || state.openingThread) return noApprovals
   return state.sessions[sessionKey(currentTargetId, currentAgent)]?.state.threads[currentThreadId]?.pendingApprovals ?? noApprovals
 }
 
 export function currentSideApprovals(state: CodexState): readonly ApprovalView[] {
   const side = currentSideChat(state)
-  if (!side?.open || side.expired || side.ending || !side.threadId || openingAnotherChat(state)) return noApprovals
+  if (!side?.open || side.expired || side.ending || !side.threadId || state.openingThread) return noApprovals
   return state.sessions[sessionKey(side.targetId, side.agent)]?.state.threads[side.threadId]?.pendingApprovals ?? noApprovals
 }
 
@@ -236,9 +244,9 @@ export type CodexState = {
   startDraft: (agent?: AgentKind) => void
   /** 草稿态下切换下一条消息使用的 Agent；已打开会话时 Agent 跟随会话，不可切换。 */
   setDraftAgent: (agent: AgentKind) => void
-  setAccessMode: (address: AccessAddress, draftRevision: number, mode: SessionAccessSelection) => void
+  setAccessMode: (address: AccessAddress, draftRevision: number, mode: SessionAccessSelection, sideKey?: string) => void
   openThread: (threadId: string, agent?: AgentKind) => Promise<void>
-  loadEarlierHistory: (beforeApply: () => void) => Promise<void>
+  loadEarlierHistory: (beforeApply: () => void, sideKey?: string) => Promise<void>
   openingThread: ChatAddress | null
   /** Codex 找不到历史、无法打开的对话；主区显示横幅，提供归档、重试和新建对话。 */
   missingThread: MissingThread | null
@@ -254,7 +262,9 @@ export type CodexState = {
   stopBackgroundTask: (chat: ChatAddress, taskId: string) => Promise<boolean>
   /** dryRun 为 false 会改写目标机文件，只能在用户确认后调用；失败时抛出。 */
   rewindFiles: (chat: ChatAddress, turnId: string, dryRun: boolean) => Promise<FileRewindResult>
-  sendSide: (text: string, mode: SendMode) => Promise<void>
+  sendSide: (text: string, mode: SendMode, knownSkills?: readonly SkillRef[]) => Promise<boolean>
+  updateSideDraft: (key: string, draftId: symbol, update: (side: SideChatState) =>
+    Partial<Pick<SideChatState, 'draft' | 'attachments' | 'skills' | 'draftModel'>>) => void
   removePendingSend: (chat: ChatAddress, id: number) => void
   retryPendingSend: (chat: ChatAddress) => void
   /** 暂停该排队消息的自动发送并返回释放函数；消息正在发送或已被暂停时返回 null。 */
@@ -277,7 +287,7 @@ export type CodexState = {
   clearSideError: () => void
   closeSideChat: () => void
   interrupt: () => Promise<void>
-  compactConversation: (instructions?: string) => Promise<boolean>
+  compactConversation: (instructions?: string, sideKey?: string) => Promise<boolean>
   interruptSide: () => Promise<void>
   respondApproval: (chat: ChatAddress, requestId: RequestId, decision: ApprovalDecision) => Promise<boolean>
   /** 回答 Agent 的提问（item/tool/requestUserInput）；answers 为空对象表示跳过不答。 */

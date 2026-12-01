@@ -144,6 +144,7 @@ export function upsertTab(tabs: Tab[], incoming: Tab): UpsertResult {
     line: incoming.line ?? existing.line,
     column: incoming.column ?? existing.column,
     sourceDiff: incoming.sourceDiff ?? existing.sourceDiff,
+    ...(incoming.kind === 'diff' && incoming.mode === 'text' ? { diff: incoming.diff } : {}),
     title: incoming.title || existing.title,
     ...(retry
       ? { status: 'loading' as TabStatus, revision: existing.revision + 1, error: undefined, errorCode: undefined }

@@ -55,9 +55,9 @@ export function asyncQuestionAnswerState(items: readonly ItemView[], queue?: rea
   const answered = new Set<string>()
   const pending = new Set<string>()
   for (const item of items) {
-    if (item.kind !== 'user' || !item.answeredQuestionIds || item.sendError) continue
+    if (item.kind !== 'user' || !item.answeredQuestions || item.sendError) continue
     const ids = item.pending ? pending : answered
-    for (const id of item.answeredQuestionIds) ids.add(id)
+    for (const { questionItemId } of item.answeredQuestions) ids.add(questionItemId)
   }
   for (const { text } of queue ?? []) {
     for (const reply of parseAsyncQuestionReply(text) ?? []) pending.add(reply.questionItemId)

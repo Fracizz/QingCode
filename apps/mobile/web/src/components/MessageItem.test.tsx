@@ -1,14 +1,76 @@
 // @vitest-environment jsdom
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import { expect, it, vi } from 'vitest'
 import { clearToasts, useToasts } from '../toast'
 import { FileActionsContext, isLongUserText, MessageItem, ToolGroup } from './MessageItem'
-import { SandboxImageLoaderContext } from './MessageMarkdown'
+import { Markdown, SandboxImageLoaderContext } from './MessageMarkdown'
 
 const toggle = (summary: HTMLElement) => act(async () => {
   summary.click()
   await new Promise<void>((resolve) => setTimeout(resolve, 0))
+})
+
+it('长回复等待 Worker 时保留原文，完成后按整篇恢复引用链接和表格', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const requests: Array<() => void> = []
+  class MarkdownWorker {
+    onmessage?: (event: { data: unknown }) => void
+    postMessage({ id, text }: { id: number; text: string }) {
+      requests.push(() => {
+        ReactMarkdown({ children: text, remarkPlugins: [remarkGfm], rehypePlugins: [() => (tree) => {
+          this.onmessage?.({ data: { id, tree: JSON.stringify(tree.children) } })
+          return { ...tree, children: [] }
+        }] })
+      })
+    }
+  }
+  vi.stubGlobal('Worker', MarkdownWorker)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const list = '1. **带格式的列表**\n'.repeat(500)
+  const text = '**前文**\n\n[参考][link]\n\n' + list +
+    '\n| 列 |\n| --- |\n| 内容 |\n\n[link]: https://example.invalid'
+  try {
+    await act(() => root.render(<Markdown text={text} streaming />))
+    expect(host.querySelector('strong')?.textContent).toBe('前文')
+    expect(host.querySelector('ol')).toBeNull()
+    expect(host.textContent).toContain(list.trimEnd())
+    await act(() => root.render(<Markdown text={text} streaming={false} />))
+    expect(host.querySelector('a')).toBeNull()
+    expect(requests).toHaveLength(1)
+    await act(() => requests[0]!())
+    expect(host.querySelector('a')?.getAttribute('href')).toBe('https://example.invalid')
+    expect(host.querySelectorAll('ol > li')).toHaveLength(500)
+    expect(host.querySelector('table td')?.textContent).toBe('内容')
+  } finally {
+    await act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
+it('流式长回复的独立段落完成后复用节点并启用行内文件路径', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const actions = { cwd: '/repo', openFile: vi.fn(), openDiff: vi.fn() }
+  const text = '文件变更在 `src/a.ts:42`。\n\n' + '普通段落 **内容**。\n\n'.repeat(600)
+  const render = (streaming: boolean) => act(() => root.render(
+    <FileActionsContext.Provider value={actions}><Markdown text={text} streaming={streaming} /></FileActionsContext.Provider>,
+  ))
+  try {
+    await render(true)
+    const paragraph = host.querySelector('p')
+    expect(paragraph?.querySelector('[role="link"]')).toBeNull()
+    await render(false)
+    expect(host.querySelector('p')).toBe(paragraph)
+    expect(paragraph?.querySelector('[role="link"]')?.textContent).toBe('src/a.ts:42')
+  } finally {
+    await act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
 })
 
 it('聊天 diff 可选连续新行送到批注栏，项目目录外不提供批注', async () => {

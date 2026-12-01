@@ -18,6 +18,8 @@ export interface TargetLink {
   server?: { pid: number; version: string }
   /** 连接可用但需要提醒用户的情况（如旧版 server 未能替换），就绪时随状态展示。 */
   notice?: string
+  /** 初次部署因旧 daemon 忙而推迟，复用已校验的包再试一次。 */
+  retryUpgrade?(signal: AbortSignal): Promise<boolean>
   /** timeoutMs 缺省用连接默认值；安装等长任务显式放宽。 */
   request(method: string, params?: unknown, timeoutMs?: number): Promise<unknown>
   codexSend(msg: unknown, agent?: AgentKind): void

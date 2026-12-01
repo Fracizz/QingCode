@@ -18,7 +18,7 @@ it('长对话轮次栏按窗口挂载，仍能用键盘跳到首尾', async () =
   const key = (name: string) => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true }))
   try {
     await act(() => root.render(<TooltipProvider>
-      <TurnNavigation flow={flow} firstVisible={940} scrollRef={createRef()} contentRef={createRef()} onJump={onJump} />
+      <TurnNavigation flow={flow} firstVisible={940} hasNewer={false} scrollRef={createRef()} contentRef={createRef()} onJump={onJump} />
     </TooltipProvider>))
     expect(buttons()).toHaveLength(32)
     await act(() => buttons()[31]!.focus())

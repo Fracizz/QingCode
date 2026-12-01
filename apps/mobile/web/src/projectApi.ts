@@ -1,6 +1,7 @@
 import { t, type MobileFileMethod, type MobileTerminalMethod } from '@qn/codex-client'
 import { getGateway } from './client'
 import { isAbsolutePath, pathStyle } from './fileLinks'
+import { makeId } from './state'
 import { useApp } from './store'
 import type { Connection, Project } from './types'
 
@@ -19,16 +20,30 @@ export function projectConnection(desktopId?: string | null): Connection | null 
   return connections.find((item) => item.id === activeId) ?? null
 }
 
-export function projectRpc<T>(project: Project, method: MobileFileMethod | MobileTerminalMethod, params: Record<string, unknown> = {}, desktopId?: string | null): Promise<T> {
+export async function projectRpc<T>(project: Project, method: MobileFileMethod | MobileTerminalMethod, params: Record<string, unknown> = {}, desktopId?: string | null, signal?: AbortSignal): Promise<T> {
   const { activeId, connections } = useApp.getState()
-  if (desktopId !== undefined && activeId !== desktopId) return Promise.reject(new Error(t('电脑连接已切换')))
+  if (desktopId !== undefined && activeId !== desktopId) throw new Error(t('电脑连接已切换'))
   const connection = connections.find((item) => item.id === activeId)
-  if (!connection) return Promise.reject(new Error(t('请先连接电脑')))
-  return getGateway().rpc<T>(connection, method, { ...params, projectId: project.id, targetId: project.targetId })
+  if (!connection) throw new Error(t('请先连接电脑'))
+  const gateway = getGateway()
+  const address = { projectId: project.id, targetId: project.targetId }
+  if (method !== 'mobile.files.search' || !signal) return gateway.rpc<T>(connection, method, { ...params, ...address })
+  if (signal.aborted) throw signal.reason ?? new DOMException('', 'AbortError')
+  const searchId = makeId()
+  const cancel = () => {
+    // 沿用发起搜索时的电脑，避免切换连接后向新电脑发送取消。
+    void gateway.rpc(connection, 'mobile.files.searchCancel', { ...address, searchId }).catch(() => undefined)
+  }
+  signal.addEventListener('abort', cancel, { once: true })
+  try {
+    return await gateway.rpc<T>(connection, method, { ...params, ...address, searchId })
+  } finally {
+    signal.removeEventListener('abort', cancel)
+  }
 }
 
-export async function suggestFiles(project: Project, query: string): Promise<ProjectFile[]> {
-  return (await projectRpc<ProjectFiles>(project, 'mobile.files.search', { query, limit: 8 })).entries
+export async function suggestFiles(project: Project, query: string, signal?: AbortSignal): Promise<ProjectFile[]> {
+  return (await projectRpc<ProjectFiles>(project, 'mobile.files.search', { query, limit: 8 }, undefined, signal)).entries
 }
 
 /** 把预览的绝对路径映射到同一目标上最具体的项目，实际路径由目标服务核对。 */

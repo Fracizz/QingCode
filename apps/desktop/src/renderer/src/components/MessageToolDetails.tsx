@@ -161,7 +161,7 @@ export function CommandItem({ item }: { item: Extract<ItemView, { kind: 'command
   )
 }
 
-function CommandDetails({ item, running }: { item: Extract<ItemView, { kind: 'command' }>; running: boolean }) {
+export function CommandDetails({ item, running }: { item: Extract<ItemView, { kind: 'command' }>; running: boolean }) {
   const output = tailLines(item.output, 200)
   const truncated = lineCount(item.output) > 200
   return (

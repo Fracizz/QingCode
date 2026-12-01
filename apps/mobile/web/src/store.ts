@@ -1,6 +1,8 @@
 // 手机端全局状态：连接、目标、项目、会话（按目标 + Agent）、对话、模型、文件查看、额度与事件流。IO 全部经 Gateway 注入。
 import {
   agentPresetModelAvailable,
+  readAgentAuthStatus,
+  type AgentAuthStatus,
   type AgentPreset,
   mergeTargetListStates,
   accessForBranch,
@@ -280,6 +282,7 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
 
   loadTargets: () => Promise<void>
   loadAgentSettings: () => Promise<void>
+  checkAgentAuth: (targetId: string, agent: AgentKind, provider?: string) => Promise<AgentAuthStatus>
   requestConnect: (id: string) => void
   submitCredentials: (password: string, remember: boolean) => Promise<void>
   cancelCredentials: () => void
@@ -1371,6 +1374,10 @@ export const useApp = create<AppState>((set, get, api) => {
         }
       }
     },
+
+    checkAgentAuth: (targetId, agent, provider) => readAgentAuthStatus(() => serverReq(targetId, {
+      method: 'agent.authStatus', params: { agent, ...(provider ? { provider } : {}) },
+    })),
 
     requestConnect: (id) => {
       const target = get().targets.find((item) => item.id === id)

@@ -153,9 +153,10 @@ export function setWorkspaceActivityPriority(desktopId: string, enabled: boolean
     if (enabled) {
       const times = new Map<string, number>()
       for (const thread of visibleWorkspaceThreads(threads[desktopId] ?? [], desktopId, archivedThreads)) {
-        const view = sessions[sessionKey(thread.targetId, thread.agent)]?.state.threads[thread.id]
+        const sessionThreads = sessions[sessionKey(thread.targetId, thread.agent)]?.state.threads
+        const view = sessionThreads?.[thread.id]
         const attention = threadAttentionFor(desktopId, thread.targetId, thread.agent, thread.id)
-        if (!thread.unread && !attention?.failed && !isActiveThread(attentionStatus(attention, recentThreadStatus(thread, view)))) continue
+        if (!thread.unread && !attention?.failed && !isActiveThread(attentionStatus(attention, recentThreadStatus(thread, sessionThreads)))) continue
         const startedAt = view?.turns?.findLast((turn) => turn.id === view.activeTurnId)?.startedAtMs
         // 同一秒开始的项目按固定顺序排，避免不同 Agent 的时间精度影响先后。
         const seconds = Math.floor(Math.max(startedAt ?? thread.updatedAt, attention?.at ?? 0) / 1000)

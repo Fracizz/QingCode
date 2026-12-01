@@ -25,13 +25,13 @@ export function PlanPanel({ plan, running, contentWidthClassName = CHAT_CONTENT_
         <button
           type="button"
           aria-expanded={expanded}
-          className="flex min-h-6 w-full items-center gap-1.5 rounded-md text-left text-qn-muted outline-none hover:text-qn-text focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
+          className="group/disclosure flex min-h-6 w-full items-center gap-1.5 rounded-md text-left text-qn-muted outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
           onClick={() => setExpanded((value) => !value)}
         >
           <ListChecks size={14} className="shrink-0" aria-hidden />
           <span className="shrink-0">{t('任务清单 {done}/{total}', { done, total })}</span>
           <span className="min-w-0 flex-1 truncate text-qn-text">{!expanded && (current?.step ?? t('全部完成'))}</span>
-          <ChevronRight size={14} className={cn('shrink-0 transition-transform', expanded && 'rotate-90')} aria-hidden />
+          <ChevronRight size={14} className="shrink-0 transition-transform group-hover/disclosure:text-qn-text group-aria-expanded/disclosure:rotate-90" aria-hidden />
         </button>
         <Collapse open={expanded}>
           {plan.explanation && <p className="wrap-anywhere pt-1 text-qn-muted">{plan.explanation}</p>}

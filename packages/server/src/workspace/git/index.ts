@@ -1,5 +1,6 @@
 import type { WorkspaceHandlers } from '../registry'
 import {
+  gitBranchStatus,
   gitBranches,
   gitCommit,
   gitCommitFiles,
@@ -19,6 +20,7 @@ import {
 
 export const gitHandlers: WorkspaceHandlers = {
   'git.status': gitStatus,
+  'git.branchStatus': gitBranchStatus,
   'git.diff': gitDiff,
   'git.show': gitShow,
   'git.stage': gitStage,

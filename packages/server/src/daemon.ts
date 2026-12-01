@@ -49,6 +49,7 @@ import { isScheduleClient, ScheduleRunner } from './schedule/runner'
 import { ScheduleService } from './schedule/service'
 import { RgPlugin } from './rgPlugin'
 import { AgentInstallError, installAgent } from './workspace/agents/install'
+import { createAgentAuthProbe } from './workspace/agents/authStatus'
 import { parseInstallParams } from './workspace/agents/installLogic'
 import { QuotaActivity } from './quotaActivity'
 import { ReplayBuffer } from './replayBuffer'
@@ -109,8 +110,10 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   logger.info(`daemon 启动 v${options.version}`) // i18n-ignore: 仅进日志
 
   const runs = new RunManager({ log: (message) => logger.info(message) })
+  const probeAgentAuth = createAgentAuthProbe()
   const workspaceHandlers = createWorkspaceHandlers(runs, createWorktreeHandlers(paths.stateDir, () => hasActiveWork()))
   const clients = new Map<number, ClientSession>()
+  const idleWaiters = new Map<number, number>()
   const broadcastAll = (frame: ServerMessage): void => {
     for (const session of clients.values()) {
       if (session.hello) session.conn.send(frame)
@@ -301,6 +304,14 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
       switch (method) {
         case 'ping':
           return sendOk(session, id, { serverVersion: options.version, protocol: PROTOCOL_VERSION })
+        case 'server.awaitIdle':
+          if (!hasActiveWork()) {
+            idleWaiters.delete(session.id)
+            return sendOk(session, id, {})
+          }
+          // 每个连接只等待一次，复用 daemon 已有的空闲检查周期。
+          idleWaiters.set(session.id, id)
+          return
         case 'system.metrics':
           return sendOk(session, id, await readSystemMetrics())
         case 'plugins.rgStatus':
@@ -326,6 +337,9 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
         }
         case 'codex.probe':
           return sendOk(session, id, { available: isCodexAvailable(p?.codexPath) })
+        case 'agent.authStatus':
+          return sendOk(session, id, await probeAgentAuth(agent, p ?? {}, session.origin === 'direct',
+            hosts.codex instanceof CodexHost ? hosts.codex : undefined))
         case 'agent.install': {
           const params = parseInstallParams(p)
           if (!params) return sendErr(session, id, 'params', 'agent.install 需要有效的 agent 与安装源')
@@ -421,10 +435,11 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
             const activity = quota.snapshot(agent, hosts[agent], true)
             if (activity) session.conn.send(activity)
           }
+          // 手机网关逐页向目标请求，扩大 RPC 页以减少 WAN 往返。桌面仍逐条流式补发。
           const page = hosts[agent].replayPage({ sinceSeq: p.sinceSeq,
             ...(typeof p.throughSeq === 'number' ? { throughSeq: p.throughSeq } : {}),
             ...(typeof p.approvalsAfter === 'number' ? { approvalsAfter: p.approvalsAfter } : {}),
-          })
+          }, 2 * 1024 * 1024)
           return sendOk(session, id, {
             ...page,
             events: session.origin === 'ipc' ? page.events : page.events.filter(({ msg }) => isRemoteAgentEvent(msg)),
@@ -527,8 +542,8 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   }
 
   const hasActiveWork = (): boolean =>
-    runner.blocksUpgrade || restarting.size > 0 ||
-    Object.values(hosts).some((host) => host.activeTurns > 0 || !!host.backgroundTasks) ||
+    runner.blocksUpgrade || restarting.size > 0 || installing.size > 0 ||
+    Object.values(hosts).some((host) => host.activeTurns > 0 || host.hasPendingTurns || !!host.backgroundTasks) ||
     terminalManager().activeCount > 0 ||
     runs.activeCount() > 0
 
@@ -542,6 +557,13 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   const idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS
   let idleSince: number | null = null
   const idleTimer = setInterval(() => {
+    if (idleWaiters.size > 0 && !hasActiveWork()) {
+      for (const [clientId, requestId] of idleWaiters) {
+        const session = clients.get(clientId)
+        if (session) sendOk(session, requestId, {})
+      }
+      idleWaiters.clear()
+    }
     // 开着直连时 daemon 就是对外服务，不能空闲退出（否则远端客户端无处可连）。
     // 终端和运行配置归 daemon 所有，断线期间也要保留。
     const idle = clients.size === 0 && !direct.listening && !schedule.keepAlive && !hasActiveWork()
@@ -609,6 +631,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
       },
       onClose() {
         clients.delete(id)
+        idleWaiters.delete(id)
         for (const host of Object.values(hosts)) host.detach(id)
         for (const cleanup of session.cleanups.splice(0)) {
           try {

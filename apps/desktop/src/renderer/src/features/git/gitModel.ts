@@ -1,4 +1,4 @@
-import type { GitBranch, GitCommit, GitFileStatus, GitStatusResult } from '@qn/protocol'
+import type { GitBranch, GitBranchStatus, GitCommit, GitFileStatus, GitStatusResult } from '@qn/protocol'
 import { getLocale, t, translateMessage } from '@qn/codex-client'
 
 // Git 面板的展示语义与路径换算全部收在这里，避免组件里散落 porcelain 字母判断。
@@ -264,16 +264,18 @@ function sameFile(a: GitFileStatus, b: GitFileStatus): boolean {
   )
 }
 
+export function sameBranchStatus(a: GitBranchStatus | null, b: GitBranchStatus | null): boolean {
+  return a === b || (!!a && !!b && a.branch === b.branch && a.upstream === b.upstream &&
+    a.ahead === b.ahead && a.behind === b.behind)
+}
+
 export function sameStatus(a: GitStatusResult | null, b: GitStatusResult | null): boolean {
   if (a === b) return true
   if (!a || !b) return false
   if (
     a.root !== b.root ||
-    a.branch !== b.branch ||
     a.head !== b.head ||
-    a.upstream !== b.upstream ||
-    a.ahead !== b.ahead ||
-    a.behind !== b.behind ||
+    !sameBranchStatus(a, b) ||
     a.files.length !== b.files.length
   ) {
     return false

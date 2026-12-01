@@ -29,12 +29,12 @@
 - **Sessions survive disconnects**: a resident daemon on the target machine hosts sessions and terminals. If you close the window or lose the network, the agent keeps running, and you reattach when you reconnect.
 - **Continue on your phone**: the Android app reaches targets through a paired computer. You can follow progress, answer approvals, keep sending messages, and open terminals.
 - **A practical dev loop**: file tree and editor, diffs, a Git panel, tabbed terminals, run configurations, and scheduled tasks all sit in one window.
-- **Official programs only**: QingCode Next ships no model and proxies no requests. Agents run through the official CLIs you installed and signed in to yourself, and you handle authentication and approvals.
+- **Official programs only**: QingCode Next drives the official Claude, Codex, or pi program that you install and authenticate on the target machine before starting a conversation. QingCode Next ships no model and proxies no requests. You handle approvals.
 
 ## Quick start
 
 1. Download and install the Windows build from the [release page](https://github.com/Fracizz/QingCode/releases). See [Get the app](#get-the-app) for the files.
-2. Install the official agents on the target. For Codex, run `codex login`. Set up pi the official way. For Claude, set `ANTHROPIC_API_KEY` for the QingCode service on the target.
+2. Install and authenticate the official agent on the target machine. For Codex, run `codex login`. For Claude, run `/login` inside the official `claude` program. For pi, configure a provider in the official program.
 3. Open QingCode Next. The local target is available by default. Add remote machines from the sidebar or **Settings → Connections**.
 4. Click **Add project (+)** next to Workspaces in the sidebar and pick a host and project directory. Confirm whether to trust the project the first time you open it.
 5. Press `Ctrl+N` for a new session, choose the agent, model, and access mode in the composer, and send a message.
@@ -91,7 +91,7 @@ Download a release whose tag starts with `next-v` from [GitHub Releases](https:/
 
 - Desktop: Windows x64.
 - Targets: the local machine, or a Linux or Windows host reachable over SSH. If the remote host lacks Node 18 or later and the installer bundles Node for that platform, the bundled Node is pushed and used automatically.
-- Agents: install the official `codex`, `claude`, or `pi` on the target. Authenticate Codex and pi in their official programs. For Claude, set `ANTHROPIC_API_KEY` for the QingCode service on the target and restart the service to pick up the environment variable.
+- Install the official `codex`, `claude`, or `pi` program on the target machine. Sign in or configure a provider in the official program.
 - Mobile: Android 8.0 or later, with network access to the running computer over LAN, Tailscale, or port forwarding.
 
 For step-by-step usage, shortcuts, and FAQs, see the [User guide](./HELP.md).
@@ -105,7 +105,7 @@ The old QingCode was built with Tauri and Rust around a multi-project terminal w
 
 ## Compliance
 
-QingCode Next is only a front end for official agents that you install and sign in to yourself. It does not read or store agent credentials, impersonate official clients, call private APIs, or make approval decisions for you. Logs never contain tokens, passwords, or private keys. See the [Agent adapter rules](docs/agent-adapters.md) (Chinese) for the full terms.
+QingCode Next is a front end for official agents that you install and authenticate on the target machine before starting a conversation. It does not read or store agent credentials, impersonate official clients, call private APIs, or make approval decisions for you. Logs never contain tokens, passwords, or private keys. See the [Agent adapter rules](docs/agent-adapters.md) (Chinese) for the full terms.
 
 ## Running from source
 

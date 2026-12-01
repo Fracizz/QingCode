@@ -1,12 +1,12 @@
 import { expect, it, vi } from 'vitest'
 import { createGateway, setGateway } from './client'
-import { MOCK_FP, type MockNativePort } from './mock'
+import { MOCK_FP, MockNativePort } from './mock'
 import { selectedAccessMode, useApp } from './store'
 import { EventStreamController } from './transport'
 
 it('回退后切走或发送失败时把修改留在原对话队列', async () => {
-  const gateway = createGateway()
-  const port = (gateway as unknown as { native: { port: MockNativePort } }).native.port
+  let port!: MockNativePort
+  const gateway = createGateway((hub) => port = new MockNativePort(hub))
   port.setGlobalAccessMode('default')
   const conn = {
     id: 'revision-desktop', name: '测试电脑', host: '192.168.1.2', port: 38500,

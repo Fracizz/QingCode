@@ -12,6 +12,9 @@ import { AgentHostError, type AgentHostHub } from '../agentHost'
 import { AsyncQueue, ClaudeBridge, type ClaudeBridgeOptions, type ClaudeDeps, type QueryLike } from './bridge'
 import type { Json } from '../agentV2'
 
+const mockSdk = vi.hoisted(() => ({ query: vi.fn<ClaudeDeps['query']>() }))
+vi.mock('@anthropic-ai/claude-agent-sdk', () => mockSdk)
+
 class FakeQuery implements QueryLike {
   accountInfo?: QueryLike['accountInfo']
   mcpServerStatus?: QueryLike['mcpServerStatus']
@@ -137,7 +140,7 @@ interface Harness {
 
 function harness(options: {
   failResolve?: boolean
-  requireApiKey?: true
+  loadSdk?: boolean
   accountInfo?: QueryLike['accountInfo']
   listSessions?: ClaudeDeps['listSessions']
   getSessionMessages?: ClaudeDeps['getSessionMessages']
@@ -179,9 +182,9 @@ function harness(options: {
       },
     ]),
   }
+  if (options.loadSdk) mockSdk.query.mockImplementation(deps.query)
   const bridge = new ClaudeBridge(hub, '0.0.1', {
-    deps,
-    requireApiKey: options.requireApiKey,
+    deps: options.loadSdk ? undefined : deps,
     sessionReader: options.sessionReader,
     stateDir: options.stateDir,
     resolve: (claudePath) => {
@@ -191,7 +194,7 @@ function harness(options: {
       return { path: 'C:/fake/claude.exe', version: '2.1.331' }
     },
     idleTimeoutMs: options.idleTimeoutMs ?? 60_000,
-    usageProbe: options.usageProbe,
+    usageProbe: options.usageProbe ?? false,
   })
   return { bridge, sent, recv, events, queries }
 }
@@ -272,34 +275,30 @@ function note(h: Harness, method: string): Json {
 }
 
 describe('ClaudeBridge 端到端（假 query 工厂）', () => {
-  it('没有 API key 时不打开桥，CLI 采用订阅认证时在交付用户输入前关闭会话', async () => {
+  it.each([
+    { name: '未设置 API key', apiKey: undefined },
+    { name: '已设置 API key', apiKey: 'test-only-key' },
+  ])('$name 时由目标机官方 CLI 处理认证并接收对话输入', async ({ apiKey }) => {
     const accountInfo = vi.fn<NonNullable<QueryLike['accountInfo']>>()
-      .mockResolvedValueOnce({ apiProvider: 'firstParty', apiKeySource: 'none', tokenSource: 'claude.ai' })
-      .mockResolvedValueOnce({ apiProvider: 'firstParty', apiKeySource: 'ANTHROPIC_API_KEY' })
-    const h = harness({ requireApiKey: true, accountInfo })
-    vi.stubEnv('ANTHROPIC_API_KEY', undefined)
-    vi.stubEnv('ANTHROPIC_AUTH_TOKEN', undefined)
+      .mockResolvedValue({ apiProvider: 'firstParty', apiKeySource: 'none', tokenSource: 'claude.ai' })
+    const h = harness({ accountInfo, loadSdk: true })
+    vi.stubEnv('ANTHROPIC_API_KEY', apiKey)
     try {
-      await expect(h.bridge.open()).rejects.toThrow('配置 ANTHROPIC_API_KEY')
+      await h.bridge.open()
       expect(h.queries).toHaveLength(0)
 
-      vi.stubEnv('ANTHROPIC_API_KEY', 'test-only-key')
-      vi.stubEnv('ANTHROPIC_AUTH_TOKEN', 'test-only-token')
-      await expect(h.bridge.open()).rejects.toThrow('未使用 ANTHROPIC_API_KEY')
-      vi.stubEnv('ANTHROPIC_AUTH_TOKEN', undefined)
-      await h.bridge.open()
-
-      const params = { threadId: 'old-1', input: [{ type: 'text', text: '测试输入' }] }
-      request(h, 'subscription', 'turn/start', params)
-      expect((await response(h, 'subscription')).error).toMatchObject({ message: expect.stringContaining('未使用 ANTHROPIC_API_KEY') })
-      expect(h.queries[0]?.closed).toBe(true)
-      expect(await (h.queries[0]?.prompt as AsyncIterable<SDKUserMessage>)[Symbol.asyncIterator]().next()).toMatchObject({ done: true })
-      expect(hasNote(h, 'turn/started')).toBe(false)
-
-      request(h, 'api-key', 'turn/start', params)
-      expect((await response(h, 'api-key')).result).toHaveProperty('turn')
-      expect(await (h.queries[1]?.prompt as AsyncIterable<SDKUserMessage>)[Symbol.asyncIterator]().next()).toMatchObject({ done: false })
-      expect(() => h.bridge.ingestStatusLine('/work', {})).toThrow('Claude 订阅额度')
+      request(h, 'thread', 'thread/start', { cwd: '/work' })
+      const threadId = (((await response(h, 'thread')).result as Json).thread as Json).id
+      const input = [{ type: 'text', text: '测试输入' }]
+      request(h, 'start', 'turn/start', { threadId, input })
+      expect((await response(h, 'start')).result).toHaveProperty('turn')
+      expect(h.queries).toHaveLength(1)
+      const query = h.queries[0]!
+      expect(query.options?.pathToClaudeCodeExecutable).toBe('C:/fake/claude.exe')
+      expect(query.options?.env?.ANTHROPIC_API_KEY).toBe(apiKey)
+      expect(accountInfo).not.toHaveBeenCalled()
+      expect(await (query.prompt as AsyncIterable<SDKUserMessage>)[Symbol.asyncIterator]().next())
+        .toMatchObject({ done: false, value: { message: { content: input } } })
     } finally {
       h.bridge.shutdown()
       vi.unstubAllEnvs()

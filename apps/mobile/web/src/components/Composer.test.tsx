@@ -12,6 +12,55 @@ import { Composer } from './Composer'
 
 const skill = { name: 'pdf', description: '处理 PDF', scope: '用户', path: '/skills/pdf/SKILL.md' }
 
+it('原生输入框只在草稿或宽度变化时重新测高', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  type ResizeEntry = Pick<ResizeObserverEntry, 'borderBoxSize'>
+  let onResize: (entries: ResizeEntry[]) => void = () => {}
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: typeof onResize) { onResize = callback }
+    observe() {}
+    disconnect() {}
+  })
+  let onFrame: FrameRequestCallback | undefined
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { onFrame = callback; return 1 })
+  const size = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 320, 56))
+  const measure = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(60)
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const render = (text: string, running = false) => act(() => root.render(
+    <Composer draftKey="textarea-sizing" text={text} onChangeText={() => {}} onSend={async () => false} onInterrupt={() => {}}
+      running={running} sending={false} annotations={[]} onUpdateAnnotation={() => {}} onRemoveAnnotation={() => {}}
+      quoteDraft={null} onConfirmQuote={() => {}} onCancelQuote={() => {}} canSteer={false} />,
+  ))
+  const resize = (inlineSize: number, blockSize: number) => act(() => onResize([{ borderBoxSize: [{ inlineSize, blockSize }] }]))
+  try {
+    await render('草稿')
+    const input = host.querySelector('textarea')!
+    expect(input.style.height).toBe('60px')
+    expect(measure).toHaveBeenCalledOnce()
+    await render('草稿', true)
+    await resize(320, 70)
+    expect(measure).toHaveBeenCalledOnce()
+
+    measure.mockReturnValue(80)
+    await render('草稿\n换行', true)
+    expect(measure).toHaveBeenCalledTimes(2)
+    expect(input.style.height).toBe('80px')
+    measure.mockReturnValue(100)
+    await resize(260, 80)
+    expect(measure).toHaveBeenCalledTimes(2)
+    await act(() => onFrame?.(0))
+    expect(measure).toHaveBeenCalledTimes(3)
+    expect(input.style.height).toBe('100px')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    size.mockRestore()
+    measure.mockRestore()
+    vi.unstubAllGlobals()
+  }
+})
+
 it('只有空草稿显示建议，点按后填入可编辑的消息', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.body.appendChild(document.createElement('div'))
@@ -193,7 +242,7 @@ it('运行中点按发送键按设置发送，不能引导时显示排队', asyn
     expect(send().getAttribute('aria-label')).toBe('排队')
     await act(() => useMobilePreferences.setState({ runningSend: 'interrupt' }))
     await render('补充')
-    expect(send().getAttribute('aria-label')).toBe('打断后发送')
+    expect(send().getAttribute('aria-label')).toBe('插入')
     await act(() => send().click())
     expect(onSend.mock.calls.map((call) => call[2])).toEqual(['steer', 'immediate'])
   } finally {
@@ -230,7 +279,7 @@ it('外接键盘用方向键选择项目文件，Enter 或 Tab 只插入路径',
         input.dispatchEvent(new Event('input', { bubbles: true }))
       })
       await act(() => vi.advanceTimersByTimeAsync(200))
-      expect(suggest).toHaveBeenCalledWith(project, '')
+      expect(suggest).toHaveBeenCalledWith(project, '', expect.any(AbortSignal))
       await act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
       expect(host.querySelector('[aria-current="true"]')?.textContent).toBe('b.md')
       await act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })))

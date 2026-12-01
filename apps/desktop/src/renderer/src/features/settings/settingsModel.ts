@@ -49,6 +49,7 @@ export function defaultAppSettings(): AppSettings {
       restoreLastTargetOnStartup: false,
       autoArchiveDays: 0,
       sessionPreviewCount: DEFAULT_SESSION_PREVIEW_COUNT,
+      showTurnDelivery: true,
       globalAccessModes: { codex: 'default', claude: 'default' },
       density: 'comfortable',
       theme: 'dark',
@@ -118,6 +119,7 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
       restoreLastTargetOnStartup: general.restoreLastTargetOnStartup === true,
       autoArchiveDays: isAutoArchiveDays(general.autoArchiveDays) ? general.autoArchiveDays : defaults.general.autoArchiveDays,
       sessionPreviewCount: isSessionPreviewCount(general.sessionPreviewCount) ? general.sessionPreviewCount : defaults.general.sessionPreviewCount,
+      showTurnDelivery: general.showTurnDelivery !== false,
       density: isSettingsDensity(general.density) ? general.density : defaults.general.density,
       theme: isSettingsTheme(general.theme) ? general.theme : defaults.general.theme,
       globalAccessModes: readGlobalAccessModes(general.globalAccessModes, general.globalAccessMode) ?? defaults.general.globalAccessModes,
@@ -155,6 +157,7 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
   if (typeof general.restoreLastTargetOnStartup === 'boolean') nextGeneral.restoreLastTargetOnStartup = general.restoreLastTargetOnStartup
   if (isAutoArchiveDays(general.autoArchiveDays)) nextGeneral.autoArchiveDays = general.autoArchiveDays
   if (isSessionPreviewCount(general.sessionPreviewCount)) nextGeneral.sessionPreviewCount = general.sessionPreviewCount
+  if (typeof general.showTurnDelivery === 'boolean') nextGeneral.showTurnDelivery = general.showTurnDelivery
   const globalAccessModes = sanitizeGlobalAccessModesPatch(general.globalAccessModes)
   if (globalAccessModes) nextGeneral.globalAccessModes = globalAccessModes
   if (isSettingsDensity(general.density)) nextGeneral.density = general.density
@@ -261,13 +264,10 @@ export const SETTINGS_AGENT_INFO: readonly SettingsAgentInfo[] = [
     id: 'claude',
     label: 'Claude',
     configEnv: 'CLAUDE_CONFIG_DIR',
-    loginPrefix: t('在目标机安装官方 CLI'),
+    loginPrefix: t('在目标机的终端运行'),
     loginCommand: 'claude',
-    loginSuffix: t('，为 QingCode 服务设置 ANTHROPIC_API_KEY 后重启服务。'),
-    notes: [
-      t('QingCode 中的 Claude 使用 API key 认证。'),
-      t('认证由用户本人在官方程序里完成，QingCode Next 不保存任何凭据。'),
-    ],
+    loginSuffix: t('，然后在官方程序中运行 /login。'),
+    notes: [t('认证由用户本人在官方程序里完成，QingCode Next 不保存任何凭据。')],
   },
   {
     id: 'pi',
@@ -368,7 +368,7 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     id: 'runningSend',
     section: 'general',
     title: t('运行中发送'),
-    keywords: ['运行中', '引导', '排队', '打断', 'steer', 'queue', 'interrupt', '运行中发送', 'send while running'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+    keywords: ['运行中', '引导', '排队', '插入', '打断', 'steer', 'queue', 'insert', 'interrupt', '运行中发送', 'send while running'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
   {
     id: 'composerShortcuts',
@@ -393,6 +393,12 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     section: 'agents',
     title: t('对话预设'),
     keywords: ['模型', '推理强度', '访问模式', 'agent', 'preset', 'model', 'effort'], // i18n-ignore: 搜索关键词
+  },
+  {
+    id: 'showTurnDelivery',
+    section: 'general',
+    title: t('本轮交付卡片'),
+    keywords: ['本轮', '交付', '待处理', '文件改动', '验证', 'turn', 'delivery', 'summary', 'verification'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
   {
     id: 'autoArchiveDays',

@@ -1,18 +1,24 @@
 import { CalendarClock, FolderTree, GitBranch, Play, Search, X } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { lazy, Suspense, type ReactNode } from 'react'
 import { t } from '@qn/codex-client'
 import { FileExplorer, SearchPanel, toWorkspaceRoot } from '../../features/explorer'
 import { isWithinPath } from '../../features/explorer/treeModel'
-import { FilePane, useFiles } from '../../features/files'
-import { GitPanel } from '../../features/git'
-import { RunPanel } from '../../features/run'
-import { SchedulePanel } from '../../features/schedule/SchedulePanel'
+import { useFiles } from '../../features/files'
 import { useCodex } from '../../store/codex'
 import { FILES_MAX, FILES_MIN, TOOL_MAX, TOOL_MIN, useDock, type DockTool } from '../../store/dock'
 import { useTargets } from '../../store/targets'
 import { Tip } from '../primitives'
 import { ResizeHandle } from '../ResizeHandle'
-import { IconButton } from '../ui'
+import { IconButton, Spinner } from '../ui'
+
+const FilePane = lazy(() => import('../../features/files/FilePane').then(({ FilePane }) => ({ default: FilePane })))
+const GitPanel = lazy(() => import('../../features/git/GitPanel').then(({ GitPanel }) => ({ default: GitPanel })))
+const RunPanel = lazy(() => import('../../features/run/RunPanel').then(({ RunPanel }) => ({ default: RunPanel })))
+const SchedulePanel = lazy(() => import('../../features/schedule/SchedulePanel').then(({ SchedulePanel }) => ({ default: SchedulePanel })))
+
+function PaneLoading() {
+  return <div className="m-auto"><Spinner label={t('正在加载…')} /></div>
+}
 
 export const DOCK_TOOLS: Array<{ id: DockTool; label: string; hint: string; icon: ReactNode }> = [
   { id: 'explorer', label: t('资源管理器'), hint: 'Ctrl Shift E', icon: <FolderTree size={15} /> },
@@ -78,7 +84,9 @@ export function WorkspaceDock() {
             label={t('调整文件面板宽度')}
             className="absolute inset-y-0 -left-1 z-10"
           />
-          <FilePane scope={'reason' in scope ? undefined : scope} className="min-h-0 flex-1" />
+          <Suspense fallback={<PaneLoading />}>
+            <FilePane scope={'reason' in scope ? undefined : scope} className="min-h-0 flex-1" />
+          </Suspense>
         </div>
       )}
       {tool && meta && (
@@ -113,7 +121,9 @@ export function WorkspaceDock() {
             </IconButton>
           </div>
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <ToolBody tool={tool} />
+            <Suspense fallback={<PaneLoading />}>
+              <ToolBody tool={tool} />
+            </Suspense>
           </div>
         </div>
       )}
@@ -143,7 +153,9 @@ export function ProjectFilesView({ onQuickOpen }: { onQuickOpen: () => void }) {
         <ResizeHandle orientation="vertical" value={width} min={TOOL_MIN} max={TOOL_MAX}
           label={t('调整文件导航宽度')} className="absolute inset-y-0 -right-1" onChange={useDock.getState().setToolWidth} />
       </aside>
-      <FilePane primary scope={scope} className="min-w-0 flex-1" />
+      <Suspense fallback={<PaneLoading />}>
+        <FilePane primary scope={scope} className="min-w-0 flex-1" />
+      </Suspense>
     </main>
   )
 }

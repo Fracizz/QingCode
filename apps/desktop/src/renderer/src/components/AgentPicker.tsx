@@ -1,8 +1,9 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Check, ChevronDown, Pin, PinOff, RotateCw } from 'lucide-react'
-import { agentPresetModelAvailable, sessionAccessOptions, t, translateMessage, type AgentPreset } from '@qn/codex-client'
+import { agentAuthStatusLabel, agentPresetModelAvailable, piModelProvider, sessionAccessOptions, t, translateMessage, type AgentAuthStatus, type AgentPreset } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
 import { AGENTS, agentLabel, availabilityReason, sessionKey } from '../lib/agents'
+import { queryAgentAuth } from '../lib/agentAuth'
 import { agentPrefs, useSettings } from '../features/settings'
 import { useCodex } from '../store/codex'
 import { useModels } from '../store/models'
@@ -26,11 +27,16 @@ export function AgentPicker({ targetId, agent, locked }: { targetId: string | nu
   const loaded = useSettings((s) => s.loaded)
   const update = useSettings((s) => s.update)
   const [pending, setPending] = useState<AgentPreset>()
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [refresh, setRefresh] = useState(0)
+  const [auth, setAuth] = useState<Partial<Record<AgentKind, AgentAuthStatus>>>({})
   const confirmation = useRef(false)
   const applying = useRef(false)
   const trigger = useRef<HTMLButtonElement>(null)
   const defaultAgent = targetId ? settings.defaultAgents[targetId] : undefined
   const target = useTargets((s) => s.targets.find((item) => item.id === targetId))
+  const connected = useTargets((s) => !!targetId && s.states[targetId]?.state === 'ready')
+  const provider = useModels((s) => targetId ? piModelProvider(s.lists[sessionKey(targetId, 'pi')]?.models.find((model) => model.isDefault)?.model) : undefined)
   const targetName = target ? targetDisplayName(target) : t('此连接')
   const isDefault = defaultAgent === agent
   // 设置 → Agent 里对该目标关闭的 Agent 不出现在新建会话的选择里（当前所选除外，避免选中项消失）。
@@ -38,6 +44,20 @@ export function AgentPicker({ targetId, agent, locked }: { targetId: string | nu
   const visible = AGENTS.filter((item) => item === agent || !targetId || agentPrefs(settings, targetId, item).enabled)
   const presets = targetId ? settings.agentPresets?.[targetId] ?? [] : []
   const warning = pending && sessionAccessOptions(pending.agent).find((option) => option.mode === pending.accessMode)?.warning
+
+  useEffect(() => {
+    setAuth({})
+    if (!menuOpen || locked || !targetId || !connected || !loaded) return
+    let current = true
+    for (const item of AGENTS) {
+      const prefs = agentPrefs(settings, targetId, item)
+      if (item !== agent && !prefs.enabled) continue
+      void queryAgentAuth(targetId, item, prefs, item === 'pi' ? provider : undefined).then((status) => {
+        if (current) setAuth((previous) => ({ ...previous, [item]: status }))
+      })
+    }
+    return () => { current = false }
+  }, [agent, connected, loaded, locked, menuOpen, provider, refresh, settings, targetId])
 
   const applyPreset = async (preset: AgentPreset) => {
     if (!targetId || applying.current) return
@@ -111,7 +131,7 @@ export function AgentPicker({ targetId, agent, locked }: { targetId: string | nu
 
   return (
     <>
-    <Menu>
+    <Menu open={menuOpen} onOpenChange={setMenuOpen}>
       <MenuTrigger asChild>
         <button
           ref={trigger}
@@ -133,6 +153,7 @@ export function AgentPicker({ targetId, agent, locked }: { targetId: string | nu
         <MenuLabel>{t('新对话使用的 Agent')}</MenuLabel>
         {visible.map((item) => {
           const status = statuses?.[item]
+          const authentication = auth[item]
           return (
             <MenuItem
               key={item}
@@ -147,6 +168,11 @@ export function AgentPicker({ targetId, agent, locked }: { targetId: string | nu
                 {item === defaultAgent && <Badge>{t('默认')}</Badge>}
               </span>
               <span className="block truncate text-ui-sm text-qn-dim">{translateMessage(availabilityReason(item, status))}</span>
+              {authentication && status?.state !== 'unavailable' && (
+                <span className="block truncate text-ui-sm text-qn-muted">
+                  {item === 'pi' && provider ? `${provider} · ` : ''}{agentAuthStatusLabel(authentication)}
+                </span>
+              )}
             </MenuItem>
           )
         })}
@@ -185,7 +211,10 @@ export function AgentPicker({ targetId, agent, locked }: { targetId: string | nu
           disabled={!targetId}
           onSelect={(event) => {
             event.preventDefault()
-            if (targetId) void probeAgents(targetId, true)
+            if (targetId) {
+              setRefresh((value) => value + 1)
+              void probeAgents(targetId, true)
+            }
           }}
         >
           {t('重新检测')}

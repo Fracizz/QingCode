@@ -29,12 +29,12 @@
 - **断线不丢对话**：对话和终端由目标机上的常驻 daemon 托管。关闭窗口或网络中断后，Agent 继续运行，重连时接回原对话。
 - **手机接着用**：Android 端通过已配对的电脑访问目标，可以查看进度、回复审批、继续发送消息和打开终端。
 - **够用的开发闭环**：文件树与编辑、差异、Git 面板、多标签终端、运行配置和定时任务都在同一个窗口。
-- **只用官方程序**：QingCode Next 不内置模型，也不代理请求。Agent 使用用户自己安装并登录的官方 CLI，认证和审批由用户完成。
+- **只用官方程序**：QingCode Next 驱动用户在目标机上安装并预先完成认证的 Claude、Codex 或 pi 官方程序。QingCode Next 不内置模型，也不代理请求。审批由用户完成。
 
 ## 快速开始
 
 1. 在[发布页](https://github.com/Fracizz/QingCode/releases)下载并安装 Windows 版，文件说明见[获取应用](#获取应用)。
-2. 在目标机安装官方 Agent。Codex 运行 `codex login`，pi 按官方方式配置。Claude 需要为目标机的 QingCode 服务设置 `ANTHROPIC_API_KEY`。
+2. 在目标机安装官方 Agent 并完成认证。Codex 运行 `codex login`，Claude 在官方 `claude` 中运行 `/login`，pi 按官方方式配置提供方。
 3. 打开 QingCode Next。本机目标默认可用，远程机器在侧栏或「设置 → 连接」中添加。
 4. 点击侧栏「工作区」右侧的 **新增项目（＋）**，选择主机和项目目录。首次打开时确认是否信任该项目。
 5. 按 `Ctrl+N` 新建对话，在输入框选择 Agent、模型和访问模式后发送消息。
@@ -91,7 +91,7 @@
 
 - 桌面端：Windows x64。
 - 目标机：本机或可通过 SSH 访问的 Linux / Windows 主机。远端缺少 Node ≥ 18 时，若安装包带有对应平台的内置 Node，会自动推送使用。
-- Agent：在目标机安装官方 `codex`、`claude` 或 `pi`。Codex 和 pi 在官方程序中完成认证。Claude 需要为目标机的 QingCode 服务设置 `ANTHROPIC_API_KEY`，并重启服务以读取环境变量。
+- Agent：在目标机安装官方 `codex`、`claude` 或 `pi`，并在官方程序中完成登录或提供方配置。
 - 手机端：Android 8.0 及以上，并且能通过局域网、Tailscale 或端口转发访问运行中的电脑。
 
 逐步操作、快捷键与常见问题见[使用说明（帮助文档）](./帮助文档.md)。
@@ -105,7 +105,7 @@
 
 ## 合规边界
 
-QingCode Next 只是用户自己安装、自己登录的官方 Agent 的界面。它不读取或保存 Agent 凭据，不冒充官方客户端，不调用私有接口，也不替用户做审批决定。日志不会输出 token、密码或私钥。具体条款见 [Agent 适配规范](docs/agent-adapters.md)。
+QingCode Next 是用户在目标机上安装并预先完成认证的官方 Agent 的界面。它不读取或保存 Agent 凭据，不冒充官方客户端，不调用私有接口，也不替用户做审批决定。日志不会输出 token、密码或私钥。具体条款见 [Agent 适配规范](docs/agent-adapters.md)。
 
 ## 从源码运行
 

@@ -1,4 +1,4 @@
-import { AGENT_CAPABILITIES, agentResumeCommand, attentionStatus, t, isActiveThread, sessionDisplayStatus, sessionStatusLabels, type SessionStatus } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, agentResumeCommand, attentionStatus, t, isActiveThread, threadDisplayStatus, sessionStatusLabels, type SessionStatus } from '@qn/codex-client'
 import { memo, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ComponentProps, type ReactNode } from 'react'
 import { ContextMenu } from 'radix-ui'
 import {
@@ -207,8 +207,8 @@ export const ThreadRow = memo(function ThreadRow({
   const unread = prefs?.unread[key] === true && !current
   // 会话行只显示状态，正文增量无需重绘这一行。
   const attention = useAttention((snapshot) => snapshot[targetId]?.find(({ agent, threadId }) => agent === thread.agent && threadId === thread.id))
-  const activity = attentionStatus(attention, useCodex((s) => sessionDisplayStatus(
-    s.sessions[sessionKey(targetId, thread.agent)]?.state.threads[thread.id], thread.activity, unread,
+  const activity = attentionStatus(attention, useCodex((s) => threadDisplayStatus(
+    s.sessions[sessionKey(targetId, thread.agent)]?.state.threads, thread.id, thread.activity, unread,
   )))
   // 查看结果后，侧栏用空闲状态表示会话正在等待下一条消息。
   const status = activity === 'completed' ? 'idle' : activity
@@ -326,7 +326,7 @@ export const ThreadRow = memo(function ThreadRow({
                 )}
               </button>
             </Tip>
-            <span data-sort-actions className="hidden shrink-0 items-center group-hover:flex group-has-focus-visible:flex" onClick={(e) => e.stopPropagation()}>
+            <span data-sort-actions className="hidden shrink-0 items-center gap-0.5 group-hover:flex group-has-focus-visible:flex" onClick={(e) => e.stopPropagation()}>
               <IconButton
                 label={pinned ? t('取消置顶') : t('置顶')}
                 className="h-6 w-6"

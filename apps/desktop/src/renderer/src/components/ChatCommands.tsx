@@ -30,7 +30,7 @@ import { EmptyState, IconButton, Modal } from './ui'
 export function useChatCommands({
   draftKey, currentTargetId, currentAgent, currentThreadId, currentCwd, project, sessionId,
   view, items, running, opened, skillKey, skillRpc, skillList, openingThread, sending,
-  queued, compacting, compactionQueued, hasApprovals,
+  queued, compacting, compactionQueued, hasApprovals, sideKey, sideForked,
 }: {
   draftKey: string
   currentTargetId: string | null
@@ -52,6 +52,8 @@ export function useChatCommands({
   compacting: boolean
   compactionQueued: boolean
   hasApprovals: boolean
+  sideKey?: string
+  sideForked?: boolean
 }) {
   const startDraft = useCodex((s) => s.startDraft)
   const interrupt = useCodex((s) => s.interrupt)
@@ -99,10 +101,16 @@ export function useChatCommands({
     : quotaBlocked ? t('当前额度已用完') : null
   const compactWillQueue = running || sending || queued || hasApprovals
   const planBlocked = !opened || !currentTargetId ? t('请先连接当前 Agent')
+    : sideKey && !currentThreadId ? t('请先打开对话')
     : untrusted ? t('项目未信任')
     : !accessSupported ? t('目标服务暂不支持当前访问模式，请升级目标服务后重试')
     : sending || compacting || openingThread ? t('请先等待当前操作结束') : null
-  const localCommands = chatCommandsForAgent(currentAgent)
+  const localCommands = chatCommandsForAgent(currentAgent).filter(({ id }) => {
+    if (!sideKey) return true
+    // 侧聊与主聊同时打开，命令只操作当前输入框所属会话或共用工作区。
+    if (id === 'goal') return sideForked
+    return id !== 'new' && id !== 'resume' && id !== 'refresh' && id !== 'rename' && id !== 'fork' && id !== 'archive'
+  })
   const threadActionBlocked = !opened || !targetReady || !rpc ? t('请先连接当前 Agent')
     : !view || openingThread ? t('请先打开对话') : null
   const reviewBlocked = untrusted ? t('项目未信任') : quotaBlocked ? t('当前额度已用完')
@@ -143,12 +151,17 @@ export function useChatCommands({
       case 'plan': {
         if (!currentTargetId) return false
         const address = { targetId: currentTargetId, agent: currentAgent, threadId: currentThreadId }
-        useCodex.getState().setAccessMode(address, draftRevision, 'plan')
+        const { setAccessMode } = useCodex.getState()
+        if (sideKey) setAccessMode(address, draftRevision, 'plan', sideKey)
+        else setAccessMode(address, draftRevision, 'plan')
         if (getAccessSelection(useCodex.getState().access, address) === 'plan') return true
         showCommandMessage(t('无法进入计划模式'))
         return false
       }
-      case 'stop': void interrupt(); return
+      case 'stop':
+        if (sideKey) void useCodex.getState().interruptSide()
+        else void interrupt()
+        return
       case 'refresh':
         void refreshThreads()
         if (skillKey && skillRpc) void loadSkills(skillKey, currentCwd, skillRpc, true)
@@ -184,7 +197,8 @@ export function useChatCommands({
     if (id === 'compact') closeCommand()
     try {
       if (id === 'compact') {
-        if (instructions?.trim()) await state.compactConversation(instructions)
+        if (sideKey) await state.compactConversation(instructions, sideKey)
+        else if (instructions?.trim()) await state.compactConversation(instructions)
         else await state.compactConversation()
       } else {
         let ok: boolean
@@ -210,7 +224,7 @@ export function useChatCommands({
   } : undefined
   return {
     activeCommand, commandMessage, commandName, commandPending, setCommandName, compactBlocked, compactWillQueue,
-    commandReason, slashItems, closeCommand, showCommand, runCommand, confirmCommand, refreshCommands, threads, threadAction,
+    commandReason, localCommands, slashItems, closeCommand, showCommand, runCommand, confirmCommand, refreshCommands, threads, threadAction,
   }
 }
 
@@ -285,7 +299,7 @@ export function ChatCommandDialogs({ commands, currentTargetId, currentAgent, ac
     <>
       {commands.threadAction && <CodexThreadActions {...commands.threadAction} />}
       {activeCommand === 'help' && <Modal title={t('对话命令')} onClose={closeCommand}>
-        <ul className="space-y-2">{chatCommandsForAgent(currentAgent).map(({ id, name, description }) => (
+        <ul className="space-y-2">{commands.localCommands.map(({ id, name, description }) => (
           <li key={name}><span className="font-medium">/{name}</span> <span className="text-qn-muted">{commandReason(id) ?? description}</span></li>
         ))}</ul>
       </Modal>}

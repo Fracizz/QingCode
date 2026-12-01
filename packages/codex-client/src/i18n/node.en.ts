@@ -86,6 +86,9 @@ export default {
   'SSH 更新未完成（{reason}），直连也失败（{directReason}）':
     'SSH update did not finish ({reason}); the direct connection also failed ({directReason})',
   '直连不可用（{reason}），改用 SSH': 'Direct connection unavailable ({reason}); switching to SSH',
+  '直连不可用（{directReason}），SSH 也失败（{sshReason}）':
+    'Direct connection unavailable ({directReason}); SSH also failed ({sshReason})',
+  '远端 Server 更新未完成（{reason}）': 'The remote Server update did not finish ({reason})',
 
   // 本机 daemon
   '强制更新本机 Server': 'Force updating the local Server',
@@ -146,8 +149,8 @@ export default {
   '启动 daemon': 'Starting the daemon',
   '启动 connect --stdio 失败：{detail}': 'Failed to start connect --stdio: {detail}',
   '内置 {version}（连接时推送）': 'Bundled {version} (pushed on connect)',
-  '旧版 server 仍在运行（有进行中的任务或终端），空闲后重新连接即可升级':
-    'An older server is still running (tasks or terminals are active). Reconnect when it is idle to upgrade',
+  '旧版 Server 仍在运行，保持连接时将在空闲后自动更新':
+    'An older server is still running. Stay connected to update automatically when it is idle',
   '无法读取远端 $HOME': 'Cannot read the remote $HOME',
   '远端缺少 sha256sum': 'sha256sum is missing on the remote host',
   '远端需要 POSIX 主机': 'The remote host must be a POSIX system',
@@ -548,6 +551,7 @@ export default {
   '无法运行 --version': 'Cannot run --version',
   '可执行文件返回非零状态': 'The executable returned a non-zero status',
   'agent.probe 需要有效的 agent 与可选 path': 'agent.probe requires a valid agent and an optional path',
+  '请通过本机或 SSH 连接检测自定义 Agent': 'Connect locally or through SSH to check an agent with a custom configuration',
 
   // 文件
   '{field} 必须是绝对路径': '{field} must be an absolute path',
@@ -569,6 +573,7 @@ export default {
   '无法打开项目中的链接': 'Links in the project cannot be opened',
   '无法访问此路径': 'Cannot access this path',
   '搜索词无效': 'Invalid search term',
+  'searchId 无效': 'Invalid search ID',
   '下载分块参数无效': 'Invalid download chunk parameters',
   '请选择普通文件': 'Select a regular file',
   '文件已变化，请重新下载': 'The file has changed. Download it again',

@@ -92,8 +92,6 @@ export interface ClaudeDeps extends ClaudeSessionReader {
 
 export interface ClaudeBridgeOptions {
   deps?: ClaudeDeps
-  /** 注入假 SDK 的测试也可以走正式认证检查。 */
-  requireApiKey?: true
   sessionReader?: (directory: string) => ClaudeSessionReader
   resolve?: (claudePath?: string) => ClaudeExecutable
   idleTimeoutMs?: number
@@ -147,8 +145,6 @@ const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60 * 1000
 const QUEUED_TURN_IDLE_GRACE_MS = 1500
 // 旧缓存的显示名已拼入模型 ID，新格式保存 SDK 原名和独立的 ID。
 const MODEL_CACHE_FORMAT_VERSION = 2
-const CLAUDE_API_KEY_REQUIRED = '请在运行 QingCode 服务的目标机配置 ANTHROPIC_API_KEY，再重启服务后使用 Claude'
-const CLAUDE_WRONG_AUTH = 'Claude 未使用 ANTHROPIC_API_KEY 认证，请在目标机检查官方 CLI 的认证配置'
 
 let sdkPromise: Promise<ClaudeDeps> | null = null
 
@@ -231,7 +227,6 @@ export class ClaudeBridge extends JsonRpcAgentHost {
   private readonly contextWindows: ContextWindowStore
   private readonly modelCache: ModelCache
   private readonly skills = new SkillsCatalog()
-  private readonly requiresApiKey: boolean
   private readonly usageProbe: boolean
   private configuredPath: string | undefined
 
@@ -241,7 +236,6 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     private readonly options: ClaudeBridgeOptions = {},
   ) {
     super(hub, version, 'claude-bridge', 'claude')
-    this.requiresApiKey = options.requireApiKey === true || !options.deps
     this.usageProbe = options.usageProbe ?? !options.deps
     this.idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS
     this.steerHistory = new SteerHistoryStore(options.stateDir, 'claude', parseClaudeSteer, (msg) => this.hub.log(msg))
@@ -277,7 +271,6 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     const resolved = this.options.resolve
       ? this.options.resolve(explicit)
       : resolveClaudeExecutable(explicit, { versionOf: () => 'unknown' })
-    this.checkApiKeyEnvironment()
     const version = this.options.resolve ? Promise.resolve(resolved.version) : readVersionAsync({ command: resolved.path })
     try {
       const [deps, detected] = await Promise.all([this.options.deps ?? loadSdk(), version])
@@ -300,6 +293,15 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       for (const session of scope.sessions.values()) count += session.backgroundTasks.length
     }
     return count
+  }
+
+  get hasPendingTurns(): boolean {
+    for (const scope of this.scopes.values()) {
+      for (const session of scope.sessions.values()) {
+        if (session.preparingTurn) return true
+      }
+    }
+    return false
   }
 
   backgroundTaskSnapshot(): BackgroundTaskSnapshot {
@@ -373,7 +375,6 @@ export class ClaudeBridge extends JsonRpcAgentHost {
   }
 
   ingestStatusLine(directory: string, windows: unknown): void {
-    if (this.requiresApiKey) throw new AgentHostError('agent_unavailable', 'QingCode 不接收 Claude 订阅额度')
     this.statusLineFor(statusLineProfile(directory)).ingest(windows)
   }
 
@@ -1005,17 +1006,9 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     session.input.push(message)
   }
 
-  private checkApiKeyEnvironment(): void {
-    if (!this.requiresApiKey) return
-    if (!process.env.ANTHROPIC_API_KEY?.trim()) throw new AgentHostError('agent_unavailable', CLAUDE_API_KEY_REQUIRED)
-    // 官方 CLI 优先使用显式 Bearer token，避免误把它作为 API key 模式继续。
-    if (process.env.ANTHROPIC_AUTH_TOKEN?.trim()) throw new AgentHostError('agent_unavailable', CLAUDE_WRONG_AUTH)
-  }
-
   private async ensureQuery(session: BridgeSession, settings: ClaudeSettings, permissionMode: PermissionMode): Promise<void> {
     if (this.isClosed) throw new AgentHostError('agent_unavailable', 'Agent 已退出')
     if (session.query && session.input) return
-    this.checkApiKeyEnvironment()
     const deps = this.requireDeps()
     const input = new AsyncQueue<SDKUserMessage>()
     let loggedStderr = false
@@ -1046,6 +1039,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       onElicitation: (request, extra) => this.requests.elicit(session, request, extra.signal),
       pathToClaudeCodeExecutable: this.claude?.path ?? '',
       env: {
+        // 由目标机上的官方 CLI 复用用户已有登录状态，认证优先级由 CLI 决定。
         ...agentConfigEnv(envStrings(), 'CLAUDE_CONFIG_DIR', session.scope.directory),
         // 官方环境变量推送 session_state_changed，用于收尾自发轮次和空闲时仍未开始的引导轮次。
         CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1',
@@ -1062,20 +1056,6 @@ export class ClaudeBridge extends JsonRpcAgentHost {
         : { sessionId: session.meta.id }),
     }
     const query = deps.query({ prompt: input, options })
-    if (this.requiresApiKey) {
-      // SDK 初始化时输入队列保持为空。检查官方 CLI 报告的有效认证方式，再交付用户内容。
-      try {
-        const account = await query.accountInfo?.()
-        if (account?.apiKeySource !== 'ANTHROPIC_API_KEY' || (account.apiProvider && account.apiProvider !== 'firstParty')) {
-          throw new AgentHostError('agent_unavailable', CLAUDE_WRONG_AUTH)
-        }
-        if (this.isClosed) throw new AgentHostError('agent_unavailable', 'Agent 已退出')
-      } catch (error) {
-        input.close()
-        query.close()
-        throw error
-      }
-    }
     session.query = query
     session.input = input
     session.queryCreated = true

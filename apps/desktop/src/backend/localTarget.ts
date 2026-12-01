@@ -115,7 +115,14 @@ export async function connectLocalTarget(context: LocalLinkContext): Promise<Tar
     })
     return {
       server: { pid: server.pid, version: server.serverVersion },
-      ...(ensure.stale ? { notice: STALE_SERVER_NOTICE } : {}),
+      ...(ensure.stale && ensure.version === server.serverVersion ? {
+        notice: STALE_SERVER_NOTICE,
+        retryUpgrade: async (signal: AbortSignal) => {
+          signal.throwIfAborted()
+          const updated = await runLocalEnsure(context.electronPath, context.serverScript, undefined, { signal })
+          return updated.version !== ensure.version && !updated.stale
+        },
+      } : {}),
       request: (method, params, timeoutMs) => server.request(method, params, timeoutMs),
       codexSend: (msg, agent) => server.codexSend(msg, agent),
       close: () => {

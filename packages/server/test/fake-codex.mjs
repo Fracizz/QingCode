@@ -41,6 +41,13 @@ function handle(msg) {
   }
   // 测试 codex 退出：hang 故意不响应，exit 主动结束进程。
   if (msg.method === 'fake/hang') return
+  if (msg.method === 'fake/replayBacklog') {
+    for (let index = 0; index < 40; index++) {
+      write({ method: 'item/commandExecution/outputDelta', params: { itemId: String(index), delta: 'x'.repeat(64 * 1024) } })
+    }
+    write({ id: msg.id, result: {} })
+    return
+  }
   if (msg.method === 'fake/exit') {
     process.exit(3)
     return

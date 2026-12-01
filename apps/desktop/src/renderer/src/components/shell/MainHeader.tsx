@@ -1,4 +1,4 @@
-import { AGENT_CAPABILITIES, readConversationMarkdown, readConversationStoragePath, sessionDisplayStatus, t } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, readConversationMarkdown, readConversationStoragePath, threadDisplayStatus, t } from '@qn/codex-client'
 import { Check, CircleAlert, Copy, FileText, FolderGit2, ListTree, MessageCircleMore, MoreHorizontal, PanelRightOpen, Plug, RotateCw, SquarePen } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useFiles } from '../../features/files'
@@ -9,6 +9,7 @@ import { copyText } from '../../lib/clipboard'
 import { friendlyError } from '../../lib/errors'
 import { threadKey } from '../../lib/threads'
 import { currentSideChat, currentThreads, useCodex } from '../../store/codex'
+import { isOpeningChat } from '../../store/codexState'
 import { useProjects } from '../../store/projects'
 import { useThreadPrefs } from '../../store/threadPrefs'
 import { useUi } from '../../store/ui'
@@ -34,7 +35,8 @@ export function MainHeader({ subagents }: { subagents?: ReactNode }) {
   const agent = useCodex((s) => s.currentAgent)
   const threadId = useCodex((s) => s.currentThreadId)
   const mcpRpc = useCodex((s) => {
-    const session = targetId ? s.sessions[sessionKey(targetId, agent)] : undefined
+    if (!targetId || !threadId || isOpeningChat(s, { targetId, agent, threadId })) return null
+    const session = s.sessions[sessionKey(targetId, agent)]
     return session?.opened && session.openedConfig?.mcpStatus ? session.rpc : null
   })
   const [mcpOpen, setMcpOpen] = useState<string | null>(null)
@@ -53,20 +55,15 @@ export function MainHeader({ subagents }: { subagents?: ReactNode }) {
   const sideStatus = useCodex((s) => {
     if (!side || side.open) return null
     if (side.expired) return t('侧聊已结束')
-    const view = side.threadId ? s.sessions[sessionKey(side.targetId, side.agent)]?.state.threads[side.threadId] : undefined
-    if (view?.pendingApprovals.length) {
-      return view.pendingApprovals.every((item) => item.questions?.length) ? t('侧聊待回答') : t('侧聊待审批')
-    }
-    return view?.status === 'running' ? t('侧聊运行中') : null
+    if (!side.threadId) return null
+    const threads = s.sessions[sessionKey(side.targetId, side.agent)]?.state.threads
+    const status = threadDisplayStatus(threads, side.threadId)
+    return status === 'input' ? t('侧聊待回答') : status === 'pending' ? t('侧聊待审批')
+      : status === 'running' ? t('侧聊运行中') : null
   })
   const threads = useCodex(currentThreads)
   const startDraft = useCodex((s) => s.startDraft)
   const refreshThreads = useCodex((s) => s.refreshThreads)
-  const view = useCodex((s) => {
-    if (!s.currentTargetId || !s.currentThreadId) return undefined
-    return s.sessions[sessionKey(s.currentTargetId, s.currentAgent)]?.state.threads[s.currentThreadId]
-  })
-
   const dockTool = useDock((s) => s.tool)
   const filesOpen = useFiles((s) => s.open)
   const fileTabs = useFiles((s) => s.tabs.length)
@@ -76,6 +73,9 @@ export function MainHeader({ subagents }: { subagents?: ReactNode }) {
   const localName = useThreadPrefs((s) => targetId && key ? s.byTarget[targetId]?.names[key] : undefined)
   const project = projects.find((item) => item.id === projectId && item.targetId === targetId && item.path === cwd)
   const thread = threads.find((item) => item.id === threadId && item.agent === agent)
+  const status = useCodex((s) => targetId && threadId
+    ? threadDisplayStatus(s.sessions[sessionKey(targetId, agent)]?.state.threads, threadId, thread?.activity)
+    : 'idle')
   const title = localName ?? thread?.title ?? (threadId ? t('未命名对话') : t('新对话'))
   const listLabel = threadId ? t('在侧栏定位当前对话') : t('打开项目对话列表')
 
@@ -84,6 +84,7 @@ export function MainHeader({ subagents }: { subagents?: ReactNode }) {
     const sessionId = sessionKey(targetId, agent)
     const session = useCodex.getState().sessions[sessionId]
     const rpc = session?.opened ? session.rpc : undefined
+    const view = session?.state.threads[threadId]
     const isCurrent = () => {
       const state = useCodex.getState()
       return state.currentTargetId === targetId && state.currentAgent === agent && state.currentThreadId === threadId &&
@@ -139,7 +140,7 @@ export function MainHeader({ subagents }: { subagents?: ReactNode }) {
           <FolderGit2 size={13} /> {project.name}
         </span>
       )}
-      {threadId && <span role="status"><SessionStatusBadge status={sessionDisplayStatus(view, thread?.activity)} /></span>}
+      {threadId && <span role="status"><SessionStatusBadge status={status} /></span>}
       <div className="flex-1" />
       {threadId && <AgentIcon agent={agent} size={13} label className="@max-[28rem]:[&>span]:hidden" />}
       {subagents}
@@ -150,7 +151,11 @@ export function MainHeader({ subagents }: { subagents?: ReactNode }) {
             label={t('侧边对话')}
             tooltipSide="bottom"
             aria-expanded={!!side?.open}
-            onClick={() => useCodex.getState().openSideChat(side ? undefined : sideChatExcerpt(view?.items ?? []))}
+            onClick={() => {
+              const state = useCodex.getState()
+              const view = targetId ? state.sessions[sessionKey(targetId, agent)]?.state.threads[threadId] : undefined
+              state.openSideChat(side ? undefined : sideChatExcerpt(view?.items ?? []))
+            }}
           >
             <PanelRightOpen size={15} />
           </IconButton>

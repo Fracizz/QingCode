@@ -49,6 +49,33 @@ function isQuestion(approval: unknown): boolean {
 }
 
 type SessionView = Pick<ThreadView, 'activity' | 'status' | 'backgroundTasks'> & { pendingApprovals: readonly unknown[] }
+type SessionThreads = Readonly<Record<string, ThreadView>>
+
+const activeSubagentParents = new WeakMap<SessionThreads, ReadonlySet<string>>()
+
+function hasActiveSubagent(threads: SessionThreads | undefined, threadId: string): boolean {
+  if (!threads) return false
+  let parents = activeSubagentParents.get(threads)
+  if (!parents) {
+    const active = new Set<string>()
+    for (const child of Object.values(threads)) {
+      // 委派卡片中的状态是工具返回时的快照，不能用来判断子会话现在是否还在运行。
+      if (child.subagent && isActiveThread(sessionStatus(child))) active.add(child.subagent.parentThreadId)
+    }
+    activeSubagentParents.set(threads, active)
+    parents = active
+  }
+  return parents.has(threadId)
+}
+
+export function backgroundWorkLabel(threads: SessionThreads | undefined, threadId: string | null): string | undefined {
+  if (!threadId) return undefined
+  const tasks = threads?.[threadId]?.backgroundTasks
+  if (tasks?.some(({ type }) => type === 'local_agent' || type === 'remote_agent') || hasActiveSubagent(threads, threadId)) {
+    return t('子代理仍在处理…')
+  }
+  if (tasks?.length) return t('后台任务仍在运行…')
+}
 
 export function sessionStatus(
   view?: SessionView,
@@ -69,4 +96,9 @@ export function sessionDisplayStatus(view?: SessionView, listed?: ThreadActivity
   const status = sessionStatus(onlyBackground ? undefined : view, listed, unread)
   if (view?.backgroundTasks?.length && status !== 'pending' && status !== 'input') return 'running'
   return status
+}
+
+export function threadDisplayStatus(threads: SessionThreads | undefined, threadId: string, listed?: ThreadActivity, unread = false): SessionStatus {
+  const status = sessionDisplayStatus(threads?.[threadId], listed, unread)
+  return !isActiveThread(status) && hasActiveSubagent(threads, threadId) ? 'running' : status
 }

@@ -225,19 +225,14 @@ export function mobileAgentsFromSettings(settings: unknown): MobileAgentsResult 
   }
 }
 
-const AGENT_PATH_KEYS: Record<AgentKind, 'codexPath' | 'claudePath' | 'piPath'> = {
-  codex: 'codexPath',
-  claude: 'claudePath',
-  pi: 'piPath',
-}
-
 /**
- * 手机经 server.req 调 codex.open 时沿用电脑为该目标保存的 Agent 路径与配置目录。
+ * 手机开启 Agent 或查询认证时沿用电脑为该目标保存的 Agent 路径与配置目录。
  * 远端设备不能指定目标机上的程序或配置目录。
  */
 export function injectAgentPath(serverReqParams: unknown, settings: unknown): unknown {
-  if (!isRecord(serverReqParams) || serverReqParams.method !== 'codex.open') return serverReqParams
-  const inner: JsonRecord = isRecord(serverReqParams.params) ? { ...serverReqParams.params } : {}
+  if (!isRecord(serverReqParams) || (serverReqParams.method !== 'codex.open' && serverReqParams.method !== 'agent.authStatus')) return serverReqParams
+  const raw = isRecord(serverReqParams.params) ? serverReqParams.params : {}
+  const inner = serverReqParams.method === 'agent.authStatus' ? pickFields(raw, ['agent', 'provider']) : { ...raw }
   for (const key of ['codexPath', 'claudePath', 'piPath', 'codexHome', 'claudeConfigDir']) delete inner[key]
   const agent: AgentKind = isAgentKind(inner.agent) ? inner.agent : 'codex'
   const targetId = typeof serverReqParams.targetId === 'string' ? serverReqParams.targetId : ''

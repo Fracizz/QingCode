@@ -8,9 +8,10 @@ import {
 } from '../lib/attachments'
 import { readImage, uploadToTarget } from '../lib/attachmentIo'
 import { friendlyError } from '../lib/errors'
+import type { ModelPrefs } from '../lib/models'
 import { screenFiles, useImageSupport } from '../features/composer'
 import type { DraftClipboardAttachment } from '../features/composer/draftClipboard'
-import { composerDraftKey, useCodex, type SendMode } from '../store/codex'
+import { composerDraftKey, currentChatKey, useCodex, type SendMode } from '../store/codex'
 
 type Draft = {
   text: string
@@ -26,7 +27,7 @@ function hasDraft(draft: Draft): boolean {
     Object.values(draft.skills).some((skills) => skills?.length))
 }
 
-export function useChatDraft({ draftKey, currentTargetId, currentThreadId, currentAgent, currentCwd, skillList, targets, sending, sendAndFollow }: {
+export function useChatDraft({ draftKey, currentTargetId, currentThreadId, currentAgent, currentCwd, skillList, targets, sending, sendAndFollow, sideDraft }: {
   draftKey: string
   currentTargetId: string | null
   currentThreadId: string | null
@@ -35,16 +36,35 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
   skillList?: { items: readonly SkillRef[] }
   targets: readonly Target[]
   sending: boolean
-  sendAndFollow: ReturnType<typeof useCodex.getState>['send']
+  sendAndFollow?: ReturnType<typeof useCodex.getState>['send']
+  sideDraft?: { id: symbol; model?: ModelPrefs; follow: () => void }
 }) {
   const annotationCounter = useRef(0)
   const sendingDraftKey = useRef<string | null>(null)
   const [readingImages, setReadingImages] = useState(0)
-  const attachmentReads = useRef(new Map<string, Map<string, DraftClipboardAttachment>>())
+  const attachmentReads = useRef(new Map<string | symbol, Map<string, DraftClipboardAttachment>>())
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
-  const { text: draft, annotations, attachments, skills: draftSkills } = drafts[draftKey] ?? emptyDraft
-  const skills = draftSkills[currentAgent] ?? emptySkills
+  const side = useCodex((state) => sideDraft ? state.sideChats[draftKey] : undefined)
+  const localDraft = drafts[draftKey] ?? emptyDraft
+  const draft = side?.draft ?? localDraft.text
+  const annotations = side?.annotations ?? localDraft.annotations
+  const attachments = side?.attachments ?? localDraft.attachments
+  const skills = side?.skills ?? localDraft.skills[currentAgent] ?? emptySkills
+  const attachmentKey = sideDraft?.id ?? draftKey
+  const isCurrentDraft = () => {
+    const state = useCodex.getState()
+    return sideDraft ? currentChatKey(state) === draftKey && state.sideChats[draftKey]?.draftId === sideDraft.id && state.sideChats[draftKey]?.open
+      : draftKey === composerDraftKey(state)
+  }
   const updateDraft = (change: (previous: Draft) => Draft, key = draftKey) => {
+    if (sideDraft) {
+      useCodex.getState().updateSideDraft(key, sideDraft.id, (current) => {
+        const next = change({ text: current.draft, annotations: current.annotations,
+          attachments: current.attachments ?? emptyDraft.attachments, skills: { [currentAgent]: current.skills } })
+        return { draft: next.text, attachments: next.attachments, skills: next.skills[currentAgent] }
+      })
+      return
+    }
     if (key.startsWith('draft:') && key !== composerDraftKey(useCodex.getState()) && key !== sendingDraftKey.current) {
       return
     }
@@ -57,12 +77,12 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
     })
   }
   const setDraft = (value: string) => {
-    const pending = attachmentReads.current.get(draftKey)
+    const pending = attachmentReads.current.get(attachmentKey)
     if (pending) {
       for (const name of pending.keys()) {
         if (!value.includes(imagePlaceholder(name))) pending.delete(name)
       }
-      if (!pending.size) attachmentReads.current.delete(draftKey)
+      if (!pending.size) attachmentReads.current.delete(attachmentKey)
       setReadingImages(pending.size)
     }
     updateDraft((item) => ({
@@ -81,7 +101,7 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
     updateDraft((item) => ({ ...item, skills: { ...item.skills, [currentAgent]: skills } }))
   const [dragging, setDragging] = useState(false)
   const dragDepth = useRef(0)
-  const imageSupport = useImageSupport(currentTargetId, currentAgent, !!currentTargetId, currentThreadId)
+  const imageSupport = useImageSupport(currentTargetId, currentAgent, !!currentTargetId, currentThreadId, sideDraft?.model)
 
   const knownSkills = useMemo(() => [...skills, ...(skillList?.items ?? [])], [skills, skillList?.items])
   // 换会话后原消息节点会卸载，引用文本仍由对应的草稿保存。
@@ -106,6 +126,12 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
   }
 
   const submit = async (text: string, mode: SendMode): Promise<boolean> => {
+    if (sideDraft) {
+      if (!isCurrentDraft()) return false
+      sideDraft.follow()
+      return useCodex.getState().sendSide(text, mode, knownSkills)
+    }
+    if (!sendAndFollow) return false
     // 手输的已知技能也随消息发送。已选技能优先，保留当时选中的同名技能路径。
     const { skills: used } = takeSkillTokens(text, knownSkills)
     const message = buildAnnotatedMessage(annotations, composeMessageText(text, attachments))
@@ -176,7 +202,7 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
       return []
     }
     const targetId = currentTargetId
-    const pending = attachmentReads.current.get(draftKey) ?? new Map<string, DraftClipboardAttachment>()
+    const pending = attachmentReads.current.get(attachmentKey) ?? new Map<string, DraftClipboardAttachment>()
     const reads = pending.size
     const { accepted, rejected } = screenFiles(sources.map((source) => ({
       source, name: source.file.name, type: source.file.type, size: source.file.size,
@@ -224,7 +250,7 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
       if (image) {
         const reading = { name, file }
         pending.set(name, reading)
-        attachmentReads.current.set(draftKey, pending)
+        attachmentReads.current.set(attachmentKey, pending)
         setReadingImages(pending.size)
         void readImage(file)
           .then(({ dataUrl, size }) => {
@@ -236,7 +262,7 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
           .catch((err: unknown) => {
             if (pending.get(name) !== reading) return
             updateDraft((item) => ({ ...item, text: removePlaceholder(item.text, name) }))
-            if (draftKey === composerDraftKey(useCodex.getState())) {
+            if (isCurrentDraft()) {
               notify(t('{name}：{reason}', {
                 name,
                 reason: err instanceof Error ? translateMessage(err.message) : t('读取失败'),
@@ -246,8 +272,8 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
           .finally(() => {
             if (pending.get(name) !== reading) return
             pending.delete(name)
-            if (!pending.size) attachmentReads.current.delete(draftKey)
-            if (draftKey === composerDraftKey(useCodex.getState())) setReadingImages(pending.size)
+            if (!pending.size) attachmentReads.current.delete(attachmentKey)
+            if (isCurrentDraft()) setReadingImages(attachmentReads.current.get(attachmentKey)?.size ?? 0)
           })
         continue
       }
@@ -275,7 +301,7 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
   const addFiles = (files: File[]): string[] => addAttachments(files.map((file) => ({ file, name: file.name })))
 
   const clipboardAttachments = (): DraftClipboardAttachment[] => [
-    ...(attachmentReads.current.get(draftKey)?.values() ?? []),
+    ...(attachmentReads.current.get(attachmentKey)?.values() ?? []),
     ...attachments.flatMap((item) => item.sourceFile ? [{
       name: item.name, file: item.sourceFile,
       ready: item.kind === 'image' || item.status === 'ready' ? item : undefined,
@@ -321,7 +347,7 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
 
   // 切换草稿后只跟踪当前输入框的读图进度。
   useLayoutEffect(() => {
-    setReadingImages(attachmentReads.current.get(draftKey)?.size ?? 0)
+    setReadingImages(attachmentReads.current.get(attachmentKey)?.size ?? 0)
     // 已开始发送的新草稿保留到 RPC 完成，以便把失败的输入留给刚创建的会话。
     const pendingKey = sendingDraftKey.current
     setDrafts((previous) => {
@@ -329,7 +355,7 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
       const kept = entries.filter(([key]) => !key.startsWith('draft:') || key === draftKey || key === pendingKey)
       return kept.length === entries.length ? previous : Object.fromEntries(kept)
     })
-  }, [draftKey])
+  }, [draftKey, attachmentKey, side?.open])
 
   return {
     draft, annotations, skills, knownSkills, highlightRanges, setDraft, setSkills, addAnnotation, removeAnnotation, submit,

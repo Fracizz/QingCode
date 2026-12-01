@@ -105,8 +105,9 @@ export function SendQueue({
   const key = chat ? pendingSendKey(chat) : null
   const pending = useCodex((state) => key ? state.pendingSends[key] : undefined)
   const cwd = useCodex((state) => state.currentTargetId === targetId ? state.currentCwd : null)
-  const view = useCodex((state) => targetId && threadId
-    ? state.sessions[sessionKey(targetId, agent)]?.state.threads[threadId] : undefined)
+  const showSteer = running && AGENT_CAPABILITIES[agent].steer
+  const cannotSteer = useCodex((state) => !!(showSteer && pending?.length && targetId && threadId &&
+    turnSteerBlock(agent, state.sessions[sessionKey(targetId, agent)]?.state.threads[threadId]) !== null))
   const remove = useCodex((state) => state.removePendingSend)
   const retry = useCodex((state) => state.retryPendingSend)
   const hold = useCodex((state) => state.holdPendingSend)
@@ -122,8 +123,7 @@ export function SendQueue({
   useEffect(() => () => release.current?.(), [])
   if (!chat || !pending?.length) return null
 
-  const showSteer = running && AGENT_CAPABILITIES[agent].steer
-  const turnSteerHint = turnSteerBlock(agent, view) === null ? null : t('当前无法引导')
+  const turnSteerHint = cannotSteer ? t('当前无法引导') : null
   const canContinue = canContinueQueued(agent)
   const threadActions = allowNewThread ? newThreadActions(agent) : []
 
@@ -198,7 +198,7 @@ export function SendQueue({
                   {showItemSteer && (
                     <button
                       type="button"
-                      className={`inline-flex shrink-0 items-center gap-0.5 rounded px-1 ${steerBlocked ? 'text-qn-muted' : 'text-qn-accent hover:underline'}`}
+                      className={`inline-flex shrink-0 items-center gap-0.5 rounded px-1 ${steerBlocked ? 'text-qn-muted' : 'text-qn-accent'}`}
                       aria-disabled={!!steerBlocked}
                       data-qn-tip={steerBlocked ?? (agent === 'claude' ? t('本轮结束时可能进入下一轮') : t('补充到当前一轮'))}
                       onClick={() => {
@@ -213,7 +213,7 @@ export function SendQueue({
                   {!editing && !item.sending && !item.compact && !replies && running && (
                     <button
                       type="button"
-                      className="inline-flex shrink-0 items-center gap-0.5 rounded px-1 text-qn-accent hover:underline"
+                      className="inline-flex shrink-0 items-center gap-0.5 rounded px-1 text-qn-accent"
                       data-qn-tip={t('打断当前一轮后立即发送')}
                       onClick={() => void insert(chat, item.id)}
                     >

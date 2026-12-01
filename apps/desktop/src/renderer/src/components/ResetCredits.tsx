@@ -43,11 +43,11 @@ export function ResetCredits({ targetId, entry, opened, now }: {
   return (
     <section className="mt-2 rounded-lg bg-qn-inset p-2" aria-label={t('重置卡')}>
       {collapsible ? (
-        <button type="button" className="flex w-full items-center justify-between gap-2 rounded-sm text-left hover:bg-qn-hover focus-visible:outline-qn-outline-hover"
+        <button type="button" className="group/disclosure flex w-full items-center justify-between gap-2 rounded-sm text-left focus-visible:outline-qn-outline-hover"
           aria-expanded={expanded} aria-controls={cardsId} onClick={() => setShowCards(!expanded)}>
           <span>{t('重置卡')}</span>
           <span className="flex items-center gap-1.5 text-qn-muted">
-            {count}<ChevronDown size={14} className={expanded ? 'rotate-180' : undefined} aria-hidden />
+            {count}<ChevronDown size={14} className="group-hover/disclosure:text-qn-text group-aria-expanded/disclosure:rotate-180" aria-hidden />
           </span>
         </button>
       ) : (

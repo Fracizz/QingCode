@@ -42,6 +42,7 @@ describe('registerSettingsMethods', () => {
         restoreLastTargetOnStartup: false,
         autoArchiveDays: 0,
         sessionPreviewCount: 10,
+        showTurnDelivery: true,
         globalAccessModes: { codex: 'default', claude: 'default' },
         density: 'comfortable',
         theme: 'dark',

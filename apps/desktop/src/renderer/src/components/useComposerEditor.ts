@@ -247,7 +247,7 @@ export function useComposerEditor({
   const modeText: Record<SendMode, { label: string; hint: string }> = {
     steer: { label: t('引导'), hint: agent === 'claude' ? t('本轮结束时可能进入下一轮') : t('补充到当前一轮') },
     queue: { label: t('排队'), hint: t('本轮结束后发送') },
-    immediate: { label: t('打断后发送'), hint: t('停止本轮后发送') },
+    immediate: { label: t('插入'), hint: t('停止本轮后发送') },
   }
   const primary = modeText[actualMode(defaultMode)]
   const alternate = modeText[actualMode(otherMode)]
@@ -269,8 +269,13 @@ export function useComposerEditor({
     areaRef.current?.focus()
   }
 
+  const composerCommand = (text: string) => {
+    const command = slash && exactChatCommand(text, agent)
+    return command && (!compact || slash?.items.some((item) => item.kind === 'command' && item.id === command.name))
+      ? command : undefined
+  }
   const submit = (mode: SendMode = running ? defaultMode : 'queue') => {
-    const command = slash && exactChatCommand(value, agent)
+    const command = composerCommand(value)
     if (slash && command && !disabled && !composing.current) {
       if (command.id === 'plan') {
         if (slash.onCommand(command.name)) onChange(planCommandTask(value) ?? '')
@@ -286,7 +291,7 @@ export function useComposerEditor({
 
   const shortcutAction = (shortcut: ComposerShortcut): ShortcutAction => {
     if (!shortcut.send || value || hasDraft || slash?.skills.length || sending || blocked || shortcuts?.sendBlocked ||
-      pendingShortcutId || (slash && exactChatCommand(shortcut.text, agent))) return 'fill'
+      pendingShortcutId || composerCommand(shortcut.text)) return 'fill'
     return busy || shortcuts?.queued ? 'queue' : 'send'
   }
 

@@ -142,6 +142,13 @@ export class PiHost extends JsonRpcAgentHost {
     }, options.createRpc)
   }
 
+  get hasPendingTurns(): boolean {
+    for (const session of this.sessions.values()) {
+      if (session.preparingTurn) return true
+    }
+    return false
+  }
+
   /** codex.open {agent:'pi'} 的结果：能力字段让前端如实标注无审批、无额度。 */
   override async open(
     options: AgentOpenOptions = {},

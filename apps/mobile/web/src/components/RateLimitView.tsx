@@ -314,11 +314,11 @@ export function ResetCreditsSummary({ targetId, available, now }: { targetId: st
     <section className="qn-quota-section" aria-label={t('重置卡')}>
       {collapsible ? (
         <h3 className="qn-quota-title">
-          <button type="button" className="qn-quota-section-head min-h-11 w-full rounded-md text-left"
+          <button type="button" className="group/disclosure qn-quota-section-head min-h-11 w-full rounded-md text-left"
             aria-expanded={expanded} aria-controls={cardsId} onClick={() => setShowCards(!expanded)}>
             <span>{t('重置卡')}</span>
             <span className="flex items-center gap-1.5 tabular-nums">
-              {count}<ChevronDown size={14} className={expanded ? 'rotate-180' : undefined} aria-hidden />
+              {count}<ChevronDown size={14} className="group-hover/disclosure:text-qn-text group-active/disclosure:text-qn-text group-aria-expanded/disclosure:rotate-180" aria-hidden />
             </span>
           </button>
         </h3>

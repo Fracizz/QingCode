@@ -59,15 +59,35 @@ export type SubagentEntry = {
   activity: { id: string; title: string; status: string; detail?: string }[]
 }
 
-// 子代理头像变体数量：两端各自准备同样数量的图标和配色。
-export const SUBAGENT_AVATAR_VARIANTS = 8
+// 图形数量与主题的配色数量独立，增加形状时沿用现有的颜色。
+export const SUBAGENT_AVATAR_VARIANTS = 16
+const SUBAGENT_AVATAR_COLORS = 8
 
-/** 按子代理标识哈希出图标和配色下标；图标与配色错开取位，8×8 组合下同屏撞脸概率很低，且同一子代理在列表和消息里保持一致。 */
-export function subagentAvatar(seed: string): { icon: number; color: number } {
+export type SubagentAvatar = { icon: number; color: number }
+
+/** 按子代理标识选出默认图标和配色，供列表分配及单独展示时使用。 */
+export function subagentAvatar(seed: string): SubagentAvatar {
   let hash = 2166136261
   for (const c of seed) hash = Math.imul(hash ^ c.codePointAt(0)!, 16777619)
   hash >>>= 0
-  return { icon: hash % SUBAGENT_AVATAR_VARIANTS, color: (hash >>> 8) % SUBAGENT_AVATAR_VARIANTS }
+  return { icon: hash % SUBAGENT_AVATAR_VARIANTS, color: (hash >>> 8) % SUBAGENT_AVATAR_COLORS }
+}
+
+export function subagentAvatars(entries: readonly Pick<SubagentEntry, 'key' | 'threadId'>[]): ReadonlyMap<string, SubagentAvatar> {
+  const avatars = new Map<string, SubagentAvatar>()
+  const usedIcons = new Set<number>()
+  let previousIcon = -1
+  for (const { key, threadId } of entries) {
+    const { icon: preferred, color } = subagentAvatar(threadId || key)
+    // 每轮用遍所有形状，并避免上一轮末尾和下一轮开头的图标相同。
+    if (usedIcons.size === SUBAGENT_AVATAR_VARIANTS) usedIcons.clear()
+    let icon = preferred
+    while (icon === previousIcon || usedIcons.has(icon)) icon = (icon + 1) % SUBAGENT_AVATAR_VARIANTS
+    usedIcons.add(icon)
+    avatars.set(key, { icon, color })
+    previousIcon = icon
+  }
+  return avatars
 }
 
 export function subagentStatusTone(status: string): 'active' | 'ok' | 'warn' | 'danger' | 'muted' {

@@ -1,6 +1,7 @@
 import { ArrowDown, Bot, ChevronDown, Copy, Ellipsis, FileText, ListChecks, MessageCirclePlus, Plug, Target } from 'lucide-react'
-import { AGENT_CAPABILITIES, availablePromptSuggestion, branchPoint, canReviseMessage, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, interruptTurnIdOf, latestStoppedEntryKey, mergeSlashCommands, readConversationMarkdown, readConversationStoragePath, resolveAccessMode, sessionAccessOptions, sessionDisplayStatus, sessionStatusLabels, turnOpeningMessages, turnSteerBlock, withoutContinuePrompts, type ChatCommandId, type ItemView, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, branchPoint, canReviseMessage, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, interruptTurnIdOf, latestStoppedEntryKey, mergeSlashCommands, readConversationMarkdown, readConversationStoragePath, resolveAccessMode, sessionAccessOptions, sessionStatusLabels, threadDisplayStatus, turnOpeningMessages, turnSteerBlock, withoutContinuePrompts, type ChatCommandId, type ItemView, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { agentLabel, agentPlaceholder, sessionKey } from '../agents'
 import { readChatFont } from '../chatFont'
 import { dismissToast, toast } from '../toast'
@@ -97,7 +98,13 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const openFile = useApp((s) => s.openFile)
   const openDiff = useApp((s) => s.openDiff)
   const key = selectedTargetId ? sessionKey(selectedTargetId, selectedAgent) : ''
-  const session = useApp((s) => s.sessions[key])
+  const session = useApp(useShallow((s) => {
+    const current = s.sessions[key]
+    if (!current) return undefined
+    const { rpc, opened, linkInterrupted, accessSupported, openError } = current
+    return { rpc, opened, linkInterrupted, accessSupported, openError }
+  }))
+  const view = useApp((s) => selectedThreadId ? s.sessions[key]?.state.threads[selectedThreadId] : undefined)
   // accessMode 是本轮实际生效的档位；选择器显示已选档位（运行中修改时下一轮才生效）。
   const accessMode = useApp(displayedAccessMode)
   const nextAccessMode = useApp(selectedAccessMode)
@@ -109,13 +116,10 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const planReturn = useApp(selectedPlanReturn)
   const models =useApp((s) => s.models[key]?.models)
   const prefsTable = useApp((s) => s.modelPrefs)
-  const savedConfig = useApp((s) => {
-    const thread = selectedThreadId ? s.sessions[key]?.state.threads[selectedThreadId] : undefined
-    return thread?.lastTurnConfig ?? thread?.savedConfig
-  })
+  const savedConfig = view?.lastTurnConfig ?? view?.savedConfig
   const modelPrefs = useMemo(() => prefsFor(prefsTable, selectedAgent, key, selectedThreadId, models, savedConfig),
     [prefsTable, selectedAgent, key, selectedThreadId, models, savedConfig])
-  const threads = useApp((s) => s.threads)
+  const thread = useApp((s) => s.threads.find((item) => item.id === selectedThreadId && item.agent === selectedAgent))
   const preferences = useWorkspacePreferences()
   const sending = useApp((s) => s.sending)
   const setDraftText = useApp((s) => s.setDraftText)
@@ -154,7 +158,6 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const approvalsRef = useRef<HTMLDivElement>(null)
   const [chatFont] = useState(readChatFont)
   const [selection, setSelection] = useState<{ key: string; text: string } | null>(null)
-  const view = selectedThreadId ? session?.state.threads[selectedThreadId] : undefined
   const previewKey = activeId && selectedTargetId
     ? draftKey(activeId, selectedTargetId, selectedProjectId, selectedAgent, selectedThreadId, fingerprint ?? null)
     : null
@@ -163,8 +166,27 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     const entries = view?.items ?? NO_ITEMS
     return preview && !entries.some((item) => item.id === preview.id) ? [...entries, preview] : entries
   }, [view?.items, preview])
-  const subagents = useMemo(() => collectSubagents(items, selectedThreadId ?? undefined, session?.state.threads),
-    [items, selectedThreadId, session?.state.threads])
+  const referencedSubagents = useMemo(() => {
+    const ids = new Set<string>()
+    for (const item of items) {
+      if (item.kind !== 'subagent') continue
+      for (const agent of item.agents ?? []) ids.add(agent.threadId)
+    }
+    return ids
+  }, [items])
+  // 保留当前对话、它引用的会话和登记到它名下的子代理，供状态与活动记录使用。
+  const relatedThreads = useApp(useShallow((s) => {
+    const threads = s.sessions[key]?.state.threads
+    if (!selectedThreadId || !threads) return undefined
+    const related: Record<string, ThreadView> = Object.create(null)
+    for (const id of Object.keys(threads)) {
+      const thread = threads[id]!
+      if (id === selectedThreadId || thread.subagent?.parentThreadId === selectedThreadId || referencedSubagents.has(id)) related[id] = thread
+    }
+    return related
+  }))
+  const subagents = useMemo(() => collectSubagents(items, selectedThreadId ?? undefined, relatedThreads),
+    [items, selectedThreadId, relatedThreads])
   const approvals = view?.pendingApprovals ?? []
   const running = view?.status === 'running'
   const interrupted = !running && view?.activity === 'interrupted'
@@ -175,11 +197,11 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const liveTurn = useRef<string | null>(null)
   liveTurn.current = running ? JSON.stringify([chatKey, interruptTurnIdOf(view)]) : null
   const activeItemIds = running ? view.turns?.find((turn) => turn.id === view.activeTurnId)?.itemIds : undefined
-  const progress = running && approvals.length === 0
-    ? view.activity === 'input' ? t('等待输入…')
+  const progress = approvals.length > 0 ? null
+    : running ? view.activity === 'input' ? t('等待输入…')
       : view.activity === 'pending' ? t('等待审批…')
         : t('{agent} {phase}…', { agent: agentLabel(selectedAgent), phase: replyPhase(items, activeItemIds) })
-    : null
+    : backgroundWorkLabel(relatedThreads, selectedThreadId) ?? null
   const compacting = compactionStarting || items.some((item) => item.kind === 'other' &&
     item.type === 'contextCompaction' && item.status === 'inProgress' && activeItemIds?.includes(item.id))
   const canSteer = running && turnSteerBlock(selectedAgent, view, compactionStarting) === null
@@ -223,7 +245,6 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const project = projects.find((item) => item.id === selectedProjectId)
   // 冷启动恢复会话时列表可能还没加载，先用首条用户消息顶上，避免标题只剩项目名。
   const firstUser = items.find((item) => item.kind === 'user')
-  const thread = threads.find((item) => item.id === selectedThreadId && item.agent === selectedAgent)
   // 冷启动直接恢复到对话页时会话列表为空：补拉一次，让标题换成真正的会话名。
   const titleFetched = useRef('')
   useEffect(() => {
@@ -235,7 +256,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     ? preferences?.threads[threadPreferenceKey(selectedTargetId, selectedAgent, selectedThreadId)]?.title : undefined) || thread?.title
     || (firstUser?.kind === 'user' ? firstUser.text.replace(/\s+/g, ' ').trim().slice(0, 60) : '')
   const subtitleProject = threadTitle ? project?.name : undefined
-  const statusLabel = selectedThreadId ? sessionStatusLabels[sessionDisplayStatus(view, thread?.activity)] : null
+  const statusLabel = selectedThreadId ? sessionStatusLabels[threadDisplayStatus(relatedThreads, selectedThreadId, thread?.activity)] : null
   const cwd = currentCwd({ projects, selectedProjectId })
   // 技能随 Agent、目标和项目变化；会话连上后再拉，Claude 空闲时强制刷新以带出刚装的技能。
   const skillKey = selectedTargetId ? skillsKey(selectedTargetId, selectedAgent, cwd || null) : null
@@ -537,7 +558,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
               <Note message={session.openError} tone="error" actionLabel={t('重试')}
                 onAction={() => { if (selectedTargetId) void ensureOpen(selectedTargetId, selectedAgent) }} />
             )}
-            {!running && items.length === 0 && approvals.length === 0 && !view?.historyCursor && !timeline.length && !interrupted && <Empty>{t('发送消息开始对话。')}</Empty>}
+            {!running && !progress && items.length === 0 && approvals.length === 0 && !view?.historyCursor && !timeline.length && !interrupted && <Empty>{t('发送消息开始对话。')}</Empty>}
             <div ref={contentRef} className="space-y-4">
               {(firstVisible > 0 || view?.historyCursor) && (
                 <Button variant="ghost" className="mx-auto flex" disabled={historyLoading} onClick={() => void showEarlier()}>
@@ -560,7 +581,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
           {/* 右上角保留子代理记录入口，也会提示任务清单与后台任务。 */}
           <FileActionsContext.Provider value={fileActions}>
             <StatusDock key={`dock:${chatKey}`} sheet={dockSheet?.key === chatKey ? dockSheet.sheet : null} onSheetChange={changeDockSheet}
-              scrollRef={scrollRef} plan={view?.plan} running={running} subagents={subagents} threads={session?.state.threads}
+              scrollRef={scrollRef} plan={view?.plan} running={running} subagents={subagents} threads={relatedThreads}
               rpc={eventsConnected && session?.opened ? session.rpc : null}
               renderItem={(item, showStreamingDots) => <MessageItem key={item.id} item={item} showStreamingDots={showStreamingDots} />} />
           </FileActionsContext.Provider>

@@ -1,9 +1,9 @@
-import { constants, promises as fs, type Stats } from 'node:fs'
+import { constants, promises as fs, type Dirent, type Stats } from 'node:fs'
 import type { FileHandle } from 'node:fs/promises'
 import path from 'node:path'
 import { isProjectCredentialFile, type FsReadResult, type ProjectFileChunk, type ProjectFileEntry, type ProjectFileList } from '@qn/protocol'
 import { nativeAgentCwd } from '../paths'
-import { WorkspaceError } from '../registry'
+import { WorkspaceError, type WorkspaceContext } from '../registry'
 import { isSkippedDir } from './ignore'
 import { readHandleRange, runFs } from './io'
 import { parseReadParams, requireAbsolutePath } from './logic'
@@ -11,7 +11,33 @@ import { previewOpenFile } from './ops'
 
 const MAX_DIRECTORY_ENTRIES = 2000
 const MAX_SEARCH_ENTRIES = 10_000
+const MAX_CANCELLED_SEARCHES = 256
 const MAX_CHUNK = 256 * 1024
+
+type ProjectSearches = { active: Map<string, AbortController>; cancelled: Set<string> }
+const searches = new WeakMap<WorkspaceContext, ProjectSearches>()
+
+const cancelled = () => new WorkspaceError('cancelled', '请求已取消')
+
+function searchesFor(ctx: WorkspaceContext): ProjectSearches {
+  const previous = searches.get(ctx)
+  if (previous) return previous
+  const state: ProjectSearches = { active: new Map(), cancelled: new Set() }
+  searches.set(ctx, state)
+  ctx.onClose(() => {
+    for (const search of state.active.values()) search.abort(cancelled())
+    state.active.clear()
+    state.cancelled.clear()
+  })
+  return state
+}
+
+function searchId(value: unknown): string {
+  if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(value)) {
+    throw new WorkspaceError('params', 'searchId 无效')
+  }
+  return value
+}
 
 // 旧版 SSH 项目保存的是 SFTP 路径 `/D:/code/repo`，Windows 上直接 realpath 会变成 `C:\D:\...`。
 function projectRoot(value: unknown): Promise<string> {
@@ -33,13 +59,15 @@ function inside(root: string, candidate: string): boolean {
   return relative === '' || (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith(`..${path.sep}`))
 }
 
-async function projectPath(root: string, parts: string[]): Promise<string> {
+async function projectPath(root: string, parts: string[], signal?: AbortSignal): Promise<string> {
   let candidate = root
   for (const part of parts) {
+    signal?.throwIfAborted()
     candidate = path.join(candidate, part)
     const stat = await fs.lstat(candidate)
     if (stat.isSymbolicLink()) throw new WorkspaceError('permission', '无法打开项目中的链接')
   }
+  signal?.throwIfAborted()
   const actual = await fs.realpath(candidate)
   if (!inside(root, actual) || isProjectCredentialFile(path.basename(actual))) throw new WorkspaceError('permission', '无法访问此路径')
   return actual
@@ -56,12 +84,13 @@ function entryFrom(parts: string[], name: string, stat: Stats): ProjectFileEntry
   }
 }
 
-async function readEntries(actual: string, parts: string[], hidden: boolean, limit: number): Promise<ProjectFileList & { visited: number }> {
-  const entries: ProjectFileEntry[] = []
+async function readDirectory(actual: string, hidden: boolean, limit: number, signal?: AbortSignal) {
+  const entries: Dirent[] = []
   let visited = 0
   let truncated = false
   const directory = await fs.opendir(actual)
   for await (const entry of directory) {
+    signal?.throwIfAborted()
     if (++visited > limit) {
       truncated = true
       break
@@ -69,59 +98,104 @@ async function readEntries(actual: string, parts: string[], hidden: boolean, lim
     const { name } = entry
     if ((!hidden && name.startsWith('.')) || entry.isSymbolicLink() || (entry.isDirectory() && isSkippedDir(name))) continue
     if (/[:\\\u0000-\u001f]/.test(name)) continue
-    const child = path.join(actual, name)
     if (isProjectCredentialFile(name)) continue
-    try {
-      const result = entryFrom(parts, name, await fs.lstat(child))
-      if (result) entries.push(result)
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-    }
+    entries.push(entry)
   }
-  entries.sort((a, b) => Number(b.kind === 'dir') - Number(a.kind === 'dir') || a.name.localeCompare(b.name))
   return { entries, truncated, visited }
+}
+
+async function readEntry(actual: string, parts: string[], name: string): Promise<ProjectFileEntry | null> {
+  try {
+    return entryFrom(parts, name, await fs.lstat(path.join(actual, name)))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    return null
+  }
 }
 
 export function listProjectFiles(params: Record<string, unknown>): Promise<ProjectFileList> {
   return runFs(async () => {
     const root = await projectRoot(params.root)
     const parts = pathParts(params.path)
-    const { entries, truncated } = await readEntries(await projectPath(root, parts), parts, params.hidden === true, MAX_DIRECTORY_ENTRIES)
-    return { entries, truncated }
+    const actual = await projectPath(root, parts)
+    const { entries, truncated } = await readDirectory(actual, params.hidden === true, MAX_DIRECTORY_ENTRIES)
+    const listing: ProjectFileEntry[] = []
+    for (const { name } of entries) {
+      const entry = await readEntry(actual, parts, name)
+      if (entry) listing.push(entry)
+    }
+    listing.sort((a, b) => Number(b.kind === 'dir') - Number(a.kind === 'dir') || a.name.localeCompare(b.name))
+    return { entries: listing, truncated }
   })
 }
 
-export function searchProjectFiles(params: Record<string, unknown>): Promise<ProjectFileList> {
-  return runFs(async () => {
-    const root = await projectRoot(params.root)
-    const parts = pathParts(params.path)
-    if (typeof params.query !== 'string' || params.query.length > 256) throw new WorkspaceError('params', '搜索词无效')
-    const query = params.query.toLocaleLowerCase()
-    const max = Number.isInteger(params.limit) ? Math.min(200, Math.max(1, Number(params.limit))) : 200
-    const stack = [parts]
-    const entries: ProjectFileEntry[] = []
-    let budget = MAX_SEARCH_ENTRIES
-    let truncated = false
-    while (stack.length > 0 && budget > 0 && entries.length < max) {
-      const next = stack.pop()!
-      try {
-        const scan = await readEntries(await projectPath(root, next), next, params.hidden === true, Math.min(budget, MAX_DIRECTORY_ENTRIES))
-        // 搜索每经过一个目录也消耗预算，保证空目录树的扫描有界。
-        budget -= scan.visited + 1
-        truncated ||= scan.truncated
-        for (const entry of scan.entries) {
-          if (entry.kind === 'dir') stack.push(entry.path.split('/'))
-          else if (entry.path.toLocaleLowerCase().includes(query)) {
-            if (entries.length === max) { truncated = true; break }
-            entries.push(entry)
-          }
+async function scanProjectFiles(params: Record<string, unknown>, signal?: AbortSignal): Promise<ProjectFileList> {
+  const root = await projectRoot(params.root)
+  const parts = pathParts(params.path)
+  if (typeof params.query !== 'string' || params.query.length > 256) throw new WorkspaceError('params', '搜索词无效')
+  const query = params.query.toLocaleLowerCase()
+  const max = Number.isInteger(params.limit) ? Math.min(200, Math.max(1, Number(params.limit))) : 200
+  const stack = [parts]
+  const entries: ProjectFileEntry[] = []
+  let budget = MAX_SEARCH_ENTRIES
+  let truncated = false
+  while (stack.length > 0 && budget > 0 && entries.length < max) {
+    const next = stack.pop()!
+    try {
+      const actual = await projectPath(root, next, signal)
+      const scan = await readDirectory(actual, params.hidden === true, Math.min(budget, MAX_DIRECTORY_ENTRIES), signal)
+      // 搜索每经过一个目录也消耗预算，保证空目录树的扫描有界。
+      budget -= scan.visited + 1
+      truncated ||= scan.truncated
+      const prefix = next.length ? `${next.join('/')}/` : ''
+      // 先筛选匹配的相对路径，再排序和读取元数据，保持原有目录遍历顺序。
+      const candidates = scan.entries.filter((entry) => entry.isDirectory() ||
+        (entry.isFile() && `${prefix}${entry.name}`.toLocaleLowerCase().includes(query)))
+      candidates.sort((a, b) => a.name.localeCompare(b.name))
+      for (const dirent of candidates) {
+        signal?.throwIfAborted()
+        if (dirent.isDirectory()) {
+          stack.push([...next, dirent.name])
+        } else {
+          const entry = await readEntry(actual, next, dirent.name)
+          if (entry?.kind !== 'file') continue
+          if (entries.length === max) { truncated = true; break }
+          entries.push(entry)
         }
-      } catch (error) {
-        if (next === parts || (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
       }
+    } catch (error) {
+      if (next === parts || (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     }
-    return { entries, truncated: truncated || stack.length > 0 }
+  }
+  signal?.throwIfAborted()
+  return { entries, truncated: truncated || stack.length > 0 }
+}
+
+export function searchProjectFiles(params: Record<string, unknown>, ctx?: WorkspaceContext): Promise<ProjectFileList> {
+  return runFs(async () => {
+    if (!ctx || params.searchId === undefined) return scanProjectFiles(params)
+    const id = searchId(params.searchId)
+    const state = searchesFor(ctx)
+    if (state.cancelled.has(id)) throw cancelled()
+    if (state.active.has(id)) throw new WorkspaceError('params', 'searchId 无效')
+    const controller = new AbortController()
+    state.active.set(id, controller)
+    try {
+      return await scanProjectFiles(params, controller.signal)
+    } finally {
+      state.active.delete(id)
+    }
   })
+}
+
+export async function cancelProjectSearch(params: Record<string, unknown>, ctx: WorkspaceContext): Promise<Record<string, never>> {
+  const id = searchId(params.searchId)
+  const state = searchesFor(ctx)
+  state.active.get(id)?.abort(cancelled())
+  // 手机的搜索与取消走独立请求，取消可能先到。保留少量标记处理这种顺序。
+  state.cancelled.add(id)
+  if (state.cancelled.size > MAX_CANCELLED_SEARCHES) state.cancelled.delete(state.cancelled.values().next().value!)
+  return {}
 }
 
 function versionOf(stat: Stats): string {

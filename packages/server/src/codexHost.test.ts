@@ -11,6 +11,9 @@ const fakeCodex = JSON.stringify([process.execPath, '-e', `
     const { id, method, params } = JSON.parse(line);
     if (!id) return;
     if (method === 'initialize') return send({ id, result: { fakeHome: process.env.CODEX_HOME } });
+    if (method === 'account/read' && params.refreshToken === false) return send({ id, result: {
+      account: { type: 'chatgpt', email: 'local@example.test' }, requiresOpenaiAuth: true,
+    } });
     if (method === 'plugin/installed') return send({ id, error: {
       code: -32600, message: 'Invalid request: unknown variant plugin/installed',
     } });
@@ -106,6 +109,19 @@ it('管理历史读取不拉起进程，已打开时经现有握手读取公开�
   try {
     await host.open({ codexPath: fakeCodex })
     await expect(host.requestManaged('thread/turns/list', params)).resolves.toEqual(params)
+  } finally {
+    host.shutdown()
+  }
+})
+
+it('认证查询复用同一配置的 Codex 进程，明确关闭 token 刷新', async () => {
+  const { host, messages } = harness()
+  expect(host.readAuthStatus(fakeCodex, undefined)).toBeUndefined()
+  try {
+    await host.open({ codexPath: fakeCodex })
+    expect(host.readAuthStatus('other-codex', undefined)).toBeUndefined()
+    await expect(host.readAuthStatus(fakeCodex, undefined)).resolves.toBe('loggedIn')
+    expect(messages).toEqual([])
   } finally {
     host.shutdown()
   }

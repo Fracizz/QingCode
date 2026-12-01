@@ -1,7 +1,7 @@
 import { useAtomicComposer } from '../features/composer/atomicComposer'
-import { useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react'
-import { AGENT_CAPABILITIES, accessOptions, resolveAccessMode, t, translateMessage } from '@qn/codex-client'
-import { ArrowUp, FileText, Image as ImageIcon, ImageOff, ListTodo, Paperclip, Play, Shield, ShieldAlert, ShieldOff, X } from 'lucide-react'
+import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react'
+import { AGENT_CAPABILITIES, resolveAccessMode, t, translateMessage, type SessionAccessSelection } from '@qn/codex-client'
+import { ArrowUp, FileText, Image as ImageIcon, ImageOff, ListTodo, Paperclip, Play, ShieldAlert, ShieldOff, X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import type { AgentKind } from '../../../shared/backendApi'
 import { agentPlaceholder, sessionKey } from '../lib/agents'
@@ -51,6 +51,7 @@ export function Composer({
   projectQuoteKey,
   onQueuedEditFileReference,
   compact = false,
+  sideScope,
   compacting = false,
   compactionStarting = false,
   steerBlocked = false,
@@ -94,6 +95,7 @@ export function Composer({
   projectQuoteKey?: string
   onQueuedEditFileReference?: (reference: string) => void
   compact?: boolean
+  sideScope?: { key: string; targetId: string; cwd: string | null; threadId: string | null; draftAccess?: SessionAccessSelection }
   contentWidthClassName?: string
   context?: ReactNode
   placeholder?: string
@@ -112,22 +114,49 @@ export function Composer({
   const fontSize = useSetting((settings) => settings.general.composerFontSize)
   const fontFamily = useSetting((settings) => settings.general.composerFontFamily)
   // `@` 引用相对当前项目根；没有项目上下文时不启用。
-  const targetId = useCodex((s) => s.currentTargetId)
+  const targetId = useCodex((s) => sideScope?.targetId ?? s.currentTargetId)
   const fileAction = (item: Attachment) => {
     const path = item.kind === 'file' && item.status === 'ready' ? item.targetPath : null
     return targetId && path ? () => openFile({ targetId, path }) : undefined
   }
-  const root = useCodex((s) => s.currentCwd)
-  const threadId = useCodex((s) => s.currentThreadId)
+  const root = useCodex((s) => sideScope ? sideScope.cwd : s.currentCwd)
+  const threadId = useCodex((s) => sideScope ? sideScope.threadId : s.currentThreadId)
   const draftRevision = useCodex((s) => s.access.draftRevision)
-  const accessAddress: AccessAddress | null = !queuedEdit && !compact && targetId ? { targetId, agent, threadId } : null
-  const accessMode = useCodex((s) => accessAddress ? getAccessSelection(s.access, accessAddress) : 'inherit')
-  const planReturn = useCodex((s) => accessAddress ? planReturnSelection(s.access, accessAddress) : 'inherit')
+  const accessAddress: AccessAddress | null = !queuedEdit && (!compact || sideScope) && targetId ? { targetId, agent, threadId } : null
+  const accessMode = useCodex((s) => !accessAddress ? 'inherit' : sideScope && threadId === null
+    ? sideScope.draftAccess ?? 'inherit' : getAccessSelection(s.access, accessAddress))
+  const planReturn = useCodex((s) => accessMode === 'plan' && accessAddress ? planReturnSelection(s.access, accessAddress) : 'inherit')
   const inheritedMode = resolveAccessMode(agent, useSetting((settings) => settings.general.globalAccessModes))
   const setAccessMode = useCodex((s) => s.setAccessMode)
   const untrusted = useCwdUntrusted(targetId, root)
   const accessSupported = useCodex((s) => Boolean(targetId && s.sessions[sessionKey(targetId, agent)]?.openedConfig?.accessModes))
   const sendingPending = useCodex((s) => Boolean(targetId && threadId && s.pendingSends[pendingSendKey({ targetId, agent, threadId })]?.[0]?.sending))
+  const footerRef = useRef<HTMLDivElement>(null)
+  const hasFooter = !compact && !!footer
+  useLayoutEffect(() => {
+    const row = footerRef.current
+    const container = row?.closest('.qn-vt-chat')?.parentElement
+    if (!hasFooter || !row || !container) return
+    // 主聊环境行在窄栏可以折行，侧聊跟随它的实际高度。
+    const measure = () => {
+      const height = row.getBoundingClientRect().height
+      if (height) container.style.setProperty('--qn-chat-footer-height', `${height}px`)
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(row)
+    return () => {
+      observer.disconnect()
+      container.style.removeProperty('--qn-chat-footer-height')
+    }
+  }, [hasFooter])
+
+  const changeAccess = (mode: SessionAccessSelection) => {
+    if (!accessAddress) return
+    if (sideScope) setAccessMode(accessAddress, draftRevision, mode, sideScope.key)
+    else setAccessMode(accessAddress, draftRevision, mode)
+  }
 
   const imagePreviewTriggers = useRef(new Map<string, HTMLButtonElement>())
   const fileRef = useRef<HTMLInputElement>(null)
@@ -146,8 +175,7 @@ export function Composer({
   const editorHost = useAtomicComposer(areaRef, mirrorRef, syncCaret)
   // pi 原生没有审批机制，必须如实提示，不能伪造审批卡片。
   const noApprovals = !AGENT_CAPABILITIES[agent].approvals || capabilities?.approvals === false
-  const showNoApprovals = noApprovals && !compact
-  const inheritedLabel = compact ? accessOptions[agent].find((option) => option.mode === inheritedMode)?.label : undefined
+  const showNoApprovals = noApprovals && (!compact || !!sideScope)
   const hasSendMenu = running && canSend && !compactionStarting
   const alignSendMenu = (event: MouseEvent<HTMLElement>) => {
     const button = event.currentTarget.getBoundingClientRect()
@@ -360,7 +388,7 @@ export function Composer({
                     className="inline-flex size-5 items-center justify-center rounded-sm text-qn-muted outline-none hover:bg-qn-hover hover:text-qn-text focus-visible:ring-1 focus-visible:ring-qn-outline-hover disabled:opacity-40"
                     aria-label={t('退出计划模式')}
                     disabled={Boolean(disabled || sending || compactionStarting)}
-                    onClick={() => setAccessMode(accessAddress, draftRevision, planReturn)}
+                    onClick={() => changeAccess(planReturn)}
                   >
                     <X size={12} aria-hidden />
                   </button>
@@ -377,7 +405,7 @@ export function Composer({
                   // 运行中也可修改：访问模式在每轮 turn/start 时读取，当前这一轮不受影响。
                   disabled={Boolean(disabled || sending || compactionStarting)}
                   deferred={running || sendingPending}
-                  onChange={(mode) => setAccessMode(accessAddress, draftRevision, mode)}
+                  onChange={changeAccess}
                 />
               )}
               {model}
@@ -449,19 +477,8 @@ export function Composer({
             </div>
           </div>}
         </div>
-        {(compact || footer) && (
-          <div className={cn('mt-1.5 flex min-h-6 items-center px-3 text-qn-muted',
-            compact ? 'gap-3 text-ui-sm' : 'gap-x-2 text-ui-xs @max-[30rem]:flex-wrap @max-[30rem]:gap-y-1 @min-[30rem]:gap-x-3')}>
-            {compact && (
-              <span className={cn('flex min-w-0 items-center gap-1.5', !noApprovals && inheritedMode !== 'default' && 'text-qn-warn')}>
-                {toolsDisabled ? <ShieldOff size={13} className="shrink-0" aria-hidden />
-                  : <Shield size={13} className="shrink-0" aria-hidden />}
-                <span className="truncate">
-                  {toolsDisabled ? t('此侧聊已禁用工具')
-                    : noApprovals ? t('此 Agent 不支持审批') : t('总控 · {mode}', { mode: inheritedLabel ?? t('Agent 默认权限') })}
-                </span>
-              </span>
-            )}
+        {compact ? <div aria-hidden className="mt-1.5 min-h-[var(--qn-chat-footer-height,1.5rem)]" /> : footer && (
+          <div ref={footerRef} className="mt-1.5 flex min-h-6 items-center gap-x-2 px-3 text-ui-xs text-qn-muted @max-[30rem]:flex-wrap @max-[30rem]:gap-y-1 @min-[30rem]:gap-x-3">
             {footer}
           </div>
         )}

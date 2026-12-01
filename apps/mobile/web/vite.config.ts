@@ -6,6 +6,7 @@ import { gzipSync } from 'node:zlib'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig, type Plugin } from 'vite'
+import { markdownWorkerDependencies } from '../../../scripts/viteMarkdownWorker'
 
 const webRoot = dirname(fileURLToPath(import.meta.url))
 const desktopRequire = createRequire(resolve(webRoot, '../../desktop/package.json'))
@@ -68,7 +69,8 @@ export default defineConfig(({ mode }) => {
     },
     // APK 里页面从 assets/web/index.html 加载，资源必须走相对路径。
     base: browser ? '/web/' : './',
-    plugins: [react(), tailwindcss(), browser ? webAppMetadata() : stripCrossOrigin()],
+    plugins: [react(), tailwindcss(), browser ? webAppMetadata() : stripCrossOrigin(), { ...markdownWorkerDependencies(), apply: 'serve' }],
+    worker: { plugins: () => [markdownWorkerDependencies()] },
     resolve: {
       // lucide 从桌面包解析，强制共用同一份 React，避免出现两份运行时。
       dedupe: ['react', 'react-dom'],

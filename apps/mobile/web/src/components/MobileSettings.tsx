@@ -33,7 +33,7 @@ const sessionPreviewOptions = SESSION_PREVIEW_COUNTS.map((value) => ({ value, la
 const runningSendOptions = [
   { value: 'queue', label: t('排队') },
   { value: 'steer', label: t('引导') },
-  { value: 'interrupt', label: t('打断后发送') },
+  { value: 'interrupt', label: t('插入') },
 ] as const
 
 const imageCompressionOptions = [

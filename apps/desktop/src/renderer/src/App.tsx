@@ -1,8 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { t } from '@qn/codex-client'
 import { LOCAL_TARGET, type DirectTarget, type Project, type SshTarget } from '../../shared/backendApi'
 import { ChatPanel } from './components/ChatPanel'
-import { SideChat } from './components/SideChat'
 import { CredentialDialog } from './components/CredentialDialog'
 import { DirectoryPicker } from './components/DirectoryPicker'
 import { HostKeyDialog } from './components/HostKeyDialog'
@@ -20,7 +19,7 @@ import { ErrorNote, Modal, Spinner } from './components/ui'
 import { ProjectFilesView, useWorkspaceScope, WorkspaceDock } from './components/shell/WorkspaceDock'
 import { QuickOpen } from './features/explorer'
 import { CommandPalette, defaultCommands, registerCommands, storeCommandDeps, toggleCommandPalette } from './features/palette'
-import { openSettings, SettingsPage, useSettings, useSettingsDialog } from './features/settings'
+import { openSettings, useSettings, useSettingsDialog } from './features/settings'
 import { TerminalDock } from './features/terminal/TerminalDock'
 import { useTerminalDock, useTerminalDockExpanded } from './features/terminal/dockState'
 import { AppUpdateDialog } from './features/updates/AppUpdateDialog'
@@ -30,12 +29,24 @@ import { friendlyError } from './lib/errors'
 import { isTargetBusy } from './lib/targetStatus'
 import { useDock } from './store/dock'
 import { useBootSplash } from './hooks/useBootSplash'
-import { useCodex } from './store/codex'
+import { currentSideChat, useCodex } from './store/codex'
 import { useLegacy } from './store/legacy'
 import { projectListOf, useProjects } from './store/projects'
 import { useRateLimits } from './store/rateLimits'
 import { useTargets, type ConnectCredentials } from './store/targets'
 import { useUi } from './store/ui'
+
+const SettingsPage = lazy(() => import('./features/settings/SettingsPage').then(({ SettingsPage }) => ({ default: SettingsPage })))
+const SideChat = lazy(() => import('./components/SideChat').then(({ SideChat }) => ({ default: SideChat })))
+
+function WorkspaceSideChat({ visible }: { visible: boolean }) {
+  const open = useCodex((state) => currentSideChat(state)?.open === true)
+  const [visited, setVisited] = useState(false)
+  useEffect(() => { if (open) setVisited(true) }, [open])
+  // 首次打开时才加载，之后保留侧聊自己的面板宽度。
+  if (!open && !visited) return null
+  return <Suspense fallback={null}><SideChat visible={visible} /></Suspense>
+}
 
 /**
  * 外壳布局（docs/design/ui-shell.md，优先参考 Codex 桌面版）：
@@ -356,7 +367,7 @@ export default function App() {
         <div className="qn-vt-main flex min-h-0 min-w-0 flex-1 flex-col justify-end">
           <div className={chatVisible ? 'qn-vt-content relative flex min-h-0 min-w-0 flex-1' : 'hidden'}>
             <ChatPanel visible={chatVisible && !settingsOpen} onConnect={requestConnect} onAddTarget={openAddTarget} />
-            <SideChat />
+            <WorkspaceSideChat visible={chatVisible && !settingsOpen} />
           </div>
           {view === 'files' && (
             <div className={terminalExpanded ? 'hidden' : 'qn-vt-content flex min-h-0 min-w-0 flex-1'}>
@@ -368,10 +379,12 @@ export default function App() {
         {view === 'chat' && <WorkspaceDock />}
       </div>
       {settingsOpen && (
-        <SettingsPage
-          onEditTarget={(target) => setTargetForm({ open: true, editing: target })}
-          onRemoveTarget={(id) => void useTargets.getState().remove(id)}
-        />
+        <Suspense fallback={<div className="m-auto"><Spinner label={t('正在加载…')} /></div>}>
+          <SettingsPage
+            onEditTarget={(target) => setTargetForm({ open: true, editing: target })}
+            onRemoveTarget={(id) => void useTargets.getState().remove(id)}
+          />
+        </Suspense>
       )}
 
       {projectDraft && (

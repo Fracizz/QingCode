@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronUp, Copy, Ellipsis, EyeOff, FolderPlus, GitBranch, ListChecks, Pencil, Pin, PinOff, ShieldCheck, ShieldOff, SquarePen, Unplug, Wifi, X } from 'lucide-react'
-import { sessionDisplayStatus, t } from '@qn/codex-client'
+import { isActiveThread, threadDisplayStatus, t } from '@qn/codex-client'
 import { useShallow } from 'zustand/react/shallow'
 import { ManageThreadsDialog } from '../../features/thread-management/ManageThreadsDialog'
 import { WorktreeDialog } from '../../features/workspace/WorktreeDialog'
@@ -12,7 +12,7 @@ import type { Project, Target, TargetState } from '../../../../shared/backendApi
 import { sessionKey } from '../../lib/agents'
 import { isTargetActive, targetDotClass, targetStateLabel } from '../../lib/targetStatus'
 import { applyThreadPrefs, type ThreadPrefs } from '../../lib/threadPrefs'
-import { activeFirst, isThreadInProgress, threadKey, type ThreadSummary } from '../../lib/threads'
+import { activeFirst, threadKey, type ThreadSummary } from '../../lib/threads'
 import { pendingDraftFor, threadListFor, useCodex } from '../../store/codex'
 import { mixedProjectsOf, projectListOf, useProjects } from '../../store/projects'
 import { useTargets } from '../../store/targets'
@@ -57,7 +57,7 @@ export function ProjectTree({ target, onSelectTarget, onOpenProject, hostActions
       <ProjectTreeStatus target={target} showHost={!!hostActions} />
       {ordered.map((project, index) => (
         <ProjectBranch key={project.id} project={project} target={target} index={index} sort={recency ? undefined : sort}
-          showCollapsedRunningDot hasActiveSessions={isActive(project)} runningFirst={activeSessionPaths !== undefined}
+          runningFirst={activeSessionPaths !== undefined}
           onSelectTarget={onSelectTarget} onOpenProject={onOpenProject} hostActions={hostActions} />
       ))}
     </div>
@@ -145,13 +145,12 @@ export function ProjectTreeStatus({ target, showHost = false }: { target: Target
   )
 }
 
-function ProjectBranch({ project, target, index, sort, showCollapsedRunningDot = false, hasActiveSessions, runningFirst, onSelectTarget, onOpenProject, hostActions }: {
+function ProjectBranch({ project, target, index, sort, hasActiveSessions = false, runningFirst, onSelectTarget, onOpenProject, hostActions }: {
   project: Project
   target: Target
   index: number
   sort?: ReturnType<typeof useSidebarSort>
-  showCollapsedRunningDot?: boolean
-  hasActiveSessions: boolean
+  hasActiveSessions?: boolean
   runningFirst: boolean
   onSelectTarget: (id: string) => void
   onOpenProject?: (project: Project) => void
@@ -170,8 +169,8 @@ function ProjectBranch({ project, target, index, sort, showCollapsedRunningDot =
   const prefs = useThreadPrefs((s) => s.byTarget[targetId])
   const rawThreads = list?.threads ?? noThreads
   const defaultThreads = useMemo(() => applyThreadPrefs(rawThreads, prefs, project.id), [rawThreads, prefs, project.id])
-  const showRunningDot = useCodex(({ sessions }) => showCollapsedRunningDot && !expanded && targetState === 'ready' &&
-    defaultThreads.some((thread) => sessionDisplayStatus(sessions[sessionKey(targetId, thread.agent)]?.state.threads[thread.id], thread.activity) === 'running'),
+  const hasRunningSessions = useCodex(({ sessions }) => targetState === 'ready' && (!!hostActions || !expanded) &&
+    defaultThreads.some((thread) => threadDisplayStatus(sessions[sessionKey(targetId, thread.agent)]?.state.threads, thread.id, thread.activity) === 'running'),
   )
   const reveal = useUi((s) => {
     const request = s.threadListReveal
@@ -191,11 +190,11 @@ function ProjectBranch({ project, target, index, sort, showCollapsedRunningDot =
 
   useEffect(() => {
     const cached = threadListFor(useCodex.getState(), targetId, cwd)
-    // 按主机分组时，首次显示已收起的项目也需要读取列表来判断蓝点。
-    if (targetState === 'ready' && (expanded || (showCollapsedRunningDot && !cached)) && !cached?.loading) {
+    // 首次显示已收起的项目也需要读取列表来判断蓝点。
+    if (targetState === 'ready' && (expanded || !cached) && !cached?.loading) {
       void refreshThreads({ targetId, cwd })
     }
-  }, [targetState, expanded, showCollapsedRunningDot, refreshThreads, targetId, cwd])
+  }, [targetState, expanded, refreshThreads, targetId, cwd])
 
   const activateProject = () => {
     if (activeTarget !== targetId) onSelectTarget(targetId)
@@ -223,8 +222,8 @@ function ProjectBranch({ project, target, index, sort, showCollapsedRunningDot =
         active={active}
         expanded={expanded}
         listId={listId}
-        showRunningDot={showRunningDot}
-        showActiveDot={!showCollapsedRunningDot && !expanded && hasActiveSessions}
+        hasRunningSessions={hasRunningSessions}
+        showActiveDot={!hasRunningSessions && !expanded && hasActiveSessions}
         onTitleClick={() => {
           if (onOpenProject) {
             onOpenProject(project)
@@ -270,7 +269,7 @@ function ProjectRow({
   active,
   expanded,
   listId,
-  showRunningDot,
+  hasRunningSessions,
   showActiveDot,
   onTitleClick,
   onToggle,
@@ -287,7 +286,7 @@ function ProjectRow({
   active: boolean
   expanded: boolean
   listId: string
-  showRunningDot: boolean
+  hasRunningSessions: boolean
   showActiveDot: boolean
   onTitleClick: () => void
   onToggle: () => void
@@ -299,6 +298,9 @@ function ProjectRow({
   const openPicker = useUi((s) => s.openDirectoryPicker)
   const collapseAll = useProjects((s) => s.collapseAll)
   const targetActive = isTargetActive(targetState)
+  const runningLabel = t('有运行中的对话')
+  const targetLabel = hasRunningSessions ? runningLabel : targetStateLabel[targetState]
+  const showRunningDot = !hostActions && hasRunningSessions
   const pinned = useProjects((s) => s.pinned.includes(project.id))
   const togglePin = useProjects((s) => s.togglePin)
   const rename = useProjects((s) => s.rename)
@@ -378,7 +380,7 @@ function ProjectRow({
       >
         <ProjectInitial name={project.name} />
         <span className="min-w-0 flex-1 truncate">{project.name}</span>
-        {showRunningDot && <span className="sr-only">{t('有运行中的对话')}</span>}
+        {showRunningDot && <span className="sr-only">{runningLabel}</span>}
         {showActiveDot && <StatusDot className="bg-qn-brand" title={t('有活动对话')} />}
         {pinned && <Pin size={11} className="shrink-0 text-qn-dim" aria-label={t('已置顶')} />}
         <span aria-hidden className="hidden shrink-0 items-center text-qn-muted group-hover/project:flex group-has-focus-visible/project:flex">
@@ -395,10 +397,10 @@ function ProjectRow({
       {hostActions && (
         <span
           className={`min-h-4.5 max-w-[36%] min-w-0 items-center gap-1 rounded-md bg-qn-active px-1 py-0.5 font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-list-detail-font-size)] leading-none text-qn-muted ${menuOpen ? 'hidden' : 'flex group-hover/project:hidden group-has-focus-visible/project:hidden'}`}
-          data-qn-tip={`${targetName} · ${targetStateLabel[targetState]}`}
+          data-qn-tip={`${targetName} · ${targetLabel}`}
         >
           <span className="truncate">{targetName}</span>
-          <StatusDot className={targetDotClass[targetState]} title={targetStateLabel[targetState]} />
+          <StatusDot className={hasRunningSessions ? 'bg-qn-accent' : targetDotClass[targetState]} title={targetLabel} />
         </span>
       )}
       {/* 默认隐藏按钮但保留 Tab 顺序，焦点从标题移到按钮时不会中断。 */}
@@ -481,7 +483,7 @@ function ProjectRow({
           </MenuContent>
         </Menu>
       </span>
-      {showRunningDot && <StatusDot className="bg-qn-accent group-hover/project:hidden" title={t('有运行中的对话')} />}
+      {showRunningDot && <StatusDot className="bg-qn-accent group-hover/project:hidden" title={runningLabel} />}
       {manageThreadsOpen && (
         <ManageThreadsDialog
           project={project}
@@ -564,7 +566,7 @@ function ThreadList({ project, active, runningFirst, list, defaultThreads, prefs
   const activeThreads = useCodex(useShallow((s) => {
     if (!runningFirst || !ready) return null
     return new Set(defaultThreads.filter((thread) =>
-      isThreadInProgress(thread, s.sessions[sessionKey(targetId, thread.agent)]?.state.threads[thread.id]),
+      isActiveThread(threadDisplayStatus(s.sessions[sessionKey(targetId, thread.agent)]?.state.threads, thread.id, thread.activity)),
     ))
   }))
   const threads = useMemo(() =>

@@ -432,6 +432,8 @@ export class MockNativePort implements NativePort {
         return { ...MOCK_AGENT_SETTINGS, ...this.mobileAccessSettings() }
       case 'mobile.image.preview':
         throw new MockError('not_found', '文件不存在')
+      case 'mobile.files.searchCancel':
+        return {}
       case 'mobile.files.list':
       case 'mobile.files.search':
       case 'mobile.files.read': {
@@ -582,6 +584,8 @@ export class MockNativePort implements NativePort {
         return { lastSeq: this.seq, truncated: false, mobileAccessModes: agent !== 'pi' }
       case 'codex.status':
         return { running: agent !== 'pi', pid: 4242, activeTurns: 0 }
+      case 'agent.authStatus':
+        return { status: agent === 'pi' ? 'unknown' : 'loggedIn' }
       case 'fs.read':
         return mockRead(str(inner.path), inner)
       case 'thread.unread.list':

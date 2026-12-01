@@ -10,7 +10,7 @@ import { turnInputSizeProblem } from '../features/composer/images'
 import { overridesFor, prefsFor, useModels } from './models'
 import { markThreadUnread } from './unreadSync'
 import {
-  isMainChat, pendingSendKey, type ChatAddress,
+  isMainChat, isOpeningChat, pendingSendKey, type ChatAddress,
   type CodexState, type CodexStore, type PendingSend,
 } from './codexState'
 import type { createCodexSessions } from './codexSessions'
@@ -40,7 +40,7 @@ export function createCodexRevision({ get, set }: CodexStore, {
     const session = state.sessions[sessionKey(targetId, agent)]
     const view = session?.state.threads[threadId]
     const caps = AGENT_CAPABILITIES[agent]
-    if (!caps.revert || !isMainChat(state, chat) || !input.length || state.sending ||
+    if (!caps.revert || !isMainChat(state, chat) || isOpeningChat(state, chat) || !input.length || state.sending ||
       submitting.has(key) || changingParentThreads.has(key)) return false
     const token = threadNavigationToken()
     const isCurrent = () => token === threadNavigationToken() && isMainChat(get(), chat)

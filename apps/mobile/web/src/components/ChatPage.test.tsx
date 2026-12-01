@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { addOptimisticUser, applyNotification, CodexRpc, emptyState, loadRecentThreadHistory, parseAsyncQuestionReply, pendingSteerItem, type ServerNotification, type Thread, type ThreadView } from '@qn/codex-client'
-import { act } from 'react'
+import { act, Profiler } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { readChatFont, saveChatFont } from '../chatFont'
@@ -29,6 +29,55 @@ function stubDialogs() {
     }
   }
 }
+
+it.each(['codex', 'claude', 'pi'] as const)('同目标的后台 %s 对话输出不重绘当前聊天室', async (agent) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const initial = useApp.getState()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const transport = new MobileCodexTransport('local', async () => undefined, agent)
+  const rpc = new CodexRpc(transport)
+  const render = vi.fn()
+  const makeThread = (id: string): ThreadView => ({
+    id, status: 'running', activeTurnId: 'turn', pendingApprovals: [],
+    items: [{ id: 'reply', kind: 'agent', text: '输出', streaming: true }],
+  })
+  const session: AgentSession = {
+    key: `${agent}:local`, agent, targetId: 'local', rpc, transport, opened: false, opening: false, openError: null,
+    lastSeq: null, resumedCodexThreads: new Set(), loadedThreads: new Set(),
+    state: { threads: { front: makeThread('front'), back: makeThread('back') } },
+  }
+  const append = (threadId: string) => act(() => useApp.setState(({ sessions }) => {
+    const current = sessions[session.key]!
+    return { sessions: { [session.key]: { ...current, state: applyNotification(current.state, {
+      method: 'item/agentMessage/delta', params: { threadId, turnId: 'turn', itemId: 'reply', delta: '继续' },
+    }) } } }
+  }))
+  try {
+    await act(() => {
+      useApp.setState({ selectedAgent: agent, selectedTargetId: 'local', selectedThreadId: 'front',
+        sessions: { [session.key]: session } })
+      root.render(<Profiler id="chat" onRender={render}><ChatPage /></Profiler>)
+    })
+    render.mockClear()
+    await append('back')
+    expect(render).not.toHaveBeenCalled()
+    await append('front')
+    expect(render).toHaveBeenCalled()
+    expect(host.querySelector('.qn-body')?.textContent).toContain('输出继续')
+    await act(() => useApp.setState(({ sessions }) => ({
+      sessions: { [session.key]: { ...sessions[session.key]!, openError: '连接失败' } },
+    })))
+    expect(host.querySelector('.qn-body')?.textContent).toContain('连接失败')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useApp.setState(initial, true)
+    rpc.dispose()
+    vi.unstubAllGlobals()
+  }
+})
 
 it.each(['codex', 'claude'] as const)('手机版对话菜单按需读取 %s 当前会话的 MCP 状态', async (agent) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -387,7 +436,9 @@ it('轮次结束后仍可回答 Codex 异步提问，回显后显示已发送的
       note('item/completed', { item: { type: 'userMessage', id: 'answer', content: [{ type: 'text', text: reply }] } })),
     } } }))
     expect(host.querySelector('[role="radio"]')).toBeNull()
-    expect([...host.querySelectorAll('.qn-user-bubble')].at(-1)?.textContent).toContain(choices[0])
+    const answer = [...host.querySelectorAll('.qn-user-bubble')].at(-1)
+    expect(answer?.querySelector('blockquote')?.textContent).toBe(title)
+    expect(answer?.querySelector('.qn-sent-response')?.textContent).toBe(choices[0])
     expect(host.textContent).not.toContain('send_user_message_question_reply')
   } finally {
     await act(() => root.unmount())
@@ -749,6 +800,8 @@ it('会话切换常驻顶栏，出现子代理时也可从顶栏查看记录和�
   const parent: ThreadView = {
     id: 'parent', status: 'running', activeTurnId: 'main', pendingApprovals: [],
     items: [
+      { kind: 'subagent', id: 'build', title: '启动子代理', detail: '', status: '调用已返回',
+        agents: [{ threadId: 'other', label: '/root/Build', status: '已完成', result: '' }] },
       { kind: 'subagent', id: 'spawn', title: '启动子代理', detail: '**检查模块边界**\n\n- 查看 `src/chat.ts`', status: '调用已返回',
         agents: [{ threadId: 'child', label: '', status: '运行中', result: '' }] },
       { kind: 'subagent', id: 'event', title: '与子代理交互', detail: '检查 `src/store.ts`', status: '已交互',
@@ -793,7 +846,16 @@ it('会话切换常驻顶栏，出现子代理时也可从顶栏查看记录和�
     expect(dialog()).toBeNull()
     expect(switcher?.getAttribute('aria-expanded')).toBe('false')
 
-    await act(() => useApp.setState({ sessions: { [session.key]: session } }))
+    const stopped = applyNotification(session.state, {
+      method: 'turn/completed', params: { threadId: 'parent', turn: {
+        id: 'main', status: 'interrupted', items: [], itemsView: 'full', error: null,
+        startedAt: null, completedAt: null, durationMs: null, rootTurnId: null,
+      } },
+    })
+    await act(() => useApp.setState({ sessions: { [session.key]: { ...session, state: stopped } } }))
+    expect(host.querySelector('header')?.textContent).toContain('运行中')
+    expect(host.querySelector('.qn-body')?.textContent).toContain('本轮已中断')
+    expect(host.querySelector('.qn-replying')?.textContent).toBe('子代理仍在处理…')
     const dockButton = '.qn-status-dock[data-state="open"] button[aria-label="子代理"]'
     expect(host.querySelector(`${dockButton} svg.lucide-bot`)).toBeTruthy()
     expect(host.querySelector('header button[aria-label="子代理"]')).toBeNull()
@@ -801,10 +863,14 @@ it('会话切换常驻顶栏，出现子代理时也可从顶栏查看记录和�
     expect(host.querySelector('.qn-body')?.textContent).not.toContain('启动子代理')
     expect(historyReads()).toHaveLength(0)
     await clickButton('子代理')
-    expect(dialog()?.textContent).toContain('1 个子代理')
+    expect(dialog()?.textContent).toContain('2 个子代理')
     expect(dialog()?.textContent).toContain('运行中')
     expect(historyReads()).toHaveLength(0)
+    const icons = [...(dialog()?.querySelectorAll('[aria-label="子代理列表"] button') ?? [])]
+      .map((row) => row.querySelector('svg')?.getAttribute('class'))
+    expect(new Set(icons.filter(Boolean)).size).toBe(2)
     await clickButton('Review')
+    expect(dialog()?.querySelector('[aria-label="子代理详情"] svg')?.getAttribute('class')).toBe(icons[1])
     expect(historyReads()).toEqual([['thread/read', { threadId: 'child', includeTurns: false }]])
     expect(historyPages()).toEqual([['thread/turns/list', {
       threadId: 'child', cursor: null, limit: 8, sortDirection: 'desc', itemsView: 'full',
@@ -838,16 +904,23 @@ it('会话切换常驻顶栏，出现子代理时也可从顶栏查看记录和�
     expect(dialog()?.textContent).not.toContain('服务器中的更早记录')
 
     await act(() => useApp.setState({ sessions: { [session.key]: { ...session, state: { threads: {
-      parent: { ...parent, status: 'idle', activeTurnId: null },
+      parent: stopped.threads.parent!,
       child: { ...child, status: 'idle', activity: 'completed',
         items: [{ id: 'live', kind: 'agent', text: '实时检查完成', streaming: false }] },
     } } } } }))
+    expect(host.querySelector('.qn-replying')).toBeNull()
+    expect(host.querySelector('header')?.textContent).toContain('已中断')
     expect(dialog()?.textContent).toContain('实时检查完成')
     expect(dialog()?.textContent).toContain('已开始检查')
     await clickButton('返回子代理列表')
     expect(dialog()?.textContent).toContain('已完成')
     await act(() => { expect(closeTopSheet()).toBe(true) })
     expect(dialog()).toBeNull()
+    await act(() => useApp.setState(({ sessions }) => ({
+      sessions: { [session.key]: { ...sessions[session.key]!, state: { threads: {
+        ...sessions[session.key]!.state.threads, parent: { ...parent, status: 'idle', activeTurnId: null },
+      } } } },
+    })))
     expect(host.querySelector(dockButton)?.getAttribute('data-tone')).toBe('plain')
     await clickButton('子代理')
     await clickButton('Review')
@@ -858,6 +931,17 @@ it('会话切换常驻顶栏，出现子代理时也可从顶栏查看记录和�
     expect(host.querySelector('header button[aria-label="切换对话"]')).toBe(switcher)
     await act(() => useApp.setState({ selectedThreadId: 'parent' }))
     expect(host.querySelector(dockButton)?.getAttribute('data-tone')).toBe('plain')
+    await act(() => useApp.setState(({ sessions }) => {
+      const current = sessions[session.key]!
+      const late: ThreadView = {
+        ...child, id: 'late-child', subagent: { ...child.subagent!, name: 'Late Review' },
+      }
+      return { sessions: { [session.key]: { ...current, state: { threads: {
+        ...current.state.threads, [late.id]: late,
+      } } } } }
+    }))
+    expect(host.querySelector('.qn-body')?.textContent).toContain('子代理仍在处理…')
+    expect(host.querySelector(dockButton)?.getAttribute('data-tone')).toBe('accent')
   } finally {
     await act(() => root.unmount())
     useApp.setState(initial)
