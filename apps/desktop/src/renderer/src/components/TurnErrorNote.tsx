@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Check, ChevronRight, CircleAlert, Copy } from 'lucide-react'
 import { t, translateMessage } from '@qn/codex-client'
+import { WebLink } from '../features/files/LinkMenu'
 import { copyText } from '../lib/clipboard'
 import { describeTurnError, splitLinks } from '../lib/turnError'
 import { Collapse } from './Collapse'
@@ -38,16 +39,14 @@ export function TurnErrorNote({ error, compact = false }: { error: string; compa
             <p className={`mt-1 whitespace-pre-wrap break-words text-qn-text/80 ${compact ? 'line-clamp-4' : ''}`}>
               {splitLinks(translateMessage(view.detail)).map((seg, i) =>
                 seg.kind === 'link' ? (
-                  <a
+                  <WebLink
                     key={i}
                     href={seg.url}
-                    target="_blank"
-                    rel="noreferrer"
                     data-qn-tip={seg.url}
                     className="text-qn-accent underline underline-offset-2 hover:opacity-80"
                   >
                     {seg.label}
-                  </a>
+                  </WebLink>
                 ) : (
                   <span key={i}>{seg.text}</span>
                 ),

@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -57,6 +58,7 @@ test('明确选择 stable 时使用正式版本和当前 fork', () => {
   expect(packageConfig({ projectDir })).toEqual({
     extraMetadata: { version: '0.0.3' },
     directories: { output: join('..', '..', 'release', '0.0.3') },
+    afterPack: expect.any(Function),
     afterAllArtifactBuild: expect.any(Function),
     publish: {
       provider: 'github',
@@ -66,6 +68,28 @@ test('明确选择 stable 时使用正式版本和当前 fork', () => {
       releaseType: 'release',
     },
   })
+})
+
+test('内置 Server 使用安装包的最终发行版本并保留构建哈希', async () => {
+  const config = packageConfig({ projectDir }, undefined, 1000)
+  const version = '0.0.5-beta.6'
+  const appOutDir = join(root, 'win-unpacked')
+  const resources = join(appOutDir, 'resources')
+  await config.afterPack({
+    appOutDir,
+    packager: {
+      appInfo: { version },
+      getResourcesDir: (dir: string) => join(dir, 'resources'),
+    },
+  })
+
+  const bundle = join(resources, 'server', 'qn-server.cjs')
+  const manifest = JSON.parse(readFileSync(join(resources, 'server', 'qn-server.json'), 'utf8'))
+  expect(manifest.version).toBe(version)
+  expect(manifest.runtimeVersion).toMatch(/^0\.0\.5-beta\.6\+[a-f0-9]{12}$/)
+  expect(manifest.sha256).toBe(createHash('sha256').update(readFileSync(bundle)).digest('hex'))
+  const result = JSON.parse(execFileSync(process.execPath, [bundle, 'version'], { encoding: 'utf8' }))
+  expect(result.version).toBe(manifest.runtimeVersion)
 })
 
 test('延续源清单中已有的 Beta 版本，并允许无 GitHub origin 的本地构建', () => {

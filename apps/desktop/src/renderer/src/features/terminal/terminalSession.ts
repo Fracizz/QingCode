@@ -134,6 +134,7 @@ export function mountTerminalSession(
   let snapshotUnsupported = false
   let starting = info.created === true
   let visible = false
+  let visibilityVersion = 0
   let ready = false
   let disposed = false
   let activeConnection = 0
@@ -343,16 +344,16 @@ export function mountTerminalSession(
   }
 
   const paste = async () => {
-    if (!status.writable) return
+    if (!visible || !status.writable) return
     const connection = activeConnection
+    const version = visibilityVersion
+    const current = () => !disposed && connection === activeConnection && version === visibilityVersion && status.writable
+    terminal.focus()
     try {
-      const text = await navigator.clipboard.readText()
-      if (!disposed && connection === activeConnection && status.writable) {
-        terminal.paste(text)
-        if (visible) terminal.focus()
-      }
+      const text = await window.qn.readTerminalClipboard()
+      if (text && current()) terminal.paste(text)
     } catch {
-      update({ error: t('无法读取剪贴板，请使用系统粘贴') })
+      if (current()) update({ error: t('无法读取系统剪贴板') })
     }
   }
 
@@ -360,11 +361,12 @@ export function mountTerminalSession(
   terminal.onBinary((data) => write(rawBytes(data)))
   terminal.onSelectionChange(() => onSelection(terminal.hasSelection()))
   terminal.attachCustomKeyEventHandler((event) => {
-    if (event.type !== 'keydown' || !(event.ctrlKey || event.metaKey) || !event.shiftKey || event.altKey) return true
+    if (event.type !== 'keydown' || event.isComposing || event.altKey || !(event.ctrlKey || event.metaKey)) return true
     const key = event.key.toLowerCase()
-    if (key === 'c') void copy()
-    else if (key === 'v') void paste()
-    else if (key === 'f') onSearch()
+    const platformModifier = window.qn?.platform === 'darwin' ? event.metaKey : event.ctrlKey
+    if (key === 'v' && (platformModifier || event.shiftKey)) void paste()
+    else if (event.shiftKey && key === 'c') void copy()
+    else if (event.shiftKey && key === 'f') onSearch()
     else return true
     event.preventDefault()
     return false
@@ -392,7 +394,10 @@ export function mountTerminalSession(
       }
     },
     setVisible(next: boolean) {
-      if (!next && visible) publishSnapshot()
+      if (visible && !next) {
+        visibilityVersion += 1
+        publishSnapshot()
+      }
       visible = next
       if (visible) terminal.focus()
       scheduleFit()

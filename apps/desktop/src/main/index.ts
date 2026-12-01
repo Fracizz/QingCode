@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import {
   app,
   BrowserWindow,
+  clipboard,
   dialog,
   ipcMain,
   Menu,
@@ -15,6 +16,7 @@ import {
 } from 'electron'
 import { addEnglishMessages, resolveLocale, setLocale, t } from '@qn/protocol'
 import nodeMessages from '../../../../packages/codex-client/src/i18n/node.en'
+import { isWebLink } from '../../../../packages/codex-client/src/externalLinks'
 import { registerAppUpdates } from './appUpdates'
 import { registerSecretHandlers } from './secrets'
 
@@ -203,7 +205,7 @@ function createWindow(): void {
     if (!isAllowedNavigation(url)) event.preventDefault()
   })
   window.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//i.test(url)) void shell.openExternal(url)
+    if (isWebLink(url)) void shell.openExternal(url).catch(() => {})
     return { action: 'deny' }
   })
   // 关闭按钮默认只隐藏到托盘，后台会话和手机网关继续运行；真正退出走托盘菜单。
@@ -261,6 +263,24 @@ function updateTrayMenu(): void {
 
 function registerIpc(): void {
   registerAppUpdates(() => win?.webContents, smoke)
+  ipcMain.handle('terminal:readClipboard', (event) => {
+    const frame = event.senderFrame
+    if (!win?.isFocused() || !frame || event.sender !== win.webContents || frame !== win.webContents.mainFrame) {
+      throw new Error('Invalid terminal clipboard request')
+    }
+    return clipboard.readText()
+  })
+  ipcMain.handle('link:openExternal', async (event, href: unknown) => {
+    const frame = event.senderFrame
+    if (!win || !frame || event.sender !== win.webContents || frame !== win.webContents.mainFrame ||
+      typeof href !== 'string' || !isWebLink(href)) return false
+    try {
+      await shell.openExternal(href)
+      return true
+    } catch {
+      return false
+    }
+  })
   // 渲染进程持有语言偏好，加载时同步过来，原生对话框与托盘跟随界面语言。
   ipcMain.on('app:setLocale', (_event, locale: unknown) => {
     if (locale !== 'zh' && locale !== 'en') return

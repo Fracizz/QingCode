@@ -1,4 +1,5 @@
 import { CODEX_THREAD_ACTION_FIELDS, isCodexThreadActionMethod, validCodexThreadActionParams } from '@qn/protocol'
+import { isRecord } from '../agentV2'
 
 // 直连授权只开放 QingCode 的对话功能。新增 Agent 能力时一并审核此列表。
 const METHODS = new Set([
@@ -10,6 +11,7 @@ const METHODS = new Set([
   'qingcode/backgroundTasks/list', 'qingcode/backgroundTasks/stop', 'qingcode/commands/list',
   'qingcode/mcp/status', 'qingcode/files/rewind',
   'account/read', 'account/rateLimits/read', 'account/usage/read', 'account/rateLimitResetCredit/consume',
+  'qingcode/claude/quota/read',
 ])
 
 export const DIRECT_AGENT_FORBIDDEN = { code: -32000, message: '直连授权不允许此 Agent RPC 方法', data: 'forbidden' }
@@ -22,6 +24,11 @@ export function directAgentRequest(agent: string, method: string, msg: Record<st
       Object.hasOwn(params, key) ? [[key, params[key]]] : [])) }
   }
   if (!METHODS.has(method)) return null
+  if (method === 'qingcode/claude/quota/read') {
+    const params = msg.params
+    if (agent !== 'claude' || !isRecord(params) || (params.mode !== 'cache' && params.mode !== 'detail')) return null
+    return { ...msg, params: { mode: params.mode } }
+  }
   // 账号信息查询只读展示数据。明确关闭刷新并沿用官方用量接口。
   if (method === 'account/read') return { ...msg, params: { refreshToken: false } }
   if (method === 'account/rateLimits/read' || method === 'account/usage/read') return { ...msg, params: {} }

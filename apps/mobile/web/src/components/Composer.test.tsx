@@ -10,7 +10,7 @@ import * as projectApi from '../projectApi'
 import type { SendMode } from '../store'
 import { Composer } from './Composer'
 
-const skill = { name: 'pdf', description: '处理 PDF', scope: '用户', path: '/skills/pdf/SKILL.md' }
+const skill = { name: 'pdf', description: '处理 PDF', scope: 'user', path: '/skills/pdf/SKILL.md' }
 
 it('原生输入框只在草稿或宽度变化时重新测高', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -161,8 +161,8 @@ it('输入 / 列出技能，发送时保留标记位置并附带 skill 输入', 
     const slashRows = [...host.querySelectorAll('.qn-slash-row')]
     const command = slashRows.find((row) => row.textContent?.includes('/refresh'))
     expect(command?.firstElementChild?.textContent).toContain('/refresh')
-    expect(command?.lastElementChild?.textContent).toBe('内置命令')
-    const labeledRows = slashRows.filter((row) => row.lastElementChild?.textContent === '技能')
+    expect(command?.lastElementChild?.textContent).toBe('Agent内置')
+    const labeledRows = slashRows.filter((row) => row.lastElementChild?.textContent === '用户')
     expect(labeledRows).toHaveLength(1)
     expect(labeledRows[0]?.firstElementChild?.textContent).toContain('/pdf')
 

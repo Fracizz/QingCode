@@ -11,13 +11,17 @@ const mocked = vi.hoisted(() => {
     _core = { _inputHandler: { _parser: { currentState: 1 }, _utf8Decoder: { interim: new Uint8Array(3) } } }
     output: string[] = []
     onInput = (_data: string) => {}
+    onKey = (_event: KeyboardEvent) => true
+    paste = vi.fn()
     loadAddon() {}
     open() {}
     dispose() {}
     focus() {}
     onBinary() {}
     onSelectionChange() {}
-    attachCustomKeyEventHandler() {}
+    attachCustomKeyEventHandler(handler: (event: KeyboardEvent) => boolean) {
+      this.onKey = handler
+    }
     onData(listener: (data: string) => void) {
       this.onInput = listener
     }
@@ -75,6 +79,10 @@ function replay(lastSeq: number, entries: Array<[number, string]>): TermAttachRe
 
 const emitData = (seq: number, data: string, targetId = 'host') =>
   mocked.events.get('term.data')?.(targetId, { termId: info.termId, seq, data: btoa(data) })
+
+function pasteKey(modifiers: Partial<KeyboardEvent>): KeyboardEvent {
+  return { type: 'keydown', key: 'v', preventDefault: vi.fn(), ...modifiers } as unknown as KeyboardEvent
+}
 
 describe('桌面终端连接', () => {
   beforeEach(() => {
@@ -181,6 +189,60 @@ describe('桌面终端连接', () => {
     await Promise.resolve()
     expect(terminal.output).toEqual(['screen', 'after snapshot'])
     expect(status).toMatchObject({ historyLost: false, writable: true })
+    session.dispose()
+  })
+
+  it.each([
+    ['win32', { ctrlKey: true }],
+    ['linux', { ctrlKey: true, shiftKey: true }],
+    ['darwin', { metaKey: true }],
+  ])('%s 的粘贴快捷键与工具栏使用系统剪贴板', async (platform, modifiers) => {
+    const readTerminalClipboard = vi.fn().mockResolvedValue('中文\r\n下一行')
+    vi.stubGlobal('window', { qn: { platform, readTerminalClipboard } })
+    mocked.request.mockResolvedValueOnce(replay(0, []))
+    const session = mountTerminalSession({} as HTMLElement, 'host', info, () => {}, () => {})
+    session.setVisible(true)
+    session.setReady(true)
+    await Promise.resolve()
+    const terminal = mocked.state.current!
+
+    await session.paste()
+    expect(terminal.onKey(pasteKey({ ...modifiers, isComposing: true }))).toBe(true)
+    const key = pasteKey(modifiers)
+    expect(terminal.onKey(key)).toBe(false)
+    expect(key.preventDefault).toHaveBeenCalledOnce()
+    await Promise.resolve()
+
+    expect(readTerminalClipboard).toHaveBeenCalledTimes(2)
+    expect(terminal.paste.mock.calls).toEqual([['中文\r\n下一行'], ['中文\r\n下一行']])
+    session.dispose()
+  })
+
+  it('切换标签或断线时丢弃未完成的粘贴', async () => {
+    const readTerminalClipboard = vi.fn<() => Promise<string>>()
+    let resolveClipboard: ((text: string) => void) | undefined
+    readTerminalClipboard.mockImplementation(() => new Promise((resolve) => { resolveClipboard = resolve }))
+    vi.stubGlobal('window', { qn: { readTerminalClipboard } })
+    mocked.request.mockResolvedValueOnce(replay(0, []))
+    const session = mountTerminalSession({} as HTMLElement, 'host', info, () => {}, () => {})
+    session.setVisible(true)
+    session.setReady(true)
+    await Promise.resolve()
+    const terminal = mocked.state.current!
+
+    const switched = session.paste()
+    session.setVisible(false)
+    session.setVisible(true)
+    resolveClipboard?.('旧标签')
+    await switched
+    const disconnected = session.paste()
+    session.setReady(false)
+    resolveClipboard?.('旧连接')
+    await disconnected
+    await session.paste()
+
+    expect(readTerminalClipboard).toHaveBeenCalledTimes(2)
+    expect(terminal.paste).not.toHaveBeenCalled()
     session.dispose()
   })
 })

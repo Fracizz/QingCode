@@ -16,8 +16,6 @@ export function skillsKey(targetId: string, agent: AgentKind, cwd: string | null
   return JSON.stringify([sessionKey(targetId, agent), cwd, directory])
 }
 
-const SCOPE_LABEL: Record<string, string> = { user: t('用户'), repo: t('项目'), system: t('系统'), admin: t('管理员') }
-
 export const useSkills = create<SkillsState>((set, get) => ({
   lists: {},
 
@@ -35,7 +33,7 @@ export const useSkills = create<SkillsState>((set, get) => ({
         kind: 'skill',
         name: skill.name,
         description: skill.interface?.shortDescription || skill.shortDescription || skill.description || '',
-        scope: SCOPE_LABEL[skill.scope] ?? skill.scope,
+        scope: skill.scope,
         path: skill.path,
       }))
       finish({ items, loading: false, error: null })

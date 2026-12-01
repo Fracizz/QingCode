@@ -110,13 +110,13 @@ describe('settingsStore', () => {
     expect(useSettings.getState().settings.defaultAgents).toEqual({ 'ssh-1': 'pi' })
   })
 
-  it('update 先乐观更新，成功后以服务端结果为准', async () => {
-    const promise = useSettings.getState().update({ general: { sendKey: 'ctrlEnter' } })
-    expect(useSettings.getState().settings.general.sendKey).toBe('ctrlEnter')
+  it.each(['ctrlEnter', 'ctrlEnterNewline'] as const)('切换发送快捷键到 %s 时先更新界面，再保存', async (sendKey) => {
+    const promise = useSettings.getState().update({ general: { sendKey } })
+    expect(useSettings.getState().settings.general.sendKey).toBe(sendKey)
     expect(useSettings.getState().saving).toBe(true)
     await promise
-    expect(useSettings.getState().settings.general.sendKey).toBe('ctrlEnter')
-    expect(stored.general.sendKey).toBe('ctrlEnter')
+    expect(useSettings.getState().settings.general.sendKey).toBe(sendKey)
+    expect(stored.general.sendKey).toBe(sendKey)
     expect(useSettings.getState().saving).toBe(false)
     expect(useSettings.getState().error).toBeNull()
   })

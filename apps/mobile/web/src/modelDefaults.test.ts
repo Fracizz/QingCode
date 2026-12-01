@@ -26,10 +26,13 @@ it('普通新会话沿用最近确认发送的模型和推理强度', async () =
   const prefs = (id: string | null) => modelPrefsOf(state(), 'local', 'codex', id)
   const actualRpc = gateway.rpc.bind(gateway)
   let rejectSend = false
+  let modelGate: Promise<void> | undefined
+  let releaseModels = () => {}
   const rpc = vi.spyOn(gateway, 'rpc').mockImplementation(async (...args) => {
     const [, method, value] = args
     const msg = (value as { msg?: { method: string } })?.msg
     if (rejectSend && method === 'codex.send' && msg?.method === 'turn/start') throw new Error('发送失败')
+    if (method === 'codex.send' && msg?.method === 'model/list' && modelGate) await modelGate
     return actualRpc(...args)
   })
 
@@ -65,11 +68,19 @@ it('普通新会话沿用最近确认发送的模型和推理强度', async () =
     rejectSend = false
 
     useApp.setState({ models: {} })
-    await expect(advance(state().newThread('codex'))).resolves.toBe(true)
+    modelGate = new Promise<void>((resolve) => { releaseModels = resolve })
+    const create = state().newThread('codex')
+    await vi.advanceTimersByTimeAsync(90)
     const id = state().selectedThreadId!
     expect(id).not.toBe('t-demo')
+    await expect(create).resolves.toBe(true)
+    expect(state().models['codex:local']?.loading).toBe(true)
     expect(prefs(id)).toMatchObject(queued)
-    await expect(advance(state().send('新对话'))).resolves.toBe(true)
+    const send = state().send('新对话')
+    await vi.advanceTimersByTimeAsync(90)
+    expect(state().sending).toBe(true)
+    releaseModels()
+    await expect(advance(send)).resolves.toBe(true)
     const sends = rpc.mock.calls.flatMap(([, method, value]) => {
       const msg = (value as { msg?: { method: string; params: unknown } })?.msg
       return method === 'codex.send' && msg?.method === 'turn/start' ? [msg.params] : []
@@ -81,6 +92,7 @@ it('普通新会话沿用最近确认发送的模型和推理强度', async () =
       { threadId: id, model: queued.model, effort: queued.effort },
     ])
   } finally {
+    releaseModels()
     controller.stop()
     vi.useRealTimers()
   }

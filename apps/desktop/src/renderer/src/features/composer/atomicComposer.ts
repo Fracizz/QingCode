@@ -98,6 +98,7 @@ function createComposer(area: HTMLTextAreaElement, host: HTMLElement, onSelectio
     state: EditorState.create({ doc: area.value, selection: { anchor: initial, head: area.selectionEnd }, extensions: [
       references, options.of([]), history(), EditorView.lineWrapping,
       EditorView.domEventHandlers({
+        copy: (event) => forward(event, new ClipboardEvent('copy', event)),
         paste: (event) => forward(event, new ClipboardEvent('paste', event)),
         cut: (event) => forward(event, new ClipboardEvent('cut', event)),
         drop: (event) => forward(event, new DragEvent('drop', event)),

@@ -5,8 +5,10 @@ import { act, createRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { rememberAccessMode } from '../features/access/accessModel'
-import type { Attachment } from '../lib/attachments'
+import * as fsSearch from '../features/explorer/useFsSearch'
 import { useRunningSend } from '../features/settings/runningSend'
+import { useSettings } from '../features/settings/settingsStore'
+import type { Attachment } from '../lib/attachments'
 import { useCodex } from '../store/codex'
 import { Composer } from './Composer'
 import { TooltipProvider } from './primitives'
@@ -52,6 +54,118 @@ it('输入框只给已识别的技能添加行内样式，编辑和发送继续�
     host.remove()
     if (rangeRects) Object.defineProperty(Range.prototype, 'getClientRects', rangeRects)
     else Reflect.deleteProperty(Range.prototype, 'getClientRects')
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each([
+  { agent: 'codex', compact: false, sendKey: 'enter' },
+  { agent: 'claude', compact: true, sendKey: 'ctrlEnter' },
+  { agent: 'pi', compact: true, sendKey: 'ctrlEnterNewline' },
+  { agent: 'codex', compact: false, sendKey: 'ctrlEnterNewline' },
+] as const)('$agent（$sendKey）的文件候选展开时仍可换行，发送时保留多行草稿', async ({ agent, compact, sendKey }) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const rangeRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+  Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [] })
+  const initial = useCodex.getState()
+  const { settings } = useSettings.getState()
+  useCodex.setState({ currentTargetId: 'local', currentCwd: '/project' })
+  useSettings.setState({ settings: { ...settings, general: { ...settings.general, sendKey } } })
+  const search = vi.spyOn(fsSearch, 'useFsSearch').mockReturnValue({
+    matches: [{ path: '/project/note.txt' }], done: true, truncated: false, error: null, searching: false,
+  })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const boundary = createRef<HTMLDivElement>()
+  const onSend = vi.fn()
+  const first = '检查 @note'
+  function Harness() {
+    const [value, onChange] = useState(first)
+    return <Composer agent={agent} compact={compact} suggestionBoundaryRef={boundary} value={value} onChange={onChange}
+      onSend={onSend} onInterrupt={vi.fn()} running sending={false} error={null} onClearError={vi.fn()} />
+  }
+  try {
+    await act(() => root.render(<TooltipProvider><Harness /></TooltipProvider>))
+    const area = host.querySelector('textarea')!
+    const content = host.querySelector<HTMLElement>('.cm-content')!
+    const view = EditorView.findFromDOM(content)!
+    const enter = (options: KeyboardEventInit = {}) => act(() => {
+      content.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...options }))
+    })
+    await act(() => area.setSelectionRange(first.length, first.length))
+    expect(host.querySelector('[role="option"]')?.textContent).toContain('note.txt')
+
+    if (sendKey === 'ctrlEnterNewline') {
+      await enter({ ctrlKey: true, isComposing: true })
+      expect(area.value).toBe(first)
+      await enter({ ctrlKey: true })
+      expect(area.value).toBe(`${first}\n`)
+      await act(() => { undo(view) })
+      expect(area.value).toBe(first)
+      await enter({ metaKey: true })
+    } else {
+      await enter({ shiftKey: true })
+    }
+    expect(area.value).toBe(`${first}\n`)
+    expect(host.querySelector('[role="option"]')).toBeNull()
+    if (sendKey === 'ctrlEnter') {
+      await enter()
+      expect(area.value).toBe(`${first}\n\n`)
+    }
+    const draft = `${area.value}然后继续`
+    await act(() => view.dispatch(view.state.replaceSelection('然后继续')))
+    expect(onSend).not.toHaveBeenCalled()
+    await enter({ ctrlKey: sendKey === 'ctrlEnter' })
+    expect(onSend).toHaveBeenCalledExactlyOnceWith(draft, 'queue')
+    if (sendKey === 'ctrlEnterNewline') {
+      await enter({ ctrlKey: true, shiftKey: true })
+      expect(onSend).toHaveBeenLastCalledWith(draft, 'steer')
+    }
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    search.mockRestore()
+    useCodex.setState(initial, true)
+    useSettings.setState({ settings })
+    if (rangeRects) Object.defineProperty(Range.prototype, 'getClientRects', rangeRects)
+    else Reflect.deleteProperty(Range.prototype, 'getClientRects')
+    vi.unstubAllGlobals()
+  }
+})
+
+it('启用 Ctrl+Enter 换行后，编辑排队消息时用 Ctrl+Shift+Enter 保存', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const { settings } = useSettings.getState()
+  useSettings.setState({ settings: { ...settings, general: { ...settings.general, sendKey: 'ctrlEnterNewline' } } })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const boundary = createRef<HTMLDivElement>()
+  const save = vi.fn()
+  const onSend = vi.fn()
+  function Harness() {
+    const [value, onChange] = useState('第一行待替换第二行')
+    return <Composer agent="codex" suggestionBoundaryRef={boundary} value={value} onChange={onChange}
+      queuedEdit={{ id: 1, canSave: true, save, cancel: vi.fn() }} onSend={onSend}
+      onInterrupt={vi.fn()} running sending={false} error={null} onClearError={vi.fn()} />
+  }
+  try {
+    await act(() => root.render(<TooltipProvider><Harness /></TooltipProvider>))
+    const area = host.querySelector('textarea')!
+    const enter = (shiftKey = false) => act(() => {
+      area.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, shiftKey, bubbles: true, cancelable: true }))
+    })
+    area.setSelectionRange(3, 6)
+    await enter()
+    expect(area.value).toBe('第一行\n第二行')
+    expect(area.selectionStart).toBe(4)
+    expect(save).not.toHaveBeenCalled()
+    await enter(true)
+    expect(save).toHaveBeenCalledOnce()
+    expect(onSend).not.toHaveBeenCalled()
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useSettings.setState({ settings })
     vi.unstubAllGlobals()
   }
 })
@@ -196,7 +310,10 @@ it('原生命令写进输入框、打开菜单时刷新；计划模式常驻标�
         onChange={(next) => { onChange(next); setValue(next) }}
         onSend={vi.fn()} onInterrupt={() => {}} running={false} sending={false} error={null} onClearError={() => {}}
         slash={{
-          items: [{ id: 'native:review', kind: 'native', name: 'review', description: '评审', argumentHint: '<文件>' }],
+          items: [
+            { id: 'native:review', kind: 'native', name: 'review', description: '评审', argumentHint: '<文件>' },
+            { id: 'skill:review-project', kind: 'skill', name: 'review-project', description: '评审项目', scope: 'repo' },
+          ],
           skills: [], knownSkills: [], onSkillsChange: vi.fn(), onCommand, onOpen,
         }} />
     )
@@ -217,8 +334,10 @@ it('原生命令写进输入框、打开菜单时刷新；计划模式常驻标�
       area.dispatchEvent(new Event('input', { bubbles: true }))
     })
     expect(onOpen).toHaveBeenCalledOnce()
-    const option = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]'))
-      .find((node) => node.textContent?.includes('/review'))!
+    const options = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]'))
+    const skill = options.find((node) => node.textContent?.includes('/review-project'))
+    expect(skill?.lastElementChild?.textContent).toBe('项目')
+    const option = options.find((node) => node.textContent?.includes('<文件>'))!
     expect(option.textContent).toContain('<文件>')
     await act(() => option.click())
     expect(onChange).toHaveBeenLastCalledWith('/review ')

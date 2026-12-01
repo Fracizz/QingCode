@@ -1,4 +1,4 @@
-import { t } from '@qn/codex-client'
+import { skillBadgeLabel, t } from '@qn/codex-client'
 import { Suggestions } from '../features/composer/Suggestions'
 import type { SlashItem } from '../lib/attachments'
 import { cn } from '../lib/cn'
@@ -26,7 +26,7 @@ export function SlashMenu({
         </EmptyState>
       )}
       {items.map((item, index) => {
-        const description = item.reason ?? (item.description || item.scope)
+        const description = item.reason ?? (item.description || (item.kind === 'native' ? item.scope : undefined))
         return (
           <ListOption
             key={item.id}
@@ -41,7 +41,7 @@ export function SlashMenu({
             <span className="min-w-0 flex-1">
               <span className={cn(
                 'block wrap-anywhere text-ui leading-5 text-qn-text',
-                item.kind === 'skill' && 'font-mono font-semibold',
+                item.kind === 'skill' && 'font-mono',
               )}>
                 /{item.name}
                 {item.argumentHint && <span className="ml-1.5 text-ui-sm text-qn-muted">{item.argumentHint}</span>}
@@ -54,7 +54,7 @@ export function SlashMenu({
             </span>
             {item.kind !== 'native' && (
               <span className="shrink-0 rounded-full bg-qn-text/10 px-2 text-ui-xs leading-5 whitespace-nowrap text-qn-text/85">
-                {item.kind === 'skill' ? t('技能') : t('内置命令')}
+                {item.kind === 'skill' ? skillBadgeLabel(item.scope) : t('Agent内置')}
               </span>
             )}
           </ListOption>

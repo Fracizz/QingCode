@@ -150,7 +150,7 @@ describe('界面元数据与合规文案', () => {
   })
 
   it('表单选项覆盖所有枚举值，主题默认深色并提供灰色、浅色', () => {
-    expect(SEND_KEY_OPTIONS.map((item) => item.value)).toEqual(['enter', 'ctrlEnter'])
+    expect(SEND_KEY_OPTIONS.map((item) => item.value)).toEqual(['enter', 'ctrlEnter', 'ctrlEnterNewline'])
     expect(DENSITY_OPTIONS.map((item) => item.value)).toEqual(['comfortable', 'compact'])
     expect(DEFAULT_AGENT_OPTIONS.map((item) => item.value)).toEqual(['auto', 'codex', 'claude', 'pi'])
     expect(THEME_OPTIONS.map((item) => [item.value, item.label])).toEqual([

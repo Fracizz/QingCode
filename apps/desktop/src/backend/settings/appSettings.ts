@@ -6,12 +6,11 @@ import type {
   AppSettingsPatch,
   SettingsAgentKind,
   SettingsDensity,
-  SettingsSendKey,
   SettingsTheme,
 } from '../../shared/backendApi'
 import { DEFAULT_FONT_SIZES, FONT_SIZES_VERSION, resolveFontSizes, sanitizeFontSizes } from '../../shared/fontSizes'
 import { DEFAULT_FONT_FAMILIES, sanitizeFontFamilies } from '../../shared/fontFamilies'
-import { DEFAULT_SESSION_PREVIEW_COUNT, isAutoArchiveDays, isSessionPreviewCount } from '../../shared/backendApi'
+import { DEFAULT_SESSION_PREVIEW_COUNT, isAutoArchiveDays, isSessionPreviewCount, isSettingsSendKey } from '../../shared/backendApi'
 import { readDefaultAgents, sanitizeDefaultAgentsPatch } from '../../shared/defaultAgents'
 
 // 设置的纯逻辑：默认值、白名单校验、深合并。IO 在 settingsStore.ts，两边共用同一份形状。
@@ -26,9 +25,7 @@ const MAX_PATH_LENGTH = 1024
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
-export function isSettingsSendKey(value: unknown): value is SettingsSendKey {
-  return value === 'enter' || value === 'ctrlEnter'
-}
+export { isSettingsSendKey }
 
 export function isSettingsDensity(value: unknown): value is SettingsDensity {
   return value === 'comfortable' || value === 'compact'

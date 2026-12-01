@@ -99,7 +99,7 @@ Download a release whose tag starts with `next-v` from [GitHub Releases](https:/
 - Install the official `codex`, `claude`, or `pi` program on the target machine. Sign in or configure a provider in the official program.
 - Mobile: Android 8.0 or later, with network access to the running computer over LAN, Tailscale, or port forwarding.
 
-On desktop, click the question mark next to Settings at the bottom of the left sidebar to read the guide offline. The same instructions, shortcuts, and FAQs are available in the [User guide](./HELP.md).
+On desktop, click the question mark at the bottom of the left sidebar to open the [online user guide](./HELP.md), [report a bug](https://github.com/Fracizz/QingCode/issues/new), or [visit the GitHub repository](https://github.com/Fracizz/QingCode) in your default browser.
 
 ## Migrating from the old version
 

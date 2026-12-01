@@ -1,9 +1,9 @@
-import { listSkills, t, type CodexRpcLike } from '@qn/codex-client'
+import { listSkills, type CodexRpcLike } from '@qn/codex-client'
 import { create } from 'zustand'
 import { sessionKey } from './agents'
 import type { AgentKind } from './types'
 
-export type SkillItem = { name: string; description: string; scope: string; path: string }
+export type SkillItem = { name: string; description: string; scope?: string; path: string }
 type SkillList = { items: SkillItem[]; loading: boolean }
 
 type SkillsState = {
@@ -15,8 +15,6 @@ type SkillsState = {
 export function skillsKey(targetId: string, agent: AgentKind, cwd: string | null): string {
   return JSON.stringify([sessionKey(targetId, agent), cwd])
 }
-
-const SCOPE_LABEL: Record<string, string> = { user: t('用户'), repo: t('项目'), system: t('系统'), admin: t('管理员') }
 
 /** 与电脑版同一份 skills/list：Codex 原生支持，Claude 由桥列出，pi 由桥向运行中的会话进程查询。 */
 export const useSkills = create<SkillsState>((set, get) => ({
@@ -34,7 +32,7 @@ export const useSkills = create<SkillsState>((set, get) => ({
       finish(skills.map((skill) => ({
         name: skill.name,
         description: skill.interface?.shortDescription || skill.shortDescription || skill.description || '',
-        scope: SCOPE_LABEL[skill.scope] ?? skill.scope,
+        scope: skill.scope,
         path: skill.path,
       })))
     } catch {

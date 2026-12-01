@@ -225,7 +225,12 @@ export const useTargets = create<TargetsState>((set, get) => ({
   forceUpdate: async (id) => {
     try {
       const { version, updated } = await call('target.forceUpdate', { id })
-      set({ notice: updated ? t('Server 已更新至 {version}', { version }) : t('Server 已是当前版本 {version}', { version }) })
+      // 构建哈希用于后台确认替换；桌面提示采用与安装包一致的发行版本格式。
+      const releaseVersion = `v${version.split('+', 1)[0]}`
+      const notice = updated
+        ? t('Server 已更新至 {version}', { version: releaseVersion })
+        : t('Server 已是当前版本 {version}', { version: releaseVersion })
+      set({ notice })
     } catch (err) {
       set({ notice: friendlyError(err, t('强制更新 Server 失败')) })
     }

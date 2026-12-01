@@ -32,6 +32,16 @@ export const chatCommands = [
 export type ChatCommand = (typeof chatCommands)[number]
 export type ChatCommandId = ChatCommand['id']
 
+export function skillBadgeLabel(scope?: string): string {
+  switch (scope) {
+    case 'user': return t('用户')
+    case 'repo': return t('项目')
+    case 'system':
+    case 'admin': return t('全局')
+    default: return t('技能')
+  }
+}
+
 export function chatCommandsForAgent(agent: AgentKind): readonly ChatCommand[] {
   const capabilities = AGENT_CAPABILITIES[agent]
   // 有原生命令列表的 Agent 可以自行提供 /plan，例如 pi 的扩展。

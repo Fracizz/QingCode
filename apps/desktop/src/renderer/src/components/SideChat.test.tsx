@@ -5,8 +5,11 @@ import { expect, it, vi } from 'vitest'
 import { CodexRpc } from '@qn/codex-client'
 import { sessionKey } from '../lib/agents'
 import { BackendCodexTransport } from '../lib/codexTransport'
+import { threadKey } from '../lib/threads'
 import { pendingSendKey, useCodex } from '../store/codex'
+import { useThreadPrefs } from '../store/threadPrefs'
 import { TooltipProvider } from './primitives'
+import { ThreadRow } from './shell/ThreadRow'
 import { SideChat } from './SideChat'
 
 it.each([
@@ -76,6 +79,7 @@ it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程�
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const initial = useCodex.getState()
   const chat = { targetId: 'local', agent, threadId: 'branch' } as const
+  const initialPrefs = useThreadPrefs.getState().byTarget
   const key = sessionKey(chat.targetId, chat.agent)
   const transport = new BackendCodexTransport(chat.targetId, chat.agent)
   const rpc = new CodexRpc(transport)
@@ -84,7 +88,7 @@ it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程�
     sessions: { [key]: {
       key, targetId: chat.targetId, agent: chat.agent, rpc, transport,
       state: { threads: { branch: {
-        id: 'branch', status: 'idle', activeTurnId: null, pendingApprovals: [],
+        id: 'branch', status: 'idle', activity: 'completed', activeTurnId: null, pendingApprovals: [],
         turns: [{ id: 'turn', itemIds: ['command', 'reply'], outcome: 'completed', startedAtMs: null, durationMs: null }],
         items: [
           { kind: 'command', id: 'command', command: 'node --version', output: 'v22', status: 'completed' },
@@ -99,12 +103,18 @@ it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程�
     pendingSends: { [pendingSendKey(chat)]: [{ id: 1, text: '排队消息', overrides: {}, input: [] }] },
   })
   useCodex.getState().openSideChat()
+  useThreadPrefs.getState().setUnread(chat.targetId, threadKey(agent, chat.threadId), true)
   const [sideKey, side] = Object.entries(useCodex.getState().sideChats)[0]!
   useCodex.setState({ sideChats: { [sideKey]: { ...side, threadId: chat.threadId, forked: true } } })
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   try {
-    await act(() => root.render(<TooltipProvider><SideChat /></TooltipProvider>))
+    await act(() => root.render(<TooltipProvider>
+      <ThreadRow thread={{ id: chat.threadId, agent, title: '分支会话', preview: '', cwd: '/work', updatedAt: 0 }}
+        targetId={chat.targetId} current={false} onActivate={() => {}} />
+      <SideChat />
+    </TooltipProvider>))
+    expect(host.querySelector('[role="img"][aria-label="有新结果"]')).not.toBeNull()
     expect(host.querySelector('button[aria-label="MCP 服务状态"]')).toBeNull()
     expect(host.querySelector('summary')?.textContent).toBe('工作过程')
     expect(host.textContent).not.toContain('node --version')
@@ -118,10 +128,16 @@ it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程�
     await act(() => confirm.click())
     expect(useCodex.getState().sideChats[sideKey]).toBeUndefined()
     expect(useCodex.getState().sessions[key]?.state.threads.branch).toBeDefined()
+    expect(host.querySelector('button[aria-label="关闭分支对话"]')).toBeNull()
+    expect(host.querySelector('[role="img"][aria-label="有新结果"]')).toBeNull()
+    const branch = [...host.querySelectorAll('button')].find((button) => button.textContent === '分支会话')!
+    await act(() => branch.focus())
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('空闲')
   } finally {
     await act(() => root.unmount())
     host.remove()
     useCodex.setState(initial, true)
+    useThreadPrefs.setState({ byTarget: initialPrefs })
     rpc.dispose()
     transport.dispose()
     vi.unstubAllGlobals()

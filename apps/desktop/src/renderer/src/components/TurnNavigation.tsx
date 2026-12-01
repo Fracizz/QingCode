@@ -199,7 +199,7 @@ export function TurnNavigation({
               aria-label={t('跳转到第 {index} 轮，{prompt}', { index: position + 1, prompt: excerpt(prompt, 64) })}
               aria-current={id === currentId ? 'location' : undefined}
               tabIndex={id === tabId ? 0 : -1}
-              className="group/turn grid h-(--qn-turn-row-height) w-5 shrink-0 place-items-center rounded-md hover:bg-qn-hover focus-visible:outline-offset-[-2px]"
+              className="group/turn grid h-(--qn-turn-row-height) w-5 shrink-0 place-items-center rounded-md focus-visible:outline-offset-[-2px]"
               onClick={() => onJump(id, index)}
               onFocus={() => setFocusedId(id)}
               onKeyDown={(event) => moveFocus(event, position)}

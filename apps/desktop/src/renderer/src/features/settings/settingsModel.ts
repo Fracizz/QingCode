@@ -11,7 +11,7 @@ import type {
 } from '../../../../shared/backendApi'
 import { DEFAULT_FONT_SIZES, FONT_SIZES_VERSION, resolveFontSizes, sanitizeFontSizes, type FontSizeKey } from '../../../../shared/fontSizes'
 import { DEFAULT_FONT_FAMILIES, sanitizeFontFamilies, type FontFamilyKey } from '../../../../shared/fontFamilies'
-import { DEFAULT_SESSION_PREVIEW_COUNT, isAutoArchiveDays, isSessionPreviewCount } from '../../../../shared/backendApi'
+import { DEFAULT_SESSION_PREVIEW_COUNT, isAutoArchiveDays, isSessionPreviewCount, isSettingsSendKey } from '../../../../shared/backendApi'
 import { readDefaultAgents, sanitizeDefaultAgentsPatch } from '../../../../shared/defaultAgents'
 
 // 设置的纯逻辑：默认值/白名单/深合并与后端 settings/appSettings.ts 同形（两层各自独立，避免 renderer 打包 Node IO）。
@@ -25,10 +25,6 @@ const MAX_PATH_LENGTH = 1024
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
-
-export function isSettingsSendKey(value: unknown): value is SettingsSendKey {
-  return value === 'enter' || value === 'ctrlEnter'
-}
 
 export function isSettingsDensity(value: unknown): value is SettingsDensity {
   return value === 'comfortable' || value === 'compact'
@@ -292,7 +288,14 @@ export const AGENT_INSTALL_SOURCE_OPTIONS: ReadonlyArray<{ value: AgentInstallSo
 export const SEND_KEY_OPTIONS: ReadonlyArray<{ value: SettingsSendKey; label: string }> = [
   { value: 'enter', label: t('Enter 发送（Shift+Enter 换行）') },
   { value: 'ctrlEnter', label: t('Ctrl+Enter 发送（Enter 换行）') },
+  { value: 'ctrlEnterNewline', label: t('Enter 发送（Ctrl+Enter 换行）') },
 ]
+
+export const SEND_KEY_BINDINGS = {
+  enter: { send: 'Enter', newline: 'Shift+Enter', alternate: 'Ctrl+Enter' },
+  ctrlEnter: { send: 'Ctrl+Enter', newline: 'Enter', alternate: 'Ctrl+Shift+Enter' },
+  ctrlEnterNewline: { send: 'Enter', newline: 'Ctrl+Enter', alternate: 'Ctrl+Shift+Enter' },
+} satisfies Record<SettingsSendKey, { send: string; newline: string; alternate: string }>
 
 export const DENSITY_OPTIONS: ReadonlyArray<{ value: SettingsDensity; label: string }> = [
   { value: 'comfortable', label: t('舒适') },
@@ -367,7 +370,7 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     id: 'sendKey',
     section: 'general',
     title: t('发送快捷键'),
-    keywords: ['enter', 'ctrl+enter', 'shift+enter', '发送', '快捷键', 'send', 'key', '发送快捷键', 'send shortcut'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+    keywords: ['enter', 'ctrl+enter', 'shift+enter', '发送', '换行', '快捷键', 'send', 'new line', 'key', '发送快捷键', 'send shortcut'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
   {
     id: 'runningSend',

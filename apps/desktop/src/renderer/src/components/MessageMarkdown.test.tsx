@@ -2,7 +2,9 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { subscribeOpen } from '../features/workspace/openers'
 import { serverCall } from '../features/workspace/serverCall'
+import * as clipboard from '../lib/clipboard'
 import { ReplyMarkdown } from './MessageMarkdown'
 import { useMessageFileContext } from './useMessageFileContext'
 
@@ -31,8 +33,61 @@ beforeEach(() => {
 afterEach(async () => {
   await act(() => root.unmount())
   host.remove()
+  vi.restoreAllMocks()
   vi.resetAllMocks()
   vi.unstubAllGlobals()
+})
+
+it('回复链接的右键菜单可打开网页、复制原地址和复制目标机路径', async () => {
+  const url = 'https://example.com/docs?q=one%20two#start'
+  const openExternalLink = vi.fn(async () => true)
+  vi.stubGlobal('qn', { openExternalLink, requestPort: vi.fn() })
+  const copy = vi.spyOn(clipboard, 'copyText').mockResolvedValue(true)
+  const openFile = vi.fn()
+  const unsubscribe = subscribeOpen(openFile)
+  const rightClick = (element: Element) => act(() => {
+    element.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }))
+  })
+  const labels = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].map((item) => item.textContent)
+  const select = (label: string) => act(() => {
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === label)!
+    item.click()
+  })
+  try {
+    await act(() => root.render(<ReplyMarkdown streaming={false}
+      text={`[文档](${url}) · [文件](./src/a.ts#L42C3) · \`src/b.ts:10\``} />))
+    const [web, file] = host.querySelectorAll<HTMLAnchorElement>('a')
+    await rightClick(web!)
+    expect(labels()).toEqual(['在默认浏览器中打开', '复制链接地址', '复制链接文字'])
+    await select('在默认浏览器中打开')
+    expect(openExternalLink).toHaveBeenCalledExactlyOnceWith(url)
+    await act(() => web!.click())
+    expect(openExternalLink).toHaveBeenCalledTimes(2)
+    await rightClick(web!)
+    await select('复制链接地址')
+    expect(copy).toHaveBeenLastCalledWith(url)
+    await rightClick(web!)
+    await select('复制链接文字')
+    expect(copy).toHaveBeenLastCalledWith('文档')
+
+    await rightClick(file!)
+    expect(labels()).toEqual(['打开文件', '复制路径', '复制引用'])
+    await select('复制路径')
+    expect(copy).toHaveBeenLastCalledWith('/workspace/src/a.ts')
+    await rightClick(file!)
+    await select('复制引用')
+    expect(copy).toHaveBeenLastCalledWith('./src/a.ts#L42C3')
+    await rightClick(file!)
+    await select('打开文件')
+    expect(openFile).toHaveBeenCalledExactlyOnceWith({
+      kind: 'file', targetId: 'ssh-target', path: '/workspace/src/a.ts', line: 42, column: 3,
+    })
+    await rightClick(host.querySelector('code button')!)
+    await select('复制路径')
+    expect(copy).toHaveBeenLastCalledWith('/workspace/src/b.ts')
+  } finally {
+    unsubscribe()
+  }
 })
 
 it('在回复完成后从会话目标读取沙箱图片并接入预览', async () => {

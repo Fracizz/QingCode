@@ -1,9 +1,9 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Archive, ArrowUpDown, Bell, ChevronsDownUp, ChevronsUpDown, CircleQuestionMark, Clock, Ellipsis, FolderCog, Funnel, List, ListTree, Network, Plus, Search, Settings, Smartphone, SquarePen, Upload } from 'lucide-react'
+import { Archive, ArrowUpDown, Bell, ChevronsDownUp, ChevronsUpDown, Clock, Ellipsis, FolderCog, Funnel, List, ListTree, Network, Plus, Search, Settings, Smartphone, SquarePen, Upload } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import { isActiveThread, t, threadDisplayStatus } from '@qn/codex-client'
 import type { Project } from '../../../../shared/backendApi'
-import { HelpDialog } from '../../features/help/HelpDialog'
+import { HelpMenu } from '../../features/help/HelpMenu'
 import { Segmented } from '../../features/settings/fields'
 import { checkForAppUpdates } from '../../features/updates/AppUpdateDialog'
 import { sessionKey } from '../../lib/agents'
@@ -191,8 +191,6 @@ export function Sidebar({
   const startDraft = useCodex((s) => s.startDraft)
   const isDraft = useCodex((s) => s.currentThreadId === null)
   const [version, setVersion] = useState('')
-  const [helpOpen, setHelpOpen] = useState(false)
-  const helpButton = useRef<HTMLButtonElement>(null)
   const [archiveOpen, setArchiveOpen] = useState(false)
   const [managerOpen, setManagerOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
@@ -517,9 +515,7 @@ export function Sidebar({
           <IconButton label={t('设置')} size="sm" onClick={onSettings}>
             <Settings size={14} aria-hidden />
           </IconButton>
-          <IconButton ref={helpButton} label={t('帮助文档')} size="sm" aria-haspopup="dialog" onClick={() => setHelpOpen(true)}>
-            <CircleQuestionMark size={14} aria-hidden />
-          </IconButton>
+          <HelpMenu />
         </div>
         {version && (canCheckUpdates ? (
           <Tip label={checkUpdateLabel} align="end">
@@ -537,8 +533,6 @@ export function Sidebar({
           <span className={`${versionClass} text-qn-dim`} data-qn-tip={versionLabel}>{versionLabel}</span>
         ))}
       </div>
-      {helpOpen && <HelpDialog trigger={helpButton} onClose={() => setHelpOpen(false)} />}
-
       <ResizeHandle
         orientation="vertical"
         className="absolute inset-y-0 -right-1"

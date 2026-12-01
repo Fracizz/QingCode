@@ -6,6 +6,7 @@ import { attachmentReferenceText, attachmentTextPattern, editUserMessage, embedd
 import { RevisionEditor } from '../features/composer/RevisionEditor'
 import { isAbsolutePath, joinPath } from '../features/files/fileLinks'
 import type { LinkContext } from '../features/files'
+import { LinkMenu } from '../features/files/LinkMenu'
 import { openFile } from '../features/workspace/openers'
 import { basename, imagePlaceholder, splitUserText, type SkillRef } from '../lib/attachments'
 import { copyText } from '../lib/clipboard'
@@ -13,6 +14,7 @@ import { cn } from '../lib/cn'
 import { ImagePreviewGroup } from './ImagePreview'
 import { LoadingIcon } from './LoadingIcon'
 import { MessageImage } from './MessageImage'
+import { Tip } from './primitives'
 import { useMessageFileContext } from './useMessageFileContext'
 import { IconButton } from './ui'
 
@@ -49,26 +51,27 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
     if (!context) return undefined
     const resolved = isAbsolutePath(path) ? path : context.cwd && path.trim() && !/^[\w+.-]+:/.test(path)
       ? joinPath(context.cwd, path) : null
-    return resolved ? () => openFile({ targetId: context.targetId, path: resolved }) : undefined
+    return resolved ? { kind: 'file' as const, path: resolved, open: () => openFile({ targetId: context.targetId, path: resolved }) } : undefined
   }
   const pathAttachments = [
     ...named.map((entry) => ({ ...entry, Icon: ImageIcon })),
     ...files.map((entry) => ({ ...entry, Icon: FileText })),
-  ].map((entry) => ({ ...entry, open: fileAction(entry.path) }))
-  const attachmentLinks = new Map<string, { name: string; Icon: typeof ImageIcon; open?: () => void; preview?: boolean }>()
-  for (const { name, Icon, open } of pathAttachments) {
+  ].map((entry) => ({ ...entry, file: fileAction(entry.path) }))
+  const attachmentLinks = new Map<string, { name: string; Icon: typeof ImageIcon; file?: ReturnType<typeof fileAction>; preview?: () => void }>()
+  for (const { name, Icon, file } of pathAttachments) {
     const token = attachmentReferenceText(name)
-    if (!attachmentLinks.has(token)) attachmentLinks.set(token, { name, Icon, open })
+    if (!attachmentLinks.has(token)) attachmentLinks.set(token, { name, Icon, file })
   }
   visible.forEach(({ name }, index) => {
-    attachmentLinks.set(attachmentReferenceText(name), { name, Icon: ImageIcon, preview: true,
-      open: () => imagePreviewTriggers.current.get(index)?.click() })
+    attachmentLinks.set(attachmentReferenceText(name), { name, Icon: ImageIcon,
+      preview: () => imagePreviewTriggers.current.get(index)?.click() })
   })
   const parts = sentMessageParts(parsed.text, skills, item.answeredQuestions)
   const revision = edit === null ? null : editUserMessage(item, edit)
   const hasText = Boolean(revision?.text.trim())
   const canSave = Boolean(onEdit && revision && (hasText || revision.attachments.length))
   const timestamp = formatSentTime(item.sentAt)
+  const pendingSteerLabel = item.pendingSteer ? t('等待读取引导…') : undefined
 
   const attachmentPattern = attachmentTextPattern(attachmentLinks.keys())
   const skillTokens = skills.map((name) => ({ name }))
@@ -77,11 +80,13 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
       const name = text.slice(1)
       // 历史里有结构化技能时使用发送时的路径；旧记录可按名称匹配当前项目的列表。
       const skill = skillInputs?.find((entry) => entry.name === name) ?? availableSkills?.find((entry) => entry.name === name)
-      const open = skill?.path ? fileAction(skill.path) : undefined
-      return open ? (
-        <button key={index} type="button" data-qn-tip={skill?.path} aria-label={`${t('查看技能')} ${name}`}
-          className="qn-user-skill hover:underline focus-visible:outline-2 focus-visible:outline-qn-outline-hover"
-          onClick={open}>{text}</button>
+      const file = skill?.path ? fileAction(skill.path) : undefined
+      return file ? (
+        <LinkMenu key={index} link={file}>
+          <button type="button" data-qn-tip={skill?.path} aria-label={`${t('查看技能')} ${name}`}
+            className="qn-user-skill hover:underline focus-visible:outline-2 focus-visible:outline-qn-outline-hover"
+            onClick={file.open}>{text}</button>
+        </LinkMenu>
       ) : <code key={index} className="qn-user-skill">{text}</code>
     }
     const link = kind === 'attachment' ? attachmentLinks.get(text) : undefined
@@ -89,11 +94,14 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
       const displayName = imagePlaceholder(link.name).slice(1, -1)
       const tooltip = displayName === text.slice(1, -1) ? undefined : link.name
       const label = <><link.Icon className="qn-reference-icon" aria-hidden />{displayName}</>
-      return link.open ? (
+      const open = link.file?.open ?? link.preview
+      if (!open) return <span key={index} className="qn-user-attachment" data-qn-tip={tooltip}>{label}</span>
+      const button = (
         <button key={index} type="button" className="qn-user-attachment" data-qn-tip={tooltip}
           aria-label={link.preview ? t('预览 {name}', { name: link.name }) : `${t('打开附件')} ${link.name}`}
-          aria-haspopup={link.preview ? 'dialog' : undefined} onClick={link.open}>{label}</button>
-      ) : <span key={index} className="qn-user-attachment" data-qn-tip={tooltip}>{label}</span>
+          aria-haspopup={link.preview ? 'dialog' : undefined} onClick={open}>{label}</button>
+      )
+      return link.file ? <LinkMenu key={index} link={link.file}>{button}</LinkMenu> : button
     }
     return inlineCode
       ? splitSentInlineCode(text).map((part, position) => part.code ? <code key={position} className="qn-inline-code">{part.text}</code> : part.text)
@@ -116,9 +124,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
 
   return (
     <div className="flex flex-col items-end gap-1.5">
-      {item.pendingSteer ? <span role="status" className="flex items-center gap-1.5 text-ui-sm text-qn-muted">
-        <LoadingIcon />{t('等待读取引导…')}
-      </span> : item.steering && <span className="text-ui-sm text-qn-muted">
+      {!item.pendingSteer && item.steering && <span className="text-ui-sm text-qn-muted">
         {item.steering === 'nextTurn' ? t('引导 · 下一轮') : t('引导 · 当前轮')}
       </span>}
       {visible.length > 0 && (
@@ -136,14 +142,16 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
       )}
       {pathAttachments.length > 0 && (
         <div className="flex max-w-[80%] flex-wrap justify-end gap-1.5">
-          {pathAttachments.map(({ path, Icon, name, open }) => {
+          {pathAttachments.map(({ path, Icon, name, file }) => {
             const label = <><Icon size={12} className="shrink-0" aria-hidden /> <span className="truncate">{imagePlaceholder(name).slice(1, -1)}</span></>
             const className = 'inline-flex h-6 max-w-full items-center gap-1 rounded-md bg-qn-fg/[0.06] px-2 text-ui-sm text-qn-text'
             const key = `${Icon === ImageIcon ? 'i' : 'f'}-${path}`
-            return open ? (
-              <button key={key} type="button" data-qn-tip={`${name}\n${path}`} aria-label={`${t('打开附件')} ${name}`}
-                className={cn(className, 'hover:bg-qn-hover focus-visible:outline-2 focus-visible:outline-qn-outline-hover')}
-                onClick={open}>{label}</button>
+            return file ? (
+              <LinkMenu key={key} link={file}>
+                <button type="button" data-qn-tip={`${name}\n${path}`} aria-label={`${t('打开附件')} ${name}`}
+                  className={cn(className, 'hover:bg-qn-hover focus-visible:outline-2 focus-visible:outline-qn-outline-hover')}
+                  onClick={file.open}>{label}</button>
+              </LinkMenu>
             ) : <span key={key} data-qn-tip={path} className={className}>{label}</span>
           })}
         </div>
@@ -211,8 +219,16 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
           {item.sendError === 'unconfirmed' ? t('消息送达未确认') : t('发送失败')}
         </span>
       )}
-      {edit === null && (timestamp || parsed.text.trim() || onEdit || onRewind || continueAction) && (
+      {edit === null && (pendingSteerLabel || timestamp || parsed.text.trim() || onEdit || onRewind || continueAction) && (
         <div className="flex h-6 items-center gap-1 text-ui-sm text-qn-muted">
+          {pendingSteerLabel && (
+            <Tip label={pendingSteerLabel}>
+              <span role="status" tabIndex={0} className="inline-flex size-6 shrink-0 items-center justify-center rounded-md focus-visible:outline-2 focus-visible:outline-qn-outline-hover">
+                <LoadingIcon size={14} />
+                <span className="sr-only">{pendingSteerLabel}</span>
+              </span>
+            </Tip>
+          )}
           {timestamp && (
             <time className="mr-1 tabular-nums" dateTime={timestamp.dateTime}>{timestamp.label}</time>
           )}

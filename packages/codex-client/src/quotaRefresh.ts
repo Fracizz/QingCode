@@ -39,8 +39,10 @@ export async function requestClaudeRateLimits(
   try {
     return await rpc.request('qingcode/claude/quota/read', { mode: reason === 'detail' ? 'detail' : 'cache' })
   } catch (error) {
-    // 旧 daemon 或旧手机网关只支持原读取方法，且可能为此启动 CLI。
-    if (!(error instanceof CodexRpcError) || (error.code !== -32601 && record(error.data)?.code !== 'forbidden')) throw error
+    // 旧 daemon、直连白名单或手机网关只支持原读取方法，且可能为此启动 CLI。
+    if (!(error instanceof CodexRpcError) ||
+      (error.code !== -32601 && !(error.code === -32000 && error.data === 'forbidden') &&
+        record(error.data)?.code !== 'forbidden')) throw error
     const now = Date.now()
     const hasBothCurrentWindows = [snapshot?.primary, snapshot?.secondary]
       .every((window) => window?.resetsAt != null && window.resetsAt * 1000 > now)

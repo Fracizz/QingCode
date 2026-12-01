@@ -4,7 +4,7 @@
 >
 > **English** · [简体中文](./帮助文档.md)
 
-On desktop, click the question mark next to Settings at the bottom of the left sidebar to open this guide offline.
+On desktop, click the question mark at the bottom of the left sidebar and choose **Online user guide** to read this guide in your default browser. The menu also lets you [report a bug](https://github.com/Fracizz/QingCode/issues/new) or [visit the GitHub repository](https://github.com/Fracizz/QingCode).
 
 ## Contents
 
@@ -76,7 +76,7 @@ Use **Add direct target** to connect straight to the remote server's TLS port, s
 
 ### Sending messages
 
-- Choose `Enter` or `Ctrl+Enter` under **Send shortcut** in **Settings → General**. The default behavior for sending while running is also set there.
+- Under **Settings → General → Send shortcut**, choose `Enter` to send with either `Shift+Enter` or `Ctrl+Enter` for a new line, or choose `Ctrl+Enter` to send and `Enter` for a new line. When `Ctrl+Enter` inserts a new line, use `Ctrl+Shift+Enter` to send in the alternate mode or save a queued edit.
 - Hide models you don't need in the model picker. Hidden models disappear from the model lists on both desktop and phone.
 - Type `@` to search for and reference project files. Images can be picked, pasted, or dropped in. Local non-image files are uploaded to the target before being referenced.
 - Type `/` to open the slash menu, which lists conversation commands, the agent's native commands, and skills.

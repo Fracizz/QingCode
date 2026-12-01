@@ -103,7 +103,8 @@ export default function TerminalView({
           onMouseDown={(event) => event.preventDefault()} onClick={quoteSelection}>
           <MessageSquarePlus size={13} />
         </IconButton>
-        <IconButton size="sm" label={t('粘贴（Ctrl Shift V）')} disabled={!status.writable} onClick={() => void session.current?.paste()}>
+        <IconButton size="sm" label={t('粘贴（{shortcut}）', { shortcut: window.qn?.platform === 'darwin' ? '⌘V' : 'Ctrl+V' })}
+          disabled={!status.writable} onClick={() => void session.current?.paste()}>
           <ClipboardPaste size={13} />
         </IconButton>
         <IconButton size="sm" label={t('搜索终端（Ctrl Shift F）')} aria-expanded={searchOpen} onClick={openSearch}>

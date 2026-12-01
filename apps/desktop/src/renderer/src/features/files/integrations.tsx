@@ -1,10 +1,11 @@
 import { Fragment, useMemo, type ComponentPropsWithoutRef, type ReactNode } from 'react'
 import { defaultUrlTransform } from 'react-markdown'
 import { FileText, GitCompareArrows } from 'lucide-react'
-import { t } from '@qn/codex-client'
+import { isWebLink, t } from '@qn/codex-client'
 import { openDiff, openFile } from '../workspace/openers'
 import { cn } from '../../lib/cn'
-import { findPathsInText, parseFileHref, type PathMatch } from './fileLinks'
+import { findPathsInText, parseFileHref } from './fileLinks'
+import { LinkMenu, WebLink } from './LinkMenu'
 
 export type LinkContext = { targetId: string; cwd: string }
 
@@ -21,42 +22,38 @@ export function qnUrlTransform(value: string): string {
 
 type AnchorProps = ComponentPropsWithoutRef<'a'> & { node?: unknown }
 
-/** 传给 ReactMarkdown 的 components.a；本地链接在面板打开，外链保持新窗口。 */
-export function createMarkdownLink(getContext: () => LinkContext | null) {
+/** 传给 ReactMarkdown 的 components.a；预览可把链接操作合并到自己的菜单里。 */
+export function createMarkdownLink(getContext: () => LinkContext | null, withMenu = true) {
   return function MarkdownFileLink({ href, children, className, onClick, title, node: _node, ...rest }: AnchorProps) {
+    const anchorClass = cn('text-qn-accent underline-offset-2 hover:underline', className)
+    if (href && isWebLink(href)) {
+      return <WebLink {...rest} href={href} className={anchorClass} data-qn-tip={title}
+        onClick={onClick} withMenu={withMenu}>{children}</WebLink>
+    }
     const context = getContext()
     const location = context ? parseFileHref(href ?? '', context.cwd) : null
-    const anchorClass = cn('text-qn-accent underline-offset-2 hover:underline', className)
-    if (!context || !location) {
-      return (
-        <a {...rest} href={href} target="_blank" rel="noreferrer" className={anchorClass} data-qn-tip={title} onClick={onClick}>
-          {children}
-        </a>
-      )
-    }
-    return (
+    const open = context && location ? () => openFile({ targetId: context.targetId, ...location }) : undefined
+    const anchor = (
       <a
         {...rest}
-        href={href}
+        href={href || undefined}
         target="_blank"
         rel="noreferrer"
         className={anchorClass}
-        data-qn-tip={t('打开文件 {path}', { path: location.path })}
+        data-qn-tip={location ? t('打开文件 {path}', { path: location.path }) : title}
         onClick={(event) => {
           onClick?.(event)
-          if (event.defaultPrevented) return
+          if (event.defaultPrevented || !open) return
           event.preventDefault()
-          openFile({
-            targetId: context.targetId,
-            path: location.path,
-            line: location.line,
-            column: location.column,
-          })
+          open()
         }}
       >
         {children}
       </a>
     )
+    return withMenu && location && open
+      ? <LinkMenu link={{ kind: 'file', path: location.path, open, reference: location.line ? href : undefined }}>{anchor}</LinkMenu>
+      : anchor
   }
 }
 
@@ -74,16 +71,6 @@ export function PathText({
 }) {
   const matches = useMemo(() => findPathsInText(text), [text])
 
-  const open = (match: PathMatch): void => {
-    const location = parseFileHref(match.raw, cwd) ?? parseFileHref(match.path, cwd)
-    openFile({
-      targetId,
-      path: location?.path ?? match.path,
-      line: match.line,
-      column: match.column,
-    })
-  }
-
   const parts: ReactNode[] = []
   let cursor = 0
   for (const match of matches) {
@@ -91,19 +78,21 @@ export function PathText({
     if (match.start > cursor) {
       parts.push(<Fragment key={`t-${cursor}`}>{text.slice(cursor, match.start)}</Fragment>)
     }
+    const path = (parseFileHref(match.raw, cwd) ?? parseFileHref(match.path, cwd))?.path ?? match.path
+    const open = () => openFile({ targetId, path, line: match.line, column: match.column })
     parts.push(
-      <button
-        key={`p-${match.start}-${match.end}`}
-        type="button"
-        data-qn-tip={t('打开文件 {path}', { path: `${match.path}${match.line ? `:${match.line}` : ''}` })}
-        className="rounded-sm text-qn-accent underline decoration-dotted underline-offset-2 hover:bg-qn-accent/10"
-        onClick={(event) => {
-          event.stopPropagation()
-          open(match)
-        }}
-      >
-        {text.slice(match.start, match.end)}
-      </button>,
+      <LinkMenu key={`p-${match.start}-${match.end}`} link={{ kind: 'file', path, open, reference: match.line ? match.raw : undefined }}>
+        <button type="button"
+          data-qn-tip={t('打开文件 {path}', { path: `${match.path}${match.line ? `:${match.line}` : ''}` })}
+          className="rounded-sm text-qn-accent underline decoration-dotted underline-offset-2 hover:bg-qn-accent/10"
+          onClick={(event) => {
+            event.stopPropagation()
+            open()
+          }}
+        >
+          {text.slice(match.start, match.end)}
+        </button>
+      </LinkMenu>,
     )
     cursor = match.end
   }

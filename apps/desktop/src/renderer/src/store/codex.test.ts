@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { addOptimisticUser, DRAFT_THREAD_ID, pendingSteerItem, STREAM_FLUSH_MS, type UserInput } from '@qn/codex-client'
+import { addOptimisticUser, DRAFT_THREAD_ID, loadThread, pendingSteerItem, STREAM_FLUSH_MS, threadDisplayStatus, type UserInput } from '@qn/codex-client'
 import { defaultAppSettings } from '../features/settings/settingsModel'
 import { useSettings } from '../features/settings/settingsStore'
 import { sessionKey } from '../lib/agents'
@@ -1287,6 +1287,58 @@ describe.each(['codex', 'claude', 'pi'] as const)('%s 侧边对话', (agent) => 
     expect(store().pendingSends[queueKey]).toBeUndefined()
     expect(store().sideChats).toEqual({})
     expect(store().currentThreadId).toBe('parent')
+  })
+
+  it.each(['completed', 'interrupted'] as const)('关闭分支后显示空闲并保留 %s 轮次结果', async (outcome) => {
+    const store = useCodex.getState
+    const threadId = 'branch'
+    const key = sessionKey('local', agent)
+    useCodex.setState({ currentThreadId: 'parent', currentAgent: agent })
+    await store().ensureOpen('local', agent)
+    store().openSideChat()
+    const sideKey = currentChatKey(store())
+    useCodex.setState({ sideChats: { [sideKey]: { ...store().sideChats[sideKey]!, threadId, forked: true } } })
+
+    const turn = {
+      id: 'branch-turn', status: outcome, rootTurnId: null, itemsView: 'full' as const,
+      error: null, startedAt: null, completedAt: null, durationMs: null,
+      items: [{
+        type: 'agentMessage' as const, id: 'reply', text: '分支回复',
+        phase: null, memoryCitation: null, moderation: null, delivery: null, questions: null,
+      }],
+    }
+    const finish = () => emitRecv({ method: 'turn/completed', params: { threadId, turn } }, agent)
+    emitRecv({ method: 'turn/started', params: { threadId, turn: { id: turn.id, status: 'inProgress', items: [] } } }, agent)
+    if (outcome === 'completed') finish()
+    useThreadPrefs.getState().setUnread('local', `${agent}:${threadId}`, true)
+    callMock.mockClear()
+
+    const closing = store().endSideChat(true)
+    if (outcome === 'interrupted') {
+      expect(callMock.mock.calls).toContainEqual(['codex.send', expect.objectContaining({
+        agent, msg: expect.objectContaining({ method: 'turn/interrupt', params: { threadId, turnId: turn.id } }),
+      })])
+      finish()
+    }
+    await closing
+
+    const threads = () => store().sessions[key]!.state.threads
+    expect(store().sideChats[sideKey]).toBeUndefined()
+    expect(store().currentThreadId).toBe('parent')
+    expect(threads()[threadId]).toMatchObject({ activity: outcome, turns: [{ outcome }], items: [{ text: '分支回复' }] })
+    expect(threadDisplayStatus(threads(), threadId)).toBe('idle')
+    expect(useThreadPrefs.getState().byTarget.local?.unread[`${agent}:${threadId}`]).toBeUndefined()
+    expect(callMock.mock.calls).toContainEqual(['server.req', {
+      targetId: 'local', method: 'thread.unread.set', params: { agent, threadId, unread: false },
+    }])
+    expect(callMock.mock.calls.some(([, params]) => ['thread/archive', 'thread/unsubscribe'].includes(params?.msg?.method))).toBe(false)
+
+    const history = loadThread({ threads: threads() }, { id: threadId, status: { type: 'idle' }, turns: [turn] })
+    expect(threadDisplayStatus(history.threads, threadId)).toBe('idle')
+    emitRecv({ method: 'turn/started', params: { threadId, turn: { id: 'next', status: 'inProgress', items: [] } } }, agent)
+    expect(threadDisplayStatus(threads(), threadId)).toBe('running')
+    emitRecv({ method: 'turn/completed', params: { threadId, turn: { id: 'next', status: 'completed', items: [] } } }, agent)
+    expect(threadDisplayStatus(threads(), threadId)).toBe('completed')
   })
 })
 

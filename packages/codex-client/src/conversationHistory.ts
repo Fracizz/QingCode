@@ -103,6 +103,7 @@ export function loadThread(s: ConversationState, thread: LoadableThread): Conver
     items: restoreNotices(previous?.items, [...items.values()]),
     pendingApprovals: previous?.pendingApprovals ?? [],
   }
+  if (previous?.acknowledgedTurnId) next.acknowledgedTurnId = previous.acknowledgedTurnId
   const subagent = subagentThreadMetadata(raw) ?? previous?.subagent
   if (subagent) next.subagent = subagent
   // thread/read 不回报服务档位，沿用之前 thread/resume 记下的值。

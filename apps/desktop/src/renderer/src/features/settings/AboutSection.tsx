@@ -1,5 +1,6 @@
 import { t } from '@qn/codex-client'
 import { appReleasePages } from '../../../../../../../packages/protocol/src/appUpdates'
+import { WebLink } from '../files/LinkMenu'
 import { checkForAppUpdates } from '../updates/AppUpdateDialog'
 import { useSettings } from './settingsStore'
 import { InfoBlock, SettingRow } from './fields'
@@ -25,7 +26,7 @@ export function AboutSection() {
       <SettingRow title={t('发行版下载')}>
         <div className="flex flex-wrap gap-2">
           {appReleasePages.map(({ source, url }) => (
-            <a key={source} className="qn-button-subtle" href={url} target="_blank" rel="noreferrer">{source}</a>
+            <WebLink key={source} className="qn-button-subtle" href={url}>{source}</WebLink>
           ))}
         </div>
       </SettingRow>

@@ -67,6 +67,11 @@ export default function packageConfig(
   return {
     extraMetadata: { version },
     directories: { output: join(outputRoot, version) },
+    async afterPack({ appOutDir, packager }) {
+      // 采用 Electron 最终写入安装包的版本，并在签名前生成每个包独立的 Server 产物。
+      const { buildServerBundle } = await import('../../../packages/server/build.mjs')
+      await buildServerBundle(join(packager.getResourcesDir(appOutDir), 'server'), packager.appInfo.version)
+    },
     afterAllArtifactBuild({ outDir, artifactPaths }) {
       // 只在仓库根的安装包出完后清理，Windows 构建机可以指定自己的中间目录。
       const directory = resolve(outDir)

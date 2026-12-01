@@ -6,7 +6,7 @@ import {
 } from '@qn/codex-client'
 import { Select } from '../../components/primitives'
 import { Checkbox, Modal } from '../../components/ui'
-import { AUTO_ARCHIVE_DAYS, DEFAULT_SESSION_PREVIEW_COUNT, SESSION_PREVIEW_COUNTS, isAutoArchiveDays, isSessionPreviewCount } from '../../../../shared/backendApi'
+import { AUTO_ARCHIVE_DAYS, DEFAULT_SESSION_PREVIEW_COUNT, SESSION_PREVIEW_COUNTS, isAutoArchiveDays, isSessionPreviewCount, isSettingsSendKey } from '../../../../shared/backendApi'
 import { agentLabel } from '../../lib/agents'
 import { useFiles } from '../files/filesStore'
 import { ComposerShortcutsSetting } from './ComposerShortcutsSetting'
@@ -14,8 +14,8 @@ import { RUNNING_SEND_SETTING_OPTIONS, useRunningSend } from './runningSend'
 import { useSettings } from './settingsStore'
 import {
   LANGUAGE_TITLE,
+  SEND_KEY_BINDINGS,
   SEND_KEY_OPTIONS,
-  isSettingsSendKey,
 } from './settingsModel'
 import { Segmented, SettingRow } from './fields'
 
@@ -84,7 +84,7 @@ export function GeneralSection({ visible }: { visible: (itemId: string) => boole
       )}
 
       {visible('sendKey') && (
-        <SettingRow title={t('发送快捷键')} description={t('决定输入框里 Enter 与 Ctrl+Enter 的行为。')}>
+        <SettingRow title={t('发送快捷键')} description={t('设置对话输入框的发送和换行按键。')}>
           <Select
             aria-label={t('发送快捷键')}
             value={general.sendKey}
@@ -103,7 +103,7 @@ export function GeneralSection({ visible }: { visible: (itemId: string) => boole
             <>
               <span className="block">{runningSendHints[runningSend]}</span>
               {t('仅在本机生效。按 {shortcut} 可临时改用「{mode}」。', {
-                shortcut: general.sendKey === 'ctrlEnter' ? 'Ctrl+Shift+Enter' : 'Ctrl+Enter',
+                shortcut: SEND_KEY_BINDINGS[general.sendKey].alternate,
                 mode: alternateSendMode(runningSend) === 'steer' ? t('引导') : t('排队'),
               })}
             </>
