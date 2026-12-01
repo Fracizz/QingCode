@@ -103,7 +103,10 @@ describe('自动读取额度', () => {
   ])('兼容旧 daemon 或手机网关，缺读数的详情沿用旧刷新方法', async (unsupported) => {
     const request = vi.fn()
     const rpc = { request }
-    const reading = { rateLimits: { primary: { usedPercent: 23, resetsAt: Date.now() / 1000 + 60 } } }
+    const resetsAt = Date.now() / 1000 + 60
+    const primary = { usedPercent: 23, resetsAt }
+    const secondary = { usedPercent: 1, resetsAt }
+    const reading = { rateLimits: { primary, secondary } }
     request.mockRejectedValueOnce(unsupported)
     await expect(requestClaudeRateLimits(rpc, 'automatic', undefined)).resolves.toBeUndefined()
     expect(request).toHaveBeenCalledExactlyOnceWith('qingcode/claude/quota/read', { mode: 'cache' })
@@ -117,6 +120,11 @@ describe('自动读取额度', () => {
     expect(request.mock.calls.slice(2)).toEqual([
       ['qingcode/claude/quota/read', { mode: 'detail' }], ['account/rateLimits/read', {}],
     ])
+
+    const weeklyOnly = pickClaudeSnapshot({ rateLimits: { secondary } })
+    request.mockRejectedValueOnce(unsupported).mockResolvedValueOnce(reading)
+    await expect(requestClaudeRateLimits(rpc, 'detail', weeklyOnly)).resolves.toEqual(reading)
+    expect(request).toHaveBeenLastCalledWith('account/rateLimits/read', {})
 
     request.mockResolvedValueOnce(reading)
     await expect(requestClaudeRateLimits(rpc, 'manual', undefined)).resolves.toEqual(reading)

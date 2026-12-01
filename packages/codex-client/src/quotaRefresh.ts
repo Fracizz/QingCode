@@ -41,9 +41,10 @@ export async function requestClaudeRateLimits(
   } catch (error) {
     // 旧 daemon 或旧手机网关只支持原读取方法，且可能为此启动 CLI。
     if (!(error instanceof CodexRpcError) || (error.code !== -32601 && record(error.data)?.code !== 'forbidden')) throw error
-    const hasCurrentWindow = [snapshot?.primary, snapshot?.secondary]
-      .some((window) => window?.resetsAt != null && window.resetsAt * 1000 > Date.now())
-    if (reason === 'detail' && !hasCurrentWindow && !claudeQuotaBlocked(snapshot)) return rpc.request('account/rateLimits/read', {})
+    const now = Date.now()
+    const hasBothCurrentWindows = [snapshot?.primary, snapshot?.secondary]
+      .every((window) => window?.resetsAt != null && window.resetsAt * 1000 > now)
+    if (reason === 'detail' && !hasBothCurrentWindows && !claudeQuotaBlocked(snapshot, now)) return rpc.request('account/rateLimits/read', {})
     return undefined
   }
 }

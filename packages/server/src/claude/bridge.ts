@@ -462,10 +462,11 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       case 'qingcode/claude/quota/read':
       case 'account/rateLimits/read': {
         const snapshot = scope.quota.snapshot()
-        const hasActiveWindow = activeSdkWindows(snapshot) !== null
+        const activeWindows = activeSdkWindows(snapshot)
         // 旧版客户端继续用原方法刷新；新版在补读成功后仍通过原通知接收额度。
         if (method === 'account/rateLimits/read' ||
-          (params.mode === 'detail' && !hasActiveWindow && !snapshot.rateLimitReachedType)) this.probeUsage(scope)
+          (params.mode === 'detail' && !snapshot.rateLimitReachedType &&
+            (!activeWindows?.primary || !activeWindows.secondary))) this.probeUsage(scope)
         return { ...emptyRateLimitsResponse(), rateLimits: snapshot, rateLimitsByLimitId: { claude: snapshot } }
       }
       case 'thread/unsubscribe': {
