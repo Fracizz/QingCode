@@ -10,7 +10,7 @@ import {
 } from '../workspace'
 import { SearchField } from './SearchField'
 import { ProjectSourceTag } from './WorkspaceHome'
-import { ProjectThreadCount, WorkspaceThreadList } from './WorkspaceThreadList'
+import { ProjectThreadCount, useProjectRunning, WorkspaceThreadList } from './WorkspaceThreadList'
 import { NewSessionButton } from './NewSessionButton'
 import { Button, Dialog } from './ui'
 
@@ -151,6 +151,7 @@ function SwitcherProjectGroup({ project, target, threads, searching, expanded, s
   onOpen: (thread: WorkspaceThread) => void
 }) {
   const listId = useId()
+  const running = useProjectRunning(project.targetId, threads)
   return (
     <section className="qn-workspace-group">
       <div className="qn-group-heading">
@@ -158,7 +159,8 @@ function SwitcherProjectGroup({ project, target, threads, searching, expanded, s
           <h3 className="truncate" title={project.name}>{project.name}</h3>
           <div className="qn-group-title-details"><ProjectSourceTag target={target} /></div>
         </div>
-        <ProjectThreadCount project={project} threads={threads} expanded={expanded} controls={listId} onToggle={onToggle} />
+        <ProjectThreadCount name={project.name} count={threads.length} expanded={expanded} controls={listId}
+          onToggle={onToggle} running={running} />
       </div>
       <div id={listId} hidden={!expanded}>
         {expanded && <WorkspaceThreadList project={project} threads={threads} searching={searching}

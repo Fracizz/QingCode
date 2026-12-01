@@ -121,7 +121,7 @@ export function createQueueRelay({
   }
 
   /**
-   * 电脑代发过的会话：锁屏期间的轮次事件可能没收到，消息已移出队列却看不到气泡和运行动画。
+   * 收回队列时补读可能遗漏的代发结果与轮次状态。
    * 直接读一次历史；优先走 HTTP，事件流还没发现自己断开时也能拿到结果。
    */
   async function syncRelayedThread(origin: Connection, address: SendAddress): Promise<void> {
@@ -200,8 +200,10 @@ export function createQueueRelay({
         const key = sendKey(address)
         const sentIds = Array.isArray(entry.sentIds) ? entry.sentIds.filter((id): id is string => typeof id === 'string') : []
         known.add(key)
-        if (sentIds.length) {
-          rememberRelayedPrefs(address, sentIds, context)
+        if (sentIds.length) rememberRelayedPrefs(address, sentIds, context)
+        const session = context.sessions[sessionKey(address.targetId, address.agent)]
+        // 重连时没读到历史，哪怕电脑还没代发，也要确认当前轮次后才能由手机续发。
+        if (sentIds.length || (context.queuedSends[key]?.some((item) => item.relayPending) && !session?.loadedThreads.has(address.threadId))) {
           stale.push(address)
         }
         const error = typeof entry.error === 'string' ? entry.error : undefined

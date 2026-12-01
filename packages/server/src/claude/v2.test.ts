@@ -146,6 +146,44 @@ describe('v2 形状构造', () => {
     }
   })
 
+  it('SDK 已上报的五小时使用率没有重置时间时，仍与周额度一起展示', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(500_000)
+    const quota = new ClaudeQuota(new ClaudeStatusLine(() => {}), () => {})
+    try {
+      quota.ingest({
+        status: 'allowed', rateLimitType: 'five_hour', utilization: 0,
+        unifiedWindows: { seven_day: { utilization: 0.01, resetsAt: 2_000 } },
+      })
+      expect(quota.snapshot()).toMatchObject({
+        primary: { usedPercent: 0, resetsAt: null }, secondary: { usedPercent: 1 },
+      })
+      vi.advanceTimersByTime(1000)
+      quota.ingest({ status: 'allowed', rateLimitType: 'five_hour', utilization: 0.02 })
+      vi.advanceTimersByTime(1000)
+      quota.ingestUsage({ primary: null, secondary: { usedPercent: 3, resetsAt: 2_000, windowDurationMins: 10_080 } })
+      expect(quota.snapshot()).toMatchObject({
+        mixedSources: true, primary: { usedPercent: 2, resetsAt: null }, secondary: { usedPercent: 3 },
+      })
+      vi.advanceTimersByTime(899_000)
+      expect(quota.snapshot()).toMatchObject({ primary: null, secondary: { usedPercent: 3 } })
+
+      quota.ingest({ status: 'allowed', rateLimitType: 'five_hour', utilization: 0.1, resetsAt: 1_500 })
+      vi.advanceTimersByTime(1000)
+      quota.ingest({ status: 'allowed', rateLimitType: 'five_hour', utilization: 0.11 })
+      vi.advanceTimersByTime(1000)
+      quota.ingest({ status: 'allowed', rateLimitType: 'five_hour', utilization: 0.12 })
+      expect(quota.snapshot()).toMatchObject({ primary: { usedPercent: 12, resetsAt: 1_500 } })
+      vi.advanceTimersByTime(97_000)
+      expect(quota.snapshot()).toMatchObject({ primary: null, secondary: { usedPercent: 3 } })
+      vi.advanceTimersByTime(500_000)
+      expect(quota.snapshot()).toMatchObject({ primary: null, secondary: null })
+    } finally {
+      quota.close()
+      vi.useRealTimers()
+    }
+  })
+
   it('tokenUsage 汇总 token 并把成本标为估算', () => {
     const usage = tokenUsage({
       usage: {

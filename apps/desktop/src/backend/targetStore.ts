@@ -45,6 +45,7 @@ function parseSshTarget(x: unknown): SshTarget | null {
     port: x.port,
     username: x.username,
     auth,
+    ...(typeof x.autoConnectOnStartup === 'boolean' ? { autoConnectOnStartup: x.autoConnectOnStartup } : {}),
     ...(direct ? { direct } : {}),
   }
 }
@@ -117,9 +118,9 @@ export function upsertTarget(
   newId: string
 ): { targets: Target[]; target: SshTarget } {
   const id = input.id && input.id !== 'local' ? input.id : newId
-  // 表单不携带直连配置；编辑连接信息时保留已开启的直连。
+  // 编辑连接表单时保留单独管理的自动连接和直连设置。
   const previous = targets.find((t) => t.id === id)
-  const direct = previous?.kind === 'ssh' ? previous.direct : undefined
+  const { autoConnectOnStartup, direct } = previous?.kind === 'ssh' ? previous : {}
   const next: SshTarget = {
     id,
     kind: 'ssh',
@@ -128,6 +129,7 @@ export function upsertTarget(
     port: input.port,
     username: input.username,
     auth: input.auth,
+    ...(autoConnectOnStartup !== undefined ? { autoConnectOnStartup } : {}),
     ...(direct ? { direct } : {}),
   }
   const list = [...targets]

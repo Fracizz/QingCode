@@ -30,6 +30,8 @@ export type SshTarget = {
   port: number
   username: string
   auth: SshAuth
+  /** 旧连接未保存此项时默认开启。 */
+  autoConnectOnStartup?: boolean
   /** 已经 SSH 开启的直连加速：连接时先试 TLS 直连，失败回退 SSH；授权 token 存 secrets（directToken） */
   direct?: SshDirect
   /** 仅 targets.list 返回时附带（不落盘）：是否已保存可用的密码（password 认证）或私钥口令（key 认证） */
@@ -268,6 +270,7 @@ export interface BackendMethods {
   'targets.list': { params: void; result: Array<Target & TargetListState> }
   'targets.save': { params: SshTargetInput | DirectTargetInput; result: SshTarget | DirectTarget }
   'targets.remove': { params: { id: string }; result: void }
+  'target.setAutoConnectOnStartup': { params: { id: string; enabled: boolean }; result: void }
   'target.connect': {
     params: { id: string; password?: string; passphrase?: string; remember?: boolean; startup?: boolean }
     result: void

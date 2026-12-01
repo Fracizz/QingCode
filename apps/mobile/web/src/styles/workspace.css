@@ -378,7 +378,15 @@
 
 .qn-group-title-details {
   display: flex;
-  grid-column: 2;
+}
+
+.qn-group-title > .qn-group-title-details {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: var(--qn-session-icon-size) minmax(0, 1fr);
+  align-items: center;
+  justify-items: start;
+  column-gap: var(--qn-session-icon-gap);
 }
 
 .qn-group-title-details > .qn-source-tag {

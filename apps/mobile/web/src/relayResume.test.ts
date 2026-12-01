@@ -1,11 +1,11 @@
 import { expect, it, vi } from 'vitest'
 import { createGateway, setGateway } from './client'
 import { MOCK_FP } from './mock'
-import type { RelayRequest } from './queuedSends'
+import { QUEUE_STORAGE_KEY, type RelayRequest } from './queuedSends'
 import { serializeConnections } from './state'
 import { modelPrefsOf, selectedQueuedSends, useApp } from './store'
 
-it('锁屏后主动重连并补齐代发消息，收回请求遇到短暂断网后自动重试', async () => {
+it('锁屏时保存完成后补交排队消息，解锁后重连并收回电脑代发队列', async () => {
   const gateway = createGateway()
   const conn = {
     id: 'relay-resume', name: '测试电脑', host: '192.168.1.2', port: 38500,
@@ -18,10 +18,22 @@ it('锁屏后主动重连并补齐代发消息，收回请求遇到短暂断网�
   const relayed: { id: string; activeTurnId?: string; request: RelayRequest }[] = []
   const opened = vi.spyOn(gateway, 'openEvents')
   let failedTake = false
+  let sentIds: string[] = []
+  let historyReadsBeforeTake = 0
+  let historyReadsAfterTake = 0
+  let checkHistoryRecovery = false
+  let tookRemainingQueue = false
   let locked = false
   let completeCreate: (() => void) | undefined
   let holdTargets: Promise<void> | undefined
   let releaseTargets: (() => void) | undefined
+  let holdQueueSave: Promise<void> | undefined
+  let releaseQueueSave: (() => void) | undefined
+  const actualStorageSet = gateway.storageSet.bind(gateway)
+  vi.spyOn(gateway, 'storageSet').mockImplementation(async (key, value) => {
+    if (key === QUEUE_STORAGE_KEY) await holdQueueSave
+    return actualStorageSet(key, value)
+  })
   const actualOnStream = gateway.onStream.bind(gateway)
   // 锁屏时 WebView 收不到事件，事件流本身还没报告断开。
   vi.spyOn(gateway, 'onStream').mockImplementation((listener) => actualOnStream((message) => {
@@ -39,21 +51,31 @@ it('锁屏后主动重连并补齐代发消息，收回请求遇到短暂断网�
         await new Promise<void>((resolve) => { completeCreate = resolve })
         return { reply: { id: request.msg.id, result: { thread: { id: 'resumed-create', turns: [] } } } }
       }
+      if (checkHistoryRecovery && request.msg?.method === 'thread/read') {
+        if (tookRemainingQueue) historyReadsAfterTake++
+        else {
+          historyReadsBeforeTake++
+          throw Object.assign(new Error('历史请求超时'), { code: 'timeout' })
+        }
+      }
     }
     if (method === 'mobile.queue.put') {
       const item = params as typeof relayed[number]
       const key = JSON.stringify([conn.id, 'local', 'codex', 't-demo'])
-      const persisted = JSON.parse(await gateway.storageGet('queuedSends') ?? '{}')
+      const persisted = JSON.parse(await gateway.storageGet(QUEUE_STORAGE_KEY) ?? '{}')
       expect(persisted[key]?.items).toContainEqual(expect.objectContaining({ id: item.id, relayPending: true }))
       relayed.push(item)
       return { ok: true } as never
     }
     if (method === 'mobile.queue.take') {
-      if (relayed.length && !failedTake) {
+      if (sentIds.length && !failedTake) {
         failedTake = true
         throw Object.assign(new Error('网络尚未恢复'), { code: 'network' })
       }
-      return { queues: [{ targetId: 'local', agent: 'codex', threadId: 't-demo', sentIds: relayed.map((item) => item.id) }] } as never
+      if (checkHistoryRecovery) tookRemainingQueue = true
+      const queues = relayed.length ? [{ targetId: 'local', agent: 'codex', threadId: 't-demo', sentIds }] : []
+      sentIds = []
+      return { queues } as never
     }
     const result = await actualRpc(...args)
     if (method === 'mobile.agents') return { ...result as object, backgroundQueue: true } as never
@@ -91,8 +113,14 @@ it('锁屏后主动重连并补齐代发消息，收回请求遇到短暂断网�
     state().setModelPrefs('local', 'codex', first, 't-demo')
     await expect(advance(state().send('第一轮'), 30)).resolves.toBe(true)
     state().setModelPrefs('local', 'codex', relayedPrefs, 't-demo')
-    await expect(advance(state().send('锁屏后排队'), 30)).resolves.toBe(true)
+    holdQueueSave = new Promise<void>((resolve) => { releaseQueueSave = resolve })
+    const queued = state().send('锁屏后排队')
+    await vi.advanceTimersByTimeAsync(30)
+    expect(queue()[0]?.saving).toBe(true)
     window.__qnPause?.()
+    expect(relayed).toHaveLength(0)
+    releaseQueueSave?.()
+    await expect(advance(queued, 30)).resolves.toBe(true)
     await vi.advanceTimersByTimeAsync(100)
     expect(relayed).toHaveLength(1)
     expect(relayed[0]?.activeTurnId).toBe(view()?.activeTurnId)
@@ -106,6 +134,7 @@ it('锁屏后主动重连并补齐代发消息，收回请求遇到短暂断网�
     const { request } = relayed[0]!
     await advance(actualRpc(conn, request.method, { ...request.params, msg: { ...request.params.msg, id: 'relay-1' } }), 30)
     await vi.advanceTimersByTimeAsync(30)
+    sentIds = [relayed[0]!.id]
     locked = false
     expect(shown()).toHaveLength(0)
 
@@ -128,17 +157,37 @@ it('锁屏后主动重连并补齐代发消息，收回请求遇到短暂断网�
     expect(view()?.status).toBe('idle')
     releaseTargets?.()
 
+    await expect(advance(state().send('慢慢完成下一轮'), 30)).resolves.toBe(true)
+    await expect(advance(state().send('收回后续发'), 30)).resolves.toBe(true)
     window.__qnPause?.()
-    window.__qnNetworkAvailable?.()
-    expect(opened).toHaveBeenCalledTimes(2)
-    window.__qnResume?.()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(relayed).toHaveLength(2)
+    checkHistoryRecovery = true
+    window.__qnResume?.(30_000)
     await vi.advanceTimersByTimeAsync(300)
     expect(opened).toHaveBeenCalledTimes(3)
+    expect(historyReadsBeforeTake).toBe(1)
+    expect(historyReadsAfterTake).toBe(1)
+    expect(view()?.status).toBe('running')
+    expect(queue()[0]?.text).toBe('收回后续发')
+    expect(queue()[0]?.relayPending).toBeUndefined()
+    expect(queue()[0]?.error).toBeUndefined()
+    checkHistoryRecovery = false
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(queue()).toEqual([])
+    expect(view()?.items.filter((item) => item.kind === 'user' && item.text === '收回后续发')).toHaveLength(1)
+
+    window.__qnPause?.()
+    window.__qnNetworkAvailable?.()
+    expect(opened).toHaveBeenCalledTimes(3)
+    window.__qnResume?.()
+    await vi.advanceTimersByTimeAsync(300)
+    expect(opened).toHaveBeenCalledTimes(4)
 
     // 系统已暂停 WebView，页面没收到隐藏通知，仍按原生上报的时长恢复。
     window.__qnResume?.(30_000)
     await vi.advanceTimersByTimeAsync(300)
-    expect(opened).toHaveBeenCalledTimes(4)
+    expect(opened).toHaveBeenCalledTimes(5)
 
     useApp.setState({ backgroundConnectionEnabled: false })
     const creating = state().newThread('codex')
@@ -148,12 +197,13 @@ it('锁屏后主动重连并补齐代发消息，收回请求遇到短暂断网�
     // 短暂锁屏也可能漏掉暂停通知，回包随原请求返回时仍能确认这次新建。
     window.__qnResume?.(5_000)
     await vi.advanceTimersByTimeAsync(300)
-    expect(opened).toHaveBeenCalledTimes(5)
+    expect(opened).toHaveBeenCalledTimes(6)
     expect(state().selectedThreadId).toBe('t-demo')
     completeCreate?.()
     await expect(advance(creating)).resolves.toBe(true)
     expect(state().selectedThreadId).toBe('resumed-create')
   } finally {
+    releaseQueueSave?.()
     releaseTargets?.()
     completeCreate?.()
     await advance(state().removeConnection(conn.id))

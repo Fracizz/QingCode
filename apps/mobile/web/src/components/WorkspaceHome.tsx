@@ -37,7 +37,7 @@ import { SearchField } from './SearchField'
 import { SortableList } from './SortableList'
 import { ThreadListToggle } from './ThreadListToggle'
 import { ThreadAttentionDialog } from './ThreadAttentionDialog'
-import { ProjectThreadCount, WorkspaceThreadList } from './WorkspaceThreadList'
+import { ProjectRunningDot, ProjectThreadCount, useProjectRunning, WorkspaceThreadList } from './WorkspaceThreadList'
 
 export { WorkspaceThreadRow } from './WorkspaceThreadRow'
 
@@ -151,6 +151,21 @@ function ProjectInitial({ name }: { name: string }) {
         </text>
       </svg>
     </span>
+  )
+}
+
+function WorkspaceProjectDetails({ id, targetId, target, threads }: {
+  id: string
+  targetId: string
+  target?: Target
+  threads: WorkspaceThread[]
+}) {
+  const running = useProjectRunning(targetId, threads)
+  return (
+    <div id={id} className="qn-group-title-details">
+      <span className="inline-flex justify-self-center">{running && <ProjectRunningDot />}</span>
+      <ProjectSourceTag target={target} />
+    </div>
   )
 }
 
@@ -354,11 +369,9 @@ export function WorkspaceHome() {
                             {preferences?.pinnedProjects?.includes(projectKey)
                               && <Pin size={13} className="shrink-0 text-qn-muted" aria-label={t('已置顶')} />}
                           </div>
-                          <div id={detailsId} className="qn-group-title-details">
-                            <ProjectSourceTag target={target} />
-                          </div>
+                          <WorkspaceProjectDetails id={detailsId} targetId={project.targetId} target={target} threads={threads} />
                         </button>
-                        <ProjectThreadCount project={project} threads={threads} expanded={expanded} controls={listId}
+                        <ProjectThreadCount name={project.name} count={threads.length} expanded={expanded} controls={listId}
                           onToggle={!searching && desktopId ? () => toggleProjectCollapse(desktopId, project) : undefined} />
                         {target && <NewSessionButton project={project} iconOnly className="qn-list-action qn-new-session" />}
                         <ProjectTools project={project} compact sortable={canSortGroups && groups.length > 1} />

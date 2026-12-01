@@ -1,5 +1,6 @@
 import { mergeTargetListStates, t, translateMessage } from '@qn/codex-client'
 import { create } from 'zustand'
+import { LOCAL_TARGET } from '../../../shared/backendApi'
 import type {
   DirectTarget,
   DirectTargetInput,
@@ -33,11 +34,12 @@ type TargetsState = {
   error: string | null
   notice: string | null
   load: () => Promise<void>
-  restoreLast: () => void
+  connectOnStartup: (restoreLast: boolean) => void
   select: (id: string) => void
   showInSidebar: (id: string) => void
   hideFromSidebar: (id: string) => void
   save: (input: SshTargetInput | DirectTargetInput) => Promise<SshTarget | DirectTarget>
+  setAutoConnectOnStartup: (id: string, enabled: boolean) => Promise<void>
   test: (input: SshTargetInput, credentials: ConnectCredentials) => Promise<TargetProbe>
   enableDirect: (params: EnableDirectParams) => Promise<SshTarget>
   disableDirect: (id: string, credentials?: { password?: string; passphrase?: string }) => Promise<SshTarget>
@@ -55,6 +57,14 @@ const connecting = new Map<string, { startup: boolean }>()
 const LAST_TARGET_KEY = 'qn-last-target'
 const SIDEBAR_KEY = 'qn-sidebar-targets'
 export const TARGET_CONNECTION_TIMEOUT_MS = 120_000
+
+function readLastTargetId(): string | null {
+  try {
+    return localStorage.getItem(LAST_TARGET_KEY)
+  } catch {
+    return null
+  }
+}
 
 function readSidebarIds(): string[] {
   try {
@@ -127,14 +137,15 @@ export const useTargets = create<TargetsState>((set, get) => ({
           .filter((item) => isTargetActive(item.state))
           .map(({ id }) => ({ id, startup: connecting.get(id)?.startup }))
         connecting.clear()
-        set({ states: {}, prompts: [] })
+        set({ states: {}, connectErrors: {}, prompts: [] })
         for (const item of active) void connect(item.id, undefined, item.startup)
       })
       on('target.state', (payload) => {
         useTargets.setState((s) => ({
           states: { ...s.states, [payload.id]: payload },
-          connectErrors:
-            payload.state === 'error' ? s.connectErrors : omitKey(s.connectErrors, payload.id),
+          connectErrors: payload.state === 'error'
+            ? { ...s.connectErrors, [payload.id]: payload.detail || t('连接失败') }
+            : omitKey(s.connectErrors, payload.id),
         }))
       })
       on('hostKey.prompt', (prompt) => {
@@ -154,17 +165,23 @@ export const useTargets = create<TargetsState>((set, get) => ({
     }
   },
 
-  restoreLast: () => {
-    let id: string | null
-    try {
-      id = localStorage.getItem(LAST_TARGET_KEY)
-    } catch {
-      return
+  connectOnStartup: (restoreLast) => {
+    const { states, targets, connect } = get()
+    if ((states[LOCAL_TARGET.id]?.state ?? 'idle') === 'idle') void connect(LOCAL_TARGET.id)
+
+    const lastId = restoreLast ? readLastTargetId() : null
+    for (const target of targets) {
+      if (target.kind === 'local' || (target.kind === 'ssh' && target.autoConnectOnStartup === false)) continue
+      if (target.id === lastId) {
+        get().showInSidebar(target.id)
+        set({ selectedId: target.id })
+      } else if (target.kind !== 'ssh') {
+        continue
+      }
+      if ((get().states[target.id]?.state ?? 'idle') === 'idle' && !needsSshPassword(target)) {
+        void connect(target.id, undefined, true)
+      }
     }
-    if (!id || id === 'local' || !get().targets.some((target) => target.id === id)) return
-    get().showInSidebar(id)
-    set({ selectedId: id })
-    void get().connect(id, undefined, true)
   },
 
   select: (id) => {
@@ -196,6 +213,19 @@ export const useTargets = create<TargetsState>((set, get) => ({
     const target = await call('targets.save', input)
     set((s) => ({ targets: upsertTarget(s.targets, target) }))
     return target
+  },
+
+  setAutoConnectOnStartup: async (id, enabled) => {
+    try {
+      await call('target.setAutoConnectOnStartup', { id, enabled })
+      set(({ targets }) => ({
+        targets: targets.map((target) => target.kind === 'ssh' && target.id === id
+          ? { ...target, autoConnectOnStartup: enabled }
+          : target),
+      }))
+    } catch (err) {
+      set({ notice: friendlyError(err, t('保存连接失败')) })
+    }
   },
 
   enableDirect: async (params) => {

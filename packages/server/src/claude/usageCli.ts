@@ -33,8 +33,12 @@ function parseLimit(value: unknown, windowDurationMins: number): Window | null {
 export function usageReportWindows(report: unknown): ClaudeUsageWindows | null {
   const limits = asRecord(asRecord(report)?.rate_limits)?.limits
   if (!Array.isArray(limits)) return null
-  const find = (kind: string) => limits.find((row) => asRecord(row)?.kind === kind && !asRecord(row)?.scope)
-  const windows = { primary: parseLimit(find('session'), 300), secondary: parseLimit(find('weekly_all'), 10_080) }
+  const find = (kind: string, minutes: number) =>
+    parseLimit(limits.find((row) => asRecord(row)?.kind === kind && !asRecord(row)?.scope), minutes)
+  const windows = {
+    primary: find('session', 300) ?? find('five_hour', 300),
+    secondary: find('weekly_all', 10_080) ?? find('seven_day', 10_080),
+  }
   return windows.primary || windows.secondary ? windows : null
 }
 

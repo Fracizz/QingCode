@@ -14,18 +14,18 @@ afterEach(() => {
 })
 
 it('加载目标时保留上次远程选择，启动连接的状态由后端更新', async () => {
-  const remote: SshTarget = { id: 'remote', name: '远程', kind: 'ssh', host: 'host', port: 22, username: 'user', auth: { kind: 'password' } }
+  const remote: SshTarget = { id: 'remote', name: '远程', kind: 'ssh', host: 'host', port: 22, username: 'user', auth: { kind: 'password' }, hasSavedSecret: true }
   const stored = new Map([['qn-last-target', remote.id]])
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => stored.get(key) ?? null,
     setItem: (key: string, value: string) => stored.set(key, value),
   })
-  backend.call.mockResolvedValueOnce([LOCAL_TARGET, remote]).mockResolvedValueOnce(undefined)
+  backend.call.mockResolvedValueOnce([{ ...LOCAL_TARGET, connectionState: 'ready' }, remote]).mockResolvedValueOnce(undefined)
   await useTargets.getState().load()
   expect(useTargets.getState().selectedId).toBe('local')
   expect(stored.get('qn-last-target')).toBe(remote.id)
 
-  useTargets.getState().restoreLast()
+  useTargets.getState().connectOnStartup(true)
   expect(useTargets.getState().selectedId).toBe(remote.id)
   expect(backend.call).toHaveBeenLastCalledWith('target.connect', { id: remote.id, startup: true })
   await Promise.resolve()
@@ -35,8 +35,11 @@ it('加载目标时保留上次远程选择，启动连接的状态由后端更�
   useTargets.getState().select('local')
   onState({ id: remote.id, state: 'error', detail: '启动时连接超时' })
   expect(useTargets.getState().states[remote.id]?.state).toBe('error')
+  expect(useTargets.getState().connectErrors[remote.id]).toBe('启动时连接超时')
   expect(useTargets.getState().selectedId).toBe('local')
   expect(stored.get('qn-last-target')).toBe('local')
+  onState({ id: remote.id, state: 'ready' })
+  expect(useTargets.getState().connectErrors[remote.id]).toBeUndefined()
 })
 
 it('选中的目标加入侧栏，从侧栏移除活动目标时回到本机', () => {

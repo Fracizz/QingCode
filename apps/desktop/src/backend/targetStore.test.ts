@@ -111,6 +111,28 @@ describe('upsertTarget / removeTarget', () => {
 })
 
 describe('readTargets / writeTargets', () => {
+  it('单独保存 SSH 自动连接偏好，编辑连接后仍可读回并重新开启', async () => {
+    const userData = await mkdtemp(join(tmpdir(), 'qn-target-auto-connect-'))
+    tempDirs.push(userData)
+    const previous = backendConfig.userData
+    backendConfig.userData = userData
+    try {
+      const target = ssh('remote', 'host.invalid')
+      await writeTargets(userData, [target])
+      expect(await readTargets(userData)).toContainEqual(target)
+
+      await router.invoke('target.setAutoConnectOnStartup', { id: target.id, enabled: false })
+      await router.invoke('targets.save', { ...target, name: '新名称' })
+      const edited = { ...target, name: '新名称', autoConnectOnStartup: false }
+      expect(await readTargets(userData)).toContainEqual(edited)
+
+      await router.invoke('target.setAutoConnectOnStartup', { id: target.id, enabled: true })
+      expect(await readTargets(userData)).toContainEqual({ ...edited, autoConnectOnStartup: true })
+    } finally {
+      backendConfig.userData = previous
+    }
+  })
+
   it('通过后端并发保存及删除时，各请求都看到上一次已提交的目标', async () => {
     const userData = await mkdtemp(join(tmpdir(), 'qn-target-mutations-'))
     tempDirs.push(userData)

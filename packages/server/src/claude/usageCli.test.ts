@@ -30,6 +30,19 @@ describe('Claude CLI /usage 额度', () => {
     expect(usageFromMessages([assistant, { ...result, local_command: undefined }])).toBeNull()
   })
 
+  it('兼容结构化报告中的旧窗口名，仍跳过有明确范围的额度', () => {
+    const resets_at = '2026-11-30T22:00:00-08:00'
+    const limits = [
+      { kind: 'five_hour', percent: 99, resets_at, scope: { model: { display_name: 'Opus' } } },
+      { kind: 'five_hour', percent: 0, resets_at: null },
+      { kind: 'seven_day', percent: 3, resets_at },
+    ]
+    expect(usageReportWindows({ rate_limits: { limits } })).toEqual({
+      primary: { usedPercent: 0, resetsAt: null, windowDurationMins: 300 },
+      secondary: { usedPercent: 3, resetsAt: Date.parse(resets_at) / 1000, windowDurationMins: 10_080 },
+    })
+  })
+
   it('保留已明确上报的 0%，允许重置时间未知', () => {
     const session = { kind: 'session', percent: 0, resets_at: null }
     expect(usageReportWindows({ rate_limits: { limits: [session] } })).toEqual({

@@ -1,12 +1,12 @@
-import { useEffect } from 'react'
-import { Download, Pencil, Trash2 } from 'lucide-react'
-import { t } from '@qn/codex-client'
+import { useEffect, useState } from 'react'
+import { Download, Pencil, Trash2, Wifi } from 'lucide-react'
+import { t, translateMessage } from '@qn/codex-client'
 import type { SshTarget, Target } from '../../../../shared/backendApi'
 import { openForceUpdate } from '../../components/ForceUpdateDialog'
 import { targetDisplayName } from '../../components/targetName'
-import { EmptyState } from '../../components/ui'
-import { canShowServerUpdate, isServerUpdatePending } from '../../lib/targetStatus'
-import { useTargets } from '../../store/targets'
+import { Checkbox, EmptyState, ErrorNote } from '../../components/ui'
+import { canShowServerUpdate, isServerUpdatePending, isTargetBusy, targetStateLabel } from '../../lib/targetStatus'
+import { needsSshPassword, useTargets } from '../../store/targets'
 
 function kindLabel(target: Target): string {
   if (target.kind === 'local') return t('本机')
@@ -19,16 +19,34 @@ function addressOf(target: Target): string {
   return `${target.host}:${target.port}`
 }
 
-/** 编辑和删除交回宿主，复用连接表单。 */
+function AutoConnectCheckbox({ target }: { target: SshTarget }) {
+  const save = useTargets((state) => state.setAutoConnectOnStartup)
+  const [saving, setSaving] = useState(false)
+
+  return (
+    <Checkbox checked={target.autoConnectOnStartup !== false} disabled={saving} onChange={(enabled) => {
+      setSaving(true)
+      void save(target.id, enabled).finally(() => setSaving(false))
+    }}>
+      <span className="sr-only">{targetDisplayName(target)} · </span>
+      {t('启动时自动连接')}
+    </Checkbox>
+  )
+}
+
+/** 连接、编辑和删除复用宿主的流程。 */
 export function ConnectionSection({
+  onConnectTarget,
   onEditTarget,
   onRemoveTarget,
 }: {
+  onConnectTarget?: (id: string) => void
   onEditTarget?: (target: SshTarget) => void
   onRemoveTarget?: (id: string) => void
 }) {
   const targets = useTargets((state) => state.targets)
   const states = useTargets((state) => state.states)
+  const connectErrors = useTargets((state) => state.connectErrors)
   const loaded = useTargets((state) => state.loaded)
   const load = useTargets((state) => state.load)
 
@@ -40,10 +58,16 @@ export function ConnectionSection({
     return <EmptyState>{t('正在读取已保存的连接…')}</EmptyState>
   }
 
+  const failure = t('连接失败')
   return (
     <ul className="space-y-1.5">
       {targets.map((target) => {
         const status = states[target.id]
+        const state = status?.state ?? 'idle'
+        const busy = isTargetBusy(state)
+        const reason = state === 'error' ? translateMessage(connectErrors[target.id] || status?.detail || '') : ''
+        const needsPassword = target.kind === 'ssh' && state === 'idle' &&
+          target.autoConnectOnStartup !== false && needsSshPassword(target)
         return (
           <li key={target.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-qn-inset px-3 py-2">
             <div className="min-w-0 flex-1 basis-32">
@@ -56,8 +80,21 @@ export function ConnectionSection({
               <div className="flex flex-wrap items-baseline gap-x-2">
                 <span className="truncate font-mono text-ui-sm text-qn-dim">{addressOf(target)}</span>
                 {isServerUpdatePending(status) && <span className="text-ui-xs text-qn-muted">{t('Server 待更新')}</span>}
+                {needsPassword && <span className="text-ui-xs text-qn-muted">{t('自动连接需要已保存的 SSH 密码')}</span>}
               </div>
             </div>
+            {target.kind === 'ssh' && <AutoConnectCheckbox target={target} />}
+            {target.kind === 'ssh' && state !== 'ready' && onConnectTarget && (
+              <button
+                type="button"
+                className="qn-button-subtle flex shrink-0 items-center gap-1 px-2.5 py-1 text-ui-sm disabled:opacity-40"
+                disabled={busy}
+                onClick={() => onConnectTarget(target.id)}
+              >
+                <Wifi size={13} aria-hidden />
+                {busy ? translateMessage(targetStateLabel[state]) : state === 'error' ? t('重试连接') : t('连接')}
+              </button>
+            )}
             {canShowServerUpdate(target, status) && (
               <button
                 type="button"
@@ -85,6 +122,9 @@ export function ConnectionSection({
               >
                 <Trash2 size={13} /> {t('删除')}
               </button>
+            )}
+            {target.kind === 'ssh' && state === 'error' && (
+              <ErrorNote message={reason && reason !== failure ? `${failure}\n${reason}` : failure} variant="compact" className="basis-full" />
             )}
           </li>
         )
