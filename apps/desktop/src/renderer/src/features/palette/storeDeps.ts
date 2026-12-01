@@ -1,3 +1,4 @@
+import { openScheduleCenter } from '../schedule/scheduleStore'
 import { SETTINGS_SECTIONS, openSettings, type SettingsSectionId } from '../settings'
 import { TERMINAL_SHORTCUT, useTerminalDock } from '../terminal/dockState'
 import { useCodex } from '../../store/codex'
@@ -19,6 +20,7 @@ export function storeCommandDeps(): DefaultCommandDeps<SettingsSectionId> {
   return {
     toggleDockTool: (tool) => useDock.getState().toggleTool(tool),
     hideDockTool: () => useDock.getState().hideTool(),
+    openSchedules: openScheduleCenter,
     toggleSidebar: () => useUi.getState().toggleSidebar(),
     toggleTerminal: useTerminalDock.getState().toggle,
     terminalShortcut: TERMINAL_SHORTCUT,
