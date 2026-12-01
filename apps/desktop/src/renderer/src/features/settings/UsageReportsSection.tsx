@@ -21,7 +21,7 @@ import { agentLabel } from '../../lib/agents'
 import { call } from '../../lib/backend'
 import { friendlyError } from '../../lib/errors'
 
-export function UsageReportsSection({ targetId, ready }: { targetId: string; ready: boolean }) {
+export function UsageReportsSection({ targetId, ready, toolRevision = 0 }: { targetId: string; ready: boolean; toolRevision?: number }) {
   const [agent, setAgent] = useState<(typeof USAGE_REPORT_AGENTS)[number]>('claude')
   const [reports, setReports] = useState<ImportedUsageReports>({})
   const [loading, setLoading] = useState(true)
@@ -58,7 +58,7 @@ export function UsageReportsSection({ targetId, ready }: { targetId: string; rea
       if (active) setReading(false)
     })
     return () => { active = false }
-  }, [targetId, agent, ready, revision])
+  }, [targetId, agent, ready, revision, toolRevision])
 
   async function update(file?: File) {
     setPending(true)

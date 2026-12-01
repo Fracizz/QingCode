@@ -21,6 +21,7 @@ import { AgentPicker } from './AgentPicker'
 import { BackgroundTasksPanel } from './BackgroundTasksPanel'
 import { ChatCommandDialogs, ChatContextUsage, useChatCommands } from './ChatCommands'
 import { ChatApprovals, ChatHistoryButton, ChatJumpToBottom, ChatTranscript } from './ChatTranscript'
+import { ChatTargetNote } from './ChatTargetNote'
 import { CodexThreadActions } from './CodexThreadActions'
 import { Composer } from './Composer'
 import { TurnProgress } from './MessageItem'
@@ -39,7 +40,7 @@ import { useQueuedMessageEdit } from './useQueuedMessageEdit'
 
 const noItems: ItemView[] = []
 
-export function SideChat({ visible = true }: { visible?: boolean }) {
+export function SideChat({ visible = true, onConnect }: { visible?: boolean; onConnect?: (id: string) => void }) {
   const ownerKey = useCodex(currentChatKey)
   const side = useCodex(currentSideChat)
   const sideOpen = side?.open
@@ -244,7 +245,8 @@ export function SideChat({ visible = true }: { visible?: boolean }) {
           onAdd={addSideAnnotation}
         >
           <div ref={contentRef} className={`mx-auto flex min-h-full flex-col ${contentWidthClassName}`}>
-            {openError && <div className="mb-3"><ErrorNote message={openError} /></div>}
+            {!side.expired && targetState !== 'ready' && <ChatTargetNote targetId={sideTargetId} onConnect={onConnect} />}
+            {targetState === 'ready' && openError && <div className="mb-3"><ErrorNote message={openError} /></div>}
             {!running && !interrupted && view?.error && <div className="mb-3"><TurnErrorNote error={view.error} /></div>}
             {showWelcome ? (
               <div className="flex flex-1 items-center justify-center">

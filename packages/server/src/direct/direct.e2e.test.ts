@@ -169,7 +169,8 @@ describe('daemon 直连', () => {
     expect(await good.wait((f) => f.t === 'res' && f.id === 2)).toMatchObject({ ok: false, error: { code: 'forbidden' } })
     good.send({ t: 'req', id: 3, method: 'plugins.rgStatus' })
     expect(await good.wait((f) => f.t === 'res' && f.id === 3)).toMatchObject({ ok: true, result: { source: expect.any(String) } })
-    for (const [id, method] of [[4, 'plugins.rgInstall'], [5, 'plugins.rgRemove'], [6, 'agent.restart'], [7, 'codex.mcpReload']] as const) {
+    for (const [id, method] of [[4, 'plugins.rgInstall'], [5, 'plugins.rgRemove'], [6, 'agent.restart'], [7, 'codex.mcpReload'],
+      [8, 'plugins.ccusageInstall'], [9, 'plugins.ccusageRemove']] as const) {
       good.send({ t: 'req', id, method, ...(method === 'agent.restart' ? { params: { agent: 'codex' } } : {}) })
       expect(await good.wait((f) => f.t === 'res' && f.id === id)).toMatchObject({ ok: false, error: { code: 'forbidden' } })
     }

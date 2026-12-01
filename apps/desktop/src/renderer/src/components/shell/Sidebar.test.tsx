@@ -821,6 +821,7 @@ it('点击项目图标、名称、行尾箭头或使用项目菜单切换列表�
     expect(onConnect).toHaveBeenCalledWith(target.id)
     const otherHeader = host.querySelector<HTMLElement>('[data-qn-tip="其他项目"]')!.closest('button')!
     await act(() => otherHeader.click())
+    expect(onSelectTarget).toHaveBeenCalledWith(target.id)
     expect(select).toHaveBeenCalledWith(other)
     expect(list(other.name)).toBeNull()
   } finally {

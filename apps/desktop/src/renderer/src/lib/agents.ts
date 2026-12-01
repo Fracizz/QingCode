@@ -63,6 +63,7 @@ function errorCode(err: unknown): string {
 export function classifyAgentOpenError(agent: AgentKind, err: unknown): AgentAvailability {
   const raw = rawMessage(err)
   const code = errorCode(err)
+  if (code === 'not_connected') return { state: 'unknown', detail: t('项目主机未连接') }
   const missing =
     code === 'agent_unavailable' ||
     /未找到|未安装|未登录|not found|ENOENT|spawn|login/i.test(raw)
@@ -72,7 +73,7 @@ export function classifyAgentOpenError(agent: AgentKind, err: unknown): AgentAva
       detail: translateMessage(raw) || t('未找到 {agent}', { agent }),
     }
   }
-  if (code === 'not_connected' || /未连接|连接中|deploying|connecting/i.test(raw)) {
+  if (/未连接|连接中|deploying|connecting/i.test(raw)) {
     return { state: 'unknown', detail: translateMessage(raw) || t('目标尚未连接') }
   }
   return { state: 'error', detail: translateMessage(raw) || t('打开失败') }

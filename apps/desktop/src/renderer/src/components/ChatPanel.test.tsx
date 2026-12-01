@@ -20,7 +20,46 @@ import { TooltipProvider, tooltipDelay } from './primitives'
 import { RenderBoundary } from './RenderBoundary'
 import { SideChat } from './SideChat'
 import { MainHeader } from './shell/MainHeader'
-import { LOCAL_TARGET } from '../../../shared/backendApi'
+import { LOCAL_TARGET, type SshTarget } from '../../../shared/backendApi'
+
+it('主聊按主机名称显示连接进度和失败原因，重新连接按钮操作原主机', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class {
+    observe() {}
+    disconnect() {}
+  })
+  const originalChat = useCodex.getState()
+  const originalTargets = useTargets.getState()
+  const target: SshTarget = { kind: 'ssh', id: 'legacy-remote', name: '开发主机', host: 'dev', port: 22,
+    username: 'user', auth: { kind: 'agent' } }
+  const onConnect = vi.fn()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    await act(() => {
+      useTargets.setState({ targets: [target], selectedId: target.id,
+        states: { [target.id]: { id: target.id, state: 'deploying' } } })
+      useCodex.setState({ currentTargetId: target.id, currentThreadId: null, currentCwd: null })
+      root.render(<TooltipProvider><ChatPanel onConnect={onConnect} onAddTarget={vi.fn()} /></TooltipProvider>)
+    })
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('正在准备「开发主机」上的服务…')
+    expect(host.querySelector('[role="alert"]')).toBeNull()
+
+    await act(() => useTargets.setState({ states: { [target.id]: { id: target.id, state: 'error', detail: 'SSH 握手超时' } } }))
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('无法连接到「开发主机」\nSSH 握手超时')
+    expect(host.textContent).not.toContain(target.id)
+    const reconnect = [...host.querySelectorAll('button')].find((button) => button.textContent === '重新连接')
+    expect(reconnect).toBeDefined()
+    await act(() => reconnect?.click())
+    expect(onConnect).toHaveBeenCalledWith(target.id)
+  } finally {
+    await act(() => root.unmount())
+    useCodex.setState(originalChat)
+    useTargets.setState(originalTargets)
+    host.remove()
+    vi.unstubAllGlobals()
+  }
+})
 
 it('主聊宽屏卡片打开本轮证据和待处理项，窄屏或关闭时子代理回到顶栏', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)

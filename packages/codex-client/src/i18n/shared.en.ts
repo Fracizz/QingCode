@@ -129,6 +129,8 @@ export default {
   '返回的对话与所选对话不一致，请重试': 'The returned session does not match the selected one. Try again',
   '对话历史分页未前进，请重试': 'Session history paging stalled. Try again',
   '已取消加载对话历史': 'Loading session history was cancelled',
+  '项目主机未连接': 'The project host is not connected',
+  '主机「{name}」未连接': 'Host “{name}” is not connected',
   '对话条目分页未前进，请重试': 'Session item paging stalled. Try again',
 
   // 对话与审批

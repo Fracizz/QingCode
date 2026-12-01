@@ -4,7 +4,7 @@ import { mkdir, open, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { gunzip } from 'node:zlib'
-import { MAX_RG_BINARY_BYTES, parseRgPluginInfo, RG_PLUGIN_PLATFORMS, type RgPluginInfo, type RgPluginPlatform } from '@qn/protocol'
+import { isOfflinePluginTool, MAX_RG_BINARY_BYTES, parseRgPluginInfo, RG_PLUGIN_PLATFORMS, type OfflinePluginTool, type RgPluginInfo, type RgPluginPlatform } from '@qn/protocol'
 import { RouterError } from './router'
 
 const unzip = promisify(gunzip)
@@ -30,7 +30,9 @@ async function readArchive(path: string): Promise<Buffer> {
   }
 }
 
-export async function unpackRgPlugin(archive: Buffer): Promise<{ info: RgPluginInfo; binary: string }> {
+export async function unpackToolPlugin(archive: Buffer, expectedTool?: OfflinePluginTool): Promise<{
+  tool: OfflinePluginTool; info: RgPluginInfo; binary: string
+}> {
   let raw: unknown
   try {
     const bytes = await unzip(archive, { maxOutputLength: MAX_BASE64 + 512 * 1024 })
@@ -41,7 +43,8 @@ export async function unpackRgPlugin(archive: Buffer): Promise<{ info: RgPluginI
   if (!raw || typeof raw !== 'object') throw new RouterError('invalid_params', '插件包格式无效')
   const { format, tool, info: metadata, binary, license } = raw as Record<string, unknown>
   const info = parseRgPluginInfo(metadata)
-  if (format !== 1 || tool !== 'rg' || !info || typeof license !== 'string' || !license.trim() ||
+  if (format !== 1 || !isOfflinePluginTool(tool) || (expectedTool && tool !== expectedTool) ||
+      !info || typeof license !== 'string' || !license.trim() || Buffer.byteLength(license) > 128 * 1024 ||
       typeof binary !== 'string' || binary.length === 0 || binary.length > MAX_BASE64) {
     throw new RouterError('invalid_params', '插件包格式无效')
   }
@@ -50,44 +53,46 @@ export async function unpackRgPlugin(archive: Buffer): Promise<{ info: RgPluginI
       createHash('sha256').update(bytes).digest('hex') !== info.sha256) {
     throw new RouterError('invalid_params', '插件 SHA-256 校验失败')
   }
-  return { info, binary }
+  return { tool, info, binary }
 }
 
 export class PluginPackages {
   readonly #directory: string
 
   constructor(userData: string) {
-    this.#directory = join(userData, 'plugins', 'rg')
+    this.#directory = join(userData, 'plugins')
   }
 
-  #path(platform: RgPluginPlatform): string {
-    return join(this.#directory, `${platform}.qnplugin`)
+  #path(tool: OfflinePluginTool, platform: RgPluginPlatform): string {
+    return join(this.#directory, tool, `${platform}.qnplugin`)
   }
 
-  async list(): Promise<RgPluginInfo[]> {
+  async list(tool: OfflinePluginTool): Promise<RgPluginInfo[]> {
     const entries: RgPluginInfo[] = []
     // 逐个校验，避免启动管理页时同时解压多个平台的大包。
     for (const platform of RG_PLUGIN_PLATFORMS) {
-      const entry = await this.read(platform).catch(() => null)
+      const entry = await this.read(tool, platform).catch(() => null)
       if (entry) entries.push(entry.info)
     }
     return entries
   }
 
-  async read(platform: RgPluginPlatform): Promise<{ info: RgPluginInfo; binary: string }> {
+  async read(tool: OfflinePluginTool, platform: RgPluginPlatform): Promise<{ info: RgPluginInfo; binary: string }> {
     try {
-      return await unpackRgPlugin(await readArchive(this.#path(platform)))
+      const { info, binary } = await unpackToolPlugin(await readArchive(this.#path(tool, platform)), tool)
+      if (info.platform !== platform) throw new RouterError('invalid_params', '插件包格式无效')
+      return { info, binary }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new RouterError('not_found', '请先导入目标平台的插件包')
       throw error
     }
   }
 
-  async import(path: string): Promise<RgPluginInfo> {
+  async import(path: string): Promise<RgPluginInfo & { tool: OfflinePluginTool }> {
     const archive = await readArchive(path)
-    const { info } = await unpackRgPlugin(archive)
-    await mkdir(this.#directory, { recursive: true, mode: 0o700 })
-    const destination = this.#path(info.platform)
+    const { tool, info } = await unpackToolPlugin(archive)
+    await mkdir(join(this.#directory, tool), { recursive: true, mode: 0o700 })
+    const destination = this.#path(tool, info.platform)
     const tmp = `${destination}.${randomUUID()}.tmp`
     try {
       await writeFile(tmp, archive, { flag: 'wx', mode: 0o600 })
@@ -95,10 +100,10 @@ export class PluginPackages {
     } finally {
       await rm(tmp, { force: true }).catch(() => undefined)
     }
-    return info
+    return { ...info, tool }
   }
 
-  async remove(platform: RgPluginPlatform): Promise<void> {
-    await rm(this.#path(platform), { force: true })
+  async remove(tool: OfflinePluginTool, platform: RgPluginPlatform): Promise<void> {
+    await rm(this.#path(tool, platform), { force: true })
   }
 }

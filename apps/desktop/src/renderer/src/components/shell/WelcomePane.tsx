@@ -1,8 +1,8 @@
 import { Check, ChevronDown, Folder, FolderPlus, PlugZap, ServerCog } from 'lucide-react'
 import { getLocale, t } from '@qn/codex-client'
-import { isTargetActive, isTargetBusy, targetStateLabel } from '../../lib/targetStatus'
+import { isTargetActive, targetStateLabel } from '../../lib/targetStatus'
 import { useProjects } from '../../store/projects'
-import { useTargets } from '../../store/targets'
+import { needsSshPassword, useTargets } from '../../store/targets'
 import { useUi } from '../../store/ui'
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from '../primitives'
 import { targetDisplayName } from '../targetName'
@@ -74,22 +74,21 @@ export function WelcomePane({ onConnect, onAddTarget }: { onConnect: (id: string
 
       {project && active && <p className="mt-1 max-w-full wrap-anywhere font-mono text-ui text-qn-dim">{project.path}</p>}
 
-      {!active && (
+      {state === 'idle' && (
         <div className="mt-6 flex flex-col items-center gap-3">
           <p className="text-ui-lg text-qn-muted">
             {targetName}
             <span className="mx-1.5 text-qn-dim">·</span>
-            <span className={state === 'error' ? 'text-qn-danger' : ''}>{targetStateLabel[state]}</span>
+            <span>{targetStateLabel[state]}</span>
           </p>
           <button
             type="button"
             className="qn-button inline-flex items-center gap-2 px-4 py-2"
-            disabled={isTargetBusy(state)}
             onClick={() => onConnect(selectedId)}
           >
             <PlugZap size={16} />
-            {isTargetBusy(state)
-              ? t('正在连接…')
+            {needsSshPassword(target)
+              ? t('输入 SSH 密码')
               // 不用占位模板：过短的模板会让 translateMessage 误匹配其他以“连接”开头的提示。
               : [t('连接'), targetName].join(getLocale() === 'en' ? ' ' : '')}
           </button>

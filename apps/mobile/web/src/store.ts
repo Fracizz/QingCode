@@ -144,7 +144,7 @@ import type {
 import type { MobileServerCall } from '@qn/codex-client'
 import { accessPreference, activeConnection, chatPathUntrusted, currentCwd, modelPrefsOf, selectedSendAddress, sendKey, storedAccess, type SendAddress } from './store/chatState'
 import { createSendQueue, type SendActions } from './store/sendQueue'
-import { connectSavedTarget, createAgentSessions, isTargetDisconnected, type AgentSessionActions } from './store/agentSessions'
+import { connectSavedTarget, createAgentSessions, disconnectedHostMessage, isTargetDisconnected, type AgentSessionActions } from './store/agentSessions'
 import { createDesktopConnection, STORAGE_ACTIVE, STORAGE_CONNECTIONS, type DesktopConnectionActions, type FormState } from './store/desktopConnection'
 import { createFileViewer, type FileViewerActions, type ViewerState } from './store/fileViewer'
 import { createMobileQuota, type QuotaActions, type RateLimitEntry } from './store/quota'
@@ -1953,7 +1953,7 @@ export const useApp = create<AppState>((set, get, api) => {
           set({ missingThread: { desktopId: conn.id, targetId, agent: picked, threadId: id, title } })
         } else if (isCurrent()) {
           desktopConnection.markRepairError(conn, desktopConnection.desktopEpoch, err)
-          set({ error: hostKeyMessage(err, t('打开对话失败')) })
+          set({ error: isTargetDisconnected(err) ? disconnectedHostMessage(get(), targetId) : hostKeyMessage(err, t('打开对话失败')) })
         }
         return false
       } finally {

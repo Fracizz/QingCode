@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gzipSync, gunzipSync } from 'node:zlib'
 import { expect, it } from 'vitest'
-import { PluginPackages, unpackRgPlugin } from './pluginPackages'
+import { PluginPackages, unpackToolPlugin } from './pluginPackages'
 
-it('独立打包、校验发版附件及纯离线导入往返', async () => {
+it.each(['rg', 'ccusage'] as const)('%s 独立打包、校验发版附件及纯离线导入往返', async (tool) => {
   const root = await mkdtemp(join(tmpdir(), 'qn-plugin-pack-'))
   try {
     const binary = join(root, 'rg')
@@ -15,6 +15,7 @@ it('独立打包、校验发版附件及纯离线导入往返', async () => {
     await Promise.all([writeFile(binary, 'sample bytes'), writeFile(license, 'fixture license')])
     const output = execFileSync(process.execPath, [
       '--experimental-strip-types', 'scripts/package-rg-plugin.mjs',
+      ...(tool === 'ccusage' ? ['--tool', tool] : []),
       '--binary', binary, '--license', license, '--platform', 'linux-x64', '--version', '16.0.0',
       '--release', '0.0.3-beta.7', '--out', root,
     ], { encoding: 'utf8' }).trim().split(/\r?\n/)
@@ -22,7 +23,7 @@ it('独立打包、校验发版附件及纯离线导入往返', async () => {
     const archive = await readFile(artifact)
     const hash = createHash('sha256').update(archive).digest('hex')
     expect((await readFile(checksum, 'utf8')).trim().split(/\s+/)[0]).toBe(hash)
-    const library = new PluginPackages(root)
+    const library = new PluginPackages(root, tool)
     const info = await library.import(artifact)
     expect(info).toMatchObject({ platform: 'linux-x64', version: '16.0.0' })
     expect(await library.list()).toEqual([info])
@@ -30,7 +31,10 @@ it('独立打包、校验发版附件及纯离线导入往返', async () => {
 
     const tampered = JSON.parse(gunzipSync(archive).toString('utf8'))
     tampered.binary = Buffer.from('changed bytes').toString('base64')
-    await expect(unpackRgPlugin(gzipSync(JSON.stringify(tampered)))).rejects.toThrow('SHA-256')
+    await expect(unpackToolPlugin(gzipSync(JSON.stringify(tampered)), tool)).rejects.toThrow('SHA-256')
+    const other = new PluginPackages(root, tool === 'ccusage' ? 'rg' : 'ccusage')
+    await expect(other.import(artifact)).rejects.toThrow('插件包格式无效')
+    expect(await other.list()).toEqual([])
     await library.remove('linux-x64')
     expect(await library.list()).toEqual([])
   } finally {

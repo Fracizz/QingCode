@@ -1,5 +1,5 @@
 import { extname, isAbsolute } from 'node:path'
-import { isRgPluginPlatform, parseRgPluginInfo, type RgPluginStatus } from '@qn/protocol'
+import { isOfflinePluginTool, isRgPluginPlatform, parseRgPluginInfo, type OfflinePluginTool, type RgPluginStatus } from '@qn/protocol'
 import { PluginPackages } from './pluginPackages'
 import { RouterError, type BackendRouter } from './router'
 import type { TargetManager } from './targets'
@@ -14,9 +14,16 @@ function targetId(params: unknown): string {
   return id
 }
 
+function pluginTool(params: unknown): OfflinePluginTool {
+  const { tool = 'rg' } = record(params)
+  if (!isOfflinePluginTool(tool)) throw new RouterError('invalid_params', '插件包格式无效')
+  return tool
+}
+
 export function registerPluginMethods(router: BackendRouter, manager: TargetManager, userData: string): void {
   const packages = new PluginPackages(userData)
-  router.register('plugins.list', () => packages.list())
+  router.register('plugins.list', () => packages.list('rg'))
+  router.register('plugins.ccusageList', () => packages.list('ccusage'))
   router.register('plugins.import', (params) => {
     const { path } = record(params)
     if (typeof path !== 'string' || !isAbsolute(path) || extname(path).toLowerCase() !== '.qnplugin') {
@@ -27,11 +34,11 @@ export function registerPluginMethods(router: BackendRouter, manager: TargetMana
   router.register('plugins.forget', (params) => {
     const { platform } = record(params)
     if (!isRgPluginPlatform(platform)) throw new RouterError('invalid_params', '插件包格式无效')
-    return packages.remove(platform)
+    return packages.remove(pluginTool(params), platform)
   })
   router.register('plugins.status', async (params) => {
     try {
-      return await manager.request(targetId(params), 'plugins.rgStatus') as RgPluginStatus
+      return await manager.request(targetId(params), `plugins.${pluginTool(params)}Status`) as RgPluginStatus
     } catch (error) {
       if (error instanceof RouterError && error.code === 'method') {
         throw new RouterError('method', '请先更新目标 Server 再管理插件')
@@ -41,14 +48,15 @@ export function registerPluginMethods(router: BackendRouter, manager: TargetMana
   })
   router.register('plugins.install', async (params) => {
     const id = targetId(params)
+    const tool = pluginTool(params)
     const requested = parseRgPluginInfo(record(params).info)
     if (!requested) throw new RouterError('invalid_params', '插件包格式无效')
-    const pack = await packages.read(requested.platform)
+    const pack = await packages.read(tool, requested.platform)
     if (pack.info.sha256 !== requested.sha256 || pack.info.platform !== requested.platform || pack.info.version !== requested.version) {
       throw new RouterError('conflict', '离线插件包已更改，请刷新后再安装')
     }
-    return await manager.manageRg(id, 'plugins.rgInstall', pack) as RgPluginStatus
+    return await manager.manageToolPlugin(id, `plugins.${tool}Install`, pack) as RgPluginStatus
   })
   router.register('plugins.remove', async (params) =>
-    await manager.manageRg(targetId(params), 'plugins.rgRemove') as RgPluginStatus)
+    await manager.manageToolPlugin(targetId(params), `plugins.${pluginTool(params)}Remove`) as RgPluginStatus)
 }

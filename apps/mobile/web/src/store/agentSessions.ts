@@ -22,6 +22,13 @@ const openFailureMessage = (agent: AgentKind, err: unknown): string =>
 export const isTargetDisconnected = (err: unknown): boolean =>
   errorCode(err) === 'not_connected' || (isRecord(err) && errorCode(err.data) === 'not_connected')
 
+export function disconnectedHostMessage(state: AppState, targetId: string): string {
+  const target = state.targets.find(({ id }) => id === targetId)
+  return state.targetErrors[targetId] ?? (target
+    ? t('主机「{name}」未连接', { name: target.kind === 'local' ? t('本机') : target.name })
+    : t('项目主机未连接'))
+}
+
 export const connectSavedTarget = (conn: Connection, targetId: string): Promise<unknown> =>
   getGateway().rpc(conn, 'target.connect', { id: targetId }, undefined, 120_000)
 
@@ -254,12 +261,13 @@ export function createAgentSessions({
         } catch (err) {
           if (!isCurrent()) return false
           connection().markRepairError(conn, epoch, err)
+          const disconnected = isTargetDisconnected(err)
           patchSession(key, (value) => ({
             ...value,
             opened: false,
             opening: false,
-            openError: openFailureMessage(agent, err),
-            openErrorCode: errorCode(err),
+            openError: disconnected ? disconnectedHostMessage(get(), targetId) : openFailureMessage(agent, err),
+            openErrorCode: disconnected ? 'not_connected' : errorCode(err),
           }), session)
           return false
         } finally {

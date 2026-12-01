@@ -2,9 +2,10 @@ import { execFile } from 'node:child_process'
 import { constants } from 'node:fs'
 import { access, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { delimiter, isAbsolute, join } from 'node:path'
+import { delimiter, dirname, isAbsolute, join } from 'node:path'
 import { MAX_USAGE_REPORT_BYTES, parseCcusageDaily, type AgentKind, type CcusageReport } from '@qn/protocol'
 import { agentConfigEnv } from './agentHost'
+import { ManagedToolPlugin } from './rgPlugin'
 
 const CACHE_MS = 30_000
 const TIMEOUT_MS = 12_000
@@ -55,9 +56,25 @@ async function resolveCcusage(env: NodeJS.ProcessEnv): Promise<string | undefine
   return undefined
 }
 
-async function readCcusage(agent: AgentKind, configDir?: string): Promise<CcusageReport | null> {
+function probeCcusageVersion(command: string): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    execFile(command, ['--offline', '--version'], {
+      cwd: dirname(command), env: usageEnv('pi'), timeout: 3000, maxBuffer: 64 * 1024, windowsHide: true,
+    }, (error, stdout) => resolve(error ? undefined : /^ccusage (\d+\.\d+\.\d+)(?:\s|$)/.exec(stdout)?.[1]))
+  })
+}
+
+export function createCcusagePlugin(stateDir: string): ManagedToolPlugin {
+  return new ManagedToolPlugin(stateDir, 'ccusage', async () => {
+    const command = await resolveCcusage(usageEnv('pi'))
+    const version = command && await probeCcusageVersion(command)
+    return command && version ? { command, version } : undefined
+  }, probeCcusageVersion)
+}
+
+async function readCcusage(agent: AgentKind, configDir?: string, plugin?: ManagedToolPlugin): Promise<CcusageReport | null> {
   const env = usageEnv(agent, configDir)
-  const command = await resolveCcusage(env)
+  const command = await plugin?.managedExecutable() ?? await resolveCcusage(env)
   if (!command) return null
   const cwd = await mkdtemp(join(tmpdir(), 'qn-ccusage-'))
   try {
@@ -76,6 +93,10 @@ async function readCcusage(agent: AgentKind, configDir?: string): Promise<Ccusag
   } finally {
     await rm(cwd, { recursive: true, force: true }).catch(() => undefined)
   }
+}
+
+export function createManagedCcusageReader(plugin: ManagedToolPlugin) {
+  return createCcusageReader((agent, configDir) => readCcusage(agent, configDir, plugin))
 }
 
 export function createCcusageReader(run = readCcusage) {

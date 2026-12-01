@@ -60,11 +60,12 @@ it('在选中目标导入 PowerShell 导出的报表，随后可移除', async (
   const bytes = Uint16Array.from([0xfeff, ...Array.from(text, (char) => char.charCodeAt(0))])
   const file = { size: bytes.byteLength, arrayBuffer: async () => bytes.buffer }
   const request = vi.mocked(call)
-  request.mockResolvedValueOnce({}).mockResolvedValueOnce({ importedAt: Date.now(), daily: [day] }).mockResolvedValueOnce(undefined)
+  request.mockResolvedValueOnce([]).mockResolvedValueOnce({})
+    .mockResolvedValueOnce({ importedAt: Date.now(), daily: [day] }).mockResolvedValueOnce(undefined)
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   try {
-    await act(() => root.render(<PluginsSection visible={(id) => id === 'ccusage-reports'} />))
+    await act(() => root.render(<TooltipProvider><PluginsSection visible={(id) => id === 'ccusage-reports'} /></TooltipProvider>))
     const input = host.querySelector('input[type="file"]')!
     Object.defineProperty(input, 'files', { value: [file] })
     await act(() => input.dispatchEvent(new Event('change', { bubbles: true })))
@@ -91,11 +92,12 @@ it('目标连通时优先显示 ccusage，刷新不可用时改用已导入的�
   const manual = { importedAt: Date.now(), daily: [{ ...day, totalTokens: 20, inputTokens: 20 }] }
   const live = { source: 'ccusage', readAt: Date.now(), daily: [day] }
   const request = vi.mocked(call)
-  request.mockResolvedValueOnce({ claude: manual }).mockResolvedValueOnce(live).mockResolvedValueOnce(null)
+  request.mockResolvedValueOnce([]).mockResolvedValueOnce({ platform: 'win32-x64', source: 'missing' })
+    .mockResolvedValueOnce({ claude: manual }).mockResolvedValueOnce(live).mockResolvedValueOnce(null)
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   try {
-    await act(() => root.render(<PluginsSection visible={(id) => id === 'ccusage-reports'} />))
+    await act(() => root.render(<TooltipProvider><PluginsSection visible={(id) => id === 'ccusage-reports'} /></TooltipProvider>))
     expect(request).toHaveBeenCalledWith('usageReports.read', { targetId: 'local', agent: 'claude' })
     expect(host.textContent).toContain('来源 ccusage · 读取时间')
     expect(host.textContent).toContain('50tokens')

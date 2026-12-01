@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { addOptimisticUser, DRAFT_THREAD_ID, loadThread, pendingSteerItem, STREAM_FLUSH_MS, threadDisplayStatus, type UserInput } from '@qn/codex-client'
+import type { SshTarget } from '../../../shared/backendApi'
 import { defaultAppSettings } from '../features/settings/settingsModel'
 import { useSettings } from '../features/settings/settingsStore'
 import { sessionKey } from '../lib/agents'
@@ -1504,6 +1505,70 @@ describe('打开历史会话', () => {
       id, status: { type: 'idle' },
       turns: [{ id: 'turn', status: 'completed', items: [{ id: 'reply', type: 'agentMessage', text }] }],
     },
+  })
+
+  it('打开导入主机上的历史时自动连接，三个 Agent 共用连接和部署', async () => {
+    const remote: SshTarget = { kind: 'ssh', id: 'legacy-remote', name: '开发主机', host: 'dev', port: 22,
+      username: 'user', auth: { kind: 'password' }, hasSavedSecret: true }
+    const original = useTargets.getState()
+    const setState = (state: 'idle' | 'deploying' | 'ready') => useTargets.setState({ states: { [remote.id]: { id: remote.id, state } } })
+    let finishConnect!: () => void
+    const connect = new Promise<void>((resolve) => { finishConnect = resolve })
+    let ready = false
+    callMock.mockImplementation(async (method: string, params?: CallParams) => {
+      if (method === 'target.connect') {
+        setState('deploying')
+        return connect
+      }
+      if (method === 'server.req' && params?.method === 'codex.open' && !ready) {
+        throw Object.assign(new Error(`目标 ${remote.id} 未连接`), { code: 'not_connected' })
+      }
+      const msg = params?.msg
+      if (method === 'codex.send' && msg?.method === 'thread/resume') {
+        queueMicrotask(() => emitRecv({ id: msg.id, result: history('saved') }, params?.agent, remote.id))
+        return {}
+      }
+      return fakeCall(method, params)
+    })
+    const store = useCodex.getState
+    try {
+      useTargets.setState({ targets: [remote] })
+      setState('idle')
+      store().setContext(remote.id, '/project')
+      const openHistory = store().openThread('saved', 'codex')
+      const openAgents = Promise.all([store().ensureOpen(remote.id, 'claude'), store().ensureOpen(remote.id, 'pi')])
+      await vi.waitFor(() => expect(useTargets.getState().states[remote.id]?.state).toBe('deploying'))
+      expect(store().openingThread?.threadId).toBe('saved')
+      expect(callMock.mock.calls.filter(([method]) => method === 'target.connect')).toEqual([['target.connect', { id: remote.id }]])
+      expect(callMock.mock.calls.some(([, params]) => params?.msg?.method === 'thread/resume')).toBe(false)
+
+      ready = true
+      setState('ready')
+      finishConnect()
+      await expect(openAgents).resolves.toEqual([true, true])
+      await openHistory
+      expect(store()).toMatchObject({ currentThreadId: 'saved', openingThread: null, notice: null })
+      expect(store().sessions[sessionKey(remote.id, 'codex')]?.state.threads.saved?.items).toMatchObject([{ text: 'saved' }])
+    } finally {
+      setState('ready')
+      finishConnect()
+      useTargets.setState(original)
+    }
+  })
+
+  it('缺少 SSH 密码时提示连接主机，且不发起无凭据连接', async () => {
+    const remote: SshTarget = { kind: 'ssh', id: 'legacy-password', name: '开发主机', host: 'dev', port: 22,
+      username: 'user', auth: { kind: 'password' } }
+    const original = useTargets.getState()
+    callMock.mockRejectedValue(Object.assign(new Error(`目标 ${remote.id} 未连接`), { code: 'not_connected' }))
+    try {
+      useTargets.setState({ targets: [remote], states: {} })
+      await expect(useCodex.getState().ensureOpen(remote.id)).resolves.toBe(false)
+      expect(callMock.mock.calls.filter(([method]) => method === 'target.connect')).toEqual([])
+      expect(useCodex.getState().sessions[sessionKey(remote.id, 'codex')]?.openError).toBe('项目主机未连接')
+    } finally {
+      useTargets.setState(original)
+    }
   })
 
   it.each(['codex', 'claude', 'pi'] as const)('切回 %s 会话时先显示缓存，历史确认后再派发队列', async (agent) => {

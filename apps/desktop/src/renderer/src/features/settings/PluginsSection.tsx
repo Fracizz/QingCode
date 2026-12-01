@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { RotateCw, Trash2 } from 'lucide-react'
 import { t } from '@qn/codex-client'
-import type { RgPluginInfo, RgPluginStatus } from '@qn/protocol'
+import type { OfflinePluginTool, RgPluginInfo, RgPluginStatus } from '@qn/protocol'
 import type { Target } from '../../../../shared/backendApi'
 import { Select } from '../../components/primitives'
 import { ErrorNote, IconButton, Modal, Spinner } from '../../components/ui'
@@ -12,16 +12,17 @@ import { useTargets } from '../../store/targets'
 import { AgentPluginsSection } from './AgentPluginsSection'
 import { UsageReportsSection } from './UsageReportsSection'
 
-const sourceLabel = (status: RgPluginStatus): string => {
-  if (status.source === 'system') return t('系统 rg {version}', { version: status.version ?? '' }).trim()
-  if (status.source === 'managed') return t('托管 rg {version}', { version: status.version ?? '' }).trim()
-  return t('内置搜索')
+const sourceLabel = (status: RgPluginStatus, tool: OfflinePluginTool): string => {
+  if (status.source === 'system') return t('系统 {tool} {version}', { tool, version: status.version ?? '' }).trim()
+  if (status.source === 'managed') return t('托管 {tool} {version}', { tool, version: status.version ?? '' }).trim()
+  return tool === 'rg' ? t('内置搜索') : t('未安装')
 }
 
 export function PluginsSection({ visible }: { visible: (itemId: string) => boolean }) {
   const targets = useTargets((state) => state.targets)
   const selected = useTargets((state) => state.selectedId)
   const [selection, setSelection] = useState(selected)
+  const [usageRevision, setUsageRevision] = useState(0)
   const target = targets.find((item) => item.id === selection) ?? targets[0]
   const id = target?.id
   const ready = useTargets((state) => id !== undefined && state.states[id]?.state === 'ready')
@@ -36,7 +37,11 @@ export function PluginsSection({ visible }: { visible: (itemId: string) => boole
       </div>
       {visible('agent-plugins') && <AgentPluginsSection targetId={id} targetName={name} ready={ready} />}
       {visible('ripgrep') && <OfflineToolsSection target={target} targetName={name} ready={ready} />}
-      {id && visible('ccusage-reports') && <UsageReportsSection key={id} targetId={id} ready={ready} />}
+      {visible('ccusage-reports') && <>
+        <OfflineToolsSection tool="ccusage" target={target} targetName={name} ready={ready}
+          onChanged={() => setUsageRevision((value) => value + 1)} />
+        {id && <UsageReportsSection key={id} targetId={id} ready={ready} toolRevision={usageRevision} />}
+      </>}
     </div>
   )
 }
@@ -45,7 +50,9 @@ type Confirmation =
   | { kind: 'install'; id: string; candidate: RgPluginInfo; installed?: RgPluginInfo }
   | { kind: 'remove'; id: string; installed: RgPluginInfo }
 
-function OfflineToolsSection({ target, targetName, ready }: { target?: Target; targetName?: string; ready: boolean }) {
+function OfflineToolsSection({ target, targetName, ready, tool = 'rg', onChanged }: {
+  target?: Target; targetName?: string; ready: boolean; tool?: OfflinePluginTool; onChanged?: () => void
+}) {
   const id = target?.id
   const [revision, setRevision] = useState(0)
   const [packages, setPackages] = useState<RgPluginInfo[]>([])
@@ -58,12 +65,13 @@ function OfflineToolsSection({ target, targetName, ready }: { target?: Target; t
   const status = current?.status
   const installed = status?.installed
   const matching = packages.find((item) => item.platform === status?.platform)
+  const isRg = tool === 'rg'
   const action = ready && confirmation?.id === id ? confirmation : undefined
   const refresh = () => setRevision((value) => value + 1)
 
   useEffect(() => {
     let active = true
-    void call('plugins.list').then((items) => {
+    void call(isRg ? 'plugins.list' : 'plugins.ccusageList').then((items) => {
       if (active) setPackages(items)
     }, (err: unknown) => {
       if (active) setError({ message: friendlyError(err) })
@@ -71,7 +79,7 @@ function OfflineToolsSection({ target, targetName, ready }: { target?: Target; t
       if (active) setLoadingPackages(false)
     })
     return () => { active = false }
-  }, [])
+  }, [isRg])
 
   useEffect(() => {
     setConfirmation(undefined)
@@ -80,13 +88,13 @@ function OfflineToolsSection({ target, targetName, ready }: { target?: Target; t
       return
     }
     let active = true
-    void call('plugins.status', { id }).then((status) => {
+    void call('plugins.status', isRg ? { id } : { id, tool }).then((status) => {
       if (active) setInspection({ id, revision, status })
     }, (err: unknown) => {
       if (active) setInspection({ id, revision, error: friendlyError(err) })
     })
     return () => { active = false }
-  }, [id, ready, revision])
+  }, [id, ready, revision, isRg, tool])
 
   const run = async (task: () => Promise<void>, actionId?: string): Promise<void> => {
     setPending(true)
@@ -103,7 +111,7 @@ function OfflineToolsSection({ target, targetName, ready }: { target?: Target; t
   const importPackage = () => run(async () => {
     const path = await window.qn.openFile('plugin')
     if (!path) return
-    const info = await call('plugins.import', { path })
+    const info = await call('plugins.import', isRg ? { path } : { path, tool })
     setPackages((previous) => [...previous.filter((item) => item.platform !== info.platform), info]
       .sort((a, b) => a.platform.localeCompare(b.platform)))
   })
@@ -111,12 +119,14 @@ function OfflineToolsSection({ target, targetName, ready }: { target?: Target; t
   const confirm = (item: Confirmation) => {
     setConfirmation(undefined)
     void run(async () => {
+      const params = isRg ? { id: item.id } : { id: item.id, tool }
       if (item.kind === 'install') {
-        await call('plugins.install', { id: item.id, info: item.candidate })
+        await call('plugins.install', { ...params, info: item.candidate })
       } else {
-        await call('plugins.remove', { id: item.id })
+        await call('plugins.remove', params)
       }
       refresh()
+      onChanged?.()
     }, item.id)
   }
 
@@ -124,12 +134,12 @@ function OfflineToolsSection({ target, targetName, ready }: { target?: Target; t
     <section className="space-y-3 rounded-lg bg-qn-inset p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="font-medium">{t('离线工具')}</h3>
-          <p className="text-ui-sm text-qn-muted">ripgrep (rg) · {t('加速目标机上的文件名和内容搜索。')}</p>
+          <h3 className="font-medium">{isRg ? t('离线工具') : t('ccusage 离线工具')}</h3>
+          {isRg && <p className="text-ui-sm text-qn-muted">ripgrep (rg) · {t('加速目标机上的文件名和内容搜索。')}</p>}
         </div>
         <div className="flex items-center gap-2">
           <button type="button" className="qn-button-subtle" disabled={pending || loadingPackages} onClick={() => void importPackage()}>
-            {t('导入离线包')}
+            {isRg ? t('导入离线包') : t('导入 ccusage 离线包')}
           </button>
           <IconButton label={t('刷新离线工具状态')} disabled={!ready || pending} onClick={refresh}>
             <RotateCw size={15} />
@@ -139,12 +149,12 @@ function OfflineToolsSection({ target, targetName, ready }: { target?: Target; t
       <ErrorNote message={error && (!error.id || error.id === id) ? error.message : null} onClose={() => setError(undefined)} />
       <ErrorNote message={current?.error ?? null} />
       {!ready && <p className="text-ui-sm text-qn-muted">{t('请先连接目标')}</p>}
-      {ready && !current && <Spinner label={t('正在检测 rg…')} />}
+      {ready && !current && <Spinner label={t('正在检测 {tool}…', { tool })} />}
       {status && target && <div className="space-y-2.5 rounded-lg bg-qn-panel p-3">
         {status.platform && <p className="font-mono text-ui-xs text-qn-muted">{status.platform}</p>}
         <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-ui-sm">
-          <dt className="text-qn-muted">{t('搜索实际使用')}</dt>
-          <dd>{sourceLabel(status)}</dd>
+          <dt className="text-qn-muted">{isRg ? t('搜索实际使用') : t('报表实际使用')}</dt>
+          <dd>{sourceLabel(status, tool)}</dd>
           <dt className="text-qn-muted">{t('目标机托管版本')}</dt>
           <dd>{installed?.version ?? t('未安装')}</dd>
           <dt className="text-qn-muted">{t('本机匹配的离线包')}</dt>
@@ -155,7 +165,7 @@ function OfflineToolsSection({ target, targetName, ready }: { target?: Target; t
             {matching && matching.sha256 !== installed?.sha256 && (
               <button type="button" disabled={pending} className="qn-button-subtle"
                 onClick={() => setConfirmation({ kind: 'install', id: target.id, candidate: matching, installed })}>
-                {installed ? t('替换托管版') : t('安装 rg {version}', { version: matching.version })}
+                {installed ? t('替换托管版') : t('安装 {tool} {version}', { tool, version: matching.version })}
               </button>
             )}
             {installed && (
@@ -176,7 +186,7 @@ function OfflineToolsSection({ target, targetName, ready }: { target?: Target; t
             <li key={platform} className="flex items-center justify-between gap-2 rounded-lg bg-qn-panel px-2.5">
               <span className="font-mono text-ui-sm text-qn-muted">{platform} · {version}</span>
               <IconButton size="sm" disabled={pending} label={t('清除 {platform} 离线包', { platform })} onClick={() => void run(async () => {
-                await call('plugins.forget', { platform })
+                await call('plugins.forget', isRg ? { platform } : { platform, tool })
                 setPackages((previous) => previous.filter((entry) => entry.platform !== platform))
               })}><Trash2 size={13} /></IconButton>
             </li>
@@ -185,9 +195,9 @@ function OfflineToolsSection({ target, targetName, ready }: { target?: Target; t
       </>}
       {pending && <Spinner label={t('正在处理离线工具…')} />}
       {action && targetName && <Modal
-        title={action.kind === 'remove' ? t('移除托管版') : action.installed ? t('替换托管版') : t('安装 rg {version}', { version: action.candidate.version })}
+        title={action.kind === 'remove' ? t('移除托管版') : action.installed ? t('替换托管版') : t('安装 {tool} {version}', { tool, version: action.candidate.version })}
         description={action.kind === 'remove'
-          ? t('移除 {target} 上的托管 rg {version}？', { target: targetName, version: action.installed.version })
+          ? t('移除 {target} 上的托管 {tool} {version}？', { target: targetName, tool, version: action.installed.version })
           : t('将在 {target} 上运行插件自检。只安装来自可信来源的离线包。', { target: targetName })}
         onClose={() => setConfirmation(undefined)}
         footer={<div className="flex justify-end gap-2">
@@ -196,7 +206,7 @@ function OfflineToolsSection({ target, targetName, ready }: { target?: Target; t
             {action.kind === 'remove' ? t('移除') : action.installed ? t('替换') : t('安装')}
           </button>
         </div>}>
-        {action.kind === 'remove' ? <p className="text-ui-sm text-qn-muted">
+        {action.kind === 'remove' ? isRg && <p className="text-ui-sm text-qn-muted">
           {t('可用的系统 rg 会继续用于搜索。')}
         </p> : <>
           {action.installed && <p className="text-ui-sm">

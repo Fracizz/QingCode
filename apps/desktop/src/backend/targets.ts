@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { AGENT_INSTALL_TIMEOUT_MS } from '@qn/protocol'
+import { AGENT_INSTALL_TIMEOUT_MS, type PluginManagementMethod } from '@qn/protocol'
 import type { AgentKind, BackendMethods, SshTarget, Target, TargetProbe, TargetState, TargetStateEvent } from '../shared/backendApi'
 import { loadTargetSecret, updateTargetSecret } from './credentials'
 import { HostKeyGate, type HostKeyDecider } from './hostKeyGate'
@@ -351,7 +351,7 @@ export class TargetManager {
     }
   }
 
-  manageRg(id: string, method: 'plugins.rgInstall' | 'plugins.rgRemove', params?: unknown): Promise<unknown> {
+  manageToolPlugin(id: string, method: PluginManagementMethod, params?: unknown): Promise<unknown> {
     return this.requestManagement(id, method, params, '直连目标需要由主机管理员安装或移除插件')
   }
 

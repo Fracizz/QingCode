@@ -1,5 +1,5 @@
 import { hostname } from 'node:os'
-import { decodeDirectCode } from '@qn/protocol'
+import { decodeDirectCode, isPluginManagementMethod } from '@qn/protocol'
 import {
   LOCAL_TARGET,
   type SshTarget,
@@ -237,7 +237,7 @@ export function registerTargetMethods(router: BackendRouter): void {
       throw new RouterError('invalid_params', 'server.req 参数无效')
     }
     const { targetId, method, params: args } = params
-    if (method === 'plugins.rgInstall' || method === 'plugins.rgRemove') {
+    if (isPluginManagementMethod(method)) {
       throw new RouterError('forbidden', '请在插件管理中安装或移除插件')
     }
     if (method === 'agent.restart') return manager.restartAgent(targetId, args)

@@ -11,6 +11,7 @@ import { checkForAppUpdates } from '../../features/updates/AppUpdateDialog'
 import { sessionKey } from '../../lib/agents'
 import { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from '../../lib/layout'
 import { projectRecency } from '../../lib/projectRecency'
+import { isTargetActive } from '../../lib/targetStatus'
 import { activeFirst, threadKey, type ThreadSummary } from '../../lib/threads'
 import { threadListFor, useCodex } from '../../store/codex'
 import { useDock } from '../../store/dock'
@@ -266,7 +267,9 @@ export function Sidebar({
 
   const openSearchResult = (project: Project, thread?: ThreadSummary) => {
     const { targetId } = project
-    if (useTargets.getState().selectedId !== targetId) targetActions.onSelect(targetId)
+    const targets = useTargets.getState()
+    if (targets.selectedId !== targetId) targetActions.onSelect(targetId)
+    else if (!isTargetActive(targets.states[targetId]?.state ?? 'idle')) targetActions.onConnect(targetId)
     if (grouped) setTargetCollapsed(targetId, false)
     const projects = useProjects.getState()
     const state = useCodex.getState()

@@ -19,7 +19,7 @@ import { configuredAgentOpen } from '../features/access/openConfig'
 import { threadKey } from '../lib/threads'
 import { useModels } from './models'
 import { skillsKey, useSkills } from './skills'
-import { useTargets } from './targets'
+import { restoreTargetConnection, useTargets } from './targets'
 import { useThreadPrefs } from './threadPrefs'
 import { markThreadUnread, parseUnreadChange, pullThreadUnread } from './unreadSync'
 import { failureFor, isOpeningChat, viewingThread, type ChatAddress, type CodexStore, type TargetSession } from './codexState'
@@ -156,13 +156,13 @@ export function createCodexSessions({ get, set }: CodexStore, {
     }
   }
 
-  const ensureOpen = async (targetId: string, agent: AgentKind = DEFAULT_AGENT): Promise<boolean> => {
+  const ensureOpen = async (targetId: string, agent: AgentKind = DEFAULT_AGENT, autoConnect = true): Promise<boolean> => {
     const key = sessionKey(targetId, agent)
     const current = get().sessions[key]
     const params = openParams(targetId, agent)
     const directory = params.codexHome ?? params.claudeConfigDir
     const busy = opening.get(key)
-    if (busy) return (await busy) && ensureOpen(targetId, agent)
+    if (busy) return (await busy) && ensureOpen(targetId, agent, autoConnect)
     if (current?.opened && current.openedConfig?.directory === directory) return true
 
     const session = sessionFor(targetId, agent)
@@ -172,12 +172,13 @@ export function createCodexSessions({ get, set }: CodexStore, {
     const task = (async () => {
       try {
         const open = () => call('server.req', { targetId, method: 'codex.open', params })
+        const previousTarget = useTargets.getState().states[targetId]
         const opened = await open().catch(async (err: unknown) => {
-          // 本机目标不需要凭据：链路丢了直接补连一次，不让用户停在"目标 local 未连接"。
-          if (targetId !== 'local' || (err as { code?: unknown })?.code !== 'not_connected') throw err
-          const state = useTargets.getState().states[targetId]?.state
-          if (state === 'connecting' || state === 'deploying') throw err
-          await useTargets.getState().connect(targetId)
+          if ((err as { code?: unknown })?.code !== 'not_connected') throw err
+          const currentTarget = useTargets.getState().states[targetId]
+          const justConnected = currentTarget !== previousTarget && currentTarget?.state === 'ready'
+          if (!justConnected && !(await restoreTargetConnection(targetId, autoConnect))) throw err
+          if (restartEpoch !== restartEpochs.get(key)) return null
           return open()
         })
         if (restartEpoch !== restartEpochs.get(key)) return false
@@ -259,19 +260,23 @@ export function createCodexSessions({ get, set }: CodexStore, {
         return true
       } catch (err) {
         if (restartEpoch !== restartEpochs.get(key)) return false
-        const message =
-          agent === 'codex'
+        const code = (err as { code?: unknown })?.code
+        const target = useTargets.getState()
+        const connectionError = target.states[targetId]
+        const message = code === 'not_connected'
+          ? friendlyError(connectionError?.state === 'error' ? connectionError.detail : undefined, t('项目主机未连接'))
+          : agent === 'codex'
             ? describeCodexOpenError(err, targetId)
             : friendlyError(err, agent === 'pi' ? t('打开 pi 失败') : t('打开 Claude 失败'))
         patchSession(key, (value) => ({
           ...value,
-          opened: (err as { code?: unknown })?.code === 'config_dir_busy' && value.opened,
+          opened: code === 'config_dir_busy' && value.opened,
           opening: false,
           openError: message,
           openFailure: err,
           openFailedAt: Date.now(),
         }))
-        if (agent === 'codex' && (err as { code?: unknown })?.code !== 'config_dir_busy') {
+        if (agent === 'codex' && code !== 'config_dir_busy') {
           patchAgent(targetId, agent, classifyAgentOpenError(agent, err))
         }
         return false
@@ -330,7 +335,7 @@ export function createCodexSessions({ get, set }: CodexStore, {
           (status?.state === 'unavailable' || status?.state === 'error')
         ) return
         patchAgent(targetId, agent, { state: 'checking' })
-        const ok = await ensureOpen(targetId, agent)
+        const ok = await ensureOpen(targetId, agent, false)
         const after = get().sessions[key]
         patchAgent(
           targetId,
@@ -524,7 +529,6 @@ export function createCodexSessions({ get, set }: CodexStore, {
         }
       }),
       on('target.state', (payload) => {
-        if (payload.state === 'ready') void pullThreadUnread(payload.id, (agent, threadId) => viewingThread(get(), { targetId: payload.id, agent, threadId }))
         if (payload.state !== 'ready') {
           // 链路断过之后 agent 进程可能已经换了，下次操作必须重新 codex.open。
           // 失败冷却也一并清掉：重连后目标环境可能已变化（如刚装好 Agent），应立即重新探测。
@@ -535,6 +539,12 @@ export function createCodexSessions({ get, set }: CodexStore, {
           }
           return
         }
+        for (const session of Object.values(get().sessions)) {
+          if (session.targetId === payload.id && (session.openFailure as { code?: unknown } | null)?.code === 'not_connected') {
+            patchSession(session.key, (value) => ({ ...value, openError: null, openFailure: null, openFailedAt: null }))
+          }
+        }
+        void pullThreadUnread(payload.id, (agent, threadId) => viewingThread(get(), { targetId: payload.id, agent, threadId }))
         // 启动时项目可能先于连接恢复，就绪后才能查到这个目录的历史会话。
         if (get().currentTargetId === payload.id && get().currentCwd) void get().refreshThreads()
         else void get().probeAgents(payload.id)

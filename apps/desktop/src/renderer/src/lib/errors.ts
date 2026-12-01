@@ -28,6 +28,7 @@ export function friendlyError(err: unknown, fallback = t('操作失败')): strin
   if (code === 'not_implemented') return t('{fallback}：后端功能尚未接入，当前版本暂不可用', { fallback })
   if (code === 'unknown_method') return t('{fallback}：后端不支持此操作，请升级到最新版本', { fallback })
   if (code === 'auth') return t('{fallback}：认证失败，请检查用户名或凭据', { fallback })
+  if (code === 'not_connected') return t('项目主机未连接')
   if (code === 'port_replaced') return t('{fallback}：通信通道已重建，请重试', { fallback })
   if (code === 'protocol' || code === 'protocol_version') return t('{fallback}：协议版本不匹配，请更新两端程序', { fallback })
 
