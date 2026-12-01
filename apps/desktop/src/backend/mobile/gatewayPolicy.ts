@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { COMPACT_INSTRUCTIONS_LIMIT, legacyGlobalAccessMode, readGlobalAccessModes, resolveAccessMode, sanitizeAgentPresets, sanitizeHiddenModels, turnAccessOverride, type AgentPresets, type GlobalAccessMode, type GlobalAccessModes, type HiddenModels } from '@qn/codex-client'
 import { CODEX_THREAD_ACTION_FIELDS, classifyJsonRpc, isAgentKind, isCodexThreadActionMethod, isMobileRpcMethod, isMobileServerMethod, isRemoteAgentEvent, parseAgent, validCodexThreadActionParams, type AgentKind, type MobileRpcMethod } from '@qn/protocol'
 import { configuredAgentRuntime } from '../../shared/agentOpenConfig'
@@ -195,7 +196,7 @@ export type MobileAgentsResult = {
   globalAccessMode?: GlobalAccessMode
   /** 电脑端设置的隐藏模型名单，手机只读。 */
   hiddenModels?: HiddenModels
-  agents: Record<string, Partial<Record<AgentKind, { enabled: boolean }>>>
+  agents: Record<string, Partial<Record<AgentKind, { enabled: boolean; runtimeId?: string }>>>
 }
 
 /** settings.get → 手机可见的 Agent 启用状态；刻意丢弃路径、配置目录等其余字段。 */
@@ -209,10 +210,16 @@ export function mobileAgentsFromSettings(settings: unknown): MobileAgentsResult 
   for (const targetId of Object.keys(source)) {
     const prefs = ownRecord(source, targetId)
     if (!prefs) continue
-    const picked: Partial<Record<AgentKind, { enabled: boolean }>> = {}
+    const picked: Partial<Record<AgentKind, { enabled: boolean; runtimeId?: string }>> = {}
     for (const agent of AGENT_NAMES) {
       const item = ownRecord(prefs, agent)
-      if (item) picked[agent] = { enabled: item.enabled !== false }
+      if (!item) continue
+      const runtime = configuredAgentRuntime(agent, {
+        path: typeof item.path === 'string' ? item.path : undefined,
+        configDir: typeof item.configDir === 'string' ? item.configDir : undefined,
+      })
+      const runtimeId = Object.keys(runtime).length ? createHash('sha256').update(JSON.stringify(runtime)).digest('hex') : undefined
+      picked[agent] = { enabled: item.enabled !== false, ...(runtimeId ? { runtimeId } : {}) }
     }
     agents[targetId] = picked
   }

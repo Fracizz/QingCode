@@ -3,7 +3,7 @@ import {
   agentPresetModelAvailable,
   readAgentAuthStatus,
   type AgentAuthReadings,
-  isAgentAuthStatus,
+  piModelProvider,
   type AgentPreset,
   mergeTargetListStates,
   accessForBranch,
@@ -88,6 +88,7 @@ import {
   threadKey,
   type MobileAgentSettings,
 } from './agents'
+import { clearAgentAuthCache, parseAgentReadings, targetAuthCache } from './agentAuthCache'
 import { getGateway, serverRpc, type Gateway } from './client'
 import type { DraftImage } from './composerLogic'
 import {
@@ -181,6 +182,10 @@ export type CredentialPrompt = { targetId: string; name: string }
 export type MissingThread = { desktopId: string; targetId: string; agent: AgentKind; threadId: string; title: string | null }
 
 type TargetAgentAuth = {
+  scope: string
+  startedAt: number
+  manual: boolean
+  failed: AgentKind[]
   checking: boolean
   readings: AgentAuthReadings
 }
@@ -895,6 +900,67 @@ export const useApp = create<AppState>((set, get, api) => {
     }
   }
 
+  async function refreshAgentAuth(targetId: string, manual: boolean, selectedProvider?: string) {
+    const epoch = desktopConnection.desktopEpoch
+    await get().loadAgentSettings('reuse')
+    const state = get()
+    const conn = activeConnection(state)
+    if (epoch !== desktopConnection.desktopEpoch || !conn || !state.eventsConnected || state.targetStates[targetId]?.state !== 'ready') return
+    const agents = targetAgents(state, targetId)
+    const prefs = state.agentSettings?.agents[targetId]
+    const provider = piModelProvider(state.models[sessionKey(targetId, 'pi')]?.models.find(model => model.isDefault)?.model)
+    const scope = JSON.stringify([conn.id, conn.fp, targetId, agents.map(agent => [agent, prefs?.[agent]?.runtimeId]), provider])
+    const previous = state.agentAuth[targetId]
+    const same = previous?.scope === scope ? previous : undefined
+    const startedAt = Date.now()
+    if (same && (same.checking || (startedAt - same.startedAt < 2_000 && (!manual || same.manual)))) return
+
+    const cache = targetAuthCache(conn, targetId, prefs)
+    const readings = { ...cache.read(), ...same?.readings }
+    const failed = new Set(same?.failed)
+    const attempt: TargetAgentAuth = { scope, startedAt, manual, checking: true, readings, failed: [...failed] }
+    set({ agentAuth: { ...state.agentAuth, [targetId]: attempt } })
+    const isCurrent = () => get().agentAuth[targetId] === attempt
+    const next = { ...readings }
+    if (!manual) {
+      try {
+        const snapshot = parseAgentReadings(await getGateway().rpc(conn, 'mobile.agentAuth', { id: targetId }))
+        if (!isCurrent()) return
+        for (const agent of agents) {
+          const row = snapshot[agent]
+          if (!row || (agent === 'pi' && provider && row.provider !== provider)) continue
+          if (row.status === 'unknown') failed.add(agent)
+          else {
+            next[agent] = row
+            failed.delete(agent)
+          }
+        }
+      } catch {
+        if (!isCurrent()) return
+        // 旧网关或快照暂不可读时，继续使用本地记录，缺项走目标检测。
+      }
+    }
+
+    await Promise.all(agents.map(async (agent) => {
+      const current = next[agent]
+      const wanted = agent === 'pi' ? provider ?? selectedProvider ?? current?.provider : undefined
+      if (agent === 'pi' && !wanted) return
+      const matches = current && current.provider === wanted && current.status !== 'unknown'
+      if (!manual && (matches || failed.has(agent))) return
+      const status = await readAgentAuthStatus(() => serverReq(targetId, {
+        method: 'agent.authStatus', params: { agent, ...(wanted ? { provider: wanted } : {}), ...(manual ? { force: true } : {}) },
+      }))
+      if (status === 'unknown') {
+        failed.add(agent)
+        if (matches) return
+      } else failed.delete(agent)
+      next[agent] = { status, ...(wanted ? { provider: wanted } : {}) }
+    }))
+    if (!isCurrent()) return
+    cache.save(next)
+    set({ agentAuth: { ...get().agentAuth, [targetId]: { ...attempt, checking: false, readings: next, failed: [...failed] } } })
+  }
+
   const quota = createMobileQuota({
     getState: get,
     setState: set,
@@ -1462,49 +1528,8 @@ export const useApp = create<AppState>((set, get, api) => {
       return read.pending
     },
 
-    loadLastAgentAuth: async (targetId) => {
-      const state = get()
-      const conn = activeConnection(state)
-      if (!conn || !state.eventsConnected || state.targetStates[targetId]?.state !== 'ready' || state.agentAuth[targetId]?.checking) return
-      const attempt = { checking: false, readings: state.agentAuth[targetId]?.readings ?? {} }
-      set({ agentAuth: { ...state.agentAuth, [targetId]: attempt } })
-      try {
-        const result = await getGateway().rpc<unknown>(conn, 'mobile.agentAuth', { id: targetId })
-        if (!isRecord(result) || get().agentAuth[targetId] !== attempt) return
-        const readings: AgentAuthReadings = {}
-        for (const agent of AGENTS) {
-          const row = result[agent]
-          if (isRecord(row) && isAgentAuthStatus(row.status)) {
-            readings[agent] = { status: row.status, ...(typeof row.provider === 'string' ? { provider: row.provider } : {}) }
-          }
-        }
-        set({ agentAuth: { ...get().agentAuth, [targetId]: { checking: false, readings } } })
-      } catch {
-        // 旧电脑没有快照接口，仍可显示手机上次手动检测的结果。
-      }
-    },
-
-    detectAgentAuth: async (targetId, piProvider) => {
-      const state = get()
-      const previous = state.agentAuth[targetId]
-      const agents = targetAgents(state, targetId)
-      if (!state.eventsConnected || state.targetStates[targetId]?.state !== 'ready' || previous?.checking || !agents.length) return
-
-      const attempt = { checking: true, readings: previous?.readings ?? {} }
-      set({ agentAuth: { ...state.agentAuth, [targetId]: attempt } })
-      const entries = await Promise.all(agents.map(async (agent) => {
-        const provider = agent === 'pi' ? piProvider : undefined
-        const status = agent === 'pi' && !provider ? 'unknown' : await readAgentAuthStatus(() => serverReq(targetId, {
-          method: 'agent.authStatus', params: { agent, ...(provider ? { provider } : {}), force: true },
-        }))
-        return [agent, { status, provider }] as const
-      }))
-      // 切换电脑、目标重连或设置变化后丢弃旧请求的结果。
-      const current = get().agentAuth
-      if (current[targetId] === attempt) {
-        set({ agentAuth: { ...current, [targetId]: { checking: false, readings: Object.fromEntries(entries) } } })
-      }
-    },
+    loadLastAgentAuth: (targetId) => refreshAgentAuth(targetId, false),
+    detectAgentAuth: (targetId, provider) => refreshAgentAuth(targetId, true, provider),
 
     requestConnect: (id) => {
       const target = get().targets.find((item) => item.id === id)
@@ -2477,6 +2502,10 @@ export const useApp = create<AppState>((set, get, api) => {
       if (isHeartbeat(event)) return
       switch (event.name) {
         case 'settings.defaultAgents':
+          if (!get().agentSettings?.agentAuthRuntimeIds) {
+            const conn = activeConnection(get())
+            if (conn) clearAgentAuthCache(conn.id)
+          }
           set({ agentAuth: {} })
           void get().loadAgentSettings('invalidate')
           return

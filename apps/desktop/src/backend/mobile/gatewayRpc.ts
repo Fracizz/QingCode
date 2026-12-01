@@ -173,7 +173,7 @@ export class MobileRpc {
       if (method === 'mobile.agents') {
         const settings = await this.readSettings()
         mobileGlobalAccessModes(settings)
-        return sendJson(res, 200, { ...mobileAgentsFromSettings(settings), fastHistoryOpen: true, backgroundQueue: true })
+        return sendJson(res, 200, { ...mobileAgentsFromSettings(settings), fastHistoryOpen: true, backgroundQueue: true, agentAuthRuntimeIds: true })
       }
       if (method === 'mobile.queue.put') {
         const put = parseRelayPut(params)

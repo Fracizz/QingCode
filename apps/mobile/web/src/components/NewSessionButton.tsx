@@ -101,9 +101,11 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
   const connecting = targetState === 'connecting' || targetState === 'deploying'
   const needsTarget = targetState === 'idle' || targetState === 'error'
   const canReadAuth = connected && targetState === 'ready'
+  const authConfig = JSON.stringify(agents.map(agent => [agent, settings?.agents[targetId]?.[agent]?.runtimeId]))
+  const hasAuth = !!auth
   useEffect(() => {
     if (canReadAuth) void useApp.getState().loadLastAgentAuth(targetId)
-  }, [targetId, canReadAuth])
+  }, [targetId, canReadAuth, piProvider, authConfig, hasAuth])
   const presets = settings?.agentPresets?.[targetId] ?? []
   const warning = pendingPreset && sessionAccessOptions(pendingPreset.agent).find((option) => option.mode === pendingPreset.accessMode)?.warning
 
@@ -167,7 +169,8 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
                 <span className="qn-list-primary">{agentLabel(agent)} {agent === preferred && <span className="text-xs text-qn-muted">{t('默认')}</span>}</span>
                 {reason && <span className="qn-subtitle block">{translateMessage(reason)}</span>}
                 {canReadAuth && reading && reading.provider === provider && (
-                  <span className="qn-subtitle block">{provider ? `${provider} · ` : ''}{agentAuthStatusLabel(reading.status)}</span>
+                  <span className="qn-subtitle block">{provider ? `${provider} · ` : ''}{auth?.failed.includes(agent) && reading.status !== 'unknown'
+                    ? t('上次检测：{status}', { status: agentAuthStatusLabel(reading.status) }) : agentAuthStatusLabel(reading.status)}</span>
                 )}
                 {agent === 'pi' && !reason && <span className="qn-subtitle block">{t('工具直接执行')}</span>}
               </span>
@@ -176,6 +179,9 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
           )
         })}
       </div>
+      {canReadAuth && (auth?.failed.length || error || agents.some(agent => sessions[sessionKey(targetId, agent)]?.openError)) ? (
+        <Note message={t('可点「重新检测」确认当前认证状态。')} tone="warn" />
+      ) : null}
       {agents.length > 0 && <div className="mt-2 flex justify-end">
         <Button variant="ghost" disabled={!canReadAuth || creating || auth?.checking}
           onClick={() => void detectAgentAuth(targetId, piProvider ?? auth?.readings.pi?.provider)}>

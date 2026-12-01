@@ -349,6 +349,8 @@ export default {
 
   // 新建会话
   '新建对话': 'New session',
+  '可点「重新检测」确认当前认证状态。': 'Tap “Detect again” to check the current authentication status.',
+  '上次检测：{status}': 'Last check: {status}',
   '重新检测': 'Detect again',
   '正在检测认证状态…': 'Checking authentication…',
   '在 {name} 新建对话': 'New session in {name}',

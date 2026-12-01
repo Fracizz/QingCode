@@ -443,7 +443,8 @@ describe('手机网关纯逻辑', () => {
       globalAccessModes: { codex: 'auto', claude: 'auto' },
       globalAccessMode: 'auto',
       agents: {
-        local: { codex: { enabled: true }, claude: { enabled: true }, pi: { enabled: false } },
+        local: { codex: { enabled: true, runtimeId: expect.stringMatching(/^[a-f0-9]{64}$/) },
+          claude: { enabled: true, runtimeId: expect.stringMatching(/^[a-f0-9]{64}$/) }, pi: { enabled: false } },
         'ssh-93': { claude: { enabled: false } },
       },
     })
@@ -757,7 +758,7 @@ describe('手机网关 HTTPS 集成', () => {
 
     const agents = await requestJson('/rpc', 'POST', { method: 'mobile.agents', params: {} }, token)
     expect(agents.status).toBe(200)
-    expect(agents.json()).toEqual({ ...mobileAgentsFromSettings(APP_SETTINGS), fastHistoryOpen: true, backgroundQueue: true })
+    expect(agents.json()).toEqual({ ...mobileAgentsFromSettings(APP_SETTINGS), fastHistoryOpen: true, backgroundQueue: true, agentAuthRuntimeIds: true })
     expect(agents.text).not.toContain('claude.exe')
 
     const claudeOpened = await requestJson(
