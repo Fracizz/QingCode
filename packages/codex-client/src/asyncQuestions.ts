@@ -54,8 +54,19 @@ export function displayAsyncQuestionReply(text: string): string {
 export function asyncQuestionAnswerState(items: readonly ItemView[], queue?: readonly { text: string }[]) {
   const answered = new Set<string>()
   const pending = new Set<string>()
+  let asked: string[] = []
   for (const item of items) {
-    if (item.kind !== 'user' || !item.answeredQuestions || item.sendError) continue
+    if (item.kind === 'agent') {
+      for (const { id } of item.asyncQuestions ?? []) asked.push(id)
+      continue
+    }
+    if (item.kind !== 'user' || item.sendError) continue
+    // 用户改发普通消息即跳过了此前未答的题，与目标机的待处理记录一致，不再显示答题卡。
+    if (!item.answeredQuestions) {
+      for (const id of asked) answered.add(id)
+      asked = []
+      continue
+    }
     const ids = item.pending ? pending : answered
     for (const { questionItemId } of item.answeredQuestions) ids.add(questionItemId)
   }

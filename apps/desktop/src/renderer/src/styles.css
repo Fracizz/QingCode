@@ -1031,20 +1031,13 @@ body.qn-resizing webview {
 }
 
 /*
- * 对话「正在处理」的呼吸星芒：星芒边转边缩放，两颗火花错开闪烁。
+ * 对话「正在处理」「正在思考」的星群：大中小三颗星依次放大、转 45° 点亮，再缩回，像一串星光流过。
  * 默认样式即静止形态，供等待输入/审批和减少动效直接使用。
  */
-.qn-thinking-indicator :is(.qn-thinking-star, .qn-thinking-spark) {
+.qn-thinking-indicator .qn-thinking-star {
   transform-box: fill-box;
   transform-origin: center;
-}
-
-.qn-thinking-indicator .qn-thinking-star {
   transform: scale(0.88);
-}
-
-.qn-thinking-indicator .qn-thinking-spark {
-  opacity: 0;
 }
 
 .qn-thinking-indicator[data-paused] .qn-thinking-star {
@@ -1053,57 +1046,40 @@ body.qn-resizing webview {
 
 @media (prefers-reduced-motion: no-preference) {
   .qn-thinking-indicator:not([data-paused]) .qn-thinking-star {
-    animation: qn-thinking-star 2.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
-  }
-
-  /* 火花在星芒轴向对齐（0%/50%）时亮起，避开旋转到对角的尖角。 */
-  .qn-thinking-indicator:not([data-paused]) .qn-thinking-spark {
-    animation: qn-thinking-spark 2.4s ease-out infinite;
-  }
-
-  .qn-thinking-indicator:not([data-paused]) .qn-thinking-spark + .qn-thinking-spark {
-    animation-delay: -1.2s;
+    animation: qn-thinking-star 1.8s cubic-bezier(0.45, 0, 0.55, 1) infinite;
   }
 }
 
 /* 减少动效：不旋转不缩放，只保留透明度呼吸。 */
 @media (prefers-reduced-motion: reduce) {
   .qn-thinking-indicator:not([data-paused]) .qn-thinking-star {
-    animation: qn-streaming-pulse 2.4s ease-in-out infinite;
+    animation: qn-streaming-pulse 1.8s ease-in-out infinite;
   }
+}
+
+/* 依次错开 0.3s，大星先亮，两颗小星随后。 */
+.qn-thinking-indicator .qn-thinking-star:nth-child(2) {
+  animation-delay: 0.3s;
+}
+
+.qn-thinking-indicator .qn-thinking-star:nth-child(3) {
+  animation-delay: 0.6s;
 }
 
 @keyframes qn-thinking-star {
-  0% {
-    opacity: 0.75;
-    transform: rotate(0deg) scale(0.72);
+  0%, 100% {
+    opacity: 0.5;
+    transform: rotate(0deg) scale(0.55);
   }
 
-  50% {
+  40% {
     opacity: 1;
-    transform: rotate(90deg) scale(1);
+    transform: rotate(45deg) scale(1);
   }
 
-  100% {
-    opacity: 0.75;
-    transform: rotate(180deg) scale(0.72);
-  }
-}
-
-@keyframes qn-thinking-spark {
-  0%, 36%, 100% {
-    opacity: 0;
-    transform: scale(0.2);
-  }
-
-  50% {
-    opacity: 1;
-    transform: scale(1);
-  }
-
-  70% {
-    opacity: 0;
-    transform: scale(0.5);
+  80% {
+    opacity: 0.5;
+    transform: rotate(90deg) scale(0.55);
   }
 }
 
@@ -1585,6 +1561,12 @@ html[data-qn-vt="settings-close"]::view-transition-old(qn-settings) {
   font-family: var(--qn-composer-font-family, inherit);
   font-size: var(--qn-composer-font-size, 15px);
   line-height: 1.7;
+}
+
+/* 行首的引用标签去掉左外边距，与上方附件缩略图和下方控件左缘对齐；CodeMirror 可能在组件前插入光标占位图。 */
+.qn-atomic-host .cm-line > [data-composer-reference]:first-child,
+.qn-atomic-host .cm-line > .cm-widgetBuffer:first-child + [data-composer-reference] {
+  margin-inline-start: 0;
 }
 
 /* 弹窗关闭后浏览器把焦点还给入口按钮并匹配 :focus-visible；鼠标操作时不画键盘焦点环，按 Tab 后恢复。
