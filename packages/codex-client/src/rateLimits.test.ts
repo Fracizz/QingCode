@@ -10,6 +10,7 @@ import {
   codexQuotaBlocked,
   codexQuotaResetDue,
   compactText,
+  remainingWindowParts,
   emptySnapshot,
   formatReset,
   mergeSnapshot,
@@ -252,6 +253,21 @@ describe('severity / tightestPercent / compactText', () => {
     expect(compactText(snap(), 'remaining')).toBe('暂无额度数据')
     expect(compactText(null, 'remaining')).toBe('暂无额度数据')
   })
+
+  it('紧凑胶囊按剩余从少到多排列窗口', () => {
+    expect(remainingWindowParts(snap({
+      primary: makeWindow(28, { windowDurationMins: 300 }),
+      secondary: makeWindow(92, { windowDurationMins: 10080 }),
+    }))).toEqual([
+      { label: '周', remaining: 8, usedPercent: 92 },
+      { label: '5h', remaining: 72, usedPercent: 28 },
+    ])
+    // 剩余相同时 primary 在前
+    expect(remainingWindowParts(snap({ primary: makeWindow(50), secondary: makeWindow(50) })).map((part) => part.label))
+      .toEqual(['5h', '周'])
+    expect(remainingWindowParts(snap())).toEqual([])
+    expect(remainingWindowParts(null)).toEqual([])
+  })
 })
 
 describe('formatReset', () => {
@@ -315,6 +331,13 @@ describe('Claude 额度窗口', () => {
     expect(claudeQuotaSummary(sdk)).toContain('85%')
     expect(claudeQuotaSummary(sdk)).toContain('42%')
     expect(claudeQuotaSource(sdk)).toContain('SDK')
+  })
+
+  it('CLI /usage 订阅额度按窗口显示并注明来源', () => {
+    const usage = snap({ limitId: 'claude-cli-usage', ...windows })
+    expect(claudeHasWindows(usage)).toBe(true)
+    expect(claudeQuotaSummary(usage)).toContain('85%')
+    expect(claudeQuotaSource(usage)).toBe('来源为 Claude CLI /usage 订阅额度')
   })
 
   it('旧版单窗口事件和空快照不按窗口显示', () => {

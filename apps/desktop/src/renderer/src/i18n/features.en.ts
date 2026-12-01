@@ -709,4 +709,18 @@ export default {
   '此项目未信任，运行配置已停用。': 'This project is not trusted, so run configurations are disabled.',
   '信任此项目': 'Trust this project',
   '项目未信任，无法启动运行配置': 'Project not trusted; cannot start run configurations',
+  // Agent 一键安装
+  'Agent 安装源': 'Agent install source',
+  '未安装的 Agent 可展开后点击安装，使用目标机上的 npm。中国镜像为 npmmirror 同步源。': 'Expand an agent that is not installed to install it with npm on the target. The China mirror is the npmmirror replica.',
+  '官方源': 'Official',
+  '中国镜像': 'China mirror',
+  '安装源': 'Install source',
+  '安装 {agent}': 'Install {agent}',
+  '将在「{target}」上用 npm 全局安装 {agent} 的官方 CLI。安装后仍需由你本人在目标机完成登录。': 'Installs the official {agent} CLI globally with npm on "{target}". You still need to sign in on the target yourself afterward.',
+  '将执行的命令': 'Command to run',
+  '目标机需已安装 Node.js 与 npm。安装可能需要几分钟，请勿关闭窗口。': 'The target needs Node.js and npm. Installing can take a few minutes; keep this window open.',
+  '正在安装…': 'Installing…',
+  '安装失败': 'Installation failed',
+  '请升级目标服务后再安装 Agent': 'Upgrade the target server before installing agents',
+  '安装完成，请按上方登录说明完成认证后再新建对话。': 'Installed. Follow the sign-in notes above before starting a new conversation.',
 } satisfies Record<string, string>

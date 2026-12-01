@@ -1,17 +1,16 @@
 import { useEffect, useId, useState } from 'react'
-import { ChevronDown } from 'lucide-react'
 import {
   t,
   accountReadErrorText,
   claudeQuotaReportedAt,
   claudeQuotaResetAt,
   claudeQuotaSource,
-  compactText,
   formatCachedQuotaTime,
   formatReset,
   claudeHasWindows,
   hasQuotaReading,
   remainingQuotaPercent,
+  remainingWindowParts,
   severity,
   severityForPercent,
   tightestPercent,
@@ -32,6 +31,7 @@ import { agentLabel, DEFAULT_AGENT, sessionKey } from '../lib/agents'
 import { useCodex } from '../store/codex'
 import { quotaReadingKey, useRateLimits } from '../store/rateLimits'
 import { AccountUsageSummary } from './AccountUsageSummary'
+import { AgentIcon } from './AgentIcon'
 import { RefreshIcon } from './LoadingIcon'
 import { ProgressRing } from './ProgressRing'
 import { ResetCredits } from './ResetCredits'
@@ -252,12 +252,9 @@ export function RateLimitDetails({ targetId, agent }: {
 export function RateLimitBadge({
   targetId,
   agent = DEFAULT_AGENT,
-  prefix,
 }: {
   targetId: string | null
   agent?: AgentKind
-  /** 标题栏胶囊里放在额度前的说明（如目标名）。 */
-  prefix?: string
 }) {
   const entry = useQuotaEntry(targetId, agent)
   const [open, setOpen] = useState(false)
@@ -271,11 +268,21 @@ export function RateLimitBadge({
     return () => clearInterval(timer)
   }, [open])
 
-  // pi 没有额度接口，不显示徽标也不留空胶囊。
-  if (!targetId || agent === 'pi') return null
+  if (!targetId) return null
+  // pi 没有额度接口：保留同尺寸的静态占位，切换 Agent 时右侧不跳动；不可点，避免打开空弹层。
+  if (agent === 'pi') {
+    return (
+      <span className="flex h-6 items-center gap-1.5 rounded-md bg-qn-quota-badge px-2 text-ui-sm leading-4 text-qn-muted">
+        <AgentIcon agent={agent} size={13} />
+        {t('暂无额度数据')}
+      </span>
+    )
+  }
   const snapshot = entry?.snapshot ?? null
   const level = severity(snapshot)
-  const text = agent === 'claude' ? claudeRateLimitStatus(snapshot) : compactText(snapshot, 'remaining')
+  // Claude 已触顶或只有单个上报值时沿用整句状态；有窗口数据时与 Codex 一样逐窗口展示。
+  const claudeStatus = agent === 'claude' && (snapshot?.rateLimitReachedType || snapshot?.spendControlReached || !claudeHasWindows(snapshot))
+  const parts = claudeStatus ? [] : remainingWindowParts(snapshot)
   const used = agent === 'codex' ? tightestPercent(snapshot) : null
   const remaining = used === null ? null : Math.round(remainingQuotaPercent(used))
 
@@ -288,16 +295,27 @@ export function RateLimitBadge({
       }}
     >
       <PopoverTrigger asChild>
+        {/* 不带下拉箭头：胶囊只打开额度详情，带箭头会被误认为目标切换器。 */}
         <button
           type="button"
-          className={`flex h-6 items-center gap-1.5 rounded-md bg-qn-quota-badge px-2 text-ui-sm leading-4 hover:bg-qn-quota-badge-active data-[state=open]:bg-qn-quota-badge-active ${severityTextClass(level)}`}
+          className="flex h-6 items-center gap-1.5 rounded-md bg-qn-quota-badge px-2 text-ui-sm leading-4 text-qn-muted hover:bg-qn-quota-badge-active data-[state=open]:bg-qn-quota-badge-active"
           aria-label={t('查看 {agent} 额度详情', { agent: agentLabel(agent) })}
         >
+          <AgentIcon agent={agent} size={13} />
           {remaining !== null && <ProgressRing percent={remaining} size={13} />}
-          {prefix && <span className="max-w-[8rem] truncate text-qn-text/85">{prefix}</span>}
-          {prefix && <span className="text-qn-dim">·</span>}
-          <span>{text}</span>
-          <ChevronDown size={13} />
+          {parts.length > 0 ? parts.map((part, index) => (
+            <span key={part.label} className="flex items-center gap-1.5">
+              {index > 0 && <span className="text-qn-dim">·</span>}
+              {/* 每个窗口按自身用量着色，避免一个窗口告急把整串都染成警告色。 */}
+              <span className={percentClass(part.usedPercent)}>
+                {t('{label} 剩 {percent}%', { label: part.label, percent: part.remaining })}
+              </span>
+            </span>
+          )) : (
+            <span className={severityTextClass(level)}>
+              {claudeStatus ? claudeRateLimitStatus(snapshot) : t('暂无额度数据')}
+            </span>
+          )}
         </button>
       </PopoverTrigger>
       <PopoverContent align="end" aria-labelledby={titleId}

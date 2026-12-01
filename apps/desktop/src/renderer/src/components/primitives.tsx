@@ -72,6 +72,27 @@ export function MenuItem({
   )
 }
 
+export const MenuRadioGroup = DropdownMenu.RadioGroup
+
+/** 单选菜单项：左侧功能图标，右侧勾选当前项，读屏读作 menuitemradio。 */
+export function MenuRadioItem({
+  className,
+  icon,
+  children,
+  ...props
+}: ComponentProps<typeof DropdownMenu.RadioItem> & Pick<MenuItemProps, 'icon'>) {
+  return (
+    <DropdownMenu.RadioItem className={cn(menuItemClass, 'text-qn-text', className)} {...props}>
+      <MenuItemContent icon={icon}>{children}</MenuItemContent>
+      <span className="flex w-4 shrink-0 justify-center">
+        <DropdownMenu.ItemIndicator>
+          <Check size={14} aria-hidden />
+        </DropdownMenu.ItemIndicator>
+      </span>
+    </DropdownMenu.RadioItem>
+  )
+}
+
 export function MenuLabel({ className, ...props }: ComponentProps<typeof DropdownMenu.Label>) {
   return <DropdownMenu.Label className={cn('px-2.5 pb-1 pt-1.5 text-ui-sm text-qn-dim', className)} {...props} />
 }

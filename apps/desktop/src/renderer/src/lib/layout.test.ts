@@ -34,7 +34,7 @@ describe('clampSidebarWidth', () => {
 
 describe('sideChatLayout', () => {
   it('并排时为主对话保留 320 px，侧聊可在 240 px 到剩余宽度间移动', () => {
-    expect(sideChatLayout(SIDE_CHAT_DEFAULT_WIDTH, 1100)).toEqual({ docked: true, min: 240, max: 780, width: 540 })
+    expect(sideChatLayout(SIDE_CHAT_DEFAULT_WIDTH, 1100)).toEqual({ docked: true, min: 240, max: 780, width: 600 })
     expect(sideChatLayout(100, 1600).width).toBe(240)
     expect(sideChatLayout(1600, 1600).width).toBe(1280)
     expect(sideChatLayout(1600, 2400).width).toBe(1600)

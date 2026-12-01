@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, ChevronRight, CircleAlert, Monitor, Server, TriangleAlert } from 'lucide-react'
-import type { ServerParams, WorkspaceMethods } from '@qn/protocol'
+import { Check, ChevronRight, CircleAlert, Download, Monitor, Server, TriangleAlert } from 'lucide-react'
+import type { AgentInstallResult, AgentInstallSource, ServerParams, WorkspaceMethods } from '@qn/protocol'
 import { t, translateMessage } from '@qn/codex-client'
 import type {
   AgentPrefs,
@@ -19,6 +19,7 @@ import { friendlyError } from '../../lib/errors'
 import { targetDotClass, targetStateLabel } from '../../lib/targetStatus'
 import { serverCall } from '../workspace/serverCall'
 import {
+  AGENT_INSTALL_SOURCE_OPTIONS,
   DEFAULT_AGENT_OPTIONS,
   SETTINGS_AGENT_INFO,
   agentPrefs,
@@ -28,7 +29,8 @@ import {
 import { useSettings } from './settingsStore'
 import { AgentPresetsSection } from './AgentPresetsSection'
 import { targetDisplayName } from '../../components/targetName'
-import { DeferredInput, FieldLabel, SettingRow } from './fields'
+import { DeferredInput, FieldLabel, Segmented, SettingRow } from './fields'
+import { AgentInstallDialog } from './AgentInstallDialog'
 
 type ProbeResult = WorkspaceMethods['agent.probe']['result']
 type ProbeState = { busy: boolean; result?: ProbeResult; error?: string }
@@ -51,6 +53,8 @@ function AgentRow({
   restartAllowed,
   settingsLoaded,
   expanded,
+  installSource,
+  onInstallSourceChange,
   onPatch,
 }: {
   targetId: string
@@ -61,6 +65,8 @@ function AgentRow({
   restartAllowed: boolean
   settingsLoaded: boolean
   expanded: boolean
+  installSource: AgentInstallSource
+  onInstallSourceChange: (source: AgentInstallSource) => void
   onPatch: (prefs: Partial<AgentPrefs>) => void
 }) {
   const [pathDraft, setPathDraft] = useState(prefs.path ?? '')
@@ -69,6 +75,10 @@ function AgentRow({
   const [confirmRestart, setConfirmRestart] = useState(false)
   const [restart, setRestart] = useState<{ busy?: boolean; done?: boolean; error?: string }>({})
   const restartButton = useRef<HTMLButtonElement>(null)
+  const installButton = useRef<HTMLButtonElement>(null)
+  const [installOpen, setInstallOpen] = useState(false)
+  const [installed, setInstalled] = useState(false)
+  const notInstalled = !probe.busy && probe.result?.found === false
   const canRestart = connected && restartAllowed && settingsLoaded
 
   useEffect(() => setPathDraft(prefs.path ?? ''), [prefs.path])
@@ -85,6 +95,17 @@ function AgentRow({
       setProbe({ busy: false, result })
     } catch (err) {
       setProbe({ busy: false, error: translateMessage(friendlyError(err, t('检测失败'))) })
+    }
+  }
+
+  const handleInstalled = (result: AgentInstallResult) => {
+    setInstallOpen(false)
+    setInstalled(true)
+    setProbe({ busy: false, result: { found: true, path: result.path, ...(result.version ? { version: result.version } : {}) } })
+    // 自动解析不到，或原来填的路径无效时，保存刚装好的可执行文件路径。
+    if (!result.autoResolved || pathDraft.trim()) {
+      setPathDraft(result.path)
+      onPatch({ path: result.path })
     }
   }
 
@@ -106,7 +127,14 @@ function AgentRow({
   }
 
   return (
-    <details className="qn-details group/agent rounded-lg bg-qn-inset" open={expanded}>
+    <details
+      className="qn-details group/agent rounded-lg bg-qn-inset"
+      open={expanded}
+      onToggle={(event) => {
+        // 只在用户手动展开时自动检测；搜索会展开全部行，避免并发运行大量 --version。
+        if (event.currentTarget.open && !expanded && connected && !probe.busy && !probe.result && !probe.error) void detect()
+      }}
+    >
       <summary className={disclosureClass}>
         <ChevronRight size={14} className="shrink-0 text-qn-muted transition-transform group-open/agent:rotate-90" aria-hidden />
         <AgentIcon agent={info.id} size={15} />
@@ -115,6 +143,12 @@ function AgentRow({
           <StatusDot className={`mr-1.5 ${targetDotClass[prefs.enabled ? 'ready' : 'idle']}`} />
           {prefs.enabled ? t('已启用') : t('已停用')}
         </Badge>
+        {notInstalled && (
+          <Badge>
+            <StatusDot className={`mr-1.5 ${targetDotClass.idle}`} />
+            {t('未安装')}
+          </Badge>
+        )}
       </summary>
       <div className="space-y-3 border-t border-qn-card-divider p-3">
         <Checkbox checked={prefs.enabled} onChange={(value) => onPatch({ enabled: value })}>
@@ -171,6 +205,18 @@ function AgentRow({
             <RefreshIcon size={13} loading={probe.busy} />
             {t('检测')}
           </button>
+          {notInstalled && restartAllowed && connected && (
+            <button
+              ref={installButton}
+              type="button"
+              className="qn-button flex items-center gap-1.5 px-2.5 py-1 text-ui-sm"
+              disabled={restart.busy}
+              onClick={() => setInstallOpen(true)}
+            >
+              <Download size={13} aria-hidden />
+              {t('安装')}
+            </button>
+          )}
           <button
             ref={restartButton}
             type="button"
@@ -187,7 +233,9 @@ function AgentRow({
           )}
           {probe.busy && <span role="status" className="text-ui-sm text-qn-muted">{t('正在运行 --version…')}</span>}
           {!restartAllowed && connected && (
-            <span className="text-ui-sm text-qn-muted">{t('请通过本机或 SSH 连接重启 Agent')}</span>
+            <span className="text-ui-sm text-qn-muted">
+              {notInstalled ? t('请通过本机或 SSH 连接安装 Agent') : t('请通过本机或 SSH 连接重启 Agent')}
+            </span>
           )}
         </div>
         <div role="status" className="empty:hidden">
@@ -196,6 +244,9 @@ function AgentRow({
               <Check size={14} className="mt-0.5 shrink-0 text-qn-ok" aria-hidden />
               {t('已找到 · {version} · {path}', { version: probe.result.version || t('未返回版本号'), path: probe.result.path ?? '' })}
             </span>
+          )}
+          {!probe.busy && installed && probe.result?.found && (
+            <span className="mt-1 block text-ui-sm text-qn-muted">{t('安装完成，请按上方登录说明完成认证后再新建对话。')}</span>
           )}
           {!probe.busy && probe.result && !probe.result.found && (
             <span className="flex items-start gap-1.5 text-ui-sm text-qn-muted">
@@ -211,6 +262,18 @@ function AgentRow({
           <ErrorNote className="text-qn-text" message={probe.error} onClose={() => setProbe({ busy: false })} />
         )}
       </div>
+      {installOpen && (
+        <AgentInstallDialog
+          targetId={targetId}
+          targetName={targetName}
+          info={info}
+          source={installSource}
+          onSourceChange={onInstallSourceChange}
+          onInstalled={handleInstalled}
+          onClose={() => setInstallOpen(false)}
+          returnFocus={installButton}
+        />
+      )}
       {confirmRestart && (
         <Modal
           title={t('强制重启 {agent}', { agent: info.label })}
@@ -260,6 +323,10 @@ export function AgentSection({ visible, searching }: { visible: (itemId: string)
   const showDefault = visible('defaultAgent')
   const showPresets = visible('agentPresets')
   const defaultTitle = t('新对话默认 Agent')
+  const installSource: AgentInstallSource = settings.general.agentInstallSource ?? 'official'
+  const setInstallSource = (source: AgentInstallSource): void => {
+    void update({ general: { agentInstallSource: source } })
+  }
 
   useEffect(() => {
     if (!loaded) void load()
@@ -299,6 +366,23 @@ export function AgentSection({ visible, searching }: { visible: (itemId: string)
             </p>
           </div>
         </details>
+      )}
+
+      {showAgents && (
+        <div className="rounded-xl bg-qn-card px-3">
+          <SettingRow
+            title={t('Agent 安装源')}
+            description={t('未安装的 Agent 可展开后点击安装，使用目标机上的 npm。中国镜像为 npmmirror 同步源。')}
+          >
+            <Segmented
+              className="w-full"
+              ariaLabel={t('Agent 安装源')}
+              value={installSource}
+              options={AGENT_INSTALL_SOURCE_OPTIONS.map((option) => ({ ...option, disabled: !settingsLoaded }))}
+              onChange={setInstallSource}
+            />
+          </SettingRow>
+        </div>
       )}
 
       {(showAgents || showDefault || showPresets) && (
@@ -356,6 +440,8 @@ export function AgentSection({ visible, searching }: { visible: (itemId: string)
                           restartAllowed={target.kind !== 'direct'}
                           settingsLoaded={settingsLoaded}
                           expanded={searching}
+                          installSource={installSource}
+                          onInstallSourceChange={setInstallSource}
                           onPatch={(prefs) => patchAgent(target.id, info.id, prefs)}
                         />
                       ))}
