@@ -4,7 +4,7 @@ import { useShallow } from 'zustand/react/shallow'
 import type { CodexRpcLike, ItemView, ThreadView } from '@qn/codex-client'
 import { AGENT_CAPABILITIES, availablePromptSuggestion, branchPoint, collectSubagents, DRAFT_THREAD_ID,
   interruptedTurnUserId, latestStoppedEntryKey, sessionAccessOptions, t, translateMessage,
-  canReviseMessage, changedStreamingReply, turnOpeningMessages, turnSteerBlock } from '@qn/codex-client'
+  canReviseMessage, changedStreamingReply, turnOpeningMessages, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
 import { sideChatExcerpt } from '../lib/annotations'
 import { agentLabel, sessionKey } from '../lib/agents'
 import { getAccessMode } from '../features/access/accessModel'
@@ -29,6 +29,7 @@ import { BackgroundTasksPanel } from './BackgroundTasksPanel'
 import { Composer } from './Composer'
 import { LoadingIcon } from './LoadingIcon'
 import { MessageItem, ReplyMarkdown, TurnProgress, TurnStopped } from './MessageItem'
+import { MissingThreadNote } from './MissingThreadNote'
 import { ModelPicker } from './ModelPicker'
 import { PlanPanel } from './PlanPanel'
 import { RewindDialog } from './RewindDialog'
@@ -153,17 +154,19 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
     item.type === 'contextCompaction' && item.status === 'inProgress' && activeItems?.includes(item.id))
   const streamingId = streamingReplyId(view)
   const interrupted = !running && view?.activity === 'interrupted'
-  const previousFlow = useRef<{ items: ItemView[]; turns: ThreadView['turns']; running: boolean; entries: ReturnType<typeof groupTurns> }>(undefined)
+  // 停止后补发的"继续"不显示气泡，续跑内容接在停止提示之后。
+  const flowItems = useMemo(() => withoutContinuePrompts(items, view?.turns), [items, view?.turns])
+  const previousFlow = useRef<{ items: readonly ItemView[]; turns: ThreadView['turns']; running: boolean; entries: ReturnType<typeof groupTurns> }>(undefined)
   const flow = useMemo(() => {
     const previous = previousFlow.current
-    const tail = running && previous?.running && previous.turns === view?.turns ? changedStreamingReply(items, previous.items) : undefined
+    const tail = running && previous?.running && previous.turns === view?.turns ? changedStreamingReply(flowItems, previous.items) : undefined
     const last = previous?.entries.at(-1)
     const entries = tail && last?.kind === 'item' && last.key === tail.id
       ? [...previous!.entries.slice(0, -1), { ...last, item: tail }]
-      : groupTurns(items, view?.turns, running)
-    previousFlow.current = { items, turns: view?.turns, running, entries }
+      : groupTurns(flowItems, view?.turns, running)
+    previousFlow.current = { items: flowItems, turns: view?.turns, running, entries }
     return entries
-  }, [items, view?.turns, running])
+  }, [flowItems, view?.turns, running])
   const { scrollRef, contentRef, pinned, firstVisible, visibleFlow, historyLoading, historyError,
     jumpToTurn, showEarlier, onScroll, scrollToBottom } = useChatHistory({
     flow, chatKey, currentTargetId, currentAgent, currentThreadId, historyCursor: view?.historyCursor,
@@ -275,6 +278,7 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
                 />
               </div>
             )}
+            <MissingThreadNote />
             {!running && !interrupted && view?.error && (
               <div className="mb-3">
                 <TurnErrorNote error={view.error} />
@@ -363,7 +367,7 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
         {!editing && <AnnotationBar annotations={annotations} onRemove={removeAnnotation} contentWidthClassName={contentWidthClassName} />}
       </div>
       {commandMessage && !activeCommand && (
-        <div role="status" className="mx-auto w-full max-w-3xl px-4 py-1 text-ui text-qn-muted">{commandMessage}</div>
+        <div role="status" className={`mx-auto w-full ${contentWidthClassName} px-4 py-1 text-ui text-qn-muted`}>{commandMessage}</div>
       )}
       <Composer
         key={draftKey}
@@ -373,6 +377,7 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
         contentWidthClassName={contentWidthClassName}
         onSend={submit}
         onInterrupt={() => void interrupt()}
+        continueAction={editing ? undefined : continueAction}
         running={running}
         compacting={compacting}
         compactionStarting={compactionStarting}

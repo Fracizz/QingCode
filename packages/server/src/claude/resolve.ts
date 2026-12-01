@@ -76,6 +76,11 @@ export function claudeCandidates(
       result.push(candidate)
     }
   }
+  // npm 全局安装只生成 claude.cmd，SDK 不接受，补上包内原生 exe（设置页一键安装即此形态）。
+  if (win && env.appData) {
+    const npmExe = p.join(env.appData, 'npm', 'node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe')
+    if (!seen.has(npmExe.toLowerCase())) result.push(npmExe)
+  }
   return result
 }
 

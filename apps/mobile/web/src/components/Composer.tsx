@@ -6,7 +6,7 @@ import {
 } from '@qn/codex-client'
 import { bindImageSelection } from '@qn/codex-client/browser/image-selection'
 import { syncComposerMirror, type ComposerComposition } from '@qn/codex-client/browser/composer-mirror'
-import { ArrowUp, ChevronDown, ChevronUp, FileText, Image as ImageIcon, ImagePlus, ListTodo, Wand2, X } from 'lucide-react'
+import { ArrowUp, ChevronDown, ChevronUp, FileText, Image as ImageIcon, ImagePlus, ListTodo, Play, Wand2, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { browserBuild } from '../browserGateway'
 import { prepareBrowserImages } from '../browserImages'
@@ -32,6 +32,8 @@ export type ComposerProps = {
   /** 用于判断斜杠命令；缺省按 Codex。 */
   agent?: AgentKind
   onInterrupt: () => void
+  /** 上一轮被停止时，输入框为空的发送键改为继续。 */
+  continueAction?: { disabled: boolean; onClick: () => void }
   interrupting?: boolean
   running: boolean
   sending: boolean
@@ -86,7 +88,7 @@ function rememberSkills(key: string, skills: SkillItem[]) {
 }
 
 export function Composer({
-  draftKey, text, images = NO_IMAGES, onChangeText, onSend, onInterrupt, interrupting, running, sending, compacting, disabled, imageUnavailable,
+  draftKey, text, images = NO_IMAGES, onChangeText, onSend, onInterrupt, continueAction, interrupting, running, sending, compacting, disabled, imageUnavailable,
   project, annotations, onUpdateAnnotation, onRemoveAnnotation, quoteDraft, onConfirmQuote,
   onCancelQuote, placeholder = t('和 Codex 一起工作'), toolbar, trailing, canSteer, steerHint, commands, skills, onOpenSkill, agent = 'codex',
   nativeCommands, onCommandMenuOpen, planMode, promptSuggestion,
@@ -267,6 +269,8 @@ export function Composer({
   const canSend = (!disabled && !sending && !picking &&
     (!imageUnavailable || images.length === 0) && Boolean(text.trim() || images.length || annotations.length))
   const busy = running || !!compacting
+  // 没有待发内容时才接管发送键，有草稿仍按正常发送。
+  const continuing = !!continueAction && !busy && !canSend && !text.trim() && !images.length && !annotations.length
   const suggestedText = AGENT_CAPABILITIES[agent].promptSuggestions && !text && !busy && !sending && !disabled &&
     !imeActive && !picking && !images.length && !annotations.length && !quoteDraft && !planMode ? promptSuggestion : undefined
   // 手动敲出完整的 /技能名 与从菜单选中等效；选过的排在前面，技能列表还没加载时仍认得。
@@ -615,8 +619,10 @@ export function Composer({
               </Button>
             )}
             {(!running || canSend || sending) && (
-              <SendButton running={busy} actualMode={actualMode} sending={sending} disabled={!canSend}
-                canSteer={canSteer && !compacting && !slashDraft} steerHint={steerHint} onSend={(mode) => void submit(mode)} />
+              <SendButton running={busy} actualMode={actualMode} sending={sending} continuing={continuing}
+                disabled={continuing ? continueAction!.disabled : !canSend}
+                canSteer={canSteer && !compacting && !slashDraft} steerHint={steerHint}
+                onSend={(mode) => continuing ? continueAction!.onClick() : void submit(mode)} />
             )}
           </div>
         </div>
@@ -631,8 +637,10 @@ const LONG_PRESS_MS = 450
 const MODE_LABELS: Record<SendMode, string> = { steer: t('引导'), queue: t('排队'), immediate: t('打断后发送') }
 
 /** 发送键：空闲时直接发送；运行中点按走设置里的“运行中发送”，长按（或右键）临时选择发送方式。 */
-function SendButton({ running, actualMode, sending, disabled, canSteer, steerHint = t('补充到当前一轮'), onSend }: {
+function SendButton({ running, actualMode, sending, continuing, disabled, canSteer, steerHint = t('补充到当前一轮'), onSend }: {
   running: boolean
+  /** 输入框为空且上一轮被停止：点按继续上一轮。 */
+  continuing?: boolean
   /** 点按时消息实际的去向，只用于说明文字。 */
   actualMode: SendMode
   sending: boolean
@@ -660,7 +668,7 @@ function SendButton({ running, actualMode, sending, disabled, canSteer, steerHin
   return (
     <>
       <Button variant="primary" className="qn-send-button"
-        aria-label={sending ? t('发送中') : running ? MODE_LABELS[actualMode] : t('发送')}
+        aria-label={sending ? t('发送中') : running ? MODE_LABELS[actualMode] : continuing ? t('继续') : t('发送')}
         title={running ? t('点按{action}，长按选择发送方式', { action: MODE_LABELS[actualMode] }) : undefined}
         aria-haspopup={running ? 'dialog' : undefined}
         disabled={disabled}
@@ -688,7 +696,8 @@ function SendButton({ running, actualMode, sending, disabled, canSteer, steerHin
           }
           onSend()
         }}>
-        {sending ? <LoadingIcon size={16} /> : <ArrowUp size={18} strokeWidth={2.5} aria-hidden />}
+        {sending ? <LoadingIcon size={16} /> : continuing
+          ? <Play size={16} strokeWidth={2.5} aria-hidden /> : <ArrowUp size={18} strokeWidth={2.5} aria-hidden />}
       </Button>
       {/* 发送键旁不再放下拉箭头：手机上几乎不用，还挤占输入区；其他发送方式靠长按发送键。 */}
       {open && (

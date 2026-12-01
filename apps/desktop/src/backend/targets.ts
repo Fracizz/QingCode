@@ -1,4 +1,5 @@
 import { join } from 'node:path'
+import { AGENT_INSTALL_TIMEOUT_MS } from '@qn/protocol'
 import type { AgentKind, BackendMethods, SshTarget, Target, TargetProbe, TargetState, TargetStateEvent } from '../shared/backendApi'
 import { loadTargetSecret, updateTargetSecret } from './credentials'
 import { HostKeyGate, type HostKeyDecider } from './hostKeyGate'
@@ -324,13 +325,13 @@ export class TargetManager {
     this.setState(session, 'idle')
   }
 
-  async request(id: string, method: string, params?: unknown): Promise<unknown> {
+  async request(id: string, method: string, params?: unknown, timeoutMs?: number): Promise<unknown> {
     const session = this.sessions.get(id)
     if (!session?.link) throw new RouterError('not_connected', `目标 ${id} 未连接`)
     // 只有渲染进程用过 codex 的目标，重连后才需要自动补一次 attach。
     if (method === 'codex.open' || method === 'codex.attach' || method === 'codex.replay') session.codexOpened.add(agentOf(params))
     try {
-      return await session.link.request(method, params)
+      return await session.link.request(method, params, timeoutMs)
     } catch (err) {
       if (err instanceof ServerClientError) throw new RouterError(err.code, err.message)
       throw err
@@ -345,15 +346,20 @@ export class TargetManager {
     return this.requestManagement(id, 'agent.restart', params, '请通过本机或 SSH 连接重启 Agent')
   }
 
+  /** npm 安装可能持续数分钟，单独放宽等待时间；直连目标不允许安装。 */
+  installAgent(id: string, params: unknown): Promise<unknown> {
+    return this.requestManagement(id, 'agent.install', params, '请通过本机或 SSH 连接安装 Agent', AGENT_INSTALL_TIMEOUT_MS + 30_000)
+  }
+
   reloadMcp(id: string, params: unknown): Promise<unknown> {
     return this.requestManagement(id, 'codex.mcpReload', params, '请通过本机或 SSH 连接重新加载 MCP 配置')
   }
 
-  private async requestManagement(id: string, method: string, params: unknown, forbidden: string): Promise<unknown> {
+  private async requestManagement(id: string, method: string, params: unknown, forbidden: string, timeoutMs?: number): Promise<unknown> {
     const session = this.sessions.get(id)
     if (!session?.link) throw new RouterError('not_connected', '请先连接目标')
     if (session.target.kind === 'direct') throw new RouterError('forbidden', forbidden)
-    if (session.target.kind !== 'ssh' || !session.link.viaDirect) return this.request(id, method, params)
+    if (session.target.kind !== 'ssh' || !session.link.viaDirect) return this.request(id, method, params, timeoutMs)
     const generation = session.generation
     // 日常会话可能走 TLS 加速。管理写入经临时 SSH 通道执行，现有会话继续使用原通道。
     const link = await this.createSsh({
@@ -367,7 +373,7 @@ export class TargetManager {
     })
     try {
       if (session.generation !== generation) throw new RouterError('not_connected', '请先连接目标')
-      return await link.request(method, params)
+      return await link.request(method, params, timeoutMs)
     } catch (error) {
       if (error instanceof ServerClientError) throw new RouterError(error.code, error.message)
       throw error

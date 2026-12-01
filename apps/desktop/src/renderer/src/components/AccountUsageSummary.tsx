@@ -3,7 +3,7 @@ import {
   accountReadErrorText,
   accountUsageMetrics,
   formatCachedQuotaTime,
-  formatTokenCount,
+  formatTokens,
   formatUsageDay,
   recentUsageDays,
   t,
@@ -12,7 +12,7 @@ import {
 import type { RateLimitEntry } from '../lib/rateLimitsEntry'
 
 function dayValue(day: AccountUsageDay): string {
-  return `${formatUsageDay(day.date)} · ${formatTokenCount(day.tokens)} tokens`
+  return `${formatUsageDay(day.date)} · ${formatTokens(day.tokens)} tokens`
 }
 
 function DailyChart({ days }: { days: AccountUsageDay[] }) {

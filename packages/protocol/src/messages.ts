@@ -2,6 +2,7 @@ import type { AgentCapabilities } from './agents'
 import type { WorkspaceMethods } from './workspace'
 import type { ScheduleMethods } from './schedule'
 import type { PluginMethods } from './plugins'
+import type { AgentInstallParams, AgentInstallResult } from './agentInstall'
 import { PROTOCOL_VERSION } from './constants'
 import { hasOwn, isErrorMessage, isNumber, isRecord, isString } from './guards'
 
@@ -134,6 +135,8 @@ export interface ServerMethods extends WorkspaceMethods, ScheduleMethods, Plugin
     params: ServerMethods['codex.open']['params'] & { agent: AgentKind }
     result: Record<string, never>
   }
+  /** 用户在设置里点击后，用目标机 npm 安装官方 Agent CLI；仅本机 IPC（含 SSH 转发）可用。 */
+  'agent.install': { params: AgentInstallParams; result: AgentInstallResult }
   'server.shutdown': { params: { whenIdle: true } | void; result: Record<string, never> }
   /** 目标机记录的会话未读状态，电脑和手机共用；变化时广播 evt `thread.unread`。 */
   'thread.unread.list': { params: void; result: { threads: ThreadUnreadEntry[] } }

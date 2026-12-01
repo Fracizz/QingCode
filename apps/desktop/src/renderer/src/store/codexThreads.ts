@@ -1,5 +1,5 @@
 import {
-  AGENT_CAPABILITIES, applyEarlierPlan, archiveThread, isOversizeHistoryResponse, listThreads,
+  AGENT_CAPABILITIES, applyEarlierPlan, archiveThread, isCodexHistoryMissing, isOversizeHistoryResponse, listThreads,
   loadRecentThreadHistory, openThreadHistory, prependThreadHistory, projectPathKey, readEarlierPlan,
   readThreadHistoryPage, t, THREAD_LIST_PAGE_SIZE,
 } from '@qn/codex-client'
@@ -113,7 +113,7 @@ export function createCodexThreads({ get, set }: CodexStore, {
         })
         const current = get().sessions[session.key]
         const threads = current?.opened && current.openedConfig === session.openedConfig ? toThreadSummaries(result, agent) : []
-        if (agent !== 'codex') void migrateLocalArchives(targetId, session, threads)
+        void migrateLocalArchives(targetId, session, threads)
         return { threads, error: null }
       } catch (err) {
         return { threads: firstPage, error: t('{agent}：{detail}', { agent: agentLabel(agent), detail: friendlyError(err, t('加载对话列表失败')) }) }
@@ -122,8 +122,22 @@ export function createCodexThreads({ get, set }: CodexStore, {
     return { threads: mergeThreadSummaries(lists.map(({ threads }) => threads)), error: lists.find(({ error }) => error)?.error ?? null }
   }
 
-  /** 旧版只在本机记录的 Claude/pi 归档：补写到目标机，成功后清掉本地标记，手机端随之隐藏。 */
+  /**
+   * 只在本机记录的归档（旧版 Claude/pi，或目标机找不到历史时的 Codex）：补写到目标机，
+   * 成功后清掉本地标记，手机端随之隐藏；目标机仍找不到时保留本地标记。
+   */
   const migratingArchives = new Set<string>()
+  function threadTitle({ targetId, agent, threadId }: ChatAddress): string | null {
+    const local = useThreadPrefs.getState().byTarget[targetId]?.names[threadKey(agent, threadId)]
+    if (local) return local
+    for (const list of Object.values(get().threadLists)) {
+      if (list.targetId !== targetId) continue
+      const found = list.threads.find((thread) => thread.agent === agent && thread.id === threadId)
+      if (found) return found.title
+    }
+    return null
+  }
+
   async function migrateLocalArchives(targetId: string, session: { rpc: Parameters<typeof archiveThread>[0] }, threads: readonly ThreadSummary[]) {
     const prefs = useThreadPrefs.getState()
     for (const thread of threads) {
@@ -334,7 +348,7 @@ export function createCodexThreads({ get, set }: CodexStore, {
       const isCurrent = () => token === openThreadToken
       const key = sessionKey(targetId, picked)
       clearAllDrafts()
-      set({ openingThread: chat, error: null })
+      set({ openingThread: chat, error: null, missingThread: null })
       const timeout = new Error(t('打开对话超时，请检查目标连接后重试'))
       let timer: ReturnType<typeof setTimeout> | undefined
       const load = async (): Promise<void> => {
@@ -395,7 +409,10 @@ export function createCodexThreads({ get, set }: CodexStore, {
         })
         await Promise.race([load(), deadline])
       } catch (err) {
-        if (isCurrent()) {
+        if (isCurrent() && picked === 'codex' && isCodexHistoryMissing(err)) {
+          // 重试同一目标也打不开，改在主区常驻横幅里给出归档等下一步，不用会自动消失的 Toast。
+          set({ missingThread: { ...chat, title: threadTitle(chat) }, openingThread: null })
+        } else if (isCurrent()) {
           set({ notice: err === timeout ? timeout.message : friendlyError(err, t('打开对话失败')), openingThread: null })
           // 迟到的回包不能再切换到这条会话。
           if (err === timeout) ++openThreadToken

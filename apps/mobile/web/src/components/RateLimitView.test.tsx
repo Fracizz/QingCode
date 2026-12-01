@@ -192,11 +192,11 @@ describe('手机目标额度展示', () => {
     }
     const html = renderToStaticMarkup(<AgentQuota targetId="local" agent="codex" showUsage />)
     expect(html).toContain('总用量')
-    expect(html).toContain('18.6M tokens')
-    expect(html).toContain('120K tokens')
-    expect(html).toContain('452K tokens')
+    expect(html).toContain('1864万 tokens')
+    expect(html).toContain('12万 tokens')
+    expect(html).toContain('45.2万 tokens')
     expect(html).toContain('5 天（最长 23 天）')
-    expect(html).toContain('近 2 天每日用量：11-26 100K, 11-27 20K')
+    expect(html).toContain('近 2 天每日用量：11-26 10万, 11-27 2万')
   })
 
   it('Codex 会话打开后才读取总用量，刷新按钮同时刷新', async () => {

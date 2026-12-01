@@ -38,6 +38,7 @@ export type ProbeEnv = {
   /** path.delimiter，显式传入便于跨平台单测 */
   delimiter: string
   localAppData?: string
+  appData?: string
 }
 
 /**
@@ -54,6 +55,11 @@ export function agentExecutableNames(agent: ProbeAgent, platform: string): strin
     case 'pi':
       return ['pi.exe', 'pi.cmd']
   }
+}
+
+/** `%APPDATA%\npm` 下 npm 全局安装的 Claude 原生可执行文件。 */
+export function claudeNpmPackageExe(appData: string): string {
+  return path.win32.join(appData, 'npm', 'node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe')
 }
 
 /** 解析顺序：参数 → PATH → 常见安装目录 → 裸名字（由 spawn 再按 PATH 兜底）。 */
@@ -83,6 +89,10 @@ export function probeCandidates(
       const candidate = p.join(dir, name)
       if (!result.includes(candidate)) result.push(candidate)
     }
+  }
+  // Windows 上 npm 全局安装的 Claude 只有 .cmd shim，SDK 需要包内原生 exe。
+  if (env.platform === 'win32' && agent === 'claude' && env.appData) {
+    result.push(claudeNpmPackageExe(env.appData))
   }
   for (const name of names) if (!result.includes(name)) result.push(name)
   return result

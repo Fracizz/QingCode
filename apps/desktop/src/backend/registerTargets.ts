@@ -239,6 +239,7 @@ export function registerTargetMethods(router: BackendRouter): void {
       throw new RouterError('forbidden', '请在插件管理中安装或移除插件')
     }
     if (method === 'agent.restart') return manager.restartAgent(targetId, args)
+    if (method === 'agent.install') return manager.installAgent(targetId, args)
     if (method === 'codex.mcpReload') return manager.reloadMcp(targetId, args)
     if (method.startsWith('git.worktree.')) {
       const cwd = isRecord(args) && typeof args.cwd === 'string' ? normalizeProjectPath(args.cwd) : ''

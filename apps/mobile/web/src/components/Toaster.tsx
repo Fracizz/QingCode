@@ -1,4 +1,4 @@
-import { t, translateMessage } from '@qn/codex-client'
+import { describeMissingThread, t, translateMessage } from '@qn/codex-client'
 import { X } from 'lucide-react'
 import { useEffect } from 'react'
 import { createPortal } from 'react-dom'
@@ -20,6 +20,19 @@ export function Toaster() {
     toast(notice, { tone: 'warn' })
     useApp.getState().clearNotice()
   }, [notice])
+
+  const missingThread = useApp((s) => s.missingThread)
+
+  // 打不开的对话重试也无效，提示不自动关闭，直接给出归档。
+  useEffect(() => {
+    if (!missingThread) return
+    const { archiveMissingThread, clearMissingThread } = useApp.getState()
+    toast(describeMissingThread(missingThread.title), {
+      tone: 'error', duration: 0, key: 'missing-thread', actionLabel: t('归档'),
+      onAction: () => void archiveMissingThread(missingThread),
+    })
+    clearMissingThread()
+  }, [missingThread])
 
   // error 还被目标页等用来判断"读取失败"，这里只负责弹出，不清空状态。
   useEffect(() => {

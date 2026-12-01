@@ -3,7 +3,7 @@ import { CircleAlert, RotateCw, X } from 'lucide-react'
 import { t, translateMessage } from '@qn/codex-client'
 import { cn } from '../lib/cn'
 
-function FeedbackAction({ className, ...props }: ComponentPropsWithoutRef<'button'>) {
+export function FeedbackAction({ className, ...props }: ComponentPropsWithoutRef<'button'>) {
   return (
     <button
       type="button"
@@ -68,8 +68,11 @@ export function ErrorNote({
   retryIcon,
   variant = 'default',
   className,
+  actions,
 }: {
   message: string | null
+  /** 重试之外的下一步操作，排在重试之前。 */
+  actions?: ReactNode
   onRetry?: () => void
   onClose?: () => void
   closeLabel?: string
@@ -83,14 +86,19 @@ export function ErrorNote({
       role="alert"
       icon={variant !== 'compact' && <CircleAlert size={15} />}
       className={cn('bg-qn-danger/10 text-qn-danger', errorNoteVariants[variant], className)}
-      actions={onRetry && (
-        <FeedbackAction
-          onClick={onRetry}
-          aria-label={t('重试')}
-          className={retryIcon ? undefined : 'underline underline-offset-2'}
-        >
-          {retryIcon ? <RotateCw size={13} aria-hidden="true" /> : t('重试')}
-        </FeedbackAction>
+      actions={(actions || onRetry) && (
+        <>
+          {actions}
+          {onRetry && (
+            <FeedbackAction
+              onClick={onRetry}
+              aria-label={t('重试')}
+              className={retryIcon ? undefined : 'underline underline-offset-2'}
+            >
+              {retryIcon ? <RotateCw size={13} aria-hidden="true" /> : t('重试')}
+            </FeedbackAction>
+          )}
+        </>
       )}
       onClose={onClose}
       closeLabel={closeLabel}

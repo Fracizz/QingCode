@@ -8,6 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/Fracizz/QingCode/releases"><strong>下载</strong></a> ·
+  <a href="#快速开始">快速开始</a> ·
   <a href="./帮助文档.md"><strong>使用说明</strong></a> ·
   <a href="./docs/client-capabilities.md">电脑版与手机版能力</a> ·
   <a href="./docs/agent-capabilities.md">Agent 能力矩阵</a> ·
@@ -18,12 +19,28 @@
   <a href="./README.en.md">English</a> · <b>简体中文</b>
 </p>
 
+<p align="center">
+  <a href="https://github.com/Fracizz/QingCode/releases"><img src="https://img.shields.io/github/v/release/Fracizz/QingCode?include_prereleases&sort=date&label=release&labelColor=333333&color=4ECDB5" alt="最新版本" /></a>
+  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Android-333333?labelColor=333333&color=4ECDB5" alt="支持平台" />
+</p>
+
 - **对话优先**：Codex、Claude、pi 的对话放在同一个工作台里，支持流式回复、审批、提问、计划、子代理、后台任务、引导与排队。
 - **哪台机器都一样**：本机、SSH 主机和 TLS 直连目标运行同一份 server。Windows 目标和 Linux 目标使用同一套功能。
 - **断线不丢对话**：对话和终端由目标机上的常驻 daemon 托管。关闭窗口或网络中断后，Agent 继续运行，重连时接回原对话。
 - **手机接着用**：Android 端通过已配对的电脑访问目标，可以查看进度、回复审批、继续发送消息和打开终端。
 - **够用的开发闭环**：文件树与编辑、差异、Git 面板、多标签终端、运行配置和定时任务都在同一个窗口。
 - **只用官方程序**：QingCode Next 不内置模型，也不代理请求。Agent 使用用户自己安装并登录的官方 CLI，认证和审批由用户完成。
+
+## 快速开始
+
+1. 在[发布页](https://github.com/Fracizz/QingCode/releases)下载并安装 Windows 版，文件说明见[获取应用](#获取应用)。
+2. 在目标机安装官方 Agent。Codex 运行 `codex login`，pi 按官方方式配置。Claude 需要为目标机的 QingCode 服务设置 `ANTHROPIC_API_KEY`。
+3. 打开 QingCode Next。本机目标默认可用，远程机器在侧栏或「设置 → 连接」中添加。
+4. 点击侧栏「工作区」右侧的 **新增项目（＋）**，选择主机和项目目录。首次打开时确认是否信任该项目。
+5. 按 `Ctrl+N` 新建对话，在输入框选择 Agent、模型和访问模式后发送消息。
+6. 需要在手机上继续时，到「设置 → 手机连接」启用网关，用 Android 端扫码配对。
+
+从旧版 QingCode 升级见[从旧版迁移](#从旧版迁移)。
 
 ## 界面截图
 
@@ -57,6 +74,19 @@
 
 各 Agent 的具体支持范围见 [Agent 能力矩阵](docs/agent-capabilities.md)，两端差异见[电脑版与手机版能力对齐](docs/client-capabilities.md)。
 
+## 获取应用
+
+在 [GitHub Releases](https://github.com/Fracizz/QingCode/releases) 下载标签以 `next-v` 开头的发行版。
+
+| 平台 | 文件 |
+|---|---|
+| Windows x64 | `QingCode-Next-<版本>-x64.exe`（NSIS 安装包） |
+| Android 8.0+ | `QingCode-Next-<版本>-android.apk`，需配合运行中的 Windows 桌面端使用 |
+| 校验 | `SHA256SUMS-<版本>.txt` |
+
+- Beta 版以预发行发布。安装后，应用每次冷启动检查一次更新，也可在「关于」中手动检查，详见[应用内更新](#应用内更新)。
+- Android 版只通过 Releases 分发，使用同一发布签名覆盖安装更新。
+
 ## 使用前提
 
 - 桌面端：Windows x64。
@@ -65,6 +95,13 @@
 - 手机端：Android 8.0 及以上，并且能通过局域网、Tailscale 或端口转发访问运行中的电脑。
 
 逐步操作、快捷键与常见问题见[使用说明（帮助文档）](./帮助文档.md)。
+
+## 从旧版迁移
+
+旧版 QingCode 基于 Tauri 和 Rust，以多项目终端工作台为中心。它已归档到 [`archive/rust-tauri`](https://github.com/Fracizz/QingCode/tree/archive/rust-tauri) 分支，最后的稳定版为 v0.1.23，之后不再更新。QingCode Next 以 Agent 对话为中心重新实现，SSH 远程、终端、运行配置和手机连接在新架构中继续提供。
+
+- Windows：安装器检测到旧版时直接覆盖安装，并保留旧版数据。首次启动后，可在侧栏「导入旧版」或命令面板中导入旧版的连接与项目。
+- Android：沿用包名 `com.qingcode.companion`，可直接覆盖安装旧版 APK。
 
 ## 合规边界
 

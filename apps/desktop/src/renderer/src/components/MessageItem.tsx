@@ -7,6 +7,7 @@ import { formatStoppedDuration, isEmptyReasoning, isGroupRunning, summarizeTools
 import type { LinkContext } from '../features/files'
 import { FeedbackRow } from './FeedbackRow'
 import { LoadingIcon } from './LoadingIcon'
+import { ThinkingIndicator } from './ThinkingIndicator'
 import { TerminalIcon } from './TerminalIcon'
 import { MessageActions } from './MessageActions'
 import { ReplyMarkdown } from './MessageMarkdown'
@@ -43,7 +44,7 @@ export function TurnProgress({ activity }: { activity?: ThreadActivity }) {
   return (
     <FeedbackRow
       message={message}
-      icon={<LoadingIcon size={14} />}
+      icon={<ThinkingIndicator paused={activity === 'input' || activity === 'pending'} />}
       className="qn-message-activity text-ui leading-6 text-qn-muted"
     />
   )

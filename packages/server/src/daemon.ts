@@ -48,6 +48,8 @@ import { ThreadAttention } from './threadAttention'
 import { isScheduleClient, ScheduleRunner } from './schedule/runner'
 import { ScheduleService } from './schedule/service'
 import { RgPlugin } from './rgPlugin'
+import { AgentInstallError, installAgent } from './workspace/agents/install'
+import { parseInstallParams } from './workspace/agents/installLogic'
 import { QuotaActivity } from './quotaActivity'
 import { ReplayBuffer } from './replayBuffer'
 
@@ -83,7 +85,7 @@ interface ClientSession {
 const ADMIN_METHODS = new Set([
   'server.shutdown', 'direct.reload', 'direct.status', 'claude.statusline.publish',
   'codex.mcpReload',
-  'plugins.rgInstall', 'plugins.rgRemove', 'agent.restart',
+  'plugins.rgInstall', 'plugins.rgRemove', 'agent.restart', 'agent.install',
 ])
 
 const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60 * 1000
@@ -136,6 +138,8 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   const quota = new QuotaActivity()
   const replay = { codex: new ReplayBuffer(), claude: new ReplayBuffer(), pi: new ReplayBuffer() }
   const restarting = new Set<AgentKind>()
+  // 同一 Agent 同时只跑一次 npm 安装，避免两个客户端并发写同一全局目录。
+  const installing = new Set<AgentKind>()
   // 每个 agent 的 codex.recv 必须带上自己的 agent（缺省等同 codex），否则客户端无法分流。
   const hubFor = (agent: AgentKind): AgentHostHub => ({
     replay: replay[agent],
@@ -322,6 +326,22 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
         }
         case 'codex.probe':
           return sendOk(session, id, { available: isCodexAvailable(p?.codexPath) })
+        case 'agent.install': {
+          const params = parseInstallParams(p)
+          if (!params) return sendErr(session, id, 'params', 'agent.install 需要有效的 agent 与安装源')
+          if (installing.has(params.agent)) return sendErr(session, id, 'install_busy', '该 Agent 正在安装，请稍候')
+          installing.add(params.agent)
+          logger.info(`用户发起安装 ${params.agent}（${params.source}）`) // i18n-ignore: 仅进日志
+          try {
+            return sendOk(session, id, await installAgent(params))
+          } catch (error) {
+            if (!(error instanceof AgentInstallError)) throw error
+            logger.warn(`安装 ${params.agent} 失败: ${error.code}`) // i18n-ignore: 仅进日志，不含 npm 原始输出
+            return sendErr(session, id, error.code, error.message)
+          } finally {
+            installing.delete(params.agent)
+          }
+        }
         case 'agent.restart':
         case 'codex.open': {
           const restart = method === 'agent.restart'

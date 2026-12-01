@@ -157,8 +157,9 @@ describe('contextUsage', () => {
 
   it('格式化 token 数', () => {
     expect(formatTokens(950)).toBe('950')
-    expect(formatTokens(1500)).toBe('1.5K')
-    expect(formatTokens(258_000)).toBe('258K')
-    expect(formatTokens(1_000_000)).toBe('1M')
+    expect(formatTokens(1500)).toBe('1500')
+    expect(formatTokens(258_000)).toBe('25.8万')
+    expect(formatTokens(99_999_999)).toBe('1亿')
+    expect(formatTokens(607_187_551)).toBe('6.07亿')
   })
 })

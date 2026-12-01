@@ -295,6 +295,7 @@ export const useCodex = create<CodexState>((set, get) => {
     sideChats: {},
 
     openingThread: null,
+    missingThread: null,
 
     init,
     ...threads.actions,
@@ -309,6 +310,7 @@ export const useCodex = create<CodexState>((set, get) => {
         currentCwd: cwd,
         currentThreadId: null,
         openingThread: null,
+        missingThread: null,
         currentAgent: targetId ? defaultFor(targetId) : DEFAULT_AGENT,
         error: null,
       })
@@ -326,6 +328,7 @@ export const useCodex = create<CodexState>((set, get) => {
       set((state) => ({
         currentThreadId: null,
         openingThread: null,
+        missingThread: null,
         currentAgent: agent ?? (targetId ? defaultFor(targetId) : state.currentAgent),
         draftAgentExplicit: agent !== undefined,
         error: null,
@@ -444,6 +447,26 @@ export const useCodex = create<CodexState>((set, get) => {
     },
 
     archiveThread: (threadId, agent, options) => removeThread(threadId, agent, 'archive', options),
+
+    archiveMissingThread: async () => {
+      const missing = get().missingThread
+      if (!missing) return
+      const chat = { targetId: missing.targetId, agent: missing.agent, threadId: missing.threadId }
+      const failure = await removeParentThread(chat, 'archive')
+      if (failure?.notice) {
+        set({ notice: failure.message })
+        return
+      }
+      if (failure) {
+        // Codex 归档同样要按 id 找 rollout，找不到会失败；改为本机归档，之后加载列表时再补写到目标机。
+        useThreadPrefs.getState().hideLocally(chat.targetId, threadKey(chat.agent, chat.threadId))
+        removeFromThreadLists(chat)
+        set({ notice: t('目标机上找不到这条对话，已在本机归档') })
+      }
+      set((state) => state.missingThread === missing ? { missingThread: null } : state)
+    },
+
+    dismissMissingThread: () => set({ missingThread: null }),
 
     archiveProjectThreads: async (targetId, cwd, threads) => {
       const failures = new Map<string, string>()

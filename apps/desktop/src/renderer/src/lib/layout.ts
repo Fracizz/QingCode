@@ -21,8 +21,8 @@ export function sideChatLayout(preferredWidth: number, availableWidth: number) {
 export type ChatWidth = 'default' | 'wide'
 
 export const CHAT_CONTENT_WIDTH_CLASS: Record<ChatWidth, string> = {
-  default: 'max-w-3xl',
-  wide: 'max-w-5xl',
+  default: 'max-w-4xl',
+  wide: 'max-w-6xl',
 }
 export const SIDE_CHAT_CONTENT_PADDING_CLASS = 'px-6 @max-[28rem]:px-4'
 

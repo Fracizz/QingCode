@@ -29,12 +29,14 @@ import { useSidebarSort, type SidebarSortProps } from './useSidebarSort'
 const noThreads: ThreadSummary[] = []
 
 /** 同一主机下的项目沿用自己的手动顺序。 */
-export function ProjectTree({ target, onSelectTarget, onOpenProject, hostActions, activeSessionPaths }: {
+export function ProjectTree({ target, onSelectTarget, onOpenProject, hostActions, activeSessionPaths, hostGuide = false }: {
   target: Target
   onSelectTarget: (id: string) => void
   onOpenProject?: (project: Project) => void
   hostActions?: TargetActions
   activeSessionPaths?: ReadonlySet<string>
+  /** 按主机分组时缩进项目，并从主机图标下方画参考线。 */
+  hostGuide?: boolean
 }) {
   const allProjects = useProjects((s) => projectListOf(s, target.id).projects)
   const projects = useMemo(() => allProjects.filter((project) => !project.hidden), [allProjects])
@@ -47,7 +49,7 @@ export function ProjectTree({ target, onSelectTarget, onOpenProject, hostActions
   })), move)
 
   return (
-    <div className={`qn-project-tree ${projects.length ? 'mb-1 py-1' : 'pb-1'}`}>
+    <div className={`qn-project-tree ${projects.length ? 'mb-1 py-1' : 'pb-1'}`} data-host-guide={hostGuide && ordered.length > 0 ? '' : undefined}>
       <ProjectTreeStatus target={target} showHost={!!hostActions} />
       {ordered.map((project, index) => (
         <ProjectBranch key={project.id} project={project} target={target} index={index} sort={sort}

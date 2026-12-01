@@ -819,6 +819,12 @@ describe('模拟网关全链路', () => {
       targetId: 'local', agent: 'codex', msg: { id: 'external-unarchive', method: 'thread/unarchive', params: { threadId: codexThread.id } },
     })
     await vi.waitFor(() => expect(state().threads).toEqual(expect.arrayContaining([expect.objectContaining(codexThread)])))
+    // Codex 找不到历史时目标机归档也会失败，改为只在手机上归档并提示。
+    archiveRpc.mockRejectedValueOnce(new Error(`no rollout found for thread id ${codexThread.id}`))
+    await state().archiveMissingThread({ desktopId: edited.id, targetId: 'local', agent: 'codex', threadId: codexThread.id, title: null })
+    expect(state().notice).toBe('目标机上找不到这条对话，已在本机归档')
+    expect(state().threads.some((thread) => thread.id === codexThread.id)).toBe(false)
+    state().clearNotice()
     archiveRpc.mockRestore()
 
     state().handleGatewayEvent({ name: 'unauthorized' })

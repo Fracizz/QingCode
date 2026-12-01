@@ -3,6 +3,7 @@ import type { AgentKind } from '../../../shared/backendApi'
 import { sessionKey } from '../lib/agents'
 import { pendingSendKey, useCodex } from './codex'
 import { useModels } from './models'
+import { useThreadPrefs } from './threadPrefs'
 
 type RpcRequest = { id: string; method: string; params: Record<string, unknown> }
 
@@ -212,18 +213,47 @@ describe('聊天发送方式', () => {
     expect(backend.send.mock.lastCall?.[1].params.threadId).toBe(original)
   })
 
-  it('Codex 已经找不到对话时保留当前对话，并显示可处理的提示', async () => {
-    useCodex.setState({ currentTargetId: targetId, currentThreadId: threadId })
+  const missingHistory = (archive: 'ok' | 'missing') => {
     backend.send.mockImplementation((agent, { id, method }) => {
-      const message = method === 'thread/resume' ? 'no rollout found for thread id missing' : 'thread not loaded: missing'
+      if (method === 'thread/archive' && archive === 'ok') return receive(agent, { id, result: {} })
+      const message = method === 'thread/turns/list' || method === 'thread/read' ? 'thread not loaded: missing'
+        : 'no rollout found for thread id missing'
       receive(agent, { id, error: { code: -32600, message } })
     })
+  }
+  const missingKey = 'codex:missing'
+
+  it('Codex 已经找不到对话时保留当前对话，在主区横幅提供下一步', async () => {
+    useCodex.setState({ currentTargetId: targetId, currentThreadId: threadId, missingThread: null })
+    missingHistory('missing')
     await useCodex.getState().openThread('missing', 'codex')
     expect(useCodex.getState()).toMatchObject({
-      currentThreadId: threadId, openingThread: null,
-      notice: '当前 Codex 找不到这条对话的历史。请确认目标主机和 Codex 配置目录，或新建对话继续。',
+      currentThreadId: threadId, openingThread: null, notice: null,
+      missingThread: { targetId, agent: 'codex', threadId: 'missing', title: null },
     })
     expect(methods()).not.toContain('thread/start')
+    useCodex.getState().startDraft()
+    expect(useCodex.getState().missingThread).toBeNull()
+  })
+
+  it('归档找不到历史的对话：目标机能归档时走目标机', async () => {
+    useCodex.setState({ currentTargetId: targetId, currentThreadId: null, missingThread: null })
+    missingHistory('ok')
+    await useCodex.getState().openThread('missing', 'codex')
+    await useCodex.getState().archiveMissingThread()
+    expect(methods()).toContain('thread/archive')
+    expect(useCodex.getState()).toMatchObject({ missingThread: null, notice: null })
+    expect(useThreadPrefs.getState().byTarget[targetId]?.hidden[missingKey]).toBeUndefined()
+  })
+
+  it('归档找不到历史的对话：目标机也找不到时改为本机归档', async () => {
+    useCodex.setState({ currentTargetId: targetId, currentThreadId: null, missingThread: null })
+    missingHistory('missing')
+    await useCodex.getState().openThread('missing', 'codex')
+    await useCodex.getState().archiveMissingThread()
+    expect(useCodex.getState()).toMatchObject({ missingThread: null, notice: '目标机上找不到这条对话，已在本机归档' })
+    expect(useThreadPrefs.getState().byTarget[targetId]?.hidden[missingKey]).toBe(true)
+    useThreadPrefs.getState().clearHidden(targetId, missingKey)
   })
 
   const steer = (text: string) => useCodex.getState().send(text, { ...chat, mode: 'steer' })

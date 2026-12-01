@@ -28,11 +28,13 @@ function trackSort(
   let items: HTMLElement[] = []
   let slots: [number, number][] = []
   let target = index
+  // 收起后滚动无法完全补偿时，被拖项目需额外位移才能留在鼠标下。
+  let bias = 0
   const group = rows[index]!.group
   const compact = list.classList.contains('qn-project-tree')
 
   function update() {
-    const offset = y - startY + scroller.scrollTop - startScroll
+    const offset = y - startY + bias + scroller.scrollTop - startScroll
     const candidate = dropIndex(slots, index, offset)
     target = candidate
     while (rows[target]!.group !== group) target += candidate > index ? -1 : 1
@@ -64,12 +66,12 @@ function trackSort(
       button.setPointerCapture?.(pointerId)
       onStart()
       if (compact) {
-        // 收起项目内容前锁住列表高度，让被按住的项目标题留在鼠标下。
+        // 收起项目内容后列表紧凑排列，不留空白；先滚动补偿上方收起的高度，
+        // 滚到边界补不足的部分再由拖动偏移补上，让被按住的项目标题留在鼠标下。
         const top = source.getBoundingClientRect().top
-        list.style.minHeight = `${list.offsetHeight}px`
         list.dataset.sortCompact = 'true'
-        const padding = parseFloat(getComputedStyle(list).paddingTop) || 0
-        list.style.paddingTop = `${padding + top - source.getBoundingClientRect().top}px`
+        scroller.scrollTop += source.getBoundingClientRect().top - top
+        bias = top - source.getBoundingClientRect().top
       }
       startScroll = scroller.scrollTop
       slots = items.map((item) => {
@@ -94,12 +96,13 @@ function trackSort(
     if (button.hasPointerCapture?.(pointerId)) button.releasePointerCapture(pointerId)
     delete list.dataset.sorting
     delete source.dataset.dragging
-    if (compact && items.length) {
-      delete list.dataset.sortCompact
-      list.style.minHeight = ''
-      list.style.paddingTop = ''
-    }
     for (const item of items) item.style.transform = ''
+    if (compact && items.length) {
+      // 展开收起的内容时同样做滚动补偿，取消拖动后项目标题停在原处。
+      const top = source.getBoundingClientRect().top
+      delete list.dataset.sortCompact
+      scroller.scrollTop += source.getBoundingClientRect().top - top
+    }
     onEnd()
   }
   function cancel(e: PointerEvent) { if (e.pointerId === pointerId) stop() }

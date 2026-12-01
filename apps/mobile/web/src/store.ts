@@ -17,6 +17,7 @@ import {
   interruptTurn,
   interruptTurnIdOf,
   isStreamDelta,
+  isCodexHistoryMissing,
   isOversizeHistoryResponse,
   listBackgroundTasks,
   listModels,
@@ -170,6 +171,8 @@ export type Page = 'connections' | 'form' | 'workspace' | 'targets' | 'projects'
 
 export type CredentialPrompt = { targetId: string; name: string }
 
+export type MissingThread = { desktopId: string; targetId: string; agent: AgentKind; threadId: string; title: string | null }
+
 export type DirectoryState = {
   path: string
   entries: FsEntry[]
@@ -272,6 +275,8 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
   backgroundConnectionEnabled: boolean
   error: string | null
   notice: string | null
+  /** Codex 找不到历史、无法打开的对话；由悬浮提示常驻显示并提供归档。 */
+  missingThread: MissingThread | null
 
   loadTargets: () => Promise<void>
   loadAgentSettings: () => Promise<void>
@@ -294,6 +299,9 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
   openThread: (id: string, agent?: AgentKind, workspace?: WorkspaceProject, options?: { restoring?: boolean; targetId?: string }) => Promise<boolean>
   loadEarlierHistory: (beforeApply: () => void) => Promise<void>
   archiveConversation: (targetId: string, thread: Pick<ThreadSummary, 'agent' | 'id'>) => Promise<void>
+  /** 归档无法打开的对话；目标机也找不到它时改为只在手机上归档。 */
+  archiveMissingThread: (missing: MissingThread) => Promise<void>
+  clearMissingThread: () => void
   listArchivedConversations: (project: Project) => Promise<{ threads: ThreadSummary[]; error: string | null }>
   restoreConversation: (targetId: string, thread: Pick<ThreadSummary, 'agent' | 'id'>) => Promise<void>
   /** 返回 'local' 表示目标机不支持原生重命名，由调用方记在本机。 */
@@ -1314,6 +1322,7 @@ export const useApp = create<AppState>((set, get, api) => {
     backgroundConnectionEnabled: true,
     error: null,
     notice: null,
+    missingThread: null,
 
     ...desktopConnection.actions,
 
@@ -1926,7 +1935,11 @@ export const useApp = create<AppState>((set, get, api) => {
         })
         return await Promise.race([openHistory(), deadline])
       } catch (err) {
-        if (isCurrent()) {
+        if (isCurrent() && picked === 'codex' && isCodexHistoryMissing(err)) {
+          // 重试同一目标也打不开，提示常驻到用户处理，并直接给出归档。
+          const title = source.threads.find((item) => item.id === id && item.agent === picked)?.title ?? null
+          set({ missingThread: { desktopId: conn.id, targetId, agent: picked, threadId: id, title } })
+        } else if (isCurrent()) {
           desktopConnection.markRepairError(conn, desktopConnection.desktopEpoch, err)
           set({ error: hostKeyMessage(err, t('打开对话失败')) })
         }
@@ -1980,6 +1993,20 @@ export const useApp = create<AppState>((set, get, api) => {
         archiveFlights.delete(key)
       }
     },
+
+    archiveMissingThread: async (missing) => {
+      const thread = { id: missing.threadId, agent: missing.agent }
+      try {
+        await get().archiveConversation(missing.targetId, thread)
+      } catch {
+        // Codex 归档同样要按 id 找 rollout，找不到会失败；改为只在手机上归档，之后加载列表时再补写到目标机。
+        if (activeConnection(get())?.id !== missing.desktopId) return
+        recordArchive(missing.desktopId, missing.targetId, thread)
+        set({ notice: t('目标机上找不到这条对话，已在本机归档') })
+      }
+    },
+
+    clearMissingThread: () => set({ missingThread: null }),
 
     listArchivedConversations: async ({ targetId, path }) => {
       const conn = activeConnection(get())

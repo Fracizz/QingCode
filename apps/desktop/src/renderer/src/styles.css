@@ -714,6 +714,39 @@ button:disabled {
   --qn-tree-title-start: calc(var(--qn-tree-icon-size) + var(--qn-tree-row-inset) * 2);
 }
 
+/* 按主机分组：项目整体缩进，参考线从主机图标中心正下方垂到分组末尾，表达从属关系。 */
+.qn-project-tree[data-host-guide] {
+  /* 让项目图标离参考线约 4px，避免首字母方块贴线。 */
+  --qn-tree-guide-indent: 14px;
+  position: relative;
+}
+
+.qn-project-tree[data-host-guide] > [data-sort-row] {
+  margin-left: var(--qn-tree-guide-indent);
+}
+
+.qn-project-tree[data-host-guide]::before {
+  content: '';
+  position: absolute;
+  /* 叠在行底色之上，悬停或选中时参考线不断开。 */
+  z-index: 1;
+  /* 主机行高 36px，图标下沿到分组顶部还有半行余量，起点离图标留 3px 空隙。 */
+  top: calc((var(--qn-tree-icon-size) - 36px) / 2 + 3px);
+  bottom: var(--spacing);
+  left: calc(var(--qn-tree-row-inset) + var(--qn-tree-icon-size) / 2 - 0.5px);
+  width: 1px;
+  /* 参考线退到背景：半透明边框色，末端 48px 渐隐，不抢项目图标和会话状态。 */
+  background: color-mix(in srgb, var(--color-qn-border) 50%, transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 48px), transparent);
+  pointer-events: none;
+  transition: background-color 150ms;
+}
+
+.qn-host-group:hover .qn-project-tree[data-host-guide]::before,
+.qn-host-group:has(:focus-visible) .qn-project-tree[data-host-guide]::before {
+  background: var(--color-qn-border);
+}
+
 .qn-scroll::-webkit-scrollbar {
   width: 8px;
   height: 8px;
@@ -992,6 +1025,83 @@ body.qn-resizing webview {
 
   50% {
     opacity: 0.75;
+  }
+}
+
+/*
+ * 对话「正在处理」的呼吸星芒：星芒边转边缩放，两颗火花错开闪烁。
+ * 默认样式即静止形态，供等待输入/审批和减少动效直接使用。
+ */
+.qn-thinking-indicator :is(.qn-thinking-star, .qn-thinking-spark) {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.qn-thinking-indicator .qn-thinking-star {
+  transform: scale(0.88);
+}
+
+.qn-thinking-indicator .qn-thinking-spark {
+  opacity: 0;
+}
+
+.qn-thinking-indicator[data-paused] .qn-thinking-star {
+  opacity: 0.7;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .qn-thinking-indicator:not([data-paused]) .qn-thinking-star {
+    animation: qn-thinking-star 2.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  }
+
+  /* 火花在星芒轴向对齐（0%/50%）时亮起，避开旋转到对角的尖角。 */
+  .qn-thinking-indicator:not([data-paused]) .qn-thinking-spark {
+    animation: qn-thinking-spark 2.4s ease-out infinite;
+  }
+
+  .qn-thinking-indicator:not([data-paused]) .qn-thinking-spark + .qn-thinking-spark {
+    animation-delay: -1.2s;
+  }
+}
+
+/* 减少动效：不旋转不缩放，只保留透明度呼吸。 */
+@media (prefers-reduced-motion: reduce) {
+  .qn-thinking-indicator:not([data-paused]) .qn-thinking-star {
+    animation: qn-streaming-pulse 2.4s ease-in-out infinite;
+  }
+}
+
+@keyframes qn-thinking-star {
+  0% {
+    opacity: 0.75;
+    transform: rotate(0deg) scale(0.72);
+  }
+
+  50% {
+    opacity: 1;
+    transform: rotate(90deg) scale(1);
+  }
+
+  100% {
+    opacity: 0.75;
+    transform: rotate(180deg) scale(0.72);
+  }
+}
+
+@keyframes qn-thinking-spark {
+  0%, 36%, 100% {
+    opacity: 0;
+    transform: scale(0.2);
+  }
+
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  70% {
+    opacity: 0;
+    transform: scale(0.5);
   }
 }
 
@@ -1473,4 +1583,10 @@ html[data-qn-vt="settings-close"]::view-transition-old(qn-settings) {
   font-family: var(--qn-composer-font-family, inherit);
   font-size: var(--qn-composer-font-size, 15px);
   line-height: 1.7;
+}
+
+/* 弹窗关闭后浏览器把焦点还给入口按钮并匹配 :focus-visible；鼠标操作时不画键盘焦点环，按 Tab 后恢复。
+   放在 layer 外才能盖过入口上的 Tailwind focus-visible 工具类。 */
+:where(:root[data-qn-pointer-focus]) [aria-haspopup="dialog"]:focus-visible {
+  outline: none;
 }

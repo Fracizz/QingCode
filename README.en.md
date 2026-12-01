@@ -8,6 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/Fracizz/QingCode/releases"><strong>Download</strong></a> ·
+  <a href="#quick-start">Quick start</a> ·
   <a href="./HELP.md"><strong>User guide</strong></a> ·
   <a href="./docs/client-capabilities.md">Desktop vs. mobile</a> ·
   <a href="./docs/agent-capabilities.md">Agent capabilities</a> ·
@@ -18,12 +19,28 @@
   <b>English</b> · <a href="./README.md">简体中文</a>
 </p>
 
+<p align="center">
+  <a href="https://github.com/Fracizz/QingCode/releases"><img src="https://img.shields.io/github/v/release/Fracizz/QingCode?include_prereleases&sort=date&label=release&labelColor=333333&color=4ECDB5" alt="latest release" /></a>
+  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Android-333333?labelColor=333333&color=4ECDB5" alt="platforms" />
+</p>
+
 - **Conversation first**: Codex, Claude, and pi sessions live in one workbench, with streaming replies, approvals, questions, plans, subagents, background tasks, steering, and queued messages.
 - **Every machine works the same way**: local, SSH, and TLS direct targets all run the same server. Windows targets get the same features as Linux targets.
 - **Sessions survive disconnects**: a resident daemon on the target machine hosts sessions and terminals. If you close the window or lose the network, the agent keeps running, and you reattach when you reconnect.
 - **Continue on your phone**: the Android app reaches targets through a paired computer. You can follow progress, answer approvals, keep sending messages, and open terminals.
 - **A practical dev loop**: file tree and editor, diffs, a Git panel, tabbed terminals, run configurations, and scheduled tasks all sit in one window.
 - **Official programs only**: QingCode Next ships no model and proxies no requests. Agents run through the official CLIs you installed and signed in to yourself, and you handle authentication and approvals.
+
+## Quick start
+
+1. Download and install the Windows build from the [release page](https://github.com/Fracizz/QingCode/releases). See [Get the app](#get-the-app) for the files.
+2. Install the official agents on the target. For Codex, run `codex login`. Set up pi the official way. For Claude, set `ANTHROPIC_API_KEY` for the QingCode service on the target.
+3. Open QingCode Next. The local target is available by default. Add remote machines from the sidebar or **Settings → Connections**.
+4. Click **Add project (+)** next to Workspaces in the sidebar and pick a host and project directory. Confirm whether to trust the project the first time you open it.
+5. Press `Ctrl+N` for a new session, choose the agent, model, and access mode in the composer, and send a message.
+6. To continue on your phone, enable the gateway in **Settings → Mobile connection** and scan the pairing code with the Android app.
+
+Upgrading from the old QingCode? See [Migrating from the old version](#migrating-from-the-old-version).
 
 ## Screenshots
 
@@ -57,6 +74,19 @@ Both screenshots show a demo conversation. The mobile screenshot was captured in
 
 See the [Agent capability matrix](docs/agent-capabilities.md) for per-agent coverage and [Desktop vs. mobile](docs/client-capabilities.md) for platform differences. Both documents are in Chinese.
 
+## Get the app
+
+Download a release whose tag starts with `next-v` from [GitHub Releases](https://github.com/Fracizz/QingCode/releases).
+
+| Platform | File |
+|---|---|
+| Windows x64 | `QingCode-Next-<version>-x64.exe` (NSIS installer) |
+| Android 8.0+ | `QingCode-Next-<version>-android.apk`, which works with a running Windows desktop app |
+| Checksums | `SHA256SUMS-<version>.txt` |
+
+- Betas are published as prereleases. Once installed, the app checks for updates on every cold launch, and you can check manually from About. See [In-app updates](#in-app-updates).
+- The Android app is distributed through Releases only. Updates install over the existing app with the same release signature.
+
 ## Requirements
 
 - Desktop: Windows x64.
@@ -65,6 +95,13 @@ See the [Agent capability matrix](docs/agent-capabilities.md) for per-agent cove
 - Mobile: Android 8.0 or later, with network access to the running computer over LAN, Tailscale, or port forwarding.
 
 For step-by-step usage, shortcuts, and FAQs, see the [User guide](./HELP.md).
+
+## Migrating from the old version
+
+The old QingCode was built with Tauri and Rust around a multi-project terminal workbench. It is archived on the [`archive/rust-tauri`](https://github.com/Fracizz/QingCode/tree/archive/rust-tauri) branch. Its last stable release is v0.1.23 and it receives no further updates. QingCode Next is a conversation-first reimplementation that keeps SSH remotes, terminals, run configurations, and mobile access in the new architecture.
+
+- Windows: when the installer finds the old version, it installs over it and keeps the old data. After the first launch, import the old connections and projects with **Import** in the sidebar or **Import legacy QingCode data** in the command palette.
+- Android: the package name stays `com.qingcode.companion`, so the APK installs over the old app.
 
 ## Compliance
 
@@ -84,16 +121,18 @@ To build the Windows installer and the Android APK together on the Windows build
 
 After a successful build, both entry points keep the two most recent local versions by artifact time and remove older ones.
 
+Upgrade installs continue the Next 0.0.3 release sequence. The Windows installer keeps Rust-era data so users can choose to import it after the first launch. Android keeps the package name `com.qingcode.companion` and bumps its own version code so it installs over the Rust APK.
+
 For a stable release, set `QINGCODE_PACKAGE_CHANNEL=stable` explicitly for that command. The commands below are for PowerShell.
 
 ```powershell
 cmd /d /c 'set QINGCODE_PACKAGE_CHANNEL=stable&& pnpm package'
 ```
 
-The base version comes from `apps/desktop/package.json` by default. To override it once, set `QINGCODE_PACKAGE_BASE_VERSION`. For example, the following command produces a new local `0.0.2-beta.N` package.
+The base version comes from `apps/desktop/package.json`, with a minimum of 0.0.3. To override it once, set `QINGCODE_PACKAGE_BASE_VERSION`. For example, the following command produces a new local `0.0.4-beta.N` package.
 
 ```powershell
-cmd /d /c 'set QINGCODE_PACKAGE_BASE_VERSION=0.0.2&& pnpm package --publish never'
+cmd /d /c 'set QINGCODE_PACKAGE_BASE_VERSION=0.0.4&& pnpm package --publish never'
 ```
 
 The GitHub publish configuration reads the current worktree's `origin`. Betas are published as prereleases with tags starting with `next-v`.

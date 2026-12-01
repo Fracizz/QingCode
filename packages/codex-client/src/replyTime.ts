@@ -37,3 +37,12 @@ export function subscribeToReplyDay(callback: () => void): () => void {
     midnightTimer = undefined
   }
 }
+
+/** 用户消息发送时间：两端都按本机时区显示 HH:mm:ss，无效时间返回 null。 */
+export function formatSentTime(timestamp: number | undefined) {
+  if (timestamp == null || timestamp <= 0) return null
+  const date = new Date(timestamp)
+  if (!Number.isFinite(date.getTime())) return null
+  const label = `${twoDigits(date.getHours())}:${twoDigits(date.getMinutes())}:${twoDigits(date.getSeconds())}`
+  return { label, dateTime: date.toISOString() }
+}
