@@ -787,6 +787,104 @@ it.each(['主对话', '侧边对话'])('%s可以在轮次结束后回答 Codex �
   }
 })
 
+it('切回同一项目的新对话后恢复正文和切走期间读完的图片', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const initialState = useCodex.getState()
+  const initialTargets = useTargets.getState()
+  const targetId = 'local'
+  const agent = 'claude'
+  const key = sessionKey(targetId, agent)
+  const cwd = '/work'
+  const threadId = 'existing-thread'
+  const transport = new BackendCodexTransport(targetId, agent)
+  const rpc = new CodexRpc(transport)
+  const history = { id: threadId, cwd, status: { type: 'idle' }, turns: [] } satisfies Pick<Thread, 'id' | 'cwd' | 'status' | 'turns'>
+  vi.spyOn(rpc, 'request').mockImplementation(async (method) => method === 'thread/resume'
+    ? { thread: history } as Awaited<ReturnType<typeof rpc.request>>
+    : { data: [], nextCursor: null })
+  const image = new File(['image content'], 'diagram.png', { type: 'image/png' })
+  const dataUrl = 'data:image/png;base64,aW1hZ2UgY29udGVudA=='
+  let finishReading!: (value: { size: number; dataUrl: string }) => void
+  const readImage = vi.spyOn(attachmentIo, 'readImage').mockReturnValue(new Promise((resolve) => { finishReading = resolve }))
+  let finishSending!: (accepted: boolean) => void
+  const send = vi.fn<typeof initialState.send>()
+    .mockImplementationOnce(() => new Promise((resolve) => { finishSending = resolve }))
+    .mockImplementation(async (_text, options) => {
+      options?.onThreadCreated?.('new-thread')
+      useCodex.setState({ currentThreadId: 'new-thread' })
+      return true
+    })
+  useCodex.setState({
+    currentTargetId: targetId, currentAgent: agent, currentCwd: cwd, currentThreadId: null, send,
+    sessions: { [key]: {
+      key, targetId, agent, rpc, transport, state: emptyState(), threadsAwaitingResume: new Set(),
+      opened: true, openedConfig: { directory: undefined, accessModes: false },
+      opening: false, openError: null, openFailure: null, agentVersion: null, lastSeq: null,
+    } },
+  })
+  useTargets.setState({ states: { [targetId]: { id: targetId, state: 'ready' } } })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const chat = useCodex.getState
+  const area = () => host.querySelector('textarea')!
+  const type = (text: string) => {
+    const input = area()
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, text)
+    input.setSelectionRange(text.length, text.length)
+    input.dispatchEvent(new InputEvent('input', { bubbles: true }))
+  }
+  const sendButton = () => host.querySelector<HTMLButtonElement>('[aria-label="发送"]')!
+
+  try {
+    await act(() => root.render(<TooltipProvider><ChatPanel onConnect={() => {}} onAddTarget={() => {}} /></TooltipProvider>))
+    await act(() => type('还没写完\n'))
+    await act(() => {
+      const paste = new Event('paste', { bubbles: true, cancelable: true })
+      Object.defineProperty(paste, 'clipboardData', { value: { files: [image], types: ['Files'], getData: () => '' } })
+      area().dispatchEvent(paste)
+    })
+    const draft = area().value
+    expect(draft).toContain('还没写完\n[diagram.png]')
+    expect(readImage).toHaveBeenCalledOnce()
+    await act(() => chat().openThread(threadId, agent))
+    expect(chat().currentThreadId).toBe(threadId)
+    expect(area().value).toBe('')
+    await act(() => finishReading({ dataUrl, size: image.size }))
+    await act(() => chat().startDraft(agent))
+    expect(area().value).toBe(draft)
+    expect(host.querySelector('[aria-label="预览 diagram.png"]')).toBeTruthy()
+
+    await act(() => sendButton().click())
+    expect(send).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('还没写完'), expect.objectContaining({
+      input: expect.arrayContaining([{ type: 'image', url: dataUrl }]),
+    }))
+    await act(() => chat().setContext(targetId, '/other'))
+    expect(area().value).toBe('')
+    await act(() => type('别的项目草稿'))
+    await act(() => finishSending(false))
+    expect(area().value).toBe('别的项目草稿')
+    await act(() => chat().setContext(targetId, cwd))
+    await act(() => chat().startDraft(agent))
+    expect(area().value).toBe(draft)
+    await act(() => sendButton().click())
+    expect(chat().currentThreadId).toBe('new-thread')
+    await act(() => chat().startDraft(agent))
+    expect(area().value).toBe('')
+    await act(() => chat().setContext(targetId, '/other'))
+    expect(area().value).toBe('别的项目草稿')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    rpc.dispose()
+    transport.dispose()
+    readImage.mockRestore()
+    useCodex.setState(initialState, true)
+    useTargets.setState(initialTargets, true)
+    vi.unstubAllGlobals()
+  }
+})
+
 it.each(['draft', 'running', 'disconnected'] as const)('从主对话快捷标签提交普通文字（%s）', async (initialMode) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })

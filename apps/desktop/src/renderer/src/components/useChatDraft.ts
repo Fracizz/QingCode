@@ -56,23 +56,20 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
     return sideDraft ? currentChatKey(state) === draftKey && state.sideChats[draftKey]?.draftId === sideDraft.id && state.sideChats[draftKey]?.open
       : draftKey === composerDraftKey(state)
   }
-  const updateDraft = (change: (previous: Draft) => Draft, key = draftKey) => {
+  const updateDraft = (change: (previous: Draft) => Draft) => {
     if (sideDraft) {
-      useCodex.getState().updateSideDraft(key, sideDraft.id, (current) => {
+      useCodex.getState().updateSideDraft(draftKey, sideDraft.id, (current) => {
         const next = change({ text: current.draft, annotations: current.annotations,
           attachments: current.attachments ?? emptyDraft.attachments, skills: { [currentAgent]: current.skills } })
         return { draft: next.text, attachments: next.attachments, skills: next.skills[currentAgent] }
       })
       return
     }
-    if (key.startsWith('draft:') && key !== composerDraftKey(useCodex.getState()) && key !== sendingDraftKey.current) {
-      return
-    }
     setDrafts((previous) => {
-      const next = change(previous[key] ?? emptyDraft)
+      const next = change(previous[draftKey] ?? emptyDraft)
       const drafts = { ...previous }
-      if (hasDraft(next)) drafts[key] = next
-      else delete drafts[key]
+      if (hasDraft(next)) drafts[draftKey] = next
+      else delete drafts[draftKey]
       return drafts
     })
   }
@@ -153,7 +150,6 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
     } finally {
       if (newDraft) sendingDraftKey.current = null
     }
-    const restoreDraft = !newDraft || createdKey !== null || draftKey === composerDraftKey(useCodex.getState())
     // 新草稿的第一轮可能在建会话后发送失败，重试内容要留在已创建的会话里。
     setDrafts((previous) => {
       const source = previous[draftKey]
@@ -170,7 +166,7 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
         },
       } : source
       const remaining = createdKey ? { ...unsent, skills: { [currentAgent]: unsent.skills[currentAgent] } } : unsent
-      if (restoreDraft && hasDraft(remaining)) {
+      if (hasDraft(remaining)) {
         const key = createdKey ?? draftKey
         const dest = next[key]
         next[key] = dest ? {
@@ -348,13 +344,6 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
   // 切换草稿后只跟踪当前输入框的读图进度。
   useLayoutEffect(() => {
     setReadingImages(attachmentReads.current.get(attachmentKey)?.size ?? 0)
-    // 已开始发送的新草稿保留到 RPC 完成，以便把失败的输入留给刚创建的会话。
-    const pendingKey = sendingDraftKey.current
-    setDrafts((previous) => {
-      const entries = Object.entries(previous)
-      const kept = entries.filter(([key]) => !key.startsWith('draft:') || key === draftKey || key === pendingKey)
-      return kept.length === entries.length ? previous : Object.fromEntries(kept)
-    })
   }, [draftKey, attachmentKey, side?.open])
 
   return {

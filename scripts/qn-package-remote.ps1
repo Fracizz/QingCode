@@ -2,7 +2,8 @@ $ErrorActionPreference = 'Stop'
 $repo = 'D:/Code/qingcode-next-build'
 $archive = 'D:/Code/QingCode-next/release'
 $toolchain = 'D:/Code/.qn-toolchain'
-$download = 'D:/Download'
+$legacyDownload = 'D:/Download'
+$transferRoot = Join-Path $archive '.qn-transfers'
 $desktopRelease = Join-Path $repo 'apps/desktop/release'
 $betaHistoryPath = Join-Path $archive '.qn-package-beta-history.json'
 $versionPattern = '\d+\.\d+\.\d+(?:-beta\.\d+)?'
@@ -12,6 +13,32 @@ function Get-ArchivedPackages {
   Get-ChildItem -LiteralPath $archive -File | ForEach-Object {
     if ($_.Name -match $artifactPattern -and !($_.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
       [pscustomobject]@{ Version = $Matches.version; File = $_ }
+    }
+  }
+}
+
+function Get-ExpiredTransfers($root, $namePattern, $keep, $incompleteCutoff) {
+  $directory = Get-Item -LiteralPath $root -ErrorAction SilentlyContinue
+  if (!$directory.PSIsContainer -or ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return }
+
+  foreach ($dir in Get-ChildItem -LiteralPath $root -Directory) {
+    if ($dir.Name -notmatch $namePattern -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+    $items = @(Get-ChildItem -LiteralPath $dir.FullName -Force)
+    if ($items | Where-Object {
+      $_.PSIsContainer -or ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        ($_.Name -ne 'SHA256SUMS' -and $_.Name -notmatch $artifactPattern)
+    }) { continue }
+
+    $versions = @($items | ForEach-Object {
+      if ($_.Name -match $artifactPattern) { $Matches.version }
+    } | Select-Object -Unique)
+    if ($versions.Count -gt 1 -or ($versions | Where-Object { $_ -in $keep })) { continue }
+    $manifest = $items | Where-Object Name -eq 'SHA256SUMS'
+    if ($versions.Count -eq 1 -and $manifest.Length -gt 0) {
+      $dir.FullName
+    } elseif ($dir.LastWriteTimeUtc -lt $incompleteCutoff -and !($items | Where-Object LastWriteTimeUtc -ge $incompleteCutoff)) {
+      # 给旧脚本留下的半成品和空目录保留一天，避免清掉刚结束的任务现场。
+      $dir.FullName
     }
   }
 }
@@ -50,19 +77,9 @@ function Get-RetentionPlan($packages) {
           !($_.Attributes -band [IO.FileAttributes]::ReparsePoint)
       } | Select-Object -ExpandProperty FullName
     }
-    foreach ($dir in Get-ChildItem -LiteralPath $download -Directory -Filter 'qn-package-*') {
-      if ($dir.Name -notmatch '^qn-package-[0-9a-f]{12}$' -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
-      $items = @(Get-ChildItem -LiteralPath $dir.FullName -Force)
-      $files = @($items | Where-Object { $_.Name -ne 'SHA256SUMS' })
-      if ($items.Count -ne $files.Count + 1 -or !$files.Count -or ($items | Where-Object {
-        $_.PSIsContainer -or ($_.Attributes -band [IO.FileAttributes]::ReparsePoint)
-      })) { continue }
-      $fileVersions = @($files | ForEach-Object { if ($_.Name -match $artifactPattern) { $Matches.version } })
-      $distinct = @($fileVersions | Select-Object -Unique)
-      if ($fileVersions.Count -eq $files.Count -and $distinct.Count -eq 1 -and $distinct[0] -notin $keep) {
-        $dir.FullName
-      }
-    }
+    $incompleteCutoff = [datetime]::UtcNow.AddDays(-1)
+    Get-ExpiredTransfers $transferRoot '^qn-package-[0-9a-f]{12}$' $keep $incompleteCutoff
+    Get-ExpiredTransfers $legacyDownload '^(qn-package-[0-9a-f]{12}|qn-beta-[0-9a-f]{8})$' $keep $incompleteCutoff
   )
   [pscustomobject]@{ Keep = $keep; Paths = $paths }
 }
@@ -97,7 +114,7 @@ if ($target -notin @('all', 'desktop', 'android') -or $channel -notin @('beta', 
     $commit -notmatch '^[0-9a-f]{40}$' -or $transferName -notmatch '^qn-package-[0-9a-f]{12}$' -or
     ($base -and $base -notmatch '^\d+\.\d+\.\d+$')) { throw 'Invalid QingCode packaging options' }
 
-$transfer = Join-Path $download $transferName
+$transfer = Join-Path $transferRoot $transferName
 
 $initializeBuild = {
   function Invoke-BuildStep([scriptblock]$command) {
@@ -155,6 +172,8 @@ $buildPlatform = {
 
 # 独立请求共用构建树和归档，拿到锁后分配版本，同一次请求内两端可以同时构建。
 $lock = [Threading.Mutex]::new($false, 'QingCodeNextProjectPackaging')
+$transferCreated = $false
+$transferReady = $false
 try {
   try {
     $acquired = $lock.WaitOne([TimeSpan]::FromMinutes(12))
@@ -213,7 +232,12 @@ try {
     throw "The archive already contains $version"
   }
 
+  $transferDirectory = Get-Item -LiteralPath $transferRoot
+  if (!$transferDirectory.PSIsContainer -or ($transferDirectory.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw 'Invalid QingCode package transfer directory'
+  }
   New-Item -ItemType Directory -Path $transfer | Out-Null
+  $transferCreated = $true
   $jobs = @()
   try {
     foreach ($platform in $platforms) {
@@ -238,6 +262,7 @@ try {
     "$hash  $name"
   }
   Set-Content -LiteralPath (Join-Path $transfer 'SHA256SUMS') -Value $hashes -Encoding ascii
+  $transferReady = $true
   foreach ($name in $names) {
     Copy-Item -LiteralPath (Join-Path $transfer $name) -Destination $archive
   }
@@ -252,6 +277,12 @@ try {
   "10.87 retained versions: $($retention.Keep -join ', ')"
   "QN_PACKAGE_READY $version"
 } finally {
-  if ($acquired) { $lock.ReleaseMutex() }
-  $lock.Dispose()
+  try {
+    if ($transferCreated -and !$transferReady) {
+      Remove-Item -LiteralPath $transfer -Recurse -Force -ErrorAction Continue
+    }
+  } finally {
+    if ($acquired) { $lock.ReleaseMutex() }
+    $lock.Dispose()
+  }
 }

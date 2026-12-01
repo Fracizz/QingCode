@@ -781,10 +781,12 @@ describe('审批会话隔离', () => {
 describe('输入框草稿标识', () => {
   const key = () => composerDraftKey(useCodex.getState())
 
-  it('连续新建会话时使用不同的草稿标识', () => {
+  it('再次打开同一项目的新对话时复用草稿，区分每次导航', () => {
     const first = key()
+    const revision = useCodex.getState().composerDraftRevision
     useCodex.getState().startDraft('codex')
-    expect(key()).not.toBe(first)
+    expect(key()).toBe(first)
+    expect(useCodex.getState().composerDraftRevision).toBeGreaterThan(revision)
   })
 
   it('切换 Agent 时保留输入草稿，只重置权限选择', () => {
