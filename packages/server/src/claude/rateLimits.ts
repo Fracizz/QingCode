@@ -1,5 +1,8 @@
 import { asRecord, finite, type Json } from '../agentV2'
 import type { ClaudeStatusLine } from './statusLine'
+import type { ClaudeUsageWindows } from './usageCli'
+
+export const CLAUDE_CLI_USAGE_LIMIT_ID = 'claude-cli-usage'
 
 export function emptyRateLimitsResponse(): Json {
   const snapshot = rateLimitSnapshot()
@@ -110,6 +113,8 @@ export class ClaudeQuota {
   private sdkObservedAt: number | null = null
   private sdkResetsAt: number | null = null
   private sdkResetTimer?: ReturnType<typeof setTimeout>
+  private usage: (ClaudeUsageWindows & { observedAt: number }) | null = null
+  private usageResetTimer?: ReturnType<typeof setTimeout>
 
   constructor(
     readonly statusLine: ClaudeStatusLine,
@@ -118,6 +123,7 @@ export class ClaudeQuota {
 
   close(): void {
     clearTimeout(this.sdkResetTimer)
+    clearTimeout(this.usageResetTimer)
   }
 
   snapshot(): Json {
@@ -129,22 +135,50 @@ export class ClaudeQuota {
     const sdkWindows = this.sdkRateLimits.limitId === CLAUDE_SDK_WINDOWS_LIMIT_ID
       ? activeSdkWindows(this.sdkRateLimits)
       : null
-    const { primary, secondary, observedAt } = this.statusLine.snapshot()
-    // 两个来源都是官方 CLI 的读数，取较新的一份。
-    if ((primary || secondary) && (!sdkWindows || (observedAt ?? 0) > (this.sdkObservedAt ?? 0))) {
-      return {
-        ...rateLimitSnapshot(),
-        limitId: 'claude-statusline',
-        limitName: 'Claude CLI 状态栏',
-        primary,
-        secondary,
-        observedAt,
-      }
+    const line = this.statusLine.snapshot()
+    const usage = this.usageSnapshot()
+    // 状态栏、`/usage` 与 SDK 事件都是官方 CLI 的读数，取最新的一份。
+    const cli = [
+      line.primary || line.secondary ? { limitId: 'claude-statusline', limitName: 'Claude CLI 状态栏', ...line } : null,
+      usage ? { limitId: CLAUDE_CLI_USAGE_LIMIT_ID, limitName: 'Claude CLI /usage', ...usage } : null,
+    ].filter((source) => source !== null).sort((a, b) => (b.observedAt ?? 0) - (a.observedAt ?? 0))[0]
+    if (cli && (!sdkWindows || (cli.observedAt ?? 0) > (this.sdkObservedAt ?? 0))) {
+      return { ...rateLimitSnapshot(), ...cli }
     }
     if (sdkWindows) return { ...sdkWindows, observedAt: this.sdkObservedAt }
     return active && this.sdkRateLimits.primary
       ? { ...this.sdkRateLimits, observedAt: this.sdkObservedAt }
       : rateLimitSnapshot()
+  }
+
+  /** 官方 CLI `/usage` 读到的订阅窗口；过了重置时间的窗口不再显示。 */
+  ingestUsage(windows: ClaudeUsageWindows): void {
+    this.usage = { ...windows, observedAt: Date.now() }
+    this.scheduleUsageReset()
+    this.onChange()
+  }
+
+  private usageSnapshot(): (ClaudeUsageWindows & { observedAt: number }) | null {
+    if (!this.usage) return null
+    const now = Date.now()
+    const live = <T extends { resetsAt: number }>(window: T | null) => window && window.resetsAt * 1000 > now ? window : null
+    const primary = live(this.usage.primary)
+    const secondary = live(this.usage.secondary)
+    return primary || secondary ? { primary, secondary, observedAt: this.usage.observedAt } : null
+  }
+
+  private scheduleUsageReset(): void {
+    clearTimeout(this.usageResetTimer)
+    const now = Date.now()
+    const delay = Math.min(...[this.usage?.primary, this.usage?.secondary]
+      .map((window) => window ? window.resetsAt * 1000 - now : Infinity)
+      .filter((ms) => ms > 0))
+    if (!Number.isFinite(delay) || delay > 2_147_483_647) return
+    this.usageResetTimer = setTimeout(() => {
+      this.onChange()
+      this.scheduleUsageReset()
+    }, Math.ceil(delay))
+    this.usageResetTimer.unref()
   }
 
   ingest(info: unknown): void {

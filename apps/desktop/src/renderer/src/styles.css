@@ -490,7 +490,8 @@ button:disabled {
     border: 0;
   }
 
-  .qn-input.qn-answer-field:focus {
+  /* 单行自由回答由外层 label 包住输入框，用 focus-within 让外层随内部聚焦改变底色。 */
+  .qn-input.qn-answer-field:focus-within {
     background: color-mix(in srgb, var(--color-qn-accent) 8%, var(--color-qn-field));
   }
 

@@ -222,10 +222,13 @@ export function isClaudeStatusLine(snapshot: RateLimitSnapshot | null | undefine
 }
 
 export const CLAUDE_SDK_WINDOWS_LIMIT_ID = 'claude-sdk-windows'
+/** daemon 用官方 CLI `/usage` 读到的订阅额度。 */
+export const CLAUDE_CLI_USAGE_LIMIT_ID = 'claude-cli-usage'
 
-/** 状态栏或 SDK unifiedWindows 提供了 5h/每周窗口时，界面按窗口逐行显示。 */
+/** 状态栏、CLI `/usage` 或 SDK unifiedWindows 提供了 5h/每周窗口时，界面按窗口逐行显示。 */
 export function claudeHasWindows(snapshot: RateLimitSnapshot | null | undefined): boolean {
   const windowed = isClaudeStatusLine(snapshot) || snapshot?.limitId === CLAUDE_SDK_WINDOWS_LIMIT_ID
+    || snapshot?.limitId === CLAUDE_CLI_USAGE_LIMIT_ID
   return windowed && Boolean(snapshot?.primary || snapshot?.secondary)
 }
 
@@ -266,6 +269,7 @@ export function claudeQuotaSummary(snapshot: RateLimitSnapshot | null | undefine
 
 export function claudeQuotaSource(snapshot: RateLimitSnapshot | null | undefined): string | null {
   if (claudeQuotaSummary(snapshot) === null) return null
+  if (snapshot?.limitId === CLAUDE_CLI_USAGE_LIMIT_ID) return t('来源为 Claude CLI /usage 订阅额度')
   return isClaudeStatusLine(snapshot) ? t('来源为 Claude CLI 状态栏') : t('来源为 Claude SDK 限额事件')
 }
 
@@ -436,4 +440,30 @@ export function compactText(
   if (parts.length === 0) return t('暂无额度数据')
   const text = parts.join(' · ')
   return mode === 'remaining' ? t('剩余 {text}', { text }) : text
+}
+
+export interface RemainingWindowPart {
+  label: string
+  /** 已四舍五入的剩余百分比 */
+  remaining: number
+  usedPercent: number
+}
+
+/**
+ * 紧凑胶囊按窗口逐项展示剩余额度，最紧张的排最前，用户一眼先看到快用完的那个窗口。
+ * 剩余相同时保持 primary 在前（sort 稳定）。
+ */
+export function remainingWindowParts(snapshot: RateLimitSnapshot | null | undefined): RemainingWindowPart[] {
+  if (!snapshot) return []
+  const windows: Array<[RateLimitWindow | null | undefined, string]> = [
+    [snapshot.primary, '5h'],
+    [snapshot.secondary, t('周')],
+  ]
+  return windows
+    .flatMap(([value, fallback]) => value ? [{
+      label: windowShortLabel(value.windowDurationMins, fallback),
+      remaining: Math.round(remainingQuotaPercent(value.usedPercent)),
+      usedPercent: value.usedPercent,
+    }] : [])
+    .sort((a, b) => a.remaining - b.remaining)
 }

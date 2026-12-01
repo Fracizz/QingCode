@@ -157,7 +157,7 @@ export function MainHeader({ subagents }: { subagents?: ReactNode }) {
         )}
         {fileTabs > 0 && (
           <IconButton
-            label={filesOpen ? t('收起文件面板') : t('打开文件面板')}
+            label={filesOpen ? t('隐藏已打开的文件') : t('显示已打开的文件')}
             tooltipSide="bottom"
             aria-expanded={filesOpen}
             onClick={() => useFiles.getState().setOpen(!filesOpen)}

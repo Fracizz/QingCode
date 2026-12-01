@@ -8,26 +8,24 @@ import { useTargets } from '../../store/targets'
 import { useDock } from '../../store/dock'
 import { useUi } from '../../store/ui'
 import { RateLimitBadge } from '../RateLimitBadge'
-import { targetDisplayName } from '../targetName'
 import { IconButton } from '../ui'
 import { Logo } from './Logo'
 
 /**
- * 自绘标题栏（参考 Codex Windows 版）：通栏一条，左侧侧栏开关 + 品牌，右侧"目标 · 额度"胶囊，最右给系统窗口按钮留位。
+ * 自绘标题栏（参考 Codex Windows 版）：通栏一条，左侧侧栏开关 + Logo + 视图分段 | 终端，右侧"Agent · 额度"胶囊，最右给系统窗口按钮留位。
  * 会话标题不放这里，放主区顶栏，这样侧栏收起/展开时标题位置不跳。
+ * 目标名不进胶囊：额度属于 Agent 账号，目标已在侧栏和输入框环境行显示。
  */
 export function TitleBar({ showWorkspace = true }: { showWorkspace?: boolean }) {
   const view = useDock((s) => s.view)
   const collapsed = useUi((s) => s.sidebarCollapsed)
   const toggleSidebar = useUi((s) => s.toggleSidebar)
-  const targets = useTargets((s) => s.targets)
   const selectedId = useTargets((s) => s.selectedId)
   const agent = useCodex((s) => s.currentAgent)
   const terminalOpen = useTerminalDock((s) => s.open)
   const terminalExpanded = useTerminalDockExpanded()
 
   const side = windowControlsSide(window.qn?.platform)
-  const target = targets.find((item) => item.id === selectedId)
 
   return (
     <header
@@ -45,14 +43,15 @@ export function TitleBar({ showWorkspace = true }: { showWorkspace?: boolean }) 
           <PanelLeft size={16} strokeWidth={1.6} />
         </IconButton>
       )}
+      {/* 工作时品牌名没有信息量，只留 Logo，让视图切换贴近侧栏开关；无工作区的页面仍显示完整品牌。 */}
       <div className="ml-1.5 flex items-center gap-2">
         <Logo size={16} />
-        <span className="font-semibold tracking-wide text-qn-text">QingCode</span>
-        <span className="rounded-md bg-qn-brand/10 px-1 text-ui-xs leading-4 text-qn-text">Next</span>
+        <span className={showWorkspace ? 'sr-only' : 'font-semibold tracking-wide text-qn-text'}>QingCode</span>
+        <span className={showWorkspace ? 'sr-only' : 'rounded-md bg-qn-brand/10 px-1 text-ui-xs leading-4 text-qn-text'}>Next</span>
       </div>
 
       {showWorkspace && (
-        <nav aria-label={t('工作视图')} className="qn-toolbar ml-4 flex shrink-0 gap-0.5 rounded-lg bg-qn-sidebar p-0.5" data-no-drag>
+        <nav aria-label={t('工作视图')} className="qn-toolbar ml-3 flex shrink-0 gap-0.5 rounded-lg bg-qn-sidebar p-0.5" data-no-drag>
           {(['chat', 'files'] as const).map((mode) => (
             <button
               key={mode}
@@ -75,6 +74,8 @@ export function TitleBar({ showWorkspace = true }: { showWorkspace?: boolean }) 
           ))}
         </nav>
       )}
+      {/* 分隔线区分"切视图"（互斥）与"开面板"（开关），避免终端被当成第三个视图。 */}
+      {showWorkspace && <span aria-hidden className="mx-1 h-4 w-px shrink-0 bg-qn-border" />}
       {showWorkspace && (
         <IconButton
           id="qn-terminal-toggle"
@@ -93,7 +94,7 @@ export function TitleBar({ showWorkspace = true }: { showWorkspace?: boolean }) 
 
       {showWorkspace && (
         <div className="flex shrink-0 items-center pr-2" data-no-drag>
-          <RateLimitBadge targetId={selectedId} agent={agent} prefix={target ? targetDisplayName(target) : undefined} />
+          <RateLimitBadge targetId={selectedId} agent={agent} />
         </div>
       )}
 

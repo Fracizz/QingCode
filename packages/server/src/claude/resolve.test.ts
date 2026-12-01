@@ -18,6 +18,13 @@ describe('claude 可执行文件解析', () => {
     expect(candidates.some((file) => file.endsWith('.cmd'))).toBe(false)
   })
 
+  it('Windows 补 npm 全局安装的包内 claude.exe', () => {
+    const candidates = claudeCandidates(undefined, {
+      platform: 'win32', pathValue: '', delimiter: ';', home: 'C:\\Users\\me', appData: 'C:\\Users\\me\\AppData\\Roaming',
+    })
+    expect(candidates.at(-1)).toBe('C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe')
+  })
+
   it('找到文件时返回版本，未找到时报 agent_unavailable', () => {
     const found = resolveClaudeExecutable(undefined, {
       exists: (file) => file.endsWith('claude.exe') || file.endsWith('claude'),

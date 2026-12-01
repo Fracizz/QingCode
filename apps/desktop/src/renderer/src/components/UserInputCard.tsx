@@ -1,4 +1,4 @@
-import { Check, Circle, MessageCircleQuestion, Square } from 'lucide-react'
+import { Check, Circle, MessageCircleQuestion, PenLine, Square } from 'lucide-react'
 import { useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -109,31 +109,38 @@ export function UserInputCard({
               )}
               {question.isOther && question.multiline && (
                 <textarea
-                  className="qn-input qn-answer-field min-h-32 w-full resize-y py-2 font-mono"
+                  className="qn-input qn-answer-field min-h-32 w-full resize-y px-3 py-2 font-mono"
                   value={draft.other}
                   aria-label={question.question}
                   onChange={(event) => type(question, event.target.value)}
                 />
               )}
               {question.isOther && !question.multiline && (
-                <input
-                  className="qn-input qn-answer-field"
-                  type={question.isSecret ? 'password' : 'text'}
-                  inputMode={question.inputType ? 'decimal' : undefined}
-                  value={draft.other}
-                  placeholder={question.options.length > 0 ? t('其他（自行输入）') : t('输入你的回答')}
-                  aria-label={question.question}
-                  onChange={(event) => type(question, event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter' && !event.nativeEvent.isComposing && complete && !disabled) onSubmit(answers)
-                  }}
-                />
+                // 外层承担底色与焦点环，内边距、字号和右侧标记列与选项行对齐，读作同一组的最后一行
+                <label className="qn-input qn-answer-field flex cursor-text items-center gap-2 px-3 py-2">
+                  <input
+                    className="min-w-0 flex-1 bg-transparent text-ui-md outline-none placeholder:text-qn-muted"
+                    type={question.isSecret ? 'password' : 'text'}
+                    inputMode={question.inputType ? 'decimal' : undefined}
+                    value={draft.other}
+                    placeholder={question.options.length > 0 ? t('其他（自行输入）') : t('输入你的回答')}
+                    aria-label={question.question}
+                    onChange={(event) => type(question, event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' && !event.nativeEvent.isComposing && complete && !disabled) onSubmit(answers)
+                    }}
+                  />
+                  {/* 有选项时右侧沿用选项的标记列：未填写显示笔形，已填写显示勾选 */}
+                  {question.options.length > 0 && (draft.other.trim()
+                    ? <Check size={14} className="shrink-0 text-qn-text" aria-hidden />
+                    : <PenLine size={14} className="shrink-0 text-qn-muted" aria-hidden />)}
+                </label>
               )}
             </fieldset>
           )
         })}
       </div>
-      <fieldset className="mt-3 flex flex-wrap justify-end gap-2" disabled={disabled} aria-busy={submitting}>
+      <fieldset className="mt-4 flex flex-wrap justify-end gap-2" disabled={disabled} aria-busy={submitting}>
         {allowSkip && <button type="button" className="qn-button-subtle" onClick={() => onSubmit({})}>
           {approval.skipLabel ?? t('跳过')}
         </button>}

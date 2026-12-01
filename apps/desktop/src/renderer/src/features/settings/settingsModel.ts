@@ -1,4 +1,5 @@
 import { getLocale, mergeHiddenModels, readGlobalAccessModes, sanitizeAgentPresets, sanitizeGlobalAccessModesPatch, sanitizeHiddenModels, sanitizeHiddenModelsPatch, t } from '@qn/codex-client'
+import { isAgentInstallSource, type AgentInstallSource } from '@qn/protocol'
 import type {
   AgentPrefs,
   AppSettings,
@@ -124,6 +125,8 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
       ...DEFAULT_FONT_FAMILIES,
       ...sanitizeFontFamilies(general),
       ...hiddenModelsField(sanitizeHiddenModels(general.hiddenModels)),
+      // 官方源是默认值，不写入，保持旧设置文件形状。
+      ...(general.agentInstallSource === 'china' ? { agentInstallSource: 'china' as const } : {}),
     },
     agents,
     defaultAgents: readDefaultAgents(root.defaultAgents, general.defaultAgent),
@@ -159,6 +162,7 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
   // 补丁里出现的 Agent 整份替换，空数组表示清空。
   const hiddenModels = sanitizeHiddenModelsPatch(general.hiddenModels)
   if (hiddenModels) nextGeneral.hiddenModels = hiddenModels
+  if (isAgentInstallSource(general.agentInstallSource)) nextGeneral.agentInstallSource = general.agentInstallSource
   if (Object.keys(nextGeneral).length > 0) patch.general = nextGeneral
 
   const rawAgents = isRecord(root.agents) ? root.agents : {}
@@ -273,6 +277,11 @@ export const SETTINGS_AGENT_INFO: readonly SettingsAgentInfo[] = [
     loginSuffix: t('完成提供方配置。'),
     notes: [t('pi 不经审批直接执行工具。')],
   },
+]
+
+export const AGENT_INSTALL_SOURCE_OPTIONS: ReadonlyArray<{ value: AgentInstallSource; label: string }> = [
+  { value: 'official', label: t('官方源') },
+  { value: 'china', label: t('中国镜像') },
 ]
 
 export const SEND_KEY_OPTIONS: ReadonlyArray<{ value: SettingsSendKey; label: string }> = [
@@ -435,6 +444,7 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
       'agent', 'codex', 'claude', 'pi', '启用', '可执行文件', '路径', '检测', '版本', // i18n-ignore: 搜索关键词，两种语言都要能匹配
       'codex_home', 'claude_config_dir', '登录', '凭据', '审批', 'probe', // i18n-ignore: 搜索关键词，两种语言都要能匹配
       '重启', '强制重启', 'restart', 'force restart', // i18n-ignore: 搜索关键词，两种语言都要能匹配
+      '安装', '安装源', '镜像', 'npm', 'install', 'mirror', 'registry', 'npmmirror', // i18n-ignore: 搜索关键词，两种语言都要能匹配
       'Agent 可用性与路径', 'agent availability and paths', 'enable', 'executable', 'version', 'sign in', 'credentials', 'approval', // i18n-ignore: 搜索关键词，两种语言都要能匹配
     ],
   },

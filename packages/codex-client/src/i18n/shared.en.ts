@@ -272,6 +272,7 @@ export default {
   '上报剩余 {percent}%': '{percent}% left (reported)',
   '来源为 Claude CLI 状态栏': 'Source: Claude CLI status line',
   '来源为 Claude SDK 限额事件': 'Source: Claude SDK limit event',
+  '来源为 Claude CLI /usage 订阅额度': 'Source: Claude CLI /usage subscription quota',
   '上报时间 {time}': 'Reported {time}',
   '上次读取：{time}': 'Last read: {time}',
   // Agent 提问卡片（桌面与手机共用）

@@ -7,6 +7,7 @@ import { WorktreeDialog } from '../../features/workspace/WorktreeDialog'
 import { useSettings } from '../../features/settings/settingsStore'
 import { copyText } from '../../lib/clipboard'
 import { moveId } from '../../lib/listOrder'
+import { sortByRecency } from '../../lib/projectRecency'
 import type { Project, Target, TargetState } from '../../../../shared/backendApi'
 import { sessionKey } from '../../lib/agents'
 import { isTargetActive, targetDotClass, targetStateLabel } from '../../lib/targetStatus'
@@ -29,12 +30,14 @@ import { useSidebarSort, type SidebarSortProps } from './useSidebarSort'
 const noThreads: ThreadSummary[] = []
 
 /** 同一主机下的项目沿用自己的手动顺序。 */
-export function ProjectTree({ target, onSelectTarget, onOpenProject, hostActions, activeSessionPaths, hostGuide = false }: {
+export function ProjectTree({ target, onSelectTarget, onOpenProject, hostActions, activeSessionPaths, recency, hostGuide = false }: {
   target: Target
   onSelectTarget: (id: string) => void
   onOpenProject?: (project: Project) => void
   hostActions?: TargetActions
   activeSessionPaths?: ReadonlySet<string>
+  /** 按最近更新排序时各项目的更新时间；此时不能手动拖动排序。 */
+  recency?: ReadonlyMap<string, number>
   /** 按主机分组时缩进项目，并从主机图标下方画参考线。 */
   hostGuide?: boolean
 }) {
@@ -43,7 +46,8 @@ export function ProjectTree({ target, onSelectTarget, onOpenProject, hostActions
   const move = useProjects((s) => s.move)
   const pinned = useProjects((s) => s.pinned)
   const isActive = (project: Project) => activeSessionPaths?.has(project.path) ?? false
-  const ordered = activeSessionPaths ? activeFirst(projects, isActive) : projects
+  const sorted = recency ? sortByRecency(projects, recency, pinned) : projects
+  const ordered = activeSessionPaths ? activeFirst(sorted, isActive) : sorted
   const sort = useSidebarSort(ordered.map((project) => ({
     id: project.id, group: (isActive(project) ? 2 : 0) + (pinned.includes(project.id) ? 1 : 0),
   })), move)
@@ -52,7 +56,7 @@ export function ProjectTree({ target, onSelectTarget, onOpenProject, hostActions
     <div className={`qn-project-tree ${projects.length ? 'mb-1 py-1' : 'pb-1'}`} data-host-guide={hostGuide && ordered.length > 0 ? '' : undefined}>
       <ProjectTreeStatus target={target} showHost={!!hostActions} />
       {ordered.map((project, index) => (
-        <ProjectBranch key={project.id} project={project} target={target} index={index} sort={sort}
+        <ProjectBranch key={project.id} project={project} target={target} index={index} sort={recency ? undefined : sort}
           showCollapsedRunningDot hasActiveSessions={isActive(project)} runningFirst={activeSessionPaths !== undefined}
           onSelectTarget={onSelectTarget} onOpenProject={onOpenProject} hostActions={hostActions} />
       ))}
@@ -61,10 +65,11 @@ export function ProjectTree({ target, onSelectTarget, onOpenProject, hostActions
 }
 
 /** 按项目显示时，把各主机的可见项目放在同一份可排序列表里。 */
-export function MixedProjectTree({ targets, hostActions, activePaths, onOpenProject }: {
+export function MixedProjectTree({ targets, hostActions, activePaths, recency, onOpenProject }: {
   targets: readonly Target[]
   hostActions: TargetActions
   activePaths: ReadonlyMap<string, ReadonlySet<string>> | null
+  recency?: ReadonlyMap<string, number>
   onOpenProject?: (project: Project) => void
 }) {
   const targetById = new Map(targets.map((target) => [target.id, target]))
@@ -74,7 +79,8 @@ export function MixedProjectTree({ targets, hostActions, activePaths, onOpenProj
   const move = useProjects((s) => s.moveMixed)
   const pinned = useProjects((s) => s.pinned)
   const isActive = (project: Project) => activePaths?.get(project.targetId)?.has(project.path) ?? false
-  const ordered = activePaths ? activeFirst(projects, isActive) : projects
+  const sorted = recency ? sortByRecency(projects, recency, pinned) : projects
+  const ordered = activePaths ? activeFirst(sorted, isActive) : sorted
   const sort = useSidebarSort(ordered.map((project) => ({
     id: project.id, group: (isActive(project) ? 2 : 0) + (pinned.includes(project.id) ? 1 : 0),
   })), move)
@@ -82,7 +88,7 @@ export function MixedProjectTree({ targets, hostActions, activePaths, onOpenProj
   return (
     <div className="qn-project-tree pb-1">
       {ordered.map((project, index) => (
-        <ProjectBranch key={project.id} project={project} target={targetById.get(project.targetId)!} index={index} sort={sort}
+        <ProjectBranch key={project.id} project={project} target={targetById.get(project.targetId)!} index={index} sort={recency ? undefined : sort}
           hasActiveSessions={isActive(project)} runningFirst={activePaths !== null}
           onSelectTarget={hostActions.onSelect} onOpenProject={onOpenProject} hostActions={hostActions} />
       ))}
@@ -143,7 +149,7 @@ function ProjectBranch({ project, target, index, sort, showCollapsedRunningDot =
   project: Project
   target: Target
   index: number
-  sort: ReturnType<typeof useSidebarSort>
+  sort?: ReturnType<typeof useSidebarSort>
   showCollapsedRunningDot?: boolean
   hasActiveSessions: boolean
   runningFirst: boolean
@@ -230,7 +236,7 @@ function ProjectBranch({ project, target, index, sort, showCollapsedRunningDot =
         onToggle={() => setExpanded(project, !expanded)}
         onNewDraft={newDraft}
         onWorktrees={() => setWorktreesOpen(true)}
-        sortProps={sort.handle(index)}
+        sortProps={sort?.handle(index)}
         hostActions={hostActions}
       />
       {/* 定位时要立即获得完整高度，避免会话行仍被展开动画裁切。 */}

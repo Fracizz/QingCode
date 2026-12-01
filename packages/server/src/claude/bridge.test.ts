@@ -17,6 +17,7 @@ class FakeQuery implements QueryLike {
   mcpServerStatus?: QueryLike['mcpServerStatus']
   readonly messages = new AsyncQueue<unknown>()
   readonly permissionChanges: PermissionMode[] = []
+  extraCommands: unknown[] = []
   interrupted = 0
   closed = false
   constructor(
@@ -42,7 +43,7 @@ class FakeQuery implements QueryLike {
 
   async supportedCommands(): Promise<unknown[]> {
     return [{ name: path.basename(this.options?.env?.CLAUDE_CONFIG_DIR ?? 'default'), description: '自定义技能' },
-      { name: 'help', builtin: true }]
+      { name: 'help', builtin: true }, ...this.extraCommands]
   }
 
   close(): void {
@@ -144,6 +145,8 @@ function harness(options: {
   sessionReader?: ClaudeBridgeOptions['sessionReader']
   stateDir?: string
   idleTimeoutMs?: number
+  usageProbe?: boolean
+  commands?: unknown[]
 } = {}): Harness {
   const sent: Harness['sent'] = []
   const recv: Harness['recv'] = []
@@ -160,6 +163,7 @@ function harness(options: {
     query: (params) => {
       const query = new FakeQuery(params.prompt, params.options)
       query.accountInfo = options.accountInfo
+      query.extraCommands = options.commands ?? []
       queries.push(query)
       return query
     },
@@ -187,9 +191,44 @@ function harness(options: {
       return { path: 'C:/fake/claude.exe', version: '2.1.331' }
     },
     idleTimeoutMs: options.idleTimeoutMs ?? 60_000,
+    usageProbe: options.usageProbe,
   })
   return { bridge, sent, recv, events, queries }
 }
+
+it('读取额度时后台运行 CLI /usage，推送订阅额度且 60 秒内不重复读取', async () => {
+  const h = harness({
+    usageProbe: true,
+    commands: [{ name: 'usage' }],
+    accountInfo: async () => ({ subscriptionType: 'max', apiKeySource: 'none' }),
+  })
+  const resetsAt = new Date(Date.now() + 3_600_000).toISOString()
+  try {
+    await h.bridge.open({})
+    request(h, 'r1', 'account/rateLimits/read', {})
+    expect(((await response(h, 'r1')).result as Json).rateLimits).toMatchObject({ primary: null })
+    await until(() => h.queries.length === 1)
+    const probe = h.queries[0]!
+    expect(probe.options).toMatchObject({ persistSession: false, maxTurns: 1, settingSources: [] })
+    expect(probe.options?.env?.ANTHROPIC_API_KEY).toBeUndefined()
+    probe.emit({ type: 'assistant', usage_report: { rate_limits: { limits: [
+      { kind: 'session', percent: 27, resets_at: resetsAt, scope: null },
+      { kind: 'weekly_all', percent: 93, resets_at: resetsAt, scope: null },
+    ] } } })
+    probe.emit({ type: 'result', subtype: 'success', local_command: 'usage', num_turns: 0 })
+    await until(() => h.recv.some(({ msg }) =>
+      ((msg.params as Json | undefined)?.rateLimits as Json | undefined)?.limitId === 'claude-cli-usage'))
+    expect(probe.closed).toBe(true)
+
+    request(h, 'r2', 'account/rateLimits/read', {})
+    expect(((await response(h, 'r2')).result as Json).rateLimits).toMatchObject({
+      limitId: 'claude-cli-usage', primary: { usedPercent: 27, windowDurationMins: 300 }, secondary: { usedPercent: 93 },
+    })
+    expect(h.queries).toHaveLength(1)
+  } finally {
+    h.bridge.shutdown()
+  }
+})
 
 function request(h: Harness, id: string, method: string, params?: Json): void {
   h.bridge.handleClientMessage(1, { id, method, ...(params ? { params } : {}) })

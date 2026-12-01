@@ -1,13 +1,14 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Archive, Bell, ChevronsDownUp, ChevronsUpDown, Ellipsis, FolderCog, List, ListTree, Network, Plus, Search, Settings, Smartphone, SquarePen, Upload } from 'lucide-react'
+import { Archive, ArrowUpDown, Bell, ChevronsDownUp, ChevronsUpDown, Clock, Ellipsis, FolderCog, Funnel, List, ListTree, Network, Plus, Search, Settings, Smartphone, SquarePen, Upload } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import { t } from '@qn/codex-client'
 import type { Project } from '../../../../shared/backendApi'
 import { Segmented } from '../../features/settings/fields'
 import { sessionKey } from '../../lib/agents'
 import { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from '../../lib/layout'
+import { projectRecency } from '../../lib/projectRecency'
 import { activeFirst, isThreadInProgress, threadKey, type ThreadSummary } from '../../lib/threads'
-import { useCodex } from '../../store/codex'
+import { threadListFor, useCodex } from '../../store/codex'
 import { useProjects, type WorkspaceLayout } from '../../store/projects'
 import { sidebarTargets, useTargets } from '../../store/targets'
 import { useThreadPrefs } from '../../store/threadPrefs'
@@ -16,7 +17,7 @@ import { useUi } from '../../store/ui'
 import { LegacyBanner } from '../LegacyImport'
 import { ResizeHandle } from '../ResizeHandle'
 import { SearchField } from '../SearchField'
-import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '../primitives'
+import { Menu, MenuContent, MenuItem, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger } from '../primitives'
 import { targetDisplayName } from '../targetName'
 import { ErrorNote, IconButton } from '../ui'
 import { ArchivedThreadsDialog } from './ArchivedThreadsDialog'
@@ -27,6 +28,8 @@ import { WorkspaceSearchResults, type WorkspaceSearchScope } from './WorkspaceSe
 
 const COLLAPSED_KEY = 'qn-sidebar-collapsed-targets'
 const LAYOUT_KEY = 'qn-sidebar-workspace-layout'
+const SORT_KEY = 'qn-sidebar-project-sort'
+type ProjectSort = 'manual' | 'recent'
 const workspaceButtonClass = 'h-7 w-7'
 const expandedWorkspaceButtonCount = 6
 function readLayout(): WorkspaceLayout {
@@ -34,6 +37,20 @@ function readLayout(): WorkspaceLayout {
     return localStorage.getItem(LAYOUT_KEY) === 'grouped' ? 'grouped' : 'mixed'
   } catch {
     return 'mixed'
+  }
+}
+function readSort(): ProjectSort {
+  try {
+    return localStorage.getItem(SORT_KEY) === 'recent' ? 'recent' : 'manual'
+  } catch {
+    return 'manual'
+  }
+}
+function persist(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value)
+  } catch {
+    // 存储不可用时只在本次运行内生效。
   }
 }
 const noActivePaths = new Set<string>()
@@ -133,15 +150,30 @@ export function Sidebar({
     const targetIds = shown.filter(({ id }) => !grouped || !collapsed.includes(id)).map(({ id }) => id)
     useProjects.getState().setVisibleProjectsExpanded(targetIds, expanded)
   }
-  const toggleLayout = () => {
-    const next: WorkspaceLayout = grouped ? 'mixed' : 'grouped'
+  const changeLayout = (next: WorkspaceLayout) => {
     setLayout(next)
-    try {
-      localStorage.setItem(LAYOUT_KEY, next)
-    } catch {
-      // 存储不可用时只在本次运行内生效。
-    }
+    persist(LAYOUT_KEY, next)
   }
+  const [sort, setSort] = useState(readSort)
+  const recent = sort === 'recent'
+  const changeSort = (next: ProjectSort) => {
+    setSort(next)
+    persist(SORT_KEY, next)
+  }
+  const readyIds = useTargets(useShallow((s) => recent ? shown.map(({ id }) => id).filter((id) => s.states[id]?.state === 'ready') : []))
+  useEffect(() => {
+    if (!recent) return
+    const state = useCodex.getState()
+    // 每台已连接主机读一次完整对话列表，收起的项目也能参与排序。
+    for (const targetId of readyIds) {
+      if (!threadListFor(state, targetId, null)) void state.refreshThreads({ targetId, cwd: null })
+    }
+  }, [recent, readyIds])
+  const threadLists = useCodex((s) => recent ? s.threadLists : null)
+  const sortProjects = useProjects((s) => recent ? s.byTarget : null)
+  const recency = useMemo(() => threadLists && sortProjects
+    ? projectRecency(Object.values(sortProjects).flatMap(({ projects }) => projects), Object.values(threadLists))
+    : undefined, [threadLists, sortProjects])
   const startDraft = useCodex((s) => s.startDraft)
   const isDraft = useCodex((s) => s.currentThreadId === null)
   const [version, setVersion] = useState('')
@@ -154,8 +186,22 @@ export function Sidebar({
   const workspaceHeader = useRef<HTMLDivElement>(null)
   const workspaceTitle = useRef<HTMLSpanElement>(null)
   const workspaceLabel = t('工作区')
-  const layoutLabel = grouped ? t('按项目显示') : t('切换为按主机分组')
-  const LayoutIcon = grouped ? ListTree : List
+  const filterLabel = t('筛选')
+  const filterItems = (
+    <>
+      <MenuLabel>{t('显示方式')}</MenuLabel>
+      <MenuRadioGroup value={layout} onValueChange={(value) => changeLayout(value as WorkspaceLayout)}>
+        <MenuRadioItem value="mixed" icon={<List size={14} />}>{t('按项目显示')}</MenuRadioItem>
+        <MenuRadioItem value="grouped" icon={<ListTree size={14} />}>{t('按主机分组')}</MenuRadioItem>
+      </MenuRadioGroup>
+      <MenuSeparator />
+      <MenuLabel>{t('排序')}</MenuLabel>
+      <MenuRadioGroup value={sort} onValueChange={(value) => changeSort(value as ProjectSort)}>
+        <MenuRadioItem value="manual" icon={<ArrowUpDown size={14} />}>{t('手动排序')}</MenuRadioItem>
+        <MenuRadioItem value="recent" icon={<Clock size={14} />}>{t('最近更新')}</MenuRadioItem>
+      </MenuRadioGroup>
+    </>
+  )
   const revealTargetId = useUi((s) => s.threadListReveal?.focusProject ? s.threadListReveal.targetId : null)
   const keyword = searchOpen && !revealTargetId ? query.trim().toLowerCase() : ''
   const searchLabel = searchScope === 'projects' ? t('搜索项目') : t('搜索会话')
@@ -306,7 +352,8 @@ export function Sidebar({
               {compactToolbar && (
                 <>
                   <MenuSeparator />
-                  <MenuItem icon={<LayoutIcon size={14} />} onSelect={toggleLayout}>{layoutLabel}</MenuItem>
+                  {filterItems}
+                  <MenuSeparator />
                   <MenuItem icon={<FolderCog size={14} />} onSelect={() => setManagerOpen(true)}>{t('项目管理')}</MenuItem>
                 </>
               )}
@@ -314,9 +361,14 @@ export function Sidebar({
           </Menu>
           {!compactToolbar && (
             <>
-              <IconButton label={layoutLabel} className={workspaceButtonClass} onClick={toggleLayout}>
-                <LayoutIcon size={15} aria-hidden />
-              </IconButton>
+              <Menu>
+                <MenuTrigger asChild>
+                  <IconButton label={filterLabel} className={`${workspaceButtonClass} data-[state=open]:bg-qn-active data-[state=open]:text-qn-text`}>
+                    <Funnel size={15} aria-hidden />
+                  </IconButton>
+                </MenuTrigger>
+                <MenuContent side="bottom" align="start">{filterItems}</MenuContent>
+              </Menu>
               <IconButton label={t('项目管理')} className={workspaceButtonClass} onClick={() => setManagerOpen(true)}>
                 <FolderCog size={15} aria-hidden />
               </IconButton>
@@ -405,6 +457,7 @@ export function Sidebar({
                     onSelectTarget={targetActions.onSelect}
                     onOpenProject={onSearchProject}
                     activeSessionPaths={activePaths ? activePaths.get(target.id) ?? noActivePaths : undefined}
+                    recency={recency}
                     hostGuide
                   />
                 )}
@@ -418,7 +471,7 @@ export function Sidebar({
                   <ProjectTreeStatus target={target} showHost />
                 </section>
               ))}
-              <MixedProjectTree targets={shown} hostActions={targetActions} activePaths={activePaths} onOpenProject={onSearchProject} />
+              <MixedProjectTree targets={shown} hostActions={targetActions} activePaths={activePaths} recency={recency} onOpenProject={onSearchProject} />
             </div>
           )}
           <ErrorNote message={loadError} variant="compact" className="mx-1 mt-1.5" />

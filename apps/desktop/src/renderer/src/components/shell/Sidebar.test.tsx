@@ -18,6 +18,14 @@ import { TooltipProvider, tooltipDelay } from '../primitives'
 import { ProjectTree } from './ProjectTree'
 import { Sidebar } from './Sidebar'
 
+/** 通过工作区“筛选”菜单切换显示方式或排序。 */
+async function pickFilter(host: HTMLElement, label: string) {
+  const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="筛选"]')!
+  await act(() => trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((element) => element.textContent === label)!
+  await act(() => item.click())
+}
+
 it('侧栏底部图标提供可访问名称和应用内提示，并打开对应入口', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.useFakeTimers()
@@ -119,7 +127,7 @@ it('工作区工具栏按实际空间收起管理入口，并保留快捷按钮'
     const openMenu = () => act(() => button('更多工作区操作').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
 
     await measure()
-    expect(labels()).toEqual(['搜索对话或项目', '查看活动对话', '收起或展开对话', '切换为按主机分组', '项目管理', '新增项目'])
+    expect(labels()).toEqual(['搜索对话或项目', '查看活动对话', '收起或展开对话', '筛选', '项目管理', '新增项目'])
     await act(() => search.click())
     width = 196
     await measure()
@@ -130,20 +138,24 @@ it('工作区工具栏按实际空间收起管理入口，并保留快捷按钮'
     expect(onAddProject).toHaveBeenCalledExactlyOnceWith(add)
 
     await openMenu()
-    expect(menuItems().map((item) => item.textContent)).toEqual(['收起全部对话', '展开全部对话', '切换为按主机分组', '项目管理'])
-    await act(() => menuItems()[2]!.click())
+    expect(menuItems().map((item) => item.textContent)).toEqual(['收起全部对话', '展开全部对话', '项目管理'])
+    const radios = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
+    expect(radios.map((item) => [item.textContent, item.getAttribute('aria-checked')])).toEqual([
+      ['按项目显示', 'true'], ['按主机分组', 'false'], ['手动排序', 'true'], ['最近更新', 'false'],
+    ])
+    await act(() => radios[1]!.click())
     expect(localStorage.getItem(layoutKey)).toBe('grouped')
 
     width = 260
     titleWidth = 110
     await measure()
     await openMenu()
-    expect(menuItems()[2]?.textContent).toBe('按项目显示')
-    await act(() => menuItems()[3]!.click())
+    expect(document.querySelector('[role="menuitemradio"][aria-checked="true"]')?.textContent).toBe('按主机分组')
+    await act(() => menuItems()[2]!.click())
     expect(document.querySelector('[role="dialog"] h2')?.textContent).toBe('项目管理')
     titleWidth = 50
     await measure()
-    expect(labels()).toEqual(['搜索对话或项目', '查看活动对话', '收起或展开对话', '按项目显示', '项目管理', '新增项目'])
+    expect(labels()).toEqual(['搜索对话或项目', '查看活动对话', '收起或展开对话', '筛选', '项目管理', '新增项目'])
   } finally {
     await act(() => root.unmount())
     host.remove()
@@ -322,10 +334,10 @@ it('侧栏和项目管理共用跨主机顺序，两种布局分别保存', asyn
     expect(JSON.parse(localStorage.getItem('qn.projects.order.local')!)).toEqual(['L2', 'L1'])
 
     await act(() => dialog.querySelector<HTMLButtonElement>('[aria-label="关闭"]')!.click())
-    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="切换为按主机分组"]')!.click())
+    await pickFilter(host, '按主机分组')
     expect(visible()).toEqual(['L2', 'L1', 'R1', 'R2'])
     expect(projectControls()).toEqual(['R1', '在此项目新建对话', '更多操作'])
-    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="按项目显示"]')!.click())
+    await pickFilter(host, '按项目显示')
     expect(visible()).toEqual(['L1', 'R2', 'L2', 'R1'])
   } finally {
     await act(() => root.unmount())
@@ -989,7 +1001,7 @@ it.each(['codex', 'claude', 'pi'] as const)('用铃铛临时提前活动会话�
     expect(projects()).toEqual(['空闲项目', '活动项目'])
     expect(firstThread()).toBe('对话 0')
 
-    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="切换为按主机分组"]')!.click())
+    await pickFilter(host, '按主机分组')
     await act(() => useProjects.getState().setExpanded(busy, false))
     const runningDot = () => host.querySelector('[aria-label="有运行中的对话"]')
     expect(runningDot()).toBeTruthy()
@@ -1000,7 +1012,7 @@ it.each(['codex', 'claude', 'pi'] as const)('用铃铛临时提前活动会话�
     await setLiveStatus('idle')
     expect(runningDot()).toBeNull()
     await act(() => useProjects.getState().setExpanded(busy, true))
-    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="按项目显示"]')!.click())
+    await pickFilter(host, '按项目显示')
 
     await act(() => bell.click())
     await act(() => useCodex.setState({
@@ -1014,19 +1026,19 @@ it.each(['codex', 'claude', 'pi'] as const)('用铃铛临时提前活动会话�
     const projectRow = () => host.querySelector('.qn-project-tree [data-qn-tip="空闲项目"]')!.closest('.flex.min-h-8')!
     expect(projectRow().querySelector('[data-qn-tip="远端 · 已就绪"]')?.textContent).toBe('远端')
     expect(host.querySelector('.qn-project-tree [data-qn-tip="本机 · 未连接"]')?.textContent).toBe('本机')
-    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="切换为按主机分组"]')!.click())
+    await pickFilter(host, '按主机分组')
     const remoteHeader = () => host.querySelector<HTMLButtonElement>('section[aria-label="远端"] .qn-target-section button[aria-expanded]')
     expect(remoteHeader()?.getAttribute('aria-expanded')).toBe('true')
     expect(projectRow().querySelector('[data-qn-tip^="远端 · "]')).toBeNull()
     expect(localStorage.getItem(layoutKey)).toBe('grouped')
     await act(() => remoteHeader()!.click())
     expect(projects()).toEqual([])
-    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="按项目显示"]')!.click())
+    await pickFilter(host, '按项目显示')
     expect(remoteHeader()).toBeNull()
     expect(projects()).toEqual(['空闲项目', '活动项目'])
     expect(projectRow().querySelector('[data-qn-tip="远端 · 已就绪"]')?.textContent).toBe('远端')
     expect(localStorage.getItem(layoutKey)).toBe('mixed')
-    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="切换为按主机分组"]')!.click())
+    await pickFilter(host, '按主机分组')
     expect(remoteHeader()?.getAttribute('aria-expanded')).toBe('false')
   } finally {
     await act(() => root.unmount())

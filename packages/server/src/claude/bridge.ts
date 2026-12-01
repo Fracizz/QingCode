@@ -61,6 +61,7 @@ import {
   type V2Notification,
 } from '../agentV2'
 import { ClaudeQuota, emptyRateLimitsResponse } from './rateLimits'
+import { CLAUDE_USAGE_MIN_INTERVAL_MS, readClaudeUsage } from './usageCli'
 import { ClaudeServerRequests } from './serverRequests'
 import { buildClaudeThread } from './thread'
 import { ClaudeHistoryCutStore, type ClaudeHistoryCut } from './historyCut'
@@ -97,6 +98,8 @@ export interface ClaudeBridgeOptions {
   resolve?: (claudePath?: string) => ClaudeExecutable
   idleTimeoutMs?: number
   stateDir?: string
+  /** 读取额度时运行官方 CLI `/usage`；真机默认开启，注入假 SDK 的测试默认关闭。 */
+  usageProbe?: boolean
 }
 
 interface BridgeSession extends ClaudeHistorySession {
@@ -137,6 +140,7 @@ interface ClaudeScope {
   historyPages: HistoryPageCache
   quota: ClaudeQuota
   models: ClaudeModelCatalog
+  usageProbe?: { startedAt: number; running: boolean }
 }
 
 const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60 * 1000
@@ -228,6 +232,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
   private readonly modelCache: ModelCache
   private readonly skills = new SkillsCatalog()
   private readonly requiresApiKey: boolean
+  private readonly usageProbe: boolean
   private configuredPath: string | undefined
 
   constructor(
@@ -237,6 +242,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
   ) {
     super(hub, version, 'claude-bridge', 'claude')
     this.requiresApiKey = options.requireApiKey === true || !options.deps
+    this.usageProbe = options.usageProbe ?? !options.deps
     this.idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS
     this.steerHistory = new SteerHistoryStore(options.stateDir, 'claude', parseClaudeSteer, (msg) => this.hub.log(msg))
     this.archives = new ArchiveStore(options.stateDir, 'claude', (msg) => this.hub.log(msg))
@@ -383,6 +389,26 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     return feed
   }
 
+  /** 每个配置目录 60 秒内最多运行一次 CLI `/usage`，失败时保留已有读数。 */
+  private probeUsage(scope: ClaudeScope): void {
+    if (!this.usageProbe || !this.claude || scope.usageProbe?.running) return
+    const now = Date.now()
+    if (scope.usageProbe && now - scope.usageProbe.startedAt < CLAUDE_USAGE_MIN_INTERVAL_MS) return
+    const probe = { startedAt: now, running: true }
+    scope.usageProbe = probe
+    const deps = this.requireDeps()
+    void readClaudeUsage((params) => deps.query(params), {
+      executable: this.claude.path,
+      env: agentConfigEnv(envStrings(), 'CLAUDE_CONFIG_DIR', scope.directory),
+    }).then((windows) => {
+      if (windows && this.opened && this.scopes.get(scope.directory) === scope) scope.quota.ingestUsage(windows)
+    }, (err: unknown) => {
+      this.hub.log(`claude /usage 读取失败: ${redact(describe(err))}`) // i18n-ignore: 仅进日志
+    }).finally(() => {
+      probe.running = false
+    })
+  }
+
   private notifyRateLimits(scope: ClaudeScope): void {
     if (!this.opened || scope !== this.currentScope()) return
     this.notify({ method: 'account/rateLimits/updated', params: { rateLimits: scope.quota.snapshot() } })
@@ -426,6 +452,8 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       case 'account/read':
         return { account: null }
       case 'account/rateLimits/read': {
+        // 先返回缓存；后台用官方 `/usage` 读到订阅额度后经 account/rateLimits/updated 推送。
+        this.probeUsage(scope)
         const snapshot = scope.quota.snapshot()
         return { ...emptyRateLimitsResponse(), rateLimits: snapshot, rateLimitsByLimitId: { claude: snapshot } }
       }

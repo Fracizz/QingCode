@@ -1,4 +1,5 @@
 import { mergeHiddenModels, readGlobalAccessModes, sanitizeAgentPresets, sanitizeGlobalAccessModesPatch, sanitizeHiddenModels, sanitizeHiddenModelsPatch } from '@qn/codex-client'
+import { isAgentInstallSource } from '@qn/protocol'
 import type {
   AgentPrefs,
   AppSettings,
@@ -128,6 +129,8 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
       ...DEFAULT_FONT_FAMILIES,
       ...sanitizeFontFamilies(general),
       ...hiddenModelsField(sanitizeHiddenModels(general.hiddenModels)),
+      // 官方源是默认值，不写入，保持旧设置文件形状。
+      ...(general.agentInstallSource === 'china' ? { agentInstallSource: 'china' as const } : {}),
     },
     agents,
     defaultAgents: readDefaultAgents(root.defaultAgents, general.defaultAgent),
@@ -164,6 +167,7 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
   // 补丁里出现的 Agent 整份替换，空数组表示清空。
   const hiddenModels = sanitizeHiddenModelsPatch(general.hiddenModels)
   if (hiddenModels) nextGeneral.hiddenModels = hiddenModels
+  if (isAgentInstallSource(general.agentInstallSource)) nextGeneral.agentInstallSource = general.agentInstallSource
   if (Object.keys(nextGeneral).length > 0) patch.general = nextGeneral
 
   const rawAgents = isRecord(root.agents) ? root.agents : {}
