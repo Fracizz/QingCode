@@ -321,10 +321,10 @@ export function createDesktopConnection({
             const epoch = eventStreamEpoch
             const desktopId = get().activeId
             for (const session of Object.values(get().sessions)) session.loadedThreads.clear()
-            const restoreTargets = get().loadTargets().then(() => {
-              if (epoch === eventStreamEpoch && get().activeId === desktopId) return get().attachOpened()
-            })
-            const task = Promise.all([restoreTargets, get().loadAgentSettings()]).then(() => undefined)
+            const targetsReady = get().loadTargets()
+            const task = Promise.all([
+              targetsReady, get().attachOpened(undefined, targetsReady), get().loadAgentSettings(),
+            ]).then(() => undefined)
             reconnectTask = task
             void task.then(() => {
               if (reconnectTask !== task) return
