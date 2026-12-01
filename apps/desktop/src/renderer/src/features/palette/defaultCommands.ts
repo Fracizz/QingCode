@@ -12,6 +12,8 @@ export type DockToolId = 'explorer' | 'search' | 'git' | 'run' | 'schedule'
 export type DefaultCommandDeps<S extends string = string> = {
   /** 切换右侧停靠栏工具（再次切换即收起），对应 useDock.toggleTool */
   toggleDockTool?: (tool: DockToolId) => void
+  /** 打开主区的定时任务集中管理页 */
+  openSchedules?: () => void
   /** 收起停靠栏工具列 */
   hideDockTool?: () => void
   /** 打开设置；section 为设置分区 id */
@@ -73,6 +75,15 @@ export function defaultCommands<S extends string = string>(deps: DefaultCommandD
       })
     }
   }
+  push(
+    deps.openSchedules && {
+      id: 'view.schedules',
+      title: t('打开定时任务管理'),
+      category: t('视图'),
+      keywords: ['schedule', 'scheduled tasks', 'cron', '定时任务', '打开定时任务管理', 'open scheduled tasks', '视图', 'view'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+      run: deps.openSchedules,
+    },
+  )
   push(
     deps.hideDockTool && {
       id: 'view.dock.hide',

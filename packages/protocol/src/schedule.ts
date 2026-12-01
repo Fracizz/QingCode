@@ -59,8 +59,10 @@ export type ScheduleRuntime = {
 }
 
 export interface ScheduleMethods {
-  'schedule.capabilities': { params: Record<string, never>; result: { continueThread: true } }
-  'schedule.list': { params: { cwd: string }; result: ScheduleSummary[] }
+  /** listAll 由支持跨项目列出任务的目标返回，旧目标缺省。 */
+  'schedule.capabilities': { params: Record<string, never>; result: { continueThread: true; listAll?: true } }
+  /** 省略 cwd 时返回目标上的全部任务，包括项目已移除后遗留的任务。 */
+  'schedule.list': { params: { cwd?: string }; result: ScheduleSummary[] }
   'schedule.preview': { params: { cadence: ScheduleCadence }; result: number[] }
   'schedule.upsert': { params: ScheduleInput & { runtime?: ScheduleRuntime }; result: ScheduleSummary }
   'schedule.setEnabled': { params: { id: string; cwd: string; enabled: boolean }; result: ScheduleSummary }

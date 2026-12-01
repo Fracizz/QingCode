@@ -69,7 +69,7 @@ export class ScheduleService {
   }
 
   request(method: string, params: Json): unknown {
-    if (method === 'schedule.capabilities') return { continueThread: true }
+    if (method === 'schedule.capabilities') return { continueThread: true, listAll: true }
     if (method === 'schedule.preview') {
       const cadence = parseCadence(params.cadence)
       if (!cadence) throw new WorkspaceError('params', '定时规则无效')
@@ -77,6 +77,8 @@ export class ScheduleService {
       return Array.from({ length: 3 }, () => (after = nextScheduleAt(cadence, after)))
     }
     if (this.storageFailed) throw new WorkspaceError('internal', '定时任务存储不可用')
+    // 集中管理页一次取目标上的全部任务，其余方法仍按项目定位任务。
+    if (method === 'schedule.list' && params.cwd === undefined) return this.data.tasks.map((task) => this.summary(task))
     const cwd = projectPath(params.cwd)
     const tasks = this.data.tasks.filter((task) => samePath(task.cwd, cwd))
     if (method === 'schedule.list') return tasks.map((task) => this.summary(task))

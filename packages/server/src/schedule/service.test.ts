@@ -120,6 +120,15 @@ describe('目标机定时任务', () => {
     expect(service.keepAlive).toBe(false)
   })
 
+  it('省略项目路径时列出目标上全部项目的任务', () => {
+    const other = fs.mkdtempSync(path.join(cwd, 'other-'))
+    const own = create()
+    const foreign = create({ cwd: other, name: 'Other project' })
+    expect(list().map(({ id }) => id)).toEqual([own.id])
+    expect((service.request('schedule.list', {}) as ScheduleSummary[]).map(({ id }) => id)).toEqual([own.id, foreign.id])
+    expect(service.request('schedule.capabilities', {})).toEqual({ continueThread: true, listAll: true })
+  })
+
   it('限额暂停同一 Agent 的任务，保留其他 Agent 的计划', () => {
     const task = create()
     const codex = create({ name: 'Another Codex task' })
