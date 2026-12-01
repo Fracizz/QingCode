@@ -120,9 +120,10 @@ type DesktopConnectionContext = Pick<StoreApi<AppState>, 'getState' | 'setState'
   discardDesktopQueue: (id: string) => void
   handOffQueues: () => void
   flushDrafts: () => void
-  takeBackQueues: () => Promise<boolean>
+  takeBackQueues: (staleOnly?: boolean) => Promise<boolean>
+  hasVersionedQueue: (desktopId: string) => boolean
   pendingQueueAddresses: (id: string) => SendAddress[]
-  flushQueue: (address: SendAddress) => Promise<void>
+  resumeQueue: (address: SendAddress) => void
   detachQuota: (key: string) => void
   restoreQuotaReadings: (conn: Connection) => Promise<Pick<AppState, 'quotaReadings' | 'cachedQuotaTargets'>>
   removeQuotaReadings: (id: string) => void
@@ -132,7 +133,8 @@ export function createDesktopConnection({
   getState: get, setState: set, subscribe, navigationEpoch, beginNavigation, noImages, queueStorageWrite, hydrate,
   savedChat, modelPrefs, saveSavedChats, clearSavedChat, clearDesktopAccessPrefs, clearArchivedThreads,
   removeSavedDesktopState, resetSessions, invalidateViewer, invalidateThreadRefresh,
-  isArchived, targetAgents, pauseQueues, discardDesktopQueue, handOffQueues, flushDrafts, takeBackQueues, pendingQueueAddresses, flushQueue, detachQuota,
+  isArchived, targetAgents, pauseQueues, discardDesktopQueue, handOffQueues, flushDrafts, takeBackQueues, hasVersionedQueue,
+  pendingQueueAddresses, resumeQueue, detachQuota,
   restoreQuotaReadings, removeQuotaReadings,
 }: DesktopConnectionContext) {
   let desktopEpoch = 0
@@ -324,11 +326,34 @@ export function createDesktopConnection({
             }, reconnectDelay(attempt))
             return
           }
-          for (const address of pendingQueueAddresses(desktopId)) void flushQueue(address)
+          for (const address of pendingQueueAddresses(desktopId)) resumeQueue(address)
         }, () => undefined)
       }
       let hiddenAt: number | null = null
       let networkChanged = false
+      let suspendedForBackground = false
+      const keepBackgroundConnection = () => !gateway.browser && get().backgroundConnectionEnabled
+      const resumeBackgroundQueues = (attempt = 0) => {
+        const desktopId = get().activeId
+        if (!desktopId) return
+        const epoch = desktopEpoch
+        const streamEpoch = eventStreamEpoch
+        const isCurrent = () => epoch === desktopEpoch && streamEpoch === eventStreamEpoch && get().eventsConnected && inBackground()
+        if (!get().agentSettings?.queueSession || !get().backgroundConnectionEnabled) {
+          handOffQueues()
+          return
+        }
+        // 回包丢失期间再次切后台时，仅收回已轮换的旧会话，当前网关队列继续推进。
+        void takeBackQueues(true).then((complete) => {
+          if (!isCurrent()) return
+          if (!complete) {
+            clearTimeout(queueRetry)
+            queueRetry = setTimeout(() => { if (isCurrent()) resumeBackgroundQueues(attempt + 1) }, reconnectDelay(attempt))
+            return
+          }
+          for (const address of pendingQueueAddresses(desktopId)) resumeQueue(address)
+        }, () => undefined)
+      }
       const refreshVisibleQuota = () => {
         if (inBackground()) return
         for (const session of Object.values(get().sessions)) {
@@ -338,11 +363,18 @@ export function createDesktopConnection({
       const updateForeground = () => {
         if (inBackground()) {
           controller?.setForeground(false)
-          if (hiddenAt !== null) return
-          hiddenAt = Date.now()
-          clearTimeout(queueRetry)
-          flushDrafts()
-          if (!reconnectTask) handOffQueues()
+          if (hiddenAt === null) {
+            hiddenAt = Date.now()
+            clearTimeout(queueRetry)
+            flushDrafts()
+            if (!reconnectTask && get().backgroundConnectionEnabled) handOffQueues()
+          }
+          if (!gateway.browser && !keepBackgroundConnection() && !suspendedForBackground) {
+            suspendedForBackground = true
+            controller?.stop()
+            invalidateEventStream()
+            set({ eventsConnected: false })
+          }
           return
         }
         if (hiddenAt === null) return
@@ -352,6 +384,11 @@ export function createDesktopConnection({
         hiddenAt = null
         networkChanged = false
         controller?.setForeground(true, force)
+        if (suspendedForBackground) {
+          suspendedForBackground = false
+          const activeId = get().activeId
+          if (activeId && !get().needsRepair[activeId]) controller?.start(true)
+        }
         hydrateConnection(true)
         resumeQueues()
         refreshVisibleQuota()
@@ -376,12 +413,10 @@ export function createDesktopConnection({
         if (activeId && !needsRepair[activeId]) set({ eventsError: t('手机网络已断开，联网后将自动重连。') })
       }
       const onNetworkAvailable = () => {
-        if (inBackground()) networkChanged = true
-        else {
-          networkChanged = false
-          controller?.wake(true)
-          hydrateConnection(true)
-        }
+        networkChanged = inBackground()
+        if (networkChanged && !keepBackgroundConnection()) return
+        controller?.wake(true)
+        if (!networkChanged) hydrateConnection(true)
       }
       if (typeof window !== 'undefined') {
         window.__qnBack = () => get().goBack()
@@ -422,7 +457,7 @@ export function createDesktopConnection({
               reconnectTask = null
               if (!desktopId || epoch !== eventStreamEpoch || get().activeId !== desktopId || !get().eventsConnected) return
               // 仍在后台时继续交给电脑；在前台则先收回再由手机发送。
-              if (inBackground()) handOffQueues()
+              if (inBackground()) resumeBackgroundQueues()
               else resumeQueues()
             }, () => { if (reconnectTask === task) reconnectTask = null })
           }
@@ -444,15 +479,21 @@ export function createDesktopConnection({
           if (id) markRepair(id, reason, message)
         },
       })
+      subscribe((state, previous) => {
+        if (state.backgroundConnectionEnabled === previous.backgroundConnectionEnabled) return
+        if (inBackground()) updateForeground()
+        else if (state.backgroundConnectionEnabled) handOffQueues()
+        else resumeQueues()
+      })
       if (typeof document !== 'undefined') {
         document.addEventListener('visibilitychange', updateForeground)
         updateForeground()
       }
       hydrateConnection()
       setInterval(() => {
-        if (inBackground()) return
-        controller?.wake()
-        hydrateConnection()
+        const background = inBackground()
+        if (!background || keepBackgroundConnection()) controller?.wake()
+        if (!background) hydrateConnection()
       }, CONNECTION_WAKE_INTERVAL_MS)
       setInterval(refreshVisibleQuota, QUOTA_POLL_CHECK_MS)
       // WebView 生命周期内不拆除事件流，避免 React 开发态重复挂载造成重连风暴。
@@ -742,6 +783,7 @@ export function createDesktopConnection({
     },
 
     removeConnection: async (id) => {
+      if (get().activeId === id && get().eventsConnected && hasVersionedQueue(id)) await takeBackQueues().catch(() => false)
       const wasActive = get().activeId === id
       const connections = get().connections.filter((item) => item.id !== id)
       const activeId = wasActive ? null : get().activeId
@@ -816,6 +858,11 @@ export function createDesktopConnection({
         state.cancelPendingNavigation()
         set({ page, targetsReturnPage: 'connections' })
         return
+      }
+      if (state.activeId && state.eventsConnected && hasVersionedQueue(state.activeId)) {
+        const epoch = desktopEpoch
+        await takeBackQueues().catch(() => false)
+        if (epoch !== desktopEpoch) return
       }
       controller?.stop()
       const epoch = ++desktopEpoch

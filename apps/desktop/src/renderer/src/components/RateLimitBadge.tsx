@@ -121,6 +121,7 @@ function Body({
   const opening = useCodex((state) => state.sessions[sessionKey(targetId, agent)]?.opening === true)
   const refresh = useRateLimits((s) => s.refresh)
   const refreshUsage = useRateLimits((s) => s.refreshAccountUsage)
+  const [reportRevision, setReportRevision] = useState(0)
   const busy = entry?.loading === true || entry?.usageLoading === true || opening
 
   useEffect(() => {
@@ -129,6 +130,7 @@ function Body({
   }, [agent, opened, opening, refresh, refreshUsage, targetId])
 
   async function refreshManually() {
+    if (agent === 'codex') setReportRevision((revision) => revision + 1)
     if (agent === 'codex' && !opened && !await useCodex.getState().ensureOpen(targetId, agent)) return
     await Promise.all([
       refresh(targetId, agent, 'manual'),
@@ -220,7 +222,8 @@ function Body({
               <ResetCredits key={targetId} targetId={targetId} entry={entry} opened={opened} now={now} />
             </section>
 
-            <AccountUsageSummary key={targetId} entry={entry} opened={opened} />
+            <AccountUsageSummary key={targetId} entry={entry} opened={opened}
+              targetId={targetId} now={now} reportRevision={reportRevision} />
             {entry?.account && (
               <section className="space-y-2" aria-label={t('账号')}>
                 <h3 className="font-semibold">{t('账号')}</h3>

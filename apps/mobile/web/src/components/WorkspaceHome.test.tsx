@@ -109,7 +109,7 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 运行状态实时更新已收�
   const transport = new MobileCodexTransport(project.targetId, async () => undefined, agent)
   const session: AgentSession = {
     key, agent, targetId: project.targetId, rpc: new CodexRpc(transport), transport, state: emptyState(),
-    opened: true, opening: false, openError: null, lastSeq: null, resumedCodexThreads: new Set(), loadedThreads: new Set(),
+    opened: true, opening: false, openError: null, lastSeq: null, resumedCodexThreads: new Set(), loadedThreads: new Set(), queueHistoryPending: new Set(),
   }
   const dot = () => host.querySelector('[role="img"][aria-label="有运行中的对话"]')
   const title = () => host.querySelector<HTMLButtonElement>('button.qn-group-title')

@@ -43,8 +43,32 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
   const [moving, setMoving] = useState(false)
   const [moveError, setMoveError] = useState<string | null>(null)
   const unlock = useRef<((resume?: boolean) => void) | null>(null)
-  useEffect(() => () => unlock.current?.(), [])
+  const mounted = useRef(false)
+  const reserving = useRef(false)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      unlock.current?.()
+    }
+  }, [])
   if (!queue?.length) return null
+
+  async function reserveForEdit(id: string): Promise<boolean> {
+    if (unlock.current || reserving.current) return false
+    reserving.current = true
+    try {
+      const release = await beginEdit(id)
+      if (!mounted.current) {
+        release?.()
+        return false
+      }
+      unlock.current = release
+      return !!release
+    } finally {
+      reserving.current = false
+    }
+  }
 
   function closeEditor() {
     unlock.current?.()
@@ -52,12 +76,8 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
     setEdit(null)
   }
 
-  function chooseDestination(id: string, mode: QueuedThreadMode) {
-    if (unlock.current) return
-    if (mode === 'start' || canContinue) {
-      unlock.current = beginEdit(id)
-      if (!unlock.current) return
-    }
+  async function chooseDestination(id: string, mode: QueuedThreadMode) {
+    if (unlock.current || ((mode === 'start' || canContinue) && !(await reserveForEdit(id)))) return
     setMoveError(null)
     setDestination({ id, mode })
   }
@@ -80,7 +100,7 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
       if (result) {
         setDestination(null)
       } else {
-        unlock.current = beginEdit(destination.id)
+        await reserveForEdit(destination.id)
         setMoveError(useApp.getState().error ?? t('暂时无法在新对话发送，请重试。'))
       }
     } finally {
@@ -116,17 +136,15 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
   const accessLabel = (selection?: SessionAccessSelection) => accessOption(selection)?.label
   const destinationAccess = accessForBranch(agent, globalAccessModes, accessPreference ?? 'inherit')
   const actionMessage = queue.find((item) => item.id === actionsFor)
+  const waitingForLegacyRelay = (message: QueuedSend) => message.relayPending && !message.relaySession
   const showSteer = (message: (typeof queue)[number]) => running && AGENT_CAPABILITIES[agent].steer &&
-    !message.compact && !message.relayPending && !message.sending && !message.saving
+    !message.compact && !waitingForLegacyRelay(message) && !message.sending && !message.saving
   const steerBlock = (message: (typeof queue)[number]) => isSlashInput(agent, queuedInput(agent, message))
     ? t('技能或斜杠命令需在新一轮发送') : !canSteer ? t('当前无法引导') : null
   const showActionSteer = !!actionMessage && showSteer(actionMessage)
   const actionSteerBlock = actionMessage && showActionSteer ? steerBlock(actionMessage) : null
-  const startEdit = ({ id, text, attachments }: QueuedSend) => {
-    if (unlock.current) return
-    const release = beginEdit(id)
-    if (!release) return
-    unlock.current = release
+  const startEdit = async ({ id, text, attachments }: QueuedSend) => {
+    if (!(await reserveForEdit(id))) return
     setEditError(false)
     const draft = queuedMessageDraft(text, attachments)
     const images = draft.images.map((image) => ({ ...image, mime: image.dataUrl.slice(5).split(/[;,]/, 1)[0]! }))
@@ -139,12 +157,13 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
           <ListOrdered size={15} className="mr-1.5 shrink-0" aria-hidden />
           <span className="min-w-0 flex-1 truncate">{queue.length === 1 ? t('1 条消息排队') : t('{count} 条消息排队', { count: queue.length })}</span>
           {first?.error && <Badge tone="warn">{t('已暂停')}</Badge>}
-          {!first?.error && !connected && <Badge tone="warn">{t('等待重连')}</Badge>}
+          {!first?.error && first?.relayAccepted && <Badge>{t('电脑代发')}</Badge>}
+          {!first?.error && !first?.relayAccepted && !connected && <Badge tone="warn">{t('等待重连')}</Badge>}
         </summary>
         {first?.error && (
           <div className="mb-1 flex items-center gap-2 text-xs text-qn-warn">
             <span className="min-w-0 flex-1 wrap-anywhere">{translateMessage(first.error)}</span>
-            <Button variant="ghost" className="shrink-0 px-2 text-xs" disabled={!connected || running || first.relayPending || first.sending || first.saving} onClick={() => void retry()}>{t('继续发送')}</Button>
+            <Button variant="ghost" className="shrink-0 px-2 text-xs" disabled={!connected || running || waitingForLegacyRelay(first) || first.sending || first.saving} onClick={() => void retry()}>{t('继续发送')}</Button>
           </div>
         )}
         <ul className="qn-scroll qn-queue-list" aria-label={t('待发送的消息')}>
@@ -170,7 +189,7 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
                     {formatQueuedMessageText(displayAsyncQuestionReply(message.text), message.attachments) || t('附件或引用')}
                   </p>
                 )}
-                {message.relayPending || message.sending || message.saving ? <Badge>{message.saving ? t('保存中') : t('发送中')}</Badge> : (
+                {waitingForLegacyRelay(message) || message.sending || message.saving ? <Badge>{message.saving ? t('保存中') : t('发送中')}</Badge> : (
                   <div className="flex shrink-0 items-center gap-0.5">
                     {showItemSteer && (
                       <Button variant="ghost" className="qn-queue-steer" disabled={!connected || !!itemSteerBlock}
@@ -178,12 +197,13 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
                         onClick={() => void steer(message.id)}>{t('引导')}</Button>
                     )}
                     {!message.compact && !parseAsyncQuestionReply(message.text) && (
-                      <Button variant="ghost" className="qn-icon-button" aria-label={t('更多操作')} aria-haspopup="dialog"
+                      <Button variant="ghost" className="qn-icon-button" aria-label={t('更多操作')} aria-haspopup="dialog" disabled={!!message.relaySession && !connected}
                         onClick={() => setActionsFor(message.id)}>
                         <MoreHorizontal size={17} aria-hidden />
                       </Button>
                     )}
-                    <Button variant="ghost" className="qn-icon-button" aria-label={t('移除排队消息 {index}', { index: index + 1 })} onClick={() => remove(message.id)}>
+                    <Button variant="ghost" className="qn-icon-button" aria-label={t('移除排队消息 {index}', { index: index + 1 })}
+                      disabled={!!message.relaySession && !connected} onClick={() => remove(message.id)}>
                       <X size={16} aria-hidden />
                     </Button>
                   </div>
@@ -210,11 +230,11 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
                 onClick={() => { setActionsFor(null); void insert(actionMessage.id) }}>{t('插入')}</SheetAction>
             )}
             {newChatActions.map(({ mode, label, Icon }) => (
-              <SheetAction key={mode} icon={Icon} onClick={() => { setActionsFor(null); chooseDestination(actionMessage.id, mode) }}>{label}</SheetAction>
+              <SheetAction key={mode} icon={Icon} onClick={() => { setActionsFor(null); void chooseDestination(actionMessage.id, mode) }}>{label}</SheetAction>
             ))}
             <SheetAction icon={Pencil} onClick={() => {
               setActionsFor(null)
-              startEdit(actionMessage)
+              void startEdit(actionMessage)
             }}>{t('重新编辑')}</SheetAction>
           </div>
         </Dialog>

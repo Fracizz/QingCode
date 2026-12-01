@@ -37,6 +37,7 @@ import {
   type Sidechains,
 } from './sidechain'
 import { sdkTaskNotification, userTaskNotification, type TaskNotification } from './taskNotification'
+import { redact } from '../log'
 
 interface PendingTaskNotification {
   item: V2Item
@@ -87,6 +88,7 @@ export interface MapOptions {
   /** 历史回放需要把用户文本转 userMessage；实时流由 bridge 在 turn/start 时自行生成。 */
   includeUserText?: boolean
   taskDeliveryIds?: ReadonlyMap<string, string>
+  interrupted?: boolean
 }
 
 export function emptyMapState(taskNotifications?: TaskNotificationState, contextWindow: number | null = null): MapState {
@@ -520,13 +522,13 @@ function mapUser(
   }
 }
 
-function turnOutcome(message: Json): { status: string; error: string | null } {
+function turnOutcome(message: Json, interrupted: boolean | undefined): { status: string; error: string | null } {
   const subtype = scalarText(message.subtype)
   const errors = Array.isArray(message.errors) ? message.errors.map(scalarText).filter(Boolean) : []
+  const detail = errors.join('\n') || scalarText(message.result)
   if (subtype === 'success' && message.is_error !== true) return { status: 'completed', error: null }
-  if (subtype === 'error_during_execution') return { status: 'interrupted', error: null }
-  const detail = errors[0] || scalarText(message.result) || `Claude turn 失败 (${subtype || 'unknown'})`
-  return { status: 'failed', error: detail }
+  if (subtype === 'error_during_execution' && (interrupted || !detail)) return { status: 'interrupted', error: null }
+  return { status: 'failed', error: redact(detail || `Claude turn 失败 (${subtype || 'unknown'})`) }
 }
 
 export function mapSdkMessage(
@@ -590,6 +592,16 @@ function mapMessage(
         break
       }
       if (!ctx.turnId) break
+      if (msg.subtype === 'api_retry') {
+        const status = finite(msg.error_status)
+        const kind = scalarText(msg.error)
+        const message = [status, kind].filter(Boolean).join(': ')
+        if (message) out.push(notification('error', {
+          threadId: ctx.threadId, turnId: ctx.turnId, willRetry: true,
+          error: { message: redact(message), codexErrorInfo: null, additionalDetails: null, misalignment: null },
+        }))
+        break
+      }
       const id = `${ctx.turnId}-compact`
       if (msg.subtype === 'status' && msg.status === 'compacting' && !state.items[id]) {
         const item = { type: 'contextCompaction', id, status: 'inProgress' }
@@ -603,7 +615,7 @@ function mapMessage(
       break
     }
     case 'result': {
-      const { status, error } = turnOutcome(msg)
+      const { status, error } = turnOutcome(msg, options.interrupted)
       const compaction = state.items[`${ctx.turnId}-compact`]
       if (status === 'interrupted' && compaction?.status === 'inProgress') {
         const interrupted = { ...compaction, status }

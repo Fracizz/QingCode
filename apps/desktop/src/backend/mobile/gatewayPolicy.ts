@@ -264,7 +264,7 @@ export function injectAgentPath(serverReqParams: unknown, settings: unknown): un
 export function forwardRpcParams(body: JsonRecord, method: string): unknown {
   const params = body.params
   const agent = isAgentKind(body.agent) ? body.agent : undefined
-  if (method === 'usageReports.list') return isRecord(params) ? pickFields(params, ['targetId', 'preferLive']) : {}
+  if (method === 'usageReports.list') return isRecord(params) ? pickFields(params, ['targetId', 'preferLive', 'agent']) : {}
   if (method === 'codex.send' || method === 'mobile.turn.start') {
     const next: JsonRecord = isRecord(params) ? { ...params } : {}
     if (agent && !hasOwn(next, 'agent')) next.agent = agent

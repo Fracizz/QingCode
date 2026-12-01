@@ -1,8 +1,9 @@
 import { Play } from 'lucide-react'
-import { AGENT_CAPABILITIES, asyncQuestionAnswerState, asyncQuestionReply, interruptedTurnUserId, parseAsyncQuestionReply, planApproval, t, translateMessage, type ItemView, type ThreadView, type UserInput } from '@qn/codex-client'
-import { useMemo, type RefObject } from 'react'
+import { AGENT_CAPABILITIES, asyncQuestionAnswerState, asyncQuestionReply, interruptedTurnUserId, parseAsyncQuestionReply, planApproval, t, turnErrorPreview, type ItemView, type ThreadView, type UserInput } from '@qn/codex-client'
+import { useId, useMemo, useState, type RefObject } from 'react'
 import { agentLabel } from '../agents'
 import { streamingReplyId, type chatTimeline } from '../chatGroups'
+import { copyWithFeedback } from '../clipboard'
 import { formatTurnError } from '../state'
 import { selectedQueuedSends, useApp } from '../store'
 import type { AgentKind } from '../types'
@@ -108,7 +109,7 @@ export function ChatTranscript({
     )}
     {/* 刚停掉的一轮没留下任何内容时补一条提示；末尾已经是停止提示就不再重复。 */}
     {interrupted && !currentStopKey && <TurnInterrupted current onContinue={actionInMessage ? undefined : continueTurn} disabled={!canContinue} />}
-    {turnError && <TurnErrorCard message={turnError} />}
+    {turnError && <TurnErrorCard message={turnError} retrying={view?.status === 'running'} />}
     {approvals.length > 0 && (
       <div ref={approvalsRef} className="space-y-3">
         {approvals.map((approval) => approval.questions?.length ? (
@@ -145,12 +146,31 @@ function TurnInterrupted({ current, onContinue, disabled, entryKey }: {
   )
 }
 
-function TurnErrorCard({ message }: { message: string }) {
-  const { title, detail } = formatTurnError(message)
+function TurnErrorCard({ message, retrying }: { message: string; retrying: boolean }) {
+  const title = retrying ? t('正在自动重试') : formatTurnError(message).title
+  const [expandedError, setExpandedError] = useState<string>()
+  const contentId = useId()
+  const preview = turnErrorPreview(message)
+  const expanded = expandedError === message
+  const collapsed = preview !== undefined && !expanded
   return (
-    <div className="qn-note qn-note-error qn-turn-error" role="alert">
-      <div className="font-semibold">{title}</div>
-      {detail && <div className="mt-1 text-xs whitespace-pre-wrap">{translateMessage(detail)}</div>}
+    <div className={`qn-note qn-turn-error ${retrying ? 'qn-note-warn' : 'qn-note-error'}`} role={retrying ? 'status' : 'alert'}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="font-semibold">{title}</div>
+        <div className="flex flex-wrap items-center gap-2">
+          {preview !== undefined && (
+            <button type="button" className="qn-note-action" aria-expanded={expanded} aria-controls={contentId}
+              onClick={() => setExpandedError(expanded ? undefined : message)}>
+              {expanded ? t('收起') : t('展开全文')}
+            </button>
+          )}
+          <button type="button" className="qn-note-action" onClick={() => void copyWithFeedback(message)}>{t('复制错误')}</button>
+        </div>
+      </div>
+      <pre id={contentId} aria-label={t('原始错误')}
+        className={`mt-2 whitespace-pre-wrap wrap-anywhere text-xs text-qn-text ${collapsed ? 'line-clamp-4' : 'max-h-40 overflow-auto'}`}>
+        {collapsed ? preview : message}
+      </pre>
     </div>
   )
 }

@@ -133,13 +133,14 @@ export function loadThread(s: ConversationState, thread: LoadableThread): Conver
   if (turns.size || previous?.turns) next.turns = [...turns.values()]
   if (status === 'running') {
     next.activity = reportedActivity === 'pending' || reportedActivity === 'input' ? reportedActivity : 'running'
+    if (activeTurnId && previous?.activeTurnId === activeTurnId && previous.error) next.error = previous.error
   } else {
     next.activity = reportedActivity === 'failed' ? 'failed' : lastTurnOutcome ?? reportedActivity ?? 'idle'
   }
   if (status === 'idle' && lastTurnError) {
     next.status = 'error'
     next.error = lastTurnError
-  } else if (status === 'error') next.error = previous?.error ?? 'Thread error'
+  } else if (status === 'error') next.error = lastTurnError ?? previous?.error ?? 'Thread error'
   const suggestion = previous?.promptSuggestion
   if (next.status === 'idle' && lastTurnId && lastTurnOutcome === 'completed') {
     if (lastTurnSuggestion) next.promptSuggestion = { turnId: lastTurnId, text: lastTurnSuggestion }

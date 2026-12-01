@@ -232,6 +232,7 @@
 
 .qn-usage-stat {
   display: grid;
+  align-content: start;
   gap: 4px;
   min-width: 0;
   padding: 10px 12px;
@@ -240,15 +241,14 @@
 }
 
 .qn-usage-stat dt {
-  overflow: hidden;
   color: var(--color-qn-muted);
   font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .qn-usage-stat dd {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: 4px;
   min-width: 0;
@@ -265,6 +265,25 @@
   color: var(--color-qn-muted);
   font-size: 12px;
 }
+
+.qn-usage-stat-today,
+.qn-usage-stat-today ~ .qn-usage-stat:last-child:nth-child(even) {
+  grid-column: 1 / -1;
+}
+
+.qn-usage-stat-today {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  column-gap: 12px;
+}
+
+.qn-usage-stat-today dt {
+  color: var(--color-qn-text);
+  font-weight: 500;
+}
+
+.qn-usage-stat-today dd:first-of-type { justify-content: flex-end; }
+.qn-usage-stat-today .qn-usage-note { grid-column: 1 / -1; }
 
 .qn-usage-chart {
   display: grid;

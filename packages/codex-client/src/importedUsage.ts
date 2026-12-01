@@ -1,5 +1,6 @@
 import { getLocale, t } from '../../protocol/src/i18n'
 import type { UsageReport } from '../../protocol/src/usageReports'
+import { localUsageDate, type AccountUsage, type AccountUsageMetric } from './accountUsage'
 import { formatTokens } from './contextUsage'
 
 export * from '../../protocol/src/usageReports'
@@ -15,11 +16,9 @@ export function usageReportTime(report: UsageReport): string {
 }
 
 export function importedUsageSummary(report: UsageReport, now = new Date()) {
-  const dayKey = (date: Date) => [date.getFullYear(), date.getMonth() + 1, date.getDate()]
-    .map((part) => String(part).padStart(2, '0')).join('-')
-  const today = dayKey(now)
+  const today = localUsageDate(now)
   const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6)
-  const since = dayKey(start)
+  const since = localUsageDate(start)
   const daily = report.daily.filter(({ date }) => date >= since && date <= today)
     .map(({ date, totalTokens }) => ({ date, tokens: totalTokens }))
   const first = report.daily[0]?.date
@@ -32,6 +31,21 @@ export function importedUsageSummary(report: UsageReport, now = new Date()) {
     cacheCreationTokens: sum.cacheCreationTokens + row.cacheCreationTokens,
   }), { totalTokens: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0 })
   return { daily, first, last, today: daily.find(({ date }) => date === today)?.tokens, totals }
+}
+
+export function todayAccountUsageMetric(usage: AccountUsage | null | undefined, report?: UsageReport, now = new Date()): AccountUsageMetric {
+  const today = localUsageDate(now)
+  const accountTokens = usage?.daily.find(({ date }) => date.slice(0, 10) === today)?.tokens
+  // ccusage 只统计目标机，降级时单独标注范围和来源。
+  const targetTokens = accountTokens === undefined ? report?.daily.find(({ date }) => date === today)?.totalTokens : undefined
+  const source = targetTokens !== undefined && report ? usageReportSource(report) : undefined
+  const tokens = accountTokens ?? targetTokens
+  return {
+    label: source ? t('目标机今日用量') : t('今日用量'),
+    value: tokens === undefined ? '—' : formatTokens(tokens),
+    unit: tokens === undefined ? '' : 'tokens',
+    source,
+  }
 }
 
 export function importedUsageMetrics(summary: ReturnType<typeof importedUsageSummary>) {

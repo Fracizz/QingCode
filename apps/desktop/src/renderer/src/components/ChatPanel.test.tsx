@@ -686,6 +686,7 @@ it('在当前中断消息的操作行继续或编辑，保留输入框草稿', a
     .filter((button) => !button.closest('.qn-vt-composer') &&
       (button.getAttribute('aria-label') === '继续' || button.textContent === '继续'))
   const composerButton = () => host.querySelector<HTMLButtonElement>('.qn-vt-composer button[aria-label="继续"], .qn-vt-composer button[aria-label="发送"]')
+  const copyError = vi.spyOn(clipboard, 'copyText').mockResolvedValue(true)
   try {
     await act(() => root.render(<TooltipProvider><ChatPanel onConnect={() => {}} onAddTarget={() => {}} /></TooltipProvider>))
     expect(continueButtons()).toHaveLength(1)
@@ -726,13 +727,34 @@ it('在当前中断消息的操作行继续或编辑，保留输入框草稿', a
     expect(continueButtons()).toHaveLength(1)
     expect(continueButtons()[0]?.parentElement?.querySelector('[role="status"]')).not.toBeNull()
     expect(stoppedMessage.querySelector('[aria-label="编辑消息"]')).toBeNull()
-    await act(() => setView({ ...view, status: 'running', activity: 'running', activeTurnId: 'next' }))
+    const retryError = '429: {"message":"Rate limit exceeded","request_id":"req-123"}'
+    await act(() => setView({ ...view, status: 'running', activity: 'running', activeTurnId: 'next', error: retryError }))
     expect(continueButtons()).toHaveLength(0)
+    const retry = host.querySelector('[data-chat-attention="turn-error"] [role="status"]')
+    expect(retry?.textContent).toContain('正在自动重试')
+    const rawError = () => retry?.querySelector('[aria-label="原始错误"]')?.textContent
+    const expandError = () => retry?.querySelector<HTMLButtonElement>('button[aria-expanded]')
+    expect(rawError()).toBe(retryError)
+    expect(expandError()).toBeNull()
+    const longError = `429: ${JSON.stringify({ message: 'Rate limit exceeded. '.repeat(20), request_id: 'req-456' })}`
+    await act(() => setView({ ...view, status: 'running', activity: 'running', activeTurnId: 'next', error: longError }))
+    expect(expandError()?.getAttribute('aria-expanded')).toBe('false')
+    expect(rawError()).not.toContain('req-456')
+    const copyButton = [...retry!.querySelectorAll('button')].find((button) => button.textContent === '复制错误')
+    expect(copyButton).toBeDefined()
+    await act(() => copyButton?.click())
+    expect(copyError).toHaveBeenCalledExactlyOnceWith(longError)
+    await act(() => expandError()?.click())
+    expect(expandError()?.getAttribute('aria-expanded')).toBe('true')
+    expect(rawError()).toBe(longError)
+    await act(() => expandError()?.click())
+    expect(rawError()).not.toContain('req-456')
     // 续跑的"继续"消息不占气泡。
     await act(() => setView({ ...view, status: 'idle', activity: 'idle',
       items: [...view.items, { kind: 'user', id: 'resume', text: '继续' }, { kind: 'agent', id: 'reply', text: '接着做完了', streaming: false }],
       turns: [...view.turns!, { id: 'resumed', outcome: 'completed', startedAtMs: null, durationMs: null, itemIds: ['resume', 'reply'] }] }))
     expect(host.querySelector('[data-chat-item="resume"]')).toBeNull()
+    expect(host.querySelector('[data-chat-attention="turn-error"]')).toBeNull()
     expect(host.textContent).toContain('接着做完了')
   } finally {
     await act(() => root.unmount())
@@ -741,6 +763,7 @@ it('在当前中断消息的操作行继续或编辑，保留输入框草稿', a
     transport.dispose()
     useCodex.setState(initial, true)
     useTargets.setState(initialTargets, true)
+    copyError.mockRestore()
     vi.unstubAllGlobals()
   }
 })

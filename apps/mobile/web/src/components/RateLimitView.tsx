@@ -10,12 +10,14 @@ import {
   formatTokens,
   formatReset,
   claudeHasWindows,
+  parseUsageReports,
   remainingQuotaPercent,
   severity,
   severityForPercent,
   tightestPercent,
   recentUsageDays,
   sumUsageTokens,
+  todayAccountUsageMetric,
   windowLabel,
   resetCreditExpiry,
   resetCreditText,
@@ -24,14 +26,17 @@ import {
   type ClaudeRateLimitSnapshot,
   type RateLimitWindow,
   type ResetCredit,
+  type UsageReport,
   getLocale,
   t,
 } from '@qn/codex-client'
 import { ChevronDown } from 'lucide-react'
 import { useEffect, useId, useState } from 'react'
 import { agentLabel, enabledAgents, sessionKey } from '../agents'
+import { getGateway } from '../client'
 import { useApp } from '../store'
 import { cachedQuotaReading, displayedQuota } from '../store/quota'
+import { gatewayAvailable } from '../targetConnection'
 import { Badge, Button, Dialog } from './ui'
 
 type QuotaAgent = 'codex' | 'claude'
@@ -222,6 +227,7 @@ export function RateLimitDetails({ targetId, available, showUsage, label }: {
   const cached = useApp((s) => cachedQuotaReading(s, targetId, 'codex'))
   const session = useApp((s) => s.sessions[sessionKey(targetId, 'codex')])
   const [now, setNow] = useState(() => Date.now())
+  const [reportRevision, setReportRevision] = useState(0)
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 30_000)
@@ -238,6 +244,7 @@ export function RateLimitDetails({ targetId, available, showUsage, label }: {
   const empty = !windows && !reached && !loading && !error
 
   async function refresh() {
+    if (showUsage) setReportRevision((revision) => revision + 1)
     const app = useApp.getState()
     if (!app.sessions[sessionKey(targetId, 'codex')]?.opened && !await app.ensureOpen(targetId, 'codex')) return
     if (useApp.getState().activeId !== app.activeId) return
@@ -276,7 +283,9 @@ export function RateLimitDetails({ targetId, available, showUsage, label }: {
         </div>
       )}
       <ResetCreditsSummary key={targetId} targetId={targetId} available={available} now={now} />
-      {showUsage && <AccountUsageSummary targetId={targetId} available={available} />}
+      {showUsage && (
+        <AccountUsageSummary key={`usage:${targetId}`} targetId={targetId} available={available} now={now} reportRevision={reportRevision} />
+      )}
       <div className="qn-quota-foot">
         {account ? (
           <>
@@ -389,12 +398,18 @@ export function ResetCreditsSummary({ targetId, available, now }: { targetId: st
 const USAGE_DAYS = 7
 
 /** Codex 账号级总用量（官方 account/usage/read）。打开详情时读一次，之后跟随上方刷新按钮。 */
-function AccountUsageSummary({ targetId, available }: { targetId: string; available: boolean }) {
+function AccountUsageSummary({ targetId, available, now, reportRevision }: {
+  targetId: string; available: boolean; now: number; reportRevision: number
+}) {
   const usage = useApp((s) => s.rateLimits[targetId]?.usage)
   const loading = useApp((s) => s.rateLimits[targetId]?.usageLoading === true)
   const error = useApp((s) => s.rateLimits[targetId]?.usageError ?? null)
   const refreshUsage = useApp((s) => s.refreshAccountUsage)
   const opened = useApp((s) => s.sessions[sessionKey(targetId, 'codex')]?.opened === true)
+  const connection = useApp((s) => gatewayAvailable(s) ? s.connections.find((item) => item.id === s.activeId) : undefined)
+  const [reading, setReading] = useState<{ desktopId: string; report?: UsageReport }>()
+  const report = reading && reading.desktopId === connection?.id ? reading.report : undefined
+  const today = todayAccountUsageMetric(usage, report, new Date(now))
   const loaded = usage !== undefined
   const ready = available && opened
 
@@ -403,6 +418,15 @@ function AccountUsageSummary({ targetId, available }: { targetId: string; availa
     if (ready && !loaded) void refreshUsage(targetId)
   }, [ready, loaded, refreshUsage, targetId])
 
+  useEffect(() => {
+    if (!connection) return
+    let active = true
+    void getGateway().rpc<unknown>(connection, 'usageReports.list', { targetId, preferLive: available, agent: 'codex' }).then((value) => {
+      if (active) setReading({ desktopId: connection.id, report: parseUsageReports(value).codex })
+    }, () => {})
+    return () => { active = false }
+  }, [connection, targetId, available, reportRevision])
+
   return (
     <section className="qn-quota-section" aria-label={t('Codex 总用量')}>
       <div className="qn-quota-section-head">
@@ -410,21 +434,26 @@ function AccountUsageSummary({ targetId, available }: { targetId: string; availa
         {loading && <span>{t('刷新中…')}</span>}
       </div>
       {error && <p className="text-xs text-qn-danger">{accountReadErrorText(error)}</p>}
-      {usage ? <div className="qn-surface qn-quota-card"><UsageStats usage={usage} /></div> : !loading && !error && (
+      {(usage || today.source) && (
+        <div className="qn-surface qn-quota-card"><UsageStats usage={usage} today={today} /></div>
+      )}
+      {!usage && !loading && !error && (
         <p className="qn-quota-sub px-1">{ready ? t('暂无用量数据') : t('打开 Codex 后可查看')}</p>
       )}
     </section>
   )
 }
 
-function UsageStats({ usage }: { usage: AccountUsage }) {
+function UsageStats({ usage, today }: {
+  usage: AccountUsage | null | undefined; today: ReturnType<typeof todayAccountUsageMetric>
+}) {
   const days = recentUsageDays(usage, USAGE_DAYS)
   const max = Math.max(1, ...days.map((day) => day.tokens))
   const rows: Array<[string, string]> = []
-  if (usage.lifetimeTokens !== null) rows.push([t('累计'), `${formatTokens(usage.lifetimeTokens)} tokens`])
+  if (usage?.lifetimeTokens != null) rows.push([t('累计'), `${formatTokens(usage.lifetimeTokens)} tokens`])
   if (days.length > 0) rows.push([t('近 {days} 天', { days: days.length }), `${formatTokens(sumUsageTokens(days))} tokens`])
-  if (usage.peakDailyTokens !== null) rows.push([t('单日峰值'), `${formatTokens(usage.peakDailyTokens)} tokens`])
-  if (usage.currentStreakDays !== null) {
+  if (usage?.peakDailyTokens != null) rows.push([t('单日峰值'), `${formatTokens(usage.peakDailyTokens)} tokens`])
+  if (usage?.currentStreakDays != null) {
     rows.push([t('连续使用'), usage.longestStreakDays !== null
       ? t('{days} 天（最长 {longest} 天）', { days: usage.currentStreakDays, longest: usage.longestStreakDays })
       : t('{days} 天', { days: usage.currentStreakDays })])
@@ -432,6 +461,11 @@ function UsageStats({ usage }: { usage: AccountUsage }) {
   return (
     <>
       <dl className="qn-quota-stats">
+        <dt>{today.label}</dt>
+        <dd>
+          {today.unit ? `${today.value} ${today.unit}` : today.value}
+          {today.source && <span className="qn-quota-sub block">{today.source}</span>}
+        </dd>
         {rows.map(([label, value]) => (
           <div key={label} className="contents">
             <dt>{label}</dt>

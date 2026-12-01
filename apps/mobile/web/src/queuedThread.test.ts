@@ -59,7 +59,7 @@ it('在空白会话或历史分支发送指定排队消息，原会话继续运�
     const [blank, branch] = queue()
     const sourceKey = JSON.stringify([conn.id, 'local', 'codex', 't-demo'])
     expect(blank?.attachments).toHaveLength(1)
-    const release = state().beginQueuedEdit(blank!.id)!
+    const release = (await state().beginQueuedEdit(blank!.id))!
     await expect(state().sendQueuedInNewThread(blank!.id, 'start')).resolves.toBe(false)
     release(false)
     await expect(advance(state().sendQueuedInNewThread(blank!.id, 'start'), 55)).resolves.toBe(true)

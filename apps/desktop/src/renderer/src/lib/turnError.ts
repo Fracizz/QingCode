@@ -13,7 +13,7 @@ export interface TurnErrorView {
   hint?: string
   /** HTTP 状态码，未识别时为空 */
   status?: number
-  /** 原始错误串，用于复制与排查；整句是目标服务提示时随界面语言翻译 */
+  /** 用于显示和复制的原始错误串。 */
   raw: string
 }
 
@@ -137,7 +137,7 @@ export function describeTurnError(input: string): TurnErrorView {
   const title = classify(status, picked.type ?? '', picked.code ?? '', detail)
   // 分类与提示基于原始文本，展示时才翻译目标服务发来的中文。
   const shown = translateMessage(detail)
-  const view: TurnErrorView = { title, detail: shown === title ? '' : shown, raw: translateMessage(raw) }
+  const view: TurnErrorView = { title, detail: shown === title ? '' : shown, raw: input }
   if (status !== undefined) view.status = status
   const hint = resetHint(detail)
   if (hint) view.hint = hint

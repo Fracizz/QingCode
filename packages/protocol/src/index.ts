@@ -122,6 +122,7 @@ export type { DirectInfo } from './direct'
 
 export { t, translateMessage, addEnglishMessages, setLocale, getLocale, resolveLocale } from './i18n'
 export type { Locale, LocalePreference, MessageParams } from './i18n'
+export { redact } from './redact'
 
 export type {
   ScheduleCadence, ScheduleChangedEvent, ScheduleFrequency, ScheduleInput, ScheduleMethods,

@@ -64,6 +64,7 @@ export default {
   '等待目标 {id} 就绪超时（{state}）': 'Timed out waiting for target {id} to be ready ({state})',
   '只有 SSH 目标可以开启直连加速': 'Direct acceleration is only available for SSH targets',
   '远端直连监听不可用': 'The remote direct listener is unavailable',
+  'SSH 连接配置已更改，请重新开启直连加速': 'The SSH settings changed. Enable direct acceleration again.',
   '远端未返回有效的直连授权': 'The remote host did not return a valid direct connection grant',
   '指纹确认参数无效': 'Invalid fingerprint confirmation parameters',
   'server.req 参数无效': 'Invalid server.req parameters',

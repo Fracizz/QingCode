@@ -25,6 +25,36 @@ function setup(send: (request: RelayRequest, signal: AbortSignal) => Promise<unk
 }
 
 describe('锁屏排队代发', () => {
+  it('保留新版收回回执直到确认，拒绝上一代会话迟到的提交', async () => {
+    const send = vi.fn(async () => reply('sent', 'completed'))
+    const { relay } = setup(send)
+    const session = relay.sessionFor('phone')
+    expect(relay.put('phone', address, item('first'), false, undefined, session)).toBe(true)
+    await flush()
+    expect(relay.put('phone', address, item('first'), false, undefined, session)).toBe(true)
+    const receipt = relay.takeSession('phone', session)
+    expect(relay.takeSession('phone', session)).toBe(receipt)
+    expect(relay.put('phone', address, item('late'), false, undefined, session)).toBe(false)
+    await expect(receipt).resolves.toEqual({ queues: [{ ...address, sentIds: ['first'] }], nextSession: relay.sessionFor('phone') })
+    relay.acknowledge('phone', session)
+    expect(relay.takeSession('phone', session)).toBeUndefined()
+    expect(send).toHaveBeenCalledOnce()
+  })
+
+  it('目标断开时保留接管的消息，目标就绪后续发', async () => {
+    const send = vi.fn(async () => reply('sent', 'completed'))
+    const { relay } = setup(send)
+    const session = relay.sessionFor('phone')
+    relay.put('phone', address, item('first'), true, 'previous', session)
+    relay.setTargetAvailable(address.targetId, false)
+    relay.onNotification(address.targetId, address.agent, completed('previous'), 3)
+    await flush()
+    expect(send).not.toHaveBeenCalled()
+    relay.setTargetAvailable(address.targetId, true)
+    await flush()
+    expect(send).toHaveBeenCalledOnce()
+  })
+
   it.each(['completed', 'failed', 'interrupted'])('交接前已收到同一轮的 %s 事件时沿用该结果', async (status) => {
     const send = vi.fn(async () => reply('next'))
     const { relay } = setup(send)

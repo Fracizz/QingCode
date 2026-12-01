@@ -88,10 +88,11 @@ const ChatSubagents = memo(function ChatSubagents({ sessionId, threadId, items, 
   return renderInDelivery ? renderInDelivery(launcher) : launcher
 })
 
-export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
+export function ChatPanel({ visible = true, onConnect, onAddTarget, firstRun }: {
   visible?: boolean
   onConnect: (id: string) => void
   onAddTarget: () => void
+  firstRun?: ReactNode
 }) {
   const targets = useTargets((s) => s.targets)
   const currentTargetId = useCodex((s) => s.currentTargetId)
@@ -181,6 +182,7 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
     item.type === 'contextCompaction' && item.status === 'inProgress' && activeItems?.includes(item.id))
   const streamingId = streamingReplyId(view)
   const interrupted = !running && view?.activity === 'interrupted'
+  const turnError = interrupted ? undefined : view?.error
   // 停止后补发的"继续"不显示气泡，续跑内容接在停止提示之后。
   const flowItems = useMemo(() => withoutContinuePrompts(items, view?.turns), [items, view?.turns])
   const flow = useChatTimeline(flowItems, view?.turns, running)
@@ -192,7 +194,7 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
   // 进入当前对话的时刻：刚切换（含草稿建成会话、占位气泡换新 key）时不播新消息入场。
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const chatShownAt = useMemo(() => performance.now(), [chatKey])
-  const showProgress = approvals.length === 0 && !openError
+  const showProgress = approvals.length === 0 && !openError && !(running && turnError)
     && (running ? needsTurnProgress(view, visibleFlow) : backgroundLabel || hasPendingSubmission(items, !!sendingMessage || sendingQueued))
   const currentStopKey = interrupted ? latestStoppedEntryKey(flow, view?.turns) : undefined
   const empty = items.length === 0 && flow.length === 0 && approvals.length === 0 && !running && !showProgress && !interrupted
@@ -252,14 +254,13 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
   const isDraft = !currentThreadId
 
   const skillRpc = opened ? rpc : undefined
-  const turnError = !running && !interrupted ? view?.error : undefined
   const showDeliveryCard = visible && showTurnDelivery && deliveryFits && !!messageChat && !openingThread
   const subagents = messageChat && sessionId ? {
     sessionId, threadId: messageChat.threadId, items: view?.items ?? noItems, rpc: skillRpc ?? null, visible,
   } : null
   const renderDeliveryCard = (launcher?: ReactNode) => messageChat && (
     <TurnDeliveryCard key={chatKey} chat={messageChat} view={view} approvals={approvals}
-      cwd={currentCwd ?? ''} turnError={turnError} onAttention={jumpToAttention} onQuestion={jumpToEntry} subagents={launcher} />
+      cwd={currentCwd ?? ''} turnError={running ? undefined : turnError} onAttention={jumpToAttention} onQuestion={jumpToEntry} subagents={launcher} />
   )
   const commands = useChatCommands({
     draftKey, currentTargetId, currentAgent, currentThreadId, currentCwd, project, sessionId, view, items,
@@ -333,15 +334,9 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
               </div>
             )}
             <MissingThreadNote />
-            {turnError && (
-              <div className="mb-3" data-chat-attention="turn-error" tabIndex={-1}>
-                <TurnErrorNote error={turnError} />
-              </div>
-            )}
-
             {isDraft && empty ? (
               <div className="flex flex-1 flex-col">
-                <WelcomePane onConnect={onConnect} onAddTarget={onAddTarget} />
+                {firstRun ?? <WelcomePane onConnect={onConnect} onAddTarget={onAddTarget} />}
               </div>
             ) : empty && !view?.historyCursor ? (
               <div className="flex flex-1 items-center justify-center">
@@ -366,6 +361,11 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
                   backgroundLabel={running ? undefined : backgroundLabel} />}
                 {!hasNewer && messageChat && chatKey && <ChatApprovals chat={messageChat} chatKey={chatKey} approvals={approvals} view={view}
                   submissions={approvalSubmissions} respondApproval={respondApproval} respondUserInput={respondUserInput} anchored />}
+              </div>
+            )}
+            {turnError && (
+              <div className="mt-4" data-chat-attention="turn-error" tabIndex={-1}>
+                <TurnErrorNote error={turnError} retrying={running} />
               </div>
             )}
           </div>

@@ -54,13 +54,16 @@ export function registerUsageReportMethods(
   }
 
   router.register('usageReports.list', async (params) => {
-    const targetId = params?.targetId
+    const { targetId, agent } = params ?? {}
     requireTarget(await readTargets(userData), targetId)
-    const reports: UsageReports = await readReports(reportFile(userData, targetId))
-    if (params.preferLive !== true || !readCcusage) return reports
+    if (agent !== undefined && !isAgentKind(agent)) throw new RouterError('invalid_params', '未知 Agent')
+    const saved = await readReports(reportFile(userData, targetId))
+    const reports: UsageReports = agent ? {} : saved
+    if (agent && saved[agent]) reports[agent] = saved[agent]
+    if (params?.preferLive !== true || !readCcusage) return reports
     const { agents } = await readAppSettings(userData)
     const preferences = agents[targetId]
-    const enabled = USAGE_REPORT_AGENTS.filter((agent) => preferences?.[agent]?.enabled !== false)
+    const enabled = (agent ? [agent] : USAGE_REPORT_AGENTS).filter((kind) => preferences?.[kind]?.enabled !== false)
     const live = await Promise.all(enabled.map(async (agent) => {
       const report = await liveReport(targetId, agent, preferences?.[agent]?.configDir ?? undefined)
       if (report) reports[agent] = report

@@ -758,7 +758,8 @@ describe('手机网关 HTTPS 集成', () => {
 
     const agents = await requestJson('/rpc', 'POST', { method: 'mobile.agents', params: {} }, token)
     expect(agents.status).toBe(200)
-    expect(agents.json()).toEqual({ ...mobileAgentsFromSettings(APP_SETTINGS), fastHistoryOpen: true, backgroundQueue: true, agentAuthRuntimeIds: true })
+    expect(agents.json()).toEqual({ ...mobileAgentsFromSettings(APP_SETTINGS), fastHistoryOpen: true, backgroundQueue: true,
+      queueSession: expect.stringMatching(/^[0-9a-f-]{36}$/), agentAuthRuntimeIds: true })
     expect(agents.text).not.toContain('claude.exe')
 
     const claudeOpened = await requestJson(
@@ -1258,6 +1259,32 @@ describe('手机网关 HTTPS 集成', () => {
       stream.close()
       handleCodexRequest = undefined
     }
+  })
+
+  it('目标重启会暂停代发，新版收回支持重试和确认，旧会话不能再入队', async () => {
+    const { token } = await deviceStore.add({ name: '代发重连手机', ip: '127.0.0.1', now })
+    const settings = await requestJson('/rpc', 'POST', { method: 'mobile.agents' }, token)
+    const { queueSession: session } = settings.json() as { queueSession: string }
+    expect(session).toMatch(/^[0-9a-f-]{36}$/)
+    const address = { targetId: 'relay-restarting-target', agent: 'pi', threadId: 'queued-restarting-thread' }
+    const put = (id: string) => requestJson('/rpc', 'POST', { method: 'mobile.queue.put', params: {
+      ...address, session, id, running: true, activeTurnId: 'previous', request: { method: 'codex.send', params: {
+        targetId: address.targetId, agent: address.agent,
+        msg: { method: 'turn/start', params: { threadId: address.threadId, input: [] } },
+      } },
+    } }, token)
+    expect((await put('queued')).status).toBe(200)
+    router.emit('target.state', { id: address.targetId, state: 'error' })
+    router.emit('server.evt', { targetId: address.targetId, name: 'server.restarted', payload: {} })
+    router.emit('target.state', { id: address.targetId, state: 'ready' })
+
+    const take = () => requestJson('/rpc', 'POST', { method: 'mobile.queue.take', params: { session } }, token)
+    const result = await take()
+    expect(result.json()).toEqual({ queues: [{ ...address, sentIds: [], error: '上一轮未完成，队列已暂停' }], nextSession: expect.any(String) })
+    expect((await put('late')).status).toBe(409)
+    expect((await take()).json()).toEqual(result.json())
+    expect((await requestJson('/rpc', 'POST', { method: 'mobile.queue.ack', params: { session } }, token)).status).toBe(200)
+    expect((await take()).status).toBe(409)
   })
 
   it('监听端口和证书不变时保留事件流及正在等待的代发队列', async () => {

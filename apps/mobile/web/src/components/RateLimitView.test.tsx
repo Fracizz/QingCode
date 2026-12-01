@@ -38,6 +38,7 @@ afterEach(() => {
   state.quotaReadings = {}
   state.agentSettings = null
   state.sessions = {}
+  vi.useRealTimers()
   vi.clearAllMocks()
 })
 
@@ -193,6 +194,8 @@ describe('手机目标额度展示', () => {
   })
 
   it('对话额度详情展示 Codex 账号总用量', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(2026, 10, 27, 12))
     state.sessions['codex:local'] = { opened: true }
     state.rateLimits.local = {
       snapshot: null, account: null, updatedAt: null, loading: false, error: null,
@@ -203,6 +206,7 @@ describe('手机目标额度展示', () => {
     }
     const html = renderToStaticMarkup(<AgentQuota targetId="local" agent="codex" showUsage />)
     expect(html).toContain('总用量')
+    expect(html).toContain('<dt>今日用量</dt><dd>2万 tokens</dd>')
     expect(html).toContain('1864万 tokens')
     expect(html).toContain('12万 tokens')
     expect(html).toContain('45.2万 tokens')

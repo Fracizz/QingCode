@@ -348,7 +348,8 @@ export function withStatus(s: ConversationState, id: string, value: unknown): Co
       activeTurnId: status === 'running' ? thread.activeTurnId : null,
       pendingApprovals: status === 'running' ? thread.pendingApprovals : [],
     }
-    if (status !== 'error') delete next.error
+    // active 通知仍可在等待重试时到达，实际输出恢复时才清掉重试原因。
+    if (status !== 'error' && (status !== 'running' || thread.status !== 'running')) delete next.error
     return next
   })
 }

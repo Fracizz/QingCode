@@ -69,7 +69,6 @@ const emptyDirectDraft: DirectDraft = { name: '', host: '', port: '' }
 type DirectConfirmation = {
   params: EnableDirectParams
   host: string
-  saved?: { target: SshTarget; credentials: ConnectCredentials }
 }
 
 function directDraftFrom(info: DirectInfo): DirectDraft {
@@ -116,7 +115,7 @@ export function TargetForm({
 }: {
   initial?: SshTarget | DirectTarget
   onClose: () => void
-  onSaved: (target: SshTarget | DirectTarget, credentials: ConnectCredentials) => void
+  onSaved: (target: SshTarget | DirectTarget, credentials: ConnectCredentials, autoDirect?: boolean) => void
 }) {
   const save = useTargets((s) => s.save)
   const test = useTargets((s) => s.test)
@@ -140,14 +139,13 @@ export function TargetForm({
   const [sshDirect, setSshDirect] = useState<SshDirect | undefined>(initial?.kind === 'ssh' ? initial.direct : undefined)
   const [autoDirect, setAutoDirect] = useState(true)
   const [directConfirmation, setDirectConfirmation] = useState<DirectConfirmation | null>(null)
-  // 新建后测试失败时对话框保留：记下 id，再次保存是更新而不是又建一条。
-  const [sshSavedId, setSshSavedId] = useState(initial?.kind === 'ssh' ? initial.id : undefined)
   const [directSavedId, setDirectSavedId] = useState(initial?.kind === 'direct' ? initial.id : undefined)
   const [busy, setBusy] = useState<'test' | 'save' | 'enable' | 'disable' | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [passed, setPassed] = useState<string | null>(null)
   const alive = useRef(true)
   const lastCode = useRef<string | null>(null)
+  const hostInput = useRef<HTMLInputElement>(null)
   const sshId = initial?.kind === 'ssh' ? initial.id : undefined
   const patch = (part: Partial<Draft>) => {
     setDraft((value) => ({ ...value, ...part }))
@@ -190,7 +188,7 @@ export function TargetForm({
       auth = { kind: 'agent' }
     }
     return {
-      ...(sshSavedId ? { id: sshSavedId } : {}),
+      ...(sshId ? { id: sshId } : {}),
       name: draft.name.trim() || `${draft.username.trim() || 'root'}@${host}`,
       host,
       port,
@@ -294,32 +292,22 @@ export function TargetForm({
     })
   }
 
-  const finishSave = (target: SshTarget | DirectTarget, credentials: ConnectCredentials) => {
+  const finishSave = (target: SshTarget | DirectTarget, credentials: ConnectCredentials, configureDirect = false) => {
     if (!alive.current) return
-    onSaved(target, credentials)
+    onSaved(target, credentials, configureDirect)
     onClose()
   }
 
-  const runEnableDirect = async ({ params, saved }: DirectConfirmation) => {
+  const runEnableDirect = async ({ params }: DirectConfirmation) => {
     setDirectConfirmation(null)
     setBusy('enable')
-    let target: SshTarget
     try {
-      target = await enableDirect(params)
+      setSshDirect((await enableDirect(params)).direct)
     } catch (err) {
-      const reason = translateMessage(friendlyError(err, t('开启直连加速失败')))
-      if (saved && alive.current) {
-        useTargets.setState({ notice: t('直连加速配置失败，正在通过 SSH 连接。{reason}', { reason }) })
-        finishSave(saved.target, saved.credentials)
-      } else {
-        setError(reason)
-      }
-      return
+      setError(friendlyError(err, t('开启直连加速失败')))
     } finally {
       setBusy(null)
     }
-    setSshDirect(target.direct)
-    if (saved) finishSave(target, saved.credentials)
   }
 
   const runDisableDirect = async () => {
@@ -357,30 +345,24 @@ export function TargetForm({
     if (!input) return
     const credentials = typedCredentials()
     setBusy('save')
-    let target: SshTarget | DirectTarget
+    let saved: SshTarget | DirectTarget | undefined
+    let testing = !initial
     try {
-      target = await save(input)
-      setSshSavedId(target.id)
-    } catch (err) {
-      setError(friendlyError(err, t('保存连接失败')))
-      setBusy(null)
-      return
-    }
-    try {
-      await test({ ...input, id: target.id }, credentials)
+      // 新建先验证凭据与指纹，失败或取消时不留下不可用的主机。
+      if (testing) await test(input, credentials)
       if (!alive.current) return
-      if (!initial && autoDirect && target.kind === 'ssh' && !target.direct) {
-        const { remember: _remember, ...auth } = credentials
-        setDirectConfirmation({
-          host: target.host,
-          params: { id: target.id, reuseListener: true, ...auth },
-          saved: { target, credentials },
-        })
-      } else {
-        finishSave(target, credentials)
+      testing = false
+      saved = await save(input)
+      if (initial && alive.current) {
+        testing = true
+        await test({ ...input, id: saved.id }, credentials)
       }
+      finishSave(saved, credentials, !initial && autoDirect && saved.kind === 'ssh' && !saved.direct)
     } catch (err) {
-      setError(t('配置已保存，但连接测试失败：{reason}', { reason: translateMessage(friendlyError(err, t('未知错误'))) }))
+      const reason = friendlyError(err, testing ? t('连接测试失败') : t('保存连接失败'))
+      setError(testing && saved
+        ? t('配置已保存，但连接测试失败：{reason}', { reason: translateMessage(reason) })
+        : reason)
     } finally {
       setBusy(null)
     }
@@ -421,7 +403,7 @@ export function TargetForm({
     : (directMode ? t('添加直连目标') : t('添加 SSH 连接'))
 
   if (directConfirmation) {
-    const { host, params, saved } = directConfirmation
+    const { host, params } = directConfirmation
     return (
       <Modal
         title={t('确认开启直连加速')}
@@ -429,11 +411,8 @@ export function TargetForm({
         onClose={() => setDirectConfirmation(null)}
         footer={
           <div className="flex justify-end gap-2">
-            <button className="qn-button-subtle" type="button" autoFocus onClick={() => {
-              setDirectConfirmation(null)
-              if (saved) finishSave(saved.target, saved.credentials)
-            }}>
-              {saved ? t('仅使用 SSH') : t('取消')}
+            <button className="qn-button-subtle" type="button" autoFocus onClick={() => setDirectConfirmation(null)}>
+              {t('取消')}
             </button>
             <button className="qn-button" type="button" onClick={() => void runEnableDirect(directConfirmation)}>
               {t('确认并开启')}
@@ -442,11 +421,9 @@ export function TargetForm({
         }
       >
         <p className="text-ui leading-5 text-qn-muted">
-          {saved
-            ? t('将优先使用远端已有的直连监听。首次创建监听时使用 47390 端口，仅接受本机和私网来源。')
-            : params.allowPublic
-              ? t('远端监听端口为 {port}，允许公网来源。', { port: params.listen ?? '' })
-              : t('远端监听端口为 {port}，仅接受本机和私网来源。', { port: params.listen ?? '' })}
+          {params.allowPublic
+            ? t('远端监听端口为 {port}，允许公网来源。', { port: params.listen ?? '' })
+            : t('远端监听端口为 {port}，仅接受本机和私网来源。', { port: params.listen ?? '' })}
         </p>
       </Modal>
     )
@@ -456,6 +433,10 @@ export function TargetForm({
     <Modal
       title={modalTitle}
       onClose={onClose}
+      onOpenAutoFocus={!initial && !directMode ? (event) => {
+        event.preventDefault()
+        hostInput.current?.focus()
+      } : undefined}
       footer={
         <div className="flex justify-end gap-2">
           {!directMode && (
@@ -468,8 +449,9 @@ export function TargetForm({
             {t('取消')}
           </button>
           <button className="qn-button" type="submit" form="target-form" disabled={busy !== null}>
-            {busy === 'enable' && !initial ? t('正在开启直连加速…')
-              : busy === 'save' ? (directMode ? t('保存中…') : t('保存并测试中…')) : t('保存')}
+            {busy === 'save'
+              ? (directMode ? t('保存中…') : t('保存并测试中…'))
+              : initial ? t('保存') : t('保存并连接')}
           </button>
         </div>
       }
@@ -532,7 +514,7 @@ export function TargetForm({
           <input className="qn-input" placeholder={t('名称')} value={draft.name}
             onChange={(e) => patch({ name: e.target.value })} />
           <div className="flex gap-2">
-            <input className="qn-input min-w-0 flex-1" placeholder={t('主机')} value={draft.host}
+            <input ref={hostInput} className="qn-input min-w-0 flex-1" placeholder={t('主机')} value={draft.host}
               onChange={(e) => patch({ host: e.target.value })} />
             <input className="qn-input w-20" placeholder={t('端口')} inputMode="numeric" value={draft.port}
               onChange={(e) => patch({ port: e.target.value })} />
@@ -572,9 +554,14 @@ export function TargetForm({
             </>
           )}
           {!initial && (
-            <Checkbox checked={autoDirect} onChange={setAutoDirect} disabled={busy !== null}>
-              {t('开启直连加速')}
-            </Checkbox>
+            <div className="space-y-1 rounded-lg bg-qn-inset px-3 py-2.5">
+              <Checkbox checked={autoDirect} onChange={setAutoDirect} disabled={busy !== null}>
+                {t('开启直连加速')}
+              </Checkbox>
+              <p className="text-ui-sm leading-5 text-qn-muted">
+                {t('SSH 连通后配置 TLS 直连。新监听使用 47390 端口，仅接受本机和私网来源。直连不可用时自动改用 SSH。')}
+              </p>
+            </div>
           )}
           {initial?.kind === 'ssh' && (
             <div className="mt-3 space-y-2 rounded-lg bg-qn-inset px-3 py-2.5">

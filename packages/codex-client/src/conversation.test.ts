@@ -322,6 +322,30 @@ describe('跨端会话状态', () => {
     expect(threadOf(next).error).toBeUndefined()
   })
 
+  it('保留限流重试原文直到恢复输出，忽略已结束轮次迟到的重试', () => {
+    const started = { id: 'a', status: 'inProgress', items: [] }
+    const status = { type: 'active', activeFlags: [] }
+    const retry = note('error', {
+      threadId: 't1', turnId: 'a', willRetry: true,
+      error: { message: 'Reconnecting... 2/5', additionalDetails: '429 Too Many Requests\nretry after 458s\napi_key=synthetic-marker' },
+    })
+    const raw = 'Reconnecting... 2/5\n429 Too Many Requests\nretry after 458s\napi_key=[redacted]'
+    const state = reduce(emptyState(), [
+      note('turn/started', { threadId: 't1', turn: started }), retry,
+      note('thread/status/changed', { threadId: 't1', status }),
+    ])
+    expect(threadOf(state)).toMatchObject({ status: 'running', activeTurnId: 'a', error: raw })
+    const reloaded = loadThread(state, { id: 't1', status, turns: [started] } as unknown as LoadableThread)
+    expect(threadOf(reloaded).error).toBe(raw)
+    const resumed = applyNotification(reloaded, note('item/agentMessage/delta', {
+      threadId: 't1', turnId: 'a', itemId: 'reply', delta: '已恢复',
+    }))
+    expect(threadOf(resumed).error).toBeUndefined()
+    const finish = note('turn/completed', { threadId: 't1', turn: { ...started, status: 'failed' } })
+    const failed = reduce(reloaded, [finish, retry])
+    expect(threadOf(failed)).toMatchObject({ status: 'error', activeTurnId: null, error: raw })
+  })
+
   it('旧轮次迟到的条目和中断结果保留当前轮的运行状态', () => {
     const started = reduce(emptyState(), [
       note('turn/started', { threadId: 't1', turn: { id: 'old', status: 'inProgress', items: [] } }),

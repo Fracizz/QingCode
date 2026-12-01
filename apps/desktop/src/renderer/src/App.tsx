@@ -12,6 +12,7 @@ import { SshConnectionNotice } from './components/SshConnectionNotice'
 import { TooltipProvider, tooltipDelay } from './components/primitives'
 import { SharedTooltip } from './components/SharedTooltip'
 import { CreateProjectDialog } from './components/shell/CreateProjectDialog'
+import { FirstRunPane } from './components/shell/FirstRunPane'
 import { Sidebar } from './components/shell/Sidebar'
 import { TitleBar } from './components/shell/TitleBar'
 import { TargetForm } from './components/TargetForm'
@@ -42,6 +43,15 @@ import { useUi } from './store/ui'
 const ScheduleCenter = lazy(() => import('./features/schedule/ScheduleCenter').then(({ ScheduleCenter }) => ({ default: ScheduleCenter })))
 const SettingsPage = lazy(() => import('./features/settings/SettingsPage').then(({ SettingsPage }) => ({ default: SettingsPage })))
 const SideChat = lazy(() => import('./components/SideChat').then(({ SideChat }) => ({ default: SideChat })))
+const FIRST_RUN_KEY = 'qn-first-run-complete'
+
+function readFirstRunComplete(): boolean {
+  try {
+    return localStorage.getItem(FIRST_RUN_KEY) === '1'
+  } catch {
+    return false
+  }
+}
 
 function WorkspaceSideChat({ visible, onConnect }: { visible: boolean; onConnect: (id: string) => void }) {
   const open = useCodex((state) => currentSideChat(state)?.open === true)
@@ -68,6 +78,7 @@ export default function App() {
   }, [entered])
 
   const targets = useTargets((s) => s.targets)
+  const targetsLoaded = useTargets((s) => s.loaded)
   const states = useTargets((s) => s.states)
   const selectedId = useTargets((s) => s.selectedId)
   const prompts = useTargets((s) => s.prompts)
@@ -91,6 +102,11 @@ export default function App() {
   const [projectHostId, setProjectHostId] = useState<string | null>(null)
   const projectHost = targets.find(({ id }) => id === projectHostId)
   const projectConnection = projectHost ? states[projectHost.id] : undefined
+  const localProjects = useProjects((s) => s.byTarget[LOCAL_TARGET.id])
+  const [firstRunComplete, setFirstRunComplete] = useState(readFirstRunComplete)
+  const showFirstRun = !firstRunComplete && targetsLoaded && selectedId === LOCAL_TARGET.id
+    && targets.every(({ kind }) => kind === 'local') && localProjects && !localProjects.loading
+    && !localProjects.error && localProjects.projects.length === 0
   // 选好目录后先询问是否信任，再保存项目。
   const [pendingProject, setPendingProject] = useState<{
     targetId: string
@@ -99,12 +115,18 @@ export default function App() {
     fromCreateDialog: boolean
   } | null>(null)
 
-  const [targetForm, setTargetForm] = useState<{ open: boolean; editing: SshTarget | DirectTarget | null; forProject?: boolean }>({
+  const [targetForm, setTargetForm] = useState<{
+    open: boolean
+    editing: SshTarget | DirectTarget | null
+    forProject?: boolean
+    browseAfterSave?: boolean
+  }>({
     open: false,
     editing: null,
   })
   const [credentialTarget, setCredentialTarget] = useState<SshTarget | null>(null)
   const [rememberPrefs, setRememberPrefs] = useState<Record<string, boolean>>({})
+  const pendingDirect = useRef(new Set<string>())
   const [quickOpen, setQuickOpen] = useState(false)
   const view = useDock((s) => s.view)
   const terminalExpanded = useTerminalDockExpanded()
@@ -230,7 +252,7 @@ export default function App() {
         setCredentialTarget(target)
         return
       }
-      void connect(id).then(() => {
+      void connectAndRefresh(id).then(() => {
         const info = useTargets.getState().states[id]
         // i18n-ignore: 匹配 backend 发来的原始错误文本，两种语言下都是中文
         if (info?.state === 'error' && /auth|认证|密码|password|口令|passphrase/i.test(info.detail ?? '')) {
@@ -239,14 +261,32 @@ export default function App() {
       })
       return
     }
-    void connect(id)
+    void connectAndRefresh(id)
   }
 
-  /** 带"记住"连接成功后刷新目标列表，让"已保存密码"状态立即生效。 */
-  const connectAndRefresh = (id: string, credentials: ConnectCredentials) =>
-    connect(id, credentials).then(() => {
-      if (credentials.remember) void load()
+  const connectAndRefresh = async (id: string, credentials?: ConnectCredentials) => {
+    await (credentials ? connect(id, credentials) : connect(id))
+    if (credentials?.remember) void load()
+    const { states, targets, enableDirect } = useTargets.getState()
+    if (states[id]?.state !== 'ready' || !pendingDirect.current.delete(id)) return
+    const target = targets.find((item) => item.id === id)
+    if (target?.kind !== 'ssh' || target.direct) return
+    // 当前 SSH 链路已经可用，后台配置直连供后续重连使用。
+    const { password, passphrase } = credentials ?? {}
+    void enableDirect({ id, reuseListener: true, password, passphrase }).catch((err: unknown) => {
+      const reason = friendlyError(err, t('开启直连加速失败'))
+      useTargets.setState({ notice: t('直连加速配置失败，仍可通过 SSH 使用。{reason}', { reason }) })
     })
+  }
+
+  const finishFirstRun = () => {
+    setFirstRunComplete(true)
+    try {
+      localStorage.setItem(FIRST_RUN_KEY, '1')
+    } catch {
+      // 存储不可用时，本次运行仍可跳过引导。
+    }
+  }
 
   const selectTarget = (id: string) => {
     selectedTargetDuringStartup.current = true
@@ -258,10 +298,13 @@ export default function App() {
     requestConnect(id)
   }
 
-  const onSaved = (target: SshTarget | DirectTarget, credentials: ConnectCredentials) => {
+  const onSaved = (target: SshTarget | DirectTarget, credentials: ConnectCredentials, autoDirect?: boolean) => {
     setRememberPrefs((prefs) => ({ ...prefs, [target.id]: credentials.remember === true }))
+    if (!targetForm.editing) finishFirstRun()
+    if (autoDirect) pendingDirect.current.add(target.id)
     if (!targetForm.forProject) selectTarget(target.id)
     else if (!targetForm.editing) setProjectDraft((draft) => draft && { targetId: target.id, path: '' })
+    if (targetForm.browseAfterSave) setProjectHostId(target.id)
     // 走到这里说明试连已通过（密码来自输入或已保存），直接连接即可。
     void (async () => {
       // 改过配置的活动连接要先断开，否则 backend 认为已就绪而沿用旧配置。
@@ -272,6 +315,7 @@ export default function App() {
   }
 
   const openAddTarget = () => setTargetForm({ open: true, editing: null })
+  const openWelcomeTarget = () => setTargetForm({ open: true, editing: null, browseAfterSave: true })
   const targetActions = {
     onAdd: openAddTarget,
     onEdit: (target: SshTarget | DirectTarget) => setTargetForm({ open: true, editing: target }),
@@ -281,7 +325,7 @@ export default function App() {
     onForgetSecret: (id: string) => void forgetSecret(id),
   }
   const hostKeyPrompt = prompts[0]
-  const browsingProject = projectDraft && projectHost && !credentialTarget && !hostKeyPrompt
+  const browsingProject = projectHost && !credentialTarget && !hostKeyPrompt
   const choosingProjectFolder = browsingProject && projectConnection?.state === 'ready'
 
   const closeProjectBrowser = () => {
@@ -300,6 +344,7 @@ export default function App() {
     const saved = await useProjects.getState().add(targetId, path, trusted, name)
     if (fromCreateDialog) setSavingProject(false)
     if (saved) {
+      finishFirstRun()
       if (targetId !== useTargets.getState().selectedId) selectTarget(targetId)
       if (fromCreateDialog) {
         createdProject.current = saved
@@ -362,7 +407,21 @@ export default function App() {
         <div className="qn-vt-main flex min-h-0 min-w-0 flex-1 flex-col justify-end">
           <SshConnectionNotice onOpenConnections={() => openSettings('connections')} />
           <div className={chatVisible ? 'qn-vt-content relative flex min-h-0 min-w-0 flex-1' : 'hidden'}>
-            <ChatPanel visible={chatVisible && !settingsOpen} onConnect={requestConnect} onAddTarget={openAddTarget} />
+            <ChatPanel
+              visible={chatVisible && !settingsOpen}
+              onConnect={requestConnect}
+              onAddTarget={openWelcomeTarget}
+              firstRun={showFirstRun ? (
+                <FirstRunPane
+                  onLocal={() => {
+                    setProjectHostId(LOCAL_TARGET.id)
+                    requestConnect(LOCAL_TARGET.id)
+                  }}
+                  onRemote={openWelcomeTarget}
+                  onDismiss={finishFirstRun}
+                />
+              ) : undefined}
+            />
             <WorkspaceSideChat visible={chatVisible && !settingsOpen} onConnect={requestConnect} />
           </div>
           {view === 'schedules' && (
@@ -443,7 +502,7 @@ export default function App() {
           target={credentialTarget}
           initialRemember={rememberPrefs[credentialTarget.id] ?? true}
           onClose={() => {
-            if (projectHostId === credentialTarget.id) setProjectHostId(null)
+            if (projectHostId === credentialTarget.id) closeProjectBrowser()
             setCredentialTarget(null)
           }}
           onSubmit={(credentials) => {
@@ -466,9 +525,9 @@ export default function App() {
           title={t('选择项目目录')}
           description={t('连接到 {name}', { name: targetDisplayName(projectHost) })}
           onClose={closeProjectBrowser}
-          onCloseAutoFocus={(event) => {
+          onCloseAutoFocus={projectDraft ? (event) => {
             if (useTargets.getState().states[projectHost.id]?.state !== 'ready') restoreProjectFolderFocus(event)
-          }}
+          } : undefined}
         >
           {projectConnection && isTargetBusy(projectConnection.state) ? (
             <Spinner label={t('正在连接…')} />
@@ -485,10 +544,11 @@ export default function App() {
           key={projectHost.id}
           targetId={projectHost.id}
           onClose={closeProjectBrowser}
-          onCloseAutoFocus={restoreProjectFolderFocus}
+          onCloseAutoFocus={projectDraft ? restoreProjectFolderFocus : undefined}
           onConfirm={(path) => {
-            setProjectDraft((draft) => draft && { ...draft, path })
             closeProjectBrowser()
+            if (projectDraft) setProjectDraft((draft) => draft && { ...draft, path })
+            else void confirmProject(projectHost.id, path, false)
           }}
         />
       )}

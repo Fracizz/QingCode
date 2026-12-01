@@ -208,6 +208,7 @@ export type AgentSession = {
   transport: MobileCodexTransport
   resumedCodexThreads: Set<string>
   loadedThreads: Set<string>
+  queueHistoryPending: Set<string>
   state: ConversationState
   opened: boolean
   linkInterrupted?: boolean
@@ -1022,6 +1023,7 @@ export const useApp = create<AppState>((set, get, api) => {
       transport,
       resumedCodexThreads: new Set(),
       loadedThreads: new Set(),
+      queueHistoryPending: new Set(),
       state: emptyState(),
       opened: false,
       opening: false,
@@ -1281,6 +1283,7 @@ export const useApp = create<AppState>((set, get, api) => {
     patchSession,
     withSession: (targetId, agent, nav) => agentSessions.withSession(targetId, agent, nav),
     reloadConversation: (session, threadId, isCurrent) => agentSessions.reloadConversation(session, threadId, isCurrent),
+    retryQueueHistory: (conn, session, threadId) => agentSessions.retryQueueHistory(conn, session, threadId),
     flushDeltas: (key) => deltaBuffers.get(key)?.flush(key),
     turnCompleted: (session, turnId) => completedTurns.get(session.transport)?.has(turnId) === true,
     isArchived,
@@ -1352,6 +1355,7 @@ export const useApp = create<AppState>((set, get, api) => {
     scheduleSteerCheck: sendQueue.scheduleSteerCheck,
     pendingQueueAddresses: sendQueue.pendingQueueAddresses,
     pauseQueue: sendQueue.pauseQueue,
+    resumeQueue: sendQueue.resumeQueue,
   })
 
   const desktopConnection = createDesktopConnection({
@@ -1382,10 +1386,11 @@ export const useApp = create<AppState>((set, get, api) => {
     pauseQueues: sendQueue.pauseQueues,
     discardDesktopQueue: sendQueue.discardDesktopQueue,
     handOffQueues: sendQueue.handOffQueues,
+    resumeQueue: sendQueue.resumeQueue,
     flushDrafts,
     takeBackQueues: sendQueue.takeBackQueues,
+    hasVersionedQueue: sendQueue.hasVersionedQueue,
     pendingQueueAddresses: sendQueue.pendingQueueAddresses,
-    flushQueue: sendQueue.flushQueue,
     detachQuota: (key) => quota.policy.detach(key),
     restoreQuotaReadings: quota.restoreReadings,
     removeQuotaReadings: quota.removeReadings,
@@ -2136,8 +2141,6 @@ export const useApp = create<AppState>((set, get, api) => {
         if (result?.thread?.id !== id) throw new Error(t('电脑返回的对话与所选对话不一致，请重试'))
         const current = get().sessions[key]
         if (current?.transport !== session.transport || current.restartEpoch !== session.restartEpoch) return false
-        if (get().eventsConnected && streamEpoch === desktopConnection.eventStreamEpoch && current.opened &&
-            !current.linkInterrupted && !agentSessions.isRecovering(key)) session.loadedThreads.add(id)
         if (picked === 'codex') {
           if (result.resumed) session.resumedCodexThreads.add(id)
           else session.resumedCodexThreads.delete(id)
@@ -2146,6 +2149,11 @@ export const useApp = create<AppState>((set, get, api) => {
         patchSession(session.key, (value) => ({
           ...value, state: loadRecentThreadHistory(value.state, thread, earlier, before),
         }), session)
+        if (get().eventsConnected && streamEpoch === desktopConnection.eventStreamEpoch && current.opened &&
+            !current.linkInterrupted && !agentSessions.isRecovering(key)) {
+          session.loadedThreads.add(id)
+          session.queueHistoryPending.delete(id)
+        }
         reconcilePlanExit(openingThread)
         sendQueue.scheduleSteerCheck(openingThread)
         showConversation()
@@ -2235,11 +2243,15 @@ export const useApp = create<AppState>((set, get, api) => {
       archiveFlights.add(key)
       try {
         // 所有 Agent 都在目标机上归档（Claude/pi 由 server 记录），电脑端同步隐藏。
-        const session = await conversationSession(targetId, thread.agent, epoch)
-        await archiveThread(session.rpc, thread.id)
-        session.resumedCodexThreads.delete(thread.id)
-        session.loadedThreads.delete(thread.id)
-        if (stillPaired()) recordArchive(conn.id, targetId, thread)
+        const archived = await sendQueue.withLocalQueue({ desktopId: conn.id, targetId, agent: thread.agent, threadId: thread.id }, async () => {
+          const session = await conversationSession(targetId, thread.agent, epoch)
+          await archiveThread(session.rpc, thread.id)
+          session.resumedCodexThreads.delete(thread.id)
+          session.loadedThreads.delete(thread.id)
+          if (stillPaired()) recordArchive(conn.id, targetId, thread)
+          return true
+        }, false)
+        if (!archived) throw new Error(t('无法恢复队列'))
       } finally {
         archiveFlights.delete(key)
       }
@@ -2364,7 +2376,9 @@ export const useApp = create<AppState>((set, get, api) => {
           !view || state.compactingThreads[threadKey] ||
           (mode !== 'inherit' && !sessionAccessOptions(agent).some((option) => option.mode === mode))) return
       const preferenceKey = accessPreferenceKey(address, connection.fp)
-      saveAccessPrefs(selectAccess(state.threadAccessModes, preferenceKey, mode, latestPlanExit(view.items)))
+      void sendQueue.withLocalQueue(address, () => {
+        saveAccessPrefs(selectAccess(get().threadAccessModes, preferenceKey, mode, latestPlanExit(view.items)))
+      }, undefined)
     },
 
     refreshBackgroundTasks: async () => {
@@ -2590,7 +2604,7 @@ export const useApp = create<AppState>((set, get, api) => {
                 await get().attachOpened(id)
                 if (epoch !== desktopConnection.desktopEpoch) return
                 for (const address of sendQueue.pendingQueueAddresses(desktopId)) {
-                  if (address.targetId === id) void sendQueue.flushQueue(address)
+                  if (address.targetId === id) sendQueue.resumeQueue(address)
                 }
               }
               if (get().selectedTargetId === id && get().selectedProjectId) void get().refreshThreads()
