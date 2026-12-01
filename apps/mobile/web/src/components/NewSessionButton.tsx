@@ -88,9 +88,7 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
   const targetState = useApp((s) => s.targetStates[targetId]?.state)
   const targetError = useApp((s) => s.targetErrors[targetId])
   const requestConnect = useApp((s) => s.requestConnect)
-  const defaultPiProvider = useApp((s) => piModelProvider(s.models[sessionKey(targetId, 'pi')]?.models.find((model) => model.isDefault)?.model))
-  const [piCheck, setPiCheck] = useState<{ provider: string; revision: number }>()
-  const provider = piCheck?.provider ?? defaultPiProvider
+  const piProvider = useApp((s) => piModelProvider(s.models[sessionKey(targetId, 'pi')]?.models.find((model) => model.isDefault)?.model))
   const [creating, setCreating] = useState(false)
   const [pendingPreset, setPendingPreset] = useState<AgentPreset>()
   const [error, setError] = useState<string>()
@@ -150,16 +148,16 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
       <div className="qn-list-group">
         {agents.map((agent) => {
           const reason = sessions[sessionKey(targetId, agent)]?.openError
+          const provider = agent === 'pi' ? piProvider : undefined
           return (
             <button key={agent} type="button" className="qn-row qn-list-row w-full text-left"
               disabled={!connected || connecting || needsTarget || creating} onClick={() => void create(agent)}>
               <span className="qn-row-copy">
                 <span className="qn-list-primary">{agentLabel(agent)} {agent === preferred && <span className="text-xs text-qn-muted">{t('默认')}</span>}</span>
                 {reason && <span className="qn-subtitle block">{translateMessage(reason)}</span>}
-                {connected && targetState === 'ready' && (
-                  <AgentAuthLine key={agent === 'pi' ? piCheck?.revision : undefined}
-                    targetId={targetId} agent={agent} provider={agent === 'pi' ? provider : undefined} />
-                )}
+                {connected && targetState === 'ready' && (agent === 'pi' && !provider
+                  ? <span className="qn-subtitle block">{agentAuthStatusLabel('unknown')}</span>
+                  : <AgentAuthLine targetId={targetId} agent={agent} provider={provider} />)}
                 {agent === 'pi' && !reason && <span className="qn-subtitle block">{t('工具直接执行')}</span>}
               </span>
               <ChevronRight size={16} className="shrink-0 text-qn-dim" aria-hidden />
@@ -167,20 +165,6 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
           )
         })}
       </div>
-      {connected && targetState === 'ready' && agents.includes('pi') && !defaultPiProvider && (
-        <form className="mt-2 flex items-center gap-2" onSubmit={(event) => {
-          event.preventDefault()
-          const value = new FormData(event.currentTarget).get('provider')
-          if (typeof value === 'string' && value.trim()) {
-            setPiCheck((previous) => ({ provider: value.trim(), revision: (previous?.revision ?? 0) + 1 }))
-          }
-        }}>
-          <input name="provider" aria-label={t('pi 提供方 ID')} placeholder={t('pi 提供方 ID')}
-            maxLength={128} autoCapitalize="none" autoCorrect="off" spellCheck={false}
-            required className="qn-input min-w-0 flex-1" />
-          <Button type="submit" variant="ghost" className="shrink-0">{t('检测认证')}</Button>
-        </form>
-      )}
       {presets.length > 0 && <div className="mt-3">
         <h3 className="mb-1 text-sm text-qn-muted">{t('对话预设')}</h3>
         <div className="qn-list-group">

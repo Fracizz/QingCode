@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
+import { toModelOptions } from '@qn/codex-client'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { useApp, type AppState } from '../store'
 import { NewSessionButton } from './NewSessionButton'
 
-it('新对话选择器查询认证，pi 按输入的提供方重试，查询期间不创建对话', async () => {
+it('新对话选择器只用默认模型的提供方检测 pi 认证，无需手动输入', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const prototype = HTMLDialogElement.prototype
   const methods = {
@@ -39,14 +40,16 @@ it('新对话选择器查询认证，pi 按输入的提供方重试，查询期�
     const dialog = document.querySelector('dialog')!
     expect(dialog.textContent).toContain('已登录')
     expect(dialog.textContent).toContain('已配置 API key')
-    expect(dialog.textContent).toContain('指定 pi 提供方后可检测认证')
-    const form = dialog.querySelector('form')!
-    form.querySelector('input')!.value = 'openai-codex'
-    const submit = () => act(() => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
-    await submit()
+    expect(dialog.textContent).toContain('无法确认认证状态')
+    expect(dialog.textContent).toContain('工具直接执行')
+    expect(dialog.querySelector('form')).toBeNull()
+    expect(checkAgentAuth.mock.calls.some(([, agent]) => agent === 'pi')).toBe(false)
+
+    await act(() => useApp.setState({ models: {
+      'pi:local': { models: toModelOptions([{ model: 'openai-codex/gpt-5', isDefault: true }], 'pi'), loading: false, error: null },
+    } }))
     expect(dialog.textContent).toContain('openai-codex · 已配置认证')
-    await submit()
-    expect(checkAgentAuth.mock.calls.filter((call) => call[2] === 'openai-codex')).toHaveLength(2)
+    expect(checkAgentAuth.mock.calls.filter(([, agent]) => agent === 'pi')).toEqual([['local', 'pi', 'openai-codex']])
     expect(newThread).not.toHaveBeenCalled()
   } finally {
     await act(() => root.unmount())
