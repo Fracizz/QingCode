@@ -439,7 +439,7 @@ it('没有摘要时只显示进行中的思考提示，收到摘要后可以展�
   }
 })
 
-it('处理提示用呼吸星芒，等待时静止，命令组用闪烁的终端图标，停止后显示用时', async () => {
+it('处理提示用星群，等待时静止，命令组用闪烁的终端图标，停止后显示用时', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.createElement('div')
   const root = createRoot(host)

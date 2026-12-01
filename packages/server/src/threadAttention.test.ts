@@ -102,6 +102,32 @@ it('异步提问按 Agent 与会话匹配，回显后重复 turn/completed 不�
   expect(open().list()).toEqual([])
 })
 
+it('改发普通消息会跳过此前未答的题，重复的 turn/completed 不清掉之后的新题', () => {
+  const service = open()
+  const plain = { type: 'userMessage', id: 'u1', content: [{ type: 'text', text: '不能直接一步到位吗' }] }
+  service.observe('codex', liveItem('t', pendingQuestion('skipped')))
+  service.observe('codex', liveItem('t', plain))
+  expect(service.list()).toEqual([])
+  service.observe('codex', liveItem('t', pendingQuestion('later')))
+  service.observe('codex', { method: 'turn/completed', params: { threadId: 't', turn: { id: 'round', items: [plain, pendingQuestion('later')], status: 'completed' } } })
+  expect(open().list()).toMatchObject([{ threadId: 't', questions: 1 }])
+  service.observe('codex', liveItem('t', { type: 'userMessage', id: 'u2', content: [{ type: 'text', text: '继续' }] }))
+  expect(open().list()).toEqual([])
+})
+
+it('回退后按历史重建时，普通消息之前的题不再待答', async () => {
+  const plain = { type: 'userMessage', id: 'u1', content: [{ type: 'text', text: '换个思路' }] }
+  const read = vi.fn().mockResolvedValue({ data: [{ items: [pendingQuestion('skipped'), plain, pendingQuestion('open')] }], nextCursor: null })
+  const service = open(read)
+  service.observe('codex', liveItem('t', pendingQuestion('skipped')))
+  service.observe('codex', reverted('t'))
+  await vi.waitFor(() => expect(read).toHaveBeenCalled())
+  await vi.waitFor(() => {
+    const disk = JSON.parse(fs.readFileSync(path.join(directory, 'thread-attention.json'), 'utf8')) as { questions: object }[]
+    expect(Object.keys(disk[0]!.questions)).toEqual([asyncQuestionId('open', 0)])
+  })
+})
+
 it('临时侧聊、归档会话不进收件箱，归档期间收到的新问题可在恢复后处理', () => {
   const service = open()
   const thread = { threadId: 't' }

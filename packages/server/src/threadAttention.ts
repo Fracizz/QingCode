@@ -35,12 +35,20 @@ function questionIds(item: unknown): string[] {
     isRecord(question) && typeof question.title === 'string' && question.title.trim() ? [asyncQuestionId(id, index)] : [])
 }
 
-function answerIds(item: unknown): string[] {
-  if (!isRecord(item) || item.type !== 'userMessage') return []
+function userMessageText(item: Record<string, unknown>): string {
   const text = Array.isArray(item.content) ? item.content.flatMap((part: unknown) =>
     isRecord(part) && part.type === 'text' && typeof part.text === 'string' ? [part.text] : []).join('\n') : ''
-  const replies = parseAsyncQuestionReply(text || (typeof item.text === 'string' ? item.text : ''))
-  return replies?.map(({ questionItemId }) => questionItemId) ?? []
+  return text || (typeof item.text === 'string' ? item.text : '')
+}
+
+function answerIds(item: unknown): string[] {
+  if (!isRecord(item) || item.type !== 'userMessage') return []
+  return parseAsyncQuestionReply(userMessageText(item))?.map(({ questionItemId }) => questionItemId) ?? []
+}
+
+/** 异步提问不阻塞对话，用户改发普通消息就是跳过了此前未答的题，不能一直挂在待处理里。 */
+function plainUserMessage(item: unknown): item is Record<string, unknown> {
+  return isRecord(item) && item.type === 'userMessage' && !parseAsyncQuestionReply(userMessageText(item))
 }
 
 /** 待办只保存问题标识与时间，实时审批仍以 Agent 的请求生命周期为准。 */
@@ -201,13 +209,21 @@ export class ThreadAttention {
     if (!AGENT_CAPABILITIES[record.agent].asyncQuestions) return false
     const questions = questionIds(item)
     const answers = answerIds(item)
-    if (!questions.length && !answers.length) return false
+    // 同一条用户消息可能随 turn/completed 再到一次，只在首次出现时清理，避免误删它之后才提的题。
+    const firstSeen = plainUserMessage(item) && (typeof item.id !== 'string' || this.noteSeen(record, `user:${item.id}`))
+    const skipped = firstSeen && Object.keys(record.questions).length > 0
+    if (!questions.length && !answers.length && !skipped) return false
     const key = keyOf(record.agent, record.threadId)
     this.recentlyTracked.delete(key)
     this.recentlyTracked.add(key)
     if (this.recentlyTracked.size > MAX_THREADS) this.recentlyTracked.delete(this.recentlyTracked.values().next().value!)
     const changes = this.historyChecks.get(key)
     let touched = false
+    if (skipped) {
+      for (const id of Object.keys(record.questions)) changes?.set(id, null)
+      record.questions = {}
+      touched = true
+    }
     for (const id of questions) {
       if (!this.noteSeen(record, id) || Object.hasOwn(record.questions, id)) continue
       const at = this.now()
@@ -257,6 +273,7 @@ export class ThreadAttention {
               (turn.itemsView !== undefined && turn.itemsView !== 'full')) throw new Error()
           const at = validTime(turn.startedAt) ? turn.startedAt * 1000 : this.now()
           for (const item of turn.items) {
+            if (plainUserMessage(item)) questions.clear()
             for (const id of questionIds(item)) if (!questions.has(id)) questions.set(id, at)
             for (const id of answerIds(item)) answers.add(id)
           }
