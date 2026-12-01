@@ -212,9 +212,11 @@ export class MobileRpc {
         if (!this.options.devices.isPaired(deviceId)) {
           return sendError(res, 401, 'unauthorized', '设备未配对或令牌已失效')
         }
-        if (isRecord(body.params) && body.params.replyViaHttp === true && isRecord(params) &&
-            isJsonRpcRequest(params.msg) && params.msg.method === 'turn/start') {
-          return sendJson(res, 200, { reply: await this.invokeTurn(res, params) })
+        if (isRecord(body.params) && body.params.replyViaHttp === true && isRecord(params) && isJsonRpcRequest(params.msg)) {
+          const request = params.msg.method
+          if (request === 'turn/start' || request === 'thread/start') {
+            return sendJson(res, 200, { reply: await this.invokeAgentRequest(res, params, request) })
+          }
         }
         const result = await this.invokeCodex(deviceId, params)
         return sendJson(res, 200, result ?? null)
@@ -328,24 +330,26 @@ export class MobileRpc {
     }
   }
 
-  private async invokeTurn(res: ServerResponse, params: JsonRecord): Promise<unknown> {
+  private async invokeAgentRequest(res: ServerResponse, params: JsonRecord, method: 'turn/start' | 'thread/start'): Promise<unknown> {
     const lifetime = new AbortController()
     const close = () => lifetime.abort()
     res.once('close', close)
     try {
-      return await this.awaitAgentReply(params, AbortSignal.any([lifetime.signal, AbortSignal.timeout(25_000)]))
+      const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(25_000)])
+      const timeoutMessage = method === 'thread/start' ? '新建对话结果未确认，请检查电脑连接后重试' : undefined
+      return remoteAgentReply(method, await this.awaitAgentReply(params, signal, timeoutMessage))
     } finally {
       res.off('close', close)
       lifetime.abort()
     }
   }
 
-  private awaitAgentReply(params: JsonRecord, signal: AbortSignal): Promise<unknown> {
+  private awaitAgentReply(params: JsonRecord, signal: AbortSignal, timeoutMessage = '发送结果未确认'): Promise<unknown> {
     return new Promise<unknown>((resolve, reject) => {
       signal.throwIfAborted()
-      const abort = () => reject(new RouterError('timeout', '发送结果未确认'))
+      const abort = () => reject(new RouterError('timeout', timeoutMessage))
       signal.addEventListener('abort', abort, { once: true })
-      // 回包跟随发送请求，即使手机的事件流重连，也可以确认目标是否收到了这一轮。
+      // 回包跟随原请求，手机更换事件流时仍可确认结果。
       const finish = (action: () => void) => {
         signal.removeEventListener('abort', abort)
         action()

@@ -124,7 +124,7 @@ it.each([
     expect(loadProjects).not.toHaveBeenCalled()
   } else {
     expect(loadTargets).toHaveBeenCalledTimes(1)
-    expect(loadProjects).toHaveBeenCalledExactlyOnceWith(connection.id, tab === 'sessions')
+    expect(loadProjects).toHaveBeenCalledExactlyOnceWith(connection.id, { reuse: false, refreshSettings: tab === 'sessions' })
     expect(refreshStatuses).not.toHaveBeenCalled()
   }
   expect(useWorkspace.getState().tab).toBe(tab)

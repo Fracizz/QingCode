@@ -1,6 +1,6 @@
-import { agentAuthStatusLabel, piModelProvider, sessionAccessOptions, t, translateMessage, type AgentAuthStatus, type AgentPreset } from '@qn/codex-client'
+import { agentAuthStatusLabel, piModelProvider, sessionAccessOptions, t, translateMessage, type AgentPreset } from '@qn/codex-client'
 import { ChevronRight, Plus, type LucideIcon } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { agentLabel, sessionKey } from '../agents'
 import { defaultAgentFor, targetAgents, useApp } from '../store'
 import type { AgentKind, Project } from '../types'
@@ -88,31 +88,38 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
   const targetState = useApp((s) => s.targetStates[targetId]?.state)
   const targetError = useApp((s) => s.targetErrors[targetId])
   const requestConnect = useApp((s) => s.requestConnect)
+  const auth = useApp((s) => s.agentAuth[targetId])
+  const detectAgentAuth = useApp((s) => s.detectAgentAuth)
   const piProvider = useApp((s) => piModelProvider(s.models[sessionKey(targetId, 'pi')]?.models.find((model) => model.isDefault)?.model))
   const [creating, setCreating] = useState(false)
   const [pendingPreset, setPendingPreset] = useState<AgentPreset>()
   const [error, setError] = useState<string>()
-  const creatingRef = useRef(false)
+  const creation = useRef<AbortController | null>(null)
+  useLayoutEffect(() => () => creation.current?.abort(), [])
   const agents = targetAgents({ agentSettings: settings }, targetId)
   const preferred = defaultAgentFor({ agentSettings: settings, sessions }, targetId)
   const connecting = targetState === 'connecting' || targetState === 'deploying'
   const needsTarget = targetState === 'idle' || targetState === 'error'
+  const canReadAuth = connected && targetState === 'ready'
   const presets = settings?.agentPresets?.[targetId] ?? []
   const warning = pendingPreset && sessionAccessOptions(pendingPreset.agent).find((option) => option.mode === pendingPreset.accessMode)?.warning
 
   async function create(agent: AgentKind, preset?: AgentPreset) {
     const app = useApp.getState()
-    if (creatingRef.current || !app.activeId) return
-    creatingRef.current = true
+    if (creation.current || !app.activeId) return
+    const controller = new AbortController()
+    creation.current = controller
     setCreating(true)
     setError(undefined)
     try {
       const workspace = workspaceProject(project, app.activeId)
-      if (await (preset ? app.newThread(agent, workspace, preset) : app.newThread(agent, workspace))) onCreated()
+      const created = await app.newThread(agent, workspace, preset, controller.signal)
+      if (controller.signal.aborted) return
+      if (created) onCreated()
       else setError(useApp.getState().error ?? t('无法新建对话，请重试。'))
     } finally {
-      creatingRef.current = false
-      setCreating(false)
+      creation.current = null
+      if (!controller.signal.aborted) setCreating(false)
     }
   }
 
@@ -131,10 +138,10 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
   )
 
   return (
-    <Dialog title={t('新建对话')} onClose={() => { if (!creatingRef.current) onClose() }}>
+    <Dialog title={t('新建对话')} onClose={() => { creation.current?.abort(); onClose() }}>
       <div className="mb-3 flex items-center justify-between gap-2">
         <p className="min-w-0 break-words text-sm text-qn-muted">{[target?.name, project.name].filter(Boolean).join(' · ')}</p>
-        {onBack && <Button variant="ghost" className="shrink-0" disabled={creating} onClick={onBack}>{t('更换项目')}</Button>}
+        {onBack && <Button variant="ghost" className="shrink-0" onClick={() => { creation.current?.abort(); onBack() }}>{t('更换项目')}</Button>}
       </div>
       {!connected && connectionWarning && <Note message={connectionWarning} tone="warn" />}
       {connected && connecting && <Loading text={t('正在连接项目目标…')} />}
@@ -149,15 +156,16 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
         {agents.map((agent) => {
           const reason = sessions[sessionKey(targetId, agent)]?.openError
           const provider = agent === 'pi' ? piProvider : undefined
+          const reading = auth?.readings[agent]
           return (
             <button key={agent} type="button" className="qn-row qn-list-row w-full text-left"
               disabled={!connected || connecting || needsTarget || creating} onClick={() => void create(agent)}>
               <span className="qn-row-copy">
                 <span className="qn-list-primary">{agentLabel(agent)} {agent === preferred && <span className="text-xs text-qn-muted">{t('默认')}</span>}</span>
                 {reason && <span className="qn-subtitle block">{translateMessage(reason)}</span>}
-                {connected && targetState === 'ready' && (agent === 'pi' && !provider
-                  ? <span className="qn-subtitle block">{agentAuthStatusLabel('unknown')}</span>
-                  : <AgentAuthLine targetId={targetId} agent={agent} provider={provider} />)}
+                {canReadAuth && reading && reading.provider === provider && (
+                  <span className="qn-subtitle block">{provider ? `${provider} · ` : ''}{agentAuthStatusLabel(reading.status)}</span>
+                )}
                 {agent === 'pi' && !reason && <span className="qn-subtitle block">{t('工具直接执行')}</span>}
               </span>
               <ChevronRight size={16} className="shrink-0 text-qn-dim" aria-hidden />
@@ -165,6 +173,12 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
           )
         })}
       </div>
+      {agents.length > 0 && <div className="mt-2 flex justify-end">
+        <Button variant="ghost" disabled={!canReadAuth || creating || auth?.checking}
+          onClick={() => void detectAgentAuth(targetId, piProvider)}>
+          {auth?.checking ? t('正在检测认证状态…') : t('重新检测')}
+        </Button>
+      </div>}
       {presets.length > 0 && <div className="mt-3">
         <h3 className="mb-1 text-sm text-qn-muted">{t('对话预设')}</h3>
         <div className="qn-list-group">
@@ -188,16 +202,4 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
       </div>}
     </Dialog>
   )
-}
-
-function AgentAuthLine({ targetId, agent, provider }: { targetId: string; agent: AgentKind; provider?: string }) {
-  const check = useApp((state) => state.checkAgentAuth)
-  const [auth, setAuth] = useState<{ provider?: string; status: AgentAuthStatus }>()
-  useEffect(() => {
-    let current = true
-    void check(targetId, agent, provider).then((status) => { if (current) setAuth({ provider, status }) })
-    return () => { current = false }
-  }, [agent, check, provider, targetId])
-  if (!auth || auth.provider !== provider) return null
-  return <span className="qn-subtitle block">{provider ? `${provider} · ` : ''}{agentAuthStatusLabel(auth.status)}</span>
 }

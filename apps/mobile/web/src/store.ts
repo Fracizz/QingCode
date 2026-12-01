@@ -1,7 +1,7 @@
 // 手机端全局状态：连接、目标、项目、会话（按目标 + Agent）、对话、模型、文件查看、额度与事件流。IO 全部经 Gateway 注入。
 import {
   agentPresetModelAvailable,
-  createAgentAuthCache,
+  readAgentAuthStatus,
   type AgentAuthStatus,
   type AgentPreset,
   mergeTargetListStates,
@@ -177,6 +177,11 @@ export type CredentialPrompt = { targetId: string; name: string }
 
 export type MissingThread = { desktopId: string; targetId: string; agent: AgentKind; threadId: string; title: string | null }
 
+type TargetAgentAuth = {
+  checking: boolean
+  readings: Partial<Record<AgentKind, { status: AgentAuthStatus; provider?: string }>>
+}
+
 export type DirectoryState = {
   path: string
   entries: FsEntry[]
@@ -245,6 +250,7 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
   selectedProjectId: string | null
   /** 设置尚未读取时只用 Codex。 */
   agentSettings: MobileAgentSettings | null
+  agentAuth: Record<string, TargetAgentAuth | undefined>
   legacyAgentSettings: boolean
   threads: ThreadSummary[]
   archivedThreads: Record<string, true>
@@ -282,9 +288,9 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
   /** Codex 找不到历史、无法打开的对话；由悬浮提示常驻显示并提供归档。 */
   missingThread: MissingThread | null
 
-  loadTargets: () => Promise<void>
+  loadTargets: (reason?: 'reuse' | 'refresh') => Promise<void>
   loadAgentSettings: (reason?: 'reuse' | 'refresh' | 'invalidate') => Promise<void>
-  checkAgentAuth: (targetId: string, agent: AgentKind, provider?: string) => Promise<AgentAuthStatus>
+  detectAgentAuth: (targetId: string, piProvider?: string) => Promise<void>
   requestConnect: (id: string) => void
   submitCredentials: (password: string, remember: boolean) => Promise<void>
   cancelCredentials: () => void
@@ -300,7 +306,7 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
   /** skipFailed：后台刷新（如 turn 完成后）不重试已确认打不开的 Agent，避免反复拉起。 */
   refreshThreads: (options?: { skipFailed?: boolean }) => Promise<void>
   discoverWorkspaceSessions: (projects: readonly Project[], refreshSettings?: boolean) => Promise<DiscoveredThread[]>
-  newThread: (agent?: AgentKind, workspace?: WorkspaceProject, preset?: AgentPreset) => Promise<boolean>
+  newThread: (agent?: AgentKind, workspace?: WorkspaceProject, preset?: AgentPreset, signal?: AbortSignal) => Promise<boolean>
   openThread: (id: string, agent?: AgentKind, workspace?: WorkspaceProject, options?: { restoring?: boolean; targetId?: string }) => Promise<boolean>
   loadEarlierHistory: (beforeApply: () => void) => Promise<void>
   archiveConversation: (targetId: string, thread: Pick<ThreadSummary, 'agent' | 'id'>) => Promise<void>
@@ -365,7 +371,8 @@ export const defaultAgentFor = (
 }
 
 let refreshToken = 0
-const OPEN_THREAD_TIMEOUT_MS = 30_000
+const THREAD_NAVIGATION_TIMEOUT_MS = 30_000
+const TARGET_LIST_MAX_AGE_MS = 15_000
 type ArchiveListener = (desktopId: string, targetId: string, thread: Pick<ThreadSummary, 'agent' | 'id'>) => void
 const archiveListeners = new Set<ArchiveListener>()
 
@@ -390,9 +397,8 @@ export function onServerEvt(listener: ServerEvtListener): () => void {
 export type ComposerDraft = ChatDraft & { images?: readonly DraftImage[] }
 
 export const useApp = create<AppState>((set, get, api) => {
+  let targetListRead: { connection: Connection; epoch: number; streamEpoch: number; expiresAt: number; pending?: Promise<void> } | undefined
   let agentSettingsRead: { scope: string; expiresAt: number; pending?: Promise<void> } | undefined
-  let agentAuthSettingsRevision = 0
-  const readAgentAuth = createAgentAuthCache()
   let threadRefresh: { scope: string; agents: AgentKind[]; promise: Promise<void>; controller: AbortController } | undefined
   const workspaceDiscoveries = new Map<string, Promise<ThreadSummary[]>>()
   let navigationEpoch = 0
@@ -870,7 +876,7 @@ export const useApp = create<AppState>((set, get, api) => {
     targetLinkEpochs.clear()
     quota.clear()
     sendQueue.resetFlights()
-    set({ compactingThreads: {} })
+    set({ compactingThreads: {}, agentAuth: {} })
   }
 
   const serverReq = async (targetId: string, request: MobileServerCall): Promise<unknown> => {
@@ -918,6 +924,10 @@ export const useApp = create<AppState>((set, get, api) => {
                 targetId, agent, ...access, msg: { ...msg, params }, replyViaHttp: true,
               })
             }
+            return await getGateway().rpc(current, 'codex.send', { targetId, agent, msg, replyViaHttp: true })
+          }
+          if (isRecord(msg) && msg.method === 'thread/start') {
+            // 锁屏或换网时事件流可能先重连，让创建结果随原请求返回。
             return await getGateway().rpc(current, 'codex.send', { targetId, agent, msg, replyViaHttp: true })
           }
           return await getGateway().rpc(current, 'codex.send', { targetId, agent, msg })
@@ -1216,7 +1226,7 @@ export const useApp = create<AppState>((set, get, api) => {
       set({ connections, archivedThreads, draftKeys: Object.keys(drafts), queuedSends: restoreQueues(queues, connections, archivedThreads),
         threadAccessModes: restoreAccessPrefs(accessPrefs, connections, archivedThreads), booting: false })
       if (activeId) await get().activate(activeId, webSession ? 'connections' : 'workspace', { startup: true })
-      else void get().refreshStatuses()
+      else void get().refreshStatuses('reuse')
     } catch (err) {
       set({ booting: false, error: friendlyError(err, t('读取本地连接失败')) })
     }
@@ -1303,6 +1313,7 @@ export const useApp = create<AppState>((set, get, api) => {
     selectedTargetId: null,
     selectedProjectId: null,
     agentSettings: null,
+    agentAuth: {},
     legacyAgentSettings: false,
     threads: [],
     archivedThreads: {},
@@ -1338,28 +1349,39 @@ export const useApp = create<AppState>((set, get, api) => {
 
     ...desktopConnection.actions,
 
-    loadTargets: async () => {
+    loadTargets: (reason = 'refresh') => {
       const conn = activeConnection(get())
-      if (!conn) return
+      if (!conn) return Promise.resolve()
       const epoch = desktopConnection.desktopEpoch
       const streamEpoch = desktopConnection.eventStreamEpoch
-      const beforeRequest = get().targetStates
-      try {
-        const result = await getGateway().rpc<unknown>(conn, 'targets.list', {})
-        if (epoch !== desktopConnection.desktopEpoch || streamEpoch !== desktopConnection.eventStreamEpoch || get().needsRepair[conn.id]) return
-        const targets = parseTargets(result)
-        set((state) => ({
-          targets, cachedQuotaTargets: [],
-          targetStates: mergeTargetListStates(state.targetStates, beforeRequest, targets),
-          connectionStatus: { ...state.connectionStatus, [conn.id]: 'online' },
-        }))
-      } catch (err) {
-        if (epoch !== desktopConnection.desktopEpoch) return
-        desktopConnection.markRepairError(conn, epoch, err)
-        if (streamEpoch === desktopConnection.eventStreamEpoch && get().eventsConnected) {
-          set({ error: friendlyError(err, t('读取目标列表失败')) })
-        }
+      const previous = targetListRead
+      if (previous?.connection === conn && previous.epoch === epoch && previous.streamEpoch === streamEpoch) {
+        if (previous.pending) return previous.pending
+        if (reason === 'reuse' && previous.expiresAt > Date.now()) return Promise.resolve()
       }
+      const read: NonNullable<typeof targetListRead> = { connection: conn, epoch, streamEpoch, expiresAt: 0 }
+      const beforeRequest = get().targetStates
+      targetListRead = read
+      read.pending = (async () => {
+        try {
+          const result = await getGateway().rpc<unknown>(conn, 'targets.list', {})
+          if (targetListRead !== read || epoch !== desktopConnection.desktopEpoch || streamEpoch !== desktopConnection.eventStreamEpoch || get().needsRepair[conn.id]) return
+          const targets = parseTargets(result)
+          read.expiresAt = Date.now() + TARGET_LIST_MAX_AGE_MS
+          set((state) => ({
+            targets, cachedQuotaTargets: [],
+            targetStates: mergeTargetListStates(state.targetStates, beforeRequest, targets),
+            connectionStatus: { ...state.connectionStatus, [conn.id]: 'online' },
+          }))
+        } catch (err) {
+          if (targetListRead !== read || epoch !== desktopConnection.desktopEpoch) return
+          desktopConnection.markRepairError(conn, epoch, err)
+          if (streamEpoch === desktopConnection.eventStreamEpoch && get().eventsConnected) {
+            set({ error: friendlyError(err, t('读取目标列表失败')) })
+          }
+        }
+      })().finally(() => { read.pending = undefined })
+      return read.pending
     },
 
     loadAgentSettings: (reason = 'refresh') => {
@@ -1403,12 +1425,26 @@ export const useApp = create<AppState>((set, get, api) => {
       return read.pending
     },
 
-    checkAgentAuth: (targetId, agent, provider) => {
-      const key = JSON.stringify([get().activeId, desktopConnection.desktopEpoch, agentAuthSettingsRevision,
-        targetId, targetLinkEpochs.get(targetId), agent, provider])
-      return readAgentAuth(key, () => serverReq(targetId, {
-        method: 'agent.authStatus', params: { agent, ...(provider ? { provider } : {}) },
+    detectAgentAuth: async (targetId, piProvider) => {
+      const state = get()
+      const previous = state.agentAuth[targetId]
+      const agents = targetAgents(state, targetId)
+      if (!state.eventsConnected || state.targetStates[targetId]?.state !== 'ready' || previous?.checking || !agents.length) return
+
+      const attempt = { checking: true, readings: previous?.readings ?? {} }
+      set({ agentAuth: { ...state.agentAuth, [targetId]: attempt } })
+      const entries = await Promise.all(agents.map(async (agent) => {
+        const provider = agent === 'pi' ? piProvider : undefined
+        const status = agent === 'pi' && !provider ? 'unknown' : await readAgentAuthStatus(() => serverReq(targetId, {
+          method: 'agent.authStatus', params: { agent, ...(provider ? { provider } : {}), force: true },
+        }))
+        return [agent, { status, provider }] as const
       }))
+      // 切换电脑、目标重连或设置变化后丢弃旧请求的结果。
+      const current = get().agentAuth
+      if (current[targetId] === attempt) {
+        set({ agentAuth: { ...current, [targetId]: { checking: false, readings: Object.fromEntries(entries) } } })
+      }
     },
 
     requestConnect: (id) => {
@@ -1440,7 +1476,10 @@ export const useApp = create<AppState>((set, get, api) => {
         ...(saving ? { remember: true } : {}),
       })
       // 记住成功后刷新目标列表，让"已保存密码"立即生效，下次不再弹框。
-      if (saving && get().targetStates[prompt.targetId]?.state !== 'error') void get().loadTargets()
+      if (saving && get().targetStates[prompt.targetId]?.state !== 'error') {
+        targetListRead = undefined
+        void get().loadTargets()
+      }
     },
 
     cancelCredentials: () => set({ credential: null }),
@@ -1804,15 +1843,17 @@ export const useApp = create<AppState>((set, get, api) => {
       return discovery.flatMap((item) => item.status === 'fulfilled' ? item.value() : [])
     },
 
-    newThread: async (agent, workspace, preset) => {
+    newThread: async (agent, workspace, preset, signal) => {
       const source = get()
       const conn = activeConnection(source)
       const targetId = workspace?.project.targetId ?? source.selectedTargetId
-      if (!conn || !targetId) return false
+      if (!conn || !targetId || signal?.aborted) return false
       const epoch = desktopConnection.desktopEpoch
       const navigation = beginNavigation()
       desktopConnection.clearRestore()
-      const isCurrent = () => epoch === desktopConnection.desktopEpoch && navigation === navigationEpoch && get().page === source.page
+      let finished = false
+      const isCurrent = () => !finished && !signal?.aborted && epoch === desktopConnection.desktopEpoch
+        && navigation === navigationEpoch && get().page === source.page
       const cwd = workspace?.project.path ?? currentCwd(source)
       const picked = agent ?? defaultAgentFor(source, targetId)
       set({ error: null })
@@ -1825,9 +1866,12 @@ export const useApp = create<AppState>((set, get, api) => {
         set({ error: t('请先信任项目再应用此预设') })
         return false
       }
-      const session = await agentSessions.withSession(targetId, picked, navigation)
-      if (!session || !isCurrent()) return false
-      try {
+      const create = async (): Promise<boolean> => {
+        if (!isCurrent()) return false
+        const ready = await get().ensureOpen(targetId, picked, { selectedAgentOnly: true })
+        if (!isCurrent()) return false
+        const session = get().sessions[sessionKey(targetId, picked)]
+        if (!ready || !session) throw new Error(session?.openError ?? t('{agent} 未就绪', { agent: agentLabel(picked) }))
         const prefs = preset ? { model: preset.model, effort: preset.effort, serviceTier: null } : modelPrefsOf(get(), targetId, picked, null)
         if (preset && preset.accessMode !== 'default' && (!session.accessSupported ||
           !sessionAccessOptions(picked).some((option) => option.mode === preset.accessMode))) {
@@ -1845,7 +1889,8 @@ export const useApp = create<AppState>((set, get, api) => {
           throw new Error(t('此目标没有预设中的模型或推理强度'))
         }
         const result = await startThread(session.rpc, cwd ? { cwd } : {})
-        if (!isCurrent()) return false
+        const current = get().sessions[session.key]
+        if (!isCurrent() || current?.transport !== session.transport || current.restartEpoch !== session.restartEpoch) return false
         if (picked === 'codex') session.resumedCodexThreads.add(result.thread.id)
         // 尚未发送的会话可能不在服务端历史里，切回草稿时使用已打开的会话。
         session.loadedThreads.add(result.thread.id)
@@ -1874,9 +1919,24 @@ export const useApp = create<AppState>((set, get, api) => {
         void get().refreshThreads({ skipFailed: true })
         if (workspace) void recordProjectVisit(conn, workspace.project)
         return true
+      }
+      let timer: ReturnType<typeof setTimeout> | undefined
+      let cancel: (() => void) | undefined
+      try {
+        // 关闭弹层或超时只结束本次导航，已经发出的请求仍由目标处理。
+        const deadline = new Promise<false>((resolve, reject) => {
+          cancel = () => resolve(false)
+          signal?.addEventListener('abort', cancel, { once: true })
+          timer = setTimeout(() => reject(new Error(t('新建对话超时，请检查电脑连接后重试'))), THREAD_NAVIGATION_TIMEOUT_MS)
+        })
+        return await Promise.race([create(), deadline])
       } catch (err) {
         if (isCurrent()) set({ error: friendlyError(err, t('新建对话失败')) })
         return false
+      } finally {
+        finished = true
+        clearTimeout(timer)
+        if (cancel) signal?.removeEventListener('abort', cancel)
       }
     },
 
@@ -1922,31 +1982,53 @@ export const useApp = create<AppState>((set, get, api) => {
         return true
       }
       set({ error: null })
-      const loadHistory = async (): Promise<boolean> => {
-        if (!(await desktopConnection.waitForEvents(conn.id, shouldLoad))) return false
-        // 应用重开时先收回代发，再读历史，避免把代发期间的旧空闲状态当成可发送。
-        if (get().queuedSends[sendKey(openingThread)]?.length) await sendQueue.takeBackTask(openingThread.desktopId)?.catch(() => undefined)
-        if (!shouldLoad()) return false
-        const ready = await get().ensureOpen(targetId, picked, { forHistory: true })
-        if (!isCurrent() || archived()) return false
-        const session = get().sessions[key]
-        if (!ready || !session) {
-          throw new NativeRequestError(session?.openError ?? t('{agent} 未就绪', { agent: agentLabel(picked) }), session?.openErrorCode)
+      type OpenedHistory = Awaited<ReturnType<typeof openThreadHistory>> & { resumed: boolean }
+      const readFastHistory = async (): Promise<OpenedHistory | undefined> => {
+        if (!get().agentSettings?.fastHistoryOpen) return undefined
+        try {
+          return await getGateway().rpc<OpenedHistory>(conn, 'mobile.history.open', { targetId, agent: picked, threadId: id })
+        } catch (err) {
+          // 老网关与超过 HTTP 上限的历史继续走原来的事件流，保留分页兼容性。
+          if (!['forbidden', 'unknown_method', 'method_not_found', 'response_too_large'].includes(errorCode(err))) throw err
+          return undefined
         }
-        if (!(await desktopConnection.waitForEvents(conn.id, shouldLoad))) return false
-        const streamEpoch = desktopConnection.eventStreamEpoch
-        const before = get().sessions[key]?.state.threads[id]
-        type OpenedHistory = Awaited<ReturnType<typeof openThreadHistory>> & { resumed: boolean }
+      }
+      const loadHistory = async (): Promise<boolean> => {
+        if (!shouldLoad()) return false
+        let session = get().sessions[key]
+        let streamEpoch = desktopConnection.eventStreamEpoch
+        let before = session?.state.threads[id]
         let result: OpenedHistory | undefined
-        if (get().agentSettings?.fastHistoryOpen) {
+        let tryFastHistory = true
+        const hasRelayedSends = () => get().queuedSends[sendKey(openingThread)]?.some((item) => item.relayPending) ?? false
+        if (session?.opened && get().agentSettings?.fastHistoryOpen && !hasRelayedSends() &&
+            (!get().eventsConnected || agentSessions.isRecovering(key))) {
+          // 解锁后 HTTP 可能已可用，会话历史可以在当前事件流和 Agent 回放就绪之前读取。
           try {
-            result = await getGateway().rpc<OpenedHistory>(conn, 'mobile.history.open', { targetId, agent: picked, threadId: id })
+            result = await readFastHistory()
+            tryFastHistory = false
           } catch (err) {
             if (!shouldLoad()) return false
-            // 老网关与超过 HTTP 上限的历史继续走原来的事件流，保留分页兼容性。
-            if (!['forbidden', 'unknown_method', 'method_not_found', 'response_too_large'].includes(errorCode(err))) throw err
+            if (!(err instanceof TypeError) && !['network', 'timeout', 'disconnected'].includes(errorCode(err))) throw err
           }
         }
+        if (!result || !session) {
+          if (!(await desktopConnection.waitForEvents(conn.id, shouldLoad))) return false
+          // 应用重开时先收回代发，再读历史，避免把代发期间的旧空闲状态当成可发送。
+          if (hasRelayedSends()) await sendQueue.takeBackTask(openingThread.desktopId)?.catch(() => undefined)
+          if (!shouldLoad()) return false
+          const ready = await get().ensureOpen(targetId, picked, { selectedAgentOnly: true })
+          if (!shouldLoad()) return false
+          session = get().sessions[key]
+          if (!ready || !session) {
+            throw new NativeRequestError(session?.openError ?? t('{agent} 未就绪', { agent: agentLabel(picked) }), session?.openErrorCode)
+          }
+          if (!(await desktopConnection.waitForEvents(conn.id, shouldLoad))) return false
+          streamEpoch = desktopConnection.eventStreamEpoch
+          before = get().sessions[key]?.state.threads[id]
+          if (tryFastHistory) result = await readFastHistory()
+        }
+        if (!shouldLoad()) return false
         if (!result) {
           try {
             result = { ...await openThreadHistory(session.rpc, id, 'resume', shouldLoad), resumed: true }
@@ -1957,10 +2039,11 @@ export const useApp = create<AppState>((set, get, api) => {
             result = { ...await openThreadHistory(session.rpc, id, 'read', shouldLoad), resumed: false }
           }
         }
-        if (!isCurrent() || archived()) return false
+        if (!shouldLoad()) return false
         if (result?.thread?.id !== id) throw new Error(t('电脑返回的对话与所选对话不一致，请重试'))
         const current = get().sessions[key]
-        if (get().eventsConnected && streamEpoch === desktopConnection.eventStreamEpoch && current?.opened &&
+        if (current?.transport !== session.transport || current.restartEpoch !== session.restartEpoch) return false
+        if (get().eventsConnected && streamEpoch === desktopConnection.eventStreamEpoch && current.opened &&
             !current.linkInterrupted && !agentSessions.isRecovering(key)) session.loadedThreads.add(id)
         if (picked === 'codex') {
           if (result.resumed) session.resumedCodexThreads.add(id)
@@ -1976,12 +2059,13 @@ export const useApp = create<AppState>((set, get, api) => {
         void sendQueue.flushQueue(openingThread)
         // 清单只挂在发生变化的轮次上，首页没有时到更早的页里找。
         if (AGENT_CAPABILITIES[picked].historyPlan && earlier && !get().sessions[key]?.state.threads[id]?.plan) {
-          const isSameSession = () => get().sessions[key]?.transport === session.transport
-          void readEarlierPlan(session.rpc, id, earlier, isSameSession).then((plan) => {
-            if (plan && isSameSession()) {
-              patchSession(key, (value) => ({ ...value, state: applyEarlierPlan(value.state, id, plan) }), session)
-            }
-          })
+          const opened = session
+          const isSameSession = () => get().sessions[key]?.transport === opened.transport
+          void (async () => {
+            if (!(await desktopConnection.waitForEvents(conn.id, isSameSession))) return
+            const plan = await readEarlierPlan(opened.rpc, id, earlier, isSameSession)
+            if (plan && isSameSession()) patchSession(key, (value) => ({ ...value, state: applyEarlierPlan(value.state, id, plan) }), opened)
+          })()
         }
         return true
       }
@@ -2005,7 +2089,7 @@ export const useApp = create<AppState>((set, get, api) => {
       try {
         // 目标连接、恢复会话和历史兜底共用一次等待，迟到的回包不能再切换页面。
         const deadline = new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error(t('打开对话超时，请检查电脑连接后重试'))), OPEN_THREAD_TIMEOUT_MS)
+          timer = setTimeout(() => reject(new Error(t('打开对话超时，请检查电脑连接后重试'))), THREAD_NAVIGATION_TIMEOUT_MS)
         })
         return await Promise.race([openHistory(), deadline])
       } catch (err) {
@@ -2328,7 +2412,7 @@ export const useApp = create<AppState>((set, get, api) => {
       if (isHeartbeat(event)) return
       switch (event.name) {
         case 'settings.defaultAgents':
-          agentAuthSettingsRevision += 1
+          set({ agentAuth: {} })
           void get().loadAgentSettings('invalidate')
           return
         case 'settings.access':
@@ -2350,6 +2434,11 @@ export const useApp = create<AppState>((set, get, api) => {
           if (!id) return
           if (record?.state !== 'ready') {
             targetLinkEpochs.set(id, (targetLinkEpochs.get(id) ?? 0) + 1)
+            if (get().agentAuth[id]) {
+              const agentAuth = { ...get().agentAuth }
+              delete agentAuth[id]
+              set({ agentAuth })
+            }
             for (const session of Object.values(get().sessions)) {
               if (session.targetId !== id) continue
               useSkills.getState().invalidate(session.rpc)
@@ -2520,7 +2609,6 @@ export const useApp = create<AppState>((set, get, api) => {
       }
       if (page === 'workspace') {
         get().deactivate()
-        void get().refreshStatuses()
         return true
       }
       return false

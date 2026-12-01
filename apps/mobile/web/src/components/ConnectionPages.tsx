@@ -55,7 +55,7 @@ export function ConnectionsPage() {
   const [settings, setSettings] = useState(false)
   const webRepair = browserBuild && activeId !== null && Boolean(needsRepair[activeId])
   useEffect(() => {
-    if (!booting && connections.length) void refreshStatuses()
+    if (!booting && connections.length) void refreshStatuses('reuse')
   }, [booting, connections, refreshStatuses])
 
   const selected = connections.find((item) => item.id === menu)

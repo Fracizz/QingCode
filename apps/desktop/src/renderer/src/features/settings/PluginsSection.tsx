@@ -10,6 +10,7 @@ import { call } from '../../lib/backend'
 import { friendlyError } from '../../lib/errors'
 import { useTargets } from '../../store/targets'
 import { AgentPluginsSection } from './AgentPluginsSection'
+import { PluginDistributionDialog, type OfflinePackage } from './PluginDistributionDialog'
 
 const sourceLabel = (status: RgPluginStatus, tool: OfflinePluginTool): string => {
   if (status.source === 'system') return t('系统 {tool} {version}', { tool, version: status.version ?? '' }).trim()
@@ -22,8 +23,10 @@ export function PluginsSection({ visible }: { visible: (itemId: string) => boole
   const selected = useTargets((state) => state.selectedId)
   const [selection, setSelection] = useState(selected)
   const [catalogRevision, setCatalogRevision] = useState(0)
+  const [installationRevisions, setInstallationRevisions] = useState({ rg: 0, ccusage: 0 })
   const [importing, setImporting] = useState(false)
-  const [imported, setImported] = useState<(RgPluginInfo & { tool: OfflinePluginTool }) | null>(null)
+  const [imported, setImported] = useState<OfflinePackage | null>(null)
+  const [distribution, setDistribution] = useState<OfflinePackage | null>(null)
   const [importError, setImportError] = useState<string | null>(null)
   const target = targets.find((item) => item.id === selection) ?? targets[0]
   const id = target?.id
@@ -38,8 +41,10 @@ export function PluginsSection({ visible }: { visible: (itemId: string) => boole
     try {
       const path = await window.qn.openFile('plugin')
       if (!path) return
-      setImported(await call('plugins.import', { path }))
+      const pack = await call('plugins.import', { path })
+      setImported(pack)
       setCatalogRevision((value) => value + 1)
+      setDistribution(pack)
     } catch (err) {
       setImported(null)
       setImportError(friendlyError(err))
@@ -65,8 +70,12 @@ export function PluginsSection({ visible }: { visible: (itemId: string) => boole
         </p>}
       </>}
       {visible('agent-plugins') && <AgentPluginsSection targetId={id} targetName={name} ready={ready} />}
-      {showRg && <OfflineToolsSection target={target} targetName={name} ready={ready} catalogRevision={catalogRevision} />}
-      {showCcusage && <OfflineToolsSection tool="ccusage" target={target} targetName={name} ready={ready} catalogRevision={catalogRevision} />}
+      {showRg && <OfflineToolsSection target={target} targetName={name} ready={ready} catalogRevision={catalogRevision}
+        installationRevision={installationRevisions.rg} onDistribute={setDistribution} />}
+      {showCcusage && <OfflineToolsSection tool="ccusage" target={target} targetName={name} ready={ready} catalogRevision={catalogRevision}
+        installationRevision={installationRevisions.ccusage} onDistribute={setDistribution} />}
+      {distribution && <PluginDistributionDialog pack={distribution} onClose={() => setDistribution(null)}
+        onFinished={(tool) => setInstallationRevisions((revisions) => ({ ...revisions, [tool]: revisions[tool] + 1 }))} />}
     </div>
   )
 }
@@ -75,18 +84,27 @@ type Confirmation =
   | { kind: 'install'; id: string; candidate: RgPluginInfo; installed?: RgPluginInfo }
   | { kind: 'remove'; id: string; installed: RgPluginInfo }
 
-function OfflineToolsSection({ target, targetName, ready, catalogRevision, tool = 'rg' }: {
-  target?: Target; targetName?: string; ready: boolean; catalogRevision: number; tool?: OfflinePluginTool
+function OfflineToolsSection({ target, targetName, ready, catalogRevision, installationRevision, onDistribute, tool = 'rg' }: {
+  target?: Target
+  targetName?: string
+  ready: boolean
+  catalogRevision: number
+  installationRevision: number
+  onDistribute: (pack: OfflinePackage) => void
+  tool?: OfflinePluginTool
 }) {
   const id = target?.id
   const [revision, setRevision] = useState(0)
   const [packages, setPackages] = useState<RgPluginInfo[]>([])
   const [loadingPackages, setLoadingPackages] = useState(true)
-  const [inspection, setInspection] = useState<{ id: string; revision: number; status?: RgPluginStatus; error?: string }>()
+  const [inspection, setInspection] = useState<{
+    id: string; revision: number; installationRevision: number; status?: RgPluginStatus; error?: string
+  }>()
   const [error, setError] = useState<{ message: string; id?: string }>()
   const [pending, setPending] = useState(false)
   const [confirmation, setConfirmation] = useState<Confirmation>()
-  const current = ready && inspection?.id === id && inspection?.revision === revision ? inspection : undefined
+  const current = ready && inspection?.id === id && inspection?.revision === revision &&
+    inspection.installationRevision === installationRevision ? inspection : undefined
   const status = current?.status
   const installed = status?.installed
   const matching = packages.find((item) => item.platform === status?.platform)
@@ -114,13 +132,14 @@ function OfflineToolsSection({ target, targetName, ready, catalogRevision, tool 
       return
     }
     let active = true
+    const scope = { id, revision, installationRevision }
     void call('plugins.status', isRg ? { id } : { id, tool }).then((status) => {
-      if (active) setInspection({ id, revision, status })
+      if (active) setInspection({ ...scope, status })
     }, (err: unknown) => {
-      if (active) setInspection({ id, revision, error: friendlyError(err) })
+      if (active) setInspection({ ...scope, error: friendlyError(err) })
     })
     return () => { active = false }
-  }, [id, ready, revision, isRg, tool])
+  }, [id, ready, revision, installationRevision, isRg, tool])
 
   const run = async (task: () => Promise<void>, actionId?: string): Promise<void> => {
     setPending(true)
@@ -196,13 +215,19 @@ function OfflineToolsSection({ target, targetName, ready, catalogRevision, tool 
       {packages.length > 0 && <>
         <h4 className="text-ui-sm text-qn-muted">{t('本机缓存的离线包')}</h4>
         <ul className="space-y-1">
-          {packages.map(({ platform, version }) => (
-            <li key={platform} className="flex items-center justify-between gap-2 rounded-lg bg-qn-panel px-2.5">
-              <span className="font-mono text-ui-sm text-qn-muted">{platform} · {version}</span>
-              <IconButton size="sm" disabled={pending} label={t('清除 {platform} 离线包', { platform })} onClick={() => void run(async () => {
-                await call('plugins.forget', isRg ? { platform } : { platform, tool })
-                setPackages((previous) => previous.filter((entry) => entry.platform !== platform))
-              })}><Trash2 size={13} /></IconButton>
+          {packages.map((pack) => (
+            <li key={pack.platform} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-qn-panel px-2.5 py-0.5">
+              <span className="font-mono text-ui-sm text-qn-muted">{pack.platform} · {pack.version}</span>
+              <div className="flex items-center gap-2">
+                <button type="button" className="qn-button-subtle" disabled={pending || loadingPackages}
+                  onClick={() => onDistribute({ ...pack, tool })}>
+                  {t('批量分发')}
+                </button>
+                <IconButton size="sm" disabled={pending} label={t('清除 {platform} 离线包', { platform: pack.platform })} onClick={() => void run(async () => {
+                  await call('plugins.forget', isRg ? { platform: pack.platform } : { platform: pack.platform, tool })
+                  setPackages((previous) => previous.filter((entry) => entry.platform !== pack.platform))
+                })}><Trash2 size={13} /></IconButton>
+              </div>
             </li>
           ))}
         </ul>

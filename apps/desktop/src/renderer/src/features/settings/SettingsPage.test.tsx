@@ -103,7 +103,9 @@ it('从设置进入用量后读取 ccusage，刷新不可用时改用已导入�
   const live = { source: 'ccusage', readAt: Date.now(), daily: [day] }
   const request = vi.mocked(call)
   useSettingsDialog.setState({ open: true, section: 'general' })
-  request.mockResolvedValueOnce({ claude: manual }).mockResolvedValueOnce(live).mockResolvedValueOnce(null)
+  request.mockResolvedValueOnce({ claude: manual }).mockResolvedValueOnce(live)
+    .mockResolvedValueOnce(null).mockResolvedValueOnce({ source: 'system' })
+    .mockResolvedValueOnce(null).mockResolvedValueOnce({ source: 'missing' })
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   try {
@@ -116,10 +118,18 @@ it('从设置进入用量后读取 ccusage，刷新不可用时改用已导入�
     expect(request).toHaveBeenCalledWith('usageReports.read', { targetId: 'local', agent: 'claude' })
     expect(host.textContent).toContain('来源 ccusage · 读取时间')
     expect(host.textContent).toContain('50tokens')
+    expect(request).not.toHaveBeenCalledWith('plugins.status', expect.anything())
     const refresh = [...host.querySelectorAll('button')].find((button) => button.textContent === '刷新用量报表')!
     await act(() => refresh.click())
     expect(host.textContent).toContain('来源 ccusage 导入报表')
     expect(host.textContent).toContain('20tokens')
+    expect(host.textContent).not.toContain('建议优先安装 ccusage')
+    await act(() => refresh.click())
+    expect(request).toHaveBeenCalledWith('plugins.status', { id: 'local', tool: 'ccusage' })
+    expect(host.textContent).toContain('建议优先安装 ccusage，查看 Claude 的历史用量')
+    expect(host.textContent).toContain('20tokens')
+    await act(() => useTargets.setState({ states: {} }))
+    expect(host.textContent).not.toContain('建议优先安装 ccusage')
   } finally {
     await act(() => root.unmount())
     host.remove()

@@ -224,6 +224,8 @@ describe('模拟网关全链路', () => {
       await Promise.all([first, second])
       expect(state().connectionStatus[conn.id]).toBe('online')
       expect(state().connectionLatencyMs[conn.id]).toBe(47)
+      await state().refreshStatuses('reuse')
+      expect(probe).toHaveBeenCalledTimes(1)
 
       probe.mockRejectedValueOnce(new Error('离线'))
       await state().refreshStatuses()
@@ -239,6 +241,30 @@ describe('模拟网关全链路', () => {
       probe.mockRestore()
       const { connections, connectionStatus, connectionLatencyMs, needsRepair } = before
       useApp.setState({ connections, connectionStatus, connectionLatencyMs, needsRepair })
+    }
+  })
+
+  it('合并同一连接的目标列表读取，普通访问复用结果，手动刷新重新读取', async () => {
+    const gateway = createGateway()
+    setGateway(gateway)
+    const conn = {
+      id: 'target-list-test', name: '电脑', host: '192.168.1.2', port: 38500,
+      fp: MOCK_FP, token: 'mock-token', desktopName: '电脑', createdAt: 0,
+    }
+    const before = useApp.getState()
+    useApp.setState({ connections: [conn], activeId: conn.id, targetStates: {}, needsRepair: {} })
+    const rpc = vi.spyOn(gateway, 'rpc').mockResolvedValue([])
+    try {
+      const first = before.loadTargets()
+      expect(before.loadTargets('reuse')).toBe(first)
+      await first
+      await before.loadTargets('reuse')
+      expect(rpc).toHaveBeenCalledTimes(1)
+      await before.loadTargets()
+      expect(rpc).toHaveBeenCalledTimes(2)
+    } finally {
+      useApp.setState(before)
+      setGateway(null)
     }
   })
 
@@ -917,7 +943,7 @@ describe('模拟网关全链路', () => {
     }
   }, 15_000)
 
-  it('事件流就绪后立即发送首屏请求，并兼容尚未支持合并请求的网关', async () => {
+  it('已打开的 Agent 可在事件流恢复前读取首屏，并兼容旧网关', async () => {
     const gateway = createGateway()
     setGateway(gateway)
     const state = useApp.getState
@@ -961,12 +987,10 @@ describe('模拟网关全链路', () => {
       vi.useFakeTimers()
       try {
         const opening = state().openThread('t-demo', 'codex')
-        expect(rpc).not.toHaveBeenCalled()
-        useApp.setState({ eventsConnected: true })
-        // 只运行微任务，不推进计时器；旧的 150ms 轮询此时还不会发请求。
-        for (let i = 0; i < 8; i++) await Promise.resolve()
         expect(rpc.mock.calls.map(([, method]) => method)).toEqual(['mobile.history.open'])
         await expect(opening).resolves.toBe(true)
+        expect(state().eventsConnected).toBe(false)
+        useApp.setState({ eventsConnected: true })
         await vi.advanceTimersByTimeAsync(250)
       } finally {
         vi.useRealTimers()
@@ -978,7 +1002,12 @@ describe('模拟网关全链路', () => {
       supportsFastHistory = false
       opened?.loadedThreads.delete('t-demo')
       rpc.mockClear()
-      await expect(state().openThread('t-demo', 'codex')).resolves.toBe(true)
+      useApp.setState({ eventsConnected: false })
+      const fallback = state().openThread('t-demo', 'codex')
+      for (let i = 0; i < 8; i++) await Promise.resolve()
+      expect(rpc.mock.calls.map(([, method]) => method)).toEqual(['mobile.history.open'])
+      useApp.setState({ eventsConnected: true })
+      await expect(fallback).resolves.toBe(true)
       expect(rpc.mock.calls.map(([, method, params]) => method === 'codex.send'
         ? (params as { msg: { method: string } }).msg.method : method)).toEqual([
         'mobile.history.open', 'thread/resume', 'thread/turns/list',

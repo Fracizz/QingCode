@@ -86,7 +86,8 @@ async function readQuota(targetId: string, manual: boolean, detail = false): Pro
 
 async function refreshHosts(manual: boolean): Promise<void> {
   const app = useApp.getState()
-  await Promise.all([app.loadTargets(), app.loadAgentSettings(manual ? 'refresh' : 'reuse')])
+  const reason = manual ? 'refresh' : 'reuse'
+  await Promise.all([app.loadTargets(reason), app.loadAgentSettings(reason)])
   const state = useApp.getState()
   await Promise.all(state.targets.filter((target) => targetAvailable(state, target))
     .map((target) => readQuota(target.id, manual, manual)))
@@ -262,10 +263,12 @@ function UsageDetail({ target, onBack }: { target: Target; onBack: () => void })
       setReportReadFailed(false)
     }, (error: unknown) => {
       // 老版本电脑尚未开放读取，保留原用量界面。
-      if (active) setReportReadFailed(!(error instanceof NativeRequestError && error.code === 'forbidden'))
+      if (!active) return
+      setReports((previous) => previous.ccusageMissing ? { ...previous, ccusageMissing: undefined } : previous)
+      setReportReadFailed(!(error instanceof NativeRequestError && error.code === 'forbidden'))
     })
     return () => { active = false }
-  }, [reportConnection, reportRevision, target.id])
+  }, [reportConnection, reportRevision, target.id, available])
 
   const refresh = () => debounced(JSON.stringify(['manual', useApp.getState().activeId, target.id]), async () => {
     setReportRevision((value) => value + 1)
@@ -277,6 +280,14 @@ function UsageDetail({ target, onBack }: { target: Target; onBack: () => void })
     if (useApp.getState().activeId !== app.activeId) return
     setClaudeFailed(await readQuota(target.id, true, true))
   })
+
+  const installHint = (agent: 'claude' | 'pi') => {
+    if (!available || !reportConnection || !reports.ccusageMissing) return undefined
+    const recommendation = t('未检测到可用的 ccusage。建议优先安装 ccusage，查看 {agent} 的历史用量。', { agent: agentLabel(agent) })
+    const instructions = target.kind === 'direct' ? t('请让目标机管理员安装 ccusage。')
+      : t('在电脑端「设置 → 插件」选择此目标机并安装。')
+    return `${recommendation} ${instructions}`
+  }
 
   return (
     <>
@@ -297,13 +308,13 @@ function UsageDetail({ target, onBack }: { target: Target; onBack: () => void })
             <CodexQuotaSection targetId={target.id} available={available} opened={codexOpened} onRead={refresh} />
             <CodexUsageSection targetId={target.id} opened={codexOpened} />
             <CodexAccountSection targetId={target.id} />
-            {reports.codex && <ImportedUsageSection report={reports.codex} />}
+            <UsageHistorySection report={reports.codex} />
           </UsageCard>
         )}
         {claudeEnabled && (
           <UsageCard agent="claude">
             <ClaudeQuotaSection targetId={target.id} opened={claudeOpened} failed={claudeFailed && available} />
-            {reports.claude && <ImportedUsageSection report={reports.claude} />}
+            <UsageHistorySection report={reports.claude} installHint={installHint('claude')} />
           </UsageCard>
         )}
         {agents.includes('pi') && (
@@ -311,7 +322,7 @@ function UsageDetail({ target, onBack }: { target: Target; onBack: () => void })
             <UsageSection agent="pi" title={t('额度')}>
               <p className="qn-usage-empty-text">{t('不提供账号额度数据。会话用量可在对话中查看。')}</p>
             </UsageSection>
-            {reports.pi && <ImportedUsageSection report={reports.pi} />}
+            <UsageHistorySection report={reports.pi} installHint={installHint('pi')} />
           </UsageCard>
         )}
       </PullToRefresh>
@@ -439,11 +450,21 @@ function UsageStats({ usage }: { usage: AccountUsage }) {
   )
 }
 
-function ImportedUsageSection({ report }: { report: UsageReport }) {
+function UsageHistorySection({ report, installHint }: { report?: UsageReport; installHint?: string }) {
+  if (!report && !installHint) return null
+  return (
+    <UsageSection title={t('目标机历史用量')} badge={report && <span className="qn-usage-note ml-auto">{usageReportSource(report)}</span>}>
+      {installHint && <p className="qn-usage-empty-text" role="status">{installHint}</p>}
+      {report && <ImportedUsageDetails report={report} />}
+    </UsageSection>
+  )
+}
+
+function ImportedUsageDetails({ report }: { report: UsageReport }) {
   const summary = importedUsageSummary(report)
   const { tiles, breakdown } = importedUsageMetrics(summary)
   return (
-    <UsageSection title={t('目标机历史用量')} badge={<span className="qn-usage-note ml-auto">{usageReportSource(report)}</span>}>
+    <>
       <p className="qn-usage-note">{usageReportTime(report)}</p>
       {summary.first && <p className="qn-usage-note">{summary.first} – {summary.last}</p>}
       {report.daily.length === 0 ? <p className="qn-usage-empty-text">{t('报表中没有用量记录')}</p> : <>
@@ -457,7 +478,7 @@ function ImportedUsageSection({ report }: { report: UsageReport }) {
           {breakdown.map(({ label, value }) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
         </dl>
       </>}
-    </UsageSection>
+    </>
   )
 }
 

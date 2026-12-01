@@ -348,6 +348,8 @@ export default {
 
   // 新建会话
   '新建对话': 'New session',
+  '重新检测': 'Detect again',
+  '正在检测认证状态…': 'Checking authentication…',
   '在 {name} 新建对话': 'New session in {name}',
   '选择对话项目': 'Choose a project',
   '更换项目': 'Change project',
@@ -868,6 +870,8 @@ export default {
   '对话连接已断开，操作时会尝试重新连接': 'Session disconnected. It will reconnect on your next action',
   '加载对话列表失败': 'Failed to load sessions',
   '新建对话失败': 'Failed to create a session',
+  '新建对话超时，请检查电脑连接后重试': 'Creating the session timed out. Check the connection and try again',
+  '新建对话结果未确认，请检查电脑连接后重试': 'Session creation could not be confirmed. Check the connection and try again',
   '电脑返回的对话与所选对话不一致，请重试': 'The computer returned a different session. Try again',
   '打开对话超时，请检查电脑连接后重试': 'Opening the session timed out. Check the connection and try again',
   '打开对话失败': 'Failed to open the session',

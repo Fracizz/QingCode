@@ -6,7 +6,7 @@ import { useApp } from './store'
 import { releaseEventStream } from './store/desktopConnection'
 import type { AgentKind } from './types'
 
-it('首次接入断开后可重试，重连打开只等所选 Agent 的回放', async () => {
+it('首次接入失败可重试，解锁后已有 Agent 的对话可在事件重连期间打开', async () => {
   const gateway = createGateway()
   const app = useApp.getState
   const conn = {
@@ -15,7 +15,11 @@ it('首次接入断开后可重试，重连打开只等所选 Agent 的回放', 
   }
   let stream = 0
   let receive: Parameters<Gateway['onStream']>[0] | undefined
-  vi.spyOn(gateway, 'openEvents').mockImplementation(async () => String(++stream))
+  let holdStream: Promise<void> | undefined
+  vi.spyOn(gateway, 'openEvents').mockImplementation(async () => {
+    await holdStream
+    return String(++stream)
+  })
   vi.spyOn(gateway, 'onStream').mockImplementation((listener) => {
     receive = listener
     return () => { if (receive === listener) receive = undefined }
@@ -29,7 +33,7 @@ it('首次接入断开后可重试，重连打开只等所选 Agent 的回放', 
   const refreshReleases = new Map<string, () => void>()
   const rpc = vi.spyOn(gateway, 'rpc').mockImplementation(async (...args) => {
     const [, method, params] = args
-    const request = params as { method?: string; threadId?: string; params?: { agent?: AgentKind } }
+    const request = params as { method?: string; threadId?: string; params?: { agent?: AgentKind }; msg?: { id: string; method: string } }
     if (delayRefresh && (method === 'targets.list' || method === 'mobile.agents')) {
       await new Promise<void>((resolve) => { refreshReleases.set(method, resolve) })
     }
@@ -48,6 +52,13 @@ it('首次接入断开后可重试，重连打开只等所选 Agent 的回放', 
     if (method === 'mobile.history.open') {
       return { thread: { id: request.threadId, cwd: '/project', turns: [] }, earlier: null, resumed: true }
     }
+    if (method === 'codex.send' && request.msg?.method === 'thread/start') {
+      receive?.({ stream: String(stream), event: { name: 'codex.recv', payload: {
+        targetId: 'local', agent: 'codex', seq: null,
+        msg: { id: request.msg.id, result: { thread: { id: 't-created', cwd: '/project', turns: [] } } },
+      } } })
+      return null
+    }
     return actualRpc(...args)
   })
   const complete = (streamId: number, agent: AgentKind) => receive?.({
@@ -56,6 +67,7 @@ it('首次接入断开后可重试，重连打开只等所选 Agent 的回放', 
   })
 
   vi.useFakeTimers()
+  vi.stubGlobal('window', new EventTarget())
   setGateway(gateway)
   try {
     const saved = Promise.all([
@@ -66,6 +78,28 @@ it('首次接入断开后可重试，重连打开只等所选 Agent 的回放', 
     await saved
     app().init()
     await vi.advanceTimersByTimeAsync(500)
+
+    const stalled = app().ensureOpen('local', 'codex')
+    await vi.advanceTimersByTimeAsync(500)
+    expect(attachCount).toBe(1)
+    expect(app().sessions['codex:local']).toMatchObject({ opened: false, opening: true })
+
+    // HTTP 已返回，事件流仍在线，但没有收到该 Agent 的回放结束事件。
+    receive?.({ stream: String(stream), event: { name: 'ping' } })
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(app().eventsConnected).toBe(true)
+    expect(app().sessions['codex:local']).toMatchObject({ opened: false, opening: false, lastSeq: null, openErrorCode: 'timeout' })
+    await expect(stalled).resolves.toBe(false)
+
+    const retryAttach = app().ensureOpen('local', 'codex')
+    await vi.advanceTimersByTimeAsync(500)
+    expect(attachCount).toBe(2)
+    complete(stream, 'codex')
+    await expect(retryAttach).resolves.toBe(true)
+    expect(app().sessions['codex:local']).toMatchObject({ opened: true, opening: false, lastSeq: 1 })
+    const freshActivation = app().activate(conn.id)
+    await vi.advanceTimersByTimeAsync(500)
+    await freshActivation
 
     for (const [agent, threadId, replyPending] of [
       ['codex', 't-demo', false],
@@ -116,28 +150,46 @@ it('首次接入断开后可重试，重连打开只等所选 Agent 的回放', 
 
     delayRefresh = true
     const previousAttachCount = attachCount
-    receive?.({ stream: String(stream), closed: true, error: null })
-    await vi.advanceTimersByTimeAsync(1_500)
+    let resumeStream!: () => void
+    holdStream = new Promise<void>((resolve) => { resumeStream = resolve })
+    window.__qnResume?.(30_000)
+    expect(app().eventsConnected).toBe(false)
+
+    const reopen = (threadId: string) => app().openThread(threadId, 'codex', undefined, { targetId: 'local' })
+    const historyReads = () => rpc.mock.calls.filter(([, method]) => method === 'mobile.history.open').length
+    const beforeReconnect = historyReads()
+    const localQueueKey = JSON.stringify([conn.id, 'local', 'codex', 't-demo'])
+    useApp.setState((state) => ({ queuedSends: { ...state.queuedSends, [localQueueKey]: [{
+      id: 'local-queued', text: '手机本地待发', annotations: [], attachments: [], delegate: false, overrides: {}, error: '已暂停',
+    }] } }))
+    const beforeStream = reopen('t-demo')
+    await vi.advanceTimersByTimeAsync(500)
+    expect(historyReads()).toBe(beforeReconnect + 1)
+    await expect(beforeStream).resolves.toBe(true)
+    expect(app()).toMatchObject({ selectedThreadId: 't-demo', openingThread: null, eventsConnected: false })
+    expect(app().queuedSends[localQueueKey]?.map((item) => item.id)).toEqual(['local-queued'])
+
+    resumeStream()
+    await vi.advanceTimersByTimeAsync(500)
     expect(app().eventsConnected).toBe(true)
     expect(new Set(refreshReleases.keys())).toEqual(new Set(['targets.list', 'mobile.agents']))
     expect(attachCount).toBe(previousAttachCount + 2)
 
-    const reopen = () => app().openThread('t-demo', 'codex', undefined, { targetId: 'local' })
-    const historyReads = () => rpc.mock.calls.filter(([, method]) => method === 'mobile.history.open').length
-    const beforeReconnect = historyReads()
-    const switching = reopen()
+    const switching = reopen('another-thread')
     await vi.advanceTimersByTimeAsync(500)
-    expect(app().openingThread?.threadId).toBe('t-demo')
-    expect(historyReads()).toBe(beforeReconnect)
+    expect(app()).toMatchObject({ selectedThreadId: 'another-thread', openingThread: null, error: null })
+    await expect(switching).resolves.toBe(true)
+    expect(historyReads()).toBe(beforeReconnect + 2)
 
-    // Claude 的回放、目标列表和设置仍未返回，Codex 的历史可以先打开。
+    // Codex 新建仍等自己完成回放，Claude 和设置继续在后台恢复。
+    const creating = app().newThread('codex')
+    await vi.advanceTimersByTimeAsync(500)
+    expect(app().selectedThreadId).toBe('another-thread')
     complete(stream, 'codex')
     await vi.advanceTimersByTimeAsync(500)
-    expect(app()).toMatchObject({ selectedThreadId: 't-demo', openingThread: null, error: null })
-    await expect(switching).resolves.toBe(true)
-    expect(historyReads()).toBe(beforeReconnect + 1)
-    await expect(reopen()).resolves.toBe(true)
-    expect(historyReads()).toBe(beforeReconnect + 1)
+    expect(app()).toMatchObject({ selectedThreadId: 't-created', page: 'chat', error: null })
+    expect(refreshReleases.size).toBe(2)
+    await expect(creating).resolves.toBe(true)
 
     complete(stream, 'claude')
     delayRefresh = false
@@ -149,6 +201,7 @@ it('首次接入断开后可重试，重连打开只等所选 Agent 的回放', 
     for (const release of refreshReleases.values()) release()
     releaseEventStream()
     setGateway(null)
+    vi.unstubAllGlobals()
     vi.useRealTimers()
   }
 })

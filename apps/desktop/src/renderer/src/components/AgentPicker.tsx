@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { Check, ChevronDown, Pin, PinOff, RotateCw } from 'lucide-react'
 import { agentAuthStatusLabel, agentPresetModelAvailable, piModelProvider, sessionAccessOptions, t, translateMessage, type AgentAuthStatus, type AgentPreset } from '@qn/codex-client'
-import type { AgentKind } from '../../../shared/backendApi'
+import type { AgentKind, TargetStateEvent } from '../../../shared/backendApi'
 import { AGENTS, agentLabel, availabilityReason, sessionKey } from '../lib/agents'
 import { queryAgentAuth } from '../lib/agentAuth'
 import { agentPrefs, useSettings } from '../features/settings'
@@ -27,40 +27,41 @@ export function AgentPicker({ targetId, agent, locked }: { targetId: string | nu
   const loaded = useSettings((s) => s.loaded)
   const update = useSettings((s) => s.update)
   const [pending, setPending] = useState<AgentPreset>()
-  const [menuOpen, setMenuOpen] = useState(false)
-  const [refresh, setRefresh] = useState(0)
-  const lastRefresh = useRef(0)
-  const [auth, setAuth] = useState<Partial<Record<AgentKind, AgentAuthStatus>>>({})
+  const [checking, setChecking] = useState(false)
+  const [auth, setAuth] = useState<{ connection: TargetStateEvent; key: string; readings: Partial<Record<AgentKind, AgentAuthStatus>> }>()
   const confirmation = useRef(false)
   const applying = useRef(false)
   const trigger = useRef<HTMLButtonElement>(null)
   const defaultAgent = targetId ? settings.defaultAgents[targetId] : undefined
   const target = useTargets((s) => s.targets.find((item) => item.id === targetId))
-  const connected = useTargets((s) => !!targetId && s.states[targetId]?.state === 'ready')
+  const connection = useTargets((s) => targetId ? s.states[targetId] : undefined)
   const provider = useModels((s) => targetId ? piModelProvider(s.lists[sessionKey(targetId, 'pi')]?.models.find((model) => model.isDefault)?.model) : undefined)
   const targetName = target ? targetDisplayName(target) : t('此连接')
   const isDefault = defaultAgent === agent
   // 设置 → Agent 里对该目标关闭的 Agent 不出现在新建会话的选择里（当前所选除外，避免选中项消失）。
   const enabled = !targetId || agentPrefs(settings, targetId, agent).enabled
   const visible = AGENTS.filter((item) => item === agent || !targetId || agentPrefs(settings, targetId, item).enabled)
+  const authKey = JSON.stringify([targetId, provider, visible.map((item) => {
+    const prefs = targetId ? agentPrefs(settings, targetId, item) : undefined
+    return [item, prefs?.path, prefs?.configDir]
+  })])
+  const authReadings = auth && auth.connection === connection && auth.key === authKey ? auth.readings : undefined
   const presets = targetId ? settings.agentPresets?.[targetId] ?? [] : []
   const warning = pending && sessionAccessOptions(pending.agent).find((option) => option.mode === pending.accessMode)?.warning
 
-  useEffect(() => {
-    const force = lastRefresh.current !== refresh
-    lastRefresh.current = refresh
-    setAuth({})
-    if (!menuOpen || locked || !targetId || !connected || !loaded) return
-    let current = true
-    for (const item of AGENTS) {
-      const prefs = agentPrefs(settings, targetId, item)
-      if (item !== agent && !prefs.enabled) continue
-      void queryAgentAuth(targetId, item, prefs, item === 'pi' ? provider : undefined, force).then((status) => {
-        if (current) setAuth((previous) => ({ ...previous, [item]: status }))
-      })
+  async function detect() {
+    if (!targetId || connection?.state !== 'ready' || !loaded || checking) return
+    setChecking(true)
+    try {
+      const entries = await Promise.all(visible.map(async (item) => [item,
+        item === 'pi' && !provider ? 'unknown' : await queryAgentAuth(targetId, item, agentPrefs(settings, targetId, item),
+          item === 'pi' ? provider : undefined, true),
+      ] as const))
+      setAuth({ connection, key: authKey, readings: Object.fromEntries(entries) })
+    } finally {
+      setChecking(false)
     }
-    return () => { current = false }
-  }, [agent, connected, loaded, locked, menuOpen, provider, refresh, settings, targetId])
+  }
 
   const applyPreset = async (preset: AgentPreset) => {
     if (!targetId || applying.current) return
@@ -134,7 +135,7 @@ export function AgentPicker({ targetId, agent, locked }: { targetId: string | nu
 
   return (
     <>
-    <Menu open={menuOpen} onOpenChange={setMenuOpen}>
+    <Menu>
       <MenuTrigger asChild>
         <button
           ref={trigger}
@@ -156,7 +157,7 @@ export function AgentPicker({ targetId, agent, locked }: { targetId: string | nu
         <MenuLabel>{t('新对话使用的 Agent')}</MenuLabel>
         {visible.map((item) => {
           const status = statuses?.[item]
-          const authentication = auth[item]
+          const authentication = authReadings?.[item]
           return (
             <MenuItem
               key={item}
@@ -211,11 +212,11 @@ export function AgentPicker({ targetId, agent, locked }: { targetId: string | nu
         </MenuItem>
         <MenuItem
           icon={<RotateCw size={14} />}
-          disabled={!targetId}
+          disabled={connection?.state !== 'ready' || !loaded || checking}
           onSelect={(event) => {
             event.preventDefault()
             if (targetId) {
-              setRefresh((value) => value + 1)
+              void detect()
               void probeAgents(targetId, true)
             }
           }}

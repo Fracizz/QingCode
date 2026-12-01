@@ -51,12 +51,13 @@ it('按 Agent 优先采用实时 ccusage 报表，失败时保留手动导入的
   const router = new BackendRouter()
   const day = { date: '2026-12-01', totalTokens: 3, inputTokens: 2, outputTokens: 1, cacheReadTokens: 0, cacheCreationTokens: 0 }
   const report = { source: 'ccusage', readAt: Date.now(), daily: [day] }
-  const read = vi.fn(async (_targetId: string, agent: string) => {
+  const read = vi.fn(async (_targetId: string, agent: string): Promise<unknown> => {
     if (agent === 'claude') return report
     if (agent === 'pi') throw Error('missing')
     return { source: 'ccusage', daily: 'invalid' }
   })
-  registerUsageReportMethods(router, userData, read)
+  const status = vi.fn().mockResolvedValue({ source: 'missing' })
+  registerUsageReportMethods(router, userData, read, status)
   const address = { targetId: 'local' }
   try {
     const text = '{"daily":[]}'
@@ -65,7 +66,14 @@ it('按 Agent 优先采用实时 ccusage 报表，失败时保留手动导入的
     await expect(router.invoke('usageReports.list', address)).resolves.toEqual({ claude, pi })
     expect(read).not.toHaveBeenCalled()
     await expect(router.invoke('usageReports.list', { ...address, preferLive: true })).resolves.toEqual({ claude: report, pi })
+    expect(status).not.toHaveBeenCalled()
     await expect(router.invoke('usageReports.read', { ...address, agent: 'claude' })).resolves.toEqual(report)
+    read.mockResolvedValue(null)
+    await expect(router.invoke('usageReports.list', { ...address, preferLive: true })).resolves.toEqual({ claude, pi, ccusageMissing: true })
+    expect(status).toHaveBeenCalledOnce()
+    expect(status).toHaveBeenCalledWith('local')
+    status.mockRejectedValue(new Error('not connected'))
+    await expect(router.invoke('usageReports.list', { ...address, preferLive: true })).resolves.toEqual({ claude, pi })
     await expect(router.invoke('usageReports.list', address)).resolves.toEqual({ claude, pi })
   } finally {
     await rm(userData, { recursive: true, force: true })

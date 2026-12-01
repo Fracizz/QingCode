@@ -64,7 +64,9 @@ it('按目标和 Agent 折叠，只有确认后才按当前配置重启选中的
     expect(row).toHaveProperty('open', false)
     await act(() => summary.click())
     expect(row).toHaveProperty('open', true)
-    // 手动展开时只查版本和认证状态，不开会话。
+    // 展开只查安装，显式检测认证时不重复查安装。
+    expect(call).toHaveBeenCalledTimes(1)
+    await act(() => button(row, '检测认证').click())
     expect(call).toHaveBeenCalledTimes(2)
     expect(call).toHaveBeenNthCalledWith(1, 'server.req', {
       targetId: 'remote', method: 'agent.probe', params: { agent: 'claude', path: 'C:\\bin\\claude.exe' },

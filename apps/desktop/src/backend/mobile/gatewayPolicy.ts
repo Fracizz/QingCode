@@ -238,6 +238,7 @@ export function injectAgentPath(serverReqParams: unknown, settings: unknown): un
   if (!isRecord(serverReqParams) || (serverReqParams.method !== 'codex.open' && serverReqParams.method !== 'agent.authStatus')) return serverReqParams
   const raw = isRecord(serverReqParams.params) ? serverReqParams.params : {}
   const inner = serverReqParams.method === 'agent.authStatus' ? pickFields(raw, ['agent', 'provider']) : { ...raw }
+  if (serverReqParams.method === 'agent.authStatus' && raw.force === true) inner.force = true
   for (const key of ['codexPath', 'claudePath', 'piPath', 'codexHome', 'claudeConfigDir', 'codexPromptSuggestions']) delete inner[key]
   const agent: AgentKind = isAgentKind(inner.agent) ? inner.agent : 'codex'
   const targetId = typeof serverReqParams.targetId === 'string' ? serverReqParams.targetId : ''

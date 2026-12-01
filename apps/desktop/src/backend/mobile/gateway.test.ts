@@ -518,13 +518,13 @@ describe('手机网关纯逻辑', () => {
     expect(injectAgentPath(attach, APP_SETTINGS)).toBe(attach)
   })
 
-  it('允许手机检查认证，运行路径以电脑设置为准', () => {
+  it('允许手机手动重查认证，运行路径以电脑设置为准', () => {
     const request = { targetId: 'local', method: 'agent.authStatus', params: {
       agent: 'claude', claudePath: '/tmp/other-program', claudeConfigDir: '/tmp/other-profile', refreshToken: true, force: true,
     } }
     expect(checkRpcWhitelist('server.req', request).ok).toBe(true)
     expect(injectAgentPath(request, APP_SETTINGS)).toEqual({ targetId: 'local', method: 'agent.authStatus', params: {
-      agent: 'claude', claudePath: 'C:\\Users\\me\\.local\\bin\\claude.exe', claudeConfigDir: 'D:\\claude-cfg',
+      agent: 'claude', force: true, claudePath: 'C:\\Users\\me\\.local\\bin\\claude.exe', claudeConfigDir: 'D:\\claude-cfg',
     } })
   })
 
@@ -1197,6 +1197,30 @@ describe('手机网关 HTTPS 集成', () => {
       } }, token)
       expect(result.status).toBe(200)
       expect(result.json()).toEqual({ reply: { id: 'turn-request', result: { turn } } })
+    } finally {
+      handleCodexRequest = undefined
+    }
+  })
+
+  it('Codex、Claude 和 pi 都可在事件流断开时通过 HTTP 返回新对话', async () => {
+    const { token } = await deviceStore.add({ name: '新建测试手机', ip: '127.0.0.1', now })
+    const created = vi.fn()
+    handleCodexRequest = ({ targetId, agent, msg }) => {
+      created(agent)
+      const { id } = msg as { id: string }
+      router.emit('codex.recv', { targetId, agent, seq: null, msg: { id, result: { thread: { id: `${agent}-new` } } } })
+    }
+    try {
+      for (const agent of ['codex', 'claude', 'pi'] as const) {
+        const id = `${agent}-request`
+        const result = await requestJson('/rpc', 'POST', { method: 'codex.send', params: {
+          targetId: 'local', agent, replyViaHttp: true,
+          msg: { id, method: 'thread/start', params: { cwd: '/project' } },
+        } }, token)
+        expect(result.status).toBe(200)
+        expect(result.json()).toEqual({ reply: { id, result: { thread: { id: `${agent}-new` } } } })
+      }
+      expect(created.mock.calls).toEqual([['codex'], ['claude'], ['pi']])
     } finally {
       handleCodexRequest = undefined
     }

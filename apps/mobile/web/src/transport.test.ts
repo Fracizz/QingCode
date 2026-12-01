@@ -346,15 +346,39 @@ describe('EventStreamController', () => {
     const { gateway } = fakeStreamGateway()
     let fail: (error: Error) => void = () => undefined
     gateway.openEvents.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject }))
-    const handlers = { onEvent: vi.fn(), onOpen: vi.fn(), onClose: vi.fn() }
+    const handlers = { onEvent: vi.fn(), onOpen: vi.fn(), onClose: vi.fn(), onRepair: vi.fn() }
     const controller = new EventStreamController(gateway, () => CONN, handlers)
     try {
       controller.start()
       controller.wake(true)
       controller.wake(true)
       expect(gateway.openEvents).toHaveBeenCalledTimes(1)
-      fail(new Error('旧网络拨号失败'))
+      fail(Object.assign(new Error('旧网络拨号失败'), { code: 'fingerprint' }))
       await vi.advanceTimersByTimeAsync(0)
+      expect(gateway.openEvents).toHaveBeenCalledTimes(2)
+      expect(handlers.onOpen).toHaveBeenCalledExactlyOnceWith(true)
+      expect(handlers.onRepair).not.toHaveBeenCalled()
+    } finally {
+      controller.stop()
+      vi.useRealTimers()
+    }
+  })
+
+  it('解锁强制重连时丢弃后台已发起的事件流，即使它随后连上', async () => {
+    vi.useFakeTimers()
+    const { gateway } = fakeStreamGateway()
+    let connected!: (stream: string) => void
+    gateway.openEvents.mockImplementationOnce(() => new Promise((resolve) => { connected = resolve }))
+    const handlers = { onEvent: vi.fn(), onOpen: vi.fn(), onClose: vi.fn() }
+    const controller = new EventStreamController(gateway, () => CONN, handlers)
+    try {
+      controller.setForeground(false)
+      controller.start()
+      controller.setForeground(true, true)
+      expect(gateway.openEvents).toHaveBeenCalledTimes(1)
+      connected('background-stream')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(gateway.closeEvents).toHaveBeenCalledWith('background-stream')
       expect(gateway.openEvents).toHaveBeenCalledTimes(2)
       expect(handlers.onOpen).toHaveBeenCalledExactlyOnceWith(true)
     } finally {

@@ -16,7 +16,7 @@ export type ImportedUsageReport = { importedAt: number; daily: ImportedUsageDay[
 export type ImportedUsageReports = Partial<Record<AgentKind, ImportedUsageReport>>
 export type CcusageReport = { source: 'ccusage'; readAt: number; daily: ImportedUsageDay[] }
 export type UsageReport = ImportedUsageReport | CcusageReport
-export type UsageReports = Partial<Record<AgentKind, UsageReport>>
+export type UsageReports = Partial<Record<AgentKind, UsageReport>> & { ccusageMissing?: true }
 
 const tokenFields = ['totalTokens', 'inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheCreationTokens'] as const
 
@@ -77,6 +77,7 @@ export function parseCcusageReport(value: unknown): CcusageReport | null {
 export function parseUsageReports(value: unknown): UsageReports {
   const reports: UsageReports = parseImportedUsageReports(value)
   const source = record(value)
+  if (source?.ccusageMissing === true) reports.ccusageMissing = true
   for (const agent of USAGE_REPORT_AGENTS) {
     const report = parseCcusageReport(source?.[agent])
     if (report) reports[agent] = report

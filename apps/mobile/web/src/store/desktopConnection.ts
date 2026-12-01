@@ -25,12 +25,13 @@ export const STORAGE_CONNECTIONS = 'connections'
 export const STORAGE_ACTIVE = 'active'
 const CONNECTION_WAKE_INTERVAL_MS = 60_000
 const RESUME_RECONNECT_AFTER_MS = 30_000
+const CONNECTION_PROBE_MAX_AGE_MS = 30_000
 
 const DEVICE_NAME = t('QingCode Next 手机')
 const FINGERPRINT_MISMATCH_HINT =
   t('地址指向了另一台电脑或证书已重新生成，请从电脑重新复制连接信息')
 
-/** 打开会话时等待事件流恢复的上限（整体仍受 OPEN_THREAD_TIMEOUT_MS 约束）。 */
+/** 打开会话时等待事件流恢复的上限。 */
 const EVENTS_WAIT_MS = 15_000
 const EVENTS_UNAVAILABLE_MESSAGE = t('暂时无法连接电脑，正在自动重试。')
 
@@ -78,7 +79,7 @@ function draftEndpoint(draft: FormState['draft']): { host: string; port: number 
 
 export type DesktopConnectionActions = {
   init: () => () => void
-  refreshStatuses: () => Promise<void>
+  refreshStatuses: (reason?: 'reuse' | 'refresh') => Promise<void>
   openAddForm: () => void
   openEditForm: (id: string) => void
   beginRepair: (id: string) => void
@@ -138,6 +139,7 @@ export function createDesktopConnection({
   let restoreTask: Promise<void> | null = null
   let reconnectTask: Promise<void> | null = null
   const connectionProbes = new Map<Connection, Promise<void>>()
+  const lastProbeAt = new WeakMap<Connection, number>()
   let appPaused = false
 
   const invalidateEventStream = (): void => {
@@ -307,7 +309,7 @@ export function createDesktopConnection({
         }
         if (hiddenAt === null) return
         // WebView 可能继续收到心跳，却已经漏掉锁屏期间的会话事件。
-        const force = !!gateway.browser || networkChanged || !get().backgroundConnectionEnabled
+        const force = networkChanged || (!gateway.browser && !get().backgroundConnectionEnabled)
           || Date.now() - hiddenAt >= RESUME_RECONNECT_AFTER_MS
         hiddenAt = null
         networkChanged = false
@@ -318,7 +320,7 @@ export function createDesktopConnection({
       const onResume = (awayMs = 0) => {
         appPaused = false
         // WebView 暂停时可能未及时处理 __qnPause，用 Activity 实测时长补齐。
-        if (awayMs >= RESUME_RECONNECT_AFTER_MS) {
+        if (awayMs > 0) {
           const pausedAt = Date.now() - awayMs
           hiddenAt = Math.min(hiddenAt ?? pausedAt, pausedAt)
         }
@@ -354,7 +356,8 @@ export function createDesktopConnection({
             for (const session of Object.values(get().sessions)) session.loadedThreads.clear()
             const targetsReady = get().loadTargets()
             const task = Promise.all([
-              targetsReady, get().attachOpened(undefined, targetsReady), get().loadAgentSettings(),
+              // 仅链路中断的 Agent 需要等目标状态，已就绪的会话可先恢复。
+              get().attachOpened(undefined, targetsReady), get().loadAgentSettings(),
             ]).then(() => undefined)
             reconnectTask = task
             void task.then(() => {
@@ -398,10 +401,13 @@ export function createDesktopConnection({
       return () => undefined
     },
 
-    refreshStatuses: async () => {
+    refreshStatuses: async (reason = 'refresh') => {
       await Promise.all(get().connections.map((item) => {
         const existing = connectionProbes.get(item)
         if (existing) return existing
+        const { activeId, eventsConnected, needsRepair } = get()
+        if (reason === 'reuse' && (needsRepair[item.id] || (activeId === item.id && eventsConnected) ||
+          Date.now() - (lastProbeAt.get(item) ?? -Infinity) < CONNECTION_PROBE_MAX_AGE_MS)) return
         const task = (async () => {
           if (!get().needsRepair[item.id]) {
             set((state) => ({ connectionStatus: { ...state.connectionStatus, [item.id]: 'checking' } }))
@@ -417,6 +423,7 @@ export function createDesktopConnection({
             status = 'offline'
           }
           if (!get().connections.includes(item)) return
+          lastProbeAt.set(item, Date.now())
           if (status === 'mismatch') markRepair(item.id, 'fingerprint', FINGERPRINT_MISMATCH_HINT)
           else if (!get().needsRepair[item.id]) {
             set((state) => ({
@@ -623,7 +630,7 @@ export function createDesktopConnection({
           connections, needsRepair, form: null, page: 'connections',
           connectionLatencyMs: { ...state.connectionLatencyMs, [conn.id]: null },
         }))
-        void get().refreshStatuses()
+        void get().refreshStatuses('reuse')
         await get().activate(conn.id)
       } catch (err) {
         const current = get().form
@@ -667,7 +674,7 @@ export function createDesktopConnection({
         controller?.start(true)
         await get().loadTargets()
       }
-      void get().refreshStatuses()
+      void get().refreshStatuses('reuse')
     },
 
     closeForm: () => {
@@ -734,7 +741,7 @@ export function createDesktopConnection({
       } catch (err) {
         set({ error: friendlyError(err, t('保存连接失败')) })
       }
-      void get().refreshStatuses()
+      void get().refreshStatuses('reuse')
     },
 
     activate: async (id, page = 'workspace', { startup = false } = {}) => {
