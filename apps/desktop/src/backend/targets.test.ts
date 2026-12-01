@@ -141,7 +141,7 @@ describe('TargetManager', () => {
     }
   })
 
-  it.each(['plugins.rgRemove', 'agent.restart', 'codex.mcpReload'] as const)('SSH 加速目标的 %s 使用临时 SSH 通道，保留现有直连链路', async (method) => {
+  it.each(['plugins.rgRemove', 'plugins.ccusageInstall', 'agent.restart', 'codex.mcpReload'] as const)('SSH 加速目标的 %s 使用临时 SSH 通道，保留现有直连链路', async (method) => {
     const direct = Object.assign(new FakeLink(), { viaDirect: true as const })
     const ssh = new FakeLink()
     const createSsh = vi.fn(async (_context: SshLinkContext) => ssh)
@@ -157,7 +157,8 @@ describe('TargetManager', () => {
     try {
       await manager.connect(target, { password: 'session-password' })
       const action = {
-        'plugins.rgRemove': () => manager.manageRg(target.id, 'plugins.rgRemove'),
+        'plugins.rgRemove': () => manager.manageToolPlugin(target.id, 'plugins.rgRemove'),
+        'plugins.ccusageInstall': () => manager.manageToolPlugin(target.id, 'plugins.ccusageInstall'),
         'agent.restart': () => manager.restartAgent(target.id, { agent: 'pi' }),
         'codex.mcpReload': () => manager.reloadMcp(target.id, { codexHome: '/target/codex' }),
       }[method]

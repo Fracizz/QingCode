@@ -34,20 +34,20 @@ import { currentSideChat, useCodex } from './store/codex'
 import { useLegacy } from './store/legacy'
 import { projectListOf, useProjects } from './store/projects'
 import { useRateLimits } from './store/rateLimits'
-import { useTargets, type ConnectCredentials } from './store/targets'
+import { needsSshPassword, useTargets, type ConnectCredentials } from './store/targets'
 import { useUi } from './store/ui'
 
 const ScheduleCenter = lazy(() => import('./features/schedule/ScheduleCenter').then(({ ScheduleCenter }) => ({ default: ScheduleCenter })))
 const SettingsPage = lazy(() => import('./features/settings/SettingsPage').then(({ SettingsPage }) => ({ default: SettingsPage })))
 const SideChat = lazy(() => import('./components/SideChat').then(({ SideChat }) => ({ default: SideChat })))
 
-function WorkspaceSideChat({ visible }: { visible: boolean }) {
+function WorkspaceSideChat({ visible, onConnect }: { visible: boolean; onConnect: (id: string) => void }) {
   const open = useCodex((state) => currentSideChat(state)?.open === true)
   const [visited, setVisited] = useState(false)
   useEffect(() => { if (open) setVisited(true) }, [open])
   // 首次打开时才加载，之后保留侧聊自己的面板宽度。
   if (!open && !visited) return null
-  return <Suspense fallback={null}><SideChat visible={visible} /></Suspense>
+  return <Suspense fallback={null}><SideChat visible={visible} onConnect={onConnect} /></Suspense>
 }
 
 /**
@@ -220,13 +220,14 @@ export default function App() {
   }, [])
 
   const requestConnect = (id: string) => {
-    const target = targets.find((item) => item.id === id)
+    const latest = useTargets.getState()
+    const target = latest.targets.find((item) => item.id === id)
     if (!target) return
-    const state = states[id]?.state ?? 'idle'
+    const state = latest.states[id]?.state ?? 'idle'
     if (state === 'ready' || state === 'connecting' || state === 'deploying') return
     if (target.kind === 'ssh' && target.auth.kind !== 'agent') {
-      // 已保存密码/口令时直接连（backend 合并已保存凭据）；认证失败再弹框让用户重输。
-      if (!target.hasSavedSecret) {
+      // 先用已配置的连接方式；只有 SSH 密码缺失或认证失败才询问凭据。
+      if (needsSshPassword(target)) {
         setCredentialTarget(target)
         return
       }
@@ -370,7 +371,7 @@ export default function App() {
         <div className="qn-vt-main flex min-h-0 min-w-0 flex-1 flex-col justify-end">
           <div className={chatVisible ? 'qn-vt-content relative flex min-h-0 min-w-0 flex-1' : 'hidden'}>
             <ChatPanel visible={chatVisible && !settingsOpen} onConnect={requestConnect} onAddTarget={openAddTarget} />
-            <WorkspaceSideChat visible={chatVisible && !settingsOpen} />
+            <WorkspaceSideChat visible={chatVisible && !settingsOpen} onConnect={requestConnect} />
           </div>
           {view === 'schedules' && (
             <div className={terminalExpanded ? 'hidden' : 'qn-vt-content flex min-h-0 min-w-0 flex-1'}>

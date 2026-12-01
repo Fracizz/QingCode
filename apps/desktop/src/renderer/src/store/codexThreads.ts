@@ -12,6 +12,7 @@ import {
 import { archivedThreadSummaries, isInactiveForArchive } from '../lib/threadPrefs'
 import { agentLabel, AGENTS, sessionKey } from '../lib/agents'
 import { useDock } from './dock'
+import { TARGET_CONNECTION_TIMEOUT_MS, useTargets } from './targets'
 import { useThreadPrefs } from './threadPrefs'
 import { markThreadUnread } from './unreadSync'
 import {
@@ -104,7 +105,7 @@ export function createCodexThreads({ get, set }: CodexStore, {
 
   async function loadThreadList(targetId: string, cwd: string | undefined, showFirstPage: (threads: ThreadSummary[]) => void) {
     const lists = await Promise.all(AGENTS.map(async (agent) => {
-      if (agent === 'codex' && statusFor(targetId, agent)?.state !== 'unavailable') await ensureOpen(targetId, agent)
+      if (agent === 'codex' && statusFor(targetId, agent)?.state !== 'unavailable') await ensureOpen(targetId, agent, false)
       const session = get().sessions[sessionKey(targetId, agent)]
       const status = statusFor(targetId, agent)
       if (status?.state !== 'ready' || !session?.opened) return { threads: [], error: null }
@@ -169,7 +170,7 @@ export function createCodexThreads({ get, set }: CodexStore, {
     const cutoff = Date.now() - days * 24 * HOUR_MS
     const changedDirectories = new Set<string>()
     await Promise.all(AGENTS.map(async (agent) => {
-      if (agent === 'codex' && statusFor(targetId, agent)?.state !== 'unavailable') await ensureOpen(targetId, agent)
+      if (agent === 'codex' && statusFor(targetId, agent)?.state !== 'unavailable') await ensureOpen(targetId, agent, false)
       const session = get().sessions[sessionKey(targetId, agent)]
       if (!session) return
       const isSessionCurrent = () => {
@@ -438,8 +439,11 @@ export function createCodexThreads({ get, set }: CodexStore, {
         }
       }
       try {
+        const targetState = useTargets.getState().states[targetId]?.state
+        // 目标尚未就绪时，给连接、服务部署和指纹确认预留额外时间。
+        const timeoutMs = OPEN_THREAD_TIMEOUT_MS + (targetState && targetState !== 'ready' ? TARGET_CONNECTION_TIMEOUT_MS : 0)
         const deadline = new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(timeout), OPEN_THREAD_TIMEOUT_MS)
+          timer = setTimeout(() => reject(timeout), timeoutMs)
         })
         await Promise.race([load(), deadline])
       } catch (err) {

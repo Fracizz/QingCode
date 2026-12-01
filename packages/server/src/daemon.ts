@@ -4,6 +4,7 @@ import {
   PROTOCOL_VERSION,
   attachFramedStream,
   classifyJsonRpc,
+  isPluginManagementMethod,
   isRemoteAgentEvent,
   parseAgent,
   parseClientMessage,
@@ -24,7 +25,7 @@ import {
 import { CodexHost, isCodexAvailable } from './codexHost'
 import { SCHEDULE_THREAD_BUSY, SCHEDULE_THREAD_BUSY_MESSAGE } from './agentRpcError'
 import { ClaudeBridge, createClaudeHost, type ClaudeUsageProbe } from './claude/bridge'
-import { createCcusageReader } from './ccusage'
+import { createCcusagePlugin, createManagedCcusageReader } from './ccusage'
 import { createPiHost } from './pi/host'
 import { DirectListener } from './direct/listener'
 import { fsHome, fsList } from './fs'
@@ -87,7 +88,7 @@ interface ClientSession {
 const ADMIN_METHODS = new Set([
   'server.shutdown', 'direct.reload', 'direct.status', 'claude.statusline.publish',
   'codex.mcpReload',
-  'plugins.rgInstall', 'plugins.rgRemove', 'agent.restart', 'agent.install',
+  'agent.restart', 'agent.install',
 ])
 
 const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60 * 1000
@@ -97,7 +98,8 @@ const HELLO_TIMEOUT_MS = 10_000
 export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> {
   const paths = resolvePaths(options.stateDir)
   const rgPlugin = new RgPlugin(paths.stateDir)
-  const readCcusage = createCcusageReader()
+  const ccusagePlugin = createCcusagePlugin(paths.stateDir)
+  let readCcusage = createManagedCcusageReader(ccusagePlugin)
   ensureRunDir(paths)
   const logger = new Logger(paths.daemonLog)
   const token = readOrCreateToken(paths)
@@ -302,7 +304,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     if (agent === null) {
       return sendErr(session, id, 'params', 'agent 只能是 codex、claude 或 pi')
     }
-    if (session.origin === 'direct' && ADMIN_METHODS.has(method)) {
+    if (session.origin === 'direct' && (ADMIN_METHODS.has(method) || isPluginManagementMethod(method))) {
       return sendErr(session, id, 'forbidden', `直连客户端不能调用 ${method}`)
     }
     try {
@@ -331,6 +333,17 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           return sendOk(session, id, await rgPlugin.install(p?.info, p?.binary))
         case 'plugins.rgRemove':
           return sendOk(session, id, await rgPlugin.remove())
+        case 'plugins.ccusageStatus':
+          return sendOk(session, id, await ccusagePlugin.status(true))
+        case 'plugins.ccusageInstall':
+        case 'plugins.ccusageRemove': {
+          const status = method === 'plugins.ccusageInstall'
+            ? await ccusagePlugin.install(p?.info, p?.binary)
+            : await ccusagePlugin.remove()
+          // 安装后立即补读，避免沿用安装前的空结果。
+          readCcusage = createManagedCcusageReader(ccusagePlugin)
+          return sendOk(session, id, status)
+        }
         case 'plugins.codexInstalled': {
           if (restarting.has('codex')) return sendErr(session, id, 'agent_restarting', 'Agent 正在重启，请稍后重试')
           const host = hosts.codex

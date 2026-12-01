@@ -205,7 +205,7 @@ function ProjectBranch({ project, target, index, sort, hasActiveSessions = false
   }, [targetState, expanded, refreshThreads, targetId, cwd])
 
   const activateProject = () => {
-    if (activeTarget !== targetId) onSelectTarget(targetId)
+    if (activeTarget !== targetId || !isTargetActive(targetState)) onSelectTarget(targetId)
     if (!active) void select(project)
   }
 

@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { delimiter, isAbsolute, join } from 'node:path'
-import { isRgPluginPlatform, MAX_RG_BINARY_BYTES, parseRgPluginInfo, type RgPluginInfo, type RgPluginStatus } from '@qn/protocol'
+import { isRgPluginPlatform, MAX_RG_BINARY_BYTES, parseRgPluginInfo, type OfflinePluginTool, type RgPluginInfo, type RgPluginStatus } from '@qn/protocol'
 import { WorkspaceError } from './workspace/registry'
 
 const MAX_BASE64 = Math.ceil(MAX_RG_BINARY_BYTES / 3) * 4
@@ -15,9 +15,9 @@ function probeRgVersion(command: string): Promise<string | undefined> {
   })
 }
 
-type SystemRg = { command: string; version: string }
+type SystemTool = { command: string; version: string }
 
-export async function findSystemRg(): Promise<SystemRg | undefined> {
+export async function findSystemRg(): Promise<SystemTool | undefined> {
   const name = process.platform === 'win32' ? 'rg.exe' : 'rg'
   for (const entry of (process.env.PATH ?? '').split(delimiter)) {
     const directory = entry.replace(/^"(.*)"$/, '$1')
@@ -31,27 +31,32 @@ export async function findSystemRg(): Promise<SystemRg | undefined> {
   return undefined
 }
 
-export class RgPlugin {
+export class ManagedToolPlugin {
   readonly #directory: string
   readonly #active: string
   readonly #platform = `${process.platform}-${process.arch}`
-  #system?: { until: number; result: Promise<SystemRg | undefined> }
+  #system?: { until: number; result: Promise<SystemTool | undefined> }
   #busy = false
 
-  constructor(stateDir: string) {
-    this.#directory = join(stateDir, 'plugins', 'rg')
+  constructor(
+    stateDir: string,
+    private readonly tool: OfflinePluginTool,
+    private readonly findSystem: () => Promise<SystemTool | undefined>,
+    private readonly probeVersion: (command: string) => Promise<string | undefined>,
+  ) {
+    this.#directory = join(stateDir, 'plugins', tool)
     this.#active = join(this.#directory, 'active.json')
   }
 
-  #systemRg(refresh = false): Promise<SystemRg | undefined> {
+  #systemTool(refresh = false): Promise<SystemTool | undefined> {
     if (refresh || !this.#system || Date.now() >= this.#system.until) {
-      this.#system = { until: Date.now() + 30_000, result: findSystemRg() }
+      this.#system = { until: Date.now() + 30_000, result: this.findSystem() }
     }
     return this.#system.result
   }
 
   #binaryName(sha256: string): string {
-    return `rg-${sha256}${process.platform === 'win32' ? '.exe' : ''}`
+    return `${this.tool}-${sha256}${process.platform === 'win32' ? '.exe' : ''}`
   }
 
   async #installed(): Promise<RgPluginInfo | null> {
@@ -65,17 +70,24 @@ export class RgPlugin {
   }
 
   async status(refresh = false): Promise<RgPluginStatus> {
-    const [system, installed] = await Promise.all([this.#systemRg(refresh), this.#installed()])
     const platform = isRgPluginPlatform(this.#platform) ? this.#platform : null
+    const installed = await this.#installed()
+    if (installed && this.tool === 'ccusage') return { platform, source: 'managed', version: installed.version, installed }
+    const system = await this.#systemTool(refresh)
     if (system) return { platform, source: 'system', version: system.version, ...(installed ? { installed } : {}) }
     return installed ? { platform, source: 'managed', version: installed.version, installed } : { platform, source: 'missing' }
   }
 
   async executables(): Promise<string[]> {
-    const [system, installed] = await Promise.all([this.#systemRg(), this.#installed()])
+    const [system, installed] = await Promise.all([this.#systemTool(), this.managedExecutable()])
     const candidates = system ? [system.command] : []
-    if (installed) candidates.push(join(this.#directory, this.#binaryName(installed.sha256)))
+    if (installed) candidates.push(installed)
     return candidates
+  }
+
+  async managedExecutable(): Promise<string | undefined> {
+    const installed = await this.#installed()
+    return installed ? join(this.#directory, this.#binaryName(installed.sha256)) : undefined
   }
 
   async #change(update: () => Promise<void>): Promise<RgPluginStatus> {
@@ -109,7 +121,7 @@ export class RgPlugin {
       try {
         const executable = join(stage, name)
         await writeFile(executable, bytes, { mode: 0o700, flag: 'wx' })
-        if (await probeRgVersion(executable) !== info.version) {
+        if (await this.probeVersion(executable) !== info.version) {
           throw new WorkspaceError('params', '插件版本自检失败')
         }
         const manifest = join(stage, 'active.json')
@@ -133,8 +145,15 @@ export class RgPlugin {
 
   async #cleanBinaries(keep?: string): Promise<void> {
     const files = await readdir(this.#directory).catch(() => [])
-    // Windows 上仍在进行的搜索可能占用旧文件，下次操作时可再次清理。
-    await Promise.all(files.filter((file) => file !== keep && /^rg-[a-f0-9]{64}(?:\.exe)?$/.test(file))
+    // Windows 上仍在运行的工具可能占用旧文件，下次操作时可再次清理。
+    const binaryName = new RegExp(`^${this.tool}-[a-f0-9]{64}(?:\\.exe)?$`)
+    await Promise.all(files.filter((file) => file !== keep && binaryName.test(file))
       .map((file) => rm(join(this.#directory, file), { force: true }).catch(() => undefined)))
+  }
+}
+
+export class RgPlugin extends ManagedToolPlugin {
+  constructor(stateDir: string) {
+    super(stateDir, 'rg', findSystemRg, probeRgVersion)
   }
 }

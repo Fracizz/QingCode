@@ -1,4 +1,12 @@
 export default {
+  'ccusage 离线工具': 'ccusage offline tool',
+  '导入 ccusage 离线包': 'Import ccusage package',
+  '报表实际使用': 'Report tool in use',
+  '系统 {tool} {version}': 'System {tool} {version}',
+  '托管 {tool} {version}': 'Managed {tool} {version}',
+  '正在检测 {tool}…': 'Checking {tool}…',
+  '安装 {tool} {version}': 'Install {tool} {version}',
+  '移除 {target} 上的托管 {tool} {version}？': 'Remove managed {tool} {version} from {target}?',
   '插件': 'Plugins',
   '查看目标机的 Agent 插件和离线工具': 'View Agent plugins and offline tools on a target',
   'Agent 插件': 'Agent plugins',

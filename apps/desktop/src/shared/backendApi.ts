@@ -1,5 +1,5 @@
 import type { AgentKind, AgentPresets, CcusageReport, GlobalAccessModes, HiddenModels, ImportedUsageReport, UsageReports } from '@qn/codex-client'
-import type { AgentInstallSource, RgPluginInfo, RgPluginPlatform, RgPluginStatus, TargetListState, TargetStateEvent } from '@qn/protocol'
+import type { AgentInstallSource, OfflinePluginTool, RgPluginInfo, RgPluginPlatform, RgPluginStatus, TargetListState, TargetStateEvent } from '@qn/protocol'
 import type { FontFamilyKey } from './fontFamilies'
 import type { FontSizeKey } from './fontSizes'
 
@@ -255,11 +255,12 @@ export type AppInfo = { name: string; version: string }
 
 export interface BackendMethods {
   'plugins.list': { params: void; result: RgPluginInfo[] }
-  'plugins.import': { params: { path: string }; result: RgPluginInfo }
-  'plugins.forget': { params: { platform: RgPluginPlatform }; result: void }
-  'plugins.status': { params: { id: string }; result: RgPluginStatus }
-  'plugins.install': { params: { id: string; info: RgPluginInfo }; result: RgPluginStatus }
-  'plugins.remove': { params: { id: string }; result: RgPluginStatus }
+  'plugins.ccusageList': { params: void; result: RgPluginInfo[] }
+  'plugins.import': { params: { path: string }; result: RgPluginInfo & { tool: OfflinePluginTool } }
+  'plugins.forget': { params: { platform: RgPluginPlatform; tool?: OfflinePluginTool }; result: void }
+  'plugins.status': { params: { id: string; tool?: OfflinePluginTool }; result: RgPluginStatus }
+  'plugins.install': { params: { id: string; info: RgPluginInfo; tool?: OfflinePluginTool }; result: RgPluginStatus }
+  'plugins.remove': { params: { id: string; tool?: OfflinePluginTool }; result: RgPluginStatus }
   'usageReports.list': { params: { targetId: string; preferLive?: boolean }; result: UsageReports }
   'usageReports.read': { params: { targetId: string; agent: AgentKind }; result: CcusageReport | null }
   'usageReports.import': { params: { targetId: string; agent: AgentKind; text: string }; result: ImportedUsageReport }

@@ -25,6 +25,7 @@ import { useUi } from '../store/ui'
 import { AgentPicker } from './AgentPicker'
 import { AnnotationBar } from './AnnotationBar'
 import { ChatApprovals, ChatHistoryButton, ChatJumpToBottom, ChatTranscript } from './ChatTranscript'
+import { ChatTargetNote } from './ChatTargetNote'
 import { ChatCommandDialogs, ChatContextUsage, useChatCommands } from './ChatCommands'
 import { BackgroundTasksPanel } from './BackgroundTasksPanel'
 import { Composer } from './Composer'
@@ -275,11 +276,12 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
     accessDefaults) : 'default')
   const access = sessionAccessOptions(currentAgent).find((option) => option.mode === accessMode)
 
-  const agentStatus = opening
+  const agentStatus = targetState !== 'ready' ? null : opening
     ? t('{agent} 启动中…', { agent: agentLabel(currentAgent) })
     : openError && !opened
       ? t('{agent} 不可用', { agent: agentLabel(currentAgent) })
       : null
+  const showTargetNote = targetState !== 'ready' && !(targetState === 'idle' && isDraft && empty)
 
   return (
     <main
@@ -299,7 +301,7 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
         <ChatSubagents key={chatKey} {...subagents} />
       )} />
 
-      {openingThread && (
+      {openingThread && targetState === 'ready' && (
         <div className="flex items-center gap-2 border-b border-qn-border px-6 py-2 text-ui-md text-qn-muted" role="status">
           <LoadingIcon size={14} aria-hidden /> {t('正在加载对话历史…')}
         </div>
@@ -317,7 +319,8 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
           onSide={(text, itemId) => openSideChat(sideChatExcerpt(items, { text, itemId }))}
         >
           <div ref={contentRef} className={`mx-auto flex min-h-full flex-col ${contentWidthClassName}`}>
-            {openError && (
+            {currentTargetId && showTargetNote && <ChatTargetNote targetId={currentTargetId} onConnect={onConnect} />}
+            {targetState === 'ready' && openError && (
               <div className="mb-3">
                 <ErrorNote
                   message={openError}

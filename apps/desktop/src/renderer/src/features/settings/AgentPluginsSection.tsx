@@ -105,9 +105,12 @@ function CodexPluginList({ targetId, codexHome, canStart }: { targetId: string; 
           <p className="text-ui-sm text-qn-muted">{state.inventory.partial ? t('未读取到已安装的 Codex 插件') : t('暂无已安装的 Codex 插件')}</p>
         )}
         {state.inventory.plugins.length > 0 && (
-          <ul className="divide-y divide-qn-card-divider">
+          <ul
+            aria-label={t('Agent 插件')}
+            className="qn-scroll max-h-[min(18rem,28dvh)] divide-y divide-qn-card-divider overflow-y-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-qn-outline-hover"
+          >
             {state.inventory.plugins.map((plugin) => (
-              <li key={plugin.id} className="flex items-start justify-between gap-3 py-2">
+              <li key={plugin.id} className="flex items-start justify-between gap-3 py-1.5">
                 <div className="min-w-0">
                   <div className="break-words font-medium">{plugin.name}</div>
                   <p className="break-words text-ui-sm text-qn-muted">

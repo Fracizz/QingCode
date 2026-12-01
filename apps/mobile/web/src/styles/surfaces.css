@@ -21,6 +21,10 @@
     var(--color-qn-card) 74%);
 }
 
+.qn-connection-card > .qn-dot[data-tone="ok"] {
+  background: var(--color-qn-status-dot-ok);
+}
+
 .qn-connection-card .qn-row-trigger {
   align-self: stretch;
   align-items: flex-start;

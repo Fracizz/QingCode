@@ -13,7 +13,7 @@ import type {
 } from '../../../shared/backendApi'
 import { call, on, onBackendRestart } from '../lib/backend'
 import { friendlyError } from '../lib/errors'
-import { isTargetActive } from '../lib/targetStatus'
+import { isTargetActive, isTargetBusy } from '../lib/targetStatus'
 
 export type ConnectCredentials = {
   password?: string
@@ -54,6 +54,7 @@ let subscribed = false
 const connecting = new Map<string, { startup: boolean }>()
 const LAST_TARGET_KEY = 'qn-last-target'
 const SIDEBAR_KEY = 'qn-sidebar-targets'
+export const TARGET_CONNECTION_TIMEOUT_MS = 120_000
 
 function readSidebarIds(): string[] {
   try {
@@ -75,6 +76,34 @@ function saveSidebarIds(ids: string[]): void {
 /** 侧栏要铺开的目标：本机 + 用户加入的 + 当前活动目标，按目标列表顺序。 */
 export function sidebarTargets(targets: Target[], sidebarIds: string[], selectedId: string): Target[] {
   return targets.filter((target) => target.id === 'local' || target.id === selectedId || sidebarIds.includes(target.id))
+}
+
+export function needsSshPassword(target: Target | undefined): boolean {
+  return target?.kind === 'ssh' && target.auth.kind === 'password' && !target.hasSavedSecret && !target.direct
+}
+
+/** 收到未连接的 RPC 后，等已有连接或用已配置的方式补连一次。 */
+export function restoreTargetConnection(id: string, autoConnect: boolean): Promise<boolean> {
+  const { targets, states, connect } = useTargets.getState()
+  const busy = isTargetBusy(states[id]?.state ?? 'idle')
+  const target = targets.find((item) => item.id === id)
+  if (!busy && (!autoConnect || (id !== 'local' && (!target || needsSshPassword(target))))) {
+    return Promise.resolve(false)
+  }
+  return new Promise((resolve) => {
+    const finish = (ready: boolean) => {
+      clearTimeout(timer)
+      unsubscribe()
+      resolve(ready)
+    }
+    const timer = setTimeout(() => finish(false), TARGET_CONNECTION_TIMEOUT_MS)
+    const unsubscribe = useTargets.subscribe((next, previous) => {
+      const status = next.states[id]
+      if (status === previous.states[id] || !status || isTargetBusy(status.state)) return
+      finish(status.state === 'ready')
+    })
+    if (!busy) void connect(id)
+  })
 }
 
 export const useTargets = create<TargetsState>((set, get) => ({
