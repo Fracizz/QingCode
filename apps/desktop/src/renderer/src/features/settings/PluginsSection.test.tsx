@@ -113,3 +113,37 @@ it('目标连通时优先显示 ccusage，刷新不可用时改用已导入的�
     vi.unstubAllGlobals()
   }
 })
+
+it('统一导入入口识别 ccusage，确认安装后补读报表', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('qn', { openFile: vi.fn().mockResolvedValue('/offline/ccusage.qnplugin') })
+  const previousTargets = useTargets.getState()
+  useTargets.setState({ targets: [LOCAL_TARGET], selectedId: 'local', states: { local: { id: 'local', state: 'ready' } } })
+  const info: RgPluginInfo = { platform: 'linux-x64', version: '20.1.2', sha256: 'a'.repeat(64) }
+  const installed: RgPluginStatus = { platform: info.platform, source: 'managed', version: info.version, installed: info }
+  const request = vi.mocked(call)
+  request.mockResolvedValueOnce([]).mockResolvedValueOnce({ platform: info.platform, source: 'missing' })
+    .mockResolvedValueOnce({}).mockResolvedValueOnce(null)
+    .mockResolvedValueOnce({ ...info, tool: 'ccusage' }).mockResolvedValueOnce([info])
+    .mockResolvedValueOnce(installed).mockResolvedValueOnce(installed).mockResolvedValueOnce(null)
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    await act(() => root.render(<TooltipProvider><PluginsSection visible={(id) => id === 'ccusage-reports'} /></TooltipProvider>))
+    const button = (label: string, parent: ParentNode = host) => [...parent.querySelectorAll('button')].find((node) => node.textContent === label)!
+    await act(() => button('导入离线包').click())
+    expect(request).toHaveBeenCalledWith('plugins.import', { path: '/offline/ccusage.qnplugin' })
+    expect(host.textContent).toContain('已导入 ccusage 20.1.2 · linux-x64')
+    expect(request.mock.calls.some(([method]) => method === 'plugins.install')).toBe(false)
+    await act(() => button('安装 ccusage 20.1.2').click())
+    await act(() => button('安装', document.querySelector('[role="dialog"]')!).click())
+    expect(request).toHaveBeenCalledWith('plugins.install', { id: 'local', tool: 'ccusage', info })
+    expect(request.mock.calls.filter(([method]) => method === 'usageReports.read')).toHaveLength(2)
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useTargets.setState(previousTargets, true)
+    request.mockReset()
+    vi.unstubAllGlobals()
+  }
+})
