@@ -199,7 +199,7 @@ function harness(options: {
   return { bridge, sent, recv, events, queries }
 }
 
-it('缓存读取不启动 CLI，详情缺读数时补查，手动刷新共用 2 分钟间隔', async () => {
+it('缓存读取不启动 CLI，详情缺读数时补查，手动刷新共用 15 分钟间隔', async () => {
   const h = harness({
     usageProbe: true,
     commands: [{ name: 'usage' }],
@@ -229,14 +229,14 @@ it('缓存读取不启动 CLI，详情缺读数时补查，手动刷新共用 2 
       ((msg.params as Json | undefined)?.rateLimits as Json | undefined)?.limitId === 'claude-cli-usage'))
     expect(probe.closed).toBe(true)
 
-    advance = 115_000
+    advance = 895_000
     request(h, 'r2', 'account/rateLimits/read', {})
     expect(((await response(h, 'r2')).result as Json).rateLimits).toMatchObject({
       limitId: 'claude-cli-usage', primary: { usedPercent: 27, windowDurationMins: 300 }, secondary: { usedPercent: 93 },
     })
     expect(h.queries).toHaveLength(1)
 
-    advance = 120_000
+    advance = 900_000
     request(h, 'detail', 'qingcode/claude/quota/read', { mode: 'detail' })
     expect(((await response(h, 'detail')).result as Json).rateLimits).toMatchObject({ limitId: 'claude-cli-usage' })
     expect(h.queries).toHaveLength(1)

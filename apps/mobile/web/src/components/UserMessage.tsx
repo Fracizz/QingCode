@@ -1,7 +1,8 @@
+import { RevisionEditor } from '../../../../desktop/src/renderer/src/features/composer/RevisionEditor'
 import { Check, CircleAlert, Copy, FileText, ImageIcon, Pencil, Play, Quote } from 'lucide-react'
 import { useContext, useEffect, useRef, useState } from 'react'
-import { attachmentReferenceText, attachmentTextPattern, editUserText, embeddedImageName, formatSentTime, formatSkillText, imagePlaceholder,
-  sentMessageParts, splitComposerTokens, splitSentInlineCode, splitUserText, t, userFileReferences, type ItemView, type UserInput } from '@qn/codex-client'
+import { attachmentReferenceText, attachmentTextPattern, editUserMessage, embeddedImageName, formatSentTime, imagePlaceholder,
+  sentMessageParts, splitComposerTokens, splitSentInlineCode, splitUserText, t, userFileReferences, userMessageDraft, type ItemView, type UserInput } from '@qn/codex-client'
 import { copyWithFeedback } from '../clipboard'
 import { basename, isAbsolutePath, isImagePath, parseFileHref, resolvePath } from '../fileLinks'
 import { ImagePreviewGroup } from './ImageThumbnail'
@@ -40,7 +41,7 @@ export function UserMessage({ item, onQuote, onResend, resendNote, continueActio
     const timer = window.setTimeout(() => setCopied(false), 1600)
     return () => window.clearTimeout(timer)
   }, [copied])
-  const body = formatSkillText(parsed.text, parsed.skills)
+  const body = userMessageDraft(parsed)
   const files = userFileReferences(item, parsed)
   const attachmentLinks = new Map<string, { name: string; Icon: typeof ImageIcon; open?: () => void; preview?: boolean }>()
   for (const { name, path } of files) {
@@ -64,10 +65,10 @@ export function UserMessage({ item, onQuote, onResend, resendNote, continueActio
   const long = isLongUserText(body)
   const attachments = item.inputExtras ?? []
   const localImage = attachments.some((item) => item.type === 'localImage')
-  const revised = edit === null ? '' : editUserText(item.text, edit, item.skills)
+  const revision = edit === null ? null : editUserMessage(item, edit)
   // 与电脑版一致：不改内容也能提交，即原样重新发送。
-  const canSave = !!onResend && edit !== null && !localImage && Boolean(revised.trim() || attachments.length)
-  const startEdit = onResend ? () => { setFailed(false); setEdit(parsed.text) } : undefined
+  const canSave = Boolean(onResend && revision && !localImage && (revision.text.trim() || revision.attachments.length))
+  const startEdit = onResend ? () => { setFailed(false); setEdit(body) } : undefined
 
   const attachmentPattern = attachmentTextPattern(attachmentLinks.keys())
   const skillTokens = parsed.skills.map((name) => ({ name }))
@@ -98,11 +99,11 @@ export function UserMessage({ item, onQuote, onResend, resendNote, continueActio
   })
 
   async function submit() {
-    if (!onResend || !canSave || saving) return
+    if (!onResend || !revision || !canSave || saving) return
     setSaving(true)
     setFailed(false)
     try {
-      if (await onResend(revised, attachments)) setEdit(null)
+      if (await onResend(revision.text, revision.attachments)) setEdit(null)
       else setFailed(true)
     } finally {
       setSaving(false)
@@ -200,8 +201,8 @@ export function UserMessage({ item, onQuote, onResend, resendNote, continueActio
       {edit !== null && (
         <Dialog title={t('编辑并重发')} onClose={() => { if (!saving) setEdit(null) }}>
           <form onSubmit={(event) => { event.preventDefault(); void submit() }}>
-            <textarea className="qn-input w-full resize-y" aria-label={t('修改消息')} rows={4} value={edit}
-              disabled={saving} onChange={(event) => setEdit(event.target.value)} />
+            <RevisionEditor className="qn-input" label={t('修改消息')} value={edit} skills={skillTokens}
+              disabled={saving} onChange={setEdit} />
             {resendNote && <p className="mt-2 text-xs text-qn-muted">{resendNote}</p>}
             {localImage && <p className="mt-2 text-xs text-qn-warn">{t('此消息含目标机本地图片，请在电脑上重发。')}</p>}
             {failed && <p className="mt-2 text-xs text-qn-warn" role="status">{t('发送失败，修改已保留。')}</p>}

@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { ContextMenu } from 'radix-ui'
 import { Columns2, FileText, MessageSquarePlus, Rows3 } from 'lucide-react'
-import { diffLineNumber, diffSelectionQuote, selectDiffLine, selectedDiffLine, t, translateMessage, type DiffSelection } from '@qn/codex-client'
+import { diffTextSelectionQuote, t, translateMessage } from '@qn/codex-client'
+import { ContextMenuContent, ContextMenuItem } from '../../components/primitives'
 import { ErrorNote, Modal, Spinner, EmptyState } from '../../components/ui'
 import { cn } from '../../lib/cn'
 import { parseUnifiedDiff } from './diffModel'
@@ -30,10 +32,37 @@ type Props = {
 }
 
 const ROW_TONE: Record<string, string> = {
-  add: 'bg-emerald-500/10 text-emerald-300',
-  remove: 'bg-red-500/10 text-red-300',
+  add: 'bg-qn-ok/10 text-qn-ok',
+  remove: 'bg-qn-danger/10 text-qn-danger',
   meta: 'text-qn-dim',
   context: 'text-qn-text/85',
+}
+
+function selectedDiffText(container: HTMLElement) {
+  const selection = container.ownerDocument.getSelection()
+  if (!selection || selection.isCollapsed || !selection.rangeCount) return null
+  const range = selection.getRangeAt(0)
+  if (!container.contains(range.commonAncestorContainer)) return null
+
+  const ancestor = range.commonAncestorContainer
+  const element = ancestor instanceof Element ? ancestor : ancestor.parentElement
+  const line = element?.closest<HTMLElement>('[data-diff-line]')
+  if (line) {
+    const index = Number(line.dataset.diffLine)
+    return { start: index, end: index, text: range.toString() }
+  }
+
+  // 只提取源码 span，避免把跨行选区中的两列行号带入引用。
+  const lines = Array.from(range.cloneContents().querySelectorAll<HTMLElement>('[data-diff-line]'))
+    .filter((item) => item.textContent)
+  const first = lines[0]
+  const last = lines.at(-1)
+  if (!first || !last) return null
+  return {
+    start: Number(first.dataset.diffLine),
+    end: Number(last.dataset.diffLine),
+    text: lines.map((item) => item.textContent).join('\n'),
+  }
 }
 
 /** text 模式、旧 server / 非仓库、数据加载失败时退回统一 diff 文本渲染。 */
@@ -50,14 +79,15 @@ function UnifiedDiffBody({
   numbered,
 }: Pick<Props, 'diff' | 'status' | 'path' | 'error' | 'errorCode' | 'onRetry' | 'onOpenFile' | 'referencePath' | 'beginAnnotation'> & { numbered: boolean }) {
   const rows = useMemo(() => parseUnifiedDiff(diff), [diff])
-  const [selection, setSelection] = useState<DiffSelection | null>(null)
+  const [menuQuote, setMenuQuote] = useState('')
   const [annotation, setAnnotation] = useState<{ quote: string; submit: (comment: string) => boolean } | null>(null)
   const [comment, setComment] = useState('')
   const [annotationError, setAnnotationError] = useState('')
-  const canAnnotate = !!beginAnnotation && !!referencePath && rows.some((row) => row.hunk !== null)
-  const quote = canAnnotate ? diffSelectionQuote(referencePath, rows, selection, numbered) : ''
-  const startAnnotation = () => {
-    const submit = quote && beginAnnotation?.(quote)
+  const diffPane = useRef<HTMLDivElement>(null)
+  const commentInput = useRef<HTMLTextAreaElement>(null)
+  const canAnnotate = !!beginAnnotation && !!referencePath
+  const startAnnotation = (quote: string) => {
+    const submit = beginAnnotation?.(quote)
     if (!submit) return setAnnotationError(t('请先打开当前项目的对话'))
     setAnnotationError('')
     setComment('')
@@ -89,46 +119,59 @@ function UnifiedDiffBody({
     )
   }
   return <>
-    {canAnnotate && <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-qn-border px-2 py-1">
-      <button type="button" className="qn-button-subtle inline-flex items-center gap-1.5 text-ui-sm" onClick={startAnnotation} disabled={!quote}>
-        <MessageSquarePlus size={14} aria-hidden />{t('添加批注')}
-      </button>
-      <span className="text-ui-xs text-qn-muted">{t('点行号选中，再按住 Shift 点行号可选连续多行。')}</span>
-      {annotationError && !annotation && <p role="status" className="text-ui-xs text-qn-warn">{annotationError}</p>}
-    </div>}
-    <div className="qn-scroll min-h-0 flex-1 overflow-auto bg-qn-code font-[family-name:var(--qn-editor-font-family,var(--font-mono))] text-[length:var(--qn-editor-font-size,13px)] leading-[1.6]">
-      {rows.length === 0 ? (
-        <EmptyState>{t('没有改动 · {path}', { path })}</EmptyState>
-      ) : (
-        <div className="min-w-max py-1">
-          {rows.map((row, index) => (
-            <div key={index} className={cn('flex min-h-5 px-1', ROW_TONE[row.kind])}>
-              {(['old', 'new'] as const).map((side) => {
-                const number = diffLineNumber(row, side)
-                const label = side === 'old' ? t('旧版本第 {line} 行', { line: number ?? 0 }) : t('新版本第 {line} 行', { line: number ?? 0 })
-                const classes = cn('w-11 shrink-0 select-none pr-2 text-right text-qn-muted', side === 'new' && 'border-r border-qn-border')
-                return canAnnotate && number ? <button key={side} type="button" aria-label={label}
-                  className={cn(classes, 'qn-button-subtle rounded-none hover:text-qn-text aria-pressed:bg-qn-active aria-pressed:text-qn-text')}
-                  aria-pressed={selectedDiffLine(selection, row, side, index)}
-                  onClick={(event) => setSelection((previous) => selectDiffLine(rows, previous, side, index, event.shiftKey))}>{number}</button>
-                  : <span key={side} className={classes}>{number ?? ''}</span>
-              })}
-              <span className="whitespace-pre pl-2 pr-4">{row.text || ' '}</span>
+    {annotationError && !annotation && <p role="status" className="shrink-0 px-3 py-1 text-ui-xs text-qn-warn">{annotationError}</p>}
+    <ContextMenu.Root onOpenChange={(open) => { if (!open) setMenuQuote('') }}>
+      <ContextMenu.Trigger asChild disabled={!canAnnotate}>
+        <div
+          ref={diffPane}
+          tabIndex={canAnnotate ? 0 : undefined}
+          onContextMenuCapture={(event) => {
+            if (!canAnnotate) return
+            const selection = selectedDiffText(event.currentTarget)
+            const quote = selection ? diffTextSelectionQuote(referencePath, rows.slice(selection.start, selection.end + 1), selection.text, numbered) : ''
+            setMenuQuote(quote)
+            if (!quote) event.preventDefault()
+          }}
+          className="qn-scroll min-h-0 flex-1 overflow-auto bg-qn-code font-[family-name:var(--qn-editor-font-family,var(--font-mono))] text-[length:var(--qn-editor-font-size,13px)] leading-[1.6]"
+        >
+          {rows.length === 0 ? (
+            <EmptyState>{t('没有改动 · {path}', { path })}</EmptyState>
+          ) : (
+            <div className="min-w-max py-1">
+              {rows.map((row, index) => (
+                <div key={index} className={cn('flex min-h-5 px-1', ROW_TONE[row.kind])}>
+                  <span className="w-11 shrink-0 select-none pr-2 text-right text-qn-muted">{row.oldLine}</span>
+                  <span className="w-11 shrink-0 select-none border-r border-qn-border pr-2 text-right text-qn-muted">{row.newLine}</span>
+                  <span data-diff-line={index} className="whitespace-pre pl-2 pr-4">{row.text || ' '}</span>
+                </div>
+              ))}
             </div>
-          ))}
+          )}
         </div>
-      )}
-    </div>
-    {annotation && <Modal title={t('差异批注')} onClose={() => setAnnotation(null)}>
+      </ContextMenu.Trigger>
+      <ContextMenuContent aria-label={t('差异操作')} onCloseAutoFocus={(event) => { if (annotation) event.preventDefault() }}>
+        <ContextMenuItem icon={<MessageSquarePlus size={14} />} disabled={!menuQuote} onSelect={() => startAnnotation(menuQuote)}>
+          {t('添加批注')}
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu.Root>
+    {annotation && <Modal title={t('差异批注')} onClose={() => setAnnotation(null)}
+      onOpenAutoFocus={(event) => {
+        event.preventDefault()
+        commentInput.current?.focus()
+      }}
+      onCloseAutoFocus={(event) => {
+        event.preventDefault()
+        diffPane.current?.focus({ preventScroll: true })
+      }}>
       <form onSubmit={(event) => {
         event.preventDefault()
         if (!comment.trim()) return
         if (!annotation.submit(comment.trim())) return setAnnotationError(t('对话已切换，请返回原对话后添加批注'))
         setAnnotation(null)
-        setSelection(null)
       }}>
         <pre className="qn-scroll max-h-40 overflow-auto whitespace-pre-wrap wrap-anywhere rounded-lg bg-qn-code p-2 text-ui-sm">{annotation.quote}</pre>
-        <textarea rows={3} className="qn-input mt-2 w-full" aria-label={t('批注内容')} value={comment}
+        <textarea ref={commentInput} rows={3} className="qn-input mt-2 w-full" aria-label={t('批注内容')} value={comment}
           onChange={(event) => setComment(event.target.value)} />
         {annotationError && <p role="alert" className="mt-2 text-ui-sm text-qn-warn">{annotationError}</p>}
         <div className="mt-3 flex justify-end gap-2">

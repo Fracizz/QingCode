@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { deleteCharBackward } from '@codemirror/commands'
+import { EditorView } from '@codemirror/view'
 import type { ItemView } from '@qn/codex-client'
 import { act, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -323,12 +325,54 @@ it('不改内容也能直接重发原文和附件', async () => {
   try {
     await act(() => root.render(<MessageItem item={{ kind: 'user', id: 'original', text, inputExtras: [image] }} onEdit={onEdit} />))
     await act(() => host.querySelector<HTMLButtonElement>('[aria-label="编辑消息"]')!.click())
-    expect(host.querySelector('textarea')?.value).toBe('检查改动')
+    expect(host.querySelector('textarea')?.value).toBe('/review 检查改动')
     await act(() => host.querySelector<HTMLButtonElement>('button[type="submit"]')!.click())
-    expect(onEdit).toHaveBeenCalledExactlyOnceWith('检查改动', [{ type: 'text', text, text_elements: [] }, image])
+    expect(onEdit).toHaveBeenCalledExactlyOnceWith('/review 检查改动', [{ type: 'text', text, text_elements: [] }, image])
   } finally {
     await act(() => root.unmount())
     host.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('编辑重发在参数原位展示重复技能，删除最后一个标签后移除技能输入', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const rangeRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+  Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [] })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const onEdit = vi.fn().mockResolvedValue(true)
+  const name = 'commit-push'
+  const marker = `/${name}`
+  const text = `${marker} all  拉取代码  ${marker} all  打包`
+  const skill = { type: 'skill', name, path: '/work/skills/commit-push/SKILL.md' } as const
+  const item: ItemView = { kind: 'user', id: 'original', text, skills: [name], inputExtras: [skill] }
+  try {
+    await act(() => root.render(<MessageItem item={item} onEdit={onEdit} />))
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="编辑消息"]')!.click())
+    const area = host.querySelector('textarea')!
+    const content = host.querySelector<HTMLElement>('.cm-content')!
+    const view = EditorView.findFromDOM(content)!
+    const labels = () => [...content.querySelectorAll('[data-composer-reference]')].map((node) => node.textContent)
+    expect(document.activeElement).toBe(content)
+    expect(content.querySelector('.cm-line')?.textContent).toBe(text)
+    expect(labels()).toEqual([marker, marker])
+    await act(() => area.setSelectionRange(marker.length, marker.length))
+    await act(() => { deleteCharBackward(view) })
+    expect(labels()).toEqual([marker])
+    const end = area.value.indexOf(marker) + marker.length
+    await act(() => area.setSelectionRange(end, end))
+    await act(() => { deleteCharBackward(view) })
+    expect(labels()).toEqual([])
+    const revised = ' all  拉取代码   all  打包'
+    expect(area.value).toBe(revised)
+    await act(() => host.querySelector<HTMLButtonElement>('button[type="submit"]')!.click())
+    expect(onEdit).toHaveBeenCalledExactlyOnceWith(revised, [{ type: 'text', text: revised, text_elements: [] }])
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    if (rangeRects) Object.defineProperty(Range.prototype, 'getClientRects', rangeRects)
+    else Reflect.deleteProperty(Range.prototype, 'getClientRects')
     vi.unstubAllGlobals()
   }
 })

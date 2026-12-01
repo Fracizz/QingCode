@@ -139,7 +139,7 @@ it.each([
   ['codex', 'local', '/work', '/work/src/my notes.md'],
   ['claude', 'ssh-linux', '/work', '/work/src/my notes.md'],
   ['pi', 'ssh-windows', 'C:\\work', 'C:\\work\\src\\my notes.md'],
-] as const)('从文件管理器追加行引用到 %s 主对话，保留草稿并聚焦', async (agent, targetId, cwd, path) => {
+] as const)('从源码和 Markdown 预览追加行引用到 %s 主对话，保留草稿并聚焦', async (agent, targetId, cwd, path) => {
   const content = 'first\nsecond\nthird'
   const tab = { ...createTab({ kind: 'file', targetId, path }, 'range'), content, status: 'ready' as const, view: 'source' as const }
   useFiles.setState({ tabs: [tab], activeId: tab.id })
@@ -183,6 +183,25 @@ it.each([
   expect(mainArea?.value).toBe(`已有草稿\n${reference}\n`)
   expect(document.activeElement).toBe(mainArea)
   expect(mainArea?.selectionStart).toBe(mainArea?.value.length)
+  expect(sideArea?.value).toBe('侧聊草稿')
+
+  const previewContent = '标题\r\n\r\n第一行\r\n第二行\r\n\r\n- **第三行**\r\n- 第四行'
+  await act(() => {
+    useFiles.setState({ tabs: [{ ...tab, content: previewContent, view: 'preview' }] })
+    useDock.getState().setView('files')
+  })
+  const preview = host.querySelector('.qn-file-preview')!
+  const paragraph = preview.querySelectorAll('p')[1]!
+  const lastItem = preview.querySelectorAll('li')[1]!
+  const text = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT).nextNode()!
+  const nextText = document.createTreeWalker(lastItem, NodeFilter.SHOW_TEXT).nextNode()!
+  window.getSelection()!.setBaseAndExtent(nextText, 0, text, '第一行\n'.length)
+  await openEditorMenu(paragraph)
+  expect(menuItem('复制路径')).toBeUndefined()
+  await act(() => menuItem('添加到对话').click())
+  expect(useDock.getState().view).toBe('chat')
+  expect(mainArea?.value).toBe(`已有草稿\n${reference}\nsrc/my notes.md#L4-L6\n`)
+  expect(document.activeElement).toBe(mainArea)
   expect(sideArea?.value).toBe('侧聊草稿')
   expect(onSend).not.toHaveBeenCalled()
 })

@@ -487,6 +487,17 @@ it('消息操作菜单可引用、复制纯文本或 Markdown，自己的消息�
     // host 未挂到文档上，jsdom 不会因点击提交按钮触发表单提交，直接派发 submit。
     await act(async () => { host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
     expect(onResend).toHaveBeenCalledWith(annotated, [])
+    const skill = { type: 'skill', name: 'skill:review', path: '/work/skills/review/SKILL.md' } as const
+    const draft = '/skill:review all  先检查  /skill:review all  再检查'
+    await act(() => root.render(<MessageItem item={{ kind: 'user', id: 'own', text: draft, skills: [skill.name], inputExtras: [skill] }}
+      onResend={onResend} />))
+    await act(() => buttons()[1]!.click())
+    const editor = host.querySelector('.qn-revision-editor')!
+    expect(editor.querySelector('textarea')?.value).toBe(draft)
+    expect([...editor.querySelectorAll('[data-inline-code]')].map((node) => node.textContent))
+      .toEqual(['/skill:review', '/skill:review'])
+    await act(async () => { host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
+    expect(onResend).toHaveBeenLastCalledWith(draft, [skill])
     // 不能编辑时（如运行中）只剩复制。
     await act(() => root.render(<MessageItem item={{ kind: 'user', id: 'own', text }} onQuote={onQuote} />))
     expect(buttons()).toHaveLength(1)

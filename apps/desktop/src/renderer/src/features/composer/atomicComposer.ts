@@ -176,14 +176,14 @@ function createComposer(area: HTMLTextAreaElement, host: HTMLElement, onSelectio
   }
 }
 
-export function useAtomicComposer(area: RefObject<HTMLTextAreaElement | null>, source: RefObject<HTMLDivElement | null>, onSelection: () => void) {
+export function useAtomicComposer(area: RefObject<HTMLTextAreaElement | null>, source: RefObject<HTMLDivElement | null>, onSelection?: () => void) {
   const selectionListener = useRef(onSelection)
   selectionListener.current = onSelection
   const host = useRef<HTMLDivElement>(null)
   const controller = useRef<ReturnType<typeof createComposer> | null>(null)
   useLayoutEffect(() => {
     if (!host.current || !area.current || !document.createRange().getClientRects) return
-    const editor = createComposer(area.current, host.current, () => selectionListener.current())
+    const editor = createComposer(area.current, host.current, () => selectionListener.current?.())
     controller.current = editor
     return () => { controller.current = null; editor.destroy() }
   }, [area])

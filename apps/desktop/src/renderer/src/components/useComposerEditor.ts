@@ -138,8 +138,9 @@ export function useComposerEditor({
     return receiveProjectMentions(targetId, root, {
       mention: (relative) => append(appendProjectMention(value, relative)),
       quoteKey: projectQuoteKey,
-      quote: onProjectQuote && ((quote, comment) => {
+      quote: onProjectQuote && ((quote, comment, focusComposer = true) => {
         onProjectQuote(quote, comment)
+        if (!focusComposer) return
         useDock.getState().setView('chat')
         requestAnimationFrame(() => areaRef.current?.focus())
       }),

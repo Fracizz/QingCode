@@ -5,7 +5,7 @@
 import { randomUUID } from 'node:crypto'
 import type { AccountInfo, McpServerStatus, Options, PermissionMode, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import type { ThreadStatus } from '../../../../vendor/codex-protocol/ts/v2/ThreadStatus'
-import { AGENT_CAPABILITIES, classifyJsonRpc, PROMPT_SUGGESTION_METHOD, USAGE_MIN_INTERVAL_MS, type BackgroundTask, type BackgroundTaskSnapshot, type JsonRpcId } from '@qn/protocol'
+import { AGENT_CAPABILITIES, classifyJsonRpc, PROMPT_SUGGESTION_METHOD, type BackgroundTask, type BackgroundTaskSnapshot, type JsonRpcId } from '@qn/protocol'
 import {
   AgentHostError,
   agentConfigEnv,
@@ -145,6 +145,7 @@ interface ClaudeScope {
 
 const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60 * 1000
 const QUEUED_TURN_IDLE_GRACE_MS = 1500
+const CLAUDE_USAGE_PROBE_MIN_INTERVAL_MS = 15 * 60_000
 // 旧缓存的显示名已拼入模型 ID，新格式保存 SDK 原名和独立的 ID。
 const MODEL_CACHE_FORMAT_VERSION = 2
 
@@ -400,7 +401,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     const profile = statusLineProfile(scope.directory)
     const previous = this.usageProbes.get(profile)
     const now = Date.now()
-    if (previous && (previous.running || now - previous.startedAt < USAGE_MIN_INTERVAL_MS)) return
+    if (previous && (previous.running || now - previous.startedAt < CLAUDE_USAGE_PROBE_MIN_INTERVAL_MS)) return
     const probe = { startedAt: now, running: true }
     this.usageProbes.set(profile, probe)
     const deps = this.requireDeps()

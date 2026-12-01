@@ -77,8 +77,27 @@ it('紧凑预览保留完整长文本并限制滚动区域的高度', async () =
     vi.advanceTimersByTime(400)
   })
   expect(tooltip()?.textContent).toBe(body)
-  expect(tooltip()?.classList.contains('max-h-[min(12rem,25vh)]')).toBe(true)
+  expect(tooltip()?.style.maxHeight).toContain('min(12rem, 25vh,')
   expect(tooltip()?.classList.contains('overflow-auto')).toBe(true)
+})
+
+it.each(['工具按钮', '文件路径'])('%s的提示会避开原生窗口按钮所在的标题栏', async (kind) => {
+  const label = '下载远程磁盘文件到本机'
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    return this.tagName === 'BUTTON' ? new DOMRect(760, 45, 24, 24) : new DOMRect()
+  })
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(900)
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600)
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(210)
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(24)
+
+  await render(kind === '工具按钮'
+    ? <TooltipProvider><Tip label={label}><button>下载</button></Tip></TooltipProvider>
+    : <button data-qn-tip={label}>下载</button>)
+  await act(() => host.querySelector('button')!.focus())
+
+  expect(tooltip()?.textContent).toBe(label)
+  expect(tooltip()?.closest('[data-side]')?.getAttribute('data-side')).toBe('bottom')
 })
 
 it('键盘聚焦文件树时跟随活动行，并在 Esc 后恢复原有的无障碍描述', async () => {

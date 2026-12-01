@@ -57,7 +57,6 @@ function TabBody({
   onRefresh,
   onLoadMore,
   onOpenFile,
-  onCopyPath,
 }: {
   tab: Tab
   editorRef: RefObject<EditorView | null>
@@ -65,7 +64,6 @@ function TabBody({
   onRefresh: () => void
   onLoadMore: () => void
   onOpenFile: () => void
-  onCopyPath: () => void
 }) {
   const edit = useFiles((state) => state.edit)
   const save = useFiles((state) => state.save)
@@ -105,6 +103,13 @@ function TabBody({
     )
   }
   const kind = fileKind(tab.path)
+  const path = toWorkspaceRoot(tab.path)
+  const referencePath = tab.status === 'ready' ? (project ? relativePath(project.cwd, path).replaceAll('\\', '/') : path) : undefined
+  const addReference = (reference: string): boolean => {
+    if (project && addProjectFileReference(project.targetId, project.cwd, reference)) return true
+    useTargets.setState({ notice: t('请先打开当前项目的对话') })
+    return false
+  }
   const onDownload = tab.status === 'ready'
     ? (openAfterDownload: boolean, onProgress: (progress: FileDownloadProgress) => void) =>
       downloadProjectFile(tab.targetId, project?.cwd ?? dirname(tab.path), tab.path, openAfterDownload, onProgress)
@@ -130,14 +135,13 @@ function TabBody({
   } else if (kind === 'markdown' && tab.view === 'preview') {
     body = <>
       <MarkdownPreview key={tab.id} content={tab.content} targetId={tab.targetId} cwd={tab.cwd ?? dirname(tab.path)}
-        onCopyPath={onCopyPath} onViewSource={() => useFiles.getState().setView(tab.id, 'source')} />
+        referencePath={referencePath} onAddReference={addReference}
+        onViewSource={() => useFiles.getState().setView(tab.id, 'source')} />
       {tab.truncated && <button type="button" className="qn-button-subtle" disabled={tab.busy} onClick={onLoadMore}>
         {tab.busy ? t('加载中…') : t('加载更多')}
       </button>}
     </>
   } else {
-    const path = toWorkspaceRoot(tab.path)
-    const referencePath = project ? relativePath(project.cwd, path).replaceAll('\\', '/') : path
     body = (
       <CodeEditor
         viewRef={editorRef}
@@ -145,12 +149,8 @@ function TabBody({
         onChange={(text) => edit(tab.id, text)}
         onSave={() => void save(tab.id)}
         onLoadMore={onLoadMore}
-        referencePath={tab.status === 'ready' ? referencePath : undefined}
-        onAddReference={(reference) => {
-          if (project && addProjectFileReference(project.targetId, project.cwd, reference)) return true
-          useTargets.setState({ notice: t('请先打开当前项目的对话') })
-          return false
-        }}
+        referencePath={referencePath}
+        onAddReference={addReference}
         onCopyReference={(reference) => {
           void copyText(reference).then((copied) => {
             useTargets.setState({ notice: copied ? t('已复制引用') : t('复制失败') })
@@ -307,7 +307,6 @@ export function FilePane({ className, scope, primary = false }: {
           onRefresh={() => refresh(active.id)}
           onLoadMore={() => loadMore(active.id)}
           onOpenFile={() => openFile({ targetId: active.targetId, path: active.path })}
-          onCopyPath={() => copyPath(active.path)}
         />
       ) : (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 px-6 text-center">

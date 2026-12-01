@@ -2,7 +2,12 @@
 import { isSamePath, toWorkspaceRoot } from '../explorer/treeModel'
 
 type Receiver = (text: string) => void
-type ProjectReceivers = { mention: Receiver; quote?: (text: string, comment?: string) => void; quoteKey?: string; fileReference?: Receiver }
+type ProjectReceivers = {
+  mention: Receiver
+  quote?: (text: string, comment?: string, focusComposer?: boolean) => void
+  quoteKey?: string
+  fileReference?: Receiver
+}
 let active: ({ targetId: string; root: string } & ProjectReceivers) | null = null
 
 export function receiveProjectMentions(targetId: string, root: string, receivers: ProjectReceivers) {
@@ -45,7 +50,7 @@ export function prepareProjectDiffAnnotation(targetId: string, root: string, dra
   return (comment: string): boolean => {
     const receive = receiver()
     if (!receive) return false
-    receive(quote, comment)
+    receive(quote, comment, false)
     return true
   }
 }

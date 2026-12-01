@@ -1,4 +1,5 @@
 import type { UserInput } from './codex-types'
+import type { ItemView } from './conversationState'
 import { attachmentReferenceText, attachmentTextPattern, composeAttachmentText, embeddedImageName, IMAGE_NOTE, imagePlaceholder } from './attachmentText'
 import { basename } from './fileLocations'
 import { hasSkillToken, takeSkillTokens } from './skillTokens'
@@ -122,11 +123,23 @@ export function splitUserText(text: string, structuredSkills: readonly string[] 
   return { text: body, skills, ...attachments }
 }
 
-export function editUserText(original: string, text: string, structuredSkills: readonly string[] = []): string {
-  const parsed = splitUserText(original, structuredSkills)
-  const body = structuredSkills.length ? text : [...parsed.skills.map((skill) => `/${skill}`), text].filter(Boolean).join(' ')
-  const notes = splitNotes(original)
-  // 说明段原样保留，重新发送时图片与附件仍能对上编号和路径。
-  const suffix = original.slice(notes.body.length).trim()
-  return suffix ? `${body}\n\n${suffix}`.trim() : body
+export function userMessageDraft({ text, skills }: { text: string; skills: readonly string[] }): string {
+  return formatSkillText(text, skills).replace(/\r\n?/g, '\n')
+}
+
+export function editUserMessage(item: Extract<ItemView, { kind: 'user' }>, draft: string) {
+  const parsed = splitUserText(item.text, item.skills)
+  const attachments = item.inputExtras ?? []
+  if (draft === userMessageDraft(parsed)) return { text: item.text, attachments }
+  // 桥接历史可能有一个未显示的命令前缀，只有正文仍引用该技能时才恢复它。
+  const prefix = item.skills?.length ? [] : parsed.skills
+    .filter((name) => hasSkillToken(parsed.text, name) && hasSkillToken(draft, name))
+    .map((name) => `/${name}`)
+  const body = [...prefix, draft].filter(Boolean).join(' ')
+  const notes = splitNotes(item.text)
+  const suffix = item.text.slice(notes.body.length).trim()
+  return {
+    text: suffix ? `${body}\n\n${suffix}`.trim() : body,
+    attachments: attachments.filter((entry) => entry.type !== 'skill' || hasSkillToken(draft, entry.name)),
+  }
 }
