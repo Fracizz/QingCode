@@ -43,7 +43,7 @@ it('项目对话数控制整组折叠，显示更多只调整预览条数，搜�
       root.render(<WorkspaceHome />)
     })
     const groupToggle = toggle()!
-    const title = host.querySelector('.qn-group-title')!
+    const title = host.querySelector<HTMLButtonElement>('button.qn-group-title')!
     const groupList = host.querySelector<HTMLElement>(`[id="${groupToggle.getAttribute('aria-controls')}"]`)!
     expect(title.nextElementSibling).toBe(groupToggle)
     expect(groupToggle.textContent).toBe('12')
@@ -69,11 +69,13 @@ it('项目对话数控制整组折叠，显示更多只调整预览条数，搜�
     const search = host.querySelector<HTMLInputElement>('input[type="search"]')!
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, '对话 12')
     await act(() => { search.dispatchEvent(new Event('input', { bubbles: true })) })
+    expect(title.disabled).toBe(true)
     expect(toggle()).toBeNull()
     expect(host.querySelector('.qn-project-thread-count .sr-only')?.textContent).toBe('1 条对话')
     expect(rows()).toHaveLength(1)
 
     await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="清空搜索"]')!.click())
+    expect(title.disabled).toBe(false)
     expect(toggle()?.getAttribute('aria-expanded')).toBe('false')
     expect(groupList.hidden).toBe(true)
     await act(() => toggle()!.click())

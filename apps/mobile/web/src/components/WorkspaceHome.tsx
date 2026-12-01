@@ -356,13 +356,15 @@ export function WorkspaceHome() {
                   {({ project, threads }) => {
                     const projectKey = workspaceProjectKey(project)
                     const expanded = searching || !preferences?.collapsedProjects?.includes(projectKey)
+                    // 搜索结果始终展开，退出搜索后继续使用原来的折叠状态。
+                    const toggleProject = !searching && desktopId ? () => toggleProjectCollapse(desktopId, project) : undefined
                     const listId = `${threadListId}-${encodeURIComponent(projectKey)}`
                     const detailsId = `${listId}-details`
                     const target = targets.find((item) => item.id === project.targetId)
                     return <section className="qn-workspace-group">
                       <div className="qn-group-heading">
-                        <button type="button" className="qn-group-title" onClick={() => void showWorkspaceProject(project)}
-                          aria-label={t('进入 {name} 项目的对话', { name: project.name })} aria-describedby={detailsId}>
+                        <button type="button" className="qn-group-title" onClick={toggleProject} disabled={!toggleProject}
+                          aria-label={project.name} aria-describedby={detailsId} aria-controls={listId} aria-expanded={expanded}>
                           <ProjectInitial name={project.name} />
                           <div className="flex min-w-0 items-center gap-1.5">
                             <h2 className="min-w-0 truncate">{project.name}</h2>
@@ -372,7 +374,7 @@ export function WorkspaceHome() {
                           <WorkspaceProjectDetails id={detailsId} targetId={project.targetId} target={target} threads={threads} />
                         </button>
                         <ProjectThreadCount name={project.name} count={threads.length} expanded={expanded} controls={listId}
-                          onToggle={!searching && desktopId ? () => toggleProjectCollapse(desktopId, project) : undefined} />
+                          onToggle={toggleProject} />
                         {target && <NewSessionButton project={project} iconOnly className="qn-list-action qn-new-session" />}
                         <ProjectTools project={project} compact sortable={canSortGroups && groups.length > 1} />
                       </div>

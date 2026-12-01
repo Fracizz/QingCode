@@ -1,9 +1,10 @@
-import { getLocale, t } from '@qn/codex-client'
+import { getLocale, t, THREAD_LIST_PAGE_SIZE } from '@qn/codex-client'
 import { Archive, ArrowUp, Check, ChevronRight, Download, Ellipsis, Eye, EyeOff, FileText, Folder, Pin, PinOff, RotateCw, Terminal, X, type LucideIcon } from 'lucide-react'
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
+import { mergeThreadSummaries } from '../agents'
 import { browserBuild } from '../browserGateway'
 import { callDevice } from '../client'
-import { startProjectDownload, watchDownload } from '../downloads'
+import { startProjectDownload, subscribeDownload } from '../downloads'
 import { getWindowNativePort, NativeRequestError } from '../native'
 import { folderCrumbs, formatFileTime, parentFolder, projectRpc, type DeviceDownload, type ProjectFile, type ProjectFiles } from '../projectApi'
 import { friendlyError } from '../state'
@@ -96,14 +97,35 @@ function ArchivedConversations({ desktopId, project, onClose }: { desktopId: str
   const [attempt, setAttempt] = useState(0)
   const [restoring, setRestoring] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [visibleCount, setVisibleCount] = useState(THREAD_LIST_PAGE_SIZE)
+  const [restored, setRestored] = useState<Set<string>>(() => new Set())
+  const { targetId, path } = project
   useEffect(() => {
     if (!ready) return
-    let current = true
+    const controller = new AbortController()
     setResult(null)
-    void list(project).then((value) => { if (current) setResult(value) },
-      (error) => { if (current) setResult({ threads: [], error: friendlyError(error, t('读取归档失败')) }) })
-    return () => { current = false }
-  }, [list, project, attempt, ready])
+    setLoading(true)
+    setVisibleCount(THREAD_LIST_PAGE_SIZE)
+    void list({ targetId, path }, {
+      signal: controller.signal,
+      onFirstPage: (page) => setResult((previous) => ({
+        threads: mergeThreadSummaries([previous?.threads ?? [], page]), error: null,
+      })),
+    }).then((value) => {
+      if (!controller.signal.aborted) setResult(value)
+    }, (error) => {
+      if (!controller.signal.aborted) setResult({ threads: [], error: friendlyError(error, t('读取归档失败')) })
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoading(false)
+    })
+    return () => controller.abort()
+  }, [list, targetId, path, attempt, ready])
+
+  const threads = useMemo(() => {
+    const rows = result?.threads ?? []
+    return restored.size ? rows.filter((thread) => !restored.has(threadPreferenceKey(targetId, thread.agent, thread.id))) : rows
+  }, [result, restored, targetId])
 
   async function restoreThread(thread: NonNullable<typeof result>['threads'][number], key: string) {
     if (restoring) return
@@ -111,7 +133,7 @@ function ArchivedConversations({ desktopId, project, onClose }: { desktopId: str
     setError(null)
     try {
       await restore(project.targetId, thread)
-      setResult((current) => current && { ...current, threads: current.threads.filter((item) => item.id !== thread.id || item.agent !== thread.agent) })
+      setRestored((previous) => new Set(previous).add(key))
       if (useApp.getState().activeId === desktopId) void useWorkspace.getState().loadProjects(desktopId)
     } catch (error) {
       setError(friendlyError(error, t('恢复对话失败')))
@@ -126,8 +148,8 @@ function ArchivedConversations({ desktopId, project, onClose }: { desktopId: str
         : !result ? <Loading text={t('正在读取归档…')} /> : <>
           {result.error && <Note tone="error" message={result.error} actionLabel={t('重试')} onAction={() => setAttempt(attempt + 1)} />}
           {error && <Note tone="error" message={error} />}
-          {!result.error && !result.threads.length && <Empty>{t('此项目没有已归档对话。')}</Empty>}
-          {result.threads.map((thread) => {
+          {!loading && !result.error && !threads.length && <Empty>{t('此项目没有已归档对话。')}</Empty>}
+          {threads.slice(0, visibleCount).map((thread) => {
             const key = threadPreferenceKey(project.targetId, thread.agent, thread.id)
             const title = prefs?.threads[key]?.title ?? thread.title
             return <div key={key} className="qn-row gap-2 border-b border-qn-divider py-2">
@@ -137,15 +159,19 @@ function ArchivedConversations({ desktopId, project, onClose }: { desktopId: str
               </Button>
             </div>
           })}
+          {threads.length > visibleCount && <Button onClick={() => setVisibleCount((count) => count + THREAD_LIST_PAGE_SIZE)}>
+            {t('显示更多（{count} 条）', { count: threads.length - visibleCount })}
+          </Button>}
+          {loading && <Loading text={t('正在读取归档…')} />}
         </>}
     </Dialog>
   )
 }
 
 /** 目录在前，组内按名称自然排序；电脑端返回的顺序不保证。 */
-function sortEntries(entries: readonly ProjectFile[]): ProjectFile[] {
+function sortEntries(entries: readonly ProjectFile[], locale: string): ProjectFile[] {
   return [...entries].sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'dir' ? -1 : 1)
-    || a.name.localeCompare(b.name, getLocale() === 'en' ? 'en-US' : 'zh-CN', { numeric: true, sensitivity: 'base' }))
+    || a.name.localeCompare(b.name, locale, { numeric: true, sensitivity: 'base' }))
 }
 
 const LARGE_FILE_BYTES = 100 * 1024 * 1024
@@ -180,14 +206,15 @@ function ProjectFileBrowser({ project, desktopId, onClose }: {
   const fileAvailable = Boolean(getWindowNativePort())
   const locale = getLocale() === 'en' ? 'en-US' : 'zh-CN'
 
+  const search = query.trim()
+  const { id: projectId, targetId } = project
   useEffect(() => {
     const request = new AbortController()
     setListing(null)
     setMessage(null)
     setNeedsTarget(false)
-    const search = query.trim()
     const timer = setTimeout(() => {
-      void projectRpc<ProjectFiles>(project, search ? 'mobile.files.search' : 'mobile.files.list',
+      void projectRpc<ProjectFiles>({ id: projectId, targetId }, search ? 'mobile.files.search' : 'mobile.files.list',
         { path, hidden, ...(search ? { query: search } : {}) }, desktopId, request.signal).then((result) => {
         if (request.signal.aborted) return
         if (!result || !Array.isArray(result.entries)) {
@@ -204,27 +231,21 @@ function ProjectFileBrowser({ project, desktopId, onClose }: {
       })
     }, search ? 220 : 0)
     return () => { request.abort(); clearTimeout(timer) }
-  }, [project, desktopId, path, query, hidden, refresh, targetState])
+  }, [projectId, targetId, project.path, desktopId, path, search, hidden, refresh, targetState])
 
   const running = job?.state === 'running'
   const busy = running || starting !== null
 
-  // 打开页面时接上仍在后台进行的下载；进行中每 500ms 刷新一次进度。
+  const jobId = job?.id
   useEffect(() => {
     if (!fileAvailable) return
+    if (jobId) return subscribeDownload(jobId, setJob)
     let current = true
-    const poll = () => callDevice<DeviceDownload | null>('download.status', job ? { id: job.id } : {}).then((next) => {
-      if (!current || !next) return
-      if (!job && next.state !== 'running') return
-      // 页面重开时接上仍在进行的下载，完成提示统一交给应用层监听。
-      if (next.state === 'running') watchDownload(next.id)
-      setJob(next)
+    void callDevice<DeviceDownload | null>('download.status', {}).then((next) => {
+      if (current && next?.state === 'running') setJob(next)
     }, () => undefined)
-    if (!job) void poll()
-    if (!running) return () => { current = false }
-    const timer = setInterval(() => void poll(), 500)
-    return () => { current = false; clearInterval(timer) }
-  }, [fileAvailable, job?.id, running])
+    return () => { current = false }
+  }, [fileAvailable, jobId])
 
   function browse(next: string) {
     setPath(next)
@@ -267,8 +288,9 @@ function ProjectFileBrowser({ project, desktopId, onClose }: {
     return 'idle'
   }
 
-  const searching = query.trim() !== ''
-  const entries = listing ? (searching ? listing.entries : sortEntries(listing.entries)) : []
+  const searching = search !== ''
+  const entries = useMemo(() => listing ? (searching ? listing.entries : sortEntries(listing.entries, locale)) : [],
+    [listing, searching, locale])
   const crumbs = folderCrumbs(path)
   // 正在下载的文件不在当前列表里（换了目录或在搜索）时，在顶部保留一条进度，随时可取消。
   const jobVisible = running && entries.some((entry) => entry.path === job.path)

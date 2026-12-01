@@ -80,6 +80,7 @@ it('原生命令并入命令菜单，内置命令优先；计划模式在输入�
     await type('/plugin:re')
     expect(opened).toHaveBeenCalledOnce()
     expect(options().map((button) => button.textContent)).toEqual([expect.stringContaining('/plugin:review[范围]审查改动')])
+    expect(options()[0]?.querySelector('.qn-mono.font-normal')?.textContent).toBe('/plugin:review')
     await act(() => options()[0]!.click())
     expect(textarea().value).toBe('/plugin:review ')
     await type('/plugin:review 本次改动')
