@@ -1,5 +1,5 @@
 import { t } from '@qn/codex-client'
-import { Wand2 } from 'lucide-react'
+import { Blocks } from 'lucide-react'
 import { Suggestions } from '../features/composer/Suggestions'
 import type { SlashItem } from '../lib/attachments'
 import { cn } from '../lib/cn'
@@ -31,25 +31,28 @@ export function SlashMenu({
           key={item.id}
           data-index={index}
           selected={index === active}
-          className="group gap-2 py-1.5"
+          className="group gap-2.5 py-1.5"
           onMouseEnter={() => onHover(index)}
           // 阻止输入框失焦，避免菜单在选择前关闭。
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => onChoose(item)}
         >
           <span
+            aria-hidden
             className={cn(
-              'flex h-6 w-6 shrink-0 items-center justify-center rounded-md',
+              'flex size-7 shrink-0 items-center justify-center rounded-md',
               item.kind === 'skill' ? 'bg-qn-brand/10 text-qn-brand' : 'bg-qn-fg/[0.06] text-qn-muted',
             )}
           >
-            {/* 将魔杖的 45° 杆身转得更竖，贴近正文字体「/」的角度。 */}
             {item.kind === 'skill'
-              ? <Wand2 size={14} className="-rotate-[22.5deg]" />
+              ? <Blocks size={16} />
               : <span className="text-[13px] font-semibold leading-none">/</span>}
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block wrap-anywhere text-ui leading-5 text-qn-text">
+            <span className={cn(
+              'block wrap-anywhere text-ui leading-5 text-qn-text',
+              item.kind === 'skill' && 'font-mono font-semibold',
+            )}>
               /{item.name}
               {item.argumentHint && <span className="ml-1.5 text-ui-sm text-qn-muted">{item.argumentHint}</span>}
             </span>
@@ -59,7 +62,11 @@ export function SlashMenu({
               </span>
             )}
           </span>
-          {item.scope && <span className="shrink-0 text-ui-xs text-qn-dim">{item.scope}</span>}
+          {item.scope && (
+            <span className="max-w-1/4 shrink-0 truncate rounded-md bg-qn-fg/[0.06] px-1.5 py-0.5 text-ui-xs text-qn-muted group-hover:text-qn-text group-aria-selected:text-qn-text">
+              {item.scope}
+            </span>
+          )}
         </ListOption>
       ))}
     </Suggestions>
