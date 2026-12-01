@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { chatCommandQuery, chatCommandUnavailable, exactChatCommand, matchingChatCommands, planCommandTask, skillBadgeLabel } from './chatCommands'
 
 it.each([
-  ['user', '用户'], ['repo', '项目'], ['system', '全局'], ['admin', '全局'],
+  ['user', '用户'], ['repo', '项目'], ['system', 'Agent内置'], ['admin', '全局'],
   ['temporary', '技能'], [undefined, '技能'], ['unknown', '技能'],
 ] as const)('根据技能范围 %s 显示 %s', (scope, label) => {
   expect(skillBadgeLabel(scope)).toBe(label)

@@ -36,7 +36,7 @@ export function skillBadgeLabel(scope?: string): string {
   switch (scope) {
     case 'user': return t('用户')
     case 'repo': return t('项目')
-    case 'system':
+    case 'system': return t('Agent内置')
     case 'admin': return t('全局')
     default: return t('技能')
   }
