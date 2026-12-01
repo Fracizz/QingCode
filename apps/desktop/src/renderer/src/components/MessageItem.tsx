@@ -107,7 +107,7 @@ function MessageContent({ item, attachmentContext, availableSkills, showStreamin
     case 'reasoning':
       return (
         <ToolRow
-          icon={item.streaming ? <LoadingIcon size={14} /> : <Lightbulb size={14} strokeWidth={1.75} />}
+          icon={item.streaming ? <ThinkingIndicator /> : <Lightbulb size={14} strokeWidth={1.75} />}
           summary={item.streaming ? t('正在思考…') : t('思考过程')}
         >
           {item.summary.trim() && (

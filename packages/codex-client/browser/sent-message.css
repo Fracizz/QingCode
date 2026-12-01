@@ -10,8 +10,11 @@
     overflow-wrap: anywhere;
   }
 
+  /*
+   * 引用文字用正文色降透明度而非 muted：卡片铺了底色，muted 在灰色主题的气泡上不足 4.5:1。
+   */
   .qn-sent-quote {
-    color: var(--color-qn-muted);
+    color: color-mix(in srgb, var(--color-qn-text) 80%, transparent);
     font-size: 0.92em;
     line-height: 1.5;
   }
@@ -20,12 +23,21 @@
     color: var(--color-qn-text);
   }
 
+  /* 去掉左侧竖杠，只用底色分层；圆角卡片配竖杠会被裁成括号状。 */
   .qn-sent-context:not(.qn-sent-annotation) > .qn-sent-quote,
   .qn-sent-annotation {
     padding: 0.375rem 0.625rem;
-    border-inline-start: 2px solid color-mix(in srgb, var(--color-qn-muted) 75%, transparent);
     border-radius: var(--radius-md);
-    background: color-mix(in srgb, var(--color-qn-bg) 40%, transparent);
+  }
+
+  /* 回答的问题沿用问答卡片的强调色底，提问与回答在视觉上对应。 */
+  .qn-sent-context:not(.qn-sent-annotation) > .qn-sent-quote {
+    background: color-mix(in srgb, var(--color-qn-accent) 12%, transparent);
+  }
+
+  /* 划选引用不是问答，用中性浅底与之区分。 */
+  .qn-sent-annotation {
+    background: color-mix(in srgb, var(--color-qn-text) 6%, transparent);
   }
 
   .qn-sent-response {
