@@ -1,3 +1,4 @@
+import { clearAgentAuthCache } from '../agentAuthCache'
 import { QUOTA_POLL_CHECK_MS, t } from '@qn/codex-client'
 import type { StoreApi } from 'zustand'
 import { DEFAULT_AGENT } from '../agents'
@@ -682,6 +683,7 @@ export function createDesktopConnection({
           clearDesktopAccessPrefs(conn.id)
           discardDesktopQueue(conn.id)
           removeQuotaReadings(conn.id)
+          clearAgentAuthCache(conn.id)
         }
         set((state) => ({
           connections, needsRepair, form: null, page: 'connections',
@@ -783,6 +785,7 @@ export function createDesktopConnection({
       }
       removeSavedDesktopState(id)
       removeQuotaReadings(id)
+      clearAgentAuthCache(id)
       const needsRepair = { ...get().needsRepair }
       delete needsRepair[id]
       set((state) => {

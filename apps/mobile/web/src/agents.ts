@@ -52,13 +52,14 @@ export type MobileAgentSettings = {
   defaultAgent: AgentKind
   defaultAgents?: Partial<Record<string, AgentKind>>
   agentPresets?: AgentPresets
+  agentAuthRuntimeIds?: true
   fastHistoryOpen?: true
   /** 电脑网关支持锁屏后代发排队消息（mobile.queue.put / take）。 */
   backgroundQueue?: true
   globalAccessModes?: GlobalAccessModes
   /** 电脑端设置的隐藏模型名单（只读）。 */
   hiddenModels?: HiddenModels
-  agents: Record<string, Partial<Record<AgentKind, { enabled: boolean }>>>
+  agents: Record<string, Partial<Record<AgentKind, { enabled: boolean; runtimeId?: string }>>>
 }
 
 export function parseMobileAgents(value: unknown): MobileAgentSettings | null {
@@ -67,10 +68,12 @@ export function parseMobileAgents(value: unknown): MobileAgentSettings | null {
   const raw = isRecord(value.agents) ? value.agents : {}
   for (const [targetId, entry] of Object.entries(raw)) {
     if (!isRecord(entry)) continue
-    const prefs: Partial<Record<AgentKind, { enabled: boolean }>> = {}
+    const prefs: Partial<Record<AgentKind, { enabled: boolean; runtimeId?: string }>> = {}
     for (const agent of AGENTS) {
       const item = entry[agent]
-      if (isRecord(item) && typeof item.enabled === 'boolean') prefs[agent] = { enabled: item.enabled }
+      if (isRecord(item) && typeof item.enabled === 'boolean') {
+        prefs[agent] = { enabled: item.enabled, ...(typeof item.runtimeId === 'string' ? { runtimeId: item.runtimeId } : {}) }
+      }
     }
     agents[targetId] = prefs
   }
@@ -87,6 +90,7 @@ export function parseMobileAgents(value: unknown): MobileAgentSettings | null {
     defaultAgent: isAgentKind(value.defaultAgent) ? value.defaultAgent : DEFAULT_AGENT,
     ...(isRecord(value.defaultAgents) ? { defaultAgents } : {}),
     ...(agentPresets ? { agentPresets } : {}),
+    ...(value.agentAuthRuntimeIds === true ? { agentAuthRuntimeIds: true } : {}),
     ...(value.fastHistoryOpen === true ? { fastHistoryOpen: true } : {}),
     ...(value.backgroundQueue === true ? { backgroundQueue: true } : {}),
     ...(globalAccessModes ? { globalAccessModes } : {}),

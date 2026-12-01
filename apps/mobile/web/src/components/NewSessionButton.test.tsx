@@ -83,60 +83,70 @@ it('直接显示配对电脑的认证状态，打开弹层无需目标探测', a
   }
 })
 
-it('手机只在手动检测时查询认证，重开显示上次结果，pi 按当前默认模型的提供方查询', async () => {
-  const { rpc, newThread, render, open, cleanup } = setupPicker()
-  const authCalls = () => rpc.mock.calls.filter(([, method]) => method === 'server.req').map(([, , request]) => request)
+it('手机复用持久化记录，只补查变化的提供方，手动检测合并连点', async () => {
+  const { rpc, render, open, cleanup } = setupPicker()
+  const authCalls = () => rpc.mock.calls.filter(([, method]) => method === 'server.req')
   const dialog = () => document.querySelector('dialog')!
-  const close = () => act(() => dialog().querySelector<HTMLButtonElement>('button[aria-label="关闭"]')!.click())
-  const detect = () => act(async () => Array.from(dialog().querySelectorAll<HTMLButtonElement>('button'))
-    .find((button) => button.textContent === '重新检测')!.click())
-  const request = (agent: string, provider?: string) => ({
-    targetId: 'local', method: 'agent.authStatus', params: { agent, ...(provider ? { provider } : {}), force: true },
-  })
   try {
     await render()
     await open()
-    expect(authCalls()).toEqual([])
-    expect(dialog().textContent).not.toContain('已登录')
-    expect(dialog().textContent).toContain('工具直接执行')
-
-    await detect()
-    expect(authCalls()).toEqual([request('codex'), request('claude')])
-    expect(dialog().textContent).toContain('已登录')
-    expect(dialog().textContent).toContain('已配置 API key')
-    expect(dialog().textContent).toContain('无法确认认证状态')
-
-    await act(() => useApp.setState({ models: {
-      'pi:local': { models: toModelOptions([{ model: 'openai-codex/gpt-5', isDefault: true }], 'pi'), loading: false, error: null },
-    } }))
     expect(authCalls()).toHaveLength(2)
-    expect(dialog().textContent).not.toContain('无法确认认证状态')
-    await detect()
-    expect(authCalls().slice(2)).toEqual([request('codex'), request('claude'), request('pi', 'openai-codex')])
-    expect(dialog().textContent).toContain('openai-codex · 已配置认证')
-
-    await close()
+    expect(dialog().textContent).toContain('已登录')
+    await act(() => dialog().querySelector<HTMLButtonElement>('button[aria-label="关闭"]')!.click())
+    // 模拟页面重新载入，只能从持久化记录恢复。
+    useApp.setState({ agentAuth: {} })
     await open()
-    expect(dialog().textContent).toContain('openai-codex · 已配置认证')
-    expect(authCalls()).toHaveLength(5)
-    expect(rpc.mock.calls.filter(([, method]) => method === 'mobile.agents')).toHaveLength(1)
+    expect(authCalls()).toHaveLength(2)
+    expect(dialog().textContent).toContain('已配置 API key')
 
     await act(() => useApp.setState({ models: {
       'pi:local': { models: toModelOptions([{ model: 'anthropic/claude-sonnet', isDefault: true }], 'pi'), loading: false, error: null },
     } }))
-    expect(dialog().textContent).not.toContain('openai-codex · 已配置认证')
-    expect(authCalls()).toHaveLength(5)
-
-    await act(() => useApp.getState().handleGatewayEvent({ name: 'settings.defaultAgents', payload: {} }))
-    await close()
-    await open()
-    expect(dialog().textContent).not.toContain('已登录')
-    expect(authCalls()).toHaveLength(5)
-    await detect()
-    expect(authCalls().slice(5)).toEqual([request('codex'), request('claude'), request('pi', 'anthropic')])
+    expect(authCalls()).toHaveLength(3)
+    expect(authCalls().at(-1)?.[2]).toMatchObject({ params: { agent: 'pi', provider: 'anthropic' } })
     expect(dialog().textContent).toContain('anthropic · 已配置认证')
-    expect(rpc.mock.calls.filter(([, method]) => method === 'mobile.agents')).toHaveLength(2)
-    expect(newThread).not.toHaveBeenCalled()
+
+    const detect = () => useApp.getState().detectAgentAuth('local', 'anthropic')
+    await act(async () => { await Promise.all([detect(), detect()]); await detect() })
+    expect(authCalls()).toHaveLength(6)
+    expect(authCalls().slice(-3).every(([, , req]) => (req as { params: { force?: boolean } }).params.force)).toBe(true)
+  } finally {
+    await cleanup()
+  }
+})
+
+it('变更 Agent 程序配置时仅补查对应 Agent', async () => {
+  const { rpc, render, open, cleanup } = setupPicker(undefined, undefined, {})
+  try {
+    await render()
+    await open()
+    rpc.mockClear()
+    await act(() => useApp.setState({ agentSettings: {
+      defaultAgent: 'codex', agents: { local: { claude: { enabled: true, runtimeId: 'changed' } } },
+    } }))
+    const probes = rpc.mock.calls.filter(([, method]) => method === 'server.req')
+    expect(probes.map(([, , request]) => request)).toEqual([{
+      targetId: 'local', method: 'agent.authStatus', params: { agent: 'claude' },
+    }])
+  } finally {
+    await cleanup()
+  }
+})
+
+it('检测出错保留上次结果，提示手动重试', async () => {
+  const { rpc, render, open, cleanup } = setupPicker(undefined, undefined, {
+    codex: { status: 'loggedIn' }, claude: { status: 'apiKey' },
+  })
+  try {
+    await render()
+    await open()
+    rpc.mockRejectedValue(new Error('timeout'))
+    await act(() => useApp.getState().detectAgentAuth('local'))
+    expect(document.querySelector('dialog')?.textContent).toContain('上次检测：已登录')
+    expect(document.querySelector('dialog')?.textContent).toContain('可点「重新检测」')
+    const total = rpc.mock.calls.length
+    await act(() => useApp.getState().loadLastAgentAuth('local'))
+    expect(rpc.mock.calls).toHaveLength(total)
   } finally {
     await cleanup()
   }
@@ -146,7 +156,7 @@ it('等待新建时可以关闭弹层并重试，迟到的成功结果不会关�
   const replies: Array<(created: boolean) => void> = []
   const newThread = vi.fn<AppState['newThread']>().mockImplementation(() => new Promise((resolve) => replies.push(resolve)))
   const onCreated = vi.fn()
-  const { render, open, cleanup, rpc } = setupPicker(newThread, onCreated)
+  const { render, open, cleanup, rpc } = setupPicker(newThread, onCreated, { codex: { status: 'loggedIn' }, claude: { status: 'apiKey' } })
   const dialog = () => document.querySelector('dialog')
   const codex = () => Array.from(dialog()!.querySelectorAll<HTMLButtonElement>('button'))
     .find((button) => button.textContent?.includes('Codex'))!
