@@ -5,7 +5,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { AGENT_CAPABILITIES, classifyJsonRpc, COMPACT_INSTRUCTIONS_LIMIT, PI_SESSION_NOTICE_METHOD, PROMPT_SUGGESTION_METHOD, type AgentCapabilities, type JsonRpcId } from '@qn/protocol'
+import { AGENT_CAPABILITIES, classifyJsonRpc, COMPACT_INSTRUCTIONS_LIMIT, PI_SESSION_NOTICE_METHOD, PROMPT_SUGGESTION_METHOD, USAGE_MIN_INTERVAL_MS, type AgentCapabilities, type JsonRpcId } from '@qn/protocol'
 import {
   AgentHostError,
   JsonRpcAgentHost,
@@ -81,7 +81,10 @@ interface PiSession extends PiHistorySession {
   pendingSteers: Map<string, { item: V2Item; turnId: string }>
   initialNotices?: Json[]
   reportedRetryTurnId?: string
-  statsReadVersion?: number
+  statsReadAt?: number
+  statsReading?: boolean
+  statsTimer?: ReturnType<typeof setTimeout>
+  pendingStats?: { turnId: string; total: MapState['totalUsage'] }
   steering?: Promise<void>
   idleTimer: ReturnType<typeof setTimeout> | null
 }
@@ -368,7 +371,7 @@ export class PiHost extends JsonRpcAgentHost {
     return readPiThread(method, params, threadId, meta, session, {
       ensureRpc: () => this.ensureRpc(session),
       pages: this.historyPages,
-      reportContextUsage: (turnId) => { void this.reportContextUsage(session, turnId, null) },
+      reportContextUsage: (turnId) => this.reportContextUsage(session, turnId, null),
       touch: () => this.touch(session),
     })
   }
@@ -607,24 +610,52 @@ export class PiHost extends JsonRpcAgentHost {
       .filter((command) => command.name !== PI_REVERT_COMMAND) : [] }
   }
 
-  /** 占用以 pi 自己的统计为准；取不到时保留事件流里的本轮用量。 */
-  private async reportContextUsage(session: PiSession, turnId: string, total: MapState['totalUsage']): Promise<void> {
+  private reportContextUsage(session: PiSession, turnId: string, total: MapState['totalUsage']): void {
+    if (!session.rpc?.running) return
+    session.pendingStats = { turnId, total }
+    this.flushContextUsage(session)
+  }
+
+  /** 每个会话只补读一次最新统计，期间仍由事件流报告本轮用量。 */
+  private flushContextUsage(session: PiSession): void {
     const rpc = session.rpc
-    if (!rpc?.running) return
-    const readVersion = (session.statsReadVersion ?? 0) + 1
-    session.statsReadVersion = readVersion
-    try {
-      const response = await rpc.command('get_session_stats')
-      if (response.success !== true || session.rpc !== rpc || session.statsReadVersion !== readVersion) return
+    const pending = session.pendingStats
+    if (!rpc?.running || !pending || session.statsReading || session.statsTimer || session.turnId || session.runActive) return
+    const now = Date.now()
+    const delay = (session.statsReadAt ?? -Infinity) + USAGE_MIN_INTERVAL_MS - now
+    if (delay > 0) {
+      session.statsTimer = setTimeout(() => {
+        delete session.statsTimer
+        this.flushContextUsage(session)
+      }, delay)
+      session.statsTimer.unref()
+      return
+    }
+    delete session.pendingStats
+    session.statsReadAt = now
+    session.statsReading = true
+    void rpc.command('get_session_stats').then((response) => {
+      if (response.success !== true || session.rpc !== rpc || session.pendingStats) return
       const stats = asRecord(response.data)
-      const current = piContextTokenUsage(stats?.contextUsage, total)
+      const current = piContextTokenUsage(stats?.contextUsage, pending.total)
       const sessionUsage = piSessionTokenUsage(stats)
       if (!current && !sessionUsage) return
       const tokenUsage = { ...current, ...(sessionUsage ? { sessionUsage } : {}) }
-      this.notify({ method: 'thread/tokenUsage/updated', params: { threadId: session.meta.id, turnId, tokenUsage } })
-    } catch (err) {
+      this.notify({ method: 'thread/tokenUsage/updated', params: {
+        threadId: session.meta.id, turnId: pending.turnId, tokenUsage,
+      } })
+    }).catch((err: unknown) => {
       this.hub.log(`pi 上下文用量读取失败: ${redact(describe(err))}`) // i18n-ignore: 仅进日志
-    }
+    }).finally(() => {
+      session.statsReading = false
+      this.flushContextUsage(session)
+    })
+  }
+
+  private clearPendingStats(session: PiSession): void {
+    clearTimeout(session.statsTimer)
+    delete session.statsTimer
+    delete session.pendingStats
   }
 
   private modelList(): Promise<Json> {
@@ -664,7 +695,7 @@ export class PiHost extends JsonRpcAgentHost {
         if (session.turnId !== turnId) return
         const error = response.success === true ? null : scalarText(response.error) || 'pi 未完成上下文压缩'
         this.finishTurn(session, error ? 'failed' : 'completed', error)
-        if (!error) void this.reportContextUsage(session, turnId, null)
+        if (!error) this.reportContextUsage(session, turnId, null)
         // 压缩期间开始的运行在压缩轮结束后接上。
         if (session.runActive) this.startAutonomousTurn(session)
       }, (error: unknown) => {
@@ -828,6 +859,7 @@ export class PiHost extends JsonRpcAgentHost {
     if (!session.turnId) {
       // 运行开始前 pi 可能先压缩上下文，顺延空闲计时。
       if (event.type === 'compaction_start' || event.type === 'compaction_end') this.touch(session)
+      if (event.type === 'agent_settled') this.flushContextUsage(session)
       return
     }
     if (event.type === 'auto_retry_start') {
@@ -868,7 +900,7 @@ export class PiHost extends JsonRpcAgentHost {
       delete session.pendingUserItem
       this.historyPages.clear(session.meta.id)
       this.touch(session)
-      void this.reportContextUsage(session, ctx.turnId, session.state.totalUsage)
+      this.reportContextUsage(session, ctx.turnId, session.state.totalUsage)
     }
   }
 
@@ -947,6 +979,7 @@ export class PiHost extends JsonRpcAgentHost {
     if (session.rpc !== rpc) return
     session.rpc = null
     session.runActive = false
+    this.clearPendingStats(session)
     session.pendingSteers.clear()
     this.dismissDialogs((open) => open.rpc === rpc, false)
     if (session.turnId) this.finishTurn(session, 'failed', 'pi 进程提前退出')
@@ -974,6 +1007,7 @@ export class PiHost extends JsonRpcAgentHost {
     session.compacting = false
     this.historyPages.clear(session.meta.id)
     this.touch(session)
+    if (status !== 'completed') this.flushContextUsage(session)
   }
 
   private async metaFor(threadId: string, cwdHint?: string): Promise<PiSessionMeta> {
@@ -1094,6 +1128,7 @@ export class PiHost extends JsonRpcAgentHost {
     this.dismissDialogs((open) => open.rpc === rpc, true)
     session.rpc = null
     session.runActive = false
+    this.clearPendingStats(session)
     session.pendingSteers.clear()
     rpc.close()
   }

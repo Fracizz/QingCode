@@ -108,7 +108,7 @@ it('pi 草稿自动显示模型，会话启动后立即重取模型', async () =
   }
 })
 
-it('选择超快后发送原始服务档位 ID，并可切回标准速度', async () => {
+it('模型按钮区分三种速度，发送时保留所选档位 ID', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const original = useModels.getState()
   const host = document.createElement('div')
@@ -118,12 +118,19 @@ it('选择超快后发送原始服务档位 ID，并可切回标准速度', asyn
   }] })
   try {
     await act(() => root.render(<ModelPicker targetId="local" agent="codex" threadId={null} open />))
+    const trigger = host.querySelector('[aria-label="选择模型与推理强度"]')!
     const speeds = Array.from(host.querySelectorAll<HTMLButtonElement>('[aria-label="速度"] button'))
     expect(speeds.map((button) => button.textContent)).toEqual(['标准', '快速', '超快'])
+    await act(() => speeds[1]!.click())
+    expect(trigger.querySelectorAll('.lucide-zap')).toHaveLength(1)
+    expect(overridesFor('local', 'codex').serviceTier).toBe('priority')
     await act(() => speeds[2]!.click())
     expect(speeds[2]!.getAttribute('aria-checked')).toBe('true')
+    expect(trigger.querySelectorAll('.lucide-zap')).toHaveLength(2)
+    expect(trigger.getAttribute('aria-description')).toBe('超快')
     expect(overridesFor('local', 'codex').serviceTier).toBe('ultrafast')
     await act(() => speeds[0]!.click())
+    expect(trigger.querySelectorAll('.lucide-zap')).toHaveLength(0)
     expect(overridesFor('local', 'codex').serviceTier).toBeNull()
   } finally {
     await act(() => root.unmount())

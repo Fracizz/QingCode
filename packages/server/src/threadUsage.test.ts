@@ -25,6 +25,20 @@ describe('ThreadUsage', () => {
     const plain = { thread: { id: 't1' } }
     expect(cache.history(plain)).toBe(plain)
   })
+
+  it('合并轮次用量时保留最后的会话累计值', () => {
+    const cache = new ThreadUsage()
+    const note = (tokenUsage: object) => cache.notification({
+      method: 'thread/tokenUsage/updated', params: { threadId: 't1', tokenUsage },
+    })
+    const sessionUsage = { totalTokens: 50 }
+    note({ ...usage, sessionUsage })
+    const turnUsage = { last: { totalTokens: 6 } }
+    note(turnUsage)
+    expect(cache.history({ thread: { id: 't1' } })).toEqual({
+      thread: { id: 't1', tokenUsage: { ...turnUsage, sessionUsage } },
+    })
+  })
 })
 
 describe('ThreadUsage 落盘', () => {

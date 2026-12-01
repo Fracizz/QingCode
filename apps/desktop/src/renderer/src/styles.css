@@ -633,6 +633,15 @@ button:disabled {
     box-shadow: var(--qn-chat-float-shadow);
   }
 
+  /* 裁掉朝向轮次栏的投影，避免预览遮住相邻刻度。 */
+  .qn-turn-preview[data-side="right"] {
+    clip-path: inset(-2rem -2rem -2rem 0);
+  }
+
+  .qn-turn-preview[data-side="left"] {
+    clip-path: inset(-2rem 0 -2rem -2rem);
+  }
+
   @media (forced-colors: active) {
     .qn-composer-surface,
     .qn-surface-float {

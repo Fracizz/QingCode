@@ -20,11 +20,47 @@ describe('自动读取额度', () => {
     expect(policy.begin('local:claude', 'claude', 'automatic', true, now + QUOTA_IDLE_MS + 1)).toBe(true)
   })
 
-  it('接入返回原有空闲时长，10 分钟边界不会被重连延长', () => {
+  it('Codex 默认自动间隔 30 分钟，手动读取最短间隔两分钟，重置确认可以立即读取', () => {
     const policy = new QuotaRefreshPolicy()
     const key = 'local:codex'
     const now = 2_000_000
-    const event = { agent: 'codex', active: false, idleForMs: QUOTA_IDLE_MS - 1, attached: true } as const
+    policy.observe(key, { agent: 'codex', active: true, idleForMs: null, attached: true }, now)
+    expect(policy.begin(key, 'codex', 'automatic', true, now)).toBe(true)
+    expect(policy.begin(key, 'codex', 'automatic', true, now + 120_000)).toBe(false)
+    expect(policy.begin(key, 'codex', 'manual', true, now + 119_999)).toBe(false)
+    expect(policy.begin(key, 'codex', 'manual', true, now + 120_000)).toBe(true)
+    const revalidatedAt = now + 120_001
+    expect(policy.begin(key, 'codex', 'revalidate', true, revalidatedAt)).toBe(true)
+    expect(policy.begin(key, 'codex', 'automatic', true, revalidatedAt + 30 * 60_000 - 1)).toBe(false)
+    expect(policy.begin(key, 'codex', 'automatic', true, revalidatedAt + 30 * 60_000)).toBe(true)
+  })
+
+  it('当前设置即时控制自动请求间隔，按目标分别计时', () => {
+    let minutes = 360
+    const policy = new QuotaRefreshPolicy(() => minutes)
+    const now = 2_000_000
+    const event = { agent: 'codex', active: true, idleForMs: null, attached: true } as const
+    const key = 'local:codex'
+    const remote = 'remote:codex'
+    const sixHoursLater = now + 6 * 60 * 60_000
+    policy.observe(key, event, now)
+    policy.observe(remote, event, now)
+    expect(policy.begin(key, 'codex', 'automatic', true, now)).toBe(true)
+    expect(policy.begin(remote, 'codex', 'automatic', true, now + 1)).toBe(true)
+    expect(policy.begin(key, 'codex', 'automatic', true, sixHoursLater - 1)).toBe(false)
+    expect(policy.begin(key, 'codex', 'automatic', true, sixHoursLater)).toBe(true)
+    expect(policy.begin(remote, 'codex', 'automatic', true, sixHoursLater)).toBe(false)
+    expect(policy.begin(remote, 'codex', 'automatic', true, sixHoursLater + 1)).toBe(true)
+    minutes = 5
+    expect(policy.begin(key, 'codex', 'automatic', true, sixHoursLater + 5 * 60_000 - 1)).toBe(false)
+    expect(policy.begin(key, 'codex', 'automatic', true, sixHoursLater + 5 * 60_000)).toBe(true)
+  })
+
+  it('接入返回原有空闲时长，15 分钟边界不会被重连延长', () => {
+    const policy = new QuotaRefreshPolicy()
+    const key = 'local:codex'
+    const now = 2_000_000
+    const event = { agent: 'codex', active: false, idleForMs: 15 * 60_000 - 1, attached: true } as const
     expect(readQuotaActivity(event)).toEqual(event)
     policy.observe(key, event, now)
     expect(policy.allows(key, 'codex', 'automatic', true, now)).toBe(true)

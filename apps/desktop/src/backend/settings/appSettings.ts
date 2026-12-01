@@ -1,4 +1,4 @@
-import { mergeHiddenModels, readGlobalAccessModes, sanitizeAgentPresets, sanitizeGlobalAccessModesPatch, sanitizeHiddenModels, sanitizeHiddenModelsPatch } from '@qn/codex-client'
+import { DEFAULT_CODEX_QUOTA_REFRESH_MINUTES, isCodexQuotaRefreshMinutes, mergeHiddenModels, readGlobalAccessModes, sanitizeAgentPresets, sanitizeGlobalAccessModesPatch, sanitizeHiddenModels, sanitizeHiddenModelsPatch } from '@qn/codex-client'
 import { isAgentInstallSource } from '@qn/protocol'
 import type {
   AgentPrefs,
@@ -49,6 +49,7 @@ export function defaultAppSettings(): AppSettings {
       restoreLastTargetOnStartup: false,
       autoArchiveDays: 0,
       sessionPreviewCount: DEFAULT_SESSION_PREVIEW_COUNT,
+      codexQuotaRefreshMinutes: DEFAULT_CODEX_QUOTA_REFRESH_MINUTES,
       showTurnDelivery: true,
       globalAccessModes: { codex: 'default', claude: 'default' },
       density: 'comfortable',
@@ -124,6 +125,7 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
       restoreLastTargetOnStartup: general.restoreLastTargetOnStartup === true,
       autoArchiveDays: isAutoArchiveDays(general.autoArchiveDays) ? general.autoArchiveDays : defaults.general.autoArchiveDays,
       sessionPreviewCount: isSessionPreviewCount(general.sessionPreviewCount) ? general.sessionPreviewCount : defaults.general.sessionPreviewCount,
+      codexQuotaRefreshMinutes: isCodexQuotaRefreshMinutes(general.codexQuotaRefreshMinutes) ? general.codexQuotaRefreshMinutes : defaults.general.codexQuotaRefreshMinutes,
       showTurnDelivery: general.showTurnDelivery !== false,
       density: isSettingsDensity(general.density) ? general.density : defaults.general.density,
       theme: isSettingsTheme(general.theme) ? general.theme : defaults.general.theme,
@@ -163,6 +165,7 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
   if (typeof general.restoreLastTargetOnStartup === 'boolean') nextGeneral.restoreLastTargetOnStartup = general.restoreLastTargetOnStartup
   if (isAutoArchiveDays(general.autoArchiveDays)) nextGeneral.autoArchiveDays = general.autoArchiveDays
   if (isSessionPreviewCount(general.sessionPreviewCount)) nextGeneral.sessionPreviewCount = general.sessionPreviewCount
+  if (isCodexQuotaRefreshMinutes(general.codexQuotaRefreshMinutes)) nextGeneral.codexQuotaRefreshMinutes = general.codexQuotaRefreshMinutes
   if (typeof general.showTurnDelivery === 'boolean') nextGeneral.showTurnDelivery = general.showTurnDelivery
   const globalAccessModes = sanitizeGlobalAccessModesPatch(general.globalAccessModes)
   if (globalAccessModes) nextGeneral.globalAccessModes = globalAccessModes

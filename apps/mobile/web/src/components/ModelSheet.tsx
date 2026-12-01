@@ -75,7 +75,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
 
   if (!opened || (!open && agent !== 'pi' && models.length === 0 && !list?.loading && !list?.error)) return null
   const speeds = modelSpeedOptions(agent, selection.model)
-  const speedDescription = speeds.find((speed) => speed.id === selection.serviceTier)?.description
+  const selectedSpeed = speeds.find((speed) => speed.id === selection.serviceTier)
   const label = triggerLabel(selection) || t('模型')
   const close = () => {
     setOpen(false)
@@ -86,9 +86,14 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
     <div className="qn-composer-model">
       {/* 空列表过期后，打开选择器可重新读取。 */}
       <Button variant="ghost" onClick={() => { setOpen(true); void load(targetId, agent) }}
-        aria-label={t('选择模型与推理强度')} aria-haspopup="dialog" aria-expanded={open} title={label}>
+        aria-label={t('选择模型与推理强度')} aria-description={selectedSpeed?.label} aria-haspopup="dialog" aria-expanded={open} title={label}>
         {list?.loading && models.length === 0 && <LoadingIcon size={13} />}
-        {selection.serviceTier && <Zap size={13} className="shrink-0 text-qn-warn" aria-hidden />}
+        {selectedSpeed && selectedSpeed.boltCount > 0 && (
+          <span className="inline-flex shrink-0 text-qn-warn" aria-hidden>
+            <Zap size={13} />
+            {selectedSpeed.boltCount === 2 && <Zap size={13} />}
+          </span>
+        )}
         {/* 窄屏只截断模型名，推理强度始终可见，避免截成「Opus 5.5 ·…」。 */}
         {selection.model ? (
           <>
@@ -170,7 +175,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
                       </button>
                     ))}
                   </div>
-                  {speedDescription && <p className="qn-hint text-qn-muted">{speedDescription}</p>}
+                  {selectedSpeed?.description && <p className="qn-hint text-qn-muted">{selectedSpeed.description}</p>}
                 </div>
               )}
             </div>

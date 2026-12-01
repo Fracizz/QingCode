@@ -261,7 +261,7 @@ export function createSendQueue({
 
   function confirmExpiredQuota(targetId: string, agent: AgentKind): Promise<void> | undefined {
     if (agent === 'codex' && codexQuotaResetDue(get().rateLimits[targetId]?.snapshot)) {
-      return get().refreshRateLimits(targetId, 'manual')
+      return get().refreshRateLimits(targetId, 'revalidate')
     }
   }
 

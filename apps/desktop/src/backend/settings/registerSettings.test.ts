@@ -42,6 +42,7 @@ describe('registerSettingsMethods', () => {
         restoreLastTargetOnStartup: false,
         autoArchiveDays: 0,
         sessionPreviewCount: 10,
+        codexQuotaRefreshMinutes: 30,
         showTurnDelivery: true,
         globalAccessModes: { codex: 'default', claude: 'default' },
         density: 'comfortable',
@@ -133,6 +134,19 @@ describe('registerSettingsMethods', () => {
     }
     expect(JSON.parse(await readFile(join(userData, 'settings.json'), 'utf8')))
       .toMatchObject({ general: { sessionPreviewCount: 20 } })
+  })
+
+  it('旧设置使用 30 分钟，额度刷新档位保存到桌面的设置文件', async () => {
+    const path = join(userData, 'settings.json')
+    await writeFile(path, '{"general":{"sendKey":"ctrlEnter"}}')
+    const instance = router()
+    expect(await instance.invoke('settings.get', undefined)).toMatchObject({ general: { codexQuotaRefreshMinutes: 30 } })
+    for (const minutes of [5, 360, 4, 361, '5']) {
+      const expected = minutes === 5 ? 5 : 360
+      expect(await instance.invoke('settings.save', { general: { codexQuotaRefreshMinutes: minutes } }))
+        .toMatchObject({ general: { codexQuotaRefreshMinutes: expected, sendKey: 'ctrlEnter' } })
+    }
+    expect(JSON.parse(await readFile(path, 'utf8'))).toMatchObject({ general: { codexQuotaRefreshMinutes: 360 } })
   })
 
   it('非对象补丁给出 invalid_params，且不改动已存设置', async () => {

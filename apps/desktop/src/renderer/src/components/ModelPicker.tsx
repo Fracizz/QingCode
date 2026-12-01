@@ -90,6 +90,7 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
   const models = list?.models ?? []
   const selection = useMemo(() => resolveSelection(models, prefs), [models, prefs])
   const speeds = modelSpeedOptions(agent, selection.model)
+  const selectedSpeed = speeds.find((speed) => speed.id === selection.serviceTier)
   const effort = effortLabel(selection.effort)
   const filtered = useMemo(() => filterModels(models, query), [models, query])
   const visible = useMemo(
@@ -128,13 +129,17 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
           type="button"
           className={triggerClass}
           aria-label={t('选择模型与推理强度')}
+          aria-description={selectedSpeed?.label}
           data-qn-tip={open ? undefined : triggerLabel(selection) || undefined}
           data-qn-tip-align="start"
         >
           {list?.loading && models.length === 0 ? (
             <LoadingIcon size={13} />
-          ) : (
-            selection.serviceTier && <Zap size={13} className="shrink-0 text-qn-warn" />
+          ) : selectedSpeed && selectedSpeed.boltCount > 0 && (
+            <span className="inline-flex shrink-0 text-qn-warn" aria-hidden>
+              <Zap size={13} />
+              {selectedSpeed.boltCount === 2 && <Zap size={13} />}
+            </span>
           )}
           <span className="truncate">{selection.model ? translateMessage(selection.model.displayName) : t('模型')}</span>
           {effort && <span className="shrink-0">· {effort}</span>}

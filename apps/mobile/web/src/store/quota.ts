@@ -27,6 +27,7 @@ import {
 import type { StoreApi } from 'zustand'
 import { sessionKey } from '../agents'
 import { getGateway } from '../client'
+import { useMobilePreferences } from '../mobilePreferences'
 import { friendlyError, isRecord, makeId, parseStoredRecord, parseTargets } from '../state'
 import type { AgentSession, AppState } from '../store'
 import type { Connection } from '../types'
@@ -94,9 +95,9 @@ export function createMobileQuota({
 }: QuotaContext) {
   const rateRefresh = new Map<string, Promise<void>>()
   const redeemResetCredit = createResetCreditRedeemer(makeId)
-  const usageRefresh = new Map<string, Promise<void>>()
+  const usageRefresh = new Map<string, { startedAt: number; task?: Promise<void> }>()
   const claudeQuotaEpochs = new Map<string, number>()
-  const quotaRefreshPolicy = new QuotaRefreshPolicy()
+  const quotaRefreshPolicy = new QuotaRefreshPolicy(() => useMobilePreferences.getState().codexQuotaRefreshMinutes)
 
   const restoreReadings = async (conn: Connection): Promise<Pick<AppState, 'quotaReadings' | 'cachedQuotaTargets'>> => {
     const gateway = getGateway()
@@ -275,18 +276,18 @@ export function createMobileQuota({
 
     refreshAccountUsage: async (targetId, reason = 'automatic') => {
       const busy = usageRefresh.get(targetId)
-      if (busy) return busy
+      if (busy?.task) return busy.task
       const { sessions, eventsConnected } = get()
       const session = sessions[sessionKey(targetId, 'codex')]
       // 不为读用量单独启动 Codex（Agent 适配规范 R9），未打开时保持现状。
       if (!eventsConnected || !session?.opened || session.linkInterrupted
         || !quotaRefreshPolicy.allows(session.key, 'codex', reason, !inBackground())) return
-      // Agent 适配规范 §4：账号接口刷新间隔不少于 60 秒，期间沿用已读到的结果。
-      const last = get().rateLimits[targetId]?.usageUpdatedAt
-      if (last != null && Date.now() - last < ACCOUNT_USAGE_MIN_INTERVAL_MS) return
+      const startedAt = Date.now()
+      if (busy && startedAt - busy.startedAt < ACCOUNT_USAGE_MIN_INTERVAL_MS) return
       const epoch = desktopEpoch()
       const rpc = session.rpc
-      const isCurrent = () => epoch === desktopEpoch() && usageRefresh.get(targetId) === task && get().sessions[session.key]?.rpc === rpc
+      const request: { startedAt: number; task?: Promise<void> } = { startedAt }
+      const isCurrent = () => epoch === desktopEpoch() && usageRefresh.get(targetId) === request && get().sessions[session.key]?.rpc === rpc
       patchRate(targetId, { usageLoading: true })
       const task: Promise<void> = Promise.resolve().then(async () => {
         try {
@@ -297,10 +298,11 @@ export function createMobileQuota({
           // 旧版 Codex 没有该方法时同样落到这里，界面提示读取失败即可。
           if (isCurrent()) patchRate(targetId, { usageLoading: false, usageError: friendlyError(err, t('读取总用量失败')) })
         } finally {
-          if (usageRefresh.get(targetId) === task) usageRefresh.delete(targetId)
+          request.task = undefined
         }
       })
-      usageRefresh.set(targetId, task)
+      request.task = task
+      usageRefresh.set(targetId, request)
       return task
     },
 
@@ -315,7 +317,7 @@ export function createMobileQuota({
       patchRate(targetId, { resetNotice })
       // 兑换前发起的读取结果已过时，等它结束后再读一次；读完才恢复按钮。
       await rateRefresh.get(targetId)
-      await get().refreshRateLimits(targetId, 'manual')
+      await get().refreshRateLimits(targetId, 'revalidate')
       if (epoch === desktopEpoch()) patchRate(targetId, { resetting: false })
     },
 

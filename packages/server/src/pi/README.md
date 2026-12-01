@@ -89,7 +89,7 @@ goto :eof
   「列出当前目录」prompt；已去掉签名、路径与用户名，不含任何凭据）。
 - `bash`/`powershell` → `commandExecution`；`edit`/`write` → `fileChange`（统一 diff）；
   其它工具 → `dynamicToolCall`。`thread/tokenUsage/updated` 来自 assistant 消息的 `usage`（估算），
-  轮次结束后再用 `get_session_stats` 的 `contextUsage` 补上下文窗口与占用。
+  轮次结束后用 `get_session_stats` 补会话累计用量和上下文占用。同一会话至少间隔 2 分钟，期间合并补读请求。
 - `fixtures/fake-pi.mjs` 是测试用假 pi 进程，回放同一份 fixture，`e2e.test.ts` 用它跑 daemon 全链路。
   真实 pi 的集成测试默认跳过，需 `QN_PI_E2E=1` 显式开启（会消耗用户账号额度）。
 - 图片：pi 的 `prompt` 只接受 `ImageContent`（base64 + mimeType）；v2 `image` 的 data URL 去掉头部后放进

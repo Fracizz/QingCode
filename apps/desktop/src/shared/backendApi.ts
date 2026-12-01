@@ -223,6 +223,7 @@ export type AppSettings = {
     /** 字号默认值的版本，用于把旧默认值迁移到新默认（见 shared/fontSizes.ts），界面不展示 */
     fontSizesVersion: number
     sessionPreviewCount: number
+    codexQuotaRefreshMinutes: number
     showTurnDelivery: boolean
     /** 用户在模型选择器里隐藏的模型 id，按 Agent 各一份；没有隐藏项时省略。手机经网关只读。 */
     hiddenModels?: HiddenModels
