@@ -108,6 +108,35 @@ describe('registerDataMethods', () => {
     ])
   })
 
+  it.each([['local', 'C:\\work\\trusted'], ['ssh-remove', '/work/trusted']])(
+    '%s 移除项目时暂停定时任务，重新添加时不继承信任', async (targetId, path) => {
+      const router = new BackendRouter()
+      registerDataMethods(router)
+      const { id } = await router.invoke('projects.save', { targetId, path, trusted: true }) as { id: string }
+      const remove = () => router.invoke('projects.remove', { id })
+      await scheduleProjectMutation(targetId, 'schedule.upsert', { cwd: path, agent: 'codex' }, async () => ({}))
+      let online = targetId === 'local'
+      router.register('server.req', async (params) => {
+        if (!online) throw new RouterError('not_connected', 'Target disconnected')
+        expect(params).toEqual({ targetId, method: 'schedule.pauseProject', params: { cwd: path } })
+        expect(await router.invoke('projects.list', { targetId })).toMatchObject([{ id, trusted: true }])
+        return { paused: 1 }
+      })
+      if (!online) {
+        await expect(remove()).rejects.toMatchObject({ code: 'not_connected' })
+        expect(await router.invoke('projects.list', { targetId })).toMatchObject([{ id, trusted: true }])
+        online = true
+      }
+
+      await remove()
+      expect(await router.invoke('projects.list', { targetId })).toEqual([])
+      const readded = await router.invoke('projects.save', { targetId, path }) as { id: string; trusted: boolean }
+      expect(readded.id).not.toBe(id)
+      expect(readded.trusted).toBe(false)
+      await router.invoke('projects.remove', { id: readded.id })
+    },
+  )
+
   it('参数校验与旧库缺失给出结构化错误', async () => {
     const port = new FakePort()
     const router = new BackendRouter()

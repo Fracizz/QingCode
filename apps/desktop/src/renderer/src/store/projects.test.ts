@@ -257,7 +257,7 @@ it('收起全部会话只影响指定目标，未加载的目标也会改写本�
   expect(useProjects.getState().treeByTarget.get('local')).toEqual(folded)
 })
 
-it('隐藏写入后端并保留在列表里，删除项目时清掉置顶残留', async () => {
+it('隐藏保留项目信任，删除后即使列表刷新失败也清理项目和置顶记录', async () => {
   save.mockResolvedValueOnce([project('a', 2), project('b', 1)])
   const { load, setHidden, togglePin, remove } = useProjects.getState()
   await load('local')
@@ -267,8 +267,9 @@ it('隐藏写入后端并保留在列表里，删除项目时清掉置顶残留'
   expect(save).toHaveBeenLastCalledWith('projects.save', { id: 'a', targetId: 'local', name: 'a', path: '/a', hidden: true })
   expect(projectListOf(useProjects.getState(), 'local').projects.map(({ id, hidden }) => [id, hidden === true]))
     .toEqual([['a', true], ['b', false]])
+  expect(projectListOf(useProjects.getState(), 'local').projects[0]?.trusted).toBe(true)
 
-  save.mockResolvedValueOnce(undefined).mockResolvedValueOnce([project('b', 1)])
+  save.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('列表刷新失败'))
   await remove('a')
   expect(save).toHaveBeenCalledWith('projects.remove', { id: 'a' })
   expect(projectIds()).toEqual(['b'])
