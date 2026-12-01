@@ -16,12 +16,33 @@ import {
 import { isAgentKind } from '@qn/protocol'
 import { DailyUsageChart } from '../../components/AccountUsageSummary'
 import { Select } from '../../components/primitives'
+import { targetDisplayName } from '../../components/targetName'
 import { ErrorNote, Spinner } from '../../components/ui'
 import { agentLabel } from '../../lib/agents'
 import { call } from '../../lib/backend'
 import { friendlyError } from '../../lib/errors'
+import { useTargets } from '../../store/targets'
 
-export function UsageReportsSection({ targetId, ready, toolRevision = 0 }: { targetId: string; ready: boolean; toolRevision?: number }) {
+export function UsageReportsSection() {
+  const targets = useTargets((state) => state.targets)
+  const selected = useTargets((state) => state.selectedId)
+  const [selection, setSelection] = useState(selected)
+  const targetId = (targets.find((target) => target.id === selection) ?? targets[0])?.id
+  const ready = useTargets((state) => targetId !== undefined && state.states[targetId]?.state === 'ready')
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-ui-sm text-qn-muted">{t('报表目标机')}</span>
+        <Select aria-label={t('报表目标机')} className="w-72 max-w-full" value={targetId ?? ''}
+          onValueChange={setSelection} options={targets.map((target) => ({ value: target.id, label: targetDisplayName(target) }))} />
+      </div>
+      {targetId && <UsageReportPanel key={targetId} targetId={targetId} ready={ready} />}
+    </div>
+  )
+}
+
+function UsageReportPanel({ targetId, ready }: { targetId: string; ready: boolean }) {
   const [agent, setAgent] = useState<(typeof USAGE_REPORT_AGENTS)[number]>('claude')
   const [reports, setReports] = useState<ImportedUsageReports>({})
   const [loading, setLoading] = useState(true)
@@ -58,7 +79,7 @@ export function UsageReportsSection({ targetId, ready, toolRevision = 0 }: { tar
       if (active) setReading(false)
     })
     return () => { active = false }
-  }, [targetId, agent, ready, revision, toolRevision])
+  }, [targetId, agent, ready, revision])
 
   async function update(file?: File) {
     setPending(true)

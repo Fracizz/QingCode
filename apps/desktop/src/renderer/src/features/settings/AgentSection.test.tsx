@@ -71,7 +71,7 @@ it('按目标和 Agent 折叠，只有确认后才按当前配置重启选中的
     })
     expect(call).toHaveBeenNthCalledWith(2, 'server.req', {
       targetId: 'remote', method: 'agent.authStatus',
-      params: { agent: 'claude', claudePath: 'C:\\bin\\claude.exe', claudeConfigDir: 'C:\\profile' },
+      params: { agent: 'claude', claudePath: 'C:\\bin\\claude.exe', claudeConfigDir: 'C:\\profile', force: true },
     })
     expect(row.textContent).toContain('已登录')
     const guidance = (agent: string) => target.parentElement!.querySelector(`dl[aria-label="${agent} 能力"]`)!

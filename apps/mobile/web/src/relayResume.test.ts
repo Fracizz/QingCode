@@ -5,7 +5,7 @@ import type { RelayRequest } from './queuedSends'
 import { serializeConnections } from './state'
 import { modelPrefsOf, selectedQueuedSends, useApp } from './store'
 
-it('锁屏期间电脑代发的消息，即使事件丢失，回到前台也显示消息和运行状态', async () => {
+it('锁屏后主动重连并补齐代发消息，收回请求遇到短暂断网后自动重试', async () => {
   const gateway = createGateway()
   const conn = {
     id: 'relay-resume', name: '测试电脑', host: '192.168.1.2', port: 38500,
@@ -16,6 +16,8 @@ it('锁屏期间电脑代发的消息，即使事件丢失，回到前台也显�
   const queue = () => selectedQueuedSends(state()) ?? []
   const shown = () => view()?.items.filter((item) => item.kind === 'user' && item.text === '锁屏后排队') ?? []
   const relayed: { id: string; activeTurnId?: string; request: RelayRequest }[] = []
+  const opened = vi.spyOn(gateway, 'openEvents')
+  let failedTake = false
   let locked = false
   const actualOnStream = gateway.onStream.bind(gateway)
   // 锁屏时 WebView 收不到事件，事件流本身还没报告断开。
@@ -35,6 +37,10 @@ it('锁屏期间电脑代发的消息，即使事件丢失，回到前台也显�
       return { ok: true } as never
     }
     if (method === 'mobile.queue.take') {
+      if (relayed.length && !failedTake) {
+        failedTake = true
+        throw Object.assign(new Error('网络尚未恢复'), { code: 'network' })
+      }
       return { queues: [{ targetId: 'local', agent: 'codex', threadId: 't-demo', sentIds: relayed.map((item) => item.id) }] } as never
     }
     const result = await actualRpc(...args)
@@ -52,6 +58,7 @@ it('锁屏期间电脑代发的消息，即使事件丢失，回到前台也显�
   }
 
   vi.useFakeTimers()
+  vi.stubGlobal('window', new EventTarget())
   vi.stubGlobal('document', document)
   setGateway(gateway)
   try {
@@ -73,7 +80,7 @@ it('锁屏期间电脑代发的消息，即使事件丢失，回到前台也显�
     await expect(advance(state().send('第一轮'), 30)).resolves.toBe(true)
     state().setModelPrefs('local', 'codex', relayedPrefs, 't-demo')
     await expect(advance(state().send('锁屏后排队'), 30)).resolves.toBe(true)
-    changeVisibility('hidden')
+    window.__qnPause?.()
     await vi.advanceTimersByTimeAsync(100)
     expect(relayed).toHaveLength(1)
     expect(relayed[0]?.activeTurnId).toBe(view()?.activeTurnId)
@@ -90,12 +97,34 @@ it('锁屏期间电脑代发的消息，即使事件丢失，回到前台也显�
     locked = false
     expect(shown()).toHaveLength(0)
 
+    expect(opened).toHaveBeenCalledTimes(1)
+    changeVisibility('hidden')
+    window.__qnResume?.()
+    expect(opened).toHaveBeenCalledTimes(1)
     changeVisibility('visible')
+    window.__qnResume?.()
     await vi.advanceTimersByTimeAsync(300)
+    expect(opened).toHaveBeenCalledTimes(2)
+    expect(failedTake).toBe(true)
+    expect(queue()[0]?.relayPending).toBe(true)
+
+    await vi.advanceTimersByTimeAsync(1200)
     expect(queue()).toEqual([])
     expect(defaults()).toEqual(relayedPrefs)
     expect(shown()).toHaveLength(1)
-    expect(view()?.status).toBe('running')
+    expect(view()?.status).toBe('idle')
+
+    window.__qnPause?.()
+    window.__qnNetworkAvailable?.()
+    expect(opened).toHaveBeenCalledTimes(2)
+    window.__qnResume?.()
+    await vi.advanceTimersByTimeAsync(300)
+    expect(opened).toHaveBeenCalledTimes(3)
+
+    // 系统已暂停 WebView，页面没收到隐藏通知，仍按原生上报的时长恢复。
+    window.__qnResume?.(30_000)
+    await vi.advanceTimersByTimeAsync(300)
+    expect(opened).toHaveBeenCalledTimes(4)
   } finally {
     await advance(state().removeConnection(conn.id))
     vi.unstubAllGlobals()

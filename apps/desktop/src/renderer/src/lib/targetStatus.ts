@@ -1,5 +1,5 @@
 import { t, translateMessage } from '@qn/codex-client'
-import type { TargetState } from '../../../shared/backendApi'
+import type { Target, TargetState, TargetStateEvent } from '../../../shared/backendApi'
 
 // 目标连接状态的展示语义：侧栏切换器、标题栏面包屑、状态栏共用，保证颜色与文案一致。
 
@@ -25,6 +25,14 @@ export function isTargetBusy(state: TargetState): boolean {
 
 export function isTargetActive(state: TargetState): boolean {
   return state === 'ready' || isTargetBusy(state)
+}
+
+export function canShowServerUpdate(target: Target, status?: TargetStateEvent): boolean {
+  return target.kind !== 'direct' && (status?.state === 'ready' || status?.state === 'error')
+}
+
+export function isServerUpdatePending(status?: TargetStateEvent): boolean {
+  return status?.state === 'ready' && status.serverUpToDate === false
 }
 
 /** 目标切换器的搜索：名称、主机、用户名任一包含关键字即可，忽略大小写。 */

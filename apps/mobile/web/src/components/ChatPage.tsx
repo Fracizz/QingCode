@@ -1,5 +1,5 @@
 import { ArrowDown, Bot, ChevronDown, Copy, Ellipsis, FileText, ListChecks, MessageCirclePlus } from 'lucide-react'
-import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, branchPoint, canReviseMessage, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, interruptTurnIdOf, latestStoppedEntryKey, mergeSlashCommands, readConversationMarkdown, readConversationStoragePath, resolveAccessMode, sessionAccessOptions, sessionStatusLabels, threadDisplayStatus, turnOpeningMessages, turnSteerBlock, withoutContinuePrompts, type ChatCommandId, type ItemView, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, branchPoint, canReviseMessage, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, interruptTurnIdOf, latestStoppedEntryKey, mergeSlashCommands, readConversationMarkdown, readConversationStoragePath, resolveAccessMode, sessionAccessOptions, sessionStatusLabels, slashCommandCache, threadDisplayStatus, turnOpeningMessages, turnSteerBlock, withoutContinuePrompts, type ChatCommandId, type ItemView, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { agentLabel, agentPlaceholder, sessionKey } from '../agents'
@@ -29,7 +29,6 @@ import { QueuedMessages } from './QueuedMessages'
 import { AgentQuota } from './RateLimitView'
 import { SessionSwitcher } from './SessionSwitcher'
 import { skillsKey, useSkills } from '../skills'
-import { slashCommandsKey, useSlashCommands } from '../slashCommands'
 import { planLabel, StatusDock, type DockSheet } from './StatusDock'
 import { Badge, Button, Dialog, Empty, Header, Note, SheetAction } from './ui'
 import { useChatScroll } from './useChatScroll'
@@ -257,27 +256,36 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const statusLabel = selectedThreadId ? sessionStatusLabels[threadDisplayStatus(relatedThreads, selectedThreadId, thread?.activity)] : null
   const cwd = currentCwd({ projects, selectedProjectId })
   // 技能随 Agent、目标和项目变化；会话连上后再拉，Claude 空闲时强制刷新以带出刚装的技能。
-  const skillKey = selectedTargetId ? skillsKey(selectedTargetId, selectedAgent, cwd || null) : null
-  const skills = useSkills((s) => skillKey ? s.lists[skillKey]?.items : undefined)
+  const skillKey = connection && selectedTargetId ? skillsKey(connection.id, connection.fp, selectedTargetId, selectedAgent, cwd || null) : null
+  const { skills, skillRevision } = useSkills(useShallow((s) => {
+    const list = skillKey ? s.lists[skillKey] : undefined
+    const current = list?.rpc === session?.rpc ? list : undefined
+    return { skills: current?.items, skillRevision: current?.revision ?? 0 }
+  }))
   const loadSkills = useSkills((s) => s.load)
   const skillRpc = session?.opened ? session.rpc : undefined
+  const readSkillsRpc = eventsConnected && !session?.linkInterrupted ? skillRpc : undefined
   // pi 的技能要借运行中的会话进程读取，会话载入后再取一次。
   const loadedThreadId = view ? selectedThreadId : null
   useEffect(() => {
-    if (skillKey && skillRpc) void loadSkills(skillKey, cwd || null, skillRpc, selectedAgent !== 'codex' && !running)
-  }, [skillKey, cwd, skillRpc, loadSkills, selectedAgent, running, loadedThreadId])
-  // Agent 原生斜杠命令由运行中的会话进程提供：会话载入、轮次结束、重连和打开菜单时刷新。
-  const commandKey = selectedThreadId && AGENT_CAPABILITIES[selectedAgent].commandList
-    ? slashCommandsKey(key, selectedThreadId) : null
-  const nativeList = useSlashCommands((s) => commandKey ? s.lists[commandKey] : undefined)
+    if (skillKey && readSkillsRpc) void loadSkills(skillKey, cwd || null, readSkillsRpc, selectedAgent !== 'codex' && !running)
+  }, [skillKey, cwd, readSkillsRpc, skillRevision, loadSkills, selectedAgent, running, loadedThreadId])
+  const commandThreadId = AGENT_CAPABILITIES[selectedAgent].commandList ? selectedThreadId : null
+  const commandPhase = !loadedThreadId ? 'opening' : running ? 'running' : 'idle'
+  const nativeList = useSyncExternalStore(slashCommandCache.subscribe,
+    () => commandThreadId && skillRpc ? slashCommandCache.items(skillRpc, commandThreadId) : undefined)
   const nativeCommands = useMemo(() => mergeSlashCommands(selectedAgent, nativeList ?? [], skills?.map((skill) => skill.name)),
     [selectedAgent, nativeList, skills])
   const refreshCommands = () => {
-    if (commandKey && selectedThreadId && skillRpc && eventsConnected) {
-      void useSlashCommands.getState().load(commandKey, selectedThreadId, skillRpc)
+    if (commandThreadId && skillRpc && eventsConnected) {
+      void slashCommandCache.load(skillRpc, commandThreadId, commandPhase)
     }
   }
-  useEffect(refreshCommands, [commandKey, skillRpc, running, loadedThreadId, eventsConnected])
+  useEffect(() => {
+    if (commandThreadId && skillRpc && eventsConnected) {
+      void slashCommandCache.load(skillRpc, commandThreadId, commandPhase, true)
+    }
+  }, [commandThreadId, skillRpc, commandPhase, eventsConnected])
   const imageUnavailable = resolveSelection(models ?? [], modelPrefs).model?.imageInput === false
     ? t('当前模型不支持图片') : undefined
   const fileActions = useMemo<FileActions>(() => ({
@@ -417,7 +425,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
       case 'stop': void stopTurn(); return
       case 'refresh':
         void state.refreshThreads()
-        if (skillKey && skillRpc) void loadSkills(skillKey, cwd || null, skillRpc, true)
+        if (skillKey && readSkillsRpc) void loadSkills(skillKey, cwd || null, readSkillsRpc, true)
         return
       case 'compact':
         if (AGENT_CAPABILITIES[selectedAgent].compactInstructions && view?.compactInstructions) setContextPanel({ key: chatKey, panel: 'usage' })
@@ -425,7 +433,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
         return
       case 'context': setContextPanel({ key: chatKey, panel: 'usage' }); return
       case 'model':
-        if (selectedTargetId) void state.loadModels(selectedTargetId, selectedAgent, true)
+        if (selectedTargetId) void state.loadModels(selectedTargetId, selectedAgent)
         break
       case 'rename': setCommandName(threadTitle); break
       case 'copy':

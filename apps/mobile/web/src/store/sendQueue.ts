@@ -275,7 +275,7 @@ export function createSendQueue({
   }
 
   function canSendInBackground(): boolean {
-    return get().backgroundConnectionEnabled || typeof document === 'undefined' || document.visibilityState !== 'hidden'
+    return get().backgroundConnectionEnabled || !inBackground()
   }
 
   async function resumeCodexConversation(session: AgentSession, threadId: string, isCurrent = () => true): Promise<void> {

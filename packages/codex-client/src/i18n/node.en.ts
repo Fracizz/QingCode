@@ -148,7 +148,7 @@ export default {
   '检测远端环境': 'Checking the remote environment',
   '上传 server（{size}）': 'Uploading the server ({size})',
   '远端 server 校验失败，已拒绝启动': 'The remote server failed verification. Startup refused',
-  '强制更新 Server': 'Force updating the Server',
+  '正在强制更新 Server': 'Forcing a Server update',
   '启动 daemon': 'Starting the daemon',
   '启动 connect --stdio 失败：{detail}': 'Failed to start connect --stdio: {detail}',
   '内置 {version}（连接时推送）': 'Bundled {version} (pushed on connect)',

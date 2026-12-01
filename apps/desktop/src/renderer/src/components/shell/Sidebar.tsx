@@ -11,7 +11,7 @@ import { checkForAppUpdates } from '../../features/updates/AppUpdateDialog'
 import { sessionKey } from '../../lib/agents'
 import { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from '../../lib/layout'
 import { projectRecency } from '../../lib/projectRecency'
-import { isTargetActive } from '../../lib/targetStatus'
+import { isServerUpdatePending, isTargetActive } from '../../lib/targetStatus'
 import { activeFirst, threadKey, type ThreadSummary } from '../../lib/threads'
 import { threadListFor, useCodex } from '../../store/codex'
 import { useDock } from '../../store/dock'
@@ -29,7 +29,7 @@ import { ErrorNote, IconButton } from '../ui'
 import { ArchivedThreadsDialog } from './ArchivedThreadsDialog'
 import { ProjectManagerDialog } from './ProjectManagerDialog'
 import { MixedProjectTree, ProjectTree, ProjectTreeStatus } from './ProjectTree'
-import { ForceUpdateDialog, TargetConnectError, TargetSectionHeader, type TargetActions } from './TargetSwitcher'
+import { TargetConnectError, TargetSectionHeader, type TargetActions } from './TargetSwitcher'
 import { WorkspaceSearchResults, type WorkspaceSearchScope } from './WorkspaceSearchResults'
 
 const COLLAPSED_KEY = 'qn-sidebar-collapsed-targets'
@@ -96,6 +96,8 @@ export function Sidebar({
   const selectedId = useTargets((s) => s.selectedId)
   const loaded = useTargets((s) => s.loaded)
   const loadError = useTargets((s) => s.error)
+  const serverUpdatePending = useTargets((s) => s.targets.some((target) => isServerUpdatePending(s.states[target.id])))
+  const connectionsLabel = serverUpdatePending ? `${t('远程连接')} · ${t('Server 待更新')}` : t('远程连接')
   const shown = sidebarTargets(targets, sidebarIds, selectedId)
   const [runningFirst, setRunningFirst] = useState(false)
   // 行内状态角标和“查看活动对话”排序依赖待处理快照，入口移除后仍需同步。
@@ -523,7 +525,6 @@ export function Sidebar({
         <ArchivedThreadsDialog key={selectedId} targetId={selectedId} onClose={() => setArchiveOpen(false)} />
       )}
       {managerOpen && <ProjectManagerDialog initialLayout={layout} onClose={() => setManagerOpen(false)} />}
-      <ForceUpdateDialog />
 
       <div className="px-2 pb-1">
         <LegacyBanner />
@@ -534,8 +535,9 @@ export function Sidebar({
           <IconButton label={t('手机连接')} size="sm" onClick={onMobile}>
             <Smartphone size={14} aria-hidden />
           </IconButton>
-          <IconButton label={t('远程连接')} size="sm" onClick={onRemoteConnections}>
+          <IconButton label={connectionsLabel} size="sm" className="relative" onClick={onRemoteConnections}>
             <Network size={14} aria-hidden />
+            {serverUpdatePending && <span aria-hidden className="absolute right-0.5 top-0.5 size-1.5 rounded-full bg-qn-warn" />}
           </IconButton>
           <IconButton label={t('导入旧版')} size="sm" onClick={onImport}>
             <Upload size={14} aria-hidden />

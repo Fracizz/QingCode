@@ -104,7 +104,7 @@ Claude 接入面向用户本人驱动目标机上已安装并登录的官方 CLI
 - Claude 的自动读取只返回 daemon 缓存。用户打开额度详情且缺少尚未重置的五小时或每周窗口，并且没有有效限额状态时，才补查一次；手动刷新可按需补查。统一用 SDK 驱动已安装的官方 CLI 执行 `/usage`，每个目标机的同一配置目录至少间隔 15 分钟，并发请求共用一次探测，超时 20 秒。返回已有读数，收到新结果后通过原通知推送。
 - `/usage` 先用 `supportedCommands()` 确认可用，再用 `accountInfo()` 返回的必要只读状态字段确认适用订阅额度。子进程不加载用户、项目设置或 MCP，不落盘会话，`maxTurns: 1`。只采信零轮次且 `local_command` 为 `usage` 的 [`usage_report`](https://code.claude.com/docs/en/agent-sdk/typescript#sdkusagereport)，取 `session` 和 `weekly_all` 两个额度窗口，经 `account/rateLimits/updated` 推送并注明来源。该字段从 SDK 0.3.273 起公开，结构仍为实验性。旧 CLI 缺命令或结构化结果时沿用事件、状态栏或缓存。
 - 额度查询沿用目标机的认证环境，由官方 CLI 决定认证优先级。见 [额度读取代码](../packages/server/src/claude/usageCli.ts)。
-- 目标机历史用量可读取用户已安装的 [ccusage](https://ccusage.com/guide/cli-options) 逐日 JSON。此入口归属离线工具，展示目标机的文件历史统计。只在用户打开报表或刷新时启动固定的 `daily --json --offline --no-cost` 查询。QingCode 仅接收汇总计数，子进程使用限定环境、独立空配置和超时，Agent 的认证与订阅额度仍走上述官方接口。查询不可用时展示已有的手动报表。见 [T42](tasks/T42-offline-tool-plugins.md#ccusage-逐日报表)。
+- 目标机历史用量可读取用户已安装的 [ccusage](https://ccusage.com/guide/cli-options) 逐日 JSON。桌面「设置 → 用量」和手机「用量 → 主机」展示目标机的文件历史统计。只在用户打开报表或刷新时启动固定的 `daily --json --offline --no-cost` 查询。QingCode 仅接收汇总计数，子进程使用限定环境、独立空配置和超时，Agent 的认证与订阅额度仍走上述官方接口。查询不可用时展示已有的手动报表。见 [T42](tasks/T42-offline-tool-plugins.md#ccusage-逐日报表)。
 - 账号总用量只读 Codex `account/usage/read`（不带 `threadId`，取 `summary` 与 `dailyUsageBuckets`）。该方法见 [Codex 0.172.0 官方 app-server 协议](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/app-server-protocol/src/protocol/common.rs#L1423-L1437)及其 `generate-ts` 稳定面生成物（`vendor/codex-protocol/ts/v2/GetAccountTokenUsage*.ts`），不需要 `experimentalApi`。截至 2026-11-27，官方 app-server README 未单列此方法（`account/rateLimits/read` 同样未单列），依据为官方生成的 schema。只在 Codex 会话已打开且用户打开额度详情或点刷新时读取，同一客户端对同一目标至少间隔 2 分钟，不为此启动 Agent（R9）。Claude、pi 没有对应的官方接口，不提供总用量。
 - Codex `account/rateLimitResetCredit/consume`、`account/sendAddCreditsNudgeEmail` 等有副作用的账户方法：只能由用户显式点击触发，带确认框，禁止自动调用。
 - Codex 自动读取须满足界面可见，并且该目标有运行中的轮次或后台任务，或距上述活动结束不足 15 分钟。同一客户端对同一目标的自动查询默认至少间隔 30 分钟，可选 5 分钟至 6 小时的档位。手动刷新可在空闲时发起，最短间隔 2 分钟。连接、切换目标和历史回放不延长活动时间。兑换重置卡后、恢复操作时确认已重置的额度可即时读取。实施与验收见 [T44](tasks/T44-idle-quota.md)。
@@ -129,10 +129,10 @@ Claude 接入面向用户本人驱动目标机上已安装并登录的官方 CLI
 
 - 可执行文件只做**解析**（参数 → PATH → 常见安装目录），不自动下载、不自动安装、不自动升级。升级只提示用户用其原安装方式（npm / 官方安装器 / brew 等）执行。
 - 例外：「设置 → Agent」在检测到未安装时提供用户确认后的一次性安装（`agent.install`，仅本机 IPC 与 SSH）。只运行 `npm install --global <官方包>@latest --registry=<官方源或 npmmirror 镜像>`，包名与源地址为常量（`packages/protocol/src/agentInstall.ts`），确认框展示完整命令；不改包内容、不打包分发二进制（R5）、不安装后自动登录或开会话（R2、R9）。npm 原始输出不进日志，只把裁剪后的错误行返回发起方。
-- 安装检测只检查文件是否存在或运行官方 CLI 的 `--version`。认证状态由目标机在用户打开或刷新检测入口时查询，沿用对话的运行用户、程序路径、配置目录和环境。
+- 安装检测只检查文件是否存在或运行官方 CLI 的 `--version`。认证状态由目标机按需查询，沿用对话的运行用户、程序路径、配置目录和环境。同一个 Agent、程序路径、配置目录和 pi 提供方的结果可供各端复用一分钟。桌面手动检测可跳过已有结果，并发的同一探测共用在途查询。
 - Codex 优先复用相同配置的现有 app-server，调用 [`account/read`](https://learn.chatgpt.com/docs/app-server#1-check-auth-state) 并设置 `refreshToken: false`，其余情况运行 [`codex login status`](https://learn.chatgpt.com/docs/developer-commands?surface=cli#codex-login)。pi 1.6.0 及以上按指定提供方运行 [`pi auth check --provider <id> --json --no-refresh --offline`](https://github.com/earendil-works/pi/blob/v1.6.1/packages/coding-agent/docs/cli.md#authentication-commands)。
 - Claude 2.1.268 及以上通过官方 `claude auth status --json` 只读查询认证状态，按 §3.2 处理结果。见 [认证检测代码](../packages/server/src/workspace/agents/authStatus.ts)。
-- 认证检测不开会话、不发 prompt、不主动刷新 token。daemon 只返回状态枚举，CLI 原始输出不进日志。认证状态表示目标机上官方程序可见的配置。超时或不支持时显示「无法确认认证状态」。TLS 直连仅支持目标的默认程序和配置，自定义路径或目录须经本机 IPC 或 SSH。
+- 认证检测不开会话、不发 prompt、不主动刷新 token。daemon 只返回状态枚举和适用的缓存剩余时间，CLI 原始输出不进日志。认证状态表示目标机上官方程序可见的配置。超时或不支持时显示「无法确认认证状态」。TLS 直连仅支持目标的默认程序和配置，自定义路径或目录须经本机 IPC 或 SSH。
 - 子进程：stdio 管道、不经 shell（Windows `.cmd` 例外需转义，已实现）；daemon 退出时结束子进程；空闲会话按 mvp 规则关闭（Claude 30 分钟 `close()`）；有运行中的后台任务（SDK `background_tasks_changed`，不含 ambient）时不算空闲，会话与 daemon 保持运行。
 - 版本固定：Agent SDK 版本、vendor schema 对应的 codex 版本写在 mvp 与本文 §8；升级时同步更新 schema 生成物与映射表并回归 e2e。
 

@@ -15,6 +15,18 @@ const CLAUDE_CACHE_IDLE_MS = 10 * 60_000
 export type QuotaRefreshReason = 'automatic' | 'manual' | 'revalidate'
 export type ClaudeQuotaRefreshReason = QuotaRefreshReason | 'detail'
 
+const claudeRefreshPriority: Record<ClaudeQuotaRefreshReason, number> = {
+  automatic: 0,
+  detail: 1,
+  manual: 2,
+  revalidate: 2,
+}
+
+/** 同级或低优先级读取复用在途结果。更高优先级等待后再判断读取资格。 */
+export function needsClaudeQuotaFollowup(requested: ClaudeQuotaRefreshReason, pending: ClaudeQuotaRefreshReason): boolean {
+  return claudeRefreshPriority[requested] > claudeRefreshPriority[pending]
+}
+
 export function isCodexQuotaRefreshMinutes(value: unknown): value is number {
   return CODEX_QUOTA_REFRESH_OPTIONS.some((minutes) => minutes === value)
 }

@@ -180,26 +180,59 @@ it('可选择主机和目录创建项目，信任随项目移除', async () => {
   }
 })
 
-it('侧栏底部的远程连接图标直达设置的连接管理', async () => {
+it('侧栏远程连接提示待更新，设置连接可确认更新对应主机', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const originalTargets = useTargets.getState()
   const originalUi = useUi.getState()
   const originalSettingsDialog = useSettingsDialog.getState()
   const remote: SshTarget = { id: 'saved-connection', name: '远程主机', kind: 'ssh', host: 'dev.example', username: 'dev', port: 22, auth: { kind: 'agent' } }
+  const forceUpdate = vi.fn(async () => undefined)
   useTargets.setState({ targets: [LOCAL_TARGET, remote], loaded: true, selectedId: LOCAL_TARGET.id,
-    states: { local: { id: LOCAL_TARGET.id, state: 'ready' } }, load: vi.fn(async () => undefined) })
+    states: { local: { id: LOCAL_TARGET.id, state: 'ready', serverUpToDate: true } },
+    load: vi.fn(async () => undefined), forceUpdate })
   useUi.setState({ sidebarCollapsed: false })
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
+  const setRemoteVersion = (serverUpToDate: boolean) => useTargets.setState(({ states }) => ({
+    states: { ...states, [remote.id]: { id: remote.id, state: 'ready', serverUpToDate } },
+  }))
+  const findButton = (parent: ParentNode, label: string) => [...parent.querySelectorAll<HTMLButtonElement>('button')]
+    .find((button) => button.textContent?.trim() === label)
 
   try {
     await act(() => root.render(<App />))
-    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="远程连接"]')!.click())
+    expect(host.querySelector('[aria-label="远程连接"]')).toBeTruthy()
+    await act(() => setRemoteVersion(false))
+    const connections = host.querySelector<HTMLButtonElement>('[aria-label="远程连接 · Server 待更新"]')!
+    expect(connections.querySelector('.bg-qn-warn')).toBeTruthy()
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    await act(() => connections.click())
     await act(() => vi.dynamicImportSettled())
     const settings = host.querySelector('main[aria-labelledby="settings-title"]')!
     expect(settings.querySelector('nav [aria-current="page"]')?.textContent).toBe('连接')
-    expect(settings.querySelector('section ul')?.textContent).toContain(remote.name)
+    const [localRow, remoteRow] = [...settings.querySelectorAll('section ul li')]
+    expect(findButton(localRow!, '强制更新 Server')?.disabled).toBe(true)
+    expect(remoteRow?.textContent).toContain(remote.name)
+    expect(remoteRow?.textContent).toContain('Server 待更新')
+
+    await act(() => useUi.setState({ sidebarCollapsed: true }))
+    const update = findButton(remoteRow!, '强制更新 Server')!
+    await act(() => update.click())
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.textContent).toContain(remote.name)
+    expect(forceUpdate).not.toHaveBeenCalled()
+    await act(() => findButton(dialog, '取消')!.click())
+    await vi.waitFor(() => expect(document.activeElement).toBe(update))
+    await act(() => update.click())
+    await act(() => findButton(document.querySelector('[role="dialog"]')!, '强制更新')!.click())
+    expect(forceUpdate).toHaveBeenCalledExactlyOnceWith(remote.id)
+
+    await act(() => setRemoteVersion(true))
+    expect(remoteRow?.textContent).not.toContain('Server 待更新')
+    expect(update.disabled).toBe(true)
+    await act(() => useUi.setState({ sidebarCollapsed: false }))
+    expect(host.querySelector('[aria-label="远程连接 · Server 待更新"]')).toBeNull()
   } finally {
     await act(() => root.unmount())
     host.remove()

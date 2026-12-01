@@ -5,6 +5,7 @@ import {
   codexQuotaBlocked,
   createResetCreditRedeemer,
   hasQuotaReading,
+  needsClaudeQuotaFollowup,
   parseQuotaReadings,
   pickAccount,
   pickAccountUsage,
@@ -96,6 +97,7 @@ export function createMobileQuota({
   const rateRefresh = new Map<string, Promise<void>>()
   const redeemResetCredit = createResetCreditRedeemer(makeId)
   const usageRefresh = new Map<string, { startedAt: number; task?: Promise<void> }>()
+  const claudeRefresh = new Map<string, { reason: ClaudeQuotaRefreshReason; task: Promise<boolean>; isCurrent: () => boolean }>()
   const claudeQuotaEpochs = new Map<string, number>()
   const quotaRefreshPolicy = new QuotaRefreshPolicy(() => useMobilePreferences.getState().codexQuotaRefreshMinutes)
 
@@ -210,23 +212,38 @@ export function createMobileQuota({
     const linkEpoch = targetLinkEpoch(targetId)
     const { activeId, claudeRateLimits, eventsConnected } = get()
     if (!activeId || !eventsConnected) return false
+    const isCurrent = () => {
+      const current = get().sessions[key]
+      return epoch === desktopEpoch() && streamEpoch === eventStreamEpoch() && quotaEpoch === claudeQuotaEpochs.get(targetId)
+        && linkEpoch === targetLinkEpoch(targetId) && current?.opened === true && current.rpc === rpc
+    }
+    if (!isCurrent()) return false
+    const busy = claudeRefresh.get(key)
+    if (busy?.isCurrent()) {
+      if (!needsClaudeQuotaFollowup(reason, busy.reason)) return busy.task
+      await busy.task
+      return isCurrent() && readClaudeRateLimits(session, reason)
+    }
     if (!quotaRefreshPolicy.begin(key, 'claude', reason, !inBackground())) return true
     const previous = claudeRateLimits[targetId]
-    try {
-      const result = await requestClaudeRateLimits(rpc, reason, displayedQuota(get(), targetId, 'claude'))
-      const state = get()
-      if (epoch !== desktopEpoch() || streamEpoch !== eventStreamEpoch() || quotaEpoch !== claudeQuotaEpochs.get(targetId)
-        || linkEpoch !== targetLinkEpoch(targetId)
-        || !state.sessions[key]?.opened || state.sessions[key].rpc !== rpc) return false
-      if (result === undefined) return true
-      const snapshot = pickClaudeSnapshot(result)
-      if (!snapshot) return false
-      if (state.claudeRateLimits[targetId] === previous) applyClaudeQuota(activeId, targetId, snapshot)
-      return true
-    } catch {
-      // 旧版 daemon 或暂时断线时仍可等待下一次限额事件。
-      return false
-    }
+    const task = (async () => {
+      try {
+        const result = await requestClaudeRateLimits(rpc, reason, displayedQuota(get(), targetId, 'claude'))
+        if (!isCurrent()) return false
+        if (result === undefined) return true
+        const snapshot = pickClaudeSnapshot(result)
+        if (!snapshot) return false
+        if (get().claudeRateLimits[targetId] === previous) applyClaudeQuota(activeId, targetId, snapshot)
+        return true
+      } catch {
+        // 旧版 daemon 或暂时断线时仍可等待下一次限额事件。
+        return false
+      }
+    })().finally(() => {
+      if (claudeRefresh.get(key)?.task === task) claudeRefresh.delete(key)
+    })
+    claudeRefresh.set(key, { reason, task, isCurrent })
+    return task
   }
 
   const actions: QuotaActions = {
@@ -340,6 +357,7 @@ export function createMobileQuota({
     clear: () => {
       rateRefresh.clear()
       usageRefresh.clear()
+      claudeRefresh.clear()
       claudeQuotaEpochs.clear()
       quotaRefreshPolicy.clear()
     },

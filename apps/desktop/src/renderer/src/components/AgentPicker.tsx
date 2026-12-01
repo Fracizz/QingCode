@@ -29,6 +29,7 @@ export function AgentPicker({ targetId, agent, locked }: { targetId: string | nu
   const [pending, setPending] = useState<AgentPreset>()
   const [menuOpen, setMenuOpen] = useState(false)
   const [refresh, setRefresh] = useState(0)
+  const lastRefresh = useRef(0)
   const [auth, setAuth] = useState<Partial<Record<AgentKind, AgentAuthStatus>>>({})
   const confirmation = useRef(false)
   const applying = useRef(false)
@@ -46,13 +47,15 @@ export function AgentPicker({ targetId, agent, locked }: { targetId: string | nu
   const warning = pending && sessionAccessOptions(pending.agent).find((option) => option.mode === pending.accessMode)?.warning
 
   useEffect(() => {
+    const force = lastRefresh.current !== refresh
+    lastRefresh.current = refresh
     setAuth({})
     if (!menuOpen || locked || !targetId || !connected || !loaded) return
     let current = true
     for (const item of AGENTS) {
       const prefs = agentPrefs(settings, targetId, item)
       if (item !== agent && !prefs.enabled) continue
-      void queryAgentAuth(targetId, item, prefs, item === 'pi' ? provider : undefined).then((status) => {
+      void queryAgentAuth(targetId, item, prefs, item === 'pi' ? provider : undefined, force).then((status) => {
         if (current) setAuth((previous) => ({ ...previous, [item]: status }))
       })
     }

@@ -6,6 +6,7 @@ import {
   codexQuotaResetDue,
   createResetCreditRedeemer,
   hasQuotaReading,
+  needsClaudeQuotaFollowup,
   parseQuotaReadings,
   pickAccount,
   pickAccountUsage,
@@ -137,8 +138,7 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
     if (!session?.opened) return
     const busy = inFlight.get(key)
     if (busy) {
-      const needsProbe = reason === 'manual' && busy.reason !== 'manual' || reason === 'detail' && busy.reason === 'automatic'
-      if (agent !== 'claude' || !needsProbe) return busy.task
+      if (agent !== 'claude' || !needsClaudeQuotaFollowup(reason, busy.reason)) return busy.task
       // 缓存读取在途时，打开详情或手动刷新仍要按各自的规则执行。
       await busy.task
       if (useCodex.getState().sessions[key]?.rpc !== session.rpc) return

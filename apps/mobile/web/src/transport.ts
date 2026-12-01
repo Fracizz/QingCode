@@ -264,6 +264,7 @@ export class EventStreamController {
   private stopped = true
   private lastMessageAt = 0
   private opening = false
+  private retryImmediately = false
   private foreground = true
   private firstFailureAt: number | null = null
   private reportedUnavailable = false
@@ -288,26 +289,36 @@ export class EventStreamController {
     this.clearTimer()
     this.clearWatchdog()
     this.opening = false
+    this.retryImmediately = false
     this.attempts = 0
     this.firstFailureAt = null
     this.reportedUnavailable = false
     this.closeStream()
   }
 
-  setForeground(foreground: boolean): void {
-    if (foreground === this.foreground) return
+  setForeground(foreground: boolean, force = false): void {
+    if (foreground === this.foreground) {
+      if (foreground && force) this.wake(true)
+      return
+    }
     this.foreground = foreground
     // 锁屏期间的失败不计入提示，回到前台后重新确认。
     this.firstFailureAt = null
     if (foreground) {
       this.attempts = 0
-      this.wake()
+      this.wake(force)
       this.armWatchdog()
     } else this.clearWatchdog()
   }
 
   wake(force = false): void {
-    if (this.stopped || this.opening) return
+    if (this.stopped) return
+    if (force) this.attempts = 0
+    if (this.opening) {
+      // 网络刚恢复时，正在拨号的请求仍可能沿旧网络超时。
+      this.retryImmediately ||= force
+      return
+    }
     // 网关 20 秒一次心跳，休眠后原有 socket 可能还没报告断开。
     if (force || !this.stream || Date.now() - this.lastMessageAt > STALE_STREAM_MS) {
       if (this.stream) {
@@ -334,6 +345,7 @@ export class EventStreamController {
       this.off?.()
       this.off = this.gateway.onStream((msg) => this.handleStream(stream, msg))
       this.attempts = 0
+      this.retryImmediately = false
       this.firstFailureAt = null
       this.reportedUnavailable = false
       this.armWatchdog()
@@ -392,8 +404,9 @@ export class EventStreamController {
   private scheduleRetry(): void {
     if (this.stopped) return
     this.clearTimer()
-    const delay = reconnectDelay(this.attempts)
-    this.attempts += 1
+    const delay = this.retryImmediately ? 0 : reconnectDelay(this.attempts)
+    if (!this.retryImmediately) this.attempts += 1
+    this.retryImmediately = false
     this.timer = this.schedule(() => {
       this.timer = null
       if (!this.stopped) void this.open(this.generation, true)

@@ -1,8 +1,8 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useState, useSyncExternalStore } from 'react'
 import { X } from 'lucide-react'
 import {
   AGENT_CAPABILITIES, COMPACT_INSTRUCTIONS_LIMIT, chatCommandsForAgent, chatCommandUnavailable, claudeQuotaBlocked, codexQuotaBlocked,
-  mergeSlashCommands, t, translateMessage, type ChatCommandId, type CodexRpcLike, type ItemView, type ThreadView,
+  mergeSlashCommands, slashCommandCache, t, translateMessage, type ChatCommandId, type CodexRpcLike, type ItemView, type ThreadView,
 } from '@qn/codex-client'
 import type { AgentKind, Project } from '../../../shared/backendApi'
 import { getAccessSelection } from '../features/access/accessModel'
@@ -11,7 +11,6 @@ import { agentLabel } from '../lib/agents'
 import { copyText } from '../lib/clipboard'
 import { threadKey } from '../lib/threads'
 import { currentThreads, useCodex } from '../store/codex'
-import { commandsKey, useCommands } from '../store/commands'
 import { useDock } from '../store/dock'
 import { useProjects } from '../store/projects'
 import { useCwdUntrusted } from '../store/projectTrust'
@@ -81,14 +80,16 @@ export function useChatCommands({
     if (skillKey && skillRpc) void loadSkills(skillKey, currentCwd, skillRpc, refreshBridgeSkills)
   }, [skillKey, currentCwd, skillRpc, loadSkills, refreshBridgeSkills, loadedThreadId])
 
-  // Agent 原生斜杠命令由运行中的会话进程提供：会话载入、轮次结束和打开菜单时刷新。
-  const commandKey = sessionId && currentThreadId && AGENT_CAPABILITIES[currentAgent].commandList
-    ? commandsKey(sessionId, currentThreadId) : null
-  const nativeCommands = useCommands((s) => commandKey ? s.lists[commandKey] : undefined)
+  const commandThreadId = AGENT_CAPABILITIES[currentAgent].commandList ? currentThreadId : null
+  const commandPhase = !loadedThreadId ? 'opening' : running ? 'running' : 'idle'
+  const nativeCommands = useSyncExternalStore(slashCommandCache.subscribe,
+    () => commandThreadId && skillRpc ? slashCommandCache.items(skillRpc, commandThreadId) : undefined)
   const refreshCommands = () => {
-    if (commandKey && currentThreadId && skillRpc) void useCommands.getState().load(commandKey, currentThreadId, skillRpc)
+    if (commandThreadId && skillRpc) void slashCommandCache.load(skillRpc, commandThreadId, commandPhase)
   }
-  useEffect(refreshCommands, [commandKey, skillRpc, running, loadedThreadId])
+  useEffect(() => {
+    if (commandThreadId && skillRpc) void slashCommandCache.load(skillRpc, commandThreadId, commandPhase, true)
+  }, [commandThreadId, skillRpc, commandPhase])
 
   const threads = useCodex(currentThreads)
   const localTitle = useThreadPrefs((s) => currentTargetId && currentThreadId

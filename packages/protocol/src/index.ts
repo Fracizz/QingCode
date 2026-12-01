@@ -20,7 +20,7 @@ export type {
   JsonRpcKind,
 } from './jsonrpc'
 
-export { parseClientMessage, parseServerMessage, parseAgent, isAgentKind } from './messages'
+export { AGENT_AUTH_STATUS_MAX_AGE_MS, parseClientMessage, parseServerMessage, parseAgent, isAgentKind } from './messages'
 export type {
   AgentKind,
   AgentAuthStatus,

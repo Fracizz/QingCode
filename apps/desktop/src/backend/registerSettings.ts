@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import { GLOBAL_ACCESS_AGENTS } from '@qn/codex-client'
 import { backendConfig } from './config'
 import { RouterError, type BackendRouter } from './router'
@@ -24,7 +25,9 @@ export function registerSettingsMethods(router: BackendRouter): void {
       if (GLOBAL_ACCESS_AGENTS.some((agent) => next.general.globalAccessModes[agent] !== current.general.globalAccessModes[agent])) {
         router.emit('settings.access', { globalAccessModes: next.general.globalAccessModes })
       }
-      if (patch.agentPresets || Object.keys(patch.defaultAgents ?? {}).some((id) => next.defaultAgents[id] !== current.defaultAgents[id])) {
+      // 沿用手机已订阅的通知，让默认项、预设、运行配置和隐藏模型的缓存及时失效。
+      if (!isDeepStrictEqual(next.defaultAgents, current.defaultAgents) || !isDeepStrictEqual(next.agentPresets, current.agentPresets) ||
+          !isDeepStrictEqual(next.agents, current.agents) || !isDeepStrictEqual(next.general.hiddenModels, current.general.hiddenModels)) {
         router.emit('settings.defaultAgents', {})
       }
       return next

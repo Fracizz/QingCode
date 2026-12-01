@@ -30,7 +30,7 @@ export function TargetsPage() {
   const selected = targets.find((target) => target.id === menu)
   const connectingTarget = targets.find((target) => target.id === connectingId)
 
-  useEffect(() => { void loadAgentSettings() }, [loadAgentSettings])
+  useEffect(() => { void loadAgentSettings('reuse') }, [loadAgentSettings])
 
   return (
     <>

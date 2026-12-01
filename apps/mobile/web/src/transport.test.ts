@@ -341,6 +341,28 @@ describe('EventStreamController', () => {
     expect(schedule).not.toHaveBeenCalled()
   })
 
+  it('换网时不并发打开事件流，旧网络的拨号失败后立刻重试', async () => {
+    vi.useFakeTimers()
+    const { gateway } = fakeStreamGateway()
+    let fail: (error: Error) => void = () => undefined
+    gateway.openEvents.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject }))
+    const handlers = { onEvent: vi.fn(), onOpen: vi.fn(), onClose: vi.fn() }
+    const controller = new EventStreamController(gateway, () => CONN, handlers)
+    try {
+      controller.start()
+      controller.wake(true)
+      controller.wake(true)
+      expect(gateway.openEvents).toHaveBeenCalledTimes(1)
+      fail(new Error('旧网络拨号失败'))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(gateway.openEvents).toHaveBeenCalledTimes(2)
+      expect(handlers.onOpen).toHaveBeenCalledExactlyOnceWith(true)
+    } finally {
+      controller.stop()
+      vi.useRealTimers()
+    }
+  })
+
   it('恢复前台可立即检查流，收到设备撤销就停止重试', async () => {
     const { gateway, emit } = fakeStreamGateway()
     const schedule = vi.fn(() => 1 as unknown as ReturnType<typeof setTimeout>)

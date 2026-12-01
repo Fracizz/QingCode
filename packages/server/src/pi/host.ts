@@ -81,6 +81,7 @@ interface PiSession extends PiHistorySession {
   pendingSteers: Map<string, { item: V2Item; turnId: string }>
   initialNotices?: Json[]
   reportedRetryTurnId?: string
+  refreshModelsAfterRun?: true
   statsReadAt?: number
   statsReading?: boolean
   statsTimer?: ReturnType<typeof setTimeout>
@@ -130,6 +131,7 @@ export class PiHost extends JsonRpcAgentHost {
   private readonly models: PiModelCatalog
   // 按 cwd 缓存最近一次取到的技能，进程空闲关闭后仍可选择
   private readonly cachedSkills = new Map<string, Json[]>()
+  private readonly pendingCommandLists = new WeakMap<PiRpcProcess, Promise<RpcRecord>>()
 
   constructor(
     hub: AgentHostHub,
@@ -537,7 +539,11 @@ export class PiHost extends JsonRpcAgentHost {
       session.state.items[userItemId] = userItem
       session.state.order.push(userItemId)
       this.notify({ method: 'turn/started', params: { threadId, turn } })
+      const nativeCommand = prompt.message.trimStart().startsWith('/')
+      if (nativeCommand) session.refreshModelsAfterRun = true
       const response = await rpc.command('prompt', prompt as unknown as RpcRecord)
+      // 原生命令可以由扩展处理并改变当前模型或默认强度。
+      if (nativeCommand) this.models.invalidate(rpc)
       // 回执到达前本轮可能已经结束，这时的 turnId 属于另一次运行，不能动。
       if (session.turnId === turnId) {
         if (response.success === false) {
@@ -577,6 +583,15 @@ export class PiHost extends JsonRpcAgentHost {
     return {}
   }
 
+  /** 技能与斜杠命令并发读取同一个运行中的 pi 进程时，复用一次官方查询。 */
+  private readCommands(rpc: PiRpcProcess): Promise<RpcRecord> {
+    const pending = this.pendingCommandLists.get(rpc)
+    if (pending) return pending
+    const result = rpc.command('get_commands').finally(() => { this.pendingCommandLists.delete(rpc) })
+    this.pendingCommandLists.set(rpc, result)
+    return result
+  }
+
   private async skillList(params: Json): Promise<Json> {
     const cwds = Array.isArray(params.cwds)
       ? params.cwds.filter((dir): dir is string => typeof dir === 'string' && dir.length > 0)
@@ -588,7 +603,7 @@ export class PiHost extends JsonRpcAgentHost {
         !session.meta.ephemeral && session.rpc?.running && sameCwd(session.meta.cwd, cwd))?.rpc
       if (rpc) {
         try {
-          const response = await rpc.command('get_commands')
+          const response = await this.readCommands(rpc)
           if (response.success === true) this.cachedSkills.set(cwd, piSkills(asRecord(response.data)?.commands))
         } catch (err) {
           this.hub.log(`pi 技能列表读取失败: ${redact(describe(err))}`) // i18n-ignore: 仅进日志
@@ -605,7 +620,7 @@ export class PiHost extends JsonRpcAgentHost {
     if (!threadId) throw new AgentRpcError(-32602, 'threadId 不能为空')
     const rpc = this.sessions.get(threadId)?.rpc
     if (!rpc?.running) return { commands: [] }
-    const response = await rpc.command('get_commands')
+    const response = await this.readCommands(rpc)
     return { commands: response.success === true ? piCommands(asRecord(response.data)?.commands)
       .filter((command) => command.name !== PI_REVERT_COMMAND) : [] }
   }
@@ -719,6 +734,7 @@ export class PiHost extends JsonRpcAgentHost {
         throw new AgentRpcError(-32603, 'pi 切换模型失败，消息未发送')
       }
       session.model = key
+      this.models.invalidate(rpc)
       // 换模型后原思考档可能被 pi 调整，下一次显式选择要重新应用。
       delete session.thinkingLevel
     }
@@ -730,6 +746,7 @@ export class PiHost extends JsonRpcAgentHost {
         throw new AgentRpcError(-32603, 'pi 切换思考强度失败，消息未发送，请检查当前模型支持的档位')
       }
       session.thinkingLevel = level
+      this.models.invalidate(rpc)
     }
   }
 
@@ -832,6 +849,11 @@ export class PiHost extends JsonRpcAgentHost {
   }
 
   private onPiEvent(session: PiSession, event: RpcRecord): void {
+    // 扩展可能在 prompt 回执之后修改模型，也可能单独改变推理强度。
+    if (session.rpc && (event.type === 'thinking_level_changed' || (event.type === 'agent_settled' && session.refreshModelsAfterRun))) {
+      this.models.invalidate(session.rpc)
+      if (event.type === 'agent_settled') delete session.refreshModelsAfterRun
+    }
     if (event.type === 'extension_ui_request' && event.method === 'notify') {
       const text = piNoticeText(event.message)
       const tone = event.notifyType === 'warning' || event.notifyType === 'error' ? event.notifyType : 'info'
@@ -978,6 +1000,7 @@ export class PiHost extends JsonRpcAgentHost {
     // closeRpc 会先置空 session.rpc，预期关闭不按崩溃处理。
     if (session.rpc !== rpc) return
     session.rpc = null
+    this.models.invalidate(rpc)
     session.runActive = false
     this.clearPendingStats(session)
     session.pendingSteers.clear()
@@ -1087,6 +1110,7 @@ export class PiHost extends JsonRpcAgentHost {
     session.rpc = rpc
     delete session.model
     delete session.thinkingLevel
+    delete session.refreshModelsAfterRun
     // 已关闭的进程收尾时仍可能发事件，不能让它再开轮次。
     rpc.onEvent((event) => {
       if (session.rpc !== rpc) return
@@ -1127,6 +1151,7 @@ export class PiHost extends JsonRpcAgentHost {
     if (!rpc) return
     this.dismissDialogs((open) => open.rpc === rpc, true)
     session.rpc = null
+    this.models.invalidate(rpc)
     session.runActive = false
     this.clearPendingStats(session)
     session.pendingSteers.clear()

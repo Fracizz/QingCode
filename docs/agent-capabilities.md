@@ -60,9 +60,9 @@
 | 已安装的 Agent 插件（仅桌面） | — | ◐ | — | 用户在设置主动读取时，通过 `plugin/installed` 查询已运行 Codex 的插件名、有效启用状态、版本和来源 |
 | 访问模式 | ✓ | ✓ | — | 请求批准、替我批准、完全访问 |
 | plan 模式 | ✓ | ✗ | — | Codex 对应接口是实验性的 |
-| 模型、推理强度 | ✓ | ✓ | ✓ | pi 启动时可离线读取模型和默认推理强度；扩展模型在正式会话就绪后补齐并缓存 |
+| 模型、推理强度 | ✓ | ✓ | ✓ | pi 启动时可离线读取模型和默认推理强度。正式会话就绪后补齐扩展模型，同一个运行进程的完整模型表可供两端复用 15 秒 |
 | 图片、@ 文件 | ✓ | ✓ | ◐ | pi 不接收 http 图片 |
-| 技能 | ✓ | ✓ | ✓ | Codex 支持用户、项目、系统、管理员范围。Claude 目录技能区分用户和项目，自定义配置目录通过 SDK 返回的条目无范围。pi 通过 `get_commands` 区分用户、项目和临时范围，需要运行中的会话进程 |
+| 技能 | ✓ | ✓ | ✓ | Codex 支持用户、项目、系统、管理员范围。Claude 目录技能区分用户和项目，自定义配置目录通过 SDK 返回的条目无范围。pi 通过 `get_commands` 区分用户、项目和临时范围，需要运行中的会话进程。使用自定义配置目录的 Claude 和 pi 并发读取同一会话的技能与原生命令时复用官方读取 |
 | 原生斜杠命令列表 | ✓ | ◐ | ✓ | Claude、pi 读运行中会话的命令并入本地命令表；Codex 只有本地命令表 |
 | 下一条提示词建议 | ✓ | ◐ | ◐ | Claude 用 SDK 的 [`promptSuggestions`](https://code.claude.com/docs/en/agent-sdk/typescript#sdkpromptsuggestionmessage)。Codex CLI 0.172.0 及以上使用官方公开实验接口 [`thread/sample`](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/app-server-protocol/src/protocol/v2/thread_sample.rs)，默认关闭，按目标开启并重启 Codex 后生效。pi 接收用户已启用扩展通过公开 RPC 发来的建议，[配置说明](../packages/server/src/pi/README.md#提示词建议)。 |
 | 子代理 | ✓ | ✓ | ✗ | Claude 内部工具归到子代理卡片；daemon 重启后历史不含这些活动 |

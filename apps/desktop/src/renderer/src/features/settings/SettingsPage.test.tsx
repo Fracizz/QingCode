@@ -2,9 +2,17 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
+import { LOCAL_TARGET } from '../../../../shared/backendApi'
+import { call } from '../../lib/backend'
+import { useTargets } from '../../store/targets'
 import { SettingsPage } from './SettingsPage'
 import { useSettingsDialog } from './dialogState'
 import { useSettings } from './settingsStore'
+
+vi.mock('../../lib/backend', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../lib/backend')>(),
+  call: vi.fn(),
+}))
 
 it('无匹配时可进入外观，Esc 从跨分类搜索返回外观并保留输入焦点', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -40,6 +48,85 @@ it('无匹配时可进入外观，Esc 从跨分类搜索返回外观并保留输
     host.remove()
     useSettings.setState(previousSettings, true)
     useSettingsDialog.setState(previousDialog, true)
+    vi.unstubAllGlobals()
+  }
+})
+
+it('在选中目标导入 PowerShell 导出的报表，随后可移除', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const previousTargets = useTargets.getState()
+  const previousSettings = useSettings.getState()
+  const previousDialog = useSettingsDialog.getState()
+  useSettings.setState({ load: async () => {} })
+  useTargets.setState({ targets: [LOCAL_TARGET], selectedId: 'local', states: {} })
+  const day = { date: '2026-12-01', totalTokens: 35, inputTokens: 5, outputTokens: 10, cacheReadTokens: 15, cacheCreationTokens: 5 }
+  const text = JSON.stringify({ daily: [day] })
+  const bytes = Uint16Array.from([0xfeff, ...Array.from(text, (char) => char.charCodeAt(0))])
+  const file = { size: bytes.byteLength, arrayBuffer: async () => bytes.buffer }
+  const request = vi.mocked(call)
+  useSettingsDialog.setState({ open: true, section: 'usage' })
+  request.mockResolvedValueOnce({})
+    .mockResolvedValueOnce({ importedAt: Date.now(), daily: [day] }).mockResolvedValueOnce(undefined)
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    await act(() => root.render(<SettingsPage />))
+    const input = host.querySelector('input[type="file"]')!
+    Object.defineProperty(input, 'files', { value: [file] })
+    await act(() => input.dispatchEvent(new Event('change', { bubbles: true })))
+    expect(request).toHaveBeenCalledWith('usageReports.import', { targetId: 'local', agent: 'claude', text })
+    expect(host.textContent).toContain('35tokens')
+    const remove = [...host.querySelectorAll('button')].find((button) => button.textContent === '移除报表')!
+    await act(() => remove.click())
+    expect(request).toHaveBeenCalledWith('usageReports.remove', { targetId: 'local', agent: 'claude' })
+    expect(host.textContent).not.toContain('35tokens')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useTargets.setState(previousTargets, true)
+    useSettings.setState(previousSettings, true)
+    useSettingsDialog.setState(previousDialog, true)
+    request.mockReset()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('从设置进入用量后读取 ccusage，刷新不可用时改用已导入的报表', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const previousTargets = useTargets.getState()
+  const previousSettings = useSettings.getState()
+  const previousDialog = useSettingsDialog.getState()
+  useSettings.setState({ load: async () => {} })
+  useTargets.setState({ targets: [LOCAL_TARGET], selectedId: 'local', states: { local: { id: 'local', state: 'ready' } } })
+  const day = { date: '2026-12-01', totalTokens: 50, inputTokens: 50, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0 }
+  const manual = { importedAt: Date.now(), daily: [{ ...day, totalTokens: 20, inputTokens: 20 }] }
+  const live = { source: 'ccusage', readAt: Date.now(), daily: [day] }
+  const request = vi.mocked(call)
+  useSettingsDialog.setState({ open: true, section: 'general' })
+  request.mockResolvedValueOnce({ claude: manual }).mockResolvedValueOnce(live).mockResolvedValueOnce(null)
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    await act(() => root.render(<SettingsPage />))
+    expect(request).not.toHaveBeenCalled()
+    const usage = [...host.querySelectorAll<HTMLButtonElement>('nav button')].find((button) => button.textContent === '用量')!
+    await act(() => usage.click())
+    expect(usage.getAttribute('aria-current')).toBe('page')
+    expect(host.querySelector('[aria-label="报表目标机"]')?.textContent).toBe('本机')
+    expect(request).toHaveBeenCalledWith('usageReports.read', { targetId: 'local', agent: 'claude' })
+    expect(host.textContent).toContain('来源 ccusage · 读取时间')
+    expect(host.textContent).toContain('50tokens')
+    const refresh = [...host.querySelectorAll('button')].find((button) => button.textContent === '刷新用量报表')!
+    await act(() => refresh.click())
+    expect(host.textContent).toContain('来源 ccusage 导入报表')
+    expect(host.textContent).toContain('20tokens')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useTargets.setState(previousTargets, true)
+    useSettings.setState(previousSettings, true)
+    useSettingsDialog.setState(previousDialog, true)
+    request.mockReset()
     vi.unstubAllGlobals()
   }
 })

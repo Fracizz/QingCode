@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   ArrowLeft,
   Bot,
+  ChartColumn,
   Info,
   Network,
   Palette,
@@ -21,6 +22,7 @@ import { AgentSection } from './AgentSection'
 import { ConnectionSection } from './ConnectionSection'
 import { GeneralSection } from './GeneralSection'
 import { PluginsSection } from './PluginsSection'
+import { UsageReportsSection } from './UsageReportsSection'
 import { closeSettings, openSettings, useSettingsDialog } from './dialogState'
 import { SectionHeading } from './fields'
 import {
@@ -50,6 +52,8 @@ function SectionIcon({ id }: { id: SettingsSectionId }) {
       return <Network size={15} />
     case 'plugins':
       return <Puzzle size={15} />
+    case 'usage':
+      return <ChartColumn size={15} />
     case 'mobile':
       return <Smartphone size={15} />
     case 'about':
@@ -111,6 +115,8 @@ export function SettingsPage({
         return <ConnectionSection onEditTarget={onEditTarget} onRemoveTarget={onRemoveTarget} />
       case 'plugins':
         return <PluginsSection visible={visible} />
+      case 'usage':
+        return <UsageReportsSection />
       case 'mobile':
         return <MobileSettings />
       case 'about':

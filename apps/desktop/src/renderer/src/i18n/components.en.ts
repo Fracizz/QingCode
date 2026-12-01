@@ -399,6 +399,8 @@ export default {
   '直连': 'Direct',
   '直连加速': 'Direct acceleration',
   '这台电脑': 'This computer',
+  '强制更新 Server': 'Force update Server',
+  'Server 待更新': 'Server update pending',
   '强制更新 Server？': 'Force update Server?',
   '如果「{name}」仍在运行旧版 Server，更新会重启 Server、中断正在进行的任务并关闭该目标的终端。': 'If “{name}” is still running an older Server, updating restarts it, interrupts running tasks and closes this target’s terminals.',
   '强制更新': 'Force update',
