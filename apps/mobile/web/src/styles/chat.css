@@ -424,7 +424,14 @@
 /* 扩到 44px 触控区，保持消息流的中断提示紧凑。 */
 .qn-turn-continue::before { position: absolute; inset: -6px 0; content: ''; }
 @media (hover: hover) {
-  .qn-chat-surface .qn-body .qn-turn-continue:enabled:hover { background-color: var(--color-qn-control-active); }
+  .qn-chat-surface .qn-body .qn-turn-interrupted .qn-turn-continue:enabled:hover { background-color: var(--color-qn-control-active); }
+}
+
+.qn-chat-surface .qn-body .qn-user-action.qn-turn-continue {
+  gap: 4px;
+  padding-inline: 6px;
+  font-size: 12px;
+  font-weight: 400;
 }
 
 .qn-chat-surface .qn-body dialog .qn-button { font-size: 14px; }

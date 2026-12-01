@@ -808,6 +808,7 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
     expect(host.querySelector('[role="alert"]')).toBeNull()
     expect(toasts()).toBe('')
     expect(continueButton()?.textContent).toBe('继续')
+    expect(continueButton()?.classList.contains('qn-button-ghost')).toBe(false)
     await act(() => useApp.setState({ eventsConnected: false }))
     expect(continueButton()?.disabled).toBe(true)
     await act(() => continueButton()?.click())
@@ -819,6 +820,7 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
       turns: [{ id: 'turn', ...stopped, itemIds: ['message', 'reply', 'command'] }],
     }))
     expect(continueButton()?.textContent).toBe('继续')
+    expect(continueButton()?.matches('.qn-user-action.qn-button-ghost')).toBe(true)
     const row = continueButton()?.closest('.qn-user-actions')
     expect(row?.querySelector('[aria-label="复制消息"]')).not.toBeNull()
     const edit = row!.querySelector<HTMLButtonElement>('[aria-label="编辑消息"]')!
