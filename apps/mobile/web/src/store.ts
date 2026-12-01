@@ -1832,7 +1832,7 @@ export const useApp = create<AppState>((set, get, api) => {
       if (archived()) return false
       const cached = source.sessions[key]
       const hasFreshHistory = cached?.opened && cached.loadedThreads.has(id) && cached.state.threads[id]
-        && source.eventsConnected && !desktopConnection.reconnectTask
+        && source.eventsConnected && !cached.linkInterrupted && !agentSessions.isRecovering(key)
       const openingThread = { desktopId: conn.id, targetId, agent: picked, threadId: id }
       const navigation = beginNavigation(hasFreshHistory ? null : openingThread)
       if (workspace) desktopConnection.clearRestore()
@@ -1868,13 +1868,14 @@ export const useApp = create<AppState>((set, get, api) => {
         // 应用重开时先收回代发，再读历史，避免把代发期间的旧空闲状态当成可发送。
         if (get().queuedSends[sendKey(openingThread)]?.length) await sendQueue.takeBackTask(openingThread.desktopId)?.catch(() => undefined)
         if (!shouldLoad()) return false
-        const ready = await get().ensureOpen(targetId, picked)
+        const ready = await get().ensureOpen(targetId, picked, { forHistory: true })
         if (!isCurrent() || archived()) return false
         const session = get().sessions[key]
         if (!ready || !session) {
           throw new NativeRequestError(session?.openError ?? t('{agent} 未就绪', { agent: agentLabel(picked) }), session?.openErrorCode)
         }
         if (!(await desktopConnection.waitForEvents(conn.id, shouldLoad))) return false
+        const streamEpoch = desktopConnection.eventStreamEpoch
         const before = get().sessions[key]?.state.threads[id]
         type OpenedHistory = Awaited<ReturnType<typeof openThreadHistory>> & { resumed: boolean }
         let result: OpenedHistory | undefined
@@ -1899,7 +1900,9 @@ export const useApp = create<AppState>((set, get, api) => {
         }
         if (!isCurrent() || archived()) return false
         if (result?.thread?.id !== id) throw new Error(t('电脑返回的对话与所选对话不一致，请重试'))
-        if (get().eventsConnected && !desktopConnection.reconnectTask && get().sessions[key]?.opened) session.loadedThreads.add(id)
+        const current = get().sessions[key]
+        if (get().eventsConnected && streamEpoch === desktopConnection.eventStreamEpoch && current?.opened &&
+            !current.linkInterrupted && !agentSessions.isRecovering(key)) session.loadedThreads.add(id)
         if (picked === 'codex') {
           if (result.resumed) session.resumedCodexThreads.add(id)
           else session.resumedCodexThreads.delete(id)
