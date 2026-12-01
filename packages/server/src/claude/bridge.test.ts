@@ -199,7 +199,7 @@ function harness(options: {
   return { bridge, sent, recv, events, queries }
 }
 
-it('缓存读取不启动 CLI，详情缺读数时补查，手动刷新共用 15 分钟间隔', async () => {
+it('缓存读取不启动 CLI，详情只有周额度时补查，手动刷新共用 15 分钟间隔', async () => {
   const h = harness({
     usageProbe: true,
     commands: [{ name: 'usage' }],
@@ -215,10 +215,31 @@ it('缓存读取不启动 CLI，详情缺读数时补查，手动刷新共用 15
     expect(((await response(h, 'cached')).result as Json).rateLimits).toMatchObject({ primary: null })
     expect(h.queries).toHaveLength(0)
 
+    request(h, 'start', 'thread/start', { cwd: '/work' })
+    const { thread } = (await response(h, 'start')).result as { thread: { id: string } }
+    request(h, 'send', 'turn/start', { threadId: thread.id, input: [{ type: 'text', text: '检查额度' }] })
+    await response(h, 'send')
+    h.queries[0]!.emit({
+      type: 'rate_limit_event',
+      rate_limit_info: {
+        status: 'allowed',
+        unifiedWindows: { seven_day: { utilization: 0.01, resetsAt: Date.parse(resetsAt) / 1000 } },
+      },
+    })
+    await until(() => hasNote(h, 'account/rateLimits/updated'))
+    request(h, 'cached-week', 'qingcode/claude/quota/read', { mode: 'cache' })
+    expect(((await response(h, 'cached-week')).result as Json).rateLimits).toMatchObject({
+      limitId: 'claude-sdk-windows', primary: null, secondary: { usedPercent: 1 },
+    })
+    expect(h.queries).toHaveLength(1)
+
+    advance = 1
     request(h, 'r1', 'qingcode/claude/quota/read', { mode: 'detail' })
-    expect(((await response(h, 'r1')).result as Json).rateLimits).toMatchObject({ primary: null })
-    await until(() => h.queries.length === 1)
-    const probe = h.queries[0]!
+    expect(((await response(h, 'r1')).result as Json).rateLimits).toMatchObject({
+      primary: null, secondary: { usedPercent: 1 },
+    })
+    expect(h.queries).toHaveLength(2)
+    const probe = h.queries[1]!
     expect(probe.options).toMatchObject({ persistSession: false, maxTurns: 1, settingSources: [] })
     probe.emit({ type: 'assistant', usage_report: { rate_limits: { limits: [
       { kind: 'session', percent: 27, resets_at: resetsAt, scope: null },
@@ -234,18 +255,18 @@ it('缓存读取不启动 CLI，详情缺读数时补查，手动刷新共用 15
     expect(((await response(h, 'r2')).result as Json).rateLimits).toMatchObject({
       limitId: 'claude-cli-usage', primary: { usedPercent: 27, windowDurationMins: 300 }, secondary: { usedPercent: 93 },
     })
-    expect(h.queries).toHaveLength(1)
+    expect(h.queries).toHaveLength(2)
 
-    advance = 900_000
+    advance = 900_001
     request(h, 'detail', 'qingcode/claude/quota/read', { mode: 'detail' })
     expect(((await response(h, 'detail')).result as Json).rateLimits).toMatchObject({ limitId: 'claude-cli-usage' })
-    expect(h.queries).toHaveLength(1)
+    expect(h.queries).toHaveLength(2)
 
     request(h, 'manual', 'account/rateLimits/read', {})
     await response(h, 'manual')
-    expect(h.queries).toHaveLength(2)
-    h.queries[1]?.emit({ type: 'result', subtype: 'success', local_command: 'usage', num_turns: 0 })
-    await until(() => h.queries[1]?.closed === true)
+    expect(h.queries).toHaveLength(3)
+    h.queries[2]?.emit({ type: 'result', subtype: 'success', local_command: 'usage', num_turns: 0 })
+    await until(() => h.queries[2]?.closed === true)
     request(h, 'after-legacy-report', 'qingcode/claude/quota/read', { mode: 'cache' })
     expect(((await response(h, 'after-legacy-report')).result as Json).rateLimits).toMatchObject({ limitId: 'claude-cli-usage' })
   } finally {
