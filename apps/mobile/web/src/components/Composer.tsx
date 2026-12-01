@@ -6,7 +6,7 @@ import {
 } from '@qn/codex-client'
 import { bindImageSelection } from '@qn/codex-client/browser/image-selection'
 import { syncComposerMirror, type ComposerComposition } from '@qn/codex-client/browser/composer-mirror'
-import { ArrowUp, ChevronDown, ChevronUp, FileText, Image as ImageIcon, ImagePlus, ListTodo, Play, Wand2, X } from 'lucide-react'
+import { ArrowUp, Blocks, ChevronDown, ChevronUp, FileText, Image as ImageIcon, ImagePlus, ListTodo, Play, X } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { browserBuild } from '../browserGateway'
 import { prepareBrowserImages } from '../browserImages'
@@ -500,19 +500,26 @@ export function Composer({
               onMouseDown={(event) => event.preventDefault()} onClick={() => chooseSlash(entry)}>
               <span className="qn-slash-icon" data-kind={entry.kind} aria-hidden>
                 {entry.kind === 'skill'
-                  ? <Wand2 size={15} className="-rotate-[22.5deg]" />
+                  ? <Blocks size={17} />
                   : <span className="qn-slash-glyph">/</span>}
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate">
-                  {entry.kind === 'command' ? `/${entry.name}` : entry.kind === 'native' ? `/${entry.command.name}` : entry.skill.name}
+                  {entry.kind === 'skill'
+                    ? <span className="qn-mono font-semibold">/{entry.skill.name}</span>
+                    : `/${entry.kind === 'command' ? entry.name : entry.command.name}`}
                   {entry.kind === 'native' && entry.command.argumentHint && <span className="ml-1.5 text-xs text-qn-muted">{entry.command.argumentHint}</span>}
                 </span>
                 <span className="block truncate text-xs text-qn-muted">
                   {entry.kind === 'command' ? commands?.unavailable(entry.id) ?? entry.description
-                    : entry.kind === 'native' ? entry.command.description || t('Agent 命令') : entry.skill.description || entry.skill.scope}
+                    : entry.kind === 'native' ? entry.command.description || t('Agent 命令') : entry.skill.description}
                 </span>
               </span>
+              {entry.kind === 'skill' && entry.skill.scope && (
+                <span className="max-w-1/4 shrink-0 truncate rounded-md bg-qn-raised px-1.5 py-0.5 text-xs text-qn-muted">
+                  {entry.skill.scope}
+                </span>
+              )}
             </button>
           ))}
         </div>
