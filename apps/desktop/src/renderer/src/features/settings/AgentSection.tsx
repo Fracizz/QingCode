@@ -37,7 +37,7 @@ import { DeferredInput, FieldLabel, Segmented, SettingRow } from './fields'
 import { AgentInstallDialog } from './AgentInstallDialog'
 
 type ProbeResult = WorkspaceMethods['agent.probe']['result']
-type ProbeState = { busy: boolean; result?: ProbeResult; error?: string; auth?: AgentAuthStatus; authKey?: string }
+type ProbeState = { busy: boolean; result?: ProbeResult; error?: string }
 
 const disclosureClass = 'group/disclosure flex min-h-10 list-none cursor-default items-center gap-2 rounded-lg px-3 py-2 text-ui focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-qn-outline-hover [&::-webkit-details-marker]:hidden'
 const disclosureChevronClass = 'shrink-0 text-qn-muted transition-transform group-hover/disclosure:text-qn-text'
@@ -81,6 +81,9 @@ function AgentRow({
     ? piModelProvider(state.lists[sessionKey(targetId, 'pi')]?.models.find((model) => model.isDefault)?.model) : undefined)
   const provider = piProvider.trim() || defaultPiProvider
   const [probe, setProbe] = useState<ProbeState>({ busy: false })
+  const connection = useTargets((state) => state.states[targetId])
+  const [auth, setAuth] = useState<{ key: string; connection: typeof connection; status: AgentAuthStatus }>()
+  const [checkingAuth, setCheckingAuth] = useState(false)
   const [confirmRestart, setConfirmRestart] = useState(false)
   const [restart, setRestart] = useState<{ busy?: boolean; done?: boolean; error?: string }>({})
   const restartButton = useRef<HTMLButtonElement>(null)
@@ -102,10 +105,19 @@ function AgentRow({
         agent: info.id,
         ...(path ? { path } : {}),
       })
-      const auth = result.found ? await queryAgentAuth(targetId, info.id, { path, configDir: configDraft }, provider, true) : undefined
-      setProbe({ busy: false, result, auth, authKey })
+      setProbe({ busy: false, result })
     } catch (err) {
       setProbe({ busy: false, error: translateMessage(friendlyError(err, t('检测失败'))) })
+    }
+  }
+
+  const detectAuth = async () => {
+    setCheckingAuth(true)
+    try {
+      const status = await queryAgentAuth(targetId, info.id, { path: pathDraft, configDir: configDraft }, provider, true)
+      setAuth({ key: authKey, connection, status })
+    } finally {
+      setCheckingAuth(false)
     }
   }
 
@@ -130,6 +142,7 @@ function AgentRow({
       await call('server.req', { targetId, method: 'agent.restart', params })
       setRestart({ done: true })
       setProbe({ busy: false })
+      setAuth(undefined)
       setConfirmRestart(false)
     } catch (error) {
       setRestart({ error: error instanceof BackendCallError && error.code === 'method'
@@ -229,11 +242,20 @@ function AgentRow({
           <button
             type="button"
             className="qn-button-subtle flex items-center gap-1.5 px-2.5 py-1 text-ui-sm"
-            disabled={!connected || probe.busy || restart.busy}
+            disabled={!connected || probe.busy || checkingAuth || restart.busy}
             onClick={() => void detect()}
           >
             <RefreshIcon size={13} loading={probe.busy} />
-            {t('检测')}
+            {t('检测安装')}
+          </button>
+          <button
+            type="button"
+            className="qn-button-subtle flex items-center gap-1.5 px-2.5 py-1 text-ui-sm"
+            disabled={!connected || probe.busy || checkingAuth || restart.busy}
+            onClick={() => void detectAuth()}
+          >
+            <RefreshIcon size={13} loading={checkingAuth} />
+            {t('检测认证')}
           </button>
           {notInstalled && restartAllowed && connected && (
             <button
@@ -251,7 +273,7 @@ function AgentRow({
             ref={restartButton}
             type="button"
             className="qn-button-subtle flex items-center gap-1.5 px-2.5 py-1 text-ui-sm"
-            disabled={!canRestart || probe.busy || restart.busy}
+            disabled={!canRestart || probe.busy || checkingAuth || restart.busy}
             onClick={() => { setRestart({}); setConfirmRestart(true) }}
           >
             {t('强制重启')}
@@ -275,8 +297,8 @@ function AgentRow({
               {t('已找到 · {version} · {path}', { version: probe.result.version || t('未返回版本号'), path: probe.result.path ?? '' })}
             </span>
           )}
-          {!probe.busy && connected && probe.auth && probe.authKey === authKey && (
-            <span className="mt-1 block text-ui-sm text-qn-muted">{provider ? `${provider} · ` : ''}{agentAuthStatusLabel(probe.auth)}</span>
+          {!checkingAuth && connected && auth && auth.connection === connection && auth.key === authKey && (
+            <span className="mt-1 block text-ui-sm text-qn-muted">{provider ? `${provider} · ` : ''}{agentAuthStatusLabel(auth.status)}</span>
           )}
           {!probe.busy && installed && probe.result?.found && (
             <span className="mt-1 block text-ui-sm text-qn-muted">{t('安装完成，请按上方登录说明完成认证后再新建对话。')}</span>

@@ -38,7 +38,12 @@ export function clearImportedUsageReports(userData: string, targetId: string): P
 
 type ReadCcusage = (targetId: string, agent: AgentKind, configDir?: string) => Promise<unknown>
 
-export function registerUsageReportMethods(router: BackendRouter, userData: string, readCcusage?: ReadCcusage): void {
+export function registerUsageReportMethods(
+  router: BackendRouter,
+  userData: string,
+  readCcusage?: ReadCcusage,
+  readCcusageStatus?: (targetId: string) => Promise<unknown>,
+): void {
   async function liveReport(targetId: string, agent: AgentKind, configDir?: string): Promise<CcusageReport | null> {
     try {
       return parseCcusageReport(await readCcusage?.(targetId, agent, configDir ?? undefined))
@@ -55,10 +60,17 @@ export function registerUsageReportMethods(router: BackendRouter, userData: stri
     if (params.preferLive !== true || !readCcusage) return reports
     const { agents } = await readAppSettings(userData)
     const preferences = agents[targetId]
-    await Promise.all(USAGE_REPORT_AGENTS.filter((agent) => preferences?.[agent]?.enabled !== false).map(async (agent) => {
+    const enabled = USAGE_REPORT_AGENTS.filter((agent) => preferences?.[agent]?.enabled !== false)
+    const live = await Promise.all(enabled.map(async (agent) => {
       const report = await liveReport(targetId, agent, preferences?.[agent]?.configDir ?? undefined)
       if (report) reports[agent] = report
+      return report
     }))
+    // 空报表或读取失败不足以判定缺少工具，借用插件状态确认。
+    if (!live.some(Boolean) && enabled.some((agent) => agent !== 'codex')) {
+      const status = await readCcusageStatus?.(targetId).catch(() => undefined)
+      if (status && typeof status === 'object' && 'source' in status && status.source === 'missing') reports.ccusageMissing = true
+    }
     return reports
   })
 

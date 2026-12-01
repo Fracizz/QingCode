@@ -535,6 +535,8 @@ export default {
   '留空 = PATH / 常见安装目录': 'Empty = PATH / common install folders',
   '留空 = 使用官方默认位置': 'Empty = official default location',
   '检测': 'Check',
+  '检测安装': 'Check installation',
+  '检测认证': 'Check authentication',
   '正在运行 --version…': 'Running --version…',
   '已找到 · {version} · {path}': 'Found · {version} · {path}',
   '未返回版本号': 'no version reported',

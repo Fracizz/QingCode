@@ -21,7 +21,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('手机从配对电脑读取该目标的三种历史报表，目标断开也可查看', async () => {
+it.each([false, true])('手机读取历史报表，仅在确认缺少 ccusage 时给 Claude 和 pi 提示（%s）', async (missing) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const desktop = {
     id: 'reports-desktop', name: 'Desktop', host: 'example.invalid', port: 38500,
@@ -30,10 +30,13 @@ it('手机从配对电脑读取该目标的三种历史报表，目标断开也�
   const target: SshTarget = { id: 'reports-target', kind: 'ssh', name: 'Remote', host: 'example.invalid', port: 22, username: 'user', auth: { kind: 'agent' } }
   const day = { date: '2026-12-01', inputTokens: 12, outputTokens: 4, cacheReadTokens: 10, cacheCreationTokens: 1, totalTokens: 27 }
   const report = { importedAt: Date.now(), daily: [day] }
-  const rpc = vi.fn().mockResolvedValue({ codex: report, claude: report, pi: { source: 'ccusage', readAt: Date.now(), daily: [day] } })
+  const reports = missing ? { codex: report, claude: report, ccusageMissing: true }
+    : { codex: report, claude: report, pi: { source: 'ccusage', readAt: Date.now(), daily: [day] } }
+  const rpc = vi.fn().mockResolvedValue(reports)
   setGateway({ rpc } as unknown as Gateway)
   useApp.setState({
     activeId: desktop.id, eventsConnected: true, connections: [desktop], targets: [target],
+    targetStates: missing ? { [target.id]: { id: target.id, state: 'ready' } } : {},
     agentSettings: { defaultAgent: 'codex', agents: {} },
     loadTargets: vi.fn().mockResolvedValue(undefined), loadAgentSettings: vi.fn().mockResolvedValue(undefined),
   })
@@ -46,11 +49,15 @@ it('手机从配对电脑读取该目标的三种历史报表，目标断开也�
     for (const agent of ['Codex', 'Claude', 'pi']) {
       const card = host.querySelector(`.qn-usage-card[aria-label="${agent}"]`)
       expect(card?.textContent).toContain('目标机历史用量')
-      expect(card?.textContent).toContain('27tokens')
+      if (!missing || agent !== 'pi') expect(card?.textContent).toContain('27tokens')
+      if (missing && agent !== 'Codex') expect(card?.textContent).toContain(`建议优先安装 ccusage，查看 ${agent} 的历史用量`)
+      else expect(card?.textContent).not.toContain('建议优先安装 ccusage')
     }
     expect(host.querySelector('.qn-usage-card[aria-label="Claude"]')?.textContent).toContain('来源 ccusage 导入报表')
-    expect(host.querySelector('.qn-usage-card[aria-label="pi"]')?.textContent).toContain('来源 ccusage')
-    expect(host.querySelector('.qn-usage-card[aria-label="pi"]')?.textContent).toContain('读取时间')
+    if (!missing) {
+      expect(host.querySelector('.qn-usage-card[aria-label="pi"]')?.textContent).toContain('来源 ccusage')
+      expect(host.querySelector('.qn-usage-card[aria-label="pi"]')?.textContent).toContain('读取时间')
+    }
   } finally {
     await act(() => root.unmount())
     host.remove()

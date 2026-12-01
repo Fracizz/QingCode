@@ -19,6 +19,9 @@ it('锁屏后主动重连并补齐代发消息，收回请求遇到短暂断网�
   const opened = vi.spyOn(gateway, 'openEvents')
   let failedTake = false
   let locked = false
+  let completeCreate: (() => void) | undefined
+  let holdTargets: Promise<void> | undefined
+  let releaseTargets: (() => void) | undefined
   const actualOnStream = gateway.onStream.bind(gateway)
   // 锁屏时 WebView 收不到事件，事件流本身还没报告断开。
   vi.spyOn(gateway, 'onStream').mockImplementation((listener) => actualOnStream((message) => {
@@ -28,6 +31,15 @@ it('锁屏后主动重连并补齐代发消息，收回请求遇到短暂断网�
   const actualRpc = gateway.rpc.bind(gateway)
   vi.spyOn(gateway, 'rpc').mockImplementation(async (...args) => {
     const [, method, params] = args
+    if (method === 'targets.list') await holdTargets
+    if (method === 'codex.send') {
+      const request = params as { msg?: { id: string; method: string }; replyViaHttp?: boolean }
+      if (request.msg?.method === 'thread/start') {
+        expect(request.replyViaHttp).toBe(true)
+        await new Promise<void>((resolve) => { completeCreate = resolve })
+        return { reply: { id: request.msg.id, result: { thread: { id: 'resumed-create', turns: [] } } } }
+      }
+    }
     if (method === 'mobile.queue.put') {
       const item = params as typeof relayed[number]
       const key = JSON.stringify([conn.id, 'local', 'codex', 't-demo'])
@@ -101,6 +113,7 @@ it('锁屏后主动重连并补齐代发消息，收回请求遇到短暂断网�
     changeVisibility('hidden')
     window.__qnResume?.()
     expect(opened).toHaveBeenCalledTimes(1)
+    holdTargets = new Promise<void>((resolve) => { releaseTargets = resolve })
     changeVisibility('visible')
     window.__qnResume?.()
     await vi.advanceTimersByTimeAsync(300)
@@ -113,6 +126,7 @@ it('锁屏后主动重连并补齐代发消息，收回请求遇到短暂断网�
     expect(defaults()).toEqual(relayedPrefs)
     expect(shown()).toHaveLength(1)
     expect(view()?.status).toBe('idle')
+    releaseTargets?.()
 
     window.__qnPause?.()
     window.__qnNetworkAvailable?.()
@@ -125,7 +139,23 @@ it('锁屏后主动重连并补齐代发消息，收回请求遇到短暂断网�
     window.__qnResume?.(30_000)
     await vi.advanceTimersByTimeAsync(300)
     expect(opened).toHaveBeenCalledTimes(4)
+
+    useApp.setState({ backgroundConnectionEnabled: false })
+    const creating = state().newThread('codex')
+    await vi.advanceTimersByTimeAsync(30)
+    expect(completeCreate).toBeTypeOf('function')
+
+    // 短暂锁屏也可能漏掉暂停通知，回包随原请求返回时仍能确认这次新建。
+    window.__qnResume?.(5_000)
+    await vi.advanceTimersByTimeAsync(300)
+    expect(opened).toHaveBeenCalledTimes(5)
+    expect(state().selectedThreadId).toBe('t-demo')
+    completeCreate?.()
+    await expect(advance(creating)).resolves.toBe(true)
+    expect(state().selectedThreadId).toBe('resumed-create')
   } finally {
+    releaseTargets?.()
+    completeCreate?.()
     await advance(state().removeConnection(conn.id))
     vi.unstubAllGlobals()
     vi.useRealTimers()

@@ -2,6 +2,9 @@
 export default {
   'ccusage 用量报表': 'ccusage usage reports',
   '优先读取所选目标机已安装的 ccusage，也可导入逐日 JSON 报表。': 'Read ccusage on the selected host or import a daily JSON report.',
+  '未检测到可用的 ccusage。建议优先安装 ccusage，查看 {agent} 的历史用量。': 'No usable ccusage installation was found. Install ccusage to view {agent} usage history.',
+  '在电脑端「设置 → 插件」选择此目标机并安装。': 'Choose this host in desktop Settings → Plugins and install ccusage.',
+  '请让目标机管理员安装 ccusage。': 'Ask the host administrator to install ccusage.',
   '刷新用量报表': 'Refresh usage report',
   '来源 ccusage': 'Source: ccusage',
   '来源 ccusage 导入报表': 'Source: imported ccusage report',

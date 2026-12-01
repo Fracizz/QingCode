@@ -340,6 +340,12 @@ export class EventStreamController {
         void this.gateway.closeEvents(stream).catch(() => undefined)
         return
       }
+      if (this.retryImmediately) {
+        // 解锁或换网发出的强制检查必须用新流，后台拨号后来成功也不能取代它。
+        void this.gateway.closeEvents(stream).catch(() => undefined)
+        this.scheduleRetry()
+        return
+      }
       this.stream = stream
       this.lastMessageAt = Date.now()
       this.off?.()
@@ -352,6 +358,10 @@ export class EventStreamController {
       this.handlers.onOpen(reconnected)
     } catch (err) {
       if (this.stopped || generation !== this.generation) return
+      if (this.retryImmediately) {
+        this.scheduleRetry()
+        return
+      }
       const message = friendlyError(err, '')
       const reason = connectionRepairReason(err)
       if (reason && this.handlers.onRepair) {

@@ -83,3 +83,84 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 新会话发出首条消息后�
     vi.useRealTimers()
   }
 })
+
+it('新建超时或关闭后保留当前对话，迟到的结果不影响重试', async () => {
+  const gateway = createGateway()
+  const app = useApp.getState
+  const previous = app()
+  const conn = {
+    id: 'new-thread-timeout', name: '测试电脑', host: '192.168.1.2', port: 38500,
+    fp: MOCK_FP, token: 'mock-token', desktopName: '测试电脑', createdAt: 0,
+  }
+  const controller = new EventStreamController(gateway, () => conn, {
+    onEvent: (event) => app().handleGatewayEvent(event),
+    onOpen: () => useApp.setState({ eventsConnected: true }),
+    onClose: () => useApp.setState({ eventsConnected: false }),
+  })
+  const actual = gateway.rpc.bind(gateway)
+  let releaseReady!: (ready: boolean) => void
+  let releaseReply!: () => void
+  const ready = new Promise<boolean>((resolve) => { releaseReady = resolve })
+  const reply = new Promise<void>((resolve) => { releaseReply = resolve })
+  const starts = vi.fn()
+  const rpc = vi.spyOn(gateway, 'rpc').mockImplementation(async (...args) => {
+    const [, method, params] = args
+    if (method === 'codex.send' && (params as { msg?: { method?: string } }).msg?.method === 'thread/start') {
+      starts()
+      if (starts.mock.calls.length === 1) await reply
+    }
+    return actual(...args)
+  })
+
+  vi.useFakeTimers()
+  setGateway(gateway)
+  useApp.setState({ connections: [conn] })
+  try {
+    const activation = app().activate(conn.id)
+    await vi.advanceTimersByTimeAsync(200)
+    await activation
+    controller.start()
+    await vi.advanceTimersByTimeAsync(30)
+    useApp.setState({ page: 'chat', selectedTargetId: 'local', selectedThreadId: 't-demo', ensureOpen: () => ready })
+
+    const stalled = app().newThread('codex')
+    await vi.advanceTimersByTimeAsync(30_000)
+    await expect(stalled).resolves.toBe(false)
+    expect(app()).toMatchObject({ selectedThreadId: 't-demo', error: '新建对话超时，请检查电脑连接后重试' })
+    releaseReady(true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(starts).not.toHaveBeenCalled()
+
+    useApp.setState({ ensureOpen: previous.ensureOpen })
+    const dismissed = new AbortController()
+    const pending = app().newThread('codex', undefined, undefined, dismissed.signal)
+    await vi.advanceTimersByTimeAsync(250)
+    expect(starts).toHaveBeenCalledTimes(1)
+    dismissed.abort()
+    await expect(pending).resolves.toBe(false)
+    expect(app()).toMatchObject({ selectedThreadId: 't-demo', error: null })
+
+    const retry = app().newThread('codex')
+    await vi.advanceTimersByTimeAsync(250)
+    await expect(retry).resolves.toBe(true)
+    const selected = app().selectedThreadId
+    expect(selected).toBeTruthy()
+    expect(selected).not.toBe('t-demo')
+
+    releaseReply()
+    await vi.advanceTimersByTimeAsync(250)
+    expect(app()).toMatchObject({ selectedThreadId: selected, error: null })
+    expect(starts).toHaveBeenCalledTimes(2)
+  } finally {
+    releaseReady(false)
+    releaseReply()
+    rpc.mockRestore()
+    controller.stop()
+    const removal = app().removeConnection(conn.id)
+    await vi.advanceTimersByTimeAsync(250)
+    await removal
+    useApp.setState(previous, true)
+    setGateway(null)
+    vi.useRealTimers()
+  }
+})

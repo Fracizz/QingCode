@@ -75,7 +75,7 @@ type AppSettingsPatch = {
 - `packages/protocol/src/workspace.ts` 追加 `agent.probe`：`params { agent: 'codex'|'claude'|'pi', path? }` → `{ found, path, version?, error? }`。
 - `packages/server/src/workspace/agents/**` 实现并登记到 `workspace/index.ts`。按「参数 → PATH → 常见安装目录 → 裸名字」解析，**只运行 `<exe> --version` + 文件存在性检查**（合规 §7 / R9）；Windows 的 `.cmd` 经 `cmd.exe` 启动且去掉路径里的引号；不开会话、不发 prompt、不读凭据、不注入环境变量、不打印子进程输出。
 - renderer 经 `features/workspace/serverCall.ts` 的 `serverCall(targetId, 'agent.probe', { agent, path? })` 调用；目标 `target.state !== 'ready'` 时按钮禁用并显示「连接后检测」。
-- 安装检测成功后调用 `agent.authStatus`，传入当前可执行路径、配置目录和适用的 pi 提供方。查询只显示认证状态，细节见 [Agent 适配规范 §7](../../../../../../../docs/agent-adapters.md#7-进程安装与探测)。
+- 「检测认证」单独调用 `agent.authStatus`，传入当前可执行路径、配置目录和适用的 pi 提供方。查询只显示认证状态，细节见 [Agent 适配规范 §7](../../../../../../../docs/agent-adapters.md#7-进程安装与探测)。
 
 ## 手机连接 / 关于
 

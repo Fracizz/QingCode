@@ -2,11 +2,14 @@ import { loadRecentThreadHistory, openThreadHistory, t } from '@qn/codex-client'
 import type { StoreApi } from 'zustand'
 import { agentLabel, DEFAULT_AGENT, sessionKey } from '../agents'
 import { getGateway, serverRpc } from '../client'
+import { NativeRequestError } from '../native'
 import { agentOpenErrorText, errorCode, friendlyError, isRecord } from '../state'
 import type { AgentSession, AppState } from '../store'
 import { attachResult, maxSeq, openSeq } from '../transport'
 import type { AgentKind, Connection } from '../types'
 import { activeConnection, sendKey, type SendAddress } from './chatState'
+
+const REPLAY_COMPLETION_TIMEOUT_MS = 10_000
 
 function supportsMobileAccess(result: unknown): boolean {
   return isRecord(result) && result.mobileAccessModes === true
@@ -33,7 +36,7 @@ export const connectSavedTarget = (conn: Connection, targetId: string): Promise<
   getGateway().rpc(conn, 'target.connect', { id: targetId }, undefined, 120_000)
 
 export type AgentSessionActions = {
-  ensureOpen: (targetId: string, agent?: AgentKind, options?: { forHistory?: boolean }) => Promise<boolean>
+  ensureOpen: (targetId: string, agent?: AgentKind, options?: { selectedAgentOnly?: boolean }) => Promise<boolean>
   attachOpened: (targetId?: string, targetsReady?: Promise<void>) => Promise<void>
 }
 
@@ -112,6 +115,7 @@ export function createAgentSessions({
     if (!get().eventsConnected) throw streamClosed()
     const streamEpoch = connection().eventStreamEpoch
     const ready = session.transport.beginReplay()
+    let timer: ReturnType<typeof setTimeout> | undefined
     try {
       const request = serverRpc<unknown>(conn, {
         targetId: session.targetId,
@@ -124,7 +128,14 @@ export function createAgentSessions({
         return request
       })])
       const isolatedReplay = isRecord(result) && result.isolatedReplay === true
-      if ((isolatedReplay && !(await ready)) || streamEpoch !== connection().eventStreamEpoch) throw streamClosed()
+      if (isolatedReplay) {
+        // HTTP 已返回时，仍须等同一事件流应用完回放。未收到结束事件时允许重试。
+        const deadline = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new NativeRequestError(t('请求超时，请检查电脑是否在线'), 'timeout')), REPLAY_COMPLETION_TIMEOUT_MS)
+        })
+        if (!(await Promise.race([ready, deadline]))) throw streamClosed()
+      }
+      if (streamEpoch !== connection().eventStreamEpoch) throw streamClosed()
       if (!isolatedReplay) session.transport.completeReplay()
       return result
     } catch (error) {
@@ -132,13 +143,23 @@ export function createAgentSessions({
       session.transport.cancelReplay(ready)
       if (streamEpoch !== connection().eventStreamEpoch) throw streamClosed()
       throw error
+    } finally {
+      clearTimeout(timer)
     }
   }
 
   const attachExisting = async (conn: Connection, targetId: string, agent: AgentKind, epoch: number): Promise<AgentSession | null> => {
+    const key = sessionKey(targetId, agent)
+    const recovery = currentRecovery(key)
+    if (recovery) await recovery.task
+    if (epoch !== connection().desktopEpoch) return null
+    const state = get()
+    const existing = state.sessions[key]
+    if (existing?.opened && !existing.linkInterrupted) return existing
+    const target = state.targetStates[targetId]
+    if (target && target.state !== 'ready') return null
     const status = await serverRpc<unknown>(conn, { targetId, method: 'codex.status', params: { agent } })
     if (epoch !== connection().desktopEpoch || !isRecord(status) || status.running !== true) return null
-    const key = sessionKey(targetId, agent)
     const busy = opening.get(key)
     if (busy) await busy
     if (epoch !== connection().desktopEpoch) return null
@@ -189,11 +210,11 @@ export function createAgentSessions({
   }
 
   const actions: AgentSessionActions = {
-    ensureOpen: async (targetId, agent = DEFAULT_AGENT, { forHistory = false } = {}) => {
+    ensureOpen: async (targetId, agent = DEFAULT_AGENT, { selectedAgentOnly = false } = {}) => {
       const epoch = connection().desktopEpoch
       const key = sessionKey(targetId, agent)
-      if (forHistory) {
-        // 打开历史只依赖当前通道，发送和审批仍按原流程等待重连。
+      if (selectedAgentOnly) {
+        // 打开历史和新建对话只依赖所选通道，发送和审批仍按原流程等待重连。
         const recovery = currentRecovery(key)
         if (recovery) await recovery.task
       } else if (connection().reconnectTask) await connection().reconnectTask

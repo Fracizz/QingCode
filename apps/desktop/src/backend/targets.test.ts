@@ -81,6 +81,24 @@ describe('retryDelay', () => {
 })
 
 describe('TargetManager', () => {
+  it('同一目标的并发连接共用请求，断开后可以重新连接', async () => {
+    const { manager, links } = harness()
+    try {
+      const first = manager.connect(LOCAL_TARGET, {})
+      const second = manager.connect({ ...LOCAL_TARGET }, {})
+      expect(second).toBe(first)
+      await second
+      expect(links).toHaveLength(1)
+      expect(links[0]?.closed).toBe(false)
+
+      manager.disconnect(LOCAL_TARGET.id)
+      await manager.connect(LOCAL_TARGET, {})
+      expect(links).toHaveLength(2)
+    } finally {
+      manager.shutdown()
+    }
+  })
+
   it.each([false, true])('旧版目标使用单个空闲请求，断开后取消更新（断开 %s）', async (disconnect) => {
     vi.useFakeTimers()
     let ready!: () => void

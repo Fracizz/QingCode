@@ -1,4 +1,5 @@
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { AGENT_INSTALL_TIMEOUT_MS, type PluginManagementMethod } from '@qn/protocol'
 import type { AgentKind, BackendMethods, SshTarget, Target, TargetProbe, TargetState, TargetStateEvent } from '../shared/backendApi'
 import { loadTargetSecret, updateTargetSecret } from './credentials'
@@ -59,6 +60,13 @@ interface ReadyWaiter {
   timer: ReturnType<typeof setTimeout>
 }
 
+interface ConnectionAttempt {
+  target: Target
+  credentials: TargetCredentials
+  remember: boolean
+  task: Promise<void>
+}
+
 interface Session {
   id: string
   target: Target
@@ -102,6 +110,7 @@ function describe(err: unknown): string {
 /** id → TargetConnection：统一连接、重连、透传与事件加 targetId。 */
 export class TargetManager {
   private readonly sessions = new Map<string, Session>()
+  private readonly connecting = new Map<string, ConnectionAttempt>()
   private readonly updating = new Set<string>()
   private readonly startupUpgrades = new Map<string, AbortController>()
   private readonly gate: HostKeyDecider
@@ -155,7 +164,21 @@ export class TargetManager {
     }
   }
 
-  async connect(target: Target, credentials: TargetCredentials, remember = false, startup = false): Promise<void> {
+  connect(target: Target, credentials: TargetCredentials, remember = false, startup = false): Promise<void> {
+    const pending = this.connecting.get(target.id)
+    if (pending && isDeepStrictEqual(pending.target, target) && (
+      (!remember && Object.keys(credentials).length === 0) ||
+      (pending.remember === remember && isDeepStrictEqual(pending.credentials, credentials))
+    )) return pending.task
+
+    const task = this.startConnection(target, credentials, remember, startup).finally(() => {
+      if (this.connecting.get(target.id)?.task === task) this.connecting.delete(target.id)
+    })
+    this.connecting.set(target.id, { target, credentials, remember, task })
+    return task
+  }
+
+  private async startConnection(target: Target, credentials: TargetCredentials, remember: boolean, startup: boolean): Promise<void> {
     let session = this.sessions.get(target.id)
     if (session?.connectController && this.updating.has(target.id)) return
     if (session?.desired && session.state === 'ready') {
@@ -329,6 +352,7 @@ export class TargetManager {
     this.cancelStartupUpgrade(id)
     this.cancelIdleUpgrade(session)
     session.generation++
+    this.connecting.delete(id)
     session.connectController?.abort()
     session.connectController = null
     const link = session.link
@@ -645,7 +669,11 @@ export class TargetManager {
       session.retryTimer = null
       if (!session.desired) return
       this.setState(session, 'connecting', `重新连接（第 ${session.attempt} 次）`)
-      void this.open(session, ++session.generation)
+      const task = this.open(session, ++session.generation).finally(() => {
+        if (this.connecting.get(session.id)?.task === task) this.connecting.delete(session.id)
+      })
+      this.connecting.set(session.id, { target: session.target, credentials: session.credentials, remember: false, task })
+      void task
     }, delay)
     timer.unref?.()
     session.retryTimer = timer

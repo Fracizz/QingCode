@@ -227,11 +227,11 @@ export function WorkspaceHome() {
     return applyGroupOrder(freshGroups, pinnedFirst(order, preferences?.pinnedProjects, (item) => item))
   }, [freshGroups, baseOrder, activityPriority, preferences])
 
-  const refresh = useCallback(async (refreshSettings = false) => {
-    if (desktopId) await Promise.all([loadTargets(), loadProjects(desktopId, refreshSettings)])
+  const refresh = useCallback(async (reuse = false, refreshSettings = false) => {
+    if (desktopId) await Promise.all([loadTargets(reuse ? 'reuse' : 'refresh'), loadProjects(desktopId, { reuse, refreshSettings })])
   }, [desktopId, loadTargets, loadProjects])
 
-  useEffect(() => { if (connected) void refresh() }, [connected, tab, refresh])
+  useEffect(() => { if (connected) void refresh(true) }, [connected, tab, refresh])
 
   const isSessions = tab === 'sessions'
   const showSearch = !isSessions || threadListExpanded
@@ -245,7 +245,7 @@ export function WorkspaceHome() {
     toast(threadListExpanded ? t('已收起对话列表') : t('已展开对话列表'), { key: 'workspace-thread-list' })
   }
   const pullRefresh = async () => {
-    await refresh(isSessions)
+    await refresh(false, isSessions)
     if (desktopId && isSessions && activityPriority && useApp.getState().activeId === desktopId
       && useApp.getState().page === 'workspace' && useWorkspace.getState().tab === 'sessions'
       && useWorkspace.getState().activityPriority[desktopId] === activityPriority) {

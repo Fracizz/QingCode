@@ -7,7 +7,7 @@ import { parseProjects, parseStoredRecord } from './state'
 import { onServerEvt, onThreadArchived, useApp } from './store'
 import { observedFailureAt, startThreadAttention, threadAttentionFor } from './threadAttention'
 import { parseUnreadChange, unreadKeysFromList, unreadThreadKey } from './unread'
-import type { AgentKind, Project } from './types'
+import type { AgentKind, Connection, Project } from './types'
 import {
   parsePreferences, preferenceKey, recentThreadStatus, visibleWorkspaceThreads, workspaceProjectKey,
   workspaceThreadKey, type ThreadPreference, type WorkspacePreferences, type WorkspaceTab, type WorkspaceThread,
@@ -33,7 +33,9 @@ export function useWorkspacePreferences() {
 
 const STORE_KEY = 'workspace.sessions'
 const MAX_SESSIONS = 100
+const PROJECT_LIST_MAX_AGE_MS = 15_000
 const defaultProjects: ProjectList = { items: [], loading: false, error: false, loaded: false }
+const projectListReadAt = new WeakMap<Connection, number>()
 type WorkspaceState = {
   tab: WorkspaceTab
   setTab: (tab: WorkspaceTab) => void
@@ -42,7 +44,7 @@ type WorkspaceState = {
   preferences: Record<string, WorkspacePreferences>
   /** 项目最近活动时间的快照（秒），切换标签或返回会话列表时沿用。 */
   activityPriority: Partial<Record<string, ReadonlyMap<string, number>>>
-  loadProjects: (desktopId: string, refreshSettings?: boolean) => Promise<void>
+  loadProjects: (desktopId: string, options?: { refreshSettings?: boolean; reuse?: boolean }) => Promise<void>
 }
 
 const isThread = (row: unknown): row is WorkspaceThread => {
@@ -111,7 +113,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   projects: {},
   preferences: {},
   activityPriority: {},
-  loadProjects: async (desktopId, refreshSettings = false) => {
+  loadProjects: async (desktopId, { refreshSettings = false, reuse = false } = {}) => {
     const connection = useApp.getState().connections.find((item) => item.id === desktopId)
     if (!connection || get().projects[desktopId]?.loading) return
     const patch = (value: Partial<ProjectList>) => set((state) => ({
@@ -120,16 +122,23 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
         [desktopId]: { ...(state.projects[desktopId] ?? defaultProjects), ...value },
       },
     }))
-    patch({ loading: true, error: false })
     try {
-      const data = await getGateway().rpc(connection, 'projects.list', {})
-      if (!useApp.getState().connections.includes(connection)) {
-        if (get().projects[desktopId]) patch({ loading: false })
-        return
+      const cached = get().projects[desktopId]
+      let items: Project[]
+      if (reuse && cached?.loaded && !cached.error && Date.now() - (projectListReadAt.get(connection) ?? -Infinity) < PROJECT_LIST_MAX_AGE_MS) {
+        items = cached.items
+      } else {
+        patch({ loading: true, error: false })
+        const data = await getGateway().rpc(connection, 'projects.list', {})
+        if (!useApp.getState().connections.includes(connection)) {
+          if (get().projects[desktopId]) patch({ loading: false })
+          return
+        }
+        items = parseProjects(data)
+        projectListReadAt.set(connection, Date.now())
+        patch({ items, loading: false, loaded: true })
+        persistWorkspace()
       }
-      const items = parseProjects(data)
-      patch({ items, loading: false, loaded: true })
-      persistWorkspace()
       if (get().tab !== 'sessions' || useApp.getState().activeId !== desktopId) return
       const discovered = await useApp.getState().discoverWorkspaceSessions(items, refreshSettings)
       const app = useApp.getState()
