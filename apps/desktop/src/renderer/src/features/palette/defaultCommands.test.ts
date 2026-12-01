@@ -54,6 +54,7 @@ describe('defaultCommands', () => {
     const commands = defaultCommands({
       toggleDockTool: noop,
       hideDockTool: noop,
+      openSchedules: noop,
       openSettings: noop,
       settingsSections: [{ id: 'general', label: '通用' }],
       quickOpen: noop,
@@ -67,6 +68,6 @@ describe('defaultCommands', () => {
       reloadWindow: noop,
     })
     expect(new Set(commands.map((c) => c.id)).size).toBe(commands.length)
-    expect(commands.length).toBe(17)
+    expect(commands.length).toBe(18)
   })
 })

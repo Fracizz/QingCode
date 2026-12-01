@@ -20,6 +20,7 @@ import { ProjectFilesView, useWorkspaceScope, WorkspaceDock } from './components
 import { QuickOpen } from './features/explorer'
 import { CommandPalette, defaultCommands, registerCommands, storeCommandDeps, toggleCommandPalette } from './features/palette'
 import { openSettings, useSettings, useSettingsDialog } from './features/settings'
+import { useScheduleSync } from './features/schedule/scheduleStore'
 import { TerminalDock } from './features/terminal/TerminalDock'
 import { useTerminalDock, useTerminalDockExpanded } from './features/terminal/dockState'
 import { AppUpdateDialog } from './features/updates/AppUpdateDialog'
@@ -36,6 +37,7 @@ import { useRateLimits } from './store/rateLimits'
 import { useTargets, type ConnectCredentials } from './store/targets'
 import { useUi } from './store/ui'
 
+const ScheduleCenter = lazy(() => import('./features/schedule/ScheduleCenter').then(({ ScheduleCenter }) => ({ default: ScheduleCenter })))
 const SettingsPage = lazy(() => import('./features/settings/SettingsPage').then(({ SettingsPage }) => ({ default: SettingsPage })))
 const SideChat = lazy(() => import('./components/SideChat').then(({ SideChat }) => ({ default: SideChat })))
 
@@ -114,6 +116,7 @@ export default function App() {
   workspaceReadyRef.current = !('reason' in workspace)
 
   useWorkspaceWatch()
+  useScheduleSync()
 
   useEffect(
     () =>
@@ -369,6 +372,13 @@ export default function App() {
             <ChatPanel visible={chatVisible && !settingsOpen} onConnect={requestConnect} onAddTarget={openAddTarget} />
             <WorkspaceSideChat visible={chatVisible && !settingsOpen} />
           </div>
+          {view === 'schedules' && (
+            <div className={terminalExpanded ? 'hidden' : 'qn-vt-content flex min-h-0 min-w-0 flex-1'}>
+              <Suspense fallback={<div className="m-auto"><Spinner label={t('正在加载…')} /></div>}>
+                <ScheduleCenter />
+              </Suspense>
+            </div>
+          )}
           {view === 'files' && (
             <div className={terminalExpanded ? 'hidden' : 'qn-vt-content flex min-h-0 min-w-0 flex-1'}>
               <ProjectFilesView onQuickOpen={() => setQuickOpen(true)} />
