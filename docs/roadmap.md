@@ -27,7 +27,7 @@
 | [T40](tasks/T40-paseo-alignment.md) | 对齐 Paseo：引导、轮次、计划、后台任务 | 已实现，在 `0.0.3-beta.7` 中；待用真实 Claude、Codex、pi 验收 |
 | [T41](tasks/T41-scheduled-tasks.md) | 桌面定时任务（Codex、Claude、pi） | 已实现；待 Windows 本机与 Linux SSH 真机验收 |
 | [T43](tasks/T43-desktop-composer-shortcuts.md) | 电脑端输入框快捷标签 | 已实现，自动化与 Electron 渲染层验收通过，待 Windows 实机验收 |
-| [T42](tasks/T42-offline-tool-plugins.md) | 离线工具插件管理（ripgrep） | 已实现；待多平台安装与发布验收 |
+| [T42](tasks/T42-offline-tool-plugins.md) | 离线工具插件管理（ripgrep、ccusage 报表读取与导入） | 已实现；待多平台安装、发布和实际报表验收 |
 | [T44](tasks/T44-idle-quota.md) | Codex 按活动读取额度，Claude 优先使用推送并按需补查 | 待真机验收 |
 | [T45](tasks/T45-mobile-web.md) | iPhone Safari 手机网页版与登录 | 待实机验收局域网 HTTP 登录、键盘、换网和添加到主屏幕 |
 | [T46](tasks/T46-mcp-and-plugins.md) | MCP 会话详情、Codex 插件清单和离线工具状态 | 已实现；待多平台实机验收 |

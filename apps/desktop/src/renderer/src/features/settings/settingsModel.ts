@@ -487,6 +487,12 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     keywords: ['插件', '工具', '离线', '文件搜索', 'plugin', 'tool', 'offline', 'file search', 'ripgrep', 'rg'], // i18n-ignore: 搜索关键词
   },
   {
+    id: 'ccusage-reports',
+    section: 'plugins',
+    title: t('ccusage 用量报表'),
+    keywords: ['ccusage', '用量报表', '历史用量', 'usage report', 'token'], // i18n-ignore: 搜索关键词
+  },
+  {
     id: 'mobile',
     section: 'mobile',
     title: t('手机连接'),

@@ -4,6 +4,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import shared from '../../../../../packages/codex-client/src/i18n/shared.en'
+import { setGateway, type Gateway } from '../client'
 import mobile from '../i18n/mobile.en'
 import { useApp } from '../store'
 import { MobileCodexTransport } from '../transport'
@@ -18,6 +19,43 @@ afterEach(() => {
   useApp.setState(initial)
   vi.useRealTimers()
   vi.unstubAllGlobals()
+})
+
+it('手机从配对电脑读取该目标的三种历史报表，目标断开也可查看', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const desktop = {
+    id: 'reports-desktop', name: 'Desktop', host: 'example.invalid', port: 38500,
+    fp: 'test', token: 'test', desktopName: 'Desktop', createdAt: Date.now(),
+  }
+  const target: SshTarget = { id: 'reports-target', kind: 'ssh', name: 'Remote', host: 'example.invalid', port: 22, username: 'user', auth: { kind: 'agent' } }
+  const day = { date: '2026-12-01', inputTokens: 12, outputTokens: 4, cacheReadTokens: 10, cacheCreationTokens: 1, totalTokens: 27 }
+  const report = { importedAt: Date.now(), daily: [day] }
+  const rpc = vi.fn().mockResolvedValue({ codex: report, claude: report, pi: { source: 'ccusage', readAt: Date.now(), daily: [day] } })
+  setGateway({ rpc } as unknown as Gateway)
+  useApp.setState({
+    activeId: desktop.id, eventsConnected: true, connections: [desktop], targets: [target],
+    agentSettings: { defaultAgent: 'codex', agents: {} },
+    loadTargets: vi.fn().mockResolvedValue(undefined), loadAgentSettings: vi.fn().mockResolvedValue(undefined),
+  })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    await act(() => root.render(<UsageHome />))
+    await act(() => host.querySelector<HTMLButtonElement>('.qn-usage-host-open')!.click())
+    expect(rpc).toHaveBeenCalledWith(desktop, 'usageReports.list', { targetId: target.id, preferLive: true })
+    for (const agent of ['Codex', 'Claude', 'pi']) {
+      const card = host.querySelector(`.qn-usage-card[aria-label="${agent}"]`)
+      expect(card?.textContent).toContain('目标机历史用量')
+      expect(card?.textContent).toContain('27tokens')
+    }
+    expect(host.querySelector('.qn-usage-card[aria-label="Claude"]')?.textContent).toContain('来源 ccusage 导入报表')
+    expect(host.querySelector('.qn-usage-card[aria-label="pi"]')?.textContent).toContain('来源 ccusage')
+    expect(host.querySelector('.qn-usage-card[aria-label="pi"]')?.textContent).toContain('读取时间')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    setGateway(null)
+  }
 })
 
 it('启动时网关离线也能打开缓存的主机额度详情', async () => {

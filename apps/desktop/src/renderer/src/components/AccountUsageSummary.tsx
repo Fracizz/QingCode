@@ -15,7 +15,7 @@ function dayValue(day: AccountUsageDay): string {
   return `${formatUsageDay(day.date)} · ${formatTokens(day.tokens)} tokens`
 }
 
-function DailyChart({ days }: { days: AccountUsageDay[] }) {
+export function DailyUsageChart({ days }: { days: AccountUsageDay[] }) {
   const [selected, setSelected] = useState<string | null>(null)
   const [hovered, setHovered] = useState<string | null>(null)
   const shown = days.find((day) => day.date === (hovered ?? selected)) ?? days[days.length - 1]!
@@ -72,7 +72,7 @@ export function AccountUsageSummary({ entry, opened }: { entry: RateLimitEntry |
               </div>
             ))}
           </dl>
-          {days.length > 0 && <DailyChart days={days} />}
+          {days.length > 0 && <DailyUsageChart days={days} />}
         </>
       )}
       {entry?.usageError && <p role="status" className="rounded-lg bg-qn-inset px-3 py-2 text-ui-sm text-qn-danger">

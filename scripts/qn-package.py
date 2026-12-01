@@ -118,6 +118,8 @@ def main():
             print(f"{version} 已保存在构建机 {TRANSFER_WORKSPACE}{transfer}")
         else:
             retrieve(version, args.target, transfer)
+        if args.stable:
+            print("插件下载清单：https://github.com/Fracizz/QingCode/blob/next/docs/plugin-downloads.md")
     except (OSError, subprocess.CalledProcessError, ValueError, KeyError) as error:
         print(f"打包未完成：{error}", file=sys.stderr)
         return 1

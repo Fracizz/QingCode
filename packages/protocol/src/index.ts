@@ -64,6 +64,7 @@ export {
 export type { AgentInstallParams, AgentInstallResult, AgentInstallSource } from './agentInstall'
 export { QUOTA_ACTIVITY_EVENT, USAGE_MIN_INTERVAL_MS, type QuotaActivityEvent } from './quotaActivity'
 export * from './mobile'
+export * from './usageReports'
 
 export { attachFramedStream } from './node'
 export type { FramedStream, FramedHandlers, FramedConnection } from './node'

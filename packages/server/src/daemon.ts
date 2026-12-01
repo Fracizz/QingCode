@@ -24,6 +24,7 @@ import {
 import { CodexHost, isCodexAvailable } from './codexHost'
 import { SCHEDULE_THREAD_BUSY, SCHEDULE_THREAD_BUSY_MESSAGE } from './agentRpcError'
 import { ClaudeBridge, createClaudeHost, type ClaudeUsageProbe } from './claude/bridge'
+import { createCcusageReader } from './ccusage'
 import { createPiHost } from './pi/host'
 import { DirectListener } from './direct/listener'
 import { fsHome, fsList } from './fs'
@@ -96,6 +97,7 @@ const HELLO_TIMEOUT_MS = 10_000
 export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> {
   const paths = resolvePaths(options.stateDir)
   const rgPlugin = new RgPlugin(paths.stateDir)
+  const readCcusage = createCcusageReader()
   ensureRunDir(paths)
   const logger = new Logger(paths.daemonLog)
   const token = readOrCreateToken(paths)
@@ -319,6 +321,12 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           return sendOk(session, id, await readSystemMetrics())
         case 'plugins.rgStatus':
           return sendOk(session, id, await rgPlugin.status(true))
+        case 'plugins.ccusageRead': {
+          const directory = session.origin === 'direct' || agent === 'pi' ? undefined
+            : parseAgentConfigDir(p?.configDir, agent === 'codex' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR')
+          if (directory?.includes(',')) return sendOk(session, id, null)
+          return sendOk(session, id, await readCcusage(agent, directory))
+        }
         case 'plugins.rgInstall':
           return sendOk(session, id, await rgPlugin.install(p?.info, p?.binary))
         case 'plugins.rgRemove':

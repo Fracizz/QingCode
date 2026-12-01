@@ -144,6 +144,8 @@ cmd /d /c 'set QINGCODE_PACKAGE_BASE_VERSION=0.0.4&& pnpm package --publish neve
 
 Pushing a `next-vX.Y.Z` or `next-vX.Y.Z-beta.N` tag starts the [release workflow](.github/workflows/qingcode-next-release.yml). It builds all listed packages from the tagged commit, generates a shared SHA-256 manifest, and uploads them to the same GitHub Release. Betas are marked as prereleases. Add bilingual release notes in `docs/release-notes/<tag>.md`.
 
+Stable builds print the [plugin download list](docs/plugin-downloads.md) URL. Stable GitHub release notes automatically link to the list at the release tag. Verified `.qnplugin` and `.sha256` files can also be attached to the release. [Offline plugin packaging command](docs/tasks/T42-offline-tool-plugins.md#制作发布附件)
+
 Android uses the existing release key. Set `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, and `ANDROID_KEY_ALIAS` in GitHub Actions secrets. Set `ANDROID_KEY_PASSWORD` if the key has a separate password.
 
 ### In-app updates
@@ -151,8 +153,6 @@ Android uses the existing release key. Set `ANDROID_KEYSTORE_BASE64`, `ANDROID_K
 Windows and Android check GitHub for Next releases on every cold launch. Users can also check manually from About. To enable a Gitee mirror, sync the packages and checksum manifest under the same `next-v<version>` tag and set the GitHub Actions repository variable `QINGCODE_GITEE_RELEASE_REPOSITORY` to the mirror’s `owner/repo`. Windows also accepts the SHA-256 digest supplied by GitHub. Use `## 中文` and `## English` headings in the release body. The update dialog opens in the app’s language and lets users switch when both translations are available.
 
 Stable builds offer stable updates. Beta builds can receive newer beta or stable releases. After the download is verified, users can select Install and restart on Windows to upgrade with NSIS. Android opens the system installation prompt.
-
-The offline `rg` plugin package can be published as a separate asset with the same version. See [Offline tool plugins](docs/tasks/T42-offline-tool-plugins.md#制作发布附件) for the build commands and platform list.
 
 ## Tech stack
 

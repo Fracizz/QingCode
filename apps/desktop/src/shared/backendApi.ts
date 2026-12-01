@@ -1,4 +1,4 @@
-import type { AgentKind, AgentPresets, GlobalAccessModes, HiddenModels } from '@qn/codex-client'
+import type { AgentKind, AgentPresets, CcusageReport, GlobalAccessModes, HiddenModels, ImportedUsageReport, UsageReports } from '@qn/codex-client'
 import type { AgentInstallSource, RgPluginInfo, RgPluginPlatform, RgPluginStatus, TargetListState, TargetStateEvent } from '@qn/protocol'
 import type { FontFamilyKey } from './fontFamilies'
 import type { FontSizeKey } from './fontSizes'
@@ -260,6 +260,10 @@ export interface BackendMethods {
   'plugins.status': { params: { id: string }; result: RgPluginStatus }
   'plugins.install': { params: { id: string; info: RgPluginInfo }; result: RgPluginStatus }
   'plugins.remove': { params: { id: string }; result: RgPluginStatus }
+  'usageReports.list': { params: { targetId: string; preferLive?: boolean }; result: UsageReports }
+  'usageReports.read': { params: { targetId: string; agent: AgentKind }; result: CcusageReport | null }
+  'usageReports.import': { params: { targetId: string; agent: AgentKind; text: string }; result: ImportedUsageReport }
+  'usageReports.remove': { params: { targetId: string; agent: AgentKind }; result: void }
   'targets.list': { params: void; result: Array<Target & TargetListState> }
   'targets.save': { params: SshTargetInput | DirectTargetInput; result: SshTarget | DirectTarget }
   'targets.remove': { params: { id: string }; result: void }

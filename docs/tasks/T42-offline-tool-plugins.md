@@ -23,3 +23,19 @@ node --experimental-strip-types scripts/package-rg-plugin.mjs \
 平台值为 `win32-x64`、`win32-arm64`、`linux-x64`、`linux-arm64`、`darwin-x64` 和 `darwin-arm64`。Linux 可优先准备 musl 构建。把 `release/plugins/<QingCode 版本>/` 下的 `.qnplugin` 和 `.sha256` 一起附到对应的 `next-v<版本>` Release。插件包名记录上游版本和平台，同一包可以供支持格式版本 1 的 QingCode 版本复用。发布校验文件验证整个下载包，导入校验验证包内的二进制。安装会以目标 daemon 的权限运行二进制自检，应使用可信来源的包。
 
 桌面入口为**设置 → 插件 → 离线工具**。导入后可在不同目标复用本机缓存。每个平台保留最近导入的一个包，导入其他版本可替换缓存。选择目标再安装或移除，清除本机缓存不会改变已安装的目标。纯直连目标可由管理员在主机 `PATH` 上安装 `rg`，也可用具有 SSH 管理权限的桌面连接安装托管版。状态展示与替换确认见 [T46](T46-mcp-and-plugins.md)。
+
+## ccusage 逐日报表
+
+在**设置 → 插件 → ccusage 用量报表**选择目标机和 Agent。目标已连接且 daemon 能找到 ccusage 时，打开或刷新显示「来源 ccusage」和读取时间。查询按 Agent 和配置目录合并并缓存 30 秒，工具进程超时 12 秒。Windows 可使用 PATH 上的原生程序或 npm 全局安装中的原生程序。本机和 SSH 可使用已配置的 Codex、Claude 目录，纯 TLS 直连仅支持目标默认环境。目标无法读取时，可以由用户自行在目标机运行下列命令之一，复制生成的 JSON 到电脑后导入：
+
+```text
+ccusage claude daily --json --offline --no-cost > claude-usage.json
+ccusage codex daily --json --offline --no-cost > codex-usage.json
+ccusage pi daily --json --offline --no-cost > pi-usage.json
+```
+
+参考 [ccusage JSON 格式](https://ccusage.com/guide/json-output)。单 Agent 报表不含可靠的身份字段，归属以导入时选择的目标机和 Agent 为准。支持 UTF-8 与 Windows PowerShell 的带 BOM UTF-16LE，单份文件上限 4 MB。同一目标和 Agent 的手动报表可替换。移除报表或删除目标会清除手动保存的汇总。电脑保存日期、总量、输入、输出和缓存读写计数。手机在配对电脑在线时可查看和下拉刷新已启用 Agent 的报表，优先读取已连接目标上的 ccusage。
+
+近 7 天按查看设备的日历日筛选报表日期。未包含当天时显示缺失，保留报表原有的零值。报表合计覆盖报表所含日期。Codex 账号统计仍使用官方接口。目标 daemon 只返回日期和 token 汇总。
+
+验收覆盖三个 Agent 的逐日 JSON、已装 ccusage 的优先级、缺失或返回无效数据时降级、目标与 Agent 隔离、手动报表替换与移除、已配对手机只读访问和旧版电脑网关兼容。
