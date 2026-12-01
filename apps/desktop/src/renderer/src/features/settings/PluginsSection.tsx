@@ -23,10 +23,32 @@ export function PluginsSection({ visible }: { visible: (itemId: string) => boole
   const selected = useTargets((state) => state.selectedId)
   const [selection, setSelection] = useState(selected)
   const [usageRevision, setUsageRevision] = useState(0)
+  const [catalogRevision, setCatalogRevision] = useState(0)
+  const [importing, setImporting] = useState(false)
+  const [imported, setImported] = useState<(RgPluginInfo & { tool: OfflinePluginTool }) | null>(null)
+  const [importError, setImportError] = useState<string | null>(null)
   const target = targets.find((item) => item.id === selection) ?? targets[0]
   const id = target?.id
   const ready = useTargets((state) => id !== undefined && state.states[id]?.state === 'ready')
   const name = target && targetDisplayName(target)
+  const showRg = visible('ripgrep')
+  const showCcusage = visible('ccusage-reports')
+
+  async function importPackage() {
+    setImporting(true)
+    setImportError(null)
+    try {
+      const path = await window.qn.openFile('plugin')
+      if (!path) return
+      setImported(await call('plugins.import', { path }))
+      setCatalogRevision((value) => value + 1)
+    } catch (err) {
+      setImported(null)
+      setImportError(friendlyError(err))
+    } finally {
+      setImporting(false)
+    }
+  }
 
   return (
     <div className="space-y-4">
@@ -34,11 +56,20 @@ export function PluginsSection({ visible }: { visible: (itemId: string) => boole
         <span className="text-ui-sm text-qn-muted">{t('插件目标机')}</span>
         <Select aria-label={t('插件目标机')} className="w-72 max-w-full" value={id ?? ''} onValueChange={setSelection}
           options={targets.map((item) => ({ value: item.id, label: targetDisplayName(item) }))} />
+        {(showRg || showCcusage) && <button type="button" className="qn-button-subtle" disabled={importing} onClick={() => void importPackage()}>
+          {t('导入离线包')}
+        </button>}
       </div>
+      {(showRg || showCcusage) && <>
+        <ErrorNote message={importError} onClose={() => setImportError(null)} />
+        {imported && <p className="text-ui-sm text-qn-muted" role="status">
+          {t('已导入 {tool} {version} · {platform}', { tool: imported.tool, version: imported.version, platform: imported.platform })}
+        </p>}
+      </>}
       {visible('agent-plugins') && <AgentPluginsSection targetId={id} targetName={name} ready={ready} />}
-      {visible('ripgrep') && <OfflineToolsSection target={target} targetName={name} ready={ready} />}
-      {visible('ccusage-reports') && <>
-        <OfflineToolsSection tool="ccusage" target={target} targetName={name} ready={ready}
+      {showRg && <OfflineToolsSection target={target} targetName={name} ready={ready} catalogRevision={catalogRevision} />}
+      {showCcusage && <>
+        <OfflineToolsSection tool="ccusage" target={target} targetName={name} ready={ready} catalogRevision={catalogRevision}
           onChanged={() => setUsageRevision((value) => value + 1)} />
         {id && <UsageReportsSection key={id} targetId={id} ready={ready} toolRevision={usageRevision} />}
       </>}
@@ -50,8 +81,8 @@ type Confirmation =
   | { kind: 'install'; id: string; candidate: RgPluginInfo; installed?: RgPluginInfo }
   | { kind: 'remove'; id: string; installed: RgPluginInfo }
 
-function OfflineToolsSection({ target, targetName, ready, tool = 'rg', onChanged }: {
-  target?: Target; targetName?: string; ready: boolean; tool?: OfflinePluginTool; onChanged?: () => void
+function OfflineToolsSection({ target, targetName, ready, catalogRevision, tool = 'rg', onChanged }: {
+  target?: Target; targetName?: string; ready: boolean; catalogRevision: number; tool?: OfflinePluginTool; onChanged?: () => void
 }) {
   const id = target?.id
   const [revision, setRevision] = useState(0)
@@ -71,6 +102,7 @@ function OfflineToolsSection({ target, targetName, ready, tool = 'rg', onChanged
 
   useEffect(() => {
     let active = true
+    setLoadingPackages(true)
     void call(isRg ? 'plugins.list' : 'plugins.ccusageList').then((items) => {
       if (active) setPackages(items)
     }, (err: unknown) => {
@@ -79,7 +111,7 @@ function OfflineToolsSection({ target, targetName, ready, tool = 'rg', onChanged
       if (active) setLoadingPackages(false)
     })
     return () => { active = false }
-  }, [isRg])
+  }, [isRg, catalogRevision])
 
   useEffect(() => {
     setConfirmation(undefined)
@@ -108,14 +140,6 @@ function OfflineToolsSection({ target, targetName, ready, tool = 'rg', onChanged
     }
   }
 
-  const importPackage = () => run(async () => {
-    const path = await window.qn.openFile('plugin')
-    if (!path) return
-    const info = await call('plugins.import', isRg ? { path } : { path, tool })
-    setPackages((previous) => [...previous.filter((item) => item.platform !== info.platform), info]
-      .sort((a, b) => a.platform.localeCompare(b.platform)))
-  })
-
   const confirm = (item: Confirmation) => {
     setConfirmation(undefined)
     void run(async () => {
@@ -138,9 +162,6 @@ function OfflineToolsSection({ target, targetName, ready, tool = 'rg', onChanged
           {isRg && <p className="text-ui-sm text-qn-muted">ripgrep (rg) · {t('加速目标机上的文件名和内容搜索。')}</p>}
         </div>
         <div className="flex items-center gap-2">
-          <button type="button" className="qn-button-subtle" disabled={pending || loadingPackages} onClick={() => void importPackage()}>
-            {isRg ? t('导入离线包') : t('导入 ccusage 离线包')}
-          </button>
           <IconButton label={t('刷新离线工具状态')} disabled={!ready || pending} onClick={refresh}>
             <RotateCw size={15} />
           </IconButton>

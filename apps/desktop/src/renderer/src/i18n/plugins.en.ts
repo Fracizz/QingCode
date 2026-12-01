@@ -1,6 +1,6 @@
 export default {
   'ccusage 离线工具': 'ccusage offline tool',
-  '导入 ccusage 离线包': 'Import ccusage package',
+  '已导入 {tool} {version} · {platform}': 'Imported {tool} {version} · {platform}',
   '报表实际使用': 'Report tool in use',
   '系统 {tool} {version}': 'System {tool} {version}',
   '托管 {tool} {version}': 'Managed {tool} {version}',

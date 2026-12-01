@@ -1,6 +1,6 @@
 # T42 离线工具插件
 
-桌面设置提供插件管理，首个插件为 ripgrep。范围包括桌面设置、后端导入与部署、目标机 `qn-server` 和独立打包脚本。手机继续使用项目文件接口。
+桌面设置提供 ripgrep 和 ccusage 离线工具。范围包括桌面设置、后端导入与部署、目标机 `qn-server` 和独立打包脚本。完整的格式、校验与安装约定见[离线工具插件规范](../design/offline-tool-plugins.md)。
 
 - 从本地选择 `.qnplugin`，校验格式、平台和 SHA-256 后缓存。导入只读取数据。安装前显示版本和信任提示。
 - 本机与 SSH 目标按实际平台安装、替换和移除托管版本。SSH 加速连接经现有 SSH 管理通道写入。纯直连可查状态，由主机管理员管理安装。
@@ -22,11 +22,11 @@ node --experimental-strip-types scripts/package-rg-plugin.mjs \
 
 平台值为 `win32-x64`、`win32-arm64`、`linux-x64`、`linux-arm64`、`darwin-x64` 和 `darwin-arm64`。Linux 可优先准备 musl 构建。把 `release/plugins/<QingCode 版本>/` 下的 `.qnplugin` 和 `.sha256` 一起附到对应的 `next-v<版本>` Release。插件包名记录上游版本和平台，同一包可以供支持格式版本 1 的 QingCode 版本复用。发布校验文件验证整个下载包，导入校验验证包内的二进制。安装会以目标 daemon 的权限运行二进制自检，应使用可信来源的包。
 
-桌面入口为**设置 → 插件 → 离线工具**。导入后可在不同目标复用本机缓存。每个平台保留最近导入的一个包，导入其他版本可替换缓存。选择目标再安装或移除，清除本机缓存不会改变已安装的目标。纯直连目标可由管理员在主机 `PATH` 上安装 `rg`，也可用具有 SSH 管理权限的桌面连接安装托管版。状态展示与替换确认见 [T46](T46-mcp-and-plugins.md)。
+桌面入口为**设置 → 插件 → 导入离线包**。导入时自动识别工具、平台和版本。ccusage 使用同一个脚本，增加 `--tool ccusage`，提供对应平台的原生二进制和上游 `LICENSE`。选择目标再安装或移除，清除本机缓存不会改变已安装的目标。状态展示与替换确认见 [T46](T46-mcp-and-plugins.md)。
 
 ## ccusage 逐日报表
 
-在**设置 → 插件 → ccusage 用量报表**选择目标机和 Agent。目标已连接且 daemon 能找到 ccusage 时，打开或刷新显示「来源 ccusage」和读取时间。查询按 Agent 和配置目录合并并缓存 30 秒，工具进程超时 12 秒。Windows 可使用 PATH 上的原生程序或 npm 全局安装中的原生程序。本机和 SSH 可使用已配置的 Codex、Claude 目录，纯 TLS 直连仅支持目标默认环境。目标无法读取时，可以由用户自行在目标机运行下列命令之一，复制生成的 JSON 到电脑后导入：
+在**设置 → 插件 → ccusage 用量报表**选择目标机和 Agent。目标已连接且 daemon 能找到 ccusage 时，打开或刷新显示「来源 ccusage」和读取时间。查询按 Agent 和配置目录合并并缓存 30 秒，工具进程超时 12 秒，安装或移除托管版后重置缓存。优先使用托管版，之后检查目标 PATH。Windows 也可使用 npm 全局安装中的原生程序。本机和 SSH 可使用已配置的 Codex、Claude 目录，纯 TLS 直连仅支持目标默认环境。目标无法读取时，可以由用户自行在目标机运行下列命令之一，复制生成的 JSON 到电脑后导入：
 
 ```text
 ccusage claude daily --json --offline --no-cost > claude-usage.json
