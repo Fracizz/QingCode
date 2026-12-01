@@ -13,6 +13,7 @@ import {
   pickResetCredits,
   pickSnapshot,
   QUOTA_ACTIVITY_EVENT,
+  QUOTA_POLL_CHECK_MS,
   QuotaRefreshPolicy,
   readQuotaActivity,
   requestClaudeRateLimits,
@@ -63,11 +64,8 @@ function emptyTarget(): TargetRateLimits {
   }
 }
 
-const RATE_LIMIT_REFRESH_MINUTES = 5
 const STORAGE_KEY = 'qn-quota-readings'
 const isVisible = (): boolean => typeof document === 'undefined' || document.visibilityState !== 'hidden'
-// 窗口重新获得焦点时的最小刷新间隔。
-const VISIBLE_REFRESH_MIN_MS = 60_000
 let subscribed = false
 
 export function quotaReadingKey(targetId: string, agent: AgentKind, configDir: string | null | undefined): string {
@@ -101,7 +99,7 @@ function saveQuotaCache(readings: Record<string, QuotaReading>): void {
 export const useRateLimits = create<RateLimitsState>((set, get) => {
   const inFlight = new Map<string, { task: Promise<void>; reason: ClaudeQuotaRefreshReason }>()
   const usageRequests = new Map<string, { startedAt: number; task?: Promise<void> }>()
-  const refreshPolicy = new QuotaRefreshPolicy()
+  const refreshPolicy = new QuotaRefreshPolicy(() => useSettings.getState().settings.general.codexQuotaRefreshMinutes)
   const redeemResetCredit = createResetCreditRedeemer(() => globalThis.crypto.randomUUID())
 
   const patch = (
@@ -254,7 +252,7 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
     patch(targetId, 'codex', { resetNotice })
     // 兑换前发起的读取结果已过时，等它结束后再读一次；读完才恢复按钮。
     await inFlight.get(key)?.task
-    await refresh(targetId, 'codex', 'manual')
+    await refresh(targetId, 'codex', 'revalidate')
     patch(targetId, 'codex', { resetting: false })
   }
 
@@ -322,26 +320,19 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
       syncSessions(useCodex.getState(), { sessions: {} })
 
       const refreshVisible = (): void => {
+        if (!isVisible()) return
         for (const [key, session] of Object.entries(sessionsOf(useCodex.getState()))) {
           if (!session.opened) continue
           const { targetId, agent } = sessionScope(key)
           if (agent === 'codex') void get().refresh(targetId, agent)
         }
       }
-      // 切窗口/切标签会频繁触发 focus 与 visibilitychange，节流后再读，避免反复打到上游额度接口。
-      let lastVisibleRefresh = 0
-      const onVisible = (): void => {
-        if (!isVisible() || Date.now() - lastVisibleRefresh < VISIBLE_REFRESH_MIN_MS) return
-        lastVisibleRefresh = Date.now()
-        refreshVisible()
-      }
+      // 定时检查与焦点切换共用自动查询间隔，由目标各自的上次读取时间决定是否请求。
       if (typeof document !== 'undefined') {
-        document.addEventListener('visibilitychange', onVisible)
-        window.addEventListener('focus', onVisible)
+        document.addEventListener('visibilitychange', refreshVisible)
+        window.addEventListener('focus', refreshVisible)
       }
-      const timer = setInterval(() => {
-        if (isVisible()) refreshVisible()
-      }, RATE_LIMIT_REFRESH_MINUTES * 60_000)
+      const timer = setInterval(refreshVisible, QUOTA_POLL_CHECK_MS)
 
       const offTargetState = on('target.state', (payload) => {
         if (payload.state === 'ready' && get().activeTargetId === payload.id) {
@@ -372,8 +363,8 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
         offTargetState()
         offServerEvt()
         if (typeof document !== 'undefined') {
-          document.removeEventListener('visibilitychange', onVisible)
-          window.removeEventListener('focus', onVisible)
+          document.removeEventListener('visibilitychange', refreshVisible)
+          window.removeEventListener('focus', refreshVisible)
         }
         subscribed = false
       }
@@ -389,7 +380,7 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
     refresh,
     refreshAccountUsage,
     confirmExpiredQuota: (targetId, agent) => {
-      if (agent === 'codex' && codexQuotaResetDue(get().byTarget[targetId]?.snapshot)) return refresh(targetId, agent, 'manual')
+      if (agent === 'codex' && codexQuotaResetDue(get().byTarget[targetId]?.snapshot)) return refresh(targetId, agent, 'revalidate')
     },
     consumeResetCredit,
 
@@ -421,7 +412,7 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
         })
         return
       }
-      if (refreshPolicy.observeLegacyTurn(sessionKey(targetId, agent), msg) && agent === 'codex') {
+      if (agent === 'codex' && refreshPolicy.observeLegacyTurn(sessionKey(targetId, agent), msg)) {
         void refresh(targetId, agent)
       }
     },

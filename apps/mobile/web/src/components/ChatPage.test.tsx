@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { addOptimisticUser, applyNotification, CodexRpc, emptyState, loadRecentThreadHistory, parseAsyncQuestionReply, pendingSteerItem, type ServerNotification, type Thread, type ThreadView } from '@qn/codex-client'
+import { addOptimisticUser, applyNotification, CodexRpc, emptyState, loadRecentThreadHistory, parseAsyncQuestionReply, pendingSteerItem, toModelOptions, type ServerNotification, type Thread, type ThreadView } from '@qn/codex-client'
 import { act, Profiler } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
@@ -29,6 +29,50 @@ function stubDialogs() {
     }
   }
 }
+
+it('手机模型按钮随超快、快速和标准速度显示对应闪电', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const restoreDialogs = stubDialogs()
+  const initial = useApp.getState()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const transport = new MobileCodexTransport('local', async () => undefined, 'codex')
+  const rpc = new CodexRpc(transport)
+  const session: AgentSession = {
+    key: 'codex:local', agent: 'codex', targetId: 'local', rpc, transport, state: emptyState(),
+    opened: true, opening: false, openError: null, lastSeq: null, resumedCodexThreads: new Set(), loadedThreads: new Set(),
+  }
+  const models = toModelOptions([{ model: 'sol', serviceTiers: [
+    { id: 'priority', name: 'Fast' }, { id: 'ultrafast', name: 'Ultra Fast' },
+  ] }])
+  try {
+    await act(() => {
+      useApp.setState({
+        activeId: 'speed-test-desktop', selectedAgent: 'codex', selectedTargetId: 'local', selectedThreadId: 'speed-test',
+        modelPrefs: {}, sessions: { [session.key]: session }, loadModels: vi.fn().mockResolvedValue(undefined),
+        models: { [session.key]: { models, loading: false, error: null } },
+      })
+      root.render(<ChatPage />)
+    })
+    const trigger = host.querySelector<HTMLButtonElement>('[aria-label="选择模型与推理强度"]')!
+    await act(() => trigger.click())
+    const speeds = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="速度"] button')]
+    expect(speeds.map((button) => button.textContent)).toEqual(['标准', '快速', '超快'])
+    for (const index of [2, 1, 0]) {
+      await act(() => speeds[index]!.click())
+      expect(trigger.querySelectorAll('.lucide-zap')).toHaveLength(index)
+      expect(trigger.getAttribute('aria-description')).toBe(speeds[index]!.textContent)
+    }
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useApp.setState(initial, true)
+    rpc.dispose()
+    restoreDialogs()
+    vi.unstubAllGlobals()
+  }
+})
 
 it.each(['codex', 'claude', 'pi'] as const)('同目标的后台 %s 对话输出不重绘当前聊天室', async (agent) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)

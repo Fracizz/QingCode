@@ -8,7 +8,7 @@ import { Tip } from './primitives'
 type TurnLink = { id: string; index: number; prompt: string; reply?: string }
 const MAX_BUTTONS = 32
 const OVERSCAN = 8
-const ROW_HEIGHT_REM = 1.25
+const RAIL_PADDING = 2
 const replyExcerpts = new WeakMap<ItemView, string>()
 const prompts = new WeakMap<ItemView, { text: string; files: ReturnType<typeof splitUserText>['files']; skills: string[] }>()
 
@@ -76,12 +76,12 @@ export function TurnNavigation({
 
   function updateWindow(rail: HTMLElement) {
     const height = rail.querySelector('button')?.offsetHeight || 20
-    setWindowStart(Math.max(0, Math.floor(rail.scrollTop / height) - OVERSCAN))
+    setWindowStart(Math.max(0, Math.floor((rail.scrollTop - RAIL_PADDING) / height) - OVERSCAN))
   }
 
   function revealButton(rail: HTMLElement, position: number) {
     const height = rail.querySelector('button')?.offsetHeight || 20
-    const top = position * height
+    const top = RAIL_PADDING + position * height
     const bottom = top + height
     if (top < rail.scrollTop) rail.scrollTop = top
     else if (bottom > rail.scrollTop + rail.clientHeight) rail.scrollTop = bottom - rail.clientHeight
@@ -175,17 +175,19 @@ export function TurnNavigation({
 
   return (
     <nav ref={railRef} aria-label={t('对话轮次')}
-      className="absolute left-0 top-1/2 z-10 flex max-h-[min(100%,18rem)] w-6 -translate-y-1/2 flex-col items-center overflow-y-auto overscroll-contain py-0.5 [overflow-anchor:none] [scrollbar-width:none]"
+      className="absolute inset-y-0 left-0 z-10 my-auto flex h-fit max-h-[min(100%,18rem)] w-6 flex-col items-center overflow-y-auto overscroll-contain [--qn-turn-row-height:round(calc(var(--spacing)*5),2px)] [overflow-anchor:none] [scrollbar-width:none]"
+      style={{ paddingBlock: RAIL_PADDING }}
       onScroll={(event) => updateWindow(event.currentTarget)}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setFocusedId(undefined)
       }}
     >
-      {first > 0 && <div aria-hidden className="shrink-0" style={{ height: `${first * ROW_HEIGHT_REM}rem` }} />}
+      {/* 占位与按钮共用整数行高，避免紧凑密度下累计偏移。 */}
+      {first > 0 && <div aria-hidden className="shrink-0" style={{ height: `calc(${first} * var(--qn-turn-row-height))` }} />}
       {visible.map(({ id, index, prompt, reply }, offset) => {
         const position = first + offset
         return (
-          <Tip key={id} side="right" className="w-72 max-w-[calc(100vw-3rem)] p-3"
+          <Tip key={id} side="right" className="qn-turn-preview w-72 max-w-(--radix-tooltip-content-available-width) p-3"
             label={<>
               <p className="line-clamp-2 font-semibold">{prompt}</p>
               {reply && <p className="mt-1 line-clamp-3 text-qn-muted">{reply}</p>}
@@ -197,17 +199,17 @@ export function TurnNavigation({
               aria-label={t('跳转到第 {index} 轮，{prompt}', { index: position + 1, prompt: excerpt(prompt, 64) })}
               aria-current={id === currentId ? 'location' : undefined}
               tabIndex={id === tabId ? 0 : -1}
-              className="group grid size-5 shrink-0 place-items-center rounded-md hover:bg-qn-hover focus-visible:outline-offset-[-2px]"
+              className="group/turn grid h-(--qn-turn-row-height) w-5 shrink-0 place-items-center rounded-md hover:bg-qn-hover focus-visible:outline-offset-[-2px]"
               onClick={() => onJump(id, index)}
               onFocus={() => setFocusedId(id)}
               onKeyDown={(event) => moveFocus(event, position)}
             >
-              <span aria-hidden="true" className={`h-0.5 rounded-full group-hover:w-4 group-hover:bg-qn-text ${id === currentId ? 'w-4 bg-qn-text' : 'w-2.5 bg-qn-muted'}`} />
+              <span aria-hidden="true" className={`h-[2px] rounded-full group-hover/turn:w-4 group-hover/turn:bg-qn-text ${id === currentId ? 'w-4 bg-qn-text' : 'w-2.5 bg-qn-muted'}`} />
             </button>
           </Tip>
         )
       })}
-      {end < links.length && <div aria-hidden className="shrink-0" style={{ height: `${(links.length - end) * ROW_HEIGHT_REM}rem` }} />}
+      {end < links.length && <div aria-hidden className="shrink-0" style={{ height: `calc(${links.length - end} * var(--qn-turn-row-height))` }} />}
     </nav>
   )
 }

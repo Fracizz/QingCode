@@ -66,13 +66,14 @@ export function toModelOptions(raw: unknown, agent?: AgentKind): ModelOption[] {
 export function modelSpeedOptions(agent: AgentKind, model: ModelOption | undefined) {
   if (!AGENT_CAPABILITIES[agent].serviceTiers || !model?.serviceTiers.length) return []
   return [
-    { id: null, label: t('标准'), description: '' },
+    { id: null, label: t('标准'), description: '', boltCount: 0 },
     ...model.serviceTiers.map(({ id, name, description }) => {
       const names = [id, name].map((value) => value.toLowerCase().replace(/[ _-]/g, ''))
+      const ultraFast = names.includes('ultrafast')
       let label = name || id
-      if (names.includes('ultrafast')) label = t('超快')
+      if (ultraFast) label = t('超快')
       else if (names.includes('fast') || names.includes('priority')) label = t('快速')
-      return { id, label, description: localizeModelSpeedDescription(description) }
+      return { id, label, description: localizeModelSpeedDescription(description), boltCount: ultraFast ? 2 : 1 }
     }),
   ]
 }

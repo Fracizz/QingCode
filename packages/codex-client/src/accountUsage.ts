@@ -1,10 +1,11 @@
 import { formatTokens } from './contextUsage'
 import { getLocale, t } from '../../protocol/src/i18n'
+import { USAGE_MIN_INTERVAL_MS } from '../../protocol/src/quotaActivity'
 
 // Codex `account/usage/read` 的账号级 token 用量。协议类型把计数标成 bigint，
 // 但经 JSON 传输后实际是 number（极端情况下可能是字符串），这里统一归一成 number。
 
-export const ACCOUNT_USAGE_MIN_INTERVAL_MS = 60_000
+export const ACCOUNT_USAGE_MIN_INTERVAL_MS = USAGE_MIN_INTERVAL_MS
 
 export type AccountUsageDay = { date: string; tokens: number }
 

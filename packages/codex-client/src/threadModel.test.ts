@@ -115,25 +115,27 @@ describe('会话模型配置', () => {
       { id: 'ultrafast', name: 'Ultra Fast', description: '2.5× speed, increased usage.' },
       { id: 'custom', name: 'Custom', description: 'Provider-defined speed' },
     ] }, { model: 'astra', serviceTiers: [
-      { id: 'ultrafast', name: 'Ultra Fast', description: ultrafastDescription },
+      { id: 'custom-speed', name: 'Ultra Fast', description: ultrafastDescription },
     ] }])
     const locale = getLocale()
     addEnglishMessages(sharedEnglish)
     try {
       setLocale('zh')
       expect(modelSpeedOptions('codex', model)).toEqual([
-        { id: null, label: '标准', description: '' },
-        { id: 'priority', label: '快速', description: '2 倍速度，用量增加' },
-        { id: 'ultrafast', label: '超快', description: '2.5 倍速度，用量增加' },
-        { id: 'custom', label: 'Custom', description: 'Provider-defined speed' },
+        { id: null, label: '标准', description: '', boltCount: 0 },
+        { id: 'priority', label: '快速', description: '2 倍速度，用量增加', boltCount: 1 },
+        { id: 'ultrafast', label: '超快', description: '2.5 倍速度，用量增加', boltCount: 2 },
+        { id: 'custom', label: 'Custom', description: 'Provider-defined speed', boltCount: 1 },
       ])
-      expect(modelSpeedOptions('codex', astra)[1]?.description).toBe('响应速度最快，适合对延迟敏感的任务')
+      expect(modelSpeedOptions('codex', astra)[1]).toEqual({
+        id: 'custom-speed', label: '超快', description: '响应速度最快，适合对延迟敏感的任务', boltCount: 2,
+      })
       setLocale('en')
       expect(modelSpeedOptions('codex', model)).toEqual([
-        { id: null, label: 'Standard', description: '' },
-        { id: 'priority', label: 'Fast', description: '2x speed, increased usage' },
-        { id: 'ultrafast', label: 'Ultrafast', description: '2.5× speed, increased usage.' },
-        { id: 'custom', label: 'Custom', description: 'Provider-defined speed' },
+        { id: null, label: 'Standard', description: '', boltCount: 0 },
+        { id: 'priority', label: 'Fast', description: '2x speed, increased usage', boltCount: 1 },
+        { id: 'ultrafast', label: 'Ultrafast', description: '2.5× speed, increased usage.', boltCount: 2 },
+        { id: 'custom', label: 'Custom', description: 'Provider-defined speed', boltCount: 1 },
       ])
       expect(modelSpeedOptions('codex', astra)[1]?.description).toBe(ultrafastDescription)
     } finally {

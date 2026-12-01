@@ -1,7 +1,9 @@
-import { readLocalePreference, saveLocalePreference, t, type LocalePreference } from '@qn/codex-client'
+import {
+  CODEX_QUOTA_REFRESH_OPTIONS, codexQuotaRefreshLabel, readLocalePreference, saveLocalePreference, t, type LocalePreference,
+} from '@qn/codex-client'
 import {
   ALargeSmall, Bell, Check, ChevronRight, CornerDownLeft, CornerDownRight, Download, ImageDown, Info, Languages, List, Minus, Moon, Palette, Plus, Sparkles,
-  Sun, Wifi, type LucideIcon,
+  RotateCw, Sun, Wifi, type LucideIcon,
 } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -29,6 +31,7 @@ const themes: readonly { value: MobileTheme; label: string }[] = [
 ]
 
 const sessionPreviewOptions = SESSION_PREVIEW_COUNTS.map((value) => ({ value, label: String(value) }))
+const codexQuotaRefreshOptions = CODEX_QUOTA_REFRESH_OPTIONS.map((value) => ({ value, label: codexQuotaRefreshLabel(value) }))
 
 const runningSendOptions = [
   { value: 'queue', label: t('排队') },
@@ -151,6 +154,7 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
   const followSystemDark = useMobilePreferences((state) => state.followSystemDark)
   const reduceMotion = useMobilePreferences((state) => state.reduceMotion)
   const sessionPreviewCount = useMobilePreferences((state) => state.sessionPreviewCount)
+  const codexQuotaRefreshMinutes = useMobilePreferences((state) => state.codexQuotaRefreshMinutes)
   const sendKey = useMobilePreferences((state) => state.sendKey)
   const runningSend = useMobilePreferences((state) => state.runningSend)
   const imageCompression = useMobilePreferences((state) => state.imageCompression)
@@ -315,6 +319,9 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
             onChange={(value) => reportLocalSave(update({ imageCompression: value }))}
             hint={browserBuild ? t('发送前压缩浏览器可读取的图片。压缩越高体积越小，上传越快。')
               : t('发送前压缩图片，HEIF 照片会转成 JPEG。压缩越高体积越小、上传越快；一条消息的图片总大小有上限，图片多时会自动多压一些。')} />
+          <ChoiceRow icon={RotateCw} title={t('Codex 额度自动刷新间隔')} value={codexQuotaRefreshMinutes}
+            options={codexQuotaRefreshOptions} onChange={(value) => reportLocalSave(update({ codexQuotaRefreshMinutes: value }))}
+            hint={t('仅在界面可见且目标活跃时自动查询。')} />
         </SettingGroup>
 
         {screenError && <Note tone="error" message={screenError} />}

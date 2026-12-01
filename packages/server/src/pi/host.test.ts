@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -588,6 +588,45 @@ describe('PiHost（v2 JSON-RPC 外观）', () => {
       })
     } finally {
       h.host.shutdown()
+    }
+  })
+
+  it('pi 频繁结束轮次时合并会话统计，两分钟后补读最新一轮', async () => {
+    const h = harness()
+    let total = 10
+    h.state.handleCommand = (type) => type === 'get_session_stats'
+      ? { success: true, data: { tokens: { total } } } : undefined
+    await h.host.open({})
+    h.host.handleClientMessage(1, { id: 1, method: 'thread/start', params: { cwd: '/work' } })
+    await flush()
+    const settle = () => {
+      h.rpc().emit({ type: 'agent_start' })
+      h.rpc().emit({ type: 'agent_settled' })
+    }
+    const reads = () => h.state.commands.filter((command) => command === 'get_session_stats')
+
+    vi.useFakeTimers()
+    try {
+      settle()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(reads()).toHaveLength(1)
+      total = 20
+      settle()
+      total = 30
+      settle()
+      await vi.advanceTimersByTimeAsync(119_999)
+      expect(reads()).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(reads()).toHaveLength(2)
+      const completed = h.broadcasts.filter(({ msg }) => msg.method === 'turn/completed').at(-1)?.msg.params as RpcRecord
+      const lastId = (completed.turn as RpcRecord).id
+      expect(h.broadcasts.at(-1)?.msg).toMatchObject({
+        method: 'thread/tokenUsage/updated',
+        params: { turnId: lastId, tokenUsage: { sessionUsage: { totalTokens: 30 } } },
+      })
+    } finally {
+      h.host.shutdown()
+      vi.useRealTimers()
     }
   })
 

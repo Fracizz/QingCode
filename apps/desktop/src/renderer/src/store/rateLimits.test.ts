@@ -1,5 +1,6 @@
 import { ACCOUNT_USAGE_MIN_INTERVAL_MS, QUOTA_ACTIVITY_EVENT, QUOTA_IDLE_MS } from '@qn/codex-client'
 import { expect, it, vi } from 'vitest'
+import { useSettings } from '../features/settings/settingsStore'
 import { quotaReadingKey, useRateLimits } from './rateLimits'
 
 const backend = vi.hoisted(() => {
@@ -51,6 +52,8 @@ it('桌面已打开的会话空闲时保留快照，活动恢复后只读取该 
     expect(useRateLimits.getState().byAgent['claude:local']?.snapshot?.primary?.usedPercent).toBe(30)
 
     await store.refresh('local', 'codex', 'manual')
+    expect(backend.request).toHaveBeenCalledTimes(3)
+    await store.refresh('local', 'codex', 'revalidate')
     expect(backend.request).toHaveBeenCalledTimes(5)
   } finally {
     dispose()
@@ -87,6 +90,43 @@ it('桌面重开时从本地恢复最后一次有效读数，Agent 退出后仍�
   } finally {
     useRateLimits.setState({ byAgent: store.byAgent, byTarget: store.byTarget, quotaReadings: store.quotaReadings })
     vi.unstubAllGlobals()
+  }
+})
+
+it('桌面定时检查和活动事件共用设置中的自动间隔', async () => {
+  const targetId = 'polling-host'
+  const key = `codex:${targetId}`
+  const originalSettings = useSettings.getState().settings
+  const store = useRateLimits.getState()
+  const request = vi.fn().mockResolvedValue({ rateLimits: { primary: { usedPercent: 30 } } })
+  backend.sessions[key] = { opened: true, rpc: { request, onNotification: () => () => undefined } }
+  const observe = () => backend.listeners.get('server.evt')?.({
+    targetId, name: QUOTA_ACTIVITY_EVENT, payload: { agent: 'codex', active: true, idleForMs: null, attached: true },
+  })
+  const countReads = () => request.mock.calls.filter(([method]) => method === 'account/rateLimits/read').length
+
+  vi.useFakeTimers()
+  const dispose = store.init()
+  try {
+    observe()
+    await store.refresh(targetId)
+    expect(countReads()).toBe(1)
+
+    await vi.advanceTimersByTimeAsync(4 * 60_000)
+    observe()
+    expect(countReads()).toBe(1)
+    useSettings.setState({ settings: { ...originalSettings, general: { ...originalSettings.general, codexQuotaRefreshMinutes: 5 } } })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(countReads()).toBe(2)
+    observe()
+    await store.refresh(targetId)
+    expect(countReads()).toBe(2)
+  } finally {
+    dispose()
+    store.reset(targetId)
+    delete backend.sessions[key]
+    useSettings.setState({ settings: originalSettings })
+    vi.useRealTimers()
   }
 })
 

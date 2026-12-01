@@ -956,7 +956,7 @@ export const useApp = create<AppState>((set, get, api) => {
       const rawParams: unknown = notification.params
       const params = isRecord(rawParams) ? rawParams : null
       const method = (notification as unknown as JsonRecord).method
-      if (quota.policy.observeLegacyTurn(key, notification) && agent === 'codex') {
+      if (agent === 'codex' && quota.policy.observeLegacyTurn(key, notification)) {
         void get().refreshRateLimits(targetId)
       }
       const resolutionId = method === 'serverRequest/resolved' ? params?.requestId ?? params?.id : null

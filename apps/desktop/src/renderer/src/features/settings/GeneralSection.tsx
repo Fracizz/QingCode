@@ -1,5 +1,9 @@
 import { useState } from 'react'
-import { GLOBAL_ACCESS_AGENTS, alternateSendMode, accessOptions, isGlobalAccessMode, readLocalePreference, saveLocalePreference, t, type GlobalAccessAgent, type LocalePreference } from '@qn/codex-client'
+import {
+  CODEX_QUOTA_REFRESH_OPTIONS, GLOBAL_ACCESS_AGENTS, accessOptions, alternateSendMode, codexQuotaRefreshLabel,
+  isCodexQuotaRefreshMinutes, isGlobalAccessMode, readLocalePreference, saveLocalePreference, t,
+  type GlobalAccessAgent, type LocalePreference,
+} from '@qn/codex-client'
 import { Select } from '../../components/primitives'
 import { Checkbox, Modal } from '../../components/ui'
 import { AUTO_ARCHIVE_DAYS, DEFAULT_SESSION_PREVIEW_COUNT, SESSION_PREVIEW_COUNTS, isAutoArchiveDays, isSessionPreviewCount } from '../../../../shared/backendApi'
@@ -23,6 +27,10 @@ const archiveOptions = AUTO_ARCHIVE_DAYS.map((days) => ({
 const sessionPreviewOptions = SESSION_PREVIEW_COUNTS.map((count) => ({
   value: String(count),
   label: count === DEFAULT_SESSION_PREVIEW_COUNT ? t('{count}（默认）', { count }) : String(count),
+}))
+
+const codexQuotaRefreshOptions = CODEX_QUOTA_REFRESH_OPTIONS.map((minutes) => ({
+  value: String(minutes), label: codexQuotaRefreshLabel(minutes),
 }))
 
 // 语言名称始终用本语言书写，看不懂当前界面语言也能选回来。
@@ -157,6 +165,20 @@ export function GeneralSection({ visible }: { visible: (itemId: string) => boole
             onValueChange={(value) => {
               const count = Number(value)
               if (isSessionPreviewCount(count)) void update({ general: { sessionPreviewCount: count } })
+            }}
+          />
+        </SettingRow>
+      )}
+
+      {visible('codexQuotaRefreshMinutes') && (
+        <SettingRow title={t('Codex 额度自动刷新间隔')} description={t('仅在界面可见且目标活跃时自动查询。')}>
+          <Select
+            aria-label={t('Codex 额度自动刷新间隔')}
+            value={String(general.codexQuotaRefreshMinutes)}
+            options={codexQuotaRefreshOptions}
+            onValueChange={(value) => {
+              const minutes = Number(value)
+              if (isCodexQuotaRefreshMinutes(minutes)) void update({ general: { codexQuotaRefreshMinutes: minutes } })
             }}
           />
         </SettingRow>

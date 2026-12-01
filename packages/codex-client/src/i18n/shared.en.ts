@@ -1,5 +1,11 @@
 // 键为中文原文，值为英文。
 export default {
+  'Codex 额度自动刷新间隔': 'Codex quota auto-refresh interval',
+  '仅在界面可见且目标活跃时自动查询。': 'Automatically checks only while the app is visible and the target is active.',
+  '{minutes} 分钟（默认）': '{minutes} min (default)',
+  '{minutes} 分钟': '{minutes} min',
+  '1 小时': '1 hour',
+  '{hours} 小时': '{hours} hours',
   'Agent 能力': 'Agent capabilities',
   '{agent} 能力': '{agent} capabilities',
   '下一条提示词建议': 'Suggested next prompt',

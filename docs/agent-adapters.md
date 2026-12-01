@@ -98,13 +98,13 @@ Claude 接入面向用户本人驱动目标机上已安装并登录的官方 CLI
 - Claude 通过公开的 [`toolConfig.askUserQuestion.previewFormat`](https://code.claude.com/docs/en/agent-sdk/user-input#option-previews-typescript) 请求 Markdown 选项预览。当前会话 MCP 调用 [`reconnectMcpServer`、`toggleMcpServer`](https://code.claude.com/docs/en/agent-sdk/typescript#query) 由用户显式发起；任务归属及进度读 SDK 任务事件。
 - pi 透过官方 RPC 显示扩展通知、重试和已运行会话的 `get_session_stats` 累计读数。压缩说明通过 `compact.customInstructions` 发送。MCP 登录仍由目标机的 pi 处理。参见 [pi RPC](https://github.com/earendil-works/pi/blob/v1.6.1/packages/coding-agent/docs/rpc-commands.md)。
 
-- Codex 额度使用官方 `account/rateLimits/read` 与 `account/rateLimits/updated`。Claude 优先接收 SDK `rate_limit_event` 和[官方 CLI 状态栏](https://code.claude.com/docs/en/statusline)；会话费用仍取 SDK 的估算值。pi 只提供 `get_session_stats` 会话用量。
+- Codex 额度使用官方 `account/rateLimits/read` 与 `account/rateLimits/updated`。Claude 优先接收 SDK `rate_limit_event` 和[官方 CLI 状态栏](https://code.claude.com/docs/en/statusline)；会话费用仍取 SDK 的估算值。pi 只提供会话用量。每个会话的 `get_session_stats` 至少间隔 2 分钟，间隔内合并补读，本轮用量仍随事件上报。
 - Claude 的自动读取只返回 daemon 缓存。用户打开额度详情且没有尚未重置的窗口或有效限额状态时，才补查一次；手动刷新可按需补查。统一用 SDK 驱动已安装的官方 CLI 执行 `/usage`，每个目标机的同一配置目录至少间隔 2 分钟，并发请求共用一次探测，超时 20 秒。返回已有读数，收到新结果后通过原通知推送。
 - `/usage` 先用 `supportedCommands()` 确认可用，再用 `accountInfo()` 返回的必要只读状态字段确认适用订阅额度。子进程不加载用户、项目设置或 MCP，不落盘会话，`maxTurns: 1`。只采信零轮次且 `local_command` 为 `usage` 的 [`usage_report`](https://code.claude.com/docs/en/agent-sdk/typescript#sdkusagereport)，取 `session` 和 `weekly_all` 两个额度窗口，经 `account/rateLimits/updated` 推送并注明来源。该字段从 SDK 0.3.273 起公开，结构仍为实验性。旧 CLI 缺命令或结构化结果时沿用事件、状态栏或缓存。
 - 额度查询沿用目标机的认证环境，由官方 CLI 决定认证优先级。见 [额度读取代码](../packages/server/src/claude/usageCli.ts)。
-- 账号总用量只读 Codex `account/usage/read`（不带 `threadId`，取 `summary` 与 `dailyUsageBuckets`）。该方法见 [Codex 0.172.0 官方 app-server 协议](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/app-server-protocol/src/protocol/common.rs#L1423-L1437)及其 `generate-ts` 稳定面生成物（`vendor/codex-protocol/ts/v2/GetAccountTokenUsage*.ts`），不需要 `experimentalApi`。截至 2026-11-27，官方 app-server README 未单列此方法（`account/rateLimits/read` 同样未单列），依据为官方生成的 schema。只在 Codex 会话已打开且用户打开额度详情或点刷新时读取，同一目标 60 秒内最多一次，不为此启动 Agent（R9）。Claude、pi 没有对应的官方接口，不提供总用量。
+- 账号总用量只读 Codex `account/usage/read`（不带 `threadId`，取 `summary` 与 `dailyUsageBuckets`）。该方法见 [Codex 0.172.0 官方 app-server 协议](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/app-server-protocol/src/protocol/common.rs#L1423-L1437)及其 `generate-ts` 稳定面生成物（`vendor/codex-protocol/ts/v2/GetAccountTokenUsage*.ts`），不需要 `experimentalApi`。截至 2026-11-27，官方 app-server README 未单列此方法（`account/rateLimits/read` 同样未单列），依据为官方生成的 schema。只在 Codex 会话已打开且用户打开额度详情或点刷新时读取，同一客户端对同一目标至少间隔 2 分钟，不为此启动 Agent（R9）。Claude、pi 没有对应的官方接口，不提供总用量。
 - Codex `account/rateLimitResetCredit/consume`、`account/sendAddCreditsNudgeEmail` 等有副作用的账户方法：只能由用户显式点击触发，带确认框，禁止自动调用。
-- Codex 自动读取须满足界面可见，并且该目标有运行中的轮次或后台任务，或距上述活动结束不足 10 分钟；同一客户端对同一目标的自动读取间隔至少 60 秒。连接、切换目标和历史回放不延长活动时间。手动刷新、兑换重置卡后补读和恢复操作时确认已重置的额度可按需读取。实施与验收见 [T44](tasks/T44-idle-quota.md)。
+- Codex 自动读取须满足界面可见，并且该目标有运行中的轮次或后台任务，或距上述活动结束不足 15 分钟。同一客户端对同一目标的自动查询默认至少间隔 30 分钟，可选 5 分钟至 6 小时的档位。手动刷新可在空闲时发起，最短间隔 2 分钟。连接、切换目标和历史回放不延长活动时间。兑换重置卡后、恢复操作时确认已重置的额度可即时读取。实施与验收见 [T44](tasks/T44-idle-quota.md)。
 - 触发限额（`usage_limit` / `rateLimitReachedType` 非空 / Claude 限额错误）时：**停止**、清晰告知重置时间；禁止自动重试风暴、禁止换号续跑。重试最多 1 次且需退避（≥ 官方给出的重置/`retry-after`）。
 - 并发：同一目标同一 Agent 的并发 turn 数由用户操作产生，不做后台批量派发；任何"批量/定时自动发 prompt"功能都必须用户显式开启，并在 UI 标注会消耗其额度。注意 Anthropic："Advertised usage limits… assume ordinary, individual usage"。
 
@@ -156,7 +156,7 @@ Claude 接入面向用户本人驱动目标机上已安装并登录的官方 CLI
 | Claude 使用目标机已装 `claude`，构建排除 SDK 原生二进制 | 合规（R5） |
 | Claude `permissionMode: 'default'`，产品代码无自动审批 / bypass | 合规 |
 | 额度来源 `account/rateLimits/read`、`rate_limit_event` | 合规 |
-| 桌面和手机的 Codex 总用量来源 `account/usage/read`（稳定面，用户打开详情时读取，60 秒节流） | 合规 |
+| 桌面和手机的 Codex 总用量来源 `account/usage/read`（稳定面，用户打开详情时读取，2 分钟节流） | 合规 |
 | 界面无 "Claude Code" 品牌字样 | 合规 |
 | Claude 使用目标机官方 CLI 的已有登录状态 | 见 §3.2 |
 | 手机网关可被他人配对使用 | 需在配对流程与文案中限定为本人设备（R6） |

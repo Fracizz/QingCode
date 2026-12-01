@@ -52,9 +52,12 @@ export class ThreadUsage {
     const params = message.params
     if (!isRecord(params) || typeof params.threadId !== 'string' || !params.threadId || !isRecord(params.tokenUsage)) return
     const usage = this.read()
+    const previousSession = usage.get(params.threadId)?.sessionUsage
+    const tokenUsage = previousSession && params.tokenUsage.sessionUsage === undefined
+      ? { ...params.tokenUsage, sessionUsage: previousSession } : params.tokenUsage
     // 重新插入让最近活跃的会话排到末尾，超量时淘汰最久未更新的。
     usage.delete(params.threadId)
-    usage.set(params.threadId, params.tokenUsage)
+    usage.set(params.threadId, tokenUsage)
     if (usage.size > MAX_THREADS) usage.delete(usage.keys().next().value!)
     this.scheduleFlush()
   }

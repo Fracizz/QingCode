@@ -1,7 +1,7 @@
 import type { AgentKind } from './messages'
 
 export const QUOTA_ACTIVITY_EVENT = 'agent.quotaActivity'
-export const CLAUDE_USAGE_MIN_INTERVAL_MS = 2 * 60_000
+export const USAGE_MIN_INTERVAL_MS = 2 * 60_000
 
 export type QuotaActivityEvent = {
   agent: AgentKind

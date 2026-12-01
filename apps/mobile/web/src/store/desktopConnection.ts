@@ -1,4 +1,4 @@
-import { t } from '@qn/codex-client'
+import { QUOTA_POLL_CHECK_MS, t } from '@qn/codex-client'
 import type { StoreApi } from 'zustand'
 import { DEFAULT_AGENT } from '../agents'
 import { callDevice, getGateway, isMockGateway, type Gateway } from '../client'
@@ -21,7 +21,7 @@ declare global {
 
 export const STORAGE_CONNECTIONS = 'connections'
 export const STORAGE_ACTIVE = 'active'
-const REFRESH_INTERVAL_MS = 60_000
+const CONNECTION_WAKE_INTERVAL_MS = 60_000
 
 const DEVICE_NAME = t('QingCode Next 手机')
 const FINGERPRINT_MISMATCH_HINT =
@@ -278,12 +278,19 @@ export function createDesktopConnection({
         hiddenAt = null
         if (since !== null && Date.now() - since >= RECONCILE_AFTER_MS) reconcileSelectedRunning()
       }
+      const refreshVisibleQuota = () => {
+        if (inBackground()) return
+        for (const session of Object.values(get().sessions)) {
+          if (session.opened && session.agent === 'codex') void get().refreshRateLimits(session.targetId)
+        }
+      }
       const onResume = () => {
         appPaused = false
         if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
         controller?.wake()
         resumeQueues()
         reconcileAfterIdle()
+        refreshVisibleQuota()
       }
       const onPause = () => {
         appPaused = true
@@ -359,6 +366,7 @@ export function createDesktopConnection({
           if (gateway.browser && hiddenAt !== null) controller?.wake(true)
           resumeQueues()
           reconcileAfterIdle()
+          refreshVisibleQuota()
         }
         document.addEventListener('visibilitychange', updateForeground)
         updateForeground()
@@ -367,10 +375,8 @@ export function createDesktopConnection({
       setInterval(() => {
         if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
         controller?.wake()
-        for (const session of Object.values(get().sessions)) {
-          if (session.opened && session.agent === 'codex') void get().refreshRateLimits(session.targetId)
-        }
-      }, REFRESH_INTERVAL_MS)
+      }, CONNECTION_WAKE_INTERVAL_MS)
+      setInterval(refreshVisibleQuota, QUOTA_POLL_CHECK_MS)
       // WebView 生命周期内不拆除事件流，避免 React 开发态重复挂载造成重连风暴。
       return () => undefined
     },

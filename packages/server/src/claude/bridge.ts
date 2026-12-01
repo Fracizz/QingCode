@@ -5,7 +5,7 @@
 import { randomUUID } from 'node:crypto'
 import type { AccountInfo, McpServerStatus, Options, PermissionMode, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import type { ThreadStatus } from '../../../../vendor/codex-protocol/ts/v2/ThreadStatus'
-import { AGENT_CAPABILITIES, CLAUDE_USAGE_MIN_INTERVAL_MS, classifyJsonRpc, PROMPT_SUGGESTION_METHOD, type BackgroundTask, type BackgroundTaskSnapshot, type JsonRpcId } from '@qn/protocol'
+import { AGENT_CAPABILITIES, classifyJsonRpc, PROMPT_SUGGESTION_METHOD, USAGE_MIN_INTERVAL_MS, type BackgroundTask, type BackgroundTaskSnapshot, type JsonRpcId } from '@qn/protocol'
 import {
   AgentHostError,
   agentConfigEnv,
@@ -400,7 +400,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     const profile = statusLineProfile(scope.directory)
     const previous = this.usageProbes.get(profile)
     const now = Date.now()
-    if (previous && (previous.running || now - previous.startedAt < CLAUDE_USAGE_MIN_INTERVAL_MS)) return
+    if (previous && (previous.running || now - previous.startedAt < USAGE_MIN_INTERVAL_MS)) return
     const probe = { startedAt: now, running: true }
     this.usageProbes.set(profile, probe)
     const deps = this.requireDeps()

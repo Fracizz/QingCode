@@ -1,15 +1,30 @@
 import { AGENT_CAPABILITIES } from '../../protocol/src/agents'
+import { t } from '../../protocol/src/i18n'
 import { isAgentKind, type AgentKind } from '../../protocol/src/messages'
-import { CLAUDE_USAGE_MIN_INTERVAL_MS, type QuotaActivityEvent } from '../../protocol/src/quotaActivity'
+import { USAGE_MIN_INTERVAL_MS, type QuotaActivityEvent } from '../../protocol/src/quotaActivity'
 import { CodexRpcError } from './rpc'
 import { claudeQuotaBlocked, type ClaudeRateLimitSnapshot } from './rateLimits'
 
 export { QUOTA_ACTIVITY_EVENT } from '../../protocol/src/quotaActivity'
 
-export const QUOTA_IDLE_MS = 10 * 60_000
-const MIN_READ_INTERVAL_MS = 60_000
-export type QuotaRefreshReason = 'automatic' | 'manual'
+export const QUOTA_IDLE_MS = 15 * 60_000
+export const QUOTA_POLL_CHECK_MS = 60_000
+export const DEFAULT_CODEX_QUOTA_REFRESH_MINUTES = 30
+export const CODEX_QUOTA_REFRESH_OPTIONS = [5, 10, 15, 30, 45, 60, 90, 120, 180, 240, 360] as const
+const CLAUDE_CACHE_IDLE_MS = 10 * 60_000
+export type QuotaRefreshReason = 'automatic' | 'manual' | 'revalidate'
 export type ClaudeQuotaRefreshReason = QuotaRefreshReason | 'detail'
+
+export function isCodexQuotaRefreshMinutes(value: unknown): value is number {
+  return CODEX_QUOTA_REFRESH_OPTIONS.some((minutes) => minutes === value)
+}
+
+export function codexQuotaRefreshLabel(minutes: number): string {
+  if (minutes === DEFAULT_CODEX_QUOTA_REFRESH_MINUTES) return t('{minutes} 分钟（默认）', { minutes })
+  if (minutes === 60) return t('1 小时')
+  if (minutes % 60 === 0) return t('{hours} 小时', { hours: minutes / 60 })
+  return t('{minutes} 分钟', { minutes })
+}
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
@@ -20,7 +35,7 @@ export async function requestClaudeRateLimits(
   reason: ClaudeQuotaRefreshReason,
   snapshot: ClaudeRateLimitSnapshot | null | undefined,
 ): Promise<unknown> {
-  if (reason === 'manual') return rpc.request('account/rateLimits/read', {})
+  if (reason === 'manual' || reason === 'revalidate') return rpc.request('account/rateLimits/read', {})
   try {
     return await rpc.request('qingcode/claude/quota/read', { mode: reason === 'detail' ? 'detail' : 'cache' })
   } catch (error) {
@@ -48,10 +63,13 @@ export class QuotaRefreshPolicy {
   private readonly lastRead = new Map<string, number>()
   private readonly lastDetailRead = new Map<string, number>()
 
+  constructor(private readonly codexRefreshMinutes = () => DEFAULT_CODEX_QUOTA_REFRESH_MINUTES) {}
+
   observe(key: string, event: QuotaActivityEvent, now = Date.now()): void {
     this.reported.add(key)
     const age = event.idleForMs
-    this.activity.set(key, event.active ? Infinity : age === null ? -Infinity : now + QUOTA_IDLE_MS - age)
+    const idleLimit = event.agent === 'codex' ? QUOTA_IDLE_MS : CLAUDE_CACHE_IDLE_MS
+    this.activity.set(key, event.active ? Infinity : age === null ? -Infinity : now + idleLimit - age)
   }
 
   /** 旧 daemon 只使用协议里明确给出的轮次时间，接收回放本身不是活动。 */
@@ -72,7 +90,7 @@ export class QuotaRefreshPolicy {
 
   allows(key: string, agent: AgentKind, reason: ClaudeQuotaRefreshReason, visible: boolean, now = Date.now()): boolean {
     if (!AGENT_CAPABILITIES[agent].rateLimits) return false
-    if (reason === 'manual') return true
+    if (reason === 'manual' || reason === 'revalidate') return true
     if (reason === 'detail') return agent === 'claude' && visible
     return visible && (this.activity.get(key) ?? -Infinity) > now
   }
@@ -80,8 +98,12 @@ export class QuotaRefreshPolicy {
   begin(key: string, agent: AgentKind, reason: ClaudeQuotaRefreshReason, visible: boolean, now = Date.now()): boolean {
     if (!this.allows(key, agent, reason, visible, now)) return false
     const reads = reason === 'detail' ? this.lastDetailRead : this.lastRead
-    const interval = reason === 'detail' ? CLAUDE_USAGE_MIN_INTERVAL_MS : MIN_READ_INTERVAL_MS
-    if (reason !== 'manual' && now - (reads.get(key) ?? -Infinity) < interval) return false
+    const interval = agent === 'codex' && reason === 'automatic'
+      ? this.codexRefreshMinutes() * 60_000
+      : USAGE_MIN_INTERVAL_MS
+    // 兑换或窗口重置后的确认需要立即读取；Claude 的手动探测由 daemon 统一节流。
+    if (reason !== 'revalidate' && (agent === 'codex' || reason !== 'manual')
+      && now - (reads.get(key) ?? -Infinity) < interval) return false
     reads.set(key, now)
     if (agent === 'claude' && reason === 'manual') this.lastDetailRead.set(key, now)
     return true
