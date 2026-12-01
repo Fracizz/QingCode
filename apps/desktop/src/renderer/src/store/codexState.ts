@@ -114,7 +114,7 @@ export function currentChatKey(state: CodexState): string {
 
 export function composerDraftKey(state: CodexState): string {
   return state.currentThreadId === null
-    ? `draft:${state.composerDraftRevision}:${JSON.stringify([state.currentTargetId, state.currentCwd])}`
+    ? `draft:${JSON.stringify([state.currentTargetId, state.currentCwd])}`
     : currentChatKey(state)
 }
 
@@ -223,6 +223,7 @@ export type CodexState = {
   /** draft：草稿首条消息正在创建会话（启动 Agent + thread/start），侧栏先显示占位行。 */
   sendingMessage: { key: string; preview?: PendingUser; draft?: PendingDraftThread } | null
   access: AccessMemory
+  /** 区分草稿页的每次导航，避免迟到的发送错误覆盖当前页面。 */
   composerDraftRevision: number
   pendingSends: Record<string, PendingSend[]>
   compacting: Record<string, true>

@@ -230,6 +230,7 @@ export default {
   '刷新（有未保存改动时会先确认）': 'Refresh (asks first if there are unsaved changes)',
   '保存（Ctrl+S）': 'Save (Ctrl+S)',
   '查看源码': 'View source',
+  'HTML 视图': 'HTML view',
   'Markdown 预览': 'Markdown preview',
   '关闭全部标签': 'Close all tabs',
   '收起文件查看面板': 'Hide file viewer',

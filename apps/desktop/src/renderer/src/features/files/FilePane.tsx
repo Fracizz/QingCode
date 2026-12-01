@@ -260,9 +260,9 @@ export function FilePane({ className, scope, primary = false }: {
                   <Save size={13} />
                 </IconButton>
               )}
-              {hasPreview && (
+              {markdown && (
                 <IconButton
-                  label={active.view === 'preview' ? t('查看源码') : html ? t('HTML 预览') : t('Markdown 预览')}
+                  label={active.view === 'preview' ? t('查看源码') : t('Markdown 预览')}
                   size="sm"
                   onClick={() => setView(active.id, active.view === 'preview' ? 'source' : 'preview')}
                 >
@@ -279,6 +279,25 @@ export function FilePane({ className, scope, primary = false }: {
           </IconButton>}
         </div>
       </div>
+
+      {active && html && (
+        <div className="flex shrink-0 border-b border-qn-border px-2 py-1">
+          <div role="group" aria-label={t('HTML 视图')} className="qn-segment inline-grid auto-cols-fr grid-flow-col gap-1">
+            <button type="button" aria-pressed={active.view === 'preview'}
+              className="inline-flex min-h-6 items-center justify-center gap-1.5 whitespace-nowrap px-2 text-ui-sm"
+              onClick={() => setView(active.id, 'preview')}>
+              <Eye size={13} aria-hidden />
+              {t('HTML 预览')}
+            </button>
+            <button type="button" aria-pressed={active.view === 'source'}
+              className="inline-flex min-h-6 items-center justify-center gap-1.5 whitespace-nowrap px-2 text-ui-sm"
+              onClick={() => setView(active.id, 'source')}>
+              <Code size={13} aria-hidden />
+              {t('查看源码')}
+            </button>
+          </div>
+        </div>
+      )}
 
       {active ? (
         <TabBody

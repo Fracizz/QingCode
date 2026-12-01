@@ -82,12 +82,57 @@ it.each([
   expect(frame.srcdoc).not.toContain('<script>')
   expect(host.querySelector('.cm-editor')).toBeNull()
 
-  await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="查看源码"]')!.click())
+  const source = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="HTML 视图"] button')]
+    .find((button) => button.textContent === '查看源码')!
+  await act(() => source.click())
   expect(host.querySelector('iframe')).toBeNull()
   expect(host.querySelector('.cm-editor')).not.toBeNull()
   await act(() => links[0]!.click())
   expect(host.querySelector('iframe')).not.toBeNull()
   expect(useFiles.getState().tabs).toHaveLength(1)
+})
+
+it('普通 HTML 路径打开源码，可用文字按钮预览内联动画并保留未保存的编辑', async () => {
+  const path = 'D:\\code\\qingcode-next\\tmp\\thinking-preview\\index.html'
+  const content = '<style>@keyframes spin { to { rotate: 1turn } } circle { animation: spin 1s infinite }</style>\n' +
+    '<svg viewBox="0 0 14 14"><circle cx="7" cy="7" r="5" /></svg>'
+  const size = new TextEncoder().encode(content).length
+  vi.mocked(serverCall).mockResolvedValue({
+    path, content, size, mtimeMs: 1, offset: 0, length: size, encoding: 'utf8', truncated: false, binary: false,
+  })
+  useCodex.setState({ currentTargetId: 'ssh-windows', currentCwd: 'D:\\code\\qingcode-next' })
+  useDock.getState().setView('chat')
+
+  await act(() => root.render(<TooltipProvider>
+    <ReplyMarkdown text={'打开 `tmp/thinking-preview/index.html`'} streaming={false} />
+    <FilePane />
+  </TooltipProvider>))
+  await act(() => host.querySelector<HTMLButtonElement>('code button')!.click())
+  expect(serverCall).toHaveBeenCalledExactlyOnceWith('ssh-windows', 'fs.read', { path })
+
+  const group = host.querySelector('[role="group"][aria-label="HTML 视图"]')!
+  const [preview, source] = group.querySelectorAll('button')
+  expect(preview!.textContent).toBe('HTML 预览')
+  expect(source!.textContent).toBe('查看源码')
+  expect(source!.getAttribute('aria-pressed')).toBe('true')
+  const editor = EditorView.findFromDOM(host.querySelector<HTMLElement>('.cm-editor')!)!
+  const edit = '\n<p>未保存的修改</p>'
+  await act(() => editor.dispatch({ changes: { from: editor.state.doc.length, insert: edit } }))
+
+  await act(() => preview!.click())
+  expect(preview!.getAttribute('aria-pressed')).toBe('true')
+  expect(source!.getAttribute('aria-pressed')).toBe('false')
+  const frame = host.querySelector('iframe')!
+  expect(frame.srcdoc).toContain('@keyframes spin')
+  expect(frame.srcdoc).toContain('<circle')
+  expect(frame.srcdoc).toContain(edit)
+
+  await act(() => source!.click())
+  expect(host.querySelector('iframe')).toBeNull()
+  expect(EditorView.findFromDOM(host.querySelector<HTMLElement>('.cm-editor')!)!.state.doc.toString()).toBe(content + edit)
+  const tab = useFiles.getState().tabs[0]!
+  expect(tab.dirty).toBe(true)
+  await act(() => useFiles.getState().edit(tab.id, content))
 })
 
 it.each([

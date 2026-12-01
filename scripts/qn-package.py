@@ -14,6 +14,7 @@ from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parent.parent
 BUILD_PEER = "windows-91295"
+TRANSFER_WORKSPACE = "qn-transfer:"
 BASE_VERSION = r"\d+\.\d+\.\d+"
 
 
@@ -26,12 +27,13 @@ def build_remote(args, branch, commit, transfer):
     channel = "stable" if args.stable else "beta"
     remote = {"BRANCH": branch, "COMMIT": commit, "TARGET": args.target,
               "CHANNEL": channel, "BASE_VERSION": args.base_version or "", "TRANSFER": transfer}
-    command = ["agent-cli-x", "exec", BUILD_PEER, "--cwd", "dl:", "--timeout", "1800", "--detach", "--json"]
+    command = ["agent-cli-x", "exec", BUILD_PEER, "--cwd", TRANSFER_WORKSPACE,
+               "--timeout", "1800", "--detach", "--json"]
     for key, value in remote.items():
         command.extend(("--env", f"QN_PACKAGE_{key}={value}"))
     command.extend(("--script", str(ROOT / "scripts/qn-package-remote.ps1")))
     job = json.loads(run(command, capture=True))["job_id"]
-    print(f"Windows 构建任务 {job}，源提交 {commit[:8]}，传输目录 dl:{transfer}", flush=True)
+    print(f"Windows 构建任务 {job}，源提交 {commit[:8]}，传输目录 {TRANSFER_WORKSPACE}{transfer}", flush=True)
 
     marker = "QN_PACKAGE_READY "
     version = ""
@@ -90,7 +92,7 @@ def retrieve(version, target, transfer):
     with tempfile.TemporaryDirectory(prefix=".qn-package-", dir=release) as work:
         staged = Path(work)
         for name in [*names, "SHA256SUMS"]:
-            run(["agent-cli-x", "get", BUILD_PEER, f"dl:{transfer}/{name}", str(staged / name)])
+            run(["agent-cli-x", "get", BUILD_PEER, f"{TRANSFER_WORKSPACE}{transfer}/{name}", str(staged / name)])
         store_artifacts(staged, release, version, names)
     run(["node", str(ROOT / "apps/desktop/build/release-retention.mjs")])
     print(f"已取回并校验 {version}，产物位于 {release}")
@@ -113,7 +115,7 @@ def main():
         commit = run(["git", "rev-parse", "HEAD"], capture=True).strip()
         version = build_remote(args, branch, commit, transfer)
         if args.remote_only:
-            print(f"{version} 已保存在构建机 dl:{transfer}")
+            print(f"{version} 已保存在构建机 {TRANSFER_WORKSPACE}{transfer}")
         else:
             retrieve(version, args.target, transfer)
     except (OSError, subprocess.CalledProcessError, ValueError, KeyError) as error:
