@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import type { AgentAuthStatus, AgentKind } from '@qn/protocol'
+import { AGENT_AUTH_STATUS_MAX_AGE_MS, type AgentAuthStatus, type AgentKind, type ServerResult } from '@qn/protocol'
 import { agentConfigEnv, parseAgentConfigDir } from '../../agentHost'
 import { asRecord } from '../../agentV2'
 import { resolveClaudeExecutable } from '../../claude/resolve'
@@ -10,6 +10,7 @@ type Command = { command: string; args: string[]; windowsVerbatimArguments?: boo
 type Output = { code: number; stdout: string; stderr: string }
 
 const TIMEOUT_MS = 3_000
+const MAX_CACHED_READINGS = 64
 const RUNTIME_KEYS = {
   codex: ['codexPath', 'codexHome'],
   claude: ['claudePath', 'claudeConfigDir'],
@@ -100,7 +101,8 @@ async function check(agent: AgentKind, path: string | undefined, directory: stri
 
 export function createAgentAuthProbe() {
   const pending = new Map<AgentKind, { key: string; result: Promise<AgentAuthStatus> }>()
-  return async (agent: AgentKind, params: Record<string, unknown>, direct: boolean, codex?: CodexHost): Promise<{ status: AgentAuthStatus }> => {
+  const readings = new Map<string, { status: AgentAuthStatus; expiresAt: number }>()
+  return async (agent: AgentKind, params: Record<string, unknown>, direct: boolean, codex?: CodexHost): Promise<ServerResult<'agent.authStatus'>> => {
     const [pathKey, dirKey] = RUNTIME_KEYS[agent]
     const rawPath = params[pathKey]
     const rawDir = dirKey ? params[dirKey] : undefined
@@ -113,10 +115,28 @@ export function createAgentAuthProbe() {
     const directory = dirKey ? parseAgentConfigDir(rawDir, agent === 'codex' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR') : undefined
     const provider = typeof params.provider === 'string' ? params.provider.trim() || undefined : undefined
     if (agent === 'pi' && provider && !/^[a-z\d][a-z\d._-]{0,127}$/i.test(provider)) return { status: 'unknown' }
-    const key = JSON.stringify([path, directory, agent === 'pi' ? provider : undefined])
+    const key = JSON.stringify([agent, path, directory, agent === 'pi' ? provider : undefined])
     const active = pending.get(agent)
-    if (active) return { status: active.key === key ? await active.result : 'unknown' }
-    const result = check(agent, path, directory, provider, codex).catch((): AgentAuthStatus => 'unknown').finally(() => pending.delete(agent))
+    if (active?.key === key) return { status: await active.result }
+    const cached = readings.get(key)
+    const now = Date.now()
+    if (params.force !== true && cached && cached.expiresAt > now) {
+      return { status: cached.status, cacheForMs: cached.expiresAt - now }
+    }
+    if (active) return { status: 'unknown' }
+
+    readings.delete(key)
+    const result = check(agent, path, directory, provider, codex).catch((): AgentAuthStatus => 'unknown').then((status) => {
+      pending.delete(agent)
+      if (status === 'unknown') return status
+      // 提供方和配置由调用方指定，只保留最近完成的一批结果。
+      if (readings.size >= MAX_CACHED_READINGS) {
+        const oldest = readings.keys().next().value
+        if (oldest !== undefined) readings.delete(oldest)
+      }
+      readings.set(key, { status, expiresAt: Date.now() + AGENT_AUTH_STATUS_MAX_AGE_MS })
+      return status
+    })
     pending.set(agent, { key, result })
     return { status: await result }
   }

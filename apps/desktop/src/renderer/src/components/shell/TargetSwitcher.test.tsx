@@ -4,9 +4,10 @@ import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import type { SshTarget } from '../../../../shared/backendApi'
 import { useTargets } from '../../store/targets'
+import { ForceUpdateDialog } from '../ForceUpdateDialog'
 import { SharedTooltip } from '../SharedTooltip'
 import { TooltipProvider } from '../primitives'
-import { ForceUpdateDialog, TargetSectionHeader } from './TargetSwitcher'
+import { ProjectHostPicker, TargetSectionHeader } from './TargetSwitcher'
 
 vi.mock('../../lib/cn', () => ({ cn: (...classes: string[]) => classes.filter(Boolean).join(' ') }))
 vi.mock('../primitives', async (importOriginal) => {
@@ -122,6 +123,10 @@ it('选中强制更新菜单项后，只有确认才提交目标 id', async () =
   }
 
   try {
+    await act(() => root.render(<ProjectHostPicker selectedTarget={target} onChange={noop} actions={actions} disabled={false} />))
+    expect(findButton('编辑连接')).toBeDefined()
+    expect(findButton('强制更新 Server')).toBeUndefined()
+
     await act(() => root.render(<TooltipProvider>
       <TargetSectionHeader target={target} actions={actions} collapsed={false} onToggle={noop} />
       <ForceUpdateDialog />

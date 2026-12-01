@@ -4,42 +4,54 @@ import { sessionKey } from './agents'
 import type { AgentKind } from './types'
 
 export type SkillItem = { name: string; description: string; scope?: string; path: string }
-type SkillList = { items: SkillItem[]; loading: boolean }
+type SkillList = { rpc: CodexRpcLike; revision: number; items?: SkillItem[]; pending?: Promise<void> }
 
 type SkillsState = {
-  /** 按 agent + 目标 + cwd 缓存：不同项目的项目级技能不同。 */
+  /** 同一配对电脑和会话通道内按目标、Agent 和 cwd 复用技能。 */
   lists: Record<string, SkillList>
   load: (key: string, cwd: string | null, rpc: CodexRpcLike, force?: boolean) => Promise<void>
+  invalidate: (rpc?: CodexRpcLike) => void
 }
 
-export function skillsKey(targetId: string, agent: AgentKind, cwd: string | null): string {
-  return JSON.stringify([sessionKey(targetId, agent), cwd])
+export function skillsKey(desktopId: string, fingerprint: string, targetId: string, agent: AgentKind, cwd: string | null): string {
+  return JSON.stringify([desktopId, fingerprint, sessionKey(targetId, agent), cwd])
 }
 
 /** 与电脑版同一份 skills/list：Codex 原生支持，Claude 由桥列出，pi 由桥向运行中的会话进程查询。 */
 export const useSkills = create<SkillsState>((set, get) => ({
   lists: {},
 
-  load: async (key, cwd, rpc, force = false) => {
-    const current = get().lists[key]
-    if (current?.loading || (current && !force)) return
-    const pending: SkillList = { items: current?.items ?? [], loading: true }
-    set((state) => ({ lists: { ...state.lists, [key]: pending } }))
-    const finish = (items: SkillItem[]) => set((state) => state.lists[key] === pending
-      ? { lists: { ...state.lists, [key]: { items, loading: false } } } : state)
-    try {
-      const skills = await listSkills(rpc, cwd)
+  load: (key, cwd, rpc, force = false) => {
+    const cached = get().lists[key]
+    const current = cached?.rpc === rpc ? cached : undefined
+    if (!force && (current?.pending || current?.items)) return current.pending ?? Promise.resolve()
+    // 强制读取用于会话就绪、轮次结束和显式刷新，较早的查询可能尚未看到可用进程。
+    const reading: SkillList = { rpc, revision: current?.revision ?? 0, items: current?.items }
+    const finish = (items?: SkillItem[]) => set((state) => state.lists[key] === reading
+      ? { lists: { ...state.lists, [key]: { rpc, revision: reading.revision, items } } } : state)
+    reading.pending = listSkills(rpc, cwd).then((skills) => {
       finish(skills.map((skill) => ({
         name: skill.name,
         description: skill.interface?.shortDescription || skill.shortDescription || skill.description || '',
         scope: skill.scope,
         path: skill.path,
       })))
-    } catch {
-      // 旧版 Agent / 桥不支持 skills/list 时只是没有技能可选，不打扰用户。
-      finish([])
-    }
+    }).catch(() => {
+      // 暂时失败可重查，旧版不支持时仍正常使用内置命令。
+      finish(reading.items)
+    })
+    set((state) => ({ lists: { ...state.lists, [key]: reading } }))
+    return reading.pending
   },
+
+  invalidate: (rpc) => set((state) => {
+    if (!rpc) return Object.keys(state.lists).length ? { lists: {} } : state
+    const entries = Object.entries(state.lists).filter(([, entry]) => entry.rpc === rpc && (entry.pending || entry.items))
+    if (!entries.length) return state
+    const lists = { ...state.lists }
+    for (const [key, entry] of entries) lists[key] = { rpc, revision: entry.revision + 1 }
+    return { lists }
+  }),
 }))
 
 /** 斜杠后的查询词按名称和说明过滤技能；名称前缀命中的排前面。 */

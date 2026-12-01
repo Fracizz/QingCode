@@ -182,18 +182,6 @@ export function createAgentSessions({
     }
   }
 
-  /** 长时间离开后回到前台：事件流可能未被判定断开却漏了结束事件，重新读取仍显示运行中的当前会话。 */
-  const reconcileSelectedRunning = (): void => {
-    const state = get()
-    const { selectedTargetId, selectedAgent, selectedThreadId } = state
-    if (state.page !== 'chat' || !selectedTargetId || !selectedThreadId || !state.eventsConnected || connection().reconnectTask) return
-    const session = state.sessions[sessionKey(selectedTargetId, selectedAgent)]
-    if (!session?.opened || session.state.threads[selectedThreadId]?.status !== 'running') return
-    const epoch = connection().desktopEpoch
-    const streamEpoch = connection().eventStreamEpoch
-    void reloadConversation(session, selectedThreadId, () => epoch === connection().desktopEpoch && streamEpoch === connection().eventStreamEpoch)
-  }
-
   const showsConversation = (session: AgentSession): boolean => {
     const state = get()
     return state.page === 'chat' && state.selectedThreadId !== null
@@ -410,7 +398,6 @@ export function createAgentSessions({
     attachExisting,
     withSession,
     reloadConversation,
-    reconcileSelectedRunning,
     isRecovering: (key: string) => currentRecovery(key) !== undefined,
     clearOpening: () => {
       opening.clear()

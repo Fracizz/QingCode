@@ -6,11 +6,14 @@ import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Insets;
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.RoundedCorner;
 import android.view.View;
 import android.view.Window;
@@ -52,9 +55,13 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
   private NativeBridge bridge;
   private volatile boolean destroyed;
   private boolean resumed;
+  private long pausedAt = -1L;
   private boolean desktopConnectionActive;
   private boolean connectionServiceStarted;
   private boolean backPending;
+  private ConnectivityManager connectivity;
+  private ConnectivityManager.NetworkCallback networkCallback;
+  private Network defaultNetwork;
   /** 状态栏高度（CSS px）：页面画到状态栏下面，由前端自己留出这段空白。 */
   private float safeTopCss;
   /** 输入框避开底部圆角还需抬高的距离（CSS px）；读不到圆角时为负，页面用默认间距。 */
@@ -84,6 +91,27 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
       getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::onBackPressed);
     }
     webView.loadUrl(START_URL);
+    watchDefaultNetwork();
+  }
+
+  private void watchDefaultNetwork() {
+    connectivity = getSystemService(ConnectivityManager.class);
+    if (connectivity == null) return;
+    defaultNetwork = connectivity.getActiveNetwork();
+    networkCallback = new ConnectivityManager.NetworkCallback() {
+      @Override public void onAvailable(Network network) {
+        if (destroyed || network.equals(defaultNetwork)) return;
+        defaultNetwork = network;
+        // 默认路由变化后旧 socket 可能还没报错，立即让页面检查连接。
+        if (webView != null) webView.evaluateJavascript(
+          "if (typeof window.__qnNetworkAvailable === 'function') window.__qnNetworkAvailable()", null);
+      }
+
+      @Override public void onLost(Network network) {
+        if (network.equals(defaultNetwork)) defaultNetwork = null;
+      }
+    };
+    connectivity.registerDefaultNetworkCallback(networkCallback, new Handler(Looper.getMainLooper()));
   }
 
   @Override protected void onResume() {
@@ -91,14 +119,17 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
     resumed = true;
     updateConnectionService();
     if (webView != null) {
+      long awayMs = pausedAt < 0 ? 0 : SystemClock.elapsedRealtime() - pausedAt;
+      pausedAt = -1L;
       webView.onResume();
       syncSystemTheme(getResources().getConfiguration());
-      webView.evaluateJavascript("if (typeof window.__qnResume === 'function') window.__qnResume()", null);
+      webView.evaluateJavascript("if (typeof window.__qnResume === 'function') window.__qnResume(" + awayMs + ")", null);
     }
   }
 
   @Override protected void onPause() {
     resumed = false;
+    pausedAt = SystemClock.elapsedRealtime();
     // 后台连接开启时 WebView 不暂停，页面可能仍是 visible；显式通知页面把排队消息交给电脑代发。
     if (webView != null) webView.evaluateJavascript("if (typeof window.__qnPause === 'function') window.__qnPause()", null);
     if (webView != null && !connectionServiceStarted) webView.onPause();
@@ -239,6 +270,7 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
 
   @Override protected void onDestroy() {
     destroyed = true;
+    if (networkCallback != null) connectivity.unregisterNetworkCallback(networkCallback);
     if (connectionServiceStarted) stopService(new Intent(this, DesktopConnectionService.class));
     if (bridge != null) bridge.close();
     if (webView != null) {

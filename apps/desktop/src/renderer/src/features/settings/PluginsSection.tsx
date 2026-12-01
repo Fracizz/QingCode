@@ -10,7 +10,6 @@ import { call } from '../../lib/backend'
 import { friendlyError } from '../../lib/errors'
 import { useTargets } from '../../store/targets'
 import { AgentPluginsSection } from './AgentPluginsSection'
-import { UsageReportsSection } from './UsageReportsSection'
 
 const sourceLabel = (status: RgPluginStatus, tool: OfflinePluginTool): string => {
   if (status.source === 'system') return t('系统 {tool} {version}', { tool, version: status.version ?? '' }).trim()
@@ -22,7 +21,6 @@ export function PluginsSection({ visible }: { visible: (itemId: string) => boole
   const targets = useTargets((state) => state.targets)
   const selected = useTargets((state) => state.selectedId)
   const [selection, setSelection] = useState(selected)
-  const [usageRevision, setUsageRevision] = useState(0)
   const [catalogRevision, setCatalogRevision] = useState(0)
   const [importing, setImporting] = useState(false)
   const [imported, setImported] = useState<(RgPluginInfo & { tool: OfflinePluginTool }) | null>(null)
@@ -32,7 +30,7 @@ export function PluginsSection({ visible }: { visible: (itemId: string) => boole
   const ready = useTargets((state) => id !== undefined && state.states[id]?.state === 'ready')
   const name = target && targetDisplayName(target)
   const showRg = visible('ripgrep')
-  const showCcusage = visible('ccusage-reports')
+  const showCcusage = visible('ccusage-tool')
 
   async function importPackage() {
     setImporting(true)
@@ -68,11 +66,7 @@ export function PluginsSection({ visible }: { visible: (itemId: string) => boole
       </>}
       {visible('agent-plugins') && <AgentPluginsSection targetId={id} targetName={name} ready={ready} />}
       {showRg && <OfflineToolsSection target={target} targetName={name} ready={ready} catalogRevision={catalogRevision} />}
-      {showCcusage && <>
-        <OfflineToolsSection tool="ccusage" target={target} targetName={name} ready={ready} catalogRevision={catalogRevision}
-          onChanged={() => setUsageRevision((value) => value + 1)} />
-        {id && <UsageReportsSection key={id} targetId={id} ready={ready} toolRevision={usageRevision} />}
-      </>}
+      {showCcusage && <OfflineToolsSection tool="ccusage" target={target} targetName={name} ready={ready} catalogRevision={catalogRevision} />}
     </div>
   )
 }
@@ -81,8 +75,8 @@ type Confirmation =
   | { kind: 'install'; id: string; candidate: RgPluginInfo; installed?: RgPluginInfo }
   | { kind: 'remove'; id: string; installed: RgPluginInfo }
 
-function OfflineToolsSection({ target, targetName, ready, catalogRevision, tool = 'rg', onChanged }: {
-  target?: Target; targetName?: string; ready: boolean; catalogRevision: number; tool?: OfflinePluginTool; onChanged?: () => void
+function OfflineToolsSection({ target, targetName, ready, catalogRevision, tool = 'rg' }: {
+  target?: Target; targetName?: string; ready: boolean; catalogRevision: number; tool?: OfflinePluginTool
 }) {
   const id = target?.id
   const [revision, setRevision] = useState(0)
@@ -150,7 +144,6 @@ function OfflineToolsSection({ target, targetName, ready, catalogRevision, tool 
         await call('plugins.remove', params)
       }
       refresh()
-      onChanged?.()
     }, item.id)
   }
 

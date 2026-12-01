@@ -86,7 +86,7 @@ async function readQuota(targetId: string, manual: boolean, detail = false): Pro
 
 async function refreshHosts(manual: boolean): Promise<void> {
   const app = useApp.getState()
-  await Promise.all([app.loadTargets(), app.loadAgentSettings()])
+  await Promise.all([app.loadTargets(), app.loadAgentSettings(manual ? 'refresh' : 'reuse')])
   const state = useApp.getState()
   await Promise.all(state.targets.filter((target) => targetAvailable(state, target))
     .map((target) => readQuota(target.id, manual, manual)))

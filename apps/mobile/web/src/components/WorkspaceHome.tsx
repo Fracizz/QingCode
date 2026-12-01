@@ -227,8 +227,8 @@ export function WorkspaceHome() {
     return applyGroupOrder(freshGroups, pinnedFirst(order, preferences?.pinnedProjects, (item) => item))
   }, [freshGroups, baseOrder, activityPriority, preferences])
 
-  const refresh = useCallback(async () => {
-    if (desktopId) await Promise.all([loadTargets(), loadProjects(desktopId)])
+  const refresh = useCallback(async (refreshSettings = false) => {
+    if (desktopId) await Promise.all([loadTargets(), loadProjects(desktopId, refreshSettings)])
   }, [desktopId, loadTargets, loadProjects])
 
   useEffect(() => { if (connected) void refresh() }, [connected, tab, refresh])
@@ -245,7 +245,7 @@ export function WorkspaceHome() {
     toast(threadListExpanded ? t('已收起对话列表') : t('已展开对话列表'), { key: 'workspace-thread-list' })
   }
   const pullRefresh = async () => {
-    await refresh()
+    await refresh(isSessions)
     if (desktopId && isSessions && activityPriority && useApp.getState().activeId === desktopId
       && useApp.getState().page === 'workspace' && useWorkspace.getState().tab === 'sessions'
       && useWorkspace.getState().activityPriority[desktopId] === activityPriority) {

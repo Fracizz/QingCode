@@ -1,4 +1,4 @@
-import { attentionStatus, isActiveThread, isThreadOutcome, type MobileServerCall } from '@qn/codex-client'
+import { attentionStatus, isActiveThread, isThreadOutcome, projectPathKey, type MobileServerCall } from '@qn/codex-client'
 import { create } from 'zustand'
 import { sessionKey } from './agents'
 import { getGateway, serverRpc } from './client'
@@ -42,7 +42,7 @@ type WorkspaceState = {
   preferences: Record<string, WorkspacePreferences>
   /** 项目最近活动时间的快照（秒），切换标签或返回会话列表时沿用。 */
   activityPriority: Partial<Record<string, ReadonlyMap<string, number>>>
-  loadProjects: (desktopId: string) => Promise<void>
+  loadProjects: (desktopId: string, refreshSettings?: boolean) => Promise<void>
 }
 
 const isThread = (row: unknown): row is WorkspaceThread => {
@@ -111,7 +111,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   projects: {},
   preferences: {},
   activityPriority: {},
-  loadProjects: async (desktopId) => {
+  loadProjects: async (desktopId, refreshSettings = false) => {
     const connection = useApp.getState().connections.find((item) => item.id === desktopId)
     if (!connection || get().projects[desktopId]?.loading) return
     const patch = (value: Partial<ProjectList>) => set((state) => ({
@@ -131,11 +131,16 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       patch({ items, loading: false, loaded: true })
       persistWorkspace()
       if (get().tab !== 'sessions' || useApp.getState().activeId !== desktopId) return
-      const discovered = await useApp.getState().discoverWorkspaceSessions(items)
-      if (useApp.getState().activeId === desktopId && useApp.getState().connections.includes(connection) && discovered.length) {
-        const archived = useApp.getState().archivedThreads
+      const discovered = await useApp.getState().discoverWorkspaceSessions(items, refreshSettings)
+      const app = useApp.getState()
+      if (app.activeId === desktopId && app.page === 'workspace' && get().tab === 'sessions' && app.connections.includes(connection) && discovered.length) {
+        // 会话查询期间刷新项目后，只归入当前仍存在且目录相符的项目。
+        const paths = new Map(get().projects[desktopId]?.items.map((project) => [workspaceProjectKey(project), projectPathKey(project.path)]))
+        const current = discovered.filter((thread) => paths.get(workspaceProjectKey({ targetId: thread.targetId, id: thread.projectId })) === projectPathKey(thread.cwd))
+        if (!current.length) return
+        const archived = app.archivedThreads
         set((state) => ({
-          threads: { ...state.threads, [desktopId]: mergeThreads(desktopId, state.threads[desktopId] ?? [], discovered, archived) },
+          threads: { ...state.threads, [desktopId]: mergeThreads(desktopId, state.threads[desktopId] ?? [], current, archived) },
         }))
         persistWorkspace()
       }

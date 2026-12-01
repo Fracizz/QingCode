@@ -225,7 +225,7 @@ function openEventStream(token: string, accept = (event: GatewayEvent) => event.
   return { ready, event, close: () => req.destroy() }
 }
 
-beforeAll(async () => {
+async function startGatewayFixture() {
   userData = await mkdtemp(join(tmpdir(), 'qn-mobile-gateway-'))
   const webRoot = join(userData, 'web')
   await mkdir(webRoot)
@@ -288,12 +288,12 @@ beforeAll(async () => {
   })
   await gateway.start(0, certificate)
   port = gateway.boundPort ?? 0
-})
+}
 
-afterAll(async () => {
+async function stopGatewayFixture() {
   await gateway?.stop()
   if (userData) await rm(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
-})
+}
 
 describe('手机网关纯逻辑', () => {
   it('Windows 预览使用同一目标下最具体的项目，保留请求路径', async () => {
@@ -520,7 +520,7 @@ describe('手机网关纯逻辑', () => {
 
   it('允许手机检查认证，运行路径以电脑设置为准', () => {
     const request = { targetId: 'local', method: 'agent.authStatus', params: {
-      agent: 'claude', claudePath: '/tmp/other-program', claudeConfigDir: '/tmp/other-profile', refreshToken: true,
+      agent: 'claude', claudePath: '/tmp/other-program', claudeConfigDir: '/tmp/other-profile', refreshToken: true, force: true,
     } }
     expect(checkRpcWhitelist('server.req', request).ok).toBe(true)
     expect(injectAgentPath(request, APP_SETTINGS)).toEqual({ targetId: 'local', method: 'agent.authStatus', params: {
@@ -561,6 +561,9 @@ describe('手机网关纯逻辑', () => {
 })
 
 describe('手机网关 HTTPS 集成', () => {
+  beforeAll(startGatewayFixture)
+  afterAll(stopGatewayFixture)
+
   it('探针 → 失败锁定 → 配对 → RPC → 事件 → 撤销全流程', async () => {
     expect(port).toBeGreaterThan(0)
     expect(identityChecks).toBe(0)

@@ -10,10 +10,22 @@ import { PiRpcProcess, type PiRpcOptions } from './rpc'
 
 const EMPTY_MODELS = piModelList([], {})
 const MODEL_METADATA_TIMEOUT_MS = 2_000
+const LIVE_MODEL_MAX_AGE_MS = 15_000
+
+type LiveModelRead = {
+  path: string | undefined
+  notify: boolean
+  pending?: Promise<Json>
+  reading?: { list: Json; expiresAt: number }
+}
+
+type ModelQuery = { list: Json; complete: boolean }
 
 export class PiModelCatalog {
   private readonly modelCache: ModelCache
-  private modelListRequest: Promise<Json> | null = null
+  private liveReads = new WeakMap<PiRpcProcess, LiveModelRead>()
+  private liveSequence = 0
+  private readonly publishedSequence = new Map<string | undefined, number>()
   private modelProbe: PiRpcProcess | null = null
   private modelProbeRequest: Promise<Json> | null = null
   private startupModels: Json | null = null
@@ -31,6 +43,8 @@ export class PiModelCatalog {
 
   close(): void {
     this.generation += 1
+    this.liveReads = new WeakMap()
+    this.publishedSequence.clear()
     this.modelProbe?.close()
     this.modelProbe = null
     this.modelProbeRequest = null
@@ -70,7 +84,7 @@ export class PiModelCatalog {
     this.modelProbe = rpc
     this.modelProbeRequest = Promise.resolve().then(async () => {
       rpc.start()
-      const list = await this.queryModels(rpc)
+      const { list } = await this.queryModels(rpc)
       if (this.modelProbe === rpc) {
         if (hasModels(list)) this.startupModels = list
         else this.modelProbeRetryAt = Date.now() + 10_000
@@ -94,46 +108,67 @@ export class PiModelCatalog {
   }
 
   read(rpc: PiRpcProcess, path: string | undefined, notify = false): Promise<Json> {
-    // 同一时刻多个客户端请求、会话启动只发一组 RPC。
-    const previous = this.modelCache.get(path)
-    const visible = previous ?? this.startupModels ?? EMPTY_MODELS
-    this.modelListRequest ??= this.fetchModelList(rpc, path, previous).finally(() => {
-      this.modelListRequest = null
-    })
-    const task = this.modelListRequest
-    if (notify) void task.then((list) => {
-      if (!isDeepStrictEqual(visible, list)) this.onChange()
-    })
-    return task
+    // 模型和默认强度可能由当前进程的扩展提供，只合并同一个进程的读取。
+    const previous = this.liveReads.get(rpc)
+    if (previous && previous.path === path) {
+      if (previous.pending) {
+        previous.notify ||= notify
+        return previous.pending
+      }
+      if (!notify && previous.reading && previous.reading.expiresAt > Date.now()) {
+        return Promise.resolve(previous.reading.list)
+      }
+    }
+    const current: LiveModelRead = { path, notify }
+    this.liveReads.set(rpc, current)
+    current.pending = this.fetchModelList(rpc, current, ++this.liveSequence).finally(() => { delete current.pending })
+    return current.pending
   }
 
-  private async fetchModelList(rpc: PiRpcProcess, path: string | undefined, previous: Json | null): Promise<Json> {
+  invalidate(rpc: PiRpcProcess): void {
+    this.liveReads.delete(rpc)
+  }
+
+  private async fetchModelList(rpc: PiRpcProcess, read: LiveModelRead, sequence: number): Promise<Json> {
+    const { path } = read
     try {
-      const list = await this.queryModels(rpc)
-      if (!isDeepStrictEqual(previous, list)) this.modelCache.set(path, list)
+      const { list, complete } = await this.queryModels(rpc)
+      // 活动会话偶尔返回空表，留给 list() 回退到上次有效的结果或离线探测。
+      if (this.liveReads.get(rpc) !== read || !hasModels(list)) return list
+      if (complete) read.reading = { list, expiresAt: Date.now() + LIVE_MODEL_MAX_AGE_MS }
+      // 不同进程的读取各自返回结果，但迟到的旧结果不能覆盖已发布的模型表。
+      if ((this.publishedSequence.get(path) ?? 0) < sequence) {
+        this.publishedSequence.set(path, sequence)
+        const cached = this.modelCache.get(path)
+        if (!isDeepStrictEqual(cached, list)) this.modelCache.set(path, list)
+        if (read.notify && !isDeepStrictEqual(cached ?? this.startupModels ?? EMPTY_MODELS, list)) this.onChange()
+      }
       return list
     } catch (err) {
       this.log(`pi 模型表读取失败: ${redact(describe(err))}`) // i18n-ignore: 仅进日志
     }
-    return previous ?? this.startupModels ?? EMPTY_MODELS
+    return this.modelCache.get(path) ?? this.startupModels ?? EMPTY_MODELS
   }
 
-  private async queryModels(rpc: PiRpcProcess): Promise<Json> {
+  private async queryModels(rpc: PiRpcProcess): Promise<ModelQuery> {
     const response = await rpc.command('get_available_models')
     const models = asRecord(response.data)?.models
     if (response.success !== true || !Array.isArray(models)) {
       throw new Error('get_available_models 未返回模型列表') // i18n-ignore: 仅进日志
     }
-    if (models.length === 0) return EMPTY_MODELS
+    if (models.length === 0) return { list: EMPTY_MODELS, complete: false }
     // 当前模型和推理档位只补充默认值，读不到也应保留已取到的模型。
     const state = await rpc.command('get_state', {}, MODEL_METADATA_TIMEOUT_MS)
       .then((result) => result.success === true ? asRecord(result.data) : null)
       .catch(() => null)
-    if (!state?.model) return piModelList(models, {})
+    if (!state?.model) return { list: piModelList(models, {}), complete: false }
     const levels = await rpc.command('get_available_thinking_levels', {}, MODEL_METADATA_TIMEOUT_MS)
       .then((result) => result.success === true ? asRecord(result.data)?.levels : undefined)
       .catch(() => undefined)
-    return piModelList(models, { model: state.model, thinkingLevel: state.thinkingLevel, levels })
+    return {
+      list: piModelList(models, { model: state.model, thinkingLevel: state.thinkingLevel, levels }),
+      complete: Array.isArray(levels),
+    }
   }
 }
 

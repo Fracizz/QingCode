@@ -13,6 +13,7 @@ export type WireError = { code: string | number; message: string }
 export type AgentKind = 'codex' | 'claude' | 'pi'
 
 export type AgentAuthStatus = 'loggedIn' | 'apiKey' | 'configured' | 'required' | 'notRequired' | 'providerRequired' | 'unknown'
+export const AGENT_AUTH_STATUS_MAX_AGE_MS = 60_000
 
 export function isAgentKind(x: unknown): x is AgentKind {
   return x === 'codex' || x === 'claude' || x === 'pi'
@@ -139,8 +140,9 @@ export interface ServerMethods extends WorkspaceMethods, ScheduleMethods, Plugin
     result: Record<string, never>
   }
   'agent.authStatus': {
-    params: ServerMethods['codex.open']['params'] & { agent: AgentKind; provider?: string }
-    result: { status: AgentAuthStatus }
+    params: ServerMethods['codex.open']['params'] & { agent: AgentKind; provider?: string; force?: true }
+    /** 复用目标机缓存时附带剩余毫秒数，避免客户端重新计算完整有效期。 */
+    result: { status: AgentAuthStatus; cacheForMs?: number }
   }
   /** 用户在设置里点击后，用目标机 npm 安装官方 Agent CLI；仅本机 IPC（含 SSH 转发）可用。 */
   'agent.install': { params: AgentInstallParams; result: AgentInstallResult }

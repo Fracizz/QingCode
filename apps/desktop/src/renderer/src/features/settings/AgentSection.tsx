@@ -102,7 +102,7 @@ function AgentRow({
         agent: info.id,
         ...(path ? { path } : {}),
       })
-      const auth = result.found ? await queryAgentAuth(targetId, info.id, { path, configDir: configDraft }, provider) : undefined
+      const auth = result.found ? await queryAgentAuth(targetId, info.id, { path, configDir: configDraft }, provider, true) : undefined
       setProbe({ busy: false, result, auth, authKey })
     } catch (err) {
       setProbe({ busy: false, error: translateMessage(friendlyError(err, t('检测失败'))) })

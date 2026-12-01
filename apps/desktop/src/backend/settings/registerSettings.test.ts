@@ -85,7 +85,11 @@ describe('registerSettingsMethods', () => {
     expect(await instance.invoke('settings.get', undefined)).toEqual(second)
     const text = await readFile(join(userData, 'settings.json'), 'utf8')
     expect(JSON.parse(text)).toMatchObject({ general: { density: 'compact', autoArchiveDays: 90, theme: 'light' } })
-    expect(events).toEqual([{ name: 'settings.access', payload: { globalAccessModes: { codex: 'auto', claude: 'default' } } }])
+    expect(events).toEqual([
+      { name: 'settings.access', payload: { globalAccessModes: { codex: 'auto', claude: 'default' } } },
+      { name: 'settings.defaultAgents', payload: {} },
+      { name: 'settings.defaultAgents', payload: {} },
+    ])
   })
 
   it('并发保存字体和字号时合并有效设置，字体可恢复默认', async () => {
@@ -179,5 +183,15 @@ describe('registerSettingsMethods', () => {
     expect((await instance.invoke('settings.get', undefined) as AppSettings).defaultAgents).toEqual({ 'ssh-2': 'codex' })
     expect(JSON.parse(await readFile(join(userData, 'settings.json'), 'utf8')).defaultAgents).toEqual({ 'ssh-2': 'codex' })
     expect(events).toEqual(Array(3).fill('settings.defaultAgents'))
+  })
+
+  it('隐藏模型更新使手机设置失效，重复保存同一配置只通知一次', async () => {
+    const instance = router()
+    const events: string[] = []
+    instance.onEmit((name) => events.push(name))
+    const patch = { general: { hiddenModels: { codex: ['gpt-5'] } } }
+    await instance.invoke('settings.save', patch)
+    await instance.invoke('settings.save', patch)
+    expect(events).toEqual(['settings.defaultAgents'])
   })
 })

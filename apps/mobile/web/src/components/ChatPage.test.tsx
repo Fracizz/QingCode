@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { readChatFont, saveChatFont } from '../chatFont'
 import { useMobilePreferences } from '../mobilePreferences'
+import { skillsKey, useSkills } from '../skills'
 import { type AgentSession, useApp } from '../store'
 import { selectedAccessMode } from '../store/chatState'
 import { ACCESS_PREFS_STORAGE_KEY } from '../accessPrefs'
@@ -30,7 +31,71 @@ function stubDialogs() {
   }
 }
 
-it('手机模型按钮随超快、快速和标准速度显示对应闪电', async () => {
+it('手机技能按配对电脑和当前会话通道隔离，断线旧回包不能恢复缓存', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const initial = useApp.getState()
+  const previousSkills = useSkills.getState()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const targetId = 'local'
+  const cwd = '/project'
+  const connection = { id: 'skills-desktop', fp: 'fp-a', name: '电脑', desktopName: '电脑', host: 'local', port: 38500, createdAt: 0 }
+  const transport = new MobileCodexTransport(targetId, async () => undefined)
+  const firstRpc = new CodexRpc(transport)
+  const replacementRpc = new CodexRpc(transport)
+  const reply = (name: string) => ({ data: [{ skills: [{ name, path: `${cwd}/${name}/SKILL.md` }] }] })
+  const firstRequest = vi.spyOn(firstRpc, 'request').mockResolvedValue(reply('first') as never)
+  let finishObsolete!: (result: never) => void
+  const replacementRequest = vi.spyOn(replacementRpc, 'request')
+    .mockResolvedValueOnce(reply('replacement') as never)
+    .mockReturnValueOnce(new Promise((resolve) => { finishObsolete = resolve }))
+    .mockResolvedValue(reply('reconnected') as never)
+  const session: AgentSession = {
+    key: 'codex:local', agent: 'codex', targetId, rpc: firstRpc, transport, state: emptyState(),
+    opened: true, opening: false, openError: null, lastSeq: null, resumedCodexThreads: new Set(), loadedThreads: new Set(),
+  }
+  const namesFor = (fp: string) => useSkills.getState().lists[skillsKey(connection.id, fp, targetId, 'codex', cwd)]?.items?.map(({ name }) => name)
+  try {
+    await act(() => {
+      useApp.setState({
+        activeId: connection.id, connections: [connection], eventsConnected: true, selectedAgent: 'codex',
+        selectedTargetId: targetId, selectedThreadId: null, selectedProjectId: 'skills-project',
+        projects: [{ id: 'skills-project', targetId, name: '项目', path: cwd, lastOpenedAt: 0 }],
+        sessions: { [session.key]: session }, loadModels: async () => {},
+      })
+      root.render(<ChatPage />)
+    })
+    expect(firstRequest).toHaveBeenCalledExactlyOnceWith('skills/list', { cwds: [cwd] })
+    expect(namesFor('fp-a')).toEqual(['first'])
+
+    const replacement = { ...session, rpc: replacementRpc }
+    await act(() => useApp.setState({ sessions: { [session.key]: replacement } }))
+    expect(namesFor('fp-a')).toEqual(['replacement'])
+
+    await act(() => useApp.setState({ connections: [{ ...connection, fp: 'fp-b' }] }))
+    expect(replacementRequest).toHaveBeenCalledTimes(2)
+    expect(namesFor('fp-b')).toBeUndefined()
+    await act(() => useApp.getState().handleGatewayEvent({ name: 'target.state', payload: { id: targetId, state: 'idle' } }))
+    await act(() => finishObsolete(reply('obsolete') as never))
+    expect(namesFor('fp-b')).toBeUndefined()
+    expect(replacementRequest).toHaveBeenCalledTimes(2)
+
+    await act(() => useApp.setState({ sessions: { [session.key]: replacement } }))
+    expect(namesFor('fp-b')).toEqual(['reconnected'])
+    expect(replacementRequest).toHaveBeenCalledTimes(3)
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useApp.setState(initial, true)
+    useSkills.setState(previousSkills, true)
+    firstRpc.dispose()
+    replacementRpc.dispose()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('手机 /model 复用模型列表，模型按钮随速度档位显示对应闪电', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const restoreDialogs = stubDialogs()
@@ -39,6 +104,7 @@ it('手机模型按钮随超快、快速和标准速度显示对应闪电', asyn
   const root = createRoot(host)
   const transport = new MobileCodexTransport('local', async () => undefined, 'codex')
   const rpc = new CodexRpc(transport)
+  const loadModels = vi.fn().mockResolvedValue(undefined)
   const session: AgentSession = {
     key: 'codex:local', agent: 'codex', targetId: 'local', rpc, transport, state: emptyState(),
     opened: true, opening: false, openError: null, lastSeq: null, resumedCodexThreads: new Set(), loadedThreads: new Set(),
@@ -50,13 +116,23 @@ it('手机模型按钮随超快、快速和标准速度显示对应闪电', asyn
     await act(() => {
       useApp.setState({
         activeId: 'speed-test-desktop', selectedAgent: 'codex', selectedTargetId: 'local', selectedThreadId: 'speed-test',
-        modelPrefs: {}, sessions: { [session.key]: session }, loadModels: vi.fn().mockResolvedValue(undefined),
+        draftText: '', setDraftText: (draftText) => useApp.setState({ draftText }),
+        modelPrefs: {}, sessions: { [session.key]: session }, loadModels,
         models: { [session.key]: { models, loading: false, error: null } },
       })
       root.render(<ChatPage />)
     })
     const trigger = host.querySelector<HTMLButtonElement>('[aria-label="选择模型与推理强度"]')!
-    await act(() => trigger.click())
+    const input = host.querySelector('textarea')!
+    await act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, '/mo')
+      input.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    })
+    const option = host.querySelector<HTMLButtonElement>('[aria-label="对话命令"] button')!
+    expect(option.textContent).toContain('/model')
+    loadModels.mockClear()
+    await act(() => option.click())
+    expect(loadModels).toHaveBeenCalledExactlyOnceWith('local', 'codex')
     const speeds = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="速度"] button')]
     expect(speeds.map((button) => button.textContent)).toEqual(['标准', '快速', '超快'])
     for (const index of [2, 1, 0]) {

@@ -5,23 +5,26 @@ import { callDevice, getGateway, isMockGateway, type Gateway } from '../client'
 import type { DraftImage } from '../composerLogic'
 import { draftFromInfo, isValidPairingCode, normalizeFingerprint, parseAddress, parsePairingLink, parsePort } from '../link'
 import type { ModelPrefs } from '../models'
+import { useSkills } from '../skills'
 import { connectionRepairReason, friendlyError, makeId, parseProjects, serializeConnections, type RepairReason, type SavedChat, type ThreadSummary } from '../state'
-import { EventStreamController } from '../transport'
+import { EventStreamController, reconnectDelay } from '../transport'
 import type { AgentKind, Connection, ConnectionDraft, ConnectionStatus, ProbeResult } from '../types'
 import type { AppState, Page } from '../store'
 import { activeConnection, type SendAddress } from './chatState'
 
 declare global {
   interface Window {
-    __qnResume?: () => void
+    __qnResume?: (awayMs?: number) => void
     /** 原生壳在 Activity 暂停（锁屏、切走）时调用：后台连接开启时 WebView 不暂停，页面可能仍是 visible。 */
     __qnPause?: () => void
+    __qnNetworkAvailable?: () => void
   }
 }
 
 export const STORAGE_CONNECTIONS = 'connections'
 export const STORAGE_ACTIVE = 'active'
 const CONNECTION_WAKE_INTERVAL_MS = 60_000
+const RESUME_RECONNECT_AFTER_MS = 30_000
 
 const DEVICE_NAME = t('QingCode Next 手机')
 const FINGERPRINT_MISMATCH_HINT =
@@ -108,14 +111,13 @@ type DesktopConnectionContext = Pick<StoreApi<AppState>, 'getState' | 'setState'
   resetSessions: () => void
   invalidateViewer: () => void
   invalidateThreadRefresh: () => void
-  reconcileSelectedRunning: () => void
   isArchived: (desktopId: string, targetId: string, thread: Pick<ThreadSummary, 'agent' | 'id'>) => boolean
   targetAgents: (state: AppState, targetId: string) => AgentKind[]
   pauseQueues: (scope: string[], message: string) => void
   discardDesktopQueue: (id: string) => void
   handOffQueues: () => void
   flushDrafts: () => void
-  takeBackQueues: () => Promise<void>
+  takeBackQueues: () => Promise<boolean>
   pendingQueueAddresses: (id: string) => SendAddress[]
   flushQueue: (address: SendAddress) => Promise<void>
   detachQuota: (key: string) => void
@@ -126,7 +128,7 @@ type DesktopConnectionContext = Pick<StoreApi<AppState>, 'getState' | 'setState'
 export function createDesktopConnection({
   getState: get, setState: set, subscribe, navigationEpoch, beginNavigation, noImages, queueStorageWrite, hydrate,
   savedChat, modelPrefs, saveSavedChats, clearSavedChat, clearDesktopAccessPrefs, clearArchivedThreads,
-  removeSavedDesktopState, resetSessions, invalidateViewer, invalidateThreadRefresh, reconcileSelectedRunning,
+  removeSavedDesktopState, resetSessions, invalidateViewer, invalidateThreadRefresh,
   isArchived, targetAgents, pauseQueues, discardDesktopQueue, handOffQueues, flushDrafts, takeBackQueues, pendingQueueAddresses, flushQueue, detachQuota,
   restoreQuotaReadings, removeQuotaReadings,
 }: DesktopConnectionContext) {
@@ -140,6 +142,7 @@ export function createDesktopConnection({
 
   const invalidateEventStream = (): void => {
     eventStreamEpoch += 1
+    useSkills.getState().invalidate()
     for (const session of Object.values(get().sessions)) session.transport.interruptReplay(session.opened)
   }
 
@@ -179,7 +182,7 @@ export function createDesktopConnection({
       try {
         const [result] = await Promise.all([
           getGateway().rpc<unknown>(conn, 'projects.list', { targetId: chat.targetId }),
-          get().loadAgentSettings(),
+          get().loadAgentSettings('reuse'),
         ])
         const projects = parseProjects(result)
         if (!isCurrent()) return
@@ -262,55 +265,83 @@ export function createDesktopConnection({
           syncing = syncing.then(() => callDevice('background.connection', { active })).catch(() => undefined)
         })
       }
-      const resumeQueues = () => {
+      let queueRetry: ReturnType<typeof setTimeout> | undefined
+      const resumeQueues = (attempt = 0) => {
+        clearTimeout(queueRetry)
         const desktopId = get().activeId
-        void takeBackQueues().then(() => {
-          if (!desktopId || get().activeId !== desktopId) return
+        if (!desktopId) return
+        const epoch = desktopEpoch
+        const streamEpoch = eventStreamEpoch
+        const canResume = () => get().activeId === desktopId && epoch === desktopEpoch && streamEpoch === eventStreamEpoch
+          && get().eventsConnected && !reconnectTask && !inBackground()
+        if (!canResume()) return
+        void takeBackQueues().then((complete) => {
+          if (!canResume()) return
+          if (!complete) {
+            clearTimeout(queueRetry)
+            queueRetry = setTimeout(() => {
+              if (canResume()) resumeQueues(attempt + 1)
+            }, reconnectDelay(attempt))
+            return
+          }
           for (const address of pendingQueueAddresses(desktopId)) void flushQueue(address)
         }, () => undefined)
       }
-      // 记录进入后台的时间；离开超过阈值再回来时核对当前会话状态。
       let hiddenAt: number | null = null
-      const RECONCILE_AFTER_MS = 30_000
-      const markHidden = () => { hiddenAt ??= Date.now() }
-      const reconcileAfterIdle = () => {
-        const since = hiddenAt
-        hiddenAt = null
-        if (since !== null && Date.now() - since >= RECONCILE_AFTER_MS) reconcileSelectedRunning()
-      }
+      let networkChanged = false
       const refreshVisibleQuota = () => {
         if (inBackground()) return
         for (const session of Object.values(get().sessions)) {
           if (session.opened && session.agent === 'codex') void get().refreshRateLimits(session.targetId)
         }
       }
-      const onResume = () => {
-        appPaused = false
-        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
-        controller?.wake()
+      const updateForeground = () => {
+        if (inBackground()) {
+          controller?.setForeground(false)
+          if (hiddenAt !== null) return
+          hiddenAt = Date.now()
+          clearTimeout(queueRetry)
+          flushDrafts()
+          if (!reconnectTask) handOffQueues()
+          return
+        }
+        if (hiddenAt === null) return
+        // WebView 可能继续收到心跳，却已经漏掉锁屏期间的会话事件。
+        const force = !!gateway.browser || networkChanged || !get().backgroundConnectionEnabled
+          || Date.now() - hiddenAt >= RESUME_RECONNECT_AFTER_MS
+        hiddenAt = null
+        networkChanged = false
+        controller?.setForeground(true, force)
         resumeQueues()
-        reconcileAfterIdle()
         refreshVisibleQuota()
+      }
+      const onResume = (awayMs = 0) => {
+        appPaused = false
+        // WebView 暂停时可能未及时处理 __qnPause，用 Activity 实测时长补齐。
+        if (awayMs >= RESUME_RECONNECT_AFTER_MS) {
+          const pausedAt = Date.now() - awayMs
+          hiddenAt = Math.min(hiddenAt ?? pausedAt, pausedAt)
+        }
+        updateForeground()
       }
       const onPause = () => {
         appPaused = true
-        markHidden()
-        flushDrafts()
-        handOffQueues()
+        updateForeground()
+      }
+      const onNetworkAvailable = () => {
+        if (inBackground()) networkChanged = true
+        else controller?.wake(true)
       }
       if (typeof window !== 'undefined') {
         window.__qnBack = () => get().goBack()
         window.__qnResume = onResume
         window.__qnPause = onPause
-        window.addEventListener('online', () => {
-          if (document.visibilityState !== 'hidden') controller?.wake(true)
-        })
+        window.__qnNetworkAvailable = onNetworkAvailable
+        if (!window.QnNative) window.addEventListener('online', onNetworkAvailable)
         if (gateway.browser) {
           window.addEventListener('pagehide', onPause)
           window.addEventListener('pageshow', (event) => {
-            if (!event.persisted || document.visibilityState === 'hidden') return
-            controller?.wake(true)
-            onResume()
+            if (event.persisted) onResume()
           })
         }
       }
@@ -342,6 +373,7 @@ export function createDesktopConnection({
           if (conn && pendingRestore) void restoreSavedChat(conn)
         },
         onClose: () => {
+          clearTimeout(queueRetry)
           invalidateEventStream()
           for (const session of Object.values(get().sessions)) detachQuota(session.key)
           set({ eventsConnected: false })
@@ -353,27 +385,12 @@ export function createDesktopConnection({
         },
       })
       if (typeof document !== 'undefined') {
-        const updateForeground = () => {
-          const foreground = document.visibilityState !== 'hidden'
-          controller?.setForeground(foreground)
-          if (!foreground) {
-            markHidden()
-            flushDrafts()
-            handOffQueues()
-            return
-          }
-          appPaused = false
-          if (gateway.browser && hiddenAt !== null) controller?.wake(true)
-          resumeQueues()
-          reconcileAfterIdle()
-          refreshVisibleQuota()
-        }
         document.addEventListener('visibilitychange', updateForeground)
         updateForeground()
       }
       void hydrate(gateway)
       setInterval(() => {
-        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+        if (inBackground()) return
         controller?.wake()
       }, CONNECTION_WAKE_INTERVAL_MS)
       setInterval(refreshVisibleQuota, QUOTA_POLL_CHECK_MS)

@@ -26,7 +26,7 @@ node --experimental-strip-types scripts/package-rg-plugin.mjs \
 
 ## ccusage 逐日报表
 
-在**设置 → 插件 → ccusage 用量报表**选择目标机和 Agent。目标已连接且 daemon 能找到 ccusage 时，打开或刷新显示「来源 ccusage」和读取时间。查询按 Agent 和配置目录合并并缓存 30 秒，工具进程超时 12 秒，安装或移除托管版后重置缓存。优先使用托管版，之后检查目标 PATH。Windows 也可使用 npm 全局安装中的原生程序。本机和 SSH 可使用已配置的 Codex、Claude 目录，纯 TLS 直连仅支持目标默认环境。目标无法读取时，可以由用户自行在目标机运行下列命令之一，复制生成的 JSON 到电脑后导入：
+在**设置 → 用量**选择目标机和 Agent。目标已连接且 daemon 能找到 ccusage 时，打开或刷新显示「来源 ccusage」和读取时间。查询按 Agent 和配置目录合并并缓存 30 秒，工具进程超时 12 秒，安装或移除托管版后重置缓存。优先使用托管版，之后检查目标 PATH。Windows 也可使用 npm 全局安装中的原生程序。本机和 SSH 可使用已配置的 Codex、Claude 目录，纯 TLS 直连仅支持目标默认环境。目标无法读取时，可以由用户自行在目标机运行下列命令之一，复制生成的 JSON 到电脑后导入：
 
 ```text
 ccusage claude daily --json --offline --no-cost > claude-usage.json
@@ -38,4 +38,4 @@ ccusage pi daily --json --offline --no-cost > pi-usage.json
 
 近 7 天按查看设备的日历日筛选报表日期。未包含当天时显示缺失，保留报表原有的零值。报表合计覆盖报表所含日期。Codex 账号统计仍使用官方接口。目标 daemon 只返回日期和 token 汇总。
 
-验收覆盖三个 Agent 的逐日 JSON、已装 ccusage 的优先级、缺失或返回无效数据时降级、目标与 Agent 隔离、手动报表替换与移除、已配对手机只读访问和旧版电脑网关兼容。
+验收覆盖桌面用量入口、三个 Agent 的逐日 JSON、已装 ccusage 的优先级、缺失或返回无效数据时降级、目标与 Agent 隔离、手动报表替换与移除、已配对手机只读访问和旧版电脑网关兼容。

@@ -1285,8 +1285,15 @@ describe('ClaudeBridge 端到端（假 query 工厂）', () => {
       expect(await rpc('list-a', 'thread/list', { cwd })).toHaveProperty('result.data.0.preview', 'profile-a')
       expect(JSON.stringify(await turns('history-a'))).toContain('profile-a')
       await rpc('send-a', 'turn/start', { threadId: sessionId, input: [{ type: 'text', text: 'A' }] })
-      expect(await skills('skills-a')).toHaveProperty('result.data.0.skills.0.name', 'profile-a')
+      const supported = vi.spyOn(h.queries[0]!, 'supportedCommands')
+      const [skillsA, commandsA] = await Promise.all([
+        skills('skills-a'), rpc('commands-a', 'qingcode/commands/list', { threadId: sessionId }),
+      ])
+      expect(skillsA).toHaveProperty('result.data.0.skills.0.name', 'profile-a')
+      expect(commandsA).toHaveProperty('result.commands.0.name', 'profile-a')
+      expect(supported).toHaveBeenCalledTimes(1)
       expect(await skills('skills-a-builtins')).toHaveProperty('result.data.0.skills.length', 1)
+      expect(supported).toHaveBeenCalledTimes(2)
 
       await h.bridge.open({ claudeConfigDir: second })
       expect(await skills('skills-b-before')).toHaveProperty('result.data.0.skills', [])

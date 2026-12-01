@@ -163,7 +163,7 @@ describe('界面元数据与合规文案', () => {
 
   it('分类与设置项一一对应，section 校验只认已知 id', () => {
     expect(SETTINGS_SECTIONS.map((item) => item.id)).toEqual([
-      'general', 'appearance', 'agents', 'connections', 'plugins', 'mobile', 'about',
+      'general', 'appearance', 'agents', 'connections', 'plugins', 'usage', 'mobile', 'about',
     ])
     expect(new Set(SETTING_ITEMS.map((item) => item.id)).size).toBe(SETTING_ITEMS.length)
     expect(SETTING_ITEMS.every((item) => SETTINGS_SECTIONS.some((s) => s.id === item.section))).toBe(true)
@@ -209,11 +209,15 @@ describe('filterSettings', () => {
     expect(filterSettings('language').itemIds).toEqual(['language'])
   })
 
-  it('按关键词分别定位 Agent 插件和离线工具', () => {
+  it('按关键词分别定位 Agent 插件、离线工具和历史用量', () => {
     expect(filterSettings('已安装插件').itemIds).toEqual(['agent-plugins'])
     expect(filterSettings('ripgrep').itemIds).toEqual(['ripgrep'])
-    expect(filterSettings('ccusage').itemIds).toEqual(['ccusage-reports'])
-    expect(filterSettings('插件').itemIds).toEqual(['agent-plugins', 'ripgrep', 'ccusage-reports'])
+    expect(filterSettings('ccusage').sections).toEqual([
+      { id: 'plugins', itemIds: ['ccusage-tool'] },
+      { id: 'usage', itemIds: ['ccusage-reports'] },
+    ])
+    expect(filterSettings('插件').itemIds).toEqual(['agent-plugins', 'ripgrep', 'ccusage-tool'])
+    expect(filterSettings('历史用量').sections).toEqual([{ id: 'usage', itemIds: ['ccusage-reports'] }])
   })
 
   it('无匹配时给出空结果', () => {

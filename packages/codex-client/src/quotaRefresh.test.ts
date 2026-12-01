@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { QUOTA_IDLE_MS, QuotaRefreshPolicy, readQuotaActivity, requestClaudeRateLimits } from './quotaRefresh'
+import { needsClaudeQuotaFollowup, QUOTA_IDLE_MS, QuotaRefreshPolicy, readQuotaActivity, requestClaudeRateLimits } from './quotaRefresh'
 import { pickClaudeSnapshot } from './rateLimits'
 import { CodexRpcError } from './rpc'
 
@@ -95,6 +95,15 @@ describe('自动读取额度', () => {
     expect(policy.begin(key, 'claude', 'automatic', true, now)).toBe(true)
     expect(policy.begin(key, 'claude', 'detail', true, now + 119_999)).toBe(false)
     expect(policy.begin(key, 'claude', 'detail', true, now + 120_000)).toBe(true)
+  })
+
+  it('Claude 在途额度查询按自动缓存、详情和手动读取的优先级复用', () => {
+    expect(needsClaudeQuotaFollowup('detail', 'automatic')).toBe(true)
+    expect(needsClaudeQuotaFollowup('manual', 'detail')).toBe(true)
+    expect(needsClaudeQuotaFollowup('automatic', 'detail')).toBe(false)
+    expect(needsClaudeQuotaFollowup('detail', 'manual')).toBe(false)
+    expect(needsClaudeQuotaFollowup('manual', 'manual')).toBe(false)
+    expect(needsClaudeQuotaFollowup('revalidate', 'manual')).toBe(false)
   })
 
   it.each([

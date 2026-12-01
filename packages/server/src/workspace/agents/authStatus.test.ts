@@ -14,18 +14,33 @@ vi.mock('../../pi/resolve', () => ({ resolvePiExecutable: () => ({ command: 'pi-
 
 beforeEach(() => { execFile.mockReset() })
 
-it('Claude 使用对话配置目录，结果仅包含认证状态', async () => {
+it('Claude 使用对话配置目录，只有同一配置的客户端共享结果，手动刷新可重查', async () => {
   const claudeConfigDir = path.resolve('claude-profile')
+  let loggedIn = true
   execFile.mockImplementation((_file, args, _, done) => {
-    done(null, args[0] === '--version' ? '2.1.331 (Claude Code)' : JSON.stringify({
-      loggedIn: true, authMethod: 'claude.ai', email: 'local@example.test',
+    if (args[0] === '--version') done(null, '2.1.331 (Claude Code)', '')
+    else done(loggedIn ? null : { code: 1 }, JSON.stringify({
+      loggedIn, authMethod: loggedIn ? 'claude.ai' : 'none', email: 'local@example.test',
     }), '')
     return {}
   })
   const probe = createAgentAuthProbe()
-  await expect(probe('claude', { claudeConfigDir }, false)).resolves.toEqual({ status: 'loggedIn' })
+  const desktop = probe('claude', { claudeConfigDir }, false)
+  const mobile = probe('claude', { claudeConfigDir }, false)
+  await expect(Promise.all([desktop, mobile])).resolves.toEqual([{ status: 'loggedIn' }, { status: 'loggedIn' }])
   expect(execFile.mock.calls.map(([, args]) => args)).toEqual([['--version'], ['auth', 'status', '--json']])
   expect(execFile.mock.calls[1]?.[2].env.CLAUDE_CONFIG_DIR).toBe(claudeConfigDir)
+
+  loggedIn = false
+  await expect(probe('claude', { claudeConfigDir }, false)).resolves.toEqual({ status: 'loggedIn', cacheForMs: expect.any(Number) })
+  await expect(probe('claude', { claudeConfigDir }, true)).resolves.toEqual({ status: 'unknown' })
+  expect(execFile).toHaveBeenCalledTimes(2)
+  const anotherDir = path.resolve('other-claude-profile')
+  await expect(probe('claude', { claudeConfigDir: anotherDir }, false)).resolves.toEqual({ status: 'required' })
+  expect(execFile.mock.calls[3]?.[2].env.CLAUDE_CONFIG_DIR).toBe(anotherDir)
+  await expect(probe('claude', { claudeConfigDir, force: true }, false)).resolves.toEqual({ status: 'required' })
+  await expect(probe('claude', { claudeConfigDir }, false)).resolves.toEqual({ status: 'required', cacheForMs: expect.any(Number) })
+  expect(execFile).toHaveBeenCalledTimes(6)
 })
 
 it('pi 只用所选提供方做离线查询并关闭刷新', async () => {

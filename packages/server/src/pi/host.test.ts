@@ -162,6 +162,12 @@ describe('PiHost（v2 JSON-RPC 外观）', () => {
       h.host.handleClientMessage(1, { id: 4, method: 'thread/start', params: { cwd: '/work' } })
       await flush()
       expect(h.broadcasts.some(({ msg }) => msg.method === 'qingcode/models/updated')).toBe(true)
+      for (const id of [5, 6]) {
+        h.host.handleClientMessage(id - 4, { id, method: 'model/list' })
+        await flush()
+        expect(responseFor(h.sent, id)?.result).toMatchObject({ data: [{ model: 'test/model-v2' }, { model: 'extension/model' }] })
+      }
+      expect(h.state.commands.filter((method) => method === 'get_available_models')).toHaveLength(2)
 
       await restarted.host.open({})
       restarted.host.handleClientMessage(1, { id: 3, method: 'model/list' })
@@ -177,6 +183,67 @@ describe('PiHost（v2 JSON-RPC 外观）', () => {
       h.host.shutdown()
       restarted.host.shutdown()
       rmSync(stateDir, { recursive: true, force: true })
+    }
+  })
+
+  it('模型和推理强度发生变化后，下次读取立即使用新配置', async () => {
+    const h = harness()
+    const first = { provider: 'test', id: 'first', reasoning: true }
+    const second = { provider: 'test', id: 'second', reasoning: true }
+    let model = first
+    let thinkingLevel = 'high'
+    h.state.handleCommand = (method, params) => {
+      if (method === 'get_available_models') return { success: true, data: { models: [first, second] } }
+      if (method === 'get_state') return { success: true, data: { sessionId: 'fake-session', model, thinkingLevel } }
+      if (method === 'get_available_thinking_levels') return { success: true, data: { levels: ['off', 'low', 'high'] } }
+      if (method === 'set_model') model = second
+      if (method === 'set_thinking_level') thinkingLevel = String(params.level)
+    }
+    try {
+      await h.host.open({})
+      h.host.handleClientMessage(1, { id: 1, method: 'thread/start', params: { cwd: '/work' } })
+      await flush()
+      expect(h.state.commands.filter((method) => method === 'get_available_models')).toHaveLength(1)
+      h.host.handleClientMessage(1, { id: 2, method: 'turn/start', params: {
+        threadId: 'fake-session', model: 'test/second', effort: 'low', input: [{ type: 'text', text: '继续', text_elements: [] }],
+      } })
+      await flush()
+      expect(responseFor(h.sent, 2)?.result).toMatchObject({ turn: { status: 'inProgress' } })
+      h.host.handleClientMessage(2, { id: 3, method: 'model/list' })
+      await flush()
+      expect(responseFor(h.sent, 3)?.result).toMatchObject({ data: [
+        { model: 'test/first', isDefault: false },
+        { model: 'test/second', isDefault: true, defaultReasoningEffort: 'low' },
+      ] })
+      expect(h.state.commands.filter((method) => method === 'get_available_models')).toHaveLength(2)
+
+      h.rpc().emit({ type: 'agent_settled', aborted: false })
+      h.host.handleClientMessage(1, { id: 4, method: 'turn/start', params: {
+        threadId: 'fake-session', input: [{ type: 'text', text: '/switch-model', text_elements: [] }],
+      } })
+      await flush()
+      h.host.handleClientMessage(2, { id: 5, method: 'model/list' })
+      await flush()
+      expect(responseFor(h.sent, 5)?.result).toEqual(responseFor(h.sent, 3)?.result)
+      model = first
+      h.rpc().emit({ type: 'agent_settled', aborted: false })
+      h.host.handleClientMessage(2, { id: 6, method: 'model/list' })
+      await flush()
+      expect(responseFor(h.sent, 6)?.result).toMatchObject({ data: [
+        { model: 'test/first', isDefault: true }, { model: 'test/second', isDefault: false },
+      ] })
+
+      thinkingLevel = 'high'
+      h.rpc().emit({ type: 'thinking_level_changed', level: 'high' })
+      h.host.handleClientMessage(2, { id: 7, method: 'model/list' })
+      await flush()
+      expect(responseFor(h.sent, 7)?.result).toMatchObject({ data: [
+        { model: 'test/first', isDefault: true, defaultReasoningEffort: 'high' },
+        { model: 'test/second', isDefault: false },
+      ] })
+      expect(h.state.commands.filter((method) => method === 'get_available_models')).toHaveLength(5)
+    } finally {
+      h.host.shutdown()
     }
   })
 
@@ -1178,7 +1245,7 @@ describe('PiHost qingcode/commands/list', () => {
     h.host.shutdown()
   })
 
-  it('经 get_commands 返回当前会话的命令', async () => {
+  it('同一进程的命令和技能合并在途 get_commands，后续读取发起新查询', async () => {
     const h = await running()
     await h.load()
     h.state.handleCommand = (type) => type === 'get_commands' ? { success: true, data: { commands: [
@@ -1188,15 +1255,22 @@ describe('PiHost qingcode/commands/list', () => {
       { description: '缺名称' },
     ] } } : undefined
     h.request(1, 'qingcode/commands/list')
+    h.request(2, 'skills/list', { cwds: ['/work'] })
     await flush()
     expect(responseFor(h.sent, 1)?.result).toEqual({ commands: [
       { name: 'skill:review', description: '审查' },
       { name: 'fix', description: '' },
       { name: 'deploy', description: '发布' },
     ] })
-    h.host.handleClientMessage(1, { id: 2, method: 'qingcode/commands/list', params: {} })
+    expect(responseFor(h.sent, 2)?.result).toMatchObject({ data: [{ cwd: '/work', skills: [{ name: 'skill:review' }] }] })
+    expect(h.state.commands.filter((command) => command === 'get_commands')).toHaveLength(1)
+
+    h.request(3, 'qingcode/commands/list')
+    h.host.handleClientMessage(1, { id: 4, method: 'qingcode/commands/list', params: {} })
     await flush()
-    expect(responseFor(h.sent, 2)?.error).toMatchObject({ code: -32602 })
+    expect(responseFor(h.sent, 3)?.result).toEqual(responseFor(h.sent, 1)?.result)
+    expect(responseFor(h.sent, 4)?.error).toMatchObject({ code: -32602 })
+    expect(h.state.commands.filter((command) => command === 'get_commands')).toHaveLength(2)
     h.host.shutdown()
   })
 })

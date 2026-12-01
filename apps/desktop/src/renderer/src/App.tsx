@@ -4,6 +4,7 @@ import { LOCAL_TARGET, type DirectTarget, type Project, type SshTarget } from '.
 import { ChatPanel } from './components/ChatPanel'
 import { CredentialDialog } from './components/CredentialDialog'
 import { DirectoryPicker } from './components/DirectoryPicker'
+import { ForceUpdateDialog } from './components/ForceUpdateDialog'
 import { HostKeyDialog } from './components/HostKeyDialog'
 import { LegacyDialog } from './components/LegacyImport'
 import { Notice } from './components/Notice'
@@ -398,6 +399,7 @@ export default function App() {
         </Suspense>
       )}
 
+      <ForceUpdateDialog />
       {projectDraft && (
         <CreateProjectDialog
           target={projectTarget}

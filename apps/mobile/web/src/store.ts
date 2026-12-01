@@ -1,7 +1,7 @@
 // 手机端全局状态：连接、目标、项目、会话（按目标 + Agent）、对话、模型、文件查看、额度与事件流。IO 全部经 Gateway 注入。
 import {
   agentPresetModelAvailable,
-  readAgentAuthStatus,
+  createAgentAuthCache,
   type AgentAuthStatus,
   type AgentPreset,
   mergeTargetListStates,
@@ -128,6 +128,7 @@ import {
   MobileCodexTransport,
 } from './transport'
 import { QUEUE_STORAGE_KEY, restoreQueues, type QueuedSend } from './queuedSends'
+import { useSkills } from './skills'
 import { deliverTerminalEvent } from './terminalEvents'
 import type {
   AgentKind,
@@ -169,6 +170,7 @@ const STORAGE_SAVED_CHATS = 'savedChats'
 const STORAGE_ARCHIVED_THREADS = 'archivedThreads'
 // pi 等 Agent 在会话进程启动前返回空模型列表，空列表隔一段时间允许重取。
 const EMPTY_MODELS_RETRY_MS = 15_000
+const AGENT_SETTINGS_MAX_AGE_MS = 60_000
 export type Page = 'connections' | 'form' | 'workspace' | 'targets' | 'projects' | 'threads' | 'chat'
 
 export type CredentialPrompt = { targetId: string; name: string }
@@ -281,7 +283,7 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
   missingThread: MissingThread | null
 
   loadTargets: () => Promise<void>
-  loadAgentSettings: () => Promise<void>
+  loadAgentSettings: (reason?: 'reuse' | 'refresh' | 'invalidate') => Promise<void>
   checkAgentAuth: (targetId: string, agent: AgentKind, provider?: string) => Promise<AgentAuthStatus>
   requestConnect: (id: string) => void
   submitCredentials: (password: string, remember: boolean) => Promise<void>
@@ -297,7 +299,7 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
   chooseDirectory: () => Promise<void>
   /** skipFailed：后台刷新（如 turn 完成后）不重试已确认打不开的 Agent，避免反复拉起。 */
   refreshThreads: (options?: { skipFailed?: boolean }) => Promise<void>
-  discoverWorkspaceSessions: (projects: readonly Project[]) => Promise<DiscoveredThread[]>
+  discoverWorkspaceSessions: (projects: readonly Project[], refreshSettings?: boolean) => Promise<DiscoveredThread[]>
   newThread: (agent?: AgentKind, workspace?: WorkspaceProject, preset?: AgentPreset) => Promise<boolean>
   openThread: (id: string, agent?: AgentKind, workspace?: WorkspaceProject, options?: { restoring?: boolean; targetId?: string }) => Promise<boolean>
   loadEarlierHistory: (beforeApply: () => void) => Promise<void>
@@ -388,8 +390,11 @@ export function onServerEvt(listener: ServerEvtListener): () => void {
 export type ComposerDraft = ChatDraft & { images?: readonly DraftImage[] }
 
 export const useApp = create<AppState>((set, get, api) => {
-  let agentSettingsRequest = 0
+  let agentSettingsRead: { scope: string; expiresAt: number; pending?: Promise<void> } | undefined
+  let agentAuthSettingsRevision = 0
+  const readAgentAuth = createAgentAuthCache()
   let threadRefresh: { scope: string; agents: AgentKind[]; promise: Promise<void>; controller: AbortController } | undefined
+  const workspaceDiscoveries = new Map<string, Promise<ThreadSummary[]>>()
   let navigationEpoch = 0
   const beginNavigation = (openingThread: SendAddress | null = null): number => {
     flushDrafts()
@@ -709,9 +714,10 @@ export const useApp = create<AppState>((set, get, api) => {
   }
 
   const listVisibleThreads = async (desktopId: string, session: AgentSession, cwd?: string | string[], limit?: number,
-    options?: Parameters<typeof listThreads>[3]) => {
+    options?: NonNullable<Parameters<typeof listThreads>[3]> & { isCurrent?: () => boolean }) => {
     const before = get().archivedThreads
     const threads = toThreadSummaries(await listThreads(session.rpc, cwd, limit, options), session.agent)
+    if (options?.isCurrent && !options.isCurrent()) return []
     if (session.agent === 'codex' && get().activeId === desktopId && get().sessions[session.key]?.transport === session.transport) {
       // 归档之后发出的查询可以确认用户已在电脑上恢复会话。
       const restored = threads.map((thread) => archivedThreadKey(desktopId, session.targetId, thread))
@@ -850,6 +856,7 @@ export const useApp = create<AppState>((set, get, api) => {
   const resetSessions = (): void => {
     freshThreads.clear()
     localThreads.clear()
+    useSkills.getState().invalidate()
     const activeId = get().activeId
     // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
     if (activeId) sendQueue.pauseQueues([activeId], '电脑连接已切换，队列已暂停', true)
@@ -916,7 +923,9 @@ export const useApp = create<AppState>((set, get, api) => {
           return await getGateway().rpc(current, 'codex.send', { targetId, agent, msg })
         } catch (err) {
           desktopConnection.markRepairError(current, epoch, err)
-          if (epoch === desktopConnection.desktopEpoch && ['access_mode_changed', 'access_settings_unavailable'].includes(errorCode(err))) void get().loadAgentSettings()
+          if (epoch === desktopConnection.desktopEpoch && ['access_mode_changed', 'access_settings_unavailable'].includes(errorCode(err))) {
+            void get().loadAgentSettings('invalidate')
+          }
           throw err
         }
       },
@@ -1252,7 +1261,6 @@ export const useApp = create<AppState>((set, get, api) => {
       threadRefresh?.controller.abort()
       threadRefresh = undefined
     },
-    reconcileSelectedRunning: agentSessions.reconcileSelectedRunning,
     isArchived,
     targetAgents,
     pauseQueues: sendQueue.pauseQueues,
@@ -1354,31 +1362,54 @@ export const useApp = create<AppState>((set, get, api) => {
       }
     },
 
-    loadAgentSettings: async () => {
+    loadAgentSettings: (reason = 'refresh') => {
       const conn = activeConnection(get())
-      if (!conn) return
+      if (!conn) return Promise.resolve()
       const epoch = desktopConnection.desktopEpoch
-      const request = ++agentSettingsRequest
-      try {
-        const result = await getGateway().rpc<unknown>(conn, 'mobile.agents', {})
-        if (epoch === desktopConnection.desktopEpoch && request === agentSettingsRequest) {
+      const streamEpoch = desktopConnection.eventStreamEpoch
+      const scope = JSON.stringify([conn.id, epoch, streamEpoch])
+      if (reason !== 'invalidate' && agentSettingsRead?.scope === scope) {
+        if (agentSettingsRead.pending) return agentSettingsRead.pending
+        if (reason === 'reuse' && agentSettingsRead.expiresAt > Date.now()) return Promise.resolve()
+      }
+      // 设置变更通知可能晚于旧请求发出，此时必须重查并丢弃旧结果。
+      const read: NonNullable<typeof agentSettingsRead> = { scope, expiresAt: 0 }
+      agentSettingsRead = read
+      const isCurrent = () => agentSettingsRead === read && epoch === desktopConnection.desktopEpoch &&
+        streamEpoch === desktopConnection.eventStreamEpoch && get().activeId === conn.id
+      read.pending = (async () => {
+        try {
+          const result = await getGateway().rpc<unknown>(conn, 'mobile.agents', {})
+          if (!isCurrent()) return
           const agentSettings = parseMobileAgents(result)
-          if (agentSettings) set({ agentSettings, legacyAgentSettings: agentSettings.globalAccessModes === undefined })
-        }
-      } catch (err) {
-        // 旧桌面版本没有 mobile.agents：只用 Codex。
-        if (epoch === desktopConnection.desktopEpoch && request === agentSettingsRequest) {
+          if (agentSettings) {
+            read.expiresAt = Date.now() + AGENT_SETTINGS_MAX_AGE_MS
+            set({ agentSettings, legacyAgentSettings: agentSettings.globalAccessModes === undefined })
+          }
+        } catch (err) {
+          if (!isCurrent()) return
+          // 旧桌面版本没有 mobile.agents：短期内复用 Codex 降级结果。
           if (['forbidden', 'unknown_method', 'method_not_found', '-32601'].includes(errorCode(err))) {
+            read.expiresAt = Date.now() + AGENT_SETTINGS_MAX_AGE_MS
             set({ agentSettings: null, legacyAgentSettings: true })
           }
           desktopConnection.markRepairError(conn, epoch, err)
         }
-      }
+      })().finally(() => {
+        read.pending = undefined
+        // 旧读取的调用方也等到同一连接上更新的设置就绪。
+        if (agentSettingsRead !== read && agentSettingsRead?.scope === scope) return agentSettingsRead.pending
+      })
+      return read.pending
     },
 
-    checkAgentAuth: (targetId, agent, provider) => readAgentAuthStatus(() => serverReq(targetId, {
-      method: 'agent.authStatus', params: { agent, ...(provider ? { provider } : {}) },
-    })),
+    checkAgentAuth: (targetId, agent, provider) => {
+      const key = JSON.stringify([get().activeId, desktopConnection.desktopEpoch, agentAuthSettingsRevision,
+        targetId, targetLinkEpochs.get(targetId), agent, provider])
+      return readAgentAuth(key, () => serverReq(targetId, {
+        method: 'agent.authStatus', params: { agent, ...(provider ? { provider } : {}) },
+      }))
+    },
 
     requestConnect: (id) => {
       const target = get().targets.find((item) => item.id === id)
@@ -1487,8 +1518,7 @@ export const useApp = create<AppState>((set, get, api) => {
       })
       showDraft()
       saveActiveChat()
-      // 启用状态可能在电脑上刚改过，每次进入目标都重新取一次（失败不阻断）。
-      void get().loadAgentSettings()
+      void get().loadAgentSettings('reuse')
       try {
         const result = await getGateway().rpc<unknown>(conn, 'projects.list', { targetId: id })
         if (!isCurrent()) return
@@ -1522,7 +1552,7 @@ export const useApp = create<AppState>((set, get, api) => {
       })
       showDraft()
       saveActiveChat()
-      if (changedTarget) void get().loadAgentSettings()
+      if (changedTarget) void get().loadAgentSettings('reuse')
       await Promise.all([get().refreshThreads(), recordProjectVisit(conn, project)])
     },
 
@@ -1717,32 +1747,61 @@ export const useApp = create<AppState>((set, get, api) => {
       return promise
     },
 
-    discoverWorkspaceSessions: async (projects) => {
+    discoverWorkspaceSessions: async (projects, refreshSettings = false) => {
       const conn = activeConnection(get())
       if (!conn || get().page !== 'workspace' || !get().eventsConnected || !projects.length) return []
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return []
       const epoch = desktopConnection.desktopEpoch
+      const streamEpoch = desktopConnection.eventStreamEpoch
+      const navigation = navigationEpoch
+      const isCurrent = () => {
+        const state = get()
+        return epoch === desktopConnection.desktopEpoch && streamEpoch === desktopConnection.eventStreamEpoch && navigation === navigationEpoch
+          && state.page === 'workspace' && state.eventsConnected && activeConnection(state) === conn
+      }
       const candidates = new Map<string, Map<string, Project>>()
       for (const project of projects) {
         const paths = candidates.get(project.targetId) ?? new Map<string, Project>()
         paths.set(projectPathKey(project.path), project)
         candidates.set(project.targetId, paths)
       }
-      await get().loadAgentSettings()
-      if (epoch !== desktopConnection.desktopEpoch || get().page !== 'workspace') return []
-      const discovery = await Promise.allSettled([...candidates].flatMap(([targetId, paths]) =>
-        targetAgents(get(), targetId).map(async (agent): Promise<DiscoveredThread[]> => {
-          const session = await agentSessions.attachExisting(conn, targetId, agent, epoch)
-          if (!session || get().page !== 'workspace') return []
-          const threads = await listVisibleThreads(conn.id, session, [...paths.values()].map((project) => project.path), 100)
-          return threads.flatMap((thread) => {
-            const project = paths.get(projectPathKey(thread.cwd))
-            return project ? [{ ...thread, targetId, projectId: project.id }] : []
-          })
-        }),
-      ))
-      if (epoch !== desktopConnection.desktopEpoch) return []
-      return discovery.flatMap((item) => item.status === 'fulfilled' ? item.value : [])
+      await get().loadAgentSettings(refreshSettings ? 'refresh' : 'reuse')
+      if (!isCurrent()) return []
+      const discovery = await Promise.allSettled([...candidates].flatMap(([targetId, paths]) => {
+        const linkEpoch = targetLinkEpochs.get(targetId)
+        const pathKeys = [...paths.keys()].sort()
+        const cwds = [...paths.values()].map((project) => project.path)
+        return targetAgents(get(), targetId).map(async (agent) => {
+          const key = sessionKey(targetId, agent)
+          const restartEpoch = get().sessions[key]?.restartEpoch
+          const isTargetCurrent = () => isCurrent() && linkEpoch === targetLinkEpochs.get(targetId)
+            && restartEpoch === get().sessions[key]?.restartEpoch && targetAgents(get(), targetId).includes(agent)
+          const scope = JSON.stringify([conn.id, epoch, streamEpoch, navigation, targetId, linkEpoch, agent, restartEpoch, pathKeys])
+          let pending = workspaceDiscoveries.get(scope)
+          if (!pending) {
+            // 项目列表返回后仍可触发刷新，同范围的会话查找共用已发出的请求。
+            pending = (async () => {
+              const session = await agentSessions.attachExisting(conn, targetId, agent, epoch)
+              if (!session || !isTargetCurrent()) return []
+              return listVisibleThreads(conn.id, session, cwds, 100, {
+                isCurrent: () => isTargetCurrent() && get().sessions[key]?.transport === session.transport && get().sessions[key]?.opened === true,
+              })
+            })().finally(() => workspaceDiscoveries.delete(scope))
+            workspaceDiscoveries.set(scope, pending)
+          }
+          const threads = await pending
+          // 其他 Agent 仍可能在查询，整批返回前再确认这部分结果的连接还有效。
+          return (): DiscoveredThread[] => {
+            if (!isTargetCurrent() || !get().sessions[key]?.opened) return []
+            return threads.flatMap((thread) => {
+              const project = paths.get(projectPathKey(thread.cwd))
+              return project ? [{ ...thread, targetId, projectId: project.id }] : []
+            })
+          }
+        })
+      }))
+      if (!isCurrent()) return []
+      return discovery.flatMap((item) => item.status === 'fulfilled' ? item.value() : [])
     },
 
     newThread: async (agent, workspace, preset) => {
@@ -2268,9 +2327,12 @@ export const useApp = create<AppState>((set, get, api) => {
     handleGatewayEvent: (event) => {
       if (isHeartbeat(event)) return
       switch (event.name) {
-        case 'settings.access':
         case 'settings.defaultAgents':
-          void get().loadAgentSettings()
+          agentAuthSettingsRevision += 1
+          void get().loadAgentSettings('invalidate')
+          return
+        case 'settings.access':
+          void get().loadAgentSettings('invalidate')
           return
         case 'mobile.queue':
           sendQueue.applyRelayUpdate(event.payload)
@@ -2290,6 +2352,7 @@ export const useApp = create<AppState>((set, get, api) => {
             targetLinkEpochs.set(id, (targetLinkEpochs.get(id) ?? 0) + 1)
             for (const session of Object.values(get().sessions)) {
               if (session.targetId !== id) continue
+              useSkills.getState().invalidate(session.rpc)
               quota.policy.detach(session.key)
               session.loadedThreads.clear()
               session.resumedCodexThreads.clear()
@@ -2364,6 +2427,7 @@ export const useApp = create<AppState>((set, get, api) => {
             quota.clearClaude(targetId)
             for (const session of Object.values(get().sessions)) {
               if (session.targetId === targetId) {
+                useSkills.getState().invalidate(session.rpc)
                 patchSession(session.key, (value) => ({ ...value, accessSupported: undefined }), session)
               }
             }
@@ -2379,6 +2443,7 @@ export const useApp = create<AppState>((set, get, api) => {
             }
             for (const session of Object.values(get().sessions)) {
               if (session.targetId !== targetId || (agent !== null && session.agent !== agent)) continue
+              useSkills.getState().invalidate(session.rpc)
               session.loadedThreads.clear()
               session.resumedCodexThreads.clear()
               clearPendingApprovals(session)

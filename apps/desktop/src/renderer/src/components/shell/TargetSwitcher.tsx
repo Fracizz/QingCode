@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import { create } from 'zustand'
 import {
   Check,
   ChevronDown,
@@ -21,15 +20,16 @@ import {
 } from 'lucide-react'
 import { t, translateMessage } from '@qn/codex-client'
 import type { DirectTarget, SshTarget, Target } from '../../../../shared/backendApi'
-import { isTargetActive, matchTarget, targetDotClass, targetStateLabel } from '../../lib/targetStatus'
+import { canShowServerUpdate, isTargetActive, matchTarget, targetDotClass, targetStateLabel } from '../../lib/targetStatus'
 import { useProjects } from '../../store/projects'
 import { sidebarTargets, useTargets } from '../../store/targets'
 import { useUi } from '../../store/ui'
+import { openForceUpdate } from '../ForceUpdateDialog'
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PopoverContent, PopoverRoot, PopoverTrigger } from '../primitives'
 import { SearchField } from '../SearchField'
 import { StatusDot } from '../StatusDot'
 import { targetDisplayName } from '../targetName'
-import { EmptyState, ErrorNote, IconButton, Modal } from '../ui'
+import { EmptyState, ErrorNote, IconButton } from '../ui'
 
 export type TargetActions = {
   onAdd: () => void
@@ -60,48 +60,7 @@ export function targetSubtitle(target: Target): string {
   return t('这台电脑')
 }
 
-// 确认框不能挂在菜单里：选择面板点菜单项会先关闭面板，菜单随之卸载。
-const useForceUpdate = create<{ target: Target | null }>(() => ({ target: null }))
-
-/** 强制更新 Server 的确认框，侧栏里渲染一次。 */
-export function ForceUpdateDialog() {
-  const target = useForceUpdate((s) => s.target)
-  const forceUpdate = useTargets((s) => s.forceUpdate)
-  const status = useTargets((s) => target ? s.states[target.id] : undefined)
-  if (!target) return null
-  const close = () => useForceUpdate.setState({ target: null })
-  const upToDate = status?.serverUpToDate === true
-  const canUpdate = !upToDate && (status?.state === 'ready' || status?.state === 'error')
-  return (
-    <Modal
-      title={t('强制更新 Server？')}
-      description={upToDate ? t('已是当前版本') : t('如果「{name}」仍在运行旧版 Server，更新会重启 Server、中断正在进行的任务并关闭该目标的终端。', { name: targetDisplayName(target) })}
-      onClose={close}
-      width="max-w-md"
-      bodyClassName="hidden"
-      footer={(
-        <div className="flex justify-end gap-2">
-          <button type="button" className="qn-button-subtle" onClick={close}>{t('取消')}</button>
-          <button
-            type="button"
-            className="qn-button bg-qn-danger hover:bg-qn-danger"
-            disabled={!canUpdate}
-            onClick={() => {
-              close()
-              void forceUpdate(target.id)
-            }}
-          >
-            {t('强制更新')}
-          </button>
-        </div>
-      )}
-    >
-      {null}
-    </Modal>
-  )
-}
-
-/** 收起会话（仅侧栏） / 强制更新 / 编辑 / 忘记密码 / 从侧栏移除 / 删除：侧栏分组头与选择面板共用。 */
+/** 侧栏分组头与选择面板共用连接操作；侧栏另外提供会话和 Server 管理。 */
 function TargetMenu({
   target,
   actions,
@@ -118,10 +77,10 @@ function TargetMenu({
   const status = useTargets((s) => s.states[target.id])
   const state = status?.state ?? 'idle'
   const active = isTargetActive(state)
-  const showUpdate = target.kind !== 'direct' && (state === 'ready' || state === 'error')
+  const showUpdate = inSidebar && canShowServerUpdate(target, status)
   const upToDate = status?.serverUpToDate === true
   const moreLabel = t('更多操作')
-  if (target.kind === 'local' && !showUpdate && !inSidebar) return null
+  if (target.kind === 'local' && !inSidebar) return null
   return (
     <Menu onOpenChange={onOpenChange}>
       <MenuTrigger asChild>
@@ -146,8 +105,8 @@ function TargetMenu({
         {inSidebar && (showUpdate || target.kind !== 'local') && <MenuSeparator />}
         {showUpdate && (
           <MenuItem danger={!upToDate} disabled={upToDate} hint={upToDate ? t('已是当前版本') : undefined}
-            icon={<Download size={14} />} onSelect={() => useForceUpdate.setState({ target })}>
-            {`${t('强制更新')} Server`}
+            icon={<Download size={14} />} onSelect={() => openForceUpdate(target)}>
+            {t('强制更新 Server')}
           </MenuItem>
         )}
         {showUpdate && target.kind !== 'local' && <MenuSeparator />}

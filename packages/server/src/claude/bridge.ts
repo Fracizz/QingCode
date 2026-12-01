@@ -231,6 +231,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
   private readonly contextWindows: ContextWindowStore
   private readonly modelCache: ModelCache
   private readonly skills = new SkillsCatalog()
+  private readonly pendingCommandLists = new WeakMap<QueryLike, Promise<unknown[]>>()
   private readonly usageProbe: boolean
   private configuredPath: string | undefined
 
@@ -662,6 +663,15 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     return null
   }
 
+  private async readCommands(query: QueryLike | null | undefined): Promise<unknown[]> {
+    if (!query?.supportedCommands) return []
+    const pending = this.pendingCommandLists.get(query)
+    if (pending) return pending
+    const result = query.supportedCommands().finally(() => { this.pendingCommandLists.delete(query) })
+    this.pendingCommandLists.set(query, result)
+    return result
+  }
+
   private async listSkills(scope: ClaudeScope, cwds: string[], force: boolean): Promise<Json> {
     if (!scope.directory) return this.skills.list(cwds, force)
     // 自定义配置的技能通过用户已打开的 query 枚举，避免直接读配置目录或后台启动会话。
@@ -669,7 +679,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       const query = [...scope.sessions.values()].find((session) =>
         session.meta.cwd === cwd && !session.meta.ephemeral && session.query?.supportedCommands)?.query
       try {
-        const commands = await query?.supportedCommands?.() ?? []
+        const commands = await this.readCommands(query)
         return { cwd, skills: commands.flatMap(commandMetadata), errors: [] }
       } catch (err) {
         this.hub.log(`claude 技能列表读取失败: ${redact(describe(err))}`) // i18n-ignore: 仅进日志
@@ -682,7 +692,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
   /** 只读用户已开启的会话进程，没有则为空，不为列命令启动会话（R9）。 */
   private async listCommands(query: QueryLike | null): Promise<Json> {
     try {
-      return { commands: slashCommandList(await query?.supportedCommands?.() ?? []) }
+      return { commands: slashCommandList(await this.readCommands(query)) }
     } catch (err) {
       this.hub.log(`claude 命令列表读取失败: ${redact(describe(err))}`) // i18n-ignore: 仅进日志
       return { commands: [] }

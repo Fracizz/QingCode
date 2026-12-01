@@ -153,6 +153,52 @@ describe('模拟网关全链路', () => {
     }
   })
 
+  it('复用在途与未过期的 Agent 设置，设置更新事件淘汰旧请求', async () => {
+    const gateway = createGateway()
+    const before = useApp.getState()
+    const conn = {
+      id: 'agent-settings-cache', name: '电脑', host: '192.168.1.2', port: 38500,
+      fp: MOCK_FP, token: 'mock-token', desktopName: '电脑', createdAt: 0,
+    }
+    const responses: ((value: unknown) => void)[] = []
+    const rpc = vi.spyOn(gateway, 'rpc').mockImplementation(() => new Promise<unknown>((resolve) => {
+      responses.push(resolve)
+    }) as never)
+    setGateway(gateway)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    useApp.setState({ connections: [conn], activeId: conn.id, agentSettings: null })
+    try {
+      const initial = before.loadAgentSettings('reuse')
+      expect(before.loadAgentSettings('reuse')).toBe(initial)
+      responses[0]!({ defaultAgent: 'codex' })
+      await initial
+      await before.loadAgentSettings('reuse')
+      expect(rpc).toHaveBeenCalledExactlyOnceWith(conn, 'mobile.agents', {})
+
+      vi.setSystemTime(Date.now() + 60_000)
+      const stale = before.loadAgentSettings('reuse')
+      before.handleGatewayEvent({ name: 'settings.defaultAgents', payload: {} })
+      expect(rpc).toHaveBeenCalledTimes(3)
+      const updated = before.loadAgentSettings('reuse')
+      responses[2]!({ defaultAgent: 'claude' })
+      await updated
+      responses[1]!({ defaultAgent: 'codex' })
+      await stale
+      expect(useApp.getState().agentSettings?.defaultAgent).toBe('claude')
+
+      const manual = before.loadAgentSettings()
+      expect(rpc).toHaveBeenCalledTimes(4)
+      responses[3]!({ defaultAgent: 'pi' })
+      await manual
+      expect(useApp.getState().agentSettings?.defaultAgent).toBe('pi')
+    } finally {
+      vi.useRealTimers()
+      rpc.mockRestore()
+      useApp.setState(before)
+      setGateway(null)
+    }
+  })
+
   it('合并同一电脑的并发探测，并清除失效的延迟', async () => {
     const gateway = createGateway()
     setGateway(gateway)
@@ -298,13 +344,17 @@ describe('模拟网关全链路', () => {
     )
     controller.start()
     await wait(30)
+    const sendDiscovery = gateway.rpc.bind(gateway)
     const discovery = vi.spyOn(gateway, 'rpc')
-    const workspaceThreads = await state().discoverWorkspaceSessions([
-      { id: 'p-local', targetId: 'local', name: 'qin', path: 'D:\\code\\qingcode-next', lastOpenedAt: 0 },
+    const discoveryProject = { id: 'p-local', targetId: 'local', name: 'qin', path: 'D:\\code\\qingcode-next', lastOpenedAt: 0 }
+    const [workspaceThreads, overlapping] = await Promise.all([
+      state().discoverWorkspaceSessions([discoveryProject]),
+      state().discoverWorkspaceSessions([{ ...discoveryProject, path: 'd:/code/qingcode-next' }]),
     ])
     expect(workspaceThreads.map((thread) => [thread.projectId, thread.agent]).sort()).toEqual([
       ['p-local', 'claude'], ['p-local', 'codex'],
     ])
+    expect(overlapping).toEqual(workspaceThreads)
     const historyRequests = discovery.mock.calls.filter(([, method]) => method === 'codex.send')
     for (const agent of ['claude', 'codex']) {
       expect(historyRequests).toContainEqual([
@@ -313,14 +363,36 @@ describe('模拟网关全链路', () => {
         }) }),
       ])
     }
+    expect(historyRequests.filter(([, , params]) => (params as { msg?: { method?: string } })?.msg?.method === 'thread/list')).toHaveLength(2)
     const discoveryRequests = discovery.mock.calls.flatMap(([, method, params]) => method === 'server.req' ? [params] : [])
     expect(discoveryRequests).toContainEqual({
       targetId: 'local', method: 'codex.status', params: { agent: 'pi' },
     })
+    expect(discoveryRequests.filter((params) => (params as { method?: string }).method === 'codex.status')).toHaveLength(3)
     expect(discoveryRequests).not.toContainEqual(expect.objectContaining({ method: 'codex.open' }))
     expect(discoveryRequests).not.toContainEqual(expect.objectContaining({
       method: 'codex.attach', params: expect.objectContaining({ agent: 'pi' }),
     }))
+
+    let releaseDiscovery!: () => void
+    const discoveryGate = new Promise<void>((resolve) => { releaseDiscovery = resolve })
+    let pendingLists = 0
+    discovery.mockImplementation(async (...args) => {
+      const [, method, params] = args
+      if (method === 'codex.send' && (params as { msg?: { method?: string } })?.msg?.method === 'thread/list') {
+        pendingLists += 1
+        await discoveryGate
+      }
+      return sendDiscovery(...args)
+    })
+    const staleDiscovery = state().discoverWorkspaceSessions([discoveryProject])
+    try {
+      await vi.waitFor(() => expect(pendingLists).toBe(2))
+      state().cancelPendingNavigation()
+    } finally {
+      releaseDiscovery()
+    }
+    await expect(staleDiscovery).resolves.toEqual([])
     discovery.mockRestore()
 
     state().requestConnect('ssh-93')
@@ -548,11 +620,13 @@ describe('模拟网关全链路', () => {
     const delayedQuota = new Promise((resolve) => { releaseQuota = resolve })
     const quotaRequest = vi.spyOn(state().sessions['claude:local']!.rpc, 'request')
       .mockImplementationOnce(() => delayedQuota as never)
-    const refreshBeforeRestart = state().refreshClaudeRateLimits('local')
+    const refreshBeforeRestart = state().refreshClaudeRateLimits('local', 'manual')
+    const concurrentRefresh = state().refreshClaudeRateLimits('local', 'manual')
+    expect(quotaRequest).toHaveBeenCalledExactlyOnceWith('account/rateLimits/read', {})
     state().handleGatewayEvent({ name: 'server.evt', payload: { name: 'server.restarted', targetId: 'local' } })
     expect(state().claudeRateLimits.local).toBeUndefined()
     releaseQuota({ rateLimits: beforeRestart })
-    await expect(refreshBeforeRestart).resolves.toBe(false)
+    await expect(Promise.all([refreshBeforeRestart, concurrentRefresh])).resolves.toEqual([false, false])
     expect(state().claudeRateLimits.local).toBeUndefined()
     quotaRequest.mockRestore()
     await state().attachOpened('local')

@@ -232,7 +232,7 @@ export async function deployServer(
     if (remoteSha !== bundle.sha256) throw new Error('远端 server 校验失败，已拒绝启动')
   }
 
-  onState(forceReplace ? '强制更新 Server' : '启动 daemon')
+  onState(forceReplace ? '正在强制更新 Server' : '启动 daemon')
   const ensureCommand = commands.ensure(script)
   const ensured = await execChecked(client, forceReplace ? commands.ensure(script, true) : ensureCommand, ENSURE_TIMEOUT_MS)
   return {

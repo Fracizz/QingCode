@@ -31,7 +31,7 @@ export function NewSessionButton({ project, projects, iconOnly, icon: Icon = Plu
         aria-label={label} title={label} aria-haspopup="dialog" onClick={() => {
           setChosen(projects?.length === 1 ? projects[0] : undefined)
           setOpenFor(activeId)
-          void useApp.getState().loadAgentSettings()
+          void useApp.getState().loadAgentSettings('reuse')
         }}>
         <Icon size={iconOnly ? 19 : 17} strokeWidth={1.75} aria-hidden />{!iconOnly && t('新建对话')}
       </Button>

@@ -162,8 +162,8 @@ final class PinnedHttps {
     connection.setSSLSocketFactory(context.getSocketFactory());
     connection.setHostnameVerifier(ANY_HOST);
     connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
-    // events 保持无读超时，由 20 秒心跳与 60 秒看门狗判断断线。
-    connection.setReadTimeout(events ? 0 : READ_TIMEOUT_MS);
+    // 网关每 20 秒发心跳，事件流也应有读超时，避免握手卡住或换网后一直等不到数据。
+    connection.setReadTimeout(READ_TIMEOUT_MS);
     connection.setInstanceFollowRedirects(false);
     connection.setUseCaches(false);
     connection.setRequestMethod(method);

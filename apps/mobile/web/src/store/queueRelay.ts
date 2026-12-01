@@ -34,7 +34,7 @@ export function createQueueRelay({
   // 已交给电脑网关代发的会话队列：期间手机不再自己发送，回到前台时收回。
   const remoteQueues = new Set<string>()
   const handingOff = new Set<string>()
-  const takeBackTasks = new Map<string, Promise<void>>()
+  const takeBackTasks = new Map<string, Promise<boolean>>()
 
   /** 把一个会话的排队消息逐条交给电脑网关；交出第一条后该会话即归网关发送。 */
   async function handOffQueue(address: SendAddress): Promise<void> {
@@ -61,7 +61,7 @@ export function createQueueRelay({
     try {
       for (const item of list) {
         // 电脑代发只支持消息；压缩及其后的内容留到手机回到前台再处理。
-        if (item.compact || item.error) break
+        if (!inBackground() || item.compact || item.error) break
         const access = mobileTurnAccess(get(), agent, accessPreference(get(), address) ?? item.accessMode, address)
         const request = relayRequest(targetId, threadId, agent, item, access, !!session.accessSupported, makeId())
         // 请求发出前先落盘，WebView 被杀或回包丢失时也知道要向电脑核对。
@@ -74,6 +74,10 @@ export function createQueueRelay({
           break
         }
         if (epoch !== epochs.desktop) return
+        if (!inBackground() || !get().eventsConnected) {
+          void markPending(undefined)
+          break
+        }
         remoteQueues.add(key)
         await getGateway().rpc(conn, 'mobile.queue.put', {
           targetId, agent, threadId, id: item.id, running, activeTurnId: view.activeTurnId ?? undefined, request,
@@ -159,10 +163,10 @@ export function createQueueRelay({
   }
 
   /** 回到前台：收回交给电脑的队列，去掉电脑已发出的消息，再由手机继续发送。 */
-  function takeBackQueues(): Promise<void> {
+  function takeBackQueues(): Promise<boolean> {
     const source = get()
     const conn = activeConnection(source)
-    if (!conn || !source.eventsConnected) return Promise.resolve()
+    if (!conn || !source.eventsConnected) return Promise.resolve(false)
     const existing = takeBackTasks.get(conn.id)
     if (existing) return existing
     const epoch = epochs.desktop
@@ -171,7 +175,7 @@ export function createQueueRelay({
     const task = (async () => {
       // 先等进行中的交接结束，否则收回后还可能再交出一条。
       while ([...handingOff].some((key) => key.startsWith(prefix))) await new Promise((resolve) => setTimeout(resolve, 50))
-      if (!remainsPaired()) return
+      if (!remainsPaired() || epoch !== epochs.desktop || !get().eventsConnected || inBackground()) return false
       for (const [key, items] of Object.entries(get().queuedSends)) {
         if (key.startsWith(prefix) && items.some((item) => item.relayPending)) remoteQueues.add(key)
       }
@@ -181,10 +185,10 @@ export function createQueueRelay({
         const result = await getGateway().rpc<unknown>(conn, 'mobile.queue.take', {})
         queues = isRecord(result) && Array.isArray(result.queues) ? result.queues : []
       } catch (err) {
-        // 旧电脑没有代发能力时不会有已交出的队列；其他失败保留归属，下次回到前台再收。
-        if (owned.length && !['forbidden', 'unknown_method', 'method_not_found', '-32601'].includes(errorCode(err))) return
+        // 瞬时失联时保留归属，前台自动重试；旧网关则沿用未确认的降级处理。
+        if (owned.length && !['forbidden', 'unknown_method', 'method_not_found', '-32601'].includes(errorCode(err))) return false
       }
-      if (!remainsPaired()) return
+      if (!remainsPaired()) return false
       const known = new Set<string>()
       const stale: SendAddress[] = []
       const updates: [string, QueueUpdate][] = []
@@ -215,6 +219,7 @@ export function createQueueRelay({
       await updateQueues(updates, true, conn.id)
       // 读完历史前收回任务不结束，手机续发时能看到电脑发起的轮次仍在运行。
       await Promise.all(stale.map((address) => syncRelayedThread(conn, address)))
+      return true
     })()
     takeBackTasks.set(conn.id, task)
     const finish = () => {
