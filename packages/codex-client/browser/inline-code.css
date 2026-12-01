@@ -100,7 +100,7 @@
 }
 .qn-atomic-host .cm-editor .cm-content {
   min-height: 56px;
-  padding: 14px 16px 4px;
+  padding: 14px var(--qn-composer-padding-inline, 16px) 4px;
   caret-color: var(--color-qn-text);
 }
 .qn-atomic-host .cm-editor .cm-line { padding: 0; }
