@@ -34,7 +34,7 @@ export const MOBILE_TERMINAL_METHODS = [
   'mobile.term.write', 'mobile.term.resize', 'mobile.term.close',
 ] as const
 
-export const MOBILE_FILE_METHODS = ['mobile.files.list', 'mobile.files.search', 'mobile.files.read'] as const
+export const MOBILE_FILE_METHODS = ['mobile.files.list', 'mobile.files.search', 'mobile.files.searchCancel', 'mobile.files.read'] as const
 
 /** 手机网关公开的入口，项目文件和终端在网关内核对归属后再调用服务端。 */
 export const MOBILE_RPC_METHODS = [
@@ -45,7 +45,7 @@ export const MOBILE_RPC_METHODS = [
 
 /** 手机 server.req 白名单。fs.read 是兼容入口，由网关转成受限的项目预览。 */
 export const MOBILE_SERVER_METHODS = [
-  'ping', 'fs.home', 'fs.list', 'codex.open', 'codex.attach', 'codex.status',
+  'ping', 'fs.home', 'fs.list', 'codex.open', 'codex.attach', 'codex.status', 'agent.authStatus',
   'thread.unread.list', 'thread.unread.set', 'thread.attention.list', 'fs.read',
 ] as const satisfies readonly ServerMethod[]
 

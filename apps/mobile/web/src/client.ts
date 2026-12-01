@@ -1,12 +1,12 @@
 // 手机网关调用适配：把 §9.2 的 /rpc、/pair、/probe、/events 映射到 T12 原生桥方法。
 import { t, type MobileRpcMethod, type MobileServerRequest } from '@qn/codex-client'
-import { createMockPort } from './mock'
 import {
   getWindowNativePort,
   installWindowCallbacks,
   NativeCallbacks,
   NativeClient,
   NativeRequestError,
+  type NativePort,
   type NativeStreamClosed,
   type NativeStreamEvent,
 } from './native'
@@ -170,12 +170,24 @@ export class GatewayClient implements Gateway {
 let singleton: Gateway | null = null
 let usingMock = false
 
-export function createGateway(): Gateway {
+export function createGateway(createMock?: (hub: NativeCallbacks) => NativePort): Gateway {
   const hub = new NativeCallbacks()
   const real = getWindowNativePort()
   usingMock = real === null
   installWindowCallbacks(hub)
-  const port = real ?? createMockPort(hub)
+  // 只有浏览器预览需要模拟数据，原生和配对网页启动时都跳过它。
+  let mock: Promise<NativePort> | undefined
+  const port = real ?? createMock?.(hub) ?? {
+    request(json: string) {
+      mock ??= import('./mock').then(({ createMockPort }) => createMockPort(hub))
+      void mock.then((mockPort) => mockPort.request(json)).catch(() => {
+        mock = undefined
+        const { id } = JSON.parse(json) as { id: number }
+        hub.deliver(JSON.stringify({ id, ok: false, code: 'internal', error: t('请求失败') }))
+      })
+      return '{"queued":true}'
+    },
+  }
   return new GatewayClient(new NativeClient(port, hub))
 }
 

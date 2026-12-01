@@ -161,7 +161,7 @@ export class MobileRpc {
     }
     const { method } = allowed
     let params = forwardRpcParams(body, method)
-    if (method === 'server.req' && isRecord(params) && params.method === 'codex.open') {
+    if (method === 'server.req' && isRecord(params) && (params.method === 'codex.open' || params.method === 'agent.authStatus')) {
       params = injectAgentPath(params, await this.readSettings())
     }
     try {
@@ -231,7 +231,7 @@ export class MobileRpc {
         return sendJson(res, 200, await mobileSandboxImage(invoke, params))
       }
       const result = isMobileFileMethod(method)
-        ? await mobileProjectFiles(invoke, method, params)
+        ? await mobileProjectFiles(invoke, method, params, deviceId)
         : isMobileTerminalMethod(method)
           ? await this.options.terminals.run(invoke, deviceId, method, params)
           : method === 'server.req' && isRecord(params) && params.method === 'codex.attach'

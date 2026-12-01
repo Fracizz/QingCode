@@ -22,6 +22,12 @@ beforeEach(() => {
 
 it('按目标和 Agent 折叠，只有确认后才按当前配置重启选中的 Agent', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  call.mockImplementation(async (_method, args) => {
+    const method = (args as { method?: string })?.method
+    if (method === 'agent.probe') return { found: true, path: 'C:\\bin\\claude.exe' }
+    if (method === 'agent.authStatus') return { status: 'loggedIn' }
+    return {}
+  })
   const previousTargets = useTargets.getState()
   const previousSettings = useSettings.getState()
   useTargets.setState({
@@ -58,10 +64,16 @@ it('按目标和 Agent 折叠，只有确认后才按当前配置重启选中的
     expect(row).toHaveProperty('open', false)
     await act(() => summary.click())
     expect(row).toHaveProperty('open', true)
-    // 手动展开时只运行一次 --version 检测，不会开会话。
-    expect(call).toHaveBeenCalledExactlyOnceWith('server.req', {
+    // 手动展开时只查版本和认证状态，不开会话。
+    expect(call).toHaveBeenCalledTimes(2)
+    expect(call).toHaveBeenNthCalledWith(1, 'server.req', {
       targetId: 'remote', method: 'agent.probe', params: { agent: 'claude', path: 'C:\\bin\\claude.exe' },
     })
+    expect(call).toHaveBeenNthCalledWith(2, 'server.req', {
+      targetId: 'remote', method: 'agent.authStatus',
+      params: { agent: 'claude', claudePath: 'C:\\bin\\claude.exe', claudeConfigDir: 'C:\\profile' },
+    })
+    expect(row.textContent).toContain('已登录')
     call.mockClear()
 
     await act(() => button(row, '强制重启').click())

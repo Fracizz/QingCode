@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createDeltaBuffer, isStreamDelta, splitMarkdownBlocks } from './streaming'
+import { canKeepMarkdownPreview, createDeltaBuffer, isStreamDelta, markdownPreview, splitMarkdownBlocks, type MarkdownPreview } from './streaming'
 
 describe('splitMarkdownBlocks', () => {
   it('按空行切块，连续空行不产生空块', () => {
@@ -24,6 +24,28 @@ describe('splitMarkdownBlocks', () => {
     const before = splitMarkdownBlocks('甲\n\n乙')
     const after = splitMarkdownBlocks('甲\n\n乙丙\n\n丁')
     expect(after[0]).toBe(before[0])
+  })
+
+  it('逐字符追加时保留稳定的块并重新判断未结束的围栏行', () => {
+    const text = '标题\n\n````ts\n```\n\n代码\n````  \n\n结尾'
+    let previous: MarkdownPreview | undefined
+    for (let length = 1; length <= text.length; length++) {
+      const prefix = text.slice(0, length)
+      previous = markdownPreview(prefix, previous)
+      const { settled, tail } = previous
+      expect(tail === undefined ? settled : [...settled, tail]).toEqual(splitMarkdownBlocks(prefix))
+    }
+    expect(markdownPreview(text + '续写', previous).settled).toBe(previous?.settled)
+    expect(markdownPreview('完成时替换全文', previous).tail).toBe('完成时替换全文')
+  })
+
+  it('仅复用独立段落，带引用定义、列表和未闭合围栏的正文走完整解析', () => {
+    expect(canKeepMarkdownPreview(markdownPreview('第一段 **加粗**\n\nAlpha [link](https://example.invalid)'))).toBe(true)
+    for (const text of [
+      '说明 [参考][x]\n\n[x]: https://example.invalid',
+      '说明\n\n1. 第一项\n\n  续行',
+      '说明\n\n```text\n\n代码',
+    ]) expect(canKeepMarkdownPreview(markdownPreview(text))).toBe(false)
   })
 })
 

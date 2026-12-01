@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { classifyJsonRpc, MAX_FRAME_BYTES, type CodexPluginInventory } from '@qn/protocol'
+import { classifyJsonRpc, MAX_FRAME_BYTES, type AgentAuthStatus, type CodexPluginInventory } from '@qn/protocol'
 import {
   AgentHostError,
   agentConfigEnv,
@@ -14,7 +14,7 @@ import {
   type AgentRuntimeOpen,
   type RuntimeStatus,
 } from './agentHost'
-import { isRecord } from './agentV2'
+import { asRecord, isRecord } from './agentV2'
 import { SCHEDULE_THREAD_BUSY, SCHEDULE_THREAD_BUSY_MESSAGE } from './agentRpcError'
 import { projectCodexPluginInventory } from './codexPlugins'
 import { forceAgentProcess } from './forceAgentProcess'
@@ -100,6 +100,10 @@ export class CodexHost extends JsonRpcAgentHost {
   private shuttingDown = false
   private mcpReload: Promise<Record<string, never>> | null = null
 
+  get hasPendingTurns(): boolean {
+    return this.startingTurns.size > 0 || this.acknowledgedTurns.size > 0
+  }
+
   constructor(hub: AgentHostHub, version: string = VERSION, options: { stateDir?: string } = {}) {
     super(hub, version, 'codex app-server', 'codex', options.stateDir)
   }
@@ -115,7 +119,7 @@ export class CodexHost extends JsonRpcAgentHost {
       }
       if (this.initCounter > 0 && this.codexHome !== directory) {
         if (this.child) {
-          if (this.activeTurns > 0 || this.startingTurns.size > 0 || this.acknowledgedTurns.size > 0) {
+          if (this.activeTurns > 0 || this.hasPendingTurns) {
             throw new AgentHostError('config_dir_busy', 'Codex 正在运行，请在当前轮次结束后再切换配置目录')
           }
           await this.replaceChild(this.child)
@@ -155,8 +159,22 @@ export class CodexHost extends JsonRpcAgentHost {
     return this.requestManaged('plugin/installed', {}).then(projectCodexPluginInventory)
   }
 
+  readAuthStatus(executable: string | undefined, directory: string | undefined): Promise<AgentAuthStatus> | undefined {
+    if (!this.initDone || this.configuredPath !== executable || this.codexHome !== directory) return undefined
+    return this.requestManaged('account/read', { refreshToken: false }, 3_000).then((raw) => {
+      const result = asRecord(raw)
+      const account = asRecord(result?.account)
+      if (account?.type === 'chatgpt') return 'loggedIn'
+      if (account?.type === 'apiKey') return 'apiKey'
+      if (account) return 'configured'
+      if (result?.account === null && result.requiresOpenaiAuth === true) return 'required'
+      if (result?.account === null && result.requiresOpenaiAuth === false) return 'notRequired'
+      return 'unknown'
+    })
+  }
+
   /** 管理与历史读取只使用已有握手的进程。 */
-  requestManaged(method: 'plugin/installed' | 'config/mcpServer/reload' | 'thread/turns/list', params?: Record<string, unknown>): Promise<unknown> {
+  requestManaged(method: 'plugin/installed' | 'config/mcpServer/reload' | 'thread/turns/list' | 'account/read', params?: Record<string, unknown>, timeoutMs = MANAGED_REQUEST_TIMEOUT_MS): Promise<unknown> {
     const stdin = this.child?.stdin
     if (!this.initDone || this.replacingChild || this.shuttingDown || !stdin?.writable || stdin.destroyed) {
       return Promise.reject(new AgentHostError('agent_unavailable', 'Codex 尚未运行'))
@@ -166,7 +184,7 @@ export class CodexHost extends JsonRpcAgentHost {
       const timer = setTimeout(() => {
         this.managedRequests.delete(id)
         reject(new AgentHostError('timeout', '等待 Codex 响应超时，请刷新后重试'))
-      }, MANAGED_REQUEST_TIMEOUT_MS).unref()
+      }, timeoutMs).unref()
       this.managedRequests.set(id, { resolve, reject, timer })
       this.sendToAgent({ id, method, ...(params === undefined ? {} : { params }) })
     })
@@ -195,7 +213,7 @@ export class CodexHost extends JsonRpcAgentHost {
     if (this.initDone && this.codexHome !== directory) {
       throw new AgentHostError('config_dir_busy', 'Codex 当前使用其他配置目录，请重新打开对话')
     }
-    if (this.activeTurns > 0 || this.startingTurns.size > 0 || this.acknowledgedTurns.size > 0) {
+    if (this.activeTurns > 0 || this.hasPendingTurns) {
       throw new AgentHostError('agent_busy', '请在进行中的 Codex 轮次结束后重新加载 MCP 配置')
     }
     // 官方方法作用于整个进程。多个客户端同时确认时，共用当前请求。
@@ -606,17 +624,26 @@ export function resolveCodexCommand(
     return { command: parsed[0], args: parsed.slice(1) as string[], shell: false }
   }
 
+  return resolveCodexCliCommand(['app-server'], codexPath, env, exists)
+}
+
+export function resolveCodexCliCommand(
+  args: string[],
+  codexPath?: unknown,
+  env: CodexResolveEnv = defaultCodexResolveEnv(),
+  exists: (file: string) => boolean = isExecutable,
+): CodexCommand {
   const explicit = typeof codexPath === 'string' && codexPath.trim() ? codexPath.trim() : undefined
   for (const candidate of codexCandidates(explicit, env)) {
     if (!exists(candidate)) continue
     try {
-      return wrapCommand(candidate, ['app-server'], env)
+      return wrapCommand(candidate, args, env)
     } catch {
       // 路径含 cmd 不允许的字符时跳过，尝试下一个候选。
     }
   }
   // 找不到实体文件时交给 spawn 走 PATH（Windows 的 codex.cmd 也由 libuv 兜底）。
-  return wrapCommand(explicit ?? 'codex', ['app-server'], env)
+  return wrapCommand(explicit ?? 'codex', args, env)
 }
 
 function isExecutable(file: string): boolean {

@@ -39,8 +39,8 @@ function AgentMessage({ id, text, streaming, completedAtMs, showStreamingDots, o
   )
 }
 
-export function TurnProgress({ activity }: { activity?: ThreadActivity }) {
-  const message = activity === 'input' ? t('等待输入…') : activity === 'pending' ? t('等待审批…') : t('正在处理…')
+export function TurnProgress({ activity, backgroundLabel }: { activity?: ThreadActivity; backgroundLabel?: string }) {
+  const message = activity === 'input' ? t('等待输入…') : activity === 'pending' ? t('等待审批…') : backgroundLabel ?? t('正在处理…')
   return (
     <FeedbackRow
       message={message}
@@ -54,7 +54,7 @@ export function TurnStopped({ durationMs, continueAction }: {
   durationMs: number | null
   continueAction?: ContinueAction
 }) {
-  const message = durationMs === null ? t('你已停止') : t('你已停止，已用时 {duration}', { duration: formatStoppedDuration(durationMs) })
+  const message = durationMs === null ? t('本轮已中断') : t('本轮已中断，已用时 {duration}', { duration: formatStoppedDuration(durationMs) })
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-ui leading-6 text-qn-muted">
       <span className="inline-flex items-center gap-2" role="status">

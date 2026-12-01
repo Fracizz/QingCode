@@ -24,7 +24,7 @@ import {
 } from './conversation'
 import type { ConversationState, ItemView, LoadableThread } from './conversation'
 import { pendingSteerItem, steerOutcome } from './steerDelivery'
-import { sessionStatus } from './threadStatus'
+import { backgroundWorkLabel, sessionStatus, threadDisplayStatus } from './threadStatus'
 import { groupTurns, streamingReplyId } from './turnGroups'
 
 type Params = Record<string, unknown>
@@ -392,6 +392,47 @@ describe('跨端会话状态', () => {
 })
 
 describe('子代理条目', () => {
+  it.each(['turn/completed', 'thread/closed', 'thread/deleted'])('父轮次中断后继续显示子代理，直到子会话收到 %s', (method) => {
+    const update = (state: ConversationState, name: string, params: Params) => applyNotification(state, note(name, params))
+    let state = update(emptyState(), 'item/completed', { threadId: 't1', turnId: 'parent-turn',
+      item: item('collabAgentToolCall', 'spawn', {
+        tool: 'spawnAgent', status: 'completed', agentsStates: { child: { status: 'running' } },
+      }),
+    })
+    state = update(state, 'turn/completed', { threadId: 't1', turn: { id: 'parent-turn', status: 'interrupted' } })
+    expect(threadDisplayStatus(state.threads, 't1')).toBe('interrupted')
+    expect(backgroundWorkLabel(state.threads, 't1')).toBeUndefined()
+
+    state = update(state, 'thread/started', { thread: { id: 'child', parentThreadId: 't1', status: { type: 'active' } } })
+    state = update(state, 'turn/started', { threadId: 'child', turn: { id: 'child-turn', status: 'inProgress' } })
+    expect(threadDisplayStatus(state.threads, 't1')).toBe('running')
+    expect(backgroundWorkLabel(state.threads, 't1')).toBe('子代理仍在处理…')
+    expect(threadOf(state)).toMatchObject({ activity: 'interrupted', activeTurnId: null })
+    expect(interruptTurnIdOf(threadOf(state))).toBeNull()
+    expect(backgroundWorkLabel(state.threads, 'unrelated')).toBeUndefined()
+
+    state = update(state, method, { threadId: 'child', turn: { id: 'child-turn', status: 'completed' } })
+    expect(threadDisplayStatus(state.threads, 't1')).toBe('interrupted')
+    expect(backgroundWorkLabel(state.threads, 't1')).toBeUndefined()
+  })
+
+  it('Claude 的后台任务快照提供处理提示，pi 仍按自己的轮次同步', () => {
+    const stopped = applyNotification(emptyState(), note('turn/completed', {
+      threadId: 't1', turn: { id: 'turn', status: 'interrupted' },
+    }))
+    const tasks = (type: string) => applyNotification(stopped, note('qingcode/backgroundTasks/snapshot', {
+      threads: [{ threadId: 't1', tasks: [{ id: 'task', type, description: '核对变更' }] }],
+    }))
+    expect(backgroundWorkLabel(tasks('local_agent').threads, 't1')).toBe('子代理仍在处理…')
+    const bash = tasks('local_bash')
+    expect(backgroundWorkLabel(bash.threads, 't1')).toBe('后台任务仍在运行…')
+    const cleared = applyNotification(bash, note('qingcode/backgroundTasks/updated', { threadId: 't1', tasks: [] }))
+    expect(backgroundWorkLabel(cleared.threads, 't1')).toBeUndefined()
+    const piRun = applyNotification(stopped, note('turn/started', { threadId: 't1', turn: { id: 'next', status: 'inProgress' } }))
+    expect(threadDisplayStatus(piRun.threads, 't1')).toBe('running')
+    expect(backgroundWorkLabel(piRun.threads, 't1')).toBeUndefined()
+  })
+
   it('区分调用已返回和子代理自己的状态', () => {
     const spawn = item('collabAgentToolCall', 'spawn', { tool: 'spawnAgent', status: 'inProgress' })
     const atStart = applyNotification(emptyState(), note('item/started', { threadId: 't1', item: spawn }))

@@ -1,7 +1,7 @@
 import { Check, CircleAlert, Copy, FileText, ImageIcon, Pencil, Play } from 'lucide-react'
 import { useContext, useEffect, useRef, useState } from 'react'
 import { attachmentReferenceText, attachmentTextPattern, editUserText, embeddedImageName, formatSentTime, formatSkillText, imagePlaceholder,
-  splitComposerTokens, splitUserText, t, userFileReferences, type ItemView, type UserInput } from '@qn/codex-client'
+  sentMessageParts, splitComposerTokens, splitSentInlineCode, splitUserText, t, userFileReferences, type ItemView, type UserInput } from '@qn/codex-client'
 import { copyWithFeedback } from '../clipboard'
 import { basename, isAbsolutePath, isImagePath, parseFileHref, resolvePath } from '../fileLinks'
 import { ImagePreviewGroup } from './ImageThumbnail'
@@ -59,7 +59,7 @@ export function UserMessage({ item, onQuote, onResend, resendNote, continueActio
     if (name) attachmentLinks.set(attachmentReferenceText(name), { name, Icon: ImageIcon, open, preview })
     return { src, alt: parsed.images[index] ?? t('附件图片 {index}', { index: index + 1 }) }
   })
-  const bodyParts = splitComposerTokens(body, attachmentTextPattern(attachmentLinks.keys()), parsed.skills.map((name) => ({ name })))
+  const parts = sentMessageParts(parsed.text, parsed.skills, item.answeredQuestions)
   const hasBody = Boolean(body)
   const long = isLongUserText(body)
   const attachments = item.inputExtras ?? []
@@ -68,6 +68,34 @@ export function UserMessage({ item, onQuote, onResend, resendNote, continueActio
   // 与电脑版一致：不改内容也能提交，即原样重新发送。
   const canSave = !!onResend && edit !== null && !localImage && Boolean(revised.trim() || attachments.length)
   const startEdit = onResend ? () => { setFailed(false); setEdit(parsed.text) } : undefined
+
+  const attachmentPattern = attachmentTextPattern(attachmentLinks.keys())
+  const skillTokens = parsed.skills.map((name) => ({ name }))
+  const renderText = (value: string, inlineCode = false) => splitComposerTokens(value, attachmentPattern, skillTokens).map(({ text, kind }, index) => {
+    if (kind === 'skill') {
+      const name = text.slice(1)
+      const skill = attachments.find((entry) => entry.type === 'skill' && entry.name === name)
+      const path = (skill?.type === 'skill' && skill.path) || fileActions?.skillPath?.(name)
+      return fileActions && path
+        ? <button key={index} type="button" className="qn-user-skill" aria-label={`${t('查看技能')} ${name}`}
+            onClick={() => fileActions.openFile({ path })}>{text}</button>
+        : <code key={index} className="qn-user-skill">{text}</code>
+    }
+    const link = kind === 'attachment' ? attachmentLinks.get(text) : undefined
+    if (link) {
+      const displayName = imagePlaceholder(link.name).slice(1, -1)
+      const tooltip = displayName === text.slice(1, -1) ? undefined : link.name
+      const label = <><link.Icon className="qn-reference-icon" aria-hidden />{displayName}</>
+      return link.open ? (
+        <button key={index} type="button" className="qn-user-attachment" title={tooltip}
+          aria-label={link.Icon === ImageIcon ? t('查看图片：{alt}', { alt: link.name }) : `${t('打开附件')} ${link.name}`}
+          aria-haspopup={link.preview ? 'dialog' : undefined} onClick={link.open}>{label}</button>
+      ) : <span key={index} className="qn-user-attachment" title={tooltip}>{label}</span>
+    }
+    return inlineCode
+      ? splitSentInlineCode(text).map((part, position) => part.code ? <code key={position} className="qn-inline-code">{part.text}</code> : part.text)
+      : text
+  })
 
   async function submit() {
     if (!onResend || !canSave || saving) return
@@ -104,29 +132,12 @@ export function UserMessage({ item, onQuote, onResend, resendNote, continueActio
           ))}
         </div>}
         {hasBody && <div className={`whitespace-pre-wrap break-words${long && !expanded ? ' line-clamp-8' : ''}`}>
-          {bodyParts.map(({ kind, text }, index) => {
-            if (kind === 'skill') {
-              const name = text.slice(1)
-              const skill = attachments.find((entry) => entry.type === 'skill' && entry.name === name)
-              const path = (skill?.type === 'skill' && skill.path) || fileActions?.skillPath?.(name)
-              return fileActions && path
-                ? <button key={index} type="button" className="qn-user-skill" aria-label={`${t('查看技能')} ${name}`}
-                    onClick={() => fileActions.openFile({ path })}>{text}</button>
-                : <code key={index} className="qn-user-skill">{text}</code>
-            }
-            const link = kind === 'attachment' ? attachmentLinks.get(text) : undefined
-            if (link) {
-              const displayName = imagePlaceholder(link.name).slice(1, -1)
-              const tooltip = displayName === text.slice(1, -1) ? undefined : link.name
-              const label = <><link.Icon className="qn-reference-icon" aria-hidden />{displayName}</>
-              return link.open ? (
-                <button key={index} type="button" className="qn-user-attachment" title={tooltip}
-                  aria-label={link.Icon === ImageIcon ? t('查看图片：{alt}', { alt: link.name }) : `${t('打开附件')} ${link.name}`}
-                  aria-haspopup={link.preview ? 'dialog' : undefined} onClick={link.open}>{label}</button>
-              ) : <span key={index} className="qn-user-attachment" title={tooltip}>{label}</span>
-            }
-            return text
-          })}
+          {parts.map((part, index) => part.kind === 'text'
+            ? <div key={index} className="qn-sent-text">{renderText(part.text)}</div>
+            : <div key={index} className={`qn-sent-context${part.kind === 'annotation' ? ' qn-sent-annotation' : ''}`}>
+                <blockquote className="qn-sent-quote">{renderText(part.quote, true)}</blockquote>
+                {part.text && <div className="qn-sent-response">{renderText(part.text, true)}</div>}
+              </div>)}
         </div>}
         {long && (
           <button type="button" className="qn-fold-toggle" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>

@@ -1,132 +1,170 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, ListChecks, MessagesSquare, MoreHorizontal, PanelRightClose, Plug, Quote, Target, X } from 'lucide-react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { ChevronDown, ImagePlus, ListChecks, MessagesSquare, MoreHorizontal, PanelRightClose, Quote, Target, X } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import type { CodexThreadAction, ItemView } from '@qn/codex-client'
-import { AGENT_CAPABILITIES, availablePromptSuggestion, codexQuotaBlocked, t, turnSteerBlock } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, codexQuotaBlocked, collectSubagents, resolveAccessMode, sessionAccessOptions, subagentAvatars, t, translateMessage, turnSteerBlock } from '@qn/codex-client'
+import { getAccessSelection } from '../features/access/accessModel'
+import { useComposerShortcuts } from '../features/composer/shortcuts'
+import { useSetting } from '../features/settings/settingsStore'
 import { agentLabel, DEFAULT_AGENT, sessionKey } from '../lib/agents'
 import { annotationExcerpt, type Annotation } from '../lib/annotations'
-import { isAtBottom } from '../lib/diff'
 import { CHAT_CONTENT_WIDTH_CLASS, SIDE_CHAT_CONTENT_PADDING_CLASS, SIDE_CHAT_DEFAULT_WIDTH, sideChatLayout } from '../lib/layout'
-import { groupTurns, hasPendingSubmission, needsTurnProgress, streamingReplyId } from '../lib/turnGroups'
+import { hasPendingSubmission, needsTurnProgress, streamingReplyId } from '../lib/turnGroups'
 import { currentSideApprovals, currentSideChat, pendingSendKey, currentChatKey, useCodex } from '../store/codex'
+import { prefsFor, useModels } from '../store/models'
 import { useCwdUntrusted } from '../store/projectTrust'
 import { useRateLimits } from '../store/rateLimits'
 import { skillsKey, useSkills } from '../store/skills'
 import { useTargets } from '../store/targets'
 import { useUi } from '../store/ui'
+import { AgentPicker } from './AgentPicker'
 import { BackgroundTasksPanel } from './BackgroundTasksPanel'
-import { ChatApprovals, ChatTranscript } from './ChatTranscript'
+import { ChatCommandDialogs, ChatContextUsage, useChatCommands } from './ChatCommands'
+import { ChatApprovals, ChatHistoryButton, ChatJumpToBottom, ChatTranscript } from './ChatTranscript'
 import { CodexThreadActions } from './CodexThreadActions'
 import { Composer } from './Composer'
 import { TurnProgress } from './MessageItem'
-import { McpStatusDialog } from './McpStatusDialog'
+import { ModelPicker } from './ModelPicker'
 import { Menu, MenuContent, MenuItem, MenuTrigger } from './primitives'
 import { ResizeHandle } from './ResizeHandle'
 import { SelectionLayer } from './SelectionLayer'
 import { SendQueue } from './SendQueue'
-import { SubagentRpcContext } from './SubagentDetails'
+import { SubagentAvatarsContext, SubagentRpcContext } from './SubagentDetails'
 import { TurnErrorNote } from './TurnErrorNote'
 import { EmptyState, ErrorNote, IconButton, Modal } from './ui'
+import { useChatDraft } from './useChatDraft'
+import { useChatHistory, useChatTimeline, useVisibleChatState } from './useChatHistory'
 import { MessageFileContext } from './useMessageFileContext'
 import { useQueuedMessageEdit } from './useQueuedMessageEdit'
 
-export function SideChat() {
+const noItems: ItemView[] = []
+
+export function SideChat({ visible = true }: { visible?: boolean }) {
   const ownerKey = useCodex(currentChatKey)
   const side = useCodex(currentSideChat)
   const sideOpen = side?.open
   const sideTargetId = side?.targetId
   const targetState = useTargets((s) => sideTargetId ? s.states[sideTargetId]?.state : undefined)
+  const targets = useTargets((s) => s.targets)
+  const shortcuts = useComposerShortcuts((s) => s.shortcuts)
   const sideCwd = side?.cwd ?? ''
   const attachmentContext = useMemo(() => sideTargetId ? { targetId: sideTargetId, cwd: sideCwd } : undefined, [sideTargetId, sideCwd])
   const sideAgent = side?.agent
   const sideThreadId = side?.threadId ?? null
-  const sideDraft = side?.draft ?? ''
   const sideError = side?.error
   const endSideChat = useCodex((s) => s.endSideChat)
   const sending = useCodex((s) => s.sending)
-  const setSideDraft = useCodex((s) => s.setSideDraft)
   const addSideAnnotation = useCodex((s) => s.addSideAnnotation)
   const editSideAnnotation = useCodex((s) => s.editSideAnnotation)
   const removeSideAnnotation = useCodex((s) => s.removeSideAnnotation)
   const clearSideError = useCodex((s) => s.clearSideError)
-  const sendSide = useCodex((s) => s.sendSide)
+  const updateSideDraft = useCodex((s) => s.updateSideDraft)
   const closeSideChat = useCodex((s) => s.closeSideChat)
   const interruptSide = useCodex((s) => s.interruptSide)
   const respondApproval = useCodex((s) => s.respondApproval)
   const respondUserInput = useCodex((s) => s.respondUserInput)
   const panelRef = useRef<HTMLElement>(null)
-  const scrollRef = useRef<HTMLDivElement>(null)
-  const pinned = useRef(true)
   const [preferredWidth, setPreferredWidth] = useState(SIDE_CHAT_DEFAULT_WIDTH)
   const [availableWidth, setAvailableWidth] = useState(SIDE_CHAT_DEFAULT_WIDTH + 48)
   const [confirmEnd, setConfirmEnd] = useState(false)
-  const [mcpOpen, setMcpOpen] = useState(false)
   const [threadAction, setThreadAction] = useState<CodexThreadAction | null>(null)
   const { docked, min, max, width } = sideChatLayout(preferredWidth, availableWidth)
   const contentWidthClassName = useUi((state) => CHAT_CONTENT_WIDTH_CLASS[state.chatWidth])
 
   // 只订阅侧聊所在会话里用到的字段，其他会话和无关字段的流式增量不触发重渲染。
   const sessionId = sideOpen && sideTargetId && sideAgent ? sessionKey(sideTargetId, sideAgent) : null
-  const { opened, openError, rpc, directory, mcpStatus, view, approvalSubmissions } = useCodex(useShallow((s) => {
+  const { opened, openError, rpc, directory, approvalSubmissions } = useCodex(useShallow((s) => {
     const session = sessionId ? s.sessions[sessionId] : undefined
     return { opened: session?.opened, openError: session?.openError, rpc: session?.rpc, directory: session?.openedConfig?.directory,
-      mcpStatus: session?.openedConfig?.mcpStatus,
-      view: sideThreadId ? session?.state.threads[sideThreadId] : undefined, approvalSubmissions: session?.approvalSubmissions }
+      approvalSubmissions: session?.approvalSubmissions }
   }))
-  const chat = sideTargetId && sideAgent && sideThreadId ? { targetId: sideTargetId, agent: sideAgent, threadId: sideThreadId } : null
+  const chat = useMemo(() => sideTargetId && sideAgent && sideThreadId
+    ? { targetId: sideTargetId, agent: sideAgent, threadId: sideThreadId } : null, [sideTargetId, sideAgent, sideThreadId])
   const chatKey = chat && pendingSendKey(chat)
+  const view = useVisibleChatState(chatKey, visible, (s) => sessionId && sideThreadId ? s.sessions[sessionId]?.state.threads[sideThreadId] : undefined)
+  const backgroundLabel = useVisibleChatState(chatKey, visible, (s) =>
+    side?.expired ? undefined : backgroundWorkLabel(sessionId ? s.sessions[sessionId]?.state.threads : undefined, sideThreadId))
   const skillKey = sideTargetId && sideAgent ? skillsKey(sideTargetId, sideAgent, sideCwd || null, directory) : null
-  const availableSkills = useSkills((s) => skillKey ? s.lists[skillKey]?.items : undefined)
-  const queueEdit = useQueuedMessageEdit(sideOpen ? chatKey : null, availableSkills)
+  const skillList = useSkills((s) => skillKey ? s.lists[skillKey] : undefined)
+  const queueEdit = useQueuedMessageEdit(sideOpen ? chatKey : null, skillList?.items)
   const editing = queueEdit.active
   const sendingMessage = useCodex((s) => s.sendingMessage?.key === chatKey ? s.sendingMessage : null)
   const queueLength = useCodex((s) => chatKey ? s.pendingSends[chatKey]?.length : 0)
   const sendingQueued = useCodex((s) => !!(chatKey && s.pendingSends[chatKey]?.[0]?.sending))
   const preview = sendingMessage?.preview ?? side?.initialSend
-  const items: ItemView[] = useMemo(() => preview ? [...(view?.items ?? []), preview] : view?.items ?? [], [preview, view?.items])
+  const items: ItemView[] = useMemo(() => preview ? [...(view?.items ?? noItems), preview] : view?.items ?? noItems, [preview, view?.items])
+  const avatars = useMemo(() => subagentAvatars(collectSubagents(items, sideThreadId ?? undefined)), [items, sideThreadId])
   const approvals = useCodex(currentSideApprovals)
   const running = !side?.expired && view?.status === 'running'
-  const timeline = useMemo(() => groupTurns(items, view?.turns, running, { includeSubagents: true }), [items, view?.turns, running])
+  const timeline = useChatTimeline(items, view?.turns, running, true)
+  const historyCursor = side?.expired ? undefined : view?.historyCursor
+  const loadEarlierHistory = useCodex((state) => state.loadEarlierHistory)
+  const loadSideHistory = useCallback((beforeApply: () => void) => loadEarlierHistory(beforeApply, ownerKey), [loadEarlierHistory, ownerKey])
+  const { scrollRef, contentRef, pinned, firstVisible, visibleFlow, hasNewer, historyLoading, historyError,
+    showEarlier, showNewer, onScroll, scrollToBottom } = useChatHistory({
+    flow: timeline, chatKey: chatKey ?? ownerKey, active: !!sideOpen, visible, historyCursor, loadEarlierHistory: loadSideHistory,
+  })
   const streamingId = running ? streamingReplyId(view) : undefined
   const interrupted = !running && view?.activity === 'interrupted'
   const showProgress = approvals.length === 0 && !openError
-    && (running ? needsTurnProgress(view, timeline) : hasPendingSubmission(items, !!sendingMessage || sendingQueued))
+    && (running ? needsTurnProgress(view, visibleFlow) : backgroundLabel || hasPendingSubmission(items, !!sendingMessage || sendingQueued))
   const agent = sideAgent ?? DEFAULT_AGENT
   const capabilities = AGENT_CAPABILITIES[agent]
   const untrusted = useCwdUntrusted(sideTargetId ?? null, sideCwd)
   const quotaBlocked = useRateLimits((s) => capabilities.nativeReview && !!sideTargetId && codexQuotaBlocked(s.byTarget[sideTargetId]?.snapshot))
-  const compacting = useCodex((s) => !!chatKey && !!s.compacting[chatKey])
+  const compactionStarting = useCodex((s) => !!chatKey && !!s.compacting[chatKey])
+  const compactionQueued = useCodex((s) => !!chatKey && !!s.pendingSends[chatKey]?.some((item) => item.compact))
+  const activeItems = running ? view.turns?.find((turn) => turn.id === view.activeTurnId)?.itemIds : undefined
+  const compacting = compactionStarting || items.some((item) => item.kind === 'other' && item.type === 'contextCompaction' &&
+    item.status === 'inProgress' && activeItems?.includes(item.id))
+  const offline = targetState !== 'ready' || !opened || !!openError || !!side?.expired
+  const sendPending = sending || !!side?.busy
+  const queued = (queueLength ?? 0) > 0
+  const draftModel = useModels((state) => sideOpen && side && !sideThreadId
+    ? side.draftModel ?? prefsFor(state, side.targetId, side.agent, side.parentThreadId) : undefined)
+  const { draft, skills, knownSkills, setDraft, setSkills, submit, attach, dragging, hasFiles, onDragEnter, onDragLeave, onDrop } = useChatDraft({
+    draftKey: ownerKey, currentTargetId: sideOpen ? sideTargetId ?? null : null,
+    currentThreadId: sideThreadId, currentAgent: agent, currentCwd: side?.cwd ?? null, skillList, targets, sending: sendPending,
+    sideDraft: side && { id: side.draftId, model: draftModel, follow: scrollToBottom },
+  })
+  const commands = useChatCommands({
+    draftKey: JSON.stringify([ownerKey, sideThreadId]), currentTargetId: sideTargetId ?? null, currentAgent: agent,
+    currentThreadId: sideThreadId, currentCwd: side?.cwd ?? null, sessionId, view, items, running,
+    opened: !offline, skillKey, skillRpc: offline ? undefined : rpc, skillList, openingThread: null,
+    sending: sendPending, queued, compacting, compactionQueued, hasApprovals: approvals.length > 0,
+    sideKey: ownerKey, sideForked: side?.forked,
+  })
+  const { activeCommand, commandMessage, slashItems, closeCommand, showCommand, runCommand, refreshCommands } = commands
+  const accessDefaults = useSetting((settings) => settings.general.globalAccessModes)
+  const accessMode = useCodex((state) => side && sideThreadId
+    ? getAccessSelection(state.access, { targetId: side.targetId, agent, threadId: sideThreadId }) : side?.draftAccess)
 
   useLayoutEffect(() => {
     const container = panelRef.current?.parentElement
-    if (!container) return
+    if (!visible || !container) return
     const measure = () => setAvailableWidth(container.clientWidth)
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(container)
     return () => observer.disconnect()
-  }, [sideOpen])
+  }, [sideOpen, visible])
 
   useLayoutEffect(() => {
-    pinned.current = true
     setConfirmEnd(false)
-    setMcpOpen(false)
     setThreadAction(null)
   }, [ownerKey, sideOpen, sideThreadId])
-  useLayoutEffect(() => {
-    const scroll = scrollRef.current
-    if (scroll && pinned.current) scroll.scrollTop = scroll.scrollHeight
-  }, [ownerKey, sideOpen, sideThreadId, timeline, approvals, showProgress, width, contentWidthClassName])
 
   if (!sideOpen || !sideTargetId || !sideAgent) return null
 
   const status = side.ending ? t('正在结束') : side.expired ? (side.forked ? t('分支已断开') : t('对话已结束'))
-    : approvals.length ? (approvals.every((item) => item.questions?.length) ? t('等待回答') : t('等待审批')) : running ? t('正在运行') : side.busy && !side.initialSend ? t('正在处理') : null
-  const showWelcome = timeline.length === 0 && approvals.length === 0 && !showProgress && !side.expired && !side.busy && !openError
+    : approvals.length ? (approvals.every((item) => item.questions?.length) ? t('等待回答') : t('等待审批'))
+      : running || backgroundLabel ? t('正在运行') : side.busy && !side.initialSend ? t('正在处理') : null
+  const showWelcome = timeline.length === 0 && !historyCursor && approvals.length === 0 && !showProgress && !side.expired && !side.busy && !openError
   const annotationCount = side.annotations.filter((annotation) => annotation.quote.trim()).length
-  const endDisabled = side.busy || sendingQueued || !!sendingMessage
-  const hasUnsentContent = !!sideDraft.trim() || side.annotations.length > 0 || (queueLength ?? 0) > 0
-  const offline = targetState !== 'ready' || !opened || !!openError
+  const endDisabled = side.busy || sendingQueued || !!sendingMessage || compactionStarting
+  const hasUnsentContent = !!draft.trim() || attach.attachments.length > 0 || side.annotations.length > 0 || queued
+  const access = sessionAccessOptions(agent).find((option) => option.mode ===
+    (untrusted ? 'default' : resolveAccessMode(agent, accessDefaults, accessMode)))
   const reviewBlocked = offline ? t('请先连接当前 Agent') : untrusted ? t('项目未信任')
     : quotaBlocked ? t('当前额度已用完')
     : running || sending || !!queueLength || !!approvals.length || compacting || side.busy || side.ending
@@ -138,6 +176,13 @@ export function SideChat() {
       aria-label={t('侧边对话')}
       className={`${docked ? 'relative' : 'absolute inset-y-0 right-0 shadow-[var(--qn-shadow-dialog)]'} qn-side-chat qn-vt-side-chat z-20 flex min-h-0 max-w-full shrink-0 flex-col border-l border-qn-border bg-qn-bg [container-type:size]`}
       style={{ width }}
+      onDragEnter={editing || side.expired || sendPending ? undefined : onDragEnter}
+      onDragOver={(event) => { if (hasFiles(event)) event.preventDefault() }}
+      onDragLeave={onDragLeave}
+      onDrop={(event) => {
+        if ((editing || side.expired || sendPending) && hasFiles(event)) event.preventDefault()
+        onDrop(event)
+      }}
     >
       {max > min && (
         <ResizeHandle
@@ -165,9 +210,6 @@ export function SideChat() {
           </div>
         </div>
         <div className="qn-toolbar qn-chat-tools flex shrink-0 items-center gap-0.5 rounded-xl bg-qn-panel p-0.5">
-          {opened && mcpStatus && sideThreadId && !side.expired && (
-            <IconButton label={t('MCP 服务状态')} tooltipSide="bottom" onClick={() => setMcpOpen(true)}><Plug size={15} /></IconButton>
-          )}
           {rpc && sideThreadId && !side.expired && (capabilities.nativeReview || (capabilities.threadGoals && side.forked)) && (
             <Menu>
               <MenuTrigger asChild><IconButton label={t('对话命令')} tooltipSide="bottom"><MoreHorizontal size={16} /></IconButton></MenuTrigger>
@@ -187,50 +229,56 @@ export function SideChat() {
           </IconButton>
         </div>
       </header>
-      {opened && mcpOpen && mcpStatus && rpc && sideThreadId && !side.expired && (
-        <McpStatusDialog key={chatKey || undefined} targetId={sideTargetId} threadId={sideThreadId}
-          agent={agent} rpc={rpc} onClose={() => setMcpOpen(false)} />
-      )}
       {threadAction && rpc && sideThreadId && !side.expired && (
         <CodexThreadActions key={chatKey ?? undefined} action={threadAction} rpc={rpc} threadId={sideThreadId}
           offline={offline} untrusted={untrusted} reviewBlocked={reviewBlocked} onClose={() => setThreadAction(null)} />
       )}
-      <SelectionLayer
-        layoutKey={JSON.stringify([ownerKey, sideThreadId, width, contentWidthClassName])}
-        containerRef={scrollRef}
-        className={`qn-scroll min-h-0 min-w-0 flex-1 overflow-y-auto pb-6 pt-2 [scrollbar-gutter:stable_both-edges] ${SIDE_CHAT_CONTENT_PADDING_CLASS}`}
-        onScroll={({ currentTarget }) => {
-          pinned.current = isAtBottom(currentTarget.scrollTop, currentTarget.scrollHeight, currentTarget.clientHeight)
-        }}
-        showSideAction={false}
-        onSide={() => undefined}
-        onAdd={addSideAnnotation}
-      >
-        <div className={`mx-auto flex min-h-full flex-col ${contentWidthClassName}`}>
-          {openError && <div className="mb-3"><ErrorNote message={openError} /></div>}
-          {!running && !interrupted && view?.error && <div className="mb-3"><TurnErrorNote error={view.error} /></div>}
-          {showWelcome ? (
-            <div className="flex flex-1 items-center justify-center">
-              <EmptyState>{annotationCount ? t('引用会随追问发送。') : t('可以在主对话选中文字，引用到这里。')}</EmptyState>
-            </div>
-          ) : (
-            <div className="space-y-4 pt-4">
-              <SubagentRpcContext.Provider key={chatKey || undefined} value={rpc ?? null}>
-                <MessageFileContext.Provider value={attachmentContext}>
-                  <ChatTranscript entries={timeline} items={items} chat={chat} sideKey={ownerKey} streamingId={streamingId}
-                    replyDisabled={targetState !== 'ready' || !opened || !!openError || sending || side.busy || side.expired || side.ending}
-                    messageKeyPrefix={`${sideThreadId}:`} groupKeyPrefix={`${sideThreadId}:`} anchoredUsers
-                    messageOptions={() => ({ attachmentContext })} />
-                </MessageFileContext.Provider>
-              </SubagentRpcContext.Provider>
-              {showProgress && <TurnProgress activity={running ? view.activity : undefined} />}
-              {chat && chatKey && <ChatApprovals chat={chat}
-                chatKey={chatKey} approvals={approvals} view={view} submissions={approvalSubmissions}
-                respondApproval={respondApproval} respondUserInput={respondUserInput} />}
-            </div>
-          )}
-        </div>
-      </SelectionLayer>
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <SelectionLayer
+          layoutKey={JSON.stringify([ownerKey, sideThreadId, width, contentWidthClassName])}
+          containerRef={scrollRef}
+          className={`qn-scroll min-h-0 min-w-0 flex-1 overflow-y-auto pb-6 pt-2 [scrollbar-gutter:stable_both-edges] ${SIDE_CHAT_CONTENT_PADDING_CLASS}${pinned ? ' [overflow-anchor:none]' : ''}`}
+          onScroll={onScroll}
+          showSideAction={false}
+          onSide={() => undefined}
+          onAdd={addSideAnnotation}
+        >
+          <div ref={contentRef} className={`mx-auto flex min-h-full flex-col ${contentWidthClassName}`}>
+            {openError && <div className="mb-3"><ErrorNote message={openError} /></div>}
+            {!running && !interrupted && view?.error && <div className="mb-3"><TurnErrorNote error={view.error} /></div>}
+            {showWelcome ? (
+              <div className="flex flex-1 items-center justify-center">
+                <EmptyState>{annotationCount ? t('引用会随追问发送。') : t('可以在主对话选中文字，引用到这里。')}</EmptyState>
+              </div>
+            ) : (
+              <div className="space-y-4 pt-4">
+                {(firstVisible > 0 || historyCursor) && (
+                  <ChatHistoryButton disabled={historyLoading} onClick={() => void showEarlier()}>
+                    {historyLoading ? t('正在加载更早消息…') : t('查看更早消息')}
+                  </ChatHistoryButton>
+                )}
+                {historyError && <div role="alert" className="text-center text-ui-md text-qn-danger">{translateMessage(historyError)}</div>}
+                <SubagentRpcContext.Provider key={chatKey || undefined} value={rpc ?? null}>
+                  <SubagentAvatarsContext.Provider value={avatars}>
+                    <MessageFileContext.Provider value={attachmentContext}>
+                      <ChatTranscript entries={visibleFlow} items={items} chat={chat} sideKey={ownerKey} streamingId={streamingId}
+                        replyDisabled={targetState !== 'ready' || !opened || !!openError || sending || side.busy || side.expired || side.ending}
+                        messageKeyPrefix={`${sideThreadId}:`} groupKeyPrefix={`${sideThreadId}:`} anchoredUsers />
+                    </MessageFileContext.Provider>
+                  </SubagentAvatarsContext.Provider>
+                </SubagentRpcContext.Provider>
+                {hasNewer && <ChatHistoryButton onClick={showNewer}>{t('查看较新消息')}</ChatHistoryButton>}
+                {!hasNewer && showProgress && <TurnProgress activity={running ? view.activity : undefined}
+                  backgroundLabel={running ? undefined : backgroundLabel} />}
+                {!hasNewer && chat && chatKey && <ChatApprovals chat={chat}
+                  chatKey={chatKey} approvals={approvals} view={view} submissions={approvalSubmissions}
+                  respondApproval={respondApproval} respondUserInput={respondUserInput} />}
+              </div>
+            )}
+          </div>
+        </SelectionLayer>
+        {!pinned && <ChatJumpToBottom onClick={scrollToBottom} contentWidthClassName={contentWidthClassName} compact />}
+      </div>
       <div className="shrink-0">
         {side.forked && sideThreadId && !side.expired && (
           <BackgroundTasksPanel key={chatKey || undefined} targetId={sideTargetId} agent={agent} threadId={sideThreadId}
@@ -239,7 +287,7 @@ export function SideChat() {
         <div className="qn-scroll max-h-[25cqh] space-y-2 overflow-y-auto pb-1 empty:hidden">
           <SendQueue key={chatKey || undefined} targetId={sideTargetId} agent={agent} threadId={sideThreadId} running={running}
             resumeDisabled={side.expired || side.ending} editingId={editing?.id} onEdit={queueEdit.begin} compact
-            onSteer={() => { pinned.current = true }} contentWidthClassName={contentWidthClassName} />
+            onSteer={scrollToBottom} contentWidthClassName={contentWidthClassName} />
           {side.expired && (
             <div className={SIDE_CHAT_CONTENT_PADDING_CLASS}>
               <div className={`mx-auto pb-2 ${contentWidthClassName}`}>
@@ -251,6 +299,7 @@ export function SideChat() {
             </div>
           )}
         </div>
+        {commandMessage && !activeCommand && <div role="status" className={`${SIDE_CHAT_CONTENT_PADDING_CLASS} py-1 text-ui text-qn-muted`}>{commandMessage}</div>}
         <Composer
           key={ownerKey}
           queuedEdit={queueEdit.actions}
@@ -259,8 +308,8 @@ export function SideChat() {
           suggestionBoundaryRef={scrollRef}
           contentWidthClassName={contentWidthClassName}
           compact
+          sideScope={{ key: ownerKey, targetId: sideTargetId, cwd: side.cwd, threadId: sideThreadId, draftAccess: side.draftAccess }}
           autoFocus
-          placeholder={t('继续追问…')}
           annotationCount={editing ? 0 : annotationCount}
           context={!editing && side.annotations.length > 0 && (
             <ul aria-label={t('引用上下文')} className="qn-scroll max-h-[min(8rem,22cqh)] space-y-1.5 overflow-y-auto px-3 pt-3">
@@ -275,23 +324,41 @@ export function SideChat() {
               ))}
             </ul>
           )}
-          toolsDisabled={agent === 'pi'}
-          onSend={(text, mode) => {
-            pinned.current = true
-            void sendSide(text, mode)
-          }}
+          toolsDisabled={agent === 'pi' && !side.forked}
+          onSend={submit}
           onInterrupt={() => void interruptSide()}
           running={running}
+          compacting={compacting}
+          compactionStarting={compactionStarting}
           steerBlocked={running && turnSteerBlock(agent, view) !== null}
-          sending={sending || side.busy}
+          sending={sendPending}
           disabled={!editing && (side.expired || side.busy)}
           error={editing ? editing.error : sideError ?? null}
           onClearError={editing ? queueEdit.clearError : clearSideError}
-          value={editing?.value ?? sideDraft}
-          onChange={editing ? queueEdit.change : setSideDraft}
+          value={editing?.value ?? draft}
+          onChange={editing ? queueEdit.change : setDraft}
           agent={agent}
+          shortcuts={editing ? undefined : { entries: shortcuts, sendBlocked: offline, queued }}
+          attach={editing ? undefined : attach}
+          slash={editing ? undefined : {
+            items: slashItems, loading: skillList?.loading, skills, knownSkills,
+            onSkillsChange: setSkills, onCommand: runCommand, onOpen: refreshCommands,
+          }}
+          leading={<AgentPicker targetId={sideTargetId} agent={agent} locked />}
+          model={<ModelPicker targetId={sideTargetId} agent={agent} threadId={sideThreadId}
+            open={activeCommand === 'model'} onOpenChange={(open) => open ? showCommand('model') : closeCommand()}
+            draftSelection={draftModel && { prefs: draftModel, onChange: (prefs) =>
+              updateSideDraft(ownerKey, side.draftId, (current) => current.busy ? {} : { draftModel: prefs }) }} />}
+          trailing={<ChatContextUsage commands={commands} currentAgent={agent} currentThreadId={sideThreadId} compacting={compacting} view={view} />}
         />
       </div>
+      <ChatCommandDialogs commands={commands} currentTargetId={sideTargetId} currentAgent={agent} access={access} />
+      {dragging && !editing && !side.expired && !sendPending && (
+        <div className="pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-qn-outline bg-qn-bg/85 text-ui-md text-qn-text">
+          <ImagePlus size={28} className="text-qn-accent" />
+          <span>{t('松开以添加图片或文件')}</span>
+        </div>
+      )}
       {confirmEnd && (
         <Modal title={side.forked ? t('关闭分支对话？') : t('结束侧边对话？')} onClose={() => setConfirmEnd(false)}
           description={running
@@ -324,11 +391,11 @@ function SideQuote({ annotation, disabled, onEdit, onRemove }: {
   return (
     <li className="relative rounded-lg bg-qn-panel">
       <details className="qn-details group">
-        <summary className="flex list-none items-center gap-2 rounded-lg py-2 pl-2.5 pr-9 text-ui-sm text-qn-muted hover:text-qn-text focus-visible:outline-2 focus-visible:outline-qn-outline-hover [&::-webkit-details-marker]:hidden">
+        <summary className="group/disclosure flex list-none items-center gap-2 rounded-lg py-2 pl-2.5 pr-9 text-ui-sm text-qn-muted focus-visible:outline-2 focus-visible:outline-qn-outline-hover [&::-webkit-details-marker]:hidden">
           <Quote size={13} className="shrink-0" aria-hidden />
           <span className="shrink-0 font-medium text-qn-text">{t('引用')}</span>
           <span className="flex-1 truncate">{excerpt}</span>
-          <ChevronDown size={13} className="ml-auto shrink-0 group-open:rotate-180" aria-hidden />
+          <ChevronDown size={13} className="ml-auto shrink-0 group-open:rotate-180 group-hover/disclosure:text-qn-text" aria-hidden />
         </summary>
         <div className="border-t border-qn-border p-2">
           <textarea

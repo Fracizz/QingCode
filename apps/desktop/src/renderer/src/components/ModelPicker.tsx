@@ -12,6 +12,7 @@ import {
   localizeModelDescription,
   resolveSelection,
   triggerLabel,
+  type ModelPrefs,
 } from '../lib/models'
 import { useSetting, useSettings } from '../features/settings/settingsStore'
 import { useCodex } from '../store/codex'
@@ -29,12 +30,13 @@ const triggerClass = 'qn-composer-control inline-flex h-8 min-w-0 max-w-[16rem] 
  * 输入框里的模型选择器（参考 Codex）：搜索模型 → 选模型 → 推理强度分段 → 速度档位。
  * 选择按 agent 记在本机，发送时作为 turn/start 的 model / effort / serviceTier 覆盖项。
  */
-export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, onOpenChange }: {
+export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, onOpenChange, draftSelection }: {
   targetId: string
   agent: AgentKind
   threadId: string | null
   open?: boolean
   onOpenChange?: (open: boolean) => void
+  draftSelection?: { prefs: ModelPrefs; onChange: (prefs: ModelPrefs) => void }
 }) {
   const key = sessionKey(targetId, agent)
   const rpc = useCodex((s) => {
@@ -46,7 +48,7 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
     s.sessions[key]?.state.threads[threadId]?.turns?.some((turn) => turn.outcome !== undefined) === true)
   const list = useModels((s) => s.lists[key])
   // 草稿从最近一次发送的配置开始，手动改选只影响当前草稿或会话。
-  const prefs = useModels((s) => prefsFor(s, targetId, agent, threadId))
+  const prefs = useModels((s) => draftSelection?.prefs ?? prefsFor(s, targetId, agent, threadId))
   const load = useModels((s) => s.load)
   const setPrefs = useModels((s) => s.setPrefs)
   const [ownOpen, setOwnOpen] = useState(false)
@@ -66,6 +68,10 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
   })
   const seedFromHistory = useModels((s) => s.seedFromHistory)
   const scope = { targetId, threadId, saved: savedConfig }
+  const pickPrefs = (patch: Partial<ModelPrefs>) => {
+    if (draftSelection) draftSelection.onChange({ ...prefs, ...patch })
+    else setPrefs(agent, patch, scope)
+  }
   // 打开历史会话后，本机没记录就沿用该会话上次用的模型与强度，而不是最近一次在别处的选择。
   // 模型列表就绪后才能把历史里的模型对应到选项（Claude 历史记的是完整模型 ID），列表变化时重试。
   const listedModels = list?.models
@@ -97,7 +103,7 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
   const pick = (model: string) => {
     const option = models.find((item) => item.model === model)
     // 换模型时强度若不被新模型支持，交给 resolveSelection 回落到默认，这里不清空偏好里的强度。
-    setPrefs(agent, { model, ...(option && prefs.effort && !option.efforts.some((e) => e.value === prefs.effort) ? { effort: null } : {}) }, scope)
+    pickPrefs({ model, ...(option && prefs.effort && !option.efforts.some((e) => e.value === prefs.effort) ? { effort: null } : {}) })
   }
 
   const toggleHidden = (model: string) => {
@@ -257,7 +263,7 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
                         role="radio"
                         aria-checked={active}
                         className="h-8 flex-1 whitespace-nowrap px-2.5 text-ui-sm"
-                        onClick={() => setPrefs(agent, { effort: effort.value }, scope)}
+                        onClick={() => pickPrefs({ effort: effort.value })}
                       >
                         {effortLabel(effort.value)}
                       </button>
@@ -283,7 +289,7 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
                       aria-checked={selection.serviceTier === speed.id}
                       data-qn-tip={speed.description || undefined}
                       className="h-8 whitespace-nowrap px-2.5 text-ui-sm"
-                      onClick={() => setPrefs(agent, { serviceTier: speed.id }, scope)}>
+                      onClick={() => pickPrefs({ serviceTier: speed.id })}>
                       {speed.label}
                     </button>
                   ))}

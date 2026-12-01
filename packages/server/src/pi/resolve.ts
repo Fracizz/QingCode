@@ -1,6 +1,6 @@
 /**
  * pi 可执行文件解析：只驱动目标机上用户自己安装、自己登录的 pi。
- * 探测只允许 --version；不下载、不安装、不升级，也不读 pi 的认证/模型配置。
+ * 安装检测只运行 --version；不下载、不安装、不升级，也不读 pi 的认证/模型配置。
  */
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -61,7 +61,7 @@ export function wrapPiCommand(file: string, platform: NodeJS.Platform = process.
   return { command: file, args: [], shell: false }
 }
 
-/** 唯一的可用性探测；spawnSync 的 stderr 不进日志（可能含用户环境信息）。 */
+/** spawnSync 的 stderr 不进日志（可能含用户环境信息）。 */
 export function readPiVersion(file: string, spec: PiCommand = wrapPiCommand(file)): string {
   try {
     const result = spawnSync(spec.command, [...spec.args, '--version'], {

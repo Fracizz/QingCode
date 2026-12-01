@@ -281,6 +281,28 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     }
   })
 
+  it('分页回放用较大但有上限的 RPC 页，保留后续游标', async () => {
+    const bridge = new Bridge(bundle, stateDir)
+    try {
+      await bridge.hello(token)
+      const opened = await bridge.req('codex.open', { codexPath }, 15_000)
+      bridge.send({ t: 'codex.send', msg: { id: 'backlog', method: 'fake/replayBacklog' } })
+      await bridge.take((frame) => frame.t === 'codex.recv' && recvMsg(frame).id === 'backlog')
+
+      const first = await bridge.req('codex.replay', { sinceSeq: opened.lastSeq })
+      expect(first.next).toMatchObject({ throughSeq: first.lastSeq })
+      const next = await bridge.req('codex.replay', first.next)
+      expect(next.next).toBeNull()
+      const itemIds = (events: unknown) => (events as Array<{ msg: { method?: string; params?: { itemId?: string } } }>)
+        .filter(({ msg }) => msg.method === 'item/commandExecution/outputDelta')
+        .map(({ msg }) => msg.params?.itemId)
+      expect(itemIds(first.events)).toHaveLength(31)
+      expect([...itemIds(first.events), ...itemIds(next.events)]).toEqual(Array.from({ length: 40 }, (_, index) => String(index)))
+    } finally {
+      bridge.close()
+    }
+  })
+
   it('codex.open → 请求 id 还原 / 通知广播 / 审批首响应 / 重连 attach', async () => {
     const a = new Bridge(bundle, stateDir)
     expect((await a.hello(token)).t).toBe('welcome')
@@ -523,9 +545,16 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
             pid: oldInfo.pid,
             stale: true,
           })
+          bridge.send({ t: 'req', id: 900, method: 'server.awaitIdle' })
+          await bridge.req('ping')
+          expect(bridge.all.find((frame) => frame.t === 'res' && frame.id === 900)).toBeUndefined()
           if (work === 'terminal') {
             expect(await bridge.req('term.attach', { termId, sinceSeq: 0 })).toMatchObject({ alive: true })
-            if (!force) await bridge.req('term.close', { termId })
+            if (!force) {
+              await bridge.req('term.close', { termId })
+              const idle = await bridge.take((frame) => frame.t === 'res' && frame.id === 900, 12_000)
+              expect(idle).toMatchObject({ ok: true, result: {} })
+            }
           } else {
             expect(await bridge.req('run.list')).toMatchObject({ runs: [{ pid: runPid }] })
             const size = fs.statSync(heartbeat).size

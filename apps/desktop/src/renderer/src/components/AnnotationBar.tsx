@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ChevronDown, ChevronRight, MessageSquareText, Trash2 } from 'lucide-react'
+import { ChevronRight, MessageSquareText, Trash2 } from 'lucide-react'
 import { t } from '@qn/codex-client'
 import {
   annotationExcerpt,
@@ -27,11 +27,11 @@ export function AnnotationBar({
         <button
           type="button"
           aria-expanded={open}
-          className="flex min-h-8 w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded-lg px-3 py-1 text-left text-qn-accent hover:bg-qn-elevated focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-qn-outline-hover"
+          className="group/disclosure flex min-h-8 w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded-lg px-3 py-1 text-left text-qn-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-qn-outline-hover"
           onClick={() => setOpen((value) => !value)}
         >
           <span className="inline-flex items-center gap-1">
-            {open ? <ChevronDown size={12} aria-hidden /> : <ChevronRight size={12} aria-hidden />}
+            <ChevronRight size={12} className="text-qn-muted group-hover/disclosure:text-qn-text group-aria-expanded/disclosure:rotate-90" aria-hidden />
             {/* 线性图标与界面其他图标一致，不用彩色 emoji。 */}
             <MessageSquareText size={13} strokeWidth={1.75} aria-hidden />
             {annotationLabel(annotations.length)}

@@ -5,7 +5,7 @@ import { ACCESS_PREFS_STORAGE_KEY, accessPreferenceKey } from './accessPrefs'
 import { archivedThreadKey, sessionKey } from './agents'
 import { createGateway, setGateway } from './client'
 import { buildConnectionInfo } from './link'
-import { MOCK_FP, type MockNativePort } from './mock'
+import { MOCK_FP, MockNativePort } from './mock'
 import { toModelOptions } from './models'
 import { UNCONFIRMED_QUEUED_SEND } from './queuedSends'
 import { draftKey, parseConnections, serializeConnections } from './state'
@@ -231,7 +231,8 @@ describe('模拟网关全链路', () => {
   })
 
   it('从剪贴板导入到流式回复都能走通', async () => {
-    const gateway = createGateway()
+    let port!: MockNativePort
+    const gateway = createGateway((hub) => port = new MockNativePort(hub))
     const writeStorage = gateway.storageSet.bind(gateway)
     const pair = vi.spyOn(gateway, 'pair')
     setGateway(gateway)
@@ -484,7 +485,6 @@ describe('模拟网关全链路', () => {
     const usageReadAt = usage?.usageUpdatedAt
     await state().refreshAccountUsage('local')
     expect(state().rateLimits['local']?.usageUpdatedAt).toBe(usageReadAt)
-    const port =(gateway as unknown as { native: { port: MockNativePort } }).native.port
     expect(port.lastTurnParams).toMatchObject({
       agent: 'codex', model: 'gpt-5.5-mini', effort: 'minimal',
       clientUserMessageId: expect.any(String),

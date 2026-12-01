@@ -1,6 +1,6 @@
-import { sessionAccessOptions, t, translateMessage, type AgentPreset } from '@qn/codex-client'
+import { agentAuthStatusLabel, piModelProvider, sessionAccessOptions, t, translateMessage, type AgentAuthStatus, type AgentPreset } from '@qn/codex-client'
 import { ChevronRight, Plus, type LucideIcon } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { agentLabel, sessionKey } from '../agents'
 import { defaultAgentFor, targetAgents, useApp } from '../store'
 import type { AgentKind, Project } from '../types'
@@ -88,6 +88,9 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
   const targetState = useApp((s) => s.targetStates[targetId]?.state)
   const targetError = useApp((s) => s.targetErrors[targetId])
   const requestConnect = useApp((s) => s.requestConnect)
+  const defaultPiProvider = useApp((s) => piModelProvider(s.models[sessionKey(targetId, 'pi')]?.models.find((model) => model.isDefault)?.model))
+  const [piCheck, setPiCheck] = useState<{ provider: string; revision: number }>()
+  const provider = piCheck?.provider ?? defaultPiProvider
   const [creating, setCreating] = useState(false)
   const [pendingPreset, setPendingPreset] = useState<AgentPreset>()
   const [error, setError] = useState<string>()
@@ -153,6 +156,10 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
               <span className="qn-row-copy">
                 <span className="qn-list-primary">{agentLabel(agent)} {agent === preferred && <span className="text-xs text-qn-muted">{t('默认')}</span>}</span>
                 {reason && <span className="qn-subtitle block">{translateMessage(reason)}</span>}
+                {connected && targetState === 'ready' && (
+                  <AgentAuthLine key={agent === 'pi' ? piCheck?.revision : undefined}
+                    targetId={targetId} agent={agent} provider={agent === 'pi' ? provider : undefined} />
+                )}
                 {agent === 'pi' && !reason && <span className="qn-subtitle block">{t('工具直接执行')}</span>}
               </span>
               <ChevronRight size={16} className="shrink-0 text-qn-dim" aria-hidden />
@@ -160,6 +167,20 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
           )
         })}
       </div>
+      {connected && targetState === 'ready' && agents.includes('pi') && !defaultPiProvider && (
+        <form className="mt-2 flex items-center gap-2" onSubmit={(event) => {
+          event.preventDefault()
+          const value = new FormData(event.currentTarget).get('provider')
+          if (typeof value === 'string' && value.trim()) {
+            setPiCheck((previous) => ({ provider: value.trim(), revision: (previous?.revision ?? 0) + 1 }))
+          }
+        }}>
+          <input name="provider" aria-label={t('pi 提供方 ID')} placeholder={t('pi 提供方 ID')}
+            maxLength={128} autoCapitalize="none" autoCorrect="off" spellCheck={false}
+            required className="qn-input min-w-0 flex-1" />
+          <Button type="submit" variant="ghost" className="shrink-0">{t('检测认证')}</Button>
+        </form>
+      )}
       {presets.length > 0 && <div className="mt-3">
         <h3 className="mb-1 text-sm text-qn-muted">{t('对话预设')}</h3>
         <div className="qn-list-group">
@@ -183,4 +204,16 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
       </div>}
     </Dialog>
   )
+}
+
+function AgentAuthLine({ targetId, agent, provider }: { targetId: string; agent: AgentKind; provider?: string }) {
+  const check = useApp((state) => state.checkAgentAuth)
+  const [auth, setAuth] = useState<{ provider?: string; status: AgentAuthStatus }>()
+  useEffect(() => {
+    let current = true
+    void check(targetId, agent, provider).then((status) => { if (current) setAuth({ provider, status }) })
+    return () => { current = false }
+  }, [agent, check, provider, targetId])
+  if (!auth || auth.provider !== provider) return null
+  return <span className="qn-subtitle block">{provider ? `${provider} · ` : ''}{agentAuthStatusLabel(auth.status)}</span>
 }

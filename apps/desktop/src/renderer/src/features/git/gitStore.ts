@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { GitBranch, GitCommit, GitStatusResult } from '@qn/protocol'
+import type { GitBranch, GitBranchStatus, GitCommit, GitStatusResult } from '@qn/protocol'
 import { t } from '@qn/codex-client'
 import { serverCall } from '../workspace/serverCall'
 import {
@@ -7,6 +7,7 @@ import {
   describeGitError,
   mergeLogFirstPage,
   repoKey,
+  sameBranchStatus,
   sameBranches,
   sameStatus,
 } from './gitModel'
@@ -24,6 +25,7 @@ export type GitBranches = {
 
 export type GitRepoState = {
   status: GitStatusResult | null
+  branchStatus: GitBranchStatus | null
   branches: GitBranches | null
   commits: GitCommit[]
   commitFiles: Record<string, GitCommitFile[]>
@@ -43,6 +45,7 @@ export type GitRepoState = {
 
 const emptyRepo = (): GitRepoState => ({
   status: null,
+  branchStatus: null,
   branches: null,
   commits: [],
   commitFiles: {},
@@ -62,6 +65,7 @@ export type GitStore = {
   repos: Record<string, GitRepoState>
   /** includeLog=false 时只刷 status/branches，供高频轮询使用。 */
   refresh: (targetId: string, cwd: string, includeLog?: boolean) => Promise<void>
+  refreshBranch: (targetId: string, cwd: string) => Promise<void>
   loadMore: (targetId: string, cwd: string) => Promise<void>
   loadCommitFiles: (targetId: string, cwd: string, commit: string) => Promise<GitCommitFile[]>
   stage: (targetId: string, cwd: string, paths: string[]) => Promise<boolean>
@@ -82,12 +86,14 @@ export type GitStore = {
 
 // 同一仓库的并发刷新/分页/提交文件读取合并，避免轮询与操作互相覆盖。
 const refreshing = new Map<string, Promise<void>>()
+const readingBranch = new Map<string, Promise<void>>()
 // 合并在途刷新时保留「强度」：整刷请求搭上轮询的车也要带上 log。
 const refreshWithLog = new Map<string, boolean>()
 const paging = new Set<string>()
 const readingFiles = new Map<string, Promise<GitCommitFile[]>>()
 
-type RepoContext = { targetId: string; cwd: string; count: number }
+type PollingView = 'panel' | 'badge'
+type RepoContext = { targetId: string; cwd: string; panel: number; badge: number }
 const visibleRepos = new Map<string, RepoContext>()
 let pollTimer: ReturnType<typeof setInterval> | null = null
 let listenersAttached = false
@@ -100,16 +106,18 @@ function refreshVisible(includeLog: boolean): void {
   for (const [key, context] of visibleRepos) {
     // 操作期间的状态以操作结束后的整刷为准，跳过轮询。
     if (state.repos[key]?.operation) continue
-    void state.refresh(context.targetId, context.cwd, includeLog)
+    if (context.panel) void state.refresh(context.targetId, context.cwd, includeLog)
+    else void state.refreshBranch(context.targetId, context.cwd)
   }
 }
 
-/** 面板可见时调用；返回注销函数。不可见（卸载 / IntersectionObserver 判定隐藏）时注销即停。 */
-export function startGitPolling(targetId: string, cwd: string): () => void {
+/** 可见的面板和分支徽标共用轮询。只有徽标可见时只读取分支及上游状态。 */
+export function startGitPolling(targetId: string, cwd: string, view: PollingView = 'panel'): () => void {
   const key = repoKey(targetId, cwd)
   const existing = visibleRepos.get(key)
-  if (existing) existing.count += 1
-  else visibleRepos.set(key, { targetId, cwd, count: 1 })
+  const context = existing ?? { targetId, cwd, panel: 0, badge: 0 }
+  context[view] += 1
+  if (!existing) visibleRepos.set(key, context)
 
   if (!listenersAttached && typeof window !== 'undefined' && typeof document !== 'undefined') {
     // 回到前台/窗口聚焦时整刷（含历史），常规轮询只看工作区与分支。
@@ -126,20 +134,27 @@ export function startGitPolling(targetId: string, cwd: string): () => void {
   return () => {
     if (done) return
     done = true
-    stopGitPolling(targetId, cwd)
+    context[view] -= 1
+    if (context.panel || context.badge) return
+    visibleRepos.delete(key)
+    if (visibleRepos.size === 0 && pollTimer !== null) {
+      clearInterval(pollTimer)
+      pollTimer = null
+    }
   }
 }
 
-export function stopGitPolling(targetId: string, cwd: string): void {
-  const key = repoKey(targetId, cwd)
-  const entry = visibleRepos.get(key)
-  if (!entry) return
-  entry.count -= 1
-  if (entry.count > 0) return
-  visibleRepos.delete(key)
-  if (visibleRepos.size === 0 && pollTimer !== null) {
-    clearInterval(pollTimer)
-    pollTimer = null
+function branchFields({ branch, upstream, ahead, behind }: GitBranchStatus): GitBranchStatus {
+  return { branch, upstream, ahead, behind }
+}
+
+async function readBranch(targetId: string, cwd: string): Promise<GitBranchStatus> {
+  try {
+    return await serverCall(targetId, 'git.branchStatus', { cwd })
+  } catch (err) {
+    if (!['method', 'unknown_method', 'not_implemented'].includes(describeGitError(err).code ?? '')) throw err
+    // 尚未升级的目标仍可显示原有徽标，仅在该目标回退状态读取。
+    return branchFields(await serverCall(targetId, 'git.status', { cwd }))
   }
 }
 
@@ -184,6 +199,28 @@ export const useGit = create<GitStore>((set, get) => {
   return {
     repos: {},
 
+    refreshBranch: (targetId, cwd) => {
+      const key = repoKey(targetId, cwd)
+      const active = refreshing.get(key) ?? readingBranch.get(key)
+      if (active) return active
+      const previousStatus = repo(key).status
+      const task = (async () => {
+        let branchStatus: GitBranchStatus | null
+        try {
+          branchStatus = await readBranch(targetId, cwd)
+        } catch (err) {
+          const { code } = describeGitError(err)
+          if (code !== 'not_repo' && code !== 'git_missing') return
+          branchStatus = null
+        }
+        // 面板途中开始刷新时，由它的完整状态更新徽标。
+        if (refreshing.has(key) || repo(key).status !== previousStatus) return
+        patch(key, (prev) => sameBranchStatus(prev.branchStatus, branchStatus) ? {} : { branchStatus })
+      })().finally(() => { readingBranch.delete(key) })
+      readingBranch.set(key, task)
+      return task
+    },
+
     refresh: async (targetId, cwd, includeLog = true) => {
       const key = repoKey(targetId, cwd)
       const active = refreshing.get(key)
@@ -216,6 +253,7 @@ export const useGit = create<GitStore>((set, get) => {
           patch(key, (prev) => {
             const next: Partial<GitRepoState> = {}
             if (!sameStatus(prev.status, status)) next.status = status
+            if (!sameBranchStatus(prev.branchStatus, status)) next.branchStatus = branchFields(status)
             if (!sameBranches(prev.branches, branches)) next.branches = branches
             if (prev.loading) next.loading = false
             if (prev.error !== null) next.error = null
@@ -229,7 +267,7 @@ export const useGit = create<GitStore>((set, get) => {
             loading: false,
             error: info.message,
             errorCode: info.code,
-            ...(stale ? { status: null, branches: null } : {}),
+            ...(stale ? { status: null, branchStatus: null, branches: null } : {}),
           })
           return
         }

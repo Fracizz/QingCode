@@ -80,31 +80,60 @@ export function createDeltaBuffer(
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/
 
-/**
- * 把流式中的 Markdown 按空行切成块，代码围栏内的空行不切。
- * 流式时每个增量只追加在末尾，前面的块文本不再变化，可以各自缓存解析结果，
- * 避免每个增量都重新解析整条消息（总开销随长度平方增长）。
- * 跨块的引用式链接等少数语法在流式期间可能暂时不生效，结束后应整条重新解析。
- */
-export function splitMarkdownBlocks(text: string): string[] {
-  const blocks: string[] = []
-  let current: string[] = []
-  let fence: { char: string; length: number } | null = null
+/** 单块超过此长度时，流式期间直接显示原文，避免每批重新解析整段列表、表格或代码。 */
+export const STREAM_MARKDOWN_BLOCK_LIMIT = 2_048
+export const ASYNC_MARKDOWN_LIMIT = 6_144
 
-  for (const line of text.split('\n')) {
-    const match = FENCE.exec(line)
-    if (match) {
-      const marker = match[1]!
-      if (!fence) fence = { char: marker[0]!, length: marker.length }
-      else if (marker[0] === fence.char && marker.length >= fence.length && line.trim() === marker) fence = null
-    }
-    if (!fence && line.trim() === '' && current.length > 0) {
-      blocks.push(current.join('\n'))
-      current = []
-      continue
-    }
-    if (current.length > 0 || line.trim() !== '' || fence) current.push(line)
+type Fence = { char: string; length: number }
+type MarkdownScan = { offset: number; start: number | null; fence: Fence | null }
+
+export type MarkdownPreview = {
+  text: string
+  scan: MarkdownScan
+  settled: readonly string[]
+  tail: string | undefined
+}
+
+function scanMarkdownLine(scan: MarkdownScan, line: string): MarkdownScan {
+  let fence = scan.fence
+  const marker = FENCE.exec(line)?.[1]
+  if (marker) {
+    if (!fence) fence = { char: marker[0]!, length: marker.length }
+    else if (marker[0] === fence.char && marker.length >= fence.length && line.trim() === marker) fence = null
   }
-  if (current.length > 0) blocks.push(current.join('\n'))
-  return blocks
+  const start = fence || line.trim() ? scan.start ?? scan.offset : null
+  return { start, fence, offset: scan.offset + line.length + 1 }
+}
+
+/**
+ * 追加时保留已经读过的完整行，只重新判断最后一个可能仍在变化的行。
+ * 已完成的块按空行分隔，围栏内的空行不切。改写（例如完成事件附带修订文本）时重新拆分。
+ */
+export function markdownPreview(text: string, previous?: MarkdownPreview): MarkdownPreview {
+  const cached = previous && text.startsWith(previous.text) ? previous : undefined
+  if (cached?.text === text) return cached
+  let scan: MarkdownScan = cached?.scan ?? { offset: 0, start: null, fence: null }
+  const added: string[] = []
+  for (let end = text.indexOf('\n', scan.offset); end >= 0; end = text.indexOf('\n', scan.offset)) {
+    const next = scanMarkdownLine(scan, text.slice(scan.offset, end))
+    if (scan.start !== null && next.start === null) added.push(text.slice(scan.start, scan.offset - 1))
+    scan = next
+  }
+  const settled = added.length ? [...(cached?.settled ?? []), ...added] : cached?.settled ?? []
+  const last = scanMarkdownLine(scan, text.slice(scan.offset))
+  const tail = last.start !== null ? text.slice(last.start)
+    : scan.start !== null ? text.slice(scan.start, scan.offset - 1) : undefined
+  return { text, scan, settled, tail }
+}
+
+export function splitMarkdownBlocks(text: string): string[] {
+  const { settled, tail } = markdownPreview(text)
+  return tail === undefined ? [...settled] : [...settled, tail]
+}
+
+/** 保守地只复用字母开头的单行段落。空行分隔的这些块不会引入列表、定义或围栏等跨块语义。 */
+export function canKeepMarkdownPreview({ settled, tail }: MarkdownPreview): boolean {
+  const standaloneParagraph = (block: string) =>
+    block.length <= STREAM_MARKDOWN_BLOCK_LIMIT && /^\p{L}/u.test(block) && !/[\r\n]/.test(block)
+  return settled.every(standaloneParagraph) && (tail === undefined || standaloneParagraph(tail))
 }

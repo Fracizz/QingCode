@@ -1,6 +1,5 @@
 // T18/T25 集成点：接入布局、Markdown 链接、文件改动卡片只用这里导出的符号。
 
-export { FilePane } from './FilePane'
 export { useFiles, getFileWatchPaths, subscribeFileWatch } from './filesStore'
 export { createMarkdownLink, qnUrlTransform, PathText, FileChangeActions } from './integrations'
 export type { LinkContext } from './integrations'

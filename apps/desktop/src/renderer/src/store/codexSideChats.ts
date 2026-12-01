@@ -1,11 +1,16 @@
-import { loadRecentThreadHistory, loadThread, openThreadHistory, startThread, t, userItemFromInput } from '@qn/codex-client'
+import { loadRecentThreadHistory, loadThread, openThreadHistory, startThread, t, takeSkillTokens, userItemFromInput } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
+import { rememberAccessMode } from '../features/access/accessModel'
+import { adaptTurnInput } from '../features/composer/agentInput'
+import { turnInputSizeProblem } from '../features/composer/images'
 import { friendlyError } from '../lib/errors'
 import { sessionKey } from '../lib/agents'
 import { buildAnnotatedMessage, type Annotation } from '../lib/annotations'
+import { attachmentsBlocking, buildUserInput, composeMessageText, stripAttachmentPlaceholders } from '../lib/attachments'
 import { transitionLayout } from '../lib/viewTransition'
+import { useModels } from './models'
 import {
-  currentChatKey, currentSideChat, currentThreads, newSideChat, parentAddress, pendingSendKey,
+  currentChatKey, currentSideChat, currentThreads, isOpeningChat, newSideChat, parentAddress, pendingSendKey,
   type ChatAddress, type CodexState, type CodexStore, type PendingSend, type SideChatState,
   type TargetSession,
 } from './codexState'
@@ -79,17 +84,25 @@ export function createCodexSideChats({ get, set }: CodexStore, {
     const { thread } = await startThread(session.rpc, { cwd: side.cwd, ephemeral: true })
     patchSession(key, (value) => ({ ...value, state: loadThread(value.state, thread) }))
     inheritThreadPrefs(parentAddress(side), thread.id)
+    if (side.draftModel) {
+      const saved = get().sessions[key]?.state.threads[thread.id]?.savedConfig
+      useModels.getState().rememberThreadPrefs(side.targetId, side.agent, thread.id,
+        { ...side.draftModel, seen: saved })
+    }
+    const access = side.draftAccess
+    if (access) set((state) => ({
+      access: rememberAccessMode(state.access, { ...parentAddress(side), threadId: thread.id }, access),
+    }))
     return thread.id
   }
 
   const actions: Pick<CodexState, 'openSideChat' | 'addSideAnnotation' | 'editSideAnnotation' | 'removeSideAnnotation' |
-    'sendSide' | 'setSideDraft' | 'clearSideError' | 'closeSideChat' | 'restartSideChat' | 'endSideChat' | 'interruptSide'> = {
+    'sendSide' | 'setSideDraft' | 'updateSideDraft' | 'clearSideError' | 'closeSideChat' | 'restartSideChat' | 'endSideChat' | 'interruptSide'> = {
     openSideChat: (quote) => {
       const state = get()
       if (!state.currentTargetId || !state.currentThreadId) return
-      if (changingParentThreads.has(pendingSendKey({
-        targetId: state.currentTargetId, agent: state.currentAgent, threadId: state.currentThreadId,
-      }))) return
+      const chat = { targetId: state.currentTargetId, agent: state.currentAgent, threadId: state.currentThreadId }
+      if (isOpeningChat(state, chat) || changingParentThreads.has(pendingSendKey(chat))) return
       const key = currentChatKey(state)
       const parent = currentThreads(state).find((thread) => thread.id === state.currentThreadId && thread.agent === state.currentAgent)
       const side = state.sideChats[key] ?? newSideChat({
@@ -98,7 +111,7 @@ export function createCodexSideChats({ get, set }: CodexStore, {
       if (side.ending) return
       const show = () => set((latest) => {
         const current = latest.sideChats[key] ?? side
-        if (current.ending || changingParentThreads.has(pendingSendKey(parentAddress(current)))) return latest
+        if (current.ending || isOpeningChat(latest, chat) || changingParentThreads.has(pendingSendKey(chat))) return latest
         const annotations = quote?.trim() ? [...current.annotations, sideAnnotation(quote)] : current.annotations
         return { sideChats: { ...latest.sideChats, [key]: { ...current, open: true, annotations } } }
       })
@@ -130,51 +143,68 @@ export function createCodexSideChats({ get, set }: CodexStore, {
       }
     },
 
-    sendSide: async (text, mode) => {
-      const key = currentChatKey(get())
-      const side = get().sideChats[key]
-      if (!side || side.busy || side.expired ||
-        changingParentThreads.has(pendingSendKey(parentAddress(side)))) return
-      const message = buildAnnotatedMessage(side.annotations, text)
-      if (!message) return
-      const initialSend = side.threadId ? undefined : userItemFromInput(globalThis.crypto.randomUUID(),
-        [{ type: 'text', text: message.trim(), text_elements: [] }])
+    sendSide: async (text, mode, knownSkills = []) => {
+      const state = get()
+      const key = currentChatKey(state)
+      const side = state.sideChats[key]
+      if (!side || side.busy || side.expired || isOpeningChat(state, parentAddress(side)) ||
+        changingParentThreads.has(pendingSendKey(parentAddress(side)))) return false
+      const attachments = side.attachments ?? []
+      const message = buildAnnotatedMessage(side.annotations, composeMessageText(text, attachments))
+      const { skills } = takeSkillTokens(text, knownSkills)
+      const input = buildUserInput(message, attachments, skills)
+      const attachmentError = attachmentsBlocking(attachments) ?? turnInputSizeProblem(adaptTurnInput(side.agent, input))
+      if (attachmentError) {
+        patchSide(key, { error: attachmentError })
+        return false
+      }
+      if (!input.length) return false
+      const initialSend = side.threadId ? undefined : userItemFromInput(globalThis.crypto.randomUUID(), input)
       patchSide(key, { busy: true, error: null, initialSend })
       const { targetId, agent } = side
       try {
         let threadId = side.threadId
         if (!threadId) {
           threadId = await createSideThread(side)
-          patchSide(key, { threadId })
+          patchSide(key, { threadId, draftModel: undefined, draftAccess: undefined })
         }
         if (get().sending) throw new Error(t('正在提交另一条消息，请稍后重试'))
         if (get().sideChats[key]?.expired) {
           patchSide(key, { initialSend: initialSend && { ...initialSend, sendError: 'failed' } })
-          return
+          return false
         }
-        const sending = get().send(message, { targetId, agent, threadId, sideKey: key, mode })
+        const sending = get().send(message, { targetId, agent, threadId, sideKey: key, mode, input })
         patchSide(key, { initialSend: undefined })
         const sent = await sending
         const latest = get().sideChats[key]
         if (sent && latest) {
           const sentAnnotations = new Set(side.annotations.map((annotation) => annotation.id))
           patchSide(key, {
-            firstMessage: latest.firstMessage || message,
-            draft: latest.draft === text ? '' : latest.draft,
+            firstMessage: latest.firstMessage || buildAnnotatedMessage(side.annotations, stripAttachmentPlaceholders(text, attachments)),
+            draft: latest.draft === text ? '' : stripAttachmentPlaceholders(latest.draft, attachments),
+            attachments: latest.attachments?.filter((item) => !attachments.includes(item)),
+            skills: latest.skills?.filter((item) => !side.skills?.includes(item)),
             annotations: latest.annotations.filter((annotation) => !sentAnnotations.has(annotation.id)),
           })
         }
+        return sent
       } catch (err) {
         patchSide(key, {
           error: friendlyError(err, t('侧聊发送失败')),
           initialSend: initialSend && { ...initialSend, sendError: 'failed' },
         })
+        return false
       } finally {
         patchSide(key, { busy: false })
       }
     },
 
     setSideDraft: (draft) => patchSide(currentChatKey(get()), { draft }),
+    updateSideDraft: (key, draftId, update) => set((state) => {
+      const side = state.sideChats[key]
+      if (!side || side.draftId !== draftId) return state
+      return { sideChats: { ...state.sideChats, [key]: { ...side, ...update(side) } } }
+    }),
     clearSideError: () => patchSide(currentChatKey(get()), { error: null }),
     closeSideChat: () => {
       const state = get()
@@ -184,7 +214,7 @@ export function createCodexSideChats({ get, set }: CodexStore, {
     restartSideChat: async () => {
       const state = get()
       const side = currentSideChat(state)
-      if (!side?.expired || !side.threadId || side.busy ||
+      if (!side?.expired || !side.threadId || side.busy || isOpeningChat(state, parentAddress(side)) ||
         changingParentThreads.has(pendingSendKey(parentAddress(side)))) return
       const key = currentChatKey(state)
       const oldKey = pendingSendKey({ ...side, threadId: side.threadId })
@@ -253,7 +283,7 @@ export function createCodexSideChats({ get, set }: CodexStore, {
       const chat = threadId ? { targetId, agent, threadId } : null
       const chatKey = chat ? pendingSendKey(chat) : null
       if (side.busy || (chatKey && submitting.has(chatKey))) return
-      if (!discardUnsent && (side.draft.trim() || side.annotations.length || (chatKey && state.pendingSends[chatKey]?.length))) {
+      if (!discardUnsent && (side.draft.trim() || side.attachments?.length || side.annotations.length || (chatKey && state.pendingSends[chatKey]?.length))) {
         patchSide(key, { error: t('请先确认丢弃侧边对话中未发送的内容') })
         return
       }

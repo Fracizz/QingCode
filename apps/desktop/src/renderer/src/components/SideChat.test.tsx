@@ -28,7 +28,8 @@ it.each([
       key, targetId: chat.targetId, agent: chat.agent, rpc, transport,
       state: { threads: { side: { id: 'side', status: running ? 'running' : 'idle', activeTurnId: running ? 'turn' : null,
         items: [], pendingApprovals: [] } } },
-      threadsAwaitingResume: new Set(), opened: true, openedConfig: null, opening: false,
+      threadsAwaitingResume: new Set(), opened: true,
+      openedConfig: { directory: undefined, accessModes: true, mcpStatus: true }, opening: false,
       openError: null, openFailure: null, agentVersion: null, lastSeq: null,
     } },
     pendingSends: queued ? { [pendingSendKey(chat)]: [{ id: 1, text: '排队消息', overrides: {}, input: [] }] } : {},
@@ -44,6 +45,12 @@ it.each([
     .find((button) => button.textContent === label)!
   try {
     await act(() => root.render(<TooltipProvider><SideChat /></TooltipProvider>))
+    expect(host.querySelector('button[aria-label="MCP 服务状态"]')).toBeNull()
+    const composer = host.querySelector('.qn-vt-composer')!
+    expect(composer.querySelector('button[aria-label^="访问模式"]')).not.toBeNull()
+    expect(composer.querySelector('button[aria-label="添加附件"]')).not.toBeNull()
+    expect(composer.firstElementChild?.lastElementChild?.getAttribute('aria-hidden')).toBe('true')
+    expect(composer.firstElementChild?.lastElementChild?.textContent).toBe('')
     const end = host.querySelector<HTMLButtonElement>('button[aria-label="结束侧边对话"]')!
     expect(end.disabled).toBe(false)
     await act(() => end.click())
@@ -85,7 +92,8 @@ it('持久分支侧聊折叠工作过程，队列优先于下一条建议', asyn
         ],
         promptSuggestion: { turnId: 'turn', text: '继续检查配置' },
       } } },
-      threadsAwaitingResume: new Set(), opened: true, openedConfig: null, opening: false,
+      threadsAwaitingResume: new Set(), opened: true,
+      openedConfig: { directory: undefined, accessModes: true, mcpStatus: true }, opening: false,
       openError: null, openFailure: null, agentVersion: null, lastSeq: null,
     } },
     pendingSends: { [pendingSendKey(chat)]: [{ id: 1, text: '排队消息', overrides: {}, input: [] }] },
@@ -97,6 +105,7 @@ it('持久分支侧聊折叠工作过程，队列优先于下一条建议', asyn
   const root = createRoot(host)
   try {
     await act(() => root.render(<TooltipProvider><SideChat /></TooltipProvider>))
+    expect(host.querySelector('button[aria-label="MCP 服务状态"]')).toBeNull()
     expect(host.querySelector('summary')?.textContent).toBe('工作过程')
     expect(host.textContent).not.toContain('node --version')
     expect(host.textContent).not.toContain('继续检查配置')

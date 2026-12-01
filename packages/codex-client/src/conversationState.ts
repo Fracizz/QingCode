@@ -1,4 +1,5 @@
 import { t } from '../../protocol/src/i18n'
+import type { AnsweredQuestion } from '../../protocol/src/asyncQuestions'
 import type { RequestId, Thread, UserInput } from './codex-types'
 import type { ThreadHistoryCursor } from './api'
 import type { BackgroundTaskView } from './agentControls'
@@ -67,7 +68,7 @@ export type ItemView =
       clientId?: string
       steering?: 'currentTurn' | 'nextTurn'
       text: string
-      answeredQuestionIds?: string[]
+      answeredQuestions?: AnsweredQuestion[]
       /** 图片：data URL / http URL（可直接显示），或目标机上的本地图片路径（只显示文件名）。 */
       images?: string[]
       /** 用户附加的文件（目标机绝对路径）。 */

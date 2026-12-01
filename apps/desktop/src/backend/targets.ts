@@ -8,6 +8,7 @@ import { connectLocalTarget } from './localTarget'
 import { redactToken } from './remoteCommands'
 import { RouterError } from './router'
 import { ServerClientError } from './serverClient'
+import { upgradeWhenIdle } from './serverUpgrade'
 import { readServerManifest } from './sshDeployment'
 import { connectSshWithFallback } from './sshFallback'
 import { connectSshTarget, runRemoteServerCommands, testSshTarget } from './sshTarget'
@@ -69,6 +70,7 @@ interface Session {
   attempt: number
   retryTimer: ReturnType<typeof setTimeout> | null
   connectController: AbortController | null
+  idleUpgrade?: AbortController
   credentials: TargetCredentials
   remember: TargetCredentials | null
   /** 渲染进程 open/attach 过的 agent；重连后逐个补 attach。 */
@@ -101,6 +103,7 @@ function describe(err: unknown): string {
 export class TargetManager {
   private readonly sessions = new Map<string, Session>()
   private readonly updating = new Set<string>()
+  private readonly startupUpgrades = new Map<string, AbortController>()
   private readonly gate: HostKeyDecider
   private readonly createSsh: LinkFactory<SshLinkContext>
   private readonly createLocal: LinkFactory<LocalLinkContext>
@@ -185,6 +188,8 @@ export class TargetManager {
     session.remember = remember && Object.keys(credentials).length > 0 ? { ...credentials } : null
     session.attempt = 0
     this.clearRetry(session)
+    this.cancelStartupUpgrade(target.id)
+    this.cancelIdleUpgrade(session)
     const generation = ++session.generation
     session.connectController?.abort()
     const previousLink = session.link
@@ -237,6 +242,8 @@ export class TargetManager {
     }
 
     this.updating.add(id)
+    this.cancelStartupUpgrade(id)
+    this.cancelIdleUpgrade(session)
     this.clearRetry(session)
     const generation = ++session.generation
     session.connectController?.abort()
@@ -305,7 +312,11 @@ export class TargetManager {
   /** 目标配置变更（如开启/关闭直连）后同步给现有会话，下次重连生效。 */
   updateTarget(target: Target): void {
     const session = this.sessions.get(target.id)
-    if (session) session.target = target
+    if (session) {
+      this.cancelStartupUpgrade(target.id)
+      if (session.link?.viaDirect) this.cancelIdleUpgrade(session)
+      session.target = target
+    }
   }
 
   disconnect(id: string): void {
@@ -315,6 +326,8 @@ export class TargetManager {
     session.remember = null
     session.everReady = false
     this.clearRetry(session)
+    this.cancelStartupUpgrade(id)
+    this.cancelIdleUpgrade(session)
     session.generation++
     session.connectController?.abort()
     session.connectController = null
@@ -344,6 +357,12 @@ export class TargetManager {
 
   restartAgent(id: string, params: unknown): Promise<unknown> {
     return this.requestManagement(id, 'agent.restart', params, '请通过本机或 SSH 连接重启 Agent')
+  }
+
+  probeAgentAuth(id: string, params: unknown, configured: boolean): Promise<unknown> {
+    // 纯 TLS 连接可查询目标默认配置。自定义路径只由本机 IPC 或 SSH 通道传入。
+    if (!configured || this.sessions.get(id)?.target.kind === 'direct') return this.request(id, 'agent.authStatus', params)
+    return this.requestManagement(id, 'agent.authStatus', params, '请通过本机或 SSH 连接检测自定义 Agent')
   }
 
   /** npm 安装可能持续数分钟，单独放宽等待时间；直连目标不允许安装。 */
@@ -448,6 +467,7 @@ export class TargetManager {
       onClose: (err) => {
         if (!isCurrent() || !opened) return
         opened = false
+        this.cancelIdleUpgrade(session)
         session.link = null
         const reconnect = session.everReady && (session.state === 'ready' || !signal)
         const detail = err ? describe(err) : '连接已断开'
@@ -526,6 +546,11 @@ export class TargetManager {
       session.attempt = 0
       this.setState(session, 'ready', link.notice)
       this.resolveWaiters(session)
+      if (link.retryUpgrade) this.queueIdleUpgrade(session, link, link.retryUpgrade)
+      if (signal && !forceReplace && session.target.kind === 'ssh' && link.viaDirect &&
+          runningVersion && expectedVersion && runningVersion !== expectedVersion) {
+        void this.upgradeRestoredSsh(session, session.target, link)
+      }
       const remember = session.remember
       if (remember) {
         session.remember = null
@@ -540,6 +565,62 @@ export class TargetManager {
       if (!isCurrent() || session.retryTimer) return
       this.handleFailure(session, err, !signal)
     }
+  }
+
+  private async upgradeRestoredSsh(session: Session, target: SshTarget, restored: TargetLink): Promise<void> {
+    const controller = new AbortController()
+    this.startupUpgrades.set(session.id, controller)
+    const report = (detail: string) => {
+      if (!controller.signal.aborted && session.link === restored && session.state === 'ready') {
+        this.setState(session, 'ready', detail)
+      }
+    }
+    const deploy = (signal: AbortSignal) => this.createSsh({
+      target,
+      credentials: session.credentials,
+      resourcesPath: this.options.resourcesPath,
+      userData: this.options.userData,
+      appVersion: this.options.appVersion,
+      gate: { verify: (host, port, fingerprint) => this.gate.verify(host, port, fingerprint, false) },
+      hooks: { onState() {}, onEvent() {}, onCodexRecv() {}, onClose() {} },
+      signal: AbortSignal.any([signal, AbortSignal.timeout(STARTUP_CONNECT_TIMEOUT_MS)]),
+    })
+    try {
+      // 普通部署只会替换空闲 daemon。SSH 通道不接管已恢复的直连，替换后走既有重连逻辑。
+      const link = await deploy(controller.signal)
+      link.close()
+      if (link.notice) report(link.notice)
+      if (!controller.signal.aborted && link.retryUpgrade && link.server?.version === restored.server?.version) {
+        this.queueIdleUpgrade(session, restored, async (signal) => {
+          const pending = await deploy(signal)
+          pending.close()
+          return !!pending.server && pending.server.version !== restored.server?.version && !pending.retryUpgrade
+        })
+      }
+    } catch (err) {
+      report(`远端 Server 更新未完成（${describe(err)}）`)
+    } finally {
+      if (this.startupUpgrades.get(session.id) === controller) this.startupUpgrades.delete(session.id)
+    }
+  }
+
+  private cancelStartupUpgrade(id: string): void {
+    this.startupUpgrades.get(id)?.abort()
+    this.startupUpgrades.delete(id)
+  }
+
+  private queueIdleUpgrade(session: Session, link: TargetLink, retry: NonNullable<TargetLink['retryUpgrade']>): void {
+    if (session.link !== link || session.idleUpgrade) return
+    const controller = new AbortController()
+    session.idleUpgrade = controller
+    void upgradeWhenIdle(link, retry, controller.signal).finally(() => {
+      if (session.idleUpgrade === controller) session.idleUpgrade = undefined
+    })
+  }
+
+  private cancelIdleUpgrade(session: Session): void {
+    session.idleUpgrade?.abort()
+    session.idleUpgrade = undefined
   }
 
   private handleFailure(session: Session, err: unknown, retry: boolean): void {

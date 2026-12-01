@@ -47,10 +47,11 @@ function turnLinks(flow: TurnEntry[]): TurnLink[] {
 }
 
 export function TurnNavigation({
-  flow, firstVisible, scrollRef, contentRef, onJump,
+  flow, firstVisible, hasNewer, scrollRef, contentRef, onJump,
 }: {
   flow: TurnEntry[]
   firstVisible: number
+  hasNewer: boolean
   scrollRef: RefObject<HTMLDivElement | null>
   contentRef: RefObject<HTMLDivElement | null>
   onJump: (id: string, index: number) => void
@@ -93,7 +94,7 @@ export function TurnNavigation({
     if (!scroll || !content || leadingId === undefined || lastId === undefined) return
 
     const update = () => {
-      if (isAtBottom(scroll.scrollTop, scroll.scrollHeight, scroll.clientHeight, 1)) {
+      if (!hasNewer && isAtBottom(scroll.scrollTop, scroll.scrollHeight, scroll.clientHeight, 1)) {
         setActiveId(lastId)
         return
       }
@@ -122,7 +123,7 @@ export function TurnNavigation({
       resize.disconnect()
       cancelAnimationFrame(frame)
     }
-  }, [contentRef, scrollRef, firstVisible, leadingId, lastId])
+  }, [contentRef, scrollRef, firstVisible, hasNewer, leadingId, lastId])
 
   useLayoutEffect(() => {
     const rail = railRef.current

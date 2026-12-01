@@ -3,6 +3,8 @@
  * 纯逻辑：严格 LF 分帧与记录分类；IO：spawn / stdin / stdout / stderr / 退出清理。
  */
 import { spawn } from 'node:child_process'
+import { AgentRpcError } from '../agentRpcError'
+import { isRecord } from '../agentV2'
 import { forceAgentProcess } from '../forceAgentProcess'
 import { redact } from '../log'
 import { isPiDialogRequest } from './extensionUi'
@@ -11,38 +13,103 @@ import type { PiCommand } from './resolve'
 export type RpcRecord = Record<string, unknown>
 export type RecordKind = 'response' | 'extension_ui' | 'event'
 
-export interface SplitResult {
-  records: RpcRecord[]
-  remainder: string
-  invalid: number
-}
-
 const MAX_LINE_BYTES = 16 * 1024 * 1024
+const MAX_HISTORY_LINE_BYTES = 64 * 1024 * 1024
+const ENVELOPE_BYTES = 1024
 
 /**
- * 只按 LF 切分，去掉可选的 CR；U+2028/U+2029 是 JSON 字符串里的合法字符，不能当记录边界
- * （Node 的 readline 会误切，故这里不用）。末尾未换行的一段留到下次 push。
+ * 仅在新收到的字节中找 LF，完整行再解码 UTF-8。分片缓冲按倍数扩张，避免反复复制长行。
+ * 超长行的剩余部分跳过到下一个 LF，同一数据块中的后续记录仍可处理。
  */
-export function splitJsonl(buffer: string): SplitResult {
-  const parts = buffer.split('\n')
-  const remainder = parts.pop() ?? ''
-  const records: RpcRecord[] = []
-  let invalid = 0
-  for (const raw of parts) {
-    const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw
-    if (!line.trim()) continue
-    try {
-      const parsed: unknown = JSON.parse(line)
-      if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
-        records.push(parsed as RpcRecord)
-      } else {
-        invalid += 1
+class JsonlLines {
+  private buffer = Buffer.alloc(0)
+  private used = 0
+  private limit = MAX_LINE_BYTES
+  private discarding = false
+
+  constructor(
+    private readonly onLine: (line: Buffer) => void,
+    private readonly onOversize: (prefix: Buffer) => void,
+    private readonly allowsLargeLine: (prefix: Buffer) => boolean,
+  ) {}
+
+  push(chunk: Buffer): void {
+    let offset = 0
+    while (offset < chunk.length) {
+      const newline = chunk.indexOf(0x0a, offset)
+      const end = newline < 0 ? chunk.length : newline
+      const part = chunk.subarray(offset, end)
+      offset = newline < 0 ? chunk.length : end + 1
+      if (this.discarding) {
+        this.discarding = newline < 0
+        continue
       }
-    } catch {
-      invalid += 1
+      const length = this.used + part.length
+      if (length > this.limit) {
+        const prefix = this.prefix(part)
+        if (length > MAX_HISTORY_LINE_BYTES || !this.allowsLargeLine(prefix)) {
+          this.reset()
+          this.discarding = newline < 0
+          this.onOversize(prefix)
+          continue
+        }
+        this.limit = MAX_HISTORY_LINE_BYTES
+      }
+      if (newline >= 0 && this.used === 0) {
+        this.reset()
+        this.onLine(part)
+        continue
+      }
+      this.append(part, length)
+      if (newline >= 0) {
+        const line = this.buffer.subarray(0, this.used)
+        this.reset()
+        this.onLine(line)
+      }
     }
   }
-  return { records, remainder, invalid }
+
+  reset(): void {
+    this.used = 0
+    this.limit = MAX_LINE_BYTES
+    this.discarding = false
+    if (this.buffer.length > 64 * 1024) this.buffer = Buffer.alloc(0)
+  }
+
+  private prefix(part: Buffer): Buffer {
+    if (this.used >= ENVELOPE_BYTES) return this.buffer.subarray(0, ENVELOPE_BYTES)
+    if (this.used === 0) return part.subarray(0, ENVELOPE_BYTES)
+    return Buffer.concat([this.buffer.subarray(0, this.used), part.subarray(0, ENVELOPE_BYTES - this.used)])
+  }
+
+  private append(part: Buffer, length: number): void {
+    if (length > this.buffer.length) {
+      const buffer = Buffer.allocUnsafe(Math.min(MAX_HISTORY_LINE_BYTES, Math.max(length, this.buffer.length * 2, 4096)))
+      this.buffer.copy(buffer, 0, 0, this.used)
+      this.buffer = buffer
+    }
+    part.copy(this.buffer, this.used)
+    this.used = length
+  }
+}
+
+/** 只读开头的顶层标量字段，不从 data、文本或嵌套对象中提取 id。 */
+function envelope(prefix: Buffer): { id?: string; type?: string } {
+  const source = prefix.toString('utf8')
+  const start = /^\s*\{/.exec(source)
+  const result: { id?: string; type?: string } = {}
+  if (!start) return result
+  const field = /\s*"([^"\\]*)"\s*:\s*("(?:[^"\\]|\\.)*"|true|false|null|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*[,}]/y
+  field.lastIndex = start[0].length
+  for (let match = field.exec(source); match; match = field.exec(source)) {
+    const [, key, value] = match
+    if (value && /^"[\w-]+"$/.test(value)) {
+      if (key === 'type') result.type = value.slice(1, -1)
+      if (key === 'id') result.id = value.slice(1, -1)
+    }
+    if (result.type && result.id) break
+  }
+  return result
 }
 
 /** 响应按 id 关联；扩展 UI 记录单独分流，对话框交给用户本人决定。 */
@@ -99,6 +166,7 @@ export interface PiExitInfo {
 }
 
 interface Waiter {
+  largeReply: boolean
   resolve(record: RpcRecord): void
   reject(err: Error): void
   timer: ReturnType<typeof setTimeout> | null
@@ -112,7 +180,11 @@ export class PiRpcProcess {
   private readonly dialogListeners = new Set<(record: RpcRecord) => void>()
   private readonly openDialogs = new Set<string>()
   private child: PiProcessLike | null = null
-  private stdoutRemainder = ''
+  private readonly stdout = new JsonlLines(
+    (line) => this.onStdoutLine(line),
+    (prefix) => this.onOversizeStdout(prefix),
+    (prefix) => this.allowsLargeStdout(prefix),
+  )
   private stderrRemainder = ''
   private counter = 0
   private closed = false
@@ -140,7 +212,9 @@ export class PiRpcProcess {
       env: { ...process.env },
     })
     this.child = child
-    child.stdout?.on('data', (chunk) => this.onStdout(toText(chunk)))
+    child.stdout?.on('data', (chunk) => {
+      if (!this.closed && !this.exited) this.stdout.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+    })
     child.stderr?.on('data', (chunk) => this.onStderr(toText(chunk)))
     child.on('error', (err) => {
       this.options.log(`pi RPC 启动失败: ${redact(err.message)}`) // i18n-ignore: 仅进日志
@@ -157,6 +231,8 @@ export class PiRpcProcess {
     const id = `qn-pi-${++this.counter}`
     return new Promise<RpcRecord>((resolve, reject) => {
       const waiter: Waiter = {
+        // 官方 RPC 用一条 JSONL 返回完整历史，下游按 QingCode 帧的大小另行分页。
+        largeReply: type === 'get_messages' || type === 'get_entries',
         resolve,
         reject,
         timer: null,
@@ -216,6 +292,7 @@ export class PiRpcProcess {
     this.closed = true
     const child = this.child
     this.rejectPending(new Error('pi RPC 已关闭'))
+    this.stdout.reset()
     if (!child) return
     try {
       child?.stdin?.end()
@@ -235,6 +312,7 @@ export class PiRpcProcess {
   async forceClose(): Promise<void> {
     this.closed = true
     this.rejectPending(new Error('pi RPC 已关闭'))
+    this.stdout.reset()
     const child = this.child
     if (!child || this.exited) return
     await forceAgentProcess(child, (onExit) => this.onExit(onExit), 'pi 尚未退出，请稍后重试')
@@ -250,36 +328,70 @@ export class PiRpcProcess {
     }
   }
 
-  private onStdout(chunk: string): void {
-    if (this.closed) return
-    this.stdoutRemainder += chunk
-    if (this.stdoutRemainder.length > MAX_LINE_BYTES) {
-      this.stdoutRemainder = ''
-      this.options.log('pi RPC stdout 单行过长，已丢弃') // i18n-ignore: 仅进日志
+  private allowsLargeStdout(prefix: Buffer): boolean {
+    const { id, type } = envelope(prefix)
+    if (type && type !== 'response') return false
+    if (id) return this.pending.get(id)?.largeReply === true
+    // JSON 属性不保证顺序。无法从开头关联时先收齐，再按完整响应验证长度。
+    for (const waiter of this.pending.values()) if (waiter.largeReply) return true
+    return false
+  }
+
+  private onOversizeStdout(prefix: Buffer): void {
+    this.options.log('pi RPC stdout 单行过长，已丢弃') // i18n-ignore: 仅进日志
+    const { id, type } = envelope(prefix)
+    if (type && type !== 'response') return
+    if (id) {
+      this.rejectOversizeReply(id)
       return
     }
-    const { records, remainder, invalid } = splitJsonl(this.stdoutRemainder)
-    this.stdoutRemainder = remainder
-    if (invalid > 0) this.options.log(`pi RPC stdout 出现 ${invalid} 行非 JSON 记录`) // i18n-ignore: 仅进日志
-    for (const record of records) {
-      const kind = classifyRecord(record)
-      if (kind === 'response') {
-        const id = typeof record.id === 'string' ? record.id : null
-        const waiter = id ? this.pending.get(id) : null
-        if (waiter && id) {
+    // 行的数据可能在 id 之前。超过硬上限时只能结束待处理的历史请求，保留其它命令。
+    for (const [pendingId, waiter] of this.pending) if (waiter.largeReply) this.rejectOversizeReply(pendingId)
+  }
+
+  private rejectOversizeReply(id: string): void {
+    const waiter = this.pending.get(id)
+    if (!waiter) return
+    clearTimer(waiter)
+    this.pending.delete(id)
+    waiter.reject(new AgentRpcError(-32603, '对话数据超过传输大小上限'))
+  }
+
+  private onStdoutLine(line: Buffer): void {
+    if (this.closed || this.exited) return
+    const text = line.toString('utf8').trim()
+    if (!text) return
+    let record: unknown
+    try {
+      record = JSON.parse(text)
+    } catch {
+      // 无效记录与非对象 JSON 统一处理，后面的协议记录照常接收。
+    }
+    if (!isRecord(record)) {
+      this.options.log('pi RPC stdout 出现非 JSON 记录') // i18n-ignore: 仅进日志
+      return
+    }
+    const kind = classifyRecord(record)
+    if (kind === 'response') {
+      const id = typeof record.id === 'string' ? record.id : null
+      const waiter = id ? this.pending.get(id) : null
+      if (waiter && id) {
+        if (line.length > MAX_LINE_BYTES && !waiter.largeReply) this.rejectOversizeReply(id)
+        else {
           clearTimer(waiter)
           this.pending.delete(id)
           waiter.resolve(record)
         }
-        continue
       }
-      // 通知类扩展 UI 记录不需要回应；对话框会阻塞 pi，交给上层展示给用户。
-      if (kind === 'extension_ui') {
-        if (isPiDialogRequest(record)) this.openDialog(record)
-        if (record.type !== 'extension_ui_request' || (record.method !== 'set_editor_text' && record.method !== 'notify')) continue
-      }
-      for (const cb of [...this.eventListeners]) cb(record)
+      return
     }
+    if (line.length > MAX_LINE_BYTES) return
+    // 通知类扩展 UI 记录不需要回应；对话框会阻塞 pi，交给上层展示给用户。
+    if (kind === 'extension_ui') {
+      if (isPiDialogRequest(record)) this.openDialog(record)
+      if (record.type !== 'extension_ui_request' || (record.method !== 'set_editor_text' && record.method !== 'notify')) return
+    }
+    for (const cb of [...this.eventListeners]) cb(record)
   }
 
   private openDialog(record: RpcRecord): void {
@@ -306,6 +418,7 @@ export class PiRpcProcess {
   private handleExit(code: number | null, signal: NodeJS.Signals | null): void {
     if (this.exited) return
     this.exited = true
+    this.stdout.reset()
     this.rejectPending(new Error('pi RPC 已退出'))
     for (const cb of [...this.exitListeners]) cb({ code, signal })
   }

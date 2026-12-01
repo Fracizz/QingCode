@@ -24,7 +24,7 @@
 
 ## Quick start
 
-1. Install and sign in to an official agent on the target machine: run `codex login`, run `/login` inside `claude` or configure an API key yourself, or set up pi the official way. QingCode Next has no sign-in screen of its own.
+1. Install and authenticate the official agent on the target machine. For Codex, run `codex login`. For Claude, run `/login` inside the official `claude` program. For pi, configure a provider in the official program.
 2. Open QingCode Next. The local target is available by default. Add remote machines from the sidebar or from **Settings → Connections**.
 3. Pick a target, click **Add project…**, and choose the project folder. Decide whether to trust the project when you first open it.
 4. Press `Ctrl+N` for a new session, choose the agent, model, and access mode in the composer, and send a message.

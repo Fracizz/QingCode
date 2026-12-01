@@ -1,4 +1,4 @@
-import { sessionDisplayStatus, t } from '@qn/codex-client'
+import { t, threadDisplayStatus, type ThreadView } from '@qn/codex-client'
 import { archivedThreadKey } from './agents'
 import { byCreatedAt, type ThreadSummary } from './state'
 import type { AgentKind, Project, Target } from './types'
@@ -161,8 +161,8 @@ export function parsePreferences(raw: unknown): WorkspacePreferences | undefined
   }
 }
 
-export function recentThreadStatus(thread: WorkspaceThread, view?: Parameters<typeof sessionDisplayStatus>[0]) {
-  return sessionDisplayStatus(view, thread.activity, thread.unread)
+export function recentThreadStatus(thread: WorkspaceThread, threads?: Readonly<Record<string, ThreadView>>) {
+  return threadDisplayStatus(threads, thread.id, thread.activity, thread.unread)
 }
 
 /**

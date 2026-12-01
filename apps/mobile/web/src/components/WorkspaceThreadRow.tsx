@@ -94,8 +94,10 @@ export function WorkspaceThreadRow({
   // 只订阅派生出的状态字符串：订阅整个线程视图时，流式增量每次都会让这一行重渲染。
   const attention = useAttention((snapshot) => desktopId ? snapshot[attentionScope(desktopId, thread.targetId)]
     ?.find(({ agent, threadId }) => agent === thread.agent && threadId === thread.id) : undefined)
-  const status = attentionStatus(attention, useApp((s) => recentThreadStatus({ ...thread, unread: unread ?? thread.unread },
-    s.sessions[sessionKey(thread.targetId, thread.agent)]?.state.threads[thread.id])))
+  const status = attentionStatus(attention, useApp((s) => {
+    const threads = s.sessions[sessionKey(thread.targetId, thread.agent)]?.state.threads
+    return recentThreadStatus({ ...thread, unread: unread ?? thread.unread }, threads)
+  }))
   const preview = threadPreviewLine(thread.title, thread.preview)
   const { titleLine, previewLine, hidePreview } = useRepeatedPreview(thread.title, preview)
   const row = useRef<HTMLDivElement>(null)

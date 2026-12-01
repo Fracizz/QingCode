@@ -1,8 +1,10 @@
+import { promises as fs } from 'node:fs'
 import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
-import { listProjectFiles, previewProjectFile, readProjectFile, searchProjectFiles } from './projectFiles'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { WorkspaceContext } from '../registry'
+import { cancelProjectSearch, listProjectFiles, previewProjectFile, readProjectFile, searchProjectFiles } from './projectFiles'
 
 const temp: string[] = []
 afterEach(async () => {
@@ -46,6 +48,56 @@ describe('项目只读文件', () => {
     await expect(previewProjectFile({ root, path: '../outside' })).rejects.toMatchObject({ code: 'params' })
     await expect(previewProjectFile({ root, path: 'external/outside' })).rejects.toMatchObject({ code: 'permission' })
     expect((await listProjectFiles({ root })).entries.map((entry) => entry.path)).not.toContain('external')
+  })
+
+  it('只为命中的文件读取元数据，保留相对路径匹配、排序和截断', async () => {
+    const { root } = await fixture()
+    for (const name of ['c-hit.ts', 'b-hit.ts', 'a-hit.ts', 'other.ts']) await writeFile(join(root, 'src', name), name)
+    const stat = vi.spyOn(fs, 'lstat')
+    try {
+      const result = await searchProjectFiles({ root, query: 'SRC/a-hit', limit: 1 })
+      expect(result).toMatchObject({ entries: [{ path: 'src/a-hit.ts', size: 8 }], truncated: false })
+      expect(stat.mock.calls.map(([file]) => file)).toEqual([join(root, 'src'), join(root, 'src', 'a-hit.ts')])
+      stat.mockClear()
+      const truncated = await searchProjectFiles({ root, query: 'hit', limit: 1 })
+      expect(truncated).toMatchObject({ entries: [{ path: 'src/a-hit.ts' }], truncated: true })
+      expect(stat.mock.calls.map(([file]) => file)).toEqual([join(root, 'src'), join(root, 'src', 'a-hit.ts'), join(root, 'src', 'b-hit.ts')])
+    } finally {
+      stat.mockRestore()
+    }
+  })
+
+  it('取消先到时阻止搜索，并可终止当前连接正在扫描的请求', async () => {
+    const { root } = await fixture()
+    const session = (clientId: number): WorkspaceContext => ({ clientId, emit() {}, onClose() {}, log() {} })
+    const ctx = session(1)
+    const params = { root, query: 'Demo', searchId: 'same-id' }
+    await cancelProjectSearch(params, ctx)
+    await expect(searchProjectFiles(params, ctx)).rejects.toMatchObject({ code: 'cancelled' })
+    await expect(searchProjectFiles(params, session(2))).resolves.toMatchObject({ entries: [{ path: 'src/Demo.ts' }] })
+
+    let start!: () => void
+    let release!: () => void
+    const started = new Promise<void>((resolve) => { start = resolve })
+    const released = new Promise<void>((resolve) => { release = resolve })
+    const lstat = fs.lstat
+    const stat = vi.spyOn(fs, 'lstat').mockImplementation((async (path: string) => {
+      start()
+      await released
+      return lstat(path)
+    }) as typeof fs.lstat)
+    const active = { ...params, searchId: 'active-id' }
+    const outcome = expect(searchProjectFiles(active, ctx)).rejects.toMatchObject({ code: 'cancelled' })
+    try {
+      await started
+      await cancelProjectSearch(active, ctx)
+      release()
+      await outcome
+      expect(stat).toHaveBeenCalledTimes(1)
+    } finally {
+      release()
+      stat.mockRestore()
+    }
   })
 
   it('预览复用项目边界和凭据保护，并保留文本续读与图片编码', async () => {

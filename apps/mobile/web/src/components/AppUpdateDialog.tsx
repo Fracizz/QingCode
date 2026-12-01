@@ -1,6 +1,5 @@
 import { getLocale, t } from '@qn/codex-client'
-import { useEffect, useRef, useState } from 'react'
-import ReactMarkdown from 'react-markdown'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { create } from 'zustand'
 import {
   findAppUpdate, type AppUpdate, type UpdateAsset, type UpdateProgress,
@@ -13,6 +12,7 @@ import { Button, Dialog, Note } from './ui'
 
 type Phase = 'checking' | 'downloading' | 'installing'
 type StagedUpdate = { id: string; version: string }
+const ReleaseNotes = lazy(() => import('react-markdown'))
 const useUpdateDialog = create<{ manual: number }>(() => ({ manual: 0 }))
 let startupCheck: Promise<AppUpdate | null> | undefined
 
@@ -145,7 +145,7 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
             </div>
           )}
           <div className="qn-markdown break-words text-qn-text">
-            {notes ? <ReactMarkdown skipHtml disallowedElements={['a', 'img']} unwrapDisallowed>{notes}</ReactMarkdown>
+            {notes ? <Suspense fallback={null}><ReleaseNotes skipHtml disallowedElements={['a', 'img']} unwrapDisallowed>{notes}</ReleaseNotes></Suspense>
               : t('此版本未提供升级说明。')}
           </div>
         </>}

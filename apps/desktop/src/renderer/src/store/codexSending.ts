@@ -20,7 +20,7 @@ import {
 } from '../features/access/accessModel'
 import { overridesFor, prefsFor, useModels } from './models'
 import {
-  currentThreads, forkedThreadTitle, isMainChat, newSideChat, openingAnotherChat, parentAddress,
+  currentChatKey, currentThreads, forkedThreadTitle, isMainChat, isOpeningChat, newSideChat, parentAddress,
   pendingSendKey, type ChatAddress, type CodexState, type CodexStore, type PendingDraftThread,
   type PendingSend, type PendingUser, type SteerRecord, type TargetSession,
 } from './codexState'
@@ -34,13 +34,13 @@ export function createCodexSending({ get, set }: CodexStore, {
   sessions, threads, sides, changingParentThreads, submitting,
 }: {
   sessions: Pick<ReturnType<typeof createCodexSessions>, 'configDirFor' | 'ensureOpen' | 'flushDeltas' | 'patchSession' | 'sessionFor'>
-  threads: Pick<ReturnType<typeof createCodexThreads>, 'refreshThreadListsFor' | 'rememberLocalThread' | 'threadNavigationToken'>
+  threads: Pick<ReturnType<typeof createCodexThreads>, 'checkingCachedHistory' | 'refreshThreadListsFor' | 'rememberLocalThread' | 'threadNavigationToken'>
   sides: Pick<ReturnType<typeof createCodexSideChats>, 'dropSide' | 'patchSide' | 'sideHasWork'>
   changingParentThreads: Set<string>
   submitting: Set<string>
 }) {
   const { configDirFor, ensureOpen, flushDeltas, patchSession, sessionFor } = sessions
-  const { refreshThreadListsFor, rememberLocalThread, threadNavigationToken } = threads
+  const { checkingCachedHistory, refreshThreadListsFor, rememberLocalThread, threadNavigationToken } = threads
   const { dropSide, patchSide, sideHasWork } = sides
   const turns = createCodexTurns({ get, set }, { patchSession, pausePending })
   const { addPendingUser, removePendingUser, reopenThreadForSending, startTurn, interruptAndWait, inheritThreadPrefs } = turns
@@ -132,7 +132,7 @@ export function createCodexSending({ get, set }: CodexStore, {
 
   /** 执行排到队首的压缩；返回时压缩轮次已经开始。 */
   async function startQueuedCompaction(session: TargetSession, threadId: string, instructions?: string): Promise<void> {
-    if (session.agent === 'codex' && session.threadsAwaitingResume.has(threadId)) {
+    if (session.threadsAwaitingResume.has(threadId)) {
       await reopenThreadForSending(session, threadId)
     }
     if (instructions && (!AGENT_CAPABILITIES[session.agent].compactInstructions || !session.state.threads[threadId]?.compactInstructions)) {
@@ -145,6 +145,7 @@ export function createCodexSending({ get, set }: CodexStore, {
     const key = pendingSendKey(chat)
     if (changingParentThreads.has(key)) return
     const state = get()
+    if (isOpeningChat(state, chat) || checkingCachedHistory(chat)) return
     if (Object.values(state.sideChats).some((side) => !side.forked && side.expired && side.targetId === chat.targetId &&
       side.agent === chat.agent && side.threadId === chat.threadId)) return
     const session = state.sessions[sessionKey(chat.targetId, chat.agent)]
@@ -231,6 +232,7 @@ export function createCodexSending({ get, set }: CodexStore, {
       const draftMode = getAccessSelection(context.access, { targetId, agent, threadId: null })
       const draftReturn = planReturnSelection(context.access, { targetId, agent, threadId: null })
       let chat = threadId ? { targetId, agent, threadId } : null
+      if ((chat && isOpeningChat(context, chat)) || (side && isOpeningChat(context, parentAddress(side)))) return false
       let chatKey = chat ? pendingSendKey(chat) : null
       const mode = options?.mode ?? 'queue'
       // 模型与推理强度按会话记：草稿从上次确认发送的设置开始，并能单独修改。
@@ -521,6 +523,7 @@ export function createCodexSending({ get, set }: CodexStore, {
     steerPendingSend: async (chat, id) => {
       const key = pendingSendKey(chat)
       const state = get()
+      if (isOpeningChat(state, chat)) return false
       const session = state.sessions[sessionKey(chat.targetId, chat.agent)]
       const view = session?.state.threads[chat.threadId]
       const item = state.pendingSends[key]?.find((entry) => entry.id === id)
@@ -572,6 +575,7 @@ export function createCodexSending({ get, set }: CodexStore, {
     interruptPendingSend: async (chat, id) => {
       const key = pendingSendKey(chat)
       const state = get()
+      if (isOpeningChat(state, chat)) return false
       const session = state.sessions[sessionKey(chat.targetId, chat.agent)]
       const view = session?.state.threads[chat.threadId]
       const item = state.pendingSends[key]?.find((entry) => entry.id === id)
@@ -619,6 +623,7 @@ export function createCodexSending({ get, set }: CodexStore, {
     sendPendingInNewThread: async (chat, id, mode) => {
       const key = pendingSendKey(chat)
       const state = get()
+      if (isOpeningChat(state, chat)) return false
       const session = state.sessions[sessionKey(chat.targetId, chat.agent)]
       const item = state.pendingSends[key]?.find((entry) => entry.id === id)
       const branching = isPendingBranch(mode)
@@ -635,7 +640,7 @@ export function createCodexSending({ get, set }: CodexStore, {
         ? JSON.stringify([chat.targetId, isMainChat(state, chat) ? state.currentCwd : cwd, chat.agent, chat.threadId])
         : null
       const previousSide = sideKey ? state.sideChats[sideKey] : undefined
-      if (previousSide && (sideHasWork(previousSide) || previousSide.draft || previousSide.annotations.length ||
+      if (previousSide && (sideHasWork(previousSide) || previousSide.draft || previousSide.attachments?.length || previousSide.annotations.length ||
         (previousSide.threadId && !previousSide.forked))) {
         updatePending(chat, (list) => list.map((entry) => entry.id === id
           ? { ...entry, error: t('请先处理已有的侧边对话，再创建分支') }
@@ -725,49 +730,64 @@ export function createCodexSending({ get, set }: CodexStore, {
       }
     },
 
-    compactConversation: async (instructions) => {
+    compactConversation: async (instructions, sideKey) => {
       const initial = get()
-      const { currentTargetId: targetId, currentThreadId: threadId, currentAgent: agent } = initial
+      const side = sideKey ? initial.sideChats[sideKey] : undefined
+      const activeSide = () => {
+        const state = get()
+        const current = sideKey ? state.sideChats[sideKey] : undefined
+        return current?.open && sideKey === currentChatKey(state) && current.threadId === side?.threadId &&
+          current.draftId === side?.draftId && !current.expired && !current.ending
+      }
+      if (sideKey && !activeSide()) return false
+      const targetId = side?.targetId ?? initial.currentTargetId
+      const threadId = side ? side.threadId : initial.currentThreadId
+      const agent = side?.agent ?? initial.currentAgent
       if (!targetId || !threadId) return false
       const chat = { targetId, agent, threadId }
       const chatKey = pendingSendKey(chat)
       const key = sessionKey(targetId, agent)
       const session = initial.sessions[key]
       const view = session?.state.threads[threadId]
-      if (!session?.opened || !view || openingAnotherChat(initial) || session.openedConfig?.directory !== configDirFor(targetId, agent)) {
-        set({ error: t('请先打开对话') })
+      const report = (error: string | null) => {
+        if (sideKey) patchSide(sideKey, { error })
+        else set({ error })
+      }
+      if (!session?.opened || !view || (!sideKey && initial.openingThread) || session.openedConfig?.directory !== configDirFor(targetId, agent)) {
+        report(t('请先打开对话'))
         return false
       }
       if (initial.compacting[chatKey] || initial.pendingSends[chatKey]?.some((item) => item.compact)) return false
       const compactInstructions = instructions?.trim() || undefined
       if (compactInstructions && (!AGENT_CAPABILITIES[agent].compactInstructions || !view.compactInstructions)) {
-        set({ error: t('当前目标服务不支持填写压缩重点') })
+        report(t('当前目标服务不支持填写压缩重点'))
         return false
       }
-      if (changingParentThreads.has(chatKey)) {
-        set({ error: t('正在更新该对话，请稍后重试') })
+      if (changingParentThreads.has(chatKey) || (side && changingParentThreads.has(pendingSendKey(parentAddress(side))))) {
+        report(t('正在更新该对话，请稍后重试'))
         return false
       }
       const quotas = useRateLimits.getState()
       const quota = (agent === 'codex' ? quotas.byTarget[targetId] : quotas.byAgent[key])?.snapshot
       if (agent === 'claude' ? claudeQuotaBlocked(quota) : codexQuotaBlocked(quota)) {
-        set({ error: t('当前额度已用完') })
+        report(t('当前额度已用完'))
         return false
       }
       // 会话在忙或前面还有排队内容时，压缩排到队尾。
-      if (initial.sending || threadHasWork(chat) || view.pendingApprovals.length) {
+      if (initial.sending || side?.busy || threadHasWork(chat) || view.pendingApprovals.length) {
         const item: PendingSend = { id: ++nextPendingId, text: '/compact', input: [], overrides: {}, compact: true,
           ...(compactInstructions ? { compactInstructions } : {}) }
         updatePending(chat, (list) => [...list, item])
-        set({ error: null })
+        report(null)
         void flushPending(chat)
         return true
       }
       const token = threadNavigationToken()
-      const isCurrent = () => token === threadNavigationToken() && isMainChat(get(), chat)
+      const isCurrent = () => (sideKey ? activeSide() : token === threadNavigationToken() && isMainChat(get(), chat))
         && get().sessions[key]?.rpc === session.rpc && get().sessions[key]?.opened === true
       submitting.add(chatKey)
-      set((state) => ({ compacting: { ...state.compacting, [chatKey]: true }, error: null }))
+      set((state) => ({ compacting: { ...state.compacting, [chatKey]: true } }))
+      report(null)
       try {
         const quotaCheck = useRateLimits.getState().confirmExpiredQuota(targetId, agent)
         if (quotaCheck) {
@@ -785,7 +805,7 @@ export function createCodexSending({ get, set }: CodexStore, {
         await startThreadCompaction(session.rpc, threadId, compactInstructions)
         return true
       } catch (error) {
-        if (isMainChat(get(), chat)) set({ error: friendlyError(error, t('压缩对话失败')) })
+        if (sideKey ? activeSide() : isMainChat(get(), chat)) report(friendlyError(error, t('压缩对话失败')))
         return false
       } finally {
         submitting.delete(chatKey)

@@ -49,7 +49,7 @@ export function userItemFromInput(id: string, input: UserInput[]): Extract<ItemV
     kind: 'user',
     id,
     text: replies ? formatAsyncQuestionReplies(replies) : text,
-    ...(replies ? { answeredQuestionIds: replies.map(({ questionItemId }) => questionItemId) } : {}),
+    ...(replies ? { answeredQuestions: replies } : {}),
     pending: true,
   }
   if (images.length > 0) view.images = images
@@ -215,7 +215,7 @@ export function itemViewFromRaw(raw: unknown, index: number, streaming: boolean,
       const steering = item.steering === 'currentTurn' || item.steering === 'nextTurn' ? item.steering : undefined
       return {
         kind: 'user', id: clientId || id, text: replies ? formatAsyncQuestionReplies(replies) : text, ...userExtras(item.content),
-        ...(replies ? { answeredQuestionIds: replies.map(({ questionItemId }) => questionItemId) } : {}),
+        ...(replies ? { answeredQuestions: replies } : {}),
         ...(clientId ? { clientId } : {}),
         ...(steering ? { steering } : {}),
         ...(inputExtras.length ? { inputExtras } : {}),

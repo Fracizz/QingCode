@@ -33,6 +33,7 @@ describe('defaultAppSettings', () => {
         restoreLastTargetOnStartup: false,
         autoArchiveDays: 0,
         sessionPreviewCount: 10,
+        showTurnDelivery: true,
         globalAccessModes: { codex: 'default', claude: 'default' },
         density: 'comfortable',
         theme: 'dark',
@@ -91,6 +92,7 @@ describe('sanitizeAppSettings', () => {
       restoreLastTargetOnStartup: false,
       autoArchiveDays: 0,
       sessionPreviewCount: 10,
+      showTurnDelivery: true,
       globalAccessModes: { codex: 'default', claude: 'default' },
       density: 'compact',
       theme: 'light',
@@ -158,6 +160,13 @@ describe('sanitizeSettingsPatch', () => {
 })
 
 describe('mergeAppSettings', () => {
+  it('本轮交付卡片默认开启，保存关闭后重新读取仍关闭', () => {
+    const saved = mergeAppSettings(defaultAppSettings(), { general: { showTurnDelivery: false } })
+    expect(sanitizeAppSettings(JSON.parse(JSON.stringify(saved))).general.showTurnDelivery).toBe(false)
+    expect(sanitizeSettingsPatch({ general: { showTurnDelivery: 'false' } })).toEqual({})
+    expect(sanitizeAppSettings({}).general.showTurnDelivery).toBe(true)
+  })
+
   it('保存有效的归档期限并忽略非法补丁', () => {
     const enabled = mergeAppSettings(defaultAppSettings(), { general: { autoArchiveDays: 90 } })
     expect(enabled.general.autoArchiveDays).toBe(90)
@@ -185,6 +194,7 @@ describe('mergeAppSettings', () => {
       restoreLastTargetOnStartup: true,
       autoArchiveDays: 0,
       sessionPreviewCount: 10,
+      showTurnDelivery: true,
       globalAccessModes: { codex: 'auto', claude: 'default' },
       density: 'compact',
       theme: 'dark',

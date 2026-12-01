@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest'
+import { checkRpcWhitelist } from './gatewayPolicy'
 import { RouterError } from '../router'
 import { mobileProjectFiles, mobileProjectPreview } from './projectAccess'
 
@@ -16,6 +17,26 @@ it('使用电脑保存的项目根目录和目标，忽略手机传入的覆盖�
   await expect(mobileProjectFiles(invoke, 'mobile.files.list', {
     projectId: 'one', targetId: 'other',
   })).rejects.toMatchObject({ code: 'not_found' })
+})
+
+it('网关取消标识按配对设备和项目隔离，且只开放受限入口', async () => {
+  const invoke = vi.fn(async (method: string, params: unknown) => method === 'projects.list'
+    ? [{ id: 'one', targetId: 'local', path: '/saved' }]
+    : params)
+  const request = { projectId: 'one', targetId: 'local', searchId: 'same-client-id' }
+  const search = await mobileProjectFiles(invoke, 'mobile.files.search', { ...request, query: 'Demo' }, 'device-a') as {
+    params: { searchId: string }
+  }
+  expect(search).toMatchObject({ targetId: 'local', method: 'fs.project.search', params: { root: '/saved', query: 'Demo' } })
+  expect(search.params.searchId).toMatch(/^[a-f0-9]{64}$/)
+  await expect(mobileProjectFiles(invoke, 'mobile.files.searchCancel', request, 'device-a')).resolves.toEqual({
+    targetId: 'local', method: 'fs.project.searchCancel', params: { searchId: search.params.searchId },
+  })
+  expect(await mobileProjectFiles(invoke, 'mobile.files.searchCancel', request, 'device-b')).not.toMatchObject({
+    params: { searchId: search.params.searchId },
+  })
+  expect(checkRpcWhitelist('mobile.files.searchCancel', request)).toMatchObject({ ok: true })
+  expect(checkRpcWhitelist('server.req', { method: 'fs.project.searchCancel' })).toMatchObject({ ok: false, code: 'forbidden' })
 })
 
 function legacyTarget(root: string, read: (params: Record<string, unknown>) => unknown) {

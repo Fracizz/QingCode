@@ -1,6 +1,7 @@
 @import "tailwindcss";
 @import "@qn/codex-client/browser/inline-code.css";
 @import "@qn/codex-client/browser/inline-attachment.css";
+@import "@qn/codex-client/browser/sent-message.css";
 
 /* 标题栏、侧栏和对话区用中性底色分层；卡片、输入框和浮层沿用手机版的填充与柔和投影。
    brand 青色表达产品身份与当前上下文，accent 蓝色用于主操作和链接，边框与焦点轮廓使用中性色。 */

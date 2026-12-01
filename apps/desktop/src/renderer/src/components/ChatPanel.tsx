@@ -1,10 +1,10 @@
-import { memo, useMemo, useRef, useState } from 'react'
-import { ArrowDown, Folder, ImagePlus, Monitor, Server } from 'lucide-react'
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import { Folder, ImagePlus, Monitor, Server } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import type { CodexRpcLike, ItemView, ThreadView } from '@qn/codex-client'
-import { AGENT_CAPABILITIES, availablePromptSuggestion, branchPoint, collectSubagents, DRAFT_THREAD_ID,
+import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, branchPoint, collectSubagents, DRAFT_THREAD_ID,
   interruptedTurnUserId, latestStoppedEntryKey, sessionAccessOptions, t, translateMessage,
-  canReviseMessage, changedStreamingReply, turnOpeningMessages, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
+  canReviseMessage, turnOpeningMessages, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
 import { sideChatExcerpt } from '../lib/annotations'
 import { agentLabel, sessionKey } from '../lib/agents'
 import { getAccessMode } from '../features/access/accessModel'
@@ -13,9 +13,10 @@ import { useCwdUntrusted } from '../store/projectTrust'
 import { useComposerShortcuts } from '../features/composer/shortcuts'
 import { GitBranchBadge } from '../features/git'
 import { useSetting } from '../features/settings/settingsStore'
+import { TurnDeliveryCard } from '../features/turnDelivery/TurnDeliveryCard'
 import { CHAT_CONTENT_WIDTH_CLASS } from '../lib/layout'
 import { targetDotClass, targetStateLabel } from '../lib/targetStatus'
-import { groupTurns, hasPendingSubmission, needsTurnProgress, streamingReplyId } from '../lib/turnGroups'
+import { hasPendingSubmission, needsTurnProgress, streamingReplyId } from '../lib/turnGroups'
 import { composerDraftKey, currentThreadApprovals, pendingSendKey, useCodex } from '../store/codex'
 import { useProjects } from '../store/projects'
 import { skillsKey, useSkills } from '../store/skills'
@@ -23,7 +24,7 @@ import { useTargets } from '../store/targets'
 import { useUi } from '../store/ui'
 import { AgentPicker } from './AgentPicker'
 import { AnnotationBar } from './AnnotationBar'
-import { ChatApprovals, ChatTranscript } from './ChatTranscript'
+import { ChatApprovals, ChatHistoryButton, ChatJumpToBottom, ChatTranscript } from './ChatTranscript'
 import { ChatCommandDialogs, ChatContextUsage, useChatCommands } from './ChatCommands'
 import { BackgroundTasksPanel } from './BackgroundTasksPanel'
 import { Composer } from './Composer'
@@ -45,17 +46,19 @@ import { targetDisplayName } from './targetName'
 import { TurnNavigation } from './TurnNavigation'
 import { EmptyState, ErrorNote } from './ui'
 import { useChatDraft } from './useChatDraft'
-import { useChatHistory } from './useChatHistory'
+import { useChatHistory, useChatTimeline, useVisibleChatState } from './useChatHistory'
 import { useQueuedMessageEdit } from './useQueuedMessageEdit'
 
 const noItems: ItemView[] = []
 const noTurnOpeners = new Map<string, string>()
 
-const ChatSubagents = memo(function ChatSubagents({ sessionId, threadId, items, rpc }: {
+const ChatSubagents = memo(function ChatSubagents({ sessionId, threadId, items, rpc, renderInDelivery, visible }: {
   sessionId: string
   threadId: string
   items: readonly ItemView[]
   rpc: CodexRpcLike | null
+  visible: boolean
+  renderInDelivery?: (launcher: ReactNode) => ReactNode
 }) {
   const referenced = useMemo(() => {
     const ids = new Set<string>()
@@ -66,7 +69,7 @@ const ChatSubagents = memo(function ChatSubagents({ sessionId, threadId, items, 
     return ids
   }, [items])
   // 子代理正文需要实时更新，但只影响入口和详情，主对话无需重绘。
-  const threads = useCodex(useShallow((s) => {
+  const threads = useVisibleChatState(threadId, visible, useShallow((s: ReturnType<typeof useCodex.getState>) => {
     const all = s.sessions[sessionId]?.state.threads
     if (!all) return undefined
     const related: Record<string, ThreadView> = Object.create(null)
@@ -77,9 +80,11 @@ const ChatSubagents = memo(function ChatSubagents({ sessionId, threadId, items, 
     return related
   }))
   const entries = useMemo(() => collectSubagents(items, threadId, threads), [items, threadId, threads])
-  if (!entries.length) return null
-  return <SubagentLauncher entries={entries} threads={threads} rpc={rpc} Markdown={ReplyMarkdown}
+  const launcher = entries.length ? <SubagentLauncher entries={entries} threads={threads} rpc={rpc} Markdown={ReplyMarkdown}
+    inDeliveryCard={!!renderInDelivery}
     renderItem={(item, showStreamingDots) => <MessageItem key={item.id} item={item} showStreamingDots={showStreamingDots} />} />
+    : null
+  return renderInDelivery ? renderInDelivery(launcher) : launcher
 })
 
 export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
@@ -93,6 +98,8 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
   const currentThreadId = useCodex((s) => s.currentThreadId)
   const currentAgent = useCodex((s) => s.currentAgent)
   const openingThread = useCodex((s) => s.openingThread)
+  const confirmingCurrentThread = openingThread?.targetId === currentTargetId
+    && openingThread.agent === currentAgent && openingThread.threadId === currentThreadId
   const sending = useCodex((s) => s.sending)
   const error = useCodex((s) => s.error)
   const clearError = useCodex((s) => s.clearError)
@@ -108,8 +115,25 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
   const selectedProjectId = useProjects((s) => s.selectedId)
   const projects = useProjects((s) => s.projects)
   const chatWidth = useUi((s) => s.chatWidth)
+  const showTurnDelivery = useSetting((settings) => settings.general.showTurnDelivery)
   const shortcuts = useComposerShortcuts((s) => s.shortcuts)
   const contentWidthClassName = CHAT_CONTENT_WIDTH_CLASS[chatWidth]
+  const messageArea = useRef<HTMLDivElement>(null)
+  const [deliveryFits, setDeliveryFits] = useState(false)
+  useLayoutEffect(() => {
+    const area = messageArea.current
+    if (!area || !visible || !showTurnDelivery) return
+    const measure = () => {
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
+      // 正文最大宽度加两侧各 18rem，右侧可放 15rem 卡片和各 1.5rem 的间距。
+      const minWidth = (chatWidth === 'wide' ? 108 : 92) * rem
+      setDeliveryFits(area.clientWidth >= minWidth && area.clientHeight >= 9 * rem)
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(area)
+    return () => observer.disconnect()
+  }, [visible, showTurnDelivery, chatWidth])
 
   const draftKey = useCodex(composerDraftKey)
   // 只订阅当前会话里用到的字段：订阅整个 sessions 时，后台会话的每个流式增量也会让对话区整体重渲染。
@@ -131,13 +155,15 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
   const queued = useCodex((s) => !!(chatKey && s.pendingSends[chatKey]?.length))
   const compactionStarting = useCodex((s) => !!(chatKey && s.compacting[chatKey]))
   const compactionQueued = useCodex((s) => !!(chatKey && s.pendingSends[chatKey]?.some((item) => item.compact)))
-  const view = useCodex((s) => sessionId ? s.sessions[sessionId]?.state.threads[visibleThreadId] : undefined)
+  const view = useVisibleChatState(chatKey, visible, (s) => sessionId ? s.sessions[sessionId]?.state.threads[visibleThreadId] : undefined)
+  const backgroundLabel = useVisibleChatState(chatKey, visible, (s) =>
+    backgroundWorkLabel(sessionId ? s.sessions[sessionId]?.state.threads : undefined, currentThreadId))
   const preview = sendingMessage?.preview
   const items: ItemView[] = useMemo(() => preview ? [...(view?.items ?? noItems), preview] : view?.items ?? noItems, [preview, view?.items])
   const revisionCaps = AGENT_CAPABILITIES[currentAgent]
   const { rewindFiles } = revisionCaps
-  const messageChat = currentTargetId && currentThreadId
-    ? { targetId: currentTargetId, agent: currentAgent, threadId: currentThreadId } : null
+  const messageChat = useMemo(() => currentTargetId && currentThreadId
+    ? { targetId: currentTargetId, agent: currentAgent, threadId: currentThreadId } : null, [currentTargetId, currentAgent, currentThreadId])
   // 从开启一轮的消息定位回退边界。
   const running = view?.status === 'running'
   const turnOpeners = useMemo(() => running ? noTurnOpeners : turnOpeningMessages(view), [running, view?.items, view?.turns])
@@ -156,36 +182,27 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
   const interrupted = !running && view?.activity === 'interrupted'
   // 停止后补发的"继续"不显示气泡，续跑内容接在停止提示之后。
   const flowItems = useMemo(() => withoutContinuePrompts(items, view?.turns), [items, view?.turns])
-  const previousFlow = useRef<{ items: readonly ItemView[]; turns: ThreadView['turns']; running: boolean; entries: ReturnType<typeof groupTurns> }>(undefined)
-  const flow = useMemo(() => {
-    const previous = previousFlow.current
-    const tail = running && previous?.running && previous.turns === view?.turns ? changedStreamingReply(flowItems, previous.items) : undefined
-    const last = previous?.entries.at(-1)
-    const entries = tail && last?.kind === 'item' && last.key === tail.id
-      ? [...previous!.entries.slice(0, -1), { ...last, item: tail }]
-      : groupTurns(flowItems, view?.turns, running)
-    previousFlow.current = { items: flowItems, turns: view?.turns, running, entries }
-    return entries
-  }, [flowItems, view?.turns, running])
-  const { scrollRef, contentRef, pinned, firstVisible, visibleFlow, historyLoading, historyError,
-    jumpToTurn, showEarlier, onScroll, scrollToBottom } = useChatHistory({
-    flow, chatKey, currentTargetId, currentAgent, currentThreadId, historyCursor: view?.historyCursor,
+  const flow = useChatTimeline(flowItems, view?.turns, running)
+  const loadEarlierHistory = useCodex((state) => state.loadEarlierHistory)
+  const { scrollRef, contentRef, pinned, firstVisible, visibleFlow, hasNewer, historyLoading, historyError,
+    jumpToTurn, jumpToEntry, jumpToAttention, showEarlier, showNewer, onScroll, scrollToBottom } = useChatHistory({
+    flow, chatKey, visible, animateFromThread: currentThreadId, historyCursor: view?.historyCursor, loadEarlierHistory,
   })
   // 进入当前对话的时刻：刚切换（含草稿建成会话、占位气泡换新 key）时不播新消息入场。
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const chatShownAt = useMemo(() => performance.now(), [chatKey])
   const showProgress = approvals.length === 0 && !openError
-    && (running ? needsTurnProgress(view, visibleFlow) : hasPendingSubmission(items, !!sendingMessage || sendingQueued))
+    && (running ? needsTurnProgress(view, visibleFlow) : backgroundLabel || hasPendingSubmission(items, !!sendingMessage || sendingQueued))
   const currentStopKey = interrupted ? latestStoppedEntryKey(flow, view?.turns) : undefined
   const empty = items.length === 0 && flow.length === 0 && approvals.length === 0 && !running && !showProgress && !interrupted
-  const sendAndFollow: typeof send = (text, options) => {
+  const sendAndFollow = useCallback<typeof send>((text, options) => {
     scrollToBottom()
     return send(text, options)
-  }
-  const continueAction = interrupted && messageChat ? {
+  }, [scrollToBottom, send])
+  const continueAction = useMemo(() => interrupted && messageChat ? {
     disabled: targetState !== 'ready' || !opened || !!openError || !!openingThread || sending || queued || compacting || approvals.length > 0,
     onClick: () => void sendAndFollow(t('继续'), messageChat),
-  } : undefined
+  } : undefined, [interrupted, messageChat, targetState, opened, openError, openingThread, sending, queued, compacting, approvals.length, sendAndFollow])
   const actionInMessage = !!interruptedUserId && visibleFlow.some((entry) => entry.kind === 'item' && entry.key === interruptedUserId)
   const stopContinueAction = actionInMessage ? undefined : continueAction
 
@@ -197,11 +214,36 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
   const editing = queueEdit.active
 
   const forkThread = useCodex((s) => s.forkThread)
-  const forkFromMessage = (itemId: string) => {
-    const turn = view?.turns?.find((candidate) => candidate.itemIds.includes(itemId))
-    if (!currentThreadId || !turn || turn.id === view?.activeTurnId) return
-    return () => void forkThread(currentThreadId, currentAgent, turn.id)
-  }
+  const turnByItem = useMemo(() => {
+    const byItem = new Map<string, string>()
+    for (const turn of view?.turns ?? []) {
+      for (const id of turn.itemIds) if (!byItem.has(id)) byItem.set(id, turn.id)
+    }
+    return byItem
+  }, [view?.turns])
+  const activeTurnId = view?.activeTurnId
+  const forkFromMessage = useCallback((itemId: string) => {
+    const turnId = turnByItem.get(itemId)
+    if (confirmingCurrentThread || !currentThreadId || !turnId || turnId === activeTurnId) return
+    return () => void forkThread(currentThreadId, currentAgent, turnId)
+  }, [turnByItem, confirmingCurrentThread, currentThreadId, activeTurnId, currentAgent, forkThread])
+  const messageOptions = useCallback<NonNullable<ComponentProps<typeof ChatTranscript>['messageOptions']>>((item) => {
+    const turnId = turnOpeners.get(item.id)
+    const stoppedUser = item.id === interruptedUserId
+    const editable = !confirmingCurrentThread && !!messageChat && item.kind === 'user' &&
+      (revisionCaps.revertFirstTurn || item.id !== startingMessage) &&
+      (stoppedUser ? revisionCaps.revert
+        : !item.pending && canReviseMessage(revisionCaps, running, item.id, turnOpeners))
+    return {
+      availableSkills: skillList?.items,
+      continueAction: stoppedUser ? continueAction : undefined,
+      onEdit: editable && messageChat ? (_text, input) => sendRevision(messageChat, item.id, input) : undefined,
+      editNote: editable ? t('这条消息及之后的旧对话将被替换。') : undefined,
+      onRewind: !confirmingCurrentThread && rewindFiles && !running && turnId && item.kind === 'user'
+        ? () => setRewinding({ key: chatKey, turnId })
+        : undefined,
+    }
+  }, [turnOpeners, interruptedUserId, confirmingCurrentThread, messageChat, revisionCaps, startingMessage, running, skillList?.items, continueAction, sendRevision, rewindFiles, chatKey])
 
   const target = targets.find((item) => item.id === currentTargetId)
   const project = projects.find((item) => item.id === selectedProjectId)
@@ -209,6 +251,15 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
   const isDraft = !currentThreadId
 
   const skillRpc = opened ? rpc : undefined
+  const turnError = !running && !interrupted ? view?.error : undefined
+  const showDeliveryCard = visible && showTurnDelivery && deliveryFits && !!messageChat && !openingThread
+  const subagents = messageChat && sessionId ? {
+    sessionId, threadId: messageChat.threadId, items: view?.items ?? noItems, rpc: skillRpc ?? null, visible,
+  } : null
+  const renderDeliveryCard = (launcher?: ReactNode) => messageChat && (
+    <TurnDeliveryCard key={chatKey} chat={messageChat} view={view} approvals={approvals}
+      cwd={currentCwd ?? ''} turnError={turnError} onAttention={jumpToAttention} onQuestion={jumpToEntry} subagents={launcher} />
+  )
   const commands = useChatCommands({
     draftKey, currentTargetId, currentAgent, currentThreadId, currentCwd, project, sessionId, view, items,
     running, opened, skillKey, skillRpc, skillList, openingThread, sending, queued, compacting,
@@ -244,8 +295,8 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
         onDrop(event)
       }}
     >
-      <MainHeader subagents={currentThreadId && sessionId && (
-        <ChatSubagents key={chatKey} sessionId={sessionId} threadId={currentThreadId} items={view?.items ?? noItems} rpc={skillRpc ?? null} />
+      <MainHeader subagents={!showDeliveryCard && subagents && (
+        <ChatSubagents key={chatKey} {...subagents} />
       )} />
 
       {openingThread && (
@@ -254,7 +305,7 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
         </div>
       )}
 
-      <div className="relative flex min-h-12 flex-1">
+      <div ref={messageArea} className="relative flex min-h-12 flex-1">
         <SelectionLayer
           containerRef={scrollRef}
           layoutKey={JSON.stringify([chatWidth, draftKey])}
@@ -262,7 +313,7 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
           onScroll={onScroll}
           highlights={highlightRanges}
           onAdd={addAnnotation}
-          showSideAction={!!currentThreadId}
+          showSideAction={!!currentThreadId && !confirmingCurrentThread}
           onSide={(text, itemId) => openSideChat(sideChatExcerpt(items, { text, itemId }))}
         >
           <div ref={contentRef} className={`mx-auto flex min-h-full flex-col ${contentWidthClassName}`}>
@@ -279,9 +330,9 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
               </div>
             )}
             <MissingThreadNote />
-            {!running && !interrupted && view?.error && (
-              <div className="mb-3">
-                <TurnErrorNote error={view.error} />
+            {turnError && (
+              <div className="mb-3" data-chat-attention="turn-error" tabIndex={-1}>
+                <TurnErrorNote error={turnError} />
               </div>
             )}
 
@@ -296,57 +347,38 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
             ) : (
               <div className="space-y-4 pt-4">
                 {(firstVisible > 0 || view?.historyCursor) && (
-                  <button type="button" className="mx-auto block rounded-lg px-3 py-1.5 text-ui-md text-qn-muted hover:bg-qn-hover" disabled={historyLoading} onClick={() => void showEarlier()}>
+                  <ChatHistoryButton disabled={historyLoading || confirmingCurrentThread} onClick={() => void showEarlier()}>
                     {historyLoading ? t('正在加载更早消息…') : t('查看更早消息')}
-                  </button>
+                  </ChatHistoryButton>
                 )}
                 {historyError && <div role="alert" className="text-center text-ui-md text-qn-danger">{translateMessage(historyError)}</div>}
                 <ChatTranscript entries={visibleFlow} items={items} chat={messageChat} streamingId={streamingId} enterSince={chatShownAt}
                   replyDisabled={targetState !== 'ready' || !opened || !!openError || !!openingThread || sending}
                   messageKeyPrefix={`${currentTargetId}:${currentAgent}:${currentThreadId}:`} anchoredUsers onFork={forkFromMessage}
                   currentStopKey={currentStopKey} continueAction={stopContinueAction}
-                  messageOptions={(item) => {
-                    const turnId = turnOpeners.get(item.id)
-                    const stoppedUser = item.id === interruptedUserId
-                    const editable = !!messageChat && item.kind === 'user' &&
-                      (revisionCaps.revertFirstTurn || item.id !== startingMessage) &&
-                      (stoppedUser ? revisionCaps.revert
-                        : !item.pending && canReviseMessage(revisionCaps, running, item.id, turnOpeners))
-                    return {
-                      availableSkills: skillList?.items,
-                      continueAction: stoppedUser ? continueAction : undefined,
-                      onEdit: editable && messageChat ? (_text, input) => sendRevision(messageChat, item.id, input) : undefined,
-                      editNote: editable ? t('这条消息及之后的旧对话将被替换。') : undefined,
-                      onRewind: rewindFiles && !running && turnId && item.kind === 'user'
-                        ? () => setRewinding({ key: chatKey, turnId })
-                        : undefined,
-                    }
-                  }} />
-                {interrupted && !currentStopKey && <TurnStopped durationMs={null} continueAction={stopContinueAction} />}
-                {showProgress && <TurnProgress activity={running ? view.activity : undefined} />}
-                {messageChat && chatKey && <ChatApprovals chat={messageChat} chatKey={chatKey} approvals={approvals} view={view}
-                  submissions={approvalSubmissions} respondApproval={respondApproval} respondUserInput={respondUserInput} />}
+                  messageOptions={messageOptions} />
+                {hasNewer && <ChatHistoryButton onClick={showNewer}>{t('查看较新消息')}</ChatHistoryButton>}
+                {!hasNewer && interrupted && !currentStopKey && <TurnStopped durationMs={null} continueAction={stopContinueAction} />}
+                {!hasNewer && showProgress && <TurnProgress activity={running ? view.activity : undefined}
+                  backgroundLabel={running ? undefined : backgroundLabel} />}
+                {!hasNewer && messageChat && chatKey && <ChatApprovals chat={messageChat} chatKey={chatKey} approvals={approvals} view={view}
+                  submissions={approvalSubmissions} respondApproval={respondApproval} respondUserInput={respondUserInput} anchored />}
               </div>
             )}
           </div>
         </SelectionLayer>
         {currentThreadId && (
-          <TurnNavigation key={chatKey} flow={flow} firstVisible={firstVisible} scrollRef={scrollRef}
+          <TurnNavigation key={chatKey} flow={flow} firstVisible={firstVisible} hasNewer={hasNewer} scrollRef={scrollRef}
             contentRef={contentRef} onJump={jumpToTurn} />
         )}
-        {!pinned && (
-          <button
-            type="button"
-            className="qn-appear qn-surface-float qn-chat-float absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-1.5 rounded-lg px-3 py-1.5 text-ui-sm hover:bg-qn-hover"
-            onClick={scrollToBottom}
-          >
-            <ArrowDown size={14} /> {t('回到底部')}
-          </button>
-        )}
+        {showDeliveryCard && (subagents
+          ? <ChatSubagents key={chatKey} {...subagents} renderInDelivery={renderDeliveryCard} />
+          : renderDeliveryCard())}
+        {!pinned && <ChatJumpToBottom onClick={scrollToBottom} contentWidthClassName={contentWidthClassName} />}
       </div>
 
       {/* 队列和注释在剩余空间内滚动，避免把消息列表或输入框挤出窗口。 */}
-      <div className="qn-scroll min-h-0 overflow-y-auto">
+      <div className="qn-scroll min-h-0 overflow-y-auto" inert={confirmingCurrentThread}>
         <PlanPanel key={`plan:${chatKey}`} plan={view?.plan} running={running} contentWidthClassName={contentWidthClassName} />
         {currentTargetId && currentThreadId && (
           <BackgroundTasksPanel key={`tasks:${chatKey}`} targetId={currentTargetId} agent={currentAgent}
@@ -383,7 +415,7 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget }: {
         compactionStarting={compactionStarting}
         steerBlocked={running && turnSteerBlock(currentAgent, view) !== null}
         sending={sending}
-        disabled={!currentTargetId}
+        disabled={!currentTargetId || confirmingCurrentThread}
         error={editing ? editing.error : error}
         onClearError={editing ? queueEdit.clearError : clearError}
         value={editing?.value ?? draft}

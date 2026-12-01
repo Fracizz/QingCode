@@ -37,12 +37,13 @@ export interface AgentOpenOptions {
 export interface AgentHost {
   readonly lastSeq: number
   readonly activeTurns: number
+  readonly hasPendingTurns?: boolean
   /** 轮次外仍在运行的后台任务数；不支持后台任务的 agent 省略。 */
   readonly backgroundTasks?: number
   backgroundTaskSnapshot?(): BackgroundTaskSnapshot
   open(options?: AgentOpenOptions): Promise<AgentOpenResult>
   attach(clientId: number, sinceSeq: number): { lastSeq: number; truncated: boolean }
-  replayPage(cursor: AgentReplayCursor): Omit<AgentReplayPage, 'accessModes'>
+  replayPage(cursor: AgentReplayCursor, budget?: number): Omit<AgentReplayPage, 'accessModes'>
   handleClientMessage(clientId: number, msg: unknown, direct?: boolean): void
   detach(clientId: number): void
   status(): { running: boolean; pid?: number; activeTurns: number }
@@ -180,10 +181,10 @@ export abstract class JsonRpcAgentHost implements AgentHost {
     return { lastSeq: this.buffer.lastSeq, truncated }
   }
 
-  replayPage({ sinceSeq, throughSeq, approvalsAfter }: AgentReplayCursor): Omit<AgentReplayPage, 'accessModes'> {
+  replayPage({ sinceSeq, throughSeq, approvalsAfter }: AgentReplayCursor, budget = REPLAY_PAGE_BYTES): Omit<AgentReplayPage, 'accessModes'> {
     const lastSeq = Math.min(throughSeq ?? this.lastSeq, this.lastSeq)
     const page = approvalsAfter === undefined
-      ? this.buffer.range(sinceSeq, lastSeq, REPLAY_PAGE_BYTES)
+      ? this.buffer.range(sinceSeq, lastSeq, budget)
       : { messages: [], bytes: 0, more: false, truncated: false }
     if (page.more) return {
       events: page.messages, lastSeq, truncated: page.truncated,
@@ -195,7 +196,7 @@ export abstract class JsonRpcAgentHost implements AgentHost {
     for (const { seq, msg } of this.pending.snapshot()) {
       if (seq <= after || seq > lastSeq || included.has(seq)) continue
       const size = Buffer.byteLength(JSON.stringify(msg)) + 64
-      if (page.messages.length && bytes + size > REPLAY_PAGE_BYTES) return {
+      if (page.messages.length && bytes + size > budget) return {
         events: page.messages, lastSeq, truncated: page.truncated,
         next: { sinceSeq, throughSeq: lastSeq, approvalsAfter: after },
       }

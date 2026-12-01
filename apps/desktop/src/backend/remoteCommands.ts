@@ -31,7 +31,7 @@ export interface EnsureResult {
 }
 
 /** 旧版 daemon 未能替换时给用户的提示（连接仍可用）。 */
-export const STALE_SERVER_NOTICE = '旧版 server 仍在运行（有进行中的任务或终端），空闲后重新连接即可升级'
+export const STALE_SERVER_NOTICE = '旧版 Server 仍在运行，保持连接时将在空闲后自动更新'
 
 const PROBE_PREFIX = 'QN_'
 const TOKEN_PATTERN = /^[0-9a-f]{64}$/

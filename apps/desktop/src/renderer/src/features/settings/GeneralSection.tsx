@@ -112,6 +112,14 @@ export function GeneralSection({ visible }: { visible: (itemId: string) => boole
 
       {visible('composerShortcuts') && <ComposerShortcutsSetting />}
 
+      {visible('showTurnDelivery') && (
+        <SettingRow title={t('本轮交付卡片')} description={t('主对话足够宽时，在右侧显示待处理事项、子代理、本轮文件改动和验证结果。')}>
+          <Checkbox checked={general.showTurnDelivery} onChange={(value) => void update({ general: { showTurnDelivery: value } })}>
+            {t('显示本轮交付卡片')}
+          </Checkbox>
+        </SettingRow>
+      )}
+
       {visible('restoreLastTargetOnStartup') && (
         <SettingRow title={t('启动时自动连接上次使用的目标')} description={t('启动时默认连接本机。开启后也会连接并切换到上次使用的目标。')}>
           <Checkbox

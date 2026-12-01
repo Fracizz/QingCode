@@ -12,6 +12,8 @@ export type WireError = { code: string | number; message: string }
 /** §11.2：缺省 agent 等同 codex，旧客户端不带该字段仍按 codex 处理。 */
 export type AgentKind = 'codex' | 'claude' | 'pi'
 
+export type AgentAuthStatus = 'loggedIn' | 'apiKey' | 'configured' | 'required' | 'notRequired' | 'providerRequired' | 'unknown'
+
 export function isAgentKind(x: unknown): x is AgentKind {
   return x === 'codex' || x === 'claude' || x === 'pi'
 }
@@ -134,6 +136,10 @@ export interface ServerMethods extends WorkspaceMethods, ScheduleMethods, Plugin
   'agent.restart': {
     params: ServerMethods['codex.open']['params'] & { agent: AgentKind }
     result: Record<string, never>
+  }
+  'agent.authStatus': {
+    params: ServerMethods['codex.open']['params'] & { agent: AgentKind; provider?: string }
+    result: { status: AgentAuthStatus }
   }
   /** 用户在设置里点击后，用目标机 npm 安装官方 Agent CLI；仅本机 IPC（含 SSH 转发）可用。 */
   'agent.install': { params: AgentInstallParams; result: AgentInstallResult }

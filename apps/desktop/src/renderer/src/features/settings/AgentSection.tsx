@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, ChevronRight, CircleAlert, Download, Monitor, Server, TriangleAlert } from 'lucide-react'
 import type { AgentInstallResult, AgentInstallSource, ServerParams, WorkspaceMethods } from '@qn/protocol'
-import { t, translateMessage } from '@qn/codex-client'
+import { agentAuthStatusLabel, piModelProvider, t, translateMessage, type AgentAuthStatus } from '@qn/codex-client'
 import type {
   AgentPrefs,
   SettingsAgentKind,
@@ -14,7 +14,10 @@ import { Select } from '../../components/primitives'
 import { StatusDot } from '../../components/StatusDot'
 import { Badge, Checkbox, ErrorNote, Modal } from '../../components/ui'
 import { useTargets } from '../../store/targets'
+import { useModels } from '../../store/models'
+import { sessionKey } from '../../lib/agents'
 import { BackendCallError, call } from '../../lib/backend'
+import { queryAgentAuth } from '../../lib/agentAuth'
 import { friendlyError } from '../../lib/errors'
 import { targetDotClass, targetStateLabel } from '../../lib/targetStatus'
 import { serverCall } from '../workspace/serverCall'
@@ -33,9 +36,10 @@ import { DeferredInput, FieldLabel, Segmented, SettingRow } from './fields'
 import { AgentInstallDialog } from './AgentInstallDialog'
 
 type ProbeResult = WorkspaceMethods['agent.probe']['result']
-type ProbeState = { busy: boolean; result?: ProbeResult; error?: string }
+type ProbeState = { busy: boolean; result?: ProbeResult; error?: string; auth?: AgentAuthStatus; authKey?: string }
 
-const disclosureClass = 'flex min-h-10 list-none cursor-default items-center gap-2 rounded-lg px-3 py-2 text-ui hover:bg-qn-fg/[0.06] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-qn-outline-hover [&::-webkit-details-marker]:hidden'
+const disclosureClass = 'group/disclosure flex min-h-10 list-none cursor-default items-center gap-2 rounded-lg px-3 py-2 text-ui focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-qn-outline-hover [&::-webkit-details-marker]:hidden'
+const disclosureChevronClass = 'shrink-0 text-qn-muted transition-transform group-hover/disclosure:text-qn-text'
 
 function targetAddress(target: Target): string | undefined {
   if (target.kind === 'local') return undefined
@@ -71,6 +75,10 @@ function AgentRow({
 }) {
   const [pathDraft, setPathDraft] = useState(prefs.path ?? '')
   const [configDraft, setConfigDraft] = useState(prefs.configDir ?? '')
+  const [piProvider, setPiProvider] = useState('')
+  const defaultPiProvider = useModels((state) => info.id === 'pi'
+    ? piModelProvider(state.lists[sessionKey(targetId, 'pi')]?.models.find((model) => model.isDefault)?.model) : undefined)
+  const provider = piProvider.trim() || defaultPiProvider
   const [probe, setProbe] = useState<ProbeState>({ busy: false })
   const [confirmRestart, setConfirmRestart] = useState(false)
   const [restart, setRestart] = useState<{ busy?: boolean; done?: boolean; error?: string }>({})
@@ -80,6 +88,7 @@ function AgentRow({
   const [installed, setInstalled] = useState(false)
   const notInstalled = !probe.busy && probe.result?.found === false
   const canRestart = connected && restartAllowed && settingsLoaded
+  const authKey = JSON.stringify([pathDraft.trim(), configDraft.trim(), provider])
 
   useEffect(() => setPathDraft(prefs.path ?? ''), [prefs.path])
   useEffect(() => setConfigDraft(prefs.configDir ?? ''), [prefs.configDir])
@@ -92,7 +101,8 @@ function AgentRow({
         agent: info.id,
         ...(path ? { path } : {}),
       })
-      setProbe({ busy: false, result })
+      const auth = result.found ? await queryAgentAuth(targetId, info.id, { path, configDir: configDraft }, provider) : undefined
+      setProbe({ busy: false, result, auth, authKey })
     } catch (err) {
       setProbe({ busy: false, error: translateMessage(friendlyError(err, t('检测失败'))) })
     }
@@ -136,7 +146,7 @@ function AgentRow({
       }}
     >
       <summary className={disclosureClass}>
-        <ChevronRight size={14} className="shrink-0 text-qn-muted transition-transform group-open/agent:rotate-90" aria-hidden />
+        <ChevronRight size={14} className={`${disclosureChevronClass} group-open/agent:rotate-90`} aria-hidden />
         <AgentIcon agent={info.id} size={15} />
         <span className="flex-1 font-medium text-qn-text">{info.label}</span>
         <Badge>
@@ -185,10 +195,16 @@ function AgentRow({
         </div>
 
         {info.id === 'pi' && (
-          <p className="flex items-baseline gap-1.5 text-ui-sm text-qn-muted">
-            <TriangleAlert size={13} className="shrink-0 self-center text-qn-warn" aria-hidden />
-            {t('pi 不经审批直接执行工具。')}
-          </p>
+          <>
+            <div>
+              <FieldLabel>{t('pi 提供方 ID')}</FieldLabel>
+              <DeferredInput ariaLabel={t('pi 提供方 ID')} value={piProvider} placeholder={defaultPiProvider ?? 'openai'} onCommit={setPiProvider} />
+            </div>
+            <p className="flex items-baseline gap-1.5 text-ui-sm text-qn-muted">
+              <TriangleAlert size={13} className="shrink-0 self-center text-qn-warn" aria-hidden />
+              {t('pi 不经审批直接执行工具。')}
+            </p>
+          </>
         )}
         {info.configEnv && (
           <p className="text-ui-sm leading-5 text-qn-muted">
@@ -231,7 +247,7 @@ function AgentRow({
               <Check size={14} className="text-qn-ok" aria-hidden />{t('已重启')}
             </span>
           )}
-          {probe.busy && <span role="status" className="text-ui-sm text-qn-muted">{t('正在运行 --version…')}</span>}
+          {probe.busy && <span role="status" className="text-ui-sm text-qn-muted">{t('正在检测 Agent…')}</span>}
           {!restartAllowed && connected && (
             <span className="text-ui-sm text-qn-muted">
               {notInstalled ? t('请通过本机或 SSH 连接安装 Agent') : t('请通过本机或 SSH 连接重启 Agent')}
@@ -244,6 +260,9 @@ function AgentRow({
               <Check size={14} className="mt-0.5 shrink-0 text-qn-ok" aria-hidden />
               {t('已找到 · {version} · {path}', { version: probe.result.version || t('未返回版本号'), path: probe.result.path ?? '' })}
             </span>
+          )}
+          {!probe.busy && connected && probe.auth && probe.authKey === authKey && (
+            <span className="mt-1 block text-ui-sm text-qn-muted">{provider ? `${provider} · ` : ''}{agentAuthStatusLabel(probe.auth)}</span>
           )}
           {!probe.busy && installed && probe.result?.found && (
             <span className="mt-1 block text-ui-sm text-qn-muted">{t('安装完成，请按上方登录说明完成认证后再新建对话。')}</span>
@@ -342,7 +361,7 @@ export function AgentSection({ visible, searching }: { visible: (itemId: string)
       {showAgents && (
         <details className="qn-details group/help rounded-xl bg-qn-card">
           <summary className={disclosureClass}>
-            <ChevronRight size={14} className="text-qn-muted transition-transform group-open/help:rotate-90" aria-hidden />
+            <ChevronRight size={14} className={`${disclosureChevronClass} group-open/help:rotate-90`} aria-hidden />
             <span className="text-qn-text">{t('登录说明（不检测凭据）')}</span>
           </summary>
           <div className="border-t border-qn-card-divider px-3 py-2.5 text-ui-sm leading-5 text-qn-muted">
@@ -397,7 +416,7 @@ export function AgentSection({ visible, searching }: { visible: (itemId: string)
               <details key={target.id} className="qn-details group/target rounded-xl bg-qn-card"
                 open={searching || target.kind === 'local'}>
                 <summary className={disclosureClass}>
-                  <ChevronRight size={14} className="shrink-0 text-qn-muted transition-transform group-open/target:rotate-90" aria-hidden />
+                  <ChevronRight size={14} className={`${disclosureChevronClass} group-open/target:rotate-90`} aria-hidden />
                   <TargetIcon size={15} className="shrink-0 text-qn-muted" aria-hidden />
                   <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
                     <span className="min-w-0 truncate font-medium text-qn-text">{name}</span>

@@ -22,7 +22,7 @@ import { skillsKey, useSkills } from './skills'
 import { useTargets } from './targets'
 import { useThreadPrefs } from './threadPrefs'
 import { markThreadUnread, parseUnreadChange, pullThreadUnread } from './unreadSync'
-import { failureFor, viewingThread, type ChatAddress, type CodexStore, type TargetSession } from './codexState'
+import { failureFor, isOpeningChat, viewingThread, type ChatAddress, type CodexStore, type TargetSession } from './codexState'
 
 const AUTO_ARCHIVE_INTERVAL_MS = 60 * 60 * 1000
 // 自动探测失败后的冷却时间；用户手动"重新检测"或链路重连时不受限制。
@@ -407,7 +407,10 @@ export function createCodexSessions({ get, set }: CodexStore, {
     }
     const chat = { targetId, agent, threadId }
     try {
-      return await run(await requireThreadSession(targetId, agent))
+      if (isOpeningChat(get(), chat)) throw new Error(t('请等待对话打开后重试'))
+      const session = await requireThreadSession(targetId, agent)
+      if (isOpeningChat(get(), chat)) throw new Error(t('请等待对话打开后重试'))
+      return await run(session)
     } catch (err) {
       const message = friendlyError(err, fallback)
       set((state) => failureFor(state, chat, message))

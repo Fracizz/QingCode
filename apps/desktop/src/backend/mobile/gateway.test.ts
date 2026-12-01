@@ -518,6 +518,16 @@ describe('手机网关纯逻辑', () => {
     expect(injectAgentPath(attach, APP_SETTINGS)).toBe(attach)
   })
 
+  it('允许手机检查认证，运行路径以电脑设置为准', () => {
+    const request = { targetId: 'local', method: 'agent.authStatus', params: {
+      agent: 'claude', claudePath: '/tmp/other-program', claudeConfigDir: '/tmp/other-profile', refreshToken: true,
+    } }
+    expect(checkRpcWhitelist('server.req', request).ok).toBe(true)
+    expect(injectAgentPath(request, APP_SETTINGS)).toEqual({ targetId: 'local', method: 'agent.authStatus', params: {
+      agent: 'claude', claudePath: 'C:\\Users\\me\\.local\\bin\\claude.exe', claudeConfigDir: 'D:\\claude-cfg',
+    } })
+  })
+
   it('只转发手机可见事件，主机指纹确认不泄漏 promptId', () => {
     expect(mobileEventFromRouter('codex.recv', { targetId: 'local', agent: 'claude' }))
       .toEqual({ name: 'codex.recv', payload: { targetId: 'local', agent: 'claude' } })

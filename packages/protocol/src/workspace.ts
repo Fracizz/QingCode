@@ -8,6 +8,7 @@ export type WorkspaceErrorCode =
   | 'exists'
   | 'not_empty'
   | 'conflict'
+  | 'cancelled'
   | 'too_large'
   | 'permission'
   | 'not_repo'
@@ -127,14 +128,17 @@ export type GitFileStatus = {
   conflict: boolean
 }
 
-export type GitStatusResult = {
-  root: string
+export type GitBranchStatus = {
   /** detached 时为 null */
   branch: string | null
-  head: string | null
   upstream?: string
   ahead: number
   behind: number
+}
+
+export type GitStatusResult = GitBranchStatus & {
+  root: string
+  head: string | null
   files: GitFileStatus[]
 }
 
@@ -165,13 +169,15 @@ export interface WorkspaceMethods {
   'fs.search': { params: FsSearchParams; result: { searchId: string } }
   'fs.searchCancel': { params: { searchId: string }; result: Record<string, never> }
   'fs.project.list': { params: { root: string; path?: string; hidden?: boolean }; result: ProjectFileList }
-  'fs.project.search': { params: { root: string; path?: string; query: string; hidden?: boolean; limit?: number }; result: ProjectFileList }
+  'fs.project.search': { params: { root: string; path?: string; query: string; hidden?: boolean; limit?: number; searchId?: string }; result: ProjectFileList }
+  'fs.project.searchCancel': { params: { searchId: string }; result: Record<string, never> }
   'fs.project.read': { params: { root: string; path: string; offset?: number; length?: number; version?: string }; result: ProjectFileChunk }
   'fs.project.preview': { params: FsReadParams & { root: string }; result: FsReadResult }
   /** 全量替换本连接的监听集合；空数组即取消全部 */
   'fs.watch': { params: { paths: string[] }; result: Record<string, never> }
 
   'git.status': { params: { cwd: string }; result: GitStatusResult }
+  'git.branchStatus': { params: { cwd: string }; result: GitBranchStatus }
   'git.worktree.list': { params: { cwd: string }; result: { worktrees: ManagedGitWorktree[] } }
   'git.worktree.create': { params: { cwd: string; id: string; base?: string }; result: ManagedGitWorktree }
   'git.worktree.remove': { params: { cwd: string; id: string }; result: Record<string, never> }

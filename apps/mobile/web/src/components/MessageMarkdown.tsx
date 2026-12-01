@@ -1,8 +1,9 @@
 import { Image } from 'lucide-react'
-import { createContext, memo, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { createContext, memo, startTransition, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { sandboxImagePath, SANDBOX_SCHEME, splitMarkdownBlocks, t, visualizeReferenceInParagraph, VISUALIZE_REFERENCE_PREFIX } from '@qn/codex-client'
+import { ASYNC_MARKDOWN_LIMIT, canKeepMarkdownPreview, markdownPreview, sandboxImagePath, SANDBOX_SCHEME, STREAM_MARKDOWN_BLOCK_LIMIT, t, visualizeReferenceInParagraph, VISUALIZE_REFERENCE_PREFIX, type MarkdownPreview } from '@qn/codex-client'
+import { createMarkdownParser, markdownTreePlugin, type MarkdownTree } from '@qn/codex-client/browser/markdownWorker'
 import { allowLocalUrl, isImagePath, parseFileHref, resolvePath, segmentPaths, type FileLocation } from '../fileLinks'
 import { ImagePreviewGroup, ImageThumbnail } from './ImageThumbnail'
 import { Badge, Button } from './ui'
@@ -23,6 +24,7 @@ type SandboxImageLoader = (url: string) => Promise<unknown>
 export const SandboxImageLoaderContext = createContext<SandboxImageLoader | null>(null)
 
 const LinkedImageContext = createContext(false)
+const MarkdownPreviewContext = createContext(false)
 const RASTER_IMAGE_URL = /^data:image\/(?:jpeg|png|gif|webp);base64,/i
 const WEB_IMAGE_URL = /^(?:https?:)?\/\//i
 const MESSAGE_IMAGE_CLASS = 'max-h-36 max-w-full rounded-lg object-contain'
@@ -35,7 +37,8 @@ const urlTransform = (value: string, key: string): string =>
   key === 'src' && (RASTER_IMAGE_URL.test(value) || SANDBOX_SCHEME.test(value))
     ? value : allowLocalUrl(value, defaultUrlTransform(value))
 
-function SandboxMarkdownImage({ url, alt, streaming }: { url: string; alt: string; streaming: boolean }) {
+function SandboxMarkdownImage({ url, alt }: { url: string; alt: string }) {
+  const streaming = useContext(MarkdownPreviewContext)
   const load = useContext(SandboxImageLoaderContext)
   const valid = sandboxImagePath(url) !== null
   const [result, setResult] = useState<{ load: SandboxImageLoader; src: string | null }>()
@@ -121,7 +124,12 @@ function PathLink({ onOpen, children }: { onOpen: () => void; children: ReactNod
   )
 }
 
-function markdownComponents(actions: FileActions | null, streaming: boolean): Components {
+function InlineCodeText({ text, actions }: { text: string; actions: FileActions }) {
+  const preview = useContext(MarkdownPreviewContext)
+  return preview ? text : <PathText text={text} actions={actions} />
+}
+
+function markdownComponents(actions: FileActions | null): Components {
   return {
     // 空 href 会让 WebView 重新加载对话，因此只有能处理的地址才保留点击动作。
     a: ({ href, children }) => {
@@ -136,13 +144,13 @@ function markdownComponents(actions: FileActions | null, streaming: boolean): Co
       return <PathLink onOpen={() => actions.openFile(location)}>{linked}</PathLink>
     },
     img: ({ src, alt }) => src && SANDBOX_SCHEME.test(src)
-      ? <SandboxMarkdownImage key={src} url={src} alt={alt || t('图片')} streaming={streaming} />
+      ? <SandboxMarkdownImage key={src} url={src} alt={alt || t('图片')} />
       : <MessageImage src={src ?? ''} alt={alt || t('图片')} />,
     pre: ({ children }) => <pre className="qn-pre">{children}</pre>,
     code: ({ className, children }) => (
       <code className={`qn-inline-code ${className ?? ''}`}>
         {/* 流式输出时文本还在变，等完成后再识别路径，避免链接闪动。 */}
-        {actions && !streaming && typeof children === 'string' ? <PathText text={children} actions={actions} /> : children}
+        {actions && typeof children === 'string' ? <InlineCodeText text={children} actions={actions} /> : children}
       </code>
     ),
     table: ({ children }) => (
@@ -156,12 +164,15 @@ function markdownComponents(actions: FileActions | null, streaming: boolean): Co
 }
 
 const remarkPlugins = [remarkGfm]
+const parseLongMarkdown = createMarkdownParser(() => new Worker(new URL('./markdown.worker.ts', import.meta.url), { type: 'module' }))
 
 /** 单块 Markdown：memo 后文本和组件不变就跳过重新解析。 */
-const MarkdownBlock = memo(function MarkdownBlock({ text, components, actions }: {
+const MarkdownBlock = memo(function MarkdownBlock({ text, components, actions, tree, preview }: {
   text: string
   components: Components
   actions: FileActions | null
+  tree?: MarkdownTree | null
+  preview?: boolean
 }) {
   const blockComponents = useMemo<Components>(() => {
     if (!text.includes(VISUALIZE_REFERENCE_PREFIX)) return components
@@ -177,25 +188,53 @@ const MarkdownBlock = memo(function MarkdownBlock({ text, components, actions }:
       },
     }
   }, [actions, components, text])
+  if (preview && text.length > STREAM_MARKDOWN_BLOCK_LIMIT) return <div className="whitespace-pre-wrap wrap-anywhere">{text}</div>
   return (
-    <ReactMarkdown remarkPlugins={remarkPlugins} components={blockComponents} urlTransform={urlTransform}>
-      {text}
+    <ReactMarkdown remarkPlugins={tree ? undefined : remarkPlugins} components={blockComponents} urlTransform={urlTransform}
+      rehypePlugins={tree ? [markdownTreePlugin(tree)] : undefined}>
+      {tree ? '' : text}
     </ReactMarkdown>
   )
 })
 
-/**
- * 消息 Markdown。memo：会话里任一消息更新都会重渲染整列消息，文本没变的不必重新解析。
- * 流式时按块渲染，已完成的块走缓存，每个增量只重新解析末尾一块；结束后整条解析一次。
- */
+function StreamingMarkdown({ blocks: { settled, tail }, components, actions }: {
+  blocks: MarkdownPreview; components: Components; actions: FileActions | null
+}) {
+  return <>
+    {settled.map((block, index) => <MarkdownBlock key={index} text={block} components={components} actions={actions} preview />)}
+    {tail !== undefined && <MarkdownBlock key={settled.length} text={tail} components={components} actions={actions} preview />}
+  </>
+}
+
+/** 流式只格式化短块，长回复完成时在 Worker 中恢复整篇 Markdown 的语义。 */
 export const Markdown = memo(function Markdown({ text, streaming }: { text: string; streaming: boolean }): ReactNode {
   const actions = useContext(FileActionsContext)
-  const components = useMemo(() => markdownComponents(actions, streaming), [actions, streaming])
-  const blocks = useMemo(() => streaming ? splitMarkdownBlocks(text) : null, [streaming, text])
+  const previous = useRef<MarkdownPreview>(undefined)
+  const [parsed, setParsed] = useState<{ text: string; tree: MarkdownTree | null }>()
+  const long = text.length > ASYNC_MARKDOWN_LIMIT
+  const canReuse = long && previous.current !== undefined && text.startsWith(previous.current.text)
+  const blocks = streaming || canReuse ? markdownPreview(text, previous.current) : undefined
+  if (streaming) previous.current = blocks
+  const keepBlocks = !streaming && canReuse && blocks && canKeepMarkdownPreview(blocks)
+  const needsWorker = !streaming && long && !keepBlocks
+  const preview = streaming || (needsWorker && parsed?.text !== text)
+  const useBlocks = blocks && (preview || keepBlocks)
+  useEffect(() => {
+    if (!needsWorker) return
+    let active = true
+    void parseLongMarkdown(text).then((tree) => {
+      if (active) startTransition(() => setParsed({ text, tree }))
+    })
+    return () => { active = false }
+  }, [needsWorker, text])
+  const components = useMemo(() => markdownComponents(actions), [actions])
   return (
     <ImagePreviewGroup>
-      {blocks ? blocks.map((block, index) => <MarkdownBlock key={index} text={block} components={components} actions={actions} />)
-        : <MarkdownBlock text={text} components={components} actions={actions} />}
+      <MarkdownPreviewContext.Provider value={preview}>
+        {useBlocks ? <StreamingMarkdown blocks={blocks} components={components} actions={actions} />
+          : preview ? <div className="whitespace-pre-wrap wrap-anywhere">{text}</div>
+          : <MarkdownBlock text={text} components={components} actions={actions} tree={needsWorker ? parsed?.tree : undefined} />}
+      </MarkdownPreviewContext.Provider>
     </ImagePreviewGroup>
   )
 })

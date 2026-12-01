@@ -181,11 +181,14 @@ export function applyNotification(s: ConversationState, n: ServerNotification): 
         return { ...thread, promptSuggestion: { turnId: latest.id, text } }
       })
     }
-    case 'thread/closed': {
+    case 'thread/closed':
+    case 'thread/deleted': {
       const id = threadIdFrom(params)
       const current = ownThread(s, id)
-      if (!current?.backgroundTasks && !current?.promptSuggestion) return s
-      return withThread(s, id, (thread) => {
+      if (!current) return s
+      const closed = current.subagent ? withStatus(s, id, 'idle') : s
+      if (!current.backgroundTasks && !current.promptSuggestion) return closed
+      return withThread(closed, id, (thread) => {
         const next = { ...thread }
         delete next.backgroundTasks
         delete next.promptSuggestion

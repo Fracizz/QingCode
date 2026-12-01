@@ -5,6 +5,7 @@ import { defineConfig } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import type { Plugin } from 'vite'
+import { markdownWorkerDependencies } from '../../scripts/viteMarkdownWorker'
 
 // 开发态由 vite dev server 注入 HMR 脚本，严格 CSP 会阻断；生产态保持 index.html 里的 CSP。
 const devCspPlugin = (): Plugin => ({
@@ -72,7 +73,9 @@ export default defineConfig({
   },
   renderer: {
     define: updateDefines,
-    plugins: [react(), tailwindcss(), devCspPlugin()],
+    plugins: [react(), tailwindcss(), devCspPlugin(), { ...markdownWorkerDependencies(), apply: 'serve' }],
+    worker: { plugins: () => [markdownWorkerDependencies()] },
+    build: { minify: true },
     server: process.env['QN_DEV_HOST'] ? { host: process.env['QN_DEV_HOST'] } : {},
   },
 })

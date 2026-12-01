@@ -23,6 +23,7 @@ export type {
 export { parseClientMessage, parseServerMessage, parseAgent, isAgentKind } from './messages'
 export type {
   AgentKind,
+  AgentAuthStatus,
   BackgroundTask,
   BackgroundTaskSnapshot,
   McpControlAction,
@@ -84,6 +85,7 @@ export type {
   ProjectFileList,
   ProjectFileChunk,
   GitFileStatus,
+  GitBranchStatus,
   GitStatusResult,
   GitBranch,
   ManagedGitWorktree,

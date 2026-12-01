@@ -7,17 +7,17 @@ import { startGitPolling, useGit } from './gitStore'
 /** 状态栏/标题栏用的紧凑徽标：分支名 + ahead/behind，悬停显示完整文案。 */
 export function GitBranchBadge({ targetId, cwd }: { targetId: string; cwd: string }) {
   const key = repoKey(targetId, cwd)
-  const status = useGit((s) => s.repos[key]?.status)
-  const refresh = useGit((s) => s.refresh)
+  const status = useGit((s) => s.repos[key]?.branchStatus)
+  const refresh = useGit((s) => s.refreshBranch)
   const hasRepo = Boolean(status)
 
   useEffect(() => {
-    void refresh(targetId, cwd, false)
+    void refresh(targetId, cwd)
   }, [targetId, cwd, refresh])
 
   useEffect(() => {
-    // 普通目录只探测一次，仓库与 Git 面板共用同一轮询。
-    if (hasRepo) return startGitPolling(targetId, cwd)
+    // 普通目录只探测一次，仓库与 Git 面板共用一个计时器。
+    if (hasRepo) return startGitPolling(targetId, cwd, 'badge')
   }, [hasRepo, targetId, cwd])
 
   if (!status) return null

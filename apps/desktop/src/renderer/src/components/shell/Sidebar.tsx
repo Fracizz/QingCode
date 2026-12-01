@@ -1,15 +1,15 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Archive, ArrowUpDown, Bell, ChevronsDownUp, ChevronsUpDown, Clock, Ellipsis, FolderCog, Funnel, List, ListTree, Network, Plus, Search, Settings, Smartphone, SquarePen, Upload } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
-import { t } from '@qn/codex-client'
+import { isActiveThread, t, threadDisplayStatus } from '@qn/codex-client'
 import type { Project } from '../../../../shared/backendApi'
 import { Segmented } from '../../features/settings/fields'
 import { sessionKey } from '../../lib/agents'
 import { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from '../../lib/layout'
 import { projectRecency } from '../../lib/projectRecency'
-import { activeFirst, isThreadInProgress, threadKey, type ThreadSummary } from '../../lib/threads'
+import { activeFirst, threadKey, type ThreadSummary } from '../../lib/threads'
 import { threadListFor, useCodex } from '../../store/codex'
-import { useProjects, type WorkspaceLayout } from '../../store/projects'
+import { projectListOf, useProjects, type WorkspaceLayout } from '../../store/projects'
 import { sidebarTargets, useTargets } from '../../store/targets'
 import { useThreadPrefs } from '../../store/threadPrefs'
 import { startThreadAttention, useAttention } from '../../store/threadAttention'
@@ -112,9 +112,9 @@ export function Sidebar({
       for (const thread of threads) {
         const project = scopedProject ?? knownPaths.get(thread.cwd)
         if (!project || result.has(project) || prefs?.[targetId]?.hidden[threadKey(thread.agent, thread.id)]) continue
-        const view = sessions[sessionKey(targetId, thread.agent)]?.state.threads[thread.id]
+        const sessionThreads = sessions[sessionKey(targetId, thread.agent)]?.state.threads
         const attention = activeAttention?.[targetId]?.find(({ agent, threadId }) => agent === thread.agent && threadId === thread.id)
-        if (!attention?.approvals && !attention?.questions && !isThreadInProgress(thread, view)) continue
+        if (!attention?.approvals && !attention?.questions && !isActiveThread(threadDisplayStatus(sessionThreads, thread.id, thread.activity))) continue
         result.add(project)
         if (scopedProject) break
       }
@@ -146,10 +146,21 @@ export function Sidebar({
     })
   const [layout, setLayout] = useState(readLayout)
   const grouped = layout === 'grouped'
-  const setAllExpanded = (expanded: boolean) => {
-    const targetIds = shown.filter(({ id }) => !grouped || !collapsed.includes(id)).map(({ id }) => id)
-    useProjects.getState().setVisibleProjectsExpanded(targetIds, expanded)
-  }
+  const revealTargetId = useUi((s) => s.threadListReveal?.focusProject ? s.threadListReveal.targetId : null)
+  const isTargetCollapsed = (id: string) => collapsed.includes(id) && revealTargetId !== id
+  const visibleTargetIds = shown.filter(({ id }) => !grouped || !isTargetCollapsed(id)).map(({ id }) => id)
+  const anyProjectExpanded = useProjects((state) => {
+    let hasVisibleProjects = false
+    for (const targetId of visibleTargetIds) {
+      const collapsedIds = state.treeByTarget.get(targetId)?.collapsedIds
+      for (const project of projectListOf(state, targetId).projects) {
+        if (project.hidden) continue
+        if (!collapsedIds?.includes(project.id)) return true
+        hasVisibleProjects = true
+      }
+    }
+    return hasVisibleProjects ? false : null
+  })
   const changeLayout = (next: WorkspaceLayout) => {
     setLayout(next)
     persist(LAYOUT_KEY, next)
@@ -202,7 +213,6 @@ export function Sidebar({
       </MenuRadioGroup>
     </>
   )
-  const revealTargetId = useUi((s) => s.threadListReveal?.focusProject ? s.threadListReveal.targetId : null)
   const keyword = searchOpen && !revealTargetId ? query.trim().toLowerCase() : ''
   const searchLabel = searchScope === 'projects' ? t('搜索项目') : t('搜索会话')
   const searchId = useId()
@@ -333,33 +343,29 @@ export function Sidebar({
           >
             <Bell size={15} aria-hidden />
           </IconButton>
-          <Menu>
-            <MenuTrigger asChild>
-              <IconButton
-                label={compactToolbar ? t('更多工作区操作') : t('收起或展开对话')}
-                className={`${workspaceButtonClass} data-[state=open]:bg-qn-active data-[state=open]:text-qn-text`}
-              >
-                {compactToolbar ? <Ellipsis size={15} aria-hidden /> : <ChevronsUpDown size={15} aria-hidden />}
-              </IconButton>
-            </MenuTrigger>
-            <MenuContent side="bottom" align="start">
-              <MenuItem icon={<ChevronsDownUp size={14} />} onSelect={() => setAllExpanded(false)}>
-                {t('收起全部对话')}
-              </MenuItem>
-              <MenuItem icon={<ChevronsUpDown size={14} />} onSelect={() => setAllExpanded(true)}>
-                {t('展开全部对话')}
-              </MenuItem>
-              {compactToolbar && (
-                <>
-                  <MenuSeparator />
-                  {filterItems}
-                  <MenuSeparator />
-                  <MenuItem icon={<FolderCog size={14} />} onSelect={() => setManagerOpen(true)}>{t('项目管理')}</MenuItem>
-                </>
-              )}
-            </MenuContent>
-          </Menu>
-          {!compactToolbar && (
+          <IconButton
+            label={anyProjectExpanded ? t('收起全部对话') : t('展开全部对话')}
+            className={workspaceButtonClass}
+            aria-expanded={anyProjectExpanded ?? undefined}
+            disabled={anyProjectExpanded === null}
+            onClick={() => useProjects.getState().setVisibleProjectsExpanded(visibleTargetIds, !anyProjectExpanded)}
+          >
+            {anyProjectExpanded ? <ChevronsDownUp size={15} aria-hidden /> : <ChevronsUpDown size={15} aria-hidden />}
+          </IconButton>
+          {compactToolbar ? (
+            <Menu>
+              <MenuTrigger asChild>
+                <IconButton label={t('更多工作区操作')} className={`${workspaceButtonClass} data-[state=open]:bg-qn-active data-[state=open]:text-qn-text`}>
+                  <Ellipsis size={15} aria-hidden />
+                </IconButton>
+              </MenuTrigger>
+              <MenuContent side="bottom" align="start">
+                {filterItems}
+                <MenuSeparator />
+                <MenuItem icon={<FolderCog size={14} />} onSelect={() => setManagerOpen(true)}>{t('项目管理')}</MenuItem>
+              </MenuContent>
+            </Menu>
+          ) : (
             <>
               <Menu>
                 <MenuTrigger asChild>
@@ -441,7 +447,7 @@ export function Sidebar({
             </div>
           )}
           {grouped ? orderedTargets.map((target) => {
-            const isCollapsed = collapsed.includes(target.id) && revealTargetId !== target.id
+            const isCollapsed = isTargetCollapsed(target.id)
             return (
               <section key={target.id} aria-label={targetDisplayName(target)} className="qn-host-group">
                 <TargetSectionHeader

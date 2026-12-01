@@ -1,11 +1,15 @@
 import {
   t,
   collectSubagents,
-  subagentAvatar, subagentRecordStatus, subagentStatusTone,
-  type CodexRpcLike, type ItemView, type SubagentEntry, type ThreadView,
+  SUBAGENT_AVATAR_VARIANTS,
+  subagentAvatar, subagentAvatars, subagentRecordStatus, subagentStatusTone,
+  type CodexRpcLike, type ItemView, type SubagentAvatar, type SubagentEntry, type ThreadView,
 } from '@qn/codex-client'
 import { createUseSubagentHistory } from '@qn/codex-client/browser/subagent-history'
-import { Aperture, Bot, ChevronRight, Command, Crosshair, Hexagon, Radio, Shapes, Sparkle, Workflow, X, type LucideIcon } from 'lucide-react'
+import {
+  Anchor, Aperture, Bot, ChevronRight, Command, Crosshair, Flag, Heart, Hexagon, Leaf, Moon, Music2,
+  Radio, Shapes, Sparkle, Umbrella, Workflow, X, Zap, type LucideIcon,
+} from 'lucide-react'
 import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import { friendlyError } from '../lib/errors'
 import { RefreshIcon } from './LoadingIcon'
@@ -14,6 +18,7 @@ import { StatusDot } from './StatusDot'
 import { Badge, EmptyState, ErrorNote, IconButton, Modal, Spinner } from './ui'
 
 export const SubagentRpcContext = createContext<CodexRpcLike | null>(null)
+export const SubagentAvatarsContext = createContext<ReadonlyMap<string, SubagentAvatar> | null>(null)
 
 type SubagentRenderers = {
   renderItem: (item: ItemView, showStreamingDots: boolean) => ReactNode
@@ -27,15 +32,18 @@ function AgentBadge({ status }: { status: string }) {
 }
 
 // 两端按相同顺序取图标，头像前景向对应主题的正文色混合以保持对比度。
-const agentSeed = (entry: SubagentEntry) => entry.threadId || entry.key
-const AVATAR_ICONS = [Aperture, Command, Crosshair, Shapes, Radio, Workflow, Sparkle, Hexagon] satisfies LucideIcon[]
+const AVATAR_ICONS = [
+  Aperture, Command, Crosshair, Shapes, Radio, Workflow, Sparkle, Hexagon,
+  Anchor, Flag, Heart, Leaf, Moon, Music2, Umbrella, Zap,
+] as const satisfies readonly LucideIcon[] & { length: typeof SUBAGENT_AVATAR_VARIANTS }
 
-function AgentAvatar({ seed, size = 17, className = 'size-8 rounded-lg' }: { seed?: string; size?: number; className?: string }) {
-  if (!seed) return <span className={`grid shrink-0 place-items-center bg-qn-hover text-qn-muted ${className}`} aria-hidden>
+function AgentAvatar({ entry, size = 17, className = 'size-8 rounded-lg' }: { entry?: SubagentEntry; size?: number; className?: string }) {
+  const avatars = useContext(SubagentAvatarsContext)
+  if (!entry) return <span className={`grid shrink-0 place-items-center bg-qn-hover text-qn-muted ${className}`} aria-hidden>
     <Bot size={size} strokeWidth={1.8} />
   </span>
-  const { icon, color } = subagentAvatar(seed)
-  const Icon = AVATAR_ICONS[icon % AVATAR_ICONS.length]!
+  const { icon, color } = avatars?.get(entry.key) ?? subagentAvatar(entry.threadId || entry.key)
+  const Icon = AVATAR_ICONS[icon]!
   const tint = `var(--color-qn-avatar-${color + 1})`
   return <span className={`grid shrink-0 place-items-center ${className}`} aria-hidden style={{
     backgroundColor: `color-mix(in srgb, ${tint} 18%, transparent)`,
@@ -58,7 +66,7 @@ function AgentRecord({ entry, live, rpc, renderItem, Markdown }: {
   return (
     <section className="space-y-4" aria-label={t('子代理详情')}>
       <div className="flex items-start gap-2.5">
-        <AgentAvatar seed={agentSeed(entry)} size={19} />
+        <AgentAvatar entry={entry} size={19} />
         <div className="min-w-0 flex-1">
           <h3 className="break-words text-ui-md font-semibold">{name}</h3>
           {metadata && <p className="mt-0.5 break-words text-ui-sm text-qn-muted">{metadata}</p>}
@@ -121,26 +129,34 @@ function AgentRecord({ entry, live, rpc, renderItem, Markdown }: {
   )
 }
 
-export function SubagentLauncher({ entries, threads, rpc, ...renderers }: {
+export function SubagentLauncher({ entries, threads, rpc, inDeliveryCard, ...renderers }: {
   entries: readonly SubagentEntry[]
   threads?: Readonly<Record<string, ThreadView>>
   rpc: CodexRpcLike | null
+  inDeliveryCard?: boolean
 } & SubagentRenderers) {
   const titleId = useId()
   const [selected, setSelected] = useState('')
+  const avatars = useMemo(() => subagentAvatars(entries), [entries])
   const entry = entries.find((item) => item.key === selected) ?? entries[0]
   const active = entries.filter(({ status }) => ['active', 'warn'].includes(subagentStatusTone(status))).length
   return (
     <PopoverRoot>
       <PopoverTrigger asChild>
-        <IconButton label={t('子代理')} tooltipSide="bottom"
+        {inDeliveryCard ? <button type="button" aria-label={t('子代理')}
+          className="flex min-h-7 w-full items-center gap-1.5 rounded-md px-1.5 text-start text-ui-sm hover:bg-qn-hover">
+          <Bot size={14} className="shrink-0 text-qn-muted" aria-hidden />
+          <span className="min-w-0 flex-1 truncate">{t('{count} 个子代理', { count: entries.length })}</span>
+          {active > 0 && <span className="shrink-0 text-ui-xs text-qn-accent">{t('{count} 个活动中', { count: active })}</span>}
+          <ChevronRight size={12} className="shrink-0 text-qn-muted" aria-hidden />
+        </button> : <IconButton label={t('子代理')} tooltipSide="bottom"
           className={entries.length ? 'w-auto gap-1.5 px-2 text-violet-300' : undefined}>
           <Bot size={17} strokeWidth={1.8} aria-hidden />
           {entries.length > 0 && <span className="text-ui-sm tabular-nums" aria-hidden>{entries.length}</span>}
           {active > 0 && <StatusDot className="bg-qn-accent" />}
-        </IconButton>
+        </IconButton>}
       </PopoverTrigger>
-      <PopoverContent align="end" aria-labelledby={titleId}
+      <PopoverContent side={inDeliveryCard ? 'left' : 'bottom'} align={inDeliveryCard ? 'start' : 'end'} aria-labelledby={titleId}
         className="qn-chat-float flex max-h-[min(72vh,var(--radix-popover-content-available-height))] w-[min(700px,calc(100vw-24px))] flex-col overflow-hidden">
         <div className="flex shrink-0 items-center gap-2.5 border-b border-qn-border px-3 py-2.5">
           <AgentAvatar />
@@ -153,26 +169,28 @@ export function SubagentLauncher({ entries, threads, rpc, ...renderers }: {
           <PopoverClose asChild><IconButton label={t('关闭')} tooltip={false}><X size={16} /></IconButton></PopoverClose>
         </div>
         {entry ? (
-          <div className="grid min-h-0 grid-cols-[minmax(160px,32%)_minmax(0,1fr)]">
-            <div className="qn-scroll space-y-1 overflow-y-auto overscroll-contain border-r border-qn-border p-2" aria-label={t('子代理列表')}>
-              {entries.map((item) => (
-                <button type="button" key={item.key} aria-pressed={item === entry} onClick={() => setSelected(item.key)}
-                  className="flex w-full items-center gap-2 rounded-lg p-2 text-left hover:bg-qn-hover focus-visible:outline-qn-outline-hover aria-pressed:bg-qn-active">
-                  <AgentAvatar seed={agentSeed(item)} size={15} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-ui font-medium" data-qn-tip={item.name}>{item.name}</span>
-                    <span className="mt-0.5 block truncate text-ui-sm text-qn-muted">{item.status || t('状态未知')}</span>
-                  </span>
-                  <ChevronRight size={13} className="shrink-0 text-qn-dim" aria-hidden />
-                </button>
-              ))}
+          <SubagentAvatarsContext.Provider value={avatars}>
+            <div className="grid min-h-0 grid-cols-[minmax(160px,32%)_minmax(0,1fr)]">
+              <div className="qn-scroll space-y-1 overflow-y-auto overscroll-contain border-r border-qn-border p-2" aria-label={t('子代理列表')}>
+                {entries.map((item) => (
+                  <button type="button" key={item.key} aria-pressed={item === entry} onClick={() => setSelected(item.key)}
+                    className="flex w-full items-center gap-2 rounded-lg p-2 text-left hover:bg-qn-hover focus-visible:outline-qn-outline-hover aria-pressed:bg-qn-active">
+                    <AgentAvatar entry={item} size={15} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-ui font-medium" data-qn-tip={item.name}>{item.name}</span>
+                      <span className="mt-0.5 block truncate text-ui-sm text-qn-muted">{item.status || t('状态未知')}</span>
+                    </span>
+                    <ChevronRight size={13} className="shrink-0 text-qn-dim" aria-hidden />
+                  </button>
+                ))}
+              </div>
+              <div className="qn-scroll min-h-0 overflow-y-auto overscroll-contain p-4" key={entry.key}>
+                <SubagentRpcContext.Provider value={rpc}>
+                  <AgentRecord entry={entry} live={entry.threadId ? threads?.[entry.threadId] : undefined} rpc={rpc} {...renderers} />
+                </SubagentRpcContext.Provider>
+              </div>
             </div>
-            <div className="qn-scroll min-h-0 overflow-y-auto overscroll-contain p-4" key={entry.key}>
-              <SubagentRpcContext.Provider value={rpc}>
-                <AgentRecord entry={entry} live={entry.threadId ? threads?.[entry.threadId] : undefined} rpc={rpc} {...renderers} />
-              </SubagentRpcContext.Provider>
-            </div>
-          </div>
+          </SubagentAvatarsContext.Provider>
         ) : <EmptyState>{t('当前对话暂无子代理。')}</EmptyState>}
       </PopoverContent>
     </PopoverRoot>
@@ -192,7 +210,7 @@ export function SubagentDetails({ item, ...renderers }: {
       <button type="button" className="qn-message-activity flex min-h-8 w-full items-center gap-2 rounded-lg text-left text-ui text-qn-muted hover:bg-qn-hover hover:text-qn-text" aria-haspopup="dialog"
         onClick={() => setSelected(entries[0]?.key ?? '')}>
         {entries.length === 1
-          ? <AgentAvatar seed={agentSeed(entries[0]!)} size={12} className="size-5 rounded-md" />
+          ? <AgentAvatar entry={entries[0]} size={12} className="size-5 rounded-md" />
           : <Bot size={16} strokeWidth={1.8} className="shrink-0 text-qn-muted" aria-hidden />}
         <span className="min-w-0 flex-1 truncate">{item.title}{entries.length > 1 ? ` · ${entries.length}` : ''}</span>
         {item.status && <AgentBadge status={item.status} />}

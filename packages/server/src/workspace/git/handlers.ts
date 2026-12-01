@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import type { GitBranch, GitCommit, GitRemoteAddress, GitStatusResult } from '@qn/protocol'
+import type { GitBranch, GitBranchStatus, GitCommit, GitRemoteAddress, GitStatusResult } from '@qn/protocol'
 import { WorkspaceError } from '../registry'
 import { isEmptyRepoError, isMissingObjectError, mergeOutput } from './errors'
 import {
@@ -147,6 +147,22 @@ export async function gitStatus(params: Params): Promise<GitStatusResult> {
     { readOnly: true },
   )
   return { root, ...parseStatus(res.stdout) }
+}
+
+export async function gitBranchStatus(params: Params): Promise<GitBranchStatus> {
+  const root = await gitRoot(requireCwd(params))
+  const head = await runGit(root, ['symbolic-ref', '--quiet', 'HEAD'], { readOnly: true, okCodes: [0, 1] })
+  const ref = head.stdout.trim()
+  const branch = ref ? ref.replace(/^refs\/heads\//, '') : null
+  if (!branch) return { branch, ahead: 0, behind: 0 }
+
+  // 只读取当前分支及其跟踪引用，避免访问索引或枚举工作区文件。
+  const result = await runGit(root, ['for-each-ref', '--count=1',
+    '--format=%(refname)%00%(upstream:short)%00%(upstream:track,nobracket)', '--', ref], { readOnly: true })
+  const [matched, upstream, tracking] = result.stdout.trimEnd().split('\0')
+  if (matched !== ref || !upstream) return { branch, ahead: 0, behind: 0 }
+  return { branch, upstream, ahead: Number(/\bahead (\d+)/.exec(tracking ?? '')?.[1] ?? 0),
+    behind: Number(/\bbehind (\d+)/.exec(tracking ?? '')?.[1] ?? 0) }
 }
 
 export async function gitDiff(params: Params): Promise<{ diff: string; truncated: boolean }> {

@@ -7,7 +7,7 @@ import {
 import { bindImageSelection } from '@qn/codex-client/browser/image-selection'
 import { syncComposerMirror, type ComposerComposition } from '@qn/codex-client/browser/composer-mirror'
 import { ArrowUp, ChevronDown, ChevronUp, FileText, Image as ImageIcon, ImagePlus, ListTodo, Play, Wand2, X } from 'lucide-react'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { browserBuild } from '../browserGateway'
 import { prepareBrowserImages } from '../browserImages'
 import { callDevice } from '../client'
@@ -87,6 +87,12 @@ function rememberSkills(key: string, skills: SkillItem[]) {
   if (skillDrafts.size > 12) skillDrafts.delete(skillDrafts.keys().next().value ?? '')
 }
 
+function fitTextarea(input: HTMLTextAreaElement) {
+  input.style.height = 'auto'
+  // CSS 按键盘弹出后的可视高度限制显示区域，超出后内部滚动。
+  input.style.height = `${input.scrollHeight}px`
+}
+
 export function Composer({
   draftKey, text, images = NO_IMAGES, onChangeText, onSend, onInterrupt, continueAction, interrupting, running, sending, compacting, disabled, imageUnavailable,
   project, annotations, onUpdateAnnotation, onRemoveAnnotation, quoteDraft, onConfirmQuote,
@@ -121,11 +127,15 @@ export function Composer({
     const imageTokens = new Map(images.map((image) => [imagePlaceholder(image.name), image.name]))
     return { imageTokens, imagePattern: attachmentTextPattern(imageTokens.keys()) }
   }, [images])
+  // 手动输入和菜单选中的技能使用同一套标记，选过的技能在列表加载前仍可识别。
+  const knownSkills = useMemo(() => [...pickedSkills, ...(skills ?? [])], [pickedSkills, skills])
+  const tokenParts = useMemo(() => splitComposerTokens(text, imagePattern, knownSkills), [text, imagePattern, knownSkills])
+  const highlightTokens = tokenParts.some((part) => part.kind !== 'text')
   useLayoutEffect(() => {
     if (textarea.current && imagePattern) return bindImageSelection(textarea.current, imagePattern)
   }, [imagePattern])
   const composing = useRef<ComposerComposition | null>(null)
-  const syncMirror = (input: HTMLTextAreaElement) => syncComposerMirror(input, mirror.current, composing.current)
+  const syncMirror = useCallback((input: HTMLTextAreaElement) => syncComposerMirror(input, mirror.current, composing.current), [])
   const mounted = useRef(true)
   const mention = project && !disabled && !imeActive && caret !== null ? mentionAt(text, caret) : null
   const query = mention?.query
@@ -166,38 +176,60 @@ export function Composer({
   useLayoutEffect(() => {
     const input = textarea.current
     if (!input) return
-    input.style.height = 'auto'
-    // 上限交给 CSS 的 max-height（约 8 行、且不超过可视高度 35%），超出后内部滚动。
-    input.style.height = `${input.scrollHeight}px`
+    // CodeMirror 自行排版，原生输入框只在兼容路径参与布局。
+    if (!input.parentElement?.hasAttribute('data-atomic-composer')) fitTextarea(input)
+  }, [text])
+  useLayoutEffect(() => {
+    const input = textarea.current
+    if (!input) return
     if (pendingCaret.current !== null) {
       input.setSelectionRange(pendingCaret.current, pendingCaret.current)
       pendingCaret.current = null
     }
     syncMirror(input)
-  })
+  }, [tokenParts, imeActive, syncMirror])
   useLayoutEffect(() => {
     const input = textarea.current
-    if (!input || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(() => syncMirror(input))
-    observer.observe(input)
-    return () => observer.disconnect()
-  }, [])
+    if (!input || input.parentElement?.hasAttribute('data-atomic-composer') || typeof ResizeObserver === 'undefined') return
+    let width = input.getBoundingClientRect().width
+    let frame: number | null = null
+    const observer = new ResizeObserver(([entry]) => {
+      const nextWidth = entry?.borderBoxSize?.[0]?.inlineSize ?? input.getBoundingClientRect().width
+      if (nextWidth === width) {
+        if (frame === null) syncMirror(input)
+        return
+      }
+      width = nextWidth
+      // 宽度改变后在下一帧测高，避免在 ResizeObserver 回调中再改变被观察元素的尺寸。
+      if (frame !== null) return
+      frame = requestAnimationFrame(() => {
+        frame = null
+        fitTextarea(input)
+        syncMirror(input)
+      })
+    })
+    observer.observe(input, { box: 'border-box' })
+    return () => {
+      observer.disconnect()
+      if (frame !== null) cancelAnimationFrame(frame)
+    }
+  }, [syncMirror])
   useEffect(() => {
     if (!project || query === undefined) return
-    let current = true
+    const request = new AbortController()
     setFiles([])
     setActiveFile(0)
     setFileStatus(t('正在查找文件…'))
     const timer = setTimeout(() => {
-      void suggestFiles(project, query).then((entries) => {
-        if (!current) return
+      void suggestFiles(project, query, request.signal).then((entries) => {
+        if (request.signal.aborted) return
         setFiles(entries)
         setFileStatus(entries.length === 0 ? t('没有匹配的文件') : '')
       }, (error: unknown) => {
-        if (current) setFileStatus(friendlyError(error, t('查找文件失败')))
+        if (!request.signal.aborted) setFileStatus(friendlyError(error, t('查找文件失败')))
       })
     }, 180)
-    return () => { current = false; clearTimeout(timer) }
+    return () => { request.abort(); clearTimeout(timer) }
   }, [project, query])
 
   function updateSkills(next: SkillItem[]) {
@@ -273,12 +305,8 @@ export function Composer({
   const continuing = !!continueAction && !busy && !canSend && !text.trim() && !images.length && !annotations.length
   const suggestedText = AGENT_CAPABILITIES[agent].promptSuggestions && !text && !busy && !sending && !disabled &&
     !imeActive && !picking && !images.length && !annotations.length && !quoteDraft && !planMode ? promptSuggestion : undefined
-  // 手动敲出完整的 /技能名 与从菜单选中等效；选过的排在前面，技能列表还没加载时仍认得。
-  const knownSkills = [...pickedSkills, ...(skills ?? [])]
-  const tokenParts = splitComposerTokens(text, imagePattern, knownSkills)
-  const highlightTokens = tokenParts.some((part) => part.kind !== 'text')
   // 按钮与占位文字显示消息实际的去向，引导不可用时会转入排队。
-  const draft = takeSkillTokens(text, knownSkills)
+  const draft = useMemo(() => takeSkillTokens(text, knownSkills), [text, knownSkills])
   const slashDraft = isSlashDraft(agent, draft.text, draft.skills.length)
   // 压缩刚发起、轮次事件还没到时（compacting 但未运行），任何方式都只能排队。
   const actualMode: SendMode = (compacting && !running) || (defaultMode === 'steer' && (compacting || !canSteer || slashDraft))
@@ -634,7 +662,7 @@ export function Composer({
 
 const LONG_PRESS_MS = 450
 
-const MODE_LABELS: Record<SendMode, string> = { steer: t('引导'), queue: t('排队'), immediate: t('打断后发送') }
+const MODE_LABELS: Record<SendMode, string> = { steer: t('引导'), queue: t('排队'), immediate: t('插入') }
 
 /** 发送键：空闲时直接发送；运行中点按走设置里的“运行中发送”，长按（或右键）临时选择发送方式。 */
 function SendButton({ running, actualMode, sending, continuing, disabled, canSteer, steerHint = t('补充到当前一轮'), onSend }: {
@@ -710,7 +738,7 @@ function SendButton({ running, actualMode, sending, continuing, disabled, canSte
               <span className="wrap-anywhere">{t('引导')}</span><span className="wrap-anywhere text-right text-xs text-qn-muted">{canSteer ? steerHint : t('当前无法引导')}</span>
             </Button>
             <Button className="justify-between! text-left" onClick={() => select('immediate')}>
-              <span className="wrap-anywhere">{t('打断后发送')}</span><span className="wrap-anywhere text-right text-xs text-qn-muted">{t('停止本轮后发送')}</span>
+              <span className="wrap-anywhere">{MODE_LABELS.immediate}</span><span className="wrap-anywhere text-right text-xs text-qn-muted">{t('停止本轮后发送')}</span>
             </Button>
           </div>
         </Dialog>

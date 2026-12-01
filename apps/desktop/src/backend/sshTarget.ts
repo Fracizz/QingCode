@@ -1,6 +1,6 @@
 import type { Client, ClientChannel } from 'ssh2'
 import type { TargetProbe } from '../shared/backendApi'
-import { parseJsonLine, redactToken, STALE_SERVER_NOTICE } from './remoteCommands'
+import { parseEnsureResult, parseJsonLine, redactToken, STALE_SERVER_NOTICE } from './remoteCommands'
 import { ServerClient, toFramedStream } from './serverClient'
 import { deployServer, ENSURE_TIMEOUT_MS, findRuntimeCandidate, NODE_REQUIRED, probeRemote, readServerBundle, type Deployed } from './sshDeployment'
 import { dialTarget, execChecked, openConnectChannel, openStreamLocal } from './sshTransport'
@@ -120,7 +120,16 @@ export async function connectSshTarget(context: SshLinkContext): Promise<TargetL
 
     return {
       server: { pid: server.pid, version: server.serverVersion },
-      ...(deployed.ensure.stale ? { notice: STALE_SERVER_NOTICE } : {}),
+      ...(deployed.ensure.stale && deployed.ensure.version === server.serverVersion ? {
+        notice: STALE_SERVER_NOTICE,
+        retryUpgrade: async (upgradeSignal: AbortSignal) => {
+          upgradeSignal.throwIfAborted()
+          // 复用现有 SSH 会话和已校验的部署路径。
+          const retry = await execChecked(client, deployed.ensureCommand, ENSURE_TIMEOUT_MS)
+          const result = parseEnsureResult(retry.stdout)
+          return result.version !== deployed.ensure.version && !result.stale
+        },
+      } : {}),
       request: (method, params, timeoutMs) => server.request(method, params, timeoutMs),
       codexSend: (msg, agent) => server.codexSend(msg, agent),
       close: () => {

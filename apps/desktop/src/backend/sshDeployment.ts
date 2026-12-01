@@ -143,6 +143,7 @@ async function installRuntimeNode(
 
 export interface Deployed {
   connectCommand: string
+  ensureCommand: string
   ensure: EnsureResult
   /** 远端 POSIX 时为 true：daemon 监听 unix socket，可走 streamlocal 转发 */
   posix: boolean
@@ -232,9 +233,11 @@ export async function deployServer(
   }
 
   onState(forceReplace ? '强制更新 Server' : '启动 daemon')
-  const ensured = await execChecked(client, commands.ensure(script, forceReplace), ENSURE_TIMEOUT_MS)
+  const ensureCommand = commands.ensure(script)
+  const ensured = await execChecked(client, forceReplace ? commands.ensure(script, true) : ensureCommand, ENSURE_TIMEOUT_MS)
   return {
     connectCommand: commands.connect(script),
+    ensureCommand,
     ensure: parseEnsureResult(ensured.stdout),
     posix: probe.os !== 'Windows',
     serverCommand: (args) => commands.server(script, args),

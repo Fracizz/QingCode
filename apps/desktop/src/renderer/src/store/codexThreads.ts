@@ -15,8 +15,8 @@ import { useDock } from './dock'
 import { useThreadPrefs } from './threadPrefs'
 import { markThreadUnread } from './unreadSync'
 import {
-  isMainChat, noThreads, parentAddress, pendingSendKey, threadListKey, type ChatAddress, type CodexState,
-  type CodexStore,
+  currentChatKey, isMainChat, isOpeningChat, noThreads, parentAddress, pendingSendKey, threadListKey, type ChatAddress, type CodexState,
+  type CodexStore, type TargetSession,
 } from './codexState'
 import type { createCodexSessions } from './codexSessions'
 // 旧版 server 会丢弃超长回包，请求永远等不到响应；超时后释放“打开中”并允许重试。
@@ -66,6 +66,11 @@ export function createCodexThreads({ get, set }: CodexStore, {
     })
   }
   let openThreadToken = 0
+  // openedConfig 在重连和重新打开 Agent 时换引用，旧连接的历史不能直接展示为本次打开结果。
+  const loadedHistories = new WeakMap<NonNullable<TargetSession['openedConfig']>, Set<string>>()
+  // 切走缓存预览后，有待发消息的对话仍要完成此次校验，再按目标返回的写入状态处理队列。
+  const checkingCachedHistories = new Map<string, number>()
+  let cachedOpen: { chat: ChatAddress; previous: Pick<CodexState, 'currentThreadId' | 'currentAgent'> } | undefined
 
   const refreshThreadListsFor = (targetId: string, agent: AgentKind, threadId?: string, cwd?: string, deferred?: Set<string | null>) => {
     const state = get()
@@ -86,6 +91,8 @@ export function createCodexThreads({ get, set }: CodexStore, {
 
   function removeFromThreadLists({ targetId, agent, threadId }: ChatAddress) {
     localThreads.delete(pendingSendKey({ targetId, agent, threadId }))
+    const config = get().sessions[sessionKey(targetId, agent)]?.openedConfig
+    if (config) loadedHistories.get(config)?.delete(threadId)
     set((state) => ({
       threadLists: Object.fromEntries(Object.entries(state.threadLists).map(([id, list]) => {
         if (list.targetId !== targetId) return [id, list]
@@ -332,48 +339,73 @@ export function createCodexThreads({ get, set }: CodexStore, {
 
     openThread: async (threadId, agent) => {
       useDock.getState().setView('chat')
-      const { currentTargetId: targetId, currentAgent, openingThread } = get()
+      const state = get()
+      const { currentTargetId: targetId, currentAgent, currentThreadId } = state
       if (!targetId) {
         set({ error: t('请先选择目标') })
         return
       }
       const picked = agent ?? currentAgent
-      if (openingThread?.targetId === targetId && openingThread.agent === picked && openingThread.threadId === threadId) return
       const chat = { targetId, agent: picked, threadId }
-      if (changingParentThreads.has(pendingSendKey(chat))) {
+      if (isOpeningChat(state, chat)) return
+      const chatKey = pendingSendKey(chat)
+      if (changingParentThreads.has(chatKey)) {
         set({ error: t('正在更新该对话，请稍后重试') })
         return
       }
       const token = ++openThreadToken
       const isCurrent = () => token === openThreadToken
       const key = sessionKey(targetId, picked)
+      const cached = state.sessions[key]
+      const config = cached?.openedConfig
+      const showCached = !!cached?.opened && !!config && config.directory === configDirFor(targetId, picked)
+        && cached.state.threads[threadId]?.historyCursor !== undefined && loadedHistories.get(config)?.has(threadId)
+      if (showCached) checkingCachedHistories.set(chatKey, token)
+      else checkingCachedHistories.delete(chatKey)
+      const isLatestCachedCheck = () => checkingCachedHistories.get(chatKey) === token
+      const shouldLoad = () => isCurrent() || (isLatestCachedCheck() && !!get().pendingSends[chatKey]?.length)
+      const previous = cachedOpen && isMainChat(state, cachedOpen.chat)
+        ? cachedOpen.previous : { currentThreadId, currentAgent }
+      cachedOpen = showCached ? { chat, previous } : undefined
       clearAllDrafts()
-      set({ openingThread: chat, error: null, missingThread: null })
+      set({
+        ...(showCached ? { currentThreadId: threadId, currentAgent: picked } : previous),
+        openingThread: chat, error: null, missingThread: null,
+      })
       const timeout = new Error(t('打开对话超时，请检查目标连接后重试'))
       let timer: ReturnType<typeof setTimeout> | undefined
+      let confirmed = false
+      let timedOut = false
+      let writerConflict = false
       const load = async (): Promise<void> => {
         const ready = await ensureOpen(targetId, picked)
-        if (!isCurrent()) return
+        if (!shouldLoad()) return
         const session = get().sessions[key]
-        if (!ready || !session) {
-          // 界面仍停在原对话，报错写进输入框会让原对话也显示这条错误。
-          set({ notice: session?.openError ?? t('{agent} 未就绪', { agent: agentLabel(picked) }) })
-          return
+        if (!ready || !session?.openedConfig) {
+          throw new Error(session?.openError ?? t('{agent} 未就绪', { agent: agentLabel(picked) }))
         }
+        const config = session.openedConfig
+        const isSameSession = () => {
+          const live = get().sessions[key]
+          return live?.opened && live.rpc === session.rpc && live.openedConfig === config
+            && config.directory === configDirFor(targetId, picked)
+        }
+        const shouldRead = () => shouldLoad() && !!isSameSession()
         const before = session.state.threads[threadId]
         let result: Awaited<ReturnType<typeof openThreadHistory>>
         let readOnly = false
-        let writerConflict = false
         try {
-          result = await openThreadHistory(session.rpc, threadId, 'resume', isCurrent)
+          result = await openThreadHistory(session.rpc, threadId, 'resume', shouldRead)
         } catch (err) {
-          if (!isCurrent()) return
+          if (!shouldLoad()) return
+          if (!isSameSession()) throw new Error(t('连接或配置目录已切换，请重新打开对话'))
           if (picked !== 'codex' || isOversizeHistoryResponse(err)) throw err
           readOnly = true
           writerConflict = isActiveWriterError(err)
-          result = await openThreadHistory(session.rpc, threadId, 'read', isCurrent)
+          result = await openThreadHistory(session.rpc, threadId, 'read', shouldRead)
         }
-        if (!isCurrent()) return
+        if (!shouldLoad()) return
+        if (!isSameSession()) throw new Error(t('连接或配置目录已切换，请重新打开对话'))
         if (result.thread?.id !== threadId) throw new Error(t('返回的对话与所选对话不一致，请重试'))
         patchSession(key, (value) => {
           const threadsAwaitingResume = new Set(value.threadsAwaitingResume)
@@ -384,23 +416,25 @@ export function createCodexThreads({ get, set }: CodexStore, {
             state: loadRecentThreadHistory(value.state, result.thread, result.earlier, before),
           }
         })
+        const histories = loadedHistories.get(config) ?? new Set<string>()
+        histories.add(threadId)
+        loadedHistories.set(config, histories)
+        confirmed = true
+        if (writerConflict) {
+          const message = t('对话被另一个 Codex 进程占用，当前可查看历史。释放对话后可再次发送')
+          pausePending(chat, message)
+          if (isCurrent()) set({ notice: message })
+        }
+        if (!isCurrent()) return
         set({ currentThreadId: threadId, currentAgent: picked, error: null })
         markThreadUnread(targetId, picked, threadId, false)
         // 清单只挂在发生变化的轮次上，首页没有时到更早的页里找。
         if (AGENT_CAPABILITIES[picked].historyPlan && result.earlier && !get().sessions[key]?.state.threads[threadId]?.plan) {
-          const isSameSession = () => get().sessions[key]?.rpc === session.rpc
-          void readEarlierPlan(session.rpc, threadId, result.earlier, isSameSession).then((plan) => {
+          void readEarlierPlan(session.rpc, threadId, result.earlier, () => !!isSameSession()).then((plan) => {
             if (plan && isSameSession()) {
               patchSession(key, (value) => ({ ...value, state: applyEarlierPlan(value.state, threadId, plan) }))
             }
           })
-        }
-        if (writerConflict) {
-          const message = t('对话被另一个 Codex 进程占用，当前可查看历史。释放对话后可再次发送')
-          pausePending(chat, message)
-          set({ notice: message })
-        } else {
-          void flushPending(chat)
         }
       }
       try {
@@ -409,39 +443,67 @@ export function createCodexThreads({ get, set }: CodexStore, {
         })
         await Promise.race([load(), deadline])
       } catch (err) {
-        if (isCurrent() && picked === 'codex' && isCodexHistoryMissing(err)) {
+        timedOut = err === timeout
+        const message = timedOut ? timeout.message : friendlyError(err, t('打开对话失败'))
+        if (isLatestCachedCheck()) {
+          patchSession(key, (session) => session.openedConfig === config && !session.threadsAwaitingResume.has(threadId)
+            ? { ...session, threadsAwaitingResume: new Set([...session.threadsAwaitingResume, threadId]) }
+            : session)
+          pausePending(chat, message)
+        }
+        if (shouldLoad() && picked === 'codex' && isCodexHistoryMissing(err)) {
+          if (config) loadedHistories.get(config)?.delete(threadId)
           // 重试同一目标也打不开，改在主区常驻横幅里给出归档等下一步，不用会自动消失的 Toast。
-          set({ missingThread: { ...chat, title: threadTitle(chat) }, openingThread: null })
+          if (isCurrent()) set({ missingThread: { ...chat, title: threadTitle(chat) } })
         } else if (isCurrent()) {
-          set({ notice: err === timeout ? timeout.message : friendlyError(err, t('打开对话失败')), openingThread: null })
-          // 迟到的回包不能再切换到这条会话。
-          if (err === timeout) ++openThreadToken
+          set({ notice: message })
         }
       } finally {
         clearTimeout(timer)
-        if (isCurrent()) set({ openingThread: null })
+        const current = isCurrent()
+        const latestCachedCheck = isLatestCachedCheck()
+        if (latestCachedCheck) checkingCachedHistories.delete(chatKey)
+        if (current) {
+          // 超时后同一个 RPC 还可能回来，先作废，再恢复原对话和可写状态。
+          if (timedOut) ++openThreadToken
+          cachedOpen = undefined
+          set((latest) => ({ openingThread: null, ...(!confirmed && showCached && isMainChat(latest, chat) ? previous : {}) }))
+        }
+        if ((current || latestCachedCheck) && confirmed && !writerConflict) void flushPending(chat)
       }
     },
 
-    loadEarlierHistory: async (beforeApply) => {
-      const { currentTargetId, currentAgent, currentThreadId, sessions } = get()
-      if (!currentTargetId || !currentThreadId) return
-      const key = sessionKey(currentTargetId, currentAgent)
-      const session = sessions[key]
-      const cursor = session?.state.threads[currentThreadId]?.historyCursor
+    loadEarlierHistory: async (beforeApply, sideKey) => {
+      const visibleChat = (state: CodexState) => {
+        if (sideKey === undefined) {
+          const { currentTargetId: targetId, currentAgent: agent, currentThreadId: threadId } = state
+          return targetId && threadId ? { targetId, agent, threadId } : undefined
+        }
+        const side = state.sideChats[sideKey]
+        if (currentChatKey(state) !== sideKey || !side?.open || side.expired || !side.threadId) return
+        return { targetId: side.targetId, agent: side.agent, threadId: side.threadId }
+      }
+      const state = get()
+      const chat = visibleChat(state)
+      if (!chat || isOpeningChat(state, chat)) return
+      const { targetId, agent, threadId } = chat
+      const key = sessionKey(targetId, agent)
+      const session = state.sessions[key]
+      const cursor = session?.state.threads[threadId]?.historyCursor
       if (!session || !cursor) return
       const token = openThreadToken
       const isCurrent = () => {
         const state = get()
+        const latest = visibleChat(state)
         const current = state.sessions[key]
-        return token === openThreadToken && state.currentThreadId === currentThreadId && current?.rpc === session.rpc &&
-          current.state.threads[currentThreadId]?.historyCursor === cursor
+        return token === openThreadToken && latest?.threadId === threadId && latest.targetId === targetId && latest.agent === agent &&
+          current?.rpc === session.rpc && current.state.threads[threadId]?.historyCursor === cursor
       }
       try {
-        const page = await readThreadHistoryPage(session.rpc, currentThreadId, cursor, isCurrent)
+        const page = await readThreadHistoryPage(session.rpc, threadId, cursor, isCurrent)
         if (!isCurrent()) return
         beforeApply()
-        patchSession(key, (value) => ({ ...value, state: prependThreadHistory(value.state, currentThreadId, page) }))
+        patchSession(key, (value) => ({ ...value, state: prependThreadHistory(value.state, threadId, page) }))
       } catch (error) {
         if (isCurrent()) throw error
       }
@@ -451,7 +513,11 @@ export function createCodexThreads({ get, set }: CodexStore, {
 
   return {
     actions, rememberLocalThread, refreshThreadListsFor, removeFromThreadLists, archiveInactiveLocalThreads,
+    checkingCachedHistory: (chat: ChatAddress) => checkingCachedHistories.has(pendingSendKey(chat)),
     threadNavigationToken: () => openThreadToken,
-    invalidateThreadNavigation: () => { ++openThreadToken },
+    invalidateThreadNavigation: () => {
+      ++openThreadToken
+      cachedOpen = undefined
+    },
   }
 }

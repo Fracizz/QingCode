@@ -1,17 +1,22 @@
 import {
   collectSubagents,
-  subagentAvatar, subagentRecordStatus, subagentStatusTone,
-  type CodexRpcLike, type ItemView, type SubagentEntry, type ThreadView,
+  SUBAGENT_AVATAR_VARIANTS,
+  subagentAvatar, subagentAvatars, subagentRecordStatus, subagentStatusTone,
+  type CodexRpcLike, type ItemView, type SubagentAvatar, type SubagentEntry, type ThreadView,
   t,
   translateMessage,
 } from '@qn/codex-client'
 import { createUseSubagentHistory } from '@qn/codex-client/browser/subagent-history'
-import { Aperture, ArrowLeft, Bot, ChevronRight, Command, Crosshair, Hexagon, Radio, RotateCw, Shapes, Sparkle, Workflow, type LucideIcon } from 'lucide-react'
+import {
+  Anchor, Aperture, ArrowLeft, Bot, ChevronRight, Command, Crosshair, Flag, Heart, Hexagon, Leaf, Moon, Music2,
+  Radio, RotateCw, Shapes, Sparkle, Umbrella, Workflow, Zap, type LucideIcon,
+} from 'lucide-react'
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import { friendlyError } from '../state'
 import { Badge, Button, Dialog, Empty, Loading, Note } from './ui'
 
 export const SubagentRpcContext = createContext<CodexRpcLike | null>(null)
+const SubagentAvatarsContext = createContext<ReadonlyMap<string, SubagentAvatar> | null>(null)
 
 type SubagentRenderers = {
   renderItem: (item: ItemView, showStreamingDots: boolean) => ReactNode
@@ -25,12 +30,15 @@ function AgentBadge({ status }: { status: string }) {
 }
 
 // 两端按相同顺序取图标，头像前景向对应主题的正文色混合以保持对比度。
-const agentSeed = (entry: SubagentEntry) => entry.threadId || entry.key
-const AVATAR_ICONS = [Aperture, Command, Crosshair, Shapes, Radio, Workflow, Sparkle, Hexagon] satisfies LucideIcon[]
+const AVATAR_ICONS = [
+  Aperture, Command, Crosshair, Shapes, Radio, Workflow, Sparkle, Hexagon,
+  Anchor, Flag, Heart, Leaf, Moon, Music2, Umbrella, Zap,
+] as const satisfies readonly LucideIcon[] & { length: typeof SUBAGENT_AVATAR_VARIANTS }
 
-function AgentAvatar({ seed, size = 17, className = 'size-8 rounded-lg' }: { seed: string; size?: number; className?: string }) {
-  const { icon, color } = subagentAvatar(seed)
-  const Icon = AVATAR_ICONS[icon % AVATAR_ICONS.length]!
+function AgentAvatar({ entry, size = 17, className = 'size-8 rounded-lg' }: { entry: SubagentEntry; size?: number; className?: string }) {
+  const avatars = useContext(SubagentAvatarsContext)
+  const { icon, color } = avatars?.get(entry.key) ?? subagentAvatar(entry.threadId || entry.key)
+  const Icon = AVATAR_ICONS[icon]!
   const tint = `var(--color-qn-avatar-${color + 1})`
   return <span className={`grid shrink-0 place-items-center ${className}`} aria-hidden style={{
     backgroundColor: `color-mix(in srgb, ${tint} 18%, transparent)`,
@@ -53,7 +61,7 @@ function AgentRecord({ entry, live, rpc, renderItem, Markdown }: {
   return (
     <section className="space-y-4" aria-label={t('子代理详情')}>
       <div className="flex items-start gap-2.5">
-        <AgentAvatar seed={agentSeed(entry)} size={19} />
+        <AgentAvatar entry={entry} size={19} />
         <div className="min-w-0 flex-1">
           <h3 className="break-words text-sm font-semibold">{name}</h3>
           {metadata && <p className="mt-0.5 break-words text-xs text-qn-muted">{metadata}</p>}
@@ -124,39 +132,42 @@ export function SubagentDialog({ entries, threads, rpc, onClose, ...renderers }:
   onClose: () => void
 } & SubagentRenderers) {
   const [selected, setSelected] = useState('')
+  const avatars = useMemo(() => subagentAvatars(entries), [entries])
   const entry = entries.find((item) => item.key === selected)
   const active = entries.filter(({ status }) => ['active', 'warn'].includes(subagentStatusTone(status))).length
 
   return (
     <Dialog title={t('子代理')} placement="full" onClose={onClose}>
-      <div className="qn-scroll qn-subagent-body" key={entry?.key ?? 'list'}>
-        {entry ? (
-          <SubagentRpcContext.Provider value={rpc}>
-            <Button variant="ghost" className="mb-3 gap-1" onClick={() => setSelected('')}>
-              <ArrowLeft size={16} aria-hidden /> {t('返回子代理列表')}
-            </Button>
-            <AgentRecord entry={entry} live={entry.threadId ? threads?.[entry.threadId] : undefined} rpc={rpc} {...renderers} />
-          </SubagentRpcContext.Provider>
-        ) : entries.length > 0 ? (
-          <>
-            <p className="mb-3 text-sm text-qn-muted">{entries.length === 1 ? t('1 个子代理') : t('{count} 个子代理', { count: entries.length })}{active > 0 ? ` · ${t('{count} 个活动中', { count: active })}` : ''}</p>
-            <div className="space-y-1.5" aria-label={t('子代理列表')}>
-              {entries.map((item) => (
-                <button type="button" key={item.key} onClick={() => setSelected(item.key)}
-                  className="flex min-h-14 w-full items-center gap-2.5 qn-surface px-2.5 py-2 text-left active:bg-qn-hover">
-                  <AgentAvatar seed={agentSeed(item)} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium">{item.name}</span>
-                    {item.task && <span className="mt-0.5 block truncate text-xs text-qn-muted">{item.task}</span>}
-                  </span>
-                  <AgentBadge status={item.status} />
-                  <ChevronRight size={15} className="shrink-0 text-qn-muted" aria-hidden />
-                </button>
-              ))}
-            </div>
-          </>
-        ) : <Empty>{t('当前对话暂无子代理。')}</Empty>}
-      </div>
+      <SubagentAvatarsContext.Provider value={avatars}>
+        <div className="qn-scroll qn-subagent-body" key={entry?.key ?? 'list'}>
+          {entry ? (
+            <SubagentRpcContext.Provider value={rpc}>
+              <Button variant="ghost" className="mb-3 gap-1" onClick={() => setSelected('')}>
+                <ArrowLeft size={16} aria-hidden /> {t('返回子代理列表')}
+              </Button>
+              <AgentRecord entry={entry} live={entry.threadId ? threads?.[entry.threadId] : undefined} rpc={rpc} {...renderers} />
+            </SubagentRpcContext.Provider>
+          ) : entries.length > 0 ? (
+            <>
+              <p className="mb-3 text-sm text-qn-muted">{entries.length === 1 ? t('1 个子代理') : t('{count} 个子代理', { count: entries.length })}{active > 0 ? ` · ${t('{count} 个活动中', { count: active })}` : ''}</p>
+              <div className="space-y-1.5" aria-label={t('子代理列表')}>
+                {entries.map((item) => (
+                  <button type="button" key={item.key} onClick={() => setSelected(item.key)}
+                    className="flex min-h-14 w-full items-center gap-2.5 qn-surface px-2.5 py-2 text-left active:bg-qn-hover">
+                    <AgentAvatar entry={item} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-medium">{item.name}</span>
+                      {item.task && <span className="mt-0.5 block truncate text-xs text-qn-muted">{item.task}</span>}
+                    </span>
+                    <AgentBadge status={item.status} />
+                    <ChevronRight size={15} className="shrink-0 text-qn-muted" aria-hidden />
+                  </button>
+                ))}
+              </div>
+            </>
+          ) : <Empty>{t('当前对话暂无子代理。')}</Empty>}
+        </div>
+      </SubagentAvatarsContext.Provider>
     </Dialog>
   )
 }
@@ -173,8 +184,8 @@ export function SubagentDetails({ item, ...renderers }: {
     <div className="qn-tool">
       <button type="button" className="qn-tool-row w-full text-left" aria-haspopup="dialog"
         onClick={() => setSelected(entries[0]?.key ?? '')}>
-        {entries.length === 1
-          ? <AgentAvatar seed={agentSeed(entries[0]!)} size={12} className="size-5 rounded-md" />
+        {entries.length === 1 && entry
+          ? <AgentAvatar entry={entry} size={12} className="size-5 rounded-md" />
           : <Bot size={16} strokeWidth={1.8} className="shrink-0 text-qn-muted" aria-hidden />}
         <span className="min-w-0 flex-1 truncate">{translateMessage(item.title)}{entries.length > 1 ? ` · ${entries.length}` : ''}</span>
         {item.status && <AgentBadge status={item.status} />}

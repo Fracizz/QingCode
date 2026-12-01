@@ -1,5 +1,7 @@
+import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { imageDataUrl, normalizePath, pathStyle, sandboxImagePath, SANDBOX_IMAGE_ROOT } from '@qn/codex-client'
+import type { MobileFileMethod } from '@qn/protocol'
 import { RouterError } from '../router'
 import { legacyProjectPreview } from './legacyProjectPreview'
 
@@ -50,10 +52,21 @@ export async function mobileProject(
 
 export async function mobileProjectFiles(
   invoke: (method: string, params: unknown) => Promise<unknown>,
-  method: string,
+  method: MobileFileMethod,
   raw: unknown,
+  deviceId?: string,
 ): Promise<unknown> {
-  const { root, targetId, params } = await mobileProject(invoke, raw)
+  const { id, root, targetId, params } = await mobileProject(invoke, raw)
+  const cancel = method === 'mobile.files.searchCancel'
+  let searchId: string | undefined
+  if (cancel || (method === 'mobile.files.search' && params.searchId !== undefined)) {
+    if (!deviceId || typeof params.searchId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(params.searchId)) {
+      throw new RouterError('invalid_params', 'searchId 无效')
+    }
+    // 同一个目标连接由手机和桌面共用，取消只能影响发起设备自己的项目搜索。
+    searchId = createHash('sha256').update(JSON.stringify([deviceId, targetId, id, params.searchId])).digest('hex')
+  }
+  if (cancel) return invoke('server.req', { targetId, method: 'fs.project.searchCancel', params: { searchId } })
   const read = method === 'mobile.files.read'
   const list = method === 'mobile.files.list'
   const serverMethod = read ? 'fs.project.read' : list ? 'fs.project.list' : 'fs.project.search'
@@ -67,6 +80,7 @@ export async function mobileProjectFiles(
       path,
       ...(read ? { offset: params.offset, length: params.length, version: params.version } : { hidden: params.hidden === true }),
       ...(query !== undefined ? { query, limit: params.limit } : {}),
+      ...(searchId ? { searchId } : {}),
     },
   })
 }

@@ -2,7 +2,7 @@ import path from 'node:path'
 import type { WorkspaceMethods } from '@qn/protocol'
 
 // agent.probe 的纯逻辑：参数校验、可执行文件解析、版本输出解析、命令拼装。
-// 合规 §7：探测只允许文件存在性检查与 `<exe> --version`，不开会话、不发 prompt、不碰凭据。
+// 合规 §7：安装检测只做文件存在性检查与 `<exe> --version`。
 
 export type ProbeAgent = WorkspaceMethods['agent.probe']['params']['agent']
 export type ProbeParams = WorkspaceMethods['agent.probe']['params']

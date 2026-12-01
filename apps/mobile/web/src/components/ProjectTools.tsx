@@ -181,29 +181,29 @@ function ProjectFileBrowser({ project, desktopId, onClose }: {
   const locale = getLocale() === 'en' ? 'en-US' : 'zh-CN'
 
   useEffect(() => {
-    let current = true
+    const request = new AbortController()
     setListing(null)
     setMessage(null)
     setNeedsTarget(false)
     const search = query.trim()
     const timer = setTimeout(() => {
       void projectRpc<ProjectFiles>(project, search ? 'mobile.files.search' : 'mobile.files.list',
-        { path, hidden, ...(search ? { query: search } : {}) }, desktopId).then((result) => {
-        if (!current) return
+        { path, hidden, ...(search ? { query: search } : {}) }, desktopId, request.signal).then((result) => {
+        if (request.signal.aborted) return
         if (!result || !Array.isArray(result.entries)) {
           setMessage(t('电脑或目标服务版本不支持项目文件，请更新后重试'))
           return
         }
         setListing(result)
       }, (error: unknown) => {
-        if (current) {
+        if (!request.signal.aborted) {
           const disconnected = error instanceof NativeRequestError && error.code === 'not_connected'
           setNeedsTarget(disconnected)
           setMessage(disconnected ? t('需要先连接此项目的目标。') : friendlyError(error, t('读取项目文件失败')))
         }
       })
     }, search ? 220 : 0)
-    return () => { current = false; clearTimeout(timer) }
+    return () => { request.abort(); clearTimeout(timer) }
   }, [project, desktopId, path, query, hidden, refresh, targetState])
 
   const running = job?.state === 'running'
