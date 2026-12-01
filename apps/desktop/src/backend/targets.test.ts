@@ -81,6 +81,25 @@ describe('retryDelay', () => {
 })
 
 describe('TargetManager', () => {
+  it('手机读取当前连接上匹配配置的检测结果，重连后清除', async () => {
+    const { manager, links } = harness()
+    try {
+      await manager.connect(LOCAL_TARGET, {})
+      const request = vi.spyOn(links[0]!, 'request').mockResolvedValue({ status: 'configured', extra: 'discard' })
+      await manager.probeAgentAuth('local', { agent: 'pi', piPath: '/bin/pi', provider: 'demo' }, true)
+      const prefs = { pi: { enabled: true, path: '/bin/pi' } }
+      expect(manager.lastAgentAuth('local', prefs)).toEqual({ pi: { status: 'configured', provider: 'demo' } })
+      expect(manager.lastAgentAuth('local')).toEqual({})
+      expect(manager.lastAgentAuth('local', { pi: { ...prefs.pi, enabled: false } })).toEqual({})
+      expect(request).toHaveBeenCalledOnce()
+      manager.disconnect('local')
+      await manager.connect(LOCAL_TARGET, {})
+      expect(manager.lastAgentAuth('local', prefs)).toEqual({})
+    } finally {
+      manager.shutdown()
+    }
+  })
+
   it('同一目标的并发连接共用请求，断开后可以重新连接', async () => {
     const { manager, links } = harness()
     try {

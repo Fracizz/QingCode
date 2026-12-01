@@ -316,6 +316,18 @@ export class EventStreamController {
     } else this.clearWatchdog()
   }
 
+  networkLost(): void {
+    if (this.stopped) return
+    if (this.opening) {
+      // 旧网络的拨号即使成功也不能再标为在线。
+      this.retryImmediately = true
+    } else if (this.stream) {
+      this.closeStream()
+      this.handlers.onClose()
+      this.scheduleRetry()
+    }
+  }
+
   wake(force = false): void {
     if (this.stopped) return
     if (force) this.attempts = 0

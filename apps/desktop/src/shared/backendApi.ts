@@ -1,4 +1,4 @@
-import type { AgentKind, AgentPresets, CcusageReport, GlobalAccessModes, HiddenModels, ImportedUsageReport, UsageReports } from '@qn/codex-client'
+import type { AgentAuthReadings, AgentKind, AgentPresets, CcusageReport, GlobalAccessModes, HiddenModels, ImportedUsageReport, UsageReports } from '@qn/codex-client'
 import type { AgentInstallSource, OfflinePluginTool, RgPluginInfo, RgPluginPlatform, RgPluginStatus, TargetListState, TargetStateEvent } from '@qn/protocol'
 import type { FontFamilyKey } from './fontFamilies'
 import type { FontSizeKey } from './fontSizes'
@@ -307,6 +307,7 @@ export interface BackendMethods {
     result: unknown
   }
   'codex.send': { params: { targetId: string; agent?: AgentKind; msg: unknown }; result: void }
+  'mobile.agentAuth': { params: { id: string }; result: AgentAuthReadings }
   'mobile.getSettings': { params: void; result: MobileSettings }
   'mobile.saveSettings': { params: MobileSettingsInput; result: MobileSettings }
   'mobile.connectionInfo': { params: { address: string }; result: MobileConnectionInfo }

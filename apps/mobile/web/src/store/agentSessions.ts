@@ -36,7 +36,7 @@ export const connectSavedTarget = (conn: Connection, targetId: string): Promise<
   getGateway().rpc(conn, 'target.connect', { id: targetId }, undefined, 120_000)
 
 export type AgentSessionActions = {
-  ensureOpen: (targetId: string, agent?: AgentKind, options?: { selectedAgentOnly?: boolean }) => Promise<boolean>
+  ensureOpen: (targetId: string, agent?: AgentKind, options?: { waitFor?: 'agent' | 'replay' }) => Promise<boolean>
   attachOpened: (targetId?: string, targetsReady?: Promise<void>) => Promise<void>
 }
 
@@ -45,6 +45,7 @@ type AgentSessionsContext = Pick<StoreApi<AppState>, 'getState' | 'setState'> & 
     readonly desktopEpoch: number
     readonly eventStreamEpoch: number
     readonly reconnectTask: Promise<void> | null
+    whileConnected: <T>(operation: () => Promise<T>) => Promise<T>
     markRepairError: (conn: Connection, epoch: number, err: unknown) => void
   }
   navigationEpoch: () => number
@@ -64,7 +65,7 @@ export function createAgentSessions({
   clearPendingApprovals, readClaudeQuota, reconcilePlanExit, scheduleSteerCheck, pendingQueueAddresses, pauseQueue,
 }: AgentSessionsContext) {
   const opening = new Map<string, Promise<boolean>>()
-  const recovering = new Map<string, { streamEpoch: number; linkEpoch: number | undefined; task: Promise<void> }>()
+  const recovering = new Map<string, { streamEpoch: number; linkEpoch: number | undefined; replay: Promise<boolean>; task: Promise<void> }>()
   const currentRecovery = (key: string) => {
     const recovery = recovering.get(key)
     const session = get().sessions[key]
@@ -210,13 +211,17 @@ export function createAgentSessions({
   }
 
   const actions: AgentSessionActions = {
-    ensureOpen: async (targetId, agent = DEFAULT_AGENT, { selectedAgentOnly = false } = {}) => {
+    ensureOpen: async (targetId, agent = DEFAULT_AGENT, { waitFor } = {}) => {
       const epoch = connection().desktopEpoch
       const key = sessionKey(targetId, agent)
-      if (selectedAgentOnly) {
+      if (waitFor) {
         // 打开历史和新建对话只依赖所选通道，发送和审批仍按原流程等待重连。
         const recovery = currentRecovery(key)
-        if (recovery) await recovery.task
+        if (recovery && waitFor === 'replay') {
+          const attached = await recovery.replay
+          if (recovery.streamEpoch !== connection().eventStreamEpoch || recovery.linkEpoch !== targetLinkEpoch(targetId)) return false
+          if (!attached && get().sessions[key]?.opened) return false
+        } else if (recovery) await recovery.task
       } else if (connection().reconnectTask) await connection().reconnectTask
       if (epoch !== connection().desktopEpoch) return false
       const existing = get().sessions[key]
@@ -234,11 +239,11 @@ export function createAgentSessions({
       const task = (async () => {
         try {
           // 可执行文件路径由网关按电脑设置补上，手机不传路径。
-          const opened = await serverRpc<unknown>(conn, {
+          const opened = await connection().whileConnected(() => serverRpc<unknown>(conn, {
             targetId,
             method: 'codex.open',
             params: { agent },
-          })
+          }))
           if (!isCurrent()) return false
           const hostSeq = openSeq(opened)
           const seen = session.transport.getLastSeq()
@@ -314,16 +319,19 @@ export function createAgentSessions({
         const isCurrent = () => epoch === connection().desktopEpoch && streamEpoch === connection().eventStreamEpoch &&
           linkEpoch === targetLinkEpoch(session.targetId)
         // 先登记各通道的任务，等事件流状态更新后再发接入请求。
-        const task = Promise.resolve().then(() => recoverSession(conn, session, isCurrent, targetsReady)).finally(() => {
+        let finishReplay!: (attached: boolean) => void
+        const replay = new Promise<boolean>((resolve) => { finishReplay = resolve })
+        const task = Promise.resolve().then(() => recoverSession(conn, session, isCurrent, finishReplay, targetsReady)).finally(() => {
+          finishReplay(false)
           if (recovering.get(session.key)?.task === task) recovering.delete(session.key)
         })
-        recovering.set(session.key, { streamEpoch, linkEpoch, task })
+        recovering.set(session.key, { streamEpoch, linkEpoch, replay, task })
         return task
       }))
     },
   }
 
-  async function recoverSession(conn: Connection, session: AgentSession, isCurrent: () => boolean, targetsReady?: Promise<void>) {
+  async function recoverSession(conn: Connection, session: AgentSession, isCurrent: () => boolean, finishReplay: (attached: boolean) => void, targetsReady?: Promise<void>) {
     if (!isCurrent()) return
     // 仅断开的目标需要先读取最新连接状态，其他目标可立即回放。
     if (session.linkInterrupted && get().targetStates[session.targetId]?.state !== 'ready') {
@@ -373,6 +381,8 @@ export function createAgentSessions({
         openError: null,
         lastSeq: restarted ? info.lastSeq : maxSeq(value.lastSeq, info.lastSeq),
       }), session)
+      // 新建只依赖通道回放，旧会话的历史和队列仍在下方恢复。
+      finishReplay(true)
       // 断线期间可能错过模型更新通知；重新接到已打开的 Agent 后立即补读。
       if (!restarted || showsConversation(session)) void get().loadModels(session.targetId, session.agent, true)
       const quotaRead = session.agent === 'claude' ? readClaudeQuota(session) : undefined

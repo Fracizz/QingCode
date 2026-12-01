@@ -17,6 +17,7 @@ declare global {
     __qnResume?: (awayMs?: number) => void
     /** 原生壳在 Activity 暂停（锁屏、切走）时调用：后台连接开启时 WebView 不暂停，页面可能仍是 visible。 */
     __qnPause?: () => void
+    __qnNetworkLost?: () => void
     __qnNetworkAvailable?: () => void
   }
 }
@@ -233,6 +234,24 @@ export function createDesktopConnection({
     return appPaused || (typeof document !== 'undefined' && document.visibilityState === 'hidden')
   }
 
+  // 只用于依赖当前事件流的准备步骤；请求已交给 Agent 后仍可从 HTTP 收到结果。
+  async function whileConnected<T>(operation: () => Promise<T>): Promise<T> {
+    const { activeId, eventsConnected } = get()
+    const disconnected = () => new Error(t('事件连接已断开'))
+    if (!eventsConnected) throw disconnected()
+    let unsubscribe: (() => void) | undefined
+    const interrupted = new Promise<never>((_, reject) => {
+      unsubscribe = subscribe((state) => {
+        if (!state.eventsConnected || state.activeId !== activeId) reject(disconnected())
+      })
+    })
+    try {
+      return await Promise.race([operation(), interrupted])
+    } finally {
+      unsubscribe?.()
+    }
+  }
+
   // 打开会话时可以等短暂的重连，持续失联由连接状态统一提示。
   async function waitForEvents(desktopId: string, alive: () => boolean): Promise<boolean> {
     if (get().eventsConnected) return alive()
@@ -327,7 +346,7 @@ export function createDesktopConnection({
         }
         if (hiddenAt === null) return
         // WebView 可能继续收到心跳，却已经漏掉锁屏期间的会话事件。
-        const force = networkChanged || (!gateway.browser && !get().backgroundConnectionEnabled)
+        const force = networkChanged || !gateway.browser
           || Date.now() - hiddenAt >= RESUME_RECONNECT_AFTER_MS
         hiddenAt = null
         networkChanged = false
@@ -349,9 +368,16 @@ export function createDesktopConnection({
         appPaused = true
         updateForeground()
       }
+      const onNetworkLost = () => {
+        networkChanged = true
+        controller?.networkLost()
+        const { activeId, needsRepair } = get()
+        if (activeId && !needsRepair[activeId]) set({ eventsError: t('手机网络已断开，联网后将自动重连。') })
+      }
       const onNetworkAvailable = () => {
         if (inBackground()) networkChanged = true
         else {
+          networkChanged = false
           controller?.wake(true)
           hydrateConnection(true)
         }
@@ -361,7 +387,11 @@ export function createDesktopConnection({
         window.__qnResume = onResume
         window.__qnPause = onPause
         window.__qnNetworkAvailable = onNetworkAvailable
-        if (!window.QnNative) window.addEventListener('online', onNetworkAvailable)
+        window.__qnNetworkLost = onNetworkLost
+        if (!window.QnNative) {
+          window.addEventListener('offline', onNetworkLost)
+          window.addEventListener('online', onNetworkAvailable)
+        }
         if (gateway.browser) {
           window.addEventListener('pagehide', onPause)
           window.addEventListener('pageshow', (event) => {
@@ -859,6 +889,7 @@ export function createDesktopConnection({
     clearRestore: () => { pendingRestore = null },
     clearReconnectTask: () => { reconnectTask = null },
     inBackground,
+    whileConnected,
     waitForEvents,
     markRepair,
     markRepairError,

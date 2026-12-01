@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ComponentPropsWithRef } from 'react'
-import { modelSpeedOptions, estimatedTurnUsage, t, toggleHiddenModel, translateMessage, withoutHiddenModels, type HiddenModels } from '@qn/codex-client'
+import { modelSpeedOptions, estimatedTurnUsage, t, toggleHiddenModel, translateMessage, ULTRAFAST_BOLT_PATH, withoutHiddenModels, type HiddenModels } from '@qn/codex-client'
 import { Check, ChevronDown, Eye, EyeOff, SlidersHorizontal, Zap } from 'lucide-react'
 import type { AgentKind } from '../../../shared/backendApi'
 import { sessionKey } from '../lib/agents'
@@ -137,8 +137,12 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
             <LoadingIcon size={13} />
           ) : selectedSpeed && selectedSpeed.boltCount > 0 && (
             <span className="inline-flex shrink-0 text-qn-warn" aria-hidden>
-              <Zap size={13} />
-              {selectedSpeed.boltCount === 2 && <Zap size={13} />}
+              {selectedSpeed.boltCount === 2 ? (
+                <svg className="qn-ultrafast-icon" width={15} height={13} viewBox="0 0 26 24" fill="none"
+                  stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+                  <path d={ULTRAFAST_BOLT_PATH} />
+                </svg>
+              ) : <Zap size={13} />}
             </span>
           )}
           <span className="truncate">{selection.model ? translateMessage(selection.model.displayName) : t('模型')}</span>

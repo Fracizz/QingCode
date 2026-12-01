@@ -1,6 +1,6 @@
 import { agentAuthStatusLabel, piModelProvider, sessionAccessOptions, t, translateMessage, type AgentPreset } from '@qn/codex-client'
 import { ChevronRight, Plus, type LucideIcon } from 'lucide-react'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { agentLabel, sessionKey } from '../agents'
 import { defaultAgentFor, targetAgents, useApp } from '../store'
 import type { AgentKind, Project } from '../types'
@@ -101,6 +101,9 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
   const connecting = targetState === 'connecting' || targetState === 'deploying'
   const needsTarget = targetState === 'idle' || targetState === 'error'
   const canReadAuth = connected && targetState === 'ready'
+  useEffect(() => {
+    if (canReadAuth) void useApp.getState().loadLastAgentAuth(targetId)
+  }, [targetId, canReadAuth])
   const presets = settings?.agentPresets?.[targetId] ?? []
   const warning = pendingPreset && sessionAccessOptions(pendingPreset.agent).find((option) => option.mode === pendingPreset.accessMode)?.warning
 
@@ -155,7 +158,7 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
       <div className="qn-list-group">
         {agents.map((agent) => {
           const reason = sessions[sessionKey(targetId, agent)]?.openError
-          const provider = agent === 'pi' ? piProvider : undefined
+          const provider = agent === 'pi' ? piProvider ?? auth?.readings.pi?.provider : undefined
           const reading = auth?.readings[agent]
           return (
             <button key={agent} type="button" className="qn-row qn-list-row w-full text-left"
@@ -175,7 +178,7 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
       </div>
       {agents.length > 0 && <div className="mt-2 flex justify-end">
         <Button variant="ghost" disabled={!canReadAuth || creating || auth?.checking}
-          onClick={() => void detectAgentAuth(targetId, piProvider)}>
+          onClick={() => void detectAgentAuth(targetId, piProvider ?? auth?.readings.pi?.provider)}>
           {auth?.checking ? t('正在检测认证状态…') : t('重新检测')}
         </Button>
       </div>}

@@ -2,7 +2,8 @@
 import {
   agentPresetModelAvailable,
   readAgentAuthStatus,
-  type AgentAuthStatus,
+  type AgentAuthReadings,
+  isAgentAuthStatus,
   type AgentPreset,
   mergeTargetListStates,
   accessForBranch,
@@ -21,6 +22,7 @@ import {
   isStreamDelta,
   isCodexHistoryMissing,
   isOversizeHistoryResponse,
+  isMessageDeliveryUnconfirmed,
   listBackgroundTasks,
   listModels,
   listThreads,
@@ -180,7 +182,7 @@ export type MissingThread = { desktopId: string; targetId: string; agent: AgentK
 
 type TargetAgentAuth = {
   checking: boolean
-  readings: Partial<Record<AgentKind, { status: AgentAuthStatus; provider?: string }>>
+  readings: AgentAuthReadings
 }
 
 export type DirectoryState = {
@@ -291,6 +293,7 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
 
   loadTargets: (reason?: 'reuse' | 'refresh') => Promise<void>
   loadAgentSettings: (reason?: 'reuse' | 'refresh' | 'invalidate') => Promise<void>
+  loadLastAgentAuth: (targetId: string) => Promise<void>
   detectAgentAuth: (targetId: string, piProvider?: string) => Promise<void>
   requestConnect: (id: string) => void
   submitCredentials: (password: string, remember: boolean) => Promise<void>
@@ -1459,6 +1462,28 @@ export const useApp = create<AppState>((set, get, api) => {
       return read.pending
     },
 
+    loadLastAgentAuth: async (targetId) => {
+      const state = get()
+      const conn = activeConnection(state)
+      if (!conn || !state.eventsConnected || state.targetStates[targetId]?.state !== 'ready' || state.agentAuth[targetId]?.checking) return
+      const attempt = { checking: false, readings: state.agentAuth[targetId]?.readings ?? {} }
+      set({ agentAuth: { ...state.agentAuth, [targetId]: attempt } })
+      try {
+        const result = await getGateway().rpc<unknown>(conn, 'mobile.agentAuth', { id: targetId })
+        if (!isRecord(result) || get().agentAuth[targetId] !== attempt) return
+        const readings: AgentAuthReadings = {}
+        for (const agent of AGENTS) {
+          const row = result[agent]
+          if (isRecord(row) && isAgentAuthStatus(row.status)) {
+            readings[agent] = { status: row.status, ...(typeof row.provider === 'string' ? { provider: row.provider } : {}) }
+          }
+        }
+        set({ agentAuth: { ...get().agentAuth, [targetId]: { checking: false, readings } } })
+      } catch {
+        // 旧电脑没有快照接口，仍可显示手机上次手动检测的结果。
+      }
+    },
+
     detectAgentAuth: async (targetId, piProvider) => {
       const state = get()
       const previous = state.agentAuth[targetId]
@@ -1900,9 +1925,11 @@ export const useApp = create<AppState>((set, get, api) => {
         set({ error: t('请先信任项目再应用此预设') })
         return false
       }
+      const streamEpoch = desktopConnection.eventStreamEpoch
+      let startSent = false
       const create = async (): Promise<boolean> => {
         if (!isCurrent()) return false
-        const ready = await get().ensureOpen(targetId, picked, { selectedAgentOnly: true })
+        const ready = await desktopConnection.whileConnected(() => get().ensureOpen(targetId, picked, { waitFor: 'replay' }))
         if (!isCurrent()) return false
         const session = get().sessions[sessionKey(targetId, picked)]
         if (!ready || !session) throw new Error(session?.openError ?? t('{agent} 未就绪', { agent: agentLabel(picked) }))
@@ -1915,13 +1942,15 @@ export const useApp = create<AppState>((set, get, api) => {
           // 普通对话可以先打开供用户写草稿，只有命名预设必须先确认模型可用。
           const loading = get().loadModels(targetId, picked)
           if (preset) {
-            await loading
+            await desktopConnection.whileConnected(() => loading)
             if (!isCurrent()) return false
           }
         }
         if (preset && !agentPresetModelAvailable(preset, get().models[session.key]?.models ?? [])) {
           throw new Error(t('此目标没有预设中的模型或推理强度'))
         }
+        if (!get().eventsConnected || streamEpoch !== desktopConnection.eventStreamEpoch) throw new Error(t('事件连接已断开'))
+        startSent = true
         const result = await startThread(session.rpc, cwd ? { cwd } : {})
         const current = get().sessions[session.key]
         if (!isCurrent() || current?.transport !== session.transport || current.restartEpoch !== session.restartEpoch) return false
@@ -1961,11 +1990,13 @@ export const useApp = create<AppState>((set, get, api) => {
         const deadline = new Promise<false>((resolve, reject) => {
           cancel = () => resolve(false)
           signal?.addEventListener('abort', cancel, { once: true })
-          timer = setTimeout(() => reject(new Error(t('新建对话超时，请检查电脑连接后重试'))), THREAD_NAVIGATION_TIMEOUT_MS)
+          timer = setTimeout(() => reject(new Error(startSent ? t('新建对话结果未确认，请检查电脑连接后重试')
+            : t('新建对话超时，请检查电脑连接后重试'))), THREAD_NAVIGATION_TIMEOUT_MS)
         })
         return await Promise.race([create(), deadline])
       } catch (err) {
-        if (isCurrent()) set({ error: friendlyError(err, t('新建对话失败')) })
+        if (isCurrent()) set({ error: startSent && isMessageDeliveryUnconfirmed(err)
+          ? t('新建对话结果未确认，请检查电脑连接后重试') : friendlyError(err, t('新建对话失败')) })
         return false
       } finally {
         finished = true
@@ -2051,7 +2082,7 @@ export const useApp = create<AppState>((set, get, api) => {
           // 应用重开时先收回代发，再读历史，避免把代发期间的旧空闲状态当成可发送。
           if (hasRelayedSends()) await sendQueue.takeBackTask(openingThread.desktopId)?.catch(() => undefined)
           if (!shouldLoad()) return false
-          const ready = await get().ensureOpen(targetId, picked, { selectedAgentOnly: true })
+          const ready = await get().ensureOpen(targetId, picked, { waitFor: 'agent' })
           if (!shouldLoad()) return false
           session = get().sessions[key]
           if (!ready || !session) {

@@ -108,7 +108,10 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
       }
 
       @Override public void onLost(Network network) {
-        if (network.equals(defaultNetwork)) defaultNetwork = null;
+        if (destroyed || !network.equals(defaultNetwork)) return;
+        defaultNetwork = null;
+        if (webView != null) webView.evaluateJavascript(
+          "if (typeof window.__qnNetworkLost === 'function') window.__qnNetworkLost()", null);
       }
     };
     connectivity.registerDefaultNetworkCallback(networkCallback, new Handler(Looper.getMainLooper()));

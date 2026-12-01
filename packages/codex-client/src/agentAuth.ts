@@ -1,15 +1,21 @@
 import { t } from '../../protocol/src/i18n'
 import { isRecord } from '../../protocol/src/guards'
-import { AGENT_AUTH_STATUS_MAX_AGE_MS, type AgentAuthStatus, type ServerResult } from '../../protocol/src/messages'
+import { AGENT_AUTH_STATUS_MAX_AGE_MS, type AgentAuthStatus, type AgentKind, type ServerResult } from '../../protocol/src/messages'
 
 export type { AgentAuthStatus } from '../../protocol/src/messages'
 
 const statuses: readonly AgentAuthStatus[] = ['loggedIn', 'apiKey', 'configured', 'required', 'notRequired', 'providerRequired', 'unknown']
+export type AgentAuthReadings = Partial<Record<AgentKind, { status: AgentAuthStatus; provider?: string }>>
+
+export function isAgentAuthStatus(value: unknown): value is AgentAuthStatus {
+  return statuses.some((status) => status === value)
+}
+
 async function readAgentAuth(request: () => Promise<unknown>): Promise<ServerResult<'agent.authStatus'>> {
   try {
     const result = await request()
     if (isRecord(result)) {
-      const status = statuses.find((status) => status === result.status) ?? 'unknown'
+      const status = isAgentAuthStatus(result.status) ? result.status : 'unknown'
       const cacheForMs = result.cacheForMs
       return {
         status,

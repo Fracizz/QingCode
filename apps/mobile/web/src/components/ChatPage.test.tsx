@@ -138,7 +138,8 @@ it('手机 /model 复用模型列表，模型按钮随速度档位显示对应�
     expect(speeds.map((button) => button.textContent)).toEqual(['标准', '快速', '超快'])
     for (const index of [2, 1, 0]) {
       await act(() => speeds[index]!.click())
-      expect(trigger.querySelectorAll('.lucide-zap')).toHaveLength(index)
+      expect(trigger.querySelectorAll('.lucide-zap')).toHaveLength(index === 1 ? 1 : 0)
+      expect(trigger.querySelectorAll('svg.qn-ultrafast-icon')).toHaveLength(index === 2 ? 1 : 0)
       expect(trigger.getAttribute('aria-description')).toBe(speeds[index]!.textContent)
     }
   } finally {

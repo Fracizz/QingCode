@@ -156,6 +156,7 @@ function AgentRow({
       className="qn-details group/agent rounded-lg bg-qn-inset"
       open={expanded}
       onToggle={(event) => {
+        if (event.target !== event.currentTarget) return
         // 只在用户手动展开时自动检测；搜索会展开全部行，避免并发运行大量 --version。
         if (event.currentTarget.open && !expanded && connected && !probe.busy && !probe.result && !probe.error) void detect()
       }}
@@ -220,18 +221,6 @@ function AgentRow({
             {t('只保存 {name} 路径字符串，不读取其中内容，也不提供自动切换 / 轮换。', { name: info.configEnv })}
           </p>
         )}
-        <dl aria-label={t('{agent} 能力', { agent: info.label })} className="space-y-3 rounded-lg bg-qn-card p-3 text-ui-sm leading-5">
-          {agentCapabilityGuidance(info.id).map(({ label, detail, command, link }) => (
-            <div key={label}>
-              <dt className="font-medium text-qn-text">{label}</dt>
-              <dd className="space-y-1 text-qn-muted">
-                <p>{detail}</p>
-                {command && <code className="block wrap-anywhere text-qn-text">{command}</code>}
-                {link && <WebLink className="text-qn-text underline" href={link.href}>{link.label}</WebLink>}
-              </dd>
-            </div>
-          ))}
-        </dl>
         {info.id === 'codex' && (
           <Checkbox checked={prefs.promptSuggestions === true} disabled={!restartAllowed || !settingsLoaded}
             onChange={(value) => onPatch({ promptSuggestions: value })}>
@@ -316,6 +305,24 @@ function AgentRow({
         {probe.error && (
           <ErrorNote className="text-qn-text" message={probe.error} onClose={() => setProbe({ busy: false })} />
         )}
+        <details className="qn-details group/capabilities rounded-lg bg-qn-card">
+          <summary className={disclosureClass}>
+            <ChevronRight size={14} className={`${disclosureChevronClass} group-open/capabilities:rotate-90`} aria-hidden />
+            <span className="text-ui-sm text-qn-text">{t('对话功能说明')}</span>
+          </summary>
+          <dl aria-label={t('{agent} 能力', { agent: info.label })} className="space-y-3 border-t border-qn-card-divider px-3 py-2.5 text-ui-sm leading-5">
+            {agentCapabilityGuidance(info.id).map(({ label, detail, command, link }) => (
+              <div key={label}>
+                <dt className="font-medium text-qn-text">{label}</dt>
+                <dd className="space-y-1 text-qn-muted">
+                  <p>{detail}</p>
+                  {command && <code className="block wrap-anywhere text-qn-text">{command}</code>}
+                  {link && <WebLink className="text-qn-text underline" href={link.href}>{link.label}</WebLink>}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </details>
       </div>
       {installOpen && (
         <AgentInstallDialog

@@ -430,6 +430,7 @@ export class MockNativePort implements NativePort {
         return null
       case 'mobile.agents':
         return { ...MOCK_AGENT_SETTINGS, ...this.mobileAccessSettings() }
+      case 'mobile.agentAuth':
       case 'usageReports.list':
         return {}
       case 'mobile.image.preview':

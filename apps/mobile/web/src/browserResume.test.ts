@@ -42,23 +42,30 @@ it('手机网页版在网络恢复后读取会话，从往返缓存或长时间�
     expect(useApp.getState()).toMatchObject({ activeId: conn.id, eventsConnected: true, error: null })
     expect(opened).toHaveBeenCalledTimes(1)
 
+    window.dispatchEvent(new Event('offline'))
+    expect(useApp.getState().eventsConnected).toBe(false)
+    window.dispatchEvent(new Event('online'))
+    await vi.advanceTimersByTimeAsync(300)
+    expect(useApp.getState().eventsConnected).toBe(true)
+    expect(opened).toHaveBeenCalledTimes(2)
+
     visibility('hidden')
     await vi.advanceTimersByTimeAsync(1_000)
     visibility('visible')
     await vi.advanceTimersByTimeAsync(300)
-    expect(opened).toHaveBeenCalledTimes(1)
+    expect(opened).toHaveBeenCalledTimes(2)
 
     window.dispatchEvent(new Event('pagehide'))
     await vi.advanceTimersByTimeAsync(1_000)
     window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
     await vi.advanceTimersByTimeAsync(300)
-    expect(opened).toHaveBeenCalledTimes(2)
+    expect(opened).toHaveBeenCalledTimes(3)
 
     visibility('hidden')
     await vi.advanceTimersByTimeAsync(30_000)
     visibility('visible')
     await vi.advanceTimersByTimeAsync(300)
-    expect(opened).toHaveBeenCalledTimes(3)
+    expect(opened).toHaveBeenCalledTimes(4)
     expect(useApp.getState().eventsConnected).toBe(true)
   } finally {
     rejectPendingSession?.(offline)

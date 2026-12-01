@@ -1,5 +1,5 @@
 import { Check, ChevronDown, Zap } from 'lucide-react'
-import { modelSpeedOptions, t, translateMessage, withoutHiddenModels } from '@qn/codex-client'
+import { modelSpeedOptions, t, translateMessage, ULTRAFAST_BOLT_PATH, withoutHiddenModels } from '@qn/codex-client'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { sessionKey } from '../agents'
 import { effortHint, effortLabel, pickModel, prefsFor, resolveSelection, triggerLabel, visibleModels, type ModelPrefs } from '../models'
@@ -90,8 +90,12 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
         {list?.loading && models.length === 0 && <LoadingIcon size={13} />}
         {selectedSpeed && selectedSpeed.boltCount > 0 && (
           <span className="inline-flex shrink-0 text-qn-warn" aria-hidden>
-            <Zap size={13} />
-            {selectedSpeed.boltCount === 2 && <Zap size={13} />}
+            {selectedSpeed.boltCount === 2 ? (
+              <svg className="qn-ultrafast-icon" width={15} height={13} viewBox="0 0 26 24" fill="none"
+                stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+                <path d={ULTRAFAST_BOLT_PATH} />
+              </svg>
+            ) : <Zap size={13} />}
           </span>
         )}
         {/* 窄屏只截断模型名，推理强度始终可见，避免截成「Opus 5.5 ·…」。 */}

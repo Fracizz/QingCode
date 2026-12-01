@@ -27,8 +27,11 @@ it('首次接入失败可重试，解锁后已有 Agent 的对话可在事件重
   vi.spyOn(gateway, 'closeEvents').mockResolvedValue(undefined)
   const actualRpc = gateway.rpc.bind(gateway)
   let attachCount = 0
+  let holdOpen = false
+  let rejectOpen: ((error: Error) => void) | undefined
   let delayFirstReply = false
   let releaseAttach: (() => void) | undefined
+  let releaseHistory: (() => void) | undefined
   let delayRefresh = false
   const refreshReleases = new Map<string, () => void>()
   const rpc = vi.spyOn(gateway, 'rpc').mockImplementation(async (...args) => {
@@ -36,6 +39,9 @@ it('首次接入失败可重试，解锁后已有 Agent 的对话可在事件重
     const request = params as { method?: string; threadId?: string; params?: { agent?: AgentKind }; msg?: { id: string; method: string } }
     if (delayRefresh && (method === 'targets.list' || method === 'mobile.agents')) {
       await new Promise<void>((resolve) => { refreshReleases.set(method, resolve) })
+    }
+    if (holdOpen && method === 'server.req' && request.method === 'codex.open') {
+      return new Promise<never>((_, reject) => { rejectOpen = reject })
     }
     if (method === 'server.req' && request.method === 'codex.open' && request.params?.agent === 'pi') {
       return { lastSeq: 1 }
@@ -46,11 +52,14 @@ it('首次接入失败可重试，解锁后已有 Agent 的对话可在事件重
         await new Promise<void>((resolve) => { releaseAttach = resolve })
         return { lastSeq: 1 }
       }
-      return { lastSeq: 1, isolatedReplay: true }
+      return { lastSeq: 1, isolatedReplay: true, truncated: delayRefresh }
     }
     if (method === 'mobile.agents') return { ...await actualRpc<object>(...args), fastHistoryOpen: true }
     if (method === 'mobile.history.open') {
       return { thread: { id: request.threadId, cwd: '/project', turns: [] }, earlier: null, resumed: true }
+    }
+    if (delayRefresh && method === 'codex.send' && request.msg?.method === 'thread/read') {
+      await new Promise<void>((resolve) => { releaseHistory = resolve })
     }
     if (method === 'codex.send' && request.msg?.method === 'thread/start') {
       receive?.({ stream: String(stream), event: { name: 'codex.recv', payload: {
@@ -91,11 +100,25 @@ it('首次接入失败可重试，解锁后已有 Agent 的对话可在事件重
     expect(app().sessions['codex:local']).toMatchObject({ opened: false, opening: false, lastSeq: null, openErrorCode: 'timeout' })
     await expect(stalled).resolves.toBe(false)
 
+    // 启动请求还卡在旧网络，默认网络丢失应立即释放等待，联网后可直接重试。
+    holdOpen = true
+    const pendingOpen = app().ensureOpen('local', 'codex')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(rejectOpen).toBeTypeOf('function')
+    window.__qnNetworkLost?.()
+    expect(app().eventsConnected).toBe(false)
+    await expect(pendingOpen).resolves.toBe(false)
+    holdOpen = false
+    window.__qnNetworkAvailable?.()
+    await vi.advanceTimersByTimeAsync(100)
     const retryAttach = app().ensureOpen('local', 'codex')
     await vi.advanceTimersByTimeAsync(500)
     expect(attachCount).toBe(2)
     complete(stream, 'codex')
     await expect(retryAttach).resolves.toBe(true)
+    rejectOpen?.(Object.assign(new Error('旧网络的迟到错误'), { code: 'fingerprint' }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(app().needsRepair[conn.id]).toBeUndefined()
     expect(app().sessions['codex:local']).toMatchObject({ opened: true, opening: false, lastSeq: 1 })
     const freshActivation = app().activate(conn.id)
     await vi.advanceTimersByTimeAsync(500)
@@ -181,22 +204,26 @@ it('首次接入失败可重试，解锁后已有 Agent 的对话可在事件重
     await expect(switching).resolves.toBe(true)
     expect(historyReads()).toBe(beforeReconnect + 2)
 
-    // Codex 新建仍等自己完成回放，Claude 和设置继续在后台恢复。
+    // 新建等 Codex 回放，但旧对话的历史补读可晚于新建完成。
     const creating = app().newThread('codex')
     await vi.advanceTimersByTimeAsync(500)
     expect(app().selectedThreadId).toBe('another-thread')
     complete(stream, 'codex')
     await vi.advanceTimersByTimeAsync(500)
+    expect(releaseHistory).toBeTypeOf('function')
     expect(app()).toMatchObject({ selectedThreadId: 't-created', page: 'chat', error: null })
     expect(refreshReleases.size).toBe(2)
     await expect(creating).resolves.toBe(true)
 
+    releaseHistory?.()
     complete(stream, 'claude')
     delayRefresh = false
     for (const release of refreshReleases.values()) release()
     refreshReleases.clear()
     await vi.advanceTimersByTimeAsync(500)
+    expect(app().selectedThreadId).toBe('t-created')
   } finally {
+    releaseHistory?.()
     releaseAttach?.()
     for (const release of refreshReleases.values()) release()
     releaseEventStream()

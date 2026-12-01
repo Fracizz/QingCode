@@ -471,6 +471,7 @@ export default {
   '正在加载更早消息…': 'Loading earlier messages…',
   '查看更早消息': 'Show earlier messages',
   '查看较新消息': 'Show newer messages',
+  '手机网络已断开，联网后将自动重连。': 'Your phone is offline. It will reconnect when the network returns.',
   '事件连接已断开': 'The event connection was closed',
   '引用选中文字': 'Quote selection',
   '无审批：工具直接执行': 'No approvals',
