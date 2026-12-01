@@ -375,7 +375,6 @@ export default {
   '指定 pi 提供方后可检测认证': 'Specify a pi provider to check authentication',
   '无法确认认证状态': 'Could not confirm authentication status',
   'pi 提供方 ID': 'pi provider ID',
-  '检测认证': 'Check authentication',
   '正在检测 Agent…': 'Checking agent…',
   '状态未知': 'Unknown status',
   '已连接': 'Connected',
