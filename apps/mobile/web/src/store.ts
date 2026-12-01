@@ -322,7 +322,10 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
   /** 归档无法打开的对话；目标机也找不到它时改为只在手机上归档。 */
   archiveMissingThread: (missing: MissingThread) => Promise<void>
   clearMissingThread: () => void
-  listArchivedConversations: (project: Project) => Promise<{ threads: ThreadSummary[]; error: string | null }>
+  listArchivedConversations: (project: Pick<Project, 'targetId' | 'path'>, options?: {
+    signal?: AbortSignal
+    onFirstPage?: (threads: ThreadSummary[]) => void
+  }) => Promise<{ threads: ThreadSummary[]; error: string | null }>
   restoreConversation: (targetId: string, thread: Pick<ThreadSummary, 'agent' | 'id'>) => Promise<void>
   /** 返回 'local' 表示目标机不支持原生重命名，由调用方记在本机。 */
   renameConversation: (targetId: string, threadId: string, name: string, agent?: AgentKind) => Promise<'native' | 'local'>
@@ -2256,7 +2259,7 @@ export const useApp = create<AppState>((set, get, api) => {
 
     clearMissingThread: () => set({ missingThread: null }),
 
-    listArchivedConversations: async ({ targetId, path }) => {
+    listArchivedConversations: async ({ targetId, path }, { signal, onFirstPage } = {}) => {
       const conn = activeConnection(get())
       if (!conn) throw new Error(t('尚未选择电脑'))
       const epoch = desktopConnection.desktopEpoch
@@ -2264,19 +2267,37 @@ export const useApp = create<AppState>((set, get, api) => {
       const enabled = targetAgents(get(), targetId)
       const unavailable = unavailableAgents(get(), targetId, enabled)
       const agents = AGENTS.filter((agent) => enabled.includes(agent) && !unavailable.has(agent))
-      const results = await Promise.all(agents.map(async (agent) => {
+      const lists = new Map<AgentKind, ThreadSummary[]>()
+      const errors = await Promise.all(agents.map(async (agent) => {
         try {
+          signal?.throwIfAborted()
           const session = await conversationSession(targetId, agent, epoch)
-          const result = await listThreads(session.rpc, path, undefined, { archived: true })
-          const threads = toThreadSummaries(result, agent)
-          return { threads, error: null }
+          await listThreads(session.rpc, path, undefined, {
+            archived: true,
+            signal,
+            // 旧版 Claude 和 pi 没有分页游标，给它们传 limit 会漏掉旧对话。
+            ...(agent === 'codex' ? { pageSize: THREAD_LIST_PAGE_SIZE } : {}),
+            onPage: (page) => {
+              if (epoch !== desktopConnection.desktopEpoch) throw new Error(t('电脑连接已切换'))
+              const threads = toThreadSummaries(page, agent)
+              const previous = lists.get(agent)
+              if (previous) {
+                for (const thread of threads) previous.push(thread)
+              } else {
+                lists.set(agent, threads)
+                onFirstPage?.(threads.slice(0, THREAD_LIST_PAGE_SIZE))
+              }
+            },
+          })
+          return null
         } catch (err) {
           const message = translateMessage(friendlyError(err, t('读取归档失败')))
-          return { threads: [], error: t('{name}：{message}', { name: agentLabel(agent), message }) }
+          return t('{name}：{message}', { name: agentLabel(agent), message })
         }
       }))
+      signal?.throwIfAborted()
       if (epoch !== desktopConnection.desktopEpoch) throw new Error(t('电脑连接已切换'))
-      return { threads: mergeThreadSummaries(results.map(({ threads }) => threads)), error: results.map(({ error }) => error).filter(Boolean).join('\n') || null }
+      return { threads: mergeThreadSummaries([...lists.values()]), error: errors.filter(Boolean).join('\n') || null }
     },
 
     restoreConversation: async (targetId, thread) => {

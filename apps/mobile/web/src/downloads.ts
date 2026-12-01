@@ -53,7 +53,23 @@ export function downloadOutcome(job: DeviceDownload): { message: string; tone: T
 const POLL_MS = 1000
 // 连续读不到状态（原生端重启、桥断开）时放弃，系统通知栏仍会显示结果。
 const MAX_MISSES = 10
-const watching = new Set<string>()
+type DownloadListener = (job: DeviceDownload) => void
+type DownloadWatch = { latest?: DeviceDownload; listeners: Set<DownloadListener> }
+const watching = new Map<string, DownloadWatch>()
+// 页面挂载可能晚于完成通知，只保留最近一次终态供同一下载回显。
+let lastFinished: DeviceDownload | undefined
+
+export function subscribeDownload(id: string, listener: DownloadListener): () => void {
+  if (lastFinished?.id === id) {
+    listener(lastFinished)
+    return () => {}
+  }
+  watchDownload(id)
+  const watch = watching.get(id)!
+  watch.listeners.add(listener)
+  if (watch.latest) listener(watch.latest)
+  return () => { watch.listeners.delete(listener) }
+}
 
 type Poll = (id: string) => Promise<DeviceDownload | null>
 const devicePoll: Poll = (id) => callDevice<DeviceDownload | null>('download.status', { id })
@@ -63,24 +79,27 @@ export function watchDownload(id: string, poll: Poll = devicePoll, notify = (job
   const outcome = downloadOutcome(job)
   if (outcome) toast(outcome.message, { tone: outcome.tone })
 }): void {
-  if (watching.has(id)) return
-  watching.add(id)
+  if (watching.has(id) || lastFinished?.id === id) return
+  const watch: DownloadWatch = { listeners: new Set() }
+  watching.set(id, watch)
   let misses = 0
-  const tick = () => {
-    poll(id).then((job) => {
-      if (job && job.id === id && job.state !== 'running') {
+  const tick = async () => {
+    const job = await poll(id).catch(() => null)
+    if (job?.id === id) {
+      watch.latest = job
+      for (const listener of watch.listeners) listener(job)
+      if (job.state !== 'running') {
+        lastFinished = job
         watching.delete(id)
         notify(job)
         return
       }
-      misses = job ? 0 : misses + 1
-      if (misses >= MAX_MISSES) watching.delete(id)
-      else setTimeout(tick, POLL_MS)
-    }, () => {
+      misses = 0
+    } else {
       misses += 1
-      if (misses >= MAX_MISSES) watching.delete(id)
-      else setTimeout(tick, POLL_MS)
-    })
+    }
+    if (misses >= MAX_MISSES && !watch.listeners.size) watching.delete(id)
+    else setTimeout(tick, watch.listeners.size ? 500 : POLL_MS)
   }
   setTimeout(tick, POLL_MS)
 }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { downloadOutcome, watchDownload } from './downloads'
+import { downloadOutcome, subscribeDownload, watchDownload } from './downloads'
 import type { DeviceDownload } from './projectApi'
 
 const job = (patch: Partial<DeviceDownload>): DeviceDownload => ({
@@ -35,5 +35,38 @@ describe('watchDownload', () => {
     expect(poll).toHaveBeenCalledTimes(2)
     expect(notify).toHaveBeenCalledTimes(1)
     expect(notify.mock.calls[0]![0].state).toBe('done')
+  })
+
+  it('文件页共享在途状态读取，重开时复用进度，退出后继续提醒', async () => {
+    vi.useFakeTimers()
+    const id = 'shared'
+    const progress = job({ id, state: 'running', written: 4 })
+    const finished = job({ id })
+    let resolve!: (value: DeviceDownload) => void
+    const poll = vi.fn(async () => finished)
+      .mockImplementationOnce(() => new Promise((done) => { resolve = done }))
+    const notify = vi.fn()
+    watchDownload(id, poll, notify)
+    const first = vi.fn()
+    const unsubscribe = subscribeDownload(id, first)
+    await vi.advanceTimersByTimeAsync(3500)
+    expect(poll).toHaveBeenCalledTimes(1)
+    resolve(progress)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(first).toHaveBeenCalledWith(progress)
+    unsubscribe()
+
+    const second = vi.fn()
+    const stop = subscribeDownload(id, second)
+    expect(second).toHaveBeenCalledWith(progress)
+    stop()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(poll).toHaveBeenCalledTimes(2)
+    expect(notify).toHaveBeenCalledExactlyOnceWith(finished)
+    expect(first).toHaveBeenCalledTimes(1)
+    expect(second).toHaveBeenCalledTimes(1)
+    subscribeDownload(id, second)()
+    expect(second).toHaveBeenLastCalledWith(finished)
+    expect(vi.getTimerCount()).toBe(0)
   })
 })

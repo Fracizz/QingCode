@@ -936,9 +936,18 @@ describe('模拟网关全链路', () => {
       expect(saved[edited.id]).toBeUndefined()
     })
     const archivedProject = state().projects.find((project) => project.id === 'p-local')!
-    await expect(state().listArchivedConversations(archivedProject)).resolves.toMatchObject({
+    const firstPages = vi.fn()
+    await expect(state().listArchivedConversations(archivedProject, { onFirstPage: firstPages })).resolves.toMatchObject({
       threads: expect.arrayContaining([expect.objectContaining(codexThread), expect.objectContaining(claudeConversation)]), error: null,
     })
+    expect(firstPages).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining(codexThread)]))
+    expect(firstPages).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining(claudeConversation)]))
+    const archiveController = new AbortController()
+    const closeArchive = vi.fn(() => archiveController.abort())
+    await expect(state().listArchivedConversations(archivedProject, {
+      signal: archiveController.signal, onFirstPage: closeArchive,
+    })).rejects.toMatchObject({ name: 'AbortError' })
+    expect(closeArchive).toHaveBeenCalledTimes(1)
     await state().restoreConversation('local', claudeConversation)
     expect(state().threads).toEqual(expect.arrayContaining([expect.objectContaining(claudeConversation)]))
     await state().restoreConversation('local', codexThread)

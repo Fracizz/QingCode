@@ -160,11 +160,11 @@ it('输入 / 列出技能，发送时保留标记位置并附带 skill 输入', 
     await type('/')
     const slashRows = [...host.querySelectorAll('.qn-slash-row')]
     const command = slashRows.find((row) => row.textContent?.includes('/refresh'))
-    expect(command?.firstElementChild?.textContent).toContain('/refresh')
+    expect(command?.querySelector('.qn-mono.font-normal')?.textContent).toBe('/refresh')
     expect(command?.lastElementChild?.textContent).toBe('Agent内置')
     const labeledRows = slashRows.filter((row) => row.lastElementChild?.textContent === '用户')
     expect(labeledRows).toHaveLength(1)
-    expect(labeledRows[0]?.firstElementChild?.textContent).toContain('/pdf')
+    expect(labeledRows[0]?.querySelector('.qn-mono.font-normal')?.textContent).toBe('/pdf')
 
     await type('/pd')
     const option = button('处理 PDF')

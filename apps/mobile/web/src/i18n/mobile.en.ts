@@ -288,7 +288,6 @@ export default {
   '搜索项目': 'Search projects',
   '全部主机': 'All hosts',
   '按主机筛选项目': 'Filter projects by host',
-  '进入 {name} 项目的对话': 'Open sessions in {name}',
   '{name} 的项目': 'Projects on {name}',
   '没有匹配的对话。': 'No matching sessions.',
   '没有匹配的项目。': 'No matching projects.',

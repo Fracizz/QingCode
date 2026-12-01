@@ -77,8 +77,8 @@ type SlashEntry = { kind: 'command'; id: ChatCommandId; name: string; descriptio
   | { kind: 'native'; command: SlashCommandView }
   | { kind: 'skill'; skill: SkillItem }
 
-const slashEntryKey = (entry: SlashEntry): string =>
-  `${entry.kind}:${entry.kind === 'command' ? entry.name : entry.kind === 'native' ? entry.command.name : entry.skill.name}`
+const slashEntryName = (entry: SlashEntry): string =>
+  entry.kind === 'command' ? entry.name : entry.kind === 'native' ? entry.command.name : entry.skill.name
 
 // 选过的技能（名字→路径）同样只留在内存草稿里，发送时按正文里仍在的 /名字 取用。
 const skillDrafts = new Map<string, SkillItem[]>()
@@ -507,15 +507,13 @@ export function Composer({
         <div ref={commandList} role="group" aria-label={t('对话命令')}
           className="qn-popover absolute inset-x-3 bottom-full z-10 mb-2 max-h-72 overflow-y-auto">
           {commandMatches.map((entry, index) => (
-            <button key={slashEntryKey(entry)} type="button"
+            <button key={`${entry.kind}:${slashEntryName(entry)}`} type="button"
               aria-current={index === activeCommand ? true : undefined}
               className="qn-row qn-popover-row qn-slash-row"
               onMouseDown={(event) => event.preventDefault()} onClick={() => chooseSlash(entry)}>
               <span className="min-w-0 flex-1">
                 <span className="block truncate">
-                  {entry.kind === 'skill'
-                    ? <span className="qn-mono">/{entry.skill.name}</span>
-                    : `/${entry.kind === 'command' ? entry.name : entry.command.name}`}
+                  <span className="qn-mono font-normal">/{slashEntryName(entry)}</span>
                   {entry.kind === 'native' && entry.command.argumentHint && <span className="ml-1.5 text-xs text-qn-muted">{entry.command.argumentHint}</span>}
                 </span>
                 <span className="block truncate text-xs text-qn-muted">

@@ -20,7 +20,7 @@ export function projectConnection(desktopId?: string | null): Connection | null 
   return connections.find((item) => item.id === activeId) ?? null
 }
 
-export async function projectRpc<T>(project: Project, method: MobileFileMethod | MobileTerminalMethod, params: Record<string, unknown> = {}, desktopId?: string | null, signal?: AbortSignal): Promise<T> {
+export async function projectRpc<T>(project: Pick<Project, 'id' | 'targetId'>, method: MobileFileMethod | MobileTerminalMethod, params: Record<string, unknown> = {}, desktopId?: string | null, signal?: AbortSignal): Promise<T> {
   const { activeId, connections } = useApp.getState()
   if (desktopId !== undefined && activeId !== desktopId) throw new Error(t('电脑连接已切换'))
   const connection = connections.find((item) => item.id === activeId)
