@@ -104,6 +104,7 @@ export interface ServerMethods extends WorkspaceMethods, ScheduleMethods, Plugin
       claudePath?: string
       piPath?: string
       codexHome?: string
+      codexPromptSuggestions?: boolean
       claudeConfigDir?: string
       agent?: AgentKind
     }

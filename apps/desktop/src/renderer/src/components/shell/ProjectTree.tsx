@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronUp, Copy, Ellipsis, EyeOff, FolderPlus, GitBranch, ListChecks, Pencil, Pin, PinOff, ShieldCheck, ShieldOff, SquarePen, Unplug, Wifi, X } from 'lucide-react'
 import { isActiveThread, threadDisplayStatus, t } from '@qn/codex-client'
 import { useShallow } from 'zustand/react/shallow'
@@ -179,6 +179,14 @@ function ProjectBranch({ project, target, index, sort, hasActiveSessions = false
   const listId = useId()
   const [worktreesOpen, setWorktreesOpen] = useState(false)
   const projectButtonRef = useRef<HTMLButtonElement>(null)
+
+  useLayoutEffect(() => {
+    const button = projectButtonRef.current
+    // 打开项目后，最近打开时间异步更新。项目重新排序时让已聚焦的行留在视野内。
+    if (button && document.activeElement === button) {
+      button.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    }
+  }, [index])
 
   useEffect(() => {
     const button = projectButtonRef.current

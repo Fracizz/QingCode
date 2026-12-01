@@ -62,7 +62,7 @@ export {
   agentInstallArgs, agentInstallCommandText, isAgentInstallSource,
 } from './agentInstall'
 export type { AgentInstallParams, AgentInstallResult, AgentInstallSource } from './agentInstall'
-export { QUOTA_ACTIVITY_EVENT, type QuotaActivityEvent } from './quotaActivity'
+export { CLAUDE_USAGE_MIN_INTERVAL_MS, QUOTA_ACTIVITY_EVENT, type QuotaActivityEvent } from './quotaActivity'
 export * from './mobile'
 
 export { attachFramedStream } from './node'

@@ -115,9 +115,13 @@ export function WorkspaceSearchResults({ query, scope, targets, listRef, onOpen,
           <span className="size-3.5 shrink-0 text-qn-muted" aria-hidden>
             {!thread && <Folder size={14} />}
           </span>
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-ui-sm text-qn-text">{thread?.title ?? project.name}</span>
-            <span className="block truncate text-ui-xs text-qn-muted">
+          <span className={`min-w-0 flex-1 leading-tight ${thread
+            ? 'font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-font-size)]'
+            : 'font-(family-name:--qn-project-font-family) text-[length:var(--qn-project-font-size)]'}`}>
+            <span className="block truncate text-qn-text">{thread?.title ?? project.name}</span>
+            <span className={`block truncate text-qn-muted ${thread
+              ? 'text-[length:var(--qn-session-detail-font-size)]'
+              : 'text-[length:var(--qn-project-detail-font-size)]'}`}>
               {thread ? project.name : project.path} · {targetName}
             </span>
           </span>

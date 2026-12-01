@@ -1,15 +1,36 @@
 import { AGENT_CAPABILITIES } from '../../protocol/src/agents'
 import { isAgentKind, type AgentKind } from '../../protocol/src/messages'
-import { type QuotaActivityEvent } from '../../protocol/src/quotaActivity'
+import { CLAUDE_USAGE_MIN_INTERVAL_MS, type QuotaActivityEvent } from '../../protocol/src/quotaActivity'
+import { CodexRpcError } from './rpc'
+import { claudeQuotaBlocked, type ClaudeRateLimitSnapshot } from './rateLimits'
 
 export { QUOTA_ACTIVITY_EVENT } from '../../protocol/src/quotaActivity'
 
 export const QUOTA_IDLE_MS = 10 * 60_000
 const MIN_READ_INTERVAL_MS = 60_000
 export type QuotaRefreshReason = 'automatic' | 'manual'
+export type ClaudeQuotaRefreshReason = QuotaRefreshReason | 'detail'
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
+}
+
+export async function requestClaudeRateLimits(
+  rpc: { request(method: 'account/rateLimits/read' | 'qingcode/claude/quota/read', params: { mode: 'cache' | 'detail' } | Record<string, never>): Promise<unknown> },
+  reason: ClaudeQuotaRefreshReason,
+  snapshot: ClaudeRateLimitSnapshot | null | undefined,
+): Promise<unknown> {
+  if (reason === 'manual') return rpc.request('account/rateLimits/read', {})
+  try {
+    return await rpc.request('qingcode/claude/quota/read', { mode: reason === 'detail' ? 'detail' : 'cache' })
+  } catch (error) {
+    // 旧 daemon 或旧手机网关只支持原读取方法，且可能为此启动 CLI。
+    if (!(error instanceof CodexRpcError) || (error.code !== -32601 && record(error.data)?.code !== 'forbidden')) throw error
+    const hasCurrentWindow = [snapshot?.primary, snapshot?.secondary]
+      .some((window) => window?.resetsAt != null && window.resetsAt * 1000 > Date.now())
+    if (reason === 'detail' && !hasCurrentWindow && !claudeQuotaBlocked(snapshot)) return rpc.request('account/rateLimits/read', {})
+    return undefined
+  }
 }
 
 export function readQuotaActivity(value: unknown): QuotaActivityEvent | null {
@@ -25,6 +46,7 @@ export class QuotaRefreshPolicy {
   private readonly activity = new Map<string, number>()
   private readonly reported = new Set<string>()
   private readonly lastRead = new Map<string, number>()
+  private readonly lastDetailRead = new Map<string, number>()
 
   observe(key: string, event: QuotaActivityEvent, now = Date.now()): void {
     this.reported.add(key)
@@ -48,16 +70,20 @@ export class QuotaRefreshPolicy {
     return true
   }
 
-  allows(key: string, agent: AgentKind, reason: QuotaRefreshReason, visible: boolean, now = Date.now()): boolean {
+  allows(key: string, agent: AgentKind, reason: ClaudeQuotaRefreshReason, visible: boolean, now = Date.now()): boolean {
     if (!AGENT_CAPABILITIES[agent].rateLimits) return false
     if (reason === 'manual') return true
+    if (reason === 'detail') return agent === 'claude' && visible
     return visible && (this.activity.get(key) ?? -Infinity) > now
   }
 
-  begin(key: string, agent: AgentKind, reason: QuotaRefreshReason, visible: boolean, now = Date.now()): boolean {
+  begin(key: string, agent: AgentKind, reason: ClaudeQuotaRefreshReason, visible: boolean, now = Date.now()): boolean {
     if (!this.allows(key, agent, reason, visible, now)) return false
-    if (reason === 'automatic' && now - (this.lastRead.get(key) ?? -Infinity) < MIN_READ_INTERVAL_MS) return false
-    this.lastRead.set(key, now)
+    const reads = reason === 'detail' ? this.lastDetailRead : this.lastRead
+    const interval = reason === 'detail' ? CLAUDE_USAGE_MIN_INTERVAL_MS : MIN_READ_INTERVAL_MS
+    if (reason !== 'manual' && now - (reads.get(key) ?? -Infinity) < interval) return false
+    reads.set(key, now)
+    if (agent === 'claude' && reason === 'manual') this.lastDetailRead.set(key, now)
     return true
   }
 
@@ -69,11 +95,13 @@ export class QuotaRefreshPolicy {
   reset(key: string): void {
     this.detach(key)
     this.lastRead.delete(key)
+    this.lastDetailRead.delete(key)
   }
 
   clear(): void {
     this.activity.clear()
     this.reported.clear()
     this.lastRead.clear()
+    this.lastDetailRead.clear()
   }
 }

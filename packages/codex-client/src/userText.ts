@@ -1,10 +1,10 @@
 import type { UserInput } from './codex-types'
+import { attachmentReferenceText, attachmentTextPattern, composeAttachmentText, embeddedImageName, IMAGE_NOTE, imagePlaceholder } from './attachmentText'
+import { basename } from './fileLocations'
 import { hasSkillToken, takeSkillTokens } from './skillTokens'
 
 // i18n-ignore: 写进发给模型的正文，也用于解析历史消息
 const ATTACHMENT_NOTE = '附件文件（请按需读取）：'
-// i18n-ignore: 写进发给模型的正文，也用于解析历史消息
-const IMAGE_NOTE = '附图编号（按本条消息中图片的先后顺序）：'
 const SKILL_PREFIX = /^\/([\p{L}\p{N}_.:-]+)(?:\s+|$)/u
 const IMAGE_LINE = /^(\d+)\. \[(.+)\]$/
 type FileRef = { name: string; path: string }
@@ -26,27 +26,54 @@ export function formatQueuedMessageText(text: string, input: readonly UserInput[
 }
 
 export type QueuedMessageSkill = Pick<Extract<UserInput, { type: 'skill' }>, 'name' | 'path'>
+type QueuedImage = { index: number; name: string; dataUrl?: string }
+export type QueuedMessageImage = QueuedImage & { dataUrl: string }
 
-export function editQueuedMessage(original: string, draft: string, input: readonly UserInput[], availableSkills: readonly QueuedMessageSkill[] = []) {
+function queuedImages(input: readonly UserInput[], names: readonly string[]): QueuedImage[] {
+  let position = 0
+  return input.flatMap((item, index) => {
+    if (item.type !== 'image' && item.type !== 'localImage') return []
+    const url = item.type === 'image' && 'url' in item ? item.url : ''
+    const name = names[position] ?? (item.type === 'image' ? embeddedImageName(url, position) : basename(item.path))
+    position++
+    return [{ index, name, dataUrl: url.startsWith('data:image/') ? url : undefined }]
+  })
+}
+
+export function queuedMessageDraft(text: string, input: readonly UserInput[]) {
+  const images = queuedImages(input, splitNotes(text).images).filter((image): image is QueuedMessageImage => !!image.dataUrl)
+  const body = formatQueuedMessageText(text, input, { trim: false })
+  if (!body.trim() && images.length) return { text: images.map(({ name }) => imagePlaceholder(name)).join(' '), images }
+  const labels = new Map(images.map(({ name }) => [attachmentReferenceText(name), imagePlaceholder(name)]))
+  const pattern = attachmentTextPattern(labels.keys())
+  return { text: pattern ? body.replace(new RegExp(pattern, 'g'), (token) => labels.get(token) ?? token) : body, images }
+}
+
+export function editQueuedMessage(original: string, draft: string, input: readonly UserInput[],
+  availableSkills: readonly QueuedMessageSkill[] = [], removedImages?: readonly number[]) {
   const selected = input.filter((item) => item.type === 'skill')
   // 队列里已有的路径优先，即使技能表还没加载，也能保留用户原先选中的技能。
   const { skills } = takeSkillTokens(draft, [...selected, ...availableSkills])
-  const notes = original.slice(queuedMessageBody(original, input).length).trim()
-  return {
-    text: draft.trim() ? (notes ? `${draft.trimEnd()}\n\n${notes}` : draft) : '',
-    input: [...skills.map(({ name, path }): UserInput => ({ type: 'skill', name, path })),
-      ...input.filter((item) => item.type !== 'skill')],
+  let body = draft
+  let notes = original.slice(queuedMessageBody(original, input).length).trim()
+  const removed = new Set<number>()
+  if (removedImages) {
+    const originalNotes = splitNotes(original)
+    const images = queuedImages(input, originalNotes.images)
+    if (images.some((image) => image.dataUrl)) {
+      for (const image of images) {
+        if (image.dataUrl && removedImages.includes(image.index)) removed.add(image.index)
+      }
+      const remaining = images.filter((image) => !removed.has(image.index))
+      body = composeAttachmentText(draft, remaining.filter((image) => image.dataUrl), remaining)
+      notes = originalNotes.fileNote
+    }
   }
-}
-
-/**
- * 图片随消息单独发送，模型看不到文件名；正文里引用了 `[名字]` 时追加编号说明，
- * 让模型把占位对应到第几张图。三种 Agent 都保留图片顺序，按序号对应最稳妥。
- */
-export function appendImageNote(text: string, imageNames: readonly string[]): string {
-  if (!imageNames.some((name) => text.includes(`[${name}]`))) return text
-  const lines = imageNames.map((name, index) => `${index + 1}. [${name}]`).join('\n')
-  return `${text}\n\n${IMAGE_NOTE}\n${lines}`
+  return {
+    text: body.trim() ? (notes ? `${body.trimEnd()}\n\n${notes}` : body) : '',
+    input: [...skills.map(({ name, path }): UserInput => ({ type: 'skill', name, path })),
+      ...input.filter((item, index) => item.type !== 'skill' && !removed.has(index))],
+  }
 }
 
 /** 正文末尾的说明段（附件 / 附图）：标题之后每行都要符合格式，否则视为用户原文。 */
@@ -59,7 +86,7 @@ function trailingNote<T>(body: string, title: string, parse: (line: string) => T
   return { body: body.slice(0, index).replace(/\s+$/, ''), items: items as T[] }
 }
 
-function splitNotes(text: string): { body: string; fileRefs: FileRef[]; images: string[] } {
+function splitNotes(text: string): { body: string; fileRefs: FileRef[]; images: string[]; fileNote: string } {
   let body = text
   // 附件说明由桥接或 adaptTurnInput 追加在最后，附图说明在它之前。
   const files = trailingNote(body, ATTACHMENT_NOTE, (line) => {
@@ -70,7 +97,7 @@ function splitNotes(text: string): { body: string; fileRefs: FileRef[]; images: 
   if (files) body = files.body
   const images = trailingNote(body, IMAGE_NOTE, (line) => IMAGE_LINE.exec(line)?.[2])
   if (images) body = images.body
-  return { body, fileRefs: files?.items ?? [], images: images?.items ?? [] }
+  return { body, fileRefs: files?.items ?? [], images: images?.items ?? [], fileNote: files ? text.slice(files.body.length).trim() : '' }
 }
 
 /** 摘要只展示用户输入，保留正文原有的附件引用和技能命令。 */

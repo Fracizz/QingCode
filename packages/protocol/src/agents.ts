@@ -60,7 +60,7 @@ export const AGENT_CAPABILITIES: Readonly<Record<AgentKind, Readonly<AgentCapabi
   codex: {
     serviceTiers: true, approvals: true, asyncQuestions: true, threadGoals: true, nativeReview: true, rateLimits: true, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
     rename: true, delete: true, fork: true, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: true, revertFirstTurn: true, compact: true, steer: true, skills: true,
-    compactInstructions: false, backgroundTasks: false, commandList: false, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: false, mcpStatus: true, mcpReload: true,
+    compactInstructions: false, backgroundTasks: false, commandList: false, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: true, mcpStatus: true, mcpReload: true,
   },
   claude: {
     serviceTiers: false, approvals: true, asyncQuestions: false, threadGoals: false, nativeReview: false, rateLimits: true, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,

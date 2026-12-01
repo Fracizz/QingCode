@@ -1,4 +1,4 @@
-import { Check, CircleAlert, Copy, FileText, ImageIcon, Pencil, Play } from 'lucide-react'
+import { Check, CircleAlert, Copy, FileText, ImageIcon, Pencil, Play, Quote } from 'lucide-react'
 import { useContext, useEffect, useRef, useState } from 'react'
 import { attachmentReferenceText, attachmentTextPattern, editUserText, embeddedImageName, formatSentTime, formatSkillText, imagePlaceholder,
   sentMessageParts, splitComposerTokens, splitSentInlineCode, splitUserText, t, userFileReferences, type ItemView, type UserInput } from '@qn/codex-client'
@@ -132,12 +132,27 @@ export function UserMessage({ item, onQuote, onResend, resendNote, continueActio
           ))}
         </div>}
         {hasBody && <div className={`whitespace-pre-wrap break-words${long && !expanded ? ' line-clamp-8' : ''}`}>
-          {parts.map((part, index) => part.kind === 'text'
-            ? <div key={index} className="qn-sent-text">{renderText(part.text)}</div>
-            : <div key={index} className={`qn-sent-context${part.kind === 'annotation' ? ' qn-sent-annotation' : ''}`}>
+          {parts.map((part, index) => {
+            if (part.kind === 'text') return <div key={index} className="qn-sent-text">{renderText(part.text)}</div>
+            if (part.kind === 'annotation') return (
+              <div key={index} className="qn-sent-context qn-sent-annotation">
+                <figure className="qn-sent-source">
+                  <figcaption className="qn-sent-label"><Quote size={12} aria-hidden />{t('引用原文')}</figcaption>
+                  <blockquote className="qn-sent-quote">{renderText(part.quote, true)}</blockquote>
+                </figure>
+                {part.text && <div className="qn-sent-comment">
+                  <div className="qn-sent-label">{t('评论')}</div>
+                  <div className="qn-sent-response">{renderText(part.text, true)}</div>
+                </div>}
+              </div>
+            )
+            return (
+              <div key={index} className="qn-sent-context">
                 <blockquote className="qn-sent-quote">{renderText(part.quote, true)}</blockquote>
                 {part.text && <div className="qn-sent-response">{renderText(part.text, true)}</div>}
-              </div>)}
+              </div>
+            )
+          })}
         </div>}
         {long && (
           <button type="button" className="qn-fold-toggle" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>

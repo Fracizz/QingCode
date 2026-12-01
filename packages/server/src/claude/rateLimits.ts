@@ -146,7 +146,7 @@ export class ClaudeQuota {
       return { ...rateLimitSnapshot(), ...cli }
     }
     if (sdkWindows) return { ...sdkWindows, observedAt: this.sdkObservedAt }
-    return active && this.sdkRateLimits.primary
+    return active && this.sdkRateLimits.limitId !== CLAUDE_SDK_WINDOWS_LIMIT_ID && this.sdkRateLimits.primary
       ? { ...this.sdkRateLimits, observedAt: this.sdkObservedAt }
       : rateLimitSnapshot()
   }

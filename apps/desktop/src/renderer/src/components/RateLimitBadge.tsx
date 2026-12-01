@@ -119,7 +119,8 @@ function Body({
 
   useEffect(() => {
     if (agent === 'codex' && opened && !opening) void refreshUsage(targetId)
-  }, [agent, opened, opening, refreshUsage, targetId])
+    if (agent === 'claude' && opened && !opening) void refresh(targetId, agent, 'detail')
+  }, [agent, opened, opening, refresh, refreshUsage, targetId])
 
   async function refreshManually() {
     if (agent === 'codex' && !opened && !await useCodex.getState().ensureOpen(targetId, agent)) return

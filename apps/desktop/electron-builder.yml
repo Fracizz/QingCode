@@ -36,6 +36,14 @@ win:
       arch:
         - x64
 
+mac:
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+  artifactName: QingCode-Next-${version}-macos-${arch}.${ext}
+
 nsis:
   # 保留已发 Next Beta 的卸载 GUID，Rust 版由 installer.nsh 接管。
   guid: 78739a0c-b46f-5371-8408-d7a59c3669f8

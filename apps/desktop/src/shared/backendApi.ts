@@ -209,6 +209,8 @@ export type AgentPrefs = {
   path?: string
   /** 仅 Codex / Claude：CODEX_HOME / CLAUDE_CONFIG_DIR，只存路径字符串，不读其中内容 */
   configDir?: string
+  /** 仅 Codex：启动时协商官方实验预测接口。 */
+  promptSuggestions?: boolean
 }
 export type AppSettings = {
   general: Record<FontFamilyKey, string> & Record<FontSizeKey, number> & {

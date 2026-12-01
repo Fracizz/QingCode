@@ -36,19 +36,24 @@ const toggle = (summary: HTMLElement) => act(async () => {
   await new Promise<void>((resolve) => setTimeout(resolve, 0))
 })
 
-it('已发送的评论和选中的内容放在同一引用块，后续正文单独显示', async () => {
+it('已发送的消息区分引用原文、评论和后续正文，只引用时不显示评论标签', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.createElement('div')
   const root = createRoot(host)
   try {
     await act(() => root.render(<MessageItem item={{ kind: 'user', id: 'review',
-      text: '> 检查 `src/a.ts`\n这一行可以简化\n\n请一起处理',
+      text: '> 检查 `src/a.ts`\n这一行可以简化\n\n> 另一段原文\n\n请一起处理',
     }} />))
-    const annotation = host.querySelector('.qn-sent-annotation')
+    const [annotation, quoteOnly] = host.querySelectorAll('.qn-sent-annotation')
+    expect(annotation?.querySelector('figcaption')?.textContent).toBe('引用原文')
     expect(annotation?.querySelector('blockquote')?.textContent).toBe('检查 src/a.ts')
     expect(annotation?.querySelector('blockquote code')?.textContent).toBe('src/a.ts')
-    expect(annotation?.querySelector('.qn-sent-response')?.textContent).toBe('这一行可以简化')
-    expect(annotation?.nextElementSibling?.textContent).toBe('请一起处理')
+    const comment = annotation?.querySelector('figure')?.nextElementSibling
+    expect(comment?.querySelector('.qn-sent-label')?.textContent).toBe('评论')
+    expect(comment?.querySelector('.qn-sent-response')?.textContent).toBe('这一行可以简化')
+    expect(quoteOnly?.querySelector('blockquote')?.textContent).toBe('另一段原文')
+    expect(quoteOnly?.querySelector('.qn-sent-comment')).toBeNull()
+    expect(quoteOnly?.nextElementSibling?.textContent).toBe('请一起处理')
   } finally {
     await act(() => root.unmount())
     vi.unstubAllGlobals()
@@ -439,7 +444,7 @@ it('没有摘要时只显示进行中的思考提示，收到摘要后可以展�
   }
 })
 
-it('处理提示用星群，等待时静止，命令组用闪烁的终端图标，停止后显示用时', async () => {
+it('处理提示用呼吸星芒，等待时静止，命令组用闪烁的终端图标，停止后显示用时', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.createElement('div')
   const root = createRoot(host)
@@ -454,6 +459,8 @@ it('处理提示用星群，等待时静止，命令组用闪烁的终端图标�
     expect(host.querySelector('summary svg .qn-terminal-cursor')).not.toBeNull()
     expect(host.querySelector('summary svg')?.getAttribute('width')).toBe('14')
     expect(progressIcon()?.classList.contains('qn-thinking-indicator')).toBe(true)
+    expect(progressIcon()?.querySelectorAll('path.qn-thinking-star')).toHaveLength(1)
+    expect(progressIcon()?.querySelectorAll('circle.qn-thinking-spark')).toHaveLength(2)
     expect(progressIcon()?.getAttribute('width')).toBe('14')
     expect(progressIcon()?.hasAttribute('data-paused')).toBe(false)
 

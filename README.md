@@ -9,7 +9,7 @@
 <p align="center">
   <a href="https://github.com/Fracizz/QingCode/releases"><strong>下载</strong></a> ·
   <a href="#快速开始">快速开始</a> ·
-  <a href="./帮助文档.md"><strong>使用说明</strong></a> ·
+  <a href="./帮助文档.md"><strong>帮助文档</strong></a> ·
   <a href="./docs/client-capabilities.md">电脑版与手机版能力</a> ·
   <a href="./docs/agent-capabilities.md">Agent 能力矩阵</a> ·
   <a href="./docs/roadmap.md">路线图</a>
@@ -33,7 +33,7 @@
 
 ## 快速开始
 
-1. 在[发布页](https://github.com/Fracizz/QingCode/releases)下载并安装 Windows 版，文件说明见[获取应用](#获取应用)。
+1. 在[发布页](https://github.com/Fracizz/QingCode/releases)下载适合当前电脑的版本，文件说明见[获取应用](#获取应用)。
 2. 在目标机安装官方 Agent 并完成认证。Codex 运行 `codex login`，Claude 在官方 `claude` 中运行 `/login`，pi 按官方方式配置提供方。
 3. 打开 QingCode Next。本机目标默认可用，远程机器在侧栏或「设置 → 连接」中添加。
 4. 点击侧栏「工作区」右侧的 **新增项目（＋）**，选择主机和项目目录。首次打开时确认是否信任该项目。
@@ -61,7 +61,7 @@
 | 能力 | 说明 |
 |---|---|
 | 多 Agent 对话 | 新建、恢复、分页历史、重命名、归档、分支和编辑重发。可按目标设置新对话的默认 Agent |
-| 运行中交互 | 运行中发送默认引导，也可以改为排队或打断后发送。排队消息可编辑，并在重启后保留 |
+| 运行中交互 | 运行中发送默认排队，也可以改为引导或打断后发送。排队消息可编辑，并在重启后保留 |
 | 审批与访问模式 | 提供「请求批准」「替我批准」「完全访问」三档。Agent 的提问和 MCP 请求以卡片形式交给用户处理 |
 | 模型与用量 | 模型和推理强度按 Agent 与目标提供选项，显示上下文占用、账号额度和工具调用摘要，支持手动压缩 |
 | 远程目标 | SSH 支持密码、私钥和 ssh-agent，首次连接确认主机指纹，并自动部署和拉起远端 server。TLS 直连使用证书指纹固定和按客户端授权 |
@@ -81,20 +81,25 @@
 | 平台 | 文件 |
 |---|---|
 | Windows x64 | `QingCode-Next-<版本>-x64.exe`（NSIS 安装包） |
-| Android 8.0+ | `QingCode-Next-<版本>-android.apk`，需配合运行中的 Windows 桌面端使用 |
+| Android 8.0+ | `QingCode-Next-<版本>-android.apk`，需配合运行中的桌面端使用 |
+| Linux x64 | `QingCode-Next-<版本>-linux-x64.tar.gz`，解压后运行 `qingcode` |
+| macOS Apple Silicon | `QingCode-Next-<版本>-macos-arm64.dmg` |
+| macOS Intel | `QingCode-Next-<版本>-macos-x64.dmg` |
 | 校验 | `SHA256SUMS-<版本>.txt` |
 
-- Beta 版以预发行发布。安装后，应用每次冷启动检查一次更新，也可在「关于」中手动检查，详见[应用内更新](#应用内更新)。
+- Beta 版以预发行发布。Windows 和 Android 可使用[应用内更新](#应用内更新)，Linux 和 macOS 从发布页下载新版。
 - Android 版只通过 Releases 分发，使用同一发布签名覆盖安装更新。
+- 在限制用户命名空间的 Ubuntu 上，需要为 `qingcode` 可执行文件配置 AppArmor 规则。参见 [Ubuntu 说明](https://github.com/ubuntu/ubuntu-release-notes/blob/main/docs/24.04/index.md#unprivileged-user-namespace-restrictions)。
+- macOS 安装包采用临时签名，首次打开时可能被 Gatekeeper 拦截。
 
 ## 使用前提
 
-- 桌面端：Windows x64。
+- 桌面端：Windows x64、Linux x64、macOS Apple Silicon 或 Intel。
 - 目标机：本机或可通过 SSH 访问的 Linux / Windows 主机。远端缺少 Node ≥ 18 时，若安装包带有对应平台的内置 Node，会自动推送使用。
 - Agent：在目标机安装官方 `codex`、`claude` 或 `pi`，并在官方程序中完成登录或提供方配置。
 - 手机端：Android 8.0 及以上，并且能通过局域网、Tailscale 或端口转发访问运行中的电脑。
 
-逐步操作、快捷键与常见问题见[使用说明（帮助文档）](./帮助文档.md)。
+在桌面端点击左侧栏底部、设置齿轮右边的问号图标，即可离线查看操作步骤、快捷键与常见问题。也可在仓库中阅读[帮助文档](./帮助文档.md)。
 
 ## 从旧版迁移
 
@@ -137,11 +142,15 @@ cmd /d /c 'set QINGCODE_PACKAGE_CHANNEL=stable&& pnpm package'
 cmd /d /c 'set QINGCODE_PACKAGE_BASE_VERSION=0.0.4&& pnpm package --publish never'
 ```
 
-GitHub 发布配置读取当前工作树的 `origin`，Beta 使用预发行，标签以 `next-v` 开头。
+### GitHub 发布
+
+推送 `next-vX.Y.Z` 或 `next-vX.Y.Z-beta.N` 标签后，[发布工作流](.github/workflows/qingcode-next-release.yml)从标签对应的提交构建上表所有产物，生成统一的 SHA-256 清单，再发布到同一个 GitHub Release。Beta 使用预发行。双语发行说明可放在 `docs/release-notes/<标签>.md`。
+
+Android 签名沿用旧版发布密钥。GitHub Actions 需配置 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD` 和 `ANDROID_KEY_ALIAS`。密钥口令不同时还需配置 `ANDROID_KEY_PASSWORD`。
 
 ### 应用内更新
 
-Windows 和 Android 每次冷启动检查一次 GitHub 的 Next 发行版，也可在「关于」中手动检查。构建两端前，将 `QINGCODE_GITEE_RELEASE_REPOSITORY` 设为官方 Gitee 仓库的 `owner/repo`，即可同时检查和显示该镜像的下载入口。两个发布源使用同一 `next-v<版本>` 标签，上传 `QingCode-Next-<版本>-x64.exe`、`QingCode-Next-<版本>-android.apk` 和 `SHA256SUMS-<版本>.txt`。Windows 也接受 GitHub 提供的 SHA-256 摘要。发行版正文用 `## 中文` 和 `## English` 分段，客户端按界面语言优先展示，并提供切换。
+Windows 和 Android 每次冷启动检查一次 GitHub 的 Next 发行版，也可在「关于」中手动检查。将同一 `next-v<版本>` 标签的产物和校验清单同步到 Gitee 后，可在 GitHub Actions 仓库变量中把 `QINGCODE_GITEE_RELEASE_REPOSITORY` 设为该仓库的 `owner/repo`，构建后的应用会同时检查并显示镜像下载入口。Windows 也接受 GitHub 提供的 SHA-256 摘要。发行版正文用 `## 中文` 和 `## English` 分段，客户端按界面语言优先展示，并提供切换。
 
 正式版只接收正式更新，Beta 可接收更新的 Beta 或正式版。下载和校验完成后，用户可在 Windows 选择「安装并重启」，由 NSIS 覆盖安装。Android 交给系统确认安装。
 

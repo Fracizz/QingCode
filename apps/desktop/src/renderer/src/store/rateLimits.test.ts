@@ -47,6 +47,7 @@ it('桌面已打开的会话空闲时保留快照，活动恢复后只读取该 
     observe('claude', true, null, true)
     await store.refresh('local', 'claude')
     expect(backend.request).toHaveBeenCalledTimes(3)
+    expect(backend.request).toHaveBeenLastCalledWith('qingcode/claude/quota/read', { mode: 'cache' })
     expect(useRateLimits.getState().byAgent['claude:local']?.snapshot?.primary?.usedPercent).toBe(30)
 
     await store.refresh('local', 'codex', 'manual')

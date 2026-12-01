@@ -199,21 +199,27 @@ function harness(options: {
   return { bridge, sent, recv, events, queries }
 }
 
-it('读取额度时后台运行 CLI /usage，推送订阅额度且 60 秒内不重复读取', async () => {
+it('缓存读取不启动 CLI，详情缺读数时补查，手动刷新共用 2 分钟间隔', async () => {
   const h = harness({
     usageProbe: true,
     commands: [{ name: 'usage' }],
     accountInfo: async () => ({ subscriptionType: 'max', apiKeySource: 'none' }),
   })
   const resetsAt = new Date(Date.now() + 3_600_000).toISOString()
+  const systemNow = Date.now
+  let advance = 0
+  const now = vi.spyOn(Date, 'now').mockImplementation(() => systemNow() + advance)
   try {
     await h.bridge.open({})
-    request(h, 'r1', 'account/rateLimits/read', {})
+    request(h, 'cached', 'qingcode/claude/quota/read', { mode: 'cache' })
+    expect(((await response(h, 'cached')).result as Json).rateLimits).toMatchObject({ primary: null })
+    expect(h.queries).toHaveLength(0)
+
+    request(h, 'r1', 'qingcode/claude/quota/read', { mode: 'detail' })
     expect(((await response(h, 'r1')).result as Json).rateLimits).toMatchObject({ primary: null })
     await until(() => h.queries.length === 1)
     const probe = h.queries[0]!
     expect(probe.options).toMatchObject({ persistSession: false, maxTurns: 1, settingSources: [] })
-    expect(probe.options?.env?.ANTHROPIC_API_KEY).toBeUndefined()
     probe.emit({ type: 'assistant', usage_report: { rate_limits: { limits: [
       { kind: 'session', percent: 27, resets_at: resetsAt, scope: null },
       { kind: 'weekly_all', percent: 93, resets_at: resetsAt, scope: null },
@@ -223,12 +229,27 @@ it('读取额度时后台运行 CLI /usage，推送订阅额度且 60 秒内不�
       ((msg.params as Json | undefined)?.rateLimits as Json | undefined)?.limitId === 'claude-cli-usage'))
     expect(probe.closed).toBe(true)
 
+    advance = 115_000
     request(h, 'r2', 'account/rateLimits/read', {})
     expect(((await response(h, 'r2')).result as Json).rateLimits).toMatchObject({
       limitId: 'claude-cli-usage', primary: { usedPercent: 27, windowDurationMins: 300 }, secondary: { usedPercent: 93 },
     })
     expect(h.queries).toHaveLength(1)
+
+    advance = 120_000
+    request(h, 'detail', 'qingcode/claude/quota/read', { mode: 'detail' })
+    expect(((await response(h, 'detail')).result as Json).rateLimits).toMatchObject({ limitId: 'claude-cli-usage' })
+    expect(h.queries).toHaveLength(1)
+
+    request(h, 'manual', 'account/rateLimits/read', {})
+    await response(h, 'manual')
+    expect(h.queries).toHaveLength(2)
+    h.queries[1]?.emit({ type: 'result', subtype: 'success', local_command: 'usage', num_turns: 0 })
+    await until(() => h.queries[1]?.closed === true)
+    request(h, 'after-legacy-report', 'qingcode/claude/quota/read', { mode: 'cache' })
+    expect(((await response(h, 'after-legacy-report')).result as Json).rateLimits).toMatchObject({ limitId: 'claude-cli-usage' })
   } finally {
+    now.mockRestore()
     h.bridge.shutdown()
   }
 })

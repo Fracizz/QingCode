@@ -91,6 +91,10 @@ export type ClientRequestMap = {
     params: GetAccountRateLimitsParams
     result: GetAccountRateLimitsResponse
   }
+  'qingcode/claude/quota/read': {
+    params: { mode: 'cache' | 'detail' }
+    result: GetAccountRateLimitsResponse
+  }
   'account/rateLimitResetCredit/consume': {
     params: ConsumeAccountRateLimitResetCreditParams
     result: ConsumeAccountRateLimitResetCreditResponse

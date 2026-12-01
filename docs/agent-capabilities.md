@@ -17,7 +17,7 @@
 
 ### 新增或修改能力
 
-1. 先查 Agent 的官方公开接口，没有就保持 `false`，不模拟。
+1. 对照 Codex 官方 app-server 协议、Claude 官方 CLI/SDK 文档和 pi 随安装包提供的 RPC 文档，核对公开接口、最低支持版本及运行时条件。未开放的能力保持 `false`。
 2. 在桥里实现方法；不支持的方法返回 `-32601`。
 3. 改 `AGENT_CAPABILITIES`。`packages/server/src/agentCapabilities.test.ts` 会核对 Claude、pi 的声明与实现。
 4. 界面按能力决定入口是否可用，不新增 `agent === 'xxx'` 判断。
@@ -32,7 +32,7 @@
 | 能力 | Claude | Codex | pi | 说明 |
 |---|---|---|---|---|
 | 新建、恢复、列表、历史分页 | ✓ | ✓ | ✓ | |
-| 查询认证状态 | ✓ | ✓ | ✓ | 只读官方状态，pi 按提供方检测。版本和连接限制见适配规范 §7 |
+| 查询认证状态 | ✓ | ✓ | ✓ | 只读查询官方状态，pi 按提供方检测。见 [适配规范 §7](agent-adapters.md#7-进程安装与探测) |
 | 认证 | 官方 CLI | 官方 CLI | 官方 CLI | 用户在目标机的官方程序中登录或完成提供方配置 |
 | 复制对话存储路径 | — | ✓ | ✓ | 按 `thread/read` 返回的原始路径复制，包含会话文件名。临时会话和缺少路径的会话无可复制路径。Claude SDK 的会话元数据不含存储路径 |
 | 模型速度档位 | — | ✓ | — | 读取每个模型的 `serviceTiers`，发送所选档位 ID |
@@ -49,7 +49,7 @@
 | 中断 | ✓ | ✓ | ✓ | Claude 只中断当前轮、保留后台任务（侧聊除外）；pi 先清队列 |
 | 引导（steer） | ◐ | ✓ | ✓ | 运行中默认引导，可改排队或打断；不可用时回退排队或普通发送。Claude 可能落到下一轮 |
 | 轮次外运行 | ✓ | ✓ | ✓ | Claude 自行续跑、pi 扩展触发或队列续跑显示为独立轮次 |
-| 审批 | ✓ | ✓ | — | pi 不经审批直接执行工具，界面如实标注 |
+| 审批 | ✓ | ✓ | — | pi 默认直接执行工具。可自行加载 [pi 官方命令确认示例](../packages/server/src/pi/README.md#命令确认)，命中的 Bash 命令在对话中以扩展提问确认 |
 | Agent 提问 | ✓ | ✓ | ✓ | pi：扩展对话框 `select` / `confirm` / `input` / `editor` |
 | 异步提问 | — | ✓ | — | 按消息里的结构化问题展示，轮次结束后仍可向原对话发送答案，改发普通消息视为跳过此前未答的题 |
 | 会话目标与原生评审 | — | ✓ | — | Codex 的稳定 `thread/goal/*` 和 `review/start`。临时侧聊支持评审，目标需要持久会话 |
@@ -64,13 +64,13 @@
 | 图片、@ 文件 | ✓ | ✓ | ◐ | pi 不接收 http 图片 |
 | 技能 | ✓ | ✓ | ✓ | pi：`get_commands` 的 skill 项，需要运行中的会话进程 |
 | 原生斜杠命令列表 | ✓ | ◐ | ✓ | Claude、pi 读运行中会话的命令并入本地命令表；Codex 只有本地命令表 |
-| 下一条提示词建议 | ✓ | ✗ | ◐ | Claude 用 SDK 的 [`promptSuggestions`](https://code.claude.com/docs/en/agent-sdk/typescript#sdkpromptsuggestionmessage)。Codex CLI 0.172.0 的 [`thread/prediction/request`](https://github.com/openai/codex/blob/main/codex-rs/app-server-protocol/src/protocol/common.rs) 仍是实验接口，暂未接入。pi 接收用户已启用扩展通过公开 RPC 发来的建议，[配置说明](../packages/server/src/pi/README.md#提示词建议)。已接入的建议可在桌面和手机填入空草稿。 |
+| 下一条提示词建议 | ✓ | ◐ | ◐ | Claude 用 SDK 的 [`promptSuggestions`](https://code.claude.com/docs/en/agent-sdk/typescript#sdkpromptsuggestionmessage)。Codex CLI 0.172.0 及以上使用官方公开实验接口 [`thread/sample`](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/app-server-protocol/src/protocol/v2/thread_sample.rs)，默认关闭，按目标开启并重启 Codex 后生效。pi 接收用户已启用扩展通过公开 RPC 发来的建议，[配置说明](../packages/server/src/pi/README.md#提示词建议)。 |
 | 子代理 | ✓ | ✓ | ✗ | Claude 内部工具归到子代理卡片；daemon 重启后历史不含这些活动 |
 | 后台任务 | ✓ | ✗ | ✗ | Claude：根据 SDK 事件显示父子关系、进度及逐个停止，运行期间保留会话进程；Codex 对应接口是实验性的 |
 | 手动压缩 | ✓ | ✓ | ✓ | pi 可填写压缩时保留的重点 |
 | 会话累计用量 | ◐ | ✓ | ✓ | pi 从 `get_session_stats` 展示输入、输出、缓存及估算费用。账户额度另计 |
 | 上下文占用 | ◐ | ✓ | ✓ | Claude 为估算；pi 在轮次结束后读 `get_session_stats` |
-| 额度 | ◐ | ✓ | — | 只用官方接口，见适配规范 §4 |
+| 账号额度 | ◐ | ✓ | — | Claude 支持 SDK 事件、CLI 状态栏与按需 `/usage`；Codex 用 app-server；pi 只提供会话用量。节流及旧版兼容见 [T44](tasks/T44-idle-quota.md) |
 
 表中结论来自代码与单测，没有逐项实机验证。
 

@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, ChevronRight, CircleAlert, Download, Monitor, Server, TriangleAlert } from 'lucide-react'
+import { Check, ChevronRight, CircleAlert, Download, Monitor, Server } from 'lucide-react'
 import type { AgentInstallResult, AgentInstallSource, ServerParams, WorkspaceMethods } from '@qn/protocol'
-import { agentAuthStatusLabel, piModelProvider, t, translateMessage, type AgentAuthStatus } from '@qn/codex-client'
+import { agentAuthStatusLabel, agentCapabilityGuidance, piModelProvider, t, translateMessage, type AgentAuthStatus } from '@qn/codex-client'
 import type {
   AgentPrefs,
   SettingsAgentKind,
   Target,
 } from '../../../../shared/backendApi'
-import { configuredAgentRuntime } from '../../../../shared/agentOpenConfig'
+import { configuredAgentOpen } from '../../../../shared/agentOpenConfig'
 import { AgentIcon } from '../../components/AgentIcon'
 import { RefreshIcon } from '../../components/LoadingIcon'
 import { Select } from '../../components/primitives'
@@ -121,7 +121,8 @@ function AgentRow({
 
   const restartAgent = async () => {
     const params: ServerParams<'agent.restart'> = {
-      agent: info.id, ...configuredAgentRuntime(info.id, { path: pathDraft, configDir: configDraft }),
+      ...configuredAgentOpen(info.id, { path: pathDraft, configDir: configDraft, promptSuggestions: prefs.promptSuggestions }),
+      agent: info.id,
     }
     setRestart({ busy: true })
     try {
@@ -195,21 +196,33 @@ function AgentRow({
         </div>
 
         {info.id === 'pi' && (
-          <>
-            <div>
-              <FieldLabel>{t('pi 提供方 ID')}</FieldLabel>
-              <DeferredInput ariaLabel={t('pi 提供方 ID')} value={piProvider} placeholder={defaultPiProvider ?? 'openai'} onCommit={setPiProvider} />
-            </div>
-            <p className="flex items-baseline gap-1.5 text-ui-sm text-qn-muted">
-              <TriangleAlert size={13} className="shrink-0 self-center text-qn-warn" aria-hidden />
-              {t('pi 不经审批直接执行工具。')}
-            </p>
-          </>
+          <div>
+            <FieldLabel>{t('pi 提供方 ID')}</FieldLabel>
+            <DeferredInput ariaLabel={t('pi 提供方 ID')} value={piProvider} placeholder={defaultPiProvider ?? 'openai'} onCommit={setPiProvider} />
+          </div>
         )}
         {info.configEnv && (
           <p className="text-ui-sm leading-5 text-qn-muted">
             {t('只保存 {name} 路径字符串，不读取其中内容，也不提供自动切换 / 轮换。', { name: info.configEnv })}
           </p>
+        )}
+        <dl aria-label={t('{agent} 能力', { agent: info.label })} className="space-y-3 rounded-lg bg-qn-card p-3 text-ui-sm leading-5">
+          {agentCapabilityGuidance(info.id).map(({ label, detail, command, link }) => (
+            <div key={label}>
+              <dt className="font-medium text-qn-text">{label}</dt>
+              <dd className="space-y-1 text-qn-muted">
+                <p>{detail}</p>
+                {command && <code className="block wrap-anywhere text-qn-text">{command}</code>}
+                {link && <a className="cursor-default text-qn-text underline" href={link.href} target="_blank" rel="noreferrer">{link.label}</a>}
+              </dd>
+            </div>
+          ))}
+        </dl>
+        {info.id === 'codex' && (
+          <Checkbox checked={prefs.promptSuggestions === true} disabled={!restartAllowed || !settingsLoaded}
+            onChange={(value) => onPatch({ promptSuggestions: value })}>
+            {t('启用 Codex 提示词建议（实验性）')}
+          </Checkbox>
         )}
         <div className="flex flex-wrap items-center gap-2">
           <button

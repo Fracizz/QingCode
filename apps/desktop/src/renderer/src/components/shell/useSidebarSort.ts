@@ -15,6 +15,37 @@ function edgeScroll(list: DOMRect, x: number, y: number) {
   return 0
 }
 
+function compactProjectRows(list: HTMLElement, source: HTMLElement, scroller: HTMLElement) {
+  const { paddingTop, minHeight } = list.style
+  const { overflowAnchor } = scroller.style
+  const top = source.getBoundingClientRect().top
+  const height = list.getBoundingClientRect().height
+  // 显式补偿收起对话造成的位移，避免浏览器的滚动锚定再补偿一次。
+  scroller.style.overflowAnchor = 'none'
+  list.dataset.sortCompact = 'true'
+  const compactTop = source.getBoundingClientRect().top
+  const scrollTop = scroller.scrollTop + compactTop - top
+  if (scrollTop < 0) {
+    // 已到顶部时保留必要的空间，让项目标题和排序落点一起留在鼠标附近。
+    const padding = parseFloat(getComputedStyle(list).paddingTop) || 0
+    list.style.paddingTop = `${padding - scrollTop}px`
+  } else if (scrollTop > scroller.scrollHeight - scroller.clientHeight) {
+    // 收起后内容可能短于视口，临时保留原列表高度供滚动定位。
+    list.style.minHeight = `${height}px`
+  }
+  scroller.scrollTop = Math.max(0, scrollTop)
+
+  return () => {
+    const compactTop = source.getBoundingClientRect().top
+    delete list.dataset.sortCompact
+    list.style.paddingTop = paddingTop
+    list.style.minHeight = minHeight
+    const expandedTop = source.getBoundingClientRect().top
+    scroller.scrollTop += expandedTop - compactTop
+    scroller.style.overflowAnchor = overflowAnchor
+  }
+}
+
 function trackSort(
   event: React.PointerEvent<HTMLElement>, source: HTMLElement, list: HTMLElement, scroller: HTMLElement,
   rows: readonly Row[], index: number, { onStart, onEnd, move }: { onStart: () => void; onEnd: () => void; move: Move },
@@ -28,13 +59,12 @@ function trackSort(
   let items: HTMLElement[] = []
   let slots: [number, number][] = []
   let target = index
-  // 收起后滚动无法完全补偿时，被拖项目需额外位移才能留在鼠标下。
-  let bias = 0
+  let expandProjectRows: (() => void) | undefined
   const group = rows[index]!.group
   const compact = list.classList.contains('qn-project-tree')
 
   function update() {
-    const offset = y - startY + bias + scroller.scrollTop - startScroll
+    const offset = y - startY + scroller.scrollTop - startScroll
     const candidate = dropIndex(slots, index, offset)
     target = candidate
     while (rows[target]!.group !== group) target += candidate > index ? -1 : 1
@@ -61,18 +91,12 @@ function trackSort(
     y = e.clientY
     if (!items.length) {
       if (Math.abs(y - startY) < 4) return
-      items = Array.from(list.querySelectorAll<HTMLElement>(':scope > [data-sort-row]'))
-      if (items[index] !== source) return stop()
+      const children = Array.from(list.querySelectorAll<HTMLElement>(':scope > [data-sort-row]'))
+      if (children[index] !== source) return stop()
+      items = children
       button.setPointerCapture?.(pointerId)
       onStart()
-      if (compact) {
-        // 收起项目内容后列表紧凑排列，不留空白；先滚动补偿上方收起的高度，
-        // 滚到边界补不足的部分再由拖动偏移补上，让被按住的项目标题留在鼠标下。
-        const top = source.getBoundingClientRect().top
-        list.dataset.sortCompact = 'true'
-        scroller.scrollTop += source.getBoundingClientRect().top - top
-        bias = top - source.getBoundingClientRect().top
-      }
+      if (compact) expandProjectRows = compactProjectRows(list, source, scroller)
       startScroll = scroller.scrollTop
       slots = items.map((item) => {
         const rect = item.getBoundingClientRect()
@@ -97,12 +121,7 @@ function trackSort(
     delete list.dataset.sorting
     delete source.dataset.dragging
     for (const item of items) item.style.transform = ''
-    if (compact && items.length) {
-      // 展开收起的内容时同样做滚动补偿，取消拖动后项目标题停在原处。
-      const top = source.getBoundingClientRect().top
-      delete list.dataset.sortCompact
-      scroller.scrollTop += source.getBoundingClientRect().top - top
-    }
+    expandProjectRows?.()
     onEnd()
   }
   function cancel(e: PointerEvent) { if (e.pointerId === pointerId) stop() }

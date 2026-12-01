@@ -71,36 +71,13 @@
   opacity: 0.5;
 }
 
-/* 斜杠菜单：命令与技能同一列表，行首图标区分种类；行间不画分隔线，当前项用底色标出。 */
+/* 斜杠菜单保留触控行高，右侧胶囊区分内置命令和技能。 */
 .qn-slash-row {
   gap: 12px;
   min-height: 52px;
   padding-block: 6px;
   font-size: 14px;
   text-align: left;
-}
-
-.qn-slash-icon {
-  display: grid;
-  width: 32px;
-  height: 32px;
-  flex-shrink: 0;
-  place-items: center;
-  border-radius: var(--radius-md);
-  background: var(--color-qn-raised);
-  color: var(--color-qn-muted);
-}
-
-/* 命令图标直接用正文字体的「/」字形：与输入框里敲出的斜杠角度完全一致（矢量图标是 45°，比字形平）。 */
-.qn-slash-glyph {
-  font-size: 17px;
-  font-weight: 600;
-  line-height: 1;
-}
-
-.qn-slash-icon[data-kind="skill"] {
-  background: var(--qn-accent-surface);
-  color: var(--color-qn-accent);
 }
 
 :where(:root:not([data-qn-pointer-focus])) .qn-composer:has(.qn-textarea:focus-visible) {
@@ -165,7 +142,7 @@
   pointer-events: auto;
 }
 
-.qn-composer-mirror [role="button"]:focus-visible {
+:where(:root:not([data-qn-pointer-focus])) .qn-composer-mirror [role="button"]:focus-visible {
   outline: 2px solid var(--color-qn-outline-hover);
 }
 

@@ -1,3 +1,5 @@
+/// <reference types="vite/client" />
+
 import type { FileDownloadProgress } from '../../shared/backendApi'
 import type { AppUpdate, UpdateProgress, UpdateSource } from '../../../../../packages/protocol/src/appUpdates'
 

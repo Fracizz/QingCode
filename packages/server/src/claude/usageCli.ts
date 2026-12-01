@@ -3,8 +3,6 @@ import os from 'node:os'
 import type { AccountInfo, Options, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import { asRecord, finite } from '../agentV2'
 
-/** 与 Codex 账号总用量一致：同一配置目录 60 秒内最多读取一次。 */
-export const CLAUDE_USAGE_MIN_INTERVAL_MS = 60_000
 const USAGE_TIMEOUT_MS = 20_000
 const USAGE_COMMAND = 'usage'
 
@@ -62,14 +60,12 @@ export function isSubscription(account: AccountInfo | undefined): boolean {
 
 /**
  * 用官方 Agent SDK 运行 CLI 本地命令 `/usage` 读取订阅额度，不调用模型、不消耗额度。
- * 子进程不继承 ANTHROPIC_API_KEY，让 CLI 使用它自己的 claude.ai 登录；
- * 先确认命令存在且是订阅登录，再发送命令，否则直接关闭，避免把命令当作提示词发给模型。
+ * 认证优先级由 CLI 按现有环境决定。先确认 CLI 支持命令且使用订阅登录，再发送命令。
  */
 export async function readClaudeUsage(
   query: UsageQueryFactory,
   options: { executable: string; env: Record<string, string> },
 ): Promise<ClaudeUsageWindows | null> {
-  const { ANTHROPIC_API_KEY: _apiKey, ...env } = options.env
   const sessionId = randomUUID()
   // 输入在检查通过前保持为空；检查未通过时以 null 结束输入流。
   let send: (message: SDKUserMessage | null) => void = () => {}
@@ -85,7 +81,7 @@ export async function readClaudeUsage(
     options: {
       cwd: os.tmpdir(),
       pathToClaudeCodeExecutable: options.executable,
-      env,
+      env: options.env,
       sessionId,
       persistSession: false,
       maxTurns: 1,
@@ -99,8 +95,8 @@ export async function readClaudeUsage(
   const timer = setTimeout(() => run.close(), USAGE_TIMEOUT_MS)
   timer.unref()
   try {
-    const [commands, account] = await Promise.all([run.supportedCommands?.(), run.accountInfo?.()])
-    if (!commands || !hasUsageCommand(commands) || !isSubscription(account)) return null
+    const commands = await run.supportedCommands?.()
+    if (!commands || !hasUsageCommand(commands) || !isSubscription(await run.accountInfo?.())) return null
     send({
       type: 'user',
       message: { role: 'user', content: `/${USAGE_COMMAND}` },

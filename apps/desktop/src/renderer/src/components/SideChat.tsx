@@ -339,7 +339,7 @@ export function SideChat({ visible = true }: { visible?: boolean }) {
           onChange={editing ? queueEdit.change : setDraft}
           agent={agent}
           shortcuts={editing ? undefined : { entries: shortcuts, sendBlocked: offline, queued }}
-          attach={editing ? undefined : attach}
+          attach={editing ? queueEdit.attach : attach}
           slash={editing ? undefined : {
             items: slashItems, loading: skillList?.loading, skills, knownSkills,
             onSkillsChange: setSkills, onCommand: runCommand, onOpen: refreshCommands,

@@ -140,7 +140,7 @@ it('压缩快捷标签只显示名称，预览和填入仍使用命令原文', a
   }
 })
 
-it.each(['claude', 'pi'] as const)('%s 空草稿用 Tab 填入提示词建议，发送仍走原来的操作', async (agent) => {
+it.each(['codex', 'claude', 'pi'] as const)('%s 空草稿用 Tab 填入提示词建议，发送仍走原来的操作', async (agent) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)

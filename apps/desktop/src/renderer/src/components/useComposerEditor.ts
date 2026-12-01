@@ -22,7 +22,7 @@ export type AttachmentProps = {
   attachments: Attachment[]
   imageSupport: ImageSupport
   /** 返回通过校验的附件名，按添加顺序插入输入框。 */
-  onAddFiles: (files: File[]) => string[]
+  onAddFiles?: (files: File[]) => string[]
   onRemoveAttachment: (id: string) => void
   clipboard?: {
     getAttachments: () => DraftClipboardAttachment[]
@@ -471,7 +471,7 @@ export function useComposerEditor({
   }
 
   const addFilesAtCaret = (files: File[], pastedText = '') => {
-    const names = attach?.onAddFiles(files) ?? []
+    const names = attach?.onAddFiles?.(files) ?? []
     const area = areaRef.current
     if (!area || (!pastedText && names.length === 0)) return
     const next = insertImagePlaceholders(value, names, { start: area.selectionStart, end: area.selectionEnd }, pastedText)
@@ -490,7 +490,7 @@ export function useComposerEditor({
   }
 
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
-    if (!attach) return
+    if (!attach?.onAddFiles) return
     const draft = attach.clipboard && readDraftClipboard(event.clipboardData)
     if (attach.clipboard && draft) {
       event.preventDefault()
@@ -510,7 +510,7 @@ export function useComposerEditor({
   }
 
   const onDrop = (event: DragEvent<HTMLTextAreaElement>) => {
-    if (!attach || disabled || event.dataTransfer.files.length === 0) return
+    if (!attach?.onAddFiles || disabled || event.dataTransfer.files.length === 0) return
     // 拖进正文时沿用粘贴的选区，外层只收起拖放提示。
     event.preventDefault()
     addFilesAtCaret([...event.dataTransfer.files])

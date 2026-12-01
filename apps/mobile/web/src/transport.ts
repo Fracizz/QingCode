@@ -140,6 +140,11 @@ export class MobileCodexTransport implements CodexTransport {
     return this.replayReady
   }
 
+  interruptReplay(opened: boolean): void {
+    // 首次接入也可能正在等回放结束，断线后必须释放旧的等待者。
+    if (opened || this.replayReady) void this.beginReplay(true)
+  }
+
   completeReplay(lastSeq?: number): void {
     const saved = this.deferredLive
     this.deferredLive = null

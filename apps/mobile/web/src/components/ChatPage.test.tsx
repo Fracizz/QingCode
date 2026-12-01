@@ -125,6 +125,45 @@ it.each(['codex', 'claude'] as const)('手机版对话菜单按需读取 %s 当�
   }
 })
 
+it('手机版在对话菜单查看当前 Agent 的能力说明，切换 Agent 时关闭说明', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const restoreDialogs = stubDialogs()
+  const initial = useApp.getState()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const openGuidance = async () => {
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="对话操作"]')!.click())
+    const action = [...host.querySelectorAll<HTMLButtonElement>('dialog button')].find((button) => button.textContent === 'Agent 能力')!
+    await act(() => action.click())
+    return host.querySelector('dialog')!
+  }
+  try {
+    await act(() => {
+      useApp.setState({ selectedAgent: 'pi', selectedTargetId: 'local', selectedThreadId: 'pi-chat', selectedProjectId: null })
+      root.render(<ChatPage />)
+    })
+    const pi = await openGuidance()
+    expect(pi.textContent).toContain('pi 能力')
+    expect(pi.querySelector('code')?.textContent).toBe('pi install npm:@kliebhan/pi-prompt-autocomplete')
+    expect(pi.textContent).toContain('--prompt-autocomplete-next-prompt')
+    expect(pi.querySelector('a[href$="/permission-gate.ts"]')?.textContent).toBe('pi 官方命令确认示例')
+
+    await act(() => useApp.setState({ selectedAgent: 'codex', selectedThreadId: 'codex-chat' }))
+    expect(host.querySelector('dialog')).toBeNull()
+    const codex = await openGuidance()
+    expect(codex.textContent).toContain('Codex 能力')
+    expect(codex.textContent).toContain('需要 Codex CLI 0.172.0 或更新版本')
+    expect(codex.querySelector('code')).toBeNull()
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useApp.setState(initial, true)
+    restoreDialogs()
+    vi.unstubAllGlobals()
+  }
+})
+
 it('Claude 从 /plan 进入计划模式并恢复权限，弹层只显示三档', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
@@ -343,7 +382,7 @@ it('输入斜杠后可触摸执行命令，命令文本不会作为消息发送'
   }
 })
 
-it.each(['claude', 'pi'] as const)('首次打开已完成的 %s 对话可点按历史建议填入草稿', async (agent) => {
+it.each(['codex', 'claude', 'pi'] as const)('首次打开已完成的 %s 对话可点按历史建议填入草稿', async (agent) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const initial = useApp.getState()
@@ -662,6 +701,9 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
     })
     const progress = () => host.querySelector('.qn-thinking[role="status"]')?.textContent
     expect(progress()).toContain('Codex 正在思考…')
+    const progressIcon = host.querySelector('.qn-thinking[role="status"] .qn-thinking-indicator')
+    expect(progressIcon?.querySelectorAll('path.qn-thinking-star')).toHaveLength(1)
+    expect(progressIcon?.querySelectorAll('circle.qn-thinking-spark')).toHaveLength(2)
     expect(continueButton()).toBeNull()
     await act(() => setTurn({ ...thread, activity: 'input' }))
     expect(progress()).toContain('等待输入…')

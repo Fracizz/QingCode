@@ -1,5 +1,4 @@
 import { t } from '@qn/codex-client'
-import { Blocks } from 'lucide-react'
 import { Suggestions } from '../features/composer/Suggestions'
 import type { SlashItem } from '../lib/attachments'
 import { cn } from '../lib/cn'
@@ -26,49 +25,41 @@ export function SlashMenu({
           {loading ? t('正在加载技能…') : t('没有匹配的命令或技能')}
         </EmptyState>
       )}
-      {items.map((item, index) => (
-        <ListOption
-          key={item.id}
-          data-index={index}
-          selected={index === active}
-          className="group gap-2.5 py-1.5"
-          onMouseEnter={() => onHover(index)}
-          // 阻止输入框失焦，避免菜单在选择前关闭。
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={() => onChoose(item)}
-        >
-          <span
-            aria-hidden
-            className={cn(
-              'flex size-7 shrink-0 items-center justify-center rounded-md',
-              item.kind === 'skill' ? 'bg-qn-brand/10 text-qn-brand' : 'bg-qn-fg/[0.06] text-qn-muted',
-            )}
+      {items.map((item, index) => {
+        const description = item.reason ?? (item.description || item.scope)
+        return (
+          <ListOption
+            key={item.id}
+            data-index={index}
+            selected={index === active}
+            className="group py-1.5"
+            onMouseEnter={() => onHover(index)}
+            // 阻止输入框失焦，避免菜单在选择前关闭。
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => onChoose(item)}
           >
-            {item.kind === 'skill'
-              ? <Blocks size={16} />
-              : <span className="text-[13px] font-semibold leading-none">/</span>}
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className={cn(
-              'block wrap-anywhere text-ui leading-5 text-qn-text',
-              item.kind === 'skill' && 'font-mono font-semibold',
-            )}>
-              /{item.name}
-              {item.argumentHint && <span className="ml-1.5 text-ui-sm text-qn-muted">{item.argumentHint}</span>}
+            <span className="min-w-0 flex-1">
+              <span className={cn(
+                'block wrap-anywhere text-ui leading-5 text-qn-text',
+                item.kind === 'skill' && 'font-mono font-semibold',
+              )}>
+                /{item.name}
+                {item.argumentHint && <span className="ml-1.5 text-ui-sm text-qn-muted">{item.argumentHint}</span>}
+              </span>
+              {description && (
+                <span className="block truncate text-ui-sm leading-4 text-qn-muted group-aria-selected:text-qn-text/85">
+                  {description}
+                </span>
+              )}
             </span>
-            {item.description && (
-              <span className="block truncate text-ui-sm leading-4 text-qn-muted group-aria-selected:text-qn-text/85">
-                {item.reason ?? item.description}
+            {item.kind !== 'native' && (
+              <span className="shrink-0 rounded-full bg-qn-text/10 px-2 text-ui-xs leading-5 whitespace-nowrap text-qn-text/85">
+                {item.kind === 'skill' ? t('技能') : t('内置命令')}
               </span>
             )}
-          </span>
-          {item.scope && (
-            <span className="max-w-1/4 shrink-0 truncate rounded-md bg-qn-fg/[0.06] px-1.5 py-0.5 text-ui-xs text-qn-muted group-hover:text-qn-text group-aria-selected:text-qn-text">
-              {item.scope}
-            </span>
-          )}
-        </ListOption>
-      ))}
+          </ListOption>
+        )
+      })}
     </Suggestions>
   )
 }

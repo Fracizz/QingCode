@@ -510,10 +510,10 @@ export function createCodexSending({ get, set }: CodexStore, {
       }
     },
 
-    editPendingSend: (chat, id, draft, availableSkills) => {
+    editPendingSend: (chat, id, draft, availableSkills, removedImages) => {
       const item = get().pendingSends[pendingSendKey(chat)]?.find((entry) => entry.id === id)
       if (!item || item.compact || item.sending || !holdingPending.has(id)) return false
-      const edited = editQueuedMessage(item.text, draft, item.input, availableSkills)
+      const edited = editQueuedMessage(item.text, draft, item.input, availableSkills, removedImages)
       const input = replacePendingText(edited.input, item.text, edited.text)
       if (!input || turnInputSizeProblem(adaptTurnInput(chat.agent, input))) return false
       updatePending(chat, (list) => list.map((entry) => entry.id === id ? { ...entry, text: edited.text, input } : entry))

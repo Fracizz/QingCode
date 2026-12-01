@@ -412,7 +412,7 @@ export function Composer({
             </div>
             <div className="ml-auto flex shrink-0 items-center gap-1">
               {trailing}
-              {attach && (
+              {attach?.onAddFiles && (
                 <>
                   <Tip align="end" label={imageSupport.allowed ? t('添加图片或文件（也可粘贴、拖入）') : t('{reason}，只能添加文件', { reason: translateMessage(imageSupport.reason ?? '') })}>
                     <IconButton label={t('添加附件')} tooltip={false} disabled={disabled} onClick={() => fileRef.current?.click()}>

@@ -15,6 +15,8 @@ import {
   QUOTA_ACTIVITY_EVENT,
   QuotaRefreshPolicy,
   readQuotaActivity,
+  requestClaudeRateLimits,
+  type ClaudeQuotaRefreshReason,
   type QuotaReading,
   type QuotaRefreshReason,
 } from '@qn/codex-client'
@@ -41,7 +43,7 @@ type RateLimitsState = {
   activeTargetId: string | null
   init: () => () => void
   setActiveTarget: (targetId: string | null) => void
-  refresh: (targetId: string, agent?: AgentKind, reason?: QuotaRefreshReason) => Promise<void>
+  refresh: (targetId: string, agent?: AgentKind, reason?: ClaudeQuotaRefreshReason) => Promise<void>
   refreshAccountUsage: (targetId: string, reason?: QuotaRefreshReason) => Promise<void>
   confirmExpiredQuota: (targetId: string, agent: AgentKind) => Promise<void> | undefined
   /** 兑换一张 Codex 重置卡，只能在用户确认后调用；creditId 为 null 时由 Codex 选卡。 */
@@ -72,6 +74,14 @@ export function quotaReadingKey(targetId: string, agent: AgentKind, configDir: s
   return JSON.stringify([targetId, agent, configDir?.trim() || null])
 }
 
+function currentQuotaReadingKey(targetId: string, agent: AgentKind): string {
+  const session = useCodex.getState().sessions[sessionKey(targetId, agent)]
+  const configDir = session?.openedConfig
+    ? session.openedConfig.directory
+    : agentPrefs(useSettings.getState().settings, targetId, agent).configDir
+  return quotaReadingKey(targetId, agent, configDir)
+}
+
 function readQuotaCache(): Record<string, QuotaReading> {
   try {
     return parseQuotaReadings(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null'))
@@ -89,7 +99,7 @@ function saveQuotaCache(readings: Record<string, QuotaReading>): void {
 }
 
 export const useRateLimits = create<RateLimitsState>((set, get) => {
-  const inFlight = new Map<string, Promise<void>>()
+  const inFlight = new Map<string, { task: Promise<void>; reason: ClaudeQuotaRefreshReason }>()
   const usageRequests = new Map<string, { startedAt: number; task?: Promise<void> }>()
   const refreshPolicy = new QuotaRefreshPolicy()
   const redeemResetCredit = createResetCreditRedeemer(() => globalThis.crypto.randomUUID())
@@ -102,9 +112,7 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
     const key = sessionKey(targetId, agent)
     const { snapshot, updatedAt } = changes
     const reading = hasQuotaReading(snapshot) ? { snapshot, updatedAt: updatedAt ?? Date.now() } : null
-    const configDir = agentPrefs(useSettings.getState().settings, targetId, agent).configDir
-    const session = useCodex.getState().sessions[key]
-    const cacheKey = quotaReadingKey(targetId, agent, session?.openedConfig ? session.openedConfig.directory : configDir)
+    const cacheKey = currentQuotaReadingKey(targetId, agent)
     set((state) => {
       const prev =
         state.byAgent[key] ??
@@ -124,25 +132,39 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
   }
 
   const refresh = async (
-    targetId: string, agent: AgentKind = DEFAULT_AGENT, reason: QuotaRefreshReason = 'automatic',
+    targetId: string, agent: AgentKind = DEFAULT_AGENT, reason: ClaudeQuotaRefreshReason = 'automatic',
   ): Promise<void> => {
     const key = sessionKey(targetId, agent)
-    const busy = inFlight.get(key)
-    if (busy) return busy
     const session = useCodex.getState().sessions[key]
-    if (!session?.opened || !refreshPolicy.begin(key, agent, reason, isVisible())) return
+    if (!session?.opened) return
+    const busy = inFlight.get(key)
+    if (busy) {
+      const needsProbe = reason === 'manual' && busy.reason !== 'manual' || reason === 'detail' && busy.reason === 'automatic'
+      if (agent !== 'claude' || !needsProbe) return busy.task
+      // 缓存读取在途时，打开详情或手动刷新仍要按各自的规则执行。
+      await busy.task
+      if (useCodex.getState().sessions[key]?.rpc !== session.rpc) return
+      return refresh(targetId, agent, reason)
+    }
+    if (!refreshPolicy.begin(key, agent, reason, isVisible())) return
 
     const previous = get().byAgent[key]?.snapshot ?? null
     const isCurrent = () => {
       const current = useCodex.getState().sessions[key]
-      return inFlight.get(key) === task && current?.opened && current.rpc === session.rpc
+      return inFlight.get(key)?.task === task && current?.opened && current.rpc === session.rpc
     }
     patch(targetId, agent, { loading: true })
     const task: Promise<void> = Promise.resolve().then(async () => {
       try {
         if (agent === 'claude') {
-          const snapshot = pickClaudeSnapshot(await session.rpc.request('account/rateLimits/read', {}))
+          const reading = hasQuotaReading(previous) ? previous : get().quotaReadings[currentQuotaReadingKey(targetId, agent)]?.snapshot
+          const result = await requestClaudeRateLimits(session.rpc, reason, reading)
           if (!isCurrent()) return
+          if (result === undefined) {
+            patch(targetId, agent, { loading: false })
+            return
+          }
+          const snapshot = pickClaudeSnapshot(result)
           if (!snapshot) throw new Error(t('读取额度失败'))
           // 推送可能先于读取返回。已经收到了更新时，保留推送的快照。
           const changes = (get().byAgent[key]?.snapshot ?? null) === previous
@@ -177,10 +199,10 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
           patch(targetId, agent, { loading: false, error: friendlyError(err, t('读取额度失败')) })
         }
       } finally {
-        if (inFlight.get(key) === task) inFlight.delete(key)
+        if (inFlight.get(key)?.task === task) inFlight.delete(key)
       }
     })
-    inFlight.set(key, task)
+    inFlight.set(key, { task, reason })
     return task
   }
 
@@ -231,7 +253,7 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
     const resetNotice = await redeemResetCredit(session.rpc, targetId, creditId)
     patch(targetId, 'codex', { resetNotice })
     // 兑换前发起的读取结果已过时，等它结束后再读一次；读完才恢复按钮。
-    await inFlight.get(key)
+    await inFlight.get(key)?.task
     await refresh(targetId, 'codex', 'manual')
     patch(targetId, 'codex', { resetting: false })
   }

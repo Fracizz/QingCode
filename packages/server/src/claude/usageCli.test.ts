@@ -40,9 +40,10 @@ describe('Claude CLI /usage 额度', () => {
   function fakeQuery(account: object, commands: object[], messages: unknown[]) {
     const sent: unknown[] = []
     const close = vi.fn()
+    const accountInfo = vi.fn(async () => account)
     const factory = vi.fn((params: { prompt: AsyncIterable<unknown>; options: Record<string, unknown> }): UsageQuery => ({
       close,
-      accountInfo: async () => account,
+      accountInfo,
       supportedCommands: async () => commands,
       async *[Symbol.asyncIterator]() {
         for await (const message of params.prompt) {
@@ -51,12 +52,12 @@ describe('Claude CLI /usage 额度', () => {
         }
       },
     }))
-    return { factory, sent, close }
+    return { factory, sent, close, accountInfo }
   }
 
-  it('去掉 API key 后发送 /usage 并解析结果', async () => {
+  it('订阅会话发送 /usage 并解析结果', async () => {
     const { factory, sent, close } = fakeQuery({ subscriptionType: 'max', apiKeySource: 'none' }, [{ name: 'usage' }], [assistant, result])
-    const windows = await readClaudeUsage(factory, { executable: 'claude', env: { ANTHROPIC_API_KEY: 'k', PATH: '/bin' } })
+    const windows = await readClaudeUsage(factory, { executable: 'claude', env: { PATH: '/bin' } })
     expect(windows?.primary?.usedPercent).toBe(27)
     const options = factory.mock.calls[0]![0].options
     expect(options.env).toEqual({ PATH: '/bin' })
@@ -65,15 +66,22 @@ describe('Claude CLI /usage 额度', () => {
     expect(close).toHaveBeenCalled()
   })
 
-  it('不是订阅登录或没有 /usage 命令时不发送任何输入', async () => {
-    for (const [account, commands] of [
-      [{ apiKeySource: 'ANTHROPIC_API_KEY' }, [{ name: 'usage' }]],
-      [{ subscriptionType: 'max' }, [{ name: 'compact' }]],
-    ] as const) {
-      const { factory, sent, close } = fakeQuery(account, [...commands], [assistant, result])
-      expect(await readClaudeUsage(factory, { executable: 'claude', env: {} })).toBeNull()
-      expect(sent).toEqual([])
-      expect(close).toHaveBeenCalled()
-    }
+  it('CLI 选择 API key 时保留其认证环境且不发送 /usage', async () => {
+    const { factory, sent, close } = fakeQuery(
+      { subscriptionType: 'max', apiKeySource: 'ANTHROPIC_API_KEY' }, [{ name: 'usage' }], [assistant, result],
+    )
+    const env = { ANTHROPIC_API_KEY: 'test-key', PATH: '/bin' }
+    expect(await readClaudeUsage(factory, { executable: 'claude', env })).toBeNull()
+    expect(factory.mock.calls[0]?.[0].options.env).toEqual(env)
+    expect(sent).toEqual([])
+    expect(close).toHaveBeenCalled()
+  })
+
+  it('旧 CLI 没有 /usage 命令时不检查账号或发送输入', async () => {
+    const { factory, sent, close, accountInfo } = fakeQuery({ subscriptionType: 'max' }, [{ name: 'compact' }], [assistant, result])
+    expect(await readClaudeUsage(factory, { executable: 'claude', env: {} })).toBeNull()
+    expect(accountInfo).not.toHaveBeenCalled()
+    expect(sent).toEqual([])
+    expect(close).toHaveBeenCalled()
   })
 })

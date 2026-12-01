@@ -1,5 +1,18 @@
 // 键为中文原文，值为英文。
 export default {
+  'Agent 能力': 'Agent capabilities',
+  '{agent} 能力': '{agent} capabilities',
+  '下一条提示词建议': 'Suggested next prompt',
+  '每轮结束后，可将收到的建议填入空输入框。': 'After a turn completes, you can insert any suggestion received into an empty composer.',
+  '在运行 pi 的目标机安装扩展，再到电脑端「设置 → Agent → pi」，将可执行文件路径设为带 {flag} 参数的启动脚本。生成建议会额外调用模型。': 'Install the extension on the host running pi. In desktop Settings → Agent → pi, set the executable path to a launcher script that passes {flag}. Suggestions make an additional model request.',
+  '提示词建议扩展说明': 'Prompt suggestion extension guide',
+  '需要 Codex CLI 0.172.0 或更新版本。在电脑端为目标启用建议并重启 Codex 后生效。每次生成会额外调用模型。': 'Requires Codex CLI 0.172.0 or later. Enable suggestions for the host in desktop settings and restart Codex to apply. Each suggestion makes an additional model request.',
+  '启用 Codex 提示词建议（实验性）': 'Enable Codex prompt suggestions (experimental)',
+  '查看 Codex 官方协议': 'View the official Codex protocol',
+  '工具审批': 'Tool approvals',
+  '选择需要请求批准的访问模式后，可在对话中处理 Agent 发出的审批。': 'Choose an access mode that asks for approval to handle the agent’s approval requests in chat.',
+  'pi 默认直接执行工具。可在目标机把 {file} 放入 pi 扩展目录 {directory}，然后重启 pi。该示例只对命中规则的 Bash 命令弹出确认。': 'By default, pi runs tools directly. On the host, place {file} in the pi extensions directory {directory} and restart pi. The example prompts for confirmation only when a Bash command matches its rules.',
+  'pi 官方命令确认示例': 'Official pi command confirmation example',
   '设置或管理对话目标': 'Set or manage the session goal',
   '运行 Codex 代码评审': 'Run a Codex code review',
   '对话目标': 'Session goal',
@@ -86,6 +99,8 @@ export default {
   '对话条目分页未前进，请重试': 'Session item paging stalled. Try again',
 
   // 对话与审批
+  '内置命令': 'Built-in command',
+  '技能': 'Skill',
   '正在压缩对话…': 'Compacting session…',
   '排队压缩': 'Queue compaction',
   '压缩已在排队': 'Compaction is already queued',
@@ -278,6 +293,8 @@ export default {
   '来源为 Claude CLI /usage 订阅额度': 'Source: Claude CLI /usage subscription quota',
   '上报时间 {time}': 'Reported {time}',
   '上次读取：{time}': 'Last read: {time}',
+  '引用原文': 'Quoted text',
+  '评论': 'Comment',
   // Agent 提问卡片（桌面与手机共用）
   'Agent 需要你的回答': 'The agent needs your answer',
   'MCP 服务请求': 'MCP server request',

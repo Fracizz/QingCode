@@ -1,18 +1,24 @@
 import {
-  AGENT_CAPABILITIES, COMPACT_COMMAND, accessForBranch, displayAsyncQuestionReply, formatQueuedMessageText, isSlashInput, parseAsyncQuestionReply, resolveAccessMode, sessionAccessOptions,
-  type QueuedMessageSkill, type SessionAccessSelection, t, translateMessage,
+  AGENT_CAPABILITIES, COMPACT_COMMAND, accessForBranch, displayAsyncQuestionReply, formatQueuedMessageText, isSlashInput, parseAsyncQuestionReply,
+  queuedMessageDraft, resolveAccessMode, retainDraftAttachments, sessionAccessOptions,
+  type QueuedMessageImage, type QueuedMessageSkill, type SessionAccessSelection, t, translateMessage,
 } from '@qn/codex-client'
 import { CornerDownRight, GitBranch, ListOrdered, ListStart, MessageSquarePlus, MoreHorizontal, Pencil, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { queuedInput, UNCONFIRMED_QUEUED_SEND } from '../queuedSends'
+import type { DraftImage } from '../composerLogic'
+import { queuedInput, UNCONFIRMED_QUEUED_SEND, type QueuedSend } from '../queuedSends'
 import { chatPathUntrusted, selectedAccessPreference, selectedQueuedSends, useApp, type QueuedThreadMode } from '../store'
 import { MODE_ICONS } from './AccessModePicker'
+import { Composer } from './Composer'
 import { Badge, Button, Dialog, Note, SheetAction } from './ui'
 
 const newChatActions = [
   { mode: 'start', label: t('新对话开始'), Icon: MessageSquarePlus },
   { mode: 'continue', label: t('新对话继续'), Icon: GitBranch },
 ] as const
+
+type EditImage = QueuedMessageImage & DraftImage
+const noop = () => {}
 
 export function QueuedMessages({ running, canSteer, skills }: { running: boolean; canSteer: boolean; skills?: readonly QueuedMessageSkill[] }) {
   const queue = useApp(selectedQueuedSends)
@@ -29,7 +35,7 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
   const sendInNewThread = useApp((state) => state.sendQueuedInNewThread)
   const agent = useApp((state) => state.selectedAgent)
   const canContinue = AGENT_CAPABILITIES[agent].fork
-  const [edit, setEdit] = useState<{ id: string; text: string; initial: string } | null>(null)
+  const [edit, setEdit] = useState<{ id: string; text: string; initial: string; images: EditImage[]; initialImages: EditImage[] } | null>(null)
   const [saving, setSaving] = useState(false)
   const [editError, setEditError] = useState(false)
   const [actionsFor, setActionsFor] = useState<string | null>(null)
@@ -83,11 +89,11 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
   }
 
   async function submitEdit() {
-    if (!edit || saving) return
+    if (!edit || !canSave) return
     setSaving(true)
     setEditError(false)
     try {
-      if (await saveEdit(edit.id, edit.text, skills)) closeEditor()
+      if (await saveEdit(edit.id, edit.text, skills, removedImages)) closeEditor()
       else setEditError(true)
     } finally {
       setSaving(false)
@@ -96,6 +102,9 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
 
   const first = queue[0]
   const edited = queue.find((item) => item.id === edit?.id)
+  const removedImages = edit?.initialImages.filter((image) => !edit.images.includes(image)).map(({ index }) => index) ?? []
+  const canSave = !!(edit && edited && !saving && (edit.text !== edit.initial || removedImages.length > 0) &&
+    (edit.text.trim() || edited.attachments.some((image, index) => image.type !== 'skill' && !removedImages.includes(index)) || edited.annotations.length))
   const movingMessage = queue.find((item) => item.id === destination?.id)
   const continuing = destination?.mode === 'continue'
   const destinationTitle = continuing ? t('新对话继续') : t('新对话开始')
@@ -113,13 +122,15 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
     ? t('技能或斜杠命令需在新一轮发送') : !canSteer ? t('当前无法引导') : null
   const showActionSteer = !!actionMessage && showSteer(actionMessage)
   const actionSteerBlock = actionMessage && showActionSteer ? steerBlock(actionMessage) : null
-  const startEdit = (id: string, text: string) => {
+  const startEdit = ({ id, text, attachments }: QueuedSend) => {
     if (unlock.current) return
     const release = beginEdit(id)
     if (!release) return
     unlock.current = release
     setEditError(false)
-    setEdit({ id, text, initial: text })
+    const draft = queuedMessageDraft(text, attachments)
+    const images = draft.images.map((image) => ({ ...image, mime: image.dataUrl.slice(5).split(/[;,]/, 1)[0]! }))
+    setEdit({ id, text: draft.text, initial: draft.text, images, initialImages: images })
   }
   return (
     <section className="qn-queue" aria-label={t('发送队列')}>
@@ -203,23 +214,24 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
             ))}
             <SheetAction icon={Pencil} onClick={() => {
               setActionsFor(null)
-              startEdit(actionMessage.id, formatQueuedMessageText(actionMessage.text, actionMessage.attachments, { trim: false }))
+              startEdit(actionMessage)
             }}>{t('重新编辑')}</SheetAction>
           </div>
         </Dialog>
       )}
       {edit && edited && (
         <Dialog title={t('重新编辑排队消息')} onClose={() => { if (!saving) closeEditor() }}>
-          <form onSubmit={(event) => { event.preventDefault(); void submitEdit() }}>
-            <textarea className="qn-input w-full resize-y" aria-label={t('排队消息正文')} rows={4} value={edit.text}
-              onChange={(event) => setEdit({ ...edit, text: event.target.value })} disabled={saving} />
-            {editError && <Note tone="error" message={t('无法保存修改，请检查消息大小或手机存储后重试。')} />}
-            <div className="mt-2 flex justify-end gap-2">
-              <Button type="button" disabled={saving} onClick={closeEditor}>{t('取消')}</Button>
-              <Button type="submit" variant="primary" disabled={saving || edit.text === edit.initial ||
-                !(edit.text.trim() || edited.attachments.some((item) => item.type !== 'skill') || edited.annotations.length)}>{t('保存')}</Button>
-            </div>
-          </form>
+          {editError && <Note tone="error" message={t('无法保存修改，请检查消息大小或手机存储后重试。')} />}
+          <Composer key={edit.id} draftKey={`queue-edit:${edit.id}`} agent={agent} text={edit.text} images={edit.images}
+            onChangeText={(text, suppliedImages) => setEdit((current) => current ? {
+              ...current, text, images: suppliedImages
+                ? current.images.filter((image) => suppliedImages.includes(image))
+                : retainDraftAttachments(current.text, text, current.images),
+            } : current)}
+            running={false} sending={saving} disabled={saving} canSteer={false} placeholder={t('排队消息正文')}
+            annotations={[]} onUpdateAnnotation={noop} onRemoveAnnotation={noop}
+            quoteDraft={null} onConfirmQuote={noop} onCancelQuote={noop}
+            queuedEdit={{ canSave, save: () => void submitEdit(), cancel: closeEditor }} />
         </Dialog>
       )}
       {destination && (

@@ -12,10 +12,12 @@ import {
   pickResetCredits,
   pickSnapshot,
   QuotaRefreshPolicy,
+  requestClaudeRateLimits,
   t,
   type AccountSummary,
   type AccountUsage,
   type ClaudeRateLimitSnapshot,
+  type ClaudeQuotaRefreshReason,
   type QuotaReading,
   type QuotaRefreshReason,
   type RateLimitSnapshot,
@@ -72,7 +74,7 @@ export function displayedQuota(state: AppState, targetId: string, agent: 'codex'
 
 export type QuotaActions = {
   refreshRateLimits: (targetId: string, reason?: QuotaRefreshReason) => Promise<void>
-  refreshClaudeRateLimits: (targetId: string, reason?: QuotaRefreshReason) => Promise<boolean>
+  refreshClaudeRateLimits: (targetId: string, reason?: ClaudeQuotaRefreshReason) => Promise<boolean>
   refreshAccountUsage: (targetId: string, reason?: QuotaRefreshReason) => Promise<void>
   /** 兑换一张 Codex 重置卡，只能在用户确认后调用；creditId 为 null 时由 Codex 选卡。 */
   consumeResetCredit: (targetId: string, creditId: string | null) => Promise<void>
@@ -199,7 +201,7 @@ export function createMobileQuota({
     })
   }
 
-  const readClaudeRateLimits = async (session: AgentSession, reason: QuotaRefreshReason = 'automatic'): Promise<boolean> => {
+  const readClaudeRateLimits = async (session: AgentSession, reason: ClaudeQuotaRefreshReason = 'automatic'): Promise<boolean> => {
     const { key, targetId, rpc } = session
     const epoch = desktopEpoch()
     const streamEpoch = eventStreamEpoch()
@@ -210,12 +212,14 @@ export function createMobileQuota({
     if (!quotaRefreshPolicy.begin(key, 'claude', reason, !inBackground())) return true
     const previous = claudeRateLimits[targetId]
     try {
-      // 只读取目标机缓存，读取期间可能收到新推送或切换连接。
-      const snapshot = pickClaudeSnapshot(await rpc.request('account/rateLimits/read', {}))
+      const result = await requestClaudeRateLimits(rpc, reason, displayedQuota(get(), targetId, 'claude'))
       const state = get()
-      if (!snapshot || epoch !== desktopEpoch() || streamEpoch !== eventStreamEpoch() || quotaEpoch !== claudeQuotaEpochs.get(targetId)
+      if (epoch !== desktopEpoch() || streamEpoch !== eventStreamEpoch() || quotaEpoch !== claudeQuotaEpochs.get(targetId)
         || linkEpoch !== targetLinkEpoch(targetId)
         || !state.sessions[key]?.opened || state.sessions[key].rpc !== rpc) return false
+      if (result === undefined) return true
+      const snapshot = pickClaudeSnapshot(result)
+      if (!snapshot) return false
       if (state.claudeRateLimits[targetId] === previous) applyClaudeQuota(activeId, targetId, snapshot)
       return true
     } catch {

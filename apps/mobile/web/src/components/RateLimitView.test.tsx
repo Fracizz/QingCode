@@ -142,22 +142,23 @@ describe('手机目标额度展示', () => {
     if (!claude) throw new Error('缺少 Claude 限额样例')
     state.claudeRateLimits.remote = claude
     state.sessions['claude:remote'] = { opened: true }
-    state.refreshClaudeRateLimits.mockResolvedValueOnce(true)
+    state.refreshClaudeRateLimits.mockResolvedValueOnce(true).mockResolvedValueOnce(true)
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
     const host = document.createElement('div')
     const root = createRoot(host)
     async function click(label: string) {
       const button = [...host.querySelectorAll('button')].find((item) => item.getAttribute('aria-label') === label || item.textContent === label)
       if (!button) throw new Error(`缺少按钮 ${label}`)
-      await act(() => button.click())
+      await act(async () => { button.click() })
     }
 
     try {
       await act(() => root.render(<TargetRateLimits targetId="remote" targetName="远端" available />))
       await click('Claude 额度详情，上报剩余 25%')
       expect(host.querySelector('[aria-label="远端 · Claude 额度"]')?.textContent).toContain('上报剩余 25%')
+      expect(state.refreshClaudeRateLimits).toHaveBeenCalledExactlyOnceWith('remote', 'detail')
       await click('刷新')
-      expect(state.refreshClaudeRateLimits).toHaveBeenCalledExactlyOnceWith('remote', 'manual')
+      expect(state.refreshClaudeRateLimits).toHaveBeenLastCalledWith('remote', 'manual')
       await click('关闭')
       await click('Codex 额度详情')
       expect(host.querySelector('[aria-label="远端 · Codex 额度"]')).toBeTruthy()

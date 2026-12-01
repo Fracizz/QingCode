@@ -3,6 +3,9 @@
 @import "@qn/codex-client/browser/inline-attachment.css";
 @import "@qn/codex-client/browser/sent-message.css";
 
+/* 已聚焦的控件被点击后，浏览器可能仍匹配 :focus-visible。 */
+@custom-variant focus-visible (&:focus-visible:where(:root:not([data-qn-pointer-focus]) *));
+
 /* 标题栏、侧栏和对话区用中性底色分层；卡片、输入框和浮层沿用手机版的填充与柔和投影。
    brand 青色表达产品身份与当前上下文，accent 蓝色用于主操作和链接，边框与焦点轮廓使用中性色。 */
 @theme {
@@ -348,6 +351,10 @@ button:disabled {
  * 键盘逐项移动的列表、菜单和树保持即时高亮，否则方向键连按时高亮会拖尾。
  */
 @layer base {
+  :where(:root[data-qn-pointer-focus]) :where(button, input, textarea, select, a[href], summary, [tabindex]):focus-visible {
+    outline: none;
+  }
+
   :where(button, [role="button"], [role="tab"], a[href], summary):not(:where([role="option"], [role^="menuitem"], [role="treeitem"]), :where([role="listbox"], [role="menu"], [role="tree"]) *) {
     --qn-tint-duration: var(--qn-motion-short);
     transition-property: color, background-color, border-color, box-shadow, opacity;
@@ -362,7 +369,7 @@ button:disabled {
 
 /* 组件类放进 components 层：调用处的 Tailwind 工具类（px-2、text-[12px] 等）才能覆盖它们。 */
 @layer components {
-  :where(button, input, textarea, select, a[href], summary, [tabindex]):focus-visible {
+  :where(:root:not([data-qn-pointer-focus])) :where(button, input, textarea, select, a[href], summary, [tabindex]):focus-visible {
     outline: 2px solid var(--color-qn-outline-hover);
     outline-offset: 2px;
   }
@@ -562,8 +569,7 @@ button:disabled {
       outline-offset: -1px;
     }
 
-    .qn-button-subtle:focus-visible,
-    .qn-select-trigger:focus-visible {
+    :where(:root:not([data-qn-pointer-focus])) :is(.qn-button-subtle, .qn-select-trigger):focus-visible {
       outline: 2px solid Highlight;
       outline-offset: 2px;
     }
@@ -642,7 +648,7 @@ button:disabled {
       outline-offset: -1px;
     }
 
-    .qn-segment > button:focus-visible {
+    :where(:root:not([data-qn-pointer-focus])) .qn-segment > button:focus-visible {
       outline: 2px solid Highlight;
       outline-offset: 1px;
     }
@@ -693,7 +699,7 @@ button:disabled {
     outline-offset: -1px;
   }
 
-  .qn-toolbar > button:enabled:not([aria-disabled="true"]):focus-visible {
+  :where(:root:not([data-qn-pointer-focus])) .qn-toolbar > button:enabled:not([aria-disabled="true"]):focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 1px;
   }
@@ -1031,13 +1037,20 @@ body.qn-resizing webview {
 }
 
 /*
- * 对话「正在处理」「正在思考」的星群：大中小三颗星依次放大、转 45° 点亮，再缩回，像一串星光流过。
+ * 对话「正在处理」「正在思考」的呼吸星芒：星芒边转边缩放，两颗火花错开闪烁。
  * 默认样式即静止形态，供等待输入/审批和减少动效直接使用。
  */
-.qn-thinking-indicator .qn-thinking-star {
+.qn-thinking-indicator :is(.qn-thinking-star, .qn-thinking-spark) {
   transform-box: fill-box;
   transform-origin: center;
+}
+
+.qn-thinking-indicator .qn-thinking-star {
   transform: scale(0.88);
+}
+
+.qn-thinking-indicator .qn-thinking-spark {
+  opacity: 0;
 }
 
 .qn-thinking-indicator[data-paused] .qn-thinking-star {
@@ -1046,40 +1059,57 @@ body.qn-resizing webview {
 
 @media (prefers-reduced-motion: no-preference) {
   .qn-thinking-indicator:not([data-paused]) .qn-thinking-star {
-    animation: qn-thinking-star 1.8s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+    animation: qn-thinking-star 2.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  }
+
+  /* 火花在星芒轴向对齐（0%/50%）时亮起，避开旋转到对角的尖角。 */
+  .qn-thinking-indicator:not([data-paused]) .qn-thinking-spark {
+    animation: qn-thinking-spark 2.4s ease-out infinite;
+  }
+
+  .qn-thinking-indicator:not([data-paused]) .qn-thinking-spark + .qn-thinking-spark {
+    animation-delay: -1.2s;
   }
 }
 
 /* 减少动效：不旋转不缩放，只保留透明度呼吸。 */
 @media (prefers-reduced-motion: reduce) {
   .qn-thinking-indicator:not([data-paused]) .qn-thinking-star {
-    animation: qn-streaming-pulse 1.8s ease-in-out infinite;
+    animation: qn-streaming-pulse 2.4s ease-in-out infinite;
   }
-}
-
-/* 依次错开 0.3s，大星先亮，两颗小星随后。 */
-.qn-thinking-indicator .qn-thinking-star:nth-child(2) {
-  animation-delay: 0.3s;
-}
-
-.qn-thinking-indicator .qn-thinking-star:nth-child(3) {
-  animation-delay: 0.6s;
 }
 
 @keyframes qn-thinking-star {
-  0%, 100% {
-    opacity: 0.5;
-    transform: rotate(0deg) scale(0.55);
+  0% {
+    opacity: 0.75;
+    transform: rotate(0deg) scale(0.72);
   }
 
-  40% {
+  50% {
     opacity: 1;
-    transform: rotate(45deg) scale(1);
+    transform: rotate(90deg) scale(1);
   }
 
-  80% {
-    opacity: 0.5;
-    transform: rotate(90deg) scale(0.55);
+  100% {
+    opacity: 0.75;
+    transform: rotate(180deg) scale(0.72);
+  }
+}
+
+@keyframes qn-thinking-spark {
+  0%, 36%, 100% {
+    opacity: 0;
+    transform: scale(0.2);
+  }
+
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  70% {
+    opacity: 0;
+    transform: scale(0.5);
   }
 }
 
@@ -1567,10 +1597,4 @@ html[data-qn-vt="settings-close"]::view-transition-old(qn-settings) {
 .qn-atomic-host .cm-line > [data-composer-reference]:first-child,
 .qn-atomic-host .cm-line > .cm-widgetBuffer:first-child + [data-composer-reference] {
   margin-inline-start: 0;
-}
-
-/* 弹窗关闭后浏览器把焦点还给入口按钮并匹配 :focus-visible；鼠标操作时不画键盘焦点环，按 Tab 后恢复。
-   放在 layer 外才能盖过入口上的 Tailwind focus-visible 工具类。 */
-:where(:root[data-qn-pointer-focus]) [aria-haspopup="dialog"]:focus-visible {
-  outline: none;
 }
