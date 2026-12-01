@@ -79,3 +79,11 @@ it('截图等待期间的旧操作不会覆盖最新选择', () => {
   expect(useDock.getState().tool).toBe('search')
   expect(transition).toHaveBeenCalledTimes(3)
 })
+
+it('从定时任务管理页切换停靠栏工具时回到对话视图', () => {
+  vi.spyOn(layout, 'transitionLayout').mockImplementation((_, update) => update())
+  const dock = useDock.getState()
+  dock.setView('schedules')
+  dock.toggleTool('schedule')
+  expect(useDock.getState()).toMatchObject({ view: 'chat', tool: 'schedule' })
+})

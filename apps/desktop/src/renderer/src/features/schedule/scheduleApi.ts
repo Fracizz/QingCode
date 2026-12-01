@@ -1,0 +1,69 @@
+import { t } from '@qn/codex-client'
+import type { AgentKind, ScheduleMethods, ScheduleRunReason, ScheduleRunStatus, ScheduleSummary } from '@qn/protocol'
+import type { Project } from '../../../../shared/backendApi'
+import { BackendCallError, call } from '../../lib/backend'
+import { isSamePath, toWorkspaceRoot } from '../explorer/treeModel'
+
+export const AGENTS = { codex: 'Codex', claude: 'Claude', pi: 'pi' } satisfies Record<AgentKind, string>
+
+export const statuses: Record<ScheduleRunStatus, string> = {
+  running: t('运行中'), waiting: t('等待你处理'), succeeded: t('运行成功'), failed: t('运行失败'),
+  interrupted: t('已中断'), skipped: t('已跳过'), missed: t('错过触发时间'), rateLimited: t('Agent 额度已耗尽'),
+}
+
+export const reasons: Record<ScheduleRunReason, string> = {
+  agentUnavailable: t('Agent 无法启动'), profileChanged: t('Agent 配置已变化，请重新保存任务'),
+  projectUnavailable: t('项目目录不可用，任务已暂停'), startFailed: t('无法启动定时对话'),
+  permissionsUnavailable: t('Codex 未确认只读权限，提示词未发送'),
+  timeout: t('运行超时'), agentExited: t('Agent 已退出'), daemonRestarted: t('目标服务已重启'),
+  turnFailed: t('对话运行出错'), busy: t('目标上有另一项定时任务在运行'),
+  threadBusy: t('所选对话正在运行'), threadUnavailable: t('所选对话不可用'),
+}
+
+export type ScheduleProject = Project & { targetName: string }
+
+export function scheduleCall<M extends keyof ScheduleMethods>(
+  targetId: string, method: M, params: ScheduleMethods[M]['params'],
+): Promise<ScheduleMethods[M]['result']> {
+  return call('server.req', { targetId, method, params }) as Promise<ScheduleMethods[M]['result']>
+}
+
+export function scheduleError(error: unknown): string {
+  if (error instanceof BackendCallError && error.code === 'method') return t('目标服务版本过旧，请升级后使用定时任务。')
+  return error instanceof Error ? t(error.message) : t('定时任务请求失败')
+}
+
+export function formatTime(at: number, timeZone?: string): string {
+  return new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short', timeZone }).format(at)
+}
+
+/** 任务路径由目标机规范化，项目路径可能是 `/D:/x` 形态，比较前统一成工作区根。 */
+export function isProjectTask(task: Pick<ScheduleSummary, 'cwd'>, project: Pick<Project, 'path'>): boolean {
+  const root = toWorkspaceRoot(project.path)
+  return isSamePath(root, toWorkspaceRoot(task.cwd))
+}
+
+/**
+ * 需要用户处理的任务：等待审批或提问、最近一次运行失败，
+ * 以及额度耗尽且缺少重置时间、必须手动重新启用的任务。
+ */
+export function needsAttention(task: ScheduleSummary): boolean {
+  if (task.activeRun) return task.activeRun.status === 'waiting'
+  const last = task.lastRun?.status
+  return last === 'failed' || (last === 'rateLimited' && task.requiresManualResume)
+}
+
+export function attentionCount(byTarget: Readonly<Record<string, { tasks: readonly ScheduleSummary[] | null }>>): number {
+  let count = 0
+  for (const { tasks } of Object.values(byTarget)) count += tasks?.filter(needsAttention).length ?? 0
+  return count
+}
+
+export type StatusFilter = 'all' | 'attention' | 'enabled' | 'paused'
+
+export function matchesStatus(task: ScheduleSummary, filter: StatusFilter): boolean {
+  if (filter === 'attention') return needsAttention(task)
+  if (filter === 'enabled') return task.enabled
+  if (filter === 'paused') return !task.enabled
+  return true
+}

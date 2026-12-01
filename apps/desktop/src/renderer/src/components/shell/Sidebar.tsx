@@ -1,9 +1,11 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Archive, ArrowUpDown, Bell, ChevronsDownUp, ChevronsUpDown, CircleQuestionMark, Clock, Ellipsis, FolderCog, Funnel, List, ListTree, Network, Plus, Search, Settings, Smartphone, SquarePen, Upload } from 'lucide-react'
+import { Archive, ArrowUpDown, Bell, CalendarClock, ChevronsDownUp, ChevronsUpDown, CircleQuestionMark, Clock, Ellipsis, FolderCog, Funnel, List, ListTree, Network, Plus, Search, Settings, Smartphone, SquarePen, Upload } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import { isActiveThread, t, threadDisplayStatus } from '@qn/codex-client'
 import type { Project } from '../../../../shared/backendApi'
 import { HelpDialog } from '../../features/help/HelpDialog'
+import { attentionCount } from '../../features/schedule/scheduleApi'
+import { openScheduleCenter, useSchedules } from '../../features/schedule/scheduleStore'
 import { Segmented } from '../../features/settings/fields'
 import { checkForAppUpdates } from '../../features/updates/AppUpdateDialog'
 import { sessionKey } from '../../lib/agents'
@@ -11,6 +13,7 @@ import { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from '../../lib/layout'
 import { projectRecency } from '../../lib/projectRecency'
 import { activeFirst, threadKey, type ThreadSummary } from '../../lib/threads'
 import { threadListFor, useCodex } from '../../store/codex'
+import { useDock } from '../../store/dock'
 import { projectListOf, useProjects, type WorkspaceLayout } from '../../store/projects'
 import { sidebarTargets, useTargets } from '../../store/targets'
 import { useThreadPrefs } from '../../store/threadPrefs'
@@ -189,7 +192,9 @@ export function Sidebar({
     ? projectRecency(Object.values(sortProjects).flatMap(({ projects }) => projects), Object.values(threadLists))
     : undefined, [threadLists, sortProjects])
   const startDraft = useCodex((s) => s.startDraft)
-  const isDraft = useCodex((s) => s.currentThreadId === null)
+  const schedulesView = useDock((s) => s.view === 'schedules')
+  const isDraft = useCodex((s) => s.currentThreadId === null) && !schedulesView
+  const scheduleAttention = useSchedules((s) => attentionCount(s.byTarget))
   const [version, setVersion] = useState('')
   const [helpOpen, setHelpOpen] = useState(false)
   const helpButton = useRef<HTMLButtonElement>(null)
@@ -316,6 +321,26 @@ export function Sidebar({
         >
           <Archive size={16} className="text-qn-muted" aria-hidden="true" />
           {t('已归档对话')}
+        </button>
+        <button
+          type="button"
+          aria-current={schedulesView ? 'page' : undefined}
+          className={`flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 py-0.5 text-left font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-font-size)] leading-tight outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover ${
+            schedulesView ? 'bg-qn-nav-selected font-semibold text-qn-text' : 'text-qn-text hover:bg-qn-hover'
+          }`}
+          onClick={openScheduleCenter}
+        >
+          <CalendarClock size={16} className={schedulesView ? 'text-qn-brand' : 'text-qn-muted'} aria-hidden="true" />
+          <span className="flex-1">{t('定时任务')}</span>
+          {scheduleAttention > 0 && (
+            <span
+              className="min-w-5 rounded-full bg-qn-warn/15 px-1.5 text-center font-sans text-[length:var(--qn-sidebar-list-detail-font-size)] font-medium leading-5 text-qn-warn tabular-nums"
+              data-qn-tip={t('{count} 项定时任务需要处理', { count: scheduleAttention })}
+            >
+              <span aria-hidden="true">{scheduleAttention > 99 ? '99+' : scheduleAttention}</span>
+              <span className="sr-only">{t('{count} 项定时任务需要处理', { count: scheduleAttention })}</span>
+            </span>
+          )}
         </button>
       </div>
 

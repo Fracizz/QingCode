@@ -4,7 +4,8 @@ import { transitionLayout } from '../lib/viewTransition'
 // 右侧工作区停靠栏：工具列（资源管理器 / 搜索 / Git）+ 文件查看面板（features/files 自管 open）。
 
 export type DockTool = 'explorer' | 'search' | 'git' | 'run' | 'schedule'
-type DockView = 'chat' | 'files'
+/** schedules 是主区的定时任务集中管理页，不显示右侧停靠栏。 */
+export type DockView = 'chat' | 'files' | 'schedules'
 
 export type DockPrefs = {
   tool: DockTool | null

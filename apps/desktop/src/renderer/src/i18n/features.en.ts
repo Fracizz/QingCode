@@ -632,7 +632,7 @@ export default {
   '终端字号': 'Terminal font size',
   '集成终端的命令输入和输出。': 'Input and output in the integrated terminal.',
   '侧栏导航字号': 'Sidebar navigation font size',
-  '左侧的目标切换器、新对话、已归档对话和底部入口。': 'Target switcher, new session, archived sessions and bottom links in the sidebar.',
+  '左侧的目标切换器、新对话、已归档对话、定时任务和底部入口。': 'Target switcher, new session, archived sessions, scheduled tasks and bottom links in the sidebar.',
   '项目字号': 'Project font size',
   '左侧项目列表中的项目名称和重命名输入框。': 'Project names and rename boxes in the sidebar.',
   '左侧对话列表中的对话标题、时间和重命名输入框，以及归档列表中的对话标题。': 'Session titles, times and rename boxes in the sidebar, and titles in the archive list.',

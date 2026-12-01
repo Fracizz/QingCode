@@ -1,0 +1,212 @@
+import { useEffect, useState, type FormEvent } from 'react'
+import { t } from '@qn/codex-client'
+import type { AgentKind, ScheduleCadence, ScheduleInput, ScheduleSummary } from '@qn/protocol'
+import { Select } from '../../components/primitives'
+import { Checkbox, Modal } from '../../components/ui'
+import { applyThreadPrefs } from '../../lib/threadPrefs'
+import { threadListFor, useCodex } from '../../store/codex'
+import { useThreadPrefs } from '../../store/threadPrefs'
+import { isSamePath, toWorkspaceRoot } from '../explorer/treeModel'
+import { useSettings } from '../settings/settingsStore'
+import { AGENTS, formatTime, scheduleCall, scheduleError, type ScheduleProject } from './scheduleApi'
+import { ScheduleTimeField, scheduleTimeFormat } from './ScheduleTimeField'
+
+export function projectOption(project: ScheduleProject) {
+  return {
+    value: project.id,
+    label: <span className="block truncate">{project.name} · {project.targetName}</span>,
+    description: project.path,
+  }
+}
+
+export function ScheduleEditor({ task, projects, initialProject, onClose, onSave }: {
+  task?: ScheduleSummary
+  projects: readonly ScheduleProject[]
+  initialProject?: ScheduleProject
+  onClose: () => void
+  onSave: (project: ScheduleProject, input: ScheduleInput) => Promise<void>
+}) {
+  const [name, setName] = useState(task?.name ?? '')
+  const [prompt, setPrompt] = useState(task?.prompt ?? '')
+  const [projectId, setProjectId] = useState(initialProject?.trusted ? initialProject.id : '')
+  const project = projects.find(({ id }) => id === projectId)
+  const targetId = project?.targetId ?? ''
+  const cwd = project?.path ?? ''
+  const settings = useSettings((state) => state.settings.agents[targetId])
+  const agents = (Object.keys(AGENTS) as AgentKind[]).map((value) => ({
+    value, label: AGENTS[value], disabled: settings?.[value]?.enabled === false,
+  }))
+  const [agent, setAgent] = useState<AgentKind>(task?.agent ?? agents.find((item) => !item.disabled)?.value ?? 'codex')
+  const [conversationMode, setConversationMode] = useState<'new' | 'continue'>(task?.threadId ? 'continue' : 'new')
+  const [threadId, setThreadId] = useState(task?.threadId ?? '')
+  const threadList = useCodex((state) => threadListFor(state, targetId, cwd))
+  const refreshThreads = useCodex((state) => state.refreshThreads)
+  const threadPrefs = useThreadPrefs((state) => state.byTarget[targetId])
+  const continuing = conversationMode === 'continue'
+  const threads = continuing ? applyThreadPrefs(threadList?.threads ?? [], threadPrefs, project?.id)
+    .filter((thread) => thread.agent === agent && isSamePath(toWorkspaceRoot(cwd), toWorkspaceRoot(thread.cwd))) : []
+  const selectedThread = threads.find((thread) => thread.id === threadId)
+  const [enabled, setEnabled] = useState(task?.enabled ?? false)
+  const [piAcknowledged, setPiAcknowledged] = useState(false)
+  const [cadence, setCadence] = useState<ScheduleCadence>(task?.cadence ?? {
+    frequency: 'weekdays', time: '09:00', timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, weekday: 1,
+  })
+  const [preview, setPreview] = useState<number[]>([])
+  const [previewError, setPreviewError] = useState('')
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const validTime = scheduleTimeFormat.test(cadence.time)
+  const previewReady = !!targetId && validTime && !!cadence.timeZone
+
+  function saveBlocker(): string {
+    if (!project) return t('新建定时任务需要已连接且受信任的项目。')
+    if (!name.trim()) return t('请填写任务名称。')
+    if (settings?.[agent]?.enabled === false) return t('请选择已启用的 Agent。')
+    if (agent === 'pi' && !piAcknowledged) return t('请确认 pi 的工具执行权限')
+    if (continuing && !selectedThread) return t('请选择此 Agent 的已有对话')
+    if (!prompt.trim()) return t('请填写每次运行时要发送的提示词。')
+    if (!cadence.time) return t('请填写运行时间。')
+    if (!validTime) return t('请以 HH:MM 格式填写运行时间。')
+    if (!cadence.timeZone) return t('请填写时区。')
+    return previewError
+  }
+  const blocker = saveBlocker()
+  const feedback = saving ? t('保存中…') : blocker || error
+  const feedbackFailed = !saving && !!feedback && feedback === (blocker ? previewError : error)
+
+  useEffect(() => {
+    if (continuing && targetId && cwd && !threadListFor(useCodex.getState(), targetId, cwd)?.loading) {
+      void refreshThreads({ targetId, cwd })
+    }
+  }, [continuing, refreshThreads, targetId, cwd])
+
+  useEffect(() => {
+    if (!previewReady) {
+      setPreview([])
+      setPreviewError('')
+      return
+    }
+    let disposed = false
+    const timer = setTimeout(() => {
+      void scheduleCall(targetId, 'schedule.preview', { cadence }).then((dates) => {
+        if (!disposed) {
+          setPreview(dates)
+          setPreviewError('')
+        }
+      }, (err: unknown) => {
+        if (!disposed) {
+          setPreview([])
+          setPreviewError(scheduleError(err))
+        }
+      })
+    }, 180)
+    return () => { disposed = true; clearTimeout(timer) }
+  }, [cadence, previewReady, targetId])
+
+  async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault()
+    if (saving || blocker || !project) return
+    setSaving(true)
+    setError('')
+    try {
+      await onSave(project, { id: task?.id, cwd, name, prompt, agent, threadId: continuing ? threadId : null, cadence, enabled, piAcknowledged })
+    } catch (err) {
+      setError(scheduleError(err))
+      setSaving(false)
+    }
+  }
+
+  const weekdays = Array.from({ length: 7 }, (_, day) => ({
+    value: String(day),
+    label: new Intl.DateTimeFormat(undefined, { weekday: 'long', timeZone: 'UTC' }).format(Date.UTC(2026, 0, 4 + day)),
+  }))
+  const mode = agent === 'codex' ? t('Codex 使用只读沙箱。')
+    : agent === 'claude' ? t('Claude 使用计划模式。') : t('pi 没有逐次审批，工具按 pi 自身配置执行。')
+
+  return <Modal title={task ? t('编辑定时任务') : t('新建定时任务')} onClose={saving ? undefined : onClose}
+    description={t('每次运行都会消耗你的 Agent 额度。')}
+    footer={<div className="flex items-center gap-3">
+      <p id="qn-schedule-feedback" role="status"
+        className={`min-w-0 flex-1 wrap-anywhere text-ui-sm ${feedbackFailed ? 'text-qn-danger' : 'text-qn-muted'}`}>
+        {feedback}
+      </p>
+      <div className="flex shrink-0 gap-2">
+        <button type="button" className="qn-button-subtle" disabled={saving} onClick={onClose}>{t('取消')}</button>
+        <button type="submit" form="qn-schedule-form" className="qn-button" disabled={saving || !!blocker}
+          aria-describedby={feedback ? 'qn-schedule-feedback' : undefined}>{t('保存')}</button>
+      </div>
+    </div>}>
+    <form id="qn-schedule-form" className="space-y-3" onSubmit={(event) => { void submit(event) }}>
+      <div className="space-y-1">
+        <span>{t('项目')}</span>
+        <Select aria-label={t('项目')} value={project?.id ?? ''} className="w-full"
+          options={projects.map(projectOption)} placeholder={t('选择已信任的项目')} disabled={!!task || saving}
+          onValueChange={(value) => { setProjectId(value); setThreadId(''); setPiAcknowledged(false); setPreview([]); setPreviewError('') }} />
+        {!project && <p className="text-qn-muted">{t('新建定时任务需要已连接且受信任的项目。')}</p>}
+      </div>
+      <label className="block space-y-1">
+        <span>{t('任务名称')} <span aria-hidden="true">*</span></span>
+        <input className="qn-input w-full" value={name} maxLength={120} required onChange={(event) => setName(event.target.value)} />
+      </label>
+      <div className="space-y-1">
+        <span>Agent</span>
+        <Select value={agent} aria-label="Agent" className="w-full"
+          onValueChange={(value) => { setAgent(value as AgentKind); setThreadId(''); setPiAcknowledged(false) }}
+          options={agents} />
+        <p className={agent === 'pi' ? 'text-qn-warn' : 'text-qn-muted'}>{mode}</p>
+        {settings?.[agent]?.enabled === false && <p className="text-qn-warn">{t('目标中的 Agent 已停用')}</p>}
+      </div>
+      {agent === 'pi' && <Checkbox checked={piAcknowledged} onChange={setPiAcknowledged}>
+        {t('我确认允许 pi 在此项目中按自身配置执行工具')}
+      </Checkbox>}
+      <div className="space-y-1">
+        <span>{t('对话方式')}</span>
+        <Select aria-label={t('对话方式')} value={conversationMode} className="w-full"
+          options={[{ value: 'new', label: t('每次新建对话') }, { value: 'continue', label: t('继续已有对话') }]}
+          onValueChange={(value) => setConversationMode(value === 'continue' ? 'continue' : 'new')} />
+      </div>
+      {continuing && project && <div className="space-y-1">
+        <span>{t('选择对话')}</span>
+        <Select aria-label={t('选择对话')} value={selectedThread?.id ?? ''} onValueChange={setThreadId}
+          className="w-full" placeholder={t('选择当前项目的对话')} disabled={!threads.length}
+          options={threads.map((thread) => ({
+            value: thread.id, label: <span className="block truncate">{thread.title}</span>,
+            description: thread.updatedAt > 0 ? formatTime(thread.updatedAt) : undefined,
+          }))} />
+        {threadList?.loading && <p className="text-qn-muted">{t('正在加载对话…')}</p>}
+        {threadList?.error && <p role="alert" className="text-qn-danger">{threadList.error}</p>}
+        {threadList && !threadList.loading && !threadList.error && (threadId && !selectedThread
+          ? <p className="text-qn-warn">{t('所选对话已不可用，请重新选择。')}</p>
+          : !threads.length && <p className="text-qn-muted">{t('当前项目没有此 Agent 的已有对话。')}</p>)}
+      </div>}
+      <label className="block space-y-1">
+        <span>{t('提示词')} <span aria-hidden="true">*</span></span>
+        <textarea className="qn-input min-h-24 w-full resize-y" value={prompt} maxLength={16_000} required
+          placeholder={t('输入每次运行时要发送给 Agent 的消息')}
+          onChange={(event) => setPrompt(event.target.value)} />
+      </label>
+      <div className="grid grid-cols-2 gap-2">
+        <div className="space-y-1">
+          <span>{t('频率')}</span>
+          <Select aria-label={t('频率')} value={cadence.frequency} className="w-full"
+            options={[
+              { value: 'daily', label: t('每天') }, { value: 'weekdays', label: t('工作日') }, { value: 'weekly', label: t('每周') },
+            ]}
+            onValueChange={(value) => setCadence({ ...cadence, frequency: value as ScheduleCadence['frequency'], weekday: cadence.weekday ?? 1 })} />
+        </div>
+        <ScheduleTimeField value={cadence.time} onChange={(time) => setCadence({ ...cadence, time })} />
+      </div>
+      {cadence.frequency === 'weekly' && <Select aria-label={t('星期')} value={String(cadence.weekday ?? 1)} className="w-full"
+        options={weekdays} onValueChange={(day) => setCadence({ ...cadence, weekday: Number(day) })} />}
+      <label className="block space-y-1">
+        <span>{t('时区')} <span aria-hidden="true">*</span></span>
+        <input className="qn-input w-full" required maxLength={100} value={cadence.timeZone} placeholder="Asia/Shanghai"
+          onChange={(event) => { setPreview([]); setCadence({ ...cadence, timeZone: event.target.value }) }} />
+      </label>
+      {preview.length > 0 && <p className="text-ui-sm text-qn-muted">
+        {t('接下来三次运行')} {preview.map((at) => formatTime(at, cadence.timeZone)).join(' · ')}
+      </p>}
+      <Checkbox checked={enabled} onChange={setEnabled}>{t('启用后，目标机将自动发送这段提示词')}</Checkbox>
+    </form>
+  </Modal>
+}
