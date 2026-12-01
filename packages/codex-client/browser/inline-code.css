@@ -105,3 +105,8 @@
 }
 .qn-atomic-host .cm-editor .cm-line { padding: 0; }
 .qn-atomic-host .cm-placeholder { color: var(--color-qn-muted); }
+
+.qn-revision-editor .qn-atomic-host .cm-content {
+  min-height: 5rem;
+  padding: 0;
+}

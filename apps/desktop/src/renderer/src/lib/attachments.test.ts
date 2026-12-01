@@ -19,7 +19,6 @@ import {
   slashQuery,
   slashToken,
   splitUserText,
-  editUserText,
   uploadPath,
   type Attachment,
   type SlashItem,
@@ -137,10 +136,6 @@ describe('斜杠菜单', () => {
 })
 
 describe('splitUserText', () => {
-  it('编辑 Claude 历史正文时保留技能和附件', () => {
-    const original = '/review 看这个\n\n附件文件（请按需读取）：\n- a.log: /tmp/a.log'
-    expect(editUserText(original, '先看错误日志')).toBe('/review 先看错误日志\n\n附件文件（请按需读取）：\n- a.log: /tmp/a.log')
-  })
   it('拆出桥接追加的附件说明与多个技能前缀', () => {
     const text = '/review /deploy 看下这个\n\n附件文件（请按需读取）：\n- a.log: /tmp/a.log\n- b c.txt: C:\\x\\b c.txt'
     expect(splitUserText(text)).toEqual({
@@ -157,7 +152,7 @@ describe('splitUserText', () => {
     expect(splitUserText('/commit-push')).toEqual({ text: '', files: [], fileRefs: [], skills: ['commit-push'], images: [] })
   })
 
-  it('拆出附图编号与附件说明，编辑时两段都保留', () => {
+  it('拆出附图编号与附件说明', () => {
     const notes = '附图编号（按本条消息中图片的先后顺序）：\n1. [a.png]\n2. [a-2.png]\n\n附件文件（请按需读取）：\n- x.log: /t/x.log'
     const original = `对比 [a.png] 和 [a-2.png]\n\n${notes}`
     expect(splitUserText(original)).toEqual({
@@ -167,7 +162,6 @@ describe('splitUserText', () => {
       skills: [],
       images: ['a.png', 'a-2.png'],
     })
-    expect(editUserText(original, '只看 [a-2.png]')).toBe(`只看 [a-2.png]\n\n${notes}`)
   })
 
   it('格式不符的编号段按用户原文处理', () => {

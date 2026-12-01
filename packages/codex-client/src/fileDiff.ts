@@ -79,9 +79,24 @@ export function diffSelectionQuote(path: string, rows: readonly DiffRow[], selec
   if (!startLine || !endLine || rows[start]?.hunk !== rows[end]?.hunk) return ''
   const lines = rows.slice(start, end + 1).filter((row) => diffLineNumber(row, side) !== null).map((row) => row.text.slice(1))
   if (lines.length !== endLine - startLine + 1) return ''
-  const version = side === 'old' ? t('差异中的旧版本') : t('差异中的新版本')
-  const range = numbered ? `#L${startLine}${endLine === startLine ? '' : `-L${endLine}`}` : ''
-  return `${path.replace(/[\r\n]/g, ' ')}${range} (${version})\n${lines.join('\n')}`
+  return formatDiffQuote(path, lines.join('\n'), side, numbered ? startLine : null, endLine)
+}
+
+/** 划词引用保留原样。跨版本或跨 hunk 的选区无法用一段源码行号表示。 */
+export function diffTextSelectionQuote(path: string, rows: readonly DiffRow[], text: string, numbered: boolean): string {
+  if (!path || !text.trim() || !rows.some((row) => row.hunk !== null)) return ''
+  const side = rows.some((row) => row.kind === 'remove') ? 'old' : 'new'
+  const hunk = rows[0]?.hunk
+  if (hunk === null || !rows.every((row) => row.hunk === hunk && diffLineNumber(row, side) !== null)) {
+    return formatDiffQuote(path, text, null)
+  }
+  return formatDiffQuote(path, text, side, numbered ? diffLineNumber(rows[0], side) : null, diffLineNumber(rows.at(-1), side))
+}
+
+function formatDiffQuote(path: string, text: string, side: DiffSide | null, startLine: number | null = null, endLine: number | null = null): string {
+  const version = side === 'old' ? t('差异中的旧版本') : side === 'new' ? t('差异中的新版本') : t('差异片段')
+  const range = startLine ? `#L${startLine}${endLine && endLine !== startLine ? `-L${endLine}` : ''}` : ''
+  return `${path.replace(/[\r\n]/g, ' ')}${range} (${version})\n${text}`
 }
 
 /** 统计消息和差异查看器中的 unified diff，文件头不计入。 */

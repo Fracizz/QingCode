@@ -192,5 +192,5 @@ export function filterSlashItems(items: SlashItem[], query: string): SlashItem[]
     .map((entry) => entry.item)
 }
 
-export { editUserText, splitUserText } from '@qn/codex-client'
+export { splitUserText } from '@qn/codex-client'
 

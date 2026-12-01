@@ -12,7 +12,7 @@ import { IconButton } from '../ui'
 import { Logo } from './Logo'
 
 /**
- * 自绘标题栏（参考 Codex Windows 版）：通栏一条，左侧侧栏开关 + Logo + 视图分段 | 终端，右侧"Agent · 额度"胶囊，最右给系统窗口按钮留位。
+ * 工作区标题栏左侧依次是侧栏开关、应用品牌、视图分段和终端开关，右侧提供 Agent 额度并给系统窗口按钮留位。
  * 会话标题不放这里，放主区顶栏，这样侧栏收起/展开时标题位置不跳。
  * 目标名不进胶囊：额度属于 Agent 账号，目标已在侧栏和输入框环境行显示。
  */
@@ -43,15 +43,14 @@ export function TitleBar({ showWorkspace = true }: { showWorkspace?: boolean }) 
           <PanelLeft size={16} strokeWidth={1.6} />
         </IconButton>
       )}
-      {/* 工作时品牌名没有信息量，只留 Logo，让视图切换贴近侧栏开关；无工作区的页面仍显示完整品牌。 */}
-      <div className="ml-1.5 flex items-center gap-2">
+      <div className="ml-1.5 flex shrink-0 items-center gap-2">
         <Logo size={16} />
-        <span className={showWorkspace ? 'sr-only' : 'font-semibold tracking-wide text-qn-text'}>QingCode</span>
-        <span className={showWorkspace ? 'sr-only' : 'rounded-md bg-qn-brand/10 px-1 text-ui-xs leading-4 text-qn-text'}>Next</span>
+        <span className="font-semibold tracking-wide text-qn-text">QingCode</span>
+        <span className="rounded-md bg-qn-brand/10 px-1 text-ui-xs leading-4 text-qn-text">Next</span>
       </div>
 
       {showWorkspace && (
-        <nav aria-label={t('工作视图')} className="qn-toolbar ml-3 flex shrink-0 gap-0.5 rounded-lg bg-qn-sidebar p-0.5" data-no-drag>
+        <nav aria-label={t('工作视图')} className="qn-toolbar ml-2 flex shrink-0 gap-0.5 rounded-lg bg-qn-sidebar p-0.5" data-no-drag>
           {(['chat', 'files'] as const).map((mode) => (
             <button
               key={mode}

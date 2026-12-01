@@ -1,9 +1,21 @@
 import { expect, it } from 'vitest'
 import { appendImageNote, imagePlaceholder, removePlaceholder } from './attachmentText'
-import { editQueuedMessage, queuedMessageDraft } from './userText'
+import { editQueuedMessage, editUserMessage, queuedMessageDraft, splitUserText, userMessageDraft } from './userText'
 
 const firstImage = { type: 'image', url: 'data:image/png;base64,AA==' } as const
 const secondImage = { type: 'image', url: 'data:image/png;base64,AQ==' } as const
+
+it('编辑桥接历史时保留原有的技能位置、参数和附件说明', () => {
+  const draft = '/review all 先检查  /review all 再检查'
+  const notes = '附图编号（按本条消息中图片的先后顺序）：\n1. [first.png]\n\n附件文件（请按需读取）：\n- notes.txt: /work/notes.txt'
+  const text = `/review ${draft}\n\n${notes}`
+  const item = { kind: 'user' as const, id: 'message', text, inputExtras: [firstImage] }
+  expect(userMessageDraft(splitUserText(text))).toBe(draft)
+  expect(editUserMessage(item, draft)).toEqual({ text, attachments: [firstImage] })
+  expect(editUserMessage(item, draft.replace('再检查', '打包')).text)
+    .toBe(`/review /review all 先检查  /review all 打包\n\n${notes}`)
+  expect(editUserMessage(item, '继续检查').text).toBe(`继续检查\n\n${notes}`)
+})
 
 it('恢复排队图片的文件名和短标签，移除图片时更新编号并保留文件附件', () => {
   const longName = 'a-long-filename-for-a-screenshot.png'

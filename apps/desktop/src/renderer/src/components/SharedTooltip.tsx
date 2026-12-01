@@ -1,10 +1,9 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { tooltipDelay, tooltipEvents, tooltipSurface } from './primitives'
+import { tooltipCollisionPadding, tooltipDelay, tooltipEvents, tooltipSurface } from './primitives'
 
 const selector = '[data-qn-tip], [data-qn-tip-trigger]'
 const leaveDelay = 120
-const viewportPadding = 8
 const offset = 6
 
 type ActiveTip = { anchor: HTMLElement; label: string; focus?: HTMLElement }
@@ -159,13 +158,14 @@ export function SharedTooltip() {
       if (!anchorVisible) return
 
       const { offsetWidth, offsetHeight } = element
+      const padding = tooltipCollisionPadding
       const above = top - offset - offsetHeight
       const below = bottom + offset
-      const useTop = above >= viewportPadding || top > innerHeight - bottom
+      const useTop = above >= padding.top || top - padding.top > innerHeight - padding.bottom - bottom
       const x = anchor.dataset.qnTipAlign === 'start' ? left : left + (width - offsetWidth) / 2
       element.dataset.side = useTop ? 'top' : 'bottom'
-      element.style.left = `${Math.max(viewportPadding, Math.min(x, innerWidth - offsetWidth - viewportPadding))}px`
-      element.style.top = `${Math.max(viewportPadding, Math.min(useTop ? above : below, innerHeight - offsetHeight - viewportPadding))}px`
+      element.style.left = `${Math.max(padding.left, Math.min(x, innerWidth - offsetWidth - padding.right))}px`
+      element.style.top = `${Math.max(padding.top, Math.min(useTop ? above : below, innerHeight - offsetHeight - padding.bottom))}px`
     }
     place()
     const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(place)
@@ -195,13 +195,15 @@ export function SharedTooltip() {
   }, [active, id])
 
   if (!active) return null
+  const availableHeight = `calc(100vh - ${tooltipCollisionPadding.top + tooltipCollisionPadding.bottom}px)`
   const maxHeight = active.anchor.dataset.qnTipSize === 'compact'
-    ? 'max-h-[min(12rem,25vh)]'
-    : 'max-h-[calc(100vh-1rem)]'
+    ? `min(12rem, 25vh, ${availableHeight})`
+    : availableHeight
 
   return createPortal(
     <div ref={content} id={id} role="tooltip" data-state="open"
-      className={`${tooltipSurface} ${maxHeight} qn-scroll pointer-events-auto fixed overflow-auto overscroll-contain whitespace-pre-line text-qn-text`}>
+      className={`${tooltipSurface} qn-scroll pointer-events-auto fixed overflow-auto overscroll-contain whitespace-pre-line text-qn-text`}
+      style={{ maxHeight }}>
       {active.label}
     </div>,
     active.anchor.closest('dialog[open]') ?? document.body,

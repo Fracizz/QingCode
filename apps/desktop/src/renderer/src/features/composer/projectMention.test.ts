@@ -78,7 +78,7 @@ it('差异批注只写入打开时绑定的草稿，输入框重渲染后仍可�
     closeOther()
     const closeCurrent = receiveProjectMentions('ssh', '/repo', { mention, quote: current, quoteKey: 'draft:a' })
     expect(submit('调整命名')).toBe(true)
-    expect(current).toHaveBeenCalledExactlyOnceWith(code, '调整命名')
+    expect(current).toHaveBeenCalledExactlyOnceWith(code, '调整命名', false)
     expect(initial).not.toHaveBeenCalled()
     closeCurrent()
     expect(submit('调整命名')).toBe(false)

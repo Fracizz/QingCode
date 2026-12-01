@@ -3,6 +3,7 @@ import { Check, ChevronDown } from 'lucide-react'
 import { ContextMenu, DropdownMenu, Popover, Select as RadixSelect, Tabs, Tooltip } from 'radix-ui'
 import { t } from '@qn/codex-client'
 import { cn } from '../lib/cn'
+import { TITLEBAR_HEIGHT } from '../lib/layout'
 
 /*
  * Radix Primitives 的薄封装：交互、键盘导航、焦点管理、读屏语义交给 Radix，外观统一用 qn-* token。
@@ -158,6 +159,8 @@ export function PopoverContent({
 
 export const TooltipProvider = Tooltip.Provider
 export const tooltipDelay = 400
+// 原生窗口按钮会盖住标题栏内的网页内容，提示从标题栏下沿开始避让。
+export const tooltipCollisionPadding = { top: TITLEBAR_HEIGHT, right: 8, bottom: 8, left: 8 }
 export const tooltipSurface = 'qn-no-drag qn-float qn-surface-float z-[60] max-w-[min(20rem,calc(100vw-1rem))] rounded-lg px-2.5 py-1.5 text-ui-sm leading-[max(1rem,1.2em)] wrap-anywhere'
 export const tooltipEvents = new EventTarget()
 
@@ -195,7 +198,7 @@ export function Tip({
           side={side}
           align={align}
           sideOffset={6}
-          collisionPadding={8}
+          collisionPadding={tooltipCollisionPadding}
           className={cn(tooltipSurface, 'whitespace-normal', className)}
         >
           {label}

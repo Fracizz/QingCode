@@ -434,6 +434,8 @@ export default {
   '{project} · 独立工作区 {id}': '{project} · Worktree {id}',
   '批注差异': 'Annotate diff',
   '差异批注': 'Diff annotation',
+  '差异操作': 'Diff actions',
+  '差异片段': 'Diff excerpt',
   '添加批注': 'Add annotation',
   '批注内容': 'Annotation',
   '添加到对话草稿': 'Add to chat draft',
@@ -441,7 +443,6 @@ export default {
   '差异中的新版本': 'New version in diff',
   '旧版本第 {line} 行': 'Old version, line {line}',
   '新版本第 {line} 行': 'New version, line {line}',
-  '点行号选中，再按住 Shift 点行号可选连续多行。': 'Click a line number to select it. Shift-click to select a range.',
   '点同一侧的首行和末行可选择连续多行。': 'Tap the first and last line on the same side to select a range.',
   '对话已切换，请返回原对话后添加批注': 'Return to the original conversation to add this annotation',
 } satisfies Record<string, string>

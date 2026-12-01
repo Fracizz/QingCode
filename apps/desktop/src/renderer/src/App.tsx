@@ -50,7 +50,7 @@ function WorkspaceSideChat({ visible }: { visible: boolean }) {
 
 /**
  * 外壳布局（docs/design/ui-shell.md，优先参考 Codex 桌面版）：
- * ┌ TitleBar：侧栏开关 + 品牌 │ 目标 · 额度胶囊 │ 系统窗口按钮 ┐
+ * ┌ TitleBar：侧栏开关 + 品牌 + 对话 / 文件 + 终端 │ Agent 额度 │ 系统窗口按钮 ┐
  * ├ Sidebar：目标切换 / 新会话 / 项目→会话树 / 底部入口 │ Main：会话顶栏 + 消息流 + 输入框 ┤
  */
 export default function App() {

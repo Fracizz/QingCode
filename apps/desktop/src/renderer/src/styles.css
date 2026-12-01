@@ -490,7 +490,7 @@ button:disabled {
   }
 
   :where(:root:not([data-qn-pointer-focus])) .qn-input:focus-visible,
-  :where(:root:not([data-qn-pointer-focus])) .qn-message-edit:has(textarea:focus-visible) {
+  :where(:root:not([data-qn-pointer-focus])) .qn-message-edit:has(:is(textarea, .cm-content):focus-visible) {
     border-color: var(--color-qn-outline-hover);
   }
 

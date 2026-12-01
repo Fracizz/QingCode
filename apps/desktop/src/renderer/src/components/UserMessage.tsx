@@ -1,12 +1,13 @@
 import { useRef, useState } from 'react'
 import { Check, CircleAlert, Copy, FileText, ImageIcon, Pencil, Play, Quote, RotateCcw } from 'lucide-react'
-import { attachmentReferenceText, attachmentTextPattern, embeddedImageName, formatSentTime, sentMessageParts,
+import { attachmentReferenceText, attachmentTextPattern, editUserMessage, embeddedImageName, formatSentTime, sentMessageParts,
   splitComposerTokens, splitSentInlineCode, t,
-  userFileReferences, type ItemView, type UserInput } from '@qn/codex-client'
+  userFileReferences, userMessageDraft, type ItemView, type UserInput } from '@qn/codex-client'
+import { RevisionEditor } from '../features/composer/RevisionEditor'
 import { isAbsolutePath, joinPath } from '../features/files/fileLinks'
 import type { LinkContext } from '../features/files'
 import { openFile } from '../features/workspace/openers'
-import { basename, editUserText, imagePlaceholder, splitUserText, type SkillRef } from '../lib/attachments'
+import { basename, imagePlaceholder, splitUserText, type SkillRef } from '../lib/attachments'
 import { copyText } from '../lib/clipboard'
 import { cn } from '../lib/cn'
 import { ImagePreviewGroup } from './ImagePreview'
@@ -64,9 +65,9 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
       open: () => imagePreviewTriggers.current.get(index)?.click() })
   })
   const parts = sentMessageParts(parsed.text, skills, item.answeredQuestions)
-  const revisedText = edit === null || edit === parsed.text ? item.text : editUserText(item.text, edit, item.skills)
-  const hasText = Boolean(revisedText.trim())
-  const canSave = Boolean(onEdit) && edit !== null && (hasText || Boolean(item.inputExtras?.length))
+  const revision = edit === null ? null : editUserMessage(item, edit)
+  const hasText = Boolean(revision?.text.trim())
+  const canSave = Boolean(onEdit && revision && (hasText || revision.attachments.length))
   const timestamp = formatSentTime(item.sentAt)
 
   const attachmentPattern = attachmentTextPattern(attachmentLinks.keys())
@@ -100,11 +101,11 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
   })
 
   const resend = async () => {
-    if (!onEdit || edit === null || !canSave || saving) return
+    if (!onEdit || edit === null || !revision || !canSave || saving) return
     setSaving(true)
     setEditFailed(false)
-    const input: UserInput[] = [...(item.inputExtras ?? [])]
-    if (hasText) input.unshift({ type: 'text', text: revisedText, text_elements: [] })
+    const input: UserInput[] = [...revision.attachments]
+    if (hasText) input.unshift({ type: 'text', text: revision.text, text_elements: [] })
     try {
       if (await onEdit(edit, input)) setEdit(null)
       else setEditFailed(true)
@@ -155,24 +156,14 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
             void resend()
           }}
         >
-          {/* 技能写在原文开头，编辑时放在输入框上方，与发送后的阅读顺序一致。 */}
-          {skills.length > 0 && (
-            <div className="flex flex-wrap gap-1.5 px-1 pb-1 text-[length:var(--qn-composer-font-size,15px)]">
-              {skills.map((name) => <code key={name} className="qn-user-skill">/{name}</code>)}
-            </div>
-          )}
-          <textarea
+          <RevisionEditor
             autoFocus
-            aria-label={t('编辑已发送的消息')}
-            className="qn-scroll block min-h-20 w-full resize-y overflow-x-hidden wrap-anywhere bg-transparent px-1 font-(family-name:--qn-composer-font-family) text-[length:var(--qn-composer-font-size,15px)] leading-[1.7] outline-none"
-            wrap="soft"
+            label={t('编辑已发送的消息')}
+            className="px-1 font-(family-name:--qn-composer-font-family) text-[length:var(--qn-composer-font-size,15px)] leading-[1.7]"
             value={edit}
+            skills={skillTokens}
             disabled={saving}
-            onChange={(event) => setEdit(event.target.value)}
-            onMouseUp={(event) => {
-              // 消息划选层清除选区时也会重置编辑框的光标。
-              event.stopPropagation()
-            }}
+            onChange={setEdit}
             onKeyDown={(event) => {
               if (event.key === 'Escape' && !event.nativeEvent.isComposing && !saving) setEdit(null)
             }}
@@ -236,7 +227,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
           {onEdit && (
             <IconButton label={t('编辑消息')} size="sm" onClick={() => {
               setEditFailed(false)
-              setEdit(parsed.text)
+              setEdit(userMessageDraft(parsed))
             }}>
               <Pencil size={14} />
             </IconButton>
