@@ -225,7 +225,7 @@ export function Composer({
         <div className={cn('qn-composer-surface', disabled && 'opacity-70')}>
           {hasAttachments && (
             <ImagePreviewGroup copyable>
-              <div className="qn-scroll flex max-h-[clamp(4.25rem,12cqh,6rem)] flex-wrap items-center gap-2 overflow-y-auto px-3 pt-3">
+              <div className="qn-scroll flex max-h-[clamp(4.25rem,12cqh,6rem)] flex-wrap items-center gap-2 overflow-y-auto px-4 pt-3">
                 {attach && attachments.map((item) => (
                   <AttachmentChip
                     key={item.id}
