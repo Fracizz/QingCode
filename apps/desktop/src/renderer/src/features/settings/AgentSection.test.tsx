@@ -77,7 +77,19 @@ it('按目标和 Agent 折叠，只有确认后才按当前配置重启选中的
     })
     expect(row.textContent).toContain('已登录')
     const guidance = (agent: string) => target.parentElement!.querySelector(`dl[aria-label="${agent} 能力"]`)!
-    expect(guidance('Claude').textContent).toContain('每轮结束后，可将收到的建议填入空输入框')
+    const help = guidance('Claude').closest('details')!
+    const helpSummary = help.querySelector('summary')!
+    expect(helpSummary.textContent).toBe('对话功能说明')
+    expect(help.open).toBe(false)
+    expect(button(row, '强制重启').compareDocumentPosition(help) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    await act(() => helpSummary.click())
+    expect(help.open).toBe(true)
+    expect(guidance('Claude').textContent).toContain('点击建议或按 Tab 即可填入')
+    expect(guidance('Claude').textContent).toContain('选择「请求批准」')
+    await act(() => helpSummary.click())
+    expect(help.open).toBe(false)
+    expect(row).toHaveProperty('open', true)
+    expect(call).toHaveBeenCalledTimes(2)
     expect(guidance('Codex').textContent).toContain('需要 Codex CLI 0.172.0 或更新版本')
     expect(guidance('pi').querySelector('code')?.textContent).toBe('pi install npm:@kliebhan/pi-prompt-autocomplete')
     expect(guidance('pi').textContent).toContain('只对命中规则的 Bash 命令弹出确认')
@@ -94,6 +106,9 @@ it('按目标和 Agent 折叠，只有确认后才按当前配置重启选中的
       params: { agent: 'claude', claudePath: 'C:\\bin\\claude.exe', claudeConfigDir: 'C:\\profile' },
     })
     expect(row.querySelector('[role="status"]')?.textContent).toBe('已重启')
+    await act(() => helpSummary.click())
+    expect(help.open).toBe(true)
+    expect(call).toHaveBeenCalledTimes(1)
   } finally {
     await act(() => root.unmount())
     host.remove()

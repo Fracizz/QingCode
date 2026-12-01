@@ -108,6 +108,7 @@ it('新建超时或关闭后保留当前对话，迟到的结果不影响重试'
     if (method === 'codex.send' && (params as { msg?: { method?: string } }).msg?.method === 'thread/start') {
       starts()
       if (starts.mock.calls.length === 1) await reply
+      if (starts.mock.calls.length === 2) throw Object.assign(new Error('连接中断'), { code: 'network' })
     }
     return actual(...args)
   })
@@ -127,6 +128,11 @@ it('新建超时或关闭后保留当前对话，迟到的结果不影响重试'
     await vi.advanceTimersByTimeAsync(30_000)
     await expect(stalled).resolves.toBe(false)
     expect(app()).toMatchObject({ selectedThreadId: 't-demo', error: '新建对话超时，请检查电脑连接后重试' })
+    const interrupted = app().newThread('codex')
+    useApp.setState({ eventsConnected: false })
+    await expect(interrupted).resolves.toBe(false)
+    expect(app()).toMatchObject({ selectedThreadId: 't-demo', error: '事件连接已断开' })
+    useApp.setState({ eventsConnected: true })
     releaseReady(true)
     await vi.advanceTimersByTimeAsync(0)
     expect(starts).not.toHaveBeenCalled()
@@ -140,6 +146,12 @@ it('新建超时或关闭后保留当前对话，迟到的结果不影响重试'
     await expect(pending).resolves.toBe(false)
     expect(app()).toMatchObject({ selectedThreadId: 't-demo', error: null })
 
+    const lostReply = app().newThread('codex')
+    await vi.advanceTimersByTimeAsync(250)
+    await expect(lostReply).resolves.toBe(false)
+    expect(app()).toMatchObject({ selectedThreadId: 't-demo', error: '新建对话结果未确认，请检查电脑连接后重试' })
+    expect(starts).toHaveBeenCalledTimes(2)
+
     const retry = app().newThread('codex')
     await vi.advanceTimersByTimeAsync(250)
     await expect(retry).resolves.toBe(true)
@@ -150,7 +162,7 @@ it('新建超时或关闭后保留当前对话，迟到的结果不影响重试'
     releaseReply()
     await vi.advanceTimersByTimeAsync(250)
     expect(app()).toMatchObject({ selectedThreadId: selected, error: null })
-    expect(starts).toHaveBeenCalledTimes(2)
+    expect(starts).toHaveBeenCalledTimes(3)
   } finally {
     releaseReady(false)
     releaseReply()

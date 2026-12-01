@@ -189,7 +189,7 @@ it('锁屏时保存完成后补交排队消息，解锁后重连并收回电脑�
     await vi.advanceTimersByTimeAsync(300)
     expect(opened).toHaveBeenCalledTimes(5)
 
-    useApp.setState({ backgroundConnectionEnabled: false })
+    useApp.setState({ backgroundConnectionEnabled: true })
     const creating = state().newThread('codex')
     await vi.advanceTimersByTimeAsync(30)
     expect(completeCreate).toBeTypeOf('function')

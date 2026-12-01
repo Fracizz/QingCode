@@ -75,7 +75,7 @@
 
 系统选择器可等待最多五分钟。图片仅访问系统选择器返回的内容 URI。更新服务器使用系统 HTTPS 证书验证，地址由用户配置，重定向会提示填写直达地址。授权安装前会打开 Android 对应设置，用户返回后可重试。
 
-Activity 返回前台时调用 `window.__qnResume()`。运行中收到配对深链时调用 `window.__qnPairLink(link)`，返回严格 `true` 后清除待处理链接。页面初始化时调用 `pair.pending` 读取冷启动收到的链接，配对仍由用户确认并核对证书指纹。
+Activity 返回前台时通过 `window.__qnResume(awayMs)` 传递离开时长。丢失当前默认网络或建立新默认网络时分别调用 `window.__qnNetworkLost()` 和 `window.__qnNetworkAvailable()`。运行中收到配对深链时调用 `window.__qnPairLink(link)`，返回严格 `true` 后清除待处理链接。页面初始化时调用 `pair.pending` 读取冷启动收到的链接，配对仍由用户确认并核对证书指纹。
 
 ## 页面返回键
 

@@ -22,6 +22,9 @@ export type ModelOption = {
 
 export const EMPTY_MODEL_PREFS: ThreadModelPrefs = { model: null, effort: null, serviceTier: null }
 
+// 后侧闪电在交叠处留白，小尺寸下也能分清两道轮廓。
+export const ULTRAFAST_BOLT_PATH = 'M11 6V2L3 11h4l-2 8 4-4M17 3 9 13h6l-2 8 10-11h-6z'
+
 const text = (value: unknown): string => typeof value === 'string' ? value : ''
 
 /** 字段缺失的条目直接丢弃，不让坏数据进 UI。 */

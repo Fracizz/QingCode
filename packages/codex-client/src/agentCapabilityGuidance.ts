@@ -11,7 +11,10 @@ type CapabilityGuidance = {
 
 export function agentCapabilityGuidance(agent: AgentKind): CapabilityGuidance[] {
   const capabilities = AGENT_CAPABILITIES[agent]
-  const suggestions: CapabilityGuidance = { label: t('下一条提示词建议'), detail: t('每轮结束后，可将收到的建议填入空输入框。') }
+  const suggestions: CapabilityGuidance = {
+    label: t('下一条提示词建议'),
+    detail: t('回复结束后，如果空输入框里出现建议，点击建议或按 Tab 即可填入。你可以修改后再发送。'),
+  }
   if (agent === 'pi') {
     suggestions.detail = t('在运行 pi 的目标机安装扩展，再到电脑端「设置 → Agent → pi」，将可执行文件路径设为带 {flag} 参数的启动脚本。生成建议会额外调用模型。', {
       flag: '--prompt-autocomplete-next-prompt',
@@ -31,7 +34,7 @@ export function agentCapabilityGuidance(agent: AgentKind): CapabilityGuidance[] 
 
   const approvals: CapabilityGuidance = {
     label: t('工具审批'),
-    detail: t('选择需要请求批准的访问模式后，可在对话中处理 Agent 发出的审批。'),
+    detail: t('在输入框底部的访问模式菜单中选择「请求批准」。遇到需要确认的操作（如运行命令或修改文件），可以在对话里允许或拒绝。'),
   }
   if (!capabilities.approvals) {
     approvals.detail = t('pi 默认直接执行工具。可在目标机把 {file} 放入 pi 扩展目录 {directory}，然后重启 pi。该示例只对命中规则的 Bash 命令弹出确认。', {

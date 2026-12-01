@@ -1,3 +1,4 @@
+import { readAppSettings } from './settings/settingsStore'
 import { hostname } from 'node:os'
 import { decodeDirectCode, isPluginManagementMethod } from '@qn/protocol'
 import {
@@ -249,6 +250,12 @@ export function registerTargetMethods(router: BackendRouter): void {
       throw new RouterError('invalid_params', '指纹确认参数无效')
     }
     manager.respondHostKey(params.promptId, params.accept)
+  })
+
+  router.register('mobile.agentAuth', async (params) => {
+    const id = requireId(params)
+    const settings = await readAppSettings(backendConfig.userData)
+    return manager.lastAgentAuth(id, settings.agents[id])
   })
 
   router.register('server.req', async (params) => {

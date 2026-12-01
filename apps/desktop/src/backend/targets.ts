@@ -1,7 +1,9 @@
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
+import { isAgentAuthStatus, type AgentAuthReadings } from '@qn/codex-client'
+import { agentRuntime, configuredAgentRuntime } from '../shared/agentOpenConfig'
 import { AGENT_INSTALL_TIMEOUT_MS, type PluginManagementMethod } from '@qn/protocol'
-import type { AgentKind, BackendMethods, SshTarget, Target, TargetProbe, TargetState, TargetStateEvent } from '../shared/backendApi'
+import type { AgentKind, AppSettings, BackendMethods, SshTarget, Target, TargetProbe, TargetState, TargetStateEvent } from '../shared/backendApi'
 import { loadTargetSecret, updateTargetSecret } from './credentials'
 import { HostKeyGate, type HostKeyDecider } from './hostKeyGate'
 import { connectDirectTarget } from './directTarget'
@@ -67,6 +69,11 @@ interface ConnectionAttempt {
   task: Promise<void>
 }
 
+interface AuthProbeEntry {
+  runtime: Record<string, unknown>
+  reading?: AgentAuthReadings[AgentKind]
+}
+
 interface Session {
   id: string
   target: Target
@@ -109,6 +116,7 @@ function describe(err: unknown): string {
 
 /** id → TargetConnection：统一连接、重连、透传与事件加 targetId。 */
 export class TargetManager {
+  private readonly authReadings = new WeakMap<TargetLink, Map<AgentKind, AuthProbeEntry>>()
   private readonly sessions = new Map<string, Session>()
   private readonly connecting = new Map<string, ConnectionAttempt>()
   private readonly updating = new Set<string>()
@@ -389,10 +397,40 @@ export class TargetManager {
     return this.requestManagement(id, 'agent.restart', params, '请通过本机或 SSH 连接重启 Agent')
   }
 
-  probeAgentAuth(id: string, params: unknown, configured: boolean): Promise<unknown> {
+  async probeAgentAuth(id: string, params: unknown, configured: boolean): Promise<unknown> {
+    const session = this.sessions.get(id)
+    const agent = agentOf(params)
+    const args = isRecord(params) ? params : {}
+    const entry: AuthProbeEntry = { runtime: {} }
+    for (const field of Object.keys(agentRuntime(agent))) {
+      if (args[field] !== undefined) entry.runtime[field] = args[field]
+    }
+    if (session?.link) {
+      const entries = this.authReadings.get(session.link) ?? new Map<AgentKind, AuthProbeEntry>()
+      this.authReadings.set(session.link, entries)
+      entries.set(agent, entry)
+    }
     // 纯 TLS 连接可查询目标默认配置。自定义路径只由本机 IPC 或 SSH 通道传入。
-    if (!configured || this.sessions.get(id)?.target.kind === 'direct') return this.request(id, 'agent.authStatus', params)
-    return this.requestManagement(id, 'agent.authStatus', params, '请通过本机或 SSH 连接检测自定义 Agent')
+    const result = !configured || session?.target.kind === 'direct'
+      ? await this.request(id, 'agent.authStatus', params)
+      : await this.requestManagement(id, 'agent.authStatus', params, '请通过本机或 SSH 连接检测自定义 Agent')
+    if (isRecord(result) && isAgentAuthStatus(result.status)) {
+      const provider = agent === 'pi' && typeof args.provider === 'string' && /^[a-z\d][a-z\d._-]{0,127}$/i.test(args.provider) ? args.provider : undefined
+      entry.reading = { status: result.status, ...(provider ? { provider } : {}) }
+    }
+    return result
+  }
+
+  lastAgentAuth(id: string, preferences: AppSettings['agents'][string] = {}): AgentAuthReadings {
+    const link = this.sessions.get(id)?.link
+    const readings: AgentAuthReadings = {}
+    for (const [agent, entry] of (link && this.authReadings.get(link)) ?? []) {
+      const prefs = preferences[agent]
+      if (entry.reading && prefs?.enabled !== false && isDeepStrictEqual(entry.runtime, configuredAgentRuntime(agent, prefs ?? {}))) {
+        readings[agent] = entry.reading
+      }
+    }
+    return readings
   }
 
   /** npm 安装可能持续数分钟，单独放宽等待时间；直连目标不允许安装。 */

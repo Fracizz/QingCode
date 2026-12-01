@@ -8,7 +8,7 @@ import { useApp, type AppState } from '../store'
 import { closeTopSheet } from '../workspace'
 import { NewSessionButton } from './NewSessionButton'
 
-function setupPicker(newThread = vi.fn<AppState['newThread']>(), onCreated?: () => void) {
+function setupPicker(newThread = vi.fn<AppState['newThread']>(), onCreated?: () => void, desktopAuth?: object) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const prototype = HTMLDialogElement.prototype
   const methods = {
@@ -23,10 +23,14 @@ function setupPicker(newThread = vi.fn<AppState['newThread']>(), onCreated?: () 
   const previous = useApp.getState()
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
-  const conn = { id: 'desktop', name: '电脑', host: '192.0.2.1', port: 38500, fp: '', token: '', desktopName: '电脑', createdAt: 0 }
+  const conn = { id: crypto.randomUUID(), name: '电脑', host: '192.0.2.1', port: 38500, fp: '', token: '', desktopName: '电脑', createdAt: 0 }
   const settings = { defaultAgent: 'codex', agents: {} } as const
   const gateway = new GatewayClient({ call: vi.fn(), onStream: () => () => {} })
   const rpc = vi.spyOn(gateway, 'rpc').mockImplementation(async (_conn, method, request) => {
+    if (method === 'mobile.agentAuth') {
+      if (!desktopAuth) throw new Error('unknown_method')
+      return desktopAuth as never
+    }
     if (method === 'mobile.agents') return settings as never
     const { agent } = (request as { params: { agent: string } }).params
     const status = agent === 'codex' ? 'loggedIn' : agent === 'claude' ? 'apiKey' : 'configured'
@@ -57,6 +61,27 @@ function setupPicker(newThread = vi.fn<AppState['newThread']>(), onCreated?: () 
     },
   }
 }
+
+it('直接显示配对电脑的认证状态，打开弹层无需目标探测', async () => {
+  const { render, open, rpc, cleanup } = setupPicker(undefined, undefined, {
+    codex: { status: 'loggedIn' }, claude: { status: 'apiKey' }, pi: { status: 'configured', provider: 'opencode-go-zen' },
+  })
+  try {
+    await render()
+    await open()
+    const dialog = document.querySelector('dialog')!
+    expect(dialog.textContent).toContain('已登录')
+    expect(dialog.textContent).toContain('已配置 API key')
+    expect(dialog.textContent).toContain('opencode-go-zen · 已配置认证')
+    expect(rpc.mock.calls.filter(([, method]) => method === 'server.req')).toHaveLength(0)
+    await act(() => useApp.setState({ models: {
+      'pi:local': { models: toModelOptions([{ model: 'anthropic/model', isDefault: true }], 'pi'), loading: false, error: null },
+    } }))
+    expect(dialog.textContent).not.toContain('opencode-go-zen')
+  } finally {
+    await cleanup()
+  }
+})
 
 it('手机只在手动检测时查询认证，重开显示上次结果，pi 按当前默认模型的提供方查询', async () => {
   const { rpc, newThread, render, open, cleanup } = setupPicker()
