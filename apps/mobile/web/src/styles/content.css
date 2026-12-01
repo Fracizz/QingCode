@@ -205,6 +205,8 @@
 .qn-image-stage + .qn-zoom-bar { margin-top: 10px; }
 .qn-zoom-bar > .qn-button { border-radius: 999px; }
 
+.qn-message-link { -webkit-touch-callout: none; }
+
 /* 消息里的可点击路径：保持行内排版，只加下划线与强调色。 */
 .qn-path-link {
   display: inline;

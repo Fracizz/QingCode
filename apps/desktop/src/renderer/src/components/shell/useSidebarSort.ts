@@ -7,6 +7,8 @@ type Row = { id: string; group: number }
 type Move = (id: string, anchorId: string, placement: ListPlacement) => void
 export type SidebarSortProps = Pick<DOMAttributes<HTMLElement>, 'onPointerDown' | 'onClickCapture' | 'onKeyDown'>
 
+const dragThreshold = 4
+
 function edgeScroll(list: DOMRect, x: number, y: number) {
   if (x < list.left || x > list.right || y < list.top || y > list.bottom) return 0
   const edge = Math.min(48, list.height / 2)
@@ -16,33 +18,25 @@ function edgeScroll(list: DOMRect, x: number, y: number) {
 }
 
 function compactProjectRows(list: HTMLElement, source: HTMLElement, scroller: HTMLElement) {
-  const { paddingTop, minHeight } = list.style
   const { overflowAnchor } = scroller.style
   const top = source.getBoundingClientRect().top
-  const height = list.getBoundingClientRect().height
   // 显式补偿收起对话造成的位移，避免浏览器的滚动锚定再补偿一次。
   scroller.style.overflowAnchor = 'none'
   list.dataset.sortCompact = 'true'
   const compactTop = source.getBoundingClientRect().top
-  const scrollTop = scroller.scrollTop + compactTop - top
-  if (scrollTop < 0) {
-    // 已到顶部时保留必要的空间，让项目标题和排序落点一起留在鼠标附近。
-    const padding = parseFloat(getComputedStyle(list).paddingTop) || 0
-    list.style.paddingTop = `${padding - scrollTop}px`
-  } else if (scrollTop > scroller.scrollHeight - scroller.clientHeight) {
-    // 收起后内容可能短于视口，临时保留原列表高度供滚动定位。
-    list.style.minHeight = `${height}px`
-  }
-  scroller.scrollTop = Math.max(0, scrollTop)
+  scroller.scrollTop = Math.max(0, scroller.scrollTop + compactTop - top)
+  // 滚到边界时，只移动被拖项目以补足位移，让列表保持紧凑。
+  const offset = top - source.getBoundingClientRect().top
 
-  return () => {
-    const compactTop = source.getBoundingClientRect().top
-    delete list.dataset.sortCompact
-    list.style.paddingTop = paddingTop
-    list.style.minHeight = minHeight
-    const expandedTop = source.getBoundingClientRect().top
-    scroller.scrollTop += expandedTop - compactTop
-    scroller.style.overflowAnchor = overflowAnchor
+  return {
+    offset,
+    restore() {
+      const compactTop = source.getBoundingClientRect().top
+      delete list.dataset.sortCompact
+      const expandedTop = source.getBoundingClientRect().top
+      scroller.scrollTop = Math.max(0, scroller.scrollTop + expandedTop - compactTop - offset)
+      scroller.style.overflowAnchor = overflowAnchor
+    },
   }
 }
 
@@ -59,13 +53,18 @@ function trackSort(
   let items: HTMLElement[] = []
   let slots: [number, number][] = []
   let target = index
-  let expandProjectRows: (() => void) | undefined
+  let projectRows: ReturnType<typeof compactProjectRows> | undefined
+  let activationY = startY
+  let awaitingMovement = false
   const group = rows[index]!.group
   const compact = list.classList.contains('qn-project-tree')
 
   function update() {
-    const offset = y - startY + scroller.scrollTop - startScroll
-    const candidate = dropIndex(slots, index, offset)
+    const scrollOffset = scroller.scrollTop - startScroll
+    const offset = y - startY + scrollOffset + (projectRows?.offset ?? 0)
+    // 收起导致的位移不触发换位，等鼠标或自动滚动继续移动后再计算落点。
+    if (awaitingMovement && Math.abs(y - activationY + scrollOffset) >= dragThreshold) awaitingMovement = false
+    const candidate = awaitingMovement ? index : dropIndex(slots, index, offset)
     target = candidate
     while (rows[target]!.group !== group) target += candidate > index ? -1 : 1
     const gap = slots.length > 1 ? slots[1]![0] - slots[0]![0] - slots[0]![1] : 0
@@ -90,13 +89,17 @@ function trackSort(
     x = e.clientX
     y = e.clientY
     if (!items.length) {
-      if (Math.abs(y - startY) < 4) return
+      if (Math.abs(y - startY) < dragThreshold) return
       const children = Array.from(list.querySelectorAll<HTMLElement>(':scope > [data-sort-row]'))
       if (children[index] !== source) return stop()
       items = children
       button.setPointerCapture?.(pointerId)
       onStart()
-      if (compact) expandProjectRows = compactProjectRows(list, source, scroller)
+      if (compact) {
+        projectRows = compactProjectRows(list, source, scroller)
+        awaitingMovement = Math.abs(projectRows.offset) >= 1
+        activationY = y
+      }
       startScroll = scroller.scrollTop
       slots = items.map((item) => {
         const rect = item.getBoundingClientRect()
@@ -121,7 +124,7 @@ function trackSort(
     delete list.dataset.sorting
     delete source.dataset.dragging
     for (const item of items) item.style.transform = ''
-    expandProjectRows?.()
+    projectRows?.restore()
     onEnd()
   }
   function cancel(e: PointerEvent) { if (e.pointerId === pointerId) stop() }

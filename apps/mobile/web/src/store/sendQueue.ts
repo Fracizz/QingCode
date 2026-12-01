@@ -11,7 +11,7 @@ import {
 import type { StoreApi } from 'zustand'
 import { sessionKey } from '../agents'
 import { getGateway } from '../client'
-import { EMPTY_PREFS, overridesFor, resolveSelection, threadPrefsKey, triggerLabel, type ModelPrefs } from '../models'
+import { EMPTY_PREFS, overridesFor, resolveSelection, threadPrefsKey, triggerLabel, type ModelOption, type ModelPrefs } from '../models'
 import {
   mobileTurnFits, queuedInput, QUEUE_STORAGE_KEY,
   serializeQueues, UNCONFIRMED_QUEUED_SEND, type QueuedSend,
@@ -77,6 +77,7 @@ type SendQueueContext = Pick<StoreApi<AppState>, 'getState' | 'setState'> & {
   turnCompleted: (session: AgentSession, turnId: string) => boolean
   isArchived: (desktopId: string, targetId: string, thread: Pick<ThreadSummary, 'agent' | 'id'>) => boolean
   rememberBranchAccess: (source: SendAddress, threadId: string, items: readonly ItemView[] | undefined) => SessionAccessSelection
+  isFreshThread: (key: string) => boolean
   rememberFreshThread: (key: string, cwd: string) => void
   rememberLocalThread: (address: SendAddress, input: UserInput[]) => void
   rememberSentModelPrefs: (address: SendAddress, sent: ModelPrefs, seen?: ModelPrefs['seen']) => void
@@ -85,7 +86,7 @@ type SendQueueContext = Pick<StoreApi<AppState>, 'getState' | 'setState'> & {
 
 export function createSendQueue({
   getState: get, setState: set, epochs, inBackground, reconnecting, queueStorageWrite, drafts, patchSession,
-  withSession, reloadConversation, flushDeltas, turnCompleted, isArchived, rememberBranchAccess, rememberFreshThread,
+  withSession, reloadConversation, flushDeltas, turnCompleted, isArchived, rememberBranchAccess, isFreshThread, rememberFreshThread,
   rememberLocalThread, rememberSentModelPrefs, selectSentThread,
 }: SendQueueContext) {
   const submitting = new Set<string>()
@@ -725,27 +726,31 @@ export function createSendQueue({
       if (keepDraft && !address) return false
       let queueKey = address ? sendKey(address) : null
       const view = address ? initial.sessions[sessionId]?.state.threads[address.threadId] : undefined
-      const models = initial.models[sessionId]?.models ?? []
+      const modelList = initial.models[sessionId]
       // 模型与推理强度按会话记：已有会话用它自己的选择（没记录时取历史配置），草稿用 agent 默认。
       const prefs = modelPrefsOf(initial, targetId, agent, initial.selectedThreadId)
       const hasImage = attachments.some((item) => item.type === 'image' || item.type === 'localImage')
-      if (attachments.some((item) => item.type === 'localImage')
-        || (hasImage && resolveSelection(models, prefs).model?.imageInput === false)) {
-        set({ error: t('当前模型不支持此图片附件，或附件类型无效') })
-        return false
-      }
+      const hasLocalImage = attachments.some((item) => item.type === 'localImage')
       const message = { text, annotations, attachments, delegate }
       const input = queuedInput(agent, message)
-      const overrides = overridesFor(agent, models, prefs)
+      let overrides = overridesFor(agent, modelList?.models ?? [], prefs)
       const accessSelection = selectedAccessPreference(initial)
       const compactionStarting = !!(queueKey && initial.compactingThreads[queueKey])
       // 引导不可用时的去向：轮次已结束就按普通消息发送，压缩中、斜杠命令等转入排队。
       const plan = mode === 'steer' && address ? planSteer({ agent, view, input, compactionStarting }) : null
-      if (!mobileTurnFits(targetId, agent, initial.selectedThreadId, input, overrides,
-        plan?.route === 'steer' ? plan.turnId : undefined, mobileTurnAccess(initial, agent, accessSelection, address ?? undefined))) {
-        set({ error: t('消息和附件合计超过 1 MiB，请移除部分内容后再发送') })
-        return false
+      const validateInput = (models: readonly ModelOption[]): boolean => {
+        if (hasLocalImage || (hasImage && resolveSelection(models, prefs).model?.imageInput === false)) {
+          set({ error: t('当前模型不支持此图片附件，或附件类型无效') })
+          return false
+        }
+        if (!mobileTurnFits(targetId, agent, initial.selectedThreadId, input, overrides,
+          plan?.route === 'steer' ? plan.turnId : undefined, mobileTurnAccess(initial, agent, accessSelection, address ?? undefined))) {
+          set({ error: t('消息和附件合计超过 1 MiB，请移除部分内容后再发送') })
+          return false
+        }
+        return true
       }
+      if (!validateInput(modelList?.models ?? [])) return false
 
       const pendingUser = userItemFromInput(makeId(), input)
       let previewKey = key
@@ -829,8 +834,21 @@ export function createSendQueue({
         setPreview()
       }
       try {
+        // 先显示用户消息，再等新会话的模型表，确保首轮用上已记住的选择。
+        const modelsReady = queueKey && isFreshThread(queueKey) && modelList?.loading && !modelList.models.length &&
+          (prefs.model || prefs.effort || prefs.serviceTier) ? get().loadModels(targetId, agent) : undefined
         const session = await withSession(targetId, agent, navigation)
         if (!session || epoch !== epochs.desktop || navigation !== epochs.navigation) return false
+        if (modelsReady) {
+          await modelsReady
+          if (epoch !== epochs.desktop || navigation !== epochs.navigation) return false
+          const models = get().models[sessionId]?.models ?? []
+          overrides = overridesFor(agent, models, prefs)
+          if (!validateInput(models)) {
+            setPreview()
+            return false
+          }
+        }
         let threadId = initial.selectedThreadId
         let sentDraftKey = key
         if (!threadId) {

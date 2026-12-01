@@ -6,6 +6,8 @@ import type { AppUpdate, UpdateProgress, UpdateSource } from '../../../../../pac
 declare global {
   interface Window {
     qn: {
+      readTerminalClipboard(): Promise<string>
+      openExternalLink(href: string): Promise<boolean>
       openFile(kind?: 'sshKey' | 'legacyDb' | 'plugin'): Promise<string | null>
       downloadFile(targetId: string, root: string, path: string, openAfterDownload?: boolean,
         onProgress?: (progress: FileDownloadProgress) => void): Promise<boolean>

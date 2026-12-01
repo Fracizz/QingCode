@@ -211,7 +211,7 @@ it('缓存读取不启动 CLI，详情只有周额度时补查，手动刷新共
   const now = vi.spyOn(Date, 'now').mockImplementation(() => systemNow() + advance)
   try {
     await h.bridge.open({})
-    request(h, 'cached', 'qingcode/claude/quota/read', { mode: 'cache' })
+    h.bridge.handleClientMessage(1, { id: 'cached', method: 'qingcode/claude/quota/read', params: { mode: 'cache' } }, true)
     expect(((await response(h, 'cached')).result as Json).rateLimits).toMatchObject({ primary: null })
     expect(h.queries).toHaveLength(0)
 
@@ -234,7 +234,7 @@ it('缓存读取不启动 CLI，详情只有周额度时补查，手动刷新共
     expect(h.queries).toHaveLength(1)
 
     advance = 1
-    request(h, 'r1', 'qingcode/claude/quota/read', { mode: 'detail' })
+    h.bridge.handleClientMessage(1, { id: 'r1', method: 'qingcode/claude/quota/read', params: { mode: 'detail' } }, true)
     expect(((await response(h, 'r1')).result as Json).rateLimits).toMatchObject({
       primary: null, secondary: { usedPercent: 1 },
     })

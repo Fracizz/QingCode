@@ -19,11 +19,13 @@ export function piSkills(commands: unknown): Json[] {
     const name = scalarText(command?.name)
     if (!command || command.source !== 'skill' || !name) return []
     const source = asRecord(command.sourceInfo)
+    const scope = source?.scope ?? command.location
+    const knownScope = scope === 'user' || scope === 'project' || scope === 'temporary'
     return [{
       name,
       description: scalarText(command.description),
-      path: scalarText(source?.path),
-      scope: source?.scope === 'project' ? 'repo' : 'user',
+      path: scalarText(source?.path ?? command.path),
+      ...(knownScope && { scope: scope === 'project' ? 'repo' : scope }),
       enabled: true,
     }]
   })

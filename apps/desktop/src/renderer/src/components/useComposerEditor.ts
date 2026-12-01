@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState,
   type ClipboardEvent, type DragEvent, type KeyboardEvent, type RefObject, type TextareaHTMLAttributes } from 'react'
+import { insertNewline } from '@codemirror/commands'
+import { EditorView } from '@codemirror/view'
 import { AGENT_CAPABILITIES, alternateSendMode, attachmentTextPattern, exactChatCommand, hasSkillToken, insertSkillToken,
   isSlashDraft, planCommandTask, runningSendMode, splitComposerTokens, t, takeSkillTokens } from '@qn/codex-client'
 import { bindImageSelection } from '@qn/codex-client/browser/image-selection'
@@ -8,6 +10,7 @@ import type { AgentKind } from '../../../shared/backendApi'
 import { consumeSlashToken, filterSlashItems, imagePlaceholder, insertImagePlaceholders, slashToken,
   type Attachment, type SkillRef, type SlashItem } from '../lib/attachments'
 import { useRunningSend } from '../features/settings/runningSend'
+import { SEND_KEY_BINDINGS } from '../features/settings/settingsModel'
 import { useSetting } from '../features/settings/settingsStore'
 import { applyMention, imageSendBlock, mentionToken, useMentionSearch, type ImageSupport, type MentionCandidate } from '../features/composer'
 import { appendProjectMention } from '../features/composer/mentions'
@@ -230,12 +233,13 @@ export function useComposerEditor({
   ), [attach?.attachments, imageSupport.allowed, imageSupport.reason])
   const hasAttachments = attachments.length > 0
   const blocked = attach?.blockedReason ?? imageBlock
-  const shortcut = sendKey === 'ctrlEnter' ? 'Ctrl+Enter' : 'Enter'
-  const newlineShortcut = sendKey === 'ctrlEnter' ? 'Enter' : 'Shift+Enter'
+  const { send: shortcut, newline: newlineShortcut, alternate: otherShortcut } = SEND_KEY_BINDINGS[sendKey]
+  const ctrlEnterNewline = sendKey === 'ctrlEnterNewline'
+  const queuedSaveShortcut = ctrlEnterNewline ? otherShortcut : 'Ctrl+Enter'
+  const queuedSaveAriaKeys = ctrlEnterNewline ? 'Control+Shift+Enter Meta+Shift+Enter' : 'Control+Enter Meta+Enter'
   const runningSend = useRunningSend((state) => state.preference)
   const defaultMode = runningSendMode(runningSend)
   const otherMode = alternateSendMode(runningSend)
-  const otherShortcut = sendKey === 'ctrlEnter' ? 'Ctrl+Shift+Enter' : 'Ctrl+Enter'
   const busy = running || compacting
   const slashDraft = useMemo(() => {
     const { text, skills } = takeSkillTokens(value, slash?.knownSkills ?? [])
@@ -254,7 +258,8 @@ export function useComposerEditor({
   const alternate = modeText[actualMode(otherMode)]
   const sendHint = busy
     ? t('{action}（{shortcut}）· {hint}', { action: primary.label, shortcut, hint: primary.hint }) +
-      (running && alternate !== primary ? `${t('；')}${otherShortcut} ${alternate.label}` : '')
+      (running && alternate !== primary ? `${t('；')}${otherShortcut} ${alternate.label}` : '') +
+      ` · ${t('换行（{newline}）', { newline: newlineShortcut })}`
     : t('发送（{shortcut}）· 换行（{newline}）', { shortcut, newline: newlineShortcut })
   const hasDraft = value.trim() !== '' || hasAttachments || annotationCount > 0
   const canSend = !disabled && !sending && !blocked && hasDraft
@@ -370,10 +375,26 @@ export function useComposerEditor({
     if ((event.target as HTMLElement).closest('[data-composer-reference]')) return
     if (!event.nativeEvent.isComposing && event.keyCode !== 229) endComposition()
     if (event.nativeEvent.isComposing || composing.current || event.keyCode === 229) return
-    if (queuedEdit && event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey) {
+    const enterShortcut = event.key === 'Enter'
+      ? `${event.ctrlKey || event.metaKey ? 'Ctrl+' : ''}${event.shiftKey ? 'Shift+' : ''}Enter`
+      : null
+    if (queuedEdit && enterShortcut === queuedSaveShortcut && !event.altKey) {
       event.preventDefault()
       event.stopPropagation()
       if (queuedEdit.canSave && !event.repeat) queuedEdit.save()
+      return
+    }
+    if (ctrlEnterNewline && enterShortcut === newlineShortcut && !event.altKey) {
+      // 文件与技能候选展开时也要让换行键生效。
+      event.preventDefault()
+      const area = areaRef.current
+      if (!area || area.disabled) return
+      const editor = EditorView.findFromDOM(event.currentTarget)
+      if (editor) insertNewline(editor)
+      else {
+        const { selectionStart: start, selectionEnd: end } = area
+        applyDraftEdit(area, { value: value.slice(0, start) + '\n' + value.slice(end), caret: start + 1 })
+      }
       return
     }
     if (imageTextPattern && (event.key === 'Backspace' || event.key === 'Delete')) {
@@ -405,7 +426,7 @@ export function useComposerEditor({
         setActive((index) => (candidates.length ? (index + delta + candidates.length) % candidates.length : 0))
         return
       }
-      if ((event.key === 'Enter' || event.key === 'Tab') && candidates.length > 0) {
+      if (!event.shiftKey && (event.key === 'Enter' || event.key === 'Tab') && candidates.length > 0) {
         event.preventDefault()
         chooseMention(candidates[active])
         return
@@ -447,21 +468,17 @@ export function useComposerEditor({
       }
       return
     }
-    if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-      // 设置 → 通用 → 发送快捷键：Enter 发送，或 Ctrl+Enter 发送（此时 Enter 换行）。
-      const ctrl = event.ctrlKey || event.metaKey
-      if (!event.shiftKey && (sendKey === 'ctrlEnter' ? ctrl : !ctrl)) {
-        event.preventDefault()
-        submit()
-      } else if (running && ctrl && event.shiftKey === (sendKey === 'ctrlEnter')) {
-        // 运行中用另一组组合键临时换一种发送方式。
-        event.preventDefault()
-        submit(otherMode)
-      }
+    if (enterShortcut === shortcut) {
+      event.preventDefault()
+      submit()
+    } else if (running && enterShortcut === otherShortcut) {
+      // 运行中用另一组组合键临时换一种发送方式。
+      event.preventDefault()
+      submit(otherMode)
     }
   }
 
-  const applyClipboardEdit = (area: HTMLTextAreaElement, next: { value: string; caret: number }) => {
+  const applyDraftEdit = (area: HTMLTextAreaElement, next: { value: string; caret: number }) => {
     if (next.value === value) area.setSelectionRange(next.caret, next.caret)
     else {
       pendingCaret.current = next.caret
@@ -476,18 +493,23 @@ export function useComposerEditor({
     const area = areaRef.current
     if (!area || (!pastedText && names.length === 0)) return
     const next = insertImagePlaceholders(value, names, { start: area.selectionStart, end: area.selectionEnd }, pastedText)
-    applyClipboardEdit(area, next)
+    applyDraftEdit(area, next)
   }
 
-  const onCut = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+  const copyDraftSelection = (event: ClipboardEvent<HTMLTextAreaElement>) => {
     if (!targetId || !attach?.clipboard) return
     const area = event.currentTarget
     const selection = writeDraftClipboard(event.clipboardData, targetId, value, area.selectionStart, area.selectionEnd,
       attach.clipboard.getAttachments())
+    if (selection) event.preventDefault()
+    return selection
+  }
+
+  const onCut = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    const selection = copyDraftSelection(event)
     if (!selection) return
-    event.preventDefault()
     const { start, end } = selection
-    applyClipboardEdit(area, { value: value.slice(0, start) + value.slice(end), caret: start })
+    applyDraftEdit(event.currentTarget, { value: value.slice(0, start) + value.slice(end), caret: start })
   }
 
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
@@ -502,7 +524,7 @@ export function useComposerEditor({
       const text = draft.text.replace(new RegExp(pattern, 'g'), (token) => labels.get(token) ?? token)
       const area = event.currentTarget
       const { selectionStart: start, selectionEnd: end } = area
-      applyClipboardEdit(area, { value: value.slice(0, start) + text + value.slice(end), caret: start + text.length })
+      applyDraftEdit(area, { value: value.slice(0, start) + text + value.slice(end), caret: start + text.length })
       return
     }
     if (event.clipboardData.files.length === 0) return
@@ -541,6 +563,7 @@ export function useComposerEditor({
       if (mirrorRef.current) mirrorRef.current.scrollTop = event.currentTarget.scrollTop
     },
     onKeyDown,
+    onCopy: copyDraftSelection,
     onCut,
     onPaste,
     onDrop,
@@ -568,6 +591,6 @@ export function useComposerEditor({
     tokenParts, highlightTokens, imeActive, attachments, hasAttachments, active, setActive, menuOpen, mentionOpen,
     mentionQuery, matches, candidates, mentionSearch, choose, chooseMention, blocked, busy, primary,
     modeText, sendHint, canSend, canSteer, stopInPrimarySlot, suggestedText, acceptPromptSuggestion, shortcutAction,
-    activateShortcut, addFilesAtCaret, textareaHandlers, submit,
+    activateShortcut, addFilesAtCaret, textareaHandlers, submit, queuedSaveAriaKeys,
   }
 }

@@ -28,6 +28,8 @@ export type ThreadView = {
   historyCursor?: ThreadHistoryCursor | null
   /** 每轮的结果、计时与所含条目，用于显示工作过程和停止提示。 */
   turns?: TurnMeta[]
+  /** 关闭分支侧聊时已确认的轮次。会话显示为空闲，轮次仍保留原结果。 */
+  acknowledgedTurnId?: string
   /** Thread 上记录的模型与推理强度（Codex 为该会话最近一次的配置），用于恢复会话时的初始选择。 */
   /** serviceTier：undefined 表示历史没回报（如 thread/read），null 表示未开快速等档位。 */
   savedConfig?: SavedThreadConfig

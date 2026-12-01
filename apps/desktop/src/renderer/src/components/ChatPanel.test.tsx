@@ -16,7 +16,7 @@ import { skillsKey, useSkills } from '../store/skills'
 import { useTargets } from '../store/targets'
 import { useUi } from '../store/ui'
 import { ChatPanel } from './ChatPanel'
-import { TooltipProvider } from './primitives'
+import { TooltipProvider, tooltipDelay } from './primitives'
 import { RenderBoundary } from './RenderBoundary'
 import { SideChat } from './SideChat'
 import { MainHeader } from './shell/MainHeader'
@@ -199,12 +199,16 @@ it.each(['codex', 'pi'] as const)('%s 从输入框打开对话用量，压缩时
   }
 })
 
-it.each(['claude', 'codex', 'pi'] as const)('%s 引导正文和附件在聊天中显示，回显后结束等待', async (agent) => {
+it.each([
+  ['claude', '主聊'], ['codex', '主聊'], ['pi', '主聊'], ['codex', '侧聊'],
+] as const)('%s %s 在消息操作栏显示引导等待图标，回显后结束等待', async (agent, panel) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const initial = useCodex.getState()
   const targetId = 'local'
   const threadId = 'thread'
+  const parentThreadId = panel === '侧聊' ? 'parent' : threadId
   const key = sessionKey(targetId, agent)
   const transport = new BackendCodexTransport(targetId, agent, { send: vi.fn().mockResolvedValue(undefined), onRecv: () => () => {} })
   const rpc = new CodexRpc(transport)
@@ -223,16 +227,29 @@ it.each(['claude', 'codex', 'pi'] as const)('%s 引导正文和附件在聊天�
   const root = createRoot(host)
   try {
     await act(() => {
-      useCodex.setState({ currentTargetId: targetId, currentAgent: agent, currentThreadId: threadId,
-        pendingSends: {}, sendingMessage: null, sessions: { [key]: session } })
-      root.render(<TooltipProvider><ChatPanel onConnect={() => {}} onAddTarget={() => {}} /></TooltipProvider>)
+      useCodex.setState({ currentTargetId: targetId, currentAgent: agent, currentThreadId: parentThreadId,
+        pendingSends: {}, sendingMessage: null, sessions: { [key]: session }, sideChats: {} })
+      if (panel === '侧聊') useCodex.setState({ sideChats: { [currentChatKey(useCodex.getState())]: {
+        targetId, agent, cwd: '/work', parentThreadId, threadId,
+        open: true, busy: false, expired: false, draft: '', draftId: Symbol(), firstMessage: '', annotations: [], error: null,
+      } } })
+      root.render(<TooltipProvider delayDuration={tooltipDelay}>{panel === '侧聊'
+        ? <SideChat /> : <ChatPanel onConnect={() => {}} onAddTarget={() => {}} />}</TooltipProvider>)
     })
     const bubble = host.querySelector('[data-turn-anchor="steer"]')
     expect(bubble?.textContent).toContain('补充要求')
     expect(bubble?.querySelector('button[aria-label="打开附件 note.txt"]')).toBeTruthy()
-    const status = bubble?.querySelector('[role="status"]')
-    expect(status?.textContent).toBe('等待读取引导…')
-    expect(status?.querySelector('svg')?.getAttribute('class')).toContain('animate-')
+    const status = bubble?.querySelector<HTMLElement>('[role="status"]')!
+    const actions = bubble?.querySelector('button[aria-label="复制消息"]')?.parentElement
+    expect(status.parentElement).toBe(actions)
+    expect(actions?.previousElementSibling?.textContent).toContain('补充要求')
+    expect(status.querySelector('.sr-only')?.textContent).toBe('等待读取引导…')
+    expect(status.querySelector('svg')?.getAttribute('class')).toContain('animate-')
+    await act(() => {
+      status.dispatchEvent(new MouseEvent('pointermove', { bubbles: true }))
+      vi.advanceTimersByTime(tooltipDelay)
+    })
+    expect(document.body.querySelector('[role="tooltip"]')?.textContent).toBe('等待读取引导…')
     expect(host.querySelector('[aria-label="发送队列"]')).toBeNull()
 
     const state = applyNotification(session.state, { method: 'item/completed', params: {
@@ -243,12 +260,14 @@ it.each(['claude', 'codex', 'pi'] as const)('%s 引导正文和附件在聊天�
     expect(host.querySelectorAll('[data-turn-anchor="steer"]')).toHaveLength(1)
     expect(host.querySelector('[data-turn-anchor="steer"]')?.textContent).toContain('补充要求')
     expect(host.textContent).not.toContain('等待读取引导…')
+    expect(document.body.querySelector('[role="tooltip"]')).toBeNull()
   } finally {
     await act(() => root.unmount())
     rpc.dispose()
     transport.dispose()
     host.remove()
     useCodex.setState(initial)
+    vi.useRealTimers()
     vi.unstubAllGlobals()
   }
 })
@@ -432,9 +451,26 @@ it.each(['主对话', '侧边对话'])('%s用原输入框编辑队列，保存�
   }
 })
 
-it.each(['local', 'remote'])('剪切选区后把图片和文件粘贴到另一条对话（%s）', async (targetId) => {
+it.each([
+  { action: 'cut', targetId: 'local', atomic: false },
+  { action: 'cut', targetId: 'remote', atomic: false },
+  { action: 'copy', targetId: 'local', atomic: false },
+  { action: 'copy', targetId: 'remote', atomic: true },
+] as const)('$action 选区后把图片和文件粘贴到另一条对话（$targetId）', async ({ action, targetId, atomic }) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const rangeRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+  if (atomic) {
+    Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [] })
+    vi.stubGlobal('ClipboardEvent', class extends Event {
+      readonly clipboardData: DataTransfer | null
+
+      constructor(type: string, init: ClipboardEventInit) {
+        super(type, init)
+        this.clipboardData = init.clipboardData ?? null
+      }
+    })
+  }
   const initial = useCodex.getState()
   const initialTargets = useTargets.getState()
   const image = new File(['png'], 'shot.png', { type: 'image/png' })
@@ -452,43 +488,52 @@ it.each(['local', 'remote'])('剪切选区后把图片和文件粘贴到另一�
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   const input = () => host.querySelector('textarea')!
-  const clipboardEvent = (type: 'cut' | 'paste', data: Map<string, string>, files: File[] = []) => {
+  const editor = () => atomic ? host.querySelector<HTMLElement>('.cm-content')! : input()
+  const clipboardEvent = (type: 'copy' | 'cut' | 'paste', data: Map<string, string>, files: File[] = []) => {
     const event = new Event(type, { bubbles: true, cancelable: true })
     Object.defineProperty(event, 'clipboardData', { value: {
       files, getData: (format: string) => data.get(format) ?? '', setData: (format: string, value: string) => data.set(format, value),
+      clearData: () => data.clear(),
     } })
     return event
   }
   try {
     await act(() => root.render(<TooltipProvider><ChatPanel onConnect={() => {}} onAddTarget={() => {}} /></TooltipProvider>))
-    await act(() => input().dispatchEvent(clipboardEvent('paste', new Map([['text/plain', '保留正文']]), [image, file])))
-    expect(input().value).toBe('保留正文 [shot.png] [report.txt]')
+    await act(() => editor().dispatchEvent(clipboardEvent('paste', new Map([['text/plain', '保留正文']]), [image, file])))
+    const source = '保留正文 [shot.png] [report.txt]'
+    expect(input().value).toBe(source)
     expect(host.querySelector('button[aria-label="查看图片 shot.png"]')).toBeTruthy()
 
     const clipboard = new Map<string, string>()
-    const cut = clipboardEvent('cut', clipboard)
+    const transfer = clipboardEvent(action, clipboard)
     await act(() => {
-      // 选区从图片标签中间开始，到文件标签中间结束。
-      input().setSelectionRange(7, input().value.length - 2)
-      input().dispatchEvent(cut)
+      // 选区在文件标签中间结束，复制时也包含前面的正文。
+      input().setSelectionRange(action === 'cut' ? 7 : 0, source.length - 2)
+      editor().dispatchEvent(transfer)
     })
-    expect(cut.defaultPrevented).toBe(true)
-    expect(clipboard.get('text/plain')).toBe('[shot.png] [report.txt]')
-    expect(input().value).toBe('保留正文 ')
-    expect(input().selectionStart).toBe(5)
-    expect(host.querySelector('[aria-label="查看图片 shot.png"], [data-qn-tip="report.txt"]')).toBeNull()
+    expect(transfer.defaultPrevented).toBe(true)
+    const cut = action === 'cut'
+    expect(clipboard.get('text/plain')).toBe(cut ? '[shot.png] [report.txt]' : source)
+    expect(clipboard.get('application/x-qingcode-draft')).toBeTruthy()
+    expect(input().value).toBe(cut ? '保留正文 ' : source)
+    expect(input().selectionStart).toBe(cut ? 5 : 0)
+    expect(!!host.querySelector('[aria-label="查看图片 shot.png"]')).toBe(!cut)
+    expect(!!host.querySelector('[data-qn-tip="report.txt"]')).toBe(!cut)
 
     await act(() => useCodex.setState({ currentTargetId: targetId, currentThreadId: 'destination' }))
-    await act(() => input().dispatchEvent(clipboardEvent('paste', new Map(), [image])))
+    await act(() => editor().dispatchEvent(clipboardEvent('paste', new Map(), [image])))
     expect(input().value).toBe('[shot.png]')
-    await act(() => input().dispatchEvent(clipboardEvent('paste', clipboard)))
-    expect(input().value).toBe('[shot.png][shot-2.png] [report.txt]')
+    await act(() => editor().dispatchEvent(clipboardEvent('paste', clipboard)))
+    const pasted = cut ? '[shot.png][shot-2.png] [report.txt]' : '[shot.png]保留正文 [shot-2.png] [report.txt]'
+    expect(input().value).toBe(pasted)
     expect(readImage).toHaveBeenCalledTimes(2)
     if (targetId === 'remote') expect(upload).toHaveBeenCalledExactlyOnceWith('remote', file)
     else expect(upload).not.toHaveBeenCalled()
 
-    await act(() => input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
-    expect(send).toHaveBeenCalledExactlyOnceWith('', expect.objectContaining({ input: [
+    await act(() => editor().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+    const message = cut ? '' : appendImageNote(pasted, ['shot.png', 'shot-2.png'])
+    expect(send).toHaveBeenCalledExactlyOnceWith(message, expect.objectContaining({ input: [
+      ...(cut ? [] : [{ type: 'text', text: message, text_elements: [] }]),
       { type: 'image', url: dataUrl }, { type: 'image', url: dataUrl },
       { type: 'mention', name: 'report.txt', path: targetId === 'remote' ? '/uploads/report.txt' : '/local/report.txt' },
     ] }))
@@ -499,6 +544,10 @@ it.each(['local', 'remote'])('剪切选区后把图片和文件粘贴到另一�
     useTargets.setState(initialTargets, true)
     readImage.mockRestore()
     upload.mockRestore()
+    if (atomic) {
+      if (rangeRects) Object.defineProperty(Range.prototype, 'getClientRects', rangeRects)
+      else Reflect.deleteProperty(Range.prototype, 'getClientRects')
+    }
     vi.unstubAllGlobals()
   }
 })

@@ -166,7 +166,7 @@ export function Composer({
     tokenParts, highlightTokens, imeActive, attachments, hasAttachments, active, setActive, menuOpen, mentionOpen,
     mentionQuery, matches, candidates, mentionSearch, choose, chooseMention, blocked, busy, primary,
     modeText, sendHint, canSend, canSteer, stopInPrimarySlot, suggestedText, acceptPromptSuggestion, shortcutAction,
-    activateShortcut, addFilesAtCaret, textareaHandlers, submit,
+    activateShortcut, addFilesAtCaret, textareaHandlers, submit, queuedSaveAriaKeys,
   } = useComposerEditor({
     value, onChange, onSend, agent, running, sending, compacting, compactionStarting, steerBlocked, disabled, compact,
     targetId, root, inPlanMode: accessMode === 'plan', annotationCount, onProjectQuote, projectQuoteKey, onQueuedEditFileReference, fontSize, fontFamily,
@@ -371,7 +371,7 @@ export function Composer({
               <span className="text-ui-sm font-medium text-qn-muted">{t('重新编辑排队消息')}</span>
               <div className="ml-auto flex items-center gap-1.5">
                 <button type="button" className="qn-button-subtle h-8" aria-keyshortcuts="Escape" onClick={queuedEdit.cancel}>{t('取消')}</button>
-                <button type="button" className="qn-button h-8" aria-keyshortcuts="Control+Enter Meta+Enter"
+                <button type="button" className="qn-button h-8" aria-keyshortcuts={queuedSaveAriaKeys}
                   onClick={queuedEdit.save} disabled={!queuedEdit.canSave}>{t('保存')}</button>
               </div>
             </div>

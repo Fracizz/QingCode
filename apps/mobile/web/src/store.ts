@@ -1162,6 +1162,7 @@ export const useApp = create<AppState>((set, get, api) => {
     turnCompleted: (session, turnId) => completedTurns.get(session.transport)?.has(turnId) === true,
     isArchived,
     rememberBranchAccess,
+    isFreshThread: (key) => freshThreads.has(key),
     rememberFreshThread: (key, cwd) => { freshThreads.set(key, cwd) },
     rememberLocalThread,
     rememberSentModelPrefs,
@@ -1774,8 +1775,12 @@ export const useApp = create<AppState>((set, get, api) => {
           throw new Error(t('当前目标不支持预设中的访问模式'))
         }
         if (!get().models[session.key]?.models.length && (prefs.model || prefs.effort || prefs.serviceTier)) {
-          await get().loadModels(targetId, picked)
-          if (!isCurrent()) return false
+          // 普通对话可以先打开供用户写草稿，只有命名预设必须先确认模型可用。
+          const loading = get().loadModels(targetId, picked)
+          if (preset) {
+            await loading
+            if (!isCurrent()) return false
+          }
         }
         if (preset && !agentPresetModelAvailable(preset, get().models[session.key]?.models ?? [])) {
           throw new Error(t('此目标没有预设中的模型或推理强度'))

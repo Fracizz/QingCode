@@ -1,5 +1,9 @@
 // 键为中文原文，值为英文。
 export default {
+  '链接操作': 'Link actions',
+  '在默认浏览器中打开': 'Open in default browser',
+  '复制链接地址': 'Copy link address',
+  '复制链接文字': 'Copy link text',
   'Codex 额度自动刷新间隔': 'Codex quota auto-refresh interval',
   '仅在界面可见且目标活跃时自动查询。': 'Automatically checks only while the app is visible and the target is active.',
   '{minutes} 分钟（默认）': '{minutes} min (default)',
@@ -105,8 +109,9 @@ export default {
   '对话条目分页未前进，请重试': 'Session item paging stalled. Try again',
 
   // 对话与审批
-  '内置命令': 'Built-in command',
+  'Agent内置': 'Agent built-in',
   '技能': 'Skill',
+  '全局': 'Global',
   '正在压缩对话…': 'Compacting session…',
   '排队压缩': 'Queue compaction',
   '压缩已在排队': 'Compaction is already queued',

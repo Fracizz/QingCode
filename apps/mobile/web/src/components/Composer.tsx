@@ -1,7 +1,7 @@
 import { useAtomicComposer } from '../../../../desktop/src/renderer/src/features/composer/atomicComposer'
 import {
   AGENT_CAPABILITIES, attachmentTextPattern, chatCommandQuery, composeAttachmentText, exactChatCommand, hasSkillToken, imagePlaceholder,
-  insertImagePlaceholders, insertSkillToken, isSlashDraft, matchingChatCommands, planCommandTask, removePlaceholder, runningSendMode, splitComposerTokens, t,
+  insertImagePlaceholders, insertSkillToken, isSlashDraft, matchingChatCommands, planCommandTask, removePlaceholder, runningSendMode, skillBadgeLabel, splitComposerTokens, t,
   takeSkillTokens, translateMessage, uniqueImageName, type ChatCommandId, type SlashCommandView, type UserInput,
 } from '@qn/codex-client'
 import { bindImageSelection } from '@qn/codex-client/browser/image-selection'
@@ -514,18 +514,18 @@ export function Composer({
               <span className="min-w-0 flex-1">
                 <span className="block truncate">
                   {entry.kind === 'skill'
-                    ? <span className="qn-mono font-semibold">/{entry.skill.name}</span>
+                    ? <span className="qn-mono">/{entry.skill.name}</span>
                     : `/${entry.kind === 'command' ? entry.name : entry.command.name}`}
                   {entry.kind === 'native' && entry.command.argumentHint && <span className="ml-1.5 text-xs text-qn-muted">{entry.command.argumentHint}</span>}
                 </span>
                 <span className="block truncate text-xs text-qn-muted">
                   {entry.kind === 'command' ? commands?.unavailable(entry.id) ?? entry.description
-                    : entry.kind === 'native' ? entry.command.description || t('Agent 命令') : entry.skill.description || entry.skill.scope}
+                    : entry.kind === 'native' ? entry.command.description || t('Agent 命令') : entry.skill.description}
                 </span>
               </span>
               {entry.kind !== 'native' && (
                 <span className="shrink-0 rounded-full bg-qn-text/10 px-2 text-xs leading-5 whitespace-nowrap text-qn-text/85">
-                  {entry.kind === 'skill' ? t('技能') : t('内置命令')}
+                  {entry.kind === 'skill' ? skillBadgeLabel(entry.skill.scope) : t('Agent内置')}
                 </span>
               )}
             </button>

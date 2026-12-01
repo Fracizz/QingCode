@@ -57,7 +57,6 @@ const AGENT_ONLY_METHODS = new Map<string, readonly AgentKind[]>([
   ['account/usage/read', ['codex']],
   ['account/rateLimitResetCredit/consume', ['codex']],
   ['mcpServerStatus/list', ['codex']],
-  ['skills/list', ['codex', 'claude']],
   ['qingcode/backgroundTasks/list', ['claude']],
   ['qingcode/backgroundTasks/stop', ['claude']],
   ['qingcode/commands/list', ['claude', 'pi']],

@@ -184,7 +184,12 @@ export type LegacyImportResult = {
 }
 
 // T23 设置界面：字段名是写入 userData/settings.json 的白名单，未知字段一律丢弃。
-export type SettingsSendKey = 'enter' | 'ctrlEnter'
+export type SettingsSendKey = 'enter' | 'ctrlEnter' | 'ctrlEnterNewline'
+
+export function isSettingsSendKey(value: unknown): value is SettingsSendKey {
+  return value === 'enter' || value === 'ctrlEnter' || value === 'ctrlEnterNewline'
+}
+
 export type SettingsDensity = 'comfortable' | 'compact'
 /** 界面主题：深色为默认，灰色是抬亮的中性灰，浅色是白底。 */
 export type SettingsTheme = 'dark' | 'gray' | 'light'

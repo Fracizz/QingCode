@@ -2,10 +2,11 @@
 import { act, Profiler } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
-import { applyNotification, CodexRpc, type ServerNotification } from '@qn/codex-client'
+import { addEnglishMessages, applyNotification, CodexRpc, getLocale, setLocale, type ServerNotification } from '@qn/codex-client'
 import { LOCAL_TARGET, type Project, type SshTarget } from '../../../../shared/backendApi'
 import { useSettings } from '../../features/settings/settingsStore'
 import { AppUpdateDialog } from '../../features/updates/AppUpdateDialog'
+import componentsEn from '../../i18n/components.en'
 import { sessionKey } from '../../lib/agents'
 import { emptyThreadPrefs, parseThreadPrefs } from '../../lib/threadPrefs'
 import { BackendCodexTransport } from '../../lib/codexTransport'
@@ -68,8 +69,15 @@ it('侧栏底部图标提供可访问名称和应用内提示，并打开对应�
   }
 })
 
-it('侧栏帮助文档可在应用内阅读、跳转目录和切换语言', async () => {
+it.each([
+  ['zh', '帮助文档', '设置', '在线帮助文档', '反馈 Bug', '访问 GitHub', '%E5%B8%AE%E5%8A%A9%E6%96%87%E6%A1%A3.md'],
+  ['en', 'User guide', 'Settings', 'Online user guide', 'Report a bug', 'Visit GitHub', 'HELP.md'],
+] as const)('侧栏帮助菜单打开在线指南、反馈页面和仓库首页（%s）', async (locale, help, settings, guide, issue, github, guidePath) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const open = vi.spyOn(window, 'open').mockReturnValue(null)
+  const initialLocale = getLocale()
+  addEnglishMessages(componentsEn)
+  setLocale(locale)
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   const noop = () => {}
@@ -77,42 +85,37 @@ it('侧栏帮助文档可在应用内阅读、跳转目录和切换语言', asyn
   try {
     await act(() => root.render(<TooltipProvider><Sidebar onMobile={noop} onRemoteConnections={noop} onImport={noop} onSettings={noop}
       onAdd={noop} onAddProject={noop} onEdit={noop} onSelect={noop} onConnect={noop} onDisconnect={noop} onForgetSecret={noop} /></TooltipProvider>))
-    const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="帮助文档"]')!
-    expect(trigger.previousElementSibling?.getAttribute('aria-label')).toBe('设置')
-    expect(trigger.getAttribute('aria-haspopup')).toBe('dialog')
+    const trigger = host.querySelector<HTMLButtonElement>(`button[aria-label="${help}"]`)!
+    expect(trigger.previousElementSibling?.getAttribute('aria-label')).toBe(settings)
+    expect(trigger.getAttribute('aria-haspopup')).toBe('menu')
     await act(() => trigger.focus())
-    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('帮助文档')
-    await act(() => trigger.click())
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(help)
 
-    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
-    const content = dialog.querySelector<HTMLElement>('[lang="zh-CN"]')!
-    const heading = content.querySelector<HTMLElement>('h2[id="快捷键"]')!
-    const scrollToHeading = vi.fn()
-    heading.scrollIntoView = scrollToHeading
-    const shortcuts = [...content.querySelectorAll('a')].find((link) => link.textContent === '快捷键')!
-    const url = window.location.href
-    await act(() => shortcuts.click())
-    expect(scrollToHeading).toHaveBeenCalledExactlyOnceWith({ block: 'start' })
-    expect(document.activeElement).toBe(heading)
-    expect(window.location.href).toBe(url)
-    expect(content.querySelector('a[href$="/docs/agent-capabilities.md"]')?.getAttribute('target')).toBe('_blank')
-
-    const scrollToStart = vi.fn()
-    content.scrollIntoView = scrollToStart
-    const languageSwitch = () => [...content.querySelectorAll('button')].find((button) => ['English', '简体中文'].includes(button.textContent!))!
-    await act(() => languageSwitch().click())
-    expect(scrollToStart).toHaveBeenCalledExactlyOnceWith({ block: 'start' })
-    expect(content.lang).toBe('en')
-    expect(content.querySelector('h2[id="keyboard-shortcuts"]')).not.toBeNull()
-    await act(() => languageSwitch().click())
-    expect(content.lang).toBe('zh-CN')
-
-    await act(() => dialog.querySelector<HTMLButtonElement>('button[aria-label="关闭"]')!.click())
-    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    await act(() => trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
+    const items = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    expect(items().map((item) => item.textContent)).toEqual([guide, issue, github])
+    expect(open).not.toHaveBeenCalled()
+    await act(() => items()[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+    expect(open).toHaveBeenCalledExactlyOnceWith(`https://github.com/Fracizz/QingCode/blob/next/${guidePath}`, '_blank', 'noopener,noreferrer')
+    expect(document.querySelector('[role="menu"]')).toBeNull()
     await vi.waitFor(() => expect(document.activeElement).toBe(trigger))
+
+    await act(() => trigger.dispatchEvent(new MouseEvent('pointerdown', { button: 0, bubbles: true })))
+    await act(() => items()[1]!.click())
+    expect(open).toHaveBeenCalledTimes(2)
+    expect(open).toHaveBeenLastCalledWith('https://github.com/Fracizz/QingCode/issues/new', '_blank', 'noopener,noreferrer')
+    expect(document.querySelector('[role="menu"]')).toBeNull()
+
+    await act(() => trigger.dispatchEvent(new MouseEvent('pointerdown', { button: 0, bubbles: true })))
+    await act(() => items()[2]!.click())
+    expect(open).toHaveBeenCalledTimes(3)
+    expect(open).toHaveBeenLastCalledWith('https://github.com/Fracizz/QingCode', '_blank', 'noopener,noreferrer')
+    expect(document.querySelector('[role="menu"]')).toBeNull()
   } finally {
     await act(() => root.unmount())
     host.remove()
+    setLocale(initialLocale)
+    open.mockRestore()
     vi.unstubAllGlobals()
   }
 })
@@ -386,11 +389,13 @@ it('侧栏和项目管理共用跨主机顺序，两种布局分别保存', asyn
     const tree = firstRow.parentElement!
     vi.spyOn(scrollList, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 260, 200))
     visible().forEach((title, i) => {
-      vi.spyOn(project(title!).closest('[data-sort-row]')!, 'getBoundingClientRect')
+      const row = project(title!).closest<HTMLElement>('[data-sort-row]')!
+      vi.spyOn(row, 'getBoundingClientRect')
         .mockImplementation(() => {
           const conversations = !tree.dataset.sortCompact && project('L1').getAttribute('aria-expanded') === 'true' ? 100 : 0
           const padding = parseFloat(tree.style.paddingTop) || 0
-          const top = 110 + i * 40 + padding + (i > 0 ? conversations : 0) - scrollList.scrollTop
+          const shift = parseFloat(row.style.transform.slice('translateY('.length)) || 0
+          const top = 110 + i * 40 + padding + (i > 0 ? conversations : 0) - scrollList.scrollTop + shift
           return new DOMRect(0, top, 250, 32 + (i === 0 ? conversations : 0))
         })
     })
@@ -400,12 +405,14 @@ it('侧栏和项目管理共用跨主机顺序，两种布局分别保存', asyn
     const nextFrame = () => act(() => { vi.advanceTimersToNextFrame() })
 
     const source = project('L2').closest<HTMLElement>('[data-sort-row]')!
+    const firstTop = firstRow.getBoundingClientRect().top
     const startTop = source.getBoundingClientRect().top
     await pointer(project('L2'), 'pointerdown', startTop + 15)
     await pointer(window, 'pointermove', startTop + 20)
     expect(tree.dataset.sortCompact).toBe('true')
-    expect(source.getBoundingClientRect().top).toBe(startTop)
-    expect(source.style.transform).toBe('translateY(5px)')
+    expect(firstRow.getBoundingClientRect().top).toBe(firstTop)
+    expect(source.getBoundingClientRect().top).toBe(startTop + 5)
+    expect(tree.style.minHeight).toBe('')
     expect(firstRow.style.transform).toBe('')
     expect(project('R1').closest<HTMLElement>('[data-sort-row]')!.style.transform).toBe('')
     await pointer(window, 'pointerup', startTop + 20)
@@ -413,6 +420,7 @@ it('侧栏和项目管理共用跨主机顺序，两种布局分别保存', asyn
     expect(project('L1').getAttribute('aria-expanded')).toBe('true')
     expect(tree.dataset.sortCompact).toBeUndefined()
     expect(tree.style.paddingTop).toBe('')
+    expect(source.getBoundingClientRect().top).toBe(startTop)
     await act(() => useProjects.getState().setExpanded(local[0]!, false))
 
     await pointer(project('R2'), 'pointerdown', 245)

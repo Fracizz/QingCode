@@ -896,6 +896,9 @@ describe('PiHost 扩展对话框、改名、技能与上下文占用', () => {
       if (type === 'get_commands') {
         return { success: true, data: { commands: [
           { name: 'skill:review', description: '审查', source: 'skill', sourceInfo: { path: '/s', scope: 'project' } },
+          { name: 'skill:run', source: 'skill', sourceInfo: { path: '/run', scope: 'temporary' } },
+          { name: 'skill:personal', source: 'skill', path: '/personal', location: 'user' },
+          { name: 'skill:unknown', source: 'skill' },
           { name: 'fix', source: 'prompt' },
         ] } }
       }
@@ -912,6 +915,9 @@ describe('PiHost 扩展对话框、改名、技能与上下文占用', () => {
     expect(h.method('thread/name/updated')[0]?.params).toEqual({ threadId, threadName: '新名字' })
     expect(responseFor(h.sent, 3)?.result).toEqual({ data: [{ cwd: '/work', errors: [], skills: [
       { name: 'skill:review', description: '审查', path: '/s', scope: 'repo', enabled: true },
+      { name: 'skill:run', description: '', path: '/run', scope: 'temporary', enabled: true },
+      { name: 'skill:personal', description: '', path: '/personal', scope: 'user', enabled: true },
+      { name: 'skill:unknown', description: '', path: '', enabled: true },
     ] }] })
     expect(h.method('thread/tokenUsage/updated').at(-1)?.params).toMatchObject({
       turnId: h.turnId, tokenUsage: { modelContextWindow: 2000, last: { totalTokens: 600 } },

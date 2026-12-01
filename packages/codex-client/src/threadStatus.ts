@@ -48,7 +48,8 @@ function isQuestion(approval: unknown): boolean {
   return Array.isArray(questions) && questions.length > 0
 }
 
-type SessionView = Pick<ThreadView, 'activity' | 'status' | 'backgroundTasks'> & { pendingApprovals: readonly unknown[] }
+type SessionView = Pick<ThreadView, 'activity' | 'status' | 'backgroundTasks' | 'turns' | 'acknowledgedTurnId'> &
+  { pendingApprovals: readonly unknown[] }
 type SessionThreads = Readonly<Record<string, ThreadView>>
 
 const activeSubagentParents = new WeakMap<SessionThreads, ReadonlySet<string>>()
@@ -95,6 +96,11 @@ export function sessionDisplayStatus(view?: SessionView, listed?: ThreadActivity
   const onlyBackground = view?.backgroundTasks && view.activity === undefined && view.status === 'idle' && !view.pendingApprovals.length
   const status = sessionStatus(onlyBackground ? undefined : view, listed, unread)
   if (view?.backgroundTasks?.length && status !== 'pending' && status !== 'input') return 'running'
+  if (!unread && view?.acknowledgedTurnId && isThreadOutcome(status)) {
+    const latest = view.turns?.at(-1)
+    if (status === latest?.outcome && (view.acknowledgedTurnId === latest.id ||
+      view.acknowledgedTurnId === latest.promptSuggestionTurnId)) return 'idle'
+  }
   return status
 }
 

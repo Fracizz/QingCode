@@ -73,6 +73,76 @@ it('流式长回复的独立段落完成后复用节点并启用行内文件路�
   }
 })
 
+it('手机版长按链接可复制路径，并可在新标签页打开网页', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.useFakeTimers()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const url = 'https://example.com/docs?q=one%20two#start'
+  const open = vi.spyOn(window, 'open').mockReturnValue(null)
+  const copy = vi.fn<(command: string, value: string | undefined, dialog: Element | null) => boolean>(() => true)
+  // 局域网 HTTP 网页无异步剪贴板权限，回退时对话框需要已经关闭。
+  Object.defineProperty(document, 'execCommand', { configurable: true, value: (command: string) =>
+    copy(command, document.querySelector('textarea')?.value, document.querySelector('dialog[open]')) })
+  const dialogMethods = Object.entries({
+    showModal(this: HTMLDialogElement) { this.open = true },
+    close(this: HTMLDialogElement) { this.open = false },
+  }).map(([name, value]) => {
+    const descriptor = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, name)
+    Object.defineProperty(HTMLDialogElement.prototype, name, { value, configurable: true })
+    return { name, descriptor }
+  })
+  const action = (label: string) => [...document.querySelectorAll('dialog[open] button')].find((button) => button.textContent === label) as HTMLButtonElement
+  const press = (element: Element, type: string, clientX = 0) => {
+    element.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: 'touch', isPrimary: true, clientX }))
+  }
+  const actions = { cwd: '/repo', openFile: vi.fn(), openDiff: vi.fn() }
+  try {
+    await act(() => root.render(<FileActionsContext.Provider value={actions}>
+      <Markdown text={`[文档](${url}) · [文件](./src/a.ts#L42)`} streaming={false} />
+    </FileActionsContext.Provider>))
+    const file = host.querySelector<HTMLElement>('[role="link"]')!
+    await act(() => {
+      press(file, 'pointerdown')
+      press(file, 'pointermove', 20)
+      vi.advanceTimersByTime(500)
+    })
+    expect(document.querySelector('dialog')).toBeNull()
+    await act(() => {
+      press(file, 'pointerdown')
+      vi.advanceTimersByTime(500)
+    })
+    await act(() => action('复制路径').click())
+    expect(copy).toHaveBeenCalledExactlyOnceWith('copy', '/repo/src/a.ts', null)
+    expect(actions.openFile).not.toHaveBeenCalled()
+    await act(() => file.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })))
+    expect(actions.openFile).not.toHaveBeenCalled()
+    await act(() => file.click())
+    expect(actions.openFile).toHaveBeenCalledExactlyOnceWith({ path: '/repo/src/a.ts', line: 42 })
+    await act(() => file.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
+    await act(() => action('复制引用').click())
+    expect(copy).toHaveBeenLastCalledWith('copy', './src/a.ts#L42', null)
+    await act(() => host.querySelector('a')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
+    await act(() => action('复制链接文字').click())
+    expect(copy).toHaveBeenLastCalledWith('copy', '文档', null)
+    await act(() => host.querySelector('a')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
+    await act(() => action('在新标签页中打开').click())
+    expect(open).toHaveBeenCalledExactlyOnceWith(url, '_blank', 'noopener,noreferrer')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    clearToasts()
+    Reflect.deleteProperty(document, 'execCommand')
+    for (const { name, descriptor } of dialogMethods) {
+      if (descriptor) Object.defineProperty(HTMLDialogElement.prototype, name, descriptor)
+      else Reflect.deleteProperty(HTMLDialogElement.prototype, name)
+    }
+    open.mockRestore()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
+})
+
 it('聊天 diff 可选连续新行送到批注栏，项目目录外不提供批注', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.body.appendChild(document.createElement('div'))

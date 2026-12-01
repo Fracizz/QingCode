@@ -55,18 +55,19 @@ it('选中的目标加入侧栏，从侧栏移除活动目标时回到本机', (
 })
 
 it('只在强制更新回包后展示版本，并区分已是当前版本和失败', async () => {
-  const version = '1.0.0+abcdef012345'
+  const version = '0.0.5-beta.6+abcdef012345'
+  const releaseVersion = 'v0.0.5-beta.6'
   let finish!: (result: { version: string; updated: boolean }) => void
   backend.call.mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
   const pending = useTargets.getState().forceUpdate('local')
   expect(useTargets.getState().notice).toBeNull()
   finish({ version, updated: true })
   await pending
-  expect(useTargets.getState().notice).toBe(`Server 已更新至 ${version}`)
+  expect(useTargets.getState().notice).toBe(`Server 已更新至 ${releaseVersion}`)
 
   backend.call.mockResolvedValueOnce({ version, updated: false })
   await useTargets.getState().forceUpdate('local')
-  expect(useTargets.getState().notice).toBe(`Server 已是当前版本 ${version}`)
+  expect(useTargets.getState().notice).toBe(`Server 已是当前版本 ${releaseVersion}`)
 
   backend.call.mockRejectedValueOnce(new Error('无法确认更新后的 Server 版本'))
   await useTargets.getState().forceUpdate('local')

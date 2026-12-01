@@ -11,6 +11,12 @@ ipcRenderer.on('backend-port', (event) => {
 const isSmoke = new URLSearchParams(window.location.search).get('smoke') === '1'
 
 contextBridge.exposeInMainWorld('qn', {
+  readTerminalClipboard: async (): Promise<string> => {
+    // 只在点击或按键产生的用户激活期间读取系统剪贴板。
+    if (!navigator.userActivation.isActive) throw new Error('Terminal paste requires user activation')
+    return ipcRenderer.invoke('terminal:readClipboard')
+  },
+  openExternalLink: (href: string): Promise<boolean> => ipcRenderer.invoke('link:openExternal', href),
   openFile: (kind?: 'sshKey' | 'legacyDb' | 'plugin'): Promise<string | null> =>
     ipcRenderer.invoke('dialog:openFile', kind ?? 'sshKey'),
   downloadFile: async (targetId: string, root: string, path: string, openAfterDownload = false,

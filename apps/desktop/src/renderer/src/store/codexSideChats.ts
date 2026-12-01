@@ -15,6 +15,7 @@ import {
   type TargetSession,
 } from './codexState'
 import type { createCodexSessions } from './codexSessions'
+import { markThreadUnread } from './unreadSync'
 
 export function createCodexSideChats({ get, set }: CodexStore, {
   sessions, changingParentThreads, submitting, interruptAndWait, updatePending, pausePending, inheritThreadPrefs,
@@ -310,6 +311,16 @@ export function createCodexSideChats({ get, set }: CodexStore, {
           }
         }
         if (chat && chatKey && get().pendingSends[chatKey]?.length) updatePending(chat, () => [])
+        if (side.forked && chat) {
+          patchSession(sessionKey(targetId, agent), (session) => {
+            const view = session.state.threads[chat.threadId]
+            const latest = view?.turns?.at(-1)
+            if (!view || !latest?.outcome) return session
+            const thread = { ...view, acknowledgedTurnId: latest.promptSuggestionTurnId ?? latest.id }
+            return { ...session, state: { ...session.state, threads: { ...session.state.threads, [chat.threadId]: thread } } }
+          })
+          markThreadUnread(targetId, agent, chat.threadId, false)
+        }
         dropSide(key, side)
       } catch (err) {
         if (chat) pausePending(chat, t('结束侧聊失败，队列已暂停'))

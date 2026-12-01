@@ -99,7 +99,7 @@
 - Agent：在目标机安装官方 `codex`、`claude` 或 `pi`，并在官方程序中完成登录或提供方配置。
 - 手机端：Android 8.0 及以上，并且能通过局域网、Tailscale 或端口转发访问运行中的电脑。
 
-在桌面端点击左侧栏底部、设置齿轮右边的问号图标，即可离线查看操作步骤、快捷键与常见问题。也可在仓库中阅读[帮助文档](./帮助文档.md)。
+在桌面端点击左侧栏底部的问号图标，可选择在默认浏览器中查看[在线帮助文档](./帮助文档.md)、[反馈 Bug](https://github.com/Fracizz/QingCode/issues/new)或[访问 GitHub](https://github.com/Fracizz/QingCode)。
 
 ## 从旧版迁移
 

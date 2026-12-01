@@ -99,8 +99,9 @@ describe('自动读取额度', () => {
 
   it.each([
     new CodexRpcError('Method not found', -32601),
+    new CodexRpcError('直连授权不允许此 Agent RPC 方法', -32000, 'forbidden'),
     new CodexRpcError('Unsupported gateway method', -32000, { code: 'forbidden' }),
-  ])('兼容旧 daemon 或手机网关，缺读数的详情沿用旧刷新方法', async (unsupported) => {
+  ])('兼容旧 daemon、直连白名单与手机网关，缺读数的详情沿用旧刷新方法', async (unsupported) => {
     const request = vi.fn()
     const rpc = { request }
     const resetsAt = Date.now() / 1000 + 60

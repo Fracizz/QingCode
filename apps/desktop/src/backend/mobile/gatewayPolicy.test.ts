@@ -1,6 +1,15 @@
 import { expect, it } from 'vitest'
 import { checkRpcWhitelist, forwardRpcParams } from './gatewayPolicy'
 
+it('手机可查询 pi 技能列表，并只转发工作目录', () => {
+  const request = (params: object) => ({
+    targetId: 'local', agent: 'pi', msg: { id: 's', method: 'skills/list', params },
+  })
+  const source = request({ cwds: ['/project'], forceReload: true })
+  expect(checkRpcWhitelist('codex.send', source).ok).toBe(true)
+  expect(forwardRpcParams({ params: source }, 'codex.send')).toEqual(request({ cwds: ['/project'] }))
+})
+
 it('手机对话目标与代码评审只转给 Codex，目标写入需声明用户来源', () => {
   const check = (agent: string, method: string, params?: object) =>
     checkRpcWhitelist('codex.send', { targetId: 'local', agent, msg: { id: 't', method, params } })

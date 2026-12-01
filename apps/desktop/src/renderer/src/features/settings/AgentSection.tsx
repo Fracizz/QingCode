@@ -20,6 +20,7 @@ import { BackendCallError, call } from '../../lib/backend'
 import { queryAgentAuth } from '../../lib/agentAuth'
 import { friendlyError } from '../../lib/errors'
 import { targetDotClass, targetStateLabel } from '../../lib/targetStatus'
+import { WebLink } from '../files/LinkMenu'
 import { serverCall } from '../workspace/serverCall'
 import {
   AGENT_INSTALL_SOURCE_OPTIONS,
@@ -213,7 +214,7 @@ function AgentRow({
               <dd className="space-y-1 text-qn-muted">
                 <p>{detail}</p>
                 {command && <code className="block wrap-anywhere text-qn-text">{command}</code>}
-                {link && <a className="cursor-default text-qn-text underline" href={link.href} target="_blank" rel="noreferrer">{link.label}</a>}
+                {link && <WebLink className="text-qn-text underline" href={link.href}>{link.label}</WebLink>}
               </dd>
             </div>
           ))}
