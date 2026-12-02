@@ -141,15 +141,26 @@ describe('按会话记忆模型偏好', () => {
     expect(prefsFor({}, 'codex', sid, 't3', models)).toEqual(EMPTY_PREFS)
   })
 
-  it('Claude 历史的完整模型 ID 对应到别名，缺强度时沿用默认', () => {
+  it('Claude 历史的完整模型 ID 对应到别名，缺强度时不借用本机默认强度', () => {
     const claude = toModelOptions([
       { model: 'default', displayName: '默认' },
       { model: 'opus', displayName: 'Opus' },
       { model: 'opus[1m]', displayName: 'Opus 1M' },
     ])
     const table = { 'claude:local': { model: null, effort: 'max', serviceTier: null } }
+    // 电脑端的会话没有显式强度时，手机不能把自己的默认强度发回去改写它。
     expect(prefsFor(table, 'claude', 'claude:local', 't', claude, { model: 'claude-opus-5-5', effort: null }))
-      .toMatchObject({ model: 'opus', effort: 'max', serviceTier: null })
+      .toMatchObject({ model: 'opus', effort: null, serviceTier: null })
+    expect(prefsFor(table, 'claude', 'claude:local', 't', claude, { model: 'claude-opus-5-5', effort: 'high' }))
+      .toMatchObject({ model: 'opus', effort: 'high' })
+  })
+
+  it('Claude 会话历史没给出模型时不套用本机默认，新会话仍用默认', () => {
+    const claude = toModelOptions([{ model: 'sonnet', displayName: 'Sonnet' }, { model: 'opus', displayName: 'Opus' }])
+    const table = { claude: { model: 'sonnet', effort: 'high', serviceTier: null } }
+    expect(prefsFor(table, 'claude', 'claude:local', 't', claude)).toEqual(EMPTY_PREFS)
+    expect(prefsFor(table, 'claude', 'claude:local', 't', claude, { model: 'gone', effort: null })).toEqual(EMPTY_PREFS)
+    expect(prefsFor(table, 'claude', 'claude:local', null, claude)).toMatchObject({ model: 'sonnet', effort: 'high' })
   })
 
   it('Codex 历史回报的服务档位恢复快速开关，没回报时沿用默认', () => {

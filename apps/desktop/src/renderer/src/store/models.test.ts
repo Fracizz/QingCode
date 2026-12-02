@@ -70,7 +70,7 @@ describe('按会话记模型与推理强度', () => {
     expect(prefsFor(useModels.getState(), 'local', 'codex', 'old').effort).toBe('medium')
   })
 
-  it('Claude 历史的完整模型 ID 对应到别名，强度缺失时沿用默认；对不上或列表未就绪时不落记录', () => {
+  it('Claude 历史的完整模型 ID 对应到别名，强度缺失时不借用本机默认强度；对不上或列表未就绪时不落记录', () => {
     const { seedFromHistory, markThreadSent } = useModels.getState()
     markThreadSent('local', 'claude', 't0', { ...EMPTY_PREFS, effort: 'xhigh' })
     seedFromHistory('local', 'claude', 'early', { model: 'claude-opus-5-5', effort: null })
@@ -81,9 +81,12 @@ describe('按会话记模型与推理强度', () => {
       loading: false, error: null,
     } } }))
     seedFromHistory('local', 'claude', 't1', { model: 'claude-opus-5-5', effort: null })
-    expect(prefsFor(useModels.getState(), 'local', 'claude', 't1')).toMatchObject({ model: 'opus', effort: 'xhigh', serviceTier: null })
+    expect(prefsFor(useModels.getState(), 'local', 'claude', 't1')).toMatchObject({ model: 'opus', effort: null, serviceTier: null })
     seedFromHistory('local', 'claude', 't2', { model: 'claude-mystery-1', effort: null })
     expect(useModels.getState().threadPrefs[threadPrefsKey('local', 'claude', 't2')]).toBeUndefined()
+    // 没有记录的已有会话不套用本机默认，发送时不带模型和强度覆盖。
+    expect(prefsFor(useModels.getState(), 'local', 'claude', 't2')).toEqual(EMPTY_PREFS)
+    expect(overridesFor('local', 'claude', 't2')).toEqual({})
   })
 
   it('pi 历史按 provider/id 精确对应，并带回思考档位', () => {

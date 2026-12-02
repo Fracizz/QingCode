@@ -90,9 +90,17 @@ it('完全访问需要勾选确认后才能保存，保存时带上档位、模�
       </TooltipProvider>)
     })
     expect(trigger('权限').textContent).toContain('请求批准')
+    // 权限档位带图标，和输入区的访问模式按钮一致。
+    expect(trigger('权限').querySelector('svg.lucide-shield')).not.toBe(null)
     // 模型来自目标上已缓存的 model/list；没选模型时推理强度不可选。
     expect(trigger('推理强度').disabled).toBe(true)
     await choose('模型', 'GPT-5 Codex')
+    // 档位说明走本地化文案，不再把服务端英文原样显示。
+    await act(() => trigger('推理强度').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
+    expect([...document.querySelectorAll('[role="option"]')]
+      .find((item) => item.textContent?.startsWith('高'))?.textContent).toContain('推理更深入')
+    await act(() => document.querySelector<HTMLElement>('[role="option"]')!
+      .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
     await choose('推理强度', '高')
     await enter(dialog().querySelector('input[maxlength="120"]')!, '巡检')
     await enter(dialog().querySelector('textarea')!, '检查进展')

@@ -83,7 +83,11 @@ export function prefsFor(
   if (!threadId) return base
   const own = table[threadPrefsKey(sessionId, threadId)]
   if (own) return reconcileThreadPrefs(agent, models, own, saved) ?? own
-  return historyModelPrefs(agent, models, base, saved) ?? base
+  // 本机没动过的会话（多半是电脑端开的）：Claude / pi 不把本机默认的强度借给它，发送时不带强度覆盖，免得改写电脑端的设置。
+  const fromHistory = historyModelPrefs(agent, models, agent === 'codex' ? base : { ...base, effort: null }, saved)
+  if (fromHistory) return fromHistory
+  // 历史还没给出模型（如电脑端刚开、尚无回复）：不套用本机默认，让发送沿用该会话在 Agent 一侧的配置。
+  return agent === 'codex' ? base : { ...EMPTY_PREFS }
 }
 
 /** 写入会话记录并挪到末尾（最近使用）；会话记录超出上限时丢弃最早的，agent 默认不受影响。 */

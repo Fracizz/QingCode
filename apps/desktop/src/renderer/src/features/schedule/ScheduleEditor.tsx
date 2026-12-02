@@ -11,7 +11,8 @@ import { threadListFor, useCodex } from '../../store/codex'
 import { useThreadPrefs } from '../../store/threadPrefs'
 import { isSamePath, toWorkspaceRoot } from '../explorer/treeModel'
 import { useSettings } from '../settings/settingsStore'
-import { effortLabel, localizeModelDescription } from '../../lib/models'
+import { effortHint, effortLabel, localizeModelDescription } from '../../lib/models'
+import { AccessModeIcon } from '../access/accessIcons'
 import { accessHint, accessLabels, AGENTS, formatTime, scheduleCall, scheduleError, type ScheduleProject } from './scheduleApi'
 import { useScheduleModels } from './useScheduleModels'
 import { ScheduleTimeField, scheduleTimeFormat } from './ScheduleTimeField'
@@ -205,7 +206,10 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
             placeholder={t('跟随模型默认')} disabled={!efforts.length}
             options={[
               { value: '', label: t('跟随模型默认') },
-              ...efforts.map((item) => ({ value: item.value, label: effortLabel(item.value), description: t(item.description) })),
+              // 档位说明按界面语言本地化，和输入区的模型选择器用同一份文案。
+              ...efforts.map((item) => ({
+                value: item.value, label: effortLabel(item.value), description: effortHint(item.value, item.description),
+              })),
             ]}
             onValueChange={setEffort} />
         </div>
@@ -213,7 +217,11 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
       {accessModes.length > 0 && <div className="space-y-1">
         <span>{t('权限')}</span>
         <Select aria-label={t('权限')} value={access} className="w-full"
-          options={accessModes.map((mode) => ({ value: mode, label: accessLabels[mode] }))}
+          options={accessModes.map((mode) => ({
+            value: mode,
+            // 图标与输入区的访问模式按钮一致，下拉收起时也能一眼看出当前档位。
+            label: <span className="flex min-w-0 items-center gap-2"><AccessModeIcon mode={mode} /><span className="truncate">{accessLabels[mode]}</span></span>,
+          }))}
           onValueChange={(value) => { setAccessChoice(value as ScheduleAccessMode); setFullAccessAcknowledged(false) }} />
         <p className={access === 'fullAccess' ? 'text-qn-warn' : 'text-qn-muted'}>{accessHint(agent, access)}</p>
       </div>}

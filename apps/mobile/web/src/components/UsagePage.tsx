@@ -242,6 +242,7 @@ function UsageDetail({ target, onBack }: { target: Target; onBack: () => void })
   const reportConnection = useApp((s) => gatewayAvailable(s) ? s.connections.find((item) => item.id === s.activeId) : undefined)
   const [reports, setReports] = useState<UsageReports>({})
   const [reportReadFailed, setReportReadFailed] = useState(false)
+  const [reportsLoading, setReportsLoading] = useState(false)
   const [reportRevision, setReportRevision] = useState(0)
 
   useEffect(() => {
@@ -253,6 +254,7 @@ function UsageDetail({ target, onBack }: { target: Target; onBack: () => void })
   useEffect(() => {
     if (!reportConnection) return
     let active = true
+    setReportsLoading(true)
     void getGateway().rpc<unknown>(reportConnection, 'usageReports.list', {
       targetId: target.id, preferLive: true, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       ...(reportRevision > 0 ? { refresh: true } : {}),
@@ -260,9 +262,11 @@ function UsageDetail({ target, onBack }: { target: Target; onBack: () => void })
       if (!active) return
       setReports(parseUsageReports(value))
       setReportReadFailed(false)
+      setReportsLoading(false)
     }, (error: unknown) => {
       // 老版本电脑尚未开放读取，保留原用量界面。
       if (!active) return
+      setReportsLoading(false)
       setReports((previous) => previous.ccusageMissing ? { ...previous, ccusageMissing: undefined } : previous)
       setReportReadFailed(!(error instanceof NativeRequestError && error.code === 'forbidden'))
     })
@@ -307,13 +311,13 @@ function UsageDetail({ target, onBack }: { target: Target; onBack: () => void })
             <CodexQuotaSection targetId={target.id} available={available} opened={codexOpened} onRead={refresh} />
             <CodexUsageSection targetId={target.id} opened={codexOpened} report={reports.codex} />
             <CodexAccountSection targetId={target.id} />
-            <UsageHistorySection report={reports.codex} />
+            <UsageHistorySection report={reports.codex} loading={reportsLoading} />
           </UsageCard>
         )}
         {claudeEnabled && (
           <UsageCard agent="claude">
             <ClaudeQuotaSection targetId={target.id} opened={claudeOpened} failed={claudeFailed && available} />
-            <UsageHistorySection report={reports.claude} installHint={installHint('claude')} />
+            <UsageHistorySection report={reports.claude} loading={reportsLoading} installHint={installHint('claude')} />
           </UsageCard>
         )}
         {agents.includes('pi') && (
@@ -321,7 +325,7 @@ function UsageDetail({ target, onBack }: { target: Target; onBack: () => void })
             <UsageSection agent="pi" title={t('额度')}>
               <p className="qn-usage-empty-text">{t('不提供账号额度数据。会话用量可在对话中查看。')}</p>
             </UsageSection>
-            <UsageHistorySection report={reports.pi} installHint={installHint('pi')} />
+            <UsageHistorySection report={reports.pi} loading={reportsLoading} installHint={installHint('pi')} />
           </UsageCard>
         )}
       </PullToRefresh>
