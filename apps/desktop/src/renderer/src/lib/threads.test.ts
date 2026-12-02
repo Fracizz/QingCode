@@ -26,6 +26,13 @@ describe('会话列表归一化', () => {
     expect(result[1]?.updatedAt).toBe(1_700_000_050_000)
   })
 
+  it('仅 Codex 的对话带存储路径', () => {
+    const data = [{ id: 'a', preview: 'x', path: '/home/u/.codex/sessions/rollout-a.jsonl' }]
+    expect(toThreadSummaries({ data }, 'codex')[0]?.storagePath).toBe('/home/u/.codex/sessions/rollout-a.jsonl')
+    expect(toThreadSummaries({ data }, 'claude')[0]?.storagePath).toBeUndefined()
+    expect(toThreadSummaries({ data: [{ id: 'b', preview: 'x', path: null }] }, 'codex')[0]?.storagePath).toBeUndefined()
+  })
+
   it('接受裸数组与非法输入', () => {
     expect(toThreadSummaries([{ id: 'x', preview: 'hi' }])).toHaveLength(1)
     expect(toThreadSummaries(undefined)).toEqual([])

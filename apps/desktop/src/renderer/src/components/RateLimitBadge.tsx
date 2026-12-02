@@ -245,7 +245,8 @@ function Body({
               <ResetCredits key={targetId} targetId={targetId} entry={entry} opened={opened} now={now} />
             </section>
 
-            <AccountUsageSummary entry={entry} opened={opened} now={now} report={report} />
+            {/* 有 ccusage 报表时只展示目标机历史用量，避免与账号总用量重复。 */}
+            {!report && <AccountUsageSummary entry={entry} opened={opened} now={now} report={report} />}
             {entry?.account && (
               <section className="space-y-2" aria-label={t('账号')}>
                 <h3 className="font-semibold">{t('账号')}</h3>
@@ -269,7 +270,8 @@ function Body({
             )}
           </div>
         )}
-        {report && <TargetUsageSummary report={report} now={now} />}
+        {/* Claude、Codex 用分割线与上方额度区分；pi 没有额度区，历史用量直接置顶。 */}
+        {report && <div className={hasQuota ? 'border-t border-qn-border pt-4' : undefined}><TargetUsageSummary report={report} now={now} /></div>}
         {!hasQuota && !report && <p role="status" className="text-ui-sm text-qn-muted">
           {reportLoading ? t('正在处理用量报表…') : t('暂无用量数据')}
         </p>}
