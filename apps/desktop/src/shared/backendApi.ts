@@ -65,6 +65,12 @@ export type EnableDirectParams = {
 /** 连接测试结果：认证通过且远端环境满足部署要求。 */
 export type TargetProbe = { os: string; nodeVersion: string }
 
+export type SshNodeInstallPhase = 'connecting' | 'downloading' | 'uploading' | 'verifying' | 'finishing'
+
+export type SshNodeInstallParams = { operationId: string; password?: string; passphrase?: string } & (
+  { id: string } | { input: SshTargetInput }
+)
+
 /** 服务端直连：远端自行运行 `qn-server.cjs serve`，桌面端经 TLS（证书指纹固定）连接；token 存 secrets。 */
 export type DirectTarget = {
   id: string
@@ -276,6 +282,8 @@ export interface BackendMethods {
     result: void
   }
   'target.forceUpdate': { params: { id: string }; result: { version: string; updated: boolean } }
+  'target.installNode': { params: SshNodeInstallParams; result: TargetProbe }
+  'target.cancelNodeInstall': { params: { operationId: string }; result: boolean }
   /** 用表单里的当前值试连，不保存、不部署；带 id 时未填的密码/口令取已保存的。 */
   'target.test': {
     params: SshTargetInput & { password?: string; passphrase?: string }
@@ -329,6 +337,7 @@ export interface BackendEvents {
   'settings.access': { globalAccessModes: GlobalAccessModes }
   'settings.defaultAgents': Record<string, never>
   'target.state': TargetStateEvent
+  'target.nodeInstallProgress': { operationId: string; phase: SshNodeInstallPhase }
   'hostKey.prompt': HostKeyPrompt
   'codex.recv': { targetId: string; agent?: AgentKind; seq: number | null; msg: unknown; replay?: true }
   'server.evt': { targetId: string; name: string; payload: unknown }

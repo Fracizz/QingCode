@@ -10,10 +10,12 @@ import type {
   SshTargetInput,
   TargetProbe,
 } from '../../../shared/backendApi'
-import { CopySshNodeInstallCommand } from './CopySshNodeInstallCommand'
+import { sshNodeInstallCommand } from '../../../shared/sshNodeInstall'
 import { FeedbackRow } from './FeedbackRow'
 import { FormField } from './FormField'
 import { PasswordInput } from './PasswordInput'
+import { openSshNodeInstall } from './SshNodeInstallDialog'
+import { SshNodeInstallNotice } from './SshNodeInstallNotice'
 import type { ConnectCredentials } from '../store/targets'
 import { useTargets } from '../store/targets'
 import { friendlyError } from '../lib/errors'
@@ -151,6 +153,10 @@ export function TargetForm({
   const patch = (part: Partial<Draft>) => {
     setDraft((value) => ({ ...value, ...part }))
     setPassed(null)
+    if (part.host !== undefined || part.port !== undefined || part.username !== undefined ||
+        part.authKind !== undefined || part.keyPath !== undefined) {
+      setError((message) => sshNodeInstallCommand(message) ? null : message)
+    }
   }
   const patchDirect = (part: Partial<DirectDraft>) => setDirectDraft((value) => ({ ...value, ...part }))
 
@@ -164,8 +170,6 @@ export function TargetForm({
 
   /** 校验表单；不通过时写入错误并返回 null。 */
   const buildInput = (): SshTargetInput | null => {
-    setError(null)
-    setPassed(null)
     const port = Number(draft.port)
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
       setError(t('端口需为 1–65535 的整数'))
@@ -329,6 +333,8 @@ export function TargetForm({
   })
 
   const runTest = async () => {
+    setError(null)
+    setPassed(null)
     const input = buildInput()
     if (!input) return
     try {
@@ -344,6 +350,8 @@ export function TargetForm({
   const submit = async (event: FormEvent) => {
     event.preventDefault()
     if (busy !== null) return
+    setError(null)
+    setPassed(null)
     const input = buildInput()
     if (!input) return
     const credentials = typedCredentials()
@@ -618,8 +626,22 @@ export function TargetForm({
         icon={<CircleCheck size={15} />}
         className="rounded-lg bg-qn-ok/10 px-3 py-2 text-ui leading-5 text-qn-ok"
       />
-      <ErrorNote message={error} actions={<CopySshNodeInstallCommand message={error} />}
-        onClose={() => setError(null)} className="select-text" />
+      {!directMode && error && sshNodeInstallCommand(error) ? (
+        <SshNodeInstallNotice message={error} onInstall={(event) => {
+          const input = buildInput()
+          if (!input) return
+          openSshNodeInstall({
+            input,
+            credentials: typedCredentials(),
+            trigger: event.currentTarget,
+            onInstalled: (probe) => {
+              if (!alive.current) return
+              setError(null)
+              setPassed(describeProbe(probe))
+            },
+          })
+        }} />
+      ) : <ErrorNote message={error} onClose={() => setError(null)} className="select-text" />}
       </form>
     </Modal>
   )

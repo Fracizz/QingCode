@@ -36,6 +36,7 @@ export const STALE_SERVER_NOTICE = '旧版 Server 仍在运行，保持连接时
 const PROBE_PREFIX = 'QN_'
 const TOKEN_PATTERN = /^[0-9a-f]{64}$/
 const SHA256_PATTERN = /^[0-9a-f]{64}$/
+export const SSH_NODE_RUNTIME_DIR = '.qingcode-next/runtimes/installed'
 
 const isRecord = (x: unknown): x is Record<string, unknown> =>
   typeof x === 'object' && x !== null && !Array.isArray(x)
@@ -54,7 +55,7 @@ export function buildProbeCommand(): string {
     `for node in "$(command -v node)" "\${VOLTA_HOME:-$HOME/.volta}/bin/node" "$HOME/.local/bin/node" ` +
       `"\${NVM_DIR:-$HOME/.nvm}"/versions/node/*/bin/node ` +
       `"\${FNM_DIR:-\${XDG_DATA_HOME:-$HOME/.local/share}/fnm}"/node-versions/*/installation/bin/node ` +
-      `/usr/local/bin/node /opt/homebrew/bin/node /usr/bin/node; do ` +
+      `/usr/local/bin/node /opt/homebrew/bin/node /usr/bin/node "$HOME/${SSH_NODE_RUNTIME_DIR}/node"; do ` +
       `[ -f "$node" ] && [ -x "$node" ] || continue; ` +
       `version=$("$node" -v 2>/dev/null) || continue; ` +
       `major=\${version#v}; major=\${major%%[.+-]*}; ` +
@@ -268,12 +269,12 @@ function nodeExpression(source: string): string {
   return `eval(Buffer.from('${encoded}','base64').toString())`
 }
 
-function powershellCommand(lines: readonly string[]): string {
+export function powershellCommand(lines: readonly string[]): string {
   const encoded = Buffer.from(lines.join('\n'), 'utf16le').toString('base64')
   return `powershell.exe -NoProfile -NonInteractive -EncodedCommand ${encoded}`
 }
 
-function powershellLiteral(value: string): string {
+export function powershellLiteral(value: string): string {
   return `'${value.replace(/['‘’]/g, '$&$&')}'`
 }
 
@@ -328,6 +329,7 @@ export function buildWindowsFallbackProbeCommand(): string {
     '}',
     "if ($env:LOCALAPPDATA) { $paths += Join-Path $env:LOCALAPPDATA 'Programs\\nodejs\\node.exe' }",
     "if ($env:NVM_SYMLINK) { $paths += Join-Path $env:NVM_SYMLINK 'node.exe' }",
+    `$paths += Join-Path ([Environment]::GetFolderPath('UserProfile')) '${SSH_NODE_RUNTIME_DIR}/node.exe'`,
     'foreach ($path in ($paths | Select-Object -Unique)) {',
     '  if (!(Test-Path -LiteralPath $path -PathType Leaf)) { continue }',
     '  $version = & $path -v 2>$null',
@@ -337,7 +339,8 @@ export function buildWindowsFallbackProbeCommand(): string {
     '}',
     "Write-Output 'QN_OS=win32'",
     "Write-Output ('QN_HOME=' + [Environment]::GetFolderPath('UserProfile').Replace('\\', '/'))",
-    "Write-Output ('QN_ARCH=' + $env:PROCESSOR_ARCHITECTURE)",
+    '$arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }',
+    "Write-Output ('QN_ARCH=' + $arch)",
     'exit 0',
   ])
 }

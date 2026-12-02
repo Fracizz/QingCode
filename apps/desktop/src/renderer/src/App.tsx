@@ -5,6 +5,7 @@ import { ChatPanel } from './components/ChatPanel'
 import { CredentialDialog } from './components/CredentialDialog'
 import { DirectoryPicker } from './components/DirectoryPicker'
 import { ForceUpdateDialog } from './components/ForceUpdateDialog'
+import { SshNodeInstallDialog } from './components/SshNodeInstallDialog'
 import { HostKeyDialog } from './components/HostKeyDialog'
 import { LegacyDialog } from './components/LegacyImport'
 import { Notice } from './components/Notice'
@@ -449,6 +450,7 @@ export default function App() {
       )}
 
       <ForceUpdateDialog />
+      <SshNodeInstallDialog onConnect={(id, credentials) => void connectAndRefresh(id, credentials)} />
       {projectDraft && (
         <CreateProjectDialog
           target={projectTarget}

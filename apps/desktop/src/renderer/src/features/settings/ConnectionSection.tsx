@@ -2,8 +2,10 @@ import { useEffect, useState } from 'react'
 import { Download, Pencil, Trash2, Wifi } from 'lucide-react'
 import { t, translateMessage } from '@qn/codex-client'
 import type { SshTarget, Target } from '../../../../shared/backendApi'
-import { CopySshNodeInstallCommand } from '../../components/CopySshNodeInstallCommand'
+import { sshNodeInstallCommand } from '../../../../shared/sshNodeInstall'
 import { openForceUpdate } from '../../components/ForceUpdateDialog'
+import { openSshNodeInstall } from '../../components/SshNodeInstallDialog'
+import { SshNodeInstallNotice } from '../../components/SshNodeInstallNotice'
 import { targetDisplayName } from '../../components/targetName'
 import { Checkbox, EmptyState, ErrorNote } from '../../components/ui'
 import { canShowServerUpdate, isServerUpdatePending, isTargetBusy, targetStateLabel } from '../../lib/targetStatus'
@@ -72,7 +74,8 @@ export function ConnectionSection({
         const status = states[target.id]
         const state = status?.state ?? 'idle'
         const busy = isTargetBusy(state)
-        const reason = state === 'error' ? translateMessage(connectErrors[target.id] || status?.detail || '') : ''
+        const reason = state === 'error' ? connectErrors[target.id] || status?.detail || '' : ''
+        const needsNode = target.kind === 'ssh' && Boolean(sshNodeInstallCommand(reason))
         const needsPassword = target.kind === 'ssh' && state === 'idle' &&
           target.autoConnectOnStartup !== false && needsSshPassword(target)
         return (
@@ -102,7 +105,7 @@ export function ConnectionSection({
                 {busy ? translateMessage(targetStateLabel[state]) : state === 'error' ? t('重试连接') : t('连接')}
               </button>
             )}
-            {canShowServerUpdate(target, status) && (
+            {!needsNode && canShowServerUpdate(target, status) && (
               <button
                 type="button"
                 className="qn-button-subtle flex shrink-0 items-center gap-1 px-2.5 py-1 text-ui-sm disabled:opacity-40"
@@ -130,14 +133,13 @@ export function ConnectionSection({
                 <Trash2 size={13} /> {t('删除')}
               </button>
             )}
-            {target.kind === 'ssh' && state === 'error' && (
-              <ErrorNote
-                message={reason && reason !== failure ? `${failure}\n${reason}` : failure}
-                actions={<CopySshNodeInstallCommand message={reason} />}
-                variant="compact"
-                className="basis-full select-text"
-              />
-            )}
+            {target.kind === 'ssh' && state === 'error' && (needsNode ? (
+              <SshNodeInstallNotice message={reason} className="mt-1 basis-full"
+                onInstall={(event) => openSshNodeInstall({ target, trigger: event.currentTarget })} />
+            ) : (
+              <ErrorNote message={reason && reason !== failure ? `${failure}\n${translateMessage(reason)}` : failure}
+                variant="compact" className="basis-full select-text" />
+            ))}
           </li>
         )
       })}
