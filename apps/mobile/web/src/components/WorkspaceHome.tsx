@@ -98,15 +98,15 @@ export function WorkspaceNav({ onScrollTop }: { onScrollTop: () => void }) {
   )
 }
 
-function ProjectOrigin({ target }: { target?: Target }) {
+function ProjectOrigin({ target, cached = false }: { target?: Target; cached?: boolean }) {
   const name = target?.kind === 'ssh' ? t('远端 · {name}', { name: target.name })
-    : target?.kind === 'direct' ? t('直连 · {name}', { name: target.name }) : target?.name ?? t('目标已移除')
+    : target?.kind === 'direct' ? t('直连 · {name}', { name: target.name }) : target?.name ?? (cached ? t('离线主机') : t('目标已移除'))
   return <span className="qn-origin" title={target?.kind === 'local' ? undefined : target?.host}>{name}</span>
 }
 
 /** 会话分组标题里的来源小标签（rust 版样式）：远端与直连带上主机地址，同名项目也能分清在哪台机器。远端靠颜色区分，只显示地址。 */
-export function ProjectSourceTag({ target }: { target?: Target }) {
-  if (!target) return <span className="qn-source-tag">{t('目标已移除')}</span>
+export function ProjectSourceTag({ target, cached = false }: { target?: Target; cached?: boolean }) {
+  if (!target) return <span className="qn-source-tag">{cached ? t('离线主机') : t('目标已移除')}</span>
   const label = target.kind === 'ssh' ? target.host
     : target.kind === 'direct' ? t('直连 · {host}', { host: target.host }) : t('本机')
   // 外层样式用 rtl 让省略号落在开头、保住地址末尾；bdi 保证文字本身仍按从左到右排。
@@ -152,36 +152,39 @@ function ProjectInitial({ name }: { name: string }) {
   )
 }
 
-function WorkspaceProjectDetails({ id, targetId, target, threads }: {
+function WorkspaceProjectDetails({ id, targetId, target, threads, cached }: {
   id: string
   targetId: string
   target?: Target
   threads: WorkspaceThread[]
+  cached: boolean
 }) {
   const running = useProjectRunning(targetId, threads)
   return (
     <div id={id} className="qn-group-title-details">
       <span className="inline-flex justify-self-center">{running && <ProjectRunningDot />}</span>
-      <ProjectSourceTag target={target} />
+      <ProjectSourceTag target={target} cached={cached} />
     </div>
   )
 }
 
-export function WorkspaceProjectRow({ project, target, onOpen, sortable = false }: {
+export function WorkspaceProjectRow({ project, target, onOpen, sortable = false, allowCached = false }: {
   project: Project
   target?: Target
   onOpen: () => void
   sortable?: boolean
+  allowCached?: boolean
 }) {
+  const available = !!target || allowCached
   return (
     <div className="qn-row qn-list-row">
-      <button type="button" className="qn-row-trigger" onClick={onOpen} disabled={!target}>
+      <button type="button" className="qn-row-trigger" onClick={onOpen} disabled={!available}>
         <span className="qn-row-copy">
           <span className="qn-list-primary qn-clamp-2" title={project.name}>{project.name}</span>
           <span className="qn-subtitle qn-mono block" title={project.path}>{displayPath(project.path)}</span>
         </span>
       </button>
-      {target && <NewSessionButton project={project} iconOnly className="qn-list-action qn-new-session" />}
+      {available && <NewSessionButton project={project} iconOnly className="qn-list-action qn-new-session" />}
       <ProjectTools project={project} compact sortable={sortable} />
     </div>
   )
@@ -196,6 +199,7 @@ export function WorkspaceHome() {
   const repairReason = useApp((s) => s.activeId ? s.needsRepair[s.activeId] : undefined)
   const beginRepair = useApp((s) => s.beginRepair)
   const targets = useApp((s) => s.targets)
+  const cachedTargets = useApp((s) => s.cachedQuotaTargets)
   const loadTargets = useApp((s) => s.loadTargets)
   const loadProjects = useWorkspace((s) => s.loadProjects)
   const projectList = useWorkspace((s) => desktopId ? s.projects[desktopId] : undefined)
@@ -211,15 +215,19 @@ export function WorkspaceHome() {
     ? targets.reduce((count, target) => count + (snapshot[attentionScope(desktopId, target.id)]?.length ?? 0), 0)
     : 0)
   const preferences = useWorkspacePreferences()
-  const selectedProjectTarget = targets.find((target) => target.id === projectTargetId)
+  const allowCached = !repairReason && (!connected || !targets.length)
+  const displayTargets = targets.length ? targets : cachedTargets
+  const selectedProjectTarget = displayTargets.find((target) => target.id === projectTargetId)
   const activeProjectTarget = selectedProjectTarget?.id ?? null
-  const projects = projectList?.items ?? emptyProjects
+  const projects = repairReason ? emptyProjects : projectList?.items ?? emptyProjects
   const projectGroups = useMemo(() => {
-    const matched = filterProjects(projects, targets, query, activeProjectTarget)
-    return targets.map((target) => ({ target, rows: pinnedFirst(orderWorkspaceProjects(matched.filter((item) => item.targetId === target.id),
-      preferences?.projectOrders[target.id]), preferences?.pinnedProjects, workspaceProjectKey) }))
+    const matched = filterProjects(projects, displayTargets, query, activeProjectTarget)
+    const byTarget = new Map<string, Target | undefined>(displayTargets.map((target) => [target.id, target]))
+    if (allowCached) for (const { targetId } of matched) if (!byTarget.has(targetId)) byTarget.set(targetId, undefined)
+    return [...byTarget].map(([targetId, target]) => ({ targetId, target, rows: pinnedFirst(orderWorkspaceProjects(
+      matched.filter((item) => item.targetId === targetId), preferences?.projectOrders[targetId]), preferences?.pinnedProjects, workspaceProjectKey) }))
       .filter(({ rows }) => rows.length > 0)
-  }, [projects, targets, query, activeProjectTarget, preferences])
+  }, [projects, displayTargets, query, activeProjectTarget, preferences, allowCached])
   // 会话按创建时间固定排序，运行状态和新结果不再触发重排。
   const freshGroups = useMemo(() =>
     groupWorkspaceThreads(visibleWorkspaceThreads(threadList, desktopId, archived), projects, query, preferences),
@@ -322,7 +330,7 @@ export function WorkspaceHome() {
                 {projectFilterOpen && (
                   <Dialog title={t('按主机筛选项目')} onClose={() => setProjectFilterOpen(false)}>
                     <div className="qn-sheet-options gap-0.5">
-                      {[null, ...targets].map((target) => {
+                      {[null, ...displayTargets].map((target) => {
                         const id = target?.id ?? null
                         const selected = id === activeProjectTarget
                         return (
@@ -358,7 +366,7 @@ export function WorkspaceHome() {
                     const toggleProject = !searching && desktopId ? () => toggleProjectCollapse(desktopId, project) : undefined
                     const listId = `${threadListId}-${encodeURIComponent(projectKey)}`
                     const detailsId = `${listId}-details`
-                    const target = targets.find((item) => item.id === project.targetId)
+                    const target = displayTargets.find((item) => item.id === project.targetId)
                     return <section className="qn-workspace-group">
                       <div className="qn-group-heading">
                         <button type="button" className="qn-group-title" onClick={toggleProject} disabled={!toggleProject}
@@ -369,11 +377,11 @@ export function WorkspaceHome() {
                             {preferences?.pinnedProjects?.includes(projectKey)
                               && <Pin size={13} className="shrink-0 text-qn-muted" aria-label={t('已置顶')} />}
                           </div>
-                          <WorkspaceProjectDetails id={detailsId} targetId={project.targetId} target={target} threads={threads} />
+                          <WorkspaceProjectDetails id={detailsId} targetId={project.targetId} target={target} threads={threads} cached={allowCached} />
                         </button>
                         <ProjectThreadCount name={project.name} count={threads.length} expanded={expanded} controls={listId}
                           onToggle={toggleProject} />
-                        {target && <NewSessionButton project={project} iconOnly className="qn-list-action qn-new-session" />}
+                        {(target || allowCached) && <NewSessionButton project={project} iconOnly className="qn-list-action qn-new-session" />}
                         <ProjectTools project={project} compact sortable={canSortGroups && groups.length > 1} />
                       </div>
                       <div id={listId} hidden={!expanded}>
@@ -390,18 +398,18 @@ export function WorkspaceHome() {
                 </Empty>
               )
             ) : (
-              projectGroups.length ? projectGroups.map(({ target, rows }) => (
-                <section key={target.id} className="qn-workspace-group">
+              projectGroups.length ? projectGroups.map(({ targetId, target, rows }) => (
+                <section key={targetId} className="qn-workspace-group">
                   <div className="qn-group-heading">
-                    {target.kind === 'local'
+                    {target?.kind === 'local'
                       ? <Folder size={18} strokeWidth={1.75} className="qn-group-icon" aria-hidden />
-                      : <Cloud size={18} strokeWidth={1.75} className="qn-group-icon" data-kind={target.kind} aria-hidden />}
-                    <h2 className="ml-1.5 min-w-0 flex-1 truncate"><ProjectOrigin target={target} /></h2>
+                      : <Cloud size={18} strokeWidth={1.75} className="qn-group-icon" data-kind={target?.kind} aria-hidden />}
+                    <h2 className="ml-1.5 min-w-0 flex-1 truncate"><ProjectOrigin target={target} cached={allowCached} /></h2>
                     <span className="qn-group-count px-3">{rows.length}</span>
                   </div>
                   <SortableList items={rows} itemKey={(project) => project.id} disabled={searching || !desktopId}
-                    label={t('{name} 的项目', { name: target.name })} onMove={(from, to) => desktopId && placeWorkspaceProject(desktopId, rows, from, to)}>
-                    {(project) => <WorkspaceProjectRow project={project} target={target} sortable={!searching && rows.length > 1}
+                    label={t('{name} 的项目', { name: target?.name ?? t('离线主机') })} onMove={(from, to) => desktopId && placeWorkspaceProject(desktopId, rows, from, to)}>
+                    {(project) => <WorkspaceProjectRow project={project} target={target} sortable={!searching && rows.length > 1} allowCached={allowCached}
                       onOpen={() => void showWorkspaceProject(project)} />}
                   </SortableList>
                 </section>

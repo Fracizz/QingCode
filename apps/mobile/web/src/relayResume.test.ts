@@ -258,13 +258,13 @@ it('锁屏时保存完成后补交排队消息，解锁后按游标补齐并收�
     expect(relayed[2]?.request.params.msg.params.input).toEqual([expect.objectContaining({ text: '后台联网后交接' })])
     window.__qnResume?.()
     await vi.advanceTimersByTimeAsync(300)
-    expect(opened).toHaveBeenCalledTimes(3)
+    expect(opened).toHaveBeenCalledTimes(2)
     expect(recoveredSince()).toBe(1)
 
     // 系统已暂停 WebView，页面没收到隐藏通知，仍按原生上报的时长恢复。
     window.__qnResume?.(30_000)
     await vi.advanceTimersByTimeAsync(300)
-    expect(opened).toHaveBeenCalledTimes(3)
+    expect(opened).toHaveBeenCalledTimes(2)
     expect(recoveredSince()).toBe(1)
 
     useApp.setState({ backgroundConnectionEnabled: true })
@@ -275,7 +275,7 @@ it('锁屏时保存完成后补交排队消息，解锁后按游标补齐并收�
     // 短暂锁屏也可能漏掉暂停通知，回包随原请求返回时仍能确认这次新建。
     window.__qnResume?.(5_000)
     await vi.advanceTimersByTimeAsync(300)
-    expect(opened).toHaveBeenCalledTimes(3)
+    expect(opened).toHaveBeenCalledTimes(2)
     expect(recoveredSince()).toBe(1)
     expect(state().selectedThreadId).toBe('t-demo')
     completeCreate?.()

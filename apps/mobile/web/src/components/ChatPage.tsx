@@ -13,7 +13,8 @@ import { chatPathUntrusted, currentCwd, displayedAccessMode, selectedAccessMode,
 import { activeConnection } from '../store/chatState'
 import { chatTimeline, replyPhase } from '../chatGroups'
 import { draftKey, friendlyError } from '../state'
-import { changeThreadPreference, threadPreferenceKey, useWorkspacePreferences } from '../workspace'
+import { saveCachedHistoryPosition } from '../offlineHistory'
+import { changeThreadPreference, threadPreferenceKey, useWorkspacePreferences, workspaceProject } from '../workspace'
 import { AccessModePicker, NoApprovalNotice } from './AccessModePicker'
 import { ChatTranscript } from './ChatTranscript'
 import { ChatSidebarResizeHandle } from './ChatSidebarResizeHandle'
@@ -93,6 +94,10 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const selectedTargetId = useApp((s) => s.selectedTargetId)
   const selectedThreadId = useApp((s) => s.selectedThreadId)
   const selectedAgent = useApp((s) => s.selectedAgent)
+  const localDraft = useApp((s) => s.selectedLocalDraftId ? s.localDrafts[s.selectedLocalDraftId] : undefined)
+  const cancelLocalDraftSend = useApp((s) => s.cancelLocalDraftSend)
+  const cached = useApp((s) => s.cachedConversation?.desktopId === activeId && s.cachedConversation?.targetId === selectedTargetId &&
+    s.cachedConversation?.agent === selectedAgent && s.cachedConversation?.threadId === selectedThreadId ? s.cachedConversation : null)
   const openFile = useApp((s) => s.openFile)
   const openDiff = useApp((s) => s.openDiff)
   const key = selectedTargetId ? sessionKey(selectedTargetId, selectedAgent) : ''
@@ -107,7 +112,8 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const accessMode = useApp(displayedAccessMode)
   const nextAccessMode = useApp(selectedAccessMode)
   const untrusted = useApp(chatPathUntrusted)
-  const accessSelection = useApp(selectedAccessPreference) ?? 'inherit'
+  const threadAccess = useApp(selectedAccessPreference)
+  const accessSelection = localDraft?.access ?? localDraft?.preset?.accessMode ?? threadAccess ?? 'inherit'
   const inheritedAccessMode = useApp((s) => s.agentSettings || s.legacyAgentSettings
     ? resolveAccessMode(s.selectedAgent, s.agentSettings?.globalAccessModes) : undefined)
   const setAccessMode = useApp((s) => s.setAccessMode)
@@ -115,8 +121,10 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const models =useApp((s) => s.models[key]?.models)
   const prefsTable = useApp((s) => s.modelPrefs)
   const savedConfig = view?.lastTurnConfig ?? view?.savedConfig
-  const modelPrefs = useMemo(() => prefsFor(prefsTable, selectedAgent, key, selectedThreadId, models, savedConfig),
-    [prefsTable, selectedAgent, key, selectedThreadId, models, savedConfig])
+  const modelPrefs = useMemo(() => localDraft?.prefs ?? (localDraft?.preset
+    ? { model: localDraft.preset.model, effort: localDraft.preset.effort, serviceTier: null }
+    : prefsFor(prefsTable, selectedAgent, key, selectedThreadId, models, savedConfig)),
+  [localDraft?.prefs, localDraft?.preset, prefsTable, selectedAgent, key, selectedThreadId, models, savedConfig])
   const thread = useApp((s) => s.threads.find((item) => item.id === selectedThreadId && item.agent === selectedAgent))
   const preferences = useWorkspacePreferences()
   const sending = useApp((s) => s.sending)
@@ -137,7 +145,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const removeAnnotation = useApp((s) => s.removeAnnotation)
   const ensureOpen = useApp((s) => s.ensureOpen)
 
-  const chatKey = JSON.stringify([activeId, fingerprint, selectedTargetId, selectedAgent, selectedProjectId, selectedThreadId])
+  const chatKey = JSON.stringify([activeId, fingerprint, selectedTargetId, selectedAgent, selectedProjectId, selectedThreadId, localDraft?.id])
   const historyScope = activeId && selectedTargetId
     ? JSON.stringify([activeId, fingerprint ?? null, selectedTargetId, selectedProjectId]) : null
   const hasInputHistory = useSyncExternalStore(inputHistory.subscribe, () => inputHistory.getEntries(historyScope).length > 0)
@@ -161,7 +169,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const [chatFont] = useState(readChatFont)
   const [selection, setSelection] = useState<{ key: string; text: string } | null>(null)
   const previewKey = activeId && selectedTargetId
-    ? draftKey(activeId, selectedTargetId, selectedProjectId, selectedAgent, selectedThreadId, fingerprint ?? null)
+    ? draftKey(activeId, selectedTargetId, selectedProjectId, selectedAgent, localDraft ? `draft:${localDraft.id}` : selectedThreadId, fingerprint ?? null)
     : null
   const preview = useApp((s) => previewKey ? s.sendPreviews[previewKey] : undefined)
   const items = useMemo(() => {
@@ -206,7 +214,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     : backgroundWorkLabel(relatedThreads, selectedThreadId) ?? null
   const compacting = compactionStarting || items.some((item) => item.kind === 'other' &&
     item.type === 'contextCompaction' && item.status === 'inProgress' && activeItemIds?.includes(item.id))
-  const canSteer = running && turnSteerBlock(selectedAgent, view, compactionStarting) === null
+  const canSteer = !cached && eventsConnected && running && turnSteerBlock(selectedAgent, view, compactionStarting) === null
   const turnBusy = running || sending || approvals.length > 0 || queuedCount > 0
   const canContinue = interrupted && !!activeId && eventsConnected && session?.opened === true
     && !session.linkInterrupted && !compacting && !turnBusy
@@ -226,10 +234,16 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const currentStopKey = interrupted ? latestStoppedEntryKey(timeline, view?.turns) : undefined
   const pendingSteerCount = useMemo(() => items.filter((item) => item.kind === 'user' && item.pendingSteer).length, [items])
   const loadEarlierHistory = useApp((s) => s.loadEarlierHistory)
+  const liveHistoryCursor = eventsConnected && !cached ? view?.historyCursor : null
   const { scrollRef, contentRef, firstVisible, lastVisible, historyLoading, historyError, awayFromBottom, enterFrom,
     updateScroll, showEarlier, showNewer, jumpToLatest } = useChatScroll({
-    chatKey, timeline, historyCursor: view?.historyCursor, approvalCount: approvals.length,
+    chatKey, timeline, historyCursor: liveHistoryCursor, approvalCount: approvals.length,
     progress, interrupted, turnError, pendingSteerCount, loadEarlierHistory,
+    readingPosition: cached?.position,
+    saveReadingPosition: activeId && fingerprint && selectedTargetId && selectedThreadId && !localDraft
+      ? (position) => { void saveCachedHistoryPosition({ id: activeId, fp: fingerprint },
+        { targetId: selectedTargetId, agent: selectedAgent, threadId: selectedThreadId }, position) }
+      : undefined,
   })
 
   useLayoutEffect(() => {
@@ -371,7 +385,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     : !session.accessSupported ? t('当前电脑或目标服务版本暂不支持对话权限覆盖。')
     : !selectedThreadId || !view ? t('请先打开对话')
     : sending || compacting ? t('请先等待当前操作结束') : null
-  const threadActionOffline = !eventsConnected || !session?.opened || !!session.linkInterrupted
+  const threadActionOffline = !!cached || !eventsConnected || !session?.opened || !!session.linkInterrupted
   const threadActionBlocked = threadActionOffline ? t('请先连接当前 Agent') : !view ? t('请先打开对话') : null
   const reviewBlocked = untrusted ? t('项目未信任')
     : turnBusy ? t('请先等待当前操作结束') : compactionBlockedReason
@@ -422,7 +436,10 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     setCommandFeedback(null)
     const state = useApp.getState()
     switch (id) {
-      case 'new': void state.newThread(); return
+      case 'new':
+        if (project && activeId) void state.openLocalDraft(selectedAgent, workspaceProject(project, activeId))
+        else void state.newThread()
+        return
       case 'plan':
         state.setAccessMode('plan')
         if (selectedAccessMode(useApp.getState()) === 'plan') return true
@@ -545,6 +562,13 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
           />
         </div>
       )}
+      {!needsRepair && (cached || (!eventsConnected && selectedThreadId)) && (
+        <div className="border-b border-qn-divider bg-qn-panel px-3 pt-2">
+          <Note message={cached?.syncedAt ? t('历史副本 · 上次同步 {time}', { time: new Date(cached.syncedAt).toLocaleString() })
+            : t('正在恢复对话，已保留当前历史')} />
+          {cached?.partial && <p className="px-2 pb-2 text-sm text-qn-muted">{t('仅显示已保存的近期消息')}</p>}
+        </div>
+      )}
       {approvals.length > 0 && (
         <button className="qn-row border-b border-qn-divider bg-qn-panel px-3 text-sm" type="button"
           onClick={() => approvalsRef.current?.scrollIntoView({ block: 'nearest' })}>
@@ -563,7 +587,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
             )}
             {!running && !progress && items.length === 0 && approvals.length === 0 && !view?.historyCursor && !timeline.length && !interrupted && <Empty>{t('发送消息开始对话。')}</Empty>}
             <div ref={contentRef} className="space-y-4">
-              {(firstVisible > 0 || view?.historyCursor) && (
+              {(firstVisible > 0 || liveHistoryCursor) && (
                 <Button variant="ghost" className="mx-auto flex" disabled={historyLoading} onClick={() => void showEarlier()}>
                   {historyLoading ? t('正在加载更早消息…') : t('查看更早消息')}
                 </Button>
@@ -573,7 +597,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
                 view={view} items={items} selectedAgent={selectedAgent} activeItemIds={activeItemIds} fileActions={fileActions}
                 currentStopKey={currentStopKey} canContinue={canContinue} continueTurn={continueTurn}
                 interrupted={interrupted} progress={progress} turnError={turnError}
-                eventsConnected={eventsConnected} replyOffline={!eventsConnected || !session?.opened || !!session.linkInterrupted || sending}
+                eventsConnected={eventsConnected} replyOffline={!!cached || !eventsConnected || !session?.opened || !!session.linkInterrupted || sending}
                 approvalsRef={approvalsRef} onQuote={(text) => setQuote({ key: chatKey, text })}
                 revisionFor={revisionFor} forkAction={forkAction} />
               {lastVisible < timeline.length && (
@@ -606,6 +630,18 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
           )}
         </div>
         <QueuedMessages key={`queue:${chatKey}`} running={running} canSteer={canSteer} skills={skills} />
+        {localDraft?.pending && (
+          <div className="border-t border-qn-divider bg-qn-panel px-3 py-2">
+            <Note tone={localDraft.pending.error ? 'warn' : undefined} message={localDraft.pending.error ??
+              (eventsConnected ? t('正在提交首条消息') : t('联网后发送'))}
+              actionLabel={localDraft.pending.createAttempt ? undefined : t('取消发送')}
+              onAction={localDraft.pending.createAttempt ? undefined : () => void cancelLocalDraftSend()} />
+            {localDraft.pending.text && <details className="px-2 text-sm text-qn-muted">
+              <summary>{t('查看消息')}</summary>
+              <div className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words">{localDraft.pending.text}</div>
+            </details>}
+          </div>
+        )}
         <ChatComposer
           key={chatKey}
           piExtensionUi={view?.piExtensionUi}
@@ -625,7 +661,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
           running={running}
           sending={sending}
           compacting={compacting}
-          disabled={!selectedTargetId}
+          disabled={!selectedTargetId || !!localDraft?.pending || !!needsRepair}
           imageUnavailable={imageUnavailable}
           project={project}
           onUpdateAnnotation={updateAnnotation}
@@ -652,12 +688,13 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
           toolbar={
             <>
               {selectedAgent === 'pi' && <NoApprovalNotice />}
-              {selectedTargetId && selectedThreadId && selectedAgent !== 'pi' && (
-                <AccessModePicker key={chatKey} agent={selectedAgent} mode={untrusted ? 'default' : accessSelection} effectiveMode={nextAccessMode}
+              {selectedTargetId && (selectedThreadId || localDraft) && selectedAgent !== 'pi' && (
+                <AccessModePicker key={chatKey} agent={selectedAgent} mode={untrusted ? 'default' : accessSelection}
+                  effectiveMode={localDraft ? (accessSelection === 'inherit' ? inheritedAccessMode ?? 'default' : accessSelection) : nextAccessMode}
                   inheritedMode={inheritedAccessMode}
                   supported={session?.accessSupported === true}
                   // 运行中也可修改：手机网关在每轮发送时读取访问模式，当前这一轮不受影响。
-                  untrusted={untrusted} disabled={!eventsConnected || !session?.opened || sending || compacting}
+                  untrusted={untrusted || localDraft?.project.trusted === false} disabled={!eventsConnected || !session?.opened || sending || compacting || !!localDraft?.pending}
                   deferred={running}
                   onChange={setAccessMode} />
               )}

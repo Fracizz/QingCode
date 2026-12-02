@@ -6,11 +6,13 @@ import { callDevice, getGateway, isMockGateway, type Gateway } from '../client'
 import type { DraftImage } from '../composerLogic'
 import { draftFromInfo, isValidPairingCode, normalizeFingerprint, parseAddress, parsePairingLink, parsePort } from '../link'
 import type { ModelPrefs } from '../models'
+import { clearCachedHistory } from '../offlineHistory'
 import { useSkills } from '../skills'
 import { connectionRepairReason, friendlyError, makeId, parseProjects, serializeConnections, type RepairReason, type SavedChat, type ThreadSummary } from '../state'
 import { EventStreamController, reconnectDelay } from '../transport'
 import type { AgentKind, Connection, ConnectionDraft, ConnectionStatus, ProbeResult } from '../types'
 import type { AppState, Page } from '../store'
+import { isRetryableSessionRecovery } from './agentSessions'
 import { activeConnection, type SendAddress } from './chatState'
 
 declare global {
@@ -18,8 +20,8 @@ declare global {
     __qnResume?: (awayMs?: number) => void
     /** 原生壳在 Activity 暂停（锁屏、切走）时调用：后台连接开启时 WebView 不暂停，页面可能仍是 visible。 */
     __qnPause?: () => void
-    __qnNetworkLost?: () => void
-    __qnNetworkAvailable?: () => void
+    __qnNetworkLost?: (revision?: number) => void
+    __qnNetworkAvailable?: (revision?: number) => void
   }
 }
 
@@ -36,6 +38,7 @@ const FINGERPRINT_MISMATCH_HINT =
 /** 打开会话时等待事件流恢复的上限。 */
 const EVENTS_WAIT_MS = 15_000
 const EVENTS_UNAVAILABLE_MESSAGE = t('暂时无法连接电脑，正在自动重试。')
+const NETWORK_OFFLINE_MESSAGE = t('手机网络已断开，联网后将自动重连。')
 
 let initialized = false
 let controller: EventStreamController | null = null
@@ -96,6 +99,7 @@ export type DesktopConnectionActions = {
   removeConnection: (id: string) => Promise<void>
   activate: (id: string, page?: 'connections' | 'workspace' | 'targets', options?: { startup?: boolean }) => Promise<void>
   deactivate: () => void
+  retryRecovery: () => void
 }
 
 type DesktopConnectionContext = Pick<StoreApi<AppState>, 'getState' | 'setState' | 'subscribe'> & {
@@ -141,30 +145,40 @@ export function createDesktopConnection({
   let eventStreamEpoch = 0
   let pendingRestore: SavedChat | null = null
   let restoreTask: Promise<void> | null = null
+  let restoreRetry: ReturnType<typeof setTimeout> | undefined
   let reconnectTask: Promise<void> | null = null
+  let routeAvailable: boolean | undefined
   const connectionProbes = new Map<Connection, Promise<void>>()
   const lastProbeAt = new WeakMap<Connection, number>()
   let appPaused = false
 
   const invalidateEventStream = (): void => {
     eventStreamEpoch += 1
+    clearTimeout(restoreRetry)
+    restoreRetry = undefined
     restoreTask = null
     useSkills.getState().invalidate()
     for (const session of Object.values(get().sessions)) session.transport.interruptReplay(session.opened)
   }
 
   const markRepair = (id: string, reason: RepairReason, message: string): void => {
+    const showingCache = get().activeId === id && get().cachedConversation?.desktopId === id
     set((state) => {
       const active = state.activeId === id
       return {
         needsRepair: { ...state.needsRepair, [id]: reason },
         connectionStatus: { ...state.connectionStatus, [id]: reason === 'fingerprint' ? 'mismatch' : 'offline' },
         connectionLatencyMs: { ...state.connectionLatencyMs, [id]: null },
-        ...(active ? { eventsConnected: false, eventsError: message } : {}),
+        ...(active ? { eventsConnected: false, eventsError: message, cachedConversation: null } : {}),
       }
     })
+    void clearCachedHistory(id)
     if (get().activeId === id) {
       invalidateEventStream()
+      if (showingCache) {
+        resetSessions()
+        set({ sessions: {}, viewer: null })
+      }
       // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
       pauseQueues([id], '电脑需要重新配对，队列已暂停')
       controller?.stop()
@@ -179,24 +193,36 @@ export function createDesktopConnection({
     if (reason) markRepair(conn.id, reason, friendlyError(err, t('请重新配对电脑')))
   }
 
-  const restoreSavedChat = async (conn: Connection): Promise<void> => {
-    if (restoreTask || !pendingRestore || get().page !== 'workspace') return
+  const restoreSavedChat = async (conn: Connection, attempt = 0): Promise<void> => {
+    if (restoreTask || !pendingRestore || get().page !== 'workspace' || !get().eventsConnected || inBackground()) return
+    clearTimeout(restoreRetry)
+    restoreRetry = undefined
     const chat = pendingRestore
     const epoch = desktopEpoch
     const streamEpoch = eventStreamEpoch
     const navigation = navigationEpoch()
     const isCurrent = () => epoch === desktopEpoch && streamEpoch === eventStreamEpoch && navigation === navigationEpoch()
       && pendingRestore === chat && get().page === 'workspace'
+    const retry = () => {
+      if (!isCurrent() || get().needsRepair[conn.id]) return
+      restoreRetry = setTimeout(() => {
+        restoreRetry = undefined
+        if (isCurrent()) void restoreSavedChat(conn, attempt + 1)
+      }, reconnectDelay(attempt))
+    }
     const task = (async () => {
       try {
         const [result] = await Promise.all([
           chat.projectId === null ? [] : getGateway().rpc<unknown>(conn, 'projects.list', { targetId: chat.targetId }),
-          get().loadAgentSettings('reuse'),
+          chat.agent === DEFAULT_AGENT ? undefined : get().loadAgentSettings('reuse'),
         ])
         if (!isCurrent()) return
         const projects = parseProjects(result)
         const state = get()
-        if (chat.agent !== DEFAULT_AGENT && !state.agentSettings && !state.legacyAgentSettings) return
+        if (chat.agent !== DEFAULT_AGENT && !state.agentSettings && !state.legacyAgentSettings) {
+          retry()
+          return
+        }
         if (isArchived(conn.id, chat.targetId, { id: chat.threadId, agent: chat.agent })
           || (chat.projectId !== null && !projects.some((project) => project.id === chat.projectId))
           || !targetAgents(state, chat.targetId).includes(chat.agent)) {
@@ -204,10 +230,12 @@ export function createDesktopConnection({
           return
         }
         set({ projects, selectedTargetId: chat.targetId, selectedProjectId: chat.projectId })
-        const restored = await get().openThread(chat.threadId, chat.agent, undefined, { restoring: true })
-        if (restored && epoch === desktopEpoch && pendingRestore === chat) pendingRestore = null
+        pendingRestore = null
+        await get().openThread(chat.threadId, chat.agent, undefined, { restoring: true })
       } catch (err) {
-        if (isCurrent()) markRepairError(conn, epoch, err)
+        if (!isCurrent()) return
+        markRepairError(conn, epoch, err)
+        if (err instanceof TypeError || isRetryableSessionRecovery(err)) retry()
       }
     })()
     restoreTask = task
@@ -277,12 +305,21 @@ export function createDesktopConnection({
   }
 
   const actions: DesktopConnectionActions = {
+    retryRecovery: () => {
+      const conn = activeConnection(get())
+      if (!conn || get().needsRepair[conn.id]) return
+      controller?.wake(true)
+    },
     init: () => {
       if (initialized) return () => undefined
       initialized = true
       const gateway = getGateway()
       let hydration: Promise<boolean> | undefined
       const hydrateConnection = (retryInFlight = false) => {
+        if (gateway.browser && routeAvailable === false) {
+          set({ booting: false })
+          return
+        }
         if (hydration) {
           // 网络恢复信号可能早于旧请求报错，旧请求失败后立即补一次读取。
           if (retryInFlight && gateway.browser) void hydration.then((loaded) => { if (!loaded) hydrateConnection() })
@@ -332,6 +369,7 @@ export function createDesktopConnection({
       }
       let hiddenAt: number | null = null
       let networkChanged = false
+      let routeRevision: number | undefined
       let suspendedForBackground = false
       const keepBackgroundConnection = () => !gateway.browser && get().backgroundConnectionEnabled
       const resumeBackgroundQueues = (attempt = 0) => {
@@ -379,6 +417,10 @@ export function createDesktopConnection({
           return
         }
         if (hiddenAt === null) return
+        if (gateway.browser && typeof navigator !== 'undefined') {
+          if (navigator.onLine === false) onNetworkLost()
+          else if (navigator.onLine === true && routeAvailable === false) onNetworkAvailable(undefined, false)
+        }
         // 后台保持连接时原生层持续读取同一条流，事件按序到达且有游标兜底；
         // 流仍有新近心跳就继续用，避免每次解锁、选图都整轮重连回放。
         // 浏览器切后台后可能暂停读取，久离仍强制重连。
@@ -400,6 +442,8 @@ export function createDesktopConnection({
         hydrateConnection(true)
         resumeQueues()
         refreshVisibleQuota()
+        const conn = activeConnection(get())
+        if (conn && pendingRestore) void restoreSavedChat(conn)
       }
       const onResume = (awayMs = 0) => {
         appPaused = false
@@ -410,33 +454,59 @@ export function createDesktopConnection({
           const pausedAt = Date.now() - awayMs
           hiddenAt = Math.min(hiddenAt ?? pausedAt, pausedAt)
         }
+        readNativeNetwork(hiddenAt === null)
         updateForeground()
       }
       const onPause = () => {
         appPaused = true
         updateForeground()
       }
-      const onNetworkLost = () => {
+      const acceptNetworkRevision = (revision?: number): boolean => {
+        if (revision === undefined) return true
+        if (!Number.isSafeInteger(revision) || (routeRevision !== undefined && revision <= routeRevision)) return false
+        routeRevision = revision
+        return true
+      }
+      const onNetworkLost = (revision?: number) => {
+        if (!acceptNetworkRevision(revision) || routeAvailable === false) return
+        routeAvailable = false
         networkChanged = true
         controller?.networkLost()
         const { activeId, needsRepair } = get()
-        if (activeId && !needsRepair[activeId]) set({ eventsError: t('手机网络已断开，联网后将自动重连。') })
+        if (activeId && !needsRepair[activeId]) set({ eventsError: NETWORK_OFFLINE_MESSAGE })
       }
-      const onNetworkAvailable = () => {
-        networkChanged = inBackground()
-        if (networkChanged && !keepBackgroundConnection()) return
-        controller?.wake(true)
-        if (!networkChanged) hydrateConnection(true)
+      const onNetworkAvailable = (revision?: number, mayDial = true) => {
+        const priorRevision = routeRevision
+        if (!acceptNetworkRevision(revision)) return
+        const changed = routeAvailable === false || (priorRevision !== undefined && revision !== priorRevision)
+          || (!gateway.browser && revision === undefined)
+        routeAvailable = true
+        const background = inBackground()
+        const dial = mayDial && (!background || keepBackgroundConnection())
+        networkChanged = !dial && (networkChanged || changed)
+        controller?.networkAvailable(changed, dial)
+        if (!background && dial) hydrateConnection(true)
+      }
+      const readNativeNetwork = (mayDial: boolean) => {
+        try {
+          const value: unknown = JSON.parse(window.QnNative?.networkState?.() ?? 'null')
+          if (!value || typeof value !== 'object' || !('available' in value) || !('revision' in value) ||
+              typeof value.revision !== 'number' || typeof value.available !== 'boolean') return
+          if (value.available) onNetworkAvailable(value.revision, mayDial)
+          else onNetworkLost(value.revision)
+        } catch {
+          // 旧原生壳沿用无编号的通知和事件流实际状态。
+        }
       }
       if (typeof window !== 'undefined') {
         window.__qnBack = () => get().goBack()
         window.__qnResume = onResume
         window.__qnPause = onPause
-        window.__qnNetworkAvailable = onNetworkAvailable
+        window.__qnNetworkAvailable = (revision) => onNetworkAvailable(revision)
         window.__qnNetworkLost = onNetworkLost
         if (!window.QnNative) {
-          window.addEventListener('offline', onNetworkLost)
-          window.addEventListener('online', onNetworkAvailable)
+          window.addEventListener('offline', () => onNetworkLost())
+          window.addEventListener('online', () => onNetworkAvailable())
         }
         if (gateway.browser) {
           window.addEventListener('pagehide', onPause)
@@ -471,7 +541,7 @@ export function createDesktopConnection({
       controller = new EventStreamController(gateway, () => activeConnection(get()), {
         onEvent: (event) => get().handleGatewayEvent(event),
         onOpen: (reconnected) => {
-          if (reconnected) recoverSessions()
+          if (reconnected || (get().page === 'chat' && get().selectedThreadId)) recoverSessions()
           set({ eventsConnected: true, eventsError: null })
           if (!inBackground()) resumeQueues()
           const conn = activeConnection(get())
@@ -489,6 +559,8 @@ export function createDesktopConnection({
           if (id) markRepair(id, reason, message)
         },
       })
+      if (typeof window !== 'undefined' && window.QnNative) readNativeNetwork(false)
+      else if (gateway.browser && typeof navigator !== 'undefined' && navigator.onLine === false) onNetworkLost()
       subscribe((state, previous) => {
         if (state.backgroundConnectionEnabled === previous.backgroundConnectionEnabled) return
         if (inBackground()) updateForeground()
@@ -718,6 +790,7 @@ export function createDesktopConnection({
           token: result.token,
           desktopName: result.desktopName || draft.name,
           createdAt: previous?.createdAt ?? Date.now(),
+          pairingId: makeId(),
         }
         const connections = previous
           ? get().connections.map((item) => item.id === conn.id ? conn : item)
@@ -825,6 +898,8 @@ export function createDesktopConnection({
           selectedTargetId: null,
           selectedProjectId: null,
           selectedThreadId: null,
+          selectedLocalDraftId: null,
+          cachedConversation: null,
           eventsConnected: false,
           eventsError: null,
           sending: false,
@@ -881,6 +956,8 @@ export function createDesktopConnection({
       invalidateViewer()
       resetSessions()
       pendingRestore = page === 'workspace' ? savedChat(id) ?? null : null
+      clearTimeout(restoreRetry)
+      restoreRetry = undefined
       restoreTask = null
       set({
         activeId: id,
@@ -888,7 +965,7 @@ export function createDesktopConnection({
         ...(startup ? { unanimatedNavigation: state.unanimatedNavigation + 1 } : {}),
         targetsReturnPage: page === 'targets' ? 'connections' : 'workspace',
         eventsConnected: false,
-        eventsError: null,
+        eventsError: routeAvailable === false ? NETWORK_OFFLINE_MESSAGE : null,
         targets: [],
         targetStates: {},
         targetErrors: {},
@@ -896,6 +973,8 @@ export function createDesktopConnection({
         selectedTargetId: null,
         selectedProjectId: null,
         selectedThreadId: null,
+        selectedLocalDraftId: null,
+        cachedConversation: null,
         threads: [],
         agentErrors: {},
         agentSettings: null,
@@ -926,11 +1005,16 @@ export function createDesktopConnection({
         notice: null,
       })
       void persistActive(id)
-      const quotaCache = await restoreQuotaReadings(conn)
+      const chat = pendingRestore
+      const [quotaCache, restoredLocally] = await Promise.all([
+        restoreQuotaReadings(conn),
+        page === 'workspace' ? get().restoreLocalConversation(chat ?? undefined).catch(() => false) : false,
+      ])
       if (epoch !== desktopEpoch || get().activeId !== id) return
+      if (restoredLocally && pendingRestore === chat) pendingRestore = null
       set(quotaCache)
       controller?.start(false)
-      await Promise.all([get().loadTargets(), get().loadAgentSettings()])
+      if (routeAvailable !== false) await Promise.all([get().loadTargets(), get().loadAgentSettings()])
     },
 
     deactivate: () => {
@@ -946,7 +1030,11 @@ export function createDesktopConnection({
     get eventStreamEpoch() { return eventStreamEpoch },
     get reconnectTask() { return reconnectTask },
     get pendingRestore() { return pendingRestore },
-    clearRestore: () => { pendingRestore = null },
+    clearRestore: () => {
+      pendingRestore = null
+      clearTimeout(restoreRetry)
+      restoreRetry = undefined
+    },
     clearReconnectTask: () => { reconnectTask = null },
     inBackground,
     whileConnected,

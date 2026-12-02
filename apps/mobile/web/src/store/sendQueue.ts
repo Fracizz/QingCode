@@ -21,7 +21,7 @@ import type { AgentKind, Connection } from '../types'
 import type { AgentSession, AppState, ComposerDraft } from '../store'
 import { isRetryableSessionRecovery } from './agentSessions'
 import {
-  accessPreference, activeConnection, currentCwd, mobileTurnAccess, modelPrefsOf, selectedAccessPreference,
+  accessPreference, activeConnection, currentCwd, isCachedAddress, mobileTurnAccess, modelPrefsOf, selectedAccessPreference,
   selectedCompactionBlockedReason, selectedSendAddress, sendKey, type SendAddress,
 } from './chatState'
 import { createQueueRelay } from './queueRelay'
@@ -461,6 +461,7 @@ export function createSendQueue({
     const view = session?.state.threads[threadId]
     const retry = manual?.retry === true
     if (state.activeId !== desktopId || !next || (manual && next.id !== manual.id) || (!retry && next.error)) return
+    if (isCachedAddress(state, address)) return
     if ((!manual && reclaiming.has(key)) || isArchived(desktopId, targetId, { agent, id: threadId })) return
     if (view?.items.some((item) => item.kind === 'user' && item.pendingSteer)) return
     const takeBackTask = relay.getTakeBackTask(desktopId, key)
@@ -504,7 +505,7 @@ export function createSendQueue({
     let preparing = false
     let submitted = false
     const readyToSend = (): boolean => {
-      if (!get().eventsConnected || waitForRecovery(session.key) || !canSendInBackground()) return false
+      if (!get().eventsConnected || isCachedAddress(get(), address) || waitForRecovery(session.key) || !canSendInBackground()) return false
       const current = get().sessions[session.key]
       if (!current?.opened || current.linkInterrupted || current.queueHistoryPending.has(threadId) || current.transport !== session.transport) return false
       // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
@@ -931,10 +932,11 @@ export function createSendQueue({
         const busy = submitting.has(queueKey)
         const session = initial.sessions[sessionId]
         const offline = !initial.eventsConnected || !!session?.linkInterrupted
+        const cached = isCachedAddress(initial, address)
         const waiting = busy || offline || reconnecting() || !!session?.queueHistoryPending.has(address.threadId) ||
           view?.status === 'running' || !!initial.queuedSends[queueKey]?.length ||
           view?.items.some((item) => item.kind === 'user' && item.pendingSteer)
-        if (compactionStarting || plan?.route === 'queue' || (plan?.route === 'steer' && (busy || offline)) ||
+        if (cached || compactionStarting || plan?.route === 'queue' || (plan?.route === 'steer' && (busy || offline)) ||
           (isQuestionAnswer && relay.ownsOrIsTakingQueue(address.desktopId, queueKey)) ||
           ((mode === 'queue' || plan?.route === 'send') && waiting)) {
           if (!keepDraft) drafts.save(key, draft)

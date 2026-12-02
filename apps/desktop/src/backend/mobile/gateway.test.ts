@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { request as httpRequest, type IncomingHttpHeaders } from 'node:http'
@@ -285,6 +285,7 @@ async function startGatewayFixture() {
     bindHost: '127.0.0.1',
     webRoot,
     webPushDirectory: directory,
+    operationDirectory: join(directory, 'operations'),
   })
   await gateway.start(0, certificate)
   port = gateway.boundPort ?? 0
@@ -759,7 +760,7 @@ describe('手机网关 HTTPS 集成', () => {
     const agents = await requestJson('/rpc', 'POST', { method: 'mobile.agents', params: {} }, token)
     expect(agents.status).toBe(200)
     expect(agents.json()).toEqual({ ...mobileAgentsFromSettings(APP_SETTINGS), fastHistoryOpen: true, backgroundQueue: true,
-      queueSession: expect.stringMatching(/^[0-9a-f-]{36}$/), agentAuthRuntimeIds: true })
+      queueSession: expect.stringMatching(/^[0-9a-f-]{36}$/), agentAuthRuntimeIds: true, operationReceipts: true })
     expect(agents.text).not.toContain('claude.exe')
 
     const claudeOpened = await requestJson(
@@ -1285,6 +1286,83 @@ describe('手机网关 HTTPS 集成', () => {
     expect((await take()).json()).toEqual(result.json())
     expect((await requestJson('/rpc', 'POST', { method: 'mobile.queue.ack', params: { session } }, token)).status).toBe(200)
     expect((await take()).status).toBe(409)
+  })
+
+  it('新建和首发的回执独立于 HTTP，能按配对设备找回并阻止重复提交', async () => {
+    const { token } = await deviceStore.add({ name: '离线新建手机', ip: '127.0.0.1' })
+    const another = await deviceStore.add({ name: '备用手机', ip: '127.0.0.1' })
+    const operationId = randomUUID()
+    const firstSendId = randomUUID()
+    const create = {
+      method: 'codex.send', params: {
+        targetId: 'local', agent: 'codex', projectId: 'test-project', operationId, replyViaHttp: true,
+        msg: { id: 'create-1', method: 'thread/start', params: { cwd: '/project' } },
+      },
+    }
+    const firstSend = {
+      method: 'mobile.turn.start', params: {
+        targetId: 'local', agent: 'codex', projectId: 'test-project', operationId: firstSendId,
+        creationOperationId: operationId, replyViaHttp: true, accessMode: 'auto', inheritAccess: true,
+        msg: { id: 'send-1', method: 'turn/start', params: {
+          threadId: 'created-offline', input: [{ type: 'text', text: '首条测试消息' }], clientUserMessageId: firstSendId,
+        } },
+      },
+    }
+    const post = (body: unknown, device = token) => requestJson('/rpc', 'POST', body, device)
+    const get = (id: string, device = token) => post({ method: 'mobile.operation.get', params: { operationId: id } }, device)
+    const forwarded: BackendParams<'codex.send'>[] = []
+    handleCodexRequest = (request) => { forwarded.push(request) }
+    const abandonedRequests: Array<() => Promise<void>> = []
+    const postWithLostReply = (rpc: unknown) => {
+      const body = JSON.stringify(rpc)
+      const request = httpsRequest(httpsOptions('/rpc', 'POST', { Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) }))
+      request.on('error', () => undefined)
+      const closed = new Promise<void>((resolve) => { request.once('close', resolve) })
+      request.end(body)
+      const abandon = () => { request.destroy(); return closed }
+      abandonedRequests.push(abandon)
+      return abandon
+    }
+    const abandonCreate = postWithLostReply(create)
+    try {
+      await vi.waitFor(() => expect(forwarded).toHaveLength(1))
+      await abandonCreate()
+      expect((await get(operationId)).json()).toEqual({ state: 'pending' })
+      expect((await get(operationId, another.token)).json()).toEqual({ state: 'missing' })
+      const created = { id: 'created-offline', cwd: '/project' }
+      const sendReply = ({ msg }: BackendParams<'codex.send'>, result: unknown) =>
+        router.emit('codex.recv', { targetId: 'local', agent: 'codex', seq: null, msg: { id: (msg as { id: string }).id, result } })
+      sendReply(forwarded[0]!, { thread: { ...created, turns: [] } })
+      await vi.waitFor(async () => expect((await get(operationId)).json()).toEqual({ state: 'confirmed',
+        reply: { id: 'create-1', result: { thread: created } } }))
+      expect((await post({ ...create, params: { ...create.params,
+        msg: { ...create.params.msg, id: 'create-2' } } })).json()).toEqual({ reply: { id: 'create-2', result: { thread: created } } })
+      expect((await post({ ...create, params: { ...create.params, projectId: 'other-project' } })).status).toBe(409)
+      expect((await post({ ...create, params: { ...create.params, operationId: randomUUID(),
+        msg: { ...create.params.msg, params: { cwd: '/moved' } } } })).status).toBe(409)
+      expect((await post(firstSend, another.token)).status).toBe(409)
+      expect(forwarded).toHaveLength(1)
+
+      const abandonSend = postWithLostReply(firstSend)
+      await vi.waitFor(() => expect(forwarded).toHaveLength(2))
+      await abandonSend()
+      expect((await get(firstSendId)).json()).toEqual({ state: 'pending' })
+      const retry = post({ ...firstSend, params: { ...firstSend.params, msg: { ...firstSend.params.msg, id: 'send-2' } } })
+      expect(forwarded[1]).toMatchObject({ msg: { method: 'turn/start', params: {
+        threadId: created.id, clientUserMessageId: firstSendId, sandboxPolicy: { type: 'workspaceWrite' },
+      } } })
+      const turn = { id: 'first-turn', status: 'inProgress' }
+      sendReply(forwarded[1]!, { turn: { ...turn, items: [{ type: 'userMessage', content: '不可写入回执' }] } })
+      await vi.waitFor(async () => expect((await get(firstSendId)).json()).toEqual({ state: 'confirmed',
+        reply: { id: 'send-1', result: { turn } } }))
+      expect((await retry).json()).toEqual({ reply: { id: 'send-2', result: { turn } } })
+      expect((await get(firstSendId)).json()).toMatchObject({ state: 'confirmed', reply: { result: { turn } } })
+      expect(forwarded).toHaveLength(2)
+    } finally {
+      await Promise.all(abandonedRequests.map((abandon) => abandon()))
+      handleCodexRequest = undefined
+    }
   })
 
   it('监听端口和证书不变时保留事件流及正在等待的代发队列', async () => {

@@ -286,8 +286,8 @@ export class EventStreamController {
   private generation = 0
   private stopped = true
   private lastMessageAt = 0
-  private opening = false
-  private retryImmediately = false
+  private opening: AbortController | null = null
+  private networkOnline = true
   private foreground = true
   private firstFailureAt: number | null = null
   private reportedUnavailable = false
@@ -308,11 +308,9 @@ export class EventStreamController {
 
   stop(): void {
     this.stopped = true
-    this.generation += 1
+    this.invalidateDial()
     this.clearTimer()
     this.clearWatchdog()
-    this.opening = false
-    this.retryImmediately = false
     this.attempts = 0
     this.firstFailureAt = null
     this.reportedUnavailable = false
@@ -322,13 +320,14 @@ export class EventStreamController {
   /** 返回 true 表示正在或将要重新打开事件流，恢复由 onOpen 接手。 */
   setForeground(foreground: boolean, force = false): boolean {
     if (foreground === this.foreground) {
-      return foreground && force ? this.wake(true) : this.opening || !this.stream
+      return foreground && force ? this.wake(true) : Boolean(this.opening) || !this.stream
     }
     this.foreground = foreground
     // 锁屏期间的失败不计入提示，回到前台后重新确认。
     this.firstFailureAt = null
     if (foreground) {
       this.attempts = 0
+      if (force && this.opening) this.invalidateDial()
       const reconnecting = this.wake(force, RESUME_STALE_MS)
       this.armWatchdog()
       return reconnecting
@@ -338,26 +337,31 @@ export class EventStreamController {
   }
 
   networkLost(): void {
-    if (this.stopped) return
-    if (this.opening) {
-      // 旧网络的拨号即使成功也不能再标为在线。
-      this.retryImmediately = true
-    } else if (this.stream) {
+    this.networkOnline = false
+    this.invalidateDial()
+    this.clearTimer()
+    this.clearWatchdog()
+    if (this.stream) {
       this.closeStream()
       this.handlers.onClose()
-      this.scheduleRetry()
     }
+  }
+
+  networkAvailable(routeChanged = false, dial = true): void {
+    const replaced = !this.networkOnline || routeChanged
+    this.networkOnline = true
+    if (replaced) {
+      // 旧网络的握手或错误即使迟到，也不能覆盖新路由的连接。
+      this.invalidateDial()
+    }
+    if (dial) this.wake(replaced)
   }
 
   /** 返回 true 表示事件流不可用或正在重连。 */
   wake(force = false, staleMs = STALE_STREAM_MS): boolean {
-    if (this.stopped) return true
+    if (this.stopped || !this.networkOnline) return true
     if (force) this.attempts = 0
-    if (this.opening) {
-      // 网络刚恢复时，正在拨号的请求仍可能沿旧网络超时。
-      this.retryImmediately ||= force
-      return true
-    }
+    if (this.opening) return true
     // 网关 20 秒一次心跳，休眠后原有 socket 可能还没报告断开。
     if (force || !this.stream || Date.now() - this.lastMessageAt > staleMs) {
       if (this.stream) {
@@ -373,18 +377,13 @@ export class EventStreamController {
 
   private async open(generation: number, reconnected: boolean): Promise<void> {
     const conn = this.getConnection()
-    if (!conn || this.stopped) return
-    this.opening = true
+    if (!conn || this.stopped || !this.networkOnline || this.opening || generation !== this.generation) return
+    const opening = new AbortController()
+    this.opening = opening
     try {
-      const stream = await this.gateway.openEvents(conn)
+      const stream = await this.gateway.openEvents(conn, opening.signal)
       if (this.stopped || generation !== this.generation) {
         void this.gateway.closeEvents(stream).catch(() => undefined)
-        return
-      }
-      if (this.retryImmediately) {
-        // 解锁或换网发出的强制检查必须用新流，后台拨号后来成功也不能取代它。
-        void this.gateway.closeEvents(stream).catch(() => undefined)
-        this.scheduleRetry()
         return
       }
       this.stream = stream
@@ -392,17 +391,12 @@ export class EventStreamController {
       this.off?.()
       this.off = this.gateway.onStream((msg) => this.handleStream(stream, msg))
       this.attempts = 0
-      this.retryImmediately = false
       this.firstFailureAt = null
       this.reportedUnavailable = false
       this.armWatchdog()
       this.handlers.onOpen(reconnected)
     } catch (err) {
       if (this.stopped || generation !== this.generation) return
-      if (this.retryImmediately) {
-        this.scheduleRetry()
-        return
-      }
       const message = friendlyError(err, '')
       const reason = connectionRepairReason(err)
       if (reason && this.handlers.onRepair) {
@@ -420,8 +414,14 @@ export class EventStreamController {
       }
       this.scheduleRetry()
     } finally {
-      if (generation === this.generation) this.opening = false
+      if (this.opening === opening) this.opening = null
     }
+  }
+
+  private invalidateDial(): void {
+    this.generation += 1
+    this.opening?.abort()
+    this.opening = null
   }
 
   private handleStream(stream: string, msg: NativeStreamEvent | NativeStreamClosed): void {
@@ -453,11 +453,9 @@ export class EventStreamController {
   }
 
   private scheduleRetry(): void {
-    if (this.stopped) return
+    if (this.stopped || !this.networkOnline) return
     this.clearTimer()
-    const delay = this.retryImmediately ? 0 : reconnectDelay(this.attempts)
-    if (!this.retryImmediately) this.attempts += 1
-    this.retryImmediately = false
+    const delay = reconnectDelay(this.attempts++)
     this.timer = this.schedule(() => {
       this.timer = null
       if (!this.stopped) void this.open(this.generation, true)
@@ -470,7 +468,7 @@ export class EventStreamController {
    */
   private armWatchdog(): void {
     this.clearWatchdog()
-    if (this.stopped || !this.foreground) return
+    if (this.stopped || !this.foreground || !this.networkOnline) return
     this.watchdog = this.schedule(() => {
       this.watchdog = null
       if (this.stopped || !this.foreground) return

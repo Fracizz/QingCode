@@ -189,6 +189,22 @@ it('工具详情保留实时和历史中的状态与文本，并在最终回复�
 })
 
 describe('按需读取会话历史', () => {
+  it('恢复对话时保留与最新页相接的已读历史，远端替换历史时不保留旧页', () => {
+    const turn = (id: string, text = id) => ({
+      id, status: 'completed', items: [item('agentMessage', `item-${id}`, { text })],
+    })
+    const page = (...turns: ReturnType<typeof turn>[]) => ({ id: 't1', status: { type: 'idle' }, turns }) as unknown as Thread
+    const earlier = { turns: 'older-page' }
+    const previous = loadRecentThreadHistory(emptyState(), page(turn('old'), turn('recent', '旧回复')), earlier, undefined)
+    const before = previous.threads.t1
+    const merged = loadRecentThreadHistory(previous, page(turn('recent', '更新回复'), turn('latest')), { turns: 'latest-page' }, before, { preserveEarlier: true })
+    expect(merged.threads.t1).toMatchObject({ historyCursor: earlier,
+      items: [{ id: 'item-old' }, { id: 'item-recent', text: '更新回复' }, { id: 'item-latest' }],
+    })
+    const replaced = loadRecentThreadHistory(previous, page(turn('other')), { turns: 'latest-page' }, before, { preserveEarlier: true })
+    expect(replaced.threads.t1?.items.map(({ id }) => id)).toEqual(['item-other'])
+  })
+
   it('最近页保留实时条目和审批，前插早期页时去重且保持当前轮次', () => {
     const active = { id: 'active', status: 'inProgress', items: [] } as unknown as Turn
     let state = reduce(emptyState(), [

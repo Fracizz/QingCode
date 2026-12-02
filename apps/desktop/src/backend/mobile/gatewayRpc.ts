@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { isPathUntrusted, legacyGlobalAccessMode, turnAccessOverride } from '@qn/codex-client'
-import { agentInteractionFields, isAgentKind, isJsonRpcRequest, isJsonRpcResponse, isMobileFileMethod, isMobileTerminalMethod, isRemoteAgentEvent, remoteAgentReply, usesMobileAgentHttpReply, type AgentReplayCursor, type AgentReplayPage, type JsonRpcId } from '@qn/protocol'
+import { isPathUntrusted, legacyGlobalAccessMode, projectPathKey, turnAccessOverride } from '@qn/codex-client'
+import { agentInteractionFields, isAgentKind, isJsonRpcRequest, isJsonRpcResponse, isMobileFileMethod, isMobileTerminalMethod, isRemoteAgentEvent, remoteAgentReply, usesMobileAgentHttpReply, type AgentReplayCursor, type AgentReplayPage, type JsonRpcId, type JsonRpcResponse } from '@qn/protocol'
 import type { BackendMethod } from '../../shared/backendApi'
 import { redactToken } from '../remoteCommands'
 import { RouterError, toWireError, type CodexReplyRoute } from '../router'
@@ -9,6 +9,7 @@ import { eventClientId, replayStreamKey, type MobileEventStreams } from './gatew
 import { HttpGatewayError, readJsonBody, sendError, sendJson } from './gatewayHttp'
 import { checkRpcWhitelist, forwardRpcParams, injectAgentPath, isRecord, mobileAgentsFromSettings, mobileGlobalAccessModes, mobileTurnParams, type JsonRecord } from './gatewayPolicy'
 import { openMobileHistory } from './history'
+import { mobileOperationKey, operationId, type MobileOperationReceipts } from './operationReceipts'
 import type { DeviceStore } from './pairing'
 import { mobileProjectFiles, mobileProjectPreview, mobileSandboxImage } from './projectAccess'
 import { MobileQueueRelay, parseRelayPut, type RelayRequest } from './queue'
@@ -19,12 +20,34 @@ export type RouterGateway = {
   onEmit(listener: (name: string, payload: unknown) => void): () => void
 }
 
+function operationReply(method: string, value: unknown): JsonRpcResponse {
+  if (isJsonRpcResponse(value)) {
+    if ('error' in value) {
+      // 持久回执只留错误码和操作结果，避免把 Agent 回报的输入、路径或诊断详情写入磁盘。
+      return { id: value.id, error: { code: value.error.code, message: method === 'thread/start'
+        ? 'Agent 未能创建对话，请核对原项目' : 'Agent 未能确认首条消息，请核对原对话' } }
+    }
+    if (isRecord(value.result)) {
+      const { thread, turn } = value.result
+      if (method === 'thread/start' && isRecord(thread) && typeof thread.id === 'string' && thread.id) {
+        return { id: value.id, result: { thread: { id: thread.id, ...(typeof thread.cwd === 'string' ? { cwd: thread.cwd } : {}) } } }
+      }
+      if (method === 'turn/start' && isRecord(turn) && typeof turn.id === 'string' && turn.id &&
+          typeof turn.status === 'string' && ['completed', 'interrupted', 'failed', 'inProgress'].includes(turn.status)) {
+        return { id: value.id, result: { turn: { id: turn.id, status: turn.status } } }
+      }
+    }
+  }
+  throw new RouterError('protocol', '待发操作响应无效')
+}
+
 interface MobileRpcOptions {
   router: RouterGateway
   devices: Pick<DeviceStore, 'isPaired'>
   events: MobileEventStreams
   terminals: MobileTerminals
   maxBodyBytes: number
+  operations?: MobileOperationReceipts
 }
 
 export class MobileRpc {
@@ -176,7 +199,15 @@ export class MobileRpc {
         const settings = await this.readSettings()
         mobileGlobalAccessModes(settings)
         return sendJson(res, 200, { ...mobileAgentsFromSettings(settings), fastHistoryOpen: true, backgroundQueue: true,
+          ...(this.options.operations ? { operationReceipts: true } : {}),
           queueSession: this.queue.sessionFor(deviceId), agentAuthRuntimeIds: true })
+      }
+      if (method === 'mobile.operation.get') {
+        if (!this.options.operations) throw new RouterError('unknown_method', '电脑暂不支持待发操作回执')
+        if (!this.options.devices.isPaired(deviceId)) throw this.operationRevoked()
+        const receipt = await this.options.operations.get(deviceId, operationId(isRecord(params) ? params.operationId : null))
+        if (!this.options.devices.isPaired(deviceId)) throw this.operationRevoked()
+        return sendJson(res, 200, receipt)
       }
       if (method === 'mobile.queue.put') {
         const put = parseRelayPut(params)
@@ -226,6 +257,11 @@ export class MobileRpc {
         }
       }
       if (method === 'codex.send' || method === 'mobile.turn.start') {
+        if (isRecord(params) && Object.hasOwn(params, 'operationId')) {
+          const reply = await this.dispatchOperation(deviceId, method, params)
+          if (res.destroyed) return
+          return sendJson(res, 200, { reply })
+        }
         if (isRecord(params) && isJsonRpcResponse(params.msg)) params = this.approvalParams(params, params.msg)
         params = await this.turnParams(method, params)
         if (res.destroyed) return
@@ -271,11 +307,71 @@ export class MobileRpc {
     } catch (err) {
       const error = toWireError(err)
       const status = error.code === 'invalid_params' ? 400 : error.code === 'not_found' ? 404 : error.code === 'access_mode_changed' ? 409
-        : error.code === 'queue_session_changed' ? 409
-        : error.code === 'access_settings_unavailable' ? 503
+        : ['queue_session_changed', 'operation_unknown', 'operation_conflict'].includes(error.code) ? 409
+        : error.code === 'operation_revoked' ? 401
+        : ['access_settings_unavailable', 'operation_storage_unavailable'].includes(error.code) ? 503
         : error.code === 'forbidden' || error.code === 'permission' || error.code === 'terminal_disabled' ? 403 : 502
       return sendError(res, status, error.code, redactToken(error.message) || '电脑端请求失败')
     }
+  }
+
+  private async dispatchOperation(deviceId: string, method: 'codex.send' | 'mobile.turn.start', params: JsonRecord): Promise<JsonRpcResponse> {
+    const operations = this.options.operations
+    if (!operations) throw new RouterError('unknown_method', '电脑暂不支持待发操作回执')
+    const { targetId, projectId, msg } = params
+    const agent = isAgentKind(params.agent) ? params.agent : 'codex'
+    if (params.replyViaHttp !== true || !isJsonRpcRequest(msg) || !isRecord(msg.params) ||
+        (msg.method !== 'thread/start' && msg.method !== 'turn/start') ||
+        typeof targetId !== 'string' || !targetId || typeof projectId !== 'string' || !projectId) {
+      throw new RouterError('invalid_params', '待发操作缺少项目或 Agent 参数')
+    }
+    const id = operationId(params.operationId)
+    const creationId = msg.method === 'turn/start' ? operationId(params.creationOperationId) : null
+    const args = msg.params
+    if (creationId !== null && args.clientUserMessageId !== id) {
+      throw new RouterError('invalid_params', '首条消息缺少与待发操作对应的消息 ID')
+    }
+    const fingerprint = mobileOperationKey({ method, projectId, targetId, agent, creationId, request: msg.method,
+      args, accessMode: params.accessMode, inheritAccess: params.inheritAccess })
+    if (!this.options.devices.isPaired(deviceId)) throw this.operationRevoked()
+    const reply = await operations.run(deviceId, id, fingerprint, async () => {
+      const [projects, settings] = await Promise.all([this.options.router.invoke('projects.list', { targetId }), this.readSettings()])
+      if (!settings) throw new RouterError('access_settings_unavailable', '暂时无法核对电脑的 Agent 设置，请重试')
+      const agentPrefs = mobileAgentsFromSettings(settings).agents[targetId]?.[agent]
+      if (agentPrefs?.enabled === false) throw new RouterError('forbidden', '该 Agent 已在电脑设置中关闭')
+      const project = Array.isArray(projects) && projects.find((candidate) => isRecord(candidate) &&
+        candidate.id === projectId && candidate.targetId === targetId && candidate.hidden !== true)
+      if (!isRecord(project) || typeof project.path !== 'string' || !project.path) {
+        throw new RouterError('not_found', '电脑上找不到该项目，请刷新项目列表')
+      }
+      const cwd = projectPathKey(project.path)
+      const scope = mobileOperationKey([targetId, projectId, cwd, agent, agentPrefs?.runtimeId])
+      if (!this.options.devices.isPaired(deviceId)) throw this.operationRevoked()
+      if (creationId !== null) {
+        if (creationId === id || typeof args.threadId !== 'string') throw new RouterError('invalid_params', '首条消息缺少新建对话记录')
+        await operations.getCreation(deviceId, creationId, scope, args.threadId)
+        const accessParams = await this.turnParams(method, params)
+        if (!isRecord(accessParams) || !isJsonRpcRequest(accessParams.msg)) {
+          throw new RouterError('invalid_params', '待发消息 RPC 参数无效')
+        }
+        return { scope, params: { targetId, agent, msg: accessParams.msg } }
+      }
+      if (typeof args.cwd !== 'string' || projectPathKey(args.cwd) !== cwd) {
+        throw new RouterError('operation_conflict', '待发对话与当前项目路径不一致')
+      }
+      return { scope, params: { targetId, agent, msg: { ...msg, params: { cwd: project.path } } } }
+    }, async (forward) => {
+      if (!this.options.devices.isPaired(deviceId)) throw this.operationRevoked()
+      // 回执随操作写入，与手机这一条 HTTP 请求及事件流的生命周期无关。
+      const result = await this.awaitAgentReply(forward, AbortSignal.timeout(25_000))
+      return operationReply(msg.method, result)
+    })
+    if (!this.options.devices.isPaired(deviceId)) throw this.operationRevoked()
+    return { ...reply, id: msg.id }
+  }
+
+  private operationRevoked(): RouterError {
+    return new RouterError('operation_revoked', '设备未配对或令牌已失效')
   }
 
   private readQueueSession(params: unknown): string | undefined {

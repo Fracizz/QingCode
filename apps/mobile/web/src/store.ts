@@ -132,7 +132,7 @@ import {
   MobileCodexTransport,
   reconnectDelay,
 } from './transport'
-import { QUEUE_STORAGE_KEY, restoreQueues, type QueuedSend } from './queuedSends'
+import { mobileTurnFits, queuedInput, QUEUE_STORAGE_KEY, restoreQueues, type QueuedSend } from './queuedSends'
 import { useSkills } from './skills'
 import { deliverTerminalEvent } from './terminalEvents'
 import type {
@@ -148,12 +148,16 @@ import type {
   TargetStateEvent,
 } from './types'
 import type { MobileServerCall } from '@qn/codex-client'
-import { accessPreference, activeConnection, chatPathUntrusted, currentCwd, modelPrefsOf, selectedSendAddress, sendKey, storedAccess, type SendAddress } from './store/chatState'
+import { accessPreference, activeConnection, chatPathUntrusted, currentCwd, isCachedAddress, modelPrefsOf, selectedSendAddress, sendKey, storedAccess, type SendAddress } from './store/chatState'
 import { createSendQueue, type SendActions } from './store/sendQueue'
 import { connectSavedTarget, createAgentSessions, disconnectedHostMessage, isRetryableSessionRecovery, isTargetDisconnected, type AgentSessionActions } from './store/agentSessions'
 import { createDesktopConnection, STORAGE_ACTIVE, STORAGE_CONNECTIONS, type DesktopConnectionActions, type FormState } from './store/desktopConnection'
 import { createFileViewer, type FileViewerActions, type ViewerState } from './store/fileViewer'
 import { createMobileQuota, type QuotaActions, type RateLimitEntry } from './store/quota'
+import { clearCachedHistory, clearCachedThread, readCachedHistory, saveCachedHistory, type CachedHistory } from './offlineHistory'
+import { OFFLINE_DRAFTS_KEY, OFFLINE_DRAFT_SELECTION_KEY, restoreLocalDrafts, type LocalConversationDraft, type PendingDraftSend } from './offlineDrafts'
+import { readCachedWorkspaceProject } from './workspace'
+import { createLocalDraftDelivery } from './store/offlineDraftDelivery'
 
 export { releaseEventStream, type FormState } from './store/desktopConnection'
 export type { DiffRequest, ViewerState } from './store/fileViewer'
@@ -269,6 +273,9 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
   /** 单个 Agent 打开或列会话失败的提示，不影响其他 Agent。 */
   agentErrors: Partial<Record<AgentKind, string>>
   selectedThreadId: string | null
+  cachedConversation: (SendAddress & Omit<CachedHistory, 'thread'>) | null
+  selectedLocalDraftId: string | null
+  localDrafts: Record<string, LocalConversationDraft>
   openingThread: SendAddress | null
   /** 当前对话（或待建会话）所属 Agent。 */
   selectedAgent: AgentKind
@@ -318,7 +325,12 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
   refreshThreads: (options?: { skipFailed?: boolean }) => Promise<void>
   discoverWorkspaceSessions: (projects: readonly Project[], refreshSettings?: boolean) => Promise<DiscoveredThread[]>
   newThread: (agent?: AgentKind, workspace?: WorkspaceProject, preset?: AgentPreset, signal?: AbortSignal) => Promise<boolean>
-  openThread: (id: string, agent?: AgentKind, workspace?: WorkspaceProject, options?: { restoring?: boolean; targetId?: string }) => Promise<boolean>
+  openLocalDraft: (agent: AgentKind, workspace: WorkspaceProject, preset?: AgentPreset, signal?: AbortSignal) => Promise<boolean>
+  cancelLocalDraftSend: () => Promise<boolean>
+  openThread: (id: string, agent?: AgentKind, workspace?: WorkspaceProject, options?: {
+    restoring?: boolean; targetId?: string; refreshing?: boolean; attempt?: number
+  }) => Promise<boolean>
+  restoreLocalConversation: (chat?: SavedChat) => Promise<boolean>
   loadEarlierHistory: (beforeApply: () => void) => Promise<void>
   archiveConversation: (targetId: string, thread: Pick<ThreadSummary, 'agent' | 'id'>) => Promise<void>
   /** 归档无法打开的对话；目标机也找不到它时改为只在手机上归档。 */
@@ -386,7 +398,6 @@ export const defaultAgentFor = (
 
 let refreshToken = 0
 const THREAD_NAVIGATION_TIMEOUT_MS = 30_000
-const THREAD_REOPEN_WAIT_MS = 120_000
 const TARGET_LIST_MAX_AGE_MS = 15_000
 type ArchiveListener = (desktopId: string, targetId: string, thread: Pick<ThreadSummary, 'agent' | 'id'>) => void
 const archiveListeners = new Set<ArchiveListener>()
@@ -430,7 +441,9 @@ export const useApp = create<AppState>((set, get, api) => {
   let threadRefresh: { scope: string; agents: AgentKind[]; promise: Promise<void>; controller: AbortController } | undefined
   const workspaceDiscoveries = new Map<string, Promise<ThreadSummary[]>>()
   let navigationEpoch = 0
+  let cancelHistoryRetry: (() => void) | undefined
   const beginNavigation = (openingThread: SendAddress | null = null): number => {
+    cancelHistoryRetry?.()
     flushDrafts()
     const navigation = ++navigationEpoch
     if (get().openingThread !== openingThread) set({ openingThread })
@@ -440,6 +453,7 @@ export const useApp = create<AppState>((set, get, api) => {
   const photoDraftKeys = new Set<string>()
   const noImages: readonly DraftImage[] = []
   let savedChats: Record<string, SavedChat> = {}
+  let offlineSelection: Record<string, string> = {}
   const targetLinkEpochs = new Map<string, number>()
   let desktopModelPrefs: Record<string, Record<string, ModelPrefs>> = {}
   const modelLoads = new Map<string, Promise<void>>()
@@ -496,7 +510,8 @@ export const useApp = create<AppState>((set, get, api) => {
     const { activeId, selectedTargetId, selectedProjectId, selectedAgent, selectedThreadId, page } = state
     const conn = activeConnection(state)
     return conn && activeId && selectedTargetId && page === 'chat'
-      ? draftKey(activeId, selectedTargetId, selectedProjectId, selectedAgent, selectedThreadId, conn.fp)
+      ? draftKey(activeId, selectedTargetId, selectedProjectId, selectedAgent,
+        state.selectedLocalDraftId ? `draft:${state.selectedLocalDraftId}` : selectedThreadId, conn.fp)
       : null
   }
 
@@ -574,8 +589,11 @@ export const useApp = create<AppState>((set, get, api) => {
   }
 
   const saveActiveChat = (): void => {
-    const { activeId, selectedTargetId, selectedProjectId, selectedThreadId, selectedAgent } = get()
+    const { activeId, selectedTargetId, selectedProjectId, selectedThreadId, selectedLocalDraftId, selectedAgent } = get()
     if (!activeId) return
+    if (selectedLocalDraftId) offlineSelection[activeId] = selectedLocalDraftId
+    else delete offlineSelection[activeId]
+    saveRecord(OFFLINE_DRAFT_SELECTION_KEY, offlineSelection)
     if (selectedTargetId && selectedThreadId) {
       savedChats[activeId] = { targetId: selectedTargetId, projectId: selectedProjectId, threadId: selectedThreadId, agent: selectedAgent }
     } else {
@@ -597,6 +615,8 @@ export const useApp = create<AppState>((set, get, api) => {
       page,
       ...(page === 'workspace' ? { selectedTargetId: null, selectedProjectId: null } : {}),
       selectedThreadId: null,
+      selectedLocalDraftId: null,
+      cachedConversation: null,
       viewer: null,
       threads,
     })
@@ -630,6 +650,111 @@ export const useApp = create<AppState>((set, get, api) => {
       projectPathKey(currentCwd(state)) !== projectPathKey(cwd)) return
     if (state.threads.some((item) => item.id === summary.id && item.agent === summary.agent)) return
     set({ threads: mergeThreadSummaries([[summary], state.threads]) })
+  }
+
+  const changeLocalDrafts = (update: (items: AppState['localDrafts']) => AppState['localDrafts']): Promise<void> =>
+    queueStorageWrite(OFFLINE_DRAFTS_KEY, async () => {
+      const current = get().localDrafts
+      const next = update(current)
+      if (next === current) return
+      await getGateway().storageSet(OFFLINE_DRAFTS_KEY, JSON.stringify(next))
+      set({ localDrafts: next })
+    })
+
+  const localSelectionMatches = (item: LocalConversationDraft, state = get()): boolean =>
+    state.page === 'chat' && state.activeId === item.desktopId && state.selectedLocalDraftId === item.id
+
+  const showLocalDraft = (item: LocalConversationDraft, workspace: WorkspaceProject): void => {
+    const source = get()
+    beginNavigation()
+    desktopConnection.clearRestore()
+    set({ ...workspaceSelection(item.desktopId, workspace), page: 'chat', chatReturnPage: chatReturnPage(source),
+      selectedAgent: item.agent, selectedThreadId: null, selectedLocalDraftId: item.id, cachedConversation: null, error: null })
+    showDraft()
+    saveActiveChat()
+  }
+
+  const draftFlights = new Map<string, Promise<void>>()
+  const draftRetry = new Map<string, ReturnType<typeof setTimeout>>()
+  const draftSaves = new Set<string>()
+  const setPendingDraft = (item: LocalConversationDraft, pending: PendingDraftSend | undefined) => changeLocalDrafts((all) => {
+    const latest = all[item.id]
+    return latest?.pending === item.pending && latest ? { ...all, [item.id]: { ...latest, pending } } : all
+  })
+
+  const completeLocalDraft = async (item: LocalConversationDraft, pending: PendingDraftSend, threadId: string, epoch: number): Promise<void> => {
+    const { id, desktopId, fp, agent, project } = item
+    const targetId = project.targetId
+    const address = { desktopId, targetId, agent, threadId }
+    if (!get().connections.some((conn) => conn.id === desktopId && conn.fp === fp && conn.pairingId === pending.pairingId) ||
+      get().needsRepair[desktopId]) return
+    if (epoch === desktopConnection.desktopEpoch) {
+      freshThreads.set(sendKey(address), project.path)
+      rememberLocalThread(address, queuedInput(agent, pending))
+      get().rememberThreadPrefs(targetId, agent, threadId, pending.prefs)
+      rememberSentModelPrefs(address, pending.prefs)
+      const selection = item.access ?? item.preset?.accessMode
+      if (selection && agent !== 'pi') saveAccessPrefs(selectAccess(get().threadAccessModes, accessPreferenceKey(address, fp), selection))
+    }
+    const sourceKey = draftKey(desktopId, targetId, project.id, agent, `draft:${id}`, fp)
+    if (drafts[sourceKey]) {
+      saveDraft(draftKey(desktopId, targetId, project.id, agent, threadId, fp), drafts[sourceKey])
+      saveDraft(sourceKey, { text: '', annotations: [] })
+    }
+    const stillSelected = localSelectionMatches(item)
+    if (stillSelected) {
+      set({ selectedThreadId: threadId, selectedLocalDraftId: null })
+      showDraft()
+      saveActiveChat()
+    }
+    await changeLocalDrafts((all) => {
+      if (all[id]?.pending !== pending) return all
+      const next = { ...all }
+      delete next[id]
+      return next
+    })
+    const current = get()
+    if (stillSelected && current.page === 'chat' && current.selectedThreadId === threadId && current.activeId === desktopId &&
+      !current.sessions[sessionKey(targetId, agent)]?.state.threads[threadId]?.items.length) {
+      void current.openThread(threadId, agent, undefined, { refreshing: true, targetId })
+    }
+  }
+
+  const runLocalDraftSend = createLocalDraftDelivery({
+    get, desktopEpoch: () => desktopConnection.desktopEpoch, inBackground: () => desktopConnection.inBackground(),
+    agentsForTarget: targetAgents, setPendingDraft, completeLocalDraft,
+    rememberCreatedThread: (session, threadId) => {
+      if (session.agent === 'codex') session.resumedCodexThreads.add(threadId)
+      patchSession(session.key, (current) => current.state.threads[threadId] ? current :
+        { ...current, state: loadThread(current.state, { id: threadId, turns: [] }) }, session)
+    },
+  })
+
+  const resumeLocalDrafts = (attempt = 0): void => {
+    const state = get()
+    const conn = activeConnection(state)
+    if (!conn || !state.eventsConnected || state.needsRepair[conn.id] || desktopConnection.inBackground()) return
+    for (const item of Object.values(state.localDrafts)) {
+      const { id } = item
+      if (item.desktopId !== conn.id || item.fp !== conn.fp || !item.pending || item.pending.error || draftFlights.has(id) || draftRetry.has(id)) continue
+      const task = runLocalDraftSend(id).catch(async (err: unknown) => {
+        const latest = get().localDrafts[id]
+        const pending = latest?.pending
+        if (!latest || !pending || errorCode(err) === 'cancelled') return
+        const legacyUnconfirmed = pending.sendAttempt?.via === 'legacy' || (!pending.threadId && pending.createAttempt === 'legacy')
+        if (!legacyUnconfirmed && (err instanceof TypeError || isRetryableSessionRecovery(err) ||
+          ['operation_pending', 'operation_storage_unavailable'].includes(errorCode(err)))) {
+          if (activeConnection(get())?.id === conn.id && get().eventsConnected) {
+            draftRetry.set(id, setTimeout(() => { draftRetry.delete(id); resumeLocalDrafts(attempt + 1) }, reconnectDelay(attempt)))
+          }
+          return
+        }
+        await setPendingDraft(latest, { ...pending, error: legacyUnconfirmed && isRetryableSessionRecovery(err)
+          ? t('发送结果待核对') : friendlyError(err, t('发送失败')) })
+      }).finally(() => { if (draftFlights.get(id) === task) draftFlights.delete(id) })
+      draftFlights.set(id, task)
+      void task.catch(() => { if (localSelectionMatches(item)) set({ error: t('无法保存离线消息') }) })
+    }
   }
 
   /** 把本地占位补进服务端列表；服务端已返回的以服务端为准。 */
@@ -667,6 +792,34 @@ export const useApp = create<AppState>((set, get, api) => {
     agentErrors: {},
   })
 
+  const runtimeOf = (address: SendAddress) => get().agentSettings?.agents[address.targetId]?.[address.agent]?.runtimeId
+
+  const saveConversationCache = (address: SendAddress): void => {
+    const state = get()
+    const conn = activeConnection(state)
+    const session = state.sessions[sessionKey(address.targetId, address.agent)]
+    const thread = session?.state.threads[address.threadId]
+    if (!conn || conn.id !== address.desktopId || state.needsRepair[conn.id] || !thread || !session?.loadedThreads.has(address.threadId) ||
+      isArchived(conn.id, address.targetId, { id: address.threadId, agent: address.agent })) return
+    void saveCachedHistory(conn, address, thread, runtimeOf(address)).catch(() => undefined)
+  }
+
+  const showCachedConversation = async (conn: Connection, address: SendAddress, valid: () => boolean) => {
+    const key = sessionKey(address.targetId, address.agent)
+    const memory = get().sessions[key]?.state.threads[address.threadId]
+    const saved = await readCachedHistory(conn, address, runtimeOf(address)).catch(() => null)
+    if (!valid()) return null
+    if (!memory?.items.length && !saved) return null
+    const session = sessionFor(address.targetId, address.agent)
+    const current = session.state.threads[address.threadId]
+    if (!current?.items.length && saved) {
+      patchSession(key, (value) => ({ ...value, state: {
+        threads: { ...value.state.threads, [address.threadId]: saved.thread },
+      } }), session)
+    }
+    return { ...address, syncedAt: saved?.syncedAt ?? 0, partial: saved?.partial ?? false, position: saved?.position }
+  }
+
   const recordProjectVisit = async (conn: Connection, { id, targetId, name, path }: Project): Promise<void> => {
     // 最近访问时间写入失败时，仍然可以打开会话。
     await getGateway().rpc(conn, 'projects.save', { id, targetId, name, path }).catch(() => undefined)
@@ -679,6 +832,7 @@ export const useApp = create<AppState>((set, get, api) => {
     const current = get()
     const connection = current.connections.find((item) => item.id === desktopId)
     if (connection) {
+      void clearCachedThread(connection, { targetId, agent: thread.agent, threadId: thread.id })
       const key = accessPreferenceKey({ desktopId, targetId, agent: thread.agent, threadId: thread.id }, connection.fp)
       if (key in current.threadAccessModes) {
         const next = { ...current.threadAccessModes }
@@ -797,6 +951,10 @@ export const useApp = create<AppState>((set, get, api) => {
   }
 
   const removeSavedDesktopState = (id: string): void => {
+    void clearCachedHistory(id)
+    delete offlineSelection[id]
+    saveRecord(OFFLINE_DRAFT_SELECTION_KEY, offlineSelection)
+    void changeLocalDrafts((drafts) => Object.fromEntries(Object.entries(drafts).filter(([, item]) => item.desktopId !== id)))
     delete savedChats[id]
     delete desktopModelPrefs[id]
     for (const key of Object.keys(drafts)) {
@@ -1081,7 +1239,9 @@ export const useApp = create<AppState>((set, get, api) => {
       }), session)
       sendQueue.confirmSteer({ desktopId: conn.id, targetId, agent }, notification)
       if (method === 'turn/completed' && typeof params?.threadId === 'string') {
-        sendQueue.scheduleSteerCheck({ desktopId: conn.id, targetId, agent, threadId: params.threadId })
+        const address = { desktopId: conn.id, targetId, agent, threadId: params.threadId }
+        sendQueue.scheduleSteerCheck(address)
+        if (!agentSessions.isRecovering(key) && !get().sessions[key]?.linkInterrupted) saveConversationCache(address)
       }
       // 另一端或本机批准了计划，访问模式切回选计划模式前的档位。
       const planExit = completedPlanExit(notification)
@@ -1095,6 +1255,7 @@ export const useApp = create<AppState>((set, get, api) => {
           if (method === 'thread/closed' || method === 'thread/deleted') {
             session.resumedCodexThreads.delete(params.threadId)
             session.loadedThreads.delete(params.threadId)
+            if (method === 'thread/deleted') void clearCachedThread(conn, { targetId, agent, threadId: params.threadId })
           }
         }
         if (method === 'thread/name/updated' && typeof params?.threadName === 'string' && get().selectedTargetId === targetId) {
@@ -1223,7 +1384,10 @@ export const useApp = create<AppState>((set, get, api) => {
     check: (approval: ApprovalView, agent: AgentKind) => string | null,
     build: (approval: ApprovalView) => unknown,
   ): Promise<boolean> => {
-    const { selectedTargetId, selectedThreadId, selectedAgent, sessions, approvalSubmitting } = get()
+    const state = get()
+    const { selectedTargetId, selectedThreadId, selectedAgent, sessions, approvalSubmitting } = state
+    const address = selectedSendAddress(state)
+    if (address && isCachedAddress(state, address)) return false
     const submittingKey = String(requestId)
     if (!selectedTargetId || !selectedThreadId || approvalSubmitting[submittingKey]) return false
     const session = sessions[sessionKey(selectedTargetId, selectedAgent)]
@@ -1322,7 +1486,7 @@ export const useApp = create<AppState>((set, get, api) => {
   async function hydrateDesktopState(gateway: Gateway): Promise<boolean> {
     try {
       const optional = (key: string) => gateway.storageGet(key).catch(() => null)
-      const [webSession, raw, active, legacyPrefs, prefs, storedDrafts, chats, archives, queues, accessPrefs] = await Promise.all([
+      const [webSession, raw, active, legacyPrefs, prefs, storedDrafts, chats, archives, queues, accessPrefs, local, selection] = await Promise.all([
         gateway.browser?.readSession(),
         gateway.browser ? null : gateway.storageGet(STORAGE_CONNECTIONS),
         gateway.browser ? null : gateway.storageGet(STORAGE_ACTIVE),
@@ -1333,12 +1497,15 @@ export const useApp = create<AppState>((set, get, api) => {
         optional(STORAGE_ARCHIVED_THREADS),
         optional(QUEUE_STORAGE_KEY),
         optional(ACCESS_PREFS_STORAGE_KEY),
+        optional(OFFLINE_DRAFTS_KEY),
+        optional(OFFLINE_DRAFT_SELECTION_KEY),
       ])
       const connections = webSession ? [webSession] : parseConnections(raw)
       const selected = webSession?.id ?? active
       const activeId = connections.some((item) => item.id === selected) ? selected : null
       drafts = parseDrafts(storedDrafts)
       savedChats = parseSavedChats(chats)
+      offlineSelection = Object.fromEntries(Object.entries(parseStoredRecord(selection)).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
       desktopModelPrefs = Object.fromEntries(Object.entries(parseStoredRecord(prefs))
         .map(([id, value]) => [id, parsePrefs(JSON.stringify(value))]))
       if (activeId && !prefs && legacyPrefs) {
@@ -1347,7 +1514,7 @@ export const useApp = create<AppState>((set, get, api) => {
       }
       const archivedThreads = Object.fromEntries(Object.entries(parseStoredRecord(archives))
         .flatMap(([key, value]) => value === true ? [[key, true] as const] : []))
-      set({ connections, archivedThreads, draftKeys: Object.keys(drafts), queuedSends: restoreQueues(queues, connections, archivedThreads),
+      set({ connections, archivedThreads, draftKeys: Object.keys(drafts), queuedSends: restoreQueues(queues, connections, archivedThreads), localDrafts: restoreLocalDrafts(local, connections),
         threadAccessModes: restoreAccessPrefs(accessPrefs, connections, archivedThreads), booting: false, error: null })
       if (activeId) await get().activate(activeId, webSession ? 'connections' : 'workspace', { startup: true })
       else void get().refreshStatuses('reuse')
@@ -1413,6 +1580,12 @@ export const useApp = create<AppState>((set, get, api) => {
     removeQuotaReadings: quota.removeReadings,
   })
 
+  api.subscribe((state, previous) => {
+    if (state.eventsConnected && (!previous.eventsConnected || state.activeId !== previous.activeId ||
+      state.targetStates !== previous.targetStates || state.agentSettings !== previous.agentSettings)) resumeLocalDrafts()
+  })
+  if (typeof window !== 'undefined') window.addEventListener('qn-resume', () => resumeLocalDrafts())
+
   return {
     page: 'connections',
     unanimatedNavigation: 0,
@@ -1449,6 +1622,9 @@ export const useApp = create<AppState>((set, get, api) => {
     threadsError: null,
     agentErrors: {},
     selectedThreadId: null,
+    selectedLocalDraftId: null,
+    localDrafts: {},
+    cachedConversation: null,
     openingThread: null,
     selectedAgent: DEFAULT_AGENT,
     sessions: {},
@@ -1956,6 +2132,51 @@ export const useApp = create<AppState>((set, get, api) => {
       return discovery.flatMap((item) => item.status === 'fulfilled' ? item.value() : [])
     },
 
+    openLocalDraft: async (agent, workspace, preset, signal) => {
+      const state = get()
+      const conn = activeConnection(state)
+      const { project } = workspace
+      if (!conn || signal?.aborted || state.needsRepair[conn.id] || !project.path || (preset && preset.agent !== agent)) return false
+      const navigation = navigationEpoch
+      const existing = Object.values(state.localDrafts).find((item) => item.desktopId === conn.id && item.fp === conn.fp &&
+        item.agent === agent && item.project.id === project.id && item.project.targetId === project.targetId &&
+        item.project.path === project.path && item.preset?.id === preset?.id)
+      const item = existing ?? { id: makeId(), desktopId: conn.id, fp: conn.fp, project, agent, preset }
+      try {
+        if (!existing) await changeLocalDrafts((all) => ({ ...all, [item.id]: item }))
+        if (signal?.aborted || navigation !== navigationEpoch || activeConnection(get()) !== conn) return false
+        showLocalDraft(item, workspace)
+        if (get().eventsConnected) {
+          void get().ensureOpen(project.targetId, agent, { waitFor: 'agent' })
+          resumeLocalDrafts()
+        }
+        return true
+      } catch {
+        if (navigation === navigationEpoch) set({ error: t('无法保存离线草稿') })
+        return false
+      }
+    },
+
+    cancelLocalDraftSend: async () => {
+      const id = get().selectedLocalDraftId
+      const item = id ? get().localDrafts[id] : undefined
+      const pending = item?.pending
+      if (!item || !pending || draftSaves.has(item.id) || pending.createAttempt) return false
+      try {
+        await setPendingDraft(item, undefined)
+        if (get().localDrafts[item.id]?.pending) return false
+        const key = draftKey(item.desktopId, item.project.targetId, item.project.id, item.agent, `draft:${item.id}`, item.fp)
+        const current = drafts[key]
+        // 用户在排队期间新写的内容继续保留。
+        saveDraft(key, { text: [pending.text, current?.text].filter(Boolean).join('\n\n'),
+          annotations: [...pending.annotations, ...(current?.annotations ?? [])], images: [...(pending.images ?? []), ...(current?.images ?? [])] })
+        return true
+      } catch {
+        if (localSelectionMatches(item)) set({ error: t('无法保存离线消息') })
+        return false
+      }
+    },
+
     newThread: async (agent, workspace, preset, signal) => {
       const source = get()
       const conn = activeConnection(source)
@@ -2055,6 +2276,8 @@ export const useApp = create<AppState>((set, get, api) => {
         set({
           ...(movedProject ? workspaceSelection(conn.id, workspace) : {}),
           selectedThreadId: result.thread.id,
+          selectedLocalDraftId: null,
+          cachedConversation: null,
           selectedAgent: picked,
           page: 'chat',
           chatReturnPage: chatReturnPage(source),
@@ -2090,25 +2313,57 @@ export const useApp = create<AppState>((set, get, api) => {
       }
     },
 
-    openThread: async (id, agent, workspace, { restoring = false, targetId: requestedTarget } = {}) => {
+    restoreLocalConversation: async (chat) => {
+      const source = get()
+      const conn = activeConnection(source)
+      if (!conn || source.page !== 'workspace' || source.needsRepair[conn.id]) return false
+      const selected = source.localDrafts[offlineSelection[conn.id] ?? '']
+      if (selected?.desktopId === conn.id && selected.fp === conn.fp) {
+        showLocalDraft(selected, { project: selected.project, projects: [selected.project], threads: [] })
+        return true
+      }
+      if (!chat) return false
+      const address = { desktopId: conn.id, targetId: chat.targetId, agent: chat.agent, threadId: chat.threadId }
+      const navigation = navigationEpoch
+      const valid = () => navigation === navigationEpoch && get().page === 'workspace' && activeConnection(get()) === conn &&
+        !get().needsRepair[conn.id] && !isArchived(conn.id, chat.targetId, { id: chat.threadId, agent: chat.agent })
+      const [cached, project] = await Promise.all([
+        showCachedConversation(conn, address, valid),
+        chat.projectId ? readCachedWorkspaceProject(conn, chat.targetId, chat.projectId).catch(() => undefined) : undefined,
+      ])
+      if (!cached || !valid()) return false
+      set({ page: 'chat', selectedTargetId: chat.targetId, selectedProjectId: chat.projectId,
+        ...(project ? { projects: [project] } : {}),
+        selectedThreadId: chat.threadId, selectedAgent: chat.agent, selectedLocalDraftId: null, cachedConversation: cached,
+        chatReturnPage: 'workspace', unanimatedNavigation: get().unanimatedNavigation + 1 })
+      showDraft()
+      void get().openThread(chat.threadId, chat.agent, undefined, { restoring: true, refreshing: true, targetId: chat.targetId })
+      return true
+    },
+
+    openThread: async (id, agent, workspace, { restoring = false, targetId: requestedTarget, refreshing = false, attempt = 0 } = {}) => {
       const source = get()
       const conn = activeConnection(source)
       const targetId = workspace?.project.targetId ?? requestedTarget ?? source.selectedTargetId
-      if (!conn || !targetId) return false
+      if (!conn || !targetId || source.needsRepair[conn.id]) return false
       const picked = agent ?? source.threads.find((item) => item.id === id)?.agent ?? DEFAULT_AGENT
       const key = sessionKey(targetId, picked)
       const archived = () => isArchived(conn.id, targetId, { id, agent: picked })
       if (archived()) return false
       const cached = source.sessions[key]
-      const hasFreshHistory = cached?.opened && cached.loadedThreads.has(id) && cached.state.threads[id]
+      const hasFreshHistory = !refreshing && cached?.opened && cached.loadedThreads.has(id) && cached.state.threads[id]
         && source.eventsConnected && !cached.linkInterrupted && !agentSessions.isRecovering(key)
       const openingThread = { desktopId: conn.id, targetId, agent: picked, threadId: id }
       const navigation = beginNavigation(hasFreshHistory ? null : openingThread)
       if (!restoring) desktopConnection.clearRestore()
       const isCurrent = () => navigation === navigationEpoch
         && get().openingThread === openingThread && get().page === source.page
-      const shouldLoad = () => isCurrent() && !archived()
+      const shouldLoad = () => isCurrent() && !get().needsRepair[conn.id] && !archived()
       const showConversation = () => {
+        if (refreshing) {
+          set({ cachedConversation: null, error: null })
+          return
+        }
         const movedProject = workspace &&
           (source.selectedTargetId !== targetId || source.selectedProjectId !== workspace.project.id)
         set({
@@ -2116,6 +2371,8 @@ export const useApp = create<AppState>((set, get, api) => {
           ...(!workspace && requestedTarget ? { selectedTargetId: targetId, selectedProjectId: null,
             projects: [], threads: [], threadsLoading: false, threadsError: null, agentErrors: {} } : {}),
           selectedThreadId: id,
+          selectedLocalDraftId: null,
+          cachedConversation: null,
           selectedAgent: picked,
           page: 'chat',
           ...(restoring ? { unanimatedNavigation: get().unanimatedNavigation + 1 } : {}),
@@ -2130,6 +2387,16 @@ export const useApp = create<AppState>((set, get, api) => {
         showConversation()
         void sendQueue.flushQueue(openingThread)
         return true
+      }
+      if (!refreshing) {
+        const local = await showCachedConversation(conn, openingThread, shouldLoad)
+        if (!shouldLoad()) return false
+        if (local) {
+          showConversation()
+          set({ cachedConversation: local })
+          void get().openThread(id, picked, workspace, { restoring, refreshing: true, targetId })
+          return true
+        }
       }
       set({ error: null })
       type OpenedHistory = Awaited<ReturnType<typeof openThreadHistory>> & { resumed: boolean }
@@ -2207,7 +2474,7 @@ export const useApp = create<AppState>((set, get, api) => {
         }
         const { thread, earlier } = result
         patchSession(session.key, (value) => ({
-          ...value, state: loadRecentThreadHistory(value.state, thread, earlier, before),
+          ...value, state: loadRecentThreadHistory(value.state, thread, earlier, before, { preserveEarlier: refreshing }),
         }), session)
         if (get().eventsConnected && streamEpoch === desktopConnection.eventStreamEpoch && current.opened &&
             !current.linkInterrupted && !agentSessions.isRecovering(key)) {
@@ -2217,6 +2484,7 @@ export const useApp = create<AppState>((set, get, api) => {
         reconcilePlanExit(openingThread)
         sendQueue.scheduleSteerCheck(openingThread)
         showConversation()
+        saveConversationCache(openingThread)
         void sendQueue.flushQueue(openingThread)
         // 清单只挂在发生变化的轮次上，首页没有时到更早的页里找。
         if (AGENT_CAPABILITIES[picked].historyPlan && earlier && !get().sessions[key]?.state.threads[id]?.plan) {
@@ -2247,28 +2515,36 @@ export const useApp = create<AppState>((set, get, api) => {
         }
       }
       const reopenWhenConnected = () => {
-        // 用户没有离开当前页面时，事件流恢复后自动重开；切走、换电脑或超过两分钟就放弃。
-        const navigation = navigationEpoch
+        // 等范围内的连接恢复。同一导航仍有效时，历史补读失败也继续退避。
         const page = get().page
         let unsubscribe = () => undefined as void
+        let retry: ReturnType<typeof setTimeout> | undefined
         const stop = () => {
-          clearTimeout(expiry)
+          clearTimeout(retry)
           unsubscribe()
+          if (cancelHistoryRetry === stop) cancelHistoryRetry = undefined
         }
-        const expiry = setTimeout(stop, THREAD_REOPEN_WAIT_MS)
-        unsubscribe = api.subscribe((state) => {
+        const wake = (state: AppState) => {
           if (navigation !== navigationEpoch || state.page !== page || state.activeId !== conn.id || state.needsRepair[conn.id]) stop()
-          else if (state.eventsConnected) {
-            stop()
-            void get().openThread(id, picked, workspace, { restoring, targetId: requestedTarget })
+          else if (state.eventsConnected && retry === undefined) {
+            retry = setTimeout(() => {
+              retry = undefined
+              if (!get().eventsConnected) return
+              stop()
+              void get().openThread(id, picked, workspace, { restoring, refreshing, targetId: requestedTarget, attempt: attempt + 1 })
+            }, eventsTimedOut && attempt === 0 ? 0 : reconnectDelay(attempt))
           }
-        })
+        }
+        cancelHistoryRetry?.()
+        unsubscribe = api.subscribe(wake)
+        cancelHistoryRetry = stop
+        wake(get())
       }
       let timer: ReturnType<typeof setTimeout> | undefined
       try {
         // 目标连接、恢复会话和历史兜底共用一次等待，迟到的回包不能再切换页面。
         const deadline = new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error(t('打开对话超时，请检查电脑连接后重试'))), THREAD_NAVIGATION_TIMEOUT_MS)
+          timer = setTimeout(() => reject(new NativeRequestError(t('打开对话超时，请检查电脑连接后重试'), 'timeout')), THREAD_NAVIGATION_TIMEOUT_MS)
         })
         const opened = await Promise.race([openHistory(), deadline])
         if (!opened && eventsTimedOut && isCurrent()) {
@@ -2283,7 +2559,10 @@ export const useApp = create<AppState>((set, get, api) => {
           set({ missingThread: { desktopId: conn.id, targetId, agent: picked, threadId: id, title } })
         } else if (isCurrent()) {
           desktopConnection.markRepairError(conn, desktopConnection.desktopEpoch, err)
-          set({ error: isTargetDisconnected(err) ? disconnectedHostMessage(get(), targetId) : hostKeyMessage(err, t('打开对话失败')) })
+          if (isRetryableSessionRecovery(err) && !get().needsRepair[conn.id]) {
+            if (!refreshing) set({ error: t('正在恢复对话，连接后将自动打开') })
+            reopenWhenConnected()
+          } else set({ error: isTargetDisconnected(err) ? disconnectedHostMessage(get(), targetId) : hostKeyMessage(err, t('打开对话失败')) })
         }
         return false
       } finally {
@@ -2293,8 +2572,8 @@ export const useApp = create<AppState>((set, get, api) => {
     },
 
     loadEarlierHistory: async (beforeApply) => {
-      const { selectedTargetId, selectedAgent, selectedThreadId, sessions } = get()
-      if (!selectedTargetId || !selectedThreadId) return
+      const { selectedTargetId, selectedAgent, selectedThreadId, sessions, eventsConnected, cachedConversation } = get()
+      if (!selectedTargetId || !selectedThreadId || !eventsConnected || cachedConversation?.threadId === selectedThreadId) return
       const key = sessionKey(selectedTargetId, selectedAgent)
       const session = sessions[key]
       const cursor = session?.state.threads[selectedThreadId]?.historyCursor
@@ -2311,6 +2590,8 @@ export const useApp = create<AppState>((set, get, api) => {
         if (!isCurrent()) return
         beforeApply()
         patchSession(key, (value) => ({ ...value, state: prependThreadHistory(value.state, selectedThreadId, page) }), session)
+        const address = selectedSendAddress(get())
+        if (address) saveConversationCache(address)
       } catch (error) {
         if (isCurrent()) throw error
       }
@@ -2446,6 +2727,16 @@ export const useApp = create<AppState>((set, get, api) => {
 
     setAccessMode: (mode) => {
       const state = get()
+      const item = state.selectedLocalDraftId ? state.localDrafts[state.selectedLocalDraftId] : undefined
+      if (item && localSelectionMatches(item) && !item.pending) {
+        if (item.agent === 'pi' || (mode !== 'default' && mode !== 'inherit' && item.project.trusted !== true)) return
+        void changeLocalDrafts((all) => {
+          const current = all[item.id]
+          return current && !current.pending ? { ...all, [item.id]: { ...current, access: mode } } : all
+        })
+          .catch(() => { if (localSelectionMatches(item)) set({ error: t('无法保存离线草稿') }) })
+        return
+      }
       const address = selectedSendAddress(state)
       const connection = activeConnection(state)
       if (!address || !connection || !state.eventsConnected || state.page !== 'chat' || state.sending || chatPathUntrusted(state, address)) return
@@ -2518,6 +2809,47 @@ export const useApp = create<AppState>((set, get, api) => {
 
     ...sendQueue.actions,
 
+    send: async (...args) => {
+      const initial = get()
+      const id = initial.selectedLocalDraftId
+      const item = id ? initial.localDrafts[id] : undefined
+      if (!item || !localSelectionMatches(item)) return sendQueue.actions.send(...args)
+      const [text, attachments = [], delegate = false] = args
+      const key = currentDraftKey(initial)
+      const conn = activeConnection(initial)
+      if (!key || item.pending || draftSaves.has(item.id) || !conn || initial.needsRepair[item.desktopId]) return false
+      if (attachments.some((item) => item.type === 'localImage')) {
+        set({ error: t('当前模型不支持此图片附件，或附件类型无效') })
+        return false
+      }
+      const prefs = item.prefs ?? (item.preset ? { model: item.preset.model, effort: item.preset.effort, serviceTier: null }
+        : modelPrefsOf(initial, item.project.targetId, item.agent, null))
+      const pending: PendingDraftSend = { createId: makeId(), sendId: makeId(), pairingId: conn.pairingId,
+        text, annotations: initial.annotations, attachments, delegate, prefs,
+        ...(initial.draftImages.length ? { images: initial.draftImages } : {}) }
+      const input = queuedInput(item.agent, pending)
+      if (!input.length) return false
+      if (!mobileTurnFits(item.project.targetId, item.agent, null, input, {})) {
+        set({ error: t('消息和附件合计超过 1 MiB，请移除部分内容后再发送') })
+        return false
+      }
+      draftSaves.add(item.id)
+      const draft = drafts[key]
+      try {
+        await setPendingDraft(item, pending)
+        if (get().localDrafts[item.id]?.pending !== pending) return false
+        if (drafts[key] === draft) saveDraft(key, { text: '', annotations: [] })
+        if (localSelectionMatches(item)) set({ error: null })
+        resumeLocalDrafts()
+        return true
+      } catch {
+        if (localSelectionMatches(item)) set({ error: t('无法保存离线消息') })
+        return false
+      } finally {
+        draftSaves.delete(item.id)
+      }
+    },
+
     interrupt: async () => {
       const { selectedTargetId, selectedThreadId, selectedAgent, sessions } = get()
       if (!selectedTargetId || !selectedThreadId) return
@@ -2579,7 +2911,17 @@ export const useApp = create<AppState>((set, get, api) => {
     },
 
     setModelPrefs: (targetId, agent, prefs, threadId) => {
-      if (!get().activeId) return
+      const state = get()
+      if (!state.activeId) return
+      const item = state.selectedLocalDraftId ? state.localDrafts[state.selectedLocalDraftId] : undefined
+      if (!threadId && item && item.project.targetId === targetId && item.agent === agent && !item.pending && localSelectionMatches(item)) {
+        void changeLocalDrafts((all) => {
+          const current = all[item.id]
+          return current && !current.pending ? { ...all, [item.id]: { ...current, prefs } } : all
+        })
+          .catch(() => { if (localSelectionMatches(item)) set({ error: t('无法保存离线草稿') }) })
+        return
+      }
       if (threadId) get().rememberThreadPrefs(targetId, agent, threadId, prefs)
     },
 
@@ -2682,7 +3024,6 @@ export const useApp = create<AppState>((set, get, api) => {
             const epoch = desktopConnection.desktopEpoch
             const desktopId = get().activeId
             void (async () => {
-              if (desktopConnection.reconnectTask) await desktopConnection.reconnectTask.catch(() => undefined)
               if (epoch !== desktopConnection.desktopEpoch || !desktopId || !get().eventsConnected || get().targetStates[id]?.state !== 'ready') return
               if (Object.values(get().sessions).some((session) => session.targetId === id && session.linkInterrupted)) {
                 await get().attachOpened(id)

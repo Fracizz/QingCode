@@ -14,6 +14,12 @@ export const activeConnection = (state: AppState): Connection | null =>
 export const sendKey = ({ desktopId, targetId, agent, threadId }: SendAddress): string =>
   JSON.stringify([desktopId, targetId, agent, threadId])
 
+export function isCachedAddress(state: AppState, address: SendAddress): boolean {
+  const cached = state.cachedConversation
+  return !!cached && cached.desktopId === address.desktopId && cached.targetId === address.targetId &&
+    cached.agent === address.agent && cached.threadId === address.threadId
+}
+
 export function selectedSendAddress(state: AppState): SendAddress | null {
   const { activeId, selectedTargetId, selectedAgent, selectedThreadId } = state
   return activeId && selectedTargetId && selectedThreadId

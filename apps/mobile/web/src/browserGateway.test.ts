@@ -92,3 +92,40 @@ it('只为小体积的桌面代发交接启用页面退出后的请求续传', a
   await gateway.rpc(connection!, 'targets.list')
   expect(fetcher.mock.calls.map(([, request]) => request?.keepalive)).toEqual([undefined, true, undefined, undefined])
 })
+
+it('换网取消正在等响应头的浏览器请求', async () => {
+  const fetcher = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(SESSION))
+    .mockImplementationOnce((_, options) => new Promise((_, reject) => {
+      options?.signal?.addEventListener('abort', () => reject(options.signal?.reason), { once: true })
+    }))
+  vi.stubGlobal('fetch', fetcher)
+  const gateway = new BrowserGateway(origin)
+  const connection = await gateway.browser.readSession()
+  const attempt = new AbortController()
+  const dialing = gateway.openEvents(connection!, attempt.signal)
+  attempt.abort()
+  await expect(dialing).rejects.toMatchObject({ name: 'AbortError' })
+  expect(fetcher.mock.calls[1]?.[1]?.signal?.aborted).toBe(true)
+})
+
+it('重连使用新的回放订阅标识，旧流不会接收到新请求的回放', async () => {
+  const events = () => new Response(new ReadableStream(), { headers: { 'Content-Type': 'application/x-ndjson' } })
+  const fetcher = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(SESSION))
+    .mockResolvedValueOnce(events())
+    .mockResolvedValueOnce(events())
+    .mockResolvedValueOnce(Response.json({ lastSeq: 0 }))
+  vi.stubGlobal('fetch', fetcher)
+  const gateway = new BrowserGateway(origin)
+  const connection = (await gateway.browser.readSession())!
+  const old = await gateway.openEvents(connection)
+  const current = await gateway.openEvents(connection)
+  await gateway.closeEvents(old)
+  await gateway.rpc(connection, 'server.req', { targetId: 'local', method: 'codex.attach', params: { sinceSeq: 0 } })
+  const clientIds = fetcher.mock.calls.slice(1).map(([, options]) =>
+    new Headers(options?.headers).get('X-QingCode-Event-Client'))
+  expect(clientIds[0]).not.toBe(clientIds[1])
+  expect(clientIds[1]).toBe(clientIds[2])
+  await gateway.closeEvents(current)
+})

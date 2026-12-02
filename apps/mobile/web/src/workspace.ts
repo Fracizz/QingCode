@@ -21,6 +21,7 @@ export {
 } from './workspaceModel'
 
 type ProjectList = { items: Project[]; loading: boolean; error: boolean; loaded: boolean }
+type SavedWorkspace = { fingerprint?: unknown; threads?: unknown; projects?: unknown; preferences?: unknown }
 
 export function useWorkspacePreferences() {
   const activeId = useApp((state) => state.activeId)
@@ -81,6 +82,16 @@ function projectsFromThreads(threads: WorkspaceThread[]): Project[] {
 
 let storageRead = Promise.resolve()
 let storageWrites = Promise.resolve()
+
+export async function readCachedWorkspaceProject(conn: Pick<Connection, 'id' | 'fp'>, targetId: string, projectId: string): Promise<Project | undefined> {
+  const raw = await getGateway().storageGet(STORE_KEY).catch(() => null)
+  const row = parseStoredRecord(raw)[conn.id] as SavedWorkspace | undefined
+  if (!row || (typeof row.fingerprint === 'string' && row.fingerprint !== conn.fp)) return
+  const rows = Array.isArray(row) ? row : row.threads
+  const projects = Array.isArray(row.projects) ? parseProjects(row.projects) : projectsFromThreads(Array.isArray(rows) ? rows.filter(isThread) : [])
+  return projects.find((project) => project.targetId === targetId && project.id === projectId)
+}
+
 function persistWorkspace() {
   const gateway = getGateway()
   const read = storageRead
@@ -88,10 +99,12 @@ function persistWorkspace() {
   storageWrites = storageWrites.then(async () => {
     await read
     const { projects, threads, preferences } = useWorkspace.getState()
+    const fingerprints = new Map(useApp.getState().connections.map(({ id, fp }) => [id, fp]))
     const desktops = new Set([...Object.keys(projects), ...Object.keys(threads), ...Object.keys(preferences)])
     const stored = Object.fromEntries([...desktops].map((id) => {
       const rows = threads[id] ?? []
       return [id, {
+        fingerprint: fingerprints.get(id),
         projects: projects[id]?.items ?? projectsFromThreads(rows),
         threads: rows.map(({ activity: _activity, ...thread }) => ({ ...thread, preview: '' })),
         preferences: preferences[id],
@@ -283,6 +296,7 @@ export function startWorkspaceObserver(): () => void {
   const stopAttention = startThreadAttention()
   let stop = false
   const removedDesktops = new Set<string>()
+  const cachedFingerprints = new Map<string, string>()
   storageRead = getGateway().storageGet(STORE_KEY).then((raw) => {
     if (!raw || stop) return
     const archived = useApp.getState().archivedThreads
@@ -292,7 +306,12 @@ export function startWorkspaceObserver(): () => void {
       const preferences = { ...state.preferences }
       for (const [id, entry] of Object.entries(parseStoredRecord(raw))) {
         if (removedDesktops.has(id)) continue
-        const snapshot = entry as { threads?: unknown; projects?: unknown; preferences?: unknown } | null
+        const snapshot = entry as SavedWorkspace | null
+        const fp = useApp.getState().connections.find((connection) => connection.id === id)?.fp
+        if (typeof snapshot?.fingerprint === 'string') {
+          if (fp !== undefined && snapshot.fingerprint !== fp) continue
+          cachedFingerprints.set(id, snapshot.fingerprint)
+        }
         const prefs = parsePreferences(snapshot?.preferences)
         if (prefs && !preferences[id]) preferences[id] = prefs
         const rows = Array.isArray(entry) ? entry : snapshot?.threads
@@ -458,14 +477,16 @@ export function startWorkspaceObserver(): () => void {
     if (now.connections !== before.connections) {
       // 重新配对换了证书指纹时，旧缓存可能属于另一台电脑，与草稿、队列一样不能带过去。
       const removed = before.connections.filter((item) => !now.connections.some((connection) => connection.id === item.id && connection.fp === item.fp))
-      if (removed.length) {
+      const stale = now.connections.filter(({ id, fp }) => cachedFingerprints.has(id) && cachedFingerprints.get(id) !== fp)
+      if (removed.length || stale.length) {
         useWorkspace.setState((state) => {
           const threads = { ...state.threads }
           const projects = { ...state.projects }
           const preferences = { ...state.preferences }
           const activityPriority = { ...state.activityPriority }
-          for (const item of removed) {
+          for (const item of [...removed, ...stale]) {
             removedDesktops.add(item.id)
+            cachedFingerprints.delete(item.id)
             delete threads[item.id]
             delete projects[item.id]
             delete preferences[item.id]
