@@ -1,5 +1,5 @@
 import { AGENT_CAPABILITIES, readConversationMarkdown, readConversationStoragePath, threadDisplayStatus, t } from '@qn/codex-client'
-import { Check, CircleAlert, Copy, FileText, FolderGit2, ListTree, MessageCircleMore, MoreHorizontal, PanelRightOpen, Plug, RotateCw, SquarePen } from 'lucide-react'
+import { Check, CircleAlert, Copy, FileText, FolderGit2, ListTree, LocateFixed,MessageCircleMore, MoreHorizontal, PanelRightOpen, Plug, RotateCw, SquarePen } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useFiles } from '../../features/files'
 import { useDock } from '../../store/dock'
@@ -125,7 +125,10 @@ export function MainHeader({ subagents }: { subagents?: ReactNode }) {
               useUi.getState().revealThreadList({ targetId: project.targetId, projectId: project.id, threadKey: key })
             }}
           >
-            <ListTree size={16} strokeWidth={1.75} className="shrink-0 text-qn-muted" aria-hidden />
+            {/* 有对话时用定位图标，表达“在侧栏定位”；无对话时才是打开列表。 */}
+            {threadId
+              ? <LocateFixed size={16} strokeWidth={1.75} className="shrink-0 text-qn-muted" aria-hidden />
+              : <ListTree size={16} strokeWidth={1.75} className="shrink-0 text-qn-muted" aria-hidden />}
             <span className="truncate">{title}</span>
           </button>
         </Tip>
