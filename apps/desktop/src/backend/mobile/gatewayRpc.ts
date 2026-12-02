@@ -198,7 +198,7 @@ export class MobileRpc {
       if (method === 'mobile.agents') {
         const settings = await this.readSettings()
         mobileGlobalAccessModes(settings)
-        return sendJson(res, 200, { ...mobileAgentsFromSettings(settings), fastHistoryOpen: true, backgroundQueue: true,
+        return sendJson(res, 200, { ...mobileAgentsFromSettings(settings), fastHistoryOpen: true, backgroundQueue: true, queueStatus: true,
           ...(this.options.operations ? { operationReceipts: true } : {}),
           queueSession: this.queue.sessionFor(deviceId), agentAuthRuntimeIds: true })
       }
@@ -224,6 +224,14 @@ export class MobileRpc {
           throw new RouterError('queue_session_changed', '上次发送结果未确认，请核对对话后再继续')
         }
         return sendJson(res, 200, { ok: true })
+      }
+      if (method === 'mobile.queue.status') {
+        const session = this.readQueueSession(params)
+        if (!session) throw new RouterError('invalid_params', '排队消息参数无效')
+        if (!this.options.devices.isPaired(deviceId)) throw this.operationRevoked()
+        const queues = this.queue.status(deviceId, session)
+        if (!queues) throw new RouterError('queue_session_changed', '上次发送结果未确认，请核对对话后再继续')
+        return sendJson(res, 200, { queues })
       }
       if (method === 'mobile.queue.take') {
         const session = this.readQueueSession(params)

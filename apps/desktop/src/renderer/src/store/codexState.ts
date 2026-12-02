@@ -23,7 +23,7 @@ export type TargetSession = {
   approvalSubmissions?: ReadonlyMap<RequestId, { threadId: string; token: symbol }>
   threadsAwaitingResume: ReadonlySet<string>
   opened: boolean
-  openedConfig: { directory: string | undefined; accessModes: boolean; ephemeralNoTools?: boolean; mcpStatus?: boolean; mcpReload?: boolean } | null
+  openedConfig: { directory: string | undefined; accessModes: boolean; ephemeralFork?: boolean; mcpStatus?: boolean; mcpReload?: boolean } | null
   opening: boolean
   openError: string | null
   openFailure: unknown
@@ -84,6 +84,8 @@ export type SideChatState = {
   threadId: string | null
   /** 持久分支保留在会话列表，侧栏只是它的打开位置。 */
   forked?: true
+  /** 侧聊实际继承了主聊上下文。 */
+  inheritedContext?: boolean
   /** 会话列表刷新前，先显示创建分支时的标题。 */
   title?: string
   draft: string
@@ -95,7 +97,7 @@ export type SideChatState = {
   annotations: Annotation[]
   open: boolean
   busy: boolean
-  /** 临时会话尚未建立时，先在侧聊显示首条消息。 */
+  /** 会话尚未建立时，先在侧聊显示首条消息。 */
   initialSend?: PendingUser
   ending?: boolean
   firstMessage: string

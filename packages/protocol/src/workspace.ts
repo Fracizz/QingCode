@@ -173,6 +173,7 @@ export interface WorkspaceMethods {
   'fs.project.searchCancel': { params: { searchId: string }; result: Record<string, never> }
   'fs.project.read': { params: { root: string; path: string; offset?: number; length?: number; version?: string }; result: ProjectFileChunk }
   'fs.project.preview': { params: FsReadParams & { root: string }; result: FsReadResult }
+  'fs.temp.imagePreview': { params: { path: string }; result: FsReadResult }
   /** 全量替换本连接的监听集合；空数组即取消全部 */
   'fs.watch': { params: { paths: string[] }; result: Record<string, never> }
 

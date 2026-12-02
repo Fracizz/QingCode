@@ -102,6 +102,13 @@ export class MobileQueueRelay {
     return session
   }
 
+  /** 重连时只读取代发结果，电脑继续持有等待中的消息。 */
+  status(deviceId: string, session: string): RelayUpdate[] | undefined {
+    if (session !== this.sessions.get(deviceId)) return undefined
+    return [...this.lanes.values()].filter((lane) => lane.deviceId === deviceId && lane.session === session)
+      .map((lane) => this.updateFor(lane))
+  }
+
   /** 追加一条待发消息。重复提交同一 ID 时忽略，便于手机在网络抖动后重试。 */
   put(deviceId: string, address: RelayAddress, item: RelayItem, running: boolean, activeTurnId?: string, session?: string): boolean {
     if (session && session !== this.sessionFor(deviceId)) return false
@@ -332,15 +339,19 @@ export class MobileQueueRelay {
 
   private emit(lane: Lane): void {
     try {
-      this.options.notify(lane.deviceId, {
-        ...lane.address,
-        sentIds: lane.sentIds,
-        remaining: lane.items.length,
-        ...(lane.session ? { session: lane.session } : {}),
-        ...(lane.error ? { error: lane.error } : {}),
-      })
+      this.options.notify(lane.deviceId, this.updateFor(lane))
     } catch {
       // 通知只用于实时刷新，失败时手机收回队列仍能拿到结果。
+    }
+  }
+
+  private updateFor(lane: Lane): RelayUpdate {
+    return {
+      ...lane.address,
+      sentIds: lane.sentIds,
+      remaining: lane.items.length,
+      ...(lane.session ? { session: lane.session } : {}),
+      ...(lane.error ? { error: lane.error } : {}),
     }
   }
 }

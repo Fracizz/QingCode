@@ -22,6 +22,8 @@ export type AgentCapabilities = {
   fork: boolean
   /** 使用原对话的上下文创建不落盘的分支。 */
   ephemeralFork: boolean
+  /** 电脑版侧聊使用的分支类型。 */
+  sideChatFork: 'temporary' | 'persistent'
   archive: boolean
   /** thread/read 可返回对话在目标机上的原始存储路径。 */
   sessionStoragePath: boolean
@@ -64,16 +66,19 @@ export const AGENT_CAPABILITIES: Readonly<Record<AgentKind, Readonly<AgentCapabi
     serviceTiers: true, approvals: true, asyncQuestions: true, threadGoals: true, nativeReview: true, rateLimits: true, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
     rename: true, delete: true, fork: true, ephemeralFork: true, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: true, revertFirstTurn: true, compact: true, steer: true, skills: true,
     compactInstructions: false, backgroundTasks: false, commandList: false, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: true, mcpStatus: true, mcpReload: true,
+    sideChatFork: 'temporary',
   },
   claude: {
     serviceTiers: false, approvals: true, asyncQuestions: false, threadGoals: false, nativeReview: false, rateLimits: true, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
-    rename: true, delete: true, fork: true, ephemeralFork: false, archive: true, sessionStoragePath: false, revert: true, revertSteeredTurn: false, revertFirstTurn: false, compact: true, steer: true, skills: true,
+    rename: true, delete: true, fork: true, ephemeralFork: true, archive: true, sessionStoragePath: false, revert: true, revertSteeredTurn: false, revertFirstTurn: false, compact: true, steer: true, skills: true,
     compactInstructions: false, backgroundTasks: true, commandList: true, rewindFiles: true, planMode: true, historyPlan: true, promptSuggestions: true, mcpStatus: true, mcpReload: false,
+    sideChatFork: 'persistent',
   },
   pi: {
     serviceTiers: false, approvals: false, asyncQuestions: false, threadGoals: false, nativeReview: false, rateLimits: false, accessModes: false, agentConfigDir: false, ephemeralNoTools: true,
     rename: true, delete: false, fork: true, ephemeralFork: false, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: false, revertFirstTurn: true, compact: true, steer: true, skills: true,
     compactInstructions: true, backgroundTasks: false, commandList: true, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: true, mcpStatus: true, mcpReload: false,
+    sideChatFork: 'persistent',
   },
 }
 

@@ -49,6 +49,8 @@ export type MobileAgentSettings = {
   operationReceipts?: true
   /** 电脑网关支持锁屏后代发排队消息（mobile.queue.put / take）。 */
   backgroundQueue?: true
+  /** 当前网关支持查询队列状态，查询时继续代发。 */
+  queueStatus?: true
   /** 新网关分配、收回后轮换的代发会话标识。 */
   queueSession?: string
   globalAccessModes?: GlobalAccessModes
@@ -89,6 +91,7 @@ export function parseMobileAgents(value: unknown): MobileAgentSettings | null {
     ...(value.fastHistoryOpen === true ? { fastHistoryOpen: true } : {}),
     ...(value.operationReceipts === true ? { operationReceipts: true } : {}),
     ...(value.backgroundQueue === true ? { backgroundQueue: true } : {}),
+    ...(value.queueStatus === true ? { queueStatus: true } : {}),
     ...(typeof value.queueSession === 'string' ? { queueSession: value.queueSession } : {}),
     ...(globalAccessModes ? { globalAccessModes } : {}),
     ...(hiddenModels ? { hiddenModels } : {}),

@@ -1570,6 +1570,7 @@ export const useApp = create<AppState>((set, get, api) => {
     pauseQueues: sendQueue.pauseQueues,
     discardDesktopQueue: sendQueue.discardDesktopQueue,
     handOffQueues: sendQueue.handOffQueues,
+    syncQueues: sendQueue.syncQueues,
     resumeQueue: sendQueue.resumeQueue,
     flushDrafts,
     takeBackQueues: sendQueue.takeBackQueues,
@@ -2439,7 +2440,7 @@ export const useApp = create<AppState>((set, get, api) => {
         }
         if (!result || !session) {
           if (!(await awaitEvents())) return false
-          // 应用重开时先收回代发，再读历史，避免把代发期间的旧空闲状态当成可发送。
+          // 旧网关可能正在收回队列，等回执完成再读历史。
           if (hasRelayedSends()) await sendQueue.takeBackTask(openingThread.desktopId)?.catch(() => undefined)
           if (!shouldLoad()) return false
           const ready = await get().ensureOpen(targetId, picked, { waitFor: 'agent' })

@@ -252,6 +252,10 @@ async function startGatewayFixture() {
     if (params.method === 'fs.project.preview' && preview?.root === '/mnt/data') {
       return { encoding: 'base64', content: 'AA==', truncated: preview.path === 'large.png' }
     }
+    if (params.method === 'fs.temp.imagePreview') {
+      if (preview?.path !== '/tmp/preview.png') throw new RouterError('permission', '仅支持预览目标机临时目录中的图片')
+      return { encoding: 'base64', content: 'AA==', truncated: false }
+    }
     if (params.method === 'fs.project.preview' && (params.params as { path?: string })?.path === 'legacy-installer.exe') {
       throw new RouterError('method', '未知方法: fs.project.preview')
     }
@@ -760,7 +764,7 @@ describe('手机网关 HTTPS 集成', () => {
     const agents = await requestJson('/rpc', 'POST', { method: 'mobile.agents', params: {} }, token)
     expect(agents.status).toBe(200)
     expect(agents.json()).toEqual({ ...mobileAgentsFromSettings(APP_SETTINGS), fastHistoryOpen: true, backgroundQueue: true,
-      queueSession: expect.stringMatching(/^[0-9a-f-]{36}$/), agentAuthRuntimeIds: true, operationReceipts: true })
+      queueSession: expect.stringMatching(/^[0-9a-f-]{36}$/), agentAuthRuntimeIds: true, operationReceipts: true, queueStatus: true })
     expect(agents.text).not.toContain('claude.exe')
 
     const claudeOpened = await requestJson(
@@ -810,6 +814,30 @@ describe('手机网关 HTTPS 集成', () => {
     )
     expect(writeFile.status).toBe(403)
     expect(lastServerReq).toBe(scopedRead)
+
+    const tempImageRead = await requestJson('/rpc', 'POST', {
+      method: 'server.req', params: { targetId: 'ssh-93', method: 'fs.read', params: { path: '/tmp/preview.png', encoding: 'base64' } },
+    }, token)
+    expect(tempImageRead.status).toBe(200)
+    expect(tempImageRead.json()).toMatchObject({ path: '/tmp/preview.png', content: 'AA==', encoding: 'base64' })
+    expect(lastServerReq).toEqual({ targetId: 'ssh-93', method: 'fs.temp.imagePreview', params: { path: '/tmp/preview.png' } })
+    const scopedTempRead = lastServerReq
+    for (const params of [
+      { path: '/tmp/preview.png', encoding: 'base64', offset: 16 },
+      { path: '/tmp/preview.png', encoding: 'utf8' },
+      { path: '/tmp/preview.svg', encoding: 'base64' },
+    ]) {
+      expect((await requestJson('/rpc', 'POST', { method: 'server.req', params: { targetId: 'ssh-93', method: 'fs.read', params } }, token)).status)
+        .toBe(403)
+      expect(lastServerReq).toBe(scopedTempRead)
+    }
+    expect((await requestJson('/rpc', 'POST', {
+      method: 'server.req', params: { targetId: 'ssh-93', method: 'fs.temp.imagePreview', params: { path: '/tmp/preview.png' } },
+    }, token)).status).toBe(403)
+    expect(lastServerReq).toBe(scopedTempRead)
+    expect((await requestJson('/rpc', 'POST', {
+      method: 'server.req', params: { targetId: 'ssh-93', method: 'fs.read', params: { path: '/outside/preview.png', encoding: 'base64' } },
+    }, token)).status).toBe(403)
 
     expect((await requestJson('/rpc', 'POST', SANDBOX_IMAGE_REQUEST)).status).toBe(401)
     const sandboxImage = await requestJson('/rpc', 'POST', { ...SANDBOX_IMAGE_REQUEST, params: {
@@ -1275,6 +1303,10 @@ describe('手机网关 HTTPS 集成', () => {
       } },
     } }, token)
     expect((await put('queued')).status).toBe(200)
+    const status = (auth = token) => requestJson('/rpc', 'POST', { method: 'mobile.queue.status', params: { session } }, auth)
+    expect((await status()).json()).toEqual({ queues: [{ ...address, session, sentIds: [], remaining: 1 }] })
+    const another = await deviceStore.add({ name: '另一台手机', ip: '127.0.0.1', now })
+    expect((await status(another.token)).status).toBe(409)
     router.emit('target.state', { id: address.targetId, state: 'error' })
     router.emit('server.evt', { targetId: address.targetId, name: 'server.restarted', payload: {} })
     router.emit('target.state', { id: address.targetId, state: 'ready' })
@@ -1282,6 +1314,7 @@ describe('手机网关 HTTPS 集成', () => {
     const take = () => requestJson('/rpc', 'POST', { method: 'mobile.queue.take', params: { session } }, token)
     const result = await take()
     expect(result.json()).toEqual({ queues: [{ ...address, sentIds: [], error: '上一轮未完成，队列已暂停' }], nextSession: expect.any(String) })
+    expect((await status()).status).toBe(409)
     expect((await put('late')).status).toBe(409)
     expect((await take()).json()).toEqual(result.json())
     expect((await requestJson('/rpc', 'POST', { method: 'mobile.queue.ack', params: { session } }, token)).status).toBe(200)

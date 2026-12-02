@@ -16,6 +16,7 @@ import { useSettings } from '../features/settings/settingsStore'
 import { useRateLimits } from './rateLimits'
 import { adaptTurnInput } from '../features/composer/agentInput'
 import { turnInputSizeProblem } from '../features/composer/images'
+import { quoteBlock, sideChatThreadExcerpt } from '../lib/annotations'
 import {
   getAccessSelection, inheritBranchAccess, planReturnSelection, rememberAccessMode, resetDraftAccess,
 } from '../features/access/accessModel'
@@ -27,7 +28,7 @@ import {
 } from './codexState'
 import type { createCodexSessions } from './codexSessions'
 import type { createCodexThreads } from './codexThreads'
-import type { createCodexSideChats } from './codexSideChats'
+import { openSideThread, type createCodexSideChats } from './codexSideChats'
 import { createCodexTurns } from './codexTurns'
 import { createCodexRevision } from './codexRevisions'
 
@@ -640,7 +641,6 @@ export function createCodexSending({ get, set }: CodexStore, {
       const sideKey = mode === 'side-continue'
         ? JSON.stringify([chat.targetId, isMainChat(state, chat) ? state.currentCwd : cwd, chat.agent, chat.threadId])
         : null
-      const ephemeralSide = sideKey !== null && AGENT_CAPABILITIES[chat.agent].ephemeralFork
       const previousSide = sideKey ? state.sideChats[sideKey] : undefined
       if (previousSide && (sideHasWork(previousSide) || previousSide.draft || previousSide.attachments?.length || previousSide.annotations.length ||
         (previousSide.threadId && !previousSide.forked))) {
@@ -650,6 +650,7 @@ export function createCodexSending({ get, set }: CodexStore, {
         return false
       }
       let created: string | null = null
+      let forked: true | undefined
       let pendingUser: PendingUser | null = null
       submitting.add(key)
       updatePending(chat, (list) => list.map((entry) => entry.id === id ? { ...entry, sending: true, error: undefined } : entry))
@@ -659,14 +660,23 @@ export function createCodexSending({ get, set }: CodexStore, {
       }
       try {
         let thread
-        if (branching) {
+        let inheritedContext = false
+        let input = item.input
+        if (sideKey) {
+          const source = get().sessions[session.key]?.state.threads[chat.threadId]
+          ;({ thread, inheritedContext, forked } = await openSideThread(session, chat.threadId, cwd))
+          const excerpt = inheritedContext ? '' : sideChatThreadExcerpt(source)
+          if (excerpt) {
+            const withExcerpt: UserInput[] = [{ type: 'text', text: `${quoteBlock(excerpt)}\n`, text_elements: [] }, ...input]
+            if (!turnInputSizeProblem(adaptTurnInput(chat.agent, withExcerpt))) input = withExcerpt
+          }
+        } else if (branching) {
           // 首轮尚未结束时省略轮次边界，由 Agent 复制已保存的历史。
           const source = get().sessions[session.key]?.state.threads[chat.threadId]
           const lastTurnId = source?.turns?.findLast((turn) => turn.outcome)?.id
             ?? ((!source || source.historyCursor) ? await readLatestEndedTurnId(session.rpc, chat.threadId) : null)
-          ;({ thread } = await forkThread(session.rpc, chat.threadId, lastTurnId ?? undefined,
-            ephemeralSide ? { ephemeral: true } : undefined))
-          if (!ephemeralSide && thread?.id && thread.id !== chat.threadId) {
+          ;({ thread } = await forkThread(session.rpc, chat.threadId, lastTurnId ?? undefined))
+          if (thread?.id && thread.id !== chat.threadId) {
             useThreadPrefs.getState().setForkedFrom(chat.targetId, threadKey(chat.agent, thread.id), chat.threadId)
             // 持久分支沿用原标题并加 (n) 后缀，改名失败不影响发送。
             const title = forkedThreadTitle(get(), chat.targetId, chat.agent, chat.threadId)
@@ -683,10 +693,10 @@ export function createCodexSending({ get, set }: CodexStore, {
         submitting.add(pendingSendKey({ ...chat, threadId }))
         patchSession(session.key, (value) => ({ ...value, state: loadThread(value.state, thread) }))
         inheritThreadPrefs(chat, threadId, item.overrides)
-        pendingUser = userItemFromInput(globalThis.crypto.randomUUID(), item.input)
+        pendingUser = userItemFromInput(globalThis.crypto.randomUUID(), input)
         addPendingUser(session.key, threadId, pendingUser)
         // 侧栏先显示新会话，不等首轮落盘后 thread/list 才列出。
-        if (!sideKey) {
+        if (!sideKey || forked) {
           rememberLocalThread(pendingSendKey({ ...chat, threadId }), chat.targetId, {
             id: threadId,
             title: thread.name || pendingUser.text.split('\n')[0]?.trim() || t('未命名对话'),
@@ -699,15 +709,17 @@ export function createCodexSending({ get, set }: CodexStore, {
         }
         if (sideKey) {
           patchSide(sideKey, {
-            threadId, forked: ephemeralSide ? undefined : true, title: ephemeralSide ? undefined : thread.name || undefined,
+            threadId, inheritedContext, forked, title: undefined,
             open: true, expired: false, error: null, firstMessage: '',
           })
         } else if (token === threadNavigationToken() && isMainChat(get(), chat)) {
           set({ currentThreadId: threadId, error: null })
         }
-        set((state) => ({ access: inheritBranchAccess(state.access, chat, threadId, useSettings.getState().settings.general.globalAccessModes) }))
-        await startTurn(session, threadId, item.input, item.overrides, pendingUser)
-        if (sideKey && ephemeralSide) patchSide(sideKey, { firstMessage: item.text })
+        if (!sideKey || inheritedContext) {
+          set((state) => ({ access: inheritBranchAccess(state.access, chat, threadId, useSettings.getState().settings.general.globalAccessModes) }))
+        }
+        await startTurn(session, threadId, input, item.overrides, pendingUser)
+        if (sideKey) patchSide(sideKey, { firstMessage: item.text })
         updatePending(chat, (list) => list.filter((entry) => entry.id !== id))
         return true
       } catch (err) {
@@ -731,7 +743,7 @@ export function createCodexSending({ get, set }: CodexStore, {
           const destination = { ...chat, threadId: created }
           submitting.delete(pendingSendKey(destination))
           void flushPending(destination)
-          if (!ephemeralSide) void get().refreshThreads({ targetId: chat.targetId, cwd })
+          if (!sideKey || forked) void get().refreshThreads({ targetId: chat.targetId, cwd })
         }
         void flushPending(chat)
       }

@@ -133,7 +133,7 @@ export function App() {
       {connectionWarning && page !== 'form' && (
         <div className="qn-app-banner shrink-0 border-b border-qn-border bg-qn-panel px-3 pt-2" role="status">
           <Note message={connectionWarning} tone="warn" actionLabel={t('立即重连')}
-            onAction={() => useApp.getState().retryRecovery()} />
+            onAction={() => void useApp.getState().retryRecovery()} />
         </div>
       )}
       <div key={pageKey} ref={pageRef} className="qn-page" data-motion={nav.key === pageKey ? nav.motion : 'none'}>

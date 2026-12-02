@@ -29,7 +29,7 @@ it('手机用上下键和底部列表回填纯文本，触屏点选保留当前�
   const image = { name: 'old.png', mime: 'image/png', dataUrl: 'data:image/png;base64,YQ==' }
   const draftImage = { name: 'current.png', mime: 'image/png', dataUrl: 'data:image/png;base64,Yg==' }
   function Harness() {
-    const [text, setText] = useState('检查 [old.png]\n第二行')
+    const [text, setText] = useState('检查 [old.png]\n第二行\n第三行保留')
     const [images, setImages] = useState<readonly DraftImage[]>([image])
     const [historyOpen, setHistoryOpen] = useState(false)
     return <>
@@ -60,7 +60,7 @@ it('手机用上下键和底部列表回填纯文本，触屏点选保留当前�
     })
     await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="发送"]')!.click())
     await press('ArrowUp')
-    expect(textarea.value).toBe('检查\n第二行')
+    expect(textarea.value).toBe('检查\n第二行\n第三行保留')
     expect(host.querySelector('button[aria-label="移除 old.png"]')).toBeNull()
     await press('ArrowDown')
     expect(textarea.value).toBe('')
@@ -70,10 +70,10 @@ it('手机用上下键和底部列表回填纯文本，触屏点选保留当前�
     expect(textarea.value).toBe('正在写 [current.png]')
     await act(() => host.querySelector<HTMLButtonElement>('[data-test-history]')!.click())
     const option = host.querySelector<HTMLButtonElement>('dialog li button')!
-    expect(option.textContent).toBe('检查\n第二行')
+    expect(option.textContent).toBe('检查\n第二行\n第三行保留')
     await act(() => option.click())
     expect(host.querySelector('dialog')).toBeNull()
-    expect(textarea.value).toBe('正在写 [current.png]\n\n检查\n第二行')
+    expect(textarea.value).toBe('正在写 [current.png]\n\n检查\n第二行\n第三行保留')
     expect(host.querySelector('button[aria-label="移除 current.png"]')).not.toBeNull()
     expect(onSend).toHaveBeenCalledOnce()
   } finally {

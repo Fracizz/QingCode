@@ -12,6 +12,7 @@ import { CHAT_CONTENT_WIDTH_CLASS, SIDE_CHAT_CONTENT_PADDING_CLASS, SIDE_CHAT_DE
 import { threadKey, type ThreadSummary } from '../lib/threads'
 import { hasPendingSubmission, needsTurnProgress, streamingReplyId } from '../lib/turnGroups'
 import { currentSideApprovals, currentSideChat, currentThreads, pendingSendKey, currentChatKey, threadListFor, useCodex } from '../store/codex'
+import { supportsTemporarySideFork, usesPersistentSideFork } from '../store/codexSideChats'
 import { prefsFor, useModels } from '../store/models'
 import { useCwdUntrusted } from '../store/projectTrust'
 import { useRateLimits } from '../store/rateLimits'
@@ -83,10 +84,10 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
 
   // 只订阅侧聊所在会话里用到的字段，其他会话和无关字段的流式增量不触发重渲染。
   const sessionId = sideOpen && sideTargetId && sideAgent ? sessionKey(sideTargetId, sideAgent) : null
-  const { opened, openError, rpc, directory, approvalSubmissions } = useCodex(useShallow((s) => {
+  const { opened, openError, rpc, directory, approvalSubmissions, temporaryForkAvailable } = useCodex(useShallow((s) => {
     const session = sessionId ? s.sessions[sessionId] : undefined
     return { opened: session?.opened, openError: session?.openError, rpc: session?.rpc, directory: session?.openedConfig?.directory,
-      approvalSubmissions: session?.approvalSubmissions }
+      approvalSubmissions: session?.approvalSubmissions, temporaryForkAvailable: !!sideAgent && supportsTemporarySideFork(sideAgent, session) }
   }))
   const chat = useMemo(() => sideTargetId && sideAgent && sideThreadId
     ? { targetId: sideTargetId, agent: sideAgent, threadId: sideThreadId } : null, [sideTargetId, sideAgent, sideThreadId])
@@ -176,7 +177,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
     if (!side) return undefined
     const source = { targetId: side.targetId, agent, threadId: side.parentThreadId }
     if (sideThreadId) return getAccessSelection(state.access, { ...source, threadId: sideThreadId })
-    return side.draftAccess ?? (capabilities.ephemeralFork ? branchAccessSelection(state.access, source, accessDefaults) : undefined)
+    return side.draftAccess ?? (temporaryForkAvailable ? branchAccessSelection(state.access, source, accessDefaults) : undefined)
   })
 
   useLayoutEffect(() => {
@@ -201,6 +202,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
 
   if (!sideOpen || !sideTargetId || !sideAgent) return null
 
+  const pendingBranch = !sideThreadId && usesPersistentSideFork(agent)
   const status = side.ending ? t('正在结束') : side.expired ? (side.forked ? t('分支已断开') : t('对话已结束'))
     : approvals.length ? (approvals.every((item) => item.questions?.length) ? t('等待回答') : t('等待审批'))
       : running || backgroundLabel ? t('正在运行') : side.busy && !side.initialSend ? t('正在处理') : null
@@ -208,6 +210,10 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
   const annotationCount = side.annotations.filter((annotation) => annotation.quote.trim()).length
   const endDisabled = side.busy || sendingQueued || !!sendingMessage || compactionStarting
   const hasUnsentContent = !!draft.trim() || attach.attachments.length > 0 || side.annotations.length > 0 || queued
+  const closeDescription = running
+    ? hasUnsentContent ? t('当前回复会停止，未发送的内容会被丢弃。') : t('当前回复会停止。')
+    : hasUnsentContent ? t('未发送的内容会被丢弃。') : ''
+  const retentionDescription = side.forked ? t('分支历史将保留，可在会话列表中继续。') : ''
   const access = sessionAccessOptions(agent).find((option) => option.mode ===
     (untrusted ? 'default' : resolveAccessMode(agent, accessDefaults, accessMode)))
   const reviewBlocked = offline ? t('请先连接当前 Agent') : untrusted ? t('项目未信任')
@@ -252,7 +258,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
             <span className="shrink-0">{agentLabel(agent)}</span>
             <span aria-hidden>·</span>
             <span className={approvals.length && !side.ending && !side.expired ? 'truncate text-qn-warn' : 'truncate'} role="status">
-              {status ?? (side.forked ? t('侧边栏继续') : capabilities.ephemeralFork ? t('临时分支') : t('临时对话'))}
+              {status ?? (side.forked || pendingBranch ? t('分支对话') : (side.inheritedContext ?? temporaryForkAvailable) ? t('临时分支') : t('临时对话'))}
             </span>
           </div>
         </div>
@@ -295,7 +301,8 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
             {targetState === 'ready' && openError && <div className="mb-3"><ErrorNote message={openError} /></div>}
             {showWelcome ? (
               <div className="flex flex-1 items-center justify-center">
-                <EmptyState>{annotationCount ? t('引用会随追问发送。') : t('可以在主对话选中文字，引用到这里。')}</EmptyState>
+                <EmptyState>{annotationCount ? t('引用会随追问发送。') : pendingBranch
+                  ? t('侧聊会从最近已结束的轮次创建分支。') : t('可以在主对话选中文字，引用到这里。')}</EmptyState>
               </div>
             ) : (
               <div className="space-y-4 pt-4">
@@ -374,7 +381,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
               ))}
             </ul>
           )}
-          toolsDisabled={agent === 'pi' && !side.forked}
+          toolsDisabled={capabilities.ephemeralNoTools && !!sideThreadId && !side.forked}
           onSend={submit}
           continueAction={editing ? undefined : continueAction}
           onInterrupt={() => void interruptSide()}
@@ -412,9 +419,8 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
       )}
       {confirmEnd && (
         <Modal title={side.forked ? t('关闭分支对话？') : t('结束侧边对话？')} onClose={() => setConfirmEnd(false)}
-          description={running
-            ? hasUnsentContent ? t('当前回复会停止，未发送的内容会被丢弃。') : t('当前回复会停止。')
-            : hasUnsentContent ? t('未发送的内容会被丢弃。') : side.forked ? t('分支历史将保留，可在会话列表中继续。') : t('结束后将清除这次临时对话。')}
+          description={[closeDescription, retentionDescription].filter(Boolean).join(' ') ||
+            (pendingBranch ? undefined : t('结束后将清除这次临时对话。'))}
           width="max-w-md"
           bodyClassName="hidden" children={null}
           footer={(
