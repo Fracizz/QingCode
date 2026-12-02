@@ -114,7 +114,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   writeDaemonJson(paths, { pid: process.pid, version: options.version, startedAt: Date.now() })
   logger.info(`daemon 启动 v${options.version}`) // i18n-ignore: 仅进日志
 
-  const runs = new RunManager({ log: (message) => logger.info(message) })
+  const runs = new RunManager({ log: (message) => logger.info(message), onWorkEnded: () => notifyIdleWaiters() })
   const probeAgentAuth = createAgentAuthProbe()
   const workspaceHandlers = createWorkspaceHandlers(runs, createWorktreeHandlers(paths.stateDir, () => hasActiveWork()))
   const clients = new Map<number, ClientSession>()
@@ -187,6 +187,8 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
       }
       const activity = quota.observe(agent, msg.method, hosts[agent])
       if (activity) broadcastAll(activity)
+      if (msg.method === 'turn/completed' || msg.method === 'turn/aborted' ||
+        msg.method === 'qingcode/backgroundTasks/updated') notifyIdleWaiters()
     },
     broadcastEvt(name, payload) {
       if (name === 'codex.exited') {
@@ -195,6 +197,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
         runner.exited(agent)
       }
       broadcastAll({ t: 'evt', name, payload: payload ?? null })
+      if (name === 'codex.exited') notifyIdleWaiters()
     },
     log(message) {
       logger.info(message)
@@ -213,7 +216,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   const hosts: Record<AgentKind, AgentHost> = {
     codex: createHost('codex'), claude: createHost('claude'), pi: createHost('pi'),
   }
-  const runner = new ScheduleRunner(hosts)
+  const runner = new ScheduleRunner(hosts, () => notifyIdleWaiters())
   const schedule = new ScheduleService(paths.stateDir, runner,
     (cwd) => broadcastAll({ t: 'evt', name: 'schedule.changed', payload: { cwd } satisfies ScheduleChangedEvent }),
     (message) => logger.warn(message))
@@ -317,7 +320,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
             idleWaiters.delete(session.id)
             return sendOk(session, id, {})
           }
-          // 每个连接只等待一次，复用 daemon 已有的空闲检查周期。
+          // 每个连接只等待一次，任务结束时唤醒。
           idleWaiters.set(session.id, id)
           return
         case 'system.metrics':
@@ -379,6 +382,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
             return sendErr(session, id, error.code, error.message)
           } finally {
             installing.delete(params.agent)
+            notifyIdleWaiters()
           }
         }
         case 'agent.restart':
@@ -417,6 +421,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
               return sendOk(session, id, {})
             } finally {
               restarting.delete(agent)
+              notifyIdleWaiters()
             }
           }
           if (!runner.matchesOpen(agent, {
@@ -563,6 +568,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     schedule.stop()
     runner.stop()
     for (const host of Object.values(hosts)) host.shutdown()
+    terminalManager().setWorkEndedListener(undefined)
     terminalManager().shutdown()
     await runs.shutdown()
     server.close()
@@ -581,6 +587,16 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     terminalManager().activeCount > 0 ||
     runs.activeCount() > 0
 
+  const notifyIdleWaiters = (): void => {
+    if (shuttingDown || idleWaiters.size === 0 || hasActiveWork()) return
+    for (const [clientId, requestId] of idleWaiters) {
+      const session = clients.get(clientId)
+      if (session) sendOk(session, requestId, {})
+    }
+    idleWaiters.clear()
+  }
+  terminalManager().setWorkEndedListener(notifyIdleWaiters)
+
   const scheduleShutdown = (reason: string, whenIdle = false): void => {
     // 先让 shutdown 的 res 帧送达调用方（ensure --replace 会等这个响应）。
     setTimeout(() => {
@@ -591,13 +607,8 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   const idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS
   let idleSince: number | null = null
   const idleTimer = setInterval(() => {
-    if (idleWaiters.size > 0 && !hasActiveWork()) {
-      for (const [clientId, requestId] of idleWaiters) {
-        const session = clients.get(clientId)
-        if (session) sendOk(session, requestId, {})
-      }
-      idleWaiters.clear()
-    }
+    // 少数待启动任务失败时没有结束事件，复用原有定时器补查。
+    notifyIdleWaiters()
     // 开着直连时 daemon 就是对外服务，不能空闲退出（否则远端客户端无处可连）。
     // 终端和运行配置归 daemon 所有，断线期间也要保留。
     const idle = clients.size === 0 && !direct.listening && !schedule.keepAlive && !hasActiveWork()

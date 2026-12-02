@@ -54,6 +54,7 @@ export type RunManagerOptions = {
   env?: Record<string, string | undefined>
   spawn?: SpawnProcess
   log?: (message: string) => void
+  onWorkEnded?: () => void
 }
 
 export class RunManager {
@@ -65,6 +66,7 @@ export class RunManager {
   private readonly env: Record<string, string | undefined>
   private readonly spawnImpl: SpawnProcess
   private readonly log: (message: string) => void
+  private readonly onWorkEnded?: () => void
   private opening = 0
   private stopping?: Promise<void>
 
@@ -74,6 +76,7 @@ export class RunManager {
     this.env = options.env ?? process.env
     this.spawnImpl = options.spawn ?? nodeSpawn
     this.log = options.log ?? (() => undefined)
+    this.onWorkEnded = options.onWorkEnded
   }
 
   get targetOs(): RunOs {
@@ -118,6 +121,7 @@ export class RunManager {
       return await this.launch(params)
     } finally {
       this.opening--
+      this.onWorkEnded?.()
     }
   }
 
@@ -331,6 +335,7 @@ export class RunManager {
     this.log(`run.exit ${record.info.runId} code=${code ?? '-'} signal=${signal ?? '-'}`)
     const payload: RunExitEvt = { runId: record.info.runId, exitCode: code, signal }
     this.broadcast('run.exit', payload)
+    this.onWorkEnded?.()
     this.prune()
   }
 

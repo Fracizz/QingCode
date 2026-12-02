@@ -34,6 +34,7 @@ import {
   runtimeInstallPath,
   runtimeTargetKey,
   serverInstallPath,
+  type EnsureFlag,
   type EnsureResult,
   type RemoteProbe,
   type RuntimeManifest,
@@ -147,7 +148,7 @@ async function installRuntimeNode(
 
 export interface Deployed {
   connectCommand: string
-  ensureCommand: string
+  idleReplaceCommand: string
   ensure: EnsureResult
   /** 远端 POSIX 时为 true：daemon 监听 unix socket，可走 streamlocal 转发 */
   posix: boolean
@@ -159,7 +160,7 @@ interface RemoteCommandSet {
   mkdir(dir: string): string
   sha(file: string): string
   install(tmp: string, dest: string): string
-  ensure(script: string, forceReplace?: boolean): string
+  ensure(script: string, flag: EnsureFlag): string
   connect(script: string): string
   server(script: string, args: readonly string[]): string
   sftpPath(path: string): string
@@ -172,7 +173,7 @@ function commandsFor(probe: RemoteProbe): RemoteCommandSet {
       mkdir: (dir) => buildWindowsMkdirCommand(dir, nodePath),
       sha: (file) => buildWindowsShaCommand(file, nodePath),
       install: (tmp, dest) => buildWindowsUploadCommand(tmp, dest, nodePath),
-      ensure: (script, forceReplace) => buildWindowsEnsureCommand(script, nodePath, forceReplace),
+      ensure: (script, flag) => buildWindowsEnsureCommand(script, nodePath, flag),
       connect: (script) => buildWindowsConnectCommand(script, nodePath),
       server: (script, args) => buildWindowsServerCommand(script, args, nodePath),
       sftpPath: windowsSftpPath,
@@ -182,7 +183,7 @@ function commandsFor(probe: RemoteProbe): RemoteCommandSet {
     mkdir: buildMkdirCommand,
     sha: (file) => buildShaCommand(probe.sha256sumPath, file),
     install: buildUploadCommand,
-    ensure: (script, forceReplace) => buildEnsureCommand(probe.nodePath, script, forceReplace),
+    ensure: (script, flag) => buildEnsureCommand(probe.nodePath, script, flag),
     connect: (script) => buildConnectCommand(probe.nodePath, script),
     server: (script, args) => buildServerCommand(probe.nodePath, script, args),
     sftpPath: (path) => path,
@@ -221,7 +222,7 @@ export async function probeRemoteRuntime(client: Client, resourcesPath: string):
 type DeployState = (detail: string) => void
 
 export async function deployServer(
-  client: Client, onState: DeployState, bundle: ServerBundle, resourcesPath: string, forceReplace = false,
+  client: Client, onState: DeployState, bundle: ServerBundle, resourcesPath: string, flag: EnsureFlag = '',
 ): Promise<Deployed> {
   onState('检测远端环境')
   const { probe, bundled } = await probeRemoteRuntime(client, resourcesPath)
@@ -248,12 +249,11 @@ export async function deployServer(
     if (remoteSha !== bundle.sha256) throw new Error('远端 server 校验失败，已拒绝启动')
   }
 
-  onState(forceReplace ? '正在强制更新 Server' : '启动 daemon')
-  const ensureCommand = commands.ensure(script)
-  const ensured = await execChecked(client, forceReplace ? commands.ensure(script, true) : ensureCommand, ENSURE_TIMEOUT_MS)
+  onState(flag === '--force-replace' ? '正在强制更新 Server' : '启动 daemon')
+  const ensured = await execChecked(client, commands.ensure(script, flag), ENSURE_TIMEOUT_MS)
   return {
     connectCommand: commands.connect(script),
-    ensureCommand,
+    idleReplaceCommand: commands.ensure(script, '--replace'),
     ensure: parseEnsureResult(ensured.stdout),
     posix: probe.os !== 'Windows',
     serverCommand: (args) => commands.server(script, args),

@@ -1,5 +1,5 @@
 import { ArrowDown, Bot, ChevronDown, Copy, Ellipsis, FileText, History, ListChecks, MessageCirclePlus } from 'lucide-react'
-import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, branchPoint, canReviseMessage, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, inputHistory, interruptTurnIdOf, latestStoppedEntryKey, mergeSlashCommands, readConversationMarkdown, readConversationStoragePath, resolveAccessMode, sessionAccessOptions, sessionStatusLabels, slashCommandCache, threadDisplayStatus, turnOpeningMessages, turnSteerBlock, withoutContinuePrompts, type ChatCommandId, type ItemView, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, branchPoint, canReviseMessage, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, inputHistory, interruptTurnIdOf, latestStoppedEntryKey, mergeSlashCommands, readConversationMarkdown, readConversationStoragePath, resolveAccessMode, sessionAccessOptions, sessionStatusLabels, slashCommandCache, threadDisplayStatus, turnOpeningMessages, turnSteerBlock, userItemFromInput, withoutContinuePrompts, type ChatCommandId, type ItemView, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { agentLabel, agentPlaceholder, sessionKey } from '../agents'
@@ -9,6 +9,7 @@ import { copyWithFeedback } from '../clipboard'
 import { getGateway } from '../client'
 import { prefsFor, resolveSelection } from '../models'
 import { useMobilePreferences } from '../mobilePreferences'
+import { queuedInput } from '../queuedSends'
 import { chatPathUntrusted, currentCwd, displayedAccessMode, selectedAccessMode, selectedAccessPreference, selectedCompactionBlockedReason, selectedCompactionStarting, selectedPlanReturn, selectedQueuedSends, useApp } from '../store'
 import { activeConnection } from '../store/chatState'
 import { chatTimeline, replyPhase } from '../chatGroups'
@@ -172,11 +173,27 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const previewKey = activeId && selectedTargetId
     ? draftKey(activeId, selectedTargetId, selectedProjectId, selectedAgent, localDraft ? `draft:${localDraft.id}` : selectedThreadId, fingerprint ?? null)
     : null
-  const preview = useApp((s) => previewKey ? s.sendPreviews[previewKey] : undefined)
+  const sendPreview = useApp((s) => previewKey ? s.sendPreviews[previewKey] : undefined)
+  const pendingDraft = localDraft?.pending
+  const draftPreview = useMemo(() => pendingDraft ? userItemFromInput(pendingDraft.sendId, queuedInput(selectedAgent, pendingDraft)) : undefined,
+    [pendingDraft, selectedAgent])
+  const firstSendConfirmed = sendPreview?.awaitingFirstEcho === true
+  const firstEcho = firstSendConfirmed && view?.items.some((item) => item.kind === 'user' && !item.pending)
+  useEffect(() => {
+    if (!firstEcho || !previewKey) return
+    useApp.setState((state) => {
+      if (state.sendPreviews[previewKey] !== sendPreview) return state
+      const sendPreviews = { ...state.sendPreviews }
+      delete sendPreviews[previewKey]
+      return { sendPreviews }
+    })
+  }, [firstEcho, previewKey, sendPreview])
+  const preview = firstEcho ? undefined : draftPreview ?? sendPreview
   const items = useMemo(() => {
     const entries = view?.items ?? NO_ITEMS
-    return preview && !entries.some((item) => item.id === preview.id) ? [...entries, preview] : entries
-  }, [view?.items, preview])
+    if (!preview || entries.some((item) => item.id === preview.id)) return entries
+    return firstSendConfirmed ? [preview, ...entries] : [...entries, preview]
+  }, [view?.items, preview, firstSendConfirmed])
   const referencedSubagents = useMemo(() => {
     const ids = new Set<string>()
     for (const item of items) {
@@ -208,10 +225,19 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const liveTurn = useRef<string | null>(null)
   liveTurn.current = running ? JSON.stringify([chatKey, interruptTurnIdOf(view)]) : null
   const activeItemIds = running ? view.turns?.find((turn) => turn.id === view.activeTurnId)?.itemIds : undefined
+  const submitting = localDraft ? eventsConnected && !pendingDraft?.error
+    : sending || queuedSends?.some((item) => item.sending)
+  const pendingUser = submitting ? items.findLast((item) =>
+    item.kind === 'user' && item.pending && !item.pendingSteer && !item.sendError &&
+    !(firstSendConfirmed && item.id === sendPreview?.id)) : undefined
+  const submittingId = running ? undefined : pendingUser?.id
+  // 轮次开始事件可能先于用户消息，等本地气泡或轮次条目到达再显示进度。
+  const waitingForTurnItems = running && (!view.activeTurnId || activeItemIds?.length === 0)
+    && !pendingUser && !(preview && firstSendConfirmed)
   const progress = approvals.length > 0 || (running && turnError) ? null
     : running ? view.activity === 'input' ? t('等待输入…')
       : view.activity === 'pending' ? t('等待审批…')
-        : t('{agent} {phase}…', { agent: agentLabel(selectedAgent), phase: replyPhase(items, activeItemIds) })
+        : waitingForTurnItems ? null : t('{agent} {phase}…', { agent: agentLabel(selectedAgent), phase: replyPhase(items, activeItemIds) })
     : backgroundWorkLabel(relatedThreads, selectedThreadId) ?? null
   const compacting = compactionStarting || items.some((item) => item.kind === 'other' &&
     item.type === 'contextCompaction' && item.status === 'inProgress' && activeItemIds?.includes(item.id))
@@ -591,7 +617,9 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
               <ChatTranscript chatKey={chatKey} timeline={timeline} firstVisible={firstVisible} lastVisible={lastVisible} enterFrom={enterFrom}
                 view={view} items={items} selectedAgent={selectedAgent} activeItemIds={activeItemIds} fileActions={fileActions}
                 currentStopKey={currentStopKey} canContinue={canContinue} continueTurn={continueTurn}
-                interrupted={interrupted} progress={progress} turnError={turnError}
+                interrupted={interrupted} progress={lastVisible === timeline.length ? progress : null} turnError={turnError}
+                submittingId={submittingId} onCancelSubmit={localDraft && pendingDraft && !pendingDraft.createAttempt
+                  ? () => void cancelLocalDraftSend() : undefined}
                 eventsConnected={eventsConnected} replyOffline={!!cached || !eventsConnected || !session?.opened || !!session.linkInterrupted || sending}
                 approvalsRef={approvalsRef} onQuote={(text) => setQuote({ key: chatKey, text })}
                 revisionFor={revisionFor} forkAction={forkAction} />
@@ -626,16 +654,11 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
           )}
         </div>
         <QueuedMessages key={`queue:${chatKey}`} running={running} canSteer={canSteer} skills={skills} />
-        {localDraft?.pending && (
+        {pendingDraft && (pendingDraft.error || !eventsConnected) && (
           <div className="border-t border-qn-divider bg-qn-panel px-3 py-2">
-            <Note tone={localDraft.pending.error ? 'warn' : undefined} message={localDraft.pending.error ??
-              (eventsConnected ? t('正在提交首条消息') : t('联网后发送'))}
-              actionLabel={localDraft.pending.createAttempt ? undefined : t('取消发送')}
-              onAction={localDraft.pending.createAttempt ? undefined : () => void cancelLocalDraftSend()} />
-            {localDraft.pending.text && <details className="px-2 text-sm text-qn-muted">
-              <summary>{t('查看消息')}</summary>
-              <div className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words">{localDraft.pending.text}</div>
-            </details>}
+            <Note tone={pendingDraft.error ? 'warn' : undefined} message={pendingDraft.error ?? t('联网后发送')}
+              actionLabel={pendingDraft.createAttempt ? undefined : t('取消发送')}
+              onAction={pendingDraft.createAttempt ? undefined : () => void cancelLocalDraftSend()} />
           </div>
         )}
         <ChatComposer

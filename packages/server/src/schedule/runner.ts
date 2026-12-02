@@ -82,7 +82,7 @@ export class ScheduleRunner {
   private nextId = 0
   private readonly requests = new Map<number, (error?: RequestError, result?: unknown) => void>()
 
-  constructor(private readonly hosts: Record<AgentKind, AgentHost>) {}
+  constructor(private readonly hosts: Record<AgentKind, AgentHost>, private readonly onWorkEnded?: () => void) {}
 
   get busy(): boolean { return this.active !== undefined }
   get blocksUpgrade(): boolean { return !!this.active && !this.active.uncertain }
@@ -337,6 +337,7 @@ export class ScheduleRunner {
     this.hosts[active.agent].detach(CLIENT_ID)
     for (const receive of this.requests.values()) receive(new RequestError())
     if (!active.uncertain) active.update({ status, threadId: active.threadId, reason }, active.resetAt)
+    this.onWorkEnded?.()
   }
 }
 

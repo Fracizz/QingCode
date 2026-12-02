@@ -95,7 +95,8 @@ export async function connectSshTarget(context: SshLinkContext): Promise<TargetL
     signal?.throwIfAborted()
     const bundle = await readServerBundle(context.resourcesPath)
     signal?.throwIfAborted()
-    const deployed = await deployServer(client, (detail) => hooks.onState('deploying', detail), bundle, context.resourcesPath, context.forceReplace)
+    const flag = context.forceReplace ? '--force-replace' : context.replaceWhenIdle ? '--replace' : ''
+    const deployed = await deployServer(client, (detail) => hooks.onState('deploying', detail), bundle, context.resourcesPath, flag)
     signal?.throwIfAborted()
     const { channel, via } = await openServerChannel(client, deployed)
     hooks.onState('connecting', via === 'streamlocal' ? 'SSH 转发连接 daemon' : 'SSH 通道连接 daemon')
@@ -121,7 +122,7 @@ export async function connectSshTarget(context: SshLinkContext): Promise<TargetL
         retryUpgrade: async (upgradeSignal: AbortSignal) => {
           upgradeSignal.throwIfAborted()
           // 复用现有 SSH 会话和已校验的部署路径。
-          const retry = await execChecked(client, deployed.ensureCommand, ENSURE_TIMEOUT_MS)
+          const retry = await execChecked(client, deployed.idleReplaceCommand, ENSURE_TIMEOUT_MS)
           const result = parseEnsureResult(retry.stdout)
           return result.version !== deployed.ensure.version && !result.stale
         },

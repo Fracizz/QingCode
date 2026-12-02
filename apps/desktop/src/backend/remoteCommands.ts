@@ -26,7 +26,7 @@ export interface EnsureResult {
   pid: number
   started: boolean
   endpoint: string
-  /** 旧版 daemon 有进行中的任务，未能替换为新版。 */
+  /** 旧版 daemon 仍在运行，后续可替换。 */
   stale?: true
 }
 
@@ -145,8 +145,10 @@ export function buildUploadCommand(tmp: string, dest: string): string {
   return `chmod 600 ${posixQuote(tmp)} && mv -f ${posixQuote(tmp)} ${posixQuote(dest)}`
 }
 
-export function buildEnsureCommand(nodePath: string, script: string, forceReplace = false): string {
-  return `${posixQuote(nodePath)} ${posixQuote(script)} ensure ${forceReplace ? '--force-replace' : '--replace'}`
+export type EnsureFlag = '--replace' | '--force-replace' | ''
+
+export function buildEnsureCommand(nodePath: string, script: string, flag: EnsureFlag = '--replace'): string {
+  return `${posixQuote(nodePath)} ${posixQuote(script)} ensure${flag ? ` ${flag}` : ''}`
 }
 
 export function buildConnectCommand(nodePath: string, script: string): string {
@@ -382,11 +384,10 @@ export function buildWindowsUploadCommand(tmp: string, dest: string, nodePath?: 
   return nodeEval(`require('fs').renameSync(${JSON.stringify(tmp)}, ${JSON.stringify(dest)})`, nodePath)
 }
 
-export function buildWindowsEnsureCommand(script: string, nodePath = 'node', forceReplace = false): string {
-  const flag = forceReplace ? '--force-replace' : '--replace'
+export function buildWindowsEnsureCommand(script: string, nodePath = 'node', flag: EnsureFlag = '--replace'): string {
   return nodePath === 'node'
-    ? `node ${windowsQuote(script)} ensure ${flag}`
-    : windowsNodeCommand(nodePath, [script, 'ensure', flag])
+    ? `node ${windowsQuote(script)} ensure${flag ? ` ${flag}` : ''}`
+    : windowsNodeCommand(nodePath, flag ? [script, 'ensure', flag] : [script, 'ensure'])
 }
 
 export function buildWindowsConnectCommand(script: string, nodePath = 'node'): string {
