@@ -1,5 +1,8 @@
+import { createReadStream } from 'node:fs'
 import { readFile } from 'node:fs/promises'
-import { Client, type ClientChannel, type ConnectConfig } from 'ssh2'
+import { once } from 'node:events'
+import { pipeline } from 'node:stream/promises'
+import { Client, type ClientChannel, type ConnectConfig, type SFTPWrapper } from 'ssh2'
 import { fingerprintFromKey } from './hostKeys'
 import { redactToken } from './remoteCommands'
 import type { SshLinkContext, SshTestContext, TargetCredentials } from './types'
@@ -135,31 +138,43 @@ function openSshClient(config: ConnectConfig, isPaused: () => boolean, signal?: 
   })
 }
 
-export function execCommand(client: Client, command: string, timeoutMs = EXEC_TIMEOUT_MS): Promise<ExecResult> {
+export function execCommand(client: Client, command: string, timeoutMs = EXEC_TIMEOUT_MS, signal?: AbortSignal): Promise<ExecResult> {
   return new Promise((resolve, reject) => {
+    signal?.throwIfAborted()
     let stdout = ''
     let stderr = ''
     let exitCode: number | null = null
     let settled = false
+    let activeChannel: ClientChannel | undefined
+    const finish = () => {
+      settled = true
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', abort)
+    }
+    const fail = (err: unknown) => {
+      if (settled) return
+      finish()
+      try {
+        activeChannel?.close()
+      } catch {
+        // 通道可能已经关闭。
+      }
+      reject(err)
+    }
+    const abort = () => fail(signal?.reason)
+    const timer = setTimeout(() => fail(new Error('远端命令执行超时')), timeoutMs)
+    signal?.addEventListener('abort', abort, { once: true })
     client.exec(command, (err, channel) => {
       if (err) {
-        if (!settled) {
-          settled = true
-          reject(new Error(`远端命令执行失败：${redactToken(err.message)}`))
-        }
+        fail(new Error(`远端命令执行失败：${redactToken(err.message)}`))
         return
       }
-      const timer = setTimeout(() => {
-        if (!settled) {
-          settled = true
-          try {
-            channel.close()
-          } catch {
-            // 通道可能已经关闭。
-          }
-          reject(new Error('远端命令执行超时'))
-        }
-      }, timeoutMs)
+      channel.on('error', (cause: Error) => fail(new Error(`远端命令通道异常：${redactToken(cause.message)}`)))
+      if (settled) {
+        channel.close()
+        return
+      }
+      activeChannel = channel
 
       channel.on('data', (chunk: Buffer) => {
         if (stdout.length < MAX_EXEC_OUTPUT) stdout += chunk.toString('utf8')
@@ -170,20 +185,45 @@ export function execCommand(client: Client, command: string, timeoutMs = EXEC_TI
       channel.on('exit', (code: unknown) => {
         if (typeof code === 'number') exitCode = code
       })
-      channel.on('error', (cause: Error) => {
-        if (settled) return
-        settled = true
-        clearTimeout(timer)
-        reject(new Error(`远端命令通道异常：${redactToken(cause.message)}`))
-      })
       channel.on('close', () => {
-        clearTimeout(timer)
         if (settled) return
-        settled = true
+        finish()
         resolve({ code: exitCode, stdout, stderr })
       })
     })
   })
+}
+
+export async function uploadSshNodeFile(client: Client, localPath: string, remotePath: string, signal: AbortSignal): Promise<void> {
+  const sftp = await new Promise<SFTPWrapper>((resolve, reject) => {
+    signal.throwIfAborted()
+    const abort = () => reject(signal.reason)
+    signal.addEventListener('abort', abort, { once: true })
+    client.sftp((err, channel) => {
+      signal.removeEventListener('abort', abort)
+      if (err) reject(err)
+      else if (signal.aborted) channel.end()
+      else resolve(channel)
+    })
+  })
+  try {
+    signal.throwIfAborted()
+    const destination = sftp.createWriteStream(remotePath, { mode: 0o600 })
+    // 等远端确认关闭文件句柄，随后再校验或移动文件。
+    await Promise.all([
+      once(destination, 'close', { signal }),
+      pipeline(createReadStream(localPath), destination, { signal }),
+    ])
+  } finally {
+    if (signal.aborted) {
+      // Windows 需先释放远端文件句柄，后续 SSH 命令才能删除临时文件。
+      const closed = once(sftp, 'close', { signal: AbortSignal.timeout(2000) }).catch(() => undefined)
+      sftp.end()
+      await closed
+    } else {
+      sftp.end()
+    }
+  }
 }
 
 export async function execChecked(client: Client, command: string, timeoutMs?: number): Promise<ExecResult> {
@@ -235,7 +275,7 @@ export function openConnectChannel(client: Client, command: string): Promise<Cli
 }
 
 /** 建立到目标机的 SSH 连接（认证 + 主机指纹确认），连接测试与正式连接共用。 */
-export async function dialTarget(context: SshTestContext, signal?: AbortSignal): Promise<{ client: Client; stopVerifying: () => void }> {
+export async function dialTarget(context: SshTestContext, signal?: AbortSignal, interactive = true): Promise<{ client: Client; stopVerifying: () => void }> {
   const { target, gate } = context
   signal?.throwIfAborted()
   const auth = await buildAuthConfig(target, context.credentials)
@@ -260,7 +300,7 @@ export async function dialTarget(context: SshTestContext, signal?: AbortSignal):
       }
       promptPending = true
       void gate
-        .verify(target.host, target.port, fingerprintFromKey(key))
+        .verify(target.host, target.port, fingerprintFromKey(key), interactive)
         .then(decide)
         .catch(() => decide(false))
         .finally(() => {

@@ -128,7 +128,8 @@ describe('SSH 直连加速选择', () => {
     await fill('[placeholder="主机"]', ssh.host)
     await click('测试连接')
 
-    expect(host.textContent).toContain('在远端 PowerShell 运行以下命令')
+    expect(host.textContent).toContain('远端需要 Node.js')
+    expect(host.textContent).not.toContain('winget install')
     await click('复制命令')
     expect(copyText).toHaveBeenCalledExactlyOnceWith('winget install --id OpenJS.NodeJS.LTS --exact --source winget --scope machine')
     expect(host.textContent).toContain('已复制')

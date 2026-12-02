@@ -189,11 +189,11 @@ function commandsFor(probe: RemoteProbe): RemoteCommandSet {
   }
 }
 
-async function probeRemote(client: Client): Promise<RemoteProbe> {
+export async function probeRemote(client: Client, signal?: AbortSignal): Promise<RemoteProbe> {
   // 不用 execChecked：Windows 的 cmd / PowerShell 跑 POSIX 探测会以非零码退出。
-  const posix = await execCommand(client, buildProbeCommand())
+  const posix = await execCommand(client, buildProbeCommand(), undefined, signal)
   if (isPosixProbe(posix.stdout)) return parseProbe(posix.stdout)
-  const windows = await execCommand(client, buildWindowsProbeCommand())
+  const windows = await execCommand(client, buildWindowsProbeCommand(), undefined, signal)
   if (windows.code === 0) {
     try {
       const probe = parseWindowsProbe(windows.stdout)
@@ -202,7 +202,7 @@ async function probeRemote(client: Client): Promise<RemoteProbe> {
       // PATH 里的程序可能只返回了提示，仍需用 PowerShell 确认远端系统。
     }
   }
-  const fallback = await execCommand(client, buildWindowsFallbackProbeCommand())
+  const fallback = await execCommand(client, buildWindowsFallbackProbeCommand(), undefined, signal)
   if (fallback.code === 0) return parseWindowsProbe(fallback.stdout)
   throw new Error('无法识别远端系统')
 }

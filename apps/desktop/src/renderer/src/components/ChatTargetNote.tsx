@@ -1,10 +1,12 @@
 import { t, translateMessage } from '@qn/codex-client'
 import { WifiOff } from 'lucide-react'
+import { sshNodeInstallCommand } from '../../../shared/sshNodeInstall'
 import { isTargetBusy } from '../lib/targetStatus'
 import { needsSshPassword, useTargets } from '../store/targets'
-import { CopySshNodeInstallCommand } from './CopySshNodeInstallCommand'
 import { ErrorNote, FeedbackAction, FeedbackRow } from './FeedbackRow'
 import { LoadingIcon } from './LoadingIcon'
+import { openSshNodeInstall } from './SshNodeInstallDialog'
+import { SshNodeInstallNotice } from './SshNodeInstallNotice'
 import { targetDisplayName } from './targetName'
 
 const statusClassName = 'mb-3 rounded-lg bg-qn-inset px-3 py-2 text-ui leading-5 text-qn-muted'
@@ -29,6 +31,11 @@ export function ChatTargetNote({ targetId, onConnect }: { targetId: string; onCo
     ? failed ? t('无法连接到「{name}」', { name }) : t('主机「{name}」未连接', { name })
     : failed ? t('连接失败') : t('项目主机未连接')
   const detail = failed && target ? error ?? connection?.detail : undefined
+  if (target?.kind === 'ssh' && detail && sshNodeInstallCommand(detail)) {
+    return <SshNodeInstallNotice message={detail} className="mb-3"
+      onRetry={onConnect && (() => onConnect(targetId))}
+      onInstall={(event) => openSshNodeInstall({ target, trigger: event.currentTarget })} />
+  }
   const needsPassword = needsSshPassword(target)
   const actions = onConnect && target && (
     <FeedbackAction className="underline underline-offset-2" onClick={() => onConnect(targetId)}>
@@ -38,7 +45,7 @@ export function ChatTargetNote({ targetId, onConnect }: { targetId: string; onCo
   if (!failed) return <FeedbackRow message={heading} icon={<WifiOff size={15} />} actions={actions} className={statusClassName} />
   return <ErrorNote
     message={detail ? `${heading}\n${translateMessage(detail)}` : heading}
-    actions={<><CopySshNodeInstallCommand message={detail} />{actions}</>}
+    actions={actions}
     className="mb-3 select-text"
   />
 }

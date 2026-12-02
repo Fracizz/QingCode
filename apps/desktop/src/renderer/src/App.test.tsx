@@ -3,9 +3,10 @@ import { act, StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { LOCAL_TARGET, type Project, type SshTarget } from '../../shared/backendApi'
+import { sshNodeInstallHint } from '../../shared/sshNodeInstall'
 import App from './App'
 import { useSettings, useSettingsDialog } from './features/settings'
-import { call } from './lib/backend'
+import { BackendCallError, call } from './lib/backend'
 import { useCodex } from './store/codex'
 import { useProjectTrust } from './store/projectTrust'
 import { projectListOf, useProjects } from './store/projects'
@@ -440,6 +441,81 @@ it('SSH 后台连接失败只在远程连接入口标记，可打开连接页查
     useSettingsDialog.setState(originalSettingsDialog, true)
     useUi.setState(originalUi, true)
     useTargets.setState(originalTargets, true)
+    vi.unstubAllGlobals()
+  }
+})
+
+it('可从连接设置确认、取消并重试 SSH 安装，成功后自动连接', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const originalTargets = useTargets.getState()
+  const originalUi = useUi.getState()
+  const originalSettingsDialog = useSettingsDialog.getState()
+  const remote: SshTarget = {
+    id: 'no-node', name: 'Windows 主机', kind: 'ssh', host: 'dev.example', username: 'dev', port: 22,
+    auth: { kind: 'agent' }, autoConnectOnStartup: false,
+  }
+  const connect = vi.fn(async () => undefined)
+  const detail = sshNodeInstallHint('Windows', '远端缺少 Node.js').message
+  const rpc = vi.mocked(call)
+  const fallback = rpc.getMockImplementation()!
+  let rejectInstall: ((err: Error) => void) | undefined
+  rpc.mockClear().mockImplementation(async (method, params) => {
+    if (method === 'target.installNode') {
+      if (rejectInstall) return { os: 'Windows', nodeVersion: 'v24.23.0' }
+      return new Promise((_resolve, reject) => { rejectInstall = reject })
+    }
+    if (method === 'target.cancelNodeInstall') {
+      rejectInstall?.(new BackendCallError('install_cancelled', '已取消安装 Node.js'))
+      return true
+    }
+    return fallback(method, params)
+  })
+  useUi.setState({ sidebarCollapsed: false })
+  useTargets.setState({
+    targets: [LOCAL_TARGET, remote], selectedId: LOCAL_TARGET.id, loaded: true, connect,
+    states: { local: { id: LOCAL_TARGET.id, state: 'ready' }, [remote.id]: { id: remote.id, state: 'error', detail } },
+    load: vi.fn(async () => undefined), connectErrors: {},
+  })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const dialog = () => document.querySelector('[role="dialog"]')!
+  const button = (parent: ParentNode, label: string) => [...parent.querySelectorAll('button')]
+    .find((item) => item.textContent?.trim() === label)!
+  try {
+    await act(() => root.render(<App />))
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="远程连接"]')!.click())
+    await act(() => vi.dynamicImportSettled())
+    const trigger = button(host, '通过 SSH 安装')
+    expect(host.textContent).toContain('远端需要 Node.js')
+    expect(host.textContent).not.toContain('winget install')
+
+    await act(() => trigger.click())
+    expect(dialog().textContent).toContain('dev@dev.example:22')
+    await act(() => button(dialog(), '取消').click())
+    expect(rpc).not.toHaveBeenCalledWith('target.installNode', expect.anything())
+    await vi.waitFor(() => expect(document.activeElement).toBe(trigger))
+
+    await act(() => trigger.click())
+    await act(() => button(dialog(), '安装 Node.js').click())
+    const operation = rpc.mock.calls.find(([method]) => method === 'target.installNode')?.[1]
+    expect(operation).toMatchObject({ id: remote.id, operationId: expect.any(String) })
+    expect(dialog().textContent).toContain('正在连接远端主机…')
+    await act(() => button(dialog(), '取消安装').click())
+    expect(rpc).toHaveBeenCalledWith('target.cancelNodeInstall', { operationId: (operation as { operationId: string }).operationId })
+    expect(dialog().textContent).toContain('已取消安装 Node.js')
+    expect(connect).not.toHaveBeenCalled()
+
+    await act(() => button(dialog(), '重试安装').click())
+    expect(dialog()).toBeNull()
+    expect(connect).toHaveBeenCalledExactlyOnceWith(remote.id, {})
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useSettingsDialog.setState(originalSettingsDialog, true)
+    useUi.setState(originalUi, true)
+    useTargets.setState(originalTargets, true)
+    rpc.mockImplementation(fallback)
     vi.unstubAllGlobals()
   }
 })

@@ -2,7 +2,6 @@ import { useState } from 'react'
 import { t } from '@qn/codex-client'
 import { sshNodeInstallCommand } from '../../../shared/sshNodeInstall'
 import { copyText } from '../lib/clipboard'
-import { FeedbackAction } from './FeedbackRow'
 
 export function CopySshNodeInstallCommand({ message }: { message: string | null | undefined }) {
   const [result, setResult] = useState<{ command: string; copied: boolean }>()
@@ -13,10 +12,10 @@ export function CopySshNodeInstallCommand({ message }: { message: string | null 
     : t('复制命令')
 
   return (
-    <FeedbackAction className="underline underline-offset-2" onClick={async () => {
+    <button type="button" className="qn-button-subtle" onClick={async () => {
       setResult({ command, copied: await copyText(command) })
     }}>
       {label}
-    </FeedbackAction>
+    </button>
   )
 }

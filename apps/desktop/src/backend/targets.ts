@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { isAgentAuthStatus, type AgentAuthReadings } from '@qn/codex-client'
 import { agentRuntime, configuredAgentRuntime } from '../shared/agentOpenConfig'
 import { AGENT_INSTALL_TIMEOUT_MS, type PluginManagementMethod } from '@qn/protocol'
-import type { AgentKind, AppSettings, BackendMethods, SshTarget, Target, TargetProbe, TargetState, TargetStateEvent } from '../shared/backendApi'
+import type { AgentKind, AppSettings, BackendMethods, SshNodeInstallPhase, SshTarget, Target, TargetProbe, TargetState, TargetStateEvent } from '../shared/backendApi'
 import { loadTargetSecret, updateTargetSecret } from './credentials'
 import { HostKeyGate, type HostKeyDecider } from './hostKeyGate'
 import { connectDirectTarget } from './directTarget'
@@ -14,6 +14,7 @@ import { ServerClientError } from './serverClient'
 import { upgradeWhenIdle } from './serverUpgrade'
 import { readServerManifest } from './sshDeployment'
 import { connectSshWithFallback } from './sshFallback'
+import { installSshNode } from './sshNodeInstall'
 import { connectSshTarget, runRemoteServerCommands, testSshTarget } from './sshTarget'
 import { withTargetMutation } from './targetStore'
 import type {
@@ -309,6 +310,21 @@ export class TargetManager {
       gate: this.gate,
       resourcesPath: this.options.resourcesPath,
     })
+  }
+
+  async installNode(
+    target: SshTarget,
+    credentials: TargetCredentials,
+    signal: AbortSignal,
+    progress: (phase: SshNodeInstallPhase) => void,
+  ): Promise<TargetProbe> {
+    const saved = target.id ? await this.readSecret(target.id, this.options.userData) : null
+    return installSshNode({
+      target,
+      credentials: { ...(saved ?? {}), ...credentials },
+      gate: this.gate,
+      resourcesPath: this.options.resourcesPath,
+    }, signal, progress)
   }
 
   /** 经 SSH 执行 server 子命令；凭据合并规则与 connect 一致，结果可能含 token，调用方不得记录。 */

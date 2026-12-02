@@ -32,6 +32,13 @@ function requireId(params: unknown): string {
   return params.id
 }
 
+function requireOperationId(params: unknown): string {
+  if (!isRecord(params) || typeof params.operationId !== 'string' || !/^[a-f0-9-]{36}$/.test(params.operationId)) {
+    throw new RouterError('invalid_params', '安装任务 id 无效')
+  }
+  return params.operationId
+}
+
 function optionalString(value: unknown, field: string): string | undefined {
   if (value === undefined) return undefined
   if (typeof value !== 'string') throw new RouterError('invalid_params', `${field} 必须是字符串`)
@@ -52,7 +59,7 @@ const DEFAULT_DIRECT_LISTEN = '47390'
 async function requireSshTarget(id: string): Promise<SshTarget> {
   const target = (await readTargets(backendConfig.userData)).find((item) => item.id === id)
   if (!target) throw new RouterError('not_found', `目标 ${id} 不存在`)
-  if (target.kind !== 'ssh') throw new RouterError('invalid_params', '只有 SSH 目标可以开启直连加速')
+  if (target.kind !== 'ssh') throw new RouterError('invalid_params', '此操作需要 SSH 目标')
   return target
 }
 
@@ -75,6 +82,7 @@ export function registerTargetMethods(router: BackendRouter): void {
     ...(process.env['QN_AUTO_ACCEPT_HOST_KEY'] === '1' ? { autoAcceptHostKey: true } : {}),
   })
   const connecting = new Map<string, symbol>()
+  const nodeInstalls = new Map<string, { controller: AbortController; hostKey?: string; finishing: boolean }>()
   registerPluginMethods(router, manager, backendConfig.userData)
   registerUsageReportMethods(router, backendConfig.userData,
     (id, agent, configDir, refresh, timeZone) => manager.readCcusage(id, agent, configDir, refresh, timeZone),
@@ -151,6 +159,49 @@ export function registerTargetMethods(router: BackendRouter): void {
   })
 
   router.register('target.forceUpdate', (params) => manager.forceUpdate(requireId(params)))
+
+  router.register('target.installNode', async (params) => {
+    const operationId = requireOperationId(params)
+    if (nodeInstalls.has(operationId)) throw new RouterError('target_busy', 'Node.js 安装正在进行')
+    const credentials = readCredentials(params)
+    const job: { controller: AbortController; hostKey?: string; finishing: boolean } = {
+      controller: new AbortController(), finishing: false,
+    }
+    // 读取已保存目标时也允许取消。
+    nodeInstalls.set(operationId, job)
+    try {
+      let target: SshTarget
+      if ('input' in params) {
+        const input = validateTargetInput(params.input)
+        target = { ...input, id: input.id ?? '', kind: 'ssh' }
+      } else {
+        target = await requireSshTarget(requireId(params))
+      }
+      job.controller.signal.throwIfAborted()
+      const hostKey = JSON.stringify([target.host.toLowerCase(), target.port, target.username])
+      if ([...nodeInstalls.values()].some((active) => active.hostKey === hostKey)) {
+        throw new RouterError('target_busy', 'Node.js 安装正在进行')
+      }
+      job.hostKey = hostKey
+      return await manager.installNode(target, credentials, job.controller.signal, (phase) => {
+        job.finishing = phase === 'finishing'
+        router.emit('target.nodeInstallProgress', { operationId, phase })
+      })
+    } catch (err) {
+      if (job.controller.signal.aborted) throw new RouterError('install_cancelled', '已取消安装 Node.js')
+      if (err instanceof RouterError) throw err
+      throw new RouterError('install_failed', redactToken(err instanceof Error ? err.message : String(err)))
+    } finally {
+      nodeInstalls.delete(operationId)
+    }
+  })
+
+  router.register('target.cancelNodeInstall', (params) => {
+    const job = nodeInstalls.get(requireOperationId(params))
+    if (!job || job.finishing) return false
+    job.controller.abort()
+    return true
+  })
 
   router.register('target.enableDirect', async (params) => {
     const id = requireId(params)

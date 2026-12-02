@@ -1,13 +1,15 @@
 import { EventEmitter } from 'node:events'
 import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
-import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { createWriteStream, type WriteStream } from 'node:fs'
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { expect, it, vi } from 'vitest'
 import { sshNodeInstallCommand } from '../shared/sshNodeInstall'
-import { buildProbeCommand, buildWindowsFallbackProbeCommand } from './remoteCommands'
+import { buildProbeCommand, buildWindowsFallbackProbeCommand, SSH_NODE_RUNTIME_DIR } from './remoteCommands'
+import { installSshNode, selectNodeRelease } from './sshNodeInstall'
 import { connectSshTarget, testSshTarget } from './sshTarget'
 import { ServerClient } from './serverClient'
 
@@ -15,10 +17,15 @@ let home: string
 let connectError: Error | undefined
 let windowsWithoutNode = false
 const uploads: string[] = []
+let onUpload: (() => void) | undefined
 const exec = promisify(execFile)
 type Channel = EventEmitter & { stderr: EventEmitter }
 type Done = (error?: unknown) => void
-type Sftp = { end(): void; fastPut(local: string, remote: string, done: Done): void }
+type Sftp = EventEmitter & {
+  end(): void
+  fastPut(local: string, remote: string, done: Done): void
+  createWriteStream(remote: string): WriteStream
+}
 
 vi.mock('ssh2', () => ({
   Client: class extends EventEmitter {
@@ -30,7 +37,7 @@ vi.mock('ssh2', () => ({
     }
     end() {}
     exec(command: string, cb: (error: null, channel: Channel) => void) {
-      const channel = Object.assign(new EventEmitter(), { stderr: new EventEmitter() })
+      const channel = Object.assign(new EventEmitter(), { stderr: new EventEmitter(), close() {} })
       cb(null, channel)
       if (windowsWithoutNode) {
         const identified = command === buildWindowsFallbackProbeCommand()
@@ -50,13 +57,20 @@ vi.mock('ssh2', () => ({
       }, () => channel.emit('exit', 1)).finally(() => channel.emit('close'))
     }
     sftp(cb: (error: null, sftp: Sftp) => void) {
-      cb(null, {
-        end() {},
-        fastPut(local, remote, done) {
+      const events = new EventEmitter()
+      const sftp: Sftp = Object.assign(events, {
+        end() { events.emit('close') },
+        fastPut(local: string, remote: string, done: Done) {
           uploads.push(local)
           void copyFile(local, remote).then(() => done(), done)
         },
+        createWriteStream(remote: string) {
+          const stream = createWriteStream(remote)
+          if (onUpload) stream.once('open', onUpload)
+          return stream
+        },
       })
+      cb(null, sftp)
     }
     openssh_forwardOutStreamLocal(_path: string, cb: (error: null, channel: { stderr: EventEmitter; close(): void }) => void) {
       cb(null, { stderr: new EventEmitter(), close() {} })
@@ -64,7 +78,61 @@ vi.mock('ssh2', () => ({
   },
 }))
 
-const sha = (data: string) => createHash('sha256').update(data).digest('hex')
+const sha = (data: string | Buffer) => createHash('sha256').update(data).digest('hex')
+
+it('Windows 默认使用与目标架构匹配的官网可执行文件和校验值', () => {
+  const zipHash = '1'.repeat(64)
+  const nodeHash = '2'.repeat(64)
+  const checksums = `${zipHash}  node-v24.23.0-win-arm64.zip\n${nodeHash}  win-arm64/node.exe\n`
+  expect(selectNodeRelease(checksums, 'win-arm64')).toEqual({
+    version: 'v24.23.0', file: 'win-arm64/node.exe', sha256: nodeHash,
+  })
+  expect(() => selectNodeRelease(checksums, 'win-x64')).toThrow('未提供适用于此主机')
+})
+
+it.skipIf(process.platform !== 'linux').each(['installed', 'cancelled'])(
+  '经 SSH 准备 Node.js 运行时（%s）',
+  async (outcome) => {
+    home = await mkdtemp(join(tmpdir(), 'qn-node-install-test-'))
+    const context = {
+      target: { id: 'test', kind: 'ssh', name: '测试主机', host: 'host.invalid', port: 22, username: 'u', auth: { kind: 'password' } },
+      credentials: { password: 'test' }, gate: { verify: async () => true }, resourcesPath: home,
+    } as const
+    const version = 'v24.23.0'
+    const archiveRoot = `node-${version}-linux-x64`
+    const controller = new AbortController()
+    const progress = vi.fn()
+    try {
+      const bin = join(home, archiveRoot, 'bin')
+      await mkdir(bin, { recursive: true })
+      await writeFile(join(bin, 'node'), `#!/bin/sh\n[ "$1" = "--version" ] && echo '${version}'\nexit 0\n`)
+      const archiveFile = `${archiveRoot}.tar.gz`
+      await exec('tar', ['-czf', archiveFile, archiveRoot], { cwd: home })
+      const archive = await readFile(join(home, archiveFile))
+      const fetch = vi.fn(async (url: string) => url.endsWith('SHASUMS256.txt')
+        ? new Response(`${sha(archive)}  ${archiveFile}\n`)
+        : new Response(new Uint8Array(archive)))
+      vi.stubGlobal('fetch', fetch)
+      if (outcome === 'cancelled') onUpload = () => controller.abort()
+      const installation = installSshNode(context, controller.signal, progress)
+      const runtime = join(home, SSH_NODE_RUNTIME_DIR)
+      if (outcome === 'cancelled') {
+        await expect(installation).rejects.toMatchObject({ name: 'AbortError' })
+        expect(await readdir(runtime)).toEqual([])
+        expect(progress).not.toHaveBeenCalledWith('finishing')
+      } else {
+        await expect(installation).resolves.toEqual({ nodeVersion: version, os: 'Linux' })
+        expect(await readdir(runtime)).toEqual(['node'])
+        expect(progress.mock.calls.flat()).toEqual(['connecting', 'downloading', 'uploading', 'verifying', 'finishing'])
+      }
+      expect(fetch.mock.calls.at(-1)?.[0]).toBe(`https://nodejs.org/download/release/${version}/${archiveFile}`)
+    } finally {
+      onUpload = undefined
+      vi.unstubAllGlobals()
+      await rm(home, { recursive: true, force: true })
+    }
+  },
+)
 
 it.each([
   { error: new Error('Timed out while waiting for handshake'), hint: 'SSH 握手超时' },
