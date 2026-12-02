@@ -1,7 +1,6 @@
 import { skillBadgeLabel, t } from '@qn/codex-client'
 import { Suggestions } from '../features/composer/Suggestions'
 import type { SlashItem } from '../lib/attachments'
-import { cn } from '../lib/cn'
 import { ListOption } from './ListOption'
 import { EmptyState } from './ui'
 
@@ -39,10 +38,7 @@ export function SlashMenu({
             onClick={() => onChoose(item)}
           >
             <span className="min-w-0 flex-1">
-              <span className={cn(
-                'block wrap-anywhere text-ui leading-5 text-qn-text',
-                item.kind === 'skill' && 'font-mono',
-              )}>
+              <span className="block wrap-anywhere text-ui leading-5 text-qn-text">
                 /{item.name}
                 {item.argumentHint && <span className="ml-1.5 text-ui-sm text-qn-muted">{item.argumentHint}</span>}
               </span>
