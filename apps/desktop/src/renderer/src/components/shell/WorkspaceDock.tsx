@@ -1,12 +1,13 @@
 import { CalendarClock, FolderTree, GitBranch, Play, Search, X } from 'lucide-react'
-import { lazy, Suspense, type ReactNode } from 'react'
+import { lazy, Suspense, useSyncExternalStore, type ReactNode } from 'react'
 import { t } from '@qn/codex-client'
 import { FileExplorer, SearchPanel, toWorkspaceRoot } from '../../features/explorer'
 import { isWithinPath } from '../../features/explorer/treeModel'
 import { useFiles } from '../../features/files'
 import { useCodex } from '../../store/codex'
-import { FILES_MAX, FILES_MIN, TOOL_MAX, TOOL_MIN, useDock, type DockTool } from '../../store/dock'
+import { FILES_MAX, FILES_MIN, TOOL_MIN, toolPanelLayout, useDock, type DockTool } from '../../store/dock'
 import { useTargets } from '../../store/targets'
+import { useUi } from '../../store/ui'
 import { Tip } from '../primitives'
 import { ResizeHandle } from '../ResizeHandle'
 import { IconButton, Spinner } from '../ui'
@@ -18,6 +19,17 @@ const SchedulePanel = lazy(() => import('../../features/schedule/SchedulePanel')
 
 function PaneLoading() {
   return <div className="m-auto"><Spinner label={t('正在加载…')} /></div>
+}
+
+function subscribeWindowResize(onResize: () => void) {
+  window.addEventListener('resize', onResize)
+  return () => window.removeEventListener('resize', onResize)
+}
+
+function useWorkspaceWidth() {
+  const windowWidth = useSyncExternalStore(subscribeWindowResize, () => window.innerWidth)
+  const sidebarWidth = useUi((s) => s.sidebarCollapsed ? 0 : s.sidebarWidth)
+  return windowWidth - sidebarWidth
 }
 
 export const DOCK_TOOLS: Array<{ id: DockTool; label: string; hint: string; icon: ReactNode }> = [
@@ -60,30 +72,35 @@ function ToolBody({ tool, primary = false }: { tool: DockTool; primary?: boolean
   return <GitPanel key={key} targetId={scope.targetId} cwd={scope.cwd} />
 }
 
-/** 右侧停靠栏：工具列（资源管理器 / 搜索 / Git）+ 文件查看面板，各自可拖动宽度。 */
+/** 右侧停靠栏的工具列与文件查看面板各自可拖动宽度。 */
 export function WorkspaceDock() {
   const scope = useWorkspaceScope()
   const tool = useDock((s) => s.tool)
-  const filesWidth = useDock((s) => s.filesWidth)
-  const toolWidth = useDock((s) => s.toolWidth)
+  const preferredFilesWidth = useDock((s) => s.filesWidth)
+  const preferredToolWidth = useDock((s) => s.toolWidth)
   const filesOpen = useFiles((s) => s.open)
+  const workspaceWidth = useWorkspaceWidth()
   if (!tool && !filesOpen) return null
   const meta = DOCK_TOOLS.find((item) => item.id === tool)
+  // 文件面板与工具同时打开时，先给工具的最小宽度和余下的主区留出空间。
+  const filesMax = tool ? Math.max(0, Math.min(FILES_MAX, workspaceWidth - Math.ceil(TOOL_MIN * 3 / 2))) : FILES_MAX
+  const filesWidth = filesOpen ? Math.min(preferredFilesWidth, filesMax) : 0
+  const toolLayout = toolPanelLayout(preferredToolWidth, workspaceWidth - filesWidth)
 
   return (
     <div className="qn-vt-dock flex min-h-0 shrink-0 bg-qn-bg">
       {filesOpen && (
-        <div className="qn-vt-dock-files relative flex min-h-0 flex-col border-l border-qn-border" style={{ width: filesWidth }}>
-          <ResizeHandle
+        <div className="qn-vt-dock-files relative flex min-h-0 min-w-0 shrink-0 flex-col border-l border-qn-border" style={{ width: filesWidth }}>
+          {filesMax > FILES_MIN && <ResizeHandle
             orientation="vertical"
             direction={-1}
             value={filesWidth}
             min={FILES_MIN}
-            max={FILES_MAX}
+            max={filesMax}
             onChange={(width) => useDock.getState().setFilesWidth(width)}
             label={t('调整文件面板宽度')}
             className="absolute inset-y-0 -left-1 z-10"
-          />
+          />}
           <Suspense fallback={<PaneLoading />}>
             <FilePane scope={'reason' in scope ? undefined : scope} className="min-h-0 flex-1" />
           </Suspense>
@@ -91,16 +108,16 @@ export function WorkspaceDock() {
       )}
       {tool && meta && (
         <div
-          className="qn-vt-dock-tool relative flex min-h-0 flex-col border-l border-qn-border bg-qn-sidebar"
-          style={{ width: toolWidth }}
+          className="qn-vt-dock-tool relative flex min-h-0 min-w-0 shrink-0 flex-col border-l border-qn-border bg-qn-sidebar"
+          style={{ width: toolLayout.width }}
         >
           <ResizeHandle
             orientation="vertical"
             direction={-1}
-            value={toolWidth}
-            min={TOOL_MIN}
-            max={TOOL_MAX}
-            onChange={(width) => useDock.getState().setToolWidth(width)}
+            value={toolLayout.width}
+            min={toolLayout.min}
+            max={toolLayout.max}
+            onChange={useDock.getState().setToolWidth}
             label={t('调整工具栏宽度')}
             className="absolute inset-y-0 -left-1 z-10"
           />
@@ -134,12 +151,13 @@ export function WorkspaceDock() {
 export function ProjectFilesView({ onQuickOpen }: { onQuickOpen: () => void }) {
   const scope = useWorkspaceScope()
   const tool = useDock((s) => s.fileTool)
-  const width = useDock((s) => s.toolWidth)
+  const preferredWidth = useDock((s) => s.toolWidth)
+  const { width, min, max } = toolPanelLayout(preferredWidth, useWorkspaceWidth())
   if ('reason' in scope) return <div className="m-auto text-ui-md text-qn-muted">{scope.reason}</div>
   const actionClass = 'qn-press rounded-lg px-3 py-1.5 text-ui leading-5 text-qn-muted hover:text-qn-text'
   return (
     <main aria-label={t('项目文件')} className="flex min-h-0 min-w-0 flex-1">
-      <aside className="relative flex min-h-0 max-w-[45%] flex-col border-r border-qn-border bg-qn-sidebar" style={{ width }}>
+      <aside className="relative flex min-h-0 min-w-0 shrink-0 flex-col border-r border-qn-border bg-qn-sidebar" style={{ width }}>
         <div className="qn-toolbar flex flex-wrap items-center gap-1 border-b border-qn-border bg-qn-sidebar p-1.5 text-ui-sm">
           <button type="button" className={actionClass} aria-pressed={tool === 'explorer'}
             onClick={() => useDock.getState().toggleTool('explorer')}>{t('目录')}</button>
@@ -150,7 +168,7 @@ export function ProjectFilesView({ onQuickOpen }: { onQuickOpen: () => void }) {
             onClick={() => useDock.getState().toggleTool('search')}>{t('搜内容')}</button>
         </div>
         <ToolBody tool={tool} primary />
-        <ResizeHandle orientation="vertical" value={width} min={TOOL_MIN} max={TOOL_MAX}
+        <ResizeHandle orientation="vertical" value={width} min={min} max={max}
           label={t('调整文件导航宽度')} className="absolute inset-y-0 -right-1" onChange={useDock.getState().setToolWidth} />
       </aside>
       <Suspense fallback={<PaneLoading />}>
