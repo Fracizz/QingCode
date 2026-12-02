@@ -67,11 +67,11 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
   const models = list?.models ?? []
   const selection = useMemo(() => resolveSelection(models, prefs), [models, prefs])
   const options = useMemo(
-    () => withoutHiddenModels(visibleModels(models, selection.model?.model, query), hidden, selection.model?.model),
+    () => withoutHiddenModels(visibleModels(models, selection.model?.model, query), hidden),
     [models, selection.model?.model, query, hidden],
   )
   // 模型不多时不显示搜索框，省出一行。
-  const searchable = withoutHiddenModels(models, hidden, selection.model?.model).length > SEARCH_THRESHOLD || query !== ''
+  const searchable = withoutHiddenModels(models, hidden).length > SEARCH_THRESHOLD || query !== ''
 
   if (!opened || (!open && agent !== 'pi' && models.length === 0 && !list?.loading && !list?.error)) return null
   const speeds = modelSpeedOptions(agent, selection.model)

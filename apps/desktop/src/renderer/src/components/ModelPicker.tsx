@@ -94,8 +94,8 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
   const effort = effortLabel(selection.effort)
   const filtered = useMemo(() => filterModels(models, query), [models, query])
   const visible = useMemo(
-    () => managing ? filtered : withoutHiddenModels(filtered, hiddenList, selection.model?.model),
-    [managing, filtered, hiddenList, selection.model?.model],
+    () => managing ? filtered : withoutHiddenModels(filtered, hiddenList),
+    [managing, filtered, hiddenList],
   )
 
   const empty = models.length === 0 && !list?.loading && !list?.error
