@@ -32,11 +32,11 @@ export function UsageHistorySection({ report, installHint }: { report?: UsageRep
 function ImportedUsageDetails({ report }: { report: UsageReport }) {
   const [range, setRange] = useState<UsageReportRange>(7)
   const summary = importedUsageSummary(report, new Date(), range)
-  const { tiles, breakdown } = importedUsageMetrics(summary)
+  const { tiles, breakdown, breakdownTitle } = importedUsageMetrics(summary)
   return (
     <>
       <p className="qn-usage-note">{usageReportTime(report)}</p>
-      {summary.first && <p className="qn-usage-note">{t('报表覆盖 {range}', { range: `${summary.first} – ${summary.last}` })}</p>}
+      {summary.first && <p className="qn-usage-note">{t('记录范围 {range}', { range: `${summary.first} – ${summary.last}` })}</p>}
       {report.daily.length === 0 ? <p className="qn-usage-empty-text">{t('报表中没有用量记录')}</p> : <>
         <div role="group" aria-label={t('统计范围')} className="grid grid-cols-4 gap-1">
           {USAGE_REPORT_RANGES.map((days) => <Button key={days} variant={range === days ? 'primary' : 'ghost'}
@@ -52,6 +52,7 @@ function ImportedUsageDetails({ report }: { report: UsageReport }) {
         </dl>
         {summary.daily.length > 0 ? <>
           <DailyChart days={summary.daily} />
+          <p className="qn-usage-note">{breakdownTitle}</p>
           <dl className="qn-usage-rows">
             {breakdown.map(({ label, value }) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
           </dl>

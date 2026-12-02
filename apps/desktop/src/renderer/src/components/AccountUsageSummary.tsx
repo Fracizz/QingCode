@@ -63,7 +63,7 @@ export function DailyUsageChart({ days, now = Date.now() }: { days: AccountUsage
 export function TargetUsageSummary({ report, now = Date.now() }: { report: UsageReport; now?: number }) {
   const [range, setRange] = useState<UsageReportRange>(7)
   const summary = importedUsageSummary(report, new Date(now), range)
-  const { tiles, breakdown } = importedUsageMetrics(summary)
+  const { tiles, breakdown, breakdownTitle } = importedUsageMetrics(summary)
   return (
     <section className="space-y-2" aria-label={t('目标机历史用量')}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-2">
@@ -89,6 +89,7 @@ export function TargetUsageSummary({ report, now = Date.now() }: { report: Usage
         </dl>
         {summary.daily.length > 0 ? <>
           <DailyUsageChart days={summary.daily} now={now} />
+          <h4 className="text-ui-sm text-qn-muted">{breakdownTitle}</h4>
           <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-ui-sm">
             {breakdown.map(({ label, value }) => <div key={label} className="flex flex-wrap justify-between gap-x-1">
               <dt className="text-qn-muted">{label}</dt><dd className="tabular-nums">{value}</dd>
@@ -96,7 +97,7 @@ export function TargetUsageSummary({ report, now = Date.now() }: { report: Usage
           </dl>
         </> : <p className="text-ui-sm text-qn-muted">{t('所选范围暂无用量记录')}</p>}
       </>}
-      <p className="text-ui-xs text-qn-muted">{[summary.first && t('报表覆盖 {range}', { range: `${summary.first} – ${summary.last}` }), usageReportTime(report)].filter(Boolean).join(' · ')}</p>
+      <p className="text-ui-xs text-qn-muted">{[summary.first && t('记录范围 {range}', { range: `${summary.first} – ${summary.last}` }), usageReportTime(report)].filter(Boolean).join(' · ')}</p>
     </section>
   )
 }

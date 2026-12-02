@@ -50,10 +50,16 @@ export function ConnectionSection({
   const connectErrors = useTargets((state) => state.connectErrors)
   const loaded = useTargets((state) => state.loaded)
   const load = useTargets((state) => state.load)
+  const markErrorsSeen = useTargets((state) => state.markErrorsSeen)
 
   useEffect(() => {
     if (!loaded) void load()
   }, [loaded, load])
+
+  // 页面可见即视为已读：当前及页面打开期间新出现的失败都不再亮侧栏红点。
+  useEffect(() => {
+    markErrorsSeen()
+  }, [states, markErrorsSeen])
 
   if (targets.length === 0) {
     return <EmptyState>{t('正在读取已保存的连接…')}</EmptyState>

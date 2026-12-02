@@ -66,9 +66,10 @@ export function importedUsageMetrics(summary: ReturnType<typeof importedUsageSum
   return {
     tiles: [
       today === undefined ? { ...todayMetric, value: t('暂无记录') } : todayMetric,
-      metric(t('近 {days} 天', { days: range }), daily.length ? rangeTotals.totalTokens : undefined),
-      metric(t('报表合计'), first ? totals.totalTokens : undefined),
+      metric(t('近 {days} 天合计', { days: range }), daily.length ? rangeTotals.totalTokens : undefined),
+      metric(t('全部记录合计'), first ? totals.totalTokens : undefined),
     ],
+    breakdownTitle: t('近 {days} 天明细', { days: range }),
     breakdown: daily.length ? [
       metric(t('输入 token'), rangeTotals.inputTokens),
       metric(t('输出 token'), rangeTotals.outputTokens),

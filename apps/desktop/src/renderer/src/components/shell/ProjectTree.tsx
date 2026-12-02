@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronUp, Copy, Ellipsis, EyeOff, FolderPlus, GitBranch, ListChecks, Pencil, Pin, PinOff, ShieldCheck, SquarePen, Unplug, Wifi, X } from 'lucide-react'
-import { isActiveThread, threadDisplayStatus, t } from '@qn/codex-client'
+import { isActiveThread, projectAvatarSlot, threadDisplayStatus, t } from '@qn/codex-client'
 import { useShallow } from 'zustand/react/shallow'
 import { ManageThreadsDialog } from '../../features/thread-management/ManageThreadsDialog'
 import { WorktreeDialog } from '../../features/workspace/WorktreeDialog'
@@ -506,24 +506,17 @@ function ProjectRow({
   )
 }
 
-// 首字母头像配色：按项目名哈希取色，保证同名项目颜色稳定。
+// 首字母头像配色：按项目名哈希取色（见 projectAvatarSlot），保证同名项目颜色稳定。
+// Tailwind 需在源码里看到完整类名，所以槽位表留在这里。
 // 实色底 + 白字，比半透明底更像分组标签。
 const INITIAL_COLORS = [
-  'bg-qn-avatar-1',
-  'bg-qn-avatar-2',
-  'bg-qn-avatar-3',
-  'bg-qn-avatar-4',
-  'bg-qn-avatar-5',
-  'bg-qn-avatar-6',
-  'bg-qn-avatar-7',
-  'bg-qn-avatar-8',
+  'bg-qn-avatar-1', 'bg-qn-avatar-2', 'bg-qn-avatar-3', 'bg-qn-avatar-4', 'bg-qn-avatar-5', 'bg-qn-avatar-6',
+  'bg-qn-avatar-7', 'bg-qn-avatar-8', 'bg-qn-avatar-9', 'bg-qn-avatar-10', 'bg-qn-avatar-11', 'bg-qn-avatar-12',
 ]
 
 function ProjectInitial({ name }: { name: string }) {
   const ch = (Array.from(name.replace(/^[^\p{L}\p{N}]+/u, ''))[0] ?? Array.from(name)[0] ?? '?').toUpperCase()
-  let hash = 0
-  for (const c of name) hash = (hash * 31 + c.codePointAt(0)!) | 0
-  const color = INITIAL_COLORS[Math.abs(hash) % INITIAL_COLORS.length]
+  const color = INITIAL_COLORS[projectAvatarSlot(name) - 1]
   // 用 SVG 按字形几何居中：CSS 行盒按 ascent/descent 居中，Segoe UI 的大写字母会明显偏上。
   // 拉丁字母/数字以基线 + 约 0.36em 让大写字高居中；中日韩字符用 central 基线。
   const latin = /^[\p{Script=Latin}\p{N}]$/u.test(ch)

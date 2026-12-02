@@ -1,5 +1,5 @@
 import { AGENT_CAPABILITIES, readConversationMarkdown, readConversationStoragePath, threadDisplayStatus, t } from '@qn/codex-client'
-import { Check, CircleAlert, Copy, FileText, FolderGit2, ListTree, LocateFixed,MessageCircleMore, MoreHorizontal, PanelRightOpen, Plug, RotateCw, SquarePen } from 'lucide-react'
+import { ArrowLeftToLine, Check, CircleAlert, Copy, FileText, FolderGit2, ListTree, MessageCircleMore, MoreHorizontal, PanelRightOpen, Plug, RotateCw, SquarePen } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useFiles } from '../../features/files'
 import { useDock } from '../../store/dock'
@@ -112,6 +112,13 @@ export function MainHeader({ subagents }: { subagents?: ReactNode }) {
     }
   }
 
+  // 标题与定位按钮共用：展开项目并在侧栏滚动到当前对话。
+  const revealInSidebar = () => {
+    if (!project) return
+    useProjects.getState().setExpanded(project, true)
+    useUi.getState().revealThreadList({ targetId: project.targetId, projectId: project.id, threadKey: key })
+  }
+
   return (
     <div className="qn-toolbar relative flex h-11 shrink-0 items-center gap-2 px-4 text-ui-md @max-[28rem]:gap-1 @max-[28rem]:px-2">
       {project ? (
@@ -120,15 +127,10 @@ export function MainHeader({ subagents }: { subagents?: ReactNode }) {
             type="button"
             aria-label={t('{label}：{title}', { label: listLabel, title })}
             className="-ml-1.5 flex min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left font-medium text-qn-text outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
-            onClick={() => {
-              useProjects.getState().setExpanded(project, true)
-              useUi.getState().revealThreadList({ targetId: project.targetId, projectId: project.id, threadKey: key })
-            }}
+            onClick={revealInSidebar}
           >
-            {/* 有对话时用定位图标，表达“在侧栏定位”；无对话时才是打开列表。 */}
-            {threadId
-              ? <LocateFixed size={16} strokeWidth={1.75} className="shrink-0 text-qn-muted" aria-hidden />
-              : <ListTree size={16} strokeWidth={1.75} className="shrink-0 text-qn-muted" aria-hidden />}
+            {/* 有对话时定位入口移到状态徽标右侧，标题前只在无对话时提示这是项目对话列表。 */}
+            {!threadId && <ListTree size={16} strokeWidth={1.75} className="shrink-0 text-qn-muted" aria-hidden />}
             <span className="truncate">{title}</span>
           </button>
         </Tip>
@@ -144,6 +146,11 @@ export function MainHeader({ subagents }: { subagents?: ReactNode }) {
         </span>
       )}
       {threadId && <span role="status"><SessionStatusBadge status={status} /></span>}
+      {project && threadId && (
+        <IconButton label={listLabel} tooltipSide="bottom" size="sm" className="-ml-0.5" onClick={revealInSidebar}>
+          <ArrowLeftToLine size={14} strokeWidth={1.75} />
+        </IconButton>
+      )}
       <div className="flex-1" />
       {threadId && <AgentIcon agent={agent} size={13} label className="@max-[28rem]:[&>span]:hidden" />}
       {subagents}

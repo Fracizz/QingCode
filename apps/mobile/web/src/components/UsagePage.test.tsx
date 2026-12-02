@@ -59,7 +59,7 @@ it.each([false, true])('手机读取历史报表，仅在确认缺少 ccusage �
     const range = [...codex.querySelectorAll('button')].find((item) => item.textContent === '近 30 天')!
     await act(() => range.click())
     expect(range.getAttribute('aria-pressed')).toBe('true')
-    expect(codex.textContent).toContain('近 30 天62tokens')
+    expect(codex.textContent).toContain('近 30 天合计62tokens')
     expect(codex.textContent).toContain('输入 token32')
     expect(codex.querySelector('button[aria-label="11/15 35 tokens"]')).not.toBeNull()
     expect(rpc.mock.calls.filter(([, method]) => method === 'usageReports.list')).toHaveLength(1)

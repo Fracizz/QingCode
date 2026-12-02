@@ -16,7 +16,7 @@ import { activeFirst, threadKey, type ThreadSummary } from '../../lib/threads'
 import { threadListFor, useCodex } from '../../store/codex'
 import { useDock } from '../../store/dock'
 import { projectListOf, useProjects, type WorkspaceLayout } from '../../store/projects'
-import { sidebarTargets, useTargets } from '../../store/targets'
+import { hasUnseenSshFailure, sidebarTargets, useTargets } from '../../store/targets'
 import { useThreadPrefs } from '../../store/threadPrefs'
 import { startThreadAttention, useAttention } from '../../store/threadAttention'
 import { useUi } from '../../store/ui'
@@ -97,7 +97,7 @@ export function Sidebar({
   const loaded = useTargets((s) => s.loaded)
   const loadError = useTargets((s) => s.error)
   const serverUpdatePending = useTargets((s) => s.targets.some((target) => isServerUpdatePending(s.states[target.id])))
-  const sshConnectionFailed = useTargets((s) => s.targets.some((target) => target.kind === 'ssh' && s.states[target.id]?.state === 'error'))
+  const sshConnectionFailed = useTargets(hasUnseenSshFailure)
   const connectionsLabel = [t('远程连接')]
   if (sshConnectionFailed) connectionsLabel.push(t('连接失败'))
   if (serverUpdatePending) connectionsLabel.push(t('Server 待更新'))

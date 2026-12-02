@@ -1,7 +1,7 @@
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { Folder, ImagePlus, Monitor, Server } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
-import type { CodexRpcLike, ItemView, ThreadView } from '@qn/codex-client'
+import type { CodexRpcLike, ItemView, ThreadView, TurnEntry } from '@qn/codex-client'
 import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, branchPoint, collectSubagents, DRAFT_THREAD_ID,
   interruptedContinueUserId, interruptedTurnUserId, latestStoppedEntryKey, sessionAccessOptions, t, translateMessage,
   canReviseMessage, turnOpeningMessages, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
@@ -51,6 +51,7 @@ import { useChatHistory, useChatTimeline, useVisibleChatState } from './useChatH
 import { useQueuedMessageEdit } from './useQueuedMessageEdit'
 
 const noItems: ItemView[] = []
+const noFlow: TurnEntry[] = []
 const noTurnOpeners = new Map<string, string>()
 
 const ChatSubagents = memo(function ChatSubagents({ sessionId, threadId, items, rpc, renderInDelivery, visible }: {
@@ -368,10 +369,9 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget, firstRun }: 
             )}
           </div>
         </SelectionLayer>
-        {currentThreadId && (
-          <TurnNavigation key={chatKey} flow={flow} firstVisible={firstVisible} hasNewer={hasNewer} scrollRef={scrollRef}
-            contentRef={contentRef} onJump={jumpToTurn} />
-        )}
+        {/* 常驻挂载：换对话或轮次不足时清空刻度而不是卸载，避免合成层残影留下点不动的刻度。 */}
+        <TurnNavigation chatKey={chatKey} flow={currentThreadId ? flow : noFlow} firstVisible={firstVisible} hasNewer={hasNewer}
+          scrollRef={scrollRef} contentRef={contentRef} onJump={jumpToTurn} />
         {showDeliveryCard && (subagents
           ? <ChatSubagents key={chatKey} {...subagents} renderInDelivery={renderDeliveryCard} />
           : renderDeliveryCard())}

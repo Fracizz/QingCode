@@ -347,7 +347,7 @@ export function RateLimitBadge({
         </button>
       </PopoverTrigger>
       <PopoverContent align="end" aria-labelledby={titleId}
-        className={`flex max-h-[min(600px,var(--radix-popover-content-available-height))] max-w-[calc(100vw-16px)] flex-col overflow-hidden ${agent === 'codex' ? 'w-[26rem]' : 'w-80'}`}>
+        className="flex max-h-[min(600px,var(--radix-popover-content-available-height))] w-[26rem] max-w-[calc(100vw-16px)] flex-col overflow-hidden">
         <Body key={JSON.stringify([targetId, agent])} targetId={targetId} agent={agent} entry={entry} now={now} popoverTitleId={titleId} />
       </PopoverContent>
     </PopoverRoot>
