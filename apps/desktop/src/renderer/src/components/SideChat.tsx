@@ -2,7 +2,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, ImagePlus, ListChecks, MessagesSquare, MoreHorizontal, PanelRightClose, Quote, Target, X } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import type { CodexThreadAction, ItemView } from '@qn/codex-client'
-import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, codexQuotaBlocked, collectSubagents, interruptedContinueUserId, latestStoppedEntryKey, resolveAccessMode, sessionAccessOptions, stripUserAttachmentNotes, subagentAvatars, t, translateMessage, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, codexQuotaBlocked, collectSubagents, interruptedContinueUserId, latestStoppedEntryKey, resolveAccessMode, sessionAccessOptions, stripUserAttachmentNotes, subagentAvatars, t, translateMessage, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
 import { branchAccessSelection, getAccessSelection } from '../features/access/accessModel'
 import { useComposerShortcuts } from '../features/composer/shortcuts'
 import { useSetting } from '../features/settings/settingsStore'
@@ -101,7 +101,8 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
   const editing = queueEdit.active
   const sendingMessage = useCodex((s) => s.sendingMessage?.key === chatKey ? s.sendingMessage : null)
   const queueLength = useCodex((s) => chatKey ? s.pendingSends[chatKey]?.length : 0)
-  const sendingQueued = useCodex((s) => !!(chatKey && s.pendingSends[chatKey]?.[0]?.sending))
+  const queueHead = useCodex((s) => chatKey ? s.pendingSends[chatKey]?.[0] : undefined)
+  const sendingQueued = !!queueHead?.sending
   const preview = sendingMessage?.preview ?? side?.initialSend
   const items: ItemView[] = useMemo(() => preview ? [...(view?.items ?? noItems), preview] : view?.items ?? noItems, [preview, view?.items])
   const listedTitle = useCodex((state) => {
@@ -147,13 +148,14 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
   const sendPending = sending || !!side?.busy
   const queued = (queueLength ?? 0) > 0
   const continueUserId = useMemo(() => interruptedContinueUserId(view), [view])
+  const canContinue = canSendAfterInterruption(view, queueHead)
   const continueAction = useMemo(() => interrupted && chat ? {
-    disabled: offline || sendPending || !!side?.ending || queued || compacting || approvals.length > 0,
+    disabled: offline || sendPending || !!side?.ending || !canContinue || compacting || approvals.length > 0,
     onClick: () => {
       scrollToBottom()
       void send(t('继续'), { ...chat, sideKey: ownerKey })
     },
-  } : undefined, [interrupted, chat, offline, sendPending, side?.ending, queued, compacting, approvals.length, scrollToBottom, send, ownerKey])
+  } : undefined, [interrupted, chat, offline, sendPending, side?.ending, canContinue, compacting, approvals.length, scrollToBottom, send, ownerKey])
   const messageOptions = useCallback((item: ItemView) => ({
     continueAction: item.id === continueUserId ? continueAction : undefined,
   }), [continueAction, continueUserId])

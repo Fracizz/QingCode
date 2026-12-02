@@ -154,6 +154,34 @@ it('手机反复断线时电脑继续代发，重进对话补齐记录并移除�
     expect(sent).toEqual(['慢速第一轮', '慢速离线代发', '再次断网后执行'])
     expect(count('mobile.queue.take')).toBe(takeCount)
     expect(count('mobile.queue.put')).toBe(putCount)
+
+    receiveProgress = true
+    await expect(advance(state().send('慢速待中断'))).resolves.toBe(true)
+    await advance(state().interrupt())
+    expect(view()?.activity).toBe('interrupted')
+    expect(queue()).toEqual([])
+
+    const turnStarts = (text: string) => rpc.mock.calls.filter(([, method, params]) => {
+      const msg = (params as { msg?: { method?: string; params?: { input?: { text?: string }[] } } })?.msg
+      return method === 'codex.send' && msg?.method === 'turn/start' && msg.params?.input?.[0]?.text === text
+    })
+    await expect(advance(state().send('中断后直接发送慢速消息'), 450)).resolves.toBe(true)
+    expect(turnStarts('中断后直接发送慢速消息')).toHaveLength(1)
+    expect(view()?.activity).toBe('running')
+    expect(queue()).toEqual([])
+
+    await expect(advance(state().send('原先排队的消息'))).resolves.toBe(true)
+    expect(queue()[0]?.relayAccepted).toBe(true)
+    await advance(state().interrupt())
+    expect(queue()[0]?.error).toContain('队列已暂停')
+    await expect(advance(state().send('有暂停队列也直接发送'), 450)).resolves.toBe(true)
+    await vi.advanceTimersByTimeAsync(500)
+    expect(turnStarts('有暂停队列也直接发送')).toHaveLength(1)
+    expect(sent).not.toContain('原先排队的消息')
+    expect(queue()).toMatchObject([{ text: '原先排队的消息', error: expect.stringContaining('队列已暂停') }])
+    await advance(state().retryQueuedSend(), 450)
+    expect(turnStarts('原先排队的消息')).toHaveLength(1)
+    expect(queue()).toEqual([])
   } finally {
     unlisten()
     if (desktopStream) await advance(gateway.closeEvents(desktopStream))

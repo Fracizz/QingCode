@@ -1,5 +1,5 @@
 import {
-  AGENT_CAPABILITIES, addOptimisticUser, applyNotification, asyncQuestionAnswerState, canReviseMessage, claudeQuotaBlocked, codexQuotaBlocked,
+  AGENT_CAPABILITIES, addOptimisticUser, applyNotification, asyncQuestionAnswerState, canReviseMessage, canSendAfterInterruption, claudeQuotaBlocked, codexQuotaBlocked,
   codexQuotaResetDue, confirmedModelConfig, inheritedModelPrefs, interruptTurn, isMessageDeliveryUnconfirmed, isSteerRejected,
   dropOptimisticUsers, editQueuedMessage, linkOptimisticUserToTurn, loadRecentThreadHistory, loadThread, markOptimisticUserFailed, noteTurnConfig,
   openThreadHistory, parseAsyncQuestionReply, pendingSteerItem, planSteer,
@@ -935,14 +935,16 @@ export function createSendQueue({
       if (address && queueKey) {
         const busy = submitting.has(queueKey)
         const session = initial.sessions[sessionId]
+        const head = initial.queuedSends[queueKey]?.[0]
+        const directAfterStop = canSendAfterInterruption(view, head) && !head?.relayPending && !relay.ownsQueue(queueKey)
         const offline = !initial.eventsConnected || !!session?.linkInterrupted
         const cached = isCachedAddress(initial, address)
         const waiting = busy || offline || reconnecting() || !!session?.queueHistoryPending.has(address.threadId) ||
-          view?.status === 'running' || !!initial.queuedSends[queueKey]?.length ||
+          view?.status === 'running' || (!directAfterStop && (!!head || relay.canUseDesktopQueue(initial))) ||
           view?.items.some((item) => item.kind === 'user' && item.pendingSteer)
         if (cached || compactionStarting || plan?.route === 'queue' || (plan?.route === 'steer' && (busy || offline)) ||
           (isQuestionAnswer && relay.ownsOrIsTakingQueue(address.desktopId, queueKey)) ||
-          ((mode === 'queue' || plan?.route === 'send') && (waiting || relay.canUseDesktopQueue(initial)))) {
+          ((mode === 'queue' || plan?.route === 'send') && waiting)) {
           if (!keepDraft) drafts.save(key, draft)
           set({ error: null })
           return enqueue(address, key)
@@ -1503,9 +1505,18 @@ export function createSendQueue({
   return {
     actions: {
       ...actions,
-      send: (...args) => args[3] && args[3] !== 'queue'
-        ? Promise.resolve(withLocalQueue(selectedSendAddress(get()), () => actions.send(...args), false))
-        : actions.send(...args),
+      send: (...args) => {
+        const state = get()
+        const address = selectedSendAddress(state)
+        if (address) {
+          const view = state.sessions[sessionKey(address.targetId, address.agent)]?.state.threads[address.threadId]
+          if ((args[3] && args[3] !== 'queue') || (state.eventsConnected &&
+            canSendAfterInterruption(view, state.queuedSends[sendKey(address)]?.[0]))) {
+            return Promise.resolve(withLocalQueue(address, () => actions.send(...args), false))
+          }
+        }
+        return actions.send(...args)
+      },
       removeQueuedSend: (id) => { void withLocalQueue(selectedSendAddress(get()), () => actions.removeQueuedSend(id), undefined) },
       beginQueuedEdit: (id) => withLocalQueue(selectedSendAddress(get()), () => actions.beginQueuedEdit(id), null),
       steerQueuedSend: (id) => Promise.resolve(withLocalQueue(selectedSendAddress(get()), () => actions.steerQueuedSend(id), false)),
