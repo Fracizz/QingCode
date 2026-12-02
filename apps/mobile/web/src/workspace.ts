@@ -4,7 +4,7 @@ import { sessionKey } from './agents'
 import { getGateway, serverRpc } from './client'
 import { reorder } from './sortable'
 import { parseProjects, parseStoredRecord } from './state'
-import { onServerEvt, onThreadArchived, useApp } from './store'
+import { onServerEvt, onThreadArchived, onThreadForked, useApp } from './store'
 import { observedFailureAt, startThreadAttention, threadAttentionFor } from './threadAttention'
 import { parseUnreadChange, unreadKeysFromList, unreadThreadKey } from './unread'
 import type { AgentKind, Connection, Project } from './types'
@@ -200,7 +200,7 @@ export function changeThreadPreference(desktopId: string, thread: Pick<Workspace
   changePreferences(desktopId, (current) => {
     const key = preferenceKey(thread)
     const threads = { ...current.threads, [key]: { ...current.threads[key], ...patch } }
-    if (!threads[key]!.title && !threads[key]!.pinned) delete threads[key]
+    if (!threads[key]!.title && !threads[key]!.pinned && !threads[key]!.forked) delete threads[key]
     return { ...current, threads }
   })
 }
@@ -452,6 +452,8 @@ export function startWorkspaceObserver(): () => void {
     persistWorkspace()
   })
 
+  const stopFork = onThreadForked((desktopId, thread) => changeThreadPreference(desktopId, thread, { forked: true }))
+
   const unsubscribe = useApp.subscribe((now, before) => {
     if (now.connections !== before.connections) {
       // 重新配对换了证书指纹时，旧缓存可能属于另一台电脑，与草稿、队列一样不能带过去。
@@ -526,6 +528,7 @@ export function startWorkspaceObserver(): () => void {
     stopAttention()
     unsubscribe()
     stopArchive()
+    stopFork()
     stopServerEvt()
     stopNewThreads()
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility)

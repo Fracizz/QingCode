@@ -88,6 +88,8 @@ type SendQueueContext = Pick<StoreApi<AppState>, 'getState' | 'setState'> & {
   isFreshThread: (key: string) => boolean
   rememberFreshThread: (key: string, cwd: string) => void
   rememberLocalThread: (address: SendAddress, input: UserInput[]) => void
+  /** 排队消息「新对话继续」创建的分支，同样在会话列表标记。 */
+  rememberForkedThread: (address: SendAddress, threadId: string) => void
   rememberSentModelPrefs: (address: SendAddress, sent: ModelPrefs, seen?: ModelPrefs['seen']) => void
   selectSentThread: (threadId: string) => number
 }
@@ -95,7 +97,7 @@ type SendQueueContext = Pick<StoreApi<AppState>, 'getState' | 'setState'> & {
 export function createSendQueue({
   getState: get, setState: set, epochs, inBackground, reconnecting, queueStorageWrite, drafts, patchSession,
   withSession, reloadConversation, retryQueueHistory, flushDeltas, turnCompleted, isArchived, rememberBranchAccess, isFreshThread, rememberFreshThread,
-  rememberLocalThread, rememberSentModelPrefs, selectSentThread,
+  rememberLocalThread, rememberForkedThread, rememberSentModelPrefs, selectSentThread,
 }: SendQueueContext) {
   const submitting = new Set<string>()
   const reclaiming = new Set<string>()
@@ -1377,6 +1379,7 @@ export function createSendQueue({
         // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
         if (!thread?.id || thread.id === threadId) throw new Error('未确认新对话已创建，排队消息已保留')
         created = true
+        if (mode === 'continue') rememberForkedThread(address, thread.id)
         checkConnection()
         // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
         if (queueLimited(address)) throw new Error('当前额度已用完，排队消息已保留')

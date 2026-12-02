@@ -554,6 +554,10 @@ it('消息操作菜单可引用、复制纯文本或 Markdown，自己的消息�
     await act(() => buttons()[1]!.click())
     expect(host.textContent).toContain('这条消息及之后的旧对话将被替换。')
     expect(action('重新发送').disabled).toBe(false)
+    // 引用在编辑时显示为卡片，评论单独编辑，输入框里不出现 "> " 标记。
+    expect(host.querySelector<HTMLTextAreaElement>('.qn-revision-editor textarea')?.value).toBe('')
+    expect(host.querySelector<HTMLTextAreaElement>('form .qn-sent-comment textarea')?.value).toBe('加大一点')
+    expect(host.querySelector('form .qn-sent-quote')?.textContent).toBe('60 秒节流')
     // host 未挂到文档上，jsdom 不会因点击提交按钮触发表单提交，直接派发 submit。
     await act(async () => { host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
     expect(onResend).toHaveBeenCalledWith(annotated, [])

@@ -61,6 +61,11 @@ export default {
   // 事件流
   '事件流已断开': 'Event stream disconnected',
   '事件流 60 秒无数据，已断开': 'Event stream disconnected after 60 seconds without data',
+  '页面处理事件积压，已断开重连': 'Events backed up in the page. Disconnected to reconnect',
+  '打开系统设置超时': 'Opening system settings timed out',
+  '打开系统设置被中断': 'Opening system settings was interrupted',
+  '请在应用前台打开系统设置': 'Open system settings while the app is in the foreground',
+  '系统未提供电池优化设置': 'This system doesn’t provide battery optimization settings',
   '事件格式错误': 'Invalid event format',
 
   // 系统选择界面与扫码

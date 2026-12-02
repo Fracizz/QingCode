@@ -18,7 +18,8 @@ export type WorkspaceThread = ThreadSummary & {
   unread?: boolean
 }
 type WorkspaceGroup = { project: Project; threads: WorkspaceThread[] }
-export type ThreadPreference = { title?: string; pinned?: boolean }
+/** forked：手机创建的分支。Claude、pi 的列表不带分支来源，靠它在列表标记分支。 */
+export type ThreadPreference = { title?: string; pinned?: boolean; forked?: boolean }
 export type WorkspacePreferences = {
   fp: string
   threads: Record<string, ThreadPreference>
@@ -140,7 +141,9 @@ export function parsePreferences(raw: unknown): WorkspacePreferences | undefined
   const threads = Object.fromEntries(Object.entries(value.threads ?? {}).flatMap(([key, item]) => {
     if (!item || typeof item !== 'object') return []
     const title = typeof item.title === 'string' ? item.title : undefined
-    return title || item.pinned === true ? [[key, { title, pinned: item.pinned === true }]] : []
+    const forked = item.forked === true
+    return title || item.pinned === true || forked
+      ? [[key, { title, pinned: item.pinned === true, ...(forked ? { forked } : {}) }]] : []
   }))
   const projectOrders = Object.fromEntries(Object.entries(value.projectOrders ?? {}).flatMap(([key, order]) =>
     Array.isArray(order) ? [[key, [...new Set(order.filter((id) => typeof id === 'string'))]]] : []))

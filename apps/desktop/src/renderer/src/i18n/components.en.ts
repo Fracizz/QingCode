@@ -444,6 +444,7 @@ export default {
   '标记为已读': 'Mark as read',
   '标记为未读': 'Mark as unread',
   '创建聊天分支': 'Branch chat',
+  '聊天分支': 'Branched chat',
   '复制标题': 'Copy title',
   '复制对话 ID': 'Copy session ID',
   '复制工作目录': 'Copy working directory',

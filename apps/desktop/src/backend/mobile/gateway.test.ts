@@ -147,7 +147,7 @@ function requestJson(
 }
 
 function openEventStream(token: string, accept = (event: GatewayEvent) => event.name === 'target.state',
-  webHeaders?: Record<string, string>): EventStreamHandles {
+  webHeaders?: Record<string, string>, nativeHeaders: Record<string, string> = {}): EventStreamHandles {
   let resolveReady: () => void = () => undefined
   let rejectReady: (err: Error) => void = () => undefined
   let resolveEvent: (event: GatewayEvent) => void = () => undefined
@@ -165,7 +165,7 @@ function openEventStream(token: string, accept = (event: GatewayEvent) => event.
   let buffer = ''
   const options = httpsOptions(webHeaders ? '/web/events' : '/events', 'GET', {
     Accept: 'application/x-ndjson',
-    ...(webHeaders ?? { Authorization: `Bearer ${token}` }),
+    ...(webHeaders ?? { Authorization: `Bearer ${token}`, ...nativeHeaders }),
   })
   const req = httpsRequest(options, (res) => {
     if (res.statusCode !== 200) {
@@ -1608,6 +1608,42 @@ describe('手机网关 HTTPS 集成', () => {
       handleAgentReplay = undefined
       first.close()
       second.close()
+    }
+  })
+
+  it('Android 页面流带连接编号时，回放不会写进同设备后开的后台保活流', async () => {
+    const phone = await deviceStore.add({ name: '保活手机', ip: '127.0.0.1', now })
+    const pageLog: GatewayEvent[] = []
+    const serviceLog: GatewayEvent[] = []
+    const accept = (log: GatewayEvent[]) => (event: GatewayEvent) => {
+      if (event.name === 'codex.recv' || event.name === 'mobile.replay.complete') log.push(event)
+      return event.name === 'target.state'
+    }
+    const header = { 'X-QingCode-Event-Client': 'android-page' }
+    const page = openEventStream(phone.token, accept(pageLog), undefined, header)
+    await page.ready
+    // 后台保活服务用同一令牌、不带编号，且比页面流更晚建立。
+    const service = openEventStream(phone.token, accept(serviceLog))
+    const targetId = 'keepalive-replay'
+    const delta = { method: 'item/agentMessage/delta', params: { threadId: 't', turnId: 'r', itemId: 'i', delta: 'x' } }
+    handleAgentReplay = () => ({ events: [{ seq: 2, msg: delta }], lastSeq: 2, truncated: false, next: null, accessModes: false })
+    try {
+      await service.ready
+      const attached = await requestJson('/rpc', 'POST', { method: 'server.req', params: {
+        targetId, method: 'codex.attach', params: { sinceSeq: 1, agent: 'codex' },
+      } }, phone.token, header)
+      expect(attached.json()).toMatchObject({ lastSeq: 2, isolatedReplay: true })
+      router.emit('target.state', { id: targetId, state: 'ready' })
+      await Promise.all([page.event, service.event])
+      expect(pageLog).toMatchObject([
+        { payload: { seq: 2, replay: true } },
+        { name: 'mobile.replay.complete', payload: { lastSeq: 2 } },
+      ])
+      expect(serviceLog).toEqual([])
+    } finally {
+      handleAgentReplay = undefined
+      page.close()
+      service.close()
     }
   })
 

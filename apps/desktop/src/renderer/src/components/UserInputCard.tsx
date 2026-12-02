@@ -82,7 +82,8 @@ export function UserInputCard({
                           role={question.multiSelect ? 'checkbox' : 'radio'}
                           aria-checked={selected}
                           onClick={() => pick(question, option.label)}
-                          className="qn-button-subtle flex w-full items-start gap-2 px-3 py-2 text-left aria-checked:bg-qn-nav-selected"
+                          // 整行宽的选项按下缩放会显得"弹一下"，这里关掉按压缩放，只保留底色反馈
+                          className="qn-button-subtle flex w-full [--qn-press-scale:1] items-start gap-2 px-3 py-2 text-left aria-checked:bg-qn-nav-selected"
                         >
                           <div className="min-w-0 flex-1 wrap-anywhere">
                             <div className="text-ui-md">{label}</div>

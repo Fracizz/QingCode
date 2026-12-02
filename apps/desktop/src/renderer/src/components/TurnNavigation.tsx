@@ -171,11 +171,13 @@ export function TurnNavigation({
     }
   }
 
-  if (links.length === 0) return null
+  // 只有一轮时没有可跳转的目标，不显示轮次栏
+  if (links.length < 2) return null
 
   return (
+    // 轮次栏随消息区高度变化垂直居中移动；单独合成层，避免 Chromium 在空白边距留下旧刻度残影
     <nav ref={railRef} aria-label={t('对话轮次')}
-      className="absolute inset-y-0 left-0 z-10 my-auto flex h-fit max-h-[min(100%,18rem)] w-6 flex-col items-center overflow-y-auto overscroll-contain [--qn-turn-row-height:round(calc(var(--spacing)*5),2px)] [overflow-anchor:none] [scrollbar-width:none]"
+      className="absolute inset-y-0 left-0 z-10 my-auto flex will-change-transform h-fit max-h-[min(100%,18rem)] w-6 flex-col items-center overflow-y-auto overscroll-contain [--qn-turn-row-height:round(calc(var(--spacing)*5),2px)] [overflow-anchor:none] [scrollbar-width:none]"
       style={{ paddingBlock: RAIL_PADDING }}
       onScroll={(event) => updateWindow(event.currentTarget)}
       onBlur={(event) => {

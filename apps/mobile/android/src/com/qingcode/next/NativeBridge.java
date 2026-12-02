@@ -1,13 +1,17 @@
 package com.qingcode.next;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.os.Build;
+import android.net.Uri;
 import android.os.PersistableBundle;
+import android.os.PowerManager;
+import android.provider.Settings;
 import android.webkit.JavascriptInterface;
 
 import org.json.JSONException;
@@ -48,6 +52,8 @@ public final class NativeBridge {
     boolean keepScreenOn();
     void setKeepScreenOn(boolean enabled);
     void setLightSystemBars(boolean light);
+    /** 已交给 WebView 但页面尚未执行完的回调字符长度，用于发现页面跟不上事件流。 */
+    long pendingDeliveryChars();
   }
 
   private static final ThreadFactory THREAD_FACTORY = new ThreadFactory() {
@@ -78,17 +84,26 @@ public final class NativeBridge {
   private final AtomicLong eventGeneration = new AtomicLong();
   private final AtomicBoolean closed = new AtomicBoolean(false);
   private volatile boolean eventsEnabled = true;
+  // 每个 WebView 一个编号，随页面事件流和 RPC 发送；后台保活服务的流不带编号，网关不会把回放补发给它。
+  private final String eventClient = newEventClientId();
+  // 页面执行积压超过上限的流：之后的帧全部丢弃并断开，由页面按游标回放补齐，避免越过缺口推进游标。
+  private final java.util.Set<String> overflowedStreams = ConcurrentHashMap.newKeySet();
+  private static final long MAX_PENDING_DELIVERY_CHARS = 24L * 1024 * 1024;
 
   private final EventStream.Sink streamSink = new EventStream.Sink() {
     @Override public void event(String stream, JSONObject event) {
+      if (backlogged(stream)) return;
       deliver("{\"stream\":" + Json.quote(stream) + ",\"event\":" + Json.stringify(event) + "}");
     }
     @Override public void events(String stream, JSONArray events) {
+      if (backlogged(stream)) return;
       deliver("{\"stream\":" + Json.quote(stream) + ",\"events\":" + Json.stringify(events) + "}");
     }
 
     @Override public void closed(String stream, String error) {
       streams.remove(stream);
+      boolean overflowed = overflowedStreams.remove(stream);
+      if (overflowed && error == null) error = "页面处理事件积压，已断开重连";
       deliver("{\"stream\":" + Json.quote(stream) + ",\"closed\":true,\"error\":"
         + (error == null ? "null" : Json.quote(error)) + "}");
     }
@@ -191,6 +206,28 @@ public final class NativeBridge {
     watchdog.shutdownNow();
   }
 
+  private boolean backlogged(String id) {
+    if (overflowedStreams.contains(id)) return true;
+    if (callback.pendingDeliveryChars() <= MAX_PENDING_DELIVERY_CHARS) return false;
+    overflowedStreams.add(id);
+    EventStream stream = streams.get(id);
+    if (stream != null) {
+      try {
+        // 关闭会回调本流的 closed，不能在持有事件流锁的读线程里同步执行。
+        executor.execute(() -> stream.stop(null, true));
+      } catch (RejectedExecutionException ignored) { }
+    }
+    return true;
+  }
+
+  private static String newEventClientId() {
+    byte[] bytes = new byte[12];
+    new java.security.SecureRandom().nextBytes(bytes);
+    StringBuilder id = new StringBuilder("android-");
+    for (byte value : bytes) id.append(String.format(java.util.Locale.ROOT, "%02x", value & 0xff));
+    return id.toString();
+  }
+
   void setEventsEnabled(boolean enabled) {
     eventsEnabled = enabled;
     if (!enabled) restartEvents();
@@ -232,6 +269,8 @@ public final class NativeBridge {
       }
       return value;
     }
+    if ("battery.status".equals(method)) return batteryStatus();
+    if ("battery.request".equals(method)) return requestBatteryExemption();
     if ("screen.get".equals(method)) return callback.keepScreenOn();
     if ("screen.set".equals(method)) {
       Object enabled = params.opt("enabled");
@@ -306,7 +345,7 @@ public final class NativeBridge {
       agent = ((JSONObject) inner).opt("agent");
     }
     if (agent != null && agent != JSONObject.NULL) body.put("agent", agent);
-    return PinnedHttps.exchangeJson(target, fingerprint, token, body);
+    return PinnedHttps.exchangeJson(target, fingerprint, token, body, eventClient);
   }
 
   private void openEvents(Object requestId, JSONObject params) throws Exception {
@@ -317,7 +356,7 @@ public final class NativeBridge {
     URL target = PinnedHttps.url(params, "/events");
     DesktopConnectionService.Endpoint source = DesktopConnectionService.bridgeOpening(this, target, fingerprint, token);
     try {
-      HttpsURLConnection connection = PinnedHttps.openEvents(target, fingerprint, token);
+      HttpsURLConnection connection = PinnedHttps.openEvents(target, fingerprint, token, eventClient);
       String id = "s" + streamSequence.incrementAndGet();
       EventStream stream = new EventStream(id, connection, streamSink, watchdog);
       streams.put(id, stream);
@@ -340,6 +379,60 @@ public final class NativeBridge {
     if (stream != null) stream.stop(null, true);
     JSONObject result = new JSONObject();
     result.put("closed", true);
+    return result;
+  }
+
+  private JSONObject batteryStatus() throws JSONException {
+    PowerManager power = appContext.getSystemService(PowerManager.class);
+    JSONObject result = new JSONObject();
+    result.put("ignoring", power != null && power.isIgnoringBatteryOptimizations(appContext.getPackageName()));
+    return result;
+  }
+
+  /** 打开系统的电池优化豁免页；不同厂商可能缺少直达页，依次退到列表页和应用详情页。 */
+  private JSONObject requestBatteryExemption() throws Exception {
+    final Uri packageUri = Uri.parse("package:" + appContext.getPackageName());
+    final Intent[] candidates = new Intent[] {
+      new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, packageUri),
+      new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+      new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri),
+    };
+    final AtomicBoolean opened = new AtomicBoolean(false);
+    final AtomicBoolean foreground = new AtomicBoolean(true);
+    final CountDownLatch latch = new CountDownLatch(1);
+    try {
+      activity.runOnUiThread(() -> {
+        try {
+          if (!callback.canShowSystemUi()) {
+            foreground.set(false);
+            return;
+          }
+          for (Intent intent : candidates) {
+            try {
+              activity.startActivity(intent);
+              opened.set(true);
+              return;
+            } catch (ActivityNotFoundException | SecurityException ignored) {
+              // 当前系统没有这个设置页，换下一个入口。
+            }
+          }
+        } finally {
+          latch.countDown();
+        }
+      });
+    } catch (RuntimeException error) {
+      throw new BridgeException("internal", "应用已关闭");
+    }
+    try {
+      if (!latch.await(3, TimeUnit.SECONDS)) throw new BridgeException("timeout", "打开系统设置超时");
+    } catch (InterruptedException error) {
+      Thread.currentThread().interrupt();
+      throw new BridgeException("internal", "打开系统设置被中断");
+    }
+    if (!foreground.get()) throw new BridgeException("background", "请在应用前台打开系统设置");
+    if (!opened.get()) throw new BridgeException("unsupported", "系统未提供电池优化设置");
+    JSONObject result = new JSONObject();
+    result.put("opened", true);
     return result;
   }
 

@@ -13,6 +13,8 @@ export type ThreadSummary = {
   updatedAt: number
   agent: AgentKind
   activity?: ThreadActivity
+  /** 分支来源会话 ID：Codex 由 thread/list 的 forkedFromId 给出。 */
+  forkedFrom?: string
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -40,6 +42,7 @@ export function toThreadSummaries(
     // 在截断前移除自动说明，避免截断后无法识别末尾的附件清单。
     const preview = stripUserAttachmentNotes(text(entry.preview))
     const activity = threadActivityFromStatus(entry.status)
+    const forkedFrom = text(entry.forkedFromId)
     summaries.push({
       id,
       title: text(entry.name) || preview.split('\n')[0]?.trim() || t('未命名对话'),
@@ -49,6 +52,7 @@ export function toThreadSummaries(
       updatedAt: toTimestamp(entry.updatedAt ?? entry.recencyAt ?? entry.createdAt),
       agent,
       ...(activity ? { activity } : {}),
+      ...(forkedFrom ? { forkedFrom } : {}),
     })
   }
   return summaries.sort((a, b) => b.updatedAt - a.updatedAt)

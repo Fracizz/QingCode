@@ -41,6 +41,9 @@ it('冷启动的会话恢复可跨事件流重连，并保留从待处理列表�
     expect(app()).toMatchObject({ page: 'workspace', eventsConnected: true, selectedThreadId: null })
     expect(projectReads).toBe(1)
 
+    // 锁屏期间换网：旧事件流作废，解锁后在新流上重试恢复。
+    window.__qnPause?.()
+    window.__qnNetworkLost?.()
     window.__qnResume?.(30_000)
     await vi.advanceTimersByTimeAsync(500)
     expect(projectReads).toBe(2)

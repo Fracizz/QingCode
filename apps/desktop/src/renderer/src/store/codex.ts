@@ -511,6 +511,7 @@ export const useCodex = create<CodexState>((set, get) => {
         return forkThread(session.rpc, threadId, boundary)
       })
       if (!result || !targetId) return false
+      useThreadPrefs.getState().setForkedFrom(targetId, threadKey(agent, result.thread.id), threadId)
       const prefs = prefsFor(useModels.getState(), targetId, agent, threadId)
       set((state) => ({ access: inheritBranchAccess(state.access, { targetId, agent, threadId }, result.thread.id,
         useSettings.getState().settings.general.globalAccessModes) }))

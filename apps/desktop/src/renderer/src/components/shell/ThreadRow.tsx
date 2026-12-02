@@ -204,6 +204,7 @@ export const ThreadRow = memo(function ThreadRow({
 
   const now = useMinuteNow()
   const pinned = prefs?.pinned[key] !== undefined
+  const forked = Boolean(thread.forkedFrom || prefs?.forkedFrom?.[key])
   const unread = prefs?.unread[key] === true && !current
   // 会话行只显示状态，正文增量无需重绘这一行。
   const attention = useAttention((snapshot) => snapshot[targetId]?.find(({ agent, threadId }) => agent === thread.agent && threadId === thread.id))
@@ -346,6 +347,13 @@ export const ThreadRow = memo(function ThreadRow({
               >
                 {formatRelative(thread.updatedAt, now)}
               </span>
+            )}
+            {forked && (
+              <Tip label={t('聊天分支')}>
+                <span className="flex shrink-0 text-qn-muted" role="img" aria-label={t('聊天分支')}>
+                  <GitBranch size={12} aria-hidden />
+                </span>
+              </Tip>
             )}
             <AgentIcon agent={thread.agent} size={12} />
           </div>

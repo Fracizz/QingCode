@@ -1,8 +1,8 @@
 import { useRef, useState } from 'react'
-import { Check, CircleAlert, Copy, FileText, ImageIcon, Pencil, Play, Quote, RotateCcw } from 'lucide-react'
-import { attachmentReferenceText, attachmentTextPattern, editUserMessage, embeddedImageName, formatSentTime, sentMessageParts,
-  splitComposerTokens, splitSentInlineCode, t,
-  userFileReferences, userMessageDraft, type ItemView, type UserInput } from '@qn/codex-client'
+import { Check, CircleAlert, Copy, FileText, ImageIcon, Pencil, Play, Quote, RotateCcw, X } from 'lucide-react'
+import { attachmentReferenceText, attachmentTextPattern, editUserMessage, embeddedImageName, formatSentTime, joinDraftQuotes, sentMessageParts,
+  splitComposerTokens, splitDraftQuotes, splitSentInlineCode, t,
+  userFileReferences, type DraftQuote, type ItemView, type UserInput } from '@qn/codex-client'
 import { RevisionEditor } from '../features/composer/RevisionEditor'
 import { isAbsolutePath, joinPath } from '../features/files/fileLinks'
 import type { LinkContext } from '../features/files'
@@ -32,6 +32,8 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
   continueAction?: ContinueAction
 }) {
   const [edit, setEdit] = useState<string | null>(null)
+  // 编辑时引用以卡片展示，编辑器里只有正文，发送前再按原格式拼回
+  const [quotes, setQuotes] = useState<DraftQuote[]>([])
   const [saving, setSaving] = useState(false)
   const [editFailed, setEditFailed] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -67,7 +69,8 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
       preview: () => imagePreviewTriggers.current.get(index)?.click() })
   })
   const parts = sentMessageParts(parsed.text, skills, item.answeredQuestions)
-  const revision = edit === null ? null : editUserMessage(item, edit)
+  const draft = edit === null ? null : joinDraftQuotes(quotes, edit, skills)
+  const revision = draft === null ? null : editUserMessage(item, draft)
   const hasText = Boolean(revision?.text.trim())
   const canSave = Boolean(onEdit && revision && (hasText || revision.attachments.length))
   const timestamp = formatSentTime(item.sentAt)
@@ -109,13 +112,13 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
   })
 
   const resend = async () => {
-    if (!onEdit || edit === null || !revision || !canSave || saving) return
+    if (!onEdit || draft === null || !revision || !canSave || saving) return
     setSaving(true)
     setEditFailed(false)
     const input: UserInput[] = [...revision.attachments]
     if (hasText) input.unshift({ type: 'text', text: revision.text, text_elements: [] })
     try {
-      if (await onEdit(edit, input)) setEdit(null)
+      if (await onEdit(draft, input)) setEdit(null)
       else setEditFailed(true)
     } finally {
       setSaving(false)
@@ -164,6 +167,35 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
             void resend()
           }}
         >
+          {quotes.map((quote, index) => (
+            <div key={index} className="qn-sent-annotation mb-2 text-[length:var(--qn-chat-font-size,15px)] leading-[1.7]">
+              <figure className="qn-sent-source relative pr-8">
+                <figcaption className="qn-sent-label"><Quote size={12} aria-hidden />{t('引用原文')}</figcaption>
+                <blockquote className="qn-sent-quote whitespace-pre-wrap">{quote.quote}</blockquote>
+                <IconButton label={t('删除引用')} size="sm" className="absolute right-1 top-1" disabled={saving}
+                  onClick={() => setQuotes((current) => current.filter((_, position) => position !== index))}>
+                  <X size={13} />
+                </IconButton>
+              </figure>
+              <label className="qn-sent-comment qn-message-edit block rounded-md">
+                <span className="qn-sent-label">{t('评论')}</span>
+                <textarea
+                  className="block w-full resize-none bg-transparent [field-sizing:content] outline-none placeholder:text-qn-muted"
+                  rows={1}
+                  value={quote.comment}
+                  placeholder={t('添加评论（可选）')}
+                  disabled={saving}
+                  onChange={(event) => {
+                    const comment = event.target.value
+                    setQuotes((current) => current.map((entry, position) => position === index ? { ...entry, comment } : entry))
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape' && !event.nativeEvent.isComposing && !saving) setEdit(null)
+                  }}
+                />
+              </label>
+            </div>
+          ))}
           <RevisionEditor
             autoFocus
             label={t('编辑已发送的消息')}
@@ -243,7 +275,9 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
           {onEdit && (
             <IconButton label={t('编辑消息')} size="sm" onClick={() => {
               setEditFailed(false)
-              setEdit(userMessageDraft(parsed))
+              const split = splitDraftQuotes(parsed.text, skills)
+              setQuotes(split.quotes)
+              setEdit(split.body)
             }}>
               <Pencil size={14} />
             </IconButton>

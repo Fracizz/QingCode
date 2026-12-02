@@ -1,5 +1,5 @@
 import { attentionStatus, sessionStatusLabels, t, translateMessage, type SessionStatus } from '@qn/codex-client'
-import { Archive, Ellipsis, Pencil, Pin, PinOff } from 'lucide-react'
+import { Archive, Ellipsis, GitBranch, Pencil, Pin, PinOff } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import { sessionKey } from '../agents'
 import { formatTime, friendlyError } from '../state'
@@ -283,6 +283,9 @@ export function WorkspaceThreadRow({
               <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
                 <AgentTag agent={thread.agent} />
                 <span className="qn-subtitle qn-thread-time">{formatTime(thread.updatedAt)}</span>
+                {(thread.forkedFrom || preference?.forked) && (
+                  <GitBranch size={12} className="shrink-0 text-qn-muted" role="img" aria-hidden={false} aria-label={t('聊天分支')} />
+                )}
               </span>
             </span>
             {/* 空闲、已完成、已中断是常态，不再逐行挂徽标；只标出需要注意的状态。 */}

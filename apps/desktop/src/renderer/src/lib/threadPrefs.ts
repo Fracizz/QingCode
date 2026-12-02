@@ -11,6 +11,7 @@ import { threadKey } from './threads'
  * - restoredAt：恢复后重新计算自动归档的等待时间
  * - revisionTurns：修订分支中开始新对话的轮次 ID
  * - orderByProject：按项目记录拖动后的顺序
+ * - forkedFrom：本机创建的分支对应的来源会话 ID；Claude、pi 的列表不带分支来源，靠它在侧栏标记分支
  * 键统一用 threadKey(agent, id)，并按目标隔离，避免不同主机的同 id 会话互相影响。
  */
 export type ThreadPrefs = {
@@ -21,6 +22,7 @@ export type ThreadPrefs = {
   restoredAt: Record<string, number>
   revisionTurns: Record<string, string>
   orderByProject?: Record<string, string[]>
+  forkedFrom?: Record<string, string>
 }
 
 export const emptyThreadPrefs = (): ThreadPrefs => ({ pinned: {}, unread: {}, names: {}, hidden: {}, restoredAt: {}, revisionTurns: {} })
@@ -55,6 +57,7 @@ export function parseThreadPrefs(raw: string | null): Record<string, ThreadPrefs
   for (const [targetId, value] of Object.entries(data)) {
     if (!isRecord(value)) continue
     const orderByProject = pick(value.orderByProject, isOrder)
+    const forkedFrom = pick(value.forkedFrom, isName)
     result[targetId] = {
       pinned: pick(value.pinned, isNumber),
       unread: pick(value.unread, isTrue),
@@ -63,6 +66,7 @@ export function parseThreadPrefs(raw: string | null): Record<string, ThreadPrefs
       restoredAt: pick(value.restoredAt, isNumber),
       revisionTurns: pick(value.revisionTurns, isName),
       ...(Object.keys(orderByProject).length ? { orderByProject } : {}),
+      ...(Object.keys(forkedFrom).length ? { forkedFrom } : {}),
     }
   }
   return result
