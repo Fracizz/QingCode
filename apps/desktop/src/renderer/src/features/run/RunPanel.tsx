@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import {
   ArrowDownToLine,
   Copy,
@@ -14,7 +14,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import { t, translateMessage } from '@qn/codex-client'
+import { isWebLink, t, translateMessage } from '@qn/codex-client'
 import { Badge, Checkbox, EmptyState, ErrorNote, IconButton, Modal, Spinner } from '../../components/ui'
 import { FeedbackRow } from '../../components/FeedbackRow'
 import { RefreshIcon } from '../../components/LoadingIcon'
@@ -22,6 +22,7 @@ import { Tip } from '../../components/primitives'
 import { StatusDot } from '../../components/StatusDot'
 import { copyText } from '../../lib/clipboard'
 import { cn } from '../../lib/cn'
+import { WebLink } from '../files/LinkMenu'
 import { openFile } from '../workspace/openers'
 import { useProjects } from '../../store/projects'
 import { isPathUntrusted, useCwdUntrusted } from '../../store/projectTrust'
@@ -695,19 +696,60 @@ function RunOutputArea({
   )
 }
 
-function Segments({ segments }: { segments: OutputSegment[] }) {
+const outputUrlPattern = /(?<![\w/])https?:\/\/[^\s<>"'`\\，。；！？、（）【】]+/gi
+
+function outputUrl(candidate: string): string {
+  const href = candidate.replace(/[.,;!?]+$/, '')
+  // 日志常用括号包住链接，保留网址本身成对的括号。
+  return href.replace(/\)+$/, (closing) => {
+    const extra = href.split(')').length - href.split('(').length
+    return closing.slice(Math.max(0, extra))
+  })
+}
+
+const Segments = memo(function Segments({ segments }: { segments: OutputSegment[] }) {
   if (segments.length === 0) return <>{' '}</>
-  return (
-    <>
-      {segments.map((segment, index) => (
+
+  // ANSI 切色可能发生在网址中间。按整行找链接，再按同一偏移取带样式的文字。
+  const text = segments.map((segment) => segment.text).join('')
+  let segmentIndex = 0
+  let segmentOffset = 0
+  let offset = 0
+  const takeUntil = (end: number): ReactNode[] => {
+    const parts: ReactNode[] = []
+    while (offset < end) {
+      const segment = segments[segmentIndex]!
+      const length = Math.min(end - offset, segment.text.length - segmentOffset)
+      parts.push(
         <span
-          key={index}
+          key={offset}
           style={styleToCss(segment.style) as CSSProperties}
           className={segment.err && !segment.style.fg ? 'text-qn-danger/90' : undefined}
         >
-          {segment.text}
-        </span>
-      ))}
-    </>
-  )
-}
+          {segment.text.slice(segmentOffset, segmentOffset + length)}
+        </span>,
+      )
+      offset += length
+      segmentOffset += length
+      if (segmentOffset === segment.text.length) {
+        segmentIndex++
+        segmentOffset = 0
+      }
+    }
+    return parts
+  }
+
+  const parts: ReactNode[] = []
+  for (const match of text.matchAll(outputUrlPattern)) {
+    const href = outputUrl(match[0])
+    if (!isWebLink(href)) continue
+    parts.push(takeUntil(match.index))
+    parts.push(
+      <WebLink key={match.index} href={href} className="text-qn-accent underline underline-offset-2">
+        {takeUntil(match.index + href.length)}
+      </WebLink>,
+    )
+  }
+  parts.push(takeUntil(text.length))
+  return <>{parts}</>
+})

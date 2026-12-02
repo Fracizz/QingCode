@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as layout from '../lib/viewTransition'
-import { DEFAULT_DOCK, FILES_MAX, TOOL_MIN, parseDockPrefs, useDock } from './dock'
+import { DEFAULT_DOCK, FILES_MAX, TOOL_MIN, parseDockPrefs, toolPanelLayout, useDock } from './dock'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -20,6 +20,14 @@ describe('停靠栏偏好解析', () => {
       toolWidth: TOOL_MIN,
     })
     expect(parseDockPrefs(JSON.stringify({ tool: 'terminal' })).tool).toBeNull()
+  })
+
+  it('保存和读取超过旧上限的工具宽度，显示时随可用宽度调整', () => {
+    useDock.getState().setToolWidth(900)
+    const prefs = parseDockPrefs(JSON.stringify({ toolWidth: useDock.getState().toolWidth }))
+    expect(prefs.toolWidth).toBe(900)
+    expect(toolPanelLayout(prefs.toolWidth, 1201)).toEqual({ min: 200, max: 800, width: 800 })
+    expect(toolPanelLayout(prefs.toolWidth, 1500)).toEqual({ min: 200, max: 1000, width: 900 })
   })
 })
 

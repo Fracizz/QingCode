@@ -19,11 +19,16 @@ const KEY = 'qn-dock'
 export const FILES_MIN = 320
 export const FILES_MAX = 1400
 export const TOOL_MIN = 200
-export const TOOL_MAX = 560
 export const DEFAULT_DOCK: DockPrefs = { tool: null, filesWidth: 560, toolWidth: 280 }
 
-const clamp = (value: unknown, min: number, max: number, fallback: number): number =>
+const clamp = (value: unknown, fallback: number, min: number, max = Infinity): number =>
   typeof value === 'number' && Number.isFinite(value) ? Math.round(Math.min(max, Math.max(min, value))) : fallback
+
+export function toolPanelLayout(preferredWidth: number, availableWidth: number) {
+  const max = Math.max(0, Math.floor(availableWidth * 2 / 3))
+  const min = Math.min(TOOL_MIN, max)
+  return { min, max, width: Math.min(max, Math.max(min, preferredWidth)) }
+}
 
 export function parseDockPrefs(raw: string | null | undefined): DockPrefs {
   if (!raw) return DEFAULT_DOCK
@@ -32,8 +37,8 @@ export function parseDockPrefs(raw: string | null | undefined): DockPrefs {
     const tool = x.tool === 'explorer' || x.tool === 'search' || x.tool === 'git' || x.tool === 'run' || x.tool === 'schedule' ? x.tool : null
     return {
       tool,
-      filesWidth: clamp(x.filesWidth, FILES_MIN, FILES_MAX, DEFAULT_DOCK.filesWidth),
-      toolWidth: clamp(x.toolWidth, TOOL_MIN, TOOL_MAX, DEFAULT_DOCK.toolWidth),
+      filesWidth: clamp(x.filesWidth, DEFAULT_DOCK.filesWidth, FILES_MIN, FILES_MAX),
+      toolWidth: clamp(x.toolWidth, DEFAULT_DOCK.toolWidth, TOOL_MIN),
     }
   } catch {
     return DEFAULT_DOCK
@@ -117,7 +122,7 @@ export const useDock = create<DockState>((set, get) => {
     },
     showTool: setTool,
     hideTool: () => setTool(null),
-    setFilesWidth: (width) => update({ filesWidth: clamp(width, FILES_MIN, FILES_MAX, DEFAULT_DOCK.filesWidth) }),
-    setToolWidth: (width) => update({ toolWidth: clamp(width, TOOL_MIN, TOOL_MAX, DEFAULT_DOCK.toolWidth) }),
+    setFilesWidth: (width) => update({ filesWidth: clamp(width, DEFAULT_DOCK.filesWidth, FILES_MIN, FILES_MAX) }),
+    setToolWidth: (width) => update({ toolWidth: clamp(width, DEFAULT_DOCK.toolWidth, TOOL_MIN) }),
   }
 })
