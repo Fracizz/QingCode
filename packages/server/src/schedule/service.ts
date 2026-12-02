@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import {
-  isAgentKind, type AgentKind, type ScheduleInput, type ScheduleRun,
+  isAgentKind, parseScheduleAccess, parseScheduleModel, type AgentKind, type ScheduleAccessMode, type ScheduleInput, type ScheduleRun,
   type ScheduleRuntime, type ScheduleSummary,
 } from '@qn/protocol'
 import { nativeAgentCwd, normalizePathForCompare } from '../workspace/paths'
@@ -16,8 +16,9 @@ const MAX_SLEEP = 60_000
 const LATE_GRACE = 90_000
 
 type Json = Record<string, unknown>
-type Task = Omit<ScheduleInput, 'id' | 'piAcknowledged' | 'threadId'> & {
+type Task = Omit<ScheduleInput, 'id' | 'piAcknowledged' | 'fullAccessAcknowledged' | 'threadId' | 'access'> & {
   id: string
+  access: ScheduleAccessMode
   threadId?: string
   realCwd: string
   runtime: ScheduleRuntime
@@ -137,6 +138,14 @@ export class ScheduleService {
     if (agent === 'pi' && params.piAcknowledged !== true) {
       throw new WorkspaceError('params', '请确认 pi 的工具执行权限')
     }
+    const access = parseScheduleAccess(agent, params.access)
+    const model = parseScheduleModel(params.model)
+    // 没选模型时思考程度无从校验，一并跟随 Agent 自身配置。
+    const effort = model ? parseScheduleModel(params.effort) : null
+    // 无人值守地跳过审批风险最大，每次保存都要重新确认。
+    if (access === 'fullAccess' && params.fullAccessAcknowledged !== true) {
+      throw new WorkspaceError('params', '请确认定时任务使用完全访问')
+    }
     const selection = params.threadId === undefined ? previous?.threadId : params.threadId
     if ((selection != null && !validThreadId(selection)) ||
       (params.threadId === undefined && previous?.threadId && previous.agent !== agent)) {
@@ -147,7 +156,8 @@ export class ScheduleService {
     const realCwd = resolveProject(cwd)
     const runtime = parseRuntime(agent, params.runtime)
     const task: Task = {
-      id: previous?.id ?? randomUUID(), cwd, realCwd, name, agent, prompt, cadence, enabled,
+      id: previous?.id ?? randomUUID(), cwd, realCwd, name, agent, prompt, cadence, enabled, access,
+      model, effort,
       threadId: selection ?? undefined, runtime, nextRunAt: null, runs: previous?.runs ?? [],
     }
     task.nextRunAt = enabled ? this.next(task) : null
@@ -158,7 +168,8 @@ export class ScheduleService {
   private summary(task: Task): ScheduleSummary {
     const { id, cwd, name, agent, threadId, prompt, cadence, enabled, nextRunAt, runs } = task
     return {
-      id, cwd, name, agent, threadId, prompt, cadence, enabled, nextRunAt,
+      id, cwd, name, agent, threadId, prompt, cadence, enabled, nextRunAt, access: parseScheduleAccess(agent, task.access),
+      model: parseScheduleModel(task.model), effort: parseScheduleModel(task.effort),
       rateLimitedUntil: this.blockedUntil(agent), requiresManualResume: this.data.blockedUntil[agent] === null,
       activeRun: runs.find(unfinished), lastRun: runs[0],
     }
@@ -261,7 +272,8 @@ export class ScheduleService {
     this.put({ ...this.withRun(task, run), nextRunAt: scheduledAt === null ? task.nextRunAt : this.next(task) })
     this.runner.start({
       taskId: task.id, agent: task.agent, cwd: task.realCwd, continueThreadId: task.threadId,
-      prompt: task.prompt, runtime: task.runtime,
+      prompt: task.prompt, runtime: task.runtime, access: parseScheduleAccess(task.agent, task.access),
+      model: parseScheduleModel(task.model), effort: parseScheduleModel(task.effort),
       update: (update, resetAt) => {
         if (this.stopped || this.storageFailed) return false
         try {

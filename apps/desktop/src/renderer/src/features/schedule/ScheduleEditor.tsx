@@ -1,6 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { t } from '@qn/codex-client'
-import type { AgentKind, ScheduleCadence, ScheduleInput, ScheduleSummary } from '@qn/protocol'
+import {
+  defaultScheduleAccess, scheduleAccessModes,
+  type AgentKind, type ScheduleAccessMode, type ScheduleCadence, type ScheduleInput, type ScheduleSummary,
+} from '@qn/protocol'
 import { Select } from '../../components/primitives'
 import { Checkbox, Modal } from '../../components/ui'
 import { applyThreadPrefs } from '../../lib/threadPrefs'
@@ -8,7 +11,9 @@ import { threadListFor, useCodex } from '../../store/codex'
 import { useThreadPrefs } from '../../store/threadPrefs'
 import { isSamePath, toWorkspaceRoot } from '../explorer/treeModel'
 import { useSettings } from '../settings/settingsStore'
-import { AGENTS, formatTime, scheduleCall, scheduleError, type ScheduleProject } from './scheduleApi'
+import { effortLabel, localizeModelDescription } from '../../lib/models'
+import { accessHint, accessLabels, AGENTS, formatTime, scheduleCall, scheduleError, type ScheduleProject } from './scheduleApi'
+import { useScheduleModels } from './useScheduleModels'
 import { ScheduleTimeField, scheduleTimeFormat } from './ScheduleTimeField'
 
 export function projectOption(project: ScheduleProject) {
@@ -48,6 +53,18 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
   const selectedThread = threads.find((thread) => thread.id === threadId)
   const [enabled, setEnabled] = useState(task?.enabled ?? false)
   const [piAcknowledged, setPiAcknowledged] = useState(false)
+  const [model, setModel] = useState(task?.model ?? '')
+  const [effort, setEffort] = useState(task?.effort ?? '')
+  const [accessChoice, setAccessChoice] = useState<ScheduleAccessMode | null>(task?.access ?? null)
+  const [fullAccessAcknowledged, setFullAccessAcknowledged] = useState(false)
+  const { models, loading: modelsLoading } = useScheduleModels(targetId, agent)
+  // 已保存但目标上已不存在的模型也要显示，避免编辑时被悄悄换掉。
+  const modelOptions = models.filter((item) => !item.hidden || item.model === model)
+  const selectedModel = models.find((item) => item.model === model)
+  const efforts = selectedModel?.efforts ?? []
+  const accessModes = scheduleAccessModes(agent)
+  // 切换 Agent 后沿用仍然支持的档位，否则回到该 Agent 的默认档位。
+  const access = accessChoice && accessModes.includes(accessChoice) ? accessChoice : defaultScheduleAccess(agent)
   const [cadence, setCadence] = useState<ScheduleCadence>(task?.cadence ?? {
     frequency: 'weekdays', time: '09:00', timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, weekday: 1,
   })
@@ -63,6 +80,7 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
     if (!name.trim()) return t('请填写任务名称。')
     if (settings?.[agent]?.enabled === false) return t('请选择已启用的 Agent。')
     if (agent === 'pi' && !piAcknowledged) return t('请确认 pi 的工具执行权限')
+    if (access === 'fullAccess' && !fullAccessAcknowledged) return t('请确认定时任务使用完全访问')
     if (continuing && !selectedThread) return t('请选择此 Agent 的已有对话')
     if (!prompt.trim()) return t('请填写每次运行时要发送的提示词。')
     if (!cadence.time) return t('请填写运行时间。')
@@ -109,7 +127,11 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
     setSaving(true)
     setError('')
     try {
-      await onSave(project, { id: task?.id, cwd, name, prompt, agent, threadId: continuing ? threadId : null, cadence, enabled, piAcknowledged })
+      await onSave(project, {
+        id: task?.id, cwd, name, prompt, agent, threadId: continuing ? threadId : null,
+        cadence, enabled, access, model: model || null, effort: model && effort ? effort : null,
+        piAcknowledged, fullAccessAcknowledged,
+      })
     } catch (err) {
       setError(scheduleError(err))
       setSaving(false)
@@ -151,11 +173,53 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
       <div className="space-y-1">
         <span>Agent</span>
         <Select value={agent} aria-label="Agent" className="w-full"
-          onValueChange={(value) => { setAgent(value as AgentKind); setThreadId(''); setPiAcknowledged(false) }}
+          onValueChange={(value) => {
+            setAgent(value as AgentKind); setThreadId(''); setModel(''); setEffort('')
+            setPiAcknowledged(false); setFullAccessAcknowledged(false)
+          }}
           options={agents} />
         <p className={agent === 'pi' ? 'text-qn-warn' : 'text-qn-muted'}>{mode}</p>
         {settings?.[agent]?.enabled === false && <p className="text-qn-warn">{t('目标中的 Agent 已停用')}</p>}
       </div>
+      <div className="grid grid-cols-2 gap-2">
+        <div className="space-y-1">
+          <span>{t('模型')}</span>
+          <Select aria-label={t('模型')} value={model} className="w-full"
+            placeholder={modelsLoading ? t('正在加载模型…') : t('跟随 Agent 配置')}
+            disabled={!project || (!modelOptions.length && !model)}
+            options={[
+              { value: '', label: t('跟随 Agent 配置') },
+              ...modelOptions.map((item) => ({
+                value: item.model,
+                label: <span className="block truncate">{t(item.displayName)}</span>,
+                description: localizeModelDescription(item.description),
+              })),
+              ...(model && !selectedModel ? [{ value: model, label: <span className="block truncate">{model}</span> }] : []),
+            ]}
+            onValueChange={(value) => { setModel(value); setEffort('') }} />
+          {model && !selectedModel && !modelsLoading && <p className="text-qn-warn">{t('目标上没有这个模型，运行时会失败。')}</p>}
+        </div>
+        <div className="space-y-1">
+          <span>{t('推理强度')}</span>
+          <Select aria-label={t('推理强度')} value={effort} className="w-full"
+            placeholder={t('跟随模型默认')} disabled={!efforts.length}
+            options={[
+              { value: '', label: t('跟随模型默认') },
+              ...efforts.map((item) => ({ value: item.value, label: effortLabel(item.value), description: t(item.description) })),
+            ]}
+            onValueChange={setEffort} />
+        </div>
+      </div>
+      {accessModes.length > 0 && <div className="space-y-1">
+        <span>{t('权限')}</span>
+        <Select aria-label={t('权限')} value={access} className="w-full"
+          options={accessModes.map((mode) => ({ value: mode, label: accessLabels[mode] }))}
+          onValueChange={(value) => { setAccessChoice(value as ScheduleAccessMode); setFullAccessAcknowledged(false) }} />
+        <p className={access === 'fullAccess' ? 'text-qn-warn' : 'text-qn-muted'}>{accessHint(agent, access)}</p>
+      </div>}
+      {access === 'fullAccess' && <Checkbox checked={fullAccessAcknowledged} onChange={setFullAccessAcknowledged}>
+        {t('我确认该任务每次运行都跳过审批，可访问本项目所在主机的文件、命令和网络')}
+      </Checkbox>}
       {agent === 'pi' && <Checkbox checked={piAcknowledged} onChange={setPiAcknowledged}>
         {t('我确认允许 pi 在此项目中按自身配置执行工具')}
       </Checkbox>}

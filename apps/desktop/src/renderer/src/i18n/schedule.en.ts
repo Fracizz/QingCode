@@ -125,4 +125,24 @@ export default {
   '还没有定时任务。': 'No scheduled tasks yet.',
   '{count} 项定时任务需要处理': '{count} scheduled tasks need attention',
   '打开定时任务管理': 'Open scheduled tasks',
+  '权限': 'Permissions',
+  '只分析并给出计划，不改动文件。': 'Analyzes and proposes a plan without changing files.',
+  '关闭沙箱与审批，任务会在无人值守时直接改文件、运行命令并访问网络。':
+    'No sandbox and no approvals: the task changes files, runs commands and uses the network unattended.',
+  '工作区内可写，由 Codex 自动审查并决定是否批准。': 'Writable inside the workspace; Codex reviews and approves automatically.',
+  '由 Claude 分类器自动审批，无法判断时记为等待你处理。':
+    "Claude's classifier approves automatically; undecidable requests are recorded as waiting for you.",
+  '只读沙箱，需要批准时本次运行记为等待你处理。': 'Read-only sandbox; a run that needs approval is recorded as waiting for you.',
+  '按 Agent 自身配置，需要批准时本次运行记为等待你处理。':
+    "Uses the agent's own configuration; a run that needs approval is recorded as waiting for you.",
+  '我确认该任务每次运行都跳过审批，可访问本项目所在主机的文件、命令和网络':
+    "I confirm every run skips approval and may access files, commands and the network on this project's host",
+  '请确认定时任务使用完全访问': 'Confirm full access for this scheduled task.',
+  '该任务使用完全访问，跳过审批直接改文件、运行命令并访问网络。':
+    'This task uses full access: it skips approval and changes files, runs commands and uses the network.',
+  '跟随 Agent 配置': "Agent's configuration",
+  '跟随模型默认': 'Model default',
+  '正在加载模型…': 'Loading models…',
+  '目标上没有这个模型，运行时会失败。': 'This model is not available on the host; runs will fail.',
+  '{model} · 推理强度 {effort}': '{model} · effort {effort}',
 }

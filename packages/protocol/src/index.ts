@@ -125,9 +125,10 @@ export type { Locale, LocalePreference, MessageParams } from './i18n'
 export { redact } from './redact'
 
 export type {
-  ScheduleCadence, ScheduleChangedEvent, ScheduleFrequency, ScheduleInput, ScheduleMethods,
+  ScheduleAccessMode, ScheduleCadence, ScheduleChangedEvent, ScheduleFrequency, ScheduleInput, ScheduleMethods,
   ScheduleRun, ScheduleRunReason, ScheduleRunStatus, ScheduleRuntime, ScheduleSummary,
 } from './schedule'
+export { defaultScheduleAccess, parseScheduleAccess, parseScheduleModel, scheduleAccessModes, SCHEDULE_MODEL_MAX } from './schedule'
 
 export {
   MAX_PLUGIN_ARCHIVE_BYTES, MAX_PLUGIN_JSON_BYTES, MAX_RG_BINARY_BYTES, RG_PLUGIN_PLATFORMS,

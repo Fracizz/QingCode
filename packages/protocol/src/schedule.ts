@@ -1,4 +1,30 @@
+import { AGENT_CAPABILITIES } from './agents'
 import type { AgentKind } from './messages'
+
+/**
+ * 定时任务的权限等级，与对话的访问模式同名：
+ * default 请求批准、auto 替我批准、fullAccess 完全访问、plan 计划模式（需要 planMode 能力）。
+ * 定时运行无人值守，所以 default 对 Codex 仍强制只读沙箱，需要批准时在运行记录里处理。
+ */
+export type ScheduleAccessMode = 'default' | 'auto' | 'fullAccess' | 'plan'
+
+export function scheduleAccessModes(agent: AgentKind): readonly ScheduleAccessMode[] {
+  // pi 没有逐次审批，按自身配置执行，不提供档位。
+  if (!AGENT_CAPABILITIES[agent].accessModes) return []
+  return AGENT_CAPABILITIES[agent].planMode ? ['plan', 'default', 'auto', 'fullAccess'] : ['default', 'auto', 'fullAccess']
+}
+
+/** 未选择时的档位，也是旧任务缺少该字段时的取值：保持各 Agent 原有的定时运行行为。 */
+export function defaultScheduleAccess(agent: AgentKind): ScheduleAccessMode {
+  return AGENT_CAPABILITIES[agent].planMode ? 'plan' : 'default'
+}
+
+export function parseScheduleAccess(agent: AgentKind, value: unknown): ScheduleAccessMode {
+  const fallback = defaultScheduleAccess(agent)
+  if (value === undefined || value === null) return fallback
+  const allowed = scheduleAccessModes(agent)
+  return allowed.length && allowed.includes(value as ScheduleAccessMode) ? value as ScheduleAccessMode : fallback
+}
 
 export type ScheduleFrequency = 'daily' | 'weekdays' | 'weekly'
 
@@ -37,11 +63,21 @@ export type ScheduleInput = {
   prompt: string
   cadence: ScheduleCadence
   enabled: boolean
+  /** 省略时沿用各 Agent 的默认档位，见 defaultScheduleAccess。 */
+  access?: ScheduleAccessMode
+  /** 模型 id；null 或省略表示跟随 Agent 自身配置。 */
+  model?: string | null
+  /** 思考程度（推理强度）；只有选定模型且该模型提供档位时有效。 */
+  effort?: string | null
   piAcknowledged?: boolean
+  /** 选择完全访问时必须为 true，确认该任务无人值守地跳过审批。 */
+  fullAccessAcknowledged?: boolean
 }
 
-export type ScheduleSummary = Omit<ScheduleInput, 'id' | 'piAcknowledged' | 'threadId'> & {
+export type ScheduleSummary = Omit<ScheduleInput, 'id' | 'piAcknowledged' | 'fullAccessAcknowledged' | 'threadId' | 'access'> & {
   id: string
+  /** 旧目标不返回该字段，客户端按 defaultScheduleAccess 兜底。 */
+  access?: ScheduleAccessMode
   threadId?: string
   nextRunAt: number | null
   rateLimitedUntil: number | null
@@ -73,3 +109,10 @@ export interface ScheduleMethods {
 }
 
 export type ScheduleChangedEvent = { cwd: string }
+
+/** 模型 id 与思考程度都来自目标机的 model/list，长度仅作兜底校验。 */
+export const SCHEDULE_MODEL_MAX = 200
+
+export function parseScheduleModel(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() && value.length <= SCHEDULE_MODEL_MAX ? value.trim() : null
+}

@@ -1,11 +1,15 @@
 import { realpathSync } from 'node:fs'
 import path from 'node:path'
-import { classifyJsonRpc, type AgentKind, type JsonRpcId, type ScheduleRun, type ScheduleRuntime } from '@qn/protocol'
+import {
+  classifyJsonRpc, defaultScheduleAccess,
+  type AgentKind, type JsonRpcId, type ScheduleAccessMode, type ScheduleRun, type ScheduleRuntime,
+} from '@qn/protocol'
 import type { TurnStartParams } from '../../../../vendor/codex-protocol/ts/v2/TurnStartParams'
 import type { ThreadStartParams } from '../../../../vendor/codex-protocol/ts/v2/ThreadStartParams'
 import { AgentHostError, parseAgentConfigDir, type AgentHost } from '../agentHost'
 import { SCHEDULE_THREAD_BUSY } from '../agentRpcError'
 import { nativeAgentCwd, normalizePathForCompare } from '../workspace/paths'
+import { codexSandboxType, codexThreadSandbox, scheduleTurnAccess } from './access'
 
 const CLIENT_ID = -1
 const START_TIMEOUT = 60_000
@@ -24,6 +28,11 @@ export type ScheduledExecution = {
   continueThreadId?: string
   prompt: string
   runtime: ScheduleRuntime
+  /** 本次运行的权限档位；缺省按 Agent 的默认档位。 */
+  access?: ScheduleAccessMode
+  /** 模型与思考程度；为空时跟随 Agent 自身配置。 */
+  model?: string | null
+  effort?: string | null
   update: (patch: RunUpdate, resetAt?: number | null) => boolean
 }
 
@@ -182,16 +191,12 @@ export class ScheduleRunner {
         return
       }
       const input = [{ type: 'text', text: active.prompt, text_elements: [] }] satisfies TurnStartParams['input']
-      const codexAccess = {
-        sandboxPolicy: { type: 'readOnly', networkAccess: false },
-        approvalPolicy: 'on-request',
-        approvalsReviewer: 'user',
-      } satisfies Partial<TurnStartParams>
       active.sending = true
       const result = asRecord(await this.request(active, 'turn/start', {
         threadId, input,
-        ...(active.agent === 'codex' ? codexAccess : {}),
-        ...(active.agent === 'claude' ? { claudePermissionMode: 'plan' } : {}),
+        ...scheduleTurnAccess(active.agent, accessOf(active)),
+        ...(active.model ? { model: active.model } : {}),
+        ...(active.model && active.effort ? { effort: active.effort } : {}),
         ...(active.continueThreadId ? { qingcodeScheduledContinuation: true } : {}),
       }))
       if (this.active !== active) return
@@ -225,17 +230,26 @@ export class ScheduleRunner {
   }
 
   private async createThread(active: Active): Promise<string | undefined> {
+    const access = accessOf(active)
     const params: ThreadStartParams = {
       cwd: active.cwd, ephemeral: false,
-      ...(active.agent === 'codex' ? { sandbox: 'read-only', approvalPolicy: 'on-request', approvalsReviewer: 'user' } : {}),
+      ...(active.agent === 'codex'
+        ? {
+          sandbox: codexThreadSandbox(access),
+          approvalPolicy: access === 'fullAccess' ? 'never' : 'on-request',
+          approvalsReviewer: access === 'auto' ? 'auto_review' : 'user',
+        }
+        : {}),
     }
     const started = asRecord(await this.request(active, 'thread/start', params))
     if (this.active !== active) return
     const threadId = asRecord(started.thread).id
     if (typeof threadId !== 'string' || !threadId) throw new RequestError()
     active.threadId = threadId
-    if (active.agent === 'codex' && (asRecord(started.sandbox).type !== 'readOnly' ||
-      started.approvalPolicy !== 'on-request' || started.approvalsReviewer !== 'user')) {
+    // 目标机未应用所选档位时不发送提示词，避免按更宽松的权限运行。
+    if (active.agent === 'codex' && (asRecord(started.sandbox).type !== codexSandboxType(access) ||
+      started.approvalPolicy !== (access === 'fullAccess' ? 'never' : 'on-request') ||
+      started.approvalsReviewer !== (access === 'auto' ? 'auto_review' : 'user'))) {
       this.finish(active, 'failed', 'permissionsUnavailable')
       return
     }
@@ -324,6 +338,10 @@ export class ScheduleRunner {
     for (const receive of this.requests.values()) receive(new RequestError())
     if (!active.uncertain) active.update({ status, threadId: active.threadId, reason }, active.resetAt)
   }
+}
+
+function accessOf(active: Pick<ScheduledExecution, 'agent' | 'access'>): ScheduleAccessMode {
+  return active.access ?? defaultScheduleAccess(active.agent)
 }
 
 export function isScheduleClient(clientId: number): boolean { return clientId === CLIENT_ID }
