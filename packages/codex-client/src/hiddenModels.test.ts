@@ -23,10 +23,9 @@ describe('hiddenModels', () => {
     expect(mergeHiddenModels(undefined, { pi: ['a'] })).toEqual({ pi: ['a'] })
   })
 
-  it('过滤隐藏模型，但保留当前选中项', () => {
+  it('按设置过滤隐藏模型并保留其他模型的顺序', () => {
     const models = [{ model: 'default' }, { model: 'opus' }, { model: 'haiku' }]
     expect(withoutHiddenModels(models, ['default', 'haiku']).map((m) => m.model)).toEqual(['opus'])
-    expect(withoutHiddenModels(models, ['default', 'haiku'], 'haiku').map((m) => m.model)).toEqual(['opus', 'haiku'])
     expect(withoutHiddenModels(models, undefined)).toHaveLength(3)
   })
 

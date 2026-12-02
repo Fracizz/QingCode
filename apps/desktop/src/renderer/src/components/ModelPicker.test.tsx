@@ -3,14 +3,16 @@ import { act, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
-import { overridesFor, useModels } from '../store/models'
+import { useSettings } from '../features/settings/settingsStore'
+import { toModelOptions } from '../lib/models'
+import { overridesFor, threadPrefsKey, useModels } from '../store/models'
 import { ContextUsageDetails } from './ContextUsageDetails'
 import { ContextRing, ModelPicker, formatTokensPrecise } from './ModelPicker'
 
-const { session } = vi.hoisted(() => ({ session: { opened: true, rpc: { request: vi.fn() } } }))
+const { session } = vi.hoisted(() => ({ session: { opened: true, rpc: { request: vi.fn() }, state: { threads: {} } } }))
 vi.mock('../store/codex', () => ({
   useCodex: (selector: (state: { sessions: Record<string, typeof session> }) => unknown) =>
-    selector({ sessions: { 'pi:local': session, 'codex:local': session } }),
+    selector({ sessions: { 'pi:local': session, 'codex:local': session, 'claude:local': session } }),
 }))
 vi.mock('../lib/cn', () => ({ cn: (...classes: unknown[]) => classes.filter(Boolean).join(' ') }))
 vi.mock('./primitives', () => ({
@@ -104,6 +106,49 @@ it('pi 草稿自动显示模型，会话启动后立即重取模型', async () =
   } finally {
     await act(() => root.unmount())
     useModels.setState(original)
+    vi.unstubAllGlobals()
+  }
+})
+
+it('Claude 首次展开时过滤仍选中的隐藏模型，刷新后再次打开列表一致', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const originalModels = useModels.getState()
+  const originalSettings = useSettings.getState().settings
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const data = [
+    { model: 'opus', displayName: 'Opus 5.5', isDefault: true },
+    { model: 'sonnet', displayName: 'Sonnet 5.5' },
+    { model: 'haiku', displayName: 'Haiku 5.5' },
+    { model: 'claude-sonnet-5', displayName: 'Sonnet 5' },
+  ]
+  let finishRefresh!: (result: { data: typeof data }) => void
+  session.rpc.request.mockReturnValueOnce(new Promise((resolve) => { finishRefresh = resolve }))
+  const key = threadPrefsKey('local', 'claude', 'thread')
+  useModels.setState({ lists: { 'claude:local': {
+    models: toModelOptions(data, 'claude'), loading: false, error: null,
+  } }, threadPrefs: { [key]: { model: 'claude-sonnet-5', effort: 'medium', serviceTier: null } } })
+  useSettings.setState({ settings: {
+    ...originalSettings, general: { ...originalSettings.general, hiddenModels: { claude: ['claude-sonnet-5'] } },
+  } })
+  const render = (open: boolean) => root.render(<ModelPicker targetId="local" agent="claude" threadId="thread" open={open} />)
+  const options = () => [...host.querySelectorAll('[role="option"]')].map((row) => row.textContent)
+  try {
+    await act(() => render(true))
+    expect(host.querySelector('[aria-label="选择模型与推理强度"] .truncate')?.textContent).toBe('Sonnet 5')
+    expect(options()).toEqual(['Opus 5.5', 'Sonnet 5.5', 'Haiku 5.5'])
+    expect(overridesFor('local', 'claude', 'thread').model).toBe('claude-sonnet-5')
+
+    await act(() => render(false))
+    await act(() => finishRefresh({ data: data.slice(0, 3) }))
+    await act(() => render(true))
+    expect(options()).toEqual(['Opus 5.5', 'Sonnet 5.5', 'Haiku 5.5'])
+    expect(host.querySelector('[role="option"][aria-selected="true"]')?.textContent).toBe('Opus 5.5')
+  } finally {
+    finishRefresh({ data })
+    await act(() => root.unmount())
+    useModels.setState(originalModels)
+    useSettings.setState({ settings: originalSettings })
     vi.unstubAllGlobals()
   }
 })

@@ -9,5 +9,10 @@ export const PROJECT_AVATAR_SLOTS = [1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12] as cons
 export function projectAvatarSlot(name: string): number {
   let hash = 0
   for (const c of name.toLowerCase()) hash = (hash * 31 + c.codePointAt(0)!) | 0
-  return PROJECT_AVATAR_SLOTS[Math.abs(hash) % PROJECT_AVATAR_SLOTS.length]!
+
+  // 用 MurmurHash3 的最终混合步骤打散哈希的高低位，再映射到配色槽位。
+  hash = Math.imul(hash ^ (hash >>> 16), 0x85ebca6b)
+  hash = Math.imul(hash ^ (hash >>> 13), 0xc2b2ae35)
+  const mixed = (hash ^ (hash >>> 16)) >>> 0
+  return PROJECT_AVATAR_SLOTS[mixed % PROJECT_AVATAR_SLOTS.length]!
 }

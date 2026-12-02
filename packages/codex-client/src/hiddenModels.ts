@@ -56,14 +56,13 @@ export function mergeHiddenModels(base: HiddenModels | undefined, patch: HiddenM
   return sanitizeHiddenModels({ ...(base ?? {}), ...(patch ?? {}) })
 }
 
-/** 过滤隐藏模型；当前选中的即使在名单里也保留，避免选中项从列表消失。 */
+/** 用户隐藏的模型不进入候选列表，会话当前模型由调用方单独展示。 */
 export function withoutHiddenModels<T extends { model: string }>(
   models: readonly T[],
   hidden: readonly string[] | undefined,
-  selected?: string | null,
 ): T[] {
   if (!hidden || hidden.length === 0) return [...models]
-  return models.filter((item) => item.model === selected || !hidden.includes(item.model))
+  return models.filter((item) => !hidden.includes(item.model))
 }
 
 /** 切换某个模型的隐藏状态，返回新名单。 */
