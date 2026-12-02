@@ -46,6 +46,7 @@ public final class DesktopConnectionService extends Service {
   private final ScheduledExecutorService worker = Executors.newScheduledThreadPool(2);
   private ConnectivityManager connectivity;
   private ConnectivityManager.NetworkCallback networkCallback;
+  private boolean routeAvailable = true;
   private HttpsURLConnection socket;
   private ScheduledFuture<?> task;
   private int generation;
@@ -98,17 +99,25 @@ public final class DesktopConnectionService extends Service {
   @Override public void onCreate() {
     super.onCreate();
     showNotification();
+    connectivity = getSystemService(ConnectivityManager.class);
     synchronized (LOCK) {
       active = this;
+      routeAvailable = connectivity == null || connectivity.getActiveNetwork() != null;
       schedule(1);
     }
-    connectivity = getSystemService(ConnectivityManager.class);
     if (connectivity != null) {
       networkCallback = new ConnectivityManager.NetworkCallback() {
-        @Override public void onAvailable(Network network) { restart(); }
-        @Override public void onLost(Network network) { restart(); }
+        @Override public void onAvailable(Network network) { updateRoute(true); }
+        @Override public void onLost(Network network) { updateRoute(false); }
       };
       connectivity.registerDefaultNetworkCallback(networkCallback);
+    }
+  }
+
+  private void updateRoute(boolean available) {
+    synchronized (LOCK) {
+      routeAvailable = available;
+      restart();
     }
   }
 
@@ -122,7 +131,7 @@ public final class DesktopConnectionService extends Service {
 
   // WebView 仍有原生事件流时复用它。页面无法重拨时，服务用同一指纹固定连接独立恢复。
   private void schedule(int delaySeconds) {
-    if (active != this || !background || bridgeStream || endpoint == null || task != null || needsPairing) return;
+    if (active != this || !background || !routeAvailable || bridgeStream || endpoint == null || task != null || needsPairing) return;
     int expected = generation;
     Endpoint source = endpoint;
     task = worker.schedule(() -> maintain(source, expected), delaySeconds, TimeUnit.SECONDS);

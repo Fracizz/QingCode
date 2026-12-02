@@ -487,6 +487,7 @@ export class MockNativePort implements NativePort {
         return null
       }
       case 'mobile.history.open':
+      case 'mobile.operation.get':
       case 'mobile.queue.put':
       case 'mobile.queue.ack':
       case 'mobile.queue.take':

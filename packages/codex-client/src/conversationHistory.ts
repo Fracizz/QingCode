@@ -160,6 +160,7 @@ export function loadRecentThreadHistory(
   thread: Thread,
   earlier: ThreadHistoryCursor | null,
   before: ThreadView | undefined,
+  { preserveEarlier = false }: { preserveEarlier?: boolean } = {},
 ): ConversationState {
   const loaded = loadThread(s, thread)
   const live = ownThread(s, thread.id)
@@ -200,6 +201,18 @@ export function loadRecentThreadHistory(
   }
   if (next.promptSuggestion && (next.status !== 'idle' || next.items.some((item) => item.kind === 'user' && item.pending && !item.sendError))) {
     delete next.promptSuggestion
+  }
+  if (preserveEarlier && earlier && live && before && recent.items.length) {
+    // 近期快照覆盖最新页。只有最早条目与旧页相接时，才保留已读的连续前缀。
+    const first = before.items.findIndex((item) => item.id === recent.items[0]!.id)
+    if (first > 0) {
+      const included = new Set(next.items.map(({ id }) => id))
+      const older = before.items.slice(0, first).filter(({ id }) => !included.has(id))
+      if (older.length) {
+        next.items = [...older, ...next.items]
+        if (before.historyCursor) next.historyCursor = before.historyCursor
+      }
+    }
   }
   return { threads: { ...loaded.threads, [thread.id]: next } }
 }

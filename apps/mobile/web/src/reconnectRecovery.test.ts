@@ -48,9 +48,12 @@ it('打开对话时电脑连接迟迟未恢复会提示，事件流恢复后自�
     await vi.advanceTimersByTimeAsync(15_500)
     await expect(opening).resolves.toBe(false)
     expect(state()).toMatchObject({ page: 'workspace', error: '电脑连接尚未恢复，连上后会自动打开这条对话' })
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(openEvents).not.toHaveBeenCalled()
 
     openEvents.mockImplementation(actualOpen)
-    await vi.advanceTimersByTimeAsync(40_000)
+    window.__qnNetworkAvailable?.()
+    await vi.advanceTimersByTimeAsync(500)
     expect(state()).toMatchObject({ eventsConnected: true, page: 'chat', selectedThreadId: 't-demo', error: null })
   } finally {
     await teardown()

@@ -143,7 +143,7 @@ final class PinnedHttps {
 
   static HttpsURLConnection openEvents(URL target, String fingerprint, String token, String eventClient)
     throws Exception {
-    HttpsURLConnection connection = open(target, new PinnedTrustManager(fingerprint), token, "GET", true, eventClient);
+    HttpsURLConnection connection = prepareEvents(target, fingerprint, token, eventClient);
     boolean ok = false;
     try {
       ensureSuccess(connection);
@@ -152,6 +152,11 @@ final class PinnedHttps {
     } finally {
       if (!ok) connection.disconnect();
     }
+  }
+
+  static HttpsURLConnection prepareEvents(URL target, String fingerprint, String token, String eventClient)
+    throws Exception {
+    return open(target, new PinnedTrustManager(fingerprint), token, "GET", true, eventClient);
   }
 
   static boolean isFingerprintFailure(Throwable error) {
@@ -230,7 +235,7 @@ final class PinnedHttps {
     return true;
   }
 
-  private static void ensureSuccess(HttpsURLConnection connection) throws Exception {
+  static void ensureSuccess(HttpsURLConnection connection) throws Exception {
     int status = connection.getResponseCode();
     if (status < 200 || status >= 300) {
       String text = readLimited(connection.getErrorStream());

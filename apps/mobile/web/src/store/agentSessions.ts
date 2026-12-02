@@ -44,7 +44,7 @@ export const connectSavedTarget = (conn: Connection, targetId: string): Promise<
 
 export type AgentSessionActions = {
   ensureOpen: (targetId: string, agent?: AgentKind, options?: { waitFor?: 'agent' | 'replay' }) => Promise<boolean>
-  attachOpened: (targetId?: string, targetsReady?: Promise<void>) => Promise<void>
+  attachOpened: (targetId?: string, targetsReady?: Promise<void>, agent?: AgentKind) => Promise<void>
 }
 
 type RecoveryOptions = { targetsReady?: Promise<void>; attempt?: number; reconnectTarget?: boolean }
@@ -108,14 +108,14 @@ export function createAgentSessions({
   }
 
   const reloadConversation = async (session: AgentSession, threadId: string, isCurrent = () => true,
-    onError?: (err: unknown) => void): Promise<boolean> => {
+    { onError, preserveEarlier }: { onError?: (err: unknown) => void; preserveEarlier?: boolean } = {}): Promise<boolean> => {
     try {
       const before = get().sessions[session.key]?.state.threads[threadId]
       const result = await openThreadHistory(session.rpc, threadId, 'read', isCurrent)
       if (!isCurrent() || get().sessions[session.key]?.transport !== session.transport) return false
       if (result?.thread?.id !== threadId) throw new Error(t('电脑返回的对话与所选对话不一致，请重试'))
       patchSession(session.key, (value) => ({
-        ...value, state: loadRecentThreadHistory(value.state, result.thread, result.earlier, before),
+        ...value, state: loadRecentThreadHistory(value.state, result.thread, result.earlier, before, { preserveEarlier }),
       }), session)
       if (get().eventsConnected && get().sessions[session.key]?.opened) {
         session.loadedThreads.add(threadId)
@@ -245,7 +245,7 @@ export function createAgentSessions({
   const reloadActiveConversation = async (session: AgentSession): Promise<void> => {
     const { selectedTargetId, selectedThreadId, selectedAgent } = get()
     if (selectedThreadId && selectedTargetId === session.targetId && selectedAgent === session.agent) {
-      await reloadConversation(session, selectedThreadId)
+      await reloadConversation(session, selectedThreadId, undefined, { preserveEarlier: true })
     }
   }
 
@@ -371,13 +371,25 @@ export function createAgentSessions({
       return task
     },
 
-    attachOpened: async (targetId, targetsReady) => {
+    attachOpened: async (targetId, targetsReady, agent) => {
       const conn = activeConnection(get())
       if (!conn) return
-      await Promise.all(Object.values(get().sessions).filter((session) =>
+      const sessions = Object.values(get().sessions).filter((session) =>
         (targetId === undefined || session.targetId === targetId) &&
+        (agent === undefined || session.agent === agent) &&
         (session.opened || (!session.opening && showsConversation(session))),
-      ).map((session) => recoverAttached(conn, session, { targetsReady })))
+      )
+      const selected = sessions.find(showsConversation)
+      const restoreSelected = selected && recoverAttached(conn, selected, { targetsReady })
+      const background = sessions.filter((session) => session !== selected)
+      // 当前对话先登记，其他通道分批回放，避免把页面的共享事件流占满。
+      const restoreBackground = async () => {
+        for (let start = 0; start < background.length; start += 2) {
+          if (activeConnection(get()) !== conn || !get().eventsConnected) return
+          await Promise.all(background.slice(start, start + 2).map((session) => recoverAttached(conn, session, { targetsReady })))
+        }
+      }
+      await Promise.all([restoreSelected, Promise.resolve().then(restoreBackground)])
     },
   }
 
@@ -516,11 +528,14 @@ export function createAgentSessions({
         const key = address && sendKey(address)
         if (key) session.queueHistoryPending.add(threadId)
         let retryable = false
-        const loaded = await reloadConversation(session, threadId, isCurrent, (err) => {
-          retryable = isRetryableSessionRecovery(err)
-          if (!retryable && !key && showsConversation(session) && get().selectedThreadId === threadId) {
-            set({ notice: friendlyError(err, t('暂时无法补齐对话历史，可再次打开对话')) })
-          }
+        const loaded = await reloadConversation(session, threadId, isCurrent, {
+          preserveEarlier: threadId === selected && !restarted,
+          onError(err) {
+            retryable = isRetryableSessionRecovery(err)
+            if (!retryable && !key && showsConversation(session) && get().selectedThreadId === threadId) {
+              set({ notice: friendlyError(err, t('暂时无法补齐对话历史，可再次打开对话')) })
+            }
+          },
         })
         if (!isCurrent()) return
         const retryActive = !loaded && retryable && threadId === selected && showsConversation(session) && get().selectedThreadId === threadId

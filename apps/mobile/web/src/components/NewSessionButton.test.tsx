@@ -8,7 +8,7 @@ import { useApp, type AppState } from '../store'
 import { closeTopSheet } from '../workspace'
 import { NewSessionButton } from './NewSessionButton'
 
-function setupPicker(newThread = vi.fn<AppState['newThread']>(), onCreated?: () => void, desktopAuth?: object) {
+function setupPicker(openLocalDraft = vi.fn<AppState['openLocalDraft']>(), onCreated?: () => void, desktopAuth?: object) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const prototype = HTMLDialogElement.prototype
   const methods = {
@@ -40,10 +40,10 @@ function setupPicker(newThread = vi.fn<AppState['newThread']>(), onCreated?: () 
   const project = { id: 'demo', name: 'Demo', path: '/demo', targetId: 'local', lastOpenedAt: 0 }
   return {
     rpc,
-    newThread,
+    openLocalDraft,
     render: () => act(() => {
       useApp.setState({ connections: [conn], activeId: conn.id, eventsConnected: true,
-        targetStates: { local: { id: 'local', state: 'ready' } }, agentSettings: settings, agentAuth: {}, models: {}, newThread,
+        targetStates: { local: { id: 'local', state: 'ready' } }, agentSettings: settings, agentAuth: {}, models: {}, openLocalDraft,
       })
       root.render(<NewSessionButton project={project} onCreated={onCreated} />)
     }),
@@ -153,7 +153,7 @@ it('检测出错保留上次结果，提示手动重试', async () => {
 })
 
 it('已登录的 Agent 新建遇到连接错误时只显示连接原因', async () => {
-  const newThread = vi.fn<AppState['newThread']>().mockImplementation(async () => {
+  const newThread = vi.fn<AppState['openLocalDraft']>().mockImplementation(async () => {
     useApp.setState({ error: '新建对话超时，请检查电脑连接后重试' })
     return false
   })
@@ -177,7 +177,7 @@ it('已登录的 Agent 新建遇到连接错误时只显示连接原因', async 
 
 it('等待新建时可以关闭弹层并重试，迟到的成功结果不会关闭新弹层', async () => {
   const replies: Array<(created: boolean) => void> = []
-  const newThread = vi.fn<AppState['newThread']>().mockImplementation(() => new Promise((resolve) => replies.push(resolve)))
+  const newThread = vi.fn<AppState['openLocalDraft']>().mockImplementation(() => new Promise((resolve) => replies.push(resolve)))
   const onCreated = vi.fn()
   const { render, open, cleanup, rpc } = setupPicker(newThread, onCreated, { codex: { status: 'loggedIn' }, claude: { status: 'apiKey' } })
   const dialog = () => document.querySelector('dialog')

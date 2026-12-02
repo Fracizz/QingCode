@@ -11,6 +11,7 @@ import { MobileWebPush } from './gatewayPush'
 import { MobileRpc, type RouterGateway } from './gatewayRpc'
 import { readWebCookie, serveMobileWeb, webCookie, webHostMatches } from './gatewayWeb'
 import { formatAddress, normalizeFingerprint } from './link'
+import { MobileOperationReceipts } from './operationReceipts'
 import type { DeviceStore, MobileDevice, PairFailureState } from './pairing'
 import { constantTimeEqual, normalizePairFailure, PAIR_FAILURE_WINDOW_MS, PAIR_LOCK_MS, recordPairFailure } from './pairing'
 import { MobileTerminals } from './terminals'
@@ -30,6 +31,7 @@ export type MobileGatewayOptions = {
   maxBodyBytes?: number
   webRoot?: string
   webPushDirectory?: string
+  operationDirectory?: string
 }
 
 export class MobileGateway {
@@ -59,7 +61,8 @@ export class MobileGateway {
     this.events = new MobileEventStreams(options.devices, this.now, options.heartbeatMs ?? EVENT_HEARTBEAT_MS,
       (deviceId) => this.terminals.disconnectDevice(deviceId))
     this.rpc = new MobileRpc({ router: options.router, devices: options.devices, events: this.events,
-      terminals: this.terminals, maxBodyBytes: this.maxBodyBytes })
+      terminals: this.terminals, maxBodyBytes: this.maxBodyBytes,
+      ...(options.operationDirectory ? { operations: new MobileOperationReceipts(options.operationDirectory, this.now) } : {}) })
     this.downloads = new MobileWebDownloads(options.router, (id) => options.devices.isPaired(id), this.now)
     this.webPush = new MobileWebPush({
       ...(options.webPushDirectory ? { directory: options.webPushDirectory } : {}),

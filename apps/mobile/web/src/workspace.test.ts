@@ -4,7 +4,7 @@ import { createGateway, setGateway } from './client'
 import { MOCK_FP } from './mock'
 import { useApp } from './store'
 import type { Connection, Project, Target } from './types'
-import { applyGroupOrder, changeThreadPreference, closeTopSheet, displayPath, filterProjects, groupWorkspaceThreads, isWorkspaceTabDoubleTap, moveWorkspaceProject, orderWorkspaceProjects, placeWorkspaceGroup, orderWorkspaceThreads, placeWorkspaceThread, recentThreadStatus, registerBackHandler, startWorkspaceObserver, stickyGroupOrder, workspaceGroupKey, pinnedFirst, toggleProjectCollapse, toggleProjectPin, workspaceProjectKey, threadPreviewLine, useWorkspace, visibleWorkspaceThreads, type WorkspaceThread } from './workspace'
+import { applyGroupOrder, changeThreadPreference, closeTopSheet, displayPath, filterProjects, groupWorkspaceThreads, isWorkspaceTabDoubleTap, moveWorkspaceProject, orderWorkspaceProjects, placeWorkspaceGroup, orderWorkspaceThreads, placeWorkspaceThread, readCachedWorkspaceProject, recentThreadStatus, registerBackHandler, startWorkspaceObserver, stickyGroupOrder, workspaceGroupKey, pinnedFirst, toggleProjectCollapse, toggleProjectPin, workspaceProjectKey, threadPreviewLine, useWorkspace, visibleWorkspaceThreads, type WorkspaceThread } from './workspace'
 
 const laptop: Project = { id: 'laptop', targetId: 'local', name: 'sandbox', path: 'C:\\sandbox', lastOpenedAt: 1 }
 const remote: Project = { id: 'remote', targetId: 'ssh', name: 'sandbox', path: '/srv/sandbox', lastOpenedAt: 0 }
@@ -156,13 +156,18 @@ describe('移动工作台', () => {
       await vi.advanceTimersByTimeAsync(25)
       const payload = write.mock.calls.find(([key]) => key === 'workspace.sessions')?.[1]
       expect(JSON.parse(payload ?? '{}')).toEqual({
-        'desktop-a': { projects: [project], threads: [savedRow] },
+        'desktop-a': { fingerprint: MOCK_FP, projects: [project], threads: [savedRow] },
         'desktop-b': { projects: [remote], threads: [thread(remote)] },
       })
       stop()
 
       useWorkspace.setState({ threads: {}, projects: {} })
       vi.spyOn(gateway, 'rpc').mockRejectedValue(new Error('电脑离线'))
+      const matching = readCachedWorkspaceProject(conn, project.targetId, project.id)
+      const mismatched = readCachedWorkspaceProject({ ...conn, fp: 'another-certificate' }, project.targetId, project.id)
+      await vi.advanceTimersByTimeAsync(25)
+      await expect(matching).resolves.toEqual(project)
+      await expect(mismatched).resolves.toBeUndefined()
       stop = startWorkspaceObserver()
       await useWorkspace.getState().loadProjects(conn.id)
       await vi.advanceTimersByTimeAsync(10)

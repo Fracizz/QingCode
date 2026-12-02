@@ -1,7 +1,7 @@
 import { agentAuthStatusLabel, piModelProvider, sessionAccessOptions, t, translateMessage, type AgentPreset } from '@qn/codex-client'
 import { ChevronRight, Plus, type LucideIcon } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { agentLabel, sessionKey } from '../agents'
+import { AGENTS, agentLabel, sessionKey } from '../agents'
 import { defaultAgentFor, targetAgents, useApp } from '../store'
 import type { AgentKind, Project } from '../types'
 import { workspaceProject } from '../workspace'
@@ -27,11 +27,11 @@ export function NewSessionButton({ project, projects, iconOnly, icon: Icon = Plu
 
   return (
     <>
-      <Button variant={primary ? 'primary' : 'ghost'} className={className} disabled={!activeId || !connected || (!project && !projects?.length)}
+      <Button variant={primary ? 'primary' : 'ghost'} className={className} disabled={!activeId || (!project && !projects?.length)}
         aria-label={label} title={label} aria-haspopup="dialog" onClick={() => {
           setChosen(projects?.length === 1 ? projects[0] : undefined)
           setOpenFor(activeId)
-          void useApp.getState().loadAgentSettings('reuse')
+          if (connected) void useApp.getState().loadAgentSettings('reuse')
         }}>
         <Icon size={iconOnly ? 19 : 17} strokeWidth={1.75} aria-hidden />{!iconOnly && t('新建对话')}
       </Button>
@@ -96,7 +96,7 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
   const [error, setError] = useState<string>()
   const creation = useRef<AbortController | null>(null)
   useLayoutEffect(() => () => creation.current?.abort(), [])
-  const agents = targetAgents({ agentSettings: settings }, targetId)
+  const agents = !connected && !settings ? AGENTS : targetAgents({ agentSettings: settings }, targetId)
   const preferred = defaultAgentFor({ agentSettings: settings, sessions }, targetId)
   const connecting = targetState === 'connecting' || targetState === 'deploying'
   const needsTarget = targetState === 'idle' || targetState === 'error'
@@ -122,7 +122,7 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
     setError(undefined)
     try {
       const workspace = workspaceProject(project, app.activeId)
-      const created = await app.newThread(agent, workspace, preset, controller.signal)
+      const created = await app.openLocalDraft(agent, workspace, preset, controller.signal)
       if (controller.signal.aborted) return
       if (created) onCreated()
       else setError(useApp.getState().error ?? t('无法新建对话，请重试。'))
@@ -152,7 +152,7 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
         <p className="min-w-0 break-words text-sm text-qn-muted">{[target?.name, project.name].filter(Boolean).join(' · ')}</p>
         {onBack && <Button variant="ghost" className="shrink-0" onClick={() => { creation.current?.abort(); onBack() }}>{t('更换项目')}</Button>}
       </div>
-      {!connected && connectionWarning && <Note message={connectionWarning} tone="warn" />}
+      {!connected && <Note message={connectionWarning ?? t('新对话将在本机保存')} tone="warn" />}
       {connected && connecting && <Loading text={t('正在连接项目目标…')} />}
       {targetError && needsTarget && <Note message={targetError} tone="error" />}
       {error && <Note message={error} tone="error" />}
@@ -168,12 +168,12 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
           const reading = auth?.readings[agent]
           return (
             <button key={agent} type="button" className="qn-row qn-list-row w-full text-left"
-              disabled={!connected || connecting || needsTarget || creating} onClick={() => void create(agent)}>
+              disabled={creating} onClick={() => void create(agent)}>
               <span className="qn-row-copy">
                 <span className="qn-list-primary">{agentLabel(agent)} {agent === preferred && <span className="text-xs text-qn-muted">{t('默认')}</span>}</span>
                 {reason && <span className="qn-subtitle block">{translateMessage(reason)}</span>}
-                {canReadAuth && reading && reading.provider === provider && (
-                  <span className="qn-subtitle block">{provider ? `${provider} · ` : ''}{auth?.failed.includes(agent) && reading.status !== 'unknown'
+                {reading && reading.provider === provider && (
+                  <span className="qn-subtitle block">{provider ? `${provider} · ` : ''}{(!canReadAuth || auth?.failed.includes(agent)) && reading.status !== 'unknown'
                     ? t('上次检测：{status}', { status: agentAuthStatusLabel(reading.status) }) : agentAuthStatusLabel(reading.status)}</span>
                 )}
                 {agent === 'pi' && !reason && <span className="qn-subtitle block">{t('工具直接执行')}</span>}
@@ -198,9 +198,9 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
         <div className="qn-list-group">
           {presets.map((preset) => {
             const locked = preset.accessMode !== 'default' && project.trusted !== true
-            const unavailable = !agents.includes(preset.agent) || !!sessions[sessionKey(targetId, preset.agent)]?.openError
+            const unavailable = !agents.includes(preset.agent)
             return <button key={preset.id} type="button" className="qn-row qn-list-row w-full text-left"
-              disabled={locked || unavailable || !connected || connecting || needsTarget || creating} onClick={() => {
+              disabled={locked || unavailable || creating} onClick={() => {
                 if (sessionAccessOptions(preset.agent).find((option) => option.mode === preset.accessMode)?.warning) setPendingPreset(preset)
                 else void create(preset.agent, preset)
               }}>

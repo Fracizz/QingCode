@@ -270,6 +270,7 @@ export function parseConnections(raw: string | null): Connection[] {
       token,
       desktopName: text(entry.desktopName),
       createdAt: number(entry.createdAt, 0),
+      ...(text(entry.pairingId) ? { pairingId: text(entry.pairingId) } : {}),
     })
   }
   return connections

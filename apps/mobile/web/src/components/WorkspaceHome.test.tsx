@@ -12,6 +12,63 @@ import type { Connection } from '../types'
 import { useWorkspace, type WorkspaceThread } from '../workspace'
 import { WorkspaceHome } from './WorkspaceHome'
 
+function mockDialogMethods() {
+  const dialog = HTMLDialogElement.prototype
+  const methods = {
+    showModal(this: HTMLDialogElement) { this.open = true },
+    close(this: HTMLDialogElement) { this.open = false },
+  }
+  const originals = Object.entries(methods).map(([name, value]) => {
+    const descriptor = Object.getOwnPropertyDescriptor(dialog, name)
+    Object.defineProperty(dialog, name, { value, configurable: true })
+    return { name, descriptor }
+  })
+  return () => {
+    for (const { name, descriptor } of originals) {
+      if (descriptor) Object.defineProperty(dialog, name, descriptor)
+      else Reflect.deleteProperty(dialog, name)
+    }
+  }
+}
+
+it('离线冷开时可从缓存项目打开新建对话入口', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const restoreDialog = mockDialogMethods()
+  const app = useApp.getState()
+  const workspace = useWorkspace.getState()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const desktopId = 'offline-project'
+  const conn: Connection = { id: desktopId, host: '127.0.0.1', port: 38500, fp: 'test', token: '', name: '电脑', desktopName: '电脑', createdAt: 0 }
+  const project = { id: 'demo', targetId: 'ssh-offline', name: '示例项目', path: '/demo', lastOpenedAt: 0 }
+  const thread: WorkspaceThread = { id: 'history', title: '缓存对话', preview: '', cwd: project.path,
+    updatedAt: 1, agent: 'codex', targetId: project.targetId, projectId: project.id }
+  const newChat = () => host.querySelector<HTMLButtonElement>('[aria-label="在 示例项目 新建对话"]')
+
+  try {
+    await act(() => {
+      useApp.setState({ connections: [conn], activeId: desktopId, eventsConnected: false, targets: [], cachedQuotaTargets: [], needsRepair: {} })
+      useWorkspace.setState({ tab: 'sessions', threads: { [desktopId]: [thread] },
+        projects: { [desktopId]: { items: [project], error: false, loading: false, loaded: false } } })
+      root.render(<WorkspaceHome />)
+    })
+    expect(host.textContent).toContain('缓存对话')
+    expect(newChat()?.disabled).toBe(false)
+    await act(() => useWorkspace.setState({ tab: 'projects' }))
+    expect(host.textContent).toContain('示例项目')
+    expect(newChat()?.disabled).toBe(false)
+    await act(() => newChat()?.click())
+    expect(host.textContent).toContain('新对话将在本机保存')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useApp.setState(app)
+    useWorkspace.setState(workspace)
+    restoreDialog()
+    vi.unstubAllGlobals()
+  }
+})
+
 it('项目对话数控制整组折叠，显示更多只调整预览条数，搜索显示匹配会话', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const app = useApp.getState()
@@ -252,16 +309,7 @@ it('连接状态跨标签页更新，持续失联只显示一条提示', async (
 
 it('从纵向主机列表切换项目筛选并恢复全部项目', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  const dialog = HTMLDialogElement.prototype
-  const methods = {
-    showModal(this: HTMLDialogElement) { this.open = true },
-    close(this: HTMLDialogElement) { this.open = false },
-  }
-  const originals = Object.entries(methods).map(([name, value]) => {
-    const descriptor = Object.getOwnPropertyDescriptor(dialog, name)
-    Object.defineProperty(dialog, name, { value, configurable: true })
-    return { name, descriptor }
-  })
+  const restoreDialog = mockDialogMethods()
   const app = useApp.getState()
   const workspace = useWorkspace.getState()
   const host = document.createElement('div')
@@ -318,10 +366,7 @@ it('从纵向主机列表切换项目筛选并恢复全部项目', async () => {
     await act(() => root.unmount())
     useApp.setState(app)
     useWorkspace.setState(workspace)
-    for (const { name, descriptor } of originals) {
-      if (descriptor) Object.defineProperty(dialog, name, descriptor)
-      else Reflect.deleteProperty(dialog, name)
-    }
+    restoreDialog()
     vi.unstubAllGlobals()
   }
 })

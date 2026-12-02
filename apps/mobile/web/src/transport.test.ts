@@ -228,7 +228,7 @@ type StreamCb = (msg: { stream: string; event: GatewayEvent } | { stream: string
 function fakeStreamGateway() {
   const listeners = new Set<StreamCb>()
   const gateway = {
-    openEvents: vi.fn(async (_conn: Connection) => 's1'),
+    openEvents: vi.fn(async (_conn: Connection, _signal?: AbortSignal) => 's1'),
     closeEvents: vi.fn(async (_stream: string) => undefined),
     onStream: vi.fn((cb: StreamCb) => {
       listeners.add(cb)
@@ -294,7 +294,7 @@ describe('EventStreamController', () => {
 
     controller.start()
     await flush()
-    expect(gateway.openEvents).toHaveBeenCalledWith(CONN)
+    expect(gateway.openEvents).toHaveBeenCalledWith(CONN, expect.any(AbortSignal))
     expect(handlers.onOpen).toHaveBeenCalledWith(false)
 
     emit({ stream: 's1', event: { name: 'target.state', payload: { id: 'local', state: 'ready' } } })
@@ -396,7 +396,7 @@ describe('EventStreamController', () => {
     expect(schedule).not.toHaveBeenCalled()
   })
 
-  it('换网时不并发打开事件流，旧网络的拨号失败后立刻重试', async () => {
+  it('换网立即替换旧拨号，忽略迟到错误并合并重复唤醒', async () => {
     vi.useFakeTimers()
     const { gateway } = fakeStreamGateway()
     let fail: (error: Error) => void = () => undefined
@@ -405,13 +405,15 @@ describe('EventStreamController', () => {
     const controller = new EventStreamController(gateway, () => CONN, handlers)
     try {
       controller.start()
-      controller.wake(true)
-      controller.wake(true)
-      expect(gateway.openEvents).toHaveBeenCalledTimes(1)
+      const oldSignal = gateway.openEvents.mock.calls[0]?.[1]
+      controller.networkAvailable(true)
+      controller.networkAvailable()
+      expect(oldSignal?.aborted).toBe(true)
+      expect(gateway.openEvents).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(handlers.onOpen).toHaveBeenCalledExactlyOnceWith(true)
       fail(Object.assign(new Error('旧网络拨号失败'), { code: 'fingerprint' }))
       await vi.advanceTimersByTimeAsync(0)
-      expect(gateway.openEvents).toHaveBeenCalledTimes(2)
-      expect(handlers.onOpen).toHaveBeenCalledExactlyOnceWith(true)
       expect(handlers.onRepair).not.toHaveBeenCalled()
     } finally {
       controller.stop()
@@ -430,10 +432,39 @@ describe('EventStreamController', () => {
       controller.setForeground(false)
       controller.start()
       controller.setForeground(true, true)
-      expect(gateway.openEvents).toHaveBeenCalledTimes(1)
+      expect(gateway.openEvents).toHaveBeenCalledTimes(2)
       connected('background-stream')
       await vi.advanceTimersByTimeAsync(0)
       expect(gateway.closeEvents).toHaveBeenCalledWith('background-stream')
+      expect(gateway.openEvents).toHaveBeenCalledTimes(2)
+      expect(handlers.onOpen).toHaveBeenCalledExactlyOnceWith(true)
+    } finally {
+      controller.stop()
+      vi.useRealTimers()
+    }
+  })
+
+  it('系统无路由时取消当前拨号，锁屏返回与经过定时器均不重新拨号', async () => {
+    vi.useFakeTimers()
+    const { gateway } = fakeStreamGateway()
+    let connected!: (stream: string) => void
+    gateway.openEvents.mockImplementationOnce(() => new Promise((resolve) => { connected = resolve }))
+    const handlers = { onEvent: vi.fn(), onOpen: vi.fn(), onClose: vi.fn() }
+    const controller = new EventStreamController(gateway, () => CONN, handlers)
+    try {
+      controller.start()
+      controller.networkLost()
+      controller.setForeground(false)
+      controller.setForeground(true)
+      controller.wake()
+      connected('offline-stream')
+      await vi.advanceTimersByTimeAsync(5 * 60_000)
+      expect(gateway.openEvents).toHaveBeenCalledTimes(1)
+      expect(gateway.closeEvents).toHaveBeenCalledExactlyOnceWith('offline-stream')
+      expect(handlers.onOpen).not.toHaveBeenCalled()
+
+      controller.networkAvailable()
+      await vi.advanceTimersByTimeAsync(0)
       expect(gateway.openEvents).toHaveBeenCalledTimes(2)
       expect(handlers.onOpen).toHaveBeenCalledExactlyOnceWith(true)
     } finally {
