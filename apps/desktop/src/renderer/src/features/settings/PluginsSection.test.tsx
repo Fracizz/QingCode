@@ -53,7 +53,7 @@ it('分别展示实际搜索引擎、托管版与缓存包，确认替换后刷�
 
 it('导入 ccusage 后可以取消批量分发并单独安装，安装后只刷新工具状态', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  vi.stubGlobal('qn', { openFile: vi.fn().mockResolvedValue('/offline/ccusage.qnplugin') })
+  vi.stubGlobal('qn', { openFile: vi.fn().mockResolvedValue('/offline/ccusage.qnplugin'), requestPort: vi.fn() })
   const previousTargets = useTargets.getState()
   useTargets.setState({ targets: [LOCAL_TARGET], selectedId: 'local', states: { local: { id: 'local', state: 'ready' } } })
   const info: RgPluginInfo = { platform: 'linux-x64', version: '20.1.2', sha256: 'a'.repeat(64) }
@@ -91,7 +91,7 @@ it('导入 ccusage 后可以取消批量分发并单独安装，安装后只刷�
 
 it('批量分发在确认后逐台安装所选目标，继续处理单台失败并可从缓存重新分发', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  vi.stubGlobal('qn', { openFile: vi.fn().mockResolvedValue('/offline/rg.qnplugin') })
+  vi.stubGlobal('qn', { openFile: vi.fn().mockResolvedValue('/offline/rg.qnplugin'), requestPort: vi.fn() })
   const previousTargets = useTargets.getState()
   const ssh = (id: string, name: string): SshTarget => ({
     id, name, kind: 'ssh', host: `${id}.example`, port: 22, username: 'user', auth: { kind: 'agent' },

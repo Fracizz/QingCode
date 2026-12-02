@@ -1,5 +1,8 @@
 import type { AgentKind } from '../shared/backendApi'
-import type { DirectTarget, SshTarget, TargetState } from '../shared/backendApi'
+import type { BackendParams, DirectTarget, SshTarget, TargetState } from '../shared/backendApi'
+
+export type SshPreviewEndpoint = Pick<BackendParams<'browserPreview.forward'>, 'host' | 'port'>
+export type OpenSshPreview = (endpoint: SshPreviewEndpoint, signal: AbortSignal, onDisconnect: () => void) => Promise<number>
 
 // 后端与具体传输（本机命名管道 / SSH exec 通道）之间只依赖这组形状，便于单测替换。
 
@@ -20,6 +23,7 @@ export interface TargetLink {
   notice?: string
   /** 初次部署因旧 daemon 忙而推迟，复用已校验的包再试一次。 */
   retryUpgrade?(signal: AbortSignal): Promise<boolean>
+  openBrowserPreview?: OpenSshPreview
   /** timeoutMs 缺省用连接默认值；安装等长任务显式放宽。 */
   request(method: string, params?: unknown, timeoutMs?: number): Promise<unknown>
   codexSend(msg: unknown, agent?: AgentKind): void

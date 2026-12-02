@@ -5,6 +5,7 @@ import {
   CopyPlus,
   Eraser,
   FileJson,
+  Globe,
   Pencil,
   Play,
   Plus,
@@ -25,6 +26,7 @@ import { cn } from '../../lib/cn'
 import { WebLink } from '../files/LinkMenu'
 import { openFile } from '../workspace/openers'
 import { useProjects } from '../../store/projects'
+import { openBrowserPreview } from '../../store/browserPreview'
 import { isPathUntrusted, useCwdUntrusted } from '../../store/projectTrust'
 import { styleToCss } from './ansi'
 import { outputText, type OutputSegment } from './outputModel'
@@ -570,6 +572,9 @@ function RunOutputArea({
   const hide = useRunStore((s) => s.hide)
   const clear = useRunStore((s) => s.clear)
   const output = useRunStore((s) => (active ? s.outputs[active.runId] : undefined))
+  const previewUrl = useMemo(() => window.qn?.browserPreview && output
+    ? findRunPreviewUrl(output.lines, output.current)
+    : undefined, [output])
   const [autoScroll, setAutoScroll] = useState(true)
   const [copied, setCopied] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -641,6 +646,12 @@ function RunOutputArea({
           })}
         </div>
         <div className="flex shrink-0 items-center">
+          {previewUrl && (
+            <IconButton label={t('在网页预览中打开 {url}', { url: previewUrl })} size="sm"
+              onClick={() => openBrowserPreview(targetId, active.cwd, previewUrl)}>
+              <Globe size={13} />
+            </IconButton>
+          )}
           <IconButton
             label={autoScroll ? t('自动滚动：开（点击暂停）') : t('自动滚动：已暂停（点击恢复）')}
             size="sm"
@@ -682,12 +693,12 @@ function RunOutputArea({
         <div className="whitespace-pre-wrap break-all text-qn-prose">
           {output?.lines.map((line) => (
             <div key={line.id}>
-              <Segments segments={line.segments} />
+              <Segments segments={line.segments} targetId={targetId} cwd={active.cwd} />
             </div>
           ))}
           {output && output.current.length > 0 && (
             <div>
-              <Segments segments={output.current} />
+              <Segments segments={output.current} targetId={targetId} cwd={active.cwd} />
             </div>
           )}
         </div>
@@ -707,7 +718,22 @@ function outputUrl(candidate: string): string {
   })
 }
 
-const Segments = memo(function Segments({ segments }: { segments: OutputSegment[] }) {
+function findRunPreviewUrl(lines: readonly { segments: OutputSegment[] }[], current: OutputSegment[]): string | undefined {
+  for (let index = 0; index <= lines.length; index++) {
+    const segments = lines[index]?.segments ?? current
+    const text = segments.map((segment) => segment.text).join('')
+    for (const match of text.matchAll(outputUrlPattern)) {
+      const href = outputUrl(match[0])
+      if (!isWebLink(href)) continue
+      const url = new URL(href)
+      if (url.username || url.password) continue
+      if (url.hostname === '0.0.0.0' || url.hostname === '[::]') url.hostname = 'localhost'
+      if (url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '[::1]') return url.href
+    }
+  }
+}
+
+const Segments = memo(function Segments({ segments, targetId, cwd }: { segments: OutputSegment[]; targetId: string; cwd: string }) {
   if (segments.length === 0) return <>{' '}</>
 
   // ANSI 切色可能发生在网址中间。按整行找链接，再按同一偏移取带样式的文字。
@@ -745,7 +771,7 @@ const Segments = memo(function Segments({ segments }: { segments: OutputSegment[
     if (!isWebLink(href)) continue
     parts.push(takeUntil(match.index))
     parts.push(
-      <WebLink key={match.index} href={href} className="text-qn-accent underline underline-offset-2">
+      <WebLink key={match.index} href={href} previewContext={{ targetId, cwd }} className="text-qn-accent underline underline-offset-2">
         {takeUntil(match.index + href.length)}
       </WebLink>,
     )

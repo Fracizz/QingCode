@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { t } from '@qn/codex-client'
 import { LOCAL_TARGET, type DirectTarget, type Project, type SshTarget } from '../../shared/backendApi'
 import { ChatPanel } from './components/ChatPanel'
@@ -32,6 +32,7 @@ import { call } from './lib/backend'
 import { friendlyError } from './lib/errors'
 import { isTargetBusy } from './lib/targetStatus'
 import { useDock } from './store/dock'
+import { browserPreviewScope, closeBrowserPreview, useBrowserPreview } from './store/browserPreview'
 import { useBootSplash } from './hooks/useBootSplash'
 import { currentSideChat, useCodex } from './store/codex'
 import { useLegacy } from './store/legacy'
@@ -130,7 +131,10 @@ export default function App() {
   const [quickOpen, setQuickOpen] = useState(false)
   const view = useDock((s) => s.view)
   const terminalExpanded = useTerminalDockExpanded()
-  const chatVisible = view === 'chat' && !terminalExpanded
+  const previewRequest = useBrowserPreview((s) => s.request)
+  const previewScope = useCodex((s) => browserPreviewScope(s.currentTargetId, s.currentCwd))
+  const preview = view === 'preview' && previewRequest?.scope === previewScope ? previewRequest : null
+  const chatVisible = (view === 'chat' || view === 'preview') && !terminalExpanded
   const workspace = useWorkspaceScope()
   const settingsOpen = useSettingsDialog((s) => s.open)
   const selectedTargetDuringStartup = useRef(false)
@@ -140,6 +144,10 @@ export default function App() {
 
   useWorkspaceWatch()
   useScheduleSync()
+
+  useLayoutEffect(() => {
+    if (view === 'preview' && !preview && useDock.getState().view === 'preview') closeBrowserPreview()
+  }, [view, preview])
 
   useEffect(
     () =>
@@ -408,6 +416,7 @@ export default function App() {
           <div className={chatVisible ? 'qn-vt-content relative flex min-h-0 min-w-0 flex-1' : 'hidden'}>
             <ChatPanel
               visible={chatVisible && !settingsOpen}
+              preview={preview}
               onConnect={requestConnect}
               onAddTarget={openWelcomeTarget}
               firstRun={showFirstRun ? (
@@ -421,7 +430,9 @@ export default function App() {
                 />
               ) : undefined}
             />
-            <WorkspaceSideChat visible={chatVisible && !settingsOpen} onConnect={requestConnect} />
+            <div className={preview ? 'hidden' : 'contents'}>
+              <WorkspaceSideChat visible={chatVisible && !settingsOpen && !preview} onConnect={requestConnect} />
+            </div>
           </div>
           {view === 'schedules' && (
             <div className={terminalExpanded ? 'hidden' : 'qn-vt-content flex min-h-0 min-w-0 flex-1'}>

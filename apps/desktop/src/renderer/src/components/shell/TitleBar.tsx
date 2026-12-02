@@ -54,7 +54,7 @@ export function TitleBar({ showWorkspace = true }: { showWorkspace?: boolean }) 
             <button
               key={mode}
               type="button"
-              aria-pressed={view === mode}
+              aria-pressed={view === mode || (view === 'preview' && mode === 'chat')}
               className="qn-press flex items-center gap-1.5 rounded-md px-2.5 py-0.5 text-qn-muted hover:text-qn-text"
               onClick={() => transitionLayout('view', () => {
                 if (terminalExpanded) {

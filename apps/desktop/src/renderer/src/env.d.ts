@@ -1,11 +1,13 @@
 /// <reference types="vite/client" />
 
 import type { FileDownloadProgress } from '../../shared/backendApi'
+import type { BrowserPreviewApi } from '../../shared/browserPreview'
 import type { AppUpdate, UpdateProgress, UpdateSource } from '../../../../../packages/protocol/src/appUpdates'
 
 declare global {
   interface Window {
     qn: {
+      browserPreview?: BrowserPreviewApi
       readTerminalClipboard(): Promise<string>
       openExternalLink(href: string): Promise<boolean>
       openFile(kind?: 'sshKey' | 'legacyDb' | 'plugin'): Promise<string | null>

@@ -3,8 +3,10 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { subscribeOpen } from '../features/workspace/openers'
+import { useSettingsDialog } from '../features/settings/dialogState'
 import { serverCall } from '../features/workspace/serverCall'
 import * as clipboard from '../lib/clipboard'
+import { browserPreviewScope, closeBrowserPreview, useBrowserPreview } from '../store/browserPreview'
 import { ReplyMarkdown } from './MessageMarkdown'
 import { useMessageFileContext } from './useMessageFileContext'
 
@@ -32,16 +34,17 @@ beforeEach(() => {
 
 afterEach(async () => {
   await act(() => root.unmount())
+  closeBrowserPreview()
   host.remove()
   vi.restoreAllMocks()
   vi.resetAllMocks()
   vi.unstubAllGlobals()
 })
 
-it('回复链接的右键菜单可打开网页、复制原地址和复制目标机路径', async () => {
+it('回复链接默认打开网页预览，右键可用系统浏览器或复制原地址', async () => {
   const url = 'https://example.com/docs?q=one%20two#start'
   const openExternalLink = vi.fn(async () => true)
-  vi.stubGlobal('qn', { openExternalLink, requestPort: vi.fn() })
+  vi.stubGlobal('qn', { browserPreview: {}, openExternalLink, requestPort: vi.fn() })
   const copy = vi.spyOn(clipboard, 'copyText').mockResolvedValue(true)
   const openFile = vi.fn()
   const unsubscribe = subscribeOpen(openFile)
@@ -61,8 +64,13 @@ it('回复链接的右键菜单可打开网页、复制原地址和复制目标�
     expect(labels()).toEqual(['在默认浏览器中打开', '复制链接地址', '复制链接文字'])
     await select('在默认浏览器中打开')
     expect(openExternalLink).toHaveBeenCalledExactlyOnceWith(url)
+    expect(useBrowserPreview.getState().request).toBeNull()
     await act(() => web!.click())
-    expect(openExternalLink).toHaveBeenCalledTimes(2)
+    const preview = useBrowserPreview.getState().request
+    expect(preview).toMatchObject({ initialUrl: url, scope: browserPreviewScope(null, null), targetId: 'ssh-target', canAnnotate: false })
+    expect(openExternalLink).toHaveBeenCalledOnce()
+    await act(() => web!.click())
+    expect(useBrowserPreview.getState().request?.id).not.toBe(preview?.id)
     await rightClick(web!)
     await select('复制链接地址')
     expect(copy).toHaveBeenLastCalledWith(url)
@@ -87,6 +95,25 @@ it('回复链接的右键菜单可打开网页、复制原地址和复制目标�
     expect(copy).toHaveBeenLastCalledWith('/workspace/src/b.ts')
   } finally {
     unsubscribe()
+  }
+})
+
+it('没有项目时点击链接也能从设置页打开网页预览', async () => {
+  const url = 'https://example.com/help'
+  const openExternalLink = vi.fn(async () => true)
+  vi.stubGlobal('qn', { browserPreview: {}, openExternalLink, requestPort: vi.fn() })
+  vi.mocked(useMessageFileContext).mockReturnValue(null)
+  useSettingsDialog.setState({ open: true, section: 'about' })
+  try {
+    await act(() => root.render(<ReplyMarkdown streaming={false} text={`[帮助](${url})`} />))
+    await act(() => host.querySelector('a')!.click())
+    expect(useSettingsDialog.getState().open).toBe(false)
+    expect(useBrowserPreview.getState().request).toMatchObject({
+      scope: browserPreviewScope(null, null), targetId: null, initialUrl: url, canAnnotate: false,
+    })
+    expect(openExternalLink).not.toHaveBeenCalled()
+  } finally {
+    useSettingsDialog.setState({ open: false, section: undefined })
   }
 })
 

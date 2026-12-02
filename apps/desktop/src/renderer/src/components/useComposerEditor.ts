@@ -2,8 +2,9 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState,
   type ClipboardEvent, type DragEvent, type KeyboardEvent, type RefObject, type TextareaHTMLAttributes } from 'react'
 import { insertNewline } from '@codemirror/commands'
 import { EditorView } from '@codemirror/view'
-import { AGENT_CAPABILITIES, alternateSendMode, attachmentTextPattern, exactChatCommand, hasSkillToken, insertSkillToken,
-  isSlashDraft, planCommandTask, runningSendMode, splitComposerTokens, t, takeSkillTokens } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, alternateSendMode, attachmentTextPattern, exactChatCommand, hasSkillToken, inputHistory,
+  inputHistoryDirection, insertSkillToken, isSlashDraft, planCommandTask, runningSendMode, splitComposerTokens,
+  stepInputHistory, t, takeSkillTokens, type InputHistoryPosition } from '@qn/codex-client'
 import { bindImageSelection } from '@qn/codex-client/browser/image-selection'
 import { syncComposerMirror, type ComposerComposition } from '@qn/codex-client/browser/composer-mirror'
 import type { AgentKind } from '../../../shared/backendApi'
@@ -86,6 +87,8 @@ export function useComposerEditor({
   const sendKey = useSetting((settings) => settings.general.sendKey)
   const composing = useRef<ComposerComposition | null>(null)
   const areaRef = useRef<HTMLTextAreaElement>(null)
+  const historyPosition = useRef<InputHistoryPosition | null>(null)
+  const historyScope = targetId ? JSON.stringify([targetId, root]) : null
   const hasFocusedArea = useRef(false)
   const submittingShortcut = useRef<string | null>(null)
   const [pendingShortcutId, setPendingShortcutId] = useState<string | null>(null)
@@ -116,6 +119,10 @@ export function useComposerEditor({
   const queuedEditId = queuedEdit?.id
   const wasEditing = useRef(false)
   const draftSelection = useRef<{ start: number; end: number } | null>(null)
+
+  useLayoutEffect(() => {
+    historyPosition.current = null
+  }, [historyScope, queuedEditId])
 
   useLayoutEffect(() => {
     const editing = queuedEditId !== undefined
@@ -280,6 +287,10 @@ export function useComposerEditor({
     return command && (!compact || slash?.items.some((item) => item.kind === 'command' && item.id === command.name))
       ? command : undefined
   }
+  const sendText = async (text: string, mode: SendMode) => {
+    historyPosition.current = null
+    if (await onSend(text, mode) && historyScope !== null) inputHistory.record(historyScope, text, attachments)
+  }
   const submit = (mode: SendMode = running ? defaultMode : 'queue') => {
     const command = composerCommand(value)
     if (slash && command && !disabled && !composing.current) {
@@ -292,7 +303,7 @@ export function useComposerEditor({
       return
     }
     if (!canSend) return
-    void onSend(value, mode)
+    void sendText(value, mode)
   }
 
   const shortcutAction = (shortcut: ComposerShortcut): ShortcutAction => {
@@ -319,7 +330,7 @@ export function useComposerEditor({
       setPendingShortcutId(shortcut.id)
       void (async () => {
         try {
-          await onSend(text, 'queue')
+          await sendText(text, 'queue')
         } finally {
           submittingShortcut.current = null
           setPendingShortcutId(null)
@@ -468,6 +479,23 @@ export function useComposerEditor({
       }
       return
     }
+    const direction = inputHistoryDirection(event)
+    if (direction && historyScope !== null && !disabled && !sending && !blocked && !hasAttachments && !annotationCount) {
+      const area = areaRef.current
+      const next = area?.selectionStart === value.length && area.selectionEnd === value.length
+        ? stepInputHistory(inputHistory.getEntries(historyScope), historyPosition.current, value, direction) : null
+      historyPosition.current = next?.position ?? null
+      if (next) {
+        event.preventDefault()
+        if (next.text !== value) {
+          pendingCaret.current = next.text.length
+          setCaret(next.text.length)
+          setDismissed(true)
+          onChange(next.text)
+        }
+        return
+      }
+    }
     if (enterShortcut === shortcut) {
       event.preventDefault()
       submit()
@@ -550,6 +578,7 @@ export function useComposerEditor({
   const textareaHandlers: TextareaHTMLAttributes<HTMLTextAreaElement> = {
     onChange: (event) => {
       if (!(event.nativeEvent as InputEvent).isComposing) endComposition()
+      historyPosition.current = null
       onChange(event.target.value)
       setCaret(event.target.selectionStart ?? 0)
       setDismissed(false)

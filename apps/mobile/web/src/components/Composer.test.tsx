@@ -12,6 +12,82 @@ import { Composer } from './Composer'
 
 const skill = { name: 'pdf', description: '处理 PDF', scope: 'user', path: '/skills/pdf/SKILL.md' }
 
+it('手机用上下键和底部列表回填纯文本，触屏点选保留当前草稿和图片', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const rangeRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+  Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [] })
+  const dialog = HTMLDialogElement.prototype
+  const oldShow = Object.getOwnPropertyDescriptor(dialog, 'showModal')
+  const oldClose = Object.getOwnPropertyDescriptor(dialog, 'close')
+  Object.defineProperties(dialog, {
+    showModal: { configurable: true, value(this: HTMLDialogElement) { this.open = true } },
+    close: { configurable: true, value(this: HTMLDialogElement) { this.open = false } },
+  })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const onSend = vi.fn().mockResolvedValue(true)
+  const image = { name: 'old.png', mime: 'image/png', dataUrl: 'data:image/png;base64,YQ==' }
+  const draftImage = { name: 'current.png', mime: 'image/png', dataUrl: 'data:image/png;base64,Yg==' }
+  function Harness() {
+    const [text, setText] = useState('检查 [old.png]\n第二行')
+    const [images, setImages] = useState<readonly DraftImage[]>([image])
+    return <>
+      <button type="button" data-test-draft onClick={() => {
+        setText('正在写 [current.png]')
+        setImages([draftImage])
+      }}>草稿</button>
+      <Composer draftKey="mobile-input-history" historyScope="mobile-input-history" text={text} images={images}
+        onChangeText={(next, nextImages) => { setText(next); if (nextImages) setImages(nextImages) }}
+        onSend={async (message, attachments, mode) => {
+          await onSend(message, attachments, mode)
+          setText('')
+          setImages([])
+          return true
+        }} onInterrupt={() => {}} running={false} sending={false} annotations={[]}
+        onUpdateAnnotation={() => {}} onRemoveAnnotation={() => {}} quoteDraft={null}
+        onConfirmQuote={() => {}} onCancelQuote={() => {}} canSteer={false} />
+    </>
+  }
+  const historyButton = () => host.querySelector<HTMLButtonElement>('button[aria-label="输入历史"]')
+  try {
+    await act(() => root.render(<Harness />))
+    const textarea = host.querySelector('textarea')!
+    const content = host.querySelector('.cm-content')!
+    const press = (key: string) => act(() => {
+      content.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+    })
+    expect(historyButton()).toBeNull()
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="发送"]')!.click())
+    await press('ArrowUp')
+    expect(textarea.value).toBe('检查\n第二行')
+    expect(host.querySelector('button[aria-label="移除 old.png"]')).toBeNull()
+    await press('ArrowDown')
+    expect(textarea.value).toBe('')
+
+    await act(() => host.querySelector<HTMLButtonElement>('[data-test-draft]')!.click())
+    await press('ArrowUp')
+    expect(textarea.value).toBe('正在写 [current.png]')
+    await act(() => historyButton()!.click())
+    const option = host.querySelector<HTMLButtonElement>('dialog li button')!
+    expect(option.textContent).toBe('检查\n第二行')
+    await act(() => option.click())
+    expect(host.querySelector('dialog')).toBeNull()
+    expect(textarea.value).toBe('正在写 [current.png]\n\n检查\n第二行')
+    expect(host.querySelector('button[aria-label="移除 current.png"]')).not.toBeNull()
+    expect(onSend).toHaveBeenCalledOnce()
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    for (const [name, descriptor] of [['showModal', oldShow], ['close', oldClose]] as const) {
+      if (descriptor) Object.defineProperty(dialog, name, descriptor)
+      else Reflect.deleteProperty(dialog, name)
+    }
+    if (rangeRects) Object.defineProperty(Range.prototype, 'getClientRects', rangeRects)
+    else Reflect.deleteProperty(Range.prototype, 'getClientRects')
+    vi.unstubAllGlobals()
+  }
+})
+
 it('原生输入框只在草稿或宽度变化时重新测高', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   type ResizeEntry = Pick<ResizeObserverEntry, 'borderBoxSize'>

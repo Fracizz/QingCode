@@ -32,6 +32,8 @@
 | [T45](tasks/T45-mobile-web.md) | iPhone Safari 手机网页版与登录 | 待实机验收局域网 HTTP 登录、键盘、换网和添加到主屏幕 |
 | [T46](tasks/T46-mcp-and-plugins.md) | MCP 会话详情、Codex 插件清单和离线工具状态 | 已实现；待多平台实机验收 |
 | [T47](tasks/T47-paseo-workspace-and-agent-controls.md) | 待处理、worktree、差异批注、命名预设及三种 Agent 的公开操作 | 待 Windows、SSH 和手机联动验收 |
+| [T48](tasks/T48-composer-input-history.md) | 桌面和手机的纯文本输入历史 | 已实现，待 Windows、Android、iPhone Safari 实机验收 |
+| [T49](tasks/T49-browser-preview.md) | 桌面网页预览、元素批注与 SSH 预览 | 待 Windows、Linux SSH 实机验收 |
 | 应用内更新 | Windows 与 Android 检查 GitHub 和已配置的 Gitee 镜像，显示双语升级说明，下载并验证平台安装包 | 待发布源与覆盖安装实机验收 |
 | 多平台发布 | `next-v` 标签触发 Windows x64、Android、Linux x64、macOS Apple Silicon 与 Intel 构建。正式版先生成草稿，维护者可从本地验证并上传插件后公开 | 待 GitHub Actions 全平台出包、草稿发布及安装验收 |
 

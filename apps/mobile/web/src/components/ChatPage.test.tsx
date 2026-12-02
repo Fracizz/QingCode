@@ -33,6 +33,55 @@ function stubDialogs() {
   }
 }
 
+it('手机版同一项目的三个 Agent 共用输入历史，切换项目或配对电脑时使用各自的记录', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const initial = useApp.getState()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const first = { id: 'history-desktop-a', fp: 'history-a', name: '电脑 A', desktopName: '电脑 A', host: 'local', port: 38500, createdAt: 0 }
+  const second = { ...first, id: 'history-desktop-b', fp: 'history-b' }
+  const project = { id: 'history-project', targetId: 'local', name: '项目', path: '/history-project', lastOpenedAt: 0 }
+  const otherProject = { ...project, id: 'other-project', path: '/other-project' }
+  const send = vi.fn(async () => {
+    useApp.setState({ draftText: '' })
+    return true
+  })
+  const textarea = () => host.querySelector('textarea')!
+  const pressUp = () => act(() => {
+    textarea().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }))
+  })
+  const historyButton = () => host.querySelector('button[aria-label="输入历史"]')
+  try {
+    await act(() => {
+      useApp.setState({ activeId: first.id, connections: [first, second], selectedTargetId: project.targetId,
+        selectedProjectId: project.id, selectedThreadId: null, selectedAgent: 'codex', projects: [project, otherProject],
+        draftText: '跨 Agent 的输入', setDraftText: (draftText) => useApp.setState({ draftText }), send })
+      root.render(<ChatPage />)
+    })
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="发送"]')!.click())
+    expect(send).toHaveBeenCalledOnce()
+    for (const selectedAgent of ['claude', 'pi'] as const) {
+      await act(() => useApp.setState({ selectedAgent, draftText: '' }))
+      expect(historyButton()).not.toBeNull()
+      await pressUp()
+      expect(textarea().value).toBe('跨 Agent 的输入')
+    }
+
+    await act(() => useApp.setState({ selectedProjectId: otherProject.id, draftText: '' }))
+    expect(historyButton()).toBeNull()
+    await act(() => useApp.setState({ activeId: second.id, selectedProjectId: project.id }))
+    expect(historyButton()).toBeNull()
+    await pressUp()
+    expect(textarea().value).toBe('')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useApp.setState(initial, true)
+    vi.unstubAllGlobals()
+  }
+})
+
 it('手机技能按配对电脑和当前会话通道隔离，断线旧回包不能恢复缓存', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })

@@ -3,6 +3,7 @@ import type { TargetProbe } from '../shared/backendApi'
 import { parseEnsureResult, parseJsonLine, redactToken, STALE_SERVER_NOTICE } from './remoteCommands'
 import { ServerClient, toFramedStream } from './serverClient'
 import { deployServer, ENSURE_TIMEOUT_MS, probeRemoteRuntime, readServerBundle, type Deployed } from './sshDeployment'
+import { sshPreviewListener } from './sshPreview'
 import { dialTarget, execChecked, openConnectChannel, openStreamLocal } from './sshTransport'
 import type { RemoteServerCommand, SshLinkContext, SshRemoteContext, SshTestContext, TargetLink } from './types'
 
@@ -126,6 +127,7 @@ export async function connectSshTarget(context: SshLinkContext): Promise<TargetL
         },
       } : {}),
       request: (method, params, timeoutMs) => server.request(method, params, timeoutMs),
+      openBrowserPreview: sshPreviewListener(client),
       codexSend: (msg, agent) => server.codexSend(msg, agent),
       close: () => {
         userClosed = true

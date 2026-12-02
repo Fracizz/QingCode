@@ -21,6 +21,68 @@ import { RenderBoundary } from './RenderBoundary'
 import { SideChat } from './SideChat'
 import { MainHeader } from './shell/MainHeader'
 import { LOCAL_TARGET, type SshTarget } from '../../../shared/backendApi'
+import type { BrowserPreviewApi, BrowserPreviewEvent } from '../../../shared/browserPreview'
+
+it('网页批注和截图进入当前主对话草稿，由用户发送', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const originalChat = useCodex.getState()
+  const originalTargets = useTargets.getState()
+  const send = vi.fn<typeof originalChat.send>().mockResolvedValue(true)
+  const dataUrl = 'data:image/png;base64,cG5n'
+  const readImage = vi.spyOn(attachmentIo, 'readImage').mockResolvedValue({ dataUrl, size: 3 })
+  let notify!: (event: BrowserPreviewEvent) => void
+  const open = vi.fn<BrowserPreviewApi['open']>().mockResolvedValue(true)
+  const browserPreview: BrowserPreviewApi = {
+    open, setBounds: vi.fn(async () => {}), reload: vi.fn(async () => {}),
+    setSelecting: vi.fn(async () => true), close: vi.fn(async () => {}),
+    onEvent: (listener) => { notify = listener; return () => {} },
+  }
+  vi.stubGlobal('qn', { browserPreview, requestPort: vi.fn() })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const button = (label: string) => [...host.querySelectorAll('button')].find((item) =>
+    item.getAttribute('aria-label') === label || item.textContent?.trim() === label)!
+  try {
+    useCodex.setState({ currentTargetId: 'local', currentAgent: 'codex', currentCwd: '/site', currentThreadId: 'web', send })
+    useTargets.setState({ targets: [LOCAL_TARGET], states: { local: { id: 'local', state: 'ready' } } })
+    await act(async () => {
+      root.render(<TooltipProvider><ChatPanel onConnect={() => {}} onAddTarget={() => {}}
+        preview={{ id: 1, scope: 'site', targetId: 'local', canAnnotate: true, initialUrl: 'http://127.0.0.1:5173/' }} /></TooltipProvider>)
+      await import('../features/browserPreview')
+    })
+    expect(open).toHaveBeenCalledOnce()
+    const owner = open.mock.calls[0]![0]
+    await act(() => notify({ owner, type: 'loading', loading: false }))
+    await act(() => button('标注元素').click())
+    await act(() => notify({ owner, type: 'selection', selection: {
+      url: 'http://127.0.0.1:5173/', selector: '#save', text: '保存', tag: 'button',
+      width: 72, height: 24, styles: {}, screenshot: dataUrl,
+    } }))
+    await act(() => {
+      const comment = host.querySelector<HTMLTextAreaElement>('[aria-label="批注内容"]')!
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(comment, '放大保存按钮')
+      comment.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    })
+    await act(() => button('添加到对话草稿').click())
+    expect(readImage).toHaveBeenCalledOnce()
+    expect(host.textContent).toContain('1 条注释')
+    expect(send).not.toHaveBeenCalled()
+    await act(() => host.querySelector('main textarea')!.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'Enter', bubbles: true, cancelable: true,
+    })))
+    expect(send).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('放大保存按钮'), expect.objectContaining({
+      input: expect.arrayContaining([expect.objectContaining({ type: 'text', text: expect.stringContaining('#save') }), { type: 'image', url: dataUrl }]),
+    }))
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    readImage.mockRestore()
+    useCodex.setState(originalChat, true)
+    useTargets.setState(originalTargets, true)
+    vi.unstubAllGlobals()
+  }
+})
 
 it('主聊按主机名称显示连接进度和失败原因，重新连接按钮操作原主机', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -126,6 +188,7 @@ it('主聊宽屏卡片打开本轮证据和待处理项，窄屏或关闭时子�
     await act(() => cardButton('1 个子代理').click())
     expect(document.body.querySelector('[aria-label="子代理列表"]')?.textContent).toContain('验收助手')
     await act(() => document.body.querySelector<HTMLButtonElement>('[role="dialog"] button[aria-label="关闭"]')?.click())
+    await vi.waitFor(() => expect(document.activeElement).toBe(cardButton('1 个子代理')))
     await act(() => cardButton('确认运行构建').click())
     expect(document.activeElement).toBe(host.querySelector('[data-chat-attention="approval:3"]'))
     await act(() => cardButton('是否实测？').click())

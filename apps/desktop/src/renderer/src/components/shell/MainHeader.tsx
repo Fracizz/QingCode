@@ -1,8 +1,9 @@
 import { AGENT_CAPABILITIES, readConversationMarkdown, readConversationStoragePath, threadDisplayStatus, t } from '@qn/codex-client'
-import { ArrowLeftToLine, Check, CircleAlert, Copy, FileText, FolderGit2, ListTree, MessageCircleMore, MoreHorizontal, PanelRightOpen, Plug, RotateCw, SquarePen } from 'lucide-react'
+import { ArrowLeftToLine, Check, CircleAlert, Copy, FileText, FolderGit2, Globe, ListTree, MessageCircleMore, MoreHorizontal, PanelRightOpen, Plug, RotateCw, SquarePen } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useFiles } from '../../features/files'
 import { useDock } from '../../store/dock'
+import { closeBrowserPreview } from '../../store/browserPreview'
 import { sideChatExcerpt } from '../../lib/annotations'
 import { agentLabel, sessionKey } from '../../lib/agents'
 import { copyText } from '../../lib/clipboard'
@@ -27,7 +28,11 @@ const CHAT_WIDTH_OPTIONS = [
 ] as const
 
 /** 主区顶栏（参考 Codex）：当前会话标题 + 所在项目，右侧会话级操作。 */
-export function MainHeader({ subagents }: { subagents?: ReactNode }) {
+export function MainHeader({ subagents, previewOpen = false, onTogglePreview }: {
+  subagents?: ReactNode
+  previewOpen?: boolean
+  onTogglePreview?: () => void
+}) {
   const projects = useProjects((s) => s.projects)
   const projectId = useProjects((s) => s.selectedId)
   const targetId = useCodex((s) => s.currentTargetId)
@@ -160,8 +165,12 @@ export function MainHeader({ subagents }: { subagents?: ReactNode }) {
           <IconButton
             label={t('侧边对话')}
             tooltipSide="bottom"
-            aria-expanded={!!side?.open}
+            aria-expanded={!previewOpen && !!side?.open}
             onClick={() => {
+              if (previewOpen) {
+                closeBrowserPreview()
+                if (side?.open) return
+              }
               const state = useCodex.getState()
               const view = targetId ? state.sessions[sessionKey(targetId, agent)]?.state.threads[threadId] : undefined
               state.openSideChat(side ? undefined : sideChatExcerpt(view?.items ?? []))
@@ -172,12 +181,21 @@ export function MainHeader({ subagents }: { subagents?: ReactNode }) {
         )}
         {fileTabs > 0 && (
           <IconButton
-            label={filesOpen ? t('隐藏已打开的文件') : t('显示已打开的文件')}
+            label={filesOpen && !previewOpen ? t('隐藏已打开的文件') : t('显示已打开的文件')}
             tooltipSide="bottom"
-            aria-expanded={filesOpen}
-            onClick={() => useFiles.getState().setOpen(!filesOpen)}
+            aria-expanded={filesOpen && !previewOpen}
+            onClick={() => {
+              if (previewOpen) closeBrowserPreview()
+              useFiles.getState().setOpen(previewOpen || !filesOpen)
+            }}
           >
             <FileText size={15} />
+          </IconButton>
+        )}
+        {onTogglePreview && (
+          <IconButton id="qn-browser-preview-toggle" label={t('网页预览')} tooltipSide="bottom"
+            aria-pressed={previewOpen} onClick={onTogglePreview}>
+            <Globe size={15} />
           </IconButton>
         )}
         {DOCK_TOOLS.map((tool) => (
@@ -185,7 +203,7 @@ export function MainHeader({ subagents }: { subagents?: ReactNode }) {
             key={tool.id}
             label={t('{label}（{hint}）', { label: tool.label, hint: tool.hint })}
             tooltipSide="bottom"
-            aria-pressed={dockTool === tool.id}
+            aria-pressed={!previewOpen && dockTool === tool.id}
             onClick={() => useDock.getState().toggleTool(tool.id)}
           >
             {tool.icon}

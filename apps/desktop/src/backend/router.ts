@@ -26,6 +26,7 @@ export class RouterError extends Error {
 export interface WirePort {
   postMessage(message: unknown): void
   on(event: 'message', listener: (e: { data: unknown }) => void): unknown
+  onClose?(listener: () => void): void
   start(): void
   close(): void
 }
@@ -59,6 +60,7 @@ export function toWireError(err: unknown): BackendError {
 export class BackendRouter {
   private readonly handlers = new Map<string, AnyHandler>()
   private readonly emitListeners = new Set<(name: string, payload: unknown) => void>()
+  private readonly portDetachListeners = new Set<() => void>()
   private readonly codexReplyPrefix = `qn-mobile-rpc:${randomUUID()}:`
   private codexReplySequence = 0
   private readonly codexReplies = new Map<string, {
@@ -126,19 +128,35 @@ export class BackendRouter {
     }
   }
 
+  onPortDetach(listener: () => void): void {
+    this.portDetachListeners.add(listener)
+  }
+
   // main 重建通道时会传新 port；旧 port 关闭后其上的请求也不再回包。
   attachPort(port: WirePort): void {
     const previous = this.port
     this.port = port
     if (previous && previous !== port) {
+      this.notifyPortDetach()
       try {
         previous.close()
       } catch {
         // 已关闭的 port 再次 close 会抛错，不影响新通道。
       }
     }
-    port.on('message', (e) => void this.handleMessage(e.data, port))
+    port.on('message', (e) => {
+      if (this.port === port) void this.handleMessage(e.data, port)
+    })
+    port.onClose?.(() => {
+      if (this.port !== port) return
+      this.port = null
+      this.notifyPortDetach()
+    })
     port.start()
+  }
+
+  private notifyPortDetach(): void {
+    for (const listener of this.portDetachListeners) listener()
   }
 
   emit<N extends BackendEvent>(name: N, payload: BackendEvents[N]): void {

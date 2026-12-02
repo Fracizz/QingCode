@@ -3,6 +3,8 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { TooltipProvider } from '../../components/primitives'
+import { closeBrowserPreview, useBrowserPreview } from '../../store/browserPreview'
+import { useCodex } from '../../store/codex'
 import { RunPanel } from './RunPanel'
 import { appendOutput, emptyOutput } from './outputModel'
 import { useRunStore } from './runStore'
@@ -11,10 +13,12 @@ import type { RunInfo } from './types'
 it('运行输出中的 HTTP(S) 地址可单击打开，保留跨片段样式与原文', async () => {
   const openExternalLink = vi.fn(async () => true)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  vi.stubGlobal('qn', { openExternalLink })
+  vi.stubGlobal('qn', { openExternalLink, browserPreview: {}, requestPort: vi.fn() })
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   const cwd = '/workspace'
+  const chat = useCodex.getState()
+  useCodex.setState({ currentTargetId: 'linux', currentCwd: cwd })
   const run: RunInfo = {
     runId: 'vite', label: 'dev · 前端', cwd, workdir: cwd, command: 'pnpm dev', pid: 42, startedAt: 0, lastSeq: 2,
   }
@@ -37,11 +41,23 @@ it('运行输出中的 HTTP(S) 地址可单击打开，保留跨片段样式与�
     expect(links[1]?.querySelectorAll('span')[1]?.style.fontWeight).toBe('600')
     expect(links[2]?.parentElement?.textContent).toBe(`see (${urls[2]}), file:///tmp/log and http://`)
     expect(openExternalLink).not.toHaveBeenCalled()
-    for (const link of links) await act(() => link.click())
-    expect(openExternalLink.mock.calls).toEqual(urls.map((url) => [url]))
+    for (const [index, link] of links.entries()) {
+      await act(() => link.click())
+      expect(useBrowserPreview.getState().request).toMatchObject({
+        targetId: 'linux', initialUrl: urls[index], canAnnotate: true,
+      })
+    }
+    const preview = [...host.querySelectorAll('button')]
+      .find((button) => button.getAttribute('aria-label') === `在网页预览中打开 ${urls[0]}`)
+    expect(preview).toBeDefined()
+    await act(() => preview?.click())
+    expect(useBrowserPreview.getState().request).toMatchObject({ scope: JSON.stringify(['linux', cwd]), initialUrl: urls[0] })
+    expect(openExternalLink).not.toHaveBeenCalled()
   } finally {
     await act(() => root.unmount())
     useRunStore.setState(useRunStore.getInitialState(), true)
+    closeBrowserPreview()
+    useCodex.setState(chat, true)
     host.remove()
     vi.unstubAllGlobals()
   }

@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
 import type { AppUpdate, UpdateProgress, UpdateSource } from '../../../../packages/protocol/src/appUpdates'
 import type { FileDownloadProgress } from '../shared/backendApi'
+import type { BrowserPreviewApi, BrowserPreviewEvent } from '../shared/browserPreview'
 
 // MessagePort 不能经 contextBridge 传对象，只能由 preload 转发到页面主世界。
 ipcRenderer.on('backend-port', (event) => {
@@ -10,7 +11,24 @@ ipcRenderer.on('backend-port', (event) => {
 
 const isSmoke = new URLSearchParams(window.location.search).get('smoke') === '1'
 
+const browserPreview: BrowserPreviewApi = {
+  open: (owner, url, options) => ipcRenderer.invoke('browser-preview:open', owner, url, options),
+  setBounds: (owner, bounds) => ipcRenderer.invoke('browser-preview:bounds', owner, bounds),
+  reload: (owner) => ipcRenderer.invoke('browser-preview:reload', owner),
+  setSelecting: (owner, selecting) => {
+    const accent = selecting ? getComputedStyle(document.documentElement).getPropertyValue('--color-qn-accent').trim() : ''
+    return ipcRenderer.invoke('browser-preview:select', owner, selecting, accent)
+  },
+  close: (owner) => ipcRenderer.invoke('browser-preview:close', owner),
+  onEvent: (listener) => {
+    const report = (_event: IpcRendererEvent, payload: BrowserPreviewEvent) => listener(payload)
+    ipcRenderer.on('browser-preview:event', report)
+    return () => { ipcRenderer.removeListener('browser-preview:event', report) }
+  },
+}
+
 contextBridge.exposeInMainWorld('qn', {
+  browserPreview,
   readTerminalClipboard: async (): Promise<string> => {
     // 只在点击或按键产生的用户激活期间读取系统剪贴板。
     if (!navigator.userActivation.isActive) throw new Error('Terminal paste requires user activation')

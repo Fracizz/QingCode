@@ -1,13 +1,14 @@
 import { useAtomicComposer } from '../../../../desktop/src/renderer/src/features/composer/atomicComposer'
 import {
   AGENT_CAPABILITIES, attachmentTextPattern, chatCommandQuery, composeAttachmentText, exactChatCommand, hasSkillToken, imagePlaceholder,
+  inputHistory, inputHistoryDirection, stepInputHistory, type InputHistoryPosition,
   insertImagePlaceholders, insertSkillToken, isSlashDraft, matchingChatCommands, planCommandTask, removePlaceholder, runningSendMode, skillBadgeLabel, splitComposerTokens, t,
   takeSkillTokens, translateMessage, uniqueImageName, type ChatCommandId, type SlashCommandView, type UserInput,
 } from '@qn/codex-client'
 import { bindImageSelection } from '@qn/codex-client/browser/image-selection'
 import { syncComposerMirror, type ComposerComposition } from '@qn/codex-client/browser/composer-mirror'
-import { ArrowUp, ChevronDown, ChevronUp, FileText, Image as ImageIcon, ImagePlus, ListTodo, Play, X } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { ArrowUp, ChevronDown, ChevronUp, FileText, History, Image as ImageIcon, ImagePlus, ListTodo, Play, X } from 'lucide-react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react'
 import { browserBuild } from '../browserGateway'
 import { prepareBrowserImages } from '../browserImages'
 import { callDevice } from '../client'
@@ -33,6 +34,7 @@ export type ComposerProps = ({
   onInterrupt?: never
 }) & {
   draftKey: string
+  historyScope?: string | null
   text: string
   images?: readonly DraftImage[]
   onChangeText: (text: string, images?: readonly DraftImage[]) => void
@@ -103,7 +105,7 @@ export function Composer({
   draftKey, text, images = NO_IMAGES, onChangeText, onSend, onInterrupt, continueAction, interrupting, running, sending, compacting, disabled, imageUnavailable,
   project, annotations, onUpdateAnnotation, onRemoveAnnotation, quoteDraft, onConfirmQuote,
   onCancelQuote, placeholder = t('和 Codex 一起工作'), toolbar, trailing, canSteer, steerHint, commands, skills, onOpenSkill, agent = 'codex',
-  nativeCommands, onCommandMenuOpen, planMode, promptSuggestion, queuedEdit,
+  nativeCommands, onCommandMenuOpen, planMode, promptSuggestion, queuedEdit, historyScope = null,
 }: ComposerProps) {
   const sendKey = useMobilePreferences((state) => state.sendKey)
   const imageCompression = useMobilePreferences((state) => state.imageCompression)
@@ -113,6 +115,10 @@ export function Composer({
   const [pickedSkills, setPickedSkills] = useState(() => skillDrafts.get(draftKey) ?? NO_SKILLS)
   const [picking, setPicking] = useState(false)
   const [caret, setCaret] = useState<number | null>(null)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [dismissedHistoryText, setDismissedHistoryText] = useState<string | null>(null)
+  const historyPosition = useRef<InputHistoryPosition | null>(null)
+  const historyEntries = useSyncExternalStore(inputHistory.subscribe, () => inputHistory.getEntries(historyScope))
   const [imeActive, setImeActive] = useState(false)
   const [activeCommand, setActiveCommand] = useState(0)
   const commandList = useRef<HTMLDivElement>(null)
@@ -143,9 +149,10 @@ export function Composer({
   const composing = useRef<ComposerComposition | null>(null)
   const syncMirror = useCallback((input: HTMLTextAreaElement) => syncComposerMirror(input, mirror.current, composing.current), [])
   const mounted = useRef(true)
-  const mention = project && !disabled && !imeActive && caret !== null ? mentionAt(text, caret) : null
+  const suggestionsEnabled = !disabled && !imeActive && dismissedHistoryText !== text
+  const mention = project && suggestionsEnabled && caret !== null ? mentionAt(text, caret) : null
   const query = mention?.query
-  const slashOpen = !disabled && !imeActive && caret === text.length
+  const slashOpen = suggestionsEnabled && caret === text.length
   const commandQuery = commands && slashOpen ? chatCommandQuery(text) : undefined
   const skillQuery = skills?.length && slashOpen ? SKILL_QUERY.exec(text)?.[1] : undefined
   const slashQuery = commandQuery ?? skillQuery
@@ -325,6 +332,7 @@ export function Composer({
       return
     }
     if (!onSend || !canSend || composing.current) return
+    historyPosition.current = null
     setCaret(null)
     // 正文保留输入位置，同时用 skill 输入让 Agent 加载技能。
     const { skills: used } = draft
@@ -333,7 +341,10 @@ export function Composer({
       ...images.map((image): UserInput => ({ type: 'image', url: image.dataUrl })),
     ]
     const message = images.length ? composeAttachmentText(text, images) : text
-    if (await onSend(message, attachments, mode)) updateSkills([])
+    if (await onSend(message, attachments, mode)) {
+      if (historyScope !== null) inputHistory.record(historyScope, text, images)
+      updateSkills([])
+    }
   }
 
   function chooseSlash(entry: SlashEntry) {
@@ -366,6 +377,13 @@ export function Composer({
   useEffect(() => {
     fileList.current?.querySelector('[aria-current="true"]')?.scrollIntoView?.({ block: 'nearest' })
   }, [activeFile])
+
+  function fillFromHistory(next: string) {
+    pendingCaret.current = next.length
+    setCaret(next.length)
+    setDismissedHistoryText(next)
+    onChangeText(next)
+  }
 
   function onKeyDown(event: KeyboardEvent<HTMLElement>) {
     if ((event.target as HTMLElement).closest('[data-composer-reference]')) return
@@ -417,6 +435,19 @@ export function Composer({
       event.preventDefault()
       if (!event.repeat) acceptPromptSuggestion()
       return
+    }
+    const direction = inputHistoryDirection(event)
+    if (direction && !mention && slashQuery === undefined && !disabled && !sending && !picking && !images.length &&
+      !annotations.length && !quoteDraft) {
+      const input = textarea.current
+      const next = input?.selectionStart === text.length && input.selectionEnd === text.length
+        ? stepInputHistory(historyEntries, historyPosition.current, text, direction) : null
+      historyPosition.current = next?.position ?? null
+      if (next) {
+        event.preventDefault()
+        if (next.text !== text) fillFromHistory(next.text)
+        return
+      }
     }
     if (event.key !== 'Enter' || event.shiftKey || event.altKey) return
     if (!event.ctrlKey && !event.metaKey && sendKey !== 'send') return
@@ -575,7 +606,12 @@ export function Composer({
             enterKeyHint={!queuedEdit && sendKey === 'send' ? 'send' : 'enter'}
             placeholder={suggestedText ? undefined : !busy ? placeholder : actualMode === 'steer' ? t('输入补充内容，发送后引导当前一轮')
               : actualMode === 'immediate' ? t('输入下一条，发送后打断本轮') : t('输入下一条，发送后排队')}
-            onChange={(event) => { onChangeText(event.target.value); setCaret(event.target.selectionStart) }}
+            onChange={(event) => {
+              historyPosition.current = null
+              setDismissedHistoryText(null)
+              onChangeText(event.target.value)
+              setCaret(event.target.selectionStart)
+            }}
             onFocus={(event) => syncMirror(event.currentTarget)}
             onSelect={(event) => {
               setCaret(event.currentTarget.selectionStart)
@@ -642,6 +678,12 @@ export function Composer({
           <div className="qn-composer-tools">{toolbar}</div>
           {/* 常用操作靠右、离拇指近：上下文环、添加图片、发送/停止；低频的访问模式与模型在左。 */}
           <div className="qn-composer-actions">
+            {historyEntries.length > 0 && (
+              <Button variant="ghost" className="qn-icon-button" aria-label={t('输入历史')} aria-haspopup="dialog"
+                disabled={disabled || sending || picking || imeActive} onClick={() => setHistoryOpen(true)}>
+                <History size={20} strokeWidth={1.75} absoluteStrokeWidth aria-hidden />
+              </Button>
+            )}
             {trailing}
             {browserBuild && <input ref={imageInput} type="file" accept="image/*,.heic,.heif" multiple={images.length < MAX_IMAGES - 1} hidden
               onChange={(event) => {
@@ -674,6 +716,25 @@ export function Composer({
         </div>}
         {picking && <div className="px-3 pb-2 text-xs text-qn-muted" role="status">{t('选图中…')}</div>}
       </div>
+      {historyOpen && historyEntries.length > 0 && !queuedEdit && (
+        <Dialog title={t('输入历史')} onClose={() => setHistoryOpen(false)}>
+          <ul className="space-y-1">
+            {historyEntries.map((entry) => (
+              <li key={entry}>
+                <Button variant="ghost" className="w-full justify-start px-3 py-2 text-left"
+                  disabled={disabled || sending || picking} onClick={() => {
+                    setHistoryOpen(false)
+                    historyPosition.current = null
+                    // 触屏主动选择历史时允许已有草稿，原正文及附件都留在原位。
+                    fillFromHistory(text ? `${text}\n\n${entry}` : entry)
+                  }}>
+                  <span className="line-clamp-3 whitespace-pre-wrap wrap-anywhere">{entry}</span>
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </Dialog>
+      )}
     </div>
   )
 }

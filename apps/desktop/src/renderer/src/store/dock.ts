@@ -5,7 +5,7 @@ import { transitionLayout } from '../lib/viewTransition'
 
 export type DockTool = 'explorer' | 'search' | 'git' | 'run' | 'schedule'
 /** schedules 是主区的定时任务集中管理页，不显示右侧停靠栏。 */
-export type DockView = 'chat' | 'files' | 'schedules'
+export type DockView = 'chat' | 'files' | 'preview' | 'schedules'
 
 export type DockPrefs = {
   tool: DockTool | null

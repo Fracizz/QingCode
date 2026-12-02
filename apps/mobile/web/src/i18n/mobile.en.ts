@@ -566,6 +566,7 @@ export default {
   '移除 {name}': 'Remove {name}',
   '输入下一条，发送后排队': 'Next message (will be queued)',
   '添加图片': 'Add image',
+  '输入历史': 'Input history',
   '正在中断': 'Stopping',
   '停止运行': 'Stop',
   '选图中…': 'Picking images…',

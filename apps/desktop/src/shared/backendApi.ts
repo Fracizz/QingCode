@@ -309,6 +309,11 @@ export interface BackendMethods {
     result: LegacyImportResult
   }
   'target.disconnect': { params: { id: string }; result: void }
+  'browserPreview.forward': {
+    params: { targetId: string; port: number; host?: 'localhost' | '127.0.0.1' | '::1' }
+    result: { id: string; port: number }
+  }
+  'browserPreview.release': { params: { id: string }; result: void }
   'hostKey.respond': { params: { promptId: string; accept: boolean }; result: void }
   'server.req': {
     params: { targetId: string; method: string; params?: unknown }
@@ -337,6 +342,7 @@ export interface BackendEvents {
   'settings.access': { globalAccessModes: GlobalAccessModes }
   'settings.defaultAgents': Record<string, never>
   'target.state': TargetStateEvent
+  'browserPreview.closed': { id: string }
   'target.nodeInstallProgress': { operationId: string; phase: SshNodeInstallPhase }
   'hostKey.prompt': HostKeyPrompt
   'codex.recv': { targetId: string; agent?: AgentKind; seq: number | null; msg: unknown; replay?: true }

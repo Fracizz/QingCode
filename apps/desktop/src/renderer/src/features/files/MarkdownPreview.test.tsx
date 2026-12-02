@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { MarkdownPreview } from './MarkdownPreview'
 import { copyText } from '../../lib/clipboard'
+import { closeBrowserPreview, useBrowserPreview } from '../../store/browserPreview'
 
 vi.mock('../../lib/cn', () => ({ cn: (...classes: string[]) => classes.filter(Boolean).join(' ') }))
 vi.mock('../../lib/clipboard', () => ({ copyText: vi.fn() }))
@@ -18,14 +19,16 @@ vi.mock('../../components/primitives', () => ({
   ContextMenuSeparator: () => <hr />,
 }))
 
-it('Markdown 目录在当前预览里跳到中文和重复标题，外链仍使用新窗口', async () => {
+it('Markdown 目录在当前文件内跳转，网页链接默认预览并可用系统浏览器打开', async () => {
   const host = document.createElement('div')
   const other = document.createElement('h2')
   other.id = '安装-步骤-1'
   other.scrollIntoView = vi.fn()
   document.body.append(other, host)
   const root = createRoot(host)
+  const openExternalLink = vi.fn(async () => true)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('qn', { browserPreview: {}, openExternalLink, requestPort: vi.fn() })
   try {
     const markdown = [
       '[跳转](#%E5%AE%89%E8%A3%85-%E6%AD%A5%E9%AA%A4-1) · [外部](https://example.com)',
@@ -53,8 +56,16 @@ it('Markdown 目录在当前预览里跳到中文和重复标题，外链仍使�
     expect(destination.scrollIntoView).toHaveBeenCalledWith({ block: 'start' })
     menuItem('复制链接文字').click()
     expect(copyText).toHaveBeenLastCalledWith('跳转')
+    expect(useBrowserPreview.getState().request).toBeNull()
+    await act(() => external!.click())
+    expect(useBrowserPreview.getState().request).toMatchObject({ targetId: 'local', initialUrl: 'https://example.com' })
+    expect(openExternalLink).not.toHaveBeenCalled()
+    await act(() => external!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })))
+    await act(() => menuItem('在默认浏览器中打开').click())
+    expect(openExternalLink).toHaveBeenCalledExactlyOnceWith('https://example.com')
   } finally {
     await act(() => root.unmount())
+    closeBrowserPreview()
     host.remove()
     other.remove()
     vi.unstubAllGlobals()
