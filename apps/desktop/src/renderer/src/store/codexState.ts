@@ -82,7 +82,7 @@ export type SideChatState = {
   cwd: string | null
   parentThreadId: string
   threadId: string | null
-  /** 排队消息创建的分支是持久会话，侧栏只是它的打开位置。 */
+  /** 持久分支保留在会话列表，侧栏只是它的打开位置。 */
   forked?: true
   draft: string
   draftId: symbol

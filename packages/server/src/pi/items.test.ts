@@ -46,6 +46,47 @@ function replay(events: unknown[], state0 = emptyMapState()): {
   return { notes, state, turnEnd }
 }
 
+it('shell 快照追加、替换和结算时保留真实退出码', () => {
+  const tool = { toolCallId: 'shell', toolName: 'bash' }
+  const content = (text: string) => [{ type: 'text', text }]
+  const partial = (text: string) => ({ ...tool, type: 'tool_execution_update', partialResult: { content: content(text) } })
+  const { notes } = replay([
+    { ...tool, type: 'tool_execution_start', args: { command: 'exit 17' } },
+    partial('first\n'), partial('first\nsecond'), partial('second'),
+    { ...tool, type: 'tool_execution_end', result: { content: content('Command exited with code 17'),
+      structuredContent: { exit_code: 17 } }, isError: true },
+  ])
+  expect(notes.filter((note) => note.method === 'item/commandExecution/outputDelta').map((note) => note.params.delta))
+    .toEqual(['first\n', 'second'])
+  expect(notes.at(-2)?.params.item).toMatchObject({ aggregatedOutput: 'second', status: 'inProgress' })
+  expect(notes.at(-1)?.params.item).toMatchObject({ exitCode: 17, status: 'failed' })
+})
+
+it('重开历史保留通用工具输出、真实补丁、退出码及显式可见的扩展消息', () => {
+  const patch = '--- a/main.ts\n+++ b/main.ts\n@@ -42,1 +42,1 @@\n-a\n+b'
+  const content = (text: string) => [{ type: 'text', text }]
+  const call = (id: string, name: string, args: object) => ({ type: 'toolCall', id, name, arguments: args })
+  const custom = { role: 'custom', content: '扩展提示', display: true, timestamp: 5 }
+  const { items } = messagesToThread({ id: 's1', cwd: '/work' }, [
+    { role: 'user', content: '检查' },
+    { role: 'assistant', content: [
+      call('r', 'read', { path: 'main.ts' }),
+      call('e', 'edit', { path: 'main.ts', edits: [{ oldText: 'a', newText: 'b' }] }),
+      call('c', 'bash', { command: 'exit 17' }),
+    ] },
+    { role: 'toolResult', toolCallId: 'r', content: content('文件内容') },
+    { role: 'toolResult', toolCallId: 'e', details: { patch } },
+    { role: 'toolResult', toolCallId: 'c', content: content('Command exited with code 17'), isError: true },
+    custom, { ...custom, content: '隐藏上下文', display: false },
+  ])
+  expect(items.slice(1)).toMatchObject([
+    { type: 'dynamicToolCall', contentItems: content('文件内容'), success: true },
+    { type: 'fileChange', changes: [{ diff: patch, authoritativeDiff: true }] },
+    { type: 'commandExecution', exitCode: 17, status: 'failed' },
+    { type: 'piCustomMessage', text: '扩展提示' },
+  ])
+})
+
 describe('真实 pi 录制事件回放 → v2 通知', () => {
   it('fixture 是真实录制的会话事件且不含凭据字段', () => {
     const events = realEvents()
@@ -60,6 +101,7 @@ describe('真实 pi 录制事件回放 → v2 通知', () => {
     const methods = notes.map((note) => note.method)
     expect(methods).toContain('item/agentMessage/delta')
     expect(methods).toContain('item/reasoning/summaryTextDelta')
+    expect(methods).toContain('item/commandExecution/outputDelta')
     expect(methods).toContain('item/started')
     expect(methods).toContain('item/completed')
 
@@ -105,6 +147,18 @@ describe('真实 pi 录制事件回放 → v2 通知', () => {
 })
 
 describe('turn 结束状态', () => {
+  it('pi 自动重试成功后按本次成功结算，扩展错误和最终重试错误仍保留', () => {
+    const failed = { type: 'message_end', message: { role: 'assistant', stopReason: 'error', errorMessage: '529 overloaded' } }
+    const success = { type: 'message_end', message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: '已恢复' }] } }
+    const settled = { type: 'agent_settled' }
+    expect(replay([failed, { type: 'auto_retry_start' }, success, { type: 'auto_retry_end', success: true }, settled]).turnEnd)
+      .toEqual({ status: 'completed', error: null })
+    expect(replay([failed, { type: 'auto_retry_end', success: false, finalError: '连续失败' }, settled]).turnEnd)
+      .toEqual({ status: 'failed', error: '连续失败' })
+    expect(replay([{ type: 'extension_error', error: '扩展失败' }, success, settled]).turnEnd)
+      .toEqual({ status: 'failed', error: '扩展失败' })
+  })
+
   it('abort 后的 agent_settled 映射为 interrupted', () => {
     const { notes, turnEnd } = replay([
       { type: 'message_start', message: { role: 'assistant', content: [] } },

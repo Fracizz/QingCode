@@ -266,7 +266,9 @@ export function SendQueue({
       {destination && (
         <Modal
           title={destinationText[destination.mode].title}
-          description={destinationText[destination.mode].description}
+          description={AGENT_CAPABILITIES[agent].ephemeralFork && destination.mode === 'side-continue'
+            ? `${destinationText[destination.mode].description} ${t('结束后将清除这次临时对话。')}`
+            : destinationText[destination.mode].description}
           onClose={closeDestination}
           onCloseAutoFocus={(event) => restoreMenuFocus(event, destination.id)}
           footer={

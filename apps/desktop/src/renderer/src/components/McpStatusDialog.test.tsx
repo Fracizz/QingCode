@@ -17,6 +17,31 @@ vi.mock('../lib/backend', async (importOriginal) => ({
   call: vi.fn(),
 }))
 
+it('pi 展示原生 MCP 文本，并提示运行中稍后刷新', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const transport = new BackendCodexTransport('local', 'pi', { send: vi.fn(), onRecv: () => () => {} })
+  const rpc = new CodexRpc(transport)
+  const request = vi.spyOn(rpc, 'request')
+    .mockResolvedValueOnce({ available: false, reason: 'busy' })
+    .mockResolvedValueOnce({ available: true, statusText: 'docs: connected, 2 tools' })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    await act(() => root.render(<TooltipProvider>
+      <McpStatusDialog targetId="local" agent="pi" rpc={rpc} threadId="thread" onClose={() => {}} />
+    </TooltipProvider>))
+    expect(document.body.textContent).toContain('请在当前轮次结束后刷新 MCP 状态')
+    await act(() => document.querySelector<HTMLButtonElement>('button[aria-label="刷新 MCP 状态"]')!.click())
+    expect(request).toHaveBeenLastCalledWith('qingcode/mcp/status', { threadId: 'thread' })
+    expect(document.body.querySelector('pre')?.textContent).toBe('docs: connected, 2 tools')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    rpc.dispose()
+    vi.unstubAllGlobals()
+  }
+})
+
 it('刷新失败仍显示上次的工具，确认后才在所属目标重新加载', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const previousTargets = useTargets.getState()

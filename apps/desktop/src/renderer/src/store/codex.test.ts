@@ -37,7 +37,7 @@ type CallParams = {
   agent?: string
   targetId?: string
   params?: { agent?: string }
-  msg?: { id?: number; method?: string; params?: { cursor?: string | null; cwd?: string; archived?: boolean; threadId?: string } }
+  msg?: { id?: number; method?: string; params?: { cursor?: string | null; cwd?: string; archived?: boolean; threadId?: string; ephemeral?: boolean } }
 }
 
 const emitRecv = (msg: unknown, agent = 'codex', targetId = 'local'): void => {
@@ -59,7 +59,9 @@ async function fakeCall(method: string, params?: CallParams): Promise<unknown> {
     const agent = params?.agent ?? 'codex'
     queueMicrotask(() => {
       const result =
-        msg?.method === 'thread/start'
+        msg?.method === 'thread/fork' && msg.params?.ephemeral
+          ? { thread: { id: 't1', ephemeral: true, forkedFromId: msg.params.threadId, status: { type: 'idle' }, turns: [] } }
+          : msg?.method === 'thread/start'
           ? { thread: { id: 't1', status: { type: 'idle' }, turns: [] } }
           : msg?.method === 'turn/start'
             ? { turn: { id: 'turn1', status: 'inProgress', items: [] } }
@@ -1233,8 +1235,11 @@ describe.each(['codex', 'claude', 'pi'] as const)('%s 侧边对话', (agent) => 
     await store().sendSide('', 'queue')
     expect(store().currentThreadId).toBe('parent')
     expect(store().sideChats[owner]).toMatchObject({ threadId: 't1', draft: '', annotations: [] })
+    const creation = agent === 'codex'
+      ? { method: 'thread/fork', params: { threadId: 'parent', ephemeral: true, excludeTurns: true } }
+      : { method: 'thread/start', params: { cwd: '/project', ephemeral: true } }
     expect(callMock.mock.calls.map(([, params]) => params)).toContainEqual(expect.objectContaining({
-      agent, msg: expect.objectContaining({ method: 'thread/start', params: { cwd: '/project', ephemeral: true } }),
+      agent, msg: expect.objectContaining(creation),
     }))
     store().setSideDraft('追问')
     store().closeSideChat()
@@ -1246,7 +1251,7 @@ describe.each(['codex', 'claude', 'pi'] as const)('%s 侧边对话', (agent) => 
     expect(store().sideChats[owner]).toMatchObject({ threadId: 't1', draft: '追问' })
     emitRecv({ method: 'turn/completed', params: { threadId: 't1', turn: { id: 'turn1', status: 'completed', items: [] } } }, agent)
     await store().sendSide('追问', 'queue')
-    expect(callMock.mock.calls.filter(([, params]) => params?.msg?.method === 'thread/start')).toHaveLength(1)
+    expect(callMock.mock.calls.filter(([, params]) => params?.msg?.method === creation.method)).toHaveLength(1)
     expect(callMock.mock.calls.filter(([, params]) => params?.msg?.method === 'turn/start')).toHaveLength(2)
     emitRecv({ method: 'turn/completed', params: { threadId: 't1', turn: { id: 'turn1', status: 'completed', items: [] } } }, agent)
     await store().endSideChat()
@@ -1396,6 +1401,26 @@ it('服务端关闭临时会话后保留摘录，重新开始时继续使用同�
   expect(store().currentThreadId).toBe('parent')
 })
 
+it('Codex 主对话没有已保存历史时保留侧聊草稿和引用', async () => {
+  callMock.mockImplementation((method: string, params?: CallParams) => {
+    if (method === 'codex.send' && params?.msg?.method === 'thread/fork') {
+      emitRecv({ id: params.msg.id, error: { code: -32600, message: 'no rollout found for thread id parent' } })
+      return Promise.resolve({})
+    }
+    return fakeCall(method, params)
+  })
+  useCodex.setState({ currentThreadId: 'parent' })
+  const store = useCodex.getState
+  store().openSideChat('一段摘录')
+  store().setSideDraft('首条追问')
+  await expect(store().sendSide('首条追问', 'queue')).resolves.toBe(false)
+  expect(store().sideChats[currentChatKey(store())]).toMatchObject({
+    threadId: null, draft: '首条追问', annotations: [{ quote: '一段摘录' }],
+    initialSend: { sendError: 'failed' },
+  })
+  expect(callMock.mock.calls.some(([, params]) => ['thread/start', 'turn/start'].includes(params?.msg?.method ?? ''))).toBe(false)
+})
+
 it('侧聊发送时拼入编辑后的引用，保留提交期间新加的引用', async () => {
   useCodex.setState({ currentThreadId: 'parent' })
   const store = useCodex.getState
@@ -1442,8 +1467,9 @@ it('重开临时侧聊后按原顺序保留队列，用户确认后才发送', a
   expect(Object.values(store().sideChats)[0]?.expired).toBe(true)
 
   callMock.mockImplementation(async (method: string, params?: CallParams) => {
-    if (params?.msg?.method === 'thread/start') {
-      emitRecv({ id: params.msg.id, result: { thread: { id: 't2', status: { type: 'idle' }, turns: [] } } })
+    if (params?.msg?.method === 'thread/fork') {
+      expect(params.msg.params).toEqual({ threadId: 'parent', ephemeral: true, excludeTurns: true })
+      emitRecv({ id: params.msg.id, result: { thread: { id: 't2', ephemeral: true, status: { type: 'idle' }, turns: [] } } })
       return {}
     }
     return fakeCall(method, params)

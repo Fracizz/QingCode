@@ -1,6 +1,6 @@
 import { useAtomicComposer } from '../features/composer/atomicComposer'
 import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react'
-import { AGENT_CAPABILITIES, resolveAccessMode, t, translateMessage, type SessionAccessSelection } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, resolveAccessMode, t, translateMessage, type PiExtensionUi, type SessionAccessSelection } from '@qn/codex-client'
 import { ArrowUp, FileText, Image as ImageIcon, ImageOff, ListTodo, Paperclip, Play, ShieldAlert, ShieldOff, X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import type { AgentKind } from '../../../shared/backendApi'
@@ -63,6 +63,7 @@ export function Composer({
   model,
   trailing,
   footer,
+  piExtensionUi,
   attach,
   slash,
   shortcuts,
@@ -98,6 +99,7 @@ export function Composer({
   sideScope?: { key: string; targetId: string; cwd: string | null; threadId: string | null; draftAccess?: SessionAccessSelection }
   contentWidthClassName?: string
   context?: ReactNode
+  piExtensionUi?: PiExtensionUi
   placeholder?: string
   autoFocus?: boolean
   leading?: ReactNode
@@ -224,6 +226,7 @@ export function Composer({
           />
         )}
 
+        {!queuedEdit && <PiWidgetLines lines={piExtensionUi?.above} />}
         {!queuedEdit && (showNoApprovals || (attach && !imageSupport.allowed) || imageBlock) && (
           <div className={cn('mb-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-ui-sm leading-4', !showNoApprovals && 'px-3')}>
             {showNoApprovals && (
@@ -477,6 +480,7 @@ export function Composer({
             </div>
           </div>}
         </div>
+        {!queuedEdit && piExtensionUi && <PiWidgetLines lines={[...piExtensionUi.below, ...piExtensionUi.status]} />}
         {compact ? <div aria-hidden className="mt-1.5 min-h-[var(--qn-chat-footer-height,1.5rem)]" /> : footer && (
           <div ref={footerRef} className="mt-1.5 flex min-h-6 items-center gap-x-2 px-3 text-ui-xs text-qn-muted @max-[30rem]:flex-wrap @max-[30rem]:gap-y-1 @min-[30rem]:gap-x-3">
             {footer}
@@ -485,4 +489,11 @@ export function Composer({
       </div>
     </div>
   )
+}
+
+function PiWidgetLines({ lines }: { lines?: readonly string[] }) {
+  if (!lines?.length) return null
+  return <div className="qn-scroll my-1 max-h-[min(6rem,18cqh)] overflow-y-auto whitespace-pre-wrap wrap-anywhere px-3 text-ui-sm text-qn-muted">
+    {lines.join('\n')}
+  </div>
 }

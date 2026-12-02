@@ -724,6 +724,14 @@ it('最终回复所在分页保留工作用时和回复时间，展开后显示�
     expect(host.textContent).toContain('先梳理引用点')
     expect(host.textContent).toContain('已运行 1 条命令')
     expect(host.textContent).toContain('改动 1 个文件')
+    const toolSummary = [...host.querySelectorAll('summary')].find((entry) => entry.textContent?.includes('已运行 1 条命令'))!
+    await act(() => {
+      const details = toolSummary.closest('details')!
+      details.open = true
+      details.dispatchEvent(new Event('toggle'))
+    })
+    const thought = [...host.querySelectorAll('summary')].find((entry) => entry.textContent === '思考过程')
+    expect(thought?.querySelector('.lucide-lightbulb')).toBeTruthy()
   } finally {
     await act(() => root.unmount())
     useApp.setState(initial)
@@ -816,7 +824,10 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
   interrupt.mockImplementation(() => new Promise((_, reject) => { rejectStop = reject }))
 
   function setTurn(view: ThreadView) {
-    useApp.setState({ sessions: { [session.key]: { ...session, state: { threads: { thread: view } } } } })
+    useApp.setState({ sessions: { [session.key]: { ...session, state: { threads: {
+      thread: view,
+      'other-thread': { ...view, id: 'other-thread' },
+    } } } } })
   }
 
   function stopButton(label: string) {
@@ -905,6 +916,11 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(editor, '修改后开始')
       editor.dispatchEvent(new Event('input', { bubbles: true }))
     })
+    await act(() => useApp.setState({ selectedThreadId: 'other-thread' }))
+    expect(host.querySelector('dialog textarea')).toBeNull()
+    await act(() => useApp.setState({ selectedThreadId: thread.id }))
+    expect(host.querySelector<HTMLTextAreaElement>('dialog textarea')?.value).toBe('修改后开始')
+    expect(sendRevision).not.toHaveBeenCalled()
     await act(() => host.querySelector<HTMLButtonElement>('dialog button[type="submit"]')!.click())
     expect(sendRevision).toHaveBeenCalledExactlyOnceWith('message', '修改后开始', [])
     expect(host.querySelector('dialog')).toBeNull()

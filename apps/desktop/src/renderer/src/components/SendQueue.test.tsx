@@ -194,6 +194,7 @@ it.each([
     const dialog = document.querySelector('[role="dialog"]')!
     expect(dialog.querySelector('h2')?.textContent).toBe(label)
     expect(dialog.textContent).toContain('首轮仍在运行时使用已保存的内容')
+    expect(dialog.textContent?.includes('结束后将清除这次临时对话。')).toBe(label === '侧边栏继续')
     const buttons = [...dialog.querySelectorAll<HTMLButtonElement>('button')]
     expect(buttons.find((button) => button.textContent === submit)?.disabled).toBe(false)
     await act(() => buttons.find((button) => button.textContent === '取消')!.click())

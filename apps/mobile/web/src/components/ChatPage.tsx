@@ -315,9 +315,11 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     const first = turnOpeners.keys().next().value
     return first && branchPoint(view, first)?.kind === 'start' ? first : null
   }, [turnOpeners, view?.historyCursor])
+  const revisionScope = selectedThreadId ? JSON.stringify([activeId, fingerprint, selectedTargetId, selectedAgent, selectedThreadId]) : undefined
   const revisionFor = (itemId: string) => {
-    if (!selectedThreadId || (!revisionCaps.revertFirstTurn && itemId === startingMessage) || !canReviseMessage(revisionCaps, running, itemId, turnOpeners)) return {}
+    if (!selectedThreadId || (!revisionCaps.revertFirstTurn && itemId === startingMessage) || !canReviseMessage(revisionCaps, running, itemId, turnOpeners)) return { revisionScope }
     return {
+      revisionScope,
       onResend: async (text: string, attachments: UserInput[]) => {
         const sent = await sendRevision(itemId, text, attachments)
         if (sent) jumpToLatest()
@@ -601,6 +603,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
         <QueuedMessages key={`queue:${chatKey}`} running={running} canSteer={canSteer} skills={skills} />
         <ChatComposer
           key={chatKey}
+          piExtensionUi={view?.piExtensionUi}
           promptSuggestion={availablePromptSuggestion(view, eventsConnected, queuedCount > 0, approvals.length > 0)}
           draftKey={chatKey}
           historyScope={activeId && selectedTargetId

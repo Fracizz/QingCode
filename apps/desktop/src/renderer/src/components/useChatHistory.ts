@@ -51,6 +51,11 @@ function bottomOf(scroll: HTMLElement): number {
   return Math.max(0, scroll.scrollHeight - scroll.clientHeight)
 }
 
+function editingMessage(scroll: HTMLElement): boolean {
+  const editor = scroll.ownerDocument.activeElement?.closest('[data-chat-revision]')
+  return !!editor && scroll.contains(editor)
+}
+
 export function useChatHistory({ flow, chatKey, active = true, visible = true, animateFromThread, historyCursor, loadEarlierHistory }: {
   flow: readonly TurnEntry[]
   chatKey: string | null
@@ -117,7 +122,7 @@ export function useChatHistory({ flow, chatKey, active = true, visible = true, a
     if (!visible || !scroll || !content) return
     // 图片、折叠工具组和输入框都能改变视口，只有正在跟随最新消息时才自动贴底。
     const observer = new ResizeObserver(() => {
-      if (following.current) scroll.scrollTop = bottomOf(scroll)
+      if (following.current && !editingMessage(scroll)) scroll.scrollTop = bottomOf(scroll)
     })
     observer.observe(scroll)
     observer.observe(content)
@@ -175,7 +180,7 @@ export function useChatHistory({ flow, chatKey, active = true, visible = true, a
           },
         })
       }
-    } else if (following.current && !hasNewer) scroll.scrollTop = bottomOf(scroll)
+    } else if (following.current && !hasNewer && !editingMessage(scroll)) scroll.scrollTop = bottomOf(scroll)
   }, [flow, chatKey, active, visible, historyStart, historyCursor, hasNewer, bottom, follow, stopScrollAnimation])
 
   const setStart = (index: number, offset = 0) => {

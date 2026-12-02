@@ -39,23 +39,24 @@
 | 归档 / 恢复 | ✓ | ✓ | ✓ | Claude、pi 由 daemon 记录 |
 | 永久删除（仅桌面） | ✓ | ✓ | ✗ | Claude：SDK `deleteSession`；pi RPC 文档没有删除命令 |
 | 重命名 | ✓ | ✓ | ✓ | Claude：SDK `renameSession`；pi：`set_session_name`，会启动会话进程 |
-| 分支（fork） | ✓ | ✓ | ✓ | |
+| 分支（fork） | ✓ | ✓ | ✓ | Codex 电脑版侧聊使用官方临时分支。pi 通过公开会话头识别分支来源，并向两端同步 |
 | 编辑重发 | ◐ | ✓ | ✓ | 三者均在原会话回退。Codex 使用 `thread/revert`，Claude 使用 [SDK 的 `resumeSessionAt`](https://code.claude.com/docs/en/agent-sdk/typescript)（需要已保存的前序消息），pi 使用 [扩展的 `ctx.navigateTree`](https://github.com/earendil-works/pi/blob/v1.6.0/packages/coding-agent/docs/extensions.md#ctxnavigatetreetargetid-options) |
 | 文件 checkpoint 回滚（仅桌面） | ◐ | ✗ | ✗ | Claude：SDK `rewindFiles`，只覆盖 Write、Edit、NotebookEdit，对话不回退 |
 | 流式正文、思考 | ✓ | ✓ | ✓ | |
-| 工具卡片 | ◐ | ◐ | ◐ | 命令、改文件、子代理、压缩有专用展示。动态工具及 MCP 调用可展开查看状态和文本结果。桌面主聊、侧聊和手机共用工作过程分组 |
-| 文件 diff | ◐ | ✓ | ◐ | Claude、pi 由工具参数合成，没有真实行号 |
+| 工具卡片 | ◐ | ◐ | ◐ | 命令、改文件、子代理、压缩有专用展示。动态工具及 MCP 调用可展开查看状态和文本结果。pi 的历史保留工具文本，shell 使用原生部分输出和可用的退出码。桌面主聊、侧聊和手机共用工作过程分组 |
+| 文件 diff | ◐ | ✓ | ◐ | Claude 由工具参数合成。pi 的 `edit` 优先使用原生补丁，未提供补丁时按参数生成预览 |
 | 计划 / TODO | ◐ | ✓ | — | 两端共用 `turn/plan/updated`。Claude 由任务工具合成，部分模型默认没有这些工具 |
 | 中断 | ✓ | ✓ | ✓ | Claude 只中断当前轮、保留后台任务（侧聊除外）；pi 先清队列 |
-| 运行中错误与重试提示 | ✓ | ◐ | ✓ | Claude 读取公开 SDK 的 [`api_retry`](https://code.claude.com/docs/en/agent-sdk/typescript#sdkapiretrymessage) 状态码和错误类型。Codex 使用 `error` 通知，发布版首次 WebSocket 重试可能静默。pi 使用原生 `auto_retry_start` |
+| 运行中错误与重试提示 | ✓ | ◐ | ✓ | Claude 读取公开 SDK 的 [`api_retry`](https://code.claude.com/docs/en/agent-sdk/typescript#sdkapiretrymessage) 状态码和错误类型。Codex 使用 `error` 通知，发布版首次 WebSocket 重试可能静默。pi 使用原生 `auto_retry_start` / `auto_retry_end`，实时结算与历史采用同一成功状态 |
 | 引导（steer） | ◐ | ✓ | ✓ | 运行中默认引导，可改排队或打断；不可用时回退排队或普通发送。Claude 可能落到下一轮 |
 | 轮次外运行 | ✓ | ✓ | ✓ | Claude 自行续跑、pi 扩展触发或队列续跑显示为独立轮次 |
 | 审批 | ✓ | ✓ | — | pi 默认直接执行工具。可自行加载 [pi 官方命令确认示例](../packages/server/src/pi/README.md#命令确认)，命中的 Bash 命令在对话中以扩展提问确认 |
+| pi 扩展展示 | — | — | ◐ | 官方 RPC 状态、文本组件及标为可见的自定义消息。输入框前后随扩展状态更新 |
 | Agent 提问 | ✓ | ✓ | ✓ | pi：扩展对话框 `select` / `confirm` / `input` / `editor` |
 | 异步提问 | — | ✓ | — | 按消息里的结构化问题展示，轮次结束后仍可向原对话发送答案，改发普通消息视为跳过此前未答的题 |
 | 会话目标与原生评审 | — | ✓ | — | Codex 的稳定 `thread/goal/*` 和 `review/start`。临时侧聊支持评审，目标需要持久会话 |
 | MCP elicitation | ✓ | ✓ | — | 表单转问答卡片；无字段与网址请求只有允许、拒绝 |
-| MCP 状态 | ◐ | ✓ | ◐ | 桌面主聊可查看 Codex、Claude 当前对话的服务和工具。Codex 用 `mcpServerStatus/list`，Claude 用已启动 query 的 `mcpServerStatus()`。pi 原生命令和扩展通知在时间线显示 |
+| MCP 状态 | ◐ | ✓ | ◐ | 桌面主聊可查看 Codex、Claude 当前对话的服务和工具。Codex 用 `mcpServerStatus/list`，Claude 用已启动 query 的 `mcpServerStatus()`。pi 主聊状态面板借用已就绪的空闲会话，读取原生 `/mcp` 文本，扩展通知仍可在时间线查看 |
 | MCP 单服务操作 | ✓ | — | — | Claude 空闲会话在桌面显式重连或启停，操作范围为该会话 |
 | MCP 重新加载（仅桌面） | ✗ | ◐ | — | 支持的本机或 SSH 目标由用户确认后重新加载已运行 Codex 进程的 MCP 配置。Claude 和 Codex 的配置与认证均由目标上的官方程序处理 |
 | 已安装的 Agent 插件（仅桌面） | — | ◐ | — | 用户在设置主动读取时，通过 `plugin/installed` 查询已运行 Codex 的插件名、有效启用状态、版本和来源 |

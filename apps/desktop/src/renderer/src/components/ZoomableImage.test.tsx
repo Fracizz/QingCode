@@ -56,3 +56,31 @@ it('图片超出视口后可按住左键平移，拖动结束后保留原始尺�
     vi.unstubAllGlobals()
   }
 })
+
+it('仅有 viewBox 的 SVG 使用浏览器提供的尺寸，并可切换到原始大小', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const src = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 400"/>'
+  const onImageLoad = vi.fn()
+  try {
+    await act(() => root.render(<ZoomableImage src={src} alt="SVG" allowOriginalSize onImageLoad={onImageLoad} />))
+    const image = host.querySelector('img')!
+    Object.defineProperties(image, { naturalWidth: { value: 300 }, naturalHeight: { value: 150 } })
+    await act(() => image.dispatchEvent(new Event('load')))
+    expect(image.style.width).toContain('300px')
+    expect(image.style.width).toContain('100cqh')
+    expect(onImageLoad).toHaveBeenCalledTimes(1)
+
+    const originalSize = [...host.querySelectorAll('button')].find((button) => button.textContent === '原始尺寸')!
+    await act(() => originalSize.click())
+    expect(image.style.width).toBe('300px')
+
+    await act(() => root.render(<ZoomableImage src="data:image/png;base64,AAAA" alt="PNG" allowOriginalSize />))
+    expect(image.style.width).toBe('')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    vi.unstubAllGlobals()
+  }
+})

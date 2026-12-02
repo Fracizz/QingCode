@@ -1,7 +1,7 @@
 import type { Thread } from './codex-types'
 import type { ThreadHistoryCursor, ThreadHistoryPage } from './api'
 import { itemViewFromRaw, mergeItemView, mergeSubagentHistory } from './conversationItems'
-import { arrayOf, asRecord, errorText, idValue, optionalNumber, scalarText } from './conversationPayload'
+import { arrayOf, asRecord, errorText, idValue, optionalNumber, parsePiExtensionUi, scalarText } from './conversationPayload'
 import { emptyState, ownThread, statusFromActivity, turnMeta, withThread, type ConversationState, type ItemView, type LoadableThread, type ThreadView } from './conversationState'
 import { parsePlan, type PlanView } from './plan'
 import { subagentThreadMetadata } from './subagents'
@@ -9,7 +9,7 @@ import { isThreadOutcome, threadActivityFromStatus, type ThreadOutcome } from '.
 
 /** 重新加载历史时，把本机插入的提示放回它所在的用户消息之前；找不到那条消息就丢弃。 */
 function restoreNotices(previous: readonly ItemView[] | undefined, items: ItemView[]): ItemView[] {
-  const notices = previous?.filter((item): item is Extract<ItemView, { kind: 'notice' }> => item.kind === 'notice')
+  const notices = previous?.filter((item): item is Extract<ItemView, { kind: 'notice' }> => item.kind === 'notice' && !item.persistent)
   if (!notices?.length) return items
   const out: ItemView[] = []
   const placed = new Set<string>()
@@ -126,6 +126,7 @@ export function loadThread(s: ConversationState, thread: LoadableThread): Conver
   else if (previous?.tokenUsage !== undefined) next.tokenUsage = previous.tokenUsage
   if (previous?.sessionUsage) next.sessionUsage = previous.sessionUsage
   if (raw.compactInstructions === true) next.compactInstructions = true
+  next.piExtensionUi = 'piExtensionUi' in raw ? parsePiExtensionUi(raw.piExtensionUi) : previous?.piExtensionUi
   // Codex 历史不带清单、分页可能不含最新清单：没读到时沿用已知的。
   const plan = historyPlan ?? previous?.plan
   if (plan) next.plan = plan
@@ -174,6 +175,7 @@ export function loadRecentThreadHistory(
     if (changed.length) next.items = mergeSubagentHistory(recent.items, changed, before?.items ?? [])
     // 读历史期间收到的清单比历史新。
     if (live.plan && live.plan !== before?.plan) next.plan = live.plan
+    if (live.piExtensionUi !== before?.piExtensionUi) next.piExtensionUi = live.piExtensionUi
     if (live.promptSuggestion !== before?.promptSuggestion) {
       if (live.promptSuggestion) next.promptSuggestion = live.promptSuggestion
       else delete next.promptSuggestion
