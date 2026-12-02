@@ -51,12 +51,18 @@ export function parseDockPrefs(raw: string | null | undefined): DockPrefs {
 type DockState = DockPrefs & {
   view: DockView | null
   fileTool: 'explorer' | 'search'
+  /** 工具列显示「选择面板」页。只是临时状态，不写入存储，也不计入右侧布局记忆。 */
+  picker: boolean
   setView: (view: DockView) => void
   toggleView: (view: DockView) => void
   /** 再次点击当前工具即收起 */
   toggleTool: (tool: DockTool) => void
   showTool: (tool: DockTool) => void
+  /** 收起工具列，选择页一并关闭 */
   hideTool: () => void
+  /** 以工具列宽度展开选择页 */
+  showPicker: () => void
+  hidePicker: () => void
   setFilesWidth: (width: number) => void
   setToolWidth: (width: number) => void
   setPreviewWidth: (width: number | null) => void
@@ -81,20 +87,21 @@ const persist = (prefs: DockPrefs): void => {
 export const useDock = create<DockState>((set, get) => {
   let pendingTool: Pick<DockPrefs, 'tool'> | undefined
   const requestedTool = () => pendingTool ? pendingTool.tool : get().tool
-  const update = (patch: Partial<DockPrefs & { view: DockView }>): void => {
+  const update = (patch: Partial<DockPrefs & { view: DockView; picker: boolean }>): void => {
     set(patch)
     const { tool, filesWidth, toolWidth, previewWidth } = get()
     persist({ tool, filesWidth, toolWidth, previewWidth })
   }
   const setTool = (tool: DockTool | null): void => {
-    if (tool === requestedTool()) return
+    const { picker } = get()
+    if (tool === requestedTool() && !picker) return
     // 截图后的更新是异步的，较早的点击不能覆盖刚选中的工具。
     pendingTool = undefined
     const { view, tool: currentTool } = get()
-    if (tool === currentTool) return
-    // 工具互换时宽度相同，直接更新内容即可。
-    if (view !== 'chat' || (tool && currentTool)) {
-      update({ tool })
+    if (tool === currentTool && !picker) return
+    // 工具互换或从选择页选中工具时宽度相同，直接更新内容即可。
+    if (view !== 'chat' || (tool && (currentTool || picker))) {
+      update({ tool, picker: false })
       return
     }
     const change = { tool }
@@ -102,15 +109,17 @@ export const useDock = create<DockState>((set, get) => {
     transitionLayout('dock', () => {
       if (pendingTool !== change) return
       pendingTool = undefined
-      update(change)
+      update({ tool, picker: false })
     })
   }
   return {
     ...read(),
     view: 'chat',
     fileTool: 'explorer',
-    setView: (view) => set({ view }),
-    toggleView: (view) => set((state) => ({ view: state.view === view ? null : view })),
+    picker: false,
+    // 离开对话视图时关闭选择页，回到对话时不会再冒出来。
+    setView: (view) => set(view === 'chat' ? { view } : { view, picker: false }),
+    toggleView: (view) => set((state) => ({ view: state.view === view ? null : view, picker: false })),
     toggleTool: (tool) => {
       const { view } = get()
       if (view === 'files' && (tool === 'explorer' || tool === 'search')) {
@@ -121,11 +130,16 @@ export const useDock = create<DockState>((set, get) => {
         setTool(requestedTool() === tool ? null : tool)
       } else {
         pendingTool = undefined
-        transitionLayout('view', () => update({ view: 'chat', tool }))
+        transitionLayout('view', () => update({ view: 'chat', tool, picker: false }))
       }
     },
     showTool: setTool,
     hideTool: () => setTool(null),
+    showPicker: () => {
+      pendingTool = undefined
+      update({ tool: null, picker: true })
+    },
+    hidePicker: () => set({ picker: false }),
     setFilesWidth: (width) => update({ filesWidth: clamp(width, DEFAULT_DOCK.filesWidth, FILES_MIN, FILES_MAX) }),
     setToolWidth: (width) => update({ toolWidth: clamp(width, DEFAULT_DOCK.toolWidth, TOOL_MIN) }),
     setPreviewWidth: (width) => update({ previewWidth: clamp(width, null, TOOL_MIN) }),
