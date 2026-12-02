@@ -22,6 +22,7 @@ it('行内只留引导、更多、移除，新会话入口在更多面板中且�
   const release = vi.fn()
   const send = vi.fn().mockResolvedValue(true)
   const save = vi.fn().mockResolvedValue(true)
+  const retry = vi.fn().mockResolvedValue(undefined)
   const message: QueuedSend = {
     id: 'message', text: '排队正文 /plan 继续 /review', annotations: [], delegate: false, overrides: {}, attachments: [
       { type: 'skill', name: 'review', path: '/review/SKILL.md' },
@@ -41,7 +42,7 @@ it('行内只留引导、更多、移除，新会话入口在更多面板中且�
       useApp.setState({
         activeId: 'desktop', selectedTargetId: 'local', selectedAgent: 'codex', selectedThreadId: 'thread',
         eventsConnected: true, queuedSends: { [key('codex')]: [message, skillOnly, compact, plain, imageMessage], [key('claude')]: [message] },
-        beginQueuedEdit: () => release, editQueuedSend: save, sendQueuedInNewThread: send,
+        beginQueuedEdit: () => release, editQueuedSend: save, sendQueuedInNewThread: send, retryQueuedSend: retry,
       })
       root.render(<QueuedMessages running canSteer />)
     })
@@ -111,6 +112,15 @@ it('行内只留引导、更多、移除，新会话入口在更多面板中且�
     expect(host.querySelector('textarea')?.value).toBe('看')
     await act(() => button('保存').click())
     expect(save).toHaveBeenCalledExactlyOnceWith('with-image', '看', undefined, [0])
+
+    expect(button('立即发送')).toBeUndefined()
+    await act(() => root.render(<QueuedMessages running={false} canSteer={false} />))
+    expect(button('引导')).toBeUndefined()
+    expect(host.querySelectorAll('li .qn-queue-steer')).toHaveLength(1)
+    await act(() => button('立即发送').click())
+    expect(retry).toHaveBeenCalledExactlyOnceWith(message.id)
+    await act(() => useApp.setState({ eventsConnected: false }))
+    expect(button('立即发送').disabled).toBe(true)
   } finally {
     await act(() => root.unmount())
     for (const name of ['showModal', 'close']) {

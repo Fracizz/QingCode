@@ -101,6 +101,10 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
   const connecting = targetState === 'connecting' || targetState === 'deploying'
   const needsTarget = targetState === 'idle' || targetState === 'error'
   const canReadAuth = connected && targetState === 'ready'
+  const authNeedsCheck = !!auth?.failed.length || agents.some((agent) => {
+    const status = auth?.readings[agent]?.status
+    return status === 'required' || status === 'providerRequired'
+  })
   const authConfig = JSON.stringify(agents.map(agent => [agent, settings?.agents[targetId]?.[agent]?.runtimeId]))
   const hasAuth = !!auth
   useEffect(() => {
@@ -179,7 +183,7 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
           )
         })}
       </div>
-      {canReadAuth && (auth?.failed.length || error || agents.some(agent => sessions[sessionKey(targetId, agent)]?.openError)) ? (
+      {canReadAuth && authNeedsCheck ? (
         // 提示紧贴上方列表会粘成一块，需要和列表留出间距
         <div className="mt-3"><Note message={t('可点「重新检测」确认当前认证状态。')} tone="warn" /></div>
       ) : null}

@@ -130,6 +130,7 @@ import {
 import {
   isHeartbeat,
   MobileCodexTransport,
+  reconnectDelay,
 } from './transport'
 import { QUEUE_STORAGE_KEY, restoreQueues, type QueuedSend } from './queuedSends'
 import { useSkills } from './skills'
@@ -149,7 +150,7 @@ import type {
 import type { MobileServerCall } from '@qn/codex-client'
 import { accessPreference, activeConnection, chatPathUntrusted, currentCwd, modelPrefsOf, selectedSendAddress, sendKey, storedAccess, type SendAddress } from './store/chatState'
 import { createSendQueue, type SendActions } from './store/sendQueue'
-import { connectSavedTarget, createAgentSessions, disconnectedHostMessage, isTargetDisconnected, type AgentSessionActions } from './store/agentSessions'
+import { connectSavedTarget, createAgentSessions, disconnectedHostMessage, isRetryableSessionRecovery, isTargetDisconnected, type AgentSessionActions } from './store/agentSessions'
 import { createDesktopConnection, STORAGE_ACTIVE, STORAGE_CONNECTIONS, type DesktopConnectionActions, type FormState } from './store/desktopConnection'
 import { createFileViewer, type FileViewerActions, type ViewerState } from './store/fileViewer'
 import { createMobileQuota, type QuotaActions, type RateLimitEntry } from './store/quota'
@@ -1124,7 +1125,7 @@ export const useApp = create<AppState>((set, get, api) => {
           }
           completedTurns.set(transport, turns)
         }
-        if (typeof params?.threadId === 'string' && !desktopConnection.reconnectTask && !get().sessions[key]?.linkInterrupted
+        if (typeof params?.threadId === 'string' && !agentSessions.isRecovering(key) && !get().sessions[key]?.linkInterrupted
           && get().sessions[key]?.state.threads[params.threadId]?.status !== 'running') {
           const address = { desktopId: conn.id, targetId, agent, threadId: params.threadId }
           if (turn?.status === 'completed') void sendQueue.flushQueue(address)
@@ -1133,7 +1134,7 @@ export const useApp = create<AppState>((set, get, api) => {
             sendQueue.pauseQueue(sendKey(address), '上一轮未完成，队列已暂停')
           }
         }
-      } else if (method === 'error' && !desktopConnection.reconnectTask && !get().sessions[key]?.linkInterrupted
+      } else if (method === 'error' && !agentSessions.isRecovering(key) && !get().sessions[key]?.linkInterrupted
         && typeof params?.threadId === 'string' && params.willRetry !== true
         && get().sessions[key]?.state.threads[params.threadId]?.status !== 'running') {
         // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
@@ -1295,8 +1296,9 @@ export const useApp = create<AppState>((set, get, api) => {
     queueStorageWrite,
     drafts: { key: currentDraftKey, get: (key) => drafts[key], save: saveDraft, saveActiveChat },
     patchSession,
-    withSession: (targetId, agent, nav) => agentSessions.withSession(targetId, agent, nav),
+    withSession: (targetId, agent, nav, waitFor) => agentSessions.withSession(targetId, agent, nav, waitFor),
     reloadConversation: (session, threadId, isCurrent) => agentSessions.reloadConversation(session, threadId, isCurrent),
+    waitForRecovery: (key) => agentSessions.waitForRecovery(key),
     retryQueueHistory: (conn, session, threadId) => agentSessions.retryQueueHistory(conn, session, threadId),
     flushDeltas: (key) => deltaBuffers.get(key)?.flush(key),
     turnCompleted: (session, turnId) => completedTurns.get(session.transport)?.has(turnId) === true,
@@ -1523,6 +1525,7 @@ export const useApp = create<AppState>((set, get, api) => {
       // 设置变更通知可能晚于旧请求发出，此时必须重查并丢弃旧结果。
       const read: NonNullable<typeof agentSettingsRead> = { scope, expiresAt: 0 }
       agentSettingsRead = read
+      const priorQueueSession = get().agentSettings?.queueSession
       const isCurrent = () => agentSettingsRead === read && epoch === desktopConnection.desktopEpoch &&
         streamEpoch === desktopConnection.eventStreamEpoch && get().activeId === conn.id
       read.pending = (async () => {
@@ -1531,6 +1534,9 @@ export const useApp = create<AppState>((set, get, api) => {
           if (!isCurrent()) return
           const agentSettings = parseMobileAgents(result)
           if (agentSettings) {
+            const currentQueueSession = get().agentSettings?.queueSession
+            // 设置回包可能晚于收回回执，保留回执已轮换的代发会话。
+            if (agentSettings.queueSession === priorQueueSession && currentQueueSession) agentSettings.queueSession = currentQueueSession
             read.expiresAt = Date.now() + AGENT_SETTINGS_MAX_AGE_MS
             set({ agentSettings, legacyAgentSettings: agentSettings.globalAccessModes === undefined })
           }
@@ -1974,13 +1980,37 @@ export const useApp = create<AppState>((set, get, api) => {
         return false
       }
       const streamEpoch = desktopConnection.eventStreamEpoch
+      const key = sessionKey(targetId, picked)
       let startSent = false
+      let retryTimer: ReturnType<typeof setTimeout> | undefined
+      let finishRetry: (() => void) | undefined
+      const prepareAgent = async () => {
+        for (let attempt = 0; isCurrent(); attempt++) {
+          const linkEpoch = targetLinkEpochs.get(targetId)
+          const ready = await desktopConnection.whileConnected(() => get().ensureOpen(targetId, picked, { waitFor: 'replay' }))
+          if (!isCurrent()) return
+          const state = get()
+          const session = state.sessions[key]
+          if (!state.eventsConnected || streamEpoch !== desktopConnection.eventStreamEpoch) throw new Error(t('事件连接已断开'))
+          if (linkEpoch === targetLinkEpochs.get(targetId)) {
+            if (ready && session?.opened) return { session, linkEpoch }
+            const target = state.targetStates[targetId]?.state
+            if (target === 'idle' || target === 'error') throw new Error(disconnectedHostMessage(state, targetId))
+            if (session?.openError && !isRetryableSessionRecovery(new NativeRequestError(session.openError, session.openErrorCode))) {
+              throw new Error(session.openError)
+            }
+          }
+          // 回放失败或目标换链路时，创建请求还没发出，可以继续等所选 Agent 恢复。
+          await new Promise<void>((resolve) => {
+            finishRetry = resolve
+            retryTimer = setTimeout(resolve, reconnectDelay(attempt))
+          })
+        }
+      }
       const create = async (): Promise<boolean> => {
-        if (!isCurrent()) return false
-        const ready = await desktopConnection.whileConnected(() => get().ensureOpen(targetId, picked, { waitFor: 'replay' }))
-        if (!isCurrent()) return false
-        const session = get().sessions[sessionKey(targetId, picked)]
-        if (!ready || !session) throw new Error(session?.openError ?? t('{agent} 未就绪', { agent: agentLabel(picked) }))
+        const prepared = await prepareAgent()
+        if (!prepared || !isCurrent()) return false
+        const { session, linkEpoch } = prepared
         const prefs = preset ? { model: preset.model, effort: preset.effort, serviceTier: null } : modelPrefsOf(get(), targetId, picked, null)
         if (preset && preset.accessMode !== 'default' && (!session.accessSupported ||
           !sessionAccessOptions(picked).some((option) => option.mode === preset.accessMode))) {
@@ -1998,6 +2028,11 @@ export const useApp = create<AppState>((set, get, api) => {
           throw new Error(t('此目标没有预设中的模型或推理强度'))
         }
         if (!get().eventsConnected || streamEpoch !== desktopConnection.eventStreamEpoch) throw new Error(t('事件连接已断开'))
+        const active = get().sessions[key]
+        if (!active?.opened || active.transport !== session.transport || active.restartEpoch !== session.restartEpoch ||
+          linkEpoch !== targetLinkEpochs.get(targetId)) {
+          throw new Error(t('对话连接已断开，操作时会尝试重新连接'))
+        }
         startSent = true
         const result = await startThread(session.rpc, cwd ? { cwd } : {})
         const current = get().sessions[session.key]
@@ -2049,6 +2084,8 @@ export const useApp = create<AppState>((set, get, api) => {
       } finally {
         finished = true
         clearTimeout(timer)
+        clearTimeout(retryTimer)
+        finishRetry?.()
         if (cancel) signal?.removeEventListener('abort', cancel)
       }
     },

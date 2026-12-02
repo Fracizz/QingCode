@@ -32,10 +32,16 @@ it('锁屏时保存完成后补交排队消息，解锁后按游标补齐并收�
   let readAfterTakeFailures = 0
   let checkHistoryRecovery = false
   let tookRemainingQueue = false
+  let firstHistoryRead: Promise<void> | undefined
+  let finishFirstHistoryRead: (() => void) | undefined
   let locked = false
   let completeCreate: (() => void) | undefined
   let holdTargets: Promise<void> | undefined
   let releaseTargets: (() => void) | undefined
+  let holdAgentSettings: Promise<void> | undefined
+  let releaseAgentSettings: (() => void) | undefined
+  let holdClaudeAttach: Promise<void> | undefined
+  let releaseClaudeAttach: (() => void) | undefined
   let holdQueueSave: Promise<void> | undefined
   let releaseQueueSave: (() => void) | undefined
   const actualStorageSet = gateway.storageSet.bind(gateway)
@@ -56,6 +62,10 @@ it('锁屏时保存完成后补交排队消息，解锁后按游标补齐并收�
       targetReads++
       await holdTargets
     }
+    if (method === 'server.req') {
+      const request = params as { method: string; params?: { agent?: string } }
+      if (request.method === 'codex.attach' && request.params?.agent === 'claude') await holdClaudeAttach
+    }
     if (method === 'codex.send') {
       const request = params as { msg?: { id: string; method: string }; replyViaHttp?: boolean }
       if (request.msg?.method === 'thread/start') {
@@ -66,6 +76,7 @@ it('锁屏时保存完成后补交排队消息，解锁后按游标补齐并收�
       if (checkHistoryRecovery && request.msg?.method === 'thread/read') {
         if (!tookRemainingQueue) {
           historyReadsBeforeTake++
+          finishFirstHistoryRead?.()
           throw Object.assign(new Error('历史请求超时'), { code: 'timeout' })
         }
         historyReadsAfterTake++
@@ -88,13 +99,19 @@ it('锁屏时保存完成后补交排队消息，解锁后按游标补齐并收�
         failedTake = true
         throw Object.assign(new Error('网络尚未恢复'), { code: 'network' })
       }
-      if (checkHistoryRecovery) tookRemainingQueue = true
+      if (checkHistoryRecovery) {
+        await firstHistoryRead
+        tookRemainingQueue = true
+      }
       const queues = relayed.length ? [{ targetId: 'local', agent: 'codex', threadId: 't-demo', sentIds }] : []
       sentIds = []
       return { queues } as never
     }
     const result = await actualRpc(...args)
-    if (method === 'mobile.agents') return { ...result as object, backgroundQueue: true } as never
+    if (method === 'mobile.agents') {
+      await holdAgentSettings
+      return { ...result as object, backgroundQueue: true } as never
+    }
     return result
   })
   const advance = async <T>(task: Promise<T>, ms = 150): Promise<T> => {
@@ -122,6 +139,7 @@ it('锁屏时保存完成后补交排队消息，解锁后按游标补齐并收�
     await advance(state().selectProject('p-local'), 300)
     await expect(advance(state().openThread('t-demo', 'codex'))).resolves.toBe(true)
     await advance(state().loadModels('local', 'codex'))
+    await expect(advance(state().ensureOpen('local', 'claude'))).resolves.toBe(true)
 
     const first = { model: 'gpt-5.5-codex', effort: 'high', serviceTier: null }
     const relayedPrefs = { model: 'gpt-5.5-mini', effort: 'minimal', serviceTier: null }
@@ -161,27 +179,39 @@ it('锁屏时保存完成后补交排队消息，解锁后按游标补齐并收�
     expect(opened).toHaveBeenCalledTimes(1)
     expect(recoveredSince()).toBe(0)
     holdTargets = new Promise<void>((resolve) => { releaseTargets = resolve })
+    holdAgentSettings = new Promise<void>((resolve) => { releaseAgentSettings = resolve })
+    holdClaudeAttach = new Promise<void>((resolve) => { releaseClaudeAttach = resolve })
     changeVisibility('visible')
     window.__qnResume?.()
     await vi.advanceTimersByTimeAsync(300)
     expect(opened).toHaveBeenCalledTimes(1)
     expect(recoveredSince()).toBe(1)
+    expect(shown()).toHaveLength(1)
     expect(failedTake).toBe(true)
     expect(queue()[0]?.relayPending).toBe(true)
 
     await vi.advanceTimersByTimeAsync(1200)
     expect(queue()).toEqual([])
+    expect(JSON.parse(await advance(gateway.storageGet(QUEUE_STORAGE_KEY)) ?? '{}')).toEqual({})
     expect(defaults()).toEqual(relayedPrefs)
     expect(shown()).toHaveLength(1)
     expect(view()?.status).toBe('idle')
     releaseTargets?.()
+    releaseAgentSettings?.()
+    await vi.advanceTimersByTimeAsync(0)
 
-    await expect(advance(state().send('慢慢完成下一轮'), 30)).resolves.toBe(true)
+    const nextSend = state().send('慢慢完成下一轮')
+    await vi.advanceTimersByTimeAsync(200)
+    expect(view()?.items.filter((item) => item.kind === 'user' && item.text === '慢慢完成下一轮')).toHaveLength(1)
+    expect(queue()).toEqual([])
+    releaseClaudeAttach?.()
+    await expect(advance(nextSend, 0)).resolves.toBe(true)
     await expect(advance(state().send('收回后续发'), 30)).resolves.toBe(true)
     window.__qnPause?.()
     await vi.advanceTimersByTimeAsync(100)
     expect(relayed).toHaveLength(2)
     checkHistoryRecovery = true
+    firstHistoryRead = new Promise<void>((resolve) => { finishFirstHistoryRead = resolve })
     readAfterTakeFailures = 1
     window.__qnResume?.(30_000)
     await vi.advanceTimersByTimeAsync(300)
@@ -200,6 +230,20 @@ it('锁屏时保存完成后补交排队消息，解锁后按游标补齐并收�
     await vi.advanceTimersByTimeAsync(30_000)
     expect(queue()).toEqual([])
     expect(view()?.items.filter((item) => item.kind === 'user' && item.text === '收回后续发')).toHaveLength(1)
+
+    // 队列等待补读历史时，手动确认最新轮次后可以发送队首。
+    const queueKey = JSON.stringify([conn.id, 'local', 'codex', 't-demo'])
+    state().sessions['codex:local']?.queueHistoryPending.add('t-demo')
+    await expect(advance(state().send('手动发送的队首'))).resolves.toBe(true)
+    const waiting = queue()[0]!
+    expect(waiting).toMatchObject({ text: '手动发送的队首' })
+    expect(waiting.error).toBeUndefined()
+    await advance(state().retryQueuedSend('已离开队列的消息'))
+    expect(queue()[0]?.id).toBe(waiting.id)
+    await advance(state().retryQueuedSend(waiting.id), 300)
+    expect(state().queuedSends[queueKey]).toBeUndefined()
+    expect(view()?.items.filter((item) => item.kind === 'user' && item.text === waiting.text)).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(30_000)
 
     await expect(advance(state().send('切换网络前的一轮'), 30)).resolves.toBe(true)
     window.__qnNetworkLost?.()
@@ -240,6 +284,9 @@ it('锁屏时保存完成后补交排队消息，解锁后按游标补齐并收�
   } finally {
     releaseQueueSave?.()
     releaseTargets?.()
+    releaseAgentSettings?.()
+    releaseClaudeAttach?.()
+    finishFirstHistoryRead?.()
     completeCreate?.()
     await advance(state().removeConnection(conn.id))
     vi.unstubAllGlobals()

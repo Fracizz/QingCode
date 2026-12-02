@@ -1,5 +1,5 @@
-import { ArrowDown, Bot, ChevronDown, Copy, Ellipsis, FileText, ListChecks, MessageCirclePlus } from 'lucide-react'
-import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, branchPoint, canReviseMessage, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, interruptTurnIdOf, latestStoppedEntryKey, mergeSlashCommands, readConversationMarkdown, readConversationStoragePath, resolveAccessMode, sessionAccessOptions, sessionStatusLabels, slashCommandCache, threadDisplayStatus, turnOpeningMessages, turnSteerBlock, withoutContinuePrompts, type ChatCommandId, type ItemView, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
+import { ArrowDown, Bot, ChevronDown, Copy, Ellipsis, FileText, History, ListChecks, MessageCirclePlus } from 'lucide-react'
+import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, branchPoint, canReviseMessage, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, inputHistory, interruptTurnIdOf, latestStoppedEntryKey, mergeSlashCommands, readConversationMarkdown, readConversationStoragePath, resolveAccessMode, sessionAccessOptions, sessionStatusLabels, slashCommandCache, threadDisplayStatus, turnOpeningMessages, turnSteerBlock, withoutContinuePrompts, type ChatCommandId, type ItemView, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { agentLabel, agentPlaceholder, sessionKey } from '../agents'
@@ -138,6 +138,11 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const ensureOpen = useApp((s) => s.ensureOpen)
 
   const chatKey = JSON.stringify([activeId, fingerprint, selectedTargetId, selectedAgent, selectedProjectId, selectedThreadId])
+  const historyScope = activeId && selectedTargetId
+    ? JSON.stringify([activeId, fingerprint ?? null, selectedTargetId, selectedProjectId]) : null
+  const hasInputHistory = useSyncExternalStore(inputHistory.subscribe, () => inputHistory.getEntries(historyScope).length > 0)
+  const [historyDialogKey, setHistoryDialogKey] = useState<string | null>(null)
+  useEffect(() => { setHistoryDialogKey(null) }, [chatKey])
   const [quote, setQuote] = useState<{ key: string; text: string } | null>(null)
   const [stopRequest, setStopRequest] = useState<{ chatKey: string; turnId: string } | null>(null)
   const [dockSheet, setDockSheet] = useState<{ key: string; sheet: DockSheet } | null>(null)
@@ -354,8 +359,8 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     ...(AGENT_CAPABILITIES[selectedAgent].sessionStoragePath ? [{ icon: FileText, label: t('复制对话存储路径'), disabled: copying,
       onClick: () => void copyConversation('storagePath') }] : []),
   ] : []
-  // 状态胶囊折叠时，也可直接从顶栏“⋯”菜单查看子代理与任务清单。
-  const dockActions: ProjectToolAction[] = [
+  const conversationActions: ProjectToolAction[] = [
+    ...(hasInputHistory ? [{ icon: History, label: t('输入历史'), disabled: sending, onClick: () => setHistoryDialogKey(chatKey) }] : []),
     ...copyActions,
     ...(subagents.length ? [{ icon: Bot, label: `${t('子代理')} · ${subagents.length}`, onClick: () => changeDockSheet('subagents') }] : []),
     ...(view?.plan?.steps.length ? [{ icon: ListChecks, label: planLabel(view.plan), onClick: () => changeDockSheet('plan') }] : []),
@@ -507,15 +512,15 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
             <span className="shrink-0">{subtitleProject ? '· ' : ''}{agentLabel(selectedAgent)}</span>
           </span>
         }
-        right={(!wide || project || copyActions.length > 0) && (
+        right={(!wide || project || conversationActions.length > 0) && (
           // 右侧操作收进一个悬浮按钮组，与左侧会话切换按钮呼应，标题区不再被分隔线截断。
           <div className="qn-header-island">
             {/* 常驻新建入口：不必先回到会话列表；无当前项目时由按钮内弹出项目选择。 */}
             {!wide && <NewSessionButton project={project} projects={projects} iconOnly icon={MessageCirclePlus} className="qn-header-icon h-[44px] w-[50px] shrink-0" />}
             {/* 对话中直接进入项目文件、终端等页面，不必先退回项目列表。 */}
             {project && <ProjectTools key={project.id} project={project} compact className="qn-header-icon h-[44px] w-[50px] shrink-0"
-              actions={dockActions} />}
-            {!project && copyActions.length > 0 && <Button variant="ghost" className="qn-header-icon size-[44px]"
+              actions={conversationActions} />}
+            {!project && conversationActions.length > 0 && <Button variant="ghost" className="qn-header-icon size-[44px]"
               aria-label={t('对话操作')} aria-haspopup="dialog" aria-expanded={conversationMenu === chatKey}
               onClick={() => setConversationMenu(chatKey)}><Ellipsis size={20} aria-hidden /></Button>}
           </div>
@@ -524,7 +529,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
       {!project && conversationMenu === chatKey && (
         <Dialog title={t('对话操作')} onClose={() => setConversationMenu(null)}>
           <div className="qn-sheet-actions">
-            {dockActions.map(({ icon, label, onClick, disabled }) => (
+            {conversationActions.map(({ icon, label, onClick, disabled }) => (
               <SheetAction key={label} icon={icon} disabled={disabled} onClick={() => { setConversationMenu(null); onClick() }}>{label}</SheetAction>
             ))}
           </div>
@@ -606,8 +611,8 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
           piExtensionUi={view?.piExtensionUi}
           promptSuggestion={availablePromptSuggestion(view, eventsConnected, queuedCount > 0, approvals.length > 0)}
           draftKey={chatKey}
-          historyScope={activeId && selectedTargetId
-            ? JSON.stringify([activeId, fingerprint ?? null, selectedTargetId, selectedProjectId]) : null}
+          historyScope={historyScope}
+          historyDialog={historyDialogKey === chatKey ? { onClose: () => setHistoryDialogKey(null) } : undefined}
           onChangeText={setDraftText}
           onSend={(text, images, mode) => {
             const sent = send(text, images, false, mode)
