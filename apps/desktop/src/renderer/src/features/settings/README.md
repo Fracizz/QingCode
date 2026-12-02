@@ -24,6 +24,7 @@ const settingsOpen = useSettingsDialog((state) => state.open)
 {settingsOpen && (
   <Suspense fallback={<Spinner />}>
     <SettingsPage
+      onAddTarget={openAddTarget}
       onConnectTarget={requestConnect}
       onEditTarget={(target: SshTarget) => setTargetForm({ open: true, editing: target })}
       onRemoveTarget={(id) => void useTargets.getState().remove(id)}
@@ -32,7 +33,7 @@ const settingsOpen = useSettingsDialog((state) => state.open)
 )}
 ```
 
-`onConnectTarget`、`onEditTarget` 和 `onRemoveTarget` 是可选回调。传入回调后显示相应操作，SSH 认证、编辑表单和删除操作由宿主处理。
+`onAddTarget`、`onConnectTarget`、`onEditTarget` 和 `onRemoveTarget` 是可选回调。传入回调后显示相应操作，新增与编辑表单、SSH 认证和删除操作由宿主处理。
 调用 `openSettings(section?)` 可以直接打开指定分类。顶部搜索框按设置标题和关键词匹配。
 
 ## 数据形状（`apps/desktop/src/shared/backendApi.ts` 追加）
@@ -87,6 +88,6 @@ type AppSettingsPatch = {
 ## 假设
 
 1. `SettingsAgentKind` 单独定义含 `pi`，**没有改** `AgentKind`（并行任务卡 T22 正在扩它），避免类型冲突。
-2. 「连接」分类只读列出目标，当前分类仅为 SSH 目标显示编辑按钮。
+2. 「连接」分类列出已保存的目标，支持新增 SSH 或连接码直连目标，编辑按钮仅用于 SSH 目标。
 3. 通用及 Agent 设置的开关和下拉即时保存。路径输入在失焦或按 Enter 时提交。保存失败会回滚并显示错误。
 4. 主题目前固定深色，浅色置灰标「即将支持」，不写入设置文件。

@@ -7,6 +7,7 @@ import { sessionKey } from '../lib/agents'
 import { BackendCodexTransport } from '../lib/codexTransport'
 import { threadKey } from '../lib/threads'
 import { pendingSendKey, useCodex } from '../store/codex'
+import { threadListKey } from '../store/codexState'
 import { useTargets } from '../store/targets'
 import { useThreadPrefs } from '../store/threadPrefs'
 import { TooltipProvider } from './primitives'
@@ -37,6 +38,7 @@ it('侧聊在工作区暂时测不到宽度时保留上次布局，恢复后跟�
     useCodex.getState().openSideChat()
     await act(() => root.render(<TooltipProvider><SideChat /></TooltipProvider>))
     const side = host.querySelector<HTMLElement>('.qn-side-chat')!
+    expect(side.querySelector('header h2')?.textContent).toBe('侧边对话')
     expect(side.style.width).toBe('580px')
     expect(side.classList.contains('relative')).toBe(true)
 
@@ -77,7 +79,8 @@ it.each([
     sessions: { [key]: {
       key, targetId: chat.targetId, agent: chat.agent, rpc, transport,
       state: { threads: { side: { id: 'side', status: running ? 'running' : 'idle', activeTurnId: running ? 'turn' : null,
-        items: [], pendingApprovals: [], error: running ? '503: {"message":"provider unavailable"}' : undefined } } },
+        items: [{ id: 'question', kind: 'user', text: '> 主对话里的引用\n\n检查配置文件\n只需核对路径' }],
+        pendingApprovals: [], error: running ? '503: {"message":"provider unavailable"}' : undefined } } },
       threadsAwaitingResume: new Set(), opened: true,
       openedConfig: { directory: undefined, accessModes: true, mcpStatus: true }, opening: false,
       openError: null, openFailure: null, agentVersion: null, lastSeq: null,
@@ -95,6 +98,9 @@ it.each([
     .find((button) => button.textContent === label)!
   try {
     await act(() => root.render(<TooltipProvider><SideChat /></TooltipProvider>))
+    expect(host.querySelector('aside header h2')?.textContent).toBe('检查配置文件')
+    expect(host.querySelector('aside header h2')?.getAttribute('data-qn-tip')).toBe('检查配置文件')
+    expect(host.querySelector('aside header [role="status"]')?.textContent).toBe(running ? '正在运行' : '临时分支')
     expect(host.querySelector('[aria-label="原始错误"]')?.textContent).toBe(running ? '503: {"message":"provider unavailable"}' : undefined)
     expect(host.querySelector('button[aria-label="MCP 服务状态"]')).toBeNull()
     const composer = host.querySelector('.qn-vt-composer')!
@@ -157,7 +163,7 @@ it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程�
   useCodex.getState().openSideChat()
   useThreadPrefs.getState().setUnread(chat.targetId, threadKey(agent, chat.threadId), true)
   const [sideKey, side] = Object.entries(useCodex.getState().sideChats)[0]!
-  useCodex.setState({ sideChats: { [sideKey]: { ...side, threadId: chat.threadId, forked: true } } })
+  useCodex.setState({ sideChats: { [sideKey]: { ...side, threadId: chat.threadId, forked: true, title: '分支会话' } } })
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   try {
@@ -166,6 +172,16 @@ it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程�
         targetId={chat.targetId} current={false} onActivate={() => {}} />
       <SideChat />
     </TooltipProvider>))
+    expect(host.querySelector('aside header h2')?.textContent).toBe('分支会话')
+    const scope = { targetId: chat.targetId, cwd: '/work' }
+    await act(() => useCodex.setState({ threadLists: { [threadListKey(scope)]: {
+      ...scope, threads: [{ agent, id: chat.threadId, title: '同步后的标题', preview: '', cwd: scope.cwd, updatedAt: 0 }],
+      loading: false, error: null,
+    } } }))
+    expect(host.querySelector('aside header h2')?.textContent).toBe('同步后的标题')
+    await act(() => useThreadPrefs.getState().setLocalName(chat.targetId, threadKey(agent, chat.threadId), '新分支标题'))
+    expect(host.querySelector('aside header h2')?.textContent).toBe('新分支标题')
+    await act(() => useThreadPrefs.getState().setLocalName(chat.targetId, threadKey(agent, chat.threadId), null))
     expect(host.querySelector('[role="img"][aria-label="有新结果"]')).not.toBeNull()
     expect(host.querySelector('button[aria-label="MCP 服务状态"]')).toBeNull()
     expect(host.querySelector('summary')?.textContent).toBe('工作过程')

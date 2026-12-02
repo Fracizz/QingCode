@@ -699,7 +699,8 @@ export function createCodexSending({ get, set }: CodexStore, {
         }
         if (sideKey) {
           patchSide(sideKey, {
-            threadId, forked: ephemeralSide ? undefined : true, open: true, expired: false, error: null, firstMessage: '',
+            threadId, forked: ephemeralSide ? undefined : true, title: ephemeralSide ? undefined : thread.name || undefined,
+            open: true, expired: false, error: null, firstMessage: '',
           })
         } else if (token === threadNavigationToken() && isMainChat(get(), chat)) {
           set({ currentThreadId: threadId, error: null })

@@ -115,6 +115,13 @@ describe('withLocalThreads', () => {
     expect(withLocalThreads([listed], [fresh, other], null)).toEqual([other, fresh, listed])
   })
 
+  it('插入本地新会话时保留已显示行的相对顺序', () => {
+    const first = summary('first', '/p', 1)
+    const second = summary('second', '/p', 2)
+    const fresh = summary('new', '/p', 3)
+    expect(withLocalThreads([first, second], [fresh], '/p')).toEqual([fresh, first, second])
+  })
+
   it('服务端已返回的会话以服务端为准', () => {
     const server = { ...summary('new', '/p', 5), title: '服务端标题' }
     expect(withLocalThreads([server], [summary('new', '/p', 2)], '/p')).toEqual([server])

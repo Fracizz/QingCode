@@ -3,7 +3,8 @@ import { act, StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { CodexRpc } from '@qn/codex-client'
-import { LOCAL_TARGET, type Project, type SshTarget } from '../../shared/backendApi'
+import { encodeDirectCode } from '@qn/protocol'
+import { LOCAL_TARGET, type DirectTarget, type Project, type SshTarget } from '../../shared/backendApi'
 import type { BrowserPreviewApi, BrowserPreviewEvent } from '../../shared/browserPreview'
 import { sshNodeInstallHint } from '../../shared/sshNodeInstall'
 import App from './App'
@@ -85,23 +86,28 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 划词打开侧聊时按工作�
     expect(side.querySelector('[aria-label="引用上下文"]')?.textContent).toContain('要追问的内容')
 
     await act(() => useCodex.getState().setSideDraft('保留的草稿'))
-    const sideToggle = host.querySelector<HTMLButtonElement>('main [aria-label="收起侧边对话"]')!
-    expect(sideToggle.hasAttribute('data-qn-disclosure')).toBe(true)
-    await act(() => sideToggle.click())
-    expect(sideToggle.getAttribute('aria-expanded')).toBe('false')
+    const collapse = side.querySelector<HTMLButtonElement>('button[aria-label="收起侧边对话"]')!
+    const expand = () => host.querySelector<HTMLButtonElement>('main button[aria-label="展开侧边对话"]')
+    expect(host.querySelectorAll('button[aria-label="收起侧边对话"]')).toHaveLength(1)
+    expect(expand()).toBeNull()
+    await act(() => collapse.click())
+    expect(host.querySelector('button[aria-label="收起侧边对话"]')).toBeNull()
+    expect(expand()?.getAttribute('aria-expanded')).toBe('false')
     expect(currentSideChat(useCodex.getState())).toMatchObject({ open: false, draft: '保留的草稿' })
-    await act(() => sideToggle.click())
-    expect(sideToggle.getAttribute('aria-expanded')).toBe('true')
+    await act(() => expand()!.click())
+    expect(expand()).toBeNull()
     const reopenedSide = host.querySelector<HTMLElement>('aside[aria-label="侧边对话"]')!
     await act(async () => {
       openBrowserPreview('local', '/project')
       await import('./features/browserPreview')
     })
     expect(reopenedSide.classList.contains('hidden')).toBe(true)
+    expect(expand()).not.toBeNull()
     await selectQuote()
     expect(useDock.getState().view).toBe('chat')
     expect(host.querySelector('aside[aria-label="侧边对话"]')).toBe(reopenedSide)
     expect(reopenedSide.classList.contains('hidden')).toBe(false)
+    expect(expand()).toBeNull()
     expect(reopenedSide.querySelector<HTMLTextAreaElement>('.qn-composer-editor textarea')?.value).toBe('保留的草稿')
     expect(reopenedSide.querySelector('[aria-label="引用上下文"]')?.children).toHaveLength(2)
   } finally {
@@ -529,6 +535,88 @@ it.each(['本机', '远程', '稍后'])('空白工作区可从引导选择%s', a
     rpc.mockImplementation(fallback)
     if (previousScroll) Object.defineProperty(Element.prototype, 'scrollIntoView', previousScroll)
     else Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each(['ssh', 'direct'] as const)('可在设置连接页新增 %s 目标并立即显示', async (kind) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const originalTargets = useTargets.getState()
+  const originalUi = useUi.getState()
+  const originalSettingsDialog = useSettingsDialog.getState()
+  const stored = Object.entries(localStorage)
+  const rpc = vi.mocked(call)
+  const fallback = rpc.getMockImplementation()!
+  const remote: SshTarget | DirectTarget = kind === 'ssh'
+    ? { id: 'new-ssh', kind, name: '开发主机', host: 'dev.example', port: 22, username: 'root', auth: { kind: 'password' } }
+    : { id: 'new-direct', kind, name: '直连主机', host: 'direct.example', port: 47390, fingerprint: 'ab'.repeat(32) }
+  const connect = vi.fn(async () => undefined)
+  rpc.mockClear().mockImplementation(async (method, params) => {
+    if (method === 'target.test') return { os: 'Linux', nodeVersion: '26' }
+    if (method === 'targets.save') return remote
+    return fallback(method, params)
+  })
+  useTargets.setState({ targets: [LOCAL_TARGET], loaded: true, selectedId: LOCAL_TARGET.id, prompts: [], sidebarIds: [],
+    states: { local: { id: LOCAL_TARGET.id, state: 'ready' } }, load: vi.fn(async () => undefined), connect })
+  useUi.setState({ sidebarCollapsed: false })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const button = (parent: ParentNode, label: string) => [...parent.querySelectorAll('button')]
+    .find((item) => item.textContent?.trim() === label)!
+  const fill = (input: HTMLInputElement | HTMLTextAreaElement, value: string) => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')?.set?.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  }
+
+  try {
+    await act(() => root.render(<App />))
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="远程连接"]')!.click())
+    await act(() => vi.dynamicImportSettled())
+    const settings = host.querySelector('main[aria-labelledby="settings-title"]')!
+    const add = button(settings, '新增连接')
+    await act(() => {
+      add.focus()
+      add.click()
+    })
+    const form = document.querySelector('[role="dialog"]')!
+    const address = form.querySelector<HTMLInputElement>('[placeholder="主机"]')!
+    expect(document.activeElement).toBe(address)
+    if (remote.kind === 'direct') {
+      await act(() => button(form, '直连（连接码）').click())
+      const code = encodeDirectCode({
+        v: 1, hosts: [remote.host], port: remote.port, fingerprint: remote.fingerprint,
+        name: remote.name, token: 'test-direct-token',
+      })
+      await act(() => fill(form.querySelector('textarea')!, code))
+    } else {
+      await act(() => {
+        fill(address, remote.host)
+        fill(form.querySelector<HTMLInputElement>('[placeholder="名称"]')!, remote.name)
+        fill(form.querySelector<HTMLInputElement>('input[type="password"]')!, 'test-password')
+      })
+    }
+
+    await act(() => button(form, '保存并连接').click())
+    expect(rpc).toHaveBeenCalledWith('targets.save', expect.objectContaining({ name: remote.name, host: remote.host }))
+    expect(connect).toHaveBeenCalledWith(remote.id, remote.kind === 'ssh' ? { password: 'test-password', remember: true } : {})
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect([...settings.querySelectorAll('section li')].map((item) => item.textContent)).toEqual([
+      expect.stringContaining('本机进程'),
+      expect.stringContaining(`${remote.host}:${remote.port}`),
+    ])
+    await act(async () => {
+      await vi.waitFor(() => expect(document.activeElement).toBe(add))
+    })
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useSettingsDialog.setState(originalSettingsDialog, true)
+    useUi.setState(originalUi, true)
+    useTargets.setState(originalTargets, true)
+    localStorage.clear()
+    stored.forEach(([key, value]) => localStorage.setItem(key, value))
+    rpc.mockImplementation(fallback)
     vi.unstubAllGlobals()
   }
 })

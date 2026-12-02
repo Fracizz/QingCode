@@ -1,5 +1,5 @@
 import { AGENT_CAPABILITIES, readConversationMarkdown, readConversationStoragePath, threadDisplayStatus, t } from '@qn/codex-client'
-import { Check, CircleAlert, Copy, FileText, FolderGit2, ListTree, MapPin, MessageCircleMore, MessageSquarePlus, MoreHorizontal, PanelRightClose, PanelRightOpen, Plug, RotateCw, SquarePen } from 'lucide-react'
+import { Check, CircleAlert, Copy, FileText, FolderGit2, ListTree, MapPin, MessageCircleMore, MessageSquarePlus, MoreHorizontal, PanelRightOpen, Plug, RotateCw, SquarePen } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { closeBrowserPreview } from '../../store/browserPreview'
 import { agentLabel, sessionKey } from '../../lib/agents'
@@ -111,13 +111,10 @@ export function MainHeader({ subagents, previewOpen = false }: {
     }
   }
 
-  // 顶栏开关与「开启侧边对话」共用：网页预览占着右侧时先关掉它，已打开的侧聊随之露出。
-  const toggleSideChat = () => {
-    if (previewOpen) {
-      closeBrowserPreview()
-      if (side?.open) return
-    }
-    useCodex.getState().toggleSideChat()
+  // 网页预览占着右侧时先关掉它，已打开的侧聊随之露出。
+  const showSideChat = () => {
+    if (previewOpen) closeBrowserPreview()
+    if (!side?.open) useCodex.getState().toggleSideChat()
   }
 
   // 标题与定位按钮共用：展开项目并在侧栏滚动到当前对话。
@@ -167,16 +164,16 @@ export function MainHeader({ subagents, previewOpen = false }: {
       {subagents}
       {threadId && sideStatus && <span role="status" className="shrink-0 whitespace-nowrap text-ui-sm text-qn-muted @max-[28rem]:sr-only">{sideStatus}</span>}
       <div className="qn-toolbar qn-chat-tools flex shrink-0 items-center gap-0.5 rounded-xl bg-qn-panel p-0.5">
-        {/* 没有侧聊时不放面板开关，免得与标题栏右侧面板开关同图标重复；开启入口在「…」菜单。 */}
-        {threadId && side && (
+        {/* 侧聊可见时，从侧聊自己的顶栏收起。 */}
+        {threadId && side && !sideVisible && (
           <IconButton
-            label={sideVisible ? t('收起侧边对话') : t('展开侧边对话')}
+            label={t('展开侧边对话')}
             tooltipSide="bottom"
-            aria-expanded={sideVisible}
+            aria-expanded={false}
             data-qn-disclosure
-            onClick={toggleSideChat}
+            onClick={showSideChat}
           >
-            {sideVisible ? <PanelRightClose size={15} aria-hidden /> : <PanelRightOpen size={15} aria-hidden />}
+            <PanelRightOpen size={15} aria-hidden />
           </IconButton>
         )}
         <Menu>
@@ -191,7 +188,7 @@ export function MainHeader({ subagents, previewOpen = false }: {
             <MenuItem icon={<SquarePen size={14} />} hint="Ctrl N" onSelect={() => startDraft()}>
               {t('新对话')}
             </MenuItem>
-            {threadId && !side && <MenuItem icon={<MessageSquarePlus size={14} />} onSelect={toggleSideChat}>
+            {threadId && !side && <MenuItem icon={<MessageSquarePlus size={14} />} onSelect={showSideChat}>
               {t('开启侧边对话')}
             </MenuItem>}
             <MenuSeparator />

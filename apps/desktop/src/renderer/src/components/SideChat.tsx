@@ -2,20 +2,22 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, ImagePlus, ListChecks, MessagesSquare, MoreHorizontal, PanelRightClose, Quote, Target, X } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import type { CodexThreadAction, ItemView } from '@qn/codex-client'
-import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, codexQuotaBlocked, collectSubagents, interruptedContinueUserId, latestStoppedEntryKey, resolveAccessMode, sessionAccessOptions, subagentAvatars, t, translateMessage, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, codexQuotaBlocked, collectSubagents, interruptedContinueUserId, latestStoppedEntryKey, resolveAccessMode, sessionAccessOptions, stripUserAttachmentNotes, subagentAvatars, t, translateMessage, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
 import { branchAccessSelection, getAccessSelection } from '../features/access/accessModel'
 import { useComposerShortcuts } from '../features/composer/shortcuts'
 import { useSetting } from '../features/settings/settingsStore'
 import { agentLabel, DEFAULT_AGENT, sessionKey } from '../lib/agents'
 import { annotationExcerpt, type Annotation } from '../lib/annotations'
 import { CHAT_CONTENT_WIDTH_CLASS, SIDE_CHAT_CONTENT_PADDING_CLASS, SIDE_CHAT_DEFAULT_WIDTH, sideChatLayout } from '../lib/layout'
+import { threadKey, type ThreadSummary } from '../lib/threads'
 import { hasPendingSubmission, needsTurnProgress, streamingReplyId } from '../lib/turnGroups'
-import { currentSideApprovals, currentSideChat, pendingSendKey, currentChatKey, useCodex } from '../store/codex'
+import { currentSideApprovals, currentSideChat, currentThreads, pendingSendKey, currentChatKey, threadListFor, useCodex } from '../store/codex'
 import { prefsFor, useModels } from '../store/models'
 import { useCwdUntrusted } from '../store/projectTrust'
 import { useRateLimits } from '../store/rateLimits'
 import { skillsKey, useSkills } from '../store/skills'
 import { useTargets } from '../store/targets'
+import { useThreadPrefs } from '../store/threadPrefs'
 import { useUi } from '../store/ui'
 import { AgentPicker } from './AgentPicker'
 import { BackgroundTasksPanel } from './BackgroundTasksPanel'
@@ -39,6 +41,12 @@ import { MessageFileContext } from './useMessageFileContext'
 import { useQueuedMessageEdit } from './useQueuedMessageEdit'
 
 const noItems: ItemView[] = []
+
+function sideChatQuestionTitle(text: string): string | undefined {
+  const lines = stripUserAttachmentNotes(text).split('\n').map((line) => line.trim()).filter(Boolean)
+  // 优先用自己的问题。只发送引用时，用引用首行作为标题。
+  return lines.find((line) => !line.startsWith('>')) || lines[0]?.replace(/^>+\s*/, '')
+}
 
 export function SideChat({ visible = true, onConnect }: { visible?: boolean; onConnect?: (id: string) => void }) {
   const ownerKey = useCodex(currentChatKey)
@@ -95,6 +103,19 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
   const sendingQueued = useCodex((s) => !!(chatKey && s.pendingSends[chatKey]?.[0]?.sending))
   const preview = sendingMessage?.preview ?? side?.initialSend
   const items: ItemView[] = useMemo(() => preview ? [...(view?.items ?? noItems), preview] : view?.items ?? noItems, [preview, view?.items])
+  const listedTitle = useCodex((state) => {
+    if (!side?.forked || !sideThreadId) return undefined
+    const matches = (thread: ThreadSummary) => thread.id === sideThreadId && thread.agent === side.agent
+    return currentThreads(state).find(matches)?.title
+      ?? threadListFor(state, side.targetId, side.cwd)?.threads.find(matches)?.title
+      ?? threadListFor(state, side.targetId, null)?.threads.find(matches)?.title
+  })
+  const localTitle = useThreadPrefs((state) => side?.forked && sideThreadId
+    ? state.byTarget[side.targetId]?.names[threadKey(side.agent, sideThreadId)] : undefined)
+  const firstQuestion = side?.forked ? undefined
+    : side?.firstMessage || items.find((item) => item.kind === 'user')?.text
+  const questionTitle = useMemo(() => firstQuestion && sideChatQuestionTitle(firstQuestion), [firstQuestion])
+  const chatTitle = localTitle || listedTitle || side?.title || questionTitle
   const avatars = useMemo(() => subagentAvatars(collectSubagents(items, sideThreadId ?? undefined)), [items, sideThreadId])
   const approvals = useCodex(currentSideApprovals)
   const running = !side?.expired && view?.status === 'running'
@@ -224,7 +245,9 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
       <header className="flex h-11 shrink-0 items-center gap-2 px-4 @max-[28rem]:gap-1 @max-[28rem]:px-2">
         <MessagesSquare size={16} strokeWidth={1.75} className="shrink-0 text-qn-muted" aria-hidden />
         <div className="min-w-0 flex-1 leading-4">
-          <h2 className="truncate text-ui-md font-medium text-qn-text">{side.forked ? t('分支对话') : t('侧边对话')}</h2>
+          <h2 className="truncate text-ui-md font-medium text-qn-text" data-qn-tip={chatTitle || undefined} data-qn-tip-align="start">
+            {chatTitle || (side.forked ? t('分支对话') : t('侧边对话'))}
+          </h2>
           <div className="flex min-w-0 items-center gap-1.5 text-ui-xs text-qn-muted">
             <span className="shrink-0">{agentLabel(agent)}</span>
             <span aria-hidden>·</span>
