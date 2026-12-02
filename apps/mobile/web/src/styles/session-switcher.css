@@ -1,0 +1,132 @@
+.qn-chat-layout {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.qn-chat-layout[data-wide="true"] {
+  grid-template-columns: var(--qn-chat-sidebar-preview-width, var(--qn-chat-sidebar-width)) 24px minmax(0, 1fr);
+}
+
+.qn-chat-main {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.qn-session-sidebar {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 12px 8px;
+  background: var(--color-qn-panel);
+}
+
+.qn-session-resizer {
+  position: relative;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+
+.qn-session-resizer::before,
+.qn-session-resizer::after {
+  position: absolute;
+  inset-inline-start: 50%;
+  translate: -50% 0;
+  content: "";
+}
+
+.qn-session-resizer:dir(rtl)::before,
+.qn-session-resizer:dir(rtl)::after {
+  translate: 50% 0;
+}
+
+.qn-session-resizer::before {
+  inset-block: 0;
+  width: 1px;
+  background: var(--color-qn-divider);
+}
+
+.qn-session-resizer::after {
+  inset-block-start: calc(50% - 16px);
+  width: 4px;
+  height: 32px;
+  border-radius: 4px;
+  background: var(--color-qn-outline);
+}
+
+.qn-session-resizer:is(:focus-visible, [data-dragging="true"])::after {
+  background: var(--color-qn-accent);
+}
+
+:where(:root:not([data-qn-pointer-focus])) .qn-session-resizer:focus-visible {
+  outline: 2px solid var(--color-qn-outline-hover);
+  outline-offset: -2px;
+}
+
+.qn-switcher-heading {
+  display: flex;
+  min-height: 44px;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  padding-inline-start: 4px;
+}
+
+.qn-switcher-scope,
+.qn-switcher-back {
+  flex-shrink: 0;
+}
+
+.qn-switcher-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.qn-switcher-list > .qn-workspace-group:first-child {
+  margin-top: 0;
+}
+
+.qn-switcher-list .qn-thread-content[aria-current="true"]::before {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 2px;
+  background: var(--color-qn-accent);
+  content: "";
+}
+
+.qn-session-sidebar .qn-list-row {
+  padding-inline: 10px 4px;
+}
+
+:where(:root:not([data-qn-pointer-focus])) :is(.qn-session-sidebar, .qn-session-drawer) .qn-thread-content:focus-visible {
+  outline: 2px solid var(--color-qn-outline-hover);
+  outline-offset: -2px;
+}
+
+/* 对话的阅读列在右栏内居中，列表和输入框各自滚动或贴底。 */
+.qn-chat-layout[data-wide="true"] .qn-chat-surface > div > .qn-body {
+  padding-inline: max(16px, calc((100% - var(--qn-column)) / 2));
+}
+
+.qn-dialog.qn-session-drawer[open] {
+  height: min(100%, var(--qn-viewport-height, 100dvh));
+}
+
+.qn-dialog.qn-session-drawer[data-placement="full"] > .qn-dialog-panel {
+  gap: 8px;
+  padding-top: calc(4px + var(--qn-top));
+  background: var(--color-qn-panel);
+  --qn-segment-track: var(--color-qn-segment-sheet-track);
+  --qn-segment-thumb: var(--color-qn-segment-sheet-thumb);
+}
+
+.qn-session-drawer > .qn-dialog-panel > :first-child { margin-bottom: 0; }

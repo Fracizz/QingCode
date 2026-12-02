@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { withFileMutation, writeFileAtomically } from './fileMutation'
 
 const KNOWN_HOSTS_FILE = 'known_hosts.json'
 
@@ -62,10 +63,14 @@ export async function readKnownHosts(userData: string): Promise<KnownHosts> {
   }
 }
 
-export async function writeKnownHosts(userData: string, store: KnownHosts): Promise<void> {
-  const file = join(userData, KNOWN_HOSTS_FILE)
-  const tmp = `${file}.tmp`
-  await mkdir(userData, { recursive: true })
-  await writeFile(tmp, `${JSON.stringify(store, null, 2)}\n`, 'utf8')
-  await rename(tmp, file)
+export function writeKnownHosts(userData: string, store: KnownHosts): Promise<void> {
+  return writeFileAtomically(join(userData, KNOWN_HOSTS_FILE), `${JSON.stringify(store, null, 2)}\n`)
+}
+
+export function withKnownHostsMutation<T>(
+  userData: string,
+  mutate: (store: KnownHosts, write: (next: KnownHosts) => Promise<void>) => Promise<T>,
+): Promise<T> {
+  return withFileMutation(join(userData, KNOWN_HOSTS_FILE), async () =>
+    mutate(await readKnownHosts(userData), (next) => writeKnownHosts(userData, next)))
 }

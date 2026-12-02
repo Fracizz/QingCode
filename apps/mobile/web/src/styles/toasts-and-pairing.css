@@ -1,0 +1,119 @@
+/* ===== 全局悬浮提示 ===== */
+.qn-toaster {
+  position: fixed;
+  top: calc(var(--qn-top) + 8px);
+  left: 12px;
+  right: 12px;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+/* 对话页提示避开顶栏的操作按钮，弹层内仍按原来的位置显示。 */
+.qn-page:has(> .qn-chat-layout) ~ .qn-toaster {
+  top: calc(var(--qn-top) + var(--qn-chat-header-height) + 8px);
+}
+
+.qn-toast {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  max-width: min(100%, 480px);
+  padding: 10px 14px;
+  /* 悬浮提示与顶栏按钮组、输入框同一套悬浮表面。 */
+  border: 0;
+  border-radius: var(--qn-float-radius);
+  background: var(--color-qn-composer);
+  box-shadow: var(--qn-float-shadow), 0 8px 24px var(--qn-composer-shadow);
+  color: var(--color-qn-text);
+  font-size: 13px;
+  line-height: 1.5;
+  pointer-events: auto;
+  animation: qn-toast-in 160ms ease-out;
+}
+
+.qn-toast[data-tone="ok"] { color: var(--color-qn-ok); }
+.qn-toast[data-tone="warn"] { color: var(--color-qn-warn); }
+.qn-toast[data-tone="error"] { color: var(--color-qn-danger); }
+
+@keyframes qn-toast-in {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qn-toast { animation: none; }
+}
+
+/* ===== 首次配对引导 ===== */
+.qn-onboard {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 420px;
+  margin: 8vh auto 0;
+  padding: 0 4px;
+}
+
+.qn-hero-title {
+  margin: 0;
+  font-size: 32px;
+  font-weight: 300;
+  letter-spacing: 0.01em;
+}
+
+.qn-onboard-lead {
+  margin: -6px 0 6px;
+  color: var(--color-qn-muted);
+  font-size: 14px;
+}
+
+.qn-onboard-steps {
+  display: grid;
+  gap: 2px;
+  margin: 0 0 10px;
+  padding: 6px 14px;
+  border-radius: var(--qn-radius);
+  background: var(--color-qn-card);
+  list-style: none;
+  font-size: 13.5px;
+}
+
+.qn-onboard-steps li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 40px;
+}
+
+.qn-onboard-steps li + li { border-top: 1px solid var(--qn-edge); }
+
+.qn-onboard-steps span {
+  display: grid;
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--qn-accent-surface);
+  color: var(--color-qn-accent);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.qn-onboard .qn-empty-action { margin-top: 0; }
+
+.qn-imported {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 0 12px;
+  border-radius: var(--qn-radius);
+  background: color-mix(in srgb, var(--color-qn-ok) 8%, var(--color-qn-card));
+  font-size: 13.5px;
+}

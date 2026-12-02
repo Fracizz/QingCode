@@ -1,0 +1,29 @@
+import { expect, it } from 'vitest'
+import { attentionStatus, createThreadAttentionCache } from './threadAttention'
+
+const entry = { agent: 'codex', threadId: 'thread', at: 100, questions: 1, approvals: 0, failed: false } as const
+
+it('刷新途中收到的删除与更新优先于旧快照，隔离不同主机', async () => {
+  const cache = createThreadAttentionCache()
+  let arrive!: (value: unknown) => void
+  const waiting = cache.refresh('remote', () => new Promise((resolve) => { arrive = resolve }))
+  await cache.refresh('local', async () => ({ threads: [entry] }))
+  cache.observe('remote', { ...entry, entry: null })
+  const current = { ...entry, agent: 'claude', failed: true, failedAt: 101, at: 101 }
+  cache.observe('remote', { ...current, entry: current })
+  arrive({ threads: [entry] })
+  await waiting
+  expect(cache.getSnapshot()).toEqual({ local: [entry], remote: [current] })
+  expect(attentionStatus(entry, 'pending')).toBe('pending')
+})
+
+it('服务重启后旧请求回包不会覆盖同一主机的新数据', async () => {
+  const cache = createThreadAttentionCache()
+  let arrive!: (value: unknown) => void
+  const previous = cache.refresh('desktop', () => new Promise((resolve) => { arrive = resolve }))
+  cache.disconnect('desktop')
+  await cache.refresh('desktop', async () => ({ threads: [] }))
+  arrive({ threads: [entry] })
+  await previous
+  expect(cache.getSnapshot()).toEqual({ desktop: [] })
+})

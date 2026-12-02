@@ -1,0 +1,123 @@
+// @vitest-environment jsdom
+import type { TermInfo } from '@qn/protocol'
+import { act, StrictMode, type ReactNode } from 'react'
+import { createRoot } from 'react-dom/client'
+import { expect, it, vi } from 'vitest'
+import { useCodex } from '../../store/codex'
+import { useTargets } from '../../store/targets'
+import { terminalScope, useTerminalDock } from './dockState'
+import { TerminalDock } from './TerminalDock'
+
+const request = vi.hoisted(() => vi.fn<(targetId: string, method: string, params: unknown) => Promise<unknown>>())
+vi.mock('../workspace/serverCall', () => ({ serverCall: request }))
+vi.mock('./terminalSession', async (importOriginal) => ({
+  ...await importOriginal<typeof import('./terminalSession')>(),
+  mountTerminalSession: () => ({ setReady() {}, setVisible() {}, setFont() {}, dispose() {} }),
+}))
+vi.mock('../../lib/cn', () => ({ cn: (...classes: unknown[]) => classes.filter(Boolean).join(' ') }))
+vi.mock('../../components/ui', () => ({
+  EmptyState: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  ErrorNote: ({ message }: { message: string }) => <p>{message}</p>,
+  IconButton: ({ label, children, disabled, onClick, 'aria-expanded': expanded }: {
+    label: string; children: ReactNode; disabled?: boolean; onClick?: () => void; 'aria-expanded'?: boolean
+  }) => <button aria-label={label} aria-expanded={expanded} disabled={disabled} onClick={onClick}>{children}</button>,
+  Spinner: ({ label }: { label: string }) => <p>{label}</p>,
+}))
+
+it('终端标签支持新建、直接关闭及收起后接回', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const codex = useCodex.getState()
+  const targets = useTargets.getState()
+  const dock = useTerminalDock.getState()
+  const project = { targetId: 'host', cwd: '/work' }
+  const existing: TermInfo = {
+    termId: 'old', cwd: project.cwd, shell: '/bin/sh', args: [], pid: 1,
+    backend: 'python', supportsResize: true, alive: true, lastSeq: 0,
+    cols: 80, rows: 24, startedAt: 1,
+  }
+  const tabs = [existing]
+  request.mockImplementation(async (_targetId, method, params) => {
+    if (method === 'term.list') return { terminals: [...tabs] }
+    if (method === 'term.open') {
+      const info = { ...existing, termId: `new-${tabs.length}`, shell: '/bin/bash', startedAt: tabs.length + 1 }
+      tabs.push(info)
+      return info
+    }
+    if (method === 'term.close') {
+      const { termId } = params as { termId: string }
+      const index = tabs.findIndex((tab) => tab.termId === termId)
+      if (index !== -1) tabs.splice(index, 1)
+    }
+    return {}
+  })
+  useCodex.setState({ currentTargetId: project.targetId, currentCwd: project.cwd })
+  useTargets.setState({ states: { host: { id: 'host', state: 'ready' } } })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const selectedTab = () => host.querySelector('[aria-pressed="true"]')?.textContent
+
+  try {
+    await act(() => root.render(<StrictMode><TerminalDock /></StrictMode>))
+    expect(request).not.toHaveBeenCalled()
+    await act(() => dock.toggle())
+    expect(selectedTab()).toBe('sh 1')
+    expect(request.mock.calls.some(([, method]) => method === 'term.open')).toBe(false)
+    await act(() => dock.openNew(project))
+    expect(request).toHaveBeenCalledWith('host', 'term.open', { cwd: '/work' })
+    expect(request.mock.calls.filter(([, method]) => method === 'term.open')).toHaveLength(1)
+    expect(host.textContent).toContain('sh 1')
+    expect(selectedTab()).toBe('bash 2')
+
+    await act(() => dock.openNew(project))
+    expect(request.mock.calls.filter(([, method]) => method === 'term.open')).toHaveLength(2)
+    expect(selectedTab()).toBe('bash 3')
+
+    await act(async () => { await vi.dynamicImportSettled() })
+    const search = host.querySelectorAll<HTMLButtonElement>('[aria-label="搜索终端（Ctrl Shift F）"]')
+    const newTerminal = host.querySelector('[aria-label="新建终端"]')!
+    expect(search).toHaveLength(1)
+    expect(search[0]?.parentElement?.parentElement).toBe(newTerminal.parentElement)
+    await act(() => search[0]?.click())
+    expect(host.querySelector('input[aria-label="搜索终端输出"]')).not.toBeNull()
+    const firstTab = host.querySelector<HTMLButtonElement>('button[data-qn-tip="sh 1"]')!
+    await act(() => firstTab.click())
+    expect(host.querySelectorAll('[aria-label="搜索终端（Ctrl Shift F）"]')).toHaveLength(1)
+    expect(host.querySelector('[aria-label="搜索终端（Ctrl Shift F）"]')?.getAttribute('aria-expanded')).toBe('false')
+    await act(() => host.querySelector<HTMLButtonElement>('button[data-qn-tip="bash 3"]')!.click())
+
+    const scope = terminalScope(project.targetId, project.cwd)
+    await act(() => dock.remember(scope, { height: 320 }))
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="最大化终端面板"]')!.click())
+    expect(host.querySelector('section')?.style.height).toBe('')
+    await act(() => useCodex.setState({ currentCwd: '/another-project' }))
+    expect(host.querySelector('section')?.style.height).toBe('264px')
+    await act(() => useCodex.setState({ currentCwd: project.cwd }))
+    expect(host.querySelector('section')?.style.height).toBe('')
+    expect(selectedTab()).toBe('bash 3')
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="还原终端面板"]')!.click())
+    expect(host.querySelector('section')?.style.height).toBe('320px')
+
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="关闭 bash 3"]')!.click())
+    expect(host.querySelector('[role="dialog"]')).toBeNull()
+    expect(request.mock.calls.filter(([, method]) => method === 'term.close')).toEqual([['host', 'term.close', { termId: 'new-2' }]])
+    expect(host.querySelector('button[data-qn-tip="bash 3"]')).toBeNull()
+    expect(selectedTab()).toBe('sh 1')
+
+    await act(() => dock.close())
+    // 收起期间，目标上的另一个客户端新增了终端，旧标签也已从 daemon 清理。
+    tabs.splice(0, 1, { ...existing, termId: 'external', shell: '/bin/zsh', startedAt: 4 })
+    await act(() => dock.toggle())
+    expect(request.mock.calls.filter(([, method]) => method === 'term.open')).toHaveLength(2)
+    expect(request.mock.calls.filter(([, method]) => method === 'term.close')).toHaveLength(1)
+    expect(host.querySelector('button[data-qn-tip="sh 1"]')).toBeNull()
+    expect(host.querySelector('button[data-qn-tip="zsh 2"]')).not.toBeNull()
+    expect(selectedTab()).toBe('bash 1')
+  } finally {
+    await act(() => root.unmount())
+    useCodex.setState(codex, true)
+    useTargets.setState(targets, true)
+    useTerminalDock.setState(dock, true)
+    request.mockReset()
+    vi.unstubAllGlobals()
+  }
+})

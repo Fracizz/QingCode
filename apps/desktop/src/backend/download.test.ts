@@ -14,13 +14,33 @@ beforeEach(async () => {
 })
 afterEach(() => rm(dir, { recursive: true, force: true }))
 
-it.each([0, 620_123])('原样下载 %i 字节，含空文件和跨块二进制', async (size) => {
+it.each([
+  [0, 1],
+  [620_123, 2],
+  [2_650_123, 8],
+])('原样下载 %i 字节，限制并行分块并报告写入进度', async (size, expectedPeak) => {
   const bytes = Buffer.alloc(size)
   for (let i = 0; i < size; i++) bytes[i] = i % 251
   await writeFile(join(dir, name), bytes)
-  await downloadFile(destination, (offset, length, version) =>
-    readProjectFile({ root: dir, path: name, offset, length, version }))
+  let pendingReads = 0
+  let peakReads = 0
+  const progress: number[] = []
+  await downloadFile(destination, async (offset, length, version) => {
+    pendingReads++
+    peakReads = Math.max(peakReads, pendingReads)
+    try {
+      return await readProjectFile({ root: dir, path: name, offset, length, version })
+    } finally {
+      pendingReads--
+    }
+  }, ({ written, total }) => {
+    expect(total).toBe(size)
+    progress.push(written)
+  })
   expect((await readFile(destination)).equals(bytes)).toBe(true)
+  expect(peakReads).toBe(expectedPeak)
+  expect(progress.at(-1)).toBe(size)
+  expect(progress).toEqual([...new Set(progress)].sort((a, b) => a - b))
 })
 
 it('远端文件在分块间变化时保留原目标并清理临时文件', async () => {

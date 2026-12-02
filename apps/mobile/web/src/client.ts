@@ -1,11 +1,12 @@
 // 手机网关调用适配：把 §9.2 的 /rpc、/pair、/probe、/events 映射到 T12 原生桥方法。
-import { createMockPort } from './mock'
+import { t, type MobileRpcMethod, type MobileServerRequest } from '@qn/codex-client'
 import {
   getWindowNativePort,
   installWindowCallbacks,
   NativeCallbacks,
   NativeClient,
   NativeRequestError,
+  type NativePort,
   type NativeStreamClosed,
   type NativeStreamEvent,
 } from './native'
@@ -15,10 +16,35 @@ import type {
   ConnectionDraft,
   PairResult,
   ProbeResult,
-  RpcMethod,
 } from './types'
 
 type JsonRecord = Record<string, unknown>
+
+/** 返回系统是否会自行确认复制成功。旧版原生桥只返回 ok。 */
+export async function copyText(text: string): Promise<boolean> {
+  if (getWindowNativePort()) {
+    const result = await callDevice<{ systemFeedback?: boolean }>('clipboard.write', { text })
+    return result?.systemFeedback === true
+  }
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text)
+    return false
+  }
+  // 局域网 HTTP 页面没有异步剪贴板 API，复制仍由用户点按触发。
+  const area = document.createElement('textarea')
+  area.value = text
+  area.readOnly = true
+  area.style.cssText = 'position:fixed;top:0;left:0;opacity:0'
+  document.body.appendChild(area)
+  try {
+    area.select()
+    area.setSelectionRange(0, text.length)
+    if (!document.execCommand?.('copy')) throw new NativeRequestError(t('复制失败'), 'clipboard')
+  } finally {
+    area.remove()
+  }
+  return false
+}
 const isRecord = (value: unknown): value is JsonRecord =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
@@ -32,7 +58,7 @@ export function unwrapRpcResult(value: unknown): unknown {
       (typeof detail?.message === 'string' ? detail.message : null) ??
       (typeof value.error === 'string' ? value.error : null) ??
       (typeof value.message === 'string' ? value.message : null) ??
-      '电脑拒绝了请求'
+      t('电脑拒绝了请求')
     const code = typeof detail?.code === 'string' ? detail.code : 'server'
     throw new NativeRequestError(message, code)
   }
@@ -44,21 +70,25 @@ export interface StreamMessageHandler {
 }
 
 export interface Gateway {
+  browser?: {
+    readSession(): Promise<Connection | null>
+    pair(code: string, fingerprint?: string): Promise<void>
+    signOut(connection: Connection): Promise<void>
+    downloadTicket(connection: Connection, file: { projectId: string; targetId: string; path: string }): Promise<unknown>
+  }
   probe(host: string, port: number): Promise<ProbeResult>
   pair(draft: ConnectionDraft, deviceName: string): Promise<PairResult>
-  rpc<T>(
-    conn: Connection,
-    method: RpcMethod,
-    params?: unknown,
-    agent?: AgentKind,
-    timeoutMs?: number,
-  ): Promise<T>
+  rpc<T>(conn: Connection, method: MobileRpcMethod, params?: unknown, agent?: AgentKind, timeoutMs?: number): Promise<T>
   openEvents(conn: Connection): Promise<string>
   closeEvents(stream: string): Promise<void>
   readClipboard(): Promise<string>
   storageGet(key: string): Promise<string | null>
   storageSet(key: string, value: string | null): Promise<void>
   onStream(cb: StreamMessageHandler): () => void
+}
+
+export function serverRpc<T>(conn: Connection, request: MobileServerRequest): Promise<T> {
+  return getGateway().rpc<T>(conn, 'server.req', request)
 }
 
 type NativeCaller = {
@@ -93,7 +123,7 @@ export class GatewayClient implements Gateway {
 
   async rpc<T>(
     conn: Connection,
-    method: RpcMethod,
+    method: MobileRpcMethod,
     params: unknown = {},
     agent?: AgentKind,
     timeoutMs?: number,
@@ -110,7 +140,7 @@ export class GatewayClient implements Gateway {
   async openEvents(conn: Connection): Promise<string> {
     const result = await this.native.call<unknown>('events.open', connectionParams(conn))
     if (typeof result !== 'string' || result === '') {
-      throw new NativeRequestError('事件流建立失败', 'events')
+      throw new NativeRequestError(t('事件流建立失败'), 'events')
     }
     return result
   }
@@ -140,12 +170,24 @@ export class GatewayClient implements Gateway {
 let singleton: Gateway | null = null
 let usingMock = false
 
-export function createGateway(): Gateway {
+export function createGateway(createMock?: (hub: NativeCallbacks) => NativePort): Gateway {
   const hub = new NativeCallbacks()
   const real = getWindowNativePort()
   usingMock = real === null
   installWindowCallbacks(hub)
-  const port = real ?? createMockPort(hub)
+  // 只有浏览器预览需要模拟数据，原生和配对网页启动时都跳过它。
+  let mock: Promise<NativePort> | undefined
+  const port = real ?? createMock?.(hub) ?? {
+    request(json: string) {
+      mock ??= import('./mock').then(({ createMockPort }) => createMockPort(hub))
+      void mock.then((mockPort) => mockPort.request(json)).catch(() => {
+        mock = undefined
+        const { id } = JSON.parse(json) as { id: number }
+        hub.deliver(JSON.stringify({ id, ok: false, code: 'internal', error: t('请求失败') }))
+      })
+      return '{"queued":true}'
+    },
+  }
   return new GatewayClient(new NativeClient(port, hub))
 }
 
@@ -157,7 +199,7 @@ export function getGateway(): Gateway {
 export function callDevice<T>(method: string, params?: unknown, timeoutMs?: number): Promise<T> {
   const gateway = getGateway()
   if (!(gateway instanceof GatewayClient)) {
-    return Promise.reject(new NativeRequestError('此功能需要 Android 应用', 'native_unavailable'))
+    return Promise.reject(new NativeRequestError(t('此功能需要 Android 应用'), 'native_unavailable'))
   }
   return gateway.device<T>(method, params, timeoutMs)
 }

@@ -73,6 +73,66 @@ describe('seq 与回放解析', () => {
 })
 
 describe('MobileCodexTransport', () => {
+  it('记录回放进度与结束事件游标，换代时清空', () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(1_000)
+      const transport = new MobileCodexTransport('local', vi.fn(async () => undefined))
+      expect(transport.replayActivity()).toBe(0)
+      void transport.beginReplay()
+      transport.handleRecv({ targetId: 'local', seq: 1, msg: { method: 'item/agentMessage/delta' }, replay: true })
+      expect(transport.replayActivity()).toBe(1_000)
+      vi.setSystemTime(2_000)
+      // 实时帧不算回放进度。
+      transport.handleRecv({ targetId: 'local', seq: 2, msg: { method: 'item/agentMessage/delta' } })
+      expect(transport.replayActivity()).toBe(1_000)
+      transport.completeReplay(5)
+      expect(transport.replayCompletedThrough()).toBe(5)
+      transport.completeReplay()
+      expect(transport.replayCompletedThrough()).toBeNull()
+      transport.completeReplay(7)
+      transport.resetSequence()
+      expect(transport.replayCompletedThrough()).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('重连时先应用定向回放，再应用重叠的实时事件；保留旧序号的未决审批', () => {
+    const transport = new MobileCodexTransport('local', async () => null)
+    const seen: Array<number | null> = []
+    transport.onMessage((_msg, seq) => seen.push(seq))
+    const receive = (seq: number, replay = false) =>
+      transport.handleRecv({ targetId: 'local', seq, replay, msg: { method: 'event' } })
+    transport.setLastSeq(10)
+    transport.beginReplay(true)
+    receive(12)
+    receive(13)
+    expect(transport.getLastSeq()).toBe(10)
+    receive(11, true)
+    receive(12, true)
+    receive(5, true)
+    transport.completeReplay()
+    expect(seen).toEqual([11, 12, 5, 13])
+    expect(transport.getLastSeq()).toBe(13)
+  })
+
+  it('任务快照覆盖暂存的旧通知，随后到达的新通知仍生效', () => {
+    const transport = new MobileCodexTransport('local', vi.fn(async () => null), 'claude')
+    const seen: Array<number | null> = []
+    transport.onMessage((_msg, seq) => seen.push(seq))
+    const update = { method: 'qingcode/backgroundTasks/updated', params: { threadId: 't', tasks: [] } }
+    const base = { targetId: 'local', agent: 'claude' }
+    void transport.beginReplay(true)
+    transport.handleRecv({ ...base, seq: 2, msg: update })
+    transport.handleRecv({ ...base, seq: 4, msg: update })
+    transport.handleRecv({ ...base, seq: null, backgroundTaskSeq: 3,
+      msg: { method: 'qingcode/backgroundTasks/snapshot', params: { threads: [] } } })
+    transport.completeReplay(3)
+    expect(seen).toEqual([null, 4])
+    expect(transport.getLastSeq()).toBe(4)
+  })
+
   it('send 转发消息、handleRecv 只投递本目标并推进 lastSeq', () => {
     const send = vi.fn(async (_msg: unknown) => null)
     const transport = new MobileCodexTransport('local', send)
@@ -182,6 +242,36 @@ function fakeStreamGateway() {
 }
 
 describe('EventStreamController', () => {
+  it('回到前台时有新近心跳就沿用原流，超过一次心跳间隔无帧才重连', async () => {
+    vi.useFakeTimers()
+    const { gateway, emit } = fakeStreamGateway()
+    const handlers = { onEvent: vi.fn(), onOpen: vi.fn(), onClose: vi.fn() }
+    const controller = new EventStreamController(gateway, () => CONN, handlers)
+    try {
+      controller.start()
+      await vi.advanceTimersByTimeAsync(0)
+      controller.setForeground(false)
+      await vi.advanceTimersByTimeAsync(20_000)
+      emit({ stream: 's1', event: { name: 'ping' } })
+      await vi.advanceTimersByTimeAsync(4_000)
+      expect(controller.setForeground(true)).toBe(false)
+      expect(gateway.openEvents).toHaveBeenCalledTimes(1)
+      expect(handlers.onClose).not.toHaveBeenCalled()
+
+      controller.setForeground(false)
+      await vi.advanceTimersByTimeAsync(25_001)
+      gateway.openEvents.mockResolvedValueOnce('s2')
+      expect(controller.setForeground(true)).toBe(true)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(gateway.openEvents).toHaveBeenCalledTimes(2)
+      expect(handlers.onClose).toHaveBeenCalledTimes(1)
+      expect(handlers.onOpen).toHaveBeenLastCalledWith(true)
+    } finally {
+      controller.stop()
+      vi.useRealTimers()
+    }
+  })
+
   it('打开流后分发事件；断开按退避重连并对已打开目标重新 attach', async () => {
     const { gateway, emit } = fakeStreamGateway()
     const scheduled: Array<{ fn: () => void; ms: number }> = []
@@ -214,10 +304,12 @@ describe('EventStreamController', () => {
     emit({ stream: 's1', closed: true, error: '事件流已断开' })
     expect(handlers.onClose).toHaveBeenCalledExactlyOnceWith()
     expect(handlers.onUnavailable).not.toHaveBeenCalled()
-    expect(scheduled).toHaveLength(1)
-    expect(scheduled[0]?.ms).toBe(1000)
+    // 15 秒的是前台心跳看门狗，这里只看重连退避。
+    const retries = () => scheduled.filter((item) => item.ms !== 15_000)
+    expect(retries()).toHaveLength(1)
+    expect(retries()[0]?.ms).toBe(1000)
 
-    scheduled[0]?.fn()
+    retries()[0]?.fn()
     await flush()
     expect(gateway.openEvents).toHaveBeenCalledTimes(2)
     expect(handlers.onOpen).toHaveBeenLastCalledWith(true)
@@ -226,7 +318,7 @@ describe('EventStreamController', () => {
     controller.stop()
     expect(gateway.closeEvents).toHaveBeenCalledWith('s1')
     emit({ stream: 's1', closed: true, error: null })
-    expect(scheduled).toHaveLength(1)
+    expect(retries()).toHaveLength(1)
   })
 
   it('没有活动连接时不发起请求；打开失败会安排重试', async () => {
@@ -304,6 +396,52 @@ describe('EventStreamController', () => {
     expect(schedule).not.toHaveBeenCalled()
   })
 
+  it('换网时不并发打开事件流，旧网络的拨号失败后立刻重试', async () => {
+    vi.useFakeTimers()
+    const { gateway } = fakeStreamGateway()
+    let fail: (error: Error) => void = () => undefined
+    gateway.openEvents.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject }))
+    const handlers = { onEvent: vi.fn(), onOpen: vi.fn(), onClose: vi.fn(), onRepair: vi.fn() }
+    const controller = new EventStreamController(gateway, () => CONN, handlers)
+    try {
+      controller.start()
+      controller.wake(true)
+      controller.wake(true)
+      expect(gateway.openEvents).toHaveBeenCalledTimes(1)
+      fail(Object.assign(new Error('旧网络拨号失败'), { code: 'fingerprint' }))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(gateway.openEvents).toHaveBeenCalledTimes(2)
+      expect(handlers.onOpen).toHaveBeenCalledExactlyOnceWith(true)
+      expect(handlers.onRepair).not.toHaveBeenCalled()
+    } finally {
+      controller.stop()
+      vi.useRealTimers()
+    }
+  })
+
+  it('解锁强制重连时丢弃后台已发起的事件流，即使它随后连上', async () => {
+    vi.useFakeTimers()
+    const { gateway } = fakeStreamGateway()
+    let connected!: (stream: string) => void
+    gateway.openEvents.mockImplementationOnce(() => new Promise((resolve) => { connected = resolve }))
+    const handlers = { onEvent: vi.fn(), onOpen: vi.fn(), onClose: vi.fn() }
+    const controller = new EventStreamController(gateway, () => CONN, handlers)
+    try {
+      controller.setForeground(false)
+      controller.start()
+      controller.setForeground(true, true)
+      expect(gateway.openEvents).toHaveBeenCalledTimes(1)
+      connected('background-stream')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(gateway.closeEvents).toHaveBeenCalledWith('background-stream')
+      expect(gateway.openEvents).toHaveBeenCalledTimes(2)
+      expect(handlers.onOpen).toHaveBeenCalledExactlyOnceWith(true)
+    } finally {
+      controller.stop()
+      vi.useRealTimers()
+    }
+  })
+
   it('恢复前台可立即检查流，收到设备撤销就停止重试', async () => {
     const { gateway, emit } = fakeStreamGateway()
     const schedule = vi.fn(() => 1 as unknown as ReturnType<typeof setTimeout>)
@@ -318,6 +456,37 @@ describe('EventStreamController', () => {
     expect(handlers.onRepair).toHaveBeenCalledExactlyOnceWith('unauthorized', '设备已被撤销，请重新配对')
     controller.wake(true)
     expect(gateway.openEvents).toHaveBeenCalledTimes(2)
-    expect(schedule).not.toHaveBeenCalled()
+    // 只允许前台看门狗定时，不能安排重连。
+    expect((schedule.mock.calls as unknown as Array<[unknown, number]>).filter(([, ms]) => ms !== 15_000)).toHaveLength(0)
+  })
+
+  it('前台流半开时看门狗按心跳超时重连，有心跳则保持', async () => {
+    vi.useFakeTimers()
+    const { gateway, emit } = fakeStreamGateway()
+    const handlers = { onEvent: vi.fn(), onOpen: vi.fn(), onClose: vi.fn(), onUnavailable: vi.fn() }
+    const controller = new EventStreamController(gateway, () => CONN, handlers)
+    try {
+      controller.start()
+      await vi.advanceTimersByTimeAsync(0)
+      // 网关每 20 秒心跳一次，连接正常时不应重连。
+      for (let index = 0; index < 4; index++) {
+        await vi.advanceTimersByTimeAsync(20_000)
+        emit({ stream: 's1', event: { name: 'ping' } })
+      }
+      expect(gateway.openEvents).toHaveBeenCalledTimes(1)
+      // 之后再也收不到帧（半开连接，原生层不报断开）。
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(gateway.openEvents).toHaveBeenCalledTimes(2)
+      expect(handlers.onClose).toHaveBeenCalledTimes(1)
+      expect(handlers.onOpen).toHaveBeenLastCalledWith(true)
+      // 锁屏后不做检查，交给恢复前台时的 wake。
+      controller.setForeground(false)
+      const calls = gateway.openEvents.mock.calls.length
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(gateway.openEvents).toHaveBeenCalledTimes(calls)
+    } finally {
+      controller.stop()
+      vi.useRealTimers()
+    }
   })
 })

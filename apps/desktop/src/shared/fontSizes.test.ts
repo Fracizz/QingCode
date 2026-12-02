@@ -25,9 +25,16 @@ describe('resolveFontSizes', () => {
   })
 
   it('缺失或非法的字号回退默认', () => {
-    expect(resolveFontSizes({ chatFontSize: 100, editorFontSize: '13' })).toEqual({
+    expect(resolveFontSizes({ uiFontSize: 21, chatFontSize: 100, editorFontSize: '13' })).toEqual({
       ...DEFAULT_FONT_SIZES,
       fontSizesVersion: FONT_SIZES_VERSION,
+    })
+  })
+
+  it.each([10, 20])('保留界面字号边界 %i，并独立读取输入框字号', (uiFontSize) => {
+    expect(resolveFontSizes({ uiFontSize, composerFontSize: 24 })).toMatchObject({
+      uiFontSize,
+      composerFontSize: 24,
     })
   })
 })

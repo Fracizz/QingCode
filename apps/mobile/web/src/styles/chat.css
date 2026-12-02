@@ -1,0 +1,427 @@
+/*
+ * 对话页顶栏：与页面同底、去掉分隔线，按钮收进悬浮按钮组。
+ * 顶栏紧接对话区时叠在消息上方，消息从标题和按钮底下滚过并渐隐；
+ * 中间插有提示条时保持实底，避免提示条钻到顶栏下面。
+ */
+.qn-header.qn-chat-header {
+  position: relative;
+  z-index: 3;
+  gap: 12px;
+  padding-inline: 16px;
+  border-bottom: 0;
+  background: var(--color-qn-bg);
+  backdrop-filter: none;
+}
+.qn-header.qn-chat-header:has(+ .qn-chat-surface) {
+  min-height: var(--qn-chat-header-height);
+  margin-bottom: calc(-1 * var(--qn-chat-header-height));
+  background: transparent;
+}
+/* 渐变层比顶栏多出 20px；色标从底边往上量，状态栏是否并入顶栏都适用。标题和副标题所在高度保持实底，消息只在下缘渐隐。 */
+.qn-chat-header:has(+ .qn-chat-surface)::after {
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 -20px;
+  background: linear-gradient(
+    var(--color-qn-bg) calc(100% - 26px),
+    color-mix(in srgb, var(--color-qn-bg) 82%, transparent) calc(100% - 17px),
+    color-mix(in srgb, var(--color-qn-bg) 42%, transparent) calc(100% - 8px),
+    transparent
+  );
+  content: "";
+  pointer-events: none;
+}
+/* 首条消息默认停在顶栏下方；数值是顶栏高度加原有的 12px 留白。 */
+.qn-chat-header + .qn-chat-surface > div > .qn-body {
+  padding-top: 68px;
+  scroll-padding-top: 68px;
+}
+.qn-header-island {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  border-radius: 999px;
+  background: var(--qn-island-bg, var(--color-qn-composer));
+  box-shadow: var(--qn-island-shadow, 0 6px 28px var(--qn-composer-shadow));
+}
+.qn-header-island > .qn-header-icon,
+.qn-header-island .qn-header-icon { border-radius: 999px; }
+.qn-header-icon.qn-header-island { background: var(--qn-island-bg, var(--color-qn-composer)); }
+/* 对话页按钮外观即 44px 触控区；图标统一 22px、2px 线宽，小屏高密度下线条更实、更清晰。 */
+.qn-chat-header .qn-header-icon { position: relative; min-width: 44px; min-height: 44px; }
+.qn-chat-header .qn-header-icon svg {
+  width: 22px;
+  height: 22px;
+  stroke-width: 2;
+  shape-rendering: geometricPrecision;
+}
+.qn-chat-header .qn-title {
+  font-size: 17px;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+}
+.qn-chat-header .qn-subtitle { margin-top: 1px; font-size: 12px; }
+.qn-chat-header { -webkit-font-smoothing: antialiased; }
+
+/*
+ * 浅色对话页顶栏：纯白按钮靠多层极淡的大范围投影浮起，不描边；
+ * 消息滚到顶栏下时先轻微模糊再渐隐，避免文字与标题硬叠在一起。
+ */
+:root[data-theme="light"] .qn-chat-header {
+  --qn-island-bg: #ffffff;
+  --qn-island-shadow: 0 1px 3px rgb(0 0 0 / 4%), 0 8px 28px rgb(0 0 0 / 7%);
+}
+:root[data-theme="light"] .qn-chat-header .qn-title { color: #111114; }
+:root[data-theme="light"] .qn-chat-header .qn-header-icon { color: #18181b; }
+:root[data-theme="light"] .qn-chat-header .qn-header-icon:active { background: rgb(0 0 0 / 4%); }
+:root[data-theme="light"] .qn-chat-header:has(+ .qn-chat-surface)::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 -20px;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  mask-image: linear-gradient(#000 calc(100% - 30px), transparent);
+  content: "";
+  pointer-events: none;
+}
+
+/* 顶栏图标按钮：无边框，保持 44px 触控区。 */
+.qn-header-icon {
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--color-qn-text);
+}
+
+/* 会话行打开时，窄屏也让转圈与文字保持在同一行。 */
+.qn-row-status {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.qn-unread-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-qn-accent);
+}
+
+/* ===== 对话页状态胶囊：子代理记录、任务清单与后台任务 ===== */
+.qn-status-dock {
+  --qn-status-dock-top: 8px;
+  position: absolute;
+  z-index: 2;
+  top: var(--qn-status-dock-top);
+  right: 12px;
+  display: flex;
+  width: 44px;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--color-qn-status-dock);
+  box-shadow: var(--qn-float-shadow);
+  max-height: 180px;
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  transition: transform var(--qn-motion-medium) var(--qn-ease-emphasized), opacity var(--qn-motion-medium) ease,
+    max-height var(--qn-motion-medium) var(--qn-ease-emphasized), visibility var(--qn-motion-medium);
+}
+.qn-status-dock[data-collapsed] { max-height: 44px; }
+/* 顶栏叠在对话区上方时，胶囊排在右侧按钮组正下方。 */
+.qn-chat-header + .qn-chat-surface .qn-status-dock { --qn-status-dock-top: 64px; right: 16px; }
+.qn-status-dock[data-state="open"] { animation: qn-dock-in var(--qn-motion-medium) var(--qn-ease-emphasized) backwards; }
+.qn-status-dock[data-dragging] { animation: none; transition: none; }
+/* 滑动消息时大半退到屏幕外并变淡，露出的一截仍可点。 */
+.qn-status-dock[data-tucked] { opacity: 0.45; transform: translateX(34px); }
+.qn-status-dock[data-state="closed"] { visibility: hidden; opacity: 0; transform: translateX(60px); }
+@keyframes qn-dock-in { from { opacity: 0; transform: translateX(60px); } }
+
+.qn-status-dock-item {
+  display: flex;
+  min-height: 50px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  color: var(--color-qn-text);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+.qn-status-dock-item + .qn-status-dock-item {
+  border-top: 1px solid color-mix(in srgb, var(--color-qn-text) 18%, transparent);
+}
+.qn-status-dock-item:only-child { min-height: 44px; gap: 0; }
+.qn-status-dock-item:active { background: color-mix(in srgb, var(--color-qn-text) 3%, transparent); }
+.qn-status-dock-item[data-tone="accent"] { color: var(--color-qn-accent); }
+.qn-status-dock-item[data-tone="warn"] { color: var(--color-qn-status-dock-warn); }
+.qn-status-dock-item[data-tone="danger"] { color: var(--color-qn-status-dock-danger); }
+
+/* ===== 对话 ===== */
+/* 用户消息：右侧灰色气泡，回复无边框（同电脑版）。 */
+/* 长消息折叠开关：气泡内的强调色小字，命中区补到 32px。 */
+.qn-fold-toggle {
+  display: block;
+  min-height: 32px;
+  margin: 2px 0 -6px;
+  color: var(--color-qn-accent);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.qn-user-bubble {
+  max-width: 86%;
+  padding: 9px 13px;
+  border-radius: var(--qn-radius);
+  background: var(--color-qn-raised);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.qn-user-bubble[data-send-error] {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-qn-danger) 60%, transparent);
+}
+
+/* 手机等宽字的可见笔画略高于行盒中心。只移动图标，色块和输入光标继续跟随正文。 */
+.qn-user-attachment > .qn-reference-icon {
+  translate: 0 -0.04em;
+}
+
+/* 划词引用和回到最新共用右下角的位置，同时出现时并排。 */
+.qn-chat-float-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  position: absolute;
+  inset-inline: 12px;
+  bottom: 12px;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.qn-chat-float-actions > .qn-button {
+  pointer-events: auto;
+  background: var(--color-qn-composer);
+  box-shadow: var(--qn-float-shadow);
+}
+
+.qn-quote-selection.qn-button { min-height: 44px; }
+
+.qn-jump-latest.qn-button {
+  flex-shrink: 0;
+  width: 40px;
+  min-width: 40px;
+  height: 40px;
+  min-height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  color: var(--color-qn-text);
+}
+
+/* 提问选项用填充和右上角的选择指示区分状态。 */
+.qn-choice {
+  position: relative;
+  min-width: 0;
+  min-height: 44px;
+  padding: 7px 26px 7px 11px;
+  border-radius: var(--qn-radius);
+  background: var(--color-qn-choice);
+  text-align: left;
+  transition: background-color var(--qn-motion-short) ease;
+}
+
+.qn-choice[aria-checked="true"] {
+  background: var(--qn-accent-surface);
+}
+
+.qn-choice[aria-checked="false"]::after {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--color-qn-outline-hover);
+  border-radius: var(--radius-sm);
+  content: "";
+}
+
+.qn-choice[role="radio"]::after { border-radius: 50%; }
+
+.qn-choice-check {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  color: var(--color-qn-accent);
+}
+
+/* 工具步骤：一行紧凑摘要，点开看细节。 */
+.qn-tool,
+.qn-tool-group {
+  border-radius: var(--qn-radius);
+  font-size: 12px;
+}
+
+.qn-tool-open {
+  padding: 8px 10px;
+  background: var(--color-qn-card);
+}
+
+/* 工具摘要和回复进度共用图标缩进和文字间距。 */
+.qn-tool-row,
+.qn-thinking.qn-replying {
+  gap: 8px;
+  padding-inline: 10px;
+}
+
+.qn-tool-row {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  border-radius: var(--qn-radius);
+  color: var(--color-qn-muted);
+  list-style: none;
+  transition: background-color var(--qn-motion-short) ease;
+}
+
+.qn-thinking.qn-replying {
+  width: fit-content;
+  max-width: 100%;
+  min-height: 30px;
+  padding-block: 5px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--color-qn-accent) 10%, transparent);
+  color: var(--color-qn-text);
+  line-height: 1.4;
+}
+
+.qn-thinking.qn-replying > svg { color: var(--color-qn-accent); }
+
+.qn-tool-row::-webkit-details-marker { display: none; }
+.qn-tool-row:active { background: var(--qn-press); }
+.qn-tool[open] > .qn-tool-row,
+.qn-tool-group[open] > .qn-tool-row { color: var(--color-qn-text); }
+
+.qn-tool-chevron { transition: transform var(--qn-motion-medium) var(--qn-ease-emphasized); }
+.qn-tool[open] > .qn-tool-row .qn-tool-chevron,
+.qn-tool-group[open] > .qn-tool-row .qn-tool-chevron { transform: rotate(90deg); }
+.qn-work-group > .qn-tool-row { display: inline-flex; gap: 4px; padding-inline: 4px; }
+.qn-work-group[open] > .qn-tool-row .qn-tool-chevron { transform: rotate(180deg); }
+/* 命令运行中：终端图标的光标缓慢闪烁，提示符轻微呼吸，节奏与电脑版一致。 */
+@media (prefers-reduced-motion: no-preference) {
+  .qn-terminal-cursor { animation: qn-terminal-cursor 2.4s cubic-bezier(0.45, 0, 0.55, 1) infinite; }
+  .qn-terminal-prompt { animation: qn-terminal-prompt 2.4s cubic-bezier(0.45, 0, 0.55, 1) infinite; }
+}
+@keyframes qn-terminal-cursor { 50% { opacity: 0.15; } }
+@keyframes qn-terminal-prompt { 50% { opacity: 0.6; } }
+/* 每轮末尾的命令摘要：比正文更轻，只占一行；有失败时标红提醒。 */
+.qn-tool-trail { margin-top: 4px; }
+.qn-tool-trail > .qn-tool-row { min-height: 40px; font-size: 11.5px; }
+.qn-tool-failed > .qn-tool-row { color: var(--color-qn-danger); }
+.qn-tool-group-body {
+  max-height: min(18rem, 36dvh);
+  overflow-y: auto;
+  padding-left: 12px;
+  border-left: 1px solid var(--color-qn-border);
+  margin-left: 16px;
+}
+
+.qn-command-output { max-height: min(24rem, 48dvh); }
+/* 展开的长通知与后台任务结果限高滚动，避免一条内容占满几屏。 */
+.qn-limit-body { max-height: min(18rem, 36dvh); overflow-y: auto; }
+
+.qn-tool-body {
+  margin: 2px 0 4px;
+  padding: 8px 10px;
+  border-radius: var(--qn-radius);
+  background: var(--color-qn-panel);
+  animation: qn-rise var(--qn-motion-medium) var(--qn-ease-emphasized) backwards;
+}
+
+.qn-chat-surface {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  touch-action: pan-x pan-y;
+}
+
+/* 对话区（气泡、工具步骤、审批与提问卡片、提示条、排队区、输入框、弹出列表）统一用进度胶囊的小圆角档。
+   只改作用域内的圆角变量；顶部状态浮层和对话里打开的弹窗仍用全局圆角。 */
+.qn-chat-surface {
+  --qn-radius: var(--radius-md);
+  --qn-float-radius: var(--radius-md);
+}
+.qn-chat-surface :is(.qn-status-dock, .qn-dialog) {
+  --qn-radius: var(--radius-lg);
+  --qn-float-radius: var(--radius-xl);
+}
+
+.qn-chat-surface .qn-markdown,
+.qn-chat-surface .qn-user-bubble,
+.qn-chat-surface .qn-composer .qn-textarea {
+  font-size: var(--chat-font, 16px);
+}
+
+.qn-chat-surface .qn-markdown :is(pre, table),
+.qn-chat-surface .qn-tool-row,
+.qn-chat-surface .qn-tool-body :is(pre, .qn-mono),
+.qn-chat-surface .qn-diff-preview {
+  font-size: max(8px, calc(var(--chat-font, 16px) - 2px));
+  line-height: 1.5;
+}
+
+/* 消息区其余文字保持原有层级，按所选字号与默认 14px 的差值一起增减，最小 8px。 */
+.qn-chat-surface .qn-body {
+  --qn-chat-delta: calc(var(--chat-font, 16px) - 16px);
+  --text-3xs: max(8px, calc(10px + var(--qn-chat-delta)));
+  --text-2xs: max(8px, calc(11px + var(--qn-chat-delta)));
+  --text-xs: max(8px, calc(12px + var(--qn-chat-delta)));
+  --text-compact: max(8px, calc(13px + var(--qn-chat-delta)));
+  --text-sm: var(--chat-font, 16px);
+  font-size: max(8px, calc(16px + var(--qn-chat-delta)));
+}
+
+/* 对话页左右留白 16px，正文不贴边。 */
+.qn-chat-surface > div > .qn-body { padding-inline: 16px; }
+
+/* 消息里打开的弹层是操作界面，不随对话字号变化。 */
+.qn-chat-surface .qn-body dialog {
+  --text-3xs: 10px;
+  --text-2xs: 11px;
+  --text-xs: 0.75rem;
+  --text-compact: 13px;
+  --text-sm: 0.875rem;
+  font-size: 16px;
+}
+
+.qn-chat-surface .qn-body .qn-button { font-size: var(--text-sm); }
+.qn-chat-surface .qn-body .qn-badge { font-size: var(--text-2xs); }
+.qn-chat-surface .qn-body :is(.qn-note, .qn-note-action, .qn-note-close, .qn-tool, .qn-tool-group, .qn-file-change, .qn-file-change-path) {
+  font-size: var(--text-xs);
+}
+.qn-chat-surface .qn-body :is(.qn-thinking, .qn-turn-interrupted, .qn-fold-toggle) { font-size: var(--text-compact); }
+.qn-chat-surface .qn-body .qn-user-action.qn-turn-continue {
+  position: relative;
+  flex-shrink: 0;
+  gap: 4px;
+  min-width: 44px;
+  min-height: 32px;
+  padding: 0 6px;
+  border-radius: var(--radius-lg);
+  font-size: 12px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+/* 继续和消息操作同高，触控区仍保留 44px。 */
+.qn-turn-continue::before { position: absolute; inset: -6px 0; content: ''; }
+
+.qn-chat-surface .qn-body dialog .qn-button { font-size: 14px; }

@@ -5,7 +5,7 @@
 .DESCRIPTION
   直接调用 aapt2 / javac / d8 / jar / zipalign / apksigner。
   默认工具链取 JAVA_HOME / ANDROID_HOME，缺失时回退到仓库同级 .qn-toolchain。
-  签名仅用于本地调试；发布密钥由总管另行提供。
+  使用 Rust 版 APK 的发布密钥，并校验与旧包的签名证书一致。
 #>
 [CmdletBinding()]
 param(
@@ -70,8 +70,7 @@ $zipalign = Join-Path $BuildTools 'zipalign.exe'
 $apksigner = Join-Path $BuildTools 'apksigner.bat'
 $javac = Join-Path $env:JAVA_HOME 'bin/javac.exe'
 $jar = Join-Path $env:JAVA_HOME 'bin/jar.exe'
-$keytool = Join-Path $env:JAVA_HOME 'bin/keytool.exe'
-foreach ($required in @($androidJar, $aapt2, $d8, $zipalign, $apksigner, $javac, $jar, $keytool)) {
+foreach ($required in @($androidJar, $aapt2, $d8, $zipalign, $apksigner, $javac, $jar)) {
   if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
     throw "Missing Android build dependency $required"
   }
@@ -102,31 +101,26 @@ function Add-WebAssets([string]$ApkPath, [string]$AssetsRoot) {
   Invoke-Tool $jar $arguments
 }
 
-$packageJson = Join-Path $mobileRoot 'package.json'
-if (-not $versionName) {
-  $package = Get-Content -LiteralPath $packageJson -Raw | ConvertFrom-Json
-  $versionName = [string]$package.version
+$versionScript = Join-Path $repoRoot 'scripts/qn-release-version.mjs'
+if (-not $VersionName) {
+  $package = Get-Content -LiteralPath (Join-Path $mobileRoot 'package.json') -Raw | ConvertFrom-Json
+  $VersionName = node $versionScript base $package.version
+  if ($LASTEXITCODE -ne 0) { throw 'Cannot determine the Android release version.' }
 }
-$versionMatch = [regex]::Match($versionName, '^(\d+)\.(\d+)\.(\d+)')
-if (-not $versionMatch.Success) { throw "Invalid Android version: $versionName" }
-# versionCode 从语义化版本前三位推导，保证同一 versionName 的覆盖安装不会降级。
-$versionCode = [int]$versionMatch.Groups[1].Value * 10000 +
-  [int]$versionMatch.Groups[2].Value * 100 +
-  [int]$versionMatch.Groups[3].Value
-if ($env:QN_ANDROID_VERSION_CODE) { $versionCode = [int]$env:QN_ANDROID_VERSION_CODE }
-if ($versionCode -lt 1) { $versionCode = 1 }
+$versionCode = node $versionScript android $VersionName
+if ($LASTEXITCODE -ne 0) { throw 'Cannot determine the Android versionCode.' }
 Write-Host "QingCode Next Android $versionName (versionCode $versionCode)"
 
-$keystore = Join-Path $android '.debug.keystore'
-$keyAlias = 'androiddebugkey'
-$storePassword = 'android'
-$keyPassword = 'android'
-if (-not (Test-Path -LiteralPath $keystore -PathType Leaf)) {
-  Invoke-Tool $keytool @('-genkeypair', '-keystore', $keystore,
-    '-storepass', $storePassword, '-keypass', $keyPassword,
-    '-alias', $keyAlias, '-dname', 'CN=QingCode Next Debug,O=QingCode Next,C=CN',
-    '-keyalg', 'RSA', '-keysize', '2048', '-validity', '10000',
-    '-storetype', 'PKCS12')
+$keystore = $env:QINGCODE_ANDROID_KEYSTORE
+$keyAlias = $env:QINGCODE_ANDROID_KEY_ALIAS
+$storePassword = $env:QINGCODE_ANDROID_KEYSTORE_PASSWORD
+$keyPassword = if ($env:QINGCODE_ANDROID_KEY_PASSWORD) { $env:QINGCODE_ANDROID_KEY_PASSWORD } else { $storePassword }
+$legacySigner = $env:QINGCODE_ANDROID_SIGNER_SHA256
+if (!$keystore -or !(Test-Path -LiteralPath $keystore -PathType Leaf) -or !$keyAlias -or !$storePassword) {
+  throw 'Set QINGCODE_ANDROID_KEYSTORE, QINGCODE_ANDROID_KEYSTORE_PASSWORD and QINGCODE_ANDROID_KEY_ALIAS for the Rust release key.'
+}
+if ($legacySigner -notmatch '\A[0-9a-f]{64}\z') {
+  throw 'Set QINGCODE_ANDROID_SIGNER_SHA256 to the certificate SHA-256 from the released Rust APK.'
 }
 
 $buildRoot = Join-Path $android 'build'
@@ -166,7 +160,8 @@ try {
   Invoke-Tool $aapt2 @('compile', '--dir', $resStage, '-o', $compiled)
   Invoke-Tool $aapt2 @('link', '-I', $androidJar, '--manifest', $manifest,
     '--version-code', [string]$versionCode, '--version-name', $versionName,
-    '--replace-version', '--java', $generatedJava, '-o', $unsigned, $compiled)
+    '--replace-version', '--java', $generatedJava, '--custom-package', 'com.qingcode.next',
+    '-o', $unsigned, $compiled)
   # 资源 ID 由 aapt2 分配，javac 同时编译生成的 R.java 和应用源码。
   $javaSources += @(Get-ChildItem -LiteralPath $generatedJava -Filter '*.java' -Recurse -File |
     ForEach-Object { $_.FullName })
@@ -189,7 +184,13 @@ try {
   } finally {
     Remove-Item Env:QN_APKSIGNER_STORE_PASS, Env:QN_APKSIGNER_KEY_PASS -ErrorAction SilentlyContinue
   }
-  Invoke-Tool $apksigner @('verify', '--print-certs', $signed)
+  $verification = Invoke-Tool $apksigner @('verify', '--print-certs', $signed)
+  $signers = @($verification | ForEach-Object {
+    if ($_ -match '^Signer #\d+ certificate SHA-256 digest: ([0-9a-f]{64})$') { $Matches[1] }
+  })
+  if ($signers.Count -ne 1 -or $signers[0] -ne $legacySigner) {
+    throw 'The APK signer does not match the released Rust APK.'
+  }
   Invoke-Tool $zipalign @('-c', '-p', '4', $signed)
   Copy-Item -LiteralPath $signed -Destination $OutputApk -Force
   Invoke-Tool $apksigner @('verify', $OutputApk)

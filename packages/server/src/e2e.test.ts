@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { PROTOCOL_VERSION, FrameDecoder, encodeFrame } from '@qn/protocol'
+import { PROTOCOL_VERSION, QUOTA_ACTIVITY_EVENT, FrameDecoder, encodeFrame } from '@qn/protocol'
 import { build, type Plugin } from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { VERSION } from './version'
@@ -256,6 +256,53 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     }
   }, 30_000)
 
+  it('system.metrics 返回目标机的 CPU 和内存占用', async () => {
+    const bridge = new Bridge(bundle, stateDir)
+    await bridge.hello(token)
+    const metrics = await bridge.req('system.metrics')
+    bridge.close()
+
+    expect(metrics.cpuThreads).toBe(os.cpus().length)
+    expect(metrics.cpuUsage).toBeGreaterThanOrEqual(0)
+    expect(metrics.cpuUsage).toBeLessThanOrEqual(100)
+    expect(metrics.memoryTotal).toBe(os.totalmem())
+    expect(metrics.memoryUsed).toBeGreaterThanOrEqual(0)
+    expect(metrics.memoryUsed).toBeLessThanOrEqual(os.totalmem())
+  })
+
+  it('读取插件状态不会启动 Codex', async () => {
+    const bridge = new Bridge(bundle, stateDir)
+    await bridge.hello(token)
+    try {
+      await expect(bridge.req('plugins.codexInstalled', {})).rejects.toThrow('Codex 尚未运行')
+      expect(await bridge.req('codex.status')).toMatchObject({ running: false })
+    } finally {
+      bridge.close()
+    }
+  })
+
+  it('分页回放用较大但有上限的 RPC 页，保留后续游标', async () => {
+    const bridge = new Bridge(bundle, stateDir)
+    try {
+      await bridge.hello(token)
+      const opened = await bridge.req('codex.open', { codexPath }, 15_000)
+      bridge.send({ t: 'codex.send', msg: { id: 'backlog', method: 'fake/replayBacklog' } })
+      await bridge.take((frame) => frame.t === 'codex.recv' && recvMsg(frame).id === 'backlog')
+
+      const first = await bridge.req('codex.replay', { sinceSeq: opened.lastSeq })
+      expect(first.next).toMatchObject({ throughSeq: first.lastSeq })
+      const next = await bridge.req('codex.replay', first.next)
+      expect(next.next).toBeNull()
+      const itemIds = (events: unknown) => (events as Array<{ msg: { method?: string; params?: { itemId?: string } } }>)
+        .filter(({ msg }) => msg.method === 'item/commandExecution/outputDelta')
+        .map(({ msg }) => msg.params?.itemId)
+      expect(itemIds(first.events)).toHaveLength(31)
+      expect([...itemIds(first.events), ...itemIds(next.events)]).toEqual(Array.from({ length: 40 }, (_, index) => String(index)))
+    } finally {
+      bridge.close()
+    }
+  })
+
   it('codex.open → 请求 id 还原 / 通知广播 / 审批首响应 / 重连 attach', async () => {
     const a = new Bridge(bundle, stateDir)
     expect((await a.hello(token)).t).toBe('welcome')
@@ -265,9 +312,17 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     expect(opened.lastSeq).toBeTypeOf('number')
     expect(opened.codexVersion).toBe('0.172.0')
     expect(opened.initialize).toMatchObject({ userAgent: 'fake-codex/0.172.0' })
+    expect(await a.req('plugins.codexInstalled', {})).toEqual({
+      plugins: [{ id: 'notes@configured', name: 'notes', version: '1.0.0', enabled: false, marketplace: 'configured', source: 'git' }],
+      partial: true,
+    })
+    await expect(a.req('plugins.codexInstalled', { codexHome: root })).rejects.toThrow('Codex 当前使用其他配置目录')
 
     const attached = await a.req('codex.attach', { sinceSeq: opened.lastSeq })
     expect(attached.truncated).toBe(false)
+    expect(await a.take((f) => f.t === 'evt' && f.name === QUOTA_ACTIVITY_EVENT)).toMatchObject({
+      payload: { agent: 'codex', active: false, idleForMs: null, attached: true },
+    })
 
     a.send({ t: 'codex.send', msg: { id: 7, method: 'thread/start', params: { cwd: root } } })
     const forwarded = await a.take(
@@ -276,12 +331,28 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     expect(recvMsg(forwarded).result).toMatchObject({ thread: { id: 'thread-1' } })
 
     await a.take((f) => f.t === 'codex.recv' && recvMsg(f).method === 'turn/started')
+    expect(await a.take((f) => f.t === 'evt' && f.name === QUOTA_ACTIVITY_EVENT)).toMatchObject({
+      payload: { agent: 'codex', active: true, attached: false },
+    })
     await a.take((f) => f.t === 'codex.recv' && recvMsg(f).method === 'item/agentMessage/delta')
     const approval = await a.take(
       (f) => f.t === 'codex.recv' && recvMsg(f).method === 'item/commandExecution/requestApproval',
     )
     expect(recvMsg(approval).id).toBe('approval-1')
     expect(approval.seq).toBeTypeOf('number')
+
+    const replayClient = new Bridge(bundle, stateDir)
+    try {
+      await replayClient.hello(token)
+      const snapshot = await replayClient.req('codex.replay', { sinceSeq: Number.MAX_SAFE_INTEGER })
+      expect(snapshot).toMatchObject({ truncated: false, next: null,
+        events: [{ seq: approval.seq, msg: { id: 'approval-1' } }],
+        pendingInteractionIds: ['approval-1'],
+      })
+      expect(replayClient.all.some((frame) => frame.t === 'codex.recv' && recvMsg(frame).id === 'approval-1')).toBe(false)
+    } finally {
+      replayClient.close()
+    }
 
     await until(async () => {
       const status = await a.req('codex.status')
@@ -292,6 +363,10 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     a.send({ t: 'codex.send', msg: { id: 'approval-1', result: { decision: 'accept' } } })
     a.send({ t: 'codex.send', msg: { id: 'approval-1', result: { decision: 'decline' } } })
     await a.take((f) => f.t === 'codex.recv' && recvMsg(f).method === 'turn/completed')
+    expect(await a.req('codex.replay', { sinceSeq: Number.MAX_SAFE_INTEGER })).toMatchObject({ pendingInteractionIds: [] })
+    expect(await a.take((f) => f.t === 'evt' && f.name === QUOTA_ACTIVITY_EVENT)).toMatchObject({
+      payload: { agent: 'codex', active: false, idleForMs: expect.any(Number), attached: false },
+    })
     await sleep(200)
     const lines = fs.readFileSync(fakeLog, 'utf8').trim().split('\n').filter(Boolean)
     expect(lines).toHaveLength(1)
@@ -309,14 +384,18 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     const replay = await b.req('codex.attach', { sinceSeq: since })
     expect(replay.lastSeq).toBeGreaterThan(since)
     expect(replay.truncated).toBe(false)
+    const activity = await b.take((f) => f.t === 'evt' && f.name === QUOTA_ACTIVITY_EVENT)
+    expect(activity).toMatchObject({ payload: { agent: 'codex', active: false, idleForMs: expect.any(Number), attached: true } })
     const replayed = await b.take(
       (f) => f.t === 'codex.recv' && typeof f.seq === 'number' && f.seq > since,
     )
     expect(replayed.seq).toBeGreaterThan(since)
+    expect(replayed.replay).toBe(true)
     // 回放帧必须在 attach 的 res 之前下发。
     const replayIndex = b.all.indexOf(replayed)
     const resIndex = b.all.findIndex((f) => f.t === 'res' && f.result === replay)
     expect(replayIndex).toBeGreaterThanOrEqual(0)
+    expect(b.all.indexOf(activity)).toBeLessThan(replayIndex)
     expect(resIndex).toBeGreaterThan(replayIndex)
     b.close()
   }, 60_000)
@@ -342,17 +421,60 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     bridge.close()
   }, 60_000)
 
+  it('强制重启正在运行的 Codex，取消未决请求并延续回放序号', async () => {
+    const bridge = new Bridge(bundle, stateDir)
+    const observer = new Bridge(bundle, stateDir)
+    try {
+      expect((await bridge.hello(token)).pid).toBe(daemonPid)
+      expect((await observer.hello(token)).pid).toBe(daemonPid)
+      const opened = await bridge.req('codex.open', { codexPath })
+      await bridge.req('codex.attach', { sinceSeq: opened.lastSeq })
+      bridge.send({ t: 'codex.send', msg: { id: 101, method: 'thread/start' } })
+      const approval = await bridge.take((frame) => frame.t === 'codex.recv' && recvMsg(frame).id === 'approval-1')
+      bridge.send({ t: 'codex.send', msg: { id: 102, method: 'fake/hang' } })
+      const before = await bridge.req('codex.status')
+      expect(before).toMatchObject({ pid: expect.any(Number), activeTurns: 1 })
+
+      await expect(bridge.req('agent.restart', { agent: 'codex', codexPath, codexHome: 'relative' }))
+        .rejects.toThrow('CODEX_HOME')
+      expect(await bridge.req('codex.status')).toEqual(before)
+      await bridge.req('agent.restart', { agent: 'codex', codexPath })
+      expect(await observer.take((frame) => frame.t === 'evt' && frame.name === 'codex.exited')).toMatchObject({
+        payload: { agent: 'codex', restarting: true },
+      })
+      expect(await bridge.take((frame) => frame.t === 'codex.recv' && recvMsg(frame).id === 102)).toMatchObject({
+        msg: { error: { code: -32000 } },
+      })
+      expect(alive(before.pid as number)).toBe(false)
+      expect(await bridge.req('codex.status')).toMatchObject({ running: true, activeTurns: 0 })
+      expect(await observer.req('codex.attach', { sinceSeq: 0 })).toMatchObject({ truncated: true })
+      expect(observer.all.some((frame) => frame.t === 'codex.recv' && recvMsg(frame).id === 'approval-1')).toBe(false)
+
+      bridge.send({ t: 'codex.send', msg: { id: 103, method: 'thread/start' } })
+      const next = await observer.take((frame) => frame.t === 'codex.recv' && recvMsg(frame).id === 'approval-1')
+      expect(next.seq).toBeGreaterThan(approval.seq as number)
+      bridge.send({ t: 'codex.send', msg: { id: 'approval-1', result: { decision: 'decline' } } })
+    } finally {
+      bridge.close()
+      observer.close()
+    }
+  }, 60_000)
+
   const hasPythonPty = process.platform !== 'win32' &&
     spawnSync('python3', ['-I', '-c', 'import pty, termios'], { timeout: 5000 }).status === 0
-  it.each([
-    { terminal: false, force: false, label: '空闲时重启' },
-    { terminal: true, force: false, label: '保留活跃终端，关闭终端后重启' },
-    { terminal: true, force: true, label: '强制更新时中断活跃终端并重启' },
-  ].filter(({ terminal }) => !terminal || hasPythonPty))('ensure 版本不同时 $label', async ({ terminal, force }) => {
+  const replaceCases = [
+    { work: 'idle', force: false, label: '空闲时重启' },
+    { work: 'terminal', force: false, label: '保留活跃终端，关闭终端后重启' },
+    { work: 'terminal', force: true, label: '强制更新时中断活跃终端并重启' },
+    { work: 'run', force: true, label: '保留运行配置，强制更新时终止整个进程组' },
+  ].filter(({ work }) => work === 'idle' || (work === 'terminal' ? hasPythonPty : process.platform !== 'win32'))
+  it.each(replaceCases)('ensure 版本不同时 $label', async ({ work, force }) => {
     const oldRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'qn-server-replace-'))
     const oldBundle = path.join(oldRoot, 'qn-server-old.cjs')
     const replaceState = path.join(oldRoot, 'state')
+    const heartbeat = path.join(oldRoot, 'workspace-heartbeat')
     let replacePid = 0
+    let runPid: number | undefined
     try {
       // 用插件把 package.json 内联版本换成旧版，模拟已部署的旧 daemon。
       const oldVersion: Plugin = {
@@ -389,12 +511,29 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
       replacePid = oldInfo.pid
       expect(oldInfo.version).toBe('0.0.0')
 
-      if (terminal) {
+      if (work !== 'idle') {
         const bridge = new Bridge(oldBundle, replaceState)
         try {
           expect((await bridge.hello(oldInfo.token)).t).toBe('welcome')
-          const opened = await bridge.req('term.open', { cwd: oldRoot, shell: '/bin/sh', backend: 'python' })
-          const termId = opened.termId
+          let termId: unknown
+          if (work === 'terminal') {
+            const opened = await bridge.req('term.open', { cwd: oldRoot, shell: '/bin/sh', backend: 'python' })
+            termId = opened.termId
+          } else {
+            fs.writeFileSync(path.join(oldRoot, 'workspace-child.cjs'), [
+              'const fs = require("node:fs")',
+              'process.on("SIGTERM", () => {})',
+              'setInterval(() => fs.appendFileSync("workspace-heartbeat", "."), 25)',
+              'setTimeout(() => process.exit(0), 15_000).unref()',
+            ].join('\n'))
+            const opened = await bridge.req('run.start', {
+              cwd: oldRoot,
+              task: { type: 'command', target: '"$QN_RUN_NODE" workspace-child.cjs & wait', env: { QN_RUN_NODE: process.execPath } },
+            })
+            runPid = Number(opened.pid)
+            expect(runPid).toBeGreaterThan(0)
+            await until(() => fs.existsSync(heartbeat))
+          }
           await expect(bridge.req('server.shutdown', { whenIdle: true })).rejects.toThrow('有进行中的对话或终端')
           const deferred = spawnSync(
             process.execPath,
@@ -408,8 +547,21 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
             pid: oldInfo.pid,
             stale: true,
           })
-          expect(await bridge.req('term.attach', { termId, sinceSeq: 0 })).toMatchObject({ alive: true })
-          if (!force) await bridge.req('term.close', { termId })
+          bridge.send({ t: 'req', id: 900, method: 'server.awaitIdle' })
+          await bridge.req('ping')
+          expect(bridge.all.find((frame) => frame.t === 'res' && frame.id === 900)).toBeUndefined()
+          if (work === 'terminal') {
+            expect(await bridge.req('term.attach', { termId, sinceSeq: 0 })).toMatchObject({ alive: true })
+            if (!force) {
+              await bridge.req('term.close', { termId })
+              const idle = await bridge.take((frame) => frame.t === 'res' && frame.id === 900, 12_000)
+              expect(idle).toMatchObject({ ok: true, result: {} })
+            }
+          } else {
+            expect(await bridge.req('run.list')).toMatchObject({ runs: [{ pid: runPid }] })
+            const size = fs.statSync(heartbeat).size
+            await until(() => fs.statSync(heartbeat).size > size)
+          }
         } finally {
           bridge.close()
         }
@@ -439,14 +591,91 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
         expect(await bridge.req('term.list')).toMatchObject({ terminals: [] })
         await until(() => !alive(oldInfo.pid), 5_000)
       }
+      if (work === 'run') {
+        expect(await bridge.req('run.list')).toMatchObject({ runs: [] })
+        const size = fs.statSync(heartbeat).size
+        await sleep(200)
+        expect(fs.statSync(heartbeat).size).toBe(size)
+        runPid = undefined
+      }
       expect(await bridge.req('server.shutdown')).toEqual({})
       bridge.close()
       await until(() => !alive(info.pid), 5_000)
     } finally {
+      if (runPid) {
+        try {
+          process.kill(-runPid, 'SIGKILL')
+        } catch {
+          // 进程组可能已退出。
+        }
+      }
       if (replacePid && alive(replacePid)) process.kill(replacePid)
       fs.rmSync(oldRoot, { recursive: true, force: true })
     }
   }, 90_000)
+
+  it.each([false, true])('Codex 定时会话等待用户审批并保留记录（继续已有对话=%s）', async (continuing) => {
+    const scheduledState = path.join(root, `schedule-state-${continuing}`)
+    const windows = process.platform === 'win32'
+    const executable = path.join(root, `scheduled-codex-${continuing}${windows ? '.cmd' : ''}`)
+    const quote = (value: string) => windows
+      ? '"' + value.replace(/%/g, '%%') + '"'
+      : "'" + value.replace(/'/g, "'\\''") + "'"
+    const command = [process.execPath, fakeCodex, '--schedule-cwd', root].map(quote).join(' ')
+    fs.writeFileSync(executable, windows ? '@echo off\r\n' + command + ' %*\r\n'
+      : '#!/bin/sh\nexec ' + command + ' "$@"\n', { mode: 0o700 })
+
+    const started = spawnSync(process.execPath, [bundle, 'ensure', '--state-dir', scheduledState], {
+      encoding: 'utf8', timeout: 15_000, windowsHide: true,
+    })
+    expect(started.status).toBe(0)
+    const info = JSON.parse(started.stdout) as { pid: number; token: string }
+    const creator = new Bridge(bundle, scheduledState)
+    let viewer: Bridge | undefined
+    try {
+      await creator.hello(info.token)
+      const threadId = continuing ? 'existing-thread' : 'scheduled-thread'
+      const task = await creator.req('schedule.upsert', {
+        cwd: root, name: '检查报告', agent: 'codex', prompt: 'Run the test prompt', enabled: false,
+        ...(continuing ? { threadId } : {}),
+        cadence: { frequency: 'daily', time: '09:00', timeZone: 'UTC' }, runtime: { codexPath: executable },
+      })
+      const params = { cwd: root, id: task.id }
+      const run = await creator.req('schedule.runNow', params)
+      expect(run.runId).toBeTypeOf('string')
+      creator.close()
+
+      viewer = new Bridge(bundle, scheduledState)
+      const client = viewer
+      await client.hello(info.token)
+      await until(async () => {
+        const runs = await client.req('schedule.runs', params) as unknown as Array<{ status: string }>
+        return runs[0]?.status === 'waiting'
+      })
+      await expect(client.req('server.shutdown', { whenIdle: true })).rejects.toThrow('有进行中的')
+      await client.req('codex.open', { codexPath: executable })
+      await client.req('codex.attach', { sinceSeq: 0 })
+      await client.take((frame) => frame.t === 'codex.recv' && recvMsg(frame).id === 'scheduled-approval')
+      if (continuing) {
+        client.send({ t: 'codex.send', msg: { id: 99, method: 'turn/start', params: { threadId, input: [] } } })
+        const conflict = await client.take((frame) => frame.t === 'codex.recv' && recvMsg(frame).id === 99)
+        expect(recvMsg(conflict)).toMatchObject({ error: { code: -32020 } })
+      }
+      client.send({ t: 'codex.send', msg: { id: 'scheduled-approval', result: { decision: 'decline' } } })
+      await client.take((frame) => frame.t === 'codex.recv' && recvMsg(frame).method === 'turn/completed')
+      expect(await client.req('schedule.runs', params)).toMatchObject([
+        { id: run.runId, agent: 'codex', threadId, status: 'succeeded' },
+      ])
+    } finally {
+      creator.close()
+      if (viewer) {
+        await viewer.req('server.shutdown').catch(() => undefined)
+        viewer.close()
+      }
+      await until(() => !alive(info.pid), 1000).catch(() => undefined)
+      if (alive(info.pid)) process.kill(info.pid)
+    }
+  }, 30_000)
 
   it('token 错 / protocol 不符 / 第二个 daemon 自动退出 / server.shutdown', async () => {
     const badToken = new Bridge(bundle, stateDir)

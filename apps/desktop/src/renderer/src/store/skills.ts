@@ -1,10 +1,10 @@
 import { create } from 'zustand'
-import { listSkills, type CodexRpcLike } from '@qn/codex-client'
+import { listSkills, t, translateMessage, type CodexRpcLike } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
 import { sessionKey } from '../lib/agents'
-import type { SlashItem } from '../lib/attachments'
+import type { SkillRef, SlashItem } from '../lib/attachments'
 
-type SkillList = { items: SlashItem[]; loading: boolean; error: string | null }
+type SkillList = { items: (SlashItem & SkillRef)[]; loading: boolean; error: string | null }
 
 type SkillsState = {
   /** 按 agent + 目标 + cwd 缓存：不同项目的项目级技能不同。 */
@@ -15,8 +15,6 @@ type SkillsState = {
 export function skillsKey(targetId: string, agent: AgentKind, cwd: string | null, directory?: string): string {
   return JSON.stringify([sessionKey(targetId, agent), cwd, directory])
 }
-
-const SCOPE_LABEL: Record<string, string> = { user: '用户', repo: '项目', system: '系统', admin: '管理员' }
 
 export const useSkills = create<SkillsState>((set, get) => ({
   lists: {},
@@ -30,18 +28,18 @@ export const useSkills = create<SkillsState>((set, get) => ({
       ? { lists: { ...state.lists, [key]: result } } : state)
     try {
       const skills = await listSkills(rpc, cwd)
-      const items: SlashItem[] = skills.map((skill) => ({
+      const items: SkillList['items'] = skills.map((skill) => ({
         id: `skill:${skill.name}`,
         kind: 'skill',
         name: skill.name,
         description: skill.interface?.shortDescription || skill.shortDescription || skill.description || '',
-        scope: SCOPE_LABEL[skill.scope] ?? skill.scope,
+        scope: skill.scope,
         path: skill.path,
       }))
       finish({ items, loading: false, error: null })
     } catch (err) {
       // 旧版 Codex / 桥接不支持 skills/list 时只是没有技能可选，不算错误打扰用户。
-      const error = err instanceof Error ? err.message : '加载技能失败'
+      const error = err instanceof Error ? translateMessage(err.message) : t('加载技能失败')
       finish({ items: [], loading: false, error })
     }
   },

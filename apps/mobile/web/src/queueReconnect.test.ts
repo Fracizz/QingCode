@@ -17,6 +17,8 @@ it('重连补齐会话后续发待发消息，保留中断或提交结果未确�
   const openEvents = gateway.openEvents.bind(gateway)
   const opened = vi.spyOn(gateway, 'openEvents')
   const actualRpc = gateway.rpc.bind(gateway)
+  let attachFailures = 0
+  let readFailures = 0
   let readHeld = false
   let releaseRead: (() => void) | undefined
   let lostReply: string | undefined
@@ -31,6 +33,14 @@ it('重连补齐会话后续发待发消息，保留中断或提交结果未确�
   const rpc = vi.spyOn(gateway, 'rpc').mockImplementation(async (...args) => {
     const [, method, params] = args
     const msg = (params as { msg?: { id: string; method: string; params?: { input?: { text: string }[] } } })?.msg
+    if (method === 'server.req' && (params as { method?: string })?.method === 'codex.attach' && attachFailures > 0) {
+      attachFailures--
+      throw Object.assign(new Error('到目标机的连接已关闭'), { code: 'closed' })
+    }
+    if (method === 'codex.send' && msg?.method === 'thread/read' && readFailures > 0) {
+      readFailures--
+      throw Object.assign(new Error('读取历史超时'), { code: 'timeout' })
+    }
     if (method === 'codex.send' && msg?.method === 'thread/read' && readHeld) {
       await new Promise<void>((resolve) => { releaseRead = resolve })
     }
@@ -87,9 +97,20 @@ it('重连补齐会话后续发待发消息，保留中断或提交结果未确�
     expect(queue().map((item) => [item.text, item.error])).toEqual([
       ['锁屏前排队', undefined], ['离线时排队', undefined],
     ])
-    readHeld = true
+    attachFailures = 1
+    readFailures = 1
     await vi.advanceTimersByTimeAsync(1400)
     expect(state().eventsConnected).toBe(true)
+    expect(attachFailures).toBe(0)
+    expect(readFailures).toBe(1)
+    expect(queue().every(({ error }) => !error)).toBe(true)
+    expect(sent('锁屏前排队')).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(readFailures).toBe(0)
+    expect(queue().every(({ error }) => !error)).toBe(true)
+    expect(sent('锁屏前排队')).toHaveLength(0)
+    readHeld = true
+    await vi.advanceTimersByTimeAsync(2000)
     expect(releaseRead).toBeTypeOf('function')
     expect(sent('锁屏前排队')).toHaveLength(0)
     readHeld = false
@@ -119,8 +140,11 @@ it('重连补齐会话后续发待发消息，保留中断或提交结果未确�
     useApp.setState({ backgroundConnectionEnabled: false })
     await expect(advance(state().send('切到后台前的一轮'), 30)).resolves.toBe(true)
     await expect(advance(state().send('等回到前台再发送'), 30)).resolves.toBe(true)
+    const openedBeforePause = opened.mock.calls.length
     changeVisibility('hidden')
     await vi.advanceTimersByTimeAsync(1200)
+    expect(state().eventsConnected).toBe(false)
+    expect(opened).toHaveBeenCalledTimes(openedBeforePause)
     expect(sent('等回到前台再发送')).toHaveLength(0)
     expect(queue().map(({ error }) => error)).toEqual([undefined])
     changeVisibility('visible')

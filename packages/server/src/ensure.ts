@@ -147,6 +147,14 @@ async function requestIdleShutdown(client: IpcClient): Promise<boolean> {
     if (!Array.isArray(terminalState?.terminals) || terminalState.terminals.some((term) => term.alive !== false)) {
       return false
     }
+    // 旧版 daemon 的 whenIdle 可能未把运行配置计入保护。
+    const runState = await client.request('run.list', undefined, PROBE_TIMEOUT_MS).catch((err: unknown) => {
+      if (err instanceof IpcRequestError && err.code === 'method') return { runs: [] }
+      throw err
+    }) as { runs?: Array<{ endedAt?: unknown }> } | null
+    if (!Array.isArray(runState?.runs) || runState.runs.some((run) => typeof run?.endedAt !== 'number')) {
+      return false
+    }
     await client.request('server.shutdown', { whenIdle: true }, PROBE_TIMEOUT_MS)
     return true
   } catch {

@@ -2,7 +2,7 @@
  * pi 模型选择：官方 RPC get_available_models / get_state → v2 model/list；
  * turn/start 的 model/effort → set_model / set_thinking_level。只用 pi 公开命令，不读写 pi 配置文件。
  */
-import { asRecord, scalarText, type Json } from '../claude/v2'
+import { asRecord, scalarText, type Json } from '../agentV2'
 
 const LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
 // 未选中模型时拿不到逐模型的档位，先给 pi 文档里所有推理模型都支持的基础档位。

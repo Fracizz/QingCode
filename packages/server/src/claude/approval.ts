@@ -1,7 +1,7 @@
 /** canUseTool ↔ v2 审批 server request 的纯函数转换。 */
 import type { PermissionResult, PermissionUpdate } from '@anthropic-ai/claude-agent-sdk'
-import { isBashTool, isFileEditTool } from './items'
-import { asRecord, summarizeInput, type Json } from './v2'
+import { isBashTool, isFileEditTool } from './toolItems'
+import { asRecord, summarizeInput, type Json } from '../agentV2'
 
 export interface ApprovalRequestInput {
   requestId: string | number
@@ -93,8 +93,8 @@ export function permissionResult(response: unknown, suggestions?: unknown): Perm
     case 'acceptForSession':
       return { behavior: 'allow', updatedPermissions: sessionSuggestions(suggestions) }
     case 'cancel':
-      return { behavior: 'deny', message: '用户拒绝', interrupt: true }
+      return { behavior: 'deny', message: '用户拒绝', interrupt: true } // i18n-ignore: 回给模型的拒绝原因
     default:
-      return { behavior: 'deny', message: '用户拒绝' }
+      return { behavior: 'deny', message: '用户拒绝' } // i18n-ignore: 回给模型的拒绝原因
   }
 }

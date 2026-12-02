@@ -5,7 +5,7 @@
 import { readdir, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { extname, join, relative, sep } from 'node:path'
-import { asRecord, scalarText, type Json } from './v2'
+import { asRecord, scalarText, type Json } from '../agentV2'
 
 export interface SkillEntry {
   name: string

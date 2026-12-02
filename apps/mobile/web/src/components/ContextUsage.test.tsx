@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { ContextUsage } from './ContextUsage'
 
-it('无用量数据也能打开压缩入口，只有确认按钮发送请求', async () => {
+it('无用量数据也能打开压缩入口，点压缩会话直接发送请求并关闭面板', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const dialog = HTMLDialogElement.prototype
   const methods = ['showModal', 'close'] as const
@@ -13,7 +13,7 @@ it('无用量数据也能打开压缩入口，只有确认按钮发送请求', a
   const host = document.createElement('div')
   document.body.append(host)
   const root = createRoot(host)
-  const onConfirm = vi.fn()
+  const onCompact = vi.fn()
   const button = (name: string) => [...host.querySelectorAll('button')].find((item) =>
     item.textContent?.trim() === name || item.getAttribute('aria-label') === name)
   const click = async (name: string) => {
@@ -23,17 +23,66 @@ it('无用量数据也能打开压缩入口，只有确认按钮发送请求', a
   }
 
   try {
-    await act(() => root.render(<ContextUsage tokenUsage={null} compact={{ busy: false, blockedReason: null, onConfirm }} />))
+    await act(() => root.render(<ContextUsage agent="codex" tokenUsage={null} compact={{ busy: false, blockedReason: null, onCompact }} />))
     await click('查看上下文，暂无上下文用量')
-    await click('压缩会话')
-    expect(host.querySelector('[aria-label="确认压缩会话"]')).toBeTruthy()
-    expect(onConfirm).not.toHaveBeenCalled()
-    await click('取消')
-    expect(onConfirm).not.toHaveBeenCalled()
-    await click('压缩会话')
-    await click('确认压缩')
-    expect(onConfirm).toHaveBeenCalledTimes(1)
+    expect(onCompact).not.toHaveBeenCalled()
+    expect(host.querySelector('dialog')?.textContent).toContain('尚无用量数据')
+    await click('压缩对话')
+    expect(onCompact).toHaveBeenCalledTimes(1)
     expect(host.querySelector('dialog')).toBeNull()
+
+    await act(() => root.render(<ContextUsage agent="codex" tokenUsage={null}
+      compact={{ busy: false, blockedReason: null, willQueue: true, onCompact }} />))
+    await click('查看上下文，暂无上下文用量')
+    await click('排队压缩')
+    expect(onCompact).toHaveBeenCalledTimes(2)
+    expect(host.querySelector('dialog')).toBeNull()
+
+    const tokenUsage = { last: { totalTokens: 128 }, modelContextWindow: null, estimated: true, estimatedCostUsd: 0.012 }
+    await act(() => root.render(<ContextUsage agent="claude" tokenUsage={tokenUsage} />))
+    await click('查看对话用量')
+    const usage = host.querySelector('[aria-label="对话用量"]')
+    expect(usage?.textContent).toContain('128 tokens')
+    expect(usage?.textContent).not.toMatch(/费用|0\.012/)
+    expect(usage?.querySelector('progress')).toBeNull()
+    // 没有窗口大小时显示空环，保留相同的环径。
+    expect(host.querySelector('[data-testid="context-ring"] circle:nth-of-type(2)')?.getAttribute('stroke-dasharray')).toBe('0 100')
+    expect(button('查看对话用量')?.textContent).toBe('')
+
+    for (const [percent, color] of [[0, 'text-qn-muted'], [80, 'text-qn-warn'], [100, 'text-qn-danger']] as const) {
+      const usageWithWindow = { last: { totalTokens: percent }, modelContextWindow: 100, estimated: percent === 100 }
+      await act(() => root.render(<ContextUsage agent="codex" tokenUsage={usageWithWindow} />))
+      const ring = host.querySelector('[data-testid="context-ring"]')
+      expect(ring?.getAttribute('width')).toBe('22')
+      expect(ring?.getAttribute('stroke-width')).toBe('2.5')
+      expect(ring?.querySelectorAll('circle')[1]?.getAttribute('stroke-dasharray')).toBe(`${percent} 100`)
+      expect(ring?.parentElement?.classList.contains(color)).toBe(true)
+      expect(button(`查看上下文，上下文已用 ${percent}%`)?.textContent).toBe(String(percent))
+    }
+
+    await act(() => root.render(<ContextUsage agent="pi" compact={{ busy: false, blockedReason: null, onCompact }} tokenUsage={{
+      last: { totalTokens: 8_000 }, total: { totalTokens: 1_250, inputTokens: 1_200, outputTokens: 50 },
+      modelContextWindow: 10_000, estimated: true,
+    }} thread={{ id: 'thread', status: 'running', activeTurnId: 'turn', pendingApprovals: [], compactInstructions: true,
+      sessionUsage: { totalTokens: 2_500, inputTokens: 2_400, outputTokens: 100, estimatedCostUsd: 0.012 },
+      items: [{ kind: 'other', type: 'dynamicToolCall', id: 'file', summary: 'read' }],
+      turns: [{ id: 'turn', itemIds: ['file'], startedAtMs: null, durationMs: null }],
+    }} />))
+    const panel = host.querySelector('dialog')
+    expect(panel?.querySelector('progress')?.value).toBe(80)
+    expect(panel?.textContent).toContain('剩余2,000')
+    expect(panel?.textContent).toContain('最近一轮用量1,250 tokens')
+    expect(panel?.textContent).toContain('对话累计用量2,500 tokens')
+    expect(panel?.textContent).toContain('估算费用')
+    expect(panel?.querySelector('[aria-label="本轮工具调用"]')?.textContent).toContain('read1')
+    expect(panel?.textContent).not.toContain('使用建议')
+    const input = panel?.querySelector('textarea')!
+    await act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(input, '保留测试结论')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await click('压缩对话')
+    expect(onCompact).toHaveBeenLastCalledWith('保留测试结论')
   } finally {
     await act(() => root.unmount())
     host.remove()

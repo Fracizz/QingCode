@@ -1,39 +1,55 @@
+import { t } from '@qn/codex-client'
 import { create } from 'zustand'
 import {
+  ACCOUNT_USAGE_MIN_INTERVAL_MS,
   applyRateLimitsUpdate,
+  codexQuotaResetDue,
+  createResetCreditRedeemer,
+  hasQuotaReading,
+  needsClaudeQuotaFollowup,
+  parseQuotaReadings,
   pickAccount,
+  pickAccountUsage,
+  pickClaudeSnapshot,
+  pickResetCredits,
   pickSnapshot,
-  type AccountSummary,
-  type RateLimitSnapshot,
+  QUOTA_ACTIVITY_EVENT,
+  QUOTA_POLL_CHECK_MS,
+  QuotaRefreshPolicy,
+  readQuotaActivity,
+  requestClaudeRateLimits,
+  type ClaudeQuotaRefreshReason,
+  type QuotaReading,
+  type QuotaRefreshReason,
 } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
+import { agentPrefs } from '../features/settings/settingsModel'
+import { useSettings } from '../features/settings/settingsStore'
 import { on } from '../lib/backend'
 import { sessionsOf, sessionScope, type RpcLike } from '../lib/codexSessions'
 import { friendlyError } from '../lib/errors'
 import { notificationKind } from '../lib/rateLimitView'
 import { costFromNotification } from '../lib/claudeUsage'
+import type { RateLimitEntry } from '../lib/rateLimitsEntry'
 import { DEFAULT_AGENT, exitedAgentOf, parseSessionKey, sessionKey } from '../lib/agents'
 import { useCodex } from './codex'
 
-export type TargetRateLimits = {
-  snapshot: RateLimitSnapshot | null
-  account: AccountSummary | null
-  updatedAt: number | null
-  loading: boolean
-  error: string | null
-  /** Claude 桥的估算费用按会话累计，仅用于展示。 */
-  costByThread: Record<string, number>
-}
+export type TargetRateLimits = RateLimitEntry
 
 type RateLimitsState = {
   /** T13 的目标列表行内提示继续读取这里（Codex）。 */
   byTarget: Record<string, TargetRateLimits>
   /** 每个目标 × agent 各自一份，键与 codex store 的会话键一致。 */
   byAgent: Record<string, TargetRateLimits>
+  quotaReadings: Record<string, QuotaReading>
   activeTargetId: string | null
   init: () => () => void
   setActiveTarget: (targetId: string | null) => void
-  refresh: (targetId: string, agent?: AgentKind) => Promise<void>
+  refresh: (targetId: string, agent?: AgentKind, reason?: ClaudeQuotaRefreshReason) => Promise<void>
+  refreshAccountUsage: (targetId: string, reason?: QuotaRefreshReason) => Promise<void>
+  confirmExpiredQuota: (targetId: string, agent: AgentKind) => Promise<void> | undefined
+  /** 兑换一张 Codex 重置卡，只能在用户确认后调用；creditId 为 null 时由 Codex 选卡。 */
+  consumeResetCredit: (targetId: string, creditId: string | null) => Promise<void>
   handleNotification: (targetId: string, agent: AgentKind, msg: unknown) => void
   reset: (targetId: string, agent?: AgentKind) => void
 }
@@ -49,19 +65,54 @@ function emptyTarget(): TargetRateLimits {
   }
 }
 
-export const RATE_LIMIT_REFRESH_MINUTES = 5
+const STORAGE_KEY = 'qn-quota-readings'
+const isVisible = (): boolean => typeof document === 'undefined' || document.visibilityState !== 'hidden'
 let subscribed = false
 
+export function quotaReadingKey(targetId: string, agent: AgentKind, configDir: string | null | undefined): string {
+  return JSON.stringify([targetId, agent, configDir?.trim() || null])
+}
+
+function currentQuotaReadingKey(targetId: string, agent: AgentKind): string {
+  const session = useCodex.getState().sessions[sessionKey(targetId, agent)]
+  const configDir = session?.openedConfig
+    ? session.openedConfig.directory
+    : agentPrefs(useSettings.getState().settings, targetId, agent).configDir
+  return quotaReadingKey(targetId, agent, configDir)
+}
+
+function readQuotaCache(): Record<string, QuotaReading> {
+  try {
+    return parseQuotaReadings(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null'))
+  } catch {
+    return {}
+  }
+}
+
+function saveQuotaCache(readings: Record<string, QuotaReading>): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(readings))
+  } catch {
+    // 本地存储不可用时仍显示本次运行的额度。
+  }
+}
+
 export const useRateLimits = create<RateLimitsState>((set, get) => {
-  const inFlight = new Map<string, Promise<void>>()
+  const inFlight = new Map<string, { task: Promise<void>; reason: ClaudeQuotaRefreshReason }>()
+  const usageRequests = new Map<string, { startedAt: number; task?: Promise<void> }>()
+  const refreshPolicy = new QuotaRefreshPolicy(() => useSettings.getState().settings.general.codexQuotaRefreshMinutes)
+  const redeemResetCredit = createResetCreditRedeemer(() => globalThis.crypto.randomUUID())
 
   const patch = (
     targetId: string,
     agent: AgentKind,
     changes: Partial<TargetRateLimits>,
   ): void => {
+    const key = sessionKey(targetId, agent)
+    const { snapshot, updatedAt } = changes
+    const reading = hasQuotaReading(snapshot) ? { snapshot, updatedAt: updatedAt ?? Date.now() } : null
+    const cacheKey = currentQuotaReadingKey(targetId, agent)
     set((state) => {
-      const key = sessionKey(targetId, agent)
       const prev =
         state.byAgent[key] ??
         (agent === DEFAULT_AGENT ? state.byTarget[targetId] : undefined) ??
@@ -73,58 +124,148 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
           agent === DEFAULT_AGENT
             ? { ...state.byTarget, [targetId]: next }
             : state.byTarget,
+        ...(reading ? { quotaReadings: { ...state.quotaReadings, [cacheKey]: reading } } : {}),
       }
     })
+    if (reading) saveQuotaCache(get().quotaReadings)
   }
 
-  const refresh = async (targetId: string, agent: AgentKind = DEFAULT_AGENT): Promise<void> => {
-    // pi 没有额度接口（capabilities.rateLimits=false），不去请求不存在的 account/* 方法。
-    if (agent === 'pi') return
+  const refresh = async (
+    targetId: string, agent: AgentKind = DEFAULT_AGENT, reason: ClaudeQuotaRefreshReason = 'automatic',
+  ): Promise<void> => {
     const key = sessionKey(targetId, agent)
-    const busy = inFlight.get(key)
-    if (busy) return busy
     const session = useCodex.getState().sessions[key]
     if (!session?.opened) return
+    const busy = inFlight.get(key)
+    if (busy) {
+      if (agent !== 'claude' || !needsClaudeQuotaFollowup(reason, busy.reason)) return busy.task
+      // 缓存读取在途时，打开详情或手动刷新仍要按各自的规则执行。
+      await busy.task
+      if (useCodex.getState().sessions[key]?.rpc !== session.rpc) return
+      return refresh(targetId, agent, reason)
+    }
+    if (!refreshPolicy.begin(key, agent, reason, isVisible())) return
 
+    const previous = get().byAgent[key]?.snapshot ?? null
+    const isCurrent = () => {
+      const current = useCodex.getState().sessions[key]
+      return inFlight.get(key)?.task === task && current?.opened && current.rpc === session.rpc
+    }
     patch(targetId, agent, { loading: true })
-    const task = (async () => {
+    const task: Promise<void> = Promise.resolve().then(async () => {
       try {
-        // 账号读取失败不应挡住额度显示，两个请求彼此独立；Claude 只返回最近一次限额事件缓存。
+        if (agent === 'claude') {
+          const reading = hasQuotaReading(previous) ? previous : get().quotaReadings[currentQuotaReadingKey(targetId, agent)]?.snapshot
+          const result = await requestClaudeRateLimits(session.rpc, reason, reading)
+          if (!isCurrent()) return
+          if (result === undefined) {
+            patch(targetId, agent, { loading: false })
+            return
+          }
+          const snapshot = pickClaudeSnapshot(result)
+          if (!snapshot) throw new Error(t('读取额度失败'))
+          // 推送可能先于读取返回。已经收到了更新时，保留推送的快照。
+          const changes = (get().byAgent[key]?.snapshot ?? null) === previous
+            ? { snapshot, updatedAt: snapshot.observedAt ?? null }
+            : {}
+          patch(targetId, agent, { ...changes, loading: false, error: null })
+          return
+        }
+        // Codex 的账号与额度可以独立返回。
         const [limits, account] = await Promise.allSettled([
           session.rpc.request('account/rateLimits/read', {}),
           session.rpc.request('account/read', {}),
         ])
-        const snapshot = limits.status === 'fulfilled' ? pickSnapshot(limits.value) : null
+        if (!isCurrent()) return
+        const unchanged = (get().byAgent[key]?.snapshot ?? null) === previous
+        const snapshot = limits.status === 'fulfilled' && unchanged ? pickSnapshot(limits.value) : null
         const accountInfo = account.status === 'fulfilled' ? pickAccount(account.value) : null
         const error =
           limits.status === 'rejected'
-            ? friendlyError(limits.reason, '读取额度失败')
+            ? friendlyError(limits.reason, t('读取额度失败'))
             : account.status === 'rejected' && snapshot === null
-              ? friendlyError(account.reason, '读取账号失败')
+              ? friendlyError(account.reason, t('读取账号失败'))
               : null
         const changes: Partial<TargetRateLimits> = { loading: false, error }
         if (snapshot) changes.snapshot = snapshot
         if (accountInfo) changes.account = accountInfo
-        if (snapshot || accountInfo) changes.updatedAt = Date.now()
+        if (limits.status === 'fulfilled') changes.resetCredits = pickResetCredits(limits.value)
+        if (hasQuotaReading(snapshot)) changes.updatedAt = Date.now()
         patch(targetId, agent, changes)
       } catch (err) {
-        patch(targetId, agent, { loading: false, error: friendlyError(err, '读取额度失败') })
+        if (isCurrent()) {
+          patch(targetId, agent, { loading: false, error: friendlyError(err, t('读取额度失败')) })
+        }
       } finally {
-        inFlight.delete(key)
+        if (inFlight.get(key)?.task === task) inFlight.delete(key)
       }
-    })()
-    inFlight.set(key, task)
+    })
+    inFlight.set(key, { task, reason })
     return task
+  }
+
+  const refreshAccountUsage = async (targetId: string, reason: QuotaRefreshReason = 'automatic'): Promise<void> => {
+    const key = sessionKey(targetId, 'codex')
+    const previous = usageRequests.get(key)
+    if (previous?.task) return previous.task
+    const session = useCodex.getState().sessions[key]
+    // 只由详情触发，沿用当前 Codex 会话和活动规则。
+    if (!session?.opened || session.opening || !refreshPolicy.allows(key, 'codex', reason, isVisible())) return
+    const startedAt = Date.now()
+    if (previous && startedAt - previous.startedAt < ACCOUNT_USAGE_MIN_INTERVAL_MS) return
+
+    const request: { startedAt: number; task?: Promise<void> } = { startedAt }
+    const isCurrent = () => {
+      const current = useCodex.getState().sessions[key]
+      return request.task && current?.opened && current.rpc === session.rpc
+    }
+    request.task = Promise.resolve().then(async () => {
+      try {
+        if (!isCurrent()) return
+        const usage = pickAccountUsage(await session.rpc.request('account/usage/read', {}))
+        if (isCurrent()) {
+          patch(targetId, 'codex', { usage, usageLoading: false, usageError: null, usageUpdatedAt: Date.now() })
+        }
+      } catch (err) {
+        if (isCurrent()) patch(targetId, 'codex', { usageLoading: false, usageError: friendlyError(err, t('读取总用量失败')) })
+      } finally {
+        request.task = undefined
+      }
+    })
+    usageRequests.set(key, request)
+    patch(targetId, 'codex', { usageLoading: true, usageError: null })
+    return request.task
+  }
+
+  const cancelUsageRead = (key: string): void => {
+    const request = usageRequests.get(key)
+    // 丢弃旧会话返回的数据，保留同一目标的请求间隔。
+    if (request) request.task = undefined
+  }
+
+  const consumeResetCredit = async (targetId: string, creditId: string | null): Promise<void> => {
+    const key = sessionKey(targetId, 'codex')
+    const session = useCodex.getState().sessions[key]
+    if (!session?.opened || get().byAgent[key]?.resetting) return
+    patch(targetId, 'codex', { resetting: true, resetNotice: null })
+    const resetNotice = await redeemResetCredit(session.rpc, targetId, creditId)
+    patch(targetId, 'codex', { resetNotice })
+    // 兑换前发起的读取结果已过时，等它结束后再读一次；读完才恢复按钮。
+    await inFlight.get(key)?.task
+    await refresh(targetId, 'codex', 'revalidate')
+    patch(targetId, 'codex', { resetting: false })
   }
 
   return {
     byTarget: {},
     byAgent: {},
+    quotaReadings: {},
     activeTargetId: null,
 
     init: () => {
       if (subscribed) return () => undefined
       subscribed = true
+      set((state) => ({ quotaReadings: { ...readQuotaCache(), ...state.quotaReadings } }))
 
       const listeners = new Map<string, { rpc: RpcLike; off: () => void }>()
       const syncSessions = (state: unknown, prev: unknown): void => {
@@ -135,6 +276,11 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
           const registered = listeners.get(key)
           if (!registered || registered.rpc !== session.rpc) {
             registered?.off()
+            if (registered && agent === 'claude') get().reset(targetId, agent)
+            if (registered && agent === 'codex') {
+              cancelUsageRead(key)
+              patch(targetId, agent, { usage: undefined, usageLoading: false, usageError: null, usageUpdatedAt: undefined })
+            }
             listeners.set(key, {
               rpc: session.rpc,
               off: session.rpc.onNotification((msg) =>
@@ -142,16 +288,30 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
               ),
             })
           }
-          // codex.open 成功后立即读取，进程退出后清掉过期数据。
-          if (session.opened && before[key]?.opened !== true) {
+          // 打开后按活动状态读取。临时断线保留最后一次读数，等 daemon 补发活动状态。
+          if (session.opened && (before[key]?.opened !== true || before[key]?.rpc !== session.rpc)) {
             void get().refresh(targetId, agent)
           }
-          if (!session.opened && before[key]?.opened === true) get().reset(targetId, agent)
+          if (!session.opened && before[key]?.opened === true) {
+            refreshPolicy.detach(key)
+            inFlight.delete(key)
+            if (get().byAgent[key]?.loading) patch(targetId, agent, { loading: false })
+            if (agent === 'codex') {
+              cancelUsageRead(key)
+              if (get().byTarget[targetId]?.usageLoading) patch(targetId, agent, { usageLoading: false })
+            }
+          }
         }
         for (const key of [...listeners.keys()]) {
           if (!current[key]) {
+            const { targetId, agent } = sessionScope(key)
             listeners.get(key)?.off()
             listeners.delete(key)
+            if (agent === 'claude') get().reset(targetId, agent)
+            if (agent === 'codex') {
+              cancelUsageRead(key)
+              patch(targetId, agent, { usage: undefined, usageLoading: false, usageError: null, usageUpdatedAt: undefined })
+            }
           }
         }
       }
@@ -160,24 +320,19 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
       syncSessions(useCodex.getState(), { sessions: {} })
 
       const refreshVisible = (): void => {
+        if (!isVisible()) return
         for (const [key, session] of Object.entries(sessionsOf(useCodex.getState()))) {
           if (!session.opened) continue
           const { targetId, agent } = sessionScope(key)
-          void get().refresh(targetId, agent)
+          if (agent === 'codex') void get().refresh(targetId, agent)
         }
       }
-      const isVisible = (): boolean =>
-        typeof document === 'undefined' || document.visibilityState !== 'hidden'
-      const onVisible = (): void => {
-        if (isVisible()) refreshVisible()
-      }
+      // 定时检查与焦点切换共用自动查询间隔，由目标各自的上次读取时间决定是否请求。
       if (typeof document !== 'undefined') {
-        document.addEventListener('visibilitychange', onVisible)
-        window.addEventListener('focus', onVisible)
+        document.addEventListener('visibilitychange', refreshVisible)
+        window.addEventListener('focus', refreshVisible)
       }
-      const timer = setInterval(() => {
-        if (isVisible()) refreshVisible()
-      }, RATE_LIMIT_REFRESH_MINUTES * 60_000)
+      const timer = setInterval(refreshVisible, QUOTA_POLL_CHECK_MS)
 
       const offTargetState = on('target.state', (payload) => {
         if (payload.state === 'ready' && get().activeTargetId === payload.id) {
@@ -185,6 +340,17 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
         }
       })
       const offServerEvt = on('server.evt', (payload) => {
+        if (payload.name === QUOTA_ACTIVITY_EVENT) {
+          const event = readQuotaActivity(payload.payload)
+          if (!event) return
+          refreshPolicy.observe(sessionKey(payload.targetId, event.agent), event)
+          if (event.agent === 'codex' || event.attached) void refresh(payload.targetId, event.agent)
+          return
+        }
+        if (payload.name === 'server.restarted') {
+          get().reset(payload.targetId)
+          return
+        }
         const agent = exitedAgentOf(payload.name, payload.payload)
         if (agent) get().reset(payload.targetId, agent)
       })
@@ -197,8 +363,8 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
         offTargetState()
         offServerEvt()
         if (typeof document !== 'undefined') {
-          document.removeEventListener('visibilitychange', onVisible)
-          window.removeEventListener('focus', onVisible)
+          document.removeEventListener('visibilitychange', refreshVisible)
+          window.removeEventListener('focus', refreshVisible)
         }
         subscribed = false
       }
@@ -212,21 +378,25 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
     },
 
     refresh,
+    refreshAccountUsage,
+    confirmExpiredQuota: (targetId, agent) => {
+      if (agent === 'codex' && codexQuotaResetDue(get().byTarget[targetId]?.snapshot)) return refresh(targetId, agent, 'revalidate')
+    },
+    consumeResetCredit,
 
     handleNotification: (targetId, agent, msg) => {
       if (agent === 'pi') return
       const kind = notificationKind(msg)
       if (kind === 'updated') {
         const key = sessionKey(targetId, agent)
-        const prev =
-          get().byAgent[key]?.snapshot ??
-          (agent === DEFAULT_AGENT ? get().byTarget[targetId]?.snapshot : null) ??
-          null
-        patch(targetId, agent, {
-          snapshot: applyRateLimitsUpdate(prev, msg),
-          updatedAt: Date.now(),
-          error: null,
-        })
+        if (agent === 'claude') {
+          const snapshot = pickClaudeSnapshot(msg)
+          if (snapshot) patch(targetId, agent, { snapshot, updatedAt: snapshot.observedAt ?? null, error: null })
+          return
+        }
+        const prev = get().byAgent[key]?.snapshot ?? get().byTarget[targetId]?.snapshot ?? null
+        const snapshot = applyRateLimitsUpdate(prev, msg)
+        if (snapshot !== prev) patch(targetId, agent, { snapshot, updatedAt: Date.now(), error: null })
         return
       }
       if (kind === 'tokenUsage') {
@@ -239,15 +409,17 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
             ...costs,
             [cost.threadId]: (costs[cost.threadId] ?? 0) + cost.usd,
           },
-          updatedAt: Date.now(),
         })
         return
       }
-      // turn 完成后服务端额度可能刚变化，主动重新读一次。
-      if (kind === 'turnCompleted') void get().refresh(targetId, agent)
+      if (agent === 'codex' && refreshPolicy.observeLegacyTurn(sessionKey(targetId, agent), msg)) {
+        void refresh(targetId, agent)
+      }
     },
 
     reset: (targetId, agent) => {
+      if (!agent || agent === 'codex') cancelUsageRead(sessionKey(targetId, 'codex'))
+      for (const kind of agent ? [agent] : ['codex', 'claude'] as const) refreshPolicy.reset(sessionKey(targetId, kind))
       const keys = Object.keys(get().byAgent).filter((key) => {
         const scope = parseSessionKey(key)
         return scope.targetId === targetId && (!agent || scope.agent === agent)

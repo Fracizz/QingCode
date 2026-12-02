@@ -3,7 +3,7 @@
  * 模型 id 一律原样交给 Claude 自身解析（别名或 SDK 的 ModelInfo.value）；这里不读取账号/
  * 环境配置、不为了列模型启动会话，也不声明 Claude 没有的 serviceTier「快速」能力。
  */
-import { asRecord, scalarText, type Json } from './v2'
+import { asRecord, scalarText, type Json } from '../agentV2'
 
 export const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 export type ClaudeEffort = (typeof CLAUDE_EFFORTS)[number]
@@ -66,6 +66,7 @@ function defaultEffort(options: Json[]): string | null {
 /** 按 vendor/codex-protocol/ts/v2/Model.ts 补齐必填字段；缺能力一律为空/ null。 */
 function v2Model(fields: {
   id: string
+  resolvedModel?: string | null
   displayName: string
   description: string
   isDefault: boolean
@@ -74,6 +75,7 @@ function v2Model(fields: {
   return {
     id: fields.id,
     model: fields.id,
+    ...(fields.resolvedModel !== undefined ? { resolvedModel: fields.resolvedModel } : {}),
     upgrade: null,
     upgradeInfo: null,
     availabilityNux: null,
@@ -128,9 +130,11 @@ export function supportedModelList(infos: unknown): Json | null {
         : []
     const isDefault = hasDefault ? id === DEFAULT_MODEL : !assignedDefault
     if (isDefault) assignedDefault = true
+    // SDK 的显示名用于列表，解析后的完整 ID 单独用于搜索。
     data.push(
       v2Model({
         id,
+        resolvedModel: scalarText(info.resolvedModel) || null,
         displayName: scalarText(info.displayName) || id,
         description: scalarText(info.description),
         isDefault,

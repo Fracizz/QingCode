@@ -1,38 +1,82 @@
 import { Check, ChevronDown, Zap } from 'lucide-react'
-import { localizeModelDescription } from '@qn/codex-client'
-import { useEffect, useMemo, useState } from 'react'
+import { modelSpeedOptions, t, translateMessage, ULTRAFAST_BOLT_PATH, withoutHiddenModels } from '@qn/codex-client'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { sessionKey } from '../agents'
-import { EMPTY_PREFS, effortHint, effortLabel, pickModel, resolveSelection, triggerLabel, visibleModels } from '../models'
+import { effortHint, effortLabel, pickModel, prefsFor, resolveSelection, triggerLabel, visibleModels, type ModelPrefs } from '../models'
 import { useApp } from '../store'
 import type { AgentKind } from '../types'
-import { AgentQuota } from './RateLimitView'
 import { Button, Dialog, Loading, LoadingIcon, Note } from './ui'
-import { WorkspaceSearch } from './WorkspaceHome'
+import { SearchField } from './SearchField'
+
+/** 可见模型超过这个数才显示搜索框。 */
+const SEARCH_THRESHOLD = 8
 
 /**
- * 输入框上方的"模型 · 推理强度"入口 + 底部弹层（参考桌面 ModelPicker）。
+ * 输入区的"模型 · 推理强度"入口 + 底部弹层。
  * 数据来自当前会话 Agent 的 model/list，快速档只对 Codex 显示。
  */
-export function ModelPicker({ targetId, agent }: { targetId: string; agent: AgentKind }) {
+export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChange }: {
+  targetId: string; agent: AgentKind; open?: boolean; onOpenChange?: (open: boolean) => void
+}) {
   const key = sessionKey(targetId, agent)
   const opened = useApp((s) => s.sessions[key]?.opened === true)
   const list = useApp((s) => s.models[key])
-  const prefs = useApp((s) => s.modelPrefs[key] ?? EMPTY_PREFS)
+  // 手动改选只写入当前会话，发送确认后才更新新会话默认值。
+  const threadId = useApp((s) => s.selectedThreadId)
+  const table = useApp((s) => s.modelPrefs)
+  const saved = useApp((s) => {
+    const thread = threadId ? s.sessions[key]?.state.threads[threadId] : undefined
+    return thread?.lastTurnConfig ?? thread?.savedConfig
+  })
+  const prefs = useMemo(() => prefsFor(table, agent, key, threadId, list?.models, saved),
+    [table, agent, key, threadId, list?.models, saved])
   const load = useApp((s) => s.loadModels)
-  const setPrefs = useApp((s) => s.setModelPrefs)
-  const [open, setOpen] = useState(false)
+  const setModelPrefs = useApp((s) => s.setModelPrefs)
+  const setPrefs = (target: string, kind: AgentKind, next: ModelPrefs) => setModelPrefs(target, kind, next, threadId)
+  const [ownOpen, setOwnOpen] = useState(false)
+  const open = controlledOpen ?? ownOpen
+  const setOpen = onOpenChange ?? setOwnOpen
   const [query, setQuery] = useState('')
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
+  const [hasMoreBelow, setHasMoreBelow] = useState(false)
+  // 电脑端设置的隐藏名单，手机只读。
+  const hidden = useApp((s) => s.agentSettings?.hiddenModels?.[agent])
 
   useEffect(() => {
     if (opened) void load(targetId, agent)
   }, [opened, load, targetId, agent])
 
+  useLayoutEffect(() => {
+    const scroll = scrollRef.current
+    const content = contentRef.current
+    if (!open || !scroll || !content) return
+    const update = () => setHasMoreBelow(scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop > 1)
+    update()
+    // 筛选模型、切换模型和窗口高度变化都可能改变剩余可滚动距离。
+    const observer = new ResizeObserver(update)
+    observer.observe(scroll)
+    observer.observe(content)
+    scroll.addEventListener('scroll', update, { passive: true })
+    return () => {
+      observer.disconnect()
+      scroll.removeEventListener('scroll', update)
+    }
+  }, [open, opened])
+
   const models = list?.models ?? []
   const selection = useMemo(() => resolveSelection(models, prefs), [models, prefs])
-  const options = useMemo(() => visibleModels(models, selection.model?.model, query), [models, selection.model?.model, query])
+  const options = useMemo(
+    () => withoutHiddenModels(visibleModels(models, selection.model?.model, query), hidden, selection.model?.model),
+    [models, selection.model?.model, query, hidden],
+  )
+  // 模型不多时不显示搜索框，省出一行。
+  const searchable = withoutHiddenModels(models, hidden, selection.model?.model).length > SEARCH_THRESHOLD || query !== ''
 
-  if (!opened || (!open && models.length === 0 && !list?.loading && !list?.error)) return null
-  const showFast = agent === 'codex' && selection.fastTier !== null
+  if (!opened || (!open && agent !== 'pi' && models.length === 0 && !list?.loading && !list?.error)) return null
+  const speeds = modelSpeedOptions(agent, selection.model)
+  const selectedSpeed = speeds.find((speed) => speed.id === selection.serviceTier)
+  const label = triggerLabel(selection) || t('模型')
   const close = () => {
     setOpen(false)
     setQuery('')
@@ -40,101 +84,112 @@ export function ModelPicker({ targetId, agent }: { targetId: string; agent: Agen
 
   return (
     <div className="qn-composer-model">
-      {/* 打开时补拉一次：首次列表为空（如 pi 刚启动）时，靠这里触发 store 的过期重取。 */}
-      <button type="button" className="qn-chip" onClick={() => { setOpen(true); void load(targetId, agent) }} aria-label="选择模型与推理强度">
+      {/* 空列表过期后，打开选择器可重新读取。 */}
+      <Button variant="ghost" onClick={() => { setOpen(true); void load(targetId, agent) }}
+        aria-label={t('选择模型与推理强度')} aria-description={selectedSpeed?.label} aria-haspopup="dialog" aria-expanded={open} title={label}>
         {list?.loading && models.length === 0 && <LoadingIcon size={13} />}
-        {selection.fast && <Zap size={13} className="shrink-0 text-qn-warn" aria-hidden />}
-        <span className="truncate">{triggerLabel(selection) || '模型'}</span>
+        {selectedSpeed && selectedSpeed.boltCount > 0 && (
+          <span className="inline-flex shrink-0 text-qn-warn" aria-hidden>
+            {selectedSpeed.boltCount === 2 ? (
+              <svg className="qn-ultrafast-icon" width={15} height={13} viewBox="0 0 26 24" fill="none"
+                stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+                <path d={ULTRAFAST_BOLT_PATH} />
+              </svg>
+            ) : <Zap size={13} />}
+          </span>
+        )}
+        {/* 窄屏只截断模型名，推理强度始终可见，避免截成「Opus 5.5 ·…」。 */}
+        {selection.model ? (
+          <>
+            <span className="truncate">{translateMessage(selection.model.displayName)}</span>
+            {effortLabel(selection.effort) && <span className="shrink-0">· {effortLabel(selection.effort)}</span>}
+          </>
+        ) : <span className="truncate">{label}</span>}
         <ChevronDown size={14} className="shrink-0" aria-hidden />
-      </button>
+      </Button>
       {open && (
-        <Dialog title="模型与推理强度" onClose={close}>
-          {list?.error && <Note tone="error" message={list.error} actionLabel="重试" onAction={() => void load(targetId, agent, true)} />}
-          {(models.length > 1 || query !== '') && (
-            <div className="mb-2"><WorkspaceSearch label="搜索模型" query={query} onChange={setQuery} /></div>
-          )}
-          {list?.loading && models.length === 0 && <Loading text="正在加载模型…" />}
-          {!list?.loading && !list?.error && options.length === 0 && (
-            <p className="py-3 text-center text-sm text-qn-muted">{query.trim() ? '没有匹配的模型' : '暂无可选模型'}</p>
-          )}
-          <div className="mb-3 space-y-2" role="listbox" aria-label="模型">
-            {options.map((model) => {
-              const selected = model.model === selection.model?.model
-              return (
-                <button
-                  key={model.id}
-                  type="button"
-                  role="option"
-                  aria-selected={selected}
-                  className={`qn-row qn-option rounded-xl border px-3 py-2.5 ${selected ? 'border-qn-accent bg-qn-accent/10' : 'border-qn-border'}`}
-                  onClick={() => setPrefs(targetId, agent, pickModel(models, prefs, model.model))}
-                >
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[15px] font-medium">{model.displayName}</span>
-                    {model.description && (
-                      <span className="mt-0.5 block whitespace-normal text-xs leading-[18px] text-qn-muted [overflow-wrap:anywhere]">
-                        {localizeModelDescription(model.description)}
-                      </span>
-                    )}
-                  </span>
-                  {selected && <Check size={16} className="shrink-0 text-qn-accent" aria-hidden />}
-                </button>
-              )
-            })}
-          </div>
+        <Dialog title={t('模型与推理强度')} onClose={close}>
+          {/* 正文的滑动交给浏览器，避免在顶部向下滑时被弹层收起手势接管。 */}
+          <div ref={scrollRef} className="qn-model-sheet-body" role="region" aria-label={t('模型与推理强度')} tabIndex={0}
+            onTouchStart={(event) => event.stopPropagation()} onTouchEnd={(event) => event.stopPropagation()}>
+            <div ref={contentRef}>
+              {list?.error && <Note tone="error" message={list.error} actionLabel={t('重试')} onAction={() => void load(targetId, agent, true)} />}
+              {searchable && (
+                <SearchField className="mb-2" label={t('搜索模型')} query={query} onChange={setQuery} />
+              )}
+              {list?.loading && models.length === 0 && <Loading text={t('正在加载模型…')} />}
+              {!list?.loading && !list?.error && options.length === 0 && (
+                <p className="py-3 text-center text-sm text-qn-muted">{query.trim() ? t('没有匹配的模型') : t('暂无可选模型')}</p>
+              )}
+              {/* 紧凑单行列表：只显示模型名。描述由关键词粗略翻译，常与模型不符，手机上不再展示。 */}
+              {options.length > 0 && (
+                <div className="mb-3 qn-surface divide-y divide-qn-divider overflow-hidden" role="listbox" aria-label={t('模型')}>
+                  {options.map((model) => {
+                    const selected = model.model === selection.model?.model
+                    return (
+                      <button
+                        key={model.id}
+                        type="button"
+                        role="option"
+                        aria-selected={selected}
+                        className="qn-row px-3 py-2 active:bg-qn-raised focus-visible:outline-offset-[-2px]"
+                        onClick={() => setPrefs(targetId, agent, pickModel(models, prefs, model.model))}
+                      >
+                        <span className={`min-w-0 flex-1 truncate text-[15px] ${selected ? 'font-medium' : ''}`}>{translateMessage(model.displayName)}</span>
+                        <Check size={16} className={`shrink-0 text-qn-accent${selected ? '' : ' invisible'}`} aria-hidden />
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
 
-          {selection.model && selection.model.efforts.length > 0 && (
-            <div className="mb-3">
-              <div className="qn-label">推理强度</div>
-              <div className="qn-segment" role="radiogroup" aria-label="推理强度">
-                {selection.model.efforts.map((effort) => {
-                  const active = effort.value === selection.effort
-                  return (
-                    <button
-                      key={effort.value}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      onClick={() => setPrefs(targetId, agent, { ...prefs, effort: effort.value })}
-                    >
-                      {effortLabel(effort.value)}
-                    </button>
-                  )
-                })}
-              </div>
-              {selection.effort && effortHint(selection.effort) && (
-                <p className="qn-hint">{effortHint(selection.effort)}</p>
+              {selection.model && selection.model.efforts.length > 0 && (
+                <div className="mb-3">
+                  <div className="qn-label">{t('推理强度')}</div>
+                  <div className="qn-segment" role="radiogroup" aria-label={t('推理强度')}>
+                    {selection.model.efforts.map((effort) => {
+                      const active = effort.value === selection.effort
+                      return (
+                        <button
+                          key={effort.value}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          onClick={() => setPrefs(targetId, agent, { ...prefs, effort: effort.value })}
+                        >
+                          {effortLabel(effort.value)}
+                        </button>
+                      )
+                    })}
+                  </div>
+                  {selection.effort && effortHint(selection.effort) && (
+                    <p className="qn-hint text-qn-muted">{effortHint(selection.effort)}</p>
+                  )}
+                </div>
+              )}
+
+              {speeds.length > 0 && (
+                <div className="mb-3">
+                  <div className="qn-label">{t('速度')}</div>
+                  <div className="qn-segment" role="radiogroup" aria-label={t('速度')}>
+                    {speeds.map((speed) => (
+                      <button key={speed.id ?? ''} type="button" role="radio" aria-checked={selection.serviceTier === speed.id}
+                        onClick={() => setPrefs(targetId, agent, { ...prefs, serviceTier: speed.id })}>
+                        {speed.label}
+                      </button>
+                    ))}
+                  </div>
+                  {selectedSpeed?.description && <p className="qn-hint text-qn-muted">{selectedSpeed.description}</p>}
+                </div>
               )}
             </div>
-          )}
-
-          {showFast && (
-            <div className="mb-3">
-              <div className="qn-label">速度</div>
-              <div className="qn-segment" role="radiogroup" aria-label="速度">
-                <button type="button" role="radio" aria-checked={!selection.fast}
-                  onClick={() => setPrefs(targetId, agent, { ...prefs, fast: false })}>
-                  标准
-                </button>
-                <button type="button" role="radio" aria-checked={selection.fast}
-                  onClick={() => setPrefs(targetId, agent, { ...prefs, fast: true })}>
-                  <Zap size={14} className="text-qn-warn" aria-hidden /> 快速
-                </button>
-              </div>
-              <p className="qn-hint">快速档响应更快，额度消耗更多</p>
-            </div>
-          )}
-
-          <AgentQuota targetId={targetId} agent={agent} />
-
-          <div className="flex gap-2">
-            {agent !== 'codex' && (prefs.model || prefs.effort) && (
-              <Button className="flex-1" onClick={() => setPrefs(targetId, agent, EMPTY_PREFS)}>
-                跟随 Agent 默认
-              </Button>
-            )}
-            <Button variant="primary" className="flex-1" onClick={close}>
-              完成
+          </div>
+          <div className="qn-model-sheet-footer">
+            <p className="qn-model-scroll-hint" aria-hidden={!hasMoreBelow}>
+              {t('滑动查看更多')} <ChevronDown size={14} aria-hidden />
+            </p>
+            <Button variant="primary" className="w-full" onClick={close}>
+              {t('完成')}
             </Button>
           </div>
         </Dialog>

@@ -32,13 +32,26 @@ describe('applyThreadPrefs', () => {
   it('没有偏好时原样返回', () => {
     expect(applyThreadPrefs([thread('a', 1)], undefined).map((t) => t.id)).toEqual(['a'])
   })
+
+  it('恢复项目内的手动顺序，新对话沿用默认位置且普通对话排在置顶之后', () => {
+    const prefs = parseThreadPrefs(JSON.stringify({ local: {
+      pinned: { 'codex:pin': 1 },
+      orderByProject: { project: ['claude:same', 'codex:same', 'codex:pin'], invalid: [0] },
+    } })).local
+    const rows = [thread('same', 3), thread('new', 4), thread('same', 2, 'claude'), thread('pin', 1)]
+    expect(prefs?.orderByProject?.invalid).toBeUndefined()
+    expect(applyThreadPrefs(rows, prefs, 'project').map(({ agent, id }) => `${agent}:${id}`))
+      .toEqual(['codex:pin', 'codex:new', 'claude:same', 'codex:same'])
+    expect(applyThreadPrefs(rows, prefs, 'other').map(({ agent, id }) => `${agent}:${id}`))
+      .toEqual(['codex:pin', 'codex:same', 'codex:new', 'claude:same'])
+  })
 })
 
-it('归档列表合并原生归档与旧版隐藏记录，并保留本地名称', () => {
-  const prefs = parseThreadPrefs('{"local":{"hidden":{"claude:old":true},"names":{"claude:old":"旧项目"}}}').local
+it('归档列表直接采用目标机返回的归档会话，并保留本地名称', () => {
+  const prefs = parseThreadPrefs('{"local":{"names":{"claude:old":"旧项目"}}}').local
   expect(archivedThreadSummaries([
-    thread('native', 3), thread('old', 2, 'claude'), thread('regular', 1, 'pi'),
-  ], prefs).map(({ title }) => title)).toEqual(['native', '旧项目'])
+    thread('native', 3), thread('old', 2, 'claude'), thread('pi-archived', 1, 'pi'),
+  ], prefs).map(({ title }) => title)).toEqual(['native', '旧项目', 'pi-archived'])
 })
 
 it('只归档有时间记录、未置顶、未恢复且已超过期限的空闲会话', () => {
@@ -62,7 +75,12 @@ describe('parseThreadPrefs', () => {
     const parsed = parseThreadPrefs(
       JSON.stringify({ t1: { pinned: { a: 1, b: 'x' }, unread: { a: true, b: 1 }, names: { a: ' ' }, hidden: [], restoredAt: { a: 10, b: 'x' } } }),
     )
-    expect(parsed.t1).toEqual({ pinned: { a: 1 }, unread: { a: true }, names: {}, hidden: {}, restoredAt: { a: 10 } })
+    expect(parsed.t1).toEqual({ pinned: { a: 1 }, unread: { a: true }, names: {}, hidden: {}, restoredAt: { a: 10 }, revisionTurns: {} })
+  })
+
+  it('恢复已保存的修订轮次', () => {
+    const parsed = parseThreadPrefs('{"local":{"revisionTurns":{"codex:fork":"revised-turn","codex:invalid":false}}}')
+    expect(parsed.local?.revisionTurns).toEqual({ 'codex:fork': 'revised-turn' })
   })
 
   it('损坏的 JSON 返回空', () => {

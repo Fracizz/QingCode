@@ -12,6 +12,7 @@ export type LegacySnapshot = {
   connections: LegacyRow[]
   projects: LegacyRow[]
   secrets: Record<string, string>
+  secretsReadFailed?: boolean
 }
 
 export type LegacyTargetDraft = SshTargetInput & { id: string }

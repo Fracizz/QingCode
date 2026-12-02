@@ -1,9 +1,11 @@
 import { create } from 'zustand'
+import { transitionLayout } from '../lib/viewTransition'
 
 // 右侧工作区停靠栏：工具列（资源管理器 / 搜索 / Git）+ 文件查看面板（features/files 自管 open）。
 
-export type DockTool = 'explorer' | 'search' | 'git' | 'run'
-type DockView = 'chat' | 'files'
+export type DockTool = 'explorer' | 'search' | 'git' | 'run' | 'schedule'
+/** schedules 是主区的定时任务集中管理页，不显示右侧停靠栏。 */
+export type DockView = 'chat' | 'files' | 'schedules'
 
 export type DockPrefs = {
   tool: DockTool | null
@@ -27,7 +29,7 @@ export function parseDockPrefs(raw: string | null | undefined): DockPrefs {
   if (!raw) return DEFAULT_DOCK
   try {
     const x = JSON.parse(raw) as Record<string, unknown>
-    const tool = x.tool === 'explorer' || x.tool === 'search' || x.tool === 'git' || x.tool === 'run' ? x.tool : null
+    const tool = x.tool === 'explorer' || x.tool === 'search' || x.tool === 'git' || x.tool === 'run' || x.tool === 'schedule' ? x.tool : null
     return {
       tool,
       filesWidth: clamp(x.filesWidth, FILES_MIN, FILES_MAX, DEFAULT_DOCK.filesWidth),
@@ -68,10 +70,31 @@ const persist = (prefs: DockPrefs): void => {
 }
 
 export const useDock = create<DockState>((set, get) => {
+  let pendingTool: Pick<DockPrefs, 'tool'> | undefined
+  const requestedTool = () => pendingTool ? pendingTool.tool : get().tool
   const update = (patch: Partial<DockPrefs & { view: DockView }>): void => {
     set(patch)
     const { tool, filesWidth, toolWidth } = get()
     persist({ tool, filesWidth, toolWidth })
+  }
+  const setTool = (tool: DockTool | null): void => {
+    if (tool === requestedTool()) return
+    // 截图后的更新是异步的，较早的点击不能覆盖刚选中的工具。
+    pendingTool = undefined
+    const { view, tool: currentTool } = get()
+    if (tool === currentTool) return
+    // 工具互换时宽度相同，直接更新内容即可。
+    if (view !== 'chat' || (tool && currentTool)) {
+      update({ tool })
+      return
+    }
+    const change = { tool }
+    pendingTool = change
+    transitionLayout('dock', () => {
+      if (pendingTool !== change) return
+      pendingTool = undefined
+      update(change)
+    })
   }
   return {
     ...read(),
@@ -80,15 +103,20 @@ export const useDock = create<DockState>((set, get) => {
     setView: (view) => set({ view }),
     toggleView: (view) => set((state) => ({ view: state.view === view ? null : view })),
     toggleTool: (tool) => {
-      const { view, tool: currentTool } = get()
+      const { view } = get()
       if (view === 'files' && (tool === 'explorer' || tool === 'search')) {
         set({ fileTool: tool })
         return
       }
-      update({ view: 'chat', tool: view === 'chat' && currentTool === tool ? null : tool })
+      if (view === 'chat') {
+        setTool(requestedTool() === tool ? null : tool)
+      } else {
+        pendingTool = undefined
+        transitionLayout('view', () => update({ view: 'chat', tool }))
+      }
     },
-    showTool: (tool) => update({ tool }),
-    hideTool: () => update({ tool: null }),
+    showTool: setTool,
+    hideTool: () => setTool(null),
     setFilesWidth: (width) => update({ filesWidth: clamp(width, FILES_MIN, FILES_MAX, DEFAULT_DOCK.filesWidth) }),
     setToolWidth: (width) => update({ toolWidth: clamp(width, TOOL_MIN, TOOL_MAX, DEFAULT_DOCK.toolWidth) }),
   }

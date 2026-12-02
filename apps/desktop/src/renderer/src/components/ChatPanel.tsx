@@ -1,517 +1,330 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type UIEvent } from 'react'
-import { ArrowDown, FolderGit2, ImagePlus, Monitor, Server } from 'lucide-react'
-import type { ItemView } from '@qn/codex-client'
-import { collectSubagents, DRAFT_THREAD_ID, supportsSubagentRequests } from '@qn/codex-client'
-import type { AgentKind } from '../../../shared/backendApi'
-import { buildAnnotatedMessage, quoteBlock, sideChatExcerpt, type Annotation } from '../lib/annotations'
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import { Folder, ImagePlus, Monitor, Server } from 'lucide-react'
+import { useShallow } from 'zustand/react/shallow'
+import type { CodexRpcLike, ItemView, ThreadView, TurnEntry } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, branchPoint, collectSubagents, DRAFT_THREAD_ID,
+  interruptedContinueUserId, interruptedTurnUserId, latestStoppedEntryKey, sessionAccessOptions, t, translateMessage,
+  canReviseMessage, turnOpeningMessages, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
+import { sideChatExcerpt } from '../lib/annotations'
 import { agentLabel, sessionKey } from '../lib/agents'
-import {
-  attachmentsBlocking,
-  buildUserInput,
-  isImageFile,
-  MAX_ATTACHMENTS,
-  MAX_FILE_BYTES,
-  type Attachment,
-  type SkillRef,
-  type SlashItem,
-} from '../lib/attachments'
-import { readImage, uploadToTarget } from '../lib/attachmentIo'
-import { screenFiles, useImageSupport } from '../features/composer'
-import { isAtBottom } from '../lib/diff'
-import { friendlyError } from '../lib/errors'
-import { targetDotClass } from '../lib/targetStatus'
-import { groupTurns, hasPendingSubmission, streamingReplyId } from '../lib/turnGroups'
-import { composerDraftKey, currentThreadApprovals, pendingSendKey, useCodex, type SendMode } from '../store/codex'
+import { getAccessMode } from '../features/access/accessModel'
+import { appendProjectFileReference } from '../features/composer/projectMention'
+import { useCwdUntrusted } from '../store/projectTrust'
+import { useComposerShortcuts } from '../features/composer/shortcuts'
+import { GitBranchBadge } from '../features/git'
+import { useSetting } from '../features/settings/settingsStore'
+import { TurnDeliveryCard } from '../features/turnDelivery/TurnDeliveryCard'
+import { CHAT_CONTENT_WIDTH_CLASS } from '../lib/layout'
+import { targetDotClass, targetStateLabel } from '../lib/targetStatus'
+import { hasPendingSubmission, needsTurnProgress, streamingReplyId } from '../lib/turnGroups'
+import { composerDraftKey, currentThreadApprovals, pendingSendKey, useCodex } from '../store/codex'
 import { useProjects } from '../store/projects'
 import { skillsKey, useSkills } from '../store/skills'
 import { useTargets } from '../store/targets'
 import { useUi } from '../store/ui'
 import { AgentPicker } from './AgentPicker'
 import { AnnotationBar } from './AnnotationBar'
-import { ApprovalCard } from './ApprovalCard'
+import { ChatApprovals, ChatHistoryButton, ChatJumpToBottom, ChatTranscript } from './ChatTranscript'
+import { ChatTargetNote } from './ChatTargetNote'
+import { ChatCommandDialogs, ChatContextUsage, useChatCommands } from './ChatCommands'
+import { BackgroundTasksPanel } from './BackgroundTasksPanel'
 import { Composer } from './Composer'
 import { LoadingIcon } from './LoadingIcon'
-import { MessageItem, ToolGroup, TurnProgress, TurnStopped, WorkGroup } from './MessageItem'
-import { ContextRing, ModelPicker } from './ModelPicker'
+import { MessageItem, ReplyMarkdown, TurnProgress, TurnStopped } from './MessageItem'
+import { MissingThreadNote } from './MissingThreadNote'
+import { ModelPicker } from './ModelPicker'
+import { PlanPanel } from './PlanPanel'
+import { RewindDialog } from './RewindDialog'
 import { SelectionLayer } from './SelectionLayer'
 import { SendQueue } from './SendQueue'
 import { StatusDot } from './StatusDot'
+import { TargetMetrics } from './TargetMetrics'
 import { MainHeader } from './shell/MainHeader'
 import { WelcomePane } from './shell/WelcomePane'
 import { SubagentLauncher } from './SubagentDetails'
 import { TurnErrorNote } from './TurnErrorNote'
+import { targetDisplayName } from './targetName'
+import { TurnNavigation } from './TurnNavigation'
 import { EmptyState, ErrorNote } from './ui'
+import { useChatDraft } from './useChatDraft'
+import { useChatHistory, useChatTimeline, useVisibleChatState } from './useChatHistory'
+import { useQueuedMessageEdit } from './useQueuedMessageEdit'
 
-const HISTORY_BATCH_SIZE = 60
+const noItems: ItemView[] = []
+const noFlow: TurnEntry[] = []
+const noTurnOpeners = new Map<string, string>()
 
-type Draft = {
-  text: string
-  annotations: Annotation[]
-  attachments: Attachment[]
-  skills: Partial<Record<AgentKind, SkillRef[]>>
-}
-const emptyDraft: Draft = { text: '', annotations: [], attachments: [], skills: {} }
-const emptySkills: SkillRef[] = []
+const ChatSubagents = memo(function ChatSubagents({ sessionId, threadId, items, rpc, renderInDelivery, visible }: {
+  sessionId: string
+  threadId: string
+  items: readonly ItemView[]
+  rpc: CodexRpcLike | null
+  visible: boolean
+  renderInDelivery?: (launcher: ReactNode) => ReactNode
+}) {
+  const referenced = useMemo(() => {
+    const ids = new Set<string>()
+    for (const item of items) {
+      if (item.kind !== 'subagent') continue
+      for (const agent of item.agents ?? []) ids.add(agent.threadId)
+    }
+    return ids
+  }, [items])
+  // 子代理正文需要实时更新，但只影响入口和详情，主对话无需重绘。
+  const threads = useVisibleChatState(threadId, visible, useShallow((s: ReturnType<typeof useCodex.getState>) => {
+    const all = s.sessions[sessionId]?.state.threads
+    if (!all) return undefined
+    const related: Record<string, ThreadView> = Object.create(null)
+    for (const id of Object.keys(all)) {
+      const thread = all[id]!
+      if (thread.subagent?.parentThreadId === threadId || referenced.has(id)) related[id] = thread
+    }
+    return related
+  }))
+  const entries = useMemo(() => collectSubagents(items, threadId, threads), [items, threadId, threads])
+  const launcher = entries.length ? <SubagentLauncher entries={entries} threads={threads} rpc={rpc} Markdown={ReplyMarkdown}
+    inDeliveryCard={!!renderInDelivery}
+    renderItem={(item, showStreamingDots) => <MessageItem key={item.id} item={item} showStreamingDots={showStreamingDots} />} />
+    : null
+  return renderInDelivery ? renderInDelivery(launcher) : launcher
+})
 
-function hasDraft(draft: Draft): boolean {
-  return !!(draft.text || draft.annotations.length || draft.attachments.length ||
-    Object.values(draft.skills).some((skills) => skills?.length))
-}
-
-export function ChatPanel({ onConnect, onAddTarget }: { onConnect: (id: string) => void; onAddTarget: () => void }) {
+export function ChatPanel({ visible = true, onConnect, onAddTarget, firstRun }: {
+  visible?: boolean
+  onConnect: (id: string) => void
+  onAddTarget: () => void
+  firstRun?: ReactNode
+}) {
   const targets = useTargets((s) => s.targets)
-  const targetState = useTargets((s) => s.states[s.selectedId]?.state ?? 'idle')
-  const sessions = useCodex((s) => s.sessions)
   const currentTargetId = useCodex((s) => s.currentTargetId)
+  const targetState = useTargets((s) => s.states[currentTargetId ?? '']?.state ?? 'idle')
   const currentThreadId = useCodex((s) => s.currentThreadId)
   const currentAgent = useCodex((s) => s.currentAgent)
   const openingThread = useCodex((s) => s.openingThread)
+  const confirmingCurrentThread = openingThread?.targetId === currentTargetId
+    && openingThread.agent === currentAgent && openingThread.threadId === currentThreadId
   const sending = useCodex((s) => s.sending)
   const error = useCodex((s) => s.error)
   const clearError = useCodex((s) => s.clearError)
   const send = useCodex((s) => s.send)
+  const sendRevision = useCodex((s) => s.sendRevision)
   const interrupt = useCodex((s) => s.interrupt)
   const respondApproval = useCodex((s) => s.respondApproval)
+  const respondUserInput = useCodex((s) => s.respondUserInput)
   const ensureOpen = useCodex((s) => s.ensureOpen)
   const refreshThreads = useCodex((s) => s.refreshThreads)
   const openSideChat = useCodex((s) => s.openSideChat)
-  const startDraft = useCodex((s) => s.startDraft)
   const currentCwd = useCodex((s) => s.currentCwd)
   const selectedProjectId = useProjects((s) => s.selectedId)
   const projects = useProjects((s) => s.projects)
   const chatWidth = useUi((s) => s.chatWidth)
-  const contentWidthClassName = chatWidth === 'wide' ? 'max-w-5xl' : 'max-w-3xl'
-
-  const scrollRef = useRef<HTMLDivElement>(null)
-  const contentRef = useRef<HTMLDivElement>(null)
-  const historyScroll = useRef<{ key: string | null; height: number; top: number } | null>(null)
-  const annotationCounter = useRef(0)
-  const [pinned, setPinned] = useState(true)
-  const [historyStart, setHistoryStart] = useState<{ key: string | null; index: number } | null>(null)
-  const [historyLoad, setHistoryLoad] = useState<{ key: string | null; error?: string } | null>(null)
-  const loadEarlierHistory = useCodex((s) => s.loadEarlierHistory)
-  const draftKey = useCodex(composerDraftKey)
-  const sendingDraftKey = useRef<string | null>(null)
-  const [startingPiDraft, setStartingPiDraft] = useState<string | null>(null)
-  const [drafts, setDrafts] = useState<Record<string, Draft>>({})
-  const { text: draft, annotations, attachments, skills: draftSkills } = drafts[draftKey] ?? emptyDraft
-  const skills = draftSkills[currentAgent] ?? emptySkills
-  const updateDraft = (change: (previous: Draft) => Draft, key = draftKey) => {
-    if (key.startsWith('draft:') && key !== composerDraftKey(useCodex.getState()) && key !== sendingDraftKey.current) {
-      return
+  const showTurnDelivery = useSetting((settings) => settings.general.showTurnDelivery)
+  const shortcuts = useComposerShortcuts((s) => s.shortcuts)
+  const contentWidthClassName = CHAT_CONTENT_WIDTH_CLASS[chatWidth]
+  const messageArea = useRef<HTMLDivElement>(null)
+  const [deliveryFits, setDeliveryFits] = useState(false)
+  useLayoutEffect(() => {
+    const area = messageArea.current
+    if (!area || !visible || !showTurnDelivery) return
+    const measure = () => {
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
+      // 正文最大宽度加两侧各 18rem，右侧可放 15rem 卡片和各 1.5rem 的间距。
+      const minWidth = (chatWidth === 'wide' ? 108 : 92) * rem
+      setDeliveryFits(area.clientWidth >= minWidth && area.clientHeight >= 9 * rem)
     }
-    setDrafts((previous) => {
-      const next = change(previous[key] ?? emptyDraft)
-      const drafts = { ...previous }
-      if (hasDraft(next)) drafts[key] = next
-      else delete drafts[key]
-      return drafts
-    })
-  }
-  const setDraft = (value: string) => updateDraft((item) => ({ ...item, text: value }))
-  const setAnnotations = (change: (items: Annotation[]) => Annotation[]) =>
-    updateDraft((item) => ({ ...item, annotations: change(item.annotations) }))
-  const [highlights, setHighlights] = useState<Record<string, Range>>({})
-  const highlightRanges = useMemo(() => Object.values(highlights), [highlights])
-  const setAttachments = (change: (items: Attachment[]) => Attachment[]) =>
-    updateDraft((item) => ({ ...item, attachments: change(item.attachments) }))
-  const [readingImages, setReadingImages] = useState(0)
-  const attachmentReads = useRef(new Map<string, number>())
-  const attachmentsUploading = attachments.some((item) =>
-    item.kind === 'file' && (item.status === 'pending' || item.status === 'uploading'),
-  )
-  const setSkills = (skills: SkillRef[]) =>
-    updateDraft((item) => ({ ...item, skills: { ...item.skills, [currentAgent]: skills } }))
-  const [dragging, setDragging] = useState(false)
-  const dragDepth = useRef(0)
-  const imageSupport = useImageSupport(currentTargetId, currentAgent, !!currentTargetId)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(area)
+    return () => observer.disconnect()
+  }, [visible, showTurnDelivery, chatWidth])
 
-  const session = currentTargetId ? sessions[sessionKey(currentTargetId, currentAgent)] : undefined
+  const draftKey = useCodex(composerDraftKey)
+  // 只订阅当前会话里用到的字段：订阅整个 sessions 时，后台会话的每个流式增量也会让对话区整体重渲染。
+  const sessionId = currentTargetId ? sessionKey(currentTargetId, currentAgent) : null
+  const { opening, opened, openError, directory, rpc, approvalSubmissions } = useCodex(useShallow((s) => {
+    const session = sessionId ? s.sessions[sessionId] : undefined
+    return {
+      opening: session?.opening, opened: session?.opened, openError: session?.openError,
+      directory: session?.openedConfig?.directory, rpc: session?.rpc, approvalSubmissions: session?.approvalSubmissions,
+    }
+  }))
+  const skillKey = currentTargetId ? skillsKey(currentTargetId, currentAgent, currentCwd, directory) : null
+  const skillList = useSkills((s) => skillKey ? s.lists[skillKey] : undefined)
   // 草稿态没有 threadId，发送中的用户消息先放在草稿线程里，避免对话区空白。
   const visibleThreadId = currentThreadId ?? DRAFT_THREAD_ID
   const chatKey = currentTargetId ? pendingSendKey({ targetId: currentTargetId, agent: currentAgent, threadId: visibleThreadId }) : null
   const sendingMessage = useCodex((s) => s.sendingMessage?.key === chatKey ? s.sendingMessage : null)
   const sendingQueued = useCodex((s) => !!(chatKey && s.pendingSends[chatKey]?.[0]?.sending))
-  const view = session?.state.threads[visibleThreadId]
+  const queued = useCodex((s) => !!(chatKey && s.pendingSends[chatKey]?.length))
+  const compactionStarting = useCodex((s) => !!(chatKey && s.compacting[chatKey]))
+  const compactionQueued = useCodex((s) => !!(chatKey && s.pendingSends[chatKey]?.some((item) => item.compact)))
+  const view = useVisibleChatState(chatKey, visible, (s) => sessionId ? s.sessions[sessionId]?.state.threads[visibleThreadId] : undefined)
+  const backgroundLabel = useVisibleChatState(chatKey, visible, (s) =>
+    backgroundWorkLabel(sessionId ? s.sessions[sessionId]?.state.threads : undefined, currentThreadId))
   const preview = sendingMessage?.preview
-  const items: ItemView[] = useMemo(() => preview ? [...(view?.items ?? []), preview] : view?.items ?? [], [preview, view?.items])
-  const subagents = useMemo(() => collectSubagents(view?.items ?? [], currentThreadId ?? undefined, session?.state.threads),
-    [view?.items, currentThreadId, session?.state.threads])
-  const approvals = useCodex(currentThreadApprovals)
+  const items: ItemView[] = useMemo(() => preview ? [...(view?.items ?? noItems), preview] : view?.items ?? noItems, [preview, view?.items])
+  const revisionCaps = AGENT_CAPABILITIES[currentAgent]
+  const { rewindFiles } = revisionCaps
+  const messageChat = useMemo(() => currentTargetId && currentThreadId
+    ? { targetId: currentTargetId, agent: currentAgent, threadId: currentThreadId } : null, [currentTargetId, currentAgent, currentThreadId])
+  // 从开启一轮的消息定位回退边界。
   const running = view?.status === 'running'
+  const turnOpeners = useMemo(() => running ? noTurnOpeners : turnOpeningMessages(view), [running, view?.items, view?.turns])
+  const interruptedUserId = interruptedTurnUserId(view)
+  // Claude SDK 恢复到已有消息边界；首轮之前没有可用边界。
+  const startingMessage = useMemo(() => {
+    const first = turnOpeners.keys().next().value ?? interruptedUserId
+    return first && branchPoint(view, first)?.kind === 'start' ? first : null
+  }, [turnOpeners, view?.historyCursor, interruptedUserId])
+  const [rewinding,setRewinding] = useState<{ key: string | null; turnId: string } | null>(null)
+  const approvals = useCodex(currentThreadApprovals)
+  const activeItems = running ? view.turns?.find((turn) => turn.id === view.activeTurnId)?.itemIds : undefined
+  const compacting = compactionStarting || items.some((item) => item.kind === 'other' &&
+    item.type === 'contextCompaction' && item.status === 'inProgress' && activeItems?.includes(item.id))
   const streamingId = streamingReplyId(view)
   const interrupted = !running && view?.activity === 'interrupted'
-  const showProgress = approvals.length === 0 && !session?.openError
-    && (running || hasPendingSubmission(items, !!sendingMessage || sendingQueued))
-  const flow = useMemo(() => groupTurns(items, view?.turns, running),
-    [items, view?.turns, running])
-  const empty = items.length === 0 && flow.length === 0 && approvals.length === 0 && !running && !showProgress
-  const defaultStart = Math.max(0, flow.length - HISTORY_BATCH_SIZE)
-  const firstVisible = historyStart?.key === chatKey ? Math.min(historyStart.index, defaultStart) : defaultStart
-  const historyLoading = historyLoad?.key === chatKey && historyLoad.error === undefined
-  const historyError = historyLoad?.key === chatKey ? historyLoad.error : undefined
-
-  // 换会话后原消息节点会卸载，引用文本仍由对应的草稿保存。
-  useLayoutEffect(() => {
-    setHighlights({})
-  }, [draftKey])
-
-  // 切换会话时回到底部，不沿用上一个会话的滚动位置。
-  useLayoutEffect(() => {
-    setPinned(true)
-  }, [currentTargetId, currentAgent, currentThreadId])
-
-  useLayoutEffect(() => {
-    const scroll = scrollRef.current
-    const content = contentRef.current
-    if (!pinned || !scroll || !content) return
-
-    // 图片、折叠工具组和输入框都会改变可见范围，在浏览器绘制前跟随底部。
-    const followBottom = () => {
-      scroll.scrollTop = scroll.scrollHeight
-    }
-    followBottom()
-    const observer = new ResizeObserver(followBottom)
-    observer.observe(scroll)
-    observer.observe(content)
-    return () => observer.disconnect()
-  }, [pinned, currentTargetId, currentAgent, currentThreadId])
-
-  useLayoutEffect(() => {
-    const previous = historyScroll.current
-    historyScroll.current = null
-    const scroll = scrollRef.current
-    if (scroll && previous?.key === chatKey) scroll.scrollTop = previous.top + scroll.scrollHeight - previous.height
-  }, [chatKey, firstVisible, view?.historyCursor])
-
-  const showEarlier = async () => {
-    if (historyLoading) return
-    const reveal = () => {
-      const scroll = scrollRef.current
-      if (scroll) historyScroll.current = { key: chatKey, height: scroll.scrollHeight, top: scroll.scrollTop }
-      setPinned(false)
-      setHistoryStart({ key: chatKey, index: Math.max(0, firstVisible - HISTORY_BATCH_SIZE) })
-    }
-    if (firstVisible > 0) {
-      reveal()
-      return
-    }
-    const load = { key: chatKey }
-    setHistoryLoad(load)
-    try {
-      await loadEarlierHistory(reveal)
-      setHistoryLoad((current) => current === load ? null : current)
-    } catch (error) {
-      setHistoryLoad((current) => current === load ? { ...load, error: friendlyError(error, '加载历史失败') } : current)
-    }
-  }
-
-  const onScroll = (event: UIEvent<HTMLDivElement>) => {
-    const node = event.currentTarget
-    setPinned(isAtBottom(node.scrollTop, node.scrollHeight, node.clientHeight))
-  }
-
-  const scrollToBottom = () => {
-    setPinned(true)
-    if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight
-  }
-
-  const sendAndFollow: typeof send = (text, options) => {
+  const turnError = interrupted ? undefined : view?.error
+  // 停止后补发的"继续"不显示气泡，续跑内容接在停止提示之后。
+  const flowItems = useMemo(() => withoutContinuePrompts(items, view?.turns), [items, view?.turns])
+  const flow = useChatTimeline(flowItems, view?.turns, running)
+  const loadEarlierHistory = useCodex((state) => state.loadEarlierHistory)
+  const { scrollRef, contentRef, pinned, firstVisible, visibleFlow, hasNewer, historyLoading, historyError,
+    jumpToTurn, jumpToEntry, jumpToAttention, showEarlier, showNewer, onScroll, scrollToBottom } = useChatHistory({
+    flow, chatKey, visible, animateFromThread: currentThreadId, historyCursor: view?.historyCursor, loadEarlierHistory,
+  })
+  // 进入当前对话的时刻：刚切换（含草稿建成会话、占位气泡换新 key）时不播新消息入场。
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const chatShownAt = useMemo(() => performance.now(), [chatKey])
+  const showProgress = approvals.length === 0 && !openError && !(running && turnError)
+    && (running ? needsTurnProgress(view, visibleFlow) : backgroundLabel || hasPendingSubmission(items, !!sendingMessage || sendingQueued))
+  const currentStopKey = interrupted ? latestStoppedEntryKey(flow, view?.turns) : undefined
+  const empty = items.length === 0 && flow.length === 0 && approvals.length === 0 && !running && !showProgress && !interrupted
+  const sendAndFollow = useCallback<typeof send>((text, options) => {
     scrollToBottom()
     return send(text, options)
-  }
+  }, [scrollToBottom, send])
+  const continueAction = useMemo(() => interrupted && messageChat ? {
+    disabled: targetState !== 'ready' || !opened || !!openError || !!openingThread || sending || queued || compacting || approvals.length > 0,
+    onClick: () => void sendAndFollow(t('继续'), messageChat),
+  } : undefined, [interrupted, messageChat, targetState, opened, openError, openingThread, sending, queued, compacting, approvals.length, sendAndFollow])
+  const continueUserId = useMemo(() => interruptedContinueUserId(view), [view])
 
-  const addAnnotation = (quote: string, comment: string, range: Range) => {
-    annotationCounter.current += 1
-    const id = `annotation-${annotationCounter.current}`
-    setAnnotations((prev) => [...prev, { id, quote, comment }])
-    setHighlights((prev) => ({ ...prev, [id]: range }))
-  }
+  const { draft, annotations, skills, knownSkills, highlightRanges, setDraft, setSkills, addAnnotation, removeAnnotation,
+    submit, attach, dragging, hasFiles, onDragEnter, onDragLeave, onDrop } = useChatDraft({
+    draftKey, currentTargetId, currentThreadId, currentAgent, currentCwd, skillList, targets, sending, sendAndFollow,
+  })
+  const queueEdit = useQueuedMessageEdit(visible ? chatKey : null, skillList?.items)
+  const editing = queueEdit.active
 
-  const removeAnnotation = (id: string) => {
-    setAnnotations((prev) => prev.filter((item) => item.id !== id))
-    setHighlights((prev) => {
-      const next = { ...prev }
-      delete next[id]
-      return next
-    })
-  }
-
-  const submit = async (text: string, mode: SendMode): Promise<boolean> => {
-    const message = buildAnnotatedMessage(annotations, text)
-    const input = buildUserInput(message, attachments, skills)
-    const newDraft = currentThreadId === null
-    if (input.length === 0 || (newDraft && sendingDraftKey.current)) return false
-    let createdKey: string | null = null
-    let accepted: boolean
-    if (newDraft) sendingDraftKey.current = draftKey
-    try {
-      accepted = await sendAndFollow(message, { input, mode, onThreadCreated: (threadId) => {
-        createdKey = JSON.stringify([currentTargetId, currentCwd, currentAgent, threadId])
-      } })
-    } finally {
-      if (newDraft) sendingDraftKey.current = null
-    }
-    const restoreDraft = !newDraft || createdKey !== null || draftKey === composerDraftKey(useCodex.getState())
-    // 新草稿的第一轮可能在建会话后发送失败，重试内容要留在已创建的会话里。
-    setDrafts((previous) => {
-      const source = previous[draftKey]
-      if (!source) return previous
-      const next = { ...previous }
-      delete next[draftKey]
-      const unsent = accepted ? {
-        text: source.text === text ? '' : source.text,
-        annotations: source.annotations.filter((item) => !annotations.includes(item)),
-        attachments: source.attachments.filter((item) => !attachments.includes(item)),
-        skills: {
-          ...source.skills,
-          [currentAgent]: source.skills[currentAgent]?.filter((item) => !skills.includes(item)),
-        },
-      } : source
-      const remaining = createdKey ? { ...unsent, skills: { [currentAgent]: unsent.skills[currentAgent] } } : unsent
-      if (restoreDraft && hasDraft(remaining)) {
-        const key = createdKey ?? draftKey
-        const dest = next[key]
-        next[key] = dest ? {
-          text: [remaining.text, dest.text].filter(Boolean).join('\n\n'),
-          annotations: [...remaining.annotations, ...dest.annotations],
-          attachments: [...remaining.attachments, ...dest.attachments],
-          skills: {
-            [currentAgent]: [...new Set([...(remaining.skills[currentAgent] ?? []), ...(dest.skills[currentAgent] ?? [])])],
-          },
-        } : remaining
-      }
-      return next
-    })
-    if (!accepted) return false
-    setHighlights((previous) => Object.fromEntries(Object.entries(previous)
-      .filter(([id]) => !annotations.some((item) => item.id === id))))
-    return true
-  }
-
-  const notify = (message: string) => useCodex.setState({ notice: message })
-
-  const preparePiDraft = async () => {
-    if (sendingDraftKey.current || attachmentReads.current.has(draftKey) || attachmentsUploading) return
-    sendingDraftKey.current = draftKey
-    setStartingPiDraft(draftKey)
-    try {
-      await useCodex.getState().newThread('pi', (threadId) => {
-        const threadKey = JSON.stringify([currentTargetId, currentCwd, 'pi', threadId])
-        setDrafts((previous) => {
-          const draft = previous[draftKey]
-          if (!draft) return previous
-          const next = { ...previous, [threadKey]: draft }
-          delete next[draftKey]
-          return next
-        })
-      })
-    } finally {
-      sendingDraftKey.current = null
-      setStartingPiDraft(null)
-    }
-  }
-
-  const patchAttachment = (id: string, patch: Partial<Attachment>) =>
-    setAttachments((prev) => prev.map((item) => (item.id === id ? ({ ...item, ...patch } as Attachment) : item)))
-
-  /** 图片读成 data URL 随消息发送；其他文件本机目标直接引用路径，远端目标先上传到目标机。 */
-  const addFiles = (files: File[]) => {
-    if (!currentTargetId || sending || (!currentThreadId && sendingDraftKey.current)) return
-    const targetId = currentTargetId
-    const reads = attachmentReads.current.get(draftKey) ?? 0
-    const { accepted, rejected } = screenFiles(files, {
-      existingImages: attachments.filter((item) => item.kind === 'image').length + reads,
-      imagesAllowed: imageSupport.allowed,
-      unsupportedReason: imageSupport.reason ?? undefined,
-    })
-    if (rejected.length > 0) {
-      const detail = rejected.map((item) => `${item.name}：${item.reason}`).join('；')
-      notify(`未添加 ${rejected.length} 张图片（${detail}）`)
-    }
-    if (accepted.length === 0) return
-    const room = MAX_ATTACHMENTS - attachments.length - reads
-    if (room <= 0) {
-      notify('最多添加 ' + MAX_ATTACHMENTS + ' 个附件')
-      return
-    }
-    if (accepted.length > room) notify('最多添加 ' + MAX_ATTACHMENTS + ' 个附件，已忽略多出的 ' + (accepted.length - room) + ' 个')
-    // 只有本机目标能直接引用本机路径；SSH 与直连目标都要先上传。
-    const isLocal = targets.find((item) => item.id === targetId)?.kind === 'local'
-    for (const file of accepted.slice(0, room)) {
-      const id = 'att-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7)
-      if (isImageFile(file)) {
-        const updateReads = (delta: number) => {
-          const count = (attachmentReads.current.get(draftKey) ?? 0) + delta
-          if (count) attachmentReads.current.set(draftKey, count)
-          else attachmentReads.current.delete(draftKey)
-          if (draftKey === composerDraftKey(useCodex.getState())) setReadingImages(count)
-        }
-        updateReads(1)
-        void readImage(file)
-          .then(({ dataUrl, size }) => {
-            setAttachments((prev) => [...prev, { id, kind: 'image', name: file.name || '粘贴的图片', size, dataUrl }])
-          })
-          .catch((err: unknown) => {
-            if (draftKey === composerDraftKey(useCodex.getState())) {
-              notify((file.name || '图片') + '：' + (err instanceof Error ? err.message : '读取失败'))
-            }
-          })
-          .finally(() => updateReads(-1))
-        continue
-      }
-      if (file.size > MAX_FILE_BYTES) {
-        notify(file.name + ' 超过 ' + MAX_FILE_BYTES / 1024 / 1024 + ' MB，未添加')
-        continue
-      }
-      const localPath = window.qn?.pathForFile?.(file) ?? ''
-      if (isLocal && localPath) {
-        setAttachments((prev) => [
-          ...prev,
-          { id, kind: 'file', name: file.name, size: file.size, localPath, targetPath: localPath, status: 'ready' },
-        ])
-        continue
-      }
-      setAttachments((prev) => [
-        ...prev,
-        { id, kind: 'file', name: file.name, size: file.size, localPath, targetPath: null, status: 'uploading' },
-      ])
-      uploadToTarget(targetId, file)
-        .then((path) => patchAttachment(id, { status: 'ready', targetPath: path }))
-        .catch((err: unknown) =>
-          patchAttachment(id, { status: 'error', error: err instanceof Error ? err.message : '上传失败' }),
-        )
-    }
-  }
-
-  const removeAttachment = (id: string) => setAttachments((prev) => prev.filter((item) => item.id !== id))
-
-  // 拖入文件：dragenter/leave 在子元素间会成对触发，用计数判断是否真正离开主区。
-  const hasFiles = (event: DragEvent) => event.dataTransfer.types.includes('Files')
-  const onDragEnter = (event: DragEvent) => {
-    if (!hasFiles(event) || !currentTargetId) return
-    event.preventDefault()
-    dragDepth.current += 1
-    setDragging(true)
-  }
-  const onDragLeave = (event: DragEvent) => {
-    if (!hasFiles(event)) return
-    dragDepth.current = Math.max(0, dragDepth.current - 1)
-    if (dragDepth.current === 0) setDragging(false)
-  }
-  const onDrop = (event: DragEvent) => {
-    if (!hasFiles(event)) return
-    event.preventDefault()
-    dragDepth.current = 0
-    setDragging(false)
-    addFiles([...event.dataTransfer.files])
-  }
-
-  // "从这里开始新会话"：回到草稿态并把引用填进输入框，用户补充后发送才真正建会话。
   const forkThread = useCodex((s) => s.forkThread)
-  // 分支到新聊天：Codex 用 thread/fork 截到这条回复所在的轮次，与侧栏"创建聊天分支"同一能力；
-  // 其他 Agent 没有分叉 RPC，退化为带引用的新草稿。
-  const forkFromMessage = (itemId: string, markdown: string) => {
-    const turnId = view?.turns?.find((turn) => turn.itemIds.includes(itemId))?.id
-    if (currentAgent === 'codex' && currentThreadId && turnId) {
-      void forkThread(currentThreadId, currentAgent, turnId)
-      return
+  const turnByItem = useMemo(() => {
+    const byItem = new Map<string, string>()
+    for (const turn of view?.turns ?? []) {
+      for (const id of turn.itemIds) if (!byItem.has(id)) byItem.set(id, turn.id)
     }
-    startDraft(currentAgent)
-    updateDraft((item) => ({ ...item, text: quoteBlock(markdown) }), composerDraftKey(useCodex.getState()))
-  }
-  // 进行中的轮次不能分叉（Codex 会拒绝），运行期间先不提供入口。
-  const canFork = !(currentAgent === 'codex' && running)
+    return byItem
+  }, [view?.turns])
+  const activeTurnId = view?.activeTurnId
+  const forkFromMessage = useCallback((itemId: string) => {
+    const turnId = turnByItem.get(itemId)
+    if (confirmingCurrentThread || !currentThreadId || !turnId || turnId === activeTurnId) return
+    return () => void forkThread(currentThreadId, currentAgent, turnId)
+  }, [turnByItem, confirmingCurrentThread, currentThreadId, activeTurnId, currentAgent, forkThread])
+  const messageOptions = useCallback<NonNullable<ComponentProps<typeof ChatTranscript>['messageOptions']>>((item) => {
+    const turnId = turnOpeners.get(item.id)
+    const stoppedUser = item.id === interruptedUserId
+    const editable = !confirmingCurrentThread && !!messageChat && item.kind === 'user' &&
+      (revisionCaps.revertFirstTurn || item.id !== startingMessage) &&
+      (stoppedUser ? revisionCaps.revert
+        : !item.pending && canReviseMessage(revisionCaps, running, item.id, turnOpeners))
+    return {
+      availableSkills: skillList?.items,
+      continueAction: item.id === continueUserId ? continueAction : undefined,
+      onEdit: editable && messageChat ? (_text, input) => sendRevision(messageChat, item.id, input) : undefined,
+      editNote: editable ? t('这条消息及之后的旧对话将被替换。') : undefined,
+      onRewind: !confirmingCurrentThread && rewindFiles && !running && turnId && item.kind === 'user'
+        ? () => setRewinding({ key: chatKey, turnId })
+        : undefined,
+    }
+  }, [turnOpeners, interruptedUserId, confirmingCurrentThread, messageChat, revisionCaps, startingMessage, running, skillList?.items, continueUserId, continueAction, sendRevision, rewindFiles, chatKey])
 
   const target = targets.find((item) => item.id === currentTargetId)
   const project = projects.find((item) => item.id === selectedProjectId)
   const TargetIcon = target && target.kind !== 'local' ? Server : Monitor
   const isDraft = !currentThreadId
-  const preparingPi = startingPiDraft === draftKey
 
-  const skillKey = currentTargetId ? skillsKey(currentTargetId, currentAgent, currentCwd, session?.openedConfig?.directory) : null
-  const skillList = useSkills((s) => skillKey ? s.lists[skillKey] : undefined)
-  const loadSkills = useSkills((s) => s.load)
-  const skillRpc = session?.opened ? session.rpc : undefined
-  const refreshClaudeSkills = currentAgent === 'claude' && !running
-  useEffect(() => {
-    if (skillKey && skillRpc) void loadSkills(skillKey, currentCwd, skillRpc, refreshClaudeSkills)
-  }, [skillKey, currentCwd, skillRpc, loadSkills, refreshClaudeSkills])
-
-  const slashItems = useMemo<SlashItem[]>(
-    () => [
-      { id: 'new', kind: 'command', name: 'new', description: '开始新会话' },
-      ...(running ? [{ id: 'stop', kind: 'command' as const, name: 'stop', description: '停止当前运行' }] : []),
-      { id: 'refresh', kind: 'command', name: 'refresh', description: '刷新会话列表与技能' },
-      ...(skillList?.items ?? []),
-    ],
-    [running, skillList],
+  const skillRpc = opened ? rpc : undefined
+  const showDeliveryCard = visible && showTurnDelivery && deliveryFits && !!messageChat && !openingThread
+  const subagents = messageChat && sessionId ? {
+    sessionId, threadId: messageChat.threadId, items: view?.items ?? noItems, rpc: skillRpc ?? null, visible,
+  } : null
+  const renderDeliveryCard = (launcher?: ReactNode) => messageChat && (
+    <TurnDeliveryCard key={chatKey} chat={messageChat} view={view} approvals={approvals}
+      cwd={currentCwd ?? ''} turnError={running ? undefined : turnError} onAttention={jumpToAttention} onQuestion={jumpToEntry} subagents={launcher} />
   )
+  const commands = useChatCommands({
+    draftKey, currentTargetId, currentAgent, currentThreadId, currentCwd, project, sessionId, view, items,
+    running, opened, skillKey, skillRpc, skillList, openingThread, sending, queued, compacting,
+    compactionQueued, hasApprovals: approvals.length > 0,
+  })
+  const { activeCommand, commandMessage, slashItems, closeCommand, showCommand, runCommand, refreshCommands } = commands
 
-  const runCommand = (id: string) => {
-    if (id === 'new') startDraft(currentAgent)
-    else if (id === 'stop') void interrupt()
-    else if (id === 'refresh') {
-      void refreshThreads()
-      if (skillKey && skillRpc) void loadSkills(skillKey, currentCwd, skillRpc, true)
-    }
-  }
+  // 未信任项目显示与实际发送一致的默认档位。
+  const untrustedCwd = useCwdUntrusted(currentTargetId, currentCwd)
+  const accessDefaults = useSetting((settings) => settings.general.globalAccessModes)
+  const accessMode = useCodex((state) => untrustedCwd ? 'default' : currentTargetId ? getAccessMode(state.access,
+    { targetId: currentTargetId, agent: currentAgent, threadId: currentThreadId },
+    accessDefaults) : 'default')
+  const access = sessionAccessOptions(currentAgent).find((option) => option.mode === accessMode)
 
-  // 切换草稿后只跟踪当前输入框的读图进度。
-  useLayoutEffect(() => {
-    setReadingImages(attachmentReads.current.get(draftKey) ?? 0)
-    // 已开始发送的新草稿保留到 RPC 完成，以便把失败的输入留给刚创建的会话。
-    const pendingKey = sendingDraftKey.current
-    setDrafts((previous) => {
-      const entries = Object.entries(previous)
-      const kept = entries.filter(([key]) => !key.startsWith('draft:') || key === draftKey || key === pendingKey)
-      return kept.length === entries.length ? previous : Object.fromEntries(kept)
-    })
-  }, [draftKey])
-  const agentStatus = session?.opening
-    ? `${agentLabel(currentAgent)} 启动中…`
-    : session?.openError && !session.opened
-      ? `${agentLabel(currentAgent)} 不可用`
+  const agentStatus = targetState !== 'ready' ? null : opening
+    ? t('{agent} 启动中…', { agent: agentLabel(currentAgent) })
+    : openError && !opened
+      ? t('{agent} 不可用', { agent: agentLabel(currentAgent) })
       : null
+  const showTargetNote = targetState !== 'ready' && !(targetState === 'idle' && isDraft && empty)
 
   return (
     <main
-      className="qn-enter relative flex min-h-0 min-w-0 flex-1 flex-col bg-qn-bg [container-type:size]"
+      className="qn-enter qn-vt-chat relative flex min-h-0 min-w-0 flex-1 flex-col bg-qn-bg [container-type:size]"
       style={{ ['--qn-enter-order' as string]: 2 }}
-      onDragEnter={onDragEnter}
+      onDragEnter={editing ? undefined : onDragEnter}
       onDragOver={(event) => {
         if (hasFiles(event)) event.preventDefault()
       }}
       onDragLeave={onDragLeave}
-      onDrop={onDrop}
+      onDrop={(event) => {
+        if (editing && hasFiles(event)) event.preventDefault()
+        onDrop(event)
+      }}
     >
-      <MainHeader subagents={currentThreadId && (subagents.length > 0 || supportsSubagentRequests(currentAgent)) && (
-        <SubagentLauncher key={chatKey} entries={subagents} threads={session?.state.threads} rpc={session?.opened ? session.rpc : null}
-          renderItem={(item, showStreamingDots) => <MessageItem key={item.id} item={item} showStreamingDots={showStreamingDots} />} />
+      <MainHeader subagents={!showDeliveryCard && subagents && (
+        <ChatSubagents key={chatKey} {...subagents} />
       )} />
 
-      {openingThread && (
+      {openingThread && targetState === 'ready' && (
         <div className="flex items-center gap-2 border-b border-qn-border px-6 py-2 text-ui-md text-qn-muted" role="status">
-          <LoadingIcon size={14} aria-hidden /> 正在加载会话历史…
+          <LoadingIcon size={14} aria-hidden /> {t('正在加载对话历史…')}
         </div>
       )}
 
-      <div className="relative flex min-h-12 flex-1">
+      <div ref={messageArea} className="relative flex min-h-12 flex-1">
         <SelectionLayer
           containerRef={scrollRef}
           layoutKey={JSON.stringify([chatWidth, draftKey])}
-          className={`qn-scroll min-w-0 flex-1 overflow-y-auto px-6 pb-6 pt-2 [scrollbar-gutter:stable_both-edges]${pinned ? ' [overflow-anchor:none]' : ''}`}
+          className={`qn-scroll min-w-0 flex-1 overflow-y-auto px-6 ${pinned && queued ? 'pb-3' : 'pb-6'} pt-2 [scrollbar-gutter:stable_both-edges]${pinned ? ' [overflow-anchor:none]' : ''}`}
           onScroll={onScroll}
           highlights={highlightRanges}
           onAdd={addAnnotation}
-          showSideAction={!!currentThreadId}
+          showSideAction={!!currentThreadId && !confirmingCurrentThread}
           onSide={(text, itemId) => openSideChat(sideChatExcerpt(items, { text, itemId }))}
         >
           <div ref={contentRef} className={`mx-auto flex min-h-full flex-col ${contentWidthClassName}`}>
-            {session?.openError && (
+            {currentTargetId && showTargetNote && <ChatTargetNote targetId={currentTargetId} onConnect={onConnect} />}
+            {targetState === 'ready' && openError && (
               <div className="mb-3">
                 <ErrorNote
-                  message={session.openError}
+                  message={openError}
                   onRetry={() => {
                     if (currentTargetId) {
                       void ensureOpen(currentTargetId, currentAgent).then(() => void refreshThreads())
@@ -520,155 +333,161 @@ export function ChatPanel({ onConnect, onAddTarget }: { onConnect: (id: string) 
                 />
               </div>
             )}
-            {!running && !interrupted && view?.error && (
-              <div className="mb-3">
-                <TurnErrorNote error={view.error} />
-              </div>
-            )}
-
+            <MissingThreadNote />
             {isDraft && empty ? (
               <div className="flex flex-1 flex-col">
-                <WelcomePane onConnect={onConnect} onAddTarget={onAddTarget} />
+                {firstRun ?? <WelcomePane onConnect={onConnect} onAddTarget={onAddTarget} />}
               </div>
             ) : empty && !view?.historyCursor ? (
               <div className="flex flex-1 items-center justify-center">
-                <EmptyState>会话暂无消息，发送一条开始对话。</EmptyState>
+                <EmptyState>{t('对话暂无消息，发送一条开始对话。')}</EmptyState>
               </div>
             ) : (
               <div className="space-y-4 pt-4">
                 {(firstVisible > 0 || view?.historyCursor) && (
-                  <button type="button" className="mx-auto block rounded-full px-3 py-1.5 text-ui-md text-qn-muted hover:bg-qn-hover" disabled={historyLoading} onClick={() => void showEarlier()}>
-                    {historyLoading ? '正在加载更早消息…' : '查看更早消息'}
-                  </button>
+                  <ChatHistoryButton disabled={historyLoading || confirmingCurrentThread} onClick={() => void showEarlier()}>
+                    {historyLoading ? t('正在加载更早消息…') : t('查看更早消息')}
+                  </ChatHistoryButton>
                 )}
-                {historyError && <div role="alert" className="text-center text-ui-md text-qn-danger">{historyError}</div>}
-                {flow.slice(firstVisible).map((entry, index) => {
-                  const previous = index > 0 ? flow[firstVisible + index - 1] : undefined
-                  return entry.kind === 'tools' ? (
-                    <ToolGroup key={entry.key} items={entry.items} />
-                  ) : entry.kind === 'work' ? (
-                    <WorkGroup key={entry.key} durationMs={entry.durationMs} entries={entry.entries}
-                      replyCompletedAtMs={entry.reply?.completedAtMs} onFork={canFork ? forkFromMessage : undefined} />
-                  ) : entry.kind === 'stopped' ? (
-                    <TurnStopped key={entry.key} durationMs={entry.durationMs} />
-                  ) : (
-                    <MessageItem
-                      key={`${currentTargetId}:${currentAgent}:${currentThreadId}:${entry.key}`}
-                      item={entry.item}
-                      showStreamingDots={entry.item.id === streamingId}
-                      replyTimeInSummary={previous?.kind === 'work' && previous.reply?.id === entry.item.id}
-                      onFork={canFork ? forkFromMessage : undefined}
-                      onEdit={(text, input) => sendAndFollow(text, { input })}
-                    />
-                  )
-                })}
-                {showProgress && <TurnProgress activity={running ? view.activity : undefined} />}
-                {currentTargetId && currentThreadId && approvals.map((approval) => (
-                  <ApprovalCard
-                    key={String(approval.requestId)}
-                    approval={approval}
-                    onDecide={(decision) => respondApproval(
-                      { targetId: currentTargetId, agent: currentAgent, threadId: currentThreadId },
-                      approval.requestId, decision,
-                    )}
-                  />
-                ))}
+                {historyError && <div role="alert" className="text-center text-ui-md text-qn-danger">{translateMessage(historyError)}</div>}
+                <ChatTranscript entries={visibleFlow} items={items} chat={messageChat} streamingId={streamingId} enterSince={chatShownAt}
+                  replyDisabled={targetState !== 'ready' || !opened || !!openError || !!openingThread || sending}
+                  messageKeyPrefix={`${currentTargetId}:${currentAgent}:${currentThreadId}:`} anchoredUsers onFork={forkFromMessage}
+                  messageOptions={messageOptions} />
+                {hasNewer && <ChatHistoryButton onClick={showNewer}>{t('查看较新消息')}</ChatHistoryButton>}
+                {!hasNewer && interrupted && !currentStopKey && <TurnStopped durationMs={null} />}
+                {!hasNewer && showProgress && <TurnProgress activity={running ? view.activity : undefined}
+                  backgroundLabel={running ? undefined : backgroundLabel} />}
+                {!hasNewer && messageChat && chatKey && <ChatApprovals chat={messageChat} chatKey={chatKey} approvals={approvals} view={view}
+                  submissions={approvalSubmissions} respondApproval={respondApproval} respondUserInput={respondUserInput} anchored />}
+              </div>
+            )}
+            {turnError && (
+              <div className="mt-4" data-chat-attention="turn-error" tabIndex={-1}>
+                <TurnErrorNote error={turnError} retrying={running} />
               </div>
             )}
           </div>
         </SelectionLayer>
-        {!pinned && (
-          <button
-            type="button"
-            className="qn-surface-float absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-1.5 rounded-full px-3 py-1.5 text-ui-sm hover:bg-qn-hover"
-            onClick={scrollToBottom}
-          >
-            <ArrowDown size={14} /> 回到底部
-          </button>
-        )}
+        {/* 常驻挂载：换对话或轮次不足时清空刻度而不是卸载，避免合成层残影留下点不动的刻度。 */}
+        <TurnNavigation chatKey={chatKey} flow={currentThreadId ? flow : noFlow} firstVisible={firstVisible} hasNewer={hasNewer}
+          scrollRef={scrollRef} contentRef={contentRef} onJump={jumpToTurn} />
+        {showDeliveryCard && (subagents
+          ? <ChatSubagents key={chatKey} {...subagents} renderInDelivery={renderDeliveryCard} />
+          : renderDeliveryCard())}
+        {!pinned && <ChatJumpToBottom onClick={scrollToBottom} />}
       </div>
 
       {/* 队列和注释在剩余空间内滚动，避免把消息列表或输入框挤出窗口。 */}
-      <div className="qn-scroll min-h-0 overflow-y-auto">
+      <div className="qn-scroll min-h-0 overflow-y-auto" inert={confirmingCurrentThread}>
+        <PlanPanel key={`plan:${chatKey}`} plan={view?.plan} running={running} contentWidthClassName={contentWidthClassName} />
+        {currentTargetId && currentThreadId && (
+          <BackgroundTasksPanel key={`tasks:${chatKey}`} targetId={currentTargetId} agent={currentAgent}
+            threadId={currentThreadId} contentWidthClassName={contentWidthClassName} />
+        )}
         <SendQueue
+          key={chatKey}
           targetId={currentTargetId}
           agent={currentAgent}
           threadId={currentThreadId}
           running={running}
           allowNewThread
+          editingId={editing?.id}
+          onEdit={queueEdit.begin}
+          onSteer={scrollToBottom}
           contentWidthClassName={contentWidthClassName}
         />
-        <AnnotationBar annotations={annotations} onRemove={removeAnnotation} contentWidthClassName={contentWidthClassName} />
+        {!editing && <AnnotationBar annotations={annotations} onRemove={removeAnnotation} contentWidthClassName={contentWidthClassName} />}
       </div>
+      {commandMessage && !activeCommand && (
+        <div role="status" className={`mx-auto w-full ${contentWidthClassName} px-4 py-1 text-ui text-qn-muted`}>{commandMessage}</div>
+      )}
       <Composer
         key={draftKey}
+        queuedEdit={queueEdit.actions}
+        promptSuggestion={editing ? undefined : availablePromptSuggestion(view, !!opened && !openError, queued, approvals.length > 0)}
+        suggestionBoundaryRef={scrollRef}
         contentWidthClassName={contentWidthClassName}
         onSend={submit}
         onInterrupt={() => void interrupt()}
+        continueAction={editing ? undefined : continueAction}
         running={running}
-        sending={sending || preparingPi}
-        disabled={!currentTargetId}
-        error={error}
-        onClearError={clearError}
-        value={draft}
-        onChange={setDraft}
+        compacting={compacting}
+        compactionStarting={compactionStarting}
+        steerBlocked={running && turnSteerBlock(currentAgent, view) !== null}
+        sending={sending}
+        disabled={!currentTargetId || confirmingCurrentThread}
+        error={editing ? editing.error : error}
+        onClearError={editing ? queueEdit.clearError : clearError}
+        value={editing?.value ?? draft}
+        onChange={editing ? queueEdit.change : setDraft}
         agent={currentAgent}
-        annotationCount={annotations.length}
-        attach={{
-          attachments,
-          imageSupport,
-          onAddFiles: addFiles,
-          onRemoveAttachment: removeAttachment,
-          blockedReason: readingImages > 0 ? '正在读取图片…' : attachmentsBlocking(attachments),
-        }}
-        slash={{
+        annotationCount={editing ? 0 : annotations.length}
+        onProjectQuote={editing ? undefined : (quote, comment) => addAnnotation(quote, comment ?? '')}
+        projectQuoteKey={draftKey}
+        onQueuedEditFileReference={editing ? (reference) => {
+          setDraft(appendProjectFileReference(draft, reference))
+          useTargets.setState({ notice: t('已添加到对话草稿') })
+        } : undefined}
+        shortcuts={editing ? undefined : { entries: shortcuts, sendBlocked: targetState !== 'ready' || !!openingThread || !!openError, queued }}
+        attach={editing ? queueEdit.attach : attach}
+        slash={editing ? undefined : {
           items: slashItems,
           loading: skillList?.loading,
           skills,
+          knownSkills,
           onSkillsChange: setSkills,
           onCommand: runCommand,
+          onOpen: refreshCommands,
         }}
-        leading={<AgentPicker targetId={currentTargetId} agent={currentAgent} locked={!isDraft || sending || preparingPi} />}
-        trailing={
-          currentTargetId && (
-            <>
-              <ContextRing tokenUsage={view?.tokenUsage} />
-              <ModelPicker
-                targetId={currentTargetId}
-                agent={currentAgent}
-                threadId={currentThreadId}
-                piDraft={currentAgent === 'pi' && isDraft ? {
-                  start: () => void preparePiDraft(),
-                  starting: preparingPi,
-                  disabled: sending || preparingPi || readingImages > 0 || attachmentsUploading,
-                } : undefined}
-              />
-            </>
-          )
-        }
+        leading={<AgentPicker targetId={currentTargetId} agent={currentAgent} locked={!isDraft || sending} />}
+        model={currentTargetId && (
+          <ModelPicker
+            targetId={currentTargetId}
+            agent={currentAgent}
+            threadId={currentThreadId}
+            open={activeCommand === 'model'}
+            onOpenChange={(open) => open ? showCommand('model') : closeCommand()}
+          />
+        )}
+        trailing={currentTargetId && <ChatContextUsage commands={commands} currentAgent={currentAgent}
+          currentThreadId={currentThreadId} compacting={compacting} view={view} />}
         footer={
           <>
-            <span className="flex min-w-0 items-center gap-1.5">
-              <StatusDot className={targetDotClass[targetState]} />
-              <TargetIcon size={13} className="shrink-0" />
-              <span className="truncate">{target?.name ?? '未选择目标'}</span>
+            <span className="flex min-w-0 max-w-40 items-center gap-1.5 @max-[30rem]:max-w-28" data-qn-tip={target ? targetDisplayName(target) : undefined}>
+              <StatusDot className={targetDotClass[targetState]} title={targetStateLabel[targetState]} />
+              <TargetIcon size={13} className="shrink-0" aria-hidden />
+              <span className="truncate text-qn-text">{target ? targetDisplayName(target) : t('未选择目标')}</span>
             </span>
             {project && (
-              <span className="flex min-w-0 items-center gap-1.5" title={project.path}>
-                <FolderGit2 size={13} className="shrink-0" />
-                <span className="truncate font-mono text-ui-xs">{project.path}</span>
+              <span className="flex min-w-0 items-center gap-1.5 @max-[30rem]:max-w-28" data-qn-tip={project.path}>
+                <Folder size={13} className="shrink-0" aria-hidden />
+                <span className="truncate font-mono @max-[30rem]:hidden">{project.path}</span>
+                <span className="hidden truncate @max-[30rem]:inline">{project.name}</span>
               </span>
+            )}
+            {visible && currentTargetId && project?.targetId === currentTargetId && targetState === 'ready' && (
+              <GitBranchBadge targetId={currentTargetId} cwd={project.path} />
+            )}
+            {visible && currentTargetId && targetState === 'ready' && (
+              <TargetMetrics key={currentTargetId} targetId={currentTargetId} />
             )}
             {agentStatus && <span className="shrink-0 text-qn-warn">{agentStatus}</span>}
           </>
         }
       />
-      {dragging && (
-        <div className="pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-qn-accent/60 bg-qn-bg/85 text-ui-md text-qn-text">
+      <ChatCommandDialogs commands={commands} currentTargetId={currentTargetId} currentAgent={currentAgent} access={access} />
+      {rewinding && rewinding.key === chatKey && messageChat && (
+        <RewindDialog chat={messageChat} turnId={rewinding.turnId} onClose={() => setRewinding(null)} />
+      )}
+      {dragging && !editing && (
+        <div className="pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-qn-outline bg-qn-bg/85 text-ui-md text-qn-text">
           <ImagePlus size={28} className="text-qn-accent" />
-          松开以添加图片或文件
+          {t('松开以添加图片或文件')}
           <span className="text-ui-sm text-qn-muted">
-            图片随消息发送；其他文件{target && target.kind !== 'local' ? '会先上传到目标机' : '按本机路径引用'}
+            {target && target.kind !== 'local'
+              ? t('图片随消息发送；其他文件会先上传到目标机')
+              : t('图片随消息发送；其他文件按本机路径引用')}
           </span>
         </div>
       )}

@@ -1,6 +1,7 @@
-import type { ComponentPropsWithoutRef } from 'react'
+import { useEffect, useRef, useState, type ComponentPropsWithoutRef } from 'react'
 import { Dialog } from 'radix-ui'
 import { cn } from '../lib/cn'
+import { MOTION_SHORT, motionEnabled } from '../lib/motion'
 
 export function DialogFrame({
   open = true,
@@ -17,12 +18,30 @@ export function DialogFrame({
 }) {
   // 主机密钥确认等必须显式作答的对话框不能被 Esc 或遮罩关掉。
   const blockDismiss = onClose ? undefined : (event: Event) => event.preventDefault()
+  // 调用方多为条件渲染，onClose 后对话框会被直接卸载。Esc、遮罩和关闭按钮先在本地播完退出动画再通知调用方。
+  const [closing, setClosing] = useState(false)
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => () => {
+    if (closeTimer.current) clearTimeout(closeTimer.current)
+  }, [])
+  const requestClose = () => {
+    if (!onClose || closing) return
+    if (!motionEnabled()) {
+      onClose()
+      return
+    }
+    setClosing(true)
+    closeTimer.current = setTimeout(() => {
+      closeTimer.current = null
+      onClose()
+    }, MOTION_SHORT)
+  }
 
   return (
     <Dialog.Root
-      open={open}
+      open={open && !closing}
       onOpenChange={(next) => {
-        if (!next) onClose?.()
+        if (!next) requestClose()
       }}
     >
       <Dialog.Portal>
@@ -32,7 +51,7 @@ export function DialogFrame({
             onEscapeKeyDown={blockDismiss}
             onPointerDownOutside={blockDismiss}
             className={cn(
-              'qn-no-drag flex flex-col overflow-hidden rounded-2xl border border-qn-border-strong bg-qn-panel shadow-[var(--qn-shadow-dialog)] outline-none',
+              'qn-no-drag flex flex-col overflow-hidden rounded-xl bg-qn-panel shadow-[var(--qn-shadow-dialog)] outline-none forced-colors:border',
               className,
             )}
             {...props}

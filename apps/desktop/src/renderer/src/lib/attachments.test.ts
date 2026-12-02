@@ -3,12 +3,14 @@ import {
   attachmentsBlocking,
   basename,
   buildUserInput,
+  composeMessageText,
   consumeSlashToken,
   dirname,
   filterSlashItems,
   formatBytes,
   imagePlaceholder,
   insertAtSelection,
+  insertImagePlaceholders,
   isImageFile,
   removePlaceholder,
   uniqueImageName,
@@ -17,7 +19,6 @@ import {
   slashQuery,
   slashToken,
   splitUserText,
-  editUserText,
   uploadPath,
   type Attachment,
   type SlashItem,
@@ -120,36 +121,76 @@ describe('斜杠菜单', () => {
       { id: 's1', kind: 'skill', name: 'review', description: '代码审查' },
       { id: 's2', kind: 'skill', name: 'pre-review', description: '' },
       { id: 's3', kind: 'skill', name: 'deploy', description: '发布前 review' },
-      { id: 'c1', kind: 'command', name: 'new', description: '新会话' },
+      { id: 'c1', kind: 'command', name: 'new', description: '新对话' },
     ]
     expect(filterSlashItems(items, 'rev').map((i) => i.id)).toEqual(['s1', 's2', 's3'])
     expect(filterSlashItems(items, '').map((i) => i.id)).toEqual(['c1', 's3', 's2', 's1'])
     expect(filterSlashItems(items, 'zzz')).toEqual([])
+    // Agent 原生命令排在内置命令与技能之间，保持服务端给的顺序。
+    const native: SlashItem[] = [
+      { id: 'n2', kind: 'native', name: 'review-pr', description: '' },
+      { id: 'n1', kind: 'native', name: 'agents', description: '' },
+    ]
+    expect(filterSlashItems([...items, ...native], '').map((i) => i.id)).toEqual(['c1', 'n2', 'n1', 's3', 's2', 's1'])
   })
 })
 
 describe('splitUserText', () => {
-  it('编辑 Claude 历史正文时保留技能和附件', () => {
-    const original = '/review 看这个\n\n附件文件（请按需读取）：\n- a.log: /tmp/a.log'
-    expect(editUserText(original, '先看错误日志')).toBe('/review 先看错误日志\n\n附件文件（请按需读取）：\n- a.log: /tmp/a.log')
-  })
   it('拆出桥接追加的附件说明与多个技能前缀', () => {
     const text = '/review /deploy 看下这个\n\n附件文件（请按需读取）：\n- a.log: /tmp/a.log\n- b c.txt: C:\\x\\b c.txt'
     expect(splitUserText(text)).toEqual({
       text: '看下这个',
       files: ['/tmp/a.log', 'C:\\x\\b c.txt'],
+      fileRefs: [{ name: 'a.log', path: '/tmp/a.log' }, { name: 'b c.txt', path: 'C:\\x\\b c.txt' }],
       skills: ['review', 'deploy'],
+      images: [],
     })
   })
 
   it('普通文字原样返回', () => {
-    expect(splitUserText('你好 /tmp 路径')).toEqual({ text: '你好 /tmp 路径', files: [], skills: [] })
-    expect(splitUserText('/commit-push')).toEqual({ text: '', files: [], skills: ['commit-push'] })
+    expect(splitUserText('你好 /tmp 路径')).toEqual({ text: '你好 /tmp 路径', files: [], fileRefs: [], skills: [], images: [] })
+    expect(splitUserText('/commit-push')).toEqual({ text: '', files: [], fileRefs: [], skills: ['commit-push'], images: [] })
+  })
+
+  it('拆出附图编号与附件说明', () => {
+    const notes = '附图编号（按本条消息中图片的先后顺序）：\n1. [a.png]\n2. [a-2.png]\n\n附件文件（请按需读取）：\n- x.log: /t/x.log'
+    const original = `对比 [a.png] 和 [a-2.png]\n\n${notes}`
+    expect(splitUserText(original)).toEqual({
+      text: '对比 [a.png] 和 [a-2.png]',
+      files: ['/t/x.log'],
+      fileRefs: [{ name: 'x.log', path: '/t/x.log' }],
+      skills: [],
+      images: ['a.png', 'a-2.png'],
+    })
+  })
+
+  it('格式不符的编号段按用户原文处理', () => {
+    const text = '附图编号（按本条消息中图片的先后顺序）：\n随便写的'
+    expect(splitUserText(text).text).toBe(text)
+  })
+})
+
+describe('composeMessageText', () => {
+  const image = (id: string, name: string): Attachment => ({ id, kind: 'image', name, size: 1, dataUrl: 'data:image/png;base64,AA' })
+  const file: Attachment = { id: 'f', kind: 'file', name: 'x.log', size: 1, localPath: '', targetPath: '/t/x.log', status: 'ready' }
+
+  it('保留占位并按图片发送顺序追加编号', () => {
+    expect(composeMessageText('第二张 [image-2.png] 的按钮', [image('1', 'image.png'), image('2', 'image-2.png')])).toBe(
+      '第二张 [image-2.png] 的按钮\n\n附图编号（按本条消息中图片的先后顺序）：\n1. [image.png]\n2. [image-2.png]',
+    )
+  })
+
+  it('没引用图片时不加编号，文件占位原样保留', () => {
+    expect(composeMessageText('看 [x.log] 的报错', [file, image('1', 'image.png')])).toBe('看 [x.log] 的报错')
+  })
+
+  it('正文只有占位时发空正文，与只发附件一致', () => {
+    expect(composeMessageText(' [image.png] [x.log] ', [image('1', 'image.png'), file])).toBe('')
   })
 })
 
 
-describe('粘贴图片占位', () => {
+describe('输入框图片占位', () => {
   it('重名截图依次编号，无名时用 image.png', () => {
     expect(uniqueImageName('image.png', [])).toBe('image.png')
     expect(uniqueImageName('image.png', ['image.png', 'image-2.png'])).toBe('image-3.png')
@@ -168,6 +209,35 @@ describe('粘贴图片占位', () => {
 
   it('移除附件时删掉对应占位', () => {
     expect(removePlaceholder('新增 [image.png] 自动', 'image.png')).toBe('新增 自动')
+    expect(removePlaceholder('新增 [image.png]', 'image.png')).toBe('新增')
+    expect(removePlaceholder('新增\n[image.png]\n自动', 'image.png')).toBe('新增\n\n自动')
     expect(removePlaceholder('无占位', 'image.png')).toBe('无占位')
+  })
+
+  it('按选区放置图片占位，拖入时追加到末尾，多张图片之间有空格', () => {
+    expect(insertImagePlaceholders('看这里', ['image.png'], { start: 1, end: 1 })).toEqual({
+      value: '看 [image.png] 这里',
+      caret: 14,
+    })
+    expect(insertImagePlaceholders('看图', ['image.png', 'image-2.png']).value).toBe('看图 [image.png] [image-2.png]')
+  })
+
+  it('超长文件名在输入框中间省略，重名图片可单独移除，发送使用全名', () => {
+    const stem = 'long-file-name-'.repeat(15) + '截图终版'
+    const name = `${stem}.png`
+    const duplicate = uniqueImageName(`${'long-file-other-'.repeat(15)}same-截图终版.png`, [name])
+    const { value } = insertImagePlaceholders('请看图', [name, duplicate])
+    expect(value).toBe('请看图 [long-fil…me-截图终版.png] [long-fil…-截图终版-2.png]')
+    expect(removePlaceholder(value, duplicate)).toBe('请看图 [long-fil…me-截图终版.png]')
+    const attachments = [name, duplicate].map((name, index) => ({
+      kind: 'image' as const, id: String(index), name, size: 1, dataUrl: 'data:image/png;base64,AA==',
+    }))
+    expect(composeMessageText(value, attachments)).toContain(`请看图 [${name}] [${duplicate}]`)
+  })
+
+  it('混合粘贴保留文字，只有通过校验的图片才会生成占位', () => {
+    const selection = { start: 1, end: 2 }
+    expect(insertImagePlaceholders('甲乙丙', ['image.png'], selection, '内容\r\n').value).toBe('甲内容\n[image.png] 丙')
+    expect(insertImagePlaceholders('甲乙丙', [], selection, '内容').value).toBe('甲内容丙')
   })
 })

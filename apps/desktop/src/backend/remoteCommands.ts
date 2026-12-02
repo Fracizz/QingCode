@@ -11,6 +11,7 @@ export interface RemoteProbe {
 
 export interface ServerManifest {
   version: string
+  runtimeVersion?: string
   sha256: string
 }
 
@@ -30,11 +31,12 @@ export interface EnsureResult {
 }
 
 /** 旧版 daemon 未能替换时给用户的提示（连接仍可用）。 */
-export const STALE_SERVER_NOTICE = '旧版 server 仍在运行（有进行中的任务或终端），空闲后重新连接即可升级'
+export const STALE_SERVER_NOTICE = '旧版 Server 仍在运行，保持连接时将在空闲后自动更新'
 
 const PROBE_PREFIX = 'QN_'
 const TOKEN_PATTERN = /^[0-9a-f]{64}$/
 const SHA256_PATTERN = /^[0-9a-f]{64}$/
+export const SSH_NODE_RUNTIME_DIR = '.qingcode-next/runtimes/installed'
 
 const isRecord = (x: unknown): x is Record<string, unknown> =>
   typeof x === 'object' && x !== null && !Array.isArray(x)
@@ -53,7 +55,7 @@ export function buildProbeCommand(): string {
     `for node in "$(command -v node)" "\${VOLTA_HOME:-$HOME/.volta}/bin/node" "$HOME/.local/bin/node" ` +
       `"\${NVM_DIR:-$HOME/.nvm}"/versions/node/*/bin/node ` +
       `"\${FNM_DIR:-\${XDG_DATA_HOME:-$HOME/.local/share}/fnm}"/node-versions/*/installation/bin/node ` +
-      `/usr/local/bin/node /opt/homebrew/bin/node /usr/bin/node; do ` +
+      `/usr/local/bin/node /opt/homebrew/bin/node /usr/bin/node "$HOME/${SSH_NODE_RUNTIME_DIR}/node"; do ` +
       `[ -f "$node" ] && [ -x "$node" ] || continue; ` +
       `version=$("$node" -v 2>/dev/null) || continue; ` +
       `major=\${version#v}; major=\${major%%[.+-]*}; ` +
@@ -120,7 +122,11 @@ export function parseManifest(raw: unknown): ServerManifest {
       !SHA256_PATTERN.test(raw.sha256)) {
     throw new Error('server 包清单无效')
   }
-  return { version: raw.version, sha256: raw.sha256 }
+  const { version, runtimeVersion, sha256 } = raw
+  // 旧清单只有发行版本号，不能用它判断同一版本号下的不同构建。
+  const buildId = typeof runtimeVersion === 'string' && runtimeVersion.startsWith(`${version}+`)
+    ? runtimeVersion.slice(version.length + 1) : ''
+  return { version, sha256, ...(/^[a-f0-9]{12}$/.test(buildId) ? { runtimeVersion: `${version}+${buildId}` } : {}) }
 }
 
 export function buildShaCommand(sha256sumPath: string, file: string): string {
@@ -263,12 +269,12 @@ function nodeExpression(source: string): string {
   return `eval(Buffer.from('${encoded}','base64').toString())`
 }
 
-function powershellCommand(lines: readonly string[]): string {
+export function powershellCommand(lines: readonly string[]): string {
   const encoded = Buffer.from(lines.join('\n'), 'utf16le').toString('base64')
   return `powershell.exe -NoProfile -NonInteractive -EncodedCommand ${encoded}`
 }
 
-function powershellLiteral(value: string): string {
+export function powershellLiteral(value: string): string {
   return `'${value.replace(/['‘’]/g, '$&$&')}'`
 }
 
@@ -323,14 +329,19 @@ export function buildWindowsFallbackProbeCommand(): string {
     '}',
     "if ($env:LOCALAPPDATA) { $paths += Join-Path $env:LOCALAPPDATA 'Programs\\nodejs\\node.exe' }",
     "if ($env:NVM_SYMLINK) { $paths += Join-Path $env:NVM_SYMLINK 'node.exe' }",
+    `$paths += Join-Path ([Environment]::GetFolderPath('UserProfile')) '${SSH_NODE_RUNTIME_DIR}/node.exe'`,
     'foreach ($path in ($paths | Select-Object -Unique)) {',
     '  if (!(Test-Path -LiteralPath $path -PathType Leaf)) { continue }',
     '  $version = & $path -v 2>$null',
     "  if ($LASTEXITCODE -ne 0 -or $version -notmatch '^v(\\d+)\\.' -or [int]$Matches[1] -lt 18) { continue }",
-    `  & $path -e ${powershellLiteral(nodeExpression(WINDOWS_PROBE))}`,
-    "  if ($LASTEXITCODE -eq 0) { Write-Output ('QN_NODE=' + $path); exit 0 }",
+    `  $probe = & $path -e ${powershellLiteral(nodeExpression(WINDOWS_PROBE))} 2>$null`,
+    "  if ($LASTEXITCODE -eq 0) { Write-Output $probe; Write-Output ('QN_NODE=' + $path); exit 0 }",
     '}',
-    'exit 1',
+    "Write-Output 'QN_OS=win32'",
+    "Write-Output ('QN_HOME=' + [Environment]::GetFolderPath('UserProfile').Replace('\\', '/'))",
+    '$arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }',
+    "Write-Output ('QN_ARCH=' + $arch)",
+    'exit 0',
   ])
 }
 
@@ -345,8 +356,8 @@ export function parseWindowsProbe(stdout: string): RemoteProbe {
   const home = fields.get('HOME') ?? ''
   const nodeVersion = fields.get('NODE_VER') ?? ''
   if (fields.get('OS') !== 'win32') throw new Error('无法识别远端系统')
-  if (!home) throw new Error('无法读取远端用户目录')
   const supported = nodeMajor(nodeVersion) >= 18
+  if (!home && supported) throw new Error('无法读取远端用户目录')
   return {
     os: 'Windows', home, arch: fields.get('ARCH') ?? '', sha256sumPath: '',
     nodePath: supported ? fields.get('NODE') || 'node' : '',

@@ -3,7 +3,7 @@
 > 本次验收在**本机 Windows 11 x64** 上执行（Node v24.18.0、git 2.45.2.windows.1、
 > `rg` 存在于 `%USERPROFILE%\.pi\agent\bin`、`claude.exe` 存在于
 > `%USERPROFILE%\.local\bin`、本机未安装 codex）。测试全部使用 `os.tmpdir()` 下的临时目录/仓库，
-> 结束后清理。范围与红线见 `docs/tasks/T24-windows-server.md`、`docs/agent-adapters.md`。
+> 结束后清理。红线见 `docs/agent-adapters.md`。
 
 ## 0. 自动验收结果
 
@@ -17,6 +17,12 @@
 
 复现步骤：在仓库根（`D:\code\qingcode-next`）依次执行上表命令；本机验收用例集中在
 `packages/server/src/workspace/**` 内标有 `it.skipIf(process.platform !== 'win32')` 的用例。
+
+## Rust 版覆盖安装
+
+1. 在同一个 Windows 用户下安装 Rust 0.1.23，添加项目和 SSH 连接，并记录安装路径。运行新版安装器，确认只提示可在应用内导入。安装结束后从开始菜单启动，检查快捷方式指向新版、已安装应用仅有一项，并且旧数据库仍在。
+2. 首次启动后选择导入，核对连接、主机指纹、项目和勾选导入的密码。确认默认 Rust 数据目录已清理，项目目录及另选的备份文件仍可读取。暂不导入时，确认可以稍后从侧栏打开导入。
+3. 在空白用户、定制安装目录和已经装有 Next Beta 的用户各复测一次。安装失败或凭据导入失败时，检查旧数据库仍可重试。
 
 ## 1. 路径
 
@@ -124,6 +130,7 @@ T24 范围不含 `direct/**`、`sshTarget.ts`、`remoteCommands.ts`、`daemon.ts
       `codex.attach {sinceSeq}` 重连回放正常。
 - [ ] Windows 远端（SSH）部署：探测退化为 cmd/PowerShell 分支、`node -e` base64url 脚本写文件、
       SFTP `/C:/...` 路径、WMI 拉起 daemon 与断线不丢会话。
+- [ ] Windows 目标机没有 Node 时，从连接设置或测试连接确认通过 SSH 安装。验证上传中取消后可重试，安装成功后已保存的目标自动重连并部署 Server，测试连接的草稿可继续保存。手动安装命令仍可复制。
 - [ ] 直连会话禁止调用 `server.shutdown` / `direct.reload` / `direct.status`（`forbidden`）。
 - [ ] 本机未安装 codex，需在 10.87 或 93 上验证 codex `app-server` 真实启动（`codex.open` → 初始化 → 流式消息）。
 
@@ -142,3 +149,11 @@ T24 范围不含 `direct/**`、`sshTarget.ts`、`remoteCommands.ts`、`daemon.ts
 6. `fs.watch` 在 Linux 仍逐目录；macOS 不支持 `recursive` 时自动退回逐目录。
 7. `git` 路径大小写归一通过 `readdir` 取磁盘真实名称；文件已从工作区删除时保留客户端写法，
    此时 `git show <ref>:<path>` 仍可能区分大小写。
+
+## 9. 桌面终端
+
+2026-11-28 在 Windows 10.87 上，以 Node 22.23.2 启动隔离 daemon，通过命名管道测试系统 ConPTY。三次 `term.open` 往返为 751、824、741 毫秒。PowerShell 中文输出、`Ctrl+C` 中断、92 × 29 缩放、备用屏进出、断开后接回原终端以及退出码 7 均通过。请求空闲关闭时，daemon 在终端存活期间返回 `server_busy`，终端结束后允许关闭。
+
+电脑版以现有 `term.snapshot` 接口上传当前屏幕和有限回滚历史，快照保存在目标 daemon 内存。缓冲截断时可用快照和连续增量接回，快照落后太多时会提示历史缺失。强制替换 daemon 会结束其终端。Windows 的 Electron 安装包交互和实际安装包升级仍需实机验证。
+
+同日在 10.87 用当前构建复测隔离 daemon。两个命名管道客户端从同一版本并发保存 UTF-16 LE 文件时，只有一个请求成功，另一个收到 `conflict`。重新读取时保留 BOM 和文本编码。系统 ConPTY 通过中文输入输出、92 × 29 缩放、客户端断开后接回、活动终端阻止 daemon 空闲关闭和退出码 7 检查。

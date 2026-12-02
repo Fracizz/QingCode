@@ -1,14 +1,18 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { Project } from '../../../shared/backendApi'
+import { LOCAL_TARGET, type Project, type SshTarget } from '../../../shared/backendApi'
 import { useCodex } from './codex'
-import { projectListOf, useProjects } from './projects'
+import { isCwdUntrusted, useProjectTrust } from './projectTrust'
+import { mixedProjectsOf, projectListOf, useProjects } from './projects'
 import { useTargets } from './targets'
 
 const { save } = vi.hoisted(() => ({ save: vi.fn() }))
-vi.mock('../lib/backend', () => ({ call: save }))
+vi.mock('../lib/backend', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../lib/backend')>(),
+  call: save,
+}))
 
 const project = (id: string, lastOpenedAt: number, targetId = 'local'): Project =>
-  ({ id, targetId, path: `/${id}`, name: id, lastOpenedAt })
+  ({ id, targetId, path: `/${id}`, name: id, lastOpenedAt, trusted: true })
 const projectIds = (targetId = 'local') => projectListOf(useProjects.getState(), targetId).projects.map(({ id }) => id)
 
 beforeEach(() => {
@@ -25,7 +29,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 it('切换项目时立即更新会话上下文，迟到的保存不会取消已打开的会话', async () => {
-  const project = { id: 'project', targetId: 'local', path: '/project', name: '项目', lastOpenedAt: 1 }
+  const project = { id: 'project', targetId: 'local', path: '/project', name: '项目', lastOpenedAt: 1, trusted: true }
   let finishSave!: (value: typeof project) => void
   save.mockReturnValueOnce(new Promise<typeof project>((resolve) => { finishSave = resolve }))
   const refresh = vi.spyOn(useCodex.getState(), 'refreshThreads').mockResolvedValue()
@@ -73,6 +77,35 @@ it('打开项目只更新时间，刷新后继续沿用原有顺序', async () =
     expect(projectIds()).toEqual(['recent', 'older'])
   } finally {
     refresh.mockRestore()
+  }
+})
+
+it.each([true, false])('项目保存后立即可见，后续列表刷新失败仍保留项目（trusted=%s）', async (trusted) => {
+  const targetId = 'added-host'
+  const other = project('other', 2, targetId)
+  const added = { ...project('added', 3, targetId), trusted }
+  const { add, load } = useProjects.getState()
+  const originalTrust = useProjectTrust.getState()
+  const refresh = vi.spyOn(useCodex.getState(), 'refreshThreads').mockResolvedValue()
+  let failLoad!: (reason: Error) => void
+  save.mockResolvedValueOnce([other, { ...added, hidden: true, trusted: false }])
+    .mockResolvedValueOnce(added)
+    .mockReturnValueOnce(new Promise<Project[]>((_, reject) => { failLoad = reject }))
+  try {
+    await load(targetId)
+    expect(await add(targetId, added.path, trusted)).toEqual(added)
+    expect(save).toHaveBeenCalledTimes(3)
+    expect(save).toHaveBeenNthCalledWith(2, 'projects.save', { targetId, path: added.path, trusted, hidden: false })
+    expect(projectListOf(useProjects.getState(), targetId).projects).toEqual([other, added])
+    expect(useProjects.getState().selectedId).toBe(added.id)
+    expect(isCwdUntrusted(targetId, added.path)).toBe(!trusted)
+
+    failLoad(new Error('读取失败'))
+    await vi.waitFor(() => expect(projectListOf(useProjects.getState(), targetId).error).toBe('读取失败'))
+    expect(projectListOf(useProjects.getState(), targetId).projects).toEqual([other, added])
+  } finally {
+    refresh.mockRestore()
+    useProjectTrust.setState(originalTrust, true)
   }
 })
 
@@ -134,7 +167,7 @@ it('迟到的旧列表响应不覆盖其他目标，各目标的项目顺序独�
   expect(projectIds('remote')).toEqual(['d', 'c'])
 })
 
-it('重载后按目标恢复多个展开项目及当前项目', async () => {
+it('项目默认展开，重载后按目标恢复折叠记录及当前项目', async () => {
   const local = project('a', 1)
   const localOther = project('c', 2)
   const remote = project('b', 1, 'remote')
@@ -147,11 +180,12 @@ it('重载后按目标恢复多个展开项目及当前项目', async () => {
     .mockResolvedValueOnce([local, localOther]).mockResolvedValueOnce([remote])
   try {
     await load('local')
+    expect(useProjects.getState().treeByTarget.get('local')).toBeUndefined()
     await select(local)
     await select(localOther)
-    expect(useProjects.getState().treeByTarget.get('local')?.expandedIds).toEqual(['a', 'c'])
+    expect(useProjects.getState().treeByTarget.get('local')?.collapsedIds).toEqual([])
     setExpanded(local, false)
-    setExpanded(local, true)
+    expect(useProjects.getState().treeByTarget.get('local')?.collapsedIds).toEqual(['a'])
     expect(useProjects.getState().selectedId).toBe(localOther.id)
     await load('remote')
     await select(remote)
@@ -163,14 +197,14 @@ it('重载后按目标恢复多个展开项目及当前项目', async () => {
     useProjects.setState({ targetId: 'local' })
     await load('local')
     expect(useProjects.getState().selectedId).toBe(localOther.id)
-    expect(useProjects.getState().treeByTarget.get('local')?.expandedIds).toEqual(['c', 'a'])
+    expect(useProjects.getState().treeByTarget.get('local')?.collapsedIds).toEqual(['a'])
     expect(setContext).toHaveBeenLastCalledWith('local', localOther.path, true)
 
     await load('remote')
     expect(useProjects.getState().selectedId).toBe(localOther.id)
     useProjects.getState().setActiveTarget('remote')
     expect(useProjects.getState().selectedId).toBe(remote.id)
-    expect(useProjects.getState().treeByTarget.get('remote')?.expandedIds).toEqual(['b'])
+    expect(useProjects.getState().treeByTarget.get('remote')?.collapsedIds).toEqual([])
     expect(setContext).toHaveBeenLastCalledWith('remote', remote.path, false)
     expect(save.mock.calls.filter(([method]) => method === 'projects.save')).toHaveLength(3)
   } finally {
@@ -187,16 +221,16 @@ it.each([true, false])('恢复旧版项目展开记录（collapsed=%s）', async
   useProjects.setState({ targetId: 'local' })
   await useProjects.getState().load('local')
   expect(useProjects.getState().selectedId).toBe(local.id)
-  expect(useProjects.getState().treeByTarget.get('local')?.expandedIds).toEqual(collapsed ? [] : ['a'])
+  expect(useProjects.getState().treeByTarget.get('local')?.collapsedIds).toEqual(collapsed ? ['a'] : [])
 })
 
-it('当前项目已删除时保留其他展开项目', async () => {
-  const saved = { projectId: 'gone', expandedIds: ['gone', 'a'] }
+it('当前项目已删除时保留其他项目的折叠记录', async () => {
+  const saved = { projectId: 'gone', collapsedIds: ['gone', 'a'] }
   localStorage.setItem('qn.projects.tree.local', JSON.stringify(saved))
   save.mockResolvedValueOnce([project('a', 1)])
   await useProjects.getState().load('local')
   expect(useProjects.getState().selectedId).toBeNull()
-  expect(useProjects.getState().treeByTarget.get('local')).toEqual({ projectId: null, expandedIds: ['a'] })
+  expect(useProjects.getState().treeByTarget.get('local')).toEqual({ projectId: null, collapsedIds: ['a'] })
 })
 
 it('已删除的项目不会从上次展开状态恢复', async () => {
@@ -207,13 +241,78 @@ it('已删除的项目不会从上次展开状态恢复', async () => {
   expect(localStorage.getItem('qn.projects.tree.local')).toBeNull()
 })
 
-it('每个项目独立保存显示全部或仅显示最近会话的偏好', async () => {
-  const { setShowAllThreads } = useProjects.getState()
-  setShowAllThreads('a', true)
-  setShowAllThreads('b', true)
-  setShowAllThreads('b', false)
+it('收起全部会话只影响指定目标，未加载的目标也会改写本机记录', async () => {
+  const saved = JSON.stringify({ projectId: 'a', expandedIds: ['a', 'b'] })
+  localStorage.setItem('qn.projects.tree.local', saved)
+  localStorage.setItem('qn.projects.tree.remote', saved)
+  save.mockResolvedValueOnce([project('a', 1), project('b', 2)])
+    .mockResolvedValueOnce([project('a', 1), project('b', 2), project('c', 3)])
+  await useProjects.getState().collapseAll('local')
+  const folded = { projectId: 'a', collapsedIds: ['a', 'b'] }
+  expect(useProjects.getState().treeByTarget.get('local')).toEqual(folded)
+  expect(JSON.parse(localStorage.getItem('qn.projects.tree.local')!)).toEqual(folded)
+  expect(localStorage.getItem('qn.projects.tree.remote')).toBe(saved)
 
-  vi.resetModules()
-  const { useProjects: reloaded } = await import('./projects')
-  expect(reloaded.getState().fullThreadLists).toEqual(['a'])
+  await useProjects.getState().load('local')
+  expect(useProjects.getState().treeByTarget.get('local')).toEqual(folded)
+})
+
+it('隐藏保留项目信任，删除后即使列表刷新失败也清理项目和置顶记录', async () => {
+  save.mockResolvedValueOnce([project('a', 2), project('b', 1)])
+  const { load, setHidden, togglePin, remove } = useProjects.getState()
+  await load('local')
+  togglePin('a')
+  save.mockResolvedValueOnce({ ...project('a', 2), hidden: true })
+  await setHidden(projectListOf(useProjects.getState(), 'local').projects[0]!, true)
+  expect(save).toHaveBeenLastCalledWith('projects.save', { id: 'a', targetId: 'local', name: 'a', path: '/a', hidden: true })
+  expect(projectListOf(useProjects.getState(), 'local').projects.map(({ id, hidden }) => [id, hidden === true]))
+    .toEqual([['a', true], ['b', false]])
+  expect(projectListOf(useProjects.getState(), 'local').projects[0]?.trusted).toBe(true)
+
+  save.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('列表刷新失败'))
+  await remove('a')
+  expect(save).toHaveBeenCalledWith('projects.remove', { id: 'a' })
+  expect(projectIds()).toEqual(['b'])
+  expect(useProjects.getState().pinned).toEqual([])
+})
+
+it('按最近打开重排普通项目，置顶项目仍排在前面', async () => {
+  save.mockResolvedValueOnce([project('a', 3), project('b', 2), project('c', 1)])
+  const { load, move, togglePin, sortByRecent } = useProjects.getState()
+  await load('local')
+  move('a', 'c', 'after')
+  togglePin('c')
+  expect(projectIds()).toEqual(['c', 'b', 'a'])
+  sortByRecent('local')
+  expect(projectIds()).toEqual(['c', 'a', 'b'])
+  expect(localStorage.getItem('qn.projects.order.local')).toBe('["a","b","c"]')
+})
+
+it('混排按筛选主机重置最近顺序，保留置顶、其他主机和新项目的位置', async () => {
+  const previous = useTargets.getState().targets
+  const remote: SshTarget = { id: 'remote', kind: 'ssh', name: 'Remote', host: 'host', port: 22, username: 'user', auth: { kind: 'agent' } }
+  useTargets.setState({ targets: [LOCAL_TARGET, remote] })
+  const local = [project('a', 2), project('b', 3), project('c', 1)]
+  const other = [project('remote-a', 4, remote.id), project('remote-b', 1, remote.id)]
+  const { load, moveMixed, sortMixedByRecent, togglePin } = useProjects.getState()
+  const mixedIds = () => mixedProjectsOf(useProjects.getState(), [LOCAL_TARGET.id, remote.id]).map(({ id }) => id)
+  try {
+    save.mockResolvedValueOnce(local).mockResolvedValueOnce(other)
+    await load(LOCAL_TARGET.id)
+    await load(remote.id)
+    togglePin('c')
+    moveMixed('remote-a', 'a', 'after')
+    moveMixed('c', 'remote-b', 'after')
+    expect(mixedIds()).toEqual(['c', 'a', 'remote-a', 'b', 'remote-b'])
+    sortMixedByRecent(LOCAL_TARGET.id)
+    expect(mixedIds()).toEqual(['c', 'b', 'remote-a', 'a', 'remote-b'])
+    expect(projectIds()).toEqual(['c', 'a', 'b'])
+
+    save.mockResolvedValueOnce([project('new', 10), ...local])
+    await load(LOCAL_TARGET.id)
+    expect(mixedIds()).toEqual(['c', 'b', 'remote-a', 'a', 'remote-b', 'new'])
+    expect(JSON.parse(localStorage.getItem('qn.projects.mixedOrder')!)).toEqual(mixedIds())
+  } finally {
+    useTargets.setState({ targets: previous })
+  }
 })

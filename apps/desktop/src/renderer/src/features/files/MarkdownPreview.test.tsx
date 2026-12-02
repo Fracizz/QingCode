@@ -32,11 +32,13 @@ it('Markdown 目录在当前预览里跳到中文和重复标题，外链仍使�
       '## 安装 **步骤**',
       '## 安装 步骤',
     ].join('\n\n')
-    await act(() => root.render(<MarkdownPreview content={markdown} targetId="local" cwd="/project" onViewSource={vi.fn()} />))
+    await act(() => root.render(<MarkdownPreview content={markdown} targetId="local" cwd="/project"
+      onAddReference={vi.fn()} onViewSource={vi.fn()} />))
     const headings = [...host.querySelectorAll('h2')]
     expect(headings.map((heading) => heading.id)).toEqual(['安装-步骤', '安装-步骤-1'])
     const destination = headings[1]!
-    destination.scrollIntoView = vi.fn()
+    const scrollToHeading = vi.fn()
+    destination.scrollIntoView = scrollToHeading
     const [anchor, external] = [...host.querySelectorAll('a')]
     expect(anchor?.target).toBe('')
     expect(external?.target).toBe('_blank')
@@ -44,6 +46,13 @@ it('Markdown 目录在当前预览里跳到中文和重复标题，外链仍使�
     expect(destination.scrollIntoView).toHaveBeenCalledWith({ block: 'start' })
     expect(document.activeElement).toBe(destination)
     expect(other.scrollIntoView).not.toHaveBeenCalled()
+    scrollToHeading.mockClear()
+    await act(() => anchor!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })))
+    const menuItem = (label: string) => [...host.querySelectorAll('button')].find((button) => button.textContent === label)!
+    menuItem('跳转到标题').click()
+    expect(destination.scrollIntoView).toHaveBeenCalledWith({ block: 'start' })
+    menuItem('复制链接文字').click()
+    expect(copyText).toHaveBeenLastCalledWith('跳转')
   } finally {
     await act(() => root.unmount())
     host.remove()
@@ -57,25 +66,33 @@ it('右键操作使用预览内的选区、链接和当前文档', async () => {
   document.body.append(host)
   const root = createRoot(host)
   const onViewSource = vi.fn()
-  const markdown = '说明 [**示例**](./example.md)'
+  const onAddReference = vi.fn(() => true)
+  const markdown = '标题\n\n说明 [**示例**](./example.md)'
   const button = (label: string) => [...host.querySelectorAll('button')].find((item) => item.textContent === label)
   const rightClick = (element: Element) => act(() => {
     element.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
   })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   try {
-    await act(() => root.render(<MarkdownPreview content={markdown} targetId="local" cwd="/project" onViewSource={onViewSource} />))
+    await act(() => root.render(<MarkdownPreview content={markdown} targetId="local" cwd="/project"
+      referencePath="README.md" onAddReference={onAddReference} onViewSource={onViewSource} />))
     const linkText = host.querySelector('strong')!
     window.getSelection()!.selectAllChildren(linkText)
     await rightClick(linkText)
     window.getSelection()!.removeAllRanges()
+    button('添加到对话')!.click()
+    expect(onAddReference).toHaveBeenCalledExactlyOnceWith('README.md#L3')
     button('复制选中文字')!.click()
     expect(copyText).toHaveBeenLastCalledWith('示例')
     button('复制链接地址')!.click()
     expect(copyText).toHaveBeenLastCalledWith('./example.md')
+    button('复制路径')!.click()
+    expect(copyText).toHaveBeenLastCalledWith('/project/example.md')
     await rightClick(host.querySelector('p')!)
+    expect(button('添加到对话')!.disabled).toBe(true)
     expect(button('复制选中文字')!.disabled).toBe(true)
     expect(button('复制链接地址')).toBeUndefined()
+    expect(button('复制路径')).toBeUndefined()
     button('复制 Markdown 源码')!.click()
     expect(copyText).toHaveBeenLastCalledWith(markdown)
     button('查看源码')!.click()

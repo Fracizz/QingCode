@@ -1,0 +1,251 @@
+/* ===== 应用设置：参考旧版手机设置页，分组圆角卡片 + 行首线性图标，右侧当前值 / 开关 ===== */
+.qn-settings {
+  align-self: center;
+  width: min(100%, 560px);
+}
+
+.qn-settings > .qn-note {
+  margin-top: 12px;
+}
+
+.qn-settings-section + .qn-settings-section {
+  margin-top: 4px;
+}
+
+/* 分组标题：13px 常规字重的次要文字，左边距对齐卡片内图标。 */
+.qn-settings-group-title {
+  margin: 18px 16px 8px;
+  color: var(--color-qn-muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.qn-settings-section:first-of-type .qn-settings-group-title {
+  margin-top: 4px;
+}
+
+.qn-settings-group {
+  position: relative;
+  display: grid;
+  overflow: hidden;
+  isolation: isolate;
+  border-radius: var(--qn-radius);
+  background: var(--color-qn-card);
+}
+
+.qn-settings-footnote {
+  margin: 8px 16px 0;
+  color: var(--color-qn-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.qn-setting-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 58px;
+  margin: 0;
+  padding: 10px 14px 10px 16px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--color-qn-text);
+  font: inherit;
+  text-align: left;
+}
+
+.qn-setting-link {
+  transition: background-color var(--qn-motion-medium) ease;
+}
+
+.qn-setting-link:active:not(:disabled) {
+  background: var(--qn-press);
+  transition-duration: var(--qn-motion-short);
+}
+
+.qn-setting-link:disabled { cursor: default; }
+.qn-setting-link:disabled > * { opacity: 0.55; }
+
+:where(:root:not([data-qn-pointer-focus])) .qn-setting-link:focus-visible {
+  outline: 2px solid var(--color-qn-accent);
+  outline-offset: -2px;
+}
+
+.qn-setting-icon {
+  flex-shrink: 0;
+  color: var(--color-qn-text);
+}
+
+.qn-setting-text {
+  display: block;
+  flex: 1;
+  min-width: 0;
+}
+
+.qn-setting-title {
+  display: block;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.qn-setting-hint {
+  display: block;
+  margin-top: 2px;
+  color: var(--color-qn-muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.qn-setting-reset {
+  min-height: 44px;
+  padding-inline: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--color-qn-accent);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.qn-setting-value {
+  flex-shrink: 0;
+  max-width: 45%;
+  overflow: hidden;
+  color: var(--color-qn-muted);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qn-setting-chevron {
+  flex-shrink: 0;
+  margin-left: -8px;
+  color: var(--color-qn-muted);
+}
+
+/* 开关：轨道全圆端点；关闭态用描边保证 3:1 外框对比度。 */
+.qn-switch {
+  position: relative;
+  flex-shrink: 0;
+  width: 46px;
+  height: 28px;
+  border-radius: 999px;
+  background: var(--color-qn-field);
+  box-shadow: inset 0 0 0 1.5px var(--color-qn-outline);
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.qn-switch::after {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--color-qn-muted);
+  content: "";
+  transition: transform 160ms var(--qn-ease-emphasized), background-color 140ms ease;
+}
+
+[aria-checked="true"] > .qn-switch {
+  background: var(--color-qn-accent);
+  box-shadow: none;
+}
+
+[aria-checked="true"] > .qn-switch::after {
+  background: var(--color-qn-primary-text);
+  transform: translateX(18px);
+}
+
+/* 字号步进：一块浅底里放 − 值 +，按钮保持 44px 宽的触控区。 */
+.qn-stepper {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  padding: 2px;
+  border-radius: var(--qn-radius);
+  background: var(--color-qn-control);
+}
+
+.qn-stepper button {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-qn-text);
+}
+
+.qn-stepper button:active:not(:disabled) { background: var(--qn-press); }
+.qn-stepper button:disabled { opacity: 0.4; cursor: default; }
+
+.qn-stepper output {
+  min-width: 44px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+/* 选项面板：标题下一行说明，选项整行可点，当前项强调色 + 对勾。 */
+.qn-select-hint {
+  margin: -6px 0 8px;
+  color: var(--color-qn-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.qn-select-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--qn-radius);
+  background: transparent;
+  color: var(--color-qn-text);
+  font: inherit;
+  font-size: 15px;
+  text-align: left;
+  transition: background-color var(--qn-motion-medium) ease, color var(--qn-motion-medium) ease;
+}
+
+.qn-select-option > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.qn-select-option svg {
+  flex-shrink: 0;
+  visibility: hidden;
+}
+
+.qn-select-option:active { background: var(--qn-press); transition-duration: var(--qn-motion-short); }
+
+.qn-select-option[aria-checked="true"] {
+  color: var(--color-qn-accent);
+  font-weight: 600;
+}
+
+.qn-select-option[aria-checked="true"] svg { visibility: visible; }
+
+.qn-dialog.qn-app-update[data-placement="bottom"] > .qn-dialog-panel {
+  display: flex;
+  flex-direction: column;
+  max-height: min(640px, calc(var(--qn-viewport-height, 100dvh) - max(var(--qn-top), 16px) - 12px));
+  overflow: clip;
+}
+
+.qn-app-update-body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-bottom: 12px;
+}

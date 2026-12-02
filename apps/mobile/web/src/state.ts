@@ -1,10 +1,10 @@
 // 手机端状态纯逻辑：未知 JSON 的归一化、事件折叠、注释拼接。无 DOM / 网络依赖。
-import { approvalResponse, threadActivityFromStatus, type ApprovalDecision, type ApprovalView, type ThreadActivity, type UserInput } from '@qn/codex-client'
+import { ELICITATION_METHOD, approvalResponse, describeCodexHistoryError, isTargetState, threadActivityFromStatus, type ApprovalDecision, type ApprovalView, type TargetListState, type ThreadActivity, type UserInput, getLocale, t, translateMessage } from '@qn/codex-client'
 import { isValidHost, normalizeFingerprint, parsePort } from './link'
 import type { AgentKind, Connection, Project, SshAuth, Target, TargetState, TargetStateEvent } from './types'
 
 type JsonRecord = Record<string, unknown>
-const isRecord = (value: unknown): value is JsonRecord =>
+export const isRecord = (value: unknown): value is JsonRecord =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
 const text = (value: unknown, fallback = ''): string =>
@@ -13,9 +13,7 @@ const text = (value: unknown, fallback = ''): string =>
 const number = (value: unknown, fallback: number): number =>
   typeof value === 'number' && Number.isFinite(value) ? value : fallback
 
-const TARGET_STATES: readonly TargetState[] = ['idle', 'connecting', 'deploying', 'ready', 'error']
-
-export const HOST_KEY_HINT = '请在电脑上确认主机指纹'
+export const HOST_KEY_HINT = t('请在电脑上确认主机指纹')
 
 export type ThreadSummary = {
   id: string
@@ -23,14 +21,18 @@ export type ThreadSummary = {
   preview: string
   cwd: string
   updatedAt: number
+  /** 创建时间（毫秒）；列表按它固定排序，不随会话活动跳动。旧缓存没有此字段时退回 updatedAt。 */
+  createdAt?: number
   activity?: ThreadActivity
   /** 会话所属 Agent；打开会话时必须用它对应的会话通道。 */
   agent: AgentKind
+  /** 分支来源会话 ID：Codex 由 thread/list 的 forkedFromId 给出。 */
+  forkedFrom?: string
 }
 
 export type Annotation = { id: string; quote: string; comment: string }
 export type ChatDraft = { text: string; annotations: Annotation[] }
-export type SavedChat = { targetId: string; projectId: string; agent: AgentKind; threadId: string }
+export type SavedChat = { targetId: string; projectId: string | null; agent: AgentKind; threadId: string }
 export type RepairReason = 'fingerprint' | 'unauthorized'
 export type MobileApprovalDecision = ApprovalDecision | 'cancel'
 
@@ -66,7 +68,7 @@ export function parseSavedChats(raw: string | null): Record<string, SavedChat> {
   for (const [key, entry] of Object.entries(parseStoredRecord(raw))) {
     if (!isRecord(entry)) continue
     const { targetId, projectId, threadId, agent } = entry
-    if (typeof targetId !== 'string' || !targetId || typeof projectId !== 'string' || !projectId
+    if (typeof targetId !== 'string' || !targetId || (projectId !== null && (typeof projectId !== 'string' || !projectId))
       || typeof threadId !== 'string' || !threadId || (agent !== 'codex' && agent !== 'claude' && agent !== 'pi')) continue
     chats[key] = { targetId, projectId, threadId, agent }
   }
@@ -98,6 +100,9 @@ export function availableApprovalDecisions(approval: ApprovalView, agent: AgentK
     case 'item/permissions/requestApproval':
       decisions = withSession
       break
+    case ELICITATION_METHOD:
+      decisions = approval.decisions?.includes('accept') ? ['accept', 'decline', 'cancel'] : ['decline', 'cancel']
+      break
     default:
       return []
   }
@@ -107,24 +112,29 @@ export function availableApprovalDecisions(approval: ApprovalView, agent: AgentK
 
 export function mobileApprovalReply(approval: ApprovalView, decision: MobileApprovalDecision): unknown {
   if (decision !== 'cancel') return approvalResponse(approval, decision)
+  if (approval.method === ELICITATION_METHOD) return { action: 'cancel', content: null, _meta: null }
   const legacy = approval.method === 'execCommandApproval' || approval.method === 'applyPatchApproval'
   return { decision: legacy ? 'abort' : 'cancel' }
 }
 
 export function buildMobileTurnInput(agent: AgentKind, text: string, attachments: readonly UserInput[]): UserInput[] {
+  const skills: UserInput[] = []
   const extras: UserInput[] = []
   const fileLines: string[] = []
   for (const item of attachments) {
-    if (agent === 'codex' && item.type === 'mention' && !/^[a-z][a-z0-9+.-]*:\/\//i.test(item.path)) {
+    // 技能放在正文之前，与电脑版顺序一致；Claude / pi 的桥据此把它们拼成 /name 前缀。
+    if (item.type === 'skill') skills.push(item)
+    else if (agent === 'codex' && item.type === 'mention' && !/^[a-z][a-z0-9+.-]*:\/\//i.test(item.path)) {
       fileLines.push(`- ${item.name || item.path}: ${item.path}`)
     } else {
       extras.push(item)
     }
   }
   const body = fileLines.length
+    // i18n-ignore: 发给模型的提示词
     ? [text, ['附件文件（请按需读取）：', ...fileLines].join('\n')].filter(Boolean).join('\n\n')
     : text
-  return body ? [{ type: 'text', text: body, text_elements: [] }, ...extras] : extras
+  return [...skills, ...(body ? [{ type: 'text', text: body, text_elements: [] } satisfies UserInput] : []), ...extras]
 }
 
 export function toTimestamp(value: unknown): number {
@@ -139,26 +149,28 @@ function parseAuth(value: unknown): SshAuth {
   return { kind: 'agent' }
 }
 
-export function parseTargets(value: unknown): Target[] {
+export function parseTargets(value: unknown): Array<Target & TargetListState> {
   const data = Array.isArray(value)
     ? value
     : isRecord(value) && Array.isArray(value.data)
       ? value.data
       : []
-  const targets: Target[] = []
+  const targets: Array<Target & TargetListState> = []
   for (const entry of data) {
     if (!isRecord(entry)) continue
     const id = text(entry.id)
     if (!id) continue
     const name = text(entry.name) || id
+    const status = isTargetState(entry.connectionState) ? { connectionState: entry.connectionState } : {}
     if (entry.kind === 'local' || id === 'local') {
-      targets.push({ id: 'local', kind: 'local', name })
+      // 本机目标名是电脑端常量；其他目标名由用户填写，原样显示。
+      targets.push({ id: 'local', kind: 'local', name: translateMessage(name), ...status })
       continue
     }
     if (entry.kind === 'direct') {
       const host = text(entry.host)
       const port = number(entry.port, 0)
-      if (host && Number.isInteger(port) && port > 0 && port <= 65535) targets.push({ id, kind: 'direct', name, host, port })
+      if (host && Number.isInteger(port) && port > 0 && port <= 65535) targets.push({ id, kind: 'direct', name, host, port, ...status })
       continue
     }
     if (entry.kind !== 'ssh') continue
@@ -170,6 +182,7 @@ export function parseTargets(value: unknown): Target[] {
       port: number(entry.port, 22),
       username: text(entry.username),
       auth: parseAuth(entry.auth),
+      ...status,
       ...(typeof entry.hasSavedSecret === 'boolean' ? { hasSavedSecret: entry.hasSavedSecret } : {}),
     })
   }
@@ -195,6 +208,7 @@ export function parseProjects(value: unknown): Project[] {
       name: text(entry.name) || path.split(/[\\/]/).filter(Boolean).pop() || path,
       path,
       lastOpenedAt: toTimestamp(entry.lastOpenedAt),
+      ...(entry.trusted === false ? { trusted: false } : {}),
     })
   }
   return projects
@@ -214,10 +228,10 @@ export function applyTargetState(
 ): Record<string, TargetStateEvent> {
   if (!isRecord(payload)) return states
   const id = text(payload.id)
-  const state = text(payload.state)
-  if (!id || !TARGET_STATES.includes(state as TargetState)) return states
+  const state = payload.state
+  if (!id || !isTargetState(state)) return states
   const detail = text(payload.detail)
-  const event: TargetStateEvent = { id, state: state as TargetState, ...(detail ? { detail } : {}) }
+  const event: TargetStateEvent = { id, state, ...(detail ? { detail } : {}) }
   return { ...states, [id]: event }
 }
 
@@ -266,16 +280,24 @@ export function serializeConnections(connections: readonly Connection[]): string
 }
 
 export function makeId(): string {
-  const cryptoObject = globalThis.crypto as { randomUUID?: () => string } | undefined
+  const cryptoObject = globalThis.crypto
   if (typeof cryptoObject?.randomUUID === 'function') return cryptoObject.randomUUID()
+  // Android WebView 和非安全源仍可用 getRandomValues 生成 Claude SDK 接受的 UUID。
+  if (typeof cryptoObject?.getRandomValues === 'function') {
+    const bytes = cryptoObject.getRandomValues(new Uint8Array(16))
+    bytes[6] = (bytes[6]! & 0x0f) | 0x40
+    bytes[8] = (bytes[8]! & 0x3f) | 0x80
+    const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+  }
   return `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
 }
 
 export function friendlyError(err: unknown, fallback: string): string {
-  if (typeof err === 'string' && err.trim()) return err.trim()
+  if (typeof err === 'string' && err.trim()) return describeCodexHistoryError(err.trim())
   if (isRecord(err)) {
     const message = text(err.message) || text(err.error)
-    if (message) return message
+    if (message) return describeCodexHistoryError(message)
   }
   return fallback
 }
@@ -284,7 +306,7 @@ export function friendlyError(err: unknown, fallback: string): string {
 export function agentOpenErrorText(label: string, err: unknown, fallback: string): string {
   const message = friendlyError(err, fallback)
   if (/agent 只能是/.test(message)) {
-    return `目标机上的 QingCode 服务是旧版本，还不支持 ${label}。等该目标的会话都结束后，在电脑上重新连接即可更新。`
+    return t('目标机上的 QingCode 服务是旧版本，还不支持 {label}。等该目标的对话都结束后，在电脑上重新连接即可更新。', { label })
   }
   return message
 }
@@ -300,7 +322,7 @@ export function isHostKeyError(err: unknown): boolean {
   return /hostkey|host_key|known_hosts|knownhosts|主机指纹|主机密钥|指纹变化|请在电脑上确认/i.test(source)
 }
 
-export function hostKeyMessage(err: unknown, fallback = '连接失败'): string {
+export function hostKeyMessage(err: unknown, fallback = t('连接失败')): string {
   return isHostKeyError(err) ? HOST_KEY_HINT : friendlyError(err, fallback)
 }
 
@@ -330,18 +352,29 @@ export function toThreadSummaries(value: unknown, agent: AgentKind = 'codex'): T
     if (!id) continue
     const preview = cleanThreadText(text(entry.preview))
     const activity = threadActivityFromStatus(entry.status)
+    const forkedFrom = text(entry.forkedFromId)
     summaries.push({
       id,
-      title: cleanThreadText(text(entry.name)) || preview.split('\n')[0]?.trim() || '未命名会话',
+      title: cleanThreadText(text(entry.name)) || preview.split('\n')[0]?.trim() || t('未命名对话'),
       preview: preview.length > 160 ? `${preview.slice(0, 160)}…` : preview,
       cwd: text(entry.cwd),
-      updatedAt: toTimestamp(entry.updatedAt ?? entry.recencyAt ?? entry.createdAt),
+      // 排序优先用 recencyAt（Codex 专供排序的时间）：恢复会话也会刷新 updatedAt，点开一下就被顶到最上面。
+      updatedAt: toTimestamp(entry.recencyAt ?? entry.updatedAt ?? entry.createdAt),
+      ...(toTimestamp(entry.createdAt) ? { createdAt: toTimestamp(entry.createdAt) } : {}),
       agent,
       ...(activity ? { activity } : {}),
+      ...(forkedFrom ? { forkedFrom } : {}),
     })
   }
-  return summaries.sort((a, b) => b.updatedAt - a.updatedAt)
+  return summaries.sort(byCreatedAt)
 }
+
+/** 会话创建时间；缺失时退回 updatedAt，保证旧缓存也能排序。 */
+export const threadCreatedAt = (thread: Pick<ThreadSummary, 'createdAt' | 'updatedAt'>) => thread.createdAt ?? thread.updatedAt
+
+/** 按创建时间从新到旧排列。 */
+export const byCreatedAt = (a: Pick<ThreadSummary, 'createdAt' | 'updatedAt'>, b: Pick<ThreadSummary, 'createdAt' | 'updatedAt'>) =>
+  threadCreatedAt(b) - threadCreatedAt(a)
 
 /** 目录浏览：Windows 与 POSIX 路径都要能回到上一级。 */
 export function parentPath(path: string): string | null {
@@ -367,7 +400,7 @@ export function formatTime(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return '—'
   const date = new Date(ms)
   if (Number.isNaN(date.getTime())) return '—'
-  return date.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+  return date.toLocaleString(getLocale() === 'en' ? 'en-US' : 'zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
 }
 
 /** §12 的引用格式：多行逐行加 "> "，评论可空，注释块与正文之间空一行。 */
@@ -393,10 +426,10 @@ export function formatQuotedMessage(annotations: readonly Annotation[], input: s
 export type TurnErrorView = { title: string; detail: string }
 
 const statusTitle = (status: number): string =>
-  status === 429 ? '已达用量上限或请求过多'
-    : status === 401 || status === 403 ? '模型服务认证失败或无权限'
-      : status >= 500 ? '模型服务暂时不可用'
-        : '模型服务拒绝了请求'
+  status === 429 ? t('已达用量上限或请求过多')
+    : status === 401 || status === 403 ? t('模型服务认证失败或无权限')
+      : status >= 500 ? t('模型服务暂时不可用')
+        : t('模型服务拒绝了请求')
 
 /**
  * 上游失败串常见形如 `429: {"message":"…"}`，原样显示是一大段 JSON。
@@ -406,9 +439,12 @@ export function formatTurnError(raw: string): TurnErrorView {
   const source = raw.trim()
   // Claude Code 的格式：`API Error: Request rejected (429) · 说明`
   const claude = /^API Error:[^(]*\(([45]\d\d)\)\s*(?:·\s*)?([\s\S]*)$/.exec(source)
-  if (claude) return { title: `${statusTitle(Number(claude[1]))}（${claude[1]}）`, detail: claude[2]!.trim() }
+  if (claude) {
+    const title = t('{title}（{status}）', { title: statusTitle(Number(claude[1])), status: claude[1]! })
+    return { title, detail: claude[2]!.trim() }
+  }
   const match = /^([45]\d\d)(?:\s*[:：]\s*|\s+)([\s\S]+)$/.exec(source)
-  if (!match) return { title: '本轮失败', detail: source }
+  if (!match) return { title: t('本轮失败'), detail: source }
   const status = Number(match[1])
   let detail = match[2]!.trim()
   try {
@@ -421,5 +457,5 @@ export function formatTurnError(raw: string): TurnErrorView {
   } catch {
     // 非 JSON 正文直接展示
   }
-  return { title: `${statusTitle(status)}（${status}）`, detail }
+  return { title: t('{title}（{status}）', { title: statusTitle(status), status }), detail }
 }

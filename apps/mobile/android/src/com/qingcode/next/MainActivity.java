@@ -3,19 +3,27 @@ package com.qingcode.next;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Insets;
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
+import android.view.RoundedCorner;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.window.OnBackInvokedDispatcher;
 import android.webkit.PermissionRequest;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -33,6 +41,7 @@ import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 public final class MainActivity extends Activity implements NativeBridge.Callback {
@@ -49,16 +58,24 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
   private NativeBridge bridge;
   private volatile boolean destroyed;
   private boolean resumed;
+  private long pausedAt = -1L;
   private boolean desktopConnectionActive;
   private boolean connectionServiceStarted;
   private boolean backPending;
+  private final AtomicLong pendingDelivery = new AtomicLong();
+  private ConnectivityManager connectivity;
+  private ConnectivityManager.NetworkCallback networkCallback;
+  private Network defaultNetwork;
   /** 状态栏高度（CSS px）：页面画到状态栏下面，由前端自己留出这段空白。 */
   private float safeTopCss;
+  /** 输入框避开底部圆角还需抬高的距离（CSS px）；读不到圆角时为负，页面用默认间距。 */
+  private float cornerGapCss = -1;
   private final AtomicReference<String> pendingPairing = new AtomicReference<>();
 
   @Override protected void onCreate(Bundle saved) {
     super.onCreate(saved);
     configureWindow();
+    applyKeepScreenOn();
 
     FrameLayout root = new FrameLayout(this);
     root.setBackgroundColor(BACKGROUND);
@@ -78,22 +95,71 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
       getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::onBackPressed);
     }
     webView.loadUrl(START_URL);
+    watchDefaultNetwork();
+  }
+
+  private void watchDefaultNetwork() {
+    connectivity = getSystemService(ConnectivityManager.class);
+    if (connectivity == null) return;
+    defaultNetwork = connectivity.getActiveNetwork();
+    networkCallback = new ConnectivityManager.NetworkCallback() {
+      @Override public void onAvailable(Network network) {
+        if (destroyed || network.equals(defaultNetwork)) return;
+        defaultNetwork = network;
+        if (!resumed && connectionServiceStarted && bridge != null) bridge.restartEvents();
+        // 默认路由变化后旧 socket 可能还没报错，立即让页面检查连接。
+        if (webView != null) webView.evaluateJavascript(
+          "if (typeof window.__qnNetworkAvailable === 'function') window.__qnNetworkAvailable()", null);
+      }
+
+      @Override public void onLost(Network network) {
+        if (destroyed || !network.equals(defaultNetwork)) return;
+        defaultNetwork = null;
+        if (!resumed && connectionServiceStarted && bridge != null) bridge.restartEvents();
+        if (webView != null) webView.evaluateJavascript(
+          "if (typeof window.__qnNetworkLost === 'function') window.__qnNetworkLost()", null);
+      }
+    };
+    connectivity.registerDefaultNetworkCallback(networkCallback, new Handler(Looper.getMainLooper()));
   }
 
   @Override protected void onResume() {
     super.onResume();
     resumed = true;
+    DesktopConnectionService.setBackground(false);
+    if (bridge != null) bridge.setEventsEnabled(true);
     updateConnectionService();
     if (webView != null) {
+      long awayMs = pausedAt < 0 ? 0 : SystemClock.elapsedRealtime() - pausedAt;
+      pausedAt = -1L;
       webView.onResume();
-      webView.evaluateJavascript("if (typeof window.__qnResume === 'function') window.__qnResume()", null);
+      syncSystemTheme(getResources().getConfiguration());
+      webView.evaluateJavascript("if (typeof window.__qnResume === 'function') window.__qnResume(" + awayMs + ")", null);
     }
   }
 
   @Override protected void onPause() {
     resumed = false;
-    if (webView != null && !connectionServiceStarted) webView.onPause();
+    DesktopConnectionService.setBackground(connectionServiceStarted);
+    pausedAt = SystemClock.elapsedRealtime();
+    // 后台连接开启时 WebView 不暂停，页面可能仍是 visible；显式通知页面把排队消息交给电脑代发。
+    if (webView != null) webView.evaluateJavascript("if (typeof window.__qnPause === 'function') window.__qnPause()", null);
+    if (!connectionServiceStarted) {
+      if (bridge != null) bridge.setEventsEnabled(false);
+      if (webView != null) webView.onPause();
+    }
     super.onPause();
+  }
+
+  @Override public void onConfigurationChanged(Configuration config) {
+    super.onConfigurationChanged(config);
+    syncSystemTheme(config);
+  }
+
+  private void syncSystemTheme(Configuration config) {
+    if (webView == null) return;
+    boolean light = (config.uiMode & Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_YES;
+    webView.evaluateJavascript("if (typeof window.__qnSystemTheme === 'function') window.__qnSystemTheme(" + light + ")", null);
   }
 
   @Override protected void onNewIntent(Intent intent) {
@@ -139,10 +205,62 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
     runOnUiThread(this::updateConnectionService);
   }
 
+  @Override public boolean keepScreenOn() {
+    return getSharedPreferences("app_preferences", MODE_PRIVATE).getBoolean("keep_screen_on", false);
+  }
+
+  @Override public void setKeepScreenOn(boolean enabled) {
+    getSharedPreferences("app_preferences", MODE_PRIVATE).edit().putBoolean("keep_screen_on", enabled).apply();
+    runOnUiThread(this::applyKeepScreenOn);
+  }
+
+  private void applyKeepScreenOn() {
+    if (destroyed) return;
+    // 窗口标志只在 Activity 可见时生效，退到后台后由系统恢复熄屏行为。
+    if (keepScreenOn()) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+  }
+
+  @Override public void setLightSystemBars(boolean light) {
+    runOnUiThread(() -> {
+      if (destroyed) return;
+      Window window = getWindow();
+      if (Build.VERSION.SDK_INT >= 30) {
+        WindowInsetsController controller = window.getInsetsController();
+        if (controller == null) return;
+        int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+        controller.setSystemBarsAppearance(light ? mask : 0, mask);
+        // 沉浸式窗口由 WebView 绘制顶部，侧边和底部的原生留白跟随系统栏图标。
+        if (webView != null && webView.getParent() instanceof View) {
+          ((View) webView.getParent()).setBackgroundColor(light ? Color.WHITE : BACKGROUND);
+        }
+      } else {
+        int flags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        window.getDecorView().setSystemUiVisibility(light ? flags : 0);
+        window.setStatusBarColor(light ? Color.WHITE : BACKGROUND);
+        window.setNavigationBarColor(light ? Color.WHITE : BACKGROUND);
+      }
+    });
+  }
+
   @Override public void setDesktopConnectionActive(boolean active) {
     runOnUiThread(() -> {
       desktopConnectionActive = active;
       updateConnectionService();
+    });
+  }
+
+  @Override public void refreshLanguage() {
+    runOnUiThread(() -> {
+      if (destroyed) return;
+      DesktopConnectionService.renameChannel(this);
+      ProjectDownloadService.renameChannel(this);
+      if (!connectionServiceStarted) return;
+      try {
+        startForegroundService(new Intent(this, DesktopConnectionService.class));
+      } catch (IllegalStateException | SecurityException ignored) {
+        // 系统限制启动时保留旧文字，下次启动服务时更新。
+      }
     });
   }
 
@@ -153,7 +271,11 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
       if (connectionServiceStarted) {
         stopService(intent);
         connectionServiceStarted = false;
-        if (!resumed && webView != null) webView.onPause();
+        DesktopConnectionService.setBackground(false);
+        if (!resumed) {
+          if (bridge != null) bridge.setEventsEnabled(false);
+          if (webView != null) webView.onPause();
+        }
       }
     } else if (resumed && !connectionServiceStarted) {
       try {
@@ -167,6 +289,7 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
 
   @Override protected void onDestroy() {
     destroyed = true;
+    if (networkCallback != null) connectivity.unregisterNetworkCallback(networkCallback);
     if (connectionServiceStarted) stopService(new Intent(this, DesktopConnectionService.class));
     if (bridge != null) bridge.close();
     if (webView != null) {
@@ -183,16 +306,32 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
     String script = "(function(){try{return typeof window.__qnNativeCallback==='function'"
       + " ? (window.__qnNativeCallback(" + Json.quote(json) + "), true) : false}"
       + "catch(e){return false}})()";
+    long cost = script.length();
+    // 记下尚未在页面执行完的长度。后台时页面可能被降频，桥接层据此断开积压的事件流，避免内存被撑爆。
+    pendingDelivery.addAndGet(cost);
     runOnUiThread(new Runnable() {
       @Override public void run() {
-        if (destroyed || webView == null) return;
+        if (destroyed || webView == null) {
+          releaseDelivery(cost);
+          return;
+        }
         try {
-          webView.evaluateJavascript(script, null);
+          webView.evaluateJavascript(script, value -> releaseDelivery(cost));
         } catch (RuntimeException ignored) {
           // 页面卸载过程中 JS 执行失败无需向原生层回传。
+          releaseDelivery(cost);
         }
       }
     });
+  }
+
+  private void releaseDelivery(long cost) {
+    // 页面重载时计数已清零，旧页面迟到的回调不能把它减成负数。
+    pendingDelivery.updateAndGet(value -> Math.max(0, value - cost));
+  }
+
+  @Override public long pendingDeliveryChars() {
+    return pendingDelivery.get();
   }
 
   @Override public void onBackPressed() {
@@ -254,7 +393,7 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
       window.setStatusBarColor(BACKGROUND);
       window.setNavigationBarColor(BACKGROUND);
     }
-    // 深色页面需要浅色系统栏图标，这里不设置任何 LIGHT_* 标志。
+    // 冷启动先按默认深色显示，由 WebView 根据已保存主题同步系统栏。
     View decor = window.getDecorView();
     decor.setSystemUiVisibility(0);
   }
@@ -268,22 +407,38 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
       // 顶部不由原生让位：WebView 延伸到状态栏下方（沉浸式），高度交给页面的 --qn-safe-top。
       view.setPadding(safe.left, 0, safe.right, safe.bottom);
       Insets top = windowInsets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-      safeTopCss = top.top / getResources().getDisplayMetrics().density;
-      pushSafeTop();
+      float density = getResources().getDisplayMetrics().density;
+      safeTopCss = top.top / density;
+      cornerGapCss = cornerGap(windowInsets, safe, density);
+      pushSafeArea();
       return WindowInsets.CONSUMED;
     });
   }
 
-  private void pushSafeTop() {
+  /** Android 12 起才能读到屏幕圆角；分屏等窗口不贴屏幕角时同样读不到。 */
+  private static float cornerGap(WindowInsets windowInsets, Insets safe, float density) {
+    if (Build.VERSION.SDK_INT < 31) return -1;
+    RoundedCorner left = windowInsets.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT);
+    RoundedCorner right = windowInsets.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT);
+    if (left == null && right == null) return -1;
+    int radius = Math.max(left == null ? 0 : left.getRadius(), right == null ? 0 : right.getRadius());
+    return ScreenCorner.extraBottomGap(radius / density, safe.bottom / density, Math.min(safe.left, safe.right) / density);
+  }
+
+  private void pushSafeArea() {
     if (destroyed || webView == null) return;
-    String value = String.format(Locale.ROOT, "%.2fpx", safeTopCss);
-    webView.evaluateJavascript("document.documentElement.style.setProperty('--qn-safe-top'," + Json.quote(value) + ")", null);
+    String top = String.format(Locale.ROOT, "%.2fpx", safeTopCss);
+    String corner = cornerGapCss < 0 ? "" : String.format(Locale.ROOT, "%.2fpx", cornerGapCss);
+    // 空字符串会移除变量，样式回落到默认间距。
+    webView.evaluateJavascript("document.documentElement.style.setProperty('--qn-safe-top'," + Json.quote(top) + ");"
+      + "document.documentElement.style.setProperty('--qn-corner-gap'," + Json.quote(corner) + ")", null);
   }
 
   private void configureWebView(WebView view) {
     WebSettings settings = view.getSettings();
     settings.setJavaScriptEnabled(true);
     settings.setDomStorageEnabled(true);
+    settings.setSupportZoom(false);
     settings.setAllowFileAccess(false);
     settings.setAllowContentAccess(false);
     settings.setAllowFileAccessFromFileURLs(false);
@@ -303,6 +458,17 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
       }
     });
     view.setWebViewClient(new WebViewClient() {
+      @Override public boolean onRenderProcessGone(WebView current, RenderProcessGoneDetail detail) {
+        if (current != webView) return true;
+        if (current.getParent() instanceof ViewGroup) ((ViewGroup) current.getParent()).removeView(current);
+        current.destroy();
+        webView = null;
+        if (bridge != null) bridge.close();
+        bridge = null;
+        if (!destroyed && !isFinishing()) recreate();
+        return true;
+      }
+
       @Override public boolean shouldOverrideUrlLoading(WebView current, String url) {
         return overrideUrl(url);
       }
@@ -312,13 +478,18 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
         return overrideUrl(request.getUrl().toString());
       }
 
-      // 每次页面加载后重新下发状态栏高度，原生侧的 insets 回调可能早于页面就绪。
+      // 页面重新加载后旧页面的回调不会再执行，积压计数从零开始。
+      @Override public void onPageStarted(WebView current, String url, android.graphics.Bitmap favicon) {
+        if (current == webView) pendingDelivery.set(0);
+      }
+
+      // 每次页面加载后重新下发安全区尺寸，原生侧的 insets 回调可能早于页面就绪。
       @Override public void onPageCommitVisible(WebView current, String url) {
-        pushSafeTop();
+        pushSafeArea();
       }
 
       @Override public void onPageFinished(WebView current, String url) {
-        pushSafeTop();
+        pushSafeArea();
       }
 
       @Override public WebResourceResponse shouldInterceptRequest(WebView current, String url) {

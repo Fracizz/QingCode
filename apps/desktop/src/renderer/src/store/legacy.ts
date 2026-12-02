@@ -1,3 +1,4 @@
+import { t } from '@qn/codex-client'
 import { create } from 'zustand'
 import type { LegacyDetectResult, LegacyImportResult } from '../../../shared/backendApi'
 import { call } from '../lib/backend'
@@ -9,6 +10,7 @@ const DISMISS_KEY = 'qn-legacy-banner-dismissed'
 
 type LegacyState = {
   detect: LegacyDetectResult | null
+  defaultDetect: LegacyDetectResult | null
   dismissed: boolean
   dialogOpen: boolean
   path: string
@@ -36,6 +38,7 @@ const readDismissed = (): boolean => {
 
 export const useLegacy = create<LegacyState>((set, get) => ({
   detect: null,
+  defaultDetect: null,
   dismissed: readDismissed(),
   dialogOpen: false,
   path: '',
@@ -49,6 +52,7 @@ export const useLegacy = create<LegacyState>((set, get) => ({
       const detect = await call('legacy.detect', path ? { path } : {})
       set((state) => ({
         detect,
+        defaultDetect: path ? state.defaultDetect : detect,
         path: path ?? (state.path || detect.path),
         error: null,
       }))
@@ -58,7 +62,7 @@ export const useLegacy = create<LegacyState>((set, get) => ({
         set({ detect: null, error: null })
         return
       }
-      set({ error: friendlyError(err, '检测旧版数据失败') })
+      set({ error: friendlyError(err, t('检测旧版数据失败')) })
     }
   },
 
@@ -78,7 +82,7 @@ export const useLegacy = create<LegacyState>((set, get) => ({
     set({ dismissed: true })
   },
 
-  setPath: (path) => set({ path }),
+  setPath: (path) => set({ path, detect: null }),
   setIncludeSecrets: (includeSecrets) => set({ includeSecrets }),
 
   pickFile: async () => {
@@ -89,11 +93,12 @@ export const useLegacy = create<LegacyState>((set, get) => ({
       set({ path: picked, result: null })
       await get().detectNow(picked)
     } catch (err) {
-      set({ error: friendlyError(err, '选择文件失败') })
+      set({ error: friendlyError(err, t('选择文件失败')) })
     }
   },
 
   runImport: async () => {
+    if (get().busy) return
     set({ busy: true, error: null, result: null })
     try {
       const { path, includeSecrets } = get()
@@ -102,10 +107,13 @@ export const useLegacy = create<LegacyState>((set, get) => ({
         includeSecrets,
       })
       set({ result, busy: false })
+      if (result.sourceCleanup === 'removed' || result.sourceCleanup === 'failed') {
+        void get().detectNow()
+      }
       await useTargets.getState().load()
       await useProjects.getState().reloadAll()
     } catch (err) {
-      set({ busy: false, error: friendlyError(err, '导入旧版数据失败') })
+      set({ busy: false, error: friendlyError(err, t('导入旧版数据失败')) })
     }
   },
 }))

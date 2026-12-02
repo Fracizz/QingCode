@@ -1,0 +1,169 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { expect, it, vi } from 'vitest'
+import { CodexRpc } from '@qn/codex-client'
+import { sessionKey } from '../lib/agents'
+import { BackendCodexTransport } from '../lib/codexTransport'
+import { threadKey } from '../lib/threads'
+import { pendingSendKey, useCodex } from '../store/codex'
+import { useTargets } from '../store/targets'
+import { useThreadPrefs } from '../store/threadPrefs'
+import { TooltipProvider } from './primitives'
+import { ThreadRow } from './shell/ThreadRow'
+import { SideChat } from './SideChat'
+
+it.each([
+  { running: true, queued: true, description: '当前回复会停止，未发送的内容会被丢弃。' },
+  { running: true, queued: false, description: '当前回复会停止。' },
+  { running: false, queued: false, description: '结束后将清除这次临时对话。' },
+])('结束临时侧聊先确认（运行 $running，排队 $queued）', async ({ running, queued, description }) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const initial = useCodex.getState()
+  const chat = { targetId: 'local', agent: 'codex', threadId: 'side' } as const
+  const key = sessionKey(chat.targetId, chat.agent)
+  const transport = new BackendCodexTransport(chat.targetId, chat.agent)
+  const rpc = new CodexRpc(transport)
+  const endSideChat = vi.fn(async () => {})
+  useCodex.setState({
+    currentTargetId: chat.targetId, currentAgent: chat.agent, currentThreadId: 'parent', currentCwd: '/work',
+    sessions: { [key]: {
+      key, targetId: chat.targetId, agent: chat.agent, rpc, transport,
+      state: { threads: { side: { id: 'side', status: running ? 'running' : 'idle', activeTurnId: running ? 'turn' : null,
+        items: [], pendingApprovals: [], error: running ? '503: {"message":"provider unavailable"}' : undefined } } },
+      threadsAwaitingResume: new Set(), opened: true,
+      openedConfig: { directory: undefined, accessModes: true, mcpStatus: true }, opening: false,
+      openError: null, openFailure: null, agentVersion: null, lastSeq: null,
+    } },
+    pendingSends: queued ? { [pendingSendKey(chat)]: [{ id: 1, text: '排队消息', overrides: {}, input: [] }] } : {},
+    endSideChat,
+  })
+  useCodex.getState().openSideChat()
+  const state = useCodex.getState()
+  const [sideKey, side] = Object.entries(state.sideChats)[0]!
+  useCodex.setState({ sideChats: { [sideKey]: { ...side, threadId: chat.threadId } } })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const dialogButton = (label: string) => Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'))
+    .find((button) => button.textContent === label)!
+  try {
+    await act(() => root.render(<TooltipProvider><SideChat /></TooltipProvider>))
+    expect(host.querySelector('[aria-label="原始错误"]')?.textContent).toBe(running ? '503: {"message":"provider unavailable"}' : undefined)
+    expect(host.querySelector('button[aria-label="MCP 服务状态"]')).toBeNull()
+    const composer = host.querySelector('.qn-vt-composer')!
+    expect(composer.querySelector('button[aria-label^="访问模式"]')).not.toBeNull()
+    expect(composer.querySelector('button[aria-label="添加附件"]')).not.toBeNull()
+    expect(composer.firstElementChild?.lastElementChild?.getAttribute('aria-hidden')).toBe('true')
+    expect(composer.firstElementChild?.lastElementChild?.textContent).toBe('')
+    const end = host.querySelector<HTMLButtonElement>('button[aria-label="结束侧边对话"]')!
+    expect(end.disabled).toBe(false)
+    await act(() => end.click())
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(description)
+    expect(endSideChat).not.toHaveBeenCalled()
+    await act(() => dialogButton('取消').click())
+    expect(endSideChat).not.toHaveBeenCalled()
+    await act(() => end.click())
+    await act(() => dialogButton('结束对话').click())
+    expect(endSideChat).toHaveBeenCalledExactlyOnceWith(true)
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useCodex.setState(initial, true)
+    rpc.dispose()
+    transport.dispose()
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程，支持从用户消息继续', async (agent) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const initial = useCodex.getState()
+  const initialTargets = useTargets.getState()
+  const chat = { targetId: 'local', agent, threadId: 'branch' } as const
+  const initialPrefs = useThreadPrefs.getState().byTarget
+  const key = sessionKey(chat.targetId, chat.agent)
+  const transport = new BackendCodexTransport(chat.targetId, chat.agent)
+  const rpc = new CodexRpc(transport)
+  const send = vi.fn(async () => true)
+  useCodex.setState({
+    currentTargetId: chat.targetId, currentAgent: chat.agent, currentThreadId: 'parent', currentCwd: '/work',
+    sessions: { [key]: {
+      key, targetId: chat.targetId, agent: chat.agent, rpc, transport,
+      state: { threads: { branch: {
+        id: 'branch', status: 'idle', activity: 'completed', activeTurnId: null, pendingApprovals: [],
+        turns: [{ id: 'turn', itemIds: ['command', 'reply'], outcome: 'completed', startedAtMs: null, durationMs: null }],
+        items: [
+          { kind: 'command', id: 'command', command: 'node --version', output: 'v22', status: 'completed' },
+          { kind: 'agent', id: 'reply', text: '已检查版本。', streaming: false },
+        ],
+        promptSuggestion: { turnId: 'turn', text: '继续检查配置' },
+      } } },
+      threadsAwaitingResume: new Set(), opened: true,
+      openedConfig: { directory: undefined, accessModes: true, mcpStatus: true }, opening: false,
+      openError: null, openFailure: null, agentVersion: null, lastSeq: null,
+    } },
+    pendingSends: { [pendingSendKey(chat)]: [{ id: 1, text: '排队消息', overrides: {}, input: [] }] },
+    send,
+  })
+  useTargets.setState({ states: { [chat.targetId]: { id: chat.targetId, state: 'ready' } } })
+  useCodex.getState().openSideChat()
+  useThreadPrefs.getState().setUnread(chat.targetId, threadKey(agent, chat.threadId), true)
+  const [sideKey, side] = Object.entries(useCodex.getState().sideChats)[0]!
+  useCodex.setState({ sideChats: { [sideKey]: { ...side, threadId: chat.threadId, forked: true } } })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    await act(() => root.render(<TooltipProvider>
+      <ThreadRow thread={{ id: chat.threadId, agent, title: '分支会话', preview: '', cwd: '/work', updatedAt: 0 }}
+        targetId={chat.targetId} current={false} onActivate={() => {}} />
+      <SideChat />
+    </TooltipProvider>))
+    expect(host.querySelector('[role="img"][aria-label="有新结果"]')).not.toBeNull()
+    expect(host.querySelector('button[aria-label="MCP 服务状态"]')).toBeNull()
+    expect(host.querySelector('summary')?.textContent).toBe('工作过程')
+    expect(host.textContent).not.toContain('node --version')
+    expect(host.textContent).not.toContain('继续检查配置')
+    await act(() => useCodex.setState({ pendingSends: {} }))
+    expect(host.textContent).toContain('继续检查配置')
+    const session = useCodex.getState().sessions[key]!
+    const branchView = session.state.threads.branch!
+    await act(() => useCodex.setState({ sessions: { [key]: { ...session, state: { threads: { branch: {
+      ...branchView, status: 'error', activity: 'interrupted', items: [
+        { kind: 'user', id: 'request', text: '检查配置' },
+        { kind: 'user', id: 'resume', text: '继续' },
+      ], turns: [
+        { id: 'turn', itemIds: ['request'], outcome: 'interrupted', startedAtMs: null, durationMs: 100 },
+        { id: 'resumed', itemIds: ['resume'], outcome: 'interrupted', startedAtMs: null, durationMs: null },
+      ],
+    } } } } } }))
+    const resume = host.querySelector<HTMLButtonElement>('[data-chat-item="request"] button[aria-label="继续"]')!
+    expect(resume.disabled).toBe(false)
+    expect(host.querySelector('[data-chat-item="resume"]')).toBeNull()
+    await act(() => resume.click())
+    expect(send).toHaveBeenCalledExactlyOnceWith('继续', { ...chat, sideKey })
+    await act(() => useCodex.setState({ sessions: { [key]: session } }))
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="关闭分支对话"]')!.click())
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.textContent).toContain('分支历史将保留')
+    const confirm = [...dialog.querySelectorAll('button')].find((button) => button.textContent === '关闭分支对话')!
+    await act(() => confirm.click())
+    expect(useCodex.getState().sideChats[sideKey]).toBeUndefined()
+    expect(useCodex.getState().sessions[key]?.state.threads.branch).toBeDefined()
+    expect(host.querySelector('button[aria-label="关闭分支对话"]')).toBeNull()
+    expect(host.querySelector('[role="img"][aria-label="有新结果"]')).toBeNull()
+    const branch = [...host.querySelectorAll('button')].find((button) => button.textContent === '分支会话')!
+    await act(() => branch.focus())
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('空闲')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useCodex.setState(initial, true)
+    useTargets.setState(initialTargets, true)
+    useThreadPrefs.setState({ byTarget: initialPrefs })
+    rpc.dispose()
+    transport.dispose()
+    vi.unstubAllGlobals()
+  }
+})

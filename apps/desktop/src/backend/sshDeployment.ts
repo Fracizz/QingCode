@@ -1,0 +1,261 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { createReadStream, readFileSync } from 'node:fs'
+import { readFile, stat } from 'node:fs/promises'
+import { join } from 'node:path'
+import type { Client } from 'ssh2'
+import { sshNodeInstallHint } from '../shared/sshNodeInstall'
+import {
+  buildConnectCommand,
+  buildEnsureCommand,
+  buildMkdirCommand,
+  buildProbeCommand,
+  buildServerCommand,
+  buildShaCommand,
+  buildUploadCommand,
+  buildRuntimeInstallCommand,
+  buildRuntimeSelfTestCommand,
+  buildWindowsConnectCommand,
+  buildWindowsEnsureCommand,
+  buildWindowsFallbackProbeCommand,
+  buildWindowsMkdirCommand,
+  buildWindowsProbeCommand,
+  buildWindowsServerCommand,
+  buildWindowsShaCommand,
+  buildWindowsUploadCommand,
+  formatSize,
+  isPosixProbe,
+  parentPosixPath,
+  parseEnsureResult,
+  parseManifest,
+  parseProbe,
+  parseRemoteSha,
+  parseRuntimeManifest,
+  parseWindowsProbe,
+  runtimeInstallPath,
+  runtimeTargetKey,
+  serverInstallPath,
+  type EnsureResult,
+  type RemoteProbe,
+  type RuntimeManifest,
+  type ServerManifest,
+  windowsSftpPath,
+} from './remoteCommands'
+import { execChecked, execCommand, sftpUpload } from './sshTransport'
+
+export const ENSURE_TIMEOUT_MS = 30_000
+
+interface ServerBundle {
+  path: string
+  bytes: Buffer
+  sha256: string
+  version: string
+}
+
+export function readServerManifest(resourcesPath: string): ServerManifest {
+  return parseManifest(JSON.parse(readFileSync(join(resourcesPath, 'server', 'qn-server.json'), 'utf8')) as unknown)
+}
+
+export async function readServerBundle(resourcesPath: string): Promise<ServerBundle> {
+  const manifest = readServerManifest(resourcesPath)
+  const path = join(resourcesPath, 'server', 'qn-server.cjs')
+  const bytes = await readFile(path)
+  const sha256 = createHash('sha256').update(bytes).digest('hex')
+  // 本地文件与清单不符时不上传，避免远端执行不可信二进制。
+  if (sha256 !== manifest.sha256) throw new Error('本地 server 包校验失败，已取消部署')
+  return { path, bytes, sha256, version: manifest.version }
+}
+
+const NODE_REQUIRED = '远端未找到可运行的 Node.js 18 或更高版本。'
+
+interface RuntimeCandidate {
+  version: string
+  file: string
+  sha256: string
+}
+
+/** 清单不存在时返回 null，让调用方退回「需要 Node ≥ 18」的原有提示。 */
+async function readRuntimeManifest(directory: string): Promise<RuntimeManifest | null> {
+  let raw: string
+  try {
+    raw = await readFile(join(directory, 'manifest.json'), 'utf8')
+  } catch (cause) {
+    if ((cause as { code?: string }).code === 'ENOENT') return null
+    throw cause
+  }
+  return parseRuntimeManifest(JSON.parse(raw) as unknown)
+}
+
+async function findRuntimeCandidate(
+  resourcesPath: string,
+  os: string,
+  arch: string
+): Promise<RuntimeCandidate | null> {
+  const key = runtimeTargetKey(os, arch)
+  if (!key) return null
+  // 开发时运行时随 server 构建，安装包将它放在独立的资源目录。
+  for (const directory of [join(resourcesPath, 'node-runtime'), join(resourcesPath, 'server', 'node-runtime')]) {
+    const manifest = await readRuntimeManifest(directory)
+    const entry = manifest?.targets[key]
+    if (!manifest || !entry) continue
+    const file = join(directory, entry.file)
+    const info = await stat(file).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return undefined
+      throw error
+    })
+    if (info?.isFile()) return { version: manifest.version, file, sha256: entry.sha256 }
+  }
+  return null
+}
+
+/** 推送内置 Node 到内容寻址目录并自检能否执行；返回供后续命令使用的 node 路径与版本。 */
+async function installRuntimeNode(
+  client: Client,
+  onState: (detail: string) => void,
+  probe: RemoteProbe,
+  candidate: RuntimeCandidate,
+): Promise<{ nodePath: string; nodeVersion: string }> {
+  const localPath = candidate.file
+  const sha256 = candidate.sha256
+  const nodePath = runtimeInstallPath(probe.home, sha256)
+  const dir = parentPosixPath(nodePath)
+  // 只在 POSIX 分支推送，直接复用同一套 mkdir / sha / 安装命令构造器。
+  await execChecked(client, buildMkdirCommand(dir))
+  const shaCommand = buildShaCommand(probe.sha256sumPath, nodePath)
+  let remoteSha = parseRemoteSha((await execChecked(client, shaCommand)).stdout)
+  if (remoteSha !== sha256) {
+    const hash = createHash('sha256')
+    let size = 0
+    for await (const chunk of createReadStream(localPath)) {
+      hash.update(chunk)
+      size += chunk.length
+    }
+    if (hash.digest('hex') !== sha256) throw new Error('内置 Node 校验失败，已取消部署')
+    onState(`上传 Node 运行时（${formatSize(size)}）`)
+    const tmp = `${dir}/.node.tmp-${randomUUID()}`
+    await sftpUpload(client, localPath, tmp, '上传 Node 运行时失败')
+    await execChecked(client, buildRuntimeInstallCommand(tmp, nodePath))
+    remoteSha = parseRemoteSha((await execChecked(client, shaCommand)).stdout)
+    if (remoteSha !== sha256) throw new Error('内置 Node 校验失败，已取消部署')
+  }
+
+  const selfTest = await execCommand(client, buildRuntimeSelfTestCommand(nodePath))
+  if (!selfTest.stdout.includes('QN_NODE_OK')) {
+    throw sshNodeInstallHint(probe.os, '远端无法执行内置 Node（目录可能挂载为 noexec）')
+  }
+  return { nodePath, nodeVersion: candidate.version }
+}
+
+export interface Deployed {
+  connectCommand: string
+  ensureCommand: string
+  ensure: EnsureResult
+  /** 远端 POSIX 时为 true：daemon 监听 unix socket，可走 streamlocal 转发 */
+  posix: boolean
+  serverCommand(args: readonly string[]): string
+}
+
+/** 两类远端只有命令与 SFTP 路径写法不同，部署流程共用。 */
+interface RemoteCommandSet {
+  mkdir(dir: string): string
+  sha(file: string): string
+  install(tmp: string, dest: string): string
+  ensure(script: string, forceReplace?: boolean): string
+  connect(script: string): string
+  server(script: string, args: readonly string[]): string
+  sftpPath(path: string): string
+}
+
+function commandsFor(probe: RemoteProbe): RemoteCommandSet {
+  if (probe.os === 'Windows') {
+    const { nodePath } = probe
+    return {
+      mkdir: (dir) => buildWindowsMkdirCommand(dir, nodePath),
+      sha: (file) => buildWindowsShaCommand(file, nodePath),
+      install: (tmp, dest) => buildWindowsUploadCommand(tmp, dest, nodePath),
+      ensure: (script, forceReplace) => buildWindowsEnsureCommand(script, nodePath, forceReplace),
+      connect: (script) => buildWindowsConnectCommand(script, nodePath),
+      server: (script, args) => buildWindowsServerCommand(script, args, nodePath),
+      sftpPath: windowsSftpPath,
+    }
+  }
+  return {
+    mkdir: buildMkdirCommand,
+    sha: (file) => buildShaCommand(probe.sha256sumPath, file),
+    install: buildUploadCommand,
+    ensure: (script, forceReplace) => buildEnsureCommand(probe.nodePath, script, forceReplace),
+    connect: (script) => buildConnectCommand(probe.nodePath, script),
+    server: (script, args) => buildServerCommand(probe.nodePath, script, args),
+    sftpPath: (path) => path,
+  }
+}
+
+export async function probeRemote(client: Client, signal?: AbortSignal): Promise<RemoteProbe> {
+  // 不用 execChecked：Windows 的 cmd / PowerShell 跑 POSIX 探测会以非零码退出。
+  const posix = await execCommand(client, buildProbeCommand(), undefined, signal)
+  if (isPosixProbe(posix.stdout)) return parseProbe(posix.stdout)
+  const windows = await execCommand(client, buildWindowsProbeCommand(), undefined, signal)
+  if (windows.code === 0) {
+    try {
+      const probe = parseWindowsProbe(windows.stdout)
+      if (probe.nodePath) return probe
+    } catch {
+      // PATH 里的程序可能只返回了提示，仍需用 PowerShell 确认远端系统。
+    }
+  }
+  const fallback = await execCommand(client, buildWindowsFallbackProbeCommand(), undefined, signal)
+  if (fallback.code === 0) return parseWindowsProbe(fallback.stdout)
+  throw new Error('无法识别远端系统')
+}
+
+export async function probeRemoteRuntime(client: Client, resourcesPath: string): Promise<{
+  probe: RemoteProbe
+  bundled: RuntimeCandidate | null
+}> {
+  const probe = await probeRemote(client)
+  if (probe.nodePath) return { probe, bundled: null }
+  const bundled = await findRuntimeCandidate(resourcesPath, probe.os, probe.arch)
+  if (!bundled) throw sshNodeInstallHint(probe.os, NODE_REQUIRED)
+  return { probe, bundled }
+}
+
+type DeployState = (detail: string) => void
+
+export async function deployServer(
+  client: Client, onState: DeployState, bundle: ServerBundle, resourcesPath: string, forceReplace = false,
+): Promise<Deployed> {
+  onState('检测远端环境')
+  const { probe, bundled } = await probeRemoteRuntime(client, resourcesPath)
+  // 内置运行时必须在 commandsFor 之前确定：ensure/connect/server 都要用新 node。
+  if (bundled) {
+    const runtime = await installRuntimeNode(client, onState, probe, bundled)
+    probe.nodePath = runtime.nodePath
+    probe.nodeVersion = runtime.nodeVersion
+  }
+  const commands = commandsFor(probe)
+
+  const script = serverInstallPath(probe.home, bundle.version, bundle.sha256)
+  const dir = parentPosixPath(script)
+  await execChecked(client, commands.mkdir(dir))
+  const shaCommand = commands.sha(script)
+
+  let remoteSha = parseRemoteSha((await execChecked(client, shaCommand)).stdout)
+  if (remoteSha !== bundle.sha256) {
+    onState(`上传 server（${formatSize(bundle.bytes.byteLength)}）`)
+    const tmp = `${dir}/.qn-server.cjs.tmp-${process.pid}-${Date.now()}`
+    await sftpUpload(client, bundle.path, commands.sftpPath(tmp))
+    await execChecked(client, commands.install(tmp, script))
+    remoteSha = parseRemoteSha((await execChecked(client, shaCommand)).stdout)
+    if (remoteSha !== bundle.sha256) throw new Error('远端 server 校验失败，已拒绝启动')
+  }
+
+  onState(forceReplace ? '正在强制更新 Server' : '启动 daemon')
+  const ensureCommand = commands.ensure(script)
+  const ensured = await execChecked(client, forceReplace ? commands.ensure(script, true) : ensureCommand, ENSURE_TIMEOUT_MS)
+  return {
+    connectCommand: commands.connect(script),
+    ensureCommand,
+    ensure: parseEnsureResult(ensured.stdout),
+    posix: probe.os !== 'Windows',
+    serverCommand: (args) => commands.server(script, args),
+  }
+}

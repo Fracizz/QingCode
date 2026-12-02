@@ -5,30 +5,51 @@
 import {
   agentMessageItem,
   asRecord,
-  commandExecutionItem,
   deltaNotification,
   dynamicToolCallItem,
-  fileChangeItem,
   finite,
   isRecord,
   itemCompleted,
   itemStarted,
-  mcpToolCallItem,
   notification,
-  rateLimitSnapshot,
   reasoningItem,
   scalarText,
-  summarizeInput,
-  tokenUsage,
-  userMessageItem,
   userMessageContentItem,
   buildTurn,
   type Json,
   type MapContext,
   type V2Item,
   type V2Notification,
-} from './v2'
+} from '../agentV2'
+import { rateLimitSnapshot } from './rateLimits'
+import { tokenBreakdown, tokenUsage } from './tokenUsage'
+import { toolResultText, toolUseItem } from './toolItems'
 import { imageBlockToEcho } from './userInput'
+import { peerMessage, unwrapPasted } from './injected'
+import { applyPlanResult, emptyPlan, trackPlanCall, type PlanStep, type PlanTracker } from './plan'
+import {
+  applySidechainMessage,
+  emptySidechains,
+  isSubagentItem,
+  settleActivity,
+  trackCard,
+  type SubagentCard,
+  type Sidechains,
+} from './sidechain'
+import { sdkTaskNotification, userTaskNotification, type TaskNotification } from './taskNotification'
+import { redact } from '../log'
+
+interface PendingTaskNotification {
+  item: V2Item
+  turnId: string
+  runId: string
+  system: boolean
+}
+
+interface TaskNotificationState {
+  pending: Map<string, PendingTaskNotification[]>
+  deliveryIds: Map<string, string>
+}
 
 export interface MapState {
   nextItem: number
@@ -40,11 +61,22 @@ export interface MapState {
   toolItems: Record<string, V2Item>
   items: Record<string, V2Item>
   order: string[]
+  taskNotifications: TaskNotificationState
   /**
    * 文本/思考块已发出的通知阶段。流式 content_block_* 与完整 assistant 消息会描述同一个块，
    * 且二者先后不定（SDK 常先给完整消息再给 content_block_stop），据此保证 started/completed 各一次。
    */
   blockPhase?: Record<string, 'started' | 'done'>
+  /** 模型上下文窗口（来自 result.modelUsage[].contextWindow），跨轮保留，供上下文占用环换算百分比。 */
+  contextWindow?: number | null
+  /** 本轮最近一次主代理 API 调用的 token 计数，即当前上下文占用。 */
+  contextUsage?: Json | null
+  /** 任务清单，跨轮保留。 */
+  plan: PlanTracker
+  /** 本轮内清单变化后的完整内容；没变化时缺省。 */
+  turnPlan?: PlanStep[]
+  /** 子代理卡片与内部调用归属，跨轮保留。 */
+  sidechains: Sidechains
 }
 
 export interface MapResult {
@@ -55,13 +87,13 @@ export interface MapResult {
 export interface MapOptions {
   /** 历史回放需要把用户文本转 userMessage；实时流由 bridge 在 turn/start 时自行生成。 */
   includeUserText?: boolean
+  taskDeliveryIds?: ReadonlyMap<string, string>
+  interrupted?: boolean
 }
 
-const FILE_EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit'])
-const BASH_TOOLS = new Set(['Bash', 'PowerShell'])
-
-export function emptyMapState(): MapState {
+export function emptyMapState(taskNotifications?: TaskNotificationState, contextWindow: number | null = null): MapState {
   return {
+    contextWindow,
     nextItem: 0,
     messageId: null,
     blockIds: {},
@@ -70,6 +102,18 @@ export function emptyMapState(): MapState {
     toolItems: {},
     items: {},
     order: [],
+    taskNotifications: taskNotifications ?? { pending: new Map(), deliveryIds: new Map() },
+    plan: emptyPlan(),
+    sidechains: emptySidechains(),
+  }
+}
+
+/** 新一轮的状态：条目清空，跨轮数据沿用。 */
+export function nextTurnState(previous: MapState): MapState {
+  return {
+    ...emptyMapState(previous.taskNotifications, previous.contextWindow ?? null),
+    plan: previous.plan,
+    sidechains: previous.sidechains,
   }
 }
 
@@ -83,95 +127,14 @@ function cloneState(state: MapState): MapState {
     toolItems: { ...state.toolItems },
     items: { ...state.items },
     order: [...state.order],
+    taskNotifications: state.taskNotifications,
     ...(state.blockPhase ? { blockPhase: { ...state.blockPhase } } : {}),
+    contextWindow: state.contextWindow ?? null,
+    contextUsage: state.contextUsage ?? null,
+    plan: state.plan,
+    ...(state.turnPlan ? { turnPlan: state.turnPlan } : {}),
+    sidechains: state.sidechains,
   }
-}
-
-export function isFileEditTool(name: string): boolean {
-  return FILE_EDIT_TOOLS.has(name)
-}
-
-export function isBashTool(name: string): boolean {
-  return BASH_TOOLS.has(name)
-}
-
-/** 由工具参数生成统一 diff 文本；SDK 只给 old/new 字符串，无法给出真实行号。 */
-export function unifiedDiff(path: string, before: string, after: string): string {
-  const oldLines = before ? before.split('\n') : []
-  const newLines = after ? after.split('\n') : []
-  return [
-    `--- a/${path}`,
-    `+++ b/${path}`,
-    `@@ -1,${oldLines.length} +1,${newLines.length} @@`,
-    ...oldLines.map((line) => `-${line}`),
-    ...newLines.map((line) => `+${line}`),
-  ].join('\n')
-}
-
-export function fileChangesFromTool(name: string, input: unknown): Json[] {
-  const record = asRecord(input) ?? {}
-  const path = scalarText(record.file_path) || scalarText(record.notebook_path) || '(unknown)'
-  const kind: Json = { type: 'update', move_path: null }
-  if (name === 'Write') {
-    return [
-      {
-        path,
-        kind: { type: 'add' },
-        diff: unifiedDiff(path, '', scalarText(record.content)),
-      },
-    ]
-  }
-  if (name === 'Edit') {
-    return [
-      {
-        path,
-        kind,
-        diff: unifiedDiff(path, scalarText(record.old_string), scalarText(record.new_string)),
-      },
-    ]
-  }
-  if (name === 'MultiEdit') {
-    const edits = Array.isArray(record.edits) ? record.edits : []
-    const diff = edits
-      .map((entry) => {
-        const edit = asRecord(entry) ?? {}
-        return unifiedDiff(path, scalarText(edit.old_string), scalarText(edit.new_string))
-      })
-      .join('\n')
-    return [{ path, kind, diff }]
-  }
-  if (name === 'NotebookEdit') {
-    return [
-      {
-        path,
-        kind,
-        diff: unifiedDiff(path, scalarText(record.old_source), scalarText(record.new_source)),
-      },
-    ]
-  }
-  return []
-}
-
-export function toolUseItem(
-  id: string,
-  name: string,
-  input: unknown,
-  cwd: string,
-): V2Item {
-  if (isBashTool(name)) {
-    const record = asRecord(input) ?? {}
-    return commandExecutionItem(id, {
-      command: scalarText(record.command) || `${name} ${summarizeInput(input)}`,
-      cwd: scalarText(record.cwd) || cwd,
-    })
-  }
-  if (isFileEditTool(name)) {
-    return fileChangeItem(id, fileChangesFromTool(name, input))
-  }
-  if (name.startsWith('mcp__')) return mcpToolCallItem(id, name, input)
-  const item = dynamicToolCallItem(id, name, input)
-  if (name === 'Agent' || name === 'Task') item.namespace = 'claude'
-  return item
 }
 
 function blockKey(messageId: string | null, index: number): string {
@@ -210,20 +173,113 @@ function recordItem(state: MapState, item: V2Item): void {
   state.items[id] = item
 }
 
+function mapTaskNotification(
+  note: TaskNotification, message: Json, ctx: MapContext, state: MapState, out: V2Notification[], options: MapOptions,
+): void {
+  const system = message.type === 'system'
+  const uuid = scalarText(message.uuid)
+  const key = JSON.stringify([note.taskId, note.status])
+  const { pending, deliveryIds } = state.taskNotifications
+  const waiting = pending.get(key) ?? []
+  const paired = waiting.find((entry) => entry.system !== system && entry.runId === note.runId)
+    ?? waiting.find((entry) => entry.system !== system && (!note.runId || !entry.runId))
+  const identity = note.runId || uuid
+  const id = scalarText(paired?.item.id) || options.taskDeliveryIds?.get(uuid) || deliveryIds.get(uuid)
+    || (identity ? `claude-task:${JSON.stringify([note.taskId, identity])}` : newItemId(ctx, state, 'task'))
+  const previous = state.items[id] ?? paired?.item
+  const item: V2Item = {
+    type: 'backgroundTaskNotification', id, status: note.status,
+    summary: note.summary || previous?.summary || '',
+    result: note.result || previous?.result || '',
+  }
+  const turnId = paired?.turnId ?? ctx.turnId
+  if (!options.includeUserText) {
+    // 同一次结束会先后收到 SDK 摘要和正文，两种投递可能跨轮次到达。
+    state.taskNotifications = {
+      pending: new Map(pending),
+      deliveryIds: uuid && !system ? new Map(deliveryIds).set(uuid, id) : deliveryIds,
+    }
+    const next = paired ? waiting.filter((entry) => entry !== paired) : [
+      ...waiting.filter((entry) => entry.item.id !== id), { item, turnId, runId: note.runId, system },
+    ]
+    if (next.length) state.taskNotifications.pending.set(key, next)
+    else state.taskNotifications.pending.delete(key)
+  }
+  if (turnId === ctx.turnId || Object.hasOwn(state.items, id)) recordItem(state, item)
+  out.push(itemCompleted({ ...ctx, turnId }, item))
+}
+
+/** 非用户输入的记录用现成的卡片和提示展示；沿用消息 UUID，实时与历史指向同一条目。 */
+function mapInjected(message: Json, ctx: MapContext, state: MapState, out: V2Notification[]): boolean {
+  const peer = peerMessage(message)
+  if (!peer && message.isCompactSummary !== true) return false
+  const id = scalarText(message.uuid) || newItemId(ctx, state, peer ? 'peer' : 'compact')
+  const item: V2Item = peer
+    ? { type: 'backgroundTaskNotification', id, status: 'message', summary: peer.sender, result: peer.body }
+    : { type: 'contextCompaction', id, status: 'completed' }
+  recordItem(state, item)
+  out.push(itemCompleted(ctx, item))
+  return true
+}
+
+/** 进行中轮次的现有条目，id 与实时事件一致；还在输出的文本/思考块带上目前收到的内容。 */
+export function liveItems(state: MapState): V2Item[] {
+  return state.order.flatMap((id) => {
+    const item = state.items[id]
+    if (!isRecord(item)) return []
+    const kind = state.blockKinds[id]
+    if (!kind || state.blockPhase?.[id] === 'done') return [item]
+    const text = state.blockText[id] ?? ''
+    // 还没收到内容的块不下发，等事件流补齐。
+    if (!text) return []
+    return [kind === 'thinking' ? reasoningItem(id, text) : agentMessageItem(id, text)]
+  })
+}
+
 /** 仍在 inProgress 的 item 在轮次结束时补 completed，避免界面一直显示运行中。 */
 export function finishPendingItems(ctx: MapContext, state: MapState, failed = false): V2Notification[] {
   const out: V2Notification[] = []
   for (const id of state.order) {
     const item = state.items[id]
     if (!isRecord(item) || item.status !== 'inProgress') continue
-    const completed: V2Item = { ...item, status: failed ? 'failed' : 'completed' }
+    // 退出计划模式没收到结果不能算批准：客户端据 completed 切回原访问档位。
+    const unapproved = item.type === 'dynamicToolCall' && item.tool === 'ExitPlanMode'
+    let completed: V2Item = { ...item, status: failed || unapproved ? 'failed' : 'completed' }
     if (completed.type === 'commandExecution' && completed.exitCode === null) {
       completed.exitCode = failed ? 1 : 0
     }
+    if (isSubagentItem(completed)) completed = saveCard(state, settleActivity(completed, failed ? 'failed' : 'completed'))
     state.items[id] = completed
     out.push(itemCompleted(ctx, completed))
   }
   return out
+}
+
+function saveCard(state: MapState, item: V2Item): V2Item {
+  const saved = trackCard(state.sidechains, scalarText(item.toolUseId), '', item)
+  state.sidechains = saved.chains
+  return saved.item
+}
+
+/** 卡片变化：仍在当前轮次时同步写入本轮条目，按卡片所属轮次发通知。 */
+function emitCard(card: SubagentCard, ctx: MapContext, state: MapState, out: V2Notification[]): void {
+  const id = scalarText(card.item.id)
+  if (Object.hasOwn(state.items, id)) {
+    state.items[id] = card.item
+    state.toolItems[scalarText(card.item.toolUseId)] = card.item
+  }
+  const owner = { ...ctx, turnId: card.turnId }
+  out.push(card.item.status === 'inProgress' ? itemStarted(owner, card.item) : itemCompleted(owner, card.item))
+}
+
+/** 后台子代理结束时收尾它卡片里还没有结果的活动。 */
+function settleBackgroundCard(message: Json, ctx: MapContext, state: MapState, out: V2Notification[]): void {
+  const toolUseId = scalarText(message.tool_use_id)
+  const card = state.sidechains.cards.get(toolUseId)
+  if (!card) return
+  const item = settleActivity(card.item, message.status === 'completed' ? 'completed' : 'failed')
+  if (item === card.item) return
+  emitCard({ turnId: card.turnId, item: saveCard(state, item) }, ctx, state, out)
 }
 
 function mapStreamEvent(message: Json, ctx: MapContext, state: MapState, out: V2Notification[]): void {
@@ -336,6 +392,33 @@ function assistantBlockId(
   return ensureBlockItem(ctx, resolved, kind, state)
 }
 
+/**
+ * 每次主代理 API 调用都带 message.usage，其输入 + 缓存 + 输出就是此刻的上下文占用。
+ * 逐次上报，占用环在一轮进行中就能实时变化，而不是等 result 才更新。子代理的调用不计入主会话上下文。
+ */
+function mapContextUsage(message: Json, ctx: MapContext, state: MapState, out: V2Notification[]): void {
+  if (message.parent_tool_use_id || !ctx.turnId) return
+  const usage = asRecord(asRecord(message.message)?.usage)
+  if (!usage) return
+  const last = tokenBreakdown(usage)
+  if (last.totalTokens <= 0 || state.contextUsage?.totalTokens === last.totalTokens) return
+  state.contextUsage = last
+  out.push(notification('thread/tokenUsage/updated', {
+    threadId: ctx.threadId,
+    turnId: ctx.turnId,
+    tokenUsage: { total: last, last, modelContextWindow: state.contextWindow ?? null, estimated: true },
+  }))
+}
+
+/** 多个模型（如子代理用了另一个模型）时取最大窗口：主会话模型的窗口通常最大，宁可低估占用比例。 */
+function modelContextWindow(result: Json): number | null {
+  const models = asRecord(result.modelUsage)
+  if (!models) return null
+  const windows = Object.values(models).map((model) => finite(asRecord(model)?.contextWindow))
+    .filter((value): value is number => value !== null && value > 0)
+  return windows.length ? Math.max(...windows) : null
+}
+
 function mapAssistant(message: Json, ctx: MapContext, state: MapState, out: V2Notification[]): void {
   const payload = asRecord(message.message)
   if (!payload) return
@@ -358,7 +441,13 @@ function mapAssistant(message: Json, ctx: MapContext, state: MapState, out: V2No
       const toolId = scalarText(block.id) || `${messageId}:${index}`
       const existing = state.toolItems[toolId]
       const id = existing ? scalarText(existing.id) : newItemId(ctx, state, 'tool')
-      const item = toolUseItem(id, name, block.input, ctx.cwd)
+      let item = toolUseItem(id, name, block.input, ctx.cwd)
+      if (isSubagentItem(item)) {
+        const tracked = trackCard(state.sidechains, toolId, ctx.turnId, item)
+        state.sidechains = tracked.chains
+        item = tracked.item
+      }
+      state.plan = trackPlanCall(state.plan, toolId, name, block.input)
       state.toolItems[toolId] = item
       recordItem(state, item)
       out.push(itemStarted(ctx, item))
@@ -376,8 +465,8 @@ function mapUser(
   const payload = asRecord(message.message)
   const content = payload?.content ?? message.content
   const blocks: unknown[] = typeof content === 'string' ? [{ type: 'text', text: content }] : Array.isArray(content) ? content : []
-  // 带图片的用户消息合并成一个 userMessage（图片在前），否则界面会把文字与缩略图拆成两条气泡。
-  if (options.includeUserText && blocks.some((raw) => asRecord(raw)?.type === 'image')) {
+  // SDK 历史中的一条用户消息可能包含多个文本块和图片，沿用该消息的 UUID。
+  if (options.includeUserText) {
     const echo: Json[] = []
     for (const raw of blocks) {
       const block = asRecord(raw)
@@ -385,34 +474,28 @@ function mapUser(
         const image = imageBlockToEcho(block)
         if (image) echo.push(image)
       } else if (block?.type === 'text' && scalarText(block.text)) {
-        echo.push({ type: 'text', text: scalarText(block.text), text_elements: [] })
+        echo.push({ type: 'text', text: unwrapPasted(scalarText(block.text)), text_elements: [] })
       }
     }
     if (echo.length > 0) {
-      const item = userMessageContentItem(newItemId(ctx, state, 'user'), echo)
+      const item = userMessageContentItem(scalarText(message.uuid) || newItemId(ctx, state, 'user'), echo)
       recordItem(state, item)
       out.push(itemStarted(ctx, item), itemCompleted(ctx, item))
     }
   }
-  const hasImage = options.includeUserText && blocks.some((raw) => asRecord(raw)?.type === 'image')
+  // 结构化结果挂在整条消息上，只有唯一的 tool_result 时才能确定归属。
+  const results = blocks.filter((raw) => asRecord(raw)?.type === 'tool_result').length
   for (const raw of blocks) {
     const block = asRecord(raw)
     if (!block) continue
     const type = scalarText(block.type)
-    if (type === 'text' && options.includeUserText && !hasImage) {
-      const id = newItemId(ctx, state, 'user')
-      const item = userMessageItem(id, scalarText(block.text))
-      recordItem(state, item)
-      out.push(itemStarted(ctx, item), itemCompleted(ctx, item))
-      continue
-    }
     if (type !== 'tool_result') continue
     const toolId = scalarText(block.tool_use_id)
     const errored = block.is_error === true
     const output = toolResultText(block.content)
     const existing = state.toolItems[toolId]
     const id = existing ? scalarText(existing.id) : newItemId(ctx, state, 'tool')
-    const item: V2Item = { ...(existing ?? dynamicToolCallItem(id, 'tool', {})), id }
+    let item: V2Item = { ...(existing ?? dynamicToolCallItem(id, 'tool', {})), id }
     if (item.type === 'commandExecution') {
       item.aggregatedOutput = output
       item.exitCode = errored ? 1 : 0
@@ -421,31 +504,31 @@ function mapUser(
       item.success = !errored
     }
     item.status = errored ? 'failed' : 'completed'
+    if (isSubagentItem(item) && item.toolUseId) item = saveCard(state, item)
     state.toolItems[toolId] = item
     recordItem(state, item)
     out.push(itemCompleted(ctx, item))
+    const { tracker, plan } = applyPlanResult(state.plan, toolId, {
+      failed: errored, text: output, structured: results === 1 ? message.tool_use_result : undefined,
+    })
+    state.plan = tracker
+    if (!plan) continue
+    state.turnPlan = plan
+    if (ctx.turnId) {
+      out.push(notification('turn/plan/updated', {
+        threadId: ctx.threadId, turnId: ctx.turnId, explanation: null, plan,
+      }))
+    }
   }
 }
 
-export function toolResultText(content: unknown): string {
-  if (typeof content === 'string') return content
-  if (!Array.isArray(content)) return ''
-  return content
-    .map((entry) => {
-      const record = asRecord(entry)
-      return record?.type === 'text' ? scalarText(record.text) : ''
-    })
-    .filter(Boolean)
-    .join('\n')
-}
-
-function turnOutcome(message: Json): { status: string; error: string | null } {
+function turnOutcome(message: Json, interrupted: boolean | undefined): { status: string; error: string | null } {
   const subtype = scalarText(message.subtype)
   const errors = Array.isArray(message.errors) ? message.errors.map(scalarText).filter(Boolean) : []
+  const detail = errors.join('\n') || scalarText(message.result)
   if (subtype === 'success' && message.is_error !== true) return { status: 'completed', error: null }
-  if (subtype === 'error_during_execution') return { status: 'interrupted', error: null }
-  const detail = errors[0] || scalarText(message.result) || `Claude turn 失败 (${subtype || 'unknown'})`
-  return { status: 'failed', error: detail }
+  if (subtype === 'error_during_execution' && (interrupted || !detail)) return { status: 'interrupted', error: null }
+  return { status: 'failed', error: redact(detail || `Claude turn 失败 (${subtype || 'unknown'})`) }
 }
 
 export function mapSdkMessage(
@@ -459,10 +542,13 @@ export function mapSdkMessage(
 }
 
 /** 历史读取独占状态，逐条复用，避免每条历史消息都复制已经解析的前缀。 */
-export function mapHistoryMessage(message: unknown, ctx: MapContext, state: MapState): void {
+export function mapHistoryMessage(
+  message: unknown, ctx: MapContext, state: MapState,
+  taskDeliveryIds?: ReadonlyMap<string, string>,
+): V2Notification[] {
   // 已持久化的完整消息没有实时分块索引，只需在相同消息 ID 的块间匹配。
   state.historyBlockKeys ??= new Map()
-  mapMessage(message, ctx, state, { includeUserText: true })
+  return mapMessage(message, ctx, state, { includeUserText: true, taskDeliveryIds })
 }
 
 function mapMessage(
@@ -474,6 +560,14 @@ function mapMessage(
   const out: V2Notification[] = []
   const msg = asRecord(message)
   if (!msg) return out
+  // 子代理内部消息只进它的卡片，不平铺到主对话，也不参与主对话的流式分块与上下文占用。
+  const parent = scalarText(msg.parent_tool_use_id)
+  if (parent && (msg.type === 'assistant' || msg.type === 'user' || msg.type === 'stream_event')) {
+    const applied = applySidechainMessage(state.sidechains, parent, msg)
+    state.sidechains = applied.chains
+    if (applied.card) emitCard(applied.card, ctx, state, out)
+    return out
+  }
 
   switch (msg.type) {
     case 'stream_event':
@@ -481,21 +575,65 @@ function mapMessage(
       break
     case 'assistant':
       mapAssistant(msg, ctx, state, out)
+      mapContextUsage(msg, ctx, state, out)
       break
-    case 'user':
-      mapUser(msg, ctx, state, out, options)
+    case 'user': {
+      const isOwnPrompt = state.items[scalarText(msg.uuid)]?.type === 'userMessage'
+      const task = isOwnPrompt ? undefined : userTaskNotification(msg)
+      if (task) mapTaskNotification(task, msg, ctx, state, out, options)
+      else if (isOwnPrompt || !mapInjected(msg, ctx, state, out)) mapUser(msg, ctx, state, out, options)
       break
+    }
+    case 'system': {
+      if (msg.subtype === 'task_notification') {
+        settleBackgroundCard(msg, ctx, state, out)
+        const task = sdkTaskNotification(msg)
+        if (task) mapTaskNotification(task, msg, ctx, state, out, options)
+        break
+      }
+      if (!ctx.turnId) break
+      if (msg.subtype === 'api_retry') {
+        const status = finite(msg.error_status)
+        const kind = scalarText(msg.error)
+        const message = [status, kind].filter(Boolean).join(': ')
+        if (message) out.push(notification('error', {
+          threadId: ctx.threadId, turnId: ctx.turnId, willRetry: true,
+          error: { message: redact(message), codexErrorInfo: null, additionalDetails: null, misalignment: null },
+        }))
+        break
+      }
+      const id = `${ctx.turnId}-compact`
+      if (msg.subtype === 'status' && msg.status === 'compacting' && !state.items[id]) {
+        const item = { type: 'contextCompaction', id, status: 'inProgress' }
+        recordItem(state, item)
+        out.push(itemStarted(ctx, item))
+      } else if (msg.subtype === 'compact_boundary') {
+        const item = { type: 'contextCompaction', id, status: 'completed' }
+        recordItem(state, item)
+        out.push(itemCompleted(ctx, item))
+      }
+      break
+    }
     case 'result': {
-      const { status, error } = turnOutcome(msg)
+      const { status, error } = turnOutcome(msg, options.interrupted)
+      const compaction = state.items[`${ctx.turnId}-compact`]
+      if (status === 'interrupted' && compaction?.status === 'inProgress') {
+        const interrupted = { ...compaction, status }
+        recordItem(state, interrupted)
+        out.push(itemCompleted(ctx, interrupted))
+      }
       out.push(...finishPendingItems(ctx, state, status === 'failed'))
       const items = state.order.map((id) => state.items[id]).filter(isRecord)
       const turn = buildTurn(ctx.turnId, items, status, error)
+      const durationMs = finite(msg.duration_ms)
+      if (durationMs !== null && durationMs >= 0) turn.durationMs = durationMs
       out.push(notification('turn/completed', { threadId: ctx.threadId, turn }))
+      state.contextWindow = modelContextWindow(msg) ?? state.contextWindow ?? null
       out.push(
         notification('thread/tokenUsage/updated', {
           threadId: ctx.threadId,
           turnId: ctx.turnId,
-          tokenUsage: tokenUsage(msg),
+          tokenUsage: tokenUsage(msg, { last: state.contextUsage ?? null, window: state.contextWindow }),
         }),
       )
       break

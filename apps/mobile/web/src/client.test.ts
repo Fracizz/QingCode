@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
-import { GatewayClient, unwrapRpcResult } from './client'
+import { createGateway, GatewayClient, setGateway, unwrapRpcResult } from './client'
+import { copyWithFeedback } from './clipboard'
 import { NativeRequestError } from './native'
+import { clearToasts, useToasts } from './toast'
 import type { Connection } from './types'
 
 type FakeNative = ConstructorParameters<typeof GatewayClient>[0]
@@ -35,6 +37,22 @@ describe('unwrapRpcResult', () => {
 })
 
 describe('GatewayClient', () => {
+  it('浏览器模拟按目标维护网关支持的会话未读状态', async () => {
+    const gateway = createGateway()
+    const list = (targetId: string) => gateway.rpc(CONN, 'server.req', { targetId, method: 'thread.unread.list' })
+    const mark = (unread: boolean) => gateway.rpc(CONN, 'server.req', {
+      targetId: 'local', method: 'thread.unread.set', params: { threadId: 't-demo', agent: 'claude', unread },
+    })
+
+    await expect(list('local')).resolves.toEqual({ threads: [] })
+    await expect(mark(true)).resolves.toEqual({ changed: true })
+    await expect(mark(true)).resolves.toEqual({ changed: false })
+    await expect(list('local')).resolves.toEqual({ threads: [{ threadId: 't-demo', agent: 'claude', at: expect.any(Number) }] })
+    await expect(list('ssh-93')).resolves.toEqual({ threads: [] })
+    await expect(mark(false)).resolves.toEqual({ changed: true })
+    await expect(list('local')).resolves.toEqual({ threads: [] })
+  })
+
   it('rpc 带上 host/port/fp/token 与 method/params，并兼容 agent', async () => {
     const call = vi.fn(async (_method: string, _params?: unknown) => ({ ok: true, result: { done: true } }))
     const onStream = vi.fn(() => () => undefined)
@@ -95,4 +113,29 @@ describe('GatewayClient', () => {
     const gateway = new GatewayClient(asNative({ call, onStream: () => () => undefined }))
     await expect(gateway.openEvents(CONN)).rejects.toBeInstanceOf(NativeRequestError)
   })
+})
+
+it('复制复用原生剪贴板，会话复制可以始终显示应用反馈', async () => {
+  const call = vi.fn()
+    .mockResolvedValueOnce({ ok: true })
+    .mockResolvedValueOnce({ ok: true, systemFeedback: true })
+    .mockResolvedValueOnce({ ok: true, systemFeedback: true })
+    .mockRejectedValueOnce(new NativeRequestError('系统剪贴板不可用', 'clipboard'))
+  vi.stubGlobal('window', { QnNative: {} })
+  setGateway(new GatewayClient(asNative({ call, onStream: () => () => undefined })))
+  try {
+    await copyWithFeedback('回复')
+    expect(call).toHaveBeenCalledWith('clipboard.write', { text: '回复' }, undefined)
+    expect(useToasts.getState().items).toMatchObject([{ message: '已复制', tone: 'ok' }])
+    await copyWithFeedback('回复')
+    expect(useToasts.getState().items).toHaveLength(0)
+    await copyWithFeedback('# 完整对话', { showSuccessInApp: true, success: '已复制完整对话 Markdown' })
+    expect(useToasts.getState().items).toMatchObject([{ message: '已复制完整对话 Markdown', tone: 'ok' }])
+    await copyWithFeedback('回复')
+    expect(useToasts.getState().items).toMatchObject([{ message: '系统剪贴板不可用', tone: 'error' }])
+  } finally {
+    setGateway(null)
+    clearToasts()
+    vi.unstubAllGlobals()
+  }
 })

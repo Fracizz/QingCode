@@ -1,4 +1,4 @@
-import type { RateLimitSnapshot } from '@qn/codex-client'
+import { CLAUDE_WAITING_FOR_QUOTA, claudeQuotaSummary, type RateLimitSnapshot } from '@qn/codex-client'
 
 export type ClaudeCostEvent = { threadId: string; usd: number; estimated: boolean }
 
@@ -28,45 +28,6 @@ export function costFromNotification(msg: unknown): ClaudeCostEvent | null {
   return { threadId, usd, estimated: usage?.estimated !== false }
 }
 
-/** 传入 threadId 时只统计本会话；否则汇总目标上的所有会话。 */
-export function sumCost(
-  costByThread: Readonly<Record<string, number>> | undefined,
-  threadId?: string | null,
-): number {
-  if (!costByThread) return 0
-  const values =
-    threadId === undefined || threadId === null
-      ? Object.values(costByThread)
-      : [costByThread[threadId] ?? 0]
-  return values.reduce((total, value) => total + (Number.isFinite(value) ? value : 0), 0)
-}
-
-export function formatCost(usd: number): string {
-  if (!Number.isFinite(usd) || usd <= 0) return '$0'
-  if (usd < 0.01) return `$${Number(usd.toFixed(4))}`
-  if (usd < 1) return `$${Number(usd.toFixed(3))}`
-  return `$${Number(usd.toFixed(2))}`
-}
-
-export const CLAUDE_RATE_LIMIT_NOTE = 'Claude 只在接近/触发限额时上报'
-
 export function claudeRateLimitStatus(snapshot: RateLimitSnapshot | null): string {
-  if (snapshot?.rateLimitReachedType || snapshot?.spendControlReached === true) return '已达额度上限'
-  const percent = snapshot?.primary?.usedPercent
-  if (typeof percent === 'number' && Number.isFinite(percent)) {
-    return `利用率 ${Math.round(percent)}%（本次限额事件）`
-  }
-  return '暂无限额事件'
-}
-
-export function claudeCompactText(snapshot: RateLimitSnapshot | null, costUsd: number): string {
-  const percent = snapshot?.primary?.usedPercent
-  const limit =
-    snapshot?.rateLimitReachedType || snapshot?.spendControlReached === true
-      ? '已达上限'
-      : typeof percent === 'number' && Number.isFinite(percent)
-        ? `限额 ${Math.round(percent)}%`
-        : '暂无限额事件'
-  const cost = costUsd > 0 ? `≈${formatCost(costUsd)}（估算）` : ''
-  return cost ? `${limit} · ${cost}` : limit
+  return claudeQuotaSummary(snapshot) ?? CLAUDE_WAITING_FOR_QUOTA
 }

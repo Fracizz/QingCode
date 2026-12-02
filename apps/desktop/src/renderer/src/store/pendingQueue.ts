@@ -1,12 +1,11 @@
-import type { UserInput } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, type UserInput } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
 
-/** 排队消息转到新会话的方式：空白会话开始，或继承已结束轮次的上下文继续。 */
-export type PendingThreadMode = 'start' | 'continue'
+/** 排队消息可以在主区开始新对话，或在主区和侧边打开分支。 */
+export type PendingThreadMode = 'start' | 'continue' | 'side-continue'
 
-// 引导走 turn/steer、继续走 thread/fork，目前只有 Codex 提供这两个 RPC。
-export const canSteerQueued = (agent: AgentKind) => agent === 'codex'
-export const canContinueQueued = (agent: AgentKind) => agent === 'codex'
+export const canContinueQueued = (agent: AgentKind) => AGENT_CAPABILITIES[agent].fork
+export const isPendingBranch = (mode: PendingThreadMode) => mode === 'continue' || mode === 'side-continue'
 
 /**
  * 把排队消息的正文换成新文本，附件、图片和技能保持不变。

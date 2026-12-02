@@ -4,7 +4,7 @@ import { createGateway, setGateway } from './client'
 import { MOCK_FP } from './mock'
 import { useApp } from './store'
 import type { Connection, Project, Target } from './types'
-import { changeThreadPreference, closeTopSheet, displayPath, filterProjects, groupWorkspaceThreads, isWorkspaceTabDoubleTap, moveWorkspaceProject, orderWorkspaceProjects, recentThreadStatus, registerBackHandler, startWorkspaceObserver, threadPreviewLine, useWorkspace, visibleWorkspaceThreads, type WorkspaceThread } from './workspace'
+import { applyGroupOrder, changeThreadPreference, closeTopSheet, displayPath, filterProjects, groupWorkspaceThreads, isWorkspaceTabDoubleTap, moveWorkspaceProject, orderWorkspaceProjects, placeWorkspaceGroup, orderWorkspaceThreads, placeWorkspaceThread, recentThreadStatus, registerBackHandler, startWorkspaceObserver, stickyGroupOrder, workspaceGroupKey, pinnedFirst, toggleProjectCollapse, toggleProjectPin, workspaceProjectKey, threadPreviewLine, useWorkspace, visibleWorkspaceThreads, type WorkspaceThread } from './workspace'
 
 const laptop: Project = { id: 'laptop', targetId: 'local', name: 'sandbox', path: 'C:\\sandbox', lastOpenedAt: 1 }
 const remote: Project = { id: 'remote', targetId: 'ssh', name: 'sandbox', path: '/srv/sandbox', lastOpenedAt: 0 }
@@ -78,6 +78,7 @@ describe('移动工作台', () => {
     const older = thread(laptop, { agent: 'claude' })
     const newer = thread(laptop, { id: 'newer', updatedAt: 2 })
     const nextProject = { ...laptop, id: 'second' }
+    const third = thread(laptop, { id: 'third', title: '拖到前面', updatedAt: 3 })
     setGateway(gateway)
     useApp.setState({ connections: [connection], activeId: desktopId })
     useWorkspace.setState({ preferences: {} })
@@ -85,6 +86,16 @@ describe('移动工作台', () => {
     try {
       changeThreadPreference(desktopId, older, { pinned: true, title: '本地别名' })
       moveWorkspaceProject(desktopId, nextProject, [laptop, nextProject], -1)
+      toggleProjectPin(desktopId, remote)
+      toggleProjectPin(desktopId, laptop)
+      toggleProjectCollapse(desktopId, remote)
+      placeWorkspaceThread(desktopId, laptop, [newer, third], 0, 1)
+      // 置顶项目之间调整置顶列表；置顶与普通项目不能互换；普通项目写入分组顺序。
+      const [pinA, pinB] = [workspaceProjectKey(laptop), workspaceProjectKey(remote)]
+      placeWorkspaceGroup(desktopId, ['x', pinA, 'y'], pinA, 'x')
+      placeWorkspaceGroup(desktopId, ['x', pinA, 'y'], 'y', 'x')
+      placeWorkspaceGroup(desktopId, [], pinB, pinA)
+      placeWorkspaceGroup(desktopId, [], pinA, pinB)
       await vi.waitFor(async () => expect(await gateway.storageGet('workspace.sessions')).toContain('本地别名'))
       stop()
       useWorkspace.setState({ preferences: {} })
@@ -94,10 +105,24 @@ describe('移动工作台', () => {
       expect(groupWorkspaceThreads([newer, older], [laptop], '', prefs)[0]?.threads.map(({ title }) => title))
         .toEqual(['本地别名', newer.title])
       expect(groupWorkspaceThreads([newer, older], [laptop], '本地别名', prefs)[0]?.threads).toHaveLength(1)
+      // 拖动保存的会话顺序持久化；置顶仍优先。
+      expect(groupWorkspaceThreads([newer, older, third], [laptop], '', prefs)[0]?.threads.map(({ title }) => title))
+        .toEqual(['本地别名', third.title, newer.title])
       expect(orderWorkspaceProjects([laptop, nextProject], prefs?.projectOrders.local)).toEqual([nextProject, laptop])
+      // 置顶项目持久化，后置顶的排在前面；再次切换即取消。
+      expect(prefs?.pinnedProjects).toEqual([workspaceProjectKey(laptop), workspaceProjectKey(remote)])
+      expect(prefs?.groupOrder).toEqual(['y', 'x', pinA])
+      // 收起状态持久化。
+      expect(prefs?.collapsedProjects).toEqual([workspaceProjectKey(remote)])
+      toggleProjectCollapse(desktopId, remote)
+      expect(useWorkspace.getState().preferences[desktopId]?.collapsedProjects).toBeUndefined()
+      toggleProjectPin(desktopId, laptop)
+      expect(useWorkspace.getState().preferences[desktopId]?.pinnedProjects).toEqual([workspaceProjectKey(remote)])
       expect(useWorkspace.getState().preferences['another-desktop']).toBeUndefined()
     } finally {
       stop()
+      // 等排队的写入落盘，避免漏到后面用假计时器的用例里。
+      await new Promise((resolve) => setTimeout(resolve, 100))
       useApp.setState(app)
       useWorkspace.setState(workspace)
       setGateway(null)
@@ -159,9 +184,19 @@ describe('移动工作台', () => {
 
   it('实时审批高于运行状态并覆盖列表中的旧状态', () => {
     const row = thread(laptop, { unread: true, activity: 'running' })
-    expect(recentThreadStatus(row, { status: 'running', pendingApprovals: [{}] })).toBe('pending')
-    expect(recentThreadStatus(row, { status: 'idle', pendingApprovals: [] })).toBe('unread')
+    const view = { id: row.id, activeTurnId: null, items: [] }
+    expect(recentThreadStatus(row, { [row.id]: { ...view, status: 'running', pendingApprovals: [
+      { requestId: 1, threadId: row.id, kind: 'command', title: '', detail: '', method: '', raw: null },
+    ] } })).toBe('pending')
+    expect(recentThreadStatus(row, { [row.id]: { ...view, status: 'idle', pendingApprovals: [] } })).toBe('unread')
     expect(recentThreadStatus(row)).toBe('running')
+  })
+
+  it('Claude 轮次结束后会话行继续显示后台任务运行状态', () => {
+    const row = thread(laptop, { agent: 'claude', unread: true, activity: 'idle' })
+    const view = { id: row.id, activeTurnId: null, items: [], status: 'idle' as const, activity: 'completed' as const, pendingApprovals: [] }
+    expect(recentThreadStatus(row, { [row.id]: { ...view, backgroundTasks: [{ id: 'build', type: 'local_bash', description: '构建' }] } })).toBe('running')
+    expect(recentThreadStatus(row, { [row.id]: { ...view, backgroundTasks: [] } })).toBe('unread')
   })
 
   it('Android 返回键先关闭最上层弹层', () => {
@@ -181,12 +216,54 @@ describe('移动工作台', () => {
   })
 })
 
+describe('会话排序', () => {
+  it('按创建时间从新到旧排列，不随运行状态、未读或最近活动重排', () => {
+    const rows = [
+      thread(laptop, { id: 'old-active', createdAt: 1, updatedAt: 99, activity: 'running', unread: true }),
+      thread(laptop, { id: 'new-idle', createdAt: 9, updatedAt: 9 }),
+      thread(laptop, { id: 'mid-done', createdAt: 5, updatedAt: 50, activity: 'completed', unread: true }),
+    ]
+    expect(groupWorkspaceThreads(rows, [laptop], '')[0]?.threads.map((item) => item.id)).toEqual(['new-idle', 'mid-done', 'old-active'])
+  })
+
+  it('置顶项目排在最前，其余保持原顺序', () => {
+    expect(pinnedFirst(['a', 'b', 'c', 'd'], ['c', 'x', 'b'], (item) => item)).toEqual(['c', 'b', 'a', 'd'])
+    expect(pinnedFirst(['a', 'b'], undefined, (item) => item)).toEqual(['a', 'b'])
+  })
+
+  it('项目分组位置固定：已有项目不随会话状态重排，新项目插到最前', () => {
+    const a = thread(laptop, { id: 'a' })
+    const c = thread(remote, { id: 'c' })
+    const before = [{ project: laptop, threads: [a] }, { project: remote, threads: [c] }]
+    const fixed = stickyGroupOrder(before.map(workspaceGroupKey), [])
+    // remote 的会话变成待审批后排到了最前，但分组位置不变。
+    const fresh = [{ project: remote, threads: [c] }, { project: laptop, threads: [a] }]
+    const next = stickyGroupOrder(fresh.map(workspaceGroupKey), fixed)
+    expect(next).toEqual(fixed)
+    expect(applyGroupOrder(fresh, next).map((group) => group.project.id)).toEqual([laptop.id, remote.id])
+    expect(applyGroupOrder(fresh, [])).toBe(fresh)
+    expect(stickyGroupOrder(['x', ...fixed], fixed)).toEqual(['x', ...fixed])
+    // 被搜索暂时过滤掉的项目保留原位。
+    expect(stickyGroupOrder([fixed[1]!], fixed)).toEqual(fixed)
+  })
+})
+
 describe('threadPreviewLine', () => {
   it('预览与标题相同或只是标题的延续时不重复显示', () => {
     expect(threadPreviewLine('额度不用两地方都显示', '额度不用两地方都显示')).toBe('')
     expect(threadPreviewLine('梳理前端组件 封装...', '梳理前端组件  封装 方便统一维护')).toBe('')
     expect(threadPreviewLine('确认子智能体适配状态', '适配子智能体了吗')).toBe('适配子智能体了吗')
     expect(threadPreviewLine('标题', '  ')).toBe('')
+  })
+
+  it('摘要先被截断时仍隐藏重复行，保留独立内容', () => {
+    const title = '[Screenshot_2026-11-29-08-07-10-79.png] 请检查截图里的对话卡片' + '，核对标题与摘要'.repeat(20)
+    const excerpt = title.slice(0, 160)
+    expect(threadPreviewLine(title, `${excerpt}…`)).toBe('')
+    expect(threadPreviewLine(title, excerpt)).toBe('')
+    expect(threadPreviewLine(title, '[Screenshot_2026-11-29-08-07-10-79.png] 请检查截图里的字体')).toBe(
+      '[Screenshot_2026-11-29-08-07-10-79.png] 请检查截图里的字体',
+    )
   })
 })
 
@@ -240,6 +317,43 @@ describe('最近会话的新结果标记', () => {
     expect(result?.unread).toBeFalsy()
   })
 
+  it('点开会话不改变排序：电脑列表以服务器时间为准，清除未读不抬高时间', async () => {
+    // 旧缓存里的时间曾被「恢复会话刷新 updatedAt」抬高到 9，电脑列表给出的排序时间是 5。
+    const result = await observe(thread(laptop, { updatedAt: 9, unread: true }), () => {
+      const { targetId: _target, projectId: _project, ...summary } = thread(laptop, { updatedAt: 5 })
+      useApp.setState({ selectedTargetId: 'local', selectedProjectId: laptop.id, threads: [summary] })
+      useApp.setState({ page: 'chat', selectedThreadId: 'same-id', selectedAgent: 'codex' })
+    })
+    expect(result).toMatchObject({ updatedAt: 5, unread: false })
+  })
+
+  it('重新进入时拉取离开期间的未读，之后发现的会话也补上', async () => {
+    const gateway = createGateway()
+    const app = useApp.getState()
+    const workspace = useWorkspace.getState()
+    const rpc = vi.spyOn(gateway, 'rpc').mockImplementation(async () => ({
+      threads: [{ agent: 'codex', threadId: 'same-id' }, { agent: 'codex', threadId: 'later' }],
+    }) as never)
+    setGateway(gateway)
+    useApp.setState({ connections: [conn], activeId: conn.id, page: 'workspace', sessions: session({}), eventsConnected: false })
+    useWorkspace.setState({ threads: { [conn.id]: [thread(laptop)] }, projects: {} })
+    const stop = startWorkspaceObserver()
+    const rows = () => useWorkspace.getState().threads[conn.id]!
+    try {
+      // 目标早已就绪时不会再收到 target.state，事件流连上就要拉取。
+      useApp.setState({ eventsConnected: true })
+      await vi.waitFor(() => expect(rows()[0]?.unread).toBe(true))
+      useWorkspace.setState({ threads: { [conn.id]: [...rows(), thread(laptop, { id: 'later' })] } })
+      await vi.waitFor(() => expect(rows()[1]?.unread).toBe(true))
+      expect(rpc).toHaveBeenCalledWith(conn, 'server.req', { targetId: 'local', method: 'thread.unread.list', params: {} })
+    } finally {
+      stop()
+      useApp.setState(app)
+      useWorkspace.setState(workspace)
+      setGateway(null)
+    }
+  })
+
   it('运行中的会话在后台结束时标记为有新结果', async () => {
     const running = await observe(thread(laptop, { activity: 'idle', updatedAt: 5 }), () => {
       useApp.setState({ sessions: session({ 'same-id': view('running') }) })
@@ -278,4 +392,18 @@ it('重新配对换了证书指纹后丢弃该电脑的会话缓存，只改地�
     useWorkspace.setState(workspace)
     setGateway(null)
   }
+})
+
+describe('会话拖动排序', () => {
+  it('排过的会话按保存顺序，没排过的新会话保持原顺序排在最前', () => {
+    const a = thread(laptop, { id: 'a' })
+    const b = thread(laptop, { id: 'b' })
+    const c = thread(laptop, { id: 'c' })
+    const fresh = thread(laptop, { id: 'fresh' })
+    const key = (item: WorkspaceThread) => JSON.stringify([item.targetId, item.agent, item.id])
+    expect(orderWorkspaceThreads([a, b, c], []).map(({ id }) => id)).toEqual(['a', 'b', 'c'])
+    expect(orderWorkspaceThreads([fresh, a, b, c], [key(c), key(a), key(b)]).map(({ id }) => id)).toEqual(['fresh', 'c', 'a', 'b'])
+    // 保存过但已不在列表里的会话不影响其余顺序。
+    expect(orderWorkspaceThreads([a, b], [JSON.stringify(['local', 'codex', 'gone']), key(b), key(a)]).map(({ id }) => id)).toEqual(['b', 'a'])
+  })
 })

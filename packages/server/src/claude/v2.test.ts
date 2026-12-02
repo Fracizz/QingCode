@@ -1,17 +1,17 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
-  buildThread,
   buildTurn,
-  emptyRateLimitsResponse,
-  rateLimitSnapshot,
-  tokenUsage,
   userMessageItem,
   type Json,
-} from './v2'
+} from '../agentV2'
+import { ClaudeQuota, emptyRateLimitsResponse, rateLimitSnapshot } from './rateLimits'
+import { ClaudeStatusLine } from './statusLine'
+import { tokenUsage } from './tokenUsage'
+import { buildClaudeThread } from './thread'
 
 describe('v2 形状构造', () => {
   it('Thread 补齐 vendor 必填字段，秒级时间戳与 cwd 一致', () => {
-    const thread = buildThread({ id: 's1', cwd: '/work', createdAt: 100, updatedAt: 200, preview: '摘要' })
+    const thread = buildClaudeThread({ id: 's1', cwd: '/work', createdAt: 100, updatedAt: 200, preview: '摘要' })
     expect(thread).toMatchObject({
       id: 's1',
       sessionId: 's1',
@@ -29,9 +29,9 @@ describe('v2 形状构造', () => {
   })
 
   it('Thread 可以带上当前生效的模型/推理强度', () => {
-    const thread = buildThread({ id: 's1', cwd: '/work' }, [], { model: 'opus', reasoningEffort: 'high' })
+    const thread = buildClaudeThread({ id: 's1', cwd: '/work' }, [], { model: 'opus', reasoningEffort: 'high' })
     expect(thread).toMatchObject({ model: 'opus', reasoningEffort: 'high' })
-    expect(buildThread({ id: 's2', cwd: '/work' })).toMatchObject({ model: null, reasoningEffort: null })
+    expect(buildClaudeThread({ id: 's2', cwd: '/work' })).toMatchObject({ model: null, reasoningEffort: null })
   })
 
   it('Turn 的 inProgress/failed 状态与 error 字段', () => {
@@ -69,6 +69,119 @@ describe('v2 形状构造', () => {
     })
     expect(snapshot.rateLimitReachedType).toBe('rate_limit_reached')
     expect(String(snapshot.limitName)).toContain('仅接近')
+  })
+
+  it('unifiedWindows 映射为 5h/每周两个窗口，优先于顶层字段', () => {
+    const snapshot = rateLimitSnapshot({
+      status: 'allowed',
+      rateLimitType: 'five_hour',
+      resetsAt: 1_795_791_600,
+      unifiedWindows: {
+        five_hour: { utilization: 0.15, resetsAt: 1_795_791_600, status: 'allowed' },
+        seven_day: { utilization: 0.58, resetsAt: 1_796_090_400_000, status: 'allowed' },
+      },
+    })
+    expect(snapshot.limitId).toBe('claude-sdk-windows')
+    expect(snapshot.primary).toEqual({ usedPercent: 15, windowDurationMins: 300, resetsAt: 1_795_791_600 })
+    expect(snapshot.secondary).toEqual({ usedPercent: 58, windowDurationMins: 10080, resetsAt: 1_796_090_400 })
+    expect(snapshot.rateLimitReachedType).toBeNull()
+  })
+
+  it('unifiedWindows 缺失或格式不符时退回顶层 utilization', () => {
+    const snapshot = rateLimitSnapshot({
+      status: 'allowed_warning',
+      rateLimitType: 'five_hour',
+      utilization: 0.9,
+      resetsAt: 1_800_000_000,
+      unifiedWindows: { five_hour: { utilization: 'x' }, seven_day: { utilization: 0.5 } },
+    })
+    expect(snapshot.limitId).toBe('claude')
+    expect(snapshot.primary).toEqual({ usedPercent: 90, windowDurationMins: 300, resetsAt: 1_800_000_000 })
+    expect(snapshot.secondary).toBeNull()
+  })
+
+  it('只上报周额度的 /usage 保留 SDK 的五小时读数，两个窗口各自过期', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(500_000)
+    const onChange = vi.fn()
+    const statusLine = new ClaudeStatusLine(onChange)
+    const quota = new ClaudeQuota(statusLine, onChange)
+    try {
+      quota.ingest({ status: 'allowed', rateLimitType: 'five_hour', utilization: 0.2, resetsAt: 1_000 })
+      vi.advanceTimersByTime(1000)
+      quota.ingestUsage({ primary: null, secondary: { usedPercent: 3, resetsAt: 2_000, windowDurationMins: 10_080 } })
+      expect(quota.snapshot()).toMatchObject({
+        limitId: 'claude-cli-usage', mixedSources: true,
+        primary: { usedPercent: 20, resetsAt: 1_000 }, secondary: { usedPercent: 3, resetsAt: 2_000 },
+      })
+      vi.advanceTimersByTime(499_000)
+      expect(onChange).toHaveBeenCalledTimes(3)
+      expect(quota.snapshot()).toMatchObject({ primary: null, secondary: { usedPercent: 3 } })
+      vi.advanceTimersByTime(1000)
+      statusLine.ingest({ five_hour: { used_percentage: 0, resets_at: 1_400 } })
+      expect(quota.snapshot()).toMatchObject({
+        limitId: 'claude-statusline', mixedSources: true, primary: { usedPercent: 0 }, secondary: { usedPercent: 3 },
+      })
+      vi.advanceTimersByTime(999_000)
+      expect(quota.snapshot()).toMatchObject({ primary: null, secondary: null })
+    } finally {
+      quota.close()
+      statusLine.close()
+      vi.useRealTimers()
+    }
+  })
+
+  it('/usage 的无重置时间读数可以展示，下一次补查可用时失效', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(500_000)
+    const quota = new ClaudeQuota(new ClaudeStatusLine(() => {}), () => {})
+    try {
+      quota.ingestUsage({ primary: { usedPercent: 0, resetsAt: null, windowDurationMins: 300 }, secondary: null })
+      expect(quota.snapshot()).toMatchObject({ primary: { usedPercent: 0, resetsAt: null }, secondary: null })
+      vi.advanceTimersByTime(15 * 60_000)
+      expect(quota.snapshot()).toMatchObject({ primary: null, secondary: null })
+    } finally {
+      quota.close()
+      vi.useRealTimers()
+    }
+  })
+
+  it('SDK 已上报的五小时使用率没有重置时间时，仍与周额度一起展示', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(500_000)
+    const quota = new ClaudeQuota(new ClaudeStatusLine(() => {}), () => {})
+    try {
+      quota.ingest({
+        status: 'allowed', rateLimitType: 'five_hour', utilization: 0,
+        unifiedWindows: { seven_day: { utilization: 0.01, resetsAt: 2_000 } },
+      })
+      expect(quota.snapshot()).toMatchObject({
+        primary: { usedPercent: 0, resetsAt: null }, secondary: { usedPercent: 1 },
+      })
+      vi.advanceTimersByTime(1000)
+      quota.ingest({ status: 'allowed', rateLimitType: 'five_hour', utilization: 0.02 })
+      vi.advanceTimersByTime(1000)
+      quota.ingestUsage({ primary: null, secondary: { usedPercent: 3, resetsAt: 2_000, windowDurationMins: 10_080 } })
+      expect(quota.snapshot()).toMatchObject({
+        mixedSources: true, primary: { usedPercent: 2, resetsAt: null }, secondary: { usedPercent: 3 },
+      })
+      vi.advanceTimersByTime(899_000)
+      expect(quota.snapshot()).toMatchObject({ primary: null, secondary: { usedPercent: 3 } })
+
+      quota.ingest({ status: 'allowed', rateLimitType: 'five_hour', utilization: 0.1, resetsAt: 1_500 })
+      vi.advanceTimersByTime(1000)
+      quota.ingest({ status: 'allowed', rateLimitType: 'five_hour', utilization: 0.11 })
+      vi.advanceTimersByTime(1000)
+      quota.ingest({ status: 'allowed', rateLimitType: 'five_hour', utilization: 0.12 })
+      expect(quota.snapshot()).toMatchObject({ primary: { usedPercent: 12, resetsAt: 1_500 } })
+      vi.advanceTimersByTime(97_000)
+      expect(quota.snapshot()).toMatchObject({ primary: null, secondary: { usedPercent: 3 } })
+      vi.advanceTimersByTime(500_000)
+      expect(quota.snapshot()).toMatchObject({ primary: null, secondary: null })
+    } finally {
+      quota.close()
+      vi.useRealTimers()
+    }
   })
 
   it('tokenUsage 汇总 token 并把成本标为估算', () => {

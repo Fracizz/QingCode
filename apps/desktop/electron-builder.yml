@@ -1,8 +1,5 @@
-appId: com.qingcode.next
-productName: QingCode Next
-# 主程序沿用旧版的 qingcode.exe：安全软件/防火墙按进程名放行过的规则继续有效。
-# appId、产品名不变，安装目录、卸载项和数据目录仍与旧版（%LOCALAPPDATA%\QingCode）分开，安装不会覆盖旧版；
-# 安装器按安装目录路径结束运行中的进程，不会误关旧版的 qingcode.exe。
+appId: com.qingcode.app
+productName: QingCode
 executableName: qingcode
 extends: 'file:./build/package-config.mjs'
 # 直接用已解压的 Electron（经 10.87 中转），避免打包时再下载
@@ -38,13 +35,24 @@ win:
     - target: nsis
       arch:
         - x64
-    - target: zip
+
+mac:
+  target:
+    - target: dmg
       arch:
+        - arm64
         - x64
+  artifactName: QingCode-Next-${version}-macos-${arch}.${ext}
 
 nsis:
+  # 保留已发 Next Beta 的卸载 GUID，Rust 版由 installer.nsh 接管。
+  guid: 78739a0c-b46f-5371-8408-d7a59c3669f8
+  include: build/installer.nsh
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true
+  installerLanguages:
+    - en_US
+    - zh_CN
 
 artifactName: QingCode-Next-${version}-${arch}.${ext}

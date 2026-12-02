@@ -1,0 +1,139 @@
+/* ===== 额度详情（Codex / Claude）：标题行 + 分组卡片，与会话用量弹层同一套 ===== */
+.qn-quota {
+  display: grid;
+  gap: 12px;
+}
+
+.qn-quota-head,
+.qn-quota-section-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.qn-quota-head > .qn-quota-refresh { margin-left: auto; }
+
+/* 额度详情里的目标机历史用量用分割线与上方额度区分开。 */
+.qn-quota > .qn-usage-section {
+  padding-top: 12px;
+  border-top: 1px solid var(--color-qn-divider);
+}
+
+/* pi 没有额度区，历史用量紧跟标题栏时不画分割线。 */
+.qn-quota > .qn-quota-head + .qn-usage-section {
+  padding-top: 0;
+  border-top: 0;
+}
+
+/* 小节标题与模型弹层的「推理强度」、设置页分组标题同级：次要色小字。 */
+.qn-quota-title {
+  margin: 0;
+  color: var(--color-qn-muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.qn-quota-section {
+  display: grid;
+  gap: 8px;
+}
+
+.qn-quota-section-head {
+  justify-content: space-between;
+  padding-inline: 2px;
+  color: var(--color-qn-muted);
+  font-size: 13px;
+}
+
+/* 刷新、使用：矮按钮，可见 32px，命中区靠外边距补足。 */
+.qn-quota-refresh,
+.qn-quota-action {
+  flex-shrink: 0;
+  min-width: 0;
+  min-height: 32px;
+  padding: 0 14px;
+  font-size: 13px;
+}
+
+.qn-quota-card {
+  display: grid;
+  gap: 14px;
+  padding: 14px;
+}
+
+.qn-quota-window {
+  display: grid;
+  gap: 8px;
+}
+
+.qn-quota-window-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14px;
+}
+
+.qn-quota-sub {
+  color: var(--color-qn-muted);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.qn-quota-foot {
+  display: grid;
+  gap: 2px;
+  padding-inline: 2px;
+  color: var(--color-qn-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.qn-quota-list {
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  list-style: none;
+}
+
+.qn-quota-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+}
+
+.qn-quota-item + .qn-quota-item { border-top: 1px solid var(--qn-card-divider); }
+
+.qn-quota-item-title {
+  font-size: 14px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.qn-quota-stats {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px 12px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.qn-quota-stats dt { color: var(--color-qn-muted); }
+.qn-quota-stats dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+
+.qn-quota-chart {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  height: 48px;
+}
+
+.qn-quota-bar {
+  flex: 1;
+  border-radius: 4px;
+  background: var(--color-qn-accent);
+}
+
+.qn-quota-bar[data-empty] { background: color-mix(in srgb, var(--color-qn-text) 10%, transparent); }

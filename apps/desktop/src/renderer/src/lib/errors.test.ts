@@ -7,7 +7,7 @@ describe('错误提示', () => {
     const err = new BackendCallError('not_implemented', 'projects.list 尚未实现')
     expect(isNotImplemented(err)).toBe(true)
     expect(friendlyError(err, '加载项目')).toContain('后端功能尚未接入')
-    expect(friendlyError(new Error('not_implemented'), '刷新会话')).toContain('后端功能尚未接入')
+    expect(friendlyError(new Error('not_implemented'), '刷新对话')).toContain('后端功能尚未接入')
   })
 
   it('常见错误码与无消息回退', () => {

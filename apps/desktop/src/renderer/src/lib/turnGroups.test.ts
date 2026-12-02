@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { ItemView, ThreadView, TurnMeta } from '@qn/codex-client'
+import { includeWorkSummary, type ItemView, type ThreadView, type TurnMeta } from '@qn/codex-client'
 import { formatDuration, formatStoppedDuration, groupFlow, groupTurns, hasPendingSubmission, isGroupRunning, streamingReplyId, summarizeTools, turnTimeline } from './turnGroups'
 
 const user = (id: string) => ({ kind: 'user', id, text: 'hi' }) as unknown as ItemView
@@ -104,6 +104,15 @@ describe('groupTurns', () => {
     expect(kinds(entries)).toEqual(['u', 'tools:2'])
   })
 
+  it('同一轮的引导消息和模型提示不会折叠仍在运行的过程', () => {
+    const items: ItemView[] = [
+      user('u'), cmd('c1'), agent('partial1'), { kind: 'user', id: 'steer', text: '继续', steering: 'currentTurn' },
+      cmd('c2'), agent('partial2'), { kind: 'notice', id: 'notice', text: '模型已切换' }, cmd('c3'),
+    ]
+    const turns: TurnMeta[] = [{ id: 'running', startedAtMs: 1, durationMs: null, itemIds: items.map((item) => item.id) }]
+    expect(kinds(groupTurns(items, turns, true))).toEqual(items.map((item) => item.id))
+  })
+
   it('没有工具步骤时不折叠', () => {
     expect(kinds(groupTurns([user('u'), agent('a')], undefined, false))).toEqual(['u', 'a'])
   })
@@ -127,8 +136,20 @@ describe('groupTurns', () => {
       { id: 'next', outcome: 'completed', startedAtMs: 3, durationMs: 2000, itemIds: ['u', 'a'] },
     ]
     expect(kinds(groupTurns([user('u'), agent('a')], turns, false))).toEqual(['stopped-empty', 'u', 'a'])
-    expect(kinds(groupTurns([user('unloaded'), user('u'), agent('a')], turns, false)))
-      .toEqual(['unloaded', 'stopped-older', 'stopped-empty', 'u', 'a'])
+    // 两条提示之间没有内容时合成一条，用时累加。
+    const merged = groupTurns([user('unloaded'), user('u'), agent('a')], turns, false)
+    expect(kinds(merged)).toEqual(['unloaded', 'stopped-empty', 'u', 'a'])
+    expect(merged[1]).toMatchObject({ durationMs: 1000 })
+  })
+
+  it('实时记录和历史记录指向同一停止轮次时只提示一次，并保留实时用时', () => {
+    const turns: TurnMeta[] = [
+      { id: 'live', outcome: 'interrupted', startedAtMs: 1, durationMs: 3000, itemIds: ['u', 'a'] },
+      { id: 'history', outcome: 'interrupted', startedAtMs: null, durationMs: null, itemIds: ['u', 'a'] },
+    ]
+    const entries = turnTimeline([user('u'), agent('a')], turns)
+    expect(entries.map((entry) => entry.key)).toEqual(['u', 'a', 'stopped-history'])
+    expect(entries[2]).toMatchObject({ durationMs: 3000 })
   })
 
   it('完成的空摘要不生成可展开的工作过程', () => {
@@ -145,6 +166,13 @@ describe('groupTurns', () => {
     ]
     expect(groupTurns(items, undefined, false)[1]).toMatchObject({ kind: 'work', reply: { id: 'final', completedAtMs: 2000 } })
     expect(groupTurns(items, undefined, true).some((entry) => entry.kind === 'work')).toBe(false)
+  })
+
+  it('分页从最终回复开始时保留紧邻的用时摘要', () => {
+    const flow = groupTurns([user('u'), cmd('c'), agent('a'), user('next')],
+      [{ id: 'turn', startedAtMs: 1, durationMs: 544_000, itemIds: ['u', 'c', 'a'] }], false)
+    expect(includeWorkSummary(flow, 2)).toBe(1)
+    expect(includeWorkSummary(flow, 3)).toBe(3)
   })
 })
 
