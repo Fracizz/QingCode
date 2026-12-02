@@ -14,7 +14,7 @@ vi.mock('../lib/backend', async (importOriginal) => ({
   call: vi.fn(),
 }))
 
-it('刷新后将缺少账号当天记录的今日用量切换为 ccusage 报表', async () => {
+it('刷新读到 ccusage 报表后只显示目标机历史用量并以分割线区分', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date(2026, 11, 2, 12))
@@ -39,8 +39,11 @@ it('刷新后将缺少账号当天记录的今日用量切换为 ccusage 报表'
     const button = [...host.querySelectorAll('button')].find((item) => item.textContent?.trim() === '刷新')!
     await act(() => button.click())
     expect(request).toHaveBeenLastCalledWith('usageReports.list', { targetId: 'local', agent: 'codex', preferLive: true, refresh: true, timeZone: expect.any(String) })
-    expect(usage.textContent).toContain('目标机今日用量50tokens来源 ccusage')
-    expect(usage.textContent).toContain('累计100tokens')
+    expect(host.querySelector('section[aria-label="总用量"]')).toBeNull()
+    const history = host.querySelector('section[aria-label="目标机历史用量"]')!
+    expect(history.parentElement?.className).toContain('border-t')
+    expect(history.textContent).toContain('来源 ccusage')
+    expect(history.textContent).toContain('今日用量50tokens')
   } finally {
     await act(() => root.unmount())
     useTargets.setState(previousTargets, true)
@@ -74,6 +77,8 @@ it.each(['claude', 'pi'] as const)('选择 %s 后读取对应目标的历史用�
     const history = host.querySelector('[aria-label="目标机历史用量"]')
     expect(history?.textContent).toContain('来源 ccusage')
     expect(history?.textContent).toContain('今日用量41tokens')
+    // Claude 有额度区，用分割线隔开；pi 只有历史用量，不画分割线。
+    expect(history?.parentElement?.classList.contains('border-t')).toBe(agent === 'claude')
     const button = [...host.querySelectorAll('button')].find((item) => item.textContent?.trim() === '刷新')
     await act(() => button?.click())
     expect(request).toHaveBeenLastCalledWith('usageReports.list', { targetId: 'windev', agent, preferLive: true, refresh: true, timeZone: expect.any(String) })

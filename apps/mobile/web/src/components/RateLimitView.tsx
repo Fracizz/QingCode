@@ -331,7 +331,8 @@ export function RateLimitDetails({ targetId, available, reportAvailable = availa
         </div>
       )}
       <ResetCreditsSummary key={targetId} targetId={targetId} available={available} now={now} />
-      {showUsage && (
+      {/* 有 ccusage 报表时只展示目标机历史用量，避免与账号总用量重复。 */}
+      {showUsage && !usage.report && (
         <AccountUsageSummary key={targetId} targetId={targetId} available={available} now={now} report={usage.report} />
       )}
       {showUsage && <UsageHistorySection report={usage.report} />}

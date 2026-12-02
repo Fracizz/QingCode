@@ -15,6 +15,8 @@ export type ThreadSummary = {
   activity?: ThreadActivity
   /** 分支来源会话 ID：Codex 由 thread/list 的 forkedFromId 给出。 */
   forkedFrom?: string
+  /** 对话在目标机上的存储文件路径：仅 Codex 的 thread/list 提供（rollout 文件）。 */
+  storagePath?: string
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -43,6 +45,7 @@ export function toThreadSummaries(
     const preview = stripUserAttachmentNotes(text(entry.preview))
     const activity = threadActivityFromStatus(entry.status)
     const forkedFrom = text(entry.forkedFromId)
+    const storagePath = agent === 'codex' ? text(entry.path) : ''
     summaries.push({
       id,
       title: text(entry.name) || preview.split('\n')[0]?.trim() || t('未命名对话'),
@@ -53,6 +56,7 @@ export function toThreadSummaries(
       agent,
       ...(activity ? { activity } : {}),
       ...(forkedFrom ? { forkedFrom } : {}),
+      ...(storagePath ? { storagePath } : {}),
     })
   }
   return summaries.sort((a, b) => b.updatedAt - a.updatedAt)

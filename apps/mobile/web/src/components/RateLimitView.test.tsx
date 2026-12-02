@@ -293,7 +293,9 @@ describe('手机目标额度展示', () => {
       expect(state.refreshRateLimits).toHaveBeenCalledExactlyOnceWith('remote', 'manual')
       expect(state.refreshAccountUsage).toHaveBeenNthCalledWith(2, 'remote', 'manual')
       expect(rpc).toHaveBeenLastCalledWith(desktop, 'usageReports.list', { targetId: 'remote', agent: 'codex', preferLive: true, refresh: true, timeZone: expect.any(String) })
-      expect(host.querySelector('[aria-label="Codex 总用量"]')?.textContent).toContain('目标机今日用量50 tokens来源 ccusage')
+      // 有 ccusage 报表后只保留目标机历史用量。
+      expect(host.querySelector('[aria-label="Codex 总用量"]')).toBeNull()
+      expect(host.querySelector('[aria-label="目标机历史用量"]')?.textContent).toContain('来源 ccusage')
     } finally {
       await act(() => root.unmount())
       vi.unstubAllGlobals()

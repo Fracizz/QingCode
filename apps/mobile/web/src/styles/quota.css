@@ -13,6 +13,18 @@
 
 .qn-quota-head > .qn-quota-refresh { margin-left: auto; }
 
+/* 额度详情里的目标机历史用量用分割线与上方额度区分开。 */
+.qn-quota > .qn-usage-section {
+  padding-top: 12px;
+  border-top: 1px solid var(--color-qn-divider);
+}
+
+/* pi 没有额度区，历史用量紧跟标题栏时不画分割线。 */
+.qn-quota > .qn-quota-head + .qn-usage-section {
+  padding-top: 0;
+  border-top: 0;
+}
+
 /* 小节标题与模型弹层的「推理强度」、设置页分组标题同级：次要色小字。 */
 .qn-quota-title {
   margin: 0;
