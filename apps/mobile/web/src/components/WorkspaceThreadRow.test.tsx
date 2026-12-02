@@ -3,8 +3,9 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { useApp } from '../store'
+import type { Connection } from '../types'
 import { ARCHIVE_ACTION_WIDTH } from '../threadSwipe'
-import type { WorkspaceThread } from '../workspace'
+import { threadPreferenceKey, useWorkspace, type WorkspaceThread } from '../workspace'
 import { WorkspaceThreadRow } from './WorkspaceHome'
 
 it('按标题和摘要各自的宽度隐藏被截断的重复摘要，调整宽度后恢复', async () => {
@@ -134,6 +135,44 @@ it('左滑后第一次轻点归档立即提交，滚动和补发的 click 不会
     if (hitTest) Object.defineProperty(document, 'elementFromPoint', hitTest)
     else Reflect.deleteProperty(document, 'elementFromPoint')
     useApp.setState({ activeId: app.activeId, archiveConversation: app.archiveConversation })
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each([
+  { agent: 'codex', source: 'list' },
+  { agent: 'claude', source: 'preference' },
+  { agent: 'pi', source: 'preference' },
+] as const)('分支对话在时间旁显示分支标记（$agent，来源 $source）', async ({ agent, source }) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const thread: WorkspaceThread = {
+    id: 'branch', title: '原对话 (2)', preview: '', cwd: '/project', updatedAt: 0,
+    targetId: 'local', projectId: 'project', agent,
+  }
+  const previous = { app: useApp.getState().activeId, connections: useApp.getState().connections, preferences: useWorkspace.getState().preferences }
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const marker = () => host.querySelector('[aria-label="聊天分支"].lucide-git-branch')
+
+  try {
+    await act(() => root.render(<WorkspaceThreadRow thread={thread} onOpen={() => {}} />))
+    expect(marker()).toBeNull()
+    if (source === 'list') {
+      await act(() => root.render(<WorkspaceThreadRow thread={{ ...thread, forkedFrom: 'source' }} onOpen={() => {}} />))
+    } else {
+      await act(() => {
+        // 偏好只对证书指纹一致的电脑生效。
+        useApp.setState({ activeId: 'desktop', connections: [{ id: 'desktop', fp: 'fp' } as Connection] })
+        useWorkspace.setState({ preferences: { desktop: {
+          fp: 'fp', projectOrders: {}, threads: { [threadPreferenceKey('local', agent, 'branch')]: { forked: true } },
+        } } })
+      })
+    }
+    expect(marker()).toBeTruthy()
+  } finally {
+    await act(() => root.unmount())
+    useApp.setState({ activeId: previous.app, connections: previous.connections })
+    useWorkspace.setState({ preferences: previous.preferences })
     vi.unstubAllGlobals()
   }
 })

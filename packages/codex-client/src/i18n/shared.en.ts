@@ -337,6 +337,8 @@ export default {
   '上次读取：{time}': 'Last read: {time}',
   '引用原文': 'Quoted text',
   '评论': 'Comment',
+  '删除引用': 'Remove quote',
+  '添加评论（可选）': 'Add a comment (optional)',
   // Agent 提问卡片（桌面与手机共用）
   'Agent 需要你的回答': 'The agent needs your answer',
   'MCP 服务请求': 'MCP server request',

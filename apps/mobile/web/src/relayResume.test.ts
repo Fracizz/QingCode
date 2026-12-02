@@ -5,7 +5,7 @@ import { QUEUE_STORAGE_KEY, type RelayRequest } from './queuedSends'
 import { serializeConnections } from './state'
 import { modelPrefsOf, selectedQueuedSends, useApp } from './store'
 
-it('锁屏时保存完成后补交排队消息，解锁后重连并收回电脑代发队列', async () => {
+it('锁屏时保存完成后补交排队消息，解锁后按游标补齐并收回电脑代发队列', async () => {
   const gateway = createGateway()
   const conn = {
     id: 'relay-resume', name: '测试电脑', host: '192.168.1.2', port: 38500,
@@ -17,6 +17,14 @@ it('锁屏时保存完成后补交排队消息，解锁后重连并收回电脑�
   const shown = () => view()?.items.filter((item) => item.kind === 'user' && item.text === '锁屏后排队') ?? []
   const relayed: { id: string; activeTurnId?: string; request: RelayRequest }[] = []
   const opened = vi.spyOn(gateway, 'openEvents')
+  // 每轮会话恢复都会重读目标列表；后台保持连接时解锁沿用原事件流，只做恢复。
+  let targetReads = 0
+  let targetReadMark = 0
+  const recoveredSince = () => {
+    const count = targetReads - targetReadMark
+    targetReadMark = targetReads
+    return count
+  }
   let failedTake = false
   let sentIds: string[] = []
   let historyReadsBeforeTake = 0
@@ -44,7 +52,10 @@ it('锁屏时保存完成后补交排队消息，解锁后重连并收回电脑�
   const actualRpc = gateway.rpc.bind(gateway)
   vi.spyOn(gateway, 'rpc').mockImplementation(async (...args) => {
     const [, method, params] = args
-    if (method === 'targets.list') await holdTargets
+    if (method === 'targets.list') {
+      targetReads++
+      await holdTargets
+    }
     if (method === 'codex.send') {
       const request = params as { msg?: { id: string; method: string }; replyViaHttp?: boolean }
       if (request.msg?.method === 'thread/start') {
@@ -144,14 +155,17 @@ it('锁屏时保存完成后补交排队消息，解锁后重连并收回电脑�
     expect(shown()).toHaveLength(0)
 
     expect(opened).toHaveBeenCalledTimes(1)
+    recoveredSince()
     changeVisibility('hidden')
     window.__qnResume?.()
     expect(opened).toHaveBeenCalledTimes(1)
+    expect(recoveredSince()).toBe(0)
     holdTargets = new Promise<void>((resolve) => { releaseTargets = resolve })
     changeVisibility('visible')
     window.__qnResume?.()
     await vi.advanceTimersByTimeAsync(300)
-    expect(opened).toHaveBeenCalledTimes(2)
+    expect(opened).toHaveBeenCalledTimes(1)
+    expect(recoveredSince()).toBe(1)
     expect(failedTake).toBe(true)
     expect(queue()[0]?.relayPending).toBe(true)
 
@@ -171,7 +185,8 @@ it('锁屏时保存完成后补交排队消息，解锁后重连并收回电脑�
     readAfterTakeFailures = 1
     window.__qnResume?.(30_000)
     await vi.advanceTimersByTimeAsync(300)
-    expect(opened).toHaveBeenCalledTimes(3)
+    expect(opened).toHaveBeenCalledTimes(1)
+    expect(recoveredSince()).toBe(1)
     expect(historyReadsBeforeTake).toBe(1)
     expect(historyReadsAfterTake).toBe(1)
     expect(view()?.status).toBe('running')
@@ -193,17 +208,20 @@ it('锁屏时保存完成后补交排队消息，解锁后重连并收回电脑�
     expect(relayed).toHaveLength(2)
     window.__qnNetworkAvailable?.()
     await vi.advanceTimersByTimeAsync(300)
-    expect(opened).toHaveBeenCalledTimes(4)
+    expect(opened).toHaveBeenCalledTimes(2)
+    expect(recoveredSince()).toBe(1)
     expect(relayed).toHaveLength(3)
     expect(relayed[2]?.request.params.msg.params.input).toEqual([expect.objectContaining({ text: '后台联网后交接' })])
     window.__qnResume?.()
     await vi.advanceTimersByTimeAsync(300)
-    expect(opened).toHaveBeenCalledTimes(5)
+    expect(opened).toHaveBeenCalledTimes(3)
+    expect(recoveredSince()).toBe(1)
 
     // 系统已暂停 WebView，页面没收到隐藏通知，仍按原生上报的时长恢复。
     window.__qnResume?.(30_000)
     await vi.advanceTimersByTimeAsync(300)
-    expect(opened).toHaveBeenCalledTimes(6)
+    expect(opened).toHaveBeenCalledTimes(3)
+    expect(recoveredSince()).toBe(1)
 
     useApp.setState({ backgroundConnectionEnabled: true })
     const creating = state().newThread('codex')
@@ -213,7 +231,8 @@ it('锁屏时保存完成后补交排队消息，解锁后重连并收回电脑�
     // 短暂锁屏也可能漏掉暂停通知，回包随原请求返回时仍能确认这次新建。
     window.__qnResume?.(5_000)
     await vi.advanceTimersByTimeAsync(300)
-    expect(opened).toHaveBeenCalledTimes(7)
+    expect(opened).toHaveBeenCalledTimes(3)
+    expect(recoveredSince()).toBe(1)
     expect(state().selectedThreadId).toBe('t-demo')
     completeCreate?.()
     await expect(advance(creating)).resolves.toBe(true)

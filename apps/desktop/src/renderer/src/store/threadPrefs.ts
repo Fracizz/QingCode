@@ -19,6 +19,8 @@ type ThreadPrefsState = {
   /** 本地归档已补写到目标机后清除。 */
   clearHidden: (targetId: string, key: string) => void
   setRevisionTurn: (targetId: string, key: string, turnId: string) => void
+  /** 记录本机创建的聊天分支，侧栏据此显示分支标记。 */
+  setForkedFrom: (targetId: string, key: string, parentThreadId: string) => void
   /** 会话被永久删除后清掉它的所有本地偏好。 */
   forget: (targetId: string, key: string) => void
 }
@@ -91,6 +93,8 @@ export const useThreadPrefs = create<ThreadPrefsState>((set, get) => {
     },
     setRevisionTurn: (targetId, key, turnId) =>
       patch(targetId, (prefs) => ({ ...prefs, revisionTurns: toggleKey(prefs.revisionTurns, key, turnId) })),
+    setForkedFrom: (targetId, key, parentThreadId) =>
+      patch(targetId, (prefs) => ({ ...prefs, forkedFrom: toggleKey(prefs.forkedFrom ?? {}, key, parentThreadId) })),
     forget: (targetId, key) =>
       patch(targetId, (prefs) => ({
         pinned: toggleKey(prefs.pinned, key, undefined),
@@ -99,6 +103,7 @@ export const useThreadPrefs = create<ThreadPrefsState>((set, get) => {
         hidden: toggleKey(prefs.hidden, key, undefined),
         restoredAt: toggleKey(prefs.restoredAt, key, undefined),
         revisionTurns: toggleKey(prefs.revisionTurns, key, undefined),
+        ...(prefs.forkedFrom && { forkedFrom: toggleKey(prefs.forkedFrom, key, undefined) }),
         ...(prefs.orderByProject && { orderByProject: Object.fromEntries(Object.entries(prefs.orderByProject)
           .map(([id, order]) => [id, order.filter((entry) => entry !== key)] as const)
           .filter(([, order]) => order.length)) }),

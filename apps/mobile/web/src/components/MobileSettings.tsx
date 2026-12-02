@@ -2,7 +2,7 @@ import {
   CODEX_QUOTA_REFRESH_OPTIONS, codexQuotaRefreshLabel, readLocalePreference, saveLocalePreference, t, type LocalePreference,
 } from '@qn/codex-client'
 import {
-  ALargeSmall, Bell, Check, ChevronRight, CornerDownLeft, CornerDownRight, Download, ImageDown, Info, Languages, List, Minus, Moon, Palette, Plus, Sparkles,
+  ALargeSmall, BatteryCharging, Bell, Check, ChevronRight, CornerDownLeft, CornerDownRight, Download, ImageDown, Info, Languages, List, Minus, Moon, Palette, Plus, Sparkles,
   RotateCw, Sun, Wifi, type LucideIcon,
 } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
@@ -168,6 +168,9 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
   const deviceId = useApp((state) => state.activeId)
   const [savingBackground, setSavingBackground] = useState(false)
   const [backgroundError, setBackgroundError] = useState<string | null>(null)
+  // null 表示原生壳不支持查询，旧版安装包不显示这一行。
+  const [batteryExempt, setBatteryExempt] = useState<boolean | null>(null)
+  const [openingBattery, setOpeningBattery] = useState(false)
   const [keepScreenOn, setKeepScreenOn] = useState<boolean | null>(() =>
     browserBuild && browserWakeLockAvailable() ? browserWakeLockEnabled() : null,
   )
@@ -198,6 +201,25 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
   }, [native])
 
   useEffect(() => {
+    if (!native || !background) return
+    let cancelled = false
+    const refresh = () => {
+      void callDevice<{ ignoring?: unknown }>('battery.status').then((result) => {
+        if (!cancelled) setBatteryExempt(result?.ignoring === true)
+      }).catch(() => {
+        if (!cancelled) setBatteryExempt(null)
+      })
+    }
+    refresh()
+    // 从系统设置返回后重新读取豁免状态。
+    window.addEventListener('qn-resume', refresh)
+    return () => {
+      cancelled = true
+      window.removeEventListener('qn-resume', refresh)
+    }
+  }, [native, background])
+
+  useEffect(() => {
     if (!browserBuild || pushUnavailable || !deviceId) return
     let cancelled = false
     setPushError(null)
@@ -219,6 +241,18 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
       setBackgroundError(friendlyError(err, t('无法保存后台连接设置')))
     } finally {
       setSavingBackground(false)
+    }
+  }
+
+  async function openBatterySettings() {
+    setBackgroundError(null)
+    setOpeningBattery(true)
+    try {
+      await callDevice('battery.request')
+    } catch (err) {
+      setBackgroundError(friendlyError(err, t('无法打开电池优化设置')))
+    } finally {
+      setOpeningBattery(false)
     }
   }
 
@@ -353,6 +387,23 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
             {native && (
               <SwitchRow icon={Wifi} title={t('后台保持连接')} checked={background} disabled={savingBackground}
                 hint={t('切到后台或锁屏后保持电脑连接，继续处理已排队消息。')} onChange={(value) => void changeBackground(value)} />
+            )}
+            {native && background && batteryExempt === true && (
+              <div className="qn-setting-row">
+                <RowIcon icon={BatteryCharging} />
+                <RowText title={t('允许后台运行')}
+                  hint={t('已关闭电池优化。部分手机还需在系统设置中允许自启动和后台活动。')} />
+                <Check className="qn-setting-chevron" size={18} aria-hidden />
+              </div>
+            )}
+            {native && background && batteryExempt === false && (
+              <button type="button" className="qn-setting-row qn-setting-link" disabled={openingBattery}
+                onClick={() => void openBatterySettings()}>
+                <RowIcon icon={BatteryCharging} />
+                <RowText title={t('允许后台运行')}
+                  hint={t('系统的电池优化可能在锁屏后断开电脑连接。点此关闭电池优化，部分手机还需允许自启动和后台活动。')} />
+                <ChevronRight className="qn-setting-chevron" size={18} aria-hidden />
+              </button>
             )}
           </SettingGroup>
         )}

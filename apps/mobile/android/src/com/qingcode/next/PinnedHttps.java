@@ -27,6 +27,7 @@ final class PinnedHttps {
   private static final String FINGERPRINT_MARKER = "QN_FINGERPRINT_MISMATCH";
   private static final int CONNECT_TIMEOUT_MS = 8000;
   private static final int READ_TIMEOUT_MS = 30000;
+  private static final String EVENT_CLIENT_HEADER = "X-QingCode-Event-Client";
   private static final int MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
   private static final int DEFAULT_PORT = 38500;
 
@@ -106,10 +107,16 @@ final class PinnedHttps {
   }
 
   static Object exchangeJson(URL target, String fingerprint, String token, JSONObject body) throws Exception {
+    return exchangeJson(target, fingerprint, token, body, null);
+  }
+
+  /** eventClient 标明请求来自哪条页面事件流，网关据此只向该流补发回放。 */
+  static Object exchangeJson(URL target, String fingerprint, String token, JSONObject body, String eventClient)
+    throws Exception {
     HttpsURLConnection connection = null;
     try {
       connection = open(target, new PinnedTrustManager(fingerprint), token,
-        body == null ? "GET" : "POST", false);
+        body == null ? "GET" : "POST", false, eventClient);
       if (body != null) {
         byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
         connection.setDoOutput(true);
@@ -131,7 +138,12 @@ final class PinnedHttps {
   }
 
   static HttpsURLConnection openEvents(URL target, String fingerprint, String token) throws Exception {
-    HttpsURLConnection connection = open(target, new PinnedTrustManager(fingerprint), token, "GET", true);
+    return openEvents(target, fingerprint, token, null);
+  }
+
+  static HttpsURLConnection openEvents(URL target, String fingerprint, String token, String eventClient)
+    throws Exception {
+    HttpsURLConnection connection = open(target, new PinnedTrustManager(fingerprint), token, "GET", true, eventClient);
     boolean ok = false;
     try {
       ensureSuccess(connection);
@@ -156,6 +168,11 @@ final class PinnedHttps {
 
   private static HttpsURLConnection open(URL target, X509TrustManager trustManager, String token,
     String method, boolean events) throws Exception {
+    return open(target, trustManager, token, method, events, null);
+  }
+
+  private static HttpsURLConnection open(URL target, X509TrustManager trustManager, String token,
+    String method, boolean events, String eventClient) throws Exception {
     HttpsURLConnection connection = (HttpsURLConnection) target.openConnection();
     SSLContext context = SSLContext.getInstance("TLS");
     context.init(null, new TrustManager[] { trustManager }, null);
@@ -173,6 +190,10 @@ final class PinnedHttps {
     if (token != null && !token.isEmpty()) {
       validateHeaderValue(token);
       connection.setRequestProperty("Authorization", "Bearer " + token);
+    }
+    if (eventClient != null && !eventClient.isEmpty()) {
+      validateHeaderValue(eventClient);
+      connection.setRequestProperty(EVENT_CLIENT_HEADER, eventClient);
     }
     return connection;
   }

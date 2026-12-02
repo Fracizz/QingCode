@@ -378,16 +378,23 @@ export function createDesktopConnection({
           return
         }
         if (hiddenAt === null) return
-        // WebView 可能继续收到心跳，却已经漏掉锁屏期间的会话事件。
-        const force = networkChanged || !gateway.browser
-          || Date.now() - hiddenAt >= RESUME_RECONNECT_AFTER_MS
+        // 后台保持连接时原生层持续读取同一条流，事件按序到达且有游标兜底；
+        // 流仍有新近心跳就继续用，避免每次解锁、选图都整轮重连回放。
+        // 浏览器切后台后可能暂停读取，久离仍强制重连。
+        const keptAlive = !gateway.browser && keepBackgroundConnection() && !suspendedForBackground
+        const force = networkChanged || (gateway.browser
+          ? Date.now() - hiddenAt >= RESUME_RECONNECT_AFTER_MS
+          : !keptAlive)
         hiddenAt = null
         networkChanged = false
-        controller?.setForeground(true, force)
+        const reconnecting = controller?.setForeground(true, force) ?? true
         if (suspendedForBackground) {
           suspendedForBackground = false
           const activeId = get().activeId
           if (activeId && !get().needsRepair[activeId]) controller?.start(true)
+        } else if (!reconnecting && get().eventsConnected && !reconnectTask) {
+          // 沿用原事件流，不再出现断开窗口；仍按游标补齐各会话并核对正在看的对话。
+          recoverSessions()
         }
         hydrateConnection(true)
         resumeQueues()
@@ -395,6 +402,8 @@ export function createDesktopConnection({
       }
       const onResume = (awayMs = 0) => {
         appPaused = false
+        // 设置页等界面据此刷新系统状态（例如从系统设置返回后的电池优化豁免）。
+        if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') window.dispatchEvent(new Event('qn-resume'))
         // WebView 暂停时可能未及时处理 __qnPause，用 Activity 实测时长补齐。
         if (awayMs > 0) {
           const pausedAt = Date.now() - awayMs
@@ -439,28 +448,30 @@ export function createDesktopConnection({
           })
         }
       }
+      // 重连或回到前台后接回各会话：重读目标与 Agent 设置，按游标补齐事件，再继续队列。
+      function recoverSessions(): void {
+        const epoch = eventStreamEpoch
+        const desktopId = get().activeId
+        for (const session of Object.values(get().sessions)) session.loadedThreads.clear()
+        const targetsReady = get().loadTargets()
+        const task = Promise.all([
+          // 仅链路中断的 Agent 需要等目标状态，已就绪的会话可先恢复。
+          get().attachOpened(undefined, targetsReady), get().loadAgentSettings(),
+        ]).then(() => undefined)
+        reconnectTask = task
+        void task.then(() => {
+          if (reconnectTask !== task) return
+          reconnectTask = null
+          if (!desktopId || epoch !== eventStreamEpoch || get().activeId !== desktopId || !get().eventsConnected) return
+          // 仍在后台时继续交给电脑；在前台则先收回再由手机发送。
+          if (inBackground()) resumeBackgroundQueues()
+          else resumeQueues()
+        }, () => { if (reconnectTask === task) reconnectTask = null })
+      }
       controller = new EventStreamController(gateway, () => activeConnection(get()), {
         onEvent: (event) => get().handleGatewayEvent(event),
         onOpen: (reconnected) => {
-          if (reconnected) {
-            const epoch = eventStreamEpoch
-            const desktopId = get().activeId
-            for (const session of Object.values(get().sessions)) session.loadedThreads.clear()
-            const targetsReady = get().loadTargets()
-            const task = Promise.all([
-              // 仅链路中断的 Agent 需要等目标状态，已就绪的会话可先恢复。
-              get().attachOpened(undefined, targetsReady), get().loadAgentSettings(),
-            ]).then(() => undefined)
-            reconnectTask = task
-            void task.then(() => {
-              if (reconnectTask !== task) return
-              reconnectTask = null
-              if (!desktopId || epoch !== eventStreamEpoch || get().activeId !== desktopId || !get().eventsConnected) return
-              // 仍在后台时继续交给电脑；在前台则先收回再由手机发送。
-              if (inBackground()) resumeBackgroundQueues()
-              else resumeQueues()
-            }, () => { if (reconnectTask === task) reconnectTask = null })
-          }
+          if (reconnected) recoverSessions()
           set({ eventsConnected: true, eventsError: null })
           // 首次连上：收回上次（可能在应用被杀前）交给电脑的队列。
           if (!reconnected && !inBackground()) resumeQueues()

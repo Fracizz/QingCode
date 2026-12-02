@@ -282,3 +282,35 @@ it('桌面收到 Claude 的回答确认后，侧栏将待回答切回运行中',
     vi.unstubAllGlobals()
   }
 })
+
+it.each([
+  { agent: 'codex', source: 'list' },
+  { agent: 'claude', source: 'prefs' },
+  { agent: 'pi', source: 'prefs' },
+] as const)('分支对话在时间旁显示分支标记（$agent，来源 $source）', async ({ agent, source }) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const targetId = `fork-${agent}`
+  const [plain] = toThreadSummaries([{ id: 'plain', name: '原对话', cwd: '/project', updatedAt: Date.now() }], agent)
+  const [branch] = toThreadSummaries([{
+    id: 'branch', name: '原对话 (2)', cwd: '/project', updatedAt: Date.now(),
+    ...(source === 'list' ? { forkedFromId: 'plain' } : {}),
+  }], agent)
+  if (source === 'prefs') useThreadPrefs.getState().setForkedFrom(targetId, threadKey(agent, 'branch'), 'plain')
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const render = (summary: ThreadSummary) => root.render(
+    <TooltipProvider><ThreadRow thread={summary} targetId={targetId} current={false} onActivate={() => {}} /></TooltipProvider>,
+  )
+
+  try {
+    await act(() => render(plain!))
+    expect(host.querySelector('[aria-label="聊天分支"]')).toBeNull()
+    await act(() => render(branch!))
+    expect(host.querySelector('[aria-label="聊天分支"] svg.lucide-git-branch')).toBeTruthy()
+    useThreadPrefs.getState().forget(targetId, threadKey(agent, 'branch'))
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    vi.unstubAllGlobals()
+  }
+})

@@ -1,8 +1,9 @@
 import { RevisionEditor } from '../../../../desktop/src/renderer/src/features/composer/RevisionEditor'
-import { Check, CircleAlert, Copy, FileText, ImageIcon, Pencil, Play, Quote } from 'lucide-react'
+import { Check, CircleAlert, Copy, FileText, ImageIcon, Pencil, Play, Quote, X } from 'lucide-react'
 import { useContext, useEffect, useRef, useState } from 'react'
-import { attachmentReferenceText, attachmentTextPattern, editUserMessage, embeddedImageName, formatSentTime, imagePlaceholder,
-  sentMessageParts, splitComposerTokens, splitSentInlineCode, splitUserText, t, userFileReferences, userMessageDraft, type ItemView, type UserInput } from '@qn/codex-client'
+import { attachmentReferenceText, attachmentTextPattern, editUserMessage, embeddedImageName, formatSentTime, imagePlaceholder, joinDraftQuotes,
+  sentMessageParts, splitComposerTokens, splitDraftQuotes, splitSentInlineCode, splitUserText, t, userFileReferences, userMessageDraft,
+  type DraftQuote, type ItemView, type UserInput } from '@qn/codex-client'
 import { copyWithFeedback } from '../clipboard'
 import { basename, isAbsolutePath, isImagePath, parseFileHref, resolvePath } from '../fileLinks'
 import { ImagePreviewGroup } from './ImageThumbnail'
@@ -27,6 +28,8 @@ export function UserMessage({ item, onQuote, onResend, resendNote, continueActio
 }) {
   const [expanded, setExpanded] = useState(false)
   const [edit, setEdit] = useState<string | null>(null)
+  // 与电脑版一致：编辑时引用以卡片展示，编辑器里只有正文，发送前再按原格式拼回
+  const [quotes, setQuotes] = useState<DraftQuote[]>([])
   const [menu, setMenu] = useState(false)
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -65,10 +68,15 @@ export function UserMessage({ item, onQuote, onResend, resendNote, continueActio
   const long = isLongUserText(body)
   const attachments = item.inputExtras ?? []
   const localImage = attachments.some((item) => item.type === 'localImage')
-  const revision = edit === null ? null : editUserMessage(item, edit)
+  const revision = edit === null ? null : editUserMessage(item, joinDraftQuotes(quotes, edit, parsed.skills))
   // 与电脑版一致：不改内容也能提交，即原样重新发送。
   const canSave = Boolean(onResend && revision && !localImage && (revision.text.trim() || revision.attachments.length))
-  const startEdit = onResend ? () => { setFailed(false); setEdit(body) } : undefined
+  const startEdit = onResend ? () => {
+    setFailed(false)
+    const split = splitDraftQuotes(parsed.text, parsed.skills)
+    setQuotes(split.quotes)
+    setEdit(split.body)
+  } : undefined
 
   const attachmentPattern = attachmentTextPattern(attachmentLinks.keys())
   const skillTokens = parsed.skills.map((name) => ({ name }))
@@ -201,6 +209,27 @@ export function UserMessage({ item, onQuote, onResend, resendNote, continueActio
       {edit !== null && (
         <Dialog title={t('编辑并重发')} onClose={() => { if (!saving) setEdit(null) }}>
           <form onSubmit={(event) => { event.preventDefault(); void submit() }}>
+            {quotes.map((quote, index) => (
+              <div key={index} className="qn-sent-annotation mb-2 text-compact">
+                <figure className="qn-sent-source relative pr-9">
+                  <figcaption className="qn-sent-label"><Quote size={12} aria-hidden />{t('引用原文')}</figcaption>
+                  <blockquote className="qn-sent-quote whitespace-pre-wrap break-words">{quote.quote}</blockquote>
+                  <Button variant="ghost" className="qn-icon-button absolute right-0 top-0" aria-label={t('删除引用')} disabled={saving}
+                    onClick={() => setQuotes((current) => current.filter((_, position) => position !== index))}>
+                    <X size={15} aria-hidden />
+                  </Button>
+                </figure>
+                <label className="qn-sent-comment block">
+                  <span className="qn-sent-label">{t('评论')}</span>
+                  <textarea className="qn-input block w-full resize-none [field-sizing:content]" rows={1} value={quote.comment}
+                    placeholder={t('添加评论（可选）')} disabled={saving}
+                    onChange={(event) => {
+                      const comment = event.target.value
+                      setQuotes((current) => current.map((entry, position) => position === index ? { ...entry, comment } : entry))
+                    }} />
+                </label>
+              </div>
+            ))}
             <RevisionEditor className="qn-input" label={t('修改消息')} value={edit} skills={skillTokens}
               disabled={saving} onChange={setEdit} />
             {resendNote && <p className="mt-2 text-xs text-qn-muted">{resendNote}</p>}

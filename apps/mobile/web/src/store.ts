@@ -385,6 +385,7 @@ export const defaultAgentFor = (
 
 let refreshToken = 0
 const THREAD_NAVIGATION_TIMEOUT_MS = 30_000
+const THREAD_REOPEN_WAIT_MS = 120_000
 const TARGET_LIST_MAX_AGE_MS = 15_000
 type ArchiveListener = (desktopId: string, targetId: string, thread: Pick<ThreadSummary, 'agent' | 'id'>) => void
 const archiveListeners = new Set<ArchiveListener>()
@@ -396,6 +397,19 @@ const archiveListeners = new Set<ArchiveListener>()
 export function onThreadArchived(listener: ArchiveListener): () => void {
   archiveListeners.add(listener)
   return () => { archiveListeners.delete(listener) }
+}
+
+type ForkListener = (desktopId: string, thread: { targetId: string; agent: AgentKind; id: string }) => void
+const forkListeners = new Set<ForkListener>()
+
+/** 手机创建聊天分支后回调，供会话列表记录分支标记（Claude、pi 的列表不带分支来源）。 */
+export function onThreadForked(listener: ForkListener): () => void {
+  forkListeners.add(listener)
+  return () => { forkListeners.delete(listener) }
+}
+
+const notifyThreadForked = (desktopId: string, targetId: string, agent: AgentKind, id: string): void => {
+  for (const listener of forkListeners) listener(desktopId, { targetId, agent, id })
 }
 
 type ServerEvtListener = (desktopId: string, targetId: string, name: string, payload: unknown) => void
@@ -1291,6 +1305,7 @@ export const useApp = create<AppState>((set, get, api) => {
     isFreshThread: (key) => freshThreads.has(key),
     rememberFreshThread: (key, cwd) => { freshThreads.set(key, cwd) },
     rememberLocalThread,
+    rememberForkedThread: (address, threadId) => notifyThreadForked(address.desktopId, address.targetId, address.agent, threadId),
     rememberSentModelPrefs,
     selectSentThread: (threadId) => {
       const opened = beginNavigation()
@@ -2091,6 +2106,14 @@ export const useApp = create<AppState>((set, get, api) => {
           return undefined
         }
       }
+      // 等事件流超时说明电脑暂时连不上，交给外层提示并在恢复后重开。
+      let eventsTimedOut = false
+      const awaitEvents = async (alive: () => boolean = shouldLoad): Promise<boolean> => {
+        if (await desktopConnection.waitForEvents(conn.id, alive)) return true
+        const state = get()
+        if (alive() && state.activeId === conn.id && !state.needsRepair[conn.id]) eventsTimedOut = true
+        return false
+      }
       const loadHistory = async (): Promise<boolean> => {
         if (!shouldLoad()) return false
         let session = get().sessions[key]
@@ -2111,7 +2134,7 @@ export const useApp = create<AppState>((set, get, api) => {
           }
         }
         if (!result || !session) {
-          if (!(await desktopConnection.waitForEvents(conn.id, shouldLoad))) return false
+          if (!(await awaitEvents())) return false
           // 应用重开时先收回代发，再读历史，避免把代发期间的旧空闲状态当成可发送。
           if (hasRelayedSends()) await sendQueue.takeBackTask(openingThread.desktopId)?.catch(() => undefined)
           if (!shouldLoad()) return false
@@ -2121,7 +2144,7 @@ export const useApp = create<AppState>((set, get, api) => {
           if (!ready || !session) {
             throw new NativeRequestError(session?.openError ?? t('{agent} 未就绪', { agent: agentLabel(picked) }), session?.openErrorCode)
           }
-          if (!(await desktopConnection.waitForEvents(conn.id, shouldLoad))) return false
+          if (!(await awaitEvents())) return false
           streamEpoch = desktopConnection.eventStreamEpoch
           before = get().sessions[key]?.state.threads[id]
           if (tryFastHistory) result = await readFastHistory()
@@ -2133,7 +2156,7 @@ export const useApp = create<AppState>((set, get, api) => {
           } catch (err) {
             if (!shouldLoad()) return false
             if (isTargetDisconnected(err) || picked !== 'codex' || isOversizeHistoryResponse(err)) throw err
-            if (!(await desktopConnection.waitForEvents(conn.id, shouldLoad))) return false
+            if (!(await awaitEvents())) return false
             result = { ...await openThreadHistory(session.rpc, id, 'read', shouldLoad), resumed: false }
           }
         }
@@ -2186,13 +2209,36 @@ export const useApp = create<AppState>((set, get, api) => {
           return isCurrent() && !archived() ? loadHistory() : false
         }
       }
+      const reopenWhenConnected = () => {
+        // 用户没有离开当前页面时，事件流恢复后自动重开；切走、换电脑或超过两分钟就放弃。
+        const navigation = navigationEpoch
+        const page = get().page
+        let unsubscribe = () => undefined as void
+        const stop = () => {
+          clearTimeout(expiry)
+          unsubscribe()
+        }
+        const expiry = setTimeout(stop, THREAD_REOPEN_WAIT_MS)
+        unsubscribe = api.subscribe((state) => {
+          if (navigation !== navigationEpoch || state.page !== page || state.activeId !== conn.id || state.needsRepair[conn.id]) stop()
+          else if (state.eventsConnected) {
+            stop()
+            void get().openThread(id, picked, workspace, { restoring, targetId: requestedTarget })
+          }
+        })
+      }
       let timer: ReturnType<typeof setTimeout> | undefined
       try {
         // 目标连接、恢复会话和历史兜底共用一次等待，迟到的回包不能再切换页面。
         const deadline = new Promise<never>((_, reject) => {
           timer = setTimeout(() => reject(new Error(t('打开对话超时，请检查电脑连接后重试'))), THREAD_NAVIGATION_TIMEOUT_MS)
         })
-        return await Promise.race([openHistory(), deadline])
+        const opened = await Promise.race([openHistory(), deadline])
+        if (!opened && eventsTimedOut && isCurrent()) {
+          set({ error: t('电脑连接尚未恢复，连上后会自动打开这条对话') })
+          reopenWhenConnected()
+        }
+        return opened
       } catch (err) {
         if (isCurrent() && picked === 'codex' && isCodexHistoryMissing(err)) {
           // 重试同一目标也打不开，提示常驻到用户处理，并直接给出归档。
@@ -2422,6 +2468,7 @@ export const useApp = create<AppState>((set, get, api) => {
       const result = await session.rpc.request('thread/fork', { threadId, ...(lastTurnId ? { lastTurnId } : {}), excludeTurns: true })
       if (navigation !== navigationEpoch || epoch !== desktopConnection.desktopEpoch) return false
       if (!result.thread?.id || result.thread.id === threadId) throw new Error(t('创建分支失败'))
+      notifyThreadForked(address.desktopId, targetId, agent, result.thread.id)
       const opened = await get().openThread(result.thread.id, agent)
       if (epoch === desktopConnection.desktopEpoch) {
         get().rememberThreadPrefs(targetId, agent, result.thread.id, { ...prefs, seen: undefined })

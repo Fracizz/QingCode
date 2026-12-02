@@ -75,6 +75,8 @@ export class MobileCodexTransport implements CodexTransport {
   private deferredLive: RecvMessage[] | null = null
   private deferredBytes = 0
   private replayOverflow = false
+  private replayActivityAt = 0
+  private completedReplaySeq: number | null = null
   private replayReady: Promise<boolean> | null = null
   private finishReplay: ((completed: boolean) => void) | undefined
   private disposed = false
@@ -114,6 +116,8 @@ export class MobileCodexTransport implements CodexTransport {
   handleRecv(payload: unknown): void {
     const recv = filterRecv(payload, this.targetId, this.agent)
     if (!recv) return
+    // 回放仍在抵达时延长等待结束事件的时限，积压较多的慢网也能完成接入。
+    if (isRecord(payload) && payload.replay === true) this.replayActivityAt = Date.now()
     if (recv.seq === null && isRecord(recv.msg) && recv.msg.method === 'qingcode/backgroundTasks/snapshot' && isRecord(payload)) {
       this.backgroundTaskSeq = seqOf(payload.backgroundTaskSeq)
     }
@@ -150,6 +154,7 @@ export class MobileCodexTransport implements CodexTransport {
     this.deferredLive = null
     this.deferredBytes = 0
     if (lastSeq !== undefined) this.setLastSeq(lastSeq)
+    this.completedReplaySeq = lastSeq ?? null
     if (saved) reconcilePending?.()
     for (const recv of saved ?? []) {
       // 网关回放已覆盖到快照游标，暂存的旧帧不能再恢复已处理的请求。
@@ -163,6 +168,16 @@ export class MobileCodexTransport implements CodexTransport {
 
   cancelReplay(ready: Promise<boolean>): void {
     if (this.replayReady === ready) void this.beginReplay(true)
+  }
+
+  /** 最近一次收到回放帧的时间，没有收到过时为 0。 */
+  replayActivity(): number {
+    return this.replayActivityAt
+  }
+
+  /** 最近一次回放结束事件携带的游标，用来识别上一次接入迟到的结束事件；未携带时为 null。 */
+  replayCompletedThrough(): number | null {
+    return this.completedReplaySeq
   }
 
   consumeReplayOverflow(): boolean {
@@ -203,6 +218,7 @@ export class MobileCodexTransport implements CodexTransport {
   resetSequence(): void {
     this.lastSeq = null
     this.backgroundTaskSeq = null
+    this.completedReplaySeq = null
     this.seen.clear()
   }
 
@@ -257,6 +273,8 @@ type TimerHandle = ReturnType<typeof setTimeout>
 const OFFLINE_GRACE_MS = 15_000
 // 网关 20 秒一次心跳；超过两次没收到任何帧视为半开连接。
 const STALE_STREAM_MS = 45_000
+// 回到前台时更严格：超过一次心跳间隔加余量仍无帧，就不再信任这条流。
+const RESUME_STALE_MS = 25_000
 const WATCHDOG_INTERVAL_MS = 15_000
 
 export class EventStreamController {
@@ -301,19 +319,22 @@ export class EventStreamController {
     this.closeStream()
   }
 
-  setForeground(foreground: boolean, force = false): void {
+  /** 返回 true 表示正在或将要重新打开事件流，恢复由 onOpen 接手。 */
+  setForeground(foreground: boolean, force = false): boolean {
     if (foreground === this.foreground) {
-      if (foreground && force) this.wake(true)
-      return
+      return foreground && force ? this.wake(true) : this.opening || !this.stream
     }
     this.foreground = foreground
     // 锁屏期间的失败不计入提示，回到前台后重新确认。
     this.firstFailureAt = null
     if (foreground) {
       this.attempts = 0
-      this.wake(force)
+      const reconnecting = this.wake(force, RESUME_STALE_MS)
       this.armWatchdog()
-    } else this.clearWatchdog()
+      return reconnecting
+    }
+    this.clearWatchdog()
+    return false
   }
 
   networkLost(): void {
@@ -328,23 +349,26 @@ export class EventStreamController {
     }
   }
 
-  wake(force = false): void {
-    if (this.stopped) return
+  /** 返回 true 表示事件流不可用或正在重连。 */
+  wake(force = false, staleMs = STALE_STREAM_MS): boolean {
+    if (this.stopped) return true
     if (force) this.attempts = 0
     if (this.opening) {
       // 网络刚恢复时，正在拨号的请求仍可能沿旧网络超时。
       this.retryImmediately ||= force
-      return
+      return true
     }
     // 网关 20 秒一次心跳，休眠后原有 socket 可能还没报告断开。
-    if (force || !this.stream || Date.now() - this.lastMessageAt > STALE_STREAM_MS) {
+    if (force || !this.stream || Date.now() - this.lastMessageAt > staleMs) {
       if (this.stream) {
         this.closeStream()
         this.handlers.onClose()
       }
       this.clearTimer()
       void this.open(this.generation, true)
+      return true
     }
+    return false
   }
 
   private async open(generation: number, reconnected: boolean): Promise<void> {

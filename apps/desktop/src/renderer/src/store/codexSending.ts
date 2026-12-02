@@ -9,7 +9,8 @@ import {
 import { canContinueQueued, isPendingBranch, replacePendingText } from './pendingQueue'
 import { friendlyError } from '../lib/errors'
 import { agentLabel, sessionKey } from '../lib/agents'
-import { toTimestamp } from '../lib/threads'
+import { threadKey, toTimestamp } from '../lib/threads'
+import { useThreadPrefs } from './threadPrefs'
 import { agentPrefs } from '../features/settings/settingsModel'
 import { useSettings } from '../features/settings/settingsStore'
 import { useRateLimits } from './rateLimits'
@@ -663,6 +664,9 @@ export function createCodexSending({ get, set }: CodexStore, {
           const lastTurnId = source?.turns?.findLast((turn) => turn.outcome)?.id
             ?? ((!source || source.historyCursor) ? await readLatestEndedTurnId(session.rpc, chat.threadId) : null)
           ;({ thread } = await forkThread(session.rpc, chat.threadId, lastTurnId ?? undefined))
+          if (thread?.id && thread.id !== chat.threadId) {
+            useThreadPrefs.getState().setForkedFrom(chat.targetId, threadKey(chat.agent, thread.id), chat.threadId)
+          }
           // 分支会复制原标题，自动加 (n) 后缀区分；改名失败不影响发送。
           const title = thread?.id ? forkedThreadTitle(get(), chat.targetId, chat.agent, chat.threadId) : null
           if (title) {

@@ -73,6 +73,31 @@ describe('seq 与回放解析', () => {
 })
 
 describe('MobileCodexTransport', () => {
+  it('记录回放进度与结束事件游标，换代时清空', () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(1_000)
+      const transport = new MobileCodexTransport('local', vi.fn(async () => undefined))
+      expect(transport.replayActivity()).toBe(0)
+      void transport.beginReplay()
+      transport.handleRecv({ targetId: 'local', seq: 1, msg: { method: 'item/agentMessage/delta' }, replay: true })
+      expect(transport.replayActivity()).toBe(1_000)
+      vi.setSystemTime(2_000)
+      // 实时帧不算回放进度。
+      transport.handleRecv({ targetId: 'local', seq: 2, msg: { method: 'item/agentMessage/delta' } })
+      expect(transport.replayActivity()).toBe(1_000)
+      transport.completeReplay(5)
+      expect(transport.replayCompletedThrough()).toBe(5)
+      transport.completeReplay()
+      expect(transport.replayCompletedThrough()).toBeNull()
+      transport.completeReplay(7)
+      transport.resetSequence()
+      expect(transport.replayCompletedThrough()).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('重连时先应用定向回放，再应用重叠的实时事件；保留旧序号的未决审批', () => {
     const transport = new MobileCodexTransport('local', async () => null)
     const seen: Array<number | null> = []
@@ -217,6 +242,36 @@ function fakeStreamGateway() {
 }
 
 describe('EventStreamController', () => {
+  it('回到前台时有新近心跳就沿用原流，超过一次心跳间隔无帧才重连', async () => {
+    vi.useFakeTimers()
+    const { gateway, emit } = fakeStreamGateway()
+    const handlers = { onEvent: vi.fn(), onOpen: vi.fn(), onClose: vi.fn() }
+    const controller = new EventStreamController(gateway, () => CONN, handlers)
+    try {
+      controller.start()
+      await vi.advanceTimersByTimeAsync(0)
+      controller.setForeground(false)
+      await vi.advanceTimersByTimeAsync(20_000)
+      emit({ stream: 's1', event: { name: 'ping' } })
+      await vi.advanceTimersByTimeAsync(4_000)
+      expect(controller.setForeground(true)).toBe(false)
+      expect(gateway.openEvents).toHaveBeenCalledTimes(1)
+      expect(handlers.onClose).not.toHaveBeenCalled()
+
+      controller.setForeground(false)
+      await vi.advanceTimersByTimeAsync(25_001)
+      gateway.openEvents.mockResolvedValueOnce('s2')
+      expect(controller.setForeground(true)).toBe(true)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(gateway.openEvents).toHaveBeenCalledTimes(2)
+      expect(handlers.onClose).toHaveBeenCalledTimes(1)
+      expect(handlers.onOpen).toHaveBeenLastCalledWith(true)
+    } finally {
+      controller.stop()
+      vi.useRealTimers()
+    }
+  })
+
   it('打开流后分发事件；断开按退避重连并对已打开目标重新 attach', async () => {
     const { gateway, emit } = fakeStreamGateway()
     const scheduled: Array<{ fn: () => void; ms: number }> = []

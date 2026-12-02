@@ -26,6 +26,8 @@ export type ThreadSummary = {
   activity?: ThreadActivity
   /** 会话所属 Agent；打开会话时必须用它对应的会话通道。 */
   agent: AgentKind
+  /** 分支来源会话 ID：Codex 由 thread/list 的 forkedFromId 给出。 */
+  forkedFrom?: string
 }
 
 export type Annotation = { id: string; quote: string; comment: string }
@@ -350,6 +352,7 @@ export function toThreadSummaries(value: unknown, agent: AgentKind = 'codex'): T
     if (!id) continue
     const preview = cleanThreadText(text(entry.preview))
     const activity = threadActivityFromStatus(entry.status)
+    const forkedFrom = text(entry.forkedFromId)
     summaries.push({
       id,
       title: cleanThreadText(text(entry.name)) || preview.split('\n')[0]?.trim() || t('未命名对话'),
@@ -360,6 +363,7 @@ export function toThreadSummaries(value: unknown, agent: AgentKind = 'codex'): T
       ...(toTimestamp(entry.createdAt) ? { createdAt: toTimestamp(entry.createdAt) } : {}),
       agent,
       ...(activity ? { activity } : {}),
+      ...(forkedFrom ? { forkedFrom } : {}),
     })
   }
   return summaries.sort(byCreatedAt)

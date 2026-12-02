@@ -175,6 +175,9 @@ it('首次接入失败可重试，解锁后已有 Agent 的对话可在事件重
     const previousAttachCount = attachCount
     let resumeStream!: () => void
     holdStream = new Promise<void>((resolve) => { resumeStream = resolve })
+    // 锁屏期间换网，解锁后必须换新事件流。
+    window.__qnPause?.()
+    window.__qnNetworkLost?.()
     window.__qnResume?.(30_000)
     expect(app().eventsConnected).toBe(false)
 

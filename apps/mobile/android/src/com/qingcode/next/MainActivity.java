@@ -41,6 +41,7 @@ import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 public final class MainActivity extends Activity implements NativeBridge.Callback {
@@ -61,6 +62,7 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
   private boolean desktopConnectionActive;
   private boolean connectionServiceStarted;
   private boolean backPending;
+  private final AtomicLong pendingDelivery = new AtomicLong();
   private ConnectivityManager connectivity;
   private ConnectivityManager.NetworkCallback networkCallback;
   private Network defaultNetwork;
@@ -304,16 +306,32 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
     String script = "(function(){try{return typeof window.__qnNativeCallback==='function'"
       + " ? (window.__qnNativeCallback(" + Json.quote(json) + "), true) : false}"
       + "catch(e){return false}})()";
+    long cost = script.length();
+    // 记下尚未在页面执行完的长度。后台时页面可能被降频，桥接层据此断开积压的事件流，避免内存被撑爆。
+    pendingDelivery.addAndGet(cost);
     runOnUiThread(new Runnable() {
       @Override public void run() {
-        if (destroyed || webView == null) return;
+        if (destroyed || webView == null) {
+          releaseDelivery(cost);
+          return;
+        }
         try {
-          webView.evaluateJavascript(script, null);
+          webView.evaluateJavascript(script, value -> releaseDelivery(cost));
         } catch (RuntimeException ignored) {
           // 页面卸载过程中 JS 执行失败无需向原生层回传。
+          releaseDelivery(cost);
         }
       }
     });
+  }
+
+  private void releaseDelivery(long cost) {
+    // 页面重载时计数已清零，旧页面迟到的回调不能把它减成负数。
+    pendingDelivery.updateAndGet(value -> Math.max(0, value - cost));
+  }
+
+  @Override public long pendingDeliveryChars() {
+    return pendingDelivery.get();
   }
 
   @Override public void onBackPressed() {
@@ -458,6 +476,11 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
       @Override public boolean shouldOverrideUrlLoading(WebView current, WebResourceRequest request) {
         if (!request.isForMainFrame()) return true;
         return overrideUrl(request.getUrl().toString());
+      }
+
+      // 页面重新加载后旧页面的回调不会再执行，积压计数从零开始。
+      @Override public void onPageStarted(WebView current, String url, android.graphics.Bitmap favicon) {
+        if (current == webView) pendingDelivery.set(0);
       }
 
       // 每次页面加载后重新下发安全区尺寸，原生侧的 insets 回调可能早于页面就绪。

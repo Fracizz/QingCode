@@ -10,6 +10,8 @@ import type { AgentKind, Connection } from '../types'
 import { activeConnection, sendKey, type SendAddress } from './chatState'
 
 const REPLAY_COMPLETION_TIMEOUT_MS = 10_000
+// 按 1s→30s 退避，约一分钟后仍失败才放弃自动接回。
+const MAX_VISIBLE_RECOVERY_RETRIES = 5
 
 function supportsMobileAccess(result: unknown): boolean {
   return isRecord(result) && result.mobileAccessModes === true
@@ -138,7 +140,7 @@ export function createAgentSessions({
     const streamClosed = () => new NativeRequestError(t('事件连接已断开'), 'disconnected')
     if (!get().eventsConnected) throw streamClosed()
     const streamEpoch = connection().eventStreamEpoch
-    const ready = session.transport.beginReplay()
+    let ready = session.transport.beginReplay()
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
       const request = serverRpc<unknown>(conn, {
@@ -153,11 +155,29 @@ export function createAgentSessions({
       })])
       const isolatedReplay = isRecord(result) && result.isolatedReplay === true
       if (isolatedReplay) {
-        // HTTP 已返回时，仍须等同一事件流应用完回放。未收到结束事件时允许重试。
+        // HTTP 已返回时，仍须等同一事件流应用完回放。回放帧仍在抵达就继续等，
+        // 连续 10 秒既无回放帧也无结束事件才允许重试。
+        const waitingSince = Date.now()
         const deadline = new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new NativeRequestError(t('请求超时，请检查电脑是否在线'), 'timeout')), REPLAY_COMPLETION_TIMEOUT_MS)
+          const check = () => {
+            const idle = Date.now() - Math.max(waitingSince, session.transport.replayActivity())
+            if (idle >= REPLAY_COMPLETION_TIMEOUT_MS) reject(new NativeRequestError(t('请求超时，请检查电脑是否在线'), 'timeout'))
+            else timer = setTimeout(check, REPLAY_COMPLETION_TIMEOUT_MS - idle)
+          }
+          timer = setTimeout(check, REPLAY_COMPLETION_TIMEOUT_MS)
         })
-        if (!(await Promise.race([ready, deadline]))) throw streamClosed()
+        let completed = await Promise.race([ready, deadline])
+        // 上一次超时接入的结束事件可能迟到，游标未覆盖本次回放时继续等本次的结束事件。
+        const target = attachResult(result).lastSeq
+        const stale = () => {
+          const through = session.transport.replayCompletedThrough()
+          return target !== null && through !== null && through < target
+        }
+        while (completed && stale()) {
+          ready = session.transport.beginReplay()
+          completed = await Promise.race([ready, deadline])
+        }
+        if (!completed) throw streamClosed()
       }
       if (streamEpoch !== connection().eventStreamEpoch) throw streamClosed()
       if (!isolatedReplay) session.transport.completeReplay()
@@ -245,7 +265,10 @@ export function createAgentSessions({
           if (recovery.streamEpoch !== connection().eventStreamEpoch || recovery.linkEpoch !== targetLinkEpoch(targetId) ||
               recovery.restartEpoch !== get().sessions[key]?.restartEpoch) return false
           if (!attached && get().sessions[key]?.opened) return false
-        } else if (recovery) await recovery.task
+        } else if (recovery) {
+          // 打开历史只依赖该通道接回，其它对话的历史补读与队列核对在后台继续。
+          if (!(await recovery.replay)) await recovery.task
+        }
       } else {
         const reconnect = connection().reconnectTask
         if (reconnect) await reconnect
@@ -387,7 +410,7 @@ export function createAgentSessions({
     let finishReplay!: (attached: boolean) => void
     const replay = new Promise<boolean>((resolve) => { finishReplay = resolve })
     const task = Promise.resolve().then(async () => {
-      if (await recoverSession(conn, session, isCurrent, finishReplay, targetsReady) && isCurrent()) {
+      if (await recoverSession(conn, session, isCurrent, finishReplay, targetsReady, attempt) && isCurrent()) {
         scheduleRecovery(conn, session, attempt)
       }
     }).finally(() => {
@@ -398,7 +421,7 @@ export function createAgentSessions({
     return task
   }
 
-  async function recoverSession(conn: Connection, session: AgentSession, isCurrent: () => boolean, finishReplay: (attached: boolean) => void, targetsReady?: Promise<void>) {
+  async function recoverSession(conn: Connection, session: AgentSession, isCurrent: () => boolean, finishReplay: (attached: boolean) => void, targetsReady?: Promise<void>, attempt = 0) {
     if (!isCurrent() || (!session.opened && !showsConversation(session))) return
     const targetState = () => get().targetStates[session.targetId]?.state
     if (session.linkInterrupted && targetState() && targetState() !== 'ready') {
@@ -514,7 +537,8 @@ export function createAgentSessions({
     } catch (err) {
       if (!isCurrent()) return
       connection().markRepairError(conn, epoch, err)
-      if (isRetryableSessionRecovery(err)) {
+      // 正在查看的对话遇到非网络错误也按退避再试几次，避免停在旧内容上不再更新。
+      if (isRetryableSessionRecovery(err) || (showsConversation(session) && attempt < MAX_VISIBLE_RECOVERY_RETRIES)) {
         patchSession(session.key, (value) => ({ ...value, linkInterrupted: true }), session)
         return true
       }

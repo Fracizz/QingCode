@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import { asyncQuestionReply } from './asyncQuestions'
 import type { UserInput } from './codex-types'
 import { itemViewFromRaw, userItemFromInput } from './conversationItems'
-import { sentMessageParts, splitSentInlineCode } from './sentMessage'
+import { joinDraftQuotes, sentMessageParts, splitDraftQuotes, splitSentInlineCode } from './sentMessage'
 
 it('已提交的多题回答按原始对应关系显示，答案可有多个段落或包含引用', () => {
   const reply = asyncQuestionReply([
@@ -39,4 +39,17 @@ it('保留不成对的反引号并识别成对的行内代码', () => {
     { text: 'src/a.ts', code: true },
     { text: ' 和 `未闭合' },
   ])
+})
+
+it('编辑草稿把开头的引用拆成卡片，拼回时与原文一致，技能命令仍在最前', () => {
+  const text = '> 原 AI 容器已恢复\n> 第二行\n修改部署技能\n\n> 另一段\n\n请一起处理'
+  const split = splitDraftQuotes(text, ['deploy'])
+  expect(split).toEqual({
+    quotes: [{ quote: '原 AI 容器已恢复\n第二行', comment: '修改部署技能' }, { quote: '另一段', comment: '' }],
+    body: '/deploy 请一起处理',
+  })
+  expect(joinDraftQuotes(split.quotes, split.body, ['deploy'])).toBe(`/deploy ${text}`)
+  expect(joinDraftQuotes([], 'only', [])).toBe('only')
+  expect(joinDraftQuotes([{ quote: 'q', comment: ' c ' }], '', [])).toBe('> q\nc')
+  expect(splitDraftQuotes('普通消息', [])).toEqual({ quotes: [], body: '普通消息' })
 })

@@ -31,6 +31,45 @@ export function sentMessageParts(text: string, skills: readonly string[], answer
   return parts
 }
 
+export type DraftQuote = { quote: string; comment: string }
+
+const SKILL_LEAD = /^\/([\p{L}\p{N}_.:-]+)(?:\s+|$)/u
+
+/**
+ * 编辑已发送消息时把开头的引用拆成卡片，编辑器只放剩余正文（含技能前缀），
+ * 避免用户在输入框里看到并误改 "> " 标记。
+ */
+export function splitDraftQuotes(text: string, skills: readonly string[]): { quotes: DraftQuote[]; body: string } {
+  const quotes: DraftQuote[] = []
+  let rest = ''
+  for (const part of sentMessageParts(text, [])) {
+    if (part.kind === 'annotation') quotes.push({ quote: part.quote, comment: part.text })
+    else if (part.kind === 'text') rest = part.text
+  }
+  if (quotes.length === 0) return { quotes, body: formatSkillText(text, skills).replace(/\r\n?/g, '\n') }
+  return { quotes, body: formatSkillText(rest, skills).replace(/\r\n?/g, '\n') }
+}
+
+/** 按 §12 的纯文本格式拼回引用；开头的技能命令仍排在引用之前，命令才会被识别。 */
+export function joinDraftQuotes(quotes: readonly DraftQuote[], body: string, skills: readonly string[]): string {
+  const blocks = quotes.flatMap(({ quote, comment }) => {
+    const lines = quote.replace(/\r\n?/g, '\n').replace(/\n+$/, '')
+    if (!lines.trim()) return []
+    const block = lines.split('\n').map((line) => `> ${line}`).join('\n')
+    return [comment.trim() ? `${block}\n${comment.trim()}` : block]
+  })
+  if (blocks.length === 0) return body
+  let rest = body
+  const lead: string[] = []
+  for (let match = SKILL_LEAD.exec(rest); match && skills.includes(match[1]!); match = SKILL_LEAD.exec(rest)) {
+    lead.push(`/${match[1]}`)
+    rest = rest.slice(match[0].length)
+  }
+  const prefix = blocks.join('\n\n')
+  const message = rest.trim() ? `${prefix}\n\n${rest.trim()}` : prefix
+  return [...lead, message].join(' ')
+}
+
 /** 只识别成对的行内反引号，让引用中的路径、标识符易读，保留其他文字原样。 */
 export function splitSentInlineCode(text: string): { text: string; code?: true }[] {
   const parts: { text: string; code?: true }[] = []
