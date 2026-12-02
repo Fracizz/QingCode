@@ -7,7 +7,7 @@ import { sessionKey } from '../lib/agents'
 import { applyThreadPrefs } from '../lib/threadPrefs'
 import { toThreadSummaries } from '../lib/threads'
 import { composerDraftKey, currentChatKey, currentSideApprovals, currentThreadApprovals, currentThreads, pendingDraftFor, pendingSendKey, threadListFor, useCodex } from './codex'
-import { newSideChat } from './codexState'
+import { newSideChat, threadListKey } from './codexState'
 import { useDock } from './dock'
 import { useModels } from './models'
 import { useTargets } from './targets'
@@ -292,6 +292,37 @@ describe('归档会话', () => {
       ['local', 'thread/archive', { threadId }],
     ])
     expect(store().currentThreadId).toBe(threadId)
+  })
+
+  it('归档后补齐旧页时，新建且仍在运行的对话留在前面', async () => {
+    const store = useCodex.getState
+    const scope = { targetId: 'local', cwd: '/work' }
+    const row = (id: string, updatedAt: number) => ({ ...oldThread(id), updatedAt })
+    const running = { ...row('new-running', 500), status: { type: 'active' as const } }
+    const archived = row('archived', 400)
+    const older = row('older', 300)
+    const olderPage = row('older-page', 200)
+    const threads = toThreadSummaries([archived, older, running])
+    useCodex.setState({
+      currentCwd: scope.cwd, currentThreadId: running.id,
+      threadLists: { [threadListKey(scope)]: { ...scope, threads, loading: false, error: null } },
+    })
+    callMock.mockImplementation(async (method: string, params?: CallParams) => {
+      const msg = params?.msg
+      if (msg?.method !== 'thread/list' || params?.agent !== 'codex') return fakeCall(method, params)
+      const result = msg.params?.cursor
+        ? { data: [olderPage] }
+        : { data: [running, older], nextCursor: 'older' }
+      emitRecv({ id: msg.id, result }, params.agent, params.targetId)
+      return {}
+    })
+
+    await expect(store().archiveThread(archived.id, 'codex')).resolves.toBe(true)
+    await store().refreshThreads(scope)
+
+    expect(threadListFor(store(), scope.targetId, scope.cwd)?.threads.map(({ id, activity }) => [id, activity])).toEqual([
+      [running.id, 'running'], [older.id, undefined], [olderPage.id, undefined],
+    ])
   })
 
   it.each([

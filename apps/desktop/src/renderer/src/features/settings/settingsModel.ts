@@ -471,7 +471,7 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     id: 'connections',
     section: 'connections',
     title: t('已保存的连接'),
-    keywords: ['连接', '目标', 'ssh', '主机', '编辑', '删除', '地址', 'connection', '直连', '已保存的连接', 'saved connections', 'target', 'host', 'edit', 'delete', 'address', 'direct', '强制更新 Server', 'force update server', '启动时自动连接', 'connect on startup'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+    keywords: ['连接', '目标', 'ssh', '主机', '新增连接', '添加 SSH 连接', 'add connection', 'add ssh connection', '编辑', '删除', '地址', 'connection', '直连', '已保存的连接', 'saved connections', 'target', 'host', 'edit', 'delete', 'address', 'direct', '强制更新 Server', 'force update server', '启动时自动连接', 'connect on startup'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
   {
     id: 'agent-plugins',

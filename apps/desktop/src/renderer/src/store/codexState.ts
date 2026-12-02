@@ -84,6 +84,8 @@ export type SideChatState = {
   threadId: string | null
   /** 持久分支保留在会话列表，侧栏只是它的打开位置。 */
   forked?: true
+  /** 会话列表刷新前，先显示创建分支时的标题。 */
+  title?: string
   draft: string
   draftId: symbol
   attachments?: Attachment[]

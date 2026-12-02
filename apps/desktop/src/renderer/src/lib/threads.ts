@@ -100,20 +100,27 @@ export function mergeThreadSummaries(lists: readonly ThreadSummary[][]): ThreadS
     .sort((a, b) => b.updatedAt - a.updatedAt || a.agent.localeCompare(b.agent))
 }
 
-// 项目列表刷新时保留已有行的位置，同时采用服务端最新的标题、时间和状态。
-export function refreshThreadOrder(previous: ThreadSummary[], incoming: ThreadSummary[]): ThreadSummary[] {
+// 用已有行原来的时间定位新行，避免补齐旧页或更新时间变化时重排已显示的对话。
+export function refreshThreadOrder(
+  previous: ThreadSummary[], incoming: ThreadSummary[], { partial = false }: { partial?: boolean } = {},
+): ThreadSummary[] {
   if (!previous.length) return incoming
   const remaining = new Map(incoming.map(thread => [threadKey(thread.agent, thread.id), thread]))
-  const existing: ThreadSummary[] = []
+  const existing: Array<{ row: ThreadSummary; previousTime: number }> = []
   for (const thread of previous) {
     const key = threadKey(thread.agent, thread.id)
     const updated = remaining.get(key)
-    if (updated) {
-      existing.push(updated)
-      remaining.delete(key)
-    }
+    if (updated || partial) existing.push({ row: updated ?? thread, previousTime: thread.updatedAt })
+    remaining.delete(key)
   }
-  return [...remaining.values(), ...existing]
+  const added = [...remaining.values()].sort((a, b) => b.updatedAt - a.updatedAt)
+  const ordered: ThreadSummary[] = []
+  let next = 0
+  for (const { row, previousTime } of existing) {
+    while (next < added.length && added[next]!.updatedAt > previousTime) ordered.push(added[next++]!)
+    ordered.push(row)
+  }
+  return ordered.concat(added.slice(next))
 }
 
 /**
@@ -125,7 +132,7 @@ export function withLocalThreads(incoming: ThreadSummary[], local: readonly Thre
   const known = new Set(incoming.map((thread) => threadKey(thread.agent, thread.id)))
   const path = cwd === null ? null : projectPathKey(cwd)
   const missing = local.filter((thread) => !known.has(threadKey(thread.agent, thread.id)) && (path === null || projectPathKey(thread.cwd) === path))
-  return missing.length ? mergeThreadSummaries([missing, incoming]) : incoming
+  return missing.length ? refreshThreadOrder(incoming, mergeThreadSummaries([missing]), { partial: true }) : incoming
 }
 
 export function formatTime(ms: number, detailed = false): string {

@@ -121,6 +121,7 @@ export default function App() {
     editing: SshTarget | DirectTarget | null
     forProject?: boolean
     browseAfterSave?: boolean
+    trigger?: HTMLButtonElement
   }>({
     open: false,
     editing: null,
@@ -321,7 +322,7 @@ export default function App() {
     })()
   }
 
-  const openAddTarget = () => setTargetForm({ open: true, editing: null })
+  const openAddTarget = (trigger?: HTMLButtonElement) => setTargetForm({ open: true, editing: null, trigger })
   const openWelcomeTarget = () => setTargetForm({ open: true, editing: null, browseAfterSave: true })
   const targetActions = {
     onAdd: openAddTarget,
@@ -450,6 +451,7 @@ export default function App() {
       {settingsOpen && (
         <Suspense fallback={<div className="m-auto"><Spinner label={t('正在加载…')} /></div>}>
           <SettingsPage
+            onAddTarget={openAddTarget}
             onConnectTarget={requestConnect}
             onEditTarget={(target) => setTargetForm({ open: true, editing: target })}
             onRemoveTarget={(id) => void useTargets.getState().remove(id)}
@@ -500,6 +502,7 @@ export default function App() {
       {targetForm.open && (
         <TargetForm
           initial={targetForm.editing ?? undefined}
+          returnFocusTo={targetForm.trigger}
           onClose={() => setTargetForm({ open: false, editing: null })}
           onSaved={onSaved}
         />

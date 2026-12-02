@@ -456,6 +456,7 @@ export default {
   '没有匹配的目标': 'No matching targets',
   '已在侧栏': 'In sidebar',
   '添加 SSH 连接': 'Add SSH connection',
+  '新增连接': 'Add connection',
   '断开': 'Disconnect',
   '创建时间': 'Created',
   '更新时间': 'Updated',

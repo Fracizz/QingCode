@@ -237,7 +237,7 @@ export function createCodexThreads({ get, set }: CodexStore, {
           await get().probeAgents(targetId)
           const { threads, error } = await loadThreadList(targetId, cwd ?? undefined, (page) => {
             const previous = get().threadLists[key]?.threads ?? noThreads
-            update(refreshThreadOrder(previous, mergeThreadSummaries([page, previous])), true, null)
+            update(refreshThreadOrder(previous, page, { partial: true }), true, null)
           })
           const merged = withLocalThreads(threads, localThreadsFor(targetId, threads), cwd)
           update(refreshThreadOrder(get().threadLists[key]?.threads ?? noThreads, merged), false, error)

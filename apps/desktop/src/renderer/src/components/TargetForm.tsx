@@ -113,10 +113,12 @@ export function extractDirectInfo(text: string): DirectInfo | null {
 
 export function TargetForm({
   initial,
+  returnFocusTo,
   onClose,
   onSaved,
 }: {
   initial?: SshTarget | DirectTarget
+  returnFocusTo?: HTMLElement
   onClose: () => void
   onSaved: (target: SshTarget | DirectTarget, credentials: ConnectCredentials, autoDirect?: boolean) => void
 }) {
@@ -448,6 +450,11 @@ export function TargetForm({
         event.preventDefault()
         hostInput.current?.focus()
       } : undefined}
+      onCloseAutoFocus={(event) => {
+        if (!returnFocusTo?.isConnected) return
+        event.preventDefault()
+        returnFocusTo.focus()
+      }}
       footer={
         <div className="flex justify-end gap-2">
           {!directMode && (
