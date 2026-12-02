@@ -1573,8 +1573,7 @@ html[data-qn-vt="settings-close"]::view-transition-old(qn-settings) {
 
 .qn-archive-action > span { color: inherit; }
 
-.qn-archive-action:enabled:active,
-.qn-archive-action[data-highlighted]:not([data-disabled]) {
+.qn-archive-action:enabled:active {
   background: var(--color-qn-archive-active);
 }
 
@@ -1582,6 +1581,13 @@ html[data-qn-vt="settings-close"]::view-transition-old(qn-settings) {
   .qn-archive-action:enabled:hover {
     background: var(--color-qn-archive-active);
   }
+
+  .qn-archive-menu-item:hover:not([data-disabled]) {
+    background: var(--color-qn-archive-active);
+    color: var(--color-qn-archive-text);
+  }
+
+  .qn-archive-menu-item:hover:not([data-disabled]) > span { color: inherit; }
 }
 
 .qn-project-tree [data-sort-row] { position: relative; }
