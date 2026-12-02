@@ -120,6 +120,30 @@ describe('目标机定时任务', () => {
     expect(service.keepAlive).toBe(false)
   })
 
+  it('按任务权限档位启动会话，完全访问需要确认', async () => {
+    expect(create().access).toBe('default')
+    expect(() => create({ name: 'Full', access: 'fullAccess' } as ScheduleInput)).toThrow()
+    const full = create({ name: 'Full', access: 'fullAccess', fullAccessAcknowledged: true } as ScheduleInput)
+    expect(full.access).toBe('fullAccess')
+    // Claude 没有显式档位时沿用计划模式。
+    expect(create({ name: 'Claude', agent: 'claude' }).access).toBe('plan')
+    // 不支持的档位回落到默认，不会悄悄提权。
+    expect(create({ name: 'Bad', access: 'nope' } as unknown as ScheduleInput).access).toBe('default')
+
+    service.request('schedule.runNow', { cwd, id: full.id })
+    expect(start).toHaveBeenLastCalledWith(expect.objectContaining({ access: 'fullAccess' }))
+  })
+
+  it('保存模型与推理强度，没选模型时强度也跟随 Agent 配置', () => {
+    const picked = create({ model: 'gpt-5-codex', effort: 'high' } as ScheduleInput)
+    expect(picked).toMatchObject({ model: 'gpt-5-codex', effort: 'high' })
+    expect(create({ name: 'Inherit', effort: 'high' } as ScheduleInput)).toMatchObject({ model: null, effort: null })
+    expect(create({ name: 'Blank', model: '  ' } as ScheduleInput).model).toBeNull()
+
+    service.request('schedule.runNow', { cwd, id: picked.id })
+    expect(start).toHaveBeenLastCalledWith(expect.objectContaining({ model: 'gpt-5-codex', effort: 'high' }))
+  })
+
   it('省略项目路径时列出目标上全部项目的任务', () => {
     const other = fs.mkdtempSync(path.join(cwd, 'other-'))
     const own = create()

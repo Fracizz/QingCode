@@ -1,12 +1,20 @@
 import { useEffect, useState } from 'react'
 import { t } from '@qn/codex-client'
 import type { ScheduleSummary } from '@qn/protocol'
+import { LoadingIcon } from '../../components/LoadingIcon'
+import { effortLabel } from '../../lib/models'
 import { Modal } from '../../components/ui'
-import { AGENTS, formatTime, needsAttention, reasons, scheduleCall, scheduleError, statuses, type ScheduleProject } from './scheduleApi'
+import { defaultScheduleAccess } from '@qn/protocol'
+import {
+  accessLabels, AGENTS, formatTime, needsAttention, reasons, scheduleCall, scheduleError, statuses, type ScheduleProject,
+} from './scheduleApi'
 import { ScheduleEditor } from './ScheduleEditor'
 import { HistoryDialog } from './ScheduleHistory'
 
 type Confirmation = { task: ScheduleSummary; action: 'runNow' | 'delete' }
+
+/** 旧目标的任务没有档位字段，按该 Agent 的默认档位显示。 */
+const accessOf = (task: ScheduleSummary) => task.access ?? defaultScheduleAccess(task.agent)
 
 /**
  * 一个目标上的任务卡片及其操作。项目面板只传当前项目的任务，集中管理页传筛选后的任务并显示所属项目。
@@ -73,6 +81,10 @@ export function ScheduleTaskList({ targetId, tasks, busy, projectOf, showProject
               <h3 className="min-w-0 wrap-anywhere font-medium text-qn-text">{task.name}</h3>
               <span className="text-ui-sm text-qn-muted">
                 {AGENTS[task.agent]} · {task.threadId ? t('继续已有对话') : t('每次新建对话')}
+                {' · '}
+                <span className={accessOf(task) === 'fullAccess' ? 'text-qn-warn' : undefined}>
+                  {accessLabels[accessOf(task)]}
+                </span>
               </span>
             </div>
             {showProject && <p className="wrap-anywhere text-ui-sm text-qn-muted">
@@ -80,13 +92,17 @@ export function ScheduleTaskList({ targetId, tasks, busy, projectOf, showProject
                 ? <span data-qn-tip={project.path}>{project.name}</span>
                 : <><span className="text-qn-warn">{t('项目已移除')}</span> · {task.cwd}</>}
             </p>}
+            {task.model && <p className="wrap-anywhere text-ui-sm text-qn-muted">
+              {task.effort ? t('{model} · 推理强度 {effort}', { model: task.model, effort: effortLabel(task.effort) }) : task.model}
+            </p>}
             <p className="text-ui-sm text-qn-muted">
               {task.enabled && task.nextRunAt !== null
                 ? t('下次运行 {time}', { time: formatTime(task.nextRunAt, task.cadence.timeZone) }) : t('已暂停')}
               {task.enabled && task.nextRunAt !== null && <span className="block wrap-anywhere">{task.cadence.timeZone}</span>}
             </p>
-            {currentRun && <p className={`text-ui-sm ${needsAttention(task) ? 'text-qn-warn' : 'text-qn-muted'}`}>
-              {statuses[currentRun.status]}{currentRun.reason && <> · {reasons[currentRun.reason]}</>}
+            {currentRun && <p className={`flex items-center gap-1.5 text-ui-sm ${needsAttention(task) ? 'text-qn-warn' : 'text-qn-muted'}`}>
+              {currentRun.status === 'running' && <LoadingIcon />}
+              <span>{statuses[currentRun.status]}{currentRun.reason && <> · {reasons[currentRun.reason]}</>}</span>
             </p>}
             {rateLimited && <p className="text-ui-sm text-qn-warn">
               {t('额度预计于 {time} 恢复', { time: formatTime(rateLimitedUntil, task.cadence.timeZone) })}
@@ -141,6 +157,9 @@ export function ScheduleTaskList({ targetId, tasks, busy, projectOf, showProject
         : confirmation.task.threadId
           ? t('本次会向所选对话发送提示词，并消耗你的 Agent 额度。')
           : t('本次会创建一个新对话，并消耗你的 Agent 额度。')}</p>
+      {confirmation.action === 'runNow' && accessOf(confirmation.task) === 'fullAccess' && <p className="mt-2 text-qn-warn">
+        {t('该任务使用完全访问，跳过审批直接改文件、运行命令并访问网络。')}
+      </p>}
       {confirmation.action === 'runNow' && confirmation.task.agent === 'pi' && <p className="mt-2 text-qn-warn">{t('pi 没有逐次审批，工具按 pi 自身配置执行。')}</p>}
       {actionError && <p role="alert" className="mt-2 text-qn-danger">{actionError}</p>}
     </Modal>}

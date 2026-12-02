@@ -1,5 +1,7 @@
 import { t } from '@qn/codex-client'
-import type { AgentKind, ScheduleMethods, ScheduleRunReason, ScheduleRunStatus, ScheduleSummary } from '@qn/protocol'
+import type {
+  AgentKind, ScheduleAccessMode, ScheduleMethods, ScheduleRunReason, ScheduleRunStatus, ScheduleSummary,
+} from '@qn/protocol'
 import type { Project } from '../../../../shared/backendApi'
 import { BackendCallError, call } from '../../lib/backend'
 import { isSamePath, toWorkspaceRoot } from '../explorer/treeModel'
@@ -21,6 +23,26 @@ export const reasons: Record<ScheduleRunReason, string> = {
 }
 
 export type ScheduleProject = Project & { targetName: string }
+
+// 档位名与对话的访问模式一致；定时运行无人值守，说明按定时场景单独写。
+export const accessLabels: Record<ScheduleAccessMode, string> = {
+  plan: t('计划模式'), default: t('请求批准'), auto: t('替我批准'), fullAccess: t('完全访问'),
+}
+
+export function accessHint(agent: AgentKind, mode: ScheduleAccessMode): string {
+  if (mode === 'plan') return t('只分析并给出计划，不改动文件。')
+  if (mode === 'fullAccess') {
+    return t('关闭沙箱与审批，任务会在无人值守时直接改文件、运行命令并访问网络。')
+  }
+  if (mode === 'auto') {
+    return agent === 'codex'
+      ? t('工作区内可写，由 Codex 自动审查并决定是否批准。')
+      : t('由 Claude 分类器自动审批，无法判断时记为等待你处理。')
+  }
+  return agent === 'codex'
+    ? t('只读沙箱，需要批准时本次运行记为等待你处理。')
+    : t('按 Agent 自身配置，需要批准时本次运行记为等待你处理。')
+}
 
 export function scheduleCall<M extends keyof ScheduleMethods>(
   targetId: string, method: M, params: ScheduleMethods[M]['params'],
