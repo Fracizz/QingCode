@@ -55,6 +55,22 @@ function tick(): Promise<void> {
 }
 
 describe('attachFramedStream', () => {
+  it('写入达到水位后等 drain，连接关闭时唤醒等待方', async () => {
+    const stream = new Duplex({ highWaterMark: 16, read() {}, write(_chunk, _encoding, callback) {
+      complete = callback
+    } })
+    let complete!: (error?: Error | null) => void
+    const conn = attachFramedStream(stream, { onMessage() {}, onClose() {} })
+    conn.send({ payload: 'x'.repeat(128) })
+    const first = conn.whenWritable()
+    expect(stream.writableNeedDrain).toBe(true)
+    complete()
+    await expect(first).resolves.toBe(true)
+    conn.send({ payload: 'x'.repeat(128) })
+    const second = conn.whenWritable()
+    conn.close()
+    await expect(second).resolves.toBe(false)
+  })
   it('Duplex 双工收发', async () => {
     const [a, b] = makePair()
     const gotByA: unknown[] = []

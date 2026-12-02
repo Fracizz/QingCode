@@ -1,17 +1,22 @@
 # Java 纯逻辑小测
 
-`PureLogicTest.java` 只依赖 JDK，覆盖 JSON、证书指纹、配对链接、文件名、分块限制、图片签名及在线更新 URL 校验。在仓库根目录运行：
+`PureLogicTest.java` 只依赖 JDK，覆盖 JSON、证书指纹、配对链接、文件名、分块限制、图片签名、在线更新 URL 校验、界面语言判定及屏幕圆角间距。在仓库根目录运行：
 
 ```powershell
 $jdk = 'D:\code\.qn-toolchain\jdk'
 New-Item -ItemType Directory -Force -Path apps/mobile/android/build/test-classes | Out-Null
 & "$jdk\bin\javac.exe" --release 17 -encoding UTF-8 -d apps/mobile/android/build/test-classes `
   apps/mobile/android/src/com/qingcode/next/Json.java `
+  apps/mobile/android/src/com/qingcode/next/EventLines.java `
   apps/mobile/android/src/com/qingcode/next/Fingerprints.java `
   apps/mobile/android/src/com/qingcode/next/BridgeException.java `
   apps/mobile/android/src/com/qingcode/next/NativeFileRules.java `
+  apps/mobile/android/src/com/qingcode/next/LanguageRules.java `
+  apps/mobile/android/src/com/qingcode/next/ScreenCorner.java `
   apps/mobile/android/tests/PureLogicTest.java
 & "$jdk\bin\java.exe" -cp apps/mobile/android/build/test-classes com.qingcode.next.PureLogicTest
 ```
 
-输出 `pure logic tests passed` 即通过。真机应覆盖扫码应用可用与不可用、冷启动深链、多图选择及取消、完整下载及取消、中文键盘及旋转，以及 APK 签名不符和系统安装确认。
+输出 `pure logic tests passed` 即通过。真机应覆盖扫码应用可用与不可用、冷启动深链、多图选择及取消、完整下载及取消（含切后台、划掉任务后继续下载，通知栏取消，常见扩展名不被追加 .bin）、中文键盘及旋转，以及 APK 签名不符和系统安装确认。语言方面覆盖系统首选语言为中文、其他语言（次选含中文）时的通知渠道名、常驻通知和安装 Toast，以及应用内切换后正在运行的通知随之更新。
+
+覆盖安装使用已发布的 Rust 0.1.23 APK 作基线。对两个 APK 执行 `aapt2 dump badging` 和 `apksigner verify --print-certs`，确认包名和证书 SHA-256 一致、新包的 `versionCode` 更大。真机先装 Rust 版，再安装新版，检查系统显示更新且桌面只有一个 QingCode 图标。再以更高版本号重复，确认新版可继续覆盖升级。

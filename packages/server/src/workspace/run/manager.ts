@@ -29,10 +29,14 @@ const FLUSH_DELAY_MS = 16
 const FLUSH_BYTES = 64 * 1024
 /** POSIX：SIGTERM 后多久补 SIGKILL。 */
 const KILL_GRACE_MS = 3000
+const WINDOWS_STOP_TIMEOUT_MS = 5000
+// ensure 最多等待旧 daemon 5 秒，给后续关闭监听留出时间。
+const WINDOWS_SHUTDOWN_TIMEOUT_MS = 3000
 /** 进程已退出但孙进程仍占着管道时，最多再等这么久就宣布结束。 */
 const CLOSE_GRACE_MS = 2000
 
 type Stream = 'stdout' | 'stderr'
+type SpawnProcess = (command: string, args: readonly string[], options: SpawnOptions) => ChildProcess
 
 type RunRecord = {
   info: RunInfo
@@ -48,18 +52,21 @@ type RunRecord = {
 export type RunManagerOptions = {
   platform?: NodeJS.Platform
   env?: Record<string, string | undefined>
-  spawn?: typeof nodeSpawn
+  spawn?: SpawnProcess
   log?: (message: string) => void
 }
 
 export class RunManager {
   private readonly runs = new Map<string, RunRecord>()
+  private readonly spawning = new Set<ChildProcess>()
   private readonly subscribers = new Set<WorkspaceContext>()
   private readonly platform: NodeJS.Platform
   private readonly os: RunOs
   private readonly env: Record<string, string | undefined>
-  private readonly spawnImpl: typeof nodeSpawn
+  private readonly spawnImpl: SpawnProcess
   private readonly log: (message: string) => void
+  private opening = 0
+  private stopping?: Promise<void>
 
   constructor(options: RunManagerOptions = {}) {
     this.platform = options.platform ?? process.platform
@@ -84,7 +91,7 @@ export class RunManager {
   }
 
   activeCount(): number {
-    let count = 0
+    let count = this.opening
     for (const record of this.runs.values()) if (!record.finished) count++
     return count
   }
@@ -105,6 +112,16 @@ export class RunManager {
   }
 
   async start(params: RunStartParams): Promise<{ runId: string; pid: number | null }> {
+    this.checkRunning()
+    this.opening++
+    try {
+      return await this.launch(params)
+    } finally {
+      this.opening--
+    }
+  }
+
+  private async launch(params: RunStartParams): Promise<{ runId: string; pid: number | null }> {
     const task = resolveTaskForOs(params.task, this.os)
     const windows = this.os === 'windows'
     const tools: CommandTools = {
@@ -119,6 +136,7 @@ export class RunManager {
       throw new WorkspaceError('not_found', `工作目录不存在：${workdir}`)
     }
 
+    this.checkRunning()
     const options: SpawnOptions = {
       cwd: workdir,
       env: mergeEnv(this.env, task.env, windows),
@@ -129,18 +147,25 @@ export class RunManager {
       detached: !windows,
     }
     const child = this.spawnImpl(plan.file, plan.args, options)
-    await new Promise<void>((resolve, reject) => {
-      const onError = (err: Error): void => {
-        child.off('spawn', onSpawn)
-        reject(new WorkspaceError('not_found', `无法启动 ${plan.file}：${err.message}`))
-      }
-      const onSpawn = (): void => {
-        child.off('error', onError)
-        resolve()
-      }
-      child.once('error', onError)
-      child.once('spawn', onSpawn)
-    })
+    // spawn 已返回进程句柄，关停时要能清理尚未收到 spawn 事件的进程。
+    this.spawning.add(child)
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const onError = (err: Error): void => {
+          child.off('spawn', onSpawn)
+          reject(new WorkspaceError('not_found', `无法启动 ${plan.file}：${err.message}`))
+        }
+        const onSpawn = (): void => {
+          child.off('error', onError)
+          resolve()
+        }
+        child.once('error', onError)
+        child.once('spawn', onSpawn)
+      })
+    } finally {
+      this.spawning.delete(child)
+    }
+    this.checkRunning()
 
     const runId = randomUUID()
     const info: RunInfo = {
@@ -169,7 +194,7 @@ export class RunManager {
 
     child.stdout?.on('data', (buf: Buffer) => this.append(record, 'stdout', record.decoders.stdout.write(buf)))
     child.stderr?.on('data', (buf: Buffer) => this.append(record, 'stderr', record.decoders.stderr.write(buf)))
-    child.on('error', (err) => this.log(`run ${runId} 进程错误：${err.message}`))
+    child.on('error', (err) => this.log(`run ${runId} 进程错误：${err.message}`)) // i18n-ignore: 仅进日志
 
     let exitInfo: { code: number | null; signal: NodeJS.Signals | null } | null = null
     let closeTimer: ReturnType<typeof setTimeout> | null = null
@@ -192,23 +217,7 @@ export class RunManager {
     const pid = record.child.pid
     if (pid === undefined) return
     if (this.os === 'windows') {
-      // 只杀 cmd.exe 会留下 node/pnpm 等孙进程，必须 /T 连同进程树一起结束。
-      await new Promise<void>((resolve) => {
-        const killer = this.spawnImpl('taskkill', ['/T', '/F', '/PID', String(pid)], {
-          stdio: 'ignore',
-          windowsHide: true,
-        })
-        const timer = setTimeout(resolve, 5000)
-        killer.once('error', () => {
-          clearTimeout(timer)
-          record.child.kill()
-          resolve()
-        })
-        killer.once('exit', () => {
-          clearTimeout(timer)
-          resolve()
-        })
-      })
+      await this.killWindowsTree(record.child, pid, WINDOWS_STOP_TIMEOUT_MS)
       return
     }
     signalGroup(record.child, pid, 'SIGTERM')
@@ -220,9 +229,57 @@ export class RunManager {
     record.killTimer.unref?.()
   }
 
-  /** 测试与 daemon 退出时用：结束全部运行中的任务。 */
-  async stopAll(): Promise<void> {
-    await Promise.all([...this.runs.keys()].map((runId) => this.stop(runId)))
+  /** daemon 关停时立即结束托管的进程组，避免进程在退出后失去管理。 */
+  shutdown(): Promise<void> {
+    if (this.stopping) return this.stopping
+    const children = [...this.spawning]
+    for (const record of this.runs.values()) {
+      if (!record.finished) children.push(record.child)
+    }
+    this.stopping = Promise.resolve().then(async () => {
+      await Promise.all(children.map((child) => {
+        const pid = child.pid
+        if (pid === undefined) return
+        if (this.os === 'windows') return this.killWindowsTree(child, pid, WINDOWS_SHUTDOWN_TIMEOUT_MS)
+        signalGroup(child, pid, 'SIGKILL')
+      }))
+    })
+    return this.stopping
+  }
+
+  private checkRunning(): void {
+    if (this.stopping) throw new WorkspaceError('internal', 'daemon 正在退出')
+  }
+
+  private killWindowsTree(child: ChildProcess, pid: number, timeoutMs: number): Promise<void> {
+    // 只杀 cmd.exe 会留下 node/pnpm 等孙进程，必须 /T 连同进程树一起结束。
+    return new Promise((resolve) => {
+      let killer: ChildProcess
+      try {
+        killer = this.spawnImpl('taskkill', ['/T', '/F', '/PID', String(pid)], {
+          stdio: 'ignore',
+          windowsHide: true,
+        })
+      } catch {
+        signalChild(child)
+        resolve()
+        return
+      }
+      let settled = false
+      const finish = (killed: boolean): void => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        if (!killed) signalChild(child)
+        resolve()
+      }
+      const timer = setTimeout(() => {
+        signalChild(killer)
+        finish(false)
+      }, timeoutMs)
+      killer.once('error', () => finish(false))
+      killer.once('exit', (code) => finish(code === 0))
+    })
   }
 
   private append(record: RunRecord, stream: Stream, text: string): void {
@@ -302,11 +359,15 @@ function signalGroup(child: ChildProcess, pid: number, signal: NodeJS.Signals): 
     process.kill(-pid, signal)
   } catch {
     // 进程组已不存在或无权限时退回只杀子进程本身。
-    try {
-      child.kill(signal)
-    } catch {
-      // 已退出。
-    }
+    signalChild(child, signal)
+  }
+}
+
+function signalChild(child: ChildProcess, signal?: NodeJS.Signals): void {
+  try {
+    child.kill(signal)
+  } catch {
+    // 已退出。
   }
 }
 

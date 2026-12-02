@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Project } from '../shared/backendApi'
+import { writeFileAtomically } from './fileMutation'
 
 const PROJECTS_FILE = 'projects.json'
 
@@ -14,6 +15,8 @@ export type ProjectInput = {
   name?: string
   path: string
   lastOpenedAt?: number
+  trusted?: boolean
+  hidden?: boolean
 }
 
 // 远端是 POSIX 路径、本机是 Windows 路径，不能用 node:path 单侧解析。
@@ -43,7 +46,14 @@ function parseProject(x: unknown): Project | null {
   const time = typeof x.lastOpenedAt === 'number' && Number.isFinite(x.lastOpenedAt)
     ? Math.max(0, Math.round(x.lastOpenedAt))
     : 0
-  return { id, targetId, name, path: rawPath, lastOpenedAt: time }
+  // 信任功能上线前保存的项目都由用户主动添加，迁移时视为已信任。
+  const trusted = x.trusted !== false
+  // 只在隐藏时落盘该字段，旧文件与未隐藏项目保持原样。
+  return {
+    id, targetId, name, path: rawPath, lastOpenedAt: time, trusted,
+    ...(x.hidden === true ? { hidden: true } : {}),
+    ...(x.hasSchedules === true ? { hasSchedules: true } : {}),
+  }
 }
 
 export function sortProjects(projects: readonly Project[]): Project[] {
@@ -92,7 +102,15 @@ export function upsertProject(
   const lastOpenedAt = typeof input.lastOpenedAt === 'number' && Number.isFinite(input.lastOpenedAt)
     ? Math.max(0, Math.round(input.lastOpenedAt))
     : now
-  const next: Project = { id, targetId, name, path, lastOpenedAt }
+  // 新项目未显式信任时默认不信任；已有项目未传值时保留原状态。
+  const trusted = typeof input.trusted === 'boolean' ? input.trusted : existing?.trusted ?? false
+  // 打开项目等保存不传 hidden，沿用原状态，避免把隐藏项目意外恢复。
+  const hidden = typeof input.hidden === 'boolean' ? input.hidden : existing?.hidden === true
+  const next: Project = {
+    id, targetId, name, path, lastOpenedAt, trusted,
+    ...(hidden ? { hidden: true } : {}),
+    ...(existing?.hasSchedules ? { hasSchedules: true } : {}),
+  }
   const list = [...projects]
   if (at >= 0) list[at] = next
   else list.push(next)
@@ -116,16 +134,13 @@ export async function readProjects(userData: string): Promise<Project[]> {
   try {
     const text = await readFile(join(userData, PROJECTS_FILE), 'utf8')
     return normalizeProjects(JSON.parse(text) as unknown)
-  } catch {
-    // 文件缺失或损坏时不应让整个 backend 启动失败。
-    return []
+  } catch (error) {
+    // 文件缺失或 JSON 损坏时沿用空列表。读取失败必须中止更新，避免覆盖已有项目。
+    if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw error
   }
 }
 
 export async function writeProjects(userData: string, projects: readonly Project[]): Promise<void> {
-  const file = join(userData, PROJECTS_FILE)
-  const tmp = `${file}.tmp`
-  await mkdir(userData, { recursive: true })
-  await writeFile(tmp, serializeProjects(projects), 'utf8')
-  await rename(tmp, file)
+  await writeFileAtomically(join(userData, PROJECTS_FILE), serializeProjects(projects))
 }

@@ -1,13 +1,17 @@
 package com.qingcode.next;
 
 import org.json.JSONException;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -16,27 +20,37 @@ import javax.net.ssl.HttpsURLConnection;
 final class EventStream implements Runnable {
   interface Sink {
     void event(String stream, JSONObject event);
+    void events(String stream, JSONArray events);
     void closed(String stream, String error);
   }
 
   // 历史回包最多占一个 16 MiB 协议帧，网关还会附加目标和事件字段。
   private static final int MAX_LINE_CHARS = 16 * 1024 * 1024 + 1024;
+  private static final int MAX_BATCH_CHARS = 64 * 1024;
+  private static final int MAX_BATCH_EVENTS = 32;
+  private static final int BATCH_MS = 16;
 
   private final String id;
   private final HttpsURLConnection connection;
   private final Sink sink;
+  private final ScheduledExecutorService scheduler;
   private final AtomicBoolean closed = new AtomicBoolean(false);
-  private final AtomicLong lastData = new AtomicLong(System.currentTimeMillis());
+  private final AtomicLong lastData = new AtomicLong();
+  private JSONArray batch = new JSONArray();
+  private int batchChars;
+  private ScheduledFuture<?> flushTimer;
 
-  EventStream(String id, HttpsURLConnection connection, Sink sink) {
+  EventStream(String id, HttpsURLConnection connection, Sink sink, ScheduledExecutorService scheduler) {
     this.id = id;
     this.connection = connection;
     this.sink = sink;
+    this.scheduler = scheduler;
   }
 
   void checkIdle(long now) {
     // 服务端每 20 秒发心跳；60 秒没有完整行说明链路已黑，主动断开让页面重连。
-    if (!closed.get() && now - lastData.get() > 60000L) {
+    long since = lastData.get();
+    if (since != 0 && !closed.get() && now - since > 60000L) {
       stop("事件流 60 秒无数据，已断开", true);
     }
   }
@@ -48,26 +62,37 @@ final class EventStream implements Runnable {
       } catch (RuntimeException ignored) {
         // disconnect 失败时 reader 仍会被中断，不影响最终关闭回调。
       }
-      if (notify) sink.closed(id, error);
+      synchronized (this) {
+        if (notify) {
+          flush();
+          sink.closed(id, error);
+        } else {
+          if (flushTimer != null) flushTimer.cancel(false);
+          flushTimer = null;
+          batch = new JSONArray();
+          batchChars = 0;
+        }
+      }
     }
   }
 
   @Override public void run() {
+    if (closed.get()) return;
+    lastData.set(System.currentTimeMillis());
     String error = null;
     InputStream input = null;
     try {
       input = connection.getInputStream();
-      BufferedReader reader = new BufferedReader(
-        new InputStreamReader(input, StandardCharsets.UTF_8), 8192);
+      EventLines reader = new EventLines(new InputStreamReader(input, StandardCharsets.UTF_8), MAX_LINE_CHARS);
       while (!closed.get()) {
-        String line = readLine(reader);
+        String line = reader.next();
         if (line == null) {
           error = "事件流已断开";
           break;
         }
         lastData.set(System.currentTimeMillis());
         if (line.trim().isEmpty()) continue;
-        sink.event(id, parseEvent(line));
+        receive(parseEvent(line), line.length());
       }
     } catch (InterruptedException error_) {
       Thread.currentThread().interrupt();
@@ -86,20 +111,41 @@ final class EventStream implements Runnable {
     }
   }
 
-  private static String readLine(BufferedReader reader) throws IOException, InterruptedException {
-    StringBuilder line = new StringBuilder();
-    boolean sawAny = false;
-    while (true) {
-      int ch = reader.read();
-      if (ch < 0) return sawAny ? line.toString() : null;
-      sawAny = true;
-      if (ch == '\n') return line.toString();
-      if (ch != '\r') {
-        if (line.length() >= MAX_LINE_CHARS) throw new IOException("事件行过长");
-        line.append((char) ch);
-      }
-      if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+  private synchronized void receive(JSONObject event, int chars) {
+    if (closed.get()) return;
+    JSONObject payload = event.optJSONObject("payload");
+    JSONObject msg = payload == null ? null : payload.optJSONObject("msg");
+    String method = msg == null ? "" : msg.optString("method");
+    // 审批、请求回包、状态和分隔事件先冲刷之前的增量，再直接跨桥。
+    boolean batchable = "codex.recv".equals(event.optString("name")) && !method.isEmpty()
+      && msg != null && !msg.has("id")
+      && (payload.optBoolean("replay") || method.endsWith("/delta") || method.endsWith("Delta"));
+    if (!batchable || chars >= MAX_BATCH_CHARS) {
+      flush();
+      sink.event(id, event);
+      return;
     }
+    if (batchChars + chars > MAX_BATCH_CHARS) flush();
+    batch.put(event);
+    batchChars += chars;
+    if (batch.length() >= MAX_BATCH_EVENTS) {
+      flush();
+    } else if (flushTimer == null) {
+      try {
+        flushTimer = scheduler.schedule(this::flush, BATCH_MS, TimeUnit.MILLISECONDS);
+      } catch (RejectedExecutionException ignored) {
+        flush();
+      }
+    }
+  }
+
+  private synchronized void flush() {
+    if (flushTimer != null) flushTimer.cancel(false);
+    flushTimer = null;
+    if (batch.length() == 0) return;
+    sink.events(id, batch);
+    batch = new JSONArray();
+    batchChars = 0;
   }
 
   private static JSONObject parseEvent(String line) {

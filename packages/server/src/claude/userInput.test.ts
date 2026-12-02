@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { BridgeRpcError } from './errors'
+import { AgentRpcError } from '../agentRpcError'
 import {
   attachmentNote,
   base64DecodedLength,
@@ -20,7 +20,7 @@ function rpcCode(fn: () => unknown): number | undefined {
   try {
     fn()
   } catch (err) {
-    return err instanceof BridgeRpcError ? err.code : -1
+    return err instanceof AgentRpcError ? err.code : -1
   }
   return undefined
 }
@@ -29,7 +29,7 @@ async function rpcCodeAsync(fn: () => Promise<unknown>): Promise<number | undefi
   try {
     await fn()
   } catch (err) {
-    return err instanceof BridgeRpcError ? err.code : -1
+    return err instanceof AgentRpcError ? err.code : -1
   }
   return undefined
 }
@@ -111,6 +111,18 @@ describe('buildTurnContent', () => {
     expect(content.echo.map((e) => e.type)).toEqual(['image', 'image', 'image', 'text'])
     expect(content.echo[2]).toEqual({ type: 'image', url: 'data:image/jpeg;base64,REVG' })
     expect(content.text).toContain('附件文件（请按需读取）：\n- a.txt: /w/a.txt')
+  })
+
+  it('已有开头的技能命令只调用一次，正文中的标记原样保留', () => {
+    const build = (text: string) => buildTurnContent(parseTurnInput([
+      { type: 'skill', name: 'review', path: '/skills/review/SKILL.md' },
+      { type: 'text', text },
+    ]))
+    expect(build('/review 检查').text).toBe('/review 检查')
+    expect(build('\n /review   检查').text).toBe('/review   检查')
+    expect(build('请用 /review 检查').echo).toEqual([
+      { type: 'text', text: '/review 请用 /review 检查', text_elements: [] },
+    ])
   })
 
   it('只有图片不产生文本块；只有 mention 文本不带前导空行', () => {

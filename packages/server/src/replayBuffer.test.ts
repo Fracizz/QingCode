@@ -46,4 +46,15 @@ describe('ReplayBuffer', () => {
     buffer.push(msg(1))
     expect(buffer.since(Number.NaN).messages.map((m) => m.seq)).toEqual([1])
   })
+
+  it('回放按序号及页预算前进，压缩队列后仍正确标记缺口', () => {
+    const buffer = new ReplayBuffer({ maxEntries: 5 })
+    for (let n = 1; n <= 2048; n++) buffer.push(msg(n))
+    const first = buffer.range(0, 2047, 1)
+    expect(first.messages.map(({ seq }) => seq)).toEqual([2044])
+    expect(first).toMatchObject({ more: true, truncated: true })
+    const last = buffer.range(2044, 2047, 1024)
+    expect(last.messages.map(({ seq }) => seq)).toEqual([2045, 2046, 2047])
+    expect(last).toMatchObject({ more: false, truncated: false })
+  })
 })

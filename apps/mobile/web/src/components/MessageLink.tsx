@@ -1,0 +1,101 @@
+import { Copy, ExternalLink, FileText } from 'lucide-react'
+import { useEffect, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from 'react'
+import { createPortal, flushSync } from 'react-dom'
+import { t } from '@qn/codex-client'
+import { copyWithFeedback } from '../clipboard'
+import { Dialog, SheetAction } from './ui'
+
+type LinkTarget =
+  | { kind: 'web'; href: string }
+  | { kind: 'file'; path: string; open: () => void; reference?: string }
+
+export function MessageLink({ link, children }: { link: LinkTarget; children: ReactNode }) {
+  const [menu, setMenu] = useState<{ label: string } | null>(null)
+  const press = useRef<{ timer: number; x: number; y: number } | null>(null)
+  const longPressed = useRef(false)
+  useEffect(() => cancelPress, [])
+  const native = Boolean(window.QnNative)
+
+  function cancelPress() {
+    if (!press.current) return
+    window.clearTimeout(press.current.timer)
+    press.current = null
+  }
+
+  function showMenu(element: HTMLElement) {
+    cancelPress()
+    longPressed.current = true
+    setMenu({ label: element.textContent?.trim() ?? '' })
+  }
+
+  const trigger = {
+    'aria-haspopup': 'dialog' as const,
+    onPointerDown(event: PointerEvent<HTMLElement>) {
+      longPressed.current = false
+      cancelPress()
+      if (event.pointerType !== 'touch' || !event.isPrimary) return
+      const element = event.currentTarget
+      press.current = { timer: window.setTimeout(() => showMenu(element), 500), x: event.clientX, y: event.clientY }
+    },
+    onPointerMove(event: PointerEvent<HTMLElement>) {
+      const start = press.current
+      if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 10) cancelPress()
+    },
+    onPointerUp: cancelPress,
+    onPointerCancel: cancelPress,
+    onContextMenu(event: MouseEvent<HTMLElement>) {
+      event.preventDefault()
+      event.stopPropagation()
+      showMenu(event.currentTarget)
+    },
+    onClick(event: MouseEvent<HTMLElement>) {
+      if (longPressed.current && event.detail > 0) {
+        longPressed.current = false
+        event.preventDefault()
+        return
+      }
+      if (link.kind === 'file') link.open()
+    },
+  }
+  const close = () => setMenu(null)
+  const copy = (value: string) => {
+    // HTTP 网页的剪贴板回退需要在本次点击中选中弹层外的临时输入框。
+    flushSync(close)
+    void copyWithFeedback(value)
+  }
+  const openExternal = (href: string) => {
+    close()
+    if (!native) window.open(href, '_blank', 'noopener,noreferrer')
+    else window.location.assign(href)
+  }
+  const reference = link.kind === 'file' ? link.reference : undefined
+
+  return <>
+    {link.kind === 'file'
+      ? <span role="link" tabIndex={0} className="qn-path-link qn-message-link" {...trigger}
+        onKeyDown={(event) => {
+          if (event.key !== 'Enter' && event.key !== ' ') return
+          event.preventDefault()
+          link.open()
+        }}>{children}</span>
+      : <a className="qn-message-link text-qn-accent underline" href={link.href}
+        target={native ? undefined : '_blank'} rel="noreferrer" {...trigger}>
+        {children}
+      </a>}
+    {menu && createPortal(<Dialog title={t('链接操作')} onClose={close}>
+      <div className="qn-sheet-actions">
+        {link.kind === 'file' ? <>
+          <SheetAction icon={FileText} onClick={() => { close(); link.open() }}>{t('打开文件')}</SheetAction>
+          <SheetAction icon={Copy} onClick={() => copy(link.path)}>{t('复制路径')}</SheetAction>
+          {reference && <SheetAction icon={Copy} onClick={() => copy(reference)}>{t('复制引用')}</SheetAction>}
+        </> : <>
+          <SheetAction icon={ExternalLink} onClick={() => openExternal(link.href)}>
+            {native ? t('在默认浏览器中打开') : t('在新标签页中打开')}
+          </SheetAction>
+          <SheetAction icon={Copy} onClick={() => copy(link.href)}>{t('复制链接地址')}</SheetAction>
+          {menu.label && <SheetAction icon={Copy} onClick={() => copy(menu.label)}>{t('复制链接文字')}</SheetAction>}
+        </>}
+      </div>
+    </Dialog>, document.body)}
+  </>
+}

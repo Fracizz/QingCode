@@ -1,3 +1,17 @@
 <resources>
-    <string name="app_name">QingCode Next</string>
+    <!-- 默认资源为英文，非中文语言都回退到这里；中文在 values-zh。 -->
+    <string name="app_name" translatable="false">QingCode</string>
+    <string name="desktop_connection_channel">Computer connection</string>
+    <string name="desktop_connection_title">QingCode background connection is enabled</string>
+    <string name="install_confirm_unavailable">Cannot open the system install confirmation. Return to the app and try again</string>
+    <string name="install_rejected">Android refused to install this update</string>
+    <string name="download_channel">File downloads</string>
+    <string name="download_running">Downloading %1$s</string>
+    <string name="download_done">Saved %1$s</string>
+    <string name="download_failed">Failed to download %1$s</string>
+    <string name="download_file_changed">The file changed. Refresh the file list and try again</string>
+    <string name="download_pair_again">Pair with your computer again, then retry the download</string>
+    <string name="download_check_connection_storage">Check your connection and available storage, then try again</string>
+    <string name="download_retry">Open QingCode to try the download again</string>
+    <string name="download_cancel">Cancel</string>
 </resources>

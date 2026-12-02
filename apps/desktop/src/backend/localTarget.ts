@@ -4,21 +4,25 @@ import { STALE_SERVER_NOTICE, parseEnsureResult, redactToken, type EnsureResult 
 import { ServerClient, toFramedStream } from './serverClient'
 import type { LocalLinkContext, TargetLink } from './types'
 
-const DEFAULT_ENSURE_TIMEOUT_MS = 15_000
+// 更新后首启要先等旧版 daemon 退出（最多 5s）再拉起新版（最多 10s），加上新安装的
+// 可执行文件首次启动较慢（杀软扫描），15s 不够，会误报"启动超时"且首连失败不重试。
+const DEFAULT_ENSURE_TIMEOUT_MS = 30_000
 const DEFAULT_CONNECT_TIMEOUT_MS = 10_000
 
 /** ensure 用 Electron 自带 Node 运行，stdout 只含一行 JSON（含 token，绝不写日志）。 */
 export function runLocalEnsure(
   electronPath: string,
   serverScript: string,
-  timeoutMs = DEFAULT_ENSURE_TIMEOUT_MS
+  timeoutMs = DEFAULT_ENSURE_TIMEOUT_MS,
+  options: Pick<LocalLinkContext, 'forceReplace' | 'signal'> = {},
 ): Promise<EnsureResult> {
   return new Promise((resolve, reject) => {
     // --replace：安装新版后若旧版 daemon 仍在（且空闲），换成新版，否则会一直跑旧代码。
-    const child = spawn(electronPath, [serverScript, 'ensure', '--replace'], {
+    const child = spawn(electronPath, [serverScript, 'ensure', options.forceReplace ? '--force-replace' : '--replace'], {
       env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
+      signal: options.signal,
     })
     let stdout = ''
     let stderr = ''
@@ -89,8 +93,12 @@ export function openEndpoint(endpoint: string, timeoutMs = DEFAULT_CONNECT_TIMEO
 }
 
 export async function connectLocalTarget(context: LocalLinkContext): Promise<TargetLink> {
-  context.hooks.onState('connecting', '启动本机 daemon')
-  const ensure = await runLocalEnsure(context.electronPath, context.serverScript)
+  context.hooks.onState(
+    context.forceReplace ? 'deploying' : 'connecting',
+    context.forceReplace ? '强制更新本机 Server' : '启动本机 daemon',
+  )
+  const ensure = await runLocalEnsure(context.electronPath, context.serverScript, undefined, context)
+  context.signal?.throwIfAborted()
   // endpoint 由 ensure 直接给出，不在 backend 复制命名管道规则。
   const socket = await openEndpoint(ensure.endpoint)
   try {
@@ -106,8 +114,16 @@ export async function connectLocalTarget(context: LocalLinkContext): Promise<Tar
       },
     })
     return {
-      ...(ensure.stale ? { notice: STALE_SERVER_NOTICE } : {}),
-      request: (method, params) => server.request(method, params),
+      server: { pid: server.pid, version: server.serverVersion },
+      ...(ensure.stale && ensure.version === server.serverVersion ? {
+        notice: STALE_SERVER_NOTICE,
+        retryUpgrade: async (signal: AbortSignal) => {
+          signal.throwIfAborted()
+          const updated = await runLocalEnsure(context.electronPath, context.serverScript, undefined, { signal })
+          return updated.version !== ensure.version && !updated.stale
+        },
+      } : {}),
+      request: (method, params, timeoutMs) => server.request(method, params, timeoutMs),
       codexSend: (msg, agent) => server.codexSend(msg, agent),
       close: () => {
         server.close()

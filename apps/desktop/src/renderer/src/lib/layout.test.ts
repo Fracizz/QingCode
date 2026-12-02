@@ -5,8 +5,10 @@ import {
   SIDEBAR_DEFAULT_WIDTH,
   SIDEBAR_MAX_WIDTH,
   SIDEBAR_MIN_WIDTH,
+  SIDE_CHAT_DEFAULT_WIDTH,
   clampSidebarWidth,
   parseLayoutPrefs,
+  sideChatLayout,
   windowControlsSide,
 } from './layout'
 
@@ -27,6 +29,21 @@ describe('clampSidebarWidth', () => {
 
   it('非法数值回落到默认宽度', () => {
     expect(clampSidebarWidth(Number.NaN)).toBe(SIDEBAR_DEFAULT_WIDTH)
+  })
+})
+
+describe('sideChatLayout', () => {
+  it('并排时为主对话保留 320 px，侧聊可在 240 px 到剩余宽度间移动', () => {
+    expect(sideChatLayout(SIDE_CHAT_DEFAULT_WIDTH, 1100)).toEqual({ docked: true, min: 240, max: 780, width: 600 })
+    expect(sideChatLayout(100, 1600).width).toBe(240)
+    expect(sideChatLayout(1600, 1600).width).toBe(1280)
+    expect(sideChatLayout(1600, 2400).width).toBe(1600)
+    expect(sideChatLayout(SIDE_CHAT_DEFAULT_WIDTH, 640)).toEqual({ docked: true, min: 240, max: 320, width: 320 })
+  })
+
+  it('窄工作区用浮层，并在空间继续缩小时缩小面板', () => {
+    expect(sideChatLayout(600, 620)).toEqual({ docked: false, min: 240, max: 572, width: 572 })
+    expect(sideChatLayout(600, 260)).toEqual({ docked: false, min: 212, max: 212, width: 212 })
   })
 })
 

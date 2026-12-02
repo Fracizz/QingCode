@@ -1,7 +1,7 @@
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { platform, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   basenameOf,
   createProjectId,
@@ -17,9 +17,13 @@ import {
   writeProjects,
 } from './projectStore'
 
+vi.mock('node:fs/promises', { spy: true })
+vi.mock('node:os', { spy: true })
+
 const tempDirs: string[] = []
 
 afterEach(async () => {
+  vi.resetAllMocks()
   for (const dir of tempDirs.splice(0)) await rm(dir, { recursive: true, force: true })
 })
 
@@ -29,6 +33,7 @@ const project = (id: string, targetId: string, path: string, lastOpenedAt = 1) =
   name: `${id}-name`,
   path,
   lastOpenedAt,
+  trusted: true,
 })
 
 describe('basenameOf / normalizeProjectPath', () => {
@@ -55,7 +60,7 @@ describe('normalizeProjects', () => {
     ])
     expect(result).toHaveLength(3)
     expect(result[0]).toEqual({
-      id: 'a', targetId: 'local', name: 'a-name', path: 'C:\\work\\app', lastOpenedAt: 10,
+      id: 'a', targetId: 'local', name: 'a-name', path: 'C:\\work\\app', lastOpenedAt: 10, trusted: true,
     })
     expect(result.find((p) => p.id === 'c')?.name).toBe('demo')
     expect(result.find((p) => p.id === 'f')?.lastOpenedAt).toBe(0)
@@ -79,7 +84,7 @@ describe('upsertProject / removeProject', () => {
   it('新增用生成 id；同 targetId+path 更新时保留 id 与名称并刷新时间', () => {
     const first = upsertProject([], { targetId: 'local', path: '/srv/demo/' }, 'p-new', 100)
     expect(first.project).toEqual({
-      id: 'p-new', targetId: 'local', name: 'demo', path: '/srv/demo', lastOpenedAt: 100,
+      id: 'p-new', targetId: 'local', name: 'demo', path: '/srv/demo', lastOpenedAt: 100, trusted: false,
     })
 
     const updated = upsertProject(
@@ -113,6 +118,26 @@ describe('upsertProject / removeProject', () => {
   })
 })
 
+describe('工作区信任', () => {
+  it('旧数据缺少 trusted 时迁移为已信任，显式 false 保留', () => {
+    const [legacy, untrusted] = normalizeProjects([
+      { id: 'a', targetId: 'local', path: '/a', lastOpenedAt: 2 },
+      { id: 'b', targetId: 'local', path: '/b', lastOpenedAt: 1, trusted: false },
+    ])
+    expect(legacy?.trusted).toBe(true)
+    expect(untrusted?.trusted).toBe(false)
+  })
+
+  it('新项目默认不信任；更新时未传 trusted 保留原状态，显式传值则覆盖', () => {
+    const added = upsertProject([], { targetId: 'local', path: '/p' }, 'p1', 1)
+    expect(added.project.trusted).toBe(false)
+    const trusted = upsertProject(added.projects, { id: 'p1', targetId: 'local', path: '/p', trusted: true }, 'x', 2)
+    expect(trusted.project.trusted).toBe(true)
+    const renamed = upsertProject(trusted.projects, { id: 'p1', targetId: 'local', path: '/p', name: 'n' }, 'x', 3)
+    expect(renamed.project.trusted).toBe(true)
+  })
+})
+
 describe('serializeProjects', () => {
   it('只写白名单字段', () => {
     const withPassword = { ...project('a', 'local', 'p', 3), password: 'never' }
@@ -137,5 +162,61 @@ describe('readProjects / writeProjects', () => {
     expect(await readProjects(dir)).toEqual([])
     await writeProjects(dir, list)
     expect(JSON.parse(await readFile(join(dir, 'projects.json'), 'utf8'))).toEqual(list)
+  })
+
+  it('Windows 重命名遇到短暂占用后自动重试并完成保存', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'qn-projects-'))
+    tempDirs.push(dir)
+    const before = [project('a', 'local', '/a')]
+    const after = [...before, project('b', 'local', '/b')]
+    await writeProjects(dir, before)
+
+    vi.mocked(platform).mockReturnValue('win32')
+    vi.mocked(rename).mockClear().mockRejectedValueOnce(Object.assign(new Error('文件暂时被占用'), { code: 'EPERM' }))
+    await writeProjects(dir, after)
+
+    const { calls } = vi.mocked(rename).mock
+    expect(calls).toHaveLength(2)
+    expect(calls[0]?.[0]).toMatch(/projects\.json\.tmp-.+$/)
+    expect(calls[1]).toEqual(calls[0])
+    expect(await readProjects(dir)).toEqual(after)
+    expect(await readdir(dir)).toEqual(['projects.json'])
+  })
+
+  it('Windows 重命名持续失败时保留原文件并清理临时文件', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'qn-projects-'))
+    tempDirs.push(dir)
+    const before = [project('a', 'local', '/a')]
+    await writeProjects(dir, before)
+
+    const error = Object.assign(new Error('文件持续被占用'), { code: 'EPERM' })
+    vi.mocked(platform).mockReturnValue('win32')
+    vi.mocked(rename).mockClear().mockRejectedValue(error)
+    await expect(writeProjects(dir, [])).rejects.toBe(error)
+
+    expect(rename).toHaveBeenCalledTimes(6)
+    expect(await readProjects(dir)).toEqual(before)
+    expect(await readdir(dir)).toEqual(['projects.json'])
+  })
+
+  it('读取权限错误不会返回空项目列表', async () => {
+    const error = Object.assign(new Error('文件无法读取'), { code: 'EACCES' })
+    vi.mocked(readFile).mockRejectedValueOnce(error)
+    await expect(readProjects('unused')).rejects.toBe(error)
+  })
+})
+
+describe('项目隐藏', () => {
+  it('隐藏状态落盘；未传 hidden 的保存沿用原状态，显式 false 恢复显示', () => {
+    const added = upsertProject([], { targetId: 'local', path: '/p' }, 'p1', 1)
+    expect(added.project.hidden).toBeUndefined()
+    const hidden = upsertProject(added.projects, { id: 'p1', targetId: 'local', path: '/p', hidden: true }, 'x', 2)
+    expect(hidden.project.hidden).toBe(true)
+    expect(JSON.parse(serializeProjects(hidden.projects))[0].hidden).toBe(true)
+    const opened = upsertProject(hidden.projects, { id: 'p1', targetId: 'local', path: '/p' }, 'x', 3)
+    expect(opened.project.hidden).toBe(true)
+    const shown = upsertProject(opened.projects, { id: 'p1', targetId: 'local', path: '/p', hidden: false }, 'x', 4)
+    expect('hidden' in shown.project).toBe(false)
+    expect(normalizeProjects([{ id: 'a', targetId: 'local', path: '/a', hidden: 'yes' }])[0]).not.toHaveProperty('hidden')
   })
 })

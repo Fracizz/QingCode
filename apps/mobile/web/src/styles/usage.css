@@ -1,0 +1,455 @@
+/* ===== 用量页 ===== */
+.qn-usage-hosts {
+  display: grid;
+  gap: 12px;
+}
+
+/* 主机卡片：与列表卡片同一层级，整卡可点。 */
+.qn-usage-host,
+.qn-usage-card {
+  border-radius: var(--qn-radius);
+  background: var(--color-qn-card);
+}
+
+.qn-usage-host {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  gap: 12px;
+  width: 100%;
+  padding: 14px 14px 16px;
+  overflow: hidden;
+  text-align: left;
+}
+
+.qn-usage-host-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.qn-usage-host-open {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  text-align: left;
+}
+
+/* 用量详情仍可从卡片任意位置打开，连接按钮拥有独立的命中区。 */
+.qn-usage-host-open::before {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--qn-radius);
+  content: "";
+}
+
+.qn-usage-host-open:active::before { background: var(--qn-press); }
+.qn-usage-host-open:focus-visible { outline: none; }
+:where(:root:not([data-qn-pointer-focus])) .qn-usage-host-open:focus-visible::before {
+  outline: 2px solid var(--color-qn-outline-hover);
+  outline-offset: -2px;
+}
+
+.qn-usage-host-connect.qn-button {
+  position: relative;
+  z-index: 1;
+  flex-shrink: 0;
+  min-height: 44px;
+  padding-inline: 10px;
+  color: var(--color-qn-accent);
+  font-size: 13px;
+}
+
+.qn-usage-host-name {
+  display: block;
+  overflow: hidden;
+  font-size: 16px;
+  font-weight: 620;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qn-usage-host-meters {
+  display: grid;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-qn-divider);
+}
+
+.qn-usage-host-empty {
+  padding-top: 12px;
+  border-top: 1px solid var(--color-qn-divider);
+  color: var(--color-qn-muted);
+  font-size: 13px;
+}
+
+.qn-usage-meter {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.qn-usage-meter-name {
+  flex-shrink: 0;
+  width: 52px;
+  color: var(--color-qn-muted);
+}
+
+.qn-usage-meter-value {
+  flex-shrink: 0;
+  min-width: 76px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 详情页 */
+.qn-usage-detail {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  padding: 12px 16px 24px;
+}
+
+.qn-usage-card {
+  display: grid;
+  gap: 12px;
+  padding: 14px 14px 16px;
+}
+
+.qn-usage-section {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.qn-usage-section + .qn-usage-section {
+  padding-top: 12px;
+  border-top: 1px solid var(--color-qn-divider);
+}
+
+.qn-usage-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+}
+
+.qn-usage-card-head > .qn-agent-tag {
+  min-inline-size: 52px;
+  justify-content: center;
+}
+
+.qn-usage-card-head h2 {
+  font-size: 15px;
+  font-weight: 620;
+}
+
+.qn-usage-badge {
+  margin-left: auto;
+  padding: 0 8px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--color-qn-accent) 14%, transparent);
+  color: var(--color-qn-accent);
+  font-size: 12px;
+  font-weight: 560;
+  line-height: 22px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.qn-usage-badge[data-level="warn"] {
+  background: color-mix(in srgb, var(--color-qn-warn) 16%, transparent);
+  color: var(--color-qn-warn);
+}
+
+.qn-usage-badge[data-level="danger"] {
+  background: color-mix(in srgb, var(--color-qn-danger) 16%, transparent);
+  color: var(--color-qn-danger);
+}
+
+/* 额度窗口：内层用凹陷底色区分，圆角比卡片小 4px 保持同心。 */
+.qn-usage-window {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background: var(--color-qn-field);
+}
+
+.qn-usage-window-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.qn-usage-window-label {
+  color: var(--color-qn-muted);
+  font-size: 13px;
+}
+
+.qn-usage-window-value {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 2px;
+  color: var(--color-qn-muted);
+  font-size: 12px;
+}
+
+.qn-usage-window-value strong {
+  color: var(--color-qn-text);
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.qn-usage-bar {
+  height: 8px;
+  background: var(--color-qn-raised);
+}
+
+.qn-usage-window-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 12px;
+  color: var(--color-qn-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.qn-usage-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.qn-usage-stat {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--color-qn-field);
+}
+
+.qn-usage-stat dt {
+  color: var(--color-qn-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.qn-usage-stat dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+}
+
+.qn-usage-stat dd strong {
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.qn-usage-stat dd span {
+  color: var(--color-qn-muted);
+  font-size: 12px;
+}
+
+.qn-usage-stat-today,
+.qn-usage-stat-today ~ .qn-usage-stat:last-child:nth-child(even) {
+  grid-column: 1 / -1;
+}
+
+.qn-usage-stat-today {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  column-gap: 12px;
+}
+
+.qn-usage-stat-today dt {
+  color: var(--color-qn-text);
+  font-weight: 500;
+}
+
+.qn-usage-stat-today dd:first-of-type { justify-content: flex-end; }
+.qn-usage-stat-today .qn-usage-note { grid-column: 1 / -1; }
+
+.qn-usage-chart {
+  display: grid;
+  gap: 8px;
+}
+
+.qn-usage-chart figcaption {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--color-qn-muted);
+  font-size: 12px;
+}
+
+/* 单系列柱状图：细柱、顶部 4px 圆角贴基线，柱间留缝；点按的柱子保持实色，其余变淡。 */
+.qn-usage-bars {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 6px;
+  height: 88px;
+  border-bottom: 1px solid var(--color-qn-divider);
+}
+
+.qn-usage-bar-slot {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  height: 100%;
+}
+
+.qn-usage-bar-col {
+  width: min(100%, 22px);
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  background: var(--color-qn-accent);
+  transition: opacity var(--qn-motion-short) ease;
+}
+
+.qn-usage-bar-col[data-empty] { background: var(--color-qn-border); }
+.qn-usage-bars:has([aria-pressed="true"]) .qn-usage-bar-slot:not([aria-pressed="true"]) .qn-usage-bar-col { opacity: 0.4; }
+
+.qn-usage-axis {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 6px;
+  color: var(--color-qn-muted);
+  font-size: 11px;
+  text-align: center;
+}
+
+.qn-usage-axis [data-active] { color: var(--color-qn-text); font-weight: 600; }
+
+.qn-usage-rows {
+  display: grid;
+  font-size: 13px;
+}
+
+.qn-usage-rows > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 9px 0;
+}
+
+.qn-usage-rows > div + div { border-top: 1px solid var(--color-qn-divider); }
+.qn-usage-rows dt { flex-shrink: 0; color: var(--color-qn-muted); }
+.qn-usage-rows dd { min-width: 0; text-align: right; overflow-wrap: anywhere; }
+
+.qn-usage-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  color: var(--color-qn-muted);
+  font-size: 13px;
+}
+
+.qn-usage-empty-text,
+.qn-usage-note {
+  color: var(--color-qn-muted);
+  font-size: 12px;
+}
+
+.qn-usage-error {
+  color: var(--color-qn-danger);
+  font-size: 12px;
+}
+
+/*
+ * 平板与横屏宽屏：内容收成居中的阅读列，避免消息、列表、输入框横跨整屏难以阅读和单手够到。
+ * 用内边距而非 max-width 收窄，滚动条与下拉刷新区域仍贴屏幕边缘；百分比相对容器宽度，不受安全区影响。
+ */
+@media (min-width: 720px) {
+  .qn-app {
+    --qn-column: 760px;
+  }
+
+  .qn-body,
+  .qn-footer {
+    padding-inline: max(16px, calc((100% - var(--qn-column)) / 2));
+  }
+
+  /* 排队、引导区是对话页里独立的卡片，跟随阅读列对齐输入框。 */
+  .qn-queue {
+    margin-inline: max(12px, calc((100% - var(--qn-column)) / 2));
+  }
+
+  .qn-footer.qn-composer-footer {
+    padding-inline: max(12px, calc((100% - var(--qn-column)) / 2));
+  }
+
+  /* 顶栏内容与阅读列对齐，返回键不再远离正文。 */
+  .qn-header {
+    padding-inline: max(12px, calc((100% - var(--qn-column)) / 2 - 8px));
+  }
+
+  .qn-header.qn-chat-header {
+    padding-inline: max(16px, calc((100% - var(--qn-column)) / 2 - 4px));
+  }
+
+  /* 底部弹层在宽屏上收成居中卡片，四角圆角并离开屏幕底边，不再像手机那样贴底铺满。 */
+  .qn-dialog[open]:is(:not([data-placement]), [data-placement="bottom"]) {
+    align-items: center;
+  }
+
+  .qn-dialog:is(:not([data-placement]), [data-placement="bottom"]) .qn-dialog-panel {
+    max-height: 80%;
+    border-radius: var(--qn-float-radius);
+    padding-bottom: 16px;
+  }
+
+  .qn-dialog:is(:not([data-placement]), [data-placement="bottom"]) .qn-dialog-panel::before {
+    display: none;
+  }
+}
+
+/* ===== 会话用量弹层：上下文进度 + 分组数值 + 压缩按钮，与设置页同一套分组卡片 ===== */
+.qn-dialog[data-placement="bottom"] > .qn-dialog-panel:has(> .qn-ctx-sheet) {
+  max-width: 440px;
+  max-height: min(78dvh, 520px);
+}
+
+.qn-ctx-sheet {
+  display: grid;
+  gap: 10px;
+}
+
+.qn-ctx {
+  display: grid;
+  gap: 7px;
+}
+
+.qn-ctx-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.qn-ctx-note {
+  margin: 0;
+  color: var(--color-qn-muted);
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: center;
+}

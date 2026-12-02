@@ -17,15 +17,15 @@ export function AgentIcon({
   // pi 用中性图形，不借用任何厂商标识。
   const mark = agent === 'pi' ? null : AGENT_MARKS[agent]
   return (
-    <span className={`inline-flex shrink-0 items-center gap-1 ${className}`} title={agentLabel(agent)}>
+    <span className={`inline-flex shrink-0 items-center gap-1 ${className}`} data-qn-tip={agentLabel(agent)}>
       {mark ? (
-        <svg width={size} height={size} viewBox={mark.viewBox} fill={mark.fill} aria-hidden="true">
+        <svg width={size} height={size} viewBox={mark.viewBox} style={{ fill: mark.fill }} aria-hidden="true">
           <path d={mark.path} />
         </svg>
       ) : (
         <Cpu size={size} className="text-qn-muted" aria-hidden="true" />
       )}
-      {label && <span className="text-[11px] text-qn-muted">{agentLabel(agent)}</span>}
+      {label && <span className="text-ui-xs text-qn-muted">{agentLabel(agent)}</span>}
     </span>
   )
 }

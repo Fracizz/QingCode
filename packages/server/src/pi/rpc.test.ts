@@ -1,34 +1,49 @@
 import { describe, expect, it } from 'vitest'
+import { HistoryPageCache } from '../historyPages'
+import { readPiThread } from './history'
+import { emptyMapState } from './items'
 import {
   PiRpcProcess,
   classifyRecord,
-  splitJsonl,
   type PiProcessLike,
   type PiRpcSpawnSpec,
 } from './rpc'
 
 describe('JSONL 分帧（严格 LF）', () => {
   it('按 LF 切分、去掉 CR、保留末尾未换行的一段', () => {
-    const result = splitJsonl('{"a":1}\r\n\n{"b":2}\n{"c":3')
-    expect(result.records).toEqual([{ a: 1 }, { b: 2 }])
-    expect(result.remainder).toBe('{"c":3')
-    expect(result.invalid).toBe(0)
+    const { rpc, child, logs } = makeHarness()
+    const records: Record<string, unknown>[] = []
+    rpc.start()
+    rpc.onEvent((record) => records.push(record))
+    child.emitStdout('{"a":1}\r\n\n{"b":2}\n{"c":3')
+    expect(records).toEqual([{ a: 1 }, { b: 2 }])
+    child.emitStdout('}\n')
+    expect(records.at(-1)).toEqual({ c: 3 })
+    expect(logs).toEqual([])
+    rpc.close()
   })
 
-  it('U+2028/U+2029 是 JSON 字符串内容，不能当记录边界', () => {
-    const line = JSON.stringify({ text: '第一行\u2028第二行\u2029结束' })
-    const first = splitJsonl(`${line.slice(0, 12)}`)
-    expect(first.records).toHaveLength(0)
-    expect(first.remainder).toBe(line.slice(0, 12))
-    const second = splitJsonl(`${first.remainder}${line.slice(12)}\n`)
-    expect(second.records[0]).toEqual({ text: '第一行\u2028第二行\u2029结束' })
-    expect(second.remainder).toBe('')
+  it('UTF-8 可以跨分片，U+2028/U+2029 不作为记录边界', () => {
+    const { rpc, child } = makeHarness()
+    const records: Record<string, unknown>[] = []
+    rpc.start()
+    rpc.onEvent((record) => records.push(record))
+    const record = { text: '第一行\u2028第二行\u2029结束' }
+    const bytes = Buffer.from(`${JSON.stringify(record)}\n`)
+    for (const byte of bytes) child.emitStdout(Buffer.from([byte]))
+    expect(records).toEqual([record])
+    rpc.close()
   })
 
   it('非 JSON 行与非对象 JSON 只计数，不影响其它记录', () => {
-    const result = splitJsonl('oops\n[1,2]\n{"ok":true}\n')
-    expect(result.records).toEqual([{ ok: true }])
-    expect(result.invalid).toBe(2)
+    const { rpc, child, logs } = makeHarness()
+    const records: Record<string, unknown>[] = []
+    rpc.start()
+    rpc.onEvent((record) => records.push(record))
+    child.emitStdout('oops\n[1,2]\n{"ok":true}\n')
+    expect(records).toEqual([{ ok: true }])
+    expect(logs).toHaveLength(2)
+    rpc.close()
   })
 })
 
@@ -81,8 +96,8 @@ class FakeProcess {
     this.killed = true
   }
 
-  emitStdout(text: string): void {
-    this.stdoutCb?.(Buffer.from(text))
+  emitStdout(chunk: string | Buffer): void {
+    this.stdoutCb?.(typeof chunk === 'string' ? Buffer.from(chunk) : chunk)
   }
 
   emitExit(code: number | null = 0): void {
@@ -136,16 +151,21 @@ describe('PiRpcProcess', () => {
     rpc.onEvent((record) => events.push(record))
     const promise = rpc.command('get_state')
     const sent = JSON.parse(child.written[0] ?? '{}') as { id: string; type: string }
+    const editor = { type: 'extension_ui_request', id: 'edit', method: 'set_editor_text', text: '继续跑测试' }
+    const notice = { type: 'extension_ui_request', id: 'notice', method: 'notify', message: 'MCP 暂不可用', notifyType: 'warning' }
     expect(sent.type).toBe('get_state')
     child.emitStdout(
       `${JSON.stringify({ type: 'turn_start' })}\n` +
         `${JSON.stringify({ type: 'extension_ui_request', id: 'ui-1', method: 'confirm' })}\n` +
+        `${JSON.stringify(editor)}\n` +
+        `${JSON.stringify(notice)}\n` +
         `${JSON.stringify({ type: 'response', id: 'other', command: 'get_state', success: true })}\n` +
         `${JSON.stringify({ type: 'response', id: sent.id, command: 'get_state', success: true, data: { sessionId: 's1' } })}\n`,
     )
     const response = await promise
     expect(response.data).toEqual({ sessionId: 's1' })
-    expect(events).toEqual([{ type: 'turn_start' }])
+    expect(events).toEqual([{ type: 'turn_start' }, editor, notice])
+    expect(child.written).toHaveLength(1)
     rpc.close()
   })
 
@@ -169,6 +189,55 @@ describe('PiRpcProcess', () => {
     rpc.start()
     child.emitStdout('not-json\n')
     expect(logs.some((line) => line.includes('非 JSON'))).toBe(true)
+    rpc.close()
+  })
+
+  it('超过传输帧上限的原生历史仍可分两次读取到有界页面', async () => {
+    const { rpc, child, logs } = makeHarness()
+    rpc.start()
+    const threadId = 'session'
+    const meta = { id: threadId, cwd: '/work' }
+    const session = { meta, turnId: null, userItemIds: new Map(), state: emptyMapState() }
+    const pages = new HistoryPageCache()
+    const context = { ensureRpc: async () => rpc, pages, reportContextUsage: () => {}, touch: () => {} }
+    const params = { itemsView: 'full', limit: 2 }
+    const firstRequest = readPiThread('thread/turns/list', params, threadId, meta, session, context)
+    await Promise.resolve()
+    const { id } = JSON.parse(child.written[0]!) as { id: string }
+    // 把 id 放在 data 后面，确保大响应兼容合法的 JSON 字段顺序。
+    child.emitStdout('{"type":"response","success":true,"data":{"messages":[')
+    const text = Buffer.alloc(64 * 1024, 'x')
+    for (let turn = 0; turn < 18; turn++) {
+      child.emitStdout(`{"role":"user","content":"question ${turn}"},` +
+        '{"role":"assistant","content":[{"type":"text","text":"')
+      for (let part = 0; part < 16; part++) child.emitStdout(text)
+      child.emitStdout('"}]},')
+    }
+    child.emitStdout(`{"role":"user","content":"latest"}]} ,"id":"${id}"}\n`)
+    const first = await firstRequest
+    expect(first).toMatchObject({ data: [{ id: 'turn-session-36' }], nextCursor: expect.any(String) })
+    const older = await readPiThread('thread/turns/list', { ...params, cursor: first.nextCursor }, threadId, meta, session, context)
+    expect(older).toMatchObject({ data: [{ id: 'turn-session-34' }], nextCursor: expect.any(String) })
+    expect(child.written).toHaveLength(1)
+    expect(logs).toEqual([])
+    pages.clear()
+    rpc.close()
+  })
+
+  it('超出历史硬上限时立即拒绝对应请求，跳过剩余字节并继续接收响应', async () => {
+    const { rpc, child, logs } = makeHarness()
+    rpc.start()
+    const history = rpc.command('get_messages')
+    const status = rpc.command('get_state')
+    const ids = child.written.map((record) => (JSON.parse(record) as { id: string }).id)
+    const failure = expect(history).rejects.toThrow('对话数据超过传输大小上限')
+    child.emitStdout(`{"id":"${ids[0]}","type":"response","data":{"messages":["`)
+    const chunk = Buffer.alloc(1024 * 1024, 'x')
+    for (let part = 0; part < 64; part++) child.emitStdout(chunk)
+    await failure
+    child.emitStdout(`oversized tail"]}}\n{"id":"${ids[1]}","type":"response","success":true}\n`)
+    await expect(status).resolves.toMatchObject({ success: true })
+    expect(logs).toHaveLength(1)
     rpc.close()
   })
 })

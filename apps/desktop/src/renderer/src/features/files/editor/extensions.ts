@@ -18,6 +18,7 @@ import { bracketMatching, foldGutter, foldKeymap, indentOnInput, syntaxHighlight
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
 import { gotoLine, highlightSelectionMatches, openSearchPanel, search, searchKeymap } from '@codemirror/search'
 import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from '@codemirror/autocomplete'
+import { extname, fileKind } from '../fileLinks'
 import { qnEditorTheme, qnHighlightStyle } from './theme'
 import { getEditorHooks, languageCompartment, readOnlyCompartment } from './stateCache'
 
@@ -79,12 +80,17 @@ export function interactiveExtensions(): Extension[] {
   ]
 }
 
-export function createEditorState(doc: string, readOnly: boolean, language: Extension = []): EditorState {
+export function createEditorState(doc: string, readOnly: boolean, path: string): EditorState {
+  const prose = fileKind(path) === 'markdown' || extname(path).toLowerCase() === '.txt'
   return EditorState.create({
     doc,
     extensions: [
-      ...coreExtensions(language),
+      ...coreExtensions(),
       readOnlyCompartment.of(readOnlyExtension(readOnly)),
+      // CodeMirror 默认关闭拼写检查，只给正在编辑的文档开启。
+      ...(prose ? [EditorView.contentAttributes.of(({ state }) => ({
+        spellcheck: state.readOnly ? 'false' : 'true',
+      }))] : []),
       ...interactiveExtensions(),
     ],
   })

@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url'
 import { decodeDirectCode, encodeFrame, FrameDecoder, PROTOCOL_VERSION } from '@qn/protocol'
 import { build } from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { IpcClient } from '../client'
+import { resolvePaths } from '../paths'
 
 // 端到端：daemon 内置直连监听 + 每客户端授权 + 撤销断开 + 管理方法禁止。
 
@@ -165,6 +167,13 @@ describe('daemon 直连', () => {
     expect(await good.wait((f) => f.t === 'res' && f.id === 1)).toMatchObject({ ok: true })
     good.send({ t: 'req', id: 2, method: 'server.shutdown' })
     expect(await good.wait((f) => f.t === 'res' && f.id === 2)).toMatchObject({ ok: false, error: { code: 'forbidden' } })
+    good.send({ t: 'req', id: 3, method: 'plugins.rgStatus' })
+    expect(await good.wait((f) => f.t === 'res' && f.id === 3)).toMatchObject({ ok: true, result: { source: expect.any(String) } })
+    for (const [id, method] of [[4, 'plugins.rgInstall'], [5, 'plugins.rgRemove'], [6, 'agent.restart'], [7, 'codex.mcpReload'],
+      [8, 'plugins.ccusageInstall'], [9, 'plugins.ccusageRemove']] as const) {
+      good.send({ t: 'req', id, method, ...(method === 'agent.restart' ? { params: { agent: 'codex' } } : {}) })
+      expect(await good.wait((f) => f.t === 'res' && f.id === id)).toMatchObject({ ok: false, error: { code: 'forbidden' } })
+    }
 
     const listed = runJson<{ grants: Array<{ id: string; name: string }> }>('direct', 'status')
     expect(listed.grants).toEqual([expect.objectContaining({ id: granted.grantId, name: 'laptop' })])
@@ -174,6 +183,64 @@ describe('daemon 直连', () => {
     expect(after === 'closed' || (typeof after === 'object' && after.code === 'auth')).toBe(true)
     good.close()
   }, 60_000)
+
+  it('直连只转发对话与用途明确的账户请求，保留回放和审批', async () => {
+    const code = runJson<{ code: string }>('direct', 'grant', '--name', 'rpc-policy').code
+    const local = await IpcClient.connect(resolvePaths(stateDir))
+    const client = await TlsClient.open()
+    try {
+      await local.request('codex.open', { codexPath: JSON.stringify([process.execPath, '-e', `
+        const input = require('node:readline').createInterface({ input: process.stdin });
+        const send = (msg) => process.stdout.write(JSON.stringify(msg) + '\\n');
+        input.on('line', (line) => {
+          const { id, method, params, result } = JSON.parse(line);
+          if (method === 'initialize') send({ id, result: { userAgent: 'test/0.1.0' } });
+          if (method === 'account/read') send({ id, result: {
+            requiresOpenaiAuth: params.refreshToken,
+            account: { type: 'chatgpt', planType: 'pro', authToken: 'synthetic' },
+          } });
+          if (method === 'account/rateLimits/read') send({ id, result: { rateLimits: { credits: null } } });
+          if (method === 'thread/start') {
+            send({ id, result: { thread: { id: 'thread' } } });
+            send({ id: 'auth', method: 'account/chatgptAuthTokens/refresh', params: {} });
+            send({ id: 'approval', method: 'item/fileChange/requestApproval', params: { threadId: 'thread' } });
+          }
+          if (id === 'approval' && result?.decision === 'decline') {
+            send({ method: 'serverRequest/resolved', params: { requestId: id } });
+          }
+        });
+      `]) })
+      client.hello(decodeDirectCode(code)!.token)
+      expect(await client.wait((frame) => frame.t === 'welcome')).toMatchObject({ t: 'welcome' })
+      const send = (msg: unknown) => client.send({ t: 'codex.send', msg })
+      const reply = (id: number | string) => client.wait((frame) =>
+        frame.t === 'codex.recv' && (frame.msg as Frame).id === id)
+
+      for (const method of ['getAuthStatus', 'account/login/start', 'account/logout', 'config/mcpServer/reload']) {
+        send({ id: method, method })
+        expect(await reply(method)).toMatchObject({ msg: { error: { data: 'forbidden' } } })
+      }
+      send({ id: 10, method: 'account/read', params: { refreshToken: true } })
+      expect(await reply(10)).toMatchObject({ msg: { result: {
+        requiresOpenaiAuth: false, account: { type: 'chatgpt', planType: 'pro' },
+      } } })
+      expect(JSON.stringify(await reply(10))).not.toContain('synthetic')
+      send({ id: 11, method: 'account/rateLimits/read' })
+      expect(await reply(11)).toMatchObject({ msg: { result: { rateLimits: { credits: null } } } })
+      send({ id: 12, method: 'thread/start' })
+      expect(await reply(12)).toMatchObject({ msg: { result: { thread: { id: 'thread' } } } })
+      client.send({ t: 'req', id: 13, method: 'codex.attach', params: { sinceSeq: 0 } })
+      expect(await reply('approval')).toMatchObject({ msg: { method: 'item/fileChange/requestApproval' } })
+      expect(await client.wait((frame) => frame.t === 'res' && frame.id === 13)).toMatchObject({ ok: true })
+      expect(client.frames.some((frame) => frame.t === 'codex.recv' && (frame.msg as Frame).id === 'auth')).toBe(false)
+      send({ id: 'approval', result: { decision: 'decline' } })
+      expect(await client.wait((frame) => frame.t === 'codex.recv' && (frame.msg as Frame).method === 'serverRequest/resolved'))
+        .toMatchObject({ msg: { params: { requestId: 'approval' } } })
+    } finally {
+      client.close()
+      local.close()
+    }
+  }, 30_000)
 
   it('disable 后停止监听', async () => {
     const status = runJson<{ listening: boolean; enabled: boolean }>('direct', 'disable')

@@ -1,8 +1,10 @@
+import { openScheduleCenter } from '../schedule/scheduleStore'
 import { SETTINGS_SECTIONS, openSettings, type SettingsSectionId } from '../settings'
 import { TERMINAL_SHORTCUT, useTerminalDock } from '../terminal/dockState'
 import { useCodex } from '../../store/codex'
 import { useDock } from '../../store/dock'
 import { useLegacy } from '../../store/legacy'
+import { useTargets } from '../../store/targets'
 import { useUi } from '../../store/ui'
 import type { DefaultCommandDeps } from './defaultCommands'
 
@@ -11,12 +13,22 @@ import type { DefaultCommandDeps } from './defaultCommands'
  * 动作（快速打开、添加连接、手机连接等）。放在单独文件，defaultCommands 本身保持纯净可测。
  */
 export function storeCommandDeps(): DefaultCommandDeps<SettingsSectionId> {
+  const terminalProject = () => {
+    const { currentTargetId: targetId, currentCwd: cwd } = useCodex.getState()
+    return targetId && cwd && useTargets.getState().states[targetId]?.state === 'ready' ? { targetId, cwd } : null
+  }
   return {
     toggleDockTool: (tool) => useDock.getState().toggleTool(tool),
     hideDockTool: () => useDock.getState().hideTool(),
+    openSchedules: openScheduleCenter,
     toggleSidebar: () => useUi.getState().toggleSidebar(),
     toggleTerminal: useTerminalDock.getState().toggle,
     terminalShortcut: TERMINAL_SHORTCUT,
+    canNewTerminal: () => terminalProject() !== null,
+    newTerminal: () => {
+      const project = terminalProject()
+      if (project) useTerminalDock.getState().openNew(project)
+    },
     addProject: () => useUi.getState().openDirectoryPicker(),
     newThread: () => useCodex.getState().startDraft(),
     interrupt: () => useCodex.getState().interrupt(),

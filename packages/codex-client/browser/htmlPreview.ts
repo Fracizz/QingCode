@@ -1,0 +1,83 @@
+const HTML_TAGS = new Set((
+  'a abbr article aside b blockquote br button caption code col colgroup dd del details div dl dt em ' +
+  'fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hr i img input label legend li main ' +
+  'mark meter nav ol option p pre progress s section select small span strong style sub summary sup ' +
+  'table tbody td textarea tfoot th thead tr ul'
+).split(' '))
+const SVG_TAGS = new Set((
+  'svg g defs title desc path rect circle ellipse line polyline polygon text tspan clipPath mask ' +
+  'linearGradient radialGradient stop'
+).split(' '))
+const ATTRIBUTES = new Set((
+  'id class style role dir lang hidden open alt title src width height colspan rowspan scope start ' +
+  'type name value checked selected disabled multiple for min max step rows cols placeholder ' +
+  'viewBox preserveAspectRatio x y x1 y1 x2 y2 cx cy r rx ry d points transform dx dy ' +
+  'fill fill-opacity fill-rule stroke stroke-width stroke-linecap stroke-linejoin stroke-dasharray ' +
+  'stroke-opacity opacity clip-path mask text-anchor dominant-baseline font-size font-family ' +
+  'gradientUnits gradientTransform offset stop-color stop-opacity'
+).split(' '))
+
+const HTML_NAMESPACE = 'http://www.w3.org/1999/xhtml'
+const SVG_NAMESPACE = 'http://www.w3.org/2000/svg'
+const RASTER_DATA = /^data:image\/(?:png|jpe?g|webp|gif);base64,[a-z0-9+/=\s]+$/i
+
+const PREVIEW_CSP = "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"
+const PREVIEW_STYLE = `
+  :root {
+    color-scheme: light dark;
+    --background: Canvas;
+    --foreground: CanvasText;
+    --card: Field;
+    --card-foreground: FieldText;
+    --muted: color-mix(in srgb, Canvas 94%, CanvasText);
+    --muted-foreground: color-mix(in srgb, CanvasText 75%, Canvas);
+    --border: color-mix(in srgb, Canvas 72%, CanvasText);
+    --font-size-base: 14px;
+    font: var(--font-size-base) system-ui, sans-serif;
+  }
+  body { margin: 0; background: var(--background); color: var(--foreground); }
+  img, svg { max-width: 100%; }
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .viz-carousel > [data-variant]::before {
+    display: block;
+    content: attr(data-variant);
+    color: var(--muted-foreground);
+    font-weight: 500;
+  }
+`
+
+/** 在惰性模板里清理标记。输出只交给禁用脚本的隔离 iframe。 */
+export function htmlPreviewDocument(html: string): string {
+  const template = document.createElement('template')
+  template.innerHTML = html
+  for (const element of template.content.querySelectorAll('*')) {
+    const allowed = (element.namespaceURI === HTML_NAMESPACE && HTML_TAGS.has(element.localName)) ||
+      (element.namespaceURI === SVG_NAMESPACE && SVG_TAGS.has(element.localName))
+    if (!allowed) {
+      element.remove()
+      continue
+    }
+    for (const attribute of Array.from(element.attributes)) {
+      if (!ATTRIBUTES.has(attribute.name) && !/^(?:data|aria)-/.test(attribute.name)) {
+        element.removeAttributeNode(attribute)
+      }
+    }
+    const src = element.getAttribute('src')
+    if (src !== null && (element.localName !== 'img' || !RASTER_DATA.test(src))) element.removeAttribute('src')
+    if (element.localName === 'input' && /^(?:file|image)$/i.test(element.getAttribute('type') ?? '')) element.remove()
+    if (element.hasAttribute('data-variant') && element.parentElement?.classList.contains('viz-carousel')) {
+      element.removeAttribute('hidden')
+    }
+  }
+  return `<!doctype html><html><head><meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="${PREVIEW_CSP}">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>${PREVIEW_STYLE}</style></head><body>${template.innerHTML}</body></html>`
+}

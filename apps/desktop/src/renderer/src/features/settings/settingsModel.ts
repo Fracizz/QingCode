@@ -1,3 +1,5 @@
+import { DEFAULT_CODEX_QUOTA_REFRESH_MINUTES, getLocale, isCodexQuotaRefreshMinutes, mergeHiddenModels, readGlobalAccessModes, sanitizeAgentPresets, sanitizeGlobalAccessModesPatch, sanitizeHiddenModels, sanitizeHiddenModelsPatch, t } from '@qn/codex-client'
+import { isAgentInstallSource, type AgentInstallSource } from '@qn/protocol'
 import type {
   AgentPrefs,
   AppSettings,
@@ -5,8 +7,12 @@ import type {
   SettingsAgentKind,
   SettingsDensity,
   SettingsSendKey,
+  SettingsTheme,
 } from '../../../../shared/backendApi'
-import { DEFAULT_FONT_SIZES, sanitizeFontSizes, type FontSizeKey } from '../../../../shared/fontSizes'
+import { DEFAULT_FONT_SIZES, FONT_SIZES_VERSION, resolveFontSizes, sanitizeFontSizes, type FontSizeKey } from '../../../../shared/fontSizes'
+import { DEFAULT_FONT_FAMILIES, sanitizeFontFamilies, type FontFamilyKey } from '../../../../shared/fontFamilies'
+import { DEFAULT_SESSION_PREVIEW_COUNT, isAutoArchiveDays, isSessionPreviewCount, isSettingsSendKey } from '../../../../shared/backendApi'
+import { readDefaultAgents, sanitizeDefaultAgentsPatch } from '../../../../shared/defaultAgents'
 
 // 设置的纯逻辑：默认值/白名单/深合并与后端 settings/appSettings.ts 同形（两层各自独立，避免 renderer 打包 Node IO）。
 // 界面元数据与搜索索引也放这里，便于单测覆盖合规文案与过滤规则。
@@ -20,12 +26,12 @@ const MAX_PATH_LENGTH = 1024
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
-export function isSettingsSendKey(value: unknown): value is SettingsSendKey {
-  return value === 'enter' || value === 'ctrlEnter'
-}
-
 export function isSettingsDensity(value: unknown): value is SettingsDensity {
   return value === 'comfortable' || value === 'compact'
+}
+
+export function isSettingsTheme(value: unknown): value is SettingsTheme {
+  return value === 'dark' || value === 'gray' || value === 'light'
 }
 
 export function isSettingsAgent(value: unknown): value is SettingsAgentKind {
@@ -36,12 +42,20 @@ export function defaultAppSettings(): AppSettings {
   return {
     general: {
       sendKey: 'enter',
-      autoConnectLast: true,
-      defaultAgent: 'codex',
+      restoreLastTargetOnStartup: false,
+      autoArchiveDays: 0,
+      sessionPreviewCount: DEFAULT_SESSION_PREVIEW_COUNT,
+      codexQuotaRefreshMinutes: DEFAULT_CODEX_QUOTA_REFRESH_MINUTES,
+      showTurnDelivery: true,
+      globalAccessModes: { codex: 'default', claude: 'default' },
       density: 'comfortable',
+      theme: 'dark',
       ...DEFAULT_FONT_SIZES,
+      ...DEFAULT_FONT_FAMILIES,
+      fontSizesVersion: FONT_SIZES_VERSION,
     },
     agents: {},
+    defaultAgents: Object.create(null),
   }
 }
 
@@ -70,6 +84,7 @@ function sanitizeAgentPrefs(agent: SettingsAgentKind, raw: unknown): AgentPrefs 
   const prefs: AgentPrefs = {
     enabled: typeof record.enabled === 'boolean' ? record.enabled : true,
   }
+  if (agent === 'codex' && record.promptSuggestions === true) prefs.promptSuggestions = true
   if (typeof record.path === 'string') {
     const path = trimPath(record.path)
     if (path) prefs.path = path
@@ -99,30 +114,58 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
   return {
     general: {
       sendKey: isSettingsSendKey(general.sendKey) ? general.sendKey : defaults.general.sendKey,
-      autoConnectLast:
-        typeof general.autoConnectLast === 'boolean'
-          ? general.autoConnectLast
-          : defaults.general.autoConnectLast,
-      defaultAgent: isSettingsAgent(general.defaultAgent)
-        ? general.defaultAgent
-        : defaults.general.defaultAgent,
+      restoreLastTargetOnStartup: general.restoreLastTargetOnStartup === true,
+      autoArchiveDays: isAutoArchiveDays(general.autoArchiveDays) ? general.autoArchiveDays : defaults.general.autoArchiveDays,
+      sessionPreviewCount: isSessionPreviewCount(general.sessionPreviewCount) ? general.sessionPreviewCount : defaults.general.sessionPreviewCount,
+      codexQuotaRefreshMinutes: isCodexQuotaRefreshMinutes(general.codexQuotaRefreshMinutes) ? general.codexQuotaRefreshMinutes : defaults.general.codexQuotaRefreshMinutes,
+      showTurnDelivery: general.showTurnDelivery !== false,
       density: isSettingsDensity(general.density) ? general.density : defaults.general.density,
-      ...DEFAULT_FONT_SIZES,
-      ...sanitizeFontSizes(general),
+      theme: isSettingsTheme(general.theme) ? general.theme : defaults.general.theme,
+      globalAccessModes: readGlobalAccessModes(general.globalAccessModes, general.globalAccessMode) ?? defaults.general.globalAccessModes,
+      ...resolveFontSizes(general),
+      ...DEFAULT_FONT_FAMILIES,
+      ...sanitizeFontFamilies(general),
+      ...hiddenModelsField(sanitizeHiddenModels(general.hiddenModels)),
+      // 官方源是默认值，不写入，保持旧设置文件形状。
+      ...(general.agentInstallSource === 'china' ? { agentInstallSource: 'china' as const } : {}),
     },
     agents,
+    defaultAgents: readDefaultAgents(root.defaultAgents, general.defaultAgent),
+    ...agentPresetField(sanitizeAgentPresets(root.agentPresets)),
   }
+}
+
+function agentPresetField(value: AppSettings['agentPresets']): Pick<AppSettings, 'agentPresets'> {
+  return value ? { agentPresets: value } : {}
+}
+
+// 没有隐藏项时不写字段，保持旧设置文件形状。
+function hiddenModelsField(value: AppSettings['general']['hiddenModels']): Pick<AppSettings['general'], 'hiddenModels'> {
+  return value ? { hiddenModels: value } : {}
 }
 
 export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
   const root = isRecord(raw) ? raw : {}
   const patch: AppSettingsPatch = {}
   const general = isRecord(root.general) ? root.general : {}
-  const nextGeneral: Partial<AppSettings['general']> = sanitizeFontSizes(general)
+  const nextGeneral: NonNullable<AppSettingsPatch['general']> = {
+    ...sanitizeFontSizes(general),
+    ...sanitizeFontFamilies(general),
+  }
   if (isSettingsSendKey(general.sendKey)) nextGeneral.sendKey = general.sendKey
-  if (typeof general.autoConnectLast === 'boolean') nextGeneral.autoConnectLast = general.autoConnectLast
-  if (isSettingsAgent(general.defaultAgent)) nextGeneral.defaultAgent = general.defaultAgent
+  if (typeof general.restoreLastTargetOnStartup === 'boolean') nextGeneral.restoreLastTargetOnStartup = general.restoreLastTargetOnStartup
+  if (isAutoArchiveDays(general.autoArchiveDays)) nextGeneral.autoArchiveDays = general.autoArchiveDays
+  if (isSessionPreviewCount(general.sessionPreviewCount)) nextGeneral.sessionPreviewCount = general.sessionPreviewCount
+  if (isCodexQuotaRefreshMinutes(general.codexQuotaRefreshMinutes)) nextGeneral.codexQuotaRefreshMinutes = general.codexQuotaRefreshMinutes
+  if (typeof general.showTurnDelivery === 'boolean') nextGeneral.showTurnDelivery = general.showTurnDelivery
+  const globalAccessModes = sanitizeGlobalAccessModesPatch(general.globalAccessModes)
+  if (globalAccessModes) nextGeneral.globalAccessModes = globalAccessModes
   if (isSettingsDensity(general.density)) nextGeneral.density = general.density
+  if (isSettingsTheme(general.theme)) nextGeneral.theme = general.theme
+  // 补丁里出现的 Agent 整份替换，空数组表示清空。
+  const hiddenModels = sanitizeHiddenModelsPatch(general.hiddenModels)
+  if (hiddenModels) nextGeneral.hiddenModels = hiddenModels
+  if (isAgentInstallSource(general.agentInstallSource)) nextGeneral.agentInstallSource = general.agentInstallSource
   if (Object.keys(nextGeneral).length > 0) patch.general = nextGeneral
 
   const rawAgents = isRecord(root.agents) ? root.agents : {}
@@ -137,6 +180,7 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
       if (!isRecord(item)) continue
       const prefs: Partial<AgentPrefs> = {}
       if (typeof item.enabled === 'boolean') prefs.enabled = item.enabled
+      if (agent === 'codex' && typeof item.promptSuggestions === 'boolean') prefs.promptSuggestions = item.promptSuggestions
       if (typeof item.path === 'string') {
         const path = trimPath(item.path)
         if (path !== undefined) prefs.path = path
@@ -156,6 +200,9 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
     }
   }
   if (hasAgents) patch.agents = agents
+  const defaultAgents = sanitizeDefaultAgentsPatch(root.defaultAgents)
+  if (Object.keys(defaultAgents).length > 0) patch.defaultAgents = defaultAgents
+  Object.assign(patch, agentPresetField(sanitizeAgentPresets(root.agentPresets, { keepEmpty: true })))
   return patch
 }
 
@@ -163,7 +210,12 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
 export function mergeAppSettings(current: AppSettings, patch: AppSettingsPatch): AppSettings {
   const base = sanitizeAppSettings(current)
   const delta = sanitizeSettingsPatch(patch)
-  const general = { ...base.general, ...(delta.general ?? {}) }
+  const general = {
+    ...base.general, ...delta.general,
+    globalAccessModes: { ...base.general.globalAccessModes, ...delta.general?.globalAccessModes },
+  }
+  // hiddenModels 按 Agent 合并，而不是整张表覆盖。
+  general.hiddenModels = mergeHiddenModels(base.general.hiddenModels, delta.general?.hiddenModels)
   const agents = emptyAgentMap()
   for (const [targetId, prefs] of Object.entries(base.agents)) agents[targetId] = { ...prefs }
   for (const [targetId, patchPrefs] of Object.entries(delta.agents ?? {})) {
@@ -176,10 +228,11 @@ export function mergeAppSettings(current: AppSettings, patch: AppSettingsPatch):
     }
     agents[targetId] = merged
   }
-  return sanitizeAppSettings({ general, agents })
+  return sanitizeAppSettings({ general, agents, defaultAgents: { ...base.defaultAgents, ...delta.defaultAgents },
+    agentPresets: { ...base.agentPresets, ...delta.agentPresets } })
 }
 
-/** 未配置过的 agent 默认启用；关闭后不应出现在新建会话的选择器里。 */
+/** 未配置过的 agent 默认启用；关闭后不应出现在新建对话的选择器里。 */
 export function agentPrefs(settings: AppSettings, targetId: string, agent: SettingsAgentKind): AgentPrefs {
   return settings.agents[targetId]?.[agent] ?? { enabled: true }
 }
@@ -203,41 +256,50 @@ export const SETTINGS_AGENT_INFO: readonly SettingsAgentInfo[] = [
     id: 'codex',
     label: 'Codex',
     configEnv: 'CODEX_HOME',
-    loginPrefix: '在终端运行',
+    loginPrefix: t('在终端运行'),
     loginCommand: 'codex login',
-    loginSuffix: '完成登录。',
-    notes: ['认证由用户本人在官方程序里完成，QingCode Next 不保存任何凭据。'],
+    loginSuffix: t('完成登录。'),
+    notes: [t('认证由用户本人在官方程序里完成，QingCode Next 不保存任何凭据。')],
   },
   {
     id: 'claude',
     label: 'Claude',
     configEnv: 'CLAUDE_CONFIG_DIR',
-    loginPrefix: '在终端运行',
+    loginPrefix: t('在目标机的终端运行'),
     loginCommand: 'claude',
-    loginSuffix: '后输入 /login，或在 Claude 自身配置 API key / Bedrock / Vertex。',
-    notes: [
-      '订阅登录仅限本人自用，推荐 API key 路径。',
-      '认证由用户本人在官方程序里完成，QingCode Next 不保存任何凭据。',
-    ],
+    loginSuffix: t('，然后在官方程序中运行 /login。'),
+    notes: [t('认证由用户本人在官方程序里完成，QingCode Next 不保存任何凭据。')],
   },
   {
     id: 'pi',
     label: 'pi',
-    loginPrefix: '在终端运行',
+    loginPrefix: t('在终端运行'),
     loginCommand: 'pi',
-    loginSuffix: '完成提供方配置。',
-    notes: ['pi 不经审批直接执行工具。'],
+    loginSuffix: t('完成提供方配置。'),
+    notes: [t('pi 不经审批直接执行工具。')],
   },
 ]
 
-export const SEND_KEY_OPTIONS: ReadonlyArray<{ value: SettingsSendKey; label: string }> = [
-  { value: 'enter', label: 'Enter 发送（Shift+Enter 换行）' },
-  { value: 'ctrlEnter', label: 'Ctrl+Enter 发送（Enter 换行）' },
+export const AGENT_INSTALL_SOURCE_OPTIONS: ReadonlyArray<{ value: AgentInstallSource; label: string }> = [
+  { value: 'official', label: t('官方源') },
+  { value: 'china', label: t('中国镜像') },
 ]
 
+export const SEND_KEY_OPTIONS: ReadonlyArray<{ value: SettingsSendKey; label: string }> = [
+  { value: 'enter', label: t('Enter 发送（Shift+Enter 换行）') },
+  { value: 'ctrlEnter', label: t('Ctrl+Enter 发送（Enter 换行）') },
+  { value: 'ctrlEnterNewline', label: t('Enter 发送（Ctrl+Enter 换行）') },
+]
+
+export const SEND_KEY_BINDINGS = {
+  enter: { send: 'Enter', newline: 'Shift+Enter', alternate: 'Ctrl+Enter' },
+  ctrlEnter: { send: 'Ctrl+Enter', newline: 'Enter', alternate: 'Ctrl+Shift+Enter' },
+  ctrlEnterNewline: { send: 'Enter', newline: 'Ctrl+Enter', alternate: 'Ctrl+Shift+Enter' },
+} satisfies Record<SettingsSendKey, { send: string; newline: string; alternate: string }>
+
 export const DENSITY_OPTIONS: ReadonlyArray<{ value: SettingsDensity; label: string }> = [
-  { value: 'comfortable', label: '舒适' },
-  { value: 'compact', label: '紧凑' },
+  { value: 'comfortable', label: t('舒适') },
+  { value: 'compact', label: t('紧凑') },
 ]
 
 export const FONT_SIZE_SETTINGS: ReadonlyArray<{
@@ -245,36 +307,52 @@ export const FONT_SIZE_SETTINGS: ReadonlyArray<{
   title: string
   description: string
   keywords: readonly string[]
-}> = [
-  { id: 'chatFontSize', title: '对话字号', description: '用户消息、回复正文和推理摘要。', keywords: ['对话', '聊天', '消息', 'chat'] },
-  { id: 'composerFontSize', title: '输入框字号', description: '主对话和侧边聊天的消息输入框，以及编辑历史消息时的输入框。', keywords: ['输入框', '编辑消息', 'composer'] },
-  { id: 'editorFontSize', title: '文件与差异字号', description: '代码编辑器、文件预览和差异内容。', keywords: ['文件', '编辑器', '代码', '差异', 'editor', 'diff'] },
-  { id: 'terminalFontSize', title: '终端字号', description: '集成终端的命令输入和输出。', keywords: ['终端', '命令行', 'terminal'] },
+} & ({ familyId: FontFamilyKey; familyTitle: string } | { familyId?: never; familyTitle?: never })> = [
+  { id: 'uiFontSize', title: t('界面字号'), description: t('调整模型弹层、菜单、按钮和设置页等界面文字，立即生效。'), keywords: ['界面', '模型', '菜单', '按钮', 'interface', 'ui', 'model', 'menu', 'button'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  { id: 'chatFontSize', title: t('对话字号'), familyId: 'chatFontFamily', familyTitle: t('对话字体'), description: t('用户消息、回复正文和推理摘要。'), keywords: ['对话', '聊天', '消息', 'chat', '对话字号', 'chat font size', 'conversation', 'message'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  { id: 'composerFontSize', title: t('输入框字号'), familyId: 'composerFontFamily', familyTitle: t('输入框字体'), description: t('主对话和侧边聊天的消息输入框，以及编辑历史消息时的输入框。'), keywords: ['输入框', '编辑消息', 'composer', '输入框字号', 'composer font size', 'input'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  { id: 'editorFontSize', title: t('文件与差异字号'), familyId: 'editorFontFamily', familyTitle: t('文件与差异字体'), description: t('代码编辑器、文件预览和差异内容。字号也应用于文件树。'), keywords: ['文件', '编辑器', '代码', '差异', 'editor', 'diff', '文件与差异字号', 'file and diff font size', 'code', '文件树', '文件树字号', '目录树', '目录树字号', '资源管理器', 'file tree', 'directory tree', 'file explorer'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  { id: 'terminalFontSize', title: t('终端字号'), familyId: 'terminalFontFamily', familyTitle: t('终端字体'), description: t('集成终端的命令输入和输出。'), keywords: ['终端', '命令行', 'terminal', '终端字号', 'terminal font size'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  { id: 'sidebarFontSize', title: t('侧栏导航字号'), familyId: 'sidebarFontFamily', familyTitle: t('侧栏导航字体'), description: t('左侧的目标切换器、新对话、已归档对话、定时任务和底部入口。'), keywords: ['左侧', '侧栏', '导航', '目标', 'sidebar', '侧栏导航字号', 'sidebar navigation font size', 'target'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  { id: 'projectFontSize', title: t('项目字号'), familyId: 'projectFontFamily', familyTitle: t('项目字体'), description: t('左侧项目列表中的项目名称和重命名输入框。'), keywords: ['左侧', '侧栏', '项目', 'project', '项目字号', 'project font size', 'sidebar'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  { id: 'sessionFontSize', title: t('对话列表字号'), familyId: 'sessionFontFamily', familyTitle: t('对话列表字体'), description: t('左侧对话列表中的对话标题、时间和重命名输入框，以及归档列表中的对话标题。'), keywords: ['左侧', '侧栏', '对话', '历史', 'thread', 'session', '对话列表字号', 'session font size', 'sidebar', 'history'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
 ]
 
-export const THEME_OPTIONS: ReadonlyArray<{ value: string; label: string; disabled?: boolean; hint?: string }> = [
-  { value: 'dark', label: '深色' },
-  { value: 'light', label: '浅色', disabled: true, hint: '即将支持' },
+export const THEME_OPTIONS: ReadonlyArray<{ value: SettingsTheme; label: string }> = [
+  { value: 'dark', label: t('深色') },
+  { value: 'gray', label: t('灰色') },
+  { value: 'light', label: t('浅色') },
 ]
 
-export const DEFAULT_AGENT_OPTIONS: ReadonlyArray<{ value: SettingsAgentKind; label: string }> = [
+export const DEFAULT_AGENT_OPTIONS: ReadonlyArray<{ value: SettingsAgentKind | 'auto'; label: string }> = [
+  { value: 'auto', label: t('自动选择可用 Agent') },
   { value: 'codex', label: 'Codex' },
   { value: 'claude', label: 'Claude' },
   { value: 'pi', label: 'pi' },
 ]
 
-export type SettingsSectionId = 'general' | 'agents' | 'connections' | 'mobile' | 'about'
+export const LANGUAGE_TITLE = '语言 / Language' // i18n-ignore: 双语标题，任何界面语言下都认得出
+
+export type SettingsSectionId = 'general' | 'appearance' | 'agents' | 'connections' | 'plugins' | 'usage' | 'mobile' | 'about'
+
+// i18n-ignore: 名词“连接”与连接按钮的动词同形，英文不同，不能共用词条
+export const CONNECTIONS_LABEL = getLocale() === 'en' ? 'Connections' : '连接'
 
 export const SETTINGS_SECTIONS: ReadonlyArray<{
   id: SettingsSectionId
   label: string
   description: string
+  /** 两种语言的分区名，供命令面板搜索 */
+  keywords: readonly string[]
 }> = [
-  { id: 'general', label: '通用', description: '发送、启动、界面与默认 Agent' },
-  { id: 'agents', label: 'Agent', description: '按目标启用、路径与官方配置目录' },
-  { id: 'connections', label: '连接', description: '已保存的本机与远程目标' },
-  { id: 'mobile', label: '手机连接', description: '手机网关、配对与证书' },
-  { id: 'about', label: '关于', description: '版本与第三方声明' },
+  { id: 'general', label: t('通用'), description: t('语言、消息发送、对话管理与权限'), keywords: ['通用', 'general'] }, // i18n-ignore: 搜索关键词，两种语言都能匹配
+  { id: 'appearance', label: t('外观'), description: t('主题、界面密度与字体大小'), keywords: ['外观', 'appearance'] }, // i18n-ignore: 双语分类关键词
+  { id: 'agents', label: 'Agent', description: t('按目标设置默认 Agent、可用性和路径'), keywords: ['agent'] },
+  { id: 'connections', label: CONNECTIONS_LABEL, description: t('已保存的本机与远程目标'), keywords: ['连接', 'connections'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  { id: 'plugins', label: t('插件'), description: t('查看目标机的 Agent 插件和离线工具'), keywords: ['插件', 'plugin'] }, // i18n-ignore: 搜索关键词
+  { id: 'usage', label: t('用量'), description: t('按目标机查看 Agent 历史用量'), keywords: ['用量', 'usage'] }, // i18n-ignore: 搜索关键词
+  { id: 'mobile', label: t('手机连接'), description: t('手机网关、配对与证书'), keywords: ['手机连接', 'mobile'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  { id: 'about', label: t('关于'), description: t('版本与第三方声明'), keywords: ['关于', 'about'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
 ]
 
 export function isSettingsSection(value: unknown): value is SettingsSectionId {
@@ -292,65 +370,146 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
   {
     id: 'sendKey',
     section: 'general',
-    title: '发送快捷键',
-    keywords: ['enter', 'ctrl+enter', 'shift+enter', '发送', '快捷键', 'send', 'key'],
+    title: t('发送快捷键'),
+    keywords: ['enter', 'ctrl+enter', 'shift+enter', '发送', '换行', '快捷键', 'send', 'new line', 'key', '发送快捷键', 'send shortcut'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
   {
-    id: 'autoConnectLast',
+    id: 'runningSend',
     section: 'general',
-    title: '启动时自动连接上次使用的目标',
-    keywords: ['启动', '自动连接', '目标', '开机', 'startup', 'reconnect'],
+    title: t('运行中发送'),
+    keywords: ['运行中', '引导', '排队', '插入', '打断', 'steer', 'queue', 'insert', 'interrupt', '运行中发送', 'send while running'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  },
+  {
+    id: 'composerShortcuts',
+    section: 'general',
+    title: t('输入框快捷标签'),
+    keywords: ['快捷标签', '常用文字', '一键发送', 'composer shortcuts', 'quick text'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  },
+  {
+    id: 'restoreLastTargetOnStartup',
+    section: 'general',
+    title: t('启动时自动连接上次使用的目标'),
+    keywords: ['启动', '自动连接', '本机', '目标', '开机', 'startup', 'local', 'reconnect', '启动时自动连接上次使用的目标', 'connect to the last target on startup', 'auto connect'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
   {
     id: 'defaultAgent',
+    section: 'agents',
+    title: t('新对话默认 Agent'),
+    keywords: ['默认', '新对话', 'codex', 'claude', 'pi', 'agent', '新对话默认 Agent', 'default agent for new sessions'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  },
+  {
+    id: 'agentPresets',
+    section: 'agents',
+    title: t('对话预设'),
+    keywords: ['模型', '推理强度', '访问模式', 'agent', 'preset', 'model', 'effort'], // i18n-ignore: 搜索关键词
+  },
+  {
+    id: 'showTurnDelivery',
     section: 'general',
-    title: '新会话默认 Agent',
-    keywords: ['默认', '新会话', 'codex', 'claude', 'pi', 'agent'],
+    title: t('本轮交付卡片'),
+    keywords: ['本轮', '交付', '待处理', '文件改动', '验证', 'turn', 'delivery', 'summary', 'verification'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  },
+  {
+    id: 'autoArchiveDays',
+    section: 'general',
+    title: t('自动归档不活跃的对话'),
+    keywords: ['归档', '对话管理', '聊天', '本机', 'archive', '自动归档不活跃的对话', 'auto-archive inactive sessions', 'chat', 'local'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  },
+  {
+    id: 'sessionPreviewCount',
+    section: 'general',
+    title: t('每个项目默认显示的对话数'),
+    keywords: ['侧栏', '对话数', '显示更多', 'sidebar', 'session preview', 'default sessions per project'], // i18n-ignore: 搜索关键词，两种语言都能匹配
+  },
+  {
+    id: 'codexQuotaRefreshMinutes',
+    section: 'general',
+    title: t('Codex 额度自动刷新间隔'),
+    keywords: ['额度', '刷新', '间隔', 'quota', 'refresh', 'interval', 'Codex'], // i18n-ignore: 搜索关键词，两种语言都能匹配
+  },
+  {
+    id: 'globalAccessModes',
+    section: 'general',
+    title: t('权限总控'),
+    keywords: ['权限', '总控', '继承', '访问模式', '请求批准', '替我批准', '自动', '完全访问', '跳过审批', 'permission', 'access', '权限总控', 'default permissions', 'access mode', 'ask for approval', 'approve for me', 'full access', 'Codex', 'Claude'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
   {
     id: 'density',
-    section: 'general',
-    title: '界面密度',
-    keywords: ['密度', '舒适', '紧凑', '界面', 'density', 'compact'],
+    section: 'appearance',
+    title: t('界面密度'),
+    keywords: ['密度', '舒适', '紧凑', '界面', 'density', 'compact', '界面密度', 'interface density', 'comfortable'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
   {
     id: 'theme',
-    section: 'general',
-    title: '主题',
-    keywords: ['主题', '深色', '浅色', '外观', 'theme', 'dark', 'light', '即将支持'],
+    section: 'appearance',
+    title: t('主题'),
+    keywords: ['主题', '深色', '灰色', '浅色', '外观', '配色', 'theme', 'dark', 'gray', 'light', 'appearance', 'color'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
-  ...FONT_SIZE_SETTINGS.map(({ id, title, keywords }) => ({
+  {
+    id: 'language',
+    section: 'general',
+    title: LANGUAGE_TITLE,
+    keywords: ['语言', '中文', '英文', '国际化', '跟随系统', 'language', 'chinese', 'english', 'locale', 'system'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  },
+  ...FONT_SIZE_SETTINGS.map(({ id, title, familyTitle, keywords }) => ({
     id,
-    section: 'general' as const,
+    section: 'appearance' as const,
     title,
-    keywords: ['字体', '字体大小', '字号', 'font size', ...keywords],
+    keywords: ['字体', '字体与字号', '字体大小', '字号', 'font size', ...keywords, ...(familyTitle ? [familyTitle, 'font family'] : [])], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   })),
   {
     id: 'agents',
     section: 'agents',
-    title: 'Agent 可用性与路径',
+    title: t('Agent 可用性与路径'),
     keywords: [
-      'agent', 'codex', 'claude', 'pi', '启用', '可执行文件', '路径', '检测', '版本',
-      'codex_home', 'claude_config_dir', '登录', '凭据', '审批', 'probe',
+      'agent', 'codex', 'claude', 'pi', '启用', '可执行文件', '路径', '检测', '版本', // i18n-ignore: 搜索关键词，两种语言都要能匹配
+      'codex_home', 'claude_config_dir', '登录', '凭据', '审批', 'probe', // i18n-ignore: 搜索关键词，两种语言都要能匹配
+      '重启', '强制重启', 'restart', 'force restart', // i18n-ignore: 搜索关键词，两种语言都要能匹配
+      '安装', '安装源', '镜像', 'npm', 'install', 'mirror', 'registry', 'npmmirror', // i18n-ignore: 搜索关键词，两种语言都要能匹配
+      'Agent 可用性与路径', 'agent availability and paths', 'enable', 'executable', 'version', 'sign in', 'credentials', 'approval', // i18n-ignore: 搜索关键词，两种语言都要能匹配
     ],
   },
   {
     id: 'connections',
     section: 'connections',
-    title: '已保存的连接',
-    keywords: ['连接', '目标', 'ssh', '主机', '编辑', '删除', '地址', 'connection', '直连'],
+    title: t('已保存的连接'),
+    keywords: ['连接', '目标', 'ssh', '主机', '编辑', '删除', '地址', 'connection', '直连', '已保存的连接', 'saved connections', 'target', 'host', 'edit', 'delete', 'address', 'direct', '强制更新 Server', 'force update server', '启动时自动连接', 'connect on startup'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  },
+  {
+    id: 'agent-plugins',
+    section: 'plugins',
+    title: t('Agent 插件'),
+    keywords: ['codex', 'agent plugin', '已安装插件', 'installed plugins'], // i18n-ignore: 搜索关键词
+  },
+  {
+    id: 'ripgrep',
+    section: 'plugins',
+    title: 'ripgrep (rg)',
+    keywords: ['插件', '工具', '离线', '文件搜索', 'plugin', 'tool', 'offline', 'file search', 'ripgrep', 'rg'], // i18n-ignore: 搜索关键词
+  },
+  {
+    id: 'ccusage-tool',
+    section: 'plugins',
+    title: t('ccusage 离线工具'),
+    keywords: ['ccusage', '离线工具', 'offline tool'], // i18n-ignore: 搜索关键词
+  },
+  {
+    id: 'ccusage-reports',
+    section: 'usage',
+    title: t('ccusage 用量报表'),
+    keywords: ['ccusage', '用量报表', '历史用量', 'usage report', 'token'], // i18n-ignore: 搜索关键词
   },
   {
     id: 'mobile',
     section: 'mobile',
-    title: '手机连接',
-    keywords: ['手机', '配对', '网关', '证书', '地址', 'frp', '设备', '密码', 'mobile'],
+    title: t('手机连接'),
+    keywords: ['手机', '配对', '网关', '证书', '地址', 'frp', '设备', '密码', 'mobile', '手机连接', 'pairing', 'gateway', 'certificate', 'address', 'device', 'password', 'phone'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
   {
     id: 'about',
     section: 'about',
-    title: '关于',
-    keywords: ['关于', '版本', '第三方', '开源', 'qingcode', 'openai', 'anthropic', 'about'],
+    title: t('关于'),
+    keywords: ['关于', '版本', '第三方', '开源', 'qingcode', 'openai', 'anthropic', 'about', 'version', 'third-party', 'open source'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
 ]
 
@@ -367,7 +526,8 @@ export function filterSettings(query: string): SettingsFilter {
   const tokens = normalized ? normalized.split(/\s+/) : []
   const matches = (item: SettingItem): boolean => {
     if (tokens.length === 0) return true
-    const haystack = `${item.title} ${item.keywords.join(' ')}`.toLowerCase()
+    const section = SETTINGS_SECTIONS.find(({ id }) => id === item.section)
+    const haystack = `${section?.label} ${section?.keywords.join(' ')} ${item.title} ${item.keywords.join(' ')}`.toLowerCase()
     return tokens.every((token) => haystack.includes(token))
   }
   const itemIds = SETTING_ITEMS.filter(matches).map((item) => item.id)

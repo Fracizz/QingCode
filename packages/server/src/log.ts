@@ -1,14 +1,9 @@
 import fs from 'node:fs'
+import { redact } from '@qn/protocol'
+
+export { redact }
 
 const LOG_MAX_BYTES = 5 * 1024 * 1024
-
-/** 只写固定描述与脱敏后的 codex stderr；token、密码、密钥不进日志。 */
-export function redact(message: string): string {
-  return message
-    .replace(/sk-[A-Za-z0-9_-]{8,}/g, '[redacted]')
-    .replace(/Bearer\s+\S+/gi, 'Bearer [redacted]')
-    .replace(/"(?:token|password|passphrase|apiKey)"\s*:\s*"[^"]*"/gi, '"$1":"[redacted]"')
-}
 
 export class Logger {
   private readonly rotationFile: string

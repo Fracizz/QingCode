@@ -1,18 +1,204 @@
 // 浏览器开发模式的端到端冒烟：粘贴导入 → 配对 → 目标/项目/多 Agent 会话 → 流式对话 → 模型覆盖 → 只读查看文件/差异。
 import { describe, expect, it, vi } from 'vitest'
+import { composeAttachmentText, insertImagePlaceholders } from '@qn/codex-client'
+import { ACCESS_PREFS_STORAGE_KEY, accessPreferenceKey } from './accessPrefs'
 import { archivedThreadKey, sessionKey } from './agents'
 import { createGateway, setGateway } from './client'
 import { buildConnectionInfo } from './link'
-import { MOCK_FP, type MockNativePort } from './mock'
+import { MOCK_FP, MockNativePort } from './mock'
+import { toModelOptions } from './models'
+import { UNCONFIRMED_QUEUED_SEND } from './queuedSends'
 import { draftKey, parseConnections, serializeConnections } from './state'
-import { selectedCompactionStarting, selectedQueuedSends, useApp } from './store'
+import { defaultAgentFor, displayedAccessMode, selectedAccessMode, selectedCompactionStarting, selectedQueuedSends, useApp } from './store'
 import { EventStreamController } from './transport'
 import type { ProbeResult, Project } from './types'
-import { openWorkspaceThread, showWorkspaceProject, useWorkspace } from './workspace'
+import { openWorkspaceThread, showWorkspaceProject, startWorkspaceObserver, useWorkspace } from './workspace'
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
 describe('模拟网关全链路', () => {
+  it.each(['codex', 'claude', 'pi'] as const)('%s 首条消息先于建会话显示，回显合并，提交出错时保留草稿', async (agent) => {
+    const gateway = createGateway()
+    setGateway(gateway)
+    const state = useApp.getState
+    const conn = {
+      id: 'optimistic-send', name: '电脑', host: '192.168.1.2', port: 38500,
+      fp: MOCK_FP, token: 'mock-token', desktopName: '电脑', createdAt: 0,
+    }
+    const controller = new EventStreamController(gateway, () => conn, {
+      onEvent: state().handleGatewayEvent,
+      onOpen: () => useApp.setState({ eventsConnected: true }),
+      onClose: () => useApp.setState({ eventsConnected: false }),
+    })
+    let releaseStart!: () => void
+    const startGate = new Promise<void>((resolve) => { releaseStart = resolve })
+    let rejectTurn = false
+    const invoke = gateway.rpc.bind(gateway)
+    const rpc = vi.spyOn(gateway, 'rpc').mockImplementation(async (...args) => {
+      const [, method, params] = args
+      const request = params as { method?: string; params?: { agent?: string }; msg?: { method?: string } } | undefined
+      if (method === 'server.req' && request?.method === 'codex.open' && request.params?.agent === 'pi') {
+        return { initialize: null, lastSeq: 0 }
+      }
+      if (request?.msg?.method === 'thread/start') await startGate
+      if (request?.msg?.method === 'turn/start' && rejectTurn) {
+        throw Object.assign(new Error('连接中断'), { code: 'network' })
+      }
+      return invoke(...args)
+    })
+    const view = () => state().sessions[sessionKey('local', agent)]?.state.threads[state().selectedThreadId ?? '']
+    const users = () => view()?.items.filter((item) => item.kind === 'user')
+    try {
+      useApp.setState({ connections: [...state().connections, conn] })
+      await state().activate(conn.id)
+      controller.start()
+      await vi.waitFor(() => expect(state().eventsConnected).toBe(true))
+      await state().selectTarget('local')
+      await state().selectProject('p-local')
+      useApp.setState({ page: 'chat', selectedAgent: agent, selectedThreadId: null })
+      const png = 'data:image/png;base64,QUJD'
+      const sending = state().send('第一条', [{ type: 'image', url: png }])
+      const key = draftKey(conn.id, 'local', 'p-local', agent, null, conn.fp)
+      const preview = state().sendPreviews[key]
+      expect(preview).toMatchObject({ text: '第一条', pending: true, images: [png] })
+      expect(state().selectedThreadId).toBeNull()
+
+      releaseStart()
+      await expect(sending).resolves.toBe(true)
+      await vi.waitFor(() => expect(view()?.status).toBe('idle'))
+      expect(state().sendPreviews).toEqual({})
+      expect(users()).toMatchObject([{ id: preview?.id, text: '第一条', images: [png] }])
+      expect(users()?.[0]).not.toHaveProperty('pending')
+
+      rejectTurn = true
+      state().setDraftText('第二条')
+      await expect(state().send('第二条')).resolves.toBe(false)
+      expect(state().draftText).toBe('第二条')
+      expect(users()).toMatchObject([
+        { id: preview?.id, text: '第一条' },
+        { text: '第二条', sendError: 'unconfirmed' },
+      ])
+    } finally {
+      releaseStart()
+      controller.stop()
+      rpc.mockRestore()
+      await state().removeConnection(conn.id)
+    }
+  })
+
+  it('连续编辑只写一次最新草稿，离开对话立即补写', async () => {
+    const gateway = createGateway()
+    setGateway(gateway)
+    const state = useApp.getState
+    const conn = {
+      id: 'draft-coalescing', name: '电脑', host: '192.168.1.2', port: 38500,
+      fp: MOCK_FP, token: 'mock-token', desktopName: '电脑', createdAt: Date.now(),
+    }
+    useApp.setState({ connections: [...state().connections, conn] })
+    await state().activate(conn.id)
+    useApp.setState({ page: 'chat', selectedTargetId: 'local', selectedAgent: 'codex', selectedThreadId: 'typing' })
+    const storage = vi.spyOn(gateway, 'storageSet')
+    const writes = () => storage.mock.calls.filter(([key]) => key === 'chatDrafts')
+    try {
+      for (let n = 1; n <= 30; n++) state().setDraftText(`输入 ${n}`)
+      expect(writes()).toHaveLength(0)
+      await vi.waitFor(() => expect(writes()).toHaveLength(1))
+      expect(writes()[0]?.[1]).toContain('输入 30')
+      state().setDraftText('切换前的最后一次输入')
+      expect(state().goBack()).toBe(true)
+      await vi.waitFor(() => expect(writes()).toHaveLength(2))
+      expect(writes()[1]?.[1]).toContain('切换前的最后一次输入')
+    } finally {
+      storage.mockRestore()
+      await state().removeConnection(conn.id)
+    }
+  })
+
+  it('手机先恢复指定电脑的额度缓存，再访问网关读取目标', async () => {
+    const gateway = createGateway()
+    setGateway(gateway)
+    const before = useApp.getState()
+    const first = {
+      id: 'cached-desktop', name: '电脑 A', host: '192.168.1.2', port: 38500,
+      fp: MOCK_FP, token: 'mock-token', desktopName: '电脑 A', createdAt: 0,
+    }
+    const second = { ...first, id: 'other-desktop', name: '电脑 B' }
+    const updatedAt = Date.now() - 60_000
+    const cache = {
+      fingerprint: first.fp,
+      readings: { 'codex:local': { snapshot: { primary: { usedPercent: 42 } }, updatedAt } },
+      targets: [{ id: 'local', kind: 'local', name: '本机' }],
+    }
+    await gateway.storageSet(`quotaReadings.${first.id}`, JSON.stringify(cache))
+    await gateway.storageSet(`quotaReadings.${second.id}`, JSON.stringify({ ...cache, fingerprint: 'ef'.repeat(32) }))
+    useApp.setState({ connections: [first, second] })
+    let atTargetRead: typeof before | undefined
+    const rpc = gateway.rpc.bind(gateway)
+    const request = vi.spyOn(gateway, 'rpc').mockImplementation(async (conn, method, ...params) => {
+      if (method === 'targets.list' && conn.id === first.id) atTargetRead = useApp.getState()
+      return rpc(conn, method, ...params)
+    })
+    try {
+      await before.activate(first.id)
+      expect(atTargetRead?.quotaReadings['codex:local']).toMatchObject({ snapshot: { primary: { usedPercent: 42 } }, updatedAt })
+      expect(atTargetRead?.cachedQuotaTargets.map(({ id }) => id)).toEqual(['local'])
+      expect(atTargetRead?.rateLimits).toEqual({})
+      expect(useApp.getState().quotaReadings['codex:local']?.updatedAt).toBe(updatedAt)
+      await before.activate(second.id)
+      expect(useApp.getState().quotaReadings).toEqual({})
+      expect(request.mock.calls.map(([, method]) => method)).toEqual(['targets.list', 'mobile.agents', 'targets.list', 'mobile.agents'])
+    } finally {
+      request.mockRestore()
+      useApp.setState(before)
+    }
+  })
+
+  it('复用在途与未过期的 Agent 设置，设置更新事件淘汰旧请求', async () => {
+    const gateway = createGateway()
+    const before = useApp.getState()
+    const conn = {
+      id: 'agent-settings-cache', name: '电脑', host: '192.168.1.2', port: 38500,
+      fp: MOCK_FP, token: 'mock-token', desktopName: '电脑', createdAt: 0,
+    }
+    const responses: ((value: unknown) => void)[] = []
+    const rpc = vi.spyOn(gateway, 'rpc').mockImplementation(() => new Promise<unknown>((resolve) => {
+      responses.push(resolve)
+    }) as never)
+    setGateway(gateway)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    useApp.setState({ connections: [conn], activeId: conn.id, agentSettings: null })
+    try {
+      const initial = before.loadAgentSettings('reuse')
+      expect(before.loadAgentSettings('reuse')).toBe(initial)
+      responses[0]!({ defaultAgent: 'codex' })
+      await initial
+      await before.loadAgentSettings('reuse')
+      expect(rpc).toHaveBeenCalledExactlyOnceWith(conn, 'mobile.agents', {})
+
+      vi.setSystemTime(Date.now() + 60_000)
+      const stale = before.loadAgentSettings('reuse')
+      before.handleGatewayEvent({ name: 'settings.defaultAgents', payload: {} })
+      expect(rpc).toHaveBeenCalledTimes(3)
+      const updated = before.loadAgentSettings('reuse')
+      responses[2]!({ defaultAgent: 'claude' })
+      await updated
+      responses[1]!({ defaultAgent: 'codex' })
+      await stale
+      expect(useApp.getState().agentSettings?.defaultAgent).toBe('claude')
+
+      const manual = before.loadAgentSettings()
+      expect(rpc).toHaveBeenCalledTimes(4)
+      responses[3]!({ defaultAgent: 'pi' })
+      await manual
+      expect(useApp.getState().agentSettings?.defaultAgent).toBe('pi')
+    } finally {
+      vi.useRealTimers()
+      rpc.mockRestore()
+      useApp.setState(before)
+      setGateway(null)
+    }
+  })
+
   it('合并同一电脑的并发探测，并清除失效的延迟', async () => {
     const gateway = createGateway()
     setGateway(gateway)
@@ -38,6 +224,8 @@ describe('模拟网关全链路', () => {
       await Promise.all([first, second])
       expect(state().connectionStatus[conn.id]).toBe('online')
       expect(state().connectionLatencyMs[conn.id]).toBe(47)
+      await state().refreshStatuses('reuse')
+      expect(probe).toHaveBeenCalledTimes(1)
 
       probe.mockRejectedValueOnce(new Error('离线'))
       await state().refreshStatuses()
@@ -56,8 +244,67 @@ describe('模拟网关全链路', () => {
     }
   })
 
-  it('从剪贴板导入到流式回复都能走通', async () => {
+  it('合并同一连接的目标列表读取，普通访问复用结果，手动刷新重新读取', async () => {
     const gateway = createGateway()
+    setGateway(gateway)
+    const conn = {
+      id: 'target-list-test', name: '电脑', host: '192.168.1.2', port: 38500,
+      fp: MOCK_FP, token: 'mock-token', desktopName: '电脑', createdAt: 0,
+    }
+    const before = useApp.getState()
+    useApp.setState({ connections: [conn], activeId: conn.id, targetStates: {}, needsRepair: {} })
+    const rpc = vi.spyOn(gateway, 'rpc').mockResolvedValue([])
+    try {
+      const first = before.loadTargets()
+      expect(before.loadTargets('reuse')).toBe(first)
+      await first
+      await before.loadTargets('reuse')
+      expect(rpc).toHaveBeenCalledTimes(1)
+      await before.loadTargets()
+      expect(rpc).toHaveBeenCalledTimes(2)
+    } finally {
+      useApp.setState(before)
+      setGateway(null)
+    }
+  })
+
+  it('快速切换电脑时按选择顺序保存当前连接，不重写已配对列表', async () => {
+    const gateway = createGateway()
+    setGateway(gateway)
+    const before = useApp.getState()
+    const first = {
+      id: 'desktop-first', name: '电脑 A', host: '192.168.1.2', port: 38500,
+      fp: MOCK_FP, token: 'mock-token', desktopName: '电脑 A', createdAt: 0,
+    }
+    const second = { ...first, id: 'desktop-second', name: '电脑 B', host: '192.168.1.3' }
+    useApp.setState({ connections: [first, second] })
+    const write = gateway.storageSet.bind(gateway)
+    let release!: () => void
+    const slow = new Promise<void>((resolve) => { release = resolve })
+    const storage = vi.spyOn(gateway, 'storageSet').mockImplementation(async (key, value) => {
+      if (key === 'active' && value === first.id) await slow
+      await write(key, value)
+    })
+    try {
+      await useApp.getState().activate(first.id)
+      await vi.waitFor(() => expect(storage).toHaveBeenCalledWith('active', first.id))
+      await useApp.getState().activate(second.id)
+      expect(useApp.getState().activeId).toBe(second.id)
+      expect(storage.mock.calls.filter(([key]) => key === 'active')).toEqual([['active', first.id]])
+      release()
+      await vi.waitFor(async () => expect(await gateway.storageGet('active')).toBe(second.id))
+      expect(storage.mock.calls.filter(([key]) => key === 'connections')).toHaveLength(0)
+    } finally {
+      release()
+      storage.mockRestore()
+      useApp.setState(before)
+      setGateway(null)
+    }
+  })
+
+  it('从剪贴板导入到流式回复都能走通', async () => {
+    let port!: MockNativePort
+    const gateway = createGateway((hub) => port = new MockNativePort(hub))
     const writeStorage = gateway.storageSet.bind(gateway)
     const pair = vi.spyOn(gateway, 'pair')
     setGateway(gateway)
@@ -123,13 +370,17 @@ describe('模拟网关全链路', () => {
     )
     controller.start()
     await wait(30)
+    const sendDiscovery = gateway.rpc.bind(gateway)
     const discovery = vi.spyOn(gateway, 'rpc')
-    const workspaceThreads = await state().discoverWorkspaceSessions([
-      { id: 'p-local', targetId: 'local', name: 'qin', path: 'D:\\code\\qingcode-next', lastOpenedAt: 0 },
+    const discoveryProject = { id: 'p-local', targetId: 'local', name: 'qin', path: 'D:\\code\\qingcode-next', lastOpenedAt: 0 }
+    const [workspaceThreads, overlapping] = await Promise.all([
+      state().discoverWorkspaceSessions([discoveryProject]),
+      state().discoverWorkspaceSessions([{ ...discoveryProject, path: 'd:/code/qingcode-next' }]),
     ])
     expect(workspaceThreads.map((thread) => [thread.projectId, thread.agent]).sort()).toEqual([
       ['p-local', 'claude'], ['p-local', 'codex'],
     ])
+    expect(overlapping).toEqual(workspaceThreads)
     const historyRequests = discovery.mock.calls.filter(([, method]) => method === 'codex.send')
     for (const agent of ['claude', 'codex']) {
       expect(historyRequests).toContainEqual([
@@ -138,14 +389,36 @@ describe('模拟网关全链路', () => {
         }) }),
       ])
     }
+    expect(historyRequests.filter(([, , params]) => (params as { msg?: { method?: string } })?.msg?.method === 'thread/list')).toHaveLength(2)
     const discoveryRequests = discovery.mock.calls.flatMap(([, method, params]) => method === 'server.req' ? [params] : [])
     expect(discoveryRequests).toContainEqual({
       targetId: 'local', method: 'codex.status', params: { agent: 'pi' },
     })
+    expect(discoveryRequests.filter((params) => (params as { method?: string }).method === 'codex.status')).toHaveLength(3)
     expect(discoveryRequests).not.toContainEqual(expect.objectContaining({ method: 'codex.open' }))
     expect(discoveryRequests).not.toContainEqual(expect.objectContaining({
       method: 'codex.attach', params: expect.objectContaining({ agent: 'pi' }),
     }))
+
+    let releaseDiscovery!: () => void
+    const discoveryGate = new Promise<void>((resolve) => { releaseDiscovery = resolve })
+    let pendingLists = 0
+    discovery.mockImplementation(async (...args) => {
+      const [, method, params] = args
+      if (method === 'codex.send' && (params as { msg?: { method?: string } })?.msg?.method === 'thread/list') {
+        pendingLists += 1
+        await discoveryGate
+      }
+      return sendDiscovery(...args)
+    })
+    const staleDiscovery = state().discoverWorkspaceSessions([discoveryProject])
+    try {
+      await vi.waitFor(() => expect(pendingLists).toBe(2))
+      state().cancelPendingNavigation()
+    } finally {
+      releaseDiscovery()
+    }
+    await expect(staleDiscovery).resolves.toEqual([])
     discovery.mockRestore()
 
     state().requestConnect('ssh-93')
@@ -174,20 +447,57 @@ describe('模拟网关全链路', () => {
     expect(state().threadsError).toBeNull()
     expect(state().threads.map((item) => `${item.agent}:${item.id}`)).toEqual(['codex:t-demo', 'claude:c-demo'])
 
-    // 打开 Claude 会话走 Claude 通道；事件按 payload.agent 路由，不串到 Codex。
-    await state().openThread('c-demo', 'claude')
-    expect(state().selectedAgent).toBe('claude')
-    expect(state().sessions['claude:local']?.state.threads['c-demo']?.items.length).toBeGreaterThan(0)
-    expect(state().sessions['codex:local']?.state.threads['c-demo']).toBeUndefined()
+    const gatewayRpc = gateway.rpc.bind(gateway)
+    const cursors: (string | null)[] = []
+    // 打开 Claude 会话后会另外按轮次摘要到更早的页里补读计划清单。
+    const planCursors: (string | null)[] = []
+    const paged = vi.spyOn(gateway, 'rpc').mockImplementation((...args) => {
+      const [, method, params] = args
+      const request = params as { agent?: string; msg?: { id: string; method: string; params: { cursor: string | null; itemsView?: string } } }
+      if (method !== 'codex.send' || request.agent !== 'claude' || request.msg?.method !== 'thread/turns/list') return gatewayRpc(...args)
+      const { id, params: { cursor, itemsView } } = request.msg
+      if (itemsView === 'notLoaded') {
+        planCursors.push(cursor)
+        state().handleGatewayEvent({ name: 'codex.recv', payload: { targetId: 'local', agent: 'claude', seq: null,
+          msg: { id, result: { data: [{ id: 'first', status: 'completed', items: [],
+            plan: { explanation: null, plan: [{ step: '更早的步骤', status: 'pending' }] } }], nextCursor: null } },
+        } })
+        return Promise.resolve(undefined) as ReturnType<typeof gateway.rpc>
+      }
+      cursors.push(cursor)
+      const reply = cursor ? 'first' : 'recent'
+      state().handleGatewayEvent({ name: 'codex.recv', payload: { targetId: 'local', agent: 'claude', seq: null,
+        msg: { id, result: { data: [{ id: reply, status: 'completed', items: [{ id: reply, type: 'agentMessage', text: reply }] }],
+          nextCursor: cursor ? null : 'older' } },
+      } })
+      return Promise.resolve(undefined) as ReturnType<typeof gateway.rpc>
+    })
+    try {
+      await expect(state().openThread('c-demo', 'claude')).resolves.toBe(true)
+      const transcript = () => state().sessions['claude:local']?.state.threads['c-demo']?.items.map((item) => item.id)
+      expect(state().selectedAgent).toBe('claude')
+      expect(state().sessions['codex:local']?.state.threads['c-demo']).toBeUndefined()
+      expect(cursors).toEqual([null])
+      expect(transcript()).toEqual(['recent'])
+      expect(planCursors).toEqual(['older'])
+      await vi.waitFor(() => expect(state().sessions['claude:local']?.state.threads['c-demo']?.plan?.steps)
+        .toEqual([{ step: '更早的步骤', status: 'pending' }]))
+      const captureScroll = vi.fn()
+      await state().loadEarlierHistory(captureScroll)
+      expect(captureScroll).toHaveBeenCalledOnce()
+      expect(cursors).toEqual([null, 'older'])
+      expect(transcript()).toEqual(['first', 'recent'])
+    } finally {
+      paged.mockRestore()
+    }
     state().goBack()
 
-    const gatewayRpc = gateway.rpc.bind(gateway)
     let blockResume = true
     const historyRpc = vi.spyOn(gateway, 'rpc').mockImplementation((conn, method, params, agent, timeout) => {
       const request = params as { msg?: { method?: string } }
       if (method === 'codex.send' && request.msg?.method === 'thread/resume' && blockResume) {
         blockResume = false
-        return Promise.reject(new Error('会话正被另一个客户端占用'))
+        return Promise.reject(new Error('对话正被另一个客户端占用'))
       }
       return gatewayRpc(conn, method, params, agent, timeout)
     })
@@ -210,7 +520,15 @@ describe('模拟网关全链路', () => {
     expect(state().selectedTargetId).toBeNull()
     const pages = new Set<string>()
     const observeNewSession = useApp.subscribe((next) => pages.add(next.page))
-    await expect(state().newThread('codex', { project, projects: [project], threads: [] })).resolves.toBe(true)
+    const workspace = { project, projects: [project], threads: [] }
+    const preset = { id: 'review', name: '审查', agent: 'codex', model: 'gpt-5.5-mini', effort: 'minimal', accessMode: 'default' } as const
+    const begin = vi.spyOn(gateway, 'rpc')
+    await expect(state().newThread('codex', workspace, { ...preset, model: 'unavailable-model' })).resolves.toBe(false)
+    await expect(state().newThread('codex', { ...workspace, project: { ...project, trusted: false } }, { ...preset, accessMode: 'fullAccess' }))
+      .resolves.toBe(false)
+    expect(begin.mock.calls.some(([, , params]) => (params as { msg?: { method?: string } })?.msg?.method === 'thread/start')).toBe(false)
+    begin.mockRestore()
+    await expect(state().newThread('codex', workspace, preset)).resolves.toBe(true)
     observeNewSession()
     expect([...pages]).toEqual(['workspace', 'chat'])
     expect(state().page).toBe('chat')
@@ -221,7 +539,7 @@ describe('模拟网关全链路', () => {
     // 模型：Codex 有列表，选中后作为 turn/start 覆盖项发送。
     await state().loadModels('local', 'codex')
     expect(state().models['codex:local']?.models.map((item) => item.model)).toEqual(['gpt-5.5-codex', 'gpt-5.5-mini'])
-    state().setModelPrefs('local', 'codex', { model: 'gpt-5.5-mini', effort: 'minimal', fast: false })
+    expect(selectedAccessMode(state())).toBe('default')
 
     await state().send('你好')
     await wait(600)
@@ -257,21 +575,58 @@ describe('模拟网关全链路', () => {
     expect(view?.items.some((item) => item.kind === 'agent' && item.text.includes('模拟的'))).toBe(true)
     expect(view?.items.some((item) => item.kind === 'fileChange')).toBe(true)
     expect(state().rateLimits['local']?.snapshot?.primary?.usedPercent).toBeGreaterThan(0)
-    const port = (gateway as unknown as { native: { port: MockNativePort } }).native.port
+    // 总用量经 codex.send 读取；60 秒内重复刷新沿用缓存，不再请求。
+    await state().refreshAccountUsage('local')
+    const usage = state().rateLimits['local']
+    expect(usage?.usage?.lifetimeTokens).toBe(18_640_000)
+    expect(usage?.usage?.daily).toHaveLength(7)
+    const usageReadAt = usage?.usageUpdatedAt
+    await state().refreshAccountUsage('local')
+    expect(state().rateLimits['local']?.usageUpdatedAt).toBe(usageReadAt)
     expect(port.lastTurnParams).toMatchObject({
       agent: 'codex', model: 'gpt-5.5-mini', effort: 'minimal',
+      clientUserMessageId: expect.any(String),
       input: [{ type: 'text', text: '你好', text_elements: [] }],
     })
     // turn 完成后的后台刷新不重试打不开的 pi，但保留它的提示。
     expect(state().agentErrors.pi).toContain('pi')
+    state().setAccessMode('auto')
+    expect(selectedAccessMode(state())).toBe('auto')
+    const callAccessRpc = gateway.rpc.bind(gateway)
+    const accessRpc = vi.spyOn(gateway, 'rpc')
+    await expect(state().send('仅检查项目')).resolves.toBe(true)
+    expect(accessRpc).toHaveBeenCalledWith(edited, 'mobile.turn.start', {
+      targetId: 'local', agent: 'codex', accessMode: 'auto', replyViaHttp: true, msg: expect.objectContaining({
+        method: 'turn/start', params: {
+          threadId, model: 'gpt-5.5-mini', effort: 'minimal', clientUserMessageId: expect.any(String),
+          input: [{ type: 'text', text: '仅检查项目', text_elements: [] }],
+        },
+      }),
+    })
+    await vi.waitFor(() => expect(state().sessions['codex:local']?.state.threads[threadId!]?.status).toBe('idle'))
 
     // Claude 未显式选模型时不带覆盖项。
-    await state().newThread('claude')
+    accessRpc.mockImplementation(async (connection, method, ...params) => {
+      if (method !== 'mobile.agents') return callAccessRpc(connection, method, ...params)
+      const settings = await callAccessRpc<Record<string, unknown>>(connection, method, ...params)
+      return { ...settings, defaultAgents: { local: 'claude', 'ssh-93': 'pi' } } as never
+    })
+    state().handleGatewayEvent({ name: 'settings.defaultAgents', payload: {} })
+    await vi.waitFor(() => expect(state().agentSettings?.defaultAgents?.local).toBe('claude'))
+    expect(defaultAgentFor(state(), 'ssh-93')).toBe('codex')
+    expect(defaultAgentFor(state(), 'other')).toBe('codex')
+    accessRpc.mockImplementation(callAccessRpc)
+    await expect(state().newThread()).resolves.toBe(true)
     expect(state().selectedAgent).toBe('claude')
+    expect(selectedAccessMode(state())).toBe('default')
+    // 已移除的旧档位被忽略。
+    state().setAccessMode('readOnly' as never)
+    expect(selectedAccessMode(state())).toBe('default')
     await state().loadModels('local', 'claude')
     await state().send('审查一下', [], true)
     await wait(50)
     expect(port.lastTurnParams?.agent).toBe('claude')
+    expect(port.lastTurnParams?.clientUserMessageId).toEqual(expect.any(String))
     expect(port.lastTurnParams?.input).toEqual([
       { type: 'text', text: expect.stringMatching(/^审查一下\n\n请.*子代理/), text_elements: [] },
     ])
@@ -281,8 +636,79 @@ describe('模拟网关全链路', () => {
     const claudeThread = state().selectedThreadId
     expect(state().claudeCosts[JSON.stringify(['local', claudeThread])]).toBeCloseTo(0.012)
     expect(state().claudeRateLimits.local?.primary?.usedPercent).toBe(81)
+    const beforeRestart = state().claudeRateLimits.local
+    expect(beforeRestart?.observedAt).toEqual(expect.any(Number))
+    await vi.waitFor(async () => {
+      const cache = JSON.parse(await gateway.storageGet(`quotaReadings.${edited.id}`) ?? '{}')
+      expect(cache.readings?.['claude:local']).toEqual({ snapshot: beforeRestart, updatedAt: beforeRestart?.observedAt })
+    })
+    let releaseQuota!: (value: unknown) => void
+    const delayedQuota = new Promise((resolve) => { releaseQuota = resolve })
+    const quotaRequest = vi.spyOn(state().sessions['claude:local']!.rpc, 'request')
+      .mockImplementationOnce(() => delayedQuota as never)
+    const refreshBeforeRestart = state().refreshClaudeRateLimits('local', 'manual')
+    const concurrentRefresh = state().refreshClaudeRateLimits('local', 'manual')
+    expect(quotaRequest).toHaveBeenCalledExactlyOnceWith('account/rateLimits/read', {})
+    state().handleGatewayEvent({ name: 'server.evt', payload: { name: 'server.restarted', targetId: 'local' } })
+    expect(state().claudeRateLimits.local).toBeUndefined()
+    releaseQuota({ rateLimits: beforeRestart })
+    await expect(Promise.all([refreshBeforeRestart, concurrentRefresh])).resolves.toEqual([false, false])
+    expect(state().claudeRateLimits.local).toBeUndefined()
+    quotaRequest.mockRestore()
+    await state().attachOpened('local')
+    await vi.waitFor(() => expect(state().claudeRateLimits.local).toEqual(beforeRestart))
 
-    // 只读查看：文本分段续读、行号定位，差异优先 git.diff，失败回退到卡片 diff。
+    await state().openThread(threadId!, 'codex')
+    expect(selectedAccessMode(state())).toBe('auto')
+    state().setAccessMode('default')
+    await expect(state().send('按默认权限继续')).resolves.toBe(true)
+    expect(accessRpc.mock.calls.filter(([, method]) => method === 'mobile.turn.start')).toHaveLength(1)
+    expect(accessRpc).toHaveBeenCalledWith(edited, 'codex.send', expect.objectContaining({
+      msg: expect.objectContaining({ method: 'turn/start', params: expect.objectContaining({ threadId }) }),
+    }))
+    await vi.waitFor(() => expect(state().sessions['codex:local']?.state.threads[threadId!]?.status).toBe('idle'))
+    port.setGlobalAccessMode('auto')
+    await vi.waitFor(() => expect(state().agentSettings?.globalAccessModes).toEqual({ codex: 'auto', claude: 'auto' }))
+    expect(selectedAccessMode(state())).toBe('default')
+    await expect(state().send('继续使用 Agent 默认权限')).resolves.toBe(true)
+    expect(accessRpc).toHaveBeenCalledWith(edited, 'mobile.turn.start', expect.objectContaining({
+      targetId: 'local', agent: 'codex', inheritAccess: false, accessMode: 'default',
+    }))
+    expect(port.lastTurnParams).not.toHaveProperty('sandboxPolicy')
+    await vi.waitFor(() => expect(state().sessions['codex:local']?.state.threads[threadId!]?.status).toBe('idle'))
+    state().setAccessMode('inherit')
+    expect(selectedAccessMode(state())).toBe('auto')
+    await expect(state().send('按总控权限继续')).resolves.toBe(true)
+    expect(accessRpc).toHaveBeenCalledWith(edited, 'mobile.turn.start', expect.objectContaining({
+      targetId: 'local', agent: 'codex', inheritAccess: true, accessMode: 'auto',
+    }))
+    expect(port.lastTurnParams).toMatchObject({ approvalsReviewer: 'auto_review', sandboxPolicy: { type: 'workspaceWrite' } })
+    await vi.waitFor(() => expect(state().sessions['codex:local']?.state.threads[threadId!]?.status).toBe('idle'))
+    useApp.setState({ agentSettings: null, legacyAgentSettings: false })
+    accessRpc.mockImplementation((connection, method, ...params) => method === 'mobile.agents'
+      ? Promise.reject(new Error('暂时无法读取电脑设置')) : callAccessRpc(connection, method, ...params))
+    await state().loadAgentSettings()
+    await expect(state().send('权限设置暂不可读')).resolves.toBe(true)
+    expect(port.lastTurnParams).toMatchObject({ approvalsReviewer: 'auto_review', sandboxPolicy: { type: 'workspaceWrite' } })
+    accessRpc.mockImplementation(callAccessRpc)
+    await state().loadAgentSettings()
+    await state().openThread(claudeThread!, 'claude')
+    expect(selectedAccessMode(state())).toBe('auto')
+    port.setGlobalAccessMode({ codex: 'auto', claude: 'default' })
+    await vi.waitFor(() => expect(state().agentSettings?.globalAccessModes).toEqual({ codex: 'auto', claude: 'default' }))
+    expect(selectedAccessMode(state())).toBe('default')
+    await expect(state().send('Claude 使用自己的默认权限')).resolves.toBe(true)
+    expect(accessRpc).toHaveBeenCalledWith(edited, 'mobile.turn.start', expect.objectContaining({
+      targetId: 'local', agent: 'claude', inheritAccess: true, accessMode: 'default',
+    }))
+    expect(port.lastTurnParams).not.toHaveProperty('claudePermissionMode')
+    await vi.waitFor(() => expect(state().sessions['claude:local']?.state.threads[claudeThread!]?.status).toBe('idle'))
+    await state().openThread(threadId!, 'codex')
+    expect(selectedAccessMode(state())).toBe('auto')
+    await state().openThread(claudeThread!, 'claude')
+    accessRpc.mockRestore()
+
+    // 只读查看：文本分段续读、行号定位，差异只显示改动卡片自带的 diff，不读 Git。
     await state().openFile({ path: 'D:\code\qingcode-next\README.md', line: 3 })
     expect(state().viewer?.file?.truncated).toBe(true)
     expect(state().viewer?.line).toBe(3)
@@ -296,21 +722,32 @@ describe('模拟网关全链路', () => {
     expect(state().viewer?.error).toBe('文件不存在或已被删除')
     state().closeViewer()
 
+    const gitDiff = vi.spyOn(gateway, 'rpc')
     await state().openDiff({ path: 'D:\code\qingcode-next\a.ts', diff: '+card' })
-    expect(state().viewer?.diffSource).toBe('git')
-    expect(state().viewer?.diff).toContain('@@')
-    await state().openDiff({ path: 'D:\code\qingcode-next\clean.ts', diff: '+card' })
     expect(state().viewer?.diffSource).toBe('card')
     expect(state().viewer?.diff).toBe('+card')
+    await state().openDiff({ path: 'D:\code\qingcode-next\clean.ts' })
+    expect(state().viewer?.error).toBe('这次改动没有附带差异')
+    expect(gitDiff).not.toHaveBeenCalled()
+    gitDiff.mockRestore()
     state().closeViewer()
 
-    state().setDraftText('失败仍保留')
+    const photo = { name: '文件名很长的失败场景验收截图-a-really-long-name.png', mime: 'image/png', dataUrl: 'data:image/png;base64,AA==' }
+    const photoDraft = insertImagePlaceholders('失败仍保留', [photo.name]).value
+    state().setDraftText(photoDraft, [photo])
     state().addAnnotation('引用', '备注')
     vi.spyOn(gateway, 'rpc').mockRejectedValueOnce(new Error('模拟网络中断'))
-    await expect(state().send(state().draftText)).resolves.toBe(false)
-    expect(state().draftText).toBe('失败仍保留')
+    await expect(state().send(composeAttachmentText(photoDraft, [photo]), [{ type: 'image', url: photo.dataUrl }])).resolves.toBe(false)
+    expect(state().draftText).toBe(photoDraft)
+    expect(state().draftImages).toEqual([photo])
     expect(state().annotations).toMatchObject([{ quote: '引用', comment: '备注' }])
     expect(state().error).toBe('模拟网络中断')
+    const photoDraftKey = draftKey(edited.id, 'local', 'p-local', 'claude', claudeThread!, edited.fp)
+    await vi.waitFor(async () => {
+      expect(JSON.parse((await gateway.storageGet('chatDrafts')) ?? '{}')[photoDraftKey]).toEqual({
+        text: '失败仍保留', annotations: state().annotations,
+      })
+    })
 
     vi.spyOn(gateway, 'rpc').mockRestore()
     const actualRpc = gateway.rpc.bind(gateway)
@@ -328,6 +765,20 @@ describe('模拟网关全链路', () => {
       agent: 'claude', msg: expect.objectContaining({ method: 'thread/read' }),
     }))
     rpc.mockRestore()
+
+    // 断线期间漏了 turn/completed：回放完整但当前会话仍显示运行中时，也要重新读取历史纠正状态。
+    const selectedThread = state().selectedThreadId!
+    const claudeSession = state().sessions['claude:local']!
+    useApp.setState({ sessions: { ...state().sessions, 'claude:local': { ...claudeSession, state: { threads: {
+      ...claudeSession.state.threads,
+      [selectedThread]: { ...claudeSession.state.threads[selectedThread]!, status: 'running', activity: 'running' },
+    } } } } })
+    const stuck = vi.spyOn(gateway, 'rpc')
+    await state().attachOpened()
+    expect(stuck).toHaveBeenCalledWith(edited, 'codex.send', expect.objectContaining({
+      agent: 'claude', msg: expect.objectContaining({ method: 'thread/read' }),
+    }))
+    stuck.mockRestore()
 
     const firstTransport = state().sessions['claude:local']!.transport
     await state().activate(edited.id, 'targets')
@@ -372,6 +823,7 @@ describe('模拟网关全链路', () => {
     await state().openThread(claudeThread!, 'claude')
     expect(state().sessions['claude:local']?.transport).not.toBe(firstTransport)
     expect(state().draftText).toBe('')
+    expect(state().draftImages).toEqual([])
 
     await state().activate(edited.id)
     controller.start()
@@ -379,9 +831,14 @@ describe('模拟网关全链路', () => {
     await state().selectTarget('local')
     await state().selectProject('p-local')
     await state().openThread(claudeThread!, 'claude')
-    expect(state().draftText).toBe('失败仍保留')
+    expect(state().draftText).toBe(photoDraft)
+    expect(state().draftImages).toEqual([photo])
     expect(state().annotations).toMatchObject([{ quote: '引用', comment: '备注' }])
-    expect(state().modelPrefs['codex:local']?.model).toBe('gpt-5.5-mini')
+    expect(state().modelPrefs.codex?.model).toBe('gpt-5.5-mini')
+
+    state().setDraftText('删掉最后一个图片标签')
+    expect(state().draftImages).toEqual([])
+    expect(state().annotations).toMatchObject([{ quote: '引用', comment: '备注' }])
 
     const approvalRequestId = 98765
     const approvalEvent = (msg: unknown, seq: number) => state().handleGatewayEvent({
@@ -404,6 +861,37 @@ describe('模拟网关全链路', () => {
     expect(state().approvalSubmitting).toEqual({})
     expect(pending()).toHaveLength(0)
 
+    const approval = (id: number) => ({
+      id, method: 'item/commandExecution/requestApproval',
+      params: { threadId: claudeThread, turnId: null, command: 'git status' },
+    })
+    approvalEvent(approval(98766), 10002)
+    approvalEvent(approval(98767), 10003)
+    await expect(state().respondApproval(98766, 'decline')).resolves.toBe(true)
+    const transport = state().sessions['claude:local']!.transport
+    const approvalReplay = transport.beginReplay(true)
+    approvalEvent(approval(98768), 10004)
+    approvalEvent(approval(98769), 10006)
+    // 已答请求的 resolved 帧过期。以快照清理旧卡，再接回快照以后的新请求。
+    state().handleGatewayEvent({ name: 'mobile.replay.complete', payload: {
+      targetId: 'local', agent: 'claude', lastSeq: 10005, pendingInteractionIds: [98767],
+    } })
+    await expect(approvalReplay).resolves.toBe(true)
+    expect(state().approvalSubmitting).toEqual({})
+    expect(pending()?.map((item) => item.requestId)).toEqual([98767, 98769])
+
+    const sendApproval = vi.spyOn(transport, 'respond')
+    useApp.setState({ eventsConnected: false })
+    const approvalWhileOffline = state().respondApproval(98767, 'decline')
+    expect(sendApproval).not.toHaveBeenCalled()
+    void transport.beginReplay(true)
+    state().handleGatewayEvent({ name: 'mobile.replay.complete', payload: {
+      targetId: 'local', agent: 'claude', lastSeq: 10007, pendingInteractionIds: [98769],
+    } })
+    useApp.setState({ eventsConnected: true })
+    await expect(approvalWhileOffline).resolves.toBe(false)
+    expect(sendApproval).not.toHaveBeenCalled()
+
     const codexThread = { id: 't-demo', agent: 'codex' } as const
     const claudeConversation = { id: claudeThread!, agent: 'claude' } as const
     const archiveRpc = vi.spyOn(gateway, 'rpc').mockRejectedValueOnce(new Error('模拟归档网络失败'))
@@ -417,29 +905,66 @@ describe('模拟网关全链路', () => {
     }))
     archiveRpc.mockClear()
     await vi.waitFor(async () => expect(await gateway.storageGet('archivedThreads')).toBeTruthy())
-    const storage = vi.spyOn(gateway, 'storageSet').mockImplementation((key, value) => key === 'archivedThreads'
-      ? Promise.reject(new Error('模拟本地归档失败')) : writeStorage(key, value))
-    await expect(state().archiveConversation('local', claudeConversation)).rejects.toThrow('模拟本地归档失败')
-    storage.mockRestore()
+    // Claude 也在目标机上归档：失败时停留在会话，成功后电脑端经同一 server 同步隐藏。
+    archiveRpc.mockRejectedValueOnce(new Error('模拟 Claude 归档失败'))
+    await expect(state().archiveConversation('local', claudeConversation)).rejects.toThrow('模拟 Claude 归档失败')
     expect(state()).toMatchObject({ page: 'chat', selectedThreadId: claudeThread })
+    // 首页列表来自工作区缓存；Claude 归档没有本地标记，成功后需从缓存直接移除。
+    const cachedClaude = {
+      ...claudeConversation, targetId: 'local', projectId: 'p-local', cwd: '/srv/demo', title: 'Claude 对话', preview: '', updatedAt: 1,
+    }
+    const workspaceBefore = useWorkspace.getState().threads
+    useWorkspace.setState({ threads: { ...workspaceBefore, [edited.id]: [cachedClaude] } })
+    const stopWorkspace = startWorkspaceObserver()
     await state().archiveConversation('local', claudeConversation)
-    expect(archiveRpc).not.toHaveBeenCalled()
+    expect(useWorkspace.getState().threads[edited.id]?.some((item) => item.id === claudeThread)).toBe(false)
+    stopWorkspace()
+    useWorkspace.setState({ threads: workspaceBefore })
+    expect(archiveRpc).toHaveBeenCalledWith(edited, 'codex.send', expect.objectContaining({
+      agent: 'claude', msg: expect.objectContaining({ method: 'thread/archive', params: { threadId: claudeThread } }),
+    }))
     expect(state()).toMatchObject({ page: 'threads', selectedThreadId: null })
     await state().refreshThreads({ skipFailed: true })
     expect(state().threads.some((thread) => thread.id === codexThread.id || thread.id === claudeThread)).toBe(false)
     await vi.waitFor(async () => {
       const archives = JSON.parse((await gateway.storageGet('archivedThreads')) ?? '{}')
+      // 手机只缓存 Codex 的归档；Claude 的归档以目标机为准，不再本地记录。
       expect(archives).toEqual({
         [archivedThreadKey(edited.id, 'local', codexThread)]: true,
-        [archivedThreadKey(edited.id, 'local', claudeConversation)]: true,
       })
       const saved = JSON.parse((await gateway.storageGet('savedChats')) ?? '{}')
       expect(saved[edited.id]).toBeUndefined()
     })
+    const archivedProject = state().projects.find((project) => project.id === 'p-local')!
+    const firstPages = vi.fn()
+    await expect(state().listArchivedConversations(archivedProject, { onFirstPage: firstPages })).resolves.toMatchObject({
+      threads: expect.arrayContaining([expect.objectContaining(codexThread), expect.objectContaining(claudeConversation)]), error: null,
+    })
+    expect(firstPages).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining(codexThread)]))
+    expect(firstPages).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining(claudeConversation)]))
+    const archiveController = new AbortController()
+    const closeArchive = vi.fn(() => archiveController.abort())
+    await expect(state().listArchivedConversations(archivedProject, {
+      signal: archiveController.signal, onFirstPage: closeArchive,
+    })).rejects.toMatchObject({ name: 'AbortError' })
+    expect(closeArchive).toHaveBeenCalledTimes(1)
+    await state().restoreConversation('local', claudeConversation)
+    expect(state().threads).toEqual(expect.arrayContaining([expect.objectContaining(claudeConversation)]))
+    await state().restoreConversation('local', codexThread)
+    expect(state().threads).toEqual(expect.arrayContaining([expect.objectContaining(codexThread)]))
+    await state().renameConversation('local', codexThread.id, '手机重命名的对话')
+    expect(state().threads).toEqual(expect.arrayContaining([expect.objectContaining({ ...codexThread, title: '手机重命名的对话' })]))
+    await state().archiveConversation('local', codexThread)
     await gateway.rpc(edited, 'codex.send', {
       targetId: 'local', agent: 'codex', msg: { id: 'external-unarchive', method: 'thread/unarchive', params: { threadId: codexThread.id } },
     })
     await vi.waitFor(() => expect(state().threads).toEqual(expect.arrayContaining([expect.objectContaining(codexThread)])))
+    // Codex 找不到历史时目标机归档也会失败，改为只在手机上归档并提示。
+    archiveRpc.mockRejectedValueOnce(new Error(`no rollout found for thread id ${codexThread.id}`))
+    await state().archiveMissingThread({ desktopId: edited.id, targetId: 'local', agent: 'codex', threadId: codexThread.id, title: null })
+    expect(state().notice).toBe('目标机上找不到这条对话，已在本机归档')
+    expect(state().threads.some((thread) => thread.id === codexThread.id)).toBe(false)
+    state().clearNotice()
     archiveRpc.mockRestore()
 
     state().handleGatewayEvent({ name: 'unauthorized' })
@@ -457,6 +982,85 @@ describe('模拟网关全链路', () => {
       session.transport.dispose()
     }
   }, 15_000)
+
+  it('已打开的 Agent 可在事件流恢复前读取首屏，并兼容旧网关', async () => {
+    const gateway = createGateway()
+    setGateway(gateway)
+    const state = useApp.getState
+    const conn = {
+      id: 'fast-history', name: '电脑', host: '192.168.1.2', port: 38500,
+      fp: MOCK_FP, token: 'mock-token', desktopName: '电脑', createdAt: 0,
+    }
+    useApp.setState({ connections: [...state().connections, conn] })
+    const invoke = gateway.rpc.bind(gateway)
+    let supportsFastHistory = true
+    const rpc = vi.spyOn(gateway, 'rpc').mockImplementation(async (...args) => {
+      const [, method] = args
+      if (method === 'mobile.agents') {
+        const settings = await invoke<Record<string, unknown>>(...args)
+        return { ...settings, fastHistoryOpen: true }
+      }
+      if (method === 'mobile.history.open') {
+        if (!supportsFastHistory) throw Object.assign(new Error('旧网关'), { code: 'forbidden' })
+        return {
+          resumed: true, earlier: { turns: 'older' },
+          thread: { id: 't-demo', cwd: '', status: { type: 'idle' }, turns: [{
+            id: 'latest', status: 'completed', items: [{ id: 'latest', type: 'agentMessage', text: '最晚一轮' }],
+          }] },
+        }
+      }
+      return invoke(...args)
+    })
+    await state().activate(conn.id)
+    const controller = new EventStreamController(gateway, () => conn, {
+      onEvent: (event) => state().handleGatewayEvent(event),
+      onOpen: () => useApp.setState({ eventsConnected: true }),
+      onClose: () => useApp.setState({ eventsConnected: false }),
+    })
+    controller.start()
+    try {
+      await vi.waitFor(() => expect(state().eventsConnected).toBe(true))
+      await state().selectTarget('local')
+      await state().selectProject('p-local')
+      rpc.mockClear()
+      useApp.setState({ eventsConnected: false })
+      vi.useFakeTimers()
+      try {
+        const opening = state().openThread('t-demo', 'codex')
+        expect(rpc.mock.calls.map(([, method]) => method)).toEqual(['mobile.history.open'])
+        await expect(opening).resolves.toBe(true)
+        expect(state().eventsConnected).toBe(false)
+        useApp.setState({ eventsConnected: true })
+        await vi.advanceTimersByTimeAsync(250)
+      } finally {
+        vi.useRealTimers()
+      }
+      const opened = state().sessions['codex:local']
+      expect(opened?.state.threads['t-demo']?.items.map((item) => item.id)).toEqual(['latest'])
+      expect(opened?.resumedCodexThreads.has('t-demo')).toBe(true)
+
+      supportsFastHistory = false
+      opened?.loadedThreads.delete('t-demo')
+      rpc.mockClear()
+      useApp.setState({ eventsConnected: false })
+      const fallback = state().openThread('t-demo', 'codex')
+      for (let i = 0; i < 8; i++) await Promise.resolve()
+      expect(rpc.mock.calls.map(([, method]) => method)).toEqual(['mobile.history.open'])
+      useApp.setState({ eventsConnected: true })
+      await expect(fallback).resolves.toBe(true)
+      expect(rpc.mock.calls.map(([, method, params]) => method === 'codex.send'
+        ? (params as { msg: { method: string } }).msg.method : method)).toEqual([
+        'mobile.history.open', 'thread/resume', 'thread/turns/list',
+      ])
+    } finally {
+      rpc.mockRestore()
+      controller.stop()
+      for (const session of Object.values(state().sessions)) {
+        session.rpc.dispose()
+        session.transport.dispose()
+      }
+    }
+  })
 
   it('连续打开会话时采用最后一次选择，取消后忽略迟到的历史', async () => {
     const gateway = createGateway()
@@ -539,7 +1143,7 @@ describe('模拟网关全链路', () => {
         await vi.advanceTimersByTimeAsync(30_000)
         await expect(timedOut).resolves.toBe(false)
         expect(state()).toMatchObject({
-          selectedThreadId: 'c-demo', openingThread: null, error: expect.stringContaining('打开会话超时'),
+          selectedThreadId: 'c-demo', openingThread: null, error: expect.stringContaining('打开对话超时'),
         })
         expect(delayed.mock.calls.some(([, method, params]) =>
           method === 'codex.send' && (params as { msg?: { method?: string } }).msg?.method === 'thread/read',
@@ -568,6 +1172,78 @@ describe('模拟网关全链路', () => {
         session.rpc.dispose()
         session.transport.dispose()
       }
+    }
+  })
+
+  it('pi 按所选模型的输入模态发送图片', async () => {
+    const gateway = createGateway()
+    setGateway(gateway)
+    const state = useApp.getState
+    const conn = {
+      id: 'pi-images', name: '电脑', host: '192.168.1.2', port: 38500,
+      fp: MOCK_FP, token: 'mock-token', desktopName: '电脑', createdAt: 0,
+    }
+    const invoke = gateway.rpc.bind(gateway)
+    const rpc = vi.spyOn(gateway, 'rpc').mockImplementation((...args) => {
+      const [, method, params] = args
+      const request = params as { method?: string; params?: { agent?: string } }
+      if (method === 'server.req' && request.method === 'codex.open' && request.params?.agent === 'pi') {
+        return Promise.resolve({ initialize: null, lastSeq: 0 }) as ReturnType<typeof gateway.rpc>
+      }
+      return invoke(...args)
+    })
+    const controller = new EventStreamController(gateway, () => conn, {
+      onEvent: state().handleGatewayEvent,
+      onOpen: () => useApp.setState({ eventsConnected: true }),
+      onClose: () => useApp.setState({ eventsConnected: false }),
+    })
+    const image = { type: 'image' as const, url: 'data:image/png;base64,QUJD' }
+    try {
+      useApp.setState({ connections: [...state().connections, conn] })
+      await state().activate(conn.id)
+      controller.start()
+      await vi.waitFor(() => expect(state().eventsConnected).toBe(true))
+      await state().selectTarget('local')
+      await state().selectProject('p-local')
+      await expect(state().newThread('pi')).resolves.toBe(true)
+
+      const key = sessionKey('local', 'pi')
+      const models = toModelOptions([
+        { id: 'p/text', model: 'p/text', inputModalities: ['text'], isDefault: true },
+        { id: 'p/vision', model: 'p/vision', inputModalities: ['text', 'image'] },
+      ])
+      useApp.setState({ models: { ...state().models, [key]: { models, loading: false, error: null } } })
+      await expect(state().send('文本模型', [image])).resolves.toBe(false)
+      expect(state().error).toContain('当前模型不支持')
+
+      state().setModelPrefs('local', 'pi', { model: 'p/vision', effort: null, serviceTier: null }, state().selectedThreadId)
+      await expect(state().send('视觉模型', [image])).resolves.toBe(true)
+      expect(rpc.mock.calls).toContainEqual([conn, 'codex.send', expect.objectContaining({
+        agent: 'pi', msg: expect.objectContaining({ method: 'turn/start', params: expect.objectContaining({
+          model: 'p/vision', input: expect.arrayContaining([image]), clientUserMessageId: expect.any(String),
+        }) }),
+      })])
+      const threadId = state().selectedThreadId!
+      const users = () => state().sessions[key]?.state.threads[threadId]?.items.filter((item) => item.kind === 'user')
+      const expectedTurnId = state().sessions[key]?.state.threads[threadId]?.activeTurnId
+      await expect(state().send('pi 补充要求', [], false, 'steer')).resolves.toBe(true)
+      expect(rpc.mock.calls).toContainEqual([conn, 'codex.send', expect.objectContaining({
+        agent: 'pi', msg: expect.objectContaining({ method: 'turn/steer', params: expect.objectContaining({ expectedTurnId }) }),
+      })])
+      await vi.waitFor(() => expect(state().sessions[key]?.state.threads[threadId]?.status).toBe('idle'))
+      const before = users()
+      expect(before).toMatchObject([
+        { text: '视觉模型', images: [image.url], clientId: expect.any(String) },
+        { text: 'pi 补充要求', steering: 'currentTurn' },
+      ])
+      await expect(state().openThread(threadId, 'pi')).resolves.toBe(true)
+      expect(users()).toMatchObject([
+        { id: before?.[0]?.id, text: '视觉模型', images: [image.url] },
+        { id: before?.[1]?.id, text: 'pi 补充要求', steering: 'currentTurn' },
+      ])
+    } finally {
+      controller.stop()
+      await state().removeConnection(conn.id)
     }
   })
 
@@ -601,7 +1277,11 @@ describe('模拟网关全链路', () => {
       const started = state().compactConversation()
       expect(selectedCompactionStarting(state())).toBe(true)
       await expect(state().compactConversation()).resolves.toBe(false)
-      await expect(state().send('压缩尚未开始')).resolves.toBe(false)
+      // 启动压缩期间的消息排队，等压缩这一轮结束后再发送。
+      await expect(state().send('压缩尚未开始', [], false, 'steer')).resolves.toBe(true)
+      expect(selectedQueuedSends(state())?.map((message) => message.text)).toEqual(['压缩尚未开始'])
+      state().removeQueuedSend(selectedQueuedSends(state())![0]!.id)
+      state().setDraftText('保留草稿')
       await expect(started).resolves.toBe(true)
       expect(thread()?.status).toBe('running')
       await expect(state().compactConversation()).resolves.toBe(false)
@@ -616,8 +1296,10 @@ describe('模拟网关全链路', () => {
       expect(compactions()).toHaveLength(1)
       expect(compactions()[0]?.[2]).toMatchObject({ msg: { params: { threadId: 't-demo' } } })
       await expect(state().openThread('c-demo', 'claude')).resolves.toBe(true)
-      await expect(state().compactConversation()).resolves.toBe(false)
-      expect(compactions()).toHaveLength(1)
+      await expect(state().compactConversation()).resolves.toBe(true)
+      expect(compactions()[1]?.[2]).toMatchObject({ agent: 'claude', msg: { params: { threadId: 'c-demo' } } })
+      await vi.waitFor(() => expect(state().sessions[sessionKey('local', 'claude')]?.state.threads['c-demo']?.items)
+        .toContainEqual(expect.objectContaining({ type: 'contextCompaction', status: 'completed' })))
     } finally {
       controller.stop()
       rpc.mockRestore()
@@ -660,16 +1342,19 @@ describe('模拟网关全链路', () => {
       const firstTurn = view()?.activeTurnId
       expect(firstTurn).toBeTruthy()
       expect(state().sending).toBe(false)
-      state().setDraftText('排队一')
       const png = 'data:image/png;base64,AA=='
-      await expect(state().send(state().draftText, [{ type: 'image', url: png }])).resolves.toBe(true)
+      state().setDraftText('排队一', [{ name: 'img.png', mime: 'image/png', dataUrl: png }])
+      const image = { type: 'image', url: png } as const
+      const originalSkill = { type: 'skill', name: 'old-skill', path: '/skills/old-skill/SKILL.md' } as const
+      await expect(state().send(state().draftText, [originalSkill, image])).resolves.toBe(true)
       expect(state().draftText).toBe('')
+      expect(state().draftImages).toEqual([])
       await expect(state().send('移除这条')).resolves.toBe(true)
       await expect(state().send('排队二')).resolves.toBe(true)
       expect(queue().map((message) => message.text)).toEqual(['排队一', '移除这条', '排队二'])
       state().removeQueuedSend(queue()[1]!.id)
       const editId = queue()[0]!.id
-      const finishEdit = state().beginQueuedEdit(editId)!
+      const finishEdit = (await state().beginQueuedEdit(editId))!
       expect(turnMethods()).toEqual(['turn/start'])
 
       await expect(state().send('补充方向', [], false, 'steer')).resolves.toBe(true)
@@ -683,7 +1368,11 @@ describe('模拟网关全链路', () => {
 
       await vi.waitFor(() => expect(view()?.status).toBe('idle'))
       expect(turnMethods()).toEqual(['turn/start', 'turn/steer'])
+      const newSkill = { type: 'skill', name: 'new-skill', path: '/skills/new-skill/SKILL.md' } as const
+      await expect(state().editQueuedSend(editId, '/new-skill 排队一（替换技能）', [newSkill])).resolves.toBe(true)
+      expect(queue()[0]?.attachments).toEqual([newSkill, image])
       await expect(state().editQueuedSend(editId, '排队一（已编辑）')).resolves.toBe(true)
+      expect(queue()[0]?.attachments).toEqual([image])
       expect(queue().map((message) => message.text)).toEqual(['排队一（已编辑）', '排队二'])
       finishEdit()
       await vi.waitFor(() => expect(view()?.items).toContainEqual(expect.objectContaining({ text: '排队一（已编辑）', images: [png] })))
@@ -747,18 +1436,94 @@ describe('模拟网关全链路', () => {
       steering.mockRestore()
 
       await state().openThread('c-demo', 'claude')
-      const unsupportedRpc = vi.spyOn(gateway, 'rpc')
-      await expect(state().send('不支持引导', [], false, 'steer')).resolves.toBe(false)
-      expect(state().error).toBe('当前 Agent 不支持引导')
-      expect(unsupportedRpc.mock.calls).not.toContainEqual([
-        conn, 'codex.send', expect.objectContaining({ msg: expect.objectContaining({ method: 'turn/steer' }) }),
-      ])
-      unsupportedRpc.mockRestore()
+      // 引导时没有运行中的轮次：按普通消息发送。
+      await expect(state().send('开始 Claude 对话', [], false, 'steer')).resolves.toBe(true)
+      const claudeView = () => state().sessions['claude:local']?.state.threads['c-demo']
+      const claudeTurn = claudeView()?.activeTurnId
+      expect(claudeTurn).toBeTruthy()
+      await expect(state().send('Claude 排队后引导')).resolves.toBe(true)
+      await expect(state().steerQueuedSend(queue()[0]!.id)).resolves.toBe(true)
+      expect(claudeView()?.items).toContainEqual(expect.objectContaining({ text: 'Claude 排队后引导', steering: 'currentTurn' }))
+      expect(queue()).toEqual([])
     } finally {
       controller.stop()
       await state().removeConnection(conn.id)
     }
   }, 10_000)
+
+  it('切回电脑保留会话权限，排队消息按实际发送前的最后一次设置执行', async () => {
+    const gateway = createGateway()
+    setGateway(gateway)
+    const state = useApp.getState
+    const conn = {
+      id: 'queued-access', name: '电脑', host: '192.168.1.2', port: 38500,
+      fp: MOCK_FP, token: 'mock-token', desktopName: '电脑', createdAt: Date.now(),
+    }
+    const other = { ...conn, id: 'queued-access-other', name: '另一台电脑' }
+    useApp.setState({ connections: [...state().connections, conn, other] })
+    const controller = new EventStreamController(gateway,
+      () => state().connections.find((item) => item.id === state().activeId) ?? null,
+      {
+        onEvent: state().handleGatewayEvent,
+        onOpen: () => useApp.setState({ eventsConnected: true }),
+        onClose: () => useApp.setState({ eventsConnected: false }),
+      })
+    const openChat = async (desktopId = conn.id) => {
+      await state().activate(desktopId)
+      controller.start()
+      await vi.waitFor(() => expect(state().eventsConnected).toBe(true))
+      await state().selectTarget('local')
+      await state().selectProject('p-local')
+      await expect(state().openThread('t-demo', 'codex')).resolves.toBe(true)
+    }
+    try {
+      await openChat()
+      state().setAccessMode('auto')
+      expect(selectedAccessMode(state())).toBe('auto')
+      await expect(state().send('第一轮')).resolves.toBe(true)
+      // 运行中也能修改：选择立即保存，本轮仍显示实际生效的档位。
+      expect(state().sessions['codex:local']?.state.threads['t-demo']?.status).toBe('running')
+      state().setAccessMode('default')
+      expect(selectedAccessMode(state())).toBe('default')
+      expect(displayedAccessMode(state())).toBe('auto')
+      state().setAccessMode('auto')
+      expect(selectedAccessMode(state())).toBe('auto')
+      await expect(state().send('等待发送的消息')).resolves.toBe(true)
+      expect(selectedQueuedSends(state())?.[0]?.accessMode).toBeUndefined()
+      controller.stop()
+      await openChat(other.id)
+      expect(selectedAccessMode(state())).toBe('default')
+      expect(selectedQueuedSends(state())).toBeUndefined()
+      controller.stop()
+      await openChat()
+      expect(selectedAccessMode(state())).toBe('auto')
+      expect(selectedQueuedSends(state())?.[0]?.error).toContain('队列已暂停')
+      await vi.waitFor(() => expect(state().sessions['codex:local']?.state.threads['t-demo']?.status).toBe('idle'))
+
+      const queueKey = JSON.stringify([conn.id, 'local', 'codex', 't-demo'])
+      useApp.setState(({ queuedSends }) => ({
+        queuedSends: { ...queuedSends, [queueKey]: queuedSends[queueKey]!.map((item) => ({ ...item, accessMode: 'auto' })) },
+      }))
+      state().setAccessMode('default')
+      const preference = accessPreferenceKey({ desktopId: conn.id, targetId: 'local', agent: 'codex', threadId: 't-demo' }, conn.fp)
+      await vi.waitFor(async () => {
+        expect(JSON.parse(await gateway.storageGet(ACCESS_PREFS_STORAGE_KEY) ?? '{}')[preference]).toBe('default')
+      })
+      const rpc = vi.spyOn(gateway, 'rpc')
+      await state().retryQueuedSend()
+      expect(rpc.mock.calls.filter(([, , params]) => JSON.stringify(params)?.includes('等待发送的消息')))
+        .toEqual([[conn, 'codex.send', expect.objectContaining({
+          msg: expect.objectContaining({ method: 'turn/start' }),
+        })]])
+      expect(selectedQueuedSends(state())).toBeUndefined()
+      expect(displayedAccessMode(state())).toBe('default')
+      expect(selectedAccessMode(state())).toBe('default')
+    } finally {
+      controller.stop()
+      await state().removeConnection(conn.id)
+      await state().removeConnection(other.id)
+    }
+  })
 
   it('从工作台进入后按来路返回，切换标签后丢弃迟到的跳转', async () => {
     const gateway = createGateway()
@@ -861,7 +1626,7 @@ describe('模拟网关全链路', () => {
     }
   })
 
-  it('冷启动从加密存储恢复当前会话、草稿和暂停的发送队列', async () => {
+  it('冷启动恢复会话和草稿，按顺序续发待发项并保留发送结果未确认的项', async () => {
     const gateway = createGateway()
     setGateway(gateway)
     const conn = {
@@ -871,44 +1636,82 @@ describe('模拟网关全链路', () => {
     const chat = { targetId: 'local', projectId: 'p-local', agent: 'codex', threadId: 't-demo' } as const
     const key = draftKey(conn.id, chat.targetId, chat.projectId, chat.agent, chat.threadId, conn.fp)
     const queueKey = JSON.stringify([conn.id, chat.targetId, chat.agent, chat.threadId])
+    const relayQueueKey = JSON.stringify([conn.id, chat.targetId, 'claude', 'c-demo'])
     const queued = {
       id: 'saved-message', text: '重启前排队的消息', annotations: [], delegate: false, overrides: {},
       attachments: [{ type: 'image', url: 'data:image/png;base64,AA==' }],
     }
+    const relayed = { ...queued, id: 'relayed', text: '已由电脑代发', relayPending: true }
+    const compact = { ...queued, id: 'compact', text: '/compact', compact: true, attachments: [] }
+    const unconfirmed = { ...queued, id: 'unconfirmed', text: '重启前已发出', sending: true }
+    const missingRelay = { ...relayed, id: 'missing-relay', text: '电脑代发记录已丢失' }
     await Promise.all([
       gateway.storageSet('connections', serializeConnections([conn])),
       gateway.storageSet('active', conn.id),
       gateway.storageSet('savedChats', JSON.stringify({ [conn.id]: chat })),
       gateway.storageSet('chatDrafts', JSON.stringify({ [key]: { text: '冷启动草稿', annotations: [] } })),
-      gateway.storageSet('queuedSends', JSON.stringify({ [queueKey]: { fp: conn.fp, items: [queued] } })),
+      gateway.storageSet('queuedSends', JSON.stringify({
+        [queueKey]: { fp: conn.fp, items: [relayed, compact, queued, unconfirmed] },
+        [relayQueueKey]: { fp: conn.fp, items: [missingRelay] },
+      })),
     ])
     const rpc = gateway.rpc.bind(gateway)
+    const state = useApp.getState
+    const sends: string[] = []
     let connected = false
+    let releaseTake!: () => void
+    const take = new Promise<void>((resolve) => { releaseTake = resolve })
     const requests = vi.spyOn(gateway, 'rpc').mockImplementation(async (...args) => {
       const [, method, params] = args
+      if (method === 'mobile.queue.take') {
+        await take
+        return { queues: [{ targetId: chat.targetId, agent: chat.agent, threadId: chat.threadId, sentIds: [relayed.id] }] } as never
+      }
       if (method === 'target.connect') connected = true
       if (!connected && method === 'server.req' && (params as { method?: string }).method === 'codex.open') {
         throw Object.assign(new Error('目标未连接'), { code: 'not_connected' })
       }
+      const msg = (params as { msg?: { method?: string } }).msg
+      if (method === 'codex.send' && msg?.method === 'thread/compact/start') sends.push(msg.method)
+      if (method === 'codex.send' && msg?.method === 'turn/start') {
+        expect(state().sessions['codex:local']?.state.threads[chat.threadId]?.items)
+          .toContainEqual(expect.objectContaining({ type: 'contextCompaction', status: 'completed' }))
+        sends.push(msg.method)
+      }
       return rpc(...args)
     })
-    useApp.getState().init()
-    await vi.waitFor(() => {
-      expect(useApp.getState()).toMatchObject({
-        page: 'chat', selectedThreadId: chat.threadId, activeId: conn.id, draftText: '冷启动草稿',
+    const beforeStartup = state().unanimatedNavigation
+    state().init()
+    try {
+      await vi.waitFor(() => expect(requests.mock.calls.some(([, method]) => method === 'mobile.queue.take')).toBe(true))
+      expect(sends).toEqual([])
+      releaseTake()
+      await vi.waitFor(() => {
+        expect(state()).toMatchObject({
+          page: 'chat', selectedThreadId: chat.threadId, activeId: conn.id, draftText: '冷启动草稿',
+          unanimatedNavigation: beforeStartup + 2,
+        })
+        expect(selectedQueuedSends(state())).toMatchObject([
+          { ...unconfirmed, sending: false, error: UNCONFIRMED_QUEUED_SEND },
+        ])
       })
-    })
-    expect(selectedQueuedSends(useApp.getState())).toEqual([
-      { ...queued, sending: false, error: '已恢复排队消息，等待继续发送' },
-    ])
-    expect(requests.mock.calls.some(([, method, params]) => method === 'codex.send'
-      && (params as { msg?: { method?: string } }).msg?.method === 'turn/start')).toBe(false)
-    expect(requests.mock.calls).not.toContainEqual([
-      conn, 'server.req', expect.objectContaining({ method: 'ping' }),
-    ])
-    expect(requests.mock.calls.filter(([, method]) => method === 'target.connect')).toHaveLength(1)
-    expect(useApp.getState().goBack()).toBe(true)
-    expect(useApp.getState().page).toBe('workspace')
-    await useApp.getState().removeConnection(conn.id)
+      expect(sends).toEqual(['thread/compact/start', 'turn/start'])
+      expect(requests.mock.calls).toContainEqual([
+        conn, 'codex.send', expect.objectContaining({ msg: expect.objectContaining({ method: 'turn/start', params: expect.objectContaining({
+          input: [{ type: 'text', text: queued.text, text_elements: [] }, ...queued.attachments],
+        }) }) }),
+      ])
+      expect(state().queuedSends[relayQueueKey]).toMatchObject([{ id: missingRelay.id, error: UNCONFIRMED_QUEUED_SEND }])
+      expect(requests.mock.calls).not.toContainEqual([
+        conn, 'server.req', expect.objectContaining({ method: 'ping' }),
+      ])
+      expect(requests.mock.calls.filter(([, method]) => method === 'target.connect')).toHaveLength(1)
+      expect(state().goBack()).toBe(true)
+      expect(state().page).toBe('workspace')
+      expect(state().unanimatedNavigation).toBe(beforeStartup + 2)
+    } finally {
+      releaseTake()
+      await state().removeConnection(conn.id)
+    }
   })
 })

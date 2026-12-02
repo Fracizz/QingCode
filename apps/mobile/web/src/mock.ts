@@ -1,5 +1,9 @@
 // 浏览器开发模式：无 window.QnNative 时用内存假数据把全部页面点通（多 Agent、只读文件/差异；不触网、不打印凭据）。
-import type { TermInfo, TermOutputChunk } from '@qn/protocol'
+import {
+  AGENT_CAPABILITIES, isMobileRpcMethod, isMobileServerMethod, isMobileTerminalMethod,
+  QUOTA_ACTIVITY_EVENT, legacyGlobalAccessMode, resolveAccessMode, turnAccessOverride, type AccessDefaults, type MobileTerminalMethod,
+} from '@qn/codex-client'
+import type { TermInfo, TermOutputChunk, ThreadUnreadEntry } from '@qn/protocol'
 import { buildConnectionInfo, normalizeFingerprint } from './link'
 import type { NativeCallbacks, NativePort } from './native'
 import type { AgentKind, GatewayEvent, Project, Target } from './types'
@@ -280,6 +284,10 @@ export class MockNativePort implements NativePort {
   private readonly projects: Project[] = [...MOCK_PROJECTS]
   private readonly terminals = new Map<string, MockTerminal>()
   private readonly turns = new Map<string, MockTurn[]>()
+  private readonly revertedHistory = new Set<string>()
+  private readonly lastQuotaActivity = new Map<string, number>()
+  private readonly claudeRateLimits = new Map<string, JsonRecord>()
+  private readonly resetCredits = ['reset-credit-1', 'reset-credit-2']
   private readonly threads = new Map<AgentKind, JsonRecord[]>([
     [
       'codex',
@@ -287,7 +295,7 @@ export class MockNativePort implements NativePort {
         {
           id: 't-demo',
           preview: '帮我看看这个项目',
-          name: '示例会话',
+          name: '示例对话',
           cwd: 'D:\\code\\qingcode-next',
           updatedAt: Math.floor(Date.now() / SECOND),
         },
@@ -306,7 +314,7 @@ export class MockNativePort implements NativePort {
         {
           id: 'c-demo',
           preview: '用 Claude 审查一下改动',
-          name: 'Claude 示例会话',
+          name: 'Claude 示例对话',
           cwd: 'D:\\code\\qingcode-next',
           updatedAt: Math.floor(Date.now() / SECOND) - 60,
         },
@@ -317,7 +325,23 @@ export class MockNativePort implements NativePort {
   private counter = 0
   private nextStream = 1
 
+  private accessDefaults?: AccessDefaults
+  private readonly unread = new Map<string, Map<string, ThreadUnreadEntry>>()
+
   constructor(private readonly hub: NativeCallbacks) {}
+
+  setGlobalAccessMode(defaults: AccessDefaults): void {
+    this.accessDefaults = defaults
+    this.emit({ name: 'settings.access', payload: this.mobileAccessSettings() })
+  }
+
+  private mobileAccessSettings() {
+    const defaults = this.accessDefaults
+    return {
+      globalAccessMode: legacyGlobalAccessMode(defaults),
+      globalAccessModes: typeof defaults === 'object' ? defaults : undefined,
+    }
+  }
 
   request(json: string): string {
     let parsed: unknown = null
@@ -376,7 +400,7 @@ export class MockNativePort implements NativePort {
       case 'clipboard.read':
         return MOCK_SAMPLE_TEXT
       case 'images.pick':
-        return { images: [mockPickedImage()], skipped: 0 }
+        return { images: [mockPickedImage()], skipped: 0, overLimit: 0, heifUnsupported: 0 }
       case 'storage.get':
         return this.readStorage(str(params.key))
       case 'storage.set': {
@@ -393,7 +417,8 @@ export class MockNativePort implements NativePort {
   private handleRpc(request: JsonRecord): unknown {
     const method = str(request.method)
     const params = isRecord(request.params) ? request.params : {}
-    if (method.startsWith('mobile.term.')) return this.mockTerminal(method, params)
+    if (!isMobileRpcMethod(method)) throw new MockError('forbidden', '该方法不在手机网关白名单内')
+    if (isMobileTerminalMethod(method)) return this.mockTerminal(method, params)
     switch (method) {
       case 'targets.list':
         return MOCK_TARGETS
@@ -404,7 +429,14 @@ export class MockNativePort implements NativePort {
         this.emit({ name: 'target.state', payload: { id: str(params.id), state: 'idle' } })
         return null
       case 'mobile.agents':
-        return MOCK_AGENT_SETTINGS
+        return { ...MOCK_AGENT_SETTINGS, ...this.mobileAccessSettings() }
+      case 'mobile.agentAuth':
+      case 'usageReports.list':
+        return {}
+      case 'mobile.image.preview':
+        throw new MockError('not_found', '文件不存在')
+      case 'mobile.files.searchCancel':
+        return {}
       case 'mobile.files.list':
       case 'mobile.files.search':
       case 'mobile.files.read': {
@@ -436,15 +468,36 @@ export class MockNativePort implements NativePort {
       case 'server.req':
         return this.serverReq(params)
       case 'codex.send': {
-        this.codexSend(params, agentOf(params.agent ?? request.agent))
+        const agent = agentOf(params.agent ?? request.agent)
+        const msg = isRecord(params.msg) ? params.msg : {}
+        const access = turnAccessOverride(agent, legacyGlobalAccessMode(this.accessDefaults))
+        const scoped = msg.method === 'turn/start' && isRecord(msg.params) && access
+          ? { ...params, msg: { ...msg, params: { ...msg.params, ...access } } } : params
+        this.codexSend(scoped, agent)
         return null
       }
-      default:
+      case 'mobile.turn.start': {
+        const agent = agentOf(params.agent ?? request.agent)
+        if (params.inheritAccess === true &&
+            (this.accessDefaults === undefined || resolveAccessMode(agent, this.accessDefaults) !== params.accessMode)) {
+          throw new MockError('access_mode_changed', '权限总控已更新，请检查当前访问模式后重试')
+        }
+        const msg = isRecord(params.msg) ? params.msg : {}
+        const inner = isRecord(msg.params) ? msg.params : {}
+        this.codexSend({ ...params, msg: { ...msg, params: { ...inner, ...turnAccessOverride(agent, params.accessMode) } } }, agent)
+        return null
+      }
+      case 'mobile.history.open':
+      case 'mobile.queue.put':
+      case 'mobile.queue.ack':
+      case 'mobile.queue.take':
+        // 浏览器模拟不宣告历史直读和后台代发，保留旧网关的回退路径供开发验证。
         throw new MockError('forbidden', '该方法不在手机网关白名单内')
     }
+    return method satisfies never
   }
 
-  private mockTerminal(method: string, params: JsonRecord): unknown {
+  private mockTerminal(method: MobileTerminalMethod, params: JsonRecord): unknown {
     const project = this.projects.find((item) => item.id === params.projectId && item.targetId === params.targetId)
     if (!project) throw new MockError('not_found', '项目不存在')
     if (method === 'mobile.term.list') {
@@ -508,8 +561,10 @@ export class MockNativePort implements NativePort {
 
   private serverReq(params: JsonRecord): unknown {
     const method = str(params.method)
+    if (!isMobileServerMethod(method)) throw new MockError('forbidden', '该 server.req 方法不在手机网关白名单内')
     const inner = isRecord(params.params) ? params.params : {}
     const agent = agentOf(inner.agent ?? params.agent)
+    const targetId = str(params.targetId, 'local')
     switch (method) {
       case 'ping':
         return { serverVersion: '0.0.1', protocol: 1 }
@@ -529,30 +584,37 @@ export class MockNativePort implements NativePort {
         if (agent === 'pi') throw new MockError('agent_unavailable', '未找到 pi（模拟）')
         return { initialize: { userAgent: `mock-${agent}` }, lastSeq: this.seq, agentVersion: '0.0.0-mock' }
       case 'codex.attach':
-        return { lastSeq: this.seq, truncated: false }
+        this.emitQuotaActivity(str(params.targetId, 'local'), agent, true)
+        return { lastSeq: this.seq, truncated: false, mobileAccessModes: agent !== 'pi' }
       case 'codex.status':
         return { running: agent !== 'pi', pid: 4242, activeTurns: 0 }
+      case 'agent.authStatus':
+        return { status: agent === 'pi' ? 'unknown' : 'loggedIn' }
       case 'fs.read':
         return mockRead(str(inner.path), inner)
-      case 'git.status':
-        return {
-          root: 'D:\\code\\qingcode-next',
-          branch: 'next',
-          head: 'abc1234',
-          ahead: 0,
-          behind: 0,
-          files: [{ path: 'apps/mobile/web/src/store.ts', index: '.', worktree: 'M', conflict: false }],
+      case 'thread.unread.list':
+        return { threads: [...(this.unread.get(targetId)?.values() ?? [])] }
+      case 'thread.attention.list':
+        return { threads: [] }
+      case 'thread.unread.set':
+        if (typeof inner.threadId !== 'string' || !inner.threadId || typeof inner.unread !== 'boolean') {
+          throw new MockError('params', 'thread.unread.set 需要 threadId 与 unread')
         }
-      case 'git.diff': {
-        const path = str(inner.path)
-        if (!str(inner.cwd)) throw new MockError('params', '缺少 cwd')
-        // 名字里带 clean 的文件模拟"已提交、无工作区差异"，用于验证回退到卡片 diff。
-        if (/clean/i.test(path)) return { diff: '', truncated: false }
-        return { diff: mockDiff(path), truncated: false }
-      }
-      default:
-        throw new MockError('forbidden', '该 server.req 方法不在手机网关白名单内')
+        return { changed: this.setUnread(targetId, agent, inner.threadId, inner.unread) }
     }
+    return method satisfies never
+  }
+
+  private setUnread(targetId: string, agent: AgentKind, threadId: string, unread: boolean): boolean {
+    const threads = this.unread.get(targetId) ?? new Map<string, ThreadUnreadEntry>()
+    const key = JSON.stringify([agent, threadId])
+    if (threads.has(key) === unread) return false
+    if (unread) threads.set(key, { agent, threadId, at: Date.now() })
+    else threads.delete(key)
+    if (threads.size) this.unread.set(targetId, threads)
+    else this.unread.delete(targetId)
+    this.emit({ name: 'server.evt', payload: { targetId, name: 'thread.unread', payload: { agent, threadId, unread } } })
+    return true
   }
 
   private codexSend(params: JsonRecord, agent: AgentKind): void {
@@ -565,12 +627,13 @@ export class MockNativePort implements NativePort {
     const threadId = str(inner.threadId, threads[0] ? str(threads[0].id) : 't-demo')
     const nowSec = Math.floor(Date.now() / SECOND)
     const recv = (payload: unknown) => this.recv(targetId, agent, payload)
-    const archiveKey = (id: unknown) => `mock.archive:${JSON.stringify([targetId, id])}`
+    // 与 server 一致：三个 Agent 都支持归档（Claude/pi 由 server 的 archiveStore 记录）。
+    const archiveKey = (id: unknown) => `mock.archive:${JSON.stringify([targetId, agent, id])}`
     const key = JSON.stringify([targetId, agent, threadId])
     const turns = this.turns.get(key) ?? []
     const last = turns.at(-1)
     const active = last?.status === 'inProgress' ? last : null
-    const history = (): MockTurn[] => threadId === 't-demo' || threadId === 'c-demo' ? [
+    const history = (): MockTurn[] => !this.revertedHistory.has(key) && (threadId === 't-demo' || threadId === 'c-demo') ? [
       {
         id: `turn-history-${threadId}`, status: 'completed',
         items: [
@@ -589,7 +652,7 @@ export class MockNativePort implements NativePort {
       case 'thread/list': {
         const cwds = Array.isArray(inner.cwd) ? inner.cwd : typeof inner.cwd === 'string' ? [inner.cwd] : null
         const data = threads.filter((thread) => {
-          const archived = agent === 'codex' && this.readStorage(archiveKey(thread.id)) === '1'
+          const archived = this.readStorage(archiveKey(thread.id)) === '1'
           return (!cwds || cwds.includes(thread.cwd)) && archived === (inner.archived === true)
         })
         recv({ id, result: { data } })
@@ -597,15 +660,25 @@ export class MockNativePort implements NativePort {
       }
       case 'thread/archive':
       case 'thread/unarchive': {
-        if (agent !== 'codex') {
-          recv({ id, error: { code: -32601, message: 'Method not found' } })
-        } else if (!threads.some((thread) => thread.id === threadId)) {
-          recv({ id, error: { code: -32602, message: '会话不存在' } })
+        if (!threads.some((thread) => thread.id === threadId)) {
+          recv({ id, error: { code: -32602, message: '对话不存在' } })
         } else {
           const archived = msg.method === 'thread/archive'
           this.writeStorage(archiveKey(threadId), archived ? '1' : null)
           recv({ id, result: {} })
           recv({ method: archived ? 'thread/archived' : 'thread/unarchived', params: { threadId } })
+        }
+        return
+      }
+      case 'thread/name/set': {
+        const thread = threads.find((item) => item.id === threadId)
+        const name = str(inner.name).trim()
+        if (agent !== 'codex' || !thread || !name) {
+          recv({ id, error: { code: -32602, message: '无法重命名对话' } })
+        } else {
+          thread.name = name
+          recv({ id, result: {} })
+          recv({ method: 'thread/name/updated', params: { threadId, threadName: name } })
         }
         return
       }
@@ -625,19 +698,34 @@ export class MockNativePort implements NativePort {
         recv({ method: 'thread/started', params: { thread } })
         return
       }
+      case 'thread/revert': {
+        const thread = threads.find((entry) => entry.id === threadId)
+        const allTurns = history()
+        const before = allTurns.findIndex((turn) => turn.id === inner.beforeTurnId)
+        if (!thread || before < 0 || active) {
+          recv({ id, error: { code: -32602, message: '无法回退所选轮次' } })
+          return
+        }
+        this.revertedHistory.add(key)
+        this.turns.set(key, allTurns.slice(0, before))
+        recv({ method: 'thread/reverted', params: { threadId, beforeTurnId: inner.beforeTurnId } })
+        recv({ id, result: { thread: { ...thread, turns: [], status: { type: 'idle' } } } })
+        return
+      }
       case 'thread/fork': {
-        if (agent !== 'codex') {
-          recv({ id, error: { code: -32601, message: '当前 Agent 不支持会话分支' } })
+        if (!AGENT_CAPABILITIES[agent].fork) {
+          recv({ id, error: { code: -32601, message: '当前 Agent 不支持对话分支' } })
           return
         }
         const source = threads.find((entry) => entry.id === threadId)
         const sourceTurns = history()
         const end = inner.lastTurnId ? sourceTurns.findIndex((turn) => turn.id === inner.lastTurnId) : sourceTurns.length - 1
-        if (!source || (inner.lastTurnId && end < 0) || sourceTurns[end]?.status === 'inProgress') {
+        if (!source || (inner.lastTurnId && (end < 0 || sourceTurns[end]?.status === 'inProgress'))) {
           recv({ id, error: { code: -32602, message: '无法从指定轮次创建分支' } })
           return
         }
-        const branchTurns = structuredClone(sourceTurns.slice(0, end + 1))
+        const branchTurns = structuredClone(sourceTurns.slice(0, end + 1)).map((turn) =>
+          turn.status === 'inProgress' ? { ...turn, status: 'interrupted' as const } : turn)
         const created = { id: `t-${++this.counter}`, cwd: source.cwd, name: '', preview: source.preview, updatedAt: nowSec }
         threads.unshift(created)
         this.turns.set(JSON.stringify([targetId, agent, created.id]), branchTurns)
@@ -663,9 +751,17 @@ export class MockNativePort implements NativePort {
           },
         })
         return
+      case 'thread/turns/list': {
+        const offset = Math.max(0, Number(inner.cursor) || 0)
+        const limit = Math.max(1, Number(inner.limit) || 8)
+        const ordered = inner.sortDirection === 'desc' ? [...history()].reverse() : history()
+        const data = ordered.slice(offset, offset + limit)
+        recv({ id, result: { data, nextCursor: offset + limit < ordered.length ? String(offset + limit) : null, backwardsCursor: null } })
+        return
+      }
       case 'thread/compact/start': {
-        if (agent !== 'codex' || active) {
-          recv({ id, error: { code: agent !== 'codex' ? -32601 : -32602, message: '当前无法压缩会话' } })
+        if (active) {
+          recv({ id, error: { code: -32602, message: '当前无法压缩对话' } })
           return
         }
         const item = { type: 'contextCompaction', id: `compact-${++this.counter}` }
@@ -696,15 +792,17 @@ export class MockNativePort implements NativePort {
         this.simulateTurn(targetId, agent, threadId, id, inner, turns)
         return
       case 'turn/steer': {
-        if (agent !== 'codex') {
-          recv({ id, error: { code: -32601, message: '当前 Agent 不支持引导' } })
-          return
-        }
         if (!active || active.id !== inner.expectedTurnId) {
           recv({ id, error: { code: -32602, message: '当前轮次已变化，请重新发送' } })
           return
         }
-        const item = { type: 'userMessage', id: `steer-${++this.counter}`, content: Array.isArray(inner.input) ? inner.input : [] }
+        const item = {
+          type: 'userMessage',
+          id: `steer-${++this.counter}`,
+          clientId: str(inner.clientUserMessageId) || null,
+          content: Array.isArray(inner.input) ? inner.input : [],
+          ...(agent !== 'codex' ? { steering: 'currentTurn' } : {}),
+        }
         active.items.push(item)
         recv({ id, result: { turnId: active.id } })
         recv({ method: 'item/completed', params: { threadId, turnId: active.id, item } })
@@ -726,7 +824,16 @@ export class MockNativePort implements NativePort {
         }
         recv({ id, result: { data: MOCK_MODELS[agent], nextCursor: null } })
         return
+      case 'qingcode/claude/quota/read':
       case 'account/rateLimits/read':
+        if (agent === 'claude') {
+          recv({ id, result: { rateLimits: this.claudeRateLimits.get(targetId) ?? { primary: null, secondary: null } } })
+          return
+        }
+        if (agent === 'pi') {
+          recv({ id, error: { code: -32601, message: 'Method not found' } })
+          return
+        }
         recv({
           id,
           result: {
@@ -738,15 +845,47 @@ export class MockNativePort implements NativePort {
                 credits: { hasCredits: false, unlimited: false, balance: '0' },
               },
             },
+            rateLimitResetCredits: {
+              availableCount: this.resetCredits.length,
+              credits: this.resetCredits.map((creditId) => ({
+                id: creditId, resetType: 'codexRateLimits', status: 'available',
+                grantedAt: nowSec - 86_400, expiresAt: nowSec + 7 * 86_400, title: null, description: null,
+              })),
+            },
           },
         })
         return
+      case 'account/rateLimitResetCredit/consume': {
+        const index = typeof inner.creditId === 'string' ? this.resetCredits.indexOf(inner.creditId) : 0
+        const used = index >= 0 && this.resetCredits.splice(index, 1).length > 0
+        recv({ id, result: { outcome: used ? 'reset' : 'noCredit' } })
+        return
+      }
       case 'account/read':
         recv({
           id,
           result: { account: { type: 'chatgpt', email: 'dev@example.com', planType: 'plus', workspaceName: '' } },
         })
         return
+      case 'account/usage/read': {
+        if (agent !== 'codex') {
+          recv({ id, error: { code: -32601, message: 'Method not found' } })
+          return
+        }
+        const day = 86_400_000
+        const daily = [42_000, 0, 88_500, 120_300, 65_000, 210_000, 96_400].map((tokens, index) => ({
+          startDate: new Date(Date.now() - (6 - index) * day).toISOString().slice(0, 10),
+          tokens,
+        }))
+        recv({
+          id,
+          result: {
+            summary: { lifetimeTokens: 18_640_000, peakDailyTokens: 452_000, longestRunningTurnSec: 1260, currentStreakDays: 5, longestStreakDays: 23 },
+            dailyUsageBuckets: daily,
+          },
+        })
+        return
+      }
       default:
         recv({ id, error: { code: -32601, message: 'Method not found' } })
     }
@@ -783,7 +922,7 @@ export class MockNativePort implements NativePort {
       changes: [{ path: 'apps/mobile/web/src/store.ts', kind: { type: 'update' }, diff: mockDiff('apps/mobile/web/src/store.ts') }],
     }
     const recv = (payload: unknown) => this.recv(targetId, agent, payload)
-    const user = { type: 'userMessage', id: `u-${turnId}`, content: input }
+    const user = { type: 'userMessage', id: `u-${turnId}`, clientId: str(params.clientUserMessageId) || null, content: input }
     const reply = { type: 'agentMessage', id: itemId, text: '', status: 'inProgress' }
     const turn: MockTurn = { id: turnId, status: 'inProgress', items: [user] }
     turns.push(turn)
@@ -807,7 +946,11 @@ export class MockNativePort implements NativePort {
       recv({ method: 'item/started', params: { threadId, turnId, itemId: commandId, item: command } })
       setTimeout(() => {
         if (turn.status !== 'inProgress') return
-        Object.assign(command, { status: 'completed', exitCode: 0, aggregatedOutput: 'ok' })
+        // 消息再含"失败"时让命令以非零退出，用来看失败摘要的样式。
+        const failed = /失败|fail/i.test(userText)
+        Object.assign(command, failed
+          ? { status: 'failed', exitCode: 1, aggregatedOutput: 'FAIL store.test.ts\n  expected 1 to be 2' }
+          : { status: 'completed', exitCode: 0, aggregatedOutput: 'ok' })
         recv({ method: 'item/completed', params: { threadId, turnId, itemId: commandId, item: command } })
         startReply()
       }, 2500)
@@ -834,7 +977,9 @@ export class MockNativePort implements NativePort {
         params: {
           threadId, turnId, tokenUsage: {
             total: { totalTokens: 128 },
-            ...(agent === 'claude' ? { estimatedCostUsd: 0.012 } : { last: { totalTokens: 128 }, modelContextWindow: 1024 }),
+            last: { totalTokens: 128 },
+            ...(agent === 'codex' ? { modelContextWindow: 1024 }
+              : { modelContextWindow: null, estimatedCostUsd: 0.012, estimated: true }),
           },
         },
       })
@@ -849,9 +994,11 @@ export class MockNativePort implements NativePort {
           },
         })
       } else if (agent === 'claude') {
+        const rateLimits = { observedAt: Date.now(), primary: { usedPercent: 81, windowDurationMins: 300, resetsAt: nowSec + 2700 } }
+        this.claudeRateLimits.set(targetId, rateLimits)
         recv({
           method: 'account/rateLimits/updated',
-          params: { rateLimits: { primary: { usedPercent: 81, windowDurationMins: 300, resetsAt: nowSec + 2700 } } },
+          params: { rateLimits },
         })
       }
     }, delay + 40)
@@ -866,7 +1013,24 @@ export class MockNativePort implements NativePort {
 
   private recv(targetId: string, agent: AgentKind, msg: unknown): void {
     const response = isRecord(msg) && !msg.method && ('result' in msg || 'error' in msg)
+    if (isRecord(msg) && msg.method === 'turn/completed' && isRecord(msg.params) && typeof msg.params.threadId === 'string') {
+      this.setUnread(targetId, agent, msg.params.threadId, true)
+    }
     this.emit({ name: 'codex.recv', payload: { targetId, seq: response ? null : ++this.seq, msg, agent } })
+    if (isRecord(msg) && (msg.method === 'turn/started' || msg.method === 'turn/completed')) {
+      if (msg.method === 'turn/completed') this.lastQuotaActivity.set(JSON.stringify([targetId, agent]), Date.now())
+      this.emitQuotaActivity(targetId, agent, false)
+    }
+  }
+
+  private emitQuotaActivity(targetId: string, agent: AgentKind, attached: boolean): void {
+    if (!AGENT_CAPABILITIES[agent].rateLimits) return
+    const scope = JSON.stringify([targetId, agent])
+    const last = this.lastQuotaActivity.get(scope)
+    const active = [...this.turns].some(([key, turns]) => key.startsWith(`${scope.slice(0, -1)},`) && turns.at(-1)?.status === 'inProgress')
+    this.emit({ name: 'server.evt', payload: {
+      targetId, name: QUOTA_ACTIVITY_EVENT, payload: { agent, active, idleForMs: last === undefined ? null : Date.now() - last, attached },
+    } })
   }
 
   private emit(event: GatewayEvent): void {

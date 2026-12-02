@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { AgentHostError } from '../codexHost'
+import { AgentHostError } from '../agentHost'
 import {
   piCandidates,
   readPiVersion,

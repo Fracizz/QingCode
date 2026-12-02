@@ -1,4 +1,6 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { get } from 'node:http'
+import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -36,13 +38,26 @@ async function tempDir(): Promise<string> {
   return dir
 }
 
-function createService(userData: string): MobileService {
+async function reservePort() {
+  const server = createServer()
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', resolve)
+  })
+  const address = server.address()
+  if (!address || typeof address === 'string') throw new Error('未能保留测试端口')
+  return { port: address.port, close: () => new Promise<void>((resolve) => server.close(() => resolve())) }
+}
+
+function createService(userData: string, webRoot?: string): MobileService {
   activeService = new MobileService({
     userData,
     router,
     cipher,
+    bindHost: '127.0.0.1',
     desktopName: 'TestDesktop',
     version: '0.0.1',
+    webRoot,
   })
   return activeService
 }
@@ -114,5 +129,58 @@ describe('MobileService', () => {
     expect(remaining).toHaveLength(1)
     expect(remaining[0]?.name).toBe('手机 B')
     expect(() => service.revokeDevice({ id: '' })).toThrow()
+  })
+
+  it('旧网页配置迁移至 App 端口，并公布已保存的 FRP 网页地址', async () => {
+    const userData = await tempDir()
+    const service = createService(userData)
+    const web = await reservePort()
+    try {
+      const android = await reservePort()
+      await android.close()
+      await service.saveSettings({ password: 'Pair.Code!' })
+      const settingsFile = join(mobileDirectory(userData), 'settings.json')
+      await writeFile(settingsFile, JSON.stringify({ enabled: true, port: android.port, webHttpPort: web.port,
+        publicAddresses: ['frp.example.com:7001'] }))
+      await service.start()
+      const initial = await service.getSettings()
+      expect(initial).toMatchObject({ running: true, port: android.port, webHttpEnabled: true })
+      expect(initial.webHttpAddresses).toContain('http://frp.example.com:7001/web/')
+      expect((await fetch(`http://127.0.0.1:${android.port}/web/session`)).status).toBe(401)
+      const disabled = await service.saveSettings({ webHttpEnabled: false })
+      expect(disabled.running).toBe(true)
+      expect(disabled.webHttpEnabled).toBe(false)
+      expect(disabled).not.toHaveProperty('webHttpAddresses')
+      expect(await readFile(settingsFile, 'utf8')).not.toContain('webHttpPort')
+    } finally {
+      await web.close()
+    }
+  })
+
+  it('保存完整外部链接后在同一端口提供网页', async () => {
+    const userData = await tempDir()
+    const webRoot = await tempDir()
+    await writeFile(join(webRoot, 'index.html'), '<h1>QingCode</h1>')
+    const service = createService(userData, webRoot)
+    const listener = await reservePort()
+    await listener.close()
+    await service.saveSettings({ enabled: true, port: listener.port, password: 'Pair.Code!', webHttpEnabled: true })
+
+    const host = '192.0.2.1:38500'
+    const request = (path: string) => new Promise<{ status?: number; location?: string; body: string }>((resolve, reject) => {
+      get({ hostname: '127.0.0.1', port: listener.port, path, headers: { Host: host } }, (response) => {
+        response.setEncoding('utf8')
+        let body = ''
+        response.on('data', (chunk: string) => { body += chunk })
+        response.on('end', () => resolve({ status: response.statusCode, location: response.headers.location, body }))
+        response.on('error', reject)
+      }).on('error', reject)
+    })
+    expect((await request('/web')).status).toBe(404)
+    const saved = await service.saveSettings({ webOrigin: `http://${host}/web` })
+    expect(saved).toMatchObject({ running: true, port: listener.port, webOrigin: `http://${host}` })
+    expect(await request('/web')).toMatchObject({ status: 308, location: '/web/' })
+    expect(await request('/web/')).toMatchObject({ status: 200, body: '<h1>QingCode</h1>' })
+    expect((await request('/web/session')).status).toBe(401)
   })
 })

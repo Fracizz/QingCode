@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useState, type KeyboardEvent } from 'react'
-import { ArrowUp, ChevronLeft, ChevronRight, Folder } from 'lucide-react'
+import { ArrowUp, ChevronLeft, ChevronRight, Folder, FolderPlus, Pencil } from 'lucide-react'
+import { t, translateMessage } from '@qn/codex-client'
+import { describeWorkspaceError, detectPathStyle, joinPath, validateEntryName } from '../features/explorer/treeModel'
+import { serverCall } from '../features/workspace/serverCall'
 import { call } from '../lib/backend'
 import {
   canGoBack,
@@ -9,7 +12,6 @@ import {
   goForward,
   goUp,
   initHistory,
-  joinPath,
   navigateTo,
   normalizePath,
   parseFsList,
@@ -19,26 +21,38 @@ import {
 import { friendlyError } from '../lib/errors'
 import { EmptyState, ErrorNote, IconButton, Modal, Spinner } from './ui'
 
+type DirectoryDraft = { name: string; original?: string }
+
+// 文件写入接口要求已加载的路径含盘符、UNC 根或 POSIX 根。
+const absolutePath = /^(?:[A-Za-z]:[\\/]|\/|\\\\)/
+
 export function DirectoryPicker({
   targetId,
   onClose,
+  onCloseAutoFocus,
   onConfirm,
 }: {
   targetId: string
   onClose: () => void
+  onCloseAutoFocus?: (event: Event) => void
   onConfirm: (path: string) => void
 }) {
   const [history, setHistory] = useState<PathHistory>({ entries: [], index: -1 })
   const [input, setInput] = useState('')
   const [entries, setEntries] = useState<FsEntry[]>([])
+  const [listedPath, setListedPath] = useState('')
   const [selected, setSelected] = useState<string | null>(null)
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [draft, setDraft] = useState<DirectoryDraft | null>(null)
+  const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const loadDir = useCallback(
-    async (path: string) => {
+    async (path: string, selectName?: string) => {
       setLoading(true)
+      setListedPath('')
       setError(null)
+      setSelected(null)
       try {
         const result = await call('server.req', {
           targetId,
@@ -47,13 +61,16 @@ export function DirectoryPicker({
         })
         const parsed = parseFsList(result)
         const actual = parsed.path || path
-        setEntries(parsed.entries.filter((entry) => entry.kind !== 'file'))
+        setEntries(parsed.entries)
+        setListedPath(actual)
         setHistory((value) => navigateTo(value, actual))
         setInput(actual)
-        setSelected(null)
+        if (selectName && parsed.entries.some((entry) => entry.name === selectName)) {
+          setSelected(selectName)
+        }
       } catch (err) {
         setEntries([])
-        setError(`${friendlyError(err, '读取目录失败')}；可直接输入完整路径`)
+        setError(t('{error}；可直接输入完整路径', { error: translateMessage(friendlyError(err, t('读取目录失败'))) }))
       } finally {
         setLoading(false)
       }
@@ -74,10 +91,14 @@ export function DirectoryPicker({
         setHistory(initHistory(path))
         setInput(path)
         if (path) await loadDir(path)
-        else setError('未取得主目录，请直接输入完整路径')
+        else {
+          setLoading(false)
+          setError(t('未取得主目录，请直接输入完整路径'))
+        }
       } catch (err) {
         if (!cancelled) {
-          setError(`${friendlyError(err, '获取主目录失败')}；可直接输入完整路径`)
+          setLoading(false)
+          setError(t('{error}；可直接输入完整路径', { error: translateMessage(friendlyError(err, t('获取主目录失败'))) }))
         }
       }
     })()
@@ -89,7 +110,7 @@ export function DirectoryPicker({
   const goTo = (raw: string) => {
     const path = normalizePath(raw)
     if (!path) {
-      setError('请输入目录路径')
+      setError(t('请输入目录路径'))
       return
     }
     setHistory((value) => navigateTo(value, path))
@@ -104,7 +125,53 @@ export function DirectoryPicker({
     if (path) void loadDir(path)
   }
 
-  const enter = (name: string) => goTo(joinPath(currentPath(history) || input, name))
+  const enter = (name: string) => goTo(joinPath(listedPath, name))
+
+  const startEdit = (original?: string) => {
+    setError(null)
+    setDraft({ name: original ?? '', original })
+  }
+
+  const saveDirectory = async () => {
+    if (!draft || saving || !absolutePath.test(listedPath)) return
+    const name = draft.name.trim()
+    const { original } = draft
+    if (original === draft.name || original === name) {
+      setDraft(null)
+      setError(null)
+      return
+    }
+
+    // 名称只允许一个路径段；操作使用已加载的目录，避免误用地址栏尚未提交的路径。
+    const problem = validateEntryName(name, detectPathStyle(listedPath))
+    if (problem) {
+      setError(problem)
+      return
+    }
+    if (entries.some((entry) => entry.name === name)) {
+      setError(t('同名文件或目录已存在'))
+      return
+    }
+
+    const to = joinPath(listedPath, name)
+    setSaving(true)
+    setError(null)
+    try {
+      if (original !== undefined) {
+        await serverCall(targetId, 'fs.rename', { from: joinPath(listedPath, original), to })
+        setDraft(null)
+        await loadDir(listedPath, name)
+      } else {
+        await serverCall(targetId, 'fs.mkdir', { path: to, recursive: false })
+        setDraft(null)
+        await loadDir(to)
+      }
+    } catch (err) {
+      setError(describeWorkspaceError(err, original === undefined ? t('新建目录失败') : t('重命名失败')))
+    } finally {
+      setSaving(false)
+    }
+  }
 
   const onPathKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
@@ -114,28 +181,32 @@ export function DirectoryPicker({
   }
 
   const directories = entries.filter((entry) => entry.kind === 'dir' || entry.kind === 'symlink')
+  const navigationDisabled = loading || saving || draft !== null
+  const canEdit = !navigationDisabled && absolutePath.test(listedPath)
+  const renaming = draft?.original !== undefined
 
   return (
     <Modal
-      title="选择项目目录"
+      title={t('选择项目目录')}
       width="max-w-2xl"
-      onClose={onClose}
+      onClose={saving ? undefined : onClose}
+      onCloseAutoFocus={onCloseAutoFocus}
       footer={
         <div className="flex items-center justify-between gap-3">
-          <span className="min-w-0 truncate font-mono text-[12px] text-qn-muted">
-            {currentPath(history) || input || '（未选择）'}
+          <span className="min-w-0 truncate font-mono text-ui-sm text-qn-muted">
+            {currentPath(history) || input || t('（未选择）')}
           </span>
           <div className="flex shrink-0 gap-2">
-            <button className="qn-button-subtle" type="button" onClick={onClose}>
-              取消
+            <button className="qn-button-subtle" type="button" disabled={saving} onClick={onClose}>
+              {t('取消')}
             </button>
             <button
               className="qn-button"
               type="button"
-              disabled={!input.trim() && !currentPath(history)}
+              disabled={draft !== null || saving || (!input.trim() && !currentPath(history))}
               onClick={() => onConfirm(input.trim() || currentPath(history))}
             >
-              选择当前目录
+              {t('选择当前目录')}
             </button>
           </div>
         </div>
@@ -146,48 +217,130 @@ export function DirectoryPicker({
           <input
             className="qn-input min-w-0 flex-1 font-mono"
             value={input}
-            placeholder="目录绝对路径，例如 /home/user/repo"
+            disabled={navigationDisabled}
+            placeholder={t('目录绝对路径，例如 /home/user/repo')}
             onChange={(event) => setInput(event.target.value)}
             onKeyDown={onPathKeyDown}
           />
-          <button className="qn-button-subtle shrink-0" type="button" onClick={() => goTo(input)}>
-            转到
+          <button
+            className="qn-button-subtle shrink-0"
+            type="button"
+            disabled={navigationDisabled}
+            onClick={() => goTo(input)}
+          >
+            {t('转到')}
           </button>
         </div>
-        <div className="flex items-center gap-1">
-          <IconButton label="后退" disabled={!canGoBack(history)} onClick={() => move(goBack(history))}>
+        <div className="flex flex-wrap items-center gap-1">
+          <IconButton
+            label={t('后退')}
+            disabled={navigationDisabled || !canGoBack(history)}
+            onClick={() => move(goBack(history))}
+          >
             <ChevronLeft size={15} />
           </IconButton>
-          <IconButton label="前进" disabled={!canGoForward(history)} onClick={() => move(goForward(history))}>
+          <IconButton
+            label={t('前进')}
+            disabled={navigationDisabled || !canGoForward(history)}
+            onClick={() => move(goForward(history))}
+          >
             <ChevronRight size={15} />
           </IconButton>
-          <IconButton label="上级目录" disabled={!currentPath(history)} onClick={() => move(goUp(history))}>
+          <IconButton
+            label={t('上级目录')}
+            disabled={navigationDisabled || !currentPath(history)}
+            onClick={() => move(goUp(history))}
+          >
             <ArrowUp size={15} />
           </IconButton>
-          {loading && <Spinner label="读取目录…" />}
+          {loading && <Spinner label={t('读取目录…')} />}
+          <div className="ml-auto flex flex-wrap gap-2">
+            <button
+              className="qn-button-subtle inline-flex items-center gap-1.5"
+              type="button"
+              disabled={!canEdit}
+              onClick={() => startEdit()}
+            >
+              <FolderPlus size={15} aria-hidden />
+              {t('新建目录')}
+            </button>
+            <button
+              className="qn-button-subtle inline-flex items-center gap-1.5"
+              type="button"
+              disabled={!canEdit || selected === null}
+              onClick={() => {
+                if (selected !== null) startEdit(selected)
+              }}
+            >
+              <Pencil size={15} aria-hidden />
+              {t('重命名')}
+            </button>
+          </div>
         </div>
+        {draft && (
+          <form
+            className="flex items-center gap-2"
+            onSubmit={(event) => {
+              event.preventDefault()
+              void saveDirectory()
+            }}
+          >
+            <input
+              autoFocus
+              aria-label={renaming ? t('新目录名称') : t('目录名称')}
+              className="qn-input min-w-0 flex-1"
+              value={draft.name}
+              placeholder={t('输入目录名称')}
+              disabled={saving}
+              onFocus={(event) => event.target.select()}
+              onChange={(event) => {
+                setDraft({ ...draft, name: event.target.value })
+                setError(null)
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && event.nativeEvent.isComposing) event.preventDefault()
+              }}
+            />
+            <button className="qn-button-subtle shrink-0" type="submit" disabled={saving}>
+              {saving ? t('保存中…') : renaming ? t('保存') : t('创建')}
+            </button>
+            <button
+              className="qn-button-subtle shrink-0"
+              type="button"
+              disabled={saving}
+              onClick={() => {
+                setDraft(null)
+                setError(null)
+              }}
+            >
+              {renaming ? t('取消重命名') : t('取消新建')}
+            </button>
+          </form>
+        )}
         <ErrorNote message={error} onClose={() => setError(null)} />
-        <div className="qn-scroll h-64 space-y-0.5 overflow-y-auto rounded-lg border border-qn-border bg-black/20 p-1">
+        <div className="qn-scroll h-64 space-y-0.5 overflow-y-auto rounded-lg bg-qn-inset p-1">
           {directories.length === 0 && !loading && (
-            <EmptyState>没有子目录，可返回上级或输入完整路径。</EmptyState>
+            <EmptyState>{t('没有子目录，可返回上级或输入完整路径。')}</EmptyState>
           )}
           {directories.map((entry) => (
             <button
               key={entry.name}
               type="button"
-              className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs ${
-                selected === entry.name ? 'bg-qn-accent/20' : 'hover:bg-white/5'
+              aria-pressed={selected === entry.name}
+              disabled={navigationDisabled}
+              className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-ui-sm ${
+                selected === entry.name ? 'bg-qn-accent/20' : 'hover:bg-qn-fg/5'
               }`}
               onClick={() => setSelected(entry.name)}
               onDoubleClick={() => enter(entry.name)}
             >
               <Folder size={13} className="shrink-0 text-amber-300" />
               <span className="truncate">{entry.name}</span>
-              {entry.kind === 'symlink' && <span className="text-[11px] text-qn-muted">链接</span>}
+              {entry.kind === 'symlink' && <span className="text-ui-xs text-qn-muted">{t('链接')}</span>}
             </button>
           ))}
         </div>
-        <p className="text-[12px] text-qn-muted">单击选中、双击进入目录；也可直接在上方输入路径。</p>
+        <p className="text-ui-sm text-qn-muted">{t('单击选中、双击进入目录；也可直接在上方输入路径。')}</p>
       </div>
     </Modal>
   )

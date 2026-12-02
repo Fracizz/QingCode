@@ -1,5 +1,9 @@
+import { t } from '../../protocol/src/i18n'
 import type { UserInput } from './codex-types'
+import type { ItemView, ThreadView } from './conversation'
+import { sessionStatus, sessionStatusLabels } from './threadStatus'
 
+// i18n-ignore: 发给模型的委派请求
 const REQUEST = '请将适合独立处理的部分委派给子代理，等待所需结果，再汇总完成本次请求。'
 
 export function supportsSubagentRequests(agent: string): boolean {
@@ -24,44 +28,215 @@ export type SubagentItemView = {
   title: string
   status: string
   detail: string
+  /** 实际的委派或协作调用；子代理状态事件没有此标记。 */
+  toolCall?: true
+  name?: string
+  role?: string
+  model?: string
   result?: string
   agents?: { threadId: string; label: string; status: string; result: string }[]
+  /** Agent 在委派条目里直接给出的内部调用记录（没有独立子会话时，如 Claude）。 */
+  activity?: SubagentEntry['activity']
 }
 
-const toolLabels: Readonly<Record<string, string>> = {
-  spawnAgent: '启动子代理',
-  sendInput: '向子代理发送消息',
-  sendMessage: '向子代理发送消息',
-  resumeAgent: '恢复子代理',
-  followupTask: '继续子代理任务',
-  wait: '等待子代理',
-  closeAgent: '关闭子代理',
-  interruptAgent: '中断子代理',
-  listAgents: '列出子代理',
+export type SubagentThreadMetadata = {
+  parentThreadId: string
+  name: string
+  role: string
+  model: string
+  task: string
+}
+
+export type SubagentEntry = {
+  key: string
+  threadId?: string
+  name: string
+  role: string
+  model: string
+  status: string
+  task: string
+  result: string
+  activity: { id: string; title: string; status: string; detail?: string }[]
+}
+
+// 图形数量与主题的配色数量独立，增加形状时沿用现有的颜色。
+export const SUBAGENT_AVATAR_VARIANTS = 16
+const SUBAGENT_AVATAR_COLORS = 8
+
+export type SubagentAvatar = { icon: number; color: number }
+
+/** 按子代理标识选出默认图标和配色，供列表分配及单独展示时使用。 */
+export function subagentAvatar(seed: string): SubagentAvatar {
+  let hash = 2166136261
+  for (const c of seed) hash = Math.imul(hash ^ c.codePointAt(0)!, 16777619)
+  hash >>>= 0
+  return { icon: hash % SUBAGENT_AVATAR_VARIANTS, color: (hash >>> 8) % SUBAGENT_AVATAR_COLORS }
+}
+
+export function subagentAvatars(entries: readonly Pick<SubagentEntry, 'key' | 'threadId'>[]): ReadonlyMap<string, SubagentAvatar> {
+  const avatars = new Map<string, SubagentAvatar>()
+  const usedIcons = new Set<number>()
+  let previousIcon = -1
+  for (const { key, threadId } of entries) {
+    const { icon: preferred, color } = subagentAvatar(threadId || key)
+    // 每轮用遍所有形状，并避免上一轮末尾和下一轮开头的图标相同。
+    if (usedIcons.size === SUBAGENT_AVATAR_VARIANTS) usedIcons.clear()
+    let icon = preferred
+    while (icon === previousIcon || usedIcons.has(icon)) icon = (icon + 1) % SUBAGENT_AVATAR_VARIANTS
+    usedIcons.add(icon)
+    avatars.set(key, { icon, color })
+    previousIcon = icon
+  }
+  return avatars
+}
+
+export function subagentStatusTone(status: string): 'active' | 'ok' | 'warn' | 'danger' | 'muted' {
+  switch (status) {
+    case t('运行中'): case t('已启动'): case t('等待启动'): case t('调用中'): return 'active'
+    case t('待审批'): case t('待回答'): return 'warn'
+    case t('已完成'): case t('调用已返回'): return 'ok'
+    case t('失败'): case t('调用失败'): return 'danger'
+    default: return 'muted'
+  }
+}
+
+export function subagentRecordStatus(status: string, view?: ThreadView): string {
+  const recorded = sessionStatus(view)
+  if (recorded === 'idle' || (status && status !== t('已启动') && status !== t('等待启动'))) return status
+  return sessionStatusLabels[recorded]
+}
+
+export function subagentThreadMetadata(thread: Record<string, unknown>): SubagentThreadMetadata | undefined {
+  const parentThreadId = string(thread.parentThreadId)
+  if (!parentThreadId || parentThreadId === thread.id) return undefined
+  return {
+    parentThreadId,
+    name: string(thread.agentNickname) || string(thread.name),
+    role: string(thread.agentRole),
+    model: string(thread.model),
+    task: string(thread.preview),
+  }
+}
+
+function updateAgentStatus(entry: SubagentEntry, status: string) {
+  // 启动和交互事件可能在更具体的运行状态之后出现。
+  if (!status || status === activityStatuses.interacted) return
+  if (status === activityStatuses.started && entry.status && entry.status !== agentStatuses.pendingInit) return
+  entry.status = status
+}
+
+export function collectSubagents(
+  items: readonly ItemView[],
+  parentThreadId?: string,
+  threads?: Readonly<Record<string, ThreadView>>,
+): SubagentEntry[] {
+  const entries = new Map<string, SubagentEntry>()
+  const findThread = (threadId: string) => threads && Object.hasOwn(threads, threadId) ? threads[threadId] : undefined
+  const getEntry = (key: string, threadId?: string) => {
+    const existing = entries.get(key)
+    if (existing) return existing
+    const entry: SubagentEntry = { key, threadId, name: '', role: '', model: '', status: '', task: '', result: '', activity: [] }
+    entries.set(key, entry)
+    return entry
+  }
+
+  for (const item of items) {
+    if (item.kind !== 'subagent') continue
+    const title = item.title === t('子代理') ? activityTitles[item.status] ?? item.title : item.title
+    const event = { id: item.id, title, status: item.status, detail: item.detail || undefined }
+    if (item.agents?.length) {
+      for (const agent of item.agents) {
+        if (agent.threadId === parentThreadId) continue
+        const knownParent = findThread(agent.threadId)?.subagent?.parentThreadId
+        if (parentThreadId && knownParent && parentThreadId !== knownParent) continue
+        const entry = getEntry(`thread:${agent.threadId}`, agent.threadId)
+        entry.name ||= agent.label.split('/').filter(Boolean).at(-1) || ''
+        entry.model ||= item.model || ''
+        updateAgentStatus(entry, agent.status)
+        if (item.title === toolLabels.spawnAgent) entry.task = item.detail || entry.task
+        entry.result = agent.result || entry.result
+        entry.activity.push(event)
+      }
+    } else if (item.title === t('子代理') && item.detail) {
+      const entry = getEntry(`path:${item.detail}`)
+      entry.name = item.detail.split('/').filter(Boolean).at(-1) || item.detail
+      entry.model ||= item.model || ''
+      updateAgentStatus(entry, item.status)
+      entry.activity.push(event)
+    } else if (item.role || item.result || item.title === t('委派给子代理') || item.title === toolLabels.spawnAgent || item.title === t('子代理')) {
+      const entry = getEntry(`item:${item.id}`)
+      entry.name = item.name || ''
+      entry.role = item.role || ''
+      entry.model = item.model || ''
+      entry.task = item.detail
+      entry.status = item.status
+      entry.result = item.result || ''
+      entry.activity.push(event, ...(item.activity ?? []))
+    }
+  }
+
+  if (parentThreadId && threads) {
+    for (const thread of Object.values(threads)) {
+      if (thread.subagent?.parentThreadId === parentThreadId) getEntry(`thread:${thread.id}`, thread.id)
+    }
+  }
+
+  return [...entries.values()].map((entry, index) => {
+    const live = entry.threadId ? findThread(entry.threadId) : undefined
+    const identity = live?.subagent
+    const status = sessionStatus(live)
+    return {
+      ...entry,
+      name: identity?.name || entry.name || identity?.role || entry.role || t('子代理 {index}', { index: index + 1 }),
+      role: identity?.role || entry.role,
+      model: identity?.model || entry.model,
+      task: entry.task || identity?.task || '',
+      status: status === 'idle' ? entry.status : sessionStatusLabels[status],
+    }
+  })
+}
+
+const toolLabels = {
+  spawnAgent: t('启动子代理'),
+  sendInput: t('向子代理发送消息'),
+  sendMessage: t('向子代理发送消息'),
+  resumeAgent: t('恢复子代理'),
+  followupTask: t('继续子代理任务'),
+  wait: t('等待子代理'),
+  closeAgent: t('关闭子代理'),
+  interruptAgent: t('中断子代理'),
+  listAgents: t('列出子代理'),
 }
 
 const callStatuses: Readonly<Record<string, string>> = {
-  inProgress: '调用中',
-  completed: '调用已返回',
-  failed: '调用失败',
-  interrupted: '调用已中断',
+  inProgress: t('调用中'),
+  completed: t('调用已返回'),
+  failed: t('调用失败'),
+  interrupted: t('调用已中断'),
 }
 
-const activityStatuses: Readonly<Record<string, string>> = {
-  started: '已启动',
-  interacted: '已交互',
-  interrupted: '已中断',
-  completed: '已完成',
+const activityStatuses = {
+  started: t('已启动'),
+  interacted: t('已交互'),
+  interrupted: t('已中断'),
+  completed: t('已完成'),
+}
+
+const activityTitles: Readonly<Record<string, string>> = {
+  [activityStatuses.started]: t('启动子代理'),
+  [activityStatuses.interacted]: t('与子代理交互'),
+  [activityStatuses.interrupted]: t('子代理中断'),
+  [activityStatuses.completed]: t('子代理完成'),
 }
 
 const agentStatuses: Readonly<Record<string, string>> = {
-  pendingInit: '等待启动',
-  running: '运行中',
-  interrupted: '已中断',
-  completed: '已完成',
-  errored: '失败',
-  shutdown: '已关闭',
-  notFound: '未找到',
+  pendingInit: t('等待启动'),
+  running: t('运行中'),
+  interrupted: t('已中断'),
+  completed: t('已完成'),
+  errored: t('失败'),
+  shutdown: t('已关闭'),
+  notFound: t('未找到'),
 }
 
 function label(labels: Readonly<Record<string, string>>, key: unknown): string {
@@ -90,8 +265,9 @@ export function describeSubagentItem(
         return { threadId, label: '', status: label(agentStatuses, state.status), result: string(state.message) }
       })
     return {
-      kind: 'subagent', id, title: label(toolLabels, item.tool) || '子代理协作',
+      kind: 'subagent', id, toolCall: true, title: label(toolLabels, item.tool) || t('子代理协作'),
       status: label(callStatuses, item.status), detail: string(item.prompt),
+      ...(string(item.model) ? { model: string(item.model) } : {}),
       ...(agents.length ? { agents } : {}),
     }
   }
@@ -100,7 +276,8 @@ export function describeSubagentItem(
     const path = string(item.agentPath)
     const status = label(activityStatuses, item.kind)
     return {
-      kind: 'subagent', id, title: '子代理', status, detail: threadId ? '' : path,
+      kind: 'subagent', id, title: t('子代理'), status, detail: threadId ? '' : path,
+      ...(string(item.model) ? { model: string(item.model) } : {}),
       ...(threadId ? { agents: [{ threadId, label: path, status, result: '' }] } : {}),
     }
   }
@@ -112,6 +289,20 @@ export function describeSubagentItem(
       const block = record(part)
       return block.type === 'text' || block.type === 'inputText' ? string(block.text) : ''
     }).filter(Boolean).join('\n\n') : ''
-    return { kind: 'subagent', id, title: '委派给子代理', status: label(callStatuses, item.status), detail, ...(result ? { result } : {}) }
+    const activity = (Array.isArray(item.activity) ? item.activity : []).map((value: unknown, index) => {
+      const call = record(value)
+      const summary = string(call.summary)
+      return {
+        id: string(call.id) || `${id}:${index}`, title: string(call.tool) || t('子代理'),
+        status: label(callStatuses, call.status), ...(summary ? { detail: summary } : {}),
+      }
+    })
+    return {
+      kind: 'subagent', id, toolCall: true, title: t('委派给子代理'), status: label(callStatuses, item.status), detail,
+      ...(string(args.description) ? { name: string(args.description) } : {}),
+      ...(string(args.subagent_type) ? { role: string(args.subagent_type) } : {}),
+      ...(result ? { result } : {}),
+      ...(activity.length ? { activity } : {}),
+    }
   }
 }

@@ -37,6 +37,8 @@ const base = async (method: string, params: Params = {}): Promise<unknown> => {
   switch (method) {
     case 'git.status':
       return status()
+    case 'git.branchStatus':
+      return { branch: 'main', upstream, ahead: 1, behind: 2 }
     case 'git.branches':
       return branches
     case 'git.log':
@@ -229,6 +231,40 @@ describe('历史分页与提交文件', () => {
 })
 
 describe('轮询', () => {
+  it('徽标独立轮询分支状态，面板可见时复用完整状态', async () => {
+    vi.useFakeTimers()
+    const stopBadge = startGitPolling('local', '/repo', 'badge')
+    let stopPanel: (() => void) | undefined
+    try {
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(calls().map(([, method]) => method)).toEqual(['git.branchStatus'])
+      expect(useGit.getState().repos[repoKey('local', '/repo')]).toMatchObject({
+        branchStatus: { branch: 'main', ahead: 1, behind: 2 }, status: null,
+      })
+      stopPanel = startGitPolling('local', '/repo')
+      callMock.mockClear()
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(calls().map(([, method]) => method)).toEqual(['git.status', 'git.branches'])
+      stopPanel()
+      callMock.mockClear()
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(calls().map(([, method]) => method)).toEqual(['git.branchStatus'])
+    } finally {
+      stopPanel?.()
+      stopBadge()
+      vi.useRealTimers()
+    }
+  })
+
+  it('旧目标仅回退 git.status，徽标缓存不含文件清单', async () => {
+    hook = (method) => method === 'git.branchStatus' ? Promise.reject({ code: 'method' }) : null
+    await useGit.getState().refreshBranch('legacy', '/repo')
+    expect(calls().map(([, method]) => method)).toEqual(['git.branchStatus', 'git.status'])
+    expect(useGit.getState().repos[repoKey('legacy', '/repo')]?.branchStatus).toEqual({
+      branch: 'main', ahead: 1, behind: 2,
+    })
+  })
+
   it('可见时每 5s 刷新，全部注销后停止', async () => {
     vi.useFakeTimers()
     const stop1 = startGitPolling('local', '/repo')

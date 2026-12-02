@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { BackendRouter, RouterError, toWireError, type WirePort } from './router'
 
 class FakePort implements WirePort {
@@ -6,6 +6,7 @@ class FakePort implements WirePort {
   started = false
   closed = false
   private listener: ((e: { data: unknown }) => void) | null = null
+  private closeListener?: () => void
 
   postMessage(message: unknown): void {
     this.messages.push(message)
@@ -15,12 +16,17 @@ class FakePort implements WirePort {
     this.listener = listener
   }
 
+  onClose(listener: () => void): void {
+    this.closeListener = listener
+  }
+
   start(): void {
     this.started = true
   }
 
   close(): void {
     this.closed = true
+    this.closeListener?.()
   }
 
   send(data: unknown): void {
@@ -31,6 +37,24 @@ class FakePort implements WirePort {
 const req = (id: number, method: string, params?: unknown) => ({ t: 'req', id, method, params })
 
 describe('BackendRouter', () => {
+  it('替换或关闭渲染端口时释放该窗口的资源', async () => {
+    const router = new BackendRouter()
+    const detached = vi.fn()
+    const list = vi.fn(() => [])
+    router.onPortDetach(detached)
+    router.register('targets.list', list)
+    const first = new FakePort()
+    const second = new FakePort()
+    router.attachPort(first)
+    router.attachPort(second)
+    expect(detached).toHaveBeenCalledTimes(1)
+    first.send(req(1, 'targets.list'))
+    second.close()
+    second.send(req(2, 'targets.list'))
+    expect(detached).toHaveBeenCalledTimes(2)
+    expect(list).not.toHaveBeenCalled()
+  })
+
   it('调用已注册方法并回 ok:true', async () => {
     const port = new FakePort()
     const router = new BackendRouter()
@@ -94,7 +118,7 @@ describe('BackendRouter', () => {
   it('占位注册不会覆盖先注册的真实实现', async () => {
     const port = new FakePort()
     const router = new BackendRouter()
-    router.register('projects.list', () => [{ id: 'p1', targetId: 'local', name: 'p', path: 'C:\\p', lastOpenedAt: 1 }])
+    router.register('projects.list', () => [{ id: 'p1', targetId: 'local', name: 'p', path: 'C:\\p', lastOpenedAt: 1, trusted: true }])
     router.registerNotImplemented(['projects.list'])
     router.attachPort(port)
 
@@ -119,6 +143,50 @@ describe('BackendRouter', () => {
     newPort.send(req(4, 'targets.list'))
     await new Promise((resolve) => setImmediate(resolve))
     expect(newPort.messages).toEqual([{ t: 'res', id: 4, ok: true, result: [] }])
+  })
+
+  it('只投递匹配目标与 Agent 的回复，逾时或断开后的回复不会进入共享事件总线', async () => {
+    vi.useFakeTimers()
+    try {
+      const router = new BackendRouter()
+      const port = new FakePort()
+      router.attachPort(port)
+      const observer = vi.fn()
+      router.onEmit(observer)
+      const received = vi.fn()
+      let wireMessage: unknown
+      router.register('codex.send', ({ msg }) => { wireMessage = msg })
+      const request = async (signal?: AbortSignal) => {
+        await router.invoke('codex.send', { targetId: 'local', agent: 'claude', msg: { id: 7, method: 'thread/read' } }, {
+          ...(signal ? { signal } : {}), receive: received,
+        })
+        return (wireMessage as { id: string }).id
+      }
+      const emit = (id: string) => router.emit('codex.recv', { targetId: 'local', agent: 'claude', seq: null, msg: { id, result: {} } })
+
+      const liveId = await request()
+      router.emit('codex.recv', { targetId: 'local', agent: 'codex', seq: null, msg: { id: liveId, result: {} } })
+      router.emit('codex.recv', { targetId: 'other', agent: 'claude', seq: null, msg: { id: liveId, result: {} } })
+      expect(received).not.toHaveBeenCalled()
+      emit(liveId)
+      emit(liveId)
+      expect(received).toHaveBeenCalledExactlyOnceWith({ targetId: 'local', agent: 'claude', seq: null, msg: { id: 7, result: {} } })
+
+      const device = new AbortController()
+      const canceledId = await request(device.signal)
+      device.abort()
+      emit(canceledId)
+      const expiredId = await request()
+      await vi.advanceTimersByTimeAsync(30_000)
+      emit(expiredId)
+
+      expect(received).toHaveBeenCalledTimes(1)
+      expect(observer).not.toHaveBeenCalled()
+      expect(port.messages).toEqual([])
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

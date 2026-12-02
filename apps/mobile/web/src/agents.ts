@@ -1,5 +1,6 @@
 // 多 Agent 纯逻辑：会话键、事件路由、启用状态、会话列表合并。思路移植自桌面 lib/agents.ts，不跨包 import。
-import type { ThreadSummary } from './state'
+import { readGlobalAccessModes, sanitizeAgentPresets, sanitizeHiddenModels, type AgentPresets, type GlobalAccessModes, type HiddenModels, t } from '@qn/codex-client'
+import { byCreatedAt, type ThreadSummary } from './state'
 import type { AgentKind } from './types'
 
 type JsonRecord = Record<string, unknown>
@@ -25,7 +26,7 @@ export function agentLabel(agent: AgentKind): string {
 }
 
 export function agentPlaceholder(agent: AgentKind): string {
-  return `和 ${agentLabel(agent)} 一起工作`
+  return t('和 {agent} 一起工作', { agent: agentLabel(agent) })
 }
 
 /** 旧 server / 旧桌面的 codex.recv 不带 agent，按 Codex 处理。 */
@@ -46,10 +47,21 @@ export function exitedAgent(payload: unknown): AgentKind | null {
   return isAgentKind(inner?.agent) ? inner.agent : null
 }
 
-/** 网关 mobile.agents 的裁剪结果；只含启用状态，不含路径。 */
+/** 网关 mobile.agents 的裁剪结果，包含启用状态与默认选项。 */
 export type MobileAgentSettings = {
   defaultAgent: AgentKind
-  agents: Record<string, Partial<Record<AgentKind, { enabled: boolean }>>>
+  defaultAgents?: Partial<Record<string, AgentKind>>
+  agentPresets?: AgentPresets
+  agentAuthRuntimeIds?: true
+  fastHistoryOpen?: true
+  /** 电脑网关支持锁屏后代发排队消息（mobile.queue.put / take）。 */
+  backgroundQueue?: true
+  /** 新网关分配、收回后轮换的代发会话标识。 */
+  queueSession?: string
+  globalAccessModes?: GlobalAccessModes
+  /** 电脑端设置的隐藏模型名单（只读）。 */
+  hiddenModels?: HiddenModels
+  agents: Record<string, Partial<Record<AgentKind, { enabled: boolean; runtimeId?: string }>>>
 }
 
 export function parseMobileAgents(value: unknown): MobileAgentSettings | null {
@@ -58,15 +70,34 @@ export function parseMobileAgents(value: unknown): MobileAgentSettings | null {
   const raw = isRecord(value.agents) ? value.agents : {}
   for (const [targetId, entry] of Object.entries(raw)) {
     if (!isRecord(entry)) continue
-    const prefs: Partial<Record<AgentKind, { enabled: boolean }>> = {}
+    const prefs: Partial<Record<AgentKind, { enabled: boolean; runtimeId?: string }>> = {}
     for (const agent of AGENTS) {
       const item = entry[agent]
-      if (isRecord(item) && typeof item.enabled === 'boolean') prefs[agent] = { enabled: item.enabled }
+      if (isRecord(item) && typeof item.enabled === 'boolean') {
+        prefs[agent] = { enabled: item.enabled, ...(typeof item.runtimeId === 'string' ? { runtimeId: item.runtimeId } : {}) }
+      }
     }
     agents[targetId] = prefs
   }
+  const defaultAgents: NonNullable<MobileAgentSettings['defaultAgents']> = Object.create(null)
+  if (isRecord(value.defaultAgents)) {
+    for (const [targetId, agent] of Object.entries(value.defaultAgents)) {
+      if (isAgentKind(agent)) defaultAgents[targetId] = agent
+    }
+  }
+  const hiddenModels = sanitizeHiddenModels(value.hiddenModels)
+  const agentPresets = sanitizeAgentPresets(value.agentPresets)
+  const globalAccessModes = readGlobalAccessModes(value.globalAccessModes, value.globalAccessMode)
   return {
     defaultAgent: isAgentKind(value.defaultAgent) ? value.defaultAgent : DEFAULT_AGENT,
+    ...(isRecord(value.defaultAgents) ? { defaultAgents } : {}),
+    ...(agentPresets ? { agentPresets } : {}),
+    ...(value.agentAuthRuntimeIds === true ? { agentAuthRuntimeIds: true } : {}),
+    ...(value.fastHistoryOpen === true ? { fastHistoryOpen: true } : {}),
+    ...(value.backgroundQueue === true ? { backgroundQueue: true } : {}),
+    ...(typeof value.queueSession === 'string' ? { queueSession: value.queueSession } : {}),
+    ...(globalAccessModes ? { globalAccessModes } : {}),
+    ...(hiddenModels ? { hiddenModels } : {}),
     agents,
   }
 }
@@ -81,7 +112,7 @@ export function enabledAgents(settings: MobileAgentSettings | null, targetId: st
   return AGENTS.filter((agent) => prefs[agent]?.enabled !== false)
 }
 
-/** 新建会话默认 Agent：桌面设置的 defaultAgent，不可用时退回第一个可用的。 */
+/** 优先使用该目标的默认 Agent，不可用时退回第一个可用的。 */
 export function pickDefaultAgent(
   preferred: AgentKind | null | undefined,
   candidates: readonly AgentKind[],
@@ -92,12 +123,12 @@ export function pickDefaultAgent(
   return usable[0] ?? candidates[0] ?? DEFAULT_AGENT
 }
 
-/** 各 Agent 会话按更新时间降序合并；同时间按 Agent 名排序保证稳定。 */
+/** 各 Agent 会话按创建时间降序合并；同时间按 Agent 名排序保证稳定。 */
 export function mergeThreadSummaries(lists: readonly ThreadSummary[][]): ThreadSummary[] {
   return lists
     .flat()
     .slice()
-    .sort((a, b) => b.updatedAt - a.updatedAt || a.agent.localeCompare(b.agent))
+    .sort((a, b) => byCreatedAt(a, b) || a.agent.localeCompare(b.agent))
 }
 
 /** 不同 Agent 的会话 id 各自独立，列表 key 必须带 agent。 */

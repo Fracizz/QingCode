@@ -87,7 +87,7 @@ describe('rankCommands', () => {
     cmd('explorer', '切换资源管理器', { category: '视图', keywords: ['explorer'] }),
     cmd('hidden', '隐藏命令', { when: () => false }),
     cmd('bare', '无分类命令'),
-    cmd('new', '新建会话', { category: '会话' }),
+    cmd('new', '新建对话', { category: '对话' }),
   ]
 
   it('空查询：最近使用在前，其余按分类、标题，无分类在最后', () => {

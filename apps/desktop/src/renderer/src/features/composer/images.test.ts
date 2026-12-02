@@ -6,6 +6,7 @@ import {
   imageSendBlock,
   imageSupportFor,
   MAX_IMAGES,
+  turnInputSizeProblem,
   modalityTable,
   parseImageDataUrl,
   screenFiles,
@@ -35,7 +36,7 @@ describe('screenFiles', () => {
     expect(result.rejected[0]?.reason).toMatch(/超过 10 MiB/)
   })
 
-  it('最多 8 张：已有图片计入，超出部分被拒', () => {
+  it('最多 50 张：已有图片计入，超出部分被拒', () => {
     const files = [file('1.png', 'image/png'), file('2.png', 'image/png'), file('c.txt', 'text/plain')]
     const result = screenFiles(files, { existingImages: MAX_IMAGES - 1, imagesAllowed: true })
     expect(result.accepted.map((f) => f.name)).toEqual(['1.png', 'c.txt'])
@@ -90,8 +91,22 @@ describe('imageSendBlock', () => {
   })
   it('张数与单张问题', () => {
     expect(imageSendBlock(Array(MAX_IMAGES).fill(ok), true)).toBeNull()
-    expect(imageSendBlock(Array(MAX_IMAGES + 1).fill(ok), true)).toMatch(/最多 8 张/)
+    expect(imageSendBlock(Array(MAX_IMAGES + 1).fill(ok), true)).toMatch(/最多 50 张/)
     expect(imageSendBlock([ok, 'data:image/tiff;base64,QUJD'], true)).toMatch(/请移除后再发送/)
+  })
+
+  it('按编码后合计体积拦截多张大图，单张仍可发送', () => {
+    const image = `data:image/png;base64,${'QUJD'.repeat(2_400_000)}`
+    expect(imageSendBlock([image], true)).toBeNull()
+    expect(imageSendBlock([image, image], true)).toContain('超过传输上限')
+  })
+
+  it('正文与附件按同一帧计算，包含多字节字符', () => {
+    const image = { type: 'image' as const, url: `data:image/png;base64,${'QUJD'.repeat(3_000_000)}` }
+    const text = { type: 'text' as const, text: '字'.repeat(1_600_000), text_elements: [] }
+    expect(turnInputSizeProblem([image])).toBeNull()
+    expect(turnInputSizeProblem([text])).toBeNull()
+    expect(turnInputSizeProblem([image, text])).toContain('超过传输上限')
   })
 })
 

@@ -3,9 +3,8 @@ import {
   msToSeconds,
   sessionInfoToMeta,
   sessionMessagesToThread,
-  threadListResponse,
-} from './history'
-import type { Json, SessionMeta } from './v2'
+  threadListResponse, lastContextUsage, lastReplyModel } from './history'
+import type { Json, SessionMeta } from '../agentV2'
 
 const meta: SessionMeta = { id: 'sess-1', cwd: '/work', createdAt: 100, updatedAt: 200 }
 
@@ -53,7 +52,7 @@ describe('SDKSessionInfo → Thread 元数据', () => {
   it('thread/list 响应按 lastModified 降序，且不含无 id 的条目', () => {
     const response = threadListResponse(
       [
-        { sessionId: 'a', summary: 'A', lastModified: 1_000 },
+        { sessionId: 'a', summary: 'A', lastModified: 2_000, createdAt: 1_000 },
         { sessionId: 'b', summary: 'B', lastModified: 3_000 },
         { summary: '无 id', lastModified: 4_000 },
       ].map((info) => sessionInfoToMeta(info, '/fallback')),
@@ -61,6 +60,7 @@ describe('SDKSessionInfo → Thread 元数据', () => {
     expect(response.nextCursor).toBeNull()
     const data = response.data as Json[]
     expect(data.map((thread) => thread.id)).toEqual(['b', 'a'])
+    expect(data).toMatchObject([{ createdAt: 0, updatedAt: 3 }, { createdAt: 1, updatedAt: 2 }])
     expect(data[0]?.cwd).toBe('/fallback')
     expect(data[0]?.status).toEqual({ type: 'idle' })
     expect(data[0]?.turns).toEqual([])
@@ -140,6 +140,85 @@ describe('getSessionMessages → v2 Thread/turns/items', () => {
     expect(result.turns[1]).toMatchObject({ status: 'completed', error: null })
   })
 
+  it('中断占位记录不当作用户输入，所在轮次标为 interrupted', () => {
+    const result = sessionMessagesToThread(meta, [
+      sessionMessage('user', [{ type: 'text', text: '跑测试' }], 'u1'),
+      sessionMessage('assistant', [{ type: 'text', text: '开始' }], 'a1'),
+      sessionMessage('user', [{ type: 'text', text: '[Request interrupted by user]' }], 'i1'),
+      sessionMessage('user', [{ type: 'text', text: '继续' }], 'u2'),
+      sessionMessage('user', [{ type: 'text', text: '[Request interrupted by user for tool use]' }], 'i2'),
+      sessionMessage('user', [{ type: 'text', text: '[Request interrupted by user] 是什么' }], 'u3'),
+    ])
+    expect(result.turns.map((turn) => turn.status)).toEqual(['interrupted', 'interrupted', 'completed'])
+    expect(result.items.map((item) => item.id)).not.toContain('i1-uuid')
+    expect(result.items.map((item) => item.id)).not.toContain('i2-uuid')
+    expect(result.items.filter((item) => item.type === 'userMessage')).toHaveLength(3)
+    expect(result.forkPoints[0]!.lastMessageId).toBe('i1-uuid')
+  })
+
+  it('系统写入的记录不显示成用户气泡，也不单独开启轮次', () => {
+    const injected = (uuid: string, content: string, extra: Json) => ({ ...sessionMessage('user', content, uuid), ...extra })
+    const task = { origin: { kind: 'task-notification' } }
+    const result = sessionMessagesToThread(meta, [
+      sessionMessage('user', [{ type: 'text', text: '开始' }], 'u1'),
+      injected('p1', 'Another Claude session sent a message:\n<agent-message from="a1">原文</agent-message>',
+        { origin: { kind: 'peer', name: 'web-fetch', body: '说明 + 报告', handbackReportText: '报告' } }),
+      injected('p2', '<cross-session-message from="x">你好</cross-session-message>', { origin: { kind: 'peer' } }),
+      injected('c1', 'This session is being continued…', { isCompactSummary: true }),
+      injected('t1', '<task-notification>\n<task-id>a</task-id>\n<status>completed</status>\n<summary>子代理</summary>\n'
+        + '<result>引用 <usage> 标签</result>\n<usage><tool_uses>1</tool_uses></usage>\n</task-notification>', task),
+      injected('t2', '<task-notification>\n<task-id>m</task-id>\n<summary>监视</summary>\n<event>ready</event>\n</task-notification>', task),
+      injected('t3', '<task-notification>\n<task-id>k</task-id>\n<status>killed</status>\n<summary>终止</summary>\n</task-notification>', task),
+      injected('f1', '<task-notification>\n<fork-source>分叉说明</fork-source>\n</task-notification>', task),
+    ])
+    expect(result.turns).toHaveLength(1)
+    expect(result.items).toMatchObject([
+      { type: 'userMessage' },
+      { type: 'backgroundTaskNotification', status: 'message', summary: 'web-fetch', result: '报告' },
+      { type: 'backgroundTaskNotification', status: 'message', summary: '', result: '你好' },
+      { type: 'contextCompaction', status: 'completed' },
+      { type: 'backgroundTaskNotification', status: 'completed', summary: '子代理', result: '引用 <usage> 标签' },
+      { type: 'backgroundTaskNotification', status: 'event', summary: '监视', result: 'ready' },
+      { type: 'backgroundTaskNotification', status: 'stopped', summary: '终止' },
+    ])
+    expect(result.items).toHaveLength(7)
+  })
+
+  it('中断后写入的消息另起一轮，中断状态不后移', () => {
+    const result = sessionMessagesToThread(meta, [
+      sessionMessage('user', [{ type: 'text', text: '开始' }], 'u1'),
+      sessionMessage('user', [{ type: 'text', text: '[Request interrupted by user]' }], 'i1'),
+      { ...sessionMessage('user', '消息', 'p1'), origin: { kind: 'peer', body: '消息' } },
+      sessionMessage('assistant', [{ type: 'text', text: '收到' }], 'a1'),
+    ])
+    expect(result.turns.map((turn) => turn.status)).toEqual(['interrupted', 'completed'])
+  })
+
+  it('粘贴内容去掉包装标签，! 命令还原成命令与代码块输出', () => {
+    const result = sessionMessagesToThread(meta, [
+      sessionMessage('user', '看看\n<pasted_content id="4a">\n第一行\n第二行\n</pasted_content id="4a">', 'u1'),
+      sessionMessage('user', '<bash-input>echo hi</bash-input>', 'b1'),
+      sessionMessage('user', '<bash-stdout>hi</bash-stdout><bash-stderr></bash-stderr>', 'b2'),
+      sessionMessage('user', '<bash-input> 是什么标签？', 'u2'),
+    ])
+    const texts = result.items.map((item) => item.type === 'agentMessage' ? item.text : ((item.content as Json[])[0] as Json).text)
+    expect(texts).toEqual(['看看\n第一行\n第二行', '!echo hi', '```\nhi\n```', '<bash-input> 是什么标签？'])
+  })
+
+  it('终端本地斜杠命令：命令显示为用户输入，输出作为同一轮回复，说明记录略过', () => {
+    const result = sessionMessagesToThread(meta, [
+      sessionMessage('user', '<local-command-caveat>Caveat: ignore</local-command-caveat>', 'c0'),
+      sessionMessage('user', '<command-name>/model</command-name>\n<command-message>model</command-message>\n<command-args>sonnet</command-args>', 'c1'),
+      sessionMessage('user', '<local-command-stdout>Set model to sonnet</local-command-stdout>', 'c2'),
+      sessionMessage('user', [{ type: 'text', text: '继续' }], 'u1'),
+    ])
+    expect(result.turns).toHaveLength(2)
+    const items = (result.turns[0] as Json).items as Json[]
+    expect(items.map((item) => item.type)).toEqual(['userMessage', 'agentMessage'])
+    expect(((items[0]!.content as Json[])[0] as Json).text).toBe('/model sonnet')
+    expect(items[1]!.text).toBe('Set model to sonnet')
+  })
+
   it('没有用户文本时所有消息归为一个 turn；空历史返回空 turns', () => {
     const result = sessionMessagesToThread(meta, [
       sessionMessage('assistant', [{ type: 'text', text: '孤立回复' }], 'm1'),
@@ -192,5 +271,40 @@ describe('getSessionMessages → v2 Thread/turns/items', () => {
 
   it('非法条目被跳过', () => {
     expect(sessionMessagesToThread(meta, [null, 1, 'x', {}]).items).toEqual([])
+  })
+})
+
+describe('lastReplyModel', () => {
+  it('取主会话最近一条真实回复的模型，跳过子 agent 与 synthetic 占位', () => {
+    expect(lastReplyModel([
+      { message: { role: 'assistant', model: 'claude-sonnet-5-5' } },
+      { message: { role: 'user', content: 'x' } },
+      { message: { role: 'assistant', model: 'claude-haiku-5' }, parent_tool_use_id: 'tool-1' },
+      { message: { role: 'assistant', model: 'claude-haiku-5' }, isSidechain: true },
+      { message: { role: 'assistant', model: '<synthetic>' } },
+    ])).toBe('claude-sonnet-5-5')
+    expect(lastReplyModel([{ message: { role: 'user', content: 'x' } }])).toBeNull()
+  })
+})
+
+describe('lastContextUsage', () => {
+  const usage = { input_tokens: 10, cache_read_input_tokens: 100, cache_creation_input_tokens: 5, output_tokens: 20 }
+
+  it('取主会话最近一次回复的 usage 作为当前上下文占用', () => {
+    expect(lastContextUsage([
+      { message: { role: 'assistant', model: 'claude-sonnet-5-5', usage: { input_tokens: 1, output_tokens: 1 } } },
+      { message: { role: 'assistant', model: 'claude-sonnet-5-5', usage } },
+      { message: { role: 'assistant', model: 'claude-haiku-5', usage: { input_tokens: 9 } }, parent_tool_use_id: 'tool-1' },
+      { message: { role: 'assistant', model: '<synthetic>', usage: { input_tokens: 0 } } },
+      { message: { role: 'user', content: 'x' } },
+    ])).toMatchObject({ totalTokens: 135, inputTokens: 115, outputTokens: 20 })
+  })
+
+  it('最近一次回复之后发生过压缩时不给读数', () => {
+    expect(lastContextUsage([
+      { message: { role: 'assistant', model: 'claude-sonnet-5-5', usage } },
+      { isCompactSummary: true, message: { role: 'user', content: 'summary' } },
+    ])).toBeNull()
+    expect(lastContextUsage([{ message: { role: 'user', content: 'x' } }])).toBeNull()
   })
 })

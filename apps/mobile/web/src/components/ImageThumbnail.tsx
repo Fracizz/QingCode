@@ -1,40 +1,65 @@
-import { useState } from 'react'
-import { BottomClose, Dialog, Loading } from './ui'
+import { t } from '@qn/codex-client'
+import { createImagePreviewGroup, stepImagePreview, type ImagePreviewSelection } from '@qn/codex-client/browser/image-preview'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { createContext, useContext, useState, type ReactNode } from 'react'
+import { Button, Dialog } from './ui'
+import { ZoomableImage } from './ZoomableImage'
 
-type ImageThumbnailProps = {
+type PreviewImage = {
   src: string
   alt: string
-  className: string
-  loading?: 'lazy'
   externalHref?: string
 }
 
-export function ImageThumbnail({ src, alt, className, loading, externalHref }: ImageThumbnailProps) {
-  const [open, setOpen] = useState(false)
-  const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>('loading')
+const PreviewGroup = createContext<ReturnType<typeof createImagePreviewGroup<PreviewImage>> | null>(null)
 
+export function ImagePreviewGroup({ children }: { children: ReactNode }) {
+  const [preview, setPreview] = useState<ImagePreviewSelection<PreviewImage> | null>(null)
+  const [group] = useState(() => createImagePreviewGroup(setPreview))
+  const close = () => setPreview(null)
+  const step = (direction: -1 | 1) => setPreview((current) => stepImagePreview(current, direction))
+  const image = preview?.images[preview.index]
+  const navigation = preview && preview.images.length > 1
   return (
-    <>
-      <button type="button" className="qn-image-thumbnail" aria-label={`查看图片：${alt}`} aria-haspopup="dialog"
-        onClick={() => { setStatus('loading'); setOpen(true) }}>
-        <img src={src} alt={alt} className={className} loading={loading} decoding="async" />
-      </button>
-      {open && (
-        <Dialog title={alt} placement="full" closeAt="none" onClose={() => setOpen(false)}>
-          {/* 关闭按钮紧贴在图片下方，点图片外的空白处也能关。 */}
-          <div className="qn-image-preview" onClick={(event) => { if (event.target === event.currentTarget) setOpen(false) }}>
-            {status === 'failed' ? (
-              <div className="text-center text-sm text-qn-muted" role="status">
-                <p>无法加载图片</p>
-                {externalHref && <a className="qn-button qn-button-ghost mt-2 text-qn-accent underline" href={externalHref} target="_blank" rel="noreferrer">在浏览器中打开图片</a>}
-              </div>
-            ) : <img src={src} alt={alt} className={status === 'loading' ? 'invisible' : undefined}
-              onLoad={() => setStatus('ready')} onError={() => setStatus('failed')} />}
-            {status === 'loading' && <Loading text="正在加载图片…" />}
-            <BottomClose autoFocus onClick={() => setOpen(false)} />
+    <PreviewGroup.Provider value={group}>
+      {children}
+      {preview && image && (
+        <Dialog title={image.alt} placement="full" onClose={close} headerActions={navigation && (
+          <div className="qn-zoom-bar" role="group" aria-label={t('切换图片')}>
+            <Button variant="ghost" className="size-11 p-0!" aria-label={t('上一张图片')}
+              disabled={preview.index === 0} onClick={() => step(-1)}><ChevronLeft size={20} aria-hidden /></Button>
+            <output aria-label={t('图片位置')} className="min-w-10 text-center text-sm text-qn-muted tabular-nums">
+              {preview.index + 1} / {preview.images.length}
+            </output>
+            <Button variant="ghost" className="size-11 p-0!" aria-label={t('下一张图片')}
+              disabled={preview.index === preview.images.length - 1} onClick={() => step(1)}><ChevronRight size={20} aria-hidden /></Button>
           </div>
+        )}>
+          <ZoomableImage key={preview.index} src={image.src} alt={image.alt} onBlankClick={close}
+            onSwipe={navigation ? step : undefined} error={(
+            <div className="text-center text-sm text-qn-muted" role="status">
+              <p>{t('无法加载图片')}</p>
+              {image.externalHref && <a className="qn-button qn-button-ghost mt-2 text-qn-accent underline" href={image.externalHref} target="_blank" rel="noreferrer">{t('在浏览器中打开图片')}</a>}
+            </div>
+          )} />
         </Dialog>
       )}
-    </>
+    </PreviewGroup.Provider>
+  )
+}
+
+export function ImageThumbnail({ src, alt, className, loading, externalHref, buttonRef, onImageError }: PreviewImage & {
+  className: string
+  loading?: 'lazy'
+  buttonRef?: (button: HTMLButtonElement | null) => void
+  onImageError?: () => void
+}) {
+  const group = useContext(PreviewGroup)
+  if (!group) throw new Error('ImageThumbnail requires an ImagePreviewGroup')
+  return (
+    <button type="button" className="qn-image-thumbnail" aria-label={t('查看图片：{alt}', { alt })} aria-haspopup="dialog"
+      ref={group.register({ src, alt, externalHref }, buttonRef)} onClick={(event) => group.open(event.currentTarget)}>
+      <img src={src} alt={alt} className={className} loading={loading} decoding="async" onError={onImageError} />
+    </button>
   )
 }

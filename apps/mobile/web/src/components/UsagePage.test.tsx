@@ -1,0 +1,378 @@
+// @vitest-environment jsdom
+import { addEnglishMessages, CodexRpc, emptySnapshot, emptyState, pickResetCredits, setLocale, t, toModelOptions } from '@qn/codex-client'
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterEach, expect, it, vi } from 'vitest'
+import shared from '../../../../../packages/codex-client/src/i18n/shared.en'
+import { setGateway, type Gateway } from '../client'
+import mobile from '../i18n/mobile.en'
+import { useApp } from '../store'
+import { MobileCodexTransport } from '../transport'
+import type { SshTarget, TargetState } from '../types'
+import { ModelPicker } from './ModelSheet'
+import { UsageHome } from './UsagePage'
+
+const initial = useApp.getState()
+
+afterEach(() => {
+  setLocale('zh')
+  useApp.setState(initial)
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
+
+it.each([false, true])('手机读取历史报表，仅在确认缺少 ccusage 时给 Claude 和 pi 提示（%s）', async (missing) => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date(2026, 11, 1, 12))
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const desktop = {
+    id: 'reports-desktop', name: 'Desktop', host: 'example.invalid', port: 38500,
+    fp: 'test', token: 'test', desktopName: 'Desktop', createdAt: Date.now(),
+  }
+  const target: SshTarget = { id: 'reports-target', kind: 'ssh', name: 'Remote', host: 'example.invalid', port: 22, username: 'user', auth: { kind: 'agent' } }
+  const day = { date: '2026-12-01', inputTokens: 12, outputTokens: 4, cacheReadTokens: 10, cacheCreationTokens: 1, totalTokens: 27 }
+  const report = { importedAt: Date.now(), daily: [
+    { ...day, date: '2026-11-15', inputTokens: 20, totalTokens: 35 }, day,
+  ] }
+  const reports = missing ? { codex: report, claude: report, ccusageMissing: true }
+    : { codex: report, claude: report, pi: { source: 'ccusage', readAt: Date.now(), daily: [day] } }
+  const rpc = vi.fn().mockResolvedValue(reports)
+  setGateway({ rpc } as unknown as Gateway)
+  useApp.setState({
+    activeId: desktop.id, eventsConnected: true, connections: [desktop], targets: [target],
+    targetStates: missing ? { [target.id]: { id: target.id, state: 'ready' } } : {},
+    agentSettings: { defaultAgent: 'codex', agents: {} },
+    loadTargets: vi.fn().mockResolvedValue(undefined), loadAgentSettings: vi.fn().mockResolvedValue(undefined),
+    ensureOpen: vi.fn().mockResolvedValue(false),
+  })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    await act(() => root.render(<UsageHome />))
+    await act(() => host.querySelector<HTMLButtonElement>('.qn-usage-host-open')!.click())
+    expect(rpc).toHaveBeenCalledWith(desktop, 'usageReports.list', { targetId: target.id, preferLive: true, timeZone: expect.any(String) })
+    const today = [...host.querySelectorAll('.qn-usage-card[aria-label="Codex"] .qn-usage-stat')]
+      .find((tile) => tile.querySelector('dt')?.textContent === '目标机今日用量')
+    expect(today?.textContent).toContain('27tokens')
+    expect(today?.textContent).toContain('来源 ccusage 导入报表')
+    const codex = host.querySelector('.qn-usage-card[aria-label="Codex"] [aria-label="目标机历史用量"]')!
+    const range = [...codex.querySelectorAll('button')].find((item) => item.textContent === '近 30 天')!
+    await act(() => range.click())
+    expect(range.getAttribute('aria-pressed')).toBe('true')
+    expect(codex.textContent).toContain('近 30 天合计62tokens')
+    expect(codex.textContent).toContain('输入 token32')
+    expect(codex.querySelector('button[aria-label="11/15 35 tokens"]')).not.toBeNull()
+    expect(rpc.mock.calls.filter(([, method]) => method === 'usageReports.list')).toHaveLength(1)
+    for (const agent of ['Codex', 'Claude', 'pi']) {
+      const card = host.querySelector(`.qn-usage-card[aria-label="${agent}"]`)
+      expect(card?.textContent).toContain('目标机历史用量')
+      if (!missing || agent !== 'pi') expect(card?.textContent).toContain('27tokens')
+      if (missing && agent !== 'Codex') expect(card?.textContent).toContain(`建议优先安装 ccusage，查看 ${agent} 的历史用量`)
+      else expect(card?.textContent).not.toContain('建议优先安装 ccusage')
+    }
+    expect(host.querySelector('.qn-usage-card[aria-label="Claude"]')?.textContent).toContain('来源 ccusage 导入报表')
+    if (!missing) {
+      expect(host.querySelector('.qn-usage-card[aria-label="pi"]')?.textContent).toContain('来源 ccusage')
+      expect(host.querySelector('.qn-usage-card[aria-label="pi"]')?.textContent).toContain('读取时间')
+    }
+    if (missing) {
+      rpc.mockResolvedValue({ codex: { source: 'ccusage', readAt: Date.now(), daily: [{ ...day, totalTokens: 50 }] } })
+      await pullToRefresh(host.querySelector('main')!)
+      expect(rpc).toHaveBeenLastCalledWith(desktop, 'usageReports.list', { targetId: target.id, preferLive: true, refresh: true, timeZone: expect.any(String) })
+      expect(today?.textContent).toContain('50tokens来源 ccusage')
+      expect(today?.textContent).not.toContain('导入报表')
+    }
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    setGateway(null)
+  }
+})
+
+it('启动时网关离线也能打开缓存的主机额度详情', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const snapshot = { ...emptySnapshot(), primary: { usedPercent: 42, windowDurationMins: 300, resetsAt: null } }
+  const loadTargets = vi.fn()
+  useApp.setState({
+    activeId: 'offline', eventsConnected: false, targets: [], loadTargets,
+    cachedQuotaTargets: [{ id: 'local', kind: 'local', name: '本机' }],
+    quotaReadings: { 'codex:local': { snapshot, updatedAt: Date.now() - 60_000 } },
+  })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    await act(() => root.render(<UsageHome />))
+    expect(host.textContent).toContain('剩余 58%')
+    await act(() => host.querySelector<HTMLButtonElement>('.qn-usage-host-open')!.click())
+    expect(host.textContent).toContain('主机未连接，显示的是上次读取的数据。')
+    expect(host.textContent).toContain('上次读取：')
+    expect(loadTargets).not.toHaveBeenCalled()
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+  }
+})
+
+it.each([
+  ['zh', '请在运行 Codex 的设备上执行 codex login，使用 ChatGPT 账号登录后查看额度。', '请在运行 Codex 的设备上执行 codex login，使用 ChatGPT 账号登录后查看总用量。'],
+  ['en', 'Run codex login on the device running Codex and sign in with a ChatGPT account to view your quota.', 'Run codex login on the device running Codex and sign in with a ChatGPT account to view total usage.'],
+] as const)('用量页为三个 Agent 分别成卡，并按 %s 显示数据状态', async (locale, quotaHint, usageHint) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  addEnglishMessages(shared)
+  addEnglishMessages(mobile)
+  setLocale(locale)
+  useApp.setState({
+    activeId: 'desktop',
+    targets: [{ id: 'local', kind: 'local', name: 'Local' }],
+    agentSettings: { defaultAgent: 'codex', agents: {} },
+    claudeRateLimits: { local: {
+      ...emptySnapshot(), limitId: 'claude-cli-usage', secondary: { usedPercent: 3, windowDurationMins: 10_080, resetsAt: null },
+    } },
+    rateLimits: { local: {
+      snapshot: null, account: null, loading: false, updatedAt: null,
+      error: 'chatgpt authentication required to read rate limits',
+      usageError: 'ChatGPT authentication required to read token usage.',
+    } },
+  })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    await act(() => root.render(<UsageHome />))
+    expect([...host.querySelectorAll('.qn-usage-meter-name')].map((node) => node.textContent)).toEqual(['Codex', 'Claude', 'pi'])
+    expect(host.querySelector('.qn-usage-meter:last-child .qn-usage-meter-value')?.textContent).toBe(t('不提供额度数据'))
+    await act(() => host.querySelector<HTMLButtonElement>('.qn-usage-host-open')!.click())
+    const cards = [...host.querySelectorAll('.qn-usage-card')]
+    expect(cards.map((card) => card.getAttribute('aria-label'))).toEqual(['Codex', 'Claude', 'pi'])
+    expect(cards.map((card) => [...card.querySelectorAll('.qn-agent-tag')].map((node) => node.textContent))).toEqual([['Codex'], ['Claude'], ['pi']])
+    const codexCard = host.querySelector('.qn-usage-card[aria-label="Codex"]')!
+    expect([...codexCard.querySelectorAll('h2')].map((node) => node.textContent)).toEqual([t('额度'), t('总用量'), t('账号')])
+    expect([...codexCard.querySelectorAll('.qn-usage-error')].map((node) => node.textContent)).toEqual([quotaHint, usageHint])
+    expect(codexCard.querySelector('.qn-usage-empty-text')?.textContent).toBe(t('账号信息不可用'))
+    const claudeCard = host.querySelector('.qn-usage-card[aria-label="Claude"]')!
+    expect([...claudeCard.querySelectorAll('.qn-usage-window-label')].map((node) => node.textContent)).toEqual([t('5 小时'), t('每周')])
+    expect(claudeCard.querySelector('.qn-usage-window')?.textContent).toContain(t('暂无额度数据'))
+    expect(claudeCard.querySelector('[role="meter"]')?.getAttribute('aria-valuenow')).toBe('97')
+
+    await act(() => useApp.setState({
+      agentSettings: { defaultAgent: 'pi', agents: { local: { codex: { enabled: false }, claude: { enabled: false } } } },
+    }))
+    expect(host.querySelectorAll('.qn-usage-card')).toHaveLength(1)
+    const piCard = host.querySelector('.qn-usage-card[aria-label="pi"]')!
+    expect(piCard.querySelector('.qn-usage-empty-text')?.textContent).toBe(t('不提供账号额度数据。会话用量可在对话中查看。'))
+    expect(piCard.querySelector('[role="meter"]')).toBeNull()
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+  }
+})
+
+it('模型弹层只显示模型设置，Codex 重置卡在用量详情中经确认后使用', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const dialog = HTMLDialogElement.prototype
+  const methods = ['showModal', 'close'] as const
+  const descriptors = methods.map((method) => Object.getOwnPropertyDescriptor(dialog, method))
+  for (const method of methods) Object.defineProperty(dialog, method, { configurable: true, value: vi.fn() })
+  const targetId = 'local'
+  const key = `codex:${targetId}`
+  const transport = new MobileCodexTransport(targetId, async () => undefined, 'codex')
+  const rpc = new CodexRpc(transport)
+  const consumeResetCredit = vi.fn().mockResolvedValue(undefined)
+  const refreshRateLimits = vi.fn().mockResolvedValue(undefined)
+  const refreshAccountUsage = vi.fn().mockResolvedValue(undefined)
+  const weekly = { usedPercent: 91, windowDurationMins: 10_080, resetsAt: Math.floor(Date.now() / 1000) + 3600 }
+  useApp.setState({
+    activeId: 'usage-reset-desktop', eventsConnected: true, targets: [{ id: targetId, kind: 'local', name: '本机' }],
+    loadTargets: vi.fn().mockResolvedValue(undefined), loadAgentSettings: vi.fn().mockResolvedValue(undefined),
+    loadModels: vi.fn().mockResolvedValue(undefined), consumeResetCredit, refreshRateLimits, refreshAccountUsage,
+    sessions: { [key]: {
+      key, targetId, agent: 'codex', rpc, transport, state: emptyState(), opened: true, opening: false,
+      openError: null, lastSeq: null, resumedCodexThreads: new Set(), loadedThreads: new Set(), queueHistoryPending: new Set(),
+    } },
+    models: { [key]: { models: toModelOptions([{ id: 'test-model', displayName: 'Test Model', isDefault: true }]), loading: false, error: null } },
+    rateLimits: { [targetId]: {
+      snapshot: { ...emptySnapshot(), secondary: weekly }, account: null, loading: false, error: null, updatedAt: null,
+      resetCredits: pickResetCredits({ rateLimitResetCredits: {
+        availableCount: 2, credits: [{ id: 'card-1', title: 'Full reset', status: 'available' }],
+      } }),
+    } },
+  })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const button = (label: string) => [...host.querySelectorAll('button')].find((item) =>
+    item.getAttribute('aria-label') === label || item.textContent?.trim() === label)
+  const click = async (label: string) => {
+    const target = button(label)
+    expect(target).toBeDefined()
+    await act(() => target!.click())
+  }
+  try {
+    await act(() => root.render(<ModelPicker targetId={targetId} agent="codex" />))
+    await click('选择模型与推理强度')
+    const modelSheet = host.querySelector('dialog')
+    expect(modelSheet?.querySelector('[role="option"]')?.textContent).toBe('Test Model')
+    expect(modelSheet?.textContent).not.toMatch(/额度|重置卡|刷新/)
+
+    await act(() => root.render(<UsageHome />))
+    await click('查看 本机 的用量')
+    const quota = host.querySelector('.qn-usage-card[aria-label="Codex"] .qn-usage-section')
+    expect(quota?.querySelector('[role="meter"]')?.getAttribute('aria-valuenow')).toBe('9')
+    expect(quota?.textContent).toContain('后重置')
+    const toggle = quota?.querySelector<HTMLButtonElement>('[aria-expanded]')
+    expect(toggle?.getAttribute('aria-expanded')).toBe('false')
+    await act(() => toggle!.click())
+    expect(toggle?.getAttribute('aria-expanded')).toBe('true')
+    await click('使用')
+    expect(host.querySelector('dialog[aria-label="使用重置卡？"]')).not.toBeNull()
+    expect(consumeResetCredit).not.toHaveBeenCalled()
+    await click('确认使用')
+    expect(consumeResetCredit).toHaveBeenCalledExactlyOnceWith(targetId, 'card-1')
+
+    await pullToRefresh(host.querySelector('main')!)
+    expect(refreshRateLimits).toHaveBeenCalledWith(targetId, 'manual')
+    expect(refreshAccountUsage).toHaveBeenCalledWith(targetId, 'manual')
+    await act(() => useApp.setState({ eventsConnected: false }))
+    expect(button('使用')?.disabled).toBe(true)
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    rpc.dispose()
+    methods.forEach((method, index) => {
+      const descriptor = descriptors[index]
+      if (descriptor) Object.defineProperty(dialog, method, descriptor)
+      else Reflect.deleteProperty(dialog, method)
+    })
+  }
+})
+
+it('用量卡片和详情均可发起目标连接，保留缓存并显示连接进度和失败原因', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const target: SshTarget = {
+    id: 'remote', kind: 'ssh', name: '远程主机', host: '192.0.2.10', port: 22, username: 'user', auth: { kind: 'agent' },
+  }
+  const updateState = (state: TargetState, detail?: string) => {
+    useApp.getState().handleGatewayEvent({ name: 'target.state', payload: { id: target.id, state, detail } })
+  }
+  const connect = vi.fn(async () => { updateState('connecting') })
+  const refreshRateLimits = vi.fn()
+  const ensureOpen = vi.fn()
+  useApp.setState({
+    activeId: 'usage-connect', eventsConnected: true, targets: [target], connect, refreshRateLimits, ensureOpen,
+    loadTargets: vi.fn().mockResolvedValue(undefined), loadAgentSettings: vi.fn().mockResolvedValue(undefined),
+    rateLimits: { [target.id]: {
+      snapshot: { ...emptySnapshot(), primary: { usedPercent: 30, windowDurationMins: 300, resetsAt: null } },
+      account: null, loading: false, updatedAt: null, error: null,
+    } },
+  })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const connectButton = () => host.querySelector<HTMLButtonElement>('button[aria-label="连接 远程主机"]')
+  const detailConnect = () => host.querySelector<HTMLButtonElement>('.qn-note-action')
+  try {
+    await act(() => root.render(<UsageHome />))
+    expect(host.textContent).toContain('剩余 70%')
+    expect(host.querySelector('.qn-dot')?.getAttribute('data-tone')).toBe('muted')
+    expect(connectButton()?.nextElementSibling?.classList.contains('qn-dot')).toBe(true)
+    await act(() => connectButton()!.click())
+    expect(connect).toHaveBeenCalledExactlyOnceWith(target.id, {})
+    expect(connectButton()).toBeNull()
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('连接中…')
+    expect(host.querySelector('.qn-dot.animate-pulse')?.getAttribute('data-tone')).toBe('warn')
+    expect(host.querySelector('.qn-usage-host')).not.toBeNull()
+
+    await act(() => updateState('deploying'))
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('部署中…')
+    await act(() => updateState('error', 'SSH 连接超时'))
+    expect(host.querySelector('.qn-usage-error')?.textContent).toBe('SSH 连接超时')
+    expect(host.querySelector('.qn-dot')?.getAttribute('data-tone')).toBe('danger')
+    expect(connectButton()).not.toBeNull()
+
+    await act(() => host.querySelector<HTMLButtonElement>('.qn-usage-host-open')!.click())
+    expect(host.textContent).toContain('SSH 连接超时')
+    expect(host.querySelector('[role="meter"]')?.getAttribute('aria-valuenow')).toBe('70')
+
+    // 详情入口同样沿用 SSH 密码弹窗；取消后可继续查看缓存和重试。
+    await act(() => useApp.setState({ targets: [{ ...target, auth: { kind: 'password' } }] }))
+    await act(() => detailConnect()!.click())
+    expect(useApp.getState().credential?.targetId).toBe(target.id)
+    expect(connect).toHaveBeenCalledTimes(1)
+    await act(() => useApp.getState().cancelCredentials())
+    await act(() => useApp.setState({ targets: [target], eventsConnected: false }))
+    expect(detailConnect()).toBeNull()
+    await act(() => useApp.setState({ eventsConnected: true }))
+    await act(() => detailConnect()!.click())
+    expect(connect).toHaveBeenCalledTimes(2)
+    expect(detailConnect()).toBeNull()
+    expect(host.textContent).toContain('请在电脑上确认指纹')
+
+    await act(() => updateState('ready'))
+    expect(host.querySelector('.qn-note')).toBeNull()
+    expect(host.querySelector('[role="meter"]')?.getAttribute('aria-valuenow')).toBe('70')
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="返回"]')!.click())
+    expect(connectButton()).toBeNull()
+    expect(host.querySelector('.qn-usage-host-head > .qn-dot:last-child')).not.toBeNull()
+    expect(host.textContent).toContain('剩余 70%')
+    expect(host.querySelector('.qn-dot[aria-label="就绪"]')?.getAttribute('data-tone')).toBe('ok')
+    await act(() => useApp.setState({ eventsConnected: false }))
+    expect(host.querySelector('.qn-dot[aria-label="状态未知"]')?.getAttribute('data-tone')).toBe('muted')
+    expect(host.textContent).toContain('剩余 70%')
+    expect(refreshRateLimits).not.toHaveBeenCalled()
+    expect(ensureOpen).not.toHaveBeenCalled()
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+  }
+})
+
+async function pullToRefresh(main: HTMLElement) {
+  const touch = async (type: string, clientY: number) => {
+    const point = { identifier: 1, clientX: 80, clientY }
+    const event = new Event(type, { bubbles: true, cancelable: true })
+    Object.assign(event, { touches: type === 'touchend' ? [] : [point], changedTouches: [point] })
+    await act(() => { main.dispatchEvent(event) })
+  }
+  await touch('touchstart', 60)
+  await touch('touchmove', 180)
+  await touch('touchend', 180)
+}
+
+it('用量页无大标题和刷新按钮，切页与下拉刷新各自防抖', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.useFakeTimers({ toFake: ['Date'] })
+  const loadTargets = vi.fn().mockResolvedValue(undefined)
+  const loadAgentSettings = vi.fn().mockResolvedValue(undefined)
+  useApp.setState({ activeId: 'desktop', eventsConnected: true, targets: [], loadTargets, loadAgentSettings })
+  const host = document.createElement('div')
+  document.body.append(host)
+
+  async function enter() {
+    const root = createRoot(host)
+    await act(async () => root.render(<UsageHome />))
+    return root
+  }
+  const pull = () => pullToRefresh(host.querySelector('main')!)
+
+  let root = await enter()
+  expect(host.querySelector('h1')).toBeNull()
+  expect(host.querySelector('button')).toBeNull()
+  expect(loadTargets).toHaveBeenCalledTimes(1)
+
+  // 间隔内切走再切回不重复请求。
+  await act(() => root.unmount())
+  root = await enter()
+  expect(loadTargets).toHaveBeenCalledTimes(1)
+
+  await pull()
+  await pull()
+  expect(loadTargets).toHaveBeenCalledTimes(2)
+
+  vi.setSystemTime(Date.now() + 6_000)
+  await pull()
+  expect(loadTargets).toHaveBeenCalledTimes(3)
+  await act(() => root.unmount())
+  root = await enter()
+  expect(loadTargets).toHaveBeenCalledTimes(4)
+
+  await act(() => root.unmount())
+  host.remove()
+})

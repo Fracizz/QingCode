@@ -1,22 +1,31 @@
-import { describe, expect, it } from 'vitest'
-import type { RequestId, ServerNotification, ServerRequest, UserInput } from './codex-types'
+import { describe, expect, it, vi } from 'vitest'
+import { PI_SESSION_NOTICE_METHOD, PROMPT_SUGGESTION_METHOD } from '../../protocol/src/agents'
+import type { RequestId, ServerNotification, ServerRequest, Thread, Turn, UserInput } from './codex-types'
 import {
   DRAFT_THREAD_ID,
   addOptimisticUser,
   applyNotification,
   applyServerRequest,
+  availablePromptSuggestion,
   approvalResponse,
   clearDraftThread,
   dropOptimisticUsers,
   emptyState,
   failActiveThreads,
+  interruptTurnIdOf,
+  loadRecentThreadHistory,
   loadThread,
+  markOptimisticUserFailed,
+  noteTurnConfig,
   moveOptimisticUsers,
+  prependThreadHistory,
   resolveServerRequest,
   userItemFromInput,
 } from './conversation'
 import type { ConversationState, ItemView, LoadableThread } from './conversation'
-import { sessionStatus } from './threadStatus'
+import { pendingSteerItem, steerOutcome } from './steerDelivery'
+import { backgroundWorkLabel, sessionStatus, threadDisplayStatus } from './threadStatus'
+import { groupTurns, streamingReplyId } from './turnGroups'
 
 type Params = Record<string, unknown>
 
@@ -37,21 +46,212 @@ function reduce(s: ConversationState, notifications: ServerNotification[]): Conv
   return s
 }
 
+it('Codex 评审结果作为可见最终正文，过程仍能折叠', () => {
+  const threadId = 'review-thread'
+  const turn = { id: 'review-turn', status: 'completed', items: [
+    item('userMessage', 'prompt', { content: [{ type: 'text', text: '评审未提交改动' }] }),
+    item('enteredReviewMode', 'entered', { review: '未提交改动' }),
+    item('commandExecution', 'git', { command: 'git diff' }),
+    item('exitedReviewMode', 'exited', { review: '## 问题\n\n检查诊断数据。' }),
+  ] }
+  const view = applyNotification(emptyState(), note('turn/completed', { threadId, turn })).threads[threadId]!
+  expect(groupTurns(view.items, view.turns, false).at(-1)).toMatchObject({
+    kind: 'item', key: 'exited', item: { kind: 'agent', streaming: false, text: '## 问题\n\n检查诊断数据。', review: true },
+  })
+})
+
+it('pi 会话通知不改变空闲状态，重读和新一轮用量保留会话统计', () => {
+  const thread = { id: 'pi-thread', status: { type: 'idle' }, turns: [], compactInstructions: true } as unknown as LoadableThread
+  const threadId = 'pi-thread'
+  let state = loadThread(emptyState(), thread)
+  const notice = note(PI_SESSION_NOTICE_METHOD, { threadId, itemId: 'notice', text: 'MCP 仍在连接', tone: 'warning' })
+  state = applyNotification(applyNotification(state, notice), notice)
+  const sessionUsage = { totalTokens: 25, estimatedCostUsd: 0.01 }
+  state = applyNotification(state, note('thread/tokenUsage/updated', { threadId, tokenUsage: { sessionUsage } }))
+  const tokenUsage = { last: { totalTokens: 12 }, modelContextWindow: 100 }
+  state = applyNotification(state, note('thread/tokenUsage/updated', { threadId, tokenUsage }))
+  state = loadThread(state, thread)
+  expect(state.threads[threadId]).toMatchObject({ status: 'idle', activeTurnId: null, sessionUsage, tokenUsage, compactInstructions: true,
+    items: [{ kind: 'notice', id: 'notice', text: 'MCP 仍在连接', tone: 'warning' }],
+  })
+})
+
+it('提示词建议只跟随最近成功的轮次，新消息和旧轮次重放不会恢复它', () => {
+  const threadId = 't'
+  const turn = { id: 'last', status: 'completed', items: [item('agentMessage', 'reply', { text: '已检查' })] }
+  const suggestion = note(PROMPT_SUGGESTION_METHOD, { threadId, turnId: turn.id, suggestion: ' 继续跑测试 ' })
+  const ended = applyNotification(emptyState(), note('turn/completed', { threadId, turn }))
+  const ready = applyNotification(ended, suggestion)
+  expect(ready.threads[threadId]?.promptSuggestion).toEqual({ turnId: turn.id, text: '继续跑测试' })
+  expect(availablePromptSuggestion(ready.threads[threadId], true, false, false)).toBe('继续跑测试')
+  expect(availablePromptSuggestion(ready.threads[threadId], true, true, false)).toBeUndefined()
+  expect(availablePromptSuggestion(ready.threads[threadId], true, false, true)).toBeUndefined()
+  expect(availablePromptSuggestion(ready.threads[threadId], false, false, false)).toBeUndefined()
+  const history = loadThread(ready, { id: threadId, turns: [{ ...turn, id: 'history-id' }] } as unknown as Thread)
+  expect(history.threads[threadId]?.promptSuggestion).toEqual(ready.threads[threadId]?.promptSuggestion)
+
+  const pending = addOptimisticUser(ready, threadId, { kind: 'user', id: 'u', text: '新消息', pending: true })
+  expect(pending.threads[threadId]?.promptSuggestion).toBeUndefined()
+  expect(applyNotification(pending, suggestion)).toBe(pending)
+  const next = reduce(ready, [
+    note('turn/started', { threadId, turn: { id: 'next', status: 'inProgress' } }),
+    note('turn/completed', { threadId, turn: { id: 'next', status: 'completed' } }),
+    suggestion,
+  ])
+  expect(next.threads[threadId]?.promptSuggestion).toBeUndefined()
+  expect(failActiveThreads(ready, '进程已退出').threads[threadId]?.promptSuggestion).toBeUndefined()
+})
+
+it('首开历史可恢复最新一轮的建议，也可接收迟到的实时建议', () => {
+  const threadId = 't'
+  const savedTurn = { id: 'history-id', status: 'completed', items: [], promptSuggestionTurnId: 'live-id' }
+  const withSuggestion = { ...savedTurn, promptSuggestion: '继续跑测试' }
+  const snapshot = { id: threadId, turns: [withSuggestion] } as unknown as Thread
+  const ready = loadRecentThreadHistory(emptyState(), snapshot, null, undefined)
+  expect(availablePromptSuggestion(ready.threads[threadId], true, false, false)).toBe('继续跑测试')
+
+  const before = loadThread(emptyState(), { id: threadId, turns: [savedTurn] } as unknown as Thread)
+  const arrived = applyNotification(before, note(PROMPT_SUGGESTION_METHOD, {
+    threadId, turnId: 'live-id', suggestion: '继续跑测试',
+  }))
+  expect(arrived.threads[threadId]?.promptSuggestion).toEqual({ turnId: savedTurn.id, text: '继续跑测试' })
+
+  const pending = addOptimisticUser(ready, threadId, { kind: 'user', id: 'next-user', text: '新消息', pending: true })
+  const refreshed = loadRecentThreadHistory(pending, snapshot, null, ready.threads[threadId])
+  expect(refreshed.threads[threadId]?.promptSuggestion).toBeUndefined()
+
+  const advanced = reduce(before, [
+    note('turn/started', { threadId, turn: { id: 'next', status: 'inProgress' } }),
+    note('turn/completed', { threadId, turn: { id: 'next', status: 'completed' } }),
+  ])
+  expect(loadRecentThreadHistory(advanced, snapshot, null, before.threads[threadId]).threads[threadId]?.promptSuggestion).toBeUndefined()
+})
+
+it('工具详情保留实时和历史中的状态与文本，并在最终回复后的工具仍可展开', () => {
+  const threadId = 't'
+  const turnId = 'turn'
+  const tool = item('mcpToolCall', 'tool', { tool: 'search', server: 'catalog', status: 'inProgress' })
+  const reply = item('agentMessage', 'reply', { text: '已检查' })
+  const running = reduce(emptyState(), [
+    note('turn/started', { threadId, turn: { id: turnId, status: 'inProgress', items: [] } }),
+    note('item/completed', { threadId, turnId, item: reply }),
+    note('item/started', { threadId, turnId, item: tool }),
+  ])
+  expect(itemOf(running, 'tool', threadId)).toMatchObject({ status: 'inProgress', toolDetails: { name: 'catalog · search', result: '' } })
+  const finished = { ...tool, status: 'completed', result: { content: [
+    { type: 'text', text: '查询结果' }, { type: 'image', data: 'image-payload' },
+  ] } }
+  const turn = { id: turnId, status: 'completed', items: [reply, finished] }
+  const live = reduce(running, [
+    note('item/completed', { threadId, turnId, item: finished }),
+    note('turn/completed', { threadId, turn }),
+  ])
+  const historical = loadThread(emptyState(), { id: threadId, turns: [turn] } as unknown as Thread)
+  const view = live.threads[threadId]!
+  expect(itemOf(live, 'tool', threadId)).toMatchObject({ status: 'completed', toolDetails: { result: '查询结果' } })
+  expect(itemOf(live, 'tool', threadId)).toEqual(itemOf(historical, 'tool', threadId))
+  expect(groupTurns(view.items, view.turns, false)).toMatchObject([{ key: 'reply' }, { key: 'tool' }])
+})
+
+describe('按需读取会话历史', () => {
+  it('最近页保留实时条目和审批，前插早期页时去重且保持当前轮次', () => {
+    const active = { id: 'active', status: 'inProgress', items: [] } as unknown as Turn
+    let state = reduce(emptyState(), [
+      note('turn/started', { threadId: 't1', turn: active }),
+      note('item/started', { threadId: 't1', turnId: 'active', item: item('agentMessage', 'live', { text: '实时回复' }) }),
+    ])
+    state = applyServerRequest(state, request('item/commandExecution/requestApproval', 'approval', { threadId: 't1', itemId: 'command' }))
+    const before = state.threads.t1
+    const thread = { id: 't1', status: { type: 'active' }, turns: [active] } as unknown as Thread
+    state = loadRecentThreadHistory(state, thread, { turns: 'previous' }, before)
+    const older = { id: 'old', status: 'completed', items: [item('agentMessage', 'old-reply', { text: '早期回复' })] } as unknown as Turn
+    state = prependThreadHistory(state, 't1', { turns: [older, { ...active, items: [item('agentMessage', 'live', { text: '旧快照' })] as unknown as Turn['items'] }], earlier: null })
+    expect(state.threads.t1).toMatchObject({
+      activeTurnId: 'active', status: 'running', pendingApprovals: [{ requestId: 'approval' }], historyCursor: null,
+      items: [{ id: 'old-reply', text: '早期回复' }, { id: 'live', text: '实时回复' }],
+      turns: [{ id: 'old' }, { id: 'active', itemIds: ['live'] }],
+    })
+  })
+})
+
 function threadOf(s: ConversationState, id = 't1') {
   const thread = s.threads[id]
   if (!thread) throw new Error(`missing thread ${id}`)
   return thread
 }
 
-function itemOf(s: ConversationState, id: string): ItemView {
-  const found = threadOf(s).items.find((entry) => entry.id === id)
+function itemOf(s: ConversationState, id: string, threadId?: string): ItemView {
+  const found = threadOf(s, threadId).items.find((entry) => entry.id === id)
   if (!found) throw new Error(`missing item ${id}`)
   return found
 }
 
+it('后台任务通知保留流式回复和用户占位，状态与结果在主时间线中可见', () => {
+  const pending = addOptimisticUser(emptyState(), 't1', { kind: 'user', id: 'pending', text: '继续检查', pending: true })
+  const task = item('backgroundTaskNotification', 'task', { status: 'stopped', summary: '检查', result: '**已停止**' })
+  const state = reduce(pending, [
+    note('item/agentMessage/delta', { threadId: 't1', turnId: 'active', itemId: 'reply', delta: '正在回复' }),
+    note('item/completed', { threadId: 't1', turnId: '', item: task }),
+  ])
+  expect(itemOf(state, 'pending')).toMatchObject({ kind: 'user', pending: true })
+  expect(itemOf(state, 'reply')).toMatchObject({ streaming: true })
+  expect(threadOf(state)).toMatchObject({ status: 'running', activeTurnId: 'active', turns: [{ itemIds: ['reply'] }] })
+  const thread = threadOf(state)
+  expect(streamingReplyId(thread)).toBe('reply')
+  const inTurn = applyNotification(state, note('item/completed', { threadId: 't1', turnId: 'active', item: task }))
+  expect(streamingReplyId(threadOf(inTurn))).toBe('reply')
+  expect(groupTurns(thread.items, thread.turns, true)).toContainEqual({
+    kind: 'item', key: 'task', item: { kind: 'backgroundTask', id: 'task', status: 'stopped', summary: '检查', result: '**已停止**' },
+  })
+})
+
+it('记录实际回复完成时间，重读历史时保留同条回复已收到的时间', () => {
+  const raw = item('agentMessage', 'reply', { text: '已完成' })
+  const startedAtMs = 1_796_000_000_000
+  const completedAtMs = startedAtMs + 60_000
+  const started = applyNotification(emptyState(), note('item/started', { threadId: 't1', item: raw, startedAtMs }))
+  expect(itemOf(started, 'reply')).not.toHaveProperty('completedAtMs')
+  const done = applyNotification(started, note('item/completed', { threadId: 't1', item: raw, completedAtMs }))
+  expect(itemOf(done, 'reply')).toMatchObject({ completedAtMs, streaming: false })
+
+  const turn = { id: 't', status: 'completed', completedAt: completedAtMs / 1000, items: [raw, { ...raw, id: 'unknown' }] }
+  const reread = loadThread(done, { id: 't1', turns: [turn] } as unknown as LoadableThread)
+  expect(itemOf(reread, 'reply')).toMatchObject({ completedAtMs })
+  expect(itemOf(reread, 'unknown')).not.toHaveProperty('completedAtMs')
+  const recorded = loadThread(emptyState(), { id: 't1', turns: [{ ...turn, items: [{ ...raw, completedAtMs }] }] } as unknown as LoadableThread)
+  expect(itemOf(recorded, 'reply')).toMatchObject({ completedAtMs })
+})
+
 const userItem = item('userMessage', 'i-user', {
   clientId: null,
   content: [{ type: 'text', text: '请执行命令', text_elements: [] }],
+})
+
+it('加载会话时记下 Thread 上的模型与推理强度，后续不带配置的快照保留原值', () => {
+  const loaded = loadThread(emptyState(), { id: 't1', model: 'gpt-5.5', reasoningEffort: 'high', turns: [] } as unknown as LoadableThread)
+  expect(threadOf(loaded).savedConfig).toEqual({ model: 'gpt-5.5', effort: 'high' })
+  const again = loadThread(loaded, { id: 't1', turns: [] } as unknown as LoadableThread)
+  expect(threadOf(again).savedConfig).toEqual({ model: 'gpt-5.5', effort: 'high' })
+  expect(threadOf(loadThread(emptyState(), { id: 't1', model: null, turns: [] } as unknown as LoadableThread)).savedConfig).toBeUndefined()
+})
+
+it('thread/resume 补进的服务档位记入会话配置，thread/read 的快照沿用原值', () => {
+  const resumed = loadThread(emptyState(), { id: 't1', model: 'gpt-5.5', reasoningEffort: null, serviceTier: 'priority', turns: [] } as unknown as LoadableThread)
+  expect(threadOf(resumed).savedConfig).toEqual({ model: 'gpt-5.5', effort: null, serviceTier: 'priority' })
+  const read = loadThread(resumed, { id: 't1', model: 'gpt-5.5', reasoningEffort: null, turns: [] } as unknown as LoadableThread)
+  expect(threadOf(read).savedConfig?.serviceTier).toBe('priority')
+  const off = loadThread(read, { id: 't1', model: 'gpt-5.5', serviceTier: null, turns: [] } as unknown as LoadableThread)
+  expect(threadOf(off).savedConfig?.serviceTier).toBeNull()
+})
+
+it('打开会话时采用 daemon 附带的用量，没带时沿用本机已有读数', () => {
+  const usage = { total: { totalTokens: 40 }, last: { totalTokens: 30 }, modelContextWindow: 100 }
+  const opened = loadThread(emptyState(), { id: 't1', tokenUsage: usage, turns: [] } as unknown as LoadableThread)
+  expect(threadOf(opened).tokenUsage).toEqual(usage)
+  const reread = loadThread(opened, { id: 't1', turns: [] } as unknown as LoadableThread)
+  expect(threadOf(reread).tokenUsage).toEqual(usage)
+  const newer = { ...usage, last: { totalTokens: 60 } }
+  expect(threadOf(loadThread(reread, { id: 't1', tokenUsage: newer, turns: [] } as unknown as LoadableThread)).tokenUsage).toEqual(newer)
 })
 
 describe('跨端会话状态', () => {
@@ -62,6 +262,41 @@ describe('跨端会话状态', () => {
     const waiting = applyNotification(pending, change(['waitingOnUserInput']))
     expect(sessionStatus(threadOf(waiting))).toBe('input')
     expect(sessionStatus(threadOf(applyNotification(waiting, change([]))))).toBe('running')
+  })
+
+  it('已加载待回答状态的会话在最后一个问题解决后立即恢复运行', () => {
+    const waiting = loadThread(emptyState(), {
+      id: 't1', status: { type: 'active', activeFlags: ['waitingOnUserInput'] }, turns: [],
+    } as unknown as LoadableThread)
+    const question = (id: number) => request('item/tool/requestUserInput', id, {
+      threadId: 't1', turnId: 'turn1', itemId: `question-${id}`,
+      questions: [{ id: 'q', header: '选择', question: '目标分支？', options: [] }],
+    })
+    const resolve = (state: ConversationState, requestId: number) =>
+      applyNotification(state, note('serverRequest/resolved', { threadId: 't1', requestId }))
+    const asking = applyServerRequest(applyServerRequest(waiting, question(1)), question(2))
+    expect(sessionStatus(threadOf(asking))).toBe('input')
+    const stillAsking = resolve(asking, 1)
+    expect(sessionStatus(threadOf(stillAsking))).toBe('input')
+    const answered = resolve(stillAsking, 2)
+    expect(threadOf(answered)).toMatchObject({ status: 'running', activity: 'running', pendingApprovals: [] })
+    expect(sessionStatus(threadOf(answered))).toBe('running')
+  })
+
+  it('读取历史期间确认回答后，旧历史不会恢复同轮的待回答状态', () => {
+    const asking = applyServerRequest(emptyState(), request('item/tool/requestUserInput', 1, {
+      threadId: 't1', turnId: 'turn1', itemId: 'question',
+      questions: [{ id: 'q', header: '选择', question: '目标分支？', options: [] }],
+    }))
+    expect(sessionStatus(threadOf(asking))).toBe('input')
+    const answered = applyNotification(asking, note('serverRequest/resolved', { requestId: 1 }))
+    const history = {
+      id: 't1', status: { type: 'active', activeFlags: ['waitingOnUserInput'] },
+      turns: [{ id: 'turn1', status: 'inProgress', items: [] }],
+    } as unknown as Thread
+    const merged = loadRecentThreadHistory(answered, history, null, threadOf(asking))
+    expect(threadOf(merged)).toMatchObject({ activeTurnId: 'turn1', activity: 'running', pendingApprovals: [] })
+    expect(sessionStatus(threadOf(merged))).toBe('running')
   })
 
   it('进程退出时结束正在运行的会话并清除旧审批', () => {
@@ -87,6 +322,30 @@ describe('跨端会话状态', () => {
     expect(threadOf(next).error).toBeUndefined()
   })
 
+  it('保留限流重试原文直到恢复输出，忽略已结束轮次迟到的重试', () => {
+    const started = { id: 'a', status: 'inProgress', items: [] }
+    const status = { type: 'active', activeFlags: [] }
+    const retry = note('error', {
+      threadId: 't1', turnId: 'a', willRetry: true,
+      error: { message: 'Reconnecting... 2/5', additionalDetails: '429 Too Many Requests\nretry after 458s\napi_key=synthetic-marker' },
+    })
+    const raw = 'Reconnecting... 2/5\n429 Too Many Requests\nretry after 458s\napi_key=[redacted]'
+    const state = reduce(emptyState(), [
+      note('turn/started', { threadId: 't1', turn: started }), retry,
+      note('thread/status/changed', { threadId: 't1', status }),
+    ])
+    expect(threadOf(state)).toMatchObject({ status: 'running', activeTurnId: 'a', error: raw })
+    const reloaded = loadThread(state, { id: 't1', status, turns: [started] } as unknown as LoadableThread)
+    expect(threadOf(reloaded).error).toBe(raw)
+    const resumed = applyNotification(reloaded, note('item/agentMessage/delta', {
+      threadId: 't1', turnId: 'a', itemId: 'reply', delta: '已恢复',
+    }))
+    expect(threadOf(resumed).error).toBeUndefined()
+    const finish = note('turn/completed', { threadId: 't1', turn: { ...started, status: 'failed' } })
+    const failed = reduce(reloaded, [finish, retry])
+    expect(threadOf(failed)).toMatchObject({ status: 'error', activeTurnId: null, error: raw })
+  })
+
   it('旧轮次迟到的条目和中断结果保留当前轮的运行状态', () => {
     const started = reduce(emptyState(), [
       note('turn/started', { threadId: 't1', turn: { id: 'old', status: 'inProgress', items: [] } }),
@@ -105,6 +364,7 @@ describe('跨端会话状态', () => {
     expect(view).toMatchObject({ status: 'running', activeTurnId: 'current' })
     expect(view.error).toBeUndefined()
     expect(view.pendingApprovals).toHaveLength(1)
+    expect(view.turns?.[0]).toMatchObject({ id: 'old', outcome: 'interrupted', itemIds: ['i-user'] })
     expect(itemOf(updated, 'reply')).toMatchObject({ streaming: true })
     expect(itemOf(updated, 'i-user')).toMatchObject({ kind: 'user' })
 
@@ -114,9 +374,89 @@ describe('跨端会话状态', () => {
     expect(threadOf(finished)).toMatchObject({ activity: 'interrupted', activeTurnId: null, pendingApprovals: [] })
     expect(itemOf(finished, 'reply')).toMatchObject({ streaming: false })
   })
+
+  it('保留停止轮次的零毫秒用时和历史记录', () => {
+    const stopped = { id: 'stopped', status: 'interrupted', items: [userItem], durationMs: 0 }
+    const state = reduce(emptyState(), [
+      note('turn/started', { threadId: 't1', turn: { ...stopped, status: 'inProgress', durationMs: null } }),
+      note('turn/completed', { threadId: 't1', turn: stopped }),
+      note('turn/started', { threadId: 't1', turn: { id: 'next', status: 'inProgress', items: [] } }),
+    ])
+    const expected = { id: 'stopped', outcome: 'interrupted', durationMs: 0, itemIds: ['i-user'] }
+    expect(threadOf(state).turns?.[0]).toMatchObject(expected)
+    const snapshot = { id: 't1', turns: [stopped, { id: 'next', status: 'completed', items: [] }] } as unknown as LoadableThread
+    expect(threadOf(loadThread(emptyState(), snapshot)).turns?.[0]).toMatchObject(expected)
+    const older = { ...stopped, id: 'older', durationMs: null, startedAt: 100, completedAt: 100 } as unknown as Turn
+    const paged = prependThreadHistory(state, 't1', { turns: [older], earlier: null })
+    expect(threadOf(paged).turns?.[0]).toMatchObject({ ...expected, id: 'older' })
+  })
+
+  it('实时、回放和历史读取使用服务端用时，缺少计时不按客户端时钟估算', () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(1_796_000_000_050)
+      const started = applyNotification(emptyState(), note('turn/started', { threadId: 't1', turn: { id: 't', status: 'inProgress', items: [] } }))
+      const turn = { id: 't', status: 'interrupted', items: [], durationMs: 544_000 }
+      const stopped = note('turn/completed', { threadId: 't1', turn })
+      vi.setSystemTime(1_796_000_000_450)
+      const done = applyNotification(started, stopped)
+      vi.setSystemTime(1_796_000_010_000)
+      const expected = { outcome: 'interrupted', durationMs: 544_000 }
+      expect(threadOf(done).turns?.[0]).toMatchObject(expected)
+      expect(threadOf(applyNotification(emptyState(), stopped)).turns?.[0]).toMatchObject(expected)
+      const read = (durationMs: number | null) => loadThread(emptyState(), { id: 't1', turns: [{ ...turn, durationMs }] } as unknown as LoadableThread)
+      expect(threadOf(read(544_000)).turns?.[0]).toMatchObject(expected)
+      expect(threadOf(read(null)).turns?.[0]?.durationMs).toBeNull()
+      const missing = note('turn/completed', { threadId: 't1', turn: { ...turn, durationMs: null } })
+      expect(threadOf(applyNotification(started, missing)).turns?.[0]?.durationMs).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 describe('子代理条目', () => {
+  it.each(['turn/completed', 'thread/closed', 'thread/deleted'])('父轮次中断后继续显示子代理，直到子会话收到 %s', (method) => {
+    const update = (state: ConversationState, name: string, params: Params) => applyNotification(state, note(name, params))
+    let state = update(emptyState(), 'item/completed', { threadId: 't1', turnId: 'parent-turn',
+      item: item('collabAgentToolCall', 'spawn', {
+        tool: 'spawnAgent', status: 'completed', agentsStates: { child: { status: 'running' } },
+      }),
+    })
+    state = update(state, 'turn/completed', { threadId: 't1', turn: { id: 'parent-turn', status: 'interrupted' } })
+    expect(threadDisplayStatus(state.threads, 't1')).toBe('interrupted')
+    expect(backgroundWorkLabel(state.threads, 't1')).toBeUndefined()
+
+    state = update(state, 'thread/started', { thread: { id: 'child', parentThreadId: 't1', status: { type: 'active' } } })
+    state = update(state, 'turn/started', { threadId: 'child', turn: { id: 'child-turn', status: 'inProgress' } })
+    expect(threadDisplayStatus(state.threads, 't1')).toBe('running')
+    expect(backgroundWorkLabel(state.threads, 't1')).toBe('子代理仍在处理…')
+    expect(threadOf(state)).toMatchObject({ activity: 'interrupted', activeTurnId: null })
+    expect(interruptTurnIdOf(threadOf(state))).toBeNull()
+    expect(backgroundWorkLabel(state.threads, 'unrelated')).toBeUndefined()
+
+    state = update(state, method, { threadId: 'child', turn: { id: 'child-turn', status: 'completed' } })
+    expect(threadDisplayStatus(state.threads, 't1')).toBe('interrupted')
+    expect(backgroundWorkLabel(state.threads, 't1')).toBeUndefined()
+  })
+
+  it('Claude 的后台任务快照提供处理提示，pi 仍按自己的轮次同步', () => {
+    const stopped = applyNotification(emptyState(), note('turn/completed', {
+      threadId: 't1', turn: { id: 'turn', status: 'interrupted' },
+    }))
+    const tasks = (type: string) => applyNotification(stopped, note('qingcode/backgroundTasks/snapshot', {
+      threads: [{ threadId: 't1', tasks: [{ id: 'task', type, description: '核对变更' }] }],
+    }))
+    expect(backgroundWorkLabel(tasks('local_agent').threads, 't1')).toBe('子代理仍在处理…')
+    const bash = tasks('local_bash')
+    expect(backgroundWorkLabel(bash.threads, 't1')).toBe('后台任务仍在运行…')
+    const cleared = applyNotification(bash, note('qingcode/backgroundTasks/updated', { threadId: 't1', tasks: [] }))
+    expect(backgroundWorkLabel(cleared.threads, 't1')).toBeUndefined()
+    const piRun = applyNotification(stopped, note('turn/started', { threadId: 't1', turn: { id: 'next', status: 'inProgress' } }))
+    expect(threadDisplayStatus(piRun.threads, 't1')).toBe('running')
+    expect(backgroundWorkLabel(piRun.threads, 't1')).toBeUndefined()
+  })
+
   it('区分调用已返回和子代理自己的状态', () => {
     const spawn = item('collabAgentToolCall', 'spawn', { tool: 'spawnAgent', status: 'inProgress' })
     const atStart = applyNotification(emptyState(), note('item/started', { threadId: 't1', item: spawn }))
@@ -142,7 +482,7 @@ describe('子代理条目', () => {
     const state = loadThread(emptyState(), thread as unknown as LoadableThread)
     expect(threadOf(state).items).toEqual([
       { kind: 'subagent', id: 'activity', title: '子代理', status: '已完成', detail: '/root/review' },
-      { kind: 'subagent', id: 'delegate', title: '委派给子代理', status: '调用失败', detail: '核对文档' },
+      { kind: 'subagent', id: 'delegate', toolCall: true, title: '委派给子代理', status: '调用失败', detail: '核对文档', name: '核对文档' },
     ])
   })
 
@@ -561,7 +901,7 @@ describe('conversation reducer', () => {
             item('userMessage', 'u1', {
               content: [
                 { type: 'skill', name: 'commit-push', path: '/s/SKILL.md' },
-                { type: 'text', text: '看图' },
+                { type: 'text', text: '看图 /commit-push 继续' },
                 { type: 'image', url: 'data:image/png;base64,AAAA' },
                 { type: 'localImage', path: '/tmp/a.png' },
                 { type: 'mention', name: 'a.log', path: '/tmp/a.log' },
@@ -575,7 +915,7 @@ describe('conversation reducer', () => {
     expect(itemOf(state, 'u1')).toEqual({
       kind: 'user',
       id: 'u1',
-      text: '看图',
+      text: '看图 /commit-push 继续',
       images: ['data:image/png;base64,AAAA', '/tmp/a.png'],
       files: ['/tmp/a.log'],
       skills: ['commit-push'],
@@ -596,16 +936,17 @@ describe('乐观用户消息', () => {
   it('发送内容先转成占位气泡（含技能、图片、附件）', () => {
     const input: UserInput[] = [
       { type: 'skill', name: 'review', path: '/s/review' },
-      { type: 'text', text: '看图', text_elements: [] },
+      { type: 'text', text: '看图 /review 继续', text_elements: [] },
       { type: 'image', url: 'data:image/png;base64,AAAA' },
       { type: 'mention', name: 'a.log', path: '/tmp/a.log' },
     ]
     expect(userItemFromInput('local-1', input)).toEqual({
       kind: 'user',
       id: 'local-1',
-      text: '看图',
+      text: '看图 /review 继续',
       images: ['data:image/png;base64,AAAA'],
       files: ['/tmp/a.log'],
+      inputExtras: [input[0], input[2], input[3]],
       skills: ['review'],
       pending: true,
     })
@@ -631,6 +972,117 @@ describe('乐观用户消息', () => {
       turn: { id: 'turn1', status: 'inProgress', items: [userItem] },
     }))
     expect(threadOf(state).items.map((item) => item.id)).toEqual(['i-user'])
+  })
+
+  it('历史快照和实时回显用同一个客户端消息 ID 合并带图消息', () => {
+    const input: UserInput[] = [...textInput('看图'), { type: 'image', url: 'data:image/png;base64,AAAA' }]
+    let state = addOptimisticUser(emptyState(), 't1', userItemFromInput('local-1', input))
+    const before = threadOf(state)
+    const turn = { id: 'turn1', status: 'inProgress', items: [] }
+    state = reduce(state, [
+      note('turn/started', { threadId: 't1', turn }),
+      note('item/started', { threadId: 't1', turnId: turn.id, item: item('userMessage', 'live-user', {
+        clientId: 'local-1', content: input,
+      }), startedAtMs: 1760000000000 }),
+      note('item/agentMessage/delta', { threadId: 't1', turnId: turn.id, itemId: 'reply', delta: '正在看图' }),
+    ])
+    const history = { ...turn, items: [item('userMessage', 'history-user', { clientId: 'local-1', content: input })] }
+    const thread = { id: 't1', status: { type: 'active' }, turns: [history] } as unknown as Thread
+    state = loadRecentThreadHistory(state, thread, null, before)
+    expect(threadOf(state).items).toMatchObject([
+      { id: 'local-1', kind: 'user', text: '看图', images: ['data:image/png;base64,AAAA'], sentAt: 1760000000000 },
+      { id: 'reply', kind: 'agent', text: '正在看图' },
+    ])
+    expect(threadOf(state).turns?.[0]?.itemIds).toEqual(['local-1', 'reply'])
+  })
+
+  it('历史先收到回显时，合并与恢复发送都不会重新加回占位', () => {
+    const input = textInput('问题')
+    const pending = userItemFromInput('local-1', input)
+    let state = addOptimisticUser(emptyState(), 't1', pending)
+    const echo = item('userMessage', 'server-id', { clientId: 'local-1', content: input })
+    const turn = { id: 'turn1', status: 'inProgress', items: [echo] }
+    const thread = { id: 't1', turns: [turn] } as unknown as Thread
+    state = loadRecentThreadHistory(state, thread, null, undefined)
+    state = addOptimisticUser(state, 't1', pending)
+    expect(threadOf(state).items).toMatchObject([{ id: 'local-1', text: '问题' }])
+    expect(threadOf(state).items[0]).not.toHaveProperty('pending', true)
+  })
+
+  it('历史加载保留尚未回显的占位，确认后同内容的两次发送各显示一条', () => {
+    const input: UserInput[] = [{ type: 'image', url: 'data:image/png;base64,AAAA' }]
+    const older = item('userMessage', 'first-send', { content: input })
+    const history = { id: 't1', turns: [{ id: 'older', items: [older] }] } as unknown as Thread
+    let state = loadThread(emptyState(), history)
+    state = addOptimisticUser(state, 't1', userItemFromInput('second-send', input))
+    state = loadRecentThreadHistory(state, history, null, threadOf(state))
+    expect(threadOf(state).items.map((entry) => entry.id)).toEqual(['first-send', 'second-send'])
+    state = applyNotification(state, note('turn/started', {
+      threadId: 't1',
+      turn: { id: 'next', status: 'inProgress', items: [
+        item('userMessage', 'second-item', { clientId: 'second-send', content: input }),
+      ] },
+    }))
+    expect(threadOf(state).items.map((entry) => entry.id)).toEqual(['first-send', 'second-send'])
+    expect(threadOf(state).items.every((entry) => entry.kind === 'user' && !entry.pending)).toBe(true)
+  })
+
+  it('搬运草稿占位时保留真实会话先到的回显', () => {
+    const input = textInput('同一条消息')
+    let state = addOptimisticUser(emptyState(), DRAFT_THREAD_ID, userItemFromInput('local-1', input))
+    state = applyNotification(state, note('item/completed', {
+      threadId: 't1', item: item('userMessage', 'echo', { clientId: 'local-1', content: input }),
+    }))
+    state = moveOptimisticUsers(state, DRAFT_THREAD_ID, 't1')
+    expect(state.threads[DRAFT_THREAD_ID]).toBeUndefined()
+    expect(threadOf(state).items).toMatchObject([{ id: 'local-1', text: '同一条消息' }])
+    expect(threadOf(state).items[0]).not.toHaveProperty('pending', true)
+  })
+
+  it('旧消息的重复通知和其他客户端的相同正文都保留本地占位', () => {
+    const input = textInput('相同正文')
+    const first = item('userMessage', 'old', { content: input })
+    const receive = (state: ConversationState, raw: Params) => applyNotification(state, note('item/completed', {
+      threadId: 't1', turnId: 'turn1', item: raw,
+    }))
+    let state = receive(emptyState(), first)
+    state = addOptimisticUser(state, 't1', userItemFromInput('local-1', input))
+    state = receive(state, first)
+    state = receive(state, item('userMessage', 'external', { clientId: 'external-1', content: input }))
+    expect(threadOf(state).items.map((entry) => entry.id)).toEqual(['old', 'local-1', 'external-1'])
+    expect(threadOf(state).items[1]).toMatchObject({ pending: true })
+    state = receive(state, item('userMessage', 'local-echo', { clientId: 'local-1', content: input }))
+    expect(threadOf(state).items.map((entry) => entry.id)).toEqual(['old', 'local-1', 'external-1'])
+    expect(threadOf(state).items[1]).not.toHaveProperty('pending', true)
+  })
+
+  it.each(['claude', 'pi'] as const)('%s 引导保持等待，直到在实际接收轮次中收到对应回显', (agent) => {
+    const input = textInput('补充要求')
+    const receive = (state: ConversationState, turnId: string, raw: Params) => applyNotification(state, note('item/completed', {
+      threadId: 't1', turnId, item: raw,
+    }))
+    let state = addOptimisticUser(emptyState(), 't1', pendingSteerItem(agent, 'local', input))
+    state = receive(state, 'current', item('userMessage', 'external', { content: input }))
+    expect(threadOf(state).items[0]).toMatchObject({ id: 'local', pendingSteer: true })
+
+    const echo = item('userMessage', 'server', { clientId: 'local', content: input, steering: 'nextTurn' })
+    state = receive(receive(state, 'next', echo), 'next', echo)
+    expect(threadOf(state).items.map(({ id }) => id)).toEqual(['external', 'local'])
+    expect(threadOf(state).items[1]).toMatchObject({ steering: 'nextTurn' })
+    expect(threadOf(state).items[1]).not.toHaveProperty('pendingSteer')
+    expect(threadOf(state).turns?.find(({ id }) => id === 'next')?.itemIds).toEqual(['local'])
+  })
+
+  it('旧版 Codex 的无标识回显按引导正文与附件确认送达', () => {
+    const image: UserInput = { type: 'image', url: 'data:image/png;base64,AAAA' }
+    const receive = (state: ConversationState, id: string, content: UserInput[]) =>
+      applyNotification(state, note('item/completed', { threadId: 't1', turnId: 'turn1', item: item('userMessage', id, { content }) }))
+    let state = addOptimisticUser(emptyState(), 't1', pendingSteerItem('codex', 'local', [image]))
+    state = receive(state, 'external', textInput('另一条消息'))
+    expect(threadOf(state).items[0]).toMatchObject({ pendingSteer: true })
+    state = receive(state, 'echo', [image])
+    expect(threadOf(state).items.map(({ id }) => id)).toEqual(['external', 'echo'])
+    expect(steerOutcome(threadOf(state), { clientId: 'local', turnId: 'turn1' })).toBe('delivered')
   })
 
   it('连续两条占位按到达顺序分别被回显替换', () => {
@@ -660,7 +1112,7 @@ describe('乐观用户消息', () => {
     expect(threadOf(state).items.map((entry) => entry.id)).toEqual(['l1', 'u2'])
   })
 
-  it('发送失败时撤掉占位并清掉空草稿线程', () => {
+  it('转入队列或离开草稿时撤掉占位并清掉空草稿线程', () => {
     let state = addOptimisticUser(emptyState(), DRAFT_THREAD_ID, userItemFromInput('local-1', textInput('你好')))
     state = applyNotification(state, note('item/started', {
       threadId: 't1',
@@ -670,6 +1122,25 @@ describe('乐观用户消息', () => {
     expect(state.threads[DRAFT_THREAD_ID]).toBeUndefined()
     expect(threadOf(state).items.map((item) => item.id)).toEqual(['a1'])
     expect(clearDraftThread(addOptimisticUser(emptyState(), DRAFT_THREAD_ID, userItemFromInput('l2', textInput('重试'))))).toEqual(emptyState())
+  })
+
+  it('送达未确认的气泡只由可关联的回显确认，不会吞掉下一条相同消息', () => {
+    const content = textInput('同一条正文')
+    let state = addOptimisticUser(emptyState(), 't1', userItemFromInput('request-1', content))
+    state = markOptimisticUserFailed(state, 't1', 'request-1', 'unconfirmed')
+    state = addOptimisticUser(state, 't1', userItemFromInput('request-2', content))
+    const receive = (raw: Params) => {
+      state = applyNotification(state, note('item/completed', { threadId: 't1', item: raw }))
+    }
+    receive(item('userMessage', 'legacy-echo', { content }))
+    expect(threadOf(state).items).toMatchObject([
+      { id: 'request-1', pending: true, sendError: 'unconfirmed' },
+      { id: 'legacy-echo' },
+    ])
+    receive(item('userMessage', 'late-echo', { content, clientId: 'request-1' }))
+    expect(threadOf(state).items).toHaveLength(2)
+    expect(threadOf(state).items[0]).not.toHaveProperty('sendError')
+    expect(threadOf(state).items[0]).not.toHaveProperty('pending')
   })
 })
 
@@ -710,4 +1181,67 @@ describe('进行中轮次的历史加载', () => {
     expect(agents.map((item) => item.kind === 'agent' && item.streaming)).toEqual([false, false])
     expect(state.threads.t1!.status).toBe('running')
   })
+})
+
+describe('interruptTurnIdOf', () => {
+  const base = { id: 't', items: [], pendingApprovals: [] }
+  it('运行中缺 activeTurnId 时仍可中断', () => {
+    expect(interruptTurnIdOf({ ...base, status: 'running', activeTurnId: 'a' })).toBe('a')
+    expect(interruptTurnIdOf({ ...base, status: 'running', activeTurnId: null, turns: [
+      { id: 'old', outcome: 'completed', startedAtMs: null, durationMs: null, itemIds: [] },
+      { id: 'live', startedAtMs: null, durationMs: null, itemIds: [] },
+    ] })).toBe('live')
+    expect(interruptTurnIdOf({ ...base, status: 'running', activeTurnId: null })).toBe('')
+    expect(interruptTurnIdOf({ ...base, status: 'idle', activeTurnId: null })).toBeNull()
+    expect(interruptTurnIdOf(undefined)).toBeNull()
+  })
+})
+
+describe('已结束轮次的迟到帧', () => {
+  const started = (s: ConversationState) => applyNotification(s, note('turn/started', { threadId: 't1', turn: { id: 'u1', status: 'inProgress', items: [] } }))
+  const delta = (params: Params) => note('item/agentMessage/delta', { threadId: 't1', itemId: 'a1', delta: '晚到', ...params })
+
+  it('turn/completed 之后的增量、item/started 和 turn/started 不会把会话拉回运行中', () => {
+    let s = started(emptyState())
+    s = applyNotification(s, delta({ turnId: 'u1' }))
+    s = applyNotification(s, note('turn/completed', { threadId: 't1', turn: { id: 'u1', status: 'completed', items: [] } }))
+    expect(s.threads.t1!.status).toBe('idle')
+
+    // 重连回放的旧帧晚于实时 turn/completed 到达。
+    s = applyNotification(s, delta({ turnId: 'u1' }))
+    s = applyNotification(s, note('item/started', { threadId: 't1', turnId: 'u1', item: { type: 'reasoning', id: 'r1', summary: [] } }))
+    s = started(s)
+    // 缺 turnId 的增量按条目归属判断。
+    s = applyNotification(s, delta({}))
+    const thread = s.threads.t1!
+    expect(thread.status).toBe('idle')
+    expect(thread.activeTurnId).toBeNull()
+    expect(sessionStatus(thread)).toBe('completed')
+  })
+
+  it('新一轮的帧照常标记运行中', () => {
+    let s = started(emptyState())
+    s = applyNotification(s, note('turn/completed', { threadId: 't1', turn: { id: 'u1', status: 'completed', items: [] } }))
+    s = applyNotification(s, note('item/agentMessage/delta', { threadId: 't1', turnId: 'u2', itemId: 'a2', delta: '新' }))
+    expect(s.threads.t1!.status).toBe('running')
+    expect(s.threads.t1!.activeTurnId).toBe('u2')
+  })
+})
+
+it('中途切换模型的提示插在本轮用户消息前，重新加载历史后仍在原位', () => {
+  const base = loadThread(emptyState(), { id: 't1', turns: [{ id: 'turn-1', status: 'completed', items: [
+    { type: 'userMessage', id: 'u1', clientId: 'c1', content: [{ type: 'text', text: '第一条', text_elements: [] }] },
+    { type: 'userMessage', id: 'u2', clientId: 'c2', content: [{ type: 'text', text: '第二条', text_elements: [] }] },
+  ] }] } as unknown as LoadableThread)
+  const noted = noteTurnConfig(base, 't1', { model: 'gpt-small', effort: 'low' }, { id: 'n1', text: '模型已切换', anchor: 'c2' })
+  expect(threadOf(noted).items.map((item) => item.id)).toEqual(['c1', 'n1', 'c2'])
+  expect(threadOf(noted).lastTurnConfig).toEqual({ model: 'gpt-small', effort: 'low' })
+  const reloaded = loadThread(noted, { id: 't1', turns: [{ id: 'turn-1', status: 'completed', items: [
+    { type: 'userMessage', id: 'u1', clientId: 'c1', content: [{ type: 'text', text: '第一条', text_elements: [] }] },
+    { type: 'userMessage', id: 'u2', clientId: 'c2', content: [{ type: 'text', text: '第二条', text_elements: [] }] },
+  ] }] } as unknown as LoadableThread)
+  expect(threadOf(reloaded).items.map((item) => item.id)).toEqual(['c1', 'n1', 'c2'])
+  // 消息还没回显时放在末尾。
+  const pending = noteTurnConfig(base, 't1', { model: 'gpt-big', effort: null }, { id: 'n2', text: '模型已切换', anchor: 'c3' })
+  expect(threadOf(pending).items.at(-1)?.id).toBe('n2')
 })

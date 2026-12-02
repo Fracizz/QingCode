@@ -1,15 +1,23 @@
 import { create } from 'zustand'
 import { clampSidebarWidth, parseLayoutPrefs, type ChatWidth, type LayoutPrefs } from '../lib/layout'
+import { transitionLayout } from '../lib/viewTransition'
 
 const LAYOUT_KEY = 'qn-layout'
+
+export type ThreadListReveal = { targetId: string; projectId: string; threadKey: string | null; focusProject?: boolean }
 
 type UiState = LayoutPrefs & {
   /** "添加项目"目录选择器：侧栏与欢迎页都能打开，所以放全局。 */
   directoryPickerOpen: boolean
+  /** 目录选择器要把项目加到哪个目标；为空时用当前活动目标。 */
+  directoryPickerTarget: string | null
+  threadListReveal: ThreadListReveal | null
   setSidebarWidth: (width: number) => void
   toggleSidebar: () => void
+  revealThreadList: (request: ThreadListReveal) => void
+  finishThreadListReveal: (request: ThreadListReveal) => void
   setChatWidth: (width: ChatWidth) => void
-  openDirectoryPicker: () => void
+  openDirectoryPicker: (targetId?: string) => void
   closeDirectoryPicker: () => void
 }
 
@@ -32,6 +40,8 @@ const saveLayout = ({ sidebarWidth, sidebarCollapsed, chatWidth }: LayoutPrefs):
 export const useUi = create<UiState>((set, get) => ({
   ...readLayout(),
   directoryPickerOpen: false,
+  directoryPickerTarget: null,
+  threadListReveal: null,
 
   setSidebarWidth: (width) => {
     const sidebarWidth = clampSidebarWidth(width, typeof window === 'undefined' ? undefined : window.innerWidth)
@@ -39,10 +49,25 @@ export const useUi = create<UiState>((set, get) => ({
     saveLayout(get())
   },
 
-  toggleSidebar: () => {
+  toggleSidebar: () => transitionLayout('layout', () => {
     const sidebarCollapsed = !get().sidebarCollapsed
-    set({ sidebarCollapsed })
+    set({ sidebarCollapsed, threadListReveal: null })
     saveLayout(get())
+  }),
+
+  revealThreadList: (threadListReveal) => {
+    if (!get().sidebarCollapsed) {
+      set({ threadListReveal })
+      return
+    }
+    transitionLayout('layout', () => {
+      set({ sidebarCollapsed: false, threadListReveal })
+      saveLayout(get())
+    })
+  },
+
+  finishThreadListReveal: (request) => {
+    if (get().threadListReveal === request) set({ threadListReveal: null })
   },
 
   setChatWidth: (chatWidth) => {
@@ -50,6 +75,6 @@ export const useUi = create<UiState>((set, get) => ({
     saveLayout(get())
   },
 
-  openDirectoryPicker: () => set({ directoryPickerOpen: true }),
-  closeDirectoryPicker: () => set({ directoryPickerOpen: false }),
+  openDirectoryPicker: (targetId) => set({ directoryPickerOpen: true, directoryPickerTarget: targetId ?? null }),
+  closeDirectoryPicker: () => set({ directoryPickerOpen: false, directoryPickerTarget: null }),
 }))

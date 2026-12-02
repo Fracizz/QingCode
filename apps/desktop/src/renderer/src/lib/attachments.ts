@@ -1,8 +1,10 @@
 // 输入框附件（图片 / 文件）与斜杠菜单的纯逻辑。IO（读文件、压缩、上传）在 lib/attachmentIo.ts。
 
+import { composeAttachmentText, imagePlaceholder, t } from '@qn/codex-client'
 import type { UserInput } from '@qn/codex-client'
+export { imagePlaceholder, insertAtSelection, insertImagePlaceholders, removePlaceholder, stripAttachmentPlaceholders, uniqueImageName } from '@qn/codex-client'
 
-export const MAX_ATTACHMENTS = 8
+export const MAX_ATTACHMENTS = 50
 /** 图片压缩后上限：随消息以 data URL 发送，太大会拖慢 turn/start 并占满上下文。 */
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024
 /** 超过这个边长的图片先缩放（模型侧也会缩，提前缩省带宽）。 */
@@ -38,7 +40,7 @@ export type FileAttachment = {
   error?: string
 }
 
-export type Attachment = ImageAttachment | FileAttachment
+export type Attachment = (ImageAttachment | FileAttachment) & { sourceFile?: File }
 
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
@@ -80,6 +82,10 @@ export function basename(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).pop() ?? path
 }
 
+export function composeMessageText(value: string, attachments: readonly Attachment[]): string {
+  return composeAttachmentText(value, attachments, attachments.filter((item) => item.kind === 'image'))
+}
+
 export type SkillRef = { name: string; path: string }
 
 /** 拼 turn/start 的 input：多个技能按选择顺序在最前（Claude 桥接会转成 /name 前缀），然后文字、图片、附件文件。 */
@@ -107,9 +113,9 @@ export function buildUserInput(text: string, attachments: Attachment[], skills: 
 /** 还有文件在上传或上传失败时不能发送，避免消息里漏掉附件。 */
 export function attachmentsBlocking(attachments: Attachment[]): string | null {
   if (attachments.some((item) => item.kind === 'file' && (item.status === 'pending' || item.status === 'uploading'))) {
-    return '附件上传中…'
+    return t('附件上传中…')
   }
-  if (attachments.some((item) => item.kind === 'file' && item.status === 'error')) return '有附件上传失败，请移除后再发送'
+  if (attachments.some((item) => item.kind === 'file' && item.status === 'error')) return t('有附件上传失败，请移除后再发送')
   return null
 }
 
@@ -149,15 +155,21 @@ export function consumeSlashToken(value: string, caret: number): string {
 
 export type SlashItem = {
   id: string
-  kind: 'command' | 'skill'
+  /** command 由本机执行；native 是 Agent 自己的斜杠命令，选中后写进输入框随消息发送。 */
+  kind: 'command' | 'native' | 'skill'
   name: string
   description: string
+  /** 原生命令的参数说明。 */
+  argumentHint?: string
   /** 技能来源（用户级 / 项目级 / 系统），仅展示。 */
   scope?: string
   path?: string
+  reason?: string | null
 }
 
-/** 排序：名称前缀匹配 > 名称包含 > 描述包含；同级内命令在技能之前、再按名称。 */
+const KIND_ORDER: Record<SlashItem['kind'], number> = { command: 0, native: 1, skill: 2 }
+
+/** 排序：名称前缀匹配 > 名称包含 > 描述包含；同级内置命令、原生命令按菜单顺序，技能按名称。 */
 export function filterSlashItems(items: SlashItem[], query: string): SlashItem[] {
   const q = query.trim().toLowerCase()
   const rank = (item: SlashItem): number => {
@@ -174,11 +186,11 @@ export function filterSlashItems(items: SlashItem[], query: string): SlashItem[]
     .sort(
       (a, b) =>
         a.score - b.score ||
-        (a.item.kind === b.item.kind ? 0 : a.item.kind === 'command' ? -1 : 1) ||
-        a.item.name.localeCompare(b.item.name),
+        KIND_ORDER[a.item.kind] - KIND_ORDER[b.item.kind] ||
+        (a.item.kind === 'skill' ? a.item.name.localeCompare(b.item.name) : 0),
     )
     .map((entry) => entry.item)
 }
 
-export { editUserText, splitUserText } from '@qn/codex-client'
+export { splitUserText } from '@qn/codex-client'
 

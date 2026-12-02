@@ -1,0 +1,63 @@
+import { useSyncExternalStore } from 'react'
+import { createThreadAttentionCache } from '@qn/codex-client'
+import type { AgentKind, ThreadAttentionEntry } from '@qn/protocol'
+import { serverRpc } from './client'
+import { onServerEvt, useApp } from './store'
+
+const cache = createThreadAttentionCache()
+export const attentionScope = (desktopId: string, targetId: string) => JSON.stringify([desktopId, targetId])
+
+export function threadAttentionFor(desktopId: string, targetId: string, agent: AgentKind, threadId: string): ThreadAttentionEntry | undefined {
+  return cache.getSnapshot()[attentionScope(desktopId, targetId)]
+    ?.find((entry) => entry.agent === agent && entry.threadId === threadId)
+}
+
+export function observedFailureAt(desktopId: string, targetId: string, agent: AgentKind, threadId: string): number | undefined {
+  return threadAttentionFor(desktopId, targetId, agent, threadId)?.failedAt
+}
+
+export function useAttention<T>(select: (snapshot: Readonly<Record<string, readonly ThreadAttentionEntry[]>>) => T): T {
+  return useSyncExternalStore(cache.subscribe, () => select(cache.getSnapshot()))
+}
+
+export function startThreadAttention(): () => void {
+  const ready = new Map<string, string>()
+  let fingerprint: string | undefined
+  const sync = (state: ReturnType<typeof useApp.getState>) => {
+    const connection = state.eventsConnected && state.connections.find(({ id }) => id === state.activeId)
+    const current = connection ? connection.fp : undefined
+    for (const [scope, targetId] of ready) {
+      if (connection && fingerprint === current && scope === attentionScope(connection.id, targetId) && state.targetStates[targetId]?.state === 'ready') continue
+      cache.disconnect(scope)
+      ready.delete(scope)
+    }
+    fingerprint = current
+    if (!connection) return
+    for (const [targetId, target] of Object.entries(state.targetStates)) {
+      const scope = attentionScope(connection.id, targetId)
+      if (target.state !== 'ready' || ready.has(scope)) continue
+      ready.set(scope, targetId)
+      void cache.refresh(scope, () => serverRpc(connection, { targetId, method: 'thread.attention.list' }))
+    }
+  }
+  const unsubscribe = useApp.subscribe((now, before) => {
+    if (now.eventsConnected !== before.eventsConnected || now.activeId !== before.activeId || now.connections !== before.connections ||
+      now.targetStates !== before.targetStates) sync(now)
+  })
+  const off = onServerEvt((desktopId, targetId, name, payload) => {
+    const scope = attentionScope(desktopId, targetId)
+    if (!ready.has(scope)) return
+    if (name === 'thread.attention.changed') cache.observe(scope, payload)
+    if (name === 'server.restarted') {
+      cache.disconnect(scope)
+      ready.delete(scope)
+      sync(useApp.getState())
+    }
+  })
+  sync(useApp.getState())
+  return () => {
+    unsubscribe()
+    off()
+    for (const scope of ready.keys()) cache.disconnect(scope)
+  }
+}

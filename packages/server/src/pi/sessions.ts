@@ -5,7 +5,8 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { asRecord, scalarText, type Json, type SessionMeta } from '../claude/v2'
+import { asRecord, scalarText, type Json, type SessionMeta } from '../agentV2'
+import { piUserText } from './userText'
 
 export interface PiSessionInfo {
   meta: SessionMeta
@@ -24,6 +25,8 @@ export interface SessionIo {
   readDir(dir: string): string[]
   stat(file: string): { mtimeMs: number }
   readHead(file: string, bytes: number): string
+  /** 头部之后的末尾一块，用来取最近一次改名；省略时只看头部。 */
+  readTail?(file: string, bytes: number): string
 }
 
 const HEAD_BYTES = 64 * 1024
@@ -71,7 +74,8 @@ export function parseSessionLines(lines: string[]): ParsedSessionHeader | null {
       header = record
       continue
     }
-    if (record.type === 'session_info' && !name) name = scalarText(record.name)
+    // 改名按追加记录保存，后写的覆盖先写的，空名称表示清除。
+    if (record.type === 'session_info') name = scalarText(record.name).trim()
     if (record.type === 'message' && !preview) {
       const message = asRecord(record.message)
       if (scalarText(message?.role) !== 'user') continue
@@ -86,6 +90,9 @@ export function parseSessionLines(lines: string[]): ParsedSessionHeader | null {
           .filter(Boolean)
           .join(' ')
       }
+      // 只带附件时用文件名当标题。
+      const shown = piUserText(preview)
+      preview = shown.text || shown.files.map((file) => file.split(/[\\/]/).pop()).join(' ')
     }
   }
   if (!header) return null
@@ -118,6 +125,66 @@ const defaultIo: SessionIo = {
       fs.closeSync(fd)
     }
   },
+  readTail: (file, bytes) => {
+    if (!fs.lstatSync(file).isFile()) return ''
+    const fd = fs.openSync(file, 'r')
+    try {
+      const size = fs.fstatSync(fd).size
+      const start = Math.max(HEAD_BYTES, size - bytes)
+      if (size <= start) return ''
+      const buffer = Buffer.alloc(size - start)
+      const read = fs.readSync(fd, buffer, 0, buffer.length, start)
+      return buffer.subarray(0, read).toString('utf8')
+    } finally {
+      fs.closeSync(fd)
+    }
+  },
+}
+
+type FlatSessionHeader = {
+  stamp: string
+  mtimeMs: number
+  parsed: ParsedSessionHeader | null
+  tailTitle?: string | null
+}
+
+const flatSessionHeaders = new Map<string, FlatSessionHeader>()
+
+function flatSessionHeader(file: string): FlatSessionHeader | undefined {
+  const stat = fs.lstatSync(file)
+  if (!stat.isFile()) return
+  const stamp = `${stat.dev}:${stat.ino}:${stat.size}:${stat.ctimeMs}:${stat.mtimeMs}`
+  const previous = flatSessionHeaders.get(file)
+  const header = previous?.stamp === stamp ? previous : {
+    stamp, mtimeMs: stat.mtimeMs, parsed: parseSessionLines(defaultIo.readHead(file, HEAD_BYTES).split('\n')),
+  }
+  // 平铺目录按项目筛选时会反复经过同一批文件，复用未变化的公开会话头部。
+  flatSessionHeaders.delete(file)
+  flatSessionHeaders.set(file, header)
+  if (flatSessionHeaders.size > MAX_SESSIONS * 2) flatSessionHeaders.delete(flatSessionHeaders.keys().next().value!)
+  return header
+}
+
+/** 末尾一块里最后一次改名；没有改名记录时返回 null。 */
+function tailName(io: SessionIo, file: string): string | null {
+  let tail: string
+  try {
+    tail = io.readTail?.(file, HEAD_BYTES) ?? ''
+  } catch {
+    return null
+  }
+  const lines = tail.split('\n')
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const line = lines[index]!
+    if (!line.includes('"session_info"')) continue
+    try {
+      const record = asRecord(JSON.parse(line))
+      if (record?.type === 'session_info') return scalarText(record.name).trim()
+    } catch {
+      // 分块切开的半行不是完整 JSON，继续向前找。
+    }
+  }
+  return null
 }
 
 export function listPiSessions(
@@ -142,13 +209,18 @@ export function listPiSessions(
     for (const entry of entries) {
       if (!entry.endsWith('.jsonl')) continue
       const file = path.join(dir, entry)
-      let head: string
+      let flat: FlatSessionHeader | undefined
+      let parsed: ParsedSessionHeader | null | undefined
       try {
-        head = io.readHead(file, HEAD_BYTES)
+        if (io === defaultIo && dir === root) {
+          flat = flatSessionHeader(file)
+          parsed = flat?.parsed
+        } else {
+          parsed = parseSessionLines(io.readHead(file, HEAD_BYTES).split('\n'))
+        }
       } catch {
         continue
       }
-      const parsed = parseSessionLines(head.split('\n'))
       if (!parsed || (threadId && parsed.id !== threadId)) continue
       // 自定义 session-dir 会把文件平铺，按 header 的 cwd 过滤保证只列当前项目。
       if (cwds && !cwds.some((dir) => parsed.cwd ? sameCwd(parsed.cwd, dir) : cwds.length === 1)) continue
@@ -156,15 +228,17 @@ export function listPiSessions(
       if (!sessionCwd) continue
       let updatedAt: number | undefined
       try {
-        updatedAt = Math.floor(io.stat(file).mtimeMs / 1000)
+        updatedAt = Math.floor((flat?.mtimeMs ?? io.stat(file).mtimeMs) / 1000)
       } catch {
         updatedAt = undefined
       }
+      if (flat && flat.tailTitle === undefined) flat.tailTitle = tailName(io, file)
+      const name = (flat ? flat.tailTitle : tailName(io, file)) ?? parsed.name
       const meta: SessionMeta = {
         id: parsed.id,
         cwd: sessionCwd,
         preview: parsed.preview ?? '',
-        ...(parsed.name ? { name: parsed.name } : {}),
+        ...(name ? { name } : {}),
         ...(parsed.createdAt !== undefined ? { createdAt: parsed.createdAt } : {}),
         ...(updatedAt !== undefined ? { updatedAt } : {}),
       }
@@ -179,5 +253,77 @@ function readEntries(io: SessionIo, dir: string): string[] {
     return io.readDir(dir)
   } catch {
     return []
+  }
+}
+
+/** 会话最近一次使用的模型（provider/id，与 model/list 的 id 同格式）与思考档位。 */
+export interface PiSessionConfig {
+  model: string | null
+  thinkingLevel: string | null
+}
+
+/**
+ * 按 session-format.md 的条目顺序取最后一次的模型与思考档位：
+ * model_change / thinking_level_change 是显式切换，assistant 消息上的 provider/model/thinkingLevel 是实际使用值。
+ * 会话是树形结构，这里按文件顺序取最后写入的值，对线性会话即当前分支。
+ */
+export function parseSessionConfig(lines: string[]): PiSessionConfig {
+  let model: string | null = null
+  let thinkingLevel: string | null = null
+  const setModel = (provider: string, id: string) => {
+    if (id) model = provider ? `${provider}/${id}` : id
+  }
+  for (const line of lines) {
+    if (!line.trim()) continue
+    let record: Json | null
+    try {
+      record = asRecord(JSON.parse(line))
+    } catch {
+      // 首尾分块切开的半行不是完整 JSON，忽略。
+      continue
+    }
+    if (!record) continue
+    if (record.type === 'model_change') setModel(scalarText(record.provider), scalarText(record.modelId) || scalarText(record.model))
+    else if (record.type === 'thinking_level_change') thinkingLevel = scalarText(record.thinkingLevel) || thinkingLevel
+    else if (record.type === 'message') {
+      const message = asRecord(record.message)
+      if (scalarText(message?.role) !== 'assistant') continue
+      setModel(scalarText(message?.provider), scalarText(message?.model))
+      thinkingLevel = scalarText(message?.thinkingLevel) || thinkingLevel
+    }
+  }
+  return { model, thinkingLevel }
+}
+
+const CONFIG_TAIL_BYTES = 256 * 1024
+
+/**
+ * 只读会话文件的头部与尾部各一块：头部有创建时的 model_change，尾部有最近的切换和回复。
+ * 中间的切换只在尾部没有更新记录时才会漏掉，换来大会话也只读固定字节数。
+ */
+export function readPiSessionConfig(file: string): PiSessionConfig {
+  const empty: PiSessionConfig = { model: null, thinkingLevel: null }
+  let fd: number
+  try {
+    if (!fs.lstatSync(file).isFile()) return empty
+    fd = fs.openSync(file, 'r')
+  } catch {
+    return empty
+  }
+  try {
+    const size = fs.fstatSync(fd).size
+    const read = (start: number, length: number) => {
+      const buffer = Buffer.alloc(length)
+      const count = fs.readSync(fd, buffer, 0, length, start)
+      return buffer.subarray(0, count).toString('utf8')
+    }
+    const head = read(0, Math.min(size, HEAD_BYTES))
+    const tailStart = Math.max(HEAD_BYTES, size - CONFIG_TAIL_BYTES)
+    const tail = size > tailStart ? read(tailStart, size - tailStart) : ''
+    return parseSessionConfig([...head.split('\n'), ...tail.split('\n')])
+  } catch {
+    return empty
+  } finally {
+    fs.closeSync(fd)
   }
 }

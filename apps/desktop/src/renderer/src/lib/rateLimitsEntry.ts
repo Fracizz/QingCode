@@ -1,14 +1,23 @@
-import type { RateLimitSnapshot, AccountSummary } from '@qn/codex-client'
+import type { ClaudeRateLimitSnapshot, AccountSummary, AccountUsage, ResetCreditNotice, ResetCredits } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
 import { DEFAULT_AGENT, sessionKey } from './agents'
 
 export type RateLimitEntry = {
-  snapshot: RateLimitSnapshot | null
+  snapshot: ClaudeRateLimitSnapshot | null
   account: AccountSummary | null
   updatedAt: number | null
   loading: boolean
   error: string | null
   costByThread: Record<string, number>
+  /** 仅 Codex：账号级 token 用量，独立于限额窗口。 */
+  usage?: AccountUsage | null
+  usageLoading?: boolean
+  usageError?: string | null
+  usageUpdatedAt?: number
+  /** 仅 Codex：重置卡与最近一次兑换结果。 */
+  resetCredits?: ResetCredits | null
+  resetting?: boolean
+  resetNotice?: ResetCreditNotice | null
 }
 
 /** byTarget 是 T13 的 Codex 入口；多 agent 数据统一按会话键存在 byAgent。 */

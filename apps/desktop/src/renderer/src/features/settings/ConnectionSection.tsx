@@ -1,76 +1,148 @@
-import { useEffect } from 'react'
-import { Pencil, Trash2 } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Download, Pencil, Trash2, Wifi } from 'lucide-react'
+import { t, translateMessage } from '@qn/codex-client'
 import type { SshTarget, Target } from '../../../../shared/backendApi'
-import { EmptyState } from '../../components/ui'
-import { useTargets } from '../../store/targets'
+import { sshNodeInstallCommand } from '../../../../shared/sshNodeInstall'
+import { openForceUpdate } from '../../components/ForceUpdateDialog'
+import { openSshNodeInstall } from '../../components/SshNodeInstallDialog'
+import { SshNodeInstallNotice } from '../../components/SshNodeInstallNotice'
+import { targetDisplayName } from '../../components/targetName'
+import { Checkbox, EmptyState, ErrorNote } from '../../components/ui'
+import { canShowServerUpdate, isServerUpdatePending, isTargetBusy, targetStateLabel } from '../../lib/targetStatus'
+import { needsSshPassword, useTargets } from '../../store/targets'
 
 function kindLabel(target: Target): string {
-  if (target.kind === 'local') return '本机'
+  if (target.kind === 'local') return t('本机')
   if (target.kind === 'ssh') return 'SSH'
-  return '直连'
+  return t('直连')
 }
 
 function addressOf(target: Target): string {
-  if (target.kind === 'local') return '本机进程'
+  if (target.kind === 'local') return t('本机进程')
   return `${target.host}:${target.port}`
 }
 
-/** 只读列表；编辑/删除交回宿主，避免在此重复实现连接表单。 */
+function AutoConnectCheckbox({ target }: { target: SshTarget }) {
+  const save = useTargets((state) => state.setAutoConnectOnStartup)
+  const [saving, setSaving] = useState(false)
+
+  return (
+    <Checkbox checked={target.autoConnectOnStartup !== false} disabled={saving} onChange={(enabled) => {
+      setSaving(true)
+      void save(target.id, enabled).finally(() => setSaving(false))
+    }}>
+      <span className="sr-only">{targetDisplayName(target)} · </span>
+      {t('启动时自动连接')}
+    </Checkbox>
+  )
+}
+
+/** 连接、编辑和删除复用宿主的流程。 */
 export function ConnectionSection({
+  onConnectTarget,
   onEditTarget,
   onRemoveTarget,
 }: {
+  onConnectTarget?: (id: string) => void
   onEditTarget?: (target: SshTarget) => void
   onRemoveTarget?: (id: string) => void
 }) {
   const targets = useTargets((state) => state.targets)
+  const states = useTargets((state) => state.states)
+  const connectErrors = useTargets((state) => state.connectErrors)
   const loaded = useTargets((state) => state.loaded)
   const load = useTargets((state) => state.load)
+  const markErrorsSeen = useTargets((state) => state.markErrorsSeen)
 
   useEffect(() => {
     if (!loaded) void load()
   }, [loaded, load])
 
+  // 页面可见即视为已读：当前及页面打开期间新出现的失败都不再亮侧栏红点。
+  useEffect(() => {
+    markErrorsSeen()
+  }, [states, markErrorsSeen])
+
   if (targets.length === 0) {
-    return <EmptyState>正在读取已保存的连接…</EmptyState>
+    return <EmptyState>{t('正在读取已保存的连接…')}</EmptyState>
   }
 
+  const failure = t('连接失败')
   return (
     <ul className="space-y-1.5">
-      {targets.map((target) => (
-        <li
-          key={target.id}
-          className="flex items-center gap-3 rounded-lg border border-qn-border bg-white/[0.02] px-3 py-2"
-        >
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              <span className="truncate text-[13px] text-qn-text">{target.name}</span>
-              <span className="rounded-md bg-white/[0.06] px-1.5 text-[11px] leading-5 text-qn-muted">
-                {kindLabel(target)}
-              </span>
+      {targets.map((target) => {
+        const status = states[target.id]
+        const state = status?.state ?? 'idle'
+        const busy = isTargetBusy(state)
+        const reason = state === 'error' ? connectErrors[target.id] || status?.detail || '' : ''
+        const needsNode = target.kind === 'ssh' && Boolean(sshNodeInstallCommand(reason))
+        const needsPassword = target.kind === 'ssh' && state === 'idle' &&
+          target.autoConnectOnStartup !== false && needsSshPassword(target)
+        return (
+          <li key={target.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-qn-inset px-3 py-2">
+            <div className="min-w-0 flex-1 basis-32">
+              <div className="flex items-center gap-2">
+                <span className="truncate text-ui text-qn-text">{targetDisplayName(target)}</span>
+                <span className="rounded-md bg-qn-fg/[0.06] px-1.5 text-ui-xs leading-5 text-qn-muted">
+                  {kindLabel(target)}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-baseline gap-x-2">
+                <span className="truncate font-mono text-ui-sm text-qn-dim">{addressOf(target)}</span>
+                {isServerUpdatePending(status) && <span className="text-ui-xs text-qn-muted">{t('Server 待更新')}</span>}
+                {needsPassword && <span className="text-ui-xs text-qn-muted">{t('自动连接需要已保存的 SSH 密码')}</span>}
+              </div>
             </div>
-            <div className="truncate font-mono text-[12px] text-qn-dim">{addressOf(target)}</div>
-          </div>
-          {target.kind === 'ssh' && onEditTarget && (
-            <button
-              type="button"
-              className="qn-button-subtle flex shrink-0 items-center gap-1 px-2.5 py-1 text-[12px]"
-              onClick={() => onEditTarget(target)}
-            >
-              <Pencil size={13} /> 编辑
-            </button>
-          )}
-          {target.kind !== 'local' && onRemoveTarget && (
-            <button
-              type="button"
-              className="qn-button-subtle flex shrink-0 items-center gap-1 px-2.5 py-1 text-[12px] text-qn-danger"
-              onClick={() => onRemoveTarget(target.id)}
-            >
-              <Trash2 size={13} /> 删除
-            </button>
-          )}
-        </li>
-      ))}
+            {target.kind === 'ssh' && <AutoConnectCheckbox target={target} />}
+            {target.kind === 'ssh' && state !== 'ready' && onConnectTarget && (
+              <button
+                type="button"
+                className="qn-button-subtle flex shrink-0 items-center gap-1 px-2.5 py-1 text-ui-sm disabled:opacity-40"
+                disabled={busy}
+                onClick={() => onConnectTarget(target.id)}
+              >
+                <Wifi size={13} aria-hidden />
+                {busy ? translateMessage(targetStateLabel[state]) : state === 'error' ? t('重试连接') : t('连接')}
+              </button>
+            )}
+            {!needsNode && canShowServerUpdate(target, status) && (
+              <button
+                type="button"
+                className="qn-button-subtle flex shrink-0 items-center gap-1 px-2.5 py-1 text-ui-sm disabled:opacity-40"
+                disabled={status?.serverUpToDate === true}
+                onClick={(event) => openForceUpdate(target, event.currentTarget)}
+              >
+                <Download size={13} aria-hidden /> {t('强制更新 Server')}
+              </button>
+            )}
+            {target.kind === 'ssh' && onEditTarget && (
+              <button
+                type="button"
+                className="qn-button-subtle flex shrink-0 items-center gap-1 px-2.5 py-1 text-ui-sm"
+                onClick={() => onEditTarget(target)}
+              >
+                <Pencil size={13} /> {t('编辑')}
+              </button>
+            )}
+            {target.kind !== 'local' && onRemoveTarget && (
+              <button
+                type="button"
+                className="qn-button-subtle flex shrink-0 items-center gap-1 px-2.5 py-1 text-ui-sm text-qn-danger"
+                onClick={() => onRemoveTarget(target.id)}
+              >
+                <Trash2 size={13} /> {t('删除')}
+              </button>
+            )}
+            {target.kind === 'ssh' && state === 'error' && (needsNode ? (
+              <SshNodeInstallNotice message={reason} className="mt-1 basis-full"
+                onInstall={(event) => openSshNodeInstall({ target, trigger: event.currentTarget })} />
+            ) : (
+              <ErrorNote message={reason && reason !== failure ? `${failure}\n${translateMessage(reason)}` : failure}
+                variant="compact" className="basis-full select-text" />
+            ))}
+          </li>
+        )
+      })}
     </ul>
   )
 }

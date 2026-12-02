@@ -1,0 +1,568 @@
+import {
+  applyNotification, applyServerRequest, CodexRpc, createDeltaBuffer, emptyState, failActiveThreads,
+  interruptTurn, interruptTurnIdOf, isStreamDelta, t, type ServerNotification, type ServerRequest,
+} from '@qn/codex-client'
+import type { ServerResult } from '@qn/protocol'
+import type { AgentKind } from '../../../shared/backendApi'
+import { call, on, onBackendRestart } from '../lib/backend'
+import { attachResult, BackendCodexTransport, maxSeq, openSeq } from '../lib/codexTransport'
+import { describeCodexOpenError, friendlyError } from '../lib/errors'
+import {
+  agentLabel, AGENTS, classifyAgentOpenError, DEFAULT_AGENT, emptyAgentStatus, exitedAgentOf,
+  preferredAgent, sessionKey, type AgentAvailability,
+} from '../lib/agents'
+import { agentPrefs } from '../features/settings/settingsModel'
+import { useSettings } from '../features/settings/settingsStore'
+import { useRateLimits } from './rateLimits'
+import { resetDraftAccess, resetTargetAccess, targetAgentKeyPrefix } from '../features/access/accessModel'
+import { configuredAgentOpen } from '../features/access/openConfig'
+import { threadKey } from '../lib/threads'
+import { useModels } from './models'
+import { skillsKey, useSkills } from './skills'
+import { restoreTargetConnection, useTargets } from './targets'
+import { useThreadPrefs } from './threadPrefs'
+import { markThreadUnread, parseUnreadChange, pullThreadUnread } from './unreadSync'
+import { failureFor, isOpeningChat, viewingThread, type ChatAddress, type CodexStore, type TargetSession } from './codexState'
+
+const AUTO_ARCHIVE_INTERVAL_MS = 60 * 60 * 1000
+// 自动探测失败后的冷却时间；用户手动"重新检测"或链路重连时不受限制。
+const OPEN_RETRY_COOLDOWN_MS = 30_000
+
+export function createCodexSessions({ get, set }: CodexStore, {
+  onNotification, expireSides, flushPending, pausePending, archiveInactiveLocalThreads,
+}: {
+  onNotification: (session: TargetSession, notification: ServerNotification) => void
+  expireSides: (targetId: string, agent: AgentKind, threadId?: string) => void
+  flushPending: (chat: ChatAddress) => Promise<void>
+  pausePending: (chat: ChatAddress, message: string) => void
+  archiveInactiveLocalThreads: (days: number, isCurrent: () => boolean) => Promise<void>
+}) {
+  let subscribed = false
+  let offEvents: Array<() => void> = []
+
+  const opening = new Map<string, Promise<boolean>>()
+  const restartEpochs = new Map<string, number>()
+  const probing = new Map<string, Promise<void>>()
+  // 流式增量先缓冲、定时合并成一次 set（见 createDeltaBuffer）；其他通知和任何会话写入前都会先冲刷，保证写入顺序不变。
+  const deltas = createDeltaBuffer((key, list) => {
+    set((state) => {
+      const session = state.sessions[key]
+      if (!session) return state
+      const next = list.reduce(applyNotification, session.state)
+      if (next === session.state) return state
+      return { sessions: { ...state.sessions, [key]: { ...session, state: next } } }
+    })
+  })
+  const flushDeltas = deltas.flush
+
+  const patchSession = (key: string, update: (session: TargetSession) => TargetSession): void => {
+    flushDeltas(key)
+    set((state) => {
+      const session = state.sessions[key]
+      if (!session) return state
+      let next = update(session)
+      if (next === session) return state
+      if (next.state !== session.state && next.approvalSubmissions?.size) {
+        const active = [...next.approvalSubmissions].filter(([id, { threadId }]) =>
+          next.state.threads[threadId]?.pendingApprovals.some((approval) => approval.requestId === id))
+        if (active.length !== next.approvalSubmissions.size) {
+          next = { ...next, approvalSubmissions: active.length ? new Map(active) : undefined }
+        }
+      }
+      return { sessions: { ...state.sessions, [key]: next } }
+    })
+  }
+
+  const patchAgent = (targetId: string, agent: AgentKind, status: AgentAvailability): void => {
+    set((state) => ({
+      agents: {
+        ...state.agents,
+        [targetId]: { ...(state.agents[targetId] ?? emptyAgentStatus()), [agent]: status },
+      },
+    }))
+  }
+
+  const statusFor = (targetId: string, agent: AgentKind): AgentAvailability | undefined =>
+    get().agents[targetId]?.[agent]
+
+  const defaultFor = (targetId: string): AgentKind => {
+    const { settings } = useSettings.getState()
+    return preferredAgent(
+      get().agents[targetId],
+      settings.defaultAgents[targetId],
+      AGENTS.filter((agent) => agentPrefs(settings, targetId, agent).enabled),
+    )
+  }
+
+  const openParams = (targetId: string, agent: AgentKind) =>
+    configuredAgentOpen(agent, agentPrefs(useSettings.getState().settings, targetId, agent))
+
+  const configDirFor = (targetId: string, agent: AgentKind): string | undefined => {
+    const params = openParams(targetId, agent)
+    return params.codexHome ?? params.claudeConfigDir
+  }
+
+  const sessionFor = (targetId: string, agent: AgentKind): TargetSession => {
+    const key = sessionKey(targetId, agent)
+    const existing = get().sessions[key]
+    if (existing) return existing
+
+    const transport = new BackendCodexTransport(targetId, agent)
+    const rpc = new CodexRpc(transport, { timeoutMs: 30_000 })
+    const session: TargetSession = {
+      key,
+      targetId,
+      agent,
+      rpc,
+      transport,
+      state: emptyState(),
+      threadsAwaitingResume: new Set(),
+      opened: false,
+      openedConfig: null,
+      opening: false,
+      openError: null,
+      openFailure: null,
+      openFailedAt: null,
+      agentVersion: null,
+      lastSeq: null,
+    }
+    set((state) => ({ sessions: { ...state.sessions, [key]: session } }))
+
+    rpc.onNotification((notification: ServerNotification) => {
+      if (isStreamDelta(notification)) {
+        deltas.push(key, notification)
+        return
+      }
+      patchSession(key, (current) => {
+        const state = applyNotification(current.state, notification)
+        return state === current.state ? current : { ...current, state }
+      })
+      onNotification(session, notification)
+    })
+    rpc.onServerRequest((request: ServerRequest) => {
+      patchSession(key, (current) => {
+        const state = applyServerRequest(current.state, request)
+        return state === current.state ? current : { ...current, state }
+      })
+    })
+    return session
+  }
+
+  const prefetchSkills = (session: TargetSession, force = false): void => {
+    const { targetId, agent, rpc, openedConfig } = session
+    const cwd = get().currentTargetId === targetId ? get().currentCwd : null
+    if (cwd && agent !== 'pi') {
+      void useSkills.getState().load(skillsKey(targetId, agent, cwd, openedConfig?.directory), cwd, rpc, force)
+    }
+  }
+
+  const ensureOpen = async (targetId: string, agent: AgentKind = DEFAULT_AGENT, autoConnect = true): Promise<boolean> => {
+    const key = sessionKey(targetId, agent)
+    const current = get().sessions[key]
+    const params = openParams(targetId, agent)
+    const directory = params.codexHome ?? params.claudeConfigDir
+    const busy = opening.get(key)
+    if (busy) return (await busy) && ensureOpen(targetId, agent, autoConnect)
+    if (current?.opened && current.openedConfig?.directory === directory) return true
+
+    const session = sessionFor(targetId, agent)
+    const restartEpoch = restartEpochs.get(key)
+    patchSession(key, (value) => ({ ...value, opening: true, openError: null }))
+
+    const task = (async () => {
+      try {
+        const open = () => call('server.req', { targetId, method: 'codex.open', params })
+        const previousTarget = useTargets.getState().states[targetId]
+        const opened = await open().catch(async (err: unknown) => {
+          if ((err as { code?: unknown })?.code !== 'not_connected') throw err
+          const currentTarget = useTargets.getState().states[targetId]
+          const justConnected = currentTarget !== previousTarget && currentTarget?.state === 'ready'
+          if (!justConnected && !(await restoreTargetConnection(targetId, autoConnect))) throw err
+          if (restartEpoch !== restartEpochs.get(key)) return null
+          return open()
+        })
+        if (restartEpoch !== restartEpochs.get(key)) return false
+        const version =
+          typeof (opened as { agentVersion?: unknown })?.agentVersion === 'string'
+            ? ((opened as { agentVersion: string }).agentVersion)
+            : null
+        const capabilities = (opened as ServerResult<'codex.open'> | null)?.capabilities
+        if (directory && capabilities?.agentConfigDir !== true) {
+          throw new Error(t('目标服务暂不支持 Agent 配置目录，请升级目标服务后重试'))
+        }
+        const replaced = session.openedConfig !== null && session.openedConfig.directory !== directory
+        if (replaced) {
+          expireSides(targetId, agent)
+          // 配置目录换了（账号/提供方可能不同），清掉旧目录的模型和额度。
+          useModels.getState().invalidate(targetId, agent)
+          useRateLimits.getState().reset(targetId, agent)
+          const prefix = targetAgentKeyPrefix(targetId, agent)
+          patchSession(key, (value) => ({ ...value, state: emptyState(), threadsAwaitingResume: new Set() }))
+          set((state) => ({
+            access: resetTargetAccess(state.access, targetId, agent),
+            pendingSends: agent === 'codex'
+              ? Object.fromEntries(Object.entries(state.pendingSends).filter(([key]) => !key.startsWith(prefix)))
+              : state.pendingSends,
+            threadLists: Object.fromEntries(Object.entries(state.threadLists).map(([id, list]) => [
+              id, list.targetId === targetId ? { ...list, threads: list.threads.filter((thread) => thread.agent !== agent) } : list,
+            ])),
+            ...(state.currentTargetId === targetId ? {
+              ...(state.currentAgent === agent && state.currentThreadId !== null ? {
+                currentThreadId: null,
+                notice: t('{agent} 配置目录已切换，请重新选择对话', { agent: agentLabel(agent) }),
+              } : {}),
+            } : {}),
+          }))
+        }
+        let lastSeq = maxSeq(openSeq(opened), session.transport.getLastSeq())
+
+        try {
+          // 每个 agent 有独立的回放缓冲，attach 必须带上 agent。
+          const attached = await call('server.req', {
+            targetId,
+            method: 'codex.attach',
+            params: { agent, sinceSeq: lastSeq ?? 0 },
+          })
+          const info = attachResult(attached)
+          lastSeq = maxSeq(lastSeq, info.lastSeq)
+          if (info.truncated) {
+            set({ notice: t('{agent} 历史缓冲已裁剪，请重新打开对话加载完整记录', { agent: agentLabel(agent) }) })
+          }
+        } catch (err) {
+          if ((err as { code?: unknown })?.code === 'agent_restarting') throw err
+          // 旧版 daemon 没有 attach 时仍能正常对话。
+        }
+
+        if (restartEpoch !== restartEpochs.get(key)) return false
+        session.transport.setLastSeq(lastSeq)
+        patchSession(key, (value) => ({
+          ...value,
+          opened: true,
+          openedConfig: { directory, accessModes: capabilities?.accessModes === true,
+            ephemeralNoTools: capabilities?.ephemeralNoTools === true, mcpStatus: capabilities?.mcpStatus === true,
+            mcpReload: capabilities?.mcpReload === true },
+          opening: false,
+          openError: null,
+          openFailure: null,
+          openFailedAt: null,
+          agentVersion: version,
+          lastSeq,
+        }))
+        if (agent === 'codex') patchAgent(targetId, agent, { state: 'ready', ...(version ? { version } : {}) })
+        // 每次打开都预取模型，重连时也重新读取；不等切换 Agent 或打开选择器。
+        void useModels.getState().load(targetId, agent, session.rpc, true)
+        const ready = get().sessions[key]
+        if (ready) prefetchSkills(ready, true)
+        if (replaced) void useRateLimits.getState().refresh(targetId, agent)
+        for (const threadId of Object.keys(get().sessions[key]?.state.threads ?? {})) {
+          void flushPending({ targetId, agent, threadId })
+        }
+        return true
+      } catch (err) {
+        if (restartEpoch !== restartEpochs.get(key)) return false
+        const code = (err as { code?: unknown })?.code
+        const target = useTargets.getState()
+        const connectionError = target.states[targetId]
+        const message = code === 'not_connected'
+          ? friendlyError(connectionError?.state === 'error' ? connectionError.detail : undefined, t('项目主机未连接'))
+          : agent === 'codex'
+            ? describeCodexOpenError(err, targetId)
+            : friendlyError(err, agent === 'pi' ? t('打开 pi 失败') : t('打开 Claude 失败'))
+        patchSession(key, (value) => ({
+          ...value,
+          opened: code === 'config_dir_busy' && value.opened,
+          opening: false,
+          openError: message,
+          openFailure: err,
+          openFailedAt: Date.now(),
+        }))
+        if (agent === 'codex' && code !== 'config_dir_busy') {
+          patchAgent(targetId, agent, classifyAgentOpenError(agent, err))
+        }
+        return false
+      } finally {
+        opening.delete(key)
+        patchSession(key, (value) => ({ ...value, opening: false }))
+      }
+    })()
+
+    opening.set(key, task)
+    return task
+  }
+
+  const probeAgents = async (targetId: string, force = false): Promise<void> => {
+    const busy = probing.get(targetId)
+    if (busy) {
+      if (!force) return busy
+      await busy.catch(() => undefined)
+      return probeAgents(targetId, true)
+    }
+    const task = (async () => {
+      // 各 Agent 独立检测，Codex 可用性检查只读目标机文件。
+      await Promise.all(AGENTS.map(async (agent) => {
+        const key = sessionKey(targetId, agent)
+        const session = get().sessions[key]
+        if (session?.opened && session.openedConfig?.directory === configDirFor(targetId, agent)) {
+          if (force) void useModels.getState().load(targetId, agent, session.rpc, true)
+          prefetchSkills(session, force)
+          patchAgent(targetId, agent, {
+            state: 'ready',
+            ...(session.agentVersion ? { version: session.agentVersion } : {}),
+          })
+          return
+        }
+        if (agent === 'codex') {
+          patchAgent(targetId, agent, { state: 'checking' })
+          let status: AgentAvailability
+          try {
+            const { codexPath } = openParams(targetId, agent)
+            const result = await call('server.req', { targetId, method: 'codex.probe', params: { codexPath } })
+            const available = (result as ServerResult<'codex.probe'> | undefined)?.available
+            status = available === true ? { state: 'ready' }
+              : available === false ? { state: 'unavailable' } : { state: 'unknown' }
+          } catch (err) {
+            // 旧 daemon 没有此方法。保留未知状态，用户仍能正常打开对话。
+            status = (err as { code?: unknown })?.code === 'method' ? { state: 'unknown' } : classifyAgentOpenError(agent, err)
+          }
+          const current = get().sessions[key]
+          if (current === session && !current?.opening) patchAgent(targetId, agent, status)
+          return
+        }
+        const status = statusFor(targetId, agent)
+        if (
+          !force && session && !session.opening && session.openFailedAt != null &&
+          Date.now() - session.openFailedAt < OPEN_RETRY_COOLDOWN_MS &&
+          (status?.state === 'unavailable' || status?.state === 'error')
+        ) return
+        patchAgent(targetId, agent, { state: 'checking' })
+        const ok = await ensureOpen(targetId, agent, false)
+        const after = get().sessions[key]
+        patchAgent(
+          targetId,
+          agent,
+          ok
+            ? { state: 'ready', ...(after?.agentVersion ? { version: after.agentVersion } : {}) }
+            : classifyAgentOpenError(agent, after?.openFailure ?? new Error(after?.openError ?? '')),
+        )
+      }))
+      set((state) => {
+        if (state.currentTargetId !== targetId || state.currentThreadId) return state
+        const nextAgent = defaultFor(targetId)
+        if (state.currentAgent === nextAgent) return state
+        const unavailable = state.agents[targetId]?.[state.currentAgent]?.state === 'unavailable'
+        if (state.sending && !unavailable) return state
+        if (state.draftAgentExplicit && !unavailable && agentPrefs(useSettings.getState().settings, targetId, state.currentAgent).enabled) return state
+        // 探测切换草稿 Agent 时，清除上一个 Agent 留在输入框里的错误。
+        return { currentAgent: nextAgent, draftAgentExplicit: false, error: null, access: resetDraftAccess(state.access) }
+      })
+    })()
+    probing.set(targetId, task)
+    try {
+      await task
+    } finally {
+      probing.delete(targetId)
+    }
+  }
+
+  const interruptFor = async (
+    targetId: string,
+    agent: AgentKind,
+    threadId: string | null,
+  ): Promise<void> => {
+    if (!threadId) {
+      set({ notice: t('当前没有运行中的 turn') })
+      return
+    }
+    const session = get().sessions[sessionKey(targetId, agent)]
+    if (!session) return
+    const turnId = interruptTurnIdOf(session.state.threads[threadId])
+    if (turnId === null) {
+      set({ notice: t('当前没有运行中的 turn') })
+      return
+    }
+    try {
+      await interruptTurn(session.rpc, threadId, turnId)
+      set({ notice: t('已请求中断当前 turn') })
+    } catch (err) {
+      set({ error: friendlyError(err, t('中断失败')) })
+    }
+  }
+
+  const requireThreadSession = async (targetId: string, agent: AgentKind): Promise<TargetSession> => {
+    const ready = await ensureOpen(targetId, agent)
+    const session = get().sessions[sessionKey(targetId, agent)]
+    if (ready && session) return session
+    throw new Error(session?.openError ?? t('{agent} 未就绪', { agent: agentLabel(agent) }))
+  }
+
+  /**
+   * 在当前目标的指定 agent 会话上，对 threadId 执行一次 RPC。
+   * 失败时只有该会话正在显示才写入 error，侧栏里对其他会话的操作改用提示。
+   */
+  const withSession = async <T,>(
+    agent: AgentKind,
+    threadId: string,
+    fallback: string,
+    run: (session: TargetSession) => Promise<T>,
+  ): Promise<T | null> => {
+    const targetId = get().currentTargetId
+    if (!targetId) {
+      set({ error: t('请先选择目标') })
+      return null
+    }
+    const chat = { targetId, agent, threadId }
+    try {
+      if (isOpeningChat(get(), chat)) throw new Error(t('请等待对话打开后重试'))
+      const session = await requireThreadSession(targetId, agent)
+      if (isOpeningChat(get(), chat)) throw new Error(t('请等待对话打开后重试'))
+      return await run(session)
+    } catch (err) {
+      const message = friendlyError(err, fallback)
+      set((state) => failureFor(state, chat, message))
+      return null
+    }
+  }
+
+  const init = () => {
+    if (subscribed) return () => undefined
+    subscribed = true
+    let stopped = false
+    let checkingArchive = false
+    let checkAgain = false
+    const initialSettings = useSettings.getState()
+    let savedArchiveDays = initialSettings.loaded && !initialSettings.saving ? initialSettings.settings.general.autoArchiveDays : 0
+    const checkArchive = () => {
+      const days = savedArchiveDays
+      const isCurrent = () => !stopped && savedArchiveDays === days &&
+        useSettings.getState().settings.general.autoArchiveDays === days && useTargets.getState().states.local?.state === 'ready'
+      if (!days || !isCurrent()) return
+      if (checkingArchive) {
+        checkAgain = true
+        return
+      }
+      checkingArchive = true
+      void archiveInactiveLocalThreads(days, isCurrent).catch(() => undefined).finally(() => {
+        checkingArchive = false
+        if (checkAgain) {
+          checkAgain = false
+          checkArchive()
+        }
+      })
+    }
+    const archiveTimer = setInterval(checkArchive, AUTO_ARCHIVE_INTERVAL_MS)
+    offEvents = [
+      onBackendRestart(() => {
+        for (const session of Object.values(get().sessions)) {
+          if (session.approvalSubmissions) patchSession(session.key, (value) => ({ ...value, approvalSubmissions: undefined }))
+        }
+      }),
+      useSettings.subscribe((state, previous) => {
+        if (!state.loaded || state.saving) return
+        const days = state.settings.general.autoArchiveDays
+        if (savedArchiveDays === days && previous.settings.general.autoArchiveDays === days) return
+        savedArchiveDays = days
+        checkArchive()
+      }),
+      useTargets.subscribe((state, previous) => {
+        if (state.states.local?.state === 'ready' && previous.states.local?.state !== 'ready') checkArchive()
+      }),
+      on('server.evt', (payload) => {
+        if (payload.name === 'thread.unread') {
+          const change = parseUnreadChange(payload.payload)
+          if (!change) return
+          if (change.unread && viewingThread(get(), { targetId: payload.targetId, agent: change.agent, threadId: change.threadId })) {
+            markThreadUnread(payload.targetId, change.agent, change.threadId, false, change.failedAt)
+          } else {
+            useThreadPrefs.getState().setUnread(payload.targetId, threadKey(change.agent, change.threadId), change.unread)
+          }
+          return
+        }
+        if (payload.name === 'server.restarted') {
+          for (const session of Object.values(get().sessions)) {
+            if (session.targetId !== payload.targetId) continue
+            useModels.getState().invalidate(payload.targetId, session.agent)
+            session.transport.resetLastSeq()
+            patchSession(session.key, (value) => ({
+              ...value,
+              opened: false,
+              lastSeq: null,
+              state: failActiveThreads(value.state, t('Server 已重启，进行中的任务已中断')),
+              threadsAwaitingResume: new Set(Object.keys(value.state.threads)),
+            }))
+            expireSides(payload.targetId, session.agent)
+            patchAgent(payload.targetId, session.agent, { state: 'unknown' })
+          }
+          return
+        }
+        const exitedAgent = exitedAgentOf(payload.name, payload.payload)
+        if (!exitedAgent) return
+        const key = sessionKey(payload.targetId, exitedAgent)
+        const session = get().sessions[key]
+        const restarting = (payload.payload as { restarting?: unknown } | null)?.restarting === true
+        if (restarting) restartEpochs.set(key, (restartEpochs.get(key) ?? 0) + 1)
+        // 只有真正打开过的会话才算"进程退出"；探测/启动失败（如目标机没装 codex）不是退出，
+        // 否则在用 pi 时也会因为探测 codex 不停弹出提示。
+        if (!session || (!session.opened && !restarting)) return
+        const message = restarting
+          ? t('{agent} 的运行任务因强制重启已中断', { agent: agentLabel(exitedAgent) })
+          : t('{agent} 进程已退出', { agent: agentLabel(exitedAgent) })
+        if (restarting) {
+          for (const threadId of Object.keys(session.state.threads)) {
+            pausePending({ targetId: payload.targetId, agent: exitedAgent, threadId }, t('Agent 已退出，队列已暂停'))
+          }
+        }
+        useModels.getState().invalidate(payload.targetId, exitedAgent)
+        patchSession(key, (value) => ({
+          ...value,
+          state: failActiveThreads(value.state, message),
+          opened: false,
+          openError: restarting ? null : t('{agent} 进程已退出，下次操作将重新启动', { agent: agentLabel(value.agent) }),
+          ...(restarting ? {
+            threadsAwaitingResume: new Set(Object.keys(value.state.threads)),
+            openFailedAt: null,
+          } : {}),
+        }))
+        expireSides(payload.targetId, exitedAgent)
+        patchAgent(payload.targetId, exitedAgent, { state: 'unknown' })
+        if (!restarting && get().currentTargetId === payload.targetId && get().currentAgent === exitedAgent) {
+          set({ notice: t('{agent} 进程已退出，请重试', { agent: agentLabel(exitedAgent) }) })
+        }
+      }),
+      on('target.state', (payload) => {
+        if (payload.state !== 'ready') {
+          // 链路断过之后 agent 进程可能已经换了，下次操作必须重新 codex.open。
+          // 失败冷却也一并清掉：重连后目标环境可能已变化（如刚装好 Agent），应立即重新探测。
+          for (const session of Object.values(get().sessions)) {
+            if (session.targetId !== payload.id || (!session.opened && session.openFailedAt == null && !session.approvalSubmissions)) continue
+            useModels.getState().invalidate(payload.id, session.agent)
+            patchSession(session.key, (value) => ({ ...value, opened: false, openFailedAt: null, approvalSubmissions: undefined }))
+          }
+          return
+        }
+        for (const session of Object.values(get().sessions)) {
+          if (session.targetId === payload.id && (session.openFailure as { code?: unknown } | null)?.code === 'not_connected') {
+            patchSession(session.key, (value) => ({ ...value, openError: null, openFailure: null, openFailedAt: null }))
+          }
+        }
+        void pullThreadUnread(payload.id, (agent, threadId) => viewingThread(get(), { targetId: payload.id, agent, threadId }))
+        // 启动时项目可能先于连接恢复，就绪后才能查到这个目录的历史会话。
+        if (get().currentTargetId === payload.id && get().currentCwd) void get().refreshThreads()
+        else void get().probeAgents(payload.id)
+      }),
+    ]
+    checkArchive()
+    for (const [targetId, value] of Object.entries(useTargets.getState().states)) {
+      if (value?.state === 'ready') void pullThreadUnread(targetId, (agent, threadId) => viewingThread(get(), { targetId, agent, threadId }))
+    }
+    return () => {
+      stopped = true
+      clearInterval(archiveTimer)
+      for (const off of offEvents) off()
+      offEvents = []
+      subscribed = false
+    }
+  }
+
+  return { patchSession, flushDeltas, sessionFor, ensureOpen, statusFor, defaultFor, configDirFor, probeAgents,
+    interruptFor, requireThreadSession, withSession, init }
+}

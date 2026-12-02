@@ -1,8 +1,12 @@
-import { useEffect, useRef } from 'react'
-import { LockKeyhole } from 'lucide-react'
+import { useEffect, useRef, useState, type MouseEvent, type RefObject } from 'react'
+import { ContextMenu } from 'radix-ui'
+import { Copy, LockKeyhole, MessageSquarePlus } from 'lucide-react'
 import { EditorView } from '@codemirror/view'
 import { Transaction } from '@codemirror/state'
+import { t } from '@qn/codex-client'
 import { useSetting } from '../../settings/settingsStore'
+import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator } from '../../../components/primitives'
+import { copyText } from '../../../lib/clipboard'
 import { cn } from '../../../lib/cn'
 import { readOnlyLabel, readOnlyReason } from '../editModel'
 import { loadedLabel } from '../filesModel'
@@ -19,10 +23,14 @@ import {
 } from './stateCache'
 
 type Props = {
+  viewRef: RefObject<EditorView | null>
   tab: Tab
   onChange: (text: string) => void
   onSave: () => void
   onLoadMore: () => void
+  referencePath?: string
+  onAddReference: (reference: string) => boolean
+  onCopyReference: (reference: string) => void
   className?: string
 }
 
@@ -30,10 +38,12 @@ type Props = {
  * 受控文档但保留每个标签自己的 EditorState：切换标签时销毁 DOM、缓存 state，
  * 回来时连同撤销栈、选区一起恢复；外部重载用整篇替换，滚动位置不动。
  */
-export function CodeEditor({ tab, onChange, onSave, onLoadMore, className }: Props) {
+export function CodeEditor({ viewRef, tab, onChange, onSave, onLoadMore, referencePath, onAddReference, onCopyReference, className }: Props) {
   const hostRef = useRef<HTMLDivElement>(null)
-  const viewRef = useRef<EditorView | null>(null)
+  const [menu, setMenu] = useState<{ tabId: string; selection: string; reference: string | null } | null>(null)
+  const addedToChat = useRef(false)
   const fontSize = useSetting((settings) => settings.general.editorFontSize)
+  const fontFamily = useSetting((settings) => settings.general.editorFontFamily)
   const jumped = useRef<string | null>(null)
   const reason = readOnlyReason(tab)
   const readOnly = reason !== null
@@ -44,7 +54,7 @@ export function CodeEditor({ tab, onChange, onSave, onLoadMore, className }: Pro
   useEffect(() => {
     const host = hostRef.current
     if (!host) return
-    const state = getEditorState(tab.id) ?? createEditorState(tab.content, readOnly)
+    const state = getEditorState(tab.id) ?? createEditorState(tab.content, readOnly, tab.path)
     const view = new EditorView({ state, parent: host })
     viewRef.current = view
 
@@ -64,12 +74,12 @@ export function CodeEditor({ tab, onChange, onSave, onLoadMore, className }: Pro
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab.id])
 
-  useEffect(() => viewRef.current?.requestMeasure(), [fontSize])
+  useEffect(() => viewRef.current?.requestMeasure(), [fontSize, fontFamily])
 
   useEffect(() => {
     const view = viewRef.current
     if (view) view.dispatch({ effects: readOnlyCompartment.reconfigure(readOnlyExtension(readOnly)) })
-  }, [readOnly])
+  }, [readOnly, tab.id])
 
   useEffect(() => {
     const view = viewRef.current
@@ -93,25 +103,84 @@ export function CodeEditor({ tab, onChange, onSave, onLoadMore, className }: Pro
     })
   }, [tab.id, tab.line, tab.column, tab.content])
 
+  const captureMenu = (event: MouseEvent<HTMLDivElement>) => {
+    const view = viewRef.current
+    if (!view?.scrollDOM.contains(event.target as Node)) {
+      // 查找和替换输入框继续使用自身的右键行为。
+      event.stopPropagation()
+      return
+    }
+
+    addedToChat.current = false
+    const { state } = view
+    const { doc, selection } = state
+    const ranges = selection.ranges.filter((range) => !range.empty)
+    let reference: string | null = null
+    if (referencePath && doc.length > 0) {
+      const selected = selection.main.empty ? ranges[0] : selection.main
+      if (selected) {
+        const start = doc.lineAt(selected.from).number
+        // 选区终点不包含在选区内，停在下一行行首时仍只引用上一行。
+        const end = doc.lineAt(selected.to - 1).number
+        reference = start === end ? `${referencePath}#L${start}` : `${referencePath}#L${start}-L${end}`
+      } else if (event.button !== 2 && event.clientX === 0 && event.clientY === 0) {
+        reference = `${referencePath}#L${doc.lineAt(selection.main.head).number}`
+      } else {
+        const height = event.clientY - view.documentTop
+        const block = view.lineBlockAtHeight(height)
+        if (height >= block.top && height < block.bottom) {
+          reference = `${referencePath}#L${doc.lineAt(block.from).number}`
+        }
+      }
+    }
+    setMenu({
+      tabId: tab.id,
+      selection: ranges.map(({ from, to }) => state.sliceDoc(from, to)).join(state.lineBreak),
+      reference,
+    })
+  }
+  const activeMenu = menu?.tabId === tab.id ? menu : null
+  const reference = activeMenu?.reference
+  const selection = activeMenu?.selection
+
   return (
     <div className={cn('relative flex min-h-0 flex-1 flex-col', className)}>
-      <div ref={hostRef} className="qn-editor-host min-h-0 flex-1 overflow-hidden bg-[#141414]" />
+      <ContextMenu.Root onOpenChange={(open) => { if (!open) setMenu(null) }}>
+        <ContextMenu.Trigger asChild>
+          <div ref={hostRef} onContextMenuCapture={captureMenu} className="qn-editor-host min-h-0 flex-1 overflow-hidden bg-qn-code" />
+        </ContextMenu.Trigger>
+        <ContextMenuContent aria-label={t('文件内容操作')} onCloseAutoFocus={(event) => {
+          // 添加成功后焦点已移到对话，关闭菜单时不恢复编辑器焦点。
+          if (addedToChat.current) event.preventDefault()
+        }}>
+          <ContextMenuItem icon={<MessageSquarePlus size={14} />} disabled={!reference} onSelect={() => {
+            if (reference) addedToChat.current = onAddReference(reference)
+          }}>{t('添加到对话')}</ContextMenuItem>
+          <ContextMenuItem icon={<Copy size={14} />} disabled={!reference} onSelect={() => {
+            if (reference) onCopyReference(reference)
+          }}>{t('复制引用')}</ContextMenuItem>
+          <ContextMenuSeparator />
+          <ContextMenuItem icon={<Copy size={14} />} disabled={!selection} onSelect={() => {
+            if (selection) void copyText(selection)
+          }}>{t('复制选中文字')}</ContextMenuItem>
+        </ContextMenuContent>
+      </ContextMenu.Root>
       {readOnly && (
-        <div className="pointer-events-none absolute right-3 top-2 inline-flex items-center gap-1 rounded-md bg-qn-panel/90 px-1.5 py-0.5 text-[11px] text-qn-muted">
+        <div className="pointer-events-none absolute right-3 top-2 inline-flex items-center gap-1 rounded-md bg-qn-panel/90 px-1.5 py-0.5 text-ui-xs text-qn-muted">
           <LockKeyhole size={11} />
-          只读 · {readOnlyLabel(reason)}
+          {t('只读 · {reason}', { reason: readOnlyLabel(reason) })}
         </div>
       )}
       {tab.truncated && (
-        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-qn-border px-3 py-1.5 text-[12px] text-qn-muted">
-          <span>{loadedLabel(tab.loadedBytes)} · 只读</span>
+        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-qn-border px-3 py-1.5 text-ui-sm text-qn-muted">
+          <span>{t('{label} · 只读', { label: loadedLabel(tab.loadedBytes) })}</span>
           <button
             type="button"
             className="rounded-md px-2 py-0.5 text-qn-accent hover:bg-qn-hover disabled:opacity-50"
             disabled={tab.busy}
             onClick={onLoadMore}
           >
-            {tab.busy ? '加载中…' : '加载更多'}
+            {tab.busy ? t('加载中…') : t('加载更多')}
           </button>
         </div>
       )}

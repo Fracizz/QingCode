@@ -1,12 +1,20 @@
+import type { AgentCapabilities } from './agents'
 import type { WorkspaceMethods } from './workspace'
+import type { ScheduleMethods } from './schedule'
+import type { PluginMethods } from './plugins'
+import type { AgentInstallParams, AgentInstallResult } from './agentInstall'
 import { PROTOCOL_VERSION } from './constants'
 import { hasOwn, isErrorMessage, isNumber, isRecord, isString } from './guards'
+import type { JsonRpcId } from './jsonrpc'
 
 export type ClientInfo = { name: string; version: string }
 export type WireError = { code: string | number; message: string }
 
 /** §11.2：缺省 agent 等同 codex，旧客户端不带该字段仍按 codex 处理。 */
 export type AgentKind = 'codex' | 'claude' | 'pi'
+
+export type AgentAuthStatus = 'loggedIn' | 'apiKey' | 'configured' | 'required' | 'notRequired' | 'providerRequired' | 'unknown'
+export const AGENT_AUTH_STATUS_MAX_AGE_MS = 60_000
 
 export function isAgentKind(x: unknown): x is AgentKind {
   return x === 'codex' || x === 'claude' || x === 'pi'
@@ -40,7 +48,32 @@ export type Res = ResOk | ResErr
 
 export type Evt = { t: 'evt'; name: string; payload: unknown }
 export type CodexSend = { t: 'codex.send'; msg: unknown; agent?: AgentKind }
-export type CodexRecv = { t: 'codex.recv'; seq: number | null; msg: unknown; agent?: AgentKind }
+export type CodexRecv = { t: 'codex.recv'; seq: number | null; msg: unknown; agent?: AgentKind; replay?: true }
+export type McpControlAction = 'reconnect' | 'enable' | 'disable'
+export type BackgroundTask = {
+  id: string
+  type: string
+  description: string
+  runId?: string
+  parentTaskId?: string
+  progress?: { summary?: string; lastTool?: string; toolCalls?: number }
+}
+export type BackgroundTaskSnapshot = {
+  method: 'qingcode/backgroundTasks/snapshot'
+  params: { threads: { threadId: string; tasks: BackgroundTask[] }[] }
+}
+export type AgentReplayCursor = { sinceSeq: number; throughSeq?: number; approvalsAfter?: number }
+export type AgentReplayPage = {
+  events: { seq: number; msg: unknown }[]
+  lastSeq: number
+  truncated: boolean
+  next: AgentReplayCursor | null
+  accessModes: boolean
+  /** 首页的快照覆盖到本次回放的 lastSeq。 */
+  backgroundTaskSnapshot?: BackgroundTaskSnapshot
+  /** 首页提供该游标处仍待处理的远程交互请求编号。 */
+  pendingInteractionIds?: JsonRpcId[]
+}
 export type ErrorMsg = { t: 'error'; code: string | number; message: string }
 
 export type ClientMessage = Hello | Req | CodexSend
@@ -49,12 +82,25 @@ export type WireMessage = ClientMessage | ServerMessage
 
 export type FsEntry = { name: string; kind: 'dir' | 'file' | 'symlink' }
 
-export interface ServerMethods extends WorkspaceMethods {
+export interface ServerMethods extends WorkspaceMethods, ScheduleMethods, PluginMethods {
   ping: { params: void; result: { serverVersion: string; protocol: number } }
+  'system.metrics': {
+    params: void
+    result: {
+      cpuThreads: number
+      cpuUsage: number | null
+      memoryUsed: number
+      memoryTotal: number
+    }
+  }
   'fs.home': { params: void; result: { path: string } }
   'fs.list': {
     params: { path: string; dirsOnly?: boolean }
     result: { path: string; entries: FsEntry[] }
+  }
+  'codex.probe': {
+    params: { codexPath?: string }
+    result: { available: boolean }
   }
   'codex.open': {
     params: {
@@ -62,6 +108,7 @@ export interface ServerMethods extends WorkspaceMethods {
       claudePath?: string
       piPath?: string
       codexHome?: string
+      codexPromptSuggestions?: boolean
       claudeConfigDir?: string
       agent?: AgentKind
     }
@@ -70,24 +117,61 @@ export interface ServerMethods extends WorkspaceMethods {
       lastSeq: number
       codexVersion?: string
       agentVersion?: string
-      capabilities?: {
-        approvals: boolean
-        rateLimits: boolean
-        accessModes?: boolean
-        agentConfigDir?: boolean
-      }
+      /** 旧版 server 只带其中一部分字段。 */
+      capabilities?: Partial<AgentCapabilities> & Pick<AgentCapabilities, 'approvals' | 'rateLimits'>
     }
   }
   'codex.attach': {
     params: { sinceSeq: number; agent?: AgentKind }
-    result: { lastSeq: number; truncated: boolean }
+    result: { lastSeq: number; truncated: boolean; accessModes?: boolean }
+  }
+  /** 网关内部的定向回放。逐页返回，不向 daemon 连接广播历史帧。 */
+  'codex.replay': {
+    params: AgentReplayCursor & { agent?: AgentKind }
+    result: AgentReplayPage
   }
   'codex.status': {
     params: { agent?: AgentKind }
     result: { running: boolean; pid?: number; activeTurns: number }
   }
+  'codex.mcpReload': {
+    params: { codexHome?: string }
+    result: Record<string, never>
+  }
+  'agent.restart': {
+    params: ServerMethods['codex.open']['params'] & { agent: AgentKind }
+    result: Record<string, never>
+  }
+  'agent.authStatus': {
+    params: ServerMethods['codex.open']['params'] & { agent: AgentKind; provider?: string; force?: true }
+    /** 复用目标机缓存时附带剩余毫秒数，避免客户端重新计算完整有效期。 */
+    result: { status: AgentAuthStatus; cacheForMs?: number }
+  }
+  /** 用户在设置里点击后，用目标机 npm 安装官方 Agent CLI；仅本机 IPC（含 SSH 转发）可用。 */
+  'agent.install': { params: AgentInstallParams; result: AgentInstallResult }
   'server.shutdown': { params: { whenIdle: true } | void; result: Record<string, never> }
+  /** 目标机记录的会话未读状态，电脑和手机共用；变化时广播 evt `thread.unread`。 */
+  'thread.unread.list': { params: void; result: { threads: ThreadUnreadEntry[] } }
+  'thread.unread.set': {
+    params: { agent?: AgentKind; threadId: string; unread: boolean; failedAt?: number }
+    result: { changed: boolean }
+  }
+  'thread.attention.list': { params: void; result: { threads: ThreadAttentionEntry[] } }
 }
+
+export type ThreadUnreadEntry = { agent: AgentKind; threadId: string; at: number }
+/** evt `thread.unread` 的负载：turn 完成时 daemon 自动标记未读，客户端查看后回写已读。 */
+export type ThreadUnreadEvent = { agent: AgentKind; threadId: string; unread: boolean; failedAt?: number }
+export type ThreadAttentionEntry = {
+  agent: AgentKind
+  threadId: string
+  at: number
+  approvals: number
+  questions: number
+  failed: boolean
+  failedAt?: number
+}
+export type ThreadAttentionEvent = Pick<ThreadAttentionEntry, 'agent' | 'threadId'> & { entry: ThreadAttentionEntry | null }
 
 export type ServerMethod = keyof ServerMethods
 export type ServerParams<M extends ServerMethod> = ServerMethods[M]['params']
@@ -135,6 +219,7 @@ export function parseServerMessage(x: unknown): ServerMessage | null {
       if (x.seq !== null && !isNumber(x.seq)) return null
       if (!hasOwn(x, 'seq') || !hasOwn(x, 'msg') || !isRecord(x.msg)) return null
       if (hasOwn(x, 'agent') && !isAgentKind(x.agent)) return null
+      if (hasOwn(x, 'replay') && (x.seq === null || x.replay !== true)) return null
       return x as unknown as ServerMessage
     case 'error':
       if (!isErrorMessage(x)) return null

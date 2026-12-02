@@ -1,0 +1,84 @@
+import type { AgentKind } from './messages'
+
+/**
+ * 当前版本的桥对各 Agent 实现了哪些能力。界面按能力决定入口是否可用，不按 agent id 判断。
+ * 这里写的是 QingCode 的实现情况，不代表 Agent 本身的上限；说明见 docs/agent-capabilities.md。
+ * Claude、pi 的方法级能力由 server/src/agentCapabilities.test.ts 核对，声明与实现须一起改。
+ */
+export type AgentCapabilities = {
+  serviceTiers: boolean
+  approvals: boolean
+  /** 对话消息可携带轮次结束后仍可回答的结构化提问。 */
+  asyncQuestions: boolean
+  threadGoals: boolean
+  nativeReview: boolean
+  rateLimits: boolean
+  accessModes: boolean
+  agentConfigDir: boolean
+  /** 临时会话可禁用全部工具。 */
+  ephemeralNoTools: boolean
+  rename: boolean
+  delete: boolean
+  fork: boolean
+  archive: boolean
+  /** thread/read 可返回对话在目标机上的原始存储路径。 */
+  sessionStoragePath: boolean
+  /** 原会话内回退到某一轮之前（编辑重发）。 */
+  revert: boolean
+  /** 回退目标可为轮次内的引导消息，按该消息所属轮次回退。 */
+  revertSteeredTurn: boolean
+  /** 没有前序消息时也可从第一轮重新开始。 */
+  revertFirstTurn: boolean
+  compact: boolean
+  /** 原生手动压缩可以接受用户填写的保留重点。 */
+  compactInstructions: boolean
+  steer: boolean
+  skills: boolean
+  /** 列出并停止轮次外仍在运行的后台任务。 */
+  backgroundTasks: boolean
+  /** 读取运行中会话的原生斜杠命令。 */
+  commandList: boolean
+  /** 把文件回到某一轮开始前。 */
+  rewindFiles: boolean
+  /** 只规划不执行的访问模式。 */
+  planMode: boolean
+  /** 历史轮次带计划清单，打开会话时可到更早的页里补读最新一份。 */
+  historyPlan: boolean
+  /** 支持在输入框显示 Agent 或其扩展提供的下一条提示词建议。 */
+  promptSuggestions: boolean
+  /** 读取当前会话的 MCP 服务状态。 */
+  mcpStatus: boolean
+  /** 通过官方接口重新读取 Codex 进程内所有会话的 MCP 配置。 */
+  mcpReload: boolean
+}
+
+export const PROMPT_SUGGESTION_METHOD = 'qingcode/promptSuggestion/updated'
+export const PI_SESSION_NOTICE_METHOD = 'qingcode/pi/sessionNotice'
+export const COMPACT_INSTRUCTIONS_LIMIT = 4096
+
+export const AGENT_CAPABILITIES: Readonly<Record<AgentKind, Readonly<AgentCapabilities>>> = {
+  codex: {
+    serviceTiers: true, approvals: true, asyncQuestions: true, threadGoals: true, nativeReview: true, rateLimits: true, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
+    rename: true, delete: true, fork: true, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: true, revertFirstTurn: true, compact: true, steer: true, skills: true,
+    compactInstructions: false, backgroundTasks: false, commandList: false, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: true, mcpStatus: true, mcpReload: true,
+  },
+  claude: {
+    serviceTiers: false, approvals: true, asyncQuestions: false, threadGoals: false, nativeReview: false, rateLimits: true, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
+    rename: true, delete: true, fork: true, archive: true, sessionStoragePath: false, revert: true, revertSteeredTurn: false, revertFirstTurn: false, compact: true, steer: true, skills: true,
+    compactInstructions: false, backgroundTasks: true, commandList: true, rewindFiles: true, planMode: true, historyPlan: true, promptSuggestions: true, mcpStatus: true, mcpReload: false,
+  },
+  pi: {
+    serviceTiers: false, approvals: false, asyncQuestions: false, threadGoals: false, nativeReview: false, rateLimits: false, accessModes: false, agentConfigDir: false, ephemeralNoTools: true,
+    rename: true, delete: false, fork: true, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: false, revertFirstTurn: true, compact: true, steer: true, skills: true,
+    compactInstructions: true, backgroundTasks: false, commandList: true, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: true, mcpStatus: false, mcpReload: false,
+  },
+}
+
+/** 在终端里继续同一会话的官方命令。 */
+export function agentResumeCommand(agent: AgentKind, threadId: string): string {
+  switch (agent) {
+    case 'codex': return `codex resume ${threadId}`
+    case 'claude': return `claude --resume ${threadId}`
+    case 'pi': return `pi --session ${threadId}`
+  }
+}

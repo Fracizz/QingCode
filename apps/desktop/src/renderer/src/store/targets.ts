@@ -1,4 +1,6 @@
+import { mergeTargetListStates, t, translateMessage } from '@qn/codex-client'
 import { create } from 'zustand'
+import { LOCAL_TARGET } from '../../../shared/backendApi'
 import type {
   DirectTarget,
   DirectTargetInput,
@@ -12,7 +14,7 @@ import type {
 } from '../../../shared/backendApi'
 import { call, on, onBackendRestart } from '../lib/backend'
 import { friendlyError } from '../lib/errors'
-import { isTargetActive } from '../lib/targetStatus'
+import { isTargetActive, isTargetBusy } from '../lib/targetStatus'
 
 export type ConnectCredentials = {
   password?: string
@@ -23,36 +25,116 @@ export type ConnectCredentials = {
 type TargetsState = {
   targets: Target[]
   selectedId: string
+  /** 侧栏里铺开的目标（本机始终显示，不在列表里），用户可同时操作多个远程连接。 */
+  sidebarIds: string[]
   states: Record<string, TargetStateEvent>
   connectErrors: Record<string, string>
+  /** 用户在“远程连接”页看过的失败（目标 id → 失败详情），用于熄灭侧栏红点。 */
+  seenErrors: Record<string, string>
   prompts: HostKeyPrompt[]
   loaded: boolean
   error: string | null
   notice: string | null
   load: () => Promise<void>
-  restoreLast: () => void
+  connectOnStartup: (restoreLast: boolean) => void
   select: (id: string) => void
+  showInSidebar: (id: string) => void
+  hideFromSidebar: (id: string) => void
   save: (input: SshTargetInput | DirectTargetInput) => Promise<SshTarget | DirectTarget>
+  setAutoConnectOnStartup: (id: string, enabled: boolean) => Promise<void>
   test: (input: SshTargetInput, credentials: ConnectCredentials) => Promise<TargetProbe>
   enableDirect: (params: EnableDirectParams) => Promise<SshTarget>
   disableDirect: (id: string, credentials?: { password?: string; passphrase?: string }) => Promise<SshTarget>
   remove: (id: string) => Promise<void>
   connect: (id: string, credentials?: ConnectCredentials, startup?: boolean) => Promise<void>
+  forceUpdate: (id: string) => Promise<void>
   disconnect: (id: string) => Promise<void>
   forgetSecret: (id: string) => Promise<void>
   respondHostKey: (promptId: string, accept: boolean) => Promise<void>
+  markErrorsSeen: () => void
   dismissNotice: () => void
 }
 
 let subscribed = false
 const connecting = new Map<string, { startup: boolean }>()
 const LAST_TARGET_KEY = 'qn-last-target'
+const SIDEBAR_KEY = 'qn-sidebar-targets'
+export const TARGET_CONNECTION_TIMEOUT_MS = 120_000
+
+function readLastTargetId(): string | null {
+  try {
+    return localStorage.getItem(LAST_TARGET_KEY)
+  } catch {
+    return null
+  }
+}
+
+function readSidebarIds(): string[] {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(SIDEBAR_KEY) ?? '[]')
+    return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string' && id !== 'local') : []
+  } catch {
+    return []
+  }
+}
+
+function saveSidebarIds(ids: string[]): void {
+  try {
+    localStorage.setItem(SIDEBAR_KEY, JSON.stringify(ids))
+  } catch {
+    // 存储不可用时只在本次运行内生效。
+  }
+}
+
+/** 侧栏要铺开的目标：本机 + 用户加入的 + 当前活动目标，按目标列表顺序。 */
+export function sidebarTargets(targets: Target[], sidebarIds: string[], selectedId: string): Target[] {
+  return targets.filter((target) => target.id === 'local' || target.id === selectedId || sidebarIds.includes(target.id))
+}
+
+export function needsSshPassword(target: Target | undefined): boolean {
+  return target?.kind === 'ssh' && target.auth.kind === 'password' && !target.hasSavedSecret && !target.direct
+}
+
+/** 收到未连接的 RPC 后，等已有连接或用已配置的方式补连一次。 */
+export function restoreTargetConnection(id: string, autoConnect: boolean): Promise<boolean> {
+  const { targets, states, connect } = useTargets.getState()
+  const busy = isTargetBusy(states[id]?.state ?? 'idle')
+  const target = targets.find((item) => item.id === id)
+  if (!busy && (!autoConnect || (id !== 'local' && (!target || needsSshPassword(target))))) {
+    return Promise.resolve(false)
+  }
+  return new Promise((resolve) => {
+    const finish = (ready: boolean) => {
+      clearTimeout(timer)
+      unsubscribe()
+      resolve(ready)
+    }
+    const timer = setTimeout(() => finish(false), TARGET_CONNECTION_TIMEOUT_MS)
+    const unsubscribe = useTargets.subscribe((next, previous) => {
+      const status = next.states[id]
+      if (status === previous.states[id] || !status || isTargetBusy(status.state)) return
+      finish(status.state === 'ready')
+    })
+    if (!busy) void connect(id)
+  })
+}
+
+/** 侧栏红点：有未查看且仍会自动重连的 SSH 连接失败。关闭自动连接的目标不再主动提醒。 */
+export function hasUnseenSshFailure(s: Pick<TargetsState, 'targets' | 'states' | 'seenErrors'>): boolean {
+  return s.targets.some((target) => {
+    if (target.kind !== 'ssh' || target.autoConnectOnStartup === false) return false
+    const status = s.states[target.id]
+    return status?.state === 'error' && s.seenErrors[target.id] !== (status.detail ?? '')
+  })
+}
 
 export const useTargets = create<TargetsState>((set, get) => ({
   targets: [],
   selectedId: 'local',
+  sidebarIds: readSidebarIds(),
   states: {},
   connectErrors: {},
+  seenErrors: {},
   prompts: [],
   loaded: false,
   error: null,
@@ -68,14 +150,17 @@ export const useTargets = create<TargetsState>((set, get) => ({
           .filter((item) => isTargetActive(item.state))
           .map(({ id }) => ({ id, startup: connecting.get(id)?.startup }))
         connecting.clear()
-        set({ states: {}, prompts: [] })
+        set({ states: {}, connectErrors: {}, seenErrors: {}, prompts: [] })
         for (const item of active) void connect(item.id, undefined, item.startup)
       })
       on('target.state', (payload) => {
         useTargets.setState((s) => ({
           states: { ...s.states, [payload.id]: payload },
-          connectErrors:
-            payload.state === 'error' ? s.connectErrors : omitKey(s.connectErrors, payload.id),
+          connectErrors: payload.state === 'error'
+            ? { ...s.connectErrors, [payload.id]: payload.detail || t('连接失败') }
+            : omitKey(s.connectErrors, payload.id),
+          // 离开失败态后清掉已读记录，下次再失败会重新提醒。
+          seenErrors: payload.state === 'error' ? s.seenErrors : omitKey(s.seenErrors, payload.id),
         }))
       })
       on('hostKey.prompt', (prompt) => {
@@ -87,26 +172,35 @@ export const useTargets = create<TargetsState>((set, get) => ({
       })
     }
     try {
+      const beforeRequest = get().states
       const targets = await call('targets.list')
-      set({ targets, loaded: true, error: null })
+      set((state) => ({ targets, loaded: true, error: null, states: mergeTargetListStates(state.states, beforeRequest, targets) }))
     } catch (err) {
-      set({ error: friendlyError(err, '加载目标列表失败') })
+      set({ error: friendlyError(err, t('加载目标列表失败')) })
     }
   },
 
-  restoreLast: () => {
-    let id: string | null
-    try {
-      id = localStorage.getItem(LAST_TARGET_KEY)
-    } catch {
-      return
+  connectOnStartup: (restoreLast) => {
+    const { states, targets, connect } = get()
+    if ((states[LOCAL_TARGET.id]?.state ?? 'idle') === 'idle') void connect(LOCAL_TARGET.id)
+
+    const lastId = restoreLast ? readLastTargetId() : null
+    for (const target of targets) {
+      if (target.kind === 'local' || (target.kind === 'ssh' && target.autoConnectOnStartup === false)) continue
+      if (target.id === lastId) {
+        get().showInSidebar(target.id)
+        set({ selectedId: target.id })
+      } else if (target.kind !== 'ssh') {
+        continue
+      }
+      if ((get().states[target.id]?.state ?? 'idle') === 'idle' && !needsSshPassword(target)) {
+        void connect(target.id, undefined, true)
+      }
     }
-    if (!id || id === 'local' || !get().targets.some((target) => target.id === id)) return
-    set({ selectedId: id })
-    void get().connect(id, undefined, true)
   },
 
   select: (id) => {
+    get().showInSidebar(id)
     set({ selectedId: id })
     try {
       localStorage.setItem(LAST_TARGET_KEY, id)
@@ -115,11 +209,38 @@ export const useTargets = create<TargetsState>((set, get) => ({
     }
   },
 
+  showInSidebar: (id) => {
+    if (id === 'local' || get().sidebarIds.includes(id)) return
+    const sidebarIds = [...get().sidebarIds, id]
+    set({ sidebarIds })
+    saveSidebarIds(sidebarIds)
+  },
+
+  hideFromSidebar: (id) => {
+    const sidebarIds = get().sidebarIds.filter((item) => item !== id)
+    set({ sidebarIds })
+    saveSidebarIds(sidebarIds)
+    if (get().selectedId === id) get().select('local')
+  },
+
   save: async (input) => {
     // 后端返回的就是已落库的目标，就地按 id 合并，省一次全量拉取。
     const target = await call('targets.save', input)
     set((s) => ({ targets: upsertTarget(s.targets, target) }))
     return target
+  },
+
+  setAutoConnectOnStartup: async (id, enabled) => {
+    try {
+      await call('target.setAutoConnectOnStartup', { id, enabled })
+      set(({ targets }) => ({
+        targets: targets.map((target) => target.kind === 'ssh' && target.id === id
+          ? { ...target, autoConnectOnStartup: enabled }
+          : target),
+      }))
+    } catch (err) {
+      set({ notice: friendlyError(err, t('保存连接失败')) })
+    }
   },
 
   enableDirect: async (params) => {
@@ -147,6 +268,7 @@ export const useTargets = create<TargetsState>((set, get) => ({
 
   remove: async (id) => {
     await call('targets.remove', { id })
+    get().hideFromSidebar(id)
     await get().load()
   },
 
@@ -154,20 +276,38 @@ export const useTargets = create<TargetsState>((set, get) => ({
     const attempt = { startup }
     connecting.set(id, attempt)
     set((s) => ({
-      states: { ...s.states, [id]: { id, state: 'connecting', detail: '正在连接…' } },
+      states: { ...s.states, [id]: { id, state: 'connecting', detail: t('正在连接…') } },
       connectErrors: omitKey(s.connectErrors, id),
+      seenErrors: omitKey(s.seenErrors, id),
     }))
     try {
       await call('target.connect', { id, ...(credentials ?? {}), ...(startup ? { startup } : {}) })
     } catch (err) {
       if (connecting.get(id) !== attempt) return
-      const message = friendlyError(err, '连接失败')
+      const message = friendlyError(err, t('连接失败'))
+      // detail 与后端事件一样保留原文，认证失败等判断依赖它；展示端再翻译。
+      const raw = err instanceof Error ? err.message : ''
+      const detail = raw && message === translateMessage(raw) ? raw : message
       set((s) => ({
-        states: { ...s.states, [id]: { id, state: 'error', detail: message } },
+        states: { ...s.states, [id]: { id, state: 'error', detail } },
         connectErrors: { ...s.connectErrors, [id]: message },
       }))
     } finally {
       if (connecting.get(id) === attempt) connecting.delete(id)
+    }
+  },
+
+  forceUpdate: async (id) => {
+    try {
+      const { version, updated } = await call('target.forceUpdate', { id })
+      // 构建哈希用于后台确认替换；桌面提示采用与安装包一致的发行版本格式。
+      const releaseVersion = `v${version.split('+', 1)[0]}`
+      const notice = updated
+        ? t('Server 已更新至 {version}', { version: releaseVersion })
+        : t('Server 已是当前版本 {version}', { version: releaseVersion })
+      set({ notice })
+    } catch (err) {
+      set({ notice: friendlyError(err, t('强制更新 Server 失败')) })
     }
   },
 
@@ -177,18 +317,18 @@ export const useTargets = create<TargetsState>((set, get) => ({
       await call('target.disconnect', { id })
       if (!connecting.has(id)) set((s) => ({ states: { ...s.states, [id]: { id, state: 'idle' } } }))
     } catch (err) {
-      set({ notice: friendlyError(err, '断开连接失败') })
+      set({ notice: friendlyError(err, t('断开连接失败')) })
     }
   },
 
   forgetSecret: async (id) => {
     try {
       await call('target.forgetSecret', { id })
-      set({ notice: '已删除本机保存的密码/口令' })
+      set({ notice: t('已删除本机保存的密码/口令') })
       // 刷新"已保存密码"标记，下次连接重新弹框。
       void get().load()
     } catch (err) {
-      set({ notice: friendlyError(err, '忘记已保存的密码失败') })
+      set({ notice: friendlyError(err, t('忘记已保存的密码失败')) })
     }
   },
 
@@ -196,10 +336,20 @@ export const useTargets = create<TargetsState>((set, get) => ({
     set((s) => ({ prompts: s.prompts.filter((item) => item.promptId !== promptId) }))
     try {
       await call('hostKey.respond', { promptId, accept })
-      if (!accept) set({ notice: '已拒绝该主机指纹，连接已取消' })
+      if (!accept) set({ notice: t('已拒绝该主机指纹，连接已取消') })
     } catch (err) {
-      set({ notice: friendlyError(err, '回应主机指纹失败') })
+      set({ notice: friendlyError(err, t('回应主机指纹失败')) })
     }
+  },
+
+  markErrorsSeen: () => {
+    set((s) => {
+      const seen = { ...s.seenErrors }
+      for (const [id, status] of Object.entries(s.states)) {
+        if (status.state === 'error') seen[id] = status.detail ?? ''
+      }
+      return { seenErrors: seen }
+    })
   },
 
   dismissNotice: () => set({ notice: null }),

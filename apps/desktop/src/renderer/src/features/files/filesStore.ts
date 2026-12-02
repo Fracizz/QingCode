@@ -1,5 +1,8 @@
 import { create } from 'zustand'
+import { transitionLayout } from '../../lib/viewTransition'
+import { useDock } from '../../store/dock'
 import type { FsReadParams, FsWriteParams } from '@qn/protocol'
+import { t } from '@qn/codex-client'
 import { onServerEvt, serverCall } from '../workspace/serverCall'
 import { subscribeOpen, type OpenRequest } from '../workspace/openers'
 import { dirname, fileKind } from './fileLinks'
@@ -45,7 +48,7 @@ export type SaveOptions = {
 export type FilesState = {
   tabs: Tab[]
   activeId: string | null
-  /** 面板是否展开；打开任何文件/差异时自动置 true。 */
+  /** 对话旁的文件面板仅在有标签时可以展开。 */
   open: boolean
   /** 保存冲突 / 关闭确认 / 合并对话框。 */
   prompt: FilePrompt | null
@@ -61,7 +64,7 @@ export type FilesState = {
   edit: (id: string, text: string) => void
   save: (id: string, options?: SaveOptions) => Promise<boolean>
   requestClose: (id: string) => void
-  requestCloseAll: () => void
+  requestCloseAll: (ids?: string[]) => void
   confirmClose: (saveFirst: boolean) => void
   confirmRefresh: (decision: 'save' | 'discard' | 'cancel') => void
   resolveConflict: (action: ConflictAction) => void
@@ -71,19 +74,36 @@ export type FilesState = {
 
 let nextTabId = 1
 
+function updateFileDock(visibilityChanged: boolean, update: () => void): void {
+  // 文件主视图共用标签，但右侧停靠栏只在对话视图显示。
+  if (visibilityChanged && useDock.getState().view === 'chat') transitionLayout('dock', update)
+  else update()
+}
+
 export const useFiles = create<FilesState>((set, get) => ({
   tabs: [],
   activeId: null,
   open: false,
   prompt: null,
 
-  setOpen: (open) => set({ open }),
-  activate: (id) => set({ activeId: id, open: true }),
-  close: (id) => forceClose(id),
-  closeAll: () => {
-    set({ tabs: [], activeId: null, prompt: null })
-    clearEditorStates()
+  setOpen: (open) => {
+    const state = get()
+    if (state.open === open || (open && !state.tabs.length)) return
+    updateFileDock(true, () => set((latest) => ({ open: open && latest.tabs.length > 0 })))
   },
+  activate: (id) => {
+    const state = get()
+    if (!state.tabs.some((tab) => tab.id === id)) return
+    updateFileDock(!state.open, () => set((latest) => {
+      if (!latest.tabs.some((tab) => tab.id === id)) return latest
+      return { activeId: id, open: latest.open || useDock.getState().view === 'chat' }
+    }))
+  },
+  close: (id) => forceClose(id),
+  closeAll: () => updateFileDock(get().open, () => {
+    set({ tabs: [], activeId: null, open: false, prompt: null })
+    clearEditorStates()
+  }),
   setView: (id, view) =>
     set((state) => ({ tabs: state.tabs.map((tab) => (tab.id === id ? { ...tab, view } : tab)) })),
 
@@ -107,12 +127,19 @@ export const useFiles = create<FilesState>((set, get) => ({
 
   handleOpen: (req) => {
     const incoming = createTab(req, `tab-${nextTabId++}`)
-    const result = upsertTab(get().tabs, incoming)
-    set({ tabs: result.tabs, activeId: result.id, open: true })
-    const tab = result.tabs.find((item) => item.id === result.id)
-    if (!tab || !(result.created || result.retry)) return
-    if (tab.kind === 'file') startRead(tab.id, false)
-    else if (tab.status === 'loading') startDiff(tab.id)
+    const openTab = () => {
+      const result = upsertTab(get().tabs, incoming)
+      const { view, setView } = useDock.getState()
+      set({ tabs: result.tabs, activeId: result.id, open: get().open || view !== 'files' })
+      // 收起工作视图后，仍可通过快速打开直接看到文件。
+      if (view === null) setView('chat')
+      const tab = result.tabs.find((item) => item.id === result.id)
+      if (!tab || !(result.created || result.retry)) return
+      if (tab.kind === 'file') startRead(tab.id, false)
+      else if (tab.status === 'loading') startDiff(tab.id)
+    }
+    if (useDock.getState().view === null) transitionLayout('view', openTab)
+    else updateFileDock(!get().open, openTab)
   },
 
   edit: (id, text) =>
@@ -127,14 +154,11 @@ export const useFiles = create<FilesState>((set, get) => ({
     if (isDirty(tab)) set({ prompt: { kind: 'close', ids: [id] } })
     else forceClose(id)
   },
-  requestCloseAll: () => {
-    const tabs = get().tabs
+  requestCloseAll: (ids) => {
+    const tabs = ids ? get().tabs.filter((tab) => ids.includes(tab.id)) : get().tabs
     if (tabs.length === 0) return
     if (tabs.some(isDirty)) set({ prompt: { kind: 'close', ids: tabs.map((tab) => tab.id) } })
-    else {
-      set({ tabs: [], activeId: null, prompt: null })
-      clearEditorStates()
-    }
+    else for (const tab of tabs) forceClose(tab.id)
   },
   confirmClose: (saveFirst) => void confirmClose(saveFirst),
   confirmRefresh: (decision) => void confirmRefresh(decision),
@@ -148,9 +172,15 @@ function patchTab(id: string, patch: Partial<Tab>): void {
 }
 
 function forceClose(id: string): void {
-  const result = closeTab(useFiles.getState().tabs, useFiles.getState().activeId, id)
-  useFiles.setState({ tabs: result.tabs, activeId: result.activeId })
-  forgetEditorState(id)
+  const state = useFiles.getState()
+  if (!state.tabs.some((tab) => tab.id === id)) return
+  updateFileDock(state.open && state.tabs.length === 1, () => {
+    const { tabs, activeId, open } = useFiles.getState()
+    const result = closeTab(tabs, activeId, id)
+    if (result.tabs === tabs) return
+    useFiles.setState({ ...result, open: open && result.tabs.length > 0 })
+    forgetEditorState(id)
+  })
 }
 
 /** 保留已显示内容时只置 busy，避免刷新把编辑器卸载、丢掉滚动位置。 */
@@ -177,7 +207,7 @@ function startRead(id: string, append: boolean): void {
       const current = useFiles.getState().tabs.find((item) => item.id === id)
       if (!current || current.revision !== revision) return
       useFiles.setState({
-        tabs: useFiles.getState().tabs.map((item) => (item.id === id ? failedTab(item, err, '读取文件失败') : item)),
+        tabs: useFiles.getState().tabs.map((item) => (item.id === id ? failedTab(item, err, t('读取文件失败')) : item)),
       })
     }
   })()
@@ -224,13 +254,13 @@ function startDiff(id: string): void {
           status: 'ready',
           busy: false,
           diff: tab.sourceDiff,
-          notice: errorMessage(err, '读取差异失败'),
+          notice: errorMessage(err, t('读取差异失败')),
           errorCode: code,
         })
         return
       }
       useFiles.setState({
-        tabs: useFiles.getState().tabs.map((item) => (item.id === id ? failedTab(item, err, '读取差异失败') : item)),
+        tabs: useFiles.getState().tabs.map((item) => (item.id === id ? failedTab(item, err, t('读取差异失败')) : item)),
       })
     }
   })()
@@ -266,7 +296,7 @@ async function saveTab(id: string, options: SaveOptions = {}): Promise<boolean> 
       await openConflict(id)
       return false
     }
-    patchTab(id, markSaveFailed(current, errorMessage(err, '保存失败')))
+    patchTab(id, markSaveFailed(current, errorMessage(err, t('保存失败'))))
     return false
   }
 }
@@ -284,7 +314,7 @@ async function openConflict(id: string): Promise<void> {
     // 读不到磁盘内容时仍可覆盖 / 重新加载，对比入口按无磁盘文本处理。
   }
   useFiles.setState({
-    prompt: { kind: 'conflict', id, message: '文件在打开后被其他程序修改，直接保存会覆盖这些改动。', diskText, diskMtimeMs },
+    prompt: { kind: 'conflict', id, message: t('文件在打开后被其他程序修改，直接保存会覆盖这些改动。'), diskText, diskMtimeMs },
   })
 }
 

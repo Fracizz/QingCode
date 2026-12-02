@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { UserInput } from './codex-types'
-import { describeSubagentItem, requestSubagents, supportsSubagentRequests } from './subagents'
+import { applyNotification, emptyState, mergeSubagentHistory, type ItemView } from './conversation'
+import { collectSubagents, describeSubagentItem, requestSubagents, subagentAvatar, subagentAvatars, SUBAGENT_AVATAR_VARIANTS, supportsSubagentRequests } from './subagents'
 
 describe('随本条消息请求子代理', () => {
   it('只为 Codex 和 Claude 提供入口', () => {
@@ -58,5 +59,89 @@ describe('查看子代理详情', () => {
     }, 'task')
     expect(item).toMatchObject({ detail: 'Explore · 检查变更\n\n核对测试覆盖', result: '结果一\n\n结果二' })
     expect(item?.agents).toBeUndefined()
+    expect(collectSubagents(item ? [item] : [])).toEqual([
+      expect.objectContaining({ name: '检查变更', role: 'Explore', result: '结果一\n\n结果二' }),
+    ])
+  })
+
+  it('Claude 子代理内部调用列在委派条目之后', () => {
+    const item = describeSubagentItem({
+      type: 'dynamicToolCall', namespace: 'claude', tool: 'Agent', status: 'inProgress',
+      arguments: { description: '检查变更' },
+      activity: [
+        { id: 'read', tool: 'Read', summary: '/work/a.ts', status: 'completed' },
+        { id: 'run', tool: 'Bash', summary: '', status: 'inProgress' },
+        { id: 'edit', tool: 'Edit', summary: '/work/a.ts', status: 'failed' },
+      ],
+    }, 'agent')
+    expect(collectSubagents(item ? [item] : [])[0]?.activity).toEqual([
+      expect.objectContaining({ id: 'agent', status: '调用中' }),
+      { id: 'read', title: 'Read', status: '调用已返回', detail: '/work/a.ts' },
+      { id: 'run', title: 'Bash', status: '调用中' },
+      { id: 'edit', title: 'Edit', status: '调用失败', detail: '/work/a.ts' },
+    ])
+  })
+
+  it('将同一子会话的活动合并，实时状态只关联当前父会话', () => {
+    const items = [
+      describeSubagentItem({ type: 'collabAgentToolCall', tool: 'spawnAgent', status: 'completed', prompt: '检查变更',
+        receiverThreadIds: ['child'], agentsStates: { child: { status: 'running' } } }, 'spawn'),
+      describeSubagentItem({ type: 'subAgentActivity', agentThreadId: 'child', agentPath: '/root/review', kind: 'interacted' }, 'interacted'),
+      describeSubagentItem({ type: 'collabAgentToolCall', tool: 'wait', status: 'completed', receiverThreadIds: ['child', 'elsewhere'],
+        agentsStates: { child: { status: 'completed', message: '检查通过' } } }, 'done'),
+    ].filter((item) => item !== undefined)
+    const state = [
+      { id: 'child', parentThreadId: 'parent', agentNickname: 'Review', agentRole: 'reviewer', model: 'test-model', status: { type: 'idle' } },
+      { id: 'other', parentThreadId: 'parent', agentNickname: 'Scan', status: { type: 'active', activeFlags: ['waitingOnApproval'] } },
+      { id: 'elsewhere', parentThreadId: 'different', status: { type: 'active' } },
+    ].reduce((current, thread) => applyNotification(current, {
+      method: 'thread/started', params: { thread },
+    } as Parameters<typeof applyNotification>[1]), emptyState())
+
+    expect(collectSubagents(items.slice(0, 2), 'parent', state.threads)[0]?.status).toBe('运行中')
+    expect(collectSubagents(items, 'parent', state.threads)).toEqual([
+      expect.objectContaining({ key: 'thread:child', name: 'Review', role: 'reviewer', model: 'test-model', status: '已完成',
+        task: '检查变更', result: '检查通过', activity: expect.arrayContaining([
+          expect.objectContaining({ id: 'spawn' }), expect.objectContaining({ id: 'interacted' }), expect.objectContaining({ id: 'done' }),
+        ]) }),
+      expect.objectContaining({ key: 'thread:other', name: 'Scan', status: '待审批' }),
+    ])
+  })
+
+  it('读取子会话期间保留新事件，历史不会被读取前的部分事件覆盖', () => {
+    const before: ItemView = { kind: 'agent', id: 'answer', text: '检查', streaming: true }
+    const stored: ItemView = { kind: 'agent', id: 'answer', text: '检查通过', streaming: false }
+    const update: ItemView = { kind: 'agent', id: 'answer', text: '检查通过，已汇总', streaming: false }
+    const next: ItemView = { kind: 'command', id: 'next', command: 'pwd', output: '', status: 'inProgress' }
+    expect(mergeSubagentHistory([stored], [before, next], [before])).toEqual([stored, next])
+    expect(mergeSubagentHistory([stored], [update, next], [before])).toEqual([update, next])
+  })
+})
+
+describe('子代理头像', () => {
+  it('同一标识稳定，不同标识分散到多种图标和配色', () => {
+    expect(subagentAvatar('call-1')).toEqual(subagentAvatar('call-1'))
+    const avatars = Array.from({ length: 32 }, (_, i) => subagentAvatar(`call-${i}`))
+    for (const { icon, color } of avatars) {
+      expect(icon).toBeGreaterThanOrEqual(0)
+      expect(icon).toBeLessThan(SUBAGENT_AVATAR_VARIANTS)
+      expect(color).toBeGreaterThanOrEqual(0)
+      expect(color).toBeLessThan(8)
+    }
+    expect(new Set(avatars.map(({ icon }) => icon)).size).toBeGreaterThan(4)
+    expect(new Set(avatars.map(({ color }) => color)).size).toBeGreaterThan(4)
+  })
+
+  it('同一列表优先排满不同形状，新增子代理时保留已分配的头像', () => {
+    const entries = Array.from({ length: SUBAGENT_AVATAR_VARIANTS * 2 + 1 }, (_, i) => ({ key: `item:call-${i}` }))
+    const avatars = subagentAvatars(entries)
+    const icons = [...avatars.values()].map(({ icon }) => icon)
+    const firstRound = icons.slice(0, SUBAGENT_AVATAR_VARIANTS)
+    const secondRound = icons.slice(SUBAGENT_AVATAR_VARIANTS, SUBAGENT_AVATAR_VARIANTS * 2)
+    expect(new Set(firstRound).size).toBe(SUBAGENT_AVATAR_VARIANTS)
+    expect(new Set(secondRound).size).toBe(SUBAGENT_AVATAR_VARIANTS)
+    expect(icons.every((icon, i) => icon !== icons[i - 1])).toBe(true)
+    expect([...avatars.entries()].slice(0, 3)).toEqual([...subagentAvatars(entries.slice(0, 3))])
+    expect([...avatars.values()].map(({ color }) => color)).toEqual(entries.map(({ key }) => subagentAvatar(key).color))
   })
 })

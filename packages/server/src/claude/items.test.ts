@@ -1,14 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
   emptyMapState,
-  fileChangesFromTool,
   finishPendingItems,
   mapSdkMessage,
-  toolResultText,
-  toolUseItem,
-  unifiedDiff,
 } from './items'
-import type { Json, MapContext, V2Notification } from './v2'
+import { fileChangesFromTool, toolResultText, toolUseItem } from './toolItems'
+import { unifiedDiff } from '../agentToolDiff'
+import type { Json, MapContext, V2Notification } from '../agentV2'
 
 const ctx: MapContext = { threadId: 'thread-1', turnId: 'turn-1', cwd: '/work', now: 1000 }
 
@@ -333,6 +331,7 @@ describe('result / rate_limit_event / turn 收尾', () => {
       type: 'result',
       subtype: 'success',
       is_error: false,
+      duration_ms: 1234,
       usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 2 },
       total_cost_usd: 0.012,
       result: '你好',
@@ -341,13 +340,40 @@ describe('result / rate_limit_event / turn 收尾', () => {
     const turn = mapped[0]?.params.turn as Json
     expect(turn.status).toBe('completed')
     expect(turn.id).toBe('turn-1')
+    expect(turn.durationMs).toBe(1234)
     const usage = mapped[1]?.params.tokenUsage as Json
     expect((usage.total as Json).totalTokens).toBe(17)
     expect(usage.estimatedCostUsd).toBe(0.012)
     expect(usage.estimated).toBe(true)
   })
 
-  it('error_during_execution → interrupted，其他 error → failed + error.message', () => {
+  it('每次主代理调用实时上报上下文占用，result 带上窗口并跨轮保留', () => {
+    const usage = (total: number) => ({ input_tokens: total - 100, output_tokens: 100, cache_read_input_tokens: 0 })
+    const assistant = (total: number, extra: Json = {}) => ({
+      type: 'assistant', message: { id: `msg-${total}`, content: [], usage: usage(total) }, ...extra,
+    })
+    let state = emptyMapState()
+    let result = mapSdkMessage(assistant(1000), ctx, state)
+    const live = result.notifications.find((note) => note.method === 'thread/tokenUsage/updated')?.params.tokenUsage as Json
+    expect((live.last as Json).totalTokens).toBe(1000)
+    expect(live.modelContextWindow).toBeNull()
+    state = result.state
+    // 子代理的调用和重复计数都不上报。
+    expect(methods(mapSdkMessage(assistant(5000, { parent_tool_use_id: 'tool-1' }), ctx, state).notifications)).toEqual([])
+    expect(methods(mapSdkMessage(assistant(1000), ctx, state).notifications)).toEqual([])
+    result = mapSdkMessage({
+      type: 'result', subtype: 'success', usage: usage(9000), total_cost_usd: 0.1,
+      modelUsage: { 'claude-haiku': { contextWindow: 100_000 }, 'claude-opus': { contextWindow: 200_000 } },
+    }, ctx, state)
+    const final = result.notifications.at(-1)?.params.tokenUsage as Json
+    expect((final.last as Json).totalTokens).toBe(1000)
+    expect((final.total as Json).totalTokens).toBe(9000)
+    expect(final.modelContextWindow).toBe(200_000)
+    const next = mapSdkMessage(assistant(2000), ctx, emptyMapState(undefined, result.state.contextWindow)).notifications
+    expect((next[0]?.params.tokenUsage as Json).modelContextWindow).toBe(200_000)
+  })
+
+  it('区分执行中断与执行失败，并保留所有错误原文', () => {
     const interrupted = notes({ type: 'result', subtype: 'error_during_execution', errors: [] })
     expect((interrupted[0]?.params.turn as Json).status).toBe('interrupted')
     const failed = notes({
@@ -358,6 +384,19 @@ describe('result / rate_limit_event / turn 收尾', () => {
     })
     expect((failed[0]?.params.turn as Json).status).toBe('failed')
     expect(((failed[0]?.params.turn as Json).error as Json).message).toBe('达到最大轮次')
+    const upstream = { type: 'result', subtype: 'error_during_execution', errors: ['429 Too Many Requests', 'request_id=req-123'] }
+    expect(notes(upstream)[0]?.params.turn).toMatchObject({
+      status: 'failed', error: { message: '429 Too Many Requests\nrequest_id=req-123' },
+    })
+    expect(mapSdkMessage(upstream, ctx, emptyMapState(), { interrupted: true }).notifications[0]?.params.turn)
+      .toMatchObject({ status: 'interrupted', error: null })
+  })
+
+  it('把公开的 API 重试通知及其状态码和错误类型转成轮次错误', () => {
+    const [retry] = notes({ type: 'system', subtype: 'api_retry', error_status: 429, error: 'rate_limit' })
+    expect(retry).toMatchObject({ method: 'error', params: {
+      threadId: ctx.threadId, turnId: ctx.turnId, willRetry: true, error: { message: '429: rate_limit' },
+    } })
   })
 
   it('rate_limit_event → account/rateLimits/updated 的 primary 利用率与重置时间', () => {
@@ -397,6 +436,24 @@ describe('result / rate_limit_event / turn 收尾', () => {
     )
     expect(state.order).toEqual([])
     const finished = finishPendingItems(ctx, started.state, true)
+    expect(finished).toHaveLength(1)
+    expect((finished[0]?.params.item as Json).status).toBe('failed')
+  })
+
+  it('没有结果的 ExitPlanMode 收尾时记为 failed，不让客户端当成已批准', () => {
+    const started = mapSdkMessage(
+      {
+        type: 'assistant',
+        message: {
+          id: 'm',
+          role: 'assistant',
+          content: [{ type: 'tool_use', id: 'plan', name: 'ExitPlanMode', input: { plan: '步骤' } }],
+        },
+      },
+      ctx,
+      emptyMapState(),
+    )
+    const finished = finishPendingItems(ctx, started.state, false)
     expect(finished).toHaveLength(1)
     expect((finished[0]?.params.item as Json).status).toBe('failed')
   })

@@ -1,0 +1,958 @@
+import { clearAgentAuthCache } from '../agentAuthCache'
+import { QUOTA_POLL_CHECK_MS, t } from '@qn/codex-client'
+import type { StoreApi } from 'zustand'
+import { DEFAULT_AGENT } from '../agents'
+import { callDevice, getGateway, isMockGateway, type Gateway } from '../client'
+import type { DraftImage } from '../composerLogic'
+import { draftFromInfo, isValidPairingCode, normalizeFingerprint, parseAddress, parsePairingLink, parsePort } from '../link'
+import type { ModelPrefs } from '../models'
+import { useSkills } from '../skills'
+import { connectionRepairReason, friendlyError, makeId, parseProjects, serializeConnections, type RepairReason, type SavedChat, type ThreadSummary } from '../state'
+import { EventStreamController, reconnectDelay } from '../transport'
+import type { AgentKind, Connection, ConnectionDraft, ConnectionStatus, ProbeResult } from '../types'
+import type { AppState, Page } from '../store'
+import { activeConnection, type SendAddress } from './chatState'
+
+declare global {
+  interface Window {
+    __qnResume?: (awayMs?: number) => void
+    /** 原生壳在 Activity 暂停（锁屏、切走）时调用：后台连接开启时 WebView 不暂停，页面可能仍是 visible。 */
+    __qnPause?: () => void
+    __qnNetworkLost?: () => void
+    __qnNetworkAvailable?: () => void
+  }
+}
+
+export const STORAGE_CONNECTIONS = 'connections'
+export const STORAGE_ACTIVE = 'active'
+const CONNECTION_WAKE_INTERVAL_MS = 60_000
+const RESUME_RECONNECT_AFTER_MS = 30_000
+const CONNECTION_PROBE_MAX_AGE_MS = 30_000
+
+const DEVICE_NAME = t('QingCode Next 手机')
+const FINGERPRINT_MISMATCH_HINT =
+  t('地址指向了另一台电脑或证书已重新生成，请从电脑重新复制连接信息')
+
+/** 打开会话时等待事件流恢复的上限。 */
+const EVENTS_WAIT_MS = 15_000
+const EVENTS_UNAVAILABLE_MESSAGE = t('暂时无法连接电脑，正在自动重试。')
+
+let initialized = false
+let controller: EventStreamController | null = null
+
+/** 页面重载前关闭原生层事件流，否则旧连接会一直留到应用退出。 */
+export function releaseEventStream(): void {
+  controller?.stop()
+}
+
+export type FormState = {
+  mode: 'add' | 'edit' | 'repair'
+  editId: string | null
+  returnPage: Exclude<Page, 'form'>
+  draft: Omit<ConnectionDraft, 'port'> & { port: string }
+  paste: string
+  error: string | null
+  testing: boolean
+  saving: boolean
+  probe: ProbeResult | null
+  fpMismatch: string | null
+}
+
+const emptyForm = (
+  mode: FormState['mode'], editId: string | null, returnPage: FormState['returnPage'], draft: ConnectionDraft,
+): FormState => ({
+  mode,
+  editId,
+  returnPage,
+  draft: { ...draft, port: String(draft.port) },
+  paste: '',
+  error: null,
+  testing: false,
+  saving: false,
+  probe: null,
+  fpMismatch: null,
+})
+
+function draftEndpoint(draft: FormState['draft']): { host: string; port: number } | null {
+  const address = parseAddress(draft.host)
+  const port = address?.port ?? parsePort(draft.port)
+  return address && port !== null ? { host: address.host, port } : null
+}
+
+export type DesktopConnectionActions = {
+  init: () => () => void
+  refreshStatuses: (reason?: 'reuse' | 'refresh') => Promise<void>
+  openAddForm: () => void
+  openEditForm: (id: string) => void
+  beginRepair: (id: string) => void
+  setFormPaste: (text: string) => void
+  parsePaste: () => void
+  pasteFromClipboard: () => Promise<void>
+  updateDraft: (field: Exclude<keyof ConnectionDraft, 'fp'>, value: string) => void
+  testConnection: () => Promise<void>
+  pairAndSave: () => Promise<void>
+  saveEdit: () => Promise<void>
+  closeForm: () => void
+  removeConnection: (id: string) => Promise<void>
+  activate: (id: string, page?: 'connections' | 'workspace' | 'targets', options?: { startup?: boolean }) => Promise<void>
+  deactivate: () => void
+}
+
+type DesktopConnectionContext = Pick<StoreApi<AppState>, 'getState' | 'setState' | 'subscribe'> & {
+  navigationEpoch: () => number
+  beginNavigation: () => number
+  noImages: readonly DraftImage[]
+  queueStorageWrite: (key: string, write: () => Promise<void>) => Promise<void>
+  hydrate: (gateway: Gateway) => Promise<boolean>
+  savedChat: (id: string) => SavedChat | undefined
+  modelPrefs: (id: string) => Record<string, ModelPrefs> | undefined
+  saveSavedChats: () => void
+  clearSavedChat: (desktopId: string) => void
+  clearDesktopAccessPrefs: (desktopId: string) => void
+  clearArchivedThreads: (desktopId: string) => void
+  removeSavedDesktopState: (desktopId: string) => void
+  resetSessions: () => void
+  invalidateViewer: () => void
+  invalidateThreadRefresh: () => void
+  isArchived: (desktopId: string, targetId: string, thread: Pick<ThreadSummary, 'agent' | 'id'>) => boolean
+  targetAgents: (state: AppState, targetId: string) => AgentKind[]
+  pauseQueues: (scope: string[], message: string) => void
+  discardDesktopQueue: (id: string) => void
+  handOffQueues: () => void
+  flushDrafts: () => void
+  takeBackQueues: (staleOnly?: boolean) => Promise<boolean>
+  hasVersionedQueue: (desktopId: string) => boolean
+  pendingQueueAddresses: (id: string) => SendAddress[]
+  resumeQueue: (address: SendAddress) => void
+  detachQuota: (key: string) => void
+  restoreQuotaReadings: (conn: Connection) => Promise<Pick<AppState, 'quotaReadings' | 'cachedQuotaTargets'>>
+  removeQuotaReadings: (id: string) => void
+}
+
+export function createDesktopConnection({
+  getState: get, setState: set, subscribe, navigationEpoch, beginNavigation, noImages, queueStorageWrite, hydrate,
+  savedChat, modelPrefs, saveSavedChats, clearSavedChat, clearDesktopAccessPrefs, clearArchivedThreads,
+  removeSavedDesktopState, resetSessions, invalidateViewer, invalidateThreadRefresh,
+  isArchived, targetAgents, pauseQueues, discardDesktopQueue, handOffQueues, flushDrafts, takeBackQueues, hasVersionedQueue,
+  pendingQueueAddresses, resumeQueue, detachQuota,
+  restoreQuotaReadings, removeQuotaReadings,
+}: DesktopConnectionContext) {
+  let desktopEpoch = 0
+  let eventStreamEpoch = 0
+  let pendingRestore: SavedChat | null = null
+  let restoreTask: Promise<void> | null = null
+  let reconnectTask: Promise<void> | null = null
+  const connectionProbes = new Map<Connection, Promise<void>>()
+  const lastProbeAt = new WeakMap<Connection, number>()
+  let appPaused = false
+
+  const invalidateEventStream = (): void => {
+    eventStreamEpoch += 1
+    restoreTask = null
+    useSkills.getState().invalidate()
+    for (const session of Object.values(get().sessions)) session.transport.interruptReplay(session.opened)
+  }
+
+  const markRepair = (id: string, reason: RepairReason, message: string): void => {
+    set((state) => {
+      const active = state.activeId === id
+      return {
+        needsRepair: { ...state.needsRepair, [id]: reason },
+        connectionStatus: { ...state.connectionStatus, [id]: reason === 'fingerprint' ? 'mismatch' : 'offline' },
+        connectionLatencyMs: { ...state.connectionLatencyMs, [id]: null },
+        ...(active ? { eventsConnected: false, eventsError: message } : {}),
+      }
+    })
+    if (get().activeId === id) {
+      invalidateEventStream()
+      // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
+      pauseQueues([id], '电脑需要重新配对，队列已暂停')
+      controller?.stop()
+    }
+  }
+
+  const markRepairError = (conn: Connection, epoch: number, err: unknown): void => {
+    if (epoch !== desktopEpoch) return
+    const active = activeConnection(get())
+    if (active?.host !== conn.host || active.port !== conn.port || active.token !== conn.token) return
+    const reason = connectionRepairReason(err)
+    if (reason) markRepair(conn.id, reason, friendlyError(err, t('请重新配对电脑')))
+  }
+
+  const restoreSavedChat = async (conn: Connection): Promise<void> => {
+    if (restoreTask || !pendingRestore || get().page !== 'workspace') return
+    const chat = pendingRestore
+    const epoch = desktopEpoch
+    const streamEpoch = eventStreamEpoch
+    const navigation = navigationEpoch()
+    const isCurrent = () => epoch === desktopEpoch && streamEpoch === eventStreamEpoch && navigation === navigationEpoch()
+      && pendingRestore === chat && get().page === 'workspace'
+    const task = (async () => {
+      try {
+        const [result] = await Promise.all([
+          chat.projectId === null ? [] : getGateway().rpc<unknown>(conn, 'projects.list', { targetId: chat.targetId }),
+          get().loadAgentSettings('reuse'),
+        ])
+        if (!isCurrent()) return
+        const projects = parseProjects(result)
+        const state = get()
+        if (chat.agent !== DEFAULT_AGENT && !state.agentSettings && !state.legacyAgentSettings) return
+        if (isArchived(conn.id, chat.targetId, { id: chat.threadId, agent: chat.agent })
+          || (chat.projectId !== null && !projects.some((project) => project.id === chat.projectId))
+          || !targetAgents(state, chat.targetId).includes(chat.agent)) {
+          pendingRestore = null
+          return
+        }
+        set({ projects, selectedTargetId: chat.targetId, selectedProjectId: chat.projectId })
+        const restored = await get().openThread(chat.threadId, chat.agent, undefined, { restoring: true })
+        if (restored && epoch === desktopEpoch && pendingRestore === chat) pendingRestore = null
+      } catch (err) {
+        if (isCurrent()) markRepairError(conn, epoch, err)
+      }
+    })()
+    restoreTask = task
+    try {
+      await task
+    } finally {
+      if (restoreTask === task) restoreTask = null
+    }
+  }
+
+  const persistConnections = (connections: Connection[]): Promise<void> => {
+    const gateway = getGateway()
+    const serialized = serializeConnections(connections)
+    return queueStorageWrite(STORAGE_CONNECTIONS, () => gateway.storageSet(STORAGE_CONNECTIONS, serialized))
+  }
+
+  const persistActive = async (activeId: string | null): Promise<void> => {
+    const gateway = getGateway()
+    try {
+      await queueStorageWrite(STORAGE_ACTIVE, () => gateway.storageSet(STORAGE_ACTIVE, activeId))
+    } catch (err) {
+      if (get().activeId === activeId) set({ error: friendlyError(err, t('保存连接失败')) })
+    }
+  }
+
+  function inBackground(): boolean {
+    return appPaused || (typeof document !== 'undefined' && document.visibilityState === 'hidden')
+  }
+
+  // 只用于依赖当前事件流的准备步骤；请求已交给 Agent 后仍可从 HTTP 收到结果。
+  async function whileConnected<T>(operation: () => Promise<T>): Promise<T> {
+    const { activeId, eventsConnected } = get()
+    const disconnected = () => new Error(t('事件连接已断开'))
+    if (!eventsConnected) throw disconnected()
+    let unsubscribe: (() => void) | undefined
+    const interrupted = new Promise<never>((_, reject) => {
+      unsubscribe = subscribe((state) => {
+        if (!state.eventsConnected || state.activeId !== activeId) reject(disconnected())
+      })
+    })
+    try {
+      return await Promise.race([operation(), interrupted])
+    } finally {
+      unsubscribe?.()
+    }
+  }
+
+  // 打开会话时可以等短暂的重连，持续失联由连接状态统一提示。
+  async function waitForEvents(desktopId: string, alive: () => boolean): Promise<boolean> {
+    if (get().eventsConnected) return alive()
+    return new Promise((resolve) => {
+      const finish = (ready: boolean) => {
+        clearTimeout(timer)
+        unsubscribe()
+        resolve(ready)
+      }
+      const check = () => {
+        const state = get()
+        if (!alive() || state.needsRepair[desktopId] || state.activeId !== desktopId) finish(false)
+        else if (state.eventsConnected) finish(true)
+      }
+      const unsubscribe = subscribe(check)
+      const timer = setTimeout(() => finish(false), EVENTS_WAIT_MS)
+      check()
+      if (!get().eventsConnected && alive()) controller?.wake()
+    })
+  }
+
+  const actions: DesktopConnectionActions = {
+    init: () => {
+      if (initialized) return () => undefined
+      initialized = true
+      const gateway = getGateway()
+      let hydration: Promise<boolean> | undefined
+      const hydrateConnection = (retryInFlight = false) => {
+        if (hydration) {
+          // 网络恢复信号可能早于旧请求报错，旧请求失败后立即补一次读取。
+          if (retryInFlight && gateway.browser) void hydration.then((loaded) => { if (!loaded) hydrateConnection() })
+          return
+        }
+        hydration = hydrate(gateway).then((loaded) => {
+          if (!loaded && gateway.browser) hydration = undefined
+          return loaded
+        })
+      }
+      const mock = isMockGateway()
+      set({ mock })
+      if (!mock && typeof window !== 'undefined' && window.QnNative) {
+        void callDevice<boolean>('background.get').then((enabled) => {
+          if (typeof enabled === 'boolean') set({ backgroundConnectionEnabled: enabled })
+        }).catch(() => undefined)
+        let syncing = Promise.resolve<unknown>(undefined)
+        const hasDesktop = (state: AppState) => !!state.activeId && !state.needsRepair[state.activeId]
+        subscribe((state, previous) => {
+          const active = hasDesktop(state)
+          if (active === hasDesktop(previous)) return
+          syncing = syncing.then(() => callDevice('background.connection', { active })).catch(() => undefined)
+        })
+      }
+      let queueRetry: ReturnType<typeof setTimeout> | undefined
+      const resumeQueues = (attempt = 0) => {
+        clearTimeout(queueRetry)
+        const desktopId = get().activeId
+        if (!desktopId) return
+        const epoch = desktopEpoch
+        const streamEpoch = eventStreamEpoch
+        const canResume = () => get().activeId === desktopId && epoch === desktopEpoch && streamEpoch === eventStreamEpoch
+          && get().eventsConnected && !reconnectTask && !inBackground()
+        if (!canResume()) return
+        void takeBackQueues().then((complete) => {
+          if (!canResume()) return
+          if (!complete) {
+            clearTimeout(queueRetry)
+            queueRetry = setTimeout(() => {
+              if (canResume()) resumeQueues(attempt + 1)
+            }, reconnectDelay(attempt))
+            return
+          }
+          for (const address of pendingQueueAddresses(desktopId)) resumeQueue(address)
+        }, () => undefined)
+      }
+      let hiddenAt: number | null = null
+      let networkChanged = false
+      let suspendedForBackground = false
+      const keepBackgroundConnection = () => !gateway.browser && get().backgroundConnectionEnabled
+      const resumeBackgroundQueues = (attempt = 0) => {
+        const desktopId = get().activeId
+        if (!desktopId) return
+        const epoch = desktopEpoch
+        const streamEpoch = eventStreamEpoch
+        const isCurrent = () => epoch === desktopEpoch && streamEpoch === eventStreamEpoch && get().eventsConnected && inBackground()
+        if (!get().agentSettings?.queueSession || !get().backgroundConnectionEnabled) {
+          handOffQueues()
+          return
+        }
+        // 回包丢失期间再次切后台时，仅收回已轮换的旧会话，当前网关队列继续推进。
+        void takeBackQueues(true).then((complete) => {
+          if (!isCurrent()) return
+          if (!complete) {
+            clearTimeout(queueRetry)
+            queueRetry = setTimeout(() => { if (isCurrent()) resumeBackgroundQueues(attempt + 1) }, reconnectDelay(attempt))
+            return
+          }
+          for (const address of pendingQueueAddresses(desktopId)) resumeQueue(address)
+        }, () => undefined)
+      }
+      const refreshVisibleQuota = () => {
+        if (inBackground()) return
+        for (const session of Object.values(get().sessions)) {
+          if (session.opened && session.agent === 'codex') void get().refreshRateLimits(session.targetId)
+        }
+      }
+      const updateForeground = () => {
+        if (inBackground()) {
+          controller?.setForeground(false)
+          if (hiddenAt === null) {
+            hiddenAt = Date.now()
+            clearTimeout(queueRetry)
+            flushDrafts()
+            if (!reconnectTask && get().backgroundConnectionEnabled) handOffQueues()
+          }
+          if (!gateway.browser && !keepBackgroundConnection() && !suspendedForBackground) {
+            suspendedForBackground = true
+            controller?.stop()
+            invalidateEventStream()
+            set({ eventsConnected: false })
+          }
+          return
+        }
+        if (hiddenAt === null) return
+        // 后台保持连接时原生层持续读取同一条流，事件按序到达且有游标兜底；
+        // 流仍有新近心跳就继续用，避免每次解锁、选图都整轮重连回放。
+        // 浏览器切后台后可能暂停读取，久离仍强制重连。
+        const keptAlive = !gateway.browser && keepBackgroundConnection() && !suspendedForBackground
+        const force = networkChanged || (gateway.browser
+          ? Date.now() - hiddenAt >= RESUME_RECONNECT_AFTER_MS
+          : !keptAlive)
+        hiddenAt = null
+        networkChanged = false
+        const reconnecting = controller?.setForeground(true, force) ?? true
+        if (suspendedForBackground) {
+          suspendedForBackground = false
+          const activeId = get().activeId
+          if (activeId && !get().needsRepair[activeId]) controller?.start(true)
+        } else if (!reconnecting && get().eventsConnected && !reconnectTask) {
+          // 沿用原事件流，不再出现断开窗口；仍按游标补齐各会话并核对正在看的对话。
+          recoverSessions()
+        }
+        hydrateConnection(true)
+        resumeQueues()
+        refreshVisibleQuota()
+      }
+      const onResume = (awayMs = 0) => {
+        appPaused = false
+        // 设置页等界面据此刷新系统状态（例如从系统设置返回后的电池优化豁免）。
+        if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') window.dispatchEvent(new Event('qn-resume'))
+        // WebView 暂停时可能未及时处理 __qnPause，用 Activity 实测时长补齐。
+        if (awayMs > 0) {
+          const pausedAt = Date.now() - awayMs
+          hiddenAt = Math.min(hiddenAt ?? pausedAt, pausedAt)
+        }
+        updateForeground()
+      }
+      const onPause = () => {
+        appPaused = true
+        updateForeground()
+      }
+      const onNetworkLost = () => {
+        networkChanged = true
+        controller?.networkLost()
+        const { activeId, needsRepair } = get()
+        if (activeId && !needsRepair[activeId]) set({ eventsError: t('手机网络已断开，联网后将自动重连。') })
+      }
+      const onNetworkAvailable = () => {
+        networkChanged = inBackground()
+        if (networkChanged && !keepBackgroundConnection()) return
+        controller?.wake(true)
+        if (!networkChanged) hydrateConnection(true)
+      }
+      if (typeof window !== 'undefined') {
+        window.__qnBack = () => get().goBack()
+        window.__qnResume = onResume
+        window.__qnPause = onPause
+        window.__qnNetworkAvailable = onNetworkAvailable
+        window.__qnNetworkLost = onNetworkLost
+        if (!window.QnNative) {
+          window.addEventListener('offline', onNetworkLost)
+          window.addEventListener('online', onNetworkAvailable)
+        }
+        if (gateway.browser) {
+          window.addEventListener('pagehide', onPause)
+          window.addEventListener('pageshow', (event) => {
+            if (event.persisted) {
+              // 从往返缓存返回时，浏览器可能已暂停旧事件流的读取。
+              networkChanged = true
+              onResume()
+            }
+          })
+        }
+      }
+      // 重连或回到前台后接回各会话：重读目标与 Agent 设置，按游标补齐事件，再继续队列。
+      function recoverSessions(): void {
+        const epoch = eventStreamEpoch
+        const desktopId = get().activeId
+        for (const session of Object.values(get().sessions)) session.loadedThreads.clear()
+        const targetsReady = get().loadTargets()
+        const task = Promise.all([
+          // 仅链路中断的 Agent 需要等目标状态，已就绪的会话可先恢复。
+          get().attachOpened(undefined, targetsReady), get().loadAgentSettings(),
+        ]).then(() => undefined)
+        reconnectTask = task
+        void task.then(() => {
+          if (reconnectTask !== task) return
+          reconnectTask = null
+          if (!desktopId || epoch !== eventStreamEpoch || get().activeId !== desktopId || !get().eventsConnected) return
+          // 仍在后台时继续交给电脑；在前台则先收回再由手机发送。
+          if (inBackground()) resumeBackgroundQueues()
+          else resumeQueues()
+        }, () => { if (reconnectTask === task) reconnectTask = null })
+      }
+      controller = new EventStreamController(gateway, () => activeConnection(get()), {
+        onEvent: (event) => get().handleGatewayEvent(event),
+        onOpen: (reconnected) => {
+          if (reconnected) recoverSessions()
+          set({ eventsConnected: true, eventsError: null })
+          // 首次连上：收回上次（可能在应用被杀前）交给电脑的队列。
+          if (!reconnected && !inBackground()) resumeQueues()
+          const conn = activeConnection(get())
+          if (conn && pendingRestore) void restoreSavedChat(conn)
+        },
+        onClose: () => {
+          clearTimeout(queueRetry)
+          invalidateEventStream()
+          for (const session of Object.values(get().sessions)) detachQuota(session.key)
+          set({ eventsConnected: false })
+        },
+        onUnavailable: () => set({ eventsError: EVENTS_UNAVAILABLE_MESSAGE }),
+        onRepair: (reason, message) => {
+          const id = get().activeId
+          if (id) markRepair(id, reason, message)
+        },
+      })
+      subscribe((state, previous) => {
+        if (state.backgroundConnectionEnabled === previous.backgroundConnectionEnabled) return
+        if (inBackground()) updateForeground()
+        else if (state.backgroundConnectionEnabled) handOffQueues()
+        else resumeQueues()
+      })
+      if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', updateForeground)
+        updateForeground()
+      }
+      hydrateConnection()
+      setInterval(() => {
+        const background = inBackground()
+        if (!background || keepBackgroundConnection()) controller?.wake()
+        if (!background) hydrateConnection()
+      }, CONNECTION_WAKE_INTERVAL_MS)
+      setInterval(refreshVisibleQuota, QUOTA_POLL_CHECK_MS)
+      // WebView 生命周期内不拆除事件流，避免 React 开发态重复挂载造成重连风暴。
+      return () => undefined
+    },
+
+    refreshStatuses: async (reason = 'refresh') => {
+      await Promise.all(get().connections.map((item) => {
+        const existing = connectionProbes.get(item)
+        if (existing) return existing
+        const { activeId, eventsConnected, needsRepair } = get()
+        if (reason === 'reuse' && (needsRepair[item.id] || (activeId === item.id && eventsConnected) ||
+          Date.now() - (lastProbeAt.get(item) ?? -Infinity) < CONNECTION_PROBE_MAX_AGE_MS)) return
+        const task = (async () => {
+          if (!get().needsRepair[item.id]) {
+            set((state) => ({ connectionStatus: { ...state.connectionStatus, [item.id]: 'checking' } }))
+          }
+          let status: ConnectionStatus = 'offline'
+          let latencyMs: number | null = null
+          try {
+            const started = performance.now()
+            const probe = await getGateway().probe(item.host, item.port)
+            status = normalizeFingerprint(probe.fingerprint) === item.fp ? 'online' : 'mismatch'
+            if (status === 'online') latencyMs = Math.ceil(performance.now() - started)
+          } catch {
+            status = 'offline'
+          }
+          if (!get().connections.includes(item)) return
+          lastProbeAt.set(item, Date.now())
+          if (status === 'mismatch') markRepair(item.id, 'fingerprint', FINGERPRINT_MISMATCH_HINT)
+          else if (!get().needsRepair[item.id]) {
+            set((state) => ({
+              connectionStatus: { ...state.connectionStatus, [item.id]: status },
+              connectionLatencyMs: { ...state.connectionLatencyMs, [item.id]: latencyMs },
+            }))
+          }
+        })().finally(() => connectionProbes.delete(item))
+        connectionProbes.set(item, task)
+        return task
+      }))
+    },
+
+    openAddForm: () => {
+      beginNavigation()
+      pendingRestore = null
+      set({
+        page: 'form',
+        form: emptyForm('add', null, get().page === 'workspace' ? 'workspace' : 'connections', {
+          name: '', host: '', port: 38500, fp: '', code: '',
+        }),
+        error: null,
+      })
+    },
+
+    openEditForm: (id) => {
+      const conn = get().connections.find((item) => item.id === id)
+      if (!conn) return
+      beginNavigation()
+      pendingRestore = null
+      const page = get().page
+      const returnPage = page === 'form' ? 'connections' : page
+      set({
+        page: 'form',
+        form: emptyForm('edit', id, returnPage, {
+          name: conn.name,
+          host: conn.host,
+          port: conn.port,
+          fp: conn.fp,
+          code: '',
+        }),
+        error: null,
+      })
+    },
+
+    beginRepair: (id) => {
+      const conn = get().connections.find((item) => item.id === id)
+      if (!conn) return
+      beginNavigation()
+      pendingRestore = null
+      const page = get().page
+      set({
+        page: 'form',
+        form: emptyForm('repair', id, page === 'form' ? 'connections' : page, {
+          name: conn.name,
+          host: conn.host,
+          port: conn.port,
+          fp: get().needsRepair[id] === 'fingerprint' ? '' : conn.fp,
+          code: '',
+        }),
+      })
+    },
+
+    setFormPaste: (text) => {
+      const form = get().form
+      if (!form || form.saving) return
+      set({ form: { ...form, paste: text, testing: false, error: null } })
+    },
+
+    parsePaste: () => {
+      const form = get().form
+      if (!form || form.saving) return
+      const info = parsePairingLink(form.paste)
+      if (!info) {
+        set({ form: { ...form, testing: false, error: t('未找到有效的连接信息，请粘贴包含 qingcode-next://pair? 的文本') } })
+        return
+      }
+      if (form.mode === 'edit' && info.fp !== normalizeFingerprint(form.draft.fp)) {
+        set({ form: { ...form, testing: false, error: t('这份连接信息的证书指纹不同，请作为新连接导入') } })
+        return
+      }
+      const { name, host, port, fp, code } = draftFromInfo(info)
+      set({
+        form: {
+          ...form,
+          draft: form.mode === 'edit'
+            ? { ...form.draft, host, port: String(port) }
+            : { name, host, port: String(port), fp, code },
+          paste: '',
+          testing: false,
+          error: null,
+          probe: null,
+          fpMismatch: null,
+        },
+      })
+    },
+
+    pasteFromClipboard: async () => {
+      const form = get().form
+      if (!form || form.saving) return
+      try {
+        const text = await getGateway().readClipboard()
+        if (get().form !== form) return
+        get().setFormPaste(text)
+        get().parsePaste()
+      } catch (err) {
+        if (get().form === form) {
+          set({ form: { ...form, testing: false, error: friendlyError(err, t('读取剪贴板失败')) } })
+        }
+      }
+    },
+
+    updateDraft: (field, value) => {
+      const form = get().form
+      if (!form || form.saving) return
+      const draft = { ...form.draft, [field]: value }
+      set({ form: { ...form, draft, testing: false, error: null, probe: null, fpMismatch: null } })
+    },
+
+    testConnection: async () => {
+      const form = get().form
+      if (!form || form.saving || form.testing) return
+      const endpoint = draftEndpoint(form.draft)
+      const fp = normalizeFingerprint(form.draft.fp)
+      if (!endpoint || !fp) {
+        set({ form: { ...form, error: t('请先填写有效的主机、端口与 64 位证书指纹') } })
+        return
+      }
+      const pending = { ...form, testing: true, error: null, fpMismatch: null, probe: null }
+      set({ form: pending })
+      try {
+        const result = await getGateway().probe(endpoint.host, endpoint.port)
+        const actual = normalizeFingerprint(result.fingerprint)
+        if (get().form !== pending) return
+        if (actual === null) {
+          set({ form: { ...pending, testing: false, error: t('电脑未返回有效的证书指纹') } })
+        } else if (actual !== fp) {
+          set({ form: { ...pending, testing: false, fpMismatch: FINGERPRINT_MISMATCH_HINT } })
+        } else {
+          set({ form: { ...pending, testing: false, probe: result } })
+        }
+      } catch (err) {
+        if (get().form === pending) {
+          set({ form: { ...pending, testing: false, error: friendlyError(err, t('测试连接失败，请检查地址与电脑是否在线')) } })
+        }
+      }
+    },
+
+    pairAndSave: async () => {
+      const form = get().form
+      if (!form || form.mode === 'edit' || form.saving || form.testing) return
+      const endpoint = draftEndpoint(form.draft)
+      const fp = normalizeFingerprint(form.draft.fp)
+      if (!endpoint || !fp) {
+        set({ form: { ...form, error: t('连接信息不完整，请重新粘贴或填写') } })
+        return
+      }
+      const draft: ConnectionDraft = { ...form.draft, ...endpoint, fp }
+      if (!isValidPairingCode(draft.code)) {
+        set({ form: { ...form, error: t('配对密码需为 6–20 位且不含空白字符') } })
+        return
+      }
+      if (form.fpMismatch) {
+        set({ form: { ...form, error: FINGERPRINT_MISMATCH_HINT } })
+        return
+      }
+      const pending = { ...form, saving: true, error: null }
+      set({ form: pending })
+      try {
+        const result = await getGateway().pair(
+          draft,
+          get().mock ? t('浏览器调试') : DEVICE_NAME,
+        )
+        if (get().form !== pending) return
+        const previous = form.mode === 'repair' ? get().connections.find((item) => item.id === form.editId) : null
+        if (form.mode === 'repair' && !previous) throw new Error(t('此电脑连接已移除'))
+        const conn: Connection = {
+          id: previous?.id ?? makeId(),
+          name: draft.name.trim() || '未命名电脑', // i18n-ignore: 默认名按原文保存，展示时翻译
+          host: draft.host,
+          port: draft.port,
+          fp,
+          token: result.token,
+          desktopName: result.desktopName || draft.name,
+          createdAt: previous?.createdAt ?? Date.now(),
+        }
+        const connections = previous
+          ? get().connections.map((item) => item.id === conn.id ? conn : item)
+          : [...get().connections, conn]
+        await persistConnections(connections)
+        if (get().form !== pending) return
+        const needsRepair = { ...get().needsRepair }
+        delete needsRepair[conn.id]
+        if (previous && previous.fp !== fp) {
+          // 新证书只能证明刚确认的电脑，旧会话及草稿不能自动带过去。
+          clearSavedChat(conn.id)
+          saveSavedChats()
+          clearArchivedThreads(conn.id)
+          clearDesktopAccessPrefs(conn.id)
+          discardDesktopQueue(conn.id)
+          removeQuotaReadings(conn.id)
+          clearAgentAuthCache(conn.id)
+        }
+        set((state) => ({
+          connections, needsRepair, form: null, page: 'connections',
+          connectionLatencyMs: { ...state.connectionLatencyMs, [conn.id]: null },
+        }))
+        void get().refreshStatuses('reuse')
+        await get().activate(conn.id)
+      } catch (err) {
+        const current = get().form
+        if (current === pending) {
+          set({ form: { ...current, saving: false, error: friendlyError(err, t('配对失败')) } })
+        }
+      }
+    },
+
+    saveEdit: async () => {
+      const form = get().form
+      if (!form || form.mode !== 'edit' || !form.editId || form.saving || form.testing) return
+      const endpoint = draftEndpoint(form.draft)
+      if (!endpoint) {
+        set({ form: { ...form, error: t('主机或端口格式不正确') } })
+        return
+      }
+      if (form.fpMismatch) return
+      const previous = get().connections.find((item) => item.id === form.editId)
+      if (!previous) return
+      const updated: Connection = { ...previous, ...endpoint, name: form.draft.name.trim() || previous.name }
+      const connections = get().connections.map((item) => (item.id === form.editId ? updated : item))
+      set({ form: { ...form, saving: true, error: null } })
+      try {
+        await persistConnections(connections)
+      } catch (err) {
+        set({ form: { ...form, error: friendlyError(err, t('保存修改失败')) } })
+        return
+      }
+      const changedEndpoint = updated.host !== previous.host || updated.port !== previous.port
+      set((state) => ({
+        connections, form: null, page: form.returnPage,
+        ...(changedEndpoint ? { connectionLatencyMs: { ...state.connectionLatencyMs, [updated.id]: null } } : {}),
+      }))
+      if (get().activeId === previous.id && changedEndpoint) {
+        invalidateEventStream()
+        set({ eventsConnected: false, eventsError: null, targets: [], error: null })
+        controller?.stop()
+        // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
+        pauseQueues([previous.id], '电脑连接已切换，队列已暂停')
+        controller?.start(true)
+        await get().loadTargets()
+      }
+      void get().refreshStatuses('reuse')
+    },
+
+    closeForm: () => {
+      const form = get().form
+      if (form && !form.saving) set({ form: null, page: form.returnPage })
+    },
+
+    removeConnection: async (id) => {
+      if (get().activeId === id && get().eventsConnected && hasVersionedQueue(id)) await takeBackQueues().catch(() => false)
+      const wasActive = get().activeId === id
+      const connections = get().connections.filter((item) => item.id !== id)
+      const activeId = wasActive ? null : get().activeId
+      if (wasActive) {
+        controller?.stop()
+        desktopEpoch += 1
+        beginNavigation()
+        pendingRestore = null
+        restoreTask = null
+        resetSessions()
+        invalidateViewer()
+        set({
+          sessions: {},
+          models: {},
+          rateLimits: {},
+          claudeRateLimits: {},
+          quotaReadings: {},
+          cachedQuotaTargets: [],
+          claudeCosts: {},
+          modelPrefs: {},
+          targets: [],
+          projects: [],
+          threads: [],
+          agentErrors: {},
+          agentSettings: null,
+          legacyAgentSettings: false,
+          viewer: null,
+          targetStates: {},
+          selectedTargetId: null,
+          selectedProjectId: null,
+          selectedThreadId: null,
+          eventsConnected: false,
+          eventsError: null,
+          sending: false,
+          sendPreviews: {},
+          draftText: '',
+          draftImages: noImages,
+          annotations: [],
+          approvalSubmitting: {},
+        })
+      }
+      removeSavedDesktopState(id)
+      removeQuotaReadings(id)
+      clearAgentAuthCache(id)
+      const needsRepair = { ...get().needsRepair }
+      delete needsRepair[id]
+      set((state) => {
+        const connectionStatus = { ...state.connectionStatus }
+        const connectionLatencyMs = { ...state.connectionLatencyMs }
+        delete connectionStatus[id]
+        delete connectionLatencyMs[id]
+        return { connections, activeId, needsRepair, connectionStatus, connectionLatencyMs, page: wasActive ? 'connections' : state.page }
+      })
+      try {
+        await persistConnections(connections)
+        if (wasActive && get().activeId === null) await persistActive(null)
+      } catch (err) {
+        set({ error: friendlyError(err, t('保存连接失败')) })
+      }
+      void get().refreshStatuses('reuse')
+    },
+
+    activate: async (id, page = 'workspace', { startup = false } = {}) => {
+      const state = get()
+      const conn = state.connections.find((item) => item.id === id)
+      if (!conn) return
+      if (state.needsRepair[id] || (page === 'targets' && state.connectionStatus[id] === 'mismatch')) {
+        state.beginRepair(id)
+        return
+      }
+      if (page === 'targets' && id === state.activeId && state.eventsConnected) {
+        state.cancelPendingNavigation()
+        set({ page, targetsReturnPage: 'connections' })
+        return
+      }
+      if (state.activeId && state.eventsConnected && hasVersionedQueue(state.activeId)) {
+        const epoch = desktopEpoch
+        await takeBackQueues().catch(() => false)
+        if (epoch !== desktopEpoch) return
+      }
+      controller?.stop()
+      const epoch = ++desktopEpoch
+      beginNavigation()
+      invalidateThreadRefresh()
+      invalidateViewer()
+      resetSessions()
+      pendingRestore = page === 'workspace' ? savedChat(id) ?? null : null
+      restoreTask = null
+      set({
+        activeId: id,
+        page,
+        ...(startup ? { unanimatedNavigation: state.unanimatedNavigation + 1 } : {}),
+        targetsReturnPage: page === 'targets' ? 'connections' : 'workspace',
+        eventsConnected: false,
+        eventsError: null,
+        targets: [],
+        targetStates: {},
+        targetErrors: {},
+        projects: [],
+        selectedTargetId: null,
+        selectedProjectId: null,
+        selectedThreadId: null,
+        threads: [],
+        agentErrors: {},
+        agentSettings: null,
+        legacyAgentSettings: false,
+        sessions: {},
+        models: {},
+        rateLimits: {},
+        claudeRateLimits: {},
+        quotaReadings: {},
+        cachedQuotaTargets: [],
+        claudeCosts: {},
+        modelPrefs: modelPrefs(id) ?? {},
+        selectedAgent: DEFAULT_AGENT,
+        connectingId: null,
+        projectsLoading: false,
+        threadsLoading: false,
+        threadsError: null,
+        credential: null,
+        directory: null,
+        sending: false,
+        sendPreviews: {},
+        draftText: '',
+        draftImages: noImages,
+        annotations: [],
+        approvalSubmitting: {},
+        viewer: null,
+        error: null,
+        notice: null,
+      })
+      void persistActive(id)
+      const quotaCache = await restoreQuotaReadings(conn)
+      if (epoch !== desktopEpoch || get().activeId !== id) return
+      set(quotaCache)
+      controller?.start(false)
+      await Promise.all([get().loadTargets(), get().loadAgentSettings()])
+    },
+
+    deactivate: () => {
+      beginNavigation()
+      pendingRestore = null
+      set({ page: 'connections' })
+    },
+  }
+
+  return {
+    actions,
+    get desktopEpoch() { return desktopEpoch },
+    get eventStreamEpoch() { return eventStreamEpoch },
+    get reconnectTask() { return reconnectTask },
+    get pendingRestore() { return pendingRestore },
+    clearRestore: () => { pendingRestore = null },
+    clearReconnectTask: () => { reconnectTask = null },
+    inBackground,
+    whileConnected,
+    waitForEvents,
+    markRepair,
+    markRepairError,
+  }
+}

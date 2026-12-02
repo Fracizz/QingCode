@@ -1,150 +1,548 @@
+import { t } from '@qn/codex-client'
 import { create } from 'zustand'
 import type { Project } from '../../../shared/backendApi'
 import { call } from '../lib/backend'
 import { friendlyError } from '../lib/errors'
+import { moveId, type ListPlacement } from '../lib/listOrder'
+import { activeFirst } from '../lib/threads'
 import { useCodex } from './codex'
+import { useProjectTrust } from './projectTrust'
+import { useTargets } from './targets'
 
-type ProjectsState = {
+export type ProjectPlacement = ListPlacement
+/** 保留已保存的 mixed 值，对应「按项目显示」。 */
+export type WorkspaceLayout = 'grouped' | 'mixed'
+
+/** 单个目标上的项目列表：侧栏同时铺开多个目标，所以按目标分别缓存。 */
+export type ProjectList = {
   projects: Project[]
-  targetId: string | null
-  selectedId: string | null
   loading: boolean
   error: string | null
+}
+
+type ProjectTreeState = { projectId: string | null; collapsedIds: string[] }
+
+type ProjectsState = {
+  byTarget: Record<string, ProjectList>
+  /** 各目标里普通项目的手动排序（含置顶项目原位置，取消置顶时据此恢复）。 */
+  orderByTarget: Map<string, string[]>
+  mixedOrder: string[]
+  /** 各目标上次打开的项目与主动收起的项目，重载后恢复。 */
+  treeByTarget: Map<string, ProjectTreeState>
+  /** 当前活动目标（与 useTargets.selectedId 同步），下面三个字段是它的列表镜像，供主区直接读取。 */
+  targetId: string | null
+  projects: Project[]
+  loading: boolean
+  error: string | null
+  /** 当前打开的项目，只会属于活动目标。 */
+  selectedId: string | null
   load: (targetId: string) => Promise<void>
+  /** 重新加载所有已加载过的目标（导入旧版数据后用）。 */
+  reloadAll: () => Promise<void>
+  setActiveTarget: (targetId: string) => void
   select: (project: Project) => Promise<void>
-  add: (targetId: string, path: string) => Promise<Project | null>
+  setExpanded: (project: Project, expanded: boolean) => void
+  setVisibleProjectsExpanded: (targetIds: readonly string[], expanded: boolean) => void
+  /** 收起某个目标下所有项目的会话列表。 */
+  collapseAll: (targetId: string) => Promise<void>
+  /** trusted 为用户在信任确认框里的选择，省略时沿用已保存的状态。 */
+  add: (targetId: string, path: string, trusted?: boolean, name?: string) => Promise<Project | null>
+  setTrusted: (project: Project, trusted: boolean) => Promise<void>
   remove: (id: string) => Promise<void>
   rename: (project: Project, name: string) => Promise<void>
   pinned: string[]
   togglePin: (id: string) => void
+  /** 隐藏项目：写入后端 projects.json，电脑侧栏与手机端都不显示，记录与会话保留。 */
+  setHidden: (project: Project, hidden: boolean) => Promise<void>
+  move: (id: string, anchorId: string, placement: ProjectPlacement) => void
+  /** 把某个目标的普通项目按最近打开时间重排（置顶组保持手动顺序）。 */
+  sortByRecent: (targetId: string) => void
+  moveMixed: (id: string, anchorId: string, placement: ProjectPlacement) => void
+  sortMixedByRecent: (targetId?: string) => void
 }
 
-// 项目置顶只是本机显示偏好，不进后端。
+// 项目置顶、排序与展开状态只是本机显示偏好，不进后端。
 const PIN_KEY = 'qn.projects.pinned'
+const MIXED_ORDER_KEY = 'qn.projects.mixedOrder'
+const orderKey = (targetId: string) => `qn.projects.order.${targetId}`
+const treeKey = (targetId: string) => `qn.projects.tree.${targetId}`
+const EMPTY: ProjectList = { projects: [], loading: false, error: null }
+// 每个目标各自计数，迟到的旧列表响应不能覆盖新结果。
+const loadRevisions = new Map<string, number>()
 
-function readPinned(): string[] {
+function readTree(targetId: string): ProjectTreeState | undefined {
   try {
-    const value: unknown = JSON.parse(localStorage.getItem(PIN_KEY) ?? '[]')
+    const value: unknown = JSON.parse(localStorage.getItem(treeKey(targetId)) ?? 'null')
+    if (value && typeof value === 'object' && 'projectId' in value
+      && (typeof value.projectId === 'string' || value.projectId === null)) {
+      const { projectId } = value
+      if ('collapsedIds' in value && Array.isArray(value.collapsedIds)) {
+        return { projectId, collapsedIds: value.collapsedIds.filter((id): id is string => typeof id === 'string') }
+      }
+      if ('expandedIds' in value && Array.isArray(value.expandedIds)) {
+        // 旧记录只能判断当前项目是否收起，其他项目按新默认展开。
+        return { projectId, collapsedIds: projectId && !value.expandedIds.includes(projectId) ? [projectId] : [] }
+      }
+      // 旧版每个目标只保存了当前项目的折叠状态。
+      if (projectId && 'collapsed' in value && typeof value.collapsed === 'boolean') {
+        return { projectId, collapsedIds: value.collapsed ? [projectId] : [] }
+      }
+    }
+  } catch {
+    // 存储不可用时仍可手动展开项目。
+  }
+}
+
+function rememberTree(trees: Map<string, ProjectTreeState>, targetId: string, tree?: ProjectTreeState) {
+  const next = new Map(trees)
+  if (tree) next.set(targetId, tree)
+  else next.delete(targetId)
+  try {
+    if (tree) localStorage.setItem(treeKey(targetId), JSON.stringify(tree))
+    else localStorage.removeItem(treeKey(targetId))
+  } catch {
+    // 存储不可用时仍保留本次运行的展开状态。
+  }
+  return next
+}
+
+function readIds(key: string): string[] {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(key) ?? '[]')
     return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : []
   } catch {
     return []
   }
 }
 
-/** 置顶在前（按置顶先后），其余按最近打开。 */
-export function sortProjects(projects: Project[], pinned: string[]): Project[] {
-  const rank = (id: string) => {
-    const index = pinned.indexOf(id)
-    return index < 0 ? Number.POSITIVE_INFINITY : index
+function writeIds(key: string, ids: string[]): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(ids))
+  } catch {
+    // 存储不可用时保留本次运行的顺序。
   }
-  return [...projects].sort((a, b) => rank(a.id) - rank(b.id) || b.lastOpenedAt - a.lastOpenedAt)
 }
 
-export const useProjects = create<ProjectsState>((set, get) => ({
-  projects: [],
-  targetId: null,
-  selectedId: null,
-  loading: false,
-  error: null,
-  pinned: readPinned(),
+// 首次加载沿用后端顺序，之后只把新增项目接在已保存的项目后面。
+function orderProjects(projects: Project[], order: string[]): Project[] {
+  const remaining = new Map(projects.map((project) => [project.id, project]))
+  const ordered: Project[] = []
+  for (const id of order) {
+    const project = remaining.get(id)
+    if (!project) continue
+    ordered.push(project)
+    remaining.delete(id)
+  }
+  return [...ordered, ...remaining.values()]
+}
 
-  load: async (targetId) => {
-    set((state) => ({
-      targetId,
-      selectedId: state.targetId === targetId ? state.selectedId : null,
-      loading: true,
-      error: null,
-    }))
-    try {
-      const projects = await call('projects.list', { targetId })
-      set((state) => ({
-        projects: sortProjects(projects, state.pinned),
-        selectedId: projects.some((project) => project.id === state.selectedId)
-          ? state.selectedId
-          : null,
-        loading: false,
-      }))
-    } catch (err) {
-      set({ projects: [], selectedId: null, loading: false, error: friendlyError(err, '加载项目失败') })
-    }
-  },
+function rememberOrder(orders: Map<string, string[]>, targetId: string, order: string[]): Map<string, string[]> {
+  const previous = orders.get(targetId)
+  if (previous?.length === order.length && previous.every((id, index) => id === order[index])) return orders
+  writeIds(orderKey(targetId), order)
+  return new Map(orders).set(targetId, order)
+}
 
-  select: async (project) => {
-    set({ selectedId: project.id, error: null })
-    useCodex.getState().setContext(project.targetId, project.path, true)
-    // 打开项目时刷新 lastOpenedAt；后端暂未实现时仍然允许进入对话。
-    try {
-      const saved = await call('projects.save', {
-        id: project.id,
-        targetId: project.targetId,
-        name: project.name,
-        path: project.path,
-      })
-      set((state) => ({
-        projects: sortProjects(
-          state.projects.map((item) => (item.id === saved.id ? saved : item)),
-          state.pinned,
-        ),
-      }))
-    } catch (err) {
-      set({ error: friendlyError(err, '刷新项目时间失败') })
-    }
-  },
+/** 读某个目标的项目列表（未加载时返回同一个空列表，引用稳定）。 */
+export function projectListOf(state: Pick<ProjectsState, 'byTarget'>, targetId: string): ProjectList {
+  return state.byTarget[targetId] ?? EMPTY
+}
 
-  add: async (targetId, path) => {
-    try {
-      const project = await call('projects.save', { targetId, path })
-      await get().load(targetId)
-      await get().select(project)
-      return project
-    } catch (err) {
-      set({ error: friendlyError(err, '添加项目失败') })
-      return null
-    }
-  },
+export function mixedProjectsOf(state: Pick<ProjectsState, 'byTarget' | 'mixedOrder' | 'pinned'>, targetIds: readonly string[]): Project[] {
+  const projects = targetIds.flatMap((id) => projectListOf(state, id).projects)
+  const pinned = new Set(state.pinned)
+  return activeFirst(orderProjects(projects, state.mixedOrder), ({ id }) => pinned.has(id))
+}
 
-  remove: async (id) => {
-    const targetId = get().targetId
-    const wasSelected = get().selectedId === id
-    try {
-      await call('projects.remove', { id })
-      if (targetId) await get().load(targetId)
-      if (wasSelected) useCodex.getState().setContext(targetId, null)
-    } catch (err) {
-      set({ error: friendlyError(err, '删除项目失败') })
-    }
-  },
+function mixedOrderWithLoadedProjects(state: ProjectsState, projects: readonly Project[]): string[] {
+  // 保留暂时未加载或未显示的项目位置，新项目追加到各自分组末尾。
+  const saved = new Set(state.mixedOrder)
+  return [...state.mixedOrder, ...projects.filter(({ id }) => !saved.has(id)).map(({ id }) => id)]
+}
 
-  rename: async (project, name) => {
-    const trimmed = name.trim()
-    if (!trimmed || trimmed === project.name) return
-    try {
-      const saved = await call('projects.save', {
-        id: project.id,
-        targetId: project.targetId,
-        name: trimmed,
-        path: project.path,
-      })
-      set((state) => ({
-        projects: sortProjects(
-          state.projects.map((item) => (item.id === saved.id ? saved : item)),
-          state.pinned,
-        ),
-      }))
-    } catch (err) {
-      set({ error: friendlyError(err, '重命名项目失败') })
-    }
-  },
+function rememberMixedOrder(mixedOrder: string[]) {
+  writeIds(MIXED_ORDER_KEY, mixedOrder)
+  return { mixedOrder }
+}
 
-  togglePin: (id) => {
-    set((state) => {
-      const pinned = state.pinned.includes(id) ? state.pinned.filter((item) => item !== id) : [...state.pinned, id]
-      try {
-        localStorage.setItem(PIN_KEY, JSON.stringify(pinned))
-      } catch {
-        // 存储不可用时只在本次运行内生效。
+type Patch = Partial<Pick<ProjectsState, 'byTarget' | 'orderByTarget' | 'mixedOrder' | 'treeByTarget' | 'targetId' | 'selectedId' | 'pinned'>>
+
+/** 写入 byTarget / 活动目标后，同步活动目标的镜像字段。 */
+function withMirror(state: ProjectsState, patch: Patch): Partial<ProjectsState> {
+  const byTarget = patch.byTarget ?? state.byTarget
+  const targetId = patch.targetId !== undefined ? patch.targetId : state.targetId
+  const list = targetId ? byTarget[targetId] ?? EMPTY : EMPTY
+  return { ...patch, projects: list.projects, loading: list.loading, error: list.error }
+}
+
+function updateList(state: ProjectsState, targetId: string, update: (list: ProjectList) => ProjectList): Patch {
+  return { byTarget: { ...state.byTarget, [targetId]: update(state.byTarget[targetId] ?? EMPTY) } }
+}
+
+function targetOfProject(state: ProjectsState, id: string): string | undefined {
+  return Object.entries(state.byTarget).find(([, list]) => list.projects.some((item) => item.id === id))?.[0]
+}
+
+/** 去掉已删除项目的折叠记录；当前项目已不存在时清空它。 */
+function pruneTree(trees: Map<string, ProjectTreeState>, targetId: string, projects: Project[]) {
+  const saved = trees.get(targetId) ?? readTree(targetId)
+  if (!saved) return trees
+  const existingIds = new Set(projects.map(({ id }) => id))
+  const collapsedIds = saved.collapsedIds.filter((id) => existingIds.has(id))
+  const projectId = saved.projectId && existingIds.has(saved.projectId) ? saved.projectId : null
+  if (!projectId && !collapsedIds.length) return rememberTree(trees, targetId)
+  if (projectId !== saved.projectId || collapsedIds.length !== saved.collapsedIds.length) {
+    return rememberTree(trees, targetId, { projectId, collapsedIds })
+  }
+  return trees.has(targetId) ? trees : new Map(trees).set(targetId, saved)
+}
+
+export const useProjects = create<ProjectsState>((set, get) => {
+  const patch = (fn: (state: ProjectsState) => Patch) => set((state) => withMirror(state, fn(state)))
+  // 保存只回写字段，不重新排序：打开项目不应打乱用户拖好的顺序。
+  const replaceProject = (saved: Project, fields: (saved: Project, item: Project) => Project) =>
+    patch((state) =>
+      updateList(state, saved.targetId, (list) => ({
+        ...list,
+        projects: list.projects.map((item) => (item.id === saved.id ? fields(saved, item) : item)),
+      })),
+    )
+  const setError = (targetId: string, error: string) =>
+    patch((state) => updateList(state, targetId, (list) => ({ ...list, error })))
+
+  const activate = (project: Project) => {
+    patch((state) => {
+      const { id, targetId } = project
+      const collapsedIds = state.treeByTarget.get(targetId)?.collapsedIds ?? readTree(targetId)?.collapsedIds ?? []
+      return {
+        targetId,
+        selectedId: id,
+        ...updateList(state, targetId, (list) => ({ ...list, error: null })),
+        treeByTarget: rememberTree(state.treeByTarget, targetId, {
+          projectId: id,
+          collapsedIds: collapsedIds.filter((item) => item !== id),
+        }),
       }
-      return { pinned, projects: sortProjects(state.projects, pinned) }
     })
-  },
-}))
+    useCodex.getState().setContext(project.targetId, project.path, true)
+  }
+
+  /** 活动目标还没打开项目时，恢复它上次打开的项目（不刷新 lastOpenedAt）。 */
+  const restoreSelection = (targetId: string) => {
+    const state = get()
+    if (state.targetId !== targetId || state.selectedId !== null) return
+    const projectId = state.treeByTarget.get(targetId)?.projectId
+    const project = projectListOf(state, targetId).projects.find(({ id }) => id === projectId)
+    if (!project) return
+    const chat = useCodex.getState()
+    patch(() => ({ selectedId: project.id }))
+    if (chat.currentTargetId !== targetId || chat.currentCwd !== project.path) {
+      chat.setContext(targetId, project.path, useTargets.getState().states[targetId]?.state === 'ready')
+    }
+  }
+
+  return {
+    byTarget: {},
+    orderByTarget: new Map(),
+    mixedOrder: readIds(MIXED_ORDER_KEY),
+    treeByTarget: new Map(),
+    targetId: null,
+    projects: [],
+    loading: false,
+    error: null,
+    selectedId: null,
+    pinned: readIds(PIN_KEY),
+
+    load: async (targetId) => {
+      const revision = (loadRevisions.get(targetId) ?? 0) + 1
+      loadRevisions.set(targetId, revision)
+      patch((state) => updateList(state, targetId, (list) => ({ ...list, loading: true, error: null })))
+      try {
+        const projects = await call('projects.list', { targetId })
+        if (loadRevisions.get(targetId) !== revision) return
+        useProjectTrust.getState().setTargetProjects(targetId, projects)
+        patch((state) => {
+          const ordered = orderProjects(projects, state.orderByTarget.get(targetId) ?? readIds(orderKey(targetId)))
+          const next: Patch = {
+            ...updateList(state, targetId, () => ({
+              projects: orderProjects(ordered, state.pinned),
+              loading: false,
+              error: null,
+            })),
+            orderByTarget: rememberOrder(state.orderByTarget, targetId, ordered.map(({ id }) => id)),
+            treeByTarget: pruneTree(state.treeByTarget, targetId, projects),
+          }
+          if (state.mixedOrder.length) {
+            const mixedOrder = mixedOrderWithLoadedProjects(state, ordered)
+            if (mixedOrder.length !== state.mixedOrder.length) Object.assign(next, rememberMixedOrder(mixedOrder))
+          }
+          // 当前项目被别处删掉时取消选中。
+          const lost =
+            state.targetId === targetId &&
+            state.selectedId !== null &&
+            !projects.some((item) => item.id === state.selectedId)
+          return lost ? { ...next, selectedId: null } : next
+        })
+        restoreSelection(targetId)
+      } catch (err) {
+        if (loadRevisions.get(targetId) !== revision) return
+        patch((state) =>
+          updateList(state, targetId, (list) => ({
+            ...list,
+            loading: false,
+            error: friendlyError(err, t('加载项目失败')),
+          })),
+        )
+      }
+    },
+
+    reloadAll: async () => {
+      await Promise.all(Object.keys(get().byTarget).map((targetId) => get().load(targetId)))
+    },
+
+    setActiveTarget: (targetId) => {
+      patch((state) => {
+        if (state.targetId === targetId) return {}
+        const keep =
+          state.selectedId !== null &&
+          projectListOf(state, targetId).projects.some((item) => item.id === state.selectedId)
+        return { targetId, selectedId: keep ? state.selectedId : null }
+      })
+      if (!get().byTarget[targetId]) void get().load(targetId)
+      else restoreSelection(targetId)
+    },
+
+    select: async (project) => {
+      activate(project)
+      // 打开项目时刷新 lastOpenedAt；后端暂未实现时仍然允许进入对话。
+      try {
+        const saved = await call('projects.save', {
+          id: project.id,
+          targetId: project.targetId,
+          name: project.name,
+          path: project.path,
+        })
+        replaceProject(saved, (value, item) => ({ ...item, lastOpenedAt: value.lastOpenedAt }))
+      } catch (err) {
+        setError(project.targetId, friendlyError(err, t('刷新项目时间失败')))
+      }
+    },
+
+    setExpanded: ({ targetId, id }, expanded) => {
+      const { treeByTarget } = get()
+      const tree = treeByTarget.get(targetId) ?? readTree(targetId) ?? { projectId: null, collapsedIds: [] }
+      if (tree.collapsedIds.includes(id) !== expanded) return
+      const collapsedIds = expanded ? tree.collapsedIds.filter((item) => item !== id) : [...tree.collapsedIds, id]
+      set({ treeByTarget: rememberTree(treeByTarget, targetId, { ...tree, collapsedIds }) })
+    },
+
+    setVisibleProjectsExpanded: (targetIds, expanded) => {
+      const state = get()
+      let { treeByTarget } = state
+      for (const targetId of targetIds) {
+        const visibleIds = projectListOf(state, targetId).projects.filter(({ hidden }) => !hidden).map(({ id }) => id)
+        if (!visibleIds.length) continue
+        const tree = treeByTarget.get(targetId) ?? readTree(targetId) ?? { projectId: null, collapsedIds: [] }
+        const collapsedIds = expanded
+          ? tree.collapsedIds.filter((id) => !visibleIds.includes(id))
+          : [...tree.collapsedIds, ...visibleIds.filter((id) => !tree.collapsedIds.includes(id))]
+        if (collapsedIds.length === tree.collapsedIds.length) continue
+        treeByTarget = rememberTree(treeByTarget, targetId, { ...tree, collapsedIds })
+      }
+      if (treeByTarget !== state.treeByTarget) set({ treeByTarget })
+    },
+
+    collapseAll: async (targetId) => {
+      const list = get().byTarget[targetId]
+      if (!list || (list.projects.length === 0 && (list.loading || list.error))) await get().load(targetId)
+      const collapsedIds = projectListOf(get(), targetId).projects.map(({ id }) => id)
+      if (!collapsedIds.length) return
+      const { treeByTarget } = get()
+      const tree = treeByTarget.get(targetId) ?? readTree(targetId)
+      set({ treeByTarget: rememberTree(treeByTarget, targetId, { projectId: tree?.projectId ?? null, collapsedIds }) })
+    },
+
+    add: async (targetId, path, trusted, name) => {
+      let project: Project
+      try {
+        project = await call('projects.save', { targetId, path, trusted, hidden: false, ...(name ? { name } : {}) })
+      } catch (err) {
+        setError(targetId, friendlyError(err, t('添加项目失败')))
+        return null
+      }
+      // 保存已经完成，先用后端返回的记录更新侧栏和信任索引，再刷新完整列表。
+      patch((state) => updateList(state, targetId, (list) => ({
+        ...list,
+        projects: list.projects.some(({ id }) => id === project.id)
+          ? list.projects.map((item) => item.id === project.id ? project : item)
+          : [...list.projects, project],
+      })))
+      useProjectTrust.getState().setTargetProjects(targetId, projectListOf(get(), targetId).projects)
+      activate(project)
+      void get().load(targetId)
+      return project
+    },
+
+    remove: async (id) => {
+      const targetId = targetOfProject(get(), id) ?? get().targetId
+      try {
+        await call('projects.remove', { id })
+        const wasSelected = get().selectedId === id
+        // 后端已移除项目，刷新失败时侧栏也不能保留旧记录与信任状态。
+        patch((state) => {
+          const change: Patch = state.mixedOrder.includes(id)
+            ? rememberMixedOrder(state.mixedOrder.filter((item) => item !== id))
+            : {}
+          if (state.pinned.includes(id)) {
+            change.pinned = state.pinned.filter((item) => item !== id)
+            writeIds(PIN_KEY, change.pinned)
+          }
+          if (targetId) {
+            const list = projectListOf(state, targetId)
+            const projects = list.projects.filter((item) => item.id !== id)
+            Object.assign(change, updateList(state, targetId, () => ({ ...list, projects })), {
+              treeByTarget: pruneTree(state.treeByTarget, targetId, projects),
+            })
+          }
+          if (wasSelected) change.selectedId = null
+          return change
+        })
+        if (wasSelected) useCodex.getState().setContext(targetId, null)
+        if (targetId) {
+          useProjectTrust.getState().setTargetProjects(targetId, projectListOf(get(), targetId).projects)
+          await get().load(targetId)
+        }
+      } catch (err) {
+        if (targetId) setError(targetId, friendlyError(err, t('删除项目失败')))
+      }
+    },
+
+    setTrusted: async (project, trusted) => {
+      if (project.trusted === trusted) return
+      try {
+        await call('projects.save', {
+          id: project.id,
+          targetId: project.targetId,
+          name: project.name,
+          path: project.path,
+          trusted,
+        })
+        // 重新加载以同步信任索引，codex/run 两侧立即按新状态拦截。
+        await get().load(project.targetId)
+      } catch (err) {
+        setError(project.targetId, friendlyError(err, t('更新项目信任失败')))
+      }
+    },
+
+    rename: async (project, name) => {
+      const trimmed = name.trim()
+      if (!trimmed || trimmed === project.name) return
+      try {
+        const saved = await call('projects.save', {
+          id: project.id,
+          targetId: project.targetId,
+          name: trimmed,
+          path: project.path,
+        })
+        replaceProject(saved, (value) => value)
+      } catch (err) {
+        setError(project.targetId, friendlyError(err, t('重命名项目失败')))
+      }
+    },
+
+    togglePin: (id) => {
+      patch((state) => {
+        const pinned = state.pinned.includes(id) ? state.pinned.filter((item) => item !== id) : [...state.pinned, id]
+        writeIds(PIN_KEY, pinned)
+        const byTarget = Object.fromEntries(
+          Object.entries(state.byTarget).map(([key, list]) => [
+            key,
+            { ...list, projects: orderProjects(list.projects, [...pinned, ...(state.orderByTarget.get(key) ?? [])]) },
+          ]),
+        )
+        return { pinned, byTarget }
+      })
+    },
+
+    sortByRecent: (targetId) => {
+      patch((state) => {
+        const projects = projectListOf(state, targetId).projects
+        const sorted = [...projects].sort((a, b) => b.lastOpenedAt - a.lastOpenedAt || a.id.localeCompare(b.id))
+        const order = sorted.map(({ id }) => id)
+        return {
+          ...updateList(state, targetId, (list) => ({ ...list, projects: orderProjects(sorted, state.pinned) })),
+          orderByTarget: rememberOrder(state.orderByTarget, targetId, order),
+        }
+      })
+    },
+
+    moveMixed: (id, anchorId, placement) => {
+      set((state) => {
+        if (state.pinned.includes(id) !== state.pinned.includes(anchorId)) return state
+        const projects = mixedProjectsOf(state, useTargets.getState().targets.map((target) => target.id))
+        if (!projects.some((item) => item.id === id) || !projects.some((item) => item.id === anchorId)) return state
+        const order = mixedOrderWithLoadedProjects(state, projects)
+        const next = moveId(order, id, anchorId, placement)
+        return next === order ? state : rememberMixedOrder(next)
+      })
+    },
+
+    sortMixedByRecent: (targetId) => {
+      set((state) => {
+        const projects = mixedProjectsOf(state, useTargets.getState().targets.map((target) => target.id))
+        const pinned = new Set(state.pinned)
+        const sorted = projects.filter((project) => !pinned.has(project.id) && (!targetId || project.targetId === targetId))
+          .sort((a, b) => b.lastOpenedAt - a.lastOpenedAt || a.id.localeCompare(b.id))
+        if (sorted.length < 2) return state
+        const sortedIds = new Set(sorted.map(({ id }) => id))
+        let index = 0
+        return rememberMixedOrder(mixedOrderWithLoadedProjects(state, projects).map((id) => sortedIds.has(id) ? sorted[index++]!.id : id))
+      })
+    },
+
+    setHidden: async (project, hidden) => {
+      if ((project.hidden === true) === hidden) return
+      try {
+        const saved = await call('projects.save', {
+          id: project.id,
+          targetId: project.targetId,
+          name: project.name,
+          path: project.path,
+          hidden,
+        })
+        replaceProject(saved, (value, item) => ({ ...item, hidden: value.hidden === true }))
+      } catch (err) {
+        setError(project.targetId, friendlyError(err, t('更新项目显示状态失败')))
+      }
+    },
+
+    move: (id, anchorId, placement) => {
+      patch((state) => {
+        const targetId = targetOfProject(state, id)
+        if (!targetId || targetOfProject(state, anchorId) !== targetId) return {}
+        const { pinned, orderByTarget } = state
+        const projects = projectListOf(state, targetId).projects
+        const isPinned = pinned.includes(id)
+        if (isPinned !== pinned.includes(anchorId)) return {}
+        const order = orderByTarget.get(targetId) ?? projects.map((item) => item.id)
+        const setList = (next: Project[]) => updateList(state, targetId, (list) => ({ ...list, projects: next }))
+        if (isPinned) {
+          const nextPinned = moveId(pinned, id, anchorId, placement)
+          if (nextPinned === pinned) return {}
+          writeIds(PIN_KEY, nextPinned)
+          return { pinned: nextPinned, ...setList(orderProjects(projects, [...nextPinned, ...order])) }
+        }
+        const unpinned = order.filter((entry) => !pinned.includes(entry))
+        const moved = moveId(unpinned, id, anchorId, placement)
+        if (moved === unpinned) return {}
+        // 拖动普通项目时保留置顶项目在原顺序中的位置，供取消置顶时恢复。
+        let index = 0
+        const nextOrder = order.map((entry) => (pinned.includes(entry) ? entry : moved[index++]!))
+        return {
+          ...setList(orderProjects(projects, [...pinned, ...nextOrder])),
+          orderByTarget: rememberOrder(orderByTarget, targetId, nextOrder),
+        }
+      })
+    },
+  }
+})

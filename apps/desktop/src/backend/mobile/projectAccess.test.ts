@@ -1,5 +1,7 @@
 import { expect, it, vi } from 'vitest'
-import { mobileProjectFiles } from './projectAccess'
+import { checkRpcWhitelist } from './gatewayPolicy'
+import { RouterError } from '../router'
+import { mobileProjectFiles, mobileProjectPreview } from './projectAccess'
 
 it('使用电脑保存的项目根目录和目标，忽略手机传入的覆盖项', async () => {
   const invoke = vi.fn(async (method: string) => method === 'projects.list'
@@ -15,4 +17,92 @@ it('使用电脑保存的项目根目录和目标，忽略手机传入的覆盖�
   await expect(mobileProjectFiles(invoke, 'mobile.files.list', {
     projectId: 'one', targetId: 'other',
   })).rejects.toMatchObject({ code: 'not_found' })
+})
+
+it('网关取消标识按配对设备和项目隔离，且只开放受限入口', async () => {
+  const invoke = vi.fn(async (method: string, params: unknown) => method === 'projects.list'
+    ? [{ id: 'one', targetId: 'local', path: '/saved' }]
+    : params)
+  const request = { projectId: 'one', targetId: 'local', searchId: 'same-client-id' }
+  const search = await mobileProjectFiles(invoke, 'mobile.files.search', { ...request, query: 'Demo' }, 'device-a') as {
+    params: { searchId: string }
+  }
+  expect(search).toMatchObject({ targetId: 'local', method: 'fs.project.search', params: { root: '/saved', query: 'Demo' } })
+  expect(search.params.searchId).toMatch(/^[a-f0-9]{64}$/)
+  await expect(mobileProjectFiles(invoke, 'mobile.files.searchCancel', request, 'device-a')).resolves.toEqual({
+    targetId: 'local', method: 'fs.project.searchCancel', params: { searchId: search.params.searchId },
+  })
+  expect(await mobileProjectFiles(invoke, 'mobile.files.searchCancel', request, 'device-b')).not.toMatchObject({
+    params: { searchId: search.params.searchId },
+  })
+  expect(checkRpcWhitelist('mobile.files.searchCancel', request)).toMatchObject({ ok: true })
+  expect(checkRpcWhitelist('server.req', { method: 'fs.project.searchCancel' })).toMatchObject({ ok: false, code: 'forbidden' })
+})
+
+function legacyTarget(root: string, read: (params: Record<string, unknown>) => unknown) {
+  return vi.fn(async (method: string, raw: unknown) => {
+    if (method === 'projects.list') return [{ id: 'one', targetId: 'local', path: root }]
+    const request = raw as { method: string; params: Record<string, unknown> }
+    if (request.method === 'fs.project.preview') throw new RouterError('method', '未知方法: fs.project.preview')
+    return read(request.params)
+  })
+}
+
+function fileChunk(data: Buffer, params: Record<string, unknown>, version = 'same-file') {
+  const offset = Number(params.offset)
+  const chunk = data.subarray(offset, offset + Number(params.length))
+  return { content: chunk.toString('base64'), length: chunk.length, size: data.length, version }
+}
+
+it('旧服务通过带版本的项目分块预览文本，续读保留多字节字符', async () => {
+  const chunkSize = 256 * 1024
+  const text = 'a'.repeat(chunkSize - 1)
+  const data = Buffer.from(text + '你🙂')
+  const read = vi.fn((params: Record<string, unknown>) => fileChunk(data, params))
+  const invoke = legacyTarget('/saved', read)
+  const path = '/saved/src/a.txt'
+  await expect(mobileProjectPreview(invoke, { targetId: 'local', params: { path, length: chunkSize + 1 } }))
+    .resolves.toMatchObject({ path, content: text, offset: 0, length: chunkSize - 1, truncated: true })
+  expect(read.mock.calls.map(([p]) => p)).toEqual([
+    { root: '/saved', path: 'src/a.txt', offset: 0, length: chunkSize, version: undefined },
+    { root: '/saved', path: 'src/a.txt', offset: chunkSize, length: 1, version: 'same-file' },
+  ])
+  await expect(mobileProjectPreview(invoke, { targetId: 'local', params: { path, offset: chunkSize - 1 } }))
+    .resolves.toMatchObject({ path, content: '你🙂', offset: chunkSize - 1, length: 7, truncated: false })
+})
+
+it('旧 Windows 服务先核对真实目录项，再预览图片并阻止凭据别名', async () => {
+  const data = Buffer.from([0, 1, 255])
+  const invoke = legacyTarget('D:\\project', (params) => params.hidden
+    ? { entries: [{ name: 'a.png', kind: 'file' }, { name: 'auth.json', kind: 'file' }] }
+    : fileChunk(data, params))
+  const path = 'D:\\project\\src\\A.png'
+  await expect(mobileProjectPreview(invoke, { targetId: 'local', params: { path, encoding: 'base64' } }))
+    .resolves.toMatchObject({ path, encoding: 'base64', content: 'AAH/' })
+  expect(invoke).toHaveBeenNthCalledWith(3, 'server.req', {
+    targetId: 'local', method: 'fs.project.list', params: { root: 'D:\\project', path: 'src', hidden: true },
+  })
+  for (const name of ['auth.json', 'auth.json.', 'AUTH~1.JSO', '.credentials.json']) {
+    invoke.mockClear()
+    await expect(mobileProjectPreview(invoke, { targetId: 'local', params: { path: 'D:\\project\\src\\' + name } }))
+      .rejects.toMatchObject({ code: 'permission' })
+    expect(invoke).not.toHaveBeenCalledWith('server.req', expect.objectContaining({ method: 'fs.project.read' }))
+  }
+})
+
+it('文件变化和新版服务拒绝访问时不换文件读取', async () => {
+  const path = '/saved/a.png'
+  const params = { path, encoding: 'base64' }
+  const data = Buffer.alloc(256 * 1024 + 1)
+  const legacy = legacyTarget('/saved', (p) => fileChunk(data, p, p.offset === 0 ? 'before' : 'after'))
+  await expect(mobileProjectPreview(legacy, { targetId: 'local', params }))
+    .rejects.toMatchObject({ code: 'conflict' })
+
+  const modern = vi.fn(async (method: string) => {
+    if (method === 'projects.list') return [{ targetId: 'local', path: '/saved' }]
+    throw new RouterError('permission', '无法访问此路径')
+  })
+  await expect(mobileProjectPreview(modern, { targetId: 'local', params }))
+    .rejects.toMatchObject({ code: 'permission' })
+  expect(modern).toHaveBeenCalledTimes(2)
 })

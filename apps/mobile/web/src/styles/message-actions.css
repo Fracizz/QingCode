@@ -1,0 +1,276 @@
+.qn-image-thumbnail {
+  display: inline-flex;
+  min-width: 44px;
+  min-height: 44px;
+  max-width: 100%;
+  align-items: center;
+  justify-content: center;
+  cursor: zoom-in;
+  vertical-align: middle;
+  border-radius: var(--qn-radius);
+}
+
+.qn-message-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 2px;
+  min-height: 28px;
+}
+
+/* 用户消息下的复制、编辑：小号淡色图标，不抢气泡的视线；触控区仍有 36px。 */
+.qn-user-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  margin-top: 2px;
+  margin-right: -6px;
+}
+.qn-user-time {
+  margin-right: 4px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-qn-muted);
+}
+.qn-user-action {
+  min-width: 36px;
+  min-height: 32px;
+  color: var(--color-qn-muted);
+}
+
+.qn-message-more {
+  position: relative;
+  min-width: 32px;
+  min-height: 28px;
+  color: var(--color-qn-muted);
+}
+
+.qn-message-more::before {
+  position: absolute;
+  inset: -8px -6px;
+  content: "";
+}
+
+/* 底部弹层的动作行铺满居中的操作组，图标与文字左对齐。 */
+.qn-sheet-action {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 6px 8px;
+  border-radius: var(--qn-radius);
+  color: var(--color-qn-text);
+  font-size: 15px;
+  text-align: left;
+  transition: background-color var(--qn-motion-short) ease;
+}
+
+.qn-sheet-action-label {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.qn-sheet-action-icon {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--color-qn-raised);
+  color: var(--color-qn-muted);
+}
+
+/* 底部菜单按最宽的一行定宽，整组居中，行内沿同一左边缘排列。 */
+.qn-sheet-actions,
+.qn-sheet-options {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: fit-content;
+  max-width: 100%;
+  margin-inline: auto;
+}
+
+.qn-sheet-actions {
+  gap: 2px;
+}
+
+.qn-dialog-panel:has(> .qn-sheet-actions) {
+  max-width: 440px;
+}
+
+/* 模型弹层的正文独立滚动，避免固定页脚遮住选项。 */
+.qn-dialog[data-placement="bottom"] > .qn-dialog-panel:has(> .qn-model-sheet-body) {
+  display: flex;
+  flex-direction: column;
+  overflow: clip;
+  padding-bottom: 0;
+}
+
+.qn-dialog-panel:has(> .qn-model-sheet-body)::before { flex-shrink: 0; }
+
+.qn-model-sheet-body {
+  min-height: 0;
+  /* 将滚动条留在内容右侧，避免 WebView 的悬浮滚动条盖住按钮和数字。 */
+  margin-inline-end: -8px;
+  padding-inline-end: 8px;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-qn-outline) transparent;
+}
+
+.qn-model-sheet-body:focus-visible { outline-offset: -2px; }
+
+:where(:root[data-qn-pointer-focus]) .qn-model-sheet-body:focus { outline: none; }
+
+.qn-model-sheet-footer {
+  flex-shrink: 0;
+  padding-bottom: var(--qn-overlay-bottom-padding);
+}
+
+.qn-model-scroll-hint {
+  display: flex;
+  min-height: 24px;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  color: var(--color-qn-accent);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+/* 保留提示行的高度，滚到底时不会因提示消失而改变滚动位置。 */
+.qn-model-scroll-hint[aria-hidden="true"] { visibility: hidden; }
+
+/* 面板顶部被操作对象的摘要：浅底圆角块与下方动作区分开，最多三行。 */
+.qn-sheet-quote {
+  display: -webkit-box;
+  margin: -2px 0 14px;
+  /* 上下留白用透明边框而不是内边距：溢出只裁到内边距边缘，用 padding 会露出半截第 4 行。 */
+  padding: 0 12px;
+  border-block: 10px solid transparent;
+  border-radius: var(--qn-radius);
+  /* 用文字色叠一层薄底：深浅主题下都比面板略有区分，不额外加边框。 */
+  background: color-mix(in srgb, var(--color-qn-text) 5%, transparent);
+  color: var(--color-qn-muted);
+  font-size: 14px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.qn-sheet-action:enabled:active { background: var(--qn-press); }
+@media (hover: hover) {
+  .qn-sheet-action:enabled:hover { background: var(--qn-press); }
+}
+.qn-sheet-action:disabled { opacity: 0.45; }
+.qn-sheet-action-danger { color: var(--color-qn-danger); }
+.qn-sheet-action-danger .qn-sheet-action-icon {
+  background: color-mix(in srgb, var(--color-qn-danger) 16%, transparent);
+  color: var(--color-qn-danger);
+}
+
+/* 文件改动卡片：头行摘要 + 每个文件一行（类型、目录淡色、文件名、增删行数、差异入口）。 */
+.qn-file-change { padding: 6px 8px 6px 10px; font-size: 12px; }
+
+.qn-file-change-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  color: var(--color-qn-muted);
+}
+
+.qn-file-change-row + .qn-file-change-row { border-top: 1px solid var(--qn-edge); }
+
+.qn-file-change-path {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.qn-file-change-dir {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-qn-dim);
+  text-overflow: ellipsis;
+  direction: rtl;
+  unicode-bidi: plaintext;
+}
+
+.qn-file-change-name { flex-shrink: 0; color: var(--color-qn-text); }
+button.qn-file-change-path .qn-file-change-name { text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--color-qn-accent) 60%, transparent); text-underline-offset: 3px; }
+
+.qn-file-change-diff {
+  min-width: 34px;
+  min-height: 34px;
+  margin-right: -4px;
+  padding: 0;
+  color: var(--color-qn-muted);
+}
+
+.qn-pre::-webkit-scrollbar-corner { background: transparent; }
+
+.qn-turn-error {
+  overflow-wrap: anywhere;
+}
+
+/* 正在回复时的三点动效。 */
+.qn-typing-dots { display: inline-flex; gap: 3px; }
+.qn-typing-dots i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--color-qn-accent);
+  animation: qn-typing 1.2s ease-in-out infinite;
+}
+.qn-typing-dots i:nth-child(2) { animation-delay: 0.15s; }
+.qn-typing-dots i:nth-child(3) { animation-delay: 0.3s; }
+@keyframes qn-typing {
+  0%, 60%, 100% { opacity: 0.3; transform: translateY(0); }
+  30% { opacity: 1; transform: translateY(-3px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .qn-typing-dots i { animation: none; opacity: 0.8; }
+}
+
+.qn-thinking,
+.qn-turn-interrupted {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 2px;
+  font-size: 13px;
+  color: var(--color-qn-muted);
+}
+
+/* 停止标记用淡圆底 + 实心小方块：线框方块在中文旁像「口」字，亮色又太抢眼，这样保持低调但可辨认。 */
+.qn-turn-interrupted-icon {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--color-qn-muted) 22%, transparent);
+}
+
+.qn-turn-interrupted-icon::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 1.5px;
+  background: var(--color-qn-muted);
+}

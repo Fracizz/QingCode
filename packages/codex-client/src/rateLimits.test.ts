@@ -2,11 +2,20 @@ import { describe, expect, it } from 'vitest'
 import type { RateLimitSnapshot, RateLimitWindow } from './codex-types'
 import {
   applyRateLimitsUpdate,
+  claudeHasWindows,
+  claudeQuotaBlocked,
+  claudeQuotaResetAt,
+  claudeQuotaSource,
+  claudeQuotaSummary,
+  codexQuotaBlocked,
+  codexQuotaResetDue,
   compactText,
+  remainingWindowParts,
   emptySnapshot,
   formatReset,
   mergeSnapshot,
   pickAccount,
+  pickClaudeSnapshot,
   pickSnapshot,
   remainingQuotaPercent,
   severity,
@@ -23,6 +32,21 @@ function makeWindow(usedPercent: number, extra: Partial<RateLimitWindow> = {}): 
 function snap(partial: Partial<RateLimitSnapshot> = {}): RateLimitSnapshot {
   return { ...emptySnapshot(), ...partial }
 }
+
+it('Codex 只有明确已经重置的限额可以用新读数确认', () => {
+  const now = 2_000_000
+  const reached = snap({
+    rateLimitReachedType: 'rate_limit_reached',
+    primary: makeWindow(100, { resetsAt: now / 1000 }),
+    secondary: makeWindow(12, { resetsAt: now / 1000 + 100 }),
+  })
+  expect(codexQuotaResetDue(reached, now - 1)).toBe(false)
+  expect(codexQuotaResetDue(reached, now)).toBe(true)
+  expect(codexQuotaBlocked(reached, now)).toBe(false)
+  expect(codexQuotaBlocked({ ...reached, secondary: makeWindow(100, { resetsAt: now / 1000 + 100 }) }, now)).toBe(true)
+  expect(codexQuotaBlocked({ ...reached, spendControlReached: true }, now)).toBe(true)
+  expect(codexQuotaBlocked({ ...reached, rateLimitReachedType: 'workspace_owner_credits_depleted' }, now)).toBe(true)
+})
 
 function response(snapshot: RateLimitSnapshot) {
   return {
@@ -136,6 +160,19 @@ describe('mergeSnapshot', () => {
   })
 })
 
+it('Claude 通知与读取使用同一份时间，拒绝事件可以只带重置时间', () => {
+  const observedAt = 1_800_000_000_000
+  const rejectionResetsAt = 1_800_000_120
+  const rateLimits = { observedAt, rejectionResetsAt, rateLimitReachedType: 'rate_limit_reached' }
+  const pushed = pickClaudeSnapshot({ method: 'account/rateLimits/updated', params: { rateLimits } })
+  expect(pickClaudeSnapshot({ rateLimits })).toEqual(pushed)
+  expect(pushed?.observedAt).toBe(observedAt)
+  expect(claudeQuotaResetAt(pushed)).toBe(rejectionResetsAt)
+  expect(claudeQuotaBlocked(pushed, observedAt)).toBe(true)
+  expect(claudeQuotaBlocked(pushed, rejectionResetsAt * 1000)).toBe(false)
+  expect(pickClaudeSnapshot({ rateLimits: { primary: makeWindow(0) } })?.observedAt).toBeUndefined()
+})
+
 describe('windowLabel / windowShortLabel', () => {
   it('固定窗口名与其他时长', () => {
     expect(windowLabel(300)).toBe('5 小时')
@@ -216,6 +253,21 @@ describe('severity / tightestPercent / compactText', () => {
     expect(compactText(snap(), 'remaining')).toBe('暂无额度数据')
     expect(compactText(null, 'remaining')).toBe('暂无额度数据')
   })
+
+  it('紧凑胶囊按剩余从少到多排列窗口', () => {
+    expect(remainingWindowParts(snap({
+      primary: makeWindow(28, { windowDurationMins: 300 }),
+      secondary: makeWindow(92, { windowDurationMins: 10080 }),
+    }))).toEqual([
+      { label: '周', remaining: 8, usedPercent: 92 },
+      { label: '5h', remaining: 72, usedPercent: 28 },
+    ])
+    // 剩余相同时 primary 在前
+    expect(remainingWindowParts(snap({ primary: makeWindow(50), secondary: makeWindow(50) })).map((part) => part.label))
+      .toEqual(['5h', '周'])
+    expect(remainingWindowParts(snap())).toEqual([])
+    expect(remainingWindowParts(null)).toEqual([])
+  })
 })
 
 describe('formatReset', () => {
@@ -263,5 +315,38 @@ describe('pickAccount', () => {
     expect(pickAccount({ account: { type: 'apiKey' } })?.email).toBeNull()
     expect(pickAccount({ account: null })).toBeNull()
     expect(pickAccount(null)).toBeNull()
+  })
+})
+
+describe('Claude 额度窗口', () => {
+  const windows = {
+    primary: makeWindow(15, { windowDurationMins: 300 }),
+    secondary: makeWindow(58, { windowDurationMins: 10080 }),
+  }
+
+  it('SDK unifiedWindows 与状态栏一样按窗口显示剩余额度', () => {
+    const sdk = snap({ limitId: 'claude-sdk-windows', ...windows })
+    expect(claudeHasWindows(sdk)).toBe(true)
+    expect(claudeQuotaSummary(sdk)).toBe(claudeQuotaSummary(snap({ limitId: 'claude-statusline', ...windows })))
+    expect(claudeQuotaSummary(sdk)).toContain('85%')
+    expect(claudeQuotaSummary(sdk)).toContain('42%')
+    expect(claudeQuotaSource(sdk)).toContain('SDK')
+  })
+
+  it('CLI /usage 订阅额度按窗口显示并注明来源', () => {
+    const usage = snap({ limitId: 'claude-cli-usage', ...windows })
+    expect(claudeHasWindows(usage)).toBe(true)
+    expect(claudeQuotaSummary(usage)).toContain('85%')
+    expect(claudeQuotaSource(usage)).toBe('来源为 Claude CLI /usage 订阅额度')
+  })
+
+  it('解析合并读数并注明来自多项官方数据', () => {
+    const mixed = pickClaudeSnapshot({ rateLimits: { limitId: 'claude-cli-usage', mixedSources: true, ...windows } })
+    expect(claudeQuotaSource(mixed)).toBe('综合 Claude 官方额度读数')
+  })
+
+  it('旧版单窗口事件和空快照不按窗口显示', () => {
+    expect(claudeHasWindows(snap({ limitId: 'claude', primary: makeWindow(90) }))).toBe(false)
+    expect(claudeHasWindows(snap({ limitId: 'claude-sdk-windows' }))).toBe(false)
   })
 })

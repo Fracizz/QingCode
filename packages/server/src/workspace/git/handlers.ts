@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import type { GitBranch, GitCommit, GitStatusResult } from '@qn/protocol'
+import type { GitBranch, GitBranchStatus, GitCommit, GitRemoteAddress, GitStatusResult } from '@qn/protocol'
 import { WorkspaceError } from '../registry'
 import { isEmptyRepoError, isMissingObjectError, mergeOutput } from './errors'
 import {
@@ -9,6 +9,7 @@ import {
   parseBranchRefs,
   parseLog,
   parseNameStatus,
+  parseRemoteAddresses,
   parseStatus,
   splitNul,
 } from './parse'
@@ -85,6 +86,7 @@ function requirePaths(params: Params): string[] {
 /** ref / 分支 / 远端名要放在选项位置之前，禁止以 '-' 开头冒充选项。 */
 function safeRef(value: string, label: string): string {
   if (value.startsWith('-') || value.includes('\0')) {
+    // i18n-ignore: 按实际取值在词典登记整句
     throw new WorkspaceError('params', `${label} 非法`)
   }
   return value
@@ -145,6 +147,22 @@ export async function gitStatus(params: Params): Promise<GitStatusResult> {
     { readOnly: true },
   )
   return { root, ...parseStatus(res.stdout) }
+}
+
+export async function gitBranchStatus(params: Params): Promise<GitBranchStatus> {
+  const root = await gitRoot(requireCwd(params))
+  const head = await runGit(root, ['symbolic-ref', '--quiet', 'HEAD'], { readOnly: true, okCodes: [0, 1] })
+  const ref = head.stdout.trim()
+  const branch = ref ? ref.replace(/^refs\/heads\//, '') : null
+  if (!branch) return { branch, ahead: 0, behind: 0 }
+
+  // 只读取当前分支及其跟踪引用，避免访问索引或枚举工作区文件。
+  const result = await runGit(root, ['for-each-ref', '--count=1',
+    '--format=%(refname)%00%(upstream:short)%00%(upstream:track,nobracket)', '--', ref], { readOnly: true })
+  const [matched, upstream, tracking] = result.stdout.trimEnd().split('\0')
+  if (matched !== ref || !upstream) return { branch, ahead: 0, behind: 0 }
+  return { branch, upstream, ahead: Number(/\bahead (\d+)/.exec(tracking ?? '')?.[1] ?? 0),
+    behind: Number(/\bbehind (\d+)/.exec(tracking ?? '')?.[1] ?? 0) }
 }
 
 export async function gitDiff(params: Params): Promise<{ diff: string; truncated: boolean }> {
@@ -284,6 +302,16 @@ export async function gitSwitch(params: Params): Promise<Record<string, never>> 
   )
   await runGit(root, planSwitch(branch, create, parseBranchRefs(res.stdout)).args)
   return {}
+}
+
+export async function gitRemotes(params: Params): Promise<{ remotes: GitRemoteAddress[] }> {
+  const root = await gitRoot(requireCwd(params))
+  const res = await runGit(root, ['config', '--null', '--get-regexp', '^remote\\..+\\.url$'], {
+    readOnly: true,
+    okCodes: [0, 1],
+  })
+  if (res.truncated) throw new WorkspaceError('git_failed', 'Git 远端地址列表过长')
+  return { remotes: parseRemoteAddresses(res.stdout) }
 }
 
 async function remoteCommand(
