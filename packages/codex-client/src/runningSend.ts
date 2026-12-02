@@ -29,6 +29,14 @@ export function alternateSendMode(preference: RunningSendPreference): SendMode {
   return preference === 'queue' ? 'steer' : 'queue'
 }
 
+/** 中断确认后，用户可以开启新一轮。已暂停的队列仍等用户单独恢复。 */
+export function canSendAfterInterruption(view: ThreadView | undefined, head?: {
+  error?: string; sending?: boolean; saving?: boolean
+}): boolean {
+  return view?.activity === 'interrupted' && view.status !== 'running' &&
+    (!head || (!!head.error && !head.sending && !head.saving))
+}
+
 /** 以 `/名字` 开头的正文；路径（如 /usr/bin）不算。 */
 const SLASH_COMMAND = /^\s*\/[\p{L}\p{N}_.:-]+(?=\s|$)/u
 

@@ -156,6 +156,25 @@ describe('聊天发送方式', () => {
     expect(methods()).toEqual(['turn/start'])
   })
 
+  it.each(['codex', 'claude', 'pi'] as const)('%s 中断后直接发送新消息，原队列保持暂停', async (agent) => {
+    const { send, ensureOpen } = useCodex.getState()
+    const address = { ...chat, agent }
+    const queue = () => useCodex.getState().pendingSends[pendingSendKey(address)] ?? []
+    await ensureOpen(targetId, agent)
+    notifyTurn('turn/started', 'to-stop', 'inProgress', agent)
+    expect(await send('等候', address)).toBe(true)
+    notifyTurn('turn/completed', 'to-stop', 'interrupted', agent)
+    expect(queue()[0]?.error).toContain('队列已暂停')
+
+    expect(await send('中断后直接发送', address)).toBe(true)
+    expect(calls()).toEqual([[agent, expect.objectContaining({ method: 'turn/start', params: expect.objectContaining({
+      input: [{ type: 'text', text: '中断后直接发送', text_elements: [] }],
+    }) })]])
+    notifyTurn('turn/completed', calls()[0]![1].id, 'completed', agent)
+    expect(queue()).toMatchObject([{ text: '等候', error: expect.stringContaining('队列已暂停') }])
+    expect(methods()).toEqual(['turn/start'])
+  })
+
   it('会话被其他 Codex 占用时可查看历史，释放后重新发送原会话', async () => {
     useCodex.setState({ currentTargetId: targetId })
     let occupied = true

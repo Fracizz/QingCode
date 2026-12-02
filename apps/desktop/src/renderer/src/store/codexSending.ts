@@ -1,5 +1,5 @@
 import {
-  addOptimisticUser, agentPresetModelAvailable, AGENT_CAPABILITIES, claudeQuotaBlocked, clearDraftThread, codexQuotaBlocked, DRAFT_THREAD_ID, forkThread, isActiveThread,
+  addOptimisticUser, agentPresetModelAvailable, AGENT_CAPABILITIES, canSendAfterInterruption, claudeQuotaBlocked, clearDraftThread, codexQuotaBlocked, DRAFT_THREAD_ID, forkThread, isActiveThread,
   isMessageDeliveryUnconfirmed, isSteerRejected, loadThread, markOptimisticUserFailed, moveOptimisticUsers,
   editQueuedMessage, pendingSteerItem, planSteer, readLatestEndedTurnId,
   requestSubagents, sessionStatus,
@@ -288,8 +288,9 @@ export function createCodexSending({ get, set }: CodexStore, {
 
       if (chat && chatKey && context.sessions[key]?.openedConfig?.directory === configDirFor(targetId, agent)) {
         const busy = submitting.has(chatKey)
+        const head = context.pendingSends[chatKey]?.[0]
         const waiting = busy || initialView?.status === 'running' ||
-          !!context.pendingSends[chatKey]?.length || initialView?.items.some((item) => item.kind === 'user' && item.pendingSteer)
+          (!!head && !canSendAfterInterruption(initialView, head)) || initialView?.items.some((item) => item.kind === 'user' && item.pendingSteer)
         if (compactionStarting || plan?.route === 'queue' || (plan?.route === 'steer' && busy) ||
           ((mode === 'queue' || plan?.route === 'send') && waiting)) return enqueue(chat)
       }

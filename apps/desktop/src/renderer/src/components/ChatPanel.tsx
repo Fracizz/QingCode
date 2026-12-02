@@ -4,7 +4,7 @@ import { useShallow } from 'zustand/react/shallow'
 import type { CodexRpcLike, ItemView, ThreadView, TurnEntry } from '@qn/codex-client'
 import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, branchPoint, collectSubagents, DRAFT_THREAD_ID,
   interruptedContinueUserId, interruptedTurnUserId, latestStoppedEntryKey, sessionAccessOptions, t, translateMessage,
-  canReviseMessage, turnOpeningMessages, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
+  canReviseMessage, canSendAfterInterruption, turnOpeningMessages, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
 import { sideChatExcerpt } from '../lib/annotations'
 import { agentLabel, sessionKey } from '../lib/agents'
 import { getAccessMode } from '../features/access/accessModel'
@@ -182,8 +182,9 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
   const visibleThreadId = currentThreadId ?? DRAFT_THREAD_ID
   const chatKey = currentTargetId ? pendingSendKey({ targetId: currentTargetId, agent: currentAgent, threadId: visibleThreadId }) : null
   const sendingMessage = useCodex((s) => s.sendingMessage?.key === chatKey ? s.sendingMessage : null)
-  const sendingQueued = useCodex((s) => !!(chatKey && s.pendingSends[chatKey]?.[0]?.sending))
-  const queued = useCodex((s) => !!(chatKey && s.pendingSends[chatKey]?.length))
+  const queueHead = useCodex((s) => chatKey ? s.pendingSends[chatKey]?.[0] : undefined)
+  const sendingQueued = !!queueHead?.sending
+  const queued = !!queueHead
   const compactionStarting = useCodex((s) => !!(chatKey && s.compacting[chatKey]))
   const compactionQueued = useCodex((s) => !!(chatKey && s.pendingSends[chatKey]?.some((item) => item.compact)))
   const view = useVisibleChatState(chatKey, visible, (s) => sessionId ? s.sessions[sessionId]?.state.threads[visibleThreadId] : undefined)
@@ -231,10 +232,11 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
     scrollToBottom()
     return send(text, options)
   }, [scrollToBottom, send])
+  const canContinue = canSendAfterInterruption(view, queueHead)
   const continueAction = useMemo(() => interrupted && messageChat ? {
-    disabled: targetState !== 'ready' || !opened || !!openError || !!openingThread || sending || queued || compacting || approvals.length > 0,
+    disabled: targetState !== 'ready' || !opened || !!openError || !!openingThread || sending || !canContinue || compacting || approvals.length > 0,
     onClick: () => void sendAndFollow(t('继续'), messageChat),
-  } : undefined, [interrupted, messageChat, targetState, opened, openError, openingThread, sending, queued, compacting, approvals.length, sendAndFollow])
+  } : undefined, [interrupted, messageChat, targetState, opened, openError, openingThread, sending, canContinue, compacting, approvals.length, sendAndFollow])
   const continueUserId = useMemo(() => interruptedContinueUserId(view), [view])
 
   const { draft, annotations, skills, knownSkills, highlightRanges, setDraft, setSkills, addAnnotation, addBrowserAnnotation, removeAnnotation,

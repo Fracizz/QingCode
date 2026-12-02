@@ -1035,6 +1035,12 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
     expect(sendRevision).toHaveBeenCalledExactlyOnceWith('message', '修改后开始', [])
     expect(host.querySelector('dialog')).toBeNull()
     expect(host.querySelector('.qn-turn-interrupted button')).toBeNull()
+    await act(() => useApp.setState({ queuedSends: {
+      [JSON.stringify(['desktop', 'local', 'codex', thread.id])]: [{
+        id: 'paused', text: '原先排队', attachments: [], annotations: [], delegate: false, overrides: {}, error: '上一轮未完成，队列已暂停',
+      }],
+    } }))
+    expect(continueButton()?.disabled).toBe(false)
     await act(() => {
       continueButton()?.click()
       continueButton()?.click()
@@ -1042,6 +1048,7 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
     expect(send).toHaveBeenCalledExactlyOnceWith('继续', [], false, 'queue', { keepDraft: true })
     expect(continueButton()?.disabled).toBe(true)
     expect(host.querySelector('textarea')?.value).toBe('未发送的草稿')
+    await act(() => useApp.setState({ queuedSends: {} }))
 
     await act(() => {
       useApp.setState({ sending: false })
