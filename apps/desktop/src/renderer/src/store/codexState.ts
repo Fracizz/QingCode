@@ -279,6 +279,7 @@ export type CodexState = {
   /** 把排队消息移到新会话发送，并切换到新会话。 */
   sendPendingInNewThread: (chat: ChatAddress, id: number, mode: PendingThreadMode) => Promise<boolean>
   openSideChat: (quote?: string) => void
+  toggleSideChat: () => void
   addSideAnnotation: (quote: string, comment: string) => void
   editSideAnnotation: (id: string, quote: string) => void
   removeSideAnnotation: (id: string) => void

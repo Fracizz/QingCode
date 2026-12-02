@@ -17,10 +17,12 @@ import { TurnDeliveryCard } from '../features/turnDelivery/TurnDeliveryCard'
 import { CHAT_CONTENT_WIDTH_CLASS } from '../lib/layout'
 import { resolveSshPreviewUrl } from '../lib/browserPreview'
 import { useBrowserPreviewObscured } from '../hooks/useBrowserPreviewObscured'
+import { useWorkspaceWidth } from '../hooks/useWorkspaceWidth'
 import { targetDotClass, targetStateLabel } from '../lib/targetStatus'
 import { hasPendingSubmission, needsTurnProgress, streamingReplyId } from '../lib/turnGroups'
 import { composerDraftKey, currentThreadApprovals, pendingSendKey, useCodex } from '../store/codex'
-import { closeBrowserPreview, openBrowserPreview, type BrowserPreviewRequest } from '../store/browserPreview'
+import { browserPreviewScope, closeBrowserPreview, rememberBrowserPreviewUrl, type BrowserPreviewRequest } from '../store/browserPreview'
+import { toolPanelLayout, useDock } from '../store/dock'
 import { useProjects } from '../store/projects'
 import { skillsKey, useSkills } from '../store/skills'
 import { useTargets } from '../store/targets'
@@ -38,6 +40,7 @@ import { MissingThreadNote } from './MissingThreadNote'
 import { ModelPicker } from './ModelPicker'
 import { PlanPanel } from './PlanPanel'
 import { RewindDialog } from './RewindDialog'
+import { ResizeHandle } from './ResizeHandle'
 import { SelectionLayer } from './SelectionLayer'
 import { SendQueue } from './SendQueue'
 import { StatusDot } from './StatusDot'
@@ -57,6 +60,21 @@ const noItems: ItemView[] = []
 const noFlow: TurnEntry[] = []
 const noTurnOpeners = new Map<string, string>()
 const BrowserPreviewPanel = lazy(() => import('../features/browserPreview').then(({ BrowserPreviewPanel }) => ({ default: BrowserPreviewPanel })))
+
+function BrowserPreviewDock({ children }: { children: ReactNode }) {
+  const workspaceWidth = useWorkspaceWidth()
+  const preferredWidth = useDock((s) => s.previewWidth)
+  const { width, min, max } = toolPanelLayout(preferredWidth ?? Math.round(workspaceWidth / 2), workspaceWidth)
+  const { setPreviewWidth } = useDock.getState()
+  return (
+    <aside className="relative flex min-h-0 min-w-0 shrink-0 flex-col border-l border-qn-border bg-qn-panel" style={{ width }}>
+      <ResizeHandle orientation="vertical" direction={-1} value={width} min={min} max={max}
+        onChange={setPreviewWidth} onReset={() => setPreviewWidth(null)}
+        label={t('调整网页预览宽度')} className="absolute inset-y-0 -left-1 z-10" />
+      {children}
+    </aside>
+  )
+}
 
 const ChatSubagents = memo(function ChatSubagents({ sessionId, threadId, items, rpc, renderInDelivery, visible }: {
   sessionId: string
@@ -145,6 +163,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
 
   const draftKey = useCodex(composerDraftKey)
   const previewObscured = useBrowserPreviewObscured(visible && !!browserPreview)
+  const previewCanAnnotate = browserPreview?.canAnnotate === true && browserPreview.scope === browserPreviewScope(currentTargetId, currentCwd)
   const previewTargetId = browserPreview?.targetId
   const previewUsesSsh = targets.some((target) => target.id === previewTargetId && target.kind === 'ssh')
   const resolvePreviewUrl = useCallback((url: string) => resolveSshPreviewUrl(previewTargetId ?? '', url), [previewTargetId])
@@ -308,10 +327,6 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
       }}
     >
       <MainHeader previewOpen={!!browserPreview}
-        onTogglePreview={currentTargetId && currentCwd && window.qn?.browserPreview ? () => {
-          if (browserPreview) closeBrowserPreview()
-          else openBrowserPreview(currentTargetId, currentCwd)
-        } : undefined}
         subagents={!showDeliveryCard && subagents && <ChatSubagents key={chatKey} {...subagents} />} />
 
       {openingThread && targetState === 'ready' && (
@@ -329,7 +344,10 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
           highlights={highlightRanges}
           onAdd={addAnnotation}
           showSideAction={!!currentThreadId && !confirmingCurrentThread}
-          onSide={(text, itemId) => openSideChat(sideChatExcerpt(items, { text, itemId }))}
+          onSide={(text, itemId) => {
+            if (browserPreview) closeBrowserPreview()
+            openSideChat(sideChatExcerpt(items, { text, itemId }))
+          }}
         >
           <div ref={contentRef} className={`mx-auto flex min-h-full flex-col ${contentWidthClassName}`}>
             {currentTargetId && showTargetNote && <ChatTargetNote targetId={currentTargetId} onConnect={onConnect} />}
@@ -505,22 +523,23 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
       )}
     </main>
     {browserPreview && (
-      <aside className="flex min-h-0 min-w-0 shrink-0 basis-[min(50%,720px)] flex-col border-l border-qn-border bg-qn-panel">
+      <BrowserPreviewDock>
         <Suspense fallback={<div className="m-auto"><Spinner label={t('正在加载…')} /></div>}>
           <BrowserPreviewPanel key={browserPreview.id}
             scopeKey={browserPreview.scope} initialUrl={browserPreview.initialUrl}
             suspended={!visible || previewObscured}
-            draftKey={browserPreview.canAnnotate && !editing && !confirmingCurrentThread && !sending ? draftKey : null}
+            draftKey={previewCanAnnotate && !editing && !confirmingCurrentThread && !sending ? draftKey : null}
             canAttachScreenshot={attach.imageSupport.allowed}
             resolveUrl={previewUsesSsh ? resolvePreviewUrl : undefined}
-            onAddAnnotation={(annotation) => browserPreview.canAnnotate && !editing && !confirmingCurrentThread && annotation.draftKey === draftKey &&
+            onNavigate={(url) => rememberBrowserPreviewUrl(browserPreview.id, url)}
+            onAddAnnotation={(annotation) => previewCanAnnotate && !editing && !confirmingCurrentThread && annotation.draftKey === draftKey &&
               addBrowserAnnotation(annotation.context, annotation.comment, annotation.screenshot)}
             onClose={() => {
               closeBrowserPreview()
-              requestAnimationFrame(() => document.getElementById('qn-browser-preview-toggle')?.focus())
+              requestAnimationFrame(() => document.getElementById('qn-right-panel-toggle')?.focus())
             }} />
         </Suspense>
-      </aside>
+      </BrowserPreviewDock>
     )}
   </>
 }

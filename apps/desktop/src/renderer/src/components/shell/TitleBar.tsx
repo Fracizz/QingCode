@@ -3,6 +3,7 @@ import { t } from '@qn/codex-client'
 import { TERMINAL_SHORTCUT, terminalScope, useTerminalDock, useTerminalDockExpanded } from '../../features/terminal/dockState'
 import { windowControlsSide } from '../../lib/layout'
 import { transitionLayout } from '../../lib/viewTransition'
+import type { BrowserPreviewRequest } from '../../store/browserPreview'
 import { useCodex } from '../../store/codex'
 import { useTargets } from '../../store/targets'
 import { useDock } from '../../store/dock'
@@ -10,13 +11,17 @@ import { useUi } from '../../store/ui'
 import { RateLimitBadge } from '../RateLimitBadge'
 import { IconButton } from '../ui'
 import { Logo } from './Logo'
+import { RightPanelControls } from './RightPanelControls'
 
 /**
- * 工作区标题栏左侧依次是侧栏开关、应用品牌、视图分段和终端开关，右侧提供 Agent 额度并给系统窗口按钮留位。
+ * 工作区标题栏左侧是侧栏开关、品牌、视图分段和终端，右侧是 Agent 额度和右侧面板开关。
  * 会话标题不放这里，放主区顶栏，这样侧栏收起/展开时标题位置不跳。
  * 目标名不进胶囊：额度属于 Agent 账号，目标已在侧栏和输入框环境行显示。
  */
-export function TitleBar({ showWorkspace = true }: { showWorkspace?: boolean }) {
+export function TitleBar({ showWorkspace = true, preview }: {
+  showWorkspace?: boolean
+  preview?: BrowserPreviewRequest | null
+}) {
   const view = useDock((s) => s.view)
   const collapsed = useUi((s) => s.sidebarCollapsed)
   const toggleSidebar = useUi((s) => s.toggleSidebar)
@@ -96,6 +101,7 @@ export function TitleBar({ showWorkspace = true }: { showWorkspace?: boolean }) 
         </div>
       )}
 
+      <RightPanelControls showWorkspace={showWorkspace} terminalExpanded={terminalExpanded} preview={preview} />
       {side === 'right' && <div className="qn-wco-spacer" />}
     </header>
   )

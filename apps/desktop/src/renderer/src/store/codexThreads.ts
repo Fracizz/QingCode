@@ -339,7 +339,8 @@ export function createCodexThreads({ get, set }: CodexStore, {
     },
 
     openThread: async (threadId, agent) => {
-      useDock.getState().setView('chat')
+      const dock = useDock.getState()
+      if (dock.view !== 'preview') dock.setView('chat')
       const state = get()
       const { currentTargetId: targetId, currentAgent, currentThreadId } = state
       if (!targetId) {

@@ -32,7 +32,7 @@ import { call } from './lib/backend'
 import { friendlyError } from './lib/errors'
 import { isTargetBusy } from './lib/targetStatus'
 import { useDock } from './store/dock'
-import { browserPreviewScope, closeBrowserPreview, useBrowserPreview } from './store/browserPreview'
+import { closeBrowserPreview, useBrowserPreview } from './store/browserPreview'
 import { useBootSplash } from './hooks/useBootSplash'
 import { currentSideChat, useCodex } from './store/codex'
 import { useLegacy } from './store/legacy'
@@ -65,7 +65,7 @@ function WorkspaceSideChat({ visible, onConnect }: { visible: boolean; onConnect
 
 /**
  * 外壳布局（docs/design/ui-shell.md，优先参考 Codex 桌面版）：
- * ┌ TitleBar：侧栏开关 + 品牌 + 对话 / 文件 + 终端 │ Agent 额度 │ 系统窗口按钮 ┐
+ * ┌ TitleBar：侧栏开关 + 品牌 + 对话 / 文件 + 终端 │ Agent 额度 │ 右侧面板 │ 系统窗口按钮 ┐
  * ├ Sidebar：目标切换 / 新会话 / 项目→会话树 / 底部入口 │ Main：会话顶栏 + 消息流 + 输入框 ┤
  */
 export default function App() {
@@ -132,8 +132,7 @@ export default function App() {
   const view = useDock((s) => s.view)
   const terminalExpanded = useTerminalDockExpanded()
   const previewRequest = useBrowserPreview((s) => s.request)
-  const previewScope = useCodex((s) => browserPreviewScope(s.currentTargetId, s.currentCwd))
-  const preview = view === 'preview' && previewRequest?.scope === previewScope ? previewRequest : null
+  const preview = view === 'preview' ? previewRequest : null
   const chatVisible = (view === 'chat' || view === 'preview') && !terminalExpanded
   const workspace = useWorkspaceScope()
   const settingsOpen = useSettingsDialog((s) => s.open)
@@ -395,7 +394,7 @@ export default function App() {
       className="qn-shell flex h-screen w-screen flex-col overflow-hidden bg-qn-bg text-qn-text"
       data-entered={entranceDone ? 'done' : entered}
     >
-      <TitleBar showWorkspace={!settingsOpen} />
+      <TitleBar showWorkspace={!settingsOpen} preview={preview} />
       {/* 隐藏工作区时保留编辑器、终端和对话的组件状态。 */}
       <div className={`qn-vt-workspace min-h-0 flex-1 ${settingsOpen ? 'hidden' : 'flex'}`}>
         {!sidebarCollapsed && (
@@ -430,9 +429,7 @@ export default function App() {
                 />
               ) : undefined}
             />
-            <div className={preview ? 'hidden' : 'contents'}>
-              <WorkspaceSideChat visible={chatVisible && !settingsOpen && !preview} onConnect={requestConnect} />
-            </div>
+            <WorkspaceSideChat visible={chatVisible && !settingsOpen && !preview} onConnect={requestConnect} />
           </div>
           {view === 'schedules' && (
             <div className={terminalExpanded ? 'hidden' : 'qn-vt-content flex min-h-0 min-w-0 flex-1'}>

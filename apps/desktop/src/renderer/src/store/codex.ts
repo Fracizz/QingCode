@@ -320,7 +320,8 @@ export const useCodex = create<CodexState>((set, get) => {
     probeAgents,
 
     startDraft: (agent) => {
-      useDock.getState().setView('chat')
+      const dock = useDock.getState()
+      if (dock.view !== 'preview') dock.setView('chat')
       invalidateThreadNavigation()
       clearAllDrafts()
       const targetId = get().currentTargetId

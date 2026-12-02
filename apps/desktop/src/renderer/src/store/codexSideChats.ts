@@ -5,7 +5,7 @@ import { adaptTurnInput } from '../features/composer/agentInput'
 import { turnInputSizeProblem } from '../features/composer/images'
 import { friendlyError } from '../lib/errors'
 import { sessionKey } from '../lib/agents'
-import { buildAnnotatedMessage, type Annotation } from '../lib/annotations'
+import { buildAnnotatedMessage, sideChatExcerpt, type Annotation } from '../lib/annotations'
 import { attachmentsBlocking, buildUserInput, composeMessageText, stripAttachmentPlaceholders } from '../lib/attachments'
 import { transitionLayout } from '../lib/viewTransition'
 import { useModels } from './models'
@@ -97,7 +97,7 @@ export function createCodexSideChats({ get, set }: CodexStore, {
     return thread.id
   }
 
-  const actions: Pick<CodexState, 'openSideChat' | 'addSideAnnotation' | 'editSideAnnotation' | 'removeSideAnnotation' |
+  const actions: Pick<CodexState, 'openSideChat' | 'toggleSideChat' | 'addSideAnnotation' | 'editSideAnnotation' | 'removeSideAnnotation' |
     'sendSide' | 'setSideDraft' | 'updateSideDraft' | 'clearSideError' | 'closeSideChat' | 'restartSideChat' | 'endSideChat' | 'interruptSide'> = {
     openSideChat: (quote) => {
       const state = get()
@@ -118,6 +118,18 @@ export function createCodexSideChats({ get, set }: CodexStore, {
       })
       if (side.open) show()
       else transitionLayout('side-chat', show)
+    },
+
+    toggleSideChat: () => {
+      const state = get()
+      const { currentTargetId, currentAgent, currentThreadId } = state
+      if (!currentTargetId || !currentThreadId) return
+      const side = currentSideChat(state)
+      if (side?.open) state.closeSideChat()
+      else {
+        const thread = state.sessions[sessionKey(currentTargetId, currentAgent)]?.state.threads[currentThreadId]
+        state.openSideChat(side ? undefined : sideChatExcerpt(thread?.items ?? []))
+      }
     },
 
     addSideAnnotation: (quote, comment) => {
