@@ -3,20 +3,30 @@ import net from 'node:net'
 import {
   PROTOCOL_VERSION,
   attachFramedStream,
+  classifyJsonRpc,
+  isPluginManagementMethod,
+  isRemoteAgentEvent,
   parseAgent,
   parseClientMessage,
+  parseUsageTimeZone,
   type AgentKind,
+  type AgentReplayCursor,
   type FramedConnection,
   type Req,
+  type ScheduleChangedEvent,
   type ServerMessage,
+  AGENT_CAPABILITIES,
 } from '@qn/protocol'
 import {
   AgentHostError,
-  CodexHost,
+  parseAgentConfigDir,
   type AgentHost,
   type AgentHostHub,
-} from './codexHost'
-import { createClaudeHost } from './claude/bridge'
+} from './agentHost'
+import { CodexHost, isCodexAvailable } from './codexHost'
+import { SCHEDULE_THREAD_BUSY, SCHEDULE_THREAD_BUSY_MESSAGE } from './agentRpcError'
+import { ClaudeBridge, createClaudeHost, type ClaudeUsageProbe } from './claude/bridge'
+import { createCcusagePlugin, createManagedCcusageReader } from './ccusage'
 import { createPiHost } from './pi/host'
 import { DirectListener } from './direct/listener'
 import { fsHome, fsList } from './fs'
@@ -30,9 +40,22 @@ import {
   type ServerPaths,
 } from './paths'
 import { SocketStream } from './socketStream'
+import { readSystemMetrics } from './systemMetrics'
 import { checkHello } from './validation'
-import { WorkspaceError, findWorkspaceHandler, type WorkspaceContext } from './workspace/index'
+import { WorkspaceError, createWorkspaceHandlers, type WorkspaceContext } from './workspace/index'
+import { RunManager } from './workspace/run/manager'
+import { createWorktreeHandlers } from './workspace/git/worktree'
 import { terminalManager } from './terminal/index'
+import { UnreadStore } from './unreadStore'
+import { ThreadAttention } from './threadAttention'
+import { isScheduleClient, ScheduleRunner } from './schedule/runner'
+import { ScheduleService } from './schedule/service'
+import { RgPlugin } from './rgPlugin'
+import { AgentInstallError, installAgent } from './workspace/agents/install'
+import { createAgentAuthProbe } from './workspace/agents/authStatus'
+import { parseInstallParams } from './workspace/agents/installLogic'
+import { QuotaActivity } from './quotaActivity'
+import { ReplayBuffer } from './replayBuffer'
 
 export interface DaemonOptions {
   stateDir?: string
@@ -51,6 +74,8 @@ interface ClientSession {
   conn: FramedConnection
   hello: boolean
   attached: Set<AgentKind>
+  replaying: Set<AgentKind>
+  attachFlights: Map<AgentKind, Promise<void>>
   /** 文件/Git 处理函数登记的连接级清理（监听、搜索） */
   cleanups: Array<() => void>
   workspace?: WorkspaceContext
@@ -60,8 +85,12 @@ interface ClientSession {
   grantId?: string
 }
 
-// 只允许本机持主 token 的连接调用的管理方法；直连客户端不能关停 daemon 或改直连配置。
-const ADMIN_METHODS = new Set(['server.shutdown', 'direct.reload', 'direct.status'])
+// 管理方法和状态栏写入仅接受持有主 token 的 IPC 连接。
+const ADMIN_METHODS = new Set([
+  'server.shutdown', 'direct.reload', 'direct.status', 'claude.statusline.publish',
+  'codex.mcpReload',
+  'agent.restart', 'agent.install',
+])
 
 const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60 * 1000
 const DEFAULT_IDLE_CHECK_MS = 5_000
@@ -69,57 +98,125 @@ const HELLO_TIMEOUT_MS = 10_000
 
 export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> {
   const paths = resolvePaths(options.stateDir)
+  const rgPlugin = new RgPlugin(paths.stateDir)
+  const ccusagePlugin = createCcusagePlugin(paths.stateDir)
+  let readCcusage = createManagedCcusageReader(ccusagePlugin)
   ensureRunDir(paths)
   const logger = new Logger(paths.daemonLog)
   const token = readOrCreateToken(paths)
 
   const server = await listenSingleInstance(paths, logger)
   if (!server) {
-    logger.info('检测到已有 daemon 实例，本进程退出')
+    logger.info('检测到已有 daemon 实例，本进程退出') // i18n-ignore: 仅进日志
     return 'existing'
   }
 
   writeDaemonJson(paths, { pid: process.pid, version: options.version, startedAt: Date.now() })
-  logger.info(`daemon 启动 v${options.version}`)
+  logger.info(`daemon 启动 v${options.version}`) // i18n-ignore: 仅进日志
 
+  const runs = new RunManager({ log: (message) => logger.info(message) })
+  const probeAgentAuth = createAgentAuthProbe()
+  const workspaceHandlers = createWorkspaceHandlers(runs, createWorktreeHandlers(paths.stateDir, () => hasActiveWork()))
   const clients = new Map<number, ClientSession>()
+  const idleWaiters = new Map<number, number>()
+  const broadcastAll = (frame: ServerMessage): void => {
+    for (const session of clients.values()) {
+      if (session.hello) session.conn.send(frame)
+    }
+  }
+  // 未读状态由 daemon 统一记录：电脑与手机共用，一端看过另一端也算已读。
+  const unread = new UnreadStore(paths.stateDir, (message) => logger.info(message))
+  const attention = new ThreadAttention(paths.stateDir,
+    (payload) => broadcastAll({ t: 'evt', name: 'thread.attention.changed', payload }), (message) => logger.warn(message), Date.now,
+    (threadId, cursor, limit) => {
+      const host = hosts.codex
+      if (!(host instanceof CodexHost)) return Promise.resolve(null)
+      return host.requestManaged('thread/turns/list', { threadId, cursor, limit, sortDirection: 'asc', itemsView: 'full' })
+    })
+  const setUnread = (agent: AgentKind, threadId: string, value: boolean, failedAt?: number): boolean => {
+    // 旧版客户端的已读回执仍能同步未读标记，只有看见过这次失败的回执可以清掉它。
+    if (!value && failedAt !== undefined) attention.clearFailure(agent, threadId, failedAt)
+    const changed = unread.set(agent, threadId, value)
+    if (changed || (value && failedAt !== undefined)) {
+      broadcastAll({ t: 'evt', name: 'thread.unread', payload: { agent, threadId, unread: value,
+        ...(value && failedAt !== undefined ? { failedAt } : {}) } })
+    }
+    return changed
+  }
+  const quota = new QuotaActivity()
+  const replay = { codex: new ReplayBuffer(), claude: new ReplayBuffer(), pi: new ReplayBuffer() }
+  const restarting = new Set<AgentKind>()
+  // 同一 Agent 同时只跑一次 npm 安装，避免两个客户端并发写同一全局目录。
+  const installing = new Set<AgentKind>()
   // 每个 agent 的 codex.recv 必须带上自己的 agent（缺省等同 codex），否则客户端无法分流。
   const hubFor = (agent: AgentKind): AgentHostHub => ({
+    replay: replay[agent],
     send(clientId, msg) {
+      if (isScheduleClient(clientId) && msg.t === 'codex.recv') {
+        runner.receiveResponse(agent, msg.msg)
+        return
+      }
       const session = clients.get(clientId)
       if (session?.hello) {
+        if (session.origin === 'direct' && msg.t === 'codex.recv' && msg.seq !== null && !isRemoteAgentEvent(msg.msg)) return
         session.conn.send(
           agent === 'codex' || msg.t !== 'codex.recv' ? msg : { ...msg, agent },
         )
       }
     },
     broadcastRecv(seq, msg) {
+      runner.receive(agent, msg)
+      attention.observe(agent, msg)
+      // 先广播未读事件再转发 turn/completed，正在查看该会话的客户端随后会回写已读。
+      if (msg.method === 'turn/completed') {
+        const params = asRecord(msg.params)
+        if (typeof params?.threadId === 'string' && params.threadId) {
+          const failedAt = asRecord(params.turn)?.status === 'failed' ? attention.failureAt(agent, params.threadId) : undefined
+          setUnread(agent, params.threadId, true, failedAt)
+        }
+      }
       const frame: ServerMessage =
         agent === 'codex'
           ? { t: 'codex.recv', seq, msg }
           : { t: 'codex.recv', seq, msg, agent }
       for (const session of clients.values()) {
-        if (session.hello && session.attached.has(agent)) session.conn.send(frame)
+        if (session.hello && session.attached.has(agent) && !session.replaying.has(agent) &&
+            (session.origin === 'ipc' || isRemoteAgentEvent(msg))) {
+          session.conn.send(frame)
+        }
       }
+      const activity = quota.observe(agent, msg.method, hosts[agent])
+      if (activity) broadcastAll(activity)
     },
     broadcastEvt(name, payload) {
-      const frame: ServerMessage = { t: 'evt', name, payload: payload ?? null }
-      for (const session of clients.values()) {
-        if (session.hello) session.conn.send(frame)
+      if (name === 'codex.exited') {
+        attention.exited(agent)
+        quota.clear(agent)
+        runner.exited(agent)
       }
+      broadcastAll({ t: 'evt', name, payload: payload ?? null })
     },
     log(message) {
       logger.info(message)
     },
   })
-  const hosts: Record<AgentKind, AgentHost> = {
-    codex: new CodexHost(hubFor('codex'), options.version),
-    claude: options.createClaudeHost
-      ? options.createClaudeHost(hubFor('claude'), options.version)
-      : createClaudeHost(hubFor('claude'), options.version),
-    pi: createPiHost(hubFor('pi'), options.version),
+  // 强制重启 Claude 桥时保留目标机的额度查询间隔和在途状态。
+  const claudeUsageProbes = new Map<string, ClaudeUsageProbe>()
+  const createHost = (agent: AgentKind): AgentHost => {
+    const hub = hubFor(agent)
+    const hostOptions = { stateDir: paths.stateDir }
+    if (agent === 'codex') return new CodexHost(hub, options.version, hostOptions)
+    if (agent === 'pi') return createPiHost(hub, options.version, hostOptions)
+    return options.createClaudeHost?.(hub, options.version)
+      ?? createClaudeHost(hub, options.version, { ...hostOptions, usageProbes: claudeUsageProbes })
   }
-  const allHosts = [hosts.codex, hosts.claude, hosts.pi]
+  const hosts: Record<AgentKind, AgentHost> = {
+    codex: createHost('codex'), claude: createHost('claude'), pi: createHost('pi'),
+  }
+  const runner = new ScheduleRunner(hosts)
+  const schedule = new ScheduleService(paths.stateDir, runner,
+    (cwd) => broadcastAll({ t: 'evt', name: 'schedule.changed', payload: { cwd } satisfies ScheduleChangedEvent }),
+    (message) => logger.warn(message))
   const direct = new DirectListener({
     stateDir: paths.stateDir,
     log: (message) => logger.info(message),
@@ -138,6 +235,44 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     session.conn.send({ t: 'res', id, ok: false, error: { code, message } })
   }
 
+  const replayDesktop = async (session: ClientSession, agent: AgentKind, id: number, sinceSeq: number): Promise<void> => {
+    const host = hosts[agent]
+    session.replaying.add(agent)
+    try {
+      const activity = quota.snapshot(agent, host, true)
+      if (activity) session.conn.send(activity)
+      let cursor: AgentReplayCursor | null = { sinceSeq }
+      let truncated = false
+      let sent = 0
+      const replayedApprovals = new Set<number>()
+      while (cursor) {
+        const page = host.replayPage(cursor)
+        truncated ||= page.truncated
+        for (const { seq, msg } of page.events) {
+          if (session.origin === 'direct' && !isRemoteAgentEvent(msg)) continue
+          if (classifyJsonRpc(msg) === 'request') {
+            if (replayedApprovals.has(seq)) continue
+            replayedApprovals.add(seq)
+          }
+          if (!(await session.conn.whenWritable())) return
+          session.conn.send({ t: 'codex.recv', seq, msg, replay: true, ...(agent === 'codex' ? {} : { agent }) })
+          if (++sent % 64 === 0) await new Promise<void>((resolve) => setImmediate(resolve))
+        }
+        if (!clients.has(session.id)) return
+        if (hosts[agent] !== host || restarting.has(agent)) {
+          return sendErr(session, id, 'agent_restarting', 'Agent 正在重启，请稍后重试')
+        }
+        cursor = page.next ?? (host.lastSeq > page.lastSeq ? { sinceSeq: page.lastSeq } : null)
+      }
+      const snapshot = host.backgroundTaskSnapshot?.()
+      if (snapshot) session.conn.send({ t: 'codex.recv', seq: null, msg: snapshot, agent, replay: true })
+      session.attached.add(agent)
+      sendOk(session, id, { lastSeq: host.lastSeq, truncated, accessModes: AGENT_CAPABILITIES[agent].accessModes })
+    } finally {
+      session.replaying.delete(agent)
+    }
+  }
+
   /** 错误帧必须写出后再 destroy，否则客户端只看得到断连。 */
   const fail = (session: ClientSession, code: string, message: string): void => {
     session.conn.send({ t: 'error', code, message })
@@ -147,6 +282,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   const workspaceContext = (session: ClientSession): WorkspaceContext => {
     session.workspace ??= {
       clientId: session.id,
+      resolveRg: () => rgPlugin.executables(),
       emit(name, payload) {
         if (clients.has(session.id)) session.conn.send({ t: 'evt', name, payload: payload ?? null })
       },
@@ -162,18 +298,59 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
 
   const handleReq = async (session: ClientSession, req: Req): Promise<void> => {
     const { id, method, params } = req
+    // 关停期间升级器仍用 ping 等待旧实例退出。
+    if (shuttingDown && method !== 'ping') return sendErr(session, id, 'server_busy', 'daemon 正在退出')
     const p = asRecord(params)
     const agent = parseAgent(p?.agent)
     if (agent === null) {
       return sendErr(session, id, 'params', 'agent 只能是 codex、claude 或 pi')
     }
-    if (session.origin === 'direct' && ADMIN_METHODS.has(method)) {
+    if (session.origin === 'direct' && (ADMIN_METHODS.has(method) || isPluginManagementMethod(method))) {
       return sendErr(session, id, 'forbidden', `直连客户端不能调用 ${method}`)
     }
     try {
       switch (method) {
         case 'ping':
           return sendOk(session, id, { serverVersion: options.version, protocol: PROTOCOL_VERSION })
+        case 'server.awaitIdle':
+          if (!hasActiveWork()) {
+            idleWaiters.delete(session.id)
+            return sendOk(session, id, {})
+          }
+          // 每个连接只等待一次，复用 daemon 已有的空闲检查周期。
+          idleWaiters.set(session.id, id)
+          return
+        case 'system.metrics':
+          return sendOk(session, id, await readSystemMetrics())
+        case 'plugins.rgStatus':
+          return sendOk(session, id, await rgPlugin.status(true))
+        case 'plugins.ccusageRead': {
+          const directory = session.origin === 'direct' || agent === 'pi' ? undefined
+            : parseAgentConfigDir(p?.configDir, agent === 'codex' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR')
+          if (directory?.includes(',')) return sendOk(session, id, null)
+          return sendOk(session, id, await readCcusage(agent, directory, p?.refresh === true, parseUsageTimeZone(p?.timeZone)))
+        }
+        case 'plugins.rgInstall':
+          return sendOk(session, id, await rgPlugin.install(p?.info, p?.binary))
+        case 'plugins.rgRemove':
+          return sendOk(session, id, await rgPlugin.remove())
+        case 'plugins.ccusageStatus':
+          return sendOk(session, id, await ccusagePlugin.status(true))
+        case 'plugins.ccusageInstall':
+        case 'plugins.ccusageRemove': {
+          const status = method === 'plugins.ccusageInstall'
+            ? await ccusagePlugin.install(p?.info, p?.binary)
+            : await ccusagePlugin.remove()
+          // 安装后立即补读，避免沿用安装前的空结果。
+          readCcusage = createManagedCcusageReader(ccusagePlugin)
+          return sendOk(session, id, status)
+        }
+        case 'plugins.codexInstalled': {
+          if (restarting.has('codex')) return sendErr(session, id, 'agent_restarting', 'Agent 正在重启，请稍后重试')
+          const host = hosts.codex
+          if (!(host instanceof CodexHost)) return sendErr(session, id, 'agent_unavailable', 'Codex 尚未运行')
+          return sendOk(session, id, await host.listInstalledPlugins(p?.codexHome))
+        }
         case 'fs.home':
           return sendOk(session, id, fsHome())
         case 'fs.list': {
@@ -183,22 +360,70 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           const result = await fsList({ path: p.path, ...(p.dirsOnly === true ? { dirsOnly: true } : {}) })
           return sendOk(session, id, result)
         }
+        case 'codex.probe':
+          return sendOk(session, id, { available: isCodexAvailable(p?.codexPath) })
+        case 'agent.authStatus':
+          return sendOk(session, id, await probeAgentAuth(agent, p ?? {}, session.origin === 'direct',
+            hosts.codex instanceof CodexHost ? hosts.codex : undefined))
+        case 'agent.install': {
+          const params = parseInstallParams(p)
+          if (!params) return sendErr(session, id, 'params', 'agent.install 需要有效的 agent 与安装源')
+          if (installing.has(params.agent)) return sendErr(session, id, 'install_busy', '该 Agent 正在安装，请稍候')
+          installing.add(params.agent)
+          logger.info(`用户发起安装 ${params.agent}（${params.source}）`) // i18n-ignore: 仅进日志
+          try {
+            return sendOk(session, id, await installAgent(params))
+          } catch (error) {
+            if (!(error instanceof AgentInstallError)) throw error
+            logger.warn(`安装 ${params.agent} 失败: ${error.code}`) // i18n-ignore: 仅进日志，不含 npm 原始输出
+            return sendErr(session, id, error.code, error.message)
+          } finally {
+            installing.delete(params.agent)
+          }
+        }
+        case 'agent.restart':
         case 'codex.open': {
+          const restart = method === 'agent.restart'
+          if (restart && p?.agent === undefined) return sendErr(session, id, 'params', '请选择要重启的 Agent')
+          if (restarting.has(agent)) return sendErr(session, id, 'agent_restarting', 'Agent 正在重启，请稍后重试')
           const codexPath = typeof p?.codexPath === 'string' ? p.codexPath : undefined
           const claudePath = typeof p?.claudePath === 'string' ? p.claudePath : undefined
           const piPath = typeof p?.piPath === 'string' ? p.piPath : undefined
-          // piPath 是 pi 桥的注入点；AgentOpenOptions 未改，用交叉类型透传额外字段。
           const openOptions = {
             codexPath,
             claudePath,
             ...(piPath ? { piPath } : {}),
-            ...(agent === 'codex' ? { codexHome: p?.codexHome } : {}),
+            ...(agent === 'codex' ? {
+              codexHome: p?.codexHome,
+              codexPromptSuggestions: session.origin === 'ipc' && p?.codexPromptSuggestions === true,
+            } : {}),
             ...(agent === 'claude' ? { claudeConfigDir: p?.claudeConfigDir } : {}),
           }
-          const opened = await hosts[agent].open(openOptions)
-          const capabilities = agent === 'pi'
-            ? asRecord((opened as { capabilities?: unknown }).capabilities)
-            : { approvals: true, rateLimits: true, accessModes: true, agentConfigDir: true }
+          // 先校验目录，避免因无效设置中断正在运行的对话。
+          const codexHome = parseAgentConfigDir(openOptions.codexHome, 'CODEX_HOME')
+          const claudeConfigDir = parseAgentConfigDir(openOptions.claudeConfigDir, 'CLAUDE_CONFIG_DIR')
+          if (restart) {
+            restarting.add(agent)
+            try {
+              await hosts[agent].retire()
+              if (shuttingDown) return sendErr(session, id, 'server_busy', 'daemon 正在退出')
+              const next = createHost(agent)
+              try {
+                await next.open(openOptions)
+              } finally {
+                if (shuttingDown) next.shutdown()
+                else hosts[agent] = next
+              }
+              return sendOk(session, id, {})
+            } finally {
+              restarting.delete(agent)
+            }
+          }
+          if (!runner.matchesOpen(agent, {
+            codexPath, claudePath, piPath, codexHome, claudeConfigDir,
+          })) return sendErr(session, id, 'config_dir_busy', '定时任务正在运行，请稍后切换 Agent 配置')
+          const host = hosts[agent]
+          const opened = await host.open(openOptions)
           return sendOk(session, id, {
             initialize: opened.initialize ?? null,
             lastSeq: opened.lastSeq,
@@ -207,21 +432,89 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
               ? { codexVersion: opened.codexVersion }
               : {}),
             ...(opened.agentVersion ? { agentVersion: opened.agentVersion } : {}),
-            ...(capabilities ? { capabilities } : {}),
+            capabilities: host instanceof CodexHost
+              ? { ...AGENT_CAPABILITIES.codex, promptSuggestions: host.promptSuggestionsAvailable } : AGENT_CAPABILITIES[agent],
           })
         }
         case 'codex.attach': {
+          if (restarting.has(agent)) return sendErr(session, id, 'agent_restarting', 'Agent 正在重启，请稍后重试')
           if (typeof p?.sinceSeq !== 'number' || !Number.isFinite(p.sinceSeq)) {
             return sendErr(session, id, 'params', 'codex.attach 需要 sinceSeq')
           }
+          const sinceSeq = Math.floor(p.sinceSeq)
+          const previous = session.attachFlights.get(agent) ?? Promise.resolve()
+          const task = previous.catch(() => undefined).then(() => {
+            if (clients.has(session.id)) return replayDesktop(session, agent, id, sinceSeq)
+          })
+          session.attachFlights.set(agent, task)
+          try {
+            return await task
+          } finally {
+            if (session.attachFlights.get(agent) === task) session.attachFlights.delete(agent)
+          }
+        }
+        case 'codex.replay': {
+          if (restarting.has(agent)) return sendErr(session, id, 'agent_restarting', 'Agent 正在重启，请稍后重试')
+          if (typeof p?.sinceSeq !== 'number' || !Number.isSafeInteger(p.sinceSeq) ||
+              (p.throughSeq !== undefined && !Number.isSafeInteger(p.throughSeq)) ||
+              (p.approvalsAfter !== undefined && !Number.isSafeInteger(p.approvalsAfter))) {
+            return sendErr(session, id, 'params', 'codex.replay 游标无效')
+          }
           session.attached.add(agent)
+          if (p.throughSeq === undefined) {
+            const activity = quota.snapshot(agent, hosts[agent], true)
+            if (activity) session.conn.send(activity)
+          }
+          // 手机网关逐页向目标请求，扩大 RPC 页以减少 WAN 往返。桌面仍逐条流式补发。
+          const page = hosts[agent].replayPage({ sinceSeq: p.sinceSeq,
+            ...(typeof p.throughSeq === 'number' ? { throughSeq: p.throughSeq } : {}),
+            ...(typeof p.approvalsAfter === 'number' ? { approvalsAfter: p.approvalsAfter } : {}),
+          }, 2 * 1024 * 1024)
           return sendOk(session, id, {
-            ...hosts[agent].attach(session.id, p.sinceSeq),
-            accessModes: agent === 'codex' || agent === 'claude',
+            ...page,
+            events: session.origin === 'ipc' ? page.events : page.events.filter(({ msg }) => isRemoteAgentEvent(msg)),
+            accessModes: AGENT_CAPABILITIES[agent].accessModes,
+            ...(p.throughSeq === undefined ? { pendingInteractionIds: hosts[agent].pendingInteractionIds() } : {}),
+            ...(p.throughSeq === undefined && hosts[agent].backgroundTaskSnapshot
+              ? { backgroundTaskSnapshot: hosts[agent].backgroundTaskSnapshot() } : {}),
           })
         }
         case 'codex.status':
           return sendOk(session, id, hosts[agent].status())
+        case 'codex.mcpReload': {
+          const host = hosts.codex
+          if (restarting.has('codex') || !(host instanceof CodexHost)) {
+            return sendErr(session, id, 'agent_restarting', 'Agent 正在重启，请稍后重试')
+          }
+          return sendOk(session, id, await host.reloadMcp(p?.codexHome))
+        }
+        case 'schedule.capabilities':
+        case 'schedule.list':
+        case 'schedule.preview':
+        case 'schedule.upsert':
+        case 'schedule.setEnabled':
+        case 'schedule.runNow':
+        case 'schedule.runs':
+        case 'schedule.delete':
+        case 'schedule.pauseProject':
+          return sendOk(session, id, schedule.request(method, p ?? {}))
+        case 'thread.unread.list':
+          return sendOk(session, id, { threads: unread.list() })
+        case 'thread.attention.list':
+          return sendOk(session, id, { threads: attention.list() })
+        case 'thread.unread.set': {
+          if (typeof p?.threadId !== 'string' || !p.threadId || typeof p.unread !== 'boolean') {
+            return sendErr(session, id, 'params', 'thread.unread.set 需要 threadId 与 unread')
+          }
+          const failedAt = typeof p.failedAt === 'number' && Number.isSafeInteger(p.failedAt) && p.failedAt > 0 ? p.failedAt : undefined
+          return sendOk(session, id, { changed: setUnread(agent, p.threadId, p.unread, failedAt) })
+        }
+        case 'claude.statusline.publish': {
+          const directory = parseAgentConfigDir(p?.directory, 'CLAUDE_CONFIG_DIR')
+          if (!directory) return sendErr(session, id, 'params', 'claude.statusline.publish 需要配置目录')
+          if (hosts.claude instanceof ClaudeBridge) hosts.claude.ingestStatusLine(directory, p?.windows)
+          return sendOk(session, id, {})
+        }
         case 'direct.reload':
           return sendOk(session, id, await direct.reload().then(afterDirectReload))
         case 'direct.status':
@@ -229,14 +522,14 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
         case 'server.shutdown': {
           const whenIdle = p?.whenIdle === true
           if (whenIdle && hasActiveWork()) {
-            return sendErr(session, id, 'server_busy', '有进行中的对话或终端，稍后可再次升级')
+            return sendErr(session, id, 'server_busy', '有进行中的对话或终端，或有正在运行的配置，稍后可再次升级')
           }
           sendOk(session, id, {})
           scheduleShutdown('server.shutdown', whenIdle)
           return
         }
         default: {
-          const handler = findWorkspaceHandler(method)
+          const handler = workspaceHandlers.get(method)
           if (!handler) return sendErr(session, id, 'method', `未知方法: ${method}`)
           return sendOk(session, id, await handler(p ?? {}, workspaceContext(session)))
         }
@@ -259,13 +552,16 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     removeDaemonJson(paths)
   }
 
-  const shutdown = (reason: string): void => {
+  const shutdown = async (reason: string): Promise<void> => {
     if (shuttingDown) return
     shuttingDown = true
-    logger.info(`daemon 退出: ${reason}`)
+    logger.info(`daemon 退出: ${reason}`) // i18n-ignore: 仅进日志
     clearInterval(idleTimer)
-    for (const host of allHosts) host.shutdown()
+    schedule.stop()
+    runner.stop()
+    for (const host of Object.values(hosts)) host.shutdown()
     terminalManager().shutdown()
+    await runs.shutdown()
     server.close()
     void direct.close()
     for (const session of clients.values()) session.conn.close()
@@ -277,21 +573,31 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   }
 
   const hasActiveWork = (): boolean =>
-    allHosts.some((host) => host.activeTurns > 0) || terminalManager().activeCount > 0
+    runner.blocksUpgrade || restarting.size > 0 || installing.size > 0 ||
+    Object.values(hosts).some((host) => host.activeTurns > 0 || host.hasPendingTurns || !!host.backgroundTasks) ||
+    terminalManager().activeCount > 0 ||
+    runs.activeCount() > 0
 
   const scheduleShutdown = (reason: string, whenIdle = false): void => {
     // 先让 shutdown 的 res 帧送达调用方（ensure --replace 会等这个响应）。
     setTimeout(() => {
-      if (!whenIdle || !hasActiveWork()) shutdown(reason)
+      if (!whenIdle || !hasActiveWork()) void shutdown(reason)
     }, 100).unref()
   }
 
   const idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS
   let idleSince: number | null = null
   const idleTimer = setInterval(() => {
+    if (idleWaiters.size > 0 && !hasActiveWork()) {
+      for (const [clientId, requestId] of idleWaiters) {
+        const session = clients.get(clientId)
+        if (session) sendOk(session, requestId, {})
+      }
+      idleWaiters.clear()
+    }
     // 开着直连时 daemon 就是对外服务，不能空闲退出（否则远端客户端无处可连）。
-    // 终端归 daemon 所有：还有运行中的终端时不回收，否则断线期间的会话会丢。
-    const idle = clients.size === 0 && !direct.listening && !hasActiveWork()
+    // 终端和运行配置归 daemon 所有，断线期间也要保留。
+    const idle = clients.size === 0 && !direct.listening && !schedule.keepAlive && !hasActiveWork()
     if (!idle) {
       idleSince = null
       return
@@ -300,7 +606,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
       idleSince = Date.now()
       return
     }
-    if (Date.now() - idleSince >= idleTimeoutMs) shutdown('空闲超时')
+    if (Date.now() - idleSince >= idleTimeoutMs) void shutdown('空闲超时')
   }, options.idleCheckMs ?? DEFAULT_IDLE_CHECK_MS)
   idleTimer.unref()
 
@@ -322,12 +628,12 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
                 },
               })
           if (!check.ok) {
-            if (origin === 'direct') logger.warn(`直连 ${peer ?? '?'} 握手失败: ${check.message}`)
+            if (origin === 'direct') logger.warn(`直连 ${peer ?? '?'} 握手失败: ${check.message}`) // i18n-ignore: 仅进日志
             fail(session, check.code, check.message)
             return
           }
           if (grantId) session.grantId = grantId
-          if (origin === 'direct') logger.info(`直连 ${peer ?? '?'} 已接入（授权 ${grantId ?? '?'}）`)
+          if (origin === 'direct') logger.info(`直连 ${peer ?? '?'} 已接入（授权 ${grantId ?? '?'}）`) // i18n-ignore: 仅进日志
           session.hello = true
           session.conn.send({
             t: 'welcome',
@@ -344,16 +650,25 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
         }
         if (parsed.t === 'hello') return
         if (parsed.t === 'req') void handleReq(session, parsed)
-        else hosts[parsed.agent ?? 'codex'].handleClientMessage(session.id, parsed.msg)
+        else {
+          const agent = parsed.agent ?? 'codex'
+          const msg = asRecord(parsed.msg)
+          if (msg && classifyJsonRpc(msg) === 'request' && runner.blocksClientRequest(agent, msg)) {
+            hubFor(agent).send(session.id, { t: 'codex.recv', seq: null, msg: {
+              id: msg.id, error: { code: SCHEDULE_THREAD_BUSY, message: SCHEDULE_THREAD_BUSY_MESSAGE },
+            } })
+          } else hosts[agent].handleClientMessage(session.id, parsed.msg, origin === 'direct')
+        }
       },
       onClose() {
         clients.delete(id)
-        for (const host of allHosts) host.detach(id)
+        idleWaiters.delete(id)
+        for (const host of Object.values(hosts)) host.detach(id)
         for (const cleanup of session.cleanups.splice(0)) {
           try {
             cleanup()
           } catch (err) {
-            logger.warn(`连接清理失败: ${describe(err)}`)
+            logger.warn(`连接清理失败: ${describe(err)}`) // i18n-ignore: 仅进日志
           }
         }
       },
@@ -364,6 +679,8 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
       conn,
       hello: false,
       attached: new Set(),
+      replaying: new Set(),
+      attachFlights: new Map(),
       cleanups: [],
       origin,
       ...(peer !== undefined ? { peer } : {}),
@@ -389,8 +706,8 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   }
   await direct.reload().then(afterDirectReload)
 
-  process.on('SIGINT', () => shutdown('SIGINT'))
-  process.on('SIGTERM', () => shutdown('SIGTERM'))
+  process.on('SIGINT', () => { void shutdown('SIGINT') })
+  process.on('SIGTERM', () => { void shutdown('SIGTERM') })
   return 'started'
 }
 

@@ -33,15 +33,17 @@ describe('clampSidebarWidth', () => {
 })
 
 describe('sideChatLayout', () => {
-  it('并排时保留主对话最小宽度，工作区足够宽时限制侧聊最大宽度', () => {
-    expect(sideChatLayout(SIDE_CHAT_DEFAULT_WIDTH, 1000)).toEqual({ docked: true, min: 320, max: 520, width: 420 })
-    expect(sideChatLayout(650, 1000).width).toBe(1000 - MAIN_MIN_WIDTH)
-    expect(sideChatLayout(999, 1600).width).toBe(720)
+  it('并排时为主对话保留 320 px，侧聊可在 240 px 到剩余宽度间移动', () => {
+    expect(sideChatLayout(SIDE_CHAT_DEFAULT_WIDTH, 1100)).toEqual({ docked: true, min: 240, max: 780, width: 600 })
+    expect(sideChatLayout(100, 1600).width).toBe(240)
+    expect(sideChatLayout(1600, 1600).width).toBe(1280)
+    expect(sideChatLayout(1600, 2400).width).toBe(1600)
+    expect(sideChatLayout(SIDE_CHAT_DEFAULT_WIDTH, 640)).toEqual({ docked: true, min: 240, max: 320, width: 320 })
   })
 
   it('窄工作区用浮层，并在空间继续缩小时缩小面板', () => {
-    expect(sideChatLayout(600, 620)).toEqual({ docked: false, min: 320, max: 572, width: 572 })
-    expect(sideChatLayout(600, 300)).toEqual({ docked: false, min: 252, max: 252, width: 252 })
+    expect(sideChatLayout(600, 620)).toEqual({ docked: false, min: 240, max: 572, width: 572 })
+    expect(sideChatLayout(600, 260)).toEqual({ docked: false, min: 212, max: 212, width: 212 })
   })
 })
 

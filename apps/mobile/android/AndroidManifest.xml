@@ -1,14 +1,18 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.qingcode.next"
+    package="com.qingcode.companion"
     android:versionCode="1"
     android:versionName="0.0.0">
-    <!-- versionCode / versionName 由 build-android.ps1 从 apps/mobile/package.json 覆盖。 -->
+    <!-- versionCode / versionName 由 build-android.ps1 设置。 -->
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- 引导用户把应用加入电池优化白名单，否则锁屏后系统可能切断后台保持的电脑连接。 -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <application
         android:allowBackup="false"
@@ -19,7 +23,7 @@
         android:usesCleartextTraffic="false"
         android:supportsRtl="true">
         <activity
-            android:name=".MainActivity"
+            android:name="com.qingcode.next.MainActivity"
             android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|density|uiMode"
             android:enableOnBackInvokedCallback="true"
             android:exported="true"
@@ -36,8 +40,11 @@
                 <data android:scheme="qingcode-next" android:host="pair" />
             </intent-filter>
         </activity>
-        <service android:name=".DesktopConnectionService" android:exported="false"
+        <service android:name="com.qingcode.next.DesktopConnectionService" android:exported="false"
             android:foregroundServiceType="connectedDevice" android:stopWithTask="true" />
-        <receiver android:name=".ApkInstallReceiver" android:exported="false" />
+        <!-- 下载在后台继续，划掉任务也不停止，完成或取消后自行退出。 -->
+        <service android:name="com.qingcode.next.ProjectDownloadService" android:exported="false"
+            android:foregroundServiceType="dataSync" android:stopWithTask="false" />
+        <receiver android:name="com.qingcode.next.ApkInstallReceiver" android:exported="false" />
     </application>
 </manifest>

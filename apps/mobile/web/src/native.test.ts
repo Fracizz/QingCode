@@ -109,4 +109,13 @@ describe('NativeClient', () => {
     expect(seen).toHaveLength(2)
     client.dispose()
   })
+
+  it('按批次内顺序展开增量，随后投递回放分隔事件', () => {
+    const hub = new NativeCallbacks()
+    const seen: unknown[] = []
+    hub.on((msg) => { if ('event' in msg) seen.push(msg.event.name) })
+    hub.deliver('{"stream":"s1","events":[{"name":"first"},null,{"name":"second"}]}')
+    hub.deliver('{"stream":"s1","event":{"name":"mobile.replay.complete"}}')
+    expect(seen).toEqual(['first', 'second', 'mobile.replay.complete'])
+  })
 })

@@ -1,23 +1,35 @@
 // @vitest-environment jsdom
+import { deleteCharBackward } from '@codemirror/commands'
+import { EditorView } from '@codemirror/view'
 import type { ItemView } from '@qn/codex-client'
 import { act, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
-import { LoadingIcon } from './LoadingIcon'
+import { subscribeOpen } from '../features/workspace/openers'
 import { MessageItem, ToolGroup, TurnProgress, TurnStopped, WorkGroup } from './MessageItem'
 
+const renderCodeBlock = vi.hoisted(() => vi.fn())
+
 vi.mock('../features/files', () => ({
-  createMarkdownLink: () => 'a', FileChangeActions: () => null, PathText: () => null, qnUrlTransform: (url: string) => url,
+  createMarkdownLink: () => ({ children, href }: { children: ReactNode; href?: string }) => <a href={href}>{children}</a>,
+  FileChangeActions: () => null, PathText: () => null, qnUrlTransform: (url: string) => url,
 }))
 vi.mock('../lib/cn', () => ({ cn: (...classes: unknown[]) => classes.filter(Boolean).join(' ') }))
 vi.mock('../store/codex', () => ({ useCodex: () => null }))
-vi.mock('./CodeBlock', () => ({ CodeBlock: () => null }))
+vi.mock('./CodeBlock', () => ({
+  CodeBlock: ({ code }: { code: string }) => {
+    renderCodeBlock(code)
+    return null
+  },
+}))
 vi.mock('./MessageActions', () => ({ MessageActions: () => null }))
 vi.mock('./SubagentDetails', () => ({ SubagentDetails: () => null }))
 vi.mock('./ui', () => ({
   Badge: ({ children }: { children: ReactNode }) => <span>{children}</span>,
-  IconButton: ({ label, children, onClick }: { label: string; children: ReactNode; onClick?: () => void }) => (
-    <button type="button" aria-label={label} onClick={onClick}>{children}</button>
+  IconButton: ({ label, children, onClick, 'aria-disabled': disabled }: {
+    label: string; children: ReactNode; onClick?: () => void; 'aria-disabled'?: boolean
+  }) => (
+    <button type="button" aria-label={label} aria-disabled={disabled} onClick={onClick}>{children}</button>
   ),
 }))
 
@@ -26,27 +38,201 @@ const toggle = (summary: HTMLElement) => act(async () => {
   await new Promise<void>((resolve) => setTimeout(resolve, 0))
 })
 
-it('收到无效的发送时间时仍显示用户消息', async () => {
+it('已发送的消息区分引用原文、评论和后续正文，只引用时不显示评论标签', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.createElement('div')
   const root = createRoot(host)
   try {
-    const item: ItemView = { kind: 'user', id: 'user', text: '继续检查', sentAt: 1e16 }
-    await act(() => root.render(<MessageItem item={item} />))
-    expect(host.textContent).toContain(item.text)
-    expect(host.querySelector('time')).toBeNull()
+    await act(() => root.render(<MessageItem item={{ kind: 'user', id: 'review',
+      text: '> 检查 `src/a.ts`\n这一行可以简化\n\n> 另一段原文\n\n请一起处理',
+    }} />))
+    const [annotation, quoteOnly] = host.querySelectorAll('.qn-sent-annotation')
+    expect(annotation?.querySelector('figcaption')?.textContent).toBe('引用原文')
+    expect(annotation?.querySelector('blockquote')?.textContent).toBe('检查 src/a.ts')
+    expect(annotation?.querySelector('blockquote code')?.textContent).toBe('src/a.ts')
+    const comment = annotation?.querySelector('figure')?.nextElementSibling
+    expect(comment?.querySelector('.qn-sent-label')?.textContent).toBe('评论')
+    expect(comment?.querySelector('.qn-sent-response')?.textContent).toBe('这一行可以简化')
+    expect(quoteOnly?.querySelector('blockquote')?.textContent).toBe('另一段原文')
+    expect(quoteOnly?.querySelector('.qn-sent-comment')).toBeNull()
+    expect(quoteOnly?.nextElementSibling?.textContent).toBe('请一起处理')
   } finally {
     await act(() => root.unmount())
     vi.unstubAllGlobals()
   }
 })
 
-it('流式 Markdown 解析失败时显示原文，保留其他消息并在结束时重新渲染', async () => {
+it('后台任务独立显示状态，展开后按 Markdown 显示完整结果', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  try {
+    await act(() => root.render(<MessageItem item={{
+      kind: 'backgroundTask', id: 'task', status: 'completed', summary: '手机后台提醒', result: '**类型检查通过**',
+    }} onEdit={vi.fn()} />))
+    const summary = host.querySelector('summary')!
+    expect(summary.textContent).toContain('后台任务已完成 · 手机后台提醒')
+    expect(host.textContent).not.toContain('类型检查通过')
+    await toggle(summary)
+    expect(host.querySelector('strong')?.textContent).toBe('类型检查通过')
+    expect(host.querySelector('button[aria-label*="编辑"]')).toBeNull()
+  } finally {
+    await act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
+it('对话更新操作回调时复用历史回复的 Markdown，正文变化时重新渲染', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  renderCodeBlock.mockClear()
+  const root = createRoot(document.createElement('div'))
+  const reply: ItemView = { kind: 'agent', id: 'reply', text: '```text\n历史内容\n```', streaming: false }
+  const render = (item: ItemView) => act(() => root.render(
+    <MessageItem item={item} onFork={() => () => {}} onEdit={async () => true} />,
+  ))
+  try {
+    await render(reply)
+    await render(reply)
+    expect(renderCodeBlock.mock.calls).toEqual([['历史内容\n']])
+    await render({ ...reply, text: '```text\n更新后的内容\n```' })
+    expect(renderCodeBlock.mock.calls).toEqual([['历史内容\n'], ['更新后的内容\n']])
+  } finally {
+    await act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
+it('用户消息在原文位置显示技能，兼容缺少位置的旧消息', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const render = (text: string, skills?: string[]) => act(() => root.render(
+    <MessageItem item={{ kind: 'user', id: 'user', text, skills }} />,
+  ))
+  const labels = () => [...host.querySelectorAll('code.qn-user-skill')].map((label) => label.textContent)
+  const body = () => host.querySelector('.bg-qn-bubble')?.textContent
+  try {
+    await render('/commit-push all')
+    expect(labels()).toEqual(['/commit-push'])
+    expect(body()).toBe('/commit-push all')
+    await render('检查 /review，再用 /pdf 和 /review 细看', ['pdf', 'review'])
+    expect(labels()).toEqual(['/pdf', '/review'])
+    expect(body()).toBe('检查 /review，再用 /pdf 和 /review 细看')
+    await render('/review /pdf /pdf 检查后用 /review')
+    expect(labels()).toEqual(['/pdf', '/review'])
+    expect(body()).toBe('/pdf 检查后用 /review')
+    await render('继续检查', ['pdf', 'review'])
+    expect(labels()).toEqual(['/pdf', '/review'])
+    expect(body()).toBe('/pdf /review 继续检查')
+    await render('', ['pdf'])
+    expect(labels()).toEqual(['/pdf'])
+    expect(body()).toBe('/pdf')
+  } finally {
+    await act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each([
+  { sentAt: new Date(2025, 0, 6, 14, 12, 4).getTime(), clock: '14:12:04' },
+  { sentAt: new Date(2025, 0, 6, 0, 2, 3).getTime(), clock: '00:02:03' },
+  { sentAt: 1e16, clock: null },
+  { sentAt: undefined, clock: null },
+])('用户消息显示本地发送时间 $clock', async ({ sentAt, clock }) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  try {
+    const item: ItemView = { kind: 'user', id: 'user', text: '继续检查', sentAt }
+    await act(() => root.render(<MessageItem item={item} />))
+    expect(host.textContent).toContain(item.text)
+    expect(host.querySelector('time')?.textContent ?? null).toBe(clock)
+  } finally {
+    await act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
+it('技能标签优先打开发送时的文件，旧记录可从当前项目的技能列表查找', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const opened = vi.fn()
+  const stopListening = subscribeOpen(opened)
+  const text = '用 /review 和 /pdf 再看 /unknown'
+  try {
+    await act(() => root.render(<MessageItem
+      item={{ kind: 'user', id: 'user', text, skills: ['review', 'pdf', 'unknown'],
+        inputExtras: [{ type: 'skill', name: 'review', path: '/remote/old/review/SKILL.md' }] }}
+      attachmentContext={{ targetId: 'ssh', cwd: '/remote/project' }}
+      availableSkills={[
+        { name: 'review', path: '/remote/new/review/SKILL.md' },
+        { name: 'pdf', path: '.agents/skills/pdf/SKILL.md' },
+      ]} />))
+    const body = host.querySelector('.bg-qn-bubble')!
+    expect(body.textContent).toBe(text)
+    expect(body.querySelector('code.qn-user-skill')?.textContent).toBe('/unknown')
+    body.querySelector<HTMLButtonElement>('[aria-label="查看技能 review"]')!.click()
+    body.querySelector<HTMLButtonElement>('[aria-label="查看技能 pdf"]')!.click()
+    expect(opened.mock.calls).toEqual([
+      [{ kind: 'file', targetId: 'ssh', path: '/remote/old/review/SKILL.md' }],
+      [{ kind: 'file', targetId: 'ssh', path: '/remote/project/.agents/skills/pdf/SKILL.md' }],
+    ])
+  } finally {
+    await act(() => root.unmount())
+    stopListening()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('已发送消息用短标签打开目标机文件和原图，保留完整名称', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const opened = vi.fn()
+  const stopListening = subscribeOpen(opened)
+  const prototype = HTMLDialogElement.prototype
+  const showModal = Object.getOwnPropertyDescriptor(prototype, 'showModal')
+  Object.defineProperty(prototype, 'showModal', { configurable: true, value(this: HTMLDialogElement) { this.open = true } })
+  const file = 'very-long-report-file-name.log'
+  const image = 'very-long-screenshot-file-name.png'
+  const path = '/remote/uploads/random-prefix.log'
+  const src = 'data:image/png;base64,AA=='
+  const text = `检查 [${file}] 和 [${image}]，保留 [普通文本]\n\n附图编号（按本条消息中图片的先后顺序）：\n1. [${image}]\n\n附件文件（请按需读取）：\n- ${file}: ${path}`
+  try {
+    await act(() => root.render(<MessageItem item={{ kind: 'user', id: 'user', text, images: [src] }}
+      attachmentContext={{ targetId: 'ssh', cwd: '/remote/project' }} />))
+    const body = host.querySelector('.bg-qn-bubble')!
+    const fileLink = body.querySelector<HTMLButtonElement>(`button.qn-user-attachment[data-qn-tip="${file}"]`)!
+    const imageLink = body.querySelector<HTMLButtonElement>(`button.qn-user-attachment[data-qn-tip="${image}"]`)!
+    expect(fileLink.querySelector('svg.lucide-file-text.qn-reference-icon')).not.toBeNull()
+    expect(imageLink.querySelector('svg.lucide-image.qn-reference-icon')).not.toBeNull()
+    expect(fileLink.textContent).toMatch(/….*\.log$/)
+    expect(imageLink.textContent).toMatch(/….*\.png$/)
+    expect(body.textContent).toContain('[普通文本]')
+    expect(body.querySelectorAll('.qn-user-attachment')).toHaveLength(2)
+    await act(() => fileLink.click())
+    expect(opened).toHaveBeenCalledWith({ kind: 'file', targetId: 'ssh', path })
+    await act(() => imageLink.click())
+    expect(host.querySelector('dialog[open] img')?.getAttribute('src')).toBe(src)
+  } finally {
+    // jsdom 没有实现 close()，先复位 open，避免卸载时调用。
+    host.querySelector('dialog')?.removeAttribute('open')
+    await act(() => root.unmount())
+    if (showModal) Object.defineProperty(prototype, 'showModal', showModal)
+    else Reflect.deleteProperty(prototype, 'showModal')
+    stopListening()
+    host.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('流式 Markdown 长块保留原文并跳过解析，短块正常格式化', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.createElement('div')
   const onCaughtError = vi.fn()
   const root = createRoot(host, { onCaughtError })
-  const text = '> '.repeat(6000) + '回复内容'
+  const text = '**前文**\n\n' + '> '.repeat(6000) + '回复内容'
   const reply: ItemView = { kind: 'agent', id: 'reply', text, streaming: true }
   const render = (item: ItemView) => act(() => root.render(
     <>
@@ -56,13 +242,14 @@ it('流式 Markdown 解析失败时显示原文，保留其他消息并在结束
   ))
   try {
     await render(reply)
-    expect(onCaughtError).toHaveBeenCalledTimes(1)
+    expect(onCaughtError).not.toHaveBeenCalled()
     expect(host.textContent).toContain('继续检查')
-    expect(host.textContent).toContain(text)
+    expect(host.querySelector('strong')?.textContent).toBe('前文')
+    expect(host.textContent).toContain('> '.repeat(6000) + '回复内容')
 
     await render({ ...reply, text: text + '，仍在生成' })
     expect(host.textContent).toContain('仍在生成')
-    expect(onCaughtError).toHaveBeenCalledTimes(1)
+    expect(onCaughtError).not.toHaveBeenCalled()
 
     await render({ ...reply, text: '**检查完成**', streaming: false })
     expect(host.querySelector('strong')?.textContent).toBe('检查完成')
@@ -84,6 +271,7 @@ it('编辑消息时保留输入框的选区和焦点，并用修订后的文字�
     await act(() => host.querySelector<HTMLButtonElement>('[aria-label="编辑消息"]')!.click())
     const area = host.querySelector('textarea')!
     const send = host.querySelector<HTMLButtonElement>('button[type="submit"]')!
+    expect(send.textContent).toBe('重新发送')
     expect(document.activeElement).toBe(area)
     expect(send.disabled).toBe(false)
 
@@ -114,6 +302,19 @@ it('编辑消息时保留输入框的选区和焦点，并用修订后的文字�
   }
 })
 
+it('没有 onEdit 时不显示编辑按钮', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  try {
+    await act(() => root.render(<MessageItem item={{ kind: 'user', id: 'plain', text: '不支持修订的 Agent' }} />))
+    expect(host.querySelector('[aria-label="编辑消息"]')).toBeNull()
+  } finally {
+    await act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
 it('不改内容也能直接重发原文和附件', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.body.appendChild(document.createElement('div'))
@@ -124,11 +325,139 @@ it('不改内容也能直接重发原文和附件', async () => {
   try {
     await act(() => root.render(<MessageItem item={{ kind: 'user', id: 'original', text, inputExtras: [image] }} onEdit={onEdit} />))
     await act(() => host.querySelector<HTMLButtonElement>('[aria-label="编辑消息"]')!.click())
-    expect(host.querySelector('textarea')?.value).toBe('检查改动')
+    expect(host.querySelector('textarea')?.value).toBe('/review 检查改动')
     await act(() => host.querySelector<HTMLButtonElement>('button[type="submit"]')!.click())
-    expect(onEdit).toHaveBeenCalledExactlyOnceWith('检查改动', [{ type: 'text', text, text_elements: [] }, image])
+    expect(onEdit).toHaveBeenCalledExactlyOnceWith('/review 检查改动', [{ type: 'text', text, text_elements: [] }, image])
   } finally {
     await act(() => root.unmount())
+    host.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('编辑重发在参数原位展示重复技能，删除最后一个标签后移除技能输入', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const rangeRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+  Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [] })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const onEdit = vi.fn().mockResolvedValue(true)
+  const name = 'commit-push'
+  const marker = `/${name}`
+  const text = `${marker} all  拉取代码  ${marker} all  打包`
+  const skill = { type: 'skill', name, path: '/work/skills/commit-push/SKILL.md' } as const
+  const item: ItemView = { kind: 'user', id: 'original', text, skills: [name], inputExtras: [skill] }
+  try {
+    await act(() => root.render(<MessageItem item={item} onEdit={onEdit} />))
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="编辑消息"]')!.click())
+    const area = host.querySelector('textarea')!
+    const content = host.querySelector<HTMLElement>('.cm-content')!
+    const view = EditorView.findFromDOM(content)!
+    const labels = () => [...content.querySelectorAll('[data-composer-reference]')].map((node) => node.textContent)
+    expect(document.activeElement).toBe(content)
+    expect(content.querySelector('.cm-line')?.textContent).toBe(text)
+    expect(labels()).toEqual([marker, marker])
+    await act(() => area.setSelectionRange(marker.length, marker.length))
+    await act(() => { deleteCharBackward(view) })
+    expect(labels()).toEqual([marker])
+    const end = area.value.indexOf(marker) + marker.length
+    await act(() => area.setSelectionRange(end, end))
+    await act(() => { deleteCharBackward(view) })
+    expect(labels()).toEqual([])
+    const revised = ' all  拉取代码   all  打包'
+    expect(area.value).toBe(revised)
+    await act(() => host.querySelector<HTMLButtonElement>('button[type="submit"]')!.click())
+    expect(onEdit).toHaveBeenCalledExactlyOnceWith(revised, [{ type: 'text', text: revised, text_elements: [] }])
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    if (rangeRects) Object.defineProperty(Range.prototype, 'getClientRects', rangeRects)
+    else Reflect.deleteProperty(Range.prototype, 'getClientRects')
+    vi.unstubAllGlobals()
+  }
+})
+
+it('对话图片可最大化和用 Ctrl 滚轮缩放，方向键只在同一条消息内切换', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const images = ['data:image/png;base64,AAAA', 'data:image/webp;base64,BBBB']
+  const dialogPrototype = HTMLDialogElement.prototype
+  const dialogMethods = Object.getOwnPropertyDescriptors(dialogPrototype)
+  Object.defineProperties(dialogPrototype, {
+    showModal: { configurable: true, value(this: HTMLDialogElement) { this.open = true } },
+    close: { configurable: true, value(this: HTMLDialogElement) { this.open = false } },
+  })
+  try {
+    await act(() => root.render(<>
+      <MessageItem item={{ kind: 'user', id: 'original', text: '[image-2.webp]看看这两张图', images }} />
+      <MessageItem item={{ kind: 'agent', id: 'reply', streaming: true,
+        text: `![甲](${images[0]})\n\n[![链接图](${images[0]})](https://example.invalid)\n\n![乙](${images[1]})` }} />
+    </>))
+    const thumbnails = Array.from(host.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="dialog"]:not(.qn-user-attachment)'))
+    expect(thumbnails.slice(0, 2).map((button) => button.textContent)).toEqual(['image.png', 'image-2.webp'])
+    expect(thumbnails).toHaveLength(4)
+    expect(host.querySelector('.qn-markdown a img')?.getAttribute('alt')).toBe('链接图')
+    const reference = host.querySelector<HTMLButtonElement>('.qn-user-attachment[aria-label="预览 image-2.webp"]')!
+    expect(reference.hasAttribute('data-qn-tip')).toBe(false)
+    await act(() => reference.click())
+    const dialog = host.querySelector('dialog[open]')!
+    const press = (key: string) => act(() => dialog.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })))
+    const position = () => dialog.querySelector('[aria-label="图片位置"]')?.textContent
+    expect(position()).toBe('2 / 2')
+    const second = dialog.querySelector('img')!
+    expect(second.getAttribute('src')).toBe(images[1])
+    Object.defineProperties(second, { naturalWidth: { value: 690 }, naturalHeight: { value: 104 } })
+    await act(() => second.dispatchEvent(new Event('load')))
+    expect(dialog.querySelector('header')?.textContent).toContain('690 × 104')
+    const panel = dialog.querySelector('.qn-image-preview-panel')!
+    const zoom = () => dialog.querySelector('[aria-label="图片缩放"] output')?.textContent
+    const click = (label: string) => act(() => dialog.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click())
+    const scroll = async (deltaY: number, ctrlKey: boolean) => {
+      const event = new WheelEvent('wheel', { deltaY, ctrlKey, bubbles: true, cancelable: true })
+      // Ctrl 滚轮缩放按动画帧合并，等一帧让缩放生效。
+      await act(async () => {
+        second.dispatchEvent(event)
+        await new Promise((resolve) => requestAnimationFrame(resolve))
+      })
+      return event.defaultPrevented
+    }
+    expect(await scroll(-100, false)).toBe(false)
+    expect(zoom()).toBe('100%')
+    expect(await scroll(-100, true)).toBe(true)
+    expect(zoom()).toBe('122%')
+    expect(await scroll(100, true)).toBe(true)
+    expect(zoom()).toBe('100%')
+    await click('放大')
+    await click('最大化图片预览窗口')
+    expect(panel.hasAttribute('data-expanded')).toBe(true)
+    expect(zoom()).toBe('125%')
+    await press('ArrowRight')
+    expect(position()).toBe('2 / 2')
+    await press('ArrowLeft')
+    expect(position()).toBe('1 / 2')
+    expect(zoom()).toBe('100%')
+    expect(panel.hasAttribute('data-expanded')).toBe(true)
+    await click('还原图片预览窗口')
+    expect(panel.hasAttribute('data-expanded')).toBe(false)
+    expect(dialog.querySelector('img')?.getAttribute('src')).toBe(images[0])
+    expect(dialog.querySelector('header')?.textContent).not.toContain('690 × 104')
+    await click('关闭图片预览')
+
+    await act(() => thumbnails[2]!.click())
+    const replyPreview = host.querySelector('dialog[open]')!
+    expect(replyPreview.querySelector('[aria-label="图片位置"]')?.textContent).toBe('1 / 2')
+    await act(() => replyPreview.querySelector<HTMLButtonElement>('[aria-label="下一张图片"]')!.click())
+    expect(replyPreview.querySelector('img')?.getAttribute('alt')).toBe('乙')
+    await act(() => replyPreview.dispatchEvent(new Event('cancel', { cancelable: true })))
+    expect(host.querySelector('dialog')).toBeNull()
+    expect(host.textContent).toContain('看看这两张图')
+  } finally {
+    await act(() => root.unmount())
+    for (const method of ['showModal', 'close'] as const) {
+      if (dialogMethods[method]) Object.defineProperty(dialogPrototype, method, dialogMethods[method])
+      else Reflect.deleteProperty(dialogPrototype, method)
+    }
     host.remove()
     vi.unstubAllGlobals()
   }
@@ -159,30 +488,39 @@ it('没有摘要时只显示进行中的思考提示，收到摘要后可以展�
   }
 })
 
-it('工具组和处理提示共用加载圆环，停止后显示用时', async () => {
+it('处理提示用呼吸星芒，等待时静止，命令组用闪烁的终端图标，停止后显示用时', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.createElement('div')
   const root = createRoot(host)
   const command: ItemView = { kind: 'command', id: 'cmd', command: '测试命令', status: 'inProgress', output: '' }
+  const progressIcon = () => host.querySelector('[role="status"]')?.previousElementSibling?.querySelector('svg')
   try {
     await act(() => root.render(<>
-      <LoadingIcon />
       <ToolGroup items={[command]} />
       <TurnProgress />
     </>))
-    const reference = host.querySelector('svg')!.outerHTML
-    expect(reference).toContain('viewBox="0 0 12 12"')
-    expect(host.querySelector('summary svg')?.outerHTML).toBe(reference)
-    expect(host.querySelector('[role="status"]')?.previousElementSibling?.querySelector('svg')?.outerHTML).toBe(reference)
+    // 命令组改用终端图标，运行中光标闪烁表示进行中。
+    expect(host.querySelector('summary svg .qn-terminal-cursor')).not.toBeNull()
+    expect(host.querySelector('summary svg')?.getAttribute('width')).toBe('14')
+    expect(progressIcon()?.classList.contains('qn-thinking-indicator')).toBe(true)
+    expect(progressIcon()?.querySelectorAll('path.qn-thinking-star')).toHaveLength(1)
+    expect(progressIcon()?.querySelectorAll('circle.qn-thinking-spark')).toHaveLength(2)
+    expect(progressIcon()?.getAttribute('width')).toBe('14')
+    expect(progressIcon()?.hasAttribute('data-paused')).toBe(false)
+
+    await act(() => root.render(<TurnProgress activity="pending" />))
+    expect(progressIcon()?.hasAttribute('data-paused')).toBe(true)
 
     await act(() => root.render(<>
       <ToolGroup items={[{ ...command, status: 'completed' }]} />
       <TurnStopped durationMs={0} />
     </>))
-    expect(host.innerHTML).not.toContain(reference)
-    expect(host.querySelector('[role="status"]')?.textContent).toBe('你已停止，已用时 0秒')
+    expect(host.querySelector('.qn-thinking-indicator')).toBeNull()
+    expect(host.querySelectorAll('summary > svg:first-child path')).toHaveLength(2)
+    expect(host.querySelector('.qn-terminal-cursor')).toBeNull()
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('本轮已中断，已用时 0秒')
     await act(() => root.render(<TurnStopped durationMs={null} />))
-    expect(host.querySelector('[role="status"]')?.textContent).toBe('你已停止')
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('本轮已中断')
   } finally {
     await act(() => root.unmount())
     vi.unstubAllGlobals()
@@ -202,7 +540,7 @@ it('把最终回复时间放在工作摘要右侧，简单回复在正文上方�
       <MessageItem item={reply} replyTimeInSummary />
     </>))
     expect(host.querySelector('summary')?.textContent).toContain('工作了 6m 0s')
-    expect(host.querySelector('summary time')?.textContent).toBe('2025-12-31 23:58')
+    expect(host.querySelector('summary time')?.textContent).toBe('2025-12-31 23:58:00')
     expect(host.querySelectorAll('time')).toHaveLength(1)
     await act(() => root.render(<MessageItem item={reply} />))
     expect(host.querySelector('time')?.nextElementSibling?.classList.contains('qn-markdown')).toBe(true)

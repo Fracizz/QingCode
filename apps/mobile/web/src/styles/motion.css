@@ -1,0 +1,146 @@
+/* ===== 按下反馈 ===== */
+/* 整行可点：只叠一层淡状态色，按下 150ms 淡入、松手 260ms 淡出，不缩放、不做涟漪。 */
+.qn-list-row,
+.qn-row-trigger,
+.qn-pressable {
+  position: relative;
+  isolation: isolate;
+}
+
+.qn-list-row::after,
+.qn-row-trigger::after,
+.qn-pressable::after {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--qn-press);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--qn-motion-medium) ease;
+  content: "";
+}
+
+.qn-list-row:active::after,
+.qn-row-trigger:active::after,
+.qn-pressable:active::after {
+  opacity: 1;
+  transition-duration: var(--qn-motion-short);
+}
+
+.qn-list-row:active,
+.qn-row-trigger:active { background: transparent; }
+.qn-list-row[aria-current="true"] { background: var(--color-qn-card-highlight); }
+
+/* 小按钮：0.97 缩放回弹；与行的状态层不叠加。 */
+.qn-button,
+.qn-chip {
+  transition: transform var(--qn-motion-short) var(--qn-ease-spring), background-color var(--qn-motion-short) ease,
+    border-color var(--qn-motion-short) ease, color var(--qn-motion-short) ease;
+}
+
+.qn-button:not(:disabled):active,
+.qn-chip:not(:disabled):active {
+  transform: scale(0.97);
+}
+
+.qn-button-ghost { border-color: transparent; }
+.qn-button-ghost:not(:disabled):active { background: var(--qn-press); }
+
+/* ===== 页面切换 ===== */
+.qn-page {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.qn-page[data-motion="forward"] { animation: qn-push-in var(--qn-motion-page) var(--qn-ease-emphasized) backwards; }
+.qn-page[data-motion="back"] { animation: qn-back-in var(--qn-motion-page) var(--qn-ease-emphasized) backwards; }
+.qn-page[data-motion="tab"] { animation: qn-tab-enter var(--qn-motion-page) var(--qn-ease-emphasized) backwards; }
+
+@keyframes qn-push-in { from { opacity: 0; transform: translateX(32px); } }
+@keyframes qn-back-in { from { opacity: 0; transform: translateX(-24px); } }
+@keyframes qn-tab-enter { from { opacity: 0.65; transform: translateY(6px); } }
+
+/* 页面分区上浮 14px，逐段最多延迟 60ms。 */
+.qn-rise > * { animation: qn-rise var(--qn-motion-medium) var(--qn-ease-emphasized) backwards; }
+.qn-rise > :nth-child(2) { animation-delay: 20ms; }
+.qn-rise > :nth-child(3) { animation-delay: 40ms; }
+.qn-rise > :nth-child(n + 4) { animation-delay: 60ms; }
+
+@keyframes qn-rise { from { opacity: 0; transform: translateY(14px); } }
+
+/* 消息逐条淡入上浮；历史批量载入时只有最后几条明显。 */
+.qn-message-enter { animation: qn-rise var(--qn-motion-medium) var(--qn-ease-emphasized) backwards; }
+
+/* ===== 弹层 ===== */
+.qn-dialog[open][data-entering]::backdrop { animation: qn-fade var(--qn-motion-medium) ease backwards; }
+.qn-dialog[open][data-entering] > .qn-dialog-panel { animation: qn-sheet-up 340ms var(--qn-ease-sheet) backwards; }
+.qn-dialog[data-placement="full"][open][data-entering] > .qn-dialog-panel { animation: qn-push-in var(--qn-motion-long) var(--qn-ease-emphasized) backwards; }
+
+.qn-dialog-panel {
+  border: 0;
+  box-shadow: var(--qn-elev-3);
+}
+
+/* 底部弹层顶部拖动条，提示可下滑关闭。 */
+.qn-dialog[data-placement="bottom"] > .qn-dialog-panel::before {
+  display: block;
+  width: 36px;
+  height: 4px;
+  margin: -4px auto 10px;
+  border-radius: 2px;
+  background: var(--color-qn-border-strong);
+  content: "";
+}
+
+.qn-viewer { animation: qn-push-in var(--qn-motion-long) var(--qn-ease-emphasized) backwards; }
+.qn-viewer[data-image] { animation: qn-fade var(--qn-motion-short) ease-out backwards; }
+
+@keyframes qn-fade { from { opacity: 0; } }
+@keyframes qn-sheet-up { from { transform: translateY(100%); } }
+
+.qn-spin { animation: qn-spin 2s linear infinite; }
+@keyframes qn-spin { to { transform: rotate(360deg); } }
+
+/*
+ * 对话「正在处理」的呼吸星芒：星芒边转边缩放，两颗火花在星芒轴向对齐时错开闪烁。
+ * 默认样式即静止形态；减少动效时下方全局规则停掉动画，直接落到静止形态。
+ */
+.qn-thinking-indicator :is(.qn-thinking-star, .qn-thinking-spark) { transform-box: fill-box; transform-origin: center; }
+.qn-thinking-indicator .qn-thinking-star { transform: scale(0.88); animation: qn-thinking-star 2.4s cubic-bezier(0.45, 0, 0.55, 1) infinite; }
+.qn-thinking-indicator .qn-thinking-spark { opacity: 0; animation: qn-thinking-spark 2.4s ease-out infinite; }
+.qn-thinking-indicator .qn-thinking-spark + .qn-thinking-spark { animation-delay: -1.2s; }
+@keyframes qn-thinking-star {
+  0% { opacity: 0.75; transform: rotate(0deg) scale(0.72); }
+  50% { opacity: 1; transform: rotate(90deg) scale(1); }
+  100% { opacity: 0.75; transform: rotate(180deg) scale(0.72); }
+}
+@keyframes qn-thinking-spark {
+  0%, 36%, 100% { opacity: 0; transform: scale(0.2); }
+  50% { opacity: 1; transform: scale(1); }
+  70% { opacity: 0; transform: scale(0.5); }
+}
+
+/* ===== 减少动效：入场与弹跳不播放，指示块直接切换 ===== */
+:root[data-reduce-motion] *,
+:root[data-reduce-motion] *::before,
+:root[data-reduce-motion] *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
+:root[data-reduce-motion] dialog::backdrop {
+  animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after,
+  dialog::backdrop {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

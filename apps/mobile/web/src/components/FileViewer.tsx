@@ -1,8 +1,22 @@
+import { isHtmlPath, MAX_HTML_PREVIEW_BYTES, t } from '@qn/codex-client'
+import { htmlPreviewDocument } from '@qn/codex-client/browser/htmlPreview'
+import { Code, Copy, Download, Eye } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { browserBuild } from '../browserGateway'
+import { copyWithFeedback } from '../clipboard'
+import { startProjectDownload } from '../downloads'
 import { basename, imageDataUrl, isImagePath } from '../fileLinks'
+import { getWindowNativePort } from '../native'
+import { projectFileLocation } from '../projectApi'
+import { friendlyError } from '../state'
 import { useApp } from '../store'
-import { diffRows, formatBytes, numberLines, viewKind, type DiffRow } from '../viewer'
-import { Badge, BottomClose, Button, Header, Loading, Note } from './ui'
+import { toast } from '../toast'
+import type { Project } from '../types'
+import { diffRows, formatBytes, isMarkdownPath, numberLines, parentDir, viewKind, type DiffRow } from '../viewer'
+import { BrowserDownloadDialog } from './BrowserDownloadDialog'
+import { FileActionsContext, Markdown, type FileActions } from './MessageItem'
+import { Badge, Button, Header, Loading, LoadingIcon, Note } from './ui'
+import { ZoomableImage } from './ZoomableImage'
 
 const DIFF_CLASS: Record<DiffRow['kind'], string> = {
   add: 'qn-diff-add',
@@ -12,14 +26,9 @@ const DIFF_CLASS: Record<DiffRow['kind'], string> = {
   context: '',
 }
 
-function FileImage({ src, title }: { src: string; title: string }) {
-  const [failed, setFailed] = useState(false)
-  if (failed) return <Note message="无法显示这张图片，文件内容可能不完整" tone="warn" />
-  return (
-    <div className="flex justify-center rounded-lg border border-qn-border bg-black/30 p-2">
-      <img src={src} alt={title} decoding="async" onError={() => setFailed(true)} className="max-h-[70dvh] max-w-full object-contain" />
-    </div>
-  )
+function HtmlPreview({ content, title }: { content: string; title: string }) {
+  const srcDoc = useMemo(() => htmlPreviewDocument(content), [content])
+  return <iframe title={title} sandbox="" srcDoc={srcDoc} className="block min-h-0 w-full flex-1 border-0" />
 }
 
 function TextView({ content, line }: { content: string; line: number | null }) {
@@ -32,7 +41,7 @@ function TextView({ content, line }: { content: string; line: number | null }) {
     ref.current?.querySelector(`[data-line="${line}"]`)?.scrollIntoView({ block: 'center' })
   }, [line, lines.length])
 
-  if (lines.length === 0) return <div className="py-6 text-center text-sm text-qn-muted">（空文件）</div>
+  if (lines.length === 0) return <div className="py-6 text-center text-sm text-qn-muted">{t('（空文件）')}</div>
   return (
     <div ref={ref} className="qn-code qn-scroll">
       {lines.map((row) => (
@@ -45,12 +54,12 @@ function TextView({ content, line }: { content: string; line: number | null }) {
   )
 }
 
-function DiffView({ text }: { text: string }) {
+export function DiffView({ text }: { text: string }) {
   const { rows, truncated } = useMemo(() => diffRows(text), [text])
-  if (rows.length === 0) return <div className="py-6 text-center text-sm text-qn-muted">没有差异</div>
+  if (rows.length === 0) return <div className="py-6 text-center text-sm text-qn-muted">{t('没有差异')}</div>
   return (
     <>
-      {truncated && <Note message={`差异较长，仅显示前 ${rows.length} 行`} tone="warn" />}
+      {truncated && <Note message={t('差异较长，仅显示前 {count} 行', { count: rows.length })} tone="warn" />}
       <div className="qn-code qn-scroll">
         {rows.map((row, index) => (
           <div key={index} className={`qn-code-row ${DIFF_CLASS[row.kind]}`}>
@@ -63,60 +72,117 @@ function DiffView({ text }: { text: string }) {
   )
 }
 
-/** 全屏只读查看页：只有查看与"加载更多"，没有任何编辑、保存、暂存、提交入口。 */
+function FileDownloadButton({ desktopId, project, path, name, size }: {
+  desktopId: string; project: Project; path: string; name: string; size: number
+}) {
+  const [starting, setStarting] = useState(false)
+  const [browserOpen, setBrowserOpen] = useState(false)
+
+  async function download() {
+    if (browserBuild) {
+      setBrowserOpen(true)
+      return
+    }
+    setStarting(true)
+    try {
+      await startProjectDownload(desktopId, project, { path, name, size })
+    } catch (error) {
+      toast(friendlyError(error, t('下载失败')), { tone: 'error' })
+    } finally {
+      setStarting(false)
+    }
+  }
+
+  return (
+    <>
+      <Button variant="ghost" className="ml-auto shrink-0 px-3 text-xs" onClick={() => void download()} disabled={starting}>
+        {starting ? <LoadingIcon size={16} /> : <Download size={16} strokeWidth={1.75} aria-hidden />}
+        {t('下载')}
+      </Button>
+      {browserOpen && <BrowserDownloadDialog desktopId={desktopId} project={project} file={{ path, name, size }} onClose={() => setBrowserOpen(false)} />}
+    </>
+  )
+}
+
+/** 全屏只读查看页，可下载项目内的原文件。 */
 export function FileViewer() {
   const viewer = useApp((s) => s.viewer)
+  const desktopId = useApp((s) => s.activeId)
+  const projects = useApp((s) => s.projects)
   const close = useApp((s) => s.closeViewer)
   const loadMore = useApp((s) => s.loadMoreFile)
   const openFile = useApp((s) => s.openFile)
   const openDiff = useApp((s) => s.openDiff)
+  // 记下用户手动切换过视图的文件；换文件后自动回到默认视图。
+  const [flipped, setFlipped] = useState<string | null>(null)
+  const viewKey = viewer ? `${viewer.path}:${viewer.line ?? ''}` : ''
+  const markdownActions = useMemo<FileActions | null>(() => viewer?.mode === 'file' ? {
+    cwd: parentDir(viewer.path),
+    openFile: (location) => void openFile(location),
+    openDiff: (path, diff) => void openDiff({ path, diff: diff ?? null }),
+  } : null, [viewer?.mode, viewer?.path, openFile, openDiff])
 
   if (!viewer) return null
   const file = viewer.file
   const kind = file ? viewKind(file) : null
   const title = basename(viewer.path) || viewer.path
+  const download = desktopId && file && viewer.mode === 'file' && (browserBuild || getWindowNativePort())
+    ? projectFileLocation(projects, viewer.targetId, viewer.path)
+    : null
   const imageRequested = viewer.mode === 'file' && isImagePath(viewer.path)
+  const markdown = viewer.mode === 'file' && kind === 'text' && isMarkdownPath(viewer.path)
+  const html = viewer.mode === 'file' && kind === 'text' && isHtmlPath(viewer.path) &&
+    !!file && !file.truncated && file.size <= MAX_HTML_PREVIEW_BYTES
+  // 带行号跳转时默认源码，预览只使用完整的 HTML 文件。
+  const preview = (markdown || html) && (!viewer.line) !== (flipped === viewKey)
+  const htmlPreview = preview && html
 
   return (
     <div className="qn-viewer" data-image={imageRequested || undefined}
-      role="dialog" aria-modal="true" aria-label={`查看 ${title}`}>
+      role="dialog" aria-modal="true" aria-label={t('查看 {name}', { name: title })}>
       <Header
-        title={viewer.mode === 'diff' ? `差异 · ${title}` : title}
+        title={viewer.mode === 'diff' ? t('差异 · {name}', { name: title }) : title}
         subtitle={viewer.path}
         onBack={close}
-        right={<Badge>只读</Badge>}
+        right={(
+          <>
+            <Button variant="ghost" className="qn-header-icon size-11 shrink-0" aria-label={t('复制路径')}
+              title={t('复制路径')} onClick={() => void copyWithFeedback(viewer.path, { success: t('已复制路径') })}>
+              <Copy size={19} aria-hidden />
+            </Button>
+            {(markdown || html) && (
+              <Button variant="ghost" className="qn-header-icon" aria-pressed={!preview}
+                aria-label={preview ? t('查看源码') : html ? t('HTML 预览') : t('Markdown 预览')}
+                onClick={() => setFlipped(flipped === viewKey ? null : viewKey)}>
+                {preview ? <Code size={19} aria-hidden /> : <Eye size={19} aria-hidden />}
+              </Button>
+            )}
+            <Badge>{t('只读')}</Badge>
+          </>
+        )}
       />
-      <div className="qn-body qn-scroll">
+      <div className={`qn-body qn-scroll${kind === 'image' || htmlPreview ? ' flex flex-col' : ''}`}>
         {viewer.notice && <Note message={viewer.notice} tone="warn" />}
-        {viewer.error && (
+        {viewer.error && (viewer.mode === 'diff' ? <Note message={viewer.error} tone="warn" /> : (
           <Note
             message={viewer.error}
             tone="error"
-            actionLabel="重试"
-            onAction={() =>
-              void (viewer.mode === 'diff'
-                ? openDiff({ path: viewer.path, diff: viewer.diffSource === 'card' ? viewer.diff : null })
-                : file
-                  ? loadMore()
-                  : openFile({ path: viewer.path, ...(viewer.line ? { line: viewer.line } : {}) }))
-            }
+            actionLabel={t('重试')}
+            onAction={() => void (file ? loadMore() : openFile({ path: viewer.path, ...(viewer.line ? { line: viewer.line } : {}) }))}
           />
-        )}
-        {viewer.loading && <Loading text={viewer.mode === 'diff' ? '正在读取差异…' : imageRequested ? '正在读取图片…' : '正在读取文件…'} />}
+        ))}
+        {viewer.loading && <Loading text={imageRequested ? t('正在读取图片…') : t('正在读取文件…')} />}
 
         {viewer.mode === 'diff' && viewer.diff !== null && (
           <>
             <div className="mb-2 flex flex-wrap items-center gap-2 text-[11px] text-qn-muted">
-              <Badge tone={viewer.diffSource === 'git' ? 'accent' : 'muted'}>
-                {viewer.diffSource === 'git' ? 'Git 工作区差异' : '改动卡片自带差异'}
-              </Badge>
-              {viewer.diffTruncated && <Badge tone="warn">已截断</Badge>}
+              {viewer.diffTruncated && <Badge tone="warn">{t('已截断')}</Badge>}
               <Button
                 variant="ghost"
                 className="ml-auto px-3 py-1 text-xs"
                 onClick={() => void openFile({ path: viewer.path })}
               >
-                查看文件
+                {t('查看文件')}
               </Button>
             </div>
             <DiffView text={viewer.diff} />
@@ -127,28 +193,42 @@ export function FileViewer() {
           <>
             <div className="mb-2 flex flex-wrap items-center gap-2 text-[11px] text-qn-muted">
               <span>{formatBytes(file.size)}</span>
-              {viewer.line && <span>· 第 {viewer.line} 行</span>}
-              {file.truncated && <Badge tone="warn">已截断</Badge>}
+              {viewer.line && <span>{t('· 第 {line} 行', { line: viewer.line })}</span>}
+              {file.truncated && <Badge tone="warn">{t('已截断')}</Badge>}
+              {desktopId && download && (
+                <FileDownloadButton key={JSON.stringify([desktopId, viewer.targetId, download.project.id, download.path])}
+                  desktopId={desktopId} project={download.project} path={download.path} name={title} size={file.size} />
+              )}
             </div>
-            {kind === 'image' && <FileImage key={file.path} src={imageDataUrl(file.content, file.path)} title={title} />}
-            {kind === 'binary' && (
-              <Note message="这是二进制文件，无法以文本显示。" />
+            {kind === 'image' && (
+              <ZoomableImage key={file.path} src={imageDataUrl(file.content, file.path)} alt={title}
+                error={<Note message={t('无法显示这张图片，文件内容可能不完整')} tone="warn" />} />
             )}
-            {kind === 'text' && <TextView content={file.content} line={viewer.line} />}
+            {kind === 'binary' && (
+              <Note message={t('这是二进制文件，无法以文本显示。')} />
+            )}
+            {preview && markdown && (
+              <FileActionsContext.Provider value={markdownActions}>
+                <div className="qn-markdown qn-markdown-file break-words text-sm">
+                  <Markdown text={file.content} streaming={false} />
+                </div>
+              </FileActionsContext.Provider>
+            )}
+            {htmlPreview && <HtmlPreview content={file.content} title={title} />}
+            {kind === 'text' && !preview && <TextView content={file.content} line={viewer.line} />}
             {kind === 'text' && file.truncated && (
               <div className="mt-3 flex items-center gap-2">
                 <span className="min-w-0 flex-1 text-[11px] text-qn-muted">
-                  已显示 {formatBytes(file.offset + file.length)} / {formatBytes(file.size)}
+                  {t('已显示 {shown} / {total}', { shown: formatBytes(file.offset + file.length), total: formatBytes(file.size) })}
                 </span>
                 <Button onClick={() => void loadMore()} disabled={viewer.loadingMore}>
-                  {viewer.loadingMore ? '加载中…' : '加载更多'}
+                  {viewer.loadingMore ? t('加载中…') : t('加载更多')}
                 </Button>
               </div>
             )}
           </>
         )}
       </div>
-      <BottomClose onClick={close} label="关闭文件" />
     </div>
   )
 }

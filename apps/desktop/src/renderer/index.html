@@ -13,6 +13,7 @@
         height: 100%;
         background: #141414;
       }
+      :root { --qn-splash-fade: 750ms; }
       .qn-splash {
         position: fixed;
         inset: 0;
@@ -28,9 +29,9 @@
         user-select: none;
         -webkit-app-region: drag;
         transition:
-          opacity 560ms ease,
-          transform 560ms cubic-bezier(0.22, 1, 0.36, 1),
-          filter 560ms ease;
+          opacity var(--qn-splash-fade) ease,
+          transform var(--qn-splash-fade) cubic-bezier(0.22, 1, 0.36, 1),
+          filter var(--qn-splash-fade) ease;
       }
       .qn-splash--leave {
         opacity: 0;
@@ -57,8 +58,9 @@
         transform-origin: center;
         animation: qn-splash-tile 620ms cubic-bezier(0.2, 0.9, 0.3, 1.15) both;
       }
-      .qn-splash__chevron {
-        animation: qn-splash-chevron 480ms 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+      .qn-splash__ring {
+        transform-origin: center;
+        animation: qn-splash-ring 520ms 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
       }
       .qn-splash__cursor {
         transform-origin: left center;
@@ -134,9 +136,9 @@
         from { opacity: 0; transform: scale(0.72) rotate(-6deg); }
         to { opacity: 1; transform: scale(1) rotate(0); }
       }
-      @keyframes qn-splash-chevron {
-        from { opacity: 0; transform: translateX(-46px); }
-        to { opacity: 1; transform: translateX(0); }
+      @keyframes qn-splash-ring {
+        from { opacity: 0; transform: scale(0.6) rotate(-90deg); }
+        to { opacity: 1; transform: scale(1) rotate(0); }
       }
       @keyframes qn-splash-cursor {
         from { opacity: 0; transform: scaleX(0); }
@@ -159,6 +161,7 @@
         to { opacity: 1; }
       }
       @media (prefers-reduced-motion: reduce) {
+        .qn-splash--leave { transform: none; filter: none; }
         .qn-splash,
         .qn-splash * {
           animation: none !important;
@@ -168,16 +171,14 @@
       }
     </style>
   </head>
-  <body>
+  <body spellcheck="false">
     <div id="qn-splash" class="qn-splash" role="status" aria-live="polite" aria-label="QingCode Next 正在启动">
       <div class="qn-splash__inner">
-        <!-- 与 branding/icon.svg 同一几何；拆成底块 / 尖括号 / 光标三层分别入场。 -->
+        <!-- 与 branding/icon.svg 同一几何；拆成底块 / 圆环 / 光标三层分别入场。 -->
         <svg class="qn-splash__logo" viewBox="0 0 512 512" fill="none" aria-hidden="true">
-          <rect class="qn-splash__tile" width="512" height="512" rx="112" fill="#121415" />
-          <g transform="translate(256 256) scale(0.84) translate(-256 -250.5)">
-            <rect class="qn-splash__cursor" x="96" y="344" width="320" height="64" rx="12" fill="#4ECDB5" />
-            <path class="qn-splash__chevron" fill="#F3F6F8" d="M130 93H262Q264 93 267 95L385 194Q389 197 385 200L267 299Q264 301 262 301H130Q124 301 128 297L247 197L128 97Q124 93 130 93Z" />
-          </g>
+          <rect class="qn-splash__tile" width="512" height="512" rx="112" fill="#0E0F11" />
+          <path class="qn-splash__ring" fill="#4ECDB5" d="M256 391.58A145 145 0 1 1 376.08 309H310.24A90 90 0 1 0 256 336.33Z" />
+          <rect class="qn-splash__cursor" x="276" y="329" width="150" height="52" rx="11" fill="#FFFFFF" />
         </svg>
         <div class="qn-splash__title">QingCode<span>Next</span></div>
         <div class="qn-splash__tagline">远程 CODEX · CLAUDE · PI 编程工作台</div>

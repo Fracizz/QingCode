@@ -1,83 +1,116 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { Check, ChevronDown, Zap } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type ComponentPropsWithRef } from 'react'
+import { modelSpeedOptions, estimatedTurnUsage, t, toggleHiddenModel, translateMessage, ULTRAFAST_BOLT_PATH, withoutHiddenModels, type HiddenModels } from '@qn/codex-client'
+import { Check, ChevronDown, Eye, EyeOff, SlidersHorizontal, Zap } from 'lucide-react'
 import type { AgentKind } from '../../../shared/backendApi'
 import { sessionKey } from '../lib/agents'
 import { cn } from '../lib/cn'
 import {
   contextUsage,
-  EMPTY_PREFS,
   effortHint,
   effortLabel,
   filterModels,
-  formatTokens,
   localizeModelDescription,
   resolveSelection,
   triggerLabel,
+  type ModelPrefs,
 } from '../lib/models'
+import { useSetting, useSettings } from '../features/settings/settingsStore'
 import { useCodex } from '../store/codex'
-import { useModels } from '../store/models'
+import { prefsFor, useModels } from '../store/models'
 import { ListOption } from './ListOption'
 import { LoadingIcon } from './LoadingIcon'
 import { ProgressRing } from './ProgressRing'
 import { PopoverContent, PopoverRoot, PopoverTrigger, Tip } from './primitives'
 import { SearchField } from './SearchField'
-import { EmptyState, ErrorNote, Spinner } from './ui'
+import { EmptyState, ErrorNote, IconButton, Spinner } from './ui'
 
-const triggerClass = 'inline-flex h-8 max-w-[16rem] items-center gap-1 rounded-lg px-2 text-ui text-qn-muted outline-none hover:bg-qn-hover hover:text-qn-text focus-visible:ring-1 focus-visible:ring-qn-accent data-[state=open]:bg-qn-hover data-[state=open]:text-qn-text'
+const triggerClass = 'qn-composer-control inline-flex h-8 min-w-0 max-w-[16rem] items-center gap-1 rounded-lg px-2 text-ui text-qn-text'
 
 /**
- * 输入框里的模型选择器（参考 Codex）：搜索模型 → 选模型 → 推理强度分段 → 速度（Fast）开关。
+ * 输入框里的模型选择器（参考 Codex）：搜索模型 → 选模型 → 推理强度分段 → 速度档位。
  * 选择按 agent 记在本机，发送时作为 turn/start 的 model / effort / serviceTier 覆盖项。
- * pi 需要先有运行中的会话才能读到模型，冷启动时由用户主动开启。
  */
-export function ModelPicker({ targetId, agent, threadId, piDraft }: {
+export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, onOpenChange, draftSelection }: {
   targetId: string
   agent: AgentKind
   threadId: string | null
-  piDraft?: { start: () => void; starting: boolean; disabled: boolean }
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  draftSelection?: { prefs: ModelPrefs; onChange: (prefs: ModelPrefs) => void }
 }) {
   const key = sessionKey(targetId, agent)
-  const session = useCodex((s) => s.sessions[key])
+  const rpc = useCodex((s) => {
+    const session = s.sessions[key]
+    return session?.opened ? session.rpc : undefined
+  })
+  const directory = useCodex((s) => s.sessions[key]?.openedConfig?.directory)
+  const hasClaudeTurn = useCodex((s) => agent === 'claude' && threadId !== null &&
+    s.sessions[key]?.state.threads[threadId]?.turns?.some((turn) => turn.outcome !== undefined) === true)
   const list = useModels((s) => s.lists[key])
-  const prefs = useModels((s) => s.prefs[agent] ?? EMPTY_PREFS)
+  // 草稿从最近一次发送的配置开始，手动改选只影响当前草稿或会话。
+  const prefs = useModels((s) => draftSelection?.prefs ?? prefsFor(s, targetId, agent, threadId))
   const load = useModels((s) => s.load)
   const setPrefs = useModels((s) => s.setPrefs)
-  const [open, setOpen] = useState(false)
+  const [ownOpen, setOwnOpen] = useState(false)
+  const open = controlledOpen ?? ownOpen
+  const setOpen = onOpenChange ?? setOwnOpen
+  const ensureOpen = useCodex((s) => s.ensureOpen)
   const [query, setQuery] = useState('')
+  // 管理模式：列出全部模型，点行切换隐藏；名单存在电脑设置里，手机经网关只读同一份。
+  const [managing, setManaging] = useState(false)
+  const hiddenList = useSetting((settings) => settings.general.hiddenModels?.[agent])
+  const updateSettings = useSettings((s) => s.update)
   const searchRef = useRef<HTMLInputElement>(null)
 
-  const rpc = session?.opened ? session.rpc : undefined
-  const directory = session?.openedConfig?.directory
-  const hasClaudeTurn = agent === 'claude' && threadId !== null &&
-    session?.state.threads[threadId]?.turns?.some((turn) => turn.outcome !== undefined) === true
+  const savedConfig = useCodex((s) => {
+    const thread = threadId ? s.sessions[key]?.state?.threads[threadId] : undefined
+    return thread?.lastTurnConfig ?? thread?.savedConfig
+  })
+  const seedFromHistory = useModels((s) => s.seedFromHistory)
+  const scope = { targetId, threadId, saved: savedConfig }
+  const pickPrefs = (patch: Partial<ModelPrefs>) => {
+    if (draftSelection) draftSelection.onChange({ ...prefs, ...patch })
+    else setPrefs(agent, patch, scope)
+  }
+  // 打开历史会话后，本机没记录就沿用该会话上次用的模型与强度，而不是最近一次在别处的选择。
+  // 模型列表就绪后才能把历史里的模型对应到选项（Claude 历史记的是完整模型 ID），列表变化时重试。
+  const listedModels = list?.models
+  useEffect(() => {
+    if (threadId) seedFromHistory(targetId, agent, threadId, savedConfig)
+  }, [seedFromHistory, targetId, agent, threadId, savedConfig, listedModels])
+
   useEffect(() => {
     if (rpc) void load(targetId, agent, rpc, agent === 'claude' || (agent === 'pi' && threadId !== null))
   }, [rpc, threadId, directory, hasClaudeTurn, load, targetId, agent])
 
+  useEffect(() => {
+    if (open && agent === 'codex' && !rpc) void ensureOpen(targetId, agent)
+  }, [open, agent, rpc, targetId, ensureOpen])
+
   const models = list?.models ?? []
   const selection = useMemo(() => resolveSelection(models, prefs), [models, prefs])
-  const visible = useMemo(() => filterModels(models, query), [models, query])
+  const speeds = modelSpeedOptions(agent, selection.model)
+  const selectedSpeed = speeds.find((speed) => speed.id === selection.serviceTier)
+  const effort = effortLabel(selection.effort)
+  const filtered = useMemo(() => filterModels(models, query), [models, query])
+  const visible = useMemo(
+    () => managing ? filtered : withoutHiddenModels(filtered, hiddenList, selection.model?.model),
+    [managing, filtered, hiddenList, selection.model?.model],
+  )
 
   const empty = models.length === 0 && !list?.loading && !list?.error
-  if (piDraft && (piDraft.starting || empty)) {
-    return (
-      <button
-        type="button"
-        className={cn(triggerClass, 'disabled:text-qn-dim')}
-        title="启动 pi 会话后可选择模型"
-        disabled={piDraft.disabled}
-        onClick={piDraft.start}
-      >
-        {piDraft.starting ? <><LoadingIcon size={13} /> 正在启动 pi…</> : '启动 pi 以选择模型'}
-      </button>
-    )
-  }
-  if (!rpc || (empty && agent !== 'pi')) return null
+  if (!rpc || (!open && empty && agent !== 'pi')) return null
 
   const pick = (model: string) => {
     const option = models.find((item) => item.model === model)
     // 换模型时强度若不被新模型支持，交给 resolveSelection 回落到默认，这里不清空偏好里的强度。
-    setPrefs(agent, { model, ...(option && prefs.effort && !option.efforts.some((e) => e.value === prefs.effort) ? { effort: null } : {}) })
+    pickPrefs({ model, ...(option && prefs.effort && !option.efforts.some((e) => e.value === prefs.effort) ? { effort: null } : {}) })
+  }
+
+  const toggleHidden = (model: string) => {
+    const next: HiddenModels = {}
+    next[agent] = toggleHiddenModel(hiddenList, model)
+    void updateSettings({ general: { hiddenModels: next } })
   }
 
   return (
@@ -85,71 +118,123 @@ export function ModelPicker({ targetId, agent, threadId, piDraft }: {
       open={open}
       onOpenChange={(value) => {
         setOpen(value)
-        if (!value) setQuery('')
+        if (!value) {
+          setQuery('')
+          setManaging(false)
+        }
       }}
     >
       <PopoverTrigger asChild>
         <button
           type="button"
           className={triggerClass}
-          aria-label="选择模型与推理强度"
+          aria-label={t('选择模型与推理强度')}
+          aria-description={selectedSpeed?.label}
+          data-qn-tip={open ? undefined : triggerLabel(selection) || undefined}
+          data-qn-tip-align="start"
         >
           {list?.loading && models.length === 0 ? (
             <LoadingIcon size={13} />
-          ) : (
-            selection.fast && <Zap size={13} className="shrink-0 text-qn-warn" />
+          ) : selectedSpeed && selectedSpeed.boltCount > 0 && (
+            <span className="inline-flex shrink-0 text-qn-warn" aria-hidden>
+              {selectedSpeed.boltCount === 2 ? (
+                <svg className="qn-ultrafast-icon" width={15} height={13} viewBox="0 0 26 24" fill="none"
+                  stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+                  <path d={ULTRAFAST_BOLT_PATH} />
+                </svg>
+              ) : <Zap size={13} />}
+            </span>
           )}
-          <span className="truncate">{triggerLabel(selection) || '模型'}</span>
+          <span className="truncate">{selection.model ? translateMessage(selection.model.displayName) : t('模型')}</span>
+          {effort && <span className="shrink-0">· {effort}</span>}
           <ChevronDown size={14} className="shrink-0" />
         </button>
       </PopoverTrigger>
       <PopoverContent
         side="top"
-        align="end"
-        className="w-[min(420px,calc(100vw-32px))] overflow-hidden p-0"
+        align="start"
+        className="qn-chat-float qn-scroll flex max-h-(--radix-popover-content-available-height) w-[min(420px,calc(100vw-32px))] flex-col overflow-y-auto overscroll-contain p-0"
         onOpenAutoFocus={(event) => {
           event.preventDefault()
-          searchRef.current?.focus()
+          searchRef.current?.focus({ preventScroll: true })
         }}
       >
         <SearchField
           ref={searchRef}
-          label="搜索模型"
-          className="gap-2.5 border-b border-qn-border px-3.5 py-3"
-          inputClassName="text-ui-md"
-          placeholder="搜索模型…"
+          label={t('搜索模型')}
+          boxed
+          className="mx-3.5 my-3 shrink-0"
+          inputClassName="text-ui"
+          placeholder={t('搜索模型…')}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === 'Enter' && visible[0]) {
+            if (event.key === 'Enter' && visible[0] && !managing) {
               event.preventDefault()
               pick(visible[0].model)
               setQuery('')
             }
           }}
         />
+        {models.length > 0 && (
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-qn-border px-3.5 py-1.5">
+            <span className="min-w-0 truncate text-ui-sm text-qn-muted">
+              {managing
+                ? t('隐藏的模型不会出现在电脑和手机的模型列表中')
+                : hiddenList?.length ? t('{count} 个模型已隐藏', { count: hiddenList.length }) : ''}
+            </span>
+            <button
+              type="button"
+              aria-pressed={managing}
+              className={cn(
+                'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-ui-sm outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover',
+                managing ? 'bg-qn-active text-qn-text' : 'text-qn-muted hover:bg-qn-hover hover:text-qn-text',
+              )}
+              onClick={() => setManaging((value) => !value)}
+            >
+              {managing ? t('完成') : <><SlidersHorizontal size={13} aria-hidden /> {t('管理模型')}</>}
+            </button>
+          </div>
+        )}
 
-        <div className="qn-scroll max-h-[min(320px,45vh)] space-y-1 overflow-y-auto p-1.5" role="listbox" aria-label="模型">
+        <div className="qn-scroll min-h-12 max-h-80 space-y-1 overflow-y-auto p-1.5" role="listbox" aria-label={t('模型')}>
           <ErrorNote
             message={list?.error ?? null}
             variant="compact"
             onRetry={() => void load(targetId, agent, rpc, true)}
           />
           {list?.loading && models.length === 0 && (
-            <div className="px-2.5 py-3"><Spinner label="正在加载模型…" /></div>
+            <div className="px-2.5 py-3"><Spinner label={t('正在加载模型…')} /></div>
           )}
           {!list?.loading && visible.length === 0 && models.length > 0 && (
-            <EmptyState className="px-2.5 py-3 leading-5">没有匹配的模型</EmptyState>
+            <EmptyState className="px-2.5 py-3 leading-5">{t('没有匹配的模型')}</EmptyState>
           )}
           {agent === 'pi' && empty && (
             <EmptyState className="px-2.5 py-3 leading-5">
-              <p>暂无可用模型。请在目标机器的 pi 中配置模型后重试。</p>
+              <p>{t('暂无可用模型。请在目标机器的 pi 中配置模型后重试。')}</p>
               <button type="button" className={triggerClass} onClick={() => void load(targetId, agent, rpc, true)}>
-                重新加载
+                {t('重新加载')}
               </button>
             </EmptyState>
           )}
-          {visible.map((model) => {
+          {managing && visible.map((model) => {
+            const hidden = hiddenList?.includes(model.model) === true
+            const name = translateMessage(model.displayName)
+            return (
+              <button
+                key={model.id}
+                type="button"
+                aria-pressed={!hidden}
+                aria-label={hidden ? t('显示 {name}', { name }) : t('隐藏 {name}', { name })}
+                className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left outline-none hover:bg-qn-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-qn-outline-hover"
+                onClick={() => toggleHidden(model.model)}
+              >
+                <span className={cn('min-w-0 flex-1 truncate text-ui', hidden ? 'text-qn-muted line-through' : 'font-medium text-qn-text')}>{name}</span>
+                {hidden ? <EyeOff size={15} className="shrink-0 text-qn-muted" aria-hidden /> : <Eye size={15} className="shrink-0 text-qn-text" aria-hidden />}
+              </button>
+            )
+          })}
+          {!managing && visible.map((model) => {
             const selected = model.model === selection.model?.model
             return (
               <ListOption
@@ -159,9 +244,9 @@ export function ModelPicker({ targetId, agent, threadId, piDraft }: {
                 onClick={() => pick(model.model)}
               >
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-ui-md font-medium text-qn-text">{model.displayName}</span>
+                  <span className="block truncate text-ui font-medium text-qn-text">{translateMessage(model.displayName)}</span>
                   {model.description && (
-                    <span className="mt-0.5 line-clamp-2 block text-ui leading-5 text-qn-muted">
+                    <span className="mt-0.5 line-clamp-2 block text-ui-sm leading-5 text-qn-muted">
                       {localizeModelDescription(model.description)}
                     </span>
                   )}
@@ -172,12 +257,12 @@ export function ModelPicker({ targetId, agent, threadId, piDraft }: {
           })}
         </div>
 
-        {selection.model && (selection.model.efforts.length > 0 || selection.fastTier) && (
-          <div className="space-y-2 border-t border-qn-border px-3.5 py-3">
+        {selection.model && (selection.model.efforts.length > 0 || speeds.length > 0) && (
+          <div className="shrink-0 space-y-2 border-t border-qn-border px-3.5 py-3">
             {selection.model.efforts.length > 0 && (
               <div className="flex items-center justify-between gap-3">
-                <span className="shrink-0 text-ui text-qn-muted">推理强度</span>
-                <div className="flex flex-wrap justify-end gap-1" role="radiogroup" aria-label="推理强度">
+                <span className="shrink-0 text-ui-sm text-qn-muted">{t('推理强度')}</span>
+                <div className="qn-segment flex flex-wrap justify-end gap-1" role="radiogroup" aria-label={t('推理强度')}>
                   {selection.model.efforts.map((effort) => {
                     const active = effort.value === selection.effort
                     const button = (
@@ -186,11 +271,8 @@ export function ModelPicker({ targetId, agent, threadId, piDraft }: {
                         type="button"
                         role="radio"
                         aria-checked={active}
-                        className={cn(
-                          'h-8 rounded-lg px-2.5 text-ui outline-none focus-visible:ring-1 focus-visible:ring-qn-accent',
-                          active ? 'bg-qn-active font-medium text-qn-text' : 'text-qn-muted hover:bg-qn-hover hover:text-qn-text',
-                        )}
-                        onClick={() => setPrefs(agent, { effort: effort.value })}
+                        className="h-8 flex-1 whitespace-nowrap px-2.5 text-ui-sm"
+                        onClick={() => pickPrefs({ effort: effort.value })}
                       >
                         {effortLabel(effort.value)}
                       </button>
@@ -207,24 +289,20 @@ export function ModelPicker({ targetId, agent, threadId, piDraft }: {
                 </div>
               </div>
             )}
-            {selection.fastTier && (
+            {speeds.length > 0 && (
               <div className="flex items-center justify-between gap-3">
-                <span className="shrink-0 text-ui text-qn-muted">速度</span>
-                <Tip label="优先处理请求，响应更快，额度消耗更多">
-                <button
-                  type="button"
-                  aria-pressed={selection.fast}
-                  className={cn(
-                    'inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-ui outline-none focus-visible:ring-1 focus-visible:ring-qn-accent',
-                    selection.fast
-                      ? 'border-qn-warn/50 bg-qn-warn/10 text-qn-warn'
-                      : 'border-qn-border-strong text-qn-muted hover:bg-qn-hover hover:text-qn-text',
-                  )}
-                  onClick={() => setPrefs(agent, { fast: !selection.fast })}
-                >
-                  <Zap size={14} /> 快速
-                </button>
-                </Tip>
+                <span className="shrink-0 text-ui-sm text-qn-muted">{t('速度')}</span>
+                <div className="qn-segment flex flex-wrap justify-end gap-1" role="radiogroup" aria-label={t('速度')}>
+                  {speeds.map((speed) => (
+                    <button key={speed.id ?? ''} type="button" role="radio"
+                      aria-checked={selection.serviceTier === speed.id}
+                      data-qn-tip={speed.description || undefined}
+                      className="h-8 whitespace-nowrap px-2.5 text-ui-sm"
+                      onClick={() => pickPrefs({ serviceTier: speed.id })}>
+                      {speed.label}
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
           </div>
@@ -234,15 +312,86 @@ export function ModelPicker({ targetId, agent, threadId, piDraft }: {
   )
 }
 
-/** 上下文窗口占用环（参考 Codex 输入框右下角）；拿不到窗口大小时不显示。 */
-export function ContextRing({ tokenUsage }: { tokenUsage: unknown }) {
+/** 详情卡用一位小数（126.7k），比输入框旁的 127K 更能看出实时变化。 */
+export function formatTokensPrecise(value: number): string {
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`
+  if (value >= 1000) return `${(value / 1000).toFixed(1).replace(/\.0$/, '')}k`
+  return String(value)
+}
+
+function usageTone(percent: number): string {
+  return percent >= 90 ? 'var(--color-qn-danger)' : percent >= 75 ? 'var(--color-qn-warn)' : 'var(--color-qn-muted)'
+}
+
+/** 悬浮详情卡：标题 + 已用/窗口 + 进度条；只有单轮统计时列出 tokens。 */
+function ContextUsageCard({ tokenUsage }: { tokenUsage: unknown }) {
   const usage = contextUsage(tokenUsage)
-  if (!usage) return null
-  const tone = usage.percent >= 90 ? 'var(--color-qn-danger)' : usage.percent >= 75 ? 'var(--color-qn-warn)' : 'var(--color-qn-muted)'
+  const turn = estimatedTurnUsage(tokenUsage)
+  if (usage) {
+    const fill = usage.percent >= 90 ? 'bg-qn-danger' : usage.percent >= 75 ? 'bg-qn-warn' : 'bg-qn-accent'
+    return (
+      <div className="space-y-1.5">
+        <div className="flex items-baseline justify-between gap-3">
+          <span className="font-medium text-qn-text">{t('上下文')}</span>
+          <span className="shrink-0 tabular-nums text-qn-muted">
+            {formatTokensPrecise(usage.used)}/{formatTokensPrecise(usage.window)}
+          </span>
+        </div>
+        <div className="h-1.5 overflow-hidden rounded-full bg-qn-text/10" role="progressbar"
+          aria-label={t('上下文占用')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={usage.percent}>
+          <div className={cn('h-full rounded-full transition-[width] duration-300', fill)} style={{ width: `${usage.percent}%` }} />
+        </div>
+      </div>
+    )
+  }
+  if (turn) {
+    return (
+      <div className="space-y-1">
+        <p className="font-medium text-qn-text">{t('最近上报的单轮用量')}</p>
+        <p className="tabular-nums text-qn-muted">{formatTokensPrecise(turn.tokens)} tokens</p>
+      </div>
+    )
+  }
+  return <p className="text-qn-muted">{t('暂无对话用量')}</p>
+}
+
+/**
+ * 用量统一显示为圆环，随 tokenUsage 实时更新；悬浮显示详情卡，点击打开会话用量面板。
+ * 没有窗口大小（Claude、pi 只有单轮统计）时只画底环。
+ */
+export function ContextRing({ tokenUsage, ...buttonProps }: { tokenUsage: unknown } & ComponentPropsWithRef<'button'>) {
+  const usage = contextUsage(tokenUsage)
+  const turn = usage ? null : estimatedTurnUsage(tokenUsage)
+  // 草稿没有会话也没有用量时不占位置。
+  if (!buttonProps.onClick && !usage && !turn) return null
+  const percent = usage?.percent ?? 0
+  const label = usage ? t('上下文已用 {percent}%', { percent })
+    : turn ? t('查看最近一轮用量') : t('查看对话用量')
+  const ring = (
+    <span className="relative shrink-0" style={{ color: usageTone(percent) }} aria-hidden>
+      <ProgressRing percent={percent} size={22} fillBounds />
+      {/* 高用量数字沿用额度提示红，确保在石墨灰输入框上仍清晰。 */}
+      {/* 数字字形在行框内偏下，微调到圆心。 */}
+      {usage && <span className={cn(
+        'absolute inset-0 grid -translate-y-[0.5px] place-items-center text-[10px] leading-none font-medium tabular-nums',
+        percent >= 90 && 'text-qn-quota-danger',
+        percent === 100 && 'scale-x-85',
+      )}>{percent}</span>}
+    </span>
+  )
+  const card = <ContextUsageCard tokenUsage={tokenUsage} />
+  const cardClass = 'w-56 px-3 py-2.5'
+  if (buttonProps.onClick) {
+    return (
+      <Tip label={card} side="top" align="end" className={cardClass}>
+        <IconButton label={label} tooltip={false} className="data-[state=open]:bg-qn-active" {...buttonProps}>{ring}</IconButton>
+      </Tip>
+    )
+  }
   return (
-    <Tip label={`上下文已用 ${usage.percent}% · ${formatTokens(usage.used)} / ${formatTokens(usage.window)} tokens`}>
-      <span className="inline-flex h-8 w-8 items-center justify-center" role="img" aria-label={`上下文已用 ${usage.percent}%`}>
-        <ProgressRing percent={usage.percent} size={14} color={tone} />
+    <Tip label={card} side="top" align="end" className={cardClass}>
+      <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg" role="img" aria-label={label} tabIndex={0}>
+        {ring}
       </span>
     </Tip>
   )

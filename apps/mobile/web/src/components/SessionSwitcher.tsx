@@ -1,14 +1,22 @@
-import { useMemo, useRef, useState } from 'react'
-import { useApp } from '../store'
-import type { Project } from '../types'
-import { groupWorkspaceThreads, openWorkspaceThread, useWorkspace, useWorkspacePreferences, visibleWorkspaceThreads, workspaceThreadKey, type WorkspaceThread } from '../workspace'
-import { ProjectOrigin, WorkspaceSearch, WorkspaceThreadRow } from './WorkspaceHome'
+import { t } from '@qn/codex-client'
+import { useId, useMemo, useRef, useState } from 'react'
+import { isAgentKind } from '../agents'
+import { useApp, type AppState } from '../store'
+import type { Project, Target } from '../types'
+import {
+  applyGroupOrder, groupWorkspaceThreads, openWorkspaceThread, pinnedFirst, stickyGroupOrder, toggleProjectCollapse,
+  useWorkspace, useWorkspacePreferences, visibleWorkspaceThreads, workspaceGroupKey, workspaceProjectKey, workspaceThreadKey,
+  type WorkspaceThread,
+} from '../workspace'
+import { SearchField } from './SearchField'
+import { ProjectSourceTag } from './WorkspaceHome'
+import { ProjectThreadCount, useProjectRunning, WorkspaceThreadList } from './WorkspaceThreadList'
 import { NewSessionButton } from './NewSessionButton'
-import { Button, Dialog, Note } from './ui'
+import { Button, Dialog } from './ui'
 
 const emptyThreads: WorkspaceThread[] = []
 
-export function SessionSwitcher({ onClose }: { onClose: () => void }) {
+export function SessionSwitcher({ sidebar, onClose }: { sidebar: boolean; onClose: () => void }) {
   const activeId = useApp((s) => s.activeId)
   const archived = useApp((s) => s.archivedThreads)
   const targetId = useApp((s) => s.selectedTargetId)
@@ -18,14 +26,19 @@ export function SessionSwitcher({ onClose }: { onClose: () => void }) {
   const currentThreads = useApp((s) => s.threads)
   const currentProjects = useApp((s) => s.projects)
   const targets = useApp((s) => s.targets)
+  const draftKeys = useApp((s) => s.draftKeys)
+  const fingerprint = useApp((s) => s.connections.find((connection) => connection.id === s.activeId)?.fp)
   const recentThreads = useWorkspace((s) => activeId ? s.threads[activeId] : undefined) ?? emptyThreads
   const allProjects = useWorkspace((s) => activeId ? s.projects[activeId]?.items : undefined)
   const preferences = useWorkspacePreferences()
-  const [scope, setScope] = useState<'project' | 'all'>('project')
+  const [scope, setScope] = useState<'project' | 'all'>('all')
   const [query, setQuery] = useState('')
-  const [openError, setOpenError] = useState<string | null>(null)
-  const pendingOpen = useRef<Promise<boolean> | null>(null)
+  const searching = query.trim().length > 0
+  const selectedKey = threadId && targetId && projectId ? workspaceThreadKey({ id: threadId, targetId, projectId, agent }) : undefined
+  const pendingOpen = useRef<{ task: Promise<boolean>; address: AppState['openingThread'] } | null>(null)
   const currentProject = currentProjects.find((project) => project.id === projectId && project.targetId === targetId)
+  const projectsByKey = useMemo(() => new Map([...(allProjects ?? []), ...currentProjects]
+    .map((project) => [workspaceProjectKey(project), project])), [allProjects, currentProjects])
   const groups = useMemo(() => {
     const cached = new Map(recentThreads.map((thread) => [workspaceThreadKey(thread), thread]))
     if (targetId && projectId) {
@@ -35,67 +48,124 @@ export function SessionSwitcher({ onClose }: { onClose: () => void }) {
         cached.set(key, { ...cached.get(key), ...item })
       }
     }
-    const candidates = scope === 'all' ? [...cached.values()] : [...cached.values()]
-      .filter((thread) => thread.targetId === targetId && thread.projectId === projectId)
-    const byId = new Map([...(allProjects ?? []), ...currentProjects].map((project) => [project.id, project]))
-    return groupWorkspaceThreads(visibleWorkspaceThreads(candidates, activeId, archived), [...byId.values()], query, preferences)
-  }, [scope, recentThreads, currentThreads, targetId, projectId, allProjects, currentProjects, activeId, archived, query, preferences])
+    // 新建对话填写草稿后才能从这里切回，工作台仍沿用发送后收录会话的规则。
+    if (activeId && fingerprint) {
+      for (const key of draftKeys) {
+        if (!key.startsWith(`[${JSON.stringify(activeId)},`)) continue
+        let address: unknown
+        try { address = JSON.parse(key) } catch { continue }
+        if (!Array.isArray(address)) continue
+        const [, draftTarget, draftProject, draftAgent, id, fp] = address
+        if (fp !== fingerprint || typeof draftTarget !== 'string' || typeof draftProject !== 'string'
+          || !isAgentKind(draftAgent) || typeof id !== 'string' || !id) continue
+        const project = projectsByKey.get(workspaceProjectKey({ targetId: draftTarget, id: draftProject }))
+        if (!project) continue
+        const thread = { id, targetId: draftTarget, projectId: draftProject, agent: draftAgent,
+          title: t('草稿'), preview: '', cwd: project.path, updatedAt: 0 }
+        const threadKey = workspaceThreadKey(thread)
+        if (!cached.has(threadKey)) cached.set(threadKey, thread)
+      }
+    }
+    const candidates = [...cached.values()].filter((thread) => scope === 'all'
+      || (thread.targetId === targetId && thread.projectId === projectId))
+    const grouped = groupWorkspaceThreads(visibleWorkspaceThreads(candidates, activeId, archived), [...projectsByKey.values()], query, preferences)
+    const order = stickyGroupOrder(grouped.map(workspaceGroupKey), preferences?.groupOrder ?? [])
+    return applyGroupOrder(grouped, pinnedFirst(order, preferences?.pinnedProjects, (key) => key))
+  }, [scope, recentThreads, currentThreads, targetId, projectId, projectsByKey, activeId, archived, draftKeys, fingerprint, query, preferences])
 
   function close() {
     const state = useApp.getState()
-    if (pendingOpen.current && state.openingThread) state.cancelPendingNavigation()
+    if (state.openingThread && state.openingThread === pendingOpen.current?.address) state.cancelPendingNavigation()
     pendingOpen.current = null
-    onClose()
+    if (!sidebar) onClose()
   }
 
   async function selectThread(thread: WorkspaceThread, project: Project) {
-    setOpenError(null)
     const task = openWorkspaceThread(thread, project)
-    pendingOpen.current = task
+    pendingOpen.current = { task, address: useApp.getState().openingThread }
     const opened = await task
-    if (pendingOpen.current !== task) return
+    if (pendingOpen.current?.task !== task) return
     pendingOpen.current = null
-    if (opened) onClose()
-    else setOpenError(useApp.getState().error)
+    // 打开失败的原因由全局悬浮提示展示。
+    if (opened && !sidebar) onClose()
   }
 
-  return (
-    <Dialog title="切换会话" onClose={close} placement="left">
-      <div className="qn-segment mb-3" aria-label="会话范围">
-        <Button aria-pressed={scope === 'project'} onClick={() => setScope('project')}>本项目</Button>
-        <Button aria-pressed={scope === 'all'} onClick={() => setScope('all')}>全部</Button>
+  const newSession = (iconOnly: boolean) => (
+    <NewSessionButton project={scope === 'project' ? currentProject : undefined}
+      projects={[...projectsByKey.values()]} iconOnly={iconOnly}
+      className={iconOnly ? 'qn-header-icon' : 'w-full shrink-0'} onCreated={onClose} />
+  )
+  const sessions = (
+    <>
+      <SearchField label={t('搜索对话或项目')} query={query} onChange={setQuery} />
+      <div className="qn-segment qn-switcher-scope" role="group" aria-label={t('对话范围')}>
+        <button type="button" aria-pressed={scope === 'all'} onClick={() => setScope('all')}>{t('全部')}</button>
+        <button type="button" aria-pressed={scope === 'project'} disabled={!currentProject} onClick={() => setScope('project')}>{t('本项目')}</button>
       </div>
-      {scope === 'project' && currentProject && <NewSessionButton project={currentProject} className="w-full" onCreated={onClose} />}
-      <WorkspaceSearch label="搜索会话" query={query} onChange={setQuery} />
-      {openError && <Note tone="error" message={openError} onClose={() => setOpenError(null)} />}
-      <div className="qn-switcher-list">
-        {groups.length ? groups.map(({ project, threads }) => (
-          <section key={project.id} className="qn-workspace-group">
-            <div className="qn-group-heading">
-              <h3 className="truncate">{project.name}</h3>
-              <ProjectOrigin target={targets.find((target) => target.id === project.targetId)} />
-              {scope === 'all' && targets.some((target) => target.id === project.targetId) && (
-                <NewSessionButton project={project} iconOnly className="qn-header-icon" onCreated={onClose} />
-              )}
-            </div>
-            <div className="qn-list-group">
-              {threads.map((thread) => {
-                const selected = thread.id === threadId && thread.agent === agent
-                  && thread.targetId === targetId && thread.projectId === projectId
-                return (
-                  <WorkspaceThreadRow key={workspaceThreadKey(thread)} thread={thread} selected={selected}
-                    onOpen={() => { if (selected) close(); else void selectThread(thread, project) }} />
-                )
-              })}
-            </div>
-          </section>
-        )) : <p className="my-6 text-center text-sm text-qn-muted">{query ? '没有匹配的会话。' : '还没有会话。'}</p>}
+      <div className="qn-switcher-list qn-scroll">
+        {groups.length ? groups.map(({ project, threads }) => {
+          const projectKey = workspaceProjectKey(project)
+          const expanded = searching || !preferences?.collapsedProjects?.includes(projectKey)
+          return <SwitcherProjectGroup key={JSON.stringify([activeId, fingerprint, projectKey])} project={project}
+            target={targets.find((target) => target.id === project.targetId)} threads={threads} searching={searching}
+            expanded={expanded} selectedKey={selectedKey}
+            onToggle={!searching && activeId ? () => toggleProjectCollapse(activeId, project) : undefined}
+            onOpen={(thread) => {
+              if (workspaceThreadKey(thread) === selectedKey) close()
+              else void selectThread(thread, project)
+            }} />
+        }) : <p className="my-6 text-center text-sm text-qn-muted">{searching ? t('没有匹配的对话。') : t('还没有对话。')}</p>}
       </div>
-      <Button className="mt-4 w-full shrink-0" onClick={() => {
+      <Button variant="ghost" className="qn-switcher-back" onClick={() => {
         close()
         useWorkspace.getState().setTab('sessions')
         useApp.setState({ page: 'workspace' })
-      }}>返回工作台</Button>
+      }}>{t('返回工作台')}</Button>
+    </>
+  )
+
+  return sidebar ? (
+    <aside id="qn-chat-session-sidebar" className="qn-session-sidebar" aria-label={t('对话列表')}>
+      <div className="qn-switcher-heading">
+        <h2 className="qn-title">{t('对话列表')}</h2>
+        {newSession(true)}
+      </div>
+      {sessions}
+    </aside>
+  ) : (
+    <Dialog title={t('切换对话')} onClose={close} placement="full" className="qn-session-drawer">
+      {newSession(false)}
+      {sessions}
     </Dialog>
+  )
+}
+
+function SwitcherProjectGroup({ project, target, threads, searching, expanded, selectedKey, onToggle, onOpen }: {
+  project: Project
+  target?: Target
+  threads: WorkspaceThread[]
+  searching: boolean
+  expanded: boolean
+  selectedKey?: string
+  onToggle?: () => void
+  onOpen: (thread: WorkspaceThread) => void
+}) {
+  const listId = useId()
+  const running = useProjectRunning(project.targetId, threads)
+  return (
+    <section className="qn-workspace-group">
+      <div className="qn-group-heading">
+        <div className="min-w-0 flex-1">
+          <h3 className="truncate" title={project.name}>{project.name}</h3>
+          <div className="qn-group-title-details"><ProjectSourceTag target={target} /></div>
+        </div>
+        <ProjectThreadCount name={project.name} count={threads.length} expanded={expanded} controls={listId}
+          onToggle={onToggle} running={running} />
+      </div>
+      <div id={listId} hidden={!expanded}>
+        {expanded && <WorkspaceThreadList project={project} threads={threads} searching={searching}
+          selectedKey={selectedKey} onOpen={onOpen} />}
+      </div>
+    </section>
   )
 }

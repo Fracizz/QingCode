@@ -1,7 +1,10 @@
-import type { GlobalAccessMode } from '@qn/codex-client'
+import type { AgentAuthReadings, AgentKind, AgentPresets, CcusageReport, GlobalAccessModes, HiddenModels, ImportedUsageReport, UsageReports } from '@qn/codex-client'
+import type { AgentInstallSource, OfflinePluginTool, RgPluginInfo, RgPluginPlatform, RgPluginStatus, TargetListState, TargetStateEvent } from '@qn/protocol'
+import type { FontFamilyKey } from './fontFamilies'
+import type { FontSizeKey } from './fontSizes'
 
 /** 目标上可用的对话 Agent（mvp §11、T22）；缺省为 codex。 */
-export type AgentKind = 'codex' | 'claude' | 'pi'
+export type { AgentKind }
 
 // 渲染进程 ↔ backend 的线协议类型（mvp.md §5）。这里只描述形状，不含任何 IO。
 
@@ -27,6 +30,8 @@ export type SshTarget = {
   port: number
   username: string
   auth: SshAuth
+  /** 旧连接未保存此项时默认开启。 */
+  autoConnectOnStartup?: boolean
   /** 已经 SSH 开启的直连加速：连接时先试 TLS 直连，失败回退 SSH；授权 token 存 secrets（directToken） */
   direct?: SshDirect
   /** 仅 targets.list 返回时附带（不落盘）：是否已保存可用的密码（password 认证）或私钥口令（key 认证） */
@@ -60,6 +65,12 @@ export type EnableDirectParams = {
 /** 连接测试结果：认证通过且远端环境满足部署要求。 */
 export type TargetProbe = { os: string; nodeVersion: string }
 
+export type SshNodeInstallPhase = 'connecting' | 'downloading' | 'uploading' | 'verifying' | 'finishing'
+
+export type SshNodeInstallParams = { operationId: string; password?: string; passphrase?: string } & (
+  { id: string } | { input: SshTargetInput }
+)
+
 /** 服务端直连：远端自行运行 `qn-server.cjs serve`，桌面端经 TLS（证书指纹固定）连接；token 存 secrets。 */
 export type DirectTarget = {
   id: string
@@ -87,8 +98,7 @@ export type Target = LocalTarget | SshTarget | DirectTarget
 
 export const LOCAL_TARGET: LocalTarget = { id: 'local', kind: 'local', name: '本机' }
 
-export type TargetState = 'idle' | 'connecting' | 'deploying' | 'ready' | 'error'
-export type TargetStateEvent = { id: string; state: TargetState; detail?: string }
+export type { TargetState, TargetStateEvent } from '@qn/protocol'
 
 export type HostKeyPrompt = {
   promptId: string
@@ -100,16 +110,27 @@ export type HostKeyPrompt = {
 }
 
 export type Project = {
+  /** 本机曾为该项目保存定时任务，目标离线时无法确认任务已暂停。 */
+  hasSchedules?: true
   id: string
   targetId: string
   name: string
   path: string
   lastOpenedAt: number
+  /** 工作区信任：false 时禁止运行配置，Agent 只能用默认权限。旧数据缺省视为已信任。 */
+  trusted: boolean
+  /** 用户在项目管理里隐藏的项目：电脑侧栏与手机端都不显示。缺省为显示。 */
+  hidden?: boolean
 }
+
+export type FileDownloadProgress = { written: number; total: number }
 
 export type MobileSettings = {
   enabled: boolean
   terminalEnabled?: boolean
+  webOrigin?: string
+  webHttpEnabled?: boolean
+  webHttpAddresses?: string[]
   port: number
   hasPassword: boolean
   publicAddresses: string[]
@@ -122,6 +143,8 @@ export type MobileSettingsView = MobileSettings
 export type MobileSettingsInput = {
   enabled?: boolean
   terminalEnabled?: boolean
+  webOrigin?: string
+  webHttpEnabled?: boolean
   port?: number
   password?: string
   publicAddresses?: string[]
@@ -165,19 +188,32 @@ export type LegacySkipped = { kind: string; name: string; reason: string }
 export type LegacyImportResult = {
   imported: { targets: number; projects: number; hostKeys: number; secrets: number }
   skipped: LegacySkipped[]
+  sourceCleanup?: 'removed' | 'retained' | 'failed'
 }
 
 // T23 设置界面：字段名是写入 userData/settings.json 的白名单，未知字段一律丢弃。
-export type SettingsSendKey = 'enter' | 'ctrlEnter'
+export type SettingsSendKey = 'enter' | 'ctrlEnter' | 'ctrlEnterNewline'
+
+export function isSettingsSendKey(value: unknown): value is SettingsSendKey {
+  return value === 'enter' || value === 'ctrlEnter' || value === 'ctrlEnterNewline'
+}
+
 export type SettingsDensity = 'comfortable' | 'compact'
 /** 界面主题：深色为默认，灰色是抬亮的中性灰，浅色是白底。 */
 export type SettingsTheme = 'dark' | 'gray' | 'light'
-export type SettingsAgentKind = 'codex' | 'claude' | 'pi'
+export type SettingsAgentKind = AgentKind
+export type DefaultAgents = Partial<Record<string, SettingsAgentKind>>
 export const AUTO_ARCHIVE_DAYS = [0, 1, 7, 14, 30, 60, 90, 180] as const
 export type AutoArchiveDays = (typeof AUTO_ARCHIVE_DAYS)[number]
+export const DEFAULT_SESSION_PREVIEW_COUNT = 10
+export const SESSION_PREVIEW_COUNTS = Array.from({ length: 20 }, (_, index) => index + 1)
 
 export function isAutoArchiveDays(value: unknown): value is AutoArchiveDays {
   return AUTO_ARCHIVE_DAYS.some((days) => days === value)
+}
+
+export function isSessionPreviewCount(value: unknown): value is number {
+  return typeof value === 'number' && SESSION_PREVIEW_COUNTS.includes(value)
 }
 
 export type AgentPrefs = {
@@ -186,44 +222,68 @@ export type AgentPrefs = {
   path?: string
   /** 仅 Codex / Claude：CODEX_HOME / CLAUDE_CONFIG_DIR，只存路径字符串，不读其中内容 */
   configDir?: string
+  /** 仅 Codex：启动时协商官方实验预测接口。 */
+  promptSuggestions?: boolean
 }
 export type AppSettings = {
-  general: {
+  general: Record<FontFamilyKey, string> & Record<FontSizeKey, number> & {
     sendKey: SettingsSendKey
-    autoConnectLast: boolean
+    restoreLastTargetOnStartup: boolean
     autoArchiveDays: AutoArchiveDays
-    defaultAgent: SettingsAgentKind
-    globalAccessMode: GlobalAccessMode
+    globalAccessModes: GlobalAccessModes
     density: SettingsDensity
     theme: SettingsTheme
-    chatFontSize: number
-    composerFontSize: number
-    editorFontSize: number
-    terminalFontSize: number
     /** 字号默认值的版本，用于把旧默认值迁移到新默认（见 shared/fontSizes.ts），界面不展示 */
     fontSizesVersion: number
-    sidebarFontSize: number
-    projectFontSize: number
-    sessionFontSize: number
+    sessionPreviewCount: number
+    codexQuotaRefreshMinutes: number
+    showTurnDelivery: boolean
+    /** 用户在模型选择器里隐藏的模型 id，按 Agent 各一份；没有隐藏项时省略。手机经网关只读。 */
+    hiddenModels?: HiddenModels
+    /** 设置页一键安装 Agent 用的 npm 源；缺省为官方源，选过中国镜像才写入。 */
+    agentInstallSource?: AgentInstallSource
   }
   /** 按目标 id 分组，每个 agent 一份偏好 */
   agents: Record<string, Partial<Record<SettingsAgentKind, AgentPrefs>>>
+  /** 每个目标独立保存新会话的默认 Agent，缺省时自动选择。 */
+  defaultAgents: DefaultAgents
+  agentPresets?: AgentPresets
 }
 export type AppSettingsPatch = {
-  general?: Partial<AppSettings['general']>
+  general?: Omit<Partial<AppSettings['general']>, 'globalAccessModes'> & {
+    globalAccessModes?: Partial<GlobalAccessModes>
+  }
   agents?: Record<string, Partial<Record<SettingsAgentKind, Partial<AgentPrefs>>>>
+  /** null 清除该目标的默认项。 */
+  defaultAgents?: Partial<Record<string, SettingsAgentKind | null>>
+  /** 按目标替换该目标的预设，空数组表示清除。 */
+  agentPresets?: AgentPresets
 }
 export type AppInfo = { name: string; version: string }
 
 export interface BackendMethods {
-  'targets.list': { params: void; result: Target[] }
+  'plugins.list': { params: void; result: RgPluginInfo[] }
+  'plugins.ccusageList': { params: void; result: RgPluginInfo[] }
+  'plugins.import': { params: { path: string }; result: RgPluginInfo & { tool: OfflinePluginTool } }
+  'plugins.forget': { params: { platform: RgPluginPlatform; tool?: OfflinePluginTool }; result: void }
+  'plugins.status': { params: { id: string; tool?: OfflinePluginTool }; result: RgPluginStatus }
+  'plugins.install': { params: { id: string; info: RgPluginInfo; tool?: OfflinePluginTool }; result: RgPluginStatus }
+  'plugins.remove': { params: { id: string; tool?: OfflinePluginTool }; result: RgPluginStatus }
+  'usageReports.list': { params: { targetId: string; preferLive?: boolean; agent?: AgentKind; refresh?: boolean; timeZone?: string }; result: UsageReports }
+  'usageReports.read': { params: { targetId: string; agent: AgentKind; refresh?: boolean; timeZone?: string }; result: CcusageReport | null }
+  'usageReports.import': { params: { targetId: string; agent: AgentKind; text: string }; result: ImportedUsageReport }
+  'usageReports.remove': { params: { targetId: string; agent: AgentKind }; result: void }
+  'targets.list': { params: void; result: Array<Target & TargetListState> }
   'targets.save': { params: SshTargetInput | DirectTargetInput; result: SshTarget | DirectTarget }
   'targets.remove': { params: { id: string }; result: void }
+  'target.setAutoConnectOnStartup': { params: { id: string; enabled: boolean }; result: void }
   'target.connect': {
     params: { id: string; password?: string; passphrase?: string; remember?: boolean; startup?: boolean }
     result: void
   }
-  'target.forceUpdate': { params: { id: string }; result: void }
+  'target.forceUpdate': { params: { id: string }; result: { version: string; updated: boolean } }
+  'target.installNode': { params: SshNodeInstallParams; result: TargetProbe }
+  'target.cancelNodeInstall': { params: { operationId: string }; result: boolean }
   /** 用表单里的当前值试连，不保存、不部署；带 id 时未填的密码/口令取已保存的。 */
   'target.test': {
     params: SshTargetInput & { password?: string; passphrase?: string }
@@ -239,7 +299,7 @@ export interface BackendMethods {
   }
   'projects.list': { params: { targetId?: string }; result: Project[] }
   'projects.save': {
-    params: { id?: string; targetId: string; name?: string; path: string }
+    params: { id?: string; targetId: string; name?: string; path: string; trusted?: boolean; hidden?: boolean }
     result: Project
   }
   'projects.remove': { params: { id: string }; result: void }
@@ -255,10 +315,12 @@ export interface BackendMethods {
     result: unknown
   }
   'codex.send': { params: { targetId: string; agent?: AgentKind; msg: unknown }; result: void }
+  'mobile.agentAuth': { params: { id: string }; result: AgentAuthReadings }
   'mobile.getSettings': { params: void; result: MobileSettings }
   'mobile.saveSettings': { params: MobileSettingsInput; result: MobileSettings }
   'mobile.connectionInfo': { params: { address: string }; result: MobileConnectionInfo }
   'mobile.pairQr': { params: { address: string }; result: { rows: string[] } }
+  'mobile.webQr': { params: { link: string }; result: { rows: string[] } }
   'mobile.devices': { params: void; result: MobileDevice[] }
   'mobile.revokeDevice': { params: { id: string }; result: void }
   'mobile.regenerateCert': { params: void; result: MobileRegenerateResult }
@@ -272,10 +334,12 @@ export type BackendParams<M extends BackendMethod> = BackendMethods[M]['params']
 export type BackendResult<M extends BackendMethod> = BackendMethods[M]['result']
 
 export interface BackendEvents {
-  'settings.access': { globalAccessMode: AppSettings['general']['globalAccessMode'] }
+  'settings.access': { globalAccessModes: GlobalAccessModes }
+  'settings.defaultAgents': Record<string, never>
   'target.state': TargetStateEvent
+  'target.nodeInstallProgress': { operationId: string; phase: SshNodeInstallPhase }
   'hostKey.prompt': HostKeyPrompt
-  'codex.recv': { targetId: string; agent?: AgentKind; seq: number | null; msg: unknown }
+  'codex.recv': { targetId: string; agent?: AgentKind; seq: number | null; msg: unknown; replay?: true }
   'server.evt': { targetId: string; name: string; payload: unknown }
 }
 

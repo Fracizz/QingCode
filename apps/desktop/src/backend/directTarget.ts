@@ -70,8 +70,9 @@ export async function connectDirectTarget(context: DirectLinkContext): Promise<T
       },
     })
     return {
+      viaDirect: true,
       server: { pid: server.pid, version: server.serverVersion },
-      request: (method, params) => server.request(method, params),
+      request: (method, params, timeoutMs) => server.request(method, params, timeoutMs),
       codexSend: (msg, agent) => server.codexSend(msg, agent),
       close: () => {
         server.close()

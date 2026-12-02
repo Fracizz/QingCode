@@ -3,6 +3,7 @@
 import fs from 'node:fs'
 
 const logPath = process.argv[2] ?? ''
+const scheduleCwd = process.argv[2] === '--schedule-cwd' ? process.argv[3] : undefined
 const write = (msg) => process.stdout.write(`${JSON.stringify(msg)}\n`)
 const log = (text) => {
   if (logPath) fs.appendFileSync(logPath, `${text}\n`)
@@ -10,6 +11,7 @@ const log = (text) => {
 
 let input = ''
 let ticks = 0
+let scheduledThreadId
 
 function handle(msg) {
   if (msg.method === 'initialize') {
@@ -25,10 +27,67 @@ function handle(msg) {
     return
   }
   if (msg.method === 'initialized') return
+  if (msg.method === 'plugin/installed') {
+    write({ id: msg.id, result: {
+      marketplaces: [{
+        name: 'configured', path: '/fixture/private-marketplace.json', plugins: [{
+          id: 'notes@configured', name: 'notes', localVersion: '1.0.0', installed: true, enabled: false,
+          source: { type: 'git', url: 'https://user:fixture-secret@example.test/notes' },
+        }, { id: 'suggestion@configured', name: 'suggestion', installed: false }],
+      }],
+      marketplaceLoadErrors: [{ message: 'fixture-secret' }],
+    } })
+    return
+  }
   // 测试 codex 退出：hang 故意不响应，exit 主动结束进程。
   if (msg.method === 'fake/hang') return
+  if (msg.method === 'fake/replayBacklog') {
+    for (let index = 0; index < 40; index++) {
+      write({ method: 'item/commandExecution/outputDelta', params: { itemId: String(index), delta: 'x'.repeat(64 * 1024) } })
+    }
+    write({ id: msg.id, result: {} })
+    return
+  }
   if (msg.method === 'fake/exit') {
     process.exit(3)
+    return
+  }
+  if (msg.method === 'thread/start' && msg.params?.sandbox === 'read-only') {
+    write({ id: msg.id, result: {
+      thread: { id: 'scheduled-thread' },
+      sandbox: { type: 'readOnly', networkAccess: false },
+      approvalPolicy: msg.params.approvalPolicy,
+      approvalsReviewer: msg.params.approvalsReviewer,
+    } })
+    return
+  }
+  if (scheduleCwd && msg.params?.threadId === 'existing-thread' &&
+    ['thread/read', 'thread/resume'].includes(msg.method)) {
+    write({ id: msg.id, result: {
+      thread: { id: 'existing-thread', cwd: scheduleCwd, ephemeral: false, status: { type: 'idle' } },
+      sandbox: { type: 'workspaceWrite' }, approvalPolicy: 'never', approvalsReviewer: 'user',
+    } })
+    return
+  }
+  if (msg.method === 'turn/start' && ['scheduled-thread', 'existing-thread'].includes(msg.params?.threadId)) {
+    if (msg.params.sandboxPolicy?.type !== 'readOnly' || msg.params.sandboxPolicy?.networkAccess !== false ||
+      msg.params.approvalPolicy !== 'on-request' || msg.params.approvalsReviewer !== 'user' || 'qingcodeScheduledContinuation' in msg.params) {
+      write({ id: msg.id, error: { code: -32602, message: 'Missing scheduled access settings' } })
+      return
+    }
+    scheduledThreadId = msg.params.threadId
+    const params = { threadId: scheduledThreadId, turn: { id: 'scheduled-turn', status: 'inProgress' } }
+    write({ id: msg.id, result: { turn: params.turn } })
+    write({ method: 'turn/started', params })
+    write({ id: 'scheduled-approval', method: 'item/commandExecution/requestApproval', params: {
+      threadId: params.threadId, turnId: params.turn.id, command: 'echo hi',
+    } })
+    return
+  }
+  if (msg.id === 'scheduled-approval' && msg.result?.decision === 'decline') {
+    write({ method: 'turn/completed', params: {
+      threadId: scheduledThreadId, turn: { id: 'scheduled-turn', status: 'completed' },
+    } })
     return
   }
   if (msg.method === 'thread/start') {

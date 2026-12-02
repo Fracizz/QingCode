@@ -1,3 +1,7 @@
+import { t } from '@qn/codex-client'
+import { appReleasePages } from '../../../../../../../packages/protocol/src/appUpdates'
+import { WebLink } from '../files/LinkMenu'
+import { checkForAppUpdates } from '../updates/AppUpdateDialog'
 import { useSettings } from './settingsStore'
 import { InfoBlock, SettingRow } from './fields'
 
@@ -6,7 +10,7 @@ export function AboutSection() {
 
   return (
     <div>
-      <SettingRow title="应用名称与版本">
+      <SettingRow title={t('应用名称与版本')}>
         <div className="text-ui text-qn-text">
           {appInfo?.name ?? 'QingCode Next'}
           <span className="ml-2 font-mono text-ui-sm text-qn-muted">
@@ -14,15 +18,25 @@ export function AboutSection() {
           </span>
         </div>
       </SettingRow>
+      {window.qn?.platform === 'win32' && window.qn.updates && (
+        <SettingRow title={t('软件更新')}>
+          <button type="button" className="qn-button-subtle" onClick={checkForAppUpdates}>{t('检查更新')}</button>
+        </SettingRow>
+      )}
+      <SettingRow title={t('发行版下载')}>
+        <div className="flex flex-wrap gap-2">
+          {appReleasePages.map(({ source, url }) => (
+            <WebLink key={source} className="qn-button-subtle" href={url}>{source}</WebLink>
+          ))}
+        </div>
+      </SettingRow>
 
       <div className="mt-3 space-y-2.5">
-        <InfoBlock title="第三方声明">
-          QingCode Next 是第三方客户端，与 OpenAI、Anthropic 无隶属关系；所有用量计入用户自己的账号。
-          应用只驱动用户自己已安装、已登录的官方 Agent，不提供登录流程、不保存凭据。
+        <InfoBlock title={t('第三方声明')}>
+          {t('QingCode Next 是独立的第三方客户端，与 OpenAI 和 Anthropic 无隶属关系。应用驱动用户自行安装的官方 Agent，认证由官方程序处理，用量计入用户自己的账号。')}
         </InfoBlock>
-        <InfoBlock title="开源组件">
-          使用 React、Electron、Radix Primitives、Tailwind CSS、lucide-react、zustand 等开源组件；
-          各组件的许可证清单将在发版前整理补充。
+        <InfoBlock title={t('开源组件')}>
+          {t('使用 React、Electron、Radix Primitives、Tailwind CSS、lucide-react、zustand 等开源组件； 各组件的许可证清单将在发版前整理补充。')}
         </InfoBlock>
       </div>
     </div>

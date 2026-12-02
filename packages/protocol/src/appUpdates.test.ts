@@ -1,0 +1,83 @@
+import { expect, it, vi } from 'vitest'
+import { compareUpdateVersions, findAppUpdate, parseUpdateNotes, updateChecksum } from './appUpdates'
+
+const repo = 'Fracizz/QingCode'
+const github = `https://api.github.com/repos/${repo}/releases?per_page=100`
+const gitee = 'https://gitee.com/api/v5/repos/qingcode/next/releases'
+const hash = 'ab'.repeat(32)
+const platformAsset = (version: string, platform: 'x64.exe' | 'android.apk') => ({
+  name: `QingCode-Next-${version}-${platform}`,
+  browser_download_url: `https://github.com/${repo}/releases/download/next-v${version}/QingCode-Next-${version}-${platform}`,
+  digest: `sha256:${hash}`,
+  size: 120,
+})
+const release = (version: string, ...assets: object[]) => ({ tag_name: `next-v${version}`, assets })
+
+it('按数字比较 Beta 序号，同一版本的正式版高于 Beta', () => {
+  expect(compareUpdateVersions('0.0.3-beta.10', '0.0.3-beta.9')).toBe(1)
+  expect(compareUpdateVersions('0.0.3', '0.0.3-beta.1740000000000')).toBe(1)
+  expect(compareUpdateVersions('0.0.4-beta.1', '0.0.3')).toBe(1)
+  expect(compareUpdateVersions('0.0.3', '0.0.3')).toBe(0)
+})
+
+it('只提供当前渠道中具有有效平台安装包的 Next 新版本', async () => {
+  const stable = platformAsset('0.0.4', 'x64.exe')
+  const read = vi.fn(async () => [
+    { tag_name: 'v9.0.0', assets: [] },
+    { ...release('0.0.7', platformAsset('0.0.7', 'x64.exe')), draft: true },
+    release('0.0.6-beta.10', platformAsset('0.0.6-beta.10', 'x64.exe')),
+    release('0.0.5', { ...platformAsset('0.0.5', 'x64.exe'), browser_download_url: 'https://evil.example/setup.exe' }),
+    release('0.0.4', stable),
+    release('0.0.3', platformAsset('0.0.3', 'android.apk')),
+  ])
+
+  expect(await findAppUpdate('0.0.3', 'windows', read)).toMatchObject({ version: '0.0.4', assets: [
+    { source: 'GitHub', size: 120, sha256: hash },
+  ] })
+  expect(await findAppUpdate('0.0.3-beta.9', 'windows', read)).toMatchObject({ version: '0.0.6-beta.10' })
+  expect(await findAppUpdate('0.0.3-beta.9', 'android', read)).toMatchObject({ version: '0.0.3' })
+  expect(await findAppUpdate('0.0.3', 'android', read)).toBeNull()
+  expect(read).toHaveBeenCalledWith(github)
+})
+
+it('合并两个发布源的同版安装包与双语说明，并在单个源失败时继续', async () => {
+  const version = '0.0.4'
+  const apk = platformAsset(version, 'android.apk')
+  const read = vi.fn(async (url: string) => {
+    if (url === github) return [{ ...release(version, apk), body: '## English\nRelease notes' }]
+    if (url === `${gitee}?per_page=100`) return [{ ...release(version), id: 42, body: '## 中文\n更新说明' }]
+    if (url === `${gitee}/42/attach_files?per_page=100`) return [
+      { name: apk.name, browser_download_url: `https://gitee.com/qingcode/next/releases/download/next-v${version}/${apk.name}` },
+    ]
+    throw new Error('unexpected URL')
+  })
+  expect(await findAppUpdate('0.0.3', 'android', read, 'qingcode/next')).toMatchObject({
+    version, notes: { en: 'Release notes', zh: '更新说明' }, assets: [{ source: 'GitHub' }, { source: 'Gitee' }],
+  })
+  const fallback = await findAppUpdate('0.0.3', 'android', async (url) => {
+    if (url === github) throw new Error('network')
+    return read(url)
+  }, 'qingcode/next')
+  expect(fallback?.assets.map(({ source }) => source)).toEqual(['Gitee'])
+})
+
+it('Windows 要求摘要或同版校验清单，清单按准确的安装包文件名取值', async () => {
+  const version = '0.0.4'
+  const exe = { ...platformAsset(version, 'x64.exe'), digest: undefined }
+  const checksum = {
+    name: `SHA256SUMS-${version}.txt`,
+    browser_download_url: `https://github.com/${repo}/releases/download/next-v${version}/SHA256SUMS-${version}.txt`,
+  }
+  expect(await findAppUpdate('0.0.3', 'windows', async () => [release(version, exe)])).toBeNull()
+  expect(await findAppUpdate('0.0.3', 'windows', async () => [release(version, exe, checksum)])).toMatchObject({
+    version, assets: [{ checksumUrl: checksum.browser_download_url }],
+  })
+  expect(updateChecksum(`${hash.toUpperCase()} *${exe.name}\r\n`, exe.name)).toBe(hash)
+  expect(updateChecksum(`${hash}  ${exe.name}\n${'cd'.repeat(32)}  ${exe.name}`, exe.name)).toBeUndefined()
+})
+
+it('升级说明支持双语标题以及只有一种语言的现有发行版', () => {
+  expect(parseUpdateNotes('## English\r\nChanges\r\n## 简体中文\r\n更新\r\n')).toEqual({ en: 'Changes', zh: '更新' })
+  expect(parseUpdateNotes('更新内容')).toEqual({ zh: '更新内容' })
+  expect(parseUpdateNotes('Changes')).toEqual({ en: 'Changes' })
+})

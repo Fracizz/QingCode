@@ -2,100 +2,25 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { classifyJsonRpc, FrameError, MAX_FRAME_BYTES, type JsonRpcId, type ServerMessage } from '@qn/protocol'
-import { IdMapper } from './idMapper'
+import { classifyJsonRpc, MAX_FRAME_BYTES, type AgentAuthStatus, type CodexPluginInventory } from '@qn/protocol'
+import {
+  AgentHostError,
+  agentConfigEnv,
+  JsonRpcAgentHost,
+  OVERSIZE_RESPONSE,
+  parseAgentConfigDir,
+  type AgentHostHub,
+  type AgentOpenOptions,
+  type AgentRuntimeOpen,
+  type RuntimeStatus,
+} from './agentHost'
+import { asRecord, isRecord } from './agentV2'
+import { SCHEDULE_THREAD_BUSY, SCHEDULE_THREAD_BUSY_MESSAGE } from './agentRpcError'
+import { projectCodexPluginInventory } from './codexPlugins'
+import { CodexPromptSuggestions } from './codexPromptSuggestions'
+import { forceAgentProcess } from './forceAgentProcess'
 import { redact } from './log'
-import { PendingRequests } from './pendingRequests'
-import { ReplayBuffer } from './replayBuffer'
 import { VERSION } from './version'
-
-export interface CodexHostHub {
-  send(clientId: number, msg: ServerMessage): void
-  broadcastRecv(seq: number, msg: Record<string, unknown>): void
-  broadcastEvt(name: string, payload: Record<string, unknown>): void
-  log(message: string): void
-}
-
-/** 通用 "JSON-RPC agent host" 的接口；Codex 与 Claude 各自持有一套实例与 seq。 */
-export type AgentHostHub = CodexHostHub
-
-export interface CodexOpenResult {
-  initialize: unknown
-  lastSeq: number
-  codexVersion?: string
-  agentVersion?: string
-}
-
-export interface AgentOpenOptions {
-  codexPath?: unknown
-  claudePath?: unknown
-  codexHome?: unknown
-  claudeConfigDir?: unknown
-}
-
-export interface AgentHost {
-  readonly lastSeq: number
-  readonly activeTurns: number
-  open(options?: AgentOpenOptions): Promise<CodexOpenResult>
-  attach(clientId: number, sinceSeq: number): { lastSeq: number; truncated: boolean }
-  handleClientMessage(clientId: number, msg: unknown): void
-  detach(clientId: number): void
-  status(): { running: boolean; pid?: number; activeTurns: number }
-  shutdown(): void
-}
-
-/** 带业务错误码的 agent 错误，daemon 按 code 回给客户端（如 agent_unavailable）。 */
-export class AgentHostError extends Error {
-  constructor(
-    readonly code: string,
-    message: string,
-  ) {
-    super(message)
-    this.name = 'AgentHostError'
-  }
-}
-
-export function parseAgentConfigDir(value: unknown, name: string, platform = process.platform): string | undefined {
-  if (value === undefined) return undefined
-  const directory = typeof value === 'string' ? value.trim() : ''
-  const paths = platform === 'win32' ? path.win32 : path.posix
-  if (!paths.isAbsolute(directory) || directory.includes('\0') || (platform === 'win32' && paths.parse(directory).root.length < 2)) {
-    throw new AgentHostError('params', `${name} 需要目标主机上的绝对路径`)
-  }
-  return directory
-}
-
-export function agentConfigEnv<T extends string | undefined>(
-  env: Record<string, T>,
-  variable: 'CODEX_HOME' | 'CLAUDE_CONFIG_DIR',
-  directory: string | undefined,
-  platform = process.platform,
-): Record<string, T | string> {
-  const next = { ...env } as Record<string, T | string>
-  if (directory === undefined) return next
-  if (platform === 'win32') {
-    // Windows 环境变量名不区分大小写，避免旧值与覆盖项同时传给子进程。
-    for (const name of Object.keys(next)) if (name.toUpperCase() === variable) delete next[name]
-  }
-  next[variable] = directory
-  return next
-}
-
-export interface AgentExitInfo {
-  code: number | null
-  signal: NodeJS.Signals | null
-  message?: string
-}
-
-interface AgentRuntimeOpen {
-  initialize?: unknown
-  agentVersion?: string
-}
-
-interface RuntimeStatus {
-  running: boolean
-  pid?: number
-}
 
 interface InitDeferred {
   id: string
@@ -104,8 +29,14 @@ interface InitDeferred {
   reject(err: Error): void
 }
 
-type AccessSettings = { approvalPolicy: unknown; sandboxPolicy: Record<string, unknown> }
-type StartingTurn = { threadId: unknown; completed: Set<string> }
+type AccessSettings = { approvalPolicy: unknown; approvalsReviewer?: string; sandboxPolicy: Record<string, unknown> }
+type StartingTurn = {
+  threadId: unknown
+  completed: Set<string>
+  suggestion?: ReturnType<CodexPromptSuggestions['begin']>
+}
+type ManagedRequest = { resolve(result: unknown): void; reject(error: Error): void; timer: NodeJS.Timeout }
+type ManagedMethod = 'plugin/installed' | 'config/mcpServer/reload' | 'thread/turns/list' | 'account/read' | 'thread/sample' | 'thread/sample/cancel'
 
 export interface CodexCommand {
   command: string
@@ -147,217 +78,8 @@ export function quoteCmdToken(value: string): string {
 }
 
 const INIT_TIMEOUT_MS = 10_000
-const MAX_STDERR_CHARS = 1024 * 1024
-const MAX_REPLAY_EVENT_BYTES = MAX_FRAME_BYTES - 128
-const OVERSIZE_RESPONSE = {
-  code: -32000,
-  message: '会话数据超过传输大小上限',
-  data: 'response_too_large',
-}
-
-/**
- * 一个 agent 独占一套 id 映射 / 回放缓冲 / 未决请求 / turn 计数。
- * 子进程或 SDK 的启动与通信由子类实现，客户端只见 JSON-RPC 业务消息。
- */
-export abstract class JsonRpcAgentHost implements AgentHost {
-  private turns = 0
-  private closed = false
-  private readonly ids = new IdMapper()
-  private readonly buffer = new ReplayBuffer()
-  private readonly pending = new PendingRequests()
-
-  constructor(
-    protected readonly hub: AgentHostHub,
-    protected readonly version: string = VERSION,
-    protected readonly agentLabel: string = 'codex app-server',
-    protected readonly eventName: string = 'codex',
-  ) {}
-
-  get lastSeq(): number {
-    return this.buffer.lastSeq
-  }
-
-  get activeTurns(): number {
-    return this.turns
-  }
-
-  status(): { running: boolean; pid?: number; activeTurns: number } {
-    return { ...this.agentStatus(), activeTurns: this.turns }
-  }
-
-  /** 懒启动 agent，等内部 initialize 完成后返回缓存的 InitializeResponse。 */
-  async open(options: AgentOpenOptions = {}): Promise<CodexOpenResult> {
-    if (this.closed) throw new Error('server 正在退出')
-    const opened = await this.openAgent(options)
-    const result: CodexOpenResult = {
-      initialize: opened.initialize ?? null,
-      lastSeq: this.buffer.lastSeq,
-    }
-    const version = opened.agentVersion ?? deriveAgentVersion(opened.initialize)
-    return version ? { ...result, codexVersion: version, agentVersion: version } : result
-  }
-
-  /** 回放 sinceSeq 之后的消息，并补发仍未决的审批请求（可能被缓冲淘汰过）。 */
-  attach(clientId: number, sinceSeq: number): { lastSeq: number; truncated: boolean } {
-    const from = Number.isFinite(sinceSeq) ? Math.floor(sinceSeq) : 0
-    const { messages, truncated } = this.buffer.since(from)
-    const sent = new Set<number>()
-    for (const entry of messages) {
-      sent.add(entry.seq)
-      this.hub.send(clientId, { t: 'codex.recv', seq: entry.seq, msg: entry.msg })
-    }
-    for (const request of this.pending.snapshot()) {
-      if (sent.has(request.seq)) continue
-      this.hub.send(clientId, { t: 'codex.recv', seq: request.seq, msg: request.msg })
-    }
-    return { lastSeq: this.buffer.lastSeq, truncated }
-  }
-
-  handleClientMessage(clientId: number, msg: unknown): void {
-    if (!isRecord(msg)) return
-    const kind = classifyJsonRpc(msg)
-    if (kind === 'invalid') {
-      this.hub.log('忽略客户端发送的非法 JSON-RPC')
-      return
-    }
-    if (kind === 'request') {
-      const originalId = msg.id as JsonRpcId
-      if (msg.method === 'initialize') {
-        // initialize 已由 daemon 完成，重复握手会破坏 agent 状态。
-        this.hub.send(clientId, {
-          t: 'codex.recv',
-          seq: null,
-          msg: { id: originalId, error: { code: -32600, message: 'initialize 由 daemon 处理' } },
-        })
-        return
-      }
-      if (!this.agentStatus().running) {
-        this.hub.send(clientId, {
-          t: 'codex.recv',
-          seq: null,
-          msg: { id: originalId, error: { code: -32000, message: `${this.agentLabel} 未运行` } },
-        })
-        return
-      }
-      const daemonId = this.ids.allocate(clientId, originalId)
-      this.sendToAgent({ ...msg, id: daemonId })
-      return
-    }
-    if (kind === 'notification') {
-      if (msg.method === 'initialized') return
-      this.sendToAgent(msg)
-      return
-    }
-    // 客户端对 server→client 请求的响应：第一个生效，其余忽略。
-    const id = msg.id as JsonRpcId
-    if (!this.pending.resolve(id)) return
-    this.sendToAgent(msg)
-  }
-
-  detach(clientId: number): void {
-    this.ids.dropClient(clientId)
-    this.detachAgent(clientId)
-  }
-
-  shutdown(): void {
-    this.closed = true
-    this.turns = 0
-    this.pending.clear()
-    this.ids.clear()
-    this.closeAgent()
-  }
-
-  /** 子类把 agent→client 的原始 JSON-RPC 交给这里统一分配 seq、回放与广播。 */
-  protected emit(msg: Record<string, unknown>): void {
-    if (this.closed) return
-    const kind = classifyJsonRpc(msg)
-    if (kind === 'invalid') {
-      this.hub.log('agent 发来无法识别的 JSON-RPC')
-      return
-    }
-    if (kind === 'response') {
-      const forwarded = this.ids.take(msg.id)
-      if (!forwarded) return
-      try {
-        this.hub.send(forwarded.clientId, {
-          t: 'codex.recv',
-          seq: null,
-          msg: { ...msg, id: forwarded.originalId },
-        })
-      } catch (err) {
-        if (!(err instanceof FrameError) || err.code !== 'oversize') throw err
-        this.hub.send(forwarded.clientId, {
-          t: 'codex.recv',
-          seq: null,
-          msg: { id: forwarded.originalId, error: OVERSIZE_RESPONSE },
-        })
-      }
-      return
-    }
-
-    const seq = this.buffer.push(msg).seq
-    if (kind === 'request') {
-      this.pending.add(msg.id as JsonRpcId, msg, seq)
-    }
-    this.trackTurn(msg)
-    if (
-      kind === 'notification' &&
-      msg.method === 'serverRequest/resolved' &&
-      isRecord(msg.params)
-    ) {
-      const resolvedId = msg.params.requestId ?? msg.params.id
-      if (typeof resolvedId === 'string' || typeof resolvedId === 'number') {
-        this.pending.drop(resolvedId)
-      }
-    }
-    this.hub.broadcastRecv(seq, msg)
-  }
-
-  /** 进程/SDK 退出：未完成请求全部报错，并广播退出事件。 */
-  protected emitExit(info: AgentExitInfo): void {
-    this.turns = 0
-    this.pending.clear()
-    for (const forwarded of this.ids.clear()) {
-      this.hub.send(forwarded.clientId, {
-        t: 'codex.recv',
-        seq: null,
-        msg: {
-          id: forwarded.originalId,
-          error: { code: -32000, message: `${this.agentLabel} 已退出` },
-        },
-      })
-    }
-    // 所有 agent 统一用 codex.exited（mvp 约定的事件名），靠 agent 字段区分；
-    // 客户端据此只处理对应 agent 的会话，不会因 codex 启动失败误伤正在用的 pi/Claude。
-    this.hub.broadcastEvt('codex.exited', {
-      agent: this.eventName,
-      code: info.code ?? null,
-      signal: info.signal ?? null,
-      ...(info.message ? { message: redact(info.message) } : {}),
-    })
-    this.hub.log(
-      `${this.agentLabel} 退出 (code=${String(info.code)} signal=${String(info.signal)})`,
-    )
-  }
-
-  protected clearReplay(): void {
-    this.buffer.clear()
-  }
-
-  private trackTurn(msg: Record<string, unknown>): void {
-    if (msg.method === 'turn/started') this.turns += 1
-    else if (msg.method === 'turn/completed' || msg.method === 'turn/aborted') {
-      this.turns = Math.max(0, this.turns - 1)
-    }
-  }
-
-  protected abstract openAgent(options: AgentOpenOptions): Promise<AgentRuntimeOpen>
-  protected abstract agentStatus(): RuntimeStatus
-  protected abstract sendToAgent(msg: Record<string, unknown>): void
-  protected abstract detachAgent(clientId: number): void
-  protected abstract closeAgent(): void
-}
-
+const MANAGED_REQUEST_TIMEOUT_MS = 25_000
+const MAX_REPLAY_EVENT_BYTES = MAX_FRAME_BYTES - 512
 /**
  * 一个 daemon 只有一个 codex app-server 子进程；initialize / initialized 由 daemon 自己做，
  * 客户端只见 JSON-RPC 业务消息。
@@ -366,31 +88,57 @@ export class CodexHost extends JsonRpcAgentHost {
   private child: ChildProcess | null = null
   private stdoutRemainder = ''
   private skippingStdoutLine = false
-  private stderrRemainder = ''
   private init: InitDeferred | null = null
   private initDone = false
   private initializeResult: unknown = null
   private initCounter = 0
   private readonly loadingThreads = new Set<string>()
   private readonly startingTurns = new Map<string, StartingTurn>()
-  private readonly acknowledgedTurns = new Set<string>()
+  private readonly acknowledgedTurns = new Map<string, unknown>()
   private readonly threadAccess = new Map<string, AccessSettings>()
   private readonly managedAccess = new Set<string>()
+  private readonly managedRequests = new Map<string, ManagedRequest>()
+  private managedRequestId = 0
   private codexHome: string | undefined
+  private configuredPath: string | undefined
   private openQueue: Promise<unknown> = Promise.resolve()
   private replacingChild = false
   private shuttingDown = false
+  private mcpReload: Promise<Record<string, never>> | null = null
+  private experimentalSuggestions = false
+  private readonly ephemeralThreads = new Set<string>()
+  private readonly suggestions = new CodexPromptSuggestions(
+    (params, signal) => this.requestManaged('thread/sample', params, 12_000, signal),
+    (message) => this.emit(message),
+  )
 
-  constructor(hub: AgentHostHub, version: string = VERSION) {
-    super(hub, version, 'codex app-server', 'codex')
+  get hasPendingTurns(): boolean {
+    return this.startingTurns.size > 0 || this.acknowledgedTurns.size > 0
+  }
+
+  get promptSuggestionsAvailable(): boolean {
+    if (!this.experimentalSuggestions || !this.initDone) return false
+    const userAgent = asRecord(this.initializeResult)?.userAgent
+    const version = typeof userAgent === 'string' ? /\b(\d+)\.(\d+)\.\d+/.exec(userAgent) : null
+    return !!version && (Number(version[1]) > 0 || Number(version[2]) >= 172)
+  }
+
+  constructor(hub: AgentHostHub, version: string = VERSION, options: { stateDir?: string } = {}) {
+    super(hub, version, 'codex app-server', 'codex', options.stateDir)
   }
 
   protected openAgent(options: AgentOpenOptions): Promise<AgentRuntimeOpen> {
     const open = this.openQueue.then(async () => {
+      if (this.shuttingDown) throw new Error('Agent 已退出')
       const directory = parseAgentConfigDir(options.codexHome, 'CODEX_HOME')
+      const executable = typeof options.codexPath === 'string' ? options.codexPath.trim() || undefined : undefined
+      if (options.requireSameConfiguration && this.child &&
+        (this.codexHome !== directory || this.configuredPath !== executable)) {
+        throw new AgentHostError('config_dir_busy', 'Codex 当前进程使用了不同的定时任务配置')
+      }
       if (this.initCounter > 0 && this.codexHome !== directory) {
         if (this.child) {
-          if (this.activeTurns > 0 || this.startingTurns.size > 0 || this.acknowledgedTurns.size > 0) {
+          if (this.activeTurns > 0 || this.hasPendingTurns) {
             throw new AgentHostError('config_dir_busy', 'Codex 正在运行，请在当前轮次结束后再切换配置目录')
           }
           await this.replaceChild(this.child)
@@ -398,7 +146,10 @@ export class CodexHost extends JsonRpcAgentHost {
         this.clearReplay()
       }
       if (this.shuttingDown) throw new Error('server 正在退出')
-      if (!this.child) this.start(options.codexPath, directory)
+      if (!this.child) {
+        this.start(options.codexPath, directory, options.codexPromptSuggestions === true)
+        this.configuredPath = executable
+      }
       const init = this.init
       if (!init) throw new Error('codex 初始化状态异常')
       try {
@@ -419,10 +170,69 @@ export class CodexHost extends JsonRpcAgentHost {
     return { running: false }
   }
 
+  listInstalledPlugins(configuredHome: unknown): Promise<CodexPluginInventory> {
+    const directory = parseAgentConfigDir(configuredHome, 'CODEX_HOME')
+    if (this.initDone && this.codexHome !== directory) {
+      throw new AgentHostError('config_dir_busy', 'Codex 当前使用其他配置目录，请打开目标配置的对话后刷新')
+    }
+    return this.requestManaged('plugin/installed', {}).then(projectCodexPluginInventory)
+  }
+
+  readAuthStatus(executable: string | undefined, directory: string | undefined): Promise<AgentAuthStatus> | undefined {
+    if (!this.initDone || this.configuredPath !== executable || this.codexHome !== directory) return undefined
+    return this.requestManaged('account/read', { refreshToken: false }, 3_000).then((raw) => {
+      const result = asRecord(raw)
+      const account = asRecord(result?.account)
+      if (account?.type === 'chatgpt') return 'loggedIn'
+      if (account?.type === 'apiKey') return 'apiKey'
+      if (account) return 'configured'
+      if (result?.account === null && result.requiresOpenaiAuth === true) return 'required'
+      if (result?.account === null && result.requiresOpenaiAuth === false) return 'notRequired'
+      return 'unknown'
+    })
+  }
+
+  /** 内部请求只使用已有握手的进程。 */
+  requestManaged(method: ManagedMethod, params?: Record<string, unknown>, timeoutMs = MANAGED_REQUEST_TIMEOUT_MS, signal?: AbortSignal): Promise<unknown> {
+    const stdin = this.child?.stdin
+    if (!this.initDone || this.replacingChild || this.shuttingDown || !stdin?.writable || stdin.destroyed) {
+      return Promise.reject(new AgentHostError('agent_unavailable', 'Codex 尚未运行'))
+    }
+    if (signal?.aborted) return Promise.reject(signal.reason)
+    const id = `qn-management-${++this.managedRequestId}`
+    return new Promise((resolve, reject) => {
+      const abandon = (error: unknown) => {
+        if (!this.managedRequests.delete(id)) return
+        clearTimeout(timer)
+        signal?.removeEventListener('abort', onAbort)
+        reject(error)
+        if (method === 'thread/sample') {
+          void this.requestManaged('thread/sample/cancel', { requestId: id }, 3_000).catch(() => {})
+        }
+      }
+      const onAbort = () => abandon(signal?.reason)
+      const timer = setTimeout(() => abandon(new AgentHostError('timeout', '等待 Codex 响应超时，请刷新后重试')), timeoutMs).unref()
+      this.managedRequests.set(id, {
+        timer,
+        resolve: (result) => {
+          signal?.removeEventListener('abort', onAbort)
+          resolve(method === 'thread/turns/list' && typeof params?.threadId === 'string'
+            ? this.decorateHistory(result, params.threadId) : result)
+        },
+        reject: (error) => {
+          signal?.removeEventListener('abort', onAbort)
+          reject(error)
+        },
+      })
+      signal?.addEventListener('abort', onAbort, { once: true })
+      this.sendToAgent({ id, method, ...(params === undefined ? {} : { params }) })
+    })
+  }
+
   protected sendToAgent(msg: Record<string, unknown>): void {
     const stdin = this.child?.stdin
     if (!stdin || stdin.destroyed || !stdin.writable) {
-      this.hub.log('codex stdin 不可写，消息已丢弃')
+      this.hub.log('codex stdin 不可写，消息已丢弃') // i18n-ignore: 仅进日志
       return
     }
     try {
@@ -431,11 +241,25 @@ export class CodexHost extends JsonRpcAgentHost {
       const line = JSON.stringify(outgoing)
       if (typeof line === 'string') stdin.write(`${line}\n`)
     } catch {
-      this.hub.log('序列化发往 codex 的消息失败')
+      this.hub.log('序列化发往 codex 的消息失败') // i18n-ignore: 仅进日志
     }
   }
 
   protected detachAgent(_clientId: number): void {}
+
+  reloadMcp(configuredHome: unknown): Promise<Record<string, never>> {
+    const directory = parseAgentConfigDir(configuredHome, 'CODEX_HOME')
+    if (this.initDone && this.codexHome !== directory) {
+      throw new AgentHostError('config_dir_busy', 'Codex 当前使用其他配置目录，请重新打开对话')
+    }
+    if (this.activeTurns > 0 || this.hasPendingTurns) {
+      throw new AgentHostError('agent_busy', '请在进行中的 Codex 轮次结束后重新加载 MCP 配置')
+    }
+    // 官方方法作用于整个进程。多个客户端同时确认时，共用当前请求。
+    this.mcpReload ??= this.requestManaged('config/mcpServer/reload')
+      .then(() => ({})).finally(() => { this.mcpReload = null })
+    return this.mcpReload
+  }
 
   protected closeAgent(): void {
     this.shuttingDown = true
@@ -458,6 +282,16 @@ export class CodexHost extends JsonRpcAgentHost {
     }
   }
 
+  protected override async stopAgentForRestart(): Promise<void> {
+    this.shuttingDown = true
+    const child = this.child
+    if (!child?.pid) return
+    await forceAgentProcess(child, (onExit) => {
+      child.once('exit', onExit)
+      return () => child.removeListener('exit', onExit)
+    }, 'Codex 尚未退出，请稍后重试')
+  }
+
   private async replaceChild(child: ChildProcess): Promise<void> {
     this.replacingChild = true
     try {
@@ -478,7 +312,11 @@ export class CodexHost extends JsonRpcAgentHost {
     }
   }
 
-  private start(codexPath: unknown, directory: string | undefined): void {
+  protected override decorateHistory(result: unknown, threadId?: string): unknown {
+    return this.suggestions.history(result, threadId)
+  }
+
+  private start(codexPath: unknown, directory: string | undefined, experimentalSuggestions: boolean): void {
     const spec = resolveCodexCommand(codexPath)
     const child = spawn(spec.command, spec.args, {
       stdio: ['pipe', 'pipe', 'pipe'],
@@ -488,10 +326,10 @@ export class CodexHost extends JsonRpcAgentHost {
       env: agentConfigEnv(process.env, 'CODEX_HOME', directory),
     })
     this.child = child
+    this.experimentalSuggestions = experimentalSuggestions
     this.codexHome = directory
     this.stdoutRemainder = ''
     this.skippingStdoutLine = false
-    this.stderrRemainder = ''
     this.initializeResult = null
 
     const initId = `qn-init-${++this.initCounter}`
@@ -501,13 +339,15 @@ export class CodexHost extends JsonRpcAgentHost {
     child.stdout?.setEncoding('utf8').on('data', (chunk: string) => {
       if (this.child === child) this.onStdout(chunk)
     })
-    child.stderr?.on('data', (chunk: unknown) => {
-      if (this.child === child) this.onStderr(toText(chunk))
+    // Agent 的 stderr 可能包含环境变量或原始请求。持续排空管道，只记一次固定摘要。
+    child.stderr?.once('data', () => {
+      if (this.child === child) this.hub.log('codex app-server 有诊断输出') // i18n-ignore: 仅进日志
     })
-    child.stdin?.on('error', () => this.hub.log('codex stdin 写入失败'))
+    child.stderr?.resume()
+    child.stdin?.on('error', () => this.hub.log('codex stdin 写入失败')) // i18n-ignore: 仅进日志
     child.on('error', (err: Error) => {
       if (this.child !== child) return
-      this.hub.log(`codex 启动失败: ${redact(err.message)}`)
+      this.hub.log(`codex 启动失败: ${redact(err.message)}`) // i18n-ignore: 仅进日志
       this.finishChild(null, null, err.message)
     })
     child.on('exit', (code: number | null, signal: NodeJS.Signals | null) => {
@@ -518,7 +358,10 @@ export class CodexHost extends JsonRpcAgentHost {
     this.sendToAgent({
       id: initId,
       method: 'initialize',
-      params: { clientInfo: { name: 'qingcode-next', version: this.version } },
+      params: {
+        clientInfo: { name: 'qingcode-next', title: 'QingCode Next', version: this.version },
+        ...(experimentalSuggestions ? { capabilities: { experimentalApi: true } } : {}),
+      },
     })
   }
 
@@ -531,12 +374,12 @@ export class CodexHost extends JsonRpcAgentHost {
         // 历史回包可接近协议帧上限，必须按整行计数，且跳过超长行的后续片段。
         if (this.stdoutRemainder.length + end - start > MAX_FRAME_BYTES) {
           const head = this.stdoutRemainder.slice(0, 128) + chunk.slice(start, Math.min(end, start + 128))
-          const responseId = /^\s*\{\s*"id"\s*:\s*"(qn-c\d+)"\s*,\s*"(?:result|error)"\s*:/.exec(head)?.[1]
+          const responseId = /^\s*\{\s*"id"\s*:\s*"(qn-(?:c|management-)\d+)"\s*,\s*"(?:result|error)"\s*:/.exec(head)?.[1]
           this.stdoutRemainder = ''
           this.skippingStdoutLine = true
           // app-server 的响应把 id 放在内容之前，超限时仍可结束这条请求。
           if (responseId) this.handleCodexMessage({ id: responseId, error: OVERSIZE_RESPONSE })
-          else this.hub.log('codex stdout 单行过长，已丢弃')
+          else this.hub.log('codex stdout 单行过长，已丢弃') // i18n-ignore: 仅进日志
         } else {
           this.stdoutRemainder += chunk.slice(start, end)
         }
@@ -550,37 +393,22 @@ export class CodexHost extends JsonRpcAgentHost {
     }
   }
 
-  private onStderr(chunk: string): void {
-    this.stderrRemainder += chunk
-    if (this.stderrRemainder.length > MAX_STDERR_CHARS) {
-      this.hub.log(`codex stderr: ${redact(this.stderrRemainder)}`)
-      this.stderrRemainder = ''
-      return
-    }
-    let index: number
-    while ((index = this.stderrRemainder.indexOf('\n')) >= 0) {
-      const line = this.stderrRemainder.slice(0, index).trim()
-      this.stderrRemainder = this.stderrRemainder.slice(index + 1)
-      if (line) this.hub.log(`codex stderr: ${redact(line)}`)
-    }
-  }
-
   private consumeLine(line: string): void {
     let parsed: unknown
     try {
       parsed = JSON.parse(line)
     } catch {
-      this.hub.log('codex stdout 出现非 JSON 行')
+      this.hub.log('codex stdout 出现非 JSON 行') // i18n-ignore: 仅进日志
       return
     }
     if (!isRecord(parsed)) {
-      this.hub.log('codex stdout 出现非对象消息')
+      this.hub.log('codex stdout 出现非对象消息') // i18n-ignore: 仅进日志
       return
     }
     // 回放还会附加帧类型和序号，须在入缓冲前为这些字段留出空间。
     if (line.length > MAX_REPLAY_EVENT_BYTES / 3
         && classifyJsonRpc(parsed) !== 'response' && Buffer.byteLength(JSON.stringify(parsed)) > MAX_REPLAY_EVENT_BYTES) {
-      this.hub.log('codex stdout 事件超过传输大小上限')
+      this.hub.log('codex stdout 事件超过传输大小上限') // i18n-ignore: 仅进日志
       return
     }
     this.handleCodexMessage(parsed)
@@ -603,21 +431,49 @@ export class CodexHost extends JsonRpcAgentHost {
       return
     }
     if (typeof msg.id === 'string' && ('result' in msg || 'error' in msg)) {
+      if (msg.id.startsWith('qn-management-')) {
+        const pending = this.managedRequests.get(msg.id)
+        if (pending) {
+          this.managedRequests.delete(msg.id)
+          clearTimeout(pending.timer)
+          if (msg.error !== undefined) {
+            // 部分版本反序列化未知方法时返回 Invalid Request，而不是 Method Not Found。
+            const missing = isRecord(msg.error) && (msg.error.code === -32601 || (
+              msg.error.code === -32600 && typeof msg.error.message === 'string' &&
+              /^Invalid request: unknown variant\b/.test(msg.error.message)
+            ))
+            const oversized = isRecord(msg.error) && msg.error.code === OVERSIZE_RESPONSE.code && msg.error.data === OVERSIZE_RESPONSE.data
+            pending.reject(missing ? new AgentHostError('agent_method_unsupported', '当前 Codex 版本不支持此操作')
+              : oversized ? new AgentHostError('agent_response_too_large', OVERSIZE_RESPONSE.message)
+              : new AgentHostError('agent_rpc_failed', 'Codex 未能完成操作，请刷新后重试'))
+          } else {
+            pending.resolve(msg.result)
+          }
+        }
+        return
+      }
       const pending = this.startingTurns.get(msg.id)
       if (pending) {
         this.startingTurns.delete(msg.id)
         const turn = isRecord(msg.result) && isRecord(msg.result.turn) ? msg.result.turn : null
         // RPC 响应可能先于 turn/started 通知抵达，配置目录切换也要保护这段间隔。
         if (turn?.status === 'inProgress' && typeof turn.id === 'string' && !pending.completed.has(turn.id)) {
-          this.acknowledgedTurns.add(turn.id)
+          this.acknowledgedTurns.set(turn.id, pending.threadId)
+        }
+        if (pending.suggestion && typeof pending.threadId === 'string') {
+          this.suggestions.acknowledge(pending.threadId, pending.suggestion, turn)
         }
       }
       if (this.loadingThreads.delete(msg.id)) this.readThreadAccess(msg.result)
     }
-    if (msg.method === 'turn/completed' && isRecord(msg.params) && isRecord(msg.params.turn)) {
+    if ((msg.method === 'turn/started' || msg.method === 'turn/completed') &&
+      isRecord(msg.params) && isRecord(msg.params.turn)) {
       const id = msg.params.turn.id
       const threadId = msg.params.threadId
-      if (typeof id === 'string') {
+      if (typeof id === 'string' && msg.method === 'turn/started') {
+        this.acknowledgedTurns.set(id, threadId)
+        if (typeof threadId === 'string') this.suggestions.started(threadId, id)
+      } else if (typeof id === 'string') {
         this.acknowledgedTurns.delete(id)
         for (const pending of this.startingTurns.values()) {
           if (pending.threadId === threadId) pending.completed.add(id)
@@ -625,21 +481,59 @@ export class CodexHost extends JsonRpcAgentHost {
       }
     }
     this.emit(msg)
+    const params = asRecord(msg.params)
+    const threadId = params?.threadId
+    if (msg.method === 'thread/started') {
+      this.trackEphemeralThread(params?.thread)
+    } else if (typeof threadId === 'string') {
+      if (msg.method === 'turn/completed') {
+        const turn = asRecord(params?.turn)
+        if (typeof turn?.id === 'string') this.suggestions.completed(threadId, turn.id, turn.status)
+      } else if (msg.method === 'thread/closed' || msg.method === 'thread/deleted' ||
+        msg.method === 'thread/reverted' || msg.method === 'thread/archived') {
+        this.suggestions.invalidate(threadId)
+        if (msg.method === 'thread/closed' || msg.method === 'thread/deleted') this.ephemeralThreads.delete(threadId)
+      }
+    }
   }
 
   private prepareRequest(msg: Record<string, unknown>): Record<string, unknown> | null {
+    if (msg.method === 'config/mcpServer/reload' &&
+      (typeof msg.id !== 'string' || !this.managedRequests.has(msg.id))) {
+      // 重载会影响当前进程内的全部对话，统一走带管理权限与轮次检查的 daemon 方法。
+      if (typeof msg.id === 'string') {
+        this.emit({ id: msg.id, error: { code: -32000, message: '请在 MCP 服务状态面板中重新加载配置', data: 'forbidden' } })
+      }
+      return null
+    }
     if (typeof msg.id !== 'string') return msg
+    if ((msg.method === 'thread/sample' || msg.method === 'thread/sample/cancel') && !this.managedRequests.has(msg.id)) {
+      this.emit({ id: msg.id, error: { code: -32601, message: 'Method not found' } })
+      return null
+    }
     if (msg.method === 'thread/start' || msg.method === 'thread/resume' || msg.method === 'thread/fork') {
       this.loadingThreads.add(msg.id)
     }
-    if (msg.method !== 'turn/start' || !isRecord(msg.params)) return msg
-    const { qingcodeAccessOverride, ...params } = msg.params
+    if (msg.method !== 'turn/start' || !isRecord(msg.params)) {
+      if ((msg.method === 'thread/revert' || msg.method === 'thread/compact/start' || msg.method === 'review/start') &&
+        isRecord(msg.params) && typeof msg.params.threadId === 'string') this.suggestions.invalidate(msg.params.threadId)
+      return msg
+    }
+    const { qingcodeAccessOverride, qingcodeScheduledContinuation, ...params } = msg.params
     const threadId = params.threadId
     if (typeof threadId === 'string') {
       const baseline = this.threadAccess.get(threadId)
-      if (qingcodeAccessOverride === true) {
+      if (qingcodeScheduledContinuation === true && (
+        [...this.startingTurns.values()].some((pending) => pending.threadId === threadId) ||
+        [...this.acknowledgedTurns.values()].includes(threadId)
+      )) {
+        // Codex 会把 turn/start 追加到活动轮次并忽略权限覆盖，定时续用必须等待下一次触发。
+        this.emit({ id: msg.id, error: { code: SCHEDULE_THREAD_BUSY, message: SCHEDULE_THREAD_BUSY_MESSAGE } })
+        return null
+      }
+      if (qingcodeAccessOverride === true || qingcodeScheduledContinuation === true) {
         if (!baseline) {
-          this.emit({ id: msg.id, error: { code: -32602, message: '无法确认会话默认权限，请重新打开会话后重试' } })
+          this.emit({ id: msg.id, error: { code: -32602, message: '无法确认对话默认权限，请重新打开对话后重试' } })
           return null
         }
         this.managedAccess.add(threadId)
@@ -647,22 +541,45 @@ export class CodexHost extends JsonRpcAgentHost {
         // app-server 将每轮覆盖项沿用到后续轮次，普通发送需要恢复会话原有权限。
         params.approvalPolicy ??= baseline.approvalPolicy
         params.sandboxPolicy ??= baseline.sandboxPolicy
+        // 「替我批准」会切换审批审查方，也需随基线一起恢复。
+        if (baseline.approvalsReviewer) params.approvalsReviewer ??= baseline.approvalsReviewer
       }
     }
-    this.startingTurns.set(msg.id, { threadId, completed: new Set() })
+    const suggestion = typeof threadId === 'string' ? this.suggestions.begin(threadId,
+      this.promptSuggestionsAvailable && !this.ephemeralThreads.has(threadId) &&
+      typeof params.clientUserMessageId === 'string' && params.clientUserMessageId.length > 0,
+    ) : undefined
+    this.startingTurns.set(msg.id, { threadId, completed: new Set(), suggestion })
     return { ...msg, params }
   }
 
   private readThreadAccess(result: unknown): void {
-    if (!isRecord(result) || !isRecord(result.thread) || !isRecord(result.sandbox)) return
+    if (!isRecord(result) || !isRecord(result.thread)) return
+    this.trackEphemeralThread(result.thread)
+    if (!isRecord(result.sandbox)) return
     const id = result.thread.id
-    const { approvalPolicy, sandbox } = result
+    const { approvalPolicy, approvalsReviewer, sandbox } = result
     if (typeof id !== 'string' || this.managedAccess.has(id)) return
     if (typeof approvalPolicy !== 'string' && !isRecord(approvalPolicy)) return
-    this.threadAccess.set(id, { approvalPolicy, sandboxPolicy: sandbox })
+    this.threadAccess.set(id, {
+      approvalPolicy,
+      sandboxPolicy: sandbox,
+      ...(typeof approvalsReviewer === 'string' ? { approvalsReviewer } : {}),
+    })
+  }
+
+  private trackEphemeralThread(thread: unknown): void {
+    if (isRecord(thread) && typeof thread.id === 'string' && thread.ephemeral === true) this.ephemeralThreads.add(thread.id)
   }
 
   private clearRequestState(): void {
+    for (const pending of this.managedRequests.values()) {
+      clearTimeout(pending.timer)
+      pending.reject(new AgentHostError('agent_unavailable', 'Codex 已退出，请重新打开后重试'))
+    }
+    this.managedRequests.clear()
+    this.suggestions.clear()
+    this.ephemeralThreads.clear()
     this.loadingThreads.clear()
     this.startingTurns.clear()
     this.acknowledgedTurns.clear()
@@ -697,14 +614,6 @@ export function describeCodexExit(code: number | null, errorMessage: string | nu
   return code === null ? 'codex app-server 已退出' : `codex app-server 已退出（退出码 ${String(code)}）`
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function toText(chunk: unknown): string {
-  return Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk)
-}
-
 function makeDeferred(id: string, timeoutMs: number): InitDeferred {
   let resolve!: () => void
   let reject!: (err: Error) => void
@@ -727,11 +636,6 @@ function makeDeferred(id: string, timeoutMs: number): InitDeferred {
       reject(err)
     },
   }
-}
-
-function deriveAgentVersion(initialize: unknown): string | undefined {
-  if (!isRecord(initialize) || typeof initialize.userAgent !== 'string') return undefined
-  return initialize.userAgent.match(/\d+\.\d+\.\d+/)?.[0]
 }
 
 /**
@@ -805,26 +709,49 @@ export function resolveCodexCommand(
     return { command: parsed[0], args: parsed.slice(1) as string[], shell: false }
   }
 
+  return resolveCodexCliCommand(['app-server'], codexPath, env, exists)
+}
+
+export function resolveCodexCliCommand(
+  args: string[],
+  codexPath?: unknown,
+  env: CodexResolveEnv = defaultCodexResolveEnv(),
+  exists: (file: string) => boolean = isExecutable,
+): CodexCommand {
   const explicit = typeof codexPath === 'string' && codexPath.trim() ? codexPath.trim() : undefined
   for (const candidate of codexCandidates(explicit, env)) {
     if (!exists(candidate)) continue
     try {
-      return wrapCommand(candidate, ['app-server'], env)
+      return wrapCommand(candidate, args, env)
     } catch {
       // 路径含 cmd 不允许的字符时跳过，尝试下一个候选。
     }
   }
   // 找不到实体文件时交给 spawn 走 PATH（Windows 的 codex.cmd 也由 libuv 兜底）。
-  return wrapCommand(explicit ?? 'codex', ['app-server'], env)
+  return wrapCommand(explicit ?? 'codex', args, env)
 }
 
 function isExecutable(file: string): boolean {
   try {
     fs.accessSync(file, fs.constants.X_OK)
-    return true
+    return fs.statSync(file).isFile()
   } catch {
     return false
   }
+}
+
+/** 可用性探测只检查目标机文件，沿用启动时的路径与 Windows 脚本规则。 */
+export function isCodexAvailable(codexPath: unknown, env: CodexResolveEnv = defaultCodexResolveEnv()): boolean {
+  const explicit = typeof codexPath === 'string' ? codexPath.trim() || undefined : undefined
+  const win = env.platform === 'win32'
+  const pathApi = win ? path.win32 : path.posix
+  const candidates = codexCandidates(explicit, env)
+  if (explicit && !/[\\/]/.test(explicit)) {
+    const names = win && !pathApi.extname(explicit) ? [`${explicit}.exe`, `${explicit}.cmd`, `${explicit}.bat`] : [explicit]
+    candidates.push(...env.pathValue.split(env.delimiter).filter(Boolean).flatMap((dir) =>
+      names.map((name) => pathApi.join(dir, name))))
+  }
+  return candidates.some((file) => isExecutable(file) && (!win || !/\.(cmd|bat)$/i.test(file) || !CMD_UNSAFE.test(file)))
 }
 
 /**

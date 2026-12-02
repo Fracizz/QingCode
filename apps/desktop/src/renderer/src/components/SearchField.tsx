@@ -1,5 +1,6 @@
 import type { ComponentPropsWithRef, ReactNode } from 'react'
 import { Search, X } from 'lucide-react'
+import { t } from '@qn/codex-client'
 import { cn } from '../lib/cn'
 
 export function SearchField({
@@ -29,7 +30,7 @@ export function SearchField({
         aria-label={label}
         className={cn(
           'min-w-0 flex-1 placeholder:text-qn-dim',
-          boxed ? 'qn-input pl-8' : 'bg-transparent text-ui text-qn-text outline-none',
+          boxed ? 'qn-input pl-8' : 'bg-transparent text-ui text-qn-text',
           onClear && 'pr-8',
           inputClassName,
         )}
@@ -38,8 +39,8 @@ export function SearchField({
       {onClear && (
         <button
           type="button"
-          aria-label="清空搜索"
-          className="absolute right-1.5 inline-flex size-6 items-center justify-center rounded-md text-qn-muted hover:bg-qn-hover hover:text-qn-text focus-visible:outline-1 focus-visible:outline-current"
+          aria-label={t('清空搜索')}
+          className="absolute right-1.5 inline-flex size-6 items-center justify-center rounded-md text-qn-muted hover:bg-qn-hover hover:text-qn-text focus-visible:outline-1 focus-visible:outline-qn-outline-hover"
           onClick={onClear}
         >
           <X size={14} aria-hidden="true" />

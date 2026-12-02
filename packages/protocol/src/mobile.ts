@@ -1,0 +1,79 @@
+import type { ServerMethod, ServerParams } from './messages'
+
+const targetStates = ['idle', 'connecting', 'deploying', 'ready', 'error'] as const
+export type TargetState = typeof targetStates[number]
+export type TargetStateEvent = { id: string; state: TargetState; detail?: string; serverUpToDate?: boolean }
+export type TargetListState = { id: string; connectionState?: TargetState; serverUpToDate?: boolean }
+
+export function isTargetState(value: unknown): value is TargetState {
+  return targetStates.some((state) => state === value)
+}
+
+export function mergeTargetListStates(
+  current: Record<string, TargetStateEvent>,
+  beforeRequest: Record<string, TargetStateEvent>,
+  targets: readonly TargetListState[],
+): Record<string, TargetStateEvent> {
+  const updates: Array<[string, TargetStateEvent]> = []
+  for (const { id, connectionState, serverUpToDate } of targets) {
+    // 列表读取期间实时事件可能已经更新了状态，优先使用实时事件。
+    const previous = current[id]
+    if (!connectionState || previous !== beforeRequest[id]) continue
+    if (previous?.state === connectionState && previous.serverUpToDate === serverUpToDate) continue
+    const detail = previous?.state === connectionState ? previous.detail : undefined
+    updates.push([id, { id, state: connectionState,
+      ...(detail !== undefined ? { detail } : {}),
+      ...(serverUpToDate !== undefined ? { serverUpToDate } : {}),
+    }])
+  }
+  return updates.length ? { ...current, ...Object.fromEntries(updates) } : current
+}
+
+export const MOBILE_TERMINAL_METHODS = [
+  'mobile.term.list', 'mobile.term.open', 'mobile.term.attach', 'mobile.term.detach',
+  'mobile.term.write', 'mobile.term.resize', 'mobile.term.close',
+] as const
+
+export const MOBILE_FILE_METHODS = ['mobile.files.list', 'mobile.files.search', 'mobile.files.searchCancel', 'mobile.files.read'] as const
+
+// 对话控制可能已在目标机生效，回包跟随原 HTTP 请求，避免事件流重连丢失结果。
+const agentHttpReplyMethods = new Set([
+  'thread/start', 'thread/compact/start', 'turn/start', 'turn/steer', 'turn/interrupt', 'qingcode/backgroundTasks/stop',
+])
+
+export const usesMobileAgentHttpReply = (method: string): boolean => agentHttpReplyMethods.has(method)
+
+/** 手机网关公开的入口，项目文件和终端在网关内核对归属后再调用服务端。 */
+export const MOBILE_RPC_METHODS = [
+  'targets.list', 'target.connect', 'target.disconnect', 'projects.list', 'projects.save',
+  'usageReports.list',
+  'server.req', 'codex.send', 'mobile.turn.start', 'mobile.agents', 'mobile.agentAuth', 'mobile.history.open',
+  'mobile.queue.put', 'mobile.queue.take', 'mobile.queue.ack', 'mobile.image.preview', ...MOBILE_FILE_METHODS, ...MOBILE_TERMINAL_METHODS,
+] as const
+
+/** 手机 server.req 白名单。fs.read 是兼容入口，由网关转成受限的项目预览。 */
+export const MOBILE_SERVER_METHODS = [
+  'ping', 'fs.home', 'fs.list', 'codex.open', 'codex.attach', 'codex.status', 'agent.authStatus',
+  'thread.unread.list', 'thread.unread.set', 'thread.attention.list', 'fs.read',
+] as const satisfies readonly ServerMethod[]
+
+export type MobileFileMethod = typeof MOBILE_FILE_METHODS[number]
+export type MobileTerminalMethod = typeof MOBILE_TERMINAL_METHODS[number]
+export type MobileRpcMethod = typeof MOBILE_RPC_METHODS[number]
+export type MobileServerMethod = typeof MOBILE_SERVER_METHODS[number]
+export type MobileServerCall<M extends MobileServerMethod = MobileServerMethod> = {
+  [K in M]: { method: K } & (ServerParams<K> extends void
+    ? { params?: Record<string, never> }
+    : { params: ServerParams<K> })
+}[M]
+export type MobileServerRequest = { targetId: string } & MobileServerCall
+
+const rpcMethods: ReadonlySet<string> = new Set(MOBILE_RPC_METHODS)
+const serverMethods: ReadonlySet<string> = new Set(MOBILE_SERVER_METHODS)
+const fileMethods: ReadonlySet<string> = new Set(MOBILE_FILE_METHODS)
+const terminalMethods: ReadonlySet<string> = new Set(MOBILE_TERMINAL_METHODS)
+
+export const isMobileRpcMethod = (value: string): value is MobileRpcMethod => rpcMethods.has(value)
+export const isMobileServerMethod = (value: string): value is MobileServerMethod => serverMethods.has(value)
+export const isMobileFileMethod = (value: string): value is MobileFileMethod => fileMethods.has(value)
+export const isMobileTerminalMethod = (value: string): value is MobileTerminalMethod => terminalMethods.has(value)

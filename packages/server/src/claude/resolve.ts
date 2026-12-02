@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { AgentHostError } from '../codexHost'
+import { AgentHostError } from '../agentHost'
 
 export interface ClaudeExecutable {
   path: string
@@ -76,6 +76,11 @@ export function claudeCandidates(
       result.push(candidate)
     }
   }
+  // npm 全局安装只生成 claude.cmd，SDK 不接受，补上包内原生 exe（设置页一键安装即此形态）。
+  if (win && env.appData) {
+    const npmExe = p.join(env.appData, 'npm', 'node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe')
+    if (!seen.has(npmExe.toLowerCase())) result.push(npmExe)
+  }
   return result
 }
 
@@ -112,6 +117,6 @@ export function resolveClaudeExecutable(
   }
   throw new AgentHostError(
     'agent_unavailable',
-    `未找到 claude${explicit ? ` (${explicit})` : ''}；请在目标机安装并登录 Claude Code，或用 claudePath 指定可执行文件`,
+    `未找到 claude${explicit ? ` (${explicit})` : ''}；请在目标机安装官方 Claude CLI，或用 claudePath 指定可执行文件`,
   )
 }

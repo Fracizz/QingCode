@@ -1,9 +1,13 @@
 import { useMemo, useState } from 'react'
 import { Binary, Download, ExternalLink } from 'lucide-react'
+import { t } from '@qn/codex-client'
+import type { FileDownloadProgress } from '../../../../shared/backendApi'
+import { ZoomableImage } from '../../components/ZoomableImage'
+import { formatBytes } from '../../lib/attachments'
 import { cn } from '../../lib/cn'
 import { basename, imageDataUrl } from './fileLinks'
 
-type DownloadAction = (openAfterDownload: boolean) => Promise<void>
+type DownloadAction = (openAfterDownload: boolean, onProgress: (progress: FileDownloadProgress) => void) => Promise<void>
 
 export function ImageView({
   content,
@@ -17,27 +21,15 @@ export function ImageView({
   onDownload?: DownloadAction
 }) {
   const src = useMemo(() => imageDataUrl(content, path), [content, path])
-  const [originalSize, setOriginalSize] = useState(false)
   if (!src) return <BinaryNotice path={path} className={className} onDownload={onDownload} />
   return (
-    <div className={cn('qn-scroll flex min-h-0 flex-1 overflow-auto bg-qn-code p-4', className)}>
-      <button
-        type="button"
-        className={cn('m-auto flex shrink-0 items-center justify-center', originalSize ? 'cursor-zoom-out' : 'h-full w-full cursor-zoom-in')}
-        aria-label={originalSize ? '适应窗口' : '查看原始尺寸'}
-        title={originalSize ? '适应窗口' : '查看原始尺寸'}
-        aria-pressed={originalSize}
-        onClick={() => setOriginalSize((value) => !value)}
-      >
-        <img src={src} alt={basename(path)} className={originalSize ? 'max-w-none' : 'max-h-full max-w-full object-contain'} />
-      </button>
-    </div>
+    <ZoomableImage src={src} alt={basename(path)} allowOriginalSize className={cn('bg-qn-code', className)} />
   )
 }
 
 export function BinaryNotice({
   path,
-  message = '这是二进制文件，无法按文本显示',
+  message = t('这是二进制文件，无法按文本显示'),
   className,
   onDownload,
 }: {
@@ -47,11 +39,13 @@ export function BinaryNotice({
   onDownload?: DownloadAction
 }) {
   const [downloading, setDownloading] = useState(false)
+  const [progress, setProgress] = useState<FileDownloadProgress | null>(null)
   const download = async (openAfterDownload: boolean) => {
     if (!onDownload) return
     setDownloading(true)
+    setProgress(null)
     try {
-      await onDownload(openAfterDownload)
+      await onDownload(openAfterDownload, setProgress)
     } finally {
       setDownloading(false)
     }
@@ -67,16 +61,22 @@ export function BinaryNotice({
           <button type="button" className="qn-button-subtle inline-flex items-center gap-1.5"
             disabled={downloading} onClick={() => void download(false)}>
             <Download size={14} aria-hidden />
-            下载
+            {t('下载')}
           </button>
           <button type="button" className="qn-button-subtle inline-flex items-center gap-1.5"
             disabled={downloading} onClick={() => void download(true)}>
             <ExternalLink size={14} aria-hidden />
-            下载并打开
+            {t('下载并打开')}
           </button>
         </div>
       )}
-      {downloading && <div role="status" className="text-ui-sm text-qn-muted">正在下载…</div>}
+      {downloading && <div role="status" className="text-ui-sm text-qn-muted tabular-nums">
+        {progress && progress.total > 0 ? t('正在下载 · {percent}%（{written} / {total}）', {
+          percent: Math.floor(progress.written / progress.total * 100),
+          written: formatBytes(progress.written),
+          total: formatBytes(progress.total),
+        }) : t('正在下载…')}
+      </div>}
     </div>
   )
 }

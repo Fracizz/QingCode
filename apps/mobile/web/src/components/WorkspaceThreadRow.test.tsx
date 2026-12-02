@@ -3,14 +3,70 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { useApp } from '../store'
+import type { Connection } from '../types'
 import { ARCHIVE_ACTION_WIDTH } from '../threadSwipe'
-import type { WorkspaceThread } from '../workspace'
+import { threadPreferenceKey, useWorkspace, type WorkspaceThread } from '../workspace'
 import { WorkspaceThreadRow } from './WorkspaceHome'
+
+it('按标题和摘要各自的宽度隐藏被截断的重复摘要，调整宽度后恢复', async () => {
+  const shared = '[image.png] 主题适配 评估方案'
+  const thread: WorkspaceThread = {
+    id: 'thread', title: `${shared}设计细节和验收`, preview: `${shared} 红框部分没对齐`, cwd: '/project', updatedAt: 0,
+    targetId: 'local', projectId: 'project', agent: 'codex',
+  }
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const widthOf = (text: string) => [...text].length * 10
+  let titleWidth = widthOf(shared + '…')
+  let previewWidth = widthOf(thread.preview)
+  let resize: () => void = () => {}
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(update: () => void) { resize = update }
+    observe() {}
+    disconnect() {}
+  })
+  const clientWidth = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (this: Element) {
+    return this.classList.contains('qn-thread-preview') ? previewWidth : titleWidth
+  })
+  const scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
+    return widthOf(this.textContent ?? '')
+  })
+  const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => ({
+    font: '', measureText: (text: string) => ({ width: widthOf(text) }),
+  }) as CanvasRenderingContext2D)
+
+  try {
+    const onOpen = vi.fn()
+    await act(() => root.render(<WorkspaceThreadRow thread={thread} onOpen={onOpen} />))
+    const preview = host.querySelector('.qn-thread-preview')!
+    expect(preview.getAttribute('aria-hidden')).toBe('true')
+
+    titleWidth = widthOf(shared + '设…')
+    await act(() => resize())
+    expect(preview.getAttribute('aria-hidden')).toBeNull()
+
+    // 预览里的空格后面的字也必须能显示，只露出空格时仍是重复的。
+    previewWidth = widthOf(shared + ' …')
+    await act(() => resize())
+    expect(preview.getAttribute('aria-hidden')).toBe('true')
+
+    await act(() => root.render(<WorkspaceThreadRow thread={{ ...thread, preview: '独立的首条消息' }} onOpen={onOpen} />))
+    expect(preview.getAttribute('aria-hidden')).toBeNull()
+    expect(preview.textContent).toBe('独立的首条消息')
+  } finally {
+    await act(() => root.unmount())
+    context.mockRestore()
+    scrollWidth.mockRestore()
+    clientWidth.mockRestore()
+    vi.unstubAllGlobals()
+  }
+})
 
 it('左滑后第一次轻点归档立即提交，滚动和补发的 click 不会重复提交', async () => {
   const app = useApp.getState()
   const thread: WorkspaceThread = {
-    id: 'thread', title: '历史会话', preview: '', cwd: '/project', updatedAt: 0,
+    id: 'thread', title: '历史对话', preview: '', cwd: '/project', updatedAt: 0,
     targetId: 'local', projectId: 'project', agent: 'codex',
   }
   let finishArchive!: () => void
@@ -33,7 +89,7 @@ it('左滑后第一次轻点归档立即提交，滚动和补发的 click 不会
   try {
     await act(() => root.render(<WorkspaceThreadRow thread={thread} onOpen={onOpen} />))
     const [row, archive] = host.querySelectorAll('button')
-    if (!row || !archive) throw new Error('缺少会话或归档按钮')
+    if (!row || !archive) throw new Error('缺少对话或归档按钮')
     Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => archive })
 
     await act(() => {
@@ -79,6 +135,44 @@ it('左滑后第一次轻点归档立即提交，滚动和补发的 click 不会
     if (hitTest) Object.defineProperty(document, 'elementFromPoint', hitTest)
     else Reflect.deleteProperty(document, 'elementFromPoint')
     useApp.setState({ activeId: app.activeId, archiveConversation: app.archiveConversation })
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each([
+  { agent: 'codex', source: 'list' },
+  { agent: 'claude', source: 'preference' },
+  { agent: 'pi', source: 'preference' },
+] as const)('分支对话在时间旁显示分支标记（$agent，来源 $source）', async ({ agent, source }) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const thread: WorkspaceThread = {
+    id: 'branch', title: '原对话 (2)', preview: '', cwd: '/project', updatedAt: 0,
+    targetId: 'local', projectId: 'project', agent,
+  }
+  const previous = { app: useApp.getState().activeId, connections: useApp.getState().connections, preferences: useWorkspace.getState().preferences }
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const marker = () => host.querySelector('[aria-label="聊天分支"].lucide-git-branch')
+
+  try {
+    await act(() => root.render(<WorkspaceThreadRow thread={thread} onOpen={() => {}} />))
+    expect(marker()).toBeNull()
+    if (source === 'list') {
+      await act(() => root.render(<WorkspaceThreadRow thread={{ ...thread, forkedFrom: 'source' }} onOpen={() => {}} />))
+    } else {
+      await act(() => {
+        // 偏好只对证书指纹一致的电脑生效。
+        useApp.setState({ activeId: 'desktop', connections: [{ id: 'desktop', fp: 'fp' } as Connection] })
+        useWorkspace.setState({ preferences: { desktop: {
+          fp: 'fp', projectOrders: {}, threads: { [threadPreferenceKey('local', agent, 'branch')]: { forked: true } },
+        } } })
+      })
+    }
+    expect(marker()).toBeTruthy()
+  } finally {
+    await act(() => root.unmount())
+    useApp.setState({ activeId: previous.app, connections: previous.connections })
+    useWorkspace.setState({ preferences: previous.preferences })
     vi.unstubAllGlobals()
   }
 })

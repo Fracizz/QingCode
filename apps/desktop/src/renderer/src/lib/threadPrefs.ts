@@ -7,8 +7,11 @@ import { threadKey } from './threads'
  * - pinned：置顶，值为置顶时间，越晚置顶越靠前
  * - unread：手动标记为未读，打开会话即清除
  * - names：agent 不支持 thread/name/set 时（如 Claude）的本地重命名
- * - hidden：agent 不支持 thread/archive 时的本地归档
+ * - hidden：只在本机的归档（旧版 Claude/pi，或目标机找不到历史的 Codex 对话）；加载列表时补写到目标机后清除
  * - restoredAt：恢复后重新计算自动归档的等待时间
+ * - revisionTurns：修订分支中开始新对话的轮次 ID
+ * - orderByProject：按项目记录拖动后的顺序
+ * - forkedFrom：本机创建的分支对应的来源会话 ID；Claude、pi 的列表不带分支来源，靠它在侧栏标记分支
  * 键统一用 threadKey(agent, id)，并按目标隔离，避免不同主机的同 id 会话互相影响。
  */
 export type ThreadPrefs = {
@@ -17,9 +20,12 @@ export type ThreadPrefs = {
   names: Record<string, string>
   hidden: Record<string, true>
   restoredAt: Record<string, number>
+  revisionTurns: Record<string, string>
+  orderByProject?: Record<string, string[]>
+  forkedFrom?: Record<string, string>
 }
 
-export const emptyThreadPrefs = (): ThreadPrefs => ({ pinned: {}, unread: {}, names: {}, hidden: {}, restoredAt: {} })
+export const emptyThreadPrefs = (): ThreadPrefs => ({ pinned: {}, unread: {}, names: {}, hidden: {}, restoredAt: {}, revisionTurns: {} })
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -36,6 +42,7 @@ function pick<T>(value: unknown, accept: (entry: unknown) => entry is T): Record
 const isNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
 const isTrue = (value: unknown): value is true => value === true
 const isName = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0
+const isOrder = (value: unknown): value is string[] => Array.isArray(value) && value.length > 0 && value.every(isName)
 
 export function parseThreadPrefs(raw: string | null): Record<string, ThreadPrefs> {
   if (!raw) return {}
@@ -49,19 +56,24 @@ export function parseThreadPrefs(raw: string | null): Record<string, ThreadPrefs
   const result: Record<string, ThreadPrefs> = {}
   for (const [targetId, value] of Object.entries(data)) {
     if (!isRecord(value)) continue
+    const orderByProject = pick(value.orderByProject, isOrder)
+    const forkedFrom = pick(value.forkedFrom, isName)
     result[targetId] = {
       pinned: pick(value.pinned, isNumber),
       unread: pick(value.unread, isTrue),
       names: pick(value.names, isName),
       hidden: pick(value.hidden, isTrue),
       restoredAt: pick(value.restoredAt, isNumber),
+      revisionTurns: pick(value.revisionTurns, isName),
+      ...(Object.keys(orderByProject).length ? { orderByProject } : {}),
+      ...(Object.keys(forkedFrom).length ? { forkedFrom } : {}),
     }
   }
   return result
 }
 
-/** 应用本地偏好：过滤本地归档、套用本地名称，置顶的排在最前（按置顶时间倒序），其余保持原顺序。 */
-export function applyThreadPrefs(threads: readonly ThreadSummary[], prefs: ThreadPrefs | undefined): ThreadSummary[] {
+/** 应用本地名称、归档和置顶偏好，按项目排序时在置顶和普通分组内应用手动顺序。 */
+export function applyThreadPrefs(threads: readonly ThreadSummary[], prefs: ThreadPrefs | undefined, projectId?: string): ThreadSummary[] {
   if (!prefs) return [...threads]
   const visible = threads
     .filter((thread) => !prefs.hidden[threadKey(thread.agent, thread.id)])
@@ -76,13 +88,21 @@ export function applyThreadPrefs(threads: readonly ThreadSummary[], prefs: Threa
         (prefs.pinned[threadKey(b.agent, b.id)] ?? 0) - (prefs.pinned[threadKey(a.agent, a.id)] ?? 0),
     )
   const rest = visible.filter((thread) => prefs.pinned[threadKey(thread.agent, thread.id)] === undefined)
+  const saved = projectId ? prefs.orderByProject?.[projectId] : undefined
+  if (saved?.length) {
+    const ranks = new Map(saved.map((key, index) => [key, index]))
+    // 新对话沿用列表给出的顺序，放在已手动排序的对话之前。
+    const rank = (thread: ThreadSummary) => ranks.get(threadKey(thread.agent, thread.id)) ?? -1
+    const compare = (a: ThreadSummary, b: ThreadSummary) => rank(a) - rank(b)
+    pinned.sort(compare)
+    rest.sort(compare)
+  }
   return [...pinned, ...rest]
 }
 
 export function archivedThreadSummaries(threads: readonly ThreadSummary[], prefs: ThreadPrefs | undefined): ThreadSummary[] {
   return threads.flatMap((thread) => {
     const key = threadKey(thread.agent, thread.id)
-    if (thread.agent !== 'codex' && !prefs?.hidden[key]) return []
     const name = prefs?.names[key]
     return [name ? { ...thread, title: name } : thread]
   })

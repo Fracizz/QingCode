@@ -1,16 +1,17 @@
-import { isActiveThread, sessionStatus, sessionStatusLabels, type SessionStatus, type ThreadView } from '@qn/codex-client'
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ComponentProps, type ReactNode } from 'react'
+import { AGENT_CAPABILITIES, agentResumeCommand, attentionStatus, t, isActiveThread, threadDisplayStatus, sessionStatusLabels, type SessionStatus } from '@qn/codex-client'
+import { memo, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ComponentProps, type ReactNode } from 'react'
 import { ContextMenu } from 'radix-ui'
 import {
   Archive,
-  Check,
   ChevronRight,
   CircleAlert,
+  CircleCheck,
   CirclePause,
   Copy,
   Eye,
   EyeOff,
   GitBranch,
+  GripVertical,
   MessageSquare,
   Pencil,
   Pin,
@@ -18,35 +19,38 @@ import {
   ShieldAlert,
   Trash2,
 } from 'lucide-react'
-import { agentLabel, DEFAULT_AGENT } from '../../lib/agents'
+import { agentLabel, sessionKey } from '../../lib/agents'
 import { copyText } from '../../lib/clipboard'
 import { cn } from '../../lib/cn'
 import { formatTime, threadKey, threadPreviewText, type ThreadSummary } from '../../lib/threads'
 import { formatRelative } from '../../lib/time'
 import { useCodex } from '../../store/codex'
 import { useThreadPrefs } from '../../store/threadPrefs'
+import { useAttention } from '../../store/threadAttention'
+import { markThreadUnread } from '../../store/unreadSync'
 import { AgentIcon } from '../AgentIcon'
 import { LoadingIcon } from '../LoadingIcon'
+import type { SidebarSortProps } from './useSidebarSort'
 import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator, floatSurface, menuItemClass, MenuItemContent, Tip } from '../primitives'
-import { StatusDot } from '../StatusDot'
 import { IconButton, Modal } from '../ui'
 
-type ThreadRowStatus = SessionStatus | 'opening'
+type ThreadRowStatus = Exclude<SessionStatus, 'idle' | 'completed'> | 'opening'
 
 const statusIcons: Record<ThreadRowStatus, ReactNode> = {
-  idle: <StatusDot className="size-2 bg-qn-muted/60" />,
   running: <LoadingIcon />,
-  pending: <ShieldAlert size={13} className="text-amber-300" aria-hidden />,
-  input: <MessageSquare size={13} className="text-amber-300" aria-hidden />,
-  // 绿勾只提示「有新结果未查看」（unread）；已查看过的完成会话回到空闲样式，勾消失。
-  completed: <StatusDot className="size-2 bg-qn-muted/60" />,
+  pending: <ShieldAlert size={13} className="text-qn-warn" aria-hidden />,
+  input: <MessageSquare size={13} className="text-qn-warn" aria-hidden />,
   failed: <CircleAlert size={13} className="text-qn-danger" aria-hidden />,
   interrupted: <CirclePause size={13} className="text-qn-muted" aria-hidden />,
-  unread: <Check size={14} strokeWidth={2.5} className="text-emerald-400" aria-hidden />,
+  // 与失败、中断同用圆形图标，侧栏状态更统一。
+  unread: <CircleCheck size={13} className="text-qn-ok" aria-hidden />,
   opening: <LoadingIcon />,
 }
 
-function ThreadStatusIcon({ status, label }: { status: ThreadRowStatus; label: string }) {
+function ThreadStatusIcon({ status, label }: { status: ThreadRowStatus | 'idle'; label: string }) {
+  // 空闲时保留图标位置，让会话标题与项目名对齐。
+  if (status === 'idle') return <span className="size-(--qn-tree-icon-size) shrink-0" aria-hidden />
+
   return (
     <Tip label={label}>
       <span
@@ -60,22 +64,82 @@ function ThreadStatusIcon({ status, label }: { status: ThreadRowStatus; label: s
   )
 }
 
-function ThreadPreview({ thread, statusLabel }: { thread: ThreadSummary; statusLabel: string }) {
+// 所有会话行共用一个每分钟触发的时钟，避免每行各开一个定时器。
+let minuteNow = Date.now()
+const minuteListeners = new Set<() => void>()
+let minuteTimer: ReturnType<typeof setInterval> | null = null
+function subscribeMinute(listener: () => void): () => void {
+  minuteListeners.add(listener)
+  if (!minuteTimer) {
+    minuteNow = Date.now()
+    minuteTimer = setInterval(() => {
+      minuteNow = Date.now()
+      for (const notify of minuteListeners) notify()
+    }, 60_000)
+  }
+  return () => {
+    minuteListeners.delete(listener)
+    if (!minuteListeners.size && minuteTimer) {
+      clearInterval(minuteTimer)
+      minuteTimer = null
+    }
+  }
+}
+function useMinuteNow(): number {
+  return useSyncExternalStore(subscribeMinute, () => minuteNow)
+}
+
+function ThreadPreview({ thread, status, statusLabel, sortable }: {
+  thread: ThreadSummary
+  status: ThreadRowStatus | 'idle'
+  statusLabel: string
+  sortable: boolean
+}) {
   const preview = threadPreviewText(thread)
+  const { createdAt, updatedAt } = thread
+  const hasTime = Boolean(createdAt) || updatedAt > 0
 
   return (
-    <>
-      <span className="line-clamp-6 text-[length:var(--qn-session-font-size)] leading-[1.5] font-medium wrap-anywhere">{thread.title}</span>
-      {preview && (
-        <span className="mt-1 line-clamp-4 wrap-anywhere whitespace-pre-line text-qn-muted">{preview}</span>
-      )}
-      <span className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-qn-border pt-2 text-qn-muted">
-        <span>{agentLabel(thread.agent)}</span>
-        <span aria-hidden="true">·</span>
-        <span>{statusLabel}</span>
-        {thread.updatedAt > 0 && <span className="ml-auto">更新于 {formatTime(thread.updatedAt)}</span>}
+    <span className="grid gap-2.5">
+      <span className="grid gap-1.5">
+        <span className="line-clamp-3 font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-font-size)] leading-snug font-semibold wrap-anywhere">{thread.title}</span>
+        <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-ui-xs text-qn-muted">
+          <AgentIcon agent={thread.agent} label className="pointer-events-none" />
+          <span className="inline-flex items-center gap-1.5 rounded-md bg-qn-hover px-1.5 py-0.5">
+            {status !== 'idle' && statusIcons[status]}
+            {statusLabel}
+          </span>
+        </span>
       </span>
-    </>
+      {preview && (
+        <span className="line-clamp-4 font-(family-name:--qn-session-font-family) leading-relaxed wrap-anywhere whitespace-pre-line text-qn-muted">{preview}</span>
+      )}
+      {(hasTime || sortable) && (
+        <span className="grid gap-2.5 border-t border-qn-border pt-2.5 text-ui-xs leading-snug text-qn-muted">
+          {hasTime && (
+            <span className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1 tabular-nums">
+              {createdAt ? <>
+                <span>{t('创建时间')}</span>
+                <span className="text-right text-qn-text">{formatTime(createdAt, true)}</span>
+              </> : null}
+              {updatedAt > 0 && <>
+                <span>{t('更新时间')}</span>
+                <span className="text-right text-qn-text">{formatTime(updatedAt, true)}</span>
+              </>}
+            </span>
+          )}
+          {sortable && (
+            <span className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+              <span className="inline-flex items-center gap-1.5"><GripVertical size={12} aria-hidden />{t('拖动排序')}</span>
+              <span className="flex gap-1">
+                <kbd className="rounded bg-qn-hover px-1.5 py-0.5 font-sans">Alt+↑</kbd>
+                <kbd className="rounded bg-qn-hover px-1.5 py-0.5 font-sans">Alt+↓</kbd>
+              </span>
+            </span>
+          )}
+        </span>
+      )}
+    </span>
   )
 }
 
@@ -95,21 +159,36 @@ function onMenuKeyDown(event: ReactKeyboardEvent<HTMLDivElement>): void {
   item.click()
 }
 
-/** 侧栏会话行：点击打开；悬停显示置顶/归档；右键菜单提供重命名、置顶、未读、分支、复制、归档、删除。 */
-export function ThreadRow({
+/**
+ * 侧栏会话行：点击打开；悬停显示置顶/归档；右键菜单提供重命名、置顶、未读、分支、复制、归档、删除。
+ * memo + 只订阅派生出的状态字符串：流式增量只改条目文本，状态不变时行不重渲染。
+ */
+/** 新会话还在创建（等 Agent 启动和 thread/start）时的占位行：样式同当前会话，不可操作。 */
+export function PendingThreadRow({ title }: { title: string }) {
+  return (
+    <div
+      role="status"
+      aria-busy="true"
+      className="flex min-h-8 w-full cursor-default items-center gap-(--qn-tree-row-inset) rounded-lg bg-qn-nav-selected pl-(--qn-tree-row-inset) pr-2 font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-font-size)] leading-tight text-qn-text"
+    >
+      <ThreadStatusIcon status="opening" label={t('正在创建对话')} />
+      <span className="min-w-0 flex-1 truncate py-px">{title}</span>
+    </div>
+  )
+}
+
+export const ThreadRow = memo(function ThreadRow({
   thread,
   targetId,
-  now,
   current,
-  view,
   onActivate,
+  sortProps,
 }: {
   thread: ThreadSummary
   targetId: string
-  now: number
   current: boolean
-  view?: ThreadView
   onActivate: () => void
+  sortProps?: SidebarSortProps
 }) {
   const openThread = useCodex((s) => s.openThread)
   const opening = useCodex(({ openingThread }) => openingThread?.targetId === targetId
@@ -121,21 +200,27 @@ export function ThreadRow({
   const key = threadKey(thread.agent, thread.id)
   const prefs = useThreadPrefs((s) => s.byTarget[targetId])
   const setPinned = useThreadPrefs((s) => s.setPinned)
-  const setUnread = useThreadPrefs((s) => s.setUnread)
-  const setLocalName = useThreadPrefs((s) => s.setLocalName)
   const forget = useThreadPrefs((s) => s.forget)
 
+  const now = useMinuteNow()
   const pinned = prefs?.pinned[key] !== undefined
+  const forked = Boolean(thread.forkedFrom || prefs?.forkedFrom?.[key])
   const unread = prefs?.unread[key] === true && !current
-  const status = sessionStatus(view, thread.activity, unread)
-  const statusLabel = opening ? '正在打开会话' : sessionStatusLabels[status]
+  // 会话行只显示状态，正文增量无需重绘这一行。
+  const attention = useAttention((snapshot) => snapshot[targetId]?.find(({ agent, threadId }) => agent === thread.agent && threadId === thread.id))
+  const activity = attentionStatus(attention, useCodex((s) => threadDisplayStatus(
+    s.sessions[sessionKey(targetId, thread.agent)]?.state.threads, thread.id, thread.activity, unread,
+  )))
+  // 查看结果后，侧栏用空闲状态表示会话正在等待下一条消息。
+  const status = activity === 'completed' ? 'idle' : activity
+  const statusLabel = opening ? t('正在打开对话') : sessionStatusLabels[status]
   const running = isActiveThread(status)
-  const showActions = status !== 'pending' && status !== 'input'
-  // Claude 侧没有会话管理 RPC：重命名/归档退化为本机记录，分支与永久删除不可用。
-  const native = thread.agent === 'codex'
+  const awaitingResponse = status === 'pending' || status === 'input'
+  const capabilities = AGENT_CAPABILITIES[thread.agent]
 
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(thread.title)
+  const [confirmArchive, setConfirmArchive] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -161,27 +246,26 @@ export function ThreadRow({
     setEditing(false)
     const name = draft.trim()
     if (!name || name === thread.title) return
-    if (native) {
-      if (await renameThread(thread.id, thread.agent, name)) setLocalName(targetId, key, null)
-    } else {
-      setLocalName(targetId, key, name)
-    }
+    await renameThread(thread.id, thread.agent, name)
   }
 
-  const archive = async (): Promise<void> => {
-    await archiveThread(thread.id, thread.agent)
+  const archive = (): void => {
+    if (running) {
+      setConfirmArchive(true)
+      return
+    }
+    void archiveThread(thread.id, thread.agent, { targetId, allowRunning: false })
   }
 
   const remove = async (): Promise<void> => {
     setDeleting(true)
-    const ok = await deleteThread(thread.id, thread.agent)
+    const ok = await deleteThread(thread.id, thread.agent, { targetId, allowRunning: true })
     setDeleting(false)
     setConfirmDelete(false)
     if (ok) forget(targetId, key)
   }
 
-  const resumeCommand =
-    thread.agent === DEFAULT_AGENT ? `codex resume ${thread.id}` : `claude --resume ${thread.id}`
+  const resumeCommand = agentResumeCommand(thread.agent, thread.id)
 
   if (editing) {
     return (
@@ -189,8 +273,8 @@ export function ThreadRow({
         <input
           ref={inputRef}
           value={draft}
-          aria-label="会话名称"
-          className="qn-input min-h-7 min-w-0 flex-1 px-1.5 py-0 text-[length:var(--qn-session-font-size)] leading-tight"
+          aria-label={t('对话名称')}
+          className="qn-input min-h-7 min-w-0 flex-1 px-1.5 py-0 font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-font-size)] leading-tight"
           onChange={(event) => setDraft(event.target.value)}
           onBlur={() => void commitRename()}
           onKeyDown={(event) => {
@@ -207,142 +291,183 @@ export function ThreadRow({
       <ContextMenu.Root>
         <ContextMenu.Trigger asChild>
           <div
-            className={`group relative flex min-h-8 w-full cursor-default items-center gap-(--qn-tree-row-inset) rounded-lg pl-(--qn-tree-row-inset) text-[length:var(--qn-session-font-size)] leading-tight data-[state=open]:bg-qn-hover ${
-              current ? 'bg-qn-active text-qn-text' : 'text-qn-text/80 hover:bg-qn-hover hover:text-qn-text'
-            }`}
+            className={cn('group/thread-row flex min-h-8 w-full cursor-default items-center gap-(--qn-tree-row-inset) rounded-lg pl-(--qn-tree-row-inset) pr-2 font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-font-size)] leading-tight data-[state=open]:bg-qn-hover',
+              current ? 'bg-qn-nav-selected text-qn-text' : 'text-qn-text/80 hover:bg-qn-hover hover:text-qn-text',
+              sortProps && 'select-none')}
+            onPointerDown={sortProps?.onPointerDown}
+            onClickCapture={sortProps?.onClickCapture}
             onClick={(event) => {
               if (event.currentTarget.contains(event.target as Node)) open()
             }}
           >
             <ThreadStatusIcon status={opening ? 'opening' : status} label={statusLabel} />
+            {/* 预览覆盖行尾时鼠标会离开这一行，卡片打开期间保留行尾布局，避免标题锚点来回移动。 */}
             <Tip
-              label={<ThreadPreview thread={thread} statusLabel={statusLabel} />}
+              label={<ThreadPreview thread={thread} status={opening ? 'opening' : status} statusLabel={statusLabel} sortable={Boolean(sortProps)} />}
               side="right"
               align="start"
-              className="w-80 max-w-[calc(100vw-16px)] rounded-xl px-3 py-2.5"
+              className="w-80 max-w-[calc(100vw-16px)] rounded-xl px-3.5 py-3"
             >
               <button
                 type="button"
                 aria-busy={opening}
                 aria-current={current ? 'true' : undefined}
-                className={cn(
-                  'flex min-w-0 flex-1 cursor-default items-center gap-2 self-stretch rounded-lg py-px pr-2 text-left outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-qn-accent',
-                  showActions && (running ? 'group-hover:pr-9' : 'group-hover:pr-15'),
-                )}
+                aria-keyshortcuts={sortProps ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
+                className="flex min-w-0 flex-1 items-center gap-2 self-stretch rounded-lg py-px text-left outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-qn-outline-hover"
                 onKeyDown={(event) => {
                   if (event.key === 'F2') beginRename()
+                  else sortProps?.onKeyDown?.(event)
                 }}
               >
                 <span className={cn('min-w-0 flex-1 truncate', unread && 'text-qn-text')}>{thread.title}</span>
-                {pinned && <Pin size={11} className="shrink-0 text-qn-dim" aria-label="已置顶" />}
-                {thread.agent !== DEFAULT_AGENT && <AgentIcon agent={thread.agent} size={12} className="pointer-events-none" />}
-                {showActions && (
-                  <span className="shrink-0 text-[length:var(--qn-session-detail-font-size)] text-qn-muted group-hover:hidden" aria-hidden="true">
-                    {formatRelative(thread.updatedAt, now)}
+                {pinned && <Pin size={11} className="shrink-0 text-qn-dim" aria-label={t('已置顶')} />}
+                {sortProps && (
+                  <span className="hidden shrink-0 text-qn-muted group-hover/thread-row:block group-has-focus-visible/thread-row:block group-has-[>button[data-state$=-open]]/thread-row:block">
+                    <GripVertical size={14} aria-hidden />
                   </span>
                 )}
               </button>
             </Tip>
-            {showActions && (
-              <span className="absolute inset-y-0 right-1 hidden items-center group-hover:flex" onClick={(e) => e.stopPropagation()}>
-                <IconButton
-                  label={pinned ? '取消置顶' : '置顶'}
-                  className="h-6 w-6"
-                  onClick={() => setPinned(targetId, key, !pinned)}
-                >
-                  {pinned ? <PinOff size={13} /> : <Pin size={13} />}
-                </IconButton>
-                {!running && (
-                  <IconButton label="归档" className="h-6 w-6" onClick={() => void archive()}>
-                    <Archive size={13} />
-                  </IconButton>
-                )}
+            <span data-sort-actions className="hidden shrink-0 items-center gap-0.5 group-hover/thread-row:flex group-has-focus-visible/thread-row:flex group-has-[>button[data-state$=-open]]/thread-row:flex" onClick={(e) => e.stopPropagation()}>
+              <IconButton
+                label={pinned ? t('取消置顶') : t('置顶')}
+                className="h-6 w-6"
+                onClick={() => setPinned(targetId, key, !pinned)}
+              >
+                {pinned ? <PinOff size={13} /> : <Pin size={13} />}
+              </IconButton>
+              <IconButton label={t('归档')} size="sm" className="hover:bg-qn-archive-active hover:text-qn-archive-text" onClick={archive}>
+                <Archive size={13} />
+              </IconButton>
+            </span>
+            {/* 悬停时让位给置顶/归档按钮。 */}
+            {thread.updatedAt > 0 && (
+              <span
+                className="shrink-0 text-[length:calc(var(--qn-session-font-size)_-_1px)] text-qn-muted group-hover/thread-row:hidden group-has-focus-visible/thread-row:hidden group-has-[>button[data-state$=-open]]/thread-row:hidden"
+                aria-hidden="true"
+              >
+                {formatRelative(thread.updatedAt, now)}
               </span>
             )}
+            {forked && (
+              <Tip label={t('聊天分支')}>
+                <span className="flex shrink-0 text-qn-muted" role="img" aria-label={t('聊天分支')}>
+                  <GitBranch size={12} aria-hidden />
+                </span>
+              </Tip>
+            )}
+            <AgentIcon agent={thread.agent} size={12} />
           </div>
         </ContextMenu.Trigger>
         <ContextMenuContent className="min-w-52" onKeyDown={onMenuKeyDown}>
           <ShortcutItem icon={<Pencil size={14} />} hint="R" onSelect={beginRename}>
-            重命名
+            {t('重命名')}
           </ShortcutItem>
           <ShortcutItem
             icon={pinned ? <PinOff size={14} /> : <Pin size={14} />}
             hint="P"
             onSelect={() => setPinned(targetId, key, !pinned)}
           >
-            {pinned ? '取消置顶' : '置顶'}
+            {pinned ? t('取消置顶') : t('置顶')}
           </ShortcutItem>
           <ShortcutItem
             icon={unread ? <Eye size={14} /> : <EyeOff size={14} />}
             hint="U"
             disabled={current}
-            onSelect={() => setUnread(targetId, key, !unread)}
+            onSelect={() => markThreadUnread(targetId, thread.agent, thread.id, !unread)}
           >
-            {unread ? '标记为已读' : '标记为未读'}
+            {unread ? t('标记为已读') : t('标记为未读')}
           </ShortcutItem>
           <ContextMenuSeparator />
           <ShortcutItem
             icon={<GitBranch size={14} />}
             hint="X"
-            disabled={!native || running}
+            disabled={!capabilities.fork}
             onSelect={() => {
               onActivate()
               void forkThread(thread.id, thread.agent)
             }}
           >
-            {native ? '创建聊天分支' : '创建聊天分支（Claude 暂不支持）'}
+            {t('创建聊天分支')}
           </ShortcutItem>
           <ContextMenu.Sub>
             <ContextMenu.SubTrigger className={cn(menuItemClass, 'text-qn-text')}>
-              <MenuItemContent icon={<Copy size={14} />}>复制</MenuItemContent>
+              <MenuItemContent icon={<Copy size={14} />}>{t('复制')}</MenuItemContent>
               <ChevronRight size={14} className="shrink-0 text-qn-dim" />
             </ContextMenu.SubTrigger>
             <ContextMenu.Portal>
               <ContextMenu.SubContent sideOffset={6} className={cn(floatSurface, 'min-w-44 p-1')}>
                 <ShortcutItem icon={<Copy size={14} />} onSelect={() => void copyText(thread.title)}>
-                  复制标题
+                  {t('复制标题')}
                 </ShortcutItem>
                 <ShortcutItem icon={<Copy size={14} />} onSelect={() => void copyText(thread.id)}>
-                  复制会话 ID
+                  {t('复制对话 ID')}
                 </ShortcutItem>
+                {thread.agent === 'codex' && (
+                  <ShortcutItem icon={<Copy size={14} />} disabled={!thread.storagePath} onSelect={() => void copyText(thread.storagePath ?? '')}>
+                    {t('复制对话存储路径')}
+                  </ShortcutItem>
+                )}
                 <ShortcutItem icon={<Copy size={14} />} disabled={!thread.cwd} onSelect={() => void copyText(thread.cwd)}>
-                  复制工作目录
+                  {t('复制工作目录')}
                 </ShortcutItem>
                 <ShortcutItem icon={<Copy size={14} />} onSelect={() => void copyText(resumeCommand)}>
-                  复制恢复命令
+                  {t('复制 CLI 续聊命令')}
                 </ShortcutItem>
               </ContextMenu.SubContent>
             </ContextMenu.Portal>
           </ContextMenu.Sub>
           <ContextMenuSeparator />
-          <ShortcutItem icon={<Archive size={14} />} hint="A" disabled={running} onSelect={() => void archive()}>
-            归档
+          <ShortcutItem icon={<Archive size={14} />} hint="A" className="qn-archive-menu-item" onSelect={archive}>
+            {t('归档')}
           </ShortcutItem>
           <ShortcutItem
             icon={<Trash2 size={14} />}
             danger
-            disabled={!native || running}
+            disabled={!capabilities.delete || deleting}
             onSelect={() => setConfirmDelete(true)}
           >
-            永久删除
+            {t('永久删除')}
           </ShortcutItem>
         </ContextMenuContent>
       </ContextMenu.Root>
 
+      {confirmArchive && (
+        <Modal title={t('归档对话')} onClose={() => setConfirmArchive(false)} width="max-w-md"
+          footer={(
+            <div className="flex justify-end gap-2">
+              <button type="button" className="qn-button-subtle" onClick={() => setConfirmArchive(false)}>{t('取消')}</button>
+              <button type="button" className="qn-button qn-archive-action" onClick={() => {
+                setConfirmArchive(false)
+                void archiveThread(thread.id, thread.agent, { targetId, allowRunning: true })
+              }}>{t('归档')}</button>
+            </div>
+          )}>
+          <p className="text-qn-muted">
+            {thread.agent === 'codex'
+              ? t('归档会结束 Codex 正在执行的工作。对话可在已归档对话中恢复。')
+              : awaitingResponse
+                ? t('归档后，{agent} 仍会等待你的回应。可从已归档对话中恢复后处理。', { agent: agentLabel(thread.agent) })
+                : t('归档后，{agent} 会继续执行当前工作。对话可在已归档对话中恢复。', { agent: agentLabel(thread.agent) })}
+          </p>
+        </Modal>
+      )}
+
       {confirmDelete && (
         <Modal
-          title="永久删除会话？"
-          description={`「${thread.title}」及其全部记录将从 Codex 中删除，无法恢复。`}
-          onClose={() => setConfirmDelete(false)}
+          title={t('永久删除对话？')}
+          description={t('「{title}」及其全部记录将从 {agent} 中删除，无法恢复。', { title: thread.title, agent: agentLabel(thread.agent) })}
+          onClose={() => { if (!deleting) setConfirmDelete(false) }}
           width="max-w-md"
           footer={
             <div className="flex justify-end gap-2">
               <button
                 type="button"
                 className="qn-button-subtle"
+                disabled={deleting}
                 onClick={() => setConfirmDelete(false)}
               >
-                取消
+                {t('取消')}
               </button>
               <button
                 type="button"
@@ -350,14 +475,16 @@ export function ThreadRow({
                 className="qn-button bg-qn-danger hover:bg-qn-danger"
                 onClick={() => void remove()}
               >
-                {deleting ? '删除中…' : '永久删除'}
+                {deleting ? t('删除中…') : t('永久删除')}
               </button>
             </div>
           }
         >
-          <p className="text-qn-muted">如只是不想在列表里看到它，可以改用「归档」。</p>
+          <p className="text-qn-muted">{running
+            ? t('永久删除会结束当前工作。如需保留对话记录，可以改用「归档」。')
+            : t('如只是不想在列表里看到它，可以改用「归档」。')}</p>
         </Modal>
       )}
     </>
   )
-}
+})

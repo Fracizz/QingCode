@@ -1,25 +1,21 @@
-import type { IncomingMessage, ServerResponse } from 'node:http'
-import { createServer, type Server as HttpsServer } from 'node:https'
-import { isGlobalAccessMode, resolveAccessMode, turnAccessOverride, type GlobalAccessMode } from '@qn/codex-client'
-import { isJsonRpcRequest } from '@qn/protocol'
-import { redactToken } from '../remoteCommands'
-import { RouterError, toWireError, type CodexReplyRoute } from '../router'
-import { openMobileHistory } from './history'
-import { mobileProjectFiles } from './projectAccess'
+import { createServer as createHttpServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { createServer as createHttpsServer } from 'node:https'
+import { normalizeMobileWebOrigin } from '../../shared/mobileWeb'
 import type { MobileCertificate } from './cert'
+import { MobileWebDownloads, WEB_DOWNLOAD_TICKET_PATH } from './gatewayDownload'
+import { EVENT_HEARTBEAT_MS, MobileEventStreams } from './gatewayEvents'
+import { clientIp, HttpGatewayError, MAX_REQUEST_BYTES, readJsonBody, sendError, sendJson } from './gatewayHttp'
+import { MobileGatewayListener } from './gatewayListener'
+import { isRecord, mobileEventFromRouter, parseBearerToken } from './gatewayPolicy'
+import { MobileWebPush } from './gatewayPush'
+import { MobileRpc, type RouterGateway } from './gatewayRpc'
+import { readWebCookie, serveMobileWeb, webCookie, webHostMatches } from './gatewayWeb'
+import { formatAddress, normalizeFingerprint } from './link'
 import type { DeviceStore, MobileDevice, PairFailureState } from './pairing'
-import { constantTimeEqual, isPairLocked, normalizePairFailure, recordPairFailure } from './pairing'
-import { MOBILE_TERMINAL_METHODS, MobileTerminals } from './terminals'
+import { constantTimeEqual, normalizePairFailure, PAIR_FAILURE_WINDOW_MS, PAIR_LOCK_MS, recordPairFailure } from './pairing'
+import { MobileTerminals } from './terminals'
 
-export const MAX_REQUEST_BYTES = 1024 * 1024
-export const EVENT_HEARTBEAT_MS = 20_000
-
-export type GatewayEvent = { name: string; payload?: unknown }
-
-export type RouterGateway = {
-  invoke(method: string, params: unknown, route?: CodexReplyRoute): Promise<unknown>
-  onEmit(listener: (name: string, payload: unknown) => void): () => void
-}
+export type { RouterGateway } from './gatewayRpc'
 
 export type MobileGatewayOptions = {
   router: RouterGateway
@@ -32,326 +28,52 @@ export type MobileGatewayOptions = {
   heartbeatMs?: number
   bindHost?: string
   maxBodyBytes?: number
-}
-
-type JsonRecord = Record<string, unknown>
-type EventClient = {
-  deviceId: string
-  ip: string
-  res: ServerResponse
-  timer: ReturnType<typeof setInterval> | null
-  closed: boolean
-  pending: boolean
-  replyLifetime: AbortController
-}
-
-const isRecord = (value: unknown): value is JsonRecord =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
-
-const hasOwn = (value: object, key: string): boolean =>
-  Object.prototype.hasOwnProperty.call(value, key)
-
-const RPC_METHODS = new Set([
-  'targets.list',
-  'target.connect',
-  'target.disconnect',
-  'projects.list',
-  'projects.save',
-  'server.req',
-  'codex.send',
-  'mobile.turn.start',
-  // 网关自有方法，不转发给同名 backend 方法。
-  'mobile.agents',
-  'mobile.history.open',
-  'mobile.files.list',
-  'mobile.files.search',
-  'mobile.files.read',
-  ...MOBILE_TERMINAL_METHODS,
-])
-
-const SERVER_REQ_METHODS = new Set([
-  'ping',
-  'fs.home',
-  'fs.list',
-  'codex.open',
-  'codex.attach',
-  'codex.status',
-  // 手机端只读查看文件与差异；fs.write / fs.delete / git.stage / git.commit / run.* 等写方法一律不放行。
-  'fs.read',
-  'git.status',
-  'git.diff',
-])
-
-const FORWARDED_EVENTS = new Set(['target.state', 'codex.recv', 'server.evt', 'settings.access'])
-
-class HttpGatewayError extends Error {
-  constructor(
-    readonly status: number,
-    readonly code: string,
-    message: string
-  ) {
-    super(message)
-    this.name = 'HttpGatewayError'
-  }
-}
-
-export type RpcWhitelistResult =
-  | { ok: true }
-  | { ok: false; code: 'invalid_params' | 'forbidden'; message: string }
-
-/** 白名单收紧在网关层，避免手机借 server.req 调用任意 backend 方法。 */
-export function checkRpcWhitelist(method: unknown, params: unknown): RpcWhitelistResult {
-  if (typeof method !== 'string' || method === '') {
-    return { ok: false, code: 'invalid_params', message: '缺少 RPC 方法名' }
-  }
-  if (!RPC_METHODS.has(method)) {
-    return { ok: false, code: 'forbidden', message: '该方法不在手机网关白名单内' }
-  }
-  if (method === 'server.req') {
-    if (!isRecord(params) || typeof params.method !== 'string' || params.method === '') {
-      return { ok: false, code: 'invalid_params', message: 'server.req 缺少目标方法' }
-    }
-    if (!SERVER_REQ_METHODS.has(params.method)) {
-      return { ok: false, code: 'forbidden', message: '该 server.req 方法不在手机网关白名单内' }
-    }
-  }
-  return { ok: true }
-}
-
-/** 主机指纹确认只能发生在电脑端；手机只收到不含 promptId 的提示。 */
-export function mobileEventFromRouter(name: string, payload: unknown): GatewayEvent | null {
-  // 点对点回复由 router 匹配请求归属后直接投递，旁路只转发通知和审批。
-  if (name === 'codex.recv' && isRecord(payload) && payload.seq === null) return null
-  // 桌面连接订阅的终端输出可能含敏感内容，不能通过共享事件总线转给手机。
-  if (name === 'server.evt' && isRecord(payload) && typeof payload.name === 'string' && payload.name.startsWith('term.')) {
-    return null
-  }
-  if (FORWARDED_EVENTS.has(name)) return { name, payload }
-  if (name === 'hostKey.prompt') {
-    const source = isRecord(payload) ? payload : {}
-    return {
-      name: 'mobile.notice',
-      payload: {
-        kind: 'hostKey',
-        message: '请在电脑上确认主机指纹',
-        ...(typeof source.host === 'string' ? { host: source.host } : {}),
-        ...(typeof source.port === 'number' ? { port: source.port } : {}),
-      },
-    }
-  }
-  return null
-}
-
-export function parseBearerToken(value: string | string[] | undefined): string | null {
-  const header = Array.isArray(value) ? value[0] : value
-  if (typeof header !== 'string') return null
-  const matched = /^Bearer\s+([0-9a-f]{64})$/i.exec(header.trim())
-  return matched?.[1]?.toLowerCase() ?? null
-}
-
-type AgentName = 'codex' | 'claude' | 'pi'
-const AGENT_NAMES: readonly AgentName[] = ['codex', 'claude', 'pi']
-
-function isAgent(value: unknown): value is AgentName {
-  return value === 'codex' || value === 'claude' || value === 'pi'
-}
-
-/** 只读自有属性，避免 targetId 为 __proto__ 等键时读到原型链。 */
-function ownRecord(value: unknown, key: string): JsonRecord | null {
-  if (!isRecord(value) || !hasOwn(value, key)) return null
-  const item = value[key]
-  return isRecord(item) ? item : null
-}
-
-export type MobileAgentsResult = {
-  defaultAgent: AgentName
-  globalAccessMode?: GlobalAccessMode
-  agents: Record<string, Partial<Record<AgentName, { enabled: boolean }>>>
-}
-
-/** settings.get → 手机可见的 Agent 启用状态；刻意丢弃路径、配置目录等其余字段。 */
-export function mobileAgentsFromSettings(settings: unknown): MobileAgentsResult {
-  const general = ownRecord(settings, 'general')
-  const defaultAgent = isAgent(general?.defaultAgent) ? general.defaultAgent : 'codex'
-  const agents: MobileAgentsResult['agents'] = Object.create(null) as MobileAgentsResult['agents']
-  const source = ownRecord(settings, 'agents') ?? {}
-  for (const targetId of Object.keys(source)) {
-    const prefs = ownRecord(source, targetId)
-    if (!prefs) continue
-    const picked: Partial<Record<AgentName, { enabled: boolean }>> = {}
-    for (const agent of AGENT_NAMES) {
-      const item = ownRecord(prefs, agent)
-      if (item) picked[agent] = { enabled: item.enabled !== false }
-    }
-    agents[targetId] = picked
-  }
-  const globalAccessMode = general?.globalAccessMode
-  return { defaultAgent, agents, ...(isGlobalAccessMode(globalAccessMode) ? { globalAccessMode } : {}) }
-}
-
-const AGENT_PATH_KEYS: Record<AgentName, 'codexPath' | 'claudePath' | 'piPath'> = {
-  codex: 'codexPath',
-  claude: 'claudePath',
-  pi: 'piPath',
-}
-
-/**
- * 手机经 server.req 调 codex.open 时沿用电脑为该目标保存的 Agent 路径与配置目录。
- * 远端设备不能指定目标机上的程序或配置目录。
- */
-export function injectAgentPath(serverReqParams: unknown, settings: unknown): unknown {
-  if (!isRecord(serverReqParams) || serverReqParams.method !== 'codex.open') return serverReqParams
-  const inner: JsonRecord = isRecord(serverReqParams.params) ? { ...serverReqParams.params } : {}
-  for (const key of Object.values(AGENT_PATH_KEYS)) delete inner[key]
-  delete inner.codexHome
-  delete inner.claudeConfigDir
-  const agent: AgentName = isAgent(inner.agent) ? inner.agent : 'codex'
-  const targetId = typeof serverReqParams.targetId === 'string' ? serverReqParams.targetId : ''
-  const prefs = targetId ? ownRecord(ownRecord(ownRecord(settings, 'agents'), targetId), agent) : null
-  const path = typeof prefs?.path === 'string' ? prefs.path.trim() : ''
-  if (path) inner[AGENT_PATH_KEYS[agent]] = path
-  const configDir = typeof prefs?.configDir === 'string' ? prefs.configDir.trim() : ''
-  if (configDir && agent === 'codex') inner.codexHome = configDir
-  if (configDir && agent === 'claude') inner.claudeConfigDir = configDir
-  return { ...serverReqParams, params: inner }
-}
-
-/** T14 的 agent 字段可能由原生桥放在 /rpc 顶层；补进目标方法的 params，不改 backend 类型。 */
-function forwardRpcParams(body: JsonRecord, method: string): unknown {
-  const params = body.params
-  const agent = isAgent(body.agent) ? body.agent : undefined
-  if (method === 'codex.send') {
-    const next: JsonRecord = isRecord(params) ? { ...params } : {}
-    if (agent && !hasOwn(next, 'agent')) next.agent = agent
-    if (isRecord(next.msg) && next.msg.method === 'turn/start' && isRecord(next.msg.params)) {
-      // 手机通过独立入口提交模式，由网关生成 Agent 权限字段。
-      const input = { ...next.msg.params }
-      delete input.claudePermissionMode
-      delete input.qingcodeAccessOverride
-      delete input.approvalPolicy
-      delete input.sandboxPolicy
-      next.msg = { ...next.msg, params: input }
-    }
-    return next
-  }
-  if (method === 'server.req') {
-    const next: JsonRecord = isRecord(params) ? { ...params } : {}
-    if (agent) {
-      if (!hasOwn(next, 'agent')) next.agent = agent
-      const inner: JsonRecord = isRecord(next.params) ? { ...next.params } : {}
-      if (!hasOwn(inner, 'agent')) inner.agent = agent
-      next.params = inner
-    }
-    return next
-  }
-  return params ?? {}
-}
-
-function mobileTurnParams(params: unknown, settings?: unknown): JsonRecord {
-  if (!isRecord(params) || typeof params.targetId !== 'string' || !isAgent(params.agent) ||
-      !isRecord(params.msg) || params.msg.method !== 'turn/start' || typeof params.msg.id !== 'string' ||
-      !isRecord(params.msg.params)) {
-    throw new RouterError('invalid_params', '访问模式发送参数无效')
-  }
-  if (params.inheritAccess === true) {
-    if (resolveAccessMode(params.agent, mobileGlobalAccess(settings)) !== params.accessMode) {
-      throw new RouterError('access_mode_changed', '权限总控已更新，请检查当前访问模式后重试')
-    }
-  }
-  const access = turnAccessOverride(params.agent, params.accessMode)
-  const { threadId, input, model, effort, serviceTier } = params.msg.params
-  const useDefault = params.agent !== 'pi' && params.accessMode === 'default' && typeof params.inheritAccess === 'boolean'
-  if ((!access && !useDefault) ||
-      typeof threadId !== 'string' || !threadId || !Array.isArray(input)) {
-    throw new RouterError('invalid_params', '当前 Agent 不支持此访问模式，或轮次参数无效')
-  }
-  return {
-    targetId: params.targetId,
-    agent: params.agent,
-    msg: {
-      id: params.msg.id,
-      method: 'turn/start',
-      params: {
-        threadId, input, ...access,
-        ...(typeof model === 'string' ? { model } : {}),
-        ...(typeof effort === 'string' ? { effort } : {}),
-        ...(typeof serviceTier === 'string' || serviceTier === null ? { serviceTier } : {}),
-      },
-    },
-  }
-}
-
-function mobileGlobalAccess(settings: unknown): GlobalAccessMode {
-  const mode = ownRecord(settings, 'general')?.globalAccessMode
-  if (!isGlobalAccessMode(mode)) throw new RouterError('access_settings_unavailable', '暂时无法读取电脑的权限总控，请重试')
-  return mode
-}
-
-function clientIp(req: IncomingMessage): string {
-  return req.socket.remoteAddress || 'unknown'
-}
-
-async function readJsonBody(req: IncomingMessage, maxBytes: number): Promise<unknown> {
-  const declared = Array.isArray(req.headers['content-length'])
-    ? req.headers['content-length'][0]
-    : req.headers['content-length']
-  if (declared && Number(declared) > maxBytes) {
-    req.resume()
-    throw new HttpGatewayError(413, 'payload_too_large', '请求体超过 1 MiB')
-  }
-  const chunks: Buffer[] = []
-  let size = 0
-  let tooLarge = false
-  for await (const chunk of req) {
-    const buffer = typeof chunk === 'string' ? Buffer.from(chunk) : Buffer.from(chunk)
-    size += buffer.length
-    if (size > maxBytes) {
-      tooLarge = true
-      continue
-    }
-    chunks.push(buffer)
-  }
-  if (tooLarge) throw new HttpGatewayError(413, 'payload_too_large', '请求体超过 1 MiB')
-  if (size === 0) return {}
-  try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown
-  } catch {
-    throw new HttpGatewayError(400, 'invalid_json', '请求体不是合法 JSON')
-  }
-}
-
-function errorBody(code: string, message: string): JsonRecord {
-  return { ok: false, error: { code, message } }
+  webRoot?: string
+  webPushDirectory?: string
 }
 
 export class MobileGateway {
   private readonly now: () => number
   private readonly lockMs: number
-  private readonly heartbeatMs: number
   private readonly bindHost: string
   private readonly maxBodyBytes: number
   private readonly failures = new Map<string, PairFailureState>()
-  private readonly eventClients = new Set<EventClient>()
+  private nextFailureSweep = 0
   private readonly terminals = new MobileTerminals()
-  private server: HttpsServer | null = null
+  private readonly events: MobileEventStreams
+  private readonly rpc: MobileRpc
+  private readonly downloads: MobileWebDownloads
+  private readonly webPush: MobileWebPush
+  private listener: MobileGatewayListener | null = null
+  private webHttpEnabled = false
+  private publicWebOrigins = new Set<string>()
   private unsubscribe: (() => void) | null = null
   private certificate: MobileCertificate | null = null
+  private webOrigin = ''
 
   constructor(private readonly options: MobileGatewayOptions) {
     this.now = options.now ?? (() => Date.now())
-    this.lockMs = options.lockMs ?? 60_000
-    this.heartbeatMs = options.heartbeatMs ?? EVENT_HEARTBEAT_MS
+    this.lockMs = options.lockMs ?? PAIR_LOCK_MS
     this.bindHost = options.bindHost ?? '0.0.0.0'
     this.maxBodyBytes = options.maxBodyBytes ?? MAX_REQUEST_BYTES
+    this.events = new MobileEventStreams(options.devices, this.now, options.heartbeatMs ?? EVENT_HEARTBEAT_MS,
+      (deviceId) => this.terminals.disconnectDevice(deviceId))
+    this.rpc = new MobileRpc({ router: options.router, devices: options.devices, events: this.events,
+      terminals: this.terminals, maxBodyBytes: this.maxBodyBytes })
+    this.downloads = new MobileWebDownloads(options.router, (id) => options.devices.isPaired(id), this.now)
+    this.webPush = new MobileWebPush({
+      ...(options.webPushDirectory ? { directory: options.webPushDirectory } : {}),
+      now: this.now,
+      isPaired: async (id) => (await options.devices.list()).some((device) => device.id === id),
+    })
   }
 
   get running(): boolean {
-    return this.server !== null
+    return this.listener !== null
   }
 
   get boundPort(): number | null {
-    const address = this.server?.address()
-    return address && typeof address === 'object' ? address.port : null
+    return this.listener?.port ?? null
   }
 
   get fingerprint(): string {
@@ -362,47 +84,57 @@ export class MobileGateway {
     this.terminals.setEnabled(enabled)
   }
 
+  setWebOrigin(origin: string): void {
+    if (origin === this.webOrigin) return
+    this.webPush.abortDeliveries()
+    if (this.webOrigin) {
+      this.events.closeBrowser(this.webOrigin)
+      this.downloads.closeOrigin(this.webOrigin)
+    }
+    this.webOrigin = origin
+  }
+
+  configureWebHttp(enabled: boolean, publicAddresses: readonly string[] = []): void {
+    if (this.webHttpEnabled && !enabled) this.listener?.closeHttp()
+    this.webHttpEnabled = enabled
+    const origins = new Set(publicAddresses.flatMap((address) => normalizeMobileWebOrigin(`http://${address}`) || []))
+    for (const origin of this.publicWebOrigins) {
+      if (origins.has(origin) || origin === this.webOrigin) continue
+      this.events.closeBrowser(origin)
+      this.downloads.closeOrigin(origin)
+    }
+    this.publicWebOrigins = origins
+  }
+
   async start(port: number, certificate: MobileCertificate): Promise<void> {
-    if (this.server) await this.stop()
+    // 配对密码和公布地址等设置不需要重建监听，保留手机事件流和代发队列。
+    if (this.boundPort === port && this.fingerprint === certificate.fingerprint) return
+    if (this.listener) await this.stop()
     this.certificate = certificate
-    const server = createServer(
+    const https = createHttpsServer(
       { key: certificate.key, cert: certificate.cert, minVersion: 'TLSv1.2' },
       (req, res) => {
         void this.handle(req, res)
       }
     )
-    this.server = server
+    const http = createHttpServer((req, res) => { void this.handle(req, res, true) })
+    const listener = new MobileGatewayListener(http, https, () => this.webHttpEnabled)
+    this.listener = listener
     this.unsubscribe = this.options.router.onEmit((name, payload) => {
+      this.rpc.observeRouterEvent(name, payload)
+      this.webPush.observe(name, payload, this.webOrigin)
       if (name === 'server.evt') {
         const terminal = this.terminals.toDevice(payload)
         if (terminal) {
-          for (const client of this.eventClients) {
-            if (client.deviceId !== terminal.deviceId) continue
-            if (client.res.writableLength > MAX_REQUEST_BYTES) this.closeClient(client)
-            else this.writeEvent(client, terminal.event)
-          }
+          this.events.broadcast(terminal.event, terminal.deviceId, MAX_REQUEST_BYTES)
           return
         }
       }
       const event = mobileEventFromRouter(name, payload)
-      if (event) this.broadcast(event)
+      if (event) this.events.broadcast(event)
     })
     try {
-      await new Promise<void>((resolve, reject) => {
-        let settled = false
-        server.on('error', (err) => {
-          if (!settled) {
-            settled = true
-            reject(err)
-          }
-        })
-        server.listen(port, this.bindHost, () => {
-          if (!settled) {
-            settled = true
-            resolve()
-          }
-        })
-      })
+      await listener.listen(port, this.bindHost)
     } catch (err) {
       await this.stop()
       throw err
@@ -410,56 +142,46 @@ export class MobileGateway {
   }
 
   async stop(): Promise<void> {
-    const server = this.server
-    this.server = null
+    const listener = this.listener
+    this.listener = null
     this.unsubscribe?.()
     this.unsubscribe = null
     this.terminals.clear()
-    this.closeAllEventClients()
-    if (!server) return
-    await new Promise<void>((resolve) => {
-      let done = false
-      const finish = () => {
-        if (done) return
-        done = true
-        resolve()
-      }
-      try {
-        server.close(() => finish())
-        server.closeAllConnections?.()
-        server.closeIdleConnections?.()
-        const timer = setTimeout(finish, 1000)
-        timer.unref?.()
-      } catch {
-        finish()
-      }
-    })
+    this.rpc.clear()
+    this.downloads.clear()
+    this.webPush.abortDeliveries()
+    this.events.closeAll()
+    await listener?.close()
   }
 
   disconnectDevice(id: string): void {
+    this.rpc.revokeDevice(id)
+    this.downloads.revokeDevice(id)
+    this.webPush.revoke(id)
     this.terminals.disconnectDevice(id)
-    for (const client of [...this.eventClients]) {
-      if (client.deviceId === id) this.closeClient(client)
-    }
+    this.events.closeDevice(id)
   }
 
   disconnectAllDevices(): void {
+    this.rpc.clear()
+    this.downloads.clear()
+    this.webPush.revokeAll()
     this.terminals.clear()
-    this.closeAllEventClients()
+    this.events.closeAll()
   }
 
-  private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  private async handle(req: IncomingMessage, res: ServerResponse, httpListener = false): Promise<void> {
     try {
       const path = new URL(req.url ?? '/', 'http://localhost').pathname
+      if (path === '/web' || path.startsWith('/web/')) {
+        const origin = this.webRequestOrigin(req, httpListener)
+        if (origin) return await this.handleWeb(req, res, path, origin, httpListener)
+        return sendError(res, 404, 'not_found', '手机网关路由不存在')
+      }
+      if (httpListener) return sendError(res, 404, 'not_found', '手机网关路由不存在')
       if (path === '/probe') {
         if (req.method !== 'GET') return this.methodNotAllowed(res, 'GET')
-        return this.sendJson(res, 200, {
-          name: this.options.desktopName,
-          desktopName: this.options.desktopName,
-          version: this.options.version,
-          protocol: 1,
-          fingerprint: this.fingerprint,
-        })
+        return this.sendProbe(res)
       }
       if (path === '/pair') {
         if (req.method !== 'POST') return this.methodNotAllowed(res, 'POST')
@@ -467,13 +189,17 @@ export class MobileGateway {
       }
       if (path === '/rpc') {
         if (req.method !== 'POST') return this.methodNotAllowed(res, 'POST')
-        return await this.handleRpc(req, res)
+        const device = await this.pairedDevice(req, res)
+        if (device) await this.rpc.handle(req, res, device.id)
+        return
       }
       if (path === '/events') {
         if (req.method !== 'GET') return this.methodNotAllowed(res, 'GET')
-        return await this.handleEvents(req, res)
+        const device = await this.pairedDevice(req, res)
+        if (device) this.events.open(req, res, device.id)
+        return
       }
-      return this.sendError(res, 404, 'not_found', '手机网关路由不存在')
+      return sendError(res, 404, 'not_found', '手机网关路由不存在')
     } catch (err) {
       if (res.headersSent) {
         try {
@@ -484,26 +210,105 @@ export class MobileGateway {
         return
       }
       if (err instanceof HttpGatewayError) {
-        return this.sendError(res, err.status, err.code, err.message)
+        return sendError(res, err.status, err.code, err.message)
       }
-      return this.sendError(res, 500, 'internal', '手机网关内部错误')
+      return sendError(res, 500, 'internal', '手机网关内部错误')
     }
   }
 
-  private async handlePair(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const ip = clientIp(req)
-    const now = this.now()
-    const current = normalizePairFailure(this.failures.get(ip), now)
-    if (current && isPairLocked(current, now)) {
-      this.failures.set(ip, current)
-      req.resume()
-      const seconds = Math.max(1, Math.ceil((current.lockedUntil - now) / 1000))
-      return this.sendError(res, 429, 'pair_locked', '尝试次数过多，请稍后再试', {
-        'Retry-After': String(seconds),
-      })
+  private webRequestOrigin(req: IncomingMessage, httpListener: boolean): string | null {
+    if (!httpListener) return webHostMatches(req, this.webOrigin) ? this.webOrigin : null
+    const port = this.boundPort
+    const address = req.socket.localAddress
+    if (!this.webHttpEnabled || !address || !port || req.socket.localPort !== port) return null
+    if (this.webOrigin.startsWith('http:') && webHostMatches(req, this.webOrigin)) return this.webOrigin
+    const host = req.headers.host
+    const advertisedOrigin = host && normalizeMobileWebOrigin(`http://${host}`)
+    if (advertisedOrigin && this.publicWebOrigins.has(advertisedOrigin)) return advertisedOrigin
+    // 直连只接受本次命中的网卡地址或用户保存的对外地址，避免任意域名借用内网会话。
+    const direct = new URL(`http://${formatAddress(address, port)}`).origin
+    if (webHostMatches(req, direct)) return direct
+    const loopback = new URL(`http://localhost:${port}`).origin
+    return address === '127.0.0.1' && webHostMatches(req, loopback) ? loopback : null
+  }
+
+  private async handleWeb(req: IncomingMessage, res: ServerResponse, path: string, origin: string, httpListener: boolean): Promise<void> {
+    if (path === '/web/probe') {
+      if (req.method !== 'GET') return this.methodNotAllowed(res, 'GET')
+      return this.sendProbe(res)
     }
-    if (current) this.failures.set(ip, current)
-    else this.failures.delete(ip)
+    const download = path === '/web/download'
+    const ticket = WEB_DOWNLOAD_TICKET_PATH.exec(path)?.[1]
+    const push = path === '/web/push'
+    if (path !== '/web/session' && path !== '/web/rpc' && path !== '/web/events' && !download && !ticket && !push) {
+      return serveMobileWeb(req, res, path, this.options.webRoot ?? '')
+    }
+
+    if (req.method !== 'GET' && req.headers.origin !== origin) {
+      return sendError(res, 403, 'forbidden', '请求来源与手机网页版地址不一致')
+    }
+    if (path === '/web/session' && req.method === 'POST') return this.handlePair(req, res, origin)
+    if (path === '/web/session' && req.method !== 'GET' && req.method !== 'DELETE') {
+      return this.methodNotAllowed(res, 'GET, POST, DELETE')
+    }
+    if ((path === '/web/rpc' || download) && req.method !== 'POST') return this.methodNotAllowed(res, 'POST')
+    if ((path === '/web/events' || ticket) && req.method !== 'GET') return this.methodNotAllowed(res, 'GET')
+
+    const token = readWebCookie(req, origin)
+    const device = token ? await this.options.devices.authenticate(token, clientIp(req), this.now()) : null
+    if (this.webRequestOrigin(req, httpListener) !== origin) return sendError(res, 404, 'not_found', '手机网关路由不存在')
+    // 标签页可能看到另一个标签页换发的 Cookie。旧会话的 RPC 不能借用新授权。
+    const openingSession = path === '/web/session' && req.method === 'GET'
+    if (!device || (!openingSession && !ticket && req.headers['x-qingcode-device'] !== device.id)) {
+      req.resume()
+      return sendError(res, 401, 'unauthorized', '设备未配对或令牌已失效')
+    }
+    if (openingSession) return sendJson(res, 200, this.webSession(device))
+    if (path === '/web/session') {
+      await this.options.devices.revoke(device.id)
+      this.disconnectDevice(device.id)
+      return sendJson(res, 200, { ok: true }, { 'Set-Cookie': webCookie(null, origin) })
+    }
+    if (path === '/web/rpc') return this.rpc.handle(req, res, device.id)
+    if (push) return this.webPush.handle(req, res, device.id, origin)
+    if (download) return this.downloads.prepare(req, res, { deviceId: device.id, origin }, this.maxBodyBytes)
+    if (ticket) return this.downloads.send(res, { deviceId: device.id, origin }, ticket)
+    this.events.open(req, res, device.id, origin)
+  }
+
+  private webSession(device: MobileDevice) {
+    return {
+      id: device.id,
+      desktopName: this.options.desktopName,
+      version: this.options.version,
+      fingerprint: this.fingerprint,
+      createdAt: device.pairedAt,
+    }
+  }
+
+  private sendProbe(res: ServerResponse): void {
+    sendJson(res, 200, {
+      name: this.options.desktopName,
+      desktopName: this.options.desktopName,
+      version: this.options.version,
+      protocol: 1,
+      fingerprint: this.fingerprint,
+    })
+  }
+
+  private rejectLockedPair(req: IncomingMessage, res: ServerResponse, ip: string, now: number): boolean {
+    const lockedUntil = this.failures.get(ip)?.lockedUntil ?? 0
+    if (lockedUntil <= now) return false
+    req.resume()
+    sendError(res, 429, 'pair_locked', '尝试次数过多，请稍后再试', {
+      'Retry-After': String(Math.ceil((lockedUntil - now) / 1000)),
+    })
+    return true
+  }
+
+  private async handlePair(req: IncomingMessage, res: ServerResponse, origin?: string): Promise<void> {
+    const ip = clientIp(req)
+    if (this.rejectLockedPair(req, res, ip, this.now())) return
 
     const body = await readJsonBody(req, this.maxBodyBytes)
     if (!isRecord(body)) throw new HttpGatewayError(400, 'invalid_params', '配对请求格式不正确')
@@ -511,291 +316,48 @@ export class MobileGateway {
     try {
       password = await this.options.getPairingCode()
     } catch {
-      return this.sendError(res, 503, 'pairing_unavailable', '配对密码不可用，请在电脑上重新设置')
+      return sendError(res, 503, 'pairing_unavailable', '配对密码不可用，请在电脑上重新设置')
     }
     if (!password) {
-      return this.sendError(res, 409, 'pairing_unavailable', '请先在电脑上设置配对密码')
+      return sendError(res, 409, 'pairing_unavailable', '请先在电脑上设置配对密码')
+    }
+    // 读取请求体和密码期间可能有其他配对请求完成，须在校验前重新读取同一来源的计数。
+    const now = this.now()
+    if (this.rejectLockedPair(req, res, ip, now)) return
+    if (origin && body.fingerprint !== undefined && normalizeFingerprint(body.fingerprint) !== this.fingerprint) {
+      return sendError(res, 409, 'fingerprint', '地址指向了另一台电脑或证书已重新生成，请从电脑重新复制连接信息')
     }
     const candidate = typeof body.code === 'string' ? body.code : ''
     if (!constantTimeEqual(candidate, password)) {
-      this.failures.set(ip, recordPairFailure(current, now, this.lockMs))
-      return this.sendError(res, 401, 'pair_failed', '配对密码错误')
+      if (now >= this.nextFailureSweep) {
+        for (const [source, state] of this.failures) {
+          if (!normalizePairFailure(state, now)) this.failures.delete(source)
+        }
+        this.nextFailureSweep = now + PAIR_FAILURE_WINDOW_MS
+      }
+      this.failures.set(ip, recordPairFailure(this.failures.get(ip), now, this.lockMs))
+      if (this.rejectLockedPair(req, res, ip, now)) return
+      return sendError(res, 401, 'pair_failed', '配对密码错误')
     }
     this.failures.delete(ip)
     const created = await this.options.devices.add({ name: body.deviceName, ip, now })
-    return this.sendJson(res, 200, {
+    if (origin) return sendJson(res, 200, this.webSession(created.device), { 'Set-Cookie': webCookie(created.token, origin) })
+    return sendJson(res, 200, {
       token: created.token,
       desktopName: this.options.desktopName,
     })
   }
 
-  private async handleRpc(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const device = await this.authenticate(req)
-    if (!device) {
-      req.resume()
-      return this.sendError(res, 401, 'unauthorized', '设备未配对或令牌已失效')
-    }
-    const body = await readJsonBody(req, this.maxBodyBytes)
-    if (!isRecord(body)) throw new HttpGatewayError(400, 'invalid_params', 'RPC 请求格式不正确')
-    const allowed = checkRpcWhitelist(body.method, body.params)
-    if (!allowed.ok) {
-      const status = allowed.code === 'forbidden' ? 403 : 400
-      return this.sendError(res, status, allowed.code, allowed.message)
-    }
-    const method = body.method as string
-    let params = forwardRpcParams(body, method)
-    if (method === 'server.req' && isRecord(params) && params.method === 'codex.open') {
-      params = injectAgentPath(params, await this.readSettings())
-    }
-    try {
-      const invoke = (name: string, value: unknown) => this.options.router.invoke(name, value)
-      if (method === 'mobile.agents') {
-        const settings = await this.readSettings()
-        mobileGlobalAccess(settings)
-        return this.sendJson(res, 200, { ...mobileAgentsFromSettings(settings), fastHistoryOpen: true })
-      }
-      if (method === 'mobile.history.open') {
-        if (!isRecord(params) || typeof params.targetId !== 'string' || !params.targetId ||
-            typeof params.threadId !== 'string' || !params.threadId || !isAgent(params.agent)) {
-          throw new RouterError('invalid_params', '缺少目标、Agent 或会话 ID')
-        }
-        const lifetime = new AbortController()
-        const close = () => lifetime.abort()
-        if (res.destroyed) return
-        res.once('close', close)
-        try {
-          const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(25_000)])
-          const history = await openMobileHistory({ targetId: params.targetId, agent: params.agent, threadId: params.threadId },
-            (value, route) => this.options.router.invoke('codex.send', value, route), signal)
-          return this.sendJson(res, 200, history)
-        } finally {
-          res.off('close', close)
-        }
-      }
-      if (method === 'codex.send' || method === 'mobile.turn.start') {
-        // 独立方法让旧网关拒绝请求，避免按默认权限误发该轮。
-        if (method === 'mobile.turn.start') {
-          const settings = isRecord(params) && params.inheritAccess === true ? await this.readSettings() : undefined
-          params = mobileTurnParams(params, settings)
-        } else if (isRecord(params) && isRecord(params.msg) && params.msg.method === 'turn/start' && isRecord(params.msg.params)) {
-          // 旧手机和读取总控失败的手机都可能走普通入口，由网关补上当前总控。
-          const agent = isAgent(params.agent) ? params.agent : 'codex'
-          if (agent !== 'pi') {
-            const mode = resolveAccessMode(agent, mobileGlobalAccess(await this.readSettings()))
-            params = { ...params, msg: { ...params.msg, params: { ...params.msg.params, ...turnAccessOverride(agent, mode) } } }
-          }
-        }
-        if (isRecord(body.params) && body.params.replyViaHttp === true && isRecord(params) &&
-            isJsonRpcRequest(params.msg) && params.msg.method === 'turn/start') {
-          return this.sendJson(res, 200, { reply: await this.invokeTurn(res, params) })
-        }
-        const result = await this.invokeCodex(device.id, params)
-        return this.sendJson(res, 200, result ?? null)
-      }
-      const result = method.startsWith('mobile.files.')
-        ? await mobileProjectFiles(invoke, method, params)
-        : MOBILE_TERMINAL_METHODS.has(method)
-          ? await this.terminals.run(invoke, device.id, method, params)
-          : await invoke(method, params)
-      if (method === 'server.req' && isRecord(params) && isRecord(result)) {
-        const supported = params.method === 'codex.open' && isRecord(result.capabilities)
-          ? result.capabilities.accessModes
-          : params.method === 'codex.attach' ? result.accessModes : undefined
-        if (supported === true) return this.sendJson(res, 200, { ...result, mobileAccessModes: true })
-      }
-      return this.sendJson(res, 200, result ?? null)
-    } catch (err) {
-      const error = toWireError(err)
-      const status = error.code === 'invalid_params' ? 400 : error.code === 'not_found' ? 404 : error.code === 'access_mode_changed' ? 409
-        : error.code === 'access_settings_unavailable' ? 503
-        : error.code === 'forbidden' || error.code === 'terminal_disabled' ? 403 : 502
-      return this.sendError(res, status, error.code, redactToken(error.message) || '电脑端请求失败')
-    }
-  }
-
-  private async invokeTurn(res: ServerResponse, params: JsonRecord): Promise<unknown> {
-    const lifetime = new AbortController()
-    const close = () => lifetime.abort()
-    res.once('close', close)
-    const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(25_000)])
-    try {
-      return await new Promise<unknown>((resolve, reject) => {
-        signal.throwIfAborted()
-        const abort = () => reject(new RouterError('timeout', '发送结果未确认'))
-        signal.addEventListener('abort', abort, { once: true })
-        // 回包跟随发送请求，即使手机的事件流重连，也可以确认目标是否收到了这一轮。
-        void this.options.router.invoke('codex.send', params, {
-          signal,
-          receive: ({ msg }) => resolve(msg),
-        }).catch(reject)
-      })
-    } finally {
-      res.off('close', close)
-      lifetime.abort()
-    }
-  }
-
-  private invokeCodex(deviceId: string, params: unknown): Promise<unknown> {
-    const client = [...this.eventClients].find((candidate) => candidate.deviceId === deviceId)
-    return this.options.router.invoke('codex.send', params, {
-      // 独立 signal 允许同一设备并行等待多条回复。
-      signal: client ? AbortSignal.any([client.replyLifetime.signal]) : AbortSignal.abort(),
-      receive: (payload) => this.broadcast({ name: 'codex.recv', payload }, deviceId),
-    })
-  }
-
-  private async handleEvents(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const device = await this.authenticate(req)
-    if (!device) {
-      req.resume()
-      return this.sendError(res, 401, 'unauthorized', '设备未配对或令牌已失效')
-    }
-    const existing = [...this.eventClients].find((client) => client.deviceId === device.id)
-    const client: EventClient = {
-      deviceId: device.id,
-      ip: clientIp(req),
-      res,
-      timer: null,
-      closed: false,
-      pending: false,
-      replyLifetime: existing?.replyLifetime ?? new AbortController(),
-    }
-    this.eventClients.add(client)
-    const cleanup = () => this.closeClient(client)
-    req.on('close', cleanup)
-    res.on('close', cleanup)
-    res.statusCode = 200
-    res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8')
-    res.setHeader('Cache-Control', 'no-cache, no-transform')
-    res.setHeader('Connection', 'keep-alive')
-    res.setHeader('X-Accel-Buffering', 'no')
-    res.flushHeaders()
-    this.writeEvent(client, { name: 'ping' })
-    if (!client.closed && this.heartbeatMs > 0) {
-      const timer = setInterval(() => void this.heartbeat(client), this.heartbeatMs)
-      timer.unref?.()
-      client.timer = timer
-    }
-  }
-
-  /** 设置不可用（旧版本未注册 settings.get 或读取失败）时返回 null，调用方按默认处理。 */
-  private async readSettings(): Promise<unknown> {
-    try {
-      return await this.options.router.invoke('settings.get', {})
-    } catch {
-      return null
-    }
-  }
-
-  private async authenticate(req: IncomingMessage): Promise<MobileDevice | null> {
+  private async pairedDevice(req: IncomingMessage, res: ServerResponse): Promise<MobileDevice | null> {
     const token = parseBearerToken(req.headers.authorization)
-    if (!token) return null
-    return this.options.devices.authenticate(token, clientIp(req), this.now())
-  }
-
-  private async heartbeat(client: EventClient): Promise<void> {
-    if (client.closed || client.pending) return
-    client.pending = true
-    try {
-      const stillPaired = await this.options.devices
-        .touch(client.deviceId, client.ip, this.now())
-        .catch(() => false)
-      if (!stillPaired) {
-        this.closeClient(client, { name: 'unauthorized', payload: { message: '设备已被撤销' } })
-        return
-      }
-      this.writeEvent(client, { name: 'ping' })
-    } finally {
-      client.pending = false
-    }
-  }
-
-  private broadcast(event: GatewayEvent, deviceId?: string): void {
-    for (const client of [...this.eventClients]) {
-      if (deviceId === undefined || client.deviceId === deviceId) this.writeEvent(client, event)
-    }
-  }
-
-  private writeEvent(client: EventClient, event: GatewayEvent): void {
-    if (client.closed || client.res.writableEnded) {
-      this.closeClient(client)
-      return
-    }
-    let line: string
-    try {
-      line = `${JSON.stringify(event)}\n`
-    } catch {
-      line = '{"name":"event.error","payload":{"message":"事件无法序列化"}}\n'
-    }
-    try {
-      client.res.write(line)
-    } catch {
-      this.closeClient(client)
-    }
-  }
-
-  private closeClient(client: EventClient, lastEvent?: GatewayEvent): void {
-    if (client.closed) return
-    if (lastEvent && !client.res.writableEnded) {
-      try {
-        client.res.write(`${JSON.stringify(lastEvent)}\n`)
-      } catch {
-        // 连接可能已断开。
-      }
-    }
-    client.closed = true
-    if (client.timer) clearInterval(client.timer)
-    client.timer = null
-    this.eventClients.delete(client)
-    if (![...this.eventClients].some((candidate) => candidate.deviceId === client.deviceId)) {
-      client.replyLifetime.abort()
-      this.terminals.disconnectDevice(client.deviceId)
-    }
-    try {
-      if (!client.res.writableEnded) client.res.end()
-    } catch {
-      // 连接可能已断开。
-    }
-  }
-
-  private closeAllEventClients(): void {
-    for (const client of [...this.eventClients]) this.closeClient(client)
+    const device = token ? await this.options.devices.authenticate(token, clientIp(req), this.now()) : null
+    if (device) return device
+    req.resume()
+    sendError(res, 401, 'unauthorized', '设备未配对或令牌已失效')
+    return null
   }
 
   private methodNotAllowed(res: ServerResponse, allow: string): void {
-    this.sendError(res, 405, 'method_not_allowed', '请求方法不被允许', { Allow: allow })
-  }
-
-  private sendError(
-    res: ServerResponse,
-    status: number,
-    code: string,
-    message: string,
-    headers?: Record<string, string>
-  ): void {
-    this.sendJson(res, status, errorBody(code, message), headers)
-  }
-
-  private sendJson(
-    res: ServerResponse,
-    status: number,
-    body: unknown,
-    headers?: Record<string, string>
-  ): void {
-    if (res.writableEnded || res.headersSent) return
-    let code = status
-    let text: string
-    try {
-      text = JSON.stringify(body ?? null)
-    } catch {
-      code = 500
-      text = JSON.stringify(errorBody('internal', '手机网关序列化失败'))
-    }
-    res.statusCode = code
-    res.setHeader('Content-Type', 'application/json; charset=utf-8')
-    res.setHeader('Cache-Control', 'no-store')
-    res.setHeader('X-Content-Type-Options', 'nosniff')
-    for (const [key, value] of Object.entries(headers ?? {})) res.setHeader(key, value)
-    res.end(text)
+    sendError(res, 405, 'method_not_allowed', '请求方法不被允许', { Allow: allow })
   }
 }

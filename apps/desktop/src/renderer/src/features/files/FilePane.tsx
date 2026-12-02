@@ -1,4 +1,4 @@
-import { useRef, type RefObject } from 'react'
+import { useMemo, useRef, type RefObject } from 'react'
 import type { EditorView } from '@codemirror/view'
 import { openSearchPanel } from '@codemirror/search'
 import {
@@ -8,16 +8,23 @@ import {
   Download,
   FileText,
   LockKeyhole,
+  MessageSquarePlus,
   PanelRightClose,
   RotateCw,
   Save,
   Search,
   X,
 } from 'lucide-react'
+import { isHtmlPath, MAX_HTML_PREVIEW_BYTES, projectPathKey, t } from '@qn/codex-client'
+import { htmlPreviewDocument } from '@qn/codex-client/browser/htmlPreview'
+import type { FileDownloadProgress } from '../../../../shared/backendApi'
 import { ErrorNote, IconButton, Spinner } from '../../components/ui'
 import { cn } from '../../lib/cn'
 import { copyText } from '../../lib/clipboard'
-import { isWithinPath } from '../explorer/treeModel'
+import { composerDraftKey, useCodex } from '../../store/codex'
+import { useTargets } from '../../store/targets'
+import { addProjectFileReference, addProjectMention, prepareProjectDiffAnnotation } from '../composer/projectMention'
+import { isWithinPath, relativePath, toWorkspaceRoot } from '../explorer/treeModel'
 import { downloadProjectFile } from '../workspace/download'
 import { openFile } from '../workspace/openers'
 import { CodeEditor } from './editor/CodeEditor'
@@ -31,25 +38,39 @@ import type { Tab } from './filesModel'
 import { FileDialogs } from './dialogs'
 import { FileTabs } from './FileTabs'
 
+type ProjectScope = { targetId: string; cwd: string }
+
+function canPreviewHtml(tab: Tab): boolean {
+  return tab.kind === 'file' && isHtmlPath(tab.path) && tab.status === 'ready' && !tab.binary && !tab.truncated &&
+    tab.size <= MAX_HTML_PREVIEW_BYTES && tab.content.length <= MAX_HTML_PREVIEW_BYTES
+}
+
+function HtmlPreview({ content, title }: { content: string; title: string }) {
+  const srcDoc = useMemo(() => htmlPreviewDocument(content), [content])
+  return <iframe title={title} sandbox="" srcDoc={srcDoc} className="block min-h-0 w-full flex-1 border-0" />
+}
+
 function TabBody({
   tab,
   editorRef,
-  projectRoot,
+  project,
   onRefresh,
   onLoadMore,
   onOpenFile,
 }: {
   tab: Tab
   editorRef: RefObject<EditorView | null>
-  projectRoot?: string
+  project?: ProjectScope
   onRefresh: () => void
   onLoadMore: () => void
   onOpenFile: () => void
 }) {
   const edit = useFiles((state) => state.edit)
   const save = useFiles((state) => state.save)
+  const annotationScopeKey = useCodex((state) => tab.kind === 'diff' ? composerDraftKey(state) : undefined)
 
   if (tab.kind === 'diff') {
+    const scope = project && tab.cwd && projectPathKey(tab.cwd) === projectPathKey(project.cwd) ? project : undefined
     return (
       <DiffView
         diff={tab.diff}
@@ -65,34 +86,59 @@ function TabBody({
         truncated={tab.diffTruncated}
         onRetry={onRefresh}
         onOpenFile={onOpenFile}
+        referencePath={scope && relativePath(scope.cwd, toWorkspaceRoot(tab.path)).replaceAll('\\', '/')}
+        annotationScopeKey={annotationScopeKey}
+        beginAnnotation={scope && ((quote) => {
+          const chat = useCodex.getState()
+          if (chat.currentTargetId !== scope.targetId || !chat.currentCwd ||
+            projectPathKey(chat.currentCwd) !== projectPathKey(scope.cwd) || chat.openingThread) return null
+          const key = composerDraftKey(chat)
+          const submit = prepareProjectDiffAnnotation(scope.targetId, scope.cwd, key, quote)
+          return submit && ((comment) => {
+            const current = useCodex.getState()
+            return !current.openingThread && composerDraftKey(current) === key && submit(comment)
+          })
+        })}
       />
     )
   }
   const kind = fileKind(tab.path)
+  const path = toWorkspaceRoot(tab.path)
+  const referencePath = tab.status === 'ready' ? (project ? relativePath(project.cwd, path).replaceAll('\\', '/') : path) : undefined
+  const addReference = (reference: string): boolean => {
+    if (project && addProjectFileReference(project.targetId, project.cwd, reference)) return true
+    useTargets.setState({ notice: t('请先打开当前项目的对话') })
+    return false
+  }
   const onDownload = tab.status === 'ready'
-    ? (openAfterDownload: boolean) => downloadProjectFile(tab.targetId, projectRoot ?? dirname(tab.path), tab.path, openAfterDownload)
+    ? (openAfterDownload: boolean, onProgress: (progress: FileDownloadProgress) => void) =>
+      downloadProjectFile(tab.targetId, project?.cwd ?? dirname(tab.path), tab.path, openAfterDownload, onProgress)
     : undefined
   let body
   if (tab.status === 'loading' && !tab.content) {
     body = (
       <div className="flex min-h-0 flex-1 items-center justify-center">
-        <Spinner label="读取文件…" />
+        <Spinner label={t('读取文件…')} />
       </div>
     )
   } else if (tab.binary) {
     body = <BinaryNotice key={tab.id} path={tab.path} onDownload={onDownload} />
   } else if (kind === 'image') {
+    // 打开或刷新图片时，从适应窗口重新开始。
     body = tab.truncated ? (
-      <BinaryNotice key={tab.id} path={tab.path} message="图片过大，仅能读取前 10 MiB" onDownload={onDownload} />
+      <BinaryNotice key={tab.id} path={tab.path} message={t('图片过大，仅能读取前 10 MiB')} onDownload={onDownload} />
     ) : (
-      <ImageView key={tab.id} content={tab.content} path={tab.path} onDownload={onDownload} />
+      <ImageView key={`${tab.id}:${tab.revision}`} content={tab.content} path={tab.path} onDownload={onDownload} />
     )
+  } else if (tab.view === 'preview' && canPreviewHtml(tab)) {
+    body = <HtmlPreview key={tab.id} title={tab.title} content={tab.content} />
   } else if (kind === 'markdown' && tab.view === 'preview') {
     body = <>
       <MarkdownPreview key={tab.id} content={tab.content} targetId={tab.targetId} cwd={tab.cwd ?? dirname(tab.path)}
+        referencePath={referencePath} onAddReference={addReference}
         onViewSource={() => useFiles.getState().setView(tab.id, 'source')} />
       {tab.truncated && <button type="button" className="qn-button-subtle" disabled={tab.busy} onClick={onLoadMore}>
-        {tab.busy ? '加载中…' : '加载更多'}
+        {tab.busy ? t('加载中…') : t('加载更多')}
       </button>}
     </>
   } else {
@@ -103,6 +149,13 @@ function TabBody({
         onChange={(text) => edit(tab.id, text)}
         onSave={() => void save(tab.id)}
         onLoadMore={onLoadMore}
+        referencePath={referencePath}
+        onAddReference={addReference}
+        onCopyReference={(reference) => {
+          void copyText(reference).then((copied) => {
+            useTargets.setState({ notice: copied ? t('已复制引用') : t('复制失败') })
+          })
+        }}
       />
     )
   }
@@ -110,7 +163,7 @@ function TabBody({
     <div className="flex min-h-0 flex-1 flex-col">
       {tab.status === 'error' && (
         <div className="shrink-0 p-2">
-          <ErrorNote message={tab.error ?? '读取文件失败'} onRetry={onRefresh} />
+          <ErrorNote message={tab.error ?? t('读取文件失败')} onRetry={onRefresh} />
         </div>
       )}
       {tab.saveError && (
@@ -124,8 +177,6 @@ function TabBody({
 }
 
 /** 文件查看/编辑面板：标签栏 + 工具条 + 内容区；由总管放进布局（open=false 时不占位）。 */
-type ProjectScope = { targetId: string; cwd: string }
-
 export function FilePane({ className, scope, primary = false }: {
   className?: string
   scope?: ProjectScope
@@ -135,13 +186,20 @@ export function FilePane({ className, scope, primary = false }: {
     useFiles()
   const editorRef = useRef<EditorView>(null)
   if (!open && !primary) return null
-  const inProject = (tab: Tab) => scope && tab.targetId === scope.targetId && isWithinPath(tab.path, scope.cwd)
+  const inProject = (tab: Tab) => scope && tab.targetId === scope.targetId && isWithinPath(toWorkspaceRoot(tab.path), scope.cwd)
   const tabs = primary ? allTabs.filter(inProject) : allTabs
   const active = tabs.find((tab) => tab.id === activeId) ?? tabs[0] ?? null
   const markdown = active?.kind === 'file' && fileKind(active.path) === 'markdown'
+  const html = active !== null && canPreviewHtml(active)
+  const hasPreview = markdown || html
   const reason = active ? readOnlyReason(active) : null
   const sourceVisible = active?.kind === 'file' && active.status === 'ready' && !active.binary &&
-    fileKind(active.path) !== 'image' && !(markdown && active.view === 'preview')
+    fileKind(active.path) !== 'image' && !(hasPreview && active.view === 'preview')
+  const copyPath = (path: string): void => {
+    void copyText(path).then((copied) => {
+      useTargets.setState({ notice: copied ? t('已复制路径') : t('复制失败') })
+    })
+  }
 
   return (
     <div className={cn('flex h-full min-h-0 flex-col overflow-hidden bg-qn-bg', className)}>
@@ -153,20 +211,30 @@ export function FilePane({ className, scope, primary = false }: {
               {reason && (
                 <span
                   className="inline-flex h-6 items-center gap-1 rounded-md px-1 text-ui-xs text-qn-muted"
-                  title={`只读 · ${readOnlyLabel(reason)}`}
+                  data-qn-tip={t('只读 · {reason}', { reason: readOnlyLabel(reason) })}
                 >
                   <LockKeyhole size={12} />
                 </span>
               )}
+              {scope && inProject(active) && active.kind === 'file' && active.status === 'ready' && (
+                <IconButton label={t('添加到对话')} size="sm" onClick={() => {
+                  const path = relativePath(scope.cwd, toWorkspaceRoot(active.path))
+                  if (!addProjectMention(scope.targetId, scope.cwd, path)) {
+                    useTargets.setState({ notice: t('请先打开当前项目的对话') })
+                  }
+                }}>
+                  <MessageSquarePlus size={13} />
+                </IconButton>
+              )}
               {scope && inProject(active) && active.kind === 'file' && active.targetId !== 'local' && (
-                <IconButton label="下载远程磁盘文件到本机" size="sm"
+                <IconButton label={t('下载远程磁盘文件到本机')} size="sm"
                   onClick={() => void downloadProjectFile(active.targetId, scope.cwd, active.path)}>
                   <Download size={13} />
                 </IconButton>
               )}
               {sourceVisible && (
                 <IconButton
-                  label="在文件中查找（Ctrl+F）"
+                  label={t('在文件中查找（Ctrl+F）')}
                   size="sm"
                   onClick={() => {
                     const view = editorRef.current
@@ -176,15 +244,15 @@ export function FilePane({ className, scope, primary = false }: {
                   <Search size={13} />
                 </IconButton>
               )}
-              <IconButton label="复制完整路径" size="sm" onClick={() => void copyText(active.path)}>
+              <IconButton label={t('复制路径')} size="sm" onClick={() => copyPath(active.path)}>
                 <Copy size={13} />
               </IconButton>
-              <IconButton label="刷新（有未保存改动时会先确认）" size="sm" onClick={() => refresh(active.id)}>
+              <IconButton label={t('刷新（有未保存改动时会先确认）')} size="sm" onClick={() => refresh(active.id)}>
                 <RotateCw size={13} />
               </IconButton>
               {active.kind === 'file' && !reason && active.dirty && (
                 <IconButton
-                  label="保存（Ctrl+S）"
+                  label={t('保存（Ctrl+S）')}
                   size="sm"
                   disabled={active.saving}
                   onClick={() => void save(active.id)}
@@ -194,29 +262,48 @@ export function FilePane({ className, scope, primary = false }: {
               )}
               {markdown && (
                 <IconButton
-                  label={active.view === 'preview' ? '查看源码' : 'Markdown 预览'}
+                  label={active.view === 'preview' ? t('查看源码') : t('Markdown 预览')}
                   size="sm"
                   onClick={() => setView(active.id, active.view === 'preview' ? 'source' : 'preview')}
                 >
                   {active.view === 'preview' ? <Code size={13} /> : <Eye size={13} />}
                 </IconButton>
               )}
-              <IconButton label="关闭全部标签" size="sm" onClick={() => requestCloseAll(tabs.map((tab) => tab.id))}>
+              <IconButton label={t('关闭全部标签')} size="sm" onClick={() => requestCloseAll(tabs.map((tab) => tab.id))}>
                 <X size={13} />
               </IconButton>
             </>
           )}
-          {!primary && <IconButton label="收起文件查看面板" size="sm" onClick={() => setOpen(false)}>
+          {!primary && <IconButton label={t('收起文件查看面板')} size="sm" onClick={() => setOpen(false)}>
             <PanelRightClose size={13} />
           </IconButton>}
         </div>
       </div>
 
+      {active && html && (
+        <div className="flex shrink-0 border-b border-qn-border px-2 py-1">
+          <div role="group" aria-label={t('HTML 视图')} className="qn-segment inline-grid auto-cols-fr grid-flow-col gap-1">
+            <button type="button" aria-pressed={active.view === 'preview'}
+              className="inline-flex min-h-6 items-center justify-center gap-1.5 whitespace-nowrap px-2 text-ui-sm"
+              onClick={() => setView(active.id, 'preview')}>
+              <Eye size={13} aria-hidden />
+              {t('HTML 预览')}
+            </button>
+            <button type="button" aria-pressed={active.view === 'source'}
+              className="inline-flex min-h-6 items-center justify-center gap-1.5 whitespace-nowrap px-2 text-ui-sm"
+              onClick={() => setView(active.id, 'source')}>
+              <Code size={13} aria-hidden />
+              {t('查看源码')}
+            </button>
+          </div>
+        </div>
+      )}
+
       {active ? (
         <TabBody
           editorRef={editorRef}
           tab={active}
-          projectRoot={scope && inProject(active) ? scope.cwd : undefined}
+          project={inProject(active) ? scope : undefined}
           onRefresh={() => refresh(active.id)}
           onLoadMore={() => loadMore(active.id)}
           onOpenFile={() => openFile({ targetId: active.targetId, path: active.path })}
@@ -224,8 +311,8 @@ export function FilePane({ className, scope, primary = false }: {
       ) : (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
           <FileText size={26} className="text-qn-dim" />
-          <div className="text-ui text-qn-muted">{primary ? '选择文件开始查看' : '点击对话里的文件路径或 Markdown 链接，在这里查看与编辑'}</div>
-          <div className="text-ui-sm text-qn-dim">Ctrl+S 保存、Ctrl+F 搜索、Ctrl+H 替换、Ctrl+G 跳转行</div>
+          <div className="text-ui text-qn-muted">{primary ? t('选择文件开始查看') : t('点击对话里的文件路径或 Markdown 链接，在这里查看与编辑')}</div>
+          <div className="text-ui-sm text-qn-dim">{t('Ctrl+S 保存、Ctrl+F 搜索、Ctrl+H 替换、Ctrl+G 跳转行')}</div>
         </div>
       )}
       <FileDialogs />

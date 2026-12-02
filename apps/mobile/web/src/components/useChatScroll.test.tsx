@@ -1,0 +1,90 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { expect, it, vi } from 'vitest'
+import { chatTimeline } from '../chatGroups'
+import { useChatScroll } from './useChatScroll'
+
+it('切回对话时保留正在阅读的历史，即使期间又收到消息和引导', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const entries = (count: number) => chatTimeline(Array.from({ length: count }, (_, index) => ({
+    kind: 'user', id: `message-${index}`, text: `消息 ${index}`,
+  })), [], false)
+
+  function Conversation({ id, timeline, steerCount = 0 }: {
+    id: string; timeline: ReturnType<typeof chatTimeline>; steerCount?: number
+  }) {
+    const scroll = useChatScroll({
+      chatKey: id, timeline, historyCursor: undefined, approvalCount: 0, progress: null,
+      interrupted: false, turnError: undefined, pendingSteerCount: steerCount, loadEarlierHistory: async () => {},
+    })
+    return (
+      <div ref={scroll.scrollRef} onScroll={scroll.updateScroll}>
+        <div ref={scroll.contentRef}>
+          {timeline.slice(scroll.firstVisible, scroll.lastVisible).map(({ key }) => <div key={key} data-chat-entry={key} />)}
+        </div>
+      </div>
+    )
+  }
+
+  try {
+    await act(() => root.render(<Conversation id="a" timeline={entries(80)} />))
+    const scroller = host.firstElementChild as HTMLDivElement
+    Object.defineProperties(scroller, { scrollHeight: { value: 4000 }, clientHeight: { value: 600 } })
+    await act(() => {
+      scroller.scrollTop = 240
+      scroller.dispatchEvent(new Event('scroll'))
+    })
+    await act(() => root.render(<Conversation id="b" timeline={entries(1)} />))
+    expect(scroller.scrollTop).toBe(4000)
+    await act(() => root.render(<Conversation id="a" timeline={entries(90)} steerCount={1} />))
+    expect(host.querySelector<HTMLElement>('[data-chat-entry]')?.dataset.chatEntry).toBe('message-20')
+    expect(scroller.scrollTop).toBe(240)
+  } finally {
+    await act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
+it('展开长历史时限制挂载范围，可继续前后翻页并回到最新', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class {
+    observe() {}
+    disconnect() {}
+  })
+  const timeline = chatTimeline(Array.from({ length: 600 }, (_, index) => ({
+    kind: 'user' as const, id: String(index), text: '消息',
+  })), undefined, false)
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  let actions!: ReturnType<typeof useChatScroll>
+  function History() {
+    actions = useChatScroll({
+      chatKey: 'long', timeline, historyCursor: null, approvalCount: 0,
+      progress: null, interrupted: false, turnError: undefined, pendingSteerCount: 0, loadEarlierHistory: async () => {},
+    })
+    return <div ref={actions.scrollRef}><div ref={actions.contentRef}>
+      {timeline.slice(actions.firstVisible, actions.lastVisible).map(({ key }) => <div key={key} data-chat-entry={key} />)}
+    </div></div>
+  }
+  try {
+    await act(() => root.render(<History />))
+    expect(actions.firstVisible).toBe(540)
+    for (let n = 0; n < 6; n++) await act(() => actions.showEarlier())
+    expect(actions.firstVisible).toBe(180)
+    expect(actions.lastVisible).toBe(360)
+    expect(host.querySelectorAll('[data-chat-entry]')).toHaveLength(180)
+    await act(() => actions.showNewer())
+    expect(actions.firstVisible).toBe(240)
+    await act(() => actions.jumpToLatest())
+    expect(actions.firstVisible).toBe(540)
+    expect(actions.lastVisible).toBe(600)
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    vi.unstubAllGlobals()
+  }
+})

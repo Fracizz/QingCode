@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mergeThreadSummaries, refreshThreadOrder, threadKey, threadPreviewText, toThreadSummaries, toTimestamp, withLocalThreads } from './threads'
+import { mergeThreadSummaries, nextCopyTitle, refreshThreadOrder, threadKey, threadPreviewText, toThreadSummaries, toTimestamp, withLocalThreads } from './threads'
 
 describe('会话列表归一化', () => {
   it('兼容秒/毫秒时间戳', () => {
@@ -24,6 +24,13 @@ describe('会话列表归一化', () => {
     expect(result[2]?.title).toBe('第一行')
     expect(result[2]?.preview).toBe('第一行\n第二行')
     expect(result[1]?.updatedAt).toBe(1_700_000_050_000)
+  })
+
+  it('仅 Codex 的对话带存储路径', () => {
+    const data = [{ id: 'a', preview: 'x', path: '/home/u/.codex/sessions/rollout-a.jsonl' }]
+    expect(toThreadSummaries({ data }, 'codex')[0]?.storagePath).toBe('/home/u/.codex/sessions/rollout-a.jsonl')
+    expect(toThreadSummaries({ data }, 'claude')[0]?.storagePath).toBeUndefined()
+    expect(toThreadSummaries({ data: [{ id: 'b', preview: 'x', path: null }] }, 'codex')[0]?.storagePath).toBeUndefined()
   })
 
   it('接受裸数组与非法输入', () => {
@@ -77,6 +84,23 @@ describe('会话悬浮摘要', () => {
     expect(threadPreviewText({ title: '第一行', preview: '第一…' })).toBe('第一…')
     expect(threadPreviewText({ title: '第一行', preview: '' })).toBe('')
   })
+
+  it('在截断摘要前去掉自动附件说明，保留正文里的引用和技能', () => {
+    const title = '[image.png] 改为新增项目'
+    const body = '/review 核对图片和 [项目说明]'
+    const file = '/project/' + '说明'.repeat(80) + '.md'
+    const raw = `${title}\n${body}\n\n附图编号（按本条消息中图片的先后顺序）：\n1. [image.png]\n\n附件文件（请按需读取）：\n- 项目说明: ${file}`
+    const [thread] = toThreadSummaries([{ id: 'attachments', preview: raw }])
+    expect(thread!.title).toBe(title)
+    expect(threadPreviewText(thread!)).toBe(body)
+    expect(threadPreviewText({ title, preview: raw })).toBe(body)
+    expect(threadPreviewText({ title: '示例', preview: '/review [image.png]' })).toBe('/review [image.png]')
+  })
+
+  it('保留用户撰写的非标准附图编号段落', () => {
+    const manual = '附图编号（按本条消息中图片的先后顺序）：\n请按方案里的编号整理。'
+    expect(threadPreviewText({ title: '第一行', preview: `第一行\n\n${manual}` })).toBe(manual)
+  })
 })
 
 describe('withLocalThreads', () => {
@@ -94,5 +118,20 @@ describe('withLocalThreads', () => {
   it('服务端已返回的会话以服务端为准', () => {
     const server = { ...summary('new', '/p', 5), title: '服务端标题' }
     expect(withLocalThreads([server], [summary('new', '/p', 2)], '/p')).toEqual([server])
+  })
+})
+
+describe('nextCopyTitle', () => {
+  it('首个分支编号为 2，之后按同名系列最大编号递增', () => {
+    expect(nextCopyTitle('用量和额度', ['用量和额度'])).toBe('用量和额度 (2)')
+    expect(nextCopyTitle('用量和额度', ['用量和额度', '用量和额度 (2)', '用量和额度 (4)'])).toBe('用量和额度 (5)')
+  })
+
+  it('从分支再分支时去掉原有后缀，不叠加', () => {
+    expect(nextCopyTitle('任务 (2)', ['任务', '任务 (2)'])).toBe('任务 (3)')
+  })
+
+  it('不同标题的编号互不影响', () => {
+    expect(nextCopyTitle('甲', ['甲乙 (7)', '乙 (3)'])).toBe('甲 (2)')
   })
 })

@@ -6,64 +6,57 @@ import { backendConfig } from './config'
 import { BackendRouter, RouterError, type WirePort } from './router'
 import {
   createTargetId,
-  readTargets,
   removeTarget,
   upsertDirectTarget,
   upsertTarget,
-  writeTargets,
+  withTargetMutation,
 } from './targetStore'
-import { loadSecret, removeSecret, saveSecret } from './secretStore'
+import { removeSecret, updateSecret } from './secretStore'
 import { isDirectInput, validateDirectInput } from './directInput'
 import { validateTargetInput } from './targetInput'
 import { registerDataMethods } from './registerData'
 import { registerMobileMethods } from './registerMobile'
 import { registerSettingsMethods } from './registerSettings'
 import { registerTargetMethods } from './registerTargets'
+import { clearImportedUsageReports } from './registerUsageReports'
 
 export const router = new BackendRouter()
 
-router.register('targets.list', async () => {
-  const targets = await readTargets(backendConfig.userData)
-  // 渲染进程据此决定连接时是否还要弹密码框；只回布尔值，明文不出 backend。
-  return Promise.all(
-    targets.map(async (target) => {
-      if (target.kind !== 'ssh' || target.auth.kind === 'agent') return target
-      const secret = await loadSecret(target.id).catch(() => null)
-      const saved = target.auth.kind === 'password' ? Boolean(secret?.password) : Boolean(secret?.passphrase)
-      return { ...target, hasSavedSecret: saved }
-    }),
-  )
-})
-
-router.register('targets.save', async (params) => {
+router.register('targets.save', (params) => withTargetMutation(backendConfig.userData, async (current, write) => {
   if (isDirectInput(params)) {
     const direct = validateDirectInput(params)
-    const current = await readTargets(backendConfig.userData)
     const { targets, target } = upsertDirectTarget(current, direct, `direct-${randomUUID()}`)
-    if (direct.token) {
-      // 只更新 token，保留同 id 下可能存在的其他凭据字段。
-      const saved = await loadSecret(target.id).catch(() => null)
-      await saveSecret(target.id, { ...(saved ?? {}), token: direct.token })
+    const token = direct.token
+    const previous = token ? await updateSecret(target.id, (saved) => ({ ...saved, token }), { replaceUnreadable: true }) : null
+    try {
+      await write(targets)
+    } catch (error) {
+      if (token) {
+        await updateSecret(target.id, (saved) => {
+          if (saved?.token !== token) return saved
+          const { token: _attempted, ...rest } = saved
+          return previous?.token ? { ...rest, token: previous.token } : rest
+        }).catch(() => undefined)
+      }
+      throw error
     }
-    await writeTargets(backendConfig.userData, targets)
     return target
   }
   const input = validateTargetInput(params)
-  const current = await readTargets(backendConfig.userData)
   const { targets, target } = upsertTarget(current, input, createTargetId())
-  await writeTargets(backendConfig.userData, targets)
+  await write(targets)
   return target
-})
+}))
 
-router.register('targets.remove', async ({ id }) => {
+router.register('targets.remove', ({ id }) => withTargetMutation(backendConfig.userData, async (current, write) => {
   if (!id || id === 'local') {
     throw new RouterError('invalid_params', '不能删除本机目标')
   }
-  const current = await readTargets(backendConfig.userData)
-  await writeTargets(backendConfig.userData, removeTarget(current, id))
+  await write(removeTarget(current, id))
   // 连接删除后不应留下可解密的旧凭据。
   await removeSecret(id).catch(() => undefined)
-})
+  await clearImportedUsageReports(backendConfig.userData, id).catch(() => undefined)
+}))
 
 const notImplemented: BackendMethod[] = [
   'target.connect',
@@ -103,11 +96,19 @@ if (parent) {
     if (!port || !data || typeof data !== 'object' || !('type' in data)) return
     if (data.type === 'download' && 'targetId' in data && 'root' in data && 'path' in data &&
       'destination' in data && typeof data.destination === 'string') {
+      let lastProgressAt = -Infinity
       void downloadFile(data.destination, (offset, length, version) =>
         router.invoke('server.req', {
           targetId: data.targetId, method: 'fs.project.read',
           params: { root: data.root, path: data.path, offset, length, version },
         }) as Promise<ProjectFileChunk>,
+        (progress) => {
+          const now = Date.now()
+          if (progress.written === progress.total || now - lastProgressAt >= 200) {
+            port.postMessage({ progress })
+            lastProgressAt = now
+          }
+        },
       ).then(() => port.postMessage({ ok: true }), (error: unknown) =>
         port.postMessage({ ok: false, message: error instanceof Error ? error.message : '下载失败' }),
       ).finally(() => port.close())

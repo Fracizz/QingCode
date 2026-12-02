@@ -5,9 +5,9 @@
 import type { Options } from '@anthropic-ai/claude-agent-sdk'
 import type { ServerMessage } from '@qn/protocol'
 import { describe, expect, it } from 'vitest'
-import type { AgentHostHub } from '../codexHost'
+import type { AgentHostHub } from '../agentHost'
 import { AsyncQueue, ClaudeBridge, type ClaudeDeps, type QueryLike } from './bridge'
-import type { Json } from './v2'
+import type { Json } from '../agentV2'
 
 const SDK_MODELS = [
   {
@@ -200,6 +200,8 @@ describe('Claude 模型/强度选择（桥层）', () => {
     ])
     expect(rows[0]?.serviceTiers).toEqual([])
     expect(query?.modelReads).toBe(1)
+    // 拿到真实表后广播一次，客户端据此替换会话开启前缓存的别名列表。
+    expect(notes(h, 'qingcode/models/updated')).toHaveLength(1)
 
     request(h, 'm-cached', 'model/list')
     const cached = ((await response(h, 'm-cached')).result ?? {}) as Json

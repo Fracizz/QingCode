@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { SavedSecret } from '../shared/backendApi'
 import { backendConfig } from './config'
+import { withFileMutation, writeFileAtomically } from './fileMutation'
 
 const SECRETS_FILE = 'secrets.json'
 const CIPHER_TIMEOUT_MS = 5000
@@ -155,16 +156,16 @@ export async function readSecretStore(userData: string): Promise<Record<string, 
   }
 }
 
-export async function writeSecretStore(
+export function writeSecretStore(
   userData: string,
   store: Readonly<Record<string, string>>
 ): Promise<void> {
   const file = join(userData, SECRETS_FILE)
-  const tmp = `${file}.tmp`
-  await mkdir(userData, { recursive: true })
-  await writeFile(tmp, JSON.stringify(parseSecretStore(store), null, 2) + '\n', 'utf8')
-  await rename(tmp, file)
+  return withFileMutation(file, () => writeSecrets(file, parseSecretStore(store)))
 }
+
+const writeSecrets = (file: string, store: Readonly<Record<string, string>>): Promise<void> =>
+  writeFileAtomically(file, JSON.stringify(store, null, 2) + '\n')
 
 export type SecretOptions = {
   userData?: string
@@ -197,10 +198,47 @@ export async function saveSecret(
     return
   }
   const userData = options.userData ?? backendConfig.userData
+  const file = join(userData, SECRETS_FILE)
   const cipher = options.cipher ?? defaultSecretCipher()
-  const encoded = await cipher.encrypt(serializeStoredSecret(parsed))
-  const store = await readSecretStore(userData)
-  await writeSecretStore(userData, withSecret(store, targetId, encoded))
+  await withFileMutation(file, async () => {
+    const encoded = await cipher.encrypt(serializeStoredSecret(parsed))
+    const store = await readSecretStore(userData)
+    await writeSecrets(file, withSecret(store, targetId, encoded))
+  })
+}
+
+/** 解密和字段合并也在写入队列内，避免并发更新不同字段时覆盖彼此。 */
+export async function updateSecret(
+  targetId: string,
+  update: (current: StoredSecret | null) => StoredSecret | null,
+  options: SecretOptions & { replaceUnreadable?: boolean } = {},
+): Promise<StoredSecret | null> {
+  if (!targetId) return null
+  const userData = options.userData ?? backendConfig.userData
+  const file = join(userData, SECRETS_FILE)
+  const cipher = options.cipher ?? defaultSecretCipher()
+  return withFileMutation(file, async () => {
+    const store = await readSecretStore(userData)
+    const encoded = store[targetId]
+    let previous: StoredSecret | null = null
+    if (encoded) {
+      try {
+        previous = parseStoredSecret(await cipher.decrypt(encoded))
+      } catch (error) {
+        // 用户明确提供新凭据时允许修复旧密文。其他更新保留无法读取的记录。
+        if (!options.replaceUnreadable) throw error
+      }
+    }
+    const result = update(previous)
+    if (result === previous) return previous
+    const next = parseStoredSecret(result)
+    if (next) {
+      await writeSecrets(file, withSecret(store, targetId, await cipher.encrypt(serializeStoredSecret(next))))
+    } else if (encoded) {
+      await writeSecrets(file, withoutSecret(store, targetId))
+    }
+    return previous
+  })
 }
 
 export async function removeSecret(
@@ -209,7 +247,9 @@ export async function removeSecret(
 ): Promise<void> {
   if (!targetId) return
   const userData = options.userData ?? backendConfig.userData
-  const store = await readSecretStore(userData)
-  if (!(targetId in store)) return
-  await writeSecretStore(userData, withoutSecret(store, targetId))
+  const file = join(userData, SECRETS_FILE)
+  await withFileMutation(file, async () => {
+    const store = await readSecretStore(userData)
+    if (Object.hasOwn(store, targetId)) await writeSecrets(file, withoutSecret(store, targetId))
+  })
 }

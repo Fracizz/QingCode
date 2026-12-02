@@ -49,6 +49,15 @@ const readResult = (overrides: Partial<FsReadResult> = {}): FsReadResult => ({
   ...overrides,
 })
 
+it('重新打开同一文件的本轮差异时，复用标签并显示新差异', () => {
+  const previous = createTab(diffReq('text'), 'existing')
+  const diff = '@@ -1 +1 @@\n-b\n+c'
+  const incoming = createTab({ kind: 'diff', targetId: 'local', path: '/repo/src/a.ts', cwd: '/repo', mode: 'text', diff }, 'new')
+  expect(upsertTab([previous], incoming)).toMatchObject({
+    id: 'existing', created: false, tabs: [{ diff, sourceDiff: diff }],
+  })
+})
+
 describe('标签工厂与去重', () => {
   it('文件标签带行号、父目录 cwd；text 差异直接就绪', () => {
     const file = createTab(fileReq(), 'f1')

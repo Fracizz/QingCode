@@ -9,10 +9,10 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { PROTOCOL_VERSION, encodeFrame, FrameDecoder } from '@qn/protocol'
+import { AGENT_CAPABILITIES, PROTOCOL_VERSION, encodeFrame, FrameDecoder } from '@qn/protocol'
 import { build } from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { readToken, resolvePaths } from '../paths'
+import { readDaemonJson, readToken, resolvePaths } from '../paths'
 import { PiRpcProcess } from './rpc'
 import { resolvePiExecutable } from './resolve'
 
@@ -117,7 +117,14 @@ describe('pi 桥端到端（daemon + 假 pi RPC）', () => {
     fs.mkdirSync(stateDir, { recursive: true })
     fs.mkdirSync(sessionsDir, { recursive: true })
     bundle = path.join(root, 'qn-server.cjs')
-    piPath = JSON.stringify([process.execPath, fakePi])
+    const windows = process.platform === 'win32'
+    piPath = path.join(root, windows ? 'fake-pi.cmd' : 'fake-pi')
+    const quote = (value: string) => windows
+      ? '"' + value.replace(/%/g, '%%') + '"'
+      : "'" + value.replace(/'/g, "'\\''") + "'"
+    const command = [process.execPath, fakePi].map(quote).join(' ')
+    fs.writeFileSync(piPath, windows ? '@echo off\r\n' + command + ' %*\r\n'
+      : '#!/bin/sh\nexec ' + command + ' "$@"\n', { mode: 0o700 })
 
     await build({
       entryPoints: [mainEntry],
@@ -146,7 +153,8 @@ describe('pi 桥端到端（daemon + 假 pi RPC）', () => {
     })
     const deadline = Date.now() + 15_000
     while (Date.now() < deadline) {
-      const found = readToken(paths)
+      // token 在 IPC 开始监听前写入，等 daemon 发布状态后再连接。
+      const found = readDaemonJson(paths) && readToken(paths)
       if (found) {
         token = found
         break
@@ -172,8 +180,8 @@ describe('pi 桥端到端（daemon + 假 pi RPC）', () => {
     expect((await client.hello(token)).t).toBe('welcome')
     const opened = await client.req('codex.open', { agent: 'pi', piPath })
     expect(opened.initialize).toBeNull()
-    expect(opened.capabilities).toEqual({ approvals: false, rateLimits: false, ephemeralNoTools: true })
-    expect(opened.agentVersion).toBe('test')
+    expect(opened.capabilities).toEqual(AGENT_CAPABILITIES.pi)
+    expect(opened.agentVersion).toBe('0.0.1')
     expect(opened.lastSeq).toBe(0)
     expect(await client.req('codex.attach', { agent: 'pi', sinceSeq: 0 })).toMatchObject({
       lastSeq: 0,
@@ -249,6 +257,13 @@ describe('pi 桥端到端（daemon + 假 pi RPC）', () => {
 
     const status = await client.req('codex.status', { agent: 'pi' })
     expect(status.activeTurns).toBe(0)
+    expect(status.pid).toBeTypeOf('number')
+    await client.req('agent.restart', { agent: 'pi', piPath })
+    expect(await client.wait((frame) => frame.t === 'evt' && frame.name === 'codex.exited')).toMatchObject({
+      payload: { agent: 'pi', restarting: true },
+    })
+    expect(await client.req('codex.status', { agent: 'pi' })).toEqual({ running: true, activeTurns: 0 })
+    expect(() => process.kill(status.pid as number, 0)).toThrow()
     client.close()
   }, 40_000)
 
@@ -294,10 +309,49 @@ describe('pi 桥端到端（daemon + 假 pi RPC）', () => {
     expect(((read.msg as Frame).result as Frame).thread).toMatchObject({
       id: historyId,
       cwd,
+      path: path.join(root, 'sessions', `${historyId}.jsonl`),
       turns: [{ items: [expect.objectContaining({ type: 'userMessage' }), expect.objectContaining({ type: 'agentMessage' })] }],
     })
     client.close()
   }, 30_000)
+
+  it('定时任务发起独立的 pi 轮次并在断开连接后留下历史', async () => {
+    const creator = new Client(endpoint)
+    const viewer = new Client(endpoint)
+    try {
+      await creator.hello(token)
+      const input = {
+        cwd: root, name: 'pi 报告', prompt: '列出当前目录', agent: 'pi', enabled: false,
+        piAcknowledged: true, cadence: { frequency: 'daily', time: '09:00', timeZone: 'UTC' },
+        runtime: { piPath },
+      }
+      const task = await creator.req('schedule.upsert', input)
+      const args = { cwd: root, id: task.id }
+      const run = await creator.req('schedule.runNow', args)
+      creator.close()
+
+      await viewer.hello(token)
+      const opened = await viewer.req('codex.open', { agent: 'pi', piPath })
+      await viewer.req('codex.attach', { agent: 'pi', sinceSeq: Number(opened.lastSeq) - 50 })
+      await viewer.wait((frame) => frame.name === 'schedule.changed' ||
+        (frame.msg as Frame)?.method === 'turn/completed')
+      await expect.poll(() => viewer.req('schedule.runs', args)).toMatchObject([
+        { id: run.runId, agent: 'pi', status: 'succeeded', threadId: expect.any(String) },
+      ])
+      const [first] = await viewer.req('schedule.runs', args) as unknown as { threadId: string }[]
+      const threadId = first!.threadId
+      await viewer.req('schedule.upsert', { ...input, id: task.id, threadId })
+      const continued = await viewer.req('schedule.runNow', args)
+      await expect.poll(() => viewer.req('schedule.runs', args)).toMatchObject([
+        { id: continued.runId, agent: 'pi', status: 'succeeded', threadId },
+        { id: run.runId, agent: 'pi', status: 'succeeded', threadId },
+      ])
+    } finally {
+      creator.close()
+      viewer.close()
+    }
+  })
+
 })
 
 describe.skipIf(process.env.QN_PI_E2E !== '1')('真实 pi 集成（QN_PI_E2E=1）', () => {

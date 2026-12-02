@@ -1,5 +1,8 @@
 package com.qingcode.next;
 
+import java.net.URI;
+import java.io.IOException;
+import java.io.StringReader;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Set;
@@ -36,8 +39,27 @@ public final class PureLogicTest {
     check(Fingerprints.normalize(null) == null, "reject null fp");
     verifyPairingLinks();
     verifyDownloadInputs();
-    verifyUpdateUrl();
+    verifyApkSigners();
+    verifyReleaseUrls();
+    verifyLanguageRules();
+    verifyScreenCorner();
+    verifyEventLines();
     System.out.println("pure logic tests passed");
+  }
+
+  private static void verifyEventLines() throws Exception {
+    String longLine = "中".repeat(8193);
+    EventLines reader = new EventLines(new StringReader("short\r\n" + longLine + "\n\nend"), longLine.length());
+    check("short".equals(reader.next()), "NDJSON CRLF");
+    check(longLine.equals(reader.next()), "NDJSON retains multi-chunk lines");
+    check("".equals(reader.next()), "NDJSON empty line");
+    check("end".equals(reader.next()) && reader.next() == null, "NDJSON final line");
+    try {
+      new EventLines(new StringReader(longLine), longLine.length() - 1).next();
+      throw new AssertionError("NDJSON must enforce the line limit");
+    } catch (IOException expected) {
+      check(expected.getMessage() != null, "NDJSON overlong line reports error");
+    }
   }
 
   private static void verifyPairingLinks() {
@@ -71,6 +93,18 @@ public final class PureLogicTest {
     check("image/png".equals(NativeFileRules.imageMime(new byte[] { (byte) 0x89, 'P', 'N', 'G', 13, 10, 26, 10 })), "PNG signature");
     check("image/webp".equals(NativeFileRules.imageMime("RIFF0000WEBP".getBytes(java.nio.charset.StandardCharsets.US_ASCII))), "WebP signature");
     check(NativeFileRules.imageMime(new byte[] { '<', 's', 'v', 'g', '>' }) == null, "rejects unknown image payloads");
+    byte[] heic = { 0, 0, 0, 24, 'f', 't', 'y', 'p', 'h', 'e', 'i', 'c', 0, 0, 0, 0, 'm', 'i', 'f', '1', 'h', 'e', 'i', 'c' };
+    check(NativeFileRules.isHeif(heic, null), "HEIC major brand");
+    byte[] compatible = { 0, 0, 0, 20, 'f', 't', 'y', 'p', 'a', 'b', 'c', 'd', 0, 0, 0, 0, 'm', 'i', 'f', '1' };
+    check(NativeFileRules.isHeif(compatible, null), "HEIF compatible brand");
+    byte[] mp4 = { 0, 0, 0, 20, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 'h', 'e', 'i', 'c', 'm', 'p', '4', '1' };
+    check(!NativeFileRules.isHeif(mp4, null), "minor version is not a brand");
+    check(NativeFileRules.isHeif(null, "image/HEIC"), "HEIC declared mime");
+    check(!NativeFileRules.isHeif(new byte[] { (byte) 0xff, (byte) 0xd8, (byte) 0xff }, "image/jpeg"), "JPEG is not HEIF");
+    check(NativeFileRules.imagePreset("medium").maxEdge == 1600, "medium preset");
+    check(NativeFileRules.imagePreset(null).maxEdge == 1600, "default preset is medium");
+    check(NativeFileRules.imagePreset("high").maxEdge < NativeFileRules.imagePreset("medium").maxEdge, "high compresses more");
+    check(NativeFileRules.imagePreset("low").keepOriginal && !NativeFileRules.imagePreset("medium").keepOriginal, "low keeps originals");
   }
 
   private static void rejectsDownloadChunk(String raw) {
@@ -82,19 +116,60 @@ public final class PureLogicTest {
     }
   }
 
-  private static void verifyUpdateUrl() {
-    check(NativeFileRules.updateUrl("https://example.com/Next.APK?edition=next") != null, "allows explicit HTTPS APK");
-    check(NativeFileRules.updateUrl("https://[2001:db8::1]:444/Next.apk") != null, "allows explicit IPv6 update endpoint");
-    check(NativeFileRules.updateUrl("http://example.com/Next.apk") == null, "rejects plaintext");
-    check(NativeFileRules.updateUrl("https://example.com/releases") == null, "requires APK path");
-    check(NativeFileRules.updateUrl("https://example.com/releases?apk=Next.apk") == null, "query cannot masquerade as APK path");
-    check(NativeFileRules.updateUrl("https://user@example.com/Next.apk") == null, "rejects authority credentials");
-    check(NativeFileRules.updateUrl("https://example.com:65536/Next.apk") == null, "rejects invalid port");
-    check(NativeFileRules.updateUrl("https://example.com/Next.apk#fragment") == null, "rejects fragments");
+  private static void verifyApkSigners() {
     check(NativeFileRules.matchingSigners(Set.of("A", "B"), Set.of("B", "A")), "requires same signer set");
     check(!NativeFileRules.matchingSigners(Set.of("A"), Set.of("A", "B")), "rejects new signer");
     check(!NativeFileRules.matchingSigners(Set.of("A", "B"), Set.of("A")), "rejects missing signer");
     check(!NativeFileRules.matchingSigners(Set.of(), Set.of()), "rejects unsigned packages");
+  }
+
+  private static void verifyReleaseUrls() {
+    String version = "0.0.3-beta.10";
+    String github = "https://github.com/Fracizz/QingCode/releases/download/next-v" + version
+      + "/QingCode-Next-" + version + "-android.apk";
+    URI asset = NativeFileRules.releaseDownloadUrl(github, version);
+    check(asset != null, "accepts the official GitHub APK");
+    check(NativeFileRules.releaseDownloadUrl("https://example.com/Next.apk", version) == null, "rejects a custom APK URL");
+    check(NativeFileRules.releaseDownloadUrl(github, "0.0.3") == null, "checks the GitHub release version");
+    check(NativeFileRules.releaseDownloadUrl("https://gitee.com/owner/repo/releases/download/next-v0.0.3/file.apk", "0.0.3") != null,
+      "accepts Gitee release attachments");
+    check(NativeFileRules.releaseMetadataUrl("https://api.github.com/repos/Fracizz/QingCode/releases?per_page=100") != null,
+      "accepts GitHub metadata");
+    check(NativeFileRules.releaseMetadataUrl("https://gitee.com/api/v5/repos/owner/repo/releases/12/attach_files?per_page=100") != null,
+      "accepts Gitee attachment metadata");
+    check(NativeFileRules.releaseMetadataUrl("https://github.com/other/project/releases?per_page=100") == null,
+      "rejects an unrelated metadata endpoint");
+    check(NativeFileRules.releaseRedirectUrl(asset, "https://release-assets.githubusercontent.com/object?sig=abc", true) != null,
+      "allows GitHub asset delivery");
+    check(NativeFileRules.releaseRedirectUrl(asset, "https://release-assets.githubusercontent.com.evil.invalid/object", true) == null,
+      "rejects a deceptive redirect host");
+    check(NativeFileRules.releaseRedirectUrl(asset, "http://github.com/object", true) == null, "rejects a plaintext redirect");
+  }
+
+  private static void verifyLanguageRules() {
+    check(LanguageRules.validPreference("system") && LanguageRules.validPreference("zh")
+      && LanguageRules.validPreference("en"), "accepts language preferences");
+    check(!LanguageRules.validPreference(null) && !LanguageRules.validPreference("")
+      && !LanguageRules.validPreference("zh-CN"), "rejects other language preferences");
+    for (String tag : new String[] { "zh", "zh-CN", "zh-Hant-TW", "ZH_hk" }) {
+      check("zh".equals(LanguageRules.resolve("system", tag)), "follows Chinese system language " + tag);
+    }
+    for (String tag : new String[] { "en-US", "ja-JP", "zha", "", null }) {
+      check("en".equals(LanguageRules.resolve("system", tag)), "falls back to English for " + tag);
+    }
+    check("en".equals(LanguageRules.resolve("en", "zh-CN")), "English preference wins");
+    check("zh".equals(LanguageRules.resolve("zh", "en-US")), "Chinese preference wins");
+  }
+
+  private static void verifyScreenCorner() {
+    check(ScreenCorner.extraBottomGap(0, 0, 0) == 0, "square screen needs no gap");
+    check(ScreenCorner.extraBottomGap(18, 0, 0) == 0, "tiny corner needs no gap");
+    check(Math.abs(ScreenCorner.extraBottomGap(30, 0, 0) - 8f) < 0.1f, "gap for 30 radius");
+    check(Math.abs(ScreenCorner.extraBottomGap(40, 0, 0) - 13.6f) < 0.1f, "gap for 40 radius");
+    check(Math.abs(ScreenCorner.extraBottomGap(55, 0, 0) - 23.4f) < 0.1f, "gap for 55 radius");
+    check(ScreenCorner.extraBottomGap(40, 24, 0) == 0, "navigation area already clears the corner");
+    check(ScreenCorner.extraBottomGap(40, 300, 0) == 0, "keyboard needs no gap");
+    check(ScreenCorner.extraBottomGap(40, 0, 40) == 0, "side inset moves the box past the corner");
   }
 
   private static void check(boolean condition, String name) {

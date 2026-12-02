@@ -1,0 +1,238 @@
+// @vitest-environment jsdom
+import { EditorView } from '@codemirror/view'
+import { act, createRef, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { Composer } from '../../components/Composer'
+import { ReplyMarkdown } from '../../components/MessageMarkdown'
+import { TooltipProvider } from '../../components/primitives'
+import { MessageFileContext } from '../../components/useMessageFileContext'
+import { copyText } from '../../lib/clipboard'
+import { useCodex } from '../../store/codex'
+import { useDock } from '../../store/dock'
+import { useTargets } from '../../store/targets'
+import { serverCall } from '../workspace/serverCall'
+import { FilePane } from './FilePane'
+import { createTab } from './filesModel'
+import { useFiles } from './filesStore'
+
+vi.mock('../../lib/clipboard', () => ({ copyText: vi.fn(async () => true) }))
+vi.mock('../workspace/serverCall', () => ({ onServerEvt: vi.fn(), serverCall: vi.fn() }))
+
+const initialChat = useCodex.getState()
+const initialTarget = useTargets.getState()
+const initialDock = useDock.getState()
+let host: HTMLDivElement
+let root: ReturnType<typeof createRoot>
+
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  Element.prototype.scrollIntoView = vi.fn()
+  host = document.body.appendChild(document.createElement('div'))
+  root = createRoot(host)
+})
+
+afterEach(async () => {
+  await act(() => root.unmount())
+  host.remove()
+  useFiles.getState().closeAll()
+  useCodex.setState(initialChat, true)
+  useTargets.setState(initialTarget, true)
+  useDock.setState(initialDock, true)
+  Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
+  vi.unstubAllGlobals()
+  vi.clearAllMocks()
+})
+
+const menuItem = (label: string) => Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+  .find((item) => item.textContent === label)!
+
+async function openEditorMenu(element: Element, clientY = 60) {
+  await act(() => element.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientY })))
+}
+
+it.each([
+  ['主聊', undefined, 'main-target'],
+  ['侧聊', { targetId: 'side-target', cwd: '/side' }, 'side-target'],
+] as const)('%s 的历史预览引用打开对应目标的 HTML，可以切换源码和重开', async (_label, context, targetId) => {
+  const path = '/workspace/.dev/feature_a_b 预览.html'
+  const reference = `\uE200visualize\uE202${JSON.stringify({ path, title: '平板布局' })}\uE201`
+  const content = '<details open><summary>Git 信息</summary>main</details><script>void 0</script>'
+  const size = new TextEncoder().encode(content).length
+  vi.mocked(serverCall).mockResolvedValue({
+    path, content, size, mtimeMs: 1, offset: 0, length: size, encoding: 'utf8', truncated: false, binary: false,
+  })
+  useCodex.setState({ currentTargetId: 'main-target', currentCwd: '/workspace' })
+  useDock.getState().setView('chat')
+
+  await act(() => root.render(<TooltipProvider>
+    <MessageFileContext.Provider value={context}>
+      <ReplyMarkdown text={`前文\n\n${reference}\n\n\`\`\`text\n${reference}\n\`\`\``} streaming={false} />
+    </MessageFileContext.Provider>
+    <FilePane />
+  </TooltipProvider>))
+  const links = [...host.querySelectorAll<HTMLButtonElement>('button')].filter((button) => button.textContent === '查看预览：平板布局')
+  expect(links).toHaveLength(1)
+  expect(serverCall).not.toHaveBeenCalled()
+  await act(() => links[0]!.click())
+  expect(serverCall).toHaveBeenCalledWith(targetId, 'fs.read', { path })
+  const frame = host.querySelector('iframe')!
+  expect(frame.getAttribute('sandbox')).toBe('')
+  expect(frame.srcdoc).toContain('<details open=""><summary>Git 信息</summary>')
+  expect(frame.srcdoc).not.toContain('<script>')
+  expect(host.querySelector('.cm-editor')).toBeNull()
+
+  const source = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="HTML 视图"] button')]
+    .find((button) => button.textContent === '查看源码')!
+  await act(() => source.click())
+  expect(host.querySelector('iframe')).toBeNull()
+  expect(host.querySelector('.cm-editor')).not.toBeNull()
+  await act(() => links[0]!.click())
+  expect(host.querySelector('iframe')).not.toBeNull()
+  expect(useFiles.getState().tabs).toHaveLength(1)
+})
+
+it('普通 HTML 路径打开源码，可用文字按钮预览内联动画并保留未保存的编辑', async () => {
+  const path = 'D:\\code\\qingcode-next\\tmp\\thinking-preview\\index.html'
+  const content = '<style>@keyframes spin { to { rotate: 1turn } } circle { animation: spin 1s infinite }</style>\n' +
+    '<svg viewBox="0 0 14 14"><circle cx="7" cy="7" r="5" /></svg>'
+  const size = new TextEncoder().encode(content).length
+  vi.mocked(serverCall).mockResolvedValue({
+    path, content, size, mtimeMs: 1, offset: 0, length: size, encoding: 'utf8', truncated: false, binary: false,
+  })
+  useCodex.setState({ currentTargetId: 'ssh-windows', currentCwd: 'D:\\code\\qingcode-next' })
+  useDock.getState().setView('chat')
+
+  await act(() => root.render(<TooltipProvider>
+    <ReplyMarkdown text={'打开 `tmp/thinking-preview/index.html`'} streaming={false} />
+    <FilePane />
+  </TooltipProvider>))
+  await act(() => host.querySelector<HTMLButtonElement>('code button')!.click())
+  expect(serverCall).toHaveBeenCalledExactlyOnceWith('ssh-windows', 'fs.read', { path })
+
+  const group = host.querySelector('[role="group"][aria-label="HTML 视图"]')!
+  const [preview, source] = group.querySelectorAll('button')
+  expect(preview!.textContent).toBe('HTML 预览')
+  expect(source!.textContent).toBe('查看源码')
+  expect(source!.getAttribute('aria-pressed')).toBe('true')
+  const editor = EditorView.findFromDOM(host.querySelector<HTMLElement>('.cm-editor')!)!
+  const edit = '\n<p>未保存的修改</p>'
+  await act(() => editor.dispatch({ changes: { from: editor.state.doc.length, insert: edit } }))
+
+  await act(() => preview!.click())
+  expect(preview!.getAttribute('aria-pressed')).toBe('true')
+  expect(source!.getAttribute('aria-pressed')).toBe('false')
+  const frame = host.querySelector('iframe')!
+  expect(frame.srcdoc).toContain('@keyframes spin')
+  expect(frame.srcdoc).toContain('<circle')
+  expect(frame.srcdoc).toContain(edit)
+
+  await act(() => source!.click())
+  expect(host.querySelector('iframe')).toBeNull()
+  expect(EditorView.findFromDOM(host.querySelector<HTMLElement>('.cm-editor')!)!.state.doc.toString()).toBe(content + edit)
+  const tab = useFiles.getState().tabs[0]!
+  expect(tab.dirty).toBe(true)
+  await act(() => useFiles.getState().edit(tab.id, content))
+})
+
+it.each([
+  ['codex', 'local', '/work', '/work/src/my notes.md'],
+  ['claude', 'ssh-linux', '/work', '/work/src/my notes.md'],
+  ['pi', 'ssh-windows', 'C:\\work', 'C:\\work\\src\\my notes.md'],
+] as const)('从源码和 Markdown 预览追加行引用到 %s 主对话，保留草稿并聚焦', async (agent, targetId, cwd, path) => {
+  const content = 'first\nsecond\nthird'
+  const tab = { ...createTab({ kind: 'file', targetId, path }, 'range'), content, status: 'ready' as const, view: 'source' as const }
+  useFiles.setState({ tabs: [tab], activeId: tab.id })
+  useCodex.setState({ currentTargetId: targetId, currentCwd: cwd, currentAgent: agent })
+  useDock.getState().setView('files')
+  const boundary = createRef<HTMLDivElement>()
+  const onSend = vi.fn()
+  function Workbench() {
+    const [draft, setDraft] = useState('已有草稿')
+    const [side, setSide] = useState('侧聊草稿')
+    const files = useDock((state) => state.view === 'files')
+    const props = { agent, suggestionBoundaryRef: boundary, onSend, onInterrupt: vi.fn(), running: false,
+      sending: false, error: null, onClearError: vi.fn() }
+    return <TooltipProvider>
+      <div hidden={files}>
+        <Composer {...props} value={draft} onChange={setDraft} />
+        <Composer {...props} compact value={side} onChange={setSide} />
+      </div>
+      {files && <FilePane primary scope={{ targetId, cwd }} />}
+    </TooltipProvider>
+  }
+
+  await act(() => root.render(<Workbench />))
+  const editor = EditorView.findFromDOM(host.querySelector<HTMLElement>('.cm-editor')!)!
+  await act(() => editor.dispatch({ selection: { anchor: editor.state.doc.line(3).from, head: 2 } }))
+  await openEditorMenu(editor.contentDOM)
+  await act(() => menuItem('复制引用').click())
+  const reference = 'src/my notes.md#L1-L2'
+  expect(copyText).toHaveBeenCalledExactlyOnceWith(reference)
+  expect(useTargets.getState().notice).toBe('已复制引用')
+  expect(useDock.getState().view).toBe('files')
+
+  await openEditorMenu(editor.contentDOM)
+  await act(() => menuItem('复制选中文字').click())
+  expect(copyText).toHaveBeenLastCalledWith('rst\nsecond\n')
+
+  await openEditorMenu(editor.contentDOM)
+  await act(() => menuItem('添加到对话').click())
+  const [mainArea, sideArea] = host.querySelectorAll('textarea')
+  expect(useDock.getState().view).toBe('chat')
+  expect(mainArea?.value).toBe(`已有草稿\n${reference}\n`)
+  expect(document.activeElement).toBe(mainArea)
+  expect(mainArea?.selectionStart).toBe(mainArea?.value.length)
+  expect(sideArea?.value).toBe('侧聊草稿')
+
+  const previewContent = '标题\r\n\r\n第一行\r\n第二行\r\n\r\n- **第三行**\r\n- 第四行'
+  await act(() => {
+    useFiles.setState({ tabs: [{ ...tab, content: previewContent, view: 'preview' }] })
+    useDock.getState().setView('files')
+  })
+  const preview = host.querySelector('.qn-file-preview')!
+  const paragraph = preview.querySelectorAll('p')[1]!
+  const lastItem = preview.querySelectorAll('li')[1]!
+  const text = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT).nextNode()!
+  const nextText = document.createTreeWalker(lastItem, NodeFilter.SHOW_TEXT).nextNode()!
+  window.getSelection()!.setBaseAndExtent(nextText, 0, text, '第一行\n'.length)
+  await openEditorMenu(paragraph)
+  expect(menuItem('复制路径')).toBeUndefined()
+  await act(() => menuItem('添加到对话').click())
+  expect(useDock.getState().view).toBe('chat')
+  expect(mainArea?.value).toBe(`已有草稿\n${reference}\nsrc/my notes.md#L4-L6\n`)
+  expect(document.activeElement).toBe(mainArea)
+  expect(sideArea?.value).toBe('侧聊草稿')
+  expect(onSend).not.toHaveBeenCalled()
+})
+
+it('只读源码按右键所在行生成引用，没有对话时仍可复制，空文件禁用引用', async () => {
+  const cwd = '/work'
+  const source = createTab({ kind: 'file', targetId: 'local', path: '/work/src/a.ts' }, 'read-only')
+  const tab = { ...source, content: 'a\nb', status: 'ready' as const, truncated: true }
+  useFiles.setState({ tabs: [tab], activeId: tab.id })
+  await act(() => root.render(<TooltipProvider><FilePane primary scope={{ targetId: 'local', cwd }} /></TooltipProvider>))
+  const editor = EditorView.findFromDOM(host.querySelector<HTMLElement>('.cm-editor')!)!
+  expect(editor.state.readOnly).toBe(true)
+  vi.spyOn(editor, 'documentTop', 'get').mockReturnValue(20)
+  const block = editor.lineBlockAt(editor.state.doc.line(2).from)
+  const lineAtHeight = vi.spyOn(editor, 'lineBlockAtHeight').mockReturnValue(block)
+  const rowHeight = (block.top + block.bottom) / 2
+  await openEditorMenu(editor.contentDOM, 20 + rowHeight)
+  await act(() => menuItem('添加到对话').click())
+  expect(useTargets.getState().notice).toBe('请先打开当前项目的对话')
+
+  await openEditorMenu(editor.contentDOM, 20 + rowHeight)
+  await act(() => menuItem('复制引用').click())
+  expect(lineAtHeight).toHaveBeenLastCalledWith(rowHeight)
+  expect(copyText).toHaveBeenCalledExactlyOnceWith('src/a.ts#L2')
+
+  await openEditorMenu(editor.contentDOM, 20 + block.bottom + 20)
+  expect(menuItem('复制引用').getAttribute('aria-disabled')).toBe('true')
+  await act(() => document.querySelector('[role="menu"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+
+  await act(() => useFiles.setState({ tabs: [{ ...tab, content: '' }] }))
+  await openEditorMenu(editor.contentDOM, 20 + rowHeight)
+  expect(menuItem('添加到对话').getAttribute('aria-disabled')).toBe('true')
+  expect(menuItem('复制引用').getAttribute('aria-disabled')).toBe('true')
+})

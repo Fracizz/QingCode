@@ -1,0 +1,118 @@
+import { AGENT_CAPABILITIES } from './agents'
+import type { AgentKind } from './messages'
+
+/**
+ * 定时任务的权限等级，与对话的访问模式同名：
+ * default 请求批准、auto 替我批准、fullAccess 完全访问、plan 计划模式（需要 planMode 能力）。
+ * 定时运行无人值守，所以 default 对 Codex 仍强制只读沙箱，需要批准时在运行记录里处理。
+ */
+export type ScheduleAccessMode = 'default' | 'auto' | 'fullAccess' | 'plan'
+
+export function scheduleAccessModes(agent: AgentKind): readonly ScheduleAccessMode[] {
+  // pi 没有逐次审批，按自身配置执行，不提供档位。
+  if (!AGENT_CAPABILITIES[agent].accessModes) return []
+  return AGENT_CAPABILITIES[agent].planMode ? ['plan', 'default', 'auto', 'fullAccess'] : ['default', 'auto', 'fullAccess']
+}
+
+/** 未选择时的档位，也是旧任务缺少该字段时的取值：保持各 Agent 原有的定时运行行为。 */
+export function defaultScheduleAccess(agent: AgentKind): ScheduleAccessMode {
+  return AGENT_CAPABILITIES[agent].planMode ? 'plan' : 'default'
+}
+
+export function parseScheduleAccess(agent: AgentKind, value: unknown): ScheduleAccessMode {
+  const fallback = defaultScheduleAccess(agent)
+  if (value === undefined || value === null) return fallback
+  const allowed = scheduleAccessModes(agent)
+  return allowed.length && allowed.includes(value as ScheduleAccessMode) ? value as ScheduleAccessMode : fallback
+}
+
+export type ScheduleFrequency = 'daily' | 'weekdays' | 'weekly'
+
+export type ScheduleCadence = {
+  frequency: ScheduleFrequency
+  time: string
+  timeZone: string
+  weekday?: number
+}
+
+export type ScheduleRunStatus =
+  | 'running' | 'waiting' | 'succeeded' | 'failed' | 'interrupted' | 'skipped' | 'missed' | 'rateLimited'
+
+export type ScheduleRunReason =
+  | 'agentUnavailable' | 'profileChanged' | 'projectUnavailable' | 'startFailed' | 'permissionsUnavailable'
+  | 'timeout' | 'agentExited' | 'daemonRestarted' | 'turnFailed' | 'busy' | 'threadBusy' | 'threadUnavailable'
+
+export type ScheduleRun = {
+  id: string
+  agent: AgentKind
+  scheduledAt: number | null
+  startedAt: number | null
+  finishedAt: number | null
+  status: ScheduleRunStatus
+  threadId?: string
+  reason?: ScheduleRunReason
+}
+
+export type ScheduleInput = {
+  id?: string
+  cwd: string
+  name: string
+  agent: AgentKind
+  /** 已有会话 ID。null 切回每次新建，省略时保留已保存的选择。 */
+  threadId?: string | null
+  prompt: string
+  cadence: ScheduleCadence
+  enabled: boolean
+  /** 省略时沿用各 Agent 的默认档位，见 defaultScheduleAccess。 */
+  access?: ScheduleAccessMode
+  /** 模型 id；null 或省略表示跟随 Agent 自身配置。 */
+  model?: string | null
+  /** 思考程度（推理强度）；只有选定模型且该模型提供档位时有效。 */
+  effort?: string | null
+  piAcknowledged?: boolean
+  /** 选择完全访问时必须为 true，确认该任务无人值守地跳过审批。 */
+  fullAccessAcknowledged?: boolean
+}
+
+export type ScheduleSummary = Omit<ScheduleInput, 'id' | 'piAcknowledged' | 'fullAccessAcknowledged' | 'threadId' | 'access'> & {
+  id: string
+  /** 旧目标不返回该字段，客户端按 defaultScheduleAccess 兜底。 */
+  access?: ScheduleAccessMode
+  threadId?: string
+  nextRunAt: number | null
+  rateLimitedUntil: number | null
+  requiresManualResume: boolean
+  activeRun?: ScheduleRun
+  lastRun?: ScheduleRun
+}
+
+export type ScheduleRuntime = {
+  codexPath?: string
+  codexHome?: string
+  claudePath?: string
+  claudeConfigDir?: string
+  piPath?: string
+}
+
+export interface ScheduleMethods {
+  /** listAll 由支持跨项目列出任务的目标返回，旧目标缺省。 */
+  'schedule.capabilities': { params: Record<string, never>; result: { continueThread: true; listAll?: true } }
+  /** 省略 cwd 时返回目标上的全部任务，包括项目已移除后遗留的任务。 */
+  'schedule.list': { params: { cwd?: string }; result: ScheduleSummary[] }
+  'schedule.preview': { params: { cadence: ScheduleCadence }; result: number[] }
+  'schedule.upsert': { params: ScheduleInput & { runtime?: ScheduleRuntime }; result: ScheduleSummary }
+  'schedule.setEnabled': { params: { id: string; cwd: string; enabled: boolean }; result: ScheduleSummary }
+  'schedule.runNow': { params: { id: string; cwd: string }; result: { runId: string } }
+  'schedule.runs': { params: { id: string; cwd: string }; result: ScheduleRun[] }
+  'schedule.delete': { params: { id: string; cwd: string }; result: Record<string, never> }
+  'schedule.pauseProject': { params: { cwd: string }; result: { paused: number } }
+}
+
+export type ScheduleChangedEvent = { cwd: string }
+
+/** 模型 id 与思考程度都来自目标机的 model/list，长度仅作兜底校验。 */
+export const SCHEDULE_MODEL_MAX = 200
+
+export function parseScheduleModel(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() && value.length <= SCHEDULE_MODEL_MAX ? value.trim() : null
+}

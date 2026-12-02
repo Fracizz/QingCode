@@ -127,6 +127,7 @@ describe('BackendCodexTransport', () => {
         error: {
           code: -32000,
           message: expect.stringContaining('后端功能尚未接入'),
+          data: { code: 'not_implemented' },
         },
       },
     ])

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_FONT_SIZES, FONT_SIZES_VERSION } from '../../../../shared/fontSizes'
+import { DEFAULT_FONT_FAMILIES } from '../../../../shared/fontFamilies'
 import {
   DEFAULT_AGENT_OPTIONS,
   DENSITY_OPTIONS,
@@ -29,13 +30,16 @@ describe('默认设置与白名单', () => {
     const first = defaultAppSettings()
     expect(first.general).toEqual({
       sendKey: 'enter',
-      autoConnectLast: true,
+      restoreLastTargetOnStartup: false,
       autoArchiveDays: 0,
-      defaultAgent: 'codex',
-      globalAccessMode: 'default',
+      sessionPreviewCount: 10,
+      codexQuotaRefreshMinutes: 30,
+      showTurnDelivery: true,
+      globalAccessModes: { codex: 'default', claude: 'default' },
       density: 'comfortable',
       theme: 'dark',
       ...DEFAULT_FONT_SIZES,
+      ...DEFAULT_FONT_FAMILIES,
       fontSizesVersion: FONT_SIZES_VERSION,
     })
     first.agents.local = { codex: { enabled: false } }
@@ -57,13 +61,16 @@ describe('默认设置与白名单', () => {
     })
     expect(result.general).toEqual({
       sendKey: 'enter',
-      autoConnectLast: true,
+      restoreLastTargetOnStartup: false,
       autoArchiveDays: 0,
-      defaultAgent: 'pi',
-      globalAccessMode: 'default',
+      sessionPreviewCount: 10,
+      codexQuotaRefreshMinutes: 30,
+      showTurnDelivery: true,
+      globalAccessModes: { codex: 'default', claude: 'default' },
       density: 'compact',
       theme: 'dark',
       ...DEFAULT_FONT_SIZES,
+      ...DEFAULT_FONT_FAMILIES,
       fontSizesVersion: FONT_SIZES_VERSION,
     })
     expect(result.agents.local?.codex).toEqual({
@@ -72,13 +79,17 @@ describe('默认设置与白名单', () => {
       configDir: 'D:\\home',
     })
     expect(result.agents.local?.pi).toEqual({ enabled: true })
+    expect(result.defaultAgents).toEqual({ local: 'pi' })
     expect(JSON.stringify(result)).not.toContain('junk')
     expect(result.agents['__proto__']).toBeUndefined()
   })
 
   it('补丁只保留已知字段，空字符串用于清空路径', () => {
-    expect(sanitizeSettingsPatch({ general: { globalAccessMode: 'bypassPermissions' } })).toEqual({})
-    expect(sanitizeSettingsPatch({ general: { globalAccessMode: 'fullAccess' } })).toEqual({ general: { globalAccessMode: 'fullAccess' } })
+    expect(filterSettings('每个项目默认显示的对话数').itemIds).toContain('sessionPreviewCount')
+    expect(mergeAppSettings(defaultAppSettings(), { general: { sessionPreviewCount: 20 } }).general.sessionPreviewCount).toBe(20)
+    expect(sanitizeSettingsPatch({ general: { sessionPreviewCount: 21 } })).toEqual({})
+    expect(sanitizeSettingsPatch({ general: { globalAccessModes: { codex: 'bypassPermissions', pi: 'auto' } } })).toEqual({})
+    expect(sanitizeSettingsPatch({ general: { globalAccessModes: { claude: 'fullAccess' } } })).toEqual({ general: { globalAccessModes: { claude: 'fullAccess' } } })
     expect(sanitizeSettingsPatch({ general: { density: 'compact', theme: 'light' } })).toEqual({
       general: { density: 'compact', theme: 'light' },
     })
@@ -89,16 +100,23 @@ describe('默认设置与白名单', () => {
     expect(sanitizeSettingsPatch('oops')).toEqual({})
   })
 
+  it('新版权限表优先，缺失或损坏的档位使用 Agent 默认', () => {
+    expect(sanitizeAppSettings({ general: { globalAccessMode: 'fullAccess', globalAccessModes: { codex: 'auto' } } })
+      .general.globalAccessModes).toEqual({ codex: 'auto', claude: 'default' })
+    expect(sanitizeAppSettings({ general: { globalAccessMode: 'fullAccess', globalAccessModes: { claude: 'plan' } } })
+      .general.globalAccessModes).toEqual({ codex: 'default', claude: 'default' })
+  })
+
   it('深合并保留未提交的字段，且能清空路径', () => {
     const current = sanitizeAppSettings({
-      general: { sendKey: 'enter', autoConnectLast: true, defaultAgent: 'claude' },
+      general: { sendKey: 'enter', restoreLastTargetOnStartup: true, defaultAgent: 'claude' },
       agents: { local: { codex: { enabled: false, path: 'C:\\codex.exe', configDir: 'C:\\cfg' } } },
     })
     const next = mergeAppSettings(current, {
       general: { density: 'compact' },
       agents: { local: { codex: { path: 'D:\\codex.exe' } }, 'ssh-1': { pi: { enabled: true } } },
     })
-    expect(next.general.autoConnectLast).toBe(true)
+    expect(next.general.restoreLastTargetOnStartup).toBe(true)
     expect(next.agents.local?.codex).toEqual({
       enabled: false,
       path: 'D:\\codex.exe',
@@ -123,9 +141,8 @@ describe('界面元数据与合规文案', () => {
     expect(SETTINGS_AGENT_INFO[0]?.loginCommand).toBe('codex login')
     expect(SETTINGS_AGENT_INFO[0]?.configEnv).toBe('CODEX_HOME')
     expect(SETTINGS_AGENT_INFO[1]?.loginCommand).toBe('claude')
+    expect(SETTINGS_AGENT_INFO[1]?.loginPrefix).toContain('目标机')
     expect(SETTINGS_AGENT_INFO[1]?.loginSuffix).toContain('/login')
-    expect(SETTINGS_AGENT_INFO[1]?.loginSuffix).toContain('API key')
-    expect(SETTINGS_AGENT_INFO[1]?.notes.join(' ')).toContain('订阅登录仅限本人自用，推荐 API key')
     expect(SETTINGS_AGENT_INFO[1]?.configEnv).toBe('CLAUDE_CONFIG_DIR')
     expect(SETTINGS_AGENT_INFO[2]?.loginCommand).toBe('pi')
     expect(SETTINGS_AGENT_INFO[2]?.notes.join(' ')).toContain('pi 不经审批直接执行工具')
@@ -133,9 +150,9 @@ describe('界面元数据与合规文案', () => {
   })
 
   it('表单选项覆盖所有枚举值，主题默认深色并提供灰色、浅色', () => {
-    expect(SEND_KEY_OPTIONS.map((item) => item.value)).toEqual(['enter', 'ctrlEnter'])
+    expect(SEND_KEY_OPTIONS.map((item) => item.value)).toEqual(['enter', 'ctrlEnter', 'ctrlEnterNewline'])
     expect(DENSITY_OPTIONS.map((item) => item.value)).toEqual(['comfortable', 'compact'])
-    expect(DEFAULT_AGENT_OPTIONS.map((item) => item.value)).toEqual(['codex', 'claude', 'pi'])
+    expect(DEFAULT_AGENT_OPTIONS.map((item) => item.value)).toEqual(['auto', 'codex', 'claude', 'pi'])
     expect(THEME_OPTIONS.map((item) => [item.value, item.label])).toEqual([
       ['dark', '深色'],
       ['gray', '灰色'],
@@ -146,7 +163,7 @@ describe('界面元数据与合规文案', () => {
 
   it('分类与设置项一一对应，section 校验只认已知 id', () => {
     expect(SETTINGS_SECTIONS.map((item) => item.id)).toEqual([
-      'general', 'agents', 'connections', 'mobile', 'about',
+      'general', 'appearance', 'agents', 'connections', 'plugins', 'usage', 'mobile', 'about',
     ])
     expect(new Set(SETTING_ITEMS.map((item) => item.id)).size).toBe(SETTING_ITEMS.length)
     expect(SETTING_ITEMS.every((item) => SETTINGS_SECTIONS.some((s) => s.id === item.section))).toBe(true)
@@ -165,15 +182,42 @@ describe('filterSettings', () => {
   })
 
   it('按标题或关键字匹配，多关键字按 AND 语义', () => {
+    expect(filterSettings('外观 终端').itemIds).toEqual(['terminalFontSize'])
+    expect(filterSettings('appearance').sections.map(({ id }) => id)).toEqual(['appearance'])
     expect(filterSettings('快捷键').itemIds).toEqual(['sendKey'])
     expect(filterSettings('ctrl+enter').itemIds).toEqual(['sendKey'])
     expect(filterSettings('手机 证书').itemIds).toEqual(['mobile'])
     expect(filterSettings('codex_home').itemIds).toEqual(['agents'])
     expect(filterSettings('字体大小 终端').itemIds).toEqual(['terminalFontSize'])
+    expect(filterSettings('终端字体').itemIds).toEqual(['terminalFontSize'])
     expect(filterSettings('左侧 字号').itemIds).toEqual(['sidebarFontSize', 'projectFontSize', 'sessionFontSize'])
     expect(filterSettings('项目 字号').itemIds).toEqual(['projectFontSize'])
-    expect(filterSettings('会话 字号').itemIds).toEqual(['sessionFontSize'])
+    expect(filterSettings('对话列表 字号').itemIds).toEqual(['sessionFontSize'])
+    expect(filterSettings('模型 字号').itemIds).toEqual(['uiFontSize'])
+    expect(filterSettings('目录树 字号').itemIds).toEqual(['editorFontSize'])
+    expect(filterSettings('文件树字号').itemIds).toEqual(['editorFontSize'])
+    expect(filterSettings('file tree font size').itemIds).toEqual(['editorFontSize'])
+    expect(filterSettings('interface font size').itemIds).toEqual(['uiFontSize'])
     expect(filterSettings('agent codex').sections.map((s) => s.id)).toContain('agents')
+    expect(filterSettings('新对话默认 Agent').sections).toEqual([{ id: 'agents', itemIds: ['defaultAgent'] }])
+  })
+
+  it('中文界面下也能用英文叫法搜到，语言项两种写法都可搜', () => {
+    expect(filterSettings('send shortcut').itemIds).toEqual(['sendKey'])
+    expect(filterSettings('terminal font').itemIds).toEqual(['terminalFontSize'])
+    expect(filterSettings('语言').itemIds).toEqual(['language'])
+    expect(filterSettings('language').itemIds).toEqual(['language'])
+  })
+
+  it('按关键词分别定位 Agent 插件、离线工具和历史用量', () => {
+    expect(filterSettings('已安装插件').itemIds).toEqual(['agent-plugins'])
+    expect(filterSettings('ripgrep').itemIds).toEqual(['ripgrep'])
+    expect(filterSettings('ccusage').sections).toEqual([
+      { id: 'plugins', itemIds: ['ccusage-tool'] },
+      { id: 'usage', itemIds: ['ccusage-reports'] },
+    ])
+    expect(filterSettings('插件').itemIds).toEqual(['agent-plugins', 'ripgrep', 'ccusage-tool'])
+    expect(filterSettings('历史用量').sections).toEqual([{ id: 'usage', itemIds: ['ccusage-reports'] }])
   })
 
   it('无匹配时给出空结果', () => {

@@ -1,30 +1,92 @@
-import { ChevronDown, MessageCircleMore, Square } from 'lucide-react'
-import { collectSubagents, resolveAccessMode, sessionStatus, sessionStatusLabels, type ItemView, type UserInput } from '@qn/codex-client'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { ArrowDown, Bot, ChevronDown, Copy, Ellipsis, FileText, ListChecks, MessageCirclePlus } from 'lucide-react'
+import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, branchPoint, canReviseMessage, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, interruptTurnIdOf, latestStoppedEntryKey, mergeSlashCommands, readConversationMarkdown, readConversationStoragePath, resolveAccessMode, sessionAccessOptions, sessionStatusLabels, slashCommandCache, threadDisplayStatus, turnOpeningMessages, turnSteerBlock, withoutContinuePrompts, type ChatCommandId, type ItemView, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { agentLabel, agentPlaceholder, sessionKey } from '../agents'
-import { bindChatPinch } from '../chatFont'
-import { nearBottom } from '../composerLogic'
-import { EMPTY_PREFS, resolveSelection } from '../models'
-import { currentCwd, displayedAccessMode, selectedAccessPreference, selectedCompactionBlockedReason, selectedCompactionStarting, useApp } from '../store'
-import { groupChatItems, hiddenToolTrails, interruptedTurnPositions, isChatVisible, replyPhase, streamingReplyId } from '../chatGroups'
-import { formatTurnError, friendlyError } from '../state'
-import { threadPreferenceKey, useWorkspacePreferences } from '../workspace'
-import { ApprovalCard } from './ApprovalCard'
-import { AccessModePicker } from './AccessModePicker'
+import { readChatFont } from '../chatFont'
+import { dismissToast, toast } from '../toast'
+import { copyWithFeedback } from '../clipboard'
+import { getGateway } from '../client'
+import { prefsFor, resolveSelection } from '../models'
+import { useMobilePreferences } from '../mobilePreferences'
+import { chatPathUntrusted, currentCwd, displayedAccessMode, selectedAccessMode, selectedAccessPreference, selectedCompactionBlockedReason, selectedCompactionStarting, selectedPlanReturn, selectedQueuedSends, useApp } from '../store'
+import { activeConnection } from '../store/chatState'
+import { chatTimeline, replyPhase } from '../chatGroups'
+import { draftKey, friendlyError } from '../state'
+import { changeThreadPreference, threadPreferenceKey, useWorkspacePreferences } from '../workspace'
+import { AccessModePicker, NoApprovalNotice } from './AccessModePicker'
+import { ChatTranscript } from './ChatTranscript'
+import { ChatSidebarResizeHandle } from './ChatSidebarResizeHandle'
+import { CodexThreadActions } from './CodexThreadActions'
 import { Composer } from './Composer'
 import { ContextUsage } from './ContextUsage'
-import { FileActionsContext, MessageItem, ToolGroup, type FileActions } from './MessageItem'
+import { FileActionsContext, MessageItem, type FileActions } from './MessageItem'
+import { SandboxImageLoaderContext } from './MessageMarkdown'
 import { ModelPicker } from './ModelSheet'
+import { NewSessionButton } from './NewSessionButton'
+import { ProjectTools, type ProjectToolAction } from './ProjectTools'
 import { QueuedMessages } from './QueuedMessages'
+import { AgentQuota } from './RateLimitView'
 import { SessionSwitcher } from './SessionSwitcher'
-import { SubagentLauncher } from './SubagentDetails'
-import { Badge, Button, Empty, Header, LoadingIcon, Note } from './ui'
+import { skillsKey, useSkills } from '../skills'
+import { planLabel, StatusDock, type DockSheet } from './StatusDock'
+import { Badge, Button, Dialog, Empty, Header, Note, SheetAction } from './ui'
+import { useChatScroll } from './useChatScroll'
 
 const NO_ITEMS: ItemView[] = []
-const HISTORY_BATCH_SIZE = 60
+const NO_TURN_OPENERS = new Map<string, string>()
+// 手机版不提供 Git 差异，/diff 不出现在命令列表里，输入后按普通文本发送。
+const MOBILE_HIDDEN_COMMANDS: readonly ChatCommandId[] = ['diff']
+const WIDE_CHAT = '(min-width: 900px)'
+
+function subscribeToChatWidth(notify: () => void) {
+  const media = window.matchMedia?.(WIDE_CHAT)
+  media?.addEventListener('change', notify)
+  return () => media?.removeEventListener('change', notify)
+}
+
+function isWideChat() {
+  return window.matchMedia?.(WIDE_CHAT).matches ?? false
+}
 
 export function ChatPage() {
+  const wide = useSyncExternalStore(subscribeToChatWidth, isWideChat)
+  const sidebarWidth = useMobilePreferences((s) => s.chatSidebarWidth)
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const layout = useRef<HTMLDivElement>(null)
+  const closeDrawer = () => setDrawerOpen(false)
+  const switchSession = () => {
+    if (wide) layout.current?.querySelector<HTMLInputElement>('.qn-session-sidebar input[type="search"]')?.focus()
+    else setDrawerOpen(true)
+  }
+  useEffect(() => { if (wide) setDrawerOpen(false) }, [wide])
+
+  return (
+    <div ref={layout} className="qn-chat-layout" data-wide={wide}
+      style={wide ? { '--qn-chat-sidebar-width': `${sidebarWidth}px` } as CSSProperties : undefined}>
+      {(wide || drawerOpen) && <SessionSwitcher sidebar={wide} onClose={closeDrawer} />}
+      {wide && <ChatSidebarResizeHandle layout={layout} width={sidebarWidth} />}
+      <div className="qn-chat-main">
+        <ChatConversation wide={wide} drawerOpen={drawerOpen} switchSession={switchSession} />
+      </div>
+    </div>
+  )
+}
+
+function ChatComposer(props: Omit<Extract<ComponentProps<typeof Composer>, { queuedEdit?: undefined }>, 'text' | 'images' | 'annotations'>) {
+  const text = useApp((state) => state.draftText)
+  const images = useApp((state) => state.draftImages)
+  const annotations = useApp((state) => state.annotations)
+  return <Composer {...props} text={text} images={images} annotations={annotations} />
+}
+
+function ChatConversation({ wide, drawerOpen, switchSession }: {
+  wide: boolean
+  drawerOpen: boolean
+  switchSession: () => void
+}) {
   const activeId = useApp((s) => s.activeId)
+  const connection = useApp(activeConnection)
   const fingerprint = useApp((s) => s.connections.find((connection) => connection.id === s.activeId)?.fp)
   const projects = useApp((s) => s.projects)
   const selectedProjectId = useApp((s) => s.selectedProjectId)
@@ -34,54 +96,137 @@ export function ChatPage() {
   const openFile = useApp((s) => s.openFile)
   const openDiff = useApp((s) => s.openDiff)
   const key = selectedTargetId ? sessionKey(selectedTargetId, selectedAgent) : ''
-  const session = useApp((s) => s.sessions[key])
+  const session = useApp(useShallow((s) => {
+    const current = s.sessions[key]
+    if (!current) return undefined
+    const { rpc, opened, linkInterrupted, accessSupported, openError } = current
+    return { rpc, opened, linkInterrupted, accessSupported, openError }
+  }))
+  const view = useApp((s) => selectedThreadId ? s.sessions[key]?.state.threads[selectedThreadId] : undefined)
+  // accessMode 是本轮实际生效的档位；选择器显示已选档位（运行中修改时下一轮才生效）。
   const accessMode = useApp(displayedAccessMode)
+  const nextAccessMode = useApp(selectedAccessMode)
+  const untrusted = useApp(chatPathUntrusted)
   const accessSelection = useApp(selectedAccessPreference) ?? 'inherit'
   const inheritedAccessMode = useApp((s) => s.agentSettings || s.legacyAgentSettings
-    ? resolveAccessMode(s.selectedAgent, s.agentSettings?.globalAccessMode) : undefined)
+    ? resolveAccessMode(s.selectedAgent, s.agentSettings?.globalAccessModes) : undefined)
   const setAccessMode = useApp((s) => s.setAccessMode)
-  const models = useApp((s) => s.models[key]?.models)
-  const modelPrefs = useApp((s) => s.modelPrefs[key] ?? EMPTY_PREFS)
-  const threads = useApp((s) => s.threads)
+  const planReturn = useApp(selectedPlanReturn)
+  const models =useApp((s) => s.models[key]?.models)
+  const prefsTable = useApp((s) => s.modelPrefs)
+  const savedConfig = view?.lastTurnConfig ?? view?.savedConfig
+  const modelPrefs = useMemo(() => prefsFor(prefsTable, selectedAgent, key, selectedThreadId, models, savedConfig),
+    [prefsTable, selectedAgent, key, selectedThreadId, models, savedConfig])
+  const thread = useApp((s) => s.threads.find((item) => item.id === selectedThreadId && item.agent === selectedAgent))
   const preferences = useWorkspacePreferences()
   const sending = useApp((s) => s.sending)
-  const error = useApp((s) => s.error)
-  const notice = useApp((s) => s.notice)
-  const annotations = useApp((s) => s.annotations)
-  const draftText = useApp((s) => s.draftText)
   const setDraftText = useApp((s) => s.setDraftText)
   const eventsConnected = useApp((s) => s.eventsConnected)
   const needsRepair = useApp((s) => (activeId ? s.needsRepair[activeId] : undefined))
   const beginRepair = useApp((s) => s.beginRepair)
   const send = useApp((s) => s.send)
+  const sendRevision = useApp((s) => s.sendRevision)
   const interrupt = useApp((s) => s.interrupt)
   const compactConversation = useApp((s) => s.compactConversation)
   const compactionBlockedReason = useApp(selectedCompactionBlockedReason)
   const compactionStarting = useApp(selectedCompactionStarting)
-  const respondApproval = useApp((s) => s.respondApproval)
-  const approvalSubmitting = useApp((s) => s.approvalSubmitting)
+  const queuedSends = useApp(selectedQueuedSends)
+  const queuedCount = queuedSends?.length ?? 0
   const addAnnotation = useApp((s) => s.addAnnotation)
   const updateAnnotation = useApp((s) => s.updateAnnotation)
   const removeAnnotation = useApp((s) => s.removeAnnotation)
   const ensureOpen = useApp((s) => s.ensureOpen)
-  const clearError = useApp((s) => s.clearError)
-  const clearNotice = useApp((s) => s.clearNotice)
-  const claudeCost = useApp((s) => selectedAgent === 'claude'
-    ? s.claudeCosts[JSON.stringify([selectedTargetId, selectedThreadId])] : undefined)
 
   const chatKey = JSON.stringify([activeId, fingerprint, selectedTargetId, selectedAgent, selectedProjectId, selectedThreadId])
   const [quote, setQuote] = useState<{ key: string; text: string } | null>(null)
-  const [stopRequest, setStopRequest] = useState<{ chatKey: string; turnId: string; error: string | null } | null>(null)
-  const [switching, setSwitching] = useState(false)
-  const [historyStart, setHistoryStart] = useState<{ key: string; index: number } | null>(null)
-  const [historyLoad, setHistoryLoad] = useState<{ key: string; error?: string } | null>(null)
-  const loadEarlierHistory = useApp((s) => s.loadEarlierHistory)
-  const chatSurface = useRef<HTMLDivElement>(null)
+  const [stopRequest, setStopRequest] = useState<{ chatKey: string; turnId: string } | null>(null)
+  const [dockSheet, setDockSheet] = useState<{ key: string; sheet: DockSheet } | null>(null)
+  const [conversationMenu, setConversationMenu] = useState<string | null>(null)
+  const [copyProgress, setCopyProgress] = useState<number | null>(null)
+  const copying = copyProgress !== null
+  useEffect(() => () => { if (copyProgress !== null) dismissToast(copyProgress) }, [chatKey, copyProgress])
+  const [commandDialog, setCommandDialog] = useState<{ key: string; id: ChatCommandId } | null>(null)
+  const [contextPanel, setContextPanel] = useState<{ key: string; panel: 'usage' } | null>(null)
+  const [commandFeedback, setCommandFeedback] = useState<{ key: string; message: string } | null>(null)
+  const [commandName, setCommandName] = useState('')
+  const [commandPending, setCommandPending] = useState(false)
+  const activeCommand = commandDialog?.key === chatKey ? commandDialog.id : null
+  const commandMessage = commandFeedback?.key === chatKey ? commandFeedback.message : null
+  const approvalsRef = useRef<HTMLDivElement>(null)
+  const [chatFont] = useState(readChatFont)
   const [selection, setSelection] = useState<{ key: string; text: string } | null>(null)
-  useLayoutEffect(() => {
-    const root = chatSurface.current
-    if (root) return bindChatPinch(root)
-  }, [])
+  const previewKey = activeId && selectedTargetId
+    ? draftKey(activeId, selectedTargetId, selectedProjectId, selectedAgent, selectedThreadId, fingerprint ?? null)
+    : null
+  const preview = useApp((s) => previewKey ? s.sendPreviews[previewKey] : undefined)
+  const items = useMemo(() => {
+    const entries = view?.items ?? NO_ITEMS
+    return preview && !entries.some((item) => item.id === preview.id) ? [...entries, preview] : entries
+  }, [view?.items, preview])
+  const referencedSubagents = useMemo(() => {
+    const ids = new Set<string>()
+    for (const item of items) {
+      if (item.kind !== 'subagent') continue
+      for (const agent of item.agents ?? []) ids.add(agent.threadId)
+    }
+    return ids
+  }, [items])
+  // 保留当前对话、它引用的会话和登记到它名下的子代理，供状态与活动记录使用。
+  const relatedThreads = useApp(useShallow((s) => {
+    const threads = s.sessions[key]?.state.threads
+    if (!selectedThreadId || !threads) return undefined
+    const related: Record<string, ThreadView> = Object.create(null)
+    for (const id of Object.keys(threads)) {
+      const thread = threads[id]!
+      if (id === selectedThreadId || thread.subagent?.parentThreadId === selectedThreadId || referencedSubagents.has(id)) related[id] = thread
+    }
+    return related
+  }))
+  const subagents = useMemo(() => collectSubagents(items, selectedThreadId ?? undefined, relatedThreads),
+    [items, selectedThreadId, relatedThreads])
+  const approvals = view?.pendingApprovals ?? []
+  const running = view?.status === 'running'
+  const interrupted = !running && view?.activity === 'interrupted'
+  const turnError = interrupted ? undefined : view?.error
+  const currentStop = running && stopRequest?.chatKey === chatKey && stopRequest.turnId === interruptTurnIdOf(view) ? stopRequest : null
+  const stopping = currentStop !== null
+  // 中断失败回来时本轮可能已结束或已切走，只对仍在运行的同一轮提示失败。
+  const liveTurn = useRef<string | null>(null)
+  liveTurn.current = running ? JSON.stringify([chatKey, interruptTurnIdOf(view)]) : null
+  const activeItemIds = running ? view.turns?.find((turn) => turn.id === view.activeTurnId)?.itemIds : undefined
+  const progress = approvals.length > 0 || (running && turnError) ? null
+    : running ? view.activity === 'input' ? t('等待输入…')
+      : view.activity === 'pending' ? t('等待审批…')
+        : t('{agent} {phase}…', { agent: agentLabel(selectedAgent), phase: replyPhase(items, activeItemIds) })
+    : backgroundWorkLabel(relatedThreads, selectedThreadId) ?? null
+  const compacting = compactionStarting || items.some((item) => item.kind === 'other' &&
+    item.type === 'contextCompaction' && item.status === 'inProgress' && activeItemIds?.includes(item.id))
+  const canSteer = running && turnSteerBlock(selectedAgent, view, compactionStarting) === null
+  const turnBusy = running || sending || approvals.length > 0 || queuedCount > 0
+  const canContinue = interrupted && !!activeId && eventsConnected && session?.opened === true
+    && !session.linkInterrupted && !compacting && !turnBusy
+  // 停止后补发的"继续"不显示气泡，续跑内容接在停止提示之后。
+  const flowItems = useMemo(() => withoutContinuePrompts(items, view?.turns), [items, view?.turns])
+  const previousTimeline = useRef<{ items: readonly ItemView[]; turns: ThreadView['turns']; running: boolean; entries: ReturnType<typeof chatTimeline> }>(undefined)
+  const timeline = useMemo(() => {
+    const previous = previousTimeline.current
+    const tail = running && previous?.running && previous.turns === view?.turns ? changedStreamingReply(flowItems, previous.items) : undefined
+    const last = previous?.entries.at(-1)
+    const entries = tail && last?.kind === 'visible' && last.block.kind === 'item' && last.key === tail.id
+      ? [...previous!.entries.slice(0, -1), { ...last, block: { kind: 'item' as const, item: tail } }]
+      : chatTimeline(withoutErrorEcho(flowItems, view?.error, running), view?.turns, running, activeItemIds)
+    previousTimeline.current = { items: flowItems, turns: view?.turns, running, entries }
+    return entries
+  }, [flowItems, view?.error, view?.turns, running, activeItemIds])
+  const currentStopKey = interrupted ? latestStoppedEntryKey(timeline, view?.turns) : undefined
+  const pendingSteerCount = useMemo(() => items.filter((item) => item.kind === 'user' && item.pendingSteer).length, [items])
+  const loadEarlierHistory = useApp((s) => s.loadEarlierHistory)
+  const { scrollRef, contentRef, firstVisible, lastVisible, historyLoading, historyError, awayFromBottom, enterFrom,
+    updateScroll, showEarlier, showNewer, jumpToLatest } = useChatScroll({
+    chatKey, timeline, historyCursor: view?.historyCursor, approvalCount: approvals.length,
+    progress, interrupted, turnError, pendingSteerCount, loadEarlierHistory,
+  })
+
   useLayoutEffect(() => {
     const capture = () => {
       const range = window.getSelection()
@@ -93,82 +238,10 @@ export function ChatPage() {
     document.addEventListener('selectionchange', capture)
     return () => document.removeEventListener('selectionchange', capture)
   }, [chatKey])
-  const scrollRef = useRef<HTMLDivElement>(null)
-  const historyScroll = useRef<{ key: string; height: number; top: number } | null>(null)
-  const approvalsRef = useRef<HTMLDivElement>(null)
-  const following = useRef(true)
-  const previousChat = useRef(chatKey)
 
-  const view = selectedThreadId ? session?.state.threads[selectedThreadId] : undefined
-  const items = view?.items ?? NO_ITEMS
-  const subagents = useMemo(() => collectSubagents(items, selectedThreadId ?? undefined, session?.state.threads),
-    [items, selectedThreadId, session?.state.threads])
-  const approvals = view?.pendingApprovals ?? []
-  const running = view?.status === 'running'
-  const streamingId = streamingReplyId(view)
-  const interrupted = !running && view?.activity === 'interrupted'
-  const turnError = !running && !interrupted ? view?.error : undefined
-  const currentStop = running && stopRequest?.chatKey === chatKey && stopRequest.turnId === view.activeTurnId ? stopRequest : null
-  const stopping = currentStop !== null && currentStop.error === null
-  const stopError = currentStop?.error
-  const activeItemIds = running ? view.turns?.find((turn) => turn.id === view.activeTurnId)?.itemIds : undefined
-  const progress = running && approvals.length === 0
-    ? view.activity === 'input' ? '等待输入…'
-      : view.activity === 'pending' ? '等待审批…'
-        : `${agentLabel(selectedAgent)} ${replyPhase(items, activeItemIds)}…`
-    : null
-  const compacting = compactionStarting || items.some((item) => item.kind === 'other' &&
-    item.type === 'contextCompaction' && item.status === 'inProgress' && activeItemIds?.includes(item.id))
-  const echoFree = useMemo(() => withoutErrorEcho(items, view?.error, running).filter((item) => item.kind !== 'subagent'), [items, view?.error, running])
-  // 手机屏幕有限：推理摘要、命令和其它工具步骤都不进消息流，进度只在底部回复状态里体现。
-  const shownItems = useMemo(() => echoFree.filter(isChatVisible), [echoFree])
-  const stopPositions = useMemo(() => interruptedTurnPositions(items, shownItems, view?.turns), [items, shownItems, view?.turns])
-  const latestStop = interrupted && view?.turns?.at(-1)?.outcome === 'interrupted' ? view.turns.at(-1)?.id : undefined
-  const renderStops = (position: number) => stopPositions.get(position)?.map((id) => <TurnInterrupted key={id} announce={id === latestStop} />)
-  // 隐藏的命令每轮收成一行可展开的摘要，出错时还能查到跑了什么。
-  const trails = useMemo(() => hiddenToolTrails(echoFree, activeItemIds), [echoFree, activeItemIds])
-  // 每轮只有最后一条回复常驻操作入口：从后往前，遇到用户消息重置。
-  const finalReplies = useMemo(() => {
-    const ids = new Set<string>()
-    let seen = false
-    for (let index = shownItems.length - 1; index >= 0; index -= 1) {
-      const item = shownItems[index]!
-      if (item.kind === 'user') seen = false
-      else if (item.kind === 'agent' && !seen) {
-        ids.add(item.id)
-        seen = true
-      }
-    }
-    return ids
-  }, [shownItems])
-  // index 记的是块里第一条在 shownItems 中的位置，用来判断是不是打开后新到的。
-  const blocks = useMemo(() => {
-    let index = 0
-    return groupChatItems(shownItems).map((block) => {
-      const entry = { block, index }
-      index += block.kind === 'item' ? 1 : block.items.length
-      return entry
-    })
-  }, [shownItems])
-  const trailOf = (block: (typeof blocks)[number]['block']) =>
-    trails.get(block.kind === 'item' ? block.item.id : block.items.at(-1)!.id)
-  const defaultStart = Math.max(0, blocks.length - HISTORY_BATCH_SIZE)
-  const firstVisible = historyStart?.key === chatKey ? Math.min(historyStart.index, defaultStart) : defaultStart
-  const historyLoading = historyLoad?.key === chatKey && historyLoad.error === undefined
-  const historyError = historyLoad?.key === chatKey ? historyLoad.error : undefined
-  // 打开会话时已有的历史直接显示，之后新到的消息才播放入场动画。
-  const baseline = useRef({ key: '', count: 0, firstId: '' })
-  const firstId = shownItems[0]?.id
-  if (firstId && baseline.current.key !== chatKey) {
-    baseline.current = { key: chatKey, count: shownItems.length, firstId }
-  } else if (firstId && baseline.current.firstId !== firstId) {
-    const inserted = shownItems.findIndex((item) => item.id === baseline.current.firstId)
-    baseline.current = { key: chatKey, count: inserted < 0 ? shownItems.length : baseline.current.count + inserted, firstId }
-  }
   const project = projects.find((item) => item.id === selectedProjectId)
   // 冷启动恢复会话时列表可能还没加载，先用首条用户消息顶上，避免标题只剩项目名。
   const firstUser = items.find((item) => item.kind === 'user')
-  const thread = threads.find((item) => item.id === selectedThreadId && item.agent === selectedAgent)
   // 冷启动直接恢复到对话页时会话列表为空：补拉一次，让标题换成真正的会话名。
   const titleFetched = useRef('')
   useEffect(() => {
@@ -179,213 +252,365 @@ export function ChatPage() {
   const threadTitle = (selectedTargetId && selectedThreadId
     ? preferences?.threads[threadPreferenceKey(selectedTargetId, selectedAgent, selectedThreadId)]?.title : undefined) || thread?.title
     || (firstUser?.kind === 'user' ? firstUser.text.replace(/\s+/g, ' ').trim().slice(0, 60) : '')
-  const statusLabel = selectedThreadId ? sessionStatusLabels[sessionStatus(view, thread?.activity)] : null
+  const subtitleProject = threadTitle ? project?.name : undefined
+  const statusLabel = selectedThreadId ? sessionStatusLabels[threadDisplayStatus(relatedThreads, selectedThreadId, thread?.activity)] : null
   const cwd = currentCwd({ projects, selectedProjectId })
+  // 技能随 Agent、目标和项目变化；会话连上后再拉，Claude 空闲时强制刷新以带出刚装的技能。
+  const skillKey = connection && selectedTargetId ? skillsKey(connection.id, connection.fp, selectedTargetId, selectedAgent, cwd || null) : null
+  const { skills, skillRevision } = useSkills(useShallow((s) => {
+    const list = skillKey ? s.lists[skillKey] : undefined
+    const current = list?.rpc === session?.rpc ? list : undefined
+    return { skills: current?.items, skillRevision: current?.revision ?? 0 }
+  }))
+  const loadSkills = useSkills((s) => s.load)
+  const skillRpc = session?.opened ? session.rpc : undefined
+  const readSkillsRpc = eventsConnected && !session?.linkInterrupted ? skillRpc : undefined
+  // pi 的技能要借运行中的会话进程读取，会话载入后再取一次。
+  const loadedThreadId = view ? selectedThreadId : null
+  useEffect(() => {
+    if (skillKey && readSkillsRpc) void loadSkills(skillKey, cwd || null, readSkillsRpc, selectedAgent !== 'codex' && !running)
+  }, [skillKey, cwd, readSkillsRpc, skillRevision, loadSkills, selectedAgent, running, loadedThreadId])
+  const commandThreadId = AGENT_CAPABILITIES[selectedAgent].commandList ? selectedThreadId : null
+  const commandPhase = !loadedThreadId ? 'opening' : running ? 'running' : 'idle'
+  const nativeList = useSyncExternalStore(slashCommandCache.subscribe,
+    () => commandThreadId && skillRpc ? slashCommandCache.items(skillRpc, commandThreadId) : undefined)
+  const nativeCommands = useMemo(() => mergeSlashCommands(selectedAgent, nativeList ?? [], skills?.map((skill) => skill.name)),
+    [selectedAgent, nativeList, skills])
+  const refreshCommands = () => {
+    if (commandThreadId && skillRpc && eventsConnected) {
+      void slashCommandCache.load(skillRpc, commandThreadId, commandPhase)
+    }
+  }
+  useEffect(() => {
+    if (commandThreadId && skillRpc && eventsConnected) {
+      void slashCommandCache.load(skillRpc, commandThreadId, commandPhase, true)
+    }
+  }, [commandThreadId, skillRpc, commandPhase, eventsConnected])
   const imageUnavailable = resolveSelection(models ?? [], modelPrefs).model?.imageInput === false
-    ? '当前模型不支持图片' : undefined
+    ? t('当前模型不支持图片') : undefined
   const fileActions = useMemo<FileActions>(() => ({
     cwd,
+    skillPath: (name) => skills?.find((skill) => skill.name === name)?.path,
     openFile: (location) => void openFile(location),
     openDiff: (path, diff) => void openDiff({ path, diff: diff ?? null }),
-  }), [cwd, openFile, openDiff])
+    annotateDiff: selectedThreadId && previewKey ? (text) => setQuote({ key: chatKey, text }) : undefined,
+    diffHasSourceLines: selectedAgent === 'codex',
+  }), [cwd, openFile, openDiff, skills, selectedThreadId, selectedAgent, previewKey, chatKey])
+  const loadSandboxImage = useMemo(() => connection && selectedTargetId
+    ? (url: string) => getGateway().rpc(connection, 'mobile.image.preview', { targetId: selectedTargetId, url })
+    : null, [connection, selectedTargetId])
 
-  useLayoutEffect(() => {
-    if (previousChat.current !== chatKey) {
-      previousChat.current = chatKey
-      following.current = true
+  // 编辑重发从所选消息回退原对话。
+  const revisionCaps = AGENT_CAPABILITIES[selectedAgent]
+  const turnByItem = useMemo(() => {
+    const ids = new Map<string, string>()
+    for (const turn of view?.turns ?? []) {
+      for (const itemId of turn.itemIds) if (!ids.has(itemId)) ids.set(itemId, turn.id)
     }
-    const node = scrollRef.current
-    if (node && following.current) node.scrollTop = node.scrollHeight
-  }, [chatKey, items, approvals.length, progress, interrupted, stopPositions, turnError])
-
-  useLayoutEffect(() => {
-    const previous = historyScroll.current
-    historyScroll.current = null
-    const scroll = scrollRef.current
-    if (scroll && previous?.key === chatKey) scroll.scrollTop = previous.top + scroll.scrollHeight - previous.height
-  }, [chatKey, firstVisible, view?.historyCursor])
-
-  useLayoutEffect(() => {
-    const node = scrollRef.current
-    if (!node) return
-    const observer = new ResizeObserver(() => {
-      if (following.current) node.scrollTop = node.scrollHeight
-    })
-    observer.observe(node)
-    return () => observer.disconnect()
-  }, [])
-
-  function updateScroll() {
-    const node = scrollRef.current
-    if (!node) return
-    following.current = nearBottom(node)
-  }
-
-  async function showEarlier() {
-    if (historyLoading) return
-    const reveal = () => {
-      const node = scrollRef.current
-      if (node) historyScroll.current = { key: chatKey, height: node.scrollHeight, top: node.scrollTop }
-      following.current = false
-      setHistoryStart({ key: chatKey, index: Math.max(0, firstVisible - HISTORY_BATCH_SIZE) })
+    return ids
+  }, [view?.turns])
+  const turnOpeners = useMemo(() => running ? NO_TURN_OPENERS : turnOpeningMessages(view), [running, view?.items, view?.turns])
+  // Claude SDK 恢复到已有消息边界；首轮之前没有可用边界。
+  const startingMessage = useMemo(() => {
+    const first = turnOpeners.keys().next().value
+    return first && branchPoint(view, first)?.kind === 'start' ? first : null
+  }, [turnOpeners, view?.historyCursor])
+  const revisionFor = (itemId: string) => {
+    if (!selectedThreadId || (!revisionCaps.revertFirstTurn && itemId === startingMessage) || !canReviseMessage(revisionCaps, running, itemId, turnOpeners)) return {}
+    return {
+      onResend: async (text: string, attachments: UserInput[]) => {
+        const sent = await sendRevision(itemId, text, attachments)
+        if (sent) jumpToLatest()
+        return sent
+      },
+      resendNote: t('这条消息及之后的旧对话将被替换。'),
     }
-    if (firstVisible > 0) {
-      reveal()
-      return
-    }
-    const load = { key: chatKey }
-    setHistoryLoad(load)
-    try {
-      await loadEarlierHistory(reveal)
-      setHistoryLoad((current) => current === load ? null : current)
-    } catch (error) {
-      setHistoryLoad((current) => current === load ? { ...load, error: friendlyError(error, '加载历史失败') } : current)
-    }
-  }
-
-  function jumpToLatest() {
-    const node = scrollRef.current
-    if (!node) return
-    following.current = true
-    node.scrollTop = node.scrollHeight
-  }
-
-  async function resend(text: string, attachments: UserInput[]) {
-    const sent = await send(text, attachments, false, 'queue', { keepDraft: true })
-    if (sent) jumpToLatest()
-    return sent
   }
 
   async function stopTurn() {
-    const turnId = view?.activeTurnId
-    if (!running || !turnId || stopping) return
-    const request = { chatKey, turnId, error: null }
+    const turnId = interruptTurnIdOf(view)
+    if (!running || turnId === null || stopping) return
+    const request = { chatKey, turnId }
     setStopRequest(request)
     try {
       await interrupt()
       setStopRequest((current) => current === request ? null : current)
     } catch (err) {
-      const error = `未能中断本轮。${friendlyError(err, '请重试')}`
-      setStopRequest((current) => current === request ? { ...request, error } : current)
+      setStopRequest((current) => current === request ? null : current)
+      if (liveTurn.current === JSON.stringify([chatKey, turnId])) toast(t('未能中断本轮。{message}', { message: translateMessage(friendlyError(err, t('请重试'))) }), { tone: 'error' })
+    }
+  }
+
+  async function continueTurn() {
+    if (!canContinue || useApp.getState().sending) return
+    if (await send(t('继续'), [], false, 'queue', { keepDraft: true })) jumpToLatest()
+  }
+
+  const changeDockSheet = useCallback((sheet: DockSheet | null) => setDockSheet(sheet ? { key: chatKey, sheet } : null), [chatKey])
+  const copyActions: ProjectToolAction[] = selectedThreadId ? [
+    { icon: Copy, label: t('复制完整对话为 Markdown'), disabled: copying, onClick: () => void copyConversation('markdown') },
+    ...(AGENT_CAPABILITIES[selectedAgent].sessionStoragePath ? [{ icon: FileText, label: t('复制对话存储路径'), disabled: copying,
+      onClick: () => void copyConversation('storagePath') }] : []),
+  ] : []
+  // 状态胶囊折叠时，也可直接从顶栏“⋯”菜单查看子代理与任务清单。
+  const dockActions: ProjectToolAction[] = [
+    ...copyActions,
+    ...(subagents.length ? [{ icon: Bot, label: `${t('子代理')} · ${subagents.length}`, onClick: () => changeDockSheet('subagents') }] : []),
+    ...(view?.plan?.steps.length ? [{ icon: ListChecks, label: planLabel(view.plan), onClick: () => changeDockSheet('plan') }] : []),
+  ]
+  const latestReply = items.findLast((item) => item.kind === 'agent' && !item.streaming && item.text.trim())
+  const planBlocked = !eventsConnected || !session?.opened ? t('请先连接当前 Agent')
+    : untrusted ? t('项目未信任')
+    : !session.accessSupported ? t('当前电脑或目标服务版本暂不支持对话权限覆盖。')
+    : !selectedThreadId || !view ? t('请先打开对话')
+    : sending || compacting ? t('请先等待当前操作结束') : null
+  const threadActionOffline = !eventsConnected || !session?.opened || !!session.linkInterrupted
+  const threadActionBlocked = threadActionOffline ? t('请先连接当前 Agent') : !view ? t('请先打开对话') : null
+  const reviewBlocked = untrusted ? t('项目未信任')
+    : turnBusy ? t('请先等待当前操作结束') : compactionBlockedReason
+  const commandReason = (id: ChatCommandId) => {
+    if (id === 'model' && !session?.opened) return t('请先连接当前 Agent')
+    return chatCommandUnavailable(id, {
+      agent: selectedAgent, thread: !!selectedThreadId, running, busy: sending || compacting || commandPending,
+      compactBlocked: compactionBlockedReason, hasReply: !!latestReply, planBlocked, threadActionBlocked, reviewBlocked,
+    })
+  }
+  const closeCommand = () => setCommandDialog(null)
+  // 弹窗外的命令反馈走悬浮提示；弹窗内的失败原因留在弹窗里。
+  const showCommandMessage = (message: string) => toast(message)
+
+  async function copyConversation(format: 'markdown' | 'storagePath') {
+    if (!selectedThreadId || copying) return
+    const rpc = eventsConnected && session?.opened ? session.rpc : undefined
+    const isCurrent = () => {
+      const state = useApp.getState()
+      return state.page === 'chat' && state.activeId === activeId && state.selectedTargetId === selectedTargetId &&
+        state.selectedAgent === selectedAgent && state.selectedThreadId === selectedThreadId && state.sessions[key]?.rpc === session?.rpc
+    }
+    const preparing = toast(t('正在准备复制…'), { duration: 0 })
+    setCopyProgress(preparing)
+    try {
+      const content = format === 'storagePath'
+        ? await readConversationStoragePath(rpc, selectedThreadId)
+        : await readConversationMarkdown({ rpc, threadId: selectedThreadId, view, title: threadTitle || t('未命名对话'),
+          agent: agentLabel(selectedAgent), isCurrent })
+      if (!isCurrent()) return
+      if (!content) {
+        toast(format === 'storagePath' ? t('当前对话没有可用的存储路径') : t('当前对话没有可复制的消息'), { tone: 'warn' })
+        return
+      }
+      await copyWithFeedback(content, { showSuccessInApp: true,
+        success: format === 'storagePath' ? t('已复制对话存储路径') : t('已复制完整对话 Markdown') })
+    } catch (error) {
+      if (isCurrent()) toast(translateMessage(friendlyError(error, t('复制失败'))), { tone: 'error' })
+    } finally {
+      dismissToast(preparing)
+      setCopyProgress(null)
+    }
+  }
+
+  function runCommand(id: ChatCommandId) {
+    const blocked = commandReason(id)
+    if (blocked) { showCommandMessage(blocked); return false }
+    setCommandFeedback(null)
+    const state = useApp.getState()
+    switch (id) {
+      case 'new': void state.newThread(); return
+      case 'plan':
+        state.setAccessMode('plan')
+        if (selectedAccessMode(useApp.getState()) === 'plan') return true
+        showCommandMessage(t('无法进入计划模式'))
+        return false
+      case 'resume': switchSession(); return
+      case 'stop': void stopTurn(); return
+      case 'refresh':
+        void state.refreshThreads()
+        if (skillKey && readSkillsRpc) void loadSkills(skillKey, cwd || null, readSkillsRpc, true)
+        return
+      case 'compact':
+        if (AGENT_CAPABILITIES[selectedAgent].compactInstructions && view?.compactInstructions) setContextPanel({ key: chatKey, panel: 'usage' })
+        else void compactConversation()
+        return
+      case 'context': setContextPanel({ key: chatKey, panel: 'usage' }); return
+      case 'model':
+        if (selectedTargetId) void state.loadModels(selectedTargetId, selectedAgent)
+        break
+      case 'rename': setCommandName(threadTitle); break
+      case 'copy':
+        if (latestReply?.kind === 'agent') {
+          void copyWithFeedback(latestReply.text, { success: t('已复制最近一条回复') })
+        }
+        return
+    }
+    setCommandDialog({ key: chatKey, id })
+  }
+
+  function forkAction(itemId: string) {
+    const turnId = turnByItem.get(itemId)
+    // 进行中的一轮还没有完整回复，不能作为分叉点。
+    if (!selectedThreadId || !turnId || turnId === view?.activeTurnId) return undefined
+    return () => void forkFromTurn(turnId)
+  }
+
+  async function forkFromTurn(turnId: string) {
+    if (commandPending) return
+    setCommandPending(true)
+    try {
+      if (await useApp.getState().forkConversation(turnId)) toast(t('已创建聊天分支'))
+    } catch (error) {
+      toast(translateMessage(friendlyError(error, t('创建分支失败'))), { tone: 'error' })
+    } finally {
+      setCommandPending(false)
+    }
+  }
+
+  async function confirmCommand(id: 'rename' | 'archive' | 'fork') {
+    if (!selectedTargetId || !selectedThreadId || commandReason(id)) return
+    const name = commandName.trim()
+    if (id === 'rename' && !name) return
+    const state = useApp.getState()
+    const address = { id: selectedThreadId, agent: selectedAgent, targetId: selectedTargetId }
+    setCommandPending(true)
+    try {
+      if (id === 'archive') await state.archiveConversation(selectedTargetId, address)
+      else if (id === 'fork') await state.forkConversation()
+      else {
+        const saved = await state.renameConversation(selectedTargetId, selectedThreadId, name, selectedAgent)
+        if (activeId) changeThreadPreference(activeId, address, { title: saved === 'local' ? name : undefined })
+      }
+      setCommandDialog((current) => current?.key === chatKey && current.id === id ? null : current)
+    } catch (error) {
+      setCommandFeedback({ key: chatKey, message: friendlyError(error, t('对话操作失败')) })
+    } finally {
+      setCommandPending(false)
     }
   }
 
   return (
-    <>
-      {subagents.length > 0 && (
-        <Header
-          title={threadTitle || project?.name || '对话'}
-          icon={<MessageCircleMore size={16} strokeWidth={1.75} className="shrink-0 text-qn-muted" aria-hidden />}
-          subtitle={
-            // 项目名可能很长：只让项目名截断，状态与 Agent 始终可见。
-            <span className="flex min-w-0 items-center gap-1">
-              {statusLabel && <span className="shrink-0">{statusLabel} ·</span>}
-              {project?.name && <span className="min-w-0 truncate">{project.name}</span>}
-              <span className="shrink-0">{project?.name ? '· ' : ''}{agentLabel(selectedAgent)}</span>
-            </span>
-          }
-          right={
-            <FileActionsContext.Provider value={fileActions}>
-              <SubagentLauncher key={chatKey} entries={subagents} threads={session?.state.threads} rpc={eventsConnected && session?.opened ? session.rpc : null}
-                renderItem={(item, showStreamingDots) => <MessageItem key={item.id} item={item} showStreamingDots={showStreamingDots} />} />
-            </FileActionsContext.Provider>
-          }
-        />
+    <SandboxImageLoaderContext.Provider value={loadSandboxImage}>
+      <Header
+        className="qn-chat-header"
+        title={threadTitle || project?.name || t('对话')}
+        icon={!wide && (
+          <Button variant="ghost" className="qn-header-icon qn-header-island size-[44px] shrink-0" onClick={switchSession}
+            aria-label={t('切换对话')} title={t('切换对话')} aria-haspopup="dialog" aria-expanded={drawerOpen}>
+            <MenuLinesIcon />
+          </Button>
+        )}
+        subtitle={
+          // 项目名可能很长：只让项目名截断，状态与 Agent 始终可见。
+          <span className="flex min-w-0 items-center gap-1">
+            {statusLabel && <span className="shrink-0">{statusLabel} ·</span>}
+            {subtitleProject && <span className="min-w-0 truncate">{subtitleProject}</span>}
+            <span className="shrink-0">{subtitleProject ? '· ' : ''}{agentLabel(selectedAgent)}</span>
+          </span>
+        }
+        right={(!wide || project || copyActions.length > 0) && (
+          // 右侧操作收进一个悬浮按钮组，与左侧会话切换按钮呼应，标题区不再被分隔线截断。
+          <div className="qn-header-island">
+            {/* 常驻新建入口：不必先回到会话列表；无当前项目时由按钮内弹出项目选择。 */}
+            {!wide && <NewSessionButton project={project} projects={projects} iconOnly icon={MessageCirclePlus} className="qn-header-icon h-[44px] w-[50px] shrink-0" />}
+            {/* 对话中直接进入项目文件、终端等页面，不必先退回项目列表。 */}
+            {project && <ProjectTools key={project.id} project={project} compact className="qn-header-icon h-[44px] w-[50px] shrink-0"
+              actions={dockActions} />}
+            {!project && copyActions.length > 0 && <Button variant="ghost" className="qn-header-icon size-[44px]"
+              aria-label={t('对话操作')} aria-haspopup="dialog" aria-expanded={conversationMenu === chatKey}
+              onClick={() => setConversationMenu(chatKey)}><Ellipsis size={20} aria-hidden /></Button>}
+          </div>
+        )}
+      />
+      {!project && conversationMenu === chatKey && (
+        <Dialog title={t('对话操作')} onClose={() => setConversationMenu(null)}>
+          <div className="qn-sheet-actions">
+            {dockActions.map(({ icon, label, onClick, disabled }) => (
+              <SheetAction key={label} icon={icon} disabled={disabled} onClick={() => { setConversationMenu(null); onClick() }}>{label}</SheetAction>
+            ))}
+          </div>
+        </Dialog>
       )}
       {needsRepair && activeId && (
-        <div className="border-b border-qn-border bg-qn-panel px-3 pt-2">
+        <div className="border-b border-qn-divider bg-qn-panel px-3 pt-2">
           <Note
             tone="warn"
-            message="电脑连接需要重新配对"
-            actionLabel="重新配对"
+            message={t('电脑连接需要重新配对')}
+            actionLabel={t('重新配对')}
             onAction={() => beginRepair(activeId)}
           />
         </div>
       )}
       {approvals.length > 0 && (
-        <button className="qn-row border-b border-qn-border bg-qn-panel px-3 text-sm" type="button"
+        <button className="qn-row border-b border-qn-divider bg-qn-panel px-3 text-sm" type="button"
           onClick={() => approvalsRef.current?.scrollIntoView({ block: 'nearest' })}>
-          <Badge tone="warn">{approvals.length} 项待审批</Badge>
-          <span className="min-w-0 flex-1 truncate text-qn-muted">{approvals[0]?.title}</span><ChevronDown size={16} aria-hidden />
+          <Badge tone="warn">{approvals.every((item) => item.questions?.length)
+            ? approvals.length === 1 ? t('1 项待回答') : t('{count} 项待回答', { count: approvals.length })
+            : approvals.length === 1 ? t('1 项待审批') : t('{count} 项待审批', { count: approvals.length })}</Badge>
+          <span className="min-w-0 flex-1 truncate text-qn-muted">{translateMessage(approvals[0]?.title ?? '')}</span><ChevronDown size={16} aria-hidden />
         </button>
       )}
-      <div ref={chatSurface} className="qn-chat-surface">
+      <div className="qn-chat-surface" style={{ '--chat-font': `${chatFont}px` } as CSSProperties}>
         <div className="relative flex min-h-0 flex-1 flex-col">
           <div ref={scrollRef} className="qn-body qn-scroll" onScroll={updateScroll}>
             {session?.openError && (
-              <Note message={session.openError} tone="error" actionLabel="重试"
+              <Note message={session.openError} tone="error" actionLabel={t('重试')}
                 onAction={() => { if (selectedTargetId) void ensureOpen(selectedTargetId, selectedAgent) }} />
             )}
-            {!running && items.length === 0 && approvals.length === 0 && !view?.historyCursor && !stopPositions.size && !interrupted && <Empty>发送消息开始对话。</Empty>}
-            <div className="space-y-4">
+            {!running && !progress && items.length === 0 && approvals.length === 0 && !view?.historyCursor && !timeline.length && !interrupted && <Empty>{t('发送消息开始对话。')}</Empty>}
+            <div ref={contentRef} className="space-y-4">
               {(firstVisible > 0 || view?.historyCursor) && (
                 <Button variant="ghost" className="mx-auto flex" disabled={historyLoading} onClick={() => void showEarlier()}>
-                  {historyLoading ? '正在加载更早消息…' : '查看更早消息'}
+                  {historyLoading ? t('正在加载更早消息…') : t('查看更早消息')}
                 </Button>
               )}
               {historyError && <Note message={historyError} tone="error" />}
-              <FileActionsContext.Provider key={chatKey} value={fileActions}>
-                {firstVisible === 0 && renderStops(0)}
-                {blocks.slice(firstVisible).map(({ block, index }) => (
-                  <div key={block.kind === 'item' ? block.item.id : block.id}
-                    className={baseline.current.key === chatKey && index >= baseline.current.count ? 'qn-message-enter' : undefined}>
-                    {block.kind === 'item'
-                      ? <MessageItem item={block.item} onQuote={(text) => setQuote({ key: chatKey, text })} agentName={agentLabel(selectedAgent)}
-                        active={activeItemIds?.includes(block.item.id)}
-                        showStreamingDots={block.item.id === streamingId}
-                        showActions={finalReplies.has(block.item.id)}
-                        onResend={selectedThreadId ? resend : undefined} />
-                      : <ToolGroup items={block.items} onQuote={(text) => setQuote({ key: chatKey, text })} />}
-                    {trailOf(block) && <ToolGroup trail items={trailOf(block)!} onQuote={(text) => setQuote({ key: chatKey, text })} />}
-                    {renderStops(index + (block.kind === 'item' ? 1 : block.items.length))}
-                  </div>
-                ))}
-              </FileActionsContext.Provider>
-              {progress && (
-                <div className="qn-thinking qn-replying" role="status"><LoadingIcon aria-hidden />{progress}</div>
-              )}
-              {interrupted && (!latestStop || ![...stopPositions.values()].some((ids) => ids.includes(latestStop))) && <TurnInterrupted announce />}
-              {turnError && <TurnErrorCard message={turnError} />}
-              {approvals.length > 0 && (
-                <div ref={approvalsRef} className="space-y-3">
-                  {approvals.map((approval) => (
-                    <ApprovalCard key={String(approval.requestId)} approval={approval}
-                      agent={selectedAgent} submitting={Boolean(approvalSubmitting[String(approval.requestId)])}
-                      offline={!eventsConnected}
-                      onDecide={(decision) => void respondApproval(approval.requestId, decision)} />
-                  ))}
-                </div>
+              <ChatTranscript chatKey={chatKey} timeline={timeline} firstVisible={firstVisible} lastVisible={lastVisible} enterFrom={enterFrom}
+                view={view} items={items} selectedAgent={selectedAgent} activeItemIds={activeItemIds} fileActions={fileActions}
+                currentStopKey={currentStopKey} canContinue={canContinue} continueTurn={continueTurn}
+                interrupted={interrupted} progress={progress} turnError={turnError}
+                eventsConnected={eventsConnected} replyOffline={!eventsConnected || !session?.opened || !!session.linkInterrupted || sending}
+                approvalsRef={approvalsRef} onQuote={(text) => setQuote({ key: chatKey, text })}
+                revisionFor={revisionFor} forkAction={forkAction} />
+              {lastVisible < timeline.length && (
+                <Button variant="ghost" className="mx-auto flex" onClick={showNewer}>{t('查看较新消息')}</Button>
               )}
             </div>
           </div>
-          {selection?.key === chatKey && (
-            <Button className="absolute bottom-3 left-3 bg-qn-panel shadow-lg"
-              onPointerDown={(event) => event.preventDefault()}
-              onClick={() => { setQuote(selection); window.getSelection()?.removeAllRanges(); setSelection(null) }}>
-              引用选中文字
-            </Button>
+          {/* 右上角保留子代理记录入口，也会提示任务清单与后台任务。 */}
+          <FileActionsContext.Provider value={fileActions}>
+            <StatusDock key={`dock:${chatKey}`} sheet={dockSheet?.key === chatKey ? dockSheet.sheet : null} onSheetChange={changeDockSheet}
+              scrollRef={scrollRef} plan={view?.plan} running={running} subagents={subagents} threads={relatedThreads}
+              rpc={eventsConnected && session?.opened ? session.rpc : null}
+              renderItem={(item, showStreamingDots) => <MessageItem key={item.id} item={item} showStreamingDots={showStreamingDots} />} />
+          </FileActionsContext.Provider>
+          {(selection?.key === chatKey || awayFromBottom) && (
+            <div className="qn-chat-float-actions">
+              {selection?.key === chatKey && (
+                <Button className="qn-quote-selection"
+                  onPointerDown={(event) => event.preventDefault()}
+                  onClick={() => { setQuote(selection); window.getSelection()?.removeAllRanges(); setSelection(null) }}>
+                  {t('引用选中文字')}
+                </Button>
+              )}
+              {awayFromBottom && (
+                <Button variant="ghost" className="qn-jump-latest" aria-label={t('回到最新消息')} onClick={jumpToLatest}>
+                  <ArrowDown size={18} strokeWidth={1.9} aria-hidden />
+                </Button>
+              )}
+            </div>
           )}
         </div>
-        {(error || notice || stopError) && (
-          <div className="bg-qn-panel px-3 pt-1">
-            {error && <Note message={error} tone="error" onClose={clearError} />}
-            {notice && <Note message={notice} tone="warn" onClose={clearNotice} />}
-            {stopError && <div role="alert"><Note message={stopError} tone="error" onClose={() => setStopRequest(null)} /></div>}
-          </div>
-        )}
-        <QueuedMessages key={`queue:${chatKey}`} running={running} canSteer={selectedAgent === 'codex' && !!view?.activeTurnId} />
-        <Composer
+        <QueuedMessages key={`queue:${chatKey}`} running={running} canSteer={canSteer} skills={skills} />
+        <ChatComposer
           key={chatKey}
+          promptSuggestion={availablePromptSuggestion(view, eventsConnected, queuedCount > 0, approvals.length > 0)}
           draftKey={chatKey}
-          text={draftText}
           onChangeText={setDraftText}
-          onSend={async (text, images, mode) => {
-            const sent = await send(text, images, false, mode)
-            if (sent) jumpToLatest()
+          onSend={(text, images, mode) => {
+            const sent = send(text, images, false, mode)
+            jumpToLatest()
             return sent
           }}
           onInterrupt={() => void stopTurn()}
-          onSwitchSession={() => setSwitching(true)}
+          continueAction={interrupted ? { disabled: !canContinue, onClick: () => void continueTurn() } : undefined}
           interrupting={stopping}
           running={running}
           sending={sending}
@@ -393,41 +618,99 @@ export function ChatPage() {
           disabled={!selectedTargetId}
           imageUnavailable={imageUnavailable}
           project={project}
-          annotations={annotations}
           onUpdateAnnotation={updateAnnotation}
           onRemoveAnnotation={removeAnnotation}
           quoteDraft={quote?.key === chatKey ? quote.text : null}
-          onConfirmQuote={(text, comment) => { addAnnotation(text, comment); setQuote(null) }}
+          onConfirmQuote={(text, comment) => {
+            if (quote?.key === chatKey && previewKey) addAnnotation(text, comment, previewKey)
+            setQuote(null)
+          }}
           onCancelQuote={() => setQuote(null)}
           placeholder={agentPlaceholder(selectedAgent)}
-          canSteer={selectedAgent === 'codex' && !!view?.activeTurnId}
+          agent={selectedAgent}
+          canSteer={canSteer}
+          steerHint={selectedAgent === 'claude' ? t('本轮结束时可能进入下一轮') : undefined}
+          commands={{ run: runCommand, unavailable: commandReason, hidden: MOBILE_HIDDEN_COMMANDS }}
+          onOpenSkill={(path) => fileActions.openFile({ path })}
+          skills={skills}
+          nativeCommands={nativeCommands}
+          onCommandMenuOpen={refreshCommands}
+          planMode={selectedThreadId && nextAccessMode === 'plan' ? {
+            disabled: !eventsConnected || !session?.opened || sending || compacting,
+            onExit: () => setAccessMode(planReturn),
+          } : undefined}
           toolbar={
             <>
-              {selectedAgent === 'pi' && <span className="text-[11px] text-qn-muted">无审批：工具直接执行</span>}
+              {selectedAgent === 'pi' && <NoApprovalNotice />}
               {selectedTargetId && selectedThreadId && selectedAgent !== 'pi' && (
-                <AccessModePicker key={chatKey} agent={selectedAgent} mode={accessSelection} effectiveMode={accessMode}
+                <AccessModePicker key={chatKey} agent={selectedAgent} mode={untrusted ? 'default' : accessSelection} effectiveMode={nextAccessMode}
                   inheritedMode={inheritedAccessMode}
                   supported={session?.accessSupported === true}
-                  disabled={!eventsConnected || !session?.opened || running || sending || compacting}
+                  // 运行中也可修改：手机网关在每轮发送时读取访问模式，当前这一轮不受影响。
+                  untrusted={untrusted} disabled={!eventsConnected || !session?.opened || sending || compacting}
+                  deferred={running}
                   onChange={setAccessMode} />
               )}
-              {selectedTargetId && <ModelPicker targetId={selectedTargetId} agent={selectedAgent} />}
-              <ContextUsage tokenUsage={view?.tokenUsage} estimatedCostUsd={claudeCost} compact={selectedAgent === 'codex' && selectedThreadId ? {
+              {selectedTargetId && <ModelPicker targetId={selectedTargetId} agent={selectedAgent}
+                open={activeCommand === 'model'} onOpenChange={(open) => setCommandDialog(open ? { key: chatKey, id: 'model' } : null)} />}
+            </>
+          }
+          trailing={
+            <ContextUsage key={`context:${chatKey}`} tokenUsage={view?.tokenUsage} agent={selectedAgent} thread={view}
+              panel={contextPanel?.key === chatKey ? contextPanel.panel : null}
+              onPanelChange={(panel) => setContextPanel(panel ? { key: chatKey, panel } : null)}
+              compact={selectedThreadId ? {
                 busy: compacting,
                 blockedReason: compactionBlockedReason,
-                onConfirm: () => void compactConversation(),
+                willQueue: turnBusy,
+                onCompact: (instructions) => void compactConversation(instructions),
               } : undefined} />
-            </>
           }
         />
       </div>
-      {switching && <SessionSwitcher onClose={() => setSwitching(false)} />}
-    </>
+      {activeCommand === 'help' && <Dialog title={t('对话命令')} onClose={closeCommand}>
+        <ul className="space-y-2">{chatCommandsForAgent(selectedAgent).filter(({ id }) => !MOBILE_HIDDEN_COMMANDS.includes(id)).map(({ id, name, description }) => (
+          <li key={name}><span className="font-medium">/{name}</span> <span className="text-sm text-qn-muted">{commandReason(id) ?? description}</span></li>
+        ))}</ul>
+      </Dialog>}
+      {activeCommand === 'status' && selectedTargetId && <Dialog title={t('{agent} 用量', { agent: agentLabel(selectedAgent) })} onClose={closeCommand}>
+        <AgentQuota targetId={selectedTargetId} agent={selectedAgent} showUsage />
+      </Dialog>}
+      {activeCommand === 'permissions' && <Dialog title={t('对话访问权限')} onClose={closeCommand}>
+        <p className="text-sm">{sessionAccessOptions(selectedAgent).find((option) => option.mode === accessMode)?.label ?? t('pi 不经审批直接执行工具')}</p>
+        <p className="text-sm text-qn-muted">{sessionAccessOptions(selectedAgent).find((option) => option.mode === accessMode)?.hint}</p>
+      </Dialog>}
+      {(activeCommand === 'goal' || activeCommand === 'review') && session && selectedThreadId && (
+        <CodexThreadActions key={chatKey} action={activeCommand} rpc={session.rpc} threadId={selectedThreadId}
+          offline={threadActionOffline} untrusted={untrusted} reviewBlocked={commandReason('review')}
+          onClose={() => setCommandDialog((current) => current?.key === chatKey && current.id === activeCommand ? null : current)} />
+      )}
+      {(activeCommand === 'rename' || activeCommand === 'archive' || activeCommand === 'fork') && (
+        <Dialog title={activeCommand === 'rename' ? t('重命名对话') : activeCommand === 'archive' ? t('归档对话') : t('创建对话分支')} onClose={closeCommand}>
+          <form onSubmit={(event) => { event.preventDefault(); void confirmCommand(activeCommand) }}>
+            {activeCommand === 'rename'
+              ? <input className="qn-input w-full" aria-label={t('对话名称')} value={commandName} onChange={(event) => setCommandName(event.target.value)} />
+              : <p className="text-sm text-qn-muted">{activeCommand === 'archive' ? t('可在已归档对话中恢复。') : t('从当前对话复制上下文并打开新分支。')}</p>}
+            {commandMessage && <Note tone="error" message={commandMessage} />}
+            <div className="mt-4 flex justify-end gap-2">
+              <Button onClick={closeCommand}>{t('取消')}</Button>
+              <Button type="submit" variant="primary" className={activeCommand === 'archive' ? 'qn-archive-action' : undefined}
+                disabled={commandPending || (activeCommand === 'rename' && !commandName.trim())}>{t('确认')}</Button>
+            </div>
+          </form>
+        </Dialog>
+      )}
+    </SandboxImageLoaderContext.Provider>
   )
 }
 
-function TurnInterrupted({ announce }: { announce: boolean }) {
-  return <div className="qn-turn-interrupted" role={announce ? 'status' : undefined}><Square size={13} aria-hidden />本轮已中断</div>
+/** 会话切换按钮：长短两道横线，比侧栏图标更轻，表达“打开会话列表”。 */
+function MenuLinesIcon() {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
+      <path d="M4 8h16M4 16h10" />
+    </svg>
+  )
 }
 
 /** Claude 会把失败原因同时作为一条普通回复发出；交给错误卡片统一显示，不重复两遍。 */
@@ -435,14 +718,4 @@ function withoutErrorEcho(items: readonly ItemView[], error: string | undefined,
   const last = items.at(-1)
   if (running || !error || last?.kind !== 'agent' || last.text.trim() !== error.trim()) return items
   return items.slice(0, -1)
-}
-
-function TurnErrorCard({ message }: { message: string }) {
-  const { title, detail } = formatTurnError(message)
-  return (
-    <div className="qn-note qn-note-error qn-turn-error" role="alert">
-      <div className="font-semibold">{title}</div>
-      {detail && <div className="mt-1 text-xs whitespace-pre-wrap">{detail}</div>}
-    </div>
-  )
 }

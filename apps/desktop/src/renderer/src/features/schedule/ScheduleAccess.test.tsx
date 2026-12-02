@@ -1,0 +1,118 @@
+// @vitest-environment jsdom
+import type { ScheduleRun, ScheduleSummary } from '@qn/protocol'
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterEach, expect, it, vi } from 'vitest'
+import { TooltipProvider } from '../../components/primitives'
+import { useModels } from '../../store/models'
+import { useProjects } from '../../store/projects'
+import { useTargets } from '../../store/targets'
+import { ScheduleTaskList } from './ScheduleTaskList'
+import { ScheduleEditor } from './ScheduleEditor'
+
+const call = vi.hoisted(() => vi.fn())
+vi.mock('../../lib/backend', () => ({ call, BackendCallError: Error }))
+vi.mock('../workspace/serverCall', () => ({ onServerEvt: () => () => {} }))
+
+const model = {
+  id: 'm', model: 'gpt-5-codex', displayName: 'GPT-5 Codex', description: '', hidden: false, isDefault: true,
+  efforts: [{ value: 'medium', description: '' }, { value: 'high', description: '' }],
+  defaultEffort: 'medium', serviceTiers: [],
+}
+
+const project = { id: 'a', targetId: 'local', path: '/a', name: '项目甲', trusted: true, lastOpenedAt: 0, targetName: '本机' }
+const running: ScheduleRun = { id: 'r', agent: 'codex', scheduledAt: 1, startedAt: 1, finishedAt: null, status: 'running' }
+const task = (patch: Partial<ScheduleSummary> = {}): ScheduleSummary => ({
+  id: 'a', cwd: '/a', name: '日报', prompt: 'p', agent: 'codex', cadence: { frequency: 'daily', time: '09:00', timeZone: 'UTC' },
+  enabled: true, nextRunAt: null, rateLimitedUntil: null, requiresManualResume: false, ...patch,
+})
+
+afterEach(() => {
+  call.mockReset()
+  vi.unstubAllGlobals()
+})
+
+it('运行中显示转圈图标，卡片标出权限档位，旧目标按默认档位显示', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    await act(async () => {
+      root.render(<TooltipProvider><ScheduleTaskList targetId="local" busy projectOf={() => project} onChanged={() => {}}
+        tasks={[
+          task({ activeRun: running }),
+          task({ id: 'b', name: '巡检', access: 'fullAccess' }),
+          task({ id: 'c', name: '计划', agent: 'claude' }),
+        ]} /></TooltipProvider>)
+    })
+    const cards = [...host.querySelectorAll('article')]
+    const spinning = (card: Element) => [...card.querySelectorAll('svg')]
+      .some((icon) => icon.getAttribute('class')?.includes('animate-[spin'))
+    expect(spinning(cards[0]!)).toBe(true)
+    expect(cards[0]!.textContent).toContain('请求批准')
+    expect(spinning(cards[1]!)).toBe(false)
+    expect(cards[1]!.textContent).toContain('完全访问')
+    // Claude 的旧任务没有档位字段，按其默认的计划模式显示。
+    expect(cards[2]!.textContent).toContain('计划模式')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+  }
+})
+
+it('完全访问需要勾选确认后才能保存，保存时带上档位、模型与推理强度', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const scrollIntoView = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: () => {} })
+  useTargets.setState({ targets: [{ id: 'local', kind: 'local', name: '本机' }], states: { local: { id: 'local', state: 'ready' } } })
+  useProjects.setState({ byTarget: { local: { projects: [project], loading: false, error: null } } })
+  useModels.setState({ lists: { 'codex:local': { models: [model], loading: false, error: null } } })
+  call.mockResolvedValue([])
+  const onSave = vi.fn(async () => {})
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const dialog = () => document.querySelector('[role="dialog"]')!
+  const trigger = (label: string) => dialog().querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!
+  const choose = async (label: string, option: string) => {
+    await act(() => trigger(label).dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
+    await act(() => [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+      .find((item) => item.textContent?.includes(option))!.click())
+  }
+  const enter = (input: HTMLInputElement | HTMLTextAreaElement, value: string) => act(() => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')!.set!.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  try {
+    await act(async () => {
+      root.render(<TooltipProvider>
+        <ScheduleEditor projects={[project]} initialProject={project} onClose={() => {}} onSave={onSave} />
+      </TooltipProvider>)
+    })
+    expect(trigger('权限').textContent).toContain('请求批准')
+    // 模型来自目标上已缓存的 model/list；没选模型时推理强度不可选。
+    expect(trigger('推理强度').disabled).toBe(true)
+    await choose('模型', 'GPT-5 Codex')
+    await choose('推理强度', '高')
+    await enter(dialog().querySelector('input[maxlength="120"]')!, '巡检')
+    await enter(dialog().querySelector('textarea')!, '检查进展')
+    const save = dialog().querySelector<HTMLButtonElement>('button[type="submit"]')!
+    const feedback = dialog().querySelector('[role="status"]')!
+    expect(save.disabled).toBe(false)
+
+    await choose('权限', '完全访问')
+    expect(save.disabled).toBe(true)
+    expect(feedback.textContent).toContain('请确认定时任务使用完全访问')
+    await act(() => dialog().querySelector<HTMLElement>('[role="checkbox"]')!.click())
+    expect(save.disabled).toBe(false)
+    await act(async () => { save.click() })
+    expect(onSave).toHaveBeenCalledWith(project, expect.objectContaining({
+      access: 'fullAccess', fullAccessAcknowledged: true, model: 'gpt-5-codex', effort: 'high',
+    }))
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    if (scrollIntoView) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', scrollIntoView)
+    else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
+  }
+})

@@ -1,7 +1,7 @@
 /** turn/start 的 v2 UserInput[] → pi RPC prompt 命令参数（纯逻辑）。 */
 import { resolveTurnInput, type LocalImageIo, type TurnContent } from '../claude/userInput'
-import { asRecord, scalarText, type Json } from '../claude/v2'
-import { PiRpcError } from './errors'
+import { asRecord, scalarText, type Json } from '../agentV2'
+import { AgentRpcError } from '../agentRpcError'
 
 export interface PiImage {
   type: 'image'
@@ -30,7 +30,7 @@ export function promptFromContent(content: TurnContent): PiPrompt {
     if (block.type !== 'image') continue
     const source = asRecord(block.source)
     if (source?.type !== 'base64') {
-      throw new PiRpcError(-32602, 'pi 只接受随消息附带的图片（base64），不支持图片链接')
+      throw new AgentRpcError(-32602, 'pi 只接受随消息附带的图片（base64），不支持图片链接')
     }
     const data = scalarText(source.data)
     const mimeType = scalarText(source.media_type)

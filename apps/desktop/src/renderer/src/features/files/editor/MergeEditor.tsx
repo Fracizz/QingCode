@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { EditorView } from '@codemirror/view'
 import { MergeView, unifiedMergeView } from '@codemirror/merge'
+import { t } from '@qn/codex-client'
 import { Spinner } from '../../../components/ui'
 import { cn } from '../../../lib/cn'
 import { useSetting } from '../../settings/settingsStore'
@@ -36,6 +37,7 @@ export function MergeEditor({
   const hostRef = useRef<HTMLDivElement>(null)
   const views = useRef<EditorView[]>([])
   const fontSize = useSetting((settings) => settings.general.editorFontSize)
+  const fontFamily = useSetting((settings) => settings.general.editorFontFamily)
   const current = useRef(modified)
   const originalRef = useRef(original)
   const changeRef = useRef(onModifiedChange)
@@ -95,14 +97,14 @@ export function MergeEditor({
 
   useEffect(() => {
     for (const view of views.current) view.requestMeasure()
-  }, [fontSize])
+  }, [fontSize, fontFamily])
 
   return (
     <div className={cn('relative min-h-0 flex-1', className)}>
       <div ref={hostRef} className="h-full min-h-0 overflow-hidden bg-qn-code" />
       {loading && (
         <div className="absolute inset-0 grid place-items-center bg-qn-code">
-          <Spinner label="加载差异…" />
+          <Spinner label={t('加载差异…')} />
         </div>
       )}
     </div>

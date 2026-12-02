@@ -1,40 +1,63 @@
-import { useEffect, useState } from 'react'
-import { ChevronDown } from 'lucide-react'
+import { useEffect, useId, useState } from 'react'
 import {
-  compactText,
+  AGENT_CAPABILITIES,
+  t,
+  accountReadErrorText,
+  claudeQuotaReportedAt,
+  claudeQuotaResetAt,
+  claudeQuotaSource,
+  formatCachedQuotaTime,
   formatReset,
+  claudeHasWindows,
+  hasQuotaReading,
   remainingQuotaPercent,
+  remainingWindowParts,
   severity,
   severityForPercent,
   tightestPercent,
   windowLabel,
   type RateLimitWindow,
+  type UsageReport,
 } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
-import {
-  CLAUDE_RATE_LIMIT_NOTE,
-  claudeCompactText,
-  claudeRateLimitStatus,
-  formatCost,
-  sumCost,
-} from '../lib/claudeUsage'
+import { agentPrefs } from '../features/settings/settingsModel'
+import { useSettings } from '../features/settings/settingsStore'
+import { call } from '../lib/backend'
+import { claudeRateLimitStatus } from '../lib/claudeUsage'
 import {
   severityBarClass,
   severityTextClass,
   updatedAtText,
 } from '../lib/rateLimitView'
 import { entryFor, type RateLimitEntry } from '../lib/rateLimitsEntry'
-import { agentLabel, DEFAULT_AGENT } from '../lib/agents'
-import { RATE_LIMIT_REFRESH_MINUTES, useRateLimits } from '../store/rateLimits'
+import { agentLabel, DEFAULT_AGENT, sessionKey } from '../lib/agents'
+import { useCodex } from '../store/codex'
+import { quotaReadingKey, useRateLimits } from '../store/rateLimits'
+import { useTargets } from '../store/targets'
+import { AccountUsageSummary, TargetUsageSummary } from './AccountUsageSummary'
+import { AgentIcon } from './AgentIcon'
 import { RefreshIcon } from './LoadingIcon'
 import { ProgressRing } from './ProgressRing'
+import { ResetCredits } from './ResetCredits'
 import { PopoverContent, PopoverRoot, PopoverTrigger } from './primitives'
 
 function percentClass(percent: number): string {
   const level = severityForPercent(percent)
-  if (level === 'danger') return 'text-qn-danger'
-  if (level === 'warn') return 'text-amber-300'
+  if (level === 'danger') return 'text-qn-quota-danger'
+  if (level === 'warn') return 'text-qn-quota-warn'
   return ''
+}
+
+type DisplayQuotaEntry = RateLimitEntry & { cached?: true }
+
+function useQuotaEntry(targetId: string | null, agent: AgentKind): DisplayQuotaEntry | undefined {
+  const cacheKey = useSettings(({ settings, loaded }) => targetId && loaded
+    ? quotaReadingKey(targetId, agent, agentPrefs(settings, targetId, agent).configDir)
+    : null)
+  const entry = useRateLimits((s) => entryFor(s.byTarget, s.byAgent, targetId, agent))
+  const cached = useRateLimits((s) => cacheKey ? s.quotaReadings[cacheKey] : undefined)
+  if (hasQuotaReading(entry?.snapshot) || !cached) return entry
+  return { account: null, loading: false, error: null, costByThread: {}, ...entry, ...cached, cached: true }
 }
 
 function WindowRow({
@@ -43,16 +66,22 @@ function WindowRow({
   now,
 }: {
   label: string
-  value: RateLimitWindow
+  value: RateLimitWindow | null
   now: number
 }) {
+  if (!value) return (
+    <div className="flex flex-wrap items-baseline justify-between gap-x-2 rounded-lg bg-qn-inset px-3 py-2">
+      <span>{label}</span>
+      <span className="text-ui-sm text-qn-muted">{t('暂无额度数据')}</span>
+    </div>
+  )
   const remaining = remainingQuotaPercent(value.usedPercent)
   return (
-    <div className="rounded-lg border border-qn-border/70 p-2">
-      <div className="flex items-center justify-between">
+    <div className="rounded-lg bg-qn-inset px-3 py-2">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-2">
         <span>{label}</span>
         <span className={`font-mono ${percentClass(value.usedPercent)}`}>
-          剩余 {Math.round(remaining)}%
+          {t('剩余 {percent}%', { percent: Math.round(remaining) })}
         </span>
       </div>
       <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-qn-fg/10">
@@ -73,132 +102,202 @@ function WindowRow({
 function Body({
   targetId,
   agent,
-  threadId,
   entry,
   now,
+  popoverTitleId,
 }: {
   targetId: string
   agent: AgentKind
-  threadId: string | null
-  entry: RateLimitEntry | undefined
+  entry: DisplayQuotaEntry | undefined
   now: number
+  popoverTitleId?: string
 }) {
   const snapshot = entry?.snapshot ?? null
+  const liveClaude = claudeHasWindows(snapshot)
+  const singleReset = claudeQuotaResetAt(snapshot)
+  const reportedAt = claudeQuotaReportedAt(snapshot)
+  const updatedAt = entry?.updatedAt
+  const time = entry?.cached && updatedAt != null
+    ? formatCachedQuotaTime(updatedAt)
+    : reportedAt ?? (agent === 'claude' ? t('暂无上报时间') : updatedAtText(updatedAt, now))
+  const source = claudeQuotaSource(snapshot)
+  const opened = useCodex((state) => state.sessions[sessionKey(targetId, agent)]?.opened === true)
+  const opening = useCodex((state) => state.sessions[sessionKey(targetId, agent)]?.opening === true)
   const refresh = useRateLimits((s) => s.refresh)
+  const refreshUsage = useRateLimits((s) => s.refreshAccountUsage)
+  const ready = useTargets((s) => s.states[targetId]?.state === 'ready')
+  const [report, setReport] = useState<UsageReport>()
+  const [reportLoading, setReportLoading] = useState(true)
+  const [reportRevision, setReportRevision] = useState(0)
+  const busy = entry?.loading === true || entry?.usageLoading === true || opening
+  const hasQuota = AGENT_CAPABILITIES[agent].rateLimits
+
+  useEffect(() => {
+    if (agent === 'codex' && opened && !opening) void refreshUsage(targetId)
+    if (agent === 'claude' && opened && !opening) void refresh(targetId, agent, 'detail')
+  }, [agent, opened, opening, refresh, refreshUsage, targetId])
+
+  useEffect(() => {
+    let active = true
+    setReportLoading(true)
+    void call('usageReports.list', {
+      targetId, agent, preferLive: ready, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      ...(reportRevision > 0 ? { refresh: true } : {}),
+    }).then((reports) => {
+      if (active) setReport(reports[agent])
+    }).catch(() => {}).finally(() => {
+      if (active) setReportLoading(false)
+    })
+    return () => { active = false }
+  }, [targetId, agent, ready, reportRevision])
+
+  async function refreshManually() {
+    setReportRevision((revision) => revision + 1)
+    if (!hasQuota || (agent === 'claude' && !opened)) return
+    if (agent === 'codex' && !opened && !await useCodex.getState().ensureOpen(targetId, agent)) return
+    await Promise.all([
+      refresh(targetId, agent, 'manual'),
+      agent === 'codex' ? refreshUsage(targetId, 'manual') : undefined,
+    ])
+  }
 
   return (
-    <div className="w-80 p-3 text-ui">
-      <div className="mb-2 flex items-center justify-between">
-        <span className="font-semibold">{agentLabel(agent)} 额度</span>
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            className="qn-button-subtle flex items-center gap-1 px-2 py-1 text-ui-sm"
-            disabled={entry?.loading === true}
-            onClick={() => void refresh(targetId, agent)}
-          >
-            <RefreshIcon size={12} loading={entry?.loading} /> 刷新
-          </button>
-        </div>
+    <div className="flex min-h-0 flex-col text-ui">
+      <div className={`flex shrink-0 items-center justify-between gap-2 ${popoverTitleId ? 'px-4 pb-2 pt-3' : 'mb-2'}`}>
+        <h2 id={popoverTitleId} className="font-semibold">
+          {t('{agent} 用量', { agent: agentLabel(agent) })}
+        </h2>
+        <button
+          type="button"
+          className="qn-button-subtle flex shrink-0 items-center gap-1 px-2 py-1 text-ui-sm"
+          disabled={busy || reportLoading || (!ready && agent !== 'codex' && !opened)}
+          onClick={() => void refreshManually()}
+        >
+          <RefreshIcon size={12} loading={busy || reportLoading} /> {t('刷新')}
+        </button>
       </div>
 
-      {agent === 'claude' ? (
-        <div className="space-y-2">
-          <div className="rounded-lg border border-qn-border/70 p-2">
-            <div className="flex items-center justify-between">
-              <span>最近限额事件</span>
-              <span className={percentClass(snapshot?.primary?.usedPercent ?? 0)}>
-                {claudeRateLimitStatus(snapshot)}
-              </span>
-            </div>
-            {snapshot?.primary?.resetsAt !== null && snapshot?.primary?.resetsAt !== undefined && (
-              <div className="mt-1.5 text-ui-sm text-qn-muted">
-                {formatReset(snapshot.primary.resetsAt, now)}
+      <div className={`space-y-4 ${popoverTitleId ? 'qn-scroll min-h-0 overflow-y-auto overscroll-contain px-4 pb-4' : ''}`}>
+        {agent === 'claude' ? (
+          <div className="space-y-2">
+            {liveClaude ? (
+              <>
+                <WindowRow label={t('5 小时')} value={snapshot?.primary ?? null} now={now} />
+                <WindowRow label={t('每周')} value={snapshot?.secondary ?? null} now={now} />
+              </>
+            ) : (
+              <div className="rounded-lg bg-qn-inset p-2">
+                <div className="flex items-center justify-between">
+                  <span>{t('额度状态')}</span>
+                  <span className={percentClass(snapshot?.primary?.usedPercent ?? 0)}>
+                    {claudeRateLimitStatus(snapshot)}
+                  </span>
+                </div>
+                {singleReset !== null && (
+                  <div className="mt-1.5 text-ui-sm text-qn-muted">
+                    {formatReset(singleReset, now)}
+                  </div>
+                )}
               </div>
             )}
+            {source && <p className="text-ui-sm text-qn-muted">{source}</p>}
+            {entry?.error && <p className="text-ui-sm text-qn-danger">{accountReadErrorText(entry.error)}</p>}
+            <p className="text-ui-sm text-qn-muted">{time}</p>
           </div>
-          <div className="rounded-lg border border-qn-border/70 p-2">
-            <div className="flex items-center justify-between">
-              <span>{threadId ? '本会话累计费用' : '累计费用'}</span>
-              <span className="font-mono">
-                ≈{formatCost(sumCost(entry?.costByThread, threadId))}（估算）
-              </span>
-            </div>
-            <div className="mt-1 text-ui-sm text-qn-muted">{CLAUDE_RATE_LIMIT_NOTE}</div>
+        ) : agent === 'codex' && (
+          <div className="space-y-4">
+            <section className="space-y-2" aria-label={t('额度')}>
+              <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                <h3 className="font-semibold">{t('额度')}</h3>
+                <span className="text-ui-xs text-qn-muted">{time}</span>
+              </div>
+              {snapshot?.primary || snapshot?.secondary ? (
+                <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2">
+                  {snapshot.primary && (
+                    <WindowRow
+                      label={windowLabel(snapshot.primary.windowDurationMins ?? 300)}
+                      value={snapshot.primary}
+                      now={now}
+                    />
+                  )}
+                  {snapshot.secondary && (
+                    <WindowRow
+                      label={windowLabel(snapshot.secondary.windowDurationMins ?? 10080)}
+                      value={snapshot.secondary}
+                      now={now}
+                    />
+                  )}
+                </div>
+              ) : (
+                <div className="rounded-lg bg-qn-inset px-3 py-2 text-ui-sm text-qn-muted">
+                  {t('暂无额度数据')}
+                </div>
+              )}
+
+              {(snapshot?.rateLimitReachedType || snapshot?.spendControlReached === true) && (
+                <div className="mt-2 text-ui-sm text-qn-danger">
+                  {snapshot.rateLimitReachedType
+                    ? t('已达额度上限（{type}）', { type: snapshot.rateLimitReachedType })
+                    : t('已达额度上限')}
+                </div>
+              )}
+              {entry?.error && <p className="text-ui-sm text-qn-danger">{accountReadErrorText(entry.error)}</p>}
+              <ResetCredits key={targetId} targetId={targetId} entry={entry} opened={opened} now={now} />
+            </section>
+
+            {/* 有 ccusage 报表时只展示目标机历史用量，避免与账号总用量重复。 */}
+            {!report && <AccountUsageSummary entry={entry} opened={opened} now={now} report={report} />}
+            {entry?.account && (
+              <section className="space-y-2" aria-label={t('账号')}>
+                <h3 className="font-semibold">{t('账号')}</h3>
+                <dl className="divide-y divide-qn-border rounded-lg bg-qn-inset px-3 text-ui-sm">
+                  <div className="flex justify-between gap-3 py-2">
+                    <dt className="shrink-0 text-qn-muted">{t('账号')}</dt>
+                    <dd className="min-w-0 text-right wrap-anywhere">{entry.account.email ?? entry.account.type}</dd>
+                  </div>
+                  <div className="flex justify-between gap-3 py-2">
+                    <dt className="shrink-0 text-qn-muted">{t('套餐')}</dt>
+                    <dd className="min-w-0 text-right wrap-anywhere">{entry.account.planType ?? t('未知')}</dd>
+                  </div>
+                  {entry.account.workspaceName && (
+                    <div className="flex justify-between gap-3 py-2">
+                      <dt className="shrink-0 text-qn-muted">{t('工作区')}</dt>
+                      <dd className="min-w-0 text-right wrap-anywhere">{entry.account.workspaceName}</dd>
+                    </div>
+                  )}
+                </dl>
+              </section>
+            )}
           </div>
-        </div>
-      ) : (
-        <>
-          {entry?.account && (
-            <div className="mb-2 space-y-0.5 rounded-lg bg-qn-inset p-2 text-ui-sm text-qn-muted">
-              <div>套餐：{entry.account.planType ?? '未知'}</div>
-              {entry.account.email && <div className="truncate">账号：{entry.account.email}</div>}
-              {entry.account.workspaceName && (
-                <div className="truncate">工作区：{entry.account.workspaceName}</div>
-              )}
-            </div>
-          )}
-
-          {snapshot?.primary || snapshot?.secondary ? (
-            <div className="space-y-2">
-              {snapshot.primary && (
-                <WindowRow
-                  label={windowLabel(snapshot.primary.windowDurationMins ?? 300)}
-                  value={snapshot.primary}
-                  now={now}
-                />
-              )}
-              {snapshot.secondary && (
-                <WindowRow
-                  label={windowLabel(snapshot.secondary.windowDurationMins ?? 10080)}
-                  value={snapshot.secondary}
-                  now={now}
-                />
-              )}
-            </div>
-          ) : (
-            <div className="rounded-lg border border-qn-border/70 p-3 text-center text-qn-muted">
-              暂无额度数据
-            </div>
-          )}
-
-          {snapshot?.credits?.hasCredits && (
-            <div className="mt-2 text-ui-sm text-qn-muted">
-              积分：{snapshot.credits.unlimited ? '不限量' : (snapshot.credits.balance ?? '有余额')}
-            </div>
-          )}
-          {(snapshot?.rateLimitReachedType || snapshot?.spendControlReached === true) && (
-            <div className="mt-2 text-ui-sm text-qn-danger">
-              已达额度上限{snapshot.rateLimitReachedType ? `（${snapshot.rateLimitReachedType}）` : ''}
-            </div>
-          )}
-        </>
-      )}
-      {entry?.error && <div className="mt-2 text-ui-sm text-qn-danger">{entry.error}</div>}
-
-      <div className="mt-3 flex items-center justify-between border-t border-qn-border pt-2 text-ui-sm text-qn-muted">
-        <span>{updatedAtText(entry?.updatedAt, now)}</span>
-        <span>窗口可见时每 {RATE_LIMIT_REFRESH_MINUTES} 分钟刷新</span>
+        )}
+        {/* Claude、Codex 用分割线与上方额度区分；pi 没有额度区，历史用量直接置顶。 */}
+        {report && <div className={hasQuota ? 'border-t border-qn-border pt-4' : undefined}><TargetUsageSummary report={report} now={now} /></div>}
+        {!hasQuota && !report && <p role="status" className="text-ui-sm text-qn-muted">
+          {reportLoading ? t('正在处理用量报表…') : t('暂无用量数据')}
+        </p>}
       </div>
     </div>
   )
 }
 
+export function RateLimitDetails({ targetId, agent }: {
+  targetId: string; agent: AgentKind
+}) {
+  const entry = useQuotaEntry(targetId, agent)
+  return <Body key={JSON.stringify([targetId, agent])} targetId={targetId} agent={agent} entry={entry} now={Date.now()} />
+}
+
 export function RateLimitBadge({
   targetId,
   agent = DEFAULT_AGENT,
-  threadId = null,
-  prefix,
 }: {
   targetId: string | null
   agent?: AgentKind
-  threadId?: string | null
-  /** 标题栏胶囊里放在额度前的说明（如目标名）。 */
-  prefix?: string
 }) {
-  const entry = useRateLimits((s) => entryFor(s.byTarget, s.byAgent, targetId, agent))
+  const entry = useQuotaEntry(targetId, agent)
   const [open, setOpen] = useState(false)
   const [now, setNow] = useState(() => Date.now())
+  const titleId = useId()
 
   useEffect(() => {
     if (!open) return
@@ -207,12 +306,13 @@ export function RateLimitBadge({
     return () => clearInterval(timer)
   }, [open])
 
-  // pi 没有额度接口，不显示徽标也不留空胶囊。
-  if (!targetId || agent === 'pi') return null
+  if (!targetId) return null
+  const hasQuota = AGENT_CAPABILITIES[agent].rateLimits
   const snapshot = entry?.snapshot ?? null
   const level = severity(snapshot)
-  const cost = sumCost(entry?.costByThread, threadId)
-  const text = agent === 'claude' ? claudeCompactText(snapshot, cost) : compactText(snapshot, 'remaining')
+  // Claude 已触顶或只有单个上报值时沿用整句状态；有窗口数据时与 Codex 一样逐窗口展示。
+  const claudeStatus = agent === 'claude' && (snapshot?.rateLimitReachedType || snapshot?.spendControlReached || !claudeHasWindows(snapshot))
+  const parts = claudeStatus ? [] : remainingWindowParts(snapshot)
   const used = agent === 'codex' ? tightestPercent(snapshot) : null
   const remaining = used === null ? null : Math.round(remainingQuotaPercent(used))
 
@@ -225,20 +325,32 @@ export function RateLimitBadge({
       }}
     >
       <PopoverTrigger asChild>
+        {/* 不带下拉箭头：胶囊只打开额度详情，带箭头会被误认为目标切换器。 */}
         <button
           type="button"
-          className={`flex h-6 items-center gap-1.5 rounded-md border border-qn-border-strong bg-qn-fg/[0.03] px-2 text-ui-sm leading-4 hover:bg-qn-hover data-[state=open]:bg-qn-hover ${severityTextClass(level)}`}
-          aria-label={`查看 ${agentLabel(agent)} 额度详情`}
+          className="flex h-6 items-center gap-1.5 rounded-md bg-qn-quota-badge px-2 text-ui-sm leading-4 text-qn-muted hover:bg-qn-quota-badge-active data-[state=open]:bg-qn-quota-badge-active"
+          aria-label={t('查看 {agent} 用量详情', { agent: agentLabel(agent) })}
         >
+          <AgentIcon agent={agent} size={13} />
           {remaining !== null && <ProgressRing percent={remaining} size={13} />}
-          {prefix && <span className="max-w-[8rem] truncate text-qn-text/85">{prefix}</span>}
-          {prefix && <span className="text-qn-dim">·</span>}
-          <span>{text}</span>
-          <ChevronDown size={13} />
+          {parts.length > 0 ? parts.map((part, index) => (
+            <span key={part.label} className="flex items-center gap-1.5">
+              {index > 0 && <span className="text-qn-dim">·</span>}
+              {/* 每个窗口按自身用量着色，避免一个窗口告急把整串都染成警告色。 */}
+              <span className={percentClass(part.usedPercent)}>
+                {t('{label} 剩 {percent}%', { label: part.label, percent: part.remaining })}
+              </span>
+            </span>
+          )) : (
+            <span className={severityTextClass(level)}>
+              {!hasQuota ? t('用量') : claudeStatus ? claudeRateLimitStatus(snapshot) : t('暂无额度数据')}
+            </span>
+          )}
         </button>
       </PopoverTrigger>
-      <PopoverContent align="end">
-        <Body targetId={targetId} agent={agent} threadId={threadId} entry={entry} now={now} />
+      <PopoverContent align="end" aria-labelledby={titleId}
+        className="flex max-h-[min(600px,var(--radix-popover-content-available-height))] w-[26rem] max-w-[calc(100vw-16px)] flex-col overflow-hidden">
+        <Body key={JSON.stringify([targetId, agent])} targetId={targetId} agent={agent} entry={entry} now={now} popoverTitleId={titleId} />
       </PopoverContent>
     </PopoverRoot>
   )

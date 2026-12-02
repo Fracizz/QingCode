@@ -1,22 +1,45 @@
-import { ArrowUp, ChevronDown, ChevronUp, FileText, ImagePlus, PanelLeft, Square, X } from 'lucide-react'
-import type { UserInput } from '@qn/codex-client'
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useAtomicComposer } from '../../../../desktop/src/renderer/src/features/composer/atomicComposer'
+import {
+  AGENT_CAPABILITIES, attachmentTextPattern, chatCommandQuery, composeAttachmentText, exactChatCommand, hasSkillToken, imagePlaceholder,
+  insertImagePlaceholders, insertSkillToken, isSlashDraft, matchingChatCommands, planCommandTask, removePlaceholder, runningSendMode, skillBadgeLabel, splitComposerTokens, t,
+  takeSkillTokens, translateMessage, uniqueImageName, type ChatCommandId, type SlashCommandView, type UserInput,
+} from '@qn/codex-client'
+import { bindImageSelection } from '@qn/codex-client/browser/image-selection'
+import { syncComposerMirror, type ComposerComposition } from '@qn/codex-client/browser/composer-mirror'
+import { ArrowUp, ChevronDown, ChevronUp, FileText, Image as ImageIcon, ImagePlus, ListTodo, Play, X } from 'lucide-react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { browserBuild } from '../browserGateway'
+import { prepareBrowserImages } from '../browserImages'
 import { callDevice } from '../client'
 import { attachmentBytes, IMAGE_BYTES, insertFileMention, isDraftImage, MAX_IMAGES, mentionAt, type DraftImage } from '../composerLogic'
+import { useMobilePreferences } from '../mobilePreferences'
 import { suggestFiles, type ProjectFile } from '../projectApi'
 import { friendlyError, type Annotation } from '../state'
 import type { SendMode } from '../store'
-import type { Project } from '../types'
-import { ImageThumbnail } from './ImageThumbnail'
-import { Button, Dialog, LoadingIcon, Note } from './ui'
+import { matchingSkills, type SkillItem } from '../skills'
+import { matchingSlashCommands } from '../slashCommands'
+import type { AgentKind, Project } from '../types'
+import { ImagePreviewGroup, ImageThumbnail } from './ImageThumbnail'
+import { Button, Dialog, LoadingIcon } from './ui'
+import { toast } from '../toast'
 
-export type ComposerProps = {
-  draftKey: string
-  text: string
-  onChangeText: (text: string) => void
+export type ComposerProps = ({
+  queuedEdit?: undefined
   onSend: (text: string, attachments: UserInput[], mode: SendMode) => Promise<boolean>
   onInterrupt: () => void
-  onSwitchSession: () => void
+} | {
+  queuedEdit: { canSave: boolean; save: () => void; cancel: () => void }
+  onSend?: never
+  onInterrupt?: never
+}) & {
+  draftKey: string
+  text: string
+  images?: readonly DraftImage[]
+  onChangeText: (text: string, images?: readonly DraftImage[]) => void
+  /** 用于判断斜杠命令；缺省按 Codex。 */
+  agent?: AgentKind
+  /** 上一轮被停止时，输入框为空的发送键改为继续。 */
+  continueAction?: { disabled: boolean; onClick: () => void }
   interrupting?: boolean
   running: boolean
   sending: boolean
@@ -31,116 +54,381 @@ export type ComposerProps = {
   onConfirmQuote: (quote: string, comment: string) => void
   onCancelQuote: () => void
   placeholder?: string
+  promptSuggestion?: string
+  /** 左侧低频设置（访问模式、模型与推理强度）。 */
   toolbar?: ReactNode
+  /** 右侧紧挨添加图片和发送键的常看信息（如上下文占用环）。 */
+  trailing?: ReactNode
   canSteer: boolean
+  steerHint?: string
+  commands?: { run: (id: ChatCommandId) => boolean | void; unavailable: (id: ChatCommandId) => string | null; hidden?: readonly ChatCommandId[] }
+  /** 输入 / 时与对话命令一起列出的技能；选中后作为 skill 输入随消息发送。 */
+  onOpenSkill?: (path: string) => void
+  skills?: readonly SkillItem[]
+  /** Agent 原生斜杠命令（已与内置命令、技能去重）；选中后写进输入框随消息发送。 */
+  nativeCommands?: readonly SlashCommandView[]
+  /** 命令菜单打开时刷新原生命令。 */
+  onCommandMenuOpen?: () => void
+  /** 有值表示下一轮按计划模式发送，输入区常驻标识。 */
+  planMode?: { disabled: boolean; onExit: () => void }
 }
 
-// 相册选择保留在当前应用进程中，避免将大段图片数据写进加密草稿。
-const photoDrafts = new Map<string, DraftImage[]>()
-const NO_IMAGES: DraftImage[] = []
+type SlashEntry = { kind: 'command'; id: ChatCommandId; name: string; description: string }
+  | { kind: 'native'; command: SlashCommandView }
+  | { kind: 'skill'; skill: SkillItem }
 
-function rememberImages(key: string, images: DraftImage[]) {
-  photoDrafts.delete(key)
-  if (images.length > 0) photoDrafts.set(key, images)
-  if (photoDrafts.size > 12) photoDrafts.delete(photoDrafts.keys().next().value ?? '')
+const slashEntryName = (entry: SlashEntry): string =>
+  entry.kind === 'command' ? entry.name : entry.kind === 'native' ? entry.command.name : entry.skill.name
+
+// 选过的技能（名字→路径）同样只留在内存草稿里，发送时按正文里仍在的 /名字 取用。
+const skillDrafts = new Map<string, SkillItem[]>()
+const NO_SKILLS: SkillItem[] = []
+const NO_IMAGES: readonly DraftImage[] = []
+// 技能名可含 : . _（如 plugin:skill），比对话命令的查询更宽；/ 在开头或空白后即可，一条消息能挂多个技能。
+const SKILL_QUERY = /(?:^|\s)\/([\p{L}\p{N}_.:-]*)$/u
+
+function rememberSkills(key: string, skills: SkillItem[]) {
+  skillDrafts.delete(key)
+  if (skills.length > 0) skillDrafts.set(key, skills)
+  if (skillDrafts.size > 12) skillDrafts.delete(skillDrafts.keys().next().value ?? '')
+}
+
+function fitTextarea(input: HTMLTextAreaElement) {
+  input.style.height = 'auto'
+  // CSS 按键盘弹出后的可视高度限制显示区域，超出后内部滚动。
+  input.style.height = `${input.scrollHeight}px`
 }
 
 export function Composer({
-  draftKey, text, onChangeText, onSend, onInterrupt, onSwitchSession, interrupting, running, sending, compacting, disabled, imageUnavailable,
+  draftKey, text, images = NO_IMAGES, onChangeText, onSend, onInterrupt, continueAction, interrupting, running, sending, compacting, disabled, imageUnavailable,
   project, annotations, onUpdateAnnotation, onRemoveAnnotation, quoteDraft, onConfirmQuote,
-  onCancelQuote, placeholder = '和 Codex 一起工作', toolbar, canSteer,
+  onCancelQuote, placeholder = t('和 Codex 一起工作'), toolbar, trailing, canSteer, steerHint, commands, skills, onOpenSkill, agent = 'codex',
+  nativeCommands, onCommandMenuOpen, planMode, promptSuggestion, queuedEdit,
 }: ComposerProps) {
+  const sendKey = useMobilePreferences((state) => state.sendKey)
+  const imageCompression = useMobilePreferences((state) => state.imageCompression)
+  const defaultMode = runningSendMode(useMobilePreferences((state) => state.runningSend))
   const [comment, setComment] = useState('')
   const [showAnnotations, setShowAnnotations] = useState(false)
-  const [images, setImages] = useState(() => photoDrafts.get(draftKey) ?? NO_IMAGES)
+  const [pickedSkills, setPickedSkills] = useState(() => skillDrafts.get(draftKey) ?? NO_SKILLS)
   const [picking, setPicking] = useState(false)
-  const [status, setStatus] = useState<string | null>(null)
   const [caret, setCaret] = useState<number | null>(null)
+  const [imeActive, setImeActive] = useState(false)
+  const [activeCommand, setActiveCommand] = useState(0)
+  const commandList = useRef<HTMLDivElement>(null)
+  const fileList = useRef<HTMLDivElement>(null)
   const [files, setFiles] = useState<ProjectFile[]>([])
+  const [activeFile, setActiveFile] = useState(0)
   const [fileStatus, setFileStatus] = useState('')
   const textarea = useRef<HTMLTextAreaElement>(null)
-  const composing = useRef(false)
+  const imageInput = useRef<HTMLInputElement>(null)
+  const imagePick = useRef<AbortController | null>(null)
+  const latestImages = useRef(images)
+  latestImages.current = images
+  const mirror = useRef<HTMLDivElement>(null)
+  const imagePreviewTriggers = useRef(new Map<string, HTMLButtonElement>())
+  const editorHost = useAtomicComposer(textarea, mirror, () => setCaret(textarea.current?.selectionStart ?? null))
+  const pendingCaret = useRef<number | null>(null)
+  const { imageTokens, imagePattern } = useMemo(() => {
+    const imageTokens = new Map(images.map((image) => [imagePlaceholder(image.name), image.name]))
+    return { imageTokens, imagePattern: attachmentTextPattern(imageTokens.keys()) }
+  }, [images])
+  // 手动输入和菜单选中的技能使用同一套标记，选过的技能在列表加载前仍可识别。
+  const knownSkills = useMemo(() => [...pickedSkills, ...(skills ?? [])], [pickedSkills, skills])
+  const tokenParts = useMemo(() => splitComposerTokens(text, imagePattern, knownSkills), [text, imagePattern, knownSkills])
+  const highlightTokens = tokenParts.some((part) => part.kind !== 'text')
+  useLayoutEffect(() => {
+    if (textarea.current && imagePattern) return bindImageSelection(textarea.current, imagePattern)
+  }, [imagePattern])
+  const composing = useRef<ComposerComposition | null>(null)
+  const syncMirror = useCallback((input: HTMLTextAreaElement) => syncComposerMirror(input, mirror.current, composing.current), [])
   const mounted = useRef(true)
-  const mention = project && caret !== null ? mentionAt(text, caret) : null
+  const mention = project && !disabled && !imeActive && caret !== null ? mentionAt(text, caret) : null
   const query = mention?.query
+  const slashOpen = !disabled && !imeActive && caret === text.length
+  const commandQuery = commands && slashOpen ? chatCommandQuery(text) : undefined
+  const skillQuery = skills?.length && slashOpen ? SKILL_QUERY.exec(text)?.[1] : undefined
+  const slashQuery = commandQuery ?? skillQuery
+  const commandMatches: SlashEntry[] = [
+    ...(commandQuery === undefined ? [] : matchingChatCommands(commandQuery, agent)
+      .filter(({ id }) => !commands?.hidden?.includes(id))
+      .map(({ id, name, description }) => ({ kind: 'command' as const, id, name, description }))),
+    ...(commandQuery === undefined || !nativeCommands ? [] : matchingSlashCommands(nativeCommands, commandQuery)
+      .map((command) => ({ kind: 'native' as const, command }))),
+    ...(skillQuery === undefined || !skills ? [] : matchingSkills(skills, skillQuery)
+      .filter((skill) => !hasSkillToken(text, skill.name) && (skill.name !== 'plan' || !commands || !exactChatCommand('/plan', agent)))
+      .map((skill) => ({ kind: 'skill' as const, skill }))),
+  ]
+  const commandMenu = commandQuery !== undefined
+  const openMenu = useRef(onCommandMenuOpen)
+  openMenu.current = onCommandMenuOpen
+  useEffect(() => {
+    if (commandMenu) openMenu.current?.()
+  }, [commandMenu])
+
+  useEffect(() => setActiveCommand(0), [slashQuery])
+  useEffect(() => {
+    commandList.current?.children[activeCommand]?.scrollIntoView?.({ block: 'nearest' })
+  }, [activeCommand])
 
   useEffect(() => {
     mounted.current = true
-    return () => { mounted.current = false }
+    return () => {
+      mounted.current = false
+      imagePick.current?.abort()
+    }
   }, [])
   useEffect(() => setComment(''), [quoteDraft])
   useLayoutEffect(() => {
     const input = textarea.current
     if (!input) return
-    input.style.height = 'auto'
-    input.style.height = `${Math.min(input.scrollHeight, 126)}px`
+    // CodeMirror 自行排版，原生输入框只在兼容路径参与布局。
+    if (!input.parentElement?.hasAttribute('data-atomic-composer')) fitTextarea(input)
   }, [text])
-  useEffect(() => {
-    if (!project || query === undefined) return
-    let current = true
-    setFiles([])
-    setFileStatus('正在查找文件…')
-    const timer = setTimeout(() => {
-      void suggestFiles(project, query).then((entries) => {
-        if (!current) return
-        setFiles(entries)
-        setFileStatus(entries.length === 0 ? '没有匹配的文件' : '')
-      }, (error: unknown) => {
-        if (current) setFileStatus(friendlyError(error, '查找文件失败'))
-      })
-    }, 180)
-    return () => { current = false; clearTimeout(timer) }
-  }, [project, query])
-
-  function updateImages(next: DraftImage[]) {
-    rememberImages(draftKey, next)
-    if (mounted.current) setImages(next)
-  }
-
-  async function pickImages() {
-    if (disabled || imageUnavailable || picking || images.length >= MAX_IMAGES) return
-    setPicking(true)
-    setStatus(null)
-    try {
-      const result = await callDevice<{ images: unknown[]; skipped: number }>('images.pick', {
-        maxCount: MAX_IMAGES - images.length,
-        maxBytes: IMAGE_BYTES - attachmentBytes(images),
-      }, 300_000)
-      if (!mounted.current) return
-      const incoming = Array.isArray(result?.images) ? result.images.filter(isDraftImage) : []
-      const next = [...images, ...incoming].slice(0, MAX_IMAGES)
-      if (attachmentBytes(next) > IMAGE_BYTES) {
-        setStatus('图片超过可用空间，请选择较小的图片')
+  useLayoutEffect(() => {
+    const input = textarea.current
+    if (!input) return
+    if (pendingCaret.current !== null) {
+      input.setSelectionRange(pendingCaret.current, pendingCaret.current)
+      pendingCaret.current = null
+    }
+    syncMirror(input)
+  }, [tokenParts, imeActive, syncMirror])
+  useLayoutEffect(() => {
+    const input = textarea.current
+    if (!input || input.parentElement?.hasAttribute('data-atomic-composer') || typeof ResizeObserver === 'undefined') return
+    let width = input.getBoundingClientRect().width
+    let frame: number | null = null
+    const observer = new ResizeObserver(([entry]) => {
+      const nextWidth = entry?.borderBoxSize?.[0]?.inlineSize ?? input.getBoundingClientRect().width
+      if (nextWidth === width) {
+        if (frame === null) syncMirror(input)
         return
       }
-      updateImages(next)
-      if (result?.skipped) setStatus(`有 ${result.skipped} 张图片无法添加，请选择较小的图片`)
+      width = nextWidth
+      // 宽度改变后在下一帧测高，避免在 ResizeObserver 回调中再改变被观察元素的尺寸。
+      if (frame !== null) return
+      frame = requestAnimationFrame(() => {
+        frame = null
+        fitTextarea(input)
+        syncMirror(input)
+      })
+    })
+    observer.observe(input, { box: 'border-box' })
+    return () => {
+      observer.disconnect()
+      if (frame !== null) cancelAnimationFrame(frame)
+    }
+  }, [syncMirror])
+  useEffect(() => {
+    if (!project || query === undefined) return
+    const request = new AbortController()
+    setFiles([])
+    setActiveFile(0)
+    setFileStatus(t('正在查找文件…'))
+    const timer = setTimeout(() => {
+      void suggestFiles(project, query, request.signal).then((entries) => {
+        if (request.signal.aborted) return
+        setFiles(entries)
+        setFileStatus(entries.length === 0 ? t('没有匹配的文件') : '')
+      }, (error: unknown) => {
+        if (!request.signal.aborted) setFileStatus(friendlyError(error, t('查找文件失败')))
+      })
+    }, 180)
+    return () => { request.abort(); clearTimeout(timer) }
+  }, [project, query])
+
+  function updateSkills(next: SkillItem[]) {
+    rememberSkills(draftKey, next)
+    if (mounted.current) setPickedSkills(next)
+  }
+
+  async function pickImages(browserFiles?: File[]) {
+    if (disabled || imageUnavailable || imagePick.current || images.length >= MAX_IMAGES) return
+    const request = new AbortController()
+    imagePick.current = request
+    setPicking(true)
+    try {
+      const options = {
+        maxCount: MAX_IMAGES - images.length,
+        maxBytes: IMAGE_BYTES - attachmentBytes(images),
+        compression: imageCompression,
+      }
+      const result = browserFiles
+        ? await prepareBrowserImages(browserFiles, { ...options, signal: request.signal })
+        : await callDevice<{ images: unknown[]; skipped: number; overLimit?: number; heifUnsupported?: number }>('images.pick', options, 300_000)
+      if (!mounted.current || request.signal.aborted) return
+      const existing = latestImages.current
+      const incoming = Array.isArray(result?.images) ? result.images.filter(isDraftImage) : []
+      const next = [...existing, ...incoming].slice(0, MAX_IMAGES)
+      const overLimit = (result?.overLimit ?? 0) + existing.length + incoming.length - next.length
+      if (attachmentBytes(next) > IMAGE_BYTES) {
+        toast(t('图片超过可用空间，请选择较小的图片'), { tone: 'warn' })
+        return
+      }
+      const added = next.slice(existing.length)
+      if (added.length) {
+        const input = textarea.current
+        const value = input?.value ?? text
+        const taken = new Set(existing.map((image) => image.name))
+        for (const [, name] of value.matchAll(/\[([^\]\n]+)\]/g)) if (name) taken.add(name)
+        const selected = added.map((image) => {
+          const name = uniqueImageName(image.name, taken)
+          taken.add(name)
+          return { ...image, name }
+        })
+        const inserted = insertImagePlaceholders(value, selected.map((image) => image.name),
+          input ? { start: input.selectionStart, end: input.selectionEnd } : undefined)
+        pendingCaret.current = inserted.caret
+        onChangeText(inserted.value, [...existing, ...selected])
+      }
+      if (overLimit > 0) {
+        toast(t('一条消息最多 {max} 张图片，已忽略多出的 {count} 张', { max: MAX_IMAGES, count: overLimit }), { tone: 'warn' })
+      }
+      if (result?.heifUnsupported) {
+        const params = { count: result.heifUnsupported }
+        toast(browserFiles ? t('有 {count} 张 HEIF 照片无法添加，请在浏览器中选择 JPEG 或 PNG', params)
+          : t('有 {count} 张 HEIF 照片无法添加：需要 Android 9 及以上系统', params), { tone: 'warn' })
+      }
+      if (result?.skipped) {
+        const params = { count: result.skipped }
+        toast(browserFiles ? t('有 {count} 张图片无法添加，请检查图片格式或选择较小的图片', params)
+          : result.skipped === 1 ? t('有 1 张图片无法添加，请选择较小的图片')
+            : t('有 {count} 张图片无法添加，请选择较小的图片', params), { tone: 'warn' })
+      }
     } catch (error) {
-      if (mounted.current) setStatus(friendlyError(error, '无法选择图片'))
+      if (mounted.current && !request.signal.aborted) toast(friendlyError(error, t('无法选择图片')), { tone: 'warn' })
     } finally {
+      imagePick.current = null
       if (mounted.current) setPicking(false)
     }
   }
 
-  const canSend = (!disabled && !sending && !compacting && !picking &&
+  const canSend = (!disabled && !sending && !picking &&
     (!imageUnavailable || images.length === 0) && Boolean(text.trim() || images.length || annotations.length))
+  const busy = running || !!compacting
+  // 没有待发内容时才接管发送键，有草稿仍按正常发送。
+  const continuing = !!continueAction && !busy && !canSend && !text.trim() && !images.length && !annotations.length
+  const suggestedText = AGENT_CAPABILITIES[agent].promptSuggestions && !text && !busy && !sending && !disabled &&
+    !imeActive && !picking && !images.length && !annotations.length && !quoteDraft && !planMode ? promptSuggestion : undefined
+  // 按钮与占位文字显示消息实际的去向，引导不可用时会转入排队。
+  const draft = useMemo(() => takeSkillTokens(text, knownSkills), [text, knownSkills])
+  const slashDraft = isSlashDraft(agent, draft.text, draft.skills.length)
+  // 压缩刚发起、轮次事件还没到时（compacting 但未运行），任何方式都只能排队。
+  const actualMode: SendMode = (compacting && !running) || (defaultMode === 'steer' && (compacting || !canSteer || slashDraft))
+    ? 'queue' : defaultMode
 
-  async function submit(mode: SendMode = 'queue') {
-    if (!canSend || composing.current) return
+  async function submit(mode: SendMode = running ? defaultMode : 'queue') {
+    const command = exactChatCommand(text, agent)
+    if (commands && !disabled && !composing.current && command && !commands.hidden?.includes(command.id)) {
+      chooseCommand(command.id)
+      return
+    }
+    if (!onSend || !canSend || composing.current) return
     setCaret(null)
-    const attachments: UserInput[] = images.map((image) => ({ type: 'image', url: image.dataUrl }))
-    if (await onSend(text, attachments, mode)) updateImages([])
+    // 正文保留输入位置，同时用 skill 输入让 Agent 加载技能。
+    const { skills: used } = draft
+    const attachments: UserInput[] = [
+      ...used.map((skill): UserInput => ({ type: 'skill', name: skill.name, path: skill.path })),
+      ...images.map((image): UserInput => ({ type: 'image', url: image.dataUrl })),
+    ]
+    const message = images.length ? composeAttachmentText(text, images) : text
+    if (await onSend(message, attachments, mode)) updateSkills([])
   }
 
-  function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+  function chooseSlash(entry: SlashEntry) {
+    if (entry.kind === 'command') { chooseCommand(entry.id); return }
+    if (composing.current || slashQuery === undefined) return
+    // 原生命令与技能都以 /名字 留在输入框里，命令可接着写参数；只有技能随消息拆成 skill 输入。
+    const name = entry.kind === 'native' ? entry.command.name : entry.skill.name
+    if (entry.kind === 'skill' && !pickedSkills.some((item) => item.name === name)) updateSkills([...pickedSkills, entry.skill])
+    // 查询词里没有 /，最后一个 / 就是正在输入的片段开头。
+    const next = insertSkillToken(text, text.lastIndexOf('/'), text.length, name)
+    onChangeText(next.text)
+    setCaret(next.caret)
+    requestAnimationFrame(() => {
+      const input = textarea.current
+      if (!input) return
+      input.focus()
+      input.setSelectionRange(next.caret, next.caret)
+      syncMirror(input)
+    })
+  }
+
+  function chooseCommand(id: ChatCommandId) {
+    if (!commands || composing.current) return
+    if (id === 'plan' && !commands.run(id)) return
+    onChangeText(id === 'plan' ? planCommandTask(text) ?? '' : '')
+    setCaret(null)
+    if (id !== 'plan') commands.run(id)
+  }
+
+  useEffect(() => {
+    fileList.current?.querySelector('[aria-current="true"]')?.scrollIntoView?.({ block: 'nearest' })
+  }, [activeFile])
+
+  function onKeyDown(event: KeyboardEvent<HTMLElement>) {
+    if ((event.target as HTMLElement).closest('[data-composer-reference]')) return
+    if (event.nativeEvent.isComposing || event.keyCode === 229 || composing.current) return
+    if (queuedEdit) {
+      if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey) {
+        event.preventDefault()
+        if (queuedEdit.canSave && !event.repeat) queuedEdit.save()
+      }
+      return
+    }
+    if (mention && files.length) {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault()
+        const delta = event.key === 'ArrowDown' ? 1 : -1
+        setActiveFile((index) => (index + delta + files.length) % files.length)
+        return
+      }
+      if (!event.shiftKey && (event.key === 'Enter' || event.key === 'Tab')) {
+        event.preventDefault()
+        if (!event.repeat) selectFile((files[activeFile] ?? files[0]!).path)
+        return
+      }
+    }
+    if (slashQuery !== undefined) {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setCaret(null)
+        return
+      }
+      if (commandMatches.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+        event.preventDefault()
+        const delta = event.key === 'ArrowDown' ? 1 : -1
+        setActiveCommand((index) => (index + delta + commandMatches.length) % commandMatches.length)
+        return
+      }
+      if (commandMatches.length && !event.shiftKey && (event.key === 'Enter' || event.key === 'Tab')) {
+        event.preventDefault()
+        if (!event.repeat) chooseSlash(commandMatches[activeCommand] ?? commandMatches[0]!)
+        return
+      }
+    }
     if (event.key === 'Escape' && mention) {
+      event.preventDefault()
       setCaret(null)
       return
     }
-    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
+    if (suggestedText && event.key === 'Tab' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
       event.preventDefault()
-      void submit()
+      if (!event.repeat) acceptPromptSuggestion()
+      return
     }
+    if (event.key !== 'Enter' || event.shiftKey || event.altKey) return
+    if (!event.ctrlKey && !event.metaKey && sendKey !== 'send') return
+    event.preventDefault()
+    if (!event.repeat) void submit()
+  }
+
+  function acceptPromptSuggestion() {
+    if (!suggestedText) return
+    onChangeText(suggestedText)
+    setCaret(suggestedText.length)
+    textarea.current?.focus()
   }
 
   function confirmQuote() {
@@ -159,42 +447,43 @@ export function Composer({
   }
 
   return (
-    <div className="qn-footer relative">
-      {status && <Note message={status} tone="warn" onClose={() => setStatus(null)} />}
+    <div className={queuedEdit ? 'relative' : 'qn-footer qn-composer-footer relative'}>
       {quoteDraft && (
-        <div className="mb-2 rounded-xl border border-qn-border bg-qn-card p-2">
-          <div className="qn-mono mb-2 max-h-20 overflow-y-auto whitespace-pre-wrap break-words text-xs text-qn-muted">{quoteDraft}</div>
+        <div className="qn-quote-draft">
+          <div className="qn-quote-draft-text">{quoteDraft}</div>
           <div className="flex gap-2">
             <input
               className="qn-input flex-1"
               value={comment}
-              aria-label="引用评论"
-              placeholder="添加可选评论…"
+              aria-label={t('引用评论')}
+              placeholder={t('添加可选评论…')}
               onChange={(event) => setComment(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key === 'Enter' && !event.nativeEvent.isComposing) confirmQuote()
                 if (event.key === 'Escape') onCancelQuote()
               }}
             />
-            <Button variant="primary" className="px-3" onClick={confirmQuote}>引用</Button>
-            <Button variant="ghost" className="px-3" onClick={onCancelQuote} aria-label="取消引用"><X size={16} /></Button>
+            <Button variant="primary" className="px-3" onClick={confirmQuote}>{t('引用')}</Button>
+            <Button variant="ghost" className="px-3" onClick={onCancelQuote} aria-label={t('取消引用')}><X size={16} /></Button>
           </div>
         </div>
       )}
       {annotations.length > 0 && (
         <div className="mb-2">
-          <Button variant="ghost" className="px-2 text-xs" aria-expanded={showAnnotations} onClick={() => setShowAnnotations(!showAnnotations)}>
-            {annotations.length} 条引用 {showAnnotations ? <ChevronUp size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
-          </Button>
+          <div className="flex justify-end">
+            <Button variant="ghost" className="px-2 text-xs" aria-expanded={showAnnotations} onClick={() => setShowAnnotations(!showAnnotations)}>
+              {annotations.length === 1 ? t('1 条引用') : t('{count} 条引用', { count: annotations.length })} {showAnnotations ? <ChevronUp size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
+            </Button>
+          </div>
           {showAnnotations && (
             <div className="mt-1 max-h-36 space-y-2 overflow-y-auto">
               {annotations.map((annotation) => (
-                <div key={annotation.id} className="rounded-xl border border-qn-border bg-qn-card p-2">
+                <div key={annotation.id} className="qn-surface p-2">
                   <div className="mb-1 flex items-start gap-2">
                     <div className="qn-mono min-w-0 flex-1 whitespace-pre-wrap break-words text-xs text-qn-muted">{annotation.quote}</div>
-                    <Button variant="ghost" onClick={() => onRemoveAnnotation(annotation.id)} aria-label="删除引用"><X size={16} /></Button>
+                    <Button variant="ghost" onClick={() => onRemoveAnnotation(annotation.id)} aria-label={t('删除引用')}><X size={16} /></Button>
                   </div>
-                  <input className="qn-input" value={annotation.comment} aria-label="引用评论" placeholder="评论（可空）"
+                  <input className="qn-input" value={annotation.comment} aria-label={t('引用评论')} placeholder={t('评论（可空）')}
                     onChange={(event) => onUpdateAnnotation(annotation.id, event.target.value)} />
                 </div>
               ))}
@@ -203,69 +492,187 @@ export function Composer({
         </div>
       )}
       {mention && (
-        <div className="absolute inset-x-3 bottom-full z-10 mb-1 max-h-48 overflow-y-auto rounded-xl border border-qn-border bg-qn-panel shadow-lg">
-          {fileStatus && <div className="px-3 py-2 text-xs text-qn-muted" role="status">{fileStatus}</div>}
-          {files.map((file) => (
-            <button key={file.path} type="button" className="qn-row border-b border-qn-border px-3 text-sm last:border-0"
+        <div ref={fileList} className="qn-popover absolute inset-x-3 bottom-full z-10 mb-2 max-h-48 overflow-y-auto">
+          {fileStatus && <div className="px-3 py-2 text-xs text-qn-muted" role="status">{translateMessage(fileStatus)}</div>}
+          {files.map((file, index) => (
+            <button key={file.path} type="button" aria-current={index === activeFile}
+              className={`qn-row qn-popover-row text-sm${index === activeFile ? ' bg-qn-accent/10' : ''}`}
               onPointerDown={(event) => event.preventDefault()} onClick={() => selectFile(file.path)}>
               <FileText size={15} className="shrink-0 text-qn-muted" aria-hidden /><span className="min-w-0 truncate" title={file.path}>{file.path}</span>
             </button>
           ))}
         </div>
       )}
-      {images.length > 0 && (
-        <ul className="mb-2 flex flex-wrap gap-2" aria-label="图片附件">
-          {images.map((image, index) => (
-            <li className="flex items-center gap-1 rounded-xl border border-qn-border px-1" key={`${image.name}:${index}`}>
-              <ImageThumbnail src={image.dataUrl} alt={image.name} className="h-11 w-11 rounded-lg object-cover" />
-              <Button variant="ghost" className="p-0!" disabled={sending || picking} onClick={() => updateImages(images.filter((_, at) => at !== index))} aria-label={`移除 ${image.name}`}><X size={15} /></Button>
-            </li>
+      {commandMatches.length > 0 && (
+        <div ref={commandList} role="group" aria-label={t('对话命令')}
+          className="qn-popover absolute inset-x-3 bottom-full z-10 mb-2 max-h-72 overflow-y-auto">
+          {commandMatches.map((entry, index) => (
+            <button key={`${entry.kind}:${slashEntryName(entry)}`} type="button"
+              aria-current={index === activeCommand ? true : undefined}
+              className="qn-row qn-popover-row qn-slash-row"
+              onMouseDown={(event) => event.preventDefault()} onClick={() => chooseSlash(entry)}>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate">
+                  <span className="qn-mono font-normal">/{slashEntryName(entry)}</span>
+                  {entry.kind === 'native' && entry.command.argumentHint && <span className="ml-1.5 text-xs text-qn-muted">{entry.command.argumentHint}</span>}
+                </span>
+                <span className="block truncate text-xs text-qn-muted">
+                  {entry.kind === 'command' ? commands?.unavailable(entry.id) ?? entry.description
+                    : entry.kind === 'native' ? entry.command.description || t('Agent 命令') : entry.skill.description}
+                </span>
+              </span>
+              {entry.kind !== 'native' && (
+                <span className="shrink-0 rounded-full bg-qn-text/10 px-2 text-xs leading-5 whitespace-nowrap text-qn-text/85">
+                  {entry.kind === 'skill' ? skillBadgeLabel(entry.skill.scope) : t('Agent内置')}
+                </span>
+              )}
+            </button>
           ))}
-        </ul>
+        </div>
       )}
       {images.length > 0 && imageUnavailable && <div className="mb-2 text-xs text-qn-warn">{imageUnavailable}</div>}
+      {/* 固定两行：上面书写区，下面工具行（访问模式、模型 | 上下文、图片、发送/停止）。 */}
       <div className="qn-composer">
-        <textarea
-          ref={textarea}
-          className="qn-textarea"
-          rows={1}
-          value={text}
-          disabled={disabled}
-          aria-label="消息"
-          placeholder={running ? '输入下一条，发送后排队' : placeholder}
-          onChange={(event) => { onChangeText(event.target.value); setCaret(event.target.selectionStart) }}
-          onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
-          onBlur={() => setCaret(null)}
-          onKeyDown={onKeyDown}
-          onCompositionStart={() => { composing.current = true }}
-          onCompositionEnd={() => { composing.current = false }}
-        />
-        <div className="qn-composer-toolbar">
-          <div className="qn-composer-tools">
-            <Button variant="ghost" className="qn-icon-button" onClick={onSwitchSession} aria-label="切换会话" aria-haspopup="dialog">
-              <PanelLeft size={19} strokeWidth={1.75} aria-hidden />
+        {planMode && (
+          <div className="qn-plan-mode" role="status">
+            <ListTodo size={15} aria-hidden />
+            <span className="min-w-0 flex-1 truncate"><span className="font-semibold">{t('计划模式')}</span> · {t('批准计划后才动手')}</span>
+            <Button variant="ghost" aria-label={t('退出计划模式')} disabled={planMode.disabled} onClick={planMode.onExit}>
+              <X size={15} aria-hidden />
             </Button>
-            <Button variant="ghost" className="qn-icon-button" aria-label="添加图片" title={imageUnavailable}
-              onClick={() => void pickImages()} disabled={Boolean(disabled || picking || sending || imageUnavailable || images.length >= MAX_IMAGES)}>
-              <ImagePlus size={19} strokeWidth={1.75} aria-hidden />
-            </Button>
-            {toolbar}
           </div>
+        )}
+        {/* 附件放进输入框内：方形缩略图 + 右上角移除角标，与常见聊天应用一致。 */}
+        {images.length > 0 && (
+          <ImagePreviewGroup key={draftKey}>
+            <ul className="qn-composer-images" aria-label={t('图片附件')}>
+              {images.map((image) => (
+                <li className="qn-composer-image" key={image.name}>
+                  <ImageThumbnail src={image.dataUrl} alt={image.name} className="qn-composer-image-img" buttonRef={(button) => {
+                    const token = imagePlaceholder(image.name)
+                    if (button) imagePreviewTriggers.current.set(token, button)
+                    else imagePreviewTriggers.current.delete(token)
+                  }} />
+                  <button type="button" className="qn-composer-image-remove" disabled={disabled || sending || picking}
+                    onClick={() => onChangeText(removePlaceholder(text, image.name), images.filter((item) => item !== image))}
+                    aria-label={t('移除 {name}', { name: image.name })}>
+                    <X size={12} strokeWidth={2.5} aria-hidden />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </ImagePreviewGroup>
+        )}
+        <div className="qn-composer-editor relative" data-composing={imeActive || undefined}>
+          <div ref={editorHost} className="qn-atomic-host" onKeyDownCapture={onKeyDown} />
+          <textarea
+            ref={textarea}
+            className="qn-textarea"
+            rows={1}
+            value={text}
+            disabled={disabled}
+            aria-label={queuedEdit ? t('排队消息正文') : t('消息')}
+            enterKeyHint={!queuedEdit && sendKey === 'send' ? 'send' : 'enter'}
+            placeholder={suggestedText ? undefined : !busy ? placeholder : actualMode === 'steer' ? t('输入补充内容，发送后引导当前一轮')
+              : actualMode === 'immediate' ? t('输入下一条，发送后打断本轮') : t('输入下一条，发送后排队')}
+            onChange={(event) => { onChangeText(event.target.value); setCaret(event.target.selectionStart) }}
+            onFocus={(event) => syncMirror(event.currentTarget)}
+            onSelect={(event) => {
+              setCaret(event.currentTarget.selectionStart)
+              syncMirror(event.currentTarget)
+            }}
+            onScroll={(event) => { if (mirror.current) mirror.current.scrollTop = event.currentTarget.scrollTop }}
+            onBlur={(event) => {
+              composing.current = null
+              setImeActive(false)
+              syncMirror(event.currentTarget)
+              if (!commandList.current?.contains(event.relatedTarget)) setCaret(null)
+            }}
+            onKeyDown={onKeyDown}
+            onCompositionStart={({ currentTarget }) => {
+              composing.current = { start: currentTarget.selectionStart, end: currentTarget.selectionEnd }
+              setImeActive(true)
+            }}
+            onCompositionUpdate={({ data }) => {
+              if (composing.current) composing.current.end = composing.current.start + data.length
+            }}
+            onCompositionEnd={() => { composing.current = null; setImeActive(false) }}
+          />
+          {/* 镜像层只让可打开的引用接收点击。 */}
+          {highlightTokens && (
+            <div ref={mirror} className="qn-textarea qn-composer-mirror">
+              {tokenParts.map(({ kind, text: token }, index) => {
+                if (kind === 'text') return <span key={index} aria-hidden>{token}</span>
+                const image = kind === 'attachment'
+                const skill = image ? undefined : knownSkills.find((entry) => entry.name === token.slice(1))
+                const open = image ? () => imagePreviewTriggers.current.get(token)?.click()
+                  : skill?.path && onOpenSkill ? () => onOpenSkill(skill.path) : undefined
+                const label = <>{token}<i aria-hidden><span data-label={image ? token.slice(1, -1) : token}>{image && <ImageIcon className="qn-reference-icon" />}</span></i></>
+                const className = image ? 'qn-composer-attachment-reference qn-composer-image-reference' : 'qn-composer-skill-reference'
+                return open ? <span key={index} role="button" tabIndex={0} className={className} data-inline-code={token}
+                  aria-label={image ? t('查看图片：{alt}', { alt: imageTokens.get(token)! }) : `${t('查看技能')} ${skill?.name}`}
+                  aria-haspopup={image ? 'dialog' : undefined} onClick={open}
+                  onKeyDown={(event) => {
+                    if (event.key !== 'Enter' && event.key !== ' ') return
+                    event.preventDefault()
+                    open()
+                  }}>{label}</span> : <span key={index} aria-hidden className={className} data-inline-code={token}>{label}</span>
+              })}
+              {text.endsWith('\n') && <span aria-hidden>{'\u200b'}</span>}
+            </div>
+          )}
+          {suggestedText && (
+            <div className="pointer-events-none absolute inset-x-4 top-1.5 flex">
+              <button type="button" onClick={acceptPromptSuggestion}
+                aria-label={t('填入建议：{text}', { text: suggestedText })}
+                className="pointer-events-auto flex min-h-11 min-w-0 items-center gap-2 rounded-sm text-left text-[length:var(--chat-font,16px)] leading-5 text-qn-muted focus-visible:outline focus-visible:outline-qn-outline-hover"
+              >
+                <span className="line-clamp-2 min-w-0 wrap-anywhere">{suggestedText}</span>
+                <span className="shrink-0 rounded-sm bg-qn-raised px-1.5 py-0.5 text-xs" aria-hidden>{t('填入')}</span>
+              </button>
+            </div>
+          )}
+        </div>
+        {queuedEdit ? (
+          <div className="qn-composer-toolbar justify-end gap-2">
+            <Button type="button" disabled={sending} onClick={queuedEdit.cancel}>{t('取消')}</Button>
+            <Button type="button" variant="primary" disabled={!queuedEdit.canSave} onClick={queuedEdit.save}>{t('保存')}</Button>
+          </div>
+        ) : <div className="qn-composer-toolbar">
+          <div className="qn-composer-tools">{toolbar}</div>
+          {/* 常用操作靠右、离拇指近：上下文环、添加图片、发送/停止；低频的访问模式与模型在左。 */}
           <div className="qn-composer-actions">
+            {trailing}
+            {browserBuild && <input ref={imageInput} type="file" accept="image/*,.heic,.heif" multiple={images.length < MAX_IMAGES - 1} hidden
+              onChange={(event) => {
+                const files = Array.from(event.currentTarget.files ?? [])
+                event.currentTarget.value = ''
+                if (files.length > 0) void pickImages(files)
+              }} />}
+            <Button variant="ghost" className="qn-icon-button" aria-label={t('添加图片')}
+              title={imageUnavailable ?? (images.length >= MAX_IMAGES ? t('一条消息最多 {max} 张图片', { max: MAX_IMAGES }) : undefined)}
+              onClick={() => {
+                // Safari 要求系统选图在用户点击产生的激活期间打开。
+                if (browserBuild) imageInput.current?.click()
+                else void pickImages()
+              }} disabled={Boolean(disabled || picking || sending || imageUnavailable || images.length >= MAX_IMAGES)}>
+              <ImagePlus size={20} strokeWidth={1.75} absoluteStrokeWidth aria-hidden />
+            </Button>
             {running && (
-              <Button variant="danger" className="qn-stop-button" aria-label={interrupting ? '正在中断' : '停止运行'}
+              <Button variant="ghost" className="qn-stop-button" aria-label={interrupting ? t('正在中断') : t('停止运行')}
                 aria-busy={interrupting} disabled={sending || interrupting} onClick={onInterrupt}>
-                {interrupting ? <LoadingIcon size={14} /> : <Square size={11} fill="currentColor" aria-hidden />}
+                {interrupting ? <LoadingIcon size={14} /> : <span className="size-[14px] rounded-[3px] bg-current" aria-hidden />}
               </Button>
             )}
-            {/* 运行中且没有内容时只留停止键；有内容后再出现发送键（排队），长按选其他发送方式。 */}
             {(!running || canSend || sending) && (
-              <SendButton running={running && !compacting} sending={sending} disabled={!canSend} canSteer={canSteer}
-                onSend={(mode) => void submit(mode)} />
+              <SendButton running={busy} actualMode={actualMode} sending={sending} continuing={continuing}
+                disabled={continuing ? continueAction!.disabled : !canSend}
+                canSteer={canSteer && !compacting && !slashDraft} steerHint={steerHint}
+                onSend={(mode) => continuing ? continueAction!.onClick() : void submit(mode)} />
             )}
           </div>
-        </div>
-        {picking && <div className="px-3 pb-2 text-xs text-qn-muted" role="status">选图中…</div>}
+        </div>}
+        {picking && <div className="px-3 pb-2 text-xs text-qn-muted" role="status">{t('选图中…')}</div>}
       </div>
     </div>
   )
@@ -273,13 +680,21 @@ export function Composer({
 
 const LONG_PRESS_MS = 450
 
-/** 发送键：空闲时直接发送；运行中点按排队，长按（或右键）打开发送方式。 */
-function SendButton({ running, sending, disabled, canSteer, onSend }: {
+const MODE_LABELS: Record<SendMode, string> = { steer: t('引导'), queue: t('排队'), immediate: t('插入') }
+
+/** 发送键：空闲时直接发送；运行中点按走设置里的“运行中发送”，长按（或右键）临时选择发送方式。 */
+function SendButton({ running, actualMode, sending, continuing, disabled, canSteer, steerHint = t('补充到当前一轮'), onSend }: {
   running: boolean
+  /** 输入框为空且上一轮被停止：点按继续上一轮。 */
+  continuing?: boolean
+  /** 点按时消息实际的去向，只用于说明文字。 */
+  actualMode: SendMode
   sending: boolean
   disabled: boolean
   canSteer: boolean
-  onSend: (mode: SendMode) => void
+  steerHint?: string
+  /** 不传方式表示按设置发送。 */
+  onSend: (mode?: SendMode) => void
 }) {
   const [open, setOpen] = useState(false)
   const timer = useRef<number | undefined>(undefined)
@@ -299,8 +714,8 @@ function SendButton({ running, sending, disabled, canSteer, onSend }: {
   return (
     <>
       <Button variant="primary" className="qn-send-button"
-        aria-label={sending ? '发送中' : running ? '排队' : '发送'}
-        title={running ? '点按排队，长按选择发送方式' : undefined}
+        aria-label={sending ? t('发送中') : running ? MODE_LABELS[actualMode] : continuing ? t('继续') : t('发送')}
+        title={running ? t('点按{action}，长按选择发送方式', { action: MODE_LABELS[actualMode] }) : undefined}
         aria-haspopup={running ? 'dialog' : undefined}
         disabled={disabled}
         onPointerDown={() => {
@@ -325,26 +740,23 @@ function SendButton({ running, sending, disabled, canSteer, onSend }: {
             longPressed.current = false
             return
           }
-          onSend('queue')
+          onSend()
         }}>
-        {sending ? <LoadingIcon size={16} /> : <ArrowUp size={18} strokeWidth={2.25} aria-hidden />}
+        {sending ? <LoadingIcon size={16} /> : continuing
+          ? <Play size={16} strokeWidth={2.5} aria-hidden /> : <ArrowUp size={18} strokeWidth={2.5} aria-hidden />}
       </Button>
-      {running && !disabled && (
-        <Button variant="ghost" className="qn-icon-button qn-send-options" aria-label="发送方式" aria-haspopup="dialog" onClick={() => setOpen(true)}>
-          <ChevronDown size={15} aria-hidden />
-        </Button>
-      )}
+      {/* 发送键旁不再放下拉箭头：手机上几乎不用，还挤占输入区；其他发送方式靠长按发送键。 */}
       {open && (
-        <Dialog title="发送方式" onClose={() => setOpen(false)}>
-          <div className="grid gap-2">
-            <Button className="justify-between!" onClick={() => select('queue')}>
-              <span>排队</span><span className="text-xs text-qn-muted">本轮结束后发送</span>
+        <Dialog title={t('发送方式')} onClose={() => setOpen(false)}>
+          <div className="qn-sheet-options gap-2">
+            <Button className="justify-between! text-left" onClick={() => select('queue')}>
+              <span className="wrap-anywhere">{t('排队')}</span><span className="wrap-anywhere text-right text-xs text-qn-muted">{t('本轮结束后发送')}</span>
             </Button>
-            <Button className="justify-between!" disabled={!canSteer} onClick={() => select('steer')}>
-              <span>引导</span><span className="text-xs text-qn-muted">{canSteer ? '补充到当前一轮' : '当前 Agent 暂不可用'}</span>
+            <Button className="justify-between! text-left" disabled={!canSteer} onClick={() => select('steer')}>
+              <span className="wrap-anywhere">{t('引导')}</span><span className="wrap-anywhere text-right text-xs text-qn-muted">{canSteer ? steerHint : t('当前无法引导')}</span>
             </Button>
-            <Button className="justify-between!" onClick={() => select('immediate')}>
-              <span>立即发送</span><span className="text-xs text-qn-muted">停止本轮后发送</span>
+            <Button className="justify-between! text-left" onClick={() => select('immediate')}>
+              <span className="wrap-anywhere">{MODE_LABELS.immediate}</span><span className="wrap-anywhere text-right text-xs text-qn-muted">{t('停止本轮后发送')}</span>
             </Button>
           </div>
         </Dialog>

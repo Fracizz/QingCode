@@ -1,6 +1,7 @@
-import type { CodexTransport } from '@qn/codex-client'
+import { t } from '@qn/codex-client'
+import type { CodexTransport, RequestId } from '@qn/codex-client'
 import type { AgentKind, BackendEvents } from '../../../shared/backendApi'
-import { call, on } from './backend'
+import { BackendCallError, call, on } from './backend'
 import { friendlyError, jsonRpcErrorCode } from './errors'
 import { DEFAULT_AGENT, isAgentKind } from './agents'
 
@@ -84,6 +85,11 @@ export class BackendCodexTransport implements CodexTransport {
       .catch((err: unknown) => this.handleSendError(msg, err))
   }
 
+  async respond(id: RequestId, result: unknown): Promise<void> {
+    if (this.disposed) throw new Error(t('该审批请求已失效'))
+    await this.io.send(this.targetId, this.agent, { id, result })
+  }
+
   onMessage(cb: MessageListener): () => void {
     this.listeners.add(cb)
     return () => {
@@ -126,7 +132,8 @@ export class BackendCodexTransport implements CodexTransport {
         id,
         error: {
           code: jsonRpcErrorCode(err),
-          message: friendlyError(err, '发送 Agent 消息失败'),
+          message: friendlyError(err, t('发送 Agent 消息失败')),
+          ...(err instanceof BackendCallError ? { data: { code: err.code } } : {}),
         },
       },
       null,
@@ -138,7 +145,7 @@ export class BackendCodexTransport implements CodexTransport {
       try {
         cb(msg, seq)
       } catch (error) {
-        console.error('[codex] 传输回调失败', error)
+        console.error('[codex] 传输回调失败', error) // i18n-ignore: 控制台日志
       }
     }
   }

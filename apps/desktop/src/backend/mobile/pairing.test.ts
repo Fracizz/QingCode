@@ -59,7 +59,8 @@ describe('配对纯逻辑', () => {
     expect(constantTimeEqual('short', 'a much longer string')).toBe(false)
   })
 
-  it('连续 5 次失败即锁 60 秒，锁定与过期后都重置', () => {
+  it('连续 10 次失败即锁 10 分钟，锁定与过期后都重置', () => {
+    expect(PAIR_FAILURE_LIMIT).toBe(10)
     let state = undefined as ReturnType<typeof recordPairFailure> | undefined
     for (let i = 0; i < PAIR_FAILURE_LIMIT - 1; i += 1) {
       state = recordPairFailure(state, 1000)
@@ -69,10 +70,11 @@ describe('配对纯逻辑', () => {
     expect(state.count).toBe(PAIR_FAILURE_LIMIT)
     expect(isPairLocked(state, 1000)).toBe(true)
     expect(recordPairFailure(state, 1000)).toEqual(state)
-    expect(isPairLocked(state, 1000 + 60_000)).toBe(false)
-    expect(normalizePairFailure(state, 1000 + 60_001)).toBeUndefined()
+    expect(isPairLocked(state, 1000 + 599_999)).toBe(true)
+    expect(isPairLocked(state, 1000 + 600_000)).toBe(false)
+    expect(normalizePairFailure(state, 1000 + 600_001)).toBeUndefined()
     const stale = recordPairFailure(undefined, 0)
-    expect(normalizePairFailure(stale, 60_000)).toBeUndefined()
+    expect(normalizePairFailure(stale, 600_000)).toBeUndefined()
   })
 
   it('解析设备文件时忽略明文字段与损坏记录', () => {

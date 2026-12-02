@@ -6,7 +6,7 @@ import {
   previousHostKey,
   readKnownHosts,
   setHostKey,
-  writeKnownHosts,
+  withKnownHostsMutation,
 } from './hostKeys'
 import type { HostKeyVerifier } from './types'
 
@@ -98,8 +98,7 @@ export class HostKeyGate implements HostKeyDecider {
   }
 
   private async persist(host: string, port: number, fingerprint: string): Promise<void> {
-    // 重新读一次，避免覆盖 T8 导入旧指纹时并发写入的条目。
-    const current = await readKnownHosts(this.options.userData)
-    await writeKnownHosts(this.options.userData, setHostKey(current, host, port, fingerprint))
+    await withKnownHostsMutation(this.options.userData, (current, write) =>
+      write(setHostKey(current, host, port, fingerprint)))
   }
 }

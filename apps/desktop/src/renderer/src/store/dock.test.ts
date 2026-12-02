@@ -1,7 +1,11 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as layout from '../lib/viewTransition'
 import { DEFAULT_DOCK, FILES_MAX, TOOL_MIN, parseDockPrefs, useDock } from './dock'
 
-afterEach(() => useDock.setState(useDock.getInitialState()))
+afterEach(() => {
+  vi.restoreAllMocks()
+  useDock.setState(useDock.getInitialState())
+})
 
 describe('停靠栏偏好解析', () => {
   it('缺失或损坏时回落默认', () => {
@@ -52,4 +56,34 @@ it('视图收起时，打开停靠工具会展开对话并显示该工具', () =
   expect(useDock.getState()).toMatchObject({ view: 'chat', tool: 'search' })
   toggleTool('search')
   expect(useDock.getState()).toMatchObject({ view: 'chat', tool: null })
+})
+
+it('截图等待期间的旧操作不会覆盖最新选择', () => {
+  const updates: Array<() => void> = []
+  const transition = vi.spyOn(layout, 'transitionLayout').mockImplementation((_, update) => {
+    updates.push(update)
+  })
+  const { toggleTool } = useDock.getState()
+  toggleTool('schedule')
+  toggleTool('schedule')
+  updates.shift()?.()
+  expect(useDock.getState().tool).toBeNull()
+
+  toggleTool('schedule')
+  updates.shift()?.()
+  expect(useDock.getState().tool).toBe('schedule')
+  toggleTool('schedule')
+  toggleTool('search')
+  expect(useDock.getState().tool).toBe('search')
+  updates.shift()?.()
+  expect(useDock.getState().tool).toBe('search')
+  expect(transition).toHaveBeenCalledTimes(3)
+})
+
+it('从定时任务管理页切换停靠栏工具时回到对话视图', () => {
+  vi.spyOn(layout, 'transitionLayout').mockImplementation((_, update) => update())
+  const dock = useDock.getState()
+  dock.setView('schedules')
+  dock.toggleTool('schedule')
+  expect(useDock.getState()).toMatchObject({ view: 'chat', tool: 'schedule' })
 })

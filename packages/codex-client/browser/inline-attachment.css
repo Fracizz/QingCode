@@ -1,0 +1,28 @@
+@layer components {
+  .qn-user-attachment,
+  .qn-user-skill {
+    /* 图标与文件名共用中心线，整体从西文 x 高的中点略微抬起，贴合旁边汉字的字面中心。 */
+    display: inline-flex;
+    align-items: center;
+    vertical-align: middle;
+    position: relative;
+    inset-block-end: 0.08em;
+    line-height: normal;
+    margin-inline: 0.15em;
+    max-inline-size: calc(100% - 0.3em);
+    text-align: start;
+    overflow-wrap: anywhere;
+  }
+
+  .qn-user-attachment > .qn-reference-icon { flex: none; }
+
+  :where(:root:not([data-qn-pointer-focus])) button:is(.qn-user-skill, .qn-user-attachment):focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+  }
+
+  @media (forced-colors: active) {
+    .qn-user-attachment { outline: 1px solid CanvasText; }
+    :where(:root:not([data-qn-pointer-focus])) button.qn-user-attachment:focus-visible { outline-color: Highlight; }
+  }
+}

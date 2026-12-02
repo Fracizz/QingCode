@@ -1,0 +1,333 @@
+/* 输入框和排队卡片共用底色、圆角与柔和投影，保持对话底部的视觉一致。 */
+.qn-composer,
+.qn-queue,
+.qn-quote-draft {
+  border: 0;
+  border-radius: var(--qn-float-radius);
+  background: var(--color-qn-composer);
+  box-shadow: 0 6px 24px var(--qn-composer-shadow);
+}
+
+.qn-composer {
+  transition: box-shadow var(--qn-motion-short) ease;
+}
+
+/* 对话页底栏与页面同底、去掉分隔线：输入框直接浮在对话上，不再是「灰带里套灰框」。 */
+.qn-footer.qn-composer-footer {
+  border-top-color: transparent;
+  background: var(--color-qn-bg);
+  padding-top: 4px;
+  padding-bottom: max(18px, var(--qn-corner-clearance));
+}
+
+.qn-composer-images {
+  /* 最多 20 张，横向滚动而不是换行，避免缩略图把输入框撑高。 */
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  gap: 10px;
+  margin: 0;
+  padding: 12px 16px 2px;
+  list-style: none;
+}
+
+.qn-composer-image {
+  position: relative;
+  flex: none;
+}
+
+.qn-composer-image .qn-image-thumbnail {
+  display: block;
+  border-radius: var(--qn-radius);
+}
+
+.qn-composer-image-img {
+  display: block;
+  width: 56px;
+  height: 56px;
+  border-radius: var(--qn-radius);
+  object-fit: cover;
+}
+
+/* 触控区 28px，可见圆 20px（背景裁到内容区），压在缩略图右上角。 */
+.qn-composer-image-remove {
+  position: absolute;
+  top: -10px;
+  right: -10px;
+  display: grid;
+  width: 28px;
+  height: 28px;
+  padding: 4px;
+  place-items: center;
+  border: 0;
+  border-radius: 999px;
+  background: var(--color-qn-text);
+  background-clip: content-box;
+  color: var(--color-qn-bg);
+}
+
+.qn-composer-image-remove:disabled {
+  opacity: 0.5;
+}
+
+/* 斜杠菜单保留触控行高，右侧胶囊区分内置命令和技能。 */
+.qn-slash-row {
+  gap: 12px;
+  min-height: 52px;
+  padding-block: 6px;
+  font-size: 14px;
+  text-align: left;
+}
+
+:where(:root:not([data-qn-pointer-focus])) .qn-composer:has(.qn-textarea:focus-visible) {
+  box-shadow: 0 8px 30px var(--qn-composer-shadow-focus);
+}
+
+.qn-composer .qn-textarea {
+  display: block;
+  /* 默认留出约两行的书写区；内容多时长高到约 8 行，键盘弹起时不超过可视高度的 35%，再多就内部滚动。 */
+  min-height: 56px;
+  max-height: min(220px, 35dvh);
+  overflow-y: auto;
+  padding: 14px 16px 4px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: 16px;
+}
+
+.qn-composer .qn-textarea:focus-visible {
+  outline: none;
+}
+
+/* 镜像层沿用输入框排版和滚动位置，图片标签可点，其他内容由输入框接收触摸。 */
+.qn-composer .qn-composer-mirror {
+  position: absolute;
+  inset: 0;
+  width: auto;
+  overflow: hidden;
+  color: var(--color-qn-text);
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  pointer-events: none;
+}
+
+@media (forced-colors: none) {
+  .qn-composer-editor:not([data-composing]) .qn-textarea:has(+ .qn-composer-mirror) {
+    color: transparent;
+    caret-color: var(--color-qn-text);
+  }
+
+  .qn-composer-editor:not([data-composing]) .qn-textarea:has(+ .qn-composer-mirror)::selection {
+    color: var(--color-qn-text);
+    background: var(--color-qn-accent-surface);
+  }
+
+  /* 组字时让原生输入框绘制普通文字、光标和下划线。 */
+  .qn-composer-editor[data-composing] > textarea {
+    position: relative;
+    z-index: 1;
+  }
+
+  .qn-composer-editor[data-composing] .qn-composer-mirror {
+    color: transparent;
+  }
+}
+
+.qn-composer .qn-textarea:disabled + .qn-composer-mirror { opacity: 0.6; }
+
+.qn-composer-mirror [role="button"] {
+  cursor: default;
+  pointer-events: auto;
+}
+
+:where(:root:not([data-qn-pointer-focus])) .qn-composer-mirror [role="button"]:focus-visible {
+  outline: 2px solid var(--color-qn-outline-hover);
+}
+
+@media (forced-colors: active) {
+  .qn-composer .qn-composer-mirror { display: none; }
+}
+
+.qn-composer-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  /* 左侧与缩略图、正文同为 16px，三者起始位置对齐；右侧保留 8px 给发送按钮触控区。 */
+  padding: 2px 8px 8px 16px;
+}
+
+.qn-composer-tools {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.qn-composer-tools > .qn-composer-model {
+  min-width: 0;
+  max-width: 14rem;
+}
+
+/* 权限和模型共用 36px 高的浅底，按钮本身保留 44px 的触控高度。 */
+.qn-composer-tools :is(.qn-access-chip, .qn-composer-model > .qn-button) {
+  position: relative;
+  isolation: isolate;
+  min-height: 44px;
+  border: 0;
+  background: transparent;
+}
+
+.qn-composer-tools :is(.qn-access-chip, .qn-composer-model > .qn-button)::before {
+  position: absolute;
+  z-index: -1;
+  inset: 4px 0;
+  border-radius: var(--qn-radius);
+  background: var(--color-qn-control);
+  content: '';
+}
+
+.qn-composer-tools :is(.qn-access-chip, .qn-composer-model > .qn-button):enabled:is(:active, [aria-expanded="true"]) {
+  background: transparent;
+}
+
+.qn-composer-tools :is(.qn-access-chip, .qn-composer-model > .qn-button):enabled:is(:active, [aria-expanded="true"])::before {
+  background: var(--color-qn-control-active);
+}
+
+.qn-composer-model > .qn-button {
+  width: 100%;
+  min-width: 0;
+  justify-content: flex-start;
+  gap: 4px;
+  padding: 0 8px;
+  color: var(--color-qn-text);
+  font-size: 13px;
+}
+
+.qn-access-chip {
+  flex-shrink: 0;
+  width: 36px;
+  min-width: 36px;
+  padding: 0;
+  color: var(--color-qn-muted);
+}
+
+.qn-access-chip[data-tone="warn"] {
+  color: var(--color-qn-warn);
+}
+
+.qn-access-chip[data-tone="danger"] {
+  color: var(--color-qn-control-danger);
+}
+
+:root:not([data-theme="light"]) .qn-composer-tools .qn-access-chip:not([data-tone]) { color: var(--color-qn-text); }
+
+.qn-access-chip[data-tone="accent"] {
+  color: var(--color-qn-accent);
+}
+
+/* 计划模式改变发送效果：在输入框顶部常驻一行标识和退出入口。 */
+.qn-plan-mode {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 6px 0;
+  padding: 0 0 0 10px;
+  border-radius: var(--radius-md);
+  background: var(--qn-accent-surface);
+  color: var(--color-qn-text);
+  font-size: 12.5px;
+}
+.qn-plan-mode > svg { flex-shrink: 0; color: var(--color-qn-accent); }
+.qn-plan-mode .qn-button { min-width: 44px; min-height: 36px; }
+
+/* 回复期间无法切换权限，当前权限提示仍需清晰可见。 */
+.qn-access-chip[data-tone]:disabled {
+  opacity: 1;
+}
+
+.qn-icon-button {
+  padding: 0;
+  border-color: transparent;
+  color: var(--color-qn-muted);
+}
+
+/* 工具栏图标按钮保持 44px 高度，宽度收到 36px：窄屏（约 360px）下模型名与推理强度才能完整显示。 */
+.qn-composer-toolbar .qn-icon-button {
+  min-width: 36px;
+  min-height: 44px;
+}
+
+.qn-composer-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: auto;
+}
+
+/* 用内边距区分 44px 的触控区和 36px 的可见圆。 */
+.qn-send-button,
+.qn-stop-button {
+  flex-shrink: 0;
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  min-height: 44px;
+  padding: 4px;
+  border: 0;
+  border-radius: 999px;
+  background-clip: content-box;
+}
+
+.qn-send-button.qn-button-primary:disabled {
+  border-color: transparent;
+  /* 没有内容时是浅灰底、灰箭头，一输入就换成品牌色。 */
+  background: color-mix(in srgb, var(--color-qn-text) 9%, transparent);
+  background-clip: content-box;
+  color: var(--color-qn-dim);
+  opacity: 1;
+}
+
+/* 用强调色与输入框底色混合，让停止键和发送键在同一位置也能区分。 */
+.qn-stop-button {
+  background-color: var(--color-qn-composer-stop);
+  color: var(--color-qn-text);
+}
+
+.qn-stop-button:enabled:active { background-color: var(--color-qn-composer-stop-pressed); }
+.qn-stop-button[aria-busy="true"] { opacity: 1; }
+
+.qn-send-button,
+.qn-stop-button { transition: transform var(--qn-motion-short) ease, background-color var(--qn-motion-short) ease; }
+.qn-send-button:not(:disabled):active,
+.qn-stop-button:not(:disabled):active { transform: scale(0.94); }
+
+/* 引用草稿：底色、圆角和投影与输入框共用（见文件开头），引文用品牌色竖线标出，正文色略淡但保持易读。 */
+.qn-quote-draft {
+  margin-bottom: 8px;
+  padding: 10px;
+}
+
+.qn-quote-draft-text {
+  max-height: 5.5em;
+  margin-bottom: 10px;
+  padding: 2px 0 2px 10px;
+  overflow-y: auto;
+  border-left: 3px solid var(--color-qn-accent);
+  color: var(--color-qn-muted);
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.qn-atomic-host {
+  --qn-input-max-height: min(220px, 35dvh);
+  font-size: var(--chat-font, 16px);
+  line-height: 1.5;
+}

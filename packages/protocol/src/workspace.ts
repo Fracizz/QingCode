@@ -1,4 +1,4 @@
-// 文件与 Git 的 server 协议契约（docs/roadmap.md §4）。
+// 文件、Git、终端与运行配置的 server 协议契约。
 // server 实现与渲染进程调用都以此为准；改字段需同时改两侧。
 
 /** 文件/Git 方法统一错误码；server 以 res.error.code 返回。 */
@@ -8,6 +8,7 @@ export type WorkspaceErrorCode =
   | 'exists'
   | 'not_empty'
   | 'conflict'
+  | 'cancelled'
   | 'too_large'
   | 'permission'
   | 'not_repo'
@@ -109,6 +110,12 @@ export type ProjectFileEntry = { path: string; name: string; kind: 'dir' | 'file
 export type ProjectFileList = { entries: ProjectFileEntry[]; truncated: boolean }
 export type ProjectFileChunk = { content: string; length: number; size: number; version: string }
 
+export function isProjectCredentialFile(name: string): boolean {
+  // CODEX_HOME 可指向任意目录，不能只检查默认的 .codex。
+  const lower = name.toLowerCase()
+  return lower === 'auth.json' || lower === '.credentials.json'
+}
+
 export type GitFileStatus = {
   /** 相对仓库根，`/` 分隔 */
   path: string
@@ -121,18 +128,23 @@ export type GitFileStatus = {
   conflict: boolean
 }
 
-export type GitStatusResult = {
-  root: string
+export type GitBranchStatus = {
   /** detached 时为 null */
   branch: string | null
-  head: string | null
   upstream?: string
   ahead: number
   behind: number
+}
+
+export type GitStatusResult = GitBranchStatus & {
+  root: string
+  head: string | null
   files: GitFileStatus[]
 }
 
 export type GitBranch = { name: string; upstream?: string; head: string }
+
+export type GitRemoteAddress = { name: string; url: string }
 
 export type GitCommit = {
   hash: string
@@ -144,23 +156,31 @@ export type GitCommit = {
   subject: string
 }
 
+export type ManagedGitWorktree = { id: string; root: string; cwd: string; branch: string; projectCwd?: string }
+
 export interface WorkspaceMethods {
   'fs.stat': { params: { path: string }; result: FsStat }
   'fs.read': { params: FsReadParams; result: FsReadResult }
   'fs.write': { params: FsWriteParams; result: { mtimeMs: number } }
-  'fs.mkdir': { params: { path: string }; result: Record<string, never> }
+  'fs.mkdir': { params: { path: string; recursive?: boolean }; result: Record<string, never> }
   'fs.createFile': { params: { path: string }; result: Record<string, never> }
   'fs.rename': { params: { from: string; to: string }; result: Record<string, never> }
   'fs.delete': { params: { path: string; recursive?: boolean }; result: Record<string, never> }
   'fs.search': { params: FsSearchParams; result: { searchId: string } }
   'fs.searchCancel': { params: { searchId: string }; result: Record<string, never> }
   'fs.project.list': { params: { root: string; path?: string; hidden?: boolean }; result: ProjectFileList }
-  'fs.project.search': { params: { root: string; path?: string; query: string; hidden?: boolean; limit?: number }; result: ProjectFileList }
+  'fs.project.search': { params: { root: string; path?: string; query: string; hidden?: boolean; limit?: number; searchId?: string }; result: ProjectFileList }
+  'fs.project.searchCancel': { params: { searchId: string }; result: Record<string, never> }
   'fs.project.read': { params: { root: string; path: string; offset?: number; length?: number; version?: string }; result: ProjectFileChunk }
+  'fs.project.preview': { params: FsReadParams & { root: string }; result: FsReadResult }
   /** 全量替换本连接的监听集合；空数组即取消全部 */
   'fs.watch': { params: { paths: string[] }; result: Record<string, never> }
 
   'git.status': { params: { cwd: string }; result: GitStatusResult }
+  'git.branchStatus': { params: { cwd: string }; result: GitBranchStatus }
+  'git.worktree.list': { params: { cwd: string }; result: { worktrees: ManagedGitWorktree[] } }
+  'git.worktree.create': { params: { cwd: string; id: string; base?: string }; result: ManagedGitWorktree }
+  'git.worktree.remove': { params: { cwd: string; id: string }; result: Record<string, never> }
   'git.diff': {
     params: { cwd: string; path?: string; staged?: boolean; contextLines?: number; commit?: string }
     result: { diff: string; truncated: boolean }
@@ -187,6 +207,7 @@ export interface WorkspaceMethods {
     params: { cwd: string; branch: string; create?: boolean }
     result: Record<string, never>
   }
+  'git.remotes': { params: { cwd: string }; result: { remotes: GitRemoteAddress[] } }
   'git.fetch': { params: { cwd: string; remote?: string }; result: { output: string } }
   'git.pull': { params: { cwd: string; remote?: string; branch?: string }; result: { output: string } }
   'git.push': {
@@ -340,7 +361,7 @@ export interface WorkspaceMethods {
   'term.list': { params: Record<string, never>; result: { terminals: TermInfo[] } }
 }
 
-// ---- 运行配置 run.*（docs/tasks/T26-run-configs.md） ----
+// ---- 运行配置 run.*（兼容旧版 .qingcode/run.json） ----
 // 运行配置是用户自己的命令：只有用户点击才 run.start，server 不自动执行任何命令。
 // 进程归 daemon 所有，客户端断开不停止；输出以 utf8 文本推送，保留 ANSI 转义。
 

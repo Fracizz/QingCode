@@ -6,28 +6,33 @@
 
 | 导出 | 用途 |
 |---|---|
-| `SettingsPage` | 标题栏下方的整页设置，接收 `onEditTarget(target)` 和 `onRemoveTarget(id)` |
 | `useSettings` / `useSetting(selector)` | zustand 设置 store（加载、乐观更新、失败回滚） |
 | `openSettings(section?)` / `closeSettings()` / `useSettingsDialog()` | 全局开关状态，供侧栏齿轮按钮与 `Ctrl+,` 快捷键调用 |
 | `SETTINGS_SECTIONS` / `filterSettings` | 分类与搜索逻辑（纯函数，已单测） |
 | `defaultAppSettings` / `mergeAppSettings` / `agentPrefs` | 默认值、白名单合并、按目标取 Agent 偏好 |
 
-宿主在标题栏下方渲染设置页。工作区在设置打开期间保持挂载：
+宿主在标题栏下方按需加载设置页。工作区在设置打开期间保持挂载：
 
 ```tsx
-import { SettingsPage, useSettingsDialog } from './features/settings'
+import { lazy, Suspense } from 'react'
+import { useSettingsDialog } from './features/settings'
+import { Spinner } from './components/ui'
 import type { SshTarget } from '../../shared/backendApi'
 
+const SettingsPage = lazy(() => import('./features/settings/SettingsPage').then(({ SettingsPage }) => ({ default: SettingsPage })))
 const settingsOpen = useSettingsDialog((state) => state.open)
 {settingsOpen && (
-  <SettingsPage
-    onEditTarget={(target: SshTarget) => setTargetForm({ open: true, editing: target })}
-    onRemoveTarget={(id) => void useTargets.getState().remove(id)}
-  />
+  <Suspense fallback={<Spinner />}>
+    <SettingsPage
+      onConnectTarget={requestConnect}
+      onEditTarget={(target: SshTarget) => setTargetForm({ open: true, editing: target })}
+      onRemoveTarget={(id) => void useTargets.getState().remove(id)}
+    />
+  </Suspense>
 )}
 ```
 
-`onEditTarget` / `onRemoveTarget` 是可选回调：**不传时对应按钮隐藏**，本卡不实现连接表单与删除确认。
+`onConnectTarget`、`onEditTarget` 和 `onRemoveTarget` 是可选回调。传入回调后显示相应操作，SSH 认证、编辑表单和删除操作由宿主处理。
 调用 `openSettings(section?)` 可以直接打开指定分类。顶部搜索框按设置标题和关键词匹配。
 
 ## 数据形状（`apps/desktop/src/shared/backendApi.ts` 追加）
@@ -38,10 +43,15 @@ type SettingsDensity = 'comfortable' | 'compact'
 type SettingsAgentKind = 'codex' | 'claude' | 'pi'
 type AgentPrefs = { enabled: boolean; path?: string; configDir?: string }
 type AppSettings = {
-  general: { sendKey; autoConnectLast: boolean; defaultAgent: SettingsAgentKind; density: SettingsDensity }
+  general: { sendKey; restoreLastTargetOnStartup: boolean; density: SettingsDensity }
   agents: { [targetId]: { codex?: AgentPrefs; claude?: AgentPrefs; pi?: AgentPrefs } }
+  defaultAgents: Partial<Record<string, SettingsAgentKind>>
 }
-type AppSettingsPatch = { general?: Partial<...>; agents?: { [targetId]: { [agent]?: Partial<AgentPrefs> } } }
+type AppSettingsPatch = {
+  general?: Partial<...>
+  agents?: { [targetId]: { [agent]?: Partial<AgentPrefs> } }
+  defaultAgents?: Partial<Record<string, SettingsAgentKind | null>>
+}
 ```
 
 - 文件：`userData/settings.json`（原子写入，权限 0600；损坏或 JSON 解析失败回退默认值）。
@@ -54,8 +64,8 @@ type AppSettingsPatch = { general?: Partial<...>; agents?: { [targetId]: { [agen
 | 设置 | 消费方式 |
 |---|---|
 | `general.sendKey` | 输入框 `Composer` 决定 Enter / Ctrl+Enter 的发送与换行行为 |
-| `general.autoConnectLast` | 启动时记住上次 `selectedId`，启动时自动连接该目标（凭据仍走既有流程） |
-| `general.defaultAgent` | 草稿态新会话的默认 Agent；不可用时按现有置灰逻辑处理 |
+| `general.restoreLastTargetOnStartup` | 桌面启动时默认打开本机。开启此项后，切换到上次使用的远程目标。关闭了自动连接的 SSH 主机跳过恢复。此项默认关闭 |
+| `defaultAgents[targetId]` | 「设置 → Agent」和草稿输入框共用同一份默认选项。补丁传 `null` 恢复该目标的自动选择。手机通过 `mobile.agents` 读取 |
 | `general.density` | 写入 `html[data-density="comfortable"\|"compact"]`，**只提供 token 钩子**；具体间距/字号覆盖写在 `styles.css`（本卡不改）。store 在 `load()` 与 `update()` 时自动设置 |
 | `agents[targetId][agent].enabled` | 新建会话的 Agent 选择器过滤：关闭后不出现 |
 | `agents[...].path` | 传给 server：Codex `codex.open { codexPath }`、Claude `codex.open { claudePath, agent:'claude' }`、pi `codex.open { piPath, agent:'pi' }`（T22 的 `piPath` 由并行任务卡添加） |
@@ -66,12 +76,13 @@ type AppSettingsPatch = { general?: Partial<...>; agents?: { [targetId]: { [agen
 - `packages/protocol/src/workspace.ts` 追加 `agent.probe`：`params { agent: 'codex'|'claude'|'pi', path? }` → `{ found, path, version?, error? }`。
 - `packages/server/src/workspace/agents/**` 实现并登记到 `workspace/index.ts`。按「参数 → PATH → 常见安装目录 → 裸名字」解析，**只运行 `<exe> --version` + 文件存在性检查**（合规 §7 / R9）；Windows 的 `.cmd` 经 `cmd.exe` 启动且去掉路径里的引号；不开会话、不发 prompt、不读凭据、不注入环境变量、不打印子进程输出。
 - renderer 经 `features/workspace/serverCall.ts` 的 `serverCall(targetId, 'agent.probe', { agent, path? })` 调用；目标 `target.state !== 'ready'` 时按钮禁用并显示「连接后检测」。
+- 「检测认证」单独调用 `agent.authStatus`，传入当前可执行路径、配置目录和适用的 pi 提供方。查询只显示认证状态，细节见 [Agent 适配规范 §7](../../../../../../../docs/agent-adapters.md#7-进程安装与探测)。
 
 ## 手机连接 / 关于
 
 - 侧栏和命令面板的「手机连接」入口打开设置页的手机连接分类。该分类直接渲染 `MobileSettings` 表单，修改后通过「保存设置」提交。
 - 关于页写明「QingCode Next 是第三方客户端，与 OpenAI、Anthropic 无隶属关系；所有用量计入用户自己的账号」（合规 §5），并给出开源组件占位。
-- 登录说明是静态文案：Codex `codex login`；Claude `claude` + `/login` 或 API key / Bedrock / Vertex，并提示「订阅登录仅限本人自用，推荐 API key」（§3.3）；pi `pi` 完成提供方配置，且标注「pi 不经审批直接执行工具」。不检测凭据、不提供登录入口。
+- 登录说明是静态文案。Codex 使用 `codex login`。Claude 在目标机上的官方 `claude` 中运行 `/login`。pi 在官方程序中完成提供方配置，且标注「pi 不经审批直接执行工具」。设置页不读取凭据或提供登录入口。
 
 ## 假设
 
