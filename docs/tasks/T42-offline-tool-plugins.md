@@ -12,18 +12,14 @@
 
 ## 制作发布附件
 
-先核对官方发布包的来源和校验，再准备解包后的 `rg` 或 `rg.exe` 及许可证。以下命令只读本地文件，每个平台执行一次。
+按[公开制作说明](../plugin-downloads.md#制作插件--build-a-plugin)获取上游原生程序与许可证。把已在对应目标验证的 `.qnplugin` 和 `.qnplugin.sha256` 放入本地 `release/plugins/<QingCode 版本>/`，并记录上游版本与来源。下面以 `next-v0.0.5` 为例。
 
-```bash
-node --experimental-strip-types scripts/package-rg-plugin.mjs \
-  --version 16.0.0 --platform linux-x64 --binary /path/to/rg \
-  --license /path/to/LICENSE-MIT --license /path/to/UNLICENSE \
-  --release 0.0.3-beta.7
-```
+1. 等待标签的 GitHub Actions 成功。工作流会生成带主程序附件和应用校验清单的正式版 Release 草稿。
+2. 在本机登录有仓库发布权限的 GitHub CLI，在仓库根执行 `node --experimental-strip-types scripts/upload-release-plugins.mjs next-v0.0.5`。可加 `--check` 先离线校验，或加 `--dir` 指定插件目录。脚本检查包内外 SHA-256、包格式与文件名，将缺少的附件上传到草稿，并从 GitHub 下载比对。中断后重跑同一命令即可补传，同名且内容不同的附件须核对来源后再处理。
+3. 检查草稿中实际提供的插件与平台，在 GitHub 点击 **Publish release**，或执行 `gh release edit next-v0.0.5 --draft=false --repo Fracizz/QingCode`。没有验收通过的附件时可发布主程序，下载清单仍提供自行制包入口。
+4. 从公开 Release 的 **Assets** 下载一对附件并校验。也可运行 `node --experimental-strip-types scripts/upload-release-plugins.mjs next-v0.0.5 --verify`，将公开 Release 上的本批附件与本地文件比对。 [GitHub CLI 发布草稿](https://cli.github.com/manual/gh_release_edit)
 
-平台值为 `win32-x64`、`win32-arm64`、`linux-x64`、`linux-arm64`、`darwin-x64` 和 `darwin-arm64`。Linux 可优先准备 musl 构建。把 `release/plugins/<QingCode 版本>/` 下的 `.qnplugin` 和 `.sha256` 一起附到对应的 `next-v<版本>` Release。插件包名记录上游版本和平台，同一包可以供支持格式版本 1 的 QingCode 版本复用。发布校验文件验证整个下载包，导入校验验证包内的二进制。安装会以目标 daemon 的权限运行二进制自检，应使用可信来源的包。
-
-桌面入口为**设置 → 插件 → 导入离线包**。导入时自动识别工具、平台和版本。ccusage 使用同一个脚本，增加 `--tool ccusage`，提供对应平台的原生二进制和上游 `LICENSE`。可批量分发到匹配的目标，也可选择单台目标安装或移除。清除本机缓存不会改变已安装的目标。状态展示与替换确认见 [T46](T46-mcp-and-plugins.md)。
+发布验收覆盖本地附件缺失或损坏、包名与元数据不一致、上传中断后补传、同名冲突和已发布附件回读。桌面状态展示与替换确认见 [T46](T46-mcp-and-plugins.md)。
 
 ## ccusage 逐日报表
 

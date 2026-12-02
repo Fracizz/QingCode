@@ -142,9 +142,9 @@ cmd /d /c 'set QINGCODE_PACKAGE_BASE_VERSION=0.0.4&& pnpm package --publish neve
 
 ### GitHub releases
 
-Pushing a `next-vX.Y.Z` or `next-vX.Y.Z-beta.N` tag starts the [release workflow](.github/workflows/qingcode-next-release.yml). It builds all listed packages from the tagged commit, generates a shared SHA-256 manifest, and uploads them to the same GitHub Release. Betas are marked as prereleases. Add bilingual release notes in `docs/release-notes/<tag>.md`.
+Pushing a `next-vX.Y.Z` or `next-vX.Y.Z-beta.N` tag builds all listed packages from the tagged commit, generates an app SHA-256 manifest, and uploads them to the same GitHub Release. Betas publish automatically as prereleases. Stable releases start as drafts. Bilingual release notes go in `docs/release-notes/<tag>.md`. [Release workflow](.github/workflows/qingcode-next-release.yml)
 
-Stable builds print the [plugin download list](docs/plugin-downloads.md) URL. Stable GitHub release notes automatically link to the list at the release tag. Verified `.qnplugin` and `.sha256` files can also be attached to the release. [Offline plugin packaging command](docs/tasks/T42-offline-tool-plugins.md#制作发布附件)
+Stable GitHub release notes link to the plugin download and build instructions at the release tag. Maintainers run `node --experimental-strip-types scripts/upload-release-plugins.mjs next-vX.Y.Z` locally to upload verified `.qnplugin` and `.sha256` files to the draft and download them again for verification, then publish the release. [Build and download plugins](docs/plugin-downloads.md) · [Stable release steps](docs/tasks/T42-offline-tool-plugins.md#制作发布附件)
 
 Android uses the existing release key. Set `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, and `ANDROID_KEY_ALIAS` in GitHub Actions secrets. Set `ANDROID_KEY_PASSWORD` if the key has a separate password.
 

@@ -2574,10 +2574,10 @@ export const useApp = create<AppState>((set, get, api) => {
               quota.policy.detach(session.key)
               session.loadedThreads.clear()
               session.resumedCodexThreads.clear()
-              if (session.opened) {
-                void session.transport.beginReplay(true)
+              session.transport.interruptReplay(session.opened)
+              if (session.opened || session.linkInterrupted) {
                 patchSession(session.key, (value) => ({
-                  ...value, opened: record?.state !== 'idle', linkInterrupted: record?.state !== 'idle',
+                  ...value, opened: value.opened && record?.state !== 'idle', linkInterrupted: true,
                 }), session)
               }
             }
@@ -2670,13 +2670,15 @@ export const useApp = create<AppState>((set, get, api) => {
               useSkills.getState().invalidate(session.rpc)
               session.loadedThreads.clear()
               session.resumedCodexThreads.clear()
+              session.transport.interruptReplay(false)
               clearPendingApprovals(session)
               patchSession(session.key, (value) => ({
                 ...value,
                 state: failActiveThreads(value.state, t('{agent} 进程已退出', { agent: agentLabel(value.agent) })),
                 opened: false,
                 openError: restarting ? null : t('{agent} 进程已退出，下次操作将重新启动', { agent: agentLabel(value.agent) }),
-                ...(restarting ? { restartEpoch: (value.restartEpoch ?? 0) + 1, openErrorCode: undefined } : {}),
+                restartEpoch: (value.restartEpoch ?? 0) + 1,
+                ...(restarting ? { openErrorCode: undefined } : {}),
               }))
             }
             if (agent === null || agent === 'codex') quota.clearCodex(targetId)

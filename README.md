@@ -144,9 +144,9 @@ cmd /d /c 'set QINGCODE_PACKAGE_BASE_VERSION=0.0.4&& pnpm package --publish neve
 
 ### GitHub 发布
 
-推送 `next-vX.Y.Z` 或 `next-vX.Y.Z-beta.N` 标签后，[发布工作流](.github/workflows/qingcode-next-release.yml)从标签对应的提交构建上表所有产物，生成统一的 SHA-256 清单，再发布到同一个 GitHub Release。Beta 使用预发行。双语发行说明可放在 `docs/release-notes/<标签>.md`。
+推送 `next-vX.Y.Z` 或 `next-vX.Y.Z-beta.N` 标签后，发布工作流从标签对应的提交构建上表所有产物，生成应用 SHA-256 清单并上传到同一个 GitHub Release。Beta 自动作为预发行公开，正式版先生成草稿。双语发行说明可放在 `docs/release-notes/<标签>.md`。 [发布工作流](.github/workflows/qingcode-next-release.yml)
 
-正式版打包完成后会输出[插件下载清单](docs/plugin-downloads.md)地址。GitHub 正式版发布说明会自动链接该标签下的清单。有已校验的 `.qnplugin` 和 `.sha256` 时，也可作为独立附件随版发布。 [离线插件打包命令](docs/tasks/T42-offline-tool-plugins.md#制作发布附件)
+正式版发布说明会自动链接该标签下的插件下载与制作说明。维护者在本机运行 `node --experimental-strip-types scripts/upload-release-plugins.mjs next-vX.Y.Z`，将验证通过的 `.qnplugin` 和 `.sha256` 上传到草稿并回读校验，然后公开 Release。 [插件制作与下载](docs/plugin-downloads.md) · [正式版插件发布步骤](docs/tasks/T42-offline-tool-plugins.md#制作发布附件)
 
 Android 签名沿用旧版发布密钥。GitHub Actions 需配置 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD` 和 `ANDROID_KEY_ALIAS`。密钥口令不同时还需配置 `ANDROID_KEY_PASSWORD`。
 

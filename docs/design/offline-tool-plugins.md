@@ -5,9 +5,15 @@
 ## 包格式 v1
 
 - 文件名约定为 `QingCode-Next-plugin-<tool>-<version>-<platform>.qnplugin`，内容为 gzip 压缩的 UTF-8 JSON。导入以包内字段为准，文件名只用于展示和分发。
-- 顶层字段为 `format: 1`、`tool`、`info`、`binary` 和 `license`。`tool` 必须是客户端已实现的工具标识。`info` 含 `platform`、三段数字 `version` 和可执行文件的十六进制 `sha256`。`binary` 为标准 Base64，`license` 为随上游发布的许可证文本。
-- 平台由 Node 的 `process.platform` 和 `process.arch` 组成。v1 支持 `win32-x64`、`win32-arm64`、`linux-x64`、`linux-arm64`、`darwin-x64`、`darwin-arm64`。每份包对应一个平台。压缩包、解压输出和单个二进制均设大小上限，其中包上限 9 MiB、二进制上限 8 MiB、许可证上限 128 KiB。
-- 包内没有可指定安装路径、命令参数或安装脚本的字段。客户端与 daemon 依据固定工具标识决定文件名和自检参数。分发时附 `.qnplugin.sha256` 校验整个包，并保留能查到的上游发布来源。包内 SHA-256 只能核对二进制完整性，发布者身份要通过可信分发渠道或上游签名核实。
+- 顶层字段为 `format: 1`、`tool`、`info`、`binary` 和 `license`。`tool` 是客户端已实现的工具标识。`info` 含 `platform`、三段数字 `version` 和可执行文件的 64 位小写十六进制 `sha256`。`binary` 使用标准 Base64，需要时保留 `=` 填充。`license` 是随上游发布的 UTF-8 许可证文本。
+- 平台由 Node 的 `process.platform` 和 `process.arch` 组成。v1 支持 `win32-x64`、`win32-arm64`、`linux-x64`、`linux-arm64`、`darwin-x64`、`darwin-arm64`。每份包对应一个平台。压缩包上限为 9 MiB，二进制为 8 MiB，许可证为 128 KiB。解压后的 UTF-8 JSON 上限为 11,709,100 字节，含 8 MiB 二进制转 Base64 所需空间与 512 KiB 元数据余量。制作、发布检查和导入使用同一组上限。
+- 客户端与 daemon 依据固定工具标识决定安装路径和自检参数。安装在目标机上以 daemon 权限运行固定工具的自检。
+
+## 制作与发布
+
+- 公开制作说明覆盖上游来源、许可证、包制作、下载校验和安装。发布时将 `.qnplugin` 和 `.qnplugin.sha256` 成对上传到正式版 Release 草稿。校验文件使用 `sha256sum` 单行文本格式，摘要覆盖整个压缩包，包内摘要覆盖可执行文件。校验之外，通过可信渠道或上游签名核实来源。
+- 发布检查要求文件名中的工具、版本和平台与包内字段相符。桌面导入仍以包内字段为准，用户可导入改名后的 v1 包。预检通过后上传经校验的文件副本，并从 GitHub 下载比对。重试时先比对已上传文件，只补充缺少的附件。
+- 正式版在附件回读通过后由维护者公开。按实际验收的平台提供附件，也保留自行制作入口。见[制作与下载](../plugin-downloads.md)及[发版步骤](../tasks/T42-offline-tool-plugins.md#制作发布附件)。
 
 ## 导入、安装与回退
 

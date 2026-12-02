@@ -71,13 +71,19 @@ export function createAgentSessions({
   clearPendingApprovals, readClaudeQuota, reconcilePlanExit, scheduleSteerCheck, pendingQueueAddresses, pauseQueue, resumeQueue,
 }: AgentSessionsContext) {
   const opening = new Map<string, Promise<boolean>>()
-  const recovering = new Map<string, { streamEpoch: number; linkEpoch: number | undefined; replay: Promise<boolean>; task: Promise<void> }>()
+  const recovering = new Map<string, {
+    streamEpoch: number
+    linkEpoch: number | undefined
+    restartEpoch: number | undefined
+    replay: Promise<boolean>
+    task: Promise<void>
+  }>()
   const recoveryTimers = new Map<string, ReturnType<typeof setTimeout>>()
   const currentRecovery = (key: string) => {
     const recovery = recovering.get(key)
     const session = get().sessions[key]
     return session && recovery?.streamEpoch === connection().eventStreamEpoch &&
-      recovery.linkEpoch === targetLinkEpoch(session.targetId) ? recovery : undefined
+      recovery.linkEpoch === targetLinkEpoch(session.targetId) && recovery.restartEpoch === session.restartEpoch ? recovery : undefined
   }
   const clearRecoveryTimer = (key: string) => {
     clearTimeout(recoveryTimers.get(key))
@@ -129,7 +135,7 @@ export function createAgentSessions({
   }
 
   const attachSession = async (conn: Connection, session: AgentSession, sinceSeq: number) => {
-    const streamClosed = () => new Error(t('事件连接已断开'))
+    const streamClosed = () => new NativeRequestError(t('事件连接已断开'), 'disconnected')
     if (!get().eventsConnected) throw streamClosed()
     const streamEpoch = connection().eventStreamEpoch
     const ready = session.transport.beginReplay()
@@ -236,10 +242,16 @@ export function createAgentSessions({
         const recovery = currentRecovery(key)
         if (recovery && waitFor === 'replay') {
           const attached = await recovery.replay
-          if (recovery.streamEpoch !== connection().eventStreamEpoch || recovery.linkEpoch !== targetLinkEpoch(targetId)) return false
+          if (recovery.streamEpoch !== connection().eventStreamEpoch || recovery.linkEpoch !== targetLinkEpoch(targetId) ||
+              recovery.restartEpoch !== get().sessions[key]?.restartEpoch) return false
           if (!attached && get().sessions[key]?.opened) return false
         } else if (recovery) await recovery.task
-      } else if (connection().reconnectTask) await connection().reconnectTask
+      } else {
+        const reconnect = connection().reconnectTask
+        if (reconnect) await reconnect
+        const recovery = currentRecovery(key)
+        if (recovery) await recovery.task
+      }
       if (epoch !== connection().desktopEpoch) return false
       const existing = get().sessions[key]
       if (existing?.opened && existing.accessSupported !== undefined) return true
@@ -292,7 +304,9 @@ export function createAgentSessions({
             accessSupported,
             opening: false,
             openError: null,
+            openErrorCode: undefined,
             lastSeq,
+            linkInterrupted: false,
           }), session)
           if (truncated) void reloadActiveConversation(session)
           if (agent === 'codex') void get().refreshRateLimits(targetId)
@@ -326,8 +340,10 @@ export function createAgentSessions({
     attachOpened: async (targetId, targetsReady) => {
       const conn = activeConnection(get())
       if (!conn) return
-      await Promise.all(Object.values(get().sessions).filter((session) => session.opened &&
-        (targetId === undefined || session.targetId === targetId)).map((session) => recoverAttached(conn, session, targetsReady)))
+      await Promise.all(Object.values(get().sessions).filter((session) =>
+        (targetId === undefined || session.targetId === targetId) &&
+        (session.opened || (!session.opening && showsConversation(session))),
+      ).map((session) => recoverAttached(conn, session, targetsReady)))
     },
   }
 
@@ -336,12 +352,14 @@ export function createAgentSessions({
     const epoch = connection().desktopEpoch
     const streamEpoch = connection().eventStreamEpoch
     const linkEpoch = targetLinkEpoch(session.targetId)
+    const { restartEpoch } = session
     const isCurrent = () => epoch === connection().desktopEpoch && streamEpoch === connection().eventStreamEpoch &&
       linkEpoch === targetLinkEpoch(session.targetId) && get().eventsConnected
     recoveryTimers.set(session.key, setTimeout(() => {
       recoveryTimers.delete(session.key)
       const current = get().sessions[session.key]
-      if (!isCurrent() || !current?.opened || current.transport !== session.transport) return
+      if (!isCurrent() || !current || current.transport !== session.transport || current.restartEpoch !== restartEpoch ||
+          (!current.opened && (!showsConversation(current) || current.opening))) return
       void recoverAttached(conn, current, undefined, attempt + 1).then(() => {
         if (!isCurrent()) return
         for (const address of pendingQueueAddresses(conn.id)) {
@@ -358,9 +376,13 @@ export function createAgentSessions({
     const epoch = connection().desktopEpoch
     const streamEpoch = connection().eventStreamEpoch
     const linkEpoch = targetLinkEpoch(session.targetId)
-    const isCurrent = () => epoch === connection().desktopEpoch && streamEpoch === connection().eventStreamEpoch &&
-      linkEpoch === targetLinkEpoch(session.targetId) && get().eventsConnected &&
-      get().sessions[session.key]?.transport === session.transport && get().sessions[session.key]?.opened === true
+    const { restartEpoch } = session
+    const isCurrent = () => {
+      const current = get().sessions[session.key]
+      return epoch === connection().desktopEpoch && streamEpoch === connection().eventStreamEpoch &&
+        linkEpoch === targetLinkEpoch(session.targetId) && get().eventsConnected &&
+        current?.transport === session.transport && current.restartEpoch === restartEpoch
+    }
     // 先登记各通道的任务，等事件流状态更新后再发接入请求。
     let finishReplay!: (attached: boolean) => void
     const replay = new Promise<boolean>((resolve) => { finishReplay = resolve })
@@ -372,17 +394,19 @@ export function createAgentSessions({
       finishReplay(false)
       if (recovering.get(session.key)?.task === task) recovering.delete(session.key)
     })
-    recovering.set(session.key, { streamEpoch, linkEpoch, replay, task })
+    recovering.set(session.key, { streamEpoch, linkEpoch, restartEpoch, replay, task })
     return task
   }
 
   async function recoverSession(conn: Connection, session: AgentSession, isCurrent: () => boolean, finishReplay: (attached: boolean) => void, targetsReady?: Promise<void>) {
-    if (!isCurrent()) return
-    // 明确离线的目标等候就绪事件；旧网关可能没有目标状态，仍允许接入重试。
+    if (!isCurrent() || (!session.opened && !showsConversation(session))) return
     const targetState = () => get().targetStates[session.targetId]?.state
     if (session.linkInterrupted && targetState() && targetState() !== 'ready') {
       await targetsReady
-      if (!isCurrent() || targetState() !== 'ready') return
+      if (!isCurrent() || (!session.opened && !showsConversation(session))) return
+      // 正在拨号的目标由就绪事件接回。仅当前对话可以主动连接离线目标。
+      const state = targetState()
+      if (state === 'connecting' || state === 'deploying' || (state !== 'ready' && !showsConversation(session))) return
     }
     const epoch = connection().desktopEpoch
     const queued = () => pendingQueueAddresses(conn.id)
@@ -390,31 +414,37 @@ export function createAgentSessions({
     for (const { threadId } of queued()) session.queueHistoryPending.add(threadId)
     try {
       const cursor = session.transport.getLastSeq() ?? 0
+      let accessSupported = session.accessSupported
+      const openAgent = () => serverRpc(conn, { targetId: session.targetId, method: 'codex.open', params: { agent: session.agent } })
+      const attach = async () => {
+        if (!session.opened) {
+          const opened = await openAgent()
+          if (!isCurrent()) return undefined
+          accessSupported = supportsMobileAccess(opened)
+          session.resumedCodexThreads.clear()
+        }
+        return attachSession(conn, session, cursor)
+      }
       let attached
       try {
-        attached = await attachSession(conn, session, cursor)
+        attached = await attach()
       } catch (err) {
-        if (!isCurrent() || !showsConversation(session) || errorCode(err) !== 'not_connected') throw err
+        if (!isCurrent() || !showsConversation(session) || !isTargetDisconnected(err)) throw err
         await connectSavedTarget(conn, session.targetId)
         if (!isCurrent()) return
-        attached = await attachSession(conn, session, cursor)
+        attached = await attach()
       }
       if (!isCurrent()) return
       let info = attachResult(attached)
       const restarted = info.lastSeq !== null && info.lastSeq < cursor
-      let accessSupported = (!restarted && session.accessSupported) || supportsMobileAccess(attached)
       if (restarted) {
         session.transport.resetSequence()
         session.resumedCodexThreads.clear()
         clearPendingApprovals(session)
+        if (session.opened) accessSupported = undefined
         // 接回用户正在看的一条对话时才允许启动重启后还没恢复的 Agent。
-        if (showsConversation(session)) {
-          const opened = await serverRpc(conn, {
-            targetId: session.targetId,
-            method: 'codex.open',
-            params: { agent: session.agent },
-          })
-          accessSupported ||= supportsMobileAccess(opened)
+        if (session.opened && showsConversation(session)) {
+          accessSupported = supportsMobileAccess(await openAgent())
           if (!isCurrent()) return
         }
         attached = await attachSession(conn, session, 0)
@@ -424,8 +454,9 @@ export function createAgentSessions({
       patchSession(session.key, (value) => ({
         ...value,
         opened: true,
-        accessSupported: accessSupported || supportsMobileAccess(attached) || (restarted ? undefined : session.accessSupported),
+        accessSupported: supportsMobileAccess(attached) || accessSupported,
         openError: null,
+        openErrorCode: undefined,
         lastSeq: restarted ? info.lastSeq : maxSeq(value.lastSeq, info.lastSeq),
       }), session)
       // 新建只依赖通道回放，旧会话的历史和队列仍在下方恢复。
@@ -435,29 +466,36 @@ export function createAgentSessions({
       const quotaRead = session.agent === 'claude' ? readClaudeQuota(session) : undefined
       const queueAddresses = new Map(queued().map((address) => [address.threadId, address]))
       const threadIds = new Set([...session.queueHistoryPending, ...queueAddresses.keys()])
-      const selected = get().selectedThreadId
+      const selected = showsConversation(session) ? get().selectedThreadId : null
       // 断线期间可能错过 turn/completed：正在看的会话仍显示运行中时也重新读取，避免卡在运行中。
       const selectedView = selected ? get().sessions[session.key]?.state.threads[selected] : undefined
-      if ((session.linkInterrupted || restarted || info.truncated || session.transport.consumeReplayOverflow() || selectedView?.status === 'running')
-        && selected && showsConversation(session)) threadIds.add(selected)
+      const overflow = session.transport.consumeReplayOverflow()
+      if (selected && (!session.opened || session.linkInterrupted || restarted || info.truncated || overflow ||
+          !selectedView || selectedView.status === 'running' || (!selectedView.items.length && !selectedView.historyCursor))) threadIds.add(selected)
       // attach 的 HTTP 回包可能早于事件流；用当前会话状态判断队列能否继续。
+      let activeHistoryPending = false
       const needsRetry = await Promise.all([...threadIds].map(async (threadId) => {
         const address = queueAddresses.get(threadId)
         const key = address && sendKey(address)
         if (key) session.queueHistoryPending.add(threadId)
         let retryable = false
-        const loaded = await reloadConversation(session, threadId, isCurrent, key
-          ? (err) => { retryable = isRetryableSessionRecovery(err) }
-          : undefined)
+        const loaded = await reloadConversation(session, threadId, isCurrent, (err) => {
+          retryable = isRetryableSessionRecovery(err)
+          if (!retryable && !key && showsConversation(session) && get().selectedThreadId === threadId) {
+            set({ notice: friendlyError(err, t('暂时无法补齐对话历史，可再次打开对话')) })
+          }
+        })
         if (!isCurrent()) return
+        const retryActive = !loaded && retryable && threadId === selected && showsConversation(session) && get().selectedThreadId === threadId
         if (!key) {
           session.queueHistoryPending.delete(threadId)
-          return
+          if (retryActive) activeHistoryPending = true
+          return retryActive
         }
         const view = get().sessions[session.key]?.state.threads[threadId]
         if (!loaded) {
           // 已交接的队列先由电脑继续管理，收回时会再核对当前轮次。
-          if (get().queuedSends[key]?.some((item) => item.relayPending)) return
+          if (get().queuedSends[key]?.some((item) => item.relayPending)) return retryActive
           if (retryable) return true
           session.queueHistoryPending.delete(threadId)
           // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
@@ -469,7 +507,7 @@ export function createAgentSessions({
       }))
       if (queueAddresses.size) await quotaRead
       if (isCurrent()) {
-        patchSession(session.key, (value) => ({ ...value, linkInterrupted: false }), session)
+        patchSession(session.key, (value) => ({ ...value, linkInterrupted: activeHistoryPending }), session)
         if (session.agent === 'codex') void get().refreshRateLimits(session.targetId)
       }
       return needsRetry.some(Boolean)
