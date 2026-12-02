@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { LOCAL_TARGET, type SshTarget, type TargetStateEvent } from '../../../shared/backendApi'
-import { useTargets } from './targets'
+import { hasUnseenSshFailure, useTargets } from './targets'
 
 const backend = vi.hoisted(() => ({ call: vi.fn(), on: vi.fn(), onBackendRestart: vi.fn() }))
 vi.mock('../lib/backend', async (importOriginal) => ({
@@ -40,6 +40,22 @@ it('加载目标时保留上次远程选择，启动连接的状态由后端更�
   expect(stored.get('qn-last-target')).toBe('local')
   onState({ id: remote.id, state: 'ready' })
   expect(useTargets.getState().connectErrors[remote.id]).toBeUndefined()
+})
+
+it('SSH 连接失败的侧栏红点：查看后或关闭自动连接即熄灭，再次失败重新提醒', () => {
+  const remote: SshTarget = { id: 'remote', name: '远程', kind: 'ssh', host: 'host', port: 22, username: 'user', auth: { kind: 'password' }, hasSavedSecret: true }
+  useTargets.setState({ targets: [remote], states: { remote: { id: 'remote', state: 'error', detail: '失败' } } })
+  expect(hasUnseenSshFailure(useTargets.getState())).toBe(true)
+
+  useTargets.getState().markErrorsSeen()
+  expect(hasUnseenSshFailure(useTargets.getState())).toBe(false)
+
+  useTargets.setState({ states: { remote: { id: 'remote', state: 'connecting' } }, seenErrors: {} })
+  useTargets.setState({ states: { remote: { id: 'remote', state: 'error', detail: '失败' } } })
+  expect(hasUnseenSshFailure(useTargets.getState())).toBe(true)
+
+  useTargets.setState({ targets: [{ ...remote, autoConnectOnStartup: false }] })
+  expect(hasUnseenSshFailure(useTargets.getState())).toBe(false)
 })
 
 it('选中的目标加入侧栏，从侧栏移除活动目标时回到本机', () => {

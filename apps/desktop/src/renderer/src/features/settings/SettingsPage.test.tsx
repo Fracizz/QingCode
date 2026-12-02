@@ -129,7 +129,7 @@ it('从设置进入用量后读取 ccusage，刷新不可用时改用已导入�
     const range = [...history!.querySelectorAll('button')].find((button) => button.textContent === '近 15 天')!
     await act(() => range.click())
     expect(range.getAttribute('aria-pressed')).toBe('true')
-    expect(history?.textContent).toContain('近 15 天70tokens')
+    expect(history?.textContent).toContain('近 15 天合计70tokens')
     expect(history?.textContent).toContain('输入 token70')
     expect(history?.querySelector('button[aria-label="11/18 · 20 tokens"]')).not.toBeNull()
     expect(request.mock.calls.filter(([method]) => method === 'usageReports.read')).toHaveLength(1)

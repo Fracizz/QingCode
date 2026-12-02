@@ -81,6 +81,10 @@
   --color-qn-avatar-6: #2a7f86;
   --color-qn-avatar-7: #b55a2a;
   --color-qn-avatar-8: #5560b8;
+  --color-qn-avatar-9: #8a6a00;
+  --color-qn-avatar-10: #4f7f2a;
+  --color-qn-avatar-11: #a03a8f;
+  --color-qn-avatar-12: #5a6b7d;
   --font-mono: "Cascadia Mono", "JetBrains Mono", "Consolas", "Microsoft YaHei", monospace;
   /*
    * 界面字号以设置中的字号为基准，默认 14px。各档只改变字号，保留控件行高。

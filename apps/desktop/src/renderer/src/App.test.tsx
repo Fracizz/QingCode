@@ -414,6 +414,9 @@ it('SSH 后台连接失败只在远程连接入口标记，可打开连接页查
     expect(connectionEntry()).toBeNull()
 
     await act(() => useUi.setState({ sidebarCollapsed: false }))
+    // 已关闭自动连接的主机失败不主动提醒；重新开启后才亮红点。
+    expect(connectionEntry()).toBeNull()
+    await act(() => useTargets.setState({ targets: [LOCAL_TARGET, { ...remote, autoConnectOnStartup: true }, { ...other, autoConnectOnStartup: true }] }))
     expect(connectionEntry()?.querySelector('.bg-qn-danger')).toBeTruthy()
     expect(mainAlert()).toBeNull()
     await act(() => fail(remote))
@@ -421,6 +424,8 @@ it('SSH 后台连接失败只在远程连接入口标记，可打开连接页查
     await act(() => connectionEntry()!.click())
     await act(() => vi.dynamicImportSettled())
     const settings = host.querySelector('main[aria-labelledby="settings-title"]')!
+    // 打开连接页即视为已读，红点熄灭。
+    expect(connectionEntry()).toBeNull()
     const failedRow = [...settings.querySelectorAll('li')].find((row) => row.textContent?.includes(remote.name))
     expect(failedRow?.querySelector('[role="alert"]')?.textContent).toBe(`连接失败\n${reason}`)
     const retry = [...failedRow!.querySelectorAll('button')].find((button) => button.textContent?.trim() === '重试连接')!

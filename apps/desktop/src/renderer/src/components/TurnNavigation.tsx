@@ -47,8 +47,10 @@ function turnLinks(flow: TurnEntry[]): TurnLink[] {
 }
 
 export function TurnNavigation({
-  flow, firstVisible, hasNewer, scrollRef, contentRef, onJump,
+  chatKey, flow, firstVisible, hasNewer, scrollRef, contentRef, onJump,
 }: {
+  /** 当前对话标识；换对话时重置轮次栏状态，但不卸载节点（见下方残影说明）。 */
+  chatKey: string | null
   flow: TurnEntry[]
   firstVisible: number
   hasNewer: boolean
@@ -62,6 +64,14 @@ export function TurnNavigation({
   const [focusedId, setFocusedId] = useState<string>()
   const [windowStart, setWindowStart] = useState(() => Math.max(0, links.length - MAX_BUTTONS))
   const pendingFocus = useRef<number | null>(null)
+  const [renderedChat, setRenderedChat] = useState(chatKey)
+  if (renderedChat !== chatKey) {
+    setRenderedChat(chatKey)
+    setActiveId(undefined)
+    setFocusedId(undefined)
+    setWindowStart(Math.max(0, links.length - MAX_BUTTONS))
+    pendingFocus.current = null
+  }
   const lastId = links.at(-1)?.id
   // 本地分页可以从一轮的中间开始；用户消息尚未挂载时仍能标出当前轮。
   const leadingId = (links.findLast(({ index }) => index < firstVisible) ?? links[0])?.id
@@ -171,28 +181,31 @@ export function TurnNavigation({
     }
   }
 
-  // 只有一轮时没有可跳转的目标，不显示轮次栏
-  if (links.length < 2) return null
+  // 只有一轮时没有可跳转的目标，清空刻度但保留节点：
+  // 卸载合成层会让 Chromium 把旧刻度留在屏幕上（看得见却点不动），清空内容并同时摘掉
+  // will-change 才会触发该区域重绘。换对话也因此不再给本组件加 key。
+  const empty = links.length < 2
 
   return (
-    // 轮次栏随消息区高度变化垂直居中移动；单独合成层，避免 Chromium 在空白边距留下旧刻度残影
-    <nav ref={railRef} aria-label={t('对话轮次')}
-      className="absolute inset-y-0 left-0 z-10 my-auto flex will-change-transform h-fit max-h-[min(100%,18rem)] w-6 flex-col items-center overflow-y-auto overscroll-contain [--qn-turn-row-height:round(calc(var(--spacing)*5),2px)] [overflow-anchor:none] [scrollbar-width:none]"
+    // 轮次栏随消息区高度变化垂直居中移动；有刻度时单独合成层，避免空白边距留下旧刻度残影
+    <nav ref={railRef} aria-label={empty ? undefined : t('对话轮次')} aria-hidden={empty || undefined}
+      className={`absolute inset-y-0 left-0 z-10 my-auto flex h-fit max-h-[min(100%,18rem)] w-6 flex-col items-center overflow-y-auto overscroll-contain [--qn-turn-row-height:round(calc(var(--spacing)*5),2px)] [overflow-anchor:none] [scrollbar-width:none] ${empty ? 'pointer-events-none' : 'will-change-transform'}`}
       style={{ paddingBlock: RAIL_PADDING }}
       onScroll={(event) => updateWindow(event.currentTarget)}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setFocusedId(undefined)
       }}
     >
-      {/* 占位与按钮共用整数行高，避免紧凑密度下累计偏移。 */}
-      {first > 0 && <div aria-hidden className="shrink-0" style={{ height: `calc(${first} * var(--qn-turn-row-height))` }} />}
-      {visible.map(({ id, index, prompt, reply }, offset) => {
-        const position = first + offset
-        return (
-          <Tip key={id} side="right" className="qn-turn-preview w-72 max-w-(--radix-tooltip-content-available-width) p-3"
-            label={<>
-              <p className="line-clamp-2 font-semibold">{prompt}</p>
-              {reply && <p className="mt-1 line-clamp-3 text-qn-muted">{reply}</p>}
+      {!empty && <>
+        {/* 占位与按钮共用整数行高，避免紧凑密度下累计偏移。 */}
+        {first > 0 && <div aria-hidden className="shrink-0" style={{ height: `calc(${first} * var(--qn-turn-row-height))` }} />}
+        {visible.map(({ id, index, prompt, reply }, offset) => {
+          const position = first + offset
+          return (
+            <Tip key={id} side="right" className="qn-turn-preview w-72 max-w-(--radix-tooltip-content-available-width) p-3"
+              label={<>
+                <p className="line-clamp-2 font-semibold">{prompt}</p>
+                {reply && <p className="mt-1 line-clamp-3 text-qn-muted">{reply}</p>}
             </>}
           >
             <button
@@ -212,6 +225,7 @@ export function TurnNavigation({
         )
       })}
       {end < links.length && <div aria-hidden className="shrink-0" style={{ height: `calc(${links.length - end} * var(--qn-turn-row-height))` }} />}
+      </>}
     </nav>
   )
 }

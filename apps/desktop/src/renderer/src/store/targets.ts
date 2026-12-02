@@ -29,6 +29,8 @@ type TargetsState = {
   sidebarIds: string[]
   states: Record<string, TargetStateEvent>
   connectErrors: Record<string, string>
+  /** 用户在“远程连接”页看过的失败（目标 id → 失败详情），用于熄灭侧栏红点。 */
+  seenErrors: Record<string, string>
   prompts: HostKeyPrompt[]
   loaded: boolean
   error: string | null
@@ -49,6 +51,7 @@ type TargetsState = {
   disconnect: (id: string) => Promise<void>
   forgetSecret: (id: string) => Promise<void>
   respondHostKey: (promptId: string, accept: boolean) => Promise<void>
+  markErrorsSeen: () => void
   dismissNotice: () => void
 }
 
@@ -116,12 +119,22 @@ export function restoreTargetConnection(id: string, autoConnect: boolean): Promi
   })
 }
 
+/** 侧栏红点：有未查看且仍会自动重连的 SSH 连接失败。关闭自动连接的目标不再主动提醒。 */
+export function hasUnseenSshFailure(s: Pick<TargetsState, 'targets' | 'states' | 'seenErrors'>): boolean {
+  return s.targets.some((target) => {
+    if (target.kind !== 'ssh' || target.autoConnectOnStartup === false) return false
+    const status = s.states[target.id]
+    return status?.state === 'error' && s.seenErrors[target.id] !== (status.detail ?? '')
+  })
+}
+
 export const useTargets = create<TargetsState>((set, get) => ({
   targets: [],
   selectedId: 'local',
   sidebarIds: readSidebarIds(),
   states: {},
   connectErrors: {},
+  seenErrors: {},
   prompts: [],
   loaded: false,
   error: null,
@@ -137,7 +150,7 @@ export const useTargets = create<TargetsState>((set, get) => ({
           .filter((item) => isTargetActive(item.state))
           .map(({ id }) => ({ id, startup: connecting.get(id)?.startup }))
         connecting.clear()
-        set({ states: {}, connectErrors: {}, prompts: [] })
+        set({ states: {}, connectErrors: {}, seenErrors: {}, prompts: [] })
         for (const item of active) void connect(item.id, undefined, item.startup)
       })
       on('target.state', (payload) => {
@@ -146,6 +159,8 @@ export const useTargets = create<TargetsState>((set, get) => ({
           connectErrors: payload.state === 'error'
             ? { ...s.connectErrors, [payload.id]: payload.detail || t('连接失败') }
             : omitKey(s.connectErrors, payload.id),
+          // 离开失败态后清掉已读记录，下次再失败会重新提醒。
+          seenErrors: payload.state === 'error' ? s.seenErrors : omitKey(s.seenErrors, payload.id),
         }))
       })
       on('hostKey.prompt', (prompt) => {
@@ -263,6 +278,7 @@ export const useTargets = create<TargetsState>((set, get) => ({
     set((s) => ({
       states: { ...s.states, [id]: { id, state: 'connecting', detail: t('正在连接…') } },
       connectErrors: omitKey(s.connectErrors, id),
+      seenErrors: omitKey(s.seenErrors, id),
     }))
     try {
       await call('target.connect', { id, ...(credentials ?? {}), ...(startup ? { startup } : {}) })
@@ -324,6 +340,16 @@ export const useTargets = create<TargetsState>((set, get) => ({
     } catch (err) {
       set({ notice: friendlyError(err, t('回应主机指纹失败')) })
     }
+  },
+
+  markErrorsSeen: () => {
+    set((s) => {
+      const seen = { ...s.seenErrors }
+      for (const [id, status] of Object.entries(s.states)) {
+        if (status.state === 'error') seen[id] = status.detail ?? ''
+      }
+      return { seenErrors: seen }
+    })
   },
 
   dismissNotice: () => set({ notice: null }),
