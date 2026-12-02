@@ -91,8 +91,8 @@ it('按目标和 Agent 折叠，只有确认后才按当前配置重启选中的
     expect(row).toHaveProperty('open', true)
     expect(call).toHaveBeenCalledTimes(2)
     expect(guidance('Codex').textContent).toContain('需要 Codex CLI 0.172.0 或更新版本')
-    expect(guidance('pi').querySelector('code')?.textContent).toBe('pi install npm:@kliebhan/pi-prompt-autocomplete')
-    expect(guidance('pi').textContent).toContain('只对命中规则的 Bash 命令弹出确认')
+    expect(guidance('Pi').querySelector('code')?.textContent).toBe('pi install npm:@kliebhan/pi-prompt-autocomplete')
+    expect(guidance('Pi').textContent).toContain('只对命中规则的 Bash 命令弹出确认')
     call.mockClear()
 
     await act(() => button(row, '强制重启').click())

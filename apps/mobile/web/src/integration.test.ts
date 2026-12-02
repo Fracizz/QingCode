@@ -443,7 +443,7 @@ describe('模拟网关全链路', () => {
     expect(state().sessions['claude:local']?.opened).toBe(true)
     // pi 打开失败只记在 pi 名下，Codex / Claude 的会话照常合并显示。
     expect(state().sessions['pi:local']?.opened).toBe(false)
-    expect(state().agentErrors.pi).toContain('pi')
+    expect(state().agentErrors.pi).toContain('Pi')
     expect(state().threadsError).toBeNull()
     expect(state().threads.map((item) => `${item.agent}:${item.id}`)).toEqual(['codex:t-demo', 'claude:c-demo'])
 
@@ -589,7 +589,7 @@ describe('模拟网关全链路', () => {
       input: [{ type: 'text', text: '你好', text_elements: [] }],
     })
     // turn 完成后的后台刷新不重试打不开的 pi，但保留它的提示。
-    expect(state().agentErrors.pi).toContain('pi')
+    expect(state().agentErrors.pi).toContain('Pi')
     state().setAccessMode('auto')
     expect(selectedAccessMode(state())).toBe('auto')
     const callAccessRpc = gateway.rpc.bind(gateway)

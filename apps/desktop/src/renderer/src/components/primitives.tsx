@@ -210,7 +210,7 @@ export function Tip({
 
 // ---------- 下拉选择 ----------
 
-export type SelectOption = { value: string; label: ReactNode; description?: ReactNode; disabled?: boolean }
+export type SelectOption = { value: string; label: ReactNode; icon?: ReactNode; description?: ReactNode; disabled?: boolean }
 export type SelectGroup = { label?: ReactNode; options: SelectOption[] }
 
 /**
@@ -239,6 +239,7 @@ export function Select({
   'aria-label'?: string
 }) {
   const list: SelectGroup[] = groups ?? [{ options: options ?? [] }]
+  const selectedIcon = list.flatMap((group) => group.options).find((option) => option.value === value)?.icon
   return (
     <RadixSelect.Root value={value} onValueChange={onValueChange} onOpenChange={onOpenChange} disabled={disabled}>
       <RadixSelect.Trigger
@@ -248,6 +249,7 @@ export function Select({
           className,
         )}
       >
+        {selectedIcon && <span className="shrink-0" aria-hidden>{selectedIcon}</span>}
         <span className="min-w-0 flex-1 truncate">
           <RadixSelect.Value placeholder={placeholder} />
         </span>
@@ -279,6 +281,7 @@ export function Select({
                     disabled={option.disabled}
                     className="relative flex min-h-8 cursor-default select-none items-center gap-2 rounded-lg py-1.5 pl-2.5 pr-8 text-ui text-qn-text outline-none data-[disabled]:pointer-events-none data-[disabled]:opacity-40 data-[highlighted]:bg-qn-hover"
                   >
+                    {option.icon && <span className="grid h-lh shrink-0 place-items-center self-start" aria-hidden>{option.icon}</span>}
                     <span className="min-w-0 flex-1">
                       <RadixSelect.ItemText>{option.label}</RadixSelect.ItemText>
                       {option.description && <span className="block text-ui-sm text-qn-dim">{option.description}</span>}

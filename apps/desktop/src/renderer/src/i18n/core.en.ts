@@ -20,7 +20,7 @@ export default {
     'The target Server does not support Agent config directories yet. Upgrade it and try again',
   '目标服务暂不支持当前访问模式，请升级目标服务后重试':
     'The target Server does not support this access mode yet. Upgrade it and try again',
-  '打开 pi 失败': 'Failed to open pi',
+  '打开 Pi 失败': 'Failed to open Pi',
   '打开 Claude 失败': 'Failed to open Claude',
   '打开对话失败': 'Failed to open the session',
   '打开对话超时，请检查目标连接后重试': 'Opening the session timed out. Check the target connection and try again',

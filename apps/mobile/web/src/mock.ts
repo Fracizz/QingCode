@@ -1,6 +1,6 @@
 // 浏览器开发模式：无 window.QnNative 时用内存假数据把全部页面点通（多 Agent、只读文件/差异；不触网、不打印凭据）。
 import {
-  AGENT_CAPABILITIES, isMobileRpcMethod, isMobileServerMethod, isMobileTerminalMethod,
+  AGENT_CAPABILITIES, agentLabel, isMobileRpcMethod, isMobileServerMethod, isMobileTerminalMethod,
   QUOTA_ACTIVITY_EVENT, legacyGlobalAccessMode, resolveAccessMode, turnAccessOverride, type AccessDefaults, type MobileTerminalMethod,
 } from '@qn/codex-client'
 import type { TermInfo, TermOutputChunk, ThreadUnreadEntry } from '@qn/protocol'
@@ -150,7 +150,6 @@ const MOCK_MODELS: Record<AgentKind, JsonRecord[]> = {
 }
 
 const agentOf = (value: unknown): AgentKind => (value === 'claude' || value === 'pi' ? value : 'codex')
-const agentName = (agent: AgentKind): string => (agent === 'claude' ? 'Claude' : agent === 'pi' ? 'pi' : 'Codex')
 
 /** 1×1 透明 PNG。 */
 const TINY_PNG =
@@ -581,7 +580,7 @@ export class MockNativePort implements NativePort {
         }
       case 'codex.open':
         // 模拟"目标机上没装 pi"：只影响 pi，不影响其他 Agent。
-        if (agent === 'pi') throw new MockError('agent_unavailable', '未找到 pi（模拟）')
+        if (agent === 'pi') throw new MockError('agent_unavailable', '未找到 Pi（模拟）')
         return { initialize: { userAgent: `mock-${agent}` }, lastSeq: this.seq, agentVersion: '0.0.0-mock' }
       case 'codex.attach':
         this.emitQuotaActivity(str(params.targetId, 'local'), agent, true)
@@ -641,7 +640,7 @@ export class MockNativePort implements NativePort {
           {
             type: 'agentMessage',
             id: `a-${threadId}`,
-            text: `你好！这是 ${agentName(agent)} 的模拟历史消息，可点击 [README.md](README.md:3) 或 \`apps/mobile/web/src/store.ts:42\` 查看文件。`,
+            text: `你好！这是 ${agentLabel(agent)} 的模拟历史消息，可点击 [README.md](README.md:3) 或 \`apps/mobile/web/src/store.ts:42\` 查看文件。`,
           },
         ],
       },
@@ -912,7 +911,7 @@ export class MockNativePort implements NativePort {
       .map((entry) => (isRecord(entry) ? str(entry.text) : ''))
       .filter(Boolean)
       .join('\n')
-    const answer = `收到：${userText || '（空消息）'}\n\n这是 ${agentName(agent)} 模拟的 **Markdown** 回复，改动见 [store.ts](apps/mobile/web/src/store.ts#L12)，也可以点 \`README.md:3\`。`
+    const answer = `收到：${userText || '（空消息）'}\n\n这是 ${agentLabel(agent)} 模拟的 **Markdown** 回复，改动见 [store.ts](apps/mobile/web/src/store.ts#L12)，也可以点 \`README.md:3\`。`
     const chunks = answer.match(/[\s\S]{1,12}/g) ?? [answer]
     const nowSec = Math.floor(Date.now() / SECOND)
     const change = {

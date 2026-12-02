@@ -6,7 +6,7 @@ import type { Project } from '../../../../shared/backendApi'
 import { BackendCallError, call } from '../../lib/backend'
 import { isSamePath, toWorkspaceRoot } from '../explorer/treeModel'
 
-export const AGENTS = { codex: 'Codex', claude: 'Claude', pi: 'pi' } satisfies Record<AgentKind, string>
+export { AGENT_LABELS as AGENTS } from '@qn/codex-client'
 
 export const statuses: Record<ScheduleRunStatus, string> = {
   running: t('运行中'), waiting: t('等待你处理'), succeeded: t('运行成功'), failed: t('运行失败'),

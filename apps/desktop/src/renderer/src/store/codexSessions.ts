@@ -267,7 +267,7 @@ export function createCodexSessions({ get, set }: CodexStore, {
           ? friendlyError(connectionError?.state === 'error' ? connectionError.detail : undefined, t('项目主机未连接'))
           : agent === 'codex'
             ? describeCodexOpenError(err, targetId)
-            : friendlyError(err, agent === 'pi' ? t('打开 pi 失败') : t('打开 Claude 失败'))
+            : friendlyError(err, agent === 'pi' ? t('打开 Pi 失败') : t('打开 Claude 失败'))
         patchSession(key, (value) => ({
           ...value,
           opened: code === 'config_dir_busy' && value.opened,

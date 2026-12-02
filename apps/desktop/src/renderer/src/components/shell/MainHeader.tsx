@@ -22,6 +22,7 @@ const CHAT_WIDTH_OPTIONS = [
   { value: 'default', label: t('默认') },
   { value: 'wide', label: t('宽屏') },
 ] as const
+const TITLE_WIDTH_CLASS = 'min-w-0 max-w-[min(50%,40rem)]'
 
 /** 主区顶栏（参考 Codex）：当前会话标题 + 所在项目，右侧会话级操作。 */
 export function MainHeader({ subagents, previewOpen = false }: {
@@ -120,33 +121,36 @@ export function MainHeader({ subagents, previewOpen = false }: {
   return (
     <div className="qn-toolbar relative flex h-11 shrink-0 items-center gap-2 px-4 text-ui-md @max-[28rem]:gap-1 @max-[28rem]:px-2">
       {project ? (
-        <Tip label={listLabel} side="bottom" align="start">
-          <button
-            type="button"
-            aria-label={t('{label}：{title}', { label: listLabel, title })}
-            className="-ml-1.5 flex min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left font-medium text-qn-text outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
-            onClick={revealInSidebar}
-          >
-            {/* 有对话时定位入口移到状态徽标右侧，标题前只在无对话时提示这是项目对话列表。 */}
-            {!threadId && <ListTree size={16} strokeWidth={1.75} className="shrink-0 text-qn-muted" aria-hidden />}
-            <span className="truncate">{title}</span>
-          </button>
-        </Tip>
+        <button
+          type="button"
+          aria-label={t('{label}：{title}', { label: listLabel, title })}
+          data-qn-tip={threadId ? `${title}\n${listLabel}` : listLabel}
+          data-qn-tip-align="start"
+          className={`-ml-1.5 flex ${TITLE_WIDTH_CLASS} items-center gap-2 rounded-md px-1.5 py-1 text-left font-medium text-qn-text outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover`}
+          onClick={revealInSidebar}
+        >
+          {/* 有对话时定位入口移到状态徽标右侧，标题前只在无对话时提示这是项目对话列表。 */}
+          {!threadId && <ListTree size={16} strokeWidth={1.75} className="shrink-0 text-qn-muted" aria-hidden />}
+          <span className="truncate">{title}</span>
+        </button>
       ) : (
         <>
           <MessageCircleMore size={16} strokeWidth={1.75} className="shrink-0 text-qn-muted" aria-hidden />
-          <span className="min-w-0 truncate font-medium text-qn-text">{title}</span>
+          <span className={`${TITLE_WIDTH_CLASS} truncate font-medium text-qn-text`} data-qn-tip={threadId ? title : undefined} data-qn-tip-align="start">
+            {title}
+          </span>
         </>
       )}
       {project && (
-        <span className="hidden max-w-[16rem] shrink-0 items-center gap-1 truncate text-ui text-qn-dim @min-[32rem]:flex" data-qn-tip={project.path}>
-          <FolderGit2 size={13} /> {project.name}
+        <span className="hidden max-w-[min(25%,16rem)] shrink-0 items-center gap-1 text-ui text-qn-dim @min-[32rem]:flex" data-qn-tip={project.path}>
+          <FolderGit2 size={13} className="shrink-0" />
+          <span className="truncate">{project.name}</span>
         </span>
       )}
       {threadId && <span role="status"><SessionStatusBadge status={status} /></span>}
       {project && threadId && (
         <IconButton label={listLabel} tooltipSide="bottom" size="sm" className="-ml-0.5" onClick={revealInSidebar}>
-          <MapPin size={16} strokeWidth={1.75} aria-hidden />
+          <MapPin size={13} strokeWidth={1.75} aria-hidden />
         </IconButton>
       )}
       <div className="flex-1" />

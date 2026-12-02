@@ -14,7 +14,7 @@ import { ThreadRow } from './ThreadRow'
 it.each([
   { agent: 'codex', label: 'Codex' },
   { agent: 'claude', label: 'Claude' },
-  { agent: 'pi', label: 'pi' },
+  { agent: 'pi', label: 'Pi' },
 ] as const)('对话行显示 $label 的图标，提示卡显示精确到秒的创建与更新时间', async ({ agent, label }) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const createdAt = new Date(2026, 10, 30, 11, 23, 14).getTime()
@@ -137,7 +137,7 @@ it.each([
   { agent: 'codex', activity: 'pending', warning: '归档会结束 Codex 正在执行的工作' },
   { agent: 'claude', activity: 'running', warning: 'Claude 会继续执行当前工作' },
   { agent: 'claude', activity: 'input', warning: 'Claude 仍会等待你的回应' },
-  { agent: 'pi', activity: 'running', warning: 'pi 会继续执行当前工作' },
+  { agent: 'pi', activity: 'running', warning: 'Pi 会继续执行当前工作' },
   { agent: 'claude', activity: 'idle', warning: null },
 ] as const)('$agent 对话处于 $activity 时从侧栏归档', async ({ agent, activity, warning }) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)

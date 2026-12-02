@@ -487,7 +487,7 @@ export default {
   '对话命令': 'Chat commands',
   '{agent} 额度': '{agent} quota',
   '对话访问权限': 'Session access mode',
-  'pi 不经审批直接执行工具': 'pi runs tools without approval',
+  'Pi 不经审批直接执行工具': 'Pi runs tools without approval',
   '归档对话': 'Archive session',
   '创建对话分支': 'Fork session',
   '可在已归档对话中恢复。': 'You can restore it from archived sessions.',

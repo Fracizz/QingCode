@@ -212,8 +212,8 @@ function AgentRow({
 
         {info.id === 'pi' && (
           <div>
-            <FieldLabel>{t('pi 提供方 ID')}</FieldLabel>
-            <DeferredInput ariaLabel={t('pi 提供方 ID')} value={piProvider} placeholder={defaultPiProvider ?? 'openai'} onCommit={setPiProvider} />
+            <FieldLabel>{t('Pi 提供方 ID')}</FieldLabel>
+            <DeferredInput ariaLabel={t('Pi 提供方 ID')} value={piProvider} placeholder={defaultPiProvider ?? 'openai'} onCommit={setPiProvider} />
           </div>
         )}
         {info.configEnv && (

@@ -1,4 +1,4 @@
-import { DEFAULT_CODEX_QUOTA_REFRESH_MINUTES, getLocale, isCodexQuotaRefreshMinutes, mergeHiddenModels, readGlobalAccessModes, sanitizeAgentPresets, sanitizeGlobalAccessModesPatch, sanitizeHiddenModels, sanitizeHiddenModelsPatch, t } from '@qn/codex-client'
+import { AGENT_LABELS, DEFAULT_CODEX_QUOTA_REFRESH_MINUTES, getLocale, isCodexQuotaRefreshMinutes, mergeHiddenModels, readGlobalAccessModes, sanitizeAgentPresets, sanitizeGlobalAccessModesPatch, sanitizeHiddenModels, sanitizeHiddenModelsPatch, t } from '@qn/codex-client'
 import { isAgentInstallSource, type AgentInstallSource } from '@qn/protocol'
 import type {
   AgentPrefs,
@@ -254,7 +254,7 @@ export type SettingsAgentInfo = {
 export const SETTINGS_AGENT_INFO: readonly SettingsAgentInfo[] = [
   {
     id: 'codex',
-    label: 'Codex',
+    label: AGENT_LABELS.codex,
     configEnv: 'CODEX_HOME',
     loginPrefix: t('在终端运行'),
     loginCommand: 'codex login',
@@ -263,7 +263,7 @@ export const SETTINGS_AGENT_INFO: readonly SettingsAgentInfo[] = [
   },
   {
     id: 'claude',
-    label: 'Claude',
+    label: AGENT_LABELS.claude,
     configEnv: 'CLAUDE_CONFIG_DIR',
     loginPrefix: t('在目标机的终端运行'),
     loginCommand: 'claude',
@@ -272,11 +272,11 @@ export const SETTINGS_AGENT_INFO: readonly SettingsAgentInfo[] = [
   },
   {
     id: 'pi',
-    label: 'pi',
+    label: AGENT_LABELS.pi,
     loginPrefix: t('在终端运行'),
     loginCommand: 'pi',
     loginSuffix: t('完成提供方配置。'),
-    notes: [t('pi 不经审批直接执行工具。')],
+    notes: [t('Pi 不经审批直接执行工具。')],
   },
 ]
 
@@ -326,9 +326,7 @@ export const THEME_OPTIONS: ReadonlyArray<{ value: SettingsTheme; label: string 
 
 export const DEFAULT_AGENT_OPTIONS: ReadonlyArray<{ value: SettingsAgentKind | 'auto'; label: string }> = [
   { value: 'auto', label: t('自动选择可用 Agent') },
-  { value: 'codex', label: 'Codex' },
-  { value: 'claude', label: 'Claude' },
-  { value: 'pi', label: 'pi' },
+  ...SETTINGS_AGENTS.map((value) => ({ value, label: AGENT_LABELS[value] })),
 ]
 
 export const LANGUAGE_TITLE = '语言 / Language' // i18n-ignore: 双语标题，任何界面语言下都认得出

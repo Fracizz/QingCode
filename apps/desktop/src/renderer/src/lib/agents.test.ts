@@ -27,7 +27,9 @@ describe('agent 会话键与标签', () => {
     expect(isAgentKind('claude')).toBe(true)
     expect(isAgentKind('other')).toBe(false)
     expect(agentLabel('codex')).toBe('Codex')
+    expect(agentLabel('pi')).toBe('Pi')
     expect(agentPlaceholder('claude')).toBe('和 Claude 一起工作')
+    expect(agentPlaceholder('pi')).toBe('和 Pi 一起工作')
   })
 })
 
@@ -49,7 +51,8 @@ describe('连接的默认 Agent', () => {
 describe('agent 可用性', () => {
   it('缺少可执行文件才置为不可用，连接问题是暂时状态', () => {
     expect(classifyAgentOpenError('claude', { code: 'agent_unavailable', message: '未找到 claude' }))
-      .toEqual({ state: 'unavailable', detail: '未找到 claude' })
+      .toEqual({ state: 'unavailable', detail: '未找到 Claude' })
+    expect(availabilityReason('pi', { state: 'unavailable' })).toBe('未找到 Pi')
     expect(classifyAgentOpenError('codex', new Error('spawn codex ENOENT')).state).toBe('unavailable')
     expect(classifyAgentOpenError('codex', { code: 'not_connected', message: '目标未连接' }).state)
       .toBe('unknown')
