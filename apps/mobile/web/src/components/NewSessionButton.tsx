@@ -180,7 +180,8 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
         })}
       </div>
       {canReadAuth && (auth?.failed.length || error || agents.some(agent => sessions[sessionKey(targetId, agent)]?.openError)) ? (
-        <Note message={t('可点「重新检测」确认当前认证状态。')} tone="warn" />
+        // 提示紧贴上方列表会粘成一块，需要和列表留出间距
+        <div className="mt-3"><Note message={t('可点「重新检测」确认当前认证状态。')} tone="warn" /></div>
       ) : null}
       {agents.length > 0 && <div className="mt-2 flex justify-end">
         <Button variant="ghost" disabled={!canReadAuth || creating || auth?.checking}
