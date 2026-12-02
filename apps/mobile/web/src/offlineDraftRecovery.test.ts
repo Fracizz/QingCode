@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { MOCK_FP } from './mock'
-import { serializeConnections } from './state'
+import { draftKey, serializeConnections } from './state'
 
 const conn = {
   id: 'offline-draft-recovery', name: '电脑', host: '192.0.2.10', port: 38500,
@@ -90,6 +90,7 @@ it('恢复后读取新建和首发回执，两个 HTTP 回包丢失也各派发�
     await advance(state().openLocalDraft('codex', workspace))
     const id = state().selectedLocalDraftId!
     await advance(state().send('恢复后发送'))
+    const sendId = state().localDrafts[id]?.pending?.sendId
     expect(sent).toEqual([])
     window.__qnNetworkAvailable?.()
     await vi.advanceTimersByTimeAsync(20_000)
@@ -97,6 +98,8 @@ it('恢复后读取新建和首发回执，两个 HTTP 回包丢失也各派发�
     expect(reads.size).toBe(2)
     expect(state().localDrafts[id]).toBeUndefined()
     expect(state()).toMatchObject({ page: 'chat', selectedThreadId: 't-demo', selectedLocalDraftId: null })
+    const key = draftKey(conn.id, 'local', workspace.project.id, 'codex', 't-demo', conn.fp)
+    expect(state().sendPreviews[key]).toMatchObject({ id: sendId, text: '恢复后发送', awaitingFirstEcho: true })
   } finally {
     await close()
   }

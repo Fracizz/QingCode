@@ -609,6 +609,7 @@ export class TargetManager {
       onClose: (err) => {
         if (!isCurrent() || !opened) return
         opened = false
+        this.cancelStartupUpgrade(session.id)
         this.cancelIdleUpgrade(session)
         session.link = null
         this.closeBrowserPreviews(session.id)
@@ -690,7 +691,7 @@ export class TargetManager {
       this.setState(session, 'ready', link.notice)
       this.resolveWaiters(session)
       if (link.retryUpgrade) this.queueIdleUpgrade(session, link, link.retryUpgrade)
-      if (signal && !forceReplace && session.target.kind === 'ssh' && link.viaDirect &&
+      if (!forceReplace && session.target.kind === 'ssh' && link.viaDirect &&
           runningVersion && expectedVersion && runningVersion !== expectedVersion) {
         void this.upgradeRestoredSsh(session, session.target, link)
       }
@@ -718,7 +719,7 @@ export class TargetManager {
         this.setState(session, 'ready', detail)
       }
     }
-    const deploy = (signal: AbortSignal) => this.createSsh({
+    const deploy = (signal: AbortSignal, replaceWhenIdle = false) => this.createSsh({
       target,
       credentials: session.credentials,
       resourcesPath: this.options.resourcesPath,
@@ -727,24 +728,27 @@ export class TargetManager {
       gate: { verify: (host, port, fingerprint) => this.gate.verify(host, port, fingerprint, false) },
       hooks: { onState() {}, onEvent() {}, onCodexRecv() {}, onClose() {} },
       signal: AbortSignal.any([signal, AbortSignal.timeout(STARTUP_CONNECT_TIMEOUT_MS)]),
+      replaceWhenIdle,
     })
+    let pending = false
     try {
-      // 普通部署只会替换空闲 daemon。SSH 通道不接管已恢复的直连，替换后走既有重连逻辑。
+      // SSH 先准备新版，当前直连继续可用；替换后走既有重连逻辑。
       const link = await deploy(controller.signal)
       link.close()
       if (link.notice) report(link.notice)
-      if (!controller.signal.aborted && link.retryUpgrade && link.server?.version === restored.server?.version) {
-        this.queueIdleUpgrade(session, restored, async (signal) => {
-          const pending = await deploy(signal)
-          pending.close()
-          return !!pending.server && pending.server.version !== restored.server?.version && !pending.retryUpgrade
-        })
-      }
+      pending = !!link.retryUpgrade && link.server?.version === restored.server?.version
     } catch (err) {
       report(`远端 Server 更新未完成（${describe(err)}）`)
+      pending = true
     } finally {
       if (this.startupUpgrades.get(session.id) === controller) this.startupUpgrades.delete(session.id)
     }
+    if (!pending || controller.signal.aborted) return
+    this.queueIdleUpgrade(session, restored, async (signal) => {
+      const link = await deploy(signal, true)
+      link.close()
+      return !!link.server && link.server.version === this.bundledServerVersion && !link.retryUpgrade
+    })
   }
 
   private cancelStartupUpgrade(id: string): void {

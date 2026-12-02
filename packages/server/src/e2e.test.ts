@@ -511,6 +511,24 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
       replacePid = oldInfo.pid
       expect(oldInfo.version).toBe('0.0.0')
 
+      if (work === 'idle') {
+        const staged = spawnSync(
+          process.execPath,
+          [bundle, 'ensure', '--state-dir', replaceState],
+          { encoding: 'utf8', timeout: 30_000, windowsHide: true },
+        )
+        expect(staged.status).toBe(0)
+        expect(JSON.parse(staged.stdout)).toMatchObject({
+          started: false, pid: oldInfo.pid, version: oldInfo.version, stale: true,
+        })
+        const bridge = new Bridge(oldBundle, replaceState)
+        try {
+          expect((await bridge.hello(oldInfo.token)).t).toBe('welcome')
+          expect(await bridge.req('server.awaitIdle')).toEqual({})
+        } finally {
+          bridge.close()
+        }
+      }
       if (work !== 'idle') {
         const bridge = new Bridge(oldBundle, replaceState)
         try {
@@ -554,7 +572,7 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
             expect(await bridge.req('term.attach', { termId, sinceSeq: 0 })).toMatchObject({ alive: true })
             if (!force) {
               await bridge.req('term.close', { termId })
-              const idle = await bridge.take((frame) => frame.t === 'res' && frame.id === 900, 12_000)
+              const idle = await bridge.take((frame) => frame.t === 'res' && frame.id === 900, 3_000)
               expect(idle).toMatchObject({ ok: true, result: {} })
             }
           } else {

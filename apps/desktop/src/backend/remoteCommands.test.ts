@@ -55,7 +55,8 @@ describe('POSIX 转义', () => {
   it('命令参数全部经过转义', () => {
     const path = "/root/it's bad/qn-server.cjs"
     expect(buildEnsureCommand('/usr/bin/node', path)).toContain(posixQuote(path))
-    expect(buildEnsureCommand('/usr/bin/node', path, true)).toBe(`'/usr/bin/node' ${posixQuote(path)} ensure --force-replace`)
+    expect(buildEnsureCommand('/usr/bin/node', path, '--force-replace')).toBe(`'/usr/bin/node' ${posixQuote(path)} ensure --force-replace`)
+    expect(buildEnsureCommand('/usr/bin/node', path, '')).toBe(`'/usr/bin/node' ${posixQuote(path)} ensure`)
     expect(buildConnectCommand('/usr/bin/node', path)).toContain('connect --stdio')
     expect(buildShaCommand('/usr/bin/sha256sum', path)).toContain('2>/dev/null || true')
     expect(buildMkdirCommand("/root/it's")).toContain('chmod 700')
@@ -231,7 +232,8 @@ describe('Windows 远端', () => {
       [buildWindowsShaCommand(script, nodePath), '"-e"'],
       [buildWindowsUploadCommand(`${script}.tmp`, script, nodePath), '"-e"'],
       [buildWindowsEnsureCommand(script, nodePath), `"${script}" "ensure" "--replace"`],
-      [buildWindowsEnsureCommand(script, nodePath, true), `"${script}" "ensure" "--force-replace"`],
+      [buildWindowsEnsureCommand(script, nodePath, '--force-replace'), `"${script}" "ensure" "--force-replace"`],
+      [buildWindowsEnsureCommand(script, nodePath, ''), `"${script}" "ensure"`],
       [buildWindowsConnectCommand(script, nodePath), `"${script}" "connect" "--stdio"`],
       [buildWindowsServerCommand(script, ['direct', 'enable'], nodePath), `"${script}" "direct" "enable"`],
       [buildWindowsServerCommand(script, ['direct', 'grant', '--name', 'a "b"\\'], nodePath), '"a \\"b\\"\\\\"'],

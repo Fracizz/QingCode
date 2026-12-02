@@ -29,6 +29,8 @@ type ChatTranscriptProps = {
   continueTurn: () => Promise<void>
   interrupted: boolean
   progress: string | null
+  submittingId?: string
+  onCancelSubmit?: () => void
   turnError: string | undefined
   eventsConnected: boolean
   replyOffline: boolean
@@ -40,7 +42,7 @@ type ChatTranscriptProps = {
 
 export function ChatTranscript({
   chatKey, timeline, firstVisible, lastVisible, enterFrom, view, items, selectedAgent, activeItemIds, fileActions,
-  currentStopKey, canContinue, continueTurn, interrupted, progress, turnError, eventsConnected,
+  currentStopKey, canContinue, continueTurn, interrupted, progress, submittingId, onCancelSubmit, turnError, eventsConnected,
   replyOffline, approvalsRef, onQuote, revisionFor, forkAction,
 }: ChatTranscriptProps) {
   const queuedSends = useApp(selectedQueuedSends)
@@ -68,13 +70,14 @@ export function ChatTranscript({
         if (entry.kind === 'stopped') return <TurnInterrupted key={entry.key} entryKey={entry.key}
           current={entry.key === currentStopKey} />
         const { block, trail, finalReply } = entry
+        const user = block.kind === 'item' && block.item.kind === 'user'
         const questions = answerState && block.kind === 'item' && block.item.kind === 'agent'
           ? block.item.asyncQuestions?.filter(({ id }) => !answerState.answered.has(id))
           : undefined
         const previous = offset > 0 ? timeline[index - 1] : undefined
         return (
           <div key={entry.key} data-chat-entry={entry.key}
-            className={index >= enterFrom ? 'qn-message-enter' : undefined}>
+            className={!user && index >= enterFrom ? 'qn-message-enter' : undefined}>
             {answerState && questions?.length
               ? <UserInputCard key={questions.map(({ id }) => id).join('\n')}
                 approval={{ title: t('Agent 需要你的回答'), questions }}
@@ -92,7 +95,8 @@ export function ChatTranscript({
                 showStreamingDots={block.item.id === streamingId}
                 showActions={finalReply}
                 replyTimeInSummary={previous?.kind === 'work' && previous.reply?.id === block.item.id}
-                {...(block.item.kind === 'user' ? revisionFor(block.item.id) : {})}
+                {...(user ? revisionFor(block.item.id) : {})}
+                submission={user && block.item.id === submittingId ? { onCancel: onCancelSubmit } : undefined}
                 continueAction={block.item.id === continueUserId ? { disabled: !canContinue, onClick: () => void continueTurn() } : undefined}
                 onFork={finalReply ? forkAction(block.item.id) : undefined} />
               : <ToolGroup items={block.items} onQuote={onQuote} />}

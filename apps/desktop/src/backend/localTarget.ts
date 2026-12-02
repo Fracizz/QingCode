@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import net from 'node:net'
-import { STALE_SERVER_NOTICE, parseEnsureResult, redactToken, type EnsureResult } from './remoteCommands'
+import { STALE_SERVER_NOTICE, parseEnsureResult, redactToken, type EnsureFlag, type EnsureResult } from './remoteCommands'
 import { ServerClient, toFramedStream } from './serverClient'
 import type { LocalLinkContext, TargetLink } from './types'
 
@@ -14,11 +14,12 @@ export function runLocalEnsure(
   electronPath: string,
   serverScript: string,
   timeoutMs = DEFAULT_ENSURE_TIMEOUT_MS,
-  options: Pick<LocalLinkContext, 'forceReplace' | 'signal'> = {},
+  options: { flag?: EnsureFlag; signal?: AbortSignal } = {},
 ): Promise<EnsureResult> {
   return new Promise((resolve, reject) => {
-    // --replace：安装新版后若旧版 daemon 仍在（且空闲），换成新版，否则会一直跑旧代码。
-    const child = spawn(electronPath, [serverScript, 'ensure', options.forceReplace ? '--force-replace' : '--replace'], {
+    const args = [serverScript, 'ensure']
+    if (options.flag) args.push(options.flag)
+    const child = spawn(electronPath, args, {
       env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -97,7 +98,9 @@ export async function connectLocalTarget(context: LocalLinkContext): Promise<Tar
     context.forceReplace ? 'deploying' : 'connecting',
     context.forceReplace ? '强制更新本机 Server' : '启动本机 daemon',
   )
-  const ensure = await runLocalEnsure(context.electronPath, context.serverScript, undefined, context)
+  const ensure = await runLocalEnsure(context.electronPath, context.serverScript, undefined, {
+    signal: context.signal, flag: context.forceReplace ? '--force-replace' : '',
+  })
   context.signal?.throwIfAborted()
   // endpoint 由 ensure 直接给出，不在 backend 复制命名管道规则。
   const socket = await openEndpoint(ensure.endpoint)
@@ -119,7 +122,9 @@ export async function connectLocalTarget(context: LocalLinkContext): Promise<Tar
         notice: STALE_SERVER_NOTICE,
         retryUpgrade: async (signal: AbortSignal) => {
           signal.throwIfAborted()
-          const updated = await runLocalEnsure(context.electronPath, context.serverScript, undefined, { signal })
+          const updated = await runLocalEnsure(context.electronPath, context.serverScript, undefined, {
+            signal, flag: '--replace',
+          })
           return updated.version !== ensure.version && !updated.stale
         },
       } : {}),

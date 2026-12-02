@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { addOptimisticUser, applyNotification, CodexRpc, emptyState, loadRecentThreadHistory, parseAsyncQuestionReply, pendingSteerItem, toModelOptions, type ServerNotification, type Thread, type ThreadView } from '@qn/codex-client'
+import { addOptimisticUser, applyNotification, CodexRpc, emptyState, loadRecentThreadHistory, parseAsyncQuestionReply, pendingSteerItem, toModelOptions, userItemFromInput, type ServerNotification, type Thread, type ThreadView } from '@qn/codex-client'
 import { act, Profiler } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
@@ -8,6 +8,7 @@ import * as clipboard from '../clipboard'
 import { useMobilePreferences } from '../mobilePreferences'
 import { UNCONFIRMED_QUEUED_SEND } from '../queuedSends'
 import { skillsKey, useSkills } from '../skills'
+import { draftKey } from '../state'
 import { type AgentSession, useApp } from '../store'
 import { selectedAccessMode } from '../store/chatState'
 import { ACCESS_PREFS_STORAGE_KEY } from '../accessPrefs'
@@ -32,6 +33,84 @@ function stubDialogs() {
     }
   }
 }
+
+it.each(['codex', 'claude', 'pi'] as const)('手机 %s 首发气泡在提交与回显之间持续可见', async (agent) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const initial = useApp.getState()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const conn = { id: 'submit-desktop', fp: 'submit-fingerprint', name: '电脑', desktopName: '电脑', host: 'local', port: 38500, createdAt: 0 }
+  const project = { id: 'project', targetId: 'local', name: '项目', path: '/project', lastOpenedAt: 0 }
+  const pending = { createId: 'create', sendId: 'send', text: '首条消息', annotations: [], delegate: false, attachments: [],
+    prefs: { model: null, effort: null, serviceTier: null } }
+  const optimistic = userItemFromInput(pending.sendId, [{ type: 'text', text: pending.text, text_elements: [] }])
+  const localKey = draftKey(conn.id, 'local', project.id, agent, 'draft:draft', conn.fp)
+  const threadKey = draftKey(conn.id, 'local', project.id, agent, 'thread', conn.fp)
+  const transport = new MobileCodexTransport('local', async () => undefined)
+  const rpc = new CodexRpc(transport)
+  const key = `${agent}:local`
+  const start = applyNotification(emptyState(), { method: 'turn/started', params: {
+    threadId: 'thread', turn: {
+      id: 'turn', rootTurnId: null, status: 'inProgress', items: [], itemsView: 'full',
+      error: null, startedAt: null, completedAt: null, durationMs: null,
+    },
+  } })
+  const session: AgentSession = {
+    key, agent, targetId: 'local', rpc, transport, opened: true, opening: false, openError: null, lastSeq: null,
+    resumedCodexThreads: new Set(), loadedThreads: new Set(), queueHistoryPending: new Set(), state: start,
+  }
+  const bubble = () => host.querySelector('.qn-user-bubble')
+  const spinner = () => host.querySelector('.qn-user-actions [role="status"][aria-label="发送中"] svg')
+  const progress = () => host.querySelector('.qn-replying')
+  try {
+    await act(() => {
+      useApp.setState({ page: 'chat', connections: [conn], activeId: conn.id, eventsConnected: true,
+        projects: [project], selectedProjectId: project.id, selectedTargetId: 'local', selectedAgent: agent,
+        selectedThreadId: null, selectedLocalDraftId: 'draft', sessions: { [key]: session },
+        localDrafts: { draft: { id: 'draft', desktopId: conn.id, fp: conn.fp, project, agent } },
+        sendPreviews: { [localKey]: optimistic } })
+      root.render(<ChatPage />)
+    })
+    expect(bubble()?.textContent).toBe('首条消息')
+    expect(spinner()).not.toBeNull()
+    expect(progress()).toBeNull()
+    expect(host.textContent).not.toContain('正在提交首条消息')
+
+    await act(() => useApp.setState((state) => ({ sendPreviews: {},
+      localDrafts: { draft: { ...state.localDrafts.draft!, pending } } })))
+    expect(bubble()?.textContent).toBe('首条消息')
+    expect(spinner()).not.toBeNull()
+    expect(progress()).toBeNull()
+
+    await act(() => useApp.setState({ selectedThreadId: 'thread', selectedLocalDraftId: null,
+      sendPreviews: { [threadKey]: { ...optimistic, awaitingFirstEcho: true } } }))
+    expect(bubble()?.textContent).toBe('首条消息')
+    expect(spinner()).toBeNull()
+    expect(bubble()?.compareDocumentPosition(progress()!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+
+    const received = applyNotification(start, { method: 'item/completed', params: { threadId: 'thread', turnId: 'turn', completedAtMs: 123,
+      item: { id: 'remote-message', clientId: null, type: 'userMessage', content: [{ type: 'text', text: pending.text, text_elements: [] }] } } })
+    await act(() => useApp.setState({ sessions: { [key]: { ...session, state: received } } }))
+    expect(host.querySelectorAll('.qn-user-bubble')).toHaveLength(1)
+    expect(bubble()?.compareDocumentPosition(progress()!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(useApp.getState().sendPreviews[threadKey]).toBeUndefined()
+
+    // 电脑代发已有对话时，空的 turn/started 可能先到。
+    await act(() => useApp.setState({ sessions: { [key]: { ...session, state: start } } }))
+    expect(bubble()).toBeNull()
+    expect(progress()).toBeNull()
+    await act(() => useApp.setState({ sessions: { [key]: { ...session, state: received } } }))
+    expect(bubble()?.closest('.qn-message-enter')).toBeNull()
+    expect(bubble()?.compareDocumentPosition(progress()!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useApp.setState(initial, true)
+    rpc.dispose()
+    vi.unstubAllGlobals()
+  }
+})
 
 it('手机版从右上角菜单回填输入历史，三个 Agent 共用同项目记录并按项目和电脑隔离', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)

@@ -20,12 +20,13 @@ export function isLongUserText(text: string): boolean {
   return text.length > 600 || text.split('\n').length > 8
 }
 
-export function UserMessage({ item, onQuote, onResend, resendNote, revisionScope, continueAction }: {
+export function UserMessage({ item, onQuote, onResend, resendNote, revisionScope, submission, continueAction }: {
   item: Extract<ItemView, { kind: 'user' }>
   onQuote?: (text: string) => void
   onResend?: Resend
   resendNote?: string
   revisionScope?: string
+  submission?: { onCancel?: () => void }
   continueAction?: ContinueAction
 }) {
   const [expanded, setExpanded] = useState(false)
@@ -172,8 +173,11 @@ export function UserMessage({ item, onQuote, onResend, resendNote, revisionScope
         </span>
       )}
       {/* 与电脑版一致：气泡下常驻发送时间、复制、编辑；能否编辑由会话状态决定（运行中不可改）。长按仍打开完整菜单。 */}
-      {(timestamp || parsed.text.trim() || startEdit || continueAction) && (
+      {(submission || timestamp || parsed.text.trim() || startEdit || continueAction) && (
         <div className="qn-user-actions">
+          {submission && <span role="status" aria-label={t('发送中')} className="my-1 mr-2 text-qn-muted">
+            <LoadingIcon size={12} />
+          </span>}
           {timestamp && <time className="qn-user-time" dateTime={timestamp.dateTime}>{timestamp.label}</time>}
           {parsed.text.trim() && (
             <Button variant="ghost" className="qn-icon-button qn-user-action" aria-label={copied ? t('已复制') : t('复制消息')}
@@ -185,6 +189,9 @@ export function UserMessage({ item, onQuote, onResend, resendNote, revisionScope
             <Button variant="ghost" className="qn-icon-button qn-user-action" aria-label={t('编辑消息')} onClick={startEdit}>
               <Pencil size={15} aria-hidden />
             </Button>
+          )}
+          {submission?.onCancel && (
+            <Button variant="ghost" className="qn-user-action" onClick={submission.onCancel}>{t('取消发送')}</Button>
           )}
           {continueAction && (
             <Button variant="ghost" className="qn-user-action qn-turn-continue" {...continueAction}>

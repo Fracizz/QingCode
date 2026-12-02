@@ -46,6 +46,7 @@ import {
   THREAD_LIST_PAGE_SIZE,
   usesMobileAgentHttpReply,
   userAnswerResponse,
+  userItemFromInput,
   type ApprovalView,
   AGENT_CAPABILITIES,
   CodexRpcError,
@@ -295,7 +296,7 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
   draftImages: readonly DraftImage[]
   approvalSubmitting: Record<string, boolean>
   sending: boolean
-  sendPreviews: Record<string, Extract<ItemView, { kind: 'user' }>>
+  sendPreviews: Record<string, Extract<ItemView, { kind: 'user' }> & { awaitingFirstEcho?: true }>
   compactingThreads: Record<string, true>
   queuedSends: Record<string, QueuedSend[]>
   /** 已发出、等待 Agent 回显的引导消息，按 sendKey 分组，仅存内存。 */
@@ -703,7 +704,14 @@ export const useApp = create<AppState>((set, get, api) => {
     }
     const stillSelected = localSelectionMatches(item)
     if (stillSelected) {
-      set({ selectedThreadId: threadId, selectedLocalDraftId: null })
+      const threadKey = draftKey(desktopId, targetId, project.id, agent, threadId, fp)
+      const echo = get().sessions[sessionKey(targetId, agent)]?.state.threads[threadId]?.items.some((entry) => entry.kind === 'user' && !entry.pending)
+      // 回执可能比消息事件先到，切到远端会话时继续显示同一条首发气泡。
+      set((state) => ({
+        selectedThreadId: threadId, selectedLocalDraftId: null,
+        ...(echo ? {} : { sendPreviews: { ...state.sendPreviews,
+          [threadKey]: { ...userItemFromInput(pending.sendId, queuedInput(agent, pending)), awaitingFirstEcho: true } } }),
+      }))
       showDraft()
       saveActiveChat()
     }
@@ -715,7 +723,7 @@ export const useApp = create<AppState>((set, get, api) => {
     })
     const current = get()
     if (stillSelected && current.page === 'chat' && current.selectedThreadId === threadId && current.activeId === desktopId &&
-      !current.sessions[sessionKey(targetId, agent)]?.state.threads[threadId]?.items.length) {
+      !current.sessions[sessionKey(targetId, agent)]?.state.threads[threadId]?.items.some((entry) => entry.kind === 'user' && !entry.pending)) {
       void current.openThread(threadId, agent, undefined, { refreshing: true, targetId })
     }
   }
@@ -2836,6 +2844,8 @@ export const useApp = create<AppState>((set, get, api) => {
       }
       draftSaves.add(item.id)
       const draft = drafts[key]
+      const preview = userItemFromInput(pending.sendId, input)
+      set((state) => ({ sendPreviews: { ...state.sendPreviews, [key]: preview }, error: null }))
       try {
         await setPendingDraft(item, pending)
         if (get().localDrafts[item.id]?.pending !== pending) return false
@@ -2847,6 +2857,12 @@ export const useApp = create<AppState>((set, get, api) => {
         if (localSelectionMatches(item)) set({ error: t('无法保存离线消息') })
         return false
       } finally {
+        set((state) => {
+          if (state.sendPreviews[key] !== preview) return state
+          const sendPreviews = { ...state.sendPreviews }
+          delete sendPreviews[key]
+          return { sendPreviews }
+        })
         draftSaves.delete(item.id)
       }
     },

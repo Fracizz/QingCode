@@ -73,6 +73,7 @@ export function MessageItem({
   onResend,
   revisionScope,
   resendNote,
+  submission,
   continueAction,
   onFork,
   showActions = true,
@@ -88,6 +89,7 @@ export function MessageItem({
   revisionScope?: string
   /** 编辑时显示的历史回退说明。 */
   resendNote?: string
+  submission?: { onCancel?: () => void }
   continueAction?: ContinueAction
   /** 从这条回复所在轮次分叉；仅回复消息使用。 */
   onFork?: () => void
@@ -99,7 +101,7 @@ export function MessageItem({
   switch (item.kind) {
     case 'user':
       return <UserMessage item={item} onQuote={onQuote} onResend={item.pending ? undefined : onResend}
-        resendNote={resendNote} revisionScope={revisionScope} continueAction={continueAction} />
+        resendNote={resendNote} revisionScope={revisionScope} submission={submission} continueAction={continueAction} />
     case 'agent':
       return (
         <div className="px-1 py-1" aria-label={agentName}>
