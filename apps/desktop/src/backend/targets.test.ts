@@ -1,12 +1,13 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { LOCAL_TARGET } from '../shared/backendApi'
+import { LOCAL_TARGET, type SshTarget } from '../shared/backendApi'
 import { describe, expect, it, vi } from 'vitest'
 import { RouterError } from './router'
 import { ServerClientError } from './serverClient'
+import type { connectSshPreview } from './sshPreview'
 import { TargetManager, retryDelay } from './targets'
-import type { DirectLinkContext, LinkHooks, LocalLinkContext, SshLinkContext, TargetLink } from './types'
+import type { DirectLinkContext, LinkHooks, LocalLinkContext, OpenSshPreview, SshLinkContext, TargetLink } from './types'
 
 vi.mock('./sshTarget', () => ({ connectSshTarget: vi.fn(), runRemoteServerCommands: vi.fn(), testSshTarget: vi.fn() }))
 
@@ -81,6 +82,54 @@ describe('retryDelay', () => {
 })
 
 describe('TargetManager', () => {
+  it('使用目标的 SSH 连接打开预览，主动关闭与断线都会释放转发', async () => {
+    const openBrowserPreview = vi.fn<OpenSshPreview>().mockResolvedValue(12000)
+    const { manager, hooks, emitted } = harness(() => Object.assign(new FakeLink(), { openBrowserPreview }))
+    const target: SshTarget = { kind: 'ssh', id: 'remote', name: '远程', host: 'example.test', port: 22, username: 'dev', auth: { kind: 'agent' } }
+    try {
+      await manager.connect(target, {})
+      const first = await manager.forwardBrowserPreview(target.id, { host: '::1', port: 3000 })
+      expect(first.port).toBe(12000)
+      expect(openBrowserPreview.mock.calls[0]?.[0]).toEqual({ host: '::1', port: 3000 })
+      manager.closeBrowserPreview(first.id)
+      expect(openBrowserPreview.mock.calls[0]?.[1].aborted).toBe(true)
+      expect(emitted).not.toContainEqual({ name: 'browserPreview.closed', payload: { id: first.id } })
+
+      const second = await manager.forwardBrowserPreview(target.id, { port: 4000 })
+      hooks[0]?.onClose(new Error('Disconnected'))
+      expect(openBrowserPreview.mock.calls[1]?.[1].aborted).toBe(true)
+      expect(emitted).toContainEqual({ name: 'browserPreview.closed', payload: { id: second.id } })
+    } finally {
+      manager.shutdown()
+    }
+  })
+
+  it('启用直连加速的 SSH 目标使用独立的预览连接', async () => {
+    const directLink = Object.assign(new FakeLink(), { viaDirect: true } as const)
+    const openSshPreview = vi.fn<typeof connectSshPreview>().mockResolvedValue(12000)
+    const gate = { verify: vi.fn(async () => true), respond: vi.fn(() => true), close: vi.fn() }
+    const manager = new TargetManager({
+      userData: '', resourcesPath: '', electronPath: '', appVersion: '9.9.9',
+      emit: vi.fn(), gate, loadSecret: async () => null, createDirect: async () => directLink, openSshPreview,
+    })
+    const target: SshTarget = {
+      kind: 'ssh', id: 'remote', name: '远程', host: 'example.test', port: 22, username: 'dev', auth: { kind: 'password' },
+      direct: { host: 'example.test', port: 47390, fingerprint: 'ab'.repeat(32), grantId: 'grant' },
+    }
+    const credentials = { directToken: 'token', password: 'password' }
+    try {
+      await manager.connect(target, credentials)
+      const preview = await manager.forwardBrowserPreview(target.id, { port: 3000 })
+      expect(preview.port).toBe(12000)
+      expect(openSshPreview).toHaveBeenCalledWith(expect.objectContaining({ target, credentials, gate }), { port: 3000 }, expect.any(AbortSignal), expect.any(Function))
+      manager.closeBrowserPreviews()
+      expect(openSshPreview.mock.calls[0]?.[2].aborted).toBe(true)
+      expect(directLink.closed).toBe(false)
+    } finally {
+      manager.shutdown()
+    }
+  })
+
   it('手机读取当前连接上匹配配置的检测结果，重连后清除', async () => {
     const { manager, links } = harness()
     try {

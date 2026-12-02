@@ -13,6 +13,80 @@ import { useCodex } from '../store/codex'
 import { Composer } from './Composer'
 import { TooltipProvider } from './primitives'
 
+it('桌面主聊和侧聊可以跨 Agent 回填同一项目成功提交的输入', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const rangeRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+  Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [] })
+  const initial = useCodex.getState()
+  const cwd = '/composer-history-test'
+  useCodex.setState({ currentTargetId: 'local', currentCwd: cwd })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const boundary = createRef<HTMLDivElement>()
+  const onSend = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true)
+  function Harness({ sideAgent }: { sideAgent?: 'claude' | 'pi' }) {
+    const [value, onChange] = useState(sideAgent ? '' : '第一行\n第二行')
+    return <Composer agent={sideAgent ?? 'codex'} suggestionBoundaryRef={boundary} value={value} onChange={onChange}
+      compact={!!sideAgent} sideScope={sideAgent ? { key: 'side', targetId: 'local', cwd, threadId: null } : undefined}
+      onSend={async (text, mode) => {
+        const accepted = await onSend(text, mode)
+        if (accepted) onChange('')
+        return accepted
+      }} onInterrupt={() => {}} running={false} sending={false} error={null} onClearError={() => {}} />
+  }
+  const render = (sideAgent?: 'claude' | 'pi') => act(() => root.render(
+    <TooltipProvider><Harness key={sideAgent ?? 'main'} sideAgent={sideAgent} /></TooltipProvider>,
+  ))
+  const textarea = () => host.querySelector('textarea')!
+  const content = () => host.querySelector<HTMLElement>('.cm-content')!
+  const press = (key: string, options: KeyboardEventInit = {}) => act(() => {
+    content().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options }))
+  })
+  const send = () => act(() => host.querySelector<HTMLButtonElement>('button[aria-label="发送"]')!.click())
+  try {
+    await render()
+    await press('ArrowUp')
+    expect(textarea().value).toBe('第一行\n第二行')
+    await send()
+    await act(() => {
+      const view = EditorView.findFromDOM(content())!
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: '较早 @note' } })
+    })
+    await send()
+    await act(() => {
+      const view = EditorView.findFromDOM(content())!
+      view.dispatch({ changes: { from: 0, insert: '最近输入' } })
+    })
+    await send()
+    await render('claude')
+    await press('ArrowUp', { isComposing: true })
+    await press('ArrowUp', { shiftKey: true })
+    expect(textarea().value).toBe('')
+    await press('ArrowUp')
+    expect(textarea().value).toBe('最近输入')
+    await press('ArrowUp')
+    expect(textarea().value).toBe('较早 @note')
+    expect(host.querySelector('[role="option"]')).toBeNull()
+    await press('ArrowUp')
+    expect(textarea().value).toBe('较早 @note')
+    await press('ArrowDown')
+    expect(textarea().value).toBe('最近输入')
+    await press('ArrowDown')
+    expect(textarea().value).toBe('')
+    await render('pi')
+    await press('ArrowUp')
+    expect(textarea().value).toBe('最近输入')
+    expect(onSend).toHaveBeenCalledTimes(3)
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useCodex.setState(initial, true)
+    if (rangeRects) Object.defineProperty(Range.prototype, 'getClientRects', rangeRects)
+    else Reflect.deleteProperty(Range.prototype, 'getClientRects')
+    vi.unstubAllGlobals()
+  }
+})
+
 it('输入框只给已识别的技能添加行内样式，编辑和发送继续使用原文', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   // jsdom 不做排版；补上测量接口以挂载实际编辑器并验证其文档选区。

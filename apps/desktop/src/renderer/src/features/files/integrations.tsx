@@ -26,11 +26,11 @@ type AnchorProps = ComponentPropsWithoutRef<'a'> & { node?: unknown }
 export function createMarkdownLink(getContext: () => LinkContext | null, withMenu = true) {
   return function MarkdownFileLink({ href, children, className, onClick, title, node: _node, ...rest }: AnchorProps) {
     const anchorClass = cn('text-qn-accent underline-offset-2 hover:underline', className)
+    const context = getContext()
     if (href && isWebLink(href)) {
       return <WebLink {...rest} href={href} className={anchorClass} data-qn-tip={title}
-        onClick={onClick} withMenu={withMenu}>{children}</WebLink>
+        onClick={onClick} withMenu={withMenu} previewContext={context}>{children}</WebLink>
     }
-    const context = getContext()
     const location = context ? parseFileHref(href ?? '', context.cwd) : null
     const open = context && location ? () => openFile({ targetId: context.targetId, ...location }) : undefined
     const anchor = (

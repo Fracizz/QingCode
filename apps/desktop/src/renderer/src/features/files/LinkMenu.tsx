@@ -3,7 +3,9 @@ import { Copy, ExternalLink, FileText } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import { isWebLink, t } from '@qn/codex-client'
 import { ContextMenuContent, ContextMenuItem } from '../../components/primitives'
+import { openBrowserPreviewLink } from '../../lib/browserPreview'
 import { copyText } from '../../lib/clipboard'
+import type { BrowserPreviewContext } from '../../store/browserPreview'
 import { useTargets } from '../../store/targets'
 
 export type LinkTarget =
@@ -57,13 +59,17 @@ export function LinkMenu({ link, children }: { link: LinkTarget; children: React
   )
 }
 
-export function WebLink({ href, onClick, withMenu = true, ...props }: ComponentPropsWithoutRef<'a'> & { href: string; withMenu?: boolean }) {
+export function WebLink({ href, onClick, withMenu = true, previewContext, ...props }: ComponentPropsWithoutRef<'a'> & {
+  href: string
+  withMenu?: boolean
+  previewContext?: BrowserPreviewContext | null
+}) {
   const allowed = isWebLink(href)
   const anchor = <a {...props} href={allowed ? href : undefined} target="_blank" rel="noreferrer" onClick={(event) => {
     onClick?.(event)
     if (event.defaultPrevented || !allowed) return
     event.preventDefault()
-    void openExternalLink(href)
+    if (!openBrowserPreviewLink(href, previewContext)) void openExternalLink(href)
   }} />
   return allowed && withMenu ? <LinkMenu link={{ kind: 'web', href }}>{anchor}</LinkMenu> : anchor
 }

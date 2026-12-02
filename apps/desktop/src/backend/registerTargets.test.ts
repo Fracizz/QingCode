@@ -71,6 +71,15 @@ describe('registerTargetMethods', () => {
     })
   })
 
+  it('预览转发仅接受单个合法回环端口', async () => {
+    const router = new BackendRouter()
+    registerTargetMethods(router)
+    const request = (port: number, host?: string) => router.invoke('browserPreview.forward', { targetId: 'missing', port, host })
+    await expect(request(3000, 'example.test')).rejects.toMatchObject({ code: 'invalid_params' })
+    await expect(request(65536, '127.0.0.1')).rejects.toMatchObject({ code: 'invalid_params' })
+    await expect(request(3000, '::1')).rejects.toMatchObject({ code: 'not_connected' })
+  })
+
   it('启动标记传给远程连接，手动断开可取消正在读取的目标', async () => {
     const userData = await mkdtemp(join(tmpdir(), 'qn-startup-target-'))
     const previousUserData = backendConfig.userData

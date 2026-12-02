@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { isAgentAuthStatus, type AgentAuthReadings } from '@qn/codex-client'
@@ -15,6 +16,7 @@ import { upgradeWhenIdle } from './serverUpgrade'
 import { readServerManifest } from './sshDeployment'
 import { connectSshWithFallback } from './sshFallback'
 import { installSshNode } from './sshNodeInstall'
+import { connectSshPreview } from './sshPreview'
 import { connectSshTarget, runRemoteServerCommands, testSshTarget } from './sshTarget'
 import { withTargetMutation } from './targetStore'
 import type {
@@ -25,6 +27,7 @@ import type {
   LocalLinkContext,
   RemoteServerCommand,
   SshLinkContext,
+  SshPreviewEndpoint,
   SshRemoteContext,
   SshTestContext,
   TargetCredentials,
@@ -50,6 +53,7 @@ export interface TargetManagerOptions {
   createDirect?: LinkFactory<DirectLinkContext>
   testSsh?: (context: SshTestContext) => Promise<TargetProbe>
   runRemote?: (context: SshRemoteContext, commands: readonly RemoteServerCommand[]) => Promise<Array<Record<string, unknown>>>
+  openSshPreview?: typeof connectSshPreview
   gate?: HostKeyDecider
 }
 
@@ -120,6 +124,7 @@ export class TargetManager {
   private readonly authReadings = new WeakMap<TargetLink, Map<AgentKind, AuthProbeEntry>>()
   private readonly sessions = new Map<string, Session>()
   private readonly connecting = new Map<string, ConnectionAttempt>()
+  private readonly previews = new Map<string, { targetId: string; controller: AbortController }>()
   private readonly updating = new Set<string>()
   private readonly startupUpgrades = new Map<string, AbortController>()
   private readonly gate: HostKeyDecider
@@ -128,6 +133,7 @@ export class TargetManager {
   private readonly createDirect: LinkFactory<DirectLinkContext>
   private readonly testSsh: (context: SshTestContext) => Promise<TargetProbe>
   private readonly runRemote: NonNullable<TargetManagerOptions['runRemote']>
+  private readonly openSshPreview: typeof connectSshPreview
   private readonly loadSecret: (id: string, userData?: string) => Promise<TargetCredentials | null>
   private readonly updateSecret: typeof updateTargetSecret
   private readonly bundledServerVersion?: string
@@ -148,6 +154,7 @@ export class TargetManager {
     this.createDirect = options.createDirect ?? connectDirectTarget
     this.testSsh = options.testSsh ?? testSshTarget
     this.runRemote = options.runRemote ?? runRemoteServerCommands
+    this.openSshPreview = options.openSshPreview ?? connectSshPreview
     this.loadSecret = options.loadSecret ?? loadTargetSecret
     const save = options.saveSecret
     this.updateSecret = save ? async (id, update, userData) => {
@@ -226,6 +233,7 @@ export class TargetManager {
     session.connectController?.abort()
     const previousLink = session.link
     session.link = null
+    this.closeBrowserPreviews(session.id)
     previousLink?.close()
     const controller = startup ? new AbortController() : null
     session.connectController = controller
@@ -283,6 +291,7 @@ export class TargetManager {
     session.connectController = controller
     const previousLink = session.link
     session.link = null
+    this.closeBrowserPreviews(id)
     previousLink?.close()
     this.setState(session, 'deploying', '正在准备强制更新 Server')
     try {
@@ -366,6 +375,53 @@ export class TargetManager {
     }
   }
 
+  async forwardBrowserPreview(targetId: string, endpoint: SshPreviewEndpoint): Promise<BackendMethods['browserPreview.forward']['result']> {
+    const session = this.sessions.get(targetId)
+    const link = session?.link
+    if (!session || session.state !== 'ready' || !link) throw new RouterError('not_connected', '请先连接目标')
+    if (session.target.kind !== 'ssh') throw new RouterError('invalid_params', '预览转发仅支持 SSH 目标')
+
+    const id = randomUUID()
+    const controller = new AbortController()
+    this.previews.set(id, { targetId, controller })
+    const onDisconnect = () => this.closeBrowserPreview(id, true)
+    try {
+      let port: number
+      if (link.openBrowserPreview) {
+        port = await link.openBrowserPreview(endpoint, controller.signal, onDisconnect)
+      } else if (link.viaDirect) {
+        port = await this.openSshPreview({
+          target: session.target,
+          credentials: session.credentials,
+          gate: this.gate,
+          resourcesPath: this.options.resourcesPath,
+        }, endpoint, controller.signal, onDisconnect)
+      } else {
+        throw new Error('当前连接无法打开网页预览')
+      }
+      controller.signal.throwIfAborted()
+      return { id, port }
+    } catch (error) {
+      const detail = controller.signal.aborted ? '预览转发已关闭' : describe(error)
+      this.closeBrowserPreview(id)
+      throw new RouterError('preview_forward_failed', detail)
+    }
+  }
+
+  closeBrowserPreview(id: string, notify = false): void {
+    const preview = this.previews.get(id)
+    if (!preview) return
+    this.previews.delete(id)
+    preview.controller.abort(new Error('预览转发已关闭'))
+    if (notify) this.options.emit('browserPreview.closed', { id })
+  }
+
+  closeBrowserPreviews(targetId?: string): void {
+    for (const [id, preview] of this.previews) {
+      if (targetId === undefined || preview.targetId === targetId) this.closeBrowserPreview(id, targetId !== undefined)
+    }
+  }
+
   disconnect(id: string): void {
     const session = this.sessions.get(id)
     if (!session) return
@@ -381,6 +437,7 @@ export class TargetManager {
     session.connectController = null
     const link = session.link
     session.link = null
+    this.closeBrowserPreviews(id)
     link?.close()
     this.rejectWaiters(session, new Error(`目标 ${id} 已断开`))
     this.setState(session, 'idle')
@@ -554,6 +611,7 @@ export class TargetManager {
         opened = false
         this.cancelIdleUpgrade(session)
         session.link = null
+        this.closeBrowserPreviews(session.id)
         const reconnect = session.everReady && (session.state === 'ready' || !signal)
         const detail = err ? describe(err) : '连接已断开'
         session.lastError = detail

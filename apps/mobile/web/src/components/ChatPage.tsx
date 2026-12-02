@@ -603,6 +603,8 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
           key={chatKey}
           promptSuggestion={availablePromptSuggestion(view, eventsConnected, queuedCount > 0, approvals.length > 0)}
           draftKey={chatKey}
+          historyScope={activeId && selectedTargetId
+            ? JSON.stringify([activeId, fingerprint ?? null, selectedTargetId, selectedProjectId]) : null}
           onChangeText={setDraftText}
           onSend={(text, images, mode) => {
             const sent = send(text, images, false, mode)

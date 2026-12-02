@@ -81,6 +81,7 @@ export function registerTargetMethods(router: BackendRouter): void {
     emit,
     ...(process.env['QN_AUTO_ACCEPT_HOST_KEY'] === '1' ? { autoAcceptHostKey: true } : {}),
   })
+  router.onPortDetach(() => manager.closeBrowserPreviews())
   const connecting = new Map<string, symbol>()
   const nodeInstalls = new Map<string, { controller: AbortController; hostKey?: string; finishing: boolean }>()
   registerPluginMethods(router, manager, backendConfig.userData)
@@ -301,6 +302,25 @@ export function registerTargetMethods(router: BackendRouter): void {
     const id = requireId(params)
     connecting.delete(id)
     manager.disconnect(id)
+  })
+
+  router.register('browserPreview.forward', (params) => {
+    if (!isRecord(params) || typeof params.targetId !== 'string' || !params.targetId) {
+      throw new RouterError('invalid_params', '目标 id 无效')
+    }
+    const { targetId, port, host } = params
+    if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65_535 ||
+        (host !== undefined && host !== 'localhost' && host !== '127.0.0.1' && host !== '::1')) {
+      throw new RouterError('invalid_params', '预览转发端口或地址无效')
+    }
+    return manager.forwardBrowserPreview(targetId, { port, host })
+  })
+
+  router.register('browserPreview.release', (params) => {
+    if (!isRecord(params) || typeof params.id !== 'string' || !params.id) {
+      throw new RouterError('invalid_params', '预览转发 id 无效')
+    }
+    manager.closeBrowserPreview(params.id)
   })
 
   router.register('hostKey.respond', (params) => {

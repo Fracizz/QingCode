@@ -296,6 +296,23 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
 
   const addFiles = (files: File[]): string[] => addAttachments(files.map((file) => ({ file, name: file.name })))
 
+  const appendFiles = (files: File[]) => {
+    const names = addFiles(files)
+    if (names.length > 0) {
+      updateDraft((item) => ({
+        ...item,
+        text: insertImagePlaceholders(item.text, names).value,
+      }))
+    }
+  }
+
+  const addBrowserAnnotation = (quote: string, comment: string, screenshot?: File): boolean => {
+    if (!quote.trim() || !isCurrentDraft() || sending || sendingDraftKey.current) return false
+    addAnnotation(quote, comment)
+    if (screenshot && imageSupport.allowed) appendFiles([screenshot])
+    return true
+  }
+
   const clipboardAttachments = (): DraftClipboardAttachment[] => [
     ...(attachmentReads.current.get(attachmentKey)?.values() ?? []),
     ...attachments.flatMap((item) => item.sourceFile ? [{
@@ -332,13 +349,7 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
     setDragging(false)
     if (event.defaultPrevented) return
     event.preventDefault()
-    const names = addFiles([...event.dataTransfer.files])
-    if (names.length > 0) {
-      updateDraft((item) => ({
-        ...item,
-        text: insertImagePlaceholders(item.text, names).value,
-      }))
-    }
+    appendFiles([...event.dataTransfer.files])
   }
 
   // 切换草稿后只跟踪当前输入框的读图进度。
@@ -347,7 +358,7 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
   }, [draftKey, attachmentKey, side?.open])
 
   return {
-    draft, annotations, skills, knownSkills, highlightRanges, setDraft, setSkills, addAnnotation, removeAnnotation, submit,
+    draft, annotations, skills, knownSkills, highlightRanges, setDraft, setSkills, addAnnotation, addBrowserAnnotation, removeAnnotation, submit,
     attach: {
       attachments, imageSupport, onAddFiles: addFiles, onRemoveAttachment: removeAttachment,
       clipboard: { getAttachments: clipboardAttachments, paste: addAttachments },

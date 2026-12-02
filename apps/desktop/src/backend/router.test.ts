@@ -6,6 +6,7 @@ class FakePort implements WirePort {
   started = false
   closed = false
   private listener: ((e: { data: unknown }) => void) | null = null
+  private closeListener?: () => void
 
   postMessage(message: unknown): void {
     this.messages.push(message)
@@ -15,12 +16,17 @@ class FakePort implements WirePort {
     this.listener = listener
   }
 
+  onClose(listener: () => void): void {
+    this.closeListener = listener
+  }
+
   start(): void {
     this.started = true
   }
 
   close(): void {
     this.closed = true
+    this.closeListener?.()
   }
 
   send(data: unknown): void {
@@ -31,6 +37,24 @@ class FakePort implements WirePort {
 const req = (id: number, method: string, params?: unknown) => ({ t: 'req', id, method, params })
 
 describe('BackendRouter', () => {
+  it('替换或关闭渲染端口时释放该窗口的资源', async () => {
+    const router = new BackendRouter()
+    const detached = vi.fn()
+    const list = vi.fn(() => [])
+    router.onPortDetach(detached)
+    router.register('targets.list', list)
+    const first = new FakePort()
+    const second = new FakePort()
+    router.attachPort(first)
+    router.attachPort(second)
+    expect(detached).toHaveBeenCalledTimes(1)
+    first.send(req(1, 'targets.list'))
+    second.close()
+    second.send(req(2, 'targets.list'))
+    expect(detached).toHaveBeenCalledTimes(2)
+    expect(list).not.toHaveBeenCalled()
+  })
+
   it('调用已注册方法并回 ok:true', async () => {
     const port = new FakePort()
     const router = new BackendRouter()

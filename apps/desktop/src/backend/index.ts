@@ -82,6 +82,7 @@ function adaptPort(port: Electron.MessagePortMain): WirePort {
   return {
     postMessage: (message) => port.postMessage(message),
     on: (event, listener) => port.on(event, (e) => listener({ data: e.data })),
+    onClose: (listener) => { port.on('close', listener) },
     start: () => port.start(),
     close: () => port.close(),
   }

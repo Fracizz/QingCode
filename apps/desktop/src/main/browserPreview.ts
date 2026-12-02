@@ -1,0 +1,267 @@
+import { randomUUID } from 'node:crypto'
+import { clearTimeout, setTimeout } from 'node:timers'
+import { ipcMain, session, WebContentsView, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
+import type { BrowserPreviewBounds, BrowserPreviewEvent, BrowserPreviewEventPayload } from '../shared/browserPreview'
+import { cancelBrowserPicker, pickBrowserElement, type BrowserPickerResult } from './browserPreviewPicker'
+
+const PICKER_WORLD = 1001
+const MAX_SCREENSHOT_BYTES = 2 * 1024 * 1024
+const MAX_SCREENSHOT_EDGE = 1600
+const SCREENSHOT_TIMEOUT_MS = 1500
+
+function parseUrl(value: unknown): URL | null {
+  if (typeof value !== 'string' || value.length > 4096) return null
+  try {
+    const url = new URL(value)
+    return (url.protocol === 'http:' || url.protocol === 'https:') && !url.username && !url.password ? url : null
+  } catch {
+    return null
+  }
+}
+
+function readBounds(value: unknown): BrowserPreviewBounds | null {
+  if (!value || typeof value !== 'object') return null
+  const { x, y, width, height } = value as Partial<BrowserPreviewBounds>
+  if (typeof x !== 'number' || typeof y !== 'number' || typeof width !== 'number' || typeof height !== 'number' ||
+    !Number.isFinite(x) || !Number.isFinite(y) || !(width > 0 && width <= 100_000) || !(height > 0 && height <= 100_000)) return null
+  return { x, y, width, height }
+}
+
+function clipBounds(bounds: BrowserPreviewBounds, width: number, height: number, zoom: number): BrowserPreviewBounds | null {
+  const x = Math.max(0, Math.ceil(bounds.x * zoom))
+  const y = Math.max(0, Math.ceil(bounds.y * zoom))
+  const right = Math.min(width, Math.floor((bounds.x + bounds.width) * zoom))
+  const bottom = Math.min(height, Math.floor((bounds.y + bounds.height) * zoom))
+  return right > x && bottom > y ? { x, y, width: right - x, height: bottom - y } : null
+}
+
+class DesktopBrowserPreview {
+  private readonly previewSession = session.fromPartition(`qn-preview-${randomUUID()}`)
+  private readonly view = new WebContentsView({ webPreferences: {
+    session: this.previewSession,
+    sandbox: true,
+    contextIsolation: true,
+    nodeIntegration: false,
+    disableDialogs: true,
+  } })
+  private readonly contents = this.view.webContents
+  private bounds: BrowserPreviewBounds | null = null
+  private lockedOrigin: string | null = null
+  private selection: symbol | null = null
+  private closed = false
+
+  constructor(private readonly window: BrowserWindow, readonly owner: string, private readonly onClose: () => void) {
+    this.previewSession.setPermissionCheckHandler(() => false)
+    this.previewSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
+    this.previewSession.on('will-download', this.rejectDownload)
+    this.contents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    this.contents.on('will-frame-navigate', this.checkNavigation)
+    this.contents.on('will-redirect', this.checkNavigation)
+    this.contents.on('will-prevent-unload', (event) => event.preventDefault())
+    this.contents.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => {
+      if (isMainFrame && !isSameDocument) this.cancelSelection()
+    })
+    this.contents.on('did-navigate', (_event, url) => this.reportNavigation(url))
+    this.contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
+      if (!isMainFrame) return
+      this.cancelSelection()
+      this.reportNavigation(url)
+    })
+    this.contents.on('did-start-loading', () => this.report({ type: 'loading', loading: true }))
+    this.contents.on('did-stop-loading', () => this.report({ type: 'loading', loading: false }))
+    this.contents.on('did-fail-load', (_event, code, _description, _url, isMainFrame) => {
+      if (isMainFrame && code !== -3) this.report({ type: 'error', code: 'load-failed' })
+    })
+    const guestClosed = () => {
+      this.report({ type: 'error', code: 'renderer-gone' })
+      this.close()
+    }
+    this.contents.on('render-process-gone', guestClosed)
+    this.contents.once('destroyed', guestClosed)
+    this.contents.on('before-input-event', (event, input) => {
+      if (input.key !== 'Escape' || input.type !== 'keyDown' || !this.selection) return
+      event.preventDefault()
+      this.cancelSelection(true)
+    })
+    this.view.setVisible(false)
+    window.contentView.addChildView(this.view)
+    window.on('resize', this.updateBounds)
+    window.on('hide', this.onWindowHidden)
+    window.once('closed', this.close)
+    window.webContents.on('did-start-navigation', this.onWindowNavigation)
+    window.webContents.on('render-process-gone', this.close)
+  }
+
+  open(url: URL, lockOrigin: boolean): void {
+    this.cancelSelection()
+    this.lockedOrigin = lockOrigin ? url.origin : null
+    void this.contents.loadURL(url.href).catch(() => {
+      // 主页面加载失败由 did-fail-load 上报。
+    })
+  }
+
+  reload(): void {
+    this.cancelSelection()
+    this.contents.reload()
+  }
+
+  setBounds(bounds: BrowserPreviewBounds | null): void {
+    this.bounds = bounds
+    this.updateBounds()
+  }
+
+  setSelecting(selecting: boolean, accent: string): boolean {
+    if (!selecting) {
+      this.cancelSelection(true)
+      return true
+    }
+    if (this.selection) return true
+    if (!this.view.getVisible() || this.contents.isLoadingMainFrame() || !parseUrl(this.contents.getURL())) return false
+    const selection = Symbol()
+    this.selection = selection
+    this.contents.focus()
+    void this.finishSelection(selection, accent)
+    return true
+  }
+
+  close = (): void => {
+    if (this.closed) return
+    this.closed = true
+    this.selection = null
+    this.onClose()
+    this.window.off('resize', this.updateBounds)
+    this.window.off('hide', this.onWindowHidden)
+    this.window.off('closed', this.close)
+    if (!this.window.isDestroyed()) {
+      this.window.webContents.off('did-start-navigation', this.onWindowNavigation)
+      this.window.webContents.off('render-process-gone', this.close)
+      this.window.contentView.removeChildView(this.view)
+    }
+    if (!this.contents.isDestroyed()) this.contents.close()
+    this.previewSession.off('will-download', this.rejectDownload)
+    void this.previewSession.clearData().catch(() => {})
+  }
+
+  private onWindowNavigation = ({ isMainFrame, isSameDocument }: { isMainFrame: boolean; isSameDocument: boolean }): void => {
+    if (isMainFrame && !isSameDocument) this.close()
+  }
+
+  private onWindowHidden = (): void => {
+    if (this.window.isMinimized()) return
+    this.report({ type: 'window-hidden' })
+    this.close()
+  }
+
+  private rejectDownload = (event: Electron.Event): void => event.preventDefault()
+
+  private checkNavigation = (event: Electron.Event<{ url: string; isMainFrame: boolean }>): void => {
+    const url = parseUrl(event.url)
+    if (!event.isMainFrame && (event.url === 'about:blank' || event.url === 'about:srcdoc')) return
+    if (url && (!event.isMainFrame || !this.lockedOrigin || url.origin === this.lockedOrigin)) return
+    event.preventDefault()
+    if (event.isMainFrame) this.report({ type: 'error', code: url ? 'outside-forwarded-origin' : 'navigation-blocked' })
+  }
+
+  private updateBounds = (): void => {
+    if (this.closed) return
+    const { width, height } = this.window.getContentBounds()
+    const zoom = this.window.webContents.getZoomFactor()
+    const bounds = this.bounds && clipBounds(this.bounds, width, height, zoom)
+    if (bounds) {
+      this.view.setBounds(bounds)
+      this.view.setVisible(true)
+    } else {
+      if (this.contents.isFocused()) this.window.webContents.focus()
+      this.view.setVisible(false)
+      this.cancelSelection()
+    }
+  }
+
+  private report(event: BrowserPreviewEventPayload): void {
+    if (!this.closed && !this.window.isDestroyed() && !this.window.webContents.isDestroyed()) {
+      this.window.webContents.send('browser-preview:event', { owner: this.owner, ...event })
+    }
+  }
+
+  private reportNavigation(value: string): void {
+    if (parseUrl(value)) this.report({ type: 'navigation', url: value })
+  }
+
+  private cancelSelection(focusWindow = false): void {
+    if (!this.selection) return
+    this.selection = null
+    void this.contents.executeJavaScriptInIsolatedWorld(PICKER_WORLD, [{ code: `(${cancelBrowserPicker.toString()})()` }]).catch(() => {})
+    if (focusWindow) this.window.webContents.focus()
+    this.report({ type: 'selection-cancelled' })
+  }
+
+  private async finishSelection(selection: symbol, accent: string): Promise<void> {
+    const item: BrowserPickerResult | null = await this.contents.executeJavaScriptInIsolatedWorld(PICKER_WORLD, [
+      { code: `(${pickBrowserElement.toString()})(${JSON.stringify(accent)})` },
+    ]).catch(() => null)
+    if (this.selection !== selection) return
+    if (!item) {
+      this.selection = null
+      this.window.webContents.focus()
+      this.report({ type: 'selection-cancelled' })
+      return
+    }
+    const { bounds, ...details } = item
+    const screenshot = await this.capture(bounds).catch(() => undefined)
+    if (this.selection !== selection) return
+    this.selection = null
+    this.window.webContents.focus()
+    this.report({ type: 'selection', selection: { ...details, ...(screenshot ? { screenshot } : {}) } })
+  }
+
+  private async capture(bounds: BrowserPreviewBounds): Promise<string | undefined> {
+    const { width, height } = this.view.getBounds()
+    const rect = clipBounds(bounds, width, height, this.contents.getZoomFactor())
+    if (!rect) return undefined
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timeout = new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), SCREENSHOT_TIMEOUT_MS) })
+    const image = await Promise.race([this.contents.capturePage(rect), timeout]).finally(() => clearTimeout(timer))
+    if (!image || image.isEmpty()) return undefined
+    const size = image.getSize()
+    const scale = MAX_SCREENSHOT_EDGE / Math.max(size.width, size.height)
+    const resized = scale < 1 ? image.resize(size.width >= size.height ? { width: MAX_SCREENSHOT_EDGE } : { height: MAX_SCREENSHOT_EDGE }) : image
+    const png = resized.toPNG()
+    if (png.byteLength <= MAX_SCREENSHOT_BYTES) return `data:image/png;base64,${png.toString('base64')}`
+    const jpeg = resized.toJPEG(84)
+    return jpeg.byteLength <= MAX_SCREENSHOT_BYTES ? `data:image/jpeg;base64,${jpeg.toString('base64')}` : undefined
+  }
+}
+
+export function registerBrowserPreviewIpc(getWindow: () => BrowserWindow | null): void {
+  let preview: DesktopBrowserPreview | null = null
+  const senderWindow = (event: IpcMainInvokeEvent): BrowserWindow | null => {
+    const window = getWindow()
+    return window && !window.isDestroyed() && event.sender === window.webContents &&
+      event.senderFrame === window.webContents.mainFrame ? window : null
+  }
+  const active = (event: IpcMainInvokeEvent, owner: unknown): DesktopBrowserPreview | null =>
+    senderWindow(event) && preview?.owner === owner ? preview : null
+
+  ipcMain.handle('browser-preview:open', (event, owner: unknown, value: unknown, options: unknown) => {
+    const window = senderWindow(event)
+    if (!window?.isVisible() || typeof owner !== 'string' || !owner || owner.length > 128) return false
+    const url = parseUrl(value)
+    if (!url) {
+      event.sender.send('browser-preview:event', { owner, type: 'error', code: 'invalid-url' } satisfies BrowserPreviewEvent)
+      return false
+    }
+    if (preview?.owner !== owner) {
+      preview?.close()
+      preview = new DesktopBrowserPreview(window, owner, () => { preview = null })
+    }
+    const lockOrigin = !!options && typeof options === 'object' && 'lockOrigin' in options && options.lockOrigin === true
+    preview.open(url, lockOrigin)
+    return true
+  })
+  ipcMain.handle('browser-preview:bounds', (event, owner: unknown, bounds: unknown) => active(event, owner)?.setBounds(readBounds(bounds)))
+  ipcMain.handle('browser-preview:reload', (event, owner: unknown) => active(event, owner)?.reload())
+  ipcMain.handle('browser-preview:select', (event, owner: unknown, selecting: unknown, accent: unknown) =>
+    typeof selecting === 'boolean' && (active(event, owner)?.setSelecting(selecting,
+      typeof accent === 'string' && accent.length < 128 ? accent : '') ?? false))
+  ipcMain.handle('browser-preview:close', (event, owner: unknown) => active(event, owner)?.close())
+}
