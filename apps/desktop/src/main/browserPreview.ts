@@ -68,7 +68,7 @@ class DesktopBrowserPreview {
       this.reportNavigation(url)
     })
     this.contents.on('did-start-loading', () => this.report({ type: 'loading', loading: true }))
-    this.contents.on('did-stop-loading', () => this.report({ type: 'loading', loading: false }))
+    this.contents.on('did-stop-loading', () => this.report({ type: 'loading', loading: false, canGoBack: this.canGoBack() }))
     this.contents.on('did-fail-load', (_event, code, _description, _url, isMainFrame) => {
       if (isMainFrame && code !== -3) this.report({ type: 'error', code: 'load-failed' })
     })
@@ -103,6 +103,12 @@ class DesktopBrowserPreview {
   reload(): void {
     this.cancelSelection()
     this.contents.reload()
+  }
+
+  goBack(): void {
+    if (!this.canGoBack()) return
+    this.cancelSelection()
+    this.contents.navigationHistory.goBack()
   }
 
   setBounds(bounds: BrowserPreviewBounds | null): void {
@@ -184,7 +190,14 @@ class DesktopBrowserPreview {
   }
 
   private reportNavigation(value: string): void {
-    if (parseUrl(value)) this.report({ type: 'navigation', url: value })
+    if (parseUrl(value)) this.report({ type: 'navigation', url: value, canGoBack: this.canGoBack() })
+  }
+
+  private canGoBack(): boolean {
+    const history = this.contents.navigationHistory
+    if (!history.canGoBack()) return false
+    const previous = parseUrl(history.getEntryAtIndex(history.getActiveIndex() - 1)?.url)
+    return !!previous && (!this.lockedOrigin || previous.origin === this.lockedOrigin)
   }
 
   private cancelSelection(focusWindow = false): void {
@@ -259,6 +272,7 @@ export function registerBrowserPreviewIpc(getWindow: () => BrowserWindow | null)
     return true
   })
   ipcMain.handle('browser-preview:bounds', (event, owner: unknown, bounds: unknown) => active(event, owner)?.setBounds(readBounds(bounds)))
+  ipcMain.handle('browser-preview:back', (event, owner: unknown) => active(event, owner)?.goBack())
   ipcMain.handle('browser-preview:reload', (event, owner: unknown) => active(event, owner)?.reload())
   ipcMain.handle('browser-preview:select', (event, owner: unknown, selecting: unknown, accent: unknown) =>
     typeof selecting === 'boolean' && (active(event, owner)?.setSelecting(selecting,

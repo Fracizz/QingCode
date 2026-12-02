@@ -18,6 +18,7 @@ describe('停靠栏偏好解析', () => {
       tool: 'git',
       filesWidth: FILES_MAX,
       toolWidth: TOOL_MIN,
+      previewWidth: null,
     })
     expect(parseDockPrefs(JSON.stringify({ tool: 'terminal' })).tool).toBeNull()
   })
@@ -28,6 +29,15 @@ describe('停靠栏偏好解析', () => {
     expect(prefs.toolWidth).toBe(900)
     expect(toolPanelLayout(prefs.toolWidth, 1201)).toEqual({ min: 200, max: 800, width: 800 })
     expect(toolPanelLayout(prefs.toolWidth, 1500)).toEqual({ min: 200, max: 1000, width: 900 })
+  })
+
+  it('网页预览宽度独立保存，复位时使用默认宽度', () => {
+    const { setPreviewWidth } = useDock.getState()
+    setPreviewWidth(900)
+    const saved = parseDockPrefs(JSON.stringify(useDock.getState()))
+    expect(saved).toMatchObject({ previewWidth: 900, toolWidth: DEFAULT_DOCK.toolWidth })
+    setPreviewWidth(null)
+    expect(parseDockPrefs(JSON.stringify(useDock.getState())).previewWidth).toBeNull()
   })
 })
 

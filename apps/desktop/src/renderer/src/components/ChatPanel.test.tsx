@@ -11,7 +11,9 @@ import * as attachmentIo from '../lib/attachmentIo'
 import { sessionKey } from '../lib/agents'
 import * as clipboard from '../lib/clipboard'
 import { BackendCodexTransport } from '../lib/codexTransport'
+import { browserPreviewScope } from '../store/browserPreview'
 import { currentChatKey, pendingSendKey, useCodex } from '../store/codex'
+import { useDock } from '../store/dock'
 import { skillsKey, useSkills } from '../store/skills'
 import { useTargets } from '../store/targets'
 import { useUi } from '../store/ui'
@@ -26,15 +28,19 @@ import type { BrowserPreviewApi, BrowserPreviewEvent } from '../../../shared/bro
 it('网页批注和截图进入当前主对话草稿，由用户发送', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  vi.stubGlobal('innerWidth', 1500)
   const originalChat = useCodex.getState()
   const originalTargets = useTargets.getState()
+  const originalDock = useDock.getState()
+  const originalUi = useUi.getState()
+  const savedDock = localStorage.getItem('qn-dock')
   const send = vi.fn<typeof originalChat.send>().mockResolvedValue(true)
   const dataUrl = 'data:image/png;base64,cG5n'
   const readImage = vi.spyOn(attachmentIo, 'readImage').mockResolvedValue({ dataUrl, size: 3 })
   let notify!: (event: BrowserPreviewEvent) => void
   const open = vi.fn<BrowserPreviewApi['open']>().mockResolvedValue(true)
   const browserPreview: BrowserPreviewApi = {
-    open, setBounds: vi.fn(async () => {}), reload: vi.fn(async () => {}),
+    open, setBounds: vi.fn(async () => {}), goBack: vi.fn(async () => {}), reload: vi.fn(async () => {}),
     setSelecting: vi.fn(async () => true), close: vi.fn(async () => {}),
     onEvent: (listener) => { notify = listener; return () => {} },
   }
@@ -46,14 +52,34 @@ it('网页批注和截图进入当前主对话草稿，由用户发送', async (
   try {
     useCodex.setState({ currentTargetId: 'local', currentAgent: 'codex', currentCwd: '/site', currentThreadId: 'web', send })
     useTargets.setState({ targets: [LOCAL_TARGET], states: { local: { id: 'local', state: 'ready' } } })
+    useDock.setState({ previewWidth: null })
+    useUi.setState({ sidebarWidth: 300, sidebarCollapsed: false })
     await act(async () => {
       root.render(<TooltipProvider><ChatPanel onConnect={() => {}} onAddTarget={() => {}}
-        preview={{ id: 1, scope: 'site', targetId: 'local', canAnnotate: true, initialUrl: 'http://127.0.0.1:5173/' }} /></TooltipProvider>)
+        preview={{ id: 1, scope: browserPreviewScope('local', '/site'), targetId: 'local', canAnnotate: true, initialUrl: 'http://127.0.0.1:5173/' }} /></TooltipProvider>)
       await import('../features/browserPreview')
     })
     expect(open).toHaveBeenCalledOnce()
+    const handle = host.querySelector('[role="separator"][aria-label="调整网页预览宽度"]')!
+    const preview = handle.parentElement!
+    expect(preview.style.width).toBe('600px')
+    expect(handle.getAttribute('aria-valuemax')).toBe('800')
+    const resize = (key: string) => act(() => handle.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })))
+    await resize('End')
+    expect(preview.style.width).toBe('800px')
+    await act(() => {
+      window.innerWidth = 900
+      window.dispatchEvent(new Event('resize'))
+    })
+    expect(preview.style.width).toBe('400px')
+    await act(() => useUi.setState({ sidebarCollapsed: true }))
+    expect(preview.style.width).toBe('600px')
+    expect(useDock.getState().previewWidth).toBe(800)
+    await resize('Enter')
+    expect(preview.style.width).toBe('450px')
+    expect(useDock.getState().previewWidth).toBeNull()
     const owner = open.mock.calls[0]![0]
-    await act(() => notify({ owner, type: 'loading', loading: false }))
+    await act(() => notify({ owner, type: 'loading', loading: false, canGoBack: false }))
     await act(() => button('标注元素').click())
     await act(() => notify({ owner, type: 'selection', selection: {
       url: 'http://127.0.0.1:5173/', selector: '#save', text: '保存', tag: 'button',
@@ -80,6 +106,10 @@ it('网页批注和截图进入当前主对话草稿，由用户发送', async (
     readImage.mockRestore()
     useCodex.setState(originalChat, true)
     useTargets.setState(originalTargets, true)
+    useDock.setState(originalDock, true)
+    useUi.setState(originalUi, true)
+    if (savedDock === null) localStorage.removeItem('qn-dock')
+    else localStorage.setItem('qn-dock', savedDock)
     vi.unstubAllGlobals()
   }
 })

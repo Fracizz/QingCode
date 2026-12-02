@@ -687,7 +687,7 @@ button:disabled {
     background-color: color-mix(in srgb, var(--qn-toolbar-surface), var(--color-qn-fg) 12%);
   }
 
-  &:is([aria-pressed="true"], [aria-expanded="true"], [data-state="open"]) {
+  &:is([aria-pressed="true"], [aria-expanded="true"]:not([data-qn-disclosure]), [data-state="open"]) {
     background-color: color-mix(in srgb, var(--qn-toolbar-surface), var(--color-qn-fg) 20%);
     color: var(--color-qn-text);
 
@@ -707,7 +707,7 @@ button:disabled {
 }
 
 @media (forced-colors: active) {
-  .qn-toolbar > button:enabled:not([aria-disabled="true"]):is(:hover, [aria-pressed="true"], [aria-expanded="true"], [data-state="open"]) {
+  .qn-toolbar > button:enabled:not([aria-disabled="true"]):is(:hover, [aria-pressed="true"], [aria-expanded="true"]:not([data-qn-disclosure]), [data-state="open"]) {
     outline: 1px solid Highlight;
     outline-offset: -1px;
   }

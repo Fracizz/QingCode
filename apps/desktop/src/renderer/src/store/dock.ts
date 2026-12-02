@@ -13,15 +13,17 @@ export type DockPrefs = {
   filesWidth: number
   /** 工具列宽度 */
   toolWidth: number
+  /** 网页预览宽度，null 表示随工作区取默认宽度 */
+  previewWidth: number | null
 }
 
 const KEY = 'qn-dock'
 export const FILES_MIN = 320
 export const FILES_MAX = 1400
 export const TOOL_MIN = 200
-export const DEFAULT_DOCK: DockPrefs = { tool: null, filesWidth: 560, toolWidth: 280 }
+export const DEFAULT_DOCK: DockPrefs = { tool: null, filesWidth: 560, toolWidth: 280, previewWidth: null }
 
-const clamp = (value: unknown, fallback: number, min: number, max = Infinity): number =>
+const clamp = <T extends number | null>(value: unknown, fallback: T, min: number, max = Infinity): number | T =>
   typeof value === 'number' && Number.isFinite(value) ? Math.round(Math.min(max, Math.max(min, value))) : fallback
 
 export function toolPanelLayout(preferredWidth: number, availableWidth: number) {
@@ -39,6 +41,7 @@ export function parseDockPrefs(raw: string | null | undefined): DockPrefs {
       tool,
       filesWidth: clamp(x.filesWidth, DEFAULT_DOCK.filesWidth, FILES_MIN, FILES_MAX),
       toolWidth: clamp(x.toolWidth, DEFAULT_DOCK.toolWidth, TOOL_MIN),
+      previewWidth: clamp(x.previewWidth, null, TOOL_MIN),
     }
   } catch {
     return DEFAULT_DOCK
@@ -56,6 +59,7 @@ type DockState = DockPrefs & {
   hideTool: () => void
   setFilesWidth: (width: number) => void
   setToolWidth: (width: number) => void
+  setPreviewWidth: (width: number | null) => void
 }
 
 const read = (): DockPrefs => {
@@ -79,8 +83,8 @@ export const useDock = create<DockState>((set, get) => {
   const requestedTool = () => pendingTool ? pendingTool.tool : get().tool
   const update = (patch: Partial<DockPrefs & { view: DockView }>): void => {
     set(patch)
-    const { tool, filesWidth, toolWidth } = get()
-    persist({ tool, filesWidth, toolWidth })
+    const { tool, filesWidth, toolWidth, previewWidth } = get()
+    persist({ tool, filesWidth, toolWidth, previewWidth })
   }
   const setTool = (tool: DockTool | null): void => {
     if (tool === requestedTool()) return
@@ -124,5 +128,6 @@ export const useDock = create<DockState>((set, get) => {
     hideTool: () => setTool(null),
     setFilesWidth: (width) => update({ filesWidth: clamp(width, DEFAULT_DOCK.filesWidth, FILES_MIN, FILES_MAX) }),
     setToolWidth: (width) => update({ toolWidth: clamp(width, DEFAULT_DOCK.toolWidth, TOOL_MIN) }),
+    setPreviewWidth: (width) => update({ previewWidth: clamp(width, null, TOOL_MIN) }),
   }
 })

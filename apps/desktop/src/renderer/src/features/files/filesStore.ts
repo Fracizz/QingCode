@@ -128,7 +128,7 @@ export const useFiles = create<FilesState>((set, get) => ({
   handleOpen: (req) => {
     const incoming = createTab(req, `tab-${nextTabId++}`)
     const openTab = () => {
-      const result = upsertTab(get().tabs, incoming)
+      const result = upsertTab(get().tabs, incoming, req.kind === 'file' && req.preview === true)
       const { view, setView } = useDock.getState()
       set({ tabs: result.tabs, activeId: result.id, open: get().open || view !== 'files' })
       // 收起工作视图后，仍可通过快速打开直接看到文件。

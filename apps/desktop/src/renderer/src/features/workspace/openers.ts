@@ -8,7 +8,7 @@ export type OpenFileRequest = {
   /** 1 起始 */
   line?: number
   column?: number
-  /** 对话里的 HTML 预览引用直接打开预览。 */
+  /** HTML 首次打开默认预览。显式预览引用也会把已打开的标签切回预览。 */
   preview?: boolean
 }
 

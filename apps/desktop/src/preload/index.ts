@@ -14,6 +14,7 @@ const isSmoke = new URLSearchParams(window.location.search).get('smoke') === '1'
 const browserPreview: BrowserPreviewApi = {
   open: (owner, url, options) => ipcRenderer.invoke('browser-preview:open', owner, url, options),
   setBounds: (owner, bounds) => ipcRenderer.invoke('browser-preview:bounds', owner, bounds),
+  goBack: (owner) => ipcRenderer.invoke('browser-preview:back', owner),
   reload: (owner) => ipcRenderer.invoke('browser-preview:reload', owner),
   setSelecting: (owner, selecting) => {
     const accent = selecting ? getComputedStyle(document.documentElement).getPropertyValue('--color-qn-accent').trim() : ''

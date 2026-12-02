@@ -17,11 +17,10 @@ export function parsePreviewAddress(value: string): URL | null {
   }
 }
 
-export function displayPreviewUrl(value: string, original: URL, resolved: URL): string {
+export function replacePreviewOrigin(value: string, from: URL, to: URL): string {
   const url = new URL(value)
-  if (url.origin === resolved.origin && original.origin !== resolved.origin) {
-    // 本地转发端口只服务于预览；地址栏和批注还原为目标机所见的地址。
-    return `${original.origin}${url.pathname}${url.search}${url.hash}`
+  if (url.origin === from.origin && from.origin !== to.origin) {
+    return `${to.origin}${url.pathname}${url.search}${url.hash}`
   }
   return url.href
 }

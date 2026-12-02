@@ -155,9 +155,14 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
     ? getAccessSelection(state.access, { targetId: side.targetId, agent, threadId: sideThreadId }) : side?.draftAccess)
 
   useLayoutEffect(() => {
+    // 面板是工作区的直接子元素，按实际可用空间决定并排还是浮层。
     const container = panelRef.current?.parentElement
     if (!visible || !container) return
-    const measure = () => setAvailableWidth(container.clientWidth)
+    const measure = () => {
+      const width = container.clientWidth
+      // 隐藏或切换布局时可能暂时读到 0，等工作区恢复后再更新。
+      if (width > 0) setAvailableWidth(width)
+    }
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(container)
@@ -189,7 +194,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
     <aside
       ref={panelRef}
       aria-label={t('侧边对话')}
-      className={`${docked ? 'relative' : 'absolute inset-y-0 right-0 shadow-[var(--qn-shadow-dialog)]'} qn-side-chat qn-vt-side-chat z-20 flex min-h-0 max-w-full shrink-0 flex-col border-l border-qn-border bg-qn-bg [container-type:size]`}
+      className={`${visible ? 'flex' : 'hidden'} ${docked ? 'relative' : 'absolute inset-y-0 right-0 shadow-[var(--qn-shadow-dialog)]'} qn-side-chat qn-vt-side-chat z-20 min-h-0 max-w-full shrink-0 flex-col border-l border-qn-border bg-qn-bg [container-type:size]`}
       style={{ width }}
       onDragEnter={editing || side.expired || sendPending ? undefined : onDragEnter}
       onDragOver={(event) => { if (hasFiles(event)) event.preventDefault() }}

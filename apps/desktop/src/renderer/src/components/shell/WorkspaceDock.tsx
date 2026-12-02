@@ -1,13 +1,13 @@
 import { CalendarClock, FolderTree, GitBranch, Play, Search, X } from 'lucide-react'
-import { lazy, Suspense, useSyncExternalStore, type ReactNode } from 'react'
+import { lazy, Suspense, type ReactNode } from 'react'
 import { t } from '@qn/codex-client'
 import { FileExplorer, SearchPanel, toWorkspaceRoot } from '../../features/explorer'
 import { isWithinPath } from '../../features/explorer/treeModel'
 import { useFiles } from '../../features/files'
+import { useWorkspaceWidth } from '../../hooks/useWorkspaceWidth'
 import { useCodex } from '../../store/codex'
 import { FILES_MAX, FILES_MIN, TOOL_MIN, toolPanelLayout, useDock, type DockTool } from '../../store/dock'
 import { useTargets } from '../../store/targets'
-import { useUi } from '../../store/ui'
 import { Tip } from '../primitives'
 import { ResizeHandle } from '../ResizeHandle'
 import { IconButton, Spinner } from '../ui'
@@ -19,17 +19,6 @@ const SchedulePanel = lazy(() => import('../../features/schedule/SchedulePanel')
 
 function PaneLoading() {
   return <div className="m-auto"><Spinner label={t('正在加载…')} /></div>
-}
-
-function subscribeWindowResize(onResize: () => void) {
-  window.addEventListener('resize', onResize)
-  return () => window.removeEventListener('resize', onResize)
-}
-
-function useWorkspaceWidth() {
-  const windowWidth = useSyncExternalStore(subscribeWindowResize, () => window.innerWidth)
-  const sidebarWidth = useUi((s) => s.sidebarCollapsed ? 0 : s.sidebarWidth)
-  return windowWidth - sidebarWidth
 }
 
 export const DOCK_TOOLS: Array<{ id: DockTool; label: string; hint: string; icon: ReactNode }> = [

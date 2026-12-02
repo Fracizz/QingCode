@@ -13,6 +13,52 @@ import { TooltipProvider } from './primitives'
 import { ThreadRow } from './shell/ThreadRow'
 import { SideChat } from './SideChat'
 
+it('侧聊在工作区暂时测不到宽度时保留上次布局，恢复后跟随实际大小', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const initial = useCodex.getState()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  let workspaceWidth = 900
+  let resizeWorkspace = () => {}
+  Object.defineProperty(host, 'clientWidth', { get: () => workspaceWidth })
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private readonly onResize: () => void) {}
+    observe(element: Element) {
+      if (element === host) resizeWorkspace = this.onResize
+    }
+    disconnect() {}
+  })
+  const resize = (width: number) => act(() => {
+    workspaceWidth = width
+    resizeWorkspace()
+  })
+  try {
+    useCodex.setState({ currentTargetId: 'local', currentAgent: 'codex', currentThreadId: 'parent', currentCwd: '/work', sideChats: {} })
+    useCodex.getState().openSideChat()
+    await act(() => root.render(<TooltipProvider><SideChat /></TooltipProvider>))
+    const side = host.querySelector<HTMLElement>('.qn-side-chat')!
+    expect(side.style.width).toBe('580px')
+    expect(side.classList.contains('relative')).toBe(true)
+
+    await resize(0)
+    expect(side.style.width).toBe('580px')
+    expect(side.classList.contains('relative')).toBe(true)
+
+    await resize(510)
+    expect(side.style.width).toBe('462px')
+    expect(side.classList.contains('absolute')).toBe(true)
+
+    await resize(1200)
+    expect(side.style.width).toBe('600px')
+    expect(side.classList.contains('relative')).toBe(true)
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useCodex.setState(initial, true)
+    vi.unstubAllGlobals()
+  }
+})
+
 it.each([
   { running: true, queued: true, description: '当前回复会停止，未发送的内容会被丢弃。' },
   { running: true, queued: false, description: '当前回复会停止。' },

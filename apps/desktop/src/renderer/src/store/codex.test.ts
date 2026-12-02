@@ -8,6 +8,7 @@ import { applyThreadPrefs } from '../lib/threadPrefs'
 import { toThreadSummaries } from '../lib/threads'
 import { composerDraftKey, currentChatKey, currentSideApprovals, currentThreadApprovals, currentThreads, pendingDraftFor, pendingSendKey, threadListFor, useCodex } from './codex'
 import { newSideChat } from './codexState'
+import { useDock } from './dock'
 import { useModels } from './models'
 import { useTargets } from './targets'
 import { useThreadPrefs } from './threadPrefs'
@@ -1587,7 +1588,15 @@ describe('打开历史会话', () => {
     })
     const store = useCodex.getState
     await store().openThread('cached', agent)
-    await store().openThread('previous', agent)
+    const previousView = useDock.getState().view
+    try {
+      useDock.getState().setView('preview')
+      await store().openThread('previous', agent)
+      expect(store().currentThreadId).toBe('previous')
+      expect(useDock.getState().view).toBe('preview')
+    } finally {
+      useDock.setState({ view: previousView })
+    }
     const chat = { targetId: 'local', agent, threadId: 'cached' }
     useCodex.setState({ pendingSends: { [pendingSendKey(chat)]: [{
       id: 500, text: '排队消息', input: [{ type: 'text', text: '排队消息', text_elements: [] }], overrides: {},
