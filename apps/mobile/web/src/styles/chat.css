@@ -408,30 +408,20 @@
   font-size: var(--text-xs);
 }
 .qn-chat-surface .qn-body :is(.qn-thinking, .qn-turn-interrupted, .qn-fold-toggle) { font-size: var(--text-compact); }
-.qn-chat-surface .qn-body .qn-turn-continue {
+.qn-chat-surface .qn-body .qn-user-action.qn-turn-continue {
   position: relative;
   flex-shrink: 0;
-  gap: 6px;
+  gap: 4px;
   min-width: 44px;
   min-height: 32px;
-  padding: 0 12px;
+  padding: 0 6px;
   border-radius: var(--radius-lg);
-  font-size: var(--text-compact);
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 400;
   white-space: nowrap;
 }
 
-/* 扩到 44px 触控区，保持消息流的中断提示紧凑。 */
+/* 继续和消息操作同高，触控区仍保留 44px。 */
 .qn-turn-continue::before { position: absolute; inset: -6px 0; content: ''; }
-@media (hover: hover) {
-  .qn-chat-surface .qn-body .qn-turn-interrupted .qn-turn-continue:enabled:hover { background-color: var(--color-qn-control-active); }
-}
-
-.qn-chat-surface .qn-body .qn-user-action.qn-turn-continue {
-  gap: 4px;
-  padding-inline: 6px;
-  font-size: 12px;
-  font-weight: 400;
-}
 
 .qn-chat-surface .qn-body dialog .qn-button { font-size: 14px; }

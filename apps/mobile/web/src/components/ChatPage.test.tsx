@@ -833,7 +833,7 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
     expect(host.querySelector('[role="alert"]')).toBeNull()
     expect(toasts()).toBe('')
     expect(continueButton()?.textContent).toBe('继续')
-    expect(continueButton()?.classList.contains('qn-button-ghost')).toBe(false)
+    expect(continueButton()?.matches('.qn-user-action.qn-button-ghost')).toBe(true)
     await act(() => useApp.setState({ eventsConnected: false }))
     expect(continueButton()?.disabled).toBe(true)
     await act(() => continueButton()?.click())
@@ -868,6 +868,16 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
     expect(continueButton()?.disabled).toBe(true)
     expect(host.querySelector('textarea')?.value).toBe('未发送的草稿')
 
+    await act(() => {
+      useApp.setState({ sending: false })
+      setTurn({ ...thread, status: 'error', activity: 'interrupted', activeTurnId: null,
+        items: [...thread.items, { kind: 'user', id: 'resume', text: '继续' }],
+        turns: [{ id: 'turn', ...stopped, itemIds: ['message', 'reply', 'command'] }, { id: 'resumed', ...stopped, itemIds: ['resume'] }],
+      })
+    })
+    expect(continueButton()?.closest('[data-chat-entry="message"]')).not.toBeNull()
+    expect(host.querySelector('[data-chat-entry="resume"]')).toBeNull()
+
     // 接着停掉还没回复的一轮，它的消息没有留下：两次停止仍只提示一条。
     await act(() => {
       useApp.setState({ sending: false })
@@ -876,12 +886,14 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
       })
     })
     expect(host.textContent?.match(/本轮已中断/g)).toHaveLength(1)
-    expect(continueButton()?.closest('.qn-turn-interrupted')).not.toBeNull()
+    expect(continueButton()).toBeNull()
     await act(() => setTurn({ ...thread, status: 'error', activity: 'interrupted', activeTurnId: null,
       turns: [{ id: 'turn', ...stopped, itemIds: ['message', 'reply', 'command'] }, { id: 'retry', ...stopped, itemIds: [] }],
     }))
     expect(host.textContent?.match(/本轮已中断/g)).toHaveLength(1)
-    expect(continueButton()?.disabled).toBe(false)
+    expect(continueButton()).toBeNull()
+    await act(() => useApp.setState({ draftText: '' }))
+    expect(host.querySelector<HTMLButtonElement>('.qn-composer button[aria-label="继续"]')?.disabled).toBe(false)
 
     await act(() => setTurn({ ...thread, status: 'error', activity: 'failed', activeTurnId: null, error: '503: upstream down',
       items: [...thread.items, { kind: 'user', id: 'next', text: '开始下一轮' }],

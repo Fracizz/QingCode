@@ -8,7 +8,6 @@ import { ForceUpdateDialog } from './components/ForceUpdateDialog'
 import { HostKeyDialog } from './components/HostKeyDialog'
 import { LegacyDialog } from './components/LegacyImport'
 import { Notice } from './components/Notice'
-import { SshConnectionNotice } from './components/SshConnectionNotice'
 import { TooltipProvider, tooltipDelay } from './components/primitives'
 import { SharedTooltip } from './components/SharedTooltip'
 import { CreateProjectDialog } from './components/shell/CreateProjectDialog'
@@ -405,7 +404,6 @@ export default function App() {
           />
         )}
         <div className="qn-vt-main flex min-h-0 min-w-0 flex-1 flex-col justify-end">
-          <SshConnectionNotice onOpenConnections={() => openSettings('connections')} />
           <div className={chatVisible ? 'qn-vt-content relative flex min-h-0 min-w-0 flex-1' : 'hidden'}>
             <ChatPanel
               visible={chatVisible && !settingsOpen}

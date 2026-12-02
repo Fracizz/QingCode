@@ -387,10 +387,11 @@ export class TargetManager {
     return this.requestManagement(id, method, params, '直连目标需要由主机管理员安装或移除插件')
   }
 
-  readCcusage(id: string, agent: AgentKind, configDir?: string): Promise<unknown> {
-    if (!configDir) return this.request(id, 'plugins.ccusageRead', { agent })
+  readCcusage(id: string, agent: AgentKind, configDir?: string, refresh = false, timeZone?: string): Promise<unknown> {
+    const params = { agent, ...(refresh ? { refresh } : {}), ...(timeZone ? { timeZone } : {}) }
+    if (!configDir) return this.request(id, 'plugins.ccusageRead', params)
     // 直连授权不能查询客户端指定的目录，SSH 加速目标可通过现有管理通道使用配置。
-    return this.requestManagement(id, 'plugins.ccusageRead', { agent, configDir }, '请通过本机或 SSH 连接读取自定义配置的用量报表')
+    return this.requestManagement(id, 'plugins.ccusageRead', { ...params, configDir }, '请通过本机或 SSH 连接读取自定义配置的用量报表')
   }
 
   restartAgent(id: string, params: unknown): Promise<unknown> {

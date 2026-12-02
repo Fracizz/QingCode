@@ -90,8 +90,6 @@ export default {
   '部署中': 'Deploying',
   '连接失败': 'Connection failed',
   '重试连接': 'Retry connection',
-  '查看连接': 'View connections',
-  '{count} 台 SSH 主机连接失败': 'Could not connect to {count} SSH hosts',
   '自动连接需要已保存的 SSH 密码': 'Automatic connection requires a saved SSH password',
   '正在连接…': 'Connecting…',
   '正在连接「{name}」…': 'Connecting to “{name}”…',
@@ -135,6 +133,7 @@ export default {
 
   // 手机连接
   '已复制连接信息。含配对密码，请只发给自己': 'Connection info copied. It contains the pairing password, so send it only to yourself',
+  '复制命令': 'Copy command',
   '加载手机连接设置': 'Loading mobile connection settings',
   '加载手机连接设置失败': 'Failed to load mobile connection settings',
   '保存手机连接设置': 'Saving mobile connection settings',

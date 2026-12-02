@@ -72,7 +72,7 @@ export function createCcusagePlugin(stateDir: string): ManagedToolPlugin {
   }, probeCcusageVersion)
 }
 
-async function readCcusage(agent: AgentKind, configDir?: string, plugin?: ManagedToolPlugin): Promise<CcusageReport | null> {
+async function readCcusage(agent: AgentKind, configDir?: string, timeZone?: string, plugin?: ManagedToolPlugin): Promise<CcusageReport | null> {
   const env = usageEnv(agent, configDir)
   const command = await plugin?.managedExecutable() ?? await resolveCcusage(env)
   if (!command) return null
@@ -82,6 +82,7 @@ async function readCcusage(agent: AgentKind, configDir?: string, plugin?: Manage
     const config = join(cwd, 'ccusage.json')
     await writeFile(config, '{}', { mode: 0o600 })
     const args = [agent, 'daily', '--json', '--offline', '--no-cost', '--config', config]
+    if (timeZone) args.push('--timezone', timeZone)
     // Codex 的自动速度识别会查配置文件。报表只用 token，固定价格档位即可。
     if (agent === 'codex') args.push('--speed', 'standard')
     const stdout = await new Promise<string | null>((resolve) => {
@@ -89,27 +90,27 @@ async function readCcusage(agent: AgentKind, configDir?: string, plugin?: Manage
         (error, output) => resolve(error ? null : output))
     })
     const daily = stdout && parseCcusageDaily(JSON.parse(stdout) as unknown)
-    return daily ? { source: 'ccusage', readAt: Date.now(), daily } : null
+    return daily ? { source: 'ccusage', readAt: Date.now(), daily, ...(timeZone ? { timeZone } : {}) } : null
   } finally {
     await rm(cwd, { recursive: true, force: true }).catch(() => undefined)
   }
 }
 
 export function createManagedCcusageReader(plugin: ManagedToolPlugin) {
-  return createCcusageReader((agent, configDir) => readCcusage(agent, configDir, plugin))
+  return createCcusageReader((agent, configDir, timeZone) => readCcusage(agent, configDir, timeZone, plugin))
 }
 
 export function createCcusageReader(run = readCcusage) {
   const cached = new Map<string, { until: number; report: CcusageReport | null }>()
   const pending = new Map<string, Promise<CcusageReport | null>>()
-  return (agent: AgentKind, configDir?: string): Promise<CcusageReport | null> => {
-    const key = JSON.stringify([agent, configDir])
-    const current = cached.get(key)
-    if (current && current.until > Date.now()) return Promise.resolve(current.report)
+  return (agent: AgentKind, configDir?: string, refresh = false, timeZone?: string): Promise<CcusageReport | null> => {
+    const key = JSON.stringify([agent, configDir, timeZone])
     const inflight = pending.get(key)
     if (inflight) return inflight
+    const current = cached.get(key)
+    if (!refresh && current && current.until > Date.now()) return Promise.resolve(current.report)
     if (pending.size >= MAX_CACHE_ENTRIES) return Promise.resolve(null)
-    const request = run(agent, configDir).catch(() => null).then((report) => {
+    const request = run(agent, configDir, timeZone).catch(() => null).then((report) => {
       cached.delete(key)
       if (cached.size >= MAX_CACHE_ENTRIES) cached.delete(cached.keys().next().value!)
       cached.set(key, { until: Date.now() + CACHE_MS, report })

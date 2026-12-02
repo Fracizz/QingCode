@@ -33,7 +33,7 @@ export function ImageAttachmentChip({
           type="button"
           aria-label={t('查看图片 {name}', { name: item.name })}
           aria-haspopup="dialog"
-          className="block cursor-zoom-in rounded-md focus-visible:outline-2 focus-visible:outline-qn-outline-hover"
+          className="block rounded-md outline-offset-2 hover:outline hover:outline-qn-outline-hover focus-visible:outline-2 focus-visible:outline-qn-outline-hover"
           onClick={(event) => preview.open(event.currentTarget)}
         >
           <img src={item.dataUrl} alt="" className="size-11 shrink-0 rounded-md bg-qn-bg object-contain" />

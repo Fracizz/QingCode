@@ -36,7 +36,7 @@ export function clearImportedUsageReports(userData: string, targetId: string): P
   return rm(reportFile(userData, targetId), { force: true })
 }
 
-type ReadCcusage = (targetId: string, agent: AgentKind, configDir?: string) => Promise<unknown>
+type ReadCcusage = (targetId: string, agent: AgentKind, configDir: string | undefined, refresh: boolean, timeZone?: string) => Promise<unknown>
 
 export function registerUsageReportMethods(
   router: BackendRouter,
@@ -44,9 +44,9 @@ export function registerUsageReportMethods(
   readCcusage?: ReadCcusage,
   readCcusageStatus?: (targetId: string) => Promise<unknown>,
 ): void {
-  async function liveReport(targetId: string, agent: AgentKind, configDir?: string): Promise<CcusageReport | null> {
+  async function liveReport(targetId: string, agent: AgentKind, configDir: string | null | undefined, refresh: boolean, timeZone?: string): Promise<CcusageReport | null> {
     try {
-      return parseCcusageReport(await readCcusage?.(targetId, agent, configDir ?? undefined))
+      return parseCcusageReport(await readCcusage?.(targetId, agent, configDir ?? undefined, refresh, timeZone))
     } catch {
       // 目标未连接、没有工具或服务版本较旧时，继续使用手动报表。
       return null
@@ -65,7 +65,7 @@ export function registerUsageReportMethods(
     const preferences = agents[targetId]
     const enabled = (agent ? [agent] : USAGE_REPORT_AGENTS).filter((kind) => preferences?.[kind]?.enabled !== false)
     const live = await Promise.all(enabled.map(async (agent) => {
-      const report = await liveReport(targetId, agent, preferences?.[agent]?.configDir ?? undefined)
+      const report = await liveReport(targetId, agent, preferences?.[agent]?.configDir, params.refresh === true, params.timeZone)
       if (report) reports[agent] = report
       return report
     }))
@@ -82,7 +82,7 @@ export function registerUsageReportMethods(
     requireTarget(await readTargets(userData), targetId)
     if (!isAgentKind(agent)) throw new RouterError('invalid_params', '未知 Agent')
     const { agents } = await readAppSettings(userData)
-    return liveReport(targetId, agent, agents[targetId]?.[agent]?.configDir ?? undefined)
+    return liveReport(targetId, agent, agents[targetId]?.[agent]?.configDir, params?.refresh === true, params?.timeZone)
   })
 
   router.register('usageReports.import', (params) => {

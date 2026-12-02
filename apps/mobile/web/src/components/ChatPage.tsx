@@ -673,7 +673,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
           <li key={name}><span className="font-medium">/{name}</span> <span className="text-sm text-qn-muted">{commandReason(id) ?? description}</span></li>
         ))}</ul>
       </Dialog>}
-      {activeCommand === 'status' && selectedTargetId && <Dialog title={t('{agent} 额度', { agent: agentLabel(selectedAgent) })} onClose={closeCommand}>
+      {activeCommand === 'status' && selectedTargetId && <Dialog title={t('{agent} 用量', { agent: agentLabel(selectedAgent) })} onClose={closeCommand}>
         <AgentQuota targetId={selectedTargetId} agent={selectedAgent} showUsage />
       </Dialog>}
       {activeCommand === 'permissions' && <Dialog title={t('对话访问权限')} onClose={closeCommand}>

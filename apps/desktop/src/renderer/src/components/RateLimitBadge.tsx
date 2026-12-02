@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from 'react'
 import {
+  AGENT_CAPABILITIES,
   t,
   accountReadErrorText,
   claudeQuotaReportedAt,
@@ -16,10 +17,12 @@ import {
   tightestPercent,
   windowLabel,
   type RateLimitWindow,
+  type UsageReport,
 } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
 import { agentPrefs } from '../features/settings/settingsModel'
 import { useSettings } from '../features/settings/settingsStore'
+import { call } from '../lib/backend'
 import { claudeRateLimitStatus } from '../lib/claudeUsage'
 import {
   severityBarClass,
@@ -30,7 +33,8 @@ import { entryFor, type RateLimitEntry } from '../lib/rateLimitsEntry'
 import { agentLabel, DEFAULT_AGENT, sessionKey } from '../lib/agents'
 import { useCodex } from '../store/codex'
 import { quotaReadingKey, useRateLimits } from '../store/rateLimits'
-import { AccountUsageSummary } from './AccountUsageSummary'
+import { useTargets } from '../store/targets'
+import { AccountUsageSummary, TargetUsageSummary } from './AccountUsageSummary'
 import { AgentIcon } from './AgentIcon'
 import { RefreshIcon } from './LoadingIcon'
 import { ProgressRing } from './ProgressRing'
@@ -121,16 +125,35 @@ function Body({
   const opening = useCodex((state) => state.sessions[sessionKey(targetId, agent)]?.opening === true)
   const refresh = useRateLimits((s) => s.refresh)
   const refreshUsage = useRateLimits((s) => s.refreshAccountUsage)
+  const ready = useTargets((s) => s.states[targetId]?.state === 'ready')
+  const [report, setReport] = useState<UsageReport>()
+  const [reportLoading, setReportLoading] = useState(true)
   const [reportRevision, setReportRevision] = useState(0)
   const busy = entry?.loading === true || entry?.usageLoading === true || opening
+  const hasQuota = AGENT_CAPABILITIES[agent].rateLimits
 
   useEffect(() => {
     if (agent === 'codex' && opened && !opening) void refreshUsage(targetId)
     if (agent === 'claude' && opened && !opening) void refresh(targetId, agent, 'detail')
   }, [agent, opened, opening, refresh, refreshUsage, targetId])
 
+  useEffect(() => {
+    let active = true
+    setReportLoading(true)
+    void call('usageReports.list', {
+      targetId, agent, preferLive: ready, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      ...(reportRevision > 0 ? { refresh: true } : {}),
+    }).then((reports) => {
+      if (active) setReport(reports[agent])
+    }).catch(() => {}).finally(() => {
+      if (active) setReportLoading(false)
+    })
+    return () => { active = false }
+  }, [targetId, agent, ready, reportRevision])
+
   async function refreshManually() {
-    if (agent === 'codex') setReportRevision((revision) => revision + 1)
+    setReportRevision((revision) => revision + 1)
+    if (!hasQuota || (agent === 'claude' && !opened)) return
     if (agent === 'codex' && !opened && !await useCodex.getState().ensureOpen(targetId, agent)) return
     await Promise.all([
       refresh(targetId, agent, 'manual'),
@@ -142,19 +165,19 @@ function Body({
     <div className="flex min-h-0 flex-col text-ui">
       <div className={`flex shrink-0 items-center justify-between gap-2 ${popoverTitleId ? 'px-4 pb-2 pt-3' : 'mb-2'}`}>
         <h2 id={popoverTitleId} className="font-semibold">
-          {agent === 'codex' ? t('Codex 用量') : `${agentLabel(agent)} ${t('额度')}`}
+          {t('{agent} 用量', { agent: agentLabel(agent) })}
         </h2>
         <button
           type="button"
           className="qn-button-subtle flex shrink-0 items-center gap-1 px-2 py-1 text-ui-sm"
-          disabled={busy || (agent === 'claude' && !opened)}
+          disabled={busy || reportLoading || (!ready && agent !== 'codex' && !opened)}
           onClick={() => void refreshManually()}
         >
-          <RefreshIcon size={12} loading={busy} /> {t('刷新')}
+          <RefreshIcon size={12} loading={busy || reportLoading} /> {t('刷新')}
         </button>
       </div>
 
-      <div className={popoverTitleId ? 'qn-scroll min-h-0 overflow-y-auto overscroll-contain px-4 pb-4' : undefined}>
+      <div className={`space-y-4 ${popoverTitleId ? 'qn-scroll min-h-0 overflow-y-auto overscroll-contain px-4 pb-4' : ''}`}>
         {agent === 'claude' ? (
           <div className="space-y-2">
             {liveClaude ? (
@@ -181,7 +204,7 @@ function Body({
             {entry?.error && <p className="text-ui-sm text-qn-danger">{accountReadErrorText(entry.error)}</p>}
             <p className="text-ui-sm text-qn-muted">{time}</p>
           </div>
-        ) : (
+        ) : agent === 'codex' && (
           <div className="space-y-4">
             <section className="space-y-2" aria-label={t('额度')}>
               <div className="flex flex-wrap items-baseline justify-between gap-x-2">
@@ -222,8 +245,7 @@ function Body({
               <ResetCredits key={targetId} targetId={targetId} entry={entry} opened={opened} now={now} />
             </section>
 
-            <AccountUsageSummary key={targetId} entry={entry} opened={opened}
-              targetId={targetId} now={now} reportRevision={reportRevision} />
+            <AccountUsageSummary entry={entry} opened={opened} now={now} report={report} />
             {entry?.account && (
               <section className="space-y-2" aria-label={t('账号')}>
                 <h3 className="font-semibold">{t('账号')}</h3>
@@ -247,6 +269,10 @@ function Body({
             )}
           </div>
         )}
+        {report && <TargetUsageSummary report={report} now={now} />}
+        {!hasQuota && !report && <p role="status" className="text-ui-sm text-qn-muted">
+          {reportLoading ? t('正在处理用量报表…') : t('暂无用量数据')}
+        </p>}
       </div>
     </div>
   )
@@ -256,7 +282,7 @@ export function RateLimitDetails({ targetId, agent }: {
   targetId: string; agent: AgentKind
 }) {
   const entry = useQuotaEntry(targetId, agent)
-  return <Body targetId={targetId} agent={agent} entry={entry} now={Date.now()} />
+  return <Body key={JSON.stringify([targetId, agent])} targetId={targetId} agent={agent} entry={entry} now={Date.now()} />
 }
 
 export function RateLimitBadge({
@@ -279,15 +305,7 @@ export function RateLimitBadge({
   }, [open])
 
   if (!targetId) return null
-  // pi 没有额度接口：保留同尺寸的静态占位，切换 Agent 时右侧不跳动；不可点，避免打开空弹层。
-  if (agent === 'pi') {
-    return (
-      <span className="flex h-6 items-center gap-1.5 rounded-md bg-qn-quota-badge px-2 text-ui-sm leading-4 text-qn-muted">
-        <AgentIcon agent={agent} size={13} />
-        {t('暂无额度数据')}
-      </span>
-    )
-  }
+  const hasQuota = AGENT_CAPABILITIES[agent].rateLimits
   const snapshot = entry?.snapshot ?? null
   const level = severity(snapshot)
   // Claude 已触顶或只有单个上报值时沿用整句状态；有窗口数据时与 Codex 一样逐窗口展示。
@@ -309,7 +327,7 @@ export function RateLimitBadge({
         <button
           type="button"
           className="flex h-6 items-center gap-1.5 rounded-md bg-qn-quota-badge px-2 text-ui-sm leading-4 text-qn-muted hover:bg-qn-quota-badge-active data-[state=open]:bg-qn-quota-badge-active"
-          aria-label={t('查看 {agent} 额度详情', { agent: agentLabel(agent) })}
+          aria-label={t('查看 {agent} 用量详情', { agent: agentLabel(agent) })}
         >
           <AgentIcon agent={agent} size={13} />
           {remaining !== null && <ProgressRing percent={remaining} size={13} />}
@@ -323,14 +341,14 @@ export function RateLimitBadge({
             </span>
           )) : (
             <span className={severityTextClass(level)}>
-              {claudeStatus ? claudeRateLimitStatus(snapshot) : t('暂无额度数据')}
+              {!hasQuota ? t('用量') : claudeStatus ? claudeRateLimitStatus(snapshot) : t('暂无额度数据')}
             </span>
           )}
         </button>
       </PopoverTrigger>
       <PopoverContent align="end" aria-labelledby={titleId}
         className={`flex max-h-[min(600px,var(--radix-popover-content-available-height))] max-w-[calc(100vw-16px)] flex-col overflow-hidden ${agent === 'codex' ? 'w-[26rem]' : 'w-80'}`}>
-        <Body targetId={targetId} agent={agent} entry={entry} now={now} popoverTitleId={titleId} />
+        <Body key={JSON.stringify([targetId, agent])} targetId={targetId} agent={agent} entry={entry} now={now} popoverTitleId={titleId} />
       </PopoverContent>
     </PopoverRoot>
   )

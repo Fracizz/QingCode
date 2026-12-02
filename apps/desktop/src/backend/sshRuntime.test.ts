@@ -6,12 +6,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { expect, it, vi } from 'vitest'
-import { buildProbeCommand } from './remoteCommands'
+import { sshNodeInstallCommand } from '../shared/sshNodeInstall'
+import { buildProbeCommand, buildWindowsFallbackProbeCommand } from './remoteCommands'
 import { connectSshTarget, testSshTarget } from './sshTarget'
 import { ServerClient } from './serverClient'
 
 let home: string
 let connectError: Error | undefined
+let windowsWithoutNode = false
 const uploads: string[] = []
 const exec = promisify(execFile)
 type Channel = EventEmitter & { stderr: EventEmitter }
@@ -30,6 +32,15 @@ vi.mock('ssh2', () => ({
     exec(command: string, cb: (error: null, channel: Channel) => void) {
       const channel = Object.assign(new EventEmitter(), { stderr: new EventEmitter() })
       cb(null, channel)
+      if (windowsWithoutNode) {
+        const identified = command === buildWindowsFallbackProbeCommand()
+        queueMicrotask(() => {
+          if (identified) channel.emit('data', 'QN_OS=win32\nQN_HOME=C:/Users/u\nQN_ARCH=AMD64\n')
+          channel.emit('exit', identified ? 0 : 1)
+          channel.emit('close')
+        })
+        return
+      }
       const run = command === buildProbeCommand()
         ? Promise.resolve({ stdout: `QN_OS=Linux\nQN_HOME=${home}\nQN_ARCH=x86_64\nQN_SHA256SUM=sha256sum` })
         : exec('/bin/sh', ['-c', command], { env: { ...process.env, HOME: home } })
@@ -70,6 +81,36 @@ it.each([
     })).rejects.toThrow(hint)
   } finally {
     connectError = undefined
+  }
+})
+
+it.each([
+  { os: 'Linux', install: 'nvm install --lts && node -v' },
+  { os: 'Windows', install: 'winget install --id OpenJS.NodeJS.LTS --exact' },
+])('$os 缺少可用运行时时，试连和正式连接都给出同一条安装命令', async ({ os, install }) => {
+  home = await mkdtemp(join(tmpdir(), 'qn-ssh-node-hint-'))
+  windowsWithoutNode = os === 'Windows'
+  try {
+    const server = join(home, 'server')
+    const script = 'server fixture'
+    await mkdir(server)
+    await writeFile(join(server, 'qn-server.cjs'), script)
+    await writeFile(join(server, 'qn-server.json'), JSON.stringify({ version: '1', sha256: sha(script) }))
+    const context = {
+      resourcesPath: home, userData: home, appVersion: '1',
+      target: { id: 't', kind: 'ssh', name: 'test', host: 'host', port: 22, username: 'u', auth: { kind: 'password' } },
+      credentials: { password: 'test' }, gate: { verify: async () => true },
+      hooks: { onState: vi.fn(), onClose: vi.fn(), onEvent: vi.fn(), onCodexRecv: vi.fn() },
+    } as const
+    uploads.length = 0
+    const error = await testSshTarget(context).catch((cause: unknown) => cause)
+    expect(error).toBeInstanceOf(Error)
+    expect(sshNodeInstallCommand((error as Error).message)).toContain(install)
+    await expect(connectSshTarget(context)).rejects.toThrow((error as Error).message)
+    expect(uploads).toEqual([])
+  } finally {
+    windowsWithoutNode = false
+    await rm(home, { recursive: true, force: true })
   }
 })
 

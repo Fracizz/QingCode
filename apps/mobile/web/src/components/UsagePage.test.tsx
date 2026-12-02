@@ -31,7 +31,9 @@ it.each([false, true])('手机读取历史报表，仅在确认缺少 ccusage �
   }
   const target: SshTarget = { id: 'reports-target', kind: 'ssh', name: 'Remote', host: 'example.invalid', port: 22, username: 'user', auth: { kind: 'agent' } }
   const day = { date: '2026-12-01', inputTokens: 12, outputTokens: 4, cacheReadTokens: 10, cacheCreationTokens: 1, totalTokens: 27 }
-  const report = { importedAt: Date.now(), daily: [day] }
+  const report = { importedAt: Date.now(), daily: [
+    { ...day, date: '2026-11-15', inputTokens: 20, totalTokens: 35 }, day,
+  ] }
   const reports = missing ? { codex: report, claude: report, ccusageMissing: true }
     : { codex: report, claude: report, pi: { source: 'ccusage', readAt: Date.now(), daily: [day] } }
   const rpc = vi.fn().mockResolvedValue(reports)
@@ -41,17 +43,26 @@ it.each([false, true])('手机读取历史报表，仅在确认缺少 ccusage �
     targetStates: missing ? { [target.id]: { id: target.id, state: 'ready' } } : {},
     agentSettings: { defaultAgent: 'codex', agents: {} },
     loadTargets: vi.fn().mockResolvedValue(undefined), loadAgentSettings: vi.fn().mockResolvedValue(undefined),
+    ensureOpen: vi.fn().mockResolvedValue(false),
   })
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   try {
     await act(() => root.render(<UsageHome />))
     await act(() => host.querySelector<HTMLButtonElement>('.qn-usage-host-open')!.click())
-    expect(rpc).toHaveBeenCalledWith(desktop, 'usageReports.list', { targetId: target.id, preferLive: true })
+    expect(rpc).toHaveBeenCalledWith(desktop, 'usageReports.list', { targetId: target.id, preferLive: true, timeZone: expect.any(String) })
     const today = [...host.querySelectorAll('.qn-usage-card[aria-label="Codex"] .qn-usage-stat')]
       .find((tile) => tile.querySelector('dt')?.textContent === '目标机今日用量')
     expect(today?.textContent).toContain('27tokens')
     expect(today?.textContent).toContain('来源 ccusage 导入报表')
+    const codex = host.querySelector('.qn-usage-card[aria-label="Codex"] [aria-label="目标机历史用量"]')!
+    const range = [...codex.querySelectorAll('button')].find((item) => item.textContent === '近 30 天')!
+    await act(() => range.click())
+    expect(range.getAttribute('aria-pressed')).toBe('true')
+    expect(codex.textContent).toContain('近 30 天62tokens')
+    expect(codex.textContent).toContain('输入 token32')
+    expect(codex.querySelector('button[aria-label="11/15 35 tokens"]')).not.toBeNull()
+    expect(rpc.mock.calls.filter(([, method]) => method === 'usageReports.list')).toHaveLength(1)
     for (const agent of ['Codex', 'Claude', 'pi']) {
       const card = host.querySelector(`.qn-usage-card[aria-label="${agent}"]`)
       expect(card?.textContent).toContain('目标机历史用量')
@@ -63,6 +74,13 @@ it.each([false, true])('手机读取历史报表，仅在确认缺少 ccusage �
     if (!missing) {
       expect(host.querySelector('.qn-usage-card[aria-label="pi"]')?.textContent).toContain('来源 ccusage')
       expect(host.querySelector('.qn-usage-card[aria-label="pi"]')?.textContent).toContain('读取时间')
+    }
+    if (missing) {
+      rpc.mockResolvedValue({ codex: { source: 'ccusage', readAt: Date.now(), daily: [{ ...day, totalTokens: 50 }] } })
+      await pullToRefresh(host.querySelector('main')!)
+      expect(rpc).toHaveBeenLastCalledWith(desktop, 'usageReports.list', { targetId: target.id, preferLive: true, refresh: true, timeZone: expect.any(String) })
+      expect(today?.textContent).toContain('50tokens来源 ccusage')
+      expect(today?.textContent).not.toContain('导入报表')
     }
   } finally {
     await act(() => root.unmount())

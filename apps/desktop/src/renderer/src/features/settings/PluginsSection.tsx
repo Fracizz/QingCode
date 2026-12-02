@@ -54,10 +54,10 @@ export function PluginsSection({ visible }: { visible: (itemId: string) => boole
   }
 
   return (
-    <div className="space-y-4">
+    <div className="@container space-y-4">
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-ui-sm text-qn-muted">{t('插件目标机')}</span>
-        <Select aria-label={t('插件目标机')} className="w-72 max-w-full" value={id ?? ''} onValueChange={setSelection}
+        <Select aria-label={t('插件目标机')} className="w-60 max-w-full" value={id ?? ''} onValueChange={setSelection}
           options={targets.map((item) => ({ value: item.id, label: targetDisplayName(item) }))} />
         {(showRg || showCcusage) && <button type="button" className="qn-button-subtle" disabled={importing} onClick={() => void importPackage()}>
           {t('导入离线包')}
@@ -70,10 +70,17 @@ export function PluginsSection({ visible }: { visible: (itemId: string) => boole
         </p>}
       </>}
       {visible('agent-plugins') && <AgentPluginsSection targetId={id} targetName={name} ready={ready} />}
-      {showRg && <OfflineToolsSection target={target} targetName={name} ready={ready} catalogRevision={catalogRevision}
-        installationRevision={installationRevisions.rg} onDistribute={setDistribution} />}
-      {showCcusage && <OfflineToolsSection tool="ccusage" target={target} targetName={name} ready={ready} catalogRevision={catalogRevision}
-        installationRevision={installationRevisions.ccusage} onDistribute={setDistribution} />}
+      {(showRg || showCcusage) && (
+        <div className="space-y-2">
+          <h3 className="font-medium">{t('离线工具')}</h3>
+          <div className="grid items-start gap-3 @2xl:grid-cols-2">
+            {showRg && <OfflineToolCard tool="rg" target={target} targetName={name} ready={ready} catalogRevision={catalogRevision}
+              installationRevision={installationRevisions.rg} onDistribute={setDistribution} />}
+            {showCcusage && <OfflineToolCard tool="ccusage" target={target} targetName={name} ready={ready} catalogRevision={catalogRevision}
+              installationRevision={installationRevisions.ccusage} onDistribute={setDistribution} />}
+          </div>
+        </div>
+      )}
       {distribution && <PluginDistributionDialog pack={distribution} onClose={() => setDistribution(null)}
         onFinished={(tool) => setInstallationRevisions((revisions) => ({ ...revisions, [tool]: revisions[tool] + 1 }))} />}
     </div>
@@ -84,14 +91,14 @@ type Confirmation =
   | { kind: 'install'; id: string; candidate: RgPluginInfo; installed?: RgPluginInfo }
   | { kind: 'remove'; id: string; installed: RgPluginInfo }
 
-function OfflineToolsSection({ target, targetName, ready, catalogRevision, installationRevision, onDistribute, tool = 'rg' }: {
+function OfflineToolCard({ target, targetName, ready, catalogRevision, installationRevision, onDistribute, tool }: {
   target?: Target
   targetName?: string
   ready: boolean
   catalogRevision: number
   installationRevision: number
   onDistribute: (pack: OfflinePackage) => void
-  tool?: OfflinePluginTool
+  tool: OfflinePluginTool
 }) {
   const id = target?.id
   const [revision, setRevision] = useState(0)
@@ -167,25 +174,27 @@ function OfflineToolsSection({ target, targetName, ready, catalogRevision, insta
   }
 
   return (
-    <section className="space-y-3 rounded-lg bg-qn-inset p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h3 className="font-medium">{isRg ? t('离线工具') : t('ccusage 离线工具')}</h3>
-          {isRg && <p className="text-ui-sm text-qn-muted">ripgrep (rg) · {t('加速目标机上的文件名和内容搜索。')}</p>}
-        </div>
-        <div className="flex items-center gap-2">
-          <IconButton label={t('刷新离线工具状态')} disabled={!ready || pending} onClick={refresh}>
+    <section className="min-w-0 space-y-3 rounded-xl bg-qn-card p-4 shadow-[var(--qn-card-shadow)]">
+      <header>
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 py-1">
+            <h4 className="font-medium">{isRg ? 'ripgrep (rg)' : 'ccusage'}</h4>
+            {status?.platform && <span className="font-mono text-ui-xs text-qn-muted">{status.platform}</span>}
+          </div>
+          <IconButton label={t('刷新 {tool} 状态', { tool })} disabled={!ready || pending} onClick={refresh}>
             <RotateCw size={15} />
           </IconButton>
         </div>
-      </div>
+        <p className="text-ui-sm text-qn-muted">
+          {isRg ? t('加速目标机上的文件名和内容搜索。') : t('读取目标机的历史用量。')}
+        </p>
+      </header>
       <ErrorNote message={error && (!error.id || error.id === id) ? error.message : null} onClose={() => setError(undefined)} />
       <ErrorNote message={current?.error ?? null} />
       {!ready && <p className="text-ui-sm text-qn-muted">{t('请先连接目标')}</p>}
       {ready && !current && <Spinner label={t('正在检测 {tool}…', { tool })} />}
-      {status && target && <div className="space-y-2.5 rounded-lg bg-qn-panel p-3">
-        {status.platform && <p className="font-mono text-ui-xs text-qn-muted">{status.platform}</p>}
-        <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-ui-sm">
+      {status && target && <div className="space-y-2.5">
+        <dl className="grid grid-cols-[minmax(0,min(50%,10rem))_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-ui-sm [overflow-wrap:anywhere]">
           <dt className="text-qn-muted">{isRg ? t('搜索实际使用') : t('报表实际使用')}</dt>
           <dd>{sourceLabel(status, tool)}</dd>
           <dt className="text-qn-muted">{t('目标机托管版本')}</dt>
@@ -194,7 +203,7 @@ function OfflineToolsSection({ target, targetName, ready, catalogRevision, insta
           <dd>{matching?.version ?? (loadingPackages ? t('正在加载…') : t('暂无匹配的离线包'))}</dd>
         </dl>
         {target.kind === 'direct' ? <p className="text-ui-sm text-qn-muted">{t('直连目标需要由主机管理员安装或移除插件')}</p> : (
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 empty:hidden">
             {matching && matching.sha256 !== installed?.sha256 && (
               <button type="button" disabled={pending} className="qn-button-subtle"
                 onClick={() => setConfirmation({ kind: 'install', id: target.id, candidate: matching, installed })}>
@@ -212,11 +221,11 @@ function OfflineToolsSection({ target, targetName, ready, catalogRevision, insta
           </div>
         )}
       </div>}
-      {packages.length > 0 && <>
-        <h4 className="text-ui-sm text-qn-muted">{t('本机缓存的离线包')}</h4>
-        <ul className="space-y-1">
+      {packages.length > 0 && <div className="border-t border-qn-card-divider pt-2">
+        <h5 className="text-ui-sm text-qn-muted">{t('本机缓存的离线包')}</h5>
+        <ul className="mt-1 divide-y divide-qn-card-divider">
           {packages.map((pack) => (
-            <li key={pack.platform} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-qn-panel px-2.5 py-0.5">
+            <li key={pack.platform} className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 py-1">
               <span className="font-mono text-ui-sm text-qn-muted">{pack.platform} · {pack.version}</span>
               <div className="flex items-center gap-2">
                 <button type="button" className="qn-button-subtle" disabled={pending || loadingPackages}
@@ -231,7 +240,7 @@ function OfflineToolsSection({ target, targetName, ready, catalogRevision, insta
             </li>
           ))}
         </ul>
-      </>}
+      </div>}
       {pending && <Spinner label={t('正在处理离线工具…')} />}
       {action && targetName && <Modal
         title={action.kind === 'remove' ? t('移除托管版') : action.installed ? t('替换托管版') : t('安装 {tool} {version}', { tool, version: action.candidate.version })}

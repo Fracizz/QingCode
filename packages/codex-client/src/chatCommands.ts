@@ -13,9 +13,9 @@ export const chatCommands = [
   { id: 'stop', name: 'stop', description: t('停止当前运行') },
   { id: 'refresh', name: 'refresh', description: t('刷新对话列表') },
   { id: 'compact', name: COMPACT_COMMAND_NAME, description: t('压缩当前对话的上下文') },
-  { id: 'status', name: 'status', description: t('查看账号额度与重置时间') },
-  { id: 'status', name: 'usage', description: t('查看账号额度与重置时间') },
-  { id: 'status', name: 'quota', description: t('查看账号额度与重置时间') },
+  { id: 'status', name: 'status', description: t('查看 Agent 用量详情') },
+  { id: 'status', name: 'usage', description: t('查看 Agent 用量详情') },
+  { id: 'status', name: 'quota', description: t('查看 Agent 用量详情') },
   { id: 'context', name: 'context', description: t('查看上下文或最近一轮用量') },
   { id: 'model', name: 'model', description: t('选择模型和推理强度') },
   { id: 'permissions', name: 'permissions', description: t('查看对话访问权限') },
@@ -88,7 +88,6 @@ export function chatCommandUnavailable(id: ChatCommandId, state: {
   if (id === 'stop') {
     return state.running ? null : t('当前没有运行中的轮次')
   }
-  if (id === 'status' && state.agent === 'pi') return t('pi 暂无账号额度数据')
   if (id === 'fork' && !AGENT_CAPABILITIES[state.agent].fork) return t('当前对话不支持创建分支')
   if (id === 'compact') return state.compactBlocked
   if (id === 'plan') return AGENT_CAPABILITIES[state.agent].planMode ? state.planBlocked ?? null : t('当前 Agent 不支持计划模式')

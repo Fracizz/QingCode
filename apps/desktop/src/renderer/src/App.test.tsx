@@ -385,7 +385,7 @@ it('可在设置连接页连接 SSH 主机并确认其 Server 更新', async () 
   }
 })
 
-it('SSH 后台连接失败时汇总提示，可打开连接页查看原因并重试', async () => {
+it('SSH 后台连接失败只在远程连接入口标记，可打开连接页查看原因并重试', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   const originalTargets = useTargets.getState()
@@ -400,29 +400,35 @@ it('SSH 后台连接失败时汇总提示，可打开连接页查看原因并重
     states: { local: localState, ...Object.fromEntries(targets.map(({ id }) => [id, { id, state: 'error', detail: reason } as const])) },
   })
   useTargets.setState({ targets: [LOCAL_TARGET, remote, other], loaded: true, selectedId: LOCAL_TARGET.id,
-    states: { local: localState }, connectErrors: {}, load: vi.fn(async () => undefined), connect })
+    states: { local: localState }, sidebarIds: [], connectErrors: {}, load: vi.fn(async () => undefined), connect })
   useUi.setState({ sidebarCollapsed: true })
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
-  const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('button')]
-    .find((item) => item.textContent?.trim() === label || item.getAttribute('aria-label') === label)
+  const connectionEntry = () => host.querySelector<HTMLButtonElement>('[aria-label="远程连接 · 连接失败"]')
+  const mainAlert = () => host.querySelector('.qn-vt-main [role="alert"]')
 
   try {
     await act(() => root.render(<App />))
     await act(() => fail(remote, other))
-    expect(host.querySelector('[role="alert"]')?.textContent).toBe('2 台 SSH 主机连接失败')
-    await act(() => button('关闭提示')!.click())
-    expect(button('查看连接')).toBeUndefined()
+    expect(mainAlert()).toBeNull()
+    expect(connectionEntry()).toBeNull()
 
+    await act(() => useUi.setState({ sidebarCollapsed: false }))
+    expect(connectionEntry()?.querySelector('.bg-qn-danger')).toBeTruthy()
+    expect(mainAlert()).toBeNull()
     await act(() => fail(remote))
-    expect(host.querySelector('[role="alert"]')?.textContent).toBe(`无法连接到「${remote.name}」`)
-    await act(() => button('查看连接')!.click())
+    expect(connectionEntry()).toBeTruthy()
+    await act(() => connectionEntry()!.click())
     await act(() => vi.dynamicImportSettled())
     const settings = host.querySelector('main[aria-labelledby="settings-title"]')!
     const failedRow = [...settings.querySelectorAll('li')].find((row) => row.textContent?.includes(remote.name))
     expect(failedRow?.querySelector('[role="alert"]')?.textContent).toBe(`连接失败\n${reason}`)
-    await act(() => button('重试连接')!.click())
+    const retry = [...failedRow!.querySelectorAll('button')].find((button) => button.textContent?.trim() === '重试连接')!
+    await act(() => retry.click())
     expect(connect).toHaveBeenCalledExactlyOnceWith(remote.id)
+    await act(() => useTargets.setState({ states: { local: localState, [remote.id]: { id: remote.id, state: 'ready' } } }))
+    expect(connectionEntry()).toBeNull()
+    expect(failedRow?.querySelector('[role="alert"]')).toBeNull()
   } finally {
     await act(() => root.unmount())
     host.remove()

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent, type ReactNode, type Ref, type SyntheticEvent } from 'react'
+import { useEffect, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode, type Ref, type SyntheticEvent } from 'react'
 import { Minus, Plus } from 'lucide-react'
 import { t } from '@qn/codex-client'
 import { cn } from '../lib/cn'
@@ -10,6 +10,7 @@ const MAX_ZOOM = ZOOM_LEVELS.at(-1)!
 // 每像素滚动量对应的指数缩放系数：鼠标一格（约 100px）约 ±22%，触控板捏合的小增量自然连续。
 const WHEEL_ZOOM_SPEED = 0.002
 const WHEEL_DELTA_LIMIT = 120
+const PAN_THRESHOLD = 4
 const ZOOM_MODE_CLASS = 'qn-press h-6 whitespace-nowrap rounded-md px-2 text-ui-xs text-qn-muted outline-none hover:bg-qn-hover hover:text-qn-text focus-visible:ring-1 focus-visible:ring-qn-outline-hover aria-pressed:bg-qn-segment-thumb aria-pressed:font-semibold aria-pressed:text-qn-segment-text'
 
 function clampZoom(zoom: number): number {
@@ -45,6 +46,8 @@ export function ZoomableImage({ src, alt, className, viewportClassName, imageRef
   const viewportRef = useRef<HTMLDivElement>(null)
   const imgRef = useRef<HTMLImageElement | null>(null)
   const zoomRef = useRef(1)
+  const pan = useRef<{ pointerId: number; x: number; y: number } | null>(null)
+  const didPan = useRef(false)
 
   const setImageRef = (node: HTMLImageElement | null) => {
     imgRef.current = node
@@ -106,6 +109,32 @@ export function ZoomableImage({ src, alt, className, viewportClassName, imageRef
     setZoom(1)
   }
 
+  function startPan(event: PointerEvent<HTMLImageElement>) {
+    if (event.button !== 0) return
+    didPan.current = false
+    if (event.pointerType !== 'mouse') return
+    const viewport = viewportRef.current!
+    if (viewport.scrollWidth <= viewport.clientWidth && viewport.scrollHeight <= viewport.clientHeight) return
+    pan.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY }
+    // 在图片外松开也能结束拖动，同时让点击留在图片上，避免触发弹窗的空白关闭。
+    event.currentTarget.setPointerCapture(event.pointerId)
+  }
+
+  function movePan(event: PointerEvent<HTMLImageElement>) {
+    const gesture = pan.current
+    if (gesture?.pointerId !== event.pointerId || !(event.buttons & 1)) return
+    const dx = event.clientX - gesture.x
+    const dy = event.clientY - gesture.y
+    // 保留轻微移动下的单击。开始拖动后用增量滚动，碰到边缘也能立即往回拖。
+    if (!didPan.current && Math.max(Math.abs(dx), Math.abs(dy)) < PAN_THRESHOLD) return
+    const viewport = viewportRef.current!
+    viewport.scrollLeft -= dx
+    viewport.scrollTop -= dy
+    gesture.x = event.clientX
+    gesture.y = event.clientY
+    didPan.current = true
+  }
+
   const isFit = Math.abs(zoom - 1) < 0.001
 
   const blankClick = (event: MouseEvent<HTMLElement>) => {
@@ -120,13 +149,15 @@ export function ZoomableImage({ src, alt, className, viewportClassName, imageRef
           {/* CSS zoom 参与布局，放大后可以滚到图片的四条边。适应窗口时给描边留出空间。 */}
           <img ref={setImageRef} src={src} alt={alt} loading="lazy" draggable={false} onLoad={onImageLoad}
             className={cn(
-              'block h-auto w-auto rounded-sm shadow-[var(--qn-card-shadow)] outline outline-qn-border-strong',
+              'block h-auto w-auto select-none rounded-sm shadow-[var(--qn-card-shadow)] outline outline-qn-border-strong',
               originalSize ? 'max-h-none max-w-none'
                 : 'max-h-[calc(100cqh-2*var(--qn-image-gutter))] max-w-[calc(100cqw-2*var(--qn-image-gutter))]',
-              allowOriginalSize && (originalSize ? 'cursor-zoom-out' : 'cursor-zoom-in'),
+              allowOriginalSize && 'cursor-default hover:outline-qn-outline-hover',
             )}
             style={{ zoom }}
-            onClick={allowOriginalSize ? () => reset(!originalSize) : undefined} />
+            onPointerDown={startPan} onPointerMove={movePan}
+            onLostPointerCapture={(event) => { if (pan.current?.pointerId === event.pointerId) pan.current = null }}
+            onClick={allowOriginalSize ? () => { if (!didPan.current) reset(!originalSize) } : undefined} />
         </div>
       </div>
       {/* 只有图片区域参与滚动，缩放与翻页始终可用。 */}

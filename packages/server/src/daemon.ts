@@ -8,6 +8,7 @@ import {
   isRemoteAgentEvent,
   parseAgent,
   parseClientMessage,
+  parseUsageTimeZone,
   type AgentKind,
   type AgentReplayCursor,
   type FramedConnection,
@@ -327,7 +328,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           const directory = session.origin === 'direct' || agent === 'pi' ? undefined
             : parseAgentConfigDir(p?.configDir, agent === 'codex' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR')
           if (directory?.includes(',')) return sendOk(session, id, null)
-          return sendOk(session, id, await readCcusage(agent, directory))
+          return sendOk(session, id, await readCcusage(agent, directory, p?.refresh === true, parseUsageTimeZone(p?.timeZone)))
         }
         case 'plugins.rgInstall':
           return sendOk(session, id, await rgPlugin.install(p?.info, p?.binary))

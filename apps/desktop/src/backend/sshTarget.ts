@@ -2,7 +2,7 @@ import type { Client, ClientChannel } from 'ssh2'
 import type { TargetProbe } from '../shared/backendApi'
 import { parseEnsureResult, parseJsonLine, redactToken, STALE_SERVER_NOTICE } from './remoteCommands'
 import { ServerClient, toFramedStream } from './serverClient'
-import { deployServer, ENSURE_TIMEOUT_MS, findRuntimeCandidate, NODE_REQUIRED, probeRemote, readServerBundle, type Deployed } from './sshDeployment'
+import { deployServer, ENSURE_TIMEOUT_MS, probeRemoteRuntime, readServerBundle, type Deployed } from './sshDeployment'
 import { dialTarget, execChecked, openConnectChannel, openStreamLocal } from './sshTransport'
 import type { RemoteServerCommand, SshLinkContext, SshRemoteContext, SshTestContext, TargetLink } from './types'
 
@@ -56,13 +56,8 @@ export async function runRemoteServerCommands(
 export async function testSshTarget(context: SshTestContext): Promise<TargetProbe> {
   const { client, stopVerifying } = await dialTarget(context)
   try {
-    const probe = await probeRemote(client)
-    if (probe.os !== 'Windows' && probe.nodePath === '') {
-      const candidate = await findRuntimeCandidate(context.resourcesPath, probe.os, probe.arch)
-      if (!candidate) throw new Error(NODE_REQUIRED)
-      return { os: probe.os, nodeVersion: `内置 ${candidate.version}（连接时推送）` }
-    }
-    return { os: probe.os, nodeVersion: probe.nodeVersion }
+    const { probe, bundled } = await probeRemoteRuntime(client, context.resourcesPath)
+    return { os: probe.os, nodeVersion: bundled ? `内置 ${bundled.version}（连接时推送）` : probe.nodeVersion }
   } finally {
     stopVerifying()
     client.end()

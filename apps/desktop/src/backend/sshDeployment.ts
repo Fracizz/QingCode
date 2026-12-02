@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, readFileSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Client } from 'ssh2'
+import { sshNodeInstallHint } from '../shared/sshNodeInstall'
 import {
   buildConnectCommand,
   buildEnsureCommand,
@@ -64,7 +65,7 @@ export async function readServerBundle(resourcesPath: string): Promise<ServerBun
   return { path, bytes, sha256, version: manifest.version }
 }
 
-export const NODE_REQUIRED = '远端未找到可运行的 Node ≥ 18，请在远端安装后重试'
+const NODE_REQUIRED = '远端未找到可运行的 Node.js 18 或更高版本。'
 
 interface RuntimeCandidate {
   version: string
@@ -84,7 +85,7 @@ async function readRuntimeManifest(directory: string): Promise<RuntimeManifest |
   return parseRuntimeManifest(JSON.parse(raw) as unknown)
 }
 
-export async function findRuntimeCandidate(
+async function findRuntimeCandidate(
   resourcesPath: string,
   os: string,
   arch: string
@@ -95,7 +96,13 @@ export async function findRuntimeCandidate(
   for (const directory of [join(resourcesPath, 'node-runtime'), join(resourcesPath, 'server', 'node-runtime')]) {
     const manifest = await readRuntimeManifest(directory)
     const entry = manifest?.targets[key]
-    if (manifest && entry) return { version: manifest.version, file: join(directory, entry.file), sha256: entry.sha256 }
+    if (!manifest || !entry) continue
+    const file = join(directory, entry.file)
+    const info = await stat(file).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return undefined
+      throw error
+    })
+    if (info?.isFile()) return { version: manifest.version, file, sha256: entry.sha256 }
   }
   return null
 }
@@ -105,11 +112,8 @@ async function installRuntimeNode(
   client: Client,
   onState: (detail: string) => void,
   probe: RemoteProbe,
-  resourcesPath: string
+  candidate: RuntimeCandidate,
 ): Promise<{ nodePath: string; nodeVersion: string }> {
-  const candidate = await findRuntimeCandidate(resourcesPath, probe.os, probe.arch)
-  if (!candidate) throw new Error(NODE_REQUIRED)
-
   const localPath = candidate.file
   const sha256 = candidate.sha256
   const nodePath = runtimeInstallPath(probe.home, sha256)
@@ -136,7 +140,7 @@ async function installRuntimeNode(
 
   const selfTest = await execCommand(client, buildRuntimeSelfTestCommand(nodePath))
   if (!selfTest.stdout.includes('QN_NODE_OK')) {
-    throw new Error('远端无法执行内置 Node（目录可能挂载为 noexec）')
+    throw sshNodeInstallHint(probe.os, '远端无法执行内置 Node（目录可能挂载为 noexec）')
   }
   return { nodePath, nodeVersion: candidate.version }
 }
@@ -185,21 +189,33 @@ function commandsFor(probe: RemoteProbe): RemoteCommandSet {
   }
 }
 
-export async function probeRemote(client: Client): Promise<RemoteProbe> {
+async function probeRemote(client: Client): Promise<RemoteProbe> {
   // 不用 execChecked：Windows 的 cmd / PowerShell 跑 POSIX 探测会以非零码退出。
   const posix = await execCommand(client, buildProbeCommand())
   if (isPosixProbe(posix.stdout)) return parseProbe(posix.stdout)
   const windows = await execCommand(client, buildWindowsProbeCommand())
   if (windows.code === 0) {
-    const probe = parseWindowsProbe(windows.stdout)
-    if (probe.nodePath) return probe
+    try {
+      const probe = parseWindowsProbe(windows.stdout)
+      if (probe.nodePath) return probe
+    } catch {
+      // PATH 里的程序可能只返回了提示，仍需用 PowerShell 确认远端系统。
+    }
   }
   const fallback = await execCommand(client, buildWindowsFallbackProbeCommand())
-  if (fallback.code === 0) {
-    const probe = parseWindowsProbe(fallback.stdout)
-    if (probe.nodePath) return probe
-  }
-  throw new Error(NODE_REQUIRED)
+  if (fallback.code === 0) return parseWindowsProbe(fallback.stdout)
+  throw new Error('无法识别远端系统')
+}
+
+export async function probeRemoteRuntime(client: Client, resourcesPath: string): Promise<{
+  probe: RemoteProbe
+  bundled: RuntimeCandidate | null
+}> {
+  const probe = await probeRemote(client)
+  if (probe.nodePath) return { probe, bundled: null }
+  const bundled = await findRuntimeCandidate(resourcesPath, probe.os, probe.arch)
+  if (!bundled) throw sshNodeInstallHint(probe.os, NODE_REQUIRED)
+  return { probe, bundled }
 }
 
 type DeployState = (detail: string) => void
@@ -208,10 +224,10 @@ export async function deployServer(
   client: Client, onState: DeployState, bundle: ServerBundle, resourcesPath: string, forceReplace = false,
 ): Promise<Deployed> {
   onState('检测远端环境')
-  const probe = await probeRemote(client)
+  const { probe, bundled } = await probeRemoteRuntime(client, resourcesPath)
   // 内置运行时必须在 commandsFor 之前确定：ensure/connect/server 都要用新 node。
-  if (probe.os !== 'Windows' && probe.nodePath === '') {
-    const runtime = await installRuntimeNode(client, onState, probe, resourcesPath)
+  if (bundled) {
+    const runtime = await installRuntimeNode(client, onState, probe, bundled)
     probe.nodePath = runtime.nodePath
     probe.nodeVersion = runtime.nodeVersion
   }

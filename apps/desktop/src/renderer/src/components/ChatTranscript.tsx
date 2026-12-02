@@ -1,7 +1,6 @@
 import { memo, useLayoutEffect, useMemo, useRef, type ComponentProps, type ReactNode } from 'react'
 import { ArrowDown } from 'lucide-react'
 import { AGENT_CAPABILITIES, asyncQuestionAnswerState, asyncQuestionReply, isEmptyReasoning, planApproval, t, type ApprovalView, type ItemView, type ThreadView, type TurnEntry } from '@qn/codex-client'
-import { SIDE_CHAT_CONTENT_PADDING_CLASS } from '../lib/layout'
 import { approvalAttentionKey } from '../features/turnDelivery/turnDeliveryModel'
 import { playEnter } from '../lib/motion'
 import { pendingSendKey, useCodex } from '../store/codex'
@@ -41,26 +40,20 @@ export function ChatHistoryButton({ children, disabled, onClick }: { children: R
     disabled={disabled} onClick={onClick}>{children}</button>
 }
 
-export function ChatJumpToBottom({ onClick, contentWidthClassName, compact }: {
-  onClick: () => void
-  contentWidthClassName: string
-  compact?: boolean
-}) {
+export function ChatJumpToBottom({ onClick }: { onClick: () => void }) {
   return (
-    <div className={`pointer-events-none absolute inset-x-0 bottom-3 ${compact ? SIDE_CHAT_CONTENT_PADDING_CLASS : 'px-6'}`}>
-      <div className={`mx-auto flex justify-end ${contentWidthClassName}`}>
-        <button type="button" onClick={onClick}
-          className="qn-appear qn-surface-float qn-chat-float pointer-events-auto flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-ui-sm hover:bg-qn-hover">
-          <ArrowDown size={14} aria-hidden /> {t('回到底部')}
-        </button>
-      </div>
+    <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
+      <button type="button" onClick={onClick}
+        className="qn-appear qn-surface-float qn-chat-float pointer-events-auto flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-ui-sm hover:bg-qn-hover">
+        <ArrowDown size={14} aria-hidden /> {t('回到底部')}
+      </button>
     </div>
   )
 }
 
 export function ChatTranscript({
   entries, streamingId, messageKeyPrefix, groupKeyPrefix = '', anchoredUsers = false, onFork, messageOptions,
-  currentStopKey, continueAction, enterSince, items, chat, sideKey, replyDisabled,
+  enterSince, items, chat, sideKey, replyDisabled,
 }: {
   entries: readonly TurnEntry[]
   items: readonly ItemView[]
@@ -73,8 +66,6 @@ export function ChatTranscript({
   anchoredUsers?: boolean
   onFork?: MessageOptions['onFork']
   messageOptions?: (item: ItemView) => MessageOptions
-  currentStopKey?: string
-  continueAction?: ComponentProps<typeof TurnStopped>['continueAction']
   /** 进入当前对话的时刻（performance.now）；传入后新发出的用户消息播放入场动画。 */
   enterSince?: number
 }) {
@@ -89,8 +80,7 @@ export function ChatTranscript({
       case 'tools': return <div key={groupKey} data-chat-entry={entry.key}><ToolGroup items={entry.items} /></div>
       case 'work': return <div key={groupKey} data-chat-entry={entry.key}><WorkGroup durationMs={entry.durationMs} entries={entry.entries}
         replyCompletedAtMs={entry.reply?.completedAtMs} onFork={onFork} /></div>
-      case 'stopped': return <div key={groupKey} data-chat-entry={entry.key}><TurnStopped durationMs={entry.durationMs}
-        continueAction={entry.key === currentStopKey ? continueAction : undefined} /></div>
+      case 'stopped': return <div key={groupKey} data-chat-entry={entry.key}><TurnStopped durationMs={entry.durationMs} /></div>
       case 'item': {
         const key = messageKeyPrefix + entry.key
         if (chat && answerState && entry.item.kind === 'agent') {

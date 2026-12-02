@@ -62,7 +62,7 @@ export function TargetsPage() {
                     aria-label={t('{name} 的目标操作', { name: target.name })}><WorkspaceIcon name="more" /></Button>
                   <StatusDot tone={targetStateTone[state]} label={targetStateLabel[state]} />
                   <TargetRateLimits targetId={target.id} targetName={target.name} available={online && canOpen && !busy} />
-                  {state === 'error' && <p className="w-full break-words text-xs text-qn-danger">
+                  {state === 'error' && <p className="w-full select-text whitespace-pre-wrap wrap-anywhere text-xs text-qn-danger">
                     {translateMessage(errors[target.id] ?? states[target.id]?.detail ?? targetStateLabel.error)}
                   </p>}
                 </div>

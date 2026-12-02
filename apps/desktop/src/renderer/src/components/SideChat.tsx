@@ -2,7 +2,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, ImagePlus, ListChecks, MessagesSquare, MoreHorizontal, PanelRightClose, Quote, Target, X } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import type { CodexThreadAction, ItemView } from '@qn/codex-client'
-import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, codexQuotaBlocked, collectSubagents, resolveAccessMode, sessionAccessOptions, subagentAvatars, t, translateMessage, turnSteerBlock } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, codexQuotaBlocked, collectSubagents, interruptedContinueUserId, latestStoppedEntryKey, resolveAccessMode, sessionAccessOptions, subagentAvatars, t, translateMessage, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
 import { getAccessSelection } from '../features/access/accessModel'
 import { useComposerShortcuts } from '../features/composer/shortcuts'
 import { useSetting } from '../features/settings/settingsStore'
@@ -24,7 +24,7 @@ import { ChatApprovals, ChatHistoryButton, ChatJumpToBottom, ChatTranscript } fr
 import { ChatTargetNote } from './ChatTargetNote'
 import { CodexThreadActions } from './CodexThreadActions'
 import { Composer } from './Composer'
-import { TurnProgress } from './MessageItem'
+import { TurnProgress, TurnStopped } from './MessageItem'
 import { ModelPicker } from './ModelPicker'
 import { Menu, MenuContent, MenuItem, MenuTrigger } from './primitives'
 import { ResizeHandle } from './ResizeHandle'
@@ -54,6 +54,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
   const sideThreadId = side?.threadId ?? null
   const sideError = side?.error
   const endSideChat = useCodex((s) => s.endSideChat)
+  const send = useCodex((s) => s.send)
   const sending = useCodex((s) => s.sending)
   const addSideAnnotation = useCodex((s) => s.addSideAnnotation)
   const editSideAnnotation = useCodex((s) => s.editSideAnnotation)
@@ -97,7 +98,8 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
   const avatars = useMemo(() => subagentAvatars(collectSubagents(items, sideThreadId ?? undefined)), [items, sideThreadId])
   const approvals = useCodex(currentSideApprovals)
   const running = !side?.expired && view?.status === 'running'
-  const timeline = useChatTimeline(items, view?.turns, running, true)
+  const flowItems = useMemo(() => withoutContinuePrompts(items, view?.turns), [items, view?.turns])
+  const timeline = useChatTimeline(flowItems, view?.turns, running, true)
   const historyCursor = side?.expired ? undefined : view?.historyCursor
   const loadEarlierHistory = useCodex((state) => state.loadEarlierHistory)
   const loadSideHistory = useCallback((beforeApply: () => void) => loadEarlierHistory(beforeApply, ownerKey), [loadEarlierHistory, ownerKey])
@@ -106,7 +108,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
     flow: timeline, chatKey: chatKey ?? ownerKey, active: !!sideOpen, visible, historyCursor, loadEarlierHistory: loadSideHistory,
   })
   const streamingId = running ? streamingReplyId(view) : undefined
-  const interrupted = !running && view?.activity === 'interrupted'
+  const interrupted = !side?.expired && !running && view?.activity === 'interrupted'
   const turnError = interrupted ? undefined : view?.error
   const showProgress = approvals.length === 0 && !openError && !(running && turnError)
     && (running ? needsTurnProgress(view, visibleFlow) : backgroundLabel || hasPendingSubmission(items, !!sendingMessage || sendingQueued))
@@ -122,6 +124,17 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
   const offline = targetState !== 'ready' || !opened || !!openError || !!side?.expired
   const sendPending = sending || !!side?.busy
   const queued = (queueLength ?? 0) > 0
+  const continueUserId = useMemo(() => interruptedContinueUserId(view), [view])
+  const continueAction = useMemo(() => interrupted && chat ? {
+    disabled: offline || sendPending || !!side?.ending || queued || compacting || approvals.length > 0,
+    onClick: () => {
+      scrollToBottom()
+      void send(t('继续'), { ...chat, sideKey: ownerKey })
+    },
+  } : undefined, [interrupted, chat, offline, sendPending, side?.ending, queued, compacting, approvals.length, scrollToBottom, send, ownerKey])
+  const messageOptions = useCallback((item: ItemView) => ({
+    continueAction: item.id === continueUserId ? continueAction : undefined,
+  }), [continueAction, continueUserId])
   const draftModel = useModels((state) => sideOpen && side && !sideThreadId
     ? side.draftModel ?? prefsFor(state, side.targetId, side.agent, side.parentThreadId) : undefined)
   const { draft, skills, knownSkills, setDraft, setSkills, submit, attach, dragging, hasFiles, onDragEnter, onDragLeave, onDrop } = useChatDraft({
@@ -161,7 +174,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
   const status = side.ending ? t('正在结束') : side.expired ? (side.forked ? t('分支已断开') : t('对话已结束'))
     : approvals.length ? (approvals.every((item) => item.questions?.length) ? t('等待回答') : t('等待审批'))
       : running || backgroundLabel ? t('正在运行') : side.busy && !side.initialSend ? t('正在处理') : null
-  const showWelcome = timeline.length === 0 && !historyCursor && approvals.length === 0 && !showProgress && !side.expired && !side.busy && !openError
+  const showWelcome = timeline.length === 0 && !historyCursor && approvals.length === 0 && !showProgress && !interrupted && !side.expired && !side.busy && !openError
   const annotationCount = side.annotations.filter((annotation) => annotation.quote.trim()).length
   const endDisabled = side.busy || sendingQueued || !!sendingMessage || compactionStarting
   const hasUnsentContent = !!draft.trim() || attach.attachments.length > 0 || side.annotations.length > 0 || queued
@@ -265,11 +278,12 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
                     <MessageFileContext.Provider value={attachmentContext}>
                       <ChatTranscript entries={visibleFlow} items={items} chat={chat} sideKey={ownerKey} streamingId={streamingId}
                         replyDisabled={targetState !== 'ready' || !opened || !!openError || sending || side.busy || side.expired || side.ending}
-                        messageKeyPrefix={`${sideThreadId}:`} groupKeyPrefix={`${sideThreadId}:`} anchoredUsers />
+                        messageKeyPrefix={`${sideThreadId}:`} groupKeyPrefix={`${sideThreadId}:`} anchoredUsers messageOptions={messageOptions} />
                     </MessageFileContext.Provider>
                   </SubagentAvatarsContext.Provider>
                 </SubagentRpcContext.Provider>
                 {hasNewer && <ChatHistoryButton onClick={showNewer}>{t('查看较新消息')}</ChatHistoryButton>}
+                {!hasNewer && interrupted && !latestStoppedEntryKey(timeline, view?.turns) && <TurnStopped durationMs={null} />}
                 {!hasNewer && showProgress && <TurnProgress activity={running ? view.activity : undefined}
                   backgroundLabel={running ? undefined : backgroundLabel} />}
                 {!hasNewer && chat && chatKey && <ChatApprovals chat={chat}
@@ -280,7 +294,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
             {turnError && <div className="mt-4"><TurnErrorNote error={turnError} retrying={running} /></div>}
           </div>
         </SelectionLayer>
-        {!pinned && <ChatJumpToBottom onClick={scrollToBottom} contentWidthClassName={contentWidthClassName} compact />}
+        {!pinned && <ChatJumpToBottom onClick={scrollToBottom} />}
       </div>
       <div className="shrink-0">
         {side.forked && sideThreadId && !side.expired && (
@@ -329,6 +343,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
           )}
           toolsDisabled={agent === 'pi' && !side.forked}
           onSend={submit}
+          continueAction={editing ? undefined : continueAction}
           onInterrupt={() => void interruptSide()}
           running={running}
           compacting={compacting}

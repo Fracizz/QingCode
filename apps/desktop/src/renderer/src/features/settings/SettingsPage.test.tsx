@@ -93,6 +93,8 @@ it('在选中目标导入 PowerShell 导出的报表，随后可移除', async (
 
 it('从设置进入用量后读取 ccusage，刷新不可用时改用已导入的报表', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date(2026, 11, 1, 12))
   const previousTargets = useTargets.getState()
   const previousSettings = useSettings.getState()
   const previousDialog = useSettingsDialog.getState()
@@ -100,7 +102,9 @@ it('从设置进入用量后读取 ccusage，刷新不可用时改用已导入�
   useTargets.setState({ targets: [LOCAL_TARGET], selectedId: 'local', states: { local: { id: 'local', state: 'ready' } } })
   const day = { date: '2026-12-01', totalTokens: 50, inputTokens: 50, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0 }
   const manual = { importedAt: Date.now(), daily: [{ ...day, totalTokens: 20, inputTokens: 20 }] }
-  const live = { source: 'ccusage', readAt: Date.now(), daily: [day] }
+  const live = { source: 'ccusage', readAt: Date.now(), timeZone: 'Asia/Shanghai', daily: [
+    { ...day, date: '2026-11-18', totalTokens: 20, inputTokens: 20 }, day,
+  ] }
   const request = vi.mocked(call)
   useSettingsDialog.setState({ open: true, section: 'general' })
   request.mockResolvedValueOnce({ claude: manual }).mockResolvedValueOnce(live)
@@ -115,12 +119,23 @@ it('从设置进入用量后读取 ccusage，刷新不可用时改用已导入�
     await act(() => usage.click())
     expect(usage.getAttribute('aria-current')).toBe('page')
     expect(host.querySelector('[aria-label="报表目标机"]')?.textContent).toBe('本机')
-    expect(request).toHaveBeenCalledWith('usageReports.read', { targetId: 'local', agent: 'claude' })
-    expect(host.textContent).toContain('来源 ccusage · 读取时间')
+    expect(request).toHaveBeenCalledWith('usageReports.read', { targetId: 'local', agent: 'claude', timeZone: expect.any(String) })
+    const history = host.querySelector('[aria-label="目标机历史用量"]')
+    expect(history?.textContent).toContain('来源 ccusage')
+    expect(history?.textContent).toContain('读取时间')
+    expect(history?.textContent).toContain('统计时区 Asia/Shanghai')
     expect(host.textContent).toContain('50tokens')
     expect(request).not.toHaveBeenCalledWith('plugins.status', expect.anything())
+    const range = [...history!.querySelectorAll('button')].find((button) => button.textContent === '近 15 天')!
+    await act(() => range.click())
+    expect(range.getAttribute('aria-pressed')).toBe('true')
+    expect(history?.textContent).toContain('近 15 天70tokens')
+    expect(history?.textContent).toContain('输入 token70')
+    expect(history?.querySelector('button[aria-label="11/18 · 20 tokens"]')).not.toBeNull()
+    expect(request.mock.calls.filter(([method]) => method === 'usageReports.read')).toHaveLength(1)
     const refresh = [...host.querySelectorAll('button')].find((button) => button.textContent === '刷新用量报表')!
     await act(() => refresh.click())
+    expect(request).toHaveBeenCalledWith('usageReports.read', { targetId: 'local', agent: 'claude', refresh: true, timeZone: expect.any(String) })
     expect(host.textContent).toContain('来源 ccusage 导入报表')
     expect(host.textContent).toContain('20tokens')
     expect(host.textContent).not.toContain('建议优先安装 ccusage')
@@ -137,6 +152,7 @@ it('从设置进入用量后读取 ccusage，刷新不可用时改用已导入�
     useSettings.setState(previousSettings, true)
     useSettingsDialog.setState(previousDialog, true)
     request.mockReset()
+    vi.useRealTimers()
     vi.unstubAllGlobals()
   }
 })

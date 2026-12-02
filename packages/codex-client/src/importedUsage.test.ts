@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { pickAccountUsage } from './accountUsage'
-import { importedUsageMetrics, importedUsageSummary, parseCcusageDaily, todayAccountUsageMetric } from './importedUsage'
+import { importedUsageMetrics, importedUsageSummary, parseCcusageDaily, parseCcusageReport, parseUsageTimeZone, todayAccountUsageMetric } from './importedUsage'
 
 const day = (date: string, totalTokens: number) => ({
   date, totalTokens, inputTokens: totalTokens, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0,
@@ -32,11 +32,38 @@ it('按日历日跨月筛选，缺失当天与报表的零值有区别', () => {
   const summary = importedUsageSummary(report, now)
   expect(summary.daily).toEqual([{ date: '2026-11-25', tokens: 20 }])
   expect(summary.totals.totalTokens).toBe(60)
-  expect(importedUsageMetrics(summary).tiles.map(({ value }) => value)).toEqual(['—', '20', '60'])
+  expect(importedUsageMetrics(summary).tiles.map(({ value }) => value)).toEqual(['暂无记录', '20', '60'])
   const withZero = importedUsageSummary({ ...report, daily: [day('2026-12-01', 0)] }, now)
   expect(importedUsageMetrics(withZero).tiles[0]?.value).toBe('0')
 })
 
+it('最近 3、7、15、30 天共用日历边界，明细随范围变化', () => {
+  const now = new Date(2026, 11, 2)
+  const report = { importedAt: now.getTime(), daily: [
+    day('2026-11-02', 100), day('2026-11-03', 80), day('2026-11-18', 40), day('2026-11-26', 20),
+    day('2026-11-30', 3), { ...day('2026-12-02', 12), inputTokens: 3, outputTokens: 2, cacheReadTokens: 6, cacheCreationTokens: 1 },
+    day('2026-12-03', 100),
+  ] }
+  for (const [range, since, sum, input, count] of [
+    [3, '2026-11-30', 15, 6, 2], [7, '2026-11-26', 35, 26, 3],
+    [15, '2026-11-18', 75, 66, 4], [30, '2026-11-03', 155, 146, 5],
+  ] as const) {
+    const summary = importedUsageSummary(report, now, range)
+    expect(summary).toMatchObject({ since, until: '2026-12-02', today: 12, rangeTotals: { totalTokens: sum } })
+    expect(summary.daily).toHaveLength(count)
+    expect(importedUsageMetrics(summary).tiles.map(({ value }) => value)).toEqual(['12', String(sum), '355'])
+    expect(importedUsageMetrics(summary).breakdown.map(({ value }) => value)).toEqual([String(input), '2', '6', '1'])
+  }
+})
+
+it('实时报告保留有效 IANA 时区，旧报表和非法时区仍按原日期读取', () => {
+  const report = { source: 'ccusage', readAt: 1, daily: [] }
+  expect(parseCcusageReport({ ...report, timeZone: 'Asia/Shanghai' })).toEqual({ ...report, timeZone: 'Asia/Shanghai' })
+  expect(parseCcusageReport({ ...report, timeZone: '--config' })).toEqual(report)
+  expect(parseCcusageReport(report)).toEqual(report)
+  expect(parseUsageTimeZone('Not/AZone')).toBeUndefined()
+  expect(parseUsageTimeZone('+08:00')).toBeUndefined()
+})
 it('今日优先取账号日桶，目标机报表缺省时用破折号', () => {
   const now = new Date(2026, 11, 1, 0, 5)
   const usage = pickAccountUsage({

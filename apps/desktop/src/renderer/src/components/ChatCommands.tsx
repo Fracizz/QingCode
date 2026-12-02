@@ -304,7 +304,7 @@ export function ChatCommandDialogs({ commands, currentTargetId, currentAgent, ac
           <li key={name}><span className="font-medium">/{name}</span> <span className="text-qn-muted">{commandReason(id) ?? description}</span></li>
         ))}</ul>
       </Modal>}
-      {activeCommand === 'status' && currentTargetId && <Modal title={t('账号额度')} onClose={closeCommand} width="max-w-md">
+      {activeCommand === 'status' && currentTargetId && <Modal title={t('用量详情')} onClose={closeCommand} width="max-w-md">
         <RateLimitDetails targetId={currentTargetId} agent={currentAgent} />
       </Modal>}
       {activeCommand === 'permissions' && <Modal title={t('对话访问权限')} onClose={closeCommand}>
