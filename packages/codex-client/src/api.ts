@@ -404,12 +404,13 @@ export function deleteThread(rpc: CodexRpcLike, threadId: string): Promise<unkno
 
 /** 从会话历史分叉出一个新会话（Codex 的 thread/fork）；给出 lastTurnId 时只保留到该轮（含）。 */
 export function forkThread(
-  rpc: CodexRpcLike, threadId: string, lastTurnId?: string, options?: { ephemeral: true },
+  rpc: CodexRpcLike, threadId: string, lastTurnId?: string, options?: { ephemeral?: true; excludeTurns?: true },
 ): Promise<ThreadForkResponse> {
   return rpc.request('thread/fork', {
     threadId, ...(lastTurnId ? { lastTurnId } : {}),
     // Codex 的分页会话要求临时分支省略回包里的轮次，分支仍会继承模型上下文。
-    ...(options?.ephemeral ? { ephemeral: true, excludeTurns: true } : {}),
+    ...(options?.ephemeral ? { ephemeral: true } : {}),
+    ...(options?.ephemeral || options?.excludeTurns ? { excludeTurns: true } : {}),
   })
 }
 

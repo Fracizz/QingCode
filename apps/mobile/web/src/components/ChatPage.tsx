@@ -26,6 +26,7 @@ import { SandboxImageLoaderContext } from './MessageMarkdown'
 import { ModelPicker } from './ModelSheet'
 import { NewSessionButton } from './NewSessionButton'
 import { ProjectTools, type ProjectToolAction } from './ProjectTools'
+import { usePullToRefresh } from './PullToRefresh'
 import { QueuedMessages } from './QueuedMessages'
 import { AgentQuota } from './RateLimitView'
 import { SessionSwitcher } from './SessionSwitcher'
@@ -245,6 +246,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
         { targetId: selectedTargetId, agent: selectedAgent, threadId: selectedThreadId }, position) }
       : undefined,
   })
+  const reconnectPull = usePullToRefresh(scrollRef, { disabled: !activeId || !!needsRepair, connection: 'reconnect' })
 
   useLayoutEffect(() => {
     const capture = () => {
@@ -562,13 +564,6 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
           />
         </div>
       )}
-      {!needsRepair && (cached || (!eventsConnected && selectedThreadId)) && (
-        <div className="border-b border-qn-divider bg-qn-panel px-3 pt-2">
-          <Note message={cached?.syncedAt ? t('历史副本 · 上次同步 {time}', { time: new Date(cached.syncedAt).toLocaleString() })
-            : t('正在恢复对话，已保留当前历史')} />
-          {cached?.partial && <p className="px-2 pb-2 text-sm text-qn-muted">{t('仅显示已保存的近期消息')}</p>}
-        </div>
-      )}
       {approvals.length > 0 && (
         <button className="qn-row border-b border-qn-divider bg-qn-panel px-3 text-sm" type="button"
           onClick={() => approvalsRef.current?.scrollIntoView({ block: 'nearest' })}>
@@ -580,7 +575,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
       )}
       <div className="qn-chat-surface" style={{ '--chat-font': `${chatFont}px` } as CSSProperties}>
         <div className="relative flex min-h-0 flex-1 flex-col">
-          <div ref={scrollRef} className="qn-body qn-scroll" onScroll={updateScroll}>
+          <div ref={scrollRef} className="qn-body qn-scroll qn-pull-scroll" onScroll={updateScroll} aria-busy={reconnectPull.refreshing}>
             {session?.openError && (
               <Note message={session.openError} tone="error" actionLabel={t('重试')}
                 onAction={() => { if (selectedTargetId) void ensureOpen(selectedTargetId, selectedAgent) }} />
@@ -605,6 +600,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
               )}
             </div>
           </div>
+          {reconnectPull.indicator}
           {/* 右上角保留子代理记录入口，也会提示任务清单与后台任务。 */}
           <FileActionsContext.Provider value={fileActions}>
             <StatusDock key={`dock:${chatKey}`} sheet={dockSheet?.key === chatKey ? dockSheet.sheet : null} onSheetChange={changeDockSheet}

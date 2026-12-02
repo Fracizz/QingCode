@@ -347,6 +347,8 @@ export default {
   '无法保存：消息为空或超过大小上限。': 'Cannot save: the message is empty or too large.',
   '这条消息已离开队列。': 'This message has left the queue.',
   '分支继承至最近结束的一轮。首轮仍在运行时使用已保存的内容。': 'The branch includes context up to the last finished turn. If the first turn is still running, it uses the saved history.',
+  '侧聊优先继承最近结束的轮次，也可带简短摘录开始。': 'The side chat inherits context through the last finished turn when available, or starts with a short excerpt.',
+  '侧聊会从最近已结束的轮次创建分支。': 'The side chat creates a branch from the latest finished turn.',
   '从空白对话开始，用这条消息作为第一条消息。': 'Start a blank session with this as the first message.',
   '正在发送…': 'Sending…',
   '在新对话发送': 'Send in new session',

@@ -279,7 +279,8 @@ export function WorkspaceHome() {
   }
   return (
     <PullToRefresh className="qn-body qn-scroll qn-workspace qn-workspace-home"
-      label={pageName(isSessions ? 'sessions' : 'projects')} disabled={!desktopId || projectList?.loading} onRefresh={pullRefresh}
+      label={pageName(isSessions ? 'sessions' : 'projects')} disabled={!desktopId || !!repairReason || (connected && projectList?.loading)}
+      connection="reuse" onRefresh={pullRefresh}
       scrollKey={JSON.stringify(['workspace', tab, desktopId])}>
       {/* 大标题、电脑延迟与设置入口统一放在「连接」页，会话和项目页顶部直接从内容开始。 */}
       {repairReason && desktopId && (

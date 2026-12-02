@@ -164,13 +164,15 @@ it.each(['claude', 'codex', 'pi'] as const)('%s 保留排队消息的引导入�
 })
 
 it.each([
-  ['新对话继续', '在新对话发送'],
-  ['侧边栏继续', '在侧边栏发送'],
-])('首轮运行时可选择%s，取消后焦点返回菜单', async (label, submit) => {
+  ['codex', '新对话继续', '在新对话发送', '首轮仍在运行时使用已保存的内容'],
+  ['codex', '侧边栏继续', '在侧边栏发送', '可带简短摘录开始'],
+  ['claude', '侧边栏继续', '在侧边栏发送', '分支历史将保留'],
+  ['pi', '侧边栏继续', '在侧边栏发送', '分支历史将保留'],
+] as const)('%s 首轮运行时可选择%s，取消后焦点返回菜单', async (agent, label, submit, description) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const previous = useCodex.getState()
-  const chat = { targetId: 'remote', agent: 'codex', threadId: 'thread' } as const
+  const chat = { targetId: 'remote', agent, threadId: 'thread' } as const
   const release = vi.fn()
   const holdPendingSend = vi.fn(() => release)
   const sendPendingInNewThread = vi.fn()
@@ -193,8 +195,8 @@ it.each([
     expect(holdPendingSend).toHaveBeenCalledExactlyOnceWith(chat, 1)
     const dialog = document.querySelector('[role="dialog"]')!
     expect(dialog.querySelector('h2')?.textContent).toBe(label)
-    expect(dialog.textContent).toContain('首轮仍在运行时使用已保存的内容')
-    expect(dialog.textContent?.includes('结束后将清除这次临时对话。')).toBe(label === '侧边栏继续')
+    expect(dialog.textContent).toContain(description)
+    expect(dialog.textContent?.includes('结束后将清除这次临时对话。')).toBe(agent === 'codex' && label === '侧边栏继续')
     const buttons = [...dialog.querySelectorAll<HTMLButtonElement>('button')]
     expect(buttons.find((button) => button.textContent === submit)?.disabled).toBe(false)
     await act(() => buttons.find((button) => button.textContent === '取消')!.click())

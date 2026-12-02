@@ -43,6 +43,10 @@ export function createQueueRelay({
   const handOffTimers = new Map<string, ReturnType<typeof setTimeout>>()
   const takeBackTasks = new Map<string, { task: Promise<boolean>; staleOnly: boolean }>()
 
+  function canUseDesktopQueue(state: AppState): boolean {
+    return !!(state.agentSettings?.queueStatus && state.agentSettings.queueSession)
+  }
+
   /** 新网关在手机在线时即接管。旧网关仍只在进入后台时交接。 */
   async function handOffQueue(address: SendAddress, attempt = 0): Promise<void> {
     const key = sendKey(address)
@@ -50,7 +54,10 @@ export function createQueueRelay({
     const conn = activeConnection(state)
     const list = state.queuedSends[key]
     const relaySession = state.agentSettings?.queueSession
-    const mayHandOff = () => get().backgroundConnectionEnabled && (!!relaySession || inBackground())
+    const modern = canUseDesktopQueue(state)
+    const mayHandOff = () => modern
+      ? !inBackground() || get().backgroundConnectionEnabled
+      : get().backgroundConnectionEnabled && (!!relaySession || inBackground())
     if (!conn || conn.id !== address.desktopId || !state.agentSettings?.backgroundQueue || !state.eventsConnected || !mayHandOff()) return
     if (handingOff.has(key) || isSubmitting(key) || takeBackTasks.has(conn.id) || !list?.length || list[0]!.error) return
     if (remoteQueues.has(key) && (!relaySession || remoteQueues.get(key) !== relaySession)) return
@@ -72,12 +79,12 @@ export function createQueueRelay({
     let reconsider = false
     try {
       for (const item of list) {
-        if (!mayHandOff() || item.compact || item.error || parseAsyncQuestionReply(item.text)) break
+        if (!mayHandOff() || isSubmitting(key) || item.compact || item.error || parseAsyncQuestionReply(item.text)) break
         if (item.relayAccepted) continue
         const access = mobileTurnAccess(get(), agent, accessPreference(get(), address) ?? item.accessMode, address)
         // 计划批准后切回的权限档位仍由手机处理。
         if (access.accessMode === 'plan') break
-        const request = relayRequest(targetId, threadId, agent, item, access, !!session.accessSupported, makeId())
+        const request = relayRequest(targetId, threadId, agent, item, access, !!session.accessSupported, modern ? item.id : makeId())
         const params = { targetId, agent, threadId, id: item.id, running, activeTurnId: view.activeTurnId ?? undefined,
           request, ...(relaySession ? { session: relaySession } : {}) }
         if (new TextEncoder().encode(JSON.stringify({ method: 'mobile.queue.put', params })).length > 1_048_576) break
@@ -95,7 +102,7 @@ export function createQueueRelay({
         if (epoch !== epochs.desktop) return
         const latest = get()
         const current = latest.sessions[session.key]
-        if (streamEpoch !== epochs.stream || !mayHandOff() || !latest.eventsConnected || !current?.opened
+        if (streamEpoch !== epochs.stream || !mayHandOff() || isSubmitting(key) || !latest.eventsConnected || !current?.opened
           || current.linkInterrupted || current.queueHistoryPending.has(threadId)) {
           if (!item.relayPending) void markPending(false)
           reconsider = streamEpoch !== epochs.stream
@@ -112,7 +119,7 @@ export function createQueueRelay({
           if (relaySession && code === 'queue_session_changed') {
             void get().loadAgentSettings('invalidate').then(async () => {
               if (epoch !== epochs.desktop || inBackground()) return
-              if (await takeBackQueues()) resumeQueue(address)
+              if (await syncQueues()) resumeQueue(address)
             })
           }
           break
@@ -203,7 +210,7 @@ export function createQueueRelay({
       const { thread, earlier } = history
       if (thread?.id !== threadId) throw new Error(t('电脑返回的对话与所选对话不一致，请重试'))
       patchSession(key, (value) => ({
-        ...value, state: loadRecentThreadHistory(value.state, thread, earlier, before),
+        ...value, state: loadRecentThreadHistory(value.state, thread, earlier, before, { preserveEarlier: true }),
       }), session)
       session.queueHistoryPending.delete(threadId)
     } catch (err) {
@@ -220,7 +227,7 @@ export function createQueueRelay({
   }
 
   /** 收回后先持久化回执，再通知网关清理；同一代发会话的收回可以重复调用。 */
-  function takeBackQueues(staleOnly = false): Promise<boolean> {
+  function takeBackQueues(staleOnly = false, includeLegacy = false): Promise<boolean> {
     const source = get()
     const conn = activeConnection(source)
     if (!conn || !source.eventsConnected) return Promise.resolve(false)
@@ -243,7 +250,7 @@ export function createQueueRelay({
       }
       const currentSession = get().agentSettings?.queueSession
       const owned = [...remoteQueues].filter(([key, session]) => key.startsWith(prefix) &&
-        (!staleOnly || (!!currentSession && !!session && session !== currentSession)))
+        (!staleOnly || (!!currentSession && (includeLegacy || !!session) && session !== currentSession)))
       const sessions = new Set(owned.map(([, session]) => session))
       // 旧手机没有持久化代发会话标识，保留原来的整机收回路径。
       if (!sessions.size && !staleOnly) sessions.add(undefined)
@@ -314,8 +321,8 @@ export function createQueueRelay({
     return task
   }
 
-  /** 电脑代发后推来的进度：手机仍在后台运行时及时去掉已发出的消息。 */
-  function applyRelayUpdate(payload: unknown): void {
+  /** 实时通知和重连快照都按队列 ID 移除电脑已消费的消息。 */
+  function applyRelayUpdate(payload: unknown, refreshHistory = false): SendAddress | undefined {
     const desktopId = get().activeId
     if (!desktopId || !isRecord(payload) || typeof payload.targetId !== 'string' || typeof payload.threadId !== 'string' || !isAgentKind(payload.agent)) return
     const address = { desktopId, targetId: payload.targetId, agent: payload.agent, threadId: payload.threadId }
@@ -324,15 +331,56 @@ export function createQueueRelay({
     if (payload.session && payload.remaining === 0) drained.add(key)
     const sentIds = Array.isArray(payload.sentIds) ? payload.sentIds.filter((id): id is string => typeof id === 'string') : []
     rememberRelayedPrefs(address, sentIds, get())
-    const wasSending = get().queuedSends[key]?.length
+    const pending = get().queuedSends[key] ?? []
     void updateQueue(key, (list) => applyRelayResult(list, sentIds, typeof payload.error === 'string' ? payload.error : undefined))
-    if (payload.session && (wasSending || get().queuedSends[key]?.length)) resumeQueue(address)
+    if (refreshHistory) return pending.some(({ id }) => sentIds.includes(id)) ? address : undefined
+    if (payload.session && pending.length) resumeQueue(address)
+  }
+
+  async function syncQueues(): Promise<boolean> {
+    const origin = get()
+    const conn = activeConnection(origin)
+    if (!conn || !origin.eventsConnected) return false
+    const prefix = `[${JSON.stringify(conn.id)},`
+    const pending = () => Object.entries(get().queuedSends).filter(([key, items]) =>
+      key.startsWith(prefix) && items.some((item) => item.relayPending))
+    const { desktop, stream } = epochs
+    const isCurrent = () => desktop === epochs.desktop && stream === epochs.stream && get().eventsConnected
+    if (!origin.agentSettings && pending().some(([, items]) => items.some((item) => item.relaySession))) {
+      await get().loadAgentSettings('reuse')
+      if (!isCurrent()) return false
+      if (!get().agentSettings && !get().legacyAgentSettings) return false
+    }
+    const session = get().agentSettings?.queueSession
+    if (!session || !canUseDesktopQueue(get())) return takeBackQueues()
+    if (!pending().length) return true
+    if (pending().some(([, items]) => items.some((item) => item.relayPending && item.relaySession !== session))) {
+      if (!(await takeBackQueues(true, true)) || !isCurrent()) return false
+    }
+    for (const [key, items] of pending()) {
+      if (items.some((item) => item.relayPending && item.relaySession === session)) remoteQueues.set(key, session)
+    }
+    let result: unknown
+    try {
+      result = await getGateway().rpc(conn, 'mobile.queue.status', { session })
+    } catch (err) {
+      if (isCurrent() && errorCode(err) === 'queue_session_changed') await get().loadAgentSettings('invalidate')
+      return false
+    }
+    if (!isCurrent() || get().agentSettings?.queueSession !== session || !isRecord(result) || !Array.isArray(result.queues)) return false
+    for (const entry of result.queues) {
+      const address = applyRelayUpdate(entry, true)
+      if (address) void syncRelayedThread(conn, address).then(() => resumeQueue(address))
+    }
+    return true
   }
 
   return {
     handOffQueue,
     handOffQueues,
     takeBackQueues,
+    syncQueues,
+    canUseDesktopQueue,
     applyRelayUpdate,
     ownsOrIsTakingQueue: (desktopId: string, key: string) => takeBackTasks.has(desktopId) || remoteQueues.has(key) || handingOff.has(key),
     ownsQueue: (key: string) => remoteQueues.has(key) || handingOff.has(key),

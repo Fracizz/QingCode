@@ -223,6 +223,53 @@ it('沙箱图片在回复完成后加载，旧链接可预览，失败时保留�
   }
 })
 
+it('手机对话的沙箱图片文字链接打开看图页，与正文图片按出现顺序切换', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const dialogMethods = Object.entries({
+    showModal(this: HTMLDialogElement) { this.open = true },
+    close(this: HTMLDialogElement) { this.open = false },
+  }).map(([name, value]) => {
+    const descriptor = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, name)
+    Object.defineProperty(HTMLDialogElement.prototype, name, { value, configurable: true })
+    return { name, descriptor }
+  })
+  const first = 'sandbox:/mnt/data/light.png'
+  const second = 'sandbox:/mnt/data/dark.png'
+  const light = 'data:image/png;base64,AA=='
+  const dark = 'data:image/png;base64,AQ=='
+  const load = vi.fn((href: string) => Promise.resolve(href === first ? light : dark))
+  const openFile = vi.fn()
+  const text = `[**浅色预览**](${first}) · ![深色预览](${second}) · [项目文件](./src/a.ts)`
+  try {
+    await act(() => root.render(<FileActionsContext.Provider value={{ cwd: '/repo', openFile, openDiff: vi.fn() }}>
+      <SandboxImageLoaderContext.Provider value={load}>
+        <Markdown text={text} streaming={false} />
+      </SandboxImageLoaderContext.Provider>
+    </FileActionsContext.Provider>))
+    expect(load.mock.calls).toEqual([[first], [second]])
+    const preview = host.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]:has(strong)')!
+    expect(preview.textContent).toBe('浅色预览')
+    await act(() => preview.click())
+    expect(host.querySelector('dialog[data-placement="full"] img')?.getAttribute('src')).toBe(light)
+    expect(openFile).not.toHaveBeenCalled()
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="下一张图片"]')!.click())
+    expect(host.querySelector('dialog[data-placement="full"] img')?.getAttribute('src')).toBe(dark)
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="关闭"]')!.click())
+    await act(() => host.querySelector<HTMLElement>('[role="link"]')!.click())
+    expect(openFile).toHaveBeenCalledExactlyOnceWith({ path: '/repo/src/a.ts' })
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    for (const { name, descriptor } of dialogMethods) {
+      if (descriptor) Object.defineProperty(HTMLDialogElement.prototype, name, descriptor)
+      else Reflect.deleteProperty(HTMLDialogElement.prototype, name)
+    }
+    vi.unstubAllGlobals()
+  }
+})
+
 it('历史回复里的可视化引用可打开项目 HTML，代码块和非法引用保留原文', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.createElement('div')

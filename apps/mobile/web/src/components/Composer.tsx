@@ -7,7 +7,7 @@ import {
 } from '@qn/codex-client'
 import { bindImageSelection } from '@qn/codex-client/browser/image-selection'
 import { syncComposerMirror, type ComposerComposition } from '@qn/codex-client/browser/composer-mirror'
-import { ArrowUp, ChevronDown, ChevronUp, FileText, Image as ImageIcon, ImagePlus, ListTodo, Play, X } from 'lucide-react'
+import { ArrowUp, ChevronDown, ChevronUp, CornerDownLeft, FileText, Image as ImageIcon, ImagePlus, ListTodo, Play, X } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react'
 import { browserBuild } from '../browserGateway'
 import { prepareBrowserImages } from '../browserImages'
@@ -714,19 +714,21 @@ export function Composer({
       </div>
       {!queuedEdit && piExtensionUi && <PiWidgetLines lines={[...piExtensionUi.below, ...piExtensionUi.status]} />}
       {historyDialog && historyEntries.length > 0 && !queuedEdit && (
-        <Dialog title={t('输入历史')} onClose={historyDialog.onClose}>
-          <ul className="space-y-1">
+        <Dialog title={t('输入历史')} className="qn-input-history" onClose={historyDialog.onClose}>
+          <p className="-mt-2 mb-3 text-sm text-qn-muted">{t('点按记录填入输入框')}</p>
+          <ul className="qn-list-group divide-y divide-qn-divider" role="list">
             {historyEntries.map((entry) => (
               <li key={entry}>
-                <Button variant="ghost" className="w-full justify-start px-3 py-2 text-left"
+                <button type="button" className="qn-row qn-row-trigger qn-input-history-row px-3 py-3 text-sm leading-5 focus-visible:outline-offset-[-2px] disabled:opacity-50"
                   disabled={disabled || sending || picking || imeActive} onClick={() => {
                     historyDialog.onClose()
                     historyPosition.current = null
                     // 触屏主动选择历史时允许已有草稿，原正文及附件都留在原位。
                     fillFromHistory(text ? `${text}\n\n${entry}` : entry)
                   }}>
-                  <span className="line-clamp-3 whitespace-pre-wrap wrap-anywhere">{entry}</span>
-                </Button>
+                  <span className="line-clamp-2 min-w-0 flex-1 whitespace-pre-wrap wrap-anywhere">{entry}</span>
+                  <CornerDownLeft size={16} className="shrink-0 text-qn-muted" aria-hidden />
+                </button>
               </li>
             ))}
           </ul>

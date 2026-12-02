@@ -1,5 +1,6 @@
 import { constants, promises as fs, type Dirent, type Stats } from 'node:fs'
 import type { FileHandle } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { isProjectCredentialFile, type FsReadResult, type ProjectFileChunk, type ProjectFileEntry, type ProjectFileList } from '@qn/protocol'
 import { nativeAgentCwd } from '../paths'
@@ -223,6 +224,46 @@ export function readProjectFile(params: Record<string, unknown>): Promise<Projec
 export function previewProjectFile(params: Record<string, unknown>): Promise<FsReadResult> {
   return runFs(() => withProjectFile(params, (handle, stat, _version, actual) =>
     previewOpenFile(handle, stat, parseReadParams({ ...params, path: actual }))))
+}
+
+// Android 的响应最多 8 MiB，需为 base64 编码留出空间。
+const MAX_TEMP_IMAGE_BYTES = 5 * 1024 * 1024
+
+export async function previewTempImage(params: Record<string, unknown>): Promise<FsReadResult> {
+  const requested = nativeAgentCwd(requireAbsolutePath(params.path))
+  const extension = path.extname(requested).toLowerCase()
+  if (!path.isAbsolute(requested) || !/^\.(?:png|jpe?g|gif|webp)$/.test(extension)) {
+    throw new WorkspaceError('permission', '仅支持预览目标机临时目录中的图片')
+  }
+  // POSIX 上 Agent 工具可能使用 /tmp，即使目标服务配置了不同的 TMPDIR。
+  const roots = process.platform === 'win32' ? [tmpdir()] : [tmpdir(), '/tmp']
+  for (const root of roots) {
+    if (!path.isAbsolute(root) || path.dirname(path.resolve(root)) === path.resolve(root) || !inside(root, requested)) continue
+    const relative = path.relative(root, requested).split(path.sep).join('/')
+    if (!relative) continue
+    return runFs(() => withProjectFile({ root, path: relative }, async (handle, stat) => {
+      const uid = process.getuid?.()
+      if ((uid !== undefined && stat.uid !== uid) || stat.nlink !== 1) {
+        throw new WorkspaceError('permission', '无法访问此路径')
+      }
+      if (stat.size > MAX_TEMP_IMAGE_BYTES) throw new WorkspaceError('too_large', '图片超过手机预览上限')
+      const header = await readHandleRange(handle, stat.size, 0, 12)
+      if (!matchesRasterHeader(extension, header)) throw new WorkspaceError('permission', '文件内容与图片格式不匹配')
+      return previewOpenFile(handle, stat, parseReadParams({ path: requested, encoding: 'base64', length: MAX_TEMP_IMAGE_BYTES }))
+    }))
+  }
+  throw new WorkspaceError('permission', '仅支持预览目标机临时目录中的图片')
+}
+
+function matchesRasterHeader(extension: string, bytes: Buffer): boolean {
+  switch (extension) {
+    case '.png': return bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a'
+    case '.jpg':
+    case '.jpeg': return bytes.subarray(0, 3).toString('hex') === 'ffd8ff'
+    case '.gif': return /^GIF8[79]a$/.test(bytes.toString('ascii', 0, 6))
+    case '.webp': return bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP'
+    default: return false
+  }
 }
 
 function fileChanged(): WorkspaceError {

@@ -112,8 +112,21 @@ export async function mobileProjectPreview(
       if (!scope || relative.length < scope.path.length) scope = { root, path: relative.split(paths.sep).join('/') }
     }
   }
-  if (!scope) throw new RouterError('forbidden', '手机只能预览已添加项目中的文件')
   const request = (method: string, params: RecordValue) => invoke('server.req', { targetId, method, params })
+  if (!scope) {
+    // 手机的看图页本来就用 base64 请求整张图，旧客户端也能通过这条路径打开。
+    if (params.encoding !== 'base64' || (params.offset !== undefined && params.offset !== 0) ||
+        !/\.(?:png|jpe?g|gif|webp)$/i.test(requested)) {
+      throw new RouterError('forbidden', '手机只能预览已添加项目中的文件')
+    }
+    try {
+      const result = await request('fs.temp.imagePreview', { path: requested })
+      return isRecord(result) ? { ...result, path: requested } : result
+    } catch (error) {
+      if (!(error instanceof RouterError) || error.code !== 'method') throw error
+      throw new RouterError('preview_unsupported', '目标机的服务版本不支持临时图片预览，请在电脑上重新连接目标主机')
+    }
+  }
   try {
     const result = await request('fs.project.preview', {
       ...scope, offset: params.offset, length: params.length, encoding: params.encoding,

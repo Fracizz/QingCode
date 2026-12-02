@@ -286,7 +286,7 @@ export class EventStreamController {
   private generation = 0
   private stopped = true
   private lastMessageAt = 0
-  private opening: AbortController | null = null
+  private opening: { controller: AbortController; ready: Promise<void> } | null = null
   private networkOnline = true
   private foreground = true
   private firstFailureAt: number | null = null
@@ -303,7 +303,7 @@ export class EventStreamController {
   start(reconnected = false): void {
     this.stop()
     this.stopped = false
-    void this.open(this.generation, reconnected)
+    this.open(reconnected)
   }
 
   stop(): void {
@@ -357,6 +357,12 @@ export class EventStreamController {
     if (dial) this.wake(replaced)
   }
 
+  /** 手动刷新立即跳过退避，与已经在拨号的恢复操作共用结果。 */
+  async retry(force: boolean): Promise<void> {
+    this.wake(force)
+    await this.opening?.ready
+  }
+
   /** 返回 true 表示事件流不可用或正在重连。 */
   wake(force = false, staleMs = STALE_STREAM_MS): boolean {
     if (this.stopped || !this.networkOnline) return true
@@ -369,19 +375,26 @@ export class EventStreamController {
         this.handlers.onClose()
       }
       this.clearTimer()
-      void this.open(this.generation, true)
+      this.open(true)
       return true
     }
     return false
   }
 
-  private async open(generation: number, reconnected: boolean): Promise<void> {
+  private open(reconnected: boolean): void {
     const conn = this.getConnection()
-    if (!conn || this.stopped || !this.networkOnline || this.opening || generation !== this.generation) return
-    const opening = new AbortController()
-    this.opening = opening
+    if (!conn || this.stopped || !this.networkOnline || this.opening) return
+    const generation = this.generation
+    const controller = new AbortController()
+    const ready = this.openStream(conn, generation, reconnected, controller.signal).finally(() => {
+      if (this.opening?.controller === controller) this.opening = null
+    })
+    if (generation === this.generation) this.opening = { controller, ready }
+  }
+
+  private async openStream(conn: Connection, generation: number, reconnected: boolean, signal: AbortSignal): Promise<void> {
     try {
-      const stream = await this.gateway.openEvents(conn, opening.signal)
+      const stream = await this.gateway.openEvents(conn, signal)
       if (this.stopped || generation !== this.generation) {
         void this.gateway.closeEvents(stream).catch(() => undefined)
         return
@@ -413,14 +426,12 @@ export class EventStreamController {
         }
       }
       this.scheduleRetry()
-    } finally {
-      if (this.opening === opening) this.opening = null
     }
   }
 
   private invalidateDial(): void {
     this.generation += 1
-    this.opening?.abort()
+    this.opening?.controller.abort()
     this.opening = null
   }
 
@@ -458,7 +469,7 @@ export class EventStreamController {
     const delay = reconnectDelay(this.attempts++)
     this.timer = this.schedule(() => {
       this.timer = null
-      if (!this.stopped) void this.open(this.generation, true)
+      this.open(true)
     }, delay)
   }
 

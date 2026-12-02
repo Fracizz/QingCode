@@ -433,7 +433,10 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
               : {}),
             ...(opened.agentVersion ? { agentVersion: opened.agentVersion } : {}),
             capabilities: host instanceof CodexHost
-              ? { ...AGENT_CAPABILITIES.codex, promptSuggestions: host.promptSuggestionsAvailable } : AGENT_CAPABILITIES[agent],
+              ? { ...AGENT_CAPABILITIES.codex, promptSuggestions: host.promptSuggestionsAvailable }
+              : host instanceof ClaudeBridge
+                ? { ...AGENT_CAPABILITIES.claude, ephemeralFork: host.ephemeralForkAvailable }
+                : AGENT_CAPABILITIES[agent],
           })
         }
         case 'codex.attach': {

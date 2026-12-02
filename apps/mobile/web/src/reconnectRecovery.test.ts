@@ -60,6 +60,51 @@ it('打开对话时电脑连接迟迟未恢复会提示，事件流恢复后自�
   }
 })
 
+it('手动刷新读取最新路由、跳过退避，并接回正在看的对话', async () => {
+  const { gateway, useApp, teardown } = await setup()
+  const state = useApp.getState
+  const openEvents = vi.spyOn(gateway, 'openEvents')
+  let network = { available: false, revision: 1 }
+  Object.assign(window, { QnNative: { networkState: () => JSON.stringify(network) } })
+  try {
+    const opening = state().openThread('t-demo', 'codex', undefined, { targetId: 'local' })
+    await vi.advanceTimersByTimeAsync(500)
+    await expect(opening).resolves.toBe(true)
+    state().setDraftText('断线前的草稿')
+    window.__qnNetworkLost?.(1)
+
+    await expect(state().retryRecovery(false)).resolves.toBe(false)
+    expect(openEvents).not.toHaveBeenCalled()
+    expect(state().eventsError).toBe('手机网络已断开，联网后将自动重连。')
+
+    // 系统已恢复网络，WebView 漏收了恢复通知。第一次手动拨号时电脑仍不可达。
+    network = { available: true, revision: 2 }
+    openEvents.mockRejectedValueOnce(new Error('电脑暂时不可达'))
+    await expect(state().retryRecovery(false)).resolves.toBe(false)
+    expect(state().eventsError).toBe('暂时无法连接电脑，正在自动重试。')
+
+    const first = state().retryRecovery(false)
+    const second = state().retryRecovery(true)
+    expect(openEvents).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(500)
+    await expect(Promise.all([first, second])).resolves.toEqual([true, true])
+    expect(state()).toMatchObject({ page: 'chat', eventsConnected: true, eventsError: null,
+      selectedThreadId: 't-demo', draftText: '断线前的草稿' })
+    expect(state().sessions['codex:local']).toMatchObject({ opened: true, linkInterrupted: false })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(openEvents).toHaveBeenCalledTimes(2)
+
+    // 换网时漏收两条通知，手动刷新应换掉仍显示已连接的旧流。
+    network = { available: true, revision: 3 }
+    const switched = state().retryRecovery(false)
+    expect(openEvents).toHaveBeenCalledTimes(3)
+    await vi.advanceTimersByTimeAsync(500)
+    await expect(switched).resolves.toBe(true)
+  } finally {
+    await teardown()
+  }
+})
+
 it('正在看的对话恢复遇到非网络错误时按退避继续接回', async () => {
   const { gateway, useApp, teardown } = await setup()
   const state = useApp.getState

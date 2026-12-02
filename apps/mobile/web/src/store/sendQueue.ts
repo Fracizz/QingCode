@@ -472,10 +472,12 @@ export function createSendQueue({
     if (session && waitForRecovery(session.key)) return
     const background = inBackground()
     const idle = view?.status === 'idle' && !state.compactingThreads[key]
-    // 前台空闲时直接发送，电脑持有的旧队列先核对回执。
-    if (!manual && (background || !idle)) void relay.handOffQueue(address)
+    // 新网关也接管空闲对话的普通发送。用户指定的队列操作沿用当前会话的即时发送。
+    const desktopQueue = !manual && relay.canUseDesktopQueue(state)
+    if (!manual && (desktopQueue || background || !idle)) void relay.handOffQueue(address)
     if (relay.ownsQueue(key)) {
-      if (!background && relay.canTakeQueue(key, idle && !next.relayPending)) {
+      if (!background && (!desktopQueue || !next.relayPending) &&
+          relay.canTakeQueue(key, !desktopQueue && idle && !next.relayPending)) {
         void relay.takeBackQueues().then((complete) => { if (complete) void flushQueue(address, manual) }, () => undefined)
       }
       return
@@ -527,14 +529,16 @@ export function createSendQueue({
       if (quotaCheck) await quotaCheck
       if (epoch !== epochs.desktop) return
       let ready = readyToSend()
+      let resumed = false
       if (ready && agent === 'codex' && !session.resumedCodexThreads.has(threadId)) {
         preparing = true
         await resumeCodexConversation(session, threadId, () => epoch === epochs.desktop && streamEpoch === epochs.stream)
         preparing = false
         if (epoch !== epochs.desktop) return
         ready = streamEpoch === epochs.stream && readyToSend()
+        resumed = true
       }
-      if (!ready) {
+      if (!ready || (desktopQueue && resumed)) {
         void settle(next.error)
       } else {
         submitted = true
@@ -938,7 +942,7 @@ export function createSendQueue({
           view?.items.some((item) => item.kind === 'user' && item.pendingSteer)
         if (cached || compactionStarting || plan?.route === 'queue' || (plan?.route === 'steer' && (busy || offline)) ||
           (isQuestionAnswer && relay.ownsOrIsTakingQueue(address.desktopId, queueKey)) ||
-          ((mode === 'queue' || plan?.route === 'send') && waiting)) {
+          ((mode === 'queue' || plan?.route === 'send') && (waiting || relay.canUseDesktopQueue(initial)))) {
           if (!keepDraft) drafts.save(key, draft)
           set({ error: null })
           return enqueue(address, key)
@@ -1520,6 +1524,7 @@ export function createSendQueue({
       void flushQueue(address)
     },
     handOffQueues: relay.handOffQueues,
+    syncQueues: relay.syncQueues,
     takeBackQueues: relay.takeBackQueues,
     hasVersionedQueue: relay.hasVersionedQueue,
     withLocalQueue,

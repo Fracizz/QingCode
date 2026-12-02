@@ -489,6 +489,7 @@ export class MockNativePort implements NativePort {
       case 'mobile.history.open':
       case 'mobile.operation.get':
       case 'mobile.queue.put':
+      case 'mobile.queue.status':
       case 'mobile.queue.ack':
       case 'mobile.queue.take':
         // 浏览器模拟不宣告历史直读和后台代发，保留旧网关的回退路径供开发验证。

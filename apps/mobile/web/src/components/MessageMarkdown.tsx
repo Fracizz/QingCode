@@ -1,10 +1,10 @@
 import { Image } from 'lucide-react'
-import { createContext, memo, startTransition, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Children, createContext, memo, startTransition, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { ASYNC_MARKDOWN_LIMIT, canKeepMarkdownPreview, isWebLink, markdownPreview, sandboxImagePath, SANDBOX_SCHEME, STREAM_MARKDOWN_BLOCK_LIMIT, t, visualizeReferenceInParagraph, VISUALIZE_REFERENCE_PREFIX, type MarkdownPreview } from '@qn/codex-client'
 import { createMarkdownParser, markdownTreePlugin, type MarkdownTree } from '@qn/codex-client/browser/markdownWorker'
-import { allowLocalUrl, isImagePath, parseFileHref, resolvePath, segmentPaths, type FileLocation } from '../fileLinks'
+import { allowLocalUrl, basename, isImagePath, parseFileHref, resolvePath, segmentPaths, type FileLocation } from '../fileLinks'
 import { ImagePreviewGroup, ImageThumbnail } from './ImageThumbnail'
 import { MessageLink } from './MessageLink'
 import { Badge, Button } from './ui'
@@ -38,7 +38,12 @@ const urlTransform = (value: string, key: string): string =>
   key === 'src' && (RASTER_IMAGE_URL.test(value) || SANDBOX_SCHEME.test(value))
     ? value : allowLocalUrl(value, defaultUrlTransform(value))
 
-function SandboxMarkdownImage({ url, alt }: { url: string; alt: string }) {
+function SandboxMarkdownImage({ url, alt, children, fallback }: {
+  url: string
+  alt: string
+  children?: ReactNode
+  fallback?: ReactNode
+}) {
   const streaming = useContext(MarkdownPreviewContext)
   const load = useContext(SandboxImageLoaderContext)
   const valid = sandboxImagePath(url) !== null
@@ -53,10 +58,11 @@ function SandboxMarkdownImage({ url, alt }: { url: string; alt: string }) {
   }, [load, url, valid, streaming])
 
   // 项目文件查看器仍按原方式打开其中的图片链接。
-  if (!load) return <MessageImage src={url} alt={alt} />
+  if (!load) return fallback ?? <MessageImage src={url} alt={alt} />
   const src = result?.load === load ? result?.src : undefined
-  if (!valid || src === null) return <span className="text-qn-muted">{alt} · {t('无法加载图片')}</span>
-  if (streaming || !src) return <span>{alt}</span>
+  if (!valid || src === null) return <span className="text-qn-muted">{children ?? alt} · {t('无法加载图片')}</span>
+  if (streaming || !src) return <span>{children ?? alt}</span>
+  if (children != null) return <ImageThumbnail src={src} alt={alt}>{children}</ImageThumbnail>
   return <MessageImage src={src} alt={alt} onImageError={() => setResult({ load, src: null })} />
 }
 
@@ -128,9 +134,17 @@ function markdownComponents(actions: FileActions | null): Components {
       }
       if (href.startsWith('#')) return <a href={href} className="text-qn-accent underline">{linked}</a>
       const location = actions ? parseFileHref(href, actions.cwd) : null
-      if (!actions || !location) return children
-      return <MessageLink link={{ kind: 'file', path: location.path, reference: location.line ? href : undefined,
-        open: () => actions.openFile(location) }}>{linked}</MessageLink>
+      const fileLink = actions && location
+        ? <MessageLink link={{ kind: 'file', path: location.path, reference: location.line ? href : undefined,
+          open: () => actions.openFile(location) }}>{linked}</MessageLink>
+        : children
+      const imagePath = sandboxImagePath(href)
+      if (!imagePath) return fileLink
+      const label = Children.toArray(children)
+        .map((child) => typeof child === 'string' || typeof child === 'number' ? String(child) : '').join('').trim() || basename(imagePath)
+      return <SandboxMarkdownImage key={href} url={href} alt={label} fallback={fileLink}>
+        {Children.count(children) ? linked : label}
+      </SandboxMarkdownImage>
     },
     img: ({ src, alt }) => src && SANDBOX_SCHEME.test(src)
       ? <SandboxMarkdownImage key={src} url={src} alt={alt || t('图片')} />
