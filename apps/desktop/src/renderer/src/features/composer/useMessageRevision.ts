@@ -1,0 +1,52 @@
+import { splitDraftQuotes } from '@qn/codex-client'
+import { useState } from 'react'
+import { create } from 'zustand'
+
+type RevisionDraft = ReturnType<typeof splitDraftQuotes> & { saving?: boolean; failed?: boolean }
+type UpdateDraft = (draft: RevisionDraft | null) => RevisionDraft | null
+
+// 消息历史会在切换对话和分页时卸载。草稿在当前窗口内按消息保留。
+const useRevisionDrafts = create<ReadonlyMap<string, RevisionDraft>>(() => new Map())
+
+export function useMessageRevision(scope: string | undefined, itemId: string) {
+  const key = scope === undefined ? null : JSON.stringify([scope, itemId])
+  const saved = useRevisionDrafts((drafts) => key === null ? null : drafts.get(key) ?? null)
+  const [local, setLocal] = useState<RevisionDraft | null>(null)
+  const draft = key === null ? local : saved
+
+  function update(change: UpdateDraft) {
+    if (key === null) {
+      setLocal(change)
+      return
+    }
+    useRevisionDrafts.setState((drafts) => {
+      const current = drafts.get(key) ?? null
+      const next = change(current)
+      if (next === current) return drafts
+      const updated = new Map(drafts)
+      if (next) updated.set(key, next)
+      else updated.delete(key)
+      return updated
+    }, true)
+  }
+
+  return {
+    draft,
+    begin: (text: string, skills: readonly string[]) => update((current) => current ?? splitDraftQuotes(text, skills)),
+    cancel: () => update((current) => current?.saving ? current : null),
+    setBody: (body: string) => update((current) => current && { ...current, body }),
+    setQuotes: (change: (quotes: RevisionDraft['quotes']) => RevisionDraft['quotes']) =>
+      update((current) => current && { ...current, quotes: change(current.quotes) }),
+    async submit(send: () => Promise<boolean>) {
+      const current = key === null ? draft : useRevisionDrafts.getState().get(key)
+      if (!current || current.saving) return
+      update(() => ({ ...current, saving: true, failed: false }))
+      let sent = false
+      try {
+        sent = await send()
+      } finally {
+        update((latest) => sent || !latest ? null : { ...latest, saving: false, failed: true })
+      }
+    },
+  }
+}

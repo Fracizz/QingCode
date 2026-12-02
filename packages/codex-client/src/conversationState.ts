@@ -1,4 +1,5 @@
 import { t } from '../../protocol/src/i18n'
+import type { PiExtensionUi } from '../../protocol/src/agents'
 import type { AnsweredQuestion } from '../../protocol/src/asyncQuestions'
 import type { RequestId, Thread, UserInput } from './codex-types'
 import type { ThreadHistoryCursor } from './api'
@@ -41,6 +42,7 @@ export type ThreadView = {
   backgroundTasks?: BackgroundTaskView[]
   /** Agent 为最近完成的轮次生成的下一条提示词。 */
   promptSuggestion?: { turnId: string; text: string }
+  piExtensionUi?: PiExtensionUi
 }
 
 export type TurnMeta = {
@@ -88,15 +90,15 @@ export type ItemView =
     }
   | { kind: 'agent'; id: string; text: string; streaming: boolean; completedAtMs?: number; asyncQuestions?: UserInputQuestion[]; review?: true }
   | { kind: 'reasoning'; id: string; summary: string; streaming: boolean }
-  | { kind: 'command'; id: string; command: string; cwd?: string; output: string; exitCode?: number | null; status: string }
-  | { kind: 'fileChange'; id: string; changes: { path: string; kind: string; diff?: string }[]; status: string }
+  | { kind: 'command'; id: string; command: string; cwd?: string; output: string; outputSnapshot?: true; exitCode?: number | null; status: string }
+  | { kind: 'fileChange'; id: string; changes: { path: string; kind: string; diff?: string; authoritativeDiff?: true }[]; status: string }
   | SubagentItemView
   | { kind: 'backgroundTask'; id: string; status: 'completed' | 'failed' | 'stopped' | 'event' | 'message'; summary: string; result: string }
   /** plan 仅退出计划模式的工具条目带有：待批准的完整计划。 */
   | { kind: 'other'; id: string; type: string; summary: string; status?: string; plan?: string;
     toolDetails?: { name: string; result: string } }
   /** 本机提示的 anchor 为对应用户消息 ID；带 tone 的通知来自 Agent。 */
-  | { kind: 'notice'; id: string; text: string; anchor?: string; tone?: 'info' | 'warning' | 'error' }
+  | { kind: 'notice'; id: string; text: string; anchor?: string; tone?: 'info' | 'warning' | 'error'; images?: string[]; persistent?: true }
 
 export function backgroundTaskLabel(status: Extract<ItemView, { kind: 'backgroundTask' }>['status']): string {
   if (status === 'failed') return t('后台任务失败')

@@ -3,7 +3,7 @@ import {
   AGENT_CAPABILITIES, attachmentTextPattern, chatCommandQuery, composeAttachmentText, exactChatCommand, hasSkillToken, imagePlaceholder,
   inputHistory, inputHistoryDirection, stepInputHistory, type InputHistoryPosition,
   insertImagePlaceholders, insertSkillToken, isSlashDraft, matchingChatCommands, planCommandTask, removePlaceholder, runningSendMode, skillBadgeLabel, splitComposerTokens, t,
-  takeSkillTokens, translateMessage, uniqueImageName, type ChatCommandId, type SlashCommandView, type UserInput,
+  takeSkillTokens, translateMessage, uniqueImageName, type ChatCommandId, type PiExtensionUi, type SlashCommandView, type UserInput,
 } from '@qn/codex-client'
 import { bindImageSelection } from '@qn/codex-client/browser/image-selection'
 import { syncComposerMirror, type ComposerComposition } from '@qn/codex-client/browser/composer-mirror'
@@ -57,6 +57,7 @@ export type ComposerProps = ({
   onCancelQuote: () => void
   placeholder?: string
   promptSuggestion?: string
+  piExtensionUi?: PiExtensionUi
   /** 左侧低频设置（访问模式、模型与推理强度）。 */
   toolbar?: ReactNode
   /** 右侧紧挨添加图片和发送键的常看信息（如上下文占用环）。 */
@@ -105,7 +106,7 @@ export function Composer({
   draftKey, text, images = NO_IMAGES, onChangeText, onSend, onInterrupt, continueAction, interrupting, running, sending, compacting, disabled, imageUnavailable,
   project, annotations, onUpdateAnnotation, onRemoveAnnotation, quoteDraft, onConfirmQuote,
   onCancelQuote, placeholder = t('和 Codex 一起工作'), toolbar, trailing, canSteer, steerHint, commands, skills, onOpenSkill, agent = 'codex',
-  nativeCommands, onCommandMenuOpen, planMode, promptSuggestion, queuedEdit, historyScope = null,
+  nativeCommands, onCommandMenuOpen, planMode, promptSuggestion, piExtensionUi, queuedEdit, historyScope = null,
 }: ComposerProps) {
   const sendKey = useMobilePreferences((state) => state.sendKey)
   const imageCompression = useMobilePreferences((state) => state.imageCompression)
@@ -563,6 +564,7 @@ export function Composer({
       )}
       {images.length > 0 && imageUnavailable && <div className="mb-2 text-xs text-qn-warn">{imageUnavailable}</div>}
       {/* 固定两行：上面书写区，下面工具行（访问模式、模型 | 上下文、图片、发送/停止）。 */}
+      {!queuedEdit && <PiWidgetLines lines={piExtensionUi?.above} />}
       <div className="qn-composer">
         {planMode && (
           <div className="qn-plan-mode" role="status">
@@ -716,6 +718,7 @@ export function Composer({
         </div>}
         {picking && <div className="px-3 pb-2 text-xs text-qn-muted" role="status">{t('选图中…')}</div>}
       </div>
+      {!queuedEdit && piExtensionUi && <PiWidgetLines lines={[...piExtensionUi.below, ...piExtensionUi.status]} />}
       {historyOpen && historyEntries.length > 0 && !queuedEdit && (
         <Dialog title={t('输入历史')} onClose={() => setHistoryOpen(false)}>
           <ul className="space-y-1">
@@ -737,6 +740,13 @@ export function Composer({
       )}
     </div>
   )
+}
+
+function PiWidgetLines({ lines }: { lines?: readonly string[] }) {
+  if (!lines?.length) return null
+  return <div className="qn-scroll my-1 max-h-16 overflow-y-auto whitespace-pre-wrap wrap-anywhere px-3 text-xs text-qn-muted">
+    {lines.join('\n')}
+  </div>
 }
 
 const LONG_PRESS_MS = 450

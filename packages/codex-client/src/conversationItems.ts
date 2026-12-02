@@ -186,6 +186,7 @@ export function fileChanges(value: unknown): FileChange[] {
       kind: changeKind(record?.kind),
     }
     if (typeof record?.diff === 'string') change.diff = record.diff
+    if (record?.authoritativeDiff === true) change.authoritativeDiff = true
     return change
   })
 }
@@ -252,10 +253,15 @@ export function itemViewFromRaw(raw: unknown, index: number, streaming: boolean,
         status,
       }
       if (cwd) view.cwd = cwd
+      if (item.outputSnapshot === true) view.outputSnapshot = true
       return view
     }
     case 'fileChange':
       return { kind: 'fileChange', id, changes: fileChanges(item.changes), status }
+    case 'piCustomMessage':
+      return { kind: 'notice', id, text: scalarText(item.text), tone: 'info', persistent: true,
+        images: arrayOf(item.images).filter((image): image is string => typeof image === 'string' &&
+          /^data:image\/(png|jpeg|webp|gif);base64,/i.test(image)) }
     case 'backgroundTaskNotification':
       return {
         kind: 'backgroundTask', id,
@@ -308,6 +314,8 @@ function mergeFileChanges(existing: FileChange[], candidate: FileChange[]): File
     const previous = existing.find(
       (entry) => !isOutputMarker(entry) && entry.path === change.path && entry.kind === change.kind,
     )
+    if (change.authoritativeDiff) return change
+    if (previous?.authoritativeDiff) return previous
     if (!previous || typeof previous.diff !== 'string') return change
     const currentDiff = change.diff ?? ''
     const diff = longer(previous.diff, currentDiff)
@@ -338,7 +346,9 @@ export function mergeItemView(existing: ItemView, candidate: ItemView): ItemView
     const merged: Extract<ItemView, { kind: 'command' }> = {
       ...candidate,
       command: candidate.command || existing.command,
-      output: longer(existing.output, candidate.output),
+      output: candidate.outputSnapshot ? candidate.output : existing.outputSnapshot ? existing.output
+        : longer(existing.output, candidate.output),
+      ...(existing.outputSnapshot || candidate.outputSnapshot ? { outputSnapshot: true } : {}),
       exitCode: candidate.exitCode ?? existing.exitCode,
       status: candidate.status || existing.status,
     }

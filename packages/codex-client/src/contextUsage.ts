@@ -130,6 +130,10 @@ export function formatTokenCount(value: number): string {
   return value.toLocaleString(getLocale() === 'zh' ? 'zh-CN' : 'en-US')
 }
 
+export function formatContextWindowTokens(value: number): string {
+  return `${(value / 1000).toFixed(2)} k`
+}
+
 /** 缩写 token 数：中文按万、亿进位，英文按 K、M、B。 */
 export function formatTokens(value: number): string {
   return new Intl.NumberFormat(getLocale() === 'en' ? 'en-US' : 'zh-CN', {

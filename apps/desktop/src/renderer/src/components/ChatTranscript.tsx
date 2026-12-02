@@ -42,7 +42,7 @@ export function ChatHistoryButton({ children, disabled, onClick }: { children: R
 
 export function ChatJumpToBottom({ onClick }: { onClick: () => void }) {
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
+    <div className="qn-chat-jump pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
       <button type="button" onClick={onClick}
         className="qn-appear qn-surface-float qn-chat-float pointer-events-auto flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-ui-sm hover:bg-qn-hover">
         <ArrowDown size={14} aria-hidden /> {t('回到底部')}

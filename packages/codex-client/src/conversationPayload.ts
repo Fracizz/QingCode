@@ -1,5 +1,6 @@
 import type { RequestId } from './codex-types'
 import { redact } from '../../protocol/src/redact'
+import type { PiExtensionUi } from '../../protocol/src/agents'
 
 export type JsonRecord = Record<string, unknown>
 
@@ -15,6 +16,16 @@ export function scalarText(value: unknown): string {
   if (typeof value === 'string') return value
   if (typeof value === 'number' || typeof value === 'boolean') return String(value)
   return ''
+}
+
+export function parsePiExtensionUi(value: unknown): PiExtensionUi | undefined {
+  const snapshot = asRecord(value)
+  if (!snapshot) return
+  const strings = (value: unknown) => arrayOf(value).filter((entry): entry is string => typeof entry === 'string' && !!entry)
+  const status = strings(snapshot.status)
+  const above = strings(snapshot.above)
+  const below = strings(snapshot.below)
+  if (status.length || above.length || below.length) return { status, above, below }
 }
 
 export function idValue(value: unknown): string {

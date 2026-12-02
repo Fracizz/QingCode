@@ -640,6 +640,7 @@ export function createCodexSending({ get, set }: CodexStore, {
       const sideKey = mode === 'side-continue'
         ? JSON.stringify([chat.targetId, isMainChat(state, chat) ? state.currentCwd : cwd, chat.agent, chat.threadId])
         : null
+      const ephemeralSide = sideKey !== null && AGENT_CAPABILITIES[chat.agent].ephemeralFork
       const previousSide = sideKey ? state.sideChats[sideKey] : undefined
       if (previousSide && (sideHasWork(previousSide) || previousSide.draft || previousSide.attachments?.length || previousSide.annotations.length ||
         (previousSide.threadId && !previousSide.forked))) {
@@ -663,15 +664,15 @@ export function createCodexSending({ get, set }: CodexStore, {
           const source = get().sessions[session.key]?.state.threads[chat.threadId]
           const lastTurnId = source?.turns?.findLast((turn) => turn.outcome)?.id
             ?? ((!source || source.historyCursor) ? await readLatestEndedTurnId(session.rpc, chat.threadId) : null)
-          ;({ thread } = await forkThread(session.rpc, chat.threadId, lastTurnId ?? undefined))
-          if (thread?.id && thread.id !== chat.threadId) {
+          ;({ thread } = await forkThread(session.rpc, chat.threadId, lastTurnId ?? undefined,
+            ephemeralSide ? { ephemeral: true } : undefined))
+          if (!ephemeralSide && thread?.id && thread.id !== chat.threadId) {
             useThreadPrefs.getState().setForkedFrom(chat.targetId, threadKey(chat.agent, thread.id), chat.threadId)
-          }
-          // 分支会复制原标题，自动加 (n) 后缀区分；改名失败不影响发送。
-          const title = thread?.id ? forkedThreadTitle(get(), chat.targetId, chat.agent, chat.threadId) : null
-          if (title) {
-            const renamed = await setThreadName(session.rpc, thread.id, title).then(() => true, () => false)
-            if (renamed) thread = { ...thread, name: title }
+            // 持久分支沿用原标题并加 (n) 后缀，改名失败不影响发送。
+            const title = forkedThreadTitle(get(), chat.targetId, chat.agent, chat.threadId)
+            if (title && await setThreadName(session.rpc, thread.id, title).then(() => true, () => false)) {
+              thread = { ...thread, name: title }
+            }
           }
         } else {
           ;({ thread } = await startThread(session.rpc, cwd ? { cwd } : {}))
@@ -698,13 +699,14 @@ export function createCodexSending({ get, set }: CodexStore, {
         }
         if (sideKey) {
           patchSide(sideKey, {
-            threadId, forked: true, open: true, expired: false, error: null, firstMessage: '',
+            threadId, forked: ephemeralSide ? undefined : true, open: true, expired: false, error: null, firstMessage: '',
           })
         } else if (token === threadNavigationToken() && isMainChat(get(), chat)) {
           set({ currentThreadId: threadId, error: null })
         }
         set((state) => ({ access: inheritBranchAccess(state.access, chat, threadId, useSettings.getState().settings.general.globalAccessModes) }))
         await startTurn(session, threadId, item.input, item.overrides, pendingUser)
+        if (sideKey && ephemeralSide) patchSide(sideKey, { firstMessage: item.text })
         updatePending(chat, (list) => list.filter((entry) => entry.id !== id))
         return true
       } catch (err) {
@@ -728,7 +730,7 @@ export function createCodexSending({ get, set }: CodexStore, {
           const destination = { ...chat, threadId: created }
           submitting.delete(pendingSendKey(destination))
           void flushPending(destination)
-          void get().refreshThreads({ targetId: chat.targetId, cwd })
+          if (!ephemeralSide) void get().refreshThreads({ targetId: chat.targetId, cwd })
         }
         void flushPending(chat)
       }

@@ -8,6 +8,7 @@ import { backendTransportIo } from '../../lib/codexTransport'
 import { threadKey, toThreadSummaries, type ThreadSummary } from '../../lib/threads'
 import { useCodex } from '../../store/codex'
 import { useThreadPrefs } from '../../store/threadPrefs'
+import piLogo from '../pi-logo.svg'
 import { TooltipProvider } from '../primitives'
 import { ThreadRow } from './ThreadRow'
 
@@ -28,7 +29,9 @@ it.each([
 
   try {
     await act(() => render(thread!, true))
-    expect(host.querySelector(`[data-qn-tip="${label}"] > svg`)).toBeTruthy()
+    const mark = host.querySelector(`[data-qn-tip="${label}"] > ${agent === 'pi' ? 'img' : 'svg'}`)
+    expect(mark).toBeTruthy()
+    if (agent === 'pi') expect(mark?.getAttribute('src')).toBe(piLogo)
     await act(() => host.querySelector('button')!.focus())
     const preview = () => document.querySelector('[role="tooltip"]')?.textContent
     expect(preview()).toMatch(/创建时间\s*2026.*11:23:14/)

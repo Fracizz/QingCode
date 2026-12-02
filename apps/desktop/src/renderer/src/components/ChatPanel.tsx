@@ -269,6 +269,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
       availableSkills: skillList?.items,
       continueAction: item.id === continueUserId ? continueAction : undefined,
       onEdit: editable && messageChat ? (_text, input) => sendRevision(messageChat, item.id, input) : undefined,
+      revisionScope: messageChat ? pendingSendKey(messageChat) : undefined,
       editNote: editable ? t('这条消息及之后的旧对话将被替换。') : undefined,
       onRewind: !confirmingCurrentThread && rewindFiles && !running && turnId && item.kind === 'user'
         ? () => setRewinding({ key: chatKey, turnId })
@@ -339,7 +340,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
         <SelectionLayer
           containerRef={scrollRef}
           layoutKey={JSON.stringify([chatWidth, draftKey])}
-          className={`qn-scroll min-w-0 flex-1 overflow-y-auto px-6 ${pinned && queued ? 'pb-3' : 'pb-6'} pt-2 [scrollbar-gutter:stable_both-edges]${pinned ? ' [overflow-anchor:none]' : ''}`}
+          className={`qn-scroll min-w-0 flex-1 overflow-y-auto px-6 ${pinned && queued ? 'pb-3' : 'pb-6'} pt-2 [container-type:size] [scrollbar-gutter:stable_both-edges]${pinned ? ' [overflow-anchor:none]' : ''}`}
           onScroll={onScroll}
           highlights={highlightRanges}
           onAdd={addAnnotation}
@@ -435,6 +436,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
       <Composer
         key={draftKey}
         queuedEdit={queueEdit.actions}
+        piExtensionUi={view?.piExtensionUi}
         promptSuggestion={editing ? undefined : availablePromptSuggestion(view, !!opened && !openError, queued, approvals.length > 0)}
         suggestionBoundaryRef={scrollRef}
         contentWidthClassName={contentWidthClassName}

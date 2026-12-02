@@ -9,7 +9,7 @@ import {
 } from './conversationItems'
 import {
   arrayOf, asRecord, asRequestId, errorText, idValue, indexValue, itemIdFrom,
-  optionalNumber, positive, scalarText, threadIdFrom, turnIdFrom, type JsonRecord,
+  optionalNumber, parsePiExtensionUi, positive, scalarText, threadIdFrom, turnIdFrom, type JsonRecord,
 } from './conversationPayload'
 import {
   applyBackgroundTaskSnapshot, clearError, finishedTurn, ownThread, statusFromActivity, upsertTurnMeta, withStatus, withThread,
@@ -104,6 +104,24 @@ export function truncateThreadHistory(s: ConversationState, threadId: string, be
       turns: turns.filter((value) => value.itemIds.some((id) => kept.has(id))),
       status: 'idle', activeTurnId: null, activity: undefined, pendingApprovals: [],
       plan: undefined, tokenUsage: undefined, sessionUsage: undefined, promptSuggestion: undefined,
+    }
+  })
+}
+
+function applyTurnError(s: ConversationState, params: JsonRecord, message: string, willRetry: boolean): ConversationState {
+  const id = threadIdFrom(params)
+  if (!id) return s
+  const turnId = turnIdFrom(params)
+  return withThread(s, id, (thread) => {
+    if (thread.status === 'running' && thread.activeTurnId && turnId && turnId !== thread.activeTurnId) return thread
+    if (willRetry && turnId && finishedTurn(thread, turnId, '')) return thread
+    return {
+      ...thread,
+      status: willRetry ? 'running' : 'error',
+      activity: willRetry ? 'running' : 'failed',
+      error: message,
+      activeTurnId: willRetry ? turnId || thread.activeTurnId : null,
+      pendingApprovals: willRetry ? thread.pendingApprovals : [],
     }
   })
 }
@@ -395,6 +413,14 @@ export function applyNotification(s: ConversationState, n: ServerNotification): 
     }
     case PI_SESSION_NOTICE_METHOD: {
       const threadId = threadIdFrom(params)
+      if (params.kind === 'extensionUi') {
+        const snapshot = parsePiExtensionUi(params.snapshot)
+        return withThread(s, threadId, (thread) => ({ ...thread, piExtensionUi: snapshot }))
+      }
+      const turnId = turnIdFrom(params)
+      if (threadId && turnId && params.kind === 'retryRecovered') {
+        return withThread(s, threadId, (thread) => thread.activeTurnId === turnId && thread.error ? clearError(thread) : thread)
+      }
       const id = itemIdFrom(params)
       const text = scalarText(params.text)
       const tone = params.tone === 'warning' || params.tone === 'error' ? params.tone : 'info'
@@ -406,29 +432,14 @@ export function applyNotification(s: ConversationState, n: ServerNotification): 
         delayMs ? t('{seconds} 秒后继续', { seconds: Math.ceil(delayMs / 1000) }) : '',
         text,
       ].filter(Boolean).join('\n') : undefined
+      if (turnId && retry) return applyTurnError(s, params, retry, true)
       const message = retry ?? (params.kind === 'retryRecovered' ? t('Pi 重试后已恢复') : text)
       if (!threadId || !id || !message) return s
       return withThread(s, threadId, (thread) => thread.items.some((item) => item.id === id) ? thread
         : { ...thread, items: [...thread.items, { kind: 'notice', id, text: message, tone }] })
     }
     case 'error': {
-      const id = threadIdFrom(params)
-      if (!id) return s
-      const turnId = turnIdFrom(params)
-      const message = errorText(params.error) ?? 'Codex error'
-      const willRetry = params.willRetry === true
-      return withThread(s, id, (thread) => {
-        if (thread.status === 'running' && thread.activeTurnId && turnId && turnId !== thread.activeTurnId) return thread
-        if (willRetry && turnId && finishedTurn(thread, turnId, '')) return thread
-        return {
-          ...thread,
-          status: willRetry ? 'running' : 'error',
-          activity: willRetry ? 'running' : 'failed',
-          error: message,
-          activeTurnId: willRetry ? turnId || thread.activeTurnId : null,
-          pendingApprovals: willRetry ? thread.pendingApprovals : [],
-        }
-      })
+      return applyTurnError(s, params, errorText(params.error) ?? 'Codex error', params.willRetry === true)
     }
     default:
       return s

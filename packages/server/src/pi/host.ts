@@ -35,11 +35,12 @@ import { SteerHistoryStore } from '../steerHistory'
 import { VERSION } from '../version'
 import { nativeAgentCwd } from '../workspace/paths'
 import { AgentRpcError, SCHEDULE_THREAD_BUSY, SCHEDULE_THREAD_BUSY_MESSAGE } from '../agentRpcError'
-import { parsePiDialog, piDialogQuestions, piDialogResponse, piNoticeText, type PiDialog } from './extensionUi'
+import { parsePiDialog, piDialogQuestions, piDialogResponse, piNoticeText, PiExtensionUiState, type PiDialog } from './extensionUi'
 import {
   emptyMapState,
   finishTurnNotifications,
   mapPiEvent,
+  piCustomMessage,
   piContextTokenUsage,
   piSessionTokenUsage,
   type MapResult,
@@ -69,6 +70,9 @@ export interface PiHostOptions {
 }
 
 interface PiSession extends PiHistorySession {
+  extensionState?: PiExtensionUiState
+  mcpRead?: Promise<Json>
+  mcpStatusMessages?: string[]
   rpc: PiRpcProcess | null
   starting: Promise<PiRpcProcess> | null
   preparingTurn: boolean
@@ -281,6 +285,8 @@ export class PiHost extends JsonRpcAgentHost {
         return this.skillList(params)
       case 'qingcode/commands/list':
         return this.commandList(params)
+      case 'qingcode/mcp/status':
+        return this.mcpStatus(params)
       case 'thread/compact/start':
         return this.compactThread(params)
       case 'turn/start':
@@ -360,6 +366,7 @@ export class PiHost extends JsonRpcAgentHost {
     this.metas.set(id, session.meta)
     for (const notice of session.initialNotices ?? []) this.emitNotice(session, notice)
     delete session.initialNotices
+    if (session.extensionUi) this.emitExtensionUi(session)
     this.touch(session)
     if (!ephemeral && session.rpc) void this.models.read(session.rpc, this.pi?.path, true)
     return threadStartResult(session.meta)
@@ -404,7 +411,7 @@ export class PiHost extends JsonRpcAgentHost {
       if (status.success !== true || !id || id === threadId || !sessionFile) {
         throw new AgentRpcError(-32603, 'pi 未返回新的对话')
       }
-      const branch = { ...meta, id, sessionFile, createdAt: nowSeconds(), updatedAt: nowSeconds() }
+      const branch = { ...meta, id, sessionFile, forkedFromId: threadId, createdAt: nowSeconds(), updatedAt: nowSeconds() }
       this.metas.set(id, branch)
       const branchSession = this.sessionFor(id, branch)
       branchSession.userItemIds = new Map(source.userItemIds)
@@ -623,6 +630,45 @@ export class PiHost extends JsonRpcAgentHost {
     const response = await this.readCommands(rpc)
     return { commands: response.success === true ? piCommands(asRecord(response.data)?.commands)
       .filter((command) => command.name !== PI_REVERT_COMMAND) : [] }
+  }
+
+  private async mcpStatus(params: Json): Promise<Json> {
+    const threadId = scalarText(params.threadId)
+    if (!threadId) throw new AgentRpcError(-32602, 'threadId 不能为空')
+    const session = this.sessions.get(threadId)
+    if (!session?.rpc?.running || session.meta.ephemeral) return { available: false, reason: 'no-session' }
+    if (session.mcpRead) return session.mcpRead
+    if (session.turnId || session.preparingTurn || session.runActive || session.starting) return { available: false, reason: 'busy' }
+    const rpc = session.rpc
+    session.preparingTurn = true
+    session.mcpRead = this.readMcpStatus(session, rpc).finally(() => {
+      for (const text of session.mcpStatusMessages ?? []) this.emitNotice(session, { text, tone: 'info' })
+      delete session.mcpRead
+      delete session.mcpStatusMessages
+      session.preparingTurn = false
+      this.touch(session)
+    })
+    return session.mcpRead
+  }
+
+  private async readMcpStatus(session: PiSession, rpc: PiRpcProcess): Promise<Json> {
+    const response = await this.readCommands(rpc)
+    const commands = asRecord(response.data)?.commands
+    // 仅在 pi 已把 /mcp 登记为扩展命令时调用，避免旧版把它作为普通提示词发给模型。
+    const supported = response.success === true && Array.isArray(commands) && commands.some((entry) => {
+      const command = asRecord(entry)
+      return command?.name === 'mcp' && command.source === 'extension'
+    })
+    if (!supported) return { available: false, reason: 'unsupported' }
+    if (session.rpc !== rpc || session.turnId || session.runActive) return { available: false, reason: 'busy' }
+    const messages: string[] = []
+    session.mcpStatusMessages = messages
+    const result = await rpc.command('prompt', { message: '/mcp' })
+    if (result.success !== true || asRecord(result.data)?.disposition !== 'handled' || !messages.length) {
+      return { available: false, reason: 'unsupported' }
+    }
+    // 原生命令在返回前发出最终状态，其余通知照常进时间线。
+    return { available: true, statusText: messages.pop() }
   }
 
   private reportContextUsage(session: PiSession, turnId: string, total: MapState['totalUsage']): void {
@@ -857,6 +903,10 @@ export class PiHost extends JsonRpcAgentHost {
     if (event.type === 'extension_ui_request' && event.method === 'notify') {
       const text = piNoticeText(event.message)
       const tone = event.notifyType === 'warning' || event.notifyType === 'error' ? event.notifyType : 'info'
+      if (text && tone === 'info' && session.mcpStatusMessages && session.mcpStatusMessages.length < 8) {
+        session.mcpStatusMessages.push(text)
+        return
+      }
       if (text) this.emitNotice(session, { text, tone })
       return
     }
@@ -870,6 +920,15 @@ export class PiHost extends JsonRpcAgentHost {
       if (!session.turnId) this.notifyPromptSuggestion(session)
       return
     }
+    if (event.type === 'extension_ui_request' && (event.method === 'setStatus' || event.method === 'setWidget')) {
+      const state = session.extensionState ??= new PiExtensionUiState()
+      const snapshot = state.update(event)
+      if (snapshot && !isDeepStrictEqual(snapshot, session.extensionUi)) {
+        session.extensionUi = snapshot
+        this.emitExtensionUi(session)
+      }
+      return
+    }
     // 只有运行事件能开轮次；空闲时的扩展消息、压缩、队列变化等不算运行。
     if (event.type === 'agent_start' || event.type === 'turn_start') {
       delete session.promptSuggestion
@@ -879,6 +938,13 @@ export class PiHost extends JsonRpcAgentHost {
       session.runActive = false
     }
     if (!session.turnId) {
+      if (event.type === 'message_end' && !session.meta.id.startsWith(PENDING_PREFIX)) {
+        const item = piCustomMessage(asRecord(event.message))
+        if (item) {
+          this.historyPages.clear(session.meta.id)
+          this.notify(itemCompleted({ threadId: session.meta.id, turnId: '', cwd: session.meta.cwd }, item))
+        }
+      }
       // 运行开始前 pi 可能先压缩上下文，顺延空闲计时。
       if (event.type === 'compaction_start' || event.type === 'compaction_end') this.touch(session)
       if (event.type === 'agent_settled') this.flushContextUsage(session)
@@ -886,10 +952,10 @@ export class PiHost extends JsonRpcAgentHost {
     }
     if (event.type === 'auto_retry_start') {
       session.reportedRetryTurnId = session.turnId
-      this.emitNotice(session, { kind: 'retry', attempt: finite(event.attempt), maxAttempts: finite(event.maxAttempts),
+      this.emitNotice(session, { kind: 'retry', turnId: session.turnId, attempt: finite(event.attempt), maxAttempts: finite(event.maxAttempts),
         delayMs: finite(event.delayMs), text: piNoticeText(event.errorMessage), tone: 'warning' })
     } else if (event.type === 'auto_retry_end' && session.reportedRetryTurnId === session.turnId) {
-      if (event.success === true) this.emitNotice(session, { kind: 'retryRecovered' })
+      if (event.success === true) this.emitNotice(session, { kind: 'retryRecovered', turnId: session.turnId })
       delete session.reportedRetryTurnId
     }
     if (session.compacting) {
@@ -933,6 +999,20 @@ export class PiHost extends JsonRpcAgentHost {
       return
     }
     this.notify({ method: PI_SESSION_NOTICE_METHOD, params: { ...notice, threadId: session.meta.id, itemId: `pi-notice-${randomUUID()}` } })
+  }
+
+  private emitExtensionUi(session: PiSession): void {
+    if (session.meta.id.startsWith(PENDING_PREFIX) || this.sessions.get(session.meta.id) !== session) return
+    this.notify({ method: PI_SESSION_NOTICE_METHOD, params: {
+      threadId: session.meta.id, kind: 'extensionUi', snapshot: session.extensionUi ?? null,
+    } })
+  }
+
+  private clearExtensionUi(session: PiSession): void {
+    delete session.extensionState
+    if (!session.extensionUi) return
+    delete session.extensionUi
+    this.emitExtensionUi(session)
   }
 
   private notifyPromptSuggestion(session: PiSession): void {
@@ -1000,6 +1080,7 @@ export class PiHost extends JsonRpcAgentHost {
     // closeRpc 会先置空 session.rpc，预期关闭不按崩溃处理。
     if (session.rpc !== rpc) return
     session.rpc = null
+    this.clearExtensionUi(session)
     this.models.invalidate(rpc)
     session.runActive = false
     this.clearPendingStats(session)
@@ -1151,6 +1232,7 @@ export class PiHost extends JsonRpcAgentHost {
     if (!rpc) return
     this.dismissDialogs((open) => open.rpc === rpc, true)
     session.rpc = null
+    this.clearExtensionUi(session)
     this.models.invalidate(rpc)
     session.runActive = false
     this.clearPendingStats(session)

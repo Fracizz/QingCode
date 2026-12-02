@@ -782,6 +782,11 @@ button:disabled {
   background: transparent;
 }
 
+/* 编辑时给表单底部的操作让位，避免悬浮按钮截走点击。 */
+.qn-chat-selection:has([data-chat-revision]:focus-within) ~ .qn-chat-jump {
+  display: none;
+}
+
 .qn-chat-selection ::selection,
 .qn-chat-selection ::highlight(qn-chat-annotation) {
   background-color: var(--qn-selection);

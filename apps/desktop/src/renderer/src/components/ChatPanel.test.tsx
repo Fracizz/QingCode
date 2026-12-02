@@ -764,7 +764,10 @@ it('在当前中断消息的操作行继续或编辑，保留输入框草稿', a
   }
   const setView = (thread: ThreadView) => useCodex.setState({
     sessions: { [key]: {
-      key, targetId, agent, rpc, transport, state: { threads: { [view.id]: thread } },
+      key, targetId, agent, rpc, transport, state: { threads: {
+        [view.id]: thread,
+        'other-thread': { ...view, id: 'other-thread' },
+      } },
       threadsAwaitingResume: new Set(), opened: true, openedConfig: null,
       opening: false, openError: null, openFailure: null, agentVersion: null, lastSeq: null,
     } },
@@ -785,11 +788,11 @@ it('在当前中断消息的操作行继续或编辑，保留输入框草稿', a
     expect(continueButtons()).toHaveLength(1)
     expect(composerButton()?.getAttribute('aria-label')).toBe('继续')
     expect(composerButton()?.disabled).toBe(false)
-    const stoppedMessage = host.querySelector('[data-chat-item="second"]')!
+    let stoppedMessage = host.querySelector('[data-chat-item="second"]')!
     const edit = stoppedMessage.querySelector<HTMLButtonElement>('button[aria-label="编辑消息"]')!
     expect(continueButtons()[0]?.parentElement).toBe(edit.parentElement)
     expect(edit.parentElement?.querySelector('[aria-label="复制消息"]')).not.toBeNull()
-    const input = host.querySelector('textarea')!
+    let input = host.querySelector('textarea')!
     await act(() => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, '未发送的草稿')
       input.dispatchEvent(new Event('input', { bubbles: true }))
@@ -803,6 +806,15 @@ it('在当前中断消息的操作行继续或编辑，保留输入框草稿', a
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(editor, '修订第二轮')
       editor.dispatchEvent(new Event('input', { bubbles: true }))
     })
+    const revisionEditor = () => host.querySelector<HTMLTextAreaElement>('textarea[aria-label="编辑已发送的消息"]')
+    await act(() => useCodex.setState({ currentThreadId: 'other-thread' }))
+    expect(host.querySelector('[data-chat-item="second"]')).not.toBeNull()
+    expect(revisionEditor()).toBeNull()
+    await act(() => useCodex.setState({ currentThreadId: view.id }))
+    expect(revisionEditor()?.value).toBe('修订第二轮')
+    expect(sendRevision).not.toHaveBeenCalled()
+    stoppedMessage = host.querySelector('[data-chat-item="second"]')!
+    input = host.querySelector<HTMLTextAreaElement>('.qn-vt-composer textarea')!
     await act(() => stoppedMessage.querySelector<HTMLButtonElement>('button[type="submit"]')!.click())
     expect(sendRevision).toHaveBeenCalledExactlyOnceWith({ targetId, agent, threadId: view.id }, 'second', [
       { type: 'text', text: '修订第二轮', text_elements: [] }, attachment,

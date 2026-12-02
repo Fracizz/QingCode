@@ -16,10 +16,11 @@ import {
 import { AgentRpcError } from '../agentRpcError'
 import { historyReadMode, listHistoryItems, listHistoryTurns, type HistoryPageCache } from '../historyPages'
 import { isSteerPlacement, type SteerPlacement } from '../steerHistory'
-import { addUsage, contentText, emptyMapState, piToolItem, recordItem, type MapState } from './items'
+import { addUsage, emptyMapState, piCustomMessage, piToolItem, piToolResult, recordItem, type MapState } from './items'
 import type { PiRpcProcess } from './rpc'
 import { readPiSessionConfig, type PiSessionConfig } from './sessions'
 import { userEcho } from './userText'
+import type { PiExtensionUi } from '@qn/protocol'
 
 export type PiSessionMeta = SessionMeta & { sessionFile?: string }
 
@@ -28,6 +29,7 @@ export interface PiHistorySession {
   turnId: string | null
   userItemIds: Map<string, UserMessageIdentity | null>
   state: MapState
+  extensionUi?: PiExtensionUi
   promptSuggestion?: { turnId: string; userItemId?: string; text?: string }
   /** 当前进程已切到的模型（provider/id）与推理档位；进程重启后清空。 */
   model?: string
@@ -53,7 +55,7 @@ export async function readPiThread(
   const config = view === 'page' ? undefined : sessionConfig(session)
   if (view === 'metadata') {
     const status = session.turnId ? { type: 'active', activeFlags: [] } : { type: 'idle' }
-    return { thread: { ...piThread(meta, [], config), status, historyMode: 'paginated' } }
+    return { thread: { ...piThread(meta, [], config), status, historyMode: 'paginated', piExtensionUi: session.extensionUi ?? null } }
   }
   const load = async () => {
     const rpc = await ensureRpc()
@@ -81,7 +83,7 @@ export async function readPiThread(
       : history
   if (method === 'thread/turns/list') return listHistoryTurns(threadId, turns, params)
   if (method === 'thread/items/list') return listHistoryItems(threadId, turns, params)
-  const thread = piThread(meta, turns, config)
+  const thread = { ...piThread(meta, turns, config), piExtensionUi: session.extensionUi ?? null }
   return { thread: turnId ? { ...thread, status: { type: 'active', activeFlags: [] } } : thread }
 }
 
@@ -178,9 +180,10 @@ export function messagesToThread(
     const message = asRecord(messages[index])
     if (!message) continue
     const role = scalarText(message.role)
-    // 系统消息、扩展消息等非 v2 展示角色跳过。
+    const custom = role === 'custom' ? piCustomMessage(message) : undefined
+    // 系统消息和未标为可见的扩展消息只用于模型上下文。
     const standalone = role === 'compactionSummary' || role === 'bashExecution'
-    if (role !== 'user' && role !== 'assistant' && role !== 'toolResult' && !standalone) continue
+    if (role !== 'user' && role !== 'assistant' && role !== 'toolResult' && !standalone && !custom) continue
     const echo = role === 'user' ? userEcho(message.content) : []
     if (role === 'user' && echo.length === 0) continue
     const timestamp = role === 'user' ? finite(message.timestamp) : null
@@ -190,6 +193,11 @@ export function messagesToThread(
       open.push(current)
     }
     const before = state.order.length
+    if (custom) {
+      recordItem(state, custom)
+      current.itemIds.push(scalarText(custom.id))
+      continue
+    }
     if (role === 'user') {
       const item = userMessageContentItem(identity?.id ?? `${current.id}-user`, echo, identity?.clientId)
       if (identity?.steering) item.steering = identity.steering
@@ -250,11 +258,7 @@ export function messagesToThread(
     const toolCallId = scalarText(message.toolCallId)
     const existing = state.toolItems[toolCallId]
     if (existing) {
-      const completed: V2Item = { ...existing, status: message.isError === true ? 'failed' : 'completed' }
-      if (completed.type === 'commandExecution') {
-        completed.aggregatedOutput = contentText(message.content)
-        completed.exitCode = message.isError === true ? 1 : 0
-      }
+      const completed = piToolResult(existing, message, message.isError === true)
       state.toolItems[toolCallId] = completed
       recordItem(state, completed)
     }

@@ -3,7 +3,7 @@ import { ChevronDown, ImagePlus, ListChecks, MessagesSquare, MoreHorizontal, Pan
 import { useShallow } from 'zustand/react/shallow'
 import type { CodexThreadAction, ItemView } from '@qn/codex-client'
 import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, codexQuotaBlocked, collectSubagents, interruptedContinueUserId, latestStoppedEntryKey, resolveAccessMode, sessionAccessOptions, subagentAvatars, t, translateMessage, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
-import { getAccessSelection } from '../features/access/accessModel'
+import { branchAccessSelection, getAccessSelection } from '../features/access/accessModel'
 import { useComposerShortcuts } from '../features/composer/shortcuts'
 import { useSetting } from '../features/settings/settingsStore'
 import { agentLabel, DEFAULT_AGENT, sessionKey } from '../lib/agents'
@@ -151,8 +151,12 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
   })
   const { activeCommand, commandMessage, slashItems, closeCommand, showCommand, runCommand, refreshCommands } = commands
   const accessDefaults = useSetting((settings) => settings.general.globalAccessModes)
-  const accessMode = useCodex((state) => side && sideThreadId
-    ? getAccessSelection(state.access, { targetId: side.targetId, agent, threadId: sideThreadId }) : side?.draftAccess)
+  const accessMode = useCodex((state) => {
+    if (!side) return undefined
+    const source = { targetId: side.targetId, agent, threadId: side.parentThreadId }
+    if (sideThreadId) return getAccessSelection(state.access, { ...source, threadId: sideThreadId })
+    return side.draftAccess ?? (capabilities.ephemeralFork ? branchAccessSelection(state.access, source, accessDefaults) : undefined)
+  })
 
   useLayoutEffect(() => {
     // 面板是工作区的直接子元素，按实际可用空间决定并排还是浮层。
@@ -225,7 +229,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
             <span className="shrink-0">{agentLabel(agent)}</span>
             <span aria-hidden>·</span>
             <span className={approvals.length && !side.ending && !side.expired ? 'truncate text-qn-warn' : 'truncate'} role="status">
-              {status ?? (side.forked ? t('侧边栏继续') : t('临时对话'))}
+              {status ?? (side.forked ? t('侧边栏继续') : capabilities.ephemeralFork ? t('临时分支') : t('临时对话'))}
             </span>
           </div>
         </div>
@@ -325,12 +329,13 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
         <Composer
           key={ownerKey}
           queuedEdit={queueEdit.actions}
+          piExtensionUi={view?.piExtensionUi}
           promptSuggestion={editing ? undefined : availablePromptSuggestion(view, !!opened && !!side.forked && !side.expired && !side.ending,
             (queueLength ?? 0) > 0, approvals.length > 0)}
           suggestionBoundaryRef={scrollRef}
           contentWidthClassName={contentWidthClassName}
           compact
-          sideScope={{ key: ownerKey, targetId: sideTargetId, cwd: side.cwd, threadId: sideThreadId, draftAccess: side.draftAccess }}
+          sideScope={{ key: ownerKey, targetId: sideTargetId, cwd: side.cwd, threadId: sideThreadId, draftAccess: accessMode }}
           autoFocus
           annotationCount={editing ? 0 : annotationCount}
           context={!editing && side.annotations.length > 0 && (

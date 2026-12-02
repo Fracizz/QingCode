@@ -66,14 +66,16 @@ it('会话暂无用量时仍显示圆环，草稿无用量时不显示', () => {
   expect(renderToStaticMarkup(<ContextRing tokenUsage={undefined} />)).toBe('')
 })
 
-it('会话用量详情展示工具调用次数，并删除使用建议', () => {
+it('会话用量详情以两位小数显示窗口读数，并展示工具调用次数', () => {
   const host = document.createElement('div')
   host.innerHTML = renderToStaticMarkup(<ContextUsageDetails agent="claude" thread={{
     id: 'thread', status: 'idle', activeTurnId: null, pendingApprovals: [],
-    tokenUsage: { last: { inputTokens: 4, totalTokens: 4 }, modelContextWindow: 100 },
+    tokenUsage: { last: { inputTokens: 36_966, totalTokens: 36_966 }, modelContextWindow: 933_888 },
     items: [{ kind: 'command', id: 'command', command: 'pwd', output: '', status: 'completed' }],
     turns: [{ id: 'turn', itemIds: ['command'], startedAtMs: null, durationMs: null }],
   }} />)
+  expect([...host.querySelectorAll('[aria-label="Tokens"] dd')].map((item) => item.textContent))
+    .toEqual(['36.97 k', '896.92 k', '933.89 k'])
   expect(host.querySelector('[aria-label="最近一轮工具调用"]')?.textContent).toContain('命令执行1')
   expect(host.textContent).toContain('最近上报明细')
   expect(host.textContent).not.toContain('使用建议')

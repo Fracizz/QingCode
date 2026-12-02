@@ -76,6 +76,41 @@ it('pi 会话通知不改变空闲状态，重读和新一轮用量保留会话�
   })
 })
 
+it('pi 重试占用当前轮错误提示，恢复后清除，旧轮事件不会影响新一轮', () => {
+  const threadId = 'pi-thread'
+  const turn = { id: 'retry-turn', status: 'inProgress', items: [] }
+  const retry = note(PI_SESSION_NOTICE_METHOD, {
+    threadId, turnId: turn.id, kind: 'retry', attempt: 1, maxAttempts: 2, delayMs: 1000, text: '529 overloaded',
+  })
+  const recovery = note(PI_SESSION_NOTICE_METHOD, { threadId, turnId: turn.id, kind: 'retryRecovered' })
+  const running = reduce(emptyState(), [note('turn/started', { threadId, turn }), retry])
+  expect(running.threads[threadId]?.error).toContain('529 overloaded')
+  expect(running.threads[threadId]?.items).toHaveLength(0)
+  const recovered = applyNotification(running, recovery)
+  expect(recovered.threads[threadId]?.error).toBeUndefined()
+  const next = reduce(recovered, [
+    note('turn/completed', { threadId, turn: { ...turn, status: 'completed' } }),
+    note('turn/started', { threadId, turn: { ...turn, id: 'next' } }),
+    note('error', { threadId, turnId: 'next', willRetry: true, error: { message: '新错误' } }),
+    retry, recovery,
+  ])
+  expect(next.threads[threadId]).toMatchObject({ activeTurnId: 'next', error: '新错误' })
+})
+
+it('pi 的最终输出和原生补丁替换较长预览', () => {
+  const params = { threadId: 't', turnId: 'turn' }
+  const a = item('commandExecution', 'cmd', { status: 'inProgress', aggregatedOutput: '长的预览输出' })
+  const b = item('fileChange', 'edit', { status: 'inProgress', changes: [{ path: 'a', kind: 'update', diff: '长的合成补丁' }] })
+  const state = reduce(emptyState(), [
+    note('item/started', { ...params, item: a }),
+    note('item/started', { ...params, item: b }),
+    note('item/completed', { ...params, item: { ...a, status: 'completed', aggregatedOutput: '完成', outputSnapshot: true } }),
+    note('item/completed', { ...params, item: { ...b, status: 'completed',
+      changes: [{ path: 'a', kind: 'update', diff: '真补丁', authoritativeDiff: true }] } }),
+  ])
+  expect(state.threads.t?.items).toMatchObject([{ output: '完成' }, { changes: [{ diff: '真补丁' }] }])
+})
+
 it('提示词建议只跟随最近成功的轮次，新消息和旧轮次重放不会恢复它', () => {
   const threadId = 't'
   const turn = { id: 'last', status: 'completed', items: [item('agentMessage', 'reply', { text: '已检查' })] }

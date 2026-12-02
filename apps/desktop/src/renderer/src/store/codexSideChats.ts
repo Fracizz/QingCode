@@ -1,8 +1,9 @@
-import { loadRecentThreadHistory, loadThread, openThreadHistory, startThread, t, takeSkillTokens, userItemFromInput } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, forkThread, loadRecentThreadHistory, loadThread, openThreadHistory, startThread, t, takeSkillTokens, userItemFromInput } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
-import { rememberAccessMode } from '../features/access/accessModel'
+import { inheritBranchAccess, rememberAccessMode } from '../features/access/accessModel'
 import { adaptTurnInput } from '../features/composer/agentInput'
 import { turnInputSizeProblem } from '../features/composer/images'
+import { useSettings } from '../features/settings/settingsStore'
 import { friendlyError } from '../lib/errors'
 import { sessionKey } from '../lib/agents'
 import { buildAnnotatedMessage, sideChatExcerpt, type Annotation } from '../lib/annotations'
@@ -82,18 +83,28 @@ export function createCodexSideChats({ get, set }: CodexStore, {
     if (!await ensureOpen(side.targetId, side.agent)) throw new Error(get().sessions[key]?.openError ?? t('连接失败'))
     const session = get().sessions[key]!
     if (side.agent === 'pi' && !session.openedConfig?.ephemeralNoTools) throw new Error(t('请升级目标服务以使用 Pi 无工具侧聊'))
-    const { thread } = await startThread(session.rpc, { cwd: side.cwd, ephemeral: true })
+    const source = parentAddress(side)
+    const { ephemeralFork } = AGENT_CAPABILITIES[side.agent]
+    const { thread } = ephemeralFork
+      ? await forkThread(session.rpc, source.threadId, undefined, { ephemeral: true })
+      : await startThread(session.rpc, { cwd: side.cwd, ephemeral: true })
+    if (!thread?.id || thread.id === source.threadId) throw new Error(t('创建侧边对话失败'))
     patchSession(key, (value) => ({ ...value, state: loadThread(value.state, thread) }))
-    inheritThreadPrefs(parentAddress(side), thread.id)
+    inheritThreadPrefs(source, thread.id)
     if (side.draftModel) {
       const saved = get().sessions[key]?.state.threads[thread.id]?.savedConfig
       useModels.getState().rememberThreadPrefs(side.targetId, side.agent, thread.id,
         { ...side.draftModel, seen: saved })
     }
-    const access = side.draftAccess
-    if (access) set((state) => ({
-      access: rememberAccessMode(state.access, { ...parentAddress(side), threadId: thread.id }, access),
-    }))
+    const draftAccess = side.draftAccess
+    set((state) => {
+      const access = ephemeralFork
+        ? inheritBranchAccess(state.access, source, thread.id, useSettings.getState().settings.general.globalAccessModes)
+        : state.access
+      return {
+        access: draftAccess ? rememberAccessMode(access, { ...source, threadId: thread.id }, draftAccess) : access,
+      }
+    })
     return thread.id
   }
 

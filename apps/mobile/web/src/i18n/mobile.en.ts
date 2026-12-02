@@ -667,7 +667,7 @@ export default {
   '{count} 个文件': '{count} files',
   '等待改动内容…': 'Waiting for changes…',
   '查看 {name} 的差异': 'View diff of {name}',
-  '◌ 推理摘要': '◌ Reasoning summary',
+  '思考过程': 'Reasoning',
   '进行中': 'In progress',
   '（暂无摘要）': '(No summary yet)',
   '正在运行 1 条命令': 'Running 1 command',

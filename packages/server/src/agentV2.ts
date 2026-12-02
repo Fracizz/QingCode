@@ -21,6 +21,7 @@ export interface V2Notification {
 export interface SessionMeta {
   id: string
   cwd: string
+  forkedFromId?: string
   preview?: string
   name?: string
   createdAt?: number
@@ -250,7 +251,7 @@ export function buildThread(
   return {
     id: meta.id,
     sessionId: meta.id,
-    forkedFromId: null,
+    forkedFromId: meta.forkedFromId ?? null,
     parentThreadId: null,
     preview: meta.preview ?? '',
     ephemeral: meta.ephemeral ?? false,
