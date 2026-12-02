@@ -413,7 +413,7 @@ export const ThreadRow = memo(function ThreadRow({
             </ContextMenu.Portal>
           </ContextMenu.Sub>
           <ContextMenuSeparator />
-          <ShortcutItem icon={<Archive size={14} />} hint="A" className="qn-archive-action" onSelect={archive}>
+          <ShortcutItem icon={<Archive size={14} />} hint="A" className="qn-archive-menu-item" onSelect={archive}>
             {t('归档')}
           </ShortcutItem>
           <ShortcutItem
