@@ -101,7 +101,10 @@ export function prefsFor(
   const own = threadId
     ? (targetId ? state.threadPrefs[threadPrefsKey(targetId, agent, threadId)] : undefined)
     : state.draftPrefs[agent]
-  return own ?? state.prefs[agent] ?? EMPTY_PREFS
+  if (own) return own
+  // 已有会话没有本机记录（多半是手机端开的，历史尚未给出模型）：Claude / pi 不套用本机默认，发送时沿用会话自身配置。
+  if (threadId && agent !== 'codex') return EMPTY_PREFS
+  return state.prefs[agent] ?? EMPTY_PREFS
 }
 
 export type { SavedThreadConfig } from '@qn/codex-client'
@@ -117,7 +120,9 @@ export function historyPrefs(
   saved: SavedThreadConfig | undefined,
   models: readonly ModelOption[],
 ): ModelPrefs | null {
-  return historyModelPrefs(agent, models, { ...EMPTY_PREFS, ...state.prefs[agent] }, saved)
+  // Claude / pi 历史没有强度时不借用本机默认强度，免得发送时改写另一端的设置。
+  const base = { ...EMPTY_PREFS, ...state.prefs[agent] }
+  return historyModelPrefs(agent, models, agent === 'codex' ? base : { ...base, effort: null }, saved)
 }
 
 const samePrefs = (a: ModelPrefs | undefined, b: ModelPrefs) =>

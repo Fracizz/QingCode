@@ -1,13 +1,10 @@
 import { useRef, useState } from 'react'
-import { Check, ListTodo, Shield, ShieldCheck, ShieldOff, type LucideIcon } from 'lucide-react'
+import { Check } from 'lucide-react'
 import { Menu, MenuContent, MenuItem, MenuTrigger, Tip } from '../../components/primitives'
 import { Modal } from '../../components/ui'
 import type { AgentKind } from '../../../../shared/backendApi'
-import { t, accessOptions, planAccessOption, type AccessMode, type SessionAccessMode, type SessionAccessSelection } from '@qn/codex-client'
-
-const MODE_ICONS: Record<SessionAccessMode, LucideIcon> = {
-  default: Shield, auto: ShieldCheck, fullAccess: ShieldOff, plan: ListTodo,
-}
+import { t, accessOptions, planAccessOption, type AccessMode, type SessionAccessSelection } from '@qn/codex-client'
+import { ACCESS_MODE_ICONS } from './accessIcons'
 
 export function AccessModePicker({
   agent, mode, inheritedMode, supported, disabled, deferred = false, lockedReason, onChange,
@@ -33,7 +30,7 @@ export function AccessModePicker({
   const pending = available.find((option) => option.mode === confirm)
   if (!current) return null
   // 完全访问用划掉的盾牌和警示色提示没有沙箱限制。
-  const Icon = MODE_ICONS[current.mode]
+  const Icon = ACCESS_MODE_ICONS[current.mode]
   const label = lockedReason
     ? t('{mode}（{reason}）', { mode: current.label, reason: lockedReason })
     : mode === 'inherit' ? t('{mode}（跟随总控）', { mode: current.label }) : current.label
@@ -74,7 +71,7 @@ export function AccessModePicker({
           {available.map((option) => {
             // 选中与总控相同的档位即恢复跟随总控，菜单只保留三档。
             const next: SessionAccessSelection = option.mode === inheritedMode ? 'inherit' : option.mode
-            const OptionIcon = MODE_ICONS[option.mode]
+            const OptionIcon = ACCESS_MODE_ICONS[option.mode]
             const selected = effectiveMode === option.mode
             return (
               <MenuItem

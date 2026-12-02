@@ -45,22 +45,26 @@ function useUsageReport(targetId: string, agent: AgentKind, available: boolean, 
   const connection = useApp((s) => gatewayAvailable(s) ? s.connections.find((item) => item.id === s.activeId) : undefined)
   const [revision, setRevision] = useState(0)
   const [reading, setReading] = useState<{ desktopId: string; targetId: string; agent: AgentKind; report?: UsageReport }>()
+  const [loading, setLoading] = useState(false)
   const report = reading?.desktopId === connection?.id && reading?.targetId === targetId && reading.agent === agent
     ? reading.report : undefined
 
   useEffect(() => {
     if (!enabled || !connection) return
     let active = true
+    setLoading(true)
     void getGateway().rpc<unknown>(connection, 'usageReports.list', {
       targetId, agent, preferLive: available, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       ...(revision > 0 ? { refresh: true } : {}),
     }).then((value) => {
-      if (active) setReading({ desktopId: connection.id, targetId, agent, report: parseUsageReports(value)[agent] })
-    }, () => {})
+      if (!active) return
+      setReading({ desktopId: connection.id, targetId, agent, report: parseUsageReports(value)[agent] })
+      setLoading(false)
+    }, () => { if (active) setLoading(false) })
     return () => { active = false }
   }, [connection, targetId, agent, available, enabled, revision])
 
-  return { report, refresh: () => setRevision((value) => value + 1) }
+  return { report, loading: loading && enabled, refresh: () => setRevision((value) => value + 1) }
 }
 
 function ClaudeQuotaDetails({ targetId, snapshot, available, reportAvailable, showUsage, label }: {
@@ -128,7 +132,7 @@ function ClaudeQuotaDetails({ targetId, snapshot, available, reportAvailable, sh
       <p className="qn-quota-foot">
         {[source, time].filter(Boolean).join(' · ')}
       </p>
-      {showUsage && <UsageHistorySection report={usage.report} />}
+      {showUsage && <UsageHistorySection report={usage.report} loading={usage.loading} />}
     </div>
   )
 }
@@ -335,7 +339,7 @@ export function RateLimitDetails({ targetId, available, reportAvailable = availa
       {showUsage && !usage.report && (
         <AccountUsageSummary key={targetId} targetId={targetId} available={available} now={now} report={usage.report} />
       )}
-      {showUsage && <UsageHistorySection report={usage.report} />}
+      {showUsage && <UsageHistorySection report={usage.report} loading={usage.loading} />}
       <div className="qn-quota-foot">
         {account ? (
           <>
