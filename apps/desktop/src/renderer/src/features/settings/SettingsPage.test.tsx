@@ -14,6 +14,44 @@ vi.mock('../../lib/backend', async (importOriginal) => ({
   call: vi.fn(),
 }))
 
+it('权限总控的当前档位和下拉选项使用访问模式盾牌图标', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const scrollIntoView = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: () => {} })
+  const previousSettings = useSettings.getState()
+  const previousDialog = useSettingsDialog.getState()
+  const settings = previousSettings.settings
+  useSettings.setState({ load: async () => {}, settings: {
+    ...settings, general: { ...settings.general, globalAccessModes: { codex: 'auto', claude: 'default' } },
+  } })
+  useSettingsDialog.setState({ open: true, section: 'general' })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+
+  try {
+    await act(() => root.render(<SettingsPage />))
+    for (const [agent, current] of [['Codex', 'shield-check'], ['Claude', 'shield']]) {
+      const trigger = host.querySelector<HTMLButtonElement>(`button[aria-label="${agent} 权限总控"]`)!
+      expect(trigger.querySelector(`svg.lucide-${current}[aria-hidden="true"]`)).toBeTruthy()
+      await act(() => trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
+      const options = Array.from(document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]'))
+      expect(options.map((option) => option.querySelector('svg.lucide')?.classList[1]))
+        .toEqual(['lucide-shield', 'lucide-shield-check', 'lucide-shield-off'])
+      expect(options.find((option) => option.dataset.state === 'checked')?.querySelector('svg.lucide-check')).toBeTruthy()
+      await act(() => options[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    }
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useSettings.setState(previousSettings, true)
+    useSettingsDialog.setState(previousDialog, true)
+    if (scrollIntoView) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', scrollIntoView)
+    else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
+    vi.unstubAllGlobals()
+  }
+})
+
 it('无匹配时可进入外观，Esc 从跨分类搜索返回外观并保留输入焦点', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const previousSettings = useSettings.getState()

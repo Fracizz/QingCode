@@ -116,7 +116,7 @@ describe('手机目标额度展示', () => {
     const html = renderToStaticMarkup(<TargetRateLimits targetId="local" targetName="本机" available />)
     expect(html).toContain('Codex 剩余 5h 68% · 周 88%')
     expect(html).toContain('Claude 上报剩余 44%')
-    expect(html).toContain('查看 pi 用量详情')
+    expect(html).toContain('查看 Pi 用量详情')
     const remote = renderToStaticMarkup(<TargetRateLimits targetId="remote" targetName="远端" available />)
     expect(remote).toContain('Codex 额度详情')
     expect(remote).toContain('Claude 额度详情')
@@ -131,7 +131,7 @@ describe('手机目标额度展示', () => {
     }
 
     const html = renderToStaticMarkup(<TargetRateLimits targetId="remote" targetName="远端" available />)
-    expect(html).toContain('查看 pi 用量详情')
+    expect(html).toContain('查看 Pi 用量详情')
     expect(html).not.toMatch(/Codex|Claude|剩余/)
   })
 

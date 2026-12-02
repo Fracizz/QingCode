@@ -8,6 +8,7 @@ import { Select } from '../../components/primitives'
 import { Checkbox, Modal } from '../../components/ui'
 import { AUTO_ARCHIVE_DAYS, DEFAULT_SESSION_PREVIEW_COUNT, SESSION_PREVIEW_COUNTS, isAutoArchiveDays, isSessionPreviewCount, isSettingsSendKey } from '../../../../shared/backendApi'
 import { agentLabel } from '../../lib/agents'
+import { AccessModeIcon } from '../access/accessIcons'
 import { useFiles } from '../files/filesStore'
 import { ComposerShortcutsSetting } from './ComposerShortcutsSetting'
 import { RUNNING_SEND_SETTING_OPTIONS, useRunningSend } from './runningSend'
@@ -196,7 +197,9 @@ export function GeneralSection({ visible }: { visible: (itemId: string) => boole
                 <Select
                   aria-label={t('{agent} 权限总控', { agent: agentLabel(agent) })}
                   value={general.globalAccessModes[agent]}
-                  options={accessOptions[agent].map(({ mode, label, hint }) => ({ value: mode, label, description: hint }))}
+                  options={accessOptions[agent].map(({ mode, label, hint }) => ({
+                    value: mode, label, icon: <AccessModeIcon mode={mode} />, description: hint,
+                  }))}
                   onValueChange={(value) => {
                     if (!isGlobalAccessMode(value) || value === general.globalAccessModes[agent]) return
                     if (value === 'fullAccess') setConfirmFullAccess(agent)
@@ -205,7 +208,7 @@ export function GeneralSection({ visible }: { visible: (itemId: string) => boole
                 />
               </div>
             ))}
-            <p className="text-ui-sm text-qn-muted">{t('pi 不经审批直接执行工具。')}</p>
+            <p className="text-ui-sm text-qn-muted">{t('Pi 不经审批直接执行工具。')}</p>
           </div>
         </SettingRow>
       )}

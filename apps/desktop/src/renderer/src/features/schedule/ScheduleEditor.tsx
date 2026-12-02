@@ -80,7 +80,7 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
     if (!project) return t('新建定时任务需要已连接且受信任的项目。')
     if (!name.trim()) return t('请填写任务名称。')
     if (settings?.[agent]?.enabled === false) return t('请选择已启用的 Agent。')
-    if (agent === 'pi' && !piAcknowledged) return t('请确认 pi 的工具执行权限')
+    if (agent === 'pi' && !piAcknowledged) return t('请确认 Pi 的工具执行权限')
     if (access === 'fullAccess' && !fullAccessAcknowledged) return t('请确认定时任务使用完全访问')
     if (continuing && !selectedThread) return t('请选择此 Agent 的已有对话')
     if (!prompt.trim()) return t('请填写每次运行时要发送的提示词。')
@@ -144,7 +144,7 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
     label: new Intl.DateTimeFormat(undefined, { weekday: 'long', timeZone: 'UTC' }).format(Date.UTC(2026, 0, 4 + day)),
   }))
   const mode = agent === 'codex' ? t('Codex 使用只读沙箱。')
-    : agent === 'claude' ? t('Claude 使用计划模式。') : t('pi 没有逐次审批，工具按 pi 自身配置执行。')
+    : agent === 'claude' ? t('Claude 使用计划模式。') : t('Pi 没有逐次审批，工具按 Pi 自身配置执行。')
 
   return <Modal title={task ? t('编辑定时任务') : t('新建定时任务')} onClose={saving ? undefined : onClose}
     description={t('每次运行都会消耗你的 Agent 额度。')}
@@ -229,7 +229,7 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
         {t('我确认该任务每次运行都跳过审批，可访问本项目所在主机的文件、命令和网络')}
       </Checkbox>}
       {agent === 'pi' && <Checkbox checked={piAcknowledged} onChange={setPiAcknowledged}>
-        {t('我确认允许 pi 在此项目中按自身配置执行工具')}
+        {t('我确认允许 Pi 在此项目中按自身配置执行工具')}
       </Checkbox>}
       <div className="space-y-1">
         <span>{t('对话方式')}</span>

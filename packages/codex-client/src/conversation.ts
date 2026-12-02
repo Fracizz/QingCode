@@ -402,11 +402,11 @@ export function applyNotification(s: ConversationState, n: ServerNotification): 
       const maximum = positive(params.maxAttempts)
       const delayMs = positive(params.delayMs)
       const retry = params.kind === 'retry' ? [
-        attempt && maximum ? t('pi 正在重试（第 {attempt}/{total} 次）', { attempt, total: maximum }) : t('pi 正在重试'),
+        attempt && maximum ? t('Pi 正在重试（第 {attempt}/{total} 次）', { attempt, total: maximum }) : t('Pi 正在重试'),
         delayMs ? t('{seconds} 秒后继续', { seconds: Math.ceil(delayMs / 1000) }) : '',
         text,
       ].filter(Boolean).join('\n') : undefined
-      const message = retry ?? (params.kind === 'retryRecovered' ? t('pi 重试后已恢复') : text)
+      const message = retry ?? (params.kind === 'retryRecovered' ? t('Pi 重试后已恢复') : text)
       if (!threadId || !id || !message) return s
       return withThread(s, threadId, (thread) => thread.items.some((item) => item.id === id) ? thread
         : { ...thread, items: [...thread.items, { kind: 'notice', id, text: message, tone }] })

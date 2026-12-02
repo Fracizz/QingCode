@@ -211,7 +211,7 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
           )}
           {agent === 'pi' && empty && (
             <EmptyState className="px-2.5 py-3 leading-5">
-              <p>{t('暂无可用模型。请在目标机器的 pi 中配置模型后重试。')}</p>
+              <p>{t('暂无可用模型。请在目标机器的 Pi 中配置模型后重试。')}</p>
               <button type="button" className={triggerClass} onClick={() => void load(targetId, agent, rpc, true)}>
                 {t('重新加载')}
               </button>

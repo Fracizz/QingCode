@@ -679,7 +679,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
         <AgentQuota targetId={selectedTargetId} agent={selectedAgent} showUsage />
       </Dialog>}
       {activeCommand === 'permissions' && <Dialog title={t('对话访问权限')} onClose={closeCommand}>
-        <p className="text-sm">{sessionAccessOptions(selectedAgent).find((option) => option.mode === accessMode)?.label ?? t('pi 不经审批直接执行工具')}</p>
+        <p className="text-sm">{sessionAccessOptions(selectedAgent).find((option) => option.mode === accessMode)?.label ?? t('Pi 不经审批直接执行工具')}</p>
         <p className="text-sm text-qn-muted">{sessionAccessOptions(selectedAgent).find((option) => option.mode === accessMode)?.hint}</p>
       </Dialog>}
       {(activeCommand === 'goal' || activeCommand === 'review') && session && selectedThreadId && (

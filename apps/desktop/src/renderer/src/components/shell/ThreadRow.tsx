@@ -340,21 +340,20 @@ export const ThreadRow = memo(function ThreadRow({
                 <Archive size={13} />
               </IconButton>
             </span>
-            {/* 悬停时让位给置顶/归档按钮。 */}
-            {thread.updatedAt > 0 && (
-              <span
-                className="shrink-0 text-[length:calc(var(--qn-session-font-size)_-_1px)] text-qn-muted group-hover/thread-row:hidden group-has-focus-visible/thread-row:hidden group-has-[>button[data-state$=-open]]/thread-row:hidden"
-                aria-hidden="true"
-              >
-                {formatRelative(thread.updatedAt, now)}
+            {/* 时间和分支标记一起给行内操作让位。 */}
+            {(thread.updatedAt > 0 || forked) && (
+              <span className="flex shrink-0 items-center gap-(--qn-tree-row-inset) text-qn-muted group-hover/thread-row:hidden group-has-focus-visible/thread-row:hidden group-has-[>button[data-state$=-open]]/thread-row:hidden">
+                {thread.updatedAt > 0 && (
+                  <span className="text-[length:calc(var(--qn-session-font-size)_-_1px)]" aria-hidden="true">
+                    {formatRelative(thread.updatedAt, now)}
+                  </span>
+                )}
+                {forked && (
+                  <span role="img" aria-label={t('聊天分支')}>
+                    <GitBranch size={12} aria-hidden />
+                  </span>
+                )}
               </span>
-            )}
-            {forked && (
-              <Tip label={t('聊天分支')}>
-                <span className="flex shrink-0 text-qn-muted" role="img" aria-label={t('聊天分支')}>
-                  <GitBranch size={12} aria-hidden />
-                </span>
-              </Tip>
             )}
             <AgentIcon agent={thread.agent} size={12} />
           </div>
