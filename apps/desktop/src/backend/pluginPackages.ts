@@ -4,26 +4,24 @@ import { mkdir, open, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { gunzip } from 'node:zlib'
-import { isOfflinePluginTool, MAX_RG_BINARY_BYTES, parseRgPluginInfo, RG_PLUGIN_PLATFORMS, type OfflinePluginTool, type RgPluginInfo, type RgPluginPlatform } from '@qn/protocol'
+import { MAX_PLUGIN_ARCHIVE_BYTES, MAX_PLUGIN_JSON_BYTES, MAX_RG_BINARY_BYTES, parseOfflinePluginArchive, RG_PLUGIN_PLATFORMS, type OfflinePluginTool, type RgPluginInfo, type RgPluginPlatform } from '@qn/protocol'
 import { RouterError } from './router'
 
 const unzip = promisify(gunzip)
-const MAX_ARCHIVE_BYTES = 9 * 1024 * 1024
-const MAX_BASE64 = Math.ceil(MAX_RG_BINARY_BYTES / 3) * 4
 
 async function readArchive(path: string): Promise<Buffer> {
   const handle = await open(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0))
   try {
     const stat = await handle.stat()
-    if (!stat.isFile() || stat.size === 0 || stat.size > MAX_ARCHIVE_BYTES) {
+    if (!stat.isFile() || stat.size === 0 || stat.size > MAX_PLUGIN_ARCHIVE_BYTES) {
       throw new RouterError('invalid_params', '插件包大小无效')
     }
     const chunks: Buffer[] = []
-    for await (const chunk of handle.createReadStream({ end: MAX_ARCHIVE_BYTES, autoClose: false })) {
+    for await (const chunk of handle.createReadStream({ end: MAX_PLUGIN_ARCHIVE_BYTES, autoClose: false })) {
       chunks.push(chunk as Buffer)
     }
     const archive = Buffer.concat(chunks)
-    if (archive.length > MAX_ARCHIVE_BYTES) throw new RouterError('invalid_params', '插件包大小无效')
+    if (archive.length > MAX_PLUGIN_ARCHIVE_BYTES) throw new RouterError('invalid_params', '插件包大小无效')
     return archive
   } finally {
     await handle.close()
@@ -35,25 +33,20 @@ export async function unpackToolPlugin(archive: Buffer, expectedTool?: OfflinePl
 }> {
   let raw: unknown
   try {
-    const bytes = await unzip(archive, { maxOutputLength: MAX_BASE64 + 512 * 1024 })
-    raw = JSON.parse(bytes.toString('utf8'))
+    const bytes = await unzip(archive, { maxOutputLength: MAX_PLUGIN_JSON_BYTES })
+    raw = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes))
   } catch {
     throw new RouterError('invalid_params', '插件包格式无效')
   }
-  if (!raw || typeof raw !== 'object') throw new RouterError('invalid_params', '插件包格式无效')
-  const { format, tool, info: metadata, binary, license } = raw as Record<string, unknown>
-  const info = parseRgPluginInfo(metadata)
-  if (format !== 1 || !isOfflinePluginTool(tool) || (expectedTool && tool !== expectedTool) ||
-      !info || typeof license !== 'string' || !license.trim() || Buffer.byteLength(license) > 128 * 1024 ||
-      typeof binary !== 'string' || binary.length === 0 || binary.length > MAX_BASE64) {
-    throw new RouterError('invalid_params', '插件包格式无效')
-  }
+  const pack = parseOfflinePluginArchive(raw, expectedTool)
+  if (!pack) throw new RouterError('invalid_params', '插件包格式无效')
+  const { binary, info } = pack
   const bytes = Buffer.from(binary, 'base64')
   if (!bytes.length || bytes.length > MAX_RG_BINARY_BYTES || bytes.toString('base64') !== binary ||
       createHash('sha256').update(bytes).digest('hex') !== info.sha256) {
     throw new RouterError('invalid_params', '插件 SHA-256 校验失败')
   }
-  return { tool, info, binary }
+  return pack
 }
 
 export class PluginPackages {

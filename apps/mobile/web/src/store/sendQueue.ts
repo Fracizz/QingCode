@@ -964,6 +964,7 @@ export function createSendQueue({
           (prefs.model || prefs.effort || prefs.serviceTier) ? get().loadModels(targetId, agent) : undefined
         const session = await withSession(targetId, agent, navigation)
         if (!session || epoch !== epochs.desktop || navigation !== epochs.navigation) return false
+        if (address && session.linkInterrupted && mode !== 'immediate') return enqueue(address, key)
         if (modelsReady) {
           await modelsReady
           if (epoch !== epochs.desktop || navigation !== epochs.navigation) return false

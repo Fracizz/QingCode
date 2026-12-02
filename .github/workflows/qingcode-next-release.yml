@@ -184,7 +184,7 @@ jobs:
           pattern: package-*
           path: release-assets
           merge-multiple: true
-      - name: Verify the complete set and publish
+      - name: Verify app assets and prepare the release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -215,15 +215,21 @@ jobs:
           if [[ "$QN_CHANNEL" == beta ]]; then
             flags+=(--prerelease --latest=false)
           else
+            flags+=(--draft)
             plugin_list="docs/plugin-downloads.md"
             test -s "$plugin_list"
             stable_notes="$RUNNER_TEMP/qingcode-stable-release-notes.md"
             {
-              printf '[Plugin downloads](%s/%s/blob/%s/%s)\n\n' \
+              printf '[离线工具插件 · Plugin downloads](%s/%s/blob/%s/%s)\n\n' \
                 "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" "$plugin_list"
               cat "$notes"
             } > "$stable_notes"
             notes="$stable_notes"
           fi
-          gh release create "$GITHUB_REF_NAME" "${assets[@]}" --verify-tag \
-            --title "QingCode Next $QN_VERSION" --notes-file "$notes" "${flags[@]}"
+          release_url=$(gh release create "$GITHUB_REF_NAME" "${assets[@]}" --verify-tag \
+            --title "QingCode Next $QN_VERSION" --notes-file "$notes" "${flags[@]}")
+          printf '[QingCode Next %s](%s)\n' "$QN_VERSION" "$release_url" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$QN_CHANNEL" == stable ]]; then
+            printf '\nUpload verified local plugins before publishing this draft.\n\n```sh\nnode --experimental-strip-types scripts/upload-release-plugins.mjs %s\n```\n' \
+              "$GITHUB_REF_NAME" >> "$GITHUB_STEP_SUMMARY"
+          fi

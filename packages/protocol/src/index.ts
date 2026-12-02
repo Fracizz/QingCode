@@ -129,5 +129,8 @@ export type {
   ScheduleRun, ScheduleRunReason, ScheduleRunStatus, ScheduleRuntime, ScheduleSummary,
 } from './schedule'
 
-export { MAX_RG_BINARY_BYTES, RG_PLUGIN_PLATFORMS, isOfflinePluginTool, isPluginManagementMethod, isRgPluginPlatform, isRgPluginVersion, parseRgPluginInfo } from './plugins'
+export {
+  MAX_PLUGIN_ARCHIVE_BYTES, MAX_PLUGIN_JSON_BYTES, MAX_RG_BINARY_BYTES, RG_PLUGIN_PLATFORMS,
+  isOfflinePluginTool, isPluginManagementMethod, isRgPluginPlatform, isRgPluginVersion, parseOfflinePluginArchive, parseRgPluginInfo,
+} from './plugins'
 export type { CodexPluginInventory, OfflinePluginTool, PluginManagementMethod, PluginMethods, RgPluginInfo, RgPluginPlatform, RgPluginStatus } from './plugins'

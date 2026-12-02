@@ -27,13 +27,13 @@
 | [T40](tasks/T40-paseo-alignment.md) | 对齐 Paseo：引导、轮次、计划、后台任务 | 已实现，在 `0.0.3-beta.7` 中；待用真实 Claude、Codex、pi 验收 |
 | [T41](tasks/T41-scheduled-tasks.md) | 桌面定时任务（Codex、Claude、pi） | 已实现；待 Windows 本机与 Linux SSH 真机验收 |
 | [T43](tasks/T43-desktop-composer-shortcuts.md) | 电脑端输入框快捷标签 | 已实现，自动化与 Electron 渲染层验收通过，待 Windows 实机验收 |
-| [T42](tasks/T42-offline-tool-plugins.md) | ripgrep、ccusage 离线包导入与目标安装，ccusage 用量读取 | 已实现；待多平台安装、发布和实际报表验收 |
+| [T42](tasks/T42-offline-tool-plugins.md) | ripgrep、ccusage 离线包制作、导入与目标安装，ccusage 用量读取 | 已实现；待多平台安装、GitHub 附件发布和实际报表验收 |
 | [T44](tasks/T44-idle-quota.md) | Codex 按活动读取额度，Claude 优先使用推送并按需补查 | 待真机验收 |
 | [T45](tasks/T45-mobile-web.md) | iPhone Safari 手机网页版与登录 | 待实机验收局域网 HTTP 登录、键盘、换网和添加到主屏幕 |
 | [T46](tasks/T46-mcp-and-plugins.md) | MCP 会话详情、Codex 插件清单和离线工具状态 | 已实现；待多平台实机验收 |
 | [T47](tasks/T47-paseo-workspace-and-agent-controls.md) | 待处理、worktree、差异批注、命名预设及三种 Agent 的公开操作 | 待 Windows、SSH 和手机联动验收 |
 | 应用内更新 | Windows 与 Android 检查 GitHub 和已配置的 Gitee 镜像，显示双语升级说明，下载并验证平台安装包 | 待发布源与覆盖安装实机验收 |
-| 多平台发布 | `next-v` 标签触发 Windows x64、Android、Linux x64、macOS Apple Silicon 与 Intel 构建，全部产物与校验清单同版发布 | 待 GitHub Actions 全平台出包及安装验收 |
+| 多平台发布 | `next-v` 标签触发 Windows x64、Android、Linux x64、macOS Apple Silicon 与 Intel 构建。正式版先生成草稿，维护者可从本地验证并上传插件后公开 | 待 GitHub Actions 全平台出包、草稿发布及安装验收 |
 
 ## 3. 后续方向
 
