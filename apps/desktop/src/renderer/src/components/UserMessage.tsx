@@ -245,7 +245,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
           </div>
         </form>
       ) : parts.some(({ kind, text }) => kind !== 'text' || text.trim()) && (
-        <div className={cn('max-w-[80%] whitespace-pre-wrap wrap-anywhere rounded-lg bg-qn-bubble px-4 py-2.5 font-(family-name:--qn-chat-font-family) text-[length:var(--qn-chat-font-size,15px)] leading-[1.7] text-qn-text',
+        <div className={cn('qn-user-bubble max-w-[80%] whitespace-pre-wrap wrap-anywhere rounded-lg bg-qn-bubble px-4 py-2.5 font-(family-name:--qn-chat-font-family) text-[length:var(--qn-chat-font-size,15px)] leading-[1.7] text-qn-text',
           item.sendError && 'ring-1 ring-inset ring-qn-danger/60')}>
           {parts.map((part, index) => {
             if (part.kind === 'text') return <div key={index} className="qn-sent-text">{renderText(part.text)}</div>

@@ -782,6 +782,16 @@ button:disabled {
   background: transparent;
 }
 
+/* 窄侧聊让长气泡占整列，列宽增加后逐步留出左侧空间。 */
+.qn-side-chat .qn-user-bubble {
+  max-width: max(80%, min(100%, 24rem));
+}
+
+/* 侧聊引用跟随消息列宽，避免引用里的短行把卡片一直收得很窄。 */
+.qn-side-chat .qn-user-bubble:has(> .qn-sent-annotation) {
+  width: 100%;
+}
+
 /* 编辑时给表单底部的操作让位，避免悬浮按钮截走点击。 */
 .qn-chat-selection:has([data-chat-revision]:focus-within) ~ .qn-chat-jump {
   display: none;

@@ -152,6 +152,29 @@ it('检测出错保留上次结果，提示手动重试', async () => {
   }
 })
 
+it('已登录的 Agent 新建遇到连接错误时只显示连接原因', async () => {
+  const newThread = vi.fn<AppState['newThread']>().mockImplementation(async () => {
+    useApp.setState({ error: '新建对话超时，请检查电脑连接后重试' })
+    return false
+  })
+  const { render, open, cleanup } = setupPicker(newThread, undefined, {
+    codex: { status: 'loggedIn' }, claude: { status: 'apiKey' },
+  })
+  try {
+    await render()
+    await open()
+    const dialog = document.querySelector('dialog')!
+    const codex = Array.from(dialog.querySelectorAll<HTMLButtonElement>('button')).find((button) => button.textContent?.includes('Codex'))!
+    await act(() => codex.click())
+    expect(dialog.textContent).toContain('已登录')
+    expect(dialog.textContent).toContain('新建对话超时，请检查电脑连接后重试')
+    expect(dialog.textContent).not.toContain('可点「重新检测」')
+    expect(codex.disabled).toBe(false)
+  } finally {
+    await cleanup()
+  }
+})
+
 it('等待新建时可以关闭弹层并重试，迟到的成功结果不会关闭新弹层', async () => {
   const replies: Array<(created: boolean) => void> = []
   const newThread = vi.fn<AppState['newThread']>().mockImplementation(() => new Promise((resolve) => replies.push(resolve)))

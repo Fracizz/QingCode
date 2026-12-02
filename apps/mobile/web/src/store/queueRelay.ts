@@ -27,6 +27,7 @@ type QueueRelayContext = {
   scheduleAllSteerChecks: () => void
   rememberSentModelPrefs: (address: SendAddress, sent: ModelPrefs, seen?: ModelPrefs['seen']) => void
   patchSession: (key: string, update: (session: AgentSession) => AgentSession, source?: AgentSession) => void
+  waitForRecovery: (key: string) => Promise<void> | undefined
   retryQueueHistory: (conn: Connection, session: AgentSession, threadId: string) => void
   advanceQueueSession: (desktopId: string, prior: string, next: string) => void
   resumeQueue: (address: SendAddress) => void
@@ -34,13 +35,13 @@ type QueueRelayContext = {
 
 export function createQueueRelay({
   get, epochs, inBackground, pendingQueueAddresses, isSubmitting, isEditing, queueLimited, updateQueue, updateQueues,
-  pauseQueue, scheduleSteerCheck, scheduleAllSteerChecks, rememberSentModelPrefs, patchSession, retryQueueHistory, advanceQueueSession, resumeQueue,
+  pauseQueue, scheduleSteerCheck, scheduleAllSteerChecks, rememberSentModelPrefs, patchSession, waitForRecovery, retryQueueHistory, advanceQueueSession, resumeQueue,
 }: QueueRelayContext) {
   const remoteQueues = new Map<string, string | undefined>()
   const handingOff = new Set<string>()
   const drained = new Set<string>()
   const handOffTimers = new Map<string, ReturnType<typeof setTimeout>>()
-  const takeBackTasks = new Map<string, Promise<boolean>>()
+  const takeBackTasks = new Map<string, { task: Promise<boolean>; staleOnly: boolean }>()
 
   /** 新网关在手机在线时即接管。旧网关仍只在进入后台时交接。 */
   async function handOffQueue(address: SendAddress, attempt = 0): Promise<void> {
@@ -171,6 +172,11 @@ export function createQueueRelay({
   async function syncRelayedThread(origin: Connection, address: SendAddress): Promise<void> {
     const { targetId, agent, threadId } = address
     const key = sessionKey(targetId, agent)
+    const epoch = epochs.desktop
+    const streamEpoch = epochs.stream
+    // 回执已入库。等同一 Agent 的恢复读取结束，避免两个历史快照交错写入。
+    await waitForRecovery(key)
+    if (epoch !== epochs.desktop || streamEpoch !== epochs.stream || !get().eventsConnected) return
     const state = get()
     const conn = activeConnection(state)
     const session = state.sessions[key]
@@ -180,10 +186,8 @@ export function createQueueRelay({
     const before = session.state.threads[threadId]
     // 链路中断的会话由重连流程补读。
     if (!before || !session.opened || session.linkInterrupted) return
-    const epoch = epochs.desktop
-    const streamEpoch = epochs.stream
     const isCurrent = () => epoch === epochs.desktop && streamEpoch === epochs.stream && get().eventsConnected &&
-      get().sessions[key]?.transport === session.transport
+      get().sessions[key]?.transport === session.transport && get().sessions[key]?.restartEpoch === session.restartEpoch
     try {
       let history: Awaited<ReturnType<typeof openThreadHistory>> | undefined
       if (get().agentSettings?.fastHistoryOpen) {
@@ -221,8 +225,12 @@ export function createQueueRelay({
     const conn = activeConnection(source)
     if (!conn || !source.eventsConnected) return Promise.resolve(false)
     const existing = takeBackTasks.get(conn.id)
-    if (existing) return existing
     const epoch = epochs.desktop
+    if (existing) {
+      if (staleOnly || !existing.staleOnly) return existing.task
+      // 解锁时若后台仍在收回旧会话，随后也收回当前会话。
+      return existing.task.then((complete) => complete && epoch === epochs.desktop && takeBackQueues())
+    }
     const prefix = `[${JSON.stringify(conn.id)},`
     const remainsPaired = () => get().connections.some(({ id, fp }) => id === conn.id && fp === conn.fp)
     const task = (async () => {
@@ -283,19 +291,19 @@ export function createQueueRelay({
         } catch {
           return false
         }
-        for (const key of keys) {
-          remoteQueues.delete(key)
-          drained.delete(key)
-        }
         if (session && isRecord(result) && typeof result.nextSession === 'string') {
           if (epoch === epochs.desktop) advanceQueueSession(conn.id, session, result.nextSession)
           void getGateway().rpc(conn, 'mobile.queue.ack', { session }).catch(() => undefined)
         }
         await Promise.all(stale.map((address) => syncRelayedThread(conn, address)))
+        for (const key of keys) {
+          remoteQueues.delete(key)
+          drained.delete(key)
+        }
       }
       return true
     })()
-    takeBackTasks.set(conn.id, task)
+    takeBackTasks.set(conn.id, { task, staleOnly })
     const finish = () => {
       takeBackTasks.delete(conn.id)
       if (get().activeId !== conn.id) return
@@ -331,11 +339,14 @@ export function createQueueRelay({
     hasVersionedQueue: (desktopId: string) => [...remoteQueues].some(([key, owner]) =>
       !!owner && key.startsWith(`[${JSON.stringify(desktopId)},`)) || Object.entries(get().queuedSends).some(([key, items]) =>
       key.startsWith(`[${JSON.stringify(desktopId)},`) && items.some((item) => item.relaySession)),
-    drainedQueue: (key: string) => drained.has(key) && !handingOff.has(key),
+    canTakeQueue: (key: string, idle: boolean) => !handingOff.has(key) && (idle ? remoteQueues.has(key) : drained.has(key)),
     clearHandoffTimers: () => {
       for (const timer of handOffTimers.values()) clearTimeout(timer)
       handOffTimers.clear()
     },
-    getTakeBackTask: (desktopId: string) => takeBackTasks.get(desktopId),
+    getTakeBackTask: (desktopId: string, key?: string) => {
+      if (key && !remoteQueues.has(key) && !handingOff.has(key) && !get().queuedSends[key]?.some((item) => item.relayPending)) return undefined
+      return takeBackTasks.get(desktopId)?.task
+    },
   }
 }

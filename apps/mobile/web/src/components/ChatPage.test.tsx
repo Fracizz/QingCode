@@ -33,9 +33,10 @@ function stubDialogs() {
   }
 }
 
-it('手机版同一项目的三个 Agent 共用输入历史，切换项目或配对电脑时使用各自的记录', async () => {
+it('手机版从右上角菜单回填输入历史，三个 Agent 共用同项目记录并按项目和电脑隔离', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const restoreDialogs = stubDialogs()
   const initial = useApp.getState()
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
@@ -51,7 +52,12 @@ it('手机版同一项目的三个 Agent 共用输入历史，切换项目或配
   const pressUp = () => act(() => {
     textarea().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }))
   })
-  const historyButton = () => host.querySelector('button[aria-label="输入历史"]')
+  const clickHeaderMenu = (label: string) => act(() => {
+    host.querySelector<HTMLButtonElement>(`.qn-chat-header button[aria-label="${label}"]`)!.click()
+  })
+  const historyAction = () => Array.from(host.querySelectorAll<HTMLButtonElement>('dialog button'))
+    .find((button) => button.textContent === '输入历史')
+  const closeMenu = () => act(() => host.querySelector<HTMLButtonElement>('dialog button[aria-label="关闭"]')!.click())
   try {
     await act(() => {
       useApp.setState({ activeId: first.id, connections: [first, second], selectedTargetId: project.targetId,
@@ -59,25 +65,50 @@ it('手机版同一项目的三个 Agent 共用输入历史，切换项目或配
         draftText: '跨 Agent 的输入', setDraftText: (draftText) => useApp.setState({ draftText }), send })
       root.render(<ChatPage />)
     })
+    await clickHeaderMenu('项目 的项目工具')
+    expect(historyAction()).toBeUndefined()
+    await closeMenu()
     await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="发送"]')!.click())
     expect(send).toHaveBeenCalledOnce()
+    expect(host.querySelector('.qn-composer-toolbar button[aria-label="输入历史"]')).toBeNull()
+
     for (const selectedAgent of ['claude', 'pi'] as const) {
       await act(() => useApp.setState({ selectedAgent, draftText: '' }))
-      expect(historyButton()).not.toBeNull()
+      await clickHeaderMenu('项目 的项目工具')
+      await act(() => historyAction()!.click())
+      expect(host.querySelectorAll('dialog')).toHaveLength(1)
+      const dialog = host.querySelector('dialog[aria-label="输入历史"]')!
+      const entry = dialog.querySelector('li button') as HTMLButtonElement
+      expect(entry.textContent).toBe('跨 Agent 的输入')
+      await act(() => entry.click())
+      expect(host.querySelector('dialog')).toBeNull()
+      expect(textarea().value).toBe('跨 Agent 的输入')
+      await act(() => useApp.setState({ draftText: '' }))
       await pressUp()
       expect(textarea().value).toBe('跨 Agent 的输入')
     }
 
     await act(() => useApp.setState({ selectedProjectId: otherProject.id, draftText: '' }))
-    expect(historyButton()).toBeNull()
+    await clickHeaderMenu('项目 的项目工具')
+    expect(historyAction()).toBeUndefined()
+    await closeMenu()
     await act(() => useApp.setState({ activeId: second.id, selectedProjectId: project.id }))
-    expect(historyButton()).toBeNull()
+    await clickHeaderMenu('项目 的项目工具')
+    expect(historyAction()).toBeUndefined()
+    await closeMenu()
     await pressUp()
     expect(textarea().value).toBe('')
+
+    await act(() => useApp.setState({ selectedProjectId: null, draftText: '无项目的输入' }))
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="发送"]')!.click())
+    await clickHeaderMenu('对话操作')
+    await act(() => historyAction()!.click())
+    expect(host.querySelector('dialog[aria-label="输入历史"] li button')?.textContent).toBe('无项目的输入')
   } finally {
     await act(() => root.unmount())
     host.remove()
     useApp.setState(initial, true)
+    restoreDialogs()
     vi.unstubAllGlobals()
   }
 })

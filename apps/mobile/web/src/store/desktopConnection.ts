@@ -315,8 +315,9 @@ export function createDesktopConnection({
         const epoch = desktopEpoch
         const streamEpoch = eventStreamEpoch
         const canResume = () => get().activeId === desktopId && epoch === desktopEpoch && streamEpoch === eventStreamEpoch
-          && get().eventsConnected && !reconnectTask && !inBackground()
+          && get().eventsConnected && !inBackground()
         if (!canResume()) return
+        // 代发回执可直接从网关读取，不等各 Agent 的回放和历史恢复。
         void takeBackQueues().then((complete) => {
           if (!canResume()) return
           if (!complete) {
@@ -327,7 +328,7 @@ export function createDesktopConnection({
             return
           }
           for (const address of pendingQueueAddresses(desktopId)) resumeQueue(address)
-        }, () => undefined)
+        }).catch(() => undefined)
       }
       let hiddenAt: number | null = null
       let networkChanged = false
@@ -463,9 +464,8 @@ export function createDesktopConnection({
           if (reconnectTask !== task) return
           reconnectTask = null
           if (!desktopId || epoch !== eventStreamEpoch || get().activeId !== desktopId || !get().eventsConnected) return
-          // 仍在后台时继续交给电脑；在前台则先收回再由手机发送。
+          // 前台在事件流就绪时已开始收回队列。后台恢复后继续交给电脑。
           if (inBackground()) resumeBackgroundQueues()
-          else resumeQueues()
         }, () => { if (reconnectTask === task) reconnectTask = null })
       }
       controller = new EventStreamController(gateway, () => activeConnection(get()), {
@@ -473,8 +473,7 @@ export function createDesktopConnection({
         onOpen: (reconnected) => {
           if (reconnected) recoverSessions()
           set({ eventsConnected: true, eventsError: null })
-          // 首次连上：收回上次（可能在应用被杀前）交给电脑的队列。
-          if (!reconnected && !inBackground()) resumeQueues()
+          if (!inBackground()) resumeQueues()
           const conn = activeConnection(get())
           if (conn && pendingRestore) void restoreSavedChat(conn)
         },

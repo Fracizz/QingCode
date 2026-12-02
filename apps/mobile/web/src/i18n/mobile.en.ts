@@ -609,6 +609,7 @@ export default {
   '等待重连': 'Reconnecting',
   '电脑代发': 'Queued on computer',
   '继续发送': 'Resume sending',
+  '立即发送': 'Send now',
   '待发送的消息': 'Messages to send',
   '附件或引用': 'Attachments or quotes',
   '重新编辑': 'Edit',

@@ -96,3 +96,72 @@ it('正在看的对话恢复遇到非网络错误时按退避继续接回', asyn
     await teardown()
   }
 })
+
+it.each([
+  { agent: 'codex', targetReconnected: false, cancelled: false },
+  { agent: 'claude', targetReconnected: true, cancelled: false },
+  { agent: 'pi', targetReconnected: false, cancelled: false },
+  { agent: 'codex', targetReconnected: false, cancelled: true },
+] as const)('解锁后首次回放失败时新建 $agent（目标重连 $targetReconnected，取消 $cancelled）', async ({ agent, targetReconnected, cancelled }) => {
+  const { gateway, useApp, teardown } = await setup()
+  const state = useApp.getState
+  const actualRpc = gateway.rpc.bind(gateway)
+  let failRecovery = false
+  let rejectRecovery: ((error: Error) => void) | undefined
+  const starts = vi.fn()
+  vi.spyOn(gateway, 'rpc').mockImplementation(async (...args) => {
+    const [, method, params] = args
+    const request = params as { method?: string; params?: { agent?: string }; msg?: { method: string }; agent?: string }
+    if (method === 'server.req' && request.method === 'codex.open' && request.params?.agent === 'pi') return { lastSeq: 0 }
+    if (method === 'server.req' && request.method === 'codex.attach' && request.params?.agent === agent && failRecovery) {
+      failRecovery = false
+      return new Promise<never>((_, reject) => { rejectRecovery = reject })
+    }
+    if (method === 'codex.send' && request.msg?.method === 'thread/start') starts(request.agent)
+    return actualRpc(...args)
+  })
+  try {
+    const project = { id: 'p-local', targetId: 'local', path: '/project', name: '项目', lastOpenedAt: 0 }
+    const workspace = { project, projects: [project], threads: [] }
+    const setupChat = state().newThread(agent, workspace)
+    await vi.advanceTimersByTimeAsync(500)
+    await expect(setupChat).resolves.toBe(true)
+    const threadId = state().selectedThreadId
+    starts.mockClear()
+    state().goBack()
+    expect(state().page).toBe('workspace')
+
+    failRecovery = true
+    window.__qnPause?.()
+    window.__qnResume?.(30_000)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(rejectRecovery).toBeTypeOf('function')
+    const cancellation = new AbortController()
+    const creating = state().newThread(agent, workspace, undefined, cancellation.signal)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(starts).not.toHaveBeenCalled()
+    if (targetReconnected) {
+      state().handleGatewayEvent({ name: 'target.state', payload: { id: 'local', state: 'connecting' } })
+      state().handleGatewayEvent({ name: 'target.state', payload: { id: 'local', state: 'ready' } })
+    }
+    rejectRecovery?.(Object.assign(new Error('接入超时'), { code: 'timeout' }))
+    if (cancelled) {
+      await vi.advanceTimersByTimeAsync(200)
+      cancellation.abort()
+    }
+    await vi.advanceTimersByTimeAsync(2_500)
+    if (cancelled) {
+      await expect(creating).resolves.toBe(false)
+      expect(starts).not.toHaveBeenCalled()
+      expect(state()).toMatchObject({ page: 'workspace', error: null })
+      return
+    }
+    await expect(creating).resolves.toBe(true)
+    expect(state()).toMatchObject({ page: 'chat', selectedTargetId: 'local', error: null })
+    expect(state().selectedThreadId).not.toBe(threadId)
+    expect(starts).toHaveBeenCalledExactlyOnceWith(agent)
+  } finally {
+    rejectRecovery?.(new Error('测试结束'))
+    await teardown()
+  }
+})

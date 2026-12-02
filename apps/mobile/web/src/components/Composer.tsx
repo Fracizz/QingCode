@@ -7,7 +7,7 @@ import {
 } from '@qn/codex-client'
 import { bindImageSelection } from '@qn/codex-client/browser/image-selection'
 import { syncComposerMirror, type ComposerComposition } from '@qn/codex-client/browser/composer-mirror'
-import { ArrowUp, ChevronDown, ChevronUp, FileText, History, Image as ImageIcon, ImagePlus, ListTodo, Play, X } from 'lucide-react'
+import { ArrowUp, ChevronDown, ChevronUp, FileText, Image as ImageIcon, ImagePlus, ListTodo, Play, X } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react'
 import { browserBuild } from '../browserGateway'
 import { prepareBrowserImages } from '../browserImages'
@@ -35,6 +35,7 @@ export type ComposerProps = ({
 }) & {
   draftKey: string
   historyScope?: string | null
+  historyDialog?: { onClose: () => void }
   text: string
   images?: readonly DraftImage[]
   onChangeText: (text: string, images?: readonly DraftImage[]) => void
@@ -106,7 +107,7 @@ export function Composer({
   draftKey, text, images = NO_IMAGES, onChangeText, onSend, onInterrupt, continueAction, interrupting, running, sending, compacting, disabled, imageUnavailable,
   project, annotations, onUpdateAnnotation, onRemoveAnnotation, quoteDraft, onConfirmQuote,
   onCancelQuote, placeholder = t('和 Codex 一起工作'), toolbar, trailing, canSteer, steerHint, commands, skills, onOpenSkill, agent = 'codex',
-  nativeCommands, onCommandMenuOpen, planMode, promptSuggestion, piExtensionUi, queuedEdit, historyScope = null,
+  nativeCommands, onCommandMenuOpen, planMode, promptSuggestion, piExtensionUi, queuedEdit, historyScope = null, historyDialog,
 }: ComposerProps) {
   const sendKey = useMobilePreferences((state) => state.sendKey)
   const imageCompression = useMobilePreferences((state) => state.imageCompression)
@@ -116,7 +117,6 @@ export function Composer({
   const [pickedSkills, setPickedSkills] = useState(() => skillDrafts.get(draftKey) ?? NO_SKILLS)
   const [picking, setPicking] = useState(false)
   const [caret, setCaret] = useState<number | null>(null)
-  const [historyOpen, setHistoryOpen] = useState(false)
   const [dismissedHistoryText, setDismissedHistoryText] = useState<string | null>(null)
   const historyPosition = useRef<InputHistoryPosition | null>(null)
   const historyEntries = useSyncExternalStore(inputHistory.subscribe, () => inputHistory.getEntries(historyScope))
@@ -680,12 +680,6 @@ export function Composer({
           <div className="qn-composer-tools">{toolbar}</div>
           {/* 常用操作靠右、离拇指近：上下文环、添加图片、发送/停止；低频的访问模式与模型在左。 */}
           <div className="qn-composer-actions">
-            {historyEntries.length > 0 && (
-              <Button variant="ghost" className="qn-icon-button" aria-label={t('输入历史')} aria-haspopup="dialog"
-                disabled={disabled || sending || picking || imeActive} onClick={() => setHistoryOpen(true)}>
-                <History size={20} strokeWidth={1.75} absoluteStrokeWidth aria-hidden />
-              </Button>
-            )}
             {trailing}
             {browserBuild && <input ref={imageInput} type="file" accept="image/*,.heic,.heif" multiple={images.length < MAX_IMAGES - 1} hidden
               onChange={(event) => {
@@ -719,14 +713,14 @@ export function Composer({
         {picking && <div className="px-3 pb-2 text-xs text-qn-muted" role="status">{t('选图中…')}</div>}
       </div>
       {!queuedEdit && piExtensionUi && <PiWidgetLines lines={[...piExtensionUi.below, ...piExtensionUi.status]} />}
-      {historyOpen && historyEntries.length > 0 && !queuedEdit && (
-        <Dialog title={t('输入历史')} onClose={() => setHistoryOpen(false)}>
+      {historyDialog && historyEntries.length > 0 && !queuedEdit && (
+        <Dialog title={t('输入历史')} onClose={historyDialog.onClose}>
           <ul className="space-y-1">
             {historyEntries.map((entry) => (
               <li key={entry}>
                 <Button variant="ghost" className="w-full justify-start px-3 py-2 text-left"
-                  disabled={disabled || sending || picking} onClick={() => {
-                    setHistoryOpen(false)
+                  disabled={disabled || sending || picking || imeActive} onClick={() => {
+                    historyDialog.onClose()
                     historyPosition.current = null
                     // 触屏主动选择历史时允许已有草稿，原正文及附件都留在原位。
                     fillFromHistory(text ? `${text}\n\n${entry}` : entry)

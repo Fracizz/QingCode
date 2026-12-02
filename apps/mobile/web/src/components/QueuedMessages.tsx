@@ -37,6 +37,7 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
   const canContinue = AGENT_CAPABILITIES[agent].fork
   const [edit, setEdit] = useState<{ id: string; text: string; initial: string; images: EditImage[]; initialImages: EditImage[] } | null>(null)
   const [saving, setSaving] = useState(false)
+  const [resuming, setResuming] = useState(false)
   const [editError, setEditError] = useState(false)
   const [actionsFor, setActionsFor] = useState<string | null>(null)
   const [destination, setDestination] = useState<{ id: string; mode: QueuedThreadMode } | null>(null)
@@ -150,6 +151,15 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
     const images = draft.images.map((image) => ({ ...image, mime: image.dataUrl.slice(5).split(/[;,]/, 1)[0]! }))
     setEdit({ id, text: draft.text, initial: draft.text, images, initialImages: images })
   }
+  const sendFirst = async (unpausedId?: string) => {
+    setResuming(true)
+    try {
+      await retry(unpausedId)
+    } finally {
+      setResuming(false)
+    }
+  }
+  const canSendFirst = connected && !running && !resuming && !edit && !destination
   return (
     <section className="qn-queue" aria-label={t('发送队列')}>
       <details className="qn-details qn-queue-details" open>
@@ -163,7 +173,7 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
         {first?.error && (
           <div className="mb-1 flex items-center gap-2 text-xs text-qn-warn">
             <span className="min-w-0 flex-1 wrap-anywhere">{translateMessage(first.error)}</span>
-            <Button variant="ghost" className="shrink-0 px-2 text-xs" disabled={!connected || running || waitingForLegacyRelay(first) || first.sending || first.saving} onClick={() => void retry()}>{t('继续发送')}</Button>
+            <Button variant="ghost" className="shrink-0 px-2 text-xs" disabled={!canSendFirst || waitingForLegacyRelay(first) || first.sending || first.saving} onClick={() => void sendFirst()}>{t('继续发送')}</Button>
           </div>
         )}
         <ul className="qn-scroll qn-queue-list" aria-label={t('待发送的消息')}>
@@ -195,6 +205,10 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
                       <Button variant="ghost" className="qn-queue-steer" disabled={!connected || !!itemSteerBlock}
                         aria-description={itemSteerBlock ?? undefined}
                         onClick={() => void steer(message.id)}>{t('引导')}</Button>
+                    )}
+                    {index === 0 && !running && !message.error && (
+                      <Button variant="ghost" className="qn-queue-steer" disabled={!canSendFirst}
+                        onClick={() => void sendFirst(message.id)}>{t('立即发送')}</Button>
                     )}
                     {!message.compact && !parseAsyncQuestionReply(message.text) && (
                       <Button variant="ghost" className="qn-icon-button" aria-label={t('更多操作')} aria-haspopup="dialog" disabled={!!message.relaySession && !connected}
