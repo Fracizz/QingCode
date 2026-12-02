@@ -64,6 +64,14 @@ describe('probeCandidates', () => {
     expect(candidates.at(-1)).toBe('claude')
   })
 
+  it('Windows 下补 npm 全局安装的 Claude 包内 exe，排在裸名字之前', () => {
+    const candidates = probeCandidates('claude', undefined, { ...winEnv, appData: 'C:\\Users\\me\\AppData\\Roaming' })
+    const npmExe = 'C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe'
+    expect(candidates).toContain(npmExe)
+    expect(candidates.indexOf(npmExe)).toBeLessThan(candidates.indexOf('claude.exe'))
+    expect(probeCandidates('codex', undefined, { ...winEnv, appData: 'C:\\x' }).some((item) => item.includes('claude-code'))).toBe(false)
+  })
+
   it('POSIX 依次覆盖 PATH、常见安装目录与裸名字，且不重复', () => {
     const candidates = probeCandidates('codex', undefined, posixEnv)
     expect(candidates.slice(0, 2)).toEqual(['/usr/bin/codex', '/opt/bin/codex'])

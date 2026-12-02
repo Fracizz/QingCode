@@ -10,15 +10,19 @@ import type {
   SshTargetInput,
   TargetProbe,
 } from '../../../shared/backendApi'
+import { sshNodeInstallCommand } from '../../../shared/sshNodeInstall'
 import { FeedbackRow } from './FeedbackRow'
 import { FormField } from './FormField'
 import { PasswordInput } from './PasswordInput'
+import { openSshNodeInstall } from './SshNodeInstallDialog'
+import { SshNodeInstallNotice } from './SshNodeInstallNotice'
 import type { ConnectCredentials } from '../store/targets'
 import { useTargets } from '../store/targets'
 import { friendlyError } from '../lib/errors'
 import { Select } from './primitives'
 import { Checkbox, ErrorNote, IconButton, Modal } from './ui'
 import { CircleCheck, Folder } from 'lucide-react'
+import { t, translateMessage } from '@qn/codex-client'
 
 type Draft = {
   name: string
@@ -65,9 +69,14 @@ type DirectDraft = {
 
 const emptyDirectDraft: DirectDraft = { name: '', host: '', port: '' }
 
+type DirectConfirmation = {
+  params: EnableDirectParams
+  host: string
+}
+
 function directDraftFrom(info: DirectInfo): DirectDraft {
   const host = info.hosts[0] ?? ''
-  return { name: info.name ?? `直连 ${host}`.trim(), host, port: String(info.port) }
+  return { name: info.name ?? `${t('直连')} ${host}`.trim(), host, port: String(info.port) }
 }
 
 /** 编辑时没有连接码，用目标本身拼出同形状的数据；token 留空表示沿用已保存的授权。 */
@@ -109,7 +118,7 @@ export function TargetForm({
 }: {
   initial?: SshTarget | DirectTarget
   onClose: () => void
-  onSaved: (target: SshTarget | DirectTarget, credentials: ConnectCredentials) => void
+  onSaved: (target: SshTarget | DirectTarget, credentials: ConnectCredentials, autoDirect?: boolean) => void
 }) {
   const save = useTargets((s) => s.save)
   const test = useTargets((s) => s.test)
@@ -131,18 +140,23 @@ export function TargetForm({
     allowPublic: false,
   })
   const [sshDirect, setSshDirect] = useState<SshDirect | undefined>(initial?.kind === 'ssh' ? initial.direct : undefined)
-  // 新建后测试失败时对话框保留：记下 id，再次保存是更新而不是又建一条。
-  const [sshSavedId, setSshSavedId] = useState(initial?.kind === 'ssh' ? initial.id : undefined)
+  const [autoDirect, setAutoDirect] = useState(true)
+  const [directConfirmation, setDirectConfirmation] = useState<DirectConfirmation | null>(null)
   const [directSavedId, setDirectSavedId] = useState(initial?.kind === 'direct' ? initial.id : undefined)
   const [busy, setBusy] = useState<'test' | 'save' | 'enable' | 'disable' | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [passed, setPassed] = useState<string | null>(null)
   const alive = useRef(true)
   const lastCode = useRef<string | null>(null)
+  const hostInput = useRef<HTMLInputElement>(null)
   const sshId = initial?.kind === 'ssh' ? initial.id : undefined
   const patch = (part: Partial<Draft>) => {
     setDraft((value) => ({ ...value, ...part }))
     setPassed(null)
+    if (part.host !== undefined || part.port !== undefined || part.username !== undefined ||
+        part.authKind !== undefined || part.keyPath !== undefined) {
+      setError((message) => sshNodeInstallCommand(message) ? null : message)
+    }
   }
   const patchDirect = (part: Partial<DirectDraft>) => setDirectDraft((value) => ({ ...value, ...part }))
 
@@ -156,22 +170,20 @@ export function TargetForm({
 
   /** 校验表单；不通过时写入错误并返回 null。 */
   const buildInput = (): SshTargetInput | null => {
-    setError(null)
-    setPassed(null)
     const port = Number(draft.port)
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
-      setError('端口需为 1–65535 的整数')
+      setError(t('端口需为 1–65535 的整数'))
       return null
     }
     const host = draft.host.trim()
     if (!host) {
-      setError('主机不能为空')
+      setError(t('主机不能为空'))
       return null
     }
     let auth: SshAuth
     if (draft.authKind === 'key') {
       if (!draft.keyPath.trim()) {
-        setError('请选择私钥文件')
+        setError(t('请选择私钥文件'))
         return null
       }
       auth = { kind: 'key', keyPath: draft.keyPath.trim() }
@@ -181,7 +193,7 @@ export function TargetForm({
       auth = { kind: 'agent' }
     }
     return {
-      ...(sshSavedId ? { id: sshSavedId } : {}),
+      ...(sshId ? { id: sshId } : {}),
       name: draft.name.trim() || `${draft.username.trim() || 'root'}@${host}`,
       host,
       port,
@@ -215,7 +227,7 @@ export function TargetForm({
     const info = extractDirectInfo(text)
     if (!info) {
       setCodeInfo(null)
-      setCodeError('连接码无效')
+      setCodeError(t('连接码无效'))
       lastCode.current = null
       return
     }
@@ -236,23 +248,23 @@ export function TargetForm({
     setError(null)
     setPassed(null)
     if (!codeInfo) {
-      setError('连接码无效')
+      setError(t('连接码无效'))
       return null
     }
     const port = Number(directDraft.port)
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
-      setError('端口需为 1–65535 的整数')
+      setError(t('端口需为 1–65535 的整数'))
       return null
     }
     const host = directDraft.host.trim()
     if (!host) {
-      setError('主机不能为空')
+      setError(t('主机不能为空'))
       return null
     }
     return {
       ...(directSavedId ? { id: directSavedId } : {}),
       kind: 'direct',
-      name: directDraft.name.trim() || `直连 ${host}`,
+      name: directDraft.name.trim() || `${t('直连')} ${host}`,
       host,
       port,
       fingerprint: codeInfo.fingerprint,
@@ -265,29 +277,39 @@ export function TargetForm({
     ...(draft.authKind === 'key' && draft.passphrase ? { passphrase: draft.passphrase } : {}),
   })
 
-  const runEnableDirect = async () => {
-    if (!sshId) {
-      setError('请先保存 SSH 连接，再开启直连加速')
-      return
-    }
+  const requestEnableDirect = () => {
+    if (initial?.kind !== 'ssh') return
     const listen = Number(directConfig.listen.trim() || '47390')
     if (!Number.isInteger(listen) || listen < 1 || listen > 65535) {
-      setError('远端监听端口需为 1–65535 的整数')
+      setError(t('远端监听端口需为 1–65535 的整数'))
       return
     }
     setError(null)
-    setBusy('enable')
-    try {
-      const params: EnableDirectParams = {
-        id: sshId,
+    setDirectConfirmation({
+      host: initial.host,
+      params: {
+        id: initial.id,
         listen: String(listen),
         ...(directConfig.host.trim() ? { host: directConfig.host.trim() } : {}),
         allowPublic: directConfig.allowPublic,
         ...directCredentials(),
-      }
+      },
+    })
+  }
+
+  const finishSave = (target: SshTarget | DirectTarget, credentials: ConnectCredentials, configureDirect = false) => {
+    if (!alive.current) return
+    onSaved(target, credentials, configureDirect)
+    onClose()
+  }
+
+  const runEnableDirect = async ({ params }: DirectConfirmation) => {
+    setDirectConfirmation(null)
+    setBusy('enable')
+    try {
       setSshDirect((await enableDirect(params)).direct)
     } catch (err) {
-      setError(friendlyError(err, '开启直连加速失败'))
+      setError(friendlyError(err, t('开启直连加速失败')))
     } finally {
       setBusy(null)
     }
@@ -300,22 +322,26 @@ export function TargetForm({
     try {
       setSshDirect((await disableDirect(sshId, directCredentials())).direct)
     } catch (err) {
-      setError(friendlyError(err, '关闭直连加速失败'))
+      setError(friendlyError(err, t('关闭直连加速失败')))
     } finally {
       setBusy(null)
     }
   }
 
-  const describeProbe = ({ os, nodeVersion }: TargetProbe) => `连接成功：${os} · Node ${nodeVersion}`
+  const describeProbe = ({ os, nodeVersion }: TargetProbe) => t('连接成功：{os} · Node {version}', {
+    os, version: translateMessage(nodeVersion),
+  })
 
   const runTest = async () => {
+    setError(null)
+    setPassed(null)
     const input = buildInput()
     if (!input) return
     try {
       setBusy('test')
       setPassed(describeProbe(await test(input, typedCredentials())))
     } catch (err) {
-      setError(friendlyError(err, '连接测试失败'))
+      setError(friendlyError(err, t('连接测试失败')))
     } finally {
       setBusy(null)
     }
@@ -323,26 +349,31 @@ export function TargetForm({
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
+    if (busy !== null) return
+    setError(null)
+    setPassed(null)
     const input = buildInput()
     if (!input) return
+    const credentials = typedCredentials()
     setBusy('save')
-    let target: SshTarget | DirectTarget
+    let saved: SshTarget | DirectTarget | undefined
+    let testing = !initial
     try {
-      target = await save(input)
-      setSshSavedId(target.id)
-    } catch (err) {
-      setError(friendlyError(err, '保存连接失败'))
-      setBusy(null)
-      return
-    }
-    try {
-      const credentials = typedCredentials()
-      await test({ ...input, id: target.id }, credentials)
+      // 新建先验证凭据与指纹，失败或取消时不留下不可用的主机。
+      if (testing) await test(input, credentials)
       if (!alive.current) return
-      onSaved(target, credentials)
-      onClose()
+      testing = false
+      saved = await save(input)
+      if (initial && alive.current) {
+        testing = true
+        await test({ ...input, id: saved.id }, credentials)
+      }
+      finishSave(saved, credentials, !initial && autoDirect && saved.kind === 'ssh' && !saved.direct)
     } catch (err) {
-      setError(`配置已保存，但连接测试失败：${friendlyError(err, '未知错误')}`)
+      const reason = friendlyError(err, testing ? t('连接测试失败') : t('保存连接失败'))
+      setError(testing && saved
+        ? t('配置已保存，但连接测试失败：{reason}', { reason: translateMessage(reason) })
+        : reason)
     } finally {
       setBusy(null)
     }
@@ -356,11 +387,9 @@ export function TargetForm({
     try {
       const target = await save(input)
       if (target.kind === 'direct') setDirectSavedId(target.id)
-      if (!alive.current) return
-      onSaved(target, {})
-      onClose()
+      finishSave(target, {})
     } catch (err) {
-      setError(friendlyError(err, '保存直连目标失败'))
+      setError(friendlyError(err, t('保存直连目标失败')))
     } finally {
       setBusy(null)
     }
@@ -372,35 +401,68 @@ export function TargetForm({
       const path = await window.qn.openFile()
       if (path) patch({ keyPath: path })
     } catch (err) {
-      setError(friendlyError(err, '选择私钥文件失败'))
+      setError(friendlyError(err, t('选择私钥文件失败')))
     }
   }
 
   const secretLabel = draft.authKind === 'key'
-    ? '私钥口令（可选）'
-    : initial ? '密码（留空则使用已保存的密码）' : '密码（连接时使用）'
+    ? t('私钥口令（可选）')
+    : initial ? t('密码（留空则使用已保存的密码）') : t('密码（连接时使用）')
   const directMode = mode === 'direct'
   const modalTitle = initial
-    ? (directMode ? '编辑直连目标' : '编辑 SSH 连接')
-    : (directMode ? '添加直连目标' : '添加 SSH 连接')
+    ? (directMode ? t('编辑直连目标') : t('编辑 SSH 连接'))
+    : (directMode ? t('添加直连目标') : t('添加 SSH 连接'))
+
+  if (directConfirmation) {
+    const { host, params } = directConfirmation
+    return (
+      <Modal
+        title={t('确认开启直连加速')}
+        description={t('将通过 SSH 在 {host} 上配置 TLS 直连。直连失败时会自动通过 SSH 连接。', { host })}
+        onClose={() => setDirectConfirmation(null)}
+        footer={
+          <div className="flex justify-end gap-2">
+            <button className="qn-button-subtle" type="button" autoFocus onClick={() => setDirectConfirmation(null)}>
+              {t('取消')}
+            </button>
+            <button className="qn-button" type="button" onClick={() => void runEnableDirect(directConfirmation)}>
+              {t('确认并开启')}
+            </button>
+          </div>
+        }
+      >
+        <p className="text-ui leading-5 text-qn-muted">
+          {params.allowPublic
+            ? t('远端监听端口为 {port}，允许公网来源。', { port: params.listen ?? '' })
+            : t('远端监听端口为 {port}，仅接受本机和私网来源。', { port: params.listen ?? '' })}
+        </p>
+      </Modal>
+    )
+  }
 
   return (
     <Modal
       title={modalTitle}
       onClose={onClose}
+      onOpenAutoFocus={!initial && !directMode ? (event) => {
+        event.preventDefault()
+        hostInput.current?.focus()
+      } : undefined}
       footer={
         <div className="flex justify-end gap-2">
           {!directMode && (
             <button className="qn-button-subtle mr-auto" type="button" disabled={busy !== null}
               onClick={() => void runTest()}>
-              {busy === 'test' ? '测试中…' : '测试连接'}
+              {busy === 'test' ? t('测试中…') : t('测试连接')}
             </button>
           )}
           <button className="qn-button-subtle" type="button" onClick={onClose}>
-            取消
+            {t('取消')}
           </button>
           <button className="qn-button" type="submit" form="target-form" disabled={busy !== null}>
-            {busy === 'save' ? (directMode ? '保存中…' : '保存并测试中…') : '保存'}
+            {busy === 'save'
+              ? (directMode ? t('保存中…') : t('保存并测试中…'))
+              : initial ? t('保存') : t('保存并连接')}
           </button>
         </div>
       }
@@ -408,14 +470,14 @@ export function TargetForm({
       <form id="target-form" className="space-y-2"
         onSubmit={(event) => void (directMode ? submitDirect(event) : submit(event))}>
         {!initial && (
-          <div className="flex gap-1 rounded-lg border border-qn-border bg-qn-bg p-1">
-            <button type="button" onClick={() => switchMode('ssh')}
-              className={`h-8 flex-1 rounded-lg px-3 text-[13px] outline-none focus-visible:ring-1 focus-visible:ring-qn-accent ${mode === 'ssh' ? 'bg-qn-hover text-qn-text' : 'text-qn-muted hover:text-qn-text'}`}>
-              SSH 连接
+          <div className="qn-segment flex gap-1" role="group" aria-label={t('连接方式')}>
+            <button type="button" aria-pressed={mode === 'ssh'} disabled={busy !== null} onClick={() => switchMode('ssh')}
+              className="h-8 flex-1 px-3 text-ui">
+              {t('SSH 连接')}
             </button>
-            <button type="button" onClick={() => switchMode('direct')}
-              className={`h-8 flex-1 rounded-lg px-3 text-[13px] outline-none focus-visible:ring-1 focus-visible:ring-qn-accent ${mode === 'direct' ? 'bg-qn-hover text-qn-text' : 'text-qn-muted hover:text-qn-text'}`}>
-              直连（连接码）
+            <button type="button" aria-pressed={mode === 'direct'} disabled={busy !== null} onClick={() => switchMode('direct')}
+              className="h-8 flex-1 px-3 text-ui">
+              {t('直连（连接码）')}
             </button>
           </div>
         )}
@@ -424,9 +486,9 @@ export function TargetForm({
             {!initial && (
               <>
                 <textarea
-                  className="qn-input min-h-20 resize-y font-mono text-[12px] leading-5"
+                  className="qn-input min-h-20 resize-y font-mono text-ui-sm leading-5"
                   rows={3}
-                  placeholder="粘贴 qn-direct: 开头的连接码（可连同前后其它文字一起复制）"
+                  placeholder={t('粘贴 qn-direct: 开头的连接码（可连同前后其它文字一起复制）')}
                   value={codeText}
                   onChange={(event) => applyCode(event.target.value)}
                 />
@@ -435,113 +497,123 @@ export function TargetForm({
             )}
             {codeInfo && (
               <>
-                <input className="qn-input" placeholder="名称" value={directDraft.name}
+                <input className="qn-input" placeholder={t('名称')} value={directDraft.name}
                   onChange={(event) => patchDirect({ name: event.target.value })} />
                 {codeInfo.hosts.length > 1 && (
                   <Select
-                    aria-label="候选拨号地址"
+                    aria-label={t('候选拨号地址')}
                     value={codeInfo.hosts.includes(directDraft.host) ? directDraft.host : ''}
                     onValueChange={(value) => patchDirect({ host: value })}
                     options={codeInfo.hosts.map((host) => ({ value: host, label: host }))}
-                    placeholder="选择候选地址，也可在下方手动输入"
+                    placeholder={t('选择候选地址，也可在下方手动输入')}
                   />
                 )}
                 <div className="flex gap-2">
-                  <input className="qn-input min-w-0 flex-1" placeholder="主机" value={directDraft.host}
+                  <input className="qn-input min-w-0 flex-1" placeholder={t('主机')} value={directDraft.host}
                     onChange={(event) => patchDirect({ host: event.target.value })} />
-                  <input className="qn-input w-20" placeholder="端口" inputMode="numeric" value={directDraft.port}
+                  <input className="qn-input w-20" placeholder={t('端口')} inputMode="numeric" value={directDraft.port}
                     onChange={(event) => patchDirect({ port: event.target.value })} />
                 </div>
-                <div className="rounded-lg border border-qn-border px-3 py-2 text-[12px] leading-5 text-qn-muted">
-                  证书指纹 <span className="font-mono text-qn-text">{codeInfo.fingerprint.slice(0, 16)}…</span>（只读）
+                <div className="rounded-lg bg-qn-inset px-3 py-2 text-ui-sm leading-5 text-qn-muted">
+                  {t('证书指纹')} <span className="font-mono text-qn-text">{codeInfo.fingerprint.slice(0, 16)}…</span>{t('（只读）')}
                 </div>
               </>
             )}
           </div>
         ) : (
           <>
-          <input className="qn-input" placeholder="名称" value={draft.name}
+          <input className="qn-input" placeholder={t('名称')} value={draft.name}
             onChange={(e) => patch({ name: e.target.value })} />
           <div className="flex gap-2">
-            <input className="qn-input min-w-0 flex-1" placeholder="主机" value={draft.host}
+            <input ref={hostInput} className="qn-input min-w-0 flex-1" placeholder={t('主机')} value={draft.host}
               onChange={(e) => patch({ host: e.target.value })} />
-            <input className="qn-input w-20" placeholder="端口" inputMode="numeric" value={draft.port}
+            <input className="qn-input w-20" placeholder={t('端口')} inputMode="numeric" value={draft.port}
               onChange={(e) => patch({ port: e.target.value })} />
           </div>
-          <input className="qn-input" placeholder="用户名" value={draft.username}
+          <input className="qn-input" placeholder={t('用户名')} value={draft.username}
             onChange={(e) => patch({ username: e.target.value })} />
           <Select
-            aria-label="认证方式"
+            aria-label={t('认证方式')}
             value={draft.authKind}
             onValueChange={(value) => patch({ authKind: value as Draft['authKind'] })}
             options={[
-              { value: 'password', label: '密码' },
-              { value: 'key', label: '私钥文件' },
+              { value: 'password', label: t('密码') },
+              { value: 'key', label: t('私钥文件') },
               { value: 'agent', label: 'ssh-agent' },
             ]}
           />
           {draft.authKind === 'key' && (
             <div className="flex gap-2">
-              <input className="qn-input min-w-0 flex-1" placeholder="私钥路径" value={draft.keyPath}
+              <input className="qn-input min-w-0 flex-1" placeholder={t('私钥路径')} value={draft.keyPath}
                 onChange={(e) => patch({ keyPath: e.target.value })} />
-              <IconButton label="选择私钥文件" onClick={() => void pickKey()}>
+              <IconButton label={t('选择私钥文件')} onClick={() => void pickKey()}>
                 <Folder size={14} />
               </IconButton>
             </div>
           )}
           {(draft.authKind === 'password' || draft.authKind === 'key') && (
             <>
-              <PasswordInput placeholder={initial?.kind === 'ssh' && initial.hasSavedSecret ? `${secretLabel}（已保存，留空沿用）` : secretLabel}
+              <PasswordInput placeholder={initial?.kind === 'ssh' && initial.hasSavedSecret ? t('{label}（已保存，留空沿用）', { label: secretLabel }) : secretLabel}
                 value={draft.authKind === 'key' ? draft.passphrase : draft.password}
                 onChange={(e) => patch(draft.authKind === 'key' ? { passphrase: e.target.value } : { password: e.target.value })} />
               <Checkbox checked={draft.remember} onChange={(value) => patch({ remember: value })}>
-                记住密码 / 口令（用本机系统加密保存）
+                {t('记住密码 / 口令（用本机系统加密保存）')}
               </Checkbox>
-              <p className="text-[12px] leading-5 text-qn-muted">
-                凭据只在连接时传给 backend，不写入连接配置。
+              <p className="text-ui-sm leading-5 text-qn-muted">
+                {t('凭据只在连接时传给 backend，不写入连接配置。')}
               </p>
             </>
           )}
+          {!initial && (
+            <div className="space-y-1 rounded-lg bg-qn-inset px-3 py-2.5">
+              <Checkbox checked={autoDirect} onChange={setAutoDirect} disabled={busy !== null}>
+                {t('开启直连加速')}
+              </Checkbox>
+              <p className="text-ui-sm leading-5 text-qn-muted">
+                {t('SSH 连通后配置 TLS 直连。新监听使用 47390 端口，仅接受本机和私网来源。直连不可用时自动改用 SSH。')}
+              </p>
+            </div>
+          )}
           {initial?.kind === 'ssh' && (
-            <div className="mt-3 space-y-2 rounded-lg border border-qn-border px-3 py-2.5">
-              <div className="text-[13px] font-medium text-qn-text">直连加速</div>
+            <div className="mt-3 space-y-2 rounded-lg bg-qn-inset px-3 py-2.5">
+              <div className="text-ui font-medium text-qn-text">{t('直连加速')}</div>
               {sshDirect ? (
                 <>
-                  <div className="text-[12px] leading-5 text-qn-muted">
-                    已开启：<span className="font-mono text-qn-text">{sshDirect.host}:{sshDirect.port}</span>
-                    {' · '}指纹 <span className="font-mono text-qn-text">{sshDirect.fingerprint.slice(0, 16)}…</span>
+                  <div className="text-ui-sm leading-5 text-qn-muted">
+                    {t('已开启：')}<span className="font-mono text-qn-text">{sshDirect.host}:{sshDirect.port}</span>
+                    {' · '}{t('指纹')} <span className="font-mono text-qn-text">{sshDirect.fingerprint.slice(0, 16)}…</span>
                   </div>
                   <button className="qn-button-subtle" type="button" disabled={busy !== null}
                     onClick={() => void runDisableDirect()}>
-                    {busy === 'disable' ? '正在关闭…' : '关闭直连加速'}
+                    {busy === 'disable' ? t('正在关闭…') : t('关闭直连加速')}
                   </button>
                 </>
               ) : (
                 <>
-                  <p className="text-[12px] leading-5 text-qn-muted">
-                    经 SSH 在远端开启 TLS 直连，之后连接优先直连、失败自动回退 SSH
+                  <p className="text-ui-sm leading-5 text-qn-muted">
+                    {t('经 SSH 在远端开启 TLS 直连，之后连接优先直连、失败自动回退 SSH')}
                   </p>
                   <div className="flex gap-2">
-                    <FormField label="远端监听端口" className="flex-1">
+                    <FormField label={t('远端监听端口')} className="flex-1">
                       {(control) => (
                         <input {...control} className="qn-input" placeholder="47390" inputMode="numeric" value={directConfig.listen}
                           onChange={(event) => setDirectConfig((value) => ({ ...value, listen: event.target.value }))} />
                       )}
                     </FormField>
-                    <FormField label="拨号地址" className="flex-1">
+                    <FormField label={t('拨号地址')} className="flex-1">
                       {(control) => (
-                        <input {...control} className="qn-input" placeholder="可填 frp / Tailscale 地址" value={directConfig.host}
+                        <input {...control} className="qn-input" placeholder={t('可填 frp / Tailscale 地址')} value={directConfig.host}
                           onChange={(event) => setDirectConfig((value) => ({ ...value, host: event.target.value }))} />
                       )}
                     </FormField>
                   </div>
                   <Checkbox checked={directConfig.allowPublic}
                     onChange={(checked) => setDirectConfig((value) => ({ ...value, allowPublic: checked }))}>
-                    允许公网来源（不推荐）
+                    {t('允许公网来源（不推荐）')}
                   </Checkbox>
                   <button className="qn-button-subtle" type="button" disabled={busy !== null}
-                    onClick={() => void runEnableDirect()}>
-                    {busy === 'enable' ? '正在开启…' : '开启直连加速'}
+                    onClick={requestEnableDirect}>
+                    {busy === 'enable' ? t('正在开启…') : t('开启直连加速')}
                   </button>
                 </>
               )}
@@ -552,9 +624,24 @@ export function TargetForm({
       <FeedbackRow
         message={passed}
         icon={<CircleCheck size={15} />}
-        className="rounded-lg border border-qn-ok/30 bg-qn-ok/10 px-3 py-2 text-[13px] leading-5 text-qn-ok"
+        className="rounded-lg bg-qn-ok/10 px-3 py-2 text-ui leading-5 text-qn-ok"
       />
-      <ErrorNote message={error} onClose={() => setError(null)} />
+      {!directMode && error && sshNodeInstallCommand(error) ? (
+        <SshNodeInstallNotice message={error} onInstall={(event) => {
+          const input = buildInput()
+          if (!input) return
+          openSshNodeInstall({
+            input,
+            credentials: typedCredentials(),
+            trigger: event.currentTarget,
+            onInstalled: (probe) => {
+              if (!alive.current) return
+              setError(null)
+              setPassed(describeProbe(probe))
+            },
+          })
+        }} />
+      ) : <ErrorNote message={error} onClose={() => setError(null)} className="select-text" />}
       </form>
     </Modal>
   )

@@ -1,33 +1,56 @@
+import type { McpControlAction } from '../../protocol/src/messages'
 import type {
+  ConsumeAccountRateLimitResetCreditParams,
+  ConsumeAccountRateLimitResetCreditResponse,
   GetAccountParams,
   GetAccountRateLimitsParams,
   GetAccountRateLimitsResponse,
+  GetAccountTokenUsageParams,
+  GetAccountTokenUsageResponse,
   GetAccountResponse,
+  ListMcpServerStatusParams,
+  ListMcpServerStatusResponse,
   ModelListParams,
   ModelListResponse,
   RequestId,
+  ReviewStartParams,
+  ReviewStartResponse,
   SkillsListParams,
   SkillsListResponse,
   ServerNotification,
   ServerRequest,
   ThreadArchiveParams,
   ThreadArchiveResponse,
+  ThreadUnarchiveParams,
+  ThreadUnarchiveResponse,
   ThreadCompactStartParams,
   ThreadCompactStartResponse,
   ThreadDeleteParams,
   ThreadDeleteResponse,
   ThreadForkParams,
   ThreadForkResponse,
+  ThreadGoalClearParams,
+  ThreadGoalClearResponse,
+  ThreadGoalGetParams,
+  ThreadGoalGetResponse,
+  ThreadGoalSetParams,
+  ThreadGoalSetResponse,
   ThreadListParams,
   ThreadListResponse,
+  ThreadItemsListParams,
+  ThreadItemsListResponse,
   ThreadReadParams,
   ThreadReadResponse,
   ThreadResumeParams,
   ThreadResumeResponse,
+  ThreadRevertParams,
+  ThreadRevertResponse,
   ThreadSetNameParams,
   ThreadSetNameResponse,
   ThreadStartParams,
   ThreadStartResponse,
+  ThreadUnsubscribeParams,
+  ThreadUnsubscribeResponse,
   ThreadTurnsListParams,
   ThreadTurnsListResponse,
   TurnInterruptParams,
@@ -44,21 +67,46 @@ export type ClientRequestMap = {
   'thread/resume': { params: ThreadResumeParams; result: ThreadResumeResponse }
   'thread/read': { params: ThreadReadParams; result: ThreadReadResponse }
   'thread/turns/list': { params: ThreadTurnsListParams; result: ThreadTurnsListResponse }
+  'thread/items/list': { params: ThreadItemsListParams; result: ThreadItemsListResponse }
   'thread/name/set': { params: ThreadSetNameParams; result: ThreadSetNameResponse }
+  'thread/goal/get': { params: ThreadGoalGetParams; result: ThreadGoalGetResponse }
+  'thread/goal/set': { params: ThreadGoalSetParams; result: ThreadGoalSetResponse }
+  'thread/goal/clear': { params: ThreadGoalClearParams; result: ThreadGoalClearResponse }
+  'thread/unsubscribe': { params: ThreadUnsubscribeParams; result: ThreadUnsubscribeResponse }
   'thread/archive': { params: ThreadArchiveParams; result: ThreadArchiveResponse }
+  'thread/unarchive': { params: ThreadUnarchiveParams; result: ThreadUnarchiveResponse }
   'thread/compact/start': { params: ThreadCompactStartParams; result: ThreadCompactStartResponse }
   'thread/delete': { params: ThreadDeleteParams; result: ThreadDeleteResponse }
   'thread/fork': { params: ThreadForkParams; result: ThreadForkResponse }
+  'thread/revert': { params: ThreadRevertParams; result: ThreadRevertResponse }
   'turn/start': { params: TurnStartParams; result: TurnStartResponse }
   'turn/interrupt': { params: TurnInterruptParams; result: TurnInterruptResponse }
   'turn/steer': { params: TurnSteerParams; result: TurnSteerResponse }
+  'review/start': { params: ReviewStartParams; result: ReviewStartResponse }
   'model/list': { params: ModelListParams; result: ModelListResponse }
+  'mcpServerStatus/list': { params: ListMcpServerStatusParams; result: ListMcpServerStatusResponse }
   'skills/list': { params: SkillsListParams; result: SkillsListResponse }
   'account/read': { params: GetAccountParams; result: GetAccountResponse }
   'account/rateLimits/read': {
     params: GetAccountRateLimitsParams
     result: GetAccountRateLimitsResponse
   }
+  'qingcode/claude/quota/read': {
+    params: { mode: 'cache' | 'detail' }
+    result: GetAccountRateLimitsResponse
+  }
+  'account/rateLimitResetCredit/consume': {
+    params: ConsumeAccountRateLimitResetCreditParams
+    result: ConsumeAccountRateLimitResetCreditResponse
+  }
+  'account/usage/read': { params: GetAccountTokenUsageParams; result: GetAccountTokenUsageResponse }
+  // QingCode 桥接扩展（docs/tasks/T40-paseo-alignment.md）；回包字段由 agentControls.ts 校验。
+  'qingcode/backgroundTasks/list': { params: { threadId: string }; result: { tasks?: unknown } }
+  'qingcode/backgroundTasks/stop': { params: { threadId: string; taskId: string }; result: unknown }
+  'qingcode/commands/list': { params: { threadId: string }; result: { commands?: unknown } }
+  'qingcode/mcp/status': { params: { threadId: string }; result: { available: boolean; servers?: unknown } }
+  'qingcode/mcp/control': { params: { threadId: string; name: string; action: McpControlAction }; result: unknown }
+  'qingcode/files/rewind': { params: { threadId: string; turnId: string; dryRun: boolean }; result: unknown }
 }
 
 export interface CodexTransport {
@@ -76,6 +124,14 @@ export class CodexRpcError extends Error {
     this.code = code
     this.data = data
   }
+}
+
+/** 提交后通道断开或超时，Agent 可能已经收到请求。 */
+export function isMessageDeliveryUnconfirmed(error: unknown): boolean {
+  if (!(error instanceof CodexRpcError)) return false
+  const code = isRecord(error.data) ? error.data.code : undefined
+  return code === 'network' || code === 'timeout' || code === 'port_replaced' ||
+    error.message.startsWith('Codex request timed out:')
 }
 
 type JsonRecord = Record<string, unknown>

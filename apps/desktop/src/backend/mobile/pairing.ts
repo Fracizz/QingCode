@@ -2,9 +2,9 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
-export const PAIR_FAILURE_LIMIT = 5
-export const PAIR_FAILURE_WINDOW_MS = 60_000
-export const PAIR_LOCK_MS = 60_000
+export const PAIR_FAILURE_LIMIT = 10
+export const PAIR_LOCK_MS = 10 * 60_000
+export const PAIR_FAILURE_WINDOW_MS = PAIR_LOCK_MS
 
 export type PairFailureState = {
   count: number
@@ -229,6 +229,11 @@ export class DeviceStore {
       await this.commit(next)
       return true
     })
+  }
+
+  /** 已认证请求继续处理前，可同步核对设备是否仍在配对表中。 */
+  isPaired(id: string): boolean {
+    return this.cache?.some((device) => device.id === id) ?? false
   }
 
   async revoke(id: string): Promise<boolean> {

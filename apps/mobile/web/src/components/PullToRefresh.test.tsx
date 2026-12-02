@@ -3,10 +3,12 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useApp } from '../store'
+import { clearToasts, useToasts } from '../toast'
 import type { Connection } from '../types'
-import { useWorkspace } from '../workspace'
+import { useWorkspace, workspaceProjectKey, type WorkspaceThread } from '../workspace'
 import { ConnectionsPage } from './ConnectionPages'
 import { PullToRefresh } from './PullToRefresh'
+import { ThreadsPage } from './ThreadsPage'
 import { WorkspaceHome } from './WorkspaceHome'
 
 const start = { identifier: 1, clientX: 80, clientY: 60 }
@@ -42,6 +44,7 @@ afterEach(async () => {
   host.remove()
   useApp.setState(initialApp)
   useWorkspace.setState(initialWorkspace)
+  clearToasts()
   vi.unstubAllGlobals()
 })
 
@@ -97,7 +100,7 @@ describe('下拉刷新手势', () => {
 })
 
 it.each([
-  ['sessions', '会话'],
+  ['sessions', '对话'],
   ['projects', '项目'],
   ['connections', '连接'],
 ] as const)('%s Tab 下拉后刷新对应数据', async (tab, label) => {
@@ -115,12 +118,198 @@ it.each([
   refreshStatuses.mockClear()
   await act(() => pull(host.querySelector(`main[aria-label="${label}"]`)!))
   if (tab === 'connections') {
+    expect(host.querySelector('.qn-connection-card > .qn-dot:last-child')).not.toBeNull()
+    expect(host.querySelector('.qn-connection-icon .qn-dot')).toBeNull()
     expect(refreshStatuses).toHaveBeenCalledTimes(1)
     expect(loadProjects).not.toHaveBeenCalled()
   } else {
     expect(loadTargets).toHaveBeenCalledTimes(1)
-    expect(loadProjects).toHaveBeenCalledExactlyOnceWith(connection.id)
+    expect(loadProjects).toHaveBeenCalledExactlyOnceWith(connection.id, { reuse: false, refreshSettings: tab === 'sessions' })
     expect(refreshStatuses).not.toHaveBeenCalled()
   }
   expect(useWorkspace.getState().tab).toBe(tab)
+})
+
+it('连接页的绿点来自手机的配对事件流，HTTPS 可达时显示待连接', async () => {
+  const desktop: Connection = {
+    id: 'desktop', host: 'example.test', port: 38500, name: '电脑', desktopName: '电脑', fp: '', createdAt: 0,
+  }
+  const other = { ...desktop, id: 'other', name: '另一台电脑' }
+  useApp.setState({
+    activeId: desktop.id, connections: [desktop, other], booting: false, eventsConnected: true,
+    connectionStatus: { desktop: 'online', other: 'online' }, connectionLatencyMs: { desktop: 32 },
+    targetStates: { local: { id: 'local', state: 'ready' } },
+    refreshStatuses: vi.fn().mockResolvedValue(undefined),
+  })
+  await act(() => root.render(<ConnectionsPage />))
+  const dots = () => Array.from(host.querySelectorAll('.qn-connection-card .qn-dot'), (dot) => dot.getAttribute('aria-label'))
+  expect(dots()).toEqual(['已连接', '待连接'])
+  expect(host.querySelectorAll('.qn-connection-card .qn-dot[data-tone="ok"]')).toHaveLength(1)
+
+  await act(() => useApp.setState({ eventsConnected: false }))
+  expect(dots()).toEqual(['待连接', '待连接'])
+  expect(host.querySelectorAll('.qn-connection-card .qn-dot[data-tone="muted"]')).toHaveLength(2)
+  expect(host.textContent).toContain('32 ms')
+})
+
+it('空对话列表显示 0，单击全部对话按钮即可切换列表并提示结果', async () => {
+  useWorkspace.setState({ tab: 'sessions' })
+  await act(() => root.render(<WorkspaceHome />))
+
+  const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="全部对话，0 个对话"]')!
+  const list = document.getElementById(toggle.getAttribute('aria-controls')!)!
+  const tap = () => toggle.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+  expect(toggle.textContent).toBe('全部对话0')
+  expect(toggle.getAttribute('aria-expanded')).toBe('true')
+  expect(list.textContent).toContain('还没有最近访问的对话。')
+
+  await act(() => tap())
+  expect(toggle.getAttribute('aria-expanded')).toBe('false')
+  expect(list.classList.contains('hidden')).toBe(true)
+  expect(useToasts.getState().items.map(({ message }) => message)).toEqual(['已收起对话列表'])
+
+  await act(() => tap())
+  expect(toggle.getAttribute('aria-expanded')).toBe('true')
+  expect(list.classList.contains('hidden')).toBe(false)
+  expect(useToasts.getState().items.map(({ message }) => message)).toEqual(['已展开对话列表'])
+})
+
+it('对话页的项目标题和计数均在原地展开或收起，从项目页仍可进入项目', async () => {
+  const desktopId = 'project-collapse'
+  const connection: Connection = {
+    id: desktopId, host: '127.0.0.1', port: 38500, name: '电脑', desktopName: '电脑', token: '', fp: 'test', createdAt: 0,
+  }
+  const projects = ['甲', '乙'].map((name) => ({ id: name, targetId: name === '甲' ? 'local' : 'remote', name, path: `/project/${name}`, lastOpenedAt: 0 }))
+  const threads: WorkspaceThread[] = projects.map((project) => ({
+    id: project.id, projectId: project.id, targetId: project.targetId, cwd: project.path, agent: 'codex',
+    title: `${project.name}的测试对话`, preview: '', updatedAt: 1_000,
+  }))
+  const selectProject = vi.fn().mockResolvedValue(undefined)
+  useApp.setState({
+    activeId: desktopId, connections: [connection], page: 'workspace',
+    targets: [
+      { id: 'local', name: '本机', kind: 'local' },
+      { id: 'remote', kind: 'ssh', name: '远端', host: '192.0.2.123', port: 22, username: 'user', auth: { kind: 'agent' } },
+    ],
+    selectProject, projects, selectedProjectId: '甲', selectedTargetId: 'local', threads: threads.slice(0, 1),
+    loadTargets: vi.fn().mockResolvedValue(undefined), refreshThreads: vi.fn().mockResolvedValue(undefined),
+  })
+  useWorkspace.setState({
+    tab: 'sessions', loadProjects: vi.fn().mockResolvedValue(undefined),
+    projects: { [desktopId]: { items: projects, loaded: true, loading: false, error: false } },
+    threads: { [desktopId]: threads },
+  })
+  await act(() => root.render(<WorkspaceHome />))
+  const remoteTitle = host.querySelector<HTMLButtonElement>('button.qn-group-title[aria-label="乙"]')!
+  const details = document.getElementById(remoteTitle.getAttribute('aria-describedby')!)!
+  expect(remoteTitle.querySelector('h2')?.textContent).toBe('乙')
+  expect(details.querySelector('.qn-source-tag')?.textContent).toBe('192.0.2.123')
+  const remoteToggle = host.querySelector<HTMLButtonElement>('button[aria-label="乙，1 条对话"]')!
+  expect(remoteTitle.nextElementSibling).toBe(remoteToggle)
+  expect(remoteToggle.textContent).toBe('1')
+  const projectToggle = host.querySelector<HTMLButtonElement>('button[aria-label="甲，1 条对话"]')!
+  const projectTitle = host.querySelector<HTMLButtonElement>('button.qn-group-title[aria-label="甲"]')!
+  const groupList = document.getElementById(projectToggle.getAttribute('aria-controls')!)!
+  expect(projectTitle.getAttribute('aria-controls')).toBe(groupList.id)
+  expect(projectTitle.getAttribute('aria-expanded')).toBe('true')
+  expect(groupList.textContent).toContain('甲的测试对话')
+  await act(() => projectTitle.click())
+  expect(projectTitle.getAttribute('aria-expanded')).toBe('false')
+  expect(projectToggle.getAttribute('aria-expanded')).toBe('false')
+  expect(groupList.hidden).toBe(true)
+  expect(host.textContent).toContain('乙的测试对话')
+  await act(() => projectToggle.click())
+  expect(projectTitle.getAttribute('aria-expanded')).toBe('true')
+  expect(groupList.textContent).toContain('甲的测试对话')
+  await act(() => projectTitle.click())
+  expect(useApp.getState().page).toBe('workspace')
+  expect(selectProject).not.toHaveBeenCalled()
+
+  await act(() => useWorkspace.getState().setTab('projects'))
+  const projectRow = Array.from(host.querySelectorAll<HTMLButtonElement>('button.qn-row-trigger'))
+    .find((button) => button.querySelector('.qn-list-primary')?.textContent === '甲')!
+  await act(() => projectRow.click())
+  expect(selectProject).toHaveBeenCalledExactlyOnceWith('甲', expect.objectContaining({ project: projects[0] }))
+
+  await act(() => root.render(<ThreadsPage />))
+  const pageToggle = host.querySelector<HTMLButtonElement>('button[aria-label="项目对话，1 个对话"]')!
+  const projectList = document.getElementById(pageToggle.getAttribute('aria-controls')!)!
+  expect(projectList.hidden).toBe(false)
+  expect(projectList.textContent).toContain('甲的测试对话')
+  await act(() => pageToggle.click())
+  expect(pageToggle.getAttribute('aria-expanded')).toBe('false')
+  expect(projectList.hidden).toBe(true)
+  expect(host.querySelector('.qn-footer')?.textContent).toContain('新建对话')
+  await act(() => pageToggle.click())
+  expect(pageToggle.getAttribute('aria-expanded')).toBe('true')
+  expect(projectList.hidden).toBe(false)
+
+  await act(() => {
+    useWorkspace.getState().setTab('sessions')
+    root.render(<WorkspaceHome />)
+  })
+  const restoredToggle = host.querySelector<HTMLButtonElement>('button[aria-label="甲，1 条对话"]')!
+  expect(restoredToggle.getAttribute('aria-expanded')).toBe('false')
+  await act(() => restoredToggle.click())
+  expect(restoredToggle.getAttribute('aria-expanded')).toBe('true')
+  expect(host.textContent).toContain('甲的测试对话')
+})
+
+it('活动项目按最近活动时间排序，同一秒沿用固定顺序，只在启用或下拉刷新时更新', async () => {
+  const desktopId = 'activity-desktop'
+  const connection: Connection = {
+    id: desktopId, host: '127.0.0.1', port: 38500, name: '电脑', desktopName: '电脑', token: '', fp: 'test', createdAt: 0,
+  }
+  const items = ['平时项目', '新结果项目', '运行项目', '置顶项目'].map((name, index) => ({
+    id: String(index), targetId: 'local', name, path: `/project/${index}`, lastOpenedAt: 0,
+  }))
+  const rows: WorkspaceThread[] = items.map((project, index) => ({
+    id: project.id, projectId: project.id, targetId: project.targetId, cwd: project.path, agent: 'codex',
+    title: `对话 ${index}`, preview: '', updatedAt: index === 2 ? 1_000 : 2_000,
+    activity: index === 2 ? 'running' : 'idle', unread: index === 1,
+  }))
+  const groupOrder = items.map(workspaceProjectKey)
+  const preferences = { fp: connection.fp, groupOrder, pinnedProjects: [groupOrder[3]!], threads: {}, projectOrders: {} }
+  useApp.setState({
+    page: 'workspace', activeId: desktopId, connections: [connection],
+    targets: [{ id: 'local', name: '本机', kind: 'local' }], loadTargets: vi.fn().mockResolvedValue(undefined),
+  })
+  useWorkspace.setState({
+    tab: 'sessions', loadProjects: vi.fn().mockResolvedValue(undefined),
+    projects: { [desktopId]: { items, loaded: true, loading: false, error: false } },
+    preferences: { [desktopId]: preferences },
+    threads: { [desktopId]: [...rows, { ...rows[2]!, id: 'newer', updatedAt: 3_000 }] },
+  })
+  const order = () => [...host.querySelectorAll('.qn-group-title h2')].map((heading) => heading.textContent)
+  const option = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('[aria-label="项目排序"] button')]
+    .find((button) => button.textContent === label)!
+
+  await act(() => root.render(<WorkspaceHome />))
+  expect(option('固定顺序').getAttribute('aria-pressed')).toBe('true')
+  expect(order()).toEqual(['置顶项目', '平时项目', '新结果项目', '运行项目'])
+  await act(() => option('活动优先').click())
+  expect(option('活动优先').getAttribute('aria-pressed')).toBe('true')
+  expect(order()).toEqual(['置顶项目', '运行项目', '新结果项目', '平时项目'])
+
+  const simultaneous: WorkspaceThread[] = rows.map((thread) => ({ ...thread, unread: false,
+    updatedAt: thread.id === '0' ? 10_100 : 10_900,
+    activity: thread.id === '0' ? 'pending' : thread.id === '2' ? 'input' : 'idle',
+  }))
+  await act(() => useWorkspace.setState({ threads: { [desktopId]: simultaneous } }))
+  expect(host.textContent).toContain('待审批')
+  expect(order()).toEqual(['置顶项目', '运行项目', '新结果项目', '平时项目'])
+
+  // 打开对话返回会重新挂载列表，活动顺序和已保存的滚动位置仍可对应。
+  await act(() => root.render(null))
+  await act(() => root.render(<WorkspaceHome />))
+  expect(order()).toEqual(['置顶项目', '运行项目', '新结果项目', '平时项目'])
+  await act(() => pull(host.querySelector('main')!))
+  expect(order()).toEqual(['置顶项目', '平时项目', '运行项目', '新结果项目'])
+  await act(() => useWorkspace.setState({ threads: { [desktopId]: [...simultaneous].reverse() } }))
+  await act(() => pull(host.querySelector('main')!))
+  expect(order()).toEqual(['置顶项目', '平时项目', '运行项目', '新结果项目'])
+
+  await act(() => option('固定顺序').click())
+  expect(order()).toEqual(['置顶项目', '平时项目', '新结果项目', '运行项目'])
+  expect(useWorkspace.getState().preferences[desktopId]).toBe(preferences)
 })

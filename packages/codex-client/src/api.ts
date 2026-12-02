@@ -1,3 +1,4 @@
+import { t } from '../../protocol/src/i18n'
 import type {
   Model,
   ModelListResponse,
@@ -10,6 +11,8 @@ import type {
   ThreadResumeResponse,
   ThreadStartParams,
   ThreadStartResponse,
+  ThreadItemsListResponse,
+  ThreadTurnsListResponse,
   Turn,
   TurnInterruptResponse,
   TurnStartResponse,
@@ -17,14 +20,17 @@ import type {
   UserInput,
 } from './codex-types'
 import { CodexRpcError, type CodexRpc } from './rpc'
-import { emptyState, loadThread } from './conversation'
+import { emptyState, loadRecentThreadHistory } from './conversation'
+import { isThreadOutcome } from './threadStatus'
 
 export type CodexRpcLike = Pick<CodexRpc, 'request'>
+export const THREAD_LIST_PAGE_SIZE = 40
 
 export async function listThreads(
   rpc: CodexRpcLike,
   cwd?: string | string[] | null,
   limit?: number,
+  options?: { archived?: boolean; signal?: AbortSignal; onPage?: (threads: Thread[]) => void; pageSize?: number },
 ): Promise<ThreadListResponse> {
   if (limit !== undefined && limit <= 0) return { data: [], nextCursor: null, backwardsCursor: null }
   const threads = new Map<string, Thread>()
@@ -32,17 +38,26 @@ export async function listThreads(
   let nextCursor: string | null = null
   let backwardsCursor: string | null = null
   do {
+    options?.signal?.throwIfAborted()
+    const size = Math.min(limit === undefined ? Infinity : limit - threads.size, options?.pageSize ?? Infinity)
     const page: ThreadListResponse = await rpc.request('thread/list', {
       ...(cwd === undefined ? {} : { cwd }),
-      ...(limit === undefined ? {} : { limit: limit - threads.size }),
+      ...(Number.isFinite(size) ? { limit: size } : {}),
+      ...(options?.archived === undefined ? {} : { archived: options.archived }),
       ...(nextCursor ? { cursor: nextCursor } : {}),
       sortKey: 'updated_at',
     })
+    options?.signal?.throwIfAborted()
     if (!nextCursor) backwardsCursor = page?.backwardsCursor ?? null
+    const added: Thread[] = []
     for (const thread of Array.isArray(page?.data) ? page.data : []) {
-      if (thread?.id && !threads.has(thread.id)) threads.set(thread.id, thread)
+      if (thread?.id && !threads.has(thread.id)) {
+        threads.set(thread.id, thread)
+        if (options?.onPage) added.push(thread)
+      }
       if (limit !== undefined && threads.size >= limit) break
     }
+    if (added.length) options?.onPage?.(added)
     nextCursor = page?.nextCursor ?? null
     if (!nextCursor || seenCursors.has(nextCursor) || (limit !== undefined && threads.size >= limit)) break
     seenCursors.add(nextCursor)
@@ -61,6 +76,57 @@ export function isOversizeHistoryResponse(error: unknown): boolean {
   return error instanceof CodexRpcError && error.data === 'response_too_large'
 }
 
+const missingHistoryPattern = /^(?:no rollout found for thread id |thread not loaded: )\S+$/
+
+/** Codex 在当前配置目录里找不到这条对话的 rollout，重试同一目标也无法恢复。 */
+export function isCodexHistoryMissing(error: unknown): boolean {
+  const message = typeof error === 'string' ? error : error instanceof Error ? error.message : ''
+  return missingHistoryPattern.test(message)
+}
+
+export function describeCodexHistoryError(message: string): string {
+  if (isCodexHistoryMissing(message)) {
+    return t('当前 Codex 找不到这条对话的历史。请确认目标主机和 Codex 配置目录，或新建对话继续。')
+  }
+  return message
+}
+
+/** 打开失败横幅的文案，带上对话标题，方便确认是哪一条。 */
+export function describeMissingThread(title: string | null | undefined): string {
+  const name = title?.trim()
+  return name
+    ? t('当前 Codex 找不到「{title}」的历史。请确认目标主机和 Codex 配置目录，或归档这条对话。', { title: name })
+    : t('当前 Codex 找不到这条对话的历史。请确认目标主机和 Codex 配置目录，或归档这条对话。')
+}
+
+function isUnmaterializedThread(error: unknown, thread: Thread): boolean {
+  return (thread.status?.type === 'idle' || thread.status?.type === 'active') &&
+    error instanceof CodexRpcError && error.code === -32600 &&
+    error.message === `thread ${thread.id} is not materialized yet; thread/turns/list is unavailable before first user message`
+}
+
+/** 先监听再请求，避免快于 RPC 回执的通知丢失。 */
+export async function startThreadCompaction(rpc: CodexRpc, threadId: string, instructions?: string): Promise<void> {
+  let unsubscribe = () => {}
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const started = new Promise<boolean>((resolve) => {
+    unsubscribe = rpc.onNotification((note) => {
+      if ((note.method === 'turn/started' || note.method === 'turn/completed' ||
+        (note.method === 'item/started' && note.params.item.type === 'contextCompaction')) &&
+        note.params.threadId === threadId) resolve(true)
+    })
+    timer = setTimeout(() => resolve(false), 30_000)
+  })
+  try {
+    const params = instructions ? { threadId, instructions } : { threadId }
+    await rpc.request('thread/compact/start', params)
+    if (!(await started)) throw new Error(t('尚未收到压缩进度，请检查当前对话'))
+  } finally {
+    unsubscribe()
+    clearTimeout(timer)
+  }
+}
+
 async function withHistory<T extends { thread: Thread }>(
   rpc: CodexRpcLike,
   threadId: string,
@@ -68,7 +134,7 @@ async function withHistory<T extends { thread: Thread }>(
   isCurrent?: () => boolean,
 ): Promise<T> {
   const checkCurrent = () => {
-    if (isCurrent && !isCurrent()) throw new Error('已取消打开会话')
+    if (isCurrent && !isCurrent()) throw new Error(t('已取消打开对话'))
   }
   try {
     return await request(false)
@@ -76,7 +142,7 @@ async function withHistory<T extends { thread: Thread }>(
     if (!isOversizeHistoryResponse(error)) throw error
     checkCurrent()
     const result = await request(true)
-    if (result.thread?.id !== threadId) throw new Error('返回的会话与所选会话不一致，请重试')
+    if (result.thread?.id !== threadId) throw new Error(t('返回的对话与所选对话不一致，请重试'))
     if (result.thread.turns?.length) return result
 
     // 单页超限时缩小页长，保留命令输出、文件改动和其他完整条目。
@@ -104,7 +170,7 @@ async function withHistory<T extends { thread: Thread }>(
       }
       cursor = page.nextCursor
       if (!cursor) break
-      if (seenCursors.has(cursor)) throw new Error('会话历史分页未前进，请重试')
+      if (seenCursors.has(cursor)) throw new Error(t('对话历史分页未前进，请重试'))
     }
     checkCurrent()
     const history = [...turns.values()]
@@ -137,12 +203,190 @@ export function readThread(
   ), isCurrent)
 }
 
-export async function readSubagentThread(rpc: CodexRpcLike, threadId: string) {
-  const { thread } = await readThread(rpc, threadId)
-  if (thread?.id !== threadId) throw new Error('返回的子代理会话与请求不一致')
+export type ThreadHistoryCursor =
+  | { turns: string }
+  | { turn: Turn; items: string; nextTurn: string | null }
+
+export type ThreadHistoryPage = { turns: Turn[]; earlier: ThreadHistoryCursor | null }
+
+function assertHistoryCurrent(isCurrent?: () => boolean): void {
+  if (isCurrent && !isCurrent()) throw new Error(t('已取消加载对话历史'))
+}
+
+export async function readLatestEndedTurnId(
+  rpc: CodexRpcLike,
+  threadId: string,
+  isCurrent?: () => boolean,
+): Promise<string | null> {
+  const seenCursors = new Set<string>()
+  let cursor: string | null = null
+  do {
+    assertHistoryCurrent(isCurrent)
+    let page: ThreadTurnsListResponse
+    try {
+      // 分叉只需要轮次 ID；大段命令输出和附件不应影响分叉点查找。
+      page = await rpc.request('thread/turns/list', {
+        threadId, cursor, limit: 8, sortDirection: 'desc', itemsView: 'notLoaded',
+      })
+    } catch (error) {
+      if (cursor || !(error instanceof CodexRpcError) || error.code !== -32601) throw error
+      assertHistoryCurrent(isCurrent)
+      const { thread } = await readThread(rpc, threadId, isCurrent)
+      assertHistoryCurrent(isCurrent)
+      if (thread?.id !== threadId) throw new Error(t('返回的对话与所选对话不一致，请重试'))
+      return thread.turns?.findLast((turn) => isThreadOutcome(turn.status))?.id ?? null
+    }
+    assertHistoryCurrent(isCurrent)
+    const turn = page.data.find((turn) => isThreadOutcome(turn.status))
+    if (turn) return turn.id
+    cursor = page.nextCursor
+    if (cursor && seenCursors.has(cursor)) throw new Error(t('对话历史分页未前进，请重试'))
+    if (cursor) seenCursors.add(cursor)
+  } while (cursor)
+  return null
+}
+
+async function fitHistoryPage<T>(limit: number, request: (limit: number) => Promise<T>, isCurrent?: () => boolean): Promise<T> {
+  for (;;) {
+    assertHistoryCurrent(isCurrent)
+    try {
+      const page = await request(limit)
+      assertHistoryCurrent(isCurrent)
+      return page
+    } catch (error) {
+      if (!isOversizeHistoryResponse(error) || limit === 1) throw error
+      limit = Math.floor(limit / 2)
+    }
+  }
+}
+
+async function readTurnItemsPage(
+  rpc: CodexRpcLike,
+  threadId: string,
+  turn: Turn,
+  cursor: string | null,
+  nextTurn: string | null,
+  isCurrent?: () => boolean,
+): Promise<ThreadHistoryPage> {
+  const page = await fitHistoryPage<ThreadItemsListResponse>(24, (limit) => rpc.request('thread/items/list', {
+    threadId, turnId: turn.id, cursor, limit, sortDirection: 'desc',
+  }), isCurrent)
+  if (page.nextCursor && page.nextCursor === cursor) throw new Error(t('对话条目分页未前进，请重试'))
+  return {
+    turns: [{ ...turn, itemsView: 'full', items: page.data.map(({ item, completedAtMs }) =>
+      item.completedAtMs == null && completedAtMs != null ? { ...item, completedAtMs } : item,
+    ).reverse() }],
+    earlier: page.nextCursor ? { turn, items: page.nextCursor, nextTurn } : nextTurn ? { turns: nextTurn } : null,
+  }
+}
+
+export async function readThreadHistoryPage(
+  rpc: CodexRpcLike,
+  threadId: string,
+  earlier: ThreadHistoryCursor | null,
+  isCurrent?: () => boolean,
+): Promise<ThreadHistoryPage> {
+  if (earlier && 'items' in earlier) {
+    return readTurnItemsPage(rpc, threadId, earlier.turn, earlier.items, earlier.nextTurn, isCurrent)
+  }
+  const cursor = earlier?.turns ?? null
+  let page: ThreadTurnsListResponse
+  try {
+    page = await fitHistoryPage(8, (limit) => rpc.request('thread/turns/list', {
+      threadId, cursor, limit, sortDirection: 'desc', itemsView: 'full',
+    }), isCurrent)
+  } catch (error) {
+    if (!isOversizeHistoryResponse(error)) throw error
+    // 超长轮次按条目向前读取，避免丢掉轮内的命令、改动或早期消息。
+    assertHistoryCurrent(isCurrent)
+    page = await rpc.request('thread/turns/list', { threadId, cursor, limit: 1, sortDirection: 'desc', itemsView: 'notLoaded' })
+    assertHistoryCurrent(isCurrent)
+    if (page.nextCursor && page.nextCursor === cursor) throw new Error(t('对话历史分页未前进，请重试'))
+    const turn = page.data[0]
+    if (!turn) throw error
+    try {
+      return await readTurnItemsPage(rpc, threadId, { ...turn, items: [] }, null, page.nextCursor, isCurrent)
+    } catch (itemError) {
+      if (itemError instanceof CodexRpcError && itemError.code === -32601) throw error
+      throw itemError
+    }
+  }
+  if (page.nextCursor && page.nextCursor === cursor) throw new Error(t('对话历史分页未前进，请重试'))
+  return { turns: [...page.data].reverse(), earlier: page.nextCursor ? { turns: page.nextCursor } : null }
+}
+
+export async function openThreadHistory(
+  rpc: CodexRpcLike,
+  threadId: string,
+  mode: 'resume' | 'read',
+  isCurrent?: () => boolean,
+): Promise<{ thread: Thread; earlier: ThreadHistoryCursor | null }> {
+  assertHistoryCurrent(isCurrent)
+  let result: ThreadResumeResponse | ThreadReadResponse
+  let missingRollout: CodexRpcError | undefined
+  try {
+    result = mode === 'resume'
+      ? await rpc.request('thread/resume', { threadId, excludeTurns: true })
+      : await rpc.request('thread/read', { threadId, includeTurns: false })
+  } catch (error) {
+    if (mode !== 'resume' || !(error instanceof CodexRpcError) || error.code !== -32600 ||
+        error.message !== `no rollout found for thread id ${threadId}`) throw error
+    assertHistoryCurrent(isCurrent)
+    // 首条消息落盘前，Codex 仍可读取已加载的对话并接受发送，但还无法按 ID 恢复历史。
+    missingRollout = error
+    result = await rpc.request('thread/read', { threadId, includeTurns: false })
+  }
+  assertHistoryCurrent(isCurrent)
+  const raw = result?.thread
+  if (raw?.id !== threadId) throw new Error(t('返回的对话与所选对话不一致，请重试'))
+  // thread/resume 在外层回报会话的模型、强度与服务档位（快速）；Thread 没带时（如较早的 Codex）补进去，
+  // 客户端据此恢复该会话的选择。serviceTier 不在 Thread 协议里，只作为客户端附加字段。
+  const outer = 'model' in result ? (result as ThreadResumeResponse) : null
+  const thread: Thread & { serviceTier?: string | null } = {
+    ...raw,
+    ...(!raw.model && outer?.model
+      ? { model: outer.model, reasoningEffort: raw.reasoningEffort ?? outer.reasoningEffort ?? null }
+      : {}),
+    ...(outer && 'serviceTier' in outer ? { serviceTier: outer.serviceTier ?? null } : {}),
+  }
+  if (thread.turns?.length) {
+    if (missingRollout) throw missingRollout
+    return { thread, earlier: null }
+  }
+  const cursor = 'turnsBackwardsCursor' in result && typeof result.turnsBackwardsCursor === 'string'
+    ? { turns: result.turnsBackwardsCursor } : null
+  try {
+    const page = await readThreadHistoryPage(rpc, threadId, cursor, isCurrent)
+    if (missingRollout) throw missingRollout
+    let status = thread.status
+    if (status?.type === 'active' && !page.turns.some((turn) => turn.status === 'inProgress')) {
+      const latest = await rpc.request('thread/read', { threadId, includeTurns: false })
+      assertHistoryCurrent(isCurrent)
+      if (latest.thread?.id === threadId) status = latest.thread.status
+    }
+    return { thread: { ...thread, turns: page.turns, status }, earlier: page.earlier }
+  } catch (error) {
+    assertHistoryCurrent(isCurrent)
+    if (!cursor && isUnmaterializedThread(error, thread)) return { thread, earlier: null }
+    // 只有 Codex 确认首条消息尚未保存，才把已加载的对话视为可继续发送。
+    if (missingRollout && error instanceof CodexRpcError && error.code === -32601) throw missingRollout
+    // 老版本没有历史分页时，恢复已完成，仍可通过原本的读历史接口获取内容。
+    if (!(error instanceof CodexRpcError) || error.code !== -32601) throw error
+    const legacy = await readThread(rpc, threadId, isCurrent)
+    assertHistoryCurrent(isCurrent)
+    if (legacy.thread?.id !== threadId) throw new Error(t('返回的对话与所选对话不一致，请重试'))
+    return { thread: legacy.thread, earlier: null }
+  }
+}
+
+export async function readSubagentThread(rpc: CodexRpcLike, threadId: string, isCurrent?: () => boolean) {
+  const { thread, earlier } = await openThreadHistory(rpc, threadId, 'read', isCurrent)
   return {
     name: thread.agentNickname || thread.name || thread.agentRole,
-    view: loadThread(emptyState(), thread).threads[threadId],
+    role: thread.agentRole,
+    model: thread.model,
+    task: thread.preview,
+    view: loadRecentThreadHistory(emptyState(), thread, earlier, undefined).threads[threadId],
   }
 }
 
@@ -185,12 +429,13 @@ export function sendInput(
   threadId: string,
   input: UserInput[],
   overrides: TurnOverrides = {},
+  clientUserMessageId?: string,
 ): Promise<TurnStartResponse> {
   const extra: TurnOverrides = {}
   if (overrides.model) extra.model = overrides.model
   if (overrides.effort) extra.effort = overrides.effort
   if (overrides.serviceTier !== undefined) extra.serviceTier = overrides.serviceTier
-  return rpc.request('turn/start', { threadId, input, ...extra })
+  return rpc.request('turn/start', { threadId, input, ...extra, ...(clientUserMessageId ? { clientUserMessageId } : {}) })
 }
 
 export function steerTurn(
@@ -198,8 +443,9 @@ export function steerTurn(
   threadId: string,
   expectedTurnId: string,
   input: UserInput[],
+  clientUserMessageId?: string,
 ): Promise<TurnSteerResponse> {
-  return rpc.request('turn/steer', { threadId, expectedTurnId, input })
+  return rpc.request('turn/steer', { threadId, expectedTurnId, input, ...(clientUserMessageId ? { clientUserMessageId } : {}) })
 }
 
 /** 拉取全部可见模型（自动翻页，最多 10 页防止服务端游标异常导致死循环）。 */

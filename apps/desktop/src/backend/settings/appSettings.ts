@@ -1,12 +1,17 @@
+import { DEFAULT_CODEX_QUOTA_REFRESH_MINUTES, isCodexQuotaRefreshMinutes, mergeHiddenModels, readGlobalAccessModes, sanitizeAgentPresets, sanitizeGlobalAccessModesPatch, sanitizeHiddenModels, sanitizeHiddenModelsPatch } from '@qn/codex-client'
+import { isAgentInstallSource } from '@qn/protocol'
 import type {
   AgentPrefs,
   AppSettings,
   AppSettingsPatch,
   SettingsAgentKind,
   SettingsDensity,
-  SettingsSendKey,
+  SettingsTheme,
 } from '../../shared/backendApi'
-import { DEFAULT_FONT_SIZES, sanitizeFontSizes } from '../../shared/fontSizes'
+import { DEFAULT_FONT_SIZES, FONT_SIZES_VERSION, resolveFontSizes, sanitizeFontSizes } from '../../shared/fontSizes'
+import { DEFAULT_FONT_FAMILIES, sanitizeFontFamilies } from '../../shared/fontFamilies'
+import { DEFAULT_SESSION_PREVIEW_COUNT, isAutoArchiveDays, isSessionPreviewCount, isSettingsSendKey } from '../../shared/backendApi'
+import { readDefaultAgents, sanitizeDefaultAgentsPatch } from '../../shared/defaultAgents'
 
 // 设置的纯逻辑：默认值、白名单校验、深合并。IO 在 settingsStore.ts，两边共用同一份形状。
 // 只保存路径字符串，不读取 CODEX_HOME / CLAUDE_CONFIG_DIR 的内容（合规 §3.2）。
@@ -20,12 +25,14 @@ const MAX_PATH_LENGTH = 1024
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
-export function isSettingsSendKey(value: unknown): value is SettingsSendKey {
-  return value === 'enter' || value === 'ctrlEnter'
-}
+export { isSettingsSendKey }
 
 export function isSettingsDensity(value: unknown): value is SettingsDensity {
   return value === 'comfortable' || value === 'compact'
+}
+
+export function isSettingsTheme(value: unknown): value is SettingsTheme {
+  return value === 'dark' || value === 'gray' || value === 'light'
 }
 
 export function isSettingsAgent(value: unknown): value is SettingsAgentKind {
@@ -36,12 +43,20 @@ export function defaultAppSettings(): AppSettings {
   return {
     general: {
       sendKey: 'enter',
-      autoConnectLast: true,
-      defaultAgent: 'codex',
+      restoreLastTargetOnStartup: false,
+      autoArchiveDays: 0,
+      sessionPreviewCount: DEFAULT_SESSION_PREVIEW_COUNT,
+      codexQuotaRefreshMinutes: DEFAULT_CODEX_QUOTA_REFRESH_MINUTES,
+      showTurnDelivery: true,
+      globalAccessModes: { codex: 'default', claude: 'default' },
       density: 'comfortable',
+      theme: 'dark',
       ...DEFAULT_FONT_SIZES,
+      ...DEFAULT_FONT_FAMILIES,
+      fontSizesVersion: FONT_SIZES_VERSION,
     },
     agents: {},
+    defaultAgents: Object.create(null),
   }
 }
 
@@ -72,6 +87,7 @@ export function sanitizeAgentPrefs(agent: SettingsAgentKind, raw: unknown): Agen
   const prefs: AgentPrefs = {
     enabled: typeof record.enabled === 'boolean' ? record.enabled : true,
   }
+  if (agent === 'codex' && record.promptSuggestions === true) prefs.promptSuggestions = true
   if (typeof record.path === 'string') {
     const path = trimPath(record.path)
     if (path) prefs.path = path
@@ -102,19 +118,35 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
   return {
     general: {
       sendKey: isSettingsSendKey(general.sendKey) ? general.sendKey : defaults.general.sendKey,
-      autoConnectLast:
-        typeof general.autoConnectLast === 'boolean'
-          ? general.autoConnectLast
-          : defaults.general.autoConnectLast,
-      defaultAgent: isSettingsAgent(general.defaultAgent)
-        ? general.defaultAgent
-        : defaults.general.defaultAgent,
+      // 旧字段默认即为 true，无法区分默认值与主动开启。
+      restoreLastTargetOnStartup: general.restoreLastTargetOnStartup === true,
+      autoArchiveDays: isAutoArchiveDays(general.autoArchiveDays) ? general.autoArchiveDays : defaults.general.autoArchiveDays,
+      sessionPreviewCount: isSessionPreviewCount(general.sessionPreviewCount) ? general.sessionPreviewCount : defaults.general.sessionPreviewCount,
+      codexQuotaRefreshMinutes: isCodexQuotaRefreshMinutes(general.codexQuotaRefreshMinutes) ? general.codexQuotaRefreshMinutes : defaults.general.codexQuotaRefreshMinutes,
+      showTurnDelivery: general.showTurnDelivery !== false,
       density: isSettingsDensity(general.density) ? general.density : defaults.general.density,
-      ...DEFAULT_FONT_SIZES,
-      ...sanitizeFontSizes(general),
+      theme: isSettingsTheme(general.theme) ? general.theme : defaults.general.theme,
+      globalAccessModes: readGlobalAccessModes(general.globalAccessModes, general.globalAccessMode) ?? defaults.general.globalAccessModes,
+      ...resolveFontSizes(general),
+      ...DEFAULT_FONT_FAMILIES,
+      ...sanitizeFontFamilies(general),
+      ...hiddenModelsField(sanitizeHiddenModels(general.hiddenModels)),
+      // 官方源是默认值，不写入，保持旧设置文件形状。
+      ...(general.agentInstallSource === 'china' ? { agentInstallSource: 'china' as const } : {}),
     },
     agents,
+    defaultAgents: readDefaultAgents(root.defaultAgents, general.defaultAgent),
+    ...agentPresetField(sanitizeAgentPresets(root.agentPresets)),
   }
+}
+
+function agentPresetField(value: AppSettings['agentPresets']): Pick<AppSettings, 'agentPresets'> {
+  return value ? { agentPresets: value } : {}
+}
+
+// 没有隐藏项时不写字段，保持旧设置文件形状。
+function hiddenModelsField(value: AppSettings['general']['hiddenModels']): Pick<AppSettings['general'], 'hiddenModels'> {
+  return value ? { hiddenModels: value } : {}
 }
 
 /** 校验并裁剪 settings.save 的补丁；空字符串表示清空该路径。 */
@@ -122,11 +154,24 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
   const root = isRecord(raw) ? raw : {}
   const patch: AppSettingsPatch = {}
   const general = isRecord(root.general) ? root.general : {}
-  const nextGeneral: Partial<AppSettings['general']> = sanitizeFontSizes(general)
+  const nextGeneral: NonNullable<AppSettingsPatch['general']> = {
+    ...sanitizeFontSizes(general),
+    ...sanitizeFontFamilies(general),
+  }
   if (isSettingsSendKey(general.sendKey)) nextGeneral.sendKey = general.sendKey
-  if (typeof general.autoConnectLast === 'boolean') nextGeneral.autoConnectLast = general.autoConnectLast
-  if (isSettingsAgent(general.defaultAgent)) nextGeneral.defaultAgent = general.defaultAgent
+  if (typeof general.restoreLastTargetOnStartup === 'boolean') nextGeneral.restoreLastTargetOnStartup = general.restoreLastTargetOnStartup
+  if (isAutoArchiveDays(general.autoArchiveDays)) nextGeneral.autoArchiveDays = general.autoArchiveDays
+  if (isSessionPreviewCount(general.sessionPreviewCount)) nextGeneral.sessionPreviewCount = general.sessionPreviewCount
+  if (isCodexQuotaRefreshMinutes(general.codexQuotaRefreshMinutes)) nextGeneral.codexQuotaRefreshMinutes = general.codexQuotaRefreshMinutes
+  if (typeof general.showTurnDelivery === 'boolean') nextGeneral.showTurnDelivery = general.showTurnDelivery
+  const globalAccessModes = sanitizeGlobalAccessModesPatch(general.globalAccessModes)
+  if (globalAccessModes) nextGeneral.globalAccessModes = globalAccessModes
   if (isSettingsDensity(general.density)) nextGeneral.density = general.density
+  if (isSettingsTheme(general.theme)) nextGeneral.theme = general.theme
+  // 补丁里出现的 Agent 整份替换，空数组表示清空。
+  const hiddenModels = sanitizeHiddenModelsPatch(general.hiddenModels)
+  if (hiddenModels) nextGeneral.hiddenModels = hiddenModels
+  if (isAgentInstallSource(general.agentInstallSource)) nextGeneral.agentInstallSource = general.agentInstallSource
   if (Object.keys(nextGeneral).length > 0) patch.general = nextGeneral
 
   const rawAgents = isRecord(root.agents) ? root.agents : {}
@@ -141,6 +186,7 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
       if (!isRecord(item)) continue
       const prefs: Partial<AgentPrefs> = {}
       if (typeof item.enabled === 'boolean') prefs.enabled = item.enabled
+      if (agent === 'codex' && typeof item.promptSuggestions === 'boolean') prefs.promptSuggestions = item.promptSuggestions
       if (typeof item.path === 'string') {
         const path = trimPath(item.path)
         if (path !== undefined) prefs.path = path
@@ -160,6 +206,9 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
     }
   }
   if (hasAgents) patch.agents = agents
+  const defaultAgents = sanitizeDefaultAgentsPatch(root.defaultAgents)
+  if (Object.keys(defaultAgents).length > 0) patch.defaultAgents = defaultAgents
+  Object.assign(patch, agentPresetField(sanitizeAgentPresets(root.agentPresets, { keepEmpty: true })))
   return patch
 }
 
@@ -167,7 +216,12 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
 export function mergeAppSettings(current: AppSettings, patch: AppSettingsPatch): AppSettings {
   const base = sanitizeAppSettings(current)
   const delta = sanitizeSettingsPatch(patch)
-  const general = { ...base.general, ...(delta.general ?? {}) }
+  const general = {
+    ...base.general, ...delta.general,
+    globalAccessModes: { ...base.general.globalAccessModes, ...delta.general?.globalAccessModes },
+  }
+  // hiddenModels 按 Agent 合并，而不是整张表覆盖。
+  general.hiddenModels = mergeHiddenModels(base.general.hiddenModels, delta.general?.hiddenModels)
   const agents = emptyAgentMap()
   for (const [targetId, prefs] of Object.entries(base.agents)) {
     agents[targetId] = { ...prefs }
@@ -182,5 +236,6 @@ export function mergeAppSettings(current: AppSettings, patch: AppSettingsPatch):
     }
     agents[targetId] = merged
   }
-  return sanitizeAppSettings({ general, agents })
+  return sanitizeAppSettings({ general, agents, defaultAgents: { ...base.defaultAgents, ...delta.defaultAgents },
+    agentPresets: { ...base.agentPresets, ...delta.agentPresets } })
 }

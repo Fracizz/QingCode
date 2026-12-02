@@ -1,44 +1,84 @@
-import { Ellipsis, FileText, Folder, RotateCw, Terminal } from 'lucide-react'
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { getLocale, t, THREAD_LIST_PAGE_SIZE } from '@qn/codex-client'
+import { Archive, ArrowUp, Check, ChevronRight, Download, Ellipsis, Eye, EyeOff, FileText, Folder, Pin, PinOff, RotateCw, Terminal, X, type LucideIcon } from 'lucide-react'
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
+import { mergeThreadSummaries } from '../agents'
+import { browserBuild } from '../browserGateway'
 import { callDevice } from '../client'
+import { startProjectDownload, subscribeDownload } from '../downloads'
 import { getWindowNativePort, NativeRequestError } from '../native'
-import { parentFolder, projectRpc, type DownloadChunk, type ProjectFile, type ProjectFiles } from '../projectApi'
+import { folderCrumbs, formatFileTime, parentFolder, projectRpc, type DeviceDownload, type ProjectFile, type ProjectFiles } from '../projectApi'
 import { friendlyError } from '../state'
 import { useApp } from '../store'
 import type { Project } from '../types'
 import { formatBytes } from '../viewer'
-import { Button, Dialog, Note, SheetAction } from './ui'
+import { threadPreferenceKey, toggleProjectPin, useWorkspace, useWorkspacePreferences, workspaceProjectKey } from '../workspace'
+import { BrowserDownloadDialog } from './BrowserDownloadDialog'
+import { SearchField } from './SearchField'
+import { AgentTag, Button, Dialog, Empty, Loading, LoadingIcon, Note, SheetAction } from './ui'
+import { toast } from '../toast'
+import './terminal.css'
 
-const CHUNK_BYTES = 256 * 1024
 const TerminalPanel = lazy(async () => ({ default: (await import('./TerminalPanel')).TerminalPanel }))
 
-export function ProjectTools({ project, compact = false }: { project: Project; compact?: boolean }) {
-  const [tool, setTool] = useState<'files' | 'terminal' | 'menu' | null>(null)
+/** 由调用方追加到项目工具菜单末尾的操作；点击后先关菜单再执行，避免两层弹层叠在一起。 */
+export interface ProjectToolAction {
+  icon: LucideIcon
+  label: string
+  onClick: () => void
+  disabled?: boolean
+}
+
+export function ProjectTools({ project, compact = false, sortable = false, terminalShortcut = false, className = 'qn-list-action', actions = [] }: {
+  project: Project
+  compact?: boolean
+  sortable?: boolean
+  terminalShortcut?: boolean
+  /** 菜单按钮样式：列表行用默认值，页面顶栏传顶栏图标样式。 */
+  className?: string
+  actions?: readonly ProjectToolAction[]
+}) {
+  const [tool, setTool] = useState<'files' | 'terminal' | 'menu' | 'archive' | null>(null)
   const desktopId = useApp((s) => s.activeId)
+  const pinned = useWorkspacePreferences()?.pinnedProjects?.includes(workspaceProjectKey(project)) ?? false
   return (
     <>
       {!compact && (
-        <Button variant="ghost" className="px-2" onClick={() => setTool('files')} aria-label={`浏览 ${project.name} 的文件`} title="浏览文件">
+        <Button variant="ghost" className="px-2" onClick={() => setTool('files')} aria-label={t('浏览 {name} 的文件', { name: project.name })} title={t('浏览文件')}>
           <Folder size={19} strokeWidth={1.75} aria-hidden />
         </Button>
       )}
-      <Button variant="ghost" className="qn-list-action" onClick={() => setTool('menu')}
-        aria-label={`${project.name} 的项目工具`} aria-haspopup="dialog" title="项目工具">
+      {terminalShortcut && <Button variant="ghost" className={className} onClick={() => setTool('terminal')}
+        aria-label={t('打开项目终端')} aria-haspopup="dialog" title={t('项目终端')}>
+        <Terminal size={19} strokeWidth={1.75} aria-hidden />
+      </Button>}
+      <Button variant="ghost" className={className} onClick={() => setTool('menu')}
+        aria-label={t('{name} 的项目工具', { name: project.name })} aria-haspopup="dialog" title={t('项目工具')}>
         <Ellipsis size={19} strokeWidth={1.75} aria-hidden />
       </Button>
       {tool === 'menu' && (
         <Dialog title={project.name} onClose={() => setTool(null)}>
           <p className="qn-mono -mt-1 mb-2 break-all text-xs text-qn-muted">{project.path}</p>
-          <div className="qn-project-tools-menu">
-            {compact && <SheetAction icon={Folder} onClick={() => setTool('files')}>浏览项目文件</SheetAction>}
-            <SheetAction icon={Terminal} onClick={() => setTool('terminal')}>打开项目终端</SheetAction>
+          <div className="qn-sheet-actions">
+            {desktopId && (
+              <SheetAction icon={pinned ? PinOff : Pin} onClick={() => { toggleProjectPin(desktopId, project); setTool(null) }}>
+                {pinned ? t('取消置顶（仅此手机）') : t('置顶（仅此手机）')}
+              </SheetAction>
+            )}
+            {compact && <SheetAction icon={Folder} onClick={() => setTool('files')}>{t('浏览项目文件')}</SheetAction>}
+            <SheetAction icon={Terminal} onClick={() => setTool('terminal')}>{t('打开项目终端')}</SheetAction>
+            <SheetAction icon={Archive} onClick={() => setTool('archive')}>{t('已归档对话')}</SheetAction>
+            {actions.map(({ icon, label, onClick, disabled }) => (
+              <SheetAction key={label} icon={icon} disabled={disabled} onClick={() => { setTool(null); onClick() }}>{label}</SheetAction>
+            ))}
           </div>
+          {sortable && <p className="qn-hint mt-2">{t('长按项目行可拖动排序（仅此手机）')}</p>}
         </Dialog>
       )}
       {tool === 'files' && <ProjectFileBrowser key={`${desktopId}:${project.id}`} desktopId={desktopId} project={project} onClose={() => setTool(null)} />}
+      {tool === 'archive' && desktopId && <ArchivedConversations key={`${desktopId}:${project.id}`} desktopId={desktopId} project={project} onClose={() => setTool(null)} />}
       {tool === 'terminal' && (
-        <Dialog title={`终端 · ${project.name}`} placement="full" closeAt="top" onClose={() => setTool(null)}>
-          <Suspense fallback={<p className="py-4 text-center text-sm text-qn-muted" role="status">正在加载终端…</p>}>
+        <Dialog title={t('终端 · {name}', { name: project.name })} placement="full" className="qn-terminal-page" onClose={() => setTool(null)}>
+          <Suspense fallback={<p className="py-4 text-center text-sm text-qn-muted" role="status">{t('正在加载终端…')}</p>}>
             <TerminalPanel key={`${desktopId}:${project.id}`} project={project} />
           </Suspense>
         </Dialog>
@@ -47,10 +87,104 @@ export function ProjectTools({ project, compact = false }: { project: Project; c
   )
 }
 
+function ArchivedConversations({ desktopId, project, onClose }: { desktopId: string; project: Project; onClose: () => void }) {
+  const list = useApp((s) => s.listArchivedConversations)
+  const restore = useApp((s) => s.restoreConversation)
+  const requestConnect = useApp((s) => s.requestConnect)
+  const ready = useApp((s) => project.targetId === 'local' || s.targetStates[project.targetId]?.state === 'ready')
+  const prefs = useWorkspacePreferences()
+  const [result, setResult] = useState<Awaited<ReturnType<typeof list>> | null>(null)
+  const [attempt, setAttempt] = useState(0)
+  const [restoring, setRestoring] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [visibleCount, setVisibleCount] = useState(THREAD_LIST_PAGE_SIZE)
+  const [restored, setRestored] = useState<Set<string>>(() => new Set())
+  const { targetId, path } = project
+  useEffect(() => {
+    if (!ready) return
+    const controller = new AbortController()
+    setResult(null)
+    setLoading(true)
+    setVisibleCount(THREAD_LIST_PAGE_SIZE)
+    void list({ targetId, path }, {
+      signal: controller.signal,
+      onFirstPage: (page) => setResult((previous) => ({
+        threads: mergeThreadSummaries([previous?.threads ?? [], page]), error: null,
+      })),
+    }).then((value) => {
+      if (!controller.signal.aborted) setResult(value)
+    }, (error) => {
+      if (!controller.signal.aborted) setResult({ threads: [], error: friendlyError(error, t('读取归档失败')) })
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoading(false)
+    })
+    return () => controller.abort()
+  }, [list, targetId, path, attempt, ready])
+
+  const threads = useMemo(() => {
+    const rows = result?.threads ?? []
+    return restored.size ? rows.filter((thread) => !restored.has(threadPreferenceKey(targetId, thread.agent, thread.id))) : rows
+  }, [result, restored, targetId])
+
+  async function restoreThread(thread: NonNullable<typeof result>['threads'][number], key: string) {
+    if (restoring) return
+    setRestoring(key)
+    setError(null)
+    try {
+      await restore(project.targetId, thread)
+      setRestored((previous) => new Set(previous).add(key))
+      if (useApp.getState().activeId === desktopId) void useWorkspace.getState().loadProjects(desktopId)
+    } catch (error) {
+      setError(friendlyError(error, t('恢复对话失败')))
+    } finally {
+      setRestoring(null)
+    }
+  }
+
+  return (
+    <Dialog title={t('已归档对话 · {name}', { name: project.name })} onClose={onClose}>
+      {!ready ? <Note message={t('请先连接项目主机。')} actionLabel={t('连接主机')} onAction={() => requestConnect(project.targetId)} />
+        : !result ? <Loading text={t('正在读取归档…')} /> : <>
+          {result.error && <Note tone="error" message={result.error} actionLabel={t('重试')} onAction={() => setAttempt(attempt + 1)} />}
+          {error && <Note tone="error" message={error} />}
+          {!loading && !result.error && !threads.length && <Empty>{t('此项目没有已归档对话。')}</Empty>}
+          {threads.slice(0, visibleCount).map((thread) => {
+            const key = threadPreferenceKey(project.targetId, thread.agent, thread.id)
+            const title = prefs?.threads[key]?.title ?? thread.title
+            return <div key={key} className="qn-row gap-2 border-b border-qn-divider py-2">
+              <div className="min-w-0 flex-1"><p className="truncate" title={title}>{title}</p><AgentTag agent={thread.agent} /></div>
+              <Button aria-label={t('恢复 {title}', { title })} disabled={restoring !== null} onClick={() => void restoreThread(thread, key)}>
+                {restoring === key ? t('恢复中…') : t('恢复')}
+              </Button>
+            </div>
+          })}
+          {threads.length > visibleCount && <Button onClick={() => setVisibleCount((count) => count + THREAD_LIST_PAGE_SIZE)}>
+            {t('显示更多（{count} 条）', { count: threads.length - visibleCount })}
+          </Button>}
+          {loading && <Loading text={t('正在读取归档…')} />}
+        </>}
+    </Dialog>
+  )
+}
+
 /** 目录在前，组内按名称自然排序；电脑端返回的顺序不保证。 */
-function sortEntries(entries: readonly ProjectFile[]): ProjectFile[] {
+function sortEntries(entries: readonly ProjectFile[], locale: string): ProjectFile[] {
   return [...entries].sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'dir' ? -1 : 1)
-    || a.name.localeCompare(b.name, 'zh-CN', { numeric: true, sensitivity: 'base' }))
+    || a.name.localeCompare(b.name, locale, { numeric: true, sensitivity: 'base' }))
+}
+
+const LARGE_FILE_BYTES = 100 * 1024 * 1024
+
+type FileState = 'running' | 'starting' | 'done' | 'idle'
+
+function DownloadProgress({ job }: { job: DeviceDownload }) {
+  return (
+    <span className="mt-1.5 flex items-center gap-2">
+      <progress className="qn-meter min-w-0 flex-1" value={job.written} max={job.size || 1} aria-label={t('下载进度')} />
+      <span className="text-xs whitespace-nowrap text-qn-muted tabular-nums">{formatBytes(job.written)} / {formatBytes(job.size)}</span>
+    </span>
+  )
 }
 
 function ProjectFileBrowser({ project, desktopId, onClose }: {
@@ -64,161 +198,280 @@ function ProjectFileBrowser({ project, desktopId, onClose }: {
   const [message, setMessage] = useState<string | null>(null)
   const [needsTarget, setNeedsTarget] = useState(false)
   const [selected, setSelected] = useState<ProjectFile | null>(null)
-  const [progress, setProgress] = useState<{ bytes: number; size: number } | null>(null)
-  const [completed, setCompleted] = useState('')
-  const operation = useRef<AbortController | null>(null)
+  const [confirming, setConfirming] = useState<ProjectFile | null>(null)
+  const [job, setJob] = useState<DeviceDownload | null>(null)
+  const [starting, setStarting] = useState<string | null>(null)
   const targetState = useApp((s) => s.targetStates[project.targetId]?.state)
   const requestConnect = useApp((s) => s.requestConnect)
   const fileAvailable = Boolean(getWindowNativePort())
+  const locale = getLocale() === 'en' ? 'en-US' : 'zh-CN'
 
+  const search = query.trim()
+  const { id: projectId, targetId } = project
   useEffect(() => {
-    let current = true
+    const request = new AbortController()
     setListing(null)
     setMessage(null)
     setNeedsTarget(false)
-    const search = query.trim()
     const timer = setTimeout(() => {
-      void projectRpc<ProjectFiles>(project, search ? 'mobile.files.search' : 'mobile.files.list',
-        { path, hidden, ...(search ? { query: search } : {}) }, desktopId).then((result) => {
-        if (!current) return
+      void projectRpc<ProjectFiles>({ id: projectId, targetId }, search ? 'mobile.files.search' : 'mobile.files.list',
+        { path, hidden, ...(search ? { query: search } : {}) }, desktopId, request.signal).then((result) => {
+        if (request.signal.aborted) return
         if (!result || !Array.isArray(result.entries)) {
-          setMessage('电脑或目标服务版本不支持项目文件，请更新后重试')
+          setMessage(t('电脑或目标服务版本不支持项目文件，请更新后重试'))
           return
         }
         setListing(result)
       }, (error: unknown) => {
-        if (current) {
+        if (!request.signal.aborted) {
           const disconnected = error instanceof NativeRequestError && error.code === 'not_connected'
           setNeedsTarget(disconnected)
-          setMessage(disconnected ? '需要先连接此项目的目标。' : friendlyError(error, '读取项目文件失败'))
+          setMessage(disconnected ? t('需要先连接此项目的目标。') : friendlyError(error, t('读取项目文件失败')))
         }
       })
     }, search ? 220 : 0)
-    return () => { current = false; clearTimeout(timer) }
-  }, [project, desktopId, path, query, hidden, refresh, targetState])
+    return () => { request.abort(); clearTimeout(timer) }
+  }, [projectId, targetId, project.path, desktopId, path, search, hidden, refresh, targetState])
 
-  useEffect(() => () => operation.current?.abort(), [])
+  const running = job?.state === 'running'
+  const busy = running || starting !== null
+
+  const jobId = job?.id
+  useEffect(() => {
+    if (!fileAvailable) return
+    if (jobId) return subscribeDownload(jobId, setJob)
+    let current = true
+    void callDevice<DeviceDownload | null>('download.status', {}).then((next) => {
+      if (current && next?.state === 'running') setJob(next)
+    }, () => undefined)
+    return () => { current = false }
+  }, [fileAvailable, jobId])
 
   function browse(next: string) {
     setPath(next)
     setQuery('')
     setSelected(null)
-    setCompleted('')
   }
 
   async function download(file: ProjectFile) {
-    if (operation.current) return
-    const controller = new AbortController()
-    operation.current = controller
-    setMessage(null)
-    setCompleted('')
-    setProgress({ bytes: 0, size: file.size })
-    let downloadId: string | null = null
+    if (busy) return
+    setStarting(file.path)
     try {
-      let offset = 0
-      const fetchPart = (version?: string) => projectRpc<DownloadChunk>(project, 'mobile.files.read',
-        { path: file.path, offset, length: CHUNK_BYTES, ...(version ? { version } : {}) }, desktopId)
-      let chunk = await fetchPart()
-      if (!chunk || !Number.isSafeInteger(chunk.size) || chunk.size < 0 || !chunk.version) throw new Error('电脑返回了无效的文件信息')
-      controller.signal.throwIfAborted()
-      if (chunk.size !== file.size) throw new Error('文件大小已变化，请刷新文件列表后重试')
-      const version = chunk.version
-      const size = chunk.size
-      const opened = await callDevice<{ id: string } | null>('download.begin', { name: file.name, size }, 300_000)
-      if (!opened) return
-      downloadId = opened.id
-      controller.signal.throwIfAborted()
-      while (offset < size) {
-        if (chunk.version !== version || chunk.size !== size || !Number.isInteger(chunk.length) ||
-          chunk.length < 1 || chunk.length > Math.min(CHUNK_BYTES, size - offset)) throw new Error('文件已变化，请重新下载')
-        const written = await callDevice<{ written: number }>('download.append', { id: downloadId, offset, data: chunk.content })
-        if (written.written !== offset + chunk.length) throw new Error('保存内容长度不一致')
-        offset = written.written
-        controller.signal.throwIfAborted()
-        setProgress({ bytes: offset, size })
-        if (offset < size) {
-          chunk = await fetchPart(version)
-          controller.signal.throwIfAborted()
-        }
-      }
-      await projectRpc<DownloadChunk>(project, 'mobile.files.read',
-        { path: file.path, offset: size, length: 1, version }, desktopId)
-      controller.signal.throwIfAborted()
-      const saved = await callDevice<{ name: string }>('download.finish', { id: downloadId }, 300_000)
-      downloadId = null
-      if (!controller.signal.aborted) {
-        setCompleted(`已保存 ${saved.name}`)
-        setSelected(null)
-      }
+      const started = await startProjectDownload(desktopId, project, file)
+      if (started) setJob(started)
     } catch (error) {
-      if (!controller.signal.aborted) setMessage(friendlyError(error, '下载失败'))
+      toast(friendlyError(error, t('下载失败')), { tone: 'error' })
     } finally {
-      if (downloadId) await callDevice('download.cancel', { id: downloadId }).catch(() => undefined)
-      setProgress(null)
-      operation.current = null
+      setStarting(null)
     }
   }
 
+  /** 行尾下载键：先弹确认框，确定后转入后台下载。 */
+  function quickDownload(file: ProjectFile) {
+    setConfirming(file)
+  }
+
+  function confirmDownload() {
+    const file = confirming
+    setConfirming(null)
+    if (file) void download(file)
+  }
+
+  function cancelDownload() {
+    if (job) void callDevice('download.cancel', { id: job.id }).catch(() => undefined)
+  }
+
+  function fileState(file: ProjectFile): FileState {
+    if (job?.path === file.path && job.state === 'running') return 'running'
+    if (starting === file.path) return 'starting'
+    if (job?.path === file.path && job.state === 'done') return 'done'
+    return 'idle'
+  }
+
+  const searching = search !== ''
+  const entries = useMemo(() => listing ? (searching ? listing.entries : sortEntries(listing.entries, locale)) : [],
+    [listing, searching, locale])
+  const crumbs = folderCrumbs(path)
+  // 正在下载的文件不在当前列表里（换了目录或在搜索）时，在顶部保留一条进度，随时可取消。
+  const jobVisible = running && entries.some((entry) => entry.path === job.path)
+
   return (
-    <Dialog title={`项目文件 · ${project.name}`} placement="full" onClose={onClose}>
+    <Dialog title={t('项目文件 · {name}', { name: project.name })} placement="full" onClose={onClose}>
       <div className="space-y-2">
-        <input type="search" className="qn-input" aria-label="搜索项目文件" placeholder="搜索文件名或相对路径"
-          value={query} onChange={(event) => { setQuery(event.target.value); setSelected(null) }} disabled={Boolean(progress)} />
-        <div className="flex min-w-0 items-center gap-1 text-sm">
-          <Button onClick={() => browse(parentFolder(path))} disabled={!path || Boolean(progress)}>上级</Button>
-          <div className="min-w-0 flex-1 truncate text-qn-muted" title={path}>{path ? `/${path}` : '/'}</div>
-          <label className="flex min-h-11 items-center gap-1 px-1 whitespace-nowrap">
-            <input type="checkbox" checked={hidden} onChange={(event) => setHidden(event.target.checked)} disabled={Boolean(progress)} /> 隐藏文件
-          </label>
-          <Button variant="ghost" className="qn-list-action" aria-label="刷新文件" onClick={() => setRefresh(refresh + 1)} disabled={Boolean(progress)}>
+        <SearchField label={t('搜索项目文件')} placeholder={t('搜索文件名或相对路径')}
+          query={query} onChange={(value) => { setQuery(value); setSelected(null) }} />
+        <div className="flex min-w-0 items-center gap-1">
+          <Button variant="ghost" className="qn-list-action shrink-0" aria-label={t('上级目录')} title={t('上级目录')}
+            onClick={() => browse(parentFolder(path))} disabled={!path || searching}>
+            <ArrowUp size={18} strokeWidth={1.75} aria-hidden />
+          </Button>
+          {/* 面包屑可横向滚动，深层目录也能一步跳回任意上级。 */}
+          <nav className="flex min-w-0 flex-1 items-center overflow-x-auto text-sm whitespace-nowrap" aria-label={t('当前目录')}>
+            <button type="button" className={`min-h-11 shrink-0 px-1 ${crumbs.length ? 'text-qn-muted' : 'font-medium'}`}
+              onClick={() => browse('')} aria-current={crumbs.length ? undefined : 'page'}>{project.name}</button>
+            {crumbs.map((crumb, index) => {
+              const last = index === crumbs.length - 1
+              return (
+                <span key={crumb.path} className="flex shrink-0 items-center">
+                  <ChevronRight size={14} className="text-qn-dim" aria-hidden />
+                  <button type="button" className={`min-h-11 px-1 ${last ? 'font-medium' : 'text-qn-muted'}`}
+                    onClick={() => browse(crumb.path)} aria-current={last ? 'page' : undefined}>{crumb.name}</button>
+                </span>
+              )
+            })}
+          </nav>
+          <Button variant="ghost" className={`qn-list-action shrink-0 ${hidden ? 'text-qn-accent' : ''}`} aria-pressed={hidden}
+            aria-label={t('显示隐藏文件')} title={t('显示隐藏文件')} onClick={() => setHidden(!hidden)}>
+            {hidden ? <Eye size={18} strokeWidth={1.75} aria-hidden /> : <EyeOff size={18} strokeWidth={1.75} aria-hidden />}
+          </Button>
+          <Button variant="ghost" className="qn-list-action shrink-0" aria-label={t('刷新文件')} onClick={() => setRefresh(refresh + 1)}>
             <RotateCw size={17} strokeWidth={1.75} aria-hidden />
           </Button>
         </div>
-        {message && <Note message={message} tone="error" onClose={() => setMessage(null)}
-          actionLabel={needsTarget ? '连接目标' : undefined} onAction={needsTarget ? () => requestConnect(project.targetId) : undefined} />}
-        {completed && <Note message={completed} onClose={() => setCompleted('')} />}
-        {selected && (
-          <div className="rounded-xl border border-qn-border bg-qn-card px-3 py-2">
-            <p className="break-all text-sm font-medium">{selected.name}</p>
-            <p className="my-1 text-xs text-qn-muted">{formatBytes(selected.size)} · {new Date(selected.mtimeMs).toLocaleString('zh-CN')}</p>
-            {progress ? (
-              <div className="flex items-center gap-2">
-                <progress className="min-w-0 flex-1" value={progress.bytes} max={progress.size || 1} aria-label="下载进度" />
-                <span className="text-xs text-qn-muted">{formatBytes(progress.bytes)} / {formatBytes(progress.size)}</span>
-                <Button onClick={() => operation.current?.abort()}>取消</Button>
-              </div>
-            ) : (
-              <>
-                {selected.size >= 100 * 1024 * 1024 && <p className="mb-2 text-xs text-qn-warn">文件超过 100 MiB，请确认网络与存储空间。</p>}
-                <div className="flex gap-2">
-                  <Button variant="primary" disabled={!fileAvailable} onClick={() => void download(selected)}>选择位置并下载</Button>
-                  <Button variant="ghost" onClick={() => setSelected(null)}>关闭详情</Button>
-                </div>
-                {!fileAvailable && <p className="text-xs text-qn-muted">请在 Android 应用中下载。</p>}
-              </>
-            )}
+        {!fileAvailable && !browserBuild && <p className="qn-hint">{t('请在 Android 应用中下载。')}</p>}
+        {running && !jobVisible && (
+          <div className="qn-surface px-3 py-2">
+            <div className="flex items-center gap-2">
+              <Download size={16} className="shrink-0 text-qn-accent" aria-hidden />
+              <p className="min-w-0 flex-1 truncate text-sm" title={job.name}>{t('正在下载 {name}', { name: job.name })}</p>
+              <Button variant="ghost" className="qn-list-action -my-1 shrink-0" aria-label={t('取消下载 {name}', { name: job.name })} onClick={cancelDownload}>
+                <X size={18} aria-hidden />
+              </Button>
+            </div>
+            <DownloadProgress job={job} />
           </div>
         )}
-        {listing === null && !message && <p className="py-4 text-center text-sm text-qn-muted" role="status">正在读取文件…</p>}
-        {listing?.entries.length === 0 && <p className="py-4 text-center text-sm text-qn-muted">{query ? '没有匹配的文件' : '目录为空'}</p>}
-        {listing?.truncated && <p className="text-xs text-qn-warn">结果较多，请缩小查询范围。</p>}
-        {listing && listing.entries.length > 0 && (
-          <div className="overflow-hidden rounded-xl border border-qn-border bg-qn-card">
-            {(query.trim() ? listing.entries : sortEntries(listing.entries)).map((entry) => (
-              <button key={entry.path} className="qn-row border-b border-qn-border px-3 py-2 last:border-0" type="button" disabled={Boolean(progress)}
-                onClick={() => entry.kind === 'dir' ? browse(entry.path) : setSelected(entry)}>
-                <span aria-hidden className={entry.kind === 'dir' ? 'text-qn-accent' : 'text-qn-muted'}>
-                  {entry.kind === 'dir' ? (
-                    <Folder size={18} strokeWidth={1.75} />
+        {message && <Note message={message} tone="error" onClose={() => setMessage(null)}
+          actionLabel={needsTarget ? t('连接目标') : undefined} onAction={needsTarget ? () => requestConnect(project.targetId) : undefined} />}
+        {listing === null && !message && <p className="py-4 text-center text-sm text-qn-muted" role="status">{t('正在读取文件…')}</p>}
+        {listing?.entries.length === 0 && <p className="py-4 text-center text-sm text-qn-muted">{searching ? t('没有匹配的文件') : t('目录为空')}</p>}
+        {listing?.truncated && <p className="text-xs text-qn-warn">{t('结果较多，请缩小查询范围。')}</p>}
+        {entries.length > 0 && (
+          <ul className="qn-surface overflow-hidden">
+            {entries.map((entry) => {
+              const label = searching ? entry.path : entry.name
+              if (entry.kind === 'dir') {
+                return (
+                  <li key={entry.path} className="border-b border-qn-divider last:border-0">
+                    <button className="qn-row px-3 py-2" type="button" onClick={() => browse(entry.path)}>
+                      <Folder size={18} strokeWidth={1.75} className="shrink-0 text-qn-accent" aria-hidden />
+                      <span className="min-w-0 flex-1 truncate text-sm">{label}</span>
+                      <ChevronRight size={16} className="shrink-0 text-qn-dim" aria-hidden />
+                    </button>
+                  </li>
+                )
+              }
+              const state = fileState(entry)
+              return (
+                <li key={entry.path} className="flex items-center border-b border-qn-divider last:border-0">
+                  <button className="qn-row min-w-0 flex-1 items-start py-2.5 pr-1 pl-3" type="button" onClick={() => setSelected(entry)}>
+                    <FileText size={18} strokeWidth={1.75} className="mt-px shrink-0 text-qn-muted" aria-hidden />
+                    <span className="min-w-0 flex-1">
+                      {/* 同前缀的文件（如只差版本号的安装包）截断成一行无法区分，名称最多折两行。 */}
+                      <span className="line-clamp-2 text-sm [overflow-wrap:anywhere]">{label}</span>
+                      {state === 'running' && job ? <DownloadProgress job={job} /> : (
+                        <span className="mt-0.5 block text-xs text-qn-muted">
+                          {formatBytes(entry.size)}{entry.mtimeMs > 0 && ` · ${formatFileTime(entry.mtimeMs, locale)}`}
+                          {state === 'done' && <span className="text-qn-ok"> · {t('已保存')}</span>}
+                        </span>
+                      )}
+                    </span>
+                  </button>
+                  {(fileAvailable || browserBuild) && (state === 'running' ? (
+                    <Button variant="ghost" className="qn-list-action mr-1 shrink-0" aria-label={t('取消下载 {name}', { name: entry.name })} onClick={cancelDownload}>
+                      <X size={18} aria-hidden />
+                    </Button>
                   ) : (
-                    <FileText size={18} strokeWidth={1.75} />
-                  )}
-                </span>
-                <span className="min-w-0 flex-1 truncate text-sm">{query ? entry.path : entry.name}</span>
-                {entry.kind === 'file' && <span className="text-xs whitespace-nowrap text-qn-muted">{formatBytes(entry.size)}</span>}
-              </button>
-            ))}
-          </div>
+                    <Button variant="ghost" className="qn-list-action mr-1 shrink-0 text-qn-accent" aria-label={t('下载 {name}', { name: entry.name })}
+                      // 另一个文件下载中也能点开确认框，框里说明需等它完成。
+                      disabled={starting !== null} onClick={() => quickDownload(entry)}>
+                      {state === 'starting' ? <LoadingIcon size={18} />
+                        : state === 'done' ? <Check size={18} aria-hidden /> : <Download size={18} strokeWidth={1.75} aria-hidden />}
+                    </Button>
+                  ))}
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </div>
+      {selected && (browserBuild ? (
+        <BrowserDownloadDialog key={selected.path} desktopId={desktopId} project={project} file={selected} onClose={() => setSelected(null)} />
+      ) : (
+        <FileDetails file={selected} locale={locale} job={job} state={fileState(selected)} fileAvailable={fileAvailable} busy={busy}
+          onDownload={() => { setSelected(null); void download(selected) }} onCancel={cancelDownload} onClose={() => setSelected(null)} />
+      ))}
+      {confirming && (browserBuild ? (
+        <BrowserDownloadDialog key={confirming.path} desktopId={desktopId} project={project} file={confirming} onClose={() => setConfirming(null)} />
+      ) : (
+        <DownloadConfirm file={confirming} otherJob={running && job.path !== confirming.path ? job.name : null}
+          onConfirm={confirmDownload} onClose={() => setConfirming(null)} />
+      ))}
+    </Dialog>
+  )
+}
+
+/** 下载确认：说明保存位置与后台进行，确定后立即关闭，不等下载结束。 */
+function DownloadConfirm({ file, otherJob, onConfirm, onClose }: {
+  file: ProjectFile
+  otherJob: string | null
+  onConfirm: () => void
+  onClose: () => void
+}) {
+  return (
+    <Dialog title={t('下载文件')} onClose={onClose}>
+      <p className="text-sm font-medium break-all">{file.name}</p>
+      <p className="mt-1 text-xs text-qn-muted">{formatBytes(file.size)}</p>
+      <p className="qn-hint mt-3">{t('在后台下载，可以继续操作或切到其他应用，完成后会提醒你。')}</p>
+      {file.size >= LARGE_FILE_BYTES && <p className="mt-2 text-xs text-qn-warn">{t('文件超过 100 MiB，请确认网络与存储空间。')}</p>}
+      {otherJob && <p className="mt-2 text-xs text-qn-warn">{t('正在下载 {name}，完成后可继续下载其他文件。', { name: otherJob })}</p>}
+      <div className="mt-4 grid grid-cols-2 gap-2">
+        <Button onClick={onClose}>{t('取消')}</Button>
+        <Button variant="primary" disabled={Boolean(otherJob)} onClick={onConfirm}>{t('确定')}</Button>
+      </div>
+    </Dialog>
+  )
+}
+
+/** 点文件行弹出的详情：完整名称与路径、大文件提醒，以及下载或取消。 */
+function FileDetails({ file, locale, job, state, fileAvailable, busy, onDownload, onCancel, onClose }: {
+  file: ProjectFile
+  locale: string
+  job: DeviceDownload | null
+  state: FileState
+  fileAvailable: boolean
+  busy: boolean
+  onDownload: () => void
+  onCancel: () => void
+  onClose: () => void
+}) {
+  const otherJob = job?.state === 'running' && job.path !== file.path ? job.name : null
+  return (
+    <Dialog title={t('文件详情')} onClose={onClose}>
+      <p className="text-sm font-medium break-all">{file.name}</p>
+      <p className="qn-mono mt-1 text-xs break-all text-qn-muted">{file.path}</p>
+      <p className="mt-2 text-xs text-qn-muted">
+        {formatBytes(file.size)}{file.mtimeMs > 0 && ` · ${new Date(file.mtimeMs).toLocaleString(locale)}`}
+      </p>
+      <div className="mt-3">
+        {state === 'running' && job ? (
+          <>
+            <DownloadProgress job={job} />
+            <p className="qn-hint mt-2">{t('关闭此页面或切到后台后下载会继续，进度见通知栏。')}</p>
+            <Button className="mt-3 w-full" onClick={onCancel}>{t('取消下载')}</Button>
+          </>
+        ) : (
+          <>
+            {file.size >= LARGE_FILE_BYTES && <p className="mb-2 text-xs text-qn-warn">{t('文件超过 100 MiB，请确认网络与存储空间。')}</p>}
+            {otherJob && <p className="qn-hint mb-2">{t('正在下载 {name}，完成后可继续下载其他文件。', { name: otherJob })}</p>}
+            {state === 'done' && <p className="mb-2 text-xs text-qn-ok">{t('已保存到手机。')}</p>}
+            {fileAvailable ? (
+              <Button variant="primary" className="w-full" disabled={busy} onClick={onDownload}>
+                {state === 'starting' ? <LoadingIcon size={18} /> : <Download size={18} strokeWidth={1.75} aria-hidden />}
+                {state === 'done' ? t('重新下载') : t('下载')}
+              </Button>
+            ) : <p className="qn-hint">{t('请在 Android 应用中下载。')}</p>}
+          </>
         )}
       </div>
     </Dialog>

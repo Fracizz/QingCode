@@ -1,38 +1,312 @@
 @import "tailwindcss";
+@import "@qn/codex-client/browser/inline-code.css";
+@import "@qn/codex-client/browser/inline-attachment.css";
+@import "@qn/codex-client/browser/sent-message.css";
 
-/* 色彩分层优先参考 Codex 桌面版石墨灰，辅以旧版 QingCode 的"青轨"：
-   chrome（标题栏）< bg（对话区）< sidebar < panel（卡片/输入框/弹窗）< elevated（菜单浮层），相邻层只差一点明暗，靠细线分割。
-   brand 青色只表达产品身份与"当前上下文"（青轨、当前会话），accent 蓝色用于主操作、焦点与链接。 */
+/* 已聚焦的控件被点击后，浏览器可能仍匹配 :focus-visible。 */
+@custom-variant focus-visible (&:focus-visible:where(:root:not([data-qn-pointer-focus]) *));
+
+/* 标题栏、侧栏和对话区用中性底色分层；卡片、输入框和浮层沿用手机版的填充与柔和投影。
+   brand 青色表达产品身份与当前上下文，accent 蓝色用于主操作和链接，边框与焦点轮廓使用中性色。 */
 @theme {
+  /* 圆角档位（两端一致，见 docs/design/ui-shell.md §6）：用 px 固定，不随根字号缩放。 */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
   --color-qn-chrome: #141414;
   --color-qn-bg: #181818;
   --color-qn-sidebar: #1b1b1b;
-  --color-qn-panel: #1f1f1f;
-  --color-qn-elevated: #242424;
-  --color-qn-float: #262626;
+  --color-qn-panel: #222222;
+  --color-qn-card: #232323;
+  --color-qn-card-divider: color-mix(in srgb, var(--color-qn-text) 12%, var(--color-qn-card));
+  --color-qn-elevated: #272729;
+  --color-qn-float: #29292b;
   --color-qn-hover: #262626;
   --color-qn-active: #2c2c2c;
-  --color-qn-border: #2a2a2a;
-  --color-qn-border-strong: #3a3a3a;
-  --color-qn-text: #e6e6e6;
-  /* 对话正文比界面文字再暗一档：大段阅读时纯亮白太刺眼，参考 Codex 的柔和灰。 */
-  --color-qn-prose: #d0d0d0;
-  --color-qn-muted: #939393;
-  --color-qn-dim: #6b6b6b;
-  --color-qn-brand: #4ecdb5;
+  --color-qn-sidebar-host-fill: color-mix(in srgb, var(--color-qn-text) 18%, var(--color-qn-sidebar));
+  --color-qn-nav-selected: #353535;
+  --color-qn-segment-track: #2c2c2c;
+  --color-qn-segment-thumb: #424242;
+  --color-qn-segment-text: var(--color-qn-text);
+  --color-qn-border: #3b3b3b;
+  --color-qn-border-strong: #4d4d4d;
+  /* 表单字段、搜索框和复选框外框与所在表面的对比度至少为 3:1。 */
+  --color-qn-outline: #7a7a7a;
+  --color-qn-outline-hover: #929292;
+  /* 对话输入框靠底色和投影分层，键盘导航时显示聚焦轮廓。 */
+  --color-qn-composer: #212226;
+  --color-qn-composer-control: #3e3f43;
+  --color-qn-composer-stop: color-mix(in srgb, var(--color-qn-danger) 48%, var(--color-qn-composer));
+  --color-qn-composer-stop-hover: color-mix(in srgb, var(--color-qn-text) 4%, var(--color-qn-composer-stop));
+  --color-qn-text: #f3f3f5;
+  /* 对话正文：原 #d0d0d0 在 #181818 上偏灰、发虚，提亮到接近界面文字，只比 qn-text 暗一点避免纯白刺眼。 */
+  --color-qn-prose: #e2e2e2;
+  /* 用户消息气泡用独立填充与对话背景区分。 */
+  --color-qn-bubble: #2e2e2e;
+  --color-qn-muted: #a1a1aa;
+  --color-qn-dim: #8a8a8a;
+  --color-qn-brand: #68dfc6;
   --color-qn-accent: #4f8cff;
+  --color-qn-connection-glow: #dfa25f;
   --color-qn-ok: #6fcf8f;
   --color-qn-warn: #e2b55d;
   --color-qn-danger: #ff6b63;
+  --color-qn-danger-button: #bb2b32;
+  --color-qn-danger-button-text: #ffffff;
+  --color-qn-danger-button-active: color-mix(in srgb, var(--color-qn-danger-button), var(--color-qn-danger-button-text) 8%);
+  --color-qn-archive: #842536;
+  --color-qn-archive-active: #982c3e;
+  --color-qn-archive-text: #ffffff;
+  --color-qn-quota-badge: var(--color-qn-hover);
+  --color-qn-quota-badge-active: var(--color-qn-active);
+  /* 标题栏额度提醒降低警告色的饱和度，文字对比度仍 ≥ 4.5:1。 */
+  --color-qn-quota-warn: #cdb27e;
+  --color-qn-quota-danger: #e0928b;
+  /* 叠加色基准：半透明高亮（bg-qn-fg/5 之类）在深色主题叠白、浅色主题叠黑。 */
+  --color-qn-fg: #ffffff;
+  /* 内嵌凹槽（日志、指纹、列表框）：比所在卡片暗一点。 */
+  --color-qn-inset: rgb(0 0 0 / 0.2);
+  /* 代码面（代码块、编辑器、差异、图片预览） */
+  --color-qn-code: #141414;
+  --color-qn-image-scrim: rgb(0 0 0 / 0.60);
+  /* 表单字段底 */
+  --color-qn-field: #181818;
+  /* 项目首字母头像实色底：配白字对比度均 ≥ 4.5:1，深浅主题通用，让项目行像分组标题、与会话行的状态点区分开。 */
+  --color-qn-avatar-1: #3f72af;
+  --color-qn-avatar-2: #2f8466;
+  --color-qn-avatar-3: #a8622f;
+  --color-qn-avatar-4: #7058b0;
+  --color-qn-avatar-5: #b84a64;
+  --color-qn-avatar-6: #2a7f86;
+  --color-qn-avatar-7: #b55a2a;
+  --color-qn-avatar-8: #5560b8;
+  --color-qn-avatar-9: #8a6a00;
+  --color-qn-avatar-10: #4f7f2a;
+  --color-qn-avatar-11: #a03a8f;
+  --color-qn-avatar-12: #5a6b7d;
   --font-mono: "Cascadia Mono", "JetBrains Mono", "Consolas", "Microsoft YaHei", monospace;
+  /*
+   * 界面字号以设置中的字号为基准，默认 14px。各档只改变字号，保留控件行高。
+   * 新增档位要同步 lib/cn.ts 的 tailwind-merge 配置，否则会被当成颜色类误删。
+   */
+  --text-ui-2xs: max(10px, calc(var(--text-ui) - 3px));
+  --text-ui-xs: max(10px, calc(var(--text-ui) - 2px));
+  --text-ui-sm: max(10px, calc(var(--text-ui) - 1px));
+  --text-ui: var(--qn-ui-font-size, 14px);
+  --text-ui-md: calc(var(--text-ui) + 1px);
+  --text-ui-lg: calc(var(--text-ui) + 2px);
 }
 
 :root {
   color-scheme: dark;
-  font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  /* 浮层子树内重定向的 hover/active/border，见 .qn-surface-float。 */
+  --qn-float-hover: #333333;
+  --qn-float-active: #383838;
+  --qn-float-border: #454545;
+  --qn-card-shadow: 0 1px 2px rgb(0 0 0 / 0.24), 0 4px 14px rgb(0 0 0 / 0.14);
+  --qn-float-shadow: 0 3px 8px rgb(0 0 0 / 0.28), 0 10px 28px rgb(0 0 0 / 0.38);
+  --qn-chat-float-shadow: 0 2px 6px rgb(0 0 0 / 0.24), 0 8px 24px rgb(0 0 0 / 0.32);
+  --qn-shadow-dialog: 0 24px 80px rgb(0 0 0 / 0.55);
+  --qn-composer-shadow: 0 2px 6px rgb(0 0 0 / 0.24), 0 6px 20px rgb(0 0 0 / 0.28);
+  --qn-scrollbar: #3d3d3d;
+  --qn-strong: #e4e4e4;
+  --qn-selection: #264f78;
+  /* Codex 官方标识：深色底用白色版，浅色底用黑色版。 */
+  --qn-codex-mark: #ffffff;
+  /* 编辑器语法色（github-dark-default） */
+  --qn-syn-keyword: #ff7b72;
+  --qn-syn-name: #e6e6e6;
+  --qn-syn-function: #d2a8ff;
+  --qn-syn-constant: #79c0ff;
+  --qn-syn-string: #a5d6ff;
+  --qn-syn-comment: #8b949e;
+  --qn-syn-operator: #ffa657;
+  --qn-syn-inserted: #7ee787;
+  --qn-syn-deleted: #ffa198;
+  --qn-syn-changed: #e2b55d;
+  --qn-syn-invalid: #ff6b63;
+  /* 终端与运行输出的 16 色（参考 VS Code 终端默认配色） */
+  --qn-ansi-0: #5c5c5c;
+  --qn-ansi-1: #f14c4c;
+  --qn-ansi-2: #23d18b;
+  --qn-ansi-3: #f5f543;
+  --qn-ansi-4: #3b8eea;
+  --qn-ansi-5: #d670d6;
+  --qn-ansi-6: #29b8db;
+  --qn-ansi-7: #e5e5e5;
+  --qn-ansi-8: #808080;
+  --qn-ansi-9: #ff6b63;
+  --qn-ansi-10: #6fcf8f;
+  --qn-ansi-11: #ffe36b;
+  --qn-ansi-12: #5fa8ff;
+  --qn-ansi-13: #e48ee4;
+  --qn-ansi-14: #5fd7f0;
+  --qn-ansi-15: #ffffff;
+  --qn-ui-font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  font-family: var(--qn-ui-font-family);
   /* 保持浏览器默认 16px 根字号：Tailwind 尺寸全是 rem，根字号缩小会让 text-xs 只剩 10.5px。 */
   font-size: 16px;
   -webkit-font-smoothing: antialiased;
+  /* 设置加载前使用默认字号，辅助文字随各组字号变化。 */
+  --qn-sidebar-font-size: 15px;
+  --qn-sidebar-title-font-size: calc(var(--qn-sidebar-font-size) + 2px);
+  --qn-sidebar-detail-font-size: max(10px, calc(var(--qn-sidebar-font-size) - 2px));
+  --qn-sidebar-list-font-size: max(10px, calc(var(--qn-sidebar-font-size) - 1px));
+  --qn-sidebar-list-detail-font-size: max(10px, calc(var(--qn-sidebar-font-size) - 3px));
+  --qn-project-font-size: 15px;
+  --qn-project-detail-font-size: max(10px, calc(var(--qn-project-font-size) - 1px));
+  --qn-session-font-size: 14px;
+  --qn-session-detail-font-size: max(10px, calc(var(--qn-session-font-size) - 1px));
+  /*
+   * 动效档位（两端一致，见 docs/design/ui-shell.md §8）：时长与曲线取值同手机版 shell.css。
+   * hover 只用于悬停进入，离开用 short，底色淡出得慢一点更柔和。
+   */
+  --qn-motion-hover: 80ms;
+  --qn-motion-short: 150ms;
+  --qn-motion-medium: 260ms;
+  --qn-motion-long: 380ms;
+  --qn-motion-page: 300ms;
+  --qn-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --qn-ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --qn-ease-emphasized: cubic-bezier(0.05, 0.7, 0.1, 1);
+  /* 面板、侧栏等大位移：起步平缓、尾段长减速，不回弹。 */
+  --qn-ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
+  /* 小元素（按钮回弹、浮层展开）：约 4% 过冲后回落。 */
+  --qn-ease-spring: linear(0, 0.009, 0.035 2.1%, 0.141 4.4%, 0.723 15.5%, 0.938 20.7%, 1.017 25.1%, 1.043 28.6%, 1.04 32.4%, 1.017 39.5%, 0.999 46.7%, 0.996 55.6%, 1);
+  --qn-press-scale: 0.97;
+}
+
+/* 减少动效：去掉缩放与位移，颜色淡入淡出保留（不属于运动）。 */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --qn-press-scale: 1;
+  }
+}
+
+/*
+ * 灰色主题：在深色基础上整体抬亮一档的中性灰（偏冷一点点），层级关系与深色一致；语法色沿用深色。
+ * 浅色主题：白底，层级改为 chrome < sidebar < bg，用填充与轻投影分层；brand/accent 等加深以保证在白底上的对比度。
+ * 对比度实测见 docs/design/contrast.md §2.1。
+ */
+html[data-theme="gray"] {
+  --color-qn-chrome: #232427;
+  --color-qn-bg: #28292c;
+  --color-qn-sidebar: #2b2c2f;
+  --color-qn-panel: #2f3033;
+  --color-qn-card: #313235;
+  --color-qn-elevated: #333437;
+  --color-qn-float: #37383b;
+  --color-qn-hover: #37383b;
+  --color-qn-active: #3e3f43;
+  --color-qn-nav-selected: #45464a;
+  --color-qn-segment-track: #3d3e41;
+  --color-qn-segment-thumb: #535458;
+  --color-qn-segment-text: #ffffff;
+  --color-qn-border: #4d4e52;
+  --color-qn-border-strong: #5b5c61;
+  --color-qn-outline: #94959b;
+  --color-qn-outline-hover: #acadb3;
+  --color-qn-composer: #37383b;
+  --color-qn-composer-control: #4a4b4f;
+  --color-qn-text: #ececec;
+  --color-qn-prose: #e8e8e8;
+  --color-qn-bubble: #424347;
+  --color-qn-muted: #b4b4b8;
+  --color-qn-dim: #a0a0a5;
+  --color-qn-inset: rgb(0 0 0 / 0.16);
+  --color-qn-code: #232427;
+  --color-qn-field: #252629;
+  --qn-float-hover: #3e3f43;
+  --qn-float-active: #45464a;
+  --qn-float-border: #55565b;
+  --qn-scrollbar: #55565a;
+  --qn-strong: #f2f2f2;
+}
+
+html[data-theme="light"] {
+  color-scheme: light;
+  --color-qn-chrome: #ebebeb;
+  --color-qn-bg: #ffffff;
+  --color-qn-sidebar: #f5f5f5;
+  --color-qn-panel: #fafafa;
+  --color-qn-card: #eeeeee;
+  --color-qn-card-divider: color-mix(in srgb, var(--color-qn-text) 20%, var(--color-qn-card));
+  --color-qn-elevated: #ffffff;
+  --color-qn-float: #ffffff;
+  --color-qn-hover: #ececec;
+  --color-qn-active: #e2e2e2;
+  --color-qn-nav-selected: #dbdbdb;
+  --color-qn-segment-track: #dadada;
+  --color-qn-segment-thumb: var(--color-qn-bg);
+  --color-qn-border: #cfcfcf;
+  --color-qn-border-strong: #b8b8b8;
+  --color-qn-outline: #777777;
+  --color-qn-outline-hover: #555555;
+  --color-qn-composer: #ffffff;
+  --color-qn-composer-control: #dedede;
+  --color-qn-text: #1a1a1a;
+  --color-qn-prose: #242424;
+  --color-qn-bubble: #efefef;
+  --color-qn-muted: #555555;
+  --color-qn-dim: #666666;
+  --color-qn-brand: #00584b;
+  --color-qn-accent: #2563eb;
+  --color-qn-connection-glow: #b37b3f;
+  --color-qn-ok: #18864b;
+  --color-qn-warn: #9a5b00;
+  --color-qn-danger: #d1242f;
+  /* 通用悬停色接近浅色标题栏，额度胶囊用更亮的填充。 */
+  --color-qn-quota-badge: var(--color-qn-bg);
+  --color-qn-quota-badge-active: var(--color-qn-sidebar);
+  --color-qn-quota-warn: #8a6420;
+  --color-qn-quota-danger: #a5443d;
+  --color-qn-fg: #000000;
+  --color-qn-inset: rgb(0 0 0 / 0.035);
+  --color-qn-code: #f6f8fa;
+  --color-qn-field: #ffffff;
+  --qn-float-hover: #efefef;
+  --qn-float-active: #e6e6e6;
+  --qn-float-border: #dedede;
+  --qn-card-shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 4px 14px rgb(0 0 0 / 0.04);
+  --qn-float-shadow: 0 2px 8px rgb(0 0 0 / 0.09), 0 10px 28px rgb(0 0 0 / 0.14);
+  --qn-chat-float-shadow: 0 2px 6px rgb(0 0 0 / 0.08), 0 8px 24px rgb(0 0 0 / 0.12);
+  --qn-shadow-dialog: 0 24px 64px rgb(0 0 0 / 0.18);
+  --qn-composer-shadow: 0 2px 6px rgb(0 0 0 / 0.08), 0 6px 20px rgb(0 0 0 / 0.12);
+  --qn-scrollbar: #c8c8c8;
+  --qn-strong: #111111;
+  --qn-selection: #b6d6fd;
+  --qn-term-selection: rgba(37, 99, 235, 0.25);
+  --qn-codex-mark: #000000;
+  /* github-light-default */
+  --qn-syn-keyword: #cf222e;
+  --qn-syn-name: #1f2328;
+  --qn-syn-function: #8250df;
+  --qn-syn-constant: #0550ae;
+  --qn-syn-string: #0a3069;
+  --qn-syn-comment: #6e7781;
+  --qn-syn-operator: #953800;
+  --qn-syn-inserted: #116329;
+  --qn-syn-deleted: #82071e;
+  --qn-syn-changed: #9a5b00;
+  --qn-syn-invalid: #cf222e;
+  /* 白底上的 16 色：黄、青、白等原本靠亮度的颜色压暗，保证能读。 */
+  --qn-ansi-0: #000000;
+  --qn-ansi-1: #cd3131;
+  --qn-ansi-2: #107c10;
+  --qn-ansi-3: #7d8000;
+  --qn-ansi-4: #0451a5;
+  --qn-ansi-5: #bc05bc;
+  --qn-ansi-6: #0598bc;
+  --qn-ansi-7: #555555;
+  --qn-ansi-8: #666666;
+  --qn-ansi-9: #cd3131;
+  --qn-ansi-10: #138a13;
+  --qn-ansi-11: #8a8d00;
+  --qn-ansi-12: #0451a5;
+  --qn-ansi-13: #bc05bc;
+  --qn-ansi-14: #0598bc;
+  --qn-ansi-15: #7a7a7a;
 }
 
 /* 紧凑密度：Tailwind v4 的间距工具类都按 --spacing 计算，整体收紧约 12%；字号不动，避免小字难读。 */
@@ -49,13 +323,26 @@ body,
   color: var(--color-qn-text);
 }
 
-body::after {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: 10000;
-  border: 2px solid var(--color-qn-border-strong);
-  pointer-events: none;
+@layer base {
+  a:any-link {
+    cursor: default;
+  }
+}
+
+/* 覆盖 xterm 为链接和滚动条箭头设置的手形光标。 */
+:root .xterm.xterm-cursor-pointer,
+:root .xterm .xterm-cursor-pointer,
+:root .xterm .xterm-scrollable-element > .scrollbar > .scra {
+  cursor: default;
+}
+
+/* 代码块 token：shiki 同时给出深浅两套颜色，按主题取用，切换主题不必重新着色。 */
+.qn-tk {
+  color: var(--qn-tk-dark);
+}
+
+html[data-theme="light"] .qn-tk {
+  color: var(--qn-tk-light);
 }
 
 button:disabled {
@@ -63,21 +350,117 @@ button:disabled {
   opacity: 0.55;
 }
 
+/*
+ * 可点元素统一颜色过渡，避免悬停底色硬切。放在 base 层，调用处的 transition-* 工具类仍可覆盖。
+ * 键盘逐项移动的列表、菜单和树保持即时高亮，否则方向键连按时高亮会拖尾。
+ */
+@layer base {
+  :where(:root[data-qn-pointer-focus]) :where(button, input, textarea, select, a[href], summary, [tabindex]):focus-visible {
+    outline: none;
+  }
+
+  :where(button, [role="button"], [role="tab"], a[href], summary):not(:where([role="option"], [role^="menuitem"], [role="treeitem"]), :where([role="listbox"], [role="menu"], [role="tree"]) *) {
+    --qn-tint-duration: var(--qn-motion-short);
+    transition-property: color, background-color, border-color, box-shadow, opacity;
+    transition-duration: var(--qn-tint-duration);
+    transition-timing-function: var(--qn-ease-out);
+  }
+
+  :where(button, [role="button"], [role="tab"], a[href], summary):hover {
+    --qn-tint-duration: var(--qn-motion-hover);
+  }
+}
+
 /* 组件类放进 components 层：调用处的 Tailwind 工具类（px-2、text-[12px] 等）才能覆盖它们。 */
 @layer components {
+  :where(:root:not([data-qn-pointer-focus])) :where(button, input, textarea, select, a[href], summary, [tabindex]):focus-visible {
+    outline: 2px solid var(--color-qn-outline-hover);
+    outline-offset: 2px;
+  }
+
+  :where(:root[data-qn-pointer-focus]) :is(input:not([type="checkbox"], [type="radio"]), textarea):focus {
+    outline: none;
+  }
+
+  .qn-composer-surface {
+    --qn-composer-padding-inline: calc(var(--spacing) * 4);
+    border-radius: var(--radius-xl);
+    background: var(--color-qn-composer);
+    box-shadow: var(--qn-composer-shadow);
+  }
+
+  :where(:root:not([data-qn-pointer-focus])) .qn-composer-surface:has(textarea:focus-visible) {
+    outline: 2px solid var(--color-qn-outline-hover);
+    outline-offset: 2px;
+  }
+
+  .qn-composer-control {
+    background: var(--color-qn-composer-control);
+  }
+
+  .qn-composer-control:focus-visible {
+    outline-offset: 1px;
+  }
+
+  .qn-composer-control:enabled:hover {
+    background: color-mix(in srgb, var(--color-qn-composer-control), var(--color-qn-fg) 7%);
+  }
+
+  .qn-composer-control:enabled:is(:active, [data-state="open"]) {
+    background: color-mix(in srgb, var(--color-qn-composer-control), var(--color-qn-fg) 13%);
+  }
+
+  .qn-composer-control[data-tone="muted"] { color: var(--color-qn-text); }
+  .qn-composer-control[data-tone="warn"] { color: color-mix(in srgb, var(--color-qn-warn) 70%, var(--color-qn-text)); }
+  .qn-composer-control[data-tone="danger"] { color: color-mix(in srgb, var(--color-qn-danger) 45%, var(--color-qn-text)); }
+  .qn-composer-control[data-tone="accent"] { color: color-mix(in srgb, var(--color-qn-accent) 48%, var(--color-qn-text)); }
+
+  .qn-segment {
+    border-radius: var(--radius-xl);
+    background: var(--color-qn-segment-track);
+    padding: 4px;
+  }
+
+  .qn-segment > button {
+    border-radius: var(--radius-lg);
+    color: var(--color-qn-muted);
+  }
+
+  .qn-segment > button:enabled:hover {
+    color: var(--color-qn-text);
+  }
+
+  .qn-segment > button:is([aria-pressed="true"], [aria-checked="true"]) {
+    background: var(--color-qn-segment-thumb);
+    color: var(--color-qn-segment-text);
+    font-weight: 600;
+  }
+
+  .qn-segment > button:focus-visible {
+    outline-offset: 0;
+  }
+
+  .qn-draft-glow {
+    background: radial-gradient(closest-side, color-mix(in srgb, var(--color-qn-brand) 14%, transparent), transparent);
+  }
+
+  .qn-draft-glow[data-connection] {
+    background:
+      radial-gradient(closest-side at 60% 42%, color-mix(in srgb, var(--color-qn-connection-glow) 21%, transparent), transparent),
+      radial-gradient(closest-side at 40% 54%, color-mix(in srgb, var(--color-qn-brand) 12%, transparent), transparent);
+  }
+
   .qn-input {
     width: 100%;
-    border: 1px solid var(--color-qn-border-strong);
-    border-radius: 8px;
-    background: #161616;
+    border: 1px solid var(--color-qn-outline);
+    border-radius: var(--radius-lg);
+    background: var(--color-qn-field);
     color: var(--color-qn-text);
     padding: 7px 10px;
-    font-size: 13px;
+    font-size: var(--text-ui);
     line-height: 20px;
     outline: none;
-    transition:
-      border-color 120ms ease,
-      box-shadow 120ms ease;
+    transition: border-color var(--qn-motion-short) var(--qn-ease-out);
   }
 
   html[data-density="compact"] .qn-input {
@@ -85,19 +468,59 @@ button:disabled {
   }
 
   .qn-input:hover:not(:disabled, :focus) {
-    border-color: #505050;
+    border-color: var(--color-qn-outline-hover);
   }
 
-  .qn-input:focus {
-    border-color: var(--color-qn-accent);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-qn-accent) 22%, transparent);
+  .qn-select-trigger {
+    width: 100%;
+    border-radius: var(--radius-lg);
+    background: var(--color-qn-active);
+    color: var(--color-qn-text);
+    padding: 8px 11px;
+    font-size: var(--text-ui);
+    line-height: 20px;
+  }
+
+  html[data-density="compact"] .qn-select-trigger {
+    padding: 6px 10px;
+  }
+
+  .qn-select-trigger:enabled:is(:hover, [data-state="open"]) {
+    background: var(--color-qn-nav-selected);
+  }
+
+  :where(:root:not([data-qn-pointer-focus])) .qn-input:focus-visible {
+    border-color: var(--color-qn-outline-hover);
+  }
+
+  :where(:root:not([data-qn-pointer-focus])) .qn-message-edit:has(:is(textarea, .cm-content):focus-visible) {
+    outline: 2px solid var(--color-qn-outline-hover);
+    outline-offset: 2px;
+  }
+
+  .qn-input.qn-answer-field {
+    border: 0;
+  }
+
+  /* 单行自由回答由外层 label 包住输入框，用 focus-within 让外层随内部聚焦改变底色。 */
+  .qn-input.qn-answer-field:focus-within {
+    background: color-mix(in srgb, var(--color-qn-accent) 8%, var(--color-qn-field));
+  }
+
+  .qn-answer-field::placeholder { color: var(--color-qn-muted); }
+
+  /* 自由回答和复合字段的键盘焦点画在字段边界。 */
+  :where(:root:not([data-qn-pointer-focus])) .qn-answer-field:focus-visible,
+  :where(:root:not([data-qn-pointer-focus])) .qn-input:has(> input:focus-visible) {
+    outline: 2px solid var(--color-qn-outline-hover);
+    outline-offset: -2px;
   }
 
   .qn-button {
-    border-radius: 8px;
+    border-radius: var(--radius-lg);
     background: var(--color-qn-accent);
     color: #fff;
-    font-size: 13px;
+    font-size: var(--text-ui);
     line-height: 20px;
     padding: 6px 12px;
   }
@@ -107,35 +530,141 @@ button:disabled {
   }
 
   .qn-button-subtle {
-    border: 1px solid var(--color-qn-border-strong);
-    border-radius: 8px;
-    background: transparent;
+    border-radius: var(--radius-lg);
+    background: color-mix(in srgb, var(--color-qn-active), var(--color-qn-fg) 4%);
     color: var(--color-qn-text);
-    font-size: 13px;
+    font-size: var(--text-ui);
     line-height: 20px;
     padding: 6px 12px;
   }
 
   .qn-button-subtle:hover:not(:disabled) {
-    background: var(--color-qn-hover);
+    background: color-mix(in srgb, var(--color-qn-active), var(--color-qn-fg) 8%);
+  }
+
+  .qn-button-subtle:active:not(:disabled) {
+    background: color-mix(in srgb, var(--color-qn-active), var(--color-qn-fg) 12%);
+  }
+
+  /*
+   * 按钮按下缩到 0.97、松手弹簧回弹（同手机版 .qn-button）。整行可点的列表行只变底色，不缩放。
+   * 用独立的 scale 属性，不覆盖 transform 定位，也不和浮层的 transform 动画互相抵消。
+   */
+  :where(.qn-press, .qn-button, .qn-button-subtle, .qn-composer-control) {
+    transition-property: color, background-color, border-color, box-shadow, opacity, scale;
+    transition-duration: var(--qn-tint-duration, var(--qn-motion-short)), var(--qn-tint-duration, var(--qn-motion-short)),
+      var(--qn-tint-duration, var(--qn-motion-short)), var(--qn-tint-duration, var(--qn-motion-short)),
+      var(--qn-tint-duration, var(--qn-motion-short)), var(--qn-motion-medium);
+    transition-timing-function: var(--qn-ease-out), var(--qn-ease-out), var(--qn-ease-out), var(--qn-ease-out),
+      var(--qn-ease-out), var(--qn-ease-spring);
+  }
+
+  :where(.qn-press, .qn-button, .qn-button-subtle, .qn-composer-control):active:not(:disabled, [aria-disabled="true"]) {
+    scale: var(--qn-press-scale);
+    transition-duration: var(--qn-motion-short);
+    transition-timing-function: var(--qn-ease-emphasized);
+  }
+
+
+  @media (forced-colors: active) {
+    .qn-button-subtle,
+    .qn-select-trigger {
+      outline: 1px solid ButtonText;
+      outline-offset: -1px;
+    }
+
+    :where(:root:not([data-qn-pointer-focus])) :is(.qn-button-subtle, .qn-select-trigger):focus-visible {
+      outline: 2px solid Highlight;
+      outline-offset: 2px;
+    }
+  }
+
+  .qn-image-preview-panel {
+    --qn-preview-max-stage-height: min(62dvh, 42rem);
+    --qn-preview-max-image-width: calc(var(--qn-preview-max-stage-height) * var(--qn-preview-image-ratio, 2));
+    --qn-preview-viewport-basis: clamp(min(9rem, 25dvh),
+      calc(min(var(--qn-preview-image-height, 18rem), (100cqw - 2rem) / var(--qn-preview-image-ratio, 2)) + 2rem),
+      var(--qn-preview-max-stage-height));
+    /* 以适应窗口时的尺寸为基准，放大时只滚动画布。 */
+    width: clamp(min(100%, 24rem),
+      calc(min(var(--qn-preview-image-width, 40rem), var(--qn-preview-max-image-width)) + 2rem), min(100%, 64rem));
+    container-type: inline-size;
+  }
+
+  .qn-image-preview-panel[data-expanded] {
+    width: 100%;
+    height: 100%;
+  }
+
+  @media (forced-colors: none) {
+    .qn-composer-editor:not([data-composing]) .qn-composer-mirrored {
+      -webkit-text-fill-color: transparent;
+    }
+
+    .qn-composer-editor:not([data-composing]) .qn-composer-mirrored::selection {
+      background-color: var(--qn-selection);
+      -webkit-text-fill-color: var(--color-qn-text);
+    }
+
+    /* 输入法绘制组字文字和选区。 */
+    .qn-composer-editor[data-composing] .qn-composer-mirror {
+      color: transparent;
+    }
+  }
+
+  /* 过程折叠头、工具行等：内边距留给悬停底色，负外边距抵消，让文字和图标与回复正文左对齐。 */
+  .qn-message-activity {
+    padding-inline: calc(var(--spacing) * 2);
+    margin-inline-start: calc(var(--spacing) * -2);
   }
 
   /*
    * 浮层表面（菜单、弹出面板、提示、斜杠菜单、划词工具条、Toast）：浮在正文之上，必须和下面的内容拉开层次。
-   * 比 elevated 再亮一档 + 亮描边 + 外圈暗边 + 大投影；并在子树内把 hover/active/border 重定向到更亮的值，
-   * 否则 bg-qn-hover 这类工具类在浮层里会和底色几乎一样，看不出高亮。
+   * 用独立底色与投影分层，子树内重定向 hover/active/border，以便行的状态在浮层上仍然清楚。
    */
   .qn-surface-float {
-    border: 1px solid rgb(255 255 255 / 0.1);
-    border-radius: 12px;
+    border-radius: var(--radius-xl);
     background: var(--color-qn-float);
     color: var(--color-qn-text);
-    box-shadow:
-      0 0 0 1px rgb(0 0 0 / 0.55),
-      0 16px 40px rgb(0 0 0 / 0.55);
-    --color-qn-hover: #313131;
-    --color-qn-active: #383838;
-    --color-qn-border: #343434;
+    box-shadow: var(--qn-float-shadow);
+    --color-qn-hover: var(--qn-float-hover);
+    --color-qn-active: var(--qn-float-active);
+    --color-qn-border: var(--qn-float-border);
+  }
+
+  /* 对话浮层更贴近锚点，用更短的投影。 */
+  .qn-surface-float.qn-chat-float {
+    box-shadow: var(--qn-chat-float-shadow);
+  }
+
+  /* 裁掉朝向轮次栏的投影，避免预览遮住相邻刻度。 */
+  .qn-turn-preview[data-side="right"] {
+    clip-path: inset(-2rem -2rem -2rem 0);
+  }
+
+  .qn-turn-preview[data-side="left"] {
+    clip-path: inset(-2rem 0 -2rem -2rem);
+  }
+
+  @media (forced-colors: active) {
+    .qn-composer-surface,
+    .qn-surface-float {
+      border: 1px solid CanvasText;
+    }
+
+    .qn-segment {
+      outline: 1px solid ButtonText;
+    }
+
+    .qn-segment > button:is([aria-pressed="true"], [aria-checked="true"]) {
+      outline: 1px solid Highlight;
+      outline-offset: -1px;
+    }
+
+    :where(:root:not([data-qn-pointer-focus])) .qn-segment > button:focus-visible {
+      outline: 2px solid Highlight;
+      outline-offset: 1px;
+    }
   }
 
   /* 菜单焦点可以和已展开的子菜单同时高亮，保留行间底色。 */
@@ -144,13 +673,108 @@ button:disabled {
   }
 }
 
+.qn-toolbar {
+  --qn-toolbar-surface: var(--color-qn-bg);
+}
+
+.qn-toolbar.bg-qn-chrome { --qn-toolbar-surface: var(--color-qn-chrome); }
+.qn-toolbar.bg-qn-sidebar { --qn-toolbar-surface: var(--color-qn-sidebar); }
+.qn-toolbar.bg-qn-panel { --qn-toolbar-surface: var(--color-qn-panel); }
+
+/* 从工具所在的底面混色，让工具组内的单个按钮也有清晰的悬停色块。 */
+.qn-toolbar > button:enabled:not([aria-disabled="true"]) {
+  &:hover {
+    background-color: color-mix(in srgb, var(--qn-toolbar-surface), var(--color-qn-fg) 12%);
+  }
+
+  &:is([aria-pressed="true"], [aria-expanded="true"], [data-state="open"]) {
+    background-color: color-mix(in srgb, var(--qn-toolbar-surface), var(--color-qn-fg) 20%);
+    color: var(--color-qn-text);
+
+    &:hover:not(:active) {
+      background-color: color-mix(in srgb, var(--qn-toolbar-surface), var(--color-qn-fg) 24%);
+    }
+  }
+
+  &:active {
+    background-color: color-mix(in srgb, var(--qn-toolbar-surface), var(--color-qn-fg) 28%);
+  }
+}
+
+.qn-toolbar > button:is(:disabled, [aria-disabled="true"]):hover {
+  background-color: transparent;
+  color: var(--color-qn-muted);
+}
+
+@media (forced-colors: active) {
+  .qn-toolbar > button:enabled:not([aria-disabled="true"]):is(:hover, [aria-pressed="true"], [aria-expanded="true"], [data-state="open"]) {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+
+  :where(:root:not([data-qn-pointer-focus])) .qn-toolbar > button:enabled:not([aria-disabled="true"]):focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 1px;
+  }
+}
+
+/* 右侧停靠栏打开时，按对话区宽度收紧工具按钮。 */
+@container (width < 28rem) {
+  .qn-chat-tools > button {
+    width: calc(var(--spacing) * 6);
+    height: calc(var(--spacing) * 6);
+    border-radius: var(--radius-md);
+  }
+}
+
+.qn-project-tree,
+.qn-target-section {
+  --qn-tree-row-inset: calc(var(--spacing) * 2);
+  --qn-tree-status-inset: calc(var(--spacing) * 2.5);
+  --qn-tree-icon-size: 18px;
+  --qn-tree-title-start: calc(var(--qn-tree-icon-size) + var(--qn-tree-row-inset) * 2);
+}
+
+/* 按主机分组：项目整体缩进，参考线从主机图标中心正下方垂到分组末尾，表达从属关系。 */
+.qn-project-tree[data-host-guide] {
+  /* 让项目图标离参考线约 4px，避免首字母方块贴线。 */
+  --qn-tree-guide-indent: 14px;
+  position: relative;
+}
+
+.qn-project-tree[data-host-guide] > [data-sort-row] {
+  margin-left: var(--qn-tree-guide-indent);
+}
+
+.qn-project-tree[data-host-guide]::before {
+  content: '';
+  position: absolute;
+  /* 叠在行底色之上，悬停或选中时参考线不断开。 */
+  z-index: 1;
+  /* 主机行高 36px，图标下沿到分组顶部还有半行余量，起点离图标留 3px 空隙。 */
+  top: calc((var(--qn-tree-icon-size) - 36px) / 2 + 3px);
+  bottom: var(--spacing);
+  left: calc(var(--qn-tree-row-inset) + var(--qn-tree-icon-size) / 2 - 0.5px);
+  width: 1px;
+  /* 参考线退到背景：半透明边框色，末端 48px 渐隐，不抢项目图标和会话状态。 */
+  background: color-mix(in srgb, var(--color-qn-border) 50%, transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 48px), transparent);
+  pointer-events: none;
+  transition: background-color 150ms;
+}
+
+.qn-host-group:hover .qn-project-tree[data-host-guide]::before,
+.qn-host-group:has(:focus-visible) .qn-project-tree[data-host-guide]::before {
+  background: var(--color-qn-border);
+}
+
 .qn-scroll::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 
 .qn-scroll::-webkit-scrollbar-thumb {
-  background: #3d3d3d;
+  background: var(--qn-scrollbar);
   border-radius: 4px;
 }
 
@@ -158,6 +782,11 @@ button:disabled {
   background: transparent;
 }
 
+.qn-chat-selection ::selection,
+.qn-chat-selection ::highlight(qn-chat-annotation) {
+  background-color: var(--qn-selection);
+  color: var(--color-qn-text);
+}
 
 /* ---------- 外壳 ---------- */
 
@@ -192,8 +821,8 @@ button:disabled {
 }
 
 .qn-shell[data-entered="true"] .qn-enter {
-  animation: qn-enter 560ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
-  animation-delay: calc(var(--qn-enter-order, 0) * 85ms);
+  --qn-enter-delay: calc(var(--qn-enter-order, 0) * 85ms);
+  animation: qn-enter calc(var(--qn-splash-fade, 750ms) - var(--qn-enter-delay)) cubic-bezier(0.22, 1, 0.36, 1) var(--qn-enter-delay) backwards;
 }
 
 @keyframes qn-enter {
@@ -207,19 +836,25 @@ button:disabled {
   }
 }
 
+/* 非 Radix 浮层（Toast、斜杠菜单、划词工具条、命令面板）出现：淡入同时从锚点方向轻微放大回弹。 */
 .qn-pop {
-  animation: qn-pop 140ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation:
+    qn-fade-in var(--qn-motion-short) var(--qn-ease-out) both,
+    qn-pop var(--qn-motion-medium) var(--qn-ease-spring) both;
   transform-origin: top center;
+}
+
+/* 用独立的 scale/translate 属性，不覆盖调用处用 transform 做的定位。 */
+/* 浮层在锚点上方时（输入框上方的候选列表）从下沿长出。 */
+.qn-pop.qn-pop-above {
+  --qn-pop-shift: 4px;
+  transform-origin: bottom center;
 }
 
 @keyframes qn-pop {
   from {
-    opacity: 0;
-    transform: translateY(-4px) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
+    translate: 0 var(--qn-pop-shift, -4px);
+    scale: 0.96;
   }
 }
 
@@ -291,7 +926,6 @@ body.qn-resizing webview {
   display: flex;
   flex: none;
   gap: 4px;
-  border: 1px solid var(--color-qn-border-strong);
   border-radius: 999px;
   /* 托底遮住分隔线，避免细线从圆点之间穿过。 */
   background: var(--color-qn-elevated);
@@ -319,6 +953,7 @@ body.qn-resizing webview {
 
 .qn-resizer:hover .qn-resizer-line,
 .qn-resizer:hover .qn-resizer-grip,
+.qn-side-chat > .qn-resizer .qn-resizer-grip,
 .qn-resizer:focus-visible .qn-resizer-line,
 .qn-resizer:focus-visible .qn-resizer-grip,
 .qn-resizer[data-active="true"] .qn-resizer-line,
@@ -357,8 +992,12 @@ body.qn-resizing webview {
   white-space: pre;
   padding: 10px 14px;
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.6;
+}
+
+.qn-file-preview :is(pre, code) {
+  font-family: var(--qn-editor-font-family, var(--font-mono));
 }
 
 .qn-pre code {
@@ -379,23 +1018,111 @@ body.qn-resizing webview {
   margin-bottom: 0;
 }
 
-/* 流式光标挂在最后一个段落/列表项文字之后，而不是 Markdown 块之后另起一行。 */
-.qn-streaming > p:last-child::after,
-.qn-streaming > :is(ul, ol):last-child > li:last-child::after {
+/* 用背景画圆点，复制消息或引用选区时不会混入指示文字。 */
+.qn-streaming > :is(p, h1, h2, h3, h4, h5, h6):last-child::after,
+.qn-streaming > :is(ul, ol):last-child > li:last-child::after,
+.qn-streaming:not(:has(> :is(p, h1, h2, h3, h4, h5, h6, ul, ol):last-child))::after {
   content: '';
   display: inline-block;
-  width: 0.375rem;
-  height: 0.875rem;
-  margin-left: 0.125rem;
-  border-radius: 2px;
-  vertical-align: middle;
-  background: var(--color-qn-brand);
-  animation: qn-caret-pulse 1.2s ease-in-out infinite;
+  /* 每格 0.5em、圆点直径约 0.25em，点间留出约一个点宽的间隔，避免挤在一起。 */
+  width: 1.5em;
+  height: 0.35em;
+  margin-inline-start: 0.35em;
+  vertical-align: 0.12em;
+  color: var(--color-qn-brand);
+  background: radial-gradient(circle closest-side, currentColor 70%, transparent 100%) left center / calc(100% / 3) 100% repeat-x;
+  opacity: 0.6;
+
+  @media (prefers-reduced-motion: no-preference) {
+    /* 周期拉长、曲线更平缓，呼吸感更柔和。 */
+    animation: qn-streaming-pulse 3.6s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  }
 }
 
-@keyframes qn-caret-pulse {
+@keyframes qn-streaming-pulse {
+  0%, 100% {
+    opacity: 0.45;
+  }
+
   50% {
-    opacity: 0.3;
+    opacity: 0.75;
+  }
+}
+
+/*
+ * 对话「正在处理」「正在思考」的呼吸星芒：星芒边转边缩放，两颗火花错开闪烁。
+ * 默认样式即静止形态，供等待输入/审批和减少动效直接使用。
+ */
+.qn-thinking-indicator :is(.qn-thinking-star, .qn-thinking-spark) {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.qn-thinking-indicator .qn-thinking-star {
+  transform: scale(0.88);
+}
+
+.qn-thinking-indicator .qn-thinking-spark {
+  opacity: 0;
+}
+
+.qn-thinking-indicator[data-paused] .qn-thinking-star {
+  opacity: 0.7;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .qn-thinking-indicator:not([data-paused]) .qn-thinking-star {
+    animation: qn-thinking-star 2.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  }
+
+  /* 火花在星芒轴向对齐（0%/50%）时亮起，避开旋转到对角的尖角。 */
+  .qn-thinking-indicator:not([data-paused]) .qn-thinking-spark {
+    animation: qn-thinking-spark 2.4s ease-out infinite;
+  }
+
+  .qn-thinking-indicator:not([data-paused]) .qn-thinking-spark + .qn-thinking-spark {
+    animation-delay: -1.2s;
+  }
+}
+
+/* 减少动效：不旋转不缩放，只保留透明度呼吸。 */
+@media (prefers-reduced-motion: reduce) {
+  .qn-thinking-indicator:not([data-paused]) .qn-thinking-star {
+    animation: qn-streaming-pulse 2.4s ease-in-out infinite;
+  }
+}
+
+@keyframes qn-thinking-star {
+  0% {
+    opacity: 0.75;
+    transform: rotate(0deg) scale(0.72);
+  }
+
+  50% {
+    opacity: 1;
+    transform: rotate(90deg) scale(1);
+  }
+
+  100% {
+    opacity: 0.75;
+    transform: rotate(180deg) scale(0.72);
+  }
+}
+
+@keyframes qn-thinking-spark {
+  0%, 36%, 100% {
+    opacity: 0;
+    transform: scale(0.2);
+  }
+
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  70% {
+    opacity: 0;
+    transform: scale(0.5);
   }
 }
 
@@ -432,7 +1159,7 @@ body.qn-resizing webview {
 .qn-markdown strong,
 .qn-markdown b {
   font-weight: 600;
-  color: #e4e4e4;
+  color: var(--qn-strong);
 }
 
 .qn-markdown blockquote {
@@ -446,6 +1173,14 @@ body.qn-resizing webview {
   margin: 0.6rem 0;
 }
 
+.qn-message-table {
+  container-type: inline-size;
+}
+
+.qn-message-table :is(th, td):first-child {
+  min-width: min(10em, 35cqi);
+}
+
 .qn-markdown h1 {
   font-size: 1.25em;
 }
@@ -456,33 +1191,47 @@ body.qn-resizing webview {
 
 /* ---------- Radix 浮层动效（读 data-state / data-side） ---------- */
 
+/*
+ * 遮罩只淡入淡出；对话框淡入并从 0.96 弹簧放大，关闭时快速缩回淡出。
+ * 菜单、弹出面板、下拉选择从触发点长出：原点取 Radix 计算的 --radix-popper-transform-origin，
+ * 打开 0.95 → 1 弹簧放大，关闭 100ms 缩回淡出。提示只淡入并轻微放大，连续悬停切换（instant-open）不播动画。
+ */
 .qn-overlay[data-state="open"] {
-  animation: qn-fade-in 160ms ease-out both;
+  animation: qn-fade-in var(--qn-motion-medium) var(--qn-ease-out) both;
 }
 
 .qn-overlay[data-state="closed"] {
-  animation: qn-fade-out 120ms ease-in both;
+  animation: qn-fade-out var(--qn-motion-short) var(--qn-ease-exit) both;
 }
 
 .qn-dialog[data-state="open"] {
-  animation: qn-dialog-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation:
+    qn-fade-in var(--qn-motion-short) var(--qn-ease-out) both,
+    qn-dialog-in var(--qn-motion-long) var(--qn-ease-spring) both;
 }
 
 .qn-dialog[data-state="closed"] {
-  animation: qn-fade-out 120ms ease-in both;
+  animation: qn-shrink-out var(--qn-motion-short) var(--qn-ease-exit) both;
 }
 
-.qn-float[data-state="open"],
+.qn-float {
+  transform-origin: var(--radix-popper-transform-origin, top center);
+}
+
+.qn-float[data-state="open"] {
+  animation:
+    qn-fade-in var(--qn-motion-short) var(--qn-ease-out) both,
+    qn-float-in var(--qn-motion-medium) var(--qn-ease-spring) both;
+}
+
 .qn-float[data-state="delayed-open"] {
-  animation: qn-pop 140ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.qn-float[data-side="top"] {
-  transform-origin: bottom center;
+  animation:
+    qn-fade-in var(--qn-motion-short) var(--qn-ease-out) both,
+    qn-tip-in var(--qn-motion-short) var(--qn-ease-out) both;
 }
 
 .qn-float[data-state="closed"] {
-  animation: qn-fade-out 100ms ease-in both;
+  animation: qn-shrink-out 100ms var(--qn-ease-exit) both;
 }
 
 @keyframes qn-fade-in {
@@ -497,17 +1246,374 @@ body.qn-resizing webview {
   }
 }
 
+@keyframes qn-shrink-out {
+  to {
+    opacity: 0;
+    scale: 0.97;
+  }
+}
+
 @keyframes qn-dialog-in {
   from {
+    translate: 0 8px;
+    scale: 0.96;
+  }
+}
+
+@keyframes qn-float-in {
+  from {
+    scale: 0.95;
+  }
+}
+
+@keyframes qn-tip-in {
+  from {
+    scale: 0.98;
+  }
+}
+
+/* 复选框勾选：对勾从中心弹出。 */
+.qn-check-indicator[data-state="checked"] {
+  animation: qn-check-in var(--qn-motion-medium) var(--qn-ease-spring) both;
+}
+
+@keyframes qn-check-in {
+  from {
     opacity: 0;
-    transform: translateY(8px) scale(0.98);
+    scale: 0.5;
+  }
+}
+
+/* 命令面板等用 qn-pop 的 Radix 对话框，关闭时同样缩回淡出，否则内容会先于遮罩消失。 */
+.qn-pop[data-state="closed"] {
+  animation: qn-shrink-out var(--qn-motion-short) var(--qn-ease-exit) both;
+}
+
+/* 后出现的悬浮按钮（回到底部）：只用 scale，不和定位用的 translate 工具类冲突。 */
+.qn-appear {
+  animation:
+    qn-fade-in var(--qn-motion-short) var(--qn-ease-out) both,
+    qn-float-in var(--qn-motion-medium) var(--qn-ease-spring) both;
+}
+
+/* ---------- 展开收起 ---------- */
+
+/* 原生 <details>：内容槽高度在 0 与 auto 之间过渡，收起时 content-visibility 延后到过渡结束再隐藏。 */
+.qn-details {
+  interpolate-size: allow-keywords;
+}
+
+.qn-details::details-content {
+  block-size: 0;
+  opacity: 0;
+  overflow: clip;
+  overflow-clip-margin: 4px;
+  transition:
+    block-size var(--qn-motion-medium) var(--qn-ease-sheet),
+    opacity var(--qn-motion-short) var(--qn-ease-out),
+    content-visibility var(--qn-motion-medium) allow-discrete;
+}
+
+.qn-details[open]::details-content {
+  block-size: auto;
+  opacity: 1;
+}
+
+/* components/Collapse.tsx：首次挂载不过渡，open 变化后才带 qn-collapse-animate。 */
+.qn-collapse {
+  interpolate-size: allow-keywords;
+}
+
+.qn-collapse[data-open="false"] {
+  height: 0;
+  opacity: 0;
+}
+
+.qn-collapse-animate {
+  overflow: clip;
+  overflow-clip-margin: 4px;
+  transition:
+    height var(--qn-motion-medium) var(--qn-ease-sheet),
+    opacity var(--qn-motion-short) var(--qn-ease-out);
+}
+
+@starting-style {
+  .qn-collapse-animate[data-open="true"] {
+    height: 0;
+    opacity: 0;
+  }
+}
+
+/* ---------- 布局转场（lib/viewTransition.ts） ---------- */
+
+/*
+ * 只在转场期间给分区命名（<html data-qn-vt>），平时不产生额外的层叠上下文。
+ * 工作区只捕捉参与转场的分区。主区按原尺寸裁切，放大的空间用工作区底色填充。
+ * settings-*：仿 iOS 导航栈，设置页从右侧推入、工作区向左退后变暗；返回时反向。
+ */
+html[data-qn-vt]:not([data-qn-vt^="settings"]) { view-transition-name: none; }
+html[data-qn-vt^="settings"] .qn-vt-titlebar { view-transition-name: qn-titlebar; }
+html[data-qn-vt="layout"] .qn-vt-sidebar { view-transition-name: qn-sidebar; }
+html:is([data-qn-vt="layout"], [data-qn-vt="view"], [data-qn-vt="dock"]) .qn-vt-main { view-transition-name: qn-main; }
+html[data-qn-vt="view"] .qn-vt-dock { view-transition-name: qn-dock; }
+html[data-qn-vt="dock"] .qn-vt-dock-files { view-transition-name: qn-dock-files; }
+html[data-qn-vt="dock"] .qn-vt-dock-tool { view-transition-name: qn-dock-tool; }
+html[data-qn-vt="side-chat"] .qn-vt-chat { view-transition-name: qn-chat; }
+html[data-qn-vt="side-chat"] .qn-vt-side-chat { view-transition-name: qn-side-chat; }
+html[data-qn-vt="terminal"] .qn-vt-content { view-transition-name: qn-content; }
+html[data-qn-vt="terminal"] .qn-vt-chat .qn-vt-composer { view-transition-name: qn-composer; }
+html[data-qn-vt="terminal"] .qn-vt-side-chat .qn-vt-composer { view-transition-name: qn-side-composer; }
+html[data-qn-vt="terminal"] .qn-vt-terminal { view-transition-name: qn-terminal; }
+html[data-qn-vt^="settings"] .qn-vt-workspace { view-transition-name: qn-workspace; }
+html[data-qn-vt^="settings"] .qn-vt-settings { view-transition-name: qn-settings; }
+
+::view-transition-group(*) {
+  animation-duration: var(--qn-motion-medium);
+  animation-timing-function: var(--qn-ease-sheet);
+}
+
+::view-transition-old(root),
+::view-transition-new(root),
+::view-transition-old(qn-titlebar),
+::view-transition-new(qn-titlebar) {
+  animation-duration: var(--qn-motion-short);
+}
+
+::view-transition-image-pair(qn-main),
+::view-transition-image-pair(qn-chat),
+::view-transition-image-pair(qn-content) {
+  overflow: clip;
+  background: var(--color-qn-bg);
+}
+
+::view-transition-new(qn-main),
+::view-transition-new(qn-chat),
+::view-transition-old(qn-content),
+::view-transition-new(qn-content),
+::view-transition-new(qn-terminal) {
+  width: 100%;
+  height: 100%;
+  object-fit: none;
+  object-position: center;
+}
+
+/* 终端伸缩时，主区顶栏留在上缘，输入框随自己的转场分区移动。 */
+::view-transition-new(qn-content),
+::view-transition-new(qn-terminal) {
+  object-position: center top;
+}
+
+::view-transition-new(qn-terminal) {
+  background: var(--color-qn-bg);
+}
+
+/* 调整尺寸的分区只显示新布局，避免文本和控件重影。 */
+::view-transition-old(qn-main),
+::view-transition-old(qn-chat),
+::view-transition-old(qn-content),
+::view-transition-old(qn-composer),
+::view-transition-old(qn-side-composer),
+::view-transition-old(qn-terminal),
+::view-transition-old(qn-dock-tool),
+::view-transition-old(qn-dock-files) {
+  display: none;
+}
+
+::view-transition-old(qn-content):only-child,
+::view-transition-old(qn-composer):only-child,
+::view-transition-old(qn-side-composer):only-child,
+::view-transition-old(qn-terminal):only-child,
+::view-transition-old(qn-dock-tool):only-child,
+::view-transition-old(qn-dock-files):only-child {
+  display: block;
+}
+
+::view-transition-new(qn-main),
+::view-transition-new(qn-chat),
+::view-transition-new(qn-content),
+::view-transition-new(qn-composer),
+::view-transition-new(qn-side-composer),
+::view-transition-new(qn-terminal),
+::view-transition-new(qn-dock-tool),
+::view-transition-new(qn-dock-files) {
+  animation: none;
+}
+
+html[data-qn-vt="view"]::view-transition-new(qn-main),
+::view-transition-new(qn-content):only-child,
+::view-transition-new(qn-composer):only-child,
+::view-transition-new(qn-side-composer):only-child {
+  animation: qn-fade-in var(--qn-motion-short) var(--qn-ease-out) both;
+}
+
+::view-transition-new(qn-sidebar):only-child {
+  animation: qn-vt-from-left var(--qn-motion-medium) var(--qn-ease-sheet) both;
+}
+
+::view-transition-old(qn-sidebar):only-child {
+  animation: qn-vt-to-left var(--qn-motion-medium) var(--qn-ease-sheet) both;
+}
+
+::view-transition-new(qn-dock):only-child,
+::view-transition-new(qn-dock-tool):only-child,
+::view-transition-new(qn-dock-files):only-child,
+::view-transition-new(qn-side-chat):only-child {
+  animation: qn-vt-from-right var(--qn-motion-medium) var(--qn-ease-sheet) both;
+}
+
+::view-transition-old(qn-dock):only-child,
+::view-transition-old(qn-dock-tool):only-child,
+::view-transition-old(qn-dock-files):only-child,
+::view-transition-old(qn-side-chat):only-child {
+  animation: qn-vt-to-right var(--qn-motion-medium) var(--qn-ease-sheet) both;
+}
+
+::view-transition-new(qn-terminal):only-child {
+  animation: qn-vt-from-bottom var(--qn-motion-medium) var(--qn-ease-sheet) both;
+}
+
+::view-transition-old(qn-terminal):only-child {
+  animation: qn-vt-to-bottom var(--qn-motion-medium) var(--qn-ease-sheet) both;
+}
+
+/* 进出时都把设置页叠在工作区上，避免返回时工作区快照盖住退出动画。 */
+::view-transition-group(qn-settings) {
+  z-index: 1;
+}
+
+html[data-qn-vt="settings-close"]::view-transition-group(*) {
+  animation-duration: var(--qn-motion-short);
+}
+
+html[data-qn-vt="settings-open"]::view-transition-old(qn-workspace),
+html[data-qn-vt="settings-close"]::view-transition-new(qn-workspace) {
+  animation: none;
+}
+
+html[data-qn-vt="settings-open"]::view-transition-new(qn-settings) {
+  animation: qn-vt-settings-enter var(--qn-motion-medium) var(--qn-ease-out) both;
+}
+
+html[data-qn-vt="settings-close"]::view-transition-old(qn-settings) {
+  animation: qn-vt-settings-enter var(--qn-motion-short) var(--qn-ease-out) reverse both;
+}
+
+@keyframes qn-vt-from-left {
+  from { translate: -100% 0; }
+}
+
+@keyframes qn-vt-to-left {
+  to { translate: -100% 0; }
+}
+
+@keyframes qn-vt-from-right {
+  from { translate: 100% 0; clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0); }
+}
+
+@keyframes qn-vt-to-right {
+  from { clip-path: inset(0); }
+  to { translate: 100% 0; clip-path: inset(0 100% 0 0); }
+}
+
+@keyframes qn-vt-from-bottom {
+  from { translate: 0 100%; }
+}
+
+@keyframes qn-vt-to-bottom {
+  to { translate: 0 100%; }
+}
+
+@keyframes qn-vt-settings-enter {
+  from { opacity: 0; translate: 16px 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qn-appear,
+  .qn-pop[data-state="closed"] {
+    animation: none;
+  }
+
+  .qn-details::details-content,
+  .qn-collapse-animate {
+    transition: none;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .qn-overlay,
   .qn-dialog,
-  .qn-float {
+  .qn-float,
+  .qn-check-indicator {
     animation: none !important;
   }
+}
+
+/* 命令运行中仅闪烁光标，避免小图标的轮廓随动效变化。 */
+@media (prefers-reduced-motion: no-preference) {
+  .qn-terminal-cursor {
+    animation: qn-terminal-cursor 2.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  }
+}
+
+@keyframes qn-terminal-cursor {
+  0%, 100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.15;
+  }
+}
+
+.qn-archive-action {
+  background: var(--color-qn-archive);
+  color: var(--color-qn-archive-text);
+}
+
+.qn-archive-action > span { color: inherit; }
+
+.qn-archive-action:enabled:active {
+  background: var(--color-qn-archive-active);
+}
+
+@media (hover: hover) {
+  .qn-archive-action:enabled:hover {
+    background: var(--color-qn-archive-active);
+  }
+
+  .qn-archive-menu-item:hover:not([data-disabled]) {
+    background: var(--color-qn-archive-active);
+    color: var(--color-qn-archive-text);
+  }
+
+  .qn-archive-menu-item:hover:not([data-disabled]) > span { color: inherit; }
+}
+
+.qn-project-tree [data-sort-row] { position: relative; }
+.qn-project-tree [aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"] { user-select: none; }
+.qn-project-tree[data-sort-compact] > [data-sort-row] > .qn-collapse { display: none; }
+[data-sorting] > [data-dragging] {
+  z-index: 2;
+  border-radius: var(--radius-lg);
+  background: var(--color-qn-panel);
+  box-shadow: var(--qn-card-shadow);
+}
+@media (forced-colors: active) {
+  [data-sorting] > [data-dragging] { outline: 1px solid Highlight; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-sorting] > [data-sort-row]:not([data-dragging]) { transition: transform 160ms ease; }
+}
+
+.qn-atomic-host {
+  font-family: var(--qn-composer-font-family, inherit);
+  font-size: var(--qn-composer-font-size, 15px);
+  line-height: 1.7;
+}
+
+/* 行首的引用标签去掉左外边距，与上方附件缩略图和下方控件左缘对齐；CodeMirror 可能在组件前插入光标占位图。 */
+.qn-atomic-host .cm-line > [data-composer-reference]:first-child,
+.qn-atomic-host .cm-line > .cm-widgetBuffer:first-child + [data-composer-reference] {
+  margin-inline-start: 0;
 }

@@ -1,7 +1,16 @@
 export { PROTOCOL_VERSION, MAX_FRAME_BYTES } from './constants'
 export { FrameError, encodeFrame, FrameDecoder } from './frame'
+export {
+  BINARY_SAMPLE_BYTES, MAX_BASE64_READ_BYTES, MAX_UTF8_READ_BYTES,
+  alignUtf16Offset, decodeText, decodeUtf16, detectTextEncoding, encodeText, looksBinary, readFilePreview, utf8SafeLength,
+} from './filePreview'
+export type { TextEncoding } from './filePreview'
 
 export { classifyJsonRpc, isJsonRpcRequest, isJsonRpcNotification, isJsonRpcResponse } from './jsonrpc'
+export { agentInteractionFields, isRemoteAgentEvent, remoteAgentReply } from './remoteAgent'
+export { mcpFormFields } from './mcpForm'
+export { CODEX_THREAD_ACTION_FIELDS, isCodexThreadActionMethod, validCodexThreadActionParams } from './codexThreadActions'
+export { asyncQuestionId, parseAsyncQuestionReply } from './asyncQuestions'
 export type {
   JsonRpcId,
   JsonRpcRequest,
@@ -11,9 +20,13 @@ export type {
   JsonRpcKind,
 } from './jsonrpc'
 
-export { parseClientMessage, parseServerMessage, parseAgent, isAgentKind } from './messages'
+export { AGENT_AUTH_STATUS_MAX_AGE_MS, parseClientMessage, parseServerMessage, parseAgent, isAgentKind } from './messages'
 export type {
   AgentKind,
+  AgentAuthStatus,
+  BackgroundTask,
+  BackgroundTaskSnapshot,
+  McpControlAction,
   ClientInfo,
   WireError,
   Hello,
@@ -25,6 +38,8 @@ export type {
   Evt,
   CodexSend,
   CodexRecv,
+  AgentReplayCursor,
+  AgentReplayPage,
   ErrorMsg,
   ClientMessage,
   ServerMessage,
@@ -34,11 +49,27 @@ export type {
   ServerMethod,
   ServerParams,
   ServerResult,
+  ThreadUnreadEntry,
+  ThreadUnreadEvent,
+  ThreadAttentionEntry,
+  ThreadAttentionEvent,
 } from './messages'
+
+export { AGENT_CAPABILITIES, agentResumeCommand, COMPACT_INSTRUCTIONS_LIMIT, PI_SESSION_NOTICE_METHOD, PROMPT_SUGGESTION_METHOD } from './agents'
+export type { AgentCapabilities } from './agents'
+export {
+  AGENT_INSTALL_PACKAGES, AGENT_INSTALL_REGISTRIES, AGENT_INSTALL_SOURCES, AGENT_INSTALL_TIMEOUT_MS,
+  agentInstallArgs, agentInstallCommandText, isAgentInstallSource,
+} from './agentInstall'
+export type { AgentInstallParams, AgentInstallResult, AgentInstallSource } from './agentInstall'
+export { QUOTA_ACTIVITY_EVENT, USAGE_MIN_INTERVAL_MS, type QuotaActivityEvent } from './quotaActivity'
+export * from './mobile'
+export * from './usageReports'
 
 export { attachFramedStream } from './node'
 export type { FramedStream, FramedHandlers, FramedConnection } from './node'
 
+export { isProjectCredentialFile } from './workspace'
 export type {
   WorkspaceErrorCode,
   FsKind,
@@ -55,8 +86,11 @@ export type {
   ProjectFileList,
   ProjectFileChunk,
   GitFileStatus,
+  GitBranchStatus,
   GitStatusResult,
   GitBranch,
+  ManagedGitWorktree,
+  GitRemoteAddress,
   GitCommit,
   WorkspaceMethods,
   WorkspaceMethod,
@@ -85,3 +119,19 @@ export {
   isValidFingerprint,
 } from './direct'
 export type { DirectInfo } from './direct'
+
+export { t, translateMessage, addEnglishMessages, setLocale, getLocale, resolveLocale } from './i18n'
+export type { Locale, LocalePreference, MessageParams } from './i18n'
+export { redact } from './redact'
+
+export type {
+  ScheduleAccessMode, ScheduleCadence, ScheduleChangedEvent, ScheduleFrequency, ScheduleInput, ScheduleMethods,
+  ScheduleRun, ScheduleRunReason, ScheduleRunStatus, ScheduleRuntime, ScheduleSummary,
+} from './schedule'
+export { defaultScheduleAccess, parseScheduleAccess, parseScheduleModel, scheduleAccessModes, SCHEDULE_MODEL_MAX } from './schedule'
+
+export {
+  MAX_PLUGIN_ARCHIVE_BYTES, MAX_PLUGIN_JSON_BYTES, MAX_RG_BINARY_BYTES, RG_PLUGIN_PLATFORMS,
+  isOfflinePluginTool, isPluginManagementMethod, isRgPluginPlatform, isRgPluginVersion, parseOfflinePluginArchive, parseRgPluginInfo,
+} from './plugins'
+export type { CodexPluginInventory, OfflinePluginTool, PluginManagementMethod, PluginMethods, RgPluginInfo, RgPluginPlatform, RgPluginStatus } from './plugins'

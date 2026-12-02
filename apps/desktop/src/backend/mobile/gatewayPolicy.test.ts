@@ -1,0 +1,46 @@
+import { expect, it } from 'vitest'
+import { checkRpcWhitelist, forwardRpcParams } from './gatewayPolicy'
+
+it('手机可以按目标读取 ccusage 报表，导入和移除仅限桌面', () => {
+  const params = { targetId: 'remote', agent: 'pi', text: '{}', preferLive: true, refresh: true, configDir: '/other', timeZone: 'Asia/Shanghai' }
+  expect(checkRpcWhitelist('usageReports.list', params).ok).toBe(true)
+  expect(forwardRpcParams({ params }, 'usageReports.list')).toEqual({ targetId: 'remote', preferLive: true, agent: 'pi', refresh: true, timeZone: 'Asia/Shanghai' })
+  expect(checkRpcWhitelist('usageReports.read', params).ok).toBe(false)
+  expect(checkRpcWhitelist('usageReports.import', params).ok).toBe(false)
+  expect(checkRpcWhitelist('usageReports.remove', params).ok).toBe(false)
+})
+
+it('手机可查询 pi 技能列表，并只转发工作目录', () => {
+  const request = (params: object) => ({
+    targetId: 'local', agent: 'pi', msg: { id: 's', method: 'skills/list', params },
+  })
+  const source = request({ cwds: ['/project'], forceReload: true })
+  expect(checkRpcWhitelist('codex.send', source).ok).toBe(true)
+  expect(forwardRpcParams({ params: source }, 'codex.send')).toEqual(request({ cwds: ['/project'] }))
+})
+
+it('手机对话目标与代码评审只转给 Codex，目标写入需声明用户来源', () => {
+  const check = (agent: string, method: string, params?: object) =>
+    checkRpcWhitelist('codex.send', { targetId: 'local', agent, msg: { id: 't', method, params } })
+  expect(check('codex', 'thread/goal/get', { threadId: 't' }).ok).toBe(true)
+  expect(check('codex', 'thread/goal/set', { threadId: 't', origin: 'user', objective: '跑完实现', tokenBudget: 5000 }).ok).toBe(true)
+  expect(check('codex', 'thread/goal/clear', { threadId: 't', origin: 'automatic' }).ok).toBe(false)
+  expect(check('codex', 'thread/goal/set', { threadId: 't', origin: 'user', status: 'complete' }).ok).toBe(false)
+  expect(check('claude', 'thread/goal/get', { threadId: 't' }).ok).toBe(false)
+  expect(check('pi', 'review/start', { threadId: 't', target: { type: 'uncommittedChanges' } }).ok).toBe(false)
+  expect(check('codex', 'review/start', { threadId: 't', target: { type: 'baseBranch', branch: 'main' } }).ok).toBe(true)
+  expect(check('codex', 'review/start', { threadId: 't', target: { type: 'baseBranch', branch: 'main', cwd: '/elsewhere' } }).ok).toBe(false)
+})
+
+it('手机 Claude 额度读取只转发缓存或详情模式', () => {
+  const request = (agent: string, params: unknown) => ({
+    targetId: 'local', agent, msg: { id: 'q', method: 'qingcode/claude/quota/read', params },
+  })
+  const source = request('claude', { mode: 'detail', configDir: '/somewhere' })
+  expect(checkRpcWhitelist('codex.send', source).ok).toBe(true)
+  expect(forwardRpcParams({ params: source }, 'codex.send')).toEqual(request('claude', { mode: 'detail' }))
+  expect(checkRpcWhitelist('codex.send', request('claude', { mode: 'cache' })).ok).toBe(true)
+  expect(checkRpcWhitelist('codex.send', request('claude', { mode: 'manual' })).ok).toBe(false)
+  expect(checkRpcWhitelist('codex.send', request('codex', { mode: 'cache' })).ok).toBe(false)
+  expect(checkRpcWhitelist('codex.send', request('pi', { mode: 'cache' })).ok).toBe(false)
+})

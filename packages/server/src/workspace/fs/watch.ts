@@ -19,6 +19,8 @@ interface CreatedWatcher {
 interface WatchState {
   watchers: FSWatcher[]
   pending: Map<string, string>
+  generation: number
+  closed: boolean
   timer?: ReturnType<typeof setTimeout>
 }
 
@@ -42,9 +44,12 @@ function closeAll(state: WatchState): void {
 function stateFor(ctx: WorkspaceContext): WatchState {
   const existing = states.get(ctx)
   if (existing) return existing
-  const state: WatchState = { watchers: [], pending: new Map() }
+  const state: WatchState = { watchers: [], pending: new Map(), generation: 0, closed: false }
   states.set(ctx, state)
-  ctx.onClose(() => closeAll(state))
+  ctx.onClose(() => {
+    state.closed = true
+    closeAll(state)
+  })
   return state
 }
 
@@ -71,11 +76,13 @@ export async function fsWatch(
 ): Promise<Record<string, never>> {
   const paths = parseWatchPaths(p)
   const state = stateFor(ctx)
+  if (state.closed) return {}
+  const generation = ++state.generation
   closeAll(state)
 
   const unique = dedupePaths(paths)
   if (unique.length > MAX_WATCH_PATHS) {
-    ctx.log(`fs.watch 路径数 ${unique.length} 超过上限 ${MAX_WATCH_PATHS}，已截断`)
+    ctx.log(`fs.watch 路径数 ${unique.length} 超过上限 ${MAX_WATCH_PATHS}，已截断`) // i18n-ignore: 仅进日志
   }
   const targets = unique.slice(0, MAX_WATCH_PATHS)
   // 并发判类型：500 个路径逐个 await stat 会让 fs.watch 迟迟不返回。
@@ -88,6 +95,8 @@ export async function fsWatch(
       }
     }),
   )
+  // stat 返回时，新的替换请求或断连可能已经取消了本次监听。
+  if (state.closed || state.generation !== generation) return {}
   const wantRecursive = RECURSIVE_PLATFORMS.has(process.platform)
   const recursiveRoots: string[] = []
   for (let index = 0; index < targets.length; index++) {
@@ -95,13 +104,14 @@ export async function fsWatch(
     const isDir = dirFlags[index]
     if (isDir === null || isDir === undefined) {
       // 不存在的路径不监听：fs.watch 只会报错并占用一个 watcher。
-      ctx.log('fs.watch 跳过不存在的路径')
+      ctx.log('fs.watch 跳过不存在的路径') // i18n-ignore: 仅进日志
       continue
     }
     // 已被上层递归监听覆盖的路径不必再开一个句柄。
     if (recursiveRoots.some((root) => isPathInside(root, target))) continue
     try {
       const created = createWatcher(target, isDir, wantRecursive, (_event, filename) => {
+        if (state.closed || state.generation !== generation) return
         const changed = watchChangedPath(target, filename, isDir)
         const key = normalizePathForCompare(changed)
         if (!state.pending.has(key)) state.pending.set(key, changed)
@@ -116,13 +126,13 @@ export async function fsWatch(
         }, DEBOUNCE_MS)
       })
       created.watcher.on('error', () => {
-        ctx.log('fs.watch 监听出错，已关闭该监听')
+        ctx.log('fs.watch 监听出错，已关闭该监听') // i18n-ignore: 仅进日志
         created.watcher.close()
       })
       state.watchers.push(created.watcher)
       if (created.recursive) recursiveRoots.push(target)
     } catch (err) {
-      ctx.log(`fs.watch 无法监听: ${err instanceof Error ? err.message : String(err)}`)
+      ctx.log(`fs.watch 无法监听: ${err instanceof Error ? err.message : String(err)}`) // i18n-ignore: 仅进日志
     }
   }
   return {}

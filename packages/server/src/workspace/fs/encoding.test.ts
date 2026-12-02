@@ -5,7 +5,7 @@ import {
   decodeUtf16,
   detectTextEncoding,
   encodeText,
-} from './encoding'
+} from '@qn/protocol'
 
 const utf8 = { encoding: 'utf8' as const, bom: false, bomBytes: 0 }
 const utf8Bom = { encoding: 'utf8' as const, bom: true, bomBytes: 3 }

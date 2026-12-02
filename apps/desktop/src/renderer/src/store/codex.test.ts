@@ -1,7 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { DRAFT_THREAD_ID } from '@qn/codex-client'
+import { addOptimisticUser, DRAFT_THREAD_ID, loadThread, pendingSteerItem, STREAM_FLUSH_MS, threadDisplayStatus, type UserInput } from '@qn/codex-client'
+import type { SshTarget } from '../../../shared/backendApi'
+import { defaultAppSettings } from '../features/settings/settingsModel'
+import { useSettings } from '../features/settings/settingsStore'
 import { sessionKey } from '../lib/agents'
-import { pendingSendKey, useCodex } from './codex'
+import { applyThreadPrefs } from '../lib/threadPrefs'
+import { toThreadSummaries } from '../lib/threads'
+import { composerDraftKey, currentChatKey, currentSideApprovals, currentThreadApprovals, currentThreads, pendingDraftFor, pendingSendKey, threadListFor, useCodex } from './codex'
+import { newSideChat } from './codexState'
+import { useModels } from './models'
+import { useTargets } from './targets'
+import { useThreadPrefs } from './threadPrefs'
 
 const { callMock, listeners } = vi.hoisted(() => ({
   callMock: vi.fn(),
@@ -22,17 +31,24 @@ vi.mock('../lib/backend', async (importOriginal) => {
   }
 })
 
-type CallParams = { method?: string; agent?: string; msg?: { id?: number; method?: string } }
+type CallParams = {
+  method?: string
+  agent?: string
+  targetId?: string
+  params?: { agent?: string }
+  msg?: { id?: number; method?: string; params?: { cursor?: string | null; cwd?: string; archived?: boolean; threadId?: string } }
+}
 
-const emitRecv = (msg: unknown, agent = 'codex'): void => {
+const emitRecv = (msg: unknown, agent = 'codex', targetId = 'local'): void => {
   for (const cb of [...(listeners.get('codex.recv') ?? [])]) {
-    cb({ targetId: 'local', agent, seq: null, msg })
+    cb({ targetId, agent, seq: null, msg })
   }
 }
 
 /** 假 backend：codex.send 用事件回 JSON-RPC 响应，其余方法直接给结果。 */
 async function fakeCall(method: string, params?: CallParams): Promise<unknown> {
   if (method === 'server.req') {
+    if (params?.method === 'codex.probe') return { available: true }
     if (params?.method === 'codex.open') return { initialize: {}, lastSeq: 0 }
     if (params?.method === 'codex.attach') return { lastSeq: 0, truncated: false }
     return {}
@@ -47,32 +63,1025 @@ async function fakeCall(method: string, params?: CallParams): Promise<unknown> {
           : msg?.method === 'turn/start'
             ? { turn: { id: 'turn1', status: 'inProgress', items: [] } }
             : { data: [] }
-      emitRecv({ id: msg?.id, result }, agent)
+      emitRecv({ id: msg?.id, result }, agent, params?.targetId)
     })
     return {}
   }
   return {}
 }
 
-const viewItems = (threadId: string) =>
-  useCodex.getState().sessions[sessionKey('local', 'codex')]?.state.threads[threadId]?.items ?? []
+const viewItems = (threadId: string, agent: 'codex' | 'claude' | 'pi' = 'codex') =>
+  useCodex.getState().sessions[sessionKey('local', agent)]?.state.threads[threadId]?.items ?? []
 
 beforeEach(() => {
   listeners.clear()
   callMock.mockReset()
   callMock.mockImplementation(fakeCall)
+  useThreadPrefs.setState({ byTarget: {} })
   useCodex.setState({
     sessions: {},
+    sideChats: {},
+    pendingSends: {},
     agents: {},
     currentTargetId: 'local',
     currentCwd: null,
     currentThreadId: null,
     currentAgent: 'codex',
-    threads: [],
+    draftAgentExplicit: false,
+    openingThread: null,
+    threadLists: {},
     sending: false,
     error: null,
     notice: null,
   })
+})
+
+describe('发送修订', () => {
+  const chat = { targetId: 'local', agent: 'codex', threadId: 'revision-source' } as const
+  const input: UserInput[] = [{ type: 'text', text: '修订内容', text_elements: [] }, { type: 'localImage', path: '/project/image.png' }]
+  const makeTurn = (id: string, itemId: string, text: string) => ({
+    id, status: 'completed', items: [{ id: itemId, type: 'userMessage', content: [{ type: 'text', text, text_elements: [] }] }],
+  })
+  const prior = makeTurn('prior-turn', 'prior-message', '保留的历史')
+  const original = makeTurn('original-turn', 'original-message', '原来的消息')
+  const later = makeTurn('later-turn', 'later-message', '原对话后续消息')
+  const thread = (id: string, turns: ReturnType<typeof makeTurn>[], status = 'idle') => ({ id, cwd: '/project', status: { type: status }, turns })
+  const sent = () => callMock.mock.calls.filter(([method]) => method === 'codex.send').map(([, params]) => params.msg)
+  /** 模拟 app-server：revert 后历史只剩 prior，turn/start 按 turnResult 应答。 */
+  const fakeRevert = (turnResult: unknown) => callMock.mockImplementation((method: string, params?: CallParams) => {
+    const msg = params?.msg
+    if (method !== 'codex.send' || !msg) return fakeCall(method, params)
+    switch (msg.method) {
+      case 'thread/revert': emitRecv({ id: msg.id, result: { thread: thread(chat.threadId, []), turnsBackwardsCursor: 'c', itemsBackwardsCursor: null } }); break
+      case 'thread/read': emitRecv({ id: msg.id, result: { thread: thread(chat.threadId, []) } }); break
+      case 'thread/turns/list': emitRecv({ id: msg.id, result: { data: [prior], nextCursor: null } }); break
+      case 'turn/start': emitRecv({ id: msg.id, ...(turnResult as object) }); break
+      default: return fakeCall(method, params)
+    }
+    return Promise.resolve({})
+  })
+
+  beforeEach(async () => {
+    useCodex.setState({ currentCwd: '/project', currentThreadId: chat.threadId })
+    await useCodex.getState().ensureOpen(chat.targetId, chat.agent)
+    emitRecv({ method: 'thread/started', params: { thread: thread(chat.threadId, [prior, original, later]) } })
+  })
+
+  it('在原会话里删除该消息及之后的历史，再发送修改后的内容', async () => {
+    fakeRevert({ result: { turn: { id: 'revised-turn', status: 'inProgress', items: [] } } })
+
+    expect(await useCodex.getState().sendRevision(chat, 'original-message', input)).toBe(true)
+    expect(sent().find((msg) => msg.method === 'thread/revert')?.params).toEqual({ threadId: chat.threadId, beforeTurnId: 'original-turn' })
+    expect(sent().some((msg) => msg.method === 'thread/fork' || msg.method === 'thread/start')).toBe(false)
+    expect(sent().filter((msg) => msg.method === 'turn/start')).toMatchObject([{ params: { threadId: chat.threadId, input } }])
+    expect(useCodex.getState().currentThreadId).toBe(chat.threadId)
+    expect(viewItems(chat.threadId).map((item) => item.kind === 'user' && item.text)).toEqual(['保留的历史', '修订内容'])
+  })
+
+  it('启动已确认但原消息还未回显就停止时，按实际轮次回退并重发', async () => {
+    fakeRevert({ result: { turn: { id: 'stopped-early', status: 'interrupted', items: [] } } })
+    expect(await useCodex.getState().send('原消息未回显', chat)).toBe(true)
+    const pending = viewItems(chat.threadId).at(-1)!
+    expect(pending).toMatchObject({ kind: 'user', pending: true, text: '原消息未回显' })
+
+    fakeRevert({ result: { turn: { id: 'revision', status: 'inProgress', items: [] } } })
+    expect(await useCodex.getState().sendRevision(chat, pending.id, input)).toBe(true)
+    expect(sent().find((msg) => msg.method === 'thread/revert')?.params)
+      .toEqual({ threadId: chat.threadId, beforeTurnId: 'stopped-early' })
+    expect(viewItems(chat.threadId).map((item) => item.kind === 'user' && item.text)).toEqual(['保留的历史', '修订内容'])
+  })
+
+  it('回退后发送失败时把修改留在待发队列，并移除发送中的气泡', async () => {
+    fakeRevert({ error: { code: -32603, message: '发送失败' } })
+
+    expect(await useCodex.getState().sendRevision(chat, 'original-message', input)).toBe(false)
+    expect(useCodex.getState().error).toEqual(expect.stringContaining('历史已回退'))
+    expect(viewItems(chat.threadId).map((item) => item.id)).toEqual(['prior-message'])
+    expect(Object.values(useCodex.getState().pendingSends).flat()).toMatchObject([{
+      text: '修订内容', input, error: '历史已回退，修改后的消息已放入队列',
+    }])
+  })
+
+  it('轮次运行中不回退历史', async () => {
+    emitRecv({ method: 'thread/started', params: { thread: thread(chat.threadId, [prior, original, later], 'active') } })
+    expect(await useCodex.getState().sendRevision(chat, 'original-message', input)).toBe(false)
+    expect(sent().some((msg) => msg.method === 'thread/revert')).toBe(false)
+  })
+})
+
+describe('归档会话', () => {
+  type HistoryThread = {
+    id: string
+    cwd: string
+    updatedAt: number
+    status?: { type: 'active' | 'idle' }
+  }
+
+  const oldThread = (id: string): HistoryThread => ({ id, cwd: '/work', updatedAt: Date.now() / 1000 - 2 * 86400 })
+
+  // 模拟目标机：Codex 原生归档，Claude 由 server 的 archiveStore 归档，两者都走 thread/archive。
+  function mockHistory(codex: HistoryThread[], claude: HistoryThread[], archived: HistoryThread[] = []) {
+    const lists: Record<string, { active: HistoryThread[]; archived: HistoryThread[] }> = {
+      codex: { active: codex, archived },
+      claude: { active: claude, archived: [] },
+    }
+    callMock.mockImplementation(async (method: string, params?: CallParams) => {
+      const msg = params?.msg
+      const agent = params?.agent ?? 'codex'
+      const list = lists[agent] ?? { active: [], archived: [] }
+      let result: unknown
+      if (msg?.method === 'thread/list') {
+        result = { data: msg.params?.archived ? list.archived : list.active }
+      } else if (msg?.method === 'thread/unarchive' || msg?.method === 'thread/archive') {
+        const [from, to] = msg.method === 'thread/unarchive' ? [list.archived, list.active] : [list.active, list.archived]
+        const index = from.findIndex(({ id }) => id === msg.params?.threadId)
+        if (index >= 0) to.push(...from.splice(index, 1))
+        result = {}
+      } else {
+        return fakeCall(method, params)
+      }
+      queueMicrotask(() => emitRecv({ id: msg.id, result }, agent, params?.targetId))
+      return {}
+    })
+  }
+
+  it('同一列表可恢复 Codex 与 Claude 的目标机归档', async () => {
+    const store = useCodex.getState
+    mockHistory([], [oldThread('claude-old'), oldThread('claude-active')], [oldThread('codex-old')])
+    useCodex.setState({ currentThreadId: 'claude-old', currentAgent: 'claude' })
+    await expect(store().archiveThread('claude-old', 'claude')).resolves.toBe(true)
+    expect(store().currentThreadId).toBeNull()
+
+    const { threads, error } = await store().listArchivedThreads('local')
+    expect(error).toBeNull()
+    expect(threads.map(({ id }) => id).sort()).toEqual(['claude-old', 'codex-old'])
+    for (const thread of threads) await store().restoreThread('local', thread)
+
+    expect((await store().listArchivedThreads('local')).threads).toEqual([])
+    expect(callMock.mock.calls.filter(([, params]) => params?.msg?.method === 'thread/unarchive')
+      .map(([, { agent, msg }]) => [agent, msg.params.threadId]).sort()).toEqual([['claude', 'claude-old'], ['codex', 'codex-old']])
+    const prefs = useThreadPrefs.getState().byTarget.local
+    expect(prefs?.restoredAt).toMatchObject({ 'codex:codex-old': expect.any(Number), 'claude:claude-old': expect.any(Number) })
+    expect(applyThreadPrefs(threads, prefs)).toHaveLength(2)
+  })
+
+  it('等待各 Agent 的首批归档，只在后续页返回前显示顺序已确定的对话', async () => {
+    const store = useCodex.getState
+    await Promise.all((['codex', 'claude', 'pi'] as const).map((agent) => store().ensureOpen('local', agent)))
+    let settleClaude!: () => void
+    let settlePage!: () => void
+    const claudePage = new Promise<void>((resolve) => { settleClaude = resolve })
+    const laterPage = new Promise<void>((resolve) => { settlePage = resolve })
+    const firstPages = {
+      claude: [{ ...oldThread('claude-newest'), updatedAt: 600 }, { ...oldThread('claude-oldest'), updatedAt: 100 }],
+      codex: [{ ...oldThread('codex-first'), updatedAt: 500 }],
+      pi: [{ ...oldThread('pi-first'), updatedAt: 300 }],
+    }
+    const sentPages = vi.fn()
+    callMock.mockImplementation(async (method: string, params?: CallParams) => {
+      const msg = params?.msg
+      const agent = (params?.agent ?? 'codex') as keyof typeof firstPages
+      if (msg?.method !== 'thread/list' || !msg.params?.archived) return fakeCall(method, params)
+      if (agent === 'claude') await claudePage
+      if (msg.params.cursor) await laterPage
+      const data = msg.params.cursor ? [{ ...oldThread('codex-next'), updatedAt: 400 }] : firstPages[agent]
+      const nextCursor = agent === 'codex' && !msg.params.cursor ? 'older' : null
+      sentPages(agent, msg.params.cursor)
+      emitRecv({ id: msg.id, result: { data, nextCursor } }, agent, params?.targetId)
+      return {}
+    })
+    const onProgress = vi.fn()
+    const loading = store().listArchivedThreads('local', { onProgress })
+    try {
+      await vi.waitFor(() => {
+        expect(sentPages).toHaveBeenCalledWith('pi', undefined)
+        expect(sentPages).toHaveBeenCalledWith('codex', undefined)
+      })
+      expect(onProgress).not.toHaveBeenCalled()
+      settleClaude()
+      await vi.waitFor(() => expect(onProgress).toHaveBeenLastCalledWith([
+        expect.objectContaining({ id: 'claude-newest' }), expect.objectContaining({ id: 'codex-first' }),
+      ]))
+    } finally {
+      settlePage()
+      settleClaude()
+      await loading
+    }
+    const result = await loading
+    expect(result.error).toBeNull()
+    expect(result.threads.map(({ id }) => id)).toEqual(['claude-newest', 'codex-first', 'codex-next', 'pi-first', 'claude-oldest'])
+  })
+
+  it('确认后可单独归档其他目标上运行中的对话', async () => {
+    const store = useCodex.getState
+    const options = { targetId: 'local', allowRunning: true }
+    const threadId = 'running'
+    useCodex.setState({ currentThreadId: threadId })
+    await store().ensureOpen(options.targetId, 'codex')
+    emitRecv({ method: 'turn/started', params: { threadId, turn: { id: 'live', status: 'inProgress', items: [] } } })
+
+    await expect(store().archiveThread(threadId, 'codex', { ...options, allowRunning: false })).resolves.toBe(false)
+    useCodex.setState({ currentTargetId: 'other', currentThreadId: threadId })
+    await expect(store().archiveThread(threadId, 'codex', options)).resolves.toBe(true)
+
+    const requests = callMock.mock.calls.filter(([, params]) => ['thread/archive', 'thread/delete'].includes(params?.msg?.method))
+    expect(requests.map(([, params]) => [params.targetId, params.msg.method, params.msg.params])).toEqual([
+      ['local', 'thread/archive', { threadId }],
+    ])
+    expect(store().currentThreadId).toBe(threadId)
+  })
+
+  it.each([
+    { agent: 'codex', flag: 'waitingOnApproval' },
+    { agent: 'codex', flag: 'waitingOnUserInput' },
+    { agent: 'claude', flag: 'waitingOnUserInput' },
+  ] as const)('确认后可归档 $flag 的 $agent 对话并从目标机恢复', async ({ agent, flag }) => {
+    const store = useCodex.getState
+    const threadId = 'awaiting-user'
+    const thread = oldThread(threadId)
+    mockHistory(agent === 'codex' ? [thread] : [], agent === 'claude' ? [thread] : [])
+    await store().ensureOpen('local', agent)
+    emitRecv({ method: 'thread/status/changed', params: {
+      threadId, status: { type: 'active', activeFlags: [flag] },
+    } }, agent)
+
+    await expect(store().archiveThread(threadId, agent, { targetId: 'local', allowRunning: false })).resolves.toBe(false)
+    await expect(store().archiveThread(threadId, agent, { targetId: 'local', allowRunning: true })).resolves.toBe(true)
+    const { threads } = await store().listArchivedThreads('local')
+    expect(threads.map(({ id, agent }) => ({ id, agent }))).toEqual([{ id: threadId, agent }])
+    await store().restoreThread('local', threads[0]!)
+    expect((await store().listArchivedThreads('local')).threads).toEqual([])
+  })
+
+  it('空闲对话有未送达的引导时不能直接归档', async () => {
+    const store = useCodex.getState
+    const chat = { targetId: 'local', agent: 'claude', threadId: 'awaiting-steer' } as const
+    await store().ensureOpen(chat.targetId, chat.agent)
+    const key = sessionKey(chat.targetId, chat.agent)
+    const session = store().sessions[key]!
+    const pending = pendingSteerItem(chat.agent, 'steer', [{ type: 'text', text: '补充说明', text_elements: [] }])
+    useCodex.setState({ sessions: { ...store().sessions, [key]: {
+      ...session, state: addOptimisticUser(session.state, chat.threadId, pending),
+    } } })
+
+    await expect(store().archiveThread(chat.threadId, chat.agent, { targetId: chat.targetId, allowRunning: false })).resolves.toBe(false)
+    expect(viewItems(chat.threadId, chat.agent)).toEqual([pending])
+    expect(callMock.mock.calls.some(([, params]) => params?.msg?.method === 'thread/archive')).toBe(false)
+  })
+
+  it('批量归档始终操作项目所在目标，单项失败后继续并合并列表刷新', async () => {
+    const targetId = 'remote'
+    const cwd = '/work'
+    const key = JSON.stringify([targetId, cwd])
+    const localKey = JSON.stringify(['local', cwd])
+    const threads = [
+      ...toThreadSummaries([oldThread('shared'), oldThread('blocked'), { ...oldThread('running'), status: { type: 'active' } }]),
+      ...toThreadSummaries([oldThread('shared')], 'claude'),
+    ]
+    const refreshThreads = vi.fn(async () => undefined)
+    const originalRefresh = useCodex.getState().refreshThreads
+    const list = { targetId, cwd, threads, loading: false, error: null }
+    useCodex.setState({
+      currentTargetId: 'local', currentCwd: cwd, currentThreadId: 'shared', refreshThreads,
+      threadLists: { [key]: list, [localKey]: { ...list, targetId: 'local' } },
+    })
+    callMock.mockImplementation((method: string, params?: CallParams) => {
+      const msg = params?.msg
+      if (msg?.method !== 'thread/archive' || msg.params?.threadId !== 'blocked') return fakeCall(method, params)
+      queueMicrotask(() => emitRecv({ id: msg.id, error: { code: -32000, message: '远端归档失败' } }, params?.agent, params?.targetId))
+      return Promise.resolve({})
+    })
+
+    try {
+      const failures = await useCodex.getState().archiveProjectThreads(targetId, cwd, threads)
+      expect(failures).toEqual(new Map([
+        ['codex:blocked', '远端归档失败'],
+        ['codex:running', '请先停止对话并处理审批或排队消息'],
+      ]))
+      expect(callMock.mock.calls.filter(([, params]) => params?.msg?.method === 'thread/archive')
+        .map(([, params]) => [params.targetId, params.agent, params.msg.params.threadId])).toEqual([
+        [targetId, 'codex', 'shared'], [targetId, 'codex', 'blocked'], [targetId, 'claude', 'shared'],
+      ])
+      expect(useCodex.getState().currentThreadId).toBe('shared')
+      expect(threadListFor(useCodex.getState(), 'local', cwd)?.threads).toEqual(threads)
+      expect(threadListFor(useCodex.getState(), targetId, cwd)?.threads.map(({ id }) => id)).toEqual(['blocked', 'running'])
+      expect(refreshThreads.mock.calls).toEqual([[{ targetId, cwd }]])
+    } finally {
+      useCodex.setState({ refreshThreads: originalRefresh })
+    }
+  })
+
+  it('自动归档在设置保存后检查本机，跳过当前、置顶和仍在运行的会话', async () => {
+    const settingsBefore = useSettings.getState()
+    const targetsBefore = useTargets.getState()
+    useThreadPrefs.getState().setPinned('local', 'codex:pinned', true)
+    mockHistory([
+      oldThread('old'), oldThread('open'), oldThread('pinned'),
+      { ...oldThread('running'), status: { type: 'active' } },
+    ], [oldThread('claude-old')])
+    useCodex.setState({ currentThreadId: 'open' })
+    useSettings.setState({ loaded: true, saving: false, settings: defaultAppSettings() })
+    useTargets.setState({ states: { local: { id: 'local', state: 'ready' }, remote: { id: 'remote', state: 'ready' } } })
+    const stop = useCodex.getState().init()
+    try {
+      const settings = defaultAppSettings()
+      settings.general.autoArchiveDays = 1
+      useSettings.setState({ settings, saving: true })
+      // 初始化时会拉取目标机的共享未读列表，此外不应有其他调用。
+      expect(callMock.mock.calls.filter(([, params]) => params?.method !== 'thread.unread.list')).toEqual([])
+      useSettings.setState({ saving: false })
+      await vi.waitFor(() => {
+        // Claude 也写到目标机，不再只记本地隐藏。
+        expect(useThreadPrefs.getState().byTarget.local?.hidden['claude:claude-old']).toBeUndefined()
+        const calls = callMock.mock.calls.filter(([, params]) => params?.msg?.method === 'thread/archive')
+        expect(calls.map(([, { targetId, agent, msg }]) => [targetId, agent, msg.params.threadId]).sort())
+          .toEqual([['local', 'claude', 'claude-old'], ['local', 'codex', 'old']])
+      })
+      expect(useCodex.getState().currentThreadId).toBe('open')
+    } finally {
+      stop()
+      useSettings.setState(settingsBefore)
+      useTargets.setState(targetsBefore)
+    }
+  })
+})
+
+it('确认后在侧栏会话所在目标永久删除待审批的 Codex 对话', async () => {
+  const store = useCodex.getState
+  const chat = { targetId: 'remote', agent: 'codex', threadId: 'shared-id' } as const
+  const key = pendingSendKey(chat)
+  const pendingSends = { [key]: [{ id: 1, text: '待发送', input: [], overrides: {} }] }
+  await store().ensureOpen(chat.targetId, chat.agent)
+  emitRecv({ method: 'thread/status/changed', params: {
+    threadId: chat.threadId, status: { type: 'active', activeFlags: ['waitingOnApproval'] },
+  } }, chat.agent, chat.targetId)
+  useCodex.setState({ currentThreadId: chat.threadId, pendingSends })
+  const deletes = () => callMock.mock.calls.filter(([, params]) => params?.msg?.method === 'thread/delete')
+
+  await expect(store().deleteThread(chat.threadId, chat.agent, { ...chat, allowRunning: false })).resolves.toBe(false)
+  await expect(store().deleteThread(chat.threadId, chat.agent, { ...chat, allowRunning: true })).resolves.toBe(false)
+  expect(store().notice).toContain('请先处理待发送的消息')
+  expect(store().pendingSends).toEqual(pendingSends)
+  expect(deletes()).toHaveLength(0)
+
+  useCodex.setState({ pendingSends: {} })
+  await expect(store().deleteThread(chat.threadId, chat.agent, { ...chat, allowRunning: true })).resolves.toBe(true)
+  expect(deletes()).toEqual([['codex.send', expect.objectContaining({
+    targetId: 'remote', msg: expect.objectContaining({ method: 'thread/delete', params: { threadId: chat.threadId } }),
+  })]])
+  expect(store().currentThreadId).toBe(chat.threadId)
+})
+
+it('从未打开过的 Claude 会话读取活动轮次，等待停止后再永久删除', async () => {
+  const store = useCodex.getState
+  const chat = { targetId: 'remote', agent: 'claude', threadId: 'live-claude' } as const
+  const turn = { id: 'active-turn', status: 'inProgress', items: [] }
+  const methods: string[] = []
+  callMock.mockImplementation(async (method: string, params?: CallParams) => {
+    const msg = params?.msg
+    if (msg?.method === 'thread/read') {
+      methods.push(msg.method)
+      emitRecv({ id: msg.id, result: { thread: { id: chat.threadId, status: { type: 'active' }, turns: [turn] } } }, chat.agent, chat.targetId)
+      return {}
+    }
+    if (msg?.method === 'turn/interrupt' || msg?.method === 'thread/delete') methods.push(msg.method)
+    return fakeCall(method, params)
+  })
+
+  const removal = store().deleteThread(chat.threadId, chat.agent, { ...chat, allowRunning: true })
+  await vi.waitFor(() => expect(methods).toEqual(['thread/read', 'turn/interrupt']))
+  expect(callMock.mock.calls.find(([, params]) => params?.msg?.method === 'turn/interrupt')?.[1])
+    .toMatchObject({ targetId: chat.targetId, agent: chat.agent, msg: { params: { threadId: chat.threadId, turnId: turn.id } } })
+  emitRecv({ method: 'turn/completed', params: { threadId: chat.threadId, turn: { ...turn, status: 'interrupted' } } }, chat.agent, chat.targetId)
+  await expect(removal).resolves.toBe(true)
+  expect(methods).toEqual(['thread/read', 'turn/interrupt', 'thread/delete'])
+})
+
+it.each([
+  { agent: 'codex', hasEnded: false },
+  { agent: 'claude', hasEnded: true },
+  { agent: 'pi', hasEnded: true },
+  { agent: 'pi', hasEnded: false },
+] as const)('从未打开的运行中对话创建分支（$agent，已有已结束轮次：$hasEnded）', async ({ agent, hasEnded }) => {
+  const store = useCodex.getState
+  const threadId = 'source'
+  const cwd = '/work'
+  const activeStatus = { type: 'active', activeFlags: [] }
+  const source = { id: threadId, cwd, status: activeStatus, turns: [] }
+  const threads = toThreadSummaries([source], agent)
+  useCodex.setState({ currentCwd: cwd, threadLists: {
+    [JSON.stringify(['local', cwd])]: { targetId: 'local', cwd, threads, error: null, loading: false },
+  } })
+  callMock.mockImplementation(async (method: string, params?: CallParams) => {
+    const msg = params?.msg
+    if (method !== 'codex.send' || !msg) return fakeCall(method, params)
+    const reply = (result: unknown) => emitRecv({ id: msg.id, result }, params?.agent, params?.targetId)
+    switch (msg.method) {
+      case 'thread/read': reply({ thread: source }); break
+      case 'thread/turns/list': reply({ data: [
+        { id: 'live', status: 'inProgress', items: [] },
+        ...(hasEnded ? [{ id: 'last-ended', status: 'completed', items: [] }] : []),
+      ], nextCursor: null }); break
+      case 'thread/fork': reply({ thread: { id: 'branch', cwd, status: { type: 'idle' }, turns: [] } }); break
+      default: return fakeCall(method, params)
+    }
+    return {}
+  })
+
+  const canBranch = agent === 'codex' || hasEnded
+  await expect(store().forkThread(threadId, agent)).resolves.toBe(canBranch)
+  const requests = callMock.mock.calls.flatMap(([, params]) => params?.msg ? [params.msg] : [])
+  expect(requests.find(({ method }) => method === 'thread/fork')?.params).toEqual(
+    agent === 'codex' ? { threadId } : hasEnded ? { threadId, lastTurnId: 'last-ended' } : undefined,
+  )
+  expect(requests.some(({ method }) => method === 'thread/read')).toBe(agent !== 'codex')
+  expect(requests.some(({ method }) => method === 'turn/interrupt')).toBe(false)
+  expect(store().currentThreadId).toBe(canBranch ? 'branch' : null)
+  if (!canBranch) expect(store().notice).toBe('请等待首轮对话结束后再创建分支')
+})
+
+it('本机和各远端的新会话独立选择默认 Agent', async () => {
+  const previous = useSettings.getState().settings
+  const settings = defaultAppSettings()
+  settings.defaultAgents = { local: 'claude', remote: 'pi', disabled: 'pi' }
+  settings.agents.disabled = { pi: { enabled: false }, codex: { enabled: false } }
+  settings.agents.allDisabled = { pi: { enabled: false }, codex: { enabled: false }, claude: { enabled: false } }
+  useSettings.setState({ settings })
+  const chat = useCodex.getState
+  try {
+    chat().setContext('local', '/local')
+    expect(chat().currentAgent).toBe('claude')
+    chat().setDraftAgent('codex')
+    expect(chat().currentAgent).toBe('codex')
+    chat().startDraft()
+    expect(chat().currentAgent).toBe('claude')
+    chat().setContext('remote', '/remote')
+    expect(chat().currentAgent).toBe('pi')
+    chat().setContext('another-remote', '/remote')
+    expect(chat().currentAgent).toBe('codex')
+    chat().setContext('disabled', '/remote')
+    expect(chat().currentAgent).toBe('claude')
+    chat().setContext('allDisabled', '/remote')
+    await expect(chat().send('你好')).resolves.toBe(false)
+    expect(chat().error).toContain('停用')
+    expect(callMock).not.toHaveBeenCalled()
+  } finally {
+    useSettings.setState({ settings: previous })
+  }
+})
+
+it.each([
+  { unavailable: false, expected: 'claude' },
+  { unavailable: true, expected: 'codex' },
+])('探测只在手动选择的 Agent 已确认不可用时回落 ($unavailable)', async ({ unavailable, expected }) => {
+  const previous = useSettings.getState().settings
+  const settings = defaultAppSettings()
+  settings.defaultAgents = { local: 'codex' }
+  useSettings.setState({ settings })
+  const store = useCodex.getState
+  let finishProbe!: () => void
+  const opened = new Promise<void>((resolve) => { finishProbe = resolve })
+  callMock.mockImplementation(async (method: string, params?: CallParams) => {
+    if (method === 'server.req' && params?.method === 'codex.open' && params.params?.agent === 'claude') {
+      await opened
+      if (unavailable) throw new Error('claude not found')
+    }
+    return fakeCall(method, params)
+  })
+  try {
+    store().setContext('local', null)
+    const probe = store().probeAgents('local')
+    store().setDraftAgent('claude')
+    expect(store().currentAgent).toBe('claude')
+    finishProbe()
+    await probe
+    expect(store().currentAgent).toBe(expected)
+    store().startDraft()
+    expect(store().currentAgent).toBe('codex')
+  } finally {
+    useSettings.setState({ settings: previous })
+  }
+})
+
+it('恢复的项目在当前连接就绪后加载会话', () => {
+  const stop = useCodex.getState().init()
+  const refresh = vi.spyOn(useCodex.getState(), 'refreshThreads').mockResolvedValue()
+  try {
+    useCodex.getState().setContext('local', '/restored')
+    for (const cb of listeners.get('target.state') ?? []) cb({ id: 'remote', state: 'ready' })
+    expect(refresh).not.toHaveBeenCalled()
+    for (const cb of listeners.get('target.state') ?? []) cb({ id: 'local', state: 'ready' })
+    expect(refresh).toHaveBeenCalledTimes(1)
+  } finally {
+    refresh.mockRestore()
+    stop()
+  }
+})
+
+it('目标就绪与重连只探测 Codex，实际打开时预取 Codex 模型', async () => {
+  const stop = useCodex.getState().init()
+  const targetId = 'remote'
+  let version = 1
+  callMock.mockImplementation(async (method: string, params?: CallParams) => {
+    const msg = params?.msg
+    if (method !== 'codex.send' || msg?.method !== 'model/list') return fakeCall(method, params)
+    const agent = params?.agent ?? 'codex'
+    const model = `${agent}-model-v${version}`
+    queueMicrotask(() => emitRecv({ id: msg.id, result: { data: [{ model }] } }, agent, params?.targetId))
+    return {}
+  })
+  const changeTargetState = (state: 'ready' | 'connecting') => {
+    for (const cb of listeners.get('target.state') ?? []) cb({ id: targetId, state })
+  }
+  const modelNames = () => (['codex', 'claude', 'pi'] as const).map((agent) =>
+    useModels.getState().lists[sessionKey(targetId, agent)]?.models[0]?.model)
+  try {
+    changeTargetState('ready')
+    await vi.waitFor(() => expect(modelNames()).toEqual([undefined, 'claude-model-v1', 'pi-model-v1']))
+    expect(callMock.mock.calls.some(([, params]) => params?.method === 'codex.open' && params.params?.agent === 'codex')).toBe(false)
+    await expect(useCodex.getState().ensureOpen(targetId)).resolves.toBe(true)
+    await vi.waitFor(() => expect(modelNames()[0]).toBe('codex-model-v1'))
+    changeTargetState('connecting')
+    expect(modelNames()).toEqual([undefined, undefined, undefined])
+    version = 2
+    changeTargetState('ready')
+    await vi.waitFor(() => expect(modelNames()).toEqual([undefined, 'claude-model-v2', 'pi-model-v2']))
+    expect(callMock.mock.calls.filter(([, params]) => params?.method === 'codex.open' && params.params?.agent === 'codex')).toHaveLength(1)
+  } finally {
+    stop()
+  }
+})
+
+it('同范围会话列表复用在途请求，不同目标和目录仍各自加载', async () => {
+  const replies: { targetId: string; cwd?: string; respond: (threadId: string) => void }[] = []
+  callMock.mockImplementation((method: string, params?: CallParams) => {
+    const msg = params?.msg
+    if (method === 'codex.send' && msg?.method === 'thread/list') {
+      const targetId = params?.targetId ?? 'local'
+      const agent = params?.agent ?? 'codex'
+      const cwd = msg.params?.cwd
+      const respond = (threadId: string) => emitRecv({
+        id: msg.id, result: { data: threadId ? [{ id: threadId, cwd }] : [] },
+      }, agent, targetId)
+      if (agent === 'codex') replies.push({ targetId, cwd, respond })
+      else queueMicrotask(() => respond(''))
+      return Promise.resolve({})
+    }
+    return fakeCall(method, params)
+  })
+
+  const store = useCodex.getState
+  store().setContext('local', '/a')
+  const oldA = store().refreshThreads()
+  await vi.waitFor(() => expect(replies).toHaveLength(1))
+
+  store().setContext('local', '/b')
+  const b = store().refreshThreads()
+  const remoteB = store().refreshThreads({ targetId: 'remote', cwd: '/b' })
+  const newA = store().refreshThreads({ targetId: 'local', cwd: '/a' })
+  expect(newA).toBe(oldA)
+  await vi.waitFor(() => expect(replies).toHaveLength(3))
+
+  replies.findLast((reply) => reply.cwd === '/a')?.respond('new-a')
+  replies.find((reply) => reply.targetId === 'remote')?.respond('remote-b')
+  replies.find((reply) => reply.targetId === 'local' && reply.cwd === '/b')?.respond('local-b')
+  await Promise.all([b, remoteB, newA, oldA])
+
+  expect(threadListFor(store(), 'local', '/a')?.threads.map(({ id }) => id)).toEqual(['new-a'])
+  expect(threadListFor(store(), 'remote', '/b')?.threads.map(({ id }) => id)).toEqual(['remote-b'])
+  expect(currentThreads(store()).map(({ id }) => id)).toEqual(['local-b'])
+})
+
+describe('审批会话隔离', () => {
+  const approval = (id: string, threadId: string) => ({
+    id, method: 'item/commandExecution/requestApproval', params: { threadId, command: 'echo test' },
+  })
+  const resolved = (id: string) => ({ method: 'serverRequest/resolved', params: { requestId: id } })
+
+  it('草稿、缺少缓存的会话和切换过程不显示其他会话的审批', async () => {
+    const store = useCodex.getState
+    await store().ensureOpen('local', 'codex')
+    emitRecv(approval('a-request', 'a'))
+
+    expect(currentThreadApprovals(store())).toEqual([])
+    useCodex.setState({ currentThreadId: 'unloaded' })
+    expect(currentThreadApprovals(store())).toEqual([])
+    useCodex.setState({ currentThreadId: 'a' })
+    expect(currentThreadApprovals(store())).toMatchObject([{ requestId: 'a-request', threadId: 'a' }])
+
+    const before = callMock.mock.calls.length
+    const address = { targetId: 'local', agent: 'codex', threadId: 'a' } as const
+    useCodex.setState({ openingThread: { ...address, threadId: 'b' } })
+    expect(currentThreadApprovals(store())).toEqual([])
+    await store().respondApproval(address, 'a-request', 'decline')
+    useCodex.setState({ currentThreadId: 'b', openingThread: null })
+    await store().respondApproval(address, 'a-request', 'decline')
+    expect(callMock.mock.calls).toHaveLength(before)
+    expect(store().error).toBeNull()
+
+    useCodex.setState({ currentThreadId: 'a' })
+    expect(currentThreadApprovals(store())).toMatchObject([{ requestId: 'a-request' }])
+    await store().respondApproval(address, 'a-request', 'decline')
+    expect(callMock).toHaveBeenLastCalledWith('codex.send', {
+      targetId: 'local', agent: 'codex', msg: { id: 'a-request', result: { decision: 'decline' } },
+    })
+    expect(currentThreadApprovals(store())).toMatchObject([{ requestId: 'a-request' }])
+    emitRecv(resolved('a-request'))
+    expect(currentThreadApprovals(store())).toEqual([])
+  })
+
+  it('发送被拒绝时保留审批并可重试，确认前防止重复提交', async () => {
+    const store = useCodex.getState
+    const address = { targetId: 'local', agent: 'codex', threadId: 'a' } as const
+    await store().ensureOpen('local', 'codex')
+    useCodex.setState({ currentThreadId: 'a' })
+    emitRecv(approval('a-request', 'a'))
+    const submissions = () => store().sessions[sessionKey('local', 'codex')]?.approvalSubmissions
+    let rejectDelivery!: (error: Error) => void
+    const delivery = new Promise<unknown>((_, reject) => { rejectDelivery = reject })
+    callMock.mockImplementation((method: string, params?: CallParams) => {
+      if (method === 'codex.send' && params?.msg && !params.msg.method) return delivery
+      return fakeCall(method, params)
+    })
+
+    const submit = store().respondApproval(address, 'a-request', 'decline')
+    expect(submissions()?.has('a-request')).toBe(true)
+    await expect(store().respondApproval(address, 'a-request', 'decline')).resolves.toBe(false)
+    expect(callMock.mock.calls.filter(([method, params]) => method === 'codex.send' && !params.msg.method)).toHaveLength(1)
+    rejectDelivery(new Error('模拟发送失败'))
+    await expect(submit).resolves.toBe(false)
+    expect(store().error).toContain('模拟发送失败')
+    expect(submissions()).toBeUndefined()
+    expect(currentThreadApprovals(store())).toMatchObject([{ requestId: 'a-request' }])
+
+    callMock.mockImplementation(fakeCall)
+    await expect(store().respondApproval(address, 'a-request', 'decline')).resolves.toBe(true)
+    expect(store().error).toBeNull()
+    expect(submissions()?.has('a-request')).toBe(true)
+    expect(currentThreadApprovals(store())).toMatchObject([{ requestId: 'a-request' }])
+    emitRecv(resolved('a-request'))
+    expect(submissions()).toBeUndefined()
+    expect(currentThreadApprovals(store())).toEqual([])
+  })
+
+  it('相同会话和审批 ID 在不同目标或 Agent 间独立', async () => {
+    const store = useCodex.getState
+    for (const [target, agent] of [['local', 'codex'], ['remote', 'codex'], ['local', 'claude']] as const) {
+      await store().ensureOpen(target, agent)
+      emitRecv(approval('same-request', 'same-thread'), agent, target)
+    }
+    useCodex.setState({ currentThreadId: 'same-thread', currentTargetId: 'remote' })
+    const local = { targetId: 'local', agent: 'codex', threadId: 'same-thread' } as const
+    const remote = { ...local, targetId: 'remote' }
+    const before = callMock.mock.calls.length
+    await store().respondApproval(local, 'same-request', 'decline')
+    expect(callMock.mock.calls).toHaveLength(before)
+    await store().respondApproval(remote, 'same-request', 'decline')
+    expect(callMock).toHaveBeenLastCalledWith('codex.send', {
+      targetId: 'remote', agent: 'codex', msg: { id: 'same-request', result: { decision: 'decline' } },
+    })
+    emitRecv(resolved('same-request'), 'codex', 'remote')
+    expect(currentThreadApprovals(store())).toEqual([])
+    useCodex.setState({ currentTargetId: 'local' })
+    expect(currentThreadApprovals(store())).toMatchObject([{ requestId: 'same-request' }])
+    useCodex.setState({ currentAgent: 'claude' })
+    expect(currentThreadApprovals(store())).toMatchObject([{ requestId: 'same-request' }])
+  })
+
+  it('侧聊只显示自己的审批，收起后保留待处理请求', async () => {
+    const store = useCodex.getState
+    useCodex.setState({ currentThreadId: 'parent' })
+    await store().ensureOpen('local', 'codex')
+    store().openSideChat()
+    const key = currentChatKey(store())
+    useCodex.setState({ sideChats: { [key]: { ...store().sideChats[key]!, threadId: 'side' } } })
+    emitRecv(approval('main-request', 'parent'))
+    emitRecv(approval('side-request', 'side'))
+
+    expect(currentThreadApprovals(store())).toMatchObject([{ requestId: 'main-request' }])
+    expect(currentSideApprovals(store())).toMatchObject([{ requestId: 'side-request' }])
+    const side = { targetId: 'local', agent: 'codex', threadId: 'side' } as const
+    store().closeSideChat()
+    const before = callMock.mock.calls.length
+    await store().respondApproval(side, 'side-request', 'decline')
+    expect(callMock.mock.calls).toHaveLength(before)
+    expect(currentSideApprovals(store())).toEqual([])
+
+    store().openSideChat()
+    expect(currentSideApprovals(store())).toMatchObject([{ requestId: 'side-request' }])
+    await store().respondApproval(side, 'side-request', 'decline')
+    expect(callMock).toHaveBeenLastCalledWith('codex.send', {
+      targetId: 'local', agent: 'codex', msg: { id: 'side-request', result: { decision: 'decline' } },
+    })
+    emitRecv(resolved('side-request'))
+    expect(currentSideApprovals(store())).toEqual([])
+    expect(currentThreadApprovals(store())).toMatchObject([{ requestId: 'main-request' }])
+  })
+})
+
+describe('输入框草稿标识', () => {
+  const key = () => composerDraftKey(useCodex.getState())
+
+  it('再次打开同一项目的新对话时复用草稿，区分每次导航', () => {
+    const first = key()
+    const revision = useCodex.getState().composerDraftRevision
+    useCodex.getState().startDraft('codex')
+    expect(key()).toBe(first)
+    expect(useCodex.getState().composerDraftRevision).toBeGreaterThan(revision)
+  })
+
+  it('切换 Agent 时保留输入草稿，只重置权限选择', () => {
+    const first = key()
+    const accessRevision = useCodex.getState().access.draftRevision
+    useCodex.getState().setDraftAgent('claude')
+    expect(useCodex.getState().currentAgent).toBe('claude')
+    expect(useCodex.getState().access.draftRevision).toBeGreaterThan(accessRevision)
+    expect(key()).toBe(first)
+    useCodex.getState().setDraftAgent('codex')
+    expect(key()).toBe(first)
+  })
+
+  it('切回已打开的会话时恢复其草稿标识', () => {
+    useCodex.setState({ currentThreadId: 'first' })
+    const first = key()
+    useCodex.setState({ currentThreadId: 'second' })
+    expect(key()).not.toBe(first)
+    useCodex.getState().startDraft('codex')
+    expect(key()).not.toBe(first)
+    useCodex.setState({ currentThreadId: 'first' })
+    expect(key()).toBe(first)
+  })
+})
+
+describe('输入框 Agent 错误', () => {
+  const store = useCodex.getState
+
+  it('远端缺少 Codex 时，切到 Claude 会清除 Codex 的发送错误并保留草稿', async () => {
+    let finishClaude!: () => void
+    const claude = new Promise((resolve) => {
+      finishClaude = () => resolve({ initialize: {}, lastSeq: 0 })
+    })
+    callMock.mockImplementation(async (method: string, params?: CallParams) => {
+      if (method === 'server.req' && params?.method === 'codex.open') {
+        if (params.params?.agent === 'claude') return claude
+        throw new Error(`${params.params?.agent} not found`)
+      }
+      return fakeCall(method, params)
+    })
+    store().setContext('remote', '/project')
+    const draftKey = composerDraftKey(store())
+    const probing = store().probeAgents('remote')
+    const sending = store().send('你好')
+
+    await expect(sending).resolves.toBe(false)
+    expect(store().error).toContain('远端未找到 codex')
+    finishClaude()
+    await probing
+
+    expect(store().currentAgent).toBe('claude')
+    expect(store().error).toBeNull()
+    expect(composerDraftKey(store())).toBe(draftKey)
+    await expect(store().send('你好')).resolves.toBe(true)
+    expect(callMock.mock.calls.filter(([, params]) => params?.msg?.method === 'turn/start')
+      .map(([, params]) => [params.targetId, params.agent])).toEqual([['remote', 'claude']])
+    await store().refreshThreads()
+  })
+
+  it('切到另一个目标的 Claude 草稿后忽略旧 Codex 发送的迟到错误', async () => {
+    let failCodex!: () => void
+    const opening = new Promise<never>((_, reject) => {
+      failCodex = () => reject(new Error('codex not found'))
+    })
+    callMock.mockImplementation((method: string, params?: CallParams) =>
+      method === 'server.req' && params?.method === 'codex.open' ? opening : fakeCall(method, params))
+    useCodex.setState({ agents: {
+      local: { codex: { state: 'unavailable' }, claude: { state: 'ready' }, pi: { state: 'unavailable' } },
+    } })
+    store().setContext('remote', '/old')
+    const sending = store().send('你好')
+    store().setContext('local', '/new')
+    expect(store().currentAgent).toBe('claude')
+    failCodex()
+
+    await expect(sending).resolves.toBe(false)
+    expect(store().sessions[sessionKey('remote', 'codex')]?.openError).toContain('远端未找到 codex')
+    expect(store().error).toBeNull()
+  })
+
+  const failCodexOpen = () => callMock.mockImplementation(async (method: string, params?: CallParams) => {
+    if (method === 'server.req' && params?.method === 'codex.open' && params.params?.agent === 'codex') {
+      throw new Error('codex not found')
+    }
+    return fakeCall(method, params)
+  })
+
+  it('打开 Codex 会话失败时，报错不写进仍在显示的其他对话', async () => {
+    failCodexOpen()
+    store().setContext('remote', '/project')
+    useCodex.setState({ currentAgent: 'claude', currentThreadId: 'claude-thread' })
+
+    await store().openThread('codex-thread', 'codex')
+
+    expect(store().currentThreadId).toBe('claude-thread')
+    expect(store().error).toBeNull()
+    expect(store().notice).toContain('远端未找到 codex')
+  })
+
+  it('侧栏操作非当前会话失败时改用提示，当前会话失败仍写入输入框', async () => {
+    failCodexOpen()
+    store().setContext('remote', '/project')
+    useCodex.setState({ currentAgent: 'claude', currentThreadId: 'claude-thread' })
+
+    await expect(store().renameThread('codex-thread', 'codex', '新名')).resolves.toBe(false)
+    expect(store().error).toBeNull()
+    expect(store().notice).toContain('远端未找到 codex')
+
+    useCodex.setState({ currentAgent: 'codex', currentThreadId: 'codex-thread', notice: null })
+    await expect(store().renameThread('codex-thread', 'codex', '新名')).resolves.toBe(false)
+    expect(store().error).toContain('远端未找到 codex')
+  })
+})
+
+it('连接后预取 pi 模型，首条消息才创建会话并使用所选模型', async () => {
+  const originalModels = useModels.getState()
+  const key = sessionKey('local', 'pi')
+  const model = { id: 'provider/model', model: 'provider/model', displayName: '测试模型' }
+  callMock.mockImplementation((method: string, params?: CallParams) => {
+    const msg = params?.msg
+    if (method === 'codex.send' && msg?.method === 'model/list' && msg.id !== undefined) {
+      queueMicrotask(() => emitRecv({ id: msg.id, result: { data: [model] } }, 'pi'))
+      return Promise.resolve({})
+    }
+    return fakeCall(method, params)
+  })
+  const store = useCodex.getState
+  useModels.setState({ lists: {} })
+  const requests = () => callMock.mock.calls.flatMap(([method, params]) => method === 'codex.send' ? [params.msg] : [])
+  try {
+    expect(await store().ensureOpen('local', 'pi')).toBe(true)
+    await vi.waitFor(() => expect(useModels.getState().lists[key]?.models).toHaveLength(1))
+    store().startDraft('pi')
+    expect(store().currentThreadId).toBeNull()
+    expect(requests().some((msg) => msg.method === 'thread/start' || msg.method === 'turn/start')).toBe(false)
+
+    useModels.getState().setPrefs('pi', { model: model.model })
+    expect(await store().send('首条消息')).toBe(true)
+    expect(requests().filter((msg) => msg.method === 'thread/start')).toHaveLength(1)
+    expect(requests()).toContainEqual(expect.objectContaining({
+      method: 'turn/start',
+      params: expect.objectContaining({ threadId: 't1', model: model.model }),
+    }))
+  } finally {
+    useModels.setState(originalModels)
+  }
+})
+
+it('新会话沿用最近确认发送的配置，排队按入队时的配置发送', async () => {
+  const originalModels = useModels.getState()
+  const chat = useCodex.getState
+  const threadId = 'model-source'
+  const model = (id: string) => ({ model: id, supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }] })
+  let turnCount = 0
+  let rejectSend = false
+  callMock.mockImplementation(async (method: string, params?: CallParams) => {
+    const msg = params?.msg
+    if (method === 'codex.send' && msg?.method === 'model/list') {
+      emitRecv({ id: msg.id, result: { data: [model('a'), model('b')] } })
+      return {}
+    }
+    if (method === 'codex.send' && msg?.method === 'turn/start') {
+      emitRecv(rejectSend
+        ? { id: msg.id, error: { code: -32603, message: '发送失败' } }
+        : { id: msg.id, result: { turn: { id: `model-turn-${++turnCount}`, status: 'inProgress', items: [] } } })
+      return {}
+    }
+    return fakeCall(method, params)
+  })
+  const finishTurn = () => emitRecv({ method: 'turn/completed', params: {
+    threadId, turn: { id: `model-turn-${turnCount}`, status: 'completed', items: [] },
+  } })
+  const setPrefs = (model: string, effort: string, id: string | null = threadId) => {
+    useModels.getState().setPrefs('codex', { model, effort }, { targetId: 'local', threadId: id })
+  }
+  const defaults = () => useModels.getState().prefs.codex
+
+  try {
+    useModels.setState({ prefs: {}, draftPrefs: {}, threadPrefs: {}, lists: {} })
+    await chat().ensureOpen('local', 'codex')
+    await vi.waitFor(() => expect(useModels.getState().lists['codex:local']?.models).toHaveLength(2))
+    emitRecv({ method: 'thread/started', params: { thread: { id: threadId, status: { type: 'idle' }, turns: [] } } })
+    useCodex.setState({ currentThreadId: threadId })
+    setPrefs('a', 'high')
+    setPrefs('b', 'low', 'another-thread')
+    expect(defaults()).toBeUndefined()
+    await expect(chat().send('继续旧对话')).resolves.toBe(true)
+    expect(defaults()).toMatchObject({ model: 'a', effort: 'high' })
+
+    setPrefs('b', 'low')
+    await expect(chat().send('排队')).resolves.toBe(true)
+    expect(defaults()).toMatchObject({ model: 'a', effort: 'high' })
+    setPrefs('a', 'low')
+    finishTurn()
+    await vi.waitFor(() => expect(defaults()).toMatchObject({ model: 'b', effort: 'low' }))
+    finishTurn()
+
+    rejectSend = true
+    await expect(chat().send('失败的发送')).resolves.toBe(false)
+    expect(defaults()).toMatchObject({ model: 'b', effort: 'low' })
+    rejectSend = false
+    chat().startDraft('codex')
+    setPrefs('a', 'high', null)
+    chat().startDraft('codex')
+    // 冷启动时首发也要等到模型目录就绪，才能验证已保存的选择是否可用。
+    useModels.getState().invalidate('local', 'codex')
+    await expect(chat().send('新对话')).resolves.toBe(true)
+    const sends = callMock.mock.calls.filter(([method, params]) => method === 'codex.send' && params?.msg?.method === 'turn/start')
+    expect(sends.map(([, params]) => params.msg.params)).toMatchObject([
+      { threadId, model: 'a', effort: 'high' },
+      { threadId, model: 'b', effort: 'low' },
+      { threadId, model: 'a', effort: 'low' },
+      { threadId: 't1', model: 'b', effort: 'low' },
+    ])
+  } finally {
+    useModels.setState(originalModels)
+  }
+})
+
+it('桌面打开只加载最近页，向前加载时保留当前选中的会话', async () => {
+  const cursors: (string | null | undefined)[] = []
+  callMock.mockImplementation((method: string, params?: CallParams) => {
+    const msg = params?.msg
+    if (method !== 'codex.send' || !msg) return fakeCall(method, params)
+    if (msg.method === 'thread/resume') {
+      queueMicrotask(() => emitRecv({ id: msg.id, result: { thread: { id: 'history', status: { type: 'idle' }, turns: [] } } }))
+    } else if (msg.method === 'thread/turns/list') {
+      const cursor = msg.params?.cursor
+      cursors.push(cursor)
+      const id = cursor ? 'older' : 'recent'
+      const turn = { id, status: 'completed', items: [{ id, type: 'agentMessage', text: id }] }
+      queueMicrotask(() => emitRecv({ id: msg.id, result: { data: [turn], nextCursor: cursor ? null : 'previous' } }))
+    } else {
+      return fakeCall(method, params)
+    }
+    return Promise.resolve({})
+  })
+  const store = useCodex.getState
+  await store().openThread('history')
+  expect(store().currentThreadId).toBe('history')
+  expect(cursors).toEqual([null])
+  expect(viewItems('history').map(({ id }) => id)).toEqual(['recent'])
+  const captureScroll = vi.fn()
+  await store().loadEarlierHistory(captureScroll)
+  expect(captureScroll).toHaveBeenCalledOnce()
+  expect(cursors).toEqual([null, 'previous'])
+  expect(store().currentThreadId).toBe('history')
+  expect(viewItems('history').map(({ id }) => id)).toEqual(['older', 'recent'])
+})
+
+it('侧边分支加载自己的更早历史，切走时丢弃迟到的页', async () => {
+  await useCodex.getState().ensureOpen('local', 'codex')
+  const sessionId = sessionKey('local', 'codex')
+  const parent = { targetId: 'local', agent: 'codex', threadId: 'parent' } as const
+  useCodex.setState({ currentThreadId: parent.threadId })
+  const ownerKey = currentChatKey(useCodex.getState())
+  useCodex.setState((state) => {
+    const session = state.sessions[sessionId]!
+    return {
+      sideChats: { [ownerKey]: { ...newSideChat(parent, null), open: true, forked: true, threadId: 'branch' } },
+      sessions: { ...state.sessions, [sessionId]: { ...session, state: { threads: {
+        [parent.threadId]: { id: parent.threadId, status: 'idle', activeTurnId: null, items: [], pendingApprovals: [] },
+        branch: { id: 'branch', status: 'idle', activeTurnId: null, items: [], pendingApprovals: [], historyCursor: { turns: 'older' } },
+      } } } },
+    }
+  })
+  const replies: Array<() => void> = []
+  const cursors: Array<string | null | undefined> = []
+  callMock.mockImplementation((method: string, params?: CallParams) => {
+    const msg = params?.msg
+    if (method !== 'codex.send' || msg?.method !== 'thread/turns/list') return fakeCall(method, params)
+    expect(msg.params?.threadId).toBe('branch')
+    cursors.push(msg.params?.cursor)
+    replies.push(() => emitRecv({ id: msg.id, result: {
+      data: [{ id: 'old-turn', status: 'completed', items: [{ id: 'old-item', type: 'agentMessage', text: '旧消息' }] }],
+      nextCursor: 'older-again',
+    } }))
+    return Promise.resolve({})
+  })
+
+  const capture = vi.fn()
+  const first = useCodex.getState().loadEarlierHistory(capture, ownerKey)
+  replies.shift()?.()
+  await first
+  expect(capture).toHaveBeenCalledOnce()
+  expect(viewItems('branch').map(({ id }) => id)).toEqual(['old-item'])
+  expect(viewItems(parent.threadId)).toEqual([])
+
+  const second = useCodex.getState().loadEarlierHistory(capture, ownerKey)
+  useCodex.setState({ currentThreadId: 'other' })
+  replies.shift()?.()
+  await second
+  expect(cursors).toEqual(['older', 'older-again'])
+  expect(capture).toHaveBeenCalledOnce()
 })
 
 describe('发送时的乐观用户消息', () => {
@@ -90,9 +1099,13 @@ describe('发送时的乐观用户消息', () => {
     expect(viewItems(DRAFT_THREAD_ID)).toMatchObject([{ kind: 'user', text: '你好', pending: true }])
     expect(useCodex.getState().sending).toBe(true)
     expect(useCodex.getState().sendingMessage?.key).toBe(pendingSendKey({ targetId: 'local', agent: 'codex', threadId: DRAFT_THREAD_ID }))
+    // 会话 id 还没返回，侧栏先显示占位行。
+    expect(pendingDraftFor(useCodex.getState(), 'local', null)).toEqual({ targetId: 'local', cwd: null, agent: 'codex', title: '你好' })
+    expect(pendingDraftFor(useCodex.getState(), 'local', '/other')).toBeNull()
 
     gate.resolve?.({ initialize: {}, lastSeq: 0 })
     await expect(sending).resolves.toBe(true)
+    expect(pendingDraftFor(useCodex.getState(), 'local', null)).toBeNull()
     expect(viewItems('t1')).toMatchObject([{ kind: 'user', text: '你好' }])
     expect(useCodex.getState().sendingMessage).toBeNull()
   })
@@ -110,6 +1123,31 @@ describe('发送时的乐观用户消息', () => {
     expect(viewItems('t1').map((item) => item.id)).toEqual(['u1'])
   })
 
+  it.each(['codex', 'claude', 'pi'] as const)('%s 发送带图消息时使用占位 ID，实时回显与完成快照只显示一条', async (agent) => {
+    useCodex.setState({ currentAgent: agent })
+    const url = 'data:image/png;base64,AAAA'
+    const input: UserInput[] = [{ type: 'text', text: '看图', text_elements: [] }, { type: 'image', url }]
+    await expect(useCodex.getState().send('看图', { input })).resolves.toBe(true)
+    const calls = callMock.mock.calls.filter(([method, params]) => method === 'codex.send' && params?.msg?.method === 'turn/start')
+    expect(calls).toHaveLength(1)
+    const clientId = calls[0]?.[1].msg.params.clientUserMessageId
+    expect(clientId).toEqual(expect.any(String))
+    expect(viewItems('t1', agent)[0]?.id).toBe(clientId)
+
+    const user = { type: 'userMessage', clientId, content: input }
+    emitRecv({ method: 'item/completed', params: {
+      threadId: 't1', turnId: 'turn1', item: { ...user, id: 'live-user' }, completedAtMs: 1760000000000,
+    } }, agent)
+    emitRecv({ method: 'item/agentMessage/delta', params: { threadId: 't1', turnId: 'turn1', itemId: 'reply', delta: '看到了' } }, agent)
+    emitRecv({ method: 'turn/completed', params: { threadId: 't1', turn: {
+      id: 'turn1', status: 'completed', items: [{ ...user, id: 'snapshot-user' }],
+    } } }, agent)
+    expect(viewItems('t1', agent)).toMatchObject([
+      { id: clientId, kind: 'user', text: '看图', images: [url], sentAt: 1760000000000 },
+      { id: 'reply', kind: 'agent', text: '看到了' },
+    ])
+  })
+
   it('请求子代理时只发送一轮，并把委派请求放在这一轮的正文中', async () => {
     await expect(useCodex.getState().send('核对文档', { delegate: true })).resolves.toBe(true)
     const turns = callMock.mock.calls
@@ -120,7 +1158,7 @@ describe('发送时的乐观用户消息', () => {
     ])
   })
 
-  it('发送失败时撤回占位、复位 sending 并返回 false', async () => {
+  it('发送失败时保留带失败状态的气泡、复位 sending 并返回 false', async () => {
     callMock.mockImplementation(async (method: string, params?: CallParams) => {
       if (method === 'codex.send' && params?.msg?.method === 'turn/start') throw new Error('turn 失败')
       return fakeCall(method, params)
@@ -128,11 +1166,601 @@ describe('发送时的乐观用户消息', () => {
     await expect(useCodex.getState().send('你好')).resolves.toBe(false)
     expect(useCodex.getState().sending).toBe(false)
     expect(useCodex.getState().sendingMessage).toBeNull()
-    expect(viewItems('t1').filter((item) => item.kind === 'user')).toEqual([])
+    expect(viewItems('t1').filter((item) => item.kind === 'user')).toMatchObject([
+      { kind: 'user', text: '你好', pending: true, sendError: 'failed' },
+    ])
   })
 })
 
+describe.each(['codex', 'claude', 'pi'] as const)('%s 侧边对话', (agent) => {
+  it('侧聊首条消息携带图片与引用，并在发送成功后清空自己的草稿', async () => {
+    callMock.mockImplementation((method: string, params?: CallParams) =>
+      params?.method === 'codex.open'
+        ? Promise.resolve({ initialize: {}, lastSeq: 0, capabilities: { ephemeralNoTools: true } })
+        : fakeCall(method, params))
+    const store = useCodex.getState
+    useCodex.setState({ currentThreadId: 'parent', currentAgent: agent })
+    store().openSideChat('上下文')
+    const key = currentChatKey(store())
+    const { draftId } = store().sideChats[key]!
+    const dataUrl = 'data:image/png;base64,AAAA'
+    const draft = '查看 [diagram.png]'
+    store().updateSideDraft(key, draftId, () => ({
+      draft, attachments: [{ id: 'image', kind: 'image', name: 'diagram.png', size: 3, dataUrl }],
+    }))
+    await expect(store().sendSide(draft, 'queue')).resolves.toBe(true)
+    expect(callMock.mock.calls.find(([, params]) => params?.msg?.method === 'turn/start')?.[1].msg.params).toMatchObject({
+      threadId: 't1', input: expect.arrayContaining([
+        { type: 'text', text: expect.stringContaining('> 上下文'), text_elements: [] },
+        { type: 'image', url: dataUrl },
+      ]),
+    })
+    expect(store().currentThreadId).toBe('parent')
+    expect(store().sideChats[key]).toMatchObject({ draft: '', attachments: [], annotations: [] })
+  })
+
+  it('首次发送时在等待 Agent 启动之前显示消息，启动失败时保留气泡', async () => {
+    let failOpen!: (error: Error) => void
+    const opening = new Promise<never>((_, reject) => { failOpen = reject })
+    callMock.mockImplementation((method: string, params?: CallParams) =>
+      params?.method === 'codex.open' ? opening : fakeCall(method, params))
+    const store = useCodex.getState
+    useCodex.setState({ currentThreadId: 'parent', currentCwd: '/project', currentAgent: agent, sideChats: {} })
+    store().openSideChat()
+    store().setSideDraft('首条追问')
+    const side = () => store().sideChats[currentChatKey(store())]
+    const sending = store().sendSide('首条追问', 'queue')
+    expect(side()).toMatchObject({ threadId: null, initialSend: { text: '首条追问', pending: true } })
+    failOpen(new Error('无法启动 Agent'))
+    await sending
+    expect(side()).toMatchObject({
+      threadId: null, draft: '首条追问', busy: false, initialSend: { text: '首条追问', sendError: 'failed' },
+    })
+  })
+
+  it('首次发送才开临时会话，切换主会话后能找回侧聊并独立结束', async () => {
+    callMock.mockImplementation((method: string, params?: CallParams) =>
+      params?.method === 'codex.open'
+        ? Promise.resolve({ initialize: {}, lastSeq: 0, capabilities: { ephemeralNoTools: true } })
+        : fakeCall(method, params))
+    useCodex.setState({ currentThreadId: 'parent', currentCwd: '/project', currentAgent: agent, sideChats: {} })
+    const store = useCodex.getState
+    store().openSideChat('一段引用')
+    const owner = JSON.stringify(['local', '/project', agent, 'parent'])
+    expect(callMock).not.toHaveBeenCalled()
+    expect(store().sideChats[owner]).toMatchObject({ draft: '', annotations: [{ quote: '一段引用' }] })
+    await store().sendSide('', 'queue')
+    expect(store().currentThreadId).toBe('parent')
+    expect(store().sideChats[owner]).toMatchObject({ threadId: 't1', draft: '', annotations: [] })
+    expect(callMock.mock.calls.map(([, params]) => params)).toContainEqual(expect.objectContaining({
+      agent, msg: expect.objectContaining({ method: 'thread/start', params: { cwd: '/project', ephemeral: true } }),
+    }))
+    store().setSideDraft('追问')
+    store().closeSideChat()
+    useCodex.setState({ currentThreadId: 'other' })
+    store().openSideChat()
+    expect(Object.values(store().sideChats).find(chat => chat.open)?.threadId).toBeNull()
+    useCodex.setState({ currentThreadId: 'parent' })
+    store().openSideChat()
+    expect(store().sideChats[owner]).toMatchObject({ threadId: 't1', draft: '追问' })
+    emitRecv({ method: 'turn/completed', params: { threadId: 't1', turn: { id: 'turn1', status: 'completed', items: [] } } }, agent)
+    await store().sendSide('追问', 'queue')
+    expect(callMock.mock.calls.filter(([, params]) => params?.msg?.method === 'thread/start')).toHaveLength(1)
+    expect(callMock.mock.calls.filter(([, params]) => params?.msg?.method === 'turn/start')).toHaveLength(2)
+    emitRecv({ method: 'turn/completed', params: { threadId: 't1', turn: { id: 'turn1', status: 'completed', items: [] } } }, agent)
+    await store().endSideChat()
+    expect(store().sessions[sessionKey('local', agent)]?.state.threads.t1).toBeUndefined()
+    expect(store().sideChats[owner]).toBeUndefined()
+    expect(Object.keys(store().sideChats)).toHaveLength(1)
+  })
+
+  it('确认结束后先中断侧聊，停止排队发送并释放临时会话', async () => {
+    callMock.mockImplementation((method: string, params?: CallParams) =>
+      params?.method === 'codex.open'
+        ? Promise.resolve({ initialize: {}, lastSeq: 0, capabilities: { ephemeralNoTools: true } })
+        : fakeCall(method, params))
+    useCodex.setState({ currentThreadId: 'parent', currentAgent: agent })
+    const store = useCodex.getState
+    const requests = (method: string) => callMock.mock.calls.flatMap(([, params]) =>
+      params?.msg?.method === method ? [params] : [])
+    store().openSideChat()
+    await store().sendSide('运行中的消息', 'queue')
+    await store().sendSide('排队消息', 'queue')
+    const queueKey = pendingSendKey({ targetId: 'local', agent, threadId: 't1' })
+    expect(store().pendingSends[queueKey]).toHaveLength(1)
+
+    await store().endSideChat()
+    expect(requests('turn/interrupt')).toHaveLength(0)
+    const ending = store().endSideChat(true)
+    await store().endSideChat(true)
+    expect(requests('turn/interrupt')).toEqual([expect.objectContaining({
+      agent, msg: expect.objectContaining({ params: { threadId: 't1', turnId: 'turn1' } }),
+    })])
+    expect(requests('thread/unsubscribe')).toHaveLength(0)
+    // 即使该轮恰好自然结束，也不能开始发送队列里的下一条。
+    emitRecv({ method: 'turn/completed', params: { threadId: 't1', turn: { id: 'turn1', status: 'completed', items: [] } } }, agent)
+    await ending
+
+    expect(requests('thread/unsubscribe')).toEqual([expect.objectContaining({
+      agent, msg: expect.objectContaining({ params: { threadId: 't1' } }),
+    })])
+    expect(requests('turn/start')).toHaveLength(1)
+    expect(store().pendingSends[queueKey]).toBeUndefined()
+    expect(store().sideChats).toEqual({})
+    expect(store().currentThreadId).toBe('parent')
+  })
+
+  it.each(['completed', 'interrupted'] as const)('关闭分支后显示空闲并保留 %s 轮次结果', async (outcome) => {
+    const store = useCodex.getState
+    const threadId = 'branch'
+    const key = sessionKey('local', agent)
+    useCodex.setState({ currentThreadId: 'parent', currentAgent: agent })
+    await store().ensureOpen('local', agent)
+    store().openSideChat()
+    const sideKey = currentChatKey(store())
+    useCodex.setState({ sideChats: { [sideKey]: { ...store().sideChats[sideKey]!, threadId, forked: true } } })
+
+    const turn = {
+      id: 'branch-turn', status: outcome, rootTurnId: null, itemsView: 'full' as const,
+      error: null, startedAt: null, completedAt: null, durationMs: null,
+      items: [{
+        type: 'agentMessage' as const, id: 'reply', text: '分支回复',
+        phase: null, memoryCitation: null, moderation: null, delivery: null, questions: null,
+      }],
+    }
+    const finish = () => emitRecv({ method: 'turn/completed', params: { threadId, turn } }, agent)
+    emitRecv({ method: 'turn/started', params: { threadId, turn: { id: turn.id, status: 'inProgress', items: [] } } }, agent)
+    if (outcome === 'completed') finish()
+    useThreadPrefs.getState().setUnread('local', `${agent}:${threadId}`, true)
+    callMock.mockClear()
+
+    const closing = store().endSideChat(true)
+    if (outcome === 'interrupted') {
+      expect(callMock.mock.calls).toContainEqual(['codex.send', expect.objectContaining({
+        agent, msg: expect.objectContaining({ method: 'turn/interrupt', params: { threadId, turnId: turn.id } }),
+      })])
+      finish()
+    }
+    await closing
+
+    const threads = () => store().sessions[key]!.state.threads
+    expect(store().sideChats[sideKey]).toBeUndefined()
+    expect(store().currentThreadId).toBe('parent')
+    expect(threads()[threadId]).toMatchObject({ activity: outcome, turns: [{ outcome }], items: [{ text: '分支回复' }] })
+    expect(threadDisplayStatus(threads(), threadId)).toBe('idle')
+    expect(useThreadPrefs.getState().byTarget.local?.unread[`${agent}:${threadId}`]).toBeUndefined()
+    expect(callMock.mock.calls).toContainEqual(['server.req', {
+      targetId: 'local', method: 'thread.unread.set', params: { agent, threadId, unread: false },
+    }])
+    expect(callMock.mock.calls.some(([, params]) => ['thread/archive', 'thread/unsubscribe'].includes(params?.msg?.method))).toBe(false)
+
+    const history = loadThread({ threads: threads() }, { id: threadId, status: { type: 'idle' }, turns: [turn] })
+    expect(threadDisplayStatus(history.threads, threadId)).toBe('idle')
+    emitRecv({ method: 'turn/started', params: { threadId, turn: { id: 'next', status: 'inProgress', items: [] } } }, agent)
+    expect(threadDisplayStatus(threads(), threadId)).toBe('running')
+    emitRecv({ method: 'turn/completed', params: { threadId, turn: { id: 'next', status: 'completed', items: [] } } }, agent)
+    expect(threadDisplayStatus(threads(), threadId)).toBe('completed')
+  })
+})
+
+it('结束侧聊失败时保留面板、草稿和排队消息，允许重试', async () => {
+  useCodex.setState({ currentThreadId: 'parent' })
+  const store = useCodex.getState
+  store().openSideChat('引用')
+  await store().sendSide('运行中的消息', 'queue')
+  await store().sendSide('排队消息', 'queue')
+  store().setSideDraft('草稿')
+  callMock.mockImplementation((method: string, params?: CallParams) => {
+    if (params?.msg?.method === 'thread/unsubscribe') {
+      emitRecv({ id: params.msg.id, error: { code: -32603, message: '暂时无法结束' } })
+      return Promise.resolve({})
+    }
+    return fakeCall(method, params)
+  })
+
+  const ending = store().endSideChat(true)
+  emitRecv({ method: 'turn/completed', params: { threadId: 't1', turn: { id: 'turn1', status: 'interrupted', items: [] } } })
+  await ending
+  expect(store().sideChats[currentChatKey(store())]).toMatchObject({ open: true, busy: false, draft: '草稿', error: '暂时无法结束' })
+  const queueKey = pendingSendKey({ targetId: 'local', agent: 'codex', threadId: 't1' })
+  expect(store().pendingSends[queueKey]).toMatchObject([{ text: '排队消息', error: '结束侧聊失败，队列已暂停' }])
+
+  callMock.mockImplementation(fakeCall)
+  await store().endSideChat(true)
+  expect(store().sideChats).toEqual({})
+  expect(store().pendingSends[queueKey]).toBeUndefined()
+})
+
+it('旧 Pi 服务缺少无工具能力时保留草稿和引用并显示升级提示', async () => {
+  useCodex.setState({ currentThreadId: 'parent', currentAgent: 'pi' })
+  const store = useCodex.getState
+  store().openSideChat('片段')
+  store().setSideDraft('追问')
+  await store().sendSide('追问', 'queue')
+  expect(Object.values(store().sideChats)[0]).toMatchObject({
+    draft: '追问', annotations: [{ quote: '片段' }], threadId: null, error: expect.stringContaining('升级'),
+  })
+  expect(callMock.mock.calls.some(([, params]) => params?.msg?.method === 'thread/start')).toBe(false)
+})
+
+it('服务端关闭临时会话后保留摘录，重新开始时继续使用同一主会话', async () => {
+  const store = useCodex.getState
+  useCodex.setState({ currentThreadId: 'parent' })
+  store().openSideChat('一段摘录')
+  await store().sendSide('', 'queue')
+  emitRecv({ method: 'thread/closed', params: { threadId: 't1' } })
+  expect(Object.values(store().sideChats)[0]?.expired).toBe(true)
+  await store().restartSideChat()
+  expect(Object.values(store().sideChats)[0]).toMatchObject({ threadId: null, expired: false, draft: '> 一段摘录' })
+  expect(store().currentThreadId).toBe('parent')
+})
+
+it('侧聊发送时拼入编辑后的引用，保留提交期间新加的引用', async () => {
+  useCodex.setState({ currentThreadId: 'parent' })
+  const store = useCodex.getState
+  const side = () => store().sideChats[currentChatKey(store())]!
+  let turnRequestId: number | undefined
+  callMock.mockImplementation((method: string, params?: CallParams) => {
+    if (method === 'codex.send' && params?.msg?.method === 'turn/start') {
+      turnRequestId = params.msg.id
+      return Promise.resolve({})
+    }
+    return fakeCall(method, params)
+  })
+  store().openSideChat('原引用')
+  store().addSideAnnotation('移除这条', '')
+  const [original, removed] = side().annotations
+  store().editSideAnnotation(original!.id, '修改后\n第二行')
+  store().removeSideAnnotation(removed!.id)
+  store().setSideDraft('追问')
+
+  const sending = store().sendSide('追问', 'queue')
+  await vi.waitFor(() => expect(turnRequestId).toBeDefined())
+  const request = callMock.mock.calls.find(([, params]) => params?.msg?.id === turnRequestId && params.msg.method === 'turn/start')
+  expect(request?.[1].msg.params.input).toEqual([
+    expect.objectContaining({ type: 'text', text: '> 修改后\n> 第二行\n\n追问' }),
+  ])
+  store().openSideChat('下次发送的引用')
+  emitRecv({ id: turnRequestId, result: { turn: { id: 'turn1', status: 'inProgress', items: [] } } })
+  await sending
+  expect(side()).toMatchObject({ draft: '', annotations: [{ quote: '下次发送的引用' }] })
+})
+
+it('重开临时侧聊后按原顺序保留队列，用户确认后才发送', async () => {
+  const store = useCodex.getState
+  useCodex.setState({ currentThreadId: 'parent' })
+  store().openSideChat()
+  await store().sendSide('正在进行的消息', 'queue')
+  await store().sendSide('排队一', 'queue')
+  await store().sendSide('排队二', 'queue')
+  emitRecv({ method: 'thread/closed', params: { threadId: 't1' } })
+  const oldAddress = { targetId: 'local', agent: 'codex', threadId: 't1' } as const
+  expect(store().pendingSends[pendingSendKey(oldAddress)]?.map((item) => item.text)).toEqual(['排队一', '排队二'])
+  store().retryPendingSend(oldAddress)
+  await store().endSideChat()
+  expect(Object.values(store().sideChats)[0]?.expired).toBe(true)
+
+  callMock.mockImplementation(async (method: string, params?: CallParams) => {
+    if (params?.msg?.method === 'thread/start') {
+      emitRecv({ id: params.msg.id, result: { thread: { id: 't2', status: { type: 'idle' }, turns: [] } } })
+      return {}
+    }
+    return fakeCall(method, params)
+  })
+  await store().restartSideChat()
+  expect(Object.values(store().sideChats)[0]).toMatchObject({ threadId: 't2', expired: false })
+  expect(store().pendingSends[pendingSendKey(oldAddress)]).toBeUndefined()
+  const address = { ...oldAddress, threadId: 't2' }
+  const queue = () => store().pendingSends[pendingSendKey(address)]
+  expect(queue()).toMatchObject([{ text: '排队一', error: expect.stringContaining('继续发送') }, { text: '排队二' }])
+  const turnRequests = () => callMock.mock.calls.filter(([, params]) => params?.msg?.method === 'turn/start')
+  expect(turnRequests()).toHaveLength(1)
+  store().retryPendingSend(address)
+  await vi.waitFor(() => expect(queue()).toMatchObject([{ text: '排队二' }]))
+  expect(turnRequests()).toHaveLength(2)
+  expect(turnRequests()[1]?.[1].msg.params).toMatchObject({ threadId: 't2', input: [{ text: '排队一' }] })
+})
+
+it('运行中的侧聊保护主会话，结束后先释放侧聊再删除主会话', async () => {
+  const store = useCodex.getState
+  useCodex.setState({ currentThreadId: 'parent' })
+  store().openSideChat()
+  await store().sendSide('侧聊消息', 'queue')
+  const requests = () => callMock.mock.calls.map(([, params]) => params?.msg?.method)
+  await expect(store().deleteThread('parent', 'codex')).resolves.toBe(false)
+  await expect(store().archiveThread('parent', 'codex')).resolves.toBe(false)
+  expect(store().notice).toContain('请先停止侧聊')
+  expect(requests()).not.toContain('thread/delete')
+  expect(requests()).not.toContain('thread/archive')
+  expect(store().currentThreadId).toBe('parent')
+
+  emitRecv({ method: 'turn/completed', params: { threadId: 't1', turn: { id: 'turn1', status: 'completed', items: [] } } })
+  await expect(store().deleteThread('parent', 'codex')).resolves.toBe(true)
+  expect(requests().filter((method) => method === 'thread/unsubscribe' || method === 'thread/delete'))
+    .toEqual(['thread/unsubscribe', 'thread/delete'])
+  expect(store().sideChats).toEqual({})
+  expect(store().currentThreadId).toBeNull()
+})
+
+it('从全部会话打开侧聊时沿用主会话的工作目录', async () => {
+  callMock.mockImplementation((method: string, params?: CallParams) => {
+    const msg = params?.msg
+    if (method === 'codex.send' && msg?.method === 'thread/list' && params?.agent === 'codex') {
+      queueMicrotask(() => emitRecv({ id: msg.id, result: { data: [{ id: 'parent', cwd: '/work/project' }] } }))
+      return Promise.resolve({})
+    }
+    return fakeCall(method, params)
+  })
+  useCodex.setState({
+    currentThreadId: 'parent', currentCwd: null,
+  })
+  await useCodex.getState().refreshThreads()
+  useCodex.getState().openSideChat('摘录')
+  expect(Object.values(useCodex.getState().sideChats)[0]?.cwd).toBe('/work/project')
+})
+
 describe('打开历史会话', () => {
+  const history = (id: string, text = id) => ({
+    thread: {
+      id, status: { type: 'idle' },
+      turns: [{ id: 'turn', status: 'completed', items: [{ id: 'reply', type: 'agentMessage', text }] }],
+    },
+  })
+
+  it('打开导入主机上的历史时自动连接，三个 Agent 共用连接和部署', async () => {
+    const remote: SshTarget = { kind: 'ssh', id: 'legacy-remote', name: '开发主机', host: 'dev', port: 22,
+      username: 'user', auth: { kind: 'password' }, hasSavedSecret: true }
+    const original = useTargets.getState()
+    const setState = (state: 'idle' | 'deploying' | 'ready') => useTargets.setState({ states: { [remote.id]: { id: remote.id, state } } })
+    let finishConnect!: () => void
+    const connect = new Promise<void>((resolve) => { finishConnect = resolve })
+    let ready = false
+    callMock.mockImplementation(async (method: string, params?: CallParams) => {
+      if (method === 'target.connect') {
+        setState('deploying')
+        return connect
+      }
+      if (method === 'server.req' && params?.method === 'codex.open' && !ready) {
+        throw Object.assign(new Error(`目标 ${remote.id} 未连接`), { code: 'not_connected' })
+      }
+      const msg = params?.msg
+      if (method === 'codex.send' && msg?.method === 'thread/resume') {
+        queueMicrotask(() => emitRecv({ id: msg.id, result: history('saved') }, params?.agent, remote.id))
+        return {}
+      }
+      return fakeCall(method, params)
+    })
+    const store = useCodex.getState
+    try {
+      useTargets.setState({ targets: [remote] })
+      setState('idle')
+      store().setContext(remote.id, '/project')
+      const openHistory = store().openThread('saved', 'codex')
+      const openAgents = Promise.all([store().ensureOpen(remote.id, 'claude'), store().ensureOpen(remote.id, 'pi')])
+      await vi.waitFor(() => expect(useTargets.getState().states[remote.id]?.state).toBe('deploying'))
+      expect(store().openingThread?.threadId).toBe('saved')
+      expect(callMock.mock.calls.filter(([method]) => method === 'target.connect')).toEqual([['target.connect', { id: remote.id }]])
+      expect(callMock.mock.calls.some(([, params]) => params?.msg?.method === 'thread/resume')).toBe(false)
+
+      ready = true
+      setState('ready')
+      finishConnect()
+      await expect(openAgents).resolves.toEqual([true, true])
+      await openHistory
+      expect(store()).toMatchObject({ currentThreadId: 'saved', openingThread: null, notice: null })
+      expect(store().sessions[sessionKey(remote.id, 'codex')]?.state.threads.saved?.items).toMatchObject([{ text: 'saved' }])
+    } finally {
+      setState('ready')
+      finishConnect()
+      useTargets.setState(original)
+    }
+  })
+
+  it('缺少 SSH 密码时提示连接主机，且不发起无凭据连接', async () => {
+    const remote: SshTarget = { kind: 'ssh', id: 'legacy-password', name: '开发主机', host: 'dev', port: 22,
+      username: 'user', auth: { kind: 'password' } }
+    const original = useTargets.getState()
+    callMock.mockRejectedValue(Object.assign(new Error(`目标 ${remote.id} 未连接`), { code: 'not_connected' }))
+    try {
+      useTargets.setState({ targets: [remote], states: {} })
+      await expect(useCodex.getState().ensureOpen(remote.id)).resolves.toBe(false)
+      expect(callMock.mock.calls.filter(([method]) => method === 'target.connect')).toEqual([])
+      expect(useCodex.getState().sessions[sessionKey(remote.id, 'codex')]?.openError).toBe('项目主机未连接')
+    } finally {
+      useTargets.setState(original)
+    }
+  })
+
+  it.each(['codex', 'claude', 'pi'] as const)('切回 %s 会话时先显示缓存，历史确认后再派发队列', async (agent) => {
+    let hold = false
+    let reply: (() => void) | undefined
+    callMock.mockImplementation((method: string, params?: CallParams) => {
+      const msg = params?.msg
+      const id = msg?.params?.threadId
+      if (method !== 'codex.send' || msg?.method !== 'thread/resume' || !id) return fakeCall(method, params)
+      if (hold && id === 'cached') {
+        reply = () => emitRecv({ id: msg.id, result: history(id, '最新历史') }, agent)
+      } else {
+        queueMicrotask(() => emitRecv({ id: msg.id, result: history(id) }, agent))
+      }
+      return Promise.resolve({})
+    })
+    const store = useCodex.getState
+    await store().openThread('cached', agent)
+    await store().openThread('previous', agent)
+    const chat = { targetId: 'local', agent, threadId: 'cached' }
+    useCodex.setState({ pendingSends: { [pendingSendKey(chat)]: [{
+      id: 500, text: '排队消息', input: [{ type: 'text', text: '排队消息', text_elements: [] }], overrides: {},
+    }] } })
+    hold = true
+    const opening = store().openThread('cached', agent)
+    expect(store()).toMatchObject({ currentThreadId: 'cached', openingThread: chat })
+    expect(viewItems('cached', agent)).toMatchObject([{ text: 'cached' }])
+    await expect(store().send('恢复期间不能发送')).resolves.toBe(false)
+    store().retryPendingSend(chat)
+    await vi.waitFor(() => expect(reply).toBeDefined())
+    const sends = () => callMock.mock.calls.filter(([, params]) => params?.msg?.method === 'turn/start')
+    expect(sends()).toHaveLength(0)
+    reply!()
+    await opening
+    expect(store()).toMatchObject({ currentThreadId: 'cached', openingThread: null })
+    expect(viewItems('cached', agent)[0]).toMatchObject({ text: '最新历史' })
+    await vi.waitFor(() => expect(sends()).toHaveLength(1))
+  })
+
+  it('缓存的历史已丢失时恢复原对话并显示现有错误入口', async () => {
+    let missing = false
+    callMock.mockImplementation((method: string, params?: CallParams) => {
+      const msg = params?.msg
+      const id = msg?.params?.threadId
+      if (method !== 'codex.send' || !id || !['thread/resume', 'thread/read'].includes(msg?.method ?? '')) return fakeCall(method, params)
+      queueMicrotask(() => emitRecv(missing && id === 'cached'
+        ? { id: msg?.id, error: { code: -32600, message: 'thread not loaded: cached' } }
+        : { id: msg?.id, result: history(id) }))
+      return Promise.resolve({})
+    })
+    const store = useCodex.getState
+    await store().openThread('cached')
+    await store().openThread('previous')
+    missing = true
+    const opening = store().openThread('cached')
+    expect(store().currentThreadId).toBe('cached')
+    await opening
+    expect(store()).toMatchObject({ currentThreadId: 'previous', openingThread: null, missingThread: { threadId: 'cached' } })
+    const retry = store().openThread('cached')
+    expect(store().currentThreadId).toBe('previous')
+    await retry
+  })
+
+  it('缓存会话的写入冲突只加载历史，并暂停已有队列', async () => {
+    let occupied = false
+    callMock.mockImplementation((method: string, params?: CallParams) => {
+      const msg = params?.msg
+      const id = msg?.params?.threadId
+      if (method !== 'codex.send' || !id || !['thread/resume', 'thread/read'].includes(msg?.method ?? '')) return fakeCall(method, params)
+      queueMicrotask(() => emitRecv(occupied && msg?.method === 'thread/resume'
+        ? { id: msg.id, error: { code: -32600, message: 'thread cached already has an active writer' } }
+        : { id: msg?.id, result: history(id, occupied ? '只读历史' : id) }))
+      return Promise.resolve({})
+    })
+    const store = useCodex.getState
+    const chat = { targetId: 'local', agent: 'codex', threadId: 'cached' } as const
+    await store().openThread(chat.threadId)
+    await store().openThread('previous')
+    const pendingKey = pendingSendKey(chat)
+    useCodex.setState({ pendingSends: { [pendingKey]: [{
+      id: 501, text: '排队消息', input: [{ type: 'text', text: '排队消息', text_elements: [] }], overrides: {},
+    }] } })
+    occupied = true
+    await store().openThread(chat.threadId)
+    expect(store()).toMatchObject({ currentThreadId: chat.threadId, openingThread: null })
+    expect(viewItems(chat.threadId)).toMatchObject([{ text: '只读历史' }])
+    expect(store().sessions[sessionKey('local', 'codex')]?.threadsAwaitingResume.has(chat.threadId)).toBe(true)
+    expect(store().pendingSends[pendingKey]?.[0]?.error).toContain('另一个 Codex 进程占用')
+    expect(callMock.mock.calls.some(([, params]) => params?.msg?.method === 'turn/start')).toBe(false)
+  })
+
+  it('重连后等重新打开再显示历史，切换请求以最后一次为准', async () => {
+    let hold = false
+    let reply: (() => void) | undefined
+    callMock.mockImplementation((method: string, params?: CallParams) => {
+      const msg = params?.msg
+      const id = msg?.params?.threadId
+      if (method !== 'codex.send' || msg?.method !== 'thread/resume' || !id) return fakeCall(method, params)
+      const respond = () => emitRecv({ id: msg.id, result: history(id) })
+      if (hold && id === 'cached') reply = respond
+      else queueMicrotask(respond)
+      return Promise.resolve({})
+    })
+    const store = useCodex.getState
+    const key = sessionKey('local', 'codex')
+    await store().openThread('cached')
+    await store().openThread('previous')
+    const session = store().sessions[key]!
+    useCodex.setState({ sessions: { [key]: { ...session, opened: false } } })
+    hold = true
+    const stale = store().openThread('cached')
+    expect(store().currentThreadId).toBe('previous')
+    await vi.waitFor(() => expect(reply).toBeDefined())
+    await store().openThread('latest')
+    reply!()
+    await stale
+    expect(store()).toMatchObject({ currentThreadId: 'latest', openingThread: null })
+  })
+
+  it('从缓存预览切到无法加载的对话时，回到上一个已确认的对话', async () => {
+    let hold = false
+    let reply: (() => void) | undefined
+    callMock.mockImplementation((method: string, params?: CallParams) => {
+      const msg = params?.msg
+      const id = msg?.params?.threadId
+      if (method !== 'codex.send' || !id || !['thread/resume', 'thread/read'].includes(msg?.method ?? '')) return fakeCall(method, params)
+      if (id === 'missing') {
+        queueMicrotask(() => emitRecv({ id: msg?.id, error: { code: -32600, message: 'thread not loaded: missing' } }))
+      } else {
+        const respond = () => emitRecv({ id: msg?.id, result: history(id) })
+        if (hold && id === 'cached') reply = respond
+        else queueMicrotask(respond)
+      }
+      return Promise.resolve({})
+    })
+    const store = useCodex.getState
+    await store().openThread('cached')
+    await store().openThread('previous')
+    hold = true
+    const stale = store().openThread('cached')
+    expect(store().currentThreadId).toBe('cached')
+    await vi.waitFor(() => expect(reply).toBeDefined())
+    await store().openThread('missing')
+    expect(store()).toMatchObject({ currentThreadId: 'previous', openingThread: null, missingThread: { threadId: 'missing' } })
+    reply!()
+    await stale
+    expect(store().currentThreadId).toBe('previous')
+  })
+
+  it.each(['writable', 'occupied', 'missing'] as const)('缓存校验中收到轮次完成再切走，按恢复结果 %s 处理旧队列', async (outcome) => {
+    let hold = false
+    let reply: (() => void) | undefined
+    callMock.mockImplementation((method: string, params?: CallParams) => {
+      const msg = params?.msg
+      const id = msg?.params?.threadId
+      if (method !== 'codex.send' || !id || !['thread/resume', 'thread/read'].includes(msg?.method ?? '')) return fakeCall(method, params)
+      const respond = () => {
+        const error = hold && id === 'cached' && (outcome === 'missing' ? 'thread not loaded: cached'
+          : outcome === 'occupied' && msg?.method === 'thread/resume' ? 'thread cached already has an active writer' : null)
+        emitRecv(error ? { id: msg?.id, error: { code: -32600, message: error } } : { id: msg?.id, result: history(id) })
+      }
+      if (hold && id === 'cached' && msg?.method === 'thread/resume') reply = respond
+      else queueMicrotask(respond)
+      return Promise.resolve({})
+    })
+    const store = useCodex.getState
+    const chat = { targetId: 'local', agent: 'codex', threadId: 'cached' } as const
+    const pendingKey = pendingSendKey(chat)
+    await store().openThread(chat.threadId)
+    await store().openThread('previous')
+    emitRecv({ method: 'turn/started', params: { threadId: chat.threadId, turn: { id: 'live', status: 'inProgress', items: [] } } })
+    useCodex.setState({ pendingSends: { [pendingKey]: [{
+      id: 502, text: '排队消息', input: [{ type: 'text', text: '排队消息', text_elements: [] }], overrides: {},
+    }] } })
+    hold = true
+    const opening = store().openThread(chat.threadId)
+    await vi.waitFor(() => expect(reply).toBeDefined())
+    emitRecv({ method: 'turn/completed', params: { threadId: chat.threadId, turn: { id: 'live', status: 'completed', items: [] } } })
+    await store().openThread('latest')
+    const sends = () => callMock.mock.calls.filter(([, params]) => params?.msg?.method === 'turn/start')
+    expect(sends()).toHaveLength(0)
+    reply!()
+    await opening
+    expect(store()).toMatchObject({ currentThreadId: 'latest', openingThread: null, missingThread: null })
+    if (outcome === 'writable') {
+      await vi.waitFor(() => expect(sends()).toHaveLength(1))
+    } else {
+      expect(sends()).toHaveLength(0)
+      expect(store().pendingSends[pendingKey]?.[0]?.error).toContain(outcome === 'occupied' ? '另一个 Codex 进程占用' : '找不到这条对话的历史')
+    }
+  })
+
   it('回包丢失时超时报错并释放打开状态，可再次点击', async () => {
     vi.useFakeTimers()
     try {
@@ -147,8 +1775,33 @@ describe('打开历史会话', () => {
       await vi.advanceTimersByTimeAsync(30_000)
       await opening
       expect(useCodex.getState().openingThread).toBeNull()
-      expect(useCodex.getState().error).toContain('打开会话超时')
+      expect(useCodex.getState().notice).toContain('打开对话超时')
+      expect(useCodex.getState().error).toBeNull()
       expect(useCodex.getState().currentThreadId).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+describe('流式增量合并', () => {
+  it('增量先缓冲再合并写入，其他通知到达前先冲刷，顺序不变', async () => {
+    await useCodex.getState().ensureOpen('local')
+    vi.useFakeTimers()
+    try {
+      const delta = (text: string) => emitRecv({
+        method: 'item/agentMessage/delta',
+        params: { threadId: 'th', turnId: 'tu', itemId: 'a1', delta: text },
+      })
+      delta('你')
+      delta('好')
+      expect(viewItems('th')).toEqual([])
+      vi.advanceTimersByTime(STREAM_FLUSH_MS)
+      expect(viewItems('th')).toMatchObject([{ kind: 'agent', text: '你好', streaming: true }])
+
+      delta('！')
+      emitRecv({ method: 'turn/completed', params: { threadId: 'th', turn: { id: 'tu', status: 'completed', items: [] } } })
+      expect(viewItems('th')).toMatchObject([{ kind: 'agent', text: '你好！' }])
     } finally {
       vi.useRealTimers()
     }

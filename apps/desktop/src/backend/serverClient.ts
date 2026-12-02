@@ -19,7 +19,7 @@ export class ServerClientError extends Error {
 
 export interface ServerClientHandlers {
   onEvent(name: string, payload: unknown): void
-  onCodexRecv(seq: number | null, msg: unknown, agent: AgentKind): void
+  onCodexRecv(seq: number | null, msg: unknown, agent: AgentKind, replay?: boolean): void
   onClose(err?: Error): void
 }
 
@@ -159,7 +159,8 @@ export class ServerClient {
         this.options.handlers.onEvent(msg.name, msg.payload)
         return
       case 'codex.recv':
-        this.options.handlers.onCodexRecv(msg.seq, msg.msg, agentOf((msg as { agent?: unknown }).agent))
+        if (msg.replay) this.options.handlers.onCodexRecv(msg.seq, msg.msg, agentOf(msg.agent), true)
+        else this.options.handlers.onCodexRecv(msg.seq, msg.msg, agentOf(msg.agent))
         return
       case 'error': {
         const err = new ServerClientError(String(msg.code), msg.message)
@@ -193,6 +194,7 @@ export class ServerClient {
 }
 
 interface RawStream {
+  readonly writableLength?: number
   write(chunk: Uint8Array): boolean
   on(event: string, listener: (...args: any[]) => void): unknown
   destroy(): void
@@ -202,12 +204,16 @@ interface RawStream {
 export class DuplexStreamAdapter implements FramedStream {
   constructor(private readonly raw: RawStream) {}
 
+  get writableLength(): number {
+    return this.raw.writableLength ?? 0
+  }
+
   write(bytes: Uint8Array): boolean {
     return this.raw.write(Buffer.from(bytes))
   }
 
   on(ev: 'data', cb: (b: Uint8Array) => void): unknown
-  on(ev: 'close' | 'end', cb: () => void): unknown
+  on(ev: 'close' | 'end' | 'drain', cb: () => void): unknown
   on(ev: 'error', cb: (e: Error) => void): unknown
   on(ev: string, cb: (...args: any[]) => void): unknown {
     if (ev === 'data') {

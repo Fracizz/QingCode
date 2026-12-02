@@ -1,0 +1,235 @@
+name: QingCode Next Release
+
+on:
+  push:
+    tags: ['next-v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qingcode-next-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      number: ${{ steps.release.outputs.number }}
+      base: ${{ steps.release.outputs.base }}
+      channel: ${{ steps.release.outputs.channel }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Validate the release tag
+        id: release
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#next-v}"
+          node scripts/qn-release-version.mjs android "$version" >/dev/null
+          channel=stable
+          if [[ "$version" == *-beta.* ]]; then channel=beta; fi
+          printf 'number=%s\nbase=%s\nchannel=%s\n' "$version" "${version%%-beta.*}" "$channel" >> "$GITHUB_OUTPUT"
+
+  package:
+    name: Package ${{ matrix.platform }}
+    needs: version
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-x64
+            runner: windows-2025
+            suffix: x64.exe
+          - platform: android
+            runner: windows-2025
+            suffix: android.apk
+          - platform: linux-x64
+            runner: ubuntu-24.04
+            suffix: linux-x64.tar.gz
+          - platform: macos-arm64
+            runner: macos-26
+            suffix: macos-arm64.dmg
+            arch: arm64
+          - platform: macos-x64
+            runner: macos-15-intel
+            suffix: macos-x64.dmg
+            arch: x64
+    env:
+      QN_VERSION: ${{ needs.version.outputs.number }}
+      QN_ARTIFACT: QingCode-Next-${{ needs.version.outputs.number }}-${{ matrix.suffix }}
+      QINGCODE_PACKAGE_CHANNEL: ${{ needs.version.outputs.channel }}
+      QINGCODE_PACKAGE_BASE_VERSION: ${{ needs.version.outputs.base }}
+      QINGCODE_GITEE_RELEASE_REPOSITORY: ${{ vars.QINGCODE_GITEE_RELEASE_REPOSITORY }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - name: Restore locked dependencies
+        shell: bash
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile --reporter=append-only
+      - name: Prepare Electron and build the desktop app
+        if: matrix.platform != 'android'
+        shell: bash
+        run: |
+          pnpm --filter @qn/desktop exec install-electron
+          pnpm build
+      - name: Build Windows NSIS installer
+        if: matrix.platform == 'windows-x64'
+        shell: pwsh
+        run: |
+          pnpm --filter @qn/desktop exec electron-builder --win --x64 --publish never `
+            "-c.extraMetadata.version=$env:QN_VERSION" '-c.directories.output=release/ci'
+      - name: Build and smoke test Linux archive
+        if: matrix.platform == 'linux-x64'
+        shell: bash
+        run: |
+          pnpm --filter @qn/desktop exec electron-builder --linux dir --x64 --publish never \
+            "-c.extraMetadata.version=$QN_VERSION" -c.directories.output=release/ci
+          output=apps/desktop/release/ci
+          folder="${QN_ARTIFACT%.tar.gz}"
+          mv "$output/linux-unpacked" "$output/$folder"
+          tar -czf "$output/$QN_ARTIFACT" -C "$output" "$folder"
+          tar -xzf "$output/$QN_ARTIFACT" -C "$RUNNER_TEMP"
+          executable="$RUNNER_TEMP/$folder/qingcode"
+          if [[ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || true)" == 1 ]]; then
+            # 只授权本次测试的可执行文件创建用户命名空间，保留 Chromium 沙箱。
+            printf 'abi <abi/4.0>,\n"%s" flags=(unconfined) {\n  userns,\n}\n' "$executable" > "$RUNNER_TEMP/qn-smoke.apparmor"
+            sudo apparmor_parser -r "$RUNNER_TEMP/qn-smoke.apparmor"
+          fi
+          timeout 60s xvfb-run -a "$executable" --smoke --user-data-dir="$RUNNER_TEMP/qn-smoke"
+      - name: Build and verify macOS disk image
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          QN_MAC_ARCH: ${{ matrix.arch }}
+        run: |
+          test "$(node -p process.arch)" = "$QN_MAC_ARCH"
+          # 沿用预览版的临时签名设置，保留 Electron 的 JIT 和原生模块加载能力。
+          entitlements="$RUNNER_TEMP/qingcode-macos-entitlements.plist"
+          /usr/libexec/PlistBuddy \
+            -c 'Add :com.apple.security.cs.disable-library-validation bool true' \
+            -c 'Add :com.apple.security.cs.allow-jit bool true' "$entitlements"
+          pnpm --filter @qn/desktop exec electron-builder --mac dmg "--$QN_MAC_ARCH" --publish never \
+            "-c.extraMetadata.version=$QN_VERSION" -c.directories.output=release/ci \
+            "-c.mac.entitlements=$entitlements" "-c.mac.entitlementsInherit=$entitlements" \
+            -c.mac.identity=- -c.mac.hardenedRuntime=false -c.mac.notarize=false
+          output=apps/desktop/release/ci
+          app="$(find "$output" -maxdepth 2 -name 'qingcode.app' -type d -print)"
+          plist="$app/Contents/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")" = "$QN_VERSION"
+          executable="$app/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")"
+          expected_arch="$QN_MAC_ARCH"
+          if [[ "$expected_arch" == x64 ]]; then expected_arch=x86_64; fi
+          test "$(lipo -archs "$executable")" = "$expected_arch"
+          test -s "$app/Contents/Resources/server/qn-server.cjs"
+          codesign --verify --deep --strict "$app"
+          node -e 'require("node:child_process").execFileSync(process.argv[1], ["--smoke", "--user-data-dir=" + process.env.RUNNER_TEMP + "/qn-smoke"], { stdio: "inherit", timeout: 45000 })' "$executable"
+          hdiutil verify "$output/$QN_ARTIFACT"
+      - name: Build Android web assets
+        if: matrix.platform == 'android'
+        run: pnpm --filter @qn/mobile build:web
+      - name: Build and verify signed Android APK
+        if: matrix.platform == 'android'
+        shell: pwsh
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          QINGCODE_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          QINGCODE_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          QINGCODE_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          QINGCODE_ANDROID_SIGNER_SHA256: fe8483812583834e23891c3e9d2a6526632f6c7d403ab8dc75a511b61e63f558
+        run: |
+          if (!$env:ANDROID_KEYSTORE_BASE64 -or !$env:QINGCODE_ANDROID_KEYSTORE_PASSWORD -or !$env:QINGCODE_ANDROID_KEY_ALIAS) {
+            throw 'Configure ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD and ANDROID_KEY_ALIAS in GitHub Actions.'
+          }
+          $keystore = Join-Path $env:RUNNER_TEMP 'qingcode-release.jks'
+          try {
+            [IO.File]::WriteAllBytes($keystore, [Convert]::FromBase64String($env:ANDROID_KEYSTORE_BASE64))
+            $env:QINGCODE_ANDROID_KEYSTORE = $keystore
+            ./apps/mobile/android/build-android.ps1 -Jdk $env:JAVA_HOME_17_X64 `
+              -VersionName $env:QN_VERSION -OutputApk "apps/desktop/release/ci/$env:QN_ARTIFACT"
+          } finally {
+            Remove-Item -LiteralPath $keystore -Force -ErrorAction SilentlyContinue
+          }
+      - name: Upload package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: package-${{ matrix.platform }}
+          path: apps/desktop/release/ci/${{ env.QN_ARTIFACT }}
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: [version, package]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      QN_VERSION: ${{ needs.version.outputs.number }}
+      QN_CHANNEL: ${{ needs.version.outputs.channel }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: package-*
+          path: release-assets
+          merge-multiple: true
+      - name: Verify app assets and prepare the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          assets=()
+          for suffix in x64.exe android.apk linux-x64.tar.gz macos-arm64.dmg macos-x64.dmg; do
+            asset="QingCode-Next-$QN_VERSION-$suffix"
+            test -s "release-assets/$asset"
+            assets+=("$asset")
+          done
+          checksum="SHA256SUMS-$QN_VERSION.txt"
+          (cd release-assets && sha256sum "${assets[@]}" > "$checksum" && sha256sum -c "$checksum")
+          assets+=("$checksum")
+          for index in "${!assets[@]}"; do assets[$index]="release-assets/${assets[$index]}"; done
+
+          notes="docs/release-notes/$GITHUB_REF_NAME.md"
+          if [[ ! -s "$notes" ]]; then
+            notes="$RUNNER_TEMP/qingcode-release-notes.md"
+            cat > "$notes" <<EOF
+          ## 中文
+          QingCode Next $QN_VERSION 提供 Windows x64、Android APK、Linux x64 和 macOS（Apple Silicon、Intel）。macOS 安装包采用临时签名，未经过 Apple 公证。
+
+          ## English
+          QingCode Next $QN_VERSION is available for Windows x64, Android, Linux x64, and macOS (Apple Silicon and Intel). The macOS packages are ad-hoc signed and have no Apple notarization.
+          EOF
+          fi
+          flags=()
+          if [[ "$QN_CHANNEL" == beta ]]; then
+            flags+=(--prerelease --latest=false)
+          else
+            flags+=(--draft)
+            plugin_list="docs/plugin-downloads.md"
+            test -s "$plugin_list"
+            stable_notes="$RUNNER_TEMP/qingcode-stable-release-notes.md"
+            {
+              printf '[离线工具插件 · Plugin downloads](%s/%s/blob/%s/%s)\n\n' \
+                "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" "$plugin_list"
+              cat "$notes"
+            } > "$stable_notes"
+            notes="$stable_notes"
+          fi
+          release_url=$(gh release create "$GITHUB_REF_NAME" "${assets[@]}" --verify-tag \
+            --title "QingCode Next $QN_VERSION" --notes-file "$notes" "${flags[@]}")
+          printf '[QingCode Next %s](%s)\n' "$QN_VERSION" "$release_url" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$QN_CHANNEL" == stable ]]; then
+            printf '\nUpload verified local plugins before publishing this draft.\n\n```sh\nnode --experimental-strip-types scripts/upload-release-plugins.mjs %s\n```\n' \
+              "$GITHUB_REF_NAME" >> "$GITHUB_STEP_SUMMARY"
+          fi

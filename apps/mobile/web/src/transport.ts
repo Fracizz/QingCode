@@ -1,5 +1,5 @@
 // CodexTransport 适配 + 事件流重连：纯逻辑与 IO 分离，可在 Node 下注入假网关单测。
-import type { CodexTransport } from '@qn/codex-client'
+import { t, type CodexTransport } from '@qn/codex-client'
 import type { Gateway } from './client'
 import type { NativeStreamClosed, NativeStreamEvent } from './native'
 import { connectionRepairReason, errorCode, friendlyError, makeId, type RepairReason } from './state'
@@ -67,10 +67,18 @@ export type MobileSend = (msg: unknown) => Promise<unknown>
 type MessageListener = (msg: unknown, seq: number | null) => void
 
 export class MobileCodexTransport implements CodexTransport {
+  private backgroundTaskSeq: number | null = null
   private readonly listeners = new Set<MessageListener>()
   private readonly seen = new Set<number>()
   private readonly requestPrefix = `mobile-${makeId()}:`
   private lastSeq: number | null = null
+  private deferredLive: RecvMessage[] | null = null
+  private deferredBytes = 0
+  private replayOverflow = false
+  private replayActivityAt = 0
+  private completedReplaySeq: number | null = null
+  private replayReady: Promise<boolean> | null = null
+  private finishReplay: ((completed: boolean) => void) | undefined
   private disposed = false
 
   constructor(
@@ -85,11 +93,16 @@ export class MobileCodexTransport implements CodexTransport {
     const request = isRecord(msg) && typeof msg.method === 'string' && typeof msg.id === 'string'
       ? { ...msg, id: this.requestPrefix + msg.id }
       : msg
-    void this.sendMessage(request).catch((err: unknown) => this.handleSendError(msg, err))
+    void this.sendMessage(request).then((value) => {
+      if (isRecord(request) && typeof request.id === 'string' && isRecord(value) &&
+        isRecord(value.reply) && value.reply.id === request.id && ('result' in value.reply || 'error' in value.reply)) {
+        this.handleRecv({ targetId: this.targetId, agent: this.agent, seq: null, msg: value.reply })
+      }
+    }).catch((err: unknown) => this.handleSendError(msg, err))
   }
 
   async respond(id: string | number, result: unknown): Promise<void> {
-    if (this.disposed) throw new Error('会话连接已切换')
+    if (this.disposed) throw new Error(t('对话连接已切换'))
     await this.sendMessage({ id, result })
   }
 
@@ -103,7 +116,81 @@ export class MobileCodexTransport implements CodexTransport {
   handleRecv(payload: unknown): void {
     const recv = filterRecv(payload, this.targetId, this.agent)
     if (!recv) return
+    // 回放仍在抵达时延长等待结束事件的时限，积压较多的慢网也能完成接入。
+    if (isRecord(payload) && payload.replay === true) this.replayActivityAt = Date.now()
+    if (recv.seq === null && isRecord(recv.msg) && recv.msg.method === 'qingcode/backgroundTasks/snapshot' && isRecord(payload)) {
+      this.backgroundTaskSeq = seqOf(payload.backgroundTaskSeq)
+    }
+    if (this.deferredLive && recv.seq !== null && (!isRecord(payload) || payload.replay !== true)) {
+      const bytes = JSON.stringify(recv.msg)?.length ?? 0
+      if (!this.replayOverflow && this.deferredLive.length < 2048 &&
+          (this.deferredBytes === 0 || this.deferredBytes + bytes <= 2 * 1024 * 1024)) {
+        this.deferredLive.push(recv)
+        this.deferredBytes += bytes
+      } else this.replayOverflow = true
+      return
+    }
+    this.receive(recv)
+  }
+
+  beginReplay(reconnected = false): Promise<boolean> {
+    if (reconnected || !this.replayReady) {
+      this.finishReplay?.(false)
+      this.deferredLive = []
+      this.deferredBytes = 0
+      this.replayOverflow = false
+      this.replayReady = new Promise((resolve) => { this.finishReplay = resolve })
+    }
+    return this.replayReady
+  }
+
+  interruptReplay(opened: boolean): void {
+    // 首次接入也可能正在等回放结束，断线后必须释放旧的等待者。
+    if (opened || this.replayReady) void this.beginReplay(true)
+  }
+
+  completeReplay(lastSeq?: number, reconcilePending?: () => void): void {
+    const saved = this.deferredLive
+    this.deferredLive = null
+    this.deferredBytes = 0
+    if (lastSeq !== undefined) this.setLastSeq(lastSeq)
+    this.completedReplaySeq = lastSeq ?? null
+    if (saved) reconcilePending?.()
+    for (const recv of saved ?? []) {
+      // 网关回放已覆盖到快照游标，暂存的旧帧不能再恢复已处理的请求。
+      if (reconcilePending && lastSeq !== undefined && recv.seq !== null && recv.seq <= lastSeq) continue
+      this.receive(recv)
+    }
+    this.finishReplay?.(true)
+    this.finishReplay = undefined
+    this.replayReady = null
+  }
+
+  cancelReplay(ready: Promise<boolean>): void {
+    if (this.replayReady === ready) void this.beginReplay(true)
+  }
+
+  /** 最近一次收到回放帧的时间，没有收到过时为 0。 */
+  replayActivity(): number {
+    return this.replayActivityAt
+  }
+
+  /** 最近一次回放结束事件携带的游标，用来识别上一次接入迟到的结束事件；未携带时为 null。 */
+  replayCompletedThrough(): number | null {
+    return this.completedReplaySeq
+  }
+
+  consumeReplayOverflow(): boolean {
+    const overflow = this.replayOverflow
+    this.replayOverflow = false
+    return overflow
+  }
+
+  private receive(recv: RecvMessage): void {
     const { msg } = recv
+    // 任务快照已经覆盖回放开始前进入客户端暂存区的旧通知。
+    if (this.backgroundTaskSeq !== null && recv.seq !== null && recv.seq <= this.backgroundTaskSeq &&
+        isRecord(msg) && msg.method === 'qingcode/backgroundTasks/updated') return
     if (recv.seq === null && isRecord(msg) && ('result' in msg || 'error' in msg)) {
       if (typeof msg.id === 'string' && msg.id.startsWith(this.requestPrefix)) {
         this.emit({ ...msg, id: msg.id.slice(this.requestPrefix.length) }, null)
@@ -130,6 +217,8 @@ export class MobileCodexTransport implements CodexTransport {
 
   resetSequence(): void {
     this.lastSeq = null
+    this.backgroundTaskSeq = null
+    this.completedReplaySeq = null
     this.seen.clear()
   }
 
@@ -137,12 +226,17 @@ export class MobileCodexTransport implements CodexTransport {
     if (this.disposed) return
     this.disposed = true
     this.listeners.clear()
+    this.deferredLive = null
+    this.finishReplay?.(false)
+    this.finishReplay = undefined
+    this.replayReady = null
   }
 
   private handleSendError(msg: unknown, err: unknown): void {
     // 网关拒绝 codex.send 时不会回帧，补一条本地错误响应，避免 RPC 一直挂起。
     if (!isRecord(msg) || typeof msg.method !== 'string' || typeof msg.id !== 'string') return
     this.emit(
+      // i18n-ignore: 可能随发送队列持久化，展示时翻译
       { id: msg.id, error: { code: -32000, message: friendlyError(err, '发送 Codex 消息失败'), data: { code: errorCode(err) } } },
       null,
     )
@@ -170,21 +264,33 @@ export type EventStreamGateway = Pick<Gateway, 'openEvents' | 'closeEvents' | 'o
 export type EventStreamHandlers = {
   onEvent: (event: GatewayEvent) => void
   onOpen: (reconnected: boolean) => void
-  onClose: (error: string | null) => void
+  onClose: () => void
+  onUnavailable?: () => void
   onRepair?: (reason: RepairReason, message: string) => void
 }
 
 type TimerHandle = ReturnType<typeof setTimeout>
+const OFFLINE_GRACE_MS = 15_000
+// 网关 20 秒一次心跳；超过两次没收到任何帧视为半开连接。
+const STALE_STREAM_MS = 45_000
+// 回到前台时更严格：超过一次心跳间隔加余量仍无帧，就不再信任这条流。
+const RESUME_STALE_MS = 25_000
+const WATCHDOG_INTERVAL_MS = 15_000
 
 export class EventStreamController {
   private stream: string | null = null
   private off: (() => void) | null = null
   private timer: TimerHandle | null = null
+  private watchdog: TimerHandle | null = null
   private attempts = 0
   private generation = 0
   private stopped = true
   private lastMessageAt = 0
   private opening = false
+  private retryImmediately = false
+  private foreground = true
+  private firstFailureAt: number | null = null
+  private reportedUnavailable = false
 
   constructor(
     private readonly gateway: EventStreamGateway,
@@ -194,11 +300,9 @@ export class EventStreamController {
     private readonly cancel: (handle: TimerHandle) => void = (handle) => clearTimeout(handle),
   ) {}
 
-  start(reconnected = this.attempts > 0): void {
+  start(reconnected = false): void {
     this.stop()
     this.stopped = false
-    this.generation += 1
-    this.clearTimer()
     void this.open(this.generation, reconnected)
   }
 
@@ -206,21 +310,65 @@ export class EventStreamController {
     this.stopped = true
     this.generation += 1
     this.clearTimer()
-    this.off?.()
-    this.off = null
+    this.clearWatchdog()
     this.opening = false
-    const stream = this.stream
-    this.stream = null
-    if (stream) void this.gateway.closeEvents(stream).catch(() => undefined)
+    this.retryImmediately = false
+    this.attempts = 0
+    this.firstFailureAt = null
+    this.reportedUnavailable = false
+    this.closeStream()
   }
 
-  wake(force = false): void {
-    if (this.stopped || this.opening) return
-    // 网关 20 秒一次心跳，休眠后原有 socket 可能还没报告断开。
-    if (force || !this.stream || Date.now() - this.lastMessageAt > 45_000) {
-      if (this.stream) this.handlers.onClose(null)
-      this.start(true)
+  /** 返回 true 表示正在或将要重新打开事件流，恢复由 onOpen 接手。 */
+  setForeground(foreground: boolean, force = false): boolean {
+    if (foreground === this.foreground) {
+      return foreground && force ? this.wake(true) : this.opening || !this.stream
     }
+    this.foreground = foreground
+    // 锁屏期间的失败不计入提示，回到前台后重新确认。
+    this.firstFailureAt = null
+    if (foreground) {
+      this.attempts = 0
+      const reconnecting = this.wake(force, RESUME_STALE_MS)
+      this.armWatchdog()
+      return reconnecting
+    }
+    this.clearWatchdog()
+    return false
+  }
+
+  networkLost(): void {
+    if (this.stopped) return
+    if (this.opening) {
+      // 旧网络的拨号即使成功也不能再标为在线。
+      this.retryImmediately = true
+    } else if (this.stream) {
+      this.closeStream()
+      this.handlers.onClose()
+      this.scheduleRetry()
+    }
+  }
+
+  /** 返回 true 表示事件流不可用或正在重连。 */
+  wake(force = false, staleMs = STALE_STREAM_MS): boolean {
+    if (this.stopped) return true
+    if (force) this.attempts = 0
+    if (this.opening) {
+      // 网络刚恢复时，正在拨号的请求仍可能沿旧网络超时。
+      this.retryImmediately ||= force
+      return true
+    }
+    // 网关 20 秒一次心跳，休眠后原有 socket 可能还没报告断开。
+    if (force || !this.stream || Date.now() - this.lastMessageAt > staleMs) {
+      if (this.stream) {
+        this.closeStream()
+        this.handlers.onClose()
+      }
+      this.clearTimer()
+      void this.open(this.generation, true)
+      return true
+    }
+    return false
   }
 
   private async open(generation: number, reconnected: boolean): Promise<void> {
@@ -233,14 +381,28 @@ export class EventStreamController {
         void this.gateway.closeEvents(stream).catch(() => undefined)
         return
       }
+      if (this.retryImmediately) {
+        // 解锁或换网发出的强制检查必须用新流，后台拨号后来成功也不能取代它。
+        void this.gateway.closeEvents(stream).catch(() => undefined)
+        this.scheduleRetry()
+        return
+      }
       this.stream = stream
       this.lastMessageAt = Date.now()
       this.off?.()
       this.off = this.gateway.onStream((msg) => this.handleStream(stream, msg))
       this.attempts = 0
+      this.retryImmediately = false
+      this.firstFailureAt = null
+      this.reportedUnavailable = false
+      this.armWatchdog()
       this.handlers.onOpen(reconnected)
     } catch (err) {
       if (this.stopped || generation !== this.generation) return
+      if (this.retryImmediately) {
+        this.scheduleRetry()
+        return
+      }
       const message = friendlyError(err, '')
       const reason = connectionRepairReason(err)
       if (reason && this.handlers.onRepair) {
@@ -248,7 +410,14 @@ export class EventStreamController {
         this.handlers.onRepair(reason, message)
         return
       }
-      this.handlers.onClose(message || null)
+      if (this.foreground && !this.reportedUnavailable) {
+        const now = Date.now()
+        if (this.firstFailureAt === null) this.firstFailureAt = now
+        else if (now - this.firstFailureAt >= OFFLINE_GRACE_MS) {
+          this.reportedUnavailable = true
+          this.handlers.onUnavailable?.()
+        }
+      }
       this.scheduleRetry()
     } finally {
       if (generation === this.generation) this.opening = false
@@ -261,7 +430,7 @@ export class EventStreamController {
       this.lastMessageAt = Date.now()
       if (msg.event.name === 'unauthorized' && this.handlers.onRepair) {
         this.stop()
-        this.handlers.onRepair('unauthorized', '设备已被撤销，请重新配对')
+        this.handlers.onRepair('unauthorized', t('设备已被撤销，请重新配对'))
         return
       }
       this.handlers.onEvent(msg.event)
@@ -271,19 +440,50 @@ export class EventStreamController {
     this.stream = null
     this.off?.()
     this.off = null
-    this.handlers.onClose(msg.error)
+    this.handlers.onClose()
     this.scheduleRetry()
+  }
+
+  private closeStream(): void {
+    this.off?.()
+    this.off = null
+    const stream = this.stream
+    this.stream = null
+    if (stream) void this.gateway.closeEvents(stream).catch(() => undefined)
   }
 
   private scheduleRetry(): void {
     if (this.stopped) return
     this.clearTimer()
-    const delay = reconnectDelay(this.attempts)
-    this.attempts += 1
+    const delay = this.retryImmediately ? 0 : reconnectDelay(this.attempts)
+    if (!this.retryImmediately) this.attempts += 1
+    this.retryImmediately = false
     this.timer = this.schedule(() => {
       this.timer = null
       if (!this.stopped) void this.open(this.generation, true)
     }, delay)
+  }
+
+  /**
+   * 原生事件流不设读超时，Wi-Fi 切换、NAT 过期后可能半开且永远不报断开。
+   * 前台时定期检查心跳，超时就重连并按游标回放，避免漏掉 turn/completed 而一直显示思考中。
+   */
+  private armWatchdog(): void {
+    this.clearWatchdog()
+    if (this.stopped || !this.foreground) return
+    this.watchdog = this.schedule(() => {
+      this.watchdog = null
+      if (this.stopped || !this.foreground) return
+      if (this.stream && Date.now() - this.lastMessageAt > STALE_STREAM_MS) this.wake(true)
+      this.armWatchdog()
+    }, WATCHDOG_INTERVAL_MS)
+  }
+
+  private clearWatchdog(): void {
+    if (this.watchdog !== null) {
+      this.cancel(this.watchdog)
+      this.watchdog = null
+    }
   }
 
   private clearTimer(): void {

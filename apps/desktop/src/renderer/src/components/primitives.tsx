@@ -1,7 +1,9 @@
-import type { ComponentProps, ReactNode } from 'react'
+import { useEffect, useState, type ComponentProps, type ReactNode } from 'react'
 import { Check, ChevronDown } from 'lucide-react'
 import { ContextMenu, DropdownMenu, Popover, Select as RadixSelect, Tabs, Tooltip } from 'radix-ui'
+import { t } from '@qn/codex-client'
 import { cn } from '../lib/cn'
+import { TITLEBAR_HEIGHT } from '../lib/layout'
 
 /*
  * Radix Primitives 的薄封装：交互、键盘导航、焦点管理、读屏语义交给 Radix，外观统一用 qn-* token。
@@ -9,7 +11,7 @@ import { cn } from '../lib/cn'
  */
 
 /** 浮层统一外观（见 styles.css 的 .qn-surface-float）；导出给非 Radix 浮层（斜杠菜单、划词工具条、右键菜单）复用。 */
-export const floatSurface = 'qn-no-drag qn-float qn-surface-float z-50 text-[13px]'
+export const floatSurface = 'qn-no-drag qn-float qn-surface-float z-50 text-ui'
 
 export const menuItemClass =
   'flex min-h-8 cursor-default select-none items-center gap-2.5 rounded-lg px-2.5 py-1 outline-none data-[disabled]:pointer-events-none data-[disabled]:opacity-40 data-[highlighted]:bg-qn-hover data-[state=open]:bg-qn-hover'
@@ -23,7 +25,7 @@ export function MenuItemContent({ icon, hint, danger, children }: MenuItemProps)
     <>
       {icon && <span className={cn('flex w-4 shrink-0 justify-center', !danger && 'text-qn-muted')}>{icon}</span>}
       <span className="min-w-0 flex-1 truncate">{children}</span>
-      {hint && <span className="shrink-0 text-[12px] text-qn-dim">{hint}</span>}
+      {hint && <span className="shrink-0 text-ui-sm text-qn-dim">{hint}</span>}
     </>
   )
 }
@@ -71,8 +73,29 @@ export function MenuItem({
   )
 }
 
+export const MenuRadioGroup = DropdownMenu.RadioGroup
+
+/** 单选菜单项：左侧功能图标，右侧勾选当前项，读屏读作 menuitemradio。 */
+export function MenuRadioItem({
+  className,
+  icon,
+  children,
+  ...props
+}: ComponentProps<typeof DropdownMenu.RadioItem> & Pick<MenuItemProps, 'icon'>) {
+  return (
+    <DropdownMenu.RadioItem className={cn(menuItemClass, 'text-qn-text', className)} {...props}>
+      <MenuItemContent icon={icon}>{children}</MenuItemContent>
+      <span className="flex w-4 shrink-0 justify-center">
+        <DropdownMenu.ItemIndicator>
+          <Check size={14} aria-hidden />
+        </DropdownMenu.ItemIndicator>
+      </span>
+    </DropdownMenu.RadioItem>
+  )
+}
+
 export function MenuLabel({ className, ...props }: ComponentProps<typeof DropdownMenu.Label>) {
-  return <DropdownMenu.Label className={cn('px-2.5 pb-1 pt-1.5 text-[12px] text-qn-dim', className)} {...props} />
+  return <DropdownMenu.Label className={cn('px-2.5 pb-1 pt-1.5 text-ui-sm text-qn-dim', className)} {...props} />
 }
 
 export function MenuSeparator({ className, ...props }: ComponentProps<typeof DropdownMenu.Separator>) {
@@ -135,26 +158,48 @@ export function PopoverContent({
 // ---------- 提示 ----------
 
 export const TooltipProvider = Tooltip.Provider
+export const tooltipDelay = 400
+// 原生窗口按钮会盖住标题栏内的网页内容，提示从标题栏下沿开始避让。
+export const tooltipCollisionPadding = { top: TITLEBAR_HEIGHT, right: 8, bottom: 8, left: 8 }
+export const tooltipSurface = 'qn-no-drag qn-float qn-surface-float z-[60] max-w-[min(20rem,calc(100vw-1rem))] rounded-lg px-2.5 py-1.5 text-ui-sm leading-[max(1rem,1.2em)] wrap-anywhere'
+export const tooltipEvents = new EventTarget()
 
 /** 悬停提示，替代原生 title（原生提示延迟长、样式不可控）。children 必须是能接收 ref 的单个元素。 */
 export function Tip({
   label,
   side = 'top',
+  align,
+  className,
   children,
 }: {
   label: ReactNode
   side?: 'top' | 'bottom' | 'left' | 'right'
+  align?: 'start' | 'center' | 'end'
+  className?: string
   children: ReactNode
 }) {
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    if (!open) return
+    const close = () => setOpen(false)
+    // 鼠标进入另一个需要提示的列表项时，不保留 Radix 的悬停过渡区域。
+    tooltipEvents.addEventListener('shared-open', close)
+    return () => tooltipEvents.removeEventListener('shared-open', close)
+  }, [open])
+
   return (
-    <Tooltip.Root>
-      <Tooltip.Trigger asChild>{children}</Tooltip.Trigger>
+    <Tooltip.Root open={open} onOpenChange={(value) => {
+      if (value) tooltipEvents.dispatchEvent(new Event('tip-open'))
+      setOpen(value)
+    }}>
+      <Tooltip.Trigger asChild data-qn-tip-trigger="">{children}</Tooltip.Trigger>
       <Tooltip.Portal>
         <Tooltip.Content
           side={side}
+          align={align}
           sideOffset={6}
-          collisionPadding={8}
-          className="qn-no-drag qn-float qn-surface-float z-[60] max-w-xs rounded-lg px-2.5 py-1.5 text-[12px] leading-4"
+          collisionPadding={tooltipCollisionPadding}
+          className={cn(tooltipSurface, 'whitespace-normal', className)}
         >
           {label}
         </Tooltip.Content>
@@ -170,20 +215,22 @@ export type SelectGroup = { label?: ReactNode; options: SelectOption[] }
 
 /**
  * 下拉选择（Radix Select），替代原生 <select>：原生下拉在 Windows 上是系统白底高亮、圆角与字号都不受控。
- * 触发器外观与 .qn-input 一致；下拉面板用浮层表面，宽度跟随触发器。传 options 或分组 groups 二选一。
+ * 触发器用底色与箭头标明可选择；下拉面板用浮层表面，宽度跟随触发器。传 options 或分组 groups 二选一。
  */
 export function Select({
   value,
   onValueChange,
+  onOpenChange,
   options,
   groups,
-  placeholder = '请选择',
+  placeholder = t('请选择'),
   disabled,
   className,
   'aria-label': ariaLabel,
 }: {
   value: string
   onValueChange: (value: string) => void
+  onOpenChange?: (open: boolean) => void
   options?: SelectOption[]
   groups?: SelectGroup[]
   placeholder?: string
@@ -193,11 +240,11 @@ export function Select({
 }) {
   const list: SelectGroup[] = groups ?? [{ options: options ?? [] }]
   return (
-    <RadixSelect.Root value={value || undefined} onValueChange={onValueChange} disabled={disabled}>
+    <RadixSelect.Root value={value} onValueChange={onValueChange} onOpenChange={onOpenChange} disabled={disabled}>
       <RadixSelect.Trigger
         aria-label={ariaLabel}
         className={cn(
-          'qn-input flex items-center justify-between gap-2 text-left data-[placeholder]:text-qn-dim data-[state=open]:border-qn-accent disabled:cursor-not-allowed disabled:opacity-55',
+          'qn-select-trigger flex items-center justify-between gap-2 text-left data-[placeholder]:text-qn-muted',
           className,
         )}
       >
@@ -223,18 +270,18 @@ export function Select({
               <RadixSelect.Group key={index}>
                 {index > 0 && <RadixSelect.Separator className={menuSeparatorClass} />}
                 {group.label && (
-                  <RadixSelect.Label className="px-2.5 pb-1 pt-1.5 text-[12px] text-qn-dim">{group.label}</RadixSelect.Label>
+                  <RadixSelect.Label className="px-2.5 pb-1 pt-1.5 text-ui-sm text-qn-dim">{group.label}</RadixSelect.Label>
                 )}
                 {group.options.map((option) => (
                   <RadixSelect.Item
                     key={option.value}
                     value={option.value}
                     disabled={option.disabled}
-                    className="relative flex min-h-8 cursor-default select-none items-center gap-2 rounded-lg py-1.5 pl-2.5 pr-8 text-[13px] text-qn-text outline-none data-[disabled]:pointer-events-none data-[disabled]:opacity-40 data-[highlighted]:bg-qn-hover"
+                    className="relative flex min-h-8 cursor-default select-none items-center gap-2 rounded-lg py-1.5 pl-2.5 pr-8 text-ui text-qn-text outline-none data-[disabled]:pointer-events-none data-[disabled]:opacity-40 data-[highlighted]:bg-qn-hover"
                   >
                     <span className="min-w-0 flex-1">
                       <RadixSelect.ItemText>{option.label}</RadixSelect.ItemText>
-                      {option.description && <span className="block text-[12px] text-qn-dim">{option.description}</span>}
+                      {option.description && <span className="block text-ui-sm text-qn-dim">{option.description}</span>}
                     </span>
                     <RadixSelect.ItemIndicator className="absolute right-2.5 text-qn-text">
                       <Check size={14} />
@@ -262,7 +309,7 @@ export function TabsTrigger({ className, ...props }: ComponentProps<typeof Tabs.
   return (
     <Tabs.Trigger
       className={cn(
-        'h-8 rounded-lg px-3 text-[13px] text-qn-muted outline-none hover:text-qn-text focus-visible:ring-1 focus-visible:ring-qn-accent data-[state=active]:bg-qn-hover data-[state=active]:text-qn-text',
+        'h-8 rounded-lg px-3 text-ui text-qn-muted outline-none hover:text-qn-text focus-visible:ring-1 focus-visible:ring-qn-outline-hover data-[state=active]:bg-qn-hover data-[state=active]:text-qn-text',
         className,
       )}
       {...props}

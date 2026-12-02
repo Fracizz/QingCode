@@ -5,8 +5,8 @@
  */
 import { readFile, stat } from 'node:fs/promises'
 import { extname } from 'node:path'
-import { BridgeRpcError } from './errors'
-import { asRecord, scalarText, type Json } from './v2'
+import { AgentRpcError } from '../agentRpcError'
+import { asRecord, scalarText, type Json } from '../agentV2'
 
 /** Anthropic 单张图片上限按解码后字节数计；超过直接拒绝，避免整轮请求被 API 退回。 */
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024
@@ -73,14 +73,14 @@ export function base64DecodedLength(data: string): number {
   return Math.floor((data.length * 3) / 4) - padding
 }
 
-function imageTooLarge(): BridgeRpcError {
-  return new BridgeRpcError(-32602, `图片超过 ${MAX_IMAGE_BYTES / 1024 / 1024} MiB 上限`)
+function imageTooLarge(): AgentRpcError {
+  return new AgentRpcError(-32602, `图片超过 ${MAX_IMAGE_BYTES / 1024 / 1024} MiB 上限`)
 }
 
 function checkMediaType(mediaType: string): string {
   const normalized = mediaType.toLowerCase()
   if (!isSupportedMediaType(normalized)) {
-    throw new BridgeRpcError(
+    throw new AgentRpcError(
       -32602,
       `不支持的图片类型 ${normalized || '(空)'}，仅支持 png/jpeg/gif/webp`,
     )
@@ -108,23 +108,23 @@ export function parseTurnInput(input: unknown): ParsedTurnInput {
       }
       case 'image': {
         const url = scalarText(record.url).trim()
-        if (!url) throw new BridgeRpcError(-32602, '图片缺少 url')
+        if (!url) throw new AgentRpcError(-32602, '图片缺少 url')
         if (/^data:/i.test(url)) {
           const parsed = parseDataUrl(url)
-          if (!parsed) throw new BridgeRpcError(-32602, '图片 data URL 格式无效，需要 base64 编码')
+          if (!parsed) throw new AgentRpcError(-32602, '图片 data URL 格式无效，需要 base64 编码')
           const mediaType = checkMediaType(parsed.mediaType)
           if (base64DecodedLength(parsed.data) > MAX_IMAGE_BYTES) throw imageTooLarge()
           out.images.push({ kind: 'base64', mediaType, data: parsed.data })
         } else if (/^https?:\/\//i.test(url)) {
           out.images.push({ kind: 'url', url })
         } else {
-          throw new BridgeRpcError(-32602, '图片 url 仅支持 data: 与 http(s):')
+          throw new AgentRpcError(-32602, '图片 url 仅支持 data: 与 http(s):')
         }
         break
       }
       case 'localImage': {
         const path = scalarText(record.path)
-        if (!path) throw new BridgeRpcError(-32602, '本地图片缺少 path')
+        if (!path) throw new AgentRpcError(-32602, '本地图片缺少 path')
         out.images.push({ kind: 'file', path })
         break
       }
@@ -158,16 +158,16 @@ export async function loadLocalImage(
 ): Promise<{ mediaType: string; data: string }> {
   const mediaType = imageMediaTypeFromPath(path)
   if (!mediaType) {
-    throw new BridgeRpcError(-32602, `不支持的图片类型 ${extname(path) || '(无扩展名)'}：${path}`)
+    throw new AgentRpcError(-32602, `不支持的图片类型 ${extname(path) || '(无扩展名)'}：${path}`)
   }
   let buffer: Buffer
   try {
     if ((await io.size(path)) > MAX_IMAGE_BYTES) throw imageTooLarge()
     buffer = await io.read(path)
   } catch (err) {
-    if (err instanceof BridgeRpcError) throw err
+    if (err instanceof AgentRpcError) throw err
     const reason = err instanceof Error ? err.message : String(err)
-    throw new BridgeRpcError(-32602, `无法读取本地图片 ${path}：${reason}`)
+    throw new AgentRpcError(-32602, `无法读取本地图片 ${path}：${reason}`)
   }
   if (buffer.length > MAX_IMAGE_BYTES) throw imageTooLarge()
   return { mediaType, data: buffer.toString('base64') }
@@ -176,6 +176,7 @@ export async function loadLocalImage(
 /** mention 不读内容，只在文本末尾列出路径，让 Claude 按需用工具读取。 */
 export function attachmentNote(mentions: { name: string; path: string }[]): string {
   if (mentions.length === 0) return ''
+  // i18n-ignore: 发给模型的提示词
   return `附件文件（请按需读取）：\n${mentions.map((m) => `- ${m.name}: ${m.path}`).join('\n')}`
 }
 
@@ -198,7 +199,7 @@ export function buildTurnContent(
       continue
     }
     const resolved = image.kind === 'base64' ? image : files[fileIndex++]
-    if (!resolved) throw new BridgeRpcError(-32603, '本地图片内容缺失')
+    if (!resolved) throw new AgentRpcError(-32603, '本地图片内容缺失')
     blocks.push({
       type: 'image',
       source: { type: 'base64', media_type: resolved.mediaType, data: resolved.data },
@@ -207,7 +208,13 @@ export function buildTurnContent(
   }
   // Claude Code 原生识别以斜杠开头的命令，所以 skill 必须排在 prompt 文本最前面。
   const prefix = parsed.skills.map((name) => `/${name}`).join(' ')
-  const body = [prefix, parsed.texts.join('\n')].filter(Boolean).join(' ')
+  // 开头空白不影响命令识别，去掉后再比对，否则会把同一技能拼成两遍。
+  const original = parsed.texts.join('\n').trimStart()
+  const rest = original.slice(prefix.length)
+  // 原文已经以技能命令开头时，直接执行该命令，避免把命令名传成它自己的参数。
+  const startsWithSkills = prefix && original.startsWith(prefix) && (!rest || /^\s/.test(rest))
+  const hasInlineSkills = startsWithSkills && rest.split(/\s+/).some((token) => parsed.skills.some((name) => token === `/${name}`))
+  const body = startsWithSkills && !hasInlineSkills ? original : [prefix, original].filter(Boolean).join(' ')
   const note = attachmentNote(parsed.mentions)
   const text = body && note ? `${body}\n\n${note}` : body || note
   if (text) {
@@ -229,7 +236,7 @@ export async function resolveTurnInput(
   }
   const content = buildTurnContent(parsed, files)
   if (content.blocks.length === 0) {
-    throw new BridgeRpcError(-32602, 'turn/start 需要文本、图片或附件')
+    throw new AgentRpcError(-32602, 'turn/start 需要文本、图片或附件')
   }
   return content
 }

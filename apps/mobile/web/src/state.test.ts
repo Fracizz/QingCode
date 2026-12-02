@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { ApprovalView } from '@qn/codex-client'
+import { mergeTargetListStates, type ApprovalView, type TargetStateEvent } from '@qn/codex-client'
 import {
   applyTargetState,
   availableApprovalDecisions,
@@ -54,6 +54,27 @@ describe('parseTargets / parseProjects', () => {
     expect(targets[1]).not.toHaveProperty('hasSavedSecret')
   })
 
+  it('列表提供已连接主机的初始状态，并保留请求期间更新到的实时状态', () => {
+    const list = parseTargets([
+      { id: 'local', kind: 'local', name: '本机', connectionState: 'ready' },
+      { id: 'remote', kind: 'direct', host: 'example.test', port: 47390, connectionState: 'ready' },
+      { id: 'old-gateway', kind: 'direct', host: 'example.test', port: 47390, connectionState: 'invalid' },
+    ])
+    const beforeRequest: Record<string, TargetStateEvent> = {}
+    const live = applyTargetState(beforeRequest, { id: 'remote', state: 'error', detail: 'SSH timeout' })
+    expect(mergeTargetListStates(live, beforeRequest, list)).toEqual({
+      local: { id: 'local', state: 'ready' },
+      remote: { id: 'remote', state: 'error', detail: 'SSH timeout' },
+    })
+  })
+
+  it('保留电脑已有的直连目标和地址，丢弃不需要的授权字段', () => {
+    expect(parseTargets([
+      { id: 'direct-a', kind: 'direct', name: '直连工作机', host: 'fd00::1', port: 47390, fingerprint: FP },
+      { id: 'direct-b', kind: 'direct', name: '无效目标', host: 'host', port: 65536 },
+    ])).toEqual([{ id: 'direct-a', kind: 'direct', name: '直连工作机', host: 'fd00::1', port: 47390 }])
+  })
+
   it('解析 key 认证与秒/毫秒时间戳', () => {
     const targets = parseTargets([
       { id: 'k', kind: 'ssh', name: 'k', host: 'h', port: 2222, username: 'u', auth: { kind: 'key', keyPath: '/k' } },
@@ -102,15 +123,26 @@ describe('parseConnections', () => {
 })
 
 describe('toThreadSummaries / formatTime', () => {
-  it('按更新时间倒序，兼容秒级时间戳', () => {
+  it('按创建时间倒序（缺失时退回更新时间），兼容秒级时间戳', () => {
     const summaries = toThreadSummaries({
       data: [
         { id: 'old', preview: '第一行\n第二行', cwd: '/a', updatedAt: 1_600_000_000 },
-        { id: 'new', preview: 'new', name: '命名会话', cwd: '/b', updatedAt: 1_700_000_000_000 },
+        { id: 'new', preview: 'new', name: '命名对话', cwd: '/b', updatedAt: 1_700_000_000_000 },
+        // 恢复会话会刷新 updatedAt；排序以 recencyAt 为准，不能因为点开过就排到最前。
+        { id: 'opened', preview: 'opened', cwd: '/c', updatedAt: 1_800_000_000, recencyAt: 1_500_000_000 },
       ],
     })
-    expect(summaries.map((item) => item.id)).toEqual(['new', 'old'])
+    expect(summaries.map((item) => item.id)).toEqual(['new', 'old', 'opened'])
     expect(summaries[1]?.title).toBe('第一行')
+    // 有创建时间时按创建时间排序，最近活动时间不影响顺序。
+    const created = toThreadSummaries({
+      data: [
+        { id: 'first', preview: 'a', createdAt: 1_600_000_000, updatedAt: 1_900_000_000 },
+        { id: 'second', preview: 'b', createdAt: 1_700_000_000, updatedAt: 1_700_000_000 },
+      ],
+    })
+    expect(created.map((item) => item.id)).toEqual(['second', 'first'])
+    expect(created[1]?.createdAt).toBe(1_600_000_000_000)
     expect(formatTime(0)).toBe('—')
     expect(formatTime(1_700_000_000_000)).not.toBe('—')
   })
@@ -171,7 +203,8 @@ describe('会话恢复、草稿和审批', () => {
       wrong: { text: 1, annotations: [] },
     }))).toEqual({ [key]: { text: '草稿', annotations: [annotation] } })
     const chat = { targetId: 'local', projectId: 'project', threadId: 'thread', agent: 'claude' }
-    expect(parseSavedChats(JSON.stringify({ ok: chat, bad: { ...chat, agent: 'wrong' } }))).toEqual({ ok: chat })
+    const direct = { ...chat, projectId: null }
+    expect(parseSavedChats(JSON.stringify({ ok: chat, direct, bad: { ...chat, agent: 'wrong' } }))).toEqual({ ok: chat, direct })
   })
 
   it('只有电脑授权或证书错误需要重新配对', () => {
@@ -205,6 +238,15 @@ describe('会话恢复、草稿和审批', () => {
       resource, image,
     ])
     expect(buildMobileTurnInput('claude', '', [file])).toEqual([file])
+  })
+
+  it('技能放在正文之前，只有技能也能组成输入', () => {
+    const skill = { type: 'skill', name: 'pdf', path: '/skills/pdf/SKILL.md' } as const
+    const image = { type: 'image', url: 'data:image/png;base64,AA==' } as const
+    expect(buildMobileTurnInput('claude', '整理', [image, skill])).toEqual([
+      skill, { type: 'text', text: '整理', text_elements: [] }, image,
+    ])
+    expect(buildMobileTurnInput('codex', '', [skill])).toEqual([skill])
   })
 })
 

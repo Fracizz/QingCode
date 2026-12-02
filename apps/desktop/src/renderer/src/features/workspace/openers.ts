@@ -8,6 +8,8 @@ export type OpenFileRequest = {
   /** 1 起始 */
   line?: number
   column?: number
+  /** 对话里的 HTML 预览引用直接打开预览。 */
+  preview?: boolean
 }
 
 export type OpenDiffRequest = {

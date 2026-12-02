@@ -1,67 +1,41 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react'
-import { supportsSubagentRequests } from '@qn/codex-client'
-import { ArrowUp, ChevronDown, CircleAlert, FileText, GitFork, ImageOff, Paperclip, Slash, Square, Wand2, X } from 'lucide-react'
+import { useAtomicComposer } from '../features/composer/atomicComposer'
+import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react'
+import { AGENT_CAPABILITIES, resolveAccessMode, t, translateMessage, type SessionAccessSelection } from '@qn/codex-client'
+import { ArrowUp, FileText, Image as ImageIcon, ImageOff, ListTodo, Paperclip, Play, ShieldAlert, ShieldOff, X } from 'lucide-react'
+import { ContextMenu } from 'radix-ui'
 import type { AgentKind } from '../../../shared/backendApi'
 import { agentPlaceholder, sessionKey } from '../lib/agents'
-import {
-  consumeSlashToken,
-  filterSlashItems,
-  formatBytes,
-  slashToken,
-  type Attachment,
-  type SkillRef,
-  type SlashItem,
-} from '../lib/attachments'
+import { imagePlaceholder, type Attachment } from '../lib/attachments'
 import { useSetting } from '../features/settings/settingsStore'
 import { AccessModePicker } from '../features/access/AccessModePicker'
-import { accessKey, getAccessMode, type AccessAddress } from '../features/access/accessModel'
-import {
-  applyMention,
-  imageSendBlock,
-  mentionToken,
-  MentionMenu,
-  useMentionSearch,
-  type ImageSupport,
-  type MentionCandidate,
-} from '../features/composer'
-import { Suggestions } from '../features/composer/Suggestions'
+import { accessKey, getAccessSelection, planReturnSelection, type AccessAddress } from '../features/access/accessModel'
+import { useCwdUntrusted } from '../store/projectTrust'
+import { MentionMenu } from '../features/composer'
+import { ComposerShortcutBar } from '../features/composer/ComposerShortcutBar'
+import type { ComposerShortcut } from '../features/composer/shortcuts'
+import { openFile } from '../features/workspace/openers'
 import { pendingSendKey, useCodex } from '../store/codex'
 import { cn } from '../lib/cn'
+import { CHAT_CONTENT_WIDTH_CLASS, SIDE_CHAT_CONTENT_PADDING_CLASS } from '../lib/layout'
 import type { SendMode } from '../store/codex'
-import { ListOption } from './ListOption'
-import { LoadingIcon } from './LoadingIcon'
-import { Menu, MenuContent, MenuItem, MenuTrigger, Tip } from './primitives'
-import { EmptyState, ErrorNote, IconButton } from './ui'
+import { ImagePreviewGroup } from './ImagePreview'
+import { ContextMenuContent, ContextMenuItem, Tip } from './primitives'
+import { ErrorNote, IconButton } from './ui'
+import { AttachmentChip } from './ComposerAttachmentChip'
+import { SlashMenu } from './ComposerSlashMenu'
+import type { ContinueAction } from './UserMessage'
+import { useComposerEditor, type AttachmentProps, type QueuedEditActions, type SlashProps } from './useComposerEditor'
 
-/** 输入框最高占视口 40%，再长就内部滚动，不把消息区挤没。 */
-const MAX_HEIGHT_RATIO = 0.4
-
-type AttachmentProps = {
-  attachments: Attachment[]
-  imageSupport: ImageSupport
-  onAddFiles: (files: File[]) => void
-  onRemoveAttachment: (id: string) => void
-  /** 还不能发送的原因（如附件上传中）。 */
-  blockedReason?: string | null
-}
-
-type SlashProps = {
-  /** 斜杠菜单候选（内置命令 + 技能）；不传则不启用斜杠菜单。 */
-  items: SlashItem[]
-  loading?: boolean
-  /** 一条消息可以同时挂多个技能，按选择顺序发送。 */
-  skills: SkillRef[]
-  onSkillsChange: (skills: SkillRef[]) => void
-  onCommand: (id: string) => void
-}
+const TEXT_LAYOUT = 'whitespace-pre-wrap wrap-anywhere px-4 pt-3.5 font-(family-name:--qn-composer-font-family) text-[length:var(--qn-composer-font-size,15px)] leading-[1.7]'
 
 /**
- * 输入框（参考 Codex）：圆角卡片里是附件托盘 + 自动增高的文本框，底部一行左侧放附件按钮/上下文工具、右侧放模型选择/上下文占用/发送。
+ * 输入框底部左侧放会话设置，右侧放上下文用量、附件和发送操作。
  * 支持粘贴/拖入图片与文件；行首输入 `/` 弹出命令与技能菜单，输入 `@` 搜索并引用项目文件。卡片下方一行放环境信息。
  */
 export function Composer({
   onSend,
   onInterrupt,
+  continueAction,
   running,
   sending,
   disabled,
@@ -71,19 +45,42 @@ export function Composer({
   onChange,
   agent,
   capabilities,
+  toolsDisabled = false,
   annotationCount = 0,
+  onProjectQuote,
+  projectQuoteKey,
+  onQueuedEditFileReference,
   compact = false,
-  contentWidthClassName = 'max-w-3xl',
+  sideScope,
+  compacting = false,
+  compactionStarting = false,
+  steerBlocked = false,
+  contentWidthClassName = CHAT_CONTENT_WIDTH_CLASS.default,
+  context,
+  placeholder,
+  autoFocus,
   leading,
+  model,
   trailing,
   footer,
   attach,
   slash,
+  shortcuts,
+  promptSuggestion,
+  suggestionBoundaryRef,
+  queuedEdit,
 }: {
-  onSend: (text: string, mode: SendMode, delegate: boolean) => void | Promise<boolean>
+  onSend: (text: string, mode: SendMode) => void | Promise<boolean>
   onInterrupt: () => void
+  /** 上一轮被停止时，输入框为空的发送键改为继续。 */
+  continueAction?: ContinueAction
   running: boolean
   sending: boolean
+  compacting?: boolean
+  /** 手动压缩已发起、轮次事件还没到：此时发送一律排队。 */
+  compactionStarting?: boolean
+  /** 当前一轮不能引导（Agent 不支持、压缩或审查中、轮次未就绪），引导按排队处理。 */
+  steerBlocked?: boolean
   disabled?: boolean
   error: string | null
   onClearError: () => void
@@ -91,179 +88,125 @@ export function Composer({
   onChange: (value: string) => void
   agent: AgentKind
   /** codex.open 的能力字段；pi 为 { approvals: false }，未透传时按 agent 兜底。 */
+  toolsDisabled?: boolean
   capabilities?: { approvals?: boolean; rateLimits?: boolean } | null
   annotationCount?: number
+  onProjectQuote?: (quote: string, comment?: string) => void
+  projectQuoteKey?: string
+  onQueuedEditFileReference?: (reference: string) => void
   compact?: boolean
+  sideScope?: { key: string; targetId: string; cwd: string | null; threadId: string | null; draftAccess?: SessionAccessSelection }
   contentWidthClassName?: string
+  context?: ReactNode
+  placeholder?: string
+  autoFocus?: boolean
   leading?: ReactNode
+  model?: ReactNode
   trailing?: ReactNode
   footer?: ReactNode
   attach?: AttachmentProps
   slash?: SlashProps
+  shortcuts?: { entries: readonly ComposerShortcut[]; sendBlocked: boolean; queued: boolean }
+  promptSuggestion?: string
+  suggestionBoundaryRef: RefObject<HTMLDivElement | null>
+  queuedEdit?: QueuedEditActions
 }) {
-  const sendKey = useSetting((settings) => settings.general.sendKey)
   const fontSize = useSetting((settings) => settings.general.composerFontSize)
-  const composing = useRef(false)
-  const areaRef = useRef<HTMLTextAreaElement>(null)
-  const fileRef = useRef<HTMLInputElement>(null)
-  const [caret, setCaret] = useState(0)
-  const [dismissed, setDismissed] = useState(false)
-  const [active, setActive] = useState(0)
-  // composing 是 ref，组合期间要让菜单收起需要一个能触发重渲染的状态。
-  const [imeActive, setImeActive] = useState(false)
-  const pendingCaret = useRef<number | null>(null)
+  const fontFamily = useSetting((settings) => settings.general.composerFontFamily)
   // `@` 引用相对当前项目根；没有项目上下文时不启用。
-  const targetId = useCodex((s) => s.currentTargetId)
-  const root = useCodex((s) => s.currentCwd)
-  const threadId = useCodex((s) => s.currentThreadId)
+  const targetId = useCodex((s) => sideScope?.targetId ?? s.currentTargetId)
+  const fileAction = (item: Attachment) => {
+    const path = item.kind === 'file' && item.status === 'ready' ? item.targetPath : null
+    return targetId && path ? () => openFile({ targetId, path }) : undefined
+  }
+  const root = useCodex((s) => sideScope ? sideScope.cwd : s.currentCwd)
+  const threadId = useCodex((s) => sideScope ? sideScope.threadId : s.currentThreadId)
   const draftRevision = useCodex((s) => s.access.draftRevision)
-  const [delegate, setDelegate] = useState(false)
-  const accessAddress: AccessAddress | null = !compact && targetId ? { targetId, agent, threadId } : null
-  const accessMode = useCodex((s) => accessAddress ? getAccessMode(s.access, accessAddress) : 'default')
+  const accessAddress: AccessAddress | null = !queuedEdit && (!compact || sideScope) && targetId ? { targetId, agent, threadId } : null
+  const accessMode = useCodex((s) => !accessAddress ? 'inherit' : sideScope && threadId === null
+    ? sideScope.draftAccess ?? 'inherit' : getAccessSelection(s.access, accessAddress))
+  const planReturn = useCodex((s) => accessMode === 'plan' && accessAddress ? planReturnSelection(s.access, accessAddress) : 'inherit')
+  const inheritedMode = resolveAccessMode(agent, useSetting((settings) => settings.general.globalAccessModes))
   const setAccessMode = useCodex((s) => s.setAccessMode)
+  const untrusted = useCwdUntrusted(targetId, root)
   const accessSupported = useCodex((s) => Boolean(targetId && s.sessions[sessionKey(targetId, agent)]?.openedConfig?.accessModes))
   const sendingPending = useCodex((s) => Boolean(targetId && threadId && s.pendingSends[pendingSendKey({ targetId, agent, threadId })]?.[0]?.sending))
-  const canRequestSubagents = !compact && supportsSubagentRequests(agent)
-
-  useEffect(() => setDelegate(false), [targetId, root, agent, threadId, draftRevision])
-
+  const footerRef = useRef<HTMLDivElement>(null)
+  const hasFooter = !compact && !!footer
   useLayoutEffect(() => {
-    const area = areaRef.current
-    if (!area) return
-    area.style.height = 'auto'
-    area.style.height = `${Math.min(area.scrollHeight, Math.round(window.innerHeight * MAX_HEIGHT_RATIO))}px`
-    // 插入 `@路径` 后把光标放到插入内容之后（受控 textarea 改值后光标会跳到末尾）。
-    if (pendingCaret.current !== null) {
-      area.setSelectionRange(pendingCaret.current, pendingCaret.current)
-      pendingCaret.current = null
+    const row = footerRef.current
+    const container = row?.closest('.qn-vt-chat')?.parentElement
+    if (!hasFooter || !row || !container) return
+    // 主聊环境行在窄栏可以折行，侧聊跟随它的实际高度。
+    const measure = () => {
+      const height = row.getBoundingClientRect().height
+      if (height) container.style.setProperty('--qn-chat-footer-height', `${height}px`)
     }
-  }, [value, contentWidthClassName, fontSize])
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(row)
+    return () => {
+      observer.disconnect()
+      container.style.removeProperty('--qn-chat-footer-height')
+    }
+  }, [hasFooter])
 
-  const token = slash && !imeActive ? slashToken(value, caret) : null
-  const query = token?.query ?? null
-  const menuOpen = query !== null && !dismissed && !disabled
-  const matches = menuOpen && slash ? filterSlashItems(slash.items, query) : []
-
-  const mention = !disabled && !imeActive && targetId && root ? mentionToken(value, caret) : null
-  const mentionOpen = mention !== null && !dismissed && !menuOpen
-  const mentionQuery = mentionOpen ? mention.query : null
-  const mentionSearch = useMentionSearch(targetId, root, mentionQuery)
-  const candidates = mentionSearch.items
-
-  useEffect(() => setActive(0), [query, mentionQuery])
-
-  const attachments = attach?.attachments ?? []
-  const images = attachments.flatMap((item) => (item.kind === 'image' ? [item.dataUrl] : []))
-  const imageSupport = attach?.imageSupport ?? { allowed: true, reason: null }
-  const imageBlock = imageSendBlock(images, imageSupport.allowed, imageSupport.reason ?? undefined)
-  const hasExtras = attachments.length > 0 || (slash?.skills.length ?? 0) > 0 || annotationCount > 0
-  const blocked = attach?.blockedReason ?? imageBlock
-  const shortcut = sendKey === 'ctrlEnter' ? 'Ctrl+Enter' : 'Enter'
-  const newlineShortcut = sendKey === 'ctrlEnter' ? 'Enter' : 'Shift+Enter'
-  const sendHint = running ? `排队（${shortcut}）· 本轮结束后发送` : `发送（${shortcut}）· 换行（${newlineShortcut}）`
-  const canSend = !disabled && !sending && !blocked && (value.trim() !== '' || hasExtras)
-
-  const submit = (mode: SendMode = 'queue') => {
-    if (!canSend) return
-    const selected = canRequestSubagents && delegate
-    const result = onSend(value, mode, selected)
-    if (selected) void result?.then((sent) => { if (sent) setDelegate(false) })
+  const changeAccess = (mode: SessionAccessSelection) => {
+    if (!accessAddress) return
+    if (sideScope) setAccessMode(accessAddress, draftRevision, mode, sideScope.key)
+    else setAccessMode(accessAddress, draftRevision, mode)
   }
 
-  const choose = (item: SlashItem | undefined) => {
-    if (!item || !slash) return
-    // 只去掉当前这个 "/片段"，其余正文原样保留；光标落到末尾，剩下的 /技能 可以接着选。
-    const nextValue = consumeSlashToken(value, caret)
-    onChange(nextValue)
-    setCaret(nextValue.length)
-    if (item.kind === 'skill' && item.path) {
-      const picked = { name: item.name, path: item.path }
-      if (!slash.skills.some((skill) => skill.name === picked.name)) {
-        slash.onSkillsChange([...slash.skills, picked])
-      }
-    } else slash.onCommand(item.id)
-    areaRef.current?.focus()
-  }
-
-  const chooseMention = (item: MentionCandidate | undefined) => {
-    if (!item || !mention) return
-    // 只插入相对路径文本，不在客户端读文件内容；Agent 自己按路径读取。
-    const next = applyMention(value, mention, item.relative)
-    pendingCaret.current = next.caret
-    onChange(next.value)
-    setCaret(next.caret)
-    areaRef.current?.focus()
-  }
-
-  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.nativeEvent.isComposing || composing.current) return
-    if (mentionOpen) {
-      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-        event.preventDefault()
-        const delta = event.key === 'ArrowDown' ? 1 : -1
-        setActive((index) => (candidates.length ? (index + delta + candidates.length) % candidates.length : 0))
-        return
-      }
-      if ((event.key === 'Enter' || event.key === 'Tab') && candidates.length > 0) {
-        event.preventDefault()
-        chooseMention(candidates[active])
-        return
-      }
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        setDismissed(true)
-        return
-      }
-    }
-    if (menuOpen) {
-      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-        event.preventDefault()
-        const delta = event.key === 'ArrowDown' ? 1 : -1
-        setActive((index) => (matches.length ? (index + delta + matches.length) % matches.length : 0))
-        return
-      }
-      if ((event.key === 'Enter' || event.key === 'Tab') && matches.length > 0) {
-        event.preventDefault()
-        choose(matches[active])
-        return
-      }
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        setDismissed(true)
-        return
-      }
-    }
-    // 空输入时退格先移除最后选的技能，和 Codex 的 chip 行为一致。
-    if (event.key === 'Backspace' && value === '' && slash && slash.skills.length > 0) {
-      slash.onSkillsChange(slash.skills.slice(0, -1))
-      return
-    }
-    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-      // 设置 → 通用 → 发送快捷键：Enter 发送，或 Ctrl+Enter 发送（此时 Enter 换行）。
-      const ctrl = event.ctrlKey || event.metaKey
-      if (sendKey === 'ctrlEnter' ? ctrl : !ctrl) {
-        event.preventDefault()
-        submit()
-      }
-    }
-  }
-
-  const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
-    if (!attach) return
-    const files = [...event.clipboardData.files]
-    if (files.length === 0) return
-    // 只有文件（截图、资源管理器里复制的文件）时拦下默认粘贴，避免把文件名当文字贴进来。
-    if (!event.clipboardData.getData('text/plain')) event.preventDefault()
-    attach.onAddFiles(files)
-  }
-
-  const syncCaret = () => setCaret(areaRef.current?.selectionStart ?? 0)
+  const imagePreviewTriggers = useRef(new Map<string, HTMLButtonElement>())
+  const fileRef = useRef<HTMLInputElement>(null)
+  const [sendMenuOffset, setSendMenuOffset] = useState({ side: 6, align: 0 })
+  const {
+    areaRef, mirrorRef, syncCaret, onKeyDown, suggestionAnchorRef, pendingShortcutId, imageSupport, imageBlock, attachmentTokens,
+    tokenParts, highlightTokens, imeActive, attachments, hasAttachments, active, setActive, menuOpen, mentionOpen,
+    mentionQuery, matches, candidates, mentionSearch, choose, chooseMention, blocked, busy, primary,
+    modeText, sendHint, canSend, canSteer, stopInPrimarySlot, suggestedText, acceptPromptSuggestion, shortcutAction,
+    activateShortcut, addFilesAtCaret, textareaHandlers, submit, queuedSaveAriaKeys,
+  } = useComposerEditor({
+    value, onChange, onSend, agent, running, sending, compacting, compactionStarting, steerBlocked, disabled, compact,
+    targetId, root, inPlanMode: accessMode === 'plan', annotationCount, onProjectQuote, projectQuoteKey, onQueuedEditFileReference, fontSize, fontFamily,
+    attach, slash, shortcuts, promptSuggestion, suggestionBoundaryRef, queuedEdit,
+  })
+  const editorHost = useAtomicComposer(areaRef, mirrorRef, syncCaret)
   // pi 原生没有审批机制，必须如实提示，不能伪造审批卡片。
-  const noApprovals = agent === 'pi' || capabilities?.approvals === false
+  const noApprovals = !AGENT_CAPABILITIES[agent].approvals || capabilities?.approvals === false
+  const showNoApprovals = noApprovals && (!compact || !!sideScope)
+  const hasSendMenu = running && canSend && !compactionStarting
+  const alignSendMenu = (event: MouseEvent<HTMLElement>) => {
+    const button = event.currentTarget.getBoundingClientRect()
+    // 右键菜单以指针为锚点，偏移到按钮的右上角，避免点击位置改变摆放。
+    setSendMenuOffset({ side: event.clientY - button.top + 6, align: event.clientX - button.right })
+  }
+  // 没有待发内容时才接管发送键，有草稿仍按正常发送。
+  const continuing = !!continueAction && !busy && !canSend && !value.trim() && !hasAttachments &&
+    annotationCount === 0 && !slash?.skills.length
+  const sendEnabled = continuing ? !continueAction.disabled : canSend
+  const sendButton = (
+    <button
+      type="button"
+      className={cn(
+        'qn-press inline-flex h-8 items-center justify-center gap-1 overflow-hidden text-ui-sm font-medium outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-qn-outline-hover',
+        busy ? 'rounded-lg pl-2.5 pr-3' : 'w-8 rounded-full',
+        sendEnabled ? 'bg-qn-text text-qn-bg hover:bg-qn-text/90' : 'bg-qn-fg/12 text-qn-dim',
+      )}
+      disabled={!sendEnabled}
+      aria-label={busy ? primary.label : continuing ? t('继续') : t('发送')}
+      aria-haspopup={hasSendMenu ? 'menu' : undefined}
+      onClick={() => continuing ? continueAction.onClick() : submit()}
+    >
+      {continuing ? <Play size={16} strokeWidth={2.2} aria-hidden /> : <ArrowUp size={18} strokeWidth={2.2} aria-hidden />}
+      {busy && <span>{primary.label}</span>}
+    </button>
+  )
 
   return (
-    <div className={cn('shrink-0', compact ? 'px-3 pb-3 pt-1' : 'px-6 pb-3 pt-1')}>
-      <div className={cn('relative mx-auto', !compact && contentWidthClassName)}>
+    <div className={cn('qn-vt-composer shrink-0 pb-3 pt-1', compact ? SIDE_CHAT_CONTENT_PADDING_CLASS : 'px-6')}>
+      <div ref={suggestionAnchorRef} className={cn('relative mx-auto', contentWidthClassName)}>
         <ErrorNote message={error} className="qn-scroll mb-2 max-h-[min(5rem,10cqh)] overflow-y-auto" onClose={onClearError} />
 
         {menuOpen && slash && (
@@ -281,302 +224,265 @@ export function Composer({
           />
         )}
 
-        {noApprovals && (
-          <div className="mb-1.5 px-3 text-[12px] text-qn-warn">无审批：工具直接执行</div>
-        )}
-        {attach && !imageSupport.allowed && (
-          <div className="mb-1.5 flex items-center gap-1.5 px-3 text-[12px] text-qn-dim">
-            <ImageOff size={12} className="shrink-0" />
-            {imageSupport.reason}，图片附件已禁用
+        {!queuedEdit && (showNoApprovals || (attach && !imageSupport.allowed) || imageBlock) && (
+          <div className={cn('mb-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-ui-sm leading-4', !showNoApprovals && 'px-3')}>
+            {showNoApprovals && (
+              <span className={cn(
+                'inline-flex max-w-full items-center gap-1.5 rounded-md px-2 py-0.5',
+                toolsDisabled ? 'bg-qn-panel text-qn-muted' : 'bg-qn-warn/10 text-qn-warn',
+              )}>
+                {toolsDisabled ? (
+                  <>
+                    <ShieldOff size={13} className="shrink-0" aria-hidden />
+                    <span>{t('此侧聊已禁用工具')}</span>
+                  </>
+                ) : (
+                  <>
+                    <ShieldAlert size={13} className="shrink-0" aria-hidden />
+                    <span className="font-medium">{t('无审批')}</span>
+                    <span className="text-qn-muted">{t('· 工具直接执行')}</span>
+                  </>
+                )}
+              </span>
+            )}
+            {attach && !imageSupport.allowed && (
+              <span className="inline-flex min-w-0 items-center gap-1.5 text-qn-muted">
+                <ImageOff size={12} className="shrink-0" aria-hidden />
+                {t('{reason}，图片附件已禁用', { reason: translateMessage(imageSupport.reason ?? '') })}
+              </span>
+            )}
+            {imageBlock && imageSupport.allowed && <span className="text-qn-warn">{translateMessage(imageBlock)}</span>}
           </div>
         )}
-        <div
-          className={cn(
-            'rounded-[20px] border border-qn-border-strong bg-qn-panel shadow-[0_8px_24px_rgba(0,0,0,0.25)] transition-colors focus-within:border-[#4a4a4a]',
-            disabled && 'opacity-70',
+        {shortcuts && shortcuts.entries.length > 0 && (
+          <ComposerShortcutBar shortcuts={shortcuts.entries} disabled={!!disabled} pendingId={pendingShortcutId}
+            actionFor={shortcutAction} onActivate={activateShortcut} />
+        )}
+        <div className={cn('qn-composer-surface', disabled && 'opacity-70')}>
+          {hasAttachments && (
+            <ImagePreviewGroup copyable>
+              <div className="qn-scroll flex max-h-[clamp(4.25rem,12cqh,6rem)] flex-wrap items-center gap-2 overflow-y-auto px-4 pt-3">
+                {attach && attachments.map((item) => (
+                  <AttachmentChip
+                    key={item.id}
+                    item={item}
+                    problem={item.kind === 'image' && !imageSupport.allowed ? imageSupport.reason : null}
+                    onRemove={() => attach.onRemoveAttachment(item.id)}
+                    onOpen={fileAction(item)}
+                    previewButtonRef={item.kind === 'image' ? (button) => {
+                      const token = imagePlaceholder(item.name)
+                      if (button) imagePreviewTriggers.current.set(token, button)
+                      else imagePreviewTriggers.current.delete(token)
+                    } : undefined}
+                  />
+                ))}
+              </div>
+            </ImagePreviewGroup>
           )}
-        >
-          {attachments.length > 0 && attach && (
-            <div className="qn-scroll flex max-h-[min(6rem,12cqh)] flex-wrap gap-2 overflow-y-auto px-3 pt-3">
-              {attachments.map((item) => (
-                <AttachmentChip
-                  key={item.id}
-                  item={item}
-                  problem={item.kind === 'image' && !imageSupport.allowed ? imageSupport.reason : null}
-                  onRemove={() => attach.onRemoveAttachment(item.id)}
-                />
-              ))}
+          {context}
+          <div className="qn-composer-editor relative" data-composing={imeActive || undefined}>
+            <div ref={editorHost} className="qn-atomic-host" onKeyDownCapture={onKeyDown} />
+            {highlightTokens && (
+              <div
+                ref={mirrorRef}
+                className={cn(TEXT_LAYOUT, 'qn-composer-mirror pointer-events-none absolute inset-0 overflow-hidden text-qn-text forced-colors:hidden')}
+              >
+                {tokenParts.map(({ text: part, kind }, index) => {
+                  if (kind === 'text') return <span key={index} aria-hidden="true">{part}</span>
+                  const item = kind === 'attachment' ? attachmentTokens.get(part) : undefined
+                  const skill = kind === 'skill' ? [...(slash?.skills ?? []), ...(slash?.knownSkills ?? [])].find((entry) => entry.name === part.slice(1)) : undefined
+                  const image = item?.kind === 'image'
+                  const open = skill?.path && targetId ? () => openFile({ targetId, path: skill.path })
+                    : image ? () => imagePreviewTriggers.current.get(part)?.click() : item ? fileAction(item) : undefined
+                  const Icon = image ? ImageIcon : FileText
+                  const label = <>{part}<i aria-hidden><span data-label={item ? part.slice(1, -1) : part}>{item && <Icon className="qn-reference-icon" />}</span></i></>
+                  const className = kind === 'skill' ? 'qn-composer-skill-reference' : 'qn-composer-attachment-reference'
+                  if (!open) return <span key={index} aria-hidden="true" className={className} data-inline-code={part}>{label}</span>
+                  return <span
+                    key={index}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={item ? image ? t('预览 {name}', { name: item.name }) : `${t('打开附件')} ${item.name}` : `${t('查看技能')} ${skill?.name}`}
+                    data-qn-tip={item?.name ?? skill?.path}
+                    data-qn-tip-align="start"
+                    data-inline-code={part}
+                    aria-haspopup={image ? 'dialog' : undefined}
+                    className={cn(className, 'pointer-events-auto relative z-10 underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-qn-outline-hover',
+                      image && 'qn-composer-image-reference')}
+                    onClick={open}
+                    onKeyDown={(event) => {
+                      if (item && (event.key === 'Backspace' || event.key === 'Delete')) {
+                        event.preventDefault()
+                        attach?.onRemoveAttachment(item.id)
+                        areaRef.current?.focus()
+                        return
+                      }
+                      if (event.key !== 'Enter' && event.key !== ' ') return
+                      event.preventDefault()
+                      open()
+                    }}
+                  >{label}</span>
+                })}
+                {value.endsWith('\n') && <span aria-hidden="true">{'\u200b'}</span>}
+              </div>
+            )}
+            <textarea
+              ref={areaRef}
+              className={cn(
+                TEXT_LAYOUT,
+                'qn-scroll relative block w-full resize-none overflow-x-hidden bg-transparent outline-none placeholder:text-qn-dim',
+                'min-h-[56px] max-h-[min(40vh,max(56px,25cqh))] [field-sizing:content]',
+                'text-qn-text',
+                highlightTokens && 'qn-composer-mirrored',
+              )}
+              rows={1}
+              wrap="soft"
+              // 关闭系统拼写检查：中英混排和代码片段会被误标红色波浪线。
+              spellCheck={false}
+              value={value}
+              disabled={disabled}
+              autoFocus={autoFocus}
+              aria-label={queuedEdit ? t('排队消息正文') : placeholder ?? agentPlaceholder(agent)}
+              placeholder={
+                queuedEdit ? t('排队消息正文') : suggestedText ? undefined : placeholder ?? (disabled
+                  ? t('请先连接目标')
+                  : slash
+                    ? targetId && root
+                      ? t('{placeholder}，输入 / 使用命令和技能，@ 引用文件', { placeholder: agentPlaceholder(agent) })
+                      : t('{placeholder}，输入 / 使用命令和技能', { placeholder: agentPlaceholder(agent) })
+                    : agentPlaceholder(agent))
+              }
+              {...textareaHandlers}
+            />
+            {suggestedText && (
+              <div className="pointer-events-none absolute inset-x-4 top-3.5 flex">
+                <button type="button" onClick={acceptPromptSuggestion}
+                  aria-label={t('填入建议：{text}', { text: suggestedText })}
+                  className="pointer-events-auto inline-flex min-w-0 items-center gap-2 rounded-sm text-left font-(family-name:--qn-composer-font-family) text-[length:var(--qn-composer-font-size,15px)] leading-[1.7] text-qn-muted hover:text-qn-text focus-visible:outline focus-visible:outline-qn-outline-hover"
+                >
+                  <span className="min-w-0 truncate">{suggestedText}</span>
+                  <kbd className="shrink-0 rounded-sm bg-qn-inset px-1 text-ui-xs" aria-hidden>Tab</kbd>
+                </button>
+              </div>
+            )}
+          </div>
+          {queuedEdit ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 pl-4 pr-3 pt-1">
+              <span className="text-ui-sm font-medium text-qn-muted">{t('重新编辑排队消息')}</span>
+              <div className="ml-auto flex items-center gap-1.5">
+                <button type="button" className="qn-button-subtle h-8" aria-keyshortcuts="Escape" onClick={queuedEdit.cancel}>{t('取消')}</button>
+                <button type="button" className="qn-button h-8" aria-keyshortcuts={queuedSaveAriaKeys}
+                  onClick={queuedEdit.save} disabled={!queuedEdit.canSave}>{t('保存')}</button>
+              </div>
             </div>
-          )}
-          <textarea
-            ref={areaRef}
-            className={cn(
-              'qn-scroll block w-full resize-none bg-transparent px-4 pt-3.5 text-[length:var(--qn-composer-font-size,14px)] leading-[1.7] text-qn-text outline-none placeholder:text-qn-dim',
-              compact ? 'min-h-[48px]' : 'min-h-[56px] max-h-[max(56px,25cqh)]',
-            )}
-            rows={1}
-            value={value}
-            disabled={disabled}
-            placeholder={
-              disabled
-                ? '请先连接目标'
-                : slash
-                  ? `${agentPlaceholder(agent)}，输入 / 使用命令和技能${targetId && root ? '，@ 引用文件' : ''}`
-                  : agentPlaceholder(agent)
-            }
-            onChange={(event) => {
-              onChange(event.target.value)
-              setCaret(event.target.selectionStart ?? 0)
-              setDismissed(false)
-            }}
-            onSelect={syncCaret}
-            onKeyDown={onKeyDown}
-            onPaste={onPaste}
-            onCompositionStart={() => {
-              composing.current = true
-              setImeActive(true)
-            }}
-            onCompositionEnd={() => {
-              composing.current = false
-              setImeActive(false)
-              syncCaret()
-            }}
-          />
-          <div className="flex items-center gap-1 px-2 pb-2 pt-1">
-            {attach && (
-              <>
-                <Tip label={imageSupport.allowed ? '添加图片或文件（也可粘贴、拖入）' : `${imageSupport.reason}，只能添加文件`}>
+          ) : <div className="flex flex-wrap items-center gap-1.5 pb-2 pl-4 pr-2 pt-1 whitespace-nowrap">
+            <div className="flex min-w-0 grow basis-48 items-center gap-1.5 empty:hidden">
+              {leading}
+              {accessAddress && accessMode === 'plan' && !untrusted && !noApprovals && (
+                // 计划模式改变发送效果，常驻标识并提供退出入口。
+                <span role="status" className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-qn-accent/12 pl-2.5 pr-1 text-ui-sm text-qn-text">
+                  <ListTodo size={13} className="shrink-0 text-qn-accent" aria-hidden />
+                  {t('计划模式')}
                   <button
                     type="button"
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-qn-muted outline-none hover:bg-qn-hover hover:text-qn-text focus-visible:ring-1 focus-visible:ring-qn-accent"
-                    aria-label="添加附件"
-                    disabled={disabled}
-                    onClick={() => fileRef.current?.click()}
+                    className="inline-flex size-5 items-center justify-center rounded-sm text-qn-muted outline-none hover:bg-qn-hover hover:text-qn-text focus-visible:ring-1 focus-visible:ring-qn-outline-hover disabled:opacity-40"
+                    aria-label={t('退出计划模式')}
+                    disabled={Boolean(disabled || sending || compactionStarting)}
+                    onClick={() => changeAccess(planReturn)}
                   >
-                    <Paperclip size={16} />
-                  </button>
-                </Tip>
-                <input
-                  ref={fileRef}
-                  type="file"
-                  multiple
-                  hidden
-                  onChange={(event) => {
-                    const files = [...(event.target.files ?? [])]
-                    event.target.value = ''
-                    if (files.length) attach.onAddFiles(files)
-                  }}
-                />
-              </>
-            )}
-            {leading}
-            {canRequestSubagents && (
-              <Tip label="随本条消息请求子代理协作，由当前智能体决定如何委派">
-                <button
-                  type="button"
-                  className={cn('inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-xs hover:bg-white/10 disabled:opacity-50',
-                    delegate ? 'bg-qn-accent/10 text-qn-accent' : 'text-qn-muted')}
-                  aria-label="本条消息请求子代理"
-                  aria-pressed={delegate}
-                  disabled={disabled || sending}
-                  onClick={() => setDelegate(!delegate)}
-                >
-                  <GitFork size={14} aria-hidden />
-                  子代理
-                </button>
-              </Tip>
-            )}
-            {slash?.skills.map((skill) => (
-              <span key={skill.name} className="inline-flex h-7 max-w-[14rem] items-center gap-1 rounded-lg bg-qn-brand/10 pl-2 pr-1 text-[13px] text-qn-brand">
-                <Wand2 size={13} className="shrink-0" />
-                <span className="truncate">{skill.name}</span>
-                <button
-                  type="button"
-                  className="inline-flex h-5 w-5 items-center justify-center rounded-md hover:bg-qn-brand/20"
-                  aria-label={`移除技能 ${skill.name}`}
-                  onClick={() => slash.onSkillsChange(slash.skills.filter((item) => item.name !== skill.name))}
-                >
-                  <X size={12} />
-                </button>
-              </span>
-            ))}
-            {annotationCount > 0 && (
-              <span className="rounded-md bg-qn-accent/10 px-2 py-0.5 text-[12px] text-qn-accent">
-                {annotationCount} 条注释随消息发送
-              </span>
-            )}
-            <div className="flex-1" />
-            {accessAddress && !noApprovals && (accessSupported || accessMode !== 'default') && (
-              <AccessModePicker
-                key={`${accessKey(accessAddress)}:${threadId === null ? draftRevision : ''}`}
-                agent={agent}
-                mode={accessMode}
-                disabled={Boolean(disabled || sending || running || sendingPending || !accessSupported)}
-                onChange={(mode) => setAccessMode(accessAddress, draftRevision, mode)}
-              />
-            )}
-            {trailing}
-            {running && (
-              <IconButton label="停止运行" className="size-7.5" disabled={sending} onClick={onInterrupt}>
-                <Square size={12} fill="currentColor" />
-              </IconButton>
-            )}
-            <div className="flex shrink-0 items-center gap-0.5">
-              <Tip label={blocked ?? sendHint}>
-                <span className="inline-flex">
-                  <button
-                    type="button"
-                    className="inline-flex h-8 items-center justify-center gap-1 rounded-full bg-qn-text px-2 text-[12px] font-medium text-black hover:bg-white disabled:bg-white/15 disabled:text-qn-dim disabled:opacity-100"
-                    disabled={!canSend}
-                    aria-label={running ? '排队' : '发送'}
-                    onClick={() => submit()}
-                  >
-                    <ArrowUp size={16} strokeWidth={2.2} />
-                    {running && <span className="pr-0.5">排队</span>}
+                    <X size={12} aria-hidden />
                   </button>
                 </span>
-              </Tip>
-              {running && (
-                <Menu>
-                  <MenuTrigger asChild>
-                    <IconButton label="发送方式" size="sm" disabled={!canSend}>
-                      <ChevronDown size={14} />
-                    </IconButton>
-                  </MenuTrigger>
-                  <MenuContent side="top" align="end">
-                    <MenuItem hint="默认 · 本轮结束后发送" onSelect={() => submit('queue')}>排队</MenuItem>
-                    <MenuItem
-                      disabled={agent !== 'codex'}
-                      hint={agent === 'codex' ? '补充到当前一轮' : '当前 Agent 不支持'}
-                      onSelect={() => submit('steer')}
-                    >引导</MenuItem>
-                    <MenuItem hint="中断当前一轮后发送" onSelect={() => submit('immediate')}>立即发送</MenuItem>
-                  </MenuContent>
-                </Menu>
               )}
+              {accessAddress && !noApprovals && (
+                <AccessModePicker
+                  key={`${accessKey(accessAddress)}:${threadId === null ? draftRevision : ''}`}
+                  agent={agent}
+                  mode={accessMode}
+                  inheritedMode={inheritedMode}
+                  supported={accessSupported}
+                  lockedReason={untrusted ? t('项目未信任') : undefined}
+                  // 运行中也可修改：访问模式在每轮 turn/start 时读取，当前这一轮不受影响。
+                  disabled={Boolean(disabled || sending || compactionStarting)}
+                  deferred={running || sendingPending}
+                  onChange={changeAccess}
+                />
+              )}
+              {model}
             </div>
-          </div>
+            <div className="ml-auto flex shrink-0 items-center gap-1">
+              {trailing}
+              {attach?.onAddFiles && (
+                <>
+                  <Tip align="end" label={imageSupport.allowed ? t('添加图片或文件（也可粘贴、拖入）') : t('{reason}，只能添加文件', { reason: translateMessage(imageSupport.reason ?? '') })}>
+                    <IconButton label={t('添加附件')} tooltip={false} disabled={disabled} onClick={() => fileRef.current?.click()}>
+                      <Paperclip size={18} strokeWidth={1.75} absoluteStrokeWidth aria-hidden />
+                    </IconButton>
+                  </Tip>
+                  <input
+                    ref={fileRef}
+                    type="file"
+                    multiple
+                    hidden
+                    onChange={(event) => {
+                      const files = [...(event.target.files ?? [])]
+                      event.target.value = ''
+                      if (files.length) addFilesAtCaret(files)
+                    }}
+                  />
+                </>
+              )}
+              {running && (
+                <IconButton
+                  label={t('停止运行')}
+                  tooltipAlign="end"
+                  className={cn(
+                    'rounded-full bg-qn-composer-stop text-qn-text',
+                    'hover:bg-qn-composer-stop-hover disabled:hover:bg-qn-composer-stop',
+                    'focus-visible:ring-offset-2 focus-visible:ring-offset-qn-composer',
+                  )}
+                  disabled={sending || compactionStarting}
+                  onClick={onInterrupt}
+                >
+                  <span className="size-[12px] rounded-[2.5px] bg-current" aria-hidden />
+                </IconButton>
+              )}
+              {!stopInPrimarySlot && <Tip align="end" label={continuing ? t('继续上一轮') : blocked ? translateMessage(blocked) : hasSendMenu ? (
+                <>{sendHint}<br />{t('右键选择发送方式')}</>
+              ) : sendHint}>
+                <span className="inline-flex">
+                  {hasSendMenu ? (
+                    <ContextMenu.Root>
+                      <ContextMenu.Trigger asChild onContextMenu={alignSendMenu} onPointerDown={(event) => {
+                        if (event.pointerType !== 'mouse') alignSendMenu(event)
+                      }}>{sendButton}</ContextMenu.Trigger>
+                      <ContextMenuContent aria-label={t('发送方式')} side="top" sideOffset={sendMenuOffset.side}
+                        align="end" alignOffset={sendMenuOffset.align} collisionPadding={8}
+                        className="qn-chat-float qn-scroll max-h-(--radix-context-menu-content-available-height) overflow-y-auto overscroll-contain">
+                        <ContextMenuItem hint={modeText.queue.hint} onSelect={() => submit('queue')}>
+                          {modeText.queue.label}
+                        </ContextMenuItem>
+                        <ContextMenuItem disabled={!canSteer} hint={canSteer ? modeText.steer.hint : t('当前无法引导')}
+                          onSelect={() => submit('steer')}>
+                          {modeText.steer.label}
+                        </ContextMenuItem>
+                        <ContextMenuItem hint={modeText.immediate.hint} onSelect={() => submit('immediate')}>
+                          {modeText.immediate.label}
+                        </ContextMenuItem>
+                      </ContextMenuContent>
+                    </ContextMenu.Root>
+                  ) : sendButton}
+                </span>
+              </Tip>}
+            </div>
+          </div>}
         </div>
-        {footer && <div className="mt-1.5 flex min-h-6 items-center gap-3 px-3 text-[12px] text-qn-dim">{footer}</div>}
+        {compact ? <div aria-hidden className="mt-1.5 min-h-[var(--qn-chat-footer-height,1.5rem)]" /> : footer && (
+          <div ref={footerRef} className="mt-1.5 flex min-h-6 items-center gap-x-2 px-3 text-ui-xs text-qn-muted @max-[30rem]:flex-wrap @max-[30rem]:gap-y-1 @min-[30rem]:gap-x-3">
+            {footer}
+          </div>
+        )}
       </div>
     </div>
-  )
-}
-
-function AttachmentChip({
-  item,
-  problem,
-  onRemove,
-}: {
-  item: Attachment
-  /** 不能随消息发送的原因（如当前模型不支持图片），有值时标红提示。 */
-  problem?: string | null
-  onRemove: () => void
-}) {
-  const remove = (
-    <button
-      type="button"
-      className="absolute -right-1.5 -top-1.5 hidden h-5 w-5 items-center justify-center rounded-full border border-qn-border-strong bg-qn-elevated text-qn-muted shadow hover:text-qn-text group-hover/att:flex"
-      aria-label={`移除 ${item.name}`}
-      onClick={onRemove}
-    >
-      <X size={12} />
-    </button>
-  )
-  if (item.kind === 'image') {
-    return (
-      <Tip label={problem ? `${item.name} · ${problem}` : `${item.name} · ${formatBytes(item.size)}`}>
-        <div className="group/att relative h-14 w-14">
-          <img
-            src={item.dataUrl}
-            alt={item.name}
-            className={cn(
-              'h-14 w-14 rounded-lg border object-cover',
-              problem ? 'border-qn-danger/70 opacity-50' : 'border-qn-border',
-            )}
-          />
-          {remove}
-        </div>
-      </Tip>
-    )
-  }
-  const status =
-    item.status === 'uploading' || item.status === 'pending' ? (
-      <span className="flex items-center gap-1 text-qn-muted">
-        <LoadingIcon size={11} /> 上传中
-      </span>
-    ) : item.status === 'error' ? (
-      <span className="flex min-w-0 items-center gap-1 text-qn-danger">
-        <CircleAlert size={11} className="shrink-0" /> <span className="truncate">{item.error ?? '上传失败'}</span>
-      </span>
-    ) : (
-      <span className="text-qn-dim">{formatBytes(item.size)}</span>
-    )
-  return (
-    <div
-      className={cn(
-        'group/att relative flex h-14 max-w-[15rem] items-center gap-2.5 rounded-lg border bg-white/[0.03] pl-2.5 pr-3',
-        item.status === 'error' ? 'border-qn-danger/40' : 'border-qn-border',
-      )}
-      title={item.targetPath ?? item.localPath ?? item.name}
-    >
-      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-qn-accent/12 text-qn-accent">
-        <FileText size={16} />
-      </span>
-      <span className="min-w-0 text-[12px] leading-4">
-        <span className="block truncate text-[13px] text-qn-text">{item.name}</span>
-        {status}
-      </span>
-      {remove}
-    </div>
-  )
-}
-
-function SlashMenu({
-  items,
-  active,
-  loading,
-  onHover,
-  onChoose,
-}: {
-  items: SlashItem[]
-  active: number
-  loading?: boolean
-  onHover: (index: number) => void
-  onChoose: (item: SlashItem) => void
-}) {
-  return (
-    <Suggestions label="命令与技能" active={active} confirmHint="确认" listClassName="space-y-1">
-      {items.length === 0 && (
-        <EmptyState className="py-3 leading-5">
-          {loading ? '正在加载技能…' : '没有匹配的命令或技能'}
-        </EmptyState>
-      )}
-      {items.map((item, index) => (
-        <ListOption
-          key={item.id}
-          data-index={index}
-          selected={index === active}
-          onMouseEnter={() => onHover(index)}
-          // 阻止输入框失焦，避免菜单在选择前关闭。
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={() => onChoose(item)}
-        >
-          <span
-            className={cn(
-              'flex h-7 w-7 shrink-0 items-center justify-center rounded-lg',
-              item.kind === 'skill' ? 'bg-qn-brand/10 text-qn-brand' : 'bg-white/[0.06] text-qn-muted',
-            )}
-          >
-            {item.kind === 'skill' ? <Wand2 size={14} /> : <Slash size={14} />}
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-[13px] text-qn-text">/{item.name}</span>
-            {item.description && <span className="block truncate text-[12px] text-qn-dim">{item.description}</span>}
-          </span>
-          {item.scope && <span className="shrink-0 text-[11px] text-qn-dim">{item.scope}</span>}
-        </ListOption>
-      ))}
-    </Suggestions>
   )
 }

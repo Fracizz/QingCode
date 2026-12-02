@@ -325,6 +325,8 @@ describe('TerminalManager', () => {
     const { termId } = await m.open(req(), a.ctx)
     expect(m.close(termId)).toEqual({})
     expect(ptys[0]!.killed).toBe(1)
+    expect(m.list().terminals).toEqual([])
+    expect(m.activeCount).toBe(1)
     expect(await codeOf(() => m.write(termId, Buffer.from('x')))).toBe('term_exited')
     ptys[0]!.emitExit({ code: null, signal: 'SIGHUP' })
     expect(a.events.at(-1)).toEqual({ name: 'term.exit', payload: { termId, code: null, signal: 'SIGHUP' } })

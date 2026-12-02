@@ -1,4 +1,7 @@
-import { contextBridge, ipcRenderer, webUtils } from 'electron'
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
+import type { AppUpdate, UpdateProgress, UpdateSource } from '../../../../packages/protocol/src/appUpdates'
+import type { FileDownloadProgress } from '../shared/backendApi'
+import type { BrowserPreviewApi, BrowserPreviewEvent } from '../shared/browserPreview'
 
 // MessagePort 不能经 contextBridge 传对象，只能由 preload 转发到页面主世界。
 ipcRenderer.on('backend-port', (event) => {
@@ -8,12 +11,64 @@ ipcRenderer.on('backend-port', (event) => {
 
 const isSmoke = new URLSearchParams(window.location.search).get('smoke') === '1'
 
+const browserPreview: BrowserPreviewApi = {
+  open: (owner, url, options) => ipcRenderer.invoke('browser-preview:open', owner, url, options),
+  setBounds: (owner, bounds) => ipcRenderer.invoke('browser-preview:bounds', owner, bounds),
+  reload: (owner) => ipcRenderer.invoke('browser-preview:reload', owner),
+  setSelecting: (owner, selecting) => {
+    const accent = selecting ? getComputedStyle(document.documentElement).getPropertyValue('--color-qn-accent').trim() : ''
+    return ipcRenderer.invoke('browser-preview:select', owner, selecting, accent)
+  },
+  close: (owner) => ipcRenderer.invoke('browser-preview:close', owner),
+  onEvent: (listener) => {
+    const report = (_event: IpcRendererEvent, payload: BrowserPreviewEvent) => listener(payload)
+    ipcRenderer.on('browser-preview:event', report)
+    return () => { ipcRenderer.removeListener('browser-preview:event', report) }
+  },
+}
+
 contextBridge.exposeInMainWorld('qn', {
-  openFile: (kind?: 'sshKey' | 'legacyDb'): Promise<string | null> =>
+  browserPreview,
+  readTerminalClipboard: async (): Promise<string> => {
+    // 只在点击或按键产生的用户激活期间读取系统剪贴板。
+    if (!navigator.userActivation.isActive) throw new Error('Terminal paste requires user activation')
+    return ipcRenderer.invoke('terminal:readClipboard')
+  },
+  openExternalLink: (href: string): Promise<boolean> => ipcRenderer.invoke('link:openExternal', href),
+  openFile: (kind?: 'sshKey' | 'legacyDb' | 'plugin'): Promise<string | null> =>
     ipcRenderer.invoke('dialog:openFile', kind ?? 'sshKey'),
+  downloadFile: async (targetId: string, root: string, path: string, openAfterDownload = false,
+    onProgress?: (progress: FileDownloadProgress) => void): Promise<boolean> => {
+    if (!onProgress) return ipcRenderer.invoke('file:download', targetId, root, path, openAfterDownload)
+    const id = crypto.getRandomValues(new Uint32Array(4)).join('-')
+    const report = (_event: IpcRendererEvent, requestId: string, progress: FileDownloadProgress) => {
+      if (requestId === id) onProgress(progress)
+    }
+    ipcRenderer.on('file:download-progress', report)
+    try {
+      return await ipcRenderer.invoke('file:download', targetId, root, path, openAfterDownload, id)
+    } finally {
+      ipcRenderer.removeListener('file:download-progress', report)
+    }
+  },
   version: (): Promise<string> => ipcRenderer.invoke('app:version'),
+  updates: {
+    check: (refresh = false): Promise<AppUpdate | null> => ipcRenderer.invoke('updates:check', refresh),
+    download: async (version: string, source: UpdateSource, onProgress: (progress: UpdateProgress) => void): Promise<boolean> => {
+      const report = (_event: IpcRendererEvent, progress: UpdateProgress) => onProgress(progress)
+      ipcRenderer.on('updates:progress', report)
+      try {
+        return await ipcRenderer.invoke('updates:download', version, source)
+      } finally {
+        ipcRenderer.removeListener('updates:progress', report)
+      }
+    },
+    install: (version: string): Promise<boolean> => ipcRenderer.invoke('updates:install', version),
+  },
   smokeDone: (): void => ipcRenderer.send('app:smokeDone'),
   requestPort: (): void => ipcRenderer.send('backend-port-request'),
+  setTheme: (theme: string): void => ipcRenderer.send('app:setTheme', theme),
+  setLocale: (locale: 'zh' | 'en'): void => ipcRenderer.send('app:setLocale', locale),
   isSmoke,
   // 自绘标题栏需要按平台给系统窗口按钮留位（Windows 在右、macOS 在左）。
   platform: process.platform,

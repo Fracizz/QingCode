@@ -1,12 +1,10 @@
 /**
- * pi RPC 会话事件 → codex app-server v2 通知的纯函数映射；
- * 同时把 get_messages 的会话历史还原成 v2 Thread/turns/items。
+ * pi RPC 会话事件 → codex app-server v2 通知的纯函数映射。
  * 不修改传入的 state；bridge 每轮持有一份 state。
  */
 import {
   agentMessageItem,
   asRecord,
-  buildThread,
   buildTurn,
   commandExecutionItem,
   deltaNotification,
@@ -23,11 +21,10 @@ import {
   userMessageContentItem,
   type Json,
   type MapContext,
-  type SessionMeta,
   type V2Item,
   type V2Notification,
-} from '../claude/v2'
-import { unifiedDiff } from '../claude/items'
+} from '../agentV2'
+import { unifiedDiff } from '../agentToolDiff'
 
 export type JsonRecord = Json
 
@@ -98,11 +95,11 @@ function cloneState(state: MapState): MapState {
   }
 }
 
-function recordItem(state: MapState, item: V2Item): void {
+export function recordItem(state: MapState, item: V2Item): void {
   const id = scalarText(item.id)
   if (!id) return
+  if (!Object.hasOwn(state.items, id)) state.order.push(id)
   state.items[id] = item
-  if (!state.order.includes(id)) state.order.push(id)
 }
 
 function blockKey(state: MapState, contentIndex: number): string {
@@ -328,6 +325,41 @@ export function finishPendingItems(ctx: MapContext, state: MapState, failed = fa
   return out
 }
 
+/**
+ * get_session_stats 的 contextUsage → tokenUsage。压缩刚结束时 pi 给 null，此时返回 null 不覆盖现有读数。
+ * 与 Claude 一致：last 表示当前上下文占用，客户端据此与窗口相除。
+ */
+export function piContextTokenUsage(context: unknown, total: PiUsage | null): Json | null {
+  const data = asRecord(context)
+  const tokens = finite(data?.tokens)
+  const window = finite(data?.contextWindow)
+  if (tokens === null || tokens < 0 || window === null || window <= 0) return null
+  const base: Json = total ? piTokenUsage(total) : { estimated: true }
+  const last = { ...(asRecord(base.last) ?? {}), totalTokens: tokens }
+  return { ...base, total: base.total ?? last, last, modelContextWindow: window }
+}
+
+/** pi 官方 get_session_stats 的整段会话统计，独立于本轮上下文占用。 */
+export function piSessionTokenUsage(value: unknown): Json | null {
+  const data = asRecord(value)
+  const tokens = asRecord(data?.tokens)
+  const totalTokens = finite(tokens?.total)
+  if (totalTokens === null || totalTokens < 0) return null
+  const input = finite(tokens?.input)
+  const cacheRead = finite(tokens?.cacheRead)
+  const cacheWrite = finite(tokens?.cacheWrite)
+  const output = finite(tokens?.output)
+  const estimatedCostUsd = finite(data?.cost)
+  return {
+    totalTokens,
+    ...(input !== null && input >= 0 ? { inputTokens: input + Math.max(0, cacheRead ?? 0) + Math.max(0, cacheWrite ?? 0) } : {}),
+    ...(cacheRead !== null && cacheRead >= 0 ? { cachedInputTokens: cacheRead } : {}),
+    ...(cacheWrite !== null && cacheWrite >= 0 ? { cacheWriteInputTokens: cacheWrite } : {}),
+    ...(output !== null && output >= 0 ? { outputTokens: output } : {}),
+    ...(estimatedCostUsd !== null && estimatedCostUsd >= 0 ? { estimatedCostUsd } : {}),
+  }
+}
+
 /** turn 结束通知（turn/completed + tokenUsage）由纯函数生成，实时流与异常兜底共用。 */
 export function finishTurnNotifications(
   ctx: MapContext,
@@ -520,134 +552,4 @@ export function mapPiEvent(event: unknown, ctx: MapContext, inputState: MapState
       break
   }
   return { notifications: out, state }
-}
-
-/** pi 会话线程：字段名补齐为 v2，但归属标为 pi，不冒充 codex/claude。 */
-export function piThread(meta: SessionMeta, turns: Json[] = []): Json {
-  return {
-    ...buildThread(meta, turns),
-    modelProvider: 'pi',
-    cliVersion: 'pi-rpc',
-    source: { custom: 'pi-rpc' },
-    model: null,
-  }
-}
-
-function userEcho(content: unknown): Json[] {
-  const out: Json[] = []
-  if (typeof content === 'string') {
-    if (content.trim()) out.push({ type: 'text', text: content, text_elements: [] })
-    return out
-  }
-  if (!Array.isArray(content)) return out
-  for (const raw of content) {
-    const block = asRecord(raw)
-    if (!block) continue
-    if (block.type === 'text' && scalarText(block.text)) {
-      out.push({ type: 'text', text: scalarText(block.text), text_elements: [] })
-    } else if (block.type === 'image') {
-      const mimeType = scalarText(block.mimeType) || 'image/png'
-      out.push({ type: 'image', url: `data:${mimeType};base64,${scalarText(block.data)}` })
-    }
-  }
-  return out
-}
-
-export interface HistoryResult {
-  thread: Json
-  turns: Json[]
-  items: V2Item[]
-}
-
-/** get_messages 的完整历史 → v2 thread；按带文本的用户消息切分 turns（与 Claude 桥一致）。 */
-export function messagesToThread(meta: SessionMeta, messages: unknown[]): HistoryResult {
-  const state = emptyMapState()
-  const open: { id: string; itemIds: string[]; error?: string }[] = []
-  let current: { id: string; itemIds: string[]; error?: string } | null = null
-  const ctxFor = (turnId: string): MapContext => ({
-    threadId: meta.id,
-    turnId,
-    cwd: meta.cwd,
-  })
-
-  for (let index = 0; index < messages.length; index++) {
-    const message = asRecord(messages[index])
-    if (!message) continue
-    const role = scalarText(message.role)
-    // 系统消息、bashExecution 等非 v2 展示角色跳过。
-    if (role !== 'user' && role !== 'assistant' && role !== 'toolResult') continue
-    const echo = role === 'user' ? userEcho(message.content) : []
-    if (role === 'user' && echo.length === 0) continue
-    if (role === 'user' || !current) {
-      current = { id: `turn-${meta.id}-${index}`, itemIds: [] }
-      open.push(current)
-    }
-    const ctx = ctxFor(current.id)
-    const before = state.order.length
-    if (role === 'user') {
-      const item = userMessageContentItem(`${current.id}-user`, echo)
-      recordItem(state, item)
-      current.itemIds.push(scalarText(item.id))
-      continue
-    }
-    if (role === 'assistant') {
-      const blocks = Array.isArray(message.content) ? message.content : []
-      for (let blockIndex = 0; blockIndex < blocks.length; blockIndex++) {
-        const block = asRecord(blocks[blockIndex])
-        if (!block) continue
-        const type = scalarText(block.type)
-        const id = `${current.id}-item-${++state.nextItem}`
-        let item: V2Item | null = null
-        if (type === 'text') item = agentMessageItem(id, scalarText(block.text))
-        else if (type === 'thinking') item = reasoningItem(id, scalarText(block.thinking))
-        else if (type === 'toolCall') {
-          const toolCallId = scalarText(block.id) || `${current.id}-tool-${blockIndex}`
-          item = piToolItem(id, scalarText(block.name) || 'tool', block.arguments ?? {}, meta.cwd)
-          state.toolItems[toolCallId] = item
-        }
-        if (item) {
-          recordItem(state, item)
-          current.itemIds.push(id)
-        }
-      }
-      state.totalUsage = addUsage(state.totalUsage, message.usage)
-      // 出错的回复（如上游 429）没有内容块；不记下原因的话历史里只剩用户消息，看不出发生了什么。
-      // pi 自动重试成功后以最后一条为准。
-      if (message.stopReason === 'error' || message.errorMessage) {
-        current.error = scalarText(message.errorMessage) || 'pi assistant 消息出错'
-      } else {
-        delete current.error
-      }
-      continue
-    }
-    // toolResult：把对应 tool item 标为完成，不再额外产生 item。
-    const toolCallId = scalarText(message.toolCallId)
-    const existing = state.toolItems[toolCallId]
-    if (existing) {
-      const completed: V2Item = { ...existing, status: message.isError === true ? 'failed' : 'completed' }
-      if (completed.type === 'commandExecution') {
-        completed.aggregatedOutput = contentText(message.content)
-        completed.exitCode = message.isError === true ? 1 : 0
-      }
-      state.toolItems[toolCallId] = completed
-      recordItem(state, completed)
-    }
-    for (const id of state.order.slice(before)) current.itemIds.push(id)
-  }
-
-  const turns: Json[] = open.map((turn) =>
-    buildTurn(
-      turn.id,
-      turn.itemIds.map((id) => state.items[id]).filter(isRecord),
-      turn.error ? 'failed' : 'completed',
-      turn.error ?? null,
-    ),
-  )
-  const items = state.order.map((id) => state.items[id]).filter(isRecord)
-  return { thread: piThread(meta, turns), turns, items }
-}
-
-/** 无历史时的最小线程（未知 threadId 的 thread/read 兜底）。 */
-export function emptyThread(meta: SessionMeta): Json {
-  return piThread(meta)
 }

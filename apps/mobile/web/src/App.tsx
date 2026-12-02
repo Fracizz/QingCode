@@ -1,17 +1,26 @@
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { browserBuild } from './browserGateway'
+import { useCalmWarning } from './calmWarning'
 import { callDevice } from './client'
-import { ChatPage } from './components/ChatPage'
+import { AppUpdateDialog } from './components/AppUpdateDialog'
 import { ConnectionFormPage, ConnectionsPage } from './components/ConnectionPages'
+import { InkBloom } from './components/InkBloom'
 import { CredentialDialog, DirectoryDialog } from './components/Dialogs'
-import { FileViewer } from './components/FileViewer'
-import { ProjectsPage } from './components/ProjectsPage'
-import { TargetsPage } from './components/TargetsPage'
-import { ThreadsPage } from './components/ThreadsPage'
+import { Toaster } from './components/Toaster'
 import { WorkspaceHome, WorkspaceNav } from './components/WorkspaceHome'
+import { Loading, Note } from './components/ui'
 import { parsePairingLink } from './link'
+import { useMobileAppearance } from './mobilePreferences'
 import { getWindowNativePort } from './native'
 import { useApp } from './store'
 import { closeTopSheet, startWorkspaceObserver, useWorkspace } from './workspace'
+
+const ChatPage = lazy(() => import('./components/ChatPage').then(({ ChatPage }) => ({ default: ChatPage })))
+const FileViewer = lazy(() => import('./components/FileViewer').then(({ FileViewer }) => ({ default: FileViewer })))
+const ProjectsPage = lazy(() => import('./components/ProjectsPage').then(({ ProjectsPage }) => ({ default: ProjectsPage })))
+const TargetsPage = lazy(() => import('./components/TargetsPage').then(({ TargetsPage }) => ({ default: TargetsPage })))
+const ThreadsPage = lazy(() => import('./components/ThreadsPage').then(({ ThreadsPage }) => ({ default: ThreadsPage })))
+const UsageHome = lazy(() => import('./components/UsagePage').then(({ UsageHome }) => ({ default: UsageHome })))
 
 const PAGE_DEPTH: Record<string, number> = { workspace: 0, connections: 0, form: 1, targets: 1, projects: 2, threads: 3, chat: 4 }
 type PageMotion = 'none' | 'forward' | 'back' | 'tab'
@@ -30,16 +39,25 @@ declare global {
 }
 
 export function App() {
-  const page = useApp((s) => s.page)
+  useMobileAppearance()
+  const currentPage = useApp((s) => s.page)
+  const unanimatedNavigation = useApp((s) => s.unanimatedNavigation)
   const booting = useApp((s) => s.booting)
   const savingPair = useApp((s) => s.form?.saving)
   const paired = useApp((s) => s.connections.length > 0)
   const activeId = useApp((s) => s.activeId)
+  const needsRepair = useApp((s) => s.activeId ? Boolean(s.needsRepair[s.activeId]) : false)
   const init = useApp((s) => s.init)
   const tab = useWorkspace((s) => s.tab)
   const pageRef = useRef<HTMLDivElement>(null)
   const [pairLink, setPairLink] = useState<string | null>(null)
   const eventsConnected = useApp((s) => s.eventsConnected)
+  const fileViewerOpen = useApp((s) => s.viewer !== null)
+  const rawConnectionWarning = useApp((s) => s.activeId && !s.needsRepair[s.activeId] ? s.eventsError : null)
+  // 记录当前电脑本次是否连上过：连上过的短暂失联延迟提示，从未连上则立即提示。
+  const [connectedDesktop, setConnectedDesktop] = useState<string | null>(null)
+  useEffect(() => { if (eventsConnected && activeId) setConnectedDesktop(activeId) }, [eventsConnected, activeId])
+  const connectionWarning = useCalmWarning(rawConnectionWarning, connectedDesktop !== null && connectedDesktop === activeId)
 
   useEffect(() => {
     const stopObserving = startWorkspaceObserver()
@@ -86,30 +104,49 @@ export function App() {
     useWorkspace.setState({ tab: 'sessions' })
   }, [activeId])
 
+  const browserLogin = browserBuild && (!paired || needsRepair)
+  const page = browserLogin ? 'connections' : currentPage
   const workspace = paired && page === 'workspace'
-  const showWorkspaceNav = workspace || (page === 'connections' && paired && activeId !== null)
+  const showConnections = page === 'connections' || (workspace && tab === 'connections')
+  const showWorkspaceNav = !browserLogin && (workspace || (page === 'connections' && paired && activeId !== null))
   const pageKey = showWorkspaceNav ? `workspace:${workspace ? tab : 'connections'}` : page
-  // 动效随页面变化一次性算出，避免其他状态更新时重新播放。
-  const [nav, setNav] = useState<{ key: string; motion: PageMotion }>({ key: pageKey, motion: 'none' })
-  if (nav.key !== pageKey) setNav({ key: pageKey, motion: pageMotion(nav.key, pageKey) })
-  const glow = !activeId ? 'off' : eventsConnected ? 'online' : 'connecting'
+  // 冷启动恢复工作台或会话时由进场页完成转场，手动导航才播放页面动画。
+  const [nav, setNav] = useState<{ key: string; motion: PageMotion; unanimatedNavigation: number }>(
+    { key: pageKey, motion: 'none', unanimatedNavigation },
+  )
+  if (nav.key !== pageKey || nav.unanimatedNavigation !== unanimatedNavigation) {
+    const motion = nav.key !== pageKey && nav.unanimatedNavigation === unanimatedNavigation ? pageMotion(nav.key, pageKey) : 'none'
+    setNav({ key: pageKey, motion, unanimatedNavigation })
+  }
 
   return (
     <div className="qn-app">
-      {(page === 'connections' || (workspace && tab === 'connections')) && <div className="qn-glow" data-state={glow} aria-hidden />}
+      {/* 背景挂在页面外层，页面切换动画不会带着它一起滑动。 */}
+      {showConnections && <InkBloom />}
+      {connectionWarning && page !== 'form' && (
+        <div className="qn-app-banner shrink-0 border-b border-qn-border bg-qn-panel px-3 pt-2" role="status">
+          <Note message={connectionWarning} tone="warn" />
+        </div>
+      )}
       <div key={pageKey} ref={pageRef} className="qn-page" data-motion={nav.key === pageKey ? nav.motion : 'none'}>
-        {page === 'connections' && <ConnectionsPage />}
-        {workspace && (tab === 'connections' ? <ConnectionsPage /> : <WorkspaceHome />)}
-        {page === 'form' && <ConnectionFormPage />}
-        {page === 'targets' && <TargetsPage />}
-        {page === 'projects' && <ProjectsPage />}
-        {page === 'threads' && <ThreadsPage />}
-        {page === 'chat' && <ChatPage />}
+        <Suspense fallback={<div className="qn-body"><Loading /></div>}>
+          {showConnections && <ConnectionsPage />}
+          {workspace && !showConnections && (tab === 'usage' ? <UsageHome /> : <WorkspaceHome />)}
+          {page === 'form' && <ConnectionFormPage />}
+          {page === 'targets' && <TargetsPage />}
+          {page === 'projects' && <ProjectsPage />}
+          {page === 'threads' && <ThreadsPage />}
+          {page === 'chat' && <ChatPage />}
+        </Suspense>
       </div>
       {showWorkspaceNav && <WorkspaceNav onScrollTop={() => pageRef.current?.querySelector('main.qn-scroll')?.scrollTo({ top: 0 })} />}
-      <CredentialDialog />
-      <DirectoryDialog />
-      <FileViewer />
+      {!browserLogin && <>
+        <CredentialDialog />
+        <DirectoryDialog />
+        {fileViewerOpen && <Suspense fallback={null}><FileViewer /></Suspense>}
+      </>}
+      <Toaster />
+      <AppUpdateDialog ready={!booting} />
     </div>
   )
 }

@@ -1,18 +1,37 @@
+import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   app,
   BrowserWindow,
+  clipboard,
   dialog,
   ipcMain,
   Menu,
   MessageChannelMain,
+  nativeImage,
+  nativeTheme,
   shell,
+  Tray,
   utilityProcess,
 } from 'electron'
+import { addEnglishMessages, resolveLocale, setLocale, t } from '@qn/protocol'
+import nodeMessages from '../../../../packages/codex-client/src/i18n/node.en'
+import { isWebLink } from '../../../../packages/codex-client/src/externalLinks'
+import { registerAppUpdates } from './appUpdates'
+import { registerBrowserPreviewIpc } from './browserPreview'
 import { registerSecretHandlers } from './secrets'
+
+addEnglishMessages(nodeMessages)
 
 const smoke = process.argv.includes('--smoke')
 const isDev = !app.isPackaged
+if (process.platform === 'win32' && !isDev) {
+  // 安装器沿用 Rust 的应用标识，Electron 继续读取已经发布的 Next 用户目录。
+  app.setAppUserModelId('com.qingcode.app')
+  const userData = join(app.getPath('appData'), 'QingCode Next')
+  mkdirSync(userData, { recursive: true })
+  app.setPath('userData', userData)
+}
 const appRoot = app.getAppPath()
 const preloadPath = join(appRoot, 'out', 'preload', 'index.cjs')
 const backendPath = join(appRoot, 'out', 'main', 'backend.js')
@@ -31,6 +50,8 @@ let windowReady = false
 let shuttingDown = false
 let smokeTimer: NodeJS.Timeout | null = null
 let restartTimer: NodeJS.Timeout | null = null
+let tray: Tray | null = null
+let trayHintShown = false
 
 function deliverPort(): void {
   if (!windowReady || !rendererPort || !win || win.isDestroyed()) return
@@ -67,6 +88,7 @@ function startBackend(): void {
       ...process.env,
       QN_USER_DATA: app.getPath('userData'),
       QN_RESOURCES_PATH: resourcesPath,
+      QN_MOBILE_WEB_ROOT: join(appRoot, 'out', 'main', 'mobile-web'),
       QN_ELECTRON_PATH: process.execPath,
       QN_APP_VERSION: app.getVersion(),
     },
@@ -117,6 +139,12 @@ function isAllowedNavigation(url: string): boolean {
 // 与渲染进程 styles.css 的 --color-qn-chrome / 标题栏高度保持一致，否则系统窗口按钮与自绘标题栏会出现色差或错位。
 const CHROME_COLOR = '#141414'
 const CHROME_SYMBOL = '#a1a1aa'
+// 与 styles.css 各主题的 --color-qn-chrome 保持一致，系统窗口按钮区才不会出现色块。
+const THEME_CHROME: Record<string, { color: string; symbolColor: string }> = {
+  dark: { color: CHROME_COLOR, symbolColor: CHROME_SYMBOL },
+  gray: { color: '#232427', symbolColor: '#b4b4b8' },
+  light: { color: '#ebebeb', symbolColor: '#4a4a4a' },
+}
 const TITLEBAR_HEIGHT = 38
 
 // 去掉系统菜单后，开发态仍需要刷新与 DevTools 快捷键。
@@ -136,6 +164,8 @@ function installDevShortcuts(window: BrowserWindow): void {
 
 function createWindow(): void {
   const isMac = process.platform === 'darwin'
+  // 进场页固定深色，Windows 窗口按钮的原生悬停底色也从深色主题起步。
+  if (process.platform === 'win32') nativeTheme.themeSource = 'dark'
   const window = new BrowserWindow({
     width: 1280,
     height: 800,
@@ -164,8 +194,9 @@ function createWindow(): void {
   }, 3000)
   if (isDev) installDevShortcuts(window)
 
-  window.webContents.on('did-start-loading', () => {
-    windowReady = false
+  window.webContents.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => {
+    // 文件预览会加载子框架，后端端口仍属于应用主文档。
+    if (isMainFrame && !isSameDocument) windowReady = false
   })
   window.webContents.on('did-finish-load', () => {
     windowReady = true
@@ -175,8 +206,18 @@ function createWindow(): void {
     if (!isAllowedNavigation(url)) event.preventDefault()
   })
   window.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//i.test(url)) void shell.openExternal(url)
+    if (isWebLink(url)) void shell.openExternal(url).catch(() => {})
     return { action: 'deny' }
+  })
+  // 关闭按钮默认只隐藏到托盘，后台会话和手机网关继续运行；真正退出走托盘菜单。
+  window.on('close', (event) => {
+    if (shuttingDown || smoke || !tray) return
+    event.preventDefault()
+    window.hide()
+    if (!trayHintShown && process.platform === 'win32') {
+      trayHintShown = true
+      tray.displayBalloon({ title: t('QingCode Next 仍在后台运行'), content: t('可从托盘图标打开或退出。'), iconType: 'info' })
+    }
   })
   window.on('closed', () => {
     if (win === window) win = null
@@ -192,21 +233,142 @@ function createWindow(): void {
   }
 }
 
+function showWindow(): void {
+  if (!win || win.isDestroyed()) {
+    createWindow()
+    return
+  }
+  if (win.isMinimized()) win.restore()
+  win.show()
+  win.focus()
+}
+
+function createTray(): void {
+  // 开发时渲染进程走 dev server，图标取源码 public；打包后 public 已复制到 out/renderer。
+  const iconPath = isDev ? join(appRoot, 'src', 'renderer', 'public', 'icon.png') : join(appRoot, 'out', 'renderer', 'icon.png')
+  const icon = nativeImage.createFromPath(iconPath)
+  tray = new Tray(icon.isEmpty() ? icon : icon.resize({ width: 16, height: 16 }))
+  tray.setToolTip('QingCode Next')
+  updateTrayMenu()
+  tray.on('click', showWindow)
+  tray.on('double-click', showWindow)
+}
+
+function updateTrayMenu(): void {
+  tray?.setContextMenu(Menu.buildFromTemplate([
+    { label: t('显示主窗口'), click: showWindow },
+    { type: 'separator' },
+    { label: t('退出'), click: () => app.quit() },
+  ]))
+}
+
 function registerIpc(): void {
+  registerAppUpdates(() => win?.webContents, smoke)
+  registerBrowserPreviewIpc(() => win)
+  ipcMain.handle('terminal:readClipboard', (event) => {
+    const frame = event.senderFrame
+    if (!win?.isFocused() || !frame || event.sender !== win.webContents || frame !== win.webContents.mainFrame) {
+      throw new Error('Invalid terminal clipboard request')
+    }
+    return clipboard.readText()
+  })
+  ipcMain.handle('link:openExternal', async (event, href: unknown) => {
+    const frame = event.senderFrame
+    if (!win || !frame || event.sender !== win.webContents || frame !== win.webContents.mainFrame ||
+      typeof href !== 'string' || !isWebLink(href)) return false
+    try {
+      await shell.openExternal(href)
+      return true
+    } catch {
+      return false
+    }
+  })
+  // 渲染进程持有语言偏好，加载时同步过来，原生对话框与托盘跟随界面语言。
+  ipcMain.on('app:setLocale', (_event, locale: unknown) => {
+    if (locale !== 'zh' && locale !== 'en') return
+    setLocale(locale)
+    updateTrayMenu()
+  })
   // kind 只接受预设值，渲染进程不能传任意过滤器/标题。
   ipcMain.handle('dialog:openFile', async (_event, kind: unknown) => {
     const preset =
       kind === 'legacyDb'
-        ? { title: '选择旧版 QingCode 数据库', filters: [{ name: 'SQLite 数据库', extensions: ['db'] }] }
-        : { title: '选择 SSH 私钥文件', filters: [{ name: '私钥文件', extensions: ['pem', 'key', 'ppk'] }] }
+        ? { title: t('选择旧版 QingCode 数据库'), filters: [{ name: t('SQLite 数据库'), extensions: ['db'] }] }
+        : kind === 'plugin'
+          ? { title: t('选择离线插件包'), filters: [{ name: t('QingCode 插件包'), extensions: ['qnplugin'] }] }
+        : { title: t('选择 SSH 私钥文件'), filters: [{ name: t('私钥文件'), extensions: ['pem', 'key', 'ppk'] }] }
     const result = await dialog.showOpenDialog({
       title: preset.title,
       properties: ['openFile'],
-      filters: [...preset.filters, { name: '所有文件', extensions: ['*'] }],
+      filters: [...preset.filters, { name: t('所有文件'), extensions: ['*'] }],
     })
     return result.canceled ? null : (result.filePaths[0] ?? null)
   })
+  const downloading = new Set<string>()
+  ipcMain.handle('file:download', async (event, targetId: string, root: string, path: string, openAfterDownload: unknown = false, requestId?: unknown) => {
+    const frame = event.senderFrame
+    if (!win || !frame || event.sender !== win.webContents || frame !== win.webContents.mainFrame ||
+      typeof targetId !== 'string' || typeof root !== 'string' || typeof path !== 'string' ||
+      typeof openAfterDownload !== 'boolean' ||
+      (requestId !== undefined && (typeof requestId !== 'string' || requestId.length > 43))) throw new Error('下载请求无效')
+    const parts = path.split('/')
+    if (parts.some((part) => !part || part === '.' || part === '..' || /[:\\\x00-\x1f]/.test(part))) throw new Error('项目文件路径无效')
+    const name = parts[parts.length - 1]!
+    const { canceled, filePath } = await dialog.showSaveDialog(win, {
+      title: openAfterDownload ? t('下载并打开') : t('下载到本机'),
+      defaultPath: join(app.getPath('downloads'), name),
+    })
+    if (canceled || !filePath) return false
+    const backend = child
+    if (!backend || !childSpawned) throw new Error('后台服务未连接')
+    const destinationKey = process.platform === 'win32' ? filePath.toLowerCase() : filePath
+    if (downloading.has(destinationKey)) throw new Error('已有下载正在使用此保存路径')
+    downloading.add(destinationKey)
+    try {
+      const { port1, port2 } = new MessageChannelMain()
+      await new Promise<void>((resolve, reject) => {
+        port1.once('close', () => reject(new Error('下载连接已中断')))
+        port1.on('message', ({ data }) => {
+          if (data?.progress) {
+            if (requestId !== undefined && !event.sender.isDestroyed() && !frame.detached) {
+              frame.send('file:download-progress', requestId, data.progress)
+            }
+            return
+          }
+          if (data?.ok === true) resolve()
+          else reject(new Error(data?.message || '下载失败'))
+          port1.close()
+        })
+        port1.start()
+        try {
+          backend.postMessage({ type: 'download', targetId, root, path, destination: filePath }, [port2])
+        } catch (error) {
+          reject(error)
+          port1.close()
+          port2.close()
+        }
+      })
+      if (openAfterDownload) {
+        const error = await shell.openPath(filePath).catch((cause: unknown) =>
+          cause instanceof Error ? cause.message : '系统打开文件失败',
+        )
+        if (error) throw new Error(`文件已下载，但无法打开：${error}`)
+      }
+      return true
+    } finally {
+      downloading.delete(destinationKey)
+    }
+  })
   ipcMain.handle('app:version', () => app.getVersion())
+  ipcMain.on('app:setTheme', (event, theme: unknown) => {
+    const chrome = typeof theme === 'string' && Object.hasOwn(THEME_CHROME, theme) ? THEME_CHROME[theme] : undefined
+    const target = BrowserWindow.fromWebContents(event.sender)
+    if (!chrome || !target || target.isDestroyed()) return
+    // Electron 根据原生主题绘制最小化、最大化和还原按钮的悬停底色。
+    if (process.platform === 'win32') nativeTheme.themeSource = theme === 'light' ? 'light' : 'dark'
+    target.setBackgroundColor(chrome.color)
+    if (process.platform !== 'darwin') target.setTitleBarOverlay({ ...chrome, height: TITLEBAR_HEIGHT })
+  })
   ipcMain.on('app:smokeDone', () => {
     if (!smoke) return
     if (smokeTimer) clearTimeout(smokeTimer)
@@ -219,6 +381,8 @@ function registerIpc(): void {
 app.on('before-quit', () => {
   shuttingDown = true
   if (restartTimer) clearTimeout(restartTimer)
+  tray?.destroy()
+  tray = null
 })
 
 if (!app.requestSingleInstanceLock()) {
@@ -226,25 +390,21 @@ if (!app.requestSingleInstanceLock()) {
   if (smoke) app.exit(1)
   else app.quit()
 } else {
-  app.on('second-instance', () => {
-    if (win) {
-      if (win.isMinimized()) win.restore()
-      win.focus()
-    }
-  })
+  // 窗口可能已隐藏到托盘，再次启动时需要重新显示。
+  app.on('second-instance', () => showWindow())
   void app.whenReady().then(() => {
+    setLocale(resolveLocale('system', app.getPreferredSystemLanguages()))
     // 自绘标题栏，不要系统菜单栏（Alt 也不会唤出）；复制粘贴等编辑快捷键由 Chromium 原生处理。
     // macOS 的 Cmd+C/V/Q 依赖应用菜单，只在其他平台去掉。
     if (process.platform !== 'darwin') Menu.setApplicationMenu(null)
     registerIpc()
     startBackend()
+    if (!smoke) createTray()
     createWindow()
     if (smoke) {
       smokeTimer = setTimeout(() => app.exit(1), 30_000)
     }
-    app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) createWindow()
-    })
+    app.on('activate', () => showWindow())
   })
 }
 

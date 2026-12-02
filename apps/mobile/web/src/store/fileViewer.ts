@@ -1,0 +1,135 @@
+import { isHtmlPath, MAX_HTML_PREVIEW_BYTES, t, type MobileServerCall } from '@qn/codex-client'
+import type { StoreApi } from 'zustand'
+import { isImagePath, type FileLocation } from '../fileLinks'
+import type { AppState } from '../store'
+import { appendRead, nextOffset, parseFsRead, READ_CHUNK_BYTES, viewerError, type FsReadView } from '../viewer'
+
+/** 只读查看页：文件（fs.read）或改动卡片自带的差异。手机版不提供 Git 差异。 */
+export type ViewerState = {
+  mode: 'file' | 'diff'
+  targetId: string
+  path: string
+  cwd: string
+  line: number | null
+  loading: boolean
+  loadingMore: boolean
+  error: string | null
+  file: FsReadView | null
+  diff: string | null
+  diffSource: 'card' | null
+  diffTruncated: boolean
+  notice: string | null
+}
+
+export type DiffRequest = { path: string; diff?: string | null }
+
+export type FileViewerActions = {
+  openFile: (location: FileLocation) => Promise<void>
+  loadMoreFile: () => Promise<void>
+  openDiff: (request: DiffRequest) => Promise<void>
+  closeViewer: () => void
+}
+
+export function createFileViewer(
+  { getState: get, setState: set }: Pick<StoreApi<AppState>, 'getState' | 'setState'>,
+  currentCwd: (state: AppState) => string,
+  serverReq: (targetId: string, request: MobileServerCall) => Promise<unknown>,
+) {
+  let viewerToken = 0
+  const patchViewer = (token: number, changes: Partial<ViewerState>): void => {
+    if (token !== viewerToken) return
+    set((state) => (state.viewer ? { viewer: { ...state.viewer, ...changes } } : state))
+  }
+
+  const actions: FileViewerActions = {
+    openFile: async (location) => {
+      const targetId = get().selectedTargetId
+      if (!targetId || !location.path) return
+      const token = ++viewerToken
+      set({
+        viewer: {
+          mode: 'file',
+          targetId,
+          path: location.path,
+          cwd: currentCwd(get()),
+          line: location.line ?? null,
+          loading: true,
+          loadingMore: false,
+          error: null,
+          file: null,
+          diff: null,
+          diffSource: null,
+          diffTruncated: false,
+          notice: null,
+        },
+      })
+      try {
+        // HTML 预览需要完整内容，首次读取覆盖预览上限。普通文本继续按块读。
+        const params = isImagePath(location.path)
+          ? { path: location.path, encoding: 'base64' as const }
+          : { path: location.path, length: isHtmlPath(location.path) ? MAX_HTML_PREVIEW_BYTES : READ_CHUNK_BYTES }
+        const result = parseFsRead(await serverReq(targetId, { method: 'fs.read', params }), location.path)
+        if (!result) throw new Error(t('电脑返回的文件内容格式不正确'))
+        patchViewer(token, { loading: false, file: result })
+      } catch (err) {
+        patchViewer(token, { loading: false, error: viewerError(err, t('读取文件失败')) })
+      }
+    },
+
+    loadMoreFile: async () => {
+      const viewer = get().viewer
+      const file = viewer?.file
+      if (!viewer || viewer.mode !== 'file' || !file || !file.truncated || viewer.loadingMore) return
+      const token = viewerToken
+      patchViewer(token, { loadingMore: true, error: null })
+      try {
+        const raw = await serverReq(viewer.targetId, { method: 'fs.read', params: {
+          path: viewer.path,
+          offset: nextOffset(file),
+          length: READ_CHUNK_BYTES,
+        } })
+        const next = parseFsRead(raw, viewer.path)
+        if (!next) throw new Error(t('电脑返回的文件内容格式不正确'))
+        const current = token === viewerToken ? get().viewer?.file : null
+        patchViewer(token, { loadingMore: false, file: current ? appendRead(current, next) : next })
+      } catch (err) {
+        patchViewer(token, { loadingMore: false, error: viewerError(err, t('加载更多失败')) })
+      }
+    },
+
+    openDiff: async (request) => {
+      const targetId = get().selectedTargetId
+      if (!targetId || !request.path) return
+      // 只显示 Agent 改动卡片自带的 diff，不再读取 Git 工作区。
+      const diff = typeof request.diff === 'string' && request.diff.trim() ? request.diff : null
+      viewerToken += 1
+      set({
+        viewer: {
+          mode: 'diff',
+          targetId,
+          path: request.path,
+          cwd: currentCwd(get()),
+          line: null,
+          loading: false,
+          loadingMore: false,
+          error: diff ? null : t('这次改动没有附带差异'),
+          file: null,
+          diff,
+          diffSource: diff ? 'card' : null,
+          diffTruncated: false,
+          notice: null,
+        },
+      })
+    },
+
+    closeViewer: () => {
+      viewerToken += 1
+      set({ viewer: null })
+    },
+  }
+
+  return {
+    actions,
+    invalidate() { viewerToken += 1 },
+  }
+}

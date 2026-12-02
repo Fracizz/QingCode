@@ -1,15 +1,51 @@
 import path from 'node:path'
-import { encodeFrame, MAX_FRAME_BYTES, type ServerMessage } from '@qn/protocol'
+import { encodeFrame, MAX_FRAME_BYTES, PROMPT_SUGGESTION_METHOD, type ServerMessage } from '@qn/protocol'
 import { describe, expect, it, vi } from 'vitest'
-import { agentConfigEnv, CodexHost, describeCodexExit, parseAgentConfigDir } from './codexHost'
+import { CodexHost, describeCodexExit } from './codexHost'
+import { agentConfigEnv, parseAgentConfigDir } from './agentHost'
 
 const fakeCodex = JSON.stringify([process.execPath, '-e', `
   const readline = require('node:readline');
   const send = (message) => process.stdout.write(JSON.stringify(message) + '\\n');
+  const samples = [];
+  const cancellations = [];
+  let held;
   readline.createInterface({ input: process.stdin }).on('line', (line) => {
     const { id, method, params } = JSON.parse(line);
     if (!id) return;
-    if (method === 'initialize') return send({ id, result: { fakeHome: process.env.CODEX_HOME } });
+    if (method === 'initialize') return send({ id, result: {
+      fakeHome: process.env.CODEX_HOME,
+      ...(params.capabilities ? { capabilities: params.capabilities, userAgent: 'qingcode-next/0.172.0' } : {}),
+    } });
+    if (method === 'turn/start' && params.testTurnId) {
+      const threadId = params.threadId;
+      const turn = { id: params.testTurnId, status: 'inProgress' };
+      const completed = { method: 'turn/completed', params: { threadId, turn: { ...turn, status: params.testOutcome || 'completed' } } };
+      send({ method: 'turn/started', params: { threadId, turn } });
+      if (params.testEarly) send(completed);
+      send({ id, result: { turn } });
+      if (!params.testEarly) send(completed);
+      return;
+    }
+    if (method === 'thread/sample') {
+      samples.push(params);
+      const reply = { id, result: { sourceTurnId: params.expectedTurnId, text: JSON.stringify({ suggestion: '继续跑测试' }) } };
+      if (params.expectedTurnId === 'stale') { held = reply; return; }
+      return send(reply);
+    }
+    if (method === 'thread/sample/cancel') {
+      cancellations.push(params.requestId);
+      if (held) { send(held); held = undefined; }
+      return send({ id, result: {} });
+    }
+    if (method === 'test/sampleState') return send({ id, result: { samples, cancellations } });
+    if (method === 'account/read' && params.refreshToken === false) return send({ id, result: {
+      account: { type: 'chatgpt', email: 'local@example.test' }, requiresOpenaiAuth: true,
+    } });
+    if (method === 'plugin/installed') return send({ id, error: {
+      code: -32600, message: 'Invalid request: unknown variant plugin/installed',
+    } });
+    if (method === 'config/mcpServer/reload') return send({ id, result: {} });
     if (method === 'thread/resume' && params.historySize) {
       const history = (params.ascii ? 'a' : '历史😀').repeat(params.historySize);
       const bytes = Buffer.from(JSON.stringify({ id, result: { thread: { id: params.threadId, history } } }) + '\\n');
@@ -19,9 +55,18 @@ const fakeCodex = JSON.stringify([process.execPath, '-e', `
       });
     }
     if (method === 'thread/start') return send({ id, result: {
-      thread: { id: 'thread' }, approvalPolicy: 'on-request',
+      thread: { id: 'thread' }, approvalPolicy: 'on-request', approvalsReviewer: 'user',
       sandbox: { type: 'workspaceWrite', writableRoots: ['/work'], networkAccess: false },
     } });
+    if (method === 'turn/start' && params.measure) {
+      const turn = { id: 'timed', status: 'inProgress', durationMs: null };
+      send({ method: 'turn/started', params: { threadId: 'thread', turn } });
+      return send({ id, result: { turn } });
+    }
+    if (params?.measure && (method === 'thread/read' || method === 'thread/turns/list')) {
+      const turn = { id: 'timed', status: 'completed', durationMs: params.durationMs ?? null };
+      return send({ id, result: method === 'thread/read' ? { thread: { id: params.threadId, turns: [turn] } } : { data: [turn] } });
+    }
     if (method === 'turn/start' && params.hold) send({ method: 'turn/started', params: { threadId: 'thread' } });
     if (method === 'turn/start' && params.replyFirst) return send({ id, result: { turn: { id: 'reply-first', status: 'inProgress' } } });
     if (method === 'turn/interrupt') send({ method: 'turn/completed', params: { threadId: 'thread', turn: { id: params.turnId } } });
@@ -29,16 +74,76 @@ const fakeCodex = JSON.stringify([process.execPath, '-e', `
   });
 `])
 
+it('按已完成的用户轮次走官方采样，建议可从分页历史恢复，迟到的采样被取消', async () => {
+  const { host, request, broadcasts } = harness()
+  const suggestions = () => broadcasts.filter((message) => message.method === PROMPT_SUGGESTION_METHOD)
+  const turn = (turnId: string, fields?: Record<string, unknown>) => request(turnId, 'turn/start', {
+    threadId: 'thread', clientUserMessageId: turnId, testTurnId: turnId, ...fields,
+  })
+  try {
+    const opened = await host.open({ codexPath: fakeCodex, codexPromptSuggestions: true })
+    expect(opened.initialize).toMatchObject({ capabilities: { experimentalApi: true } })
+    expect(host.promptSuggestionsAvailable).toBe(true)
+    await turn('early', { testEarly: true })
+    await vi.waitFor(() => expect(suggestions()).toEqual([{
+      method: PROMPT_SUGGESTION_METHOD, params: { threadId: 'thread', turnId: 'early', suggestion: '继续跑测试' },
+    }]))
+    await turn('timed')
+    await vi.waitFor(() => expect(suggestions().at(-1)?.params).toMatchObject({ turnId: 'timed' }))
+    const page = { threadId: 'thread', measure: true }
+    const withSuggestion = { data: [expect.objectContaining({ id: 'timed', promptSuggestion: '继续跑测试' })] }
+    await expect(host.requestManaged('thread/turns/list', page)).resolves.toMatchObject(withSuggestion)
+    await expect(request('history', 'thread/turns/list', page)).resolves.toMatchObject({ result: withSuggestion })
+
+    await turn('stale')
+    expect(await request('poll-sample', 'test/sampleState')).toMatchObject({
+      result: { samples: expect.arrayContaining([expect.objectContaining({ expectedTurnId: 'stale' })]) },
+    })
+    await turn('next')
+    await vi.waitFor(() => expect(suggestions().at(-1)?.params).toMatchObject({ turnId: 'next' }))
+    expect(suggestions().map((message) => message.params)).not.toContainEqual(expect.objectContaining({ turnId: 'stale' }))
+    await turn('failed', { testOutcome: 'failed' })
+    await turn('scheduled', { clientUserMessageId: undefined })
+    const sample = (turnId: string) => expect.objectContaining({
+      threadId: 'thread', expectedTurnId: turnId, disableMcp: true, interruptOnCancel: true,
+    })
+    expect(await request('samples', 'test/sampleState')).toMatchObject({
+      result: { samples: ['early', 'timed', 'stale', 'next'].map(sample), cancellations: [expect.any(String)] },
+    })
+  } finally {
+    host.shutdown()
+  }
+})
+
+it.each([undefined, '0.171.0'])('默认关闭或 CLI 版本 %s 太旧时不采样', async (oldVersion) => {
+  const { host, request, broadcasts } = harness()
+  try {
+    const opened = await host.open({
+      codexPath: oldVersion ? fakeCodex.replace('0.172.0', oldVersion) : fakeCodex,
+      codexPromptSuggestions: !!oldVersion,
+    })
+    if (!oldVersion) expect(opened.initialize).not.toHaveProperty('capabilities')
+    expect(host.promptSuggestionsAvailable).toBe(false)
+    await request('ordinary', 'turn/start', { threadId: 'thread', clientUserMessageId: 'u', testTurnId: 'turn' })
+    expect(await request('samples', 'test/sampleState')).toMatchObject({ result: { samples: [] } })
+    expect(broadcasts.some((message) => message.method === PROMPT_SUGGESTION_METHOD)).toBe(false)
+  } finally {
+    host.shutdown()
+  }
+})
+
 function harness() {
   const messages: ServerMessage[] = []
+  const broadcasts: Record<string, unknown>[] = []
+  const logs: string[] = []
   const host = new CodexHost({
     send: (_clientId, message) => {
       encodeFrame(message)
       messages.push(message)
     },
-    broadcastRecv: () => {},
+    broadcastRecv: (_seq, message) => { broadcasts.push(message) },
     broadcastEvt: () => {},
-    log: () => {},
+    log: (message) => { logs.push(message) },
   })
   async function request(id: string, method: string, params: Record<string, unknown> = {}) {
     host.handleClientMessage(1, { id, method, params })
@@ -48,8 +153,28 @@ function harness() {
       return (message as { msg: unknown }).msg
     })
   }
-  return { host, request, messages }
+  return { host, request, messages, broadcasts, logs }
 }
+
+it('握手使用产品名，子进程 stderr 只记录固定摘要', async () => {
+  const { host, logs } = harness()
+  const codexPath = JSON.stringify([process.execPath, '-e', `
+    const readline = require('node:readline');
+    process.stderr.write('synthetic stderr marker\\n');
+    readline.createInterface({ input: process.stdin }).on('line', (line) => {
+      const { id, method, params } = JSON.parse(line);
+      if (method === 'initialize') process.stdout.write(JSON.stringify({ id, result: params }) + '\\n');
+    });
+  `])
+  try {
+    const opened = await host.open({ codexPath })
+    expect(opened.initialize).toMatchObject({ clientInfo: { name: 'qingcode-next', title: 'QingCode Next' } })
+    await vi.waitFor(() => expect(logs).toContain('codex app-server 有诊断输出'))
+    expect(logs.join('\n')).not.toContain('synthetic stderr marker')
+  } finally {
+    host.shutdown()
+  }
+})
 
 describe('codex 退出原因', () => {
   it('找不到命令时提示安装或指定路径', () => {
@@ -62,7 +187,70 @@ describe('codex 退出原因', () => {
   })
 })
 
+it('管理历史读取不拉起进程，已打开时经现有握手读取公开分页', async () => {
+  const { host } = harness()
+  const params = { threadId: 't', cursor: null, limit: 8, sortDirection: 'asc', itemsView: 'full' }
+  await expect(host.requestManaged('thread/turns/list', params)).rejects.toMatchObject({ code: 'agent_unavailable' })
+  expect(host.status().running).toBe(false)
+  try {
+    await host.open({ codexPath: fakeCodex })
+    await expect(host.requestManaged('thread/turns/list', params)).resolves.toEqual(params)
+  } finally {
+    host.shutdown()
+  }
+})
+
+it('认证查询复用同一配置的 Codex 进程，明确关闭 token 刷新', async () => {
+  const { host, messages } = harness()
+  expect(host.readAuthStatus(fakeCodex, undefined)).toBeUndefined()
+  try {
+    await host.open({ codexPath: fakeCodex })
+    expect(host.readAuthStatus('other-codex', undefined)).toBeUndefined()
+    await expect(host.readAuthStatus(fakeCodex, undefined)).resolves.toBe('loggedIn')
+    expect(messages).toEqual([])
+  } finally {
+    host.shutdown()
+  }
+})
+
+it('旧 Codex 遇到未知插件方法时返回可降级的安全错误', async () => {
+  const { host, messages } = harness()
+  try {
+    await host.open({ codexPath: fakeCodex })
+    await expect(host.listInstalledPlugins(undefined)).rejects.toMatchObject({
+      code: 'agent_method_unsupported', message: '当前 Codex 版本不支持此操作',
+    })
+    expect(messages).toEqual([])
+  } finally {
+    host.shutdown()
+  }
+})
+
 describe('Codex 历史回包', () => {
+  it('客户端实时、回放和重新打开收到同一个轮次用时，官方历史用时优先', async () => {
+    const { host, request, messages, broadcasts } = harness()
+    try {
+      await host.open({ codexPath: fakeCodex })
+      await request('start-timed', 'turn/start', { threadId: 'thread', measure: true })
+      await request('finish-timed', 'turn/interrupt', { threadId: 'thread', turnId: 'timed' })
+      const completed = broadcasts.find((message) => message.method === 'turn/completed')
+      expect(completed).toMatchObject({ params: { turn: { id: 'timed', durationMs: expect.any(Number) } } })
+      const { durationMs } = (completed?.params as { turn: { durationMs: number } }).turn
+
+      host.attach(2, 0)
+      expect(messages).toContainEqual(expect.objectContaining({ t: 'codex.recv', msg: completed }))
+      const params = { threadId: 'thread', measure: true }
+      await expect(request('reload', 'thread/read', params)).resolves.toMatchObject({ result: { thread: { turns: [{ durationMs }] } } })
+      await expect(request('paged', 'thread/turns/list', params)).resolves.toMatchObject({ result: { data: [{ durationMs }] } })
+      await expect(request('other-thread', 'thread/turns/list', { ...params, threadId: 'other' })).resolves
+        .toMatchObject({ result: { data: [{ durationMs: null }] } })
+      await expect(request('official', 'thread/turns/list', { ...params, durationMs: 4200 })).resolves
+        .toMatchObject({ result: { data: [{ durationMs: 4200 }] } })
+    } finally {
+      host.shutdown()
+    }
+  })
+
   it('接收大于 1 MiB 的历史并保留跨 stdout 分块的 UTF-8 字符', async () => {
     const { host, request } = harness()
     try {
@@ -87,7 +275,7 @@ describe('Codex 历史回包', () => {
       await host.open({ codexPath: fakeCodex })
       await expect(request('large', 'thread/resume', {
         threadId: 'thread', ...params,
-      })).resolves.toMatchObject({ error: { message: '会话数据超过传输大小上限', data: 'response_too_large' } })
+      })).resolves.toMatchObject({ error: { message: '对话数据超过传输大小上限', data: 'response_too_large' } })
       await expect(request('next', 'thread/read', { threadId: 'thread' })).resolves.toHaveProperty('result.threadId', 'thread')
     } finally {
       host.shutdown()
@@ -112,6 +300,7 @@ describe('Codex 权限覆盖', () => {
         result: {
           ...original,
           approvalPolicy: 'on-request',
+          approvalsReviewer: 'user',
           sandboxPolicy: { type: 'workspaceWrite', writableRoots: ['/work'], networkAccess: false },
         },
       })
@@ -177,4 +366,25 @@ describe('Agent 配置目录', () => {
       vi.unstubAllEnvs()
     }
   })
+})
+
+it('经管理入口重载 MCP 配置，活动轮次和不同配置目录都会拦截', async () => {
+  const { host, request } = harness()
+  const current = path.resolve('mcp-test-config')
+  try {
+    await expect(host.reloadMcp(undefined)).rejects.toMatchObject({ code: 'agent_unavailable' })
+    await host.open({ codexPath: fakeCodex, codexHome: current })
+    await expect(request('raw-reload', 'config/mcpServer/reload')).resolves.toMatchObject({ error: { data: 'forbidden' } })
+    expect(() => host.reloadMcp(path.resolve('other-config'))).toThrowError(expect.objectContaining({ code: 'config_dir_busy' }))
+    const starting = request('pending-turn', 'turn/start', { threadId: 'thread', input: [], replyFirst: true })
+    expect(() => host.reloadMcp(current)).toThrowError(expect.objectContaining({ code: 'agent_busy' }))
+    await starting
+    expect(() => host.reloadMcp(current)).toThrowError(expect.objectContaining({ code: 'agent_busy' }))
+    await request('finish', 'turn/interrupt', { turnId: 'reply-first' })
+    const reload = host.reloadMcp(current)
+    expect(host.reloadMcp(current)).toBe(reload)
+    await expect(reload).resolves.toEqual({})
+  } finally {
+    host.shutdown()
+  }
 })

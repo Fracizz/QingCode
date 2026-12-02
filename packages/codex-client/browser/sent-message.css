@@ -1,0 +1,69 @@
+@layer components {
+  .qn-sent-context + *,
+  .qn-sent-text + .qn-sent-context {
+    margin-block-start: 0.5rem;
+  }
+
+  .qn-sent-quote,
+  .qn-sent-response,
+  .qn-sent-text {
+    overflow-wrap: anywhere;
+  }
+
+  /*
+   * 引用文字用正文色降透明度而非 muted：卡片铺了底色，muted 在灰色主题的气泡上不足 4.5:1。
+   */
+  .qn-sent-quote,
+  .qn-sent-label {
+    color: color-mix(in srgb, var(--color-qn-text) 80%, transparent);
+  }
+
+  .qn-sent-quote {
+    font-size: 0.92em;
+    line-height: 1.5;
+  }
+
+  .qn-sent-quote .qn-inline-code {
+    color: var(--color-qn-text);
+  }
+
+  .qn-sent-context > .qn-sent-quote,
+  .qn-sent-source {
+    padding: 0.375rem 0.625rem;
+    border-radius: var(--radius-md);
+  }
+
+  /* 回答的问题沿用问答卡片的强调色底，提问与回答在视觉上对应。 */
+  .qn-sent-context > .qn-sent-quote {
+    background: color-mix(in srgb, var(--color-qn-accent) 12%, transparent);
+  }
+
+  /* 浅底仅包住原文，评论使用气泡的正文层级。 */
+  .qn-sent-source {
+    background: color-mix(in srgb, var(--color-qn-text) 6%, transparent);
+  }
+
+  .qn-sent-comment {
+    margin-block-start: 0.5rem;
+    padding-inline: 0.625rem;
+  }
+
+  .qn-sent-label {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    margin-block-end: 0.25rem;
+    font-size: 0.8em;
+    font-weight: 500;
+    line-height: 1.35;
+    user-select: none;
+  }
+
+  .qn-sent-label > svg {
+    flex: none;
+  }
+
+  .qn-sent-context > .qn-sent-response {
+    margin-block-start: 0.375rem;
+  }
+}

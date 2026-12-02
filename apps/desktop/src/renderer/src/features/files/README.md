@@ -1,6 +1,6 @@
 # 文件查看 / 编辑面板（T18 + T25 集成说明）
 
-1. `<FilePane className="..." />` 放进右侧分栏；导入 `./features/files` 即自动订阅 `subscribeOpen` 与 `fs.changed`，无需额外初始化。标签页现在可编辑、可保存。
+1. 右侧分栏与项目文件视图从 `./features/files/FilePane` 按需加载文件面板。导入 `./features/files` 即自动订阅 `subscribeOpen` 与 `fs.changed`，无需额外初始化。标签页可编辑、可保存。
 2. `useFiles(s => s.open)` 控制面板占位；`setOpen(true)` 展开，`openFile`/`openDiff` 也会自动展开。关闭脏标签/关闭全部会弹「保存 / 不保存 / 取消」对话框。
 3. 编辑态由 `filesStore` 管理：`edit(id, text)`、`save(id)`（Ctrl+S）、`refresh` 会确认丢弃、`requestClose*` 会确认；`fs.write` 带 `expectedMtimeMs`，`conflict` 弹「覆盖 / 重新加载 / 对比」。
 4. 保存格式：`fs.read` 时按多数换行检测 `eol`（`\r\n`/`\n`），编辑器内部统一 `\n`，写盘时还原；外部 `fs.changed` 对干净标签自动重载并保持光标/滚动，脏标签只在标签上标「磁盘已更改」。

@@ -1,7 +1,9 @@
+import { t, translateMessage } from '@qn/codex-client'
 import { ChevronLeft, LoaderCircle, X, type LucideIcon, type LucideProps } from 'lucide-react'
-import { useEffect, useRef, type ButtonHTMLAttributes, type ReactNode, type TouchEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, type ButtonHTMLAttributes, type ReactNode, type TouchEvent } from 'react'
 import { agentLabel } from '../agents'
 import type { AgentKind } from '../types'
+import { registerToastHost } from '../toast'
 import { registerBackHandler } from '../workspace'
 
 type Tone = 'muted' | 'ok' | 'warn' | 'danger' | 'accent'
@@ -14,18 +16,9 @@ const toneClass: Record<Tone, string> = {
   accent: 'text-qn-accent',
 }
 
-export function StatusDot({ tone = 'muted' }: { tone?: Tone }) {
-  const color =
-    tone === 'ok'
-      ? 'var(--color-qn-ok)'
-      : tone === 'warn'
-        ? 'var(--color-qn-warn)'
-        : tone === 'danger'
-          ? 'var(--color-qn-danger)'
-          : tone === 'accent'
-            ? 'var(--color-qn-accent)'
-            : 'var(--color-qn-muted)'
-  return <span className="qn-dot" style={{ background: color }} aria-hidden />
+export function StatusDot({ tone = 'muted', label }: { tone?: Tone; label?: string }) {
+  return <span className={`qn-dot ${toneClass[tone]}${tone === 'warn' ? ' animate-pulse motion-reduce:animate-none' : ''}`}
+    data-tone={tone} role={label ? 'img' : undefined} title={label} aria-label={label} aria-hidden={!label} />
 }
 
 export function Badge({ children, tone = 'muted' }: { children: ReactNode; tone?: Tone }) {
@@ -55,12 +48,14 @@ export function Button({
 
 export function Header({
   title,
+  icon,
   subtitle,
   onBack,
   right,
   className,
 }: {
   title: string
+  icon?: ReactNode
   subtitle?: ReactNode
   onBack?: () => void
   right?: ReactNode
@@ -69,10 +64,11 @@ export function Header({
   return (
     <header className={className ? `qn-header ${className}` : 'qn-header'}>
       {onBack && (
-        <Button variant="ghost" className="qn-header-icon" onClick={onBack} aria-label="返回">
+        <Button variant="ghost" className="qn-header-icon" onClick={onBack} aria-label={t('返回')}>
           <ChevronLeft size={22} strokeWidth={1.9} />
         </Button>
       )}
+      {icon}
       <div className="min-w-0 flex-1">
         <div className="qn-title">{title}</div>
         {subtitle && <div className="qn-subtitle">{subtitle}</div>}
@@ -120,14 +116,15 @@ export function Note({
   const cls = tone === 'error' ? 'qn-note-error' : tone === 'warn' ? 'qn-note-warn' : ''
   return (
     <div className={`qn-note ${cls} mb-3 flex items-center gap-2`}>
-      <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{message}</span>
+      {/* 提示可能来自电脑端、daemon 或原生层，统一在展示时翻译；已是当前语言的原样返回。 */}
+      <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{translateMessage(message)}</span>
       {actionLabel && onAction && (
         <button type="button" className="qn-note-action" onClick={onAction}>
           {actionLabel}
         </button>
       )}
       {onClose && (
-        <button type="button" className="qn-note-close" aria-label="关闭提示" onClick={onClose}>
+        <button type="button" className="qn-note-close" aria-label={t('关闭提示')} onClick={onClose}>
           <X size={15} />
         </button>
       )}
@@ -145,88 +142,107 @@ export function Empty({ children }: { children: ReactNode }) {
 
 export function Dialog({
   title,
+  headerActions,
   children,
   onClose,
   placement = 'bottom',
-  closeAt = placement === 'full' ? 'bottom' : 'top',
+  className = '',
 }: {
   title: string
+  headerActions?: ReactNode
   children: ReactNode
   onClose: () => void
-  placement?: 'bottom' | 'side' | 'full'
-  /** 全屏弹层默认把关闭按钮放在底部拇指区；底部已有输入区的（如终端）传 top；内容自己摆放关闭按钮时传 none。 */
-  closeAt?: 'top' | 'bottom' | 'none'
+  placement?: 'bottom' | 'full'
+  className?: string
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const close = useRef(onClose)
   useEffect(() => { close.current = onClose }, [onClose])
-  useEffect(() => {
+  useLayoutEffect(() => {
     const node = ref.current
     if (!node) return
+    // 先让原生弹窗在面板的最终位置完成聚焦，再在同一帧开启入场动画。
     node.showModal()
+    // 自动打开时先聚焦弹窗，按 Tab 再进入面板内的控件。
+    node.focus({ preventScroll: true })
+    node.dataset.entering = ''
     const unregister = registerBackHandler(() => close.current())
+    const unregisterToastHost = registerToastHost(node)
     return () => {
       unregister()
+      delete node.dataset.entering
       node.close()
+      unregisterToastHost()
     }
   }, [])
 
   // 底部弹层：内容滚到顶时向下拖动跟手，超过 80px 松手关闭，否则回弹。
-  const drag = useRef<{ y: number; dy: number } | null>(null)
+  const drag = useRef<{ x: number; y: number; dy: number } | null>(null)
+  const dismissTimer = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(dismissTimer.current), [])
   const swipe = {
     onTouchStart: (event: TouchEvent<HTMLDivElement>) => {
-      drag.current = event.currentTarget.scrollTop <= 0 ? { y: event.touches[0]!.clientY, dy: 0 } : null
+      if (dismissTimer.current !== undefined || !(event.target instanceof Element) || event.target.closest('dialog') !== ref.current) return
+      const touch = event.touches[0]
+      drag.current = event.touches.length === 1 && touch && event.currentTarget.scrollTop <= 0
+        ? { x: touch.clientX, y: touch.clientY, dy: 0 } : null
+      if (!drag.current) event.currentTarget.style.transform = ''
     },
     onTouchMove: (event: TouchEvent<HTMLDivElement>) => {
-      if (!drag.current) return
-      drag.current.dy = Math.max(0, event.touches[0]!.clientY - drag.current.y)
+      const touch = event.touches[0]
+      if (!drag.current || !touch) return
+      const dy = touch.clientY - drag.current.y
+      if (dy <= 0 || Math.abs(touch.clientX - drag.current.x) >= dy || event.touches.length !== 1) {
+        drag.current = null
+        event.currentTarget.style.transform = ''
+        return
+      }
+      drag.current.dy = dy
       event.currentTarget.style.transition = 'none'
-      event.currentTarget.style.transform = `translateY(${drag.current.dy}px)`
+      event.currentTarget.style.transform = `translateY(${dy}px)`
     },
     onTouchEnd: (event: TouchEvent<HTMLDivElement>) => {
-      const dy = drag.current?.dy ?? 0
+      if (!drag.current) return
+      const { dy } = drag.current
       drag.current = null
       const panel = event.currentTarget
-      panel.style.transition = 'transform var(--qn-motion-medium) var(--qn-ease-emphasized)'
+      panel.style.transition = 'transform var(--qn-motion-medium) var(--qn-ease-sheet)'
       if (dy > 80) {
         panel.style.transform = 'translateY(100%)'
-        window.setTimeout(() => close.current(), 180)
+        dismissTimer.current = window.setTimeout(() => {
+          dismissTimer.current = undefined
+          panel.style.transform = ''
+          close.current()
+        }, 180)
       } else {
         panel.style.transform = ''
       }
     },
+    onTouchCancel: (event: TouchEvent<HTMLDivElement>) => {
+      if (!drag.current) return
+      drag.current = null
+      event.currentTarget.style.transform = ''
+    },
   }
 
   return (
-    <dialog ref={ref} className="qn-dialog" data-placement={placement} aria-label={title}
-      onCancel={(event) => { event.preventDefault(); onClose() }}
+    <dialog ref={ref} className={`qn-dialog outline-none ${className}`} data-placement={placement} aria-label={title}
+      // 嵌套弹层（如设置页里的选项面板）取消时只关自己，不冒泡到外层。
+      onCancel={(event) => { event.preventDefault(); event.stopPropagation(); onClose() }}
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose()
       }}>
       <div className="qn-dialog-panel" {...(placement === 'bottom' ? swipe : {})}>
-        <div className="mb-3 flex min-h-11 items-center gap-2">
+        <div className={`mb-3 min-h-11 items-center gap-2 ${headerActions ? 'grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]' : 'flex'}`}>
           <h2 className="qn-title flex-1">{title}</h2>
-          {closeAt === 'top' && (
-            <Button autoFocus variant="ghost" className="qn-header-icon" onClick={onClose} aria-label="关闭">
-              <X size={20} />
-            </Button>
-          )}
+          {headerActions}
+          <Button variant="ghost" className="qn-header-icon justify-self-end" onClick={onClose} aria-label={t('关闭')}>
+            <X size={20} />
+          </Button>
         </div>
         {children}
-        {closeAt === 'bottom' && <BottomClose autoFocus onClick={onClose} />}
       </div>
     </dialog>
-  )
-}
-
-/** 手机单手操作时手在屏幕下方：全屏页面的关闭按钮放在底部居中。 */
-export function BottomClose({ onClick, autoFocus, label = '关闭' }: { onClick: () => void; autoFocus?: boolean; label?: string }) {
-  return (
-    <div className="qn-bottom-close">
-      <Button autoFocus={autoFocus} className="qn-bottom-close-button" onClick={onClick} aria-label={label}>
-        <X size={22} strokeWidth={1.9} aria-hidden />
-      </Button>
-    </div>
   )
 }
 
@@ -234,7 +250,21 @@ export function LoadingIcon({ className = '', ...props }: LucideProps) {
   return <LoaderCircle size={14} strokeWidth={2.5} aria-hidden="true" className={`qn-spin shrink-0 ${className}`} {...props} />
 }
 
-export function Loading({ text = '正在加载…' }: { text?: string }) {
+// 四角星：四边内凹，旋转 90° 后与自身重合，动画旋转半圈即可无缝循环。与桌面 ThinkingIndicator 同形。
+const STAR_PATH = 'M8 1.5C8.6 5.6 10.4 7.4 14.5 8C10.4 8.6 8.6 10.4 8 14.5C7.4 10.4 5.6 8.6 1.5 8C5.6 7.4 7.4 5.6 8 1.5Z'
+
+/** 对话「正在处理」专用的呼吸星芒；其余加载场景继续用 LoadingIcon。 */
+export function ThinkingIndicator({ size = 14, className = '' }: { size?: number; className?: string }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" className={`qn-thinking-indicator shrink-0 ${className}`}>
+      <path className="qn-thinking-star" d={STAR_PATH} />
+      <circle className="qn-thinking-spark" cx="13.5" cy="2.5" r="1.1" />
+      <circle className="qn-thinking-spark" cx="2.5" cy="13.5" r="0.9" />
+    </svg>
+  )
+}
+
+export function Loading({ text = t('正在加载…') }: { text?: string }) {
   return (
     <div className="flex items-center justify-center gap-2 py-6 text-center text-sm text-qn-muted" role="status">
       <LoadingIcon size={16} />{text}
@@ -248,13 +278,14 @@ export function AgentTag({ agent }: { agent: AgentKind }) {
   return <span className={`qn-agent-tag ${cls}`}>{agentLabel(agent)}</span>
 }
 
-/** 底部弹层里的菜单行：左对齐图标 + 文字，整行可点。 */
-export function SheetAction({ icon: Icon, children, onClick, danger = false, disabled }: {
-  icon: LucideIcon; children: ReactNode; onClick: () => void; danger?: boolean; disabled?: boolean
+/** 底部弹层里的菜单行，整行可点。 */
+export function SheetAction({ icon: Icon, children, onClick, danger = false, disabled, className = '' }: {
+  icon: LucideIcon; children: ReactNode; onClick: () => void; danger?: boolean; disabled?: boolean; className?: string
 }) {
   return (
-    <button type="button" className={`qn-sheet-action${danger ? ' qn-sheet-action-danger' : ''}`} disabled={disabled} onClick={onClick}>
-      <Icon size={18} strokeWidth={1.75} aria-hidden />{children}
+    <button type="button" className={`qn-sheet-action${danger ? ' qn-sheet-action-danger' : ''} ${className}`} disabled={disabled} onClick={onClick}>
+      <span className="qn-sheet-action-icon"><Icon size={18} strokeWidth={1.75} aria-hidden /></span>
+      <span className="qn-sheet-action-label">{children}</span>
     </button>
   )
 }

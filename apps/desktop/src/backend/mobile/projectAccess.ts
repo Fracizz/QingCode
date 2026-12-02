@@ -1,8 +1,37 @@
+import { createHash } from 'node:crypto'
+import path from 'node:path'
+import { imageDataUrl, normalizePath, pathStyle, sandboxImagePath, SANDBOX_IMAGE_ROOT } from '@qn/codex-client'
+import type { MobileFileMethod } from '@qn/protocol'
 import { RouterError } from '../router'
+import { legacyProjectPreview } from './legacyProjectPreview'
 
 type RecordValue = Record<string, unknown>
 const isRecord = (value: unknown): value is RecordValue =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
+
+// Android 的 HTTP 响应上限为 8 MiB，需为 base64 和 JSON 留出空间。
+const MOBILE_IMAGE_BYTES = 5 * 1024 * 1024
+
+export async function mobileSandboxImage(
+  invoke: (method: string, params: unknown) => Promise<unknown>,
+  raw: unknown,
+): Promise<string> {
+  if (!isRecord(raw) || typeof raw.targetId !== 'string' || !raw.targetId || typeof raw.url !== 'string') {
+    throw new RouterError('invalid_params', '图片预览缺少目标或地址')
+  }
+  const path = sandboxImagePath(raw.url)
+  if (!path) throw new RouterError('forbidden', '仅支持沙箱目录中的图片预览')
+  const result = await invoke('server.req', {
+    targetId: raw.targetId, method: 'fs.project.preview',
+    params: { root: SANDBOX_IMAGE_ROOT, path, encoding: 'base64', length: MOBILE_IMAGE_BYTES },
+  })
+  if (isRecord(result) && result.truncated === true) throw new RouterError('too_large', '图片超过手机预览上限')
+  if (!isRecord(result) || result.encoding !== 'base64' || result.truncated !== false ||
+      typeof result.content !== 'string' || !result.content) {
+    throw new RouterError('protocol', '目标机返回的图片内容无效')
+  }
+  return imageDataUrl(result.content, path)
+}
 
 export async function mobileProject(
   invoke: (method: string, params: unknown) => Promise<unknown>,
@@ -23,10 +52,21 @@ export async function mobileProject(
 
 export async function mobileProjectFiles(
   invoke: (method: string, params: unknown) => Promise<unknown>,
-  method: string,
+  method: MobileFileMethod,
   raw: unknown,
+  deviceId?: string,
 ): Promise<unknown> {
-  const { root, targetId, params } = await mobileProject(invoke, raw)
+  const { id, root, targetId, params } = await mobileProject(invoke, raw)
+  const cancel = method === 'mobile.files.searchCancel'
+  let searchId: string | undefined
+  if (cancel || (method === 'mobile.files.search' && params.searchId !== undefined)) {
+    if (!deviceId || typeof params.searchId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(params.searchId)) {
+      throw new RouterError('invalid_params', 'searchId 无效')
+    }
+    // 同一个目标连接由手机和桌面共用，取消只能影响发起设备自己的项目搜索。
+    searchId = createHash('sha256').update(JSON.stringify([deviceId, targetId, id, params.searchId])).digest('hex')
+  }
+  if (cancel) return invoke('server.req', { targetId, method: 'fs.project.searchCancel', params: { searchId } })
   const read = method === 'mobile.files.read'
   const list = method === 'mobile.files.list'
   const serverMethod = read ? 'fs.project.read' : list ? 'fs.project.list' : 'fs.project.search'
@@ -40,6 +80,48 @@ export async function mobileProjectFiles(
       path,
       ...(read ? { offset: params.offset, length: params.length, version: params.version } : { hidden: params.hidden === true }),
       ...(query !== undefined ? { query, limit: params.limit } : {}),
+      ...(searchId ? { searchId } : {}),
     },
   })
+}
+
+export async function mobileProjectPreview(
+  invoke: (method: string, params: unknown) => Promise<unknown>,
+  raw: RecordValue,
+): Promise<unknown> {
+  const { targetId, params } = raw
+  if (typeof targetId !== 'string' || !targetId || !isRecord(params) ||
+      typeof params.path !== 'string' || !params.path || params.path.includes('\0')) {
+    throw new RouterError('invalid_params', '文件预览缺少目标或路径')
+  }
+  const requested = params.path
+  const projects = await invoke('projects.list', { targetId })
+  let scope: { root: string; path: string } | undefined
+  if (Array.isArray(projects)) {
+    for (const project of projects) {
+      if (!isRecord(project) || project.targetId !== targetId || typeof project.path !== 'string') continue
+      // 在桌面上用目标路径的语义比对。目标机仍用真实路径检查链接和凭据文件。
+      const style = /^[A-Za-z]:$/.test(project.path) ? 'windows' : pathStyle(project.path)
+      if (style !== pathStyle(requested) || project.path.includes('\0')) continue
+      const paths = style === 'windows' ? path.win32 : path.posix
+      const root = style === 'windows' ? normalizePath(project.path, style) : project.path
+      const absolute = style === 'windows' ? normalizePath(requested, style) : requested
+      if (!paths.isAbsolute(root) || !paths.isAbsolute(absolute)) continue
+      const relative = paths.relative(root, absolute)
+      if (!relative || relative === '..' || relative.startsWith(`..${paths.sep}`) || paths.isAbsolute(relative)) continue
+      if (!scope || relative.length < scope.path.length) scope = { root, path: relative.split(paths.sep).join('/') }
+    }
+  }
+  if (!scope) throw new RouterError('forbidden', '手机只能预览已添加项目中的文件')
+  const request = (method: string, params: RecordValue) => invoke('server.req', { targetId, method, params })
+  try {
+    const result = await request('fs.project.preview', {
+      ...scope, offset: params.offset, length: params.length, encoding: params.encoding,
+    })
+    // 保留旧客户端用于显示、复制和续读的目标路径。
+    return isRecord(result) ? { ...result, path: requested } : result
+  } catch (error) {
+    if (!(error instanceof RouterError) || error.code !== 'method') throw error
+    return legacyProjectPreview(request, scope, requested, params, pathStyle(requested) === 'windows')
+  }
 }

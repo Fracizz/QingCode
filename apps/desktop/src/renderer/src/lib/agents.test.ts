@@ -7,7 +7,6 @@ import {
   emptyAgentStatus,
   exitedAgentOf,
   isAgentKind,
-  parseDefaultAgents,
   parseSessionKey,
   preferredAgent,
   sessionKey,
@@ -42,11 +41,8 @@ describe('连接的默认 Agent', () => {
     expect(preferredAgent(status, 'claude')).toBe('codex')
   })
 
-  it('只保留合法条目', () => {
-    expect(parseDefaultAgents('{"local":"claude","a":"other","b":1}')).toEqual({ local: 'claude' })
-    expect(parseDefaultAgents('[1]')).toEqual({})
-    expect(parseDefaultAgents('{')).toEqual({})
-    expect(parseDefaultAgents(null)).toEqual({})
+  it('跳过该目标停用的默认 Agent', () => {
+    expect(preferredAgent(undefined, 'claude', ['pi'])).toBe('pi')
   })
 })
 

@@ -1,11 +1,14 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   interruptTurn,
   listModels,
   listSkills,
   listThreads,
+  openThreadHistory,
+  readLatestEndedTurnId,
   readSubagentThread,
   readThread,
+  readThreadHistoryPage,
   resumeThread,
   sendText,
   startThread,
@@ -68,6 +71,7 @@ describe('codex api', () => {
 
   it('跨页列出历史，保留项目过滤并去除重叠的会话', async () => {
     const calls: unknown[] = []
+    const pages: string[][] = []
     const rpc = {
       request: async (_method: string, params: { cursor?: string }) => {
         calls.push(params)
@@ -77,16 +81,35 @@ describe('codex api', () => {
       },
     } as CodexRpcLike
 
-    const { data } = await listThreads(rpc, ['/repo', '/other'], 2)
+    const { data } = await listThreads(rpc, ['/repo', '/other'], 2, {
+      archived: true,
+      onPage: (threads) => pages.push(threads.map(({ id }) => id)),
+    })
     expect(data.map((thread) => thread.id)).toEqual(['a', 'b'])
+    expect(pages).toEqual([['a'], ['b']])
     expect(calls).toEqual([
-      { cwd: ['/repo', '/other'], sortKey: 'updated_at', limit: 2 },
-      { cwd: ['/repo', '/other'], sortKey: 'updated_at', limit: 1, cursor: 'p2' },
+      { cwd: ['/repo', '/other'], sortKey: 'updated_at', limit: 2, archived: true },
+      { cwd: ['/repo', '/other'], sortKey: 'updated_at', limit: 1, cursor: 'p2', archived: true },
     ])
   })
 
+  it('归档查询取消后不请求下一页', async () => {
+    const controller = new AbortController()
+    let requests = 0
+    const rpc = {
+      request: async () => {
+        requests++
+        return { data: [{ id: 'first' }], nextCursor: 'next' }
+      },
+    } as CodexRpcLike
+    await expect(listThreads(rpc, undefined, undefined, {
+      archived: true, signal: controller.signal, onPage: () => controller.abort(),
+    })).rejects.toMatchObject({ name: 'AbortError' })
+    expect(requests).toBe(1)
+  })
+
   it('整份历史超限时缩小单页，按时间顺序恢复完整条目', async () => {
-    const oversize = new CodexRpcError('会话数据超过传输大小上限', -32000, 'response_too_large')
+    const oversize = new CodexRpcError('对话数据超过传输大小上限', -32000, 'response_too_large')
     const calls: Call[] = []
     const rpc = {
       request: async (method: string, params: { excludeTurns?: boolean; limit?: number; cursor?: string }) => {
@@ -130,8 +153,123 @@ describe('codex api', () => {
       },
     } as unknown as CodexRpcLike
 
-    await expect(readThread(rpc, 'long', () => current)).rejects.toThrow('已取消打开会话')
+    await expect(readThread(rpc, 'long', () => current)).rejects.toThrow('已取消打开对话')
     expect(calls.map((call) => call.method)).toEqual(['thread/read', 'thread/read', 'thread/turns/list'])
+  })
+
+  it('先读取最近一页，只有用户继续查看才请求早期轮次', async () => {
+    const calls: Call[] = []
+    const rpc = {
+      request: async (method: string, params: { cursor?: string }) => {
+        calls.push({ method, params })
+        if (method === 'thread/resume') return { thread: { id: 'long', turns: [] }, turnsBackwardsCursor: 'latest' }
+        return params.cursor === 'latest'
+          ? { data: [{ id: 'newest' }, { id: 'recent' }], nextCursor: 'older' }
+          : { data: [{ id: 'older' }, { id: 'first' }], nextCursor: null }
+      },
+    } as unknown as CodexRpcLike
+    const result = await openThreadHistory(rpc, 'long', 'resume')
+    expect(result.thread.turns.map(({ id }) => id)).toEqual(['recent', 'newest'])
+    expect(calls).toEqual([
+      { method: 'thread/resume', params: { threadId: 'long', excludeTurns: true } },
+      { method: 'thread/turns/list', params: { threadId: 'long', cursor: 'latest', limit: 8, sortDirection: 'desc', itemsView: 'full' } },
+    ])
+    const earlier = await readThreadHistoryPage(rpc, 'long', result.earlier)
+    expect(earlier).toEqual({ turns: [{ id: 'first' }, { id: 'older' }], earlier: null })
+    expect(calls.at(-1)).toMatchObject({ params: { cursor: 'older' } })
+  })
+
+  it.each(['resume', 'read'] as const)('通过 %s 打开仍加载在 Codex 中的未保存对话', async (mode) => {
+    const thread = { id: 'fresh', status: { type: 'idle' }, turns: [] }
+    const request = vi.fn(async (method: string) => {
+      if (method === 'thread/resume') throw new CodexRpcError('no rollout found for thread id fresh', -32600)
+      if (method === 'thread/read') return { thread }
+      throw new CodexRpcError('thread fresh is not materialized yet; thread/turns/list is unavailable before first user message', -32600)
+    })
+    await expect(openThreadHistory({ request } as CodexRpcLike, thread.id, mode)).resolves.toEqual({ thread, earlier: null })
+    expect(request.mock.calls.map(([method]) => method)).toEqual(mode === 'resume'
+      ? ['thread/resume', 'thread/read', 'thread/turns/list']
+      : ['thread/read', 'thread/turns/list'])
+  })
+
+  it('恢复失败后即使旧历史可读，也不把旧对话当作已恢复', async () => {
+    const missing = new CodexRpcError('no rollout found for thread id history', -32600)
+    const thread = { id: 'history', status: { type: 'notLoaded' }, turns: [] }
+    const request = vi.fn(async (method: string) => {
+      if (method === 'thread/resume') throw missing
+      if (method === 'thread/read') return { thread }
+      return { data: [{ id: 'saved-turn' }], nextCursor: null }
+    })
+    const rpc = { request } as CodexRpcLike
+    await expect(openThreadHistory(rpc, thread.id, 'resume')).rejects.toBe(missing)
+    await expect(openThreadHistory(rpc, thread.id, 'read')).resolves.toMatchObject({ thread: { turns: [{ id: 'saved-turn' }] } })
+  })
+
+  it('单轮超出帧上限时按条目向前分页并继续早期轮次', async () => {
+    const calls: Call[] = []
+    const rpc = {
+      request: async (method: string, params: { cursor?: string; itemsView?: string }) => {
+        calls.push({ method, params })
+        if (method === 'thread/turns/list') {
+          if (params.cursor === 'previous-turn') return { data: [{ id: 'previous' }], nextCursor: null }
+          if (params.itemsView === 'full') throw new CodexRpcError('超限', -32000, 'response_too_large')
+          return { data: [{ id: 'huge', items: [], status: 'completed' }], nextCursor: 'previous-turn' }
+        }
+        return params.cursor
+          ? { data: [{ item: { id: 'first' } }], nextCursor: null }
+          : { data: [{ item: { id: 'last' }, completedAtMs: 1_796_000_000_000 }, { item: { id: 'middle' } }], nextCursor: 'more' }
+      },
+    } as unknown as CodexRpcLike
+    const page = await readThreadHistoryPage(rpc, 'long', null)
+    expect(page.turns).toMatchObject([{ id: 'huge', items: [{ id: 'middle' }, { id: 'last', completedAtMs: 1_796_000_000_000 }] }])
+    expect(calls.map(({ params }) => (params as { limit: number }).limit)).toEqual([8, 4, 2, 1, 1, 24])
+    const more = await readThreadHistoryPage(rpc, 'long', page.earlier)
+    expect(more).toMatchObject({ turns: [{ items: [{ id: 'first' }] }], earlier: { turns: 'previous-turn' } })
+    await expect(readThreadHistoryPage(rpc, 'long', more.earlier)).resolves.toEqual({ turns: [{ id: 'previous' }], earlier: null })
+  })
+
+  it('老服务缺少分页方法时使用只读全量兼容路径', async () => {
+    const calls: Call[] = []
+    const rpc = {
+      request: async (method: string, params: unknown) => {
+        calls.push({ method, params })
+        if (method === 'thread/turns/list') throw new CodexRpcError('未知方法', -32601)
+        return { thread: { id: 'legacy', turns: method === 'thread/read' ? [{ id: 'turn' }] : [] } }
+      },
+    } as unknown as CodexRpcLike
+    await expect(openThreadHistory(rpc, 'legacy', 'resume')).resolves.toEqual({
+      thread: { id: 'legacy', turns: [{ id: 'turn' }] }, earlier: null,
+    })
+    expect(calls.at(-1)).toEqual({ method: 'thread/read', params: { threadId: 'legacy', includeTurns: true } })
+  })
+
+  it('找分叉点时跳过未结束轮次，必要时继续读取更早的页', async () => {
+    const calls: Call[] = []
+    const rpc = {
+      request: async (method: string, params: { cursor: string | null }) => {
+        calls.push({ method, params })
+        return params.cursor
+          ? { data: [{ id: 'ended', status: 'interrupted' }], nextCursor: 'oldest' }
+          : { data: [{ id: 'active', status: 'inProgress' }], nextCursor: 'older' }
+      },
+    } as unknown as CodexRpcLike
+    await expect(readLatestEndedTurnId(rpc, 'history')).resolves.toBe('ended')
+    expect(calls).toMatchObject([
+      { method: 'thread/turns/list', params: { cursor: null, sortDirection: 'desc', itemsView: 'notLoaded' } },
+      { method: 'thread/turns/list', params: { cursor: 'older', sortDirection: 'desc', itemsView: 'notLoaded' } },
+    ])
+  })
+
+  it('旧版服务从全量历史中选出最后一个已结束的轮次', async () => {
+    const rpc = {
+      request: async (method: string) => {
+        if (method === 'thread/turns/list') throw new CodexRpcError('未知方法', -32601)
+        return { thread: { id: 'legacy', turns: [
+          { id: 'old', status: 'completed' }, { id: 'latest', status: 'completed' }, { id: 'active', status: 'inProgress' },
+        ] } }
+      },
+    } as unknown as CodexRpcLike
+    await expect(readLatestEndedTurnId(rpc, 'legacy')).resolves.toBe('latest')
   })
 
   it('用只读请求加载指定子代理的对话记录', async () => {
@@ -150,8 +288,8 @@ describe('codex api', () => {
     await expect(readSubagentThread(rpc, 'child')).resolves.toMatchObject({
       name: 'Review', view: { items: [{ kind: 'agent', text: '检查通过' }] },
     })
-    expect(calls).toEqual([{ method: 'thread/read', params: { threadId: 'child', includeTurns: true } }])
-    await expect(readSubagentThread(rpc, 'another')).rejects.toThrow('会话与请求不一致')
+    expect(calls).toEqual([{ method: 'thread/read', params: { threadId: 'child', includeTurns: false } }])
+    await expect(readSubagentThread(rpc, 'another')).rejects.toThrow('对话与所选对话不一致')
   })
 
   it('listModels 按游标翻页拼接', async () => {

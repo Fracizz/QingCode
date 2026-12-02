@@ -1,3 +1,4 @@
+import { planTerminalReplay } from '@qn/codex-client'
 import type { TermAttachResult, TermOutputChunk } from '@qn/protocol'
 
 export function planMobileTerminalReplay(
@@ -5,19 +6,12 @@ export function planMobileTerminalReplay(
   replay: Pick<TermAttachResult, 'mode' | 'chunks' | 'lastSeq' | 'snapshot'>,
   pending: TermOutputChunk[],
 ) {
-  const snapshot = replay.mode === 'snapshot' ? replay.snapshot : undefined
-  const reset = replay.mode !== 'replay'
-  const baseSeq = snapshot?.seq ?? (reset ? (replay.chunks[0]?.seq ?? replay.lastSeq + 1) - 1 : sinceSeq)
-  const ordered = new Map<number, TermOutputChunk>()
-  for (const chunk of [...pending, ...replay.chunks]) {
-    if (chunk.seq > baseSeq) ordered.set(chunk.seq, chunk)
-  }
-  const sequence = [...ordered.values()].sort((a, b) => a.seq - b.seq)
+  const { chunks: sequence, ...plan } = planTerminalReplay(sinceSeq, replay, pending)
+  const { baseSeq } = plan
   let offset = 0
   while (offset < sequence.length && sequence[offset]?.seq === baseSeq + offset + 1) offset++
   return {
-    baseSeq, reset, snapshot,
-    historyLost: reset && !snapshot,
+    ...plan,
     gap: offset !== sequence.length || baseSeq + offset < replay.lastSeq,
     chunks: sequence.slice(0, offset),
   }
