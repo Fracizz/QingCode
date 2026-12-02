@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { ItemView, TurnMeta } from './conversation'
-import { branchPoint, canReviseMessage, turnOpeningMessages, withoutContinuePrompts } from './turnPoints'
+import type { ItemView, ThreadView, TurnMeta } from './conversation'
+import { branchPoint, canReviseMessage, interruptedContinueUserId, interruptedTurnUserId, turnOpeningMessages, withoutContinuePrompts } from './turnPoints'
 
 const user = (id: string, extra: Partial<Extract<ItemView, { kind: 'user' }>> = {}): ItemView =>
   ({ kind: 'user', id, text: id, ...extra })
@@ -74,5 +74,19 @@ describe('停止后的继续消息', () => {
     expect(withoutContinuePrompts(list, [turn('one', 'u1', 'a1'), stopped('two', 'c1')])).toBe(list)
     const after = [user('u1'), user('c1', { text: '继续', images: ['a.png'] }), user('c2', { text: '继续', sendError: 'failed' })]
     expect(withoutContinuePrompts(after, [stopped('one', 'u1')])).toBe(after)
+  })
+
+  it('连续续跑后中断仍在原消息下显示继续，编辑入口仍按实际轮次定位', () => {
+    const turns = [stopped('one', 'u1', 'a1'), stopped('two', 'c1', 'a2'), stopped('three', 'c2')]
+    const view: ThreadView = {
+      id: 'thread', status: 'error', activity: 'interrupted', activeTurnId: null, pendingApprovals: [],
+      items: [user('u1'), agent('a1'), user('c1', { text: '继续' }), agent('a2'), user('c2', { text: 'Continue' })],
+      turns,
+    }
+    expect(interruptedContinueUserId(view)).toBe('u1')
+    expect(interruptedTurnUserId(view)).toBe('c2')
+    expect(interruptedContinueUserId({ ...view, activity: 'failed' })).toBeUndefined()
+    expect(interruptedContinueUserId({ ...view, turns: [...turns, stopped('unknown')] })).toBeUndefined()
+    expect(interruptedContinueUserId({ ...view, turns: undefined, items: [user('u1'), agent('a1'), user('bad', { sendError: 'failed' })] })).toBe('u1')
   })
 })

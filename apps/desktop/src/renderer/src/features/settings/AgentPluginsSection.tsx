@@ -27,7 +27,7 @@ export function AgentPluginsSection({ targetId, targetName, ready }: AgentPlugin
   const canStart = useSettings((state) => Boolean(targetId && agentPrefs(state.settings, targetId, 'codex').enabled))
 
   return (
-    <section className="rounded-lg bg-qn-inset p-4">
+    <section className="rounded-xl bg-qn-card p-4 shadow-[var(--qn-card-shadow)]">
       {ready && targetId && loaded
         ? <CodexPluginList key={JSON.stringify([targetId, codexHome])} targetId={targetId} codexHome={codexHome} canStart={canStart} />
         : <>
@@ -77,7 +77,7 @@ function CodexPluginList({ targetId, codexHome, canStart }: { targetId: string; 
 
   return (
     <div className="space-y-3">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-medium">{t('Agent 插件')}</h3>
         {state.kind === 'idle'
           ? <button type="button" className="qn-button-subtle" onClick={() => refresh(false)}>{t('读取已安装插件')}</button>

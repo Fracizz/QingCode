@@ -1,20 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  importedUsageMetrics,
-  importedUsageSummary,
   MAX_USAGE_REPORT_BYTES,
   parseImportedUsageReports,
   t,
-  usageReportSource,
-  usageReportTime,
   USAGE_REPORT_AGENTS,
   type AgentKind,
   type CcusageReport,
   type ImportedUsageReports,
-  type UsageReport,
 } from '@qn/codex-client'
 import { isAgentKind } from '@qn/protocol'
-import { DailyUsageChart } from '../../components/AccountUsageSummary'
+import { TargetUsageSummary } from '../../components/AccountUsageSummary'
 import { Select } from '../../components/primitives'
 import { targetDisplayName } from '../../components/targetName'
 import { ErrorNote, Spinner } from '../../components/ui'
@@ -56,6 +51,7 @@ function UsageReportPanel({ targetId, ready, direct }: { targetId: string; ready
   const report = reports[agent]
   const displayedReport = (ready && live?.agent === agent ? live.report : null) ?? report
   const showInstallHint = ready && !reading && live?.agent === agent && live.ccusageMissing
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
 
   useEffect(() => {
     let active = true
@@ -73,7 +69,9 @@ function UsageReportPanel({ targetId, ready, direct }: { targetId: string; ready
     if (!ready) return
     let active = true
     setReading(true)
-    void call('usageReports.read', { targetId, agent }).catch(() => null).then(async (report) => {
+    void call('usageReports.read', {
+      targetId, agent, timeZone, ...(revision > 0 ? { refresh: true } : {}),
+    }).catch(() => null).then(async (report) => {
       if (!active) return
       const status = report || agent === 'codex' ? undefined
         : await call('plugins.status', { id: targetId, tool: 'ccusage' }).catch(() => undefined)
@@ -82,7 +80,7 @@ function UsageReportPanel({ targetId, ready, direct }: { targetId: string; ready
       if (active) setReading(false)
     })
     return () => { active = false }
-  }, [targetId, agent, ready, revision])
+  }, [targetId, agent, ready, revision, timeZone])
 
   async function update(file?: File) {
     setPending(true)
@@ -132,42 +130,14 @@ function UsageReportPanel({ targetId, ready, direct }: { targetId: string; ready
           if (file) void update(file)
         }} />
       </div>
-      <p className="break-all font-mono text-ui-xs text-qn-muted">{`ccusage ${agent} daily --json --offline --no-cost > ${agent}-usage.json`}</p>
+      <p className="break-all font-mono text-ui-xs text-qn-muted">{`ccusage ${agent} daily --json --offline --no-cost --timezone ${timeZone} > ${agent}-usage.json`}</p>
       <ErrorNote message={error} onClose={() => setError(null)} />
       {(loading || pending || (ready && reading)) && <Spinner label={t('正在处理用量报表…')} />}
       {showInstallHint && <p className="rounded-lg bg-qn-panel p-3 text-ui-sm text-qn-muted" role="status">
         {t('未检测到可用的 ccusage。建议优先安装 ccusage，查看 {agent} 的历史用量。', { agent: agentLabel(agent) })}{' '}
         {direct ? t('请让目标机管理员安装 ccusage。') : t('在电脑端「设置 → 插件」选择此目标机并安装。')}
       </p>}
-      {displayedReport && <ImportedUsageDetails key={agent} report={displayedReport} />}
+      {displayedReport && <div className="rounded-lg bg-qn-panel p-3"><TargetUsageSummary key={agent} report={displayedReport} /></div>}
     </section>
-  )
-}
-
-function ImportedUsageDetails({ report }: { report: UsageReport }) {
-  const summary = importedUsageSummary(report)
-  const { tiles, breakdown } = importedUsageMetrics(summary)
-  return (
-    <div className="space-y-2 rounded-lg bg-qn-panel p-3">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-2">
-        <h4 className="font-medium">{t('目标机历史用量')}</h4>
-        <span className="text-ui-xs text-qn-muted">{usageReportSource(report)} · {usageReportTime(report)}</span>
-      </div>
-      {summary.first && <p className="text-ui-xs text-qn-muted">{summary.first} – {summary.last}</p>}
-      {report.daily.length === 0 ? <p className="text-ui-sm text-qn-muted">{t('报表中没有用量记录')}</p> : <>
-        <dl className="grid grid-cols-3 gap-2">
-          {tiles.map(({ label, value, unit }) => <div key={label} className="min-w-0 rounded-lg bg-qn-inset px-3 py-2">
-            <dt className="text-ui-xs text-qn-muted">{label}</dt>
-            <dd className="flex flex-wrap items-baseline gap-x-1 tabular-nums"><strong>{value}</strong><span className="text-ui-xs text-qn-muted">{unit}</span></dd>
-          </div>)}
-        </dl>
-        {summary.daily.length > 0 && <DailyUsageChart days={summary.daily} />}
-        <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-ui-sm">
-          {breakdown.map(({ label, value }) => <div key={label} className="flex justify-between gap-1">
-            <dt className="text-qn-muted">{label}</dt><dd className="tabular-nums">{value}</dd>
-          </div>)}
-        </dl>
-      </>}
-    </div>
   )
 }

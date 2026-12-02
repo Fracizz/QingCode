@@ -28,14 +28,14 @@ export function MessageImage({ src, label, compact = false, inline = false, tool
     </button>
   )
   if (inline) return (
-    <button {...trigger} data-qn-tip={label} className="max-w-full cursor-zoom-in focus-visible:outline-2 focus-visible:outline-qn-outline-hover">
+    <button {...trigger} data-qn-tip={label} className="max-w-full outline-offset-2 hover:outline hover:outline-qn-outline-hover focus-visible:outline-2 focus-visible:outline-qn-outline-hover">
       <img src={src} alt={label} className="max-w-full" onError={onImageError} />
     </button>
   )
   if (compact) return (
     // 紧凑模式用于排队列表：缩略图配文字标签，单靠 24px 小图看不清是什么。
     <button {...trigger} data-qn-tip={tooltip ?? label}
-      className="inline-flex h-5.5 max-w-40 shrink-0 cursor-zoom-in items-center gap-1 rounded-md bg-qn-active pl-0.5 pr-1.5 text-ui-xs text-qn-muted hover:bg-qn-nav-selected hover:text-qn-text focus-visible:outline-2 focus-visible:outline-qn-outline-hover">
+      className="inline-flex h-5.5 max-w-40 shrink-0 items-center gap-1 rounded-md bg-qn-active pl-0.5 pr-1.5 text-ui-xs text-qn-muted hover:bg-qn-nav-selected hover:text-qn-text focus-visible:outline-2 focus-visible:outline-qn-outline-hover">
       <img src={src} alt="" className="size-4.5 shrink-0 rounded-sm bg-qn-bg object-cover" onError={onImageError} />
       <span className="truncate">{label}</span>
     </button>

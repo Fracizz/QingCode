@@ -97,7 +97,10 @@ export function Sidebar({
   const loaded = useTargets((s) => s.loaded)
   const loadError = useTargets((s) => s.error)
   const serverUpdatePending = useTargets((s) => s.targets.some((target) => isServerUpdatePending(s.states[target.id])))
-  const connectionsLabel = serverUpdatePending ? `${t('远程连接')} · ${t('Server 待更新')}` : t('远程连接')
+  const sshConnectionFailed = useTargets((s) => s.targets.some((target) => target.kind === 'ssh' && s.states[target.id]?.state === 'error'))
+  const connectionsLabel = [t('远程连接')]
+  if (sshConnectionFailed) connectionsLabel.push(t('连接失败'))
+  if (serverUpdatePending) connectionsLabel.push(t('Server 待更新'))
   const shown = sidebarTargets(targets, sidebarIds, selectedId)
   const [runningFirst, setRunningFirst] = useState(false)
   // 行内状态角标和“查看活动对话”排序依赖待处理快照，入口移除后仍需同步。
@@ -535,9 +538,11 @@ export function Sidebar({
           <IconButton label={t('手机连接')} size="sm" onClick={onMobile}>
             <Smartphone size={14} aria-hidden />
           </IconButton>
-          <IconButton label={connectionsLabel} size="sm" className="relative" onClick={onRemoteConnections}>
+          <IconButton label={connectionsLabel.join(' · ')} size="sm" className="relative" onClick={onRemoteConnections}>
             <Network size={14} aria-hidden />
-            {serverUpdatePending && <span aria-hidden className="absolute right-0.5 top-0.5 size-1.5 rounded-full bg-qn-warn" />}
+            {(sshConnectionFailed || serverUpdatePending) && (
+              <span aria-hidden className={`absolute right-0.5 top-0.5 size-1.5 rounded-full ${sshConnectionFailed ? 'bg-qn-danger' : 'bg-qn-warn'}`} />
+            )}
           </IconButton>
           <IconButton label={t('导入旧版')} size="sm" onClick={onImport}>
             <Upload size={14} aria-hidden />

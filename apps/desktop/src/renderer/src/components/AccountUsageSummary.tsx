@@ -1,20 +1,25 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import {
   accountReadErrorText,
   accountUsageMetrics,
   formatCachedQuotaTime,
   formatTokens,
   formatUsageDay,
+  importedUsageMetrics,
+  importedUsageSummary,
   localUsageDate,
   recentUsageDays,
   t,
   todayAccountUsageMetric,
+  USAGE_REPORT_RANGES,
+  usageReportSource,
+  usageReportTime,
   type AccountUsageDay,
   type UsageReport,
+  type UsageReportRange,
 } from '@qn/codex-client'
-import { call } from '../lib/backend'
+import { Segmented } from '../features/settings/fields'
 import type { RateLimitEntry } from '../lib/rateLimitsEntry'
-import { useTargets } from '../store/targets'
 
 function dayValue(day: AccountUsageDay): string {
   return `${formatUsageDay(day.date)} · ${formatTokens(day.tokens)} tokens`
@@ -26,16 +31,17 @@ export function DailyUsageChart({ days, now = Date.now() }: { days: AccountUsage
   const shown = days.find((day) => day.date === (hovered ?? selected)) ?? days[days.length - 1]!
   const max = Math.max(1, ...days.map((day) => day.tokens))
   const today = localUsageDate(new Date(now))
+  const longRange = days.length > 7
   return (
     <figure className="rounded-lg bg-qn-inset px-3 pb-2 pt-2.5">
       <figcaption className="flex flex-wrap items-baseline justify-between gap-x-2 text-ui-sm">
         <span className="font-medium">{t('每日用量')}</span>
         <span className="tabular-nums text-qn-muted">{dayValue(shown)}</span>
       </figcaption>
-      <div className="mt-2 flex gap-1" onMouseLeave={() => setHovered(null)}>
+      <div className="mt-2 flex gap-1 overflow-x-auto" onMouseLeave={() => setHovered(null)}>
         {days.map((day) => (
           <button key={day.date} type="button"
-            className="flex min-w-0 flex-1 flex-col items-center gap-1 rounded-sm focus-visible:outline-qn-outline-hover"
+            className={`flex flex-1 flex-col items-center gap-1 rounded-sm focus-visible:outline-qn-outline-hover ${longRange ? 'min-w-10' : 'min-w-0'}`}
             aria-label={dayValue(day)} aria-pressed={selected === day.date}
             onMouseEnter={() => setHovered(day.date)}
             onFocus={() => setHovered(day.date)} onBlur={() => setHovered(null)}
@@ -45,7 +51,7 @@ export function DailyUsageChart({ days, now = Date.now() }: { days: AccountUsage
                 style={{ height: day.tokens === 0 ? '2px' : `max(3px, ${day.tokens / max * 100}%)` }} />
             </span>
             <span className={`text-ui-xs ${shown.date === day.date ? 'text-qn-text' : 'text-qn-muted'}`} aria-hidden>
-              {day.date.slice(0, 10) === today ? t('今天') : formatUsageDay(day.date, 'weekday')}
+              {day.date.slice(0, 10) === today ? t('今天') : formatUsageDay(day.date, longRange ? 'date' : 'weekday')}
             </span>
           </button>
         ))}
@@ -54,23 +60,53 @@ export function DailyUsageChart({ days, now = Date.now() }: { days: AccountUsage
   )
 }
 
-export function AccountUsageSummary({ entry, opened, targetId, now, reportRevision }: {
+export function TargetUsageSummary({ report, now = Date.now() }: { report: UsageReport; now?: number }) {
+  const [range, setRange] = useState<UsageReportRange>(7)
+  const summary = importedUsageSummary(report, new Date(now), range)
+  const { tiles, breakdown } = importedUsageMetrics(summary)
+  return (
+    <section className="space-y-2" aria-label={t('目标机历史用量')}>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+        <h3 className="font-semibold">{t('目标机历史用量')}</h3>
+        <span className="text-ui-xs text-qn-muted">{usageReportSource(report)}</span>
+      </div>
+      {report.daily.length === 0 ? <p className="text-ui-sm text-qn-muted">{t('报表中没有用量记录')}</p> : <>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <Segmented<UsageReportRange> value={range} onChange={setRange} ariaLabel={t('统计范围')}
+            options={USAGE_REPORT_RANGES.map((days) => ({ value: days, label: t('近 {days} 天', { days }) }))} />
+          <span className="text-ui-xs text-qn-muted">{summary.since} – {summary.until}</span>
+        </div>
+        <dl className="grid grid-cols-2 gap-2">
+          {tiles.map(({ label, value, unit }, index) => (
+            <div key={label} className={`min-w-0 rounded-lg bg-qn-inset px-3 py-2 ${index === 0 ? 'col-span-full' : ''}`}>
+              <dt className="text-ui-sm text-qn-muted">{label}</dt>
+              <dd className="flex flex-wrap items-baseline gap-x-1.5">
+                <strong className="text-ui-lg tabular-nums">{value}</strong>
+                {unit && <span className="text-ui-sm text-qn-muted">{unit}</span>}
+              </dd>
+            </div>
+          ))}
+        </dl>
+        {summary.daily.length > 0 ? <>
+          <DailyUsageChart days={summary.daily} now={now} />
+          <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-ui-sm">
+            {breakdown.map(({ label, value }) => <div key={label} className="flex flex-wrap justify-between gap-x-1">
+              <dt className="text-qn-muted">{label}</dt><dd className="tabular-nums">{value}</dd>
+            </div>)}
+          </dl>
+        </> : <p className="text-ui-sm text-qn-muted">{t('所选范围暂无用量记录')}</p>}
+      </>}
+      <p className="text-ui-xs text-qn-muted">{[summary.first && t('报表覆盖 {range}', { range: `${summary.first} – ${summary.last}` }), usageReportTime(report)].filter(Boolean).join(' · ')}</p>
+    </section>
+  )
+}
+
+export function AccountUsageSummary({ entry, opened, now, report }: {
   entry: RateLimitEntry | undefined
   opened: boolean
-  targetId: string
   now: number
-  reportRevision: number
+  report?: UsageReport
 }) {
-  const ready = useTargets((state) => state.states[targetId]?.state === 'ready')
-  const [report, setReport] = useState<UsageReport>()
-  useEffect(() => {
-    let active = true
-    void call('usageReports.list', { targetId, preferLive: ready, agent: 'codex' }).then((reports) => {
-      if (active) setReport(reports.codex)
-    }, () => {})
-    return () => { active = false }
-  }, [targetId, ready, reportRevision])
-
   const usage = entry?.usage
   const days = recentUsageDays(usage, 7)
   const today = todayAccountUsageMetric(usage, report, new Date(now))

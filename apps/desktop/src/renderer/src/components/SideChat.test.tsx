@@ -7,6 +7,7 @@ import { sessionKey } from '../lib/agents'
 import { BackendCodexTransport } from '../lib/codexTransport'
 import { threadKey } from '../lib/threads'
 import { pendingSendKey, useCodex } from '../store/codex'
+import { useTargets } from '../store/targets'
 import { useThreadPrefs } from '../store/threadPrefs'
 import { TooltipProvider } from './primitives'
 import { ThreadRow } from './shell/ThreadRow'
@@ -75,15 +76,17 @@ it.each([
   }
 })
 
-it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程，队列优先于下一条建议', async (agent) => {
+it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程，支持从用户消息继续', async (agent) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const initial = useCodex.getState()
+  const initialTargets = useTargets.getState()
   const chat = { targetId: 'local', agent, threadId: 'branch' } as const
   const initialPrefs = useThreadPrefs.getState().byTarget
   const key = sessionKey(chat.targetId, chat.agent)
   const transport = new BackendCodexTransport(chat.targetId, chat.agent)
   const rpc = new CodexRpc(transport)
+  const send = vi.fn(async () => true)
   useCodex.setState({
     currentTargetId: chat.targetId, currentAgent: chat.agent, currentThreadId: 'parent', currentCwd: '/work',
     sessions: { [key]: {
@@ -102,7 +105,9 @@ it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程�
       openError: null, openFailure: null, agentVersion: null, lastSeq: null,
     } },
     pendingSends: { [pendingSendKey(chat)]: [{ id: 1, text: '排队消息', overrides: {}, input: [] }] },
+    send,
   })
+  useTargets.setState({ states: { [chat.targetId]: { id: chat.targetId, state: 'ready' } } })
   useCodex.getState().openSideChat()
   useThreadPrefs.getState().setUnread(chat.targetId, threadKey(agent, chat.threadId), true)
   const [sideKey, side] = Object.entries(useCodex.getState().sideChats)[0]!
@@ -122,6 +127,23 @@ it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程�
     expect(host.textContent).not.toContain('继续检查配置')
     await act(() => useCodex.setState({ pendingSends: {} }))
     expect(host.textContent).toContain('继续检查配置')
+    const session = useCodex.getState().sessions[key]!
+    const branchView = session.state.threads.branch!
+    await act(() => useCodex.setState({ sessions: { [key]: { ...session, state: { threads: { branch: {
+      ...branchView, status: 'error', activity: 'interrupted', items: [
+        { kind: 'user', id: 'request', text: '检查配置' },
+        { kind: 'user', id: 'resume', text: '继续' },
+      ], turns: [
+        { id: 'turn', itemIds: ['request'], outcome: 'interrupted', startedAtMs: null, durationMs: 100 },
+        { id: 'resumed', itemIds: ['resume'], outcome: 'interrupted', startedAtMs: null, durationMs: null },
+      ],
+    } } } } } }))
+    const resume = host.querySelector<HTMLButtonElement>('[data-chat-item="request"] button[aria-label="继续"]')!
+    expect(resume.disabled).toBe(false)
+    expect(host.querySelector('[data-chat-item="resume"]')).toBeNull()
+    await act(() => resume.click())
+    expect(send).toHaveBeenCalledExactlyOnceWith('继续', { ...chat, sideKey })
+    await act(() => useCodex.setState({ sessions: { [key]: session } }))
     await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="关闭分支对话"]')!.click())
     const dialog = document.querySelector('[role="dialog"]')!
     expect(dialog.textContent).toContain('分支历史将保留')
@@ -138,6 +160,7 @@ it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程�
     await act(() => root.unmount())
     host.remove()
     useCodex.setState(initial, true)
+    useTargets.setState(initialTargets, true)
     useThreadPrefs.setState({ byTarget: initialPrefs })
     rpc.dispose()
     transport.dispose()

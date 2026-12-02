@@ -3,7 +3,7 @@ import { Folder, ImagePlus, Monitor, Server } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import type { CodexRpcLike, ItemView, ThreadView } from '@qn/codex-client'
 import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, branchPoint, collectSubagents, DRAFT_THREAD_ID,
-  interruptedTurnUserId, latestStoppedEntryKey, sessionAccessOptions, t, translateMessage,
+  interruptedContinueUserId, interruptedTurnUserId, latestStoppedEntryKey, sessionAccessOptions, t, translateMessage,
   canReviseMessage, turnOpeningMessages, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
 import { sideChatExcerpt } from '../lib/annotations'
 import { agentLabel, sessionKey } from '../lib/agents'
@@ -206,8 +206,7 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget, firstRun }: 
     disabled: targetState !== 'ready' || !opened || !!openError || !!openingThread || sending || queued || compacting || approvals.length > 0,
     onClick: () => void sendAndFollow(t('继续'), messageChat),
   } : undefined, [interrupted, messageChat, targetState, opened, openError, openingThread, sending, queued, compacting, approvals.length, sendAndFollow])
-  const actionInMessage = !!interruptedUserId && visibleFlow.some((entry) => entry.kind === 'item' && entry.key === interruptedUserId)
-  const stopContinueAction = actionInMessage ? undefined : continueAction
+  const continueUserId = useMemo(() => interruptedContinueUserId(view), [view])
 
   const { draft, annotations, skills, knownSkills, highlightRanges, setDraft, setSkills, addAnnotation, removeAnnotation,
     submit, attach, dragging, hasFiles, onDragEnter, onDragLeave, onDrop } = useChatDraft({
@@ -239,14 +238,14 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget, firstRun }: 
         : !item.pending && canReviseMessage(revisionCaps, running, item.id, turnOpeners))
     return {
       availableSkills: skillList?.items,
-      continueAction: stoppedUser ? continueAction : undefined,
+      continueAction: item.id === continueUserId ? continueAction : undefined,
       onEdit: editable && messageChat ? (_text, input) => sendRevision(messageChat, item.id, input) : undefined,
       editNote: editable ? t('这条消息及之后的旧对话将被替换。') : undefined,
       onRewind: !confirmingCurrentThread && rewindFiles && !running && turnId && item.kind === 'user'
         ? () => setRewinding({ key: chatKey, turnId })
         : undefined,
     }
-  }, [turnOpeners, interruptedUserId, confirmingCurrentThread, messageChat, revisionCaps, startingMessage, running, skillList?.items, continueAction, sendRevision, rewindFiles, chatKey])
+  }, [turnOpeners, interruptedUserId, confirmingCurrentThread, messageChat, revisionCaps, startingMessage, running, skillList?.items, continueUserId, continueAction, sendRevision, rewindFiles, chatKey])
 
   const target = targets.find((item) => item.id === currentTargetId)
   const project = projects.find((item) => item.id === selectedProjectId)
@@ -353,10 +352,9 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget, firstRun }: 
                 <ChatTranscript entries={visibleFlow} items={items} chat={messageChat} streamingId={streamingId} enterSince={chatShownAt}
                   replyDisabled={targetState !== 'ready' || !opened || !!openError || !!openingThread || sending}
                   messageKeyPrefix={`${currentTargetId}:${currentAgent}:${currentThreadId}:`} anchoredUsers onFork={forkFromMessage}
-                  currentStopKey={currentStopKey} continueAction={stopContinueAction}
                   messageOptions={messageOptions} />
                 {hasNewer && <ChatHistoryButton onClick={showNewer}>{t('查看较新消息')}</ChatHistoryButton>}
-                {!hasNewer && interrupted && !currentStopKey && <TurnStopped durationMs={null} continueAction={stopContinueAction} />}
+                {!hasNewer && interrupted && !currentStopKey && <TurnStopped durationMs={null} />}
                 {!hasNewer && showProgress && <TurnProgress activity={running ? view.activity : undefined}
                   backgroundLabel={running ? undefined : backgroundLabel} />}
                 {!hasNewer && messageChat && chatKey && <ChatApprovals chat={messageChat} chatKey={chatKey} approvals={approvals} view={view}
@@ -377,7 +375,7 @@ export function ChatPanel({ visible = true, onConnect, onAddTarget, firstRun }: 
         {showDeliveryCard && (subagents
           ? <ChatSubagents key={chatKey} {...subagents} renderInDelivery={renderDeliveryCard} />
           : renderDeliveryCard())}
-        {!pinned && <ChatJumpToBottom onClick={scrollToBottom} contentWidthClassName={contentWidthClassName} />}
+        {!pinned && <ChatJumpToBottom onClick={scrollToBottom} />}
       </div>
 
       {/* 队列和注释在剩余空间内滚动，避免把消息列表或输入框挤出窗口。 */}

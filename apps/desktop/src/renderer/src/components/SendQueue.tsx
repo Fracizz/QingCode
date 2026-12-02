@@ -1,5 +1,5 @@
 import type { UserInput } from '@qn/codex-client'
-import { CornerDownRight, FileText, GitBranch, Image as ImageIcon, ListEnd, ListStart, MessageSquarePlus, MoreHorizontal, PanelRightOpen, Pencil, Wand2, X } from 'lucide-react'
+import { CornerDownRight, FileText, GitBranch, Image as ImageIcon, ListEnd, ListStart, MessageSquarePlus, MoreHorizontal, PanelRightOpen, Pencil, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { AGENT_CAPABILITIES, COMPACT_COMMAND, formatAsyncQuestionReplies, formatQueuedMessageText, isSlashInput, parseAsyncQuestionReply, splitUserText, t, translateMessage, turnSteerBlock } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
@@ -25,11 +25,11 @@ function attachmentPreviews(input: readonly UserInput[], imageNames: readonly st
       const name = imageNames[imageCount - 1]
       return <MessageImage key={index} src={entry.url} label={label} tooltip={name ? `${label} · [${name}]` : undefined} compact />
     }
-    if (entry.type !== 'mention' && entry.type !== 'skill' && entry.type !== 'localImage' && entry.type !== 'localAudio') return []
+    if (entry.type !== 'mention' && entry.type !== 'localImage' && entry.type !== 'localAudio') return []
 
-    const Icon = entry.type === 'skill' ? Wand2 : entry.type === 'localImage' ? ImageIcon : FileText
+    const Icon = entry.type === 'localImage' ? ImageIcon : FileText
     const name = 'name' in entry ? entry.name : basename(entry.path)
-    const label = `${entry.type === 'skill' ? t('查看技能') : t('打开附件')} ${name}`
+    const label = `${t('打开附件')} ${name}`
     const path = isAbsolutePath(entry.path) ? entry.path : cwd && entry.path.trim() ? joinPath(cwd, entry.path) : null
     return (
       <IconButton key={index} label={label} size="sm" disabled={!path}

@@ -1,5 +1,4 @@
-import { Play } from 'lucide-react'
-import { AGENT_CAPABILITIES, asyncQuestionAnswerState, asyncQuestionReply, interruptedTurnUserId, parseAsyncQuestionReply, planApproval, t, turnErrorPreview, type ItemView, type ThreadView, type UserInput } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, asyncQuestionAnswerState, asyncQuestionReply, interruptedContinueUserId, parseAsyncQuestionReply, planApproval, t, turnErrorPreview, type ItemView, type ThreadView, type UserInput } from '@qn/codex-client'
 import { useId, useMemo, useState, type RefObject } from 'react'
 import { agentLabel } from '../agents'
 import { streamingReplyId, type chatTimeline } from '../chatGroups'
@@ -10,7 +9,7 @@ import type { AgentKind } from '../types'
 import { ApprovalCard } from './ApprovalCard'
 import { FileActionsContext, MessageItem, ToolGroup, WorkGroup, type FileActions } from './MessageItem'
 import { UserInputCard } from './UserInputCard'
-import { Button, ThinkingIndicator } from './ui'
+import { ThinkingIndicator } from './ui'
 
 type TimelineEntry = ReturnType<typeof chatTimeline>[number]
 
@@ -59,8 +58,7 @@ export function ChatTranscript({
   const approvals = view?.pendingApprovals ?? []
   const active = useMemo(() => new Set(activeItemIds), [activeItemIds])
   const visible = timeline.slice(firstVisible, lastVisible)
-  const interruptedUserId = interruptedTurnUserId(view)
-  const actionInMessage = !!interruptedUserId && visible.some((entry) => entry.kind === 'visible' && entry.key === interruptedUserId)
+  const continueUserId = useMemo(() => interruptedContinueUserId(view), [view])
 
   return <>
     <FileActionsContext.Provider key={chatKey} value={fileActions}>
@@ -68,8 +66,7 @@ export function ChatTranscript({
         const index = firstVisible + offset
         if (entry.kind === 'work') return <div key={entry.key} data-chat-entry={entry.key}><WorkGroup work={entry} onQuote={onQuote} /></div>
         if (entry.kind === 'stopped') return <TurnInterrupted key={entry.key} entryKey={entry.key}
-          current={entry.key === currentStopKey}
-          onContinue={!actionInMessage && entry.key === currentStopKey ? continueTurn : undefined} disabled={!canContinue} />
+          current={entry.key === currentStopKey} />
         const { block, trail, finalReply } = entry
         const questions = answerState && block.kind === 'item' && block.item.kind === 'agent'
           ? block.item.asyncQuestions?.filter(({ id }) => !answerState.answered.has(id))
@@ -96,7 +93,7 @@ export function ChatTranscript({
                 showActions={finalReply}
                 replyTimeInSummary={previous?.kind === 'work' && previous.reply?.id === block.item.id}
                 {...(block.item.kind === 'user' ? revisionFor(block.item.id) : {})}
-                continueAction={block.item.id === interruptedUserId ? { disabled: !canContinue, onClick: () => void continueTurn() } : undefined}
+                continueAction={block.item.id === continueUserId ? { disabled: !canContinue, onClick: () => void continueTurn() } : undefined}
                 onFork={finalReply ? forkAction(block.item.id) : undefined} />
               : <ToolGroup items={block.items} onQuote={onQuote} />}
             {trail && <ToolGroup trail items={trail} onQuote={onQuote} />}
@@ -108,7 +105,7 @@ export function ChatTranscript({
       <div className="qn-thinking qn-replying" role="status"><ThinkingIndicator />{progress}</div>
     )}
     {/* 刚停掉的一轮没留下任何内容时补一条提示；末尾已经是停止提示就不再重复。 */}
-    {interrupted && !currentStopKey && <TurnInterrupted current onContinue={actionInMessage ? undefined : continueTurn} disabled={!canContinue} />}
+    {interrupted && !currentStopKey && <TurnInterrupted current />}
     {turnError && <TurnErrorCard message={turnError} retrying={view?.status === 'running'} />}
     {approvals.length > 0 && (
       <div ref={approvalsRef} className="space-y-3">
@@ -129,19 +126,12 @@ export function ChatTranscript({
   </>
 }
 
-function TurnInterrupted({ current, onContinue, disabled, entryKey }: {
-  current: boolean; onContinue?: () => Promise<void>; disabled: boolean; entryKey?: string
-}) {
+function TurnInterrupted({ current, entryKey }: { current: boolean; entryKey?: string }) {
   return (
     <div className="qn-turn-interrupted" data-chat-entry={entryKey}>
       <span className="inline-flex items-center gap-2" role={current ? 'status' : undefined}>
         <span className="qn-turn-interrupted-icon" aria-hidden />{t('本轮已中断')}
       </span>
-      {onContinue && (
-        <Button className="qn-turn-continue" aria-label={t('继续')} disabled={disabled} onClick={() => void onContinue()}>
-          <Play size={14} aria-hidden />{t('继续')}
-        </Button>
-      )}
     </div>
   )
 }

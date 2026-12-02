@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Download, Pencil, Trash2, Wifi } from 'lucide-react'
 import { t, translateMessage } from '@qn/codex-client'
 import type { SshTarget, Target } from '../../../../shared/backendApi'
+import { CopySshNodeInstallCommand } from '../../components/CopySshNodeInstallCommand'
 import { openForceUpdate } from '../../components/ForceUpdateDialog'
 import { targetDisplayName } from '../../components/targetName'
 import { Checkbox, EmptyState, ErrorNote } from '../../components/ui'
@@ -124,7 +125,12 @@ export function ConnectionSection({
               </button>
             )}
             {target.kind === 'ssh' && state === 'error' && (
-              <ErrorNote message={reason && reason !== failure ? `${failure}\n${reason}` : failure} variant="compact" className="basis-full" />
+              <ErrorNote
+                message={reason && reason !== failure ? `${failure}\n${reason}` : failure}
+                actions={<CopySshNodeInstallCommand message={reason} />}
+                variant="compact"
+                className="basis-full select-text"
+              />
             )}
           </li>
         )

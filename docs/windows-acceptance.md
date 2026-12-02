@@ -130,6 +130,7 @@ T24 范围不含 `direct/**`、`sshTarget.ts`、`remoteCommands.ts`、`daemon.ts
       `codex.attach {sinceSeq}` 重连回放正常。
 - [ ] Windows 远端（SSH）部署：探测退化为 cmd/PowerShell 分支、`node -e` base64url 脚本写文件、
       SFTP `/C:/...` 路径、WMI 拉起 daemon 与断线不丢会话。
+- [ ] Windows 目标机没有 Node 时，测试连接与重试连接均给出可复制的 PowerShell 安装命令。安装后重试能探测到 Node 并部署 Server。
 - [ ] 直连会话禁止调用 `server.shutdown` / `direct.reload` / `direct.status`（`forbidden`）。
 - [ ] 本机未安装 codex，需在 10.87 或 93 上验证 codex `app-server` 真实启动（`codex.open` → 初始化 → 流式消息）。
 

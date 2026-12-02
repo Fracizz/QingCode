@@ -47,6 +47,41 @@ function isContinuePrompt(item: ItemView): boolean {
     !item.images?.length && !item.files?.length && !item.skills?.length && !item.inputExtras?.length
 }
 
+function precedingInterruptedTurn(items: readonly ItemView[], index: number, owners: ReadonlyMap<string, TurnMeta>): TurnMeta | undefined {
+  const own = owners.get(items[index]!.id)
+  for (let i = index - 1; i >= 0; i--) {
+    const previous = owners.get(items[i]!.id)
+    if (previous) return previous !== own && previous.outcome === 'interrupted' ? previous : undefined
+  }
+}
+
+/** 连续中断时，继续入口沿隐藏的续跑消息回到原来的用户气泡。 */
+export function interruptedContinueUserId(view: ThreadView | undefined): string | undefined {
+  if (!view || view.status === 'running' || view.activity !== 'interrupted') return
+  const { items, turns } = view
+  if (!turns?.length) {
+    // 旧历史没有轮次索引时，用最后一条可见的普通用户消息。
+    return items.findLast((item) => item.kind === 'user' && !item.sendError && !item.pendingSteer && item.steering !== 'currentTurn')?.id
+  }
+  let turn = turns.at(-1)
+  if (turn?.outcome !== 'interrupted') return
+  const owners = turnsByItem(turns)
+  const openings = new Map<TurnMeta, number>()
+  items.forEach((item, index) => {
+    const owner = owners.get(item.id)
+    if (owner && !openings.has(owner)) openings.set(owner, index)
+  })
+  while (turn) {
+    const index = openings.get(turn)
+    if (index === undefined) return
+    const first = items[index]
+    if (first?.kind !== 'user' || first.sendError || first.pendingSteer || first.steering === 'currentTurn') return
+    const previous = isContinuePrompt(first) ? precedingInterruptedTurn(items, index, owners) : undefined
+    if (!previous) return first.id
+    turn = previous
+  }
+}
+
 /**
  * 去掉紧接在被中断轮次之后的"继续"消息。往前找最近一条已归属轮次的条目，
  * 它所在的轮次被中断、且与这条消息不是同一轮时才隐藏；本地占位消息尚无轮次也适用。
@@ -56,14 +91,7 @@ export function withoutContinuePrompts<T extends ItemView>(items: readonly T[], 
   const owners = turnsByItem(turns)
   const hidden = new Set<number>()
   items.forEach((item, index) => {
-    if (!isContinuePrompt(item)) return
-    const own = owners.get(item.id)
-    for (let i = index - 1; i >= 0; i--) {
-      const previous = owners.get(items[i]!.id)
-      if (!previous) continue
-      if (previous !== own && previous.outcome === 'interrupted') hidden.add(index)
-      return
-    }
+    if (isContinuePrompt(item) && precedingInterruptedTurn(items, index, owners)) hidden.add(index)
   })
   return hidden.size ? items.filter((_, index) => !hidden.has(index)) : items
 }

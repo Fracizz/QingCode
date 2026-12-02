@@ -19,7 +19,7 @@ vi.mock('./ui', async (importOriginal) => ({
   }) => <button type="button" aria-label={label} {...props} />,
 }))
 
-it('排队消息用带标签的缩略图打开图片预览，用图标查看附件和技能', async () => {
+it('排队消息可预览图片和附件，技能只显示命令文本', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const chat = { targetId: 'remote', agent: 'codex', threadId: 'thread' } as const
   const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l7sAAAAASUVORK5CYII='
@@ -40,7 +40,8 @@ it('排队消息用带标签的缩略图打开图片预览，用图标查看附�
       { type: 'skill', name: 'review', path: '.codex/skills/review/SKILL.md' },
     ] }, { id: 2, text: '', overrides: {}, input: [{ type: 'image', url: image }] },
     { id: 3, text: '/compact', overrides: {}, input: [], compact: true },
-    { id: 4, text: '/compact', overrides: {}, input: [{ type: 'text', text: '/compact', text_elements: [] }] }],
+    { id: 4, text: '/compact', overrides: {}, input: [{ type: 'text', text: '/compact', text_elements: [] }] },
+    { id: 5, text: '', overrides: {}, input: [{ type: 'skill', name: 'review', path: '.codex/skills/review/SKILL.md' }] }],
   } })
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
@@ -54,7 +55,7 @@ it('排队消息用带标签的缩略图打开图片预览，用图标查看附�
   })
   try {
     await act(() => root.render(<><SharedTooltip /><SendQueue {...chat} running onEdit={() => false} /></>))
-    const [row, imageOnly, command, plain] = Array.from(host.querySelectorAll('li'))
+    const [row, imageOnly, command, plain, skillOnly] = Array.from(host.querySelectorAll('li'))
     const thumbnail = row!.querySelector<HTMLButtonElement>('[aria-label="查看图片 1"]')!
     const secondThumbnail = row!.querySelector<HTMLButtonElement>('[aria-label="查看图片 2"]')!
     const preview = row?.querySelector<HTMLSpanElement>('span.truncate')
@@ -73,6 +74,8 @@ it('排队消息用带标签的缩略图打开图片预览，用图标查看附�
     expect(command!.textContent).toBe('/compact')
     expect(command!.querySelectorAll('button')).toHaveLength(1)
     expect(plain!.querySelector('code')).toBeNull()
+    expect(skillOnly!.querySelector('span.truncate')?.textContent).toBe('/review')
+    expect(host.querySelector('[aria-label="查看技能 review"]')).toBeNull()
 
     await act(() => thumbnail.focus())
     expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('图片 1 · [image.png]')
@@ -90,11 +93,7 @@ it('排队消息用带标签的缩略图打开图片预览，用图标查看附�
     expect(imageOnly!.querySelector('dialog[open] [aria-label="切换图片"]')).toBeNull()
     await act(() => imageOnly!.querySelector<HTMLButtonElement>('[aria-label="关闭图片预览"]')!.click())
     row!.querySelector<HTMLButtonElement>('[aria-label="打开附件 note#1.txt"]')!.click()
-    row!.querySelector<HTMLButtonElement>('[aria-label="查看技能 review"]')!.click()
-    expect(openFile.mock.calls).toEqual([
-      [{ kind: 'file', targetId: chat.targetId, path: notePath }],
-      [{ kind: 'file', targetId: chat.targetId, path: '/work/.codex/skills/review/SKILL.md' }],
-    ])
+    expect(openFile).toHaveBeenCalledExactlyOnceWith({ kind: 'file', targetId: chat.targetId, path: notePath })
     expect(remove).not.toHaveBeenCalled()
     row!.querySelector<HTMLButtonElement>('[aria-label="移除排队消息"]')!.click()
     expect(remove).toHaveBeenCalledExactlyOnceWith(chat, 1)

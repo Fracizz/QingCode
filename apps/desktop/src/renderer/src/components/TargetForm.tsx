@@ -10,6 +10,7 @@ import type {
   SshTargetInput,
   TargetProbe,
 } from '../../../shared/backendApi'
+import { CopySshNodeInstallCommand } from './CopySshNodeInstallCommand'
 import { FeedbackRow } from './FeedbackRow'
 import { FormField } from './FormField'
 import { PasswordInput } from './PasswordInput'
@@ -323,7 +324,9 @@ export function TargetForm({
     }
   }
 
-  const describeProbe = ({ os, nodeVersion }: TargetProbe) => t('连接成功：{os} · Node {version}', { os, version: nodeVersion })
+  const describeProbe = ({ os, nodeVersion }: TargetProbe) => t('连接成功：{os} · Node {version}', {
+    os, version: translateMessage(nodeVersion),
+  })
 
   const runTest = async () => {
     const input = buildInput()
@@ -615,7 +618,8 @@ export function TargetForm({
         icon={<CircleCheck size={15} />}
         className="rounded-lg bg-qn-ok/10 px-3 py-2 text-ui leading-5 text-qn-ok"
       />
-      <ErrorNote message={error} onClose={() => setError(null)} />
+      <ErrorNote message={error} actions={<CopySshNodeInstallCommand message={error} />}
+        onClose={() => setError(null)} className="select-text" />
       </form>
     </Modal>
   )

@@ -37,14 +37,38 @@ import { getGateway } from '../client'
 import { useApp } from '../store'
 import { cachedQuotaReading, displayedQuota } from '../store/quota'
 import { gatewayAvailable } from '../targetConnection'
+import type { AgentKind } from '../types'
+import { UsageHistorySection } from './UsageHistorySection'
 import { Badge, Button, Dialog } from './ui'
 
-type QuotaAgent = 'codex' | 'claude'
+function useUsageReport(targetId: string, agent: AgentKind, available: boolean, enabled = true) {
+  const connection = useApp((s) => gatewayAvailable(s) ? s.connections.find((item) => item.id === s.activeId) : undefined)
+  const [revision, setRevision] = useState(0)
+  const [reading, setReading] = useState<{ desktopId: string; targetId: string; agent: AgentKind; report?: UsageReport }>()
+  const report = reading?.desktopId === connection?.id && reading?.targetId === targetId && reading.agent === agent
+    ? reading.report : undefined
 
-function ClaudeQuotaDetails({ targetId, snapshot, available, label }: {
+  useEffect(() => {
+    if (!enabled || !connection) return
+    let active = true
+    void getGateway().rpc<unknown>(connection, 'usageReports.list', {
+      targetId, agent, preferLive: available, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      ...(revision > 0 ? { refresh: true } : {}),
+    }).then((value) => {
+      if (active) setReading({ desktopId: connection.id, targetId, agent, report: parseUsageReports(value)[agent] })
+    }, () => {})
+    return () => { active = false }
+  }, [connection, targetId, agent, available, enabled, revision])
+
+  return { report, refresh: () => setRevision((value) => value + 1) }
+}
+
+function ClaudeQuotaDetails({ targetId, snapshot, available, reportAvailable, showUsage, label }: {
   targetId: string
   snapshot?: ClaudeRateLimitSnapshot
   available: boolean
+  reportAvailable: boolean
+  showUsage?: boolean
   label?: string
 }) {
   const refreshQuota = useApp((s) => s.refreshClaudeRateLimits)
@@ -52,6 +76,7 @@ function ClaudeQuotaDetails({ targetId, snapshot, available, label }: {
   const [loading, setLoading] = useState(false)
   const [readFailed, setReadFailed] = useState(false)
   const [now, setNow] = useState(() => Date.now())
+  const usage = useUsageReport(targetId, 'claude', reportAvailable, showUsage === true)
   const reset = claudeQuotaResetAt(snapshot)
   const live = claudeHasWindows(snapshot)
   const source = claudeQuotaSource(snapshot)
@@ -67,6 +92,8 @@ function ClaudeQuotaDetails({ targetId, snapshot, available, label }: {
   }, [])
 
   async function refresh() {
+    if (showUsage && reportAvailable) usage.refresh()
+    if (!available) return
     setLoading(true)
     setReadFailed(false)
     try {
@@ -80,7 +107,7 @@ function ClaudeQuotaDetails({ targetId, snapshot, available, label }: {
     <div className="qn-quota">
       <div className="qn-quota-head">
         {label && <h3 className="qn-quota-title">{label}</h3>}
-        <Button className="qn-quota-refresh" disabled={!available || loading} onClick={() => void refresh()}>
+        <Button className="qn-quota-refresh" disabled={(!available && !(showUsage && reportAvailable)) || loading} onClick={() => void refresh()}>
           {loading ? t('刷新中…') : t('刷新')}
         </Button>
       </div>
@@ -101,6 +128,7 @@ function ClaudeQuotaDetails({ targetId, snapshot, available, label }: {
       <p className="qn-quota-foot">
         {[source, time].filter(Boolean).join(' · ')}
       </p>
+      {showUsage && <UsageHistorySection report={usage.report} />}
     </div>
   )
 }
@@ -118,7 +146,7 @@ function barColor(level: 'ok' | 'warn' | 'danger'): string {
 }
 
 function QuotaButton({ agent, summary, level, onClick }: {
-  agent: QuotaAgent
+  agent: AgentKind
   summary: string | null
   level: ReturnType<typeof severity>
   onClick: () => void
@@ -126,8 +154,9 @@ function QuotaButton({ agent, summary, level, onClick }: {
   const name = agentLabel(agent)
   return (
     <button type="button" className={`qn-badge qn-badge-button ${toneText(level)}`} onClick={onClick}
-      aria-haspopup="dialog" aria-label={summary ? t('{name} 额度详情，{summary}', { name, summary }) : t('{name} 额度详情', { name })}>
-      {name} {summary ?? t('额度')}
+      aria-haspopup="dialog" aria-label={agent === 'pi' ? t('查看 {agent} 用量详情', { agent: name })
+        : summary ? t('{name} 额度详情，{summary}', { name, summary }) : t('{name} 额度详情', { name })}>
+      {agent === 'pi' ? t('{agent} 用量', { agent: name }) : `${name} ${summary ?? t('额度')}`}
     </button>
   )
 }
@@ -141,47 +170,64 @@ export function TargetRateLimits({ targetId, targetName, available }: {
   const codex = useApp((s) => displayedQuota(s, targetId, 'codex'))
   const claude = useApp((s) => displayedQuota(s, targetId, 'claude'))
   const claudeOpened = useApp((s) => s.sessions[sessionKey(targetId, 'claude')]?.opened === true)
-  const [open, setOpen] = useState<QuotaAgent | null>(null)
+  const [open, setOpen] = useState<AgentKind | null>(null)
   const agents = enabledAgents(settings, targetId)
   const codexSummary = codex?.rateLimitReachedType || codex?.spendControlReached
     ? t('已达额度上限')
     : codex?.primary || codex?.secondary ? compactText(codex, 'remaining') : null
   const claudeSummary = claudeQuotaSummary(claude)
   const showCodex = agents.includes('codex') && (available || codexSummary !== null)
-  const showClaude = agents.includes('claude') && (claudeOpened || claudeSummary !== null)
-  if (!showCodex && !showClaude) return null
+  const showClaude = agents.includes('claude') && (available || claudeOpened || claudeSummary !== null)
+  const showPi = agents.includes('pi') && available
+  if (!showCodex && !showClaude && !showPi) return null
 
   return (
-    <div className="flex w-full flex-wrap gap-2 pl-4" role="group" aria-label={t('{name} 的 CLI 额度', { name: targetName })}>
+    <div className="flex w-full flex-wrap gap-2 pl-4" role="group" aria-label={t('{name} 的 Agent 用量', { name: targetName })}>
       {showCodex && <QuotaButton agent="codex" summary={codexSummary} level={severity(codex)} onClick={() => setOpen('codex')} />}
       {showClaude && <QuotaButton agent="claude" summary={claudeSummary} level={severity(claude)} onClick={() => setOpen('claude')} />}
-      {open && (open === 'codex' ? showCodex : showClaude) && (
-        <Dialog title={t('{target} · {agent} 额度', { target: targetName, agent: agentLabel(open) })} onClose={() => setOpen(null)}>
-          {open === 'codex'
-            ? <RateLimitDetails targetId={targetId} available={available} showUsage />
-            : <ClaudeQuotaDetails targetId={targetId} snapshot={claude} available={available && claudeOpened} />}
+      {showPi && <QuotaButton agent="pi" summary={null} level="ok" onClick={() => setOpen('pi')} />}
+      {open && agents.includes(open) && (
+        <Dialog title={`${targetName} · ${t('{agent} 用量', { agent: agentLabel(open) })}`} onClose={() => setOpen(null)}>
+          {open === 'codex' && <RateLimitDetails targetId={targetId} available={available} showUsage />}
+          {open === 'claude' && <ClaudeQuotaDetails targetId={targetId} snapshot={claude}
+            available={available && claudeOpened} reportAvailable={available} showUsage />}
+          {open === 'pi' && <PiUsageDetails targetId={targetId} available={available} />}
         </Dialog>
       )}
     </div>
   )
 }
 
-/** 对话的 /status 命令展示当前目标和 Agent 的账号额度。 */
-export function AgentQuota({ targetId, agent, showUsage }: { targetId: string; agent: string; showUsage?: boolean }) {
+function PiUsageDetails({ targetId, available }: { targetId: string; available: boolean }) {
+  const usage = useUsageReport(targetId, 'pi', available)
+  return (
+    <div className="qn-quota">
+      <div className="qn-quota-head">
+        <Button className="qn-quota-refresh" disabled={!available} onClick={usage.refresh}>{t('刷新')}</Button>
+      </div>
+      {usage.report ? <UsageHistorySection report={usage.report} /> : <p className="qn-quota-sub">{t('暂无用量数据')}</p>}
+    </div>
+  )
+}
+
+/** 对话的用量命令读取当前目标和 Agent。 */
+export function AgentQuota({ targetId, agent, showUsage }: { targetId: string; agent: AgentKind; showUsage?: boolean }) {
   const opened = useApp((s) => s.sessions[sessionKey(targetId, 'codex')]?.opened === true)
   const claudeAvailable = useApp((s) => s.eventsConnected && s.sessions[sessionKey(targetId, 'claude')]?.opened === true)
   const claude = useApp((s) => displayedQuota(s, targetId, 'claude'))
+  const reportAvailable = useApp((s) => gatewayAvailable(s) && (targetId === 'local' || s.targetStates[targetId]?.state === 'ready'))
   if (agent === 'codex') {
     return (
       <section className="mb-3" aria-label={t('Codex 额度')}>
-        <RateLimitDetails targetId={targetId} available={opened} showUsage={showUsage} label={t('额度')} />
+        <RateLimitDetails targetId={targetId} available={opened} reportAvailable={reportAvailable} showUsage={showUsage} label={t('额度')} />
       </section>
     )
   }
-  if (agent !== 'claude') return null
+  if (agent === 'pi') return showUsage ? <PiUsageDetails targetId={targetId} available={reportAvailable} /> : null
   return (
     <section className="mb-3" aria-label={t('Claude 额度')}>
-      <ClaudeQuotaDetails targetId={targetId} snapshot={claude} available={claudeAvailable} label={t('额度')} />
+      <ClaudeQuotaDetails targetId={targetId} snapshot={claude} available={claudeAvailable}
+        reportAvailable={reportAvailable} showUsage={showUsage} label={t('额度')} />
     </section>
   )
 }
@@ -216,9 +262,10 @@ function WindowRow({ label, window, now }: { label: string; window: RateLimitWin
   )
 }
 
-export function RateLimitDetails({ targetId, available, showUsage, label }: {
+export function RateLimitDetails({ targetId, available, reportAvailable = available, showUsage, label }: {
   targetId: string
   available: boolean
+  reportAvailable?: boolean
   showUsage?: boolean
   label?: string
 }) {
@@ -227,7 +274,7 @@ export function RateLimitDetails({ targetId, available, showUsage, label }: {
   const cached = useApp((s) => cachedQuotaReading(s, targetId, 'codex'))
   const session = useApp((s) => s.sessions[sessionKey(targetId, 'codex')])
   const [now, setNow] = useState(() => Date.now())
-  const [reportRevision, setReportRevision] = useState(0)
+  const usage = useUsageReport(targetId, 'codex', reportAvailable, showUsage === true)
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 30_000)
@@ -244,7 +291,8 @@ export function RateLimitDetails({ targetId, available, showUsage, label }: {
   const empty = !windows && !reached && !loading && !error
 
   async function refresh() {
-    if (showUsage) setReportRevision((revision) => revision + 1)
+    if (showUsage && reportAvailable) usage.refresh()
+    if (!available) return
     const app = useApp.getState()
     if (!app.sessions[sessionKey(targetId, 'codex')]?.opened && !await app.ensureOpen(targetId, 'codex')) return
     if (useApp.getState().activeId !== app.activeId) return
@@ -261,7 +309,7 @@ export function RateLimitDetails({ targetId, available, showUsage, label }: {
             {t('最低剩余 {percent}%', { percent: Math.round(remainingQuotaPercent(tightest)) })}
           </Badge>
         )}
-        <Button className="qn-quota-refresh" onClick={refresh} disabled={!available || loading}>
+        <Button className="qn-quota-refresh" onClick={refresh} disabled={(!available && !(showUsage && reportAvailable)) || loading}>
           {loading ? t('刷新中…') : t('刷新')}
         </Button>
       </div>
@@ -284,8 +332,9 @@ export function RateLimitDetails({ targetId, available, showUsage, label }: {
       )}
       <ResetCreditsSummary key={targetId} targetId={targetId} available={available} now={now} />
       {showUsage && (
-        <AccountUsageSummary key={`usage:${targetId}`} targetId={targetId} available={available} now={now} reportRevision={reportRevision} />
+        <AccountUsageSummary key={targetId} targetId={targetId} available={available} now={now} report={usage.report} />
       )}
+      {showUsage && <UsageHistorySection report={usage.report} />}
       <div className="qn-quota-foot">
         {account ? (
           <>
@@ -398,17 +447,14 @@ export function ResetCreditsSummary({ targetId, available, now }: { targetId: st
 const USAGE_DAYS = 7
 
 /** Codex 账号级总用量（官方 account/usage/read）。打开详情时读一次，之后跟随上方刷新按钮。 */
-function AccountUsageSummary({ targetId, available, now, reportRevision }: {
-  targetId: string; available: boolean; now: number; reportRevision: number
+function AccountUsageSummary({ targetId, available, now, report }: {
+  targetId: string; available: boolean; now: number; report?: UsageReport
 }) {
   const usage = useApp((s) => s.rateLimits[targetId]?.usage)
   const loading = useApp((s) => s.rateLimits[targetId]?.usageLoading === true)
   const error = useApp((s) => s.rateLimits[targetId]?.usageError ?? null)
   const refreshUsage = useApp((s) => s.refreshAccountUsage)
   const opened = useApp((s) => s.sessions[sessionKey(targetId, 'codex')]?.opened === true)
-  const connection = useApp((s) => gatewayAvailable(s) ? s.connections.find((item) => item.id === s.activeId) : undefined)
-  const [reading, setReading] = useState<{ desktopId: string; report?: UsageReport }>()
-  const report = reading && reading.desktopId === connection?.id ? reading.report : undefined
   const today = todayAccountUsageMetric(usage, report, new Date(now))
   const loaded = usage !== undefined
   const ready = available && opened
@@ -417,15 +463,6 @@ function AccountUsageSummary({ targetId, available, now, reportRevision }: {
     // 只在 Codex 会话已打开时读取，不为此启动 Agent；读到结果后不再自动重复请求。
     if (ready && !loaded) void refreshUsage(targetId)
   }, [ready, loaded, refreshUsage, targetId])
-
-  useEffect(() => {
-    if (!connection) return
-    let active = true
-    void getGateway().rpc<unknown>(connection, 'usageReports.list', { targetId, preferLive: available, agent: 'codex' }).then((value) => {
-      if (active) setReading({ desktopId: connection.id, report: parseUsageReports(value).codex })
-    }, () => {})
-    return () => { active = false }
-  }, [connection, targetId, available, reportRevision])
 
   return (
     <section className="qn-quota-section" aria-label={t('Codex 总用量')}>

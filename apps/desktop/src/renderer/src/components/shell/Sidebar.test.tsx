@@ -123,7 +123,7 @@ it.each([
 it('点击 Windows 侧栏版本号会打开软件更新并重新检查', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const check = vi.fn().mockResolvedValue(null)
-  vi.stubGlobal('qn', { platform: 'win32', version: async () => '0.0.5-beta.2', updates: { check } })
+  vi.stubGlobal('qn', { platform: 'win32', version: async () => '0.0.5-beta.2', requestPort: vi.fn(), updates: { check } })
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   const noop = () => {}

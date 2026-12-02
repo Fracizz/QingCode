@@ -291,7 +291,7 @@ export const ThreadRow = memo(function ThreadRow({
       <ContextMenu.Root>
         <ContextMenu.Trigger asChild>
           <div
-            className={cn('group flex min-h-8 w-full cursor-default items-center gap-(--qn-tree-row-inset) rounded-lg pl-(--qn-tree-row-inset) pr-2 font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-font-size)] leading-tight data-[state=open]:bg-qn-hover',
+            className={cn('group/thread-row flex min-h-8 w-full cursor-default items-center gap-(--qn-tree-row-inset) rounded-lg pl-(--qn-tree-row-inset) pr-2 font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-font-size)] leading-tight data-[state=open]:bg-qn-hover',
               current ? 'bg-qn-nav-selected text-qn-text' : 'text-qn-text/80 hover:bg-qn-hover hover:text-qn-text',
               sortProps && 'select-none')}
             onPointerDown={sortProps?.onPointerDown}
@@ -301,6 +301,7 @@ export const ThreadRow = memo(function ThreadRow({
             }}
           >
             <ThreadStatusIcon status={opening ? 'opening' : status} label={statusLabel} />
+            {/* 预览覆盖行尾时鼠标会离开这一行，卡片打开期间保留行尾布局，避免标题锚点来回移动。 */}
             <Tip
               label={<ThreadPreview thread={thread} status={opening ? 'opening' : status} statusLabel={statusLabel} sortable={Boolean(sortProps)} />}
               side="right"
@@ -321,13 +322,13 @@ export const ThreadRow = memo(function ThreadRow({
                 <span className={cn('min-w-0 flex-1 truncate', unread && 'text-qn-text')}>{thread.title}</span>
                 {pinned && <Pin size={11} className="shrink-0 text-qn-dim" aria-label={t('已置顶')} />}
                 {sortProps && (
-                  <span className="hidden shrink-0 text-qn-muted group-hover:block group-has-focus-visible:block">
+                  <span className="hidden shrink-0 text-qn-muted group-hover/thread-row:block group-has-focus-visible/thread-row:block group-has-[>button[data-state$=-open]]/thread-row:block">
                     <GripVertical size={14} aria-hidden />
                   </span>
                 )}
               </button>
             </Tip>
-            <span data-sort-actions className="hidden shrink-0 items-center gap-0.5 group-hover:flex group-has-focus-visible:flex" onClick={(e) => e.stopPropagation()}>
+            <span data-sort-actions className="hidden shrink-0 items-center gap-0.5 group-hover/thread-row:flex group-has-focus-visible/thread-row:flex group-has-[>button[data-state$=-open]]/thread-row:flex" onClick={(e) => e.stopPropagation()}>
               <IconButton
                 label={pinned ? t('取消置顶') : t('置顶')}
                 className="h-6 w-6"
@@ -342,7 +343,7 @@ export const ThreadRow = memo(function ThreadRow({
             {/* 悬停时让位给置顶/归档按钮。 */}
             {thread.updatedAt > 0 && (
               <span
-                className="shrink-0 text-[length:calc(var(--qn-session-font-size)_-_1px)] text-qn-muted group-hover:hidden group-has-focus-visible:hidden"
+                className="shrink-0 text-[length:calc(var(--qn-session-font-size)_-_1px)] text-qn-muted group-hover/thread-row:hidden group-has-focus-visible/thread-row:hidden group-has-[>button[data-state$=-open]]/thread-row:hidden"
                 aria-hidden="true"
               >
                 {formatRelative(thread.updatedAt, now)}

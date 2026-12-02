@@ -332,10 +332,13 @@ export function buildWindowsFallbackProbeCommand(): string {
     '  if (!(Test-Path -LiteralPath $path -PathType Leaf)) { continue }',
     '  $version = & $path -v 2>$null',
     "  if ($LASTEXITCODE -ne 0 -or $version -notmatch '^v(\\d+)\\.' -or [int]$Matches[1] -lt 18) { continue }",
-    `  & $path -e ${powershellLiteral(nodeExpression(WINDOWS_PROBE))}`,
-    "  if ($LASTEXITCODE -eq 0) { Write-Output ('QN_NODE=' + $path); exit 0 }",
+    `  $probe = & $path -e ${powershellLiteral(nodeExpression(WINDOWS_PROBE))} 2>$null`,
+    "  if ($LASTEXITCODE -eq 0) { Write-Output $probe; Write-Output ('QN_NODE=' + $path); exit 0 }",
     '}',
-    'exit 1',
+    "Write-Output 'QN_OS=win32'",
+    "Write-Output ('QN_HOME=' + [Environment]::GetFolderPath('UserProfile').Replace('\\', '/'))",
+    "Write-Output ('QN_ARCH=' + $env:PROCESSOR_ARCHITECTURE)",
+    'exit 0',
   ])
 }
 
@@ -350,8 +353,8 @@ export function parseWindowsProbe(stdout: string): RemoteProbe {
   const home = fields.get('HOME') ?? ''
   const nodeVersion = fields.get('NODE_VER') ?? ''
   if (fields.get('OS') !== 'win32') throw new Error('无法识别远端系统')
-  if (!home) throw new Error('无法读取远端用户目录')
   const supported = nodeMajor(nodeVersion) >= 18
+  if (!home && supported) throw new Error('无法读取远端用户目录')
   return {
     os: 'Windows', home, arch: fields.get('ARCH') ?? '', sha256sumPath: '',
     nodePath: supported ? fields.get('NODE') || 'node' : '',

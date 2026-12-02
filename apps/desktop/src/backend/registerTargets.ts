@@ -77,7 +77,7 @@ export function registerTargetMethods(router: BackendRouter): void {
   const connecting = new Map<string, symbol>()
   registerPluginMethods(router, manager, backendConfig.userData)
   registerUsageReportMethods(router, backendConfig.userData,
-    (id, agent, configDir) => manager.readCcusage(id, agent, configDir),
+    (id, agent, configDir, refresh, timeZone) => manager.readCcusage(id, agent, configDir, refresh, timeZone),
     (id) => manager.request(id, 'plugins.ccusageStatus'))
 
   router.register('targets.list', async () => {

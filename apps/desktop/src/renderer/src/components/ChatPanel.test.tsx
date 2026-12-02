@@ -723,10 +723,21 @@ it('在当前中断消息的操作行继续或编辑，保留输入框草稿', a
     await act(() => continueButtons()[0]?.click())
     expect(send).toHaveBeenCalledExactlyOnceWith('继续', { targetId, agent, threadId: view.id })
     expect(input.value).toBe('未发送的草稿')
-    await act(() => setView({ ...view, turns: [...view.turns!, { id: 'empty', ...stopped, itemIds: [] }] }))
+    await act(() => setView({ ...view,
+      items: [...view.items, { kind: 'user', id: 'resume', text: '继续' }],
+      turns: [...view.turns!, { id: 'resumed', ...stopped, itemIds: ['resume'] }],
+    }))
     expect(continueButtons()).toHaveLength(1)
-    expect(continueButtons()[0]?.parentElement?.querySelector('[role="status"]')).not.toBeNull()
+    expect(continueButtons()[0]?.closest('[data-chat-item]')).toBe(stoppedMessage)
+    expect(host.querySelector('[data-chat-item="resume"]')).toBeNull()
+    await act(() => setView({ ...view, turns: [...view.turns!, { id: 'empty', ...stopped, itemIds: [] }] }))
+    expect(continueButtons()).toHaveLength(0)
     expect(stoppedMessage.querySelector('[aria-label="编辑消息"]')).toBeNull()
+    await act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, '')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(composerButton()?.getAttribute('aria-label')).toBe('继续')
     const retryError = '429: {"message":"Rate limit exceeded","request_id":"req-123"}'
     await act(() => setView({ ...view, status: 'running', activity: 'running', activeTurnId: 'next', error: retryError }))
     expect(continueButtons()).toHaveLength(0)

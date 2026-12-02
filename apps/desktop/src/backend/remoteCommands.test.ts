@@ -212,6 +212,7 @@ describe('Windows 远端', () => {
   it('解析探测输出并校验 Node 版本', () => {
     expect(parseWindowsProbe(probe)).toMatchObject({ os: 'Windows', home: 'C:/Users/Administrator', arch: 'x64', nodePath: 'node' })
     expect(parseWindowsProbe(probe.replace('v24.18.0', 'v16.0.0'))).toMatchObject({ nodePath: '', nodeVersion: '' })
+    expect(parseWindowsProbe('QN_OS=win32\nQN_ARCH=AMD64\n')).toMatchObject({ os: 'Windows', nodePath: '', nodeVersion: '' })
     expect(() => parseWindowsProbe(probe.replace('win32', 'linux'))).toThrow('无法识别远端系统')
   })
 

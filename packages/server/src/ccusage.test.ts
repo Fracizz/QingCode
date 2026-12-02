@@ -15,12 +15,13 @@ const args = process.argv.slice(2)
 if (args.slice(0, 6).join(' ') !== 'claude daily --json --offline --no-cost --config') process.exit(1)
 if (fs.readFileSync(args[6], 'utf8') !== '{}' || process.env.ANTHROPIC_API_KEY) process.exit(2)
 if (process.env.CLAUDE_CONFIG_DIR !== ${JSON.stringify(dir)} || process.env.CCUSAGE_TELEMETRY_DISABLED !== '1') process.exit(3)
+if (args.slice(7).join(' ') !== '--timezone Asia/Shanghai') process.exit(4)
 console.log(${JSON.stringify(JSON.stringify({ daily: [{ ...day, unretained: 'ignored' }] }))})
 `, { mode: 0o700 })
     vi.stubEnv('PATH', `${dir}${delimiter}${process.env.PATH ?? ''}`)
     vi.stubEnv('ANTHROPIC_API_KEY', 'test-not-forwarded')
-    await expect(createCcusageReader()('claude', dir)).resolves.toEqual({
-      source: 'ccusage', readAt: expect.any(Number), daily: [day],
+    await expect(createCcusageReader()('claude', dir, false, 'Asia/Shanghai')).resolves.toEqual({
+      source: 'ccusage', readAt: expect.any(Number), daily: [day], timeZone: 'Asia/Shanghai',
     })
   } finally {
     vi.unstubAllEnvs()
@@ -28,7 +29,7 @@ console.log(${JSON.stringify(JSON.stringify({ daily: [{ ...day, unretained: 'ign
   }
 })
 
-it('合并同一来源的读取请求，隔离 Agent 和配置目录', async () => {
+it('合并同一来源的读取请求，隔离 Agent、配置目录和统计时区', async () => {
   const run = vi.fn().mockResolvedValue(null)
   const reader = createCcusageReader(run)
   const first = reader('codex', '/main')
@@ -37,7 +38,37 @@ it('合并同一来源的读取请求，隔离 Agent 和配置目录', async () 
   await reader('codex', '/main')
   await reader('codex', '/other')
   await reader('pi')
-  expect(run.mock.calls).toEqual([['codex', '/main'], ['codex', '/other'], ['pi', undefined]])
+  await reader('codex', '/main', false, 'Asia/Shanghai')
+  await reader('codex', '/main', false, 'Asia/Shanghai')
+  expect(run.mock.calls).toEqual([
+    ['codex', '/main', undefined], ['codex', '/other', undefined], ['pi', undefined, undefined], ['codex', '/main', 'Asia/Shanghai'],
+  ])
+})
+
+it.runIf(process.platform !== 'win32')('手动刷新立即发现装入 PATH 的 ccusage，并重读取已缓存的报表', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'qn-ccusage-refresh-'))
+  const reader = createCcusageReader()
+  const install = (tokens: number) => writeFile(join(dir, 'ccusage'), `#!${process.execPath}
+console.log(JSON.stringify({ daily: [
+  { date: '2026-12-01', totalTokens: ${tokens}, inputTokens: ${tokens}, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0 }
+] }))
+`, { mode: 0o700 })
+  try {
+    vi.stubEnv('PATH', dir)
+    await expect(reader('codex')).resolves.toBeNull()
+    await install(12)
+    await expect(reader('codex')).resolves.toBeNull()
+    const refresh = reader('codex', undefined, true)
+    expect(reader('codex', undefined, true)).toBe(refresh)
+    expect(reader('codex')).toBe(refresh)
+    await expect(refresh).resolves.toMatchObject({ daily: [{ totalTokens: 12 }] })
+    await install(13)
+    await expect(reader('codex')).resolves.toMatchObject({ daily: [{ totalTokens: 12 }] })
+    await expect(reader('codex', undefined, true)).resolves.toMatchObject({ daily: [{ totalTokens: 13 }] })
+  } finally {
+    vi.unstubAllEnvs()
+    await rm(dir, { recursive: true, force: true })
+  }
 })
 
 it.runIf(process.platform !== 'win32')('使用已自检的托管 ccusage，移除后回落到系统版本', async () => {

@@ -33,7 +33,7 @@ export function SettingRow({
 }
 
 /** 禁用原生 radio：分段按钮只在已支持的选项间单选。 */
-export function Segmented<T extends string>({
+export function Segmented<T extends string | number>({
   value,
   options,
   onChange,

@@ -2,6 +2,7 @@ import { t, translateMessage } from '@qn/codex-client'
 import { WifiOff } from 'lucide-react'
 import { isTargetBusy } from '../lib/targetStatus'
 import { needsSshPassword, useTargets } from '../store/targets'
+import { CopySshNodeInstallCommand } from './CopySshNodeInstallCommand'
 import { ErrorNote, FeedbackAction, FeedbackRow } from './FeedbackRow'
 import { LoadingIcon } from './LoadingIcon'
 import { targetDisplayName } from './targetName'
@@ -35,5 +36,9 @@ export function ChatTargetNote({ targetId, onConnect }: { targetId: string; onCo
     </FeedbackAction>
   )
   if (!failed) return <FeedbackRow message={heading} icon={<WifiOff size={15} />} actions={actions} className={statusClassName} />
-  return <ErrorNote message={detail ? `${heading}\n${translateMessage(detail)}` : heading} actions={actions} className="mb-3" />
+  return <ErrorNote
+    message={detail ? `${heading}\n${translateMessage(detail)}` : heading}
+    actions={<><CopySshNodeInstallCommand message={detail} />{actions}</>}
+    className="mb-3 select-text"
+  />
 }

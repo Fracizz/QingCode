@@ -144,8 +144,13 @@ export default {
   '上传 Node 运行时失败': 'Failed to upload the Node runtime',
   '上传 Node 运行时失败：{detail}': 'Failed to upload the Node runtime: {detail}',
   '本地 server 包校验失败，已取消部署': 'The local server package failed verification. Deployment cancelled',
-  '远端未找到可运行的 Node ≥ 18，请在远端安装后重试':
-    'No runnable Node ≥ 18 found on the remote host. Install it there and retry',
+  '远端未找到可运行的 Node.js 18 或更高版本。': 'No runnable Node.js 18 or later was found on the remote host.',
+  '{reason}\n在远端 PowerShell 运行以下命令。安装后可重新登录 SSH，执行 node -v 确认版本，再重试连接。\n{command}\n没有 WinGet 时，从 Node.js 官网下载安装程序。{url}':
+    '{reason}\nRun the following command in PowerShell on the remote host. After installing, reconnect to SSH, check the version with node -v, and retry in QingCode.\n{command}\nIf WinGet is unavailable, get the installer from the Node.js website. {url}',
+  '{reason}\n用当前 SSH 账号在远端执行以下命令。确认版本后，重试连接。\n{command}':
+    '{reason}\nRun the following command on the remote host with the same SSH account. Check the version and retry the connection.\n{command}',
+  '{reason}\n从 Node.js 官网选择适用远端系统的安装方式，安装后执行 node -v，再重试连接。{url}':
+    '{reason}\nChoose an installation method for the remote system on the Node.js website. Run node -v after installation, then retry the connection. {url}',
   '内置 Node 校验失败，已取消部署': 'The bundled Node failed verification. Deployment cancelled',
   '上传 Node 运行时（{size}）': 'Uploading the Node runtime ({size})',
   '远端无法执行内置 Node（目录可能挂载为 noexec）':

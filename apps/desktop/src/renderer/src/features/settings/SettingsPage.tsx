@@ -211,12 +211,13 @@ export function SettingsPage({
             ) : (
               shown.map(({ id, itemIds }) => {
                 const section = SETTINGS_SECTIONS.find((item) => item.id === id)
+                const content = renderSection(id, (itemId) => itemIds.includes(itemId))
                 return (
                   <section key={id} className="mb-8 last:mb-0">
                     <SectionHeading title={section?.label ?? id} description={section?.description} />
-                    <div className="rounded-xl bg-qn-card p-4 shadow-[var(--qn-card-shadow)] sm:px-5">
-                      {renderSection(id, (itemId) => itemIds.includes(itemId))}
-                    </div>
+                    {id === 'plugins' ? content : (
+                      <div className="rounded-xl bg-qn-card p-4 shadow-[var(--qn-card-shadow)] sm:px-5">{content}</div>
+                    )}
                   </section>
                 )
               })

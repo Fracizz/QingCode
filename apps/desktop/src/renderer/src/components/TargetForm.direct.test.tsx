@@ -1,13 +1,16 @@
 // @vitest-environment jsdom
-import { act, type ComponentProps, type ReactNode } from 'react'
+import { act, type ComponentProps } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SshTarget } from '../../../shared/backendApi'
+import { sshNodeInstallHint } from '../../../shared/sshNodeInstall'
+import { copyText } from '../lib/clipboard'
 import { useTargets } from '../store/targets'
 import { TargetForm } from './TargetForm'
-import type { Checkbox, Modal } from './ui'
+import type { Checkbox, ErrorNote, Modal } from './ui'
 
 vi.mock('../lib/cn', () => ({ cn: (...classes: unknown[]) => classes.filter(Boolean).join(' ') }))
+vi.mock('../lib/clipboard', () => ({ copyText: vi.fn() }))
 vi.mock('./primitives', () => ({ Select: () => null }))
 vi.mock('./ui', () => ({
   Modal: ({ title, description, children, footer }: ComponentProps<typeof Modal>) => (
@@ -17,7 +20,7 @@ vi.mock('./ui', () => ({
     <label><input type="checkbox" checked={checked} disabled={disabled}
       onChange={(event) => onChange(event.target.checked)} />{children}</label>
   ),
-  ErrorNote: ({ message }: { message: ReactNode }) => message,
+  ErrorNote: ({ message, actions }: ComponentProps<typeof ErrorNote>) => message ? <>{message}{actions}</> : null,
   IconButton: () => null,
 }))
 
@@ -116,6 +119,20 @@ describe('SSH 直连加速选择', () => {
     await click('保存并连接')
     expect(save).toHaveBeenCalledOnce()
     expect(onSaved).toHaveBeenCalledOnce()
+  })
+
+  it('试连缺少 Node 的 Windows 主机时，可复制实际安装命令', async () => {
+    test.mockRejectedValueOnce(sshNodeInstallHint('Windows', '远端缺少 Node.js'))
+    vi.mocked(copyText).mockResolvedValue(true)
+    await render()
+    await fill('[placeholder="主机"]', ssh.host)
+    await click('测试连接')
+
+    expect(host.textContent).toContain('在远端 PowerShell 运行以下命令')
+    await click('复制命令')
+    expect(copyText).toHaveBeenCalledExactlyOnceWith('winget install --id OpenJS.NodeJS.LTS --exact --source winget --scope machine')
+    expect(host.textContent).toContain('已复制')
+    expect(save).not.toHaveBeenCalled()
   })
 
   it('编辑已有连接时可确认手动开启，并直接显示开启状态', async () => {

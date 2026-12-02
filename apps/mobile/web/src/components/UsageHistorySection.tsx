@@ -1,0 +1,103 @@
+import {
+  formatTokens,
+  formatUsageDay,
+  importedUsageMetrics,
+  importedUsageSummary,
+  localUsageDate,
+  t,
+  USAGE_REPORT_RANGES,
+  usageReportSource,
+  usageReportTime,
+  type AccountUsageDay,
+  type UsageReport,
+  type UsageReportRange,
+} from '@qn/codex-client'
+import { useState } from 'react'
+import { Button } from './ui'
+
+export function UsageHistorySection({ report, installHint }: { report?: UsageReport; installHint?: string }) {
+  if (!report && !installHint) return null
+  return (
+    <section className="qn-usage-section" aria-label={t('目标机历史用量')}>
+      <header className="qn-usage-card-head">
+        <h2>{t('目标机历史用量')}</h2>
+        {report && <span className="qn-usage-note ml-auto">{usageReportSource(report)}</span>}
+      </header>
+      {installHint && <p className="qn-usage-empty-text" role="status">{installHint}</p>}
+      {report && <ImportedUsageDetails report={report} />}
+    </section>
+  )
+}
+
+function ImportedUsageDetails({ report }: { report: UsageReport }) {
+  const [range, setRange] = useState<UsageReportRange>(7)
+  const summary = importedUsageSummary(report, new Date(), range)
+  const { tiles, breakdown } = importedUsageMetrics(summary)
+  return (
+    <>
+      <p className="qn-usage-note">{usageReportTime(report)}</p>
+      {summary.first && <p className="qn-usage-note">{t('报表覆盖 {range}', { range: `${summary.first} – ${summary.last}` })}</p>}
+      {report.daily.length === 0 ? <p className="qn-usage-empty-text">{t('报表中没有用量记录')}</p> : <>
+        <div role="group" aria-label={t('统计范围')} className="grid grid-cols-4 gap-1">
+          {USAGE_REPORT_RANGES.map((days) => <Button key={days} variant={range === days ? 'primary' : 'ghost'}
+            className="min-w-0 px-1" aria-pressed={range === days} onClick={() => setRange(days)}>
+            {t('近 {days} 天', { days })}
+          </Button>)}
+        </div>
+        <p className="qn-usage-note">{summary.since} – {summary.until}</p>
+        <dl className="qn-usage-stats">
+          {tiles.map(({ label, value, unit }, index) => <div key={label} className={index === 0 ? 'qn-usage-stat qn-usage-stat-today' : 'qn-usage-stat'}>
+            <dt>{label}</dt><dd><strong>{value}</strong>{unit && <span>{unit}</span>}</dd>
+          </div>)}
+        </dl>
+        {summary.daily.length > 0 ? <>
+          <DailyChart days={summary.daily} />
+          <dl className="qn-usage-rows">
+            {breakdown.map(({ label, value }) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+          </dl>
+        </> : <p className="qn-usage-empty-text">{t('所选范围暂无用量记录')}</p>}
+      </>}
+    </>
+  )
+}
+
+/** 近几天每日 token 柱状图：单系列不需要图例；点按柱子查看当天数值。 */
+export function DailyChart({ days, now = Date.now() }: { days: AccountUsageDay[]; now?: number }) {
+  const [active, setActive] = useState<string | null>(null)
+  const max = Math.max(1, ...days.map((day) => day.tokens))
+  const shown = days.find(({ date }) => date === active)
+  const today = localUsageDate(new Date(now))
+  const longRange = days.length > 7
+  return (
+    <figure className="qn-usage-chart">
+      <figcaption>
+        <span>{t('每日用量')}</span>
+        <span className="tabular-nums">{shown ? `${formatUsageDay(shown.date)} · ${formatTokens(shown.tokens)} tokens` : t('点按柱子查看当天')}</span>
+      </figcaption>
+      <div className="min-w-0 overflow-x-auto">
+        <div className="grid gap-2" style={{ minWidth: longRange ? days.length * 40 : undefined }}>
+          <div className="qn-usage-bars" role="img" aria-label={t('近 {days} 天每日用量：{list}', {
+            days: days.length,
+            list: days.map((day) => `${formatUsageDay(day.date)} ${formatTokens(day.tokens)}`).join(', '),
+          })}>
+            {days.map((day) => (
+              <button type="button" key={day.date} className="qn-usage-bar-slot" aria-pressed={active === day.date}
+                aria-label={`${formatUsageDay(day.date)} ${formatTokens(day.tokens)} tokens`}
+                onClick={() => setActive(active === day.date ? null : day.date)}>
+                <span className="qn-usage-bar-col" data-empty={day.tokens === 0 || undefined}
+                  style={{ height: `${Math.max(4, (day.tokens / max) * 100)}%` }} />
+              </button>
+            ))}
+          </div>
+          <div className="qn-usage-axis" aria-hidden>
+            {days.map(({ date }) => (
+              <span key={date} data-active={active === date || undefined}>
+                {date.slice(0, 10) === today ? t('今天') : formatUsageDay(date, longRange ? 'date' : 'weekday')}
+              </span>
+            ))}
+          </div>
+        </div>
+      </div>
+    </figure>
+  )
+}

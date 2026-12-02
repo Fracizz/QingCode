@@ -14,7 +14,7 @@ export type ImportedUsageDay = {
 
 export type ImportedUsageReport = { importedAt: number; daily: ImportedUsageDay[] }
 export type ImportedUsageReports = Partial<Record<AgentKind, ImportedUsageReport>>
-export type CcusageReport = { source: 'ccusage'; readAt: number; daily: ImportedUsageDay[] }
+export type CcusageReport = { source: 'ccusage'; readAt: number; daily: ImportedUsageDay[]; timeZone?: string }
 export type UsageReport = ImportedUsageReport | CcusageReport
 export type UsageReports = Partial<Record<AgentKind, UsageReport>> & { ccusageMissing?: true }
 
@@ -32,6 +32,15 @@ function dateKey(value: unknown): value is string {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
   const date = new Date(`${value}T00:00:00Z`)
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value
+}
+
+export function parseUsageTimeZone(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value.length > 100 || !/^[a-z][a-z\d/_+-]*$/i.test(value)) return undefined
+  try {
+    return new Intl.DateTimeFormat('en', { timeZone: value }).resolvedOptions().timeZone
+  } catch {
+    return undefined
+  }
 }
 
 /** 读取单个 Agent 的逐日报表，只保留日期和真实 token 计数。 */
@@ -71,7 +80,8 @@ export function parseCcusageReport(value: unknown): CcusageReport | null {
   const report = record(value)
   if (!report || report.source !== 'ccusage' || !tokenCount(report.readAt) || report.readAt > 8.64e15) return null
   const daily = parseCcusageDaily(report)
-  return daily ? { source: 'ccusage', readAt: report.readAt, daily } : null
+  const timeZone = parseUsageTimeZone(report.timeZone)
+  return daily ? { source: 'ccusage', readAt: report.readAt, daily, ...(timeZone ? { timeZone } : {}) } : null
 }
 
 export function parseUsageReports(value: unknown): UsageReports {

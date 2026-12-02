@@ -35,7 +35,7 @@
 
 1. 在[发布页](https://github.com/Fracizz/QingCode/releases)下载适合当前电脑的版本，文件说明见[获取应用](#获取应用)。
 2. 在目标机安装官方 Agent 并完成认证。Codex 运行 `codex login`，Claude 在官方 `claude` 中运行 `/login`，pi 按官方方式配置提供方。
-3. 打开 QingCode Next。本机目标默认可用，远程机器在侧栏或「设置 → 连接」中添加。
+3. 打开 QingCode Next。桌面版会用自带的 Node.js 启动本机服务，无需另外安装 Node.js。远程机器可在侧栏或「设置 → 连接」中添加。
 4. 点击侧栏「工作区」右侧的 **新增项目（＋）**，选择主机和项目目录。首次打开时确认是否信任该项目。
 5. 按 `Ctrl+N` 新建对话，在输入框选择 Agent、模型和访问模式后发送消息。
 6. 需要在手机上继续时，到「设置 → 手机连接」启用网关，用 Android 端扫码配对。
@@ -95,7 +95,7 @@
 ## 使用前提
 
 - 桌面端：Windows x64、Linux x64、macOS Apple Silicon 或 Intel。
-- 目标机：本机或可通过 SSH 访问的 Linux / Windows 主机。远端缺少 Node ≥ 18 时，若安装包带有对应平台的内置 Node，会自动推送使用。
+- 目标机：本机使用桌面版自带的运行环境。SSH 连接时，QingCode 优先复用远端可运行的 Node.js 18 或更高版本，也能离线推送随安装包附带的兼容运行时。两者都不可用时，连接界面会给出远端安装命令。
 - Agent：在目标机安装官方 `codex`、`claude` 或 `pi`，并在官方程序中完成登录或提供方配置。
 - 手机端：Android 8.0 及以上，并且能通过局域网、Tailscale 或端口转发访问运行中的电脑。
 

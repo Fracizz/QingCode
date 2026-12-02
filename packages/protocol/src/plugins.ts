@@ -75,7 +75,7 @@ export function parseOfflinePluginArchive(value: unknown, expectedTool?: Offline
 }
 
 export interface PluginMethods {
-  'plugins.ccusageRead': { params: { agent: AgentKind; configDir?: string }; result: CcusageReport | null }
+  'plugins.ccusageRead': { params: { agent: AgentKind; configDir?: string; refresh?: boolean; timeZone?: string }; result: CcusageReport | null }
   'plugins.rgStatus': { params: undefined; result: RgPluginStatus }
   'plugins.rgInstall': { params: { info: RgPluginInfo; binary: string }; result: RgPluginStatus }
   'plugins.rgRemove': { params: undefined; result: RgPluginStatus }

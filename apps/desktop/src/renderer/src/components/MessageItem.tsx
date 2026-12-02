@@ -1,5 +1,5 @@
 import { memo, useSyncExternalStore } from 'react'
-import { FileText, Layers, Lightbulb, ListChecks, Play } from 'lucide-react'
+import { FileText, Layers, Lightbulb, ListChecks } from 'lucide-react'
 import { backgroundTaskLabel, formatReplyTime, localReplyDay, subscribeToReplyDay, t, workSummaryLabel, type ItemView, type ThreadActivity, type UserInput } from '@qn/codex-client'
 import { cn } from '../lib/cn'
 import type { SkillRef } from '../lib/attachments'
@@ -50,25 +50,16 @@ export function TurnProgress({ activity, backgroundLabel }: { activity?: ThreadA
   )
 }
 
-export function TurnStopped({ durationMs, continueAction }: {
-  durationMs: number | null
-  continueAction?: ContinueAction
-}) {
+export function TurnStopped({ durationMs }: { durationMs: number | null }) {
   const message = durationMs === null ? t('本轮已中断') : t('本轮已中断，已用时 {duration}', { duration: formatStoppedDuration(durationMs) })
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-ui leading-6 text-qn-muted">
+    <div className="text-ui leading-6 text-qn-muted">
       <span className="inline-flex items-center gap-2" role="status">
         <span className="grid size-4 shrink-0 place-items-center rounded-full bg-qn-muted/20" aria-hidden>
           <span className="size-1.5 rounded-[1.5px] bg-qn-muted" />
         </span>
         {message}
       </span>
-      {continueAction && (
-        <button type="button" className="qn-button-subtle inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap font-semibold disabled:opacity-50"
-          {...continueAction}>
-          <Play size={14} aria-hidden />{t('继续')}
-        </button>
-      )}
     </div>
   )
 }
