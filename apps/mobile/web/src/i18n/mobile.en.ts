@@ -768,6 +768,7 @@ export default {
   '剩余 {percent}%': '{percent}% left',
   '最低剩余 {percent}%': 'Lowest: {percent}% left',
   '刷新中…': 'Refreshing…',
+  '正在读取历史用量…': 'Loading usage history…',
   '暂无额度数据': 'No quota data',
   '账号：{value}': 'Account: {value}',
   '套餐：{value}': 'Plan: {value}',
