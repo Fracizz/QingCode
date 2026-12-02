@@ -105,3 +105,26 @@ it('从定时任务管理页切换停靠栏工具时回到对话视图', () => {
   dock.toggleTool('schedule')
   expect(useDock.getState()).toMatchObject({ view: 'chat', tool: 'schedule' })
 })
+
+it('选择页选中工具时原位替换，离开对话视图或收起时关闭', () => {
+  const transition = vi.spyOn(layout, 'transitionLayout').mockImplementation((_, update) => update())
+  const dock = useDock.getState()
+  dock.showPicker()
+  expect(useDock.getState()).toMatchObject({ picker: true, tool: null })
+
+  // 选择页与工具同宽，不走转场。
+  dock.showTool('git')
+  expect(useDock.getState()).toMatchObject({ picker: false, tool: 'git' })
+  expect(transition).not.toHaveBeenCalled()
+
+  dock.hideTool()
+  dock.showPicker()
+  dock.hideTool()
+  expect(useDock.getState()).toMatchObject({ picker: false, tool: null })
+
+  dock.showPicker()
+  dock.setView('chat')
+  expect(useDock.getState().picker).toBe(true)
+  dock.setView('preview')
+  expect(useDock.getState().picker).toBe(false)
+})
