@@ -1,9 +1,11 @@
 import '@xterm/xterm/css/xterm.css'
 import type { TermInfo } from '@qn/protocol'
-import { ChevronDown, ChevronUp, ClipboardPaste, Copy, MessageSquarePlus, Search, X } from 'lucide-react'
+import { ArrowDownToLine, ChevronDown, ChevronUp, ClipboardPaste, Copy, Eraser, MessageSquarePlus, ScanText, Search, X } from 'lucide-react'
+import { ContextMenu } from 'radix-ui'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { t } from '@qn/codex-client'
+import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator } from '../../components/primitives'
 import { SearchField } from '../../components/SearchField'
 import { ErrorNote, IconButton } from '../../components/ui'
 import { cn } from '../../lib/cn'
@@ -36,9 +38,13 @@ export default function TerminalView({
   const [status, setStatus] = useState(() => initialTerminalStatus(info))
   const [searchOpen, setSearchOpen] = useState(false)
   const [hasSelection, setHasSelection] = useState(false)
+  const [menu, setMenu] = useState<{ selection: string; canClear: boolean } | null>(null)
   const [query, setQuery] = useState('')
   const [found, setFound] = useState(true)
   const searchInput = useRef<HTMLInputElement>(null)
+  const keepActionFocus = useRef(false)
+  const isMac = window.qn?.platform === 'darwin'
+  const pasteShortcut = isMac ? '⌘V' : 'Ctrl+V'
 
   const openSearch = () => {
     setSearchOpen(true)
@@ -55,7 +61,10 @@ export default function TerminalView({
     }
   }, [targetId])
   useEffect(() => session.current?.setReady(ready), [ready])
-  useEffect(() => session.current?.setVisible(visible), [visible])
+  useEffect(() => {
+    session.current?.setVisible(visible)
+    if (!visible) setMenu(null)
+  }, [visible])
   useEffect(() => session.current?.setFont(fontSize, fontFamily), [fontSize, fontFamily, targetId])
 
   useEffect(() => {
@@ -69,18 +78,19 @@ export default function TerminalView({
     setQuery('')
     session.current?.clearSearch()
   }
-  const quoteSelection = () => {
-    const selected = session.current?.selection().trim()
-    if (!selected) return
+  const quoteSelection = (selection = session.current?.selection()) => {
+    const selected = selection?.trim()
+    if (!selected) return false
     if (selected.length > 16000) {
       useTargets.setState({ notice: t('所选终端输出超过 16000 字符，请缩小选区。') })
-      return
+      return false
     }
     if (addProjectTerminalQuote(targetId, cwd, selected)) {
       useTerminalDock.getState().remember(terminalScope(targetId, cwd), { expanded: false })
-    } else {
-      useTargets.setState({ notice: t('请先打开当前项目的对话') })
+      return true
     }
+    useTargets.setState({ notice: t('请先打开当前项目的对话') })
+    return false
   }
   const exitLabel = status.exit && (
     status.exit.signal ? t('终端已退出（{signal}）', { signal: status.exit.signal })
@@ -96,14 +106,15 @@ export default function TerminalView({
         {!status.supportsResize && <span>{t('当前终端尺寸固定')}</span>}
       </div>
       {visible && actionsHost && createPortal(<>
-        <IconButton size="sm" label={t('复制选中内容（Ctrl Shift C）')} onClick={() => void session.current?.copy()}>
+        <IconButton size="sm" label={t('复制选中内容（Ctrl Shift C）')} disabled={!hasSelection}
+          onMouseDown={(event) => event.preventDefault()} onClick={() => void session.current?.copy()}>
           <Copy size={13} />
         </IconButton>
         <IconButton size="sm" label={t('将选中的终端输出添加到对话')} disabled={!hasSelection}
-          onMouseDown={(event) => event.preventDefault()} onClick={quoteSelection}>
+          onMouseDown={(event) => event.preventDefault()} onClick={() => quoteSelection()}>
           <MessageSquarePlus size={13} />
         </IconButton>
-        <IconButton size="sm" label={t('粘贴（{shortcut}）', { shortcut: window.qn?.platform === 'darwin' ? '⌘V' : 'Ctrl+V' })}
+        <IconButton size="sm" label={t('粘贴（{shortcut}）', { shortcut: pasteShortcut })}
           disabled={!status.writable} onClick={() => void session.current?.paste()}>
           <ClipboardPaste size={13} />
         </IconButton>
@@ -153,7 +164,46 @@ export default function TerminalView({
         </div>
       )}
       <div className="relative min-h-0 flex-1 overflow-hidden">
-        <div ref={host} className="absolute inset-x-2 inset-y-1" />
+        <ContextMenu.Root open={visible && menu !== null} modal={false} onOpenChange={(open) => {
+          const current = session.current
+          if (open && current) {
+            keepActionFocus.current = false
+            // 菜单拿到焦点前记住选区，即使后续输出挤走了选中的行也能复制。
+            setMenu({ selection: current.selection(), canClear: current.canClearOutput() })
+          } else setMenu(null)
+        }}>
+          <ContextMenu.Trigger asChild disabled={!visible}>
+            <div ref={host} className="absolute inset-x-2 inset-y-1" onMouseDownCapture={(event) => {
+              // 右键用于打开界面菜单，避免鼠标跟踪模式把这次点击同时交给终端程序。
+              if (event.button === 2 || (isMac && event.button === 0 && event.ctrlKey)) {
+                event.preventDefault()
+                event.stopPropagation()
+              }
+            }} />
+          </ContextMenu.Trigger>
+          <ContextMenuContent aria-label={t('终端操作')} data-terminal-input collisionPadding={8}
+            className="qn-scroll max-h-(--radix-context-menu-content-available-height) overflow-y-auto"
+            onCloseAutoFocus={(event) => {
+              if (!visible || keepActionFocus.current) event.preventDefault()
+            }}>
+            <ContextMenuItem icon={<Copy size={14} />} hint={isMac ? '⌘⇧C' : 'Ctrl+Shift+C'} disabled={!menu?.selection}
+              onSelect={() => { if (menu) void session.current?.copy(menu.selection) }}>{t('复制')}</ContextMenuItem>
+            <ContextMenuItem icon={<ClipboardPaste size={14} />} hint={pasteShortcut} disabled={!status.writable}
+              onSelect={() => void session.current?.paste()}>{t('粘贴')}</ContextMenuItem>
+            <ContextMenuItem icon={<ScanText size={14} />} onSelect={() => session.current?.selectAll()}>{t('全选')}</ContextMenuItem>
+            <ContextMenuItem icon={<MessageSquarePlus size={14} />} disabled={!menu?.selection.trim()}
+              onSelect={() => { if (menu) keepActionFocus.current = quoteSelection(menu.selection) }}>{t('添加到对话')}</ContextMenuItem>
+            <ContextMenuSeparator />
+            <ContextMenuItem icon={<Search size={14} />} hint={isMac ? '⌘⇧F' : 'Ctrl+Shift+F'} onSelect={() => {
+              keepActionFocus.current = true
+              openSearch()
+            }}>{t('搜索终端输出')}</ContextMenuItem>
+            <ContextMenuItem icon={<ArrowDownToLine size={14} />}
+              onSelect={() => session.current?.scrollToBottom()}>{t('回到最新输出')}</ContextMenuItem>
+            <ContextMenuItem icon={<Eraser size={14} />} disabled={!menu?.canClear || status.attaching}
+              onSelect={() => { if (session.current?.clearOutput()) setQuery('') }}>{t('清屏')}</ContextMenuItem>
+          </ContextMenuContent>
+        </ContextMenu.Root>
       </div>
     </div>
   )

@@ -626,19 +626,20 @@ it.each(['ssh', 'direct'] as const)('可在设置连接页新增 %s 目标并立
   }
 })
 
-it('可在设置连接页连接 SSH 主机并确认其 Server 更新', async () => {
+it('可在设置连接页连接和断开远程主机，并确认 SSH Server 更新', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   const originalTargets = useTargets.getState()
   const originalUi = useUi.getState()
   const originalSettingsDialog = useSettingsDialog.getState()
   const remote: SshTarget = { id: 'saved-connection', name: '远程主机', kind: 'ssh', host: 'dev.example', username: 'dev', port: 22, auth: { kind: 'password' } }
-  const connect = vi.fn(async () => useTargets.setState(({ states }) => ({
-    states: { ...states, [remote.id]: { id: remote.id, state: 'connecting' } },
+  const direct: DirectTarget = { id: 'saved-direct', name: '直连主机', kind: 'direct', host: 'direct.example', port: 443, fingerprint: 'a'.repeat(64) }
+  const connect = vi.fn(async (id: string) => useTargets.setState(({ states }) => ({
+    states: { ...states, [id]: { id, state: 'connecting' } },
   })))
   const forceUpdate = vi.fn(async () => undefined)
-  useTargets.setState({ targets: [LOCAL_TARGET, remote], loaded: true, selectedId: LOCAL_TARGET.id,
-    states: { local: { id: LOCAL_TARGET.id, state: 'ready', serverUpToDate: true } },
+  useTargets.setState({ targets: [LOCAL_TARGET, remote, direct], loaded: true, selectedId: LOCAL_TARGET.id,
+    states: { local: { id: LOCAL_TARGET.id, state: 'ready', serverUpToDate: true }, [direct.id]: { id: direct.id, state: 'ready' } },
     load: vi.fn(async () => undefined), connect, forceUpdate })
   useUi.setState({ sidebarCollapsed: false })
   const host = document.body.appendChild(document.createElement('div'))
@@ -656,9 +657,10 @@ it('可在设置连接页连接 SSH 主机并确认其 Server 更新', async () 
     await act(() => vi.dynamicImportSettled())
     const settings = host.querySelector('main[aria-labelledby="settings-title"]')!
     expect(settings.querySelector('nav [aria-current="page"]')?.textContent).toBe('连接')
-    const [localRow, remoteRow] = [...settings.querySelectorAll('section ul li')]
+    const [localRow, remoteRow, directRow] = [...settings.querySelectorAll('section ul li')]
     expect(findButton(localRow!, '强制更新 Server')?.disabled).toBe(true)
     expect(findButton(localRow!, '连接')).toBeUndefined()
+    expect(findButton(localRow!, '断开')).toBeUndefined()
     expect(findButton(remoteRow!, '强制更新 Server')).toBeUndefined()
     expect(remoteRow!.textContent).toContain('自动连接需要已保存的 SSH 密码')
     expect(localRow!.querySelector('[role="checkbox"]')).toBeNull()
@@ -705,6 +707,16 @@ it('可在设置连接页连接 SSH 主机并确认其 Server 更新', async () 
     expect(update.disabled).toBe(true)
     await act(() => useUi.setState({ sidebarCollapsed: false }))
     expect(host.querySelector('[aria-label="远程连接 · Server 待更新"]')).toBeNull()
+
+    await act(() => findButton(remoteRow!, '断开')!.click())
+    expect(call).toHaveBeenCalledWith('target.disconnect', { id: remote.id })
+    expect(findButton(remoteRow!, '连接')?.disabled).toBe(false)
+
+    await act(() => findButton(directRow!, '断开')!.click())
+    expect(call).toHaveBeenCalledWith('target.disconnect', { id: direct.id })
+    await act(() => findButton(directRow!, '连接')!.click())
+    expect(connect).toHaveBeenLastCalledWith(direct.id)
+    expect(findButton(directRow!, '连接中')?.disabled).toBe(true)
   } finally {
     await act(() => root.unmount())
     host.remove()
