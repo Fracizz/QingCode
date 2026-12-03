@@ -1,8 +1,8 @@
 import { Check, ChevronDown, Zap } from 'lucide-react'
-import { hiddenCurrentModelLabel, modelSpeedOptions, t, translateMessage, ULTRAFAST_BOLT_PATH, withoutHiddenModels } from '@qn/codex-client'
+import { modelPickerLabels, modelSpeedOptions, t, translateMessage, ULTRAFAST_BOLT_PATH, withoutHiddenModels } from '@qn/codex-client'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { sessionKey } from '../agents'
-import { effortHint, effortLabel, pickModel, prefsFor, resolveSelection, triggerLabel, visibleModels, type ModelPrefs } from '../models'
+import { effortHint, effortLabel, pickModel, prefsFor, resolveSelection, visibleModels, type ModelPrefs } from '../models'
 import { useApp } from '../store'
 import type { AgentKind } from '../types'
 import { Button, Dialog, Loading, LoadingIcon, Note } from './ui'
@@ -69,7 +69,6 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
 
   const models = list?.models ?? []
   const selection = useMemo(() => resolveSelection(models, prefs), [models, prefs])
-  const hiddenCurrent = !query.trim() ? hiddenCurrentModelLabel(selection.model, hidden) : undefined
   const options = useMemo(
     () => withoutHiddenModels(visibleModels(models, selection.model?.model, query), hidden),
     [models, selection.model?.model, query, hidden],
@@ -80,7 +79,8 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
   if (!opened || (!open && agent !== 'pi' && models.length === 0 && !list?.loading && !list?.error)) return null
   const speeds = modelSpeedOptions(agent, selection.model)
   const selectedSpeed = speeds.find((speed) => speed.id === selection.serviceTier)
-  const label = triggerLabel(selection) || t('模型')
+  const effort = selection.model ? effortLabel(selection.effort) : ''
+  const { name, tooltip } = modelPickerLabels(selection.model, hidden, effort)
   const close = () => {
     setOpen(false)
     setQuery('')
@@ -90,7 +90,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
     <div className="qn-composer-model">
       {/* 空列表过期后，打开选择器可重新读取。 */}
       <Button variant="ghost" onClick={() => { setOpen(true); void load(targetId, agent) }}
-        aria-label={t('选择模型与推理强度')} aria-description={selectedSpeed?.label} aria-haspopup="dialog" aria-expanded={open} title={label}>
+        aria-label={t('选择模型与推理强度')} aria-description={selectedSpeed?.label} aria-haspopup="dialog" aria-expanded={open} title={tooltip}>
         {list?.loading && models.length === 0 && <LoadingIcon size={13} />}
         {selectedSpeed && selectedSpeed.boltCount > 0 && (
           <span className="inline-flex shrink-0 text-qn-warn" aria-hidden>
@@ -102,13 +102,9 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
             ) : <Zap size={13} />}
           </span>
         )}
-        {/* 窄屏只截断模型名，推理强度始终可见，避免截成「Opus 5.5 ·…」。 */}
-        {selection.model ? (
-          <>
-            <span className="truncate">{translateMessage(selection.model.displayName)}</span>
-            {effortLabel(selection.effort) && <span className="shrink-0">· {effortLabel(selection.effort)}</span>}
-          </>
-        ) : <span className="truncate">{label}</span>}
+        {/* 窄屏只截断模型名，推理强度始终可见。 */}
+        <span className="truncate">{name}</span>
+        {effort && <span className="shrink-0">· {effort}</span>}
         <ChevronDown size={14} className="shrink-0" aria-hidden />
       </Button>
       {open && (
@@ -121,7 +117,6 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
               {searchable && (
                 <SearchField className="mb-2" label={t('搜索模型')} query={query} onChange={setQuery} />
               )}
-              {hiddenCurrent && <p className="mb-2 px-3 py-2 wrap-anywhere text-sm text-qn-muted">{hiddenCurrent}</p>}
               {list?.loading && models.length === 0 && <Loading text={t('正在加载模型…')} />}
               {!list?.loading && !list?.error && options.length === 0 && (
                 <p className="py-3 text-center text-sm text-qn-muted">{query.trim() ? t('没有匹配的模型') : t('暂无可选模型')}</p>

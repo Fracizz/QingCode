@@ -84,7 +84,7 @@ export function StatusDock({ sheet, onSheetChange, scrollRef, plan, running, sub
   rpc: CodexRpcLike | null
   renderItem: (item: ItemView, showStreamingDots: boolean) => ReactNode
 }) {
-  const { tasks, ready, stopping, stop } = useBackgroundTasks()
+  const { tasks, ready, stopping, stop, showTurnHint } = useBackgroundTasks()
   const [expanded, setExpanded] = useState(false)
   const collapse = useCallback(() => setExpanded(false), [])
   const tucked = useTuckedWhileScrolling(scrollRef, collapse)
@@ -179,7 +179,7 @@ export function StatusDock({ sheet, onSheetChange, scrollRef, plan, running, sub
       )}
       {sheet === 'tasks' && tasks.length > 0 && (
         <Dialog title={t('后台任务（{count}）', { count: tasks.length })} onClose={close}>
-          <BackgroundTaskList tasks={tasks} ready={ready} stopping={stopping} onStop={(id) => void stop(id)} />
+          <BackgroundTaskList tasks={tasks} ready={ready} stopping={stopping} onStop={(id) => void stop(id)} showTurnHint={showTurnHint} />
         </Dialog>
       )}
     </>

@@ -45,7 +45,7 @@ describe('registerTargetMethods', () => {
     const ssh = vi.mocked(connectSshTarget)
     const codexSend = vi.fn()
     const request = vi.fn(async (method: string, params?: unknown) => {
-      if (method === PROJECT_BRIDGE.installSkill) return { status: 'ready', path: '/skills/qingcode-projects/SKILL.md' }
+      if (method === PROJECT_BRIDGE.installSkill) return { status: 'updated', path: '/skills/qingcode-cli/SKILL.md' }
       if (method === PROJECT_BRIDGE.open) return { argv: ['node', '/bin/qn-server.cjs', 'projects', '--state-dir', '/state', '--route', 'route'], shell: 'posix' }
       if (method === PROJECT_BRIDGE.directory) {
         const { path } = params as { path: string }
@@ -82,7 +82,7 @@ describe('registerTargetMethods', () => {
         const msg = { id: agent, method: 'turn/start', params: { input: [{ type: 'text', text: '把当前目录加到 QingCode' }] } }
         await router.invoke('codex.send', { targetId: target.id, agent, msg })
         expect(codexSend).toHaveBeenLastCalledWith(expect.objectContaining({
-          params: { input: [msg.params.input[0], expect.objectContaining({ text: expect.stringContaining('/skills/qingcode-projects/SKILL.md') })] },
+          params: { input: [msg.params.input[0], expect.objectContaining({ text: expect.stringContaining('append `skill` to the qingcode-cli command prefix') })] },
         }), agent)
       }
       expect(request.mock.calls.filter(([method]) => method === PROJECT_BRIDGE.installSkill)).toHaveLength(3)

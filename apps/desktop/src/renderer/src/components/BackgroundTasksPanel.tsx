@@ -10,8 +10,10 @@ import { LoadingIcon } from './LoadingIcon'
 import { Badge, IconButton } from './ui'
 
 export function useBackgroundTasks(chat: ChatAddress | null, tasks: BackgroundTaskView[] | undefined) {
-  const key = chat && AGENT_CAPABILITIES[chat.agent].backgroundTasks ? sessionKey(chat.targetId, chat.agent) : null
+  const key = chat ? sessionKey(chat.targetId, chat.agent) : null
   const threadId = chat?.threadId
+  const supported = useCodex((s) => chat && key
+    ? s.sessions[key]?.openedConfig?.backgroundTasks ?? AGENT_CAPABILITIES[chat.agent].backgroundTasks : false)
   const loaded = useCodex((s) => !!(key && threadId && s.sessions[key]?.state.threads[threadId]))
   const opened = useCodex((s) => !!(key && s.sessions[key]?.opened))
   const refresh = useCodex((s) => s.refreshBackgroundTasks)
@@ -20,10 +22,10 @@ export function useBackgroundTasks(chat: ChatAddress | null, tasks: BackgroundTa
 
   // 重新打开会话或重连后补读一次，之后靠实时通知更新。
   useEffect(() => {
-    if (chat && opened && loaded) void refresh(chat)
-  }, [chat, opened, loaded, refresh])
+    if (chat && supported && opened && loaded) void refresh(chat)
+  }, [chat, supported, opened, loaded, refresh])
 
-  if (!key || !chat || !tasks?.length) return null
+  if (!supported || !chat || !tasks?.length) return null
 
   const taskKey = (id: string) => JSON.stringify([chat.targetId, chat.agent, chat.threadId, id])
   const stopTask = async (id: string) => {
@@ -40,7 +42,7 @@ export function useBackgroundTasks(chat: ChatAddress | null, tasks: BackgroundTa
     }
   }
 
-  return { tasks, stopTask, canStop: (id: string) => opened && !stopping.has(taskKey(id)) }
+  return { tasks, stopTask, canStop: (id: string) => opened && !stopping.has(taskKey(id)), agent: chat.agent }
 }
 
 /** 当前会话里轮次外仍在运行的后台任务，可逐个停止。 */
@@ -50,7 +52,7 @@ export function BackgroundTasksPanel({ state, compact, inDeliveryCard, contentWi
   inDeliveryCard?: boolean
   contentWidthClassName?: string
 }) {
-  const { tasks, stopTask, canStop } = state
+  const { tasks, stopTask, canStop, agent } = state
   const indent = inDeliveryCard ? ['', 'pl-2', 'pl-4', 'pl-6'] : ['', 'pl-4', 'pl-8', 'pl-12']
   const content = (
     <section aria-label={t('后台任务')}
@@ -58,9 +60,9 @@ export function BackgroundTasksPanel({ state, compact, inDeliveryCard, contentWi
       <div className={cn('flex flex-wrap items-center gap-x-1.5 text-qn-muted', inDeliveryCard && 'px-1.5 text-ui-xs font-medium')}>
         <Layers size={14} className="shrink-0" aria-hidden />
         <span>{t('后台任务（{count}）', { count: tasks.length })}</span>
-        {!inDeliveryCard && <span>{t('· 停止当前轮次不会结束它们')}</span>}
+        {!inDeliveryCard && agent === 'claude' && <span>{t('· 停止当前轮次不会结束它们')}</span>}
       </div>
-      {inDeliveryCard && <p className="mt-0.5 px-1.5 text-ui-xs text-qn-muted">{t('停止当前轮次不会结束后台任务。')}</p>}
+      {inDeliveryCard && agent === 'claude' && <p className="mt-0.5 px-1.5 text-ui-xs text-qn-muted">{t('停止当前轮次不会结束后台任务。')}</p>}
       <ul className={cn('mt-1 space-y-0.5', !inDeliveryCard && 'qn-scroll max-h-32 overflow-auto')}>
         {backgroundTaskRows(tasks).map(({ task, depth }) => {
           const progress = backgroundTaskProgressLabel(task)

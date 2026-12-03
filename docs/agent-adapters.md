@@ -60,6 +60,7 @@
 - Codex `initialize`：`clientInfo = { name: 'qingcode-next', title: 'QingCode Next', version: <应用版本> }`，**名称固定、全局唯一**，不随环境变化，不得使用官方客户端名。每条 stdio 连接只发一次 `initialize` + `initialized`，由 daemon 完成（已实现，客户端不得再发）。
 - 默认**不声明** `capabilities.experimentalApi`。确需实验接口时：单独评审、注明方法名与官方说明、在 `codex.open` 结果里暴露开关，默认关。
 - Codex 下一条提示词建议可按目标显式启用，默认关闭。在 0.172.0 及以上使用官方公开的 [`thread/sample` 和 `thread/sample/cancel`](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/app-server-protocol/src/protocol/v2/thread_sample.rs)。用户开启后随进程初始化协商 `experimentalApi`，在 `codex.open.capabilities.promptSuggestions` 回传实际可用性。采样只随用户消息完成的成功轮次触发一次，继承当前提供方并计入其额度。官方采样不执行工具调用，建议只供用户填入草稿。超时、新一轮开始或会话结束时取消，无自动重试。
+- Codex 后台任务可在电脑上按目标显式启用，默认关闭。Codex 0.172.0 及以上协商 `experimentalApi` 后使用官方 [`thread/backgroundTerminals/list` 和 `thread/backgroundTerminals/terminate`](https://developers.openai.com/codex/app-server#clean-background-terminals)。`codex.open.capabilities.backgroundTasks` 回传当前进程能力。daemon 读取现有会话的后台终端并同步任务快照，用户点按后按官方进程标识逐项停止。版本过旧或列表接口不可用时隐藏任务入口。pi 的[官方 RPC](https://github.com/earendil-works/pi/blob/v1.6.1/packages/coding-agent/docs/rpc-commands.md)没有对应的后台任务列表与逐项停止接口。
 - 若面向企业分发：先联系 OpenAI 加入 known clients list（官方文档要求）。
 - Claude：不设置任何伪装请求头/User-Agent；SDK 与 CLI 自带的标识原样保留。
 

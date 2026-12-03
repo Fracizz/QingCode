@@ -88,6 +88,7 @@ export function sanitizeAgentPrefs(agent: SettingsAgentKind, raw: unknown): Agen
     enabled: typeof record.enabled === 'boolean' ? record.enabled : true,
   }
   if (agent === 'codex' && record.promptSuggestions === true) prefs.promptSuggestions = true
+  if (agent === 'codex' && record.backgroundTasks === true) prefs.backgroundTasks = true
   if (typeof record.path === 'string') {
     const path = trimPath(record.path)
     if (path) prefs.path = path
@@ -187,6 +188,7 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
       const prefs: Partial<AgentPrefs> = {}
       if (typeof item.enabled === 'boolean') prefs.enabled = item.enabled
       if (agent === 'codex' && typeof item.promptSuggestions === 'boolean') prefs.promptSuggestions = item.promptSuggestions
+      if (agent === 'codex' && typeof item.backgroundTasks === 'boolean') prefs.backgroundTasks = item.backgroundTasks
       if (typeof item.path === 'string') {
         const path = trimPath(item.path)
         if (path !== undefined) prefs.path = path

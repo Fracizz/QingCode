@@ -109,6 +109,7 @@ export interface ServerMethods extends WorkspaceMethods, ScheduleMethods, Plugin
       piPath?: string
       codexHome?: string
       codexPromptSuggestions?: boolean
+      codexBackgroundTasks?: boolean
       claudeConfigDir?: string
       agent?: AgentKind
     }
@@ -132,7 +133,7 @@ export interface ServerMethods extends WorkspaceMethods, ScheduleMethods, Plugin
   }
   'codex.status': {
     params: { agent?: AgentKind }
-    result: { running: boolean; pid?: number; activeTurns: number }
+    result: { running: boolean; pid?: number; activeTurns: number; backgroundTasks?: boolean }
   }
   'codex.mcpReload': {
     params: { codexHome?: string }

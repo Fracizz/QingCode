@@ -23,7 +23,7 @@ export type TargetSession = {
   approvalSubmissions?: ReadonlyMap<RequestId, { threadId: string; token: symbol }>
   threadsAwaitingResume: ReadonlySet<string>
   opened: boolean
-  openedConfig: { directory: string | undefined; accessModes: boolean; ephemeralFork?: boolean; mcpStatus?: boolean; mcpReload?: boolean } | null
+  openedConfig: { directory: string | undefined; accessModes: boolean; ephemeralFork?: boolean; mcpStatus?: boolean; mcpReload?: boolean; backgroundTasks?: boolean } | null
   opening: boolean
   openError: string | null
   openFailure: unknown

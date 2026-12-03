@@ -382,11 +382,15 @@ describe('手机网关纯逻辑', () => {
   })
 
   it('codex.send 里只放行手机用到的 qingcode 方法，并要求会话与任务 ID', () => {
-    const send = (method: string, params?: unknown) =>
-      checkRpcWhitelist('codex.send', { targetId: 'local', agent: method === 'mcpServerStatus/list' ? 'codex' : 'claude',
+    const send = (method: string, params?: unknown, agent = method === 'mcpServerStatus/list' ? 'codex' : 'claude') =>
+      checkRpcWhitelist('codex.send', { targetId: 'local', agent,
         msg: { id: 'c1', method, params } })
     expect(send('qingcode/backgroundTasks/list', { threadId: 't' }).ok).toBe(true)
     expect(send('qingcode/backgroundTasks/stop', { threadId: 't', taskId: 'build' }).ok).toBe(true)
+    expect(send('qingcode/backgroundTasks/list', { threadId: 't' }, 'codex').ok).toBe(true)
+    expect(send('qingcode/backgroundTasks/stop', { threadId: 't', taskId: '42' }, 'codex').ok).toBe(true)
+    expect(send('qingcode/backgroundTasks/list', { threadId: 't' }, 'pi').ok).toBe(false)
+    expect(send('thread/backgroundTerminals/terminate', { threadId: 't', processId: '42' }, 'codex').ok).toBe(false)
     expect(send('qingcode/commands/list', { threadId: 't' }).ok).toBe(true)
     expect(send('qingcode/mcp/status', { threadId: 't' }).ok).toBe(true)
     expect(send('mcpServerStatus/list', { threadId: 't', detail: 'toolsAndAuthOnly' }).ok).toBe(true)
@@ -519,6 +523,11 @@ describe('手机网关纯逻辑', () => {
       .toEqual({ targetId: 'ssh-93', method: 'codex.open', params: { agent: 'claude' } })
     expect(injectAgentPath({ targetId: 'local', method: 'codex.open' }, null))
       .toEqual({ targetId: 'local', method: 'codex.open', params: {} })
+    const taskOpen = { targetId: 'local', method: 'codex.open', params: { codexBackgroundTasks: true } }
+    expect(injectAgentPath(taskOpen, null)).toMatchObject({ params: {} })
+    expect(injectAgentPath(taskOpen, null)).not.toHaveProperty('params.codexBackgroundTasks')
+    expect(injectAgentPath(taskOpen, { agents: { local: { codex: { backgroundTasks: true } } } }))
+      .toHaveProperty('params.codexBackgroundTasks', true)
     // 其他方法原样透传。
     const attach = { targetId: 'local', method: 'codex.attach', params: { agent: 'claude', sinceSeq: 3 } }
     expect(injectAgentPath(attach, APP_SETTINGS)).toBe(attach)

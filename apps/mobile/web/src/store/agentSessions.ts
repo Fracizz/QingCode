@@ -17,6 +17,11 @@ function supportsMobileAccess(result: unknown): boolean {
   return isRecord(result) && result.mobileAccessModes === true
 }
 
+function backgroundTaskCapability(opened: unknown): boolean | undefined {
+  const capability = isRecord(opened) && isRecord(opened.capabilities) ? opened.capabilities.backgroundTasks : undefined
+  return typeof capability === 'boolean' ? capability : undefined
+}
+
 const openFailureMessage = (agent: AgentKind, err: unknown): string =>
   agentOpenErrorText(
     agentLabel(agent),
@@ -222,6 +227,7 @@ export function createAgentSessions({
             ...current,
             opened: true,
             accessSupported: supportsMobileAccess(result) || undefined,
+            backgroundTasksSupported: typeof status.backgroundTasks === 'boolean' ? status.backgroundTasks : undefined,
             openError: null,
             lastSeq: attached.lastSeq,
           }), session)
@@ -336,6 +342,7 @@ export function createAgentSessions({
             ...value,
             opened: true,
             accessSupported,
+            backgroundTasksSupported: backgroundTaskCapability(opened),
             opening: false,
             openError: null,
             openErrorCode: undefined,
@@ -464,12 +471,14 @@ export function createAgentSessions({
     try {
       const cursor = session.transport.getLastSeq() ?? 0
       let accessSupported = session.accessSupported
+      let backgroundTasksSupported = session.backgroundTasksSupported
       const openAgent = () => serverRpc(conn, { targetId: session.targetId, method: 'codex.open', params: { agent: session.agent } })
       const attach = async () => {
         if (!session.opened) {
           const opened = await openAgent()
           if (!isCurrent()) return undefined
           accessSupported = supportsMobileAccess(opened)
+          backgroundTasksSupported = backgroundTaskCapability(opened)
           session.resumedCodexThreads.clear()
         }
         return attachSession(conn, session, cursor)
@@ -490,10 +499,15 @@ export function createAgentSessions({
         session.transport.resetSequence()
         session.resumedCodexThreads.clear()
         clearPendingApprovals(session)
-        if (session.opened) accessSupported = undefined
+        if (session.opened) {
+          accessSupported = undefined
+          backgroundTasksSupported = undefined
+        }
         // 接回用户操作的 Agent 时才主动启动重启后尚未恢复的进程。
         if (session.opened && canReconnectTarget()) {
-          accessSupported = supportsMobileAccess(await openAgent())
+          const opened = await openAgent()
+          accessSupported = supportsMobileAccess(opened)
+          backgroundTasksSupported = backgroundTaskCapability(opened)
           if (!isCurrent()) return
         }
         attached = await attachSession(conn, session, 0)
@@ -504,6 +518,7 @@ export function createAgentSessions({
         ...value,
         opened: true,
         accessSupported: supportsMobileAccess(attached) || accessSupported,
+        backgroundTasksSupported,
         openError: null,
         openErrorCode: undefined,
         lastSeq: restarted ? info.lastSeq : maxSeq(value.lastSeq, info.lastSeq),

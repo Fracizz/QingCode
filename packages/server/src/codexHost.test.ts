@@ -9,6 +9,8 @@ const fakeCodex = JSON.stringify([process.execPath, '-e', `
   const send = (message) => process.stdout.write(JSON.stringify(message) + '\\n');
   const samples = [];
   const cancellations = [];
+  const terminalStops = [];
+  let terminals = [];
   let held;
   readline.createInterface({ input: process.stdin }).on('line', (line) => {
     const { id, method, params } = JSON.parse(line);
@@ -39,6 +41,24 @@ const fakeCodex = JSON.stringify([process.execPath, '-e', `
       return send({ id, result: {} });
     }
     if (method === 'test/sampleState') return send({ id, result: { samples, cancellations } });
+    if (method === 'test/terminals') {
+      terminals = params.terminals;
+      return send({ id, result: {} });
+    }
+    if (method === 'thread/backgroundTerminals/list') {
+      const data = terminals.filter((terminal) => terminal.threadId === params.threadId);
+      return send({ id, result: params.cursor
+        ? { data: data.slice(1), nextCursor: null }
+        : { data: data.slice(0, 1), nextCursor: data.length > 1 ? 'next' : null } });
+    }
+    if (method === 'thread/backgroundTerminals/terminate') {
+      terminalStops.push(params);
+      const remaining = terminals.filter((terminal) => terminal.threadId !== params.threadId || terminal.processId !== params.processId);
+      const terminated = remaining.length !== terminals.length;
+      terminals = remaining;
+      return send({ id, result: { terminated } });
+    }
+    if (method === 'test/terminalStops') return send({ id, result: terminalStops });
     if (method === 'account/read' && params.refreshToken === false) return send({ id, result: {
       account: { type: 'chatgpt', email: 'local@example.test' }, requiresOpenaiAuth: true,
     } });
@@ -127,6 +147,57 @@ it.each([undefined, '0.171.0'])('默认关闭或 CLI 版本 %s 太旧时不采�
     await request('ordinary', 'turn/start', { threadId: 'thread', clientUserMessageId: 'u', testTurnId: 'turn' })
     expect(await request('samples', 'test/sampleState')).toMatchObject({ result: { samples: [] } })
     expect(broadcasts.some((message) => message.method === PROMPT_SUGGESTION_METHOD)).toBe(false)
+  } finally {
+    host.shutdown()
+  }
+})
+
+it('协商后台终端后按会话同步分页快照，并用官方进程 ID 逐项停止', async () => {
+  const { host, request, broadcasts } = harness()
+  const terminal = (threadId: string, processId: string, command: string) => ({ threadId, processId, command })
+  const task = (id: string, description: string) => ({ id, type: 'local_bash', description })
+  const tasks = [task('1', 'pnpm test'), task('2', 'pnpm build')]
+  const snapshot = (threads: unknown[]) => ({
+    method: 'qingcode/backgroundTasks/snapshot', params: { threads },
+  })
+  try {
+    const opened = await host.open({ codexPath: fakeCodex, codexBackgroundTasks: true })
+    expect(opened.initialize).toMatchObject({ capabilities: { experimentalApi: true } })
+    expect(host.backgroundTasksAvailable).toBe(true)
+    expect(host.promptSuggestionsAvailable).toBe(false)
+    await request('seed', 'test/terminals', { terminals: [
+      terminal('thread', '1', 'pnpm test'), terminal('thread', '2', 'pnpm build'), terminal('other', '1', 'git status'),
+    ] })
+    await request('turn', 'turn/start', { threadId: 'thread', testTurnId: 't1' })
+    await vi.waitFor(() => expect(broadcasts).toContainEqual({
+      method: 'qingcode/backgroundTasks/updated', params: { threadId: 'thread', tasks },
+    }))
+    expect(host.backgroundTasks).toBe(2)
+    expect(host.backgroundTaskSnapshot()).toEqual(snapshot([{ threadId: 'thread', tasks }]))
+    await expect(request('list', 'qingcode/backgroundTasks/list', { threadId: 'thread' })).resolves.toMatchObject({ result: { tasks } })
+    await expect(request('raw-stop', 'thread/backgroundTerminals/terminate', { threadId: 'thread', processId: '2' }))
+      .resolves.toMatchObject({ error: { code: -32601 } })
+    await expect(request('stop', 'qingcode/backgroundTasks/stop', { threadId: 'thread', taskId: '1' })).resolves.toMatchObject({ result: {} })
+    expect(host.backgroundTaskSnapshot()).toEqual(snapshot([{ threadId: 'thread', tasks: [tasks[1]] }]))
+    await expect(request('stops', 'test/terminalStops')).resolves.toMatchObject({ result: [{ threadId: 'thread', processId: '1' }] })
+    await expect(request('other', 'qingcode/backgroundTasks/list', { threadId: 'other' }))
+      .resolves.toMatchObject({ result: { tasks: [task('1', 'git status')] } })
+  } finally {
+    host.shutdown()
+  }
+})
+
+it.each([undefined, '0.171.0'])('没有启用后台终端或版本 %s 过旧时不开放管理接口', async (oldVersion) => {
+  const { host, request } = harness()
+  try {
+    const opened = await host.open({
+      codexPath: oldVersion ? fakeCodex.replace('0.172.0', oldVersion) : fakeCodex,
+      codexBackgroundTasks: !!oldVersion,
+    })
+    if (!oldVersion) expect(opened.initialize).not.toHaveProperty('capabilities')
+    expect(host.backgroundTasksAvailable).toBe(false)
+    await expect(request('list', 'qingcode/backgroundTasks/list', { threadId: 'thread' }))
+      .resolves.toMatchObject({ error: { code: -32601 } })
   } finally {
     host.shutdown()
   }

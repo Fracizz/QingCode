@@ -229,6 +229,8 @@ export type AgentPrefs = {
   configDir?: string
   /** 仅 Codex：启动时协商官方实验预测接口。 */
   promptSuggestions?: boolean
+  /** 仅 Codex：启动时协商官方实验后台终端接口。 */
+  backgroundTasks?: boolean
 }
 export type AppSettings = {
   general: Record<FontFamilyKey, string> & Record<FontSizeKey, number> & {

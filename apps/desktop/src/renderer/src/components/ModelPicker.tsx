@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ComponentPropsWithRef } from 'react'
-import { modelSpeedOptions, estimatedTurnUsage, hiddenCurrentModelLabel, t, toggleHiddenModel, translateMessage, ULTRAFAST_BOLT_PATH, withoutHiddenModels, type HiddenModels } from '@qn/codex-client'
+import { modelSpeedOptions, estimatedTurnUsage, modelPickerLabels, t, toggleHiddenModel, translateMessage, ULTRAFAST_BOLT_PATH, withoutHiddenModels, type HiddenModels } from '@qn/codex-client'
 import { Check, ChevronDown, Eye, EyeOff, SlidersHorizontal, Zap } from 'lucide-react'
 import type { AgentKind } from '../../../shared/backendApi'
 import { sessionKey } from '../lib/agents'
@@ -11,7 +11,6 @@ import {
   filterModels,
   localizeModelDescription,
   resolveSelection,
-  triggerLabel,
   type ModelPrefs,
 } from '../lib/models'
 import { useSetting, useSettings } from '../features/settings/settingsStore'
@@ -89,10 +88,10 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
 
   const models = list?.models ?? []
   const selection = useMemo(() => resolveSelection(models, prefs), [models, prefs])
-  const hiddenCurrent = !managing && !query.trim() ? hiddenCurrentModelLabel(selection.model, hiddenList) : undefined
   const speeds = modelSpeedOptions(agent, selection.model)
   const selectedSpeed = speeds.find((speed) => speed.id === selection.serviceTier)
   const effort = effortLabel(selection.effort)
+  const { name, tooltip } = modelPickerLabels(selection.model, hiddenList, effort)
   const filtered = useMemo(() => filterModels(models, query), [models, query])
   const visible = useMemo(
     () => managing ? filtered : withoutHiddenModels(filtered, hiddenList),
@@ -131,7 +130,7 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
           className={triggerClass}
           aria-label={t('选择模型与推理强度')}
           aria-description={selectedSpeed?.label}
-          data-qn-tip={open ? undefined : triggerLabel(selection) || undefined}
+          data-qn-tip={open || !selection.model ? undefined : tooltip}
           data-qn-tip-align="start"
         >
           {list?.loading && models.length === 0 ? (
@@ -146,7 +145,7 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
               ) : <Zap size={13} />}
             </span>
           )}
-          <span className="truncate">{selection.model ? translateMessage(selection.model.displayName) : t('模型')}</span>
+          <span className="truncate">{name}</span>
           {effort && <span className="shrink-0">· {effort}</span>}
           <ChevronDown size={14} className="shrink-0" />
         </button>
@@ -196,12 +195,6 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
               {managing ? t('完成') : <><SlidersHorizontal size={13} aria-hidden /> {t('管理模型')}</>}
             </button>
           </div>
-        )}
-
-        {hiddenCurrent && (
-          <p className="shrink-0 wrap-anywhere border-b border-qn-border px-3.5 py-2 text-ui-sm text-qn-muted">
-            {hiddenCurrent}
-          </p>
         )}
 
         <div className="qn-scroll min-h-12 max-h-80 space-y-1 overflow-y-auto p-1.5" role="listbox" aria-label={t('模型')}>

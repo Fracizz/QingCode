@@ -425,6 +425,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
             ...(agent === 'codex' ? {
               codexHome: p?.codexHome,
               codexPromptSuggestions: session.origin === 'ipc' && p?.codexPromptSuggestions === true,
+              codexBackgroundTasks: session.origin === 'ipc' && p?.codexBackgroundTasks === true,
             } : {}),
             ...(agent === 'claude' ? { claudeConfigDir: p?.claudeConfigDir } : {}),
           }
@@ -463,7 +464,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
               : {}),
             ...(opened.agentVersion ? { agentVersion: opened.agentVersion } : {}),
             capabilities: host instanceof CodexHost
-              ? { ...AGENT_CAPABILITIES.codex, promptSuggestions: host.promptSuggestionsAvailable }
+              ? { ...AGENT_CAPABILITIES.codex, promptSuggestions: host.promptSuggestionsAvailable, backgroundTasks: host.backgroundTasksAvailable }
               : host instanceof ClaudeBridge
                 ? { ...AGENT_CAPABILITIES.claude, ephemeralFork: host.ephemeralForkAvailable }
                 : AGENT_CAPABILITIES[agent],
@@ -512,8 +513,13 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
               ? { backgroundTaskSnapshot: hosts[agent].backgroundTaskSnapshot() } : {}),
           })
         }
-        case 'codex.status':
-          return sendOk(session, id, hosts[agent].status())
+        case 'codex.status': {
+          const host = hosts[agent]
+          return sendOk(session, id, {
+            ...host.status(),
+            ...(host instanceof CodexHost && host.backgroundTasksAvailable ? { backgroundTasks: true } : {}),
+          })
+        }
         case 'codex.mcpReload': {
           const host = hosts.codex
           if (restarting.has('codex') || !(host instanceof CodexHost)) {

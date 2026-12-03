@@ -12,8 +12,8 @@ export function useBackgroundTasks() {
   const targetId = useApp((s) => s.selectedTargetId)
   const threadId = useApp((s) => s.selectedThreadId)
   const agent = useApp((s) => s.selectedAgent)
-  const supported = AGENT_CAPABILITIES[agent].backgroundTasks
   const key = targetId ? sessionKey(targetId, agent) : ''
+  const supported = useApp((s) => s.sessions[key]?.backgroundTasksSupported ?? AGENT_CAPABILITIES[agent].backgroundTasks)
   const tasks = useApp((s) => threadId ? s.sessions[key]?.state.threads[threadId]?.backgroundTasks : undefined)
   const ready = useApp((s) => {
     const session = s.sessions[key]
@@ -41,19 +41,20 @@ export function useBackgroundTasks() {
     }
   }
 
-  return { tasks: (supported && tasks) || NO_TASKS, ready, stopping, stop }
+  return { tasks: (supported && tasks) || NO_TASKS, ready, stopping, stop, showTurnHint: agent === 'claude' }
 }
 
 /** 停止当前轮次不会结束后台任务，只能在这里逐个停止。 */
-export function BackgroundTaskList({ tasks, ready, stopping, onStop }: {
+export function BackgroundTaskList({ tasks, ready, stopping, onStop, showTurnHint }: {
   tasks: readonly BackgroundTaskView[]
   ready: boolean
   stopping: ReadonlySet<string>
   onStop: (id: string) => void
+  showTurnHint: boolean
 }) {
   return (
     <>
-      <p className="mb-2 text-xs text-qn-muted">{t('停止当前轮次不会结束后台任务。')}</p>
+      {showTurnHint && <p className="mb-2 text-xs text-qn-muted">{t('停止当前轮次不会结束后台任务。')}</p>}
       <ul>
         {backgroundTaskRows(tasks).map(({ task, depth }) => {
           const progress = backgroundTaskProgressLabel(task)

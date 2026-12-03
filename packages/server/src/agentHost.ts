@@ -31,6 +31,7 @@ export interface AgentOpenOptions {
   piPath?: unknown
   codexHome?: unknown
   codexPromptSuggestions?: boolean
+  codexBackgroundTasks?: boolean
   claudeConfigDir?: unknown
   requireSameConfiguration?: boolean
 }
