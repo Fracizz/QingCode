@@ -5,7 +5,7 @@ import type { RequestId, Thread, UserInput } from './codex-types'
 import type { ThreadHistoryCursor } from './api'
 import type { BackgroundTaskView } from './agentControls'
 import { finalizeItems } from './conversationItems'
-import { positive, type JsonRecord } from './conversationPayload'
+import { errorText, positive, type JsonRecord } from './conversationPayload'
 import type { PlanView } from './plan'
 import type { SubagentItemView, SubagentThreadMetadata } from './subagents'
 import type { UserInputQuestion } from './userInput'
@@ -22,6 +22,7 @@ export type ThreadView = {
   items: ItemView[]
   pendingApprovals: ApprovalView[]
   error?: string
+  retry?: TurnRetry
   tokenUsage?: unknown
   sessionUsage?: unknown
   compactInstructions?: true
@@ -50,10 +51,15 @@ export type TurnMeta = {
   /** 时序通知沿用实时轮次 ID，即使历史已将该轮换成另一个 ID。 */
   promptSuggestionTurnId?: string
   outcome?: ThreadOutcome
+  error?: string
+  /** 客户端首次确认轮次开始的时间，不受 SSH 目标的时钟偏差影响。 */
+  observedStartAtMs?: number
   startedAtMs: number | null
   durationMs: number | null
   itemIds: string[]
 }
+
+export type TurnRetry = { attempt?: number; maxAttempts?: number; delayMs?: number }
 
 /** 排队或等待审批时，输入框优先服务已提交的内容。 */
 export function availablePromptSuggestion(
@@ -155,7 +161,8 @@ export function failActiveThreads(state: ConversationState, error: string): Conv
   const threads = { ...state.threads }
   for (const thread of affected) {
     const next: ThreadView = active(thread) ? {
-      ...finalizeItems(thread), status: 'error', activity: 'failed', activeTurnId: null, pendingApprovals: [], error,
+      ...clearError(finalizeItems(thread)),
+      status: 'error', activity: 'failed', activeTurnId: null, pendingApprovals: [], error,
     } : { ...thread }
     // 后台任务随 Agent 进程结束，进程没了就不会再发清空通知。
     delete next.backgroundTasks
@@ -315,6 +322,7 @@ export function withThread(
 export function clearError(thread: ThreadView): ThreadView {
   const next = { ...thread }
   delete next.error
+  delete next.retry
   return next
 }
 
@@ -343,28 +351,33 @@ export function withStatus(s: ConversationState, id: string, value: unknown): Co
   return withThread(s, id, (thread) => {
     // Agent 的 idle 通知只表示已停止执行，不能覆盖最后一轮的结果。
     if (activity === 'idle' && isThreadOutcome(thread.activity)) return thread
+    // Codex 可能先报 idle，再发本轮结算。先保全已收到的重试原因。
+    const previous = status === 'idle' && thread.retry && thread.error && thread.activeTurnId
+      ? upsertTurnMeta(thread, thread.activeTurnId, { error: thread.error }) : thread
     const next: ThreadView = {
-      ...thread,
+      ...previous,
       status,
       activity,
       activeTurnId: status === 'running' ? thread.activeTurnId : null,
       pendingApprovals: status === 'running' ? thread.pendingApprovals : [],
     }
     // active 通知仍可在等待重试时到达，实际输出恢复时才清掉重试原因。
-    if (status !== 'error' && (status !== 'running' || thread.status !== 'running')) delete next.error
-    return next
+    return status !== 'error' && (status !== 'running' || thread.status !== 'running') ? clearError(next) : next
   })
 }
 
 export function turnMeta(
   existing: TurnMeta | undefined,
   turnId: string,
-  patch: { record?: JsonRecord | null; itemIds?: string[] },
+  patch: { record?: JsonRecord | null; itemIds?: string[]; error?: string },
 ): TurnMeta {
   const record = patch.record ?? null
   const promptSuggestionTurnId = typeof record?.promptSuggestionTurnId === 'string'
     ? record.promptSuggestionTurnId : existing?.promptSuggestionTurnId
   const outcome = isThreadOutcome(record?.status) ? record.status : existing?.outcome
+  const error = outcome === 'completed' ? undefined : patch.error ?? errorText(record?.error) ?? existing?.error
+  const observedStartAtMs = outcome ? undefined
+    : existing?.observedStartAtMs ?? (record?.status === 'inProgress' ? Date.now() : undefined)
   const startedSec = positive(record?.startedAt)
   const completedSec = positive(record?.completedAt)
   const startedAtMs = startedSec === null ? existing?.startedAtMs ?? null : startedSec * 1000
@@ -383,6 +396,8 @@ export function turnMeta(
     existing &&
     existing.promptSuggestionTurnId === promptSuggestionTurnId &&
     existing.outcome === outcome &&
+    existing.error === error &&
+    existing.observedStartAtMs === observedStartAtMs &&
     existing.startedAtMs === startedAtMs &&
     existing.durationMs === durationMs &&
     existing.itemIds.length === itemIds.size
@@ -390,6 +405,7 @@ export function turnMeta(
     return existing
   }
   return { id: turnId, ...(promptSuggestionTurnId ? { promptSuggestionTurnId } : {}),
+    ...(error ? { error } : {}), ...(observedStartAtMs !== undefined ? { observedStartAtMs } : {}),
     ...(outcome ? { outcome } : {}), startedAtMs, durationMs, itemIds: [...itemIds] }
 }
 
@@ -411,7 +427,7 @@ export function upsertTurnMeta(
   const tail = turns.length - 1
   const index = turns[tail]?.id === turnId ? tail : turns.findIndex((turn) => turn.id === turnId)
   const existing = turns[index]
-  if (existing && !patch.record && patch.itemIds?.length === 1 && existing.itemIds.at(-1) === patch.itemIds[0]) return thread
+  if (existing && !patch.record && !patch.error && patch.itemIds?.length === 1 && existing.itemIds.at(-1) === patch.itemIds[0]) return thread
   const meta = turnMeta(existing, turnId, patch)
   if (meta === existing) return thread
   const next = turns.slice()

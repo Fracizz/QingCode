@@ -475,7 +475,6 @@ export default {
   '复制标题': 'Copy title',
   '复制对话 ID': 'Copy session ID',
   '复制对话存储路径': 'Copy session storage path',
-  '复制工作目录': 'Copy working directory',
   '复制 CLI 续聊命令': 'Copy CLI resume command',
   '永久删除': 'Delete permanently',
   '永久删除对话？': 'Delete session permanently?',

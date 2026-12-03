@@ -8,6 +8,10 @@ import type { PiExtensionUi } from '@qn/protocol'
 
 /** 扩展通知可能包含 OAuth 回跳地址。只保留 URL 的公开部分，并脱敏其它常见凭据。 */
 export function piNoticeText(value: unknown): string {
+  return piErrorText(value).trim().slice(0, 8192)
+}
+
+export function piErrorText(value: unknown): string {
   return redact(scalarText(value).replace(/https?:\/\/[^\s<>"'`]+/gi, (url) => {
     try {
       const parsed = new URL(url)
@@ -15,7 +19,7 @@ export function piNoticeText(value: unknown): string {
     } catch {
       return '[redacted]'
     }
-  })).trim().slice(0, 8192)
+  }))
 }
 
 /** 状态和组件按扩展提供的键替换，省略内容时清除。只转发文本。 */

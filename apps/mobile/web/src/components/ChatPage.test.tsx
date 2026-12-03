@@ -961,6 +961,15 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
     expect(progressIcon?.querySelectorAll('path.qn-thinking-star')).toHaveLength(1)
     expect(progressIcon?.querySelectorAll('circle.qn-thinking-spark')).toHaveLength(2)
     expect(continueButton()).toBeNull()
+    await act(() => {
+      useApp.setState({ targetStates: { local: { id: 'local', state: 'ready' } } })
+      setTurn({ ...thread, turns: [{ id: 'turn', itemIds: ['message'], observedStartAtMs: Date.now() - 60_000,
+        startedAtMs: null, durationMs: null }] })
+    })
+    expect(progress()).toBe('已等待 1 分钟，尚未收到 Codex 输出')
+    await act(() => setTurn({ ...thread, turns: [{ id: 'turn', itemIds: ['message', 'reply'],
+      observedStartAtMs: Date.now() - 60_000, startedAtMs: null, durationMs: null }] }))
+    expect(progress()).not.toContain('尚未收到 Codex 输出')
     const retryError = 'Reconnecting... 2/5\n429: {"message":"Rate limit exceeded","request_id":"req-123"}'
     await act(() => setTurn({ ...thread, error: retryError }))
     expect(progress()).toBeUndefined()
@@ -982,6 +991,14 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
     expect(rawError()).toBe(longError)
     await act(() => expandError()?.click())
     expect(rawError()).not.toContain('req-456')
+    await act(() => setTurn({ ...thread, status: 'idle', activeTurnId: null, turns: [
+      { id: 'turn', outcome: 'failed', error: longError, startedAtMs: null, durationMs: null, itemIds: ['message', 'reply', 'command'] },
+      { id: 'next', outcome: 'completed', startedAtMs: null, durationMs: null, itemIds: [] },
+    ] }))
+    expect(host.querySelector('[data-chat-entry="error-turn"] [aria-label="原始错误"]')).not.toBeNull()
+    await act(() => host.querySelector<HTMLButtonElement>('[data-chat-entry="error-turn"] button:last-child')?.click())
+    expect(copyError).toHaveBeenLastCalledWith(longError)
+    await act(() => setTurn(thread))
     expect(stopButton('停止运行').disabled).toBe(false)
     await act(() => setTurn({ ...thread, activity: 'input' }))
     expect(progress()).toContain('等待输入…')

@@ -48,7 +48,7 @@
 | 文件 diff | ◐ | ✓ | ◐ | Claude 由工具参数合成。pi 的 `edit` 优先使用原生补丁，未提供补丁时按参数生成预览 |
 | 计划 / TODO | ◐ | ✓ | — | 两端共用 `turn/plan/updated`。Claude 由任务工具合成，部分模型默认没有这些工具 |
 | 中断 | ✓ | ✓ | ✓ | Claude 只中断当前轮、保留后台任务（侧聊除外）；pi 先清队列 |
-| 运行中错误与重试提示 | ✓ | ◐ | ✓ | Claude 读取公开 SDK 的 [`api_retry`](https://code.claude.com/docs/en/agent-sdk/typescript#sdkapiretrymessage) 状态码和错误类型。Codex 使用 `error` 通知，发布版首次 WebSocket 重试可能静默。pi 使用原生 `auto_retry_start` / `auto_retry_end`，实时结算与历史采用同一成功状态 |
+| 运行中错误与重试提示 | ✓ | ◐ | ✓ | Claude 读取公开 SDK 的 [`api_retry`](https://code.claude.com/docs/en/agent-sdk/typescript#sdkapiretrymessage) 状态码、错误类型、重试次数和间隔。Codex 使用 `error` 通知，发布版首次 WebSocket 重试可能静默。双端用 `silentFirstRetry` 对这类无输出的 Codex 轮次在 60 秒后显示等待提示。pi 使用原生 `auto_retry_start` / `auto_retry_end`，实时结算与历史采用同一成功状态 |
 | 引导（steer） | ◐ | ✓ | ✓ | 运行中默认引导，可改排队或打断；不可用时回退排队或普通发送。Claude 可能落到下一轮 |
 | 轮次外运行 | ✓ | ✓ | ✓ | Claude 自行续跑、pi 扩展触发或队列续跑显示为独立轮次 |
 | 审批 | ✓ | ✓ | — | pi 默认直接执行工具。可自行加载 [pi 官方命令确认示例](../packages/server/src/pi/README.md#命令确认)，命中的 Bash 命令在对话中以扩展提问确认 |

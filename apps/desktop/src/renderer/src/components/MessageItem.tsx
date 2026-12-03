@@ -1,6 +1,6 @@
-import { memo, useSyncExternalStore } from 'react'
+import { memo, useCallback, useSyncExternalStore } from 'react'
 import { FileText, Layers, Lightbulb, ListChecks } from 'lucide-react'
-import { backgroundTaskLabel, formatReplyTime, localReplyDay, subscribeToReplyDay, t, workSummaryLabel, type ItemView, type ThreadActivity, type UserInput } from '@qn/codex-client'
+import { backgroundTaskLabel, formatReplyTime, localReplyDay, quietTurnLabel, subscribeToQuietTurn, subscribeToReplyDay, t, workSummaryLabel, type ItemView, type ThreadActivity, type UserInput } from '@qn/codex-client'
 import { cn } from '../lib/cn'
 import type { SkillRef } from '../lib/attachments'
 import { formatStoppedDuration, isEmptyReasoning, isGroupRunning, summarizeTools, type FlowEntry } from '../lib/turnGroups'
@@ -41,8 +41,10 @@ function AgentMessage({ id, text, streaming, completedAtMs, showStreamingDots, o
   )
 }
 
-export function TurnProgress({ activity, backgroundLabel }: { activity?: ThreadActivity; backgroundLabel?: string }) {
-  const message = activity === 'input' ? t('等待输入…') : activity === 'pending' ? t('等待审批…') : backgroundLabel ?? t('正在处理…')
+export function TurnProgress({ activity, backgroundLabel, waitDeadline }: { activity?: ThreadActivity; backgroundLabel?: string; waitDeadline?: number }) {
+  const subscribe = useCallback((notify: () => void) => subscribeToQuietTurn(waitDeadline, notify), [waitDeadline])
+  const waiting = useSyncExternalStore(subscribe, () => quietTurnLabel(waitDeadline))
+  const message = activity === 'input' ? t('等待输入…') : activity === 'pending' ? t('等待审批…') : waiting ?? backgroundLabel ?? t('正在处理…')
   return (
     <FeedbackRow
       message={message}

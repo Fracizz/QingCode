@@ -407,9 +407,6 @@ export const ThreadRow = memo(function ThreadRow({
                     {t('复制对话存储路径')}
                   </ShortcutItem>
                 )}
-                <ShortcutItem icon={<Copy size={14} />} disabled={!thread.cwd} onSelect={() => void copyText(thread.cwd)}>
-                  {t('复制工作目录')}
-                </ShortcutItem>
                 <ShortcutItem icon={<Copy size={14} />} onSelect={() => void copyText(resumeCommand)}>
                   {t('复制 CLI 续聊命令')}
                 </ShortcutItem>

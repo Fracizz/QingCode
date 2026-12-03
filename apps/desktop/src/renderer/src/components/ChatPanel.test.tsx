@@ -1242,20 +1242,22 @@ it('主对话和侧聊根据思考、等待输入和子代理运行更新进度'
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const initialState = useCodex.getState()
+  const initialTargets = useTargets.getState()
   const targetId = 'local'
   const key = sessionKey(targetId, 'codex')
   const transport = new BackendCodexTransport(targetId)
   const rpc = new CodexRpc(transport)
   const makeThread = (id: string): ThreadView => ({
     id, status: 'running', activeTurnId: 'turn', pendingApprovals: [], items: [],
-    turns: [{ id: 'turn', startedAtMs: null, durationMs: null, itemIds: [] }],
+    turns: [{ id: 'turn', observedStartAtMs: Date.now() - 60_000, startedAtMs: null, durationMs: null, itemIds: [] }],
   })
+  useTargets.setState({ states: { [targetId]: { id: targetId, state: 'ready' } } })
   useCodex.setState({
     currentTargetId: targetId, currentAgent: 'codex', currentCwd: '/work', currentThreadId: 'front',
     sessions: { [key]: {
       key, targetId, agent: 'codex', rpc, transport,
       state: { threads: { front: makeThread('front'), side: makeThread('side') } },
-      threadsAwaitingResume: new Set(), opened: false, openedConfig: null,
+      threadsAwaitingResume: new Set(), opened: true, openedConfig: null,
       opening: false, openError: null, openFailure: null, agentVersion: null, lastSeq: null,
     } },
   })
@@ -1283,12 +1285,14 @@ it('主对话和侧聊根据思考、等待输入和子代理运行更新进度'
     await act(() => root.render(
       <TooltipProvider><ChatPanel onConnect={() => {}} onAddTarget={() => {}} /><SideChat /></TooltipProvider>,
     ))
-    expectProgress('正在处理…')
+    expectProgress()
+    expect(host.textContent?.match(/已等待 1 分钟，尚未收到 Codex 输出/g)).toHaveLength(2)
 
     await update((threadId) => ({ method: 'item/reasoning/summaryTextDelta', params: {
       threadId, turnId: 'turn', itemId: 'reasoning', summaryIndex: 0, delta: '分析请求',
     } }))
     expectProgress('正在思考…')
+    expect(host.textContent).not.toContain('尚未收到 Codex 输出')
 
     await update((threadId) => ({ method: 'thread/status/changed', params: {
       threadId, status: { type: 'active', activeFlags: ['waitingOnUserInput'] },
@@ -1304,6 +1308,11 @@ it('主对话和侧聊根据思考、等待输入和子代理运行更新进度'
     } }))
     expectProgress('正在处理…')
 
+    await update((threadId) => ({ method: 'error', params: {
+      threadId, turnId: 'turn', willRetry: true,
+      error: { message: 'Selected model is at capacity', additionalDetails: null, codexErrorInfo: null, misalignment: null },
+    } }))
+    expect(host.textContent?.match(/正在自动重试/g)).toHaveLength(2)
     await update((threadId) => ({ method: 'thread/started', params: {
       thread: { id: `${threadId}-child`, parentThreadId: threadId, status: { type: 'active', activeFlags: [] } } as unknown as Thread,
     } }))
@@ -1314,6 +1323,7 @@ it('主对话和侧聊根据思考、等待输入和子代理运行更新进度'
     expectProgress('子代理仍在处理…')
     expect(host.querySelector('main')?.textContent).toContain('本轮已中断')
     expect(host.querySelector('aside[aria-label="侧边对话"]')?.textContent).toContain('本轮已中断')
+    expect(host.textContent?.match(/中断前的错误/g)).toHaveLength(2)
 
     await update((threadId) => ({ method: 'thread/closed', params: { threadId: `${threadId}-child` } }))
     expectProgress()
@@ -1324,6 +1334,7 @@ it('主对话和侧聊根据思考、等待输入和子代理运行更新进度'
     rpc.dispose()
     transport.dispose()
     useCodex.setState(initialState, true)
+    useTargets.setState(initialTargets, true)
     vi.unstubAllGlobals()
   }
 })

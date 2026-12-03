@@ -11,7 +11,7 @@ export type ChatBlock =
 
 export type WorkGroupEntry = Extract<TurnEntry, { kind: 'work' }>
 
-type ChatTimelineEntry = WorkGroupEntry | Extract<TurnEntry, { kind: 'stopped' }>
+type ChatTimelineEntry = WorkGroupEntry | Extract<TurnEntry, { kind: 'stopped' | 'turnError' }>
   | { kind: 'visible'; key: string; block: ChatBlock; trail?: ToolItem[]; finalReply: boolean }
 
 export type ToolStatus = 'running' | 'failed' | 'done'

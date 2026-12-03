@@ -3,7 +3,7 @@ import { Folder, ImagePlus, Monitor, Server } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import type { CodexRpcLike, ItemView, ThreadView, TurnEntry } from '@qn/codex-client'
 import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, branchPoint, collectSubagents, DRAFT_THREAD_ID,
-  interruptedContinueUserId, interruptedTurnUserId, latestStoppedEntryKey, sessionAccessOptions, t, translateMessage,
+  currentTurnErrorEntryKey, interruptedContinueUserId, interruptedTurnUserId, latestStoppedEntryKey, quietTurnDeadline, sessionAccessOptions, t, translateMessage,
   canReviseMessage, canSendAfterInterruption, turnOpeningMessages, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
 import { sideChatExcerpt } from '../lib/annotations'
 import { agentLabel, sessionKey } from '../lib/agents'
@@ -216,6 +216,9 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
   // 停止后补发的"继续"不显示气泡，续跑内容接在停止提示之后。
   const flowItems = useMemo(() => withoutContinuePrompts(items, view?.turns), [items, view?.turns])
   const flow = useChatTimeline(flowItems, view?.turns, running)
+  const errorEntryKey = currentTurnErrorEntryKey(view)
+  const showCurrentError = (turnError || (running && view.retry)) && (!errorEntryKey || !flow.some((entry) => entry.key === errorEntryKey))
+  const waitDeadline = quietTurnDeadline(currentAgent, view, visible && targetState === 'ready' && !!opened && !openError)
   const loadEarlierHistory = useCodex((state) => state.loadEarlierHistory)
   const { scrollRef, contentRef, pinned, firstVisible, visibleFlow, hasNewer, historyLoading, historyError,
     jumpToTurn, jumpToEntry, jumpToAttention, showEarlier, showNewer, onScroll, scrollToBottom } = useChatHistory({
@@ -224,8 +227,9 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
   // 进入当前对话的时刻：刚切换（含草稿建成会话、占位气泡换新 key）时不播新消息入场。
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const chatShownAt = useMemo(() => performance.now(), [chatKey])
-  const showProgress = approvals.length === 0 && !openError && !(running && turnError)
-    && (running ? needsTurnProgress(view, visibleFlow) : backgroundLabel || hasPendingSubmission(items, !!sendingMessage || sendingQueued))
+  const showProgress = approvals.length === 0 && !openError && !(running && showCurrentError)
+    && (running ? waitDeadline !== undefined || needsTurnProgress(view, visibleFlow)
+      : backgroundLabel || hasPendingSubmission(items, !!sendingMessage || sendingQueued))
   const currentStopKey = interrupted ? latestStoppedEntryKey(flow, view?.turns) : undefined
   const empty = items.length === 0 && flow.length === 0 && approvals.length === 0 && !running && !showProgress && !interrupted
   const sendAndFollow = useCallback<typeof send>((text, options) => {
@@ -386,18 +390,18 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
                 <ChatTranscript entries={visibleFlow} items={items} chat={messageChat} streamingId={streamingId} enterSince={chatShownAt}
                   replyDisabled={targetState !== 'ready' || !opened || !!openError || !!openingThread || sending}
                   messageKeyPrefix={`${currentTargetId}:${currentAgent}:${currentThreadId}:`} anchoredUsers onFork={forkFromMessage}
-                  messageOptions={messageOptions} />
+                  messageOptions={messageOptions} attentionErrorKey={errorEntryKey} />
                 {hasNewer && <ChatHistoryButton onClick={showNewer}>{t('查看较新消息')}</ChatHistoryButton>}
                 {!hasNewer && interrupted && !currentStopKey && <TurnStopped durationMs={null} />}
                 {!hasNewer && showProgress && <TurnProgress activity={running ? view.activity : undefined}
-                  backgroundLabel={running ? undefined : backgroundLabel} />}
+                  backgroundLabel={running ? undefined : backgroundLabel} waitDeadline={waitDeadline} />}
                 {!hasNewer && messageChat && chatKey && <ChatApprovals chat={messageChat} chatKey={chatKey} approvals={approvals} view={view}
                   submissions={approvalSubmissions} respondApproval={respondApproval} respondUserInput={respondUserInput} anchored />}
               </div>
             )}
-            {turnError && (
+            {showCurrentError && (
               <div className="mt-4" data-chat-attention="turn-error" tabIndex={-1}>
-                <TurnErrorNote error={turnError} retrying={running} />
+                <TurnErrorNote error={turnError} retrying={running} retry={view?.retry} />
               </div>
             )}
           </div>

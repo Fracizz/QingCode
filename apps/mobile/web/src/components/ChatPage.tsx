@@ -1,5 +1,5 @@
 import { ArrowDown, Bot, ChevronDown, Copy, Ellipsis, FileText, History, ListChecks, MessageCirclePlus } from 'lucide-react'
-import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, branchPoint, canReviseMessage, canSendAfterInterruption, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, inputHistory, interruptTurnIdOf, latestStoppedEntryKey, mergeSlashCommands, readConversationMarkdown, readConversationStoragePath, resolveAccessMode, sessionAccessOptions, sessionStatusLabels, slashCommandCache, threadDisplayStatus, turnOpeningMessages, turnSteerBlock, userItemFromInput, withoutContinuePrompts, type ChatCommandId, type ItemView, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, branchPoint, canReviseMessage, canSendAfterInterruption, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, currentTurnErrorEntryKey, inputHistory, interruptTurnIdOf, latestStoppedEntryKey, mergeSlashCommands, quietTurnDeadline, quietTurnLabel, readConversationMarkdown, readConversationStoragePath, resolveAccessMode, sessionAccessOptions, sessionStatusLabels, slashCommandCache, subscribeToQuietTurn, threadDisplayStatus, turnOpeningMessages, turnSteerBlock, userItemFromInput, withoutContinuePrompts, type ChatCommandId, type ItemView, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { agentLabel, agentPlaceholder, sessionKey } from '../agents'
@@ -132,6 +132,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const sending = useApp((s) => s.sending)
   const setDraftText = useApp((s) => s.setDraftText)
   const eventsConnected = useApp((s) => s.eventsConnected)
+  const targetReady = useApp((s) => !!selectedTargetId && s.targetStates[selectedTargetId]?.state === 'ready')
   const needsRepair = useApp((s) => (activeId ? s.needsRepair[activeId] : undefined))
   const beginRepair = useApp((s) => s.beginRepair)
   const send = useApp((s) => s.send)
@@ -219,6 +220,10 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const running = view?.status === 'running'
   const interrupted = !running && view?.activity === 'interrupted'
   const turnError = interrupted ? undefined : view?.error
+  const retry = running ? view.retry : undefined
+  const waitDeadline = quietTurnDeadline(selectedAgent, view, !!(!cached && eventsConnected && targetReady && session?.opened && !session.linkInterrupted))
+  const subscribeToWait = useCallback((notify: () => void) => subscribeToQuietTurn(waitDeadline, notify), [waitDeadline])
+  const waiting = useSyncExternalStore(subscribeToWait, () => quietTurnLabel(waitDeadline))
   const currentStop = running && stopRequest?.chatKey === chatKey && stopRequest.turnId === interruptTurnIdOf(view) ? stopRequest : null
   const stopping = currentStop !== null
   // 中断失败回来时本轮可能已结束或已切走，只对仍在运行的同一轮提示失败。
@@ -234,10 +239,10 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   // 轮次开始事件可能先于用户消息，等本地气泡或轮次条目到达再显示进度。
   const waitingForTurnItems = running && (!view.activeTurnId || activeItemIds?.length === 0)
     && !pendingUser && !(preview && firstSendConfirmed)
-  const progress = approvals.length > 0 || (running && turnError) ? null
+  const progress = approvals.length > 0 || (running && (turnError || retry)) ? null
     : running ? view.activity === 'input' ? t('等待输入…')
       : view.activity === 'pending' ? t('等待审批…')
-        : waitingForTurnItems ? null : t('{agent} {phase}…', { agent: agentLabel(selectedAgent), phase: replyPhase(items, activeItemIds) })
+        : waiting ?? (waitingForTurnItems ? null : t('{agent} {phase}…', { agent: agentLabel(selectedAgent), phase: replyPhase(items, activeItemIds) }))
     : backgroundWorkLabel(relatedThreads, selectedThreadId) ?? null
   const compacting = compactionStarting || items.some((item) => item.kind === 'other' &&
     item.type === 'contextCompaction' && item.status === 'inProgress' && activeItemIds?.includes(item.id))
@@ -260,6 +265,8 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     previousTimeline.current = { items: flowItems, turns: view?.turns, running, entries }
     return entries
   }, [flowItems, view?.error, view?.turns, running, activeItemIds])
+  const errorEntryKey = currentTurnErrorEntryKey(view)
+  const currentError = errorEntryKey && timeline.some((entry) => entry.key === errorEntryKey) ? undefined : turnError
   const currentStopKey = interrupted ? latestStoppedEntryKey(timeline, view?.turns) : undefined
   const pendingSteerCount = useMemo(() => items.filter((item) => item.kind === 'user' && item.pendingSteer).length, [items])
   const loadEarlierHistory = useApp((s) => s.loadEarlierHistory)
@@ -267,7 +274,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const { scrollRef, contentRef, firstVisible, lastVisible, historyLoading, historyError, awayFromBottom, enterFrom,
     updateScroll, showEarlier, showNewer, jumpToLatest } = useChatScroll({
     chatKey, timeline, historyCursor: liveHistoryCursor, approvalCount: approvals.length,
-    progress, interrupted, turnError, pendingSteerCount, loadEarlierHistory,
+    progress, interrupted, turnError: currentError, pendingSteerCount, loadEarlierHistory,
     readingPosition: cached?.position,
     saveReadingPosition: activeId && fingerprint && selectedTargetId && selectedThreadId && !localDraft
       ? (position) => { void saveCachedHistoryPosition({ id: activeId, fp: fingerprint },
@@ -619,7 +626,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
               <ChatTranscript chatKey={chatKey} timeline={timeline} firstVisible={firstVisible} lastVisible={lastVisible} enterFrom={enterFrom}
                 view={view} items={items} selectedAgent={selectedAgent} activeItemIds={activeItemIds} fileActions={fileActions}
                 currentStopKey={currentStopKey} canContinue={canContinue} continueTurn={continueTurn}
-                interrupted={interrupted} progress={lastVisible === timeline.length ? progress : null} turnError={turnError}
+                interrupted={interrupted} progress={lastVisible === timeline.length ? progress : null} turnError={currentError} retry={retry}
                 submittingId={submittingId} onCancelSubmit={localDraft && pendingDraft && !pendingDraft.createAttempt
                   ? () => void cancelLocalDraftSend() : undefined}
                 eventsConnected={eventsConnected} replyOffline={!!cached || !eventsConnected || !session?.opened || !!session.linkInterrupted || sending}

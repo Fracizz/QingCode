@@ -35,7 +35,7 @@ import { SteerHistoryStore } from '../steerHistory'
 import { VERSION } from '../version'
 import { nativeAgentCwd } from '../workspace/paths'
 import { AgentRpcError, SCHEDULE_THREAD_BUSY, SCHEDULE_THREAD_BUSY_MESSAGE } from '../agentRpcError'
-import { parsePiDialog, piDialogQuestions, piDialogResponse, piNoticeText, PiExtensionUiState, type PiDialog } from './extensionUi'
+import { parsePiDialog, piDialogQuestions, piDialogResponse, piErrorText, piNoticeText, PiExtensionUiState, type PiDialog } from './extensionUi'
 import {
   emptyMapState,
   finishTurnNotifications,
@@ -953,7 +953,7 @@ export class PiHost extends JsonRpcAgentHost {
     if (event.type === 'auto_retry_start') {
       session.reportedRetryTurnId = session.turnId
       this.emitNotice(session, { kind: 'retry', turnId: session.turnId, attempt: finite(event.attempt), maxAttempts: finite(event.maxAttempts),
-        delayMs: finite(event.delayMs), text: piNoticeText(event.errorMessage), tone: 'warning' })
+        delayMs: finite(event.delayMs), text: piErrorText(event.errorMessage), tone: 'warning' })
     } else if (event.type === 'auto_retry_end' && session.reportedRetryTurnId === session.turnId) {
       if (event.success === true) this.emitNotice(session, { kind: 'retryRecovered', turnId: session.turnId })
       delete session.reportedRetryTurnId
@@ -972,9 +972,7 @@ export class PiHost extends JsonRpcAgentHost {
       if (message?.role === 'user') this.onUserMessage(session, session.turnId, message)
     }
     const ctx = { threadId: session.meta.id, turnId: session.turnId, cwd: session.meta.cwd }
-    const safeEvent = event.type === 'auto_retry_end' && event.success === false
-      ? { ...event, finalError: piNoticeText(event.finalError) } : event
-    const mapped = mapPiEventSafe(safeEvent, ctx, session.state)
+    const mapped = mapPiEventSafe(event, ctx, session.state)
     session.state = mapped.state
     for (const note of mapped.notifications) this.notify(note)
     if (mapped.turnEnd) {

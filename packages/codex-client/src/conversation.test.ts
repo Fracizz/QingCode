@@ -25,6 +25,7 @@ import {
 import type { ConversationState, ItemView, LoadableThread } from './conversation'
 import { pendingSteerItem, steerOutcome } from './steerDelivery'
 import { backgroundWorkLabel, sessionStatus, threadDisplayStatus } from './threadStatus'
+import { quietTurnDeadline, quietTurnLabel, subscribeToQuietTurn } from './turnDiagnostics'
 import { groupTurns, streamingReplyId } from './turnGroups'
 
 type Params = Record<string, unknown>
@@ -84,10 +85,11 @@ it('pi 重试占用当前轮错误提示，恢复后清除，旧轮事件不会�
   })
   const recovery = note(PI_SESSION_NOTICE_METHOD, { threadId, turnId: turn.id, kind: 'retryRecovered' })
   const running = reduce(emptyState(), [note('turn/started', { threadId, turn }), retry])
-  expect(running.threads[threadId]?.error).toContain('529 overloaded')
+  expect(running.threads[threadId]).toMatchObject({ error: '529 overloaded', retry: { attempt: 1, maxAttempts: 2, delayMs: 1000 } })
   expect(running.threads[threadId]?.items).toHaveLength(0)
   const recovered = applyNotification(running, recovery)
   expect(recovered.threads[threadId]?.error).toBeUndefined()
+  expect(recovered.threads[threadId]?.retry).toBeUndefined()
   const next = reduce(recovered, [
     note('turn/completed', { threadId, turn: { ...turn, status: 'completed' } }),
     note('turn/started', { threadId, turn: { ...turn, id: 'next' } }),
@@ -95,6 +97,77 @@ it('pi 重试占用当前轮错误提示，恢复后清除，旧轮事件不会�
     retry, recovery,
   ])
   expect(next.threads[threadId]).toMatchObject({ activeTurnId: 'next', error: '新错误' })
+})
+
+it('仅在线且已确认开轮的 Codex 会在无输出时显示等待说明', () => {
+  vi.useFakeTimers()
+  try {
+    const threadId = 'silent-thread'
+    const turn = { id: 'silent-turn', status: 'inProgress', items: [] }
+    const state = applyNotification(emptyState(), note('turn/started', { threadId, turn }))
+    const sent = applyNotification(state, note('item/completed', { threadId, turnId: turn.id, item: userItem }))
+    const view = sent.threads[threadId]
+    const deadline = quietTurnDeadline('codex', view, true)
+    expect(deadline).toBe(Date.now() + 60_000)
+    expect(quietTurnDeadline('claude', view, true)).toBeUndefined()
+    expect(quietTurnDeadline('codex', view, false)).toBeUndefined()
+    expect(quietTurnDeadline('codex', { ...view!, activity: 'pending' }, true)).toBeUndefined()
+    const elapsed = vi.fn()
+    const unsubscribe = subscribeToQuietTurn(deadline, elapsed)
+    vi.advanceTimersByTime(59_999)
+    expect(quietTurnLabel(deadline)).toBeNull()
+    expect(elapsed).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+    expect(quietTurnLabel(deadline)).toBe('已等待 1 分钟，尚未收到 Codex 输出')
+    expect(elapsed).toHaveBeenCalledOnce()
+    unsubscribe()
+
+    const reloaded = loadThread(sent, { id: threadId, turns: [turn] } as unknown as LoadableThread)
+    expect(quietTurnDeadline('codex', reloaded.threads[threadId], true)).toBe(deadline)
+    for (const event of [
+      note('error', { threadId, turnId: turn.id, willRetry: true, error: { message: 'capacity' } }),
+      note('item/agentMessage/delta', { threadId, turnId: turn.id, itemId: 'answer', delta: '开始回复' }),
+      note('item/started', { threadId, turnId: turn.id, item: item('commandExecution', 'command') }),
+      note('turn/completed', { threadId, turn: { ...turn, status: 'interrupted' } }),
+    ]) {
+      const next = applyNotification(sent, event)
+      expect(quietTurnDeadline('codex', next.threads[threadId], true)).toBeUndefined()
+    }
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('轮次结束后在原处保留已收到的错误，下一轮成功不覆盖，也不重复写入', () => {
+  const threadId = 'turn-errors'
+  const turn = { id: 'first', status: 'inProgress', items: [userItem] }
+  const completed = { id: 'second', status: 'completed', items: [] }
+  const error = '429 Too Many Requests\nrequest_id=req-123'
+  const state = reduce(emptyState(), [
+    note('turn/started', { threadId, turn }),
+    note('error', { threadId, turnId: turn.id, willRetry: true, error: { message: error } }),
+    note('thread/status/changed', { threadId, status: { type: 'idle' } }),
+    note('turn/completed', { threadId, turn: { ...turn, status: 'interrupted' } }),
+    note('turn/completed', { threadId, turn: completed }),
+  ])
+  const loaded = loadThread(state, { id: threadId, turns: [{ ...turn, status: 'interrupted' }, completed] } as unknown as LoadableThread)
+  const view = loaded.threads[threadId]!
+  expect(view.error).toBeUndefined()
+  expect(groupTurns(view.items, view.turns, false).map((entry) => entry.kind)).toEqual(['item', 'stopped', 'turnError'])
+  expect(groupTurns(view.items, view.turns, false).at(-1)).toMatchObject({ error, interrupted: true })
+  const history = loadThread(emptyState(), {
+    id: threadId, turns: [{ ...turn, status: 'failed', error: { message: error } }, completed],
+  } as unknown as LoadableThread).threads[threadId]!
+  expect(history.status).toBe('idle')
+  expect(groupTurns(history.items, history.turns, false).at(-1)).toMatchObject({ error, interrupted: false })
+
+  const lateError = reduce(emptyState(), [
+    note('turn/started', { threadId, turn }),
+    note('turn/completed', { threadId, turn: { ...turn, status: 'failed' } }),
+    note('error', { threadId, turnId: turn.id, willRetry: false, error: { message: error } }),
+  ]).threads[threadId]!
+  expect(lateError.error).toBe(error)
+  expect(groupTurns(lateError.items, lateError.turns, false).at(-1)).toMatchObject({ error })
 })
 
 it('pi 的最终输出和原生补丁替换较长预览', () => {

@@ -24,7 +24,7 @@ const CHAT_WIDTH_OPTIONS = [
 ] as const
 const TITLE_WIDTH_CLASS = 'min-w-0 max-w-[min(50%,40rem)]'
 
-/** 主区顶栏（参考 Codex）：当前会话标题 + 所在项目，右侧会话级操作。 */
+/** 主区顶栏：所在项目、当前对话及状态，右侧提供对话操作。 */
 export function MainHeader({ subagents, previewOpen = false }: {
   subagents?: ReactNode
   previewOpen?: boolean
@@ -126,16 +126,22 @@ export function MainHeader({ subagents, previewOpen = false }: {
 
   return (
     <div className="qn-toolbar relative flex h-11 shrink-0 items-center gap-2 px-4 text-ui-md @max-[28rem]:gap-1 @max-[28rem]:px-2">
+      {project && (
+        <span className="flex max-w-[min(25%,16rem)] shrink-0 items-center gap-1 text-ui text-qn-muted" data-qn-tip={`${project.name}\n${project.path}`}>
+          <FolderGit2 size={13} className="shrink-0" aria-hidden />
+          <span className="truncate @max-[32rem]:sr-only">{project.name}</span>
+        </span>
+      )}
       {project ? (
         <button
           type="button"
           aria-label={t('{label}：{title}', { label: listLabel, title })}
           data-qn-tip={threadId ? `${title}\n${listLabel}` : listLabel}
           data-qn-tip-align="start"
-          className={`-ml-1.5 flex ${TITLE_WIDTH_CLASS} items-center gap-2 rounded-md px-1.5 py-1 text-left font-medium text-qn-text outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover`}
+          className={`flex ${TITLE_WIDTH_CLASS} items-center gap-2 rounded-md px-1.5 py-1 text-left font-medium text-qn-text outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover`}
           onClick={revealInSidebar}
         >
-          {/* 有对话时定位入口移到状态徽标右侧，标题前只在无对话时提示这是项目对话列表。 */}
+          {/* 草稿还没有会话可定位，标题按钮打开项目对话列表。 */}
           {!threadId && <ListTree size={16} strokeWidth={1.75} className="shrink-0 text-qn-muted" aria-hidden />}
           <span className="truncate">{title}</span>
         </button>
@@ -147,13 +153,7 @@ export function MainHeader({ subagents, previewOpen = false }: {
           </span>
         </>
       )}
-      {project && (
-        <span className="hidden max-w-[min(25%,16rem)] shrink-0 items-center gap-1 text-ui text-qn-dim @min-[32rem]:flex" data-qn-tip={project.path}>
-          <FolderGit2 size={13} className="shrink-0" />
-          <span className="truncate">{project.name}</span>
-        </span>
-      )}
-      {threadId && <span role="status"><SessionStatusBadge status={status} /></span>}
+      {threadId && <span role="status" className="shrink-0"><SessionStatusBadge status={status} /></span>}
       {project && threadId && (
         <IconButton label={listLabel} tooltipSide="bottom" size="sm" className="-ml-0.5" onClick={revealInSidebar}>
           <MapPin size={13} strokeWidth={1.75} aria-hidden />
