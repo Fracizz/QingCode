@@ -22,7 +22,7 @@ concurrency:
 jobs:
   mirror:
     if: github.repository == 'Fracizz/QingCode'
-    runs-on: ubuntu-24.04
+    runs-on: windows-2025
     timeout-minutes: 45
     env:
       QINGCODE_GITEE_RELEASE_REPOSITORY: ${{ vars.QINGCODE_GITEE_RELEASE_REPOSITORY || 'FrancizTest_admin/qing-code' }}
