@@ -973,6 +973,14 @@ describe('模拟网关全链路', () => {
     expect(state().threads).toEqual(expect.arrayContaining([expect.objectContaining(claudeConversation)]))
     await state().restoreConversation('local', codexThread)
     expect(state().threads).toEqual(expect.arrayContaining([expect.objectContaining(codexThread)]))
+    archiveRpc.mockClear()
+    await expect(state().readStoragePath('local', codexThread)).resolves.toBe('C:\\Users\\demo\\.codex\\sessions\\rollout-t-demo.jsonl')
+    expect(archiveRpc).toHaveBeenCalledExactlyOnceWith(edited, 'codex.send', expect.objectContaining({
+      targetId: 'local', agent: 'codex', msg: expect.objectContaining({
+        method: 'thread/read', params: { threadId: codexThread.id, includeTurns: false },
+      }),
+    }))
+    expect(state()).toMatchObject({ page: 'threads', selectedThreadId: null })
     await state().renameConversation('local', codexThread.id, '手机重命名的对话')
     expect(state().threads).toEqual(expect.arrayContaining([expect.objectContaining({ ...codexThread, title: '手机重命名的对话' })]))
     await state().archiveConversation('local', codexThread)

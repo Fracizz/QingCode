@@ -34,6 +34,7 @@ import {
   prependThreadHistory,
   projectPathKey,
   QUOTA_ACTIVITY_EVENT,
+  readConversationStoragePath,
   readEarlierPlan,
   readQuotaActivity,
   readThreadHistoryPage,
@@ -141,6 +142,7 @@ import type {
   AgentKind,
   Connection,
   ConnectionStatus,
+  ConnectionVersionNotice,
   Credentials,
   FsEntry,
   FsListResult,
@@ -251,6 +253,7 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
   connections: Connection[]
   activeId: string | null
   connectionStatus: Record<string, ConnectionStatus>
+  connectionVersionNotices: Record<string, ConnectionVersionNotice>
   connectionLatencyMs: Record<string, number | null>
   needsRepair: Record<string, RepairReason>
   form: FormState | null
@@ -336,6 +339,7 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
   }) => Promise<boolean>
   restoreLocalConversation: (chat?: SavedChat) => Promise<boolean>
   loadEarlierHistory: (beforeApply: () => void) => Promise<void>
+  readStoragePath: (targetId: string, thread: Pick<ThreadSummary, 'agent' | 'id'>) => Promise<string | null>
   archiveConversation: (targetId: string, thread: Pick<ThreadSummary, 'agent' | 'id'>) => Promise<void>
   /** 归档无法打开的对话；目标机也找不到它时改为只在手机上归档。 */
   archiveMissingThread: (missing: MissingThread) => Promise<void>
@@ -1620,6 +1624,7 @@ export const useApp = create<AppState>((set, get, api) => {
     connections: [],
     activeId: null,
     connectionStatus: {},
+    connectionVersionNotices: {},
     connectionLatencyMs: {},
     needsRepair: {},
     form: null,
@@ -2635,6 +2640,17 @@ export const useApp = create<AppState>((set, get, api) => {
       } catch (error) {
         if (isCurrent()) throw error
       }
+    },
+
+    readStoragePath: async (targetId, thread) => {
+      if (!AGENT_CAPABILITIES[thread.agent].sessionStoragePath) return null
+      const epoch = desktopConnection.desktopEpoch
+      const path = await desktopConnection.whileConnected(async () => {
+        const session = await conversationSession(targetId, thread.agent, epoch)
+        return readConversationStoragePath(session.rpc, thread.id)
+      })
+      if (epoch !== desktopConnection.desktopEpoch) throw new Error(t('电脑连接已切换'))
+      return path
     },
 
     archiveConversation: async (targetId, thread) => {

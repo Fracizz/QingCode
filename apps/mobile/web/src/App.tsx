@@ -57,6 +57,10 @@ export function App() {
   const [pairLink, setPairLink] = useState<string | null>(null)
   const eventsConnected = useApp((s) => s.eventsConnected)
   const fileViewerOpen = useApp((s) => s.viewer !== null)
+  const versionWarning = useApp((s) => {
+    const notice = s.activeId ? s.connectionVersionNotices[s.activeId] : undefined
+    return notice?.incompatible ? notice.message : undefined
+  })
   const rawConnectionWarning = useApp((s) => s.activeId && !s.needsRepair[s.activeId] ? s.eventsError : null)
   // 记录当前电脑本次是否连上过：连上过的短暂失联延迟提示，从未连上则立即提示。
   const [connectedDesktop, setConnectedDesktop] = useState<string | null>(null)
@@ -65,7 +69,8 @@ export function App() {
     // 网页打开工作台后即加载对话页面，避免离线点开缓存时还要下载代码。
     if (browserBuild && eventsConnected && activeId) void Promise.allSettled([loadChatPage(), loadThreadsPage()])
   }, [eventsConnected, activeId])
-  const connectionWarning = useCalmWarning(rawConnectionWarning, connectedDesktop !== null && connectedDesktop === activeId)
+  const offlineWarning = useCalmWarning(rawConnectionWarning, connectedDesktop !== null && connectedDesktop === activeId)
+  const connectionWarning = versionWarning ?? offlineWarning
 
   useEffect(() => {
     const stopObserving = startWorkspaceObserver()
@@ -135,7 +140,7 @@ export function App() {
       {showConnections && <InkBloom />}
       {connectionWarning && page !== 'form' && (
         <div className="qn-app-banner shrink-0 border-b border-qn-border bg-qn-panel px-3 pt-2" role="status">
-          <Note message={connectionWarning} tone="warn" actionLabel={t('立即重连')}
+          <Note message={connectionWarning} tone={versionWarning ? 'error' : 'warn'} actionLabel={t('立即重连')}
             onAction={() => void useApp.getState().retryRecovery()} />
         </div>
       )}

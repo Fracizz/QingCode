@@ -396,6 +396,28 @@ describe('EventStreamController', () => {
     expect(schedule).not.toHaveBeenCalled()
   })
 
+  it('协议不兼容立即报告并允许使用原连接重试', async () => {
+    const { gateway } = fakeStreamGateway()
+    gateway.openEvents.mockRejectedValueOnce(Object.assign(new Error('连接协议不兼容'), { code: 'incompatible_protocol' }))
+    const handlers = {
+      onEvent: vi.fn(), onOpen: vi.fn(), onClose: vi.fn(),
+      onRepair: vi.fn(), onUnavailable: vi.fn(), onIncompatibleProtocol: vi.fn(),
+    }
+    const controller = new EventStreamController(gateway, () => CONN, handlers)
+    try {
+      controller.start()
+      await flush()
+      expect(handlers.onIncompatibleProtocol).toHaveBeenCalledExactlyOnceWith('连接协议不兼容')
+      expect(handlers.onRepair).not.toHaveBeenCalled()
+      expect(handlers.onUnavailable).not.toHaveBeenCalled()
+      await controller.retry(true)
+      expect(handlers.onOpen).toHaveBeenCalledExactlyOnceWith(true)
+      expect(gateway.openEvents).toHaveBeenLastCalledWith(CONN, expect.any(AbortSignal))
+    } finally {
+      controller.stop()
+    }
+  })
+
   it('换网立即替换旧拨号，忽略迟到错误并合并重复唤醒', async () => {
     vi.useFakeTimers()
     const { gateway } = fakeStreamGateway()
