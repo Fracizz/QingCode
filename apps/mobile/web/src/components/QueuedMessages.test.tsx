@@ -5,6 +5,7 @@ import { expect, it, vi } from 'vitest'
 import { appendImageNote } from '@qn/codex-client'
 import type { QueuedSend } from '../queuedSends'
 import { useApp } from '../store'
+import { clearToasts, useToasts } from '../toast'
 import { QueuedMessages } from './QueuedMessages'
 
 it('行内只留引导、更多、移除，新会话入口在更多面板中且需确认后发送', async () => {
@@ -15,6 +16,15 @@ it('行内只留引导、更多、移除，新会话入口在更多面板中且�
   const root = createRoot(host)
   const prototype = HTMLDialogElement.prototype
   const methods = Object.getOwnPropertyDescriptors(prototype)
+  const execCommand = Object.getOwnPropertyDescriptor(document, 'execCommand')
+  const copySelection = vi.fn()
+  const copy = vi.fn((command: string) => {
+    const selected = document.activeElement
+    if (command !== 'copy' || !(selected instanceof HTMLTextAreaElement) || !selected.closest('dialog[open]')) return false
+    copySelection(selected.value, selected.selectionStart, selected.selectionEnd)
+    return true
+  })
+  Object.defineProperty(document, 'execCommand', { configurable: true, value: copy })
   Object.defineProperties(prototype, {
     showModal: { configurable: true, value(this: HTMLDialogElement) { this.open = true } },
     close: { configurable: true, value(this: HTMLDialogElement) { this.open = false } },
@@ -23,6 +33,7 @@ it('行内只留引导、更多、移除，新会话入口在更多面板中且�
   const send = vi.fn().mockResolvedValue(true)
   const save = vi.fn().mockResolvedValue(true)
   const retry = vi.fn().mockResolvedValue(undefined)
+  const remove = vi.fn()
   let finishSteer: (sent: boolean) => void = () => {}
   const steer = vi.fn(() => new Promise<boolean>((resolve) => { finishSteer = resolve }))
   const message: QueuedSend = {
@@ -45,7 +56,8 @@ it('行内只留引导、更多、移除，新会话入口在更多面板中且�
       useApp.setState({
         activeId: 'desktop', selectedTargetId: 'local', selectedAgent: 'codex', selectedThreadId: 'thread',
         eventsConnected: true, queuedSends: { [key('codex')]: [message, skillOnly, compact, plain, imageMessage], [key('claude')]: [message, slashMessage] },
-        beginQueuedEdit: () => release, editQueuedSend: save, sendQueuedInNewThread: send, retryQueuedSend: retry, steerQueuedSend: steer,
+        beginQueuedEdit: () => release, editQueuedSend: save, sendQueuedInNewThread: send, removeQueuedSend: remove,
+        retryQueuedSend: retry, steerQueuedSend: steer,
       })
       root.render(<QueuedMessages running canSteer />)
     })
@@ -124,6 +136,24 @@ it('行内只留引导、更多、移除，新会话入口在更多面板中且�
     await act(() => button('重新编辑').click())
     expect(host.querySelector('textarea')?.value).toBe('/review /plan')
     expect(button('保存').disabled).toBe(true)
+    const copyButton = button('复制')
+    expect(copyButton.nextElementSibling).toBe(button('取消'))
+    const textarea = host.querySelector('textarea')!
+    const draft = '/review\n补充说明'
+    await act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, draft)
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const releasesBeforeCopy = release.mock.calls.length
+    await act(() => { copyButton.focus(); copyButton.click() })
+    expect(copy).toHaveBeenCalledExactlyOnceWith('copy')
+    expect(copySelection).toHaveBeenCalledExactlyOnceWith(draft, 0, draft.length)
+    expect(useToasts.getState().items).toMatchObject([{ message: '已复制', tone: 'ok' }])
+    expect(copyButton.closest('dialog')?.open).toBe(true)
+    expect(document.activeElement).toBe(copyButton)
+    expect(textarea.value).toBe(draft)
+    expect(save).not.toHaveBeenCalled()
+    expect(release).toHaveBeenCalledTimes(releasesBeforeCopy)
     await act(() => button('取消').click())
 
     const imageMenu = [...host.querySelectorAll<HTMLButtonElement>('button[aria-label="更多操作"]')].at(-1)!
@@ -144,8 +174,19 @@ it('行内只留引导、更多、移除，新会话入口在更多面板中且�
     await act(() => root.render(<QueuedMessages running={false} canSteer={false} />))
     expect(button('引导')).toBeUndefined()
     expect(host.querySelectorAll('li .qn-queue-steer')).toHaveLength(1)
+    let finishRetry = () => {}
+    retry.mockImplementationOnce(() => new Promise<void>((resolve) => { finishRetry = resolve }))
+    await act(() => useApp.setState({ eventsConnected: false }))
+    expect(button('立即发送').disabled).toBe(false)
     await act(() => button('立即发送').click())
     expect(retry).toHaveBeenCalledExactlyOnceWith(message.id)
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('发送中')
+    expect(host.querySelector('[role="status"] .qn-spin')).not.toBeNull()
+    expect(button('移除排队消息 1').disabled).toBe(false)
+    await act(() => button('移除排队消息 1').click())
+    expect(remove).toHaveBeenCalledExactlyOnceWith(message.id)
+    await act(() => finishRetry())
+    await act(() => useApp.setState({ eventsConnected: true }))
     const archiveError = 'session thread is archived. Run `codex unarchive thread` to unarchive it first.'
     await act(() => useApp.setState({ queuedSends: { [key('codex')]: [{ ...message, error: archiveError }] } }))
     expect(host.querySelector('[role="status"]')?.textContent).toBe('对话已归档')
@@ -162,6 +203,9 @@ it('行内只留引导、更多、移除，新会话入口在更多面板中且�
       else Reflect.deleteProperty(prototype, name)
     }
     host.remove()
+    if (execCommand) Object.defineProperty(document, 'execCommand', execCommand)
+    else Reflect.deleteProperty(document, 'execCommand')
+    clearToasts()
     useApp.setState(initial)
     vi.unstubAllGlobals()
   }

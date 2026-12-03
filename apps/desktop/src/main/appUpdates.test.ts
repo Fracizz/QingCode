@@ -81,3 +81,61 @@ it('启动检查只读取元数据，验证下载后才允许覆盖安装并重�
     await rm(directory, { recursive: true, force: true })
   }
 })
+
+it('按顺序合并 Gitee 安装包分片，校验不通过时无法安装', async () => {
+  vi.resetModules()
+  vi.clearAllMocks()
+  vi.stubGlobal('__QN_GITEE_RELEASE_REPOSITORY__', 'qingcode/next')
+  const { registerAppUpdates: register } = await import('./appUpdates')
+  const directory = await mkdtemp(join(tmpdir(), 'qn-split-update-test-'))
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+  Object.defineProperty(process, 'platform', { value: 'win32' })
+  mocks.getPath.mockReturnValue(directory)
+
+  const version = '0.0.4'
+  const name = `QingCode-Next-${version}-x64.exe`
+  const base = `https://gitee.com/qingcode/next/releases/download/next-v${version}/`
+  const first = Buffer.from('installer ')
+  const second = Buffer.from('content')
+  const installer = Buffer.concat([first, second])
+  const checksumName = `SHA256SUMS-${version}.txt`
+  const digest = createHash('sha256').update(installer).digest('hex')
+  const index = `https://gitee.com/api/v5/repos/qingcode/next/releases?per_page=100`
+  const assets = [`${name}.part02`, checksumName, `${name}.part01`]
+    .map((name) => ({ name, browser_download_url: base + name }))
+  const responses = new Map([
+    ['https://api.github.com/repos/Fracizz/QingCode/releases?per_page=100', Buffer.from('[]')],
+    [index, Buffer.from(JSON.stringify([{ tag_name: `next-v${version}`, assets }]))],
+    [base + checksumName, Buffer.from(`${digest}  ${name}\n`)],
+    [base + name + '.part01', first],
+    [base + name + '.part02', Buffer.from('invalid')],
+  ])
+  mocks.request.mockImplementation(({ url }: { url: string }) => {
+    const data = responses.get(url)
+    const request = Object.assign(new EventEmitter(), {
+      setHeader: vi.fn(), abort: vi.fn(), followRedirect: vi.fn(),
+      end: () => queueMicrotask(() => request.emit('response', Object.assign(Readable.from(data ? [data] : []),
+        { statusCode: data ? 200 : 404, headers: {} }))),
+    })
+    return request
+  })
+  const mainFrame = {}
+  const contents = { mainFrame, send: vi.fn(), isDestroyed: () => false }
+  const invoke = (method: string, ...args: unknown[]) => mocks.handle.mock.calls
+    .find(([name]) => name === method)![1]({ senderFrame: mainFrame }, ...args)
+
+  try {
+    register(() => contents as never, false)
+    expect(await invoke('updates:check')).toMatchObject({ version, assets: [{ parts: expect.any(Array) }] })
+    await expect(invoke('updates:download', version, 'Gitee')).rejects.toThrow('integrity')
+    expect(await invoke('updates:install', version)).toBe(false)
+
+    responses.set(base + name + '.part02', second)
+    expect(await invoke('updates:download', version, 'Gitee')).toBe(true)
+    expect(await readFile(join(directory, 'app-updates', name))).toEqual(installer)
+  } finally {
+    vi.unstubAllGlobals()
+    Object.defineProperty(process, 'platform', platform)
+    await rm(directory, { recursive: true, force: true })
+  }
+})

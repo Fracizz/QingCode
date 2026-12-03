@@ -12,6 +12,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { browserBuild } from '../browserGateway'
 import { prepareBrowserImages } from '../browserImages'
 import { callDevice } from '../client'
+import { copyWithFeedback } from '../clipboard'
 import { attachmentBytes, IMAGE_BYTES, insertFileMention, isDraftImage, MAX_IMAGES, mentionAt, type DraftImage } from '../composerLogic'
 import { useMobilePreferences } from '../mobilePreferences'
 import { suggestFiles, type ProjectFile } from '../projectApi'
@@ -673,6 +674,9 @@ export function Composer({
         </div>
         {queuedEdit ? (
           <div className="qn-composer-toolbar justify-end gap-2">
+            <Button disabled={!text.trim()} onClick={(event) => void copyWithFeedback(text, { from: event.currentTarget })}>
+              {t('复制')}
+            </Button>
             <Button type="button" disabled={sending} onClick={queuedEdit.cancel}>{t('取消')}</Button>
             <Button type="button" variant="primary" disabled={!queuedEdit.canSave} onClick={queuedEdit.save}>{t('保存')}</Button>
           </div>

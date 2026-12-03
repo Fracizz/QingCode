@@ -1471,6 +1471,7 @@ export const useApp = create<AppState>((set, get, api) => {
     drafts: { key: currentDraftKey, get: (key) => drafts[key], save: saveDraft, saveActiveChat },
     patchSession,
     withSession: (targetId, agent, nav, waitFor) => agentSessions.withSession(targetId, agent, nav, waitFor),
+    waitForEvents: (desktopId, isCurrent) => desktopConnection.waitForEvents(desktopId, isCurrent),
     reloadConversation: (session, threadId, isCurrent) => agentSessions.reloadConversation(session, threadId, isCurrent),
     waitForRecovery: (key) => agentSessions.waitForRecovery(key),
     retryQueueHistory: (conn, session, threadId) => agentSessions.retryQueueHistory(conn, session, threadId),

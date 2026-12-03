@@ -22,7 +22,7 @@ import type {
 type JsonRecord = Record<string, unknown>
 
 /** 返回系统是否会自行确认复制成功。旧版原生桥只返回 ok。 */
-export async function copyText(text: string): Promise<boolean> {
+export async function copyText(text: string, from?: HTMLElement): Promise<boolean> {
   if (getWindowNativePort()) {
     const result = await callDevice<{ systemFeedback?: boolean }>('clipboard.write', { text })
     return result?.systemFeedback === true
@@ -32,17 +32,23 @@ export async function copyText(text: string): Promise<boolean> {
     return false
   }
   // 局域网 HTTP 页面没有异步剪贴板 API，复制仍由用户点按触发。
+  // 模态弹层外无法聚焦或选中文本，临时输入框需放在当前弹层中。
+  const dialog = from?.closest('dialog[open]')
+  const focused = document.activeElement
   const area = document.createElement('textarea')
   area.value = text
   area.readOnly = true
   area.style.cssText = 'position:fixed;top:0;left:0;opacity:0'
-  document.body.appendChild(area)
+  const container = dialog ?? document.body
+  container.appendChild(area)
   try {
+    if (dialog) area.focus({ preventScroll: true })
     area.select()
     area.setSelectionRange(0, text.length)
     if (!document.execCommand?.('copy')) throw new NativeRequestError(t('复制失败'), 'clipboard')
   } finally {
     area.remove()
+    if (focused instanceof HTMLElement && dialog?.contains(focused)) focused.focus({ preventScroll: true })
   }
   return false
 }

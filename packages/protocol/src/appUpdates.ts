@@ -8,6 +8,7 @@ export const giteeReleaseRepository = repositoryPattern.test(configuredRepositor
 export type UpdateSource = 'GitHub' | 'Gitee'
 export type UpdatePlatform = 'windows' | 'android'
 export type UpdateNotes = { zh?: string; en?: string }
+type UpdatePart = { url: string; size?: number }
 export type UpdateAsset = {
   source: UpdateSource
   name: string
@@ -15,20 +16,27 @@ export type UpdateAsset = {
   size?: number
   sha256?: string
   checksumUrl?: string
+  parts?: UpdatePart[]
 }
 export type AppUpdate = { version: string; notes: UpdateNotes; assets: UpdateAsset[] }
 export type UpdateProgress = { received: number; total?: number }
 
-export const appReleasePages = [
+export const appReleasePages: ReadonlyArray<{ source: UpdateSource; url: string }> = [
   { source: 'GitHub', url: `https://github.com/${githubReleaseRepository}/releases` },
   ...(giteeReleaseRepository ? [{ source: 'Gitee', url: `https://gitee.com/${giteeReleaseRepository}/releases` }] : []),
 ]
+
+export function orderUpdateSources<T extends { source: UpdateSource }>(items: readonly T[], locale: 'zh' | 'en'): T[] {
+  const preferred = locale === 'zh' ? 'Gitee' : 'GitHub'
+  return [...items].sort((a, b) => Number(b.source === preferred) - Number(a.source === preferred))
+}
 
 type Repository = { source: UpdateSource; slug: string }
 type ReadMetadata = (url: string) => Promise<unknown>
 const versionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-beta\.(0|[1-9]\d*))?$/
 const sumPattern = /^[a-f0-9]{64}$/i
 const maxPackageBytes = 512 * 1024 * 1024
+const maxInstallerParts = 6
 
 function versionParts(value: string): number[] | undefined {
   const match = versionPattern.exec(value)
@@ -133,20 +141,40 @@ async function readOffers(
   }).sort((a, b) => compareUpdateVersions(b.version, a.version))
 
   const getOffer = async ({ release, tag, version }: typeof candidates[number]): Promise<AppUpdate | undefined> => {
-    let files = Array.isArray(release.assets) ? release.assets : []
     const name = `QingCode-Next-${version}-${platform === 'windows' ? 'x64.exe' : 'android.apk'}`
     const checksum = `SHA256SUMS-${version}.txt`
-    if (repository.source === 'Gitee') {
-      // Gitee 的发行版列表可能只有源码归档，安装包在发行版附件里。
-      const id = release.id
-      if (Number.isSafeInteger(id) && Number(id) > 0) {
-        const attachments = await read(`${url}/${id}/attach_files?per_page=100`).catch(() => undefined)
-        if (Array.isArray(attachments)) files = [...attachments, ...files]
+    const findAsset = (files: unknown[], fileName: string) => files.map((entry) => assetDetails(entry, fileName, repository, tag)).find(Boolean)
+    let files = Array.isArray(release.assets) ? release.assets : []
+    let asset = findAsset(files, name)
+    let manifest = findAsset(files, checksum)
+    const id = release.id
+    const splitInstaller = () => {
+      const matchingParts = Array.from({ length: maxInstallerParts }, (_, index) =>
+        findAsset(files, `${name}.part${String(index + 1).padStart(2, '0')}`))
+      const parts = matchingParts.filter((part) => part !== undefined)
+      // 上传端最后发布整包校验清单。分片必须从 01 连续编号，下载后校验合并内容。
+      if (parts.length >= 2 && matchingParts.slice(0, parts.length).every(Boolean)) {
+        const declaredBytes = parts.every((part) => part.size !== undefined)
+          ? parts.reduce((total, part) => total + part.size!, 0) : undefined
+        if (declaredBytes !== undefined && declaredBytes > maxPackageBytes) return undefined
+        return { name, source: 'Gitee', url: parts[0]!.url, size: declaredBytes,
+          parts: parts.map(({ url, size }) => ({ url, size })) } satisfies UpdateAsset
       }
     }
-    const asset = files.map((entry) => assetDetails(entry, name, repository, tag)).find(Boolean)
+    if (repository.source === 'Gitee') {
+      if (!asset && manifest && platform === 'windows') asset = splitInstaller()
+      if ((!asset || (platform === 'windows' && !asset.sha256 && !manifest)) &&
+          Number.isSafeInteger(id) && Number(id) > 0) {
+        // 已在发行版列表提供附件时直接使用，旧镜像只有源码归档时再读取附件接口。
+        const attachments = await read(`${url}/${id}/attach_files?per_page=100`).catch(() => undefined)
+        if (Array.isArray(attachments)) {
+          files = [...attachments, ...files]
+          manifest = findAsset(files, checksum)
+          asset = findAsset(files, name) ?? (manifest && platform === 'windows' ? splitInstaller() : undefined)
+        }
+      }
+    }
     if (!asset) return undefined
-    const manifest = files.map((entry) => assetDetails(entry, checksum, repository, tag)).find(Boolean)
     if (platform === 'windows' && !asset.sha256 && !manifest) return undefined
     return {
       version,

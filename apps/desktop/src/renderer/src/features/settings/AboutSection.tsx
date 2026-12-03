@@ -1,5 +1,5 @@
-import { t } from '@qn/codex-client'
-import { appReleasePages } from '../../../../../../../packages/protocol/src/appUpdates'
+import { getLocale, t } from '@qn/codex-client'
+import { appReleasePages, orderUpdateSources } from '../../../../../../../packages/protocol/src/appUpdates'
 import { WebLink } from '../files/LinkMenu'
 import { checkForAppUpdates } from '../updates/AppUpdateDialog'
 import { useSettings } from './settingsStore'
@@ -25,7 +25,7 @@ export function AboutSection() {
       )}
       <SettingRow title={t('发行版下载')}>
         <div className="flex flex-wrap gap-2">
-          {appReleasePages.map(({ source, url }) => (
+          {orderUpdateSources(appReleasePages, getLocale()).map(({ source, url }) => (
             <WebLink key={source} className="qn-button-subtle" href={url}>{source}</WebLink>
           ))}
         </div>

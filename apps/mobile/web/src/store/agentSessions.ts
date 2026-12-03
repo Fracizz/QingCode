@@ -531,10 +531,11 @@ export function createAgentSessions({
       const queueAddresses = new Map(queued().map((address) => [address.threadId, address]))
       const threadIds = new Set([...session.queueHistoryPending, ...queueAddresses.keys()])
       const selected = showsConversation(session) ? get().selectedThreadId : null
-      // 断线期间可能错过 turn/completed：正在看的会话仍显示运行中时也重新读取，避免卡在运行中。
+      // 旧网关可能只返回目标游标。手机尚未应用到该游标时，空闲对话也可能漏掉整轮消息。
+      const replayBehind = info.lastSeq !== null && info.lastSeq > (session.transport.getLastSeq() ?? 0)
       const selectedView = selected ? get().sessions[session.key]?.state.threads[selected] : undefined
       const overflow = session.transport.consumeReplayOverflow()
-      if (selected && (!session.opened || session.linkInterrupted || restarted || info.truncated || overflow ||
+      if (selected && (!session.opened || session.linkInterrupted || restarted || info.truncated || overflow || replayBehind ||
           !selectedView || selectedView.status === 'running' || (!selectedView.items.length && !selectedView.historyCursor))) threadIds.add(selected)
       // attach 的 HTTP 回包可能早于事件流；用当前会话状态判断队列能否继续。
       let activeHistoryPending = false
