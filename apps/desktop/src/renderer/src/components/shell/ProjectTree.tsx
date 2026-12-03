@@ -657,7 +657,6 @@ function ThreadList({ project, active, runningFirst, list, defaultThreads, prefs
           message={threadsError}
           variant="compact"
           className="mx-1 mt-1"
-          retryIcon
           onRetry={() => void refreshThreads({ targetId, cwd })}
         />
       )}

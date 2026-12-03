@@ -93,7 +93,13 @@ export function isArchivedThreadError(error: unknown): boolean {
   return message === ARCHIVED_THREAD_ERROR || archivedThreadPattern.test(message.trim())
 }
 
+export function isThreadListTimeout(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : error
+  return message === 'Codex request timed out: thread/list'
+}
+
 export function describeThreadError(message: string): string {
+  if (isThreadListTimeout(message)) return t('加载对话列表超时')
   if (isArchivedThreadError(message)) return translateMessage(ARCHIVED_THREAD_ERROR)
   if (isCodexHistoryMissing(message)) {
     return t('当前 Codex 找不到这条对话的历史。请确认目标主机和 Codex 配置目录，或新建对话继续。')

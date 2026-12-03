@@ -130,6 +130,7 @@ export default {
     "The Agent's tools will run in Claude's bypass-permissions mode without asking for confirmation.",
 
   // 会话历史
+  '加载对话列表超时': 'Loading the session list timed out',
   '已取消打开对话': 'Opening the session was cancelled',
   '对话已归档，请先恢复。': 'This conversation is archived. Restore it to continue.',
   '当前 Codex 找不到这条对话的历史。请确认目标主机和 Codex 配置目录，或新建对话继续。':
