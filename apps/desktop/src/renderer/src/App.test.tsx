@@ -388,7 +388,8 @@ it('可选择主机和目录创建项目，信任随项目移除', async () => {
     const projectButton = host.querySelector<HTMLButtonElement>('aside button[data-qn-tip="我的项目"]')!
     expect(projectButton).toBeTruthy()
     expect(projectButton.getAttribute('aria-expanded')).toBe('true')
-    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' })
+    expect(projectButton.getAttribute('aria-current')).toBe('location')
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center', inline: 'nearest' })
 
     await act(() => trigger.click())
     expect(dialog('创建项目').querySelector<HTMLInputElement>('[aria-label="项目名称"]')!.value).toBe('')

@@ -626,9 +626,14 @@ it.each(['grouped', 'mixed'] as const)('工作区搜索打开结果并定位到�
   const noop = () => {}
   const onSelect = vi.fn((id: string) => useTargets.setState({ selectedId: id }))
   const scrolled: HTMLElement[] = []
+  const scrollOptions: ScrollIntoViewOptions[] = []
   const originalScroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
   Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
-    configurable: true, value(this: HTMLElement) { scrolled.push(this) },
+    configurable: true,
+    value(this: HTMLElement, options: ScrollIntoViewOptions) {
+      scrolled.push(this)
+      scrollOptions.push(options)
+    },
   })
 
   try {
@@ -712,6 +717,8 @@ it.each(['grouped', 'mixed'] as const)('工作区搜索打开结果并定位到�
     const projectRow = host.querySelector<HTMLButtonElement>('button[data-qn-tip="Alpha"]')!
     expect(document.activeElement).toBe(projectRow)
     expect(scrolled).toEqual([threadRow, projectRow])
+    expect(scrollOptions.at(-1)?.block).toBe('center')
+    expect(projectRow.getAttribute('aria-current')).toBe('location')
     expect(open).toHaveBeenCalledOnce()
     expect(useCodex.getState().currentThreadId).toBe(older.id)
 
@@ -734,6 +741,31 @@ it.each(['grouped', 'mixed'] as const)('工作区搜索打开结果并定位到�
       mixedOrder: [other.id, project.id],
     })))
     expect(scrolled).toEqual([threadRow, projectRow, projectRow, projectRow])
+
+    // 同名项目跨主机时定位点击的那行，而不是保留在当前项目上。
+    const localAlpha = { ...project, id: 'alpha-local', targetId: LOCAL_TARGET.id, path: '/local/Alpha' }
+    await act(() => useProjects.setState(({ byTarget }) => ({
+      byTarget: { ...byTarget, [LOCAL_TARGET.id]: { ...byTarget[LOCAL_TARGET.id]!, projects: [localAlpha] } },
+    })))
+    await act(() => button.click())
+    const nextQuery = host.querySelector<HTMLInputElement>('input[aria-label="搜索项目"]')!
+    await act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(nextQuery, 'Alpha')
+      nextQuery.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    })
+    const localResult = [...host.querySelectorAll<HTMLButtonElement>('button[data-search-result]')]
+      .find((row) => row.textContent?.includes(localAlpha.path))!
+    expect(results()).toHaveLength(2)
+    await act(() => localResult.click())
+    const localRow = host.querySelector<HTMLButtonElement>('[data-sort-row="alpha-local"] button[aria-current="location"]')!
+    expect(localRow).not.toBeNull()
+    expect(projectRow.hasAttribute('aria-current')).toBe(false)
+    expect(document.activeElement).toBe(localRow)
+    expect(scrolled.at(-1)).toBe(localRow)
+    expect(scrollOptions.at(-1)?.block).toBe('center')
+    expect(button.getAttribute('aria-expanded')).toBe('false')
+    expect(select).toHaveBeenLastCalledWith(localAlpha)
+    expect(useCodex.getState().currentCwd).toBe(localAlpha.path)
   } finally {
     await act(() => root.unmount())
     host.remove()
