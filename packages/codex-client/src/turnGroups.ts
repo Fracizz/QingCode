@@ -4,6 +4,12 @@ import type { ItemView, ThreadView, TurnMeta } from './conversation'
 type MessageEntry = { kind: 'item'; key: string; item: ItemView }
 
 type StoppedTurnEntry = { kind: 'stopped'; key: string; durationMs: number | null }
+type TurnErrorEntry = { kind: 'turnError'; key: string; error: string; interrupted: boolean }
+
+export function currentTurnErrorEntryKey(thread: ThreadView | undefined): string | undefined {
+  const turn = thread?.turns?.at(-1)
+  if (turn?.outcome === 'failed' && turn.error && turn.error === thread?.error) return `error-${turn.id}`
+}
 
 export function latestStoppedEntryKey(entries: readonly { kind: string; key: string }[], turns: readonly TurnMeta[] | undefined): string | undefined {
   const latestTurn = turns?.at(-1)
@@ -12,10 +18,10 @@ export function latestStoppedEntryKey(entries: readonly { kind: string; key: str
     if (entries.some((entry) => entry.kind === 'stopped' && entry.key === key)) return key
   }
   // 最新一轮没有可见条目时，复用末尾合并后的中断提示。
-  const lastEntry = entries.at(-1)
+  const lastEntry = entries.findLast((entry) => entry.kind !== 'turnError')
   return lastEntry?.kind === 'stopped' ? lastEntry.key : undefined
 }
-type TimelineEntry = MessageEntry | StoppedTurnEntry
+type TimelineEntry = MessageEntry | StoppedTurnEntry | TurnErrorEntry
 
 export type FlowEntry = MessageEntry | { kind: 'tools'; key: string; items: ItemView[] }
 
@@ -32,6 +38,7 @@ export function changedStreamingReply(items: readonly ItemView[], previous: read
 export type TurnEntry =
   | FlowEntry
   | StoppedTurnEntry
+  | TurnErrorEntry
   /** 已结束一轮的过程（思考、工具、中间说明）收成"工作了 4m 56s"，只露出最终回复。 */
   | { kind: 'work'; key: string; durationMs: number | null; entries: FlowEntry[]; reply?: { id: string; completedAtMs?: number } }
 
@@ -79,11 +86,12 @@ export function mergeAdjacentStops<T extends { kind: string }>(entries: readonly
 
 export function turnTimeline(items: readonly ItemView[], turns: readonly TurnMeta[] | undefined): TimelineEntry[] {
   const messages = items.map((item): MessageEntry => ({ kind: 'item', key: item.id, item }))
-  if (!turns?.some((turn) => turn.outcome === 'interrupted')) return messages
+  if (!turns?.some((turn) => turn.outcome === 'interrupted' || (turn.outcome === 'failed' && turn.error))) return messages
 
   const positions = new Map(items.map((item, index) => [item.id, index]))
-  const stops = new Map<number, StoppedTurnEntry[]>()
+  const afterTurns = new Map<number, (StoppedTurnEntry | TurnErrorEntry)[]>()
   const stopByItem = new Map<string, StoppedTurnEntry>()
+  const errorByItem = new Map<string, string>()
   let nextStart = items.length
   for (let index = turns.length - 1; index >= 0; index--) {
     const turn = turns[index]!
@@ -95,28 +103,36 @@ export function turnTimeline(items: readonly ItemView[], turns: readonly TurnMet
       first = Math.min(first, position)
       last = Math.max(last, position)
     }
-    // 尚未有条目的停止轮次放在下一轮之前，未加载条目的历史轮次等翻页后再显示。
-    if (turn.outcome === 'interrupted' && (last >= 0 || turn.itemIds.length === 0)) {
-      // 同一轮可能同时留有实时记录和历史记录（轮次 ID 不同、条目相同），只提示一次。
-      const same = turn.itemIds.map((id) => stopByItem.get(id)).find(Boolean)
-      if (same) same.durationMs ??= turn.durationMs
-      else {
-        const position = last >= 0 ? last + 1 : nextStart
-        const entry: StoppedTurnEntry = { kind: 'stopped', key: `stopped-${turn.id}`, durationMs: turn.durationMs }
-        for (const id of turn.itemIds) stopByItem.set(id, entry)
-        const existing = stops.get(position)
-        if (existing) existing.push(entry)
-        else stops.set(position, [entry])
+    // 尚未有条目的轮次放在下一轮之前，未加载条目的历史轮次等翻页后再显示。
+    if (last >= 0 || turn.itemIds.length === 0) {
+      const position = last >= 0 ? last + 1 : nextStart
+      const entries = afterTurns.get(position) ?? []
+      const interrupted = turn.outcome === 'interrupted'
+      if ((turn.outcome === 'failed' || interrupted) && turn.error &&
+          !turn.itemIds.some((id) => errorByItem.get(id) === turn.error)) {
+        for (const id of turn.itemIds) errorByItem.set(id, turn.error)
+        entries.push({ kind: 'turnError', key: `error-${turn.id}`, error: turn.error, interrupted })
       }
+      if (interrupted) {
+        // 同一轮可能同时留有实时记录和历史记录（轮次 ID 不同、条目相同），只提示一次。
+        const same = turn.itemIds.map((id) => stopByItem.get(id)).find(Boolean)
+        if (same) same.durationMs ??= turn.durationMs
+        else {
+          const entry: StoppedTurnEntry = { kind: 'stopped', key: `stopped-${turn.id}`, durationMs: turn.durationMs }
+          for (const id of turn.itemIds) stopByItem.set(id, entry)
+          entries.push(entry)
+        }
+      }
+      if (entries.length) afterTurns.set(position, entries)
     }
     if (last >= 0) nextStart = first
   }
 
   const timeline: TimelineEntry[] = []
   messages.forEach((message, index) => {
-    timeline.push(...(stops.get(index)?.reverse() ?? []), message)
+    timeline.push(...(afterTurns.get(index)?.reverse() ?? []), message)
   })
-  timeline.push(...(stops.get(items.length)?.reverse() ?? []))
+  timeline.push(...(afterTurns.get(items.length)?.reverse() ?? []))
   return mergeAdjacentStops(timeline)
 }
 
@@ -172,7 +188,7 @@ export function groupTurns(
   const liveItems = new Set(running ? turns?.findLast((turn) => turn.outcome === undefined)?.itemIds : [])
   const flushSegment = () => flush(itemsInSegment.some((item) => liveItems.has(item.id)))
   for (const entry of turnTimeline(items, turns)) {
-    if (entry.kind === 'stopped') {
+    if (entry.kind !== 'item') {
       flush(false)
       out.push(entry)
     } else if (includeSubagents || entry.item.kind !== 'subagent') {

@@ -7,6 +7,7 @@ import { pendingSendKey, useCodex } from '../store/codex'
 import type { ChatAddress } from '../store/codexState'
 import { ApprovalCard } from './ApprovalCard'
 import { MessageItem, ToolGroup, TurnStopped, WorkGroup } from './MessageItem'
+import { TurnErrorNote } from './TurnErrorNote'
 import { UserInputCard } from './UserInputCard'
 
 type MessageOptions = Omit<ComponentProps<typeof MessageItem>, 'item' | 'showStreamingDots' | 'replyTimeInSummary'>
@@ -53,13 +54,14 @@ export function ChatJumpToBottom({ onClick }: { onClick: () => void }) {
 
 export function ChatTranscript({
   entries, streamingId, messageKeyPrefix, groupKeyPrefix = '', anchoredUsers = false, onFork, messageOptions,
-  enterSince, items, chat, sideKey, replyDisabled,
+  enterSince, items, chat, sideKey, replyDisabled, attentionErrorKey,
 }: {
   entries: readonly TurnEntry[]
   items: readonly ItemView[]
   chat?: ChatAddress | null
   sideKey?: string
   replyDisabled?: boolean
+  attentionErrorKey?: string
   streamingId?: string
   messageKeyPrefix: string
   groupKeyPrefix?: string
@@ -81,6 +83,11 @@ export function ChatTranscript({
       case 'work': return <div key={groupKey} data-chat-entry={entry.key}><WorkGroup durationMs={entry.durationMs} entries={entry.entries}
         replyCompletedAtMs={entry.reply?.completedAtMs} onFork={onFork} /></div>
       case 'stopped': return <div key={groupKey} data-chat-entry={entry.key}><TurnStopped durationMs={entry.durationMs} /></div>
+      case 'turnError': return <div key={groupKey} data-chat-entry={entry.key}
+        data-chat-attention={entry.key === attentionErrorKey ? 'turn-error' : undefined}
+        tabIndex={entry.key === attentionErrorKey ? -1 : undefined}>
+        <TurnErrorNote error={entry.error} interrupted={entry.interrupted} />
+      </div>
       case 'item': {
         const key = messageKeyPrefix + entry.key
         if (chat && answerState && entry.item.kind === 'agent') {

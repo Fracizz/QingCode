@@ -1,7 +1,7 @@
 import type { Thread } from './codex-types'
 import type { ThreadHistoryCursor, ThreadHistoryPage } from './api'
 import { itemViewFromRaw, mergeItemView, mergeSubagentHistory } from './conversationItems'
-import { arrayOf, asRecord, errorText, idValue, optionalNumber, parsePiExtensionUi, scalarText } from './conversationPayload'
+import { arrayOf, asRecord, idValue, optionalNumber, parsePiExtensionUi, scalarText } from './conversationPayload'
 import { emptyState, ownThread, statusFromActivity, turnMeta, withThread, type ConversationState, type ItemView, type LoadableThread, type ThreadView } from './conversationState'
 import { parsePlan, type PlanView } from './plan'
 import { subagentThreadMetadata } from './subagents'
@@ -75,7 +75,7 @@ export function loadThread(s: ConversationState, thread: LoadableThread): Conver
   for (const turnValue of arrayOf(raw.turns)) {
     const turn = asRecord(turnValue)
     lastTurnOutcome = isThreadOutcome(turn?.status) ? turn.status : undefined
-    lastTurnError = lastTurnOutcome === 'failed' ? errorText(turn?.error) ?? 'Turn failed' : undefined
+    lastTurnError = lastTurnOutcome === 'failed' ? 'Turn failed' : undefined
     lastTurnSuggestion = scalarText(turn?.promptSuggestion).trim()
     const turnStreaming = scalarText(turn?.status) === 'inProgress'
     if (turnStreaming) {
@@ -88,9 +88,9 @@ export function loadThread(s: ConversationState, thread: LoadableThread): Conver
     historyPlan = parsePlan(turn.plan, turnId) ?? historyPlan
     const itemIds = appendItems(arrayOf(turn.items), turnStreaming, optionalNumber(turn.startedAt))
     if (turnId) {
-      turns.set(turnId, turnMeta(turns.get(turnId), turnId, {
-        record: turn, itemIds,
-      }))
+      const meta = turnMeta(turns.get(turnId), turnId, { record: turn, itemIds })
+      turns.set(turnId, meta)
+      if (lastTurnOutcome === 'failed') lastTurnError = meta.error ?? lastTurnError
     }
   }
 
@@ -134,7 +134,10 @@ export function loadThread(s: ConversationState, thread: LoadableThread): Conver
   if (turns.size || previous?.turns) next.turns = [...turns.values()]
   if (status === 'running') {
     next.activity = reportedActivity === 'pending' || reportedActivity === 'input' ? reportedActivity : 'running'
-    if (activeTurnId && previous?.activeTurnId === activeTurnId && previous.error) next.error = previous.error
+    if (activeTurnId && previous?.activeTurnId === activeTurnId) {
+      next.error = previous.error
+      next.retry = previous.retry
+    }
   } else {
     next.activity = reportedActivity === 'failed' ? 'failed' : lastTurnOutcome ?? reportedActivity ?? 'idle'
   }
@@ -188,9 +191,9 @@ export function loadRecentThreadHistory(
         liveTurnId !== suggestedTurn?.id && liveTurnId !== suggestedTurn?.promptSuggestionTurnId) delete next.promptSuggestion
     }
     if (live !== before && (live.status !== before?.status || live.activeTurnId !== before?.activeTurnId ||
-        live.activity !== before?.activity || live.error !== before?.error)) {
-      const { status, activeTurnId, activity, error } = live
-      Object.assign(next, { status, activeTurnId, activity, error })
+        live.activity !== before?.activity || live.error !== before?.error || live.retry !== before?.retry)) {
+      const { status, activeTurnId, activity, error, retry } = live
+      Object.assign(next, { status, activeTurnId, activity, error, retry })
     }
     // 实时请求卡片也会显示等待，确认回答后 activity 可能仍是 running。旧历史不能恢复同轮的等待标记。
     if (live.activity === 'running' && recent.activeTurnId === live.activeTurnId
@@ -228,6 +231,7 @@ export function prependThreadHistory(s: ConversationState, id: string, page: Thr
     turns.set(turn.id, previous ? {
       ...turn,
       outcome: turn.outcome ?? previous.outcome,
+      error: turn.error ?? previous.error,
       startedAtMs: turn.startedAtMs ?? previous.startedAtMs,
       durationMs: turn.durationMs ?? previous.durationMs,
       itemIds: [...new Set([...previous.itemIds, ...turn.itemIds])],

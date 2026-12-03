@@ -2,7 +2,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, ImagePlus, ListChecks, MessagesSquare, MoreHorizontal, PanelRightClose, Quote, Target, X } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import type { CodexThreadAction, ItemView } from '@qn/codex-client'
-import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, codexQuotaBlocked, collectSubagents, interruptedContinueUserId, latestStoppedEntryKey, resolveAccessMode, sessionAccessOptions, stripUserAttachmentNotes, subagentAvatars, t, translateMessage, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, codexQuotaBlocked, collectSubagents, currentTurnErrorEntryKey, interruptedContinueUserId, latestStoppedEntryKey, quietTurnDeadline, resolveAccessMode, sessionAccessOptions, stripUserAttachmentNotes, subagentAvatars, t, translateMessage, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
 import { branchAccessSelection, getAccessSelection } from '../features/access/accessModel'
 import { useComposerShortcuts } from '../features/composer/shortcuts'
 import { useSetting } from '../features/settings/settingsStore'
@@ -133,9 +133,13 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
   const streamingId = running ? streamingReplyId(view) : undefined
   const interrupted = !side?.expired && !running && view?.activity === 'interrupted'
   const turnError = interrupted ? undefined : view?.error
-  const showProgress = approvals.length === 0 && !openError && !(running && turnError)
-    && (running ? needsTurnProgress(view, visibleFlow) : backgroundLabel || hasPendingSubmission(items, !!sendingMessage || sendingQueued))
   const agent = sideAgent ?? DEFAULT_AGENT
+  const errorEntryKey = currentTurnErrorEntryKey(view)
+  const showCurrentError = (turnError || (running && view.retry)) && (!errorEntryKey || !timeline.some((entry) => entry.key === errorEntryKey))
+  const waitDeadline = quietTurnDeadline(agent, view, visible && !!sideOpen && !side?.expired && targetState === 'ready' && !!opened && !openError)
+  const showProgress = approvals.length === 0 && !openError && !(running && showCurrentError)
+    && (running ? waitDeadline !== undefined || needsTurnProgress(view, visibleFlow)
+      : backgroundLabel || hasPendingSubmission(items, !!sendingMessage || sendingQueued))
   const capabilities = AGENT_CAPABILITIES[agent]
   const untrusted = useCwdUntrusted(sideTargetId ?? null, sideCwd)
   const quotaBlocked = useRateLimits((s) => capabilities.nativeReview && !!sideTargetId && codexQuotaBlocked(s.byTarget[sideTargetId]?.snapshot))
@@ -326,13 +330,13 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
                 {hasNewer && <ChatHistoryButton onClick={showNewer}>{t('查看较新消息')}</ChatHistoryButton>}
                 {!hasNewer && interrupted && !latestStoppedEntryKey(timeline, view?.turns) && <TurnStopped durationMs={null} />}
                 {!hasNewer && showProgress && <TurnProgress activity={running ? view.activity : undefined}
-                  backgroundLabel={running ? undefined : backgroundLabel} />}
+                  backgroundLabel={running ? undefined : backgroundLabel} waitDeadline={waitDeadline} />}
                 {!hasNewer && chat && chatKey && <ChatApprovals chat={chat}
                   chatKey={chatKey} approvals={approvals} view={view} submissions={approvalSubmissions}
                   respondApproval={respondApproval} respondUserInput={respondUserInput} />}
               </div>
             )}
-            {turnError && <div className="mt-4"><TurnErrorNote error={turnError} retrying={running} /></div>}
+            {showCurrentError && <div className="mt-4"><TurnErrorNote error={turnError} retrying={running} retry={view?.retry} /></div>}
           </div>
         </SelectionLayer>
         {!pinned && <ChatJumpToBottom onClick={scrollToBottom} />}

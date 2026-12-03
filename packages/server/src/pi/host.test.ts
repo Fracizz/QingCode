@@ -704,7 +704,9 @@ describe('PiHost（v2 JSON-RPC 外观）', () => {
         message: 'MCP 连接异常\nhttps://root:password@host.test/callback?code=raw-code#raw-fragment token=raw-token' })
       expect(h.host.activeTurns).toBe(0)
       h.rpc().emit({ type: 'agent_start' })
-      h.rpc().emit({ type: 'auto_retry_start', attempt: 1, maxAttempts: 2, delayMs: 1000, errorMessage: '暂时限流' })
+      const diagnostic = '暂时限流\n' + 'a'.repeat(8192)
+      h.rpc().emit({ type: 'auto_retry_start', attempt: 1, maxAttempts: 2, delayMs: 1000,
+        errorMessage: diagnostic + '\nrequest_id=req-123 token=raw-token' })
       h.rpc().emit({ type: 'auto_retry_end', success: true })
       h.rpc().emit({ type: 'agent_settled' })
       await flush()
@@ -713,7 +715,8 @@ describe('PiHost（v2 JSON-RPC 外观）', () => {
       expect(notices).toMatchObject([
         { threadId, text: 'MCP 等待准备' },
         { threadId, tone: 'warning', text: 'MCP 连接异常\nhttps://host.test/callback token=[redacted]' },
-        { threadId, kind: 'retry', attempt: 1, maxAttempts: 2, delayMs: 1000 },
+        { threadId, kind: 'retry', attempt: 1, maxAttempts: 2, delayMs: 1000,
+          text: diagnostic + '\nrequest_id=req-123 token=[redacted]' },
         { threadId, kind: 'retryRecovered' },
       ])
       expect(h.broadcasts.find(({ msg }) => msg.method === 'thread/tokenUsage/updated')?.msg.params).toMatchObject({

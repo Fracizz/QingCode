@@ -596,8 +596,9 @@ function mapMessage(
         const status = finite(msg.error_status)
         const kind = scalarText(msg.error)
         const message = [status, kind].filter(Boolean).join(': ')
-        if (message) out.push(notification('error', {
+        out.push(notification('error', {
           threadId: ctx.threadId, turnId: ctx.turnId, willRetry: true,
+          retry: { attempt: finite(msg.attempt), maxAttempts: finite(msg.max_retries), delayMs: finite(msg.retry_delay_ms) },
           error: { message: redact(message), codexErrorInfo: null, additionalDetails: null, misalignment: null },
         }))
         break

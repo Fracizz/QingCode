@@ -26,7 +26,7 @@ import {
   type V2Notification,
 } from '../agentV2'
 import { unifiedDiff } from '../agentToolDiff'
-import { piNoticeText } from './extensionUi'
+import { piErrorText, piNoticeText } from './extensionUi'
 
 export type JsonRecord = Json
 
@@ -483,7 +483,7 @@ function mapMessageUpdate(
     }
     case 'error': {
       const info = asRecord(event.error)
-      state.assistantError = scalarText(info?.errorMessage) || scalarText(event.reason) || 'pi provider 流错误'
+      state.assistantError = piErrorText(info?.errorMessage) || piErrorText(event.reason) || 'pi provider 流错误'
       return
     }
     default:
@@ -541,7 +541,7 @@ function mapMessageEnd(msg: Json, ctx: MapContext, state: MapState, out: V2Notif
     state.totalUsage = addUsage(state.totalUsage, message.usage)
     state.assistantAborted = message.stopReason === 'aborted'
     state.assistantError = !state.assistantAborted && (message.stopReason === 'error' || message.errorMessage)
-      ? scalarText(message.errorMessage) || 'pi assistant 消息出错' : null
+      ? piErrorText(message.errorMessage) || 'pi assistant 消息出错' : null
     return
   }
   if (role === 'toolResult') {
@@ -620,7 +620,7 @@ export function mapPiEvent(event: unknown, ctx: MapContext, inputState: MapState
     }
     case 'auto_retry_end':
       if (msg.success === true) state.assistantError = null
-      if (msg.success === false) state.assistantError = scalarText(msg.finalError) || 'pi 重试失败'
+      if (msg.success === false) state.assistantError = piErrorText(msg.finalError) || 'pi 重试失败'
       break
     case 'extension_error':
       state.error = scalarText(msg.error) || 'pi 扩展异常'

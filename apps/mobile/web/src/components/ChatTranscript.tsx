@@ -1,4 +1,4 @@
-import { AGENT_CAPABILITIES, asyncQuestionAnswerState, asyncQuestionReply, interruptedContinueUserId, parseAsyncQuestionReply, planApproval, t, turnErrorPreview, type ItemView, type ThreadView, type UserInput } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, asyncQuestionAnswerState, asyncQuestionReply, interruptedContinueUserId, parseAsyncQuestionReply, planApproval, t, turnErrorPreview, turnRetryLabel, type ItemView, type ThreadView, type TurnRetry, type UserInput } from '@qn/codex-client'
 import { useId, useMemo, useState, type RefObject } from 'react'
 import { agentLabel } from '../agents'
 import { streamingReplyId, type chatTimeline } from '../chatGroups'
@@ -32,6 +32,7 @@ type ChatTranscriptProps = {
   submittingId?: string
   onCancelSubmit?: () => void
   turnError: string | undefined
+  retry?: TurnRetry
   eventsConnected: boolean
   replyOffline: boolean
   approvalsRef: RefObject<HTMLDivElement | null>
@@ -42,7 +43,7 @@ type ChatTranscriptProps = {
 
 export function ChatTranscript({
   chatKey, timeline, firstVisible, lastVisible, enterFrom, view, items, selectedAgent, activeItemIds, fileActions,
-  currentStopKey, canContinue, continueTurn, interrupted, progress, submittingId, onCancelSubmit, turnError, eventsConnected,
+  currentStopKey, canContinue, continueTurn, interrupted, progress, submittingId, onCancelSubmit, turnError, retry, eventsConnected,
   replyOffline, approvalsRef, onQuote, revisionFor, forkAction,
 }: ChatTranscriptProps) {
   const queuedSends = useApp(selectedQueuedSends)
@@ -69,6 +70,9 @@ export function ChatTranscript({
         if (entry.kind === 'work') return <div key={entry.key} data-chat-entry={entry.key}><WorkGroup work={entry} onQuote={onQuote} /></div>
         if (entry.kind === 'stopped') return <TurnInterrupted key={entry.key} entryKey={entry.key}
           current={entry.key === currentStopKey} />
+        if (entry.kind === 'turnError') return <div key={entry.key} data-chat-entry={entry.key}>
+          <TurnErrorCard message={entry.error} interrupted={entry.interrupted} />
+        </div>
         const { block, trail, finalReply } = entry
         const user = block.kind === 'item' && block.item.kind === 'user'
         const questions = answerState && block.kind === 'item' && block.item.kind === 'agent'
@@ -110,7 +114,7 @@ export function ChatTranscript({
     )}
     {/* 刚停掉的一轮没留下任何内容时补一条提示；末尾已经是停止提示就不再重复。 */}
     {interrupted && !currentStopKey && <TurnInterrupted current />}
-    {turnError && <TurnErrorCard message={turnError} retrying={view?.status === 'running'} />}
+    {(turnError || retry) && <TurnErrorCard message={turnError} retrying={view?.status === 'running'} retry={retry} />}
     {approvals.length > 0 && (
       <div ref={approvalsRef} className="space-y-3">
         {approvals.map((approval) => approval.questions?.length ? (
@@ -140,11 +144,13 @@ function TurnInterrupted({ current, entryKey }: { current: boolean; entryKey?: s
   )
 }
 
-function TurnErrorCard({ message, retrying }: { message: string; retrying: boolean }) {
-  const title = retrying ? t('正在自动重试') : formatTurnError(message).title
+function TurnErrorCard({ message, retrying, retry, interrupted }: {
+  message?: string; retrying?: boolean; retry?: TurnRetry; interrupted?: boolean
+}) {
+  const title = retrying ? turnRetryLabel(retry) : interrupted ? t('中断前的错误') : formatTurnError(message ?? '').title
   const [expandedError, setExpandedError] = useState<string>()
   const contentId = useId()
-  const preview = turnErrorPreview(message)
+  const preview = message ? turnErrorPreview(message) : undefined
   const expanded = expandedError === message
   const collapsed = preview !== undefined && !expanded
   return (
@@ -158,13 +164,13 @@ function TurnErrorCard({ message, retrying }: { message: string; retrying: boole
               {expanded ? t('收起') : t('展开全文')}
             </button>
           )}
-          <button type="button" className="qn-note-action" onClick={() => void copyWithFeedback(message)}>{t('复制错误')}</button>
+          {message && <button type="button" className="qn-note-action" onClick={() => void copyWithFeedback(message)}>{t('复制错误')}</button>}
         </div>
       </div>
-      <pre id={contentId} aria-label={t('原始错误')}
+      {message && <pre id={contentId} aria-label={t('原始错误')}
         className={`mt-2 whitespace-pre-wrap wrap-anywhere text-xs text-qn-text ${collapsed ? 'line-clamp-4' : 'max-h-40 overflow-auto'}`}>
         {collapsed ? preview : message}
-      </pre>
+      </pre>}
     </div>
   )
 }

@@ -188,6 +188,35 @@ it.each([
   }
 })
 
+it.each(['codex', 'claude', 'pi'] as const)('%s 对话的复制子菜单只显示可用的复制入口', async (agent) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const thread: ThreadSummary = {
+    id: 'copy-thread', title: '拉取代码', preview: '', cwd: '/project', updatedAt: 0, agent,
+    storagePath: '/sessions/copy-thread.jsonl',
+  }
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    await act(() => root.render(<TooltipProvider>
+      <ThreadRow thread={thread} targetId="local" current={false} onActivate={() => {}} />
+    </TooltipProvider>))
+    await act(() => host.querySelector('button')!
+      .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
+    const copy = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+      .find((item) => item.textContent === '复制')!
+    await act(() => copy.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })))
+    const submenu = document.getElementById(copy.getAttribute('aria-controls') ?? '')
+    expect(submenu).toBeTruthy()
+    expect([...submenu!.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)).toEqual([
+      '复制标题', '复制对话 ID', ...(agent === 'codex' ? ['复制对话存储路径'] : []), '复制 CLI 续聊命令',
+    ])
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
 it.each(['codex', 'pi'] as const)('侧栏仅为支持删除的 Agent 确认删除工作中的会话（%s）', async (agent) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const thread: ThreadSummary = {

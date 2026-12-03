@@ -16,6 +16,7 @@ import {
 import { AgentRpcError } from '../agentRpcError'
 import { historyReadMode, listHistoryItems, listHistoryTurns, type HistoryPageCache } from '../historyPages'
 import { isSteerPlacement, type SteerPlacement } from '../steerHistory'
+import { piErrorText } from './extensionUi'
 import { addUsage, emptyMapState, piCustomMessage, piToolItem, piToolResult, recordItem, type MapState } from './items'
 import type { PiRpcProcess } from './rpc'
 import { readPiSessionConfig, type PiSessionConfig } from './sessions'
@@ -248,7 +249,7 @@ export function messagesToThread(
       // pi 自动重试成功后以最后一条为准。用户中断的回复可能带 errorMessage，不算失败。
       current.interrupted = message.stopReason === 'aborted'
       if (!current.interrupted && (message.stopReason === 'error' || message.errorMessage)) {
-        current.error = scalarText(message.errorMessage) || 'pi assistant 消息出错'
+        current.error = piErrorText(message.errorMessage) || 'pi assistant 消息出错'
       } else {
         delete current.error
       }

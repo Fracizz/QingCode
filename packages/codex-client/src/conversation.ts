@@ -13,11 +13,12 @@ import {
 } from './conversationPayload'
 import {
   applyBackgroundTaskSnapshot, clearError, finishedTurn, ownThread, statusFromActivity, upsertTurnMeta, withStatus, withThread,
-  type ConversationState, type ItemView, type ThreadView,
+  type ConversationState, type ItemView, type ThreadView, type TurnRetry,
 } from './conversationState'
 import { parsePlan } from './plan'
 import { subagentThreadMetadata } from './subagents'
 import { isThreadOutcome, threadActivityFromStatus } from './threadStatus'
+import { turnRetryLabel } from './turnDiagnostics'
 
 export { applyServerRequest, approvalResponse, resolveServerRequest, userAnswerResponse } from './conversationApprovals'
 export { loadThread, loadRecentThreadHistory, prependThreadHistory } from './conversationHistory'
@@ -27,7 +28,7 @@ export {
   clearDraftThread, DRAFT_THREAD_ID, dropOptimisticUsers, emptyState, failActiveThreads, interruptTurnIdOf, linkOptimisticUserToTurn,
   markOptimisticUserFailed, moveOptimisticUsers, noteTurnConfig,
   type ApprovalDecision, type ApprovalView, type ConversationState, type ItemView, type LoadableThread,
-  type ThreadView, type TurnMeta,
+  type ThreadView, type TurnMeta, type TurnRetry,
 } from './conversationState'
 
 function withItem(
@@ -61,7 +62,10 @@ function withItem(
     }
     if (isRunning) {
       if (next.activity !== 'pending' && next.activity !== 'input') next.activity = 'running'
-      delete next.error
+      if (asRecord(params.item)?.type !== 'userMessage') {
+        delete next.error
+        delete next.retry
+      }
     }
     const owner = turnId || (!backgroundTask && thread.activeTurnId)
     if (owner) next = upsertTurnMeta(next, owner, { itemIds: [itemId] })
@@ -108,22 +112,40 @@ export function truncateThreadHistory(s: ConversationState, threadId: string, be
   })
 }
 
-function applyTurnError(s: ConversationState, params: JsonRecord, message: string, willRetry: boolean): ConversationState {
+function applyTurnError(s: ConversationState, params: JsonRecord, message: string | undefined, willRetry: boolean, retry?: TurnRetry): ConversationState {
   const id = threadIdFrom(params)
   if (!id) return s
   const turnId = turnIdFrom(params)
   return withThread(s, id, (thread) => {
-    if (thread.status === 'running' && thread.activeTurnId && turnId && turnId !== thread.activeTurnId) return thread
-    if (willRetry && turnId && finishedTurn(thread, turnId, '')) return thread
+    if (turnId && finishedTurn(thread, turnId, '')) {
+      const settled = thread.turns?.findLast((turn) => turn.id === turnId)
+      if (willRetry || !message || settled?.error) return thread
+      const recorded = upsertTurnMeta(thread, turnId, { error: message })
+      return settled?.outcome === 'failed' && settled === thread.turns?.at(-1) && thread.activity === 'failed'
+        ? { ...recorded, error: message } : recorded
+    }
+    const owner = turnId || thread.activeTurnId
+    const recorded = !willRetry && owner && message ? upsertTurnMeta(thread, owner, { error: message }) : thread
+    if (thread.status === 'running' && thread.activeTurnId && turnId && turnId !== thread.activeTurnId) return recorded
     return {
-      ...thread,
+      ...recorded,
       status: willRetry ? 'running' : 'error',
       activity: willRetry ? 'running' : 'failed',
-      error: message,
+      error: message ?? (willRetry ? undefined : 'Codex error'),
+      retry: willRetry ? retry ?? {} : undefined,
       activeTurnId: willRetry ? turnId || thread.activeTurnId : null,
       pendingApprovals: willRetry ? thread.pendingApprovals : [],
     }
   })
+}
+
+function turnRetry(value: unknown): TurnRetry {
+  const retry = asRecord(value)
+  return {
+    attempt: positive(retry?.attempt) ?? undefined,
+    maxAttempts: positive(retry?.maxAttempts) ?? undefined,
+    delayMs: positive(retry?.delayMs) ?? undefined,
+  }
 }
 
 export function applyNotification(s: ConversationState, n: ServerNotification): ConversationState {
@@ -250,7 +272,11 @@ export function applyNotification(s: ConversationState, n: ServerNotification): 
         if (completedId && !turn) next = upsertTurnMeta(next, completedId, { record: { status: turnStatus } })
         // 旧轮次的中断结果可能迟到，此时只合并历史，保留当前轮的运行状态和审批。
         if (current.status === 'running' && current.activeTurnId && completedId !== current.activeTurnId) return next
-        next = finalizeItems(next)
+        const currentTurnError = completedId === (current.activeTurnId ?? current.turns?.at(-1)?.id) ? current.error : undefined
+        const terminalError = failed ? reportedError ?? next.turns?.findLast((entry) => entry.id === completedId)?.error ??
+          (currentTurnError === 'Turn interrupted' ? undefined : currentTurnError) : undefined
+        if (terminalError) next = upsertTurnMeta(next, completedId, { error: terminalError })
+        next = clearError(finalizeItems(next))
         next = {
           ...next,
           status: failed ? 'error' : 'idle',
@@ -259,11 +285,8 @@ export function applyNotification(s: ConversationState, n: ServerNotification): 
           pendingApprovals: [],
         }
         if (failed || next.promptSuggestion?.turnId !== next.turns?.at(-1)?.id) delete next.promptSuggestion
-        const currentTurnError = completedId === (current.activeTurnId ?? current.turns?.at(-1)?.id) ? current.error : undefined
-        if (reportedError) next.error = reportedError
-        else if (turnStatus === 'failed') next.error = currentTurnError ?? 'Turn failed'
+        if (turnStatus === 'failed') next.error = terminalError ?? 'Turn failed'
         else if (turnStatus === 'interrupted') next.error = 'Turn interrupted'
-        else delete next.error
         return next
       })
     }
@@ -419,27 +442,20 @@ export function applyNotification(s: ConversationState, n: ServerNotification): 
       }
       const turnId = turnIdFrom(params)
       if (threadId && turnId && params.kind === 'retryRecovered') {
-        return withThread(s, threadId, (thread) => thread.activeTurnId === turnId && thread.error ? clearError(thread) : thread)
+        return withThread(s, threadId, (thread) => thread.activeTurnId === turnId && (thread.error || thread.retry) ? clearError(thread) : thread)
       }
       const id = itemIdFrom(params)
       const text = scalarText(params.text)
       const tone = params.tone === 'warning' || params.tone === 'error' ? params.tone : 'info'
-      const attempt = positive(params.attempt)
-      const maximum = positive(params.maxAttempts)
-      const delayMs = positive(params.delayMs)
-      const retry = params.kind === 'retry' ? [
-        attempt && maximum ? t('Pi 正在重试（第 {attempt}/{total} 次）', { attempt, total: maximum }) : t('Pi 正在重试'),
-        delayMs ? t('{seconds} 秒后继续', { seconds: Math.ceil(delayMs / 1000) }) : '',
-        text,
-      ].filter(Boolean).join('\n') : undefined
-      if (turnId && retry) return applyTurnError(s, params, retry, true)
+      if (turnId && params.kind === 'retry') return applyTurnError(s, params, errorText(text), true, turnRetry(params))
+      const retry = params.kind === 'retry' ? [turnRetryLabel(turnRetry(params)), text].filter(Boolean).join('\n') : undefined
       const message = retry ?? (params.kind === 'retryRecovered' ? t('Pi 重试后已恢复') : text)
       if (!threadId || !id || !message) return s
       return withThread(s, threadId, (thread) => thread.items.some((item) => item.id === id) ? thread
         : { ...thread, items: [...thread.items, { kind: 'notice', id, text: message, tone }] })
     }
     case 'error': {
-      return applyTurnError(s, params, errorText(params.error) ?? 'Codex error', params.willRetry === true)
+      return applyTurnError(s, params, errorText(params.error), params.willRetry === true, turnRetry(params.retry))
     }
     default:
       return s
