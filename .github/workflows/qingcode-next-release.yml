@@ -28,6 +28,7 @@ jobs:
         run: |
           version="${GITHUB_REF_NAME#next-v}"
           node scripts/qn-release-version.mjs android "$version" >/dev/null
+          node scripts/validate-release-notes.mjs "docs/release-notes/$GITHUB_REF_NAME.md"
           channel=stable
           if [[ "$version" == *-beta.* ]]; then channel=beta; fi
           printf 'number=%s\nbase=%s\nchannel=%s\n' "$version" "${version%%-beta.*}" "$channel" >> "$GITHUB_OUTPUT"
@@ -201,16 +202,6 @@ jobs:
           for index in "${!assets[@]}"; do assets[$index]="release-assets/${assets[$index]}"; done
 
           notes="docs/release-notes/$GITHUB_REF_NAME.md"
-          if [[ ! -s "$notes" ]]; then
-            notes="$RUNNER_TEMP/qingcode-release-notes.md"
-            cat > "$notes" <<EOF
-          ## 中文
-          QingCode Next $QN_VERSION 提供 Windows x64、Android APK、Linux x64 和 macOS（Apple Silicon、Intel）。macOS 安装包采用临时签名，未经过 Apple 公证。
-
-          ## English
-          QingCode Next $QN_VERSION is available for Windows x64, Android, Linux x64, and macOS (Apple Silicon and Intel). The macOS packages are ad-hoc signed and have no Apple notarization.
-          EOF
-          fi
           flags=()
           if [[ "$QN_CHANNEL" == beta ]]; then
             flags+=(--prerelease --latest=false)

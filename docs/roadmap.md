@@ -36,7 +36,7 @@
 | [T49](tasks/T49-browser-preview.md) | 桌面网页预览、元素批注与 SSH 预览 | 待 Windows、Linux SSH 实机验收 |
 | [T50](tasks/T50-agent-project-management.md) | 通过远程对话查询、添加和移除电脑项目 | 已接入，待 Windows、SSH 和手机实机验收 |
 | 应用内更新 | Windows 与 Android 检查 GitHub 和已配置的 Gitee 镜像，显示双语升级说明，下载并验证平台安装包 | 待发布源与覆盖安装实机验收 |
-| 多平台发布 | `next-v` 标签触发 Windows x64、Android、Linux x64、macOS Apple Silicon 与 Intel 构建。正式版先生成草稿，维护者可从本地验证并上传插件后公开 | 待 GitHub Actions 全平台出包、草稿发布及安装验收 |
+| 多平台发布 | `next-v` 标签触发 Windows x64、Android、Linux x64、macOS Apple Silicon 与 Intel 构建。双语说明须包含 [Android 与电脑版兼容性声明](release-notes/README.md)。正式版先生成草稿，维护者可从本地验证并上传插件后公开 | 待 GitHub Actions 全平台出包、草稿发布及安装验收 |
 
 ## 3. 后续方向
 
