@@ -1,7 +1,7 @@
 import type { UserInput } from '@qn/codex-client'
 import { CornerDownRight, FileText, GitBranch, Image as ImageIcon, ListEnd, ListStart, MessageSquarePlus, MoreHorizontal, PanelRightOpen, Pencil, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { AGENT_CAPABILITIES, COMPACT_COMMAND, formatAsyncQuestionReplies, formatQueuedMessageText, isSlashInput, parseAsyncQuestionReply, splitUserText, t, translateMessage, turnSteerBlock } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, COMPACT_COMMAND, formatAsyncQuestionReplies, formatQueuedMessageText, isChatCommandInput, parseAsyncQuestionReply, splitUserText, t, translateMessage, turnSteerBlock } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
 import { isAbsolutePath, joinPath } from '../features/files/fileLinks'
 import { openFile } from '../features/workspace/openers'
@@ -107,8 +107,8 @@ export function SendQueue({
   const pending = useCodex((state) => key ? state.pendingSends[key] : undefined)
   const cwd = useCodex((state) => state.currentTargetId === targetId ? state.currentCwd : null)
   const showSteer = running && AGENT_CAPABILITIES[agent].steer
-  const cannotSteer = useCodex((state) => !!(showSteer && pending?.length && targetId && threadId &&
-    turnSteerBlock(agent, state.sessions[sessionKey(targetId, agent)]?.state.threads[threadId]) !== null))
+  const cannotSteer = useCodex((state) => !!(showSteer && pending?.length && targetId && threadId && key &&
+    turnSteerBlock(agent, state.sessions[sessionKey(targetId, agent)]?.state.threads[threadId], !!state.compacting[key]) !== null))
   const remove = useCodex((state) => state.removePendingSend)
   const retry = useCodex((state) => state.retryPendingSend)
   const hold = useCodex((state) => state.holdPendingSend)
@@ -177,8 +177,8 @@ export function SendQueue({
             const editing = editingId === item.id
             const replies = parseAsyncQuestionReply(item.text)
             const showItemSteer = showSteer && !editing && !item.sending && !item.compact
-            const steerBlocked = showItemSteer && isSlashInput(agent, item.input)
-              ? t('技能或斜杠命令需在新一轮发送') : turnSteerHint
+            const steerBlocked = showItemSteer && isChatCommandInput(agent, item.input)
+              ? t('此命令需在新一轮发送') : turnSteerHint
             return (
               <li key={item.id} aria-current={editing || undefined} className={`rounded-md px-2 ${editing ? 'bg-qn-accent/10' : 'bg-qn-bg'}`}>
                 <div className="flex min-h-7 items-center gap-1.5">

@@ -1,5 +1,5 @@
 import {
-  AGENT_CAPABILITIES, COMPACT_COMMAND, accessForBranch, describeThreadError, displayAsyncQuestionReply, formatQueuedMessageText, isArchivedThreadError, isSlashInput, parseAsyncQuestionReply,
+  AGENT_CAPABILITIES, COMPACT_COMMAND, accessForBranch, describeThreadError, displayAsyncQuestionReply, formatQueuedMessageText, isArchivedThreadError, isChatCommandInput, parseAsyncQuestionReply,
   queuedMessageDraft, resolveAccessMode, retainDraftAttachments, sessionAccessOptions,
   type QueuedMessageImage, type QueuedMessageSkill, type SessionAccessSelection, t, translateMessage,
 } from '@qn/codex-client'
@@ -139,11 +139,15 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
   const accessLabel = (selection?: SessionAccessSelection) => accessOption(selection)?.label
   const destinationAccess = accessForBranch(agent, globalAccessModes, accessPreference ?? 'inherit')
   const actionMessage = queue.find((item) => item.id === actionsFor)
+  // 电脑代发按会话收回。断线时仍可查看正文，修改队列等连上后再执行。
+  const queueOffline = !connected && queue.some((message) => !!message.relaySession)
+  const queueOfflineReason = queueOffline ? t('电脑仍在代发，重连后可修改队列。') : undefined
+  const sheetBusy = !!(steeringId || actionMessage?.sending || actionMessage?.saving)
   const waitingForLegacyRelay = (message: QueuedSend) => message.relayPending && !message.relaySession
   const showSteer = (message: (typeof queue)[number]) => running && AGENT_CAPABILITIES[agent].steer &&
     !message.compact && !waitingForLegacyRelay(message) && !message.sending && !message.saving
-  const steerBlock = (message: (typeof queue)[number]) => isSlashInput(agent, queuedInput(agent, message))
-    ? t('技能或斜杠命令需在新一轮发送') : !canSteer ? t('当前无法引导') : null
+  const steerBlock = (message: (typeof queue)[number]) => isChatCommandInput(agent, queuedInput(agent, message))
+    ? t('此命令需在新一轮发送') : !canSteer ? t('当前无法引导') : null
   const showActionSteer = !!actionMessage && showSteer(actionMessage)
   const actionSteerBlock = actionMessage && showActionSteer ? steerBlock(actionMessage) : null
   const startEdit = async ({ id, text, attachments }: QueuedSend) => {
@@ -230,13 +234,13 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
                         onClick={() => void sendFirst(message.id)}>{t('立即发送')}</Button>
                     )}
                     {!message.compact && !parseAsyncQuestionReply(message.text) && (
-                      <Button variant="ghost" className="qn-icon-button" aria-label={t('更多操作')} aria-haspopup="dialog" disabled={!!message.relaySession && !connected}
+                      <Button variant="ghost" className="qn-icon-button" aria-label={t('更多操作')} aria-haspopup="dialog"
                         onClick={() => setActionsFor(message.id)}>
                         <MoreHorizontal size={17} aria-hidden />
                       </Button>
                     )}
                     <Button variant="ghost" className="qn-icon-button" aria-label={t('移除排队消息 {index}', { index: index + 1 })}
-                      disabled={!!message.relaySession && !connected} onClick={() => remove(message.id)}>
+                      disabled={queueOffline} aria-description={queueOfflineReason} onClick={() => remove(message.id)}>
                       <X size={16} aria-hidden />
                     </Button>
                   </div>
@@ -250,22 +254,24 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
       {actionMessage && (
         <Dialog title={t('排队消息')} onClose={() => setActionsFor(null)}>
           <blockquote className="qn-sheet-quote">{formatQueuedMessageText(actionMessage.text, actionMessage.attachments) || t('附件或引用')}</blockquote>
+          {queueOfflineReason && <Note message={queueOfflineReason} />}
           {actionSteerBlock && <Note message={actionSteerBlock} />}
           {/* 与项目工具菜单同一套轻量动作行：操作项只是选择，不需要卡片套卡片和进入箭头。 */}
           <div className="qn-sheet-actions">
             {/* 引导（默认）：不打断，补进正在运行的一轮；插入：打断当前一轮后立即发送。 */}
             {showActionSteer && (
-              <SheetAction icon={CornerDownRight} disabled={!connected || !!steeringId || !!actionSteerBlock}
+              <SheetAction icon={CornerDownRight} disabled={!connected || sheetBusy || !!actionSteerBlock}
                 onClick={() => void steerMessage(actionMessage.id)}>{t('引导')}</SheetAction>
             )}
             {running && !actionMessage.sending && (
-              <SheetAction icon={ListStart} disabled={!connected}
+              <SheetAction icon={ListStart} disabled={!connected || sheetBusy}
                 onClick={() => { setActionsFor(null); void insert(actionMessage.id) }}>{t('插入')}</SheetAction>
             )}
             {newChatActions.map(({ mode, label, Icon }) => (
-              <SheetAction key={mode} icon={Icon} onClick={() => { setActionsFor(null); void chooseDestination(actionMessage.id, mode) }}>{label}</SheetAction>
+              <SheetAction key={mode} icon={Icon} disabled={queueOffline || sheetBusy}
+                onClick={() => { setActionsFor(null); void chooseDestination(actionMessage.id, mode) }}>{label}</SheetAction>
             ))}
-            <SheetAction icon={Pencil} onClick={() => {
+            <SheetAction icon={Pencil} disabled={queueOffline || sheetBusy} onClick={() => {
               setActionsFor(null)
               void startEdit(actionMessage)
             }}>{t('重新编辑')}</SheetAction>

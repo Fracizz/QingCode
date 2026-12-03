@@ -60,6 +60,40 @@ it('打开对话时电脑连接迟迟未恢复会提示，事件流恢复后自�
   }
 })
 
+it.each(['codex.open', 'thread/resume'])('打开对话时 %s 遇到事件流断开，重连后自动补齐', async (interruptedMethod) => {
+  const { gateway, useApp, teardown } = await setup()
+  const state = useApp.getState
+  const actualRpc = gateway.rpc.bind(gateway)
+  let interrupted = false
+  const rpc = vi.spyOn(gateway, 'rpc').mockImplementation(async (...args) => {
+    const [, method, params] = args
+    const request = params as { method?: string; msg?: { method?: string } } | undefined
+    const agentMethod = method === 'server.req' ? request?.method : method === 'codex.send' ? request?.msg?.method : undefined
+    if (!interrupted && agentMethod === interruptedMethod) {
+      interrupted = true
+      return new Promise<never>(() => {})
+    }
+    return actualRpc(...args)
+  })
+  try {
+    const opening = state().openThread('c-demo', 'claude', undefined, { targetId: 'local' })
+    await vi.advanceTimersByTimeAsync(500)
+    expect(interrupted).toBe(true)
+    window.__qnNetworkLost?.()
+    await vi.advanceTimersByTimeAsync(0)
+    await expect(opening).resolves.toBe(false)
+    expect(state()).toMatchObject({ eventsConnected: false, error: '正在恢复对话，连接后将自动打开' })
+
+    window.__qnNetworkAvailable?.()
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(state()).toMatchObject({ eventsConnected: true, page: 'chat', selectedThreadId: 'c-demo', error: null })
+    expect(state().sessions['claude:local']?.state.threads['c-demo']?.items.length).toBeGreaterThan(0)
+  } finally {
+    rpc.mockRestore()
+    await teardown()
+  }
+})
+
 it('手动刷新读取最新路由、跳过退避，并接回正在看的对话', async () => {
   const { gateway, useApp, teardown } = await setup()
   const state = useApp.getState

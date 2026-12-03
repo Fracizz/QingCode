@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState,
 import { insertNewline } from '@codemirror/commands'
 import { EditorView } from '@codemirror/view'
 import { AGENT_CAPABILITIES, alternateSendMode, attachmentTextPattern, exactChatCommand, hasSkillToken, inputHistory,
-  inputHistoryDirection, insertSkillToken, isSlashDraft, planCommandTask, runningSendMode, splitComposerTokens,
+  inputHistoryDirection, insertSkillToken, isChatCommandDraft, planCommandTask, runningSendMode, splitComposerTokens,
   stepInputHistory, t, takeSkillTokens, type InputHistoryPosition } from '@qn/codex-client'
 import { bindImageSelection } from '@qn/codex-client/browser/image-selection'
 import { syncComposerMirror, type ComposerComposition } from '@qn/codex-client/browser/composer-mirror'
@@ -248,12 +248,12 @@ export function useComposerEditor({
   const defaultMode = runningSendMode(runningSend)
   const otherMode = alternateSendMode(runningSend)
   const busy = running || compacting
-  const slashDraft = useMemo(() => {
-    const { text, skills } = takeSkillTokens(value, slash?.knownSkills ?? [])
-    return isSlashDraft(agent, text, skills.length)
+  const commandDraft = useMemo(() => {
+    const { text } = takeSkillTokens(value, slash?.knownSkills ?? [])
+    return isChatCommandDraft(agent, text)
   }, [agent, value, slash?.knownSkills])
   // 按钮与提示显示消息实际的去向，引导不可用时会转入排队。
-  const canSteer = !steerBlocked && !compacting && !slashDraft && !compactionStarting
+  const canSteer = !steerBlocked && !compacting && !commandDraft && !compactionStarting
   const actualMode = (mode: SendMode): SendMode =>
     compactionStarting || (mode === 'steer' && !canSteer) ? 'queue' : mode
   const modeText: Record<SendMode, { label: string; hint: string }> = {

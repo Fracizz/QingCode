@@ -6,6 +6,7 @@ import { callDevice, getGateway, isMockGateway, type Gateway } from '../client'
 import type { DraftImage } from '../composerLogic'
 import { draftFromInfo, isValidPairingCode, normalizeFingerprint, parseAddress, parsePairingLink, parsePort } from '../link'
 import type { ModelPrefs } from '../models'
+import { NativeRequestError } from '../native'
 import { clearCachedHistory } from '../offlineHistory'
 import { useSkills } from '../skills'
 import { connectionRepairReason, friendlyError, makeId, parseProjects, serializeConnections, type RepairReason, type SavedChat, type ThreadSummary } from '../state'
@@ -271,7 +272,7 @@ export function createDesktopConnection({
   // 只用于依赖当前事件流的准备步骤；请求已交给 Agent 后仍可从 HTTP 收到结果。
   async function whileConnected<T>(operation: () => Promise<T>): Promise<T> {
     const { activeId, eventsConnected } = get()
-    const disconnected = () => new Error(t('事件连接已断开'))
+    const disconnected = () => new NativeRequestError(t('事件连接已断开'), 'disconnected')
     if (!eventsConnected) throw disconnected()
     let unsubscribe: (() => void) | undefined
     const interrupted = new Promise<never>((_, reject) => {

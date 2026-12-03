@@ -662,7 +662,7 @@ export default {
   '发送方式': 'Send options',
   '右键选择发送方式': 'Right-click for send options',
   '当前无法引导': 'Can’t steer right now',
-  '技能或斜杠命令需在新一轮发送': 'Skills and slash commands must start a new turn',
+  '此命令需在新一轮发送': 'This command must start a new turn',
   '默认 · 本轮结束后发送': 'Default · sends after this turn',
   '等待当前轮次就绪': 'Waiting for the turn to be ready',
   '本轮结束时可能进入下一轮': 'May run in the next turn',

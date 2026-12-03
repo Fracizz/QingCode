@@ -2478,13 +2478,16 @@ export const useApp = create<AppState>((set, get, api) => {
         }
         if (!shouldLoad()) return false
         if (!result) {
+          const readHistory = (mode: 'resume' | 'read') => desktopConnection.whileConnected(() =>
+            openThreadHistory(session.rpc, id, mode, () => shouldLoad() && streamEpoch === desktopConnection.eventStreamEpoch))
           try {
-            result = { ...await openThreadHistory(session.rpc, id, 'resume', shouldLoad), resumed: true }
+            result = { ...await readHistory('resume'), resumed: true }
           } catch (err) {
             if (!shouldLoad()) return false
-            if (isTargetDisconnected(err) || picked !== 'codex' || isOversizeHistoryResponse(err)) throw err
+            if (errorCode(err) === 'disconnected' || isTargetDisconnected(err) || picked !== 'codex' || isOversizeHistoryResponse(err)) throw err
             if (!(await awaitEvents())) return false
-            result = { ...await openThreadHistory(session.rpc, id, 'read', shouldLoad), resumed: false }
+            streamEpoch = desktopConnection.eventStreamEpoch
+            result = { ...await readHistory('read'), resumed: false }
           }
         }
         if (!shouldLoad()) return false

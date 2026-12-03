@@ -532,11 +532,13 @@ describe('ClaudeBridge 端到端（假 query 工厂）', () => {
       request(h, 'stale-steer', 'turn/steer', { threadId, expectedTurnId: 'old-turn', input: input('已过期') })
       expect((await response(h, 'stale-steer')).error).toMatchObject({ code: -32602 })
 
-      for (const [id, text] of [[same, '补充到当前轮'], [next, '补充到下一轮']] as const) {
+      for (const [id, text] of [[same, '/project-check 补充到当前轮'], [next, '补充到下一轮']] as const) {
         request(h, id, 'turn/steer', { threadId, expectedTurnId: turnId, input: input(text), clientUserMessageId: id })
         expect((await response(h, id)).result).toEqual({ turnId })
         const { value } = await prompt.next()
-        expect(value).toMatchObject({ priority: 'next', origin: { kind: 'human' }, uuid: id })
+        expect(value).toMatchObject({ priority: 'next', origin: { kind: 'human' }, uuid: id,
+          message: { content: [{ type: 'text', text }] },
+        })
         transcript.push({ uuid: id, message: value.message })
       }
       expect(notifications('item/completed')).toEqual([])
@@ -2021,20 +2023,27 @@ describe('Claude 的 qingcode 方法', () => {
     }
   })
 
-  it('命令列表只读运行中的会话进程', async () => {
+  it('命令列表只读运行中的会话进程，认证命令由目标机处理', async () => {
     const h = harness()
     try {
       await h.bridge.open({})
       expect((await call(h, 'cold', 'qingcode/commands/list', { threadId: 'old-1' })).result).toEqual({ commands: [] })
       expect(h.queries).toHaveLength(0)
-      const { threadId, query } = await startedTurn(h)
+      const { threadId, turnId, query } = await startedTurn(h)
       query.supportedCommands = async () => [
         { name: '/compact', description: '压缩', argumentHint: '' },
         { name: 'review', description: '审查', argumentHint: '<pr>' },
+        { name: '/login' },
+        { name: 'logout' },
       ]
       expect((await call(h, 'warm', 'qingcode/commands/list', { threadId })).result).toEqual({ commands: [
         { name: 'compact', description: '压缩' }, { name: 'review', description: '审查', argumentHint: '<pr>' },
       ] })
+      const authError = '请在目标机的 Claude Code 中管理登录和认证'
+      expect((await call(h, 'login', 'turn/start', { threadId, input: [{ type: 'text', text: '/login' }] })).error?.message).toBe(authError)
+      expect((await call(h, 'logout', 'turn/steer', { threadId, expectedTurnId: turnId,
+        input: [{ type: 'skill', name: 'logout' }],
+      })).error?.message).toBe(authError)
     } finally {
       h.bridge.shutdown()
     }

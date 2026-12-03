@@ -106,12 +106,12 @@ describe('聊天发送方式', () => {
     const address = { ...chat, agent }
     await ensureOpen(targetId, agent)
     notifyTurn('turn/started', 'other-active', 'inProgress', agent)
-    expect(await send('补充要求', { ...address, mode: 'steer' })).toBe(true)
-    expect(await send('排队后引导', address)).toBe(true)
+    expect(await send('/project-check 补充要求', { ...address, mode: 'steer' })).toBe(true)
+    expect(await send('/project-check 排队后引导', address)).toBe(true)
     const queue = () => useCodex.getState().pendingSends[pendingSendKey(address)] ?? []
     expect(await steerPendingSend(address, queue()[0]!.id)).toBe(true)
     expect(queue()).toEqual([])
-    expect(calls()).toEqual(['补充要求', '排队后引导'].map((text) => [agent, expect.objectContaining({
+    expect(calls()).toEqual(['/project-check 补充要求', '/project-check 排队后引导'].map((text) => [agent, expect.objectContaining({
       method: 'turn/steer', params: expect.objectContaining({
         expectedTurnId: 'other-active', clientUserMessageId: expect.any(String),
         input: [{ type: 'text', text, text_elements: [] }],

@@ -114,7 +114,7 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 的排队消息可在主区开�
   expect(newThreadActions(agent).map(({ mode }) => mode)).toEqual(['start', 'continue', 'side-continue'])
 })
 
-it.each(['claude', 'codex', 'pi'] as const)('%s 保留排队消息的引导入口并标出技能限制', async (agent) => {
+it.each(['claude', 'codex', 'pi'] as const)('%s 可引导带技能和斜杠正文的排队消息', async (agent) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const previous = useCodex.getState()
   const chat = { targetId: 'remote', agent, threadId: 'thread' }
@@ -140,21 +140,20 @@ it.each(['claude', 'codex', 'pi'] as const)('%s 保留排队消息的引导入�
         pendingSends: {
           [pendingSendKey(chat)]: [
             { id: 1, text, overrides: {}, input: [body, { type: 'skill', name: 'review', path: '/skills/review/SKILL.md' }] },
-            { id: 2, text, overrides: {}, input: [body] },
+            { id: 2, text: '/project-check', overrides: {}, input: [{ ...body, text: '/project-check' }] },
           ],
         },
       })
       root.render(<SendQueue {...chat} running onEdit={() => false} />)
     })
     const [withSkill, plain] = Array.from(host.querySelectorAll('button')).filter((button) => button.textContent === '引导')
-    expect(withSkill?.getAttribute('aria-disabled')).toBe(String(agent !== 'codex'))
+    expect(withSkill?.getAttribute('aria-disabled')).toBe('false')
     expect(plain?.getAttribute('aria-disabled')).toBe('false')
-    if (agent !== 'codex') expect(withSkill?.dataset.qnTip).toBe('技能或斜杠命令需在新一轮发送')
     await act(() => {
       withSkill?.click()
       plain?.click()
     })
-    expect(steerPendingSend.mock.calls).toEqual(agent === 'codex' ? [[chat, 1], [chat, 2]] : [[chat, 2]])
+    expect(steerPendingSend.mock.calls).toEqual([[chat, 1], [chat, 2]])
   } finally {
     await act(() => root.unmount())
     host.remove()

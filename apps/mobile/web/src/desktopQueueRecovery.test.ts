@@ -131,7 +131,8 @@ it('手机反复断线时电脑继续代发，重进对话补齐记录并移除�
     expect(queue()).toEqual([])
     const firstTurn = view()?.activeTurnId
     expect(firstTurn).toBeTruthy()
-    await expect(advance(state().send('引导当前轮'))).resolves.toBe(true)
+    const steeringText = '/project-check 引导当前轮'
+    await expect(advance(state().send(steeringText))).resolves.toBe(true)
     expect(queue()[0]?.relayAccepted).toBe(true)
     // 恢复当前会话时，桌面设置可能比对话状态更晚返回。
     useApp.setState({ backgroundConnectionEnabled: true })
@@ -146,12 +147,12 @@ it('手机反复断线时电脑继续代发，重进对话补齐记录并移除�
     void steering.then(settled)
     await vi.advanceTimersByTimeAsync(150)
     expect(settled).not.toHaveBeenCalled()
-    expect(view()?.items.some((item) => item.kind === 'user' && item.text === '引导当前轮')).toBe(false)
+    expect(view()?.items.some((item) => item.kind === 'user' && item.text === steeringText)).toBe(false)
     releaseAttach?.()
     await expect(advance(steering)).resolves.toBe(true)
     expect(restoringSettings).toBe(true)
     expect(view()?.activeTurnId).toBe(firstTurn)
-    expect(view()?.items.filter((item) => item.kind === 'user' && item.text === '引导当前轮')).toHaveLength(1)
+    expect(view()?.items.filter((item) => item.kind === 'user' && item.text === steeringText)).toHaveLength(1)
     expect(queue()).toEqual([])
     holdAgentSettings = undefined
     releaseAgentSettings?.()
