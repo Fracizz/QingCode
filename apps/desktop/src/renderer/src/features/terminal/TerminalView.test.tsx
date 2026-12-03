@@ -1,0 +1,118 @@
+// @vitest-environment jsdom
+import type { TermInfo } from '@qn/protocol'
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { expect, it, vi } from 'vitest'
+import { TooltipProvider } from '../../components/primitives'
+import { receiveProjectMentions } from '../composer/projectMention'
+import TerminalView from './TerminalView'
+
+const session = vi.hoisted(() => ({
+  selection: vi.fn(() => ''),
+  copy: vi.fn(async () => {}),
+  paste: vi.fn(async () => {}),
+  selectAll: vi.fn(),
+  scrollToBottom: vi.fn(),
+  canClearOutput: vi.fn(() => true),
+  clearOutput: vi.fn(() => true),
+  setVisible() {},
+  setFont() {},
+  dispose() {},
+}))
+
+vi.mock('./terminalSession', async (importOriginal) => {
+  const original = await importOriginal<typeof import('./terminalSession')>()
+  return {
+    ...original,
+    mountTerminalSession: (host: HTMLDivElement, _targetId: string, info: TermInfo, onStatus: (status: ReturnType<typeof original.initialTerminalStatus>) => void) => {
+      const textarea = host.appendChild(document.createElement('textarea'))
+      textarea.setAttribute('aria-label', '终端输入')
+      return { ...session, setReady: (writable: boolean) => onStatus({ ...original.initialTerminalStatus(info), writable }) }
+    },
+  }
+})
+
+it('终端右键复制菜单打开时的选区，并按终端状态提供其他操作', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const info: TermInfo = {
+    termId: 'pty', cwd: '/work', shell: '/bin/sh', args: [], pid: 1,
+    backend: 'python', supportsResize: true, alive: true, lastSeq: 0, cols: 80, rows: 24, startedAt: 1,
+  }
+  const render = (ready: boolean, visible = true) => act(() => root.render(
+    <TooltipProvider>
+      <TerminalView targetId="host" cwd={info.cwd} info={info} ready={ready} visible={visible} actionsHost={null} />
+    </TooltipProvider>,
+  ))
+  const openMenu = async () => {
+    const input = host.querySelector<HTMLTextAreaElement>('[aria-label="终端输入"]')!
+    const forwardMouse = vi.fn()
+    input.addEventListener('mousedown', forwardMouse, { once: true })
+    const rightDown = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 2 })
+    await act(() => input.dispatchEvent(rightDown))
+    expect(rightDown.defaultPrevented).toBe(true)
+    expect(forwardMouse).not.toHaveBeenCalled()
+    input.removeEventListener('mousedown', forwardMouse)
+    const contextMenu = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })
+    await act(() => input.dispatchEvent(contextMenu))
+    expect(contextMenu.defaultPrevented).toBe(true)
+  }
+  const item = (label: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    .find((element) => element.textContent?.startsWith(label))!
+  const choose = (label: string) => act(() => item(label).click())
+  const quote = vi.fn()
+  const stopReceiving = receiveProjectMentions('host', info.cwd, { mention() {}, quote })
+
+  try {
+    await render(true)
+    await openMenu()
+    expect(item('复制').getAttribute('aria-disabled')).toBe('true')
+    expect(item('添加到对话').getAttribute('aria-disabled')).toBe('true')
+    await choose('粘贴')
+    expect(session.paste).toHaveBeenCalledOnce()
+
+    session.selection.mockReturnValue('  中文\n输出  ')
+    await openMenu()
+    session.selection.mockReturnValue('')
+    await choose('复制')
+    expect(session.copy).toHaveBeenCalledExactlyOnceWith('  中文\n输出  ')
+
+    session.selection.mockReturnValue('  引用  ')
+    await openMenu()
+    await choose('添加到对话')
+    expect(quote).toHaveBeenCalledExactlyOnceWith('引用')
+
+    await render(false)
+    session.canClearOutput.mockReturnValue(false)
+    await openMenu()
+    expect(item('粘贴').getAttribute('aria-disabled')).toBe('true')
+    expect(item('清屏').getAttribute('aria-disabled')).toBe('true')
+    await choose('全选')
+    expect(session.selectAll).toHaveBeenCalledOnce()
+
+    await openMenu()
+    await choose('回到最新输出')
+    expect(session.scrollToBottom).toHaveBeenCalledOnce()
+
+    session.canClearOutput.mockReturnValue(true)
+    await openMenu()
+    await choose('清屏')
+    expect(session.clearOutput).toHaveBeenCalledOnce()
+
+    await openMenu()
+    await choose('搜索终端输出')
+    expect(document.activeElement).toBe(host.querySelector('input[aria-label="搜索终端输出"]'))
+
+    await openMenu()
+    await render(false, false)
+    expect(document.querySelector('[role="menu"]')).toBeNull()
+    await render(false)
+    expect(document.querySelector('[role="menu"]')).toBeNull()
+  } finally {
+    stopReceiving()
+    await act(() => root.unmount())
+    host.remove()
+    vi.unstubAllGlobals()
+  }
+})

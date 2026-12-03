@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Download, Pencil, Trash2, Wifi } from 'lucide-react'
+import { Download, Pencil, Trash2, Unplug, Wifi } from 'lucide-react'
 import { t, translateMessage } from '@qn/codex-client'
 import type { SshTarget, Target } from '../../../../shared/backendApi'
 import { sshNodeInstallCommand } from '../../../../shared/sshNodeInstall'
@@ -52,6 +52,7 @@ export function ConnectionSection({
   const connectErrors = useTargets((state) => state.connectErrors)
   const loaded = useTargets((state) => state.loaded)
   const load = useTargets((state) => state.load)
+  const disconnect = useTargets((state) => state.disconnect)
   const markErrorsSeen = useTargets((state) => state.markErrorsSeen)
 
   useEffect(() => {
@@ -74,6 +75,10 @@ export function ConnectionSection({
         const status = states[target.id]
         const state = status?.state ?? 'idle'
         const busy = isTargetBusy(state)
+        const connected = state === 'ready'
+        const ConnectionIcon = connected ? Unplug : Wifi
+        const connectionLabel = connected ? t('断开') : busy ? translateMessage(targetStateLabel[state])
+          : state === 'error' ? t('重试连接') : t('连接')
         const reason = state === 'error' ? connectErrors[target.id] || status?.detail || '' : ''
         const needsNode = target.kind === 'ssh' && Boolean(sshNodeInstallCommand(reason))
         const needsPassword = target.kind === 'ssh' && state === 'idle' &&
@@ -94,15 +99,18 @@ export function ConnectionSection({
               </div>
             </div>
             {target.kind === 'ssh' && <AutoConnectCheckbox target={target} />}
-            {target.kind === 'ssh' && state !== 'ready' && onConnectTarget && (
+            {target.kind !== 'local' && (connected || onConnectTarget) && (
               <button
                 type="button"
                 className="qn-button-subtle flex shrink-0 items-center gap-1 px-2.5 py-1 text-ui-sm disabled:opacity-40"
                 disabled={busy}
-                onClick={() => onConnectTarget(target.id)}
+                onClick={() => {
+                  if (connected) void disconnect(target.id)
+                  else onConnectTarget?.(target.id)
+                }}
               >
-                <Wifi size={13} aria-hidden />
-                {busy ? translateMessage(targetStateLabel[state]) : state === 'error' ? t('重试连接') : t('连接')}
+                <ConnectionIcon size={13} aria-hidden />
+                {connectionLabel}
               </button>
             )}
             {!needsNode && canShowServerUpdate(target, status) && (

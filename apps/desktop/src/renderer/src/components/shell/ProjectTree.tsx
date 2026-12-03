@@ -130,10 +130,13 @@ export function ProjectTreeStatus({ target, showHost = false }: { target: Target
       {!showHost && !loading && projects.length === 0 && !error && (
         <button
           type="button"
-          className="flex min-h-8 w-full items-center gap-2 rounded-lg px-2 text-left font-(family-name:--qn-project-font-family) text-[length:var(--qn-project-detail-font-size)] leading-tight text-qn-muted hover:bg-qn-hover hover:text-qn-text"
+          className="flex min-h-8 w-full items-center gap-(--qn-tree-row-inset) rounded-lg px-(--qn-tree-row-inset) text-left font-(family-name:--qn-project-font-family) text-[length:var(--qn-project-detail-font-size)] leading-tight text-qn-muted hover:bg-qn-hover hover:text-qn-text"
           onClick={() => openPicker(targetId)}
         >
-          <FolderPlus size={14} /> {t('添加项目')}
+          <span aria-hidden className="flex size-(--qn-tree-icon-size) shrink-0 items-center justify-center">
+            <FolderPlus className="size-3.75" />
+          </span>
+          <span>{t('添加项目')}</span>
         </button>
       )}
       {!loading && projects.length > 0 && !hasVisibleProjects && (

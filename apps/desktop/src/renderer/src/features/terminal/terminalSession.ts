@@ -102,6 +102,7 @@ export function mountTerminalSession(
     rows: info.rows,
     cursorBlink: true,
     disableStdin: true,
+    rightClickSelectsWord: false,
     allowProposedApi: true,
     fontFamily: DEFAULT_TERMINAL_FONT,
     fontSize: DEFAULT_FONT_SIZES.terminalFontSize,
@@ -338,10 +339,11 @@ export function mountTerminalSession(
     }).catch(onAttachError)
   }
 
-  const copy = async () => {
-    const selection = terminal.getSelection()
+  const copy = async (selection = terminal.getSelection()) => {
     if (selection && !await copyText(selection)) update({ error: t('无法复制终端选中的内容') })
   }
+
+  const canClearOutput = () => !status.attaching && terminal.buffer.active.type === 'normal'
 
   const paste = async () => {
     if (!visible || !status.writable) return
@@ -405,6 +407,17 @@ export function mountTerminalSession(
     copy,
     paste,
     selection: () => terminal.getSelection(),
+    selectAll: () => terminal.selectAll(),
+    scrollToBottom: () => terminal.scrollToBottom(),
+    canClearOutput,
+    clearOutput() {
+      // 保留当前输入行，备用屏交给正在运行的全屏程序管理。
+      if (!canClearOutput()) return false
+      terminal.clearSelection()
+      search.clearDecorations()
+      terminal.clear()
+      return true
+    },
     find(query: string, backward: boolean, incremental: boolean) {
       if (!query) {
         search.clearDecorations()
