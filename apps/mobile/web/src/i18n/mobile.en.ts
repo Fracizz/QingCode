@@ -615,6 +615,8 @@ export default {
   '等待重连': 'Reconnecting',
   '电脑代发': 'Queued on computer',
   '继续发送': 'Resume sending',
+  '对话已归档': 'Conversation archived',
+  '恢复并发送': 'Restore and send',
   '立即发送': 'Send now',
   '待发送的消息': 'Messages to send',
   '新对话将在本机保存': 'The new conversation will be saved on this device',

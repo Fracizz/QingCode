@@ -22,11 +22,15 @@ it('手机反复断线时电脑继续代发，重进对话补齐记录并移除�
   const replies = new Map<string, (reply: unknown) => void>()
   let desktopStream: string | undefined
   let receiveProgress = true
+  let archived = false
+  let rejectRestore = false
+  const archivedError = { code: -32600, message: 'session t-demo is archived. Run `codex unarchive t-demo` to unarchive it first.' }
   const desktop = new MobileQueueRelay({
     notify: (_device, payload) => {
       if (receiveProgress && state().eventsConnected) state().handleGatewayEvent({ name: 'mobile.queue', payload })
     },
     send: async ({ method, params }) => {
+      if (archived) return { error: archivedError }
       const args = params.msg.params as { input: { text: string }[]; clientUserMessageId: string }
       sent.push(args.input[0]!.text)
       const id = `desktop:${args.clientUserMessageId}`
@@ -53,6 +57,14 @@ it('手机反复断线时电脑继续代发，重进对话补齐记录并移除�
   })
   const rpc = vi.spyOn(gateway, 'rpc').mockImplementation(async (...args) => {
     const [, method, params] = args
+    const msg = (params as { msg?: { id: string; method: string; params?: { threadId?: string } } })?.msg
+    if (method === 'codex.send' && msg?.params?.threadId === address.threadId && archived) {
+      if (msg.method === 'thread/resume') return { reply: { id: msg.id, error: archivedError } } as never
+      if (msg.method === 'thread/unarchive') {
+        if (rejectRestore) throw new Error('目标暂时无法恢复对话')
+        archived = false
+      }
+    }
     if (method === 'mobile.agents') {
       return { ...await actualRpc(...args) as object, backgroundQueue: true, queueStatus: true,
         queueSession: desktop.sessionFor(device) } as never
@@ -181,6 +193,27 @@ it('手机反复断线时电脑继续代发，重进对话补齐记录并移除�
     expect(queue()).toMatchObject([{ text: '原先排队的消息', error: expect.stringContaining('队列已暂停') }])
     await advance(state().retryQueuedSend(), 450)
     expect(turnStarts('原先排队的消息')).toHaveLength(1)
+    expect(queue()).toEqual([])
+
+    await vi.advanceTimersByTimeAsync(1000)
+    archived = true
+    await expect(advance(state().send('归档后待发的消息'))).resolves.toBe(true)
+    expect(queue()[0]).toMatchObject({ relayAccepted: true, error: archivedError.message })
+    await advance(state().retryQueuedSend(), 450)
+    expect(archived).toBe(true)
+    expect(state().error).toBeNull()
+    expect(queue()[0]).toMatchObject({ text: '归档后待发的消息', error: '对话已归档，请先恢复。' })
+
+    rejectRestore = true
+    await advance(state().retryQueuedSend(undefined, true), 450)
+    expect(state().error).toBe('目标暂时无法恢复对话')
+    expect(turnStarts('归档后待发的消息')).toHaveLength(0)
+    expect(queue()).toHaveLength(1)
+
+    rejectRestore = false
+    await advance(state().retryQueuedSend(undefined, true), 600)
+    expect(archived).toBe(false)
+    expect(turnStarts('归档后待发的消息')).toHaveLength(1)
     expect(queue()).toEqual([])
   } finally {
     unlisten()
