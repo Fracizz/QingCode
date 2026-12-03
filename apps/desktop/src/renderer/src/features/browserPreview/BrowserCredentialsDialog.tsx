@@ -249,12 +249,17 @@ export function BrowserCredentialsDialog({ api, target, currentOrigin, owner, tr
           onClick={() => confirmRemove([account.id])}><Trash2 size={14} /></IconButton>
       </>} /> : busy ? <Spinner label={t('正在加载…')} /> : <p className="py-2 text-qn-muted">{t('暂无已保存的网站账号。')}</p>
     footer = <>
-      <button type="button" className="qn-button-subtle text-qn-danger" disabled={busy || !selected.size}
-        onClick={() => confirmRemove([...selected])}><Trash2 size={14} aria-hidden />{t('删除所选账号')}</button>
-      <button type="button" className="qn-button-subtle" disabled={busy}
-        onClick={() => edit({ origin: currentOrigin ?? '', username: '', password: '' })}><Plus size={14} aria-hidden />{t('添加网站账号')}</button>
-      <button type="button" className="qn-button" disabled={busy}
-        onClick={previewCsv}><FileUp size={14} aria-hidden />{t('导入密码 CSV')}</button>
+      <button type="button" className="qn-button-subtle inline-flex items-center gap-1.5 text-start text-qn-danger" disabled={busy || !selected.size}
+        onClick={() => confirmRemove([...selected])}>
+        <Trash2 size={14} className="shrink-0" aria-hidden />{t('删除所选账号')}
+      </button>
+      <button type="button" className="qn-button-subtle inline-flex items-center gap-1.5 text-start" disabled={busy}
+        onClick={() => edit({ origin: currentOrigin ?? '', username: '', password: '' })}>
+        <Plus size={14} className="shrink-0" aria-hidden />{t('添加网站账号')}
+      </button>
+      <button type="button" className="qn-button inline-flex items-center gap-1.5 text-start" disabled={busy} onClick={previewCsv}>
+        <FileUp size={14} className="shrink-0" aria-hidden />{t('导入密码 CSV')}
+      </button>
     </>
   }
 
