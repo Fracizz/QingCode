@@ -1,5 +1,5 @@
 import { lazy, memo, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
-import { Folder, ImagePlus, Monitor, Server } from 'lucide-react'
+import { Folder, Monitor, Server } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import type { CodexRpcLike, ItemView, ThreadView, TurnEntry } from '@qn/codex-client'
 import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, branchPoint, collectSubagents, DRAFT_THREAD_ID,
@@ -246,7 +246,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
   const continueUserId = useMemo(() => interruptedContinueUserId(view), [view])
 
   const { draft, annotations, skills, knownSkills, highlightRanges, setDraft, setSkills, addAnnotation, addBrowserAnnotation, removeAnnotation,
-    submit, attach, dragging, hasFiles, onDragEnter, onDragLeave, onDrop } = useChatDraft({
+    submit, attach } = useChatDraft({
     draftKey, currentTargetId, currentThreadId, currentAgent, currentCwd, skillList, targets, sending, sendAndFollow,
   })
   const queueEdit = useQueuedMessageEdit(visible ? chatKey : null, skillList?.items)
@@ -326,15 +326,6 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
     <main
       className="qn-enter qn-vt-chat relative flex min-h-0 min-w-0 flex-1 flex-col bg-qn-bg [container-type:size]"
       style={{ ['--qn-enter-order' as string]: 2 }}
-      onDragEnter={editing ? undefined : onDragEnter}
-      onDragOver={(event) => {
-        if (hasFiles(event)) event.preventDefault()
-      }}
-      onDragLeave={onDragLeave}
-      onDrop={(event) => {
-        if (editing && hasFiles(event)) event.preventDefault()
-        onDrop(event)
-      }}
     >
       <MainHeader previewOpen={!!browserPreview}
         subagents={!showDeliveryCard && subagents && <ChatSubagents key={chatKey} {...subagents} />} />
@@ -519,17 +510,6 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
       <ChatCommandDialogs commands={commands} currentTargetId={currentTargetId} currentAgent={currentAgent} access={access} />
       {rewinding && rewinding.key === chatKey && messageChat && (
         <RewindDialog chat={messageChat} turnId={rewinding.turnId} onClose={() => setRewinding(null)} />
-      )}
-      {dragging && !editing && (
-        <div className="pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-qn-outline bg-qn-bg/85 text-ui-md text-qn-text">
-          <ImagePlus size={28} className="text-qn-accent" />
-          {t('松开以添加图片或文件')}
-          <span className="text-ui-sm text-qn-muted">
-            {target && target.kind !== 'local'
-              ? t('图片随消息发送；其他文件会先上传到目标机')
-              : t('图片随消息发送；其他文件按本机路径引用')}
-          </span>
-        </div>
       )}
     </main>
     {browserPreview && (

@@ -42,7 +42,7 @@ export function ContextUsageDetails({ thread, agent }: { thread?: ThreadView; ag
               {usage.rows.map(({ label, count, included }) => (
                 <div key={label} className={cn('flex justify-between gap-3', included && 'pl-3 text-ui-xs text-qn-muted')}>
                   <dt>{label}</dt>
-                  <dd className="shrink-0 tabular-nums">{formatTokenCount(count)}</dd>
+                  <dd className="shrink-0 tabular-nums">{formatContextWindowTokens(count)}</dd>
                 </div>
               ))}
             </dl>

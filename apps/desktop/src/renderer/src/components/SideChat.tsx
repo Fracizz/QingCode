@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, ImagePlus, ListChecks, MessagesSquare, MoreHorizontal, PanelRightClose, Quote, Target, X } from 'lucide-react'
+import { ChevronDown, ListChecks, MessagesSquare, MoreHorizontal, PanelRightClose, Quote, Target, X } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import type { CodexThreadAction, ItemView } from '@qn/codex-client'
 import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, codexQuotaBlocked, collectSubagents, currentTurnErrorEntryKey, interruptedContinueUserId, latestStoppedEntryKey, quietTurnDeadline, resolveAccessMode, sessionAccessOptions, stripUserAttachmentNotes, subagentAvatars, t, translateMessage, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
@@ -166,7 +166,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
   }), [continueAction, continueUserId])
   const draftModel = useModels((state) => sideOpen && side && !sideThreadId
     ? side.draftModel ?? prefsFor(state, side.targetId, side.agent, side.parentThreadId) : undefined)
-  const { draft, skills, knownSkills, setDraft, setSkills, submit, attach, dragging, hasFiles, onDragEnter, onDragLeave, onDrop } = useChatDraft({
+  const { draft, skills, knownSkills, setDraft, setSkills, submit, attach } = useChatDraft({
     draftKey: ownerKey, currentTargetId: sideOpen ? sideTargetId ?? null : null,
     currentThreadId: sideThreadId, currentAgent: agent, currentCwd: side?.cwd ?? null, skillList, targets, sending: sendPending,
     sideDraft: side && { id: side.draftId, model: draftModel, follow: scrollToBottom },
@@ -210,6 +210,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
   if (!sideOpen || !sideTargetId || !sideAgent) return null
 
   const pendingBranch = !sideThreadId && usesPersistentSideFork(agent)
+  const temporaryBranch = !side.forked && !pendingBranch && (side.inheritedContext ?? temporaryForkAvailable)
   const status = side.ending ? t('正在结束') : side.expired ? (side.forked ? t('分支已断开') : t('对话已结束'))
     : approvals.length ? (approvals.every((item) => item.questions?.length) ? t('等待回答') : t('等待审批'))
       : running || backgroundLabel ? t('正在运行') : side.busy && !side.initialSend ? t('正在处理') : null
@@ -234,13 +235,6 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
       aria-label={t('侧边对话')}
       className={`${visible ? 'flex' : 'hidden'} ${docked ? 'relative' : 'absolute inset-y-0 right-0 shadow-[var(--qn-shadow-dialog)]'} qn-side-chat qn-vt-side-chat z-20 min-h-0 max-w-full shrink-0 flex-col border-l border-qn-border bg-qn-bg [container-type:size]`}
       style={{ width }}
-      onDragEnter={editing || side.expired || sendPending ? undefined : onDragEnter}
-      onDragOver={(event) => { if (hasFiles(event)) event.preventDefault() }}
-      onDragLeave={onDragLeave}
-      onDrop={(event) => {
-        if ((editing || side.expired || sendPending) && hasFiles(event)) event.preventDefault()
-        onDrop(event)
-      }}
     >
       {max > min && (
         <ResizeHandle
@@ -264,8 +258,10 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
           <div className="flex min-w-0 items-center gap-1.5 text-ui-xs text-qn-muted">
             <span className="shrink-0">{agentLabel(agent)}</span>
             <span aria-hidden>·</span>
+            {temporaryBranch && <span className="shrink-0">{t('临时分支')}</span>}
+            {temporaryBranch && status && <span aria-hidden>·</span>}
             <span className={approvals.length && !side.ending && !side.expired ? 'truncate text-qn-warn' : 'truncate'} role="status">
-              {status ?? (side.forked || pendingBranch ? t('分支对话') : (side.inheritedContext ?? temporaryForkAvailable) ? t('临时分支') : t('临时对话'))}
+              {status ?? (temporaryBranch ? null : side.forked || pendingBranch ? t('分支对话') : t('临时对话'))}
             </span>
           </div>
         </div>
@@ -417,12 +413,6 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
         />
       </div>
       <ChatCommandDialogs commands={commands} currentTargetId={sideTargetId} currentAgent={agent} access={access} />
-      {dragging && !editing && !side.expired && !sendPending && (
-        <div className="pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-qn-outline bg-qn-bg/85 text-ui-md text-qn-text">
-          <ImagePlus size={28} className="text-qn-accent" />
-          <span>{t('松开以添加图片或文件')}</span>
-        </div>
-      )}
       {confirmEnd && (
         <Modal title={side.forked ? t('关闭分支对话？') : t('结束侧边对话？')} onClose={() => setConfirmEnd(false)}
           description={[closeDescription, retentionDescription].filter(Boolean).join(' ') ||

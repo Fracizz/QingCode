@@ -101,7 +101,6 @@ function createComposer(area: HTMLTextAreaElement, host: HTMLElement, onSelectio
         copy: (event) => forward(event, new ClipboardEvent('copy', event)),
         paste: (event) => forward(event, new ClipboardEvent('paste', event)),
         cut: (event) => forward(event, new ClipboardEvent('cut', event)),
-        drop: (event) => forward(event, new DragEvent('drop', event)),
         focus: () => { area.dispatchEvent(new FocusEvent('focusin', { bubbles: true })); return false },
         blur: (event) => { area.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: event.relatedTarget })); return false },
         compositionstart: (event) => forward(event, new CompositionEvent('compositionstart', event)),

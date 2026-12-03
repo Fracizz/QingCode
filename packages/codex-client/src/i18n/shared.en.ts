@@ -89,6 +89,7 @@ export default {
   '快速': 'Fast',
   '超快': 'Ultrafast',
   '{multiplier} 倍速度，用量增加': '{multiplier}× speed, increased usage',
+  '当前模型 {model}（已隐藏）': 'Current model {model} (hidden)',
   '软件更新': 'Software update',
   '查看预览': 'Open preview',
   '查看预览：{name}': 'Open preview: {name}',

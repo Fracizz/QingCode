@@ -1668,6 +1668,88 @@ it('手输已加载的技能会发送 skill 输入，未知名称和路径保留
   }
 })
 
+it('主聊和侧聊只在各自的输入框内接收拖入的文件', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const rangeRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+  Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [] })
+  const initial = useCodex.getState()
+  const initialTargets = useTargets.getState()
+  const upload = vi.spyOn(attachmentIo, 'uploadToTarget').mockResolvedValue('/uploads/report.txt')
+  useCodex.setState({
+    currentTargetId: 'remote', currentAgent: 'codex', currentThreadId: 'parent', currentCwd: '/work', sideChats: {},
+  })
+  useTargets.setState({ targets: [], states: { remote: { id: 'remote', state: 'ready' } } })
+  useCodex.getState().openSideChat()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const file = new File(['report'], 'report.txt', { type: 'text/plain' })
+  const hint = '松开以添加图片或文件'
+  const drag = (target: Element, eventName: string) => {
+    const event = new Event(eventName, { bubbles: true, cancelable: true })
+    Object.defineProperty(event, 'dataTransfer', {
+      value: { types: ['Files'], files: eventName === 'drop' ? [file] : [], dropEffect: 'none' },
+    })
+    target.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+  try {
+    await act(() => root.render(
+      <TooltipProvider><ChatPanel onConnect={() => {}} onAddTarget={() => {}} /><SideChat /></TooltipProvider>,
+    ))
+    const main = host.querySelector('main')!
+    const side = host.querySelector('aside[aria-label="侧边对话"]')!
+    const mainEditor = main.querySelector('.cm-content')!
+    const sideSurface = side.querySelector('.qn-composer-surface')!
+    const sideEditor = sideSurface.querySelector('.cm-content')!
+    const sideToolbar = sideSurface.querySelector('button[aria-label="添加附件"]')!
+
+    await act(() => {
+      for (const outside of [main, mainEditor.closest('.qn-composer-surface')!.parentElement!, side.querySelector('header')!]) {
+        expect(drag(outside, 'dragenter')).toBe(false)
+        expect(drag(outside, 'dragover')).toBe(false)
+        drag(outside, 'drop')
+      }
+    })
+    expect(host.textContent).not.toContain(hint)
+    expect(upload).not.toHaveBeenCalled()
+
+    await act(() => { drag(mainEditor, 'dragenter') })
+    expect(mainEditor.closest('.qn-composer-surface')?.textContent).toContain(hint)
+    expect(side.textContent).not.toContain(hint)
+    await act(() => { drag(mainEditor, 'dragleave') })
+    expect(main.textContent).not.toContain(hint)
+    await act(() => {
+      drag(mainEditor, 'dragenter')
+      expect(drag(mainEditor, 'dragover')).toBe(true)
+      expect(drag(mainEditor, 'drop')).toBe(true)
+    })
+    expect(upload).toHaveBeenCalledExactlyOnceWith('remote', file)
+    expect(main.querySelector('textarea')?.value).toBe('[report.txt]')
+    expect(side.querySelector('textarea')?.value).toBe('')
+
+    await act(() => {
+      drag(sideEditor, 'dragenter')
+      drag(sideToolbar, 'dragenter')
+      drag(sideEditor, 'dragleave')
+    })
+    expect(sideSurface.textContent).toContain(hint)
+    await act(() => { drag(sideToolbar, 'drop') })
+    expect(upload).toHaveBeenCalledTimes(2)
+    expect(side.querySelector('textarea')?.value).toBe('[report.txt]')
+    expect(host.textContent).not.toContain(hint)
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useCodex.setState(initial, true)
+    useTargets.setState(initialTargets, true)
+    upload.mockRestore()
+    if (rangeRects) Object.defineProperty(Range.prototype, 'getClientRects', rangeRects)
+    else Reflect.deleteProperty(Range.prototype, 'getClientRects')
+    vi.unstubAllGlobals()
+  }
+})
+
 it.each(['paste', 'drop', 'picker'])('图片占位可以预览且随附件单独发送（%s）', async (source) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
