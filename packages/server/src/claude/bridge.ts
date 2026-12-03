@@ -15,7 +15,7 @@ import {
   type AgentHostHub,
   type AgentOpenOptions,
 } from '../agentHost'
-import { redact } from '../log'
+import { logId, redact } from '../log'
 import { assertTemporarySessionCanClose, setThreadArchived } from '../adapterSessions'
 import { ArchiveStore } from '../archiveStore'
 import { SteerHistoryStore } from '../steerHistory'
@@ -1120,7 +1120,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       }
     } catch (err) {
       if (session.query === query) {
-        this.hub.log(`claude query 异常: ${redact(describe(err))}`) // i18n-ignore: 仅进日志
+        this.hub.log(`agent.query_error agent=claude thread=${logId(session.meta.id)}`, 'warn')
         this.finishTurn(session, 'failed', describe(err))
       }
     } finally {
@@ -1130,7 +1130,10 @@ export class ClaudeBridge extends JsonRpcAgentHost {
         session.input = null
         this.resetProcessState(session)
         // CLI 提前退出且没有 result 消息时兜底结束 turn，避免 activeTurns 永远不归零。
-        if (session.turnId) this.finishTurn(session, 'failed', 'claude 进程提前结束')
+        if (session.turnId) {
+          this.hub.log(`agent.exit agent=claude thread=${logId(session.meta.id)} turn=${logId(session.turnId)}`, 'warn')
+          this.finishTurn(session, 'failed', 'claude 进程提前结束')
+        }
         if (session.meta.ephemeral) this.forgetTemporary(session)
       }
     }

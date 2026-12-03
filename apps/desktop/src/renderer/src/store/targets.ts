@@ -57,6 +57,8 @@ type TargetsState = {
 
 let subscribed = false
 const connecting = new Map<string, { startup: boolean }>()
+const startupQueue = new Set<string>()
+const STARTUP_BACKGROUND_CONNECTIONS = 3
 const LAST_TARGET_KEY = 'qn-last-target'
 const SIDEBAR_KEY = 'qn-sidebar-targets'
 export const TARGET_CONNECTION_TIMEOUT_MS = 120_000
@@ -181,22 +183,33 @@ export const useTargets = create<TargetsState>((set, get) => ({
   },
 
   connectOnStartup: (restoreLast) => {
-    const { states, targets, connect } = get()
+    const { states, targets, sidebarIds, connect } = get()
+    const lastId = restoreLast ? readLastTargetId() : null
+    const last = targets.find((target) => target.id === lastId && target.kind !== 'local' && allowsStartup(target))
+    if (last) {
+      get().showInSidebar(last.id)
+      set({ selectedId: last.id })
+      if ((states[last.id]?.state ?? 'idle') === 'idle' && !needsSshPassword(last)) void connect(last.id, undefined, true)
+    }
     if ((states[LOCAL_TARGET.id]?.state ?? 'idle') === 'idle') void connect(LOCAL_TARGET.id)
 
-    const lastId = restoreLast ? readLastTargetId() : null
-    for (const target of targets) {
-      if (target.kind === 'local' || (target.kind === 'ssh' && target.autoConnectOnStartup === false)) continue
-      if (target.id === lastId) {
-        get().showInSidebar(target.id)
-        set({ selectedId: target.id })
-      } else if (target.kind !== 'ssh') {
-        continue
-      }
-      if ((get().states[target.id]?.state ?? 'idle') === 'idle' && !needsSshPassword(target)) {
-        void connect(target.id, undefined, true)
+    // 当前目标独立启动，已展开到侧栏的 SSH 目标优先占用后台名额。
+    const byId = new Map(targets.map((target) => [target.id, target]))
+    for (const id of new Set([...sidebarIds, ...byId.keys()])) {
+      const target = byId.get(id)
+      if (target?.kind === 'ssh' && id !== last?.id && allowsStartup(target) && !needsSshPassword(target) &&
+          (states[id]?.state ?? 'idle') === 'idle') startupQueue.add(id)
+    }
+    const next = async () => {
+      for (const id of startupQueue) {
+        startupQueue.delete(id)
+        const state = get()
+        const target = state.targets.find((item) => item.id === id)
+        if (target?.kind === 'ssh' && allowsStartup(target) && !needsSshPassword(target) &&
+            (state.states[id]?.state ?? 'idle') === 'idle') await state.connect(id, undefined, true)
       }
     }
+    for (let slot = 0; slot < STARTUP_BACKGROUND_CONNECTIONS && startupQueue.size; slot++) void next()
   },
 
   select: (id) => {
@@ -268,11 +281,13 @@ export const useTargets = create<TargetsState>((set, get) => ({
 
   remove: async (id) => {
     await call('targets.remove', { id })
+    startupQueue.delete(id)
     get().hideFromSidebar(id)
     await get().load()
   },
 
   connect: async (id, credentials, startup = false) => {
+    startupQueue.delete(id)
     const attempt = { startup }
     connecting.set(id, attempt)
     set((s) => ({
@@ -312,6 +327,7 @@ export const useTargets = create<TargetsState>((set, get) => ({
   },
 
   disconnect: async (id) => {
+    startupQueue.delete(id)
     connecting.delete(id)
     try {
       await call('target.disconnect', { id })
@@ -354,6 +370,10 @@ export const useTargets = create<TargetsState>((set, get) => ({
 
   dismissNotice: () => set({ notice: null }),
 }))
+
+function allowsStartup(target: Target): boolean {
+  return target.kind !== 'ssh' || target.autoConnectOnStartup !== false
+}
 
 function upsertTarget(targets: Target[], target: SshTarget | DirectTarget): Target[] {
   const index = targets.findIndex((item) => item.id === target.id)

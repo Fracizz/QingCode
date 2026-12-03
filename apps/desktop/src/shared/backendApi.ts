@@ -13,6 +13,9 @@ export type SshAuth =
   | { kind: 'key'; keyPath: string }
   | { kind: 'agent' }
 
+/** 对话可以通过该 SSH 连接管理电脑项目；空目录范围时只登记，信任仍由电脑确认。 */
+export type AgentProjectAccess = { enabled: boolean; trustRoot?: string }
+
 export type SshTargetInput = {
   id?: string
   name: string
@@ -20,6 +23,7 @@ export type SshTargetInput = {
   port: number
   username: string
   auth: SshAuth
+  agentProjects?: AgentProjectAccess
 }
 
 export type SshTarget = {
@@ -30,6 +34,7 @@ export type SshTarget = {
   port: number
   username: string
   auth: SshAuth
+  agentProjects?: AgentProjectAccess
   /** 旧连接未保存此项时默认开启。 */
   autoConnectOnStartup?: boolean
   /** 已经 SSH 开启的直连加速：连接时先试 TLS 直连，失败回退 SSH；授权 token 存 secrets（directToken） */
@@ -339,6 +344,7 @@ export type BackendParams<M extends BackendMethod> = BackendMethods[M]['params']
 export type BackendResult<M extends BackendMethod> = BackendMethods[M]['result']
 
 export interface BackendEvents {
+  'projects.changed': { targetId: string }
   'settings.access': { globalAccessModes: GlobalAccessModes }
   'settings.defaultAgents': Record<string, never>
   'target.state': TargetStateEvent

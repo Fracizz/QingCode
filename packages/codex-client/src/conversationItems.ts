@@ -1,4 +1,5 @@
 import { t } from '../../protocol/src/i18n'
+import { withoutProjectToolGuide } from '../../protocol/src/projectBridge'
 import type { UserInput } from './codex-types'
 import { formatAsyncQuestionReplies, parseAsyncQuestionReply, parseAsyncQuestions } from './asyncQuestions'
 import {
@@ -160,7 +161,7 @@ function userText(value: unknown): string {
     const text = scalarText(record.text)
     if (text) parts.push(text)
   }
-  return parts.join('\n')
+  return withoutProjectToolGuide(parts.join('\n'))
 }
 
 function reasoningText(value: unknown): string {

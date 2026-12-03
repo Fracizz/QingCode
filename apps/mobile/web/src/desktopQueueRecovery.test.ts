@@ -24,6 +24,13 @@ it('手机反复断线时电脑继续代发，重进对话补齐记录并移除�
   let receiveProgress = true
   let archived = false
   let rejectRestore = false
+  let holdAgentSettings: Promise<void> | undefined
+  let releaseAgentSettings: (() => void) | undefined
+  let holdAttach: Promise<void> | undefined
+  let releaseAttach: (() => void) | undefined
+  let holdTake: Promise<void> | undefined
+  let releaseTake: (() => void) | undefined
+  let restoringSettings = false
   const archivedError = { code: -32600, message: 'session t-demo is archived. Run `codex unarchive t-demo` to unarchive it first.' }
   const desktop = new MobileQueueRelay({
     notify: (_device, payload) => {
@@ -65,9 +72,16 @@ it('手机反复断线时电脑继续代发，重进对话补齐记录并移除�
         archived = false
       }
     }
+    if (method === 'server.req' && (params as { method?: string })?.method === 'codex.attach') await holdAttach
     if (method === 'mobile.agents') {
-      return { ...await actualRpc(...args) as object, backgroundQueue: true, queueStatus: true,
-        queueSession: desktop.sessionFor(device) } as never
+      const settings = { ...await actualRpc(...args) as object, backgroundQueue: true, queueStatus: true,
+        queueSession: desktop.sessionFor(device) }
+      if (holdAgentSettings) {
+        restoringSettings = true
+        await holdAgentSettings
+        restoringSettings = false
+      }
+      return settings as never
     }
     if (method === 'mobile.queue.put') {
       const put = parseRelayPut(params)!
@@ -80,7 +94,9 @@ it('手机反复断线时电脑继续代发，重进对话补齐记录并移除�
     }
     if (method === 'mobile.queue.take') {
       const { session } = params as { session?: string }
-      return (session ? await desktop.takeSession(device, session) : { queues: await desktop.take(device) }) as never
+      const receipt = session ? await desktop.takeSession(device, session) : { queues: await desktop.take(device) }
+      await holdTake
+      return receipt as never
     }
     if (method === 'mobile.queue.ack') {
       desktop.acknowledge(device, (params as { session: string }).session)
@@ -117,12 +133,49 @@ it('手机反复断线时电脑继续代发，重进对话补齐记录并移除�
     expect(firstTurn).toBeTruthy()
     await expect(advance(state().send('引导当前轮'))).resolves.toBe(true)
     expect(queue()[0]?.relayAccepted).toBe(true)
-    await expect(advance(state().steerQueuedSend(queue()[0]!.id))).resolves.toBe(true)
+    // 恢复当前会话时，桌面设置可能比对话状态更晚返回。
+    useApp.setState({ backgroundConnectionEnabled: true })
+    holdAgentSettings = new Promise<void>((resolve) => { releaseAgentSettings = resolve })
+    holdAttach = new Promise<void>((resolve) => { releaseAttach = resolve })
+    window.__qnResume?.(5000)
+    await vi.advanceTimersByTimeAsync(150)
+    expect(restoringSettings).toBe(true)
+    expect(state().eventsConnected).toBe(true)
+    const steering = state().steerQueuedSend(queue()[0]!.id)
+    const settled = vi.fn()
+    void steering.then(settled)
+    await vi.advanceTimersByTimeAsync(150)
+    expect(settled).not.toHaveBeenCalled()
+    expect(view()?.items.some((item) => item.kind === 'user' && item.text === '引导当前轮')).toBe(false)
+    releaseAttach?.()
+    await expect(advance(steering)).resolves.toBe(true)
+    expect(restoringSettings).toBe(true)
     expect(view()?.activeTurnId).toBe(firstTurn)
+    expect(view()?.items.filter((item) => item.kind === 'user' && item.text === '引导当前轮')).toHaveLength(1)
     expect(queue()).toEqual([])
+    holdAgentSettings = undefined
+    releaseAgentSettings?.()
+    useApp.setState({ backgroundConnectionEnabled: false })
 
     await expect(advance(state().send('取消这条'))).resolves.toBe(true)
     expect(queue()[0]?.relayAccepted).toBe(true)
+    // 收回期间另一端结束原轮并开始新一轮，引导不能落进新轮。
+    holdTake = new Promise<void>((resolve) => { releaseTake = resolve })
+    const steerAfterTake = state().steerQueuedSend(queue()[0]!.id)
+    await vi.advanceTimersByTimeAsync(100)
+    const otherDevice = (method: string, params: object) => advance(actualRpc(conn, 'codex.send', {
+      targetId: address.targetId, agent: address.agent, msg: { id: `other:${method}`, method, params: { threadId: address.threadId, ...params } },
+    }))
+    await otherDevice('turn/interrupt', { turnId: firstTurn })
+    await otherDevice('turn/start', { input: [{ type: 'text', text: '另一端开启的慢速轮次' }] })
+    expect(view()?.status).toBe('running')
+    expect(view()?.activeTurnId).not.toBe(firstTurn)
+    holdTake = undefined
+    releaseTake?.()
+    await expect(advance(steerAfterTake)).resolves.toBe(false)
+    expect(state().notice).toBe('当前无法引导，消息继续排队')
+    expect(queue()[0]?.text).toBe('取消这条')
+    expect(view()?.items.some((item) => item.kind === 'user' && item.text === '取消这条')).toBe(false)
     state().removeQueuedSend(queue()[0]!.id)
     await vi.advanceTimersByTimeAsync(250)
     expect(queue()).toEqual([])
@@ -216,6 +269,9 @@ it('手机反复断线时电脑继续代发，重进对话补齐记录并移除�
     expect(turnStarts('归档后待发的消息')).toHaveLength(1)
     expect(queue()).toEqual([])
   } finally {
+    releaseTake?.()
+    releaseAttach?.()
+    releaseAgentSettings?.()
     unlisten()
     if (desktopStream) await advance(gateway.closeEvents(desktopStream))
     await advance(state().removeConnection(conn.id))

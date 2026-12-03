@@ -5,7 +5,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { AGENT_CAPABILITIES, classifyJsonRpc, COMPACT_INSTRUCTIONS_LIMIT, PI_SESSION_NOTICE_METHOD, PROMPT_SUGGESTION_METHOD, USAGE_MIN_INTERVAL_MS, type AgentCapabilities, type JsonRpcId } from '@qn/protocol'
+import { AGENT_CAPABILITIES, classifyJsonRpc, COMPACT_INSTRUCTIONS_LIMIT, PI_SESSION_NOTICE_METHOD, PROJECT_TOOL_GUIDE_START, PROMPT_SUGGESTION_METHOD, USAGE_MIN_INTERVAL_MS, type AgentCapabilities, type JsonRpcId } from '@qn/protocol'
 import {
   AgentHostError,
   JsonRpcAgentHost,
@@ -28,7 +28,7 @@ import {
   type V2Notification,
 } from '../agentV2'
 import { HistoryPageCache } from '../historyPages'
-import { redact } from '../log'
+import { logId, redact } from '../log'
 import { assertTemporarySessionCanClose, setThreadArchived } from '../adapterSessions'
 import { ArchiveStore } from '../archiveStore'
 import { SteerHistoryStore } from '../steerHistory'
@@ -513,10 +513,16 @@ export class PiHost extends JsonRpcAgentHost {
     }
   }
 
+  private piTurnInput(threadId: string, input: unknown): unknown {
+    if (!AGENT_CAPABILITIES.pi.ephemeralNoTools || !this.metas.get(threadId)?.ephemeral || !Array.isArray(input)) return input
+    // 临时 pi 对话通过官方 --no-tools 运行，工具说明只提供给能执行的会话。
+    return input.filter((item) => !scalarText(asRecord(item)?.text).startsWith(PROJECT_TOOL_GUIDE_START + '\n'))
+  }
+
   private async turnStart(params: Json): Promise<Json> {
     const threadId = scalarText(params.threadId)
     if (!threadId) throw new AgentRpcError(-32602, 'threadId 不能为空')
-    const { prompt, echo } = await resolvePiPrompt(params.input)
+    const { prompt, echo } = await resolvePiPrompt(this.piTurnInput(threadId, params.input))
     if (/^\/mcp\s+log(?:in|out)(?:\s|$)/.test(prompt.message.trim())) {
       throw new AgentRpcError(-32602, '请在目标机的 pi 终端管理 MCP 登录')
     }
@@ -861,7 +867,7 @@ export class PiHost extends JsonRpcAgentHost {
     if (!rpc?.running || !session?.turnId || session.turnId !== turnId || session.compacting) {
       throw new AgentRpcError(-32602, '当前轮次已结束或切换，请重新发送')
     }
-    const { prompt, echo } = await resolvePiPrompt(params.input)
+    const { prompt, echo } = await resolvePiPrompt(this.piTurnInput(threadId, params.input))
     // pi 没有客户端消息 ID；串行提交以保持相同的原生入队顺序。
     const previous = session.steering
     let release!: () => void
@@ -1084,9 +1090,11 @@ export class PiHost extends JsonRpcAgentHost {
     this.clearPendingStats(session)
     session.pendingSteers.clear()
     this.dismissDialogs((open) => open.rpc === rpc, false)
+    const turn = session.turnId ? ` turn=${logId(session.turnId)}` : ''
+    this.hub.log(`agent.exit agent=pi thread=${logId(session.meta.id)} code=${info.code ?? '-'}${turn}`,
+      info.code === 0 && !session.turnId ? undefined : 'warn')
     if (session.turnId) this.finishTurn(session, 'failed', 'pi 进程提前退出')
     if (session.meta.ephemeral) this.forgetTemporary(session.meta.id)
-    this.hub.log(`pi 会话进程退出 (thread=${session.meta.id} code=${String(info.code)})`) // i18n-ignore: 仅进日志
   }
 
   private finishTurn(session: PiSession, status: string, error: string | null): void {

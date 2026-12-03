@@ -2,7 +2,7 @@
 import { act, Profiler } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
-import { appendImageNote, applyNotification, applyServerRequest, CodexRpc, emptyState, parseAsyncQuestionReply, parseAsyncQuestions, pendingSteerItem, type ItemView, type ServerNotification, type Thread, type ThreadView, type UserInput } from '@qn/codex-client'
+import { appendImageNote, applyBackgroundTaskList, applyNotification, applyServerRequest, CodexRpc, emptyState, parseAsyncQuestionReply, parseAsyncQuestions, pendingSteerItem, type ItemView, type ServerNotification, type Thread, type ThreadView, type UserInput } from '@qn/codex-client'
 import { useComposerShortcuts } from '../features/composer/shortcuts'
 import { getAccessSelection, rememberAccessMode } from '../features/access/accessModel'
 import { useSettings } from '../features/settings/settingsStore'
@@ -248,6 +248,104 @@ it('主聊宽屏卡片打开本轮证据和待处理项，窄屏或关闭时子�
     await act(() => root.unmount())
     host.remove()
     unsubscribe()
+    rpc.dispose()
+    transport.dispose()
+    useCodex.setState(initial)
+    useSettings.setState({ settings })
+    useUi.setState(ui)
+    geometry.mockRestore()
+    height.mockRestore()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('Claude 后台任务独立显示在本轮交付，布局切换时保留停止状态', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const observers = new Map<Element, () => void>()
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private readonly update: () => void) {}
+    observe(element: Element) { observers.set(element, this.update) }
+    unobserve(element: Element) { observers.delete(element) }
+    disconnect() {
+      for (const [element, update] of observers) if (update === this.update) observers.delete(element)
+    }
+  })
+  let width = 1600
+  const geometry = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => width)
+  const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600)
+  const initial = useCodex.getState()
+  const settings = useSettings.getState().settings
+  const ui = useUi.getState()
+  const chat = { targetId: LOCAL_TARGET.id, agent: 'claude', threadId: 'background-delivery' } as const
+  const { targetId, agent, threadId } = chat
+  const key = sessionKey(targetId, agent)
+  const refreshBackgroundTasks = vi.fn<typeof initial.refreshBackgroundTasks>().mockResolvedValue(undefined)
+  let finishStop!: (stopped: boolean) => void
+  const stopBackgroundTask = vi.fn<typeof initial.stopBackgroundTask>(() => new Promise((resolve) => { finishStop = resolve }))
+  const transport = new BackendCodexTransport(targetId, agent, { send: vi.fn().mockResolvedValue(undefined), onRecv: () => () => {} })
+  const rpc = new CodexRpc(transport)
+  const view: ThreadView = {
+    id: threadId, status: 'idle', activeTurnId: null, items: [], pendingApprovals: [],
+    backgroundTasks: [{ id: 'task', type: 'local_bash', description: '运行验证' }],
+  }
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const card = () => host.querySelector('aside[aria-label="本轮交付"]')
+  const tasks = () => host.querySelectorAll('section[aria-label="后台任务"]')
+  const stop = () => host.querySelector<HTMLButtonElement>('button[aria-label="停止任务 运行验证"]')!
+  const setEnabled = (value: boolean) => useSettings.setState({ settings: { ...settings, general: { ...settings.general, showTurnDelivery: value } } })
+  try {
+    await act(() => {
+      setEnabled(true)
+      useUi.setState({ chatWidth: 'default' })
+      useCodex.setState({
+        currentTargetId: targetId, currentAgent: agent, currentThreadId: threadId, currentCwd: '/repo',
+        refreshBackgroundTasks, stopBackgroundTask,
+        sessions: { [key]: {
+          key, targetId, agent, rpc, transport, state: { threads: { [threadId]: view } }, threadsAwaitingResume: new Set(),
+          opened: true, openedConfig: null, opening: false, openError: null, openFailure: null, agentVersion: null, lastSeq: null,
+        } },
+      })
+      root.render(<TooltipProvider><ChatPanel onConnect={() => {}} onAddTarget={() => {}} /></TooltipProvider>)
+    })
+    expect(tasks()).toHaveLength(1)
+    expect(card()?.contains(tasks()[0]!)).toBe(true)
+    expect(tasks()[0]?.textContent).toContain('停止当前轮次不会结束后台任务。')
+    expect(tasks()[0]?.querySelector('[data-qn-tip="运行验证"]')).toBeTruthy()
+    const area = card()!.parentElement!
+    const resize = (next: number) => act(() => {
+      width = next
+      observers.get(area)?.()
+    })
+
+    await act(() => stop().click())
+    expect(stopBackgroundTask).toHaveBeenCalledExactlyOnceWith(chat, 'task')
+    expect(stop().disabled).toBe(true)
+    await resize(1200)
+    expect(card()).toBeNull()
+    expect(tasks()).toHaveLength(1)
+    expect(stop().disabled).toBe(true)
+    await resize(1600)
+    expect(card()?.contains(tasks()[0]!)).toBe(true)
+    await act(() => setEnabled(false))
+    expect(card()).toBeNull()
+    expect(tasks()).toHaveLength(1)
+    await act(() => finishStop(true))
+    expect(stop().disabled).toBe(false)
+    expect(refreshBackgroundTasks).toHaveBeenCalledExactlyOnceWith(chat)
+
+    await act(() => setEnabled(true))
+    expect(card()?.contains(tasks()[0]!)).toBe(true)
+    await act(() => {
+      const session = useCodex.getState().sessions[key]!
+      const state = applyBackgroundTaskList(session.state, threadId, [], view.backgroundTasks)
+      useCodex.setState({ sessions: { [key]: { ...session, state } } })
+    })
+    expect(tasks()).toHaveLength(0)
+    expect(card()).toBeNull()
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
     rpc.dispose()
     transport.dispose()
     useCodex.setState(initial)

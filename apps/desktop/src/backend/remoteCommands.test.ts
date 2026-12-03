@@ -27,7 +27,6 @@ import {
   buildWindowsConnectCommand,
   buildWindowsEnsureCommand,
   buildWindowsFallbackProbeCommand,
-  buildWindowsMkdirCommand,
   buildWindowsProbeCommand,
   buildWindowsShaCommand,
   buildWindowsUploadCommand,
@@ -228,8 +227,7 @@ describe('Windows 远端', () => {
     expect(nodePath).toBe(node)
     const script = 'C:/Users/a b/qn.cjs'
     for (const [command, args] of [
-      [buildWindowsMkdirCommand('C:/Users/a b', nodePath), '"-e"'],
-      [buildWindowsShaCommand(script, nodePath), '"-e"'],
+      [buildWindowsShaCommand(script, nodePath, 'C:/Users/a b'), '"-e"'],
       [buildWindowsUploadCommand(`${script}.tmp`, script, nodePath), '"-e"'],
       [buildWindowsEnsureCommand(script, nodePath), `"${script}" "ensure" "--replace"`],
       [buildWindowsEnsureCommand(script, nodePath, '--force-replace'), `"${script}" "ensure" "--force-replace"`],
@@ -246,16 +244,18 @@ describe('Windows 远端', () => {
   })
 
   it('文件操作命令不含任何需要按 shell 转义的字符', () => {
-    const path = "C:/Users/o'brien $x/.qingcode-next/qn-server.cjs"
+    const dir = "C:/Users/o'brien $x/.qingcode-next"
+    const path = `${dir}/qn-server.cjs`
+    const prepare = buildWindowsShaCommand(path, 'node', dir)
     for (const command of [
       buildWindowsProbeCommand(),
-      buildWindowsMkdirCommand(path),
+      prepare,
       buildWindowsShaCommand(path),
       buildWindowsUploadCommand(`${path}.tmp`, path),
     ]) {
       expect(command).toMatch(/^node -e "eval\(Buffer\.from\('[A-Za-z0-9_-]+','base64'\)\.toString\(\)\)"$/)
     }
-    expect(decode(buildWindowsMkdirCommand(path))).toContain(JSON.stringify(path))
+    expect(decode(prepare)).toContain(`fs.mkdirSync(${JSON.stringify(dir)}, { recursive: true })\nconst file = ${JSON.stringify(path)}`)
   })
 
   it('启动命令拒绝双引号内仍会展开的路径，SFTP 路径补前导斜杠', () => {

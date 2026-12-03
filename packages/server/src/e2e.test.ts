@@ -1,11 +1,13 @@
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { execFile, spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { PROTOCOL_VERSION, QUOTA_ACTIVITY_EVENT, FrameDecoder, encodeFrame } from '@qn/protocol'
+import { promisify } from 'node:util'
+import { PROJECT_BRIDGE, PROTOCOL_VERSION, QUOTA_ACTIVITY_EVENT, FrameDecoder, encodeFrame } from '@qn/protocol'
 import { build, type Plugin } from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { logId } from './log'
 import { VERSION } from './version'
 
 type Frame = Record<string, unknown>
@@ -255,6 +257,39 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
       expect(JSON.parse(same.stdout.trim())).toMatchObject({ started: false, pid: daemonPid, token, version: VERSION })
     }
   }, 30_000)
+
+  it('项目 CLI 只把请求送到登记的电脑，目标按真实目录核对信任范围', async () => {
+    const desktop = new Bridge(bundle, stateDir)
+    const another = new Bridge(bundle, stateDir)
+    const exec = promisify(execFile)
+    const trustRoot = fs.realpathSync(fs.mkdtempSync(path.join(root, 'trusted-')))
+    const inside = path.join(trustRoot, 'project with spaces')
+    const outside = fs.realpathSync(fs.mkdtempSync(path.join(root, 'other-')))
+    const escape = path.join(trustRoot, 'link')
+    fs.mkdirSync(inside)
+    fs.symlinkSync(outside, escape, process.platform === 'win32' ? 'junction' : 'dir')
+    try {
+      await desktop.hello(token)
+      await another.hello(token)
+      const { argv } = await desktop.req(PROJECT_BRIDGE.open) as { argv: string[] }
+      const call = exec(argv[0]!, [...argv.slice(1), 'add', '--name', 'Example'], { cwd: inside, timeout: 5000 })
+      const { payload } = await desktop.take((frame) => frame.name === PROJECT_BRIDGE.event)
+      expect(payload).toMatchObject({ action: { operation: 'add', path: fs.realpathSync(inside), name: 'Example' } })
+      expect(another.all.some((frame) => frame.name === PROJECT_BRIDGE.event)).toBe(false)
+      const id = (payload as { id: string }).id
+      await another.req(PROJECT_BRIDGE.reply, { id, ok: true, data: 'wrong desktop' })
+      await desktop.req(PROJECT_BRIDGE.reply, { id, ok: true, data: 'owning desktop' })
+      const { stdout } = await call
+      expect(JSON.parse(stdout)).toEqual({ ok: true, data: 'owning desktop' })
+      expect(await desktop.req(PROJECT_BRIDGE.directory, { path: inside, trustRoot }))
+        .toMatchObject({ path: fs.realpathSync(inside), withinTrustRoot: true })
+      expect(await desktop.req(PROJECT_BRIDGE.directory, { path: escape, trustRoot }))
+        .toMatchObject({ path: fs.realpathSync(outside), withinTrustRoot: false })
+    } finally {
+      desktop.close()
+      another.close()
+    }
+  })
 
   it('system.metrics 返回目标机的 CPU 和内存占用', async () => {
     const bridge = new Bridge(bundle, stateDir)
@@ -675,9 +710,14 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
       await client.req('codex.attach', { sinceSeq: 0 })
       await client.take((frame) => frame.t === 'codex.recv' && recvMsg(frame).id === 'scheduled-approval')
       if (continuing) {
-        client.send({ t: 'codex.send', msg: { id: 99, method: 'turn/start', params: { threadId, input: [] } } })
+        const text = 'synthetic private turn text'
+        client.send({ t: 'codex.send', msg: { id: 99, method: 'turn/start',
+          params: { threadId, input: [{ type: 'text', text }] } } })
         const conflict = await client.take((frame) => frame.t === 'codex.recv' && recvMsg(frame).id === 99)
         expect(recvMsg(conflict)).toMatchObject({ error: { code: -32020 } })
+        const log = fs.readFileSync(path.join(scheduledState, 'run', 'daemon.log'), 'utf8')
+        expect(log).toContain(`turn.received agent=codex method=turn/start request=${logId(99)} thread=${logId(threadId)} transport=ipc`)
+        expect(log).not.toContain(text)
       }
       client.send({ t: 'codex.send', msg: { id: 'scheduled-approval', result: { decision: 'decline' } } })
       await client.take((frame) => frame.t === 'codex.recv' && recvMsg(frame).method === 'turn/completed')

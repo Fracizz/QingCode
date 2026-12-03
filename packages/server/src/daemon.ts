@@ -2,8 +2,10 @@ import fs from 'node:fs'
 import net from 'node:net'
 import {
   PROTOCOL_VERSION,
+  PROJECT_BRIDGE,
   attachFramedStream,
   classifyJsonRpc,
+  isJsonRpcRequest,
   isPluginManagementMethod,
   isRemoteAgentEvent,
   parseAgent,
@@ -30,7 +32,7 @@ import { createCcusagePlugin, createManagedCcusageReader } from './ccusage'
 import { createPiHost } from './pi/host'
 import { DirectListener } from './direct/listener'
 import { fsHome, fsList } from './fs'
-import { Logger } from './log'
+import { Logger, turnLogFields } from './log'
 import {
   ensureRunDir,
   readOrCreateToken,
@@ -56,6 +58,8 @@ import { createAgentAuthProbe } from './workspace/agents/authStatus'
 import { parseInstallParams } from './workspace/agents/installLogic'
 import { QuotaActivity } from './quotaActivity'
 import { ReplayBuffer } from './replayBuffer'
+import { ProjectBridge, resolveBridgeDirectory } from './projectBridge'
+import { installProjectSkill } from './projectSkill'
 
 export interface DaemonOptions {
   stateDir?: string
@@ -90,6 +94,7 @@ const ADMIN_METHODS = new Set([
   'server.shutdown', 'direct.reload', 'direct.status', 'claude.statusline.publish',
   'codex.mcpReload',
   'agent.restart', 'agent.install',
+  PROJECT_BRIDGE.installSkill,
 ])
 
 const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60 * 1000
@@ -105,11 +110,9 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   const logger = new Logger(paths.daemonLog)
   const token = readOrCreateToken(paths)
 
-  const server = await listenSingleInstance(paths, logger)
-  if (!server) {
-    logger.info('检测到已有 daemon 实例，本进程退出') // i18n-ignore: 仅进日志
-    return 'existing'
-  }
+  const server = await listenSingleInstance(paths)
+  if (!server) return 'existing'
+  const stopLogMaintenance = logger.startMaintenance()
 
   writeDaemonJson(paths, { pid: process.pid, version: options.version, startedAt: Date.now() })
   logger.info(`daemon 启动 v${options.version}`) // i18n-ignore: 仅进日志
@@ -118,6 +121,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   const probeAgentAuth = createAgentAuthProbe()
   const workspaceHandlers = createWorkspaceHandlers(runs, createWorktreeHandlers(paths.stateDir, () => hasActiveWork()))
   const clients = new Map<number, ClientSession>()
+  const projectBridge = new ProjectBridge()
   const idleWaiters = new Map<number, number>()
   const broadcastAll = (frame: ServerMessage): void => {
     for (const session of clients.values()) {
@@ -192,6 +196,13 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     },
     broadcastEvt(name, payload) {
       if (name === 'codex.exited') {
+        const exit = asRecord(payload)
+        const code = typeof exit?.code === 'number' ? exit.code : '-'
+        const signal = typeof exit?.signal === 'string' && /^SIG[A-Z0-9]+$/.test(exit.signal) ? exit.signal : '-'
+        const restarting = exit?.restarting === true
+        const event = `agent.exit agent=${agent} code=${code} signal=${signal} restarting=${restarting}`
+        if (code === 0 || restarting) logger.info(event)
+        else logger.warn(event)
         attention.exited(agent)
         quota.clear(agent)
         runner.exited(agent)
@@ -199,8 +210,9 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
       broadcastAll({ t: 'evt', name, payload: payload ?? null })
       if (name === 'codex.exited') notifyIdleWaiters()
     },
-    log(message) {
-      logger.info(message)
+    log(message, level) {
+      if (level === 'warn') logger.warn(message)
+      else logger.info(message)
     },
   })
   // 强制重启 Claude 桥时保留目标机的额度查询间隔和在途状态。
@@ -315,6 +327,19 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
       switch (method) {
         case 'ping':
           return sendOk(session, id, { serverVersion: options.version, protocol: PROTOCOL_VERSION })
+        case PROJECT_BRIDGE.open:
+          return sendOk(session, id, projectBridge.open(session.id, (frame) => session.conn.send(frame), paths.stateDir))
+        case PROJECT_BRIDGE.installSkill:
+          if (p?.agent === undefined) return sendErr(session, id, 'params', '请选择要安装项目 Skill 的 Agent。')
+          return sendOk(session, id, await installProjectSkill(agent))
+        case PROJECT_BRIDGE.call:
+          if (session.origin !== 'ipc') return sendErr(session, id, 'forbidden', '项目 CLI 只接受目标机上的本机连接。')
+          return sendOk(session, id, await projectBridge.call(session.id, p ?? {}))
+        case PROJECT_BRIDGE.reply:
+          projectBridge.reply(session.id, p ?? {})
+          return sendOk(session, id, {})
+        case PROJECT_BRIDGE.directory:
+          return sendOk(session, id, await resolveBridgeDirectory(p ?? {}))
         case 'server.awaitIdle':
           if (!hasActiveWork()) {
             idleWaiters.delete(session.id)
@@ -565,6 +590,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     shuttingDown = true
     logger.info(`daemon 退出: ${reason}`) // i18n-ignore: 仅进日志
     clearInterval(idleTimer)
+    stopLogMaintenance()
     schedule.stop()
     runner.stop()
     for (const host of Object.values(hosts)) host.shutdown()
@@ -667,6 +693,8 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
         else {
           const agent = parsed.agent ?? 'codex'
           const msg = asRecord(parsed.msg)
+          const turn = isJsonRpcRequest(msg) ? turnLogFields(msg) : undefined
+          if (turn) logger.info(`turn.received agent=${agent} ${turn} transport=${origin}`)
           if (msg && classifyJsonRpc(msg) === 'request' && runner.blocksClientRequest(agent, msg)) {
             hubFor(agent).send(session.id, { t: 'codex.recv', seq: null, msg: {
               id: msg.id, error: { code: SCHEDULE_THREAD_BUSY, message: SCHEDULE_THREAD_BUSY_MESSAGE },
@@ -676,6 +704,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
       },
       onClose() {
         clients.delete(id)
+        projectBridge.close(id)
         idleWaiters.delete(id)
         for (const host of Object.values(hosts)) host.detach(id)
         for (const cleanup of session.cleanups.splice(0)) {
@@ -725,7 +754,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   return 'started'
 }
 
-async function listenSingleInstance(paths: ServerPaths, logger: Logger): Promise<net.Server | null> {
+async function listenSingleInstance(paths: ServerPaths): Promise<net.Server | null> {
   for (let attempt = 0; attempt < 2; attempt++) {
     if (await canConnect(paths.endpoint, 600)) return null
     if (paths.socketFile) {

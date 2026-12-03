@@ -52,7 +52,7 @@ export const useCodex = create<CodexState>((set, get) => {
     flushPending: (chat) => sending.flushPending(chat),
   })
   const { refreshThreadListsFor, removeFromThreadLists, archiveInactiveLocalThreads,
-    threadNavigationToken, invalidateThreadNavigation } = threads
+    onThreadUnarchived, threadNavigationToken, invalidateThreadNavigation } = threads
   const sides = createCodexSideChats({ get, set }, {
     sessions, changingParentThreads, submitting,
     interruptAndWait: (session, threadId, turnId, mode) => sending.interruptAndWait(session, threadId, turnId, mode),
@@ -82,7 +82,7 @@ export const useCodex = create<CodexState>((set, get) => {
     }
     // 归档状态存在目标机上：手机或其他窗口归档/恢复后，这里同步移出或刷新列表。
     if (notification.method === 'thread/archived') removeFromThreadLists({ targetId, agent, threadId: notification.params.threadId })
-    if (notification.method === 'thread/unarchived') refreshThreadListsFor(targetId, agent, notification.params.threadId)
+    if (notification.method === 'thread/unarchived') onThreadUnarchived(targetId, agent, notification.params.threadId)
     if (notification.method === 'turn/completed' && notification.params?.threadId && notification.params.turn) {
       const chat = { targetId, agent, threadId: notification.params.threadId }
       const state = get()

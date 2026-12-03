@@ -2,7 +2,7 @@ import type { Client, ClientChannel } from 'ssh2'
 import type { TargetProbe } from '../shared/backendApi'
 import { parseEnsureResult, parseJsonLine, redactToken, STALE_SERVER_NOTICE } from './remoteCommands'
 import { ServerClient, toFramedStream } from './serverClient'
-import { deployServer, ENSURE_TIMEOUT_MS, probeRemoteRuntime, readServerBundle, type Deployed } from './sshDeployment'
+import { deployServer, ENSURE_TIMEOUT_MS, probeRemoteRuntime, type Deployed } from './sshDeployment'
 import { sshPreviewListener } from './sshPreview'
 import { dialTarget, execChecked, openConnectChannel, openStreamLocal } from './sshTransport'
 import type { RemoteServerCommand, SshLinkContext, SshRemoteContext, SshTestContext, TargetLink } from './types'
@@ -33,8 +33,7 @@ export async function runRemoteServerCommands(
   const { client, stopVerifying } = await dialTarget(context)
   client.on('error', () => undefined)
   try {
-    const bundle = await readServerBundle(context.resourcesPath)
-    const deployed = await deployServer(client, (detail) => context.onState?.(detail), bundle, context.resourcesPath)
+    const deployed = await deployServer(client, (detail) => context.onState?.(detail), context.resourcesPath)
     const results: Array<Record<string, unknown>> = []
     for (const command of commands) {
       const args = typeof command === 'function' ? command(results.at(-1)) : command
@@ -93,10 +92,8 @@ export async function connectSshTarget(context: SshLinkContext): Promise<TargetL
 
   try {
     signal?.throwIfAborted()
-    const bundle = await readServerBundle(context.resourcesPath)
-    signal?.throwIfAborted()
     const flag = context.forceReplace ? '--force-replace' : context.replaceWhenIdle ? '--replace' : ''
-    const deployed = await deployServer(client, (detail) => hooks.onState('deploying', detail), bundle, context.resourcesPath, flag)
+    const deployed = await deployServer(client, (detail) => hooks.onState('deploying', detail), context.resourcesPath, flag, signal)
     signal?.throwIfAborted()
     const { channel, via } = await openServerChannel(client, deployed)
     hooks.onState('connecting', via === 'streamlocal' ? 'SSH 转发连接 daemon' : 'SSH 通道连接 daemon')

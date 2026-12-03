@@ -3,6 +3,7 @@ import { addOptimisticUser, applyNotification, CodexRpc, emptyState, loadRecentT
 import { act, Profiler } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
+import { startBrowserViewport } from '../browserViewport'
 import { readChatFont, saveChatFont } from '../chatFont'
 import * as clipboard from '../clipboard'
 import { useMobilePreferences } from '../mobilePreferences'
@@ -482,6 +483,8 @@ it('宽屏左栏拖动时限制宽度，松手保存，窄屏继续使用抽屉'
   const preferences = useMobilePreferences.getState()
   const storageKey = 'qn.mobile.preferences'
   const saved = localStorage.getItem(storageKey)
+  let stopViewport: (() => void) | undefined
+  let restoreLayoutWidth: (() => void) | undefined
   const layout = () => host.querySelector<HTMLElement>('.qn-chat-layout')!
   const handle = () => host.querySelector<HTMLElement>('[role="separator"]')!
   const width = () => layout().style.getPropertyValue('--qn-chat-sidebar-width')
@@ -538,8 +541,18 @@ it('宽屏左栏拖动时限制宽度，松手保存，窄屏继续使用抽屉'
     await act(() => { wide = true; change?.() })
     expect(width()).toBe('400px')
     expect(handle().getAttribute('aria-valuenow')).toBe('400')
+
+    const phoneViewport = Object.assign(new EventTarget(), { width: 980, height: 1900, scale: 393 / 980 })
+    vi.stubGlobal('visualViewport', phoneViewport)
+    const layoutWidth = vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(980)
+    restoreLayoutWidth = () => layoutWidth.mockRestore()
+    await act(() => { stopViewport = startBrowserViewport() })
+    expect(handle()).toBeNull()
+    expect(host.querySelector('[aria-label="切换对话"]')).not.toBeNull()
   } finally {
     await act(() => root.unmount())
+    stopViewport?.()
+    restoreLayoutWidth?.()
     useMobilePreferences.setState(preferences)
     if (saved === null) localStorage.removeItem(storageKey)
     else localStorage.setItem(storageKey, saved)

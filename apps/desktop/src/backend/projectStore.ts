@@ -29,6 +29,7 @@ export function basenameOf(path: string): string {
 // 去掉尾部斜杠，避免同一目录被存成两条；根目录本身保留。
 export function normalizeProjectPath(path: string): string {
   const trimmed = path.trim()
+  if (/^[a-z]:[\\/]*$/i.test(trimmed)) return trimmed.slice(0, 2) + '\\'
   return trimmed.replace(/[\\/]+$/, '') || trimmed
 }
 

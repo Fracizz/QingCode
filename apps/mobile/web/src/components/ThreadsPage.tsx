@@ -94,7 +94,7 @@ export function ThreadsPage() {
           )}
           {shown.length > 0 && (
             // 与首页分组共用一份会话顺序；搜索时不排序，避免只按筛选结果保存。
-            <SortableList items={shown} itemKey={(thread) => threadKey(thread.agent, thread.id)}
+            <SortableList items={shown} itemKey={(thread) => threadKey(thread.agent, thread.id)} handle=".qn-thread-content"
               disabled={Boolean(query.trim()) || !desktopId || !project} className="qn-list-group qn-list-plain mt-3"
               label={t('{name} 的对话', { name: project?.name ?? '' })}
               onMove={(from, to) => { if (desktopId && project) placeWorkspaceThread(desktopId, project, shown, from, to) }}>

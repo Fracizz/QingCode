@@ -405,7 +405,7 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     id: 'showTurnDelivery',
     section: 'general',
     title: t('本轮交付卡片'),
-    keywords: ['本轮', '交付', '待处理', '文件改动', '验证', 'turn', 'delivery', 'summary', 'verification'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+    keywords: ['本轮', '交付', '待处理', '后台任务', '文件改动', '验证', 'turn', 'delivery', 'background tasks', 'summary', 'verification'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
   {
     id: 'autoArchiveDays',

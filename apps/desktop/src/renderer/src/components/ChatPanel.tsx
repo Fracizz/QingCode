@@ -32,7 +32,7 @@ import { AnnotationBar } from './AnnotationBar'
 import { ChatApprovals, ChatHistoryButton, ChatJumpToBottom, ChatTranscript } from './ChatTranscript'
 import { ChatTargetNote } from './ChatTargetNote'
 import { ChatCommandDialogs, ChatContextUsage, useChatCommands } from './ChatCommands'
-import { BackgroundTasksPanel } from './BackgroundTasksPanel'
+import { BackgroundTasksPanel, useBackgroundTasks } from './BackgroundTasksPanel'
 import { Composer } from './Composer'
 import { LoadingIcon } from './LoadingIcon'
 import { MessageItem, ReplyMarkdown, TurnProgress, TurnStopped } from './MessageItem'
@@ -196,6 +196,8 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
   const { rewindFiles } = revisionCaps
   const messageChat = useMemo(() => currentTargetId && currentThreadId
     ? { targetId: currentTargetId, agent: currentAgent, threadId: currentThreadId } : null, [currentTargetId, currentAgent, currentThreadId])
+  // 卡片与输入框上方共用任务状态，切换显示位置时保留正在提交的停止请求。
+  const backgroundTasks = useBackgroundTasks(messageChat, view?.backgroundTasks)
   // 从开启一轮的消息定位回退边界。
   const running = view?.status === 'running'
   const turnOpeners = useMemo(() => running ? noTurnOpeners : turnOpeningMessages(view), [running, view?.items, view?.turns])
@@ -295,7 +297,8 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
   } : null
   const renderDeliveryCard = (launcher?: ReactNode) => messageChat && (
     <TurnDeliveryCard key={chatKey} chat={messageChat} view={view} approvals={approvals}
-      cwd={currentCwd ?? ''} turnError={running ? undefined : turnError} onAttention={jumpToAttention} onQuestion={jumpToEntry} subagents={launcher} />
+      cwd={currentCwd ?? ''} turnError={running ? undefined : turnError} onAttention={jumpToAttention} onQuestion={jumpToEntry}
+      subagents={launcher} backgroundTasks={backgroundTasks && <BackgroundTasksPanel state={backgroundTasks} inDeliveryCard />} />
   )
   const commands = useChatCommands({
     draftKey, currentTargetId, currentAgent, currentThreadId, currentCwd, project, sessionId, view, items,
@@ -418,9 +421,8 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
       {/* 队列和注释在剩余空间内滚动，避免把消息列表或输入框挤出窗口。 */}
       <div className="qn-scroll min-h-0 overflow-y-auto" inert={confirmingCurrentThread}>
         <PlanPanel key={`plan:${chatKey}`} plan={view?.plan} running={running} contentWidthClassName={contentWidthClassName} />
-        {currentTargetId && currentThreadId && (
-          <BackgroundTasksPanel key={`tasks:${chatKey}`} targetId={currentTargetId} agent={currentAgent}
-            threadId={currentThreadId} contentWidthClassName={contentWidthClassName} />
+        {!showDeliveryCard && backgroundTasks && (
+          <BackgroundTasksPanel state={backgroundTasks} contentWidthClassName={contentWidthClassName} />
         )}
         <SendQueue
           key={chatKey}

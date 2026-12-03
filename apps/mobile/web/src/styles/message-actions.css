@@ -176,6 +176,15 @@
   background: color-mix(in srgb, var(--color-qn-danger) 16%, transparent);
   color: var(--color-qn-danger);
 }
+.qn-sheet-action-archive {
+  background: var(--color-qn-control);
+  font-weight: 600;
+}
+.qn-sheet-action-archive .qn-sheet-action-icon { color: inherit; }
+.qn-sheet-action-archive:enabled:active { background: var(--color-qn-control-active); }
+@media (hover: hover) {
+  .qn-sheet-action-archive:enabled:hover { background: var(--color-qn-control-active); }
+}
 
 /* 文件改动卡片：头行摘要 + 每个文件一行（类型、目录淡色、文件名、增删行数、差异入口）。 */
 .qn-file-change { padding: 6px 8px 6px 10px; font-size: 12px; }

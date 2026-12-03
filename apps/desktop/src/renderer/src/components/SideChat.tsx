@@ -21,7 +21,7 @@ import { useTargets } from '../store/targets'
 import { useThreadPrefs } from '../store/threadPrefs'
 import { useUi } from '../store/ui'
 import { AgentPicker } from './AgentPicker'
-import { BackgroundTasksPanel } from './BackgroundTasksPanel'
+import { BackgroundTasksPanel, useBackgroundTasks } from './BackgroundTasksPanel'
 import { ChatCommandDialogs, ChatContextUsage, useChatCommands } from './ChatCommands'
 import { ChatApprovals, ChatHistoryButton, ChatJumpToBottom, ChatTranscript } from './ChatTranscript'
 import { ChatTargetNote } from './ChatTargetNote'
@@ -93,6 +93,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
     ? { targetId: sideTargetId, agent: sideAgent, threadId: sideThreadId } : null, [sideTargetId, sideAgent, sideThreadId])
   const chatKey = chat && pendingSendKey(chat)
   const view = useVisibleChatState(chatKey, visible, (s) => sessionId && sideThreadId ? s.sessions[sessionId]?.state.threads[sideThreadId] : undefined)
+  const backgroundTasks = useBackgroundTasks(sideOpen && side?.forked && !side.expired ? chat : null, view?.backgroundTasks)
   const backgroundLabel = useVisibleChatState(chatKey, visible, (s) =>
     side?.expired ? undefined : backgroundWorkLabel(sessionId ? s.sessions[sessionId]?.state.threads : undefined, sideThreadId))
   const skillKey = sideTargetId && sideAgent ? skillsKey(sideTargetId, sideAgent, sideCwd || null, directory) : null
@@ -342,9 +343,8 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
         {!pinned && <ChatJumpToBottom onClick={scrollToBottom} />}
       </div>
       <div className="shrink-0">
-        {side.forked && sideThreadId && !side.expired && (
-          <BackgroundTasksPanel key={chatKey || undefined} targetId={sideTargetId} agent={agent} threadId={sideThreadId}
-            compact contentWidthClassName={contentWidthClassName} />
+        {backgroundTasks && (
+          <BackgroundTasksPanel state={backgroundTasks} compact contentWidthClassName={contentWidthClassName} />
         )}
         <div className="qn-scroll max-h-[25cqh] space-y-2 overflow-y-auto pb-1 empty:hidden">
           <SendQueue key={chatKey || undefined} targetId={sideTargetId} agent={agent} threadId={sideThreadId} running={running}

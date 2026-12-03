@@ -650,7 +650,7 @@ export function createSendQueue({
     })()
   }
 
-  const actions: SendActions = {
+  const actions = {
     sendRevision: async (itemId, text, attachments) => {
       const initial = get()
       const address = selectedSendAddress(initial)
@@ -1180,22 +1180,27 @@ export function createSendQueue({
       }
     },
 
-    steerQueuedSend: async (id) => {
+    steerQueuedSend: async (id: string, expectedTurnId?: string) => {
       const state = get()
       const address = selectedSendAddress(state)
-      if (!address || !state.eventsConnected || reconnecting()) return false
+      if (!address) return false
       const { targetId, agent, threadId } = address
       const key = sendKey(address)
       const session = state.sessions[sessionKey(targetId, agent)]
       const view = session?.state.threads[threadId]
       const item = state.queuedSends[key]?.find((entry) => entry.id === id)
-      if (!session?.opened || session.linkInterrupted || !item || item.compact || item.relayPending || item.sending || item.saving
-        || submitting.has(key) || editingQueue.has(id) || savingQueue.has(id)) return false
+      if (!item || item.compact) return false
+      if (!state.eventsConnected || !session?.opened || item.relayPending || item.sending || item.saving ||
+        submitting.has(key) || editingQueue.has(id) || savingQueue.has(id)) {
+        set({ notice: t('对话正在处理消息或恢复连接，请稍后再试') })
+        return false
+      }
       const questionAnswer = AGENT_CAPABILITIES[agent].asyncQuestions && !!parseAsyncQuestionReply(item.text)
       const input = queuedInput(agent, item)
-      const plan = planSteer({ agent, view, input, compactionStarting: !!state.compactingThreads[key] })
+      const plan = planSteer({ agent, view, input, expectedTurnId,
+        compactionStarting: !!state.compactingThreads[key] })
       if (plan.route !== 'steer') {
-        if (plan.route === 'queue') set({ notice: t('当前无法引导，消息继续排队') })
+        set({ notice: t('当前无法引导，消息继续排队') })
         return false
       }
       const { turnId } = plan
@@ -1221,17 +1226,25 @@ export function createSendQueue({
       set({ error: null })
       try {
         await updateQueue(key, (list) => list.map((entry) => entry.id === id ? { ...entry, sending: true } : entry))
+        // 当前 Agent 补齐轮次即可引导，桌面设置和其他 Agent 的恢复可以继续在后台进行。
+        await waitForRecovery(session.key)
         if (epoch !== epochs.desktop) return false
+        if (navigation !== epochs.navigation) return keepQueued()
         if (questionAnswer && item.error) {
-          if (!(await reloadConversation(session, threadId, () => epoch === epochs.desktop && navigation === epochs.navigation))) return keepQueued()
+          const loaded = await reloadConversation(session, threadId, () => epoch === epochs.desktop && navigation === epochs.navigation)
+          if (epoch !== epochs.desktop) return false
+          if (!loaded || navigation !== epochs.navigation) return keepQueued()
         }
-        const current = get().sessions[session.key]
-        if (!get().eventsConnected || reconnecting() || !current?.opened || current.linkInterrupted || current.transport !== session.transport) {
+        const latest = get()
+        const current = latest.sessions[session.key]
+        if (!latest.eventsConnected || !current?.opened || current.linkInterrupted || current.transport !== session.transport ||
+          current.restartEpoch !== session.restartEpoch || current.queueHistoryPending.has(threadId)) {
           // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
           throw new Error('连接已中断，排队消息已保留')
         }
-        if (current.state.threads[threadId]?.activeTurnId !== turnId) return keepQueued()
-        if (questionAnswer && !get().queuedSends[key]?.some((entry) => entry.id === id)) return true
+        if (!latest.queuedSends[key]?.some((entry) => entry.id === id)) return questionAnswer
+        if (planSteer({ agent, view: current.state.threads[threadId], input, expectedTurnId: turnId,
+          compactionStarting: !!latest.compactingThreads[key] }).route !== 'steer') return keepQueued()
         // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
         if (queueLimited(address)) throw new Error('当前额度已用完，排队消息已保留')
         const { text, annotations, attachments, delegate, overrides } = item
@@ -1515,7 +1528,7 @@ export function createSendQueue({
       }
       await flushQueue(address, { id: first.id, retry: unpausedId === undefined })
     },
-  }
+  } satisfies SendActions
 
   return {
     actions: {
@@ -1534,7 +1547,24 @@ export function createSendQueue({
       },
       removeQueuedSend: (id) => { void withLocalQueue(selectedSendAddress(get()), () => actions.removeQueuedSend(id), undefined) },
       beginQueuedEdit: (id) => withLocalQueue(selectedSendAddress(get()), () => actions.beginQueuedEdit(id), null),
-      steerQueuedSend: (id) => Promise.resolve(withLocalQueue(selectedSendAddress(get()), () => actions.steerQueuedSend(id), false)),
+      steerQueuedSend: async (id) => {
+        const state = get()
+        const address = selectedSendAddress(state)
+        if (!address) return false
+        const key = sendKey(address)
+        if (!state.queuedSends[key]?.some((item) => item.id === id)) return false
+        if (reclaiming.has(key) || submitting.has(key)) {
+          set({ notice: t('对话正在处理消息或恢复连接，请稍后再试') })
+          return false
+        }
+        const { targetId, agent, threadId } = address
+        const turnId = state.sessions[sessionKey(targetId, agent)]?.state.threads[threadId]?.activeTurnId
+        if (!turnId) {
+          set({ notice: t('当前无法引导，消息继续排队') })
+          return false
+        }
+        return withLocalQueue(address, () => actions.steerQueuedSend(id, turnId), false)
+      },
       interruptQueuedSend: (id) => Promise.resolve(withLocalQueue(selectedSendAddress(get()), () => actions.interruptQueuedSend(id), false)),
       sendQueuedInNewThread: (id, mode) => Promise.resolve(withLocalQueue(selectedSendAddress(get()), () => actions.sendQueuedInNewThread(id, mode), false)),
       retryQueuedSend: (unpausedId, restoreArchived) => Promise.resolve(withLocalQueue(selectedSendAddress(get()),

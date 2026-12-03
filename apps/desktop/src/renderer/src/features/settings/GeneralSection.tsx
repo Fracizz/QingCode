@@ -122,7 +122,7 @@ export function GeneralSection({ visible }: { visible: (itemId: string) => boole
       {visible('composerShortcuts') && <ComposerShortcutsSetting />}
 
       {visible('showTurnDelivery') && (
-        <SettingRow title={t('本轮交付卡片')} description={t('主对话足够宽时，在右侧显示待处理事项、子代理、本轮文件改动和验证结果。')}>
+        <SettingRow title={t('本轮交付卡片')} description={t('主对话足够宽时，在右侧显示待处理事项、子代理、后台任务、本轮文件改动和验证结果。')}>
           <Checkbox checked={general.showTurnDelivery} onChange={(value) => void update({ general: { showTurnDelivery: value } })}>
             {t('显示本轮交付卡片')}
           </Checkbox>

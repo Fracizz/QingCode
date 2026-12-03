@@ -153,9 +153,11 @@ if (typeof window !== 'undefined') {
   // 早先从模块执行起算 200ms，包体变大后 load 晚于 200ms，会多建一条通道，
   // 第二个 port 到达时把已在途的启动请求全部以 port_replaced 拒掉（侧栏"通信通道已重建"）。
   const scheduleFallback = () => {
+    const preload = window.qn
+    if (port || !preload) return
     fallbackTimer = setTimeout(() => {
       fallbackTimer = null
-      if (!port) window.qn?.requestPort()
+      if (!port) preload.requestPort()
     }, 600)
   }
   if (document.readyState === 'complete') scheduleFallback()

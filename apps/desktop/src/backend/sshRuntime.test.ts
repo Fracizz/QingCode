@@ -17,6 +17,7 @@ let home: string
 let connectError: Error | undefined
 let windowsWithoutNode = false
 const uploads: string[] = []
+const remoteCommands: string[] = []
 let onUpload: (() => void) | undefined
 const exec = promisify(execFile)
 type Channel = EventEmitter & { stderr: EventEmitter }
@@ -37,6 +38,7 @@ vi.mock('ssh2', () => ({
     }
     end() {}
     exec(command: string, cb: (error: null, channel: Channel) => void) {
+      remoteCommands.push(command)
       const channel = Object.assign(new EventEmitter(), { stderr: new EventEmitter(), close() {} })
       cb(null, channel)
       if (windowsWithoutNode) {
@@ -212,8 +214,11 @@ it.skipIf(process.platform !== 'linux').each(['node-runtime', 'server/node-runti
       expect(uploads).toEqual([])
       const first = await connectSshTarget(context)
       first.close()
+      remoteCommands.length = 0
       const reconnected = await connectSshTarget(context)
       reconnected.close()
+      expect(remoteCommands).toHaveLength(5)
+      expect(remoteCommands.filter((command) => command.includes('mkdir') && command.includes('sha256sum'))).toHaveLength(2)
       expect(handshake).toHaveBeenCalledTimes(2)
       expect(uploads).toEqual([join(runtime, 'node'), join(server, 'qn-server.cjs')])
     } finally {

@@ -241,10 +241,12 @@ export type CodexState = {
   probeAgents: (targetId: string, force?: boolean) => Promise<void>
   refreshThreads: (scope?: ThreadListScope) => Promise<void>
   listArchivedThreads: (targetId: string, options?: {
+    cwd?: string
     signal?: AbortSignal
     onProgress?: (threads: ThreadSummary[]) => void
   }) => Promise<{ threads: ThreadSummary[]; error: string | null }>
   restoreThread: (targetId: string, thread: ThreadSummary) => Promise<void>
+  restoreProjectThreads: (targetId: string, cwd: string, threads: readonly ThreadSummary[]) => Promise<Map<string, string>>
   /** 回到"新会话"草稿态（参考 Codex 的 New thread）：不立即建会话，发第一条消息时再创建，避免留下空会话。 */
   startDraft: (agent?: AgentKind) => void
   /** 草稿态下切换下一条消息使用的 Agent；已打开会话时 Agent 跟随会话，不可切换。 */

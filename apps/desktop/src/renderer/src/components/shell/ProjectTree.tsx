@@ -108,7 +108,8 @@ export function ProjectTreeStatus({ target, showHost = false }: { target: Target
   const reveal = useUi((s) => s.threadListReveal)
 
   useEffect(() => {
-    void load(targetId)
+    // 目标切换和侧栏一起挂载时，使用先发出的项目列表请求。
+    if (!useProjects.getState().byTarget[targetId]?.loading) void load(targetId)
   }, [targetId, load])
 
   useEffect(() => {
@@ -182,9 +183,9 @@ function ProjectBranch({ project, target, index, sort, hasActiveSessions = false
 
   useLayoutEffect(() => {
     const button = projectButtonRef.current
-    // 打开项目后，最近打开时间异步更新。项目重新排序时让已聚焦的行留在视野内。
+    // 最近打开时间异步更新后，重新定位已聚焦的行，搜索结果继续居中。
     if (button && document.activeElement === button) {
-      button.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      button.scrollIntoView({ block: button.hasAttribute('data-project-revealed') ? 'center' : 'nearest', inline: 'nearest' })
     }
   }, [index])
 
@@ -192,6 +193,7 @@ function ProjectBranch({ project, target, index, sort, hasActiveSessions = false
     const button = projectButtonRef.current
     if (!reveal?.focusProject || !active || !expanded || !button) return
     button.focus({ preventScroll: true })
+    button.dataset.projectRevealed = ''
     button.scrollIntoView({ block: 'center', inline: 'nearest' })
     useUi.getState().finishThreadListReveal(reveal)
   }, [reveal, active, expanded])
@@ -385,6 +387,7 @@ function ProjectRow({
         aria-keyshortcuts={sortProps ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
         data-qn-tip={project.name}
         onClick={onTitleClick}
+        onBlur={(event) => { delete event.currentTarget.dataset.projectRevealed }}
         {...sortProps}
       >
         <ProjectInitial name={project.name} />

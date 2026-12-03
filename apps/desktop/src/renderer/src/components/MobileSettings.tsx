@@ -258,7 +258,7 @@ export function MobileSettings() {
               <Checkbox checked={draft?.webHttpEnabled ?? false} onChange={(value) => patch({ webHttpEnabled: value })}>
                 {t('启用网页 HTTP，与 Android 共用监听端口')}
               </Checkbox>
-              <FormField label={t('网页版外部地址')} hint={t('可填写 HTTP 或 HTTPS 网站地址，也可粘贴以 /web/ 结尾的完整链接。')}>
+              <FormField label={t('网页版外部地址')} hint={t('同机 TCP 转发使用 IP 地址时可留空。使用反向代理时可粘贴完整网页链接。')}>
                 {(control) => <input {...control} className="qn-input" type="url" autoComplete="off"
                   placeholder="https://qingcode.example.com/web/" value={draft?.webOrigin ?? ''}
                   onChange={(event) => patch({ webOrigin: event.target.value })} />}

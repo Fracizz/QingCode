@@ -9,6 +9,7 @@ import type {
   BackendError,
 } from '../shared/backendApi'
 import { isBackendRequest } from '../shared/backendApi'
+import type { BackendDiagnostics } from './diagnostics'
 
 export class RouterError extends Error {
   constructor(
@@ -70,6 +71,8 @@ export class BackendRouter {
   }>()
   private port: WirePort | null = null
 
+  constructor(private readonly diagnostics?: BackendDiagnostics) {}
+
   register<M extends BackendMethod>(method: M, handler: MethodHandler<M>): void {
     this.handlers.set(method, handler as AnyHandler)
   }
@@ -88,8 +91,18 @@ export class BackendRouter {
   async invoke(method: string, params: unknown, route?: CodexReplyRoute): Promise<unknown> {
     const handler = this.handlers.get(method)
     if (!handler) throw new RouterError('unknown_method', `未知方法：${method}`)
-    if (method !== 'codex.send' || !route || !isRecord(params) || typeof params.targetId !== 'string' ||
+    if (method !== 'codex.send' || !isRecord(params) || typeof params.targetId !== 'string' ||
         !isJsonRpcRequest(params.msg)) return await handler(params)
+    const agent = agentOf(params.agent)
+    if (!route) {
+      const complete = this.diagnostics?.startTurn('desktop', params.targetId, agent, params.msg, CODEX_REPLY_TIMEOUT_MS)
+      try {
+        return await handler(params)
+      } catch (err) {
+        complete?.('send_failed')
+        throw err
+      }
+    }
 
     // 手机和桌面共用 daemon 通道，原始请求 id 可以相同。
     const id = `${this.codexReplyPrefix}${++this.codexReplySequence}`
@@ -97,18 +110,25 @@ export class BackendRouter {
     const sendParams = { ...params, msg: { ...params.msg, id } }
     if (route.signal?.aborted) return await handler(sendParams)
 
+    const complete = this.diagnostics?.startTurn('mobile', params.targetId, agent, sendParams.msg, CODEX_REPLY_TIMEOUT_MS)
+    const abort = () => {
+      complete?.(route.signal?.reason?.name === 'TimeoutError' ? 'timeout' : 'disconnected')
+      cleanup()
+    }
     const cleanup = () => {
       this.codexReplies.delete(id)
       clearTimeout(timer)
-      route.signal?.removeEventListener('abort', cleanup)
+      route.signal?.removeEventListener('abort', abort)
     }
     const timer = setTimeout(cleanup, CODEX_REPLY_TIMEOUT_MS)
     timer.unref()
-    route.signal?.addEventListener('abort', cleanup, { once: true })
+    route.signal?.addEventListener('abort', abort, { once: true })
     this.codexReplies.set(id, {
       targetId: params.targetId,
-      agent: agentOf(params.agent),
+      agent,
       deliver: (payload, msg) => {
+        if ('error' in msg) complete?.('agent_error', msg.error.code)
+        else complete?.('acknowledged')
         cleanup()
         route.receive({ ...payload, msg: { ...msg, id: originalId } })
       },
@@ -116,6 +136,7 @@ export class BackendRouter {
     try {
       return await handler(sendParams)
     } catch (err) {
+      complete?.('send_failed')
       cleanup()
       throw err
     }
@@ -156,11 +177,16 @@ export class BackendRouter {
   }
 
   private notifyPortDetach(): void {
+    this.diagnostics?.detachDesktop()
     for (const listener of this.portDetachListeners) listener()
   }
 
   emit<N extends BackendEvent>(name: N, payload: BackendEvents[N]): void {
-    if (name === 'codex.recv' && this.deliverCodexReply(payload as CodexRecv)) return
+    if (name === 'codex.recv') {
+      if (this.deliverCodexReply(payload as CodexRecv)) return
+      this.diagnostics?.receive(payload as CodexRecv)
+    }
+    if (name === 'target.state') this.diagnostics?.connection(payload as BackendEvents['target.state'])
     this.port?.postMessage({ t: 'evt', name, payload })
     // 旁路订阅者异常不能影响 renderer 主通道，也不能阻断其它订阅者。
     for (const listener of [...this.emitListeners]) {

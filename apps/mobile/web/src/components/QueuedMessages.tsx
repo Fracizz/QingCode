@@ -38,6 +38,7 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
   const [edit, setEdit] = useState<{ id: string; text: string; initial: string; images: EditImage[]; initialImages: EditImage[] } | null>(null)
   const [saving, setSaving] = useState(false)
   const [resuming, setResuming] = useState(false)
+  const [steeringId, setSteeringId] = useState<string | null>(null)
   const [editError, setEditError] = useState(false)
   const [actionsFor, setActionsFor] = useState<string | null>(null)
   const [destination, setDestination] = useState<{ id: string; mode: QueuedThreadMode } | null>(null)
@@ -161,7 +162,17 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
       setResuming(false)
     }
   }
-  const canSendFirst = connected && !running && !resuming && !edit && !destination
+  const steerMessage = async (id: string) => {
+    if (steeringId) return
+    setActionsFor(null)
+    setSteeringId(id)
+    try {
+      await steer(id)
+    } finally {
+      setSteeringId(null)
+    }
+  }
+  const canSendFirst = connected && !running && !resuming && !steeringId && !edit && !destination
   return (
     <section className="qn-queue" aria-label={t('发送队列')}>
       <details className="qn-details qn-queue-details" open>
@@ -187,6 +198,7 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
             const AccessIcon = access ? MODE_ICONS[access.mode] : null
             const showItemSteer = showSteer(message)
             const itemSteerBlock = showItemSteer ? steerBlock(message) : null
+            const steering = steeringId === message.id
             return (
               <li key={message.id} className="qn-queue-item">
                 {/* 访问模式与输入框一致只用盾牌图标，档位名留给读屏。 */}
@@ -204,12 +216,14 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
                     {formatQueuedMessageText(displayAsyncQuestionReply(message.text), message.attachments) || t('附件或引用')}
                   </p>
                 )}
-                {waitingForLegacyRelay(message) || message.sending || message.saving ? <Badge>{message.saving ? t('保存中') : t('发送中')}</Badge> : (
+                {steering || waitingForLegacyRelay(message) || message.sending || message.saving ? (
+                  <span role={steering ? 'status' : undefined}><Badge>{message.saving ? t('保存中') : t('发送中')}</Badge></span>
+                ) : (
                   <div className="flex shrink-0 items-center gap-0.5">
                     {showItemSteer && (
-                      <Button variant="ghost" className="qn-queue-steer" disabled={!connected || !!itemSteerBlock}
+                      <Button variant="ghost" className="qn-queue-steer" disabled={!connected || !!steeringId || !!itemSteerBlock}
                         aria-description={itemSteerBlock ?? undefined}
-                        onClick={() => void steer(message.id)}>{t('引导')}</Button>
+                        onClick={() => void steerMessage(message.id)}>{t('引导')}</Button>
                     )}
                     {index === 0 && !running && !message.error && (
                       <Button variant="ghost" className="qn-queue-steer" disabled={!canSendFirst}
@@ -241,8 +255,8 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
           <div className="qn-sheet-actions">
             {/* 引导（默认）：不打断，补进正在运行的一轮；插入：打断当前一轮后立即发送。 */}
             {showActionSteer && (
-              <SheetAction icon={CornerDownRight} disabled={!connected || !!actionSteerBlock}
-                onClick={() => { setActionsFor(null); void steer(actionMessage.id) }}>{t('引导')}</SheetAction>
+              <SheetAction icon={CornerDownRight} disabled={!connected || !!steeringId || !!actionSteerBlock}
+                onClick={() => void steerMessage(actionMessage.id)}>{t('引导')}</SheetAction>
             )}
             {running && !actionMessage.sending && (
               <SheetAction icon={ListStart} disabled={!connected}
