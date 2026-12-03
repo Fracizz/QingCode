@@ -67,14 +67,20 @@ export function sumUsageTokens(days: AccountUsageDay[]): number {
   return days.reduce((total, day) => total + day.tokens, 0)
 }
 
+/** 最长纪录与当前天数相同，则只展示当前天数。 */
+export function distinctLongestStreakDays(usage: AccountUsage): number | null {
+  return usage.longestStreakDays === usage.currentStreakDays ? null : usage.longestStreakDays
+}
+
 export function accountUsageMetrics(usage: AccountUsage, days: AccountUsageDay[]) {
   const metrics: AccountUsageMetric[] = []
   if (usage.lifetimeTokens !== null) metrics.push({ label: t('累计'), value: formatTokens(usage.lifetimeTokens), unit: 'tokens' })
   if (days.length > 0) metrics.push({ label: t('近 {days} 天', { days: days.length }), value: formatTokens(sumUsageTokens(days)), unit: 'tokens' })
   if (usage.peakDailyTokens !== null) metrics.push({ label: t('单日峰值'), value: formatTokens(usage.peakDailyTokens), unit: 'tokens' })
   if (usage.currentStreakDays !== null) {
+    const longest = distinctLongestStreakDays(usage)
     metrics.push({
-      label: usage.longestStreakDays !== null ? t('连续使用（最长 {days} 天）', { days: usage.longestStreakDays }) : t('连续使用'),
+      label: longest !== null ? t('连续使用（最长 {days} 天）', { days: longest }) : t('连续使用'),
       value: String(usage.currentStreakDays),
       unit: t('天'),
     })

@@ -1,6 +1,6 @@
 import {
-  AGENT_CAPABILITIES, addOptimisticUser, applyNotification, asyncQuestionAnswerState, canReviseMessage, canSendAfterInterruption, claudeQuotaBlocked, codexQuotaBlocked,
-  codexQuotaResetDue, confirmedModelConfig, inheritedModelPrefs, interruptTurn, isMessageDeliveryUnconfirmed, isSteerRejected,
+  AGENT_CAPABILITIES, ARCHIVED_THREAD_ERROR, addOptimisticUser, applyNotification, asyncQuestionAnswerState, canReviseMessage, canSendAfterInterruption, claudeQuotaBlocked, codexQuotaBlocked,
+  codexQuotaResetDue, confirmedModelConfig, inheritedModelPrefs, interruptTurn, isArchivedThreadError, isMessageDeliveryUnconfirmed, isSteerRejected,
   dropOptimisticUsers, editQueuedMessage, linkOptimisticUserToTurn, loadRecentThreadHistory, loadThread, markOptimisticUserFailed, noteTurnConfig,
   openThreadHistory, parseAsyncQuestionReply, pendingSteerItem, planSteer,
   readLatestEndedTurnId, revisionOutcomeUnconfirmed, sendInput, sentModelPrefs, startThread, startThreadCompaction,
@@ -40,8 +40,8 @@ export type SendActions = {
   /** 插入：打断当前一轮后立即发送这条排队消息，其余消息继续排队。 */
   interruptQueuedSend: (id: string) => Promise<boolean>
   sendQueuedInNewThread: (id: string, mode: QueuedThreadMode) => Promise<boolean>
-  /** 传入队首 ID 时，只立即发送这条尚未暂停的消息。 */
-  retryQueuedSend: (unpausedId?: string) => Promise<void>
+  /** 传入队首 ID 时只发送尚未暂停的消息。恢复归档需要用户明确选择。 */
+  retryQueuedSend: (unpausedId?: string, restoreArchived?: boolean) => Promise<void>
 }
 
 type QueueEditRelease = (resume?: boolean) => void
@@ -553,7 +553,7 @@ export function createSendQueue({
         const streamChanged = streamEpoch !== epochs.stream
         const code = isRecord(err) ? errorCode(err.data) : ''
         // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
-        const message = friendlyError(err, next.compact ? '压缩对话失败' : '排队消息未发送')
+        const message = isArchivedThreadError(err) ? ARCHIVED_THREAD_ERROR : friendlyError(err, next.compact ? '压缩对话失败' : '排队消息未发送')
         const replyLost = code === 'network' || code === 'timeout' || message.startsWith('Codex request timed out:')
         // turn/start 的回包不参加事件回放，发出后丢失回包可能已经在电脑执行。
         const linkInterrupted = get().sessions[session.key]?.linkInterrupted
@@ -1452,7 +1452,7 @@ export function createSendQueue({
       }
     },
 
-    retryQueuedSend: async (unpausedId) => {
+    retryQueuedSend: async (unpausedId, restoreArchived) => {
       const initial = get()
       const address = selectedSendAddress(initial)
       if (!address) return
@@ -1463,6 +1463,7 @@ export function createSendQueue({
       if (!first || !matches(first) || first.relayPending || first.sending || first.saving || editingQueue.has(first.id) || savingQueue.has(first.id)
         || submitting.has(key) || !initial.eventsConnected ||
         (unpausedId !== undefined && initial.sessions[sessionId]?.state.threads[address.threadId]?.status === 'running')) return
+      const canRestore = restoreArchived && AGENT_CAPABILITIES[address.agent].archive && isArchivedThreadError(first.error)
       const epoch = epochs.desktop
       const streamEpoch = epochs.stream
       const navigation = epochs.navigation
@@ -1474,6 +1475,7 @@ export function createSendQueue({
       }
       submitting.add(key)
       try {
+        if (canRestore) set({ error: null })
         await waitForRecovery(sessionId)
         if (!isCurrent()) return
         const session = await withSession(address.targetId, address.agent, navigation, 'agent')
@@ -1483,7 +1485,13 @@ export function createSendQueue({
         const sameSession = () => isCurrent() && get().sessions[sessionId]?.transport === session.transport &&
           get().sessions[sessionId]?.restartEpoch === session.restartEpoch
         const before = current.state.threads[address.threadId]
-        const { thread, earlier } = await openThreadHistory(session.rpc, address.threadId, address.agent === 'codex' ? 'resume' : 'read', sameSession)
+        const openHistory = () => openThreadHistory(session.rpc, address.threadId, address.agent === 'codex' ? 'resume' : 'read', sameSession)
+        const { thread, earlier } = await openHistory().catch(async (err: unknown) => {
+          if (!canRestore || !sameSession() || !isArchivedThreadError(err)) throw err
+          // 先尝试打开，兼容对话已在另一端恢复或上一次恢复回包丢失的情况。
+          await get().restoreConversation(address.targetId, { agent: address.agent, id: address.threadId })
+          return openHistory()
+        })
         if (!sameSession()) return
         if (address.agent === 'codex') session.resumedCodexThreads.add(address.threadId)
         session.queueHistoryPending.delete(address.threadId)
@@ -1493,7 +1501,14 @@ export function createSendQueue({
         reconcileQuestionAnswers(address)
         if (!sameSession()) return
       } catch (err) {
-        if (epoch === epochs.desktop && navigation === epochs.navigation) set({ error: friendlyError(err, t('无法恢复队列')) })
+        if (isCurrent()) {
+          if (first.error !== UNCONFIRMED_QUEUED_SEND && isArchivedThreadError(err)) {
+            void updateQueue(key, (list) => list.map((item) => item.id === first.id ? { ...item, error: ARCHIVED_THREAD_ERROR } : item))
+            if (canRestore) set({ error: t('恢复对话失败') })
+          } else {
+            set({ error: friendlyError(err, t('无法恢复队列')) })
+          }
+        }
         return
       } finally {
         if (epoch === epochs.desktop) submitting.delete(key)
@@ -1522,7 +1537,8 @@ export function createSendQueue({
       steerQueuedSend: (id) => Promise.resolve(withLocalQueue(selectedSendAddress(get()), () => actions.steerQueuedSend(id), false)),
       interruptQueuedSend: (id) => Promise.resolve(withLocalQueue(selectedSendAddress(get()), () => actions.interruptQueuedSend(id), false)),
       sendQueuedInNewThread: (id, mode) => Promise.resolve(withLocalQueue(selectedSendAddress(get()), () => actions.sendQueuedInNewThread(id, mode), false)),
-      retryQueuedSend: (unpausedId) => Promise.resolve(withLocalQueue(selectedSendAddress(get()), () => actions.retryQueuedSend(unpausedId), undefined)),
+      retryQueuedSend: (unpausedId, restoreArchived) => Promise.resolve(withLocalQueue(selectedSendAddress(get()),
+        () => actions.retryQueuedSend(unpausedId, restoreArchived), undefined)),
     } satisfies SendActions,
     updateQueue,
     pauseQueue,

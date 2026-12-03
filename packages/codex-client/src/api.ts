@@ -1,4 +1,4 @@
-import { t } from '../../protocol/src/i18n'
+import { t, translateMessage } from '../../protocol/src/i18n'
 import type {
   Model,
   ModelListResponse,
@@ -77,6 +77,10 @@ export function isOversizeHistoryResponse(error: unknown): boolean {
 }
 
 const missingHistoryPattern = /^(?:no rollout found for thread id |thread not loaded: )\S+$/
+const archivedThreadPattern = /^session (\S+) is archived\.(?: Run `codex unarchive \1` to unarchive it first\.)?$/
+
+// i18n-ignore: 随手机发送队列持久化，展示时翻译。
+export const ARCHIVED_THREAD_ERROR = '对话已归档，请先恢复。'
 
 /** Codex 在当前配置目录里找不到这条对话的 rollout，重试同一目标也无法恢复。 */
 export function isCodexHistoryMissing(error: unknown): boolean {
@@ -84,7 +88,13 @@ export function isCodexHistoryMissing(error: unknown): boolean {
   return missingHistoryPattern.test(message)
 }
 
-export function describeCodexHistoryError(message: string): string {
+export function isArchivedThreadError(error: unknown): boolean {
+  const message = typeof error === 'string' ? error : error instanceof Error ? error.message : ''
+  return message === ARCHIVED_THREAD_ERROR || archivedThreadPattern.test(message.trim())
+}
+
+export function describeThreadError(message: string): string {
+  if (isArchivedThreadError(message)) return translateMessage(ARCHIVED_THREAD_ERROR)
   if (isCodexHistoryMissing(message)) {
     return t('当前 Codex 找不到这条对话的历史。请确认目标主机和 Codex 配置目录，或新建对话继续。')
   }

@@ -131,6 +131,7 @@ export default {
 
   // 会话历史
   '已取消打开对话': 'Opening the session was cancelled',
+  '对话已归档，请先恢复。': 'This conversation is archived. Restore it to continue.',
   '当前 Codex 找不到这条对话的历史。请确认目标主机和 Codex 配置目录，或新建对话继续。':
     'Codex cannot find this session’s history. Check the target host and Codex config directory, or start a new session to continue.',
   '当前 Codex 找不到「{title}」的历史。请确认目标主机和 Codex 配置目录，或归档这条对话。':

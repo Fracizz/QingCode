@@ -119,8 +119,15 @@ it('行内只留引导、更多、移除，新会话入口在更多面板中且�
     expect(host.querySelectorAll('li .qn-queue-steer')).toHaveLength(1)
     await act(() => button('立即发送').click())
     expect(retry).toHaveBeenCalledExactlyOnceWith(message.id)
+    const archiveError = 'session thread is archived. Run `codex unarchive thread` to unarchive it first.'
+    await act(() => useApp.setState({ queuedSends: { [key('codex')]: [{ ...message, error: archiveError }] } }))
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('对话已归档')
+    expect(host.textContent).not.toContain('codex unarchive')
+    expect(button('继续发送')).toBeUndefined()
+    await act(() => button('恢复并发送').click())
+    expect(retry).toHaveBeenLastCalledWith(undefined, true)
     await act(() => useApp.setState({ eventsConnected: false }))
-    expect(button('立即发送').disabled).toBe(true)
+    expect(button('恢复并发送').disabled).toBe(true)
   } finally {
     await act(() => root.unmount())
     for (const name of ['showModal', 'close']) {

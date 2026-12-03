@@ -6,6 +6,7 @@ import {
   claudeQuotaSource,
   claudeQuotaSummary,
   compactText,
+  distinctLongestStreakDays,
   formatCachedQuotaTime,
   formatTokens,
   formatReset,
@@ -496,8 +497,9 @@ function UsageStats({ usage, today }: {
   if (days.length > 0) rows.push([t('近 {days} 天', { days: days.length }), `${formatTokens(sumUsageTokens(days))} tokens`])
   if (usage?.peakDailyTokens != null) rows.push([t('单日峰值'), `${formatTokens(usage.peakDailyTokens)} tokens`])
   if (usage?.currentStreakDays != null) {
-    rows.push([t('连续使用'), usage.longestStreakDays !== null
-      ? t('{days} 天（最长 {longest} 天）', { days: usage.currentStreakDays, longest: usage.longestStreakDays })
+    const longest = distinctLongestStreakDays(usage)
+    rows.push([t('连续使用'), longest !== null
+      ? t('{days} 天（最长 {longest} 天）', { days: usage.currentStreakDays, longest })
       : t('{days} 天', { days: usage.currentStreakDays })])
   }
   return (

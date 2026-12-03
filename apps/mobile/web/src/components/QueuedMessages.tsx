@@ -1,5 +1,5 @@
 import {
-  AGENT_CAPABILITIES, COMPACT_COMMAND, accessForBranch, displayAsyncQuestionReply, formatQueuedMessageText, isSlashInput, parseAsyncQuestionReply,
+  AGENT_CAPABILITIES, COMPACT_COMMAND, accessForBranch, describeThreadError, displayAsyncQuestionReply, formatQueuedMessageText, isArchivedThreadError, isSlashInput, parseAsyncQuestionReply,
   queuedMessageDraft, resolveAccessMode, retainDraftAttachments, sessionAccessOptions,
   type QueuedMessageImage, type QueuedMessageSkill, type SessionAccessSelection, t, translateMessage,
 } from '@qn/codex-client'
@@ -122,6 +122,7 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
   }
 
   const first = queue[0]
+  const restoreArchived = AGENT_CAPABILITIES[agent].archive && isArchivedThreadError(first?.error)
   const edited = queue.find((item) => item.id === edit?.id)
   const removedImages = edit?.initialImages.filter((image) => !edit.images.includes(image)).map(({ index }) => index) ?? []
   const canSave = !!(edit && edited && !saving && (edit.text !== edit.initial || removedImages.length > 0) &&
@@ -154,7 +155,8 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
   const sendFirst = async (unpausedId?: string) => {
     setResuming(true)
     try {
-      await retry(unpausedId)
+      if (restoreArchived) await retry(undefined, true)
+      else await retry(unpausedId)
     } finally {
       setResuming(false)
     }
@@ -172,8 +174,11 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
         </summary>
         {first?.error && (
           <div className="mb-1 flex items-center gap-2 text-xs text-qn-warn">
-            <span className="min-w-0 flex-1 wrap-anywhere">{translateMessage(first.error)}</span>
-            <Button variant="ghost" className="shrink-0 px-2 text-xs" disabled={!canSendFirst || waitingForLegacyRelay(first) || first.sending || first.saving} onClick={() => void sendFirst()}>{t('继续发送')}</Button>
+            <span className="min-w-0 flex-1 wrap-anywhere" role="status">
+              {restoreArchived ? t('对话已归档') : translateMessage(describeThreadError(first.error))}
+            </span>
+            <Button variant="ghost" className="shrink-0 px-2 text-xs" disabled={!canSendFirst || waitingForLegacyRelay(first) || first.sending || first.saving}
+              onClick={() => void sendFirst()}>{restoreArchived ? t('恢复并发送') : t('继续发送')}</Button>
           </div>
         )}
         <ul className="qn-scroll qn-queue-list" aria-label={t('待发送的消息')}>

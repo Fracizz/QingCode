@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { addEnglishMessages, CodexRpc, emptySnapshot, emptyState, pickResetCredits, setLocale, t, toModelOptions } from '@qn/codex-client'
+import { addEnglishMessages, CodexRpc, emptySnapshot, emptyState, pickAccountUsage, pickResetCredits, setLocale, t, toModelOptions } from '@qn/codex-client'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -44,6 +44,10 @@ it.each([false, true])('手机读取历史报表，仅在确认缺少 ccusage �
     agentSettings: { defaultAgent: 'codex', agents: {} },
     loadTargets: vi.fn().mockResolvedValue(undefined), loadAgentSettings: vi.fn().mockResolvedValue(undefined),
     ensureOpen: vi.fn().mockResolvedValue(false),
+    rateLimits: { [target.id]: {
+      snapshot: null, account: null, loading: false, error: null, updatedAt: null,
+      usage: pickAccountUsage({ summary: { currentStreakDays: 19, longestStreakDays: 19 } }),
+    } },
   })
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
@@ -55,6 +59,10 @@ it.each([false, true])('手机读取历史报表，仅在确认缺少 ccusage �
       .find((tile) => tile.querySelector('dt')?.textContent === '目标机今日用量')
     expect(today?.textContent).toContain('27tokens')
     expect(today?.textContent).toContain('来源 ccusage 导入报表')
+    const streak = [...host.querySelectorAll('.qn-usage-card[aria-label="Codex"] .qn-usage-stat')]
+      .find((tile) => tile.querySelector('dt')?.textContent === '连续使用')
+    expect(streak?.querySelector('strong')?.textContent).toBe('19')
+    expect(streak?.querySelector('dd span')?.textContent).toBe('天')
     const codex = host.querySelector('.qn-usage-card[aria-label="Codex"] [aria-label="目标机历史用量"]')!
     const range = [...codex.querySelectorAll('button')].find((item) => item.textContent === '近 30 天')!
     await act(() => range.click())
