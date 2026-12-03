@@ -53,6 +53,7 @@ export type AgentSessionActions = {
 }
 
 type RecoveryOptions = { targetsReady?: Promise<void>; attempt?: number; reconnectTarget?: boolean }
+type OpenedHistory = Awaited<ReturnType<typeof openThreadHistory>> & { resumed: boolean }
 
 type AgentSessionsContext = Pick<StoreApi<AppState>, 'getState' | 'setState'> & {
   connection: () => {
@@ -113,12 +114,33 @@ export function createAgentSessions({
     return get().sessions[sessionKey(targetId, agent)] ?? null
   }
 
+  const readGatewayHistory = async (conn: Connection, targetId: string, agent: AgentKind, threadId: string, mode: 'resume' | 'read') => {
+    const settings = get().agentSettings
+    if (!(mode === 'read' ? settings?.fastHistoryRead : settings?.fastHistoryOpen)) return undefined
+    try {
+      const method = mode === 'read' ? 'mobile.history.read' : 'mobile.history.open'
+      return await getGateway().rpc<OpenedHistory>(conn, method, { targetId, agent, threadId })
+    } catch (err) {
+      // 旧网关、HTTP 超时或超限时，仍可由已连接的事件流读取。
+      if (err instanceof TypeError || ['forbidden', 'unknown_method', 'method_not_found', 'response_too_large',
+        'network', 'timeout', 'disconnected'].includes(errorCode(err))) return undefined
+      throw err
+    }
+  }
+
   const reloadConversation = async (session: AgentSession, threadId: string, isCurrent = () => true,
     { onError, preserveEarlier }: { onError?: (err: unknown) => void; preserveEarlier?: boolean } = {}): Promise<boolean> => {
+    const current = () => isCurrent() && get().sessions[session.key]?.transport === session.transport &&
+      get().sessions[session.key]?.restartEpoch === session.restartEpoch
     try {
+      if (!current()) return false
       const before = get().sessions[session.key]?.state.threads[threadId]
-      const result = await connection().whileConnected(() => openThreadHistory(session.rpc, threadId, 'read', isCurrent))
-      if (!isCurrent() || get().sessions[session.key]?.transport !== session.transport) return false
+      const conn = activeConnection(get())
+      const direct = conn ? await connection().whileConnected(() =>
+        readGatewayHistory(conn, session.targetId, session.agent, threadId, 'read')) : undefined
+      if (!current()) return false
+      const result = direct ?? await connection().whileConnected(() => openThreadHistory(session.rpc, threadId, 'read', current))
+      if (!current()) return false
       if (result?.thread?.id !== threadId) throw new Error(t('电脑返回的对话与所选对话不一致，请重试'))
       patchSession(session.key, (value) => ({
         ...value, state: loadRecentThreadHistory(value.state, result.thread, result.earlier, before, { preserveEarlier }),
@@ -135,7 +157,7 @@ export function createAgentSessions({
       }
       return true
     } catch (err) {
-      if (!isCurrent() || get().sessions[session.key]?.transport !== session.transport) return false
+      if (!current()) return false
       onError?.(err)
       if (!onError && showsConversation(session) && get().selectedThreadId === threadId) {
         set({ notice: friendlyError(err, t('暂时无法补齐对话历史，可再次打开对话')) })
@@ -554,7 +576,8 @@ export function createAgentSessions({
           preserveEarlier: threadId === selected && !restarted,
           onError(err) {
             retryable = isRetryableSessionRecovery(err)
-            historyError = friendlyError(err, t('暂时无法补齐对话历史，可再次打开对话'))
+            historyError = retryable ? t('暂时无法补齐对话历史，请重试') :
+              friendlyError(err, t('暂时无法补齐对话历史，可再次打开对话'))
           },
         })
         if (!isCurrent()) return
@@ -617,6 +640,7 @@ export function createAgentSessions({
     actions,
     attachExisting,
     withSession,
+    readGatewayHistory,
     reloadConversation,
     retryQueueHistory: (conn: Connection, session: AgentSession, threadId: string) => {
       session.queueHistoryPending.add(threadId)

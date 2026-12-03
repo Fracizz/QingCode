@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isPathUntrusted, legacyGlobalAccessMode, projectPathKey, turnAccessOverride } from '@qn/codex-client'
 import { agentInteractionFields, isAgentKind, isJsonRpcRequest, isJsonRpcResponse, isMobileFileMethod, isMobileTerminalMethod, isRemoteAgentEvent, remoteAgentReply, usesMobileAgentHttpReply, type AgentReplayCursor, type AgentReplayPage, type JsonRpcId, type JsonRpcResponse } from '@qn/protocol'
 import type { BackendMethod } from '../../shared/backendApi'
+import type { MobileRecoveryPhase } from '../diagnostics'
 import { redactToken } from '../remoteCommands'
 import { RouterError, toWireError, type CodexReplyRoute } from '../router'
 import { eventClientId, replayStreamKey, type MobileEventStreams } from './gatewayEvents'
@@ -18,6 +19,7 @@ import type { MobileTerminals } from './terminals'
 export type RouterGateway = {
   invoke(method: string, params: unknown, route?: CodexReplyRoute): Promise<unknown>
   onEmit(listener: (name: string, payload: unknown) => void): () => void
+  logMobileRecovery?(phase: MobileRecoveryPhase, elapsedMs: number, errorCode?: string): void
 }
 
 function operationReply(method: string, value: unknown): JsonRpcResponse {
@@ -190,15 +192,20 @@ export class MobileRpc {
     }
     const { method } = allowed
     let params = forwardRpcParams(body, method)
-    if (method === 'server.req' && isRecord(params) && (params.method === 'codex.open' || params.method === 'agent.authStatus')) {
-      params = injectAgentPath(params, await this.readSettings())
-    }
+    const phase = method === 'mobile.history.open' || method === 'mobile.history.read' ? method
+      : method === 'server.req' && isRecord(params) && (params.method === 'codex.open' || params.method === 'codex.attach') ? params.method
+      : undefined
+    const started = phase ? performance.now() : undefined
+    let recoveryError: string | undefined
     try {
+      if (method === 'server.req' && isRecord(params) && (params.method === 'codex.open' || params.method === 'agent.authStatus')) {
+        params = injectAgentPath(params, await this.readSettings())
+      }
       const invoke = (name: string, value: unknown) => this.options.router.invoke(name, value)
       if (method === 'mobile.agents') {
         const settings = await this.readSettings()
         mobileGlobalAccessModes(settings)
-        return sendJson(res, 200, { ...mobileAgentsFromSettings(settings), fastHistoryOpen: true, backgroundQueue: true, queueStatus: true,
+        return sendJson(res, 200, { ...mobileAgentsFromSettings(settings), fastHistoryOpen: true, fastHistoryRead: true, backgroundQueue: true, queueStatus: true,
           ...(this.options.operations ? { operationReceipts: true } : {}),
           queueSession: this.queue.sessionFor(deviceId), agentAuthRuntimeIds: true })
       }
@@ -246,7 +253,7 @@ export class MobileRpc {
         this.queue.acknowledge(deviceId, session)
         return sendJson(res, 200, { ok: true })
       }
-      if (method === 'mobile.history.open') {
+      if (method === 'mobile.history.open' || method === 'mobile.history.read') {
         if (!isRecord(params) || typeof params.targetId !== 'string' || !params.targetId ||
             typeof params.threadId !== 'string' || !params.threadId || !isAgentKind(params.agent)) {
           throw new RouterError('invalid_params', '缺少目标、Agent 或对话 ID')
@@ -258,7 +265,7 @@ export class MobileRpc {
         try {
           const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(25_000)])
           const history = await openMobileHistory({ targetId: params.targetId, agent: params.agent, threadId: params.threadId },
-            (value, route) => this.options.router.invoke('codex.send', value, route), signal)
+            (value, route) => this.options.router.invoke('codex.send', value, route), signal, method === 'mobile.history.read' ? 'read' : 'resume')
           return sendJson(res, 200, history)
         } finally {
           res.off('close', close)
@@ -314,12 +321,18 @@ export class MobileRpc {
       return sendJson(res, 200, result ?? null)
     } catch (err) {
       const error = toWireError(err)
+      recoveryError = error.code
       const status = error.code === 'invalid_params' ? 400 : error.code === 'not_found' ? 404 : error.code === 'access_mode_changed' ? 409
         : ['queue_session_changed', 'operation_unknown', 'operation_conflict'].includes(error.code) ? 409
         : error.code === 'operation_revoked' ? 401
         : ['access_settings_unavailable', 'operation_storage_unavailable'].includes(error.code) ? 503
         : error.code === 'forbidden' || error.code === 'permission' || error.code === 'terminal_disabled' ? 403 : 502
       return sendError(res, status, error.code, redactToken(error.message) || '电脑端请求失败')
+    } finally {
+      if (phase && started !== undefined) {
+        this.options.router.logMobileRecovery?.(phase, performance.now() - started,
+          res.destroyed && !res.writableFinished ? 'disconnected' : recoveryError)
+      }
     }
   }
 

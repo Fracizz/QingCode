@@ -317,8 +317,8 @@ it('对话页的项目标题和计数均在原地展开或收起，从项目页�
   expect(host.textContent).toContain('甲的测试对话')
 })
 
-it('活动项目按最近活动时间排序，同一秒沿用固定顺序，只在启用或下拉刷新时更新', async () => {
-  const desktopId = 'activity-desktop'
+it('按各项目最新对话更新时间排序，保留置顶和固定顺序', async () => {
+  const desktopId = 'recent-update-desktop'
   const connection: Connection = {
     id: desktopId, host: '127.0.0.1', port: 38500, name: '电脑', desktopName: '电脑', token: '', fp: 'test', createdAt: 0,
   }
@@ -326,21 +326,23 @@ it('活动项目按最近活动时间排序，同一秒沿用固定顺序，只�
     id: String(index), targetId: 'local', name, path: `/project/${index}`, lastOpenedAt: 0,
   }))
   const rows: WorkspaceThread[] = items.map((project, index) => ({
-    id: project.id, projectId: project.id, targetId: project.targetId, cwd: project.path, agent: 'codex',
-    title: `对话 ${index}`, preview: '', updatedAt: index === 2 ? 1_000 : 2_000,
+    id: project.id, projectId: project.id, targetId: project.targetId, cwd: project.path,
+    agent: (['claude', 'pi', 'codex'] as const)[index % 3]!,
+    title: `对话 ${index}`, preview: '', updatedAt: [2_100, 2_000, 1_000, 500][index]!,
     activity: index === 2 ? 'running' : 'idle', unread: index === 1,
   }))
   const groupOrder = items.map(workspaceProjectKey)
   const preferences = { fp: connection.fp, groupOrder, pinnedProjects: [groupOrder[3]!], threads: {}, projectOrders: {} }
+  const loadProjects = vi.fn().mockResolvedValue(undefined)
   useApp.setState({
     page: 'workspace', activeId: desktopId, connections: [connection], eventsConnected: true,
     targets: [{ id: 'local', name: '本机', kind: 'local' }], loadTargets: vi.fn().mockResolvedValue(undefined),
   })
   useWorkspace.setState({
-    tab: 'sessions', loadProjects: vi.fn().mockResolvedValue(undefined),
+    tab: 'sessions', loadProjects,
     projects: { [desktopId]: { items, loaded: true, loading: false, error: false } },
     preferences: { [desktopId]: preferences },
-    threads: { [desktopId]: [...rows, { ...rows[2]!, id: 'newer', updatedAt: 3_000 }] },
+    threads: { [desktopId]: [...rows, { ...rows[2]!, id: 'newer', title: '最新记录', activity: 'idle', updatedAt: 3_000 }] },
   })
   const order = () => [...host.querySelectorAll('.qn-group-title h2')].map((heading) => heading.textContent)
   const option = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('[aria-label="项目排序"] button')]
@@ -349,27 +351,30 @@ it('活动项目按最近活动时间排序，同一秒沿用固定顺序，只�
   await act(() => root.render(<WorkspaceHome />))
   expect(option('固定顺序').getAttribute('aria-pressed')).toBe('true')
   expect(order()).toEqual(['置顶项目', '平时项目', '新结果项目', '运行项目'])
-  await act(() => option('活动优先').click())
-  expect(option('活动优先').getAttribute('aria-pressed')).toBe('true')
-  expect(order()).toEqual(['置顶项目', '运行项目', '新结果项目', '平时项目'])
+  await act(() => option('最近更新').click())
+  expect(option('最近更新').getAttribute('aria-pressed')).toBe('true')
+  expect(order()).toEqual(['置顶项目', '运行项目', '平时项目', '新结果项目'])
 
-  const simultaneous: WorkspaceThread[] = rows.map((thread) => ({ ...thread, unread: false,
-    updatedAt: thread.id === '0' ? 10_100 : 10_900,
-    activity: thread.id === '0' ? 'pending' : thread.id === '2' ? 'input' : 'idle',
-  }))
-  await act(() => useWorkspace.setState({ threads: { [desktopId]: simultaneous } }))
-  expect(host.textContent).toContain('待审批')
-  expect(order()).toEqual(['置顶项目', '运行项目', '新结果项目', '平时项目'])
+  // 搜索隐藏项目中更新较晚的对话时，项目仍使用该对话的更新时间。
+  const search = host.querySelector<HTMLInputElement>('input')!
+  const setQuery = (query: string) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, query)
+    search.dispatchEvent(new Event('input', { bubbles: true }))
+  }
+  await act(() => setQuery('对话'))
+  expect(host.textContent).not.toContain('最新记录')
+  expect(order()).toEqual(['置顶项目', '运行项目', '平时项目', '新结果项目'])
+  await act(() => setQuery(''))
 
-  // 打开对话返回会重新挂载列表，活动顺序和已保存的滚动位置仍可对应。
-  await act(() => root.render(null))
-  await act(() => root.render(<WorkspaceHome />))
-  expect(order()).toEqual(['置顶项目', '运行项目', '新结果项目', '平时项目'])
+  const refreshed = rows.map((thread) => ({ ...thread, updatedAt: thread.id === '2' ? 1_000 : 4_000 })).reverse()
+  await act(() => useWorkspace.setState({ threads: { [desktopId]: refreshed } }))
+  // 平时项目与新结果项目更新时间相同，按固定顺序决定先后。
+  expect(order()).toEqual(['置顶项目', '平时项目', '新结果项目', '运行项目'])
+
+  const updated = refreshed.map((thread) => ({ ...thread, updatedAt: thread.id === '1' ? 5_000 : thread.updatedAt }))
+  loadProjects.mockImplementationOnce(async () => useWorkspace.setState({ threads: { [desktopId]: updated } }))
   await act(() => pull(host.querySelector('main')!))
-  expect(order()).toEqual(['置顶项目', '平时项目', '运行项目', '新结果项目'])
-  await act(() => useWorkspace.setState({ threads: { [desktopId]: [...simultaneous].reverse() } }))
-  await act(() => pull(host.querySelector('main')!))
-  expect(order()).toEqual(['置顶项目', '平时项目', '运行项目', '新结果项目'])
+  expect(order()).toEqual(['置顶项目', '新结果项目', '平时项目', '运行项目'])
 
   await act(() => option('固定顺序').click())
   expect(order()).toEqual(['置顶项目', '平时项目', '新结果项目', '运行项目'])

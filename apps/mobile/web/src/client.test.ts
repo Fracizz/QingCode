@@ -172,6 +172,27 @@ describe('GatewayClient', () => {
     await expect(gateway.openEvents(CONN)).resolves.toBe('s7')
     expect(call).toHaveBeenLastCalledWith('events.open', expect.objectContaining({ fp: CONN.fp, token: CONN.token }))
   })
+
+  it('已接入的旧版网关可继续读取模型，重连时再检查协议', async () => {
+    vi.useFakeTimers()
+    const call = vi.fn(async (method: string) => {
+      if (method === 'probe') return { fingerprint: CONN.fp, version: '0.0.5-beta.49' }
+      if (method === 'events.open') return 'legacy-stream'
+      if (method === 'rpc') return null
+      throw new Error(`Unexpected request: ${method}`)
+    })
+    const gateway = new GatewayClient(asNative({ call, onStream: () => () => undefined }), true)
+    try {
+      await gateway.openEvents(CONN)
+      await vi.advanceTimersByTimeAsync(31_000)
+      await gateway.rpc(CONN, 'codex.send', { targetId: 'local', msg: { id: 'model', method: 'model/list' } })
+      expect(call.mock.calls.map(([method]) => method)).toEqual(['probe', 'events.open', 'rpc'])
+      await gateway.openEvents(CONN)
+      expect(call.mock.calls.map(([method]) => method)).toEqual(['probe', 'events.open', 'rpc', 'probe', 'events.open'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 it('复制复用原生剪贴板，会话复制可以始终显示应用反馈', async () => {

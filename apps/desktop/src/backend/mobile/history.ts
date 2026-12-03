@@ -10,7 +10,7 @@ type SendHistoryRequest = (
   params: { targetId: string; agent: MobileHistoryAddress['agent']; msg: unknown }, route: CodexReplyRoute,
 ) => Promise<unknown>
 
-export async function openMobileHistory(address: MobileHistoryAddress, send: SendHistoryRequest, signal: AbortSignal) {
+export async function openMobileHistory(address: MobileHistoryAddress, send: SendHistoryRequest, signal: AbortSignal, mode: 'resume' | 'read') {
   const { targetId, agent, threadId } = address
   const current = () => !signal.aborted
   const rpc: CodexRpcLike = {
@@ -39,12 +39,12 @@ export async function openMobileHistory(address: MobileHistoryAddress, send: Sen
     },
   }
   let result: Awaited<ReturnType<typeof openThreadHistory>>
-  let resumed = true
+  let resumed = mode === 'resume'
   try {
     try {
-      result = await openThreadHistory(rpc, threadId, 'resume', current)
+      result = await openThreadHistory(rpc, threadId, mode, current)
     } catch (err) {
-      if (agent !== 'codex' || signal.aborted || isOversizeHistoryResponse(err) ||
+      if (mode === 'read' || agent !== 'codex' || signal.aborted || isOversizeHistoryResponse(err) ||
           (err instanceof RouterError && err.code === 'not_connected')) throw err
       result = await openThreadHistory(rpc, threadId, 'read', current)
       resumed = false

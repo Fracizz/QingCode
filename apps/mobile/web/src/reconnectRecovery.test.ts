@@ -139,6 +139,65 @@ it('手动刷新读取最新路由、跳过退避，并接回正在看的对话'
   }
 })
 
+it.each([
+  { route: 'direct', expectedReads: ['http'] },
+  { route: 'timeout', expectedReads: ['http', 'event'] },
+  { route: 'forbidden', expectedReads: ['http', 'event'] },
+  { route: 'legacy', expectedReads: ['event'] },
+])('事件流重连后补齐历史（$route）', async ({ route, expectedReads }) => {
+  const { gateway, useApp, teardown } = await setup()
+  const state = useApp.getState
+  const actualRpc = gateway.rpc.bind(gateway)
+  const reads: string[] = []
+  const rpc = vi.spyOn(gateway, 'rpc').mockImplementation(async (...args) => {
+    const [, method, params] = args
+    const request = params as { msg?: { method: string } } | undefined
+    if (method === 'mobile.agents' && route !== 'legacy') {
+      return { ...await actualRpc<object>(...args), fastHistoryRead: true }
+    }
+    if (method === 'mobile.history.read') {
+      reads.push('http')
+      if (route === 'timeout') throw Object.assign(new Error('HTTP 读取超时'), { code: 'timeout' })
+      if (route === 'forbidden') throw Object.assign(new Error('旧网关不支持只读历史'), { code: 'forbidden' })
+      return {
+        thread: { id: 't-demo', status: { type: 'idle' }, turns: [
+          { id: 'new-turn', status: 'completed', items: [{ id: 'new-reply', type: 'agentMessage', text: '电脑的新回复' }] },
+        ] },
+        earlier: null, resumed: false,
+      }
+    }
+    if (method === 'codex.send' && request?.msg?.method === 'thread/read') reads.push('event')
+    return actualRpc(...args)
+  })
+  try {
+    const settings = state().loadAgentSettings('invalidate')
+    await vi.advanceTimersByTimeAsync(500)
+    await settings
+    const opening = state().openThread('t-demo', 'codex', undefined, { targetId: 'local' })
+    await vi.advanceTimersByTimeAsync(500)
+    await expect(opening).resolves.toBe(true)
+    state().setDraftText('重连前的草稿')
+    useApp.setState((snap) => ({
+      sessions: { ...snap.sessions, 'codex:local': { ...snap.sessions['codex:local']!, linkInterrupted: true } },
+    }))
+    reads.length = 0
+
+    window.__qnNetworkLost?.()
+    window.__qnNetworkAvailable?.()
+    await vi.advanceTimersByTimeAsync(1_000)
+
+    expect(reads).toEqual(expectedReads)
+    const session = state().sessions['codex:local']
+    const ids = session?.state.threads['t-demo']?.items.map((item) => item.id)
+    if (route === 'direct') expect(ids).toContain('new-reply')
+    expect(session).toMatchObject({ opened: true, linkInterrupted: false, recoveryError: undefined })
+    expect(state()).toMatchObject({ page: 'chat', selectedThreadId: 't-demo', draftText: '重连前的草稿' })
+  } finally {
+    rpc.mockRestore()
+    await teardown()
+  }
+})
+
 it('正在看的对话恢复遇到非网络错误时按退避继续接回', async () => {
   const { gateway, useApp, teardown } = await setup()
   const state = useApp.getState
@@ -178,6 +237,55 @@ it('正在看的对话恢复遇到非网络错误时按退避继续接回', asyn
     expect(state().sessions['codex:local']?.recoveryError).toBeUndefined()
     expect(state()).toMatchObject({ page: 'chat', selectedThreadId: 't-demo' })
   } finally {
+    await teardown()
+  }
+})
+
+it('重新打开已同步的当前对话时复用历史，即使同一 Agent 的其他对话仍在补读', async () => {
+  const { gateway, useApp, teardown } = await setup()
+  const state = useApp.getState
+  const actualRpc = gateway.rpc.bind(gateway)
+  const historyRequests: string[] = []
+  let finishOtherRead: (() => void) | undefined
+  let holdBackground = false
+  const rpc = vi.spyOn(gateway, 'rpc').mockImplementation(async (...args) => {
+    const [, method, params] = args
+    const msg = (params as { msg?: { method: string; params?: { threadId?: string } } })?.msg
+    if (method === 'codex.send' && msg && ['thread/read', 'thread/resume'].includes(msg.method)) {
+      const threadId = msg.params?.threadId
+      if (threadId) historyRequests.push(threadId)
+      if (holdBackground && threadId === 'background-thread') {
+        await new Promise<void>((resolve) => { finishOtherRead = resolve })
+      }
+    }
+    return actualRpc(...args)
+  })
+  try {
+    const open = () => state().openThread('t-demo', 'codex', undefined, { targetId: 'local' })
+    const opening = open()
+    await vi.advanceTimersByTimeAsync(500)
+    await expect(opening).resolves.toBe(true)
+    state().setDraftText('保留在当前对话')
+    const session = state().sessions['codex:local']!
+    session.queueHistoryPending.add('background-thread')
+    useApp.setState({ sessions: { ...state().sessions, 'codex:local': { ...session, linkInterrupted: true } } })
+    holdBackground = true
+    window.__qnNetworkLost?.()
+    window.__qnNetworkAvailable?.()
+    await vi.advanceTimersByTimeAsync(500)
+    expect(finishOtherRead).toBeTypeOf('function')
+    expect(session.loadedThreads.has('t-demo')).toBe(true)
+    expect(state().sessions['codex:local']?.linkInterrupted).toBe(false)
+
+    historyRequests.length = 0
+    const reopened = open()
+    await vi.advanceTimersByTimeAsync(500)
+    await expect(reopened).resolves.toBe(true)
+    expect(historyRequests).toEqual([])
+    expect(state()).toMatchObject({ selectedThreadId: 't-demo', cachedConversation: null, draftText: '保留在当前对话' })
+  } finally {
+    finishOtherRead?.()
+    rpc.mockRestore()
     await teardown()
   }
 })

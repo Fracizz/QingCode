@@ -16,7 +16,7 @@ import {
   pinnedFirst,
   placeWorkspaceGroup,
   placeWorkspaceProject,
-  setWorkspaceActivityPriority,
+  setWorkspaceSortByRecentUpdate,
   displayPath,
   showWorkspaceProject,
   stickyGroupOrder,
@@ -204,7 +204,7 @@ export function WorkspaceHome() {
   const loadProjects = useWorkspace((s) => s.loadProjects)
   const projectList = useWorkspace((s) => desktopId ? s.projects[desktopId] : undefined)
   const threadList = useWorkspace((s) => desktopId ? s.threads[desktopId] : undefined) ?? emptyThreads
-  const activityPriority = useWorkspace((s) => desktopId ? s.activityPriority[desktopId] : undefined)
+  const sortByRecentUpdate = useWorkspace((s) => desktopId ? s.sortByRecentUpdate[desktopId] ?? false : false)
   const [query, setQuery] = useState('')
   const [threadListExpanded, setThreadListExpanded] = useState(true)
   const threadListId = useId()
@@ -228,10 +228,11 @@ export function WorkspaceHome() {
       matched.filter((item) => item.targetId === targetId), preferences?.projectOrders[targetId]), preferences?.pinnedProjects, workspaceProjectKey) }))
       .filter(({ rows }) => rows.length > 0)
   }, [projects, displayTargets, query, activeProjectTarget, preferences, allowCached])
+  const visibleThreads = useMemo(() => visibleWorkspaceThreads(threadList, desktopId, archived), [threadList, desktopId, archived])
   // 会话按创建时间固定排序，运行状态和新结果不再触发重排。
   const freshGroups = useMemo(() =>
-    groupWorkspaceThreads(visibleWorkspaceThreads(threadList, desktopId, archived), projects, query, preferences),
-  [threadList, desktopId, archived, projects, query, preferences])
+    groupWorkspaceThreads(visibleThreads, projects, query, preferences),
+  [visibleThreads, projects, query, preferences])
   // 项目分组位置固定：只有新项目插到最前，已有项目不随会话状态重排。
   const baseOrder = useMemo(() => {
     const key = desktopId ?? ''
@@ -240,13 +241,27 @@ export function WorkspaceHome() {
     // 拖动保存过的顺序优先，之后新出现的项目仍插到最前。
     return preferences?.groupOrder ? stickyGroupOrder(next, preferences.groupOrder) : next
   }, [freshGroups, desktopId, preferences])
-  // 同一活动时间保留固定顺序，手动置顶始终在最前面。
+  const latestUpdates = useMemo(() => {
+    const latest = new Map<string, number>()
+    if (!sortByRecentUpdate) return latest
+    // 搜索只筛选显示的对话，项目排序仍按该项目的全部可见对话计算。
+    for (const { targetId, projectId, updatedAt } of visibleThreads) {
+      const key = workspaceProjectKey({ targetId, id: projectId })
+      if (updatedAt > (latest.get(key) ?? 0)) latest.set(key, updatedAt)
+    }
+    for (const project of projects) {
+      const key = workspaceProjectKey(project)
+      if (!latest.has(key)) latest.set(key, project.lastOpenedAt)
+    }
+    return latest
+  }, [sortByRecentUpdate, visibleThreads, projects])
+  // 更新时间相同则沿用固定顺序，手动置顶始终在最前面。
   const groups = useMemo(() => {
-    const order = activityPriority
-      ? [...baseOrder].sort((a, b) => (activityPriority.get(b) ?? -1) - (activityPriority.get(a) ?? -1))
+    const order = sortByRecentUpdate
+      ? [...baseOrder].sort((a, b) => (latestUpdates.get(b) ?? 0) - (latestUpdates.get(a) ?? 0))
       : baseOrder
     return applyGroupOrder(freshGroups, pinnedFirst(order, preferences?.pinnedProjects, (item) => item))
-  }, [freshGroups, baseOrder, activityPriority, preferences])
+  }, [freshGroups, baseOrder, sortByRecentUpdate, latestUpdates, preferences])
 
   const refresh = useCallback(async (reuse = false, refreshSettings = false) => {
     if (desktopId) await Promise.all([loadTargets(reuse ? 'reuse' : 'refresh'), loadProjects(desktopId, { reuse, refreshSettings })])
@@ -257,21 +272,13 @@ export function WorkspaceHome() {
   const isSessions = tab === 'sessions'
   const showSearch = !isSessions || threadListExpanded
   const searching = query.trim().length > 0
-  const canSortGroups = !searching && !!desktopId && !activityPriority
+  const canSortGroups = !searching && !!desktopId && !sortByRecentUpdate
   const pinnedGroupCount = groups.filter((group) => preferences?.pinnedProjects?.includes(workspaceGroupKey(group))).length
   const threadCount = groups.reduce((sum, group) => sum + group.threads.length, 0)
   const projectCount = projectGroups.reduce((sum, group) => sum + group.rows.length, 0)
   const toggleThreadList = () => {
     setThreadListExpanded(!threadListExpanded)
     toast(threadListExpanded ? t('已收起对话列表') : t('已展开对话列表'), { key: 'workspace-thread-list' })
-  }
-  const pullRefresh = async () => {
-    await refresh(false, isSessions)
-    if (desktopId && isSessions && activityPriority && useApp.getState().activeId === desktopId
-      && useApp.getState().page === 'workspace' && useWorkspace.getState().tab === 'sessions'
-      && useWorkspace.getState().activityPriority[desktopId] === activityPriority) {
-      setWorkspaceActivityPriority(desktopId, true)
-    }
   }
   const showTargets = () => {
     useApp.getState().cancelPendingNavigation()
@@ -280,7 +287,7 @@ export function WorkspaceHome() {
   return (
     <PullToRefresh className="qn-body qn-scroll qn-workspace qn-workspace-home"
       label={pageName(isSessions ? 'sessions' : 'projects')} disabled={!desktopId || !!repairReason || (connected && projectList?.loading)}
-      connection="reuse" onRefresh={pullRefresh}
+      connection="reuse" onRefresh={() => refresh(false, isSessions)}
       scrollKey={JSON.stringify(['workspace', tab, desktopId])}>
       {/* 大标题、电脑延迟与设置入口统一放在「连接」页，会话和项目页顶部直接从内容开始。 */}
       {repairReason && desktopId && (
@@ -297,10 +304,10 @@ export function WorkspaceHome() {
             <ThreadListToggle label={t('全部对话')} count={threadCount} expanded={threadListExpanded}
               controls={threadListId} onToggle={toggleThreadList} />
             {desktopId && <div className="qn-segment qn-workspace-sort" role="group" aria-label={t('项目排序')}>
-              <button type="button" aria-pressed={!activityPriority}
-                onClick={() => setWorkspaceActivityPriority(desktopId, false)}>{t('固定顺序')}</button>
-              <button type="button" aria-pressed={!!activityPriority}
-                onClick={() => { if (!activityPriority) setWorkspaceActivityPriority(desktopId, true) }}>{t('活动优先')}</button>
+              <button type="button" aria-pressed={!sortByRecentUpdate}
+                onClick={() => setWorkspaceSortByRecentUpdate(desktopId, false)}>{t('固定顺序')}</button>
+              <button type="button" aria-pressed={sortByRecentUpdate}
+                onClick={() => setWorkspaceSortByRecentUpdate(desktopId, true)}>{t('最近更新')}</button>
             </div>}
           </div>}
           {(showSearch || (isSessions && desktopId)) && <div className="qn-workspace-search">
@@ -316,9 +323,6 @@ export function WorkspaceHome() {
           </div>}
           {attentionOpen && isSessions && desktopId && <ThreadAttentionDialog key={desktopId} onClose={() => setAttentionOpen(false)} />}
           <div id={isSessions ? threadListId : undefined} className={isSessions && !threadListExpanded ? 'hidden' : 'contents'}>
-            {isSessions && activityPriority && <p className="mb-2 text-[13px] text-qn-muted">
-              {t('运行中、待审批、待回答或有未读结果的项目按最近活动时间优先显示。下拉刷新更新顺序。')}
-            </p>}
             {!isSessions && (
               <>
                 <button type="button" className="qn-row qn-project-filter"
