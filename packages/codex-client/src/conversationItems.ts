@@ -266,6 +266,8 @@ export function itemViewFromRaw(raw: unknown, index: number, streaming: boolean,
     case 'backgroundTaskNotification':
       return {
         kind: 'backgroundTask', id,
+        ...(typeof item.taskId === 'string' && item.taskId ? { taskId: item.taskId } : {}),
+        ...(typeof item.runId === 'string' && item.runId ? { runId: item.runId } : {}),
         status: status === 'failed' || status === 'stopped' || status === 'event' || status === 'message' ? status : 'completed',
         summary: scalarText(item.summary), result: scalarText(item.result),
       }
@@ -337,7 +339,12 @@ export function mergeItemView(existing: ItemView, candidate: ItemView): ItemView
     }
   }
   if (existing.kind === 'backgroundTask' && candidate.kind === 'backgroundTask') {
-    return { ...candidate, summary: candidate.summary || existing.summary, result: candidate.result || existing.result }
+    return {
+      ...candidate,
+      ...(existing.taskId && !candidate.taskId ? { taskId: existing.taskId } : {}),
+      ...(existing.runId && !candidate.runId ? { runId: existing.runId } : {}),
+      summary: candidate.summary || existing.summary, result: candidate.result || existing.result,
+    }
   }
   if (existing.kind === 'reasoning' && candidate.kind === 'reasoning') {
     return { ...candidate, summary: longer(existing.summary, candidate.summary) }

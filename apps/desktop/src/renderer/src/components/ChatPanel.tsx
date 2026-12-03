@@ -197,7 +197,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
   const messageChat = useMemo(() => currentTargetId && currentThreadId
     ? { targetId: currentTargetId, agent: currentAgent, threadId: currentThreadId } : null, [currentTargetId, currentAgent, currentThreadId])
   // 卡片与输入框上方共用任务状态，切换显示位置时保留正在提交的停止请求。
-  const backgroundTasks = useBackgroundTasks(messageChat, view?.backgroundTasks)
+  const backgroundTasks = useBackgroundTasks(messageChat, view)
   // 从开启一轮的消息定位回退边界。
   const running = view?.status === 'running'
   const turnOpeners = useMemo(() => running ? noTurnOpeners : turnOpeningMessages(view), [running, view?.items, view?.turns])

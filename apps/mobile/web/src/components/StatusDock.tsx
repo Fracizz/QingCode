@@ -4,7 +4,7 @@ import {
 } from '@qn/codex-client'
 import { Bot, Layers, ListChecks, type LucideIcon } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { BackgroundTaskList, useBackgroundTasks } from './BackgroundTasks'
+import { BackgroundTasksSheet, useBackgroundTasks } from './BackgroundTasks'
 import { Markdown } from './MessageItem'
 import { PlanSteps } from './PlanPanel'
 import { SubagentDialog } from './SubagentDetails'
@@ -84,7 +84,8 @@ export function StatusDock({ sheet, onSheetChange, scrollRef, plan, running, sub
   rpc: CodexRpcLike | null
   renderItem: (item: ItemView, showStreamingDots: boolean) => ReactNode
 }) {
-  const { tasks, ready, stopping, stop, showTurnHint } = useBackgroundTasks()
+  const backgroundTasks = useBackgroundTasks()
+  const { tasks } = backgroundTasks
   const [expanded, setExpanded] = useState(false)
   const collapse = useCallback(() => setExpanded(false), [])
   const tucked = useTuckedWhileScrolling(scrollRef, collapse)
@@ -114,8 +115,8 @@ export function StatusDock({ sheet, onSheetChange, scrollRef, plan, running, sub
     if (sheet === 'plan' && !running) setSeenPlan(planKey)
   }, [sheet, running, planKey])
 
-  // 弹层里的内容没了（最后一个任务停掉、清单被清空）就一起收起。
-  const emptied = (sheet === 'tasks' && tasks.length === 0) || (sheet === 'plan' && !progress)
+  // 任务结束时保留当前详情，清单被清空时才关闭清单弹层。
+  const emptied = sheet === 'plan' && !progress
   useEffect(() => {
     if (emptied) onSheetChange(null)
   }, [emptied, onSheetChange])
@@ -177,11 +178,7 @@ export function StatusDock({ sheet, onSheetChange, scrollRef, plan, running, sub
           <PlanSteps plan={plan} running={running} />
         </Dialog>
       )}
-      {sheet === 'tasks' && tasks.length > 0 && (
-        <Dialog title={t('后台任务（{count}）', { count: tasks.length })} onClose={close}>
-          <BackgroundTaskList tasks={tasks} ready={ready} stopping={stopping} onStop={(id) => void stop(id)} showTurnHint={showTurnHint} />
-        </Dialog>
-      )}
+      {sheet === 'tasks' && <BackgroundTasksSheet state={backgroundTasks} onClose={close} />}
     </>
   )
 }

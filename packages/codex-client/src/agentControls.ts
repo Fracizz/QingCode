@@ -5,6 +5,7 @@ import type { AgentKind, BackgroundTask, McpControlAction } from '../../protocol
 import type { CodexRpcLike } from './api'
 import { chatCommandsForAgent } from './chatCommands'
 import type { ListMcpServerStatusResponse } from './codex-types'
+import type { ItemView } from './conversationState'
 import { CodexRpcError } from './rpc'
 
 export type BackgroundTaskView = BackgroundTask
@@ -147,6 +148,7 @@ export function parseBackgroundTasks(value: unknown): BackgroundTaskView[] {
   if (!Array.isArray(value)) return []
   return value.flatMap((entry) => {
     if (!isRecord(entry) || !text(entry.id)) return []
+    const itemId = text(entry.itemId)
     const runId = text(entry.runId)
     const parentTaskId = text(entry.parentTaskId)
     const raw = isRecord(entry.progress) ? entry.progress : undefined
@@ -154,7 +156,7 @@ export function parseBackgroundTasks(value: unknown): BackgroundTaskView[] {
     const lastTool = text(raw?.lastTool)
     const toolCalls = typeof raw?.toolCalls === 'number' && Number.isFinite(raw.toolCalls) && raw.toolCalls >= 0 ? raw.toolCalls : undefined
     return [{ id: text(entry.id), type: text(entry.type), description: text(entry.description),
-      ...(runId ? { runId } : {}), ...(parentTaskId ? { parentTaskId } : {}),
+      ...(itemId ? { itemId } : {}), ...(runId ? { runId } : {}), ...(parentTaskId ? { parentTaskId } : {}),
       ...(summary || lastTool || toolCalls !== undefined ? { progress: { summary, lastTool, toolCalls } } : {}) }]
   })
 }
@@ -186,6 +188,39 @@ export function backgroundTaskProgressLabel({ progress }: BackgroundTaskView): s
   if (!progress) return undefined
   return progress.summary || [progress.lastTool, progress.toolCalls !== undefined
     ? t('{count} 次工具调用', { count: progress.toolCalls }) : undefined].filter(Boolean).join(' · ') || undefined
+}
+
+export const backgroundTaskKey = (task: BackgroundTaskView): string => JSON.stringify([task.id, task.runId ?? task.itemId])
+
+type BackgroundTaskActivity = { active: boolean; connected: boolean; stopping: boolean }
+
+export function backgroundTaskStatus({ active, connected, stopping }: BackgroundTaskActivity): string {
+  if (!connected) return t('连接已断开')
+  if (!active) return t('已结束')
+  return stopping ? t('正在停止…') : t('运行中')
+}
+
+export function backgroundTaskDetails(task: BackgroundTaskView, items: readonly ItemView[] | undefined, agent: AgentKind, activity: BackgroundTaskActivity) {
+  // 只按 Agent 给出的会话条目或任务运行标识查找输出，避免把同名命令或旧运行串进来。
+  const command = agent === 'codex' && task.itemId ? items?.find((item): item is Extract<ItemView, { kind: 'command' }> =>
+    item.kind === 'command' && item.id === task.itemId) : undefined
+  const record = agent === 'claude' && task.runId ? items?.findLast((item): item is Extract<ItemView, { kind: 'backgroundTask' }> =>
+    item.kind === 'backgroundTask' && item.taskId === task.id && item.runId === task.runId) : undefined
+  if (record?.status === 'completed' || record?.status === 'failed' || record?.status === 'stopped') {
+    const tone = record.status === 'completed' ? 'ok' : record.status === 'failed' ? 'danger' : 'muted'
+    const label = record.status === 'completed' ? t('已完成') : record.status === 'failed' ? t('失败') : t('已停止')
+    return { label, tone, progress: record.summary || backgroundTaskProgressLabel(task), output: record.result, finished: true } as const
+  }
+  const { active, connected } = activity
+  return {
+    label: backgroundTaskStatus(activity), tone: connected && active ? 'accent' : 'muted',
+    progress: record?.summary || backgroundTaskProgressLabel(task), output: command?.output || record?.result, finished: connected && !active,
+  } as const
+}
+
+export function backgroundTaskOutputPreview(output: string): string {
+  const limit = 40_000
+  return output.length > limit ? `${t('…（输出已截断）')}\n${output.slice(-limit)}` : output
 }
 
 /** type 取自 Agent 的任务类型，未收录的原样显示。 */

@@ -187,8 +187,10 @@ function mapTaskNotification(
   const id = scalarText(paired?.item.id) || options.taskDeliveryIds?.get(uuid) || deliveryIds.get(uuid)
     || (identity ? `claude-task:${JSON.stringify([note.taskId, identity])}` : newItemId(ctx, state, 'task'))
   const previous = state.items[id] ?? paired?.item
+  const runId = note.runId || scalarText(previous?.runId)
   const item: V2Item = {
-    type: 'backgroundTaskNotification', id, status: note.status,
+    type: 'backgroundTaskNotification', id, status: note.status, taskId: note.taskId,
+    ...(runId ? { runId } : {}),
     summary: note.summary || previous?.summary || '',
     result: note.result || previous?.result || '',
   }
