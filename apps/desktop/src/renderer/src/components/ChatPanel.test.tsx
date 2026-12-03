@@ -41,7 +41,7 @@ it('网页批注和截图进入当前主对话草稿，由用户发送', async (
   const open = vi.fn<BrowserPreviewApi['open']>().mockResolvedValue(true)
   const browserPreview: BrowserPreviewApi = {
     open, setBounds: vi.fn(async () => {}), goBack: vi.fn(async () => {}), reload: vi.fn(async () => {}),
-    setSelecting: vi.fn(async () => true), close: vi.fn(async () => {}),
+    setSelecting: vi.fn(async () => true), setMarkers: vi.fn(async () => {}), close: vi.fn(async () => {}),
     onEvent: (listener) => { notify = listener; return () => {} },
   }
   vi.stubGlobal('qn', { browserPreview, requestPort: vi.fn() })
@@ -86,7 +86,7 @@ it('网页批注和截图进入当前主对话草稿，由用户发送', async (
       width: 72, height: 24, styles: {}, screenshot: dataUrl,
     } }))
     await act(() => {
-      const comment = host.querySelector<HTMLTextAreaElement>('[aria-label="批注内容"]')!
+      const comment = host.querySelector<HTMLTextAreaElement>('[aria-label="第 1 处修改意见"]')!
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(comment, '放大保存按钮')
       comment.dispatchEvent(new InputEvent('input', { bubbles: true }))
     })

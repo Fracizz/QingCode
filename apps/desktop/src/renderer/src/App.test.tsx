@@ -135,7 +135,7 @@ it('从标题栏选择、收起并按当前工作区与会话恢复右侧面板'
   let notify!: (event: BrowserPreviewEvent) => void
   const browserPreview: BrowserPreviewApi = {
     open: vi.fn(async () => true), setBounds: vi.fn(async () => {}), goBack: vi.fn(async () => {}), reload: vi.fn(async () => {}),
-    setSelecting: vi.fn(async () => true), close: vi.fn(async () => {}),
+    setSelecting: vi.fn(async () => true), setMarkers: vi.fn(async () => {}), close: vi.fn(async () => {}),
     onEvent: (listener) => { notify = listener; return () => {} },
   }
   vi.stubGlobal('qn', { browserPreview, requestPort: vi.fn(), version: async () => '0.0.0', setTheme: vi.fn() })

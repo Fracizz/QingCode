@@ -1,13 +1,26 @@
 import { randomUUID } from 'node:crypto'
 import { clearTimeout, setTimeout } from 'node:timers'
 import { ipcMain, session, WebContentsView, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
-import type { BrowserPreviewBounds, BrowserPreviewEvent, BrowserPreviewEventPayload } from '../shared/browserPreview'
-import { cancelBrowserPicker, pickBrowserElement, type BrowserPickerResult } from './browserPreviewPicker'
+import type { BrowserPreviewBounds, BrowserPreviewEvent, BrowserPreviewEventPayload, BrowserPreviewMarker } from '../shared/browserPreview'
+import { cancelBrowserPicker, pickBrowserElement, restoreBrowserMarkers, showBrowserMarkers, type BrowserPickerResult } from './browserPreviewPicker'
 
 const PICKER_WORLD = 1001
 const MAX_SCREENSHOT_BYTES = 2 * 1024 * 1024
 const MAX_SCREENSHOT_EDGE = 1600
 const SCREENSHOT_TIMEOUT_MS = 1500
+const MAX_MARKERS = 50
+
+function readMarkers(value: unknown): BrowserPreviewMarker[] | null {
+  if (!Array.isArray(value) || value.length > MAX_MARKERS) return null
+  const markers: BrowserPreviewMarker[] = []
+  for (const item of value as unknown[]) {
+    if (!item || typeof item !== 'object') return null
+    const { selector, label } = item as Partial<BrowserPreviewMarker>
+    if (typeof selector !== 'string' || !selector || selector.length > 500 || typeof label !== 'string' || label.length > 8) return null
+    markers.push({ selector, label })
+  }
+  return markers
+}
 
 function parseUrl(value: unknown): URL | null {
   if (typeof value !== 'string' || value.length > 4096) return null
@@ -116,7 +129,7 @@ class DesktopBrowserPreview {
     this.updateBounds()
   }
 
-  setSelecting(selecting: boolean, accent: string): boolean {
+  setSelecting(selecting: boolean, accent: string, hint: string): boolean {
     if (!selecting) {
       this.cancelSelection(true)
       return true
@@ -126,8 +139,15 @@ class DesktopBrowserPreview {
     const selection = Symbol()
     this.selection = selection
     this.contents.focus()
-    void this.finishSelection(selection, accent)
+    void this.finishSelection(selection, accent, hint)
     return true
+  }
+
+  setMarkers(markers: BrowserPreviewMarker[], accent: string): void {
+    if (this.closed || this.contents.isDestroyed()) return
+    void this.contents.executeJavaScriptInIsolatedWorld(PICKER_WORLD, [
+      { code: `(${showBrowserMarkers.toString()})(${JSON.stringify(markers)}, ${JSON.stringify(accent)})` },
+    ]).catch(() => {})
   }
 
   close = (): void => {
@@ -208,9 +228,9 @@ class DesktopBrowserPreview {
     this.report({ type: 'selection-cancelled' })
   }
 
-  private async finishSelection(selection: symbol, accent: string): Promise<void> {
+  private async finishSelection(selection: symbol, accent: string, hint: string): Promise<void> {
     const item: BrowserPickerResult | null = await this.contents.executeJavaScriptInIsolatedWorld(PICKER_WORLD, [
-      { code: `(${pickBrowserElement.toString()})(${JSON.stringify(accent)})` },
+      { code: `(${pickBrowserElement.toString()})(${JSON.stringify(accent)}, ${JSON.stringify(hint)})` },
     ]).catch(() => null)
     if (this.selection !== selection) return
     if (!item) {
@@ -221,6 +241,7 @@ class DesktopBrowserPreview {
     }
     const { bounds, ...details } = item
     const screenshot = await this.capture(bounds).catch(() => undefined)
+    void this.contents.executeJavaScriptInIsolatedWorld(PICKER_WORLD, [{ code: `(${restoreBrowserMarkers.toString()})()` }]).catch(() => {})
     if (this.selection !== selection) return
     this.selection = null
     this.window.webContents.focus()
@@ -274,8 +295,13 @@ export function registerBrowserPreviewIpc(getWindow: () => BrowserWindow | null)
   ipcMain.handle('browser-preview:bounds', (event, owner: unknown, bounds: unknown) => active(event, owner)?.setBounds(readBounds(bounds)))
   ipcMain.handle('browser-preview:back', (event, owner: unknown) => active(event, owner)?.goBack())
   ipcMain.handle('browser-preview:reload', (event, owner: unknown) => active(event, owner)?.reload())
-  ipcMain.handle('browser-preview:select', (event, owner: unknown, selecting: unknown, accent: unknown) =>
+  ipcMain.handle('browser-preview:select', (event, owner: unknown, selecting: unknown, accent: unknown, hint: unknown) =>
     typeof selecting === 'boolean' && (active(event, owner)?.setSelecting(selecting,
-      typeof accent === 'string' && accent.length < 128 ? accent : '') ?? false))
+      typeof accent === 'string' && accent.length < 128 ? accent : '',
+      typeof hint === 'string' && hint.length <= 200 ? hint : '') ?? false))
+  ipcMain.handle('browser-preview:markers', (event, owner: unknown, markers: unknown, accent: unknown) => {
+    const list = readMarkers(markers)
+    if (list) active(event, owner)?.setMarkers(list, typeof accent === 'string' && accent.length < 128 ? accent : '')
+  })
   ipcMain.handle('browser-preview:close', (event, owner: unknown) => active(event, owner)?.close())
 }

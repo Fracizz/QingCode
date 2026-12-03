@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, Globe, MousePointer2, RotateCw, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, Globe, MousePointer2, RotateCw, X } from 'lucide-react'
 import { t } from '@qn/codex-client'
-import type { BrowserPreviewEvent, BrowserPreviewSelection } from '../../../../shared/browserPreview'
-import { Checkbox, EmptyState, ErrorNote, IconButton, Spinner } from '../../components/ui'
+import type { BrowserPreviewEvent } from '../../../../shared/browserPreview'
+import { EmptyState, ErrorNote, IconButton, Spinner } from '../../components/ui'
 import { cn } from '../../lib/cn'
 import { friendlyError } from '../../lib/errors'
-import { formatPreviewSelection, parsePreviewAddress, previewScreenshotFile, replacePreviewOrigin } from './previewModel'
+import { useSetting } from '../settings/settingsStore'
+import {
+  formatPreviewSelection, parsePreviewAddress, previewMarkers, previewScreenshotFile, replacePreviewOrigin, upsertPreviewNote, type PreviewNote,
+} from './previewModel'
+import { PreviewNotes } from './PreviewNotes'
 
 export type BrowserPreviewResolution = {
   url: string
@@ -42,8 +46,9 @@ type LivePage = {
   release?: BrowserPreviewResolution['release']
   unsubscribe?: () => void
 }
-type Annotation = { draftKey: string; selection: BrowserPreviewSelection; url: URL }
 type PageStatus = 'empty' | 'opening' | 'loading' | 'ready' | 'failed'
+
+const SUCCESS_NOTICE_MS = 4000
 
 function releaseResolution(release?: BrowserPreviewResolution['release']): void {
   if (release) void Promise.resolve().then(release).catch(() => {})
@@ -57,21 +62,24 @@ function BrowserPreviewSurface({
   draftKey, initialUrl, suspended, canAttachScreenshot = true, resolveUrl, onNavigate, onAddAnnotation, onClose,
 }: BrowserPreviewPanelProps) {
   const browser = window.qn?.browserPreview
+  const sendKey = useSetting((settings) => settings.general.sendKey)
   const [input, setInput] = useState(initialUrl ?? '')
   const [owner, setOwner] = useState<string | null>(null)
   const [status, setStatus] = useState<PageStatus>('empty')
   const [canGoBack, setCanGoBack] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [success, setSuccess] = useState(false)
+  const [success, setSuccess] = useState(0)
   const [selecting, setSelecting] = useState(false)
-  const [annotation, setAnnotation] = useState<Annotation | null>(null)
-  const [comment, setComment] = useState('')
-  const [includeScreenshot, setIncludeScreenshot] = useState(true)
+  // 批注列表只属于选取第一处时的草稿，全部填写后一次加入对话。
+  const [notes, setNotes] = useState<PreviewNote[]>([])
+  const [notesDraft, setNotesDraft] = useState<string | null>(null)
+  const [focusNote, setFocusNote] = useState<string | null>(null)
+  const [pageUrl, setPageUrl] = useState('')
   const [annotationError, setAnnotationError] = useState<string | null>(null)
   const pane = useRef<HTMLDivElement>(null)
   const address = useRef<HTMLInputElement>(null)
   const selectButton = useRef<HTMLButtonElement>(null)
-  const commentInput = useRef<HTMLTextAreaElement>(null)
+  const noteList = useRef<HTMLOListElement>(null)
   const restorePickerFocus = useRef(false)
   const dirtyInput = useRef(false)
   const page = useRef<LivePage | null>(null)
@@ -80,6 +88,8 @@ function BrowserPreviewSurface({
   const resolvingRoute = useRef(false)
   const resolvingAddress = useRef(false)
   const pickingDraft = useRef<string | null>(null)
+  // 重新选取的批注 id，选中新元素后替换原元素并保留已写的意见。
+  const repickNote = useRef<string | null>(null)
 
   const closePage = useCallback(() => {
     const previous = page.current
@@ -110,7 +120,7 @@ function BrowserPreviewSurface({
     setInput(original.href)
     setStatus('opening')
     setError(null)
-    setSuccess(false)
+    setSuccess(0)
     try {
       // 复用同源转发，保证历史记录里的本地端口仍能访问目标站点。
       const route: BrowserPreviewResolution = reuseForward
@@ -197,6 +207,7 @@ function BrowserPreviewSurface({
         setCanGoBack(event.canGoBack)
         setStatus((previous) => previous === 'opening' ? 'ready' : previous)
         lastAddress.current = nextUrl
+        setPageUrl(nextUrl)
         onNavigate?.(nextUrl)
         if (!dirtyInput.current) setInput(nextUrl)
         return
@@ -213,19 +224,23 @@ function BrowserPreviewSurface({
         return
       case 'selection-cancelled':
         pickingDraft.current = null
+        repickNote.current = null
         setSelecting(false)
         if (!suspended) selectButton.current?.focus()
         return
       case 'selection': {
         const pickedFor = pickingDraft.current
+        const replaceId = repickNote.current
         pickingDraft.current = null
+        repickNote.current = null
         setSelecting(false)
-        if (!pickedFor || draftKey !== pickedFor || suspended) return
+        if (!pickedFor || draftKey !== pickedFor || suspended || (notes.length > 0 && notesDraft !== pickedFor)) return
         const url = new URL(replacePreviewOrigin(event.selection.url, live.resolved, live.original))
-        setComment('')
-        setIncludeScreenshot(true)
+        const next = upsertPreviewNote(notes, { selection: event.selection, url }, replaceId, () => crypto.randomUUID())
         setAnnotationError(null)
-        setAnnotation({ draftKey: pickedFor, selection: event.selection, url })
+        setNotes(next.notes)
+        setNotesDraft(pickedFor)
+        setFocusNote(next.id)
         return
       }
       case 'window-hidden':
@@ -243,10 +258,12 @@ function BrowserPreviewSurface({
         setOwner(null)
         setCanGoBack(false)
         setSelecting(false)
-        setAnnotation(null)
+        setNotes([])
+        setNotesDraft(null)
+        setPageUrl('')
         setStatus('empty')
         setError(null)
-        setSuccess(false)
+        setSuccess(0)
     }
   })
   const openInitialUrl = useEffectEvent((url: string) => { void open(url) })
@@ -295,6 +312,7 @@ function BrowserPreviewSurface({
   const cancelPicking = useCallback(() => {
     if (!pickingDraft.current) return
     pickingDraft.current = null
+    repickNote.current = null
     setSelecting(false)
     const live = page.current
     if (browser && live) void browser.setSelecting(live.owner, false).catch(() => {})
@@ -303,25 +321,37 @@ function BrowserPreviewSurface({
     if (pickingDraft.current && (suspended || pickingDraft.current !== draftKey)) cancelPicking()
   }, [cancelPicking, draftKey, suspended])
   useLayoutEffect(() => {
-    if (annotation) commentInput.current?.focus({ preventScroll: true })
-    if (!annotation && restorePickerFocus.current) {
-      restorePickerFocus.current = false
-      selectButton.current?.focus({ preventScroll: true })
-    }
-  }, [annotation])
+    if (!focusNote) return
+    const item = [...noteList.current?.children ?? []].find((child) => child instanceof HTMLElement && child.dataset.noteId === focusNote)
+    item?.querySelector('textarea')?.focus()
+    item?.scrollIntoView?.({ block: 'nearest' })
+    setFocusNote(null)
+  }, [focusNote])
+  useLayoutEffect(() => {
+    if (notes.length || !restorePickerFocus.current) return
+    restorePickerFocus.current = false
+    selectButton.current?.focus({ preventScroll: true })
+  }, [notes.length])
+  // 页面加载完或批注变化后，在网页里同步编号标记；整页刷新会清掉标记，所以按加载状态重发。
+  const markers = JSON.stringify(previewMarkers(notes, pageUrl))
+  useEffect(() => {
+    if (!browser || !owner || status !== 'ready') return
+    void browser.setMarkers(owner, JSON.parse(markers)).catch(() => {})
+  }, [browser, owner, status, markers])
 
-  const beginPicking = async () => {
+  const beginPicking = async (replaceId: string | null = null) => {
     const live = page.current
-    if (!browser || !live || !draftKey) return
+    if (!browser || !live || !draftKey || (notes.length > 0 && notesDraft !== draftKey)) return
     if (selecting) {
       cancelPicking()
       return
     }
     pickingDraft.current = draftKey
+    repickNote.current = replaceId
     setSelecting(true)
     setError(null)
-    setSuccess(false)
-    const accepted = await browser.setSelecting(live.owner, true).catch(() => false)
+    setSuccess(0)
+    const accepted = await browser.setSelecting(live.owner, true, t('点击选定元素 · ↑ ↓ 切换父子层级 · Enter 选定 · Esc 退出')).catch(() => false)
     if (!accepted && page.current === live && pickingDraft.current === draftKey) {
       cancelPicking()
       setError(t('暂时无法选取元素，请刷新后重试。'))
@@ -337,7 +367,7 @@ function BrowserPreviewSurface({
     }
     cancelPicking()
     setError(null)
-    setSuccess(false)
+    setSuccess(0)
     void browser.reload(live.owner).catch(() => {
       if (page.current === live) setError(t('无法打开网页。请检查地址和开发服务器。'))
     })
@@ -349,47 +379,70 @@ function BrowserPreviewSurface({
     cancelPicking()
     dirtyInput.current = false
     setError(null)
-    setSuccess(false)
+    setSuccess(0)
     void browser.goBack(live.owner).catch(() => {
       if (page.current === live) setError(t('无法打开网页。请检查地址和开发服务器。'))
     })
   }
 
-  const dismissAnnotation = () => {
+  const clearNotes = () => {
     restorePickerFocus.current = true
-    setAnnotation(null)
+    setNotes([])
+    setNotesDraft(null)
+    setAnnotationError(null)
   }
-  const addAnnotation = () => {
-    if (!annotation || !comment.trim()) return
-    const screenshot = canAttachScreenshot && includeScreenshot
-      ? previewScreenshotFile(annotation.selection.screenshot)
-      : undefined
-    if (draftKey !== annotation.draftKey || !onAddAnnotation({
-      draftKey: annotation.draftKey,
-      context: formatPreviewSelection(annotation.selection, annotation.url),
-      comment: comment.trim(),
-      screenshot,
-    })) {
+  const removeNote = (id: string) => {
+    if (notes.length === 1) {
+      clearNotes()
+      return
+    }
+    setNotes((previous) => previous.filter((note) => note.id !== id))
+  }
+  const updateNote = (id: string, patch: Partial<Pick<PreviewNote, 'comment' | 'includeScreenshot'>>) => {
+    setNotes((previous) => previous.map((note) => note.id === id ? { ...note, ...patch } : note))
+  }
+  useEffect(() => {
+    if (!success) return
+    const timer = window.setTimeout(() => setSuccess(0), SUCCESS_NOTICE_MS)
+    return () => window.clearTimeout(timer)
+  }, [success])
+  const addNotes = () => {
+    if (!notes.length || notes.some((note) => !note.comment.trim())) return
+    if (!notesDraft || draftKey !== notesDraft) {
       setAnnotationError(t('对话已切换，请返回原对话后添加批注'))
       return
     }
-    dismissAnnotation()
-    setSuccess(true)
+    // 逐条加入草稿；中途失败时只保留未加入的批注，避免重复添加。
+    for (const [index, note] of notes.entries()) {
+      const added = onAddAnnotation({
+        draftKey: notesDraft,
+        context: formatPreviewSelection(note.selection, note.url),
+        comment: note.comment.trim(),
+        screenshot: canAttachScreenshot && note.includeScreenshot ? previewScreenshotFile(note.selection.screenshot) : undefined,
+      })
+      if (!added) {
+        setNotes(notes.slice(index))
+        setAnnotationError(t('对话已切换，请返回原对话后添加批注'))
+        return
+      }
+    }
+    clearNotes()
+    setSuccess(notes.length)
   }
 
   const loading = status === 'opening' || status === 'loading'
-  const capture = canAttachScreenshot ? annotation?.selection.screenshot : undefined
   const selectLabel = selecting ? t('取消选取元素') : t('标注元素')
-  const annotationNotice = annotation && draftKey !== annotation.draftKey
+  const draftMismatch = notes.length > 0 && draftKey !== notesDraft
+  const canPick = status === 'ready' && !!draftKey && !draftMismatch
+  const annotationNotice = draftMismatch
     ? (draftKey ? t('对话已切换，请返回原对话后添加批注') : t('请先结束当前草稿操作，再添加批注。'))
     : annotationError
   return (
     <section aria-label={t('网页预览')} className="@container flex min-h-0 min-w-0 flex-1 flex-col bg-qn-panel"
       onKeyDown={(event) => {
         if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
-        if (annotation) dismissAnnotation()
-        else if (selecting) cancelPicking()
-        else return
+        if (!selecting) return
+        cancelPicking()
         event.preventDefault()
         event.stopPropagation()
       }}>
@@ -410,16 +463,15 @@ function BrowserPreviewSurface({
         </IconButton>
         <IconButton size="sm" ref={selectButton} label={selectLabel}
           aria-pressed={selecting} className={cn('@md:w-auto @md:gap-1.5 @md:px-2', selecting && 'bg-qn-active text-qn-text')}
-          disabled={status !== 'ready' || !draftKey || !!annotation} onClick={() => void beginPicking()}>
+          disabled={!canPick} onClick={() => void beginPicking()}>
           <MousePointer2 size={14} />
           <span className="hidden whitespace-nowrap text-ui-sm @md:inline">{selectLabel}</span>
         </IconButton>
         {onClose && <IconButton size="sm" label={t('关闭网页预览')} onClick={onClose}><X size={14} /></IconButton>}
       </form>
       {error && <ErrorNote message={error} variant="inline" onClose={() => setError(null)} />}
-      {selecting && <p role="status" className="shrink-0 border-b border-qn-border px-3 py-2 text-ui-sm text-qn-muted">
-        {t('点击网页中的元素开始批注，按 Esc 退出选取。')}
-      </p>}
+      {/* 操作提示直接浮在网页底部；这里只留读屏状态，避免出现提示条时网页视图被挤压重排。 */}
+      <p role="status" className="sr-only">{selecting ? t('点击网页中的元素开始批注，按 Esc 退出选取。') : ''}</p>
       <div ref={pane} className="grid min-h-0 flex-1 place-items-center overflow-hidden bg-qn-bg" aria-busy={loading}>
         {loading && <Spinner label={t('正在加载网页…')} />}
         {status === 'empty' && <EmptyState className="flex flex-col items-center gap-2">
@@ -427,45 +479,19 @@ function BrowserPreviewSurface({
           {browser ? t('输入开发服务器地址或端口即可预览。') : t('网页预览不可用。')}
         </EmptyState>}
       </div>
-      {annotation && (
-        <form aria-label={t('元素批注')} className="qn-scroll max-h-[50%] shrink-0 overflow-auto border-t border-qn-border px-3 py-2.5" onSubmit={(event) => {
-          event.preventDefault()
-          addAnnotation()
-        }}>
-          <div className="mx-auto grid max-w-2xl gap-2">
-            <div className="flex min-w-0 items-center gap-2">
-              <div className="grid h-9 w-12 shrink-0 place-items-center overflow-hidden rounded-lg bg-qn-inset text-qn-muted">
-                {capture && includeScreenshot
-                  ? <img src={capture} alt={t('元素截图')} className="size-full object-scale-down" />
-                  : <MousePointer2 size={16} aria-hidden />}
-              </div>
-              <div className="min-w-0">
-                <div className="text-ui font-medium text-qn-text">{t('元素批注')}</div>
-                <div className="truncate text-ui-sm text-qn-muted">
-                  {annotation.selection.text || <code>{`<${annotation.selection.tag}>`}</code>}
-                </div>
-              </div>
-            </div>
-            <textarea ref={commentInput} rows={2} aria-label={t('批注内容')} placeholder={t('说明希望如何修改')}
-              className="qn-input block w-full resize-none placeholder:text-qn-muted" value={comment}
-              onChange={(event) => setComment(event.target.value)} />
-            {annotationNotice && <p role="alert" className="text-ui-sm text-qn-warn">{annotationNotice}</p>}
-            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-              {capture && <Checkbox checked={includeScreenshot} onChange={setIncludeScreenshot}>{t('附上截图')}</Checkbox>}
-              <div className="ml-auto flex max-w-full flex-wrap justify-end gap-1.5">
-                <button type="button" className="qn-press rounded-lg px-2.5 py-1 text-ui-sm leading-5 text-qn-muted hover:bg-qn-hover hover:text-qn-text"
-                  onClick={dismissAnnotation}>{t('取消')}</button>
-                <button type="submit" className="qn-button px-2.5 py-1 text-ui-sm" disabled={!comment.trim() || draftKey !== annotation.draftKey}>
-                  {t('添加到对话草稿')}
-                </button>
-              </div>
-            </div>
-          </div>
-        </form>
-      )}
-      {success && <p role="status" className="shrink-0 border-t border-qn-border px-3 py-2 text-ui-sm text-qn-muted">
-        {t('已添加到对话草稿')}
-      </p>}
+      {notes.length > 0 && <PreviewNotes notes={notes} listRef={noteList} sendKey={sendKey}
+        canAttachScreenshot={canAttachScreenshot} canPick={canPick && !selecting} canSubmit={!draftMismatch}
+        notice={annotationNotice} onChange={updateNote} onRemove={removeNote}
+        onRepick={(id) => void beginPicking(id)} onPickMore={() => void beginPicking()} onClear={clearNotes} onSubmit={addNotes} />}
+      {success > 0 && <div role="status" className="flex shrink-0 items-center gap-2 border-t border-qn-border px-3 py-1.5 text-ui-sm text-qn-muted">
+        <Check size={14} className="shrink-0 text-qn-accent" aria-hidden />
+        <span className="min-w-0 flex-1 truncate">
+          {success > 1 ? t('已将 {count} 处批注添加到对话草稿', { count: success }) : t('已添加到对话草稿')}
+        </span>
+        {status === 'ready' && draftKey && <button type="button"
+          className="qn-press shrink-0 rounded-lg px-2 py-0.5 leading-5 text-qn-text hover:bg-qn-hover"
+          onClick={() => void beginPicking()}>{t('继续标注')}</button>}
+      </div>}
     </section>
   )
 }
