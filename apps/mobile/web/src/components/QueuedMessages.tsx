@@ -10,7 +10,7 @@ import { queuedInput, UNCONFIRMED_QUEUED_SEND, type QueuedSend } from '../queued
 import { chatPathUntrusted, selectedAccessPreference, selectedQueuedSends, useApp, type QueuedThreadMode } from '../store'
 import { MODE_ICONS } from './AccessModePicker'
 import { Composer } from './Composer'
-import { Badge, Button, Dialog, Note, SheetAction } from './ui'
+import { Badge, Button, Dialog, LoadingIcon, Note, SheetAction } from './ui'
 
 const newChatActions = [
   { mode: 'start', label: t('新对话开始'), Icon: MessageSquarePlus },
@@ -37,7 +37,7 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
   const canContinue = AGENT_CAPABILITIES[agent].fork
   const [edit, setEdit] = useState<{ id: string; text: string; initial: string; images: EditImage[]; initialImages: EditImage[] } | null>(null)
   const [saving, setSaving] = useState(false)
-  const [resuming, setResuming] = useState(false)
+  const [resumingId, setResumingId] = useState<string | null>(null)
   const [steeringId, setSteeringId] = useState<string | null>(null)
   const [editError, setEditError] = useState(false)
   const [actionsFor, setActionsFor] = useState<string | null>(null)
@@ -142,7 +142,7 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
   // 电脑代发按会话收回。断线时仍可查看正文，修改队列等连上后再执行。
   const queueOffline = !connected && queue.some((message) => !!message.relaySession)
   const queueOfflineReason = queueOffline ? t('电脑仍在代发，重连后可修改队列。') : undefined
-  const sheetBusy = !!(steeringId || actionMessage?.sending || actionMessage?.saving)
+  const sheetBusy = !!(steeringId || resumingId || actionMessage?.sending || actionMessage?.saving)
   const waitingForLegacyRelay = (message: QueuedSend) => message.relayPending && !message.relaySession
   const showSteer = (message: (typeof queue)[number]) => running && AGENT_CAPABILITIES[agent].steer &&
     !message.compact && !waitingForLegacyRelay(message) && !message.sending && !message.saving
@@ -158,12 +158,13 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
     setEdit({ id, text: draft.text, initial: draft.text, images, initialImages: images })
   }
   const sendFirst = async (unpausedId?: string) => {
-    setResuming(true)
+    if (!first || resumingId) return
+    setResumingId(first.id)
     try {
       if (restoreArchived) await retry(undefined, true)
       else await retry(unpausedId)
     } finally {
-      setResuming(false)
+      setResumingId(null)
     }
   }
   const steerMessage = async (id: string) => {
@@ -176,7 +177,7 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
       setSteeringId(null)
     }
   }
-  const canSendFirst = connected && !running && !resuming && !steeringId && !edit && !destination
+  const canSendFirst = !running && !resumingId && !steeringId && !edit && !destination
   return (
     <section className="qn-queue" aria-label={t('发送队列')}>
       <details className="qn-details qn-queue-details" open>
@@ -192,7 +193,7 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
             <span className="min-w-0 flex-1 wrap-anywhere" role="status">
               {restoreArchived ? t('对话已归档') : translateMessage(describeThreadError(first.error))}
             </span>
-            <Button variant="ghost" className="shrink-0 px-2 text-xs" disabled={!canSendFirst || waitingForLegacyRelay(first) || first.sending || first.saving}
+            <Button variant="ghost" className="shrink-0 px-2 text-xs" disabled={!connected || !canSendFirst || waitingForLegacyRelay(first) || first.sending || first.saving}
               onClick={() => void sendFirst()}>{restoreArchived ? t('恢复并发送') : t('继续发送')}</Button>
           </div>
         )}
@@ -203,6 +204,9 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
             const showItemSteer = showSteer(message)
             const itemSteerBlock = showItemSteer ? steerBlock(message) : null
             const steering = steeringId === message.id
+            const resuming = resumingId === message.id
+            const legacyRelay = waitingForLegacyRelay(message)
+            const busy = steering || resuming || legacyRelay || message.sending || message.saving
             return (
               <li key={message.id} className="qn-queue-item">
                 {/* 访问模式与输入框一致只用盾牌图标，档位名留给读屏。 */}
@@ -220,10 +224,13 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
                     {formatQueuedMessageText(displayAsyncQuestionReply(message.text), message.attachments) || t('附件或引用')}
                   </p>
                 )}
-                {steering || waitingForLegacyRelay(message) || message.sending || message.saving ? (
-                  <span role={steering ? 'status' : undefined}><Badge>{message.saving ? t('保存中') : t('发送中')}</Badge></span>
-                ) : (
-                  <div className="flex shrink-0 items-center gap-0.5">
+                <div className="flex shrink-0 items-center gap-0.5">
+                  {busy ? (
+                    <span className="flex items-center gap-1 text-xs text-qn-muted" role="status">
+                      {(resuming || message.sending) && <LoadingIcon />}
+                      {message.saving ? t('保存中') : t('发送中')}
+                    </span>
+                  ) : <>
                     {showItemSteer && (
                       <Button variant="ghost" className="qn-queue-steer" disabled={!connected || !!steeringId || !!itemSteerBlock}
                         aria-description={itemSteerBlock ?? undefined}
@@ -239,12 +246,13 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
                         <MoreHorizontal size={17} aria-hidden />
                       </Button>
                     )}
-                    <Button variant="ghost" className="qn-icon-button" aria-label={t('移除排队消息 {index}', { index: index + 1 })}
-                      disabled={queueOffline} aria-description={queueOfflineReason} onClick={() => remove(message.id)}>
-                      <X size={16} aria-hidden />
-                    </Button>
-                  </div>
-                )}
+                  </>}
+                  <Button variant="ghost" className="qn-icon-button" aria-label={t('移除排队消息 {index}', { index: index + 1 })}
+                    disabled={queueOffline || steering || legacyRelay || message.sending || message.saving}
+                    aria-description={queueOfflineReason} onClick={() => remove(message.id)}>
+                    <X size={16} aria-hidden />
+                  </Button>
+                </div>
               </li>
             )
           })}

@@ -1,5 +1,5 @@
 import {
-  CODEX_QUOTA_REFRESH_OPTIONS, codexQuotaRefreshLabel, readLocalePreference, saveLocalePreference, t, type LocalePreference,
+  CODEX_QUOTA_REFRESH_OPTIONS, codexQuotaRefreshLabel, getLocale, readLocalePreference, saveLocalePreference, t, type LocalePreference,
 } from '@qn/codex-client'
 import {
   ALargeSmall, BatteryCharging, Bell, Check, ChevronRight, CornerDownLeft, CornerDownRight, Download, ImageDown, Info, Languages, List, Minus, Moon, Palette, Plus, Sparkles,
@@ -7,7 +7,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { appReleasePages } from '../../../../../packages/protocol/src/appUpdates'
+import { appReleasePages, orderUpdateSources } from '../../../../../packages/protocol/src/appUpdates'
 import {
   browserPushUnavailable, browserWakeLockAvailable, browserWakeLockEnabled, readBrowserPushSettings,
   setBrowserPushEnabled, setBrowserWakeLock, type BrowserPushSettings,
@@ -449,7 +449,7 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
               <ChevronRight className="qn-setting-chevron" size={18} aria-hidden />
             </button>
           )}
-          {appReleasePages.map(({ source, url }) => (
+          {orderUpdateSources(appReleasePages, getLocale()).map(({ source, url }) => (
             <a key={source} className="qn-setting-row qn-setting-link" href={url} target={native ? undefined : '_blank'} rel="noreferrer">
               <RowIcon icon={Download} />
               <RowText title={t('从 {source} 下载', { source })} />

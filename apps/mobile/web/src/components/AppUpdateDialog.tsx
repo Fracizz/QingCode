@@ -2,7 +2,7 @@ import { getLocale, t } from '@qn/codex-client'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { create } from 'zustand'
 import {
-  findAppUpdate, type AppUpdate, type UpdateAsset, type UpdateProgress,
+  findAppUpdate, orderUpdateSources, type AppUpdate, type UpdateAsset, type UpdateProgress,
 } from '../../../../../packages/protocol/src/appUpdates'
 import { callDevice } from '../client'
 import { getWindowNativePort, NativeRequestError } from '../native'
@@ -165,7 +165,7 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
               <Button variant="primary" disabled={Boolean(phase)} onClick={() => void install()}>
                 {phase === 'installing' ? t('正在检查安装包…') : t('安装 {version}', { version: update.version })}
               </Button>
-            ) : update.assets.map((asset) => (
+            ) : orderUpdateSources(update.assets, getLocale()).map((asset) => (
               <Button key={asset.source} variant="primary" disabled={Boolean(phase)} onClick={() => void download(asset)}>
                 {t('从 {source} 下载', { source: asset.source })}
               </Button>

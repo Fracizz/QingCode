@@ -4,6 +4,7 @@ export default {
   '取消': 'Cancel',
   '确定': 'OK',
   '保存': 'Save',
+  '复制': 'Copy',
   '删除': 'Delete',
   '关闭': 'Close',
   '返回': 'Back',

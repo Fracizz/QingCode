@@ -2,7 +2,7 @@ import { getLocale, t } from '@qn/codex-client'
 import { useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import { create } from 'zustand'
-import type { AppUpdate, UpdateProgress, UpdateSource } from '../../../../../../../packages/protocol/src/appUpdates'
+import { orderUpdateSources, type AppUpdate, type UpdateProgress, type UpdateSource } from '../../../../../../../packages/protocol/src/appUpdates'
 import { ErrorNote, Modal } from '../../components/ui'
 
 const useUpdateDialog = create<{ manual: number }>(() => ({ manual: 0 }))
@@ -103,7 +103,7 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
               <button type="button" className="qn-button" disabled={Boolean(phase)} onClick={() => void install()}>
                 {t('安装并重启')}
               </button>
-            ) : update.assets.map(({ source }) => (
+            ) : orderUpdateSources(update.assets, getLocale()).map(({ source }) => (
               <button key={source} type="button" className="qn-button" disabled={Boolean(phase)} onClick={() => void download(source)}>
                 {t('从 {source} 下载', { source })}
               </button>
