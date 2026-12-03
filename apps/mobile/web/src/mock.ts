@@ -316,6 +316,7 @@ export class MockNativePort implements NativePort {
           preview: '用 Claude 审查一下改动',
           name: 'Claude 示例对话',
           cwd: 'D:\\code\\qingcode-next',
+          path: 'C:\\Users\\demo\\.claude\\projects\\D--code-qingcode-next\\claude-session.jsonl',
           updatedAt: Math.floor(Date.now() / SECOND) - 60,
         },
       ],

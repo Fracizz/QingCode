@@ -208,7 +208,7 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 对话的复制子菜单只显�
     const submenu = document.getElementById(copy.getAttribute('aria-controls') ?? '')
     expect(submenu).toBeTruthy()
     expect([...submenu!.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)).toEqual([
-      '复制标题', '复制对话 ID', ...(agent === 'codex' ? ['复制对话存储路径'] : []), '复制 CLI 续聊命令',
+      '复制标题', '复制对话 ID', ...(agent !== 'pi' ? ['复制对话存储路径'] : []), '复制 CLI 续聊命令',
     ])
   } finally {
     await act(() => root.unmount())

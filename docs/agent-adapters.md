@@ -48,6 +48,7 @@
 目标机的 ccusage 属于独立离线报表工具，按 §4 读取已汇总的数字。
 
 - **对话与历史**包括启动、续接和中断会话，发送输入并读取流式事件。可用官方接口列出、读取、重命名、分支和删除对话历史。持久化按会话设置，删除按界面确认执行。
+- **Claude 存储路径**使用本仓库固定的 Agent SDK 0.3.332，在用户正常新建或续聊时记录主会话的 [`SessionStart` 或 `UserPromptSubmit` Hook](https://code.claude.com/docs/en/agent-sdk/typescript#basehookinput) 上报路径。用户复制时，按 [官方会话目录布局](https://code.claude.com/docs/en/agent-sdk/sessions#resume-a-session) 校验已记录的文件或补查当前 `CLAUDE_CONFIG_DIR` 对应的 `projects` 目录。补查仅检查一级项目目录及精确匹配会话 UUID 的普通 JSONL 文件属性。缺少唯一匹配时提示路径不可用。查询沿用已知会话或官方 `getSessionInfo()`，无需启动对话、读取日志内容或读取认证配置。
 - **会话配置与工具**包括读取可用模型、命令和技能，应用用户所选模型、推理强度和会话权限，转发工具审批及提问，展示子代理和后台任务，以及管理当前会话的 MCP 运行状态。保持 SDK 原生的审批和作用范围。文件回滚、压缩和 MCP 操作按 §4 的触发条件执行。
 - **运行数据**包括对话产生的 token 用量、上下文用量、费用估算、限额事件及 §4 允许的额度数据。官方认证状态只读查询按 §3.2 执行。
 

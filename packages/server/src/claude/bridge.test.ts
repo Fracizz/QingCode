@@ -4,7 +4,7 @@
  */
 import type { Options, PermissionMode, PermissionResult, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import { PROMPT_SUGGESTION_METHOD, type ServerMessage } from '@qn/protocol'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
@@ -280,6 +280,107 @@ it('缓存读取不启动 CLI，详情只有周额度时补查，手动刷新共
   } finally {
     now.mockRestore()
     h.bridge.shutdown()
+  }
+})
+
+it('Claude 存储路径优先使用会话 Hook，重启后仍能定位文件名不同的历史', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'qn-claude-transcript-hook-'))
+  const profile = path.join(root, 'profile')
+  const project = path.join(profile, 'projects', '-work')
+  const transcript = path.join(project, 'native-transcript.jsonl')
+  const readMessages = vi.fn(async () => [])
+  const sessionReader = () => ({ listSessions: async () => [], getSessionMessages: readMessages,
+    getSessionInfo: async (id: string) => ({ sessionId: id, cwd: '/work' }) })
+  const h = harness({ stateDir: root, sessionReader })
+  const restarted = harness({ stateDir: root, sessionReader })
+  try {
+    mkdirSync(project, { recursive: true })
+    await h.bridge.open({ claudeConfigDir: profile })
+    request(h, 'start', 'thread/start', { cwd: '/work' })
+    const { thread: { id } } = (await response(h, 'start')).result as { thread: { id: string } }
+    const params = { threadId: id, includeTurns: false, qingcodeStoragePathOnly: true }
+    request(h, 'unsaved', 'thread/read', params)
+    expect((await response(h, 'unsaved')).result).toMatchObject({ thread: { id, path: null } })
+    expect(h.queries).toHaveLength(0)
+
+    request(h, 'send', 'turn/start', { threadId: id, input: [{ type: 'text', text: '你好' }] })
+    await response(h, 'send')
+    const hooks = h.queries[0]!.options!.hooks!
+    const start = hooks.SessionStart![0]!.hooks[0]!
+    const submit = hooks.UserPromptSubmit![0]!.hooks[0]!
+    const event = { session_id: id, cwd: '/work', transcript_path: transcript }
+    const hookOptions = { signal: new AbortController().signal }
+    const renamed = path.join(project, `${id}.jsonl`)
+    writeFileSync(renamed, '')
+    writeFileSync(transcript, '')
+    await start({ ...event, hook_event_name: 'SessionStart', source: 'startup', agent_id: 'child' }, undefined, hookOptions)
+    request(h, 'child', 'thread/read', params)
+    expect((await response(h, 'child')).result).toMatchObject({ thread: { path: renamed } })
+
+    await expect(submit({ ...event, hook_event_name: 'UserPromptSubmit', prompt: '你好' }, undefined, hookOptions)).resolves.toEqual({})
+    request(h, 'live', 'thread/read', params)
+    expect((await response(h, 'live')).result).toMatchObject({ thread: { id, path: transcript, turns: [] } })
+
+    h.bridge.shutdown()
+    await restarted.bridge.open({ claudeConfigDir: profile })
+    request(restarted, 'remembered', 'thread/read', params)
+    expect((await response(restarted, 'remembered')).result).toMatchObject({ thread: { id, path: transcript } })
+    expect(restarted.queries).toHaveLength(0)
+    expect(readMessages).not.toHaveBeenCalled()
+  } finally {
+    h.bridge.shutdown()
+    restarted.bridge.shutdown()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+it('Claude 历史只匹配当前配置的普通会话文件，重复文件和临时对话没有可用路径', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'qn-claude-transcript-lookup-'))
+  const profile = path.join(root, 'current')
+  const alternative = path.join(root, 'other')
+  const id = '00000000-0000-4000-8000-000000000123'
+  const info = vi.fn(async (sessionId: string) => sessionId === id ? { sessionId, cwd: '/worktree' } : undefined)
+  const messages = vi.fn(async () => [])
+  const sessionReader = () => ({ listSessions: async () => [], getSessionInfo: info, getSessionMessages: messages })
+  const h = harness({ sessionReader })
+  const readPath = async (requestId: string, threadId = id) => {
+    request(h, requestId, 'thread/read', { threadId, includeTurns: false, qingcodeStoragePathOnly: true })
+    return response(h, requestId)
+  }
+  const file = (directory: string, project: string, sessionId = id) => {
+    const bucket = path.join(directory, 'projects', project)
+    mkdirSync(bucket, { recursive: true })
+    return path.join(bucket, `${sessionId}.jsonl`)
+  }
+  try {
+    const outside = file(alternative, '-outside')
+    writeFileSync(outside, '')
+    await h.bridge.open({ claudeConfigDir: profile })
+    expect((await readPath('outside')).result).toMatchObject({ thread: { path: null } })
+    const saved = file(profile, `${'x'.repeat(200)}-hash`)
+    writeFileSync(saved, '')
+    expect((await readPath('found')).result).toMatchObject({ thread: { path: saved } })
+
+    const second = file(profile, '-moved-worktree')
+    if (process.platform !== 'win32') {
+      symlinkSync(outside, second)
+      expect((await readPath('symlink')).result).toMatchObject({ thread: { path: saved } })
+      rmSync(second)
+    }
+    writeFileSync(second, '')
+    expect((await readPath('duplicate')).result).toMatchObject({ thread: { path: null } })
+    expect((await readPath('invalid', '../not-a-session')).error).toMatchObject({ code: -32602 })
+    expect(info).toHaveBeenCalledExactlyOnceWith(id)
+
+    request(h, 'temporary', 'thread/start', { cwd: '/work', ephemeral: true })
+    const { thread: { id: ephemeralId } } = (await response(h, 'temporary')).result as { thread: { id: string } }
+    writeFileSync(file(profile, '-work', ephemeralId), '')
+    expect((await readPath('temporary-path', ephemeralId)).result).toMatchObject({ thread: { ephemeral: true, path: null } })
+    expect(h.queries).toHaveLength(0)
+    expect(messages).not.toHaveBeenCalled()
+  } finally {
+    h.bridge.shutdown()
+    rmSync(root, { recursive: true, force: true })
   }
 })
 

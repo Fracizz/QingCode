@@ -96,7 +96,7 @@ export function MainHeader({ subagents, previewOpen = false }: {
     setCopying(actionKey)
     try {
       const content = format === 'storagePath'
-        ? await readConversationStoragePath(rpc, threadId)
+        ? await readConversationStoragePath(rpc, threadId, agent)
         : await readConversationMarkdown({ rpc, threadId, view, title, agent: agentLabel(agent), isCurrent })
       if (!isCurrent()) return
       if (!content) {
