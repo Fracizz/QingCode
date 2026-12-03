@@ -2647,7 +2647,7 @@ export const useApp = create<AppState>((set, get, api) => {
       const epoch = desktopConnection.desktopEpoch
       const path = await desktopConnection.whileConnected(async () => {
         const session = await conversationSession(targetId, thread.agent, epoch)
-        return readConversationStoragePath(session.rpc, thread.id)
+        return readConversationStoragePath(session.rpc, thread.id, thread.agent)
       })
       if (epoch !== desktopConnection.desktopEpoch) throw new Error(t('电脑连接已切换'))
       return path

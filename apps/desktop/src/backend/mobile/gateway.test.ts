@@ -414,6 +414,12 @@ describe('手机网关纯逻辑', () => {
         .toMatchObject({ ok: false, code: 'forbidden' })
     }
     expect(send('thread/read', { threadId: 't' }).ok).toBe(true)
+    const read = { targetId: 'local', agent: 'claude', msg: { id: 'path', method: 'thread/read',
+      params: { threadId: 't', includeTurns: false, qingcodeStoragePathOnly: true, directory: '/outside' } } }
+    expect(checkRpcWhitelist('codex.send', read).ok).toBe(true)
+    expect(forwardRpcParams({ method: 'codex.send', params: read }, 'codex.send')).toEqual({
+      ...read, msg: { ...read.msg, params: { threadId: 't', includeTurns: false, qingcodeStoragePathOnly: true } },
+    })
   })
 
   it('按 Agent 限制账户请求，并且只转发手机使用的账户字段', () => {

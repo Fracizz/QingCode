@@ -13,7 +13,7 @@ it.each([
   { agent: 'codex', path: '/home/demo/.codex/sessions/session.jsonl', retry: false },
   { agent: 'codex', path: null, retry: false },
   { agent: 'pi', path: 'D:\\pi sessions\\thread.jsonl', retry: true },
-  { agent: 'claude', path: null, retry: false },
+  { agent: 'claude', path: '/home/demo/.claude/projects/-project/native-session.jsonl', retry: false },
 ] as const)('在列表菜单读取 $agent 对话存储路径 $path', async ({ agent, path, retry }) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const app = useApp.getState()
@@ -41,11 +41,6 @@ it.each([
     useApp.setState({ activeId: 'desktop', readStoragePath })
     await act(() => root.render(<WorkspaceThreadRow thread={thread} onOpen={onOpen} />))
     await act(() => host.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"]')!.click())
-    if (agent === 'claude') {
-      expect(copy()).toBeUndefined()
-      expect(readStoragePath).not.toHaveBeenCalled()
-      return
-    }
     await act(() => copy()!.click())
     expect(readStoragePath).toHaveBeenCalledExactlyOnceWith('remote', thread)
     if (!path) {

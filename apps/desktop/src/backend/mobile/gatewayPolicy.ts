@@ -23,7 +23,7 @@ const TURN_START = ['threadId', 'input', 'model', 'effort', 'serviceTier', 'clie
 const MOBILE_AGENT_METHODS = new Map<string, readonly string[]>([
   ['thread/list', ['cwd', 'limit', 'archived', 'cursor', 'sortKey']],
   ['thread/start', ['cwd']],
-  ['thread/read', ['threadId', 'includeTurns']],
+  ['thread/read', ['threadId', 'includeTurns', 'qingcodeStoragePathOnly']],
   ['thread/resume', ['threadId', 'excludeTurns']],
   ['thread/turns/list', PAGE],
   ['thread/items/list', [...PAGE, 'turnId']],

@@ -1,4 +1,4 @@
-import { AGENT_CAPABILITIES, agentResumeCommand, attentionStatus, t, isActiveThread, threadDisplayStatus, sessionStatusLabels, type SessionStatus } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, agentResumeCommand, attentionStatus, readConversationStoragePath, t, isActiveThread, threadDisplayStatus, sessionStatusLabels, type SessionStatus } from '@qn/codex-client'
 import { memo, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ComponentProps, type ReactNode } from 'react'
 import { ContextMenu } from 'radix-ui'
 import {
@@ -22,9 +22,11 @@ import {
 import { agentLabel, sessionKey } from '../../lib/agents'
 import { copyText } from '../../lib/clipboard'
 import { cn } from '../../lib/cn'
+import { friendlyError } from '../../lib/errors'
 import { formatTime, threadKey, threadPreviewText, type ThreadSummary } from '../../lib/threads'
 import { formatRelative } from '../../lib/time'
 import { useCodex } from '../../store/codex'
+import { useTargets } from '../../store/targets'
 import { useThreadPrefs } from '../../store/threadPrefs'
 import { useAttention } from '../../store/threadAttention'
 import { markThreadUnread } from '../../store/unreadSync'
@@ -223,6 +225,7 @@ export const ThreadRow = memo(function ThreadRow({
   const [confirmArchive, setConfirmArchive] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  const [copyingPath, setCopyingPath] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -263,6 +266,31 @@ export const ThreadRow = memo(function ThreadRow({
     setDeleting(false)
     setConfirmDelete(false)
     if (ok) forget(targetId, key)
+  }
+
+  async function copyClaudePath() {
+    const sessionId = sessionKey(targetId, thread.agent)
+    const session = useCodex.getState().sessions[sessionId]
+    const rpc = session?.opened ? session.rpc : undefined
+    const isCurrent = () => {
+      const current = useCodex.getState().sessions[sessionId]
+      return current?.rpc === session?.rpc && current?.opened === session?.opened
+    }
+    setCopyingPath(true)
+    try {
+      const path = await readConversationStoragePath(rpc, thread.id, thread.agent)
+      if (!isCurrent()) return
+      if (!path) {
+        useTargets.setState({ notice: t('当前对话没有可用的存储路径') })
+        return
+      }
+      const copied = await copyText(path)
+      if (isCurrent()) useTargets.setState({ notice: copied ? t('已复制对话存储路径') : t('复制失败') })
+    } catch (error) {
+      if (isCurrent()) useTargets.setState({ notice: friendlyError(error, t('复制失败')) })
+    } finally {
+      setCopyingPath(false)
+    }
   }
 
   const resumeCommand = agentResumeCommand(thread.agent, thread.id)
@@ -404,6 +432,11 @@ export const ThreadRow = memo(function ThreadRow({
                 </ShortcutItem>
                 {thread.agent === 'codex' && (
                   <ShortcutItem icon={<Copy size={14} />} disabled={!thread.storagePath} onSelect={() => void copyText(thread.storagePath ?? '')}>
+                    {t('复制对话存储路径')}
+                  </ShortcutItem>
+                )}
+                {thread.agent === 'claude' && capabilities.sessionStoragePath && (
+                  <ShortcutItem icon={<Copy size={14} />} disabled={copyingPath} onSelect={() => void copyClaudePath()}>
                     {t('复制对话存储路径')}
                   </ShortcutItem>
                 )}

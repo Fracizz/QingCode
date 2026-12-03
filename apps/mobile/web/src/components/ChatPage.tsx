@@ -457,7 +457,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     setCopyProgress(preparing)
     try {
       const content = format === 'storagePath'
-        ? await readConversationStoragePath(rpc, selectedThreadId)
+        ? await readConversationStoragePath(rpc, selectedThreadId, selectedAgent)
         : await readConversationMarkdown({ rpc, threadId: selectedThreadId, view, title: threadTitle || t('未命名对话'),
           agent: agentLabel(selectedAgent), isCurrent })
       if (!isCurrent()) return

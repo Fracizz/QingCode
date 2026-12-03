@@ -380,7 +380,7 @@ it.each(['codex', 'claude', 'pi'] as const)('同目标的后台 %s 对话输出�
 
 it.each([
   { agent: 'codex', storagePath: ['复制对话存储路径'] },
-  { agent: 'claude', storagePath: [] },
+  { agent: 'claude', storagePath: ['复制对话存储路径'] },
   { agent: 'pi', storagePath: ['复制对话存储路径'] },
 ] as const)('手机版 $agent 的对话菜单保留项目工具和复制操作', async ({ agent, storagePath }) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
