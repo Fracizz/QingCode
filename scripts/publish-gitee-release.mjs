@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createReadStream, createWriteStream, openAsBlob } from 'node:fs'
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
@@ -52,6 +53,17 @@ async function verifyPackage(file, manifest) {
   return size
 }
 
+function verifyMirrorTag() {
+  const ref = `refs/tags/${tag}`
+  const flags = { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 30_000 }
+  const expected = execFileSync('git', ['rev-parse', '--verify', ref], flags).trim()
+  const remote = execFileSync('git', ['ls-remote', '--refs', `https://gitee.com/${repository}.git`, ref], {
+    ...flags, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+  }).trim()
+  if (remote !== `${expected}\t${ref}`) throw new Error(`Push the matching ${tag} tag to the public Gitee mirror before publishing`)
+  return execFileSync('git', ['rev-parse', '--verify', `${ref}^{commit}`], flags).trim()
+}
+
 async function main() {
   const windows = join(directory, `QingCode-Next-${version}-x64.exe`)
   const android = join(directory, `QingCode-Next-${version}-android.apk`)
@@ -59,8 +71,7 @@ async function main() {
   const manifest = await readFile(manifestFile, 'utf8')
   const [windowsSize, androidSize] = await Promise.all([verifyPackage(windows, manifest), verifyPackage(android, manifest)])
   if (androidSize > partBytes) throw new Error('Android APK exceeds the supported Gitee attachment size')
-  const revision = await request(`/git/refs/tags/${encodeURIComponent(tag)}`, { allowMissing: true })
-  if (!revision || (Array.isArray(revision) && !revision.length)) throw new Error(`Push tag ${tag} to the Gitee repository before mirroring the release`)
+  const revision = verifyMirrorTag()
 
   const staging = await mkdtemp(join(tmpdir(), 'qn-gitee-release-'))
   try {
@@ -78,7 +89,7 @@ async function main() {
     const release = await request(`/releases/tags/${encodeURIComponent(tag)}`, { allowMissing: true }) ??
       await request('/releases', { json: {
         access_token: token, tag_name: tag, name: `QingCode Next ${version}`, body: notes,
-        prerelease: version.includes('-beta.'), target_commitish: tag,
+        prerelease: version.includes('-beta.'), target_commitish: revision,
       } })
     if (release.tag_name !== tag || !Number.isSafeInteger(release.id) || release.id <= 0) throw new Error('Invalid Gitee release response')
     const endpoint = `/releases/${release.id}/attach_files`

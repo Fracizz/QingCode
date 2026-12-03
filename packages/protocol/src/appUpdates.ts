@@ -23,7 +23,7 @@ export type UpdateProgress = { received: number; total?: number }
 
 export const appReleasePages: ReadonlyArray<{ source: UpdateSource; url: string }> = [
   { source: 'GitHub', url: `https://github.com/${githubReleaseRepository}/releases` },
-  ...(giteeReleaseRepository ? [{ source: 'Gitee', url: `https://gitee.com/${giteeReleaseRepository}/releases` }] : []),
+  ...(giteeReleaseRepository ? [{ source: 'Gitee' as const, url: `https://gitee.com/${giteeReleaseRepository}/releases` }] : []),
 ]
 
 export function orderUpdateSources<T extends { source: UpdateSource }>(items: readonly T[], locale: 'zh' | 'en'): T[] {
