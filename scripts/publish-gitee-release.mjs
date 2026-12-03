@@ -19,7 +19,7 @@ const api = `https://gitee.com/api/v5/repos/${repository}`
 const attachmentLimit = 90 * 1024 * 1024
 const preferredPartBytes = 28 * 1024 * 1024
 const maxInstallerParts = 6
-const parallelUploads = 3
+const uploadTimeoutSeconds = 1800
 const maxInstallerBytes = 512 * 1024 * 1024
 const notes = await readFile(new URL(`../docs/release-notes/${tag}.md`, import.meta.url), 'utf8')
 
@@ -47,9 +47,9 @@ async function upload(path, file) {
   ].join('\n') + '\n'
   const { error, output } = await new Promise((resolve) => {
     const curl = execFile(process.platform === 'win32' ? 'curl.exe' : 'curl', [
-      '--config', '-', '--silent', '--connect-timeout', '25', '--max-time', '600',
+      '--config', '-', '--silent', '--connect-timeout', '25', '--max-time', String(uploadTimeoutSeconds),
       '--speed-limit', '1024', '--speed-time', '45', '--write-out', '\n%{http_code} %{size_upload} %{time_total}',
-    ], { encoding: 'utf8', timeout: 610_000 }, (error, output) => resolve({ error, output }))
+    ], { encoding: 'utf8', timeout: (uploadTimeoutSeconds + 10) * 1000 }, (error, output) => resolve({ error, output }))
     curl.stdin?.on('error', () => undefined)
     curl.stdin?.end(config)
   })
@@ -134,11 +134,9 @@ async function main() {
       console.log(`Gitee: ${name} (${size} bytes)`)
     }
     await publish(android)
-    for (let offset = 0; offset < files.length; offset += parallelUploads) {
-      const uploads = await Promise.allSettled(files.slice(offset, offset + parallelUploads).map(publish))
-      const failure = uploads.find((result) => result.status === 'rejected')
-      if (failure) throw failure.reason
-    }
+    const uploads = await Promise.allSettled(files.map(publish))
+    const failure = uploads.find((result) => result.status === 'rejected')
+    if (failure) throw failure.reason
     await publish(manifestFile)
     console.log(`https://gitee.com/${repository}/releases/tag/${tag}`)
   } finally {
