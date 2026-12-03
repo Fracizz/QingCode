@@ -55,7 +55,16 @@ async function upload(path, file) {
   })
   const trailer = /\n(\d{3}) (\d+) ([\d.]+)$/.exec(output)
   if (!trailer || error || !['200', '201'].includes(trailer[1])) {
-    throw new Error(`Gitee upload failed for ${basename(file)} (HTTP ${trailer?.[1] ?? 'unavailable'}, curl ${error?.code ?? 'failed'}, sent ${trailer?.[2] ?? '?'} bytes in ${trailer?.[3] ?? '?'} seconds)`)
+    let detail = ''
+    if (trailer) {
+      try {
+        const body = JSON.parse(output.slice(0, trailer.index))
+        if (typeof body?.message === 'string') detail = `: ${body.message.replaceAll(token, '***').replace(/\s+/g, ' ').slice(0, 200)}`
+      } catch {
+        // 部分错误返回 HTML，只记录 HTTP 状态和传输统计。
+      }
+    }
+    throw new Error(`Gitee upload failed for ${basename(file)} (HTTP ${trailer?.[1] ?? 'unavailable'}, curl ${error?.code ?? 'failed'}, sent ${trailer?.[2] ?? '?'} bytes in ${trailer?.[3] ?? '?'} seconds)${detail}`)
   }
   return JSON.parse(output.slice(0, trailer.index))
 }
@@ -135,8 +144,8 @@ async function main() {
     }
     await publish(android)
     const uploads = await Promise.allSettled(files.map(publish))
-    const failure = uploads.find((result) => result.status === 'rejected')
-    if (failure) throw failure.reason
+    const failures = uploads.flatMap((result) => result.status === 'rejected' ? [result.reason] : [])
+    if (failures.length) throw new Error(failures.map((error) => String(error)).join('\n'))
     await publish(manifestFile)
     console.log(`https://gitee.com/${repository}/releases/tag/${tag}`)
   } finally {
