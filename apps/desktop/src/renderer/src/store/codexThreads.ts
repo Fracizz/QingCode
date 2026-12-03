@@ -1,5 +1,5 @@
 import {
-  AGENT_CAPABILITIES, applyEarlierPlan, archiveThread, isCodexHistoryMissing, isOversizeHistoryResponse, listThreads,
+  AGENT_CAPABILITIES, applyEarlierPlan, archiveThread, isCodexHistoryMissing, isOversizeHistoryResponse, isThreadListTimeout, listThreads,
   loadRecentThreadHistory, openThreadHistory, prependThreadHistory, projectPathKey, readEarlierPlan,
   readThreadHistoryPage, t, THREAD_LIST_PAGE_SIZE,
 } from '@qn/codex-client'
@@ -103,28 +103,40 @@ export function createCodexThreads({ get, set }: CodexStore, {
     }))
   }
 
-  async function loadThreadList(targetId: string, cwd: string | undefined, showFirstPage: (threads: ThreadSummary[]) => void) {
+  async function loadThreadList(targetId: string, cwd: string | null, showFirstPage: (threads: ThreadSummary[]) => void) {
     const lists = await Promise.all(AGENTS.map(async (agent) => {
       if (agent === 'codex' && statusFor(targetId, agent)?.state !== 'unavailable') await ensureOpen(targetId, agent, false)
       const session = get().sessions[sessionKey(targetId, agent)]
       const status = statusFor(targetId, agent)
       if (status?.state !== 'ready' || !session?.opened) return { threads: [], error: null }
-      let firstPage: ThreadSummary[] = []
+      const pages: ThreadSummary[][] = []
+      const isCurrent = () => {
+        const current = get().sessions[session.key]
+        return current?.opened && current.openedConfig === session.openedConfig
+      }
       try {
-        const result = await listThreads(session.rpc, cwd, undefined, {
+        const result = await listThreads(session.rpc, cwd ?? undefined, undefined, {
           ...(agent === 'codex' ? { pageSize: THREAD_LIST_PAGE_SIZE } : {}),
           onPage: (page) => {
-            if (firstPage.length || get().sessions[session.key]?.openedConfig !== session.openedConfig) return
-            firstPage = toThreadSummaries(page, agent)
-            showFirstPage(firstPage)
+            if (!isCurrent()) return
+            const rows = toThreadSummaries(page, agent)
+            pages.push(rows)
+            if (pages.length === 1) showFirstPage(rows)
           },
         })
-        const current = get().sessions[session.key]
-        const threads = current?.opened && current.openedConfig === session.openedConfig ? toThreadSummaries(result, agent) : []
+        if (!isCurrent()) return { threads: [], error: null }
+        const threads = toThreadSummaries(result, agent)
         void migrateLocalArchives(targetId, session, threads)
         return { threads, error: null }
       } catch (err) {
-        return { threads: firstPage, error: t('{agent}：{detail}', { agent: agentLabel(agent), detail: friendlyError(err, t('加载对话列表失败')) }) }
+        if (!isCurrent()) return { threads: [], error: null }
+        let threads = pages[0] ?? []
+        if (isThreadListTimeout(err)) {
+          // 超时只表示列表没读完。同一项目中，该 Agent 上次列出的对话仍可从侧栏打开。
+          const cached = get().threadLists[threadListKey({ targetId, cwd })]?.threads.filter((row) => row.agent === agent) ?? []
+          threads = refreshThreadOrder(cached, pages.flat(), { partial: true })
+        }
+        return { threads, error: t('{agent}：{detail}', { agent: agentLabel(agent), detail: friendlyError(err, t('加载对话列表失败')) }) }
       }
     }))
     return { threads: mergeThreadSummaries(lists.map(({ threads }) => threads)), error: lists.find(({ error }) => error)?.error ?? null }
@@ -235,7 +247,7 @@ export function createCodexThreads({ get, set }: CodexStore, {
         else slots.active++
         try {
           await get().probeAgents(targetId)
-          const { threads, error } = await loadThreadList(targetId, cwd ?? undefined, (page) => {
+          const { threads, error } = await loadThreadList(targetId, cwd, (page) => {
             const previous = get().threadLists[key]?.threads ?? noThreads
             update(refreshThreadOrder(previous, page, { partial: true }), true, null)
           })

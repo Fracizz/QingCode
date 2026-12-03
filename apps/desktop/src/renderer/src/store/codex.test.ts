@@ -686,6 +686,35 @@ it('同范围会话列表复用在途请求，不同目标和目录仍各自加�
   expect(currentThreads(store()).map(({ id }) => id)).toEqual(['local-b'])
 })
 
+it.each(['codex', 'claude', 'pi'] as const)('%s 列表补页超时后保留缓存和已读页，重试成功后更新列表', async (agent) => {
+  const store = useCodex.getState
+  const scope = { targetId: 'local', cwd: '/work' }
+  const row = (id: string, updatedAt: number) => ({ id, cwd: scope.cwd, updatedAt })
+  const cached = toThreadSummaries([row('cached', 100)], agent)
+  const list = () => threadListFor(store(), scope.targetId, scope.cwd)
+  useCodex.setState({ threadLists: { [threadListKey(scope)]: { ...scope, threads: cached, loading: false, error: null } } })
+  await store().ensureOpen(scope.targetId, agent)
+  let timedOut = true
+  callMock.mockImplementation(async (method: string, params?: CallParams) => {
+    const msg = params?.msg
+    if (method !== 'codex.send' || msg?.method !== 'thread/list' || params?.agent !== agent) return fakeCall(method, params)
+    const reply = !timedOut ? { result: { data: [row('current', 400)] } }
+      : !msg.params?.cursor ? { result: { data: [row('first', 300)], nextCursor: 'second' } }
+      : msg.params.cursor === 'second' ? { result: { data: [row('second', 200)], nextCursor: 'third' } }
+      : { error: { code: -32000, message: 'Codex request timed out: thread/list' } }
+    emitRecv({ id: msg.id, ...reply }, agent, scope.targetId)
+    return {}
+  })
+
+  await store().refreshThreads(scope)
+  expect(list()?.threads.map(({ id }) => id)).toEqual(['first', 'second', 'cached'])
+  expect(list()?.error).toContain('加载对话列表超时')
+  timedOut = false
+  await store().refreshThreads(scope)
+  expect(list()?.threads.map(({ id }) => id)).toEqual(['current'])
+  expect(list()?.error).toBeNull()
+})
+
 describe('审批会话隔离', () => {
   const approval = (id: string, threadId: string) => ({
     id, method: 'item/commandExecution/requestApproval', params: { threadId, command: 'echo test' },

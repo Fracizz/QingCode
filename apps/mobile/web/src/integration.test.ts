@@ -448,6 +448,26 @@ describe('模拟网关全链路', () => {
     expect(state().threads.map((item) => `${item.agent}:${item.id}`)).toEqual(['codex:t-demo', 'claude:c-demo'])
 
     const gatewayRpc = gateway.rpc.bind(gateway)
+    const listTimeout = vi.spyOn(gateway, 'rpc').mockImplementation((...args) => {
+      const [, method, params] = args
+      const request = params as { agent?: string; msg?: { id: string; method: string } }
+      if (method !== 'codex.send' || request.agent !== 'codex' || request.msg?.method !== 'thread/list') return gatewayRpc(...args)
+      state().handleGatewayEvent({ name: 'codex.recv', payload: {
+        targetId: 'local', agent: 'codex', seq: null,
+        msg: { id: request.msg.id, error: { code: -32000, message: 'Codex request timed out: thread/list' } },
+      } })
+      return Promise.resolve(undefined) as ReturnType<typeof gateway.rpc>
+    })
+    try {
+      await state().refreshThreads()
+      expect(state().agentErrors.codex).toBe('加载对话列表超时')
+      expect(state().threads.map((item) => `${item.agent}:${item.id}`)).toEqual(['codex:t-demo', 'claude:c-demo'])
+    } finally {
+      listTimeout.mockRestore()
+    }
+    await state().refreshThreads()
+    expect(state().agentErrors.codex).toBeUndefined()
+
     const cursors: (string | null)[] = []
     // 打开 Claude 会话后会另外按轮次摘要到更早的页里补读计划清单。
     const planCursors: (string | null)[] = []

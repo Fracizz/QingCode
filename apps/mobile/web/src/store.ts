@@ -23,6 +23,7 @@ import {
   isCodexHistoryMissing,
   isOversizeHistoryResponse,
   isMessageDeliveryUnconfirmed,
+  isThreadListTimeout,
   listBackgroundTasks,
   listModels,
   listThreads,
@@ -2041,22 +2042,35 @@ export const useApp = create<AppState>((set, get, api) => {
             }
             const session = get().sessions[sessionKey(targetId, agent)]
             if (!session) return { agent, threads: [], error: t('{agent} 未就绪', { agent: agentLabel(agent) }) }
-            let firstPage: ThreadSummary[] = []
+            const pages: ThreadSummary[][] = []
             try {
               const threads = await listVisibleThreads(activeId, session, cwd, undefined, {
                 signal: controller.signal,
                 // Claude 和 pi 的旧版单页接口没有游标，需保留整页。
                 ...(agent === 'codex' ? { pageSize: THREAD_LIST_PAGE_SIZE } : {}),
                 onPage: (page) => {
-                  if (!isCurrent() || firstPage.length) return
-                  firstPage = toThreadSummaries(page, agent)
+                  if (!isCurrent()) return
+                  const threads = toThreadSummaries(page, agent)
                     .filter((thread) => !isArchived(activeId, targetId, thread))
-                  set((state) => ({ threads: mergeThreadSummaries([firstPage, state.threads]) }))
+                  pages.push(threads)
+                  if (pages.length === 1) {
+                    const listed = new Set(threads.map(({ id }) => id))
+                    set((state) => ({
+                      threads: mergeThreadSummaries([threads, state.threads.filter((row) => row.agent !== agent || !listed.has(row.id))]),
+                    }))
+                  }
                 },
               })
               return { agent, threads, error: null }
             } catch (err) {
-              return { agent, threads: firstPage, error: friendlyError(err, t('加载对话列表失败')) }
+              let threads = pages[0] ?? []
+              if (isCurrent() && isThreadListTimeout(err)) {
+                const listed = pages.flat()
+                const ids = new Set(listed.map(({ id }) => id))
+                const cached = get().threads.filter((row) => row.agent === agent && !ids.has(row.id))
+                threads = mergeThreadSummaries([listed, cached])
+              }
+              return { agent, threads, error: friendlyError(err, t('加载对话列表失败')) }
             }
           }),
         )
