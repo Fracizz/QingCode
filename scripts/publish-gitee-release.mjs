@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
@@ -16,7 +16,10 @@ if (!version || !directory || !repository || !/^\w[\w.-]*\/\w[\w.-]*$/.test(repo
 }
 
 const api = `https://gitee.com/api/v5/repos/${repository}`
-const partBytes = 90 * 1024 * 1024
+const attachmentLimit = 90 * 1024 * 1024
+const preferredPartBytes = 28 * 1024 * 1024
+const maxInstallerParts = 6
+const parallelUploads = 3
 const maxInstallerBytes = 512 * 1024 * 1024
 const notes = await readFile(new URL(`../docs/release-notes/${tag}.md`, import.meta.url), 'utf8')
 
@@ -34,7 +37,7 @@ async function request(path, { json, allowMissing = false } = {}) {
   return response.json()
 }
 
-function upload(path, file) {
+async function upload(path, file) {
   // 沿用 Rust 发布流程的 curl multipart 上传。通过标准输入传递令牌，避免令牌进入进程参数。
   const localPath = resolve(file).replaceAll('\\', '/').replaceAll('"', '\\"')
   const config = [
@@ -42,16 +45,19 @@ function upload(path, file) {
     `form-string = ${JSON.stringify(`access_token=${token}`)}`,
     `form = ${JSON.stringify(`file=@"${localPath}"`)}`,
   ].join('\n') + '\n'
-  const result = spawnSync(process.platform === 'win32' ? 'curl.exe' : 'curl', [
-    '--config', '-', '--silent', '--connect-timeout', '25', '--max-time', '600',
-    '--speed-limit', '1024', '--speed-time', '45', '--write-out', '\n%{http_code}',
-  ], { input: config, encoding: 'utf8', timeout: 610_000 })
-  const output = result.stdout ?? ''
-  const status = output.slice(-3)
-  if (result.status !== 0 || !['200', '201'].includes(status)) {
-    throw new Error(`Gitee upload failed for ${basename(file)} (HTTP ${status || 'unavailable'}, curl ${result.status ?? result.error?.code ?? 'failed'})`)
+  const { error, output } = await new Promise((resolve) => {
+    const curl = execFile(process.platform === 'win32' ? 'curl.exe' : 'curl', [
+      '--config', '-', '--silent', '--connect-timeout', '25', '--max-time', '600',
+      '--speed-limit', '1024', '--speed-time', '45', '--write-out', '\n%{http_code} %{size_upload} %{time_total}',
+    ], { encoding: 'utf8', timeout: 610_000 }, (error, output) => resolve({ error, output }))
+    curl.stdin?.on('error', () => undefined)
+    curl.stdin?.end(config)
+  })
+  const trailer = /\n(\d{3}) (\d+) ([\d.]+)$/.exec(output)
+  if (!trailer || error || !['200', '201'].includes(trailer[1])) {
+    throw new Error(`Gitee upload failed for ${basename(file)} (HTTP ${trailer?.[1] ?? 'unavailable'}, curl ${error?.code ?? 'failed'}, sent ${trailer?.[2] ?? '?'} bytes in ${trailer?.[3] ?? '?'} seconds)`)
   }
-  return JSON.parse(output.slice(0, -4))
+  return JSON.parse(output.slice(0, trailer.index))
 }
 
 async function verifyPackage(file, manifest) {
@@ -84,22 +90,11 @@ async function main() {
   const manifestFile = join(directory, `SHA256SUMS-${version}.txt`)
   const manifest = await readFile(manifestFile, 'utf8')
   const [windowsSize, androidSize] = await Promise.all([verifyPackage(windows, manifest), verifyPackage(android, manifest)])
-  if (androidSize > partBytes) throw new Error('Android APK exceeds the supported Gitee attachment size')
+  if (androidSize > attachmentLimit) throw new Error('Android APK exceeds the supported Gitee attachment size')
   const revision = verifyMirrorTag()
 
   const staging = await mkdtemp(join(tmpdir(), 'qn-gitee-release-'))
   try {
-    const files = []
-    if (windowsSize <= partBytes) files.push(windows)
-    else {
-      // Gitee 普通仓库限制单附件大小。每个分片是原安装包的一段，校验清单保留整包摘要。
-      for (let start = 0, index = 1; start < windowsSize; start += partBytes, index++) {
-        const file = join(staging, `${basename(windows)}.part${String(index).padStart(2, '0')}`)
-        await pipeline(createReadStream(windows, { start, end: Math.min(start + partBytes, windowsSize) - 1 }),
-          createWriteStream(file, { flags: 'wx' }))
-        files.push(file)
-      }
-    }
     const release = await request(`/releases/tags/${encodeURIComponent(tag)}`, { allowMissing: true }) ??
       await request('/releases', { json: {
         tag_name: tag, name: `QingCode Next ${version}`, body: notes,
@@ -109,19 +104,42 @@ async function main() {
     const endpoint = `/releases/${release.id}/attach_files`
     const existing = await request(`${endpoint}?per_page=100`)
     if (!Array.isArray(existing)) throw new Error('Invalid Gitee attachment list')
+    const files = []
+    const windowsName = basename(windows)
+    if (windowsSize <= attachmentLimit || existing.some((item) => item.name === windowsName)) files.push(windows)
+    else {
+      // 较小分片缩短出错时的重复上传量。重试时沿用已有第一片大小，避免混用不同分片。
+      const partBytes = existing.find((item) => item.name === `${windowsName}.part01`)?.size ??
+        Math.max(preferredPartBytes, Math.ceil(windowsSize / maxInstallerParts))
+      if (!Number.isSafeInteger(partBytes) || partBytes <= 0 || partBytes > attachmentLimit ||
+          Math.ceil(windowsSize / partBytes) > maxInstallerParts) throw new Error('Invalid Gitee installer split')
+      for (let start = 0, index = 1; start < windowsSize; start += partBytes, index++) {
+        const file = join(staging, `${windowsName}.part${String(index).padStart(2, '0')}`)
+        await pipeline(createReadStream(windows, { start, end: Math.min(start + partBytes, windowsSize) - 1 }),
+          createWriteStream(file, { flags: 'wx' }))
+        files.push(file)
+      }
+    }
     // 最后上传清单。即使上传中止，客户端也只会提供已具备整包校验依据的 Windows 更新。
-    for (const file of [android, ...files, manifestFile]) {
+    const publish = async (file) => {
       const name = basename(file)
       const { size } = await stat(file)
       const prior = existing.find((attachment) => attachment.name === name)
       if (prior && prior.size !== size) throw new Error(`Gitee already holds a different attachment named ${name}`)
       if (!prior) {
         console.log(`Uploading ${name} to Gitee`)
-        const uploaded = upload(endpoint, file)
+        const uploaded = await upload(endpoint, file)
         if (uploaded.name !== name || uploaded.size !== size) throw new Error(`Gitee did not confirm upload of ${name}`)
       }
       console.log(`Gitee: ${name} (${size} bytes)`)
     }
+    await publish(android)
+    for (let offset = 0; offset < files.length; offset += parallelUploads) {
+      const uploads = await Promise.allSettled(files.slice(offset, offset + parallelUploads).map(publish))
+      const failure = uploads.find((result) => result.status === 'rejected')
+      if (failure) throw failure.reason
+    }
+    await publish(manifestFile)
     console.log(`https://gitee.com/${repository}/releases/tag/${tag}`)
   } finally {
     await rm(staging, { recursive: true, force: true })
