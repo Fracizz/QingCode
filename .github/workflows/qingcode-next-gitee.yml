@@ -1,0 +1,87 @@
+name: QingCode Next Gitee Mirror
+
+on:
+  push:
+    tags: ['next-v*']
+    branches: [test]
+    paths: ['.github/workflows/qingcode-next-gitee.yml', 'scripts/publish-gitee-release.mjs']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Next release tag to mirror
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qingcode-next-gitee-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    if: github.repository == 'Fracizz/QingCode'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      QINGCODE_GITEE_RELEASE_REPOSITORY: ${{ vars.QINGCODE_GITEE_RELEASE_REPOSITORY || 'FrancizTest_admin/qing-code' }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - name: Download the public GitHub release
+        id: release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_TAG: ${{ inputs.tag }}
+        run: |
+          tag="$REQUESTED_TAG"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            tag="$GITHUB_REF_NAME"
+          elif [[ -z "$tag" ]]; then
+            tag=$(gh api 'repos/Fracizz/QingCode/releases?per_page=100' --jq '[.[] | select(.draft == false and (.tag_name | startswith("next-v")))][0].tag_name // empty')
+          fi
+          [[ "$tag" =~ ^next-v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]
+          version="${tag#next-v}"
+          git fetch --depth=1 origin tag "$tag"
+          if [[ ! -f "docs/release-notes/$tag.md" ]]; then
+            git show "$tag:docs/release-notes/$tag.md" > "docs/release-notes/$tag.md"
+          fi
+          node scripts/validate-release-notes.mjs "docs/release-notes/$tag.md"
+          mkdir release-assets
+          for attempt in {1..60}; do
+            if gh release view "$tag" --json isDraft --jq '.isDraft' 2>/dev/null | grep -qx false &&
+                gh release download "$tag" --clobber --dir release-assets \
+                  --pattern "QingCode-Next-$version-x64.exe" \
+                  --pattern "QingCode-Next-$version-android.apk" \
+                  --pattern "SHA256SUMS-$version.txt"; then
+              echo "tag=$tag" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "Did not find the public Windows and Android assets for $tag" >&2
+          exit 1
+      - name: Publish the same assets to Gitee
+        shell: bash
+        env:
+          GITEE_ACCESS_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          QN_TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          ref="refs/tags/$QN_TAG"
+          expected=$(git rev-parse --verify "$ref")
+          for attempt in {1..24}; do
+            remote=$(git ls-remote --refs "https://gitee.com/$QINGCODE_GITEE_RELEASE_REPOSITORY.git" "$ref" | cut -f1)
+            if [[ "$remote" == "$expected" ]]; then
+              node scripts/publish-gitee-release.mjs "$QN_TAG" release-assets
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "Gitee has not mirrored the exact GitHub tag $QN_TAG" >&2
+          exit 1
