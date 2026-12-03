@@ -77,13 +77,28 @@ function useRepeatedPreview(title: string, preview: string) {
   return { titleLine, previewLine, hidePreview }
 }
 
-export function WorkspaceThreadRow({
-  thread, onOpen, selected = false,
-}: {
+type WorkspaceThreadRowProps = {
   thread: WorkspaceThread
   onOpen: () => void
   selected?: boolean
-}) {
+}
+
+export function WorkspaceThreadRow({ thread, onOpen, selected }: WorkspaceThreadRowProps) {
+  if (!thread.localDraftId) return <RemoteThreadRow thread={thread} onOpen={onOpen} selected={selected} />
+  return (
+    <div className="qn-thread-row">
+      <button type="button" className="qn-row qn-list-row qn-thread-content" aria-current={selected ? 'true' : undefined} onClick={onOpen}>
+        <span className="qn-row-copy">
+          <span className="qn-list-primary truncate">{thread.title}</span>
+          {thread.preview && <span className="qn-subtitle qn-thread-preview block">{thread.preview}</span>}
+          <span className="mt-0.5 flex"><AgentTag agent={thread.agent} /></span>
+        </span>
+      </button>
+    </div>
+  )
+}
+
+function RemoteThreadRow({ thread, onOpen, selected = false }: WorkspaceThreadRowProps) {
   const desktopId = useApp((s) => s.activeId)
   const opening = useApp(({ openingThread }) => openingThread?.desktopId === desktopId
     && openingThread.targetId === thread.targetId && openingThread.agent === thread.agent && openingThread.threadId === thread.id)

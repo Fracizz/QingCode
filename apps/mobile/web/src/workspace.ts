@@ -590,5 +590,7 @@ export async function showWorkspaceProject(project: Project): Promise<void> {
 export async function openWorkspaceThread(thread: WorkspaceThread, project: Project): Promise<boolean> {
   const app = useApp.getState()
   if (!app.activeId) return false
-  return app.openThread(thread.id, thread.agent, workspaceProject(project, app.activeId))
+  const workspace = workspaceProject(project, app.activeId)
+  if (thread.localDraftId) return app.openSavedLocalDraft(thread.localDraftId, workspace)
+  return app.openThread(thread.id, thread.agent, workspace)
 }

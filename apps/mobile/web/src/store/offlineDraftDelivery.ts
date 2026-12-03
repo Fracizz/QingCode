@@ -1,10 +1,10 @@
-import { agentPresetModelAvailable, claudeQuotaBlocked, codexQuotaBlocked, projectPathKey, sendInput, startThread, t, translateMessage } from '@qn/codex-client'
+import { agentPresetModelAvailable, claudeQuotaBlocked, codexQuotaBlocked, openThreadHistory, projectPathKey, sendInput, startThread, t, translateMessage } from '@qn/codex-client'
 import { agentLabel, sessionKey } from '../agents'
 import { getGateway } from '../client'
 import { overridesFor, resolveSelection } from '../models'
 import { NativeRequestError } from '../native'
 import { mobileTurnFits, queuedInput, relayRequest } from '../queuedSends'
-import { isRecord, makeId, parseProjects } from '../state'
+import { errorCode, isRecord, makeId, parseProjects } from '../state'
 import type { AgentKind, Connection } from '../types'
 import type { LocalConversationDraft, PendingDraftSend } from '../offlineDrafts'
 import type { AgentSession, AppState } from '../store'
@@ -51,7 +51,7 @@ export function createLocalDraftDelivery({
     const conn = activeConnection(initial)
     let item = initial.localDrafts[id]
     let pending = item?.pending
-    if (!conn || !item || !pending || pending.error || conn.id !== item.desktopId || conn.fp !== item.fp) return
+    if (!conn || !item || !pending || conn.id !== item.desktopId || conn.fp !== item.fp) return
     const epoch = desktopEpoch()
     const project = item.project
     const agent = item.agent
@@ -72,12 +72,43 @@ export function createLocalDraftDelivery({
     const uncertain = () => new NativeRequestError(t('发送结果待核对'), 'operation_unknown')
     // 重新配对会更换网关的设备记录。新记录找不到旧回执并不能证明旧操作未派发。
     if (pending.pairingId !== conn.pairingId) throw uncertain()
-    if (pending.sendAttempt?.via === 'legacy' || (!pending.threadId && pending.createAttempt === 'legacy')) throw uncertain()
     connected()
-    // 已经开始派发的步骤先核对网关回执，项目和权限的变化不会挡住确认已发送的消息。
-    if (pending.threadId && pending.sendAttempt?.via === 'tracked' && await draftReceipt(conn, pending.sendId)) {
-      await completeLocalDraft(item, pending, pending.threadId, epoch)
+    const inSavedHistory = async (threadId: string, messageId: string): Promise<boolean> => {
+      const isCurrent = () => epoch === desktopEpoch() && get().eventsConnected && activeConnection(get()) === conn &&
+        get().localDrafts[id]?.pending === pending
+      if (!await get().ensureOpen(targetId, agent, { waitFor: 'agent' }) || !isCurrent()) return false
+      const session = get().sessions[sessionKey(targetId, agent)]
+      if (!session?.opened) return false
+      // Claude/pi 的轮次开始事件可以先出现，只有已结束轮次里同一消息 ID 才能作为历史证据。
+      const { thread } = await openThreadHistory(session.rpc, threadId, 'read', isCurrent)
+      return isCurrent() && thread.turns.some((turn) => turn.status !== 'inProgress' && turn.items.some((entry) =>
+        entry.type === 'userMessage' && (entry.clientId === messageId || entry.id === messageId)))
+    }
+    if (pending.error || pending.sendAttempt?.via === 'legacy') {
+      // 重新进入已暂停的草稿只核对原操作，避免因缺少回包再提交同一条消息。
+      if (pending.threadId && pending.sendAttempt) {
+        const receipt = pending.sendAttempt.via === 'tracked' && await draftReceipt(conn, pending.sendId).catch(() => undefined)
+        if (receipt || await inSavedHistory(pending.threadId, pending.sendId)) {
+          connected()
+          await completeLocalDraft(item, pending, pending.threadId, epoch)
+          return
+        }
+      }
+      if (!pending.error) throw uncertain()
       return
+    }
+    if (!pending.threadId && pending.createAttempt === 'legacy') throw uncertain()
+    // 已经开始派发的步骤先核对网关回执，项目和权限的变化不会挡住确认已发送的消息。
+    if (pending.threadId && pending.sendAttempt?.via === 'tracked') {
+      const { threadId, sendId } = pending
+      const confirmed = await draftReceipt(conn, sendId).catch(async (error: unknown) => {
+        if (errorCode(error) === 'operation_unknown' && await inSavedHistory(threadId, sendId)) return true
+        throw error
+      })
+      if (confirmed) {
+        await completeLocalDraft(item, pending, threadId, epoch)
+        return
+      }
     }
     if (!pending.threadId && pending.createAttempt === 'tracked') {
       const recorded = await draftReceipt(conn, pending.createId)

@@ -59,7 +59,35 @@ it('离线新建和编辑只保存本机，取消未派发的首条消息可继�
   }
 })
 
-it('恢复后读取新建和首发回执，两个 HTTP 回包丢失也各派发一次', async () => {
+it.each(['codex', 'claude', 'pi'] as const)('%s 有待发首条消息时在同一项目仍可新建并找回原消息', async (agent) => {
+  const { gateway, state, workspace, advance, close } = await setup()
+  const rpc = vi.spyOn(gateway, 'rpc')
+  try {
+    window.__qnNetworkLost?.()
+    await expect(advance(state().openLocalDraft(agent, workspace))).resolves.toBe(true)
+    const original = state().selectedLocalDraftId!
+    await expect(advance(state().send('原对话首条消息'))).resolves.toBe(true)
+    const pending = state().localDrafts[original]?.pending
+
+    await expect(advance(state().openLocalDraft(agent, workspace))).resolves.toBe(true)
+    const fresh = state().selectedLocalDraftId!
+    expect(fresh).not.toBe(original)
+    expect(state()).toMatchObject({ selectedThreadId: null, draftText: '' })
+    expect(state().localDrafts[fresh]?.pending).toBeUndefined()
+    state().setDraftText('新对话的草稿')
+
+    expect(state().openSavedLocalDraft(original, workspace)).toBe(true)
+    expect(state().localDrafts[original]?.pending).toBe(pending)
+    expect(state().draftText).toBe('')
+    expect(state().openSavedLocalDraft(fresh, workspace)).toBe(true)
+    expect(state().draftText).toBe('新对话的草稿')
+    expect(rpc.mock.calls.some(([, method]) => method === 'codex.send')).toBe(false)
+  } finally {
+    await close()
+  }
+})
+
+it.each([false, true])('恢复后读取新建和首发回执，两个 HTTP 回包丢失也各派发一次（已新建另一对话 %s）', async (leaveDraft) => {
   const { gateway, state, workspace, advance, close } = await setup()
   const actual = gateway.rpc.bind(gateway)
   const sent: string[] = []
@@ -92,15 +120,97 @@ it('恢复后读取新建和首发回执，两个 HTTP 回包丢失也各派发�
     await advance(state().send('恢复后发送'))
     const sendId = state().localDrafts[id]?.pending?.sendId
     expect(sent).toEqual([])
+    if (leaveDraft) {
+      await expect(advance(state().openLocalDraft('codex', workspace))).resolves.toBe(true)
+      state().setDraftText('新对话草稿')
+    }
+    const selected = state().selectedLocalDraftId
     window.__qnNetworkAvailable?.()
     await vi.advanceTimersByTimeAsync(20_000)
     expect(sent).toEqual(['thread/start', 'turn/start'])
     expect(reads.size).toBe(2)
     expect(state().localDrafts[id]).toBeUndefined()
-    expect(state()).toMatchObject({ page: 'chat', selectedThreadId: 't-demo', selectedLocalDraftId: null })
-    const key = draftKey(conn.id, 'local', workspace.project.id, 'codex', 't-demo', conn.fp)
-    expect(state().sendPreviews[key]).toMatchObject({ id: sendId, text: '恢复后发送', awaitingFirstEcho: true })
+    if (leaveDraft) {
+      expect(state()).toMatchObject({ page: 'chat', selectedThreadId: null, selectedLocalDraftId: selected, draftText: '新对话草稿' })
+      expect(state().threads).toEqual(expect.arrayContaining([expect.objectContaining({ id: 't-demo', title: '恢复后发送' })]))
+    } else {
+      expect(state()).toMatchObject({ page: 'chat', selectedThreadId: 't-demo', selectedLocalDraftId: null })
+      const key = draftKey(conn.id, 'local', workspace.project.id, 'codex', 't-demo', conn.fp)
+      expect(state().sendPreviews[key]).toMatchObject({ id: sendId, text: '恢复后发送', awaitingFirstEcho: true })
+    }
   } finally {
+    await close()
+  }
+})
+
+it.each([
+  { matchingMessageId: true, reopenBeforeReply: false },
+  { matchingMessageId: true, reopenBeforeReply: true },
+  { matchingMessageId: false, reopenBeforeReply: false },
+])('Claude 首发回包丢失后返回并续发（ID 匹配 $matchingMessageId，提前重开 $reopenBeforeReply）', async ({ matchingMessageId, reopenBeforeReply }) => {
+  const { gateway, state, workspace, advance, close } = await setup()
+  const actual = gateway.rpc.bind(gateway)
+  const firstDispatches: unknown[] = []
+  const followUps: unknown[] = []
+  let releaseReply!: () => void
+  const heldReply = new Promise<void>((resolve) => { releaseReply = resolve })
+  vi.spyOn(gateway, 'rpc').mockImplementation(async (...args) => {
+    const [, method, raw] = args
+    const value = raw as { operationId?: string; msg?: { method: string; params: Record<string, unknown> } } | undefined
+    if (method === 'mobile.agents') return { ...await actual(...args) as object, operationReceipts: true } as never
+    if (method === 'mobile.operation.get') return { state: 'unknown' } as never
+    if (value?.msg?.method === 'thread/start' && value.operationId) {
+      return { reply: { result: { thread: { id: 'c-demo' } } } } as never
+    }
+    if (value?.msg?.method === 'turn/start') {
+      if (!value.operationId) {
+        followUps.push(value.msg.params.input)
+        return actual(...args)
+      }
+      firstDispatches.push(value.operationId)
+      const forwarded = matchingMessageId ? value : { ...value, msg: { ...value.msg, params: {
+        ...value.msg.params, clientUserMessageId: '11111111-1111-4111-8111-111111111111',
+      } } }
+      await actual(args[0], 'codex.send', forwarded)
+      await heldReply
+      throw Object.assign(new Error('发送结果待核对'), { code: 'operation_unknown' })
+    }
+    return actual(...args)
+  })
+  try {
+    await advance(state().loadAgentSettings('refresh'))
+    await expect(advance(state().openLocalDraft('claude', workspace))).resolves.toBe(true)
+    const id = state().selectedLocalDraftId!
+    await expect(advance(state().send('首条消息'))).resolves.toBe(true)
+    expect(firstDispatches).toHaveLength(1)
+    expect(state().localDrafts[id]?.pending?.threadId).toBe('c-demo')
+    expect(state().goBack()).toBe(true)
+    if (reopenBeforeReply) expect(state().openSavedLocalDraft(id, workspace)).toBe(true)
+    await vi.advanceTimersByTimeAsync(1500)
+    releaseReply()
+    await vi.advanceTimersByTimeAsync(500)
+    if (!reopenBeforeReply) {
+      expect(state().localDrafts[id]?.pending?.error).toBe('发送结果待核对')
+      await expect(advance(state().openLocalDraft('claude', workspace))).resolves.toBe(true)
+      expect(state().selectedLocalDraftId).not.toBe(id)
+      expect(state().draftText).toBe('')
+      expect(state().openSavedLocalDraft(id, workspace)).toBe(true)
+      await vi.advanceTimersByTimeAsync(1200)
+    }
+    if (!matchingMessageId) {
+      expect(state().selectedLocalDraftId).toBe(id)
+      expect(state().localDrafts[id]?.pending?.error).toBe('发送结果待核对')
+      await expect(advance(state().continueLocalDraftConversation())).resolves.toBe(true)
+      expect(state().localDrafts[id]?.pending?.text).toBe('首条消息')
+    } else {
+      expect(state().localDrafts[id]).toBeUndefined()
+    }
+    expect(state()).toMatchObject({ page: 'chat', selectedThreadId: 'c-demo', selectedLocalDraftId: null })
+    await expect(advance(state().send('请接着对话'))).resolves.toBe(true)
+    expect(firstDispatches).toHaveLength(1)
+    expect(followUps).toMatchObject([[{ type: 'text', text: '请接着对话' }]])
+  } finally {
+    releaseReply()
     await close()
   }
 })

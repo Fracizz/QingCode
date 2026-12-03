@@ -184,6 +184,10 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     : null
   const sendPreview = useApp((s) => previewKey ? s.sendPreviews[previewKey] : undefined)
   const pendingDraft = localDraft?.pending
+  const canOpenOriginal = !!pendingDraft?.error && !!pendingDraft.threadId
+  const canRestoreDraft = !!pendingDraft?.error && !pendingDraft.threadId && !pendingDraft.sendAttempt
+  const pendingDraftAction = canOpenOriginal ? t('打开原对话')
+    : canRestoreDraft ? t('恢复为草稿') : pendingDraft && !pendingDraft.createAttempt ? t('取消发送') : undefined
   const draftPreview = useMemo(() => pendingDraft ? userItemFromInput(pendingDraft.sendId, queuedInput(selectedAgent, pendingDraft)) : undefined,
     [pendingDraft, selectedAgent])
   const firstSendConfirmed = sendPreview?.awaitingFirstEcho === true
@@ -680,8 +684,9 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
         {pendingDraft && (pendingDraft.error || !eventsConnected) && (
           <div className="border-t border-qn-divider bg-qn-panel px-3 py-2">
             <Note tone={pendingDraft.error ? 'warn' : undefined} message={pendingDraft.error ?? t('联网后发送')}
-              actionLabel={pendingDraft.createAttempt ? undefined : t('取消发送')}
-              onAction={pendingDraft.createAttempt ? undefined : () => void cancelLocalDraftSend()} />
+              actionLabel={pendingDraftAction}
+              onAction={() => void (canOpenOriginal
+                ? useApp.getState().continueLocalDraftConversation() : cancelLocalDraftSend())} />
           </div>
         )}
         <ChatComposer
