@@ -126,6 +126,8 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 划词打开侧聊时按工作�
 it('从标题栏选择、收起并按当前工作区与会话恢复右侧面板', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const previousScroll = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView')
+  Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() })
   const originalCodex = useCodex.getState()
   const originalTargets = useTargets.getState()
   const originalFiles = useFiles.getState()
@@ -261,6 +263,8 @@ it('从标题栏选择、收起并按当前工作区与会话恢复右侧面板'
     useDock.setState(originalDock, true)
     if (savedDock === null) localStorage.removeItem('qn-dock')
     else localStorage.setItem('qn-dock', savedDock)
+    if (previousScroll) Object.defineProperty(Element.prototype, 'scrollIntoView', previousScroll)
+    else Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
     vi.unstubAllGlobals()
   }
 })
