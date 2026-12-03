@@ -3,6 +3,7 @@ import type {
   ApprovalDecision, ApprovalView, CodexRpc, ConversationState, FileRewindResult, ItemView, QueuedMessageSkill, RequestId,
   SendMode, TrackedSteer, TurnOverrides, UserInput,
 } from '@qn/codex-client'
+import { t } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
 import type { AccessAddress, AccessMemory, SessionAccessSelection } from '../features/access/accessModel'
 import { sessionKey, type AgentAvailability } from '../lib/agents'
@@ -100,6 +101,8 @@ export type SideChatState = {
   /** 会话尚未建立时，先在侧聊显示首条消息。 */
   initialSend?: PendingUser
   ending?: boolean
+  /** 重启后按本机记录接回持久分支，正在读取分支历史。 */
+  restoring?: true
   firstMessage: string
   expired: boolean
   error: string | null
@@ -130,6 +133,15 @@ const noApprovals: readonly ApprovalView[] = []
 
 export function isMainChat(state: CodexState, { targetId, agent, threadId }: ChatAddress): boolean {
   return state.currentTargetId === targetId && state.currentAgent === agent && state.currentThreadId === threadId
+}
+
+/** 持久分支切到主区前须先处理的原因；没有阻碍时返回 null。 */
+export function sidePromotionBlock(side: SideChatState | undefined): string | null {
+  if (!side?.forked || !side.threadId) return t('临时对话不能在主区打开')
+  if (side.busy || side.ending || side.restoring) return t('请先等待当前操作结束')
+  // 主聊草稿只在输入框组件内，侧聊草稿无法带过去。
+  if (side.draft.trim() || side.attachments?.length || side.annotations.length) return t('请先发送或清空侧聊中未发送的内容')
+  return null
 }
 
 export function parentAddress(side: SideChatState): ChatAddress {
@@ -290,7 +302,10 @@ export type CodexState = {
   editSideAnnotation: (id: string, quote: string) => void
   removeSideAnnotation: (id: string) => void
   restartSideChat: () => Promise<void>
-  endSideChat: (discardUnsent?: boolean) => Promise<void>
+  /** 把当前侧聊的持久分支切到主区继续，成功后侧聊卸下。 */
+  promoteSideChat: () => Promise<boolean>
+  /** branch：持久分支关闭后保留在会话列表（keep），或按 Agent 能力删除或归档（remove）。 */
+  endSideChat: (discardUnsent?: boolean, branch?: 'keep' | 'remove') => Promise<void>
   setSideDraft: (draft: string) => void
   clearSideError: () => void
   closeSideChat: () => void

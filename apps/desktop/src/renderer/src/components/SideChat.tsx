@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, ListChecks, MessagesSquare, MoreHorizontal, PanelRightClose, Quote, Target, X } from 'lucide-react'
+import { ChevronDown, ListChecks, Maximize2, MessagesSquare, MoreHorizontal, PanelRightClose, Quote, Target, X } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import type { CodexThreadAction, ItemView } from '@qn/codex-client'
 import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, codexQuotaBlocked, collectSubagents, currentTurnErrorEntryKey, interruptedContinueUserId, latestStoppedEntryKey, quietTurnDeadline, resolveAccessMode, sessionAccessOptions, stripUserAttachmentNotes, subagentAvatars, t, translateMessage, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
@@ -12,6 +12,7 @@ import { CHAT_CONTENT_WIDTH_CLASS, SIDE_CHAT_CONTENT_PADDING_CLASS, SIDE_CHAT_DE
 import { threadKey, type ThreadSummary } from '../lib/threads'
 import { hasPendingSubmission, needsTurnProgress, streamingReplyId } from '../lib/turnGroups'
 import { currentSideApprovals, currentSideChat, currentThreads, pendingSendKey, currentChatKey, threadListFor, useCodex } from '../store/codex'
+import { sidePromotionBlock } from '../store/codexState'
 import { supportsTemporarySideFork, usesPersistentSideFork } from '../store/codexSideChats'
 import { prefsFor, useModels } from '../store/models'
 import { useCwdUntrusted } from '../store/projectTrust'
@@ -211,17 +212,26 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
 
   const pendingBranch = !sideThreadId && usesPersistentSideFork(agent)
   const temporaryBranch = !side.forked && !pendingBranch && (side.inheritedContext ?? temporaryForkAvailable)
-  const status = side.ending ? t('正在结束') : side.expired ? (side.forked ? t('分支已断开') : t('对话已结束'))
+  const status = side.ending ? t('正在结束') : side.restoring ? t('正在打开分支')
+    : side.expired ? (side.forked ? t('分支已断开') : t('对话已结束'))
     : approvals.length ? (approvals.every((item) => item.questions?.length) ? t('等待回答') : t('等待审批'))
       : running || backgroundLabel ? t('正在运行') : side.busy && !side.initialSend ? t('正在处理') : null
-  const showWelcome = timeline.length === 0 && !historyCursor && approvals.length === 0 && !showProgress && !interrupted && !side.expired && !side.busy && !openError
+  const showWelcome = timeline.length === 0 && !historyCursor && approvals.length === 0 && !showProgress && !interrupted && !side.expired && !side.busy && !side.restoring && !openError
   const annotationCount = side.annotations.filter((annotation) => annotation.quote.trim()).length
   const endDisabled = side.busy || sendingQueued || !!sendingMessage || compactionStarting
+  const promotionBlock = sidePromotionBlock({ ...side, draft, attachments: attach.attachments })
   const hasUnsentContent = !!draft.trim() || attach.attachments.length > 0 || side.annotations.length > 0 || queued
   const closeDescription = running
     ? hasUnsentContent ? t('当前回复会停止，未发送的内容会被丢弃。') : t('当前回复会停止。')
     : hasUnsentContent ? t('未发送的内容会被丢弃。') : ''
-  const retentionDescription = side.forked ? t('分支历史将保留，可在会话列表中继续。') : ''
+  // 持久分支关闭时由用户决定去留，避免每次侧问都在会话列表留下一条会话。
+  const branchRemoval = side.forked && sideThreadId
+    ? capabilities.delete ? 'delete' as const : capabilities.archive ? 'archive' as const : null
+    : null
+  const retentionDescription = !side.forked ? ''
+    : branchRemoval === 'delete' ? t('可保留分支，之后在会话列表中继续，也可删除这条分支。')
+    : branchRemoval === 'archive' ? t('可保留分支，之后在会话列表中继续，也可归档这条分支。')
+    : t('分支历史将保留，可在会话列表中继续。')
   const access = sessionAccessOptions(agent).find((option) => option.mode ===
     (untrusted ? 'default' : resolveAccessMode(agent, accessDefaults, accessMode)))
   const reviewBlocked = offline ? t('请先连接当前 Agent') : untrusted ? t('项目未信任')
@@ -277,6 +287,13 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
               </MenuContent>
             </Menu>
           )}
+          {side.forked && sideThreadId && (
+            <IconButton label={t('在主区打开分支')} tooltip={false} data-qn-tip={promotionBlock ?? t('在主区打开分支')}
+              aria-disabled={!!promotionBlock} className="aria-disabled:opacity-40"
+              onClick={() => { if (!promotionBlock) void useCodex.getState().promoteSideChat() }}>
+              <Maximize2 size={15} />
+            </IconButton>
+          )}
           <IconButton label={t('收起侧边对话')} tooltipSide="bottom" onClick={closeSideChat}>
             <PanelRightClose size={16} />
           </IconButton>
@@ -305,7 +322,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
             {showWelcome ? (
               <div className="flex flex-1 items-center justify-center">
                 <EmptyState>{annotationCount ? t('引用会随追问发送。') : pendingBranch
-                  ? t('侧聊会从最近已结束的轮次创建分支。') : t('可以在主对话选中文字，引用到这里。')}</EmptyState>
+                  ? t('侧聊会从最近已结束的轮次创建分支，首轮未结束时改用附带摘录的临时对话。') : t('可以在主对话选中文字，引用到这里。')}</EmptyState>
               </div>
             ) : (
               <div className="space-y-4 pt-4">
@@ -346,7 +363,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
           <SendQueue key={chatKey || undefined} targetId={sideTargetId} agent={agent} threadId={sideThreadId} running={running}
             resumeDisabled={side.expired || side.ending} editingId={editing?.id} onEdit={queueEdit.begin} compact
             onSteer={scrollToBottom} contentWidthClassName={contentWidthClassName} />
-          {side.expired && (
+          {side.expired && !side.restoring && (
             <div className={SIDE_CHAT_CONTENT_PADDING_CLASS}>
               <div className={`mx-auto pb-2 ${contentWidthClassName}`}>
                 <button type="button" className="qn-button-subtle text-ui-md" disabled={side.busy || sendingQueued}
@@ -422,11 +439,18 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
           footer={(
             <div className="flex justify-end gap-2">
               <button type="button" className="qn-button-subtle" onClick={() => setConfirmEnd(false)}>{t('取消')}</button>
-              <button type="button" className="qn-button bg-qn-danger hover:bg-qn-danger" disabled={endDisabled}
+              {branchRemoval && (
+                <button type="button" className="qn-button-subtle text-qn-danger" disabled={endDisabled}
+                  onClick={() => {
+                    setConfirmEnd(false)
+                    void endSideChat(true, 'remove')
+                  }}>{branchRemoval === 'delete' ? t('删除分支') : t('归档分支')}</button>
+              )}
+              <button type="button" className={branchRemoval ? 'qn-button' : 'qn-button bg-qn-danger hover:bg-qn-danger'} disabled={endDisabled}
                 onClick={() => {
                   setConfirmEnd(false)
                   void endSideChat(true)
-                }}>{side.forked ? t('关闭分支对话') : t('结束对话')}</button>
+                }}>{branchRemoval ? t('保留分支') : side.forked ? t('关闭分支对话') : t('结束对话')}</button>
             </div>
           )} />
       )}

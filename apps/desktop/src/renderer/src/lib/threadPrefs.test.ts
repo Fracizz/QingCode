@@ -47,6 +47,12 @@ describe('applyThreadPrefs', () => {
   })
 })
 
+it('读取侧聊挂着的持久分支，丢弃无效记录', () => {
+  const prefs = parseThreadPrefs(JSON.stringify({ local: { sideBranches: { 'claude:parent': 'branch', 'pi:bad': 1, 'pi:empty': ' ' } } })).local
+  expect(prefs?.sideBranches).toEqual({ 'claude:parent': 'branch' })
+  expect(parseThreadPrefs(JSON.stringify({ local: { sideBranches: { 'pi:bad': 1 } } })).local).not.toHaveProperty('sideBranches')
+})
+
 it('归档列表直接采用目标机返回的归档会话，并保留本地名称', () => {
   const prefs = parseThreadPrefs('{"local":{"names":{"claude:old":"旧项目"}}}').local
   expect(archivedThreadSummaries([

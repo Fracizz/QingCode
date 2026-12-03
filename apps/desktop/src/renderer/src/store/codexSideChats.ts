@@ -12,7 +12,7 @@ import { threadKey } from '../lib/threads'
 import { transitionLayout } from '../lib/viewTransition'
 import { useModels } from './models'
 import {
-  currentChatKey, currentSideChat, currentThreads, isOpeningChat, newSideChat, parentAddress, pendingSendKey,
+  currentChatKey, currentSideChat, currentThreads, isOpeningChat, newSideChat, parentAddress, pendingSendKey, sidePromotionBlock,
   type ChatAddress, type CodexState, type CodexStore, type PendingSend, type SideChatState,
   type TargetSession,
 } from './codexState'
@@ -36,14 +36,15 @@ export async function openSideThread(session: TargetSession, sourceId: string, c
   const source = session.state.threads[sourceId]
   if (usesPersistentSideFork(agent)) {
     const lastTurnId = source?.turns?.findLast((turn) => turn.outcome)?.id ?? await readLatestEndedTurnId(rpc, sourceId)
-    if (!lastTurnId) throw new Error(t('主对话有已结束的轮次后才能开启分支侧聊'))
-    // 继承原生会话历史，侧栏只加载追问后的新消息。
-    const { thread } = await forkThread(rpc, sourceId, lastTurnId, { excludeTurns: true })
-    if (!thread?.id || thread.ephemeral || thread.id === sourceId) throw new Error(t('创建侧边对话失败'))
-    useThreadPrefs.getState().setForkedFrom(session.targetId, threadKey(agent, thread.id), sourceId)
-    return { thread, inheritedContext: true, forked: true as const }
-  }
-  if (supportsTemporarySideFork(agent, session)) {
+    if (lastTurnId) {
+      // 继承原生会话历史，侧栏只加载追问后的新消息。
+      const { thread } = await forkThread(rpc, sourceId, lastTurnId, { excludeTurns: true })
+      if (!thread?.id || thread.ephemeral || thread.id === sourceId) throw new Error(t('创建侧边对话失败'))
+      useThreadPrefs.getState().setForkedFrom(session.targetId, threadKey(agent, thread.id), sourceId)
+      return { thread, inheritedContext: true, forked: true as const }
+    }
+    // 首轮未结束时没有可继承的保存边界，与 Codex 一样退回附带摘录的独立临时会话。
+  } else if (supportsTemporarySideFork(agent, session)) {
     const lastTurnId = source?.turns?.findLast((turn) => turn.outcome)?.id ??
       (source?.historyCursor ? await readLatestEndedTurnId(rpc, sourceId) : null)
     // 首轮还在运行时不把未完成内容带进分支。旧的 Codex 会话仍可直接复制已保存历史。
@@ -100,8 +101,16 @@ export function createCodexSideChats({ get, set }: CodexStore, {
     })
   }
 
+  function forgetSideBranch(side: SideChatState): void {
+    if (!side.forked || !side.threadId) return
+    const parentKey = threadKey(side.agent, side.parentThreadId)
+    const prefs = useThreadPrefs.getState()
+    if (prefs.byTarget[side.targetId]?.sideBranches?.[parentKey] === side.threadId) prefs.setSideBranch(side.targetId, parentKey, null)
+  }
+
   function dropSide(key: string, side: SideChatState): void {
     if (!side.forked) forgetSideTranscript(side)
+    forgetSideBranch(side)
     set((state) => {
       const sideChats = { ...state.sideChats }
       delete sideChats[key]
@@ -123,7 +132,11 @@ export function createCodexSideChats({ get, set }: CodexStore, {
     if (!await ensureOpen(side.targetId, side.agent)) throw new Error(get().sessions[key]?.openError ?? t('连接失败'))
     const session = get().sessions[key]!
     const source = parentAddress(side)
+    // 继承主聊配置要先有模型列表：列表未就绪时历史配置落不成偏好，首轮也带不上模型，
+    // Codex 的 thread/fork 不继承父会话模型，分支会退回默认模型。加载失败时照常创建。
+    const modelsReady = useModels.getState().load(side.targetId, side.agent, session.rpc)
     const { thread, inheritedContext, forked } = await openSideThread(session, source.threadId, side.cwd)
+    await modelsReady
     patchSession(key, (value) => ({ ...value, state: loadThread(value.state, thread) }))
     inheritThreadPrefs(source, thread.id)
     if (side.draftModel) {
@@ -140,12 +153,61 @@ export function createCodexSideChats({ get, set }: CodexStore, {
         access: draftAccess ? rememberAccessMode(access, { ...source, threadId: thread.id }, draftAccess) : access,
       }
     })
-    if (forked) void get().refreshThreads({ targetId: side.targetId, cwd: side.cwd })
+    if (forked) {
+      // 侧聊状态只在内存，记下分支以便重启后接回同一个侧聊。
+      useThreadPrefs.getState().setSideBranch(side.targetId, threadKey(side.agent, side.parentThreadId), thread.id)
+      void get().refreshThreads({ targetId: side.targetId, cwd: side.cwd })
+    }
     return { threadId: thread.id, inheritedContext, forked }
   }
 
+  /** 重新订阅持久分支并读取最近历史。调用方须先确认分支已断开且侧聊空闲。 */
+  async function resumeForkedSide(key: string, side: SideChatState & { threadId: string }): Promise<void> {
+    const { targetId, agent, threadId } = side
+    const oldKey = pendingSendKey({ targetId, agent, threadId })
+    submitting.add(oldKey)
+    patchSide(key, { busy: true, error: null })
+    try {
+      if (!(await ensureOpen(targetId, agent))) throw new Error(t('连接未就绪'))
+      const session = get().sessions[sessionKey(targetId, agent)]
+      if (!session?.opened) throw new Error(t('连接未就绪'))
+      const { thread, earlier } = await openThreadHistory(session.rpc, threadId, 'resume')
+      patchSession(session.key, (value) => {
+        const threadsAwaitingResume = new Set(value.threadsAwaitingResume)
+        threadsAwaitingResume.delete(threadId)
+        return {
+          ...value,
+          threadsAwaitingResume,
+          state: loadRecentThreadHistory(value.state, thread, earlier, value.state.threads[threadId]),
+        }
+      })
+      patchSide(key, { expired: false })
+    } catch (err) {
+      patchSide(key, { error: friendlyError(err, t('重新打开分支失败')) })
+    } finally {
+      submitting.delete(oldKey)
+      patchSide(key, { busy: false, restoring: undefined })
+    }
+  }
+
+  /** 内存里没有侧聊时，按本机记录接回上次挂着的持久分支（例如重启之后）。 */
+  function savedSideBranch(state: CodexState, chat: ChatAddress, cwd: string | null): SideChatState | undefined {
+    if (!usesPersistentSideFork(chat.agent)) return undefined
+    const branch = useThreadPrefs.getState().byTarget[chat.targetId]?.sideBranches?.[threadKey(chat.agent, chat.threadId)]
+    if (!branch || branch === chat.threadId) return undefined
+    // 同一分支已挂在别处（例如同一主聊在另一个项目目录下打开）时不重复接回。
+    if (Object.values(state.sideChats).some((side) => side.targetId === chat.targetId && side.agent === chat.agent && side.threadId === branch)) {
+      return undefined
+    }
+    return {
+      ...newSideChat(chat, cwd),
+      threadId: branch, forked: true, inheritedContext: true, expired: true, restoring: true,
+    }
+  }
+
   const actions: Pick<CodexState, 'openSideChat' | 'toggleSideChat' | 'addSideAnnotation' | 'editSideAnnotation' | 'removeSideAnnotation' |
-    'sendSide' | 'setSideDraft' | 'updateSideDraft' | 'clearSideError' | 'closeSideChat' | 'restartSideChat' | 'endSideChat' | 'interruptSide'> = {
+    'sendSide' | 'setSideDraft' | 'updateSideDraft' | 'clearSideError' | 'closeSideChat' | 'restartSideChat' | 'endSideChat' | 'interruptSide' |
+    'promoteSideChat'> = {
     openSideChat: (quote) => {
       const state = get()
       if (!state.currentTargetId || !state.currentThreadId) return
@@ -154,9 +216,9 @@ export function createCodexSideChats({ get, set }: CodexStore, {
       const key = currentChatKey(state)
       const parent = currentThreads(state).find((thread) => thread.id === state.currentThreadId && thread.agent === state.currentAgent)
       const existing = state.sideChats[key]
-      const side = existing ?? newSideChat({
-        targetId: state.currentTargetId, agent: state.currentAgent, threadId: state.currentThreadId,
-      }, parent?.cwd || state.currentCwd)
+      const cwd = parent?.cwd || state.currentCwd
+      const restored = existing ? undefined : savedSideBranch(state, chat, cwd)
+      const side = existing ?? restored ?? newSideChat(chat, cwd)
       if (side.ending) return
       const show = () => set((latest) => {
         const current = latest.sideChats[key] ?? side
@@ -164,8 +226,15 @@ export function createCodexSideChats({ get, set }: CodexStore, {
         const annotations = quote?.trim() ? [...current.annotations, sideAnnotation(quote)] : current.annotations
         return { sideChats: { ...latest.sideChats, [key]: { ...current, open: true, annotations } } }
       })
+      const resume = () => {
+        const current = get().sideChats[key]
+        if (restored && current?.restoring && current.threadId) void resumeForkedSide(key, { ...current, threadId: current.threadId })
+      }
       if (side.open) show()
-      else transitionLayout('side-chat', show)
+      else transitionLayout('side-chat', () => {
+        show()
+        resume()
+      })
     },
 
     toggleSideChat: () => {
@@ -212,10 +281,10 @@ export function createCodexSideChats({ get, set }: CodexStore, {
         changingParentThreads.has(pendingSendKey(parentAddress(side)))) return false
       const attachments = side.attachments ?? []
       const body = composeMessageText(text, attachments)
-      const annotations = side.annotations
-      const message = buildAnnotatedMessage(annotations, body)
+      let annotations = side.annotations
+      let message = buildAnnotatedMessage(annotations, body)
       const { skills } = takeSkillTokens(text, knownSkills)
-      const input = buildUserInput(message, attachments, skills)
+      let input = buildUserInput(message, attachments, skills)
       const attachmentError = attachmentsBlocking(attachments) ?? turnInputSizeProblem(adaptTurnInput(side.agent, input))
       if (attachmentError) {
         patchSide(key, { error: attachmentError })
@@ -231,6 +300,21 @@ export function createCodexSideChats({ get, set }: CodexStore, {
           const created = await createSideThread(side)
           threadId = created.threadId
           patchSide(key, { ...created, draftModel: undefined, draftAccess: undefined })
+          // 持久分支退回临时会话时不带主聊历史，用户没有附引用就补上主聊摘录。
+          if (!created.inheritedContext && usesPersistentSideFork(agent) && !annotations.length) {
+            const parent = get().sessions[sessionKey(targetId, agent)]?.state.threads[side.parentThreadId]
+            const excerpt = sideChatThreadExcerpt(parent)
+            if (excerpt) {
+              const withExcerpt = [sideAnnotation(excerpt)]
+              const nextMessage = buildAnnotatedMessage(withExcerpt, body)
+              const nextInput = buildUserInput(nextMessage, attachments, skills)
+              if (!turnInputSizeProblem(adaptTurnInput(agent, nextInput))) {
+                annotations = withExcerpt
+                message = nextMessage
+                input = nextInput
+              }
+            }
+          }
         }
         if (get().sending) throw new Error(t('正在提交另一条消息，请稍后重试'))
         if (get().sideChats[key]?.expired) {
@@ -284,30 +368,7 @@ export function createCodexSideChats({ get, set }: CodexStore, {
       const oldKey = pendingSendKey({ ...side, threadId: side.threadId })
       if (submitting.has(oldKey)) return
       if (side.forked) {
-        const { targetId, agent, threadId } = side
-        submitting.add(oldKey)
-        patchSide(key, { busy: true, error: null })
-        try {
-          if (!(await ensureOpen(targetId, agent))) throw new Error(t('连接未就绪'))
-          const session = get().sessions[sessionKey(targetId, agent)]
-          if (!session?.opened) throw new Error(t('连接未就绪'))
-          const { thread, earlier } = await openThreadHistory(session.rpc, threadId, 'resume')
-          patchSession(session.key, (value) => {
-            const threadsAwaitingResume = new Set(value.threadsAwaitingResume)
-            threadsAwaitingResume.delete(threadId)
-            return {
-              ...value,
-              threadsAwaitingResume,
-              state: loadRecentThreadHistory(value.state, thread, earlier, value.state.threads[threadId]),
-            }
-          })
-          patchSide(key, { expired: false })
-        } catch (err) {
-          patchSide(key, { error: friendlyError(err, t('重新打开分支失败')) })
-        } finally {
-          submitting.delete(oldKey)
-          patchSide(key, { busy: false })
-        }
+        await resumeForkedSide(key, { ...side, threadId: side.threadId })
         return
       }
       if (!state.pendingSends[oldKey]?.length) {
@@ -339,7 +400,7 @@ export function createCodexSideChats({ get, set }: CodexStore, {
         patchSide(key, { busy: false, error: friendlyError(err, t('重新开始侧聊失败')) })
       }
     },
-    endSideChat: async (discardUnsent = false) => {
+    endSideChat: async (discardUnsent = false, branch = 'keep') => {
       const state = get()
       const key = currentChatKey(state)
       const side = state.sideChats[key]
@@ -355,6 +416,7 @@ export function createCodexSideChats({ get, set }: CodexStore, {
       // 中断确认与取消订阅之间，阻止完成事件触发下一条排队消息。
       if (chatKey) submitting.add(chatKey)
       patchSide(key, { busy: true, ending: true, error: null })
+      let ended = false
       try {
         if (threadId && !side.expired) {
           const session = state.sessions[sessionKey(targetId, agent)]
@@ -386,12 +448,35 @@ export function createCodexSideChats({ get, set }: CodexStore, {
           markThreadUnread(targetId, agent, chat.threadId, false)
         }
         dropSide(key, side)
+        ended = true
       } catch (err) {
         if (chat) pausePending(chat, t('结束侧聊失败，队列已暂停'))
         patchSide(key, { busy: false, ending: false, error: friendlyError(err, t('结束侧聊失败')) })
       } finally {
         if (chatKey) submitting.delete(chatKey)
       }
+      if (ended && branch === 'remove' && side.forked && chat) {
+        // 侧聊已卸下，按普通会话移除，失败时由会话移除流程提示，分支仍留在会话列表。
+        const { delete: canDelete, archive: canArchive } = AGENT_CAPABILITIES[agent]
+        const options = { targetId, allowRunning: true }
+        if (canDelete) await get().deleteThread(chat.threadId, agent, options)
+        else if (canArchive) await get().archiveThread(chat.threadId, agent, options)
+      }
+    },
+
+    promoteSideChat: async () => {
+      const state = get()
+      const key = currentChatKey(state)
+      const side = state.sideChats[key]
+      if (!side?.threadId || sidePromotionBlock(side) || changingParentThreads.has(pendingSendKey(parentAddress(side)))) return false
+      const { targetId, agent, threadId } = side
+      // 主聊和侧聊共用同一会话视图与发送队列，运行中的轮次、审批和排队消息随分支一起到主区。
+      await get().openThread(threadId, agent)
+      const latest = get()
+      if (latest.currentTargetId !== targetId || latest.currentAgent !== agent || latest.currentThreadId !== threadId) return false
+      const current = latest.sideChats[key]
+      if (current?.threadId === threadId) dropSide(key, current)
+      return true
     },
 
     interruptSide: async () => {

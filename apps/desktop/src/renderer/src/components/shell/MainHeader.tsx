@@ -54,8 +54,11 @@ export function MainHeader({ subagents, previewOpen = false }: {
   }, [copyResult])
   const side = useCodex(currentSideChat)
   const sideVisible = !previewOpen && !!side?.open
+  // 重启后侧聊还没接回时，本机记录的持久分支也显示展开入口。
+  const savedSideBranch = useThreadPrefs((s) => !!targetId && !!threadId && AGENT_CAPABILITIES[agent].sideChatFork === 'persistent'
+    && !!s.byTarget[targetId]?.sideBranches?.[threadKey(agent, threadId)])
   const sideStatus = useCodex((s) => {
-    if (!side || sideVisible) return null
+    if (!side || sideVisible || side.restoring) return null
     if (side.expired) return t('侧聊已结束')
     if (!side.threadId) return null
     const threads = s.sessions[sessionKey(side.targetId, side.agent)]?.state.threads
@@ -165,7 +168,7 @@ export function MainHeader({ subagents, previewOpen = false }: {
       {threadId && sideStatus && <span role="status" className="shrink-0 whitespace-nowrap text-ui-sm text-qn-muted @max-[28rem]:sr-only">{sideStatus}</span>}
       <div className="qn-toolbar qn-chat-tools flex shrink-0 items-center gap-0.5 rounded-xl bg-qn-panel p-0.5">
         {/* 侧聊可见时，从侧聊自己的顶栏收起。 */}
-        {threadId && side && !sideVisible && (
+        {threadId && (side || savedSideBranch) && !sideVisible && (
           <IconButton
             label={t('展开侧边对话')}
             tooltipSide="bottom"

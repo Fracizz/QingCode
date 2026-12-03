@@ -1509,17 +1509,41 @@ it('结束侧聊失败时保留面板、草稿和排队消息，允许重试', a
   expect(store().pendingSends[queueKey]).toBeUndefined()
 })
 
-it('Pi 首轮未结束时保留侧聊草稿和引用', async () => {
+it.each(['claude', 'pi'] as const)('%s 首轮未结束时侧聊退回临时会话，没有引用时补上主聊摘录', async (agent) => {
+  useCodex.setState({ currentThreadId: 'parent', currentAgent: agent })
+  const store = useCodex.getState
+  await store().ensureOpen('local', agent)
+  emitRecv({ method: 'turn/started', params: { threadId: 'parent', turn: { id: 'first', status: 'inProgress', items: [
+    { id: 'q', type: 'userMessage', content: [{ type: 'text', text: '主聊在问的', text_elements: [] }] },
+  ] } } }, agent)
+  const requests = () => callMock.mock.calls.map(([, params]) => params?.msg).filter(Boolean)
+
+  store().openSideChat()
+  await expect(store().sendSide('追问', 'queue')).resolves.toBe(true)
+  expect(requests().some((msg) => msg.method === 'thread/fork')).toBe(false)
+  expect(requests().find((msg) => msg.method === 'thread/start')?.params).toMatchObject({ ephemeral: true })
+  expect(requests().find((msg) => msg.method === 'turn/start')?.params.input)
+    .toMatchObject([{ type: 'text', text: '> 本轮问题：主聊在问的\n\n追问' }])
+  const key = currentChatKey(store())
+  expect(store().sideChats[key]).toMatchObject({ threadId: 't1', inheritedContext: false, error: null, draft: '' })
+  expect(store().sideChats[key]?.forked).toBeUndefined()
+  expect(useThreadPrefs.getState().byTarget.local?.sideBranches).toBeUndefined()
+
+  // 临时会话结束后取消订阅，不留在会话列表。
+  emitRecv({ method: 'turn/completed', params: { threadId: 't1', turn: { id: 'turn1', status: 'completed', items: [] } } }, agent)
+  await store().endSideChat()
+  expect(requests().filter((msg) => msg.method === 'thread/unsubscribe').map((msg) => msg.params)).toEqual([{ threadId: 't1' }])
+  expect(store().sideChats[key]).toBeUndefined()
+})
+
+it('pi 首轮未结束时划词侧聊沿用用户的引用，不再补摘录', async () => {
   useCodex.setState({ currentThreadId: 'parent', currentAgent: 'pi' })
   const store = useCodex.getState
   store().openSideChat('片段')
-  store().setSideDraft('追问')
-  await store().sendSide('追问', 'queue')
-  expect(Object.values(store().sideChats)[0]).toMatchObject({
-    draft: '追问', annotations: [{ quote: '片段' }], threadId: null, error: '主对话有已结束的轮次后才能开启分支侧聊',
-  })
-  expect(callMock.mock.calls.some(([, params]) =>
-    ['thread/start', 'thread/fork', 'turn/start'].includes(params?.msg?.method ?? ''))).toBe(false)
+  await expect(store().sendSide('追问', 'queue')).resolves.toBe(true)
+  const turn = callMock.mock.calls.map(([, params]) => params?.msg).find((msg) => msg?.method === 'turn/start')
+  expect(turn?.params.input).toMatchObject([{ type: 'text', text: '> 片段\n\n追问' }])
+  expect(Object.values(store().sideChats)[0]).toMatchObject({ threadId: 't1', annotations: [], inheritedContext: false })
 })
 
 it('Pi 侧聊从目标读取最近结束的轮次并创建持久分支', async () => {
@@ -1607,6 +1631,176 @@ it.each([false, true])('Claude 通过持久分支继承已结束的轮次，找�
     expect(useThreadPrefs.getState().byTarget.local?.forkedFrom?.['claude:t1']).toBe('parent')
   }
   expect(store().sessions[sessionKey('local', 'claude')]?.state.threads.parent?.activeTurnId).toBe('in-flight')
+})
+
+describe.each(['claude', 'pi'] as const)('%s 持久分支侧聊的本机记录', (agent) => {
+  const branchKey = `${agent}:parent`
+  const sideBranches = () => useThreadPrefs.getState().byTarget.local?.sideBranches
+  const requests = (method: string) => callMock.mock.calls.flatMap(([, params]) =>
+    params?.msg?.method === method ? [params.msg.params] : [])
+
+  beforeEach(() => {
+    callMock.mockImplementation((method: string, params?: CallParams) => {
+      const msg = params?.msg
+      if (method !== 'codex.send' || !msg) return fakeCall(method, params)
+      const threadId = msg.params?.threadId
+      if (msg.method === 'thread/turns/list') {
+        const data = threadId === 'parent' ? [{ id: 'saved', status: 'completed', items: [] }] : []
+        queueMicrotask(() => emitRecv({ id: msg.id, result: { data, nextCursor: null } }, agent))
+      } else if ((msg.method === 'thread/resume' || msg.method === 'thread/read') && threadId === 't1') {
+        queueMicrotask(() => emitRecv({ id: msg.id, result: { thread: { id: 't1', status: { type: 'idle' }, turns: [] } } }, agent))
+      } else {
+        return fakeCall(method, params)
+      }
+      return Promise.resolve({})
+    })
+    useCodex.setState({ currentThreadId: 'parent', currentAgent: agent })
+  })
+
+  async function createBranch() {
+    const store = useCodex.getState
+    store().openSideChat()
+    await expect(store().sendSide('侧问题', 'queue')).resolves.toBe(true)
+    emitRecv({ method: 'turn/completed', params: { threadId: 't1', turn: { id: 'turn1', status: 'completed', items: [] } } }, agent)
+    expect(sideBranches()?.[branchKey]).toBe('t1')
+  }
+
+  it('重启后打开侧聊接回同一分支，保留并关闭后清除记录', async () => {
+    const store = useCodex.getState
+    await createBranch()
+    // 模拟重启：内存里的侧聊和分支视图都已丢失，只剩本机记录。
+    const key = sessionKey('local', agent)
+    useCodex.setState((state) => {
+      const session = state.sessions[key]!
+      const { t1: _, ...threads } = session.state.threads
+      return { sideChats: {}, sessions: { ...state.sessions, [key]: { ...session, state: { ...session.state, threads } } } }
+    })
+    callMock.mockClear()
+
+    store().toggleSideChat()
+    const owner = currentChatKey(store())
+    expect(store().sideChats[owner]).toMatchObject({ threadId: 't1', forked: true, open: true, restoring: true, annotations: [] })
+    await vi.waitFor(() => expect(store().sideChats[owner]?.restoring).toBeUndefined())
+    expect(store().sideChats[owner]).toMatchObject({ threadId: 't1', expired: false, busy: false, error: null })
+    expect(requests('thread/resume')).toContainEqual(expect.objectContaining({ threadId: 't1' }))
+    expect(requests('thread/fork')).toEqual([])
+
+    await store().endSideChat(true)
+    expect(store().sideChats[owner]).toBeUndefined()
+    expect(sideBranches()?.[branchKey]).toBeUndefined()
+    expect(requests('thread/delete')).toEqual([])
+    expect(requests('thread/archive')).toEqual([])
+
+    // 记录清除后再打开侧聊，回到首发时创建新分支。
+    store().toggleSideChat()
+    expect(store().sideChats[owner]).toMatchObject({ threadId: null, open: true })
+  })
+
+  it('关闭时选择移除分支，按 Agent 能力删除或归档', async () => {
+    const store = useCodex.getState
+    await createBranch()
+    callMock.mockClear()
+
+    await store().endSideChat(true, 'remove')
+    expect(store().sideChats).toEqual({})
+    expect(sideBranches()?.[branchKey]).toBeUndefined()
+    expect(requests(agent === 'claude' ? 'thread/delete' : 'thread/archive')).toEqual([{ threadId: 't1' }])
+    expect(requests(agent === 'claude' ? 'thread/archive' : 'thread/delete')).toEqual([])
+    expect(store().currentThreadId).toBe('parent')
+  })
+
+  it('在主区打开分支：切换主聊并卸下侧聊，未发送的草稿须先处理', async () => {
+    const store = useCodex.getState
+    await createBranch()
+    const owner = currentChatKey(store())
+    store().setSideDraft('还没发')
+    await expect(store().promoteSideChat()).resolves.toBe(false)
+    expect(store().currentThreadId).toBe('parent')
+
+    store().setSideDraft('')
+    // 排队消息与主聊共用同一队列键，切到主区后保留。
+    const queueKey = pendingSendKey({ targetId: 'local', agent, threadId: 't1' })
+    useCodex.setState({ pendingSends: { [queueKey]: [{ id: 99, text: '排队', input: [], overrides: {}, error: '暂停' }] } })
+    await expect(store().promoteSideChat()).resolves.toBe(true)
+    expect(store().currentThreadId).toBe('t1')
+    expect(store().currentAgent).toBe(agent)
+    expect(store().sideChats[owner]).toBeUndefined()
+    expect(sideBranches()?.[branchKey]).toBeUndefined()
+    expect(store().pendingSends[queueKey]).toMatchObject([{ id: 99, text: '排队' }])
+    expect(store().sessions[sessionKey('local', agent)]?.state.threads.t1).toBeDefined()
+    expect(requests('thread/resume')).toContainEqual(expect.objectContaining({ threadId: 't1' }))
+  })
+
+  it('主聊被移除后不再接回分支', async () => {
+    const store = useCodex.getState
+    await createBranch()
+    useCodex.setState({ sideChats: {} })
+    useThreadPrefs.getState().dropSideBranches('local', agent, 'parent')
+    expect(sideBranches()?.[branchKey]).toBeUndefined()
+    store().toggleSideChat()
+    expect(store().sideChats[currentChatKey(store())]).toMatchObject({ threadId: null })
+  })
+})
+
+it('Codex 临时侧聊不能在主区打开', async () => {
+  const store = useCodex.getState
+  useCodex.setState({ currentThreadId: 'parent' })
+  store().openSideChat('摘录')
+  await store().sendSide('问题', 'queue')
+  callMock.mockClear()
+  await expect(store().promoteSideChat()).resolves.toBe(false)
+  expect(store().currentThreadId).toBe('parent')
+  expect(Object.values(store().sideChats)[0]).toMatchObject({ threadId: 't1' })
+  expect(callMock).not.toHaveBeenCalled()
+})
+
+describe('Codex 侧聊首轮沿用主聊模型配置', () => {
+  const model = (id: string, isDefault = false) => ({
+    model: id, isDefault,
+    supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }],
+    serviceTiers: [{ id: 'priority', name: 'Fast' }],
+  })
+  const turnStart = () => callMock.mock.calls.map(([, params]) => params?.msg)
+    .find((msg) => msg?.method === 'turn/start')?.params
+
+  it.each([true, false])('thread/fork 不继承模型时首轮显式带上模型、强度与速度（列表已加载 %s）', async (loaded) => {
+    const originalModels = useModels.getState()
+    let respondModels: (() => void) | undefined
+    callMock.mockImplementation((method: string, params?: CallParams) => {
+      const msg = params?.msg
+      if (method === 'codex.send' && msg?.method === 'model/list') {
+        // 列表晚于分支创建返回，侧聊须等它就绪再发首轮。
+        respondModels = () => emitRecv({ id: msg.id, result: { data: [model('default-model', true), model('main-model')] } })
+        return Promise.resolve({})
+      }
+      return fakeCall(method, params)
+    })
+    try {
+      const store = useCodex.getState
+      useModels.setState({ lists: {} })
+      if (loaded) {
+        await store().ensureOpen('local', 'codex')
+        await vi.waitFor(() => expect(respondModels).toBeDefined())
+        respondModels!()
+        await vi.waitFor(() => expect(useModels.getState().lists[sessionKey('local', 'codex')]?.models).toHaveLength(2))
+      }
+      useModels.getState().rememberThreadPrefs('local', 'codex', 'parent', { model: 'main-model', effort: 'high', serviceTier: 'priority' })
+      useCodex.setState({ currentThreadId: 'parent' })
+      store().openSideChat('摘录')
+
+      const sending = store().sendSide('问题', 'queue')
+      if (!loaded) {
+        await vi.waitFor(() => expect(respondModels).toBeDefined())
+        await vi.waitFor(() => expect(callMock.mock.calls.some(([, params]) => params?.msg?.method === 'thread/fork')).toBe(true))
+        expect(turnStart()).toBeUndefined()
+        respondModels!()
+      }
+      await expect(sending).resolves.toBe(true)
+      expect(turnStart()).toMatchObject({ threadId: 't1', model: 'main-model', effort: 'high', serviceTier: 'priority' })
+    } finally {
+      useModels.setState(originalModels)
+    }
+  })
 })
 
 it('服务端关闭临时会话后保留摘录，重新开始时继续使用同一主会话', async () => {

@@ -40,7 +40,7 @@
 | 永久删除（仅桌面） | ✓ | ✓ | ✗ | Claude：SDK `deleteSession`；pi RPC 文档没有删除命令 |
 | 重命名 | ✓ | ✓ | ✓ | Claude：SDK `renameSession`；pi：`set_session_name`，会启动会话进程 |
 | 分支（fork） | ✓ | ✓ | ✓ | pi 通过公开会话头识别分支来源，并向两端同步 |
-| 电脑版侧聊 | ✓ 持久分支 | ✓ 临时分支 | ✓ 持久分支 | Claude 使用[官方 SDK](https://code.claude.com/docs/en/agent-sdk/sessions) 的 `forkSession` 按已保存的消息边界创建分支，pi 使用官方 RPC `fork` 或 `clone`。两者继承至最近已结束的轮次，关闭侧栏后可从会话列表继续 |
+| 电脑版侧聊 | ✓ 持久分支 | ✓ 临时分支 | ✓ 持久分支 | Claude 使用[官方 SDK](https://code.claude.com/docs/en/agent-sdk/sessions) 的 `forkSession` 按已保存的消息边界创建分支，pi 使用官方 RPC `fork` 或 `clone`。两者继承至最近已结束的轮次，首轮未结束时退回附带摘录的临时会话，重启后打开侧聊可接回持久分支。关闭时可保留在会话列表继续，或移除分支（Claude 删除，pi 无删除能力改为归档） |
 | 编辑重发 | ◐ | ✓ | ✓ | 三者均在原会话回退。Codex 使用 `thread/revert`，Claude 使用 [SDK 的 `resumeSessionAt`](https://code.claude.com/docs/en/agent-sdk/typescript)（需要已保存的前序消息），pi 使用 [扩展的 `ctx.navigateTree`](https://github.com/earendil-works/pi/blob/v1.6.0/packages/coding-agent/docs/extensions.md#ctxnavigatetreetargetid-options) |
 | 文件 checkpoint 回滚（仅桌面） | ◐ | ✗ | ✗ | Claude：SDK `rewindFiles`，只覆盖 Write、Edit、NotebookEdit，对话不回退 |
 | 流式正文、思考 | ✓ | ✓ | ✓ | |

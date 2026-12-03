@@ -246,6 +246,8 @@ export const useCodex = create<CodexState>((set, get) => {
           dropSide(sideKey, side)
         }
       }
+      // 未接回的侧聊记录只在本机，主聊或分支移除后一并清掉。
+      useThreadPrefs.getState().dropSideBranches(targetId, agent, threadId)
       if (action === 'archive') useThreadPrefs.getState().setArchived(targetId, agent, threadId, true)
       // 当前会话被移除后回到草稿态，其他主机或会话保持打开。
       if (isMainChat(get(), chat)) set({ currentThreadId: null })
