@@ -21,7 +21,13 @@ export {
 } from './workspaceModel'
 
 type ProjectList = { items: Project[]; loading: boolean; error: boolean; loaded: boolean }
-type SavedWorkspace = { fingerprint?: unknown; threads?: unknown; projects?: unknown; preferences?: unknown }
+type SavedWorkspace = {
+  fingerprint?: unknown
+  threads?: unknown
+  projects?: unknown
+  preferences?: unknown
+  activityPriority?: unknown
+}
 
 export function useWorkspacePreferences() {
   const activeId = useApp((state) => state.activeId)
@@ -43,8 +49,8 @@ type WorkspaceState = {
   threads: Record<string, WorkspaceThread[]>
   projects: Record<string, ProjectList>
   preferences: Record<string, WorkspacePreferences>
-  /** 项目最近活动时间的快照（秒），切换标签或返回会话列表时沿用。 */
-  activityPriority: Partial<Record<string, ReadonlyMap<string, number>>>
+  /** 最近活动时间快照（秒）。null 表示已选固定顺序，启动时读取的旧缓存不能覆盖这次选择。 */
+  activityPriority: Partial<Record<string, ReadonlyMap<string, number> | null>>
   loadProjects: (desktopId: string, options?: { refreshSettings?: boolean; reuse?: boolean }) => Promise<void>
 }
 
@@ -98,16 +104,18 @@ function persistWorkspace() {
   // 先合并旧缓存，避免启动阶段的第一次刷新覆盖其他电脑的历史。
   storageWrites = storageWrites.then(async () => {
     await read
-    const { projects, threads, preferences } = useWorkspace.getState()
+    const { projects, threads, preferences, activityPriority } = useWorkspace.getState()
     const fingerprints = new Map(useApp.getState().connections.map(({ id, fp }) => [id, fp]))
-    const desktops = new Set([...Object.keys(projects), ...Object.keys(threads), ...Object.keys(preferences)])
+    const desktops = new Set([...Object.keys(projects), ...Object.keys(threads), ...Object.keys(preferences), ...Object.keys(activityPriority)])
     const stored = Object.fromEntries([...desktops].map((id) => {
       const rows = threads[id] ?? []
+      const priority = activityPriority[id]
       return [id, {
         fingerprint: fingerprints.get(id),
         projects: projects[id]?.items ?? projectsFromThreads(rows),
         threads: rows.map(({ activity: _activity, ...thread }) => ({ ...thread, preview: '' })),
         preferences: preferences[id],
+        activityPriority: priority ? [...priority] : undefined,
       }]
     }))
     await gateway.storageSet(STORE_KEY, JSON.stringify(stored))
@@ -192,10 +200,11 @@ export function setWorkspaceActivityPriority(desktopId: string, enabled: boolean
       }
       next[desktopId] = times
     } else {
-      delete next[desktopId]
+      next[desktopId] = null
     }
     return { activityPriority: next }
   })
+  persistWorkspace()
 }
 
 function changePreferences(desktopId: string, change: (current: WorkspacePreferences) => WorkspacePreferences): void {
@@ -304,6 +313,7 @@ export function startWorkspaceObserver(): () => void {
       const threads = { ...state.threads }
       const projects = { ...state.projects }
       const preferences = { ...state.preferences }
+      const activityPriority = { ...state.activityPriority }
       for (const [id, entry] of Object.entries(parseStoredRecord(raw))) {
         if (removedDesktops.has(id)) continue
         const snapshot = entry as SavedWorkspace | null
@@ -314,6 +324,10 @@ export function startWorkspaceObserver(): () => void {
         }
         const prefs = parsePreferences(snapshot?.preferences)
         if (prefs && !preferences[id]) preferences[id] = prefs
+        if (activityPriority[id] === undefined && Array.isArray(snapshot?.activityPriority)) {
+          activityPriority[id] = new Map(snapshot.activityPriority.filter((entry): entry is [string, number] =>
+            Array.isArray(entry) && typeof entry[0] === 'string' && Number.isSafeInteger(entry[1]) && entry[1] >= 0))
+        }
         const rows = Array.isArray(entry) ? entry : snapshot?.threads
         if (!Array.isArray(rows)) continue
         threads[id] = mergeThreads(id, rows.filter(isThread), threads[id] ?? [], archived)
@@ -325,7 +339,7 @@ export function startWorkspaceObserver(): () => void {
           projects[id] = { ...(projects[id] ?? defaultProjects), items: [...items.values()] }
         }
       }
-      return { threads, projects, preferences }
+      return { threads, projects, preferences, activityPriority }
     })
   }).catch(() => undefined)
 

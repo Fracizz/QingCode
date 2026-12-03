@@ -298,7 +298,7 @@ export function WorkspaceHome() {
               controls={threadListId} onToggle={toggleThreadList} />
             {desktopId && <div className="qn-segment qn-workspace-sort" role="group" aria-label={t('项目排序')}>
               <button type="button" aria-pressed={!activityPriority}
-                onClick={() => { if (activityPriority) setWorkspaceActivityPriority(desktopId, false) }}>{t('固定顺序')}</button>
+                onClick={() => setWorkspaceActivityPriority(desktopId, false)}>{t('固定顺序')}</button>
               <button type="button" aria-pressed={!!activityPriority}
                 onClick={() => { if (!activityPriority) setWorkspaceActivityPriority(desktopId, true) }}>{t('活动优先')}</button>
             </div>}
