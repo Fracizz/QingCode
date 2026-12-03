@@ -1,5 +1,5 @@
 import { ArrowDown, Bot, ChevronDown, Copy, Ellipsis, FileText, History, ListChecks, MessageCirclePlus } from 'lucide-react'
-import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, branchPoint, canReviseMessage, canSendAfterInterruption, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, currentTurnErrorEntryKey, inputHistory, interruptTurnIdOf, latestStoppedEntryKey, mergeSlashCommands, quietTurnDeadline, quietTurnLabel, readConversationMarkdown, readConversationStoragePath, resolveAccessMode, sessionAccessOptions, sessionStatusLabels, slashCommandCache, subscribeToQuietTurn, threadDisplayStatus, turnOpeningMessages, turnSteerBlock, userItemFromInput, withoutContinuePrompts, type ChatCommandId, type ItemView, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, currentTurnErrorEntryKey, inputHistory, interruptTurnIdOf, latestStoppedEntryKey, mergeSlashCommands, messageRevisionModes, messageRevisionNote, quietTurnDeadline, quietTurnLabel, readConversationMarkdown, readConversationStoragePath, resolveAccessMode, sessionAccessOptions, sessionStatusLabels, slashCommandCache, subscribeToQuietTurn, threadDisplayStatus, turnSteerBlock, userItemFromInput, withoutContinuePrompts, type ChatCommandId, type ItemView, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { agentLabel, agentPlaceholder, sessionKey } from '../agents'
@@ -38,7 +38,6 @@ import { Badge, Button, Dialog, Empty, Header, Note, SheetAction } from './ui'
 import { useChatScroll } from './useChatScroll'
 
 const NO_ITEMS: ItemView[] = []
-const NO_TURN_OPENERS = new Map<string, string>()
 // 手机版不提供 Git 差异，/diff 不出现在命令列表里，输入后按普通文本发送。
 const MOBILE_HIDDEN_COMMANDS: readonly ChatCommandId[] = ['diff']
 const WIDE_CHAT_WIDTH = 900
@@ -366,7 +365,6 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     ? (url: string) => getGateway().rpc(connection, 'mobile.image.preview', { targetId: selectedTargetId, url })
     : null, [connection, selectedTargetId])
 
-  // 编辑重发从所选消息回退原对话。
   const revisionCaps = AGENT_CAPABILITIES[selectedAgent]
   const turnByItem = useMemo(() => {
     const ids = new Map<string, string>()
@@ -375,23 +373,19 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     }
     return ids
   }, [view?.turns])
-  const turnOpeners = useMemo(() => running ? NO_TURN_OPENERS : turnOpeningMessages(view), [running, view?.items, view?.turns])
-  // Claude SDK 恢复到已有消息边界；首轮之前没有可用边界。
-  const startingMessage = useMemo(() => {
-    const first = turnOpeners.keys().next().value
-    return first && branchPoint(view, first)?.kind === 'start' ? first : null
-  }, [turnOpeners, view?.historyCursor])
+  const revisions = useMemo(() => messageRevisionModes(view, revisionCaps), [view, revisionCaps])
   const revisionScope = selectedThreadId ? JSON.stringify([activeId, fingerprint, selectedTargetId, selectedAgent, selectedThreadId]) : undefined
   const revisionFor = (itemId: string) => {
-    if (!selectedThreadId || (!revisionCaps.revertFirstTurn && itemId === startingMessage) || !canReviseMessage(revisionCaps, running, itemId, turnOpeners)) return { revisionScope }
+    const mode = revisions.get(itemId)
+    if (!selectedThreadId || !mode) return { revisionScope }
     return {
       revisionScope,
       onResend: async (text: string, attachments: UserInput[]) => {
-        const sent = await sendRevision(itemId, text, attachments)
+        const sent = await sendRevision(itemId, text, attachments, mode)
         if (sent) jumpToLatest()
         return sent
       },
-      resendNote: t('这条消息及之后的旧对话将被替换。'),
+      resendNote: messageRevisionNote(mode),
     }
   }
 

@@ -114,6 +114,7 @@ export default {
   '历史已回退，修改后的消息已放入队列': 'History was rewound. The edited message is in its queue',
   '发送失败': 'Failed to send',
   '消息送达未确认': 'Delivery unconfirmed',
+  '上次发送结果未确认，请核对对话后再继续': 'Last send unconfirmed. Check the chat before resuming',
   '历史回退结果未确认，请核对对话后再继续': 'History rewind was not confirmed. Check the chat before resuming',
   '新对话沿用原对话的访问模式。': 'The new chat keeps the original chat’s access mode.',
   // 访问权限
@@ -201,6 +202,7 @@ export default {
   '待审批': 'Needs approval',
   '待回答': 'Awaiting answer',
   '这条消息及之后的旧对话将被替换。': 'This message and the conversation after it will be replaced.',
+  '修改后的消息将在当前对话开启新一轮。': 'The edited message will start a new turn in this conversation.',
   '已完成': 'Completed',
   '失败': 'Failed',
   '已中断': 'Interrupted',

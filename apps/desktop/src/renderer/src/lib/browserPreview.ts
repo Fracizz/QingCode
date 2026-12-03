@@ -30,7 +30,7 @@ export async function resolveSshPreviewUrl(targetId: string, address: string) {
   const forward = await call('browserPreview.forward', {
     targetId, host, port: Number(url.port || (url.protocol === 'https:' ? 443 : 80)),
   }).catch(() => {
-    throw new Error(t('无法建立 SSH 预览连接，请检查目标连接及开发服务端口。'))
+    throw new Error(t('无法建立 SSH 网页转发，请检查目标连接及开发服务端口。'))
   })
   url.hostname = '127.0.0.1'
   url.port = String(forward.port)

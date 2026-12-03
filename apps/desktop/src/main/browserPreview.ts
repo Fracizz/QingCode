@@ -1,14 +1,26 @@
 import { randomUUID } from 'node:crypto'
 import { clearTimeout, setTimeout } from 'node:timers'
-import { ipcMain, session, WebContentsView, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
+import { dialog, ipcMain, session, WebContentsView, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
+import { t } from '@qn/protocol'
 import type { BrowserPreviewBounds, BrowserPreviewEvent, BrowserPreviewEventPayload, BrowserPreviewMarker } from '../shared/browserPreview'
+import { fillBrowserCredential } from './browserCredentialFill'
+import { BrowserCredentials, browserCredentialOrigin, browserCredentialTarget } from './browserCredentials'
 import { cancelBrowserPicker, pickBrowserElement, restoreBrowserMarkers, showBrowserMarkers, type BrowserPickerResult } from './browserPreviewPicker'
 
 const PICKER_WORLD = 1001
+const CREDENTIAL_WORLD = 1002
 const MAX_SCREENSHOT_BYTES = 2 * 1024 * 1024
 const MAX_SCREENSHOT_EDGE = 1600
 const SCREENSHOT_TIMEOUT_MS = 1500
 const MAX_MARKERS = 50
+
+function isCredentialId(value: unknown): value is string {
+  return typeof value === 'string' && value.length === 36
+}
+
+function isCredentialSelection(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length > 0 && value.every(isCredentialId)
+}
 
 function readMarkers(value: unknown): BrowserPreviewMarker[] | null {
   if (!Array.isArray(value) || value.length > MAX_MARKERS) return null
@@ -60,6 +72,8 @@ class DesktopBrowserPreview {
   private readonly contents = this.view.webContents
   private bounds: BrowserPreviewBounds | null = null
   private lockedOrigin: string | null = null
+  private credentialScope: { target: string; forwardedOrigin: string | null } | null = null
+  private navigation = 0
   private selection: symbol | null = null
   private closed = false
 
@@ -72,7 +86,9 @@ class DesktopBrowserPreview {
     this.contents.on('will-redirect', this.checkNavigation)
     this.contents.on('will-prevent-unload', (event) => event.preventDefault())
     this.contents.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => {
-      if (isMainFrame && !isSameDocument) this.cancelSelection()
+      if (!isMainFrame) return
+      this.navigation += 1
+      if (!isSameDocument) this.cancelSelection()
     })
     this.contents.on('did-navigate', (_event, url) => this.reportNavigation(url))
     this.contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
@@ -105,12 +121,31 @@ class DesktopBrowserPreview {
     window.webContents.on('render-process-gone', this.close)
   }
 
-  open(url: URL, lockOrigin: boolean): void {
+  open(url: URL, lockOrigin: boolean, credentialsTarget: string | null, originalOrigin: string | null): void {
     this.cancelSelection()
     this.lockedOrigin = lockOrigin ? url.origin : null
+    this.credentialScope = credentialsTarget && (!lockOrigin || originalOrigin)
+      ? { target: credentialsTarget, forwardedOrigin: lockOrigin ? originalOrigin : null }
+      : null
     void this.contents.loadURL(url.href).catch(() => {
       // 主页面加载失败由 did-fail-load 上报。
     })
+  }
+
+  async fillCredential(credentials: BrowserCredentials, id: string): Promise<boolean> {
+    const scope = this.credentialScope
+    if (!scope || this.closed || this.contents.isLoadingMainFrame()) return false
+    const url = parseUrl(this.contents.getURL())
+    if (!url || (this.lockedOrigin && url.origin !== this.lockedOrigin)) return false
+    const navigation = this.navigation
+    const record = await credentials.find(scope.target, scope.forwardedOrigin ?? url.origin, id)
+    // 解密期间若发生导航、转发切换或关闭，不向新页面发送凭据。
+    if (!record || this.closed || scope !== this.credentialScope || navigation !== this.navigation ||
+      this.contents.isLoadingMainFrame() || this.contents.getURL() !== url.href) return false
+    const args = [url.href, record.username, record.password].map((value) => JSON.stringify(value)).join(', ')
+    return await this.contents.executeJavaScriptInIsolatedWorld(CREDENTIAL_WORLD, [
+      { code: `(${fillBrowserCredential.toString()})(${args})` },
+    ]).then((result) => result === true, () => false)
   }
 
   reload(): void {
@@ -268,6 +303,7 @@ class DesktopBrowserPreview {
 
 export function registerBrowserPreviewIpc(getWindow: () => BrowserWindow | null): void {
   let preview: DesktopBrowserPreview | null = null
+  const credentials = new BrowserCredentials()
   const senderWindow = (event: IpcMainInvokeEvent): BrowserWindow | null => {
     const window = getWindow()
     return window && !window.isDestroyed() && event.sender === window.webContents &&
@@ -288,8 +324,8 @@ export function registerBrowserPreviewIpc(getWindow: () => BrowserWindow | null)
       preview?.close()
       preview = new DesktopBrowserPreview(window, owner, () => { preview = null })
     }
-    const lockOrigin = !!options && typeof options === 'object' && 'lockOrigin' in options && options.lockOrigin === true
-    preview.open(url, lockOrigin)
+    const config = options && typeof options === 'object' ? options as Record<string, unknown> : {}
+    preview.open(url, config.lockOrigin === true, browserCredentialTarget(config.credentialsTarget), browserCredentialOrigin(config.originalOrigin))
     return true
   })
   ipcMain.handle('browser-preview:bounds', (event, owner: unknown, bounds: unknown) => active(event, owner)?.setBounds(readBounds(bounds)))
@@ -304,4 +340,49 @@ export function registerBrowserPreviewIpc(getWindow: () => BrowserWindow | null)
     if (list) active(event, owner)?.setMarkers(list, typeof accent === 'string' && accent.length < 128 ? accent : '')
   })
   ipcMain.handle('browser-preview:close', (event, owner: unknown) => active(event, owner)?.close())
+  ipcMain.handle('browser-preview:credentials-list', (event, value: unknown) => {
+    const target = browserCredentialTarget(value)
+    if (senderWindow(event) && target) return credentials.list(target)
+    throw new Error('Invalid browser credential request')
+  })
+  ipcMain.handle('browser-preview:credentials-save', (event, value: unknown, input: unknown) => {
+    const target = browserCredentialTarget(value)
+    if (senderWindow(event) && target) return credentials.save(target, input)
+    throw new Error('Invalid browser credential request')
+  })
+  ipcMain.handle('browser-preview:credentials-remove', (event, value: unknown, ids: unknown) => {
+    const target = browserCredentialTarget(value)
+    if (senderWindow(event) && target && isCredentialSelection(ids)) return credentials.remove(target, ids)
+    throw new Error('Invalid browser credential request')
+  })
+  ipcMain.handle('browser-preview:credentials-preview-csv', async (event, value: unknown) => {
+    const target = browserCredentialTarget(value)
+    const window = senderWindow(event)
+    if (!window?.isFocused() || !target) throw new Error('Invalid browser credential request')
+    const result = await dialog.showOpenDialog(window, {
+      title: t('选择密码 CSV 文件'),
+      filters: [{ name: 'CSV', extensions: ['csv'] }],
+      properties: ['openFile'],
+    })
+    if (result.canceled || !result.filePaths[0] || senderWindow(event) !== window) return null
+    // 文件路径和密码一直留在主进程，渲染端只预览网站和账号。
+    return credentials.previewCsv(target, result.filePaths[0]).catch(() => {
+      throw new Error('Could not read browser credentials CSV')
+    })
+  })
+  ipcMain.handle('browser-preview:credentials-import-csv', (event, value: unknown, id: unknown, ids: unknown, replace: unknown) => {
+    const target = browserCredentialTarget(value)
+    if (senderWindow(event) && target && isCredentialId(id) && isCredentialSelection(ids) && typeof replace === 'boolean') {
+      return credentials.importCsv(target, id, ids, replace)
+    }
+    throw new Error('Invalid browser credential request')
+  })
+  ipcMain.handle('browser-preview:credentials-discard-csv', (event, value: unknown, id: unknown) => {
+    const target = browserCredentialTarget(value)
+    if (senderWindow(event) && target && isCredentialId(id)) credentials.discardCsv(target, id)
+  })
+  ipcMain.handle('browser-preview:credentials-fill', (event, owner: unknown, id: unknown) => {
+    if (!isCredentialId(id) || !senderWindow(event)?.isFocused()) return false
+    return active(event, owner)?.fillCredential(credentials, id) ?? false
+  })
 }

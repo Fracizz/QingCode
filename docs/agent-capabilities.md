@@ -41,7 +41,7 @@
 | 重命名 | ✓ | ✓ | ✓ | Claude：SDK `renameSession`；pi：`set_session_name`，会启动会话进程 |
 | 分支（fork） | ✓ | ✓ | ✓ | pi 通过公开会话头识别分支来源，并向两端同步 |
 | 电脑版侧聊 | ✓ 持久分支 | ✓ 临时分支 | ✓ 持久分支 | Claude 使用[官方 SDK](https://code.claude.com/docs/en/agent-sdk/sessions) 的 `forkSession` 按已保存的消息边界创建分支，pi 使用官方 RPC `fork` 或 `clone`。两者继承至最近已结束的轮次，首轮未结束时退回附带摘录的临时会话，重启后打开侧聊可接回持久分支。关闭时可保留在会话列表继续，或移除分支（Claude 删除，pi 无删除能力改为归档） |
-| 编辑重发 | ◐ | ✓ | ✓ | 三者均在原会话回退。Codex 使用 `thread/revert`，Claude 使用 [SDK 的 `resumeSessionAt`](https://code.claude.com/docs/en/agent-sdk/typescript)（需要已保存的前序消息），pi 使用 [扩展的 `ctx.navigateTree`](https://github.com/earendil-works/pi/blob/v1.6.0/packages/coding-agent/docs/extensions.md#ctxnavigatetreetargetid-options) |
+| 编辑重发 | ◐ | ✓ | ✓ | 三者均在原会话重发。可回退时 Codex 使用 `thread/revert`，Claude 使用 [SDK 的 `resumeSessionAt`](https://code.claude.com/docs/en/agent-sdk/typescript)（需要已保存的前序消息），pi 使用 [扩展的 `ctx.navigateTree`](https://github.com/earendil-works/pi/blob/v1.6.0/packages/coding-agent/docs/extensions.md#ctxnavigatetreetargetid-options)。中断后缺少回退边界或使用临时侧聊时，可编辑后在原会话开启新一轮 |
 | 文件 checkpoint 回滚（仅桌面） | ◐ | ✗ | ✗ | Claude：SDK `rewindFiles`，只覆盖 Write、Edit、NotebookEdit，对话不回退 |
 | 流式正文、思考 | ✓ | ✓ | ✓ | |
 | 工具卡片 | ◐ | ◐ | ◐ | 命令、改文件、子代理、压缩有专用展示。动态工具及 MCP 调用可展开查看状态和文本结果。pi 的历史保留工具文本，shell 使用原生部分输出和可用的退出码。桌面主聊、侧聊和手机共用工作过程分组 |

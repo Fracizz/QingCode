@@ -60,7 +60,7 @@ it('网页批注和截图进入当前主对话草稿，由用户发送', async (
       await import('../features/browserPreview')
     })
     expect(open).toHaveBeenCalledOnce()
-    const handle = host.querySelector('[role="separator"][aria-label="调整网页预览宽度"]')!
+    const handle = host.querySelector('[role="separator"][aria-label="调整浏览器宽度"]')!
     const preview = handle.parentElement!
     expect(preview.style.width).toBe('600px')
     expect(handle.getAttribute('aria-valuemax')).toBe('800')
@@ -841,13 +841,12 @@ it('会话菜单收起后，在顶栏显示复制进度、成功和失败', asyn
   }
 })
 
-it('在当前中断消息的操作行继续或编辑，保留输入框草稿', async () => {
+it.each(['codex', 'claude'] as const)('%s 主聊从中断消息继续或编辑时保留输入框草稿', async (agent) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const initial = useCodex.getState()
   const initialTargets = useTargets.getState()
   const targetId = 'local'
-  const agent = 'codex'
   const key = sessionKey(targetId, agent)
   const transport = new BackendCodexTransport(targetId, agent)
   const rpc = new CodexRpc(transport)
@@ -857,9 +856,10 @@ it('在当前中断消息的操作行继续或编辑，保留输入框草稿', a
   const attachment = { type: 'localImage' as const, path: '/work/result.png' }
   const view: ThreadView = {
     id: 'thread', status: 'error', activity: 'interrupted', activeTurnId: null, pendingApprovals: [],
-    items: [{ kind: 'user', id: 'first', text: '第一轮' },
+    items: [...(agent === 'codex' ? [{ kind: 'user' as const, id: 'first', text: '第一轮' }] : []),
       { kind: 'user', id: 'second', text: '第二轮', pending: true, inputExtras: [attachment] }],
-    turns: [{ id: 'old', ...stopped, itemIds: ['first'] }, { id: 'latest', ...stopped, itemIds: ['second'] }],
+    turns: [...(agent === 'codex' ? [{ id: 'old', ...stopped, itemIds: ['first'] }] : []),
+      { id: 'latest', ...stopped, itemIds: ['second'] }],
   }
   const setView = (thread: ThreadView) => useCodex.setState({
     sessions: { [key]: {
@@ -901,6 +901,7 @@ it('在当前中断消息的操作行继续或编辑，保留输入框草稿', a
     await act(() => edit.click())
     const editor = stoppedMessage.querySelector<HTMLTextAreaElement>('textarea')!
     expect(editor.value).toBe('第二轮')
+    expect(stoppedMessage.textContent).toContain(agent === 'claude' ? '修改后的消息将在当前对话开启新一轮。' : '这条消息及之后的旧对话将被替换。')
     await act(() => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(editor, '修订第二轮')
       editor.dispatchEvent(new Event('input', { bubbles: true }))
@@ -917,7 +918,7 @@ it('在当前中断消息的操作行继续或编辑，保留输入框草稿', a
     await act(() => stoppedMessage.querySelector<HTMLButtonElement>('button[type="submit"]')!.click())
     expect(sendRevision).toHaveBeenCalledExactlyOnceWith({ targetId, agent, threadId: view.id }, 'second', [
       { type: 'text', text: '修订第二轮', text_elements: [] }, attachment,
-    ])
+    ], { mode: agent === 'claude' ? 'append' : 'revert' })
     expect(input.value).toBe('未发送的草稿')
     await act(() => useTargets.setState({ states: {} }))
     expect(continueButtons()[0]?.disabled).toBe(true)
@@ -933,6 +934,7 @@ it('在当前中断消息的操作行继续或编辑，保留输入框草稿', a
     }))
     expect(continueButtons()).toHaveLength(1)
     expect(continueButtons()[0]?.closest('[data-chat-item]')).toBe(stoppedMessage)
+    expect(stoppedMessage.querySelector('[aria-label="编辑消息"]')).not.toBeNull()
     expect(host.querySelector('[data-chat-item="resume"]')).toBeNull()
     await act(() => setView({ ...view, turns: [...view.turns!, { id: 'empty', ...stopped, itemIds: [] }] }))
     expect(continueButtons()).toHaveLength(0)

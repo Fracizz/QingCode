@@ -1,12 +1,12 @@
 import {
-  AGENT_CAPABILITIES, ARCHIVED_THREAD_ERROR, addOptimisticUser, applyNotification, asyncQuestionAnswerState, canReviseMessage, canSendAfterInterruption, claudeQuotaBlocked, codexQuotaBlocked,
+  AGENT_CAPABILITIES, ARCHIVED_THREAD_ERROR, addOptimisticUser, applyNotification, asyncQuestionAnswerState, canSendAfterInterruption, claudeQuotaBlocked, codexQuotaBlocked,
   codexQuotaResetDue, confirmedModelConfig, inheritedModelPrefs, interruptTurn, isArchivedThreadError, isMessageDeliveryUnconfirmed, isSteerRejected,
   dropOptimisticUsers, editQueuedMessage, linkOptimisticUserToTurn, loadRecentThreadHistory, loadThread, markOptimisticUserFailed, noteTurnConfig,
-  openThreadHistory, parseAsyncQuestionReply, pendingSteerItem, planSteer,
+  messageRevisionModes, openThreadHistory, parseAsyncQuestionReply, pendingSteerItem, planSteer,
   readLatestEndedTurnId, revisionOutcomeUnconfirmed, sendInput, sentModelPrefs, startThread, startThreadCompaction,
-  STEER_ECHO_GRACE_MS, steerOutcome, steerTurn, stripAttachmentPlaceholders, t, translateMessage, turnModelNote, turnOpeningMessages, truncateThreadHistory,
+  STEER_ECHO_GRACE_MS, steerOutcome, steerTurn, stripAttachmentPlaceholders, t, translateMessage, turnModelNote, truncateThreadHistory,
   userItemFromInput,
-  type ItemView, type QueuedMessageSkill, type SendMode, type ServerNotification, type SessionAccessSelection, type Thread, type ThreadView, type TrackedSteer, type TurnOverrides, type UserInput,
+  type ItemView, type MessageRevisionMode, type QueuedMessageSkill, type SendMode, type ServerNotification, type SessionAccessSelection, type Thread, type ThreadView, type TrackedSteer, type TurnOverrides, type UserInput,
 } from '@qn/codex-client'
 import type { StoreApi } from 'zustand'
 import { sessionKey } from '../agents'
@@ -30,8 +30,8 @@ export type QueuedThreadMode = 'start' | 'continue'
 
 export type SendActions = {
   compactConversation: (instructions?: string) => Promise<boolean>
-  /** 从所选用户消息回退原对话，再发送编辑后的内容。 */
-  sendRevision: (itemId: string, text: string, attachments: UserInput[]) => Promise<boolean>
+  /** 修改后在原对话重发。中断且无法回退时追加新轮次。 */
+  sendRevision: (itemId: string, text: string, attachments: UserInput[], mode?: MessageRevisionMode) => Promise<boolean>
   send: (text: string, attachments?: UserInput[], delegate?: boolean, mode?: SendMode, options?: { keepDraft?: boolean }) => Promise<boolean>
   removeQueuedSend: (id: string) => void
   beginQueuedEdit: (id: string) => QueueEditRelease | null | Promise<QueueEditRelease | null>
@@ -703,13 +703,12 @@ export function createSendQueue({
   }
 
   const actions = {
-    sendRevision: async (itemId, text, attachments) => {
+    sendRevision: async (itemId, text, attachments, mode = 'revert') => {
       const initial = get()
       const address = selectedSendAddress(initial)
       if (!address || initial.sending || !text.trim() && !attachments.length) return false
       const { targetId, agent, threadId } = address
       const caps = AGENT_CAPABILITIES[agent]
-      if (!caps.revert) return false
       const key = sendKey(address)
       const sessionId = sessionKey(targetId, agent)
       const fail = (message: string) => {
@@ -721,11 +720,12 @@ export function createSendQueue({
       }
       const view = initial.sessions[sessionId]?.state.threads[threadId]
       if (view?.status === 'running') return fail(t('当前轮次仍在运行，请先停止再修改消息'))
-      const turn = view?.turns?.find((item) => item.itemIds.includes(itemId))
-      if (!view || !turn || !view.items.some((item) => item.id === itemId && item.kind === 'user' && !item.pending)) {
+      if (messageRevisionModes(view, caps).get(itemId) !== mode) {
         return fail(t('未找到原消息的轮次，请重新打开对话后再试'))
       }
-      if (!canReviseMessage(caps, false, itemId, turnOpeningMessages(view))) return fail(t('只能从开启一轮的消息重新发送'))
+      if (mode === 'append' && !canSendAfterInterruption(view, initial.queuedSends[key]?.[0])) {
+        return fail(t('对话正在处理消息或恢复连接，请稍后再试'))
+      }
       const models = initial.models[sessionId]?.models ?? []
       // 修订沿用原会话的模型、推理强度与访问模式。
       const prefs = modelPrefsOf(initial, targetId, agent, threadId)
@@ -753,40 +753,49 @@ export function createSendQueue({
           await resumeCodexConversation(session, threadId, isCurrent)
           if (!isCurrent()) return false
         }
-        // 回退已送出后继续校对原会话历史，避免切换页面让界面停留在旧历史。
-        revertRequested = true
-        const result = await session.rpc.request('thread/revert', { threadId, beforeTurnId: turn.id })
-        if (result?.thread?.id !== threadId) throw new Error(t('电脑返回的对话与所选对话不一致，请重试'))
-        reverted = true
-        session.loadedThreads.delete(threadId)
+        const latest = get().sessions[session.key]?.state.threads[threadId]
+        if (messageRevisionModes(latest, caps).get(itemId) !== mode) {
+          throw new Error(t('未找到原消息的轮次，请重新打开对话后再试'))
+        }
+        const turn = latest?.turns?.findLast((item) => item.itemIds.includes(itemId))
         const switched = () => new Error(t('对话已切换，请重新打开后发送'))
         if (!isSessionCurrent()) throw switched()
-        const beforeItemId = turn.itemIds.find((id) => view.items.some((item) => item.id === id))
-        patchSession(session.key, (value) => ({
-          ...value,
-          state: truncateThreadHistory(value.state, threadId, turn.id, beforeItemId),
-        }), session)
-        const before = get().sessions[session.key]?.state.threads[threadId]
-        const history = await openThreadHistory(session.rpc, threadId, 'read', isSessionCurrent)
-        if (!isSessionCurrent()) throw switched()
-        patchSession(session.key, (value) => ({
-          ...value, state: loadRecentThreadHistory(value.state, history.thread, history.earlier, before),
-        }), session)
+        if (mode === 'revert' && latest && turn) {
+          // 回退已送出后继续校对原会话历史，避免切换页面让界面停留在旧历史。
+          revertRequested = true
+          const result = await session.rpc.request('thread/revert', { threadId, beforeTurnId: turn.id })
+          if (result?.thread?.id !== threadId) throw new Error(t('电脑返回的对话与所选对话不一致，请重试'))
+          reverted = true
+          session.loadedThreads.delete(threadId)
+          if (!isSessionCurrent()) throw switched()
+          const beforeItemId = turn.itemIds.find((id) => latest.items.some((item) => item.id === id))
+          patchSession(session.key, (value) => ({
+            ...value,
+            state: truncateThreadHistory(value.state, threadId, turn.id, beforeItemId),
+          }), session)
+          const before = get().sessions[session.key]?.state.threads[threadId]
+          const history = await openThreadHistory(session.rpc, threadId, 'read', isSessionCurrent)
+          if (!isSessionCurrent()) throw switched()
+          patchSession(session.key, (value) => ({
+            ...value, state: loadRecentThreadHistory(value.state, history.thread, history.earlier, before),
+          }), session)
+        }
         if (!isCurrent()) throw switched()
         await startMessageTurn(session, address, input, overrides, selection, didSubmit)
         return true
       } catch (err) {
         const message = friendlyError(err, t('发送修订失败'))
         const revertUnconfirmed = revertRequested && !reverted && revisionOutcomeUnconfirmed(err)
+        const sendUnconfirmed = submitted && revisionOutcomeUnconfirmed(err)
         const stillPaired = connection && get().connections.some((item) => item.id === connection.id && item.fp === connection.fp)
         if (stillPaired && (reverted || revertUnconfirmed)) {
           const detail = revertUnconfirmed ? t('历史回退结果未确认，请核对对话后再继续')
-            : submitted && revisionOutcomeUnconfirmed(err) ? UNCONFIRMED_QUEUED_SEND
+            : sendUnconfirmed ? UNCONFIRMED_QUEUED_SEND
               : t('历史已回退，修改后的消息已放入队列')
           const recovery = { id: makeId(), text, annotations: [], attachments, delegate: false, overrides, error: detail }
           await updateQueue(key, (list) => [recovery, ...list]).catch(() => undefined)
           if (isCurrent()) set({ error: detail })
-        } else if (isCurrent()) set({ error: message })
+        } else if (isCurrent()) set({ error: sendUnconfirmed ? t('上次发送结果未确认，请核对对话后再继续') : message })
         return false
       } finally {
         if (epoch === epochs.desktop) {
@@ -1595,6 +1604,7 @@ export function createSendQueue({
   return {
     actions: {
       ...actions,
+      sendRevision: (...args) => Promise.resolve(withLocalQueue(selectedSendAddress(get()), () => actions.sendRevision(...args), false)),
       send: (...args) => {
         const state = get()
         const address = selectedSendAddress(state)

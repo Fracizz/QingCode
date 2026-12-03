@@ -1080,7 +1080,7 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
     expect(host.querySelector<HTMLTextAreaElement>('dialog textarea')?.value).toBe('修改后开始')
     expect(sendRevision).not.toHaveBeenCalled()
     await act(() => host.querySelector<HTMLButtonElement>('dialog button[type="submit"]')!.click())
-    expect(sendRevision).toHaveBeenCalledExactlyOnceWith('message', '修改后开始', [])
+    expect(sendRevision).toHaveBeenCalledExactlyOnceWith('message', '修改后开始', [], 'revert')
     expect(host.querySelector('dialog')).toBeNull()
     expect(host.querySelector('.qn-turn-interrupted button')).toBeNull()
     await act(() => useApp.setState({ queuedSends: {
@@ -1135,6 +1135,24 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
     const error = host.querySelector('[role="alert"]')?.textContent
     expect(error).toContain('模型服务暂时不可用（503）')
     expect(error).toContain('upstream down')
+
+    const image = { type: 'image' as const, url: 'data:image/png;base64,cGljdHVyZQ==' }
+    const first: ThreadView = {
+      ...thread, id: 'claude-thread', status: 'error', activity: 'interrupted', activeTurnId: null,
+      items: [{ kind: 'user', id: 'first', text: '拉取代码', inputExtras: [image] }],
+      turns: [{ id: 'first-turn', ...stopped, itemIds: ['first'] }],
+    }
+    await act(() => useApp.setState({ selectedAgent: 'claude', selectedThreadId: first.id, draftText: '另一条草稿',
+      sessions: { 'claude:local': { ...session, agent: 'claude', key: 'claude:local', state: { threads: { [first.id]: first } } } },
+    }))
+    const firstEdit = continueButton()?.parentElement?.querySelector<HTMLButtonElement>('[aria-label="编辑消息"]')
+    expect(firstEdit).toBeDefined()
+    await act(() => firstEdit?.click())
+    expect(host.querySelector('dialog')?.textContent).toContain('修改后的消息将在当前对话开启新一轮。')
+    expect(host.querySelector<HTMLTextAreaElement>('dialog textarea')?.value).toBe('拉取代码')
+    await act(() => host.querySelector<HTMLButtonElement>('dialog button[type="submit"]')!.click())
+    expect(sendRevision).toHaveBeenLastCalledWith('first', '拉取代码', [image], 'append')
+    expect(host.querySelector<HTMLTextAreaElement>('.qn-composer textarea')?.value).toBe('另一条草稿')
   } finally {
     copyError.mockRestore()
     await act(() => root.unmount())

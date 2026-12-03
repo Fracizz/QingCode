@@ -326,6 +326,7 @@ export default {
   // 桌面主进程（原生对话框、托盘与下载）
   '选择旧版 QingCode 数据库': 'Select the legacy QingCode database',
   '选择离线插件包': 'Select an offline plugin package',
+  '选择密码 CSV 文件': 'Select a password CSV file',
   'QingCode 插件包': 'QingCode plugin packages',
   'SQLite 数据库': 'SQLite database',
   '选择 SSH 私钥文件': 'Select an SSH private key file',

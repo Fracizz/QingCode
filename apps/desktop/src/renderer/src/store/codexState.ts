@@ -1,7 +1,7 @@
 import type { StoreApi } from 'zustand'
 import type {
   ApprovalDecision, ApprovalView, CodexRpc, ConversationState, FileRewindResult, ItemView, QueuedMessageSkill, RequestId,
-  SendMode, TrackedSteer, TurnOverrides, UserInput,
+  MessageRevisionMode, SendMode, TrackedSteer, TurnOverrides, UserInput,
 } from '@qn/codex-client'
 import { t } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
@@ -274,8 +274,8 @@ export type CodexState = {
   dismissMissingThread: () => void
   /** 返回是否成功提交；失败时调用方要把输入框内容还回去。 */
   send: (text: string, options?: SendOptions) => Promise<boolean>
-  /** 修改已发送的消息后重发：支持回退的 Agent 在原会话截断历史，其他支持分支的 Agent 分出新会话。 */
-  sendRevision: (chat: ChatAddress, itemId: string, input: UserInput[]) => Promise<boolean>
+  /** 修改后在原对话重发。中断且无法回退时追加新轮次。 */
+  sendRevision: (chat: ChatAddress, itemId: string, input: UserInput[], options?: { mode?: MessageRevisionMode; sideKey?: string }) => Promise<boolean>
   /** 读取轮次外仍在运行的后台任务（重新打开会话或重连后）。 */
   refreshBackgroundTasks: (chat: ChatAddress) => Promise<void>
   stopBackgroundTask: (chat: ChatAddress, taskId: string) => Promise<boolean>

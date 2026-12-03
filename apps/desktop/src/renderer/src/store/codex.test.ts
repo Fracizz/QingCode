@@ -154,6 +154,23 @@ describe('发送修订', () => {
     expect(viewItems(chat.threadId).map((item) => item.kind === 'user' && item.text)).toEqual(['保留的历史', '修订内容'])
   })
 
+  it('临时侧聊的中断消息用原会话重发，并保留输入框草稿与暂停队列', async () => {
+    const parent = { ...chat, threadId: 'revision-parent' }
+    useCodex.setState({ currentThreadId: parent.threadId })
+    const sideKey = currentChatKey(useCodex.getState())
+    const side = { ...newSideChat(parent, '/project'), threadId: chat.threadId, open: true, draft: '侧聊草稿' }
+    const queued = { id: 1, text: '排队消息', input, overrides: {}, error: '上一轮未完成，队列已暂停' }
+    useCodex.setState({ sideChats: { [sideKey]: side }, pendingSends: { [pendingSendKey(chat)]: [queued] } })
+    emitRecv({ method: 'turn/completed', params: { threadId: chat.threadId, turn: { ...later, status: 'interrupted' } } })
+
+    expect(await useCodex.getState().sendRevision(chat, 'later-message', input, { mode: 'append', sideKey })).toBe(true)
+    expect(sent().some((msg) => msg.method === 'thread/revert' || msg.method === 'thread/start')).toBe(false)
+    expect(sent().filter((msg) => msg.method === 'turn/start')).toMatchObject([{ params: { threadId: chat.threadId, input } }])
+    expect(viewItems(chat.threadId).find((item) => item.id === 'later-message')).toBeDefined()
+    expect(useCodex.getState().sideChats[sideKey]?.draft).toBe('侧聊草稿')
+    expect(useCodex.getState().pendingSends[pendingSendKey(chat)]).toEqual([queued])
+  })
+
   it('回退后发送失败时把修改留在待发队列，并移除发送中的气泡', async () => {
     fakeRevert({ error: { code: -32603, message: '发送失败' } })
 

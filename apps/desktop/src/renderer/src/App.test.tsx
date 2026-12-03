@@ -32,7 +32,7 @@ vi.mock('./lib/backend', async (importOriginal) => ({
   }),
 }))
 
-it.each(['codex', 'claude', 'pi'] as const)('%s 划词打开侧聊时按工作区分配宽度，并能从网页预览切回侧聊', async (agent) => {
+it.each(['codex', 'claude', 'pi'] as const)('%s 划词打开侧聊时按工作区分配宽度，并能从浏览器面板切回侧聊', async (agent) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   const originalCodex = useCodex.getState()
@@ -169,7 +169,7 @@ it('从标题栏选择、收起并按当前工作区与会话恢复右侧面板'
     expect(arrow().getAttribute('data-state')).toBe('closed')
     expect(toggle().getAttribute('aria-expanded')).toBe('true')
     expect(useDock.getState()).toMatchObject({ picker: true, tool: null })
-    expect(document.activeElement).toBe(pick('网页预览'))
+    expect(document.activeElement).toBe(pick('浏览器'))
     expect(picker()!.textContent).toContain('目标未连接')
     expect(pick('搜索').disabled).toBe(true)
     expect(pick('定时任务').disabled).toBe(false)
@@ -209,7 +209,7 @@ it('从标题栏选择、收起并按当前工作区与会话恢复右侧面板'
     expect(currentSideChat(useCodex.getState())).toBeUndefined()
 
     await openMenu()
-    await select('网页预览')
+    await select('浏览器')
     await act(async () => { await import('./features/browserPreview') })
     const address = host.querySelector<HTMLInputElement>('[aria-label="网页地址"]')!
     await act(() => {
@@ -219,14 +219,14 @@ it('从标题栏选择、收起并按当前工作区与会话恢复右侧面板'
     await act(() => address.form!.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true })))
     const owner = vi.mocked(browserPreview.open).mock.calls[0]![0]
     await act(() => notify({ owner, type: 'navigation', url: 'http://localhost:5173/settings', canGoBack: true }))
-    const previewPanel = host.querySelector('section[aria-label="网页预览"]')!
+    const previewPanel = host.querySelector('section[aria-label="浏览器"]')!
     const back = previewPanel.querySelector<HTMLButtonElement>('button[aria-label="返回上一页"]')!
     const annotate = previewPanel.querySelector<HTMLButtonElement>('button[aria-label="标注元素"]')!
     await act(() => useCodex.getState().startDraft('claude'))
     expect(useDock.getState().view).toBe('preview')
     expect(annotate.disabled).toBe(false)
     await act(() => useCodex.setState({ currentCwd: '/another-project', currentThreadId: 'other' }))
-    expect(host.querySelector('section[aria-label="网页预览"]')).toBe(previewPanel)
+    expect(host.querySelector('section[aria-label="浏览器"]')).toBe(previewPanel)
     expect(address.value).toBe('http://localhost:5173/settings')
     expect(browserPreview.open).toHaveBeenCalledOnce()
     expect(browserPreview.close).not.toHaveBeenCalled()
@@ -239,7 +239,7 @@ it('从标题栏选择、收起并按当前工作区与会话恢复右侧面板'
     await act(() => useCodex.setState({ currentCwd: '/project', currentThreadId: 'another-thread', currentAgent: 'pi' }))
     expect(annotate.disabled).toBe(false)
     await openMenu()
-    expect(item('网页预览').getAttribute('aria-checked')).toBe('true')
+    expect(item('浏览器').getAttribute('aria-checked')).toBe('true')
     expect(item('搜索').getAttribute('aria-checked')).toBe('false')
     await dismissMenu()
     await act(() => toggle().click())

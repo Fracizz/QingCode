@@ -73,7 +73,7 @@ function focusPanelToggle() {
 
 /**
  * 工具列的「选择面板」页：标题栏右侧面板按钮在没有可恢复布局时打开它。
- * 条目与标题栏箭头菜单一致；工具在原位替换，网页预览与侧边对话按各自宽度展开。
+ * 条目与标题栏箭头菜单一致；工具在原位替换，浏览器面板与侧边对话按各自宽度展开。
  */
 function PanelPicker() {
   const scope = useWorkspaceScope()
@@ -130,7 +130,7 @@ function PanelPicker() {
     <div ref={listRef} role="group" aria-label={t('选择面板')} className="qn-scroll flex min-h-0 flex-1 flex-col gap-0.5 overflow-auto p-1.5 text-ui"
       onKeyDown={onKeyDown}>
       {projectReason && <p className="px-2.5 pb-1 pt-0.5 text-ui-sm text-qn-muted">{projectReason}</p>}
-      {canPreview && item('preview', t('网页预览'), <Globe size={15} aria-hidden />, openPreview, { disabled: !targetId || !cwd })}
+      {canPreview && item('preview', t('浏览器'), <Globe size={15} aria-hidden />, openPreview, { disabled: !targetId || !cwd })}
       {DOCK_TOOLS.map(({ id, label, icon, hint }) => item(id, label, icon, () => useDock.getState().showTool(id),
         { hint, disabled: id !== 'schedule' && !!projectReason }))}
       {(hasFiles || threadId) && <div className="mx-1 my-1 h-px shrink-0 bg-qn-border" />}

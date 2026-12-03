@@ -27,8 +27,34 @@ export type BrowserPreviewEventPayload =
 
 export type BrowserPreviewEvent = { owner: string } & BrowserPreviewEventPayload
 
+export type BrowserCredential = { id: string; origin: string; username: string }
+export type BrowserCredentialInput = Omit<BrowserCredential, 'id'> & { id?: string; password: string }
+
+export type BrowserCredentialImport = {
+  id: string
+  entries: BrowserCredential[]
+  ignored: number
+}
+
+export type BrowserCredentialImportResult = {
+  accounts: BrowserCredential[]
+  added: number
+  updated: number
+  skipped: number
+}
+
+export interface BrowserCredentialsApi {
+  list(target: string): Promise<BrowserCredential[]>
+  save(target: string, input: BrowserCredentialInput): Promise<BrowserCredential[]>
+  remove(target: string, ids: string[]): Promise<BrowserCredential[]>
+  previewCsv(target: string): Promise<BrowserCredentialImport | null>
+  importCsv(target: string, importId: string, ids: string[], replace: boolean): Promise<BrowserCredentialImportResult>
+  discardCsv(target: string, importId: string): Promise<void>
+  fill(owner: string, id: string): Promise<boolean>
+}
+
 export interface BrowserPreviewApi {
-  open(owner: string, url: string, options?: { lockOrigin?: boolean }): Promise<boolean>
+  open(owner: string, url: string, options?: { lockOrigin?: boolean; credentialsTarget?: string; originalOrigin?: string }): Promise<boolean>
   setBounds(owner: string, bounds: BrowserPreviewBounds | null): Promise<void>
   goBack(owner: string): Promise<void>
   reload(owner: string): Promise<void>
@@ -37,4 +63,5 @@ export interface BrowserPreviewApi {
   setMarkers(owner: string, markers: BrowserPreviewMarker[]): Promise<void>
   close(owner: string): Promise<void>
   onEvent(listener: (event: BrowserPreviewEvent) => void): () => void
+  credentials?: BrowserCredentialsApi
 }
