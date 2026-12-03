@@ -115,7 +115,7 @@ it('pi 草稿自动显示模型，会话启动后立即重取模型', async () =
   }
 })
 
-it('Claude 展开时标明当前的隐藏模型，搜索和候选列表仍过滤该模型', async () => {
+it('Claude 模型按钮从首次渲染就隐藏模型名，候选和搜索也遵循隐藏设置', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const originalModels = useModels.getState()
   const originalSettings = useSettings.getState().settings
@@ -139,10 +139,15 @@ it('Claude 展开时标明当前的隐藏模型，搜索和候选列表仍过滤
   const render = (open: boolean) => root.render(<ModelPicker targetId="local" agent="claude" threadId="thread" open={open} />)
   const options = () => [...host.querySelectorAll('[role="option"]')].map((row) => row.textContent)
   try {
+    await act(() => render(false))
+    const trigger = host.querySelector('[aria-label="选择模型与推理强度"]')!
+    expect(trigger.textContent).toBe('模型· 中')
+    expect(trigger.getAttribute('data-qn-tip')).toBe('模型 · 中')
+
     await act(() => render(true))
-    expect(host.querySelector('[aria-label="选择模型与推理强度"] .truncate')?.textContent).toBe('Opus 5')
-    expect(host.textContent).toContain('当前模型 Opus 5（已隐藏）')
+    expect(trigger.textContent).toBe('模型· 中')
     expect(options()).toEqual(['Opus 5.5', 'Sonnet 5.5', 'Haiku 5.5'])
+    expect(host.textContent).not.toMatch(/Opus 5(?!\.)/)
     expect(overridesFor('local', 'claude', 'thread').model).toBe('claude-opus-5')
 
     const input = host.querySelector<HTMLInputElement>('[aria-label="搜索模型"]')!
@@ -153,7 +158,6 @@ it('Claude 展开时标明当前的隐藏模型，搜索和候选列表仍过滤
     })
     expect(input.value).toBe('claude-opus-5')
     expect(options()).toEqual([])
-    expect(host.textContent).not.toContain('当前模型 Opus 5（已隐藏）')
 
     await act(() => {
       setValue.call(input, '')
@@ -162,9 +166,9 @@ it('Claude 展开时标明当前的隐藏模型，搜索和候选列表仍过滤
 
     await act(() => render(false))
     await act(() => finishRefresh({ data: data.slice(0, 3) }))
+    expect(trigger.getAttribute('data-qn-tip')).toBe('Opus 5.5 · 中')
     await act(() => render(true))
-    expect(host.querySelector('[aria-label="选择模型与推理强度"] .truncate')?.textContent).toBe('Opus 5.5')
-    expect(host.textContent).not.toContain('当前模型 Opus 5（已隐藏）')
+    expect(trigger.querySelector('.truncate')?.textContent).toBe('Opus 5.5')
     expect(options()).toEqual(['Opus 5.5', 'Sonnet 5.5', 'Haiku 5.5'])
     expect(host.querySelector('[role="option"][aria-selected="true"]')?.textContent).toBe('Opus 5.5')
   } finally {

@@ -259,7 +259,7 @@ it('主聊宽屏卡片打开本轮证据和待处理项，窄屏或关闭时子�
   }
 })
 
-it('Claude 后台任务独立显示在本轮交付，布局切换时保留停止状态', async () => {
+it.each(['claude', 'codex'] as const)('%s 后台任务独立显示在本轮交付，布局切换时保留停止状态', async (agent) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const observers = new Map<Element, () => void>()
   vi.stubGlobal('ResizeObserver', class {
@@ -276,8 +276,8 @@ it('Claude 后台任务独立显示在本轮交付，布局切换时保留停止
   const initial = useCodex.getState()
   const settings = useSettings.getState().settings
   const ui = useUi.getState()
-  const chat = { targetId: LOCAL_TARGET.id, agent: 'claude', threadId: 'background-delivery' } as const
-  const { targetId, agent, threadId } = chat
+  const chat = { targetId: LOCAL_TARGET.id, agent, threadId: 'background-delivery' } as const
+  const { targetId, threadId } = chat
   const key = sessionKey(targetId, agent)
   const refreshBackgroundTasks = vi.fn<typeof initial.refreshBackgroundTasks>().mockResolvedValue(undefined)
   let finishStop!: (stopped: boolean) => void
@@ -303,14 +303,15 @@ it('Claude 后台任务独立显示在本轮交付，布局切换时保留停止
         refreshBackgroundTasks, stopBackgroundTask,
         sessions: { [key]: {
           key, targetId, agent, rpc, transport, state: { threads: { [threadId]: view } }, threadsAwaitingResume: new Set(),
-          opened: true, openedConfig: null, opening: false, openError: null, openFailure: null, agentVersion: null, lastSeq: null,
+          opened: true, openedConfig: agent === 'codex' ? { directory: undefined, accessModes: true, backgroundTasks: true } : null,
+          opening: false, openError: null, openFailure: null, agentVersion: null, lastSeq: null,
         } },
       })
       root.render(<TooltipProvider><ChatPanel onConnect={() => {}} onAddTarget={() => {}} /></TooltipProvider>)
     })
     expect(tasks()).toHaveLength(1)
     expect(card()?.contains(tasks()[0]!)).toBe(true)
-    expect(tasks()[0]?.textContent).toContain('停止当前轮次不会结束后台任务。')
+    expect(tasks()[0]?.textContent?.includes('停止当前轮次不会结束后台任务。')).toBe(agent === 'claude')
     expect(tasks()[0]?.querySelector('[data-qn-tip="运行验证"]')).toBeTruthy()
     const area = card()!.parentElement!
     const resize = (next: number) => act(() => {

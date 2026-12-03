@@ -38,7 +38,7 @@ export type AgentCapabilities = {
   compactInstructions: boolean
   steer: boolean
   skills: boolean
-  /** 列出并停止轮次外仍在运行的后台任务。 */
+  /** 列出并停止轮次外仍在运行的后台任务。Codex 由进程握手回传实际开关。 */
   backgroundTasks: boolean
   /** 读取运行中会话的原生斜杠命令。 */
   commandList: boolean

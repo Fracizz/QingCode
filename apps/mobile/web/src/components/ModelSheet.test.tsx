@@ -7,7 +7,7 @@ import { useApp } from '../store'
 import { MobileCodexTransport } from '../transport'
 import { ModelPicker } from './ModelSheet'
 
-it('手机展开模型弹层时，在候选列表上方显示当前的隐藏模型', async () => {
+it('手机模型按钮和候选列表隐藏模型名，取消隐藏后恢复显示', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const dialog = HTMLDialogElement.prototype
@@ -37,15 +37,17 @@ it('手机展开模型弹层时，在候选列表上方显示当前的隐藏模�
   try {
     await act(() => root.render(<ModelPicker targetId="local" agent="claude" />))
     const trigger = host.querySelector<HTMLButtonElement>('[aria-label="选择模型与推理强度"]')!
-    expect(trigger.textContent).toContain('Opus 5· 中')
+    expect(trigger.textContent).toBe('模型· 中')
+    expect(trigger.title).toBe('模型 · 中')
     await act(() => trigger.click())
 
     const sheet = host.querySelector('dialog')!
-    expect(sheet.textContent).toContain('当前模型 Opus 5（已隐藏）')
+    expect(sheet.textContent).not.toMatch(/Opus 5(?!\.)/)
     expect([...sheet.querySelectorAll('[role="option"]')].map((option) => option.textContent)).toEqual(['Opus 5.5'])
 
     await act(() => useApp.setState({ agentSettings: { defaultAgent: 'claude', agents: {} } }))
-    expect(sheet.textContent).not.toContain('当前模型 Opus 5（已隐藏）')
+    expect(trigger.textContent).toBe('Opus 5· 中')
+    expect(trigger.title).toBe('Opus 5 · 中')
     expect(sheet.querySelector('[role="option"][aria-selected="true"]')?.textContent).toBe('Opus 5')
   } finally {
     await act(() => root.unmount())

@@ -1,5 +1,5 @@
 ---
-name: qingcode-projects
+name: qingcode-cli
 description: Manage QingCode Next project records on the desktop connected to this SSH conversation, including making remote folders visible on a paired phone.
 ---
 

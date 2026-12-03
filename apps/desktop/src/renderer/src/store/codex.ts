@@ -380,10 +380,9 @@ export const useCodex = create<CodexState>((set, get) => {
       replyServerRequest(chat, requestId, (approval) => approvalResponse(approval, decision)),
 
     refreshBackgroundTasks: async (chat) => {
-      if (!AGENT_CAPABILITIES[chat.agent].backgroundTasks) return
       const key = sessionKey(chat.targetId, chat.agent)
       const session = get().sessions[key]
-      if (!session?.opened) return
+      if (!session?.opened || !(session.openedConfig?.backgroundTasks ?? AGENT_CAPABILITIES[chat.agent].backgroundTasks)) return
       const before = session.state.threads[chat.threadId]?.backgroundTasks
       try {
         const tasks = await listBackgroundTasks(session.rpc, chat.threadId)
@@ -400,7 +399,8 @@ export const useCodex = create<CodexState>((set, get) => {
     stopBackgroundTask: async (chat, taskId) => {
       const state = get()
       const session = state.sessions[sessionKey(chat.targetId, chat.agent)]
-      if (isOpeningChat(state, chat) || !AGENT_CAPABILITIES[chat.agent].backgroundTasks || !session?.opened) return false
+      if (isOpeningChat(state, chat) || !session?.opened ||
+        !(session.openedConfig?.backgroundTasks ?? AGENT_CAPABILITIES[chat.agent].backgroundTasks)) return false
       try {
         await stopBackgroundTask(session.rpc, chat.threadId, taskId)
         return true

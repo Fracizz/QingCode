@@ -578,7 +578,7 @@ export class TargetManager {
         })
         this.projectTools.set(link, tool)
       }
-      msg = withProjectToolContext(msg, await tool, skill)
+      if (skill) msg = withProjectToolContext(msg, await tool)
     }
     if (session.link !== link) throw new RouterError('not_connected', `目标 ${session.id} 未连接`)
     this.sendAgentMessage(link, msg, agent)

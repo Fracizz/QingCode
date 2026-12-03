@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { COMPACT_INSTRUCTIONS_LIMIT, legacyGlobalAccessMode, readGlobalAccessModes, resolveAccessMode, sanitizeAgentPresets, sanitizeHiddenModels, turnAccessOverride, type AgentPresets, type GlobalAccessMode, type GlobalAccessModes, type HiddenModels } from '@qn/codex-client'
 import { CODEX_THREAD_ACTION_FIELDS, classifyJsonRpc, isAgentKind, isCodexThreadActionMethod, isMobileRpcMethod, isMobileServerMethod, isRemoteAgentEvent, parseAgent, validCodexThreadActionParams, type AgentKind, type MobileRpcMethod } from '@qn/protocol'
-import { configuredAgentRuntime } from '../../shared/agentOpenConfig'
+import { configuredAgentOpen, configuredAgentRuntime } from '../../shared/agentOpenConfig'
 import type { DefaultAgents } from '../../shared/backendApi'
 import { sanitizeDefaultAgents } from '../../shared/defaultAgents'
 import { RouterError } from '../router'
@@ -58,8 +58,8 @@ const AGENT_ONLY_METHODS = new Map<string, readonly AgentKind[]>([
   ['account/usage/read', ['codex']],
   ['account/rateLimitResetCredit/consume', ['codex']],
   ['mcpServerStatus/list', ['codex']],
-  ['qingcode/backgroundTasks/list', ['claude']],
-  ['qingcode/backgroundTasks/stop', ['claude']],
+  ['qingcode/backgroundTasks/list', ['claude', 'codex']],
+  ['qingcode/backgroundTasks/stop', ['claude', 'codex']],
   ['qingcode/commands/list', ['claude', 'pi']],
   ['qingcode/mcp/status', ['claude']],
 ])
@@ -246,17 +246,21 @@ export function injectAgentPath(serverReqParams: unknown, settings: unknown): un
   const raw = isRecord(serverReqParams.params) ? serverReqParams.params : {}
   const inner = serverReqParams.method === 'agent.authStatus' ? pickFields(raw, ['agent', 'provider']) : { ...raw }
   if (serverReqParams.method === 'agent.authStatus' && raw.force === true) inner.force = true
-  for (const key of ['codexPath', 'claudePath', 'piPath', 'codexHome', 'claudeConfigDir', 'codexPromptSuggestions']) delete inner[key]
+  for (const key of ['codexPath', 'claudePath', 'piPath', 'codexHome', 'claudeConfigDir', 'codexPromptSuggestions', 'codexBackgroundTasks']) delete inner[key]
   const agent: AgentKind = isAgentKind(inner.agent) ? inner.agent : 'codex'
   const targetId = typeof serverReqParams.targetId === 'string' ? serverReqParams.targetId : ''
   const prefs = targetId ? ownRecord(ownRecord(ownRecord(settings, 'agents'), targetId), agent) : null
   const path = typeof prefs?.path === 'string' ? prefs.path : undefined
   const configDir = typeof prefs?.configDir === 'string' ? prefs.configDir : undefined
   const runtime = configuredAgentRuntime(agent, { path, configDir })
+  const preferences = configuredAgentOpen(agent, {
+    promptSuggestions: prefs?.promptSuggestions === true,
+    backgroundTasks: prefs?.backgroundTasks === true,
+  })
   return { ...serverReqParams, params: {
     ...inner, ...runtime,
-    ...(serverReqParams.method === 'codex.open' && agent === 'codex' && prefs?.promptSuggestions === true
-      ? { codexPromptSuggestions: true } : {}),
+    ...(serverReqParams.method === 'codex.open' && preferences.codexPromptSuggestions ? { codexPromptSuggestions: true } : {}),
+    ...(serverReqParams.method === 'codex.open' && preferences.codexBackgroundTasks ? { codexBackgroundTasks: true } : {}),
   } }
 }
 

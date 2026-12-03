@@ -221,6 +221,7 @@ export type AgentSession = {
   linkInterrupted?: boolean
   restartEpoch?: number
   accessSupported?: boolean
+  backgroundTasksSupported?: boolean
   activeTurnAccess?: Record<string, { turnId: string; mode: SessionAccessMode }>
   opening: boolean
   openError: string | null
@@ -2783,17 +2784,20 @@ export const useApp = create<AppState>((set, get, api) => {
 
     refreshBackgroundTasks: async () => {
       const address = selectedSendAddress(get())
-      if (!address || !AGENT_CAPABILITIES[address.agent].backgroundTasks) return
+      if (!address) return
       const session = get().sessions[sessionKey(address.targetId, address.agent)]
-      if (session?.opened) await readBackgroundTasks(session, address.threadId)
+      if (session?.opened && (session.backgroundTasksSupported ?? AGENT_CAPABILITIES[address.agent].backgroundTasks)) {
+        await readBackgroundTasks(session, address.threadId)
+      }
     },
 
     stopBackgroundTask: async (taskId) => {
       const state = get()
       const address = selectedSendAddress(state)
-      if (!address || !AGENT_CAPABILITIES[address.agent].backgroundTasks) return false
+      if (!address) return false
       const session = state.sessions[sessionKey(address.targetId, address.agent)]
-      if (!session?.opened || !state.eventsConnected) return false
+      if (!session?.opened || !state.eventsConnected ||
+        !(session.backgroundTasksSupported ?? AGENT_CAPABILITIES[address.agent].backgroundTasks)) return false
       const epoch = desktopConnection.desktopEpoch
       try {
         await stopBackgroundTask(session.rpc, address.threadId, taskId)

@@ -134,7 +134,7 @@ function AgentRow({
 
   const restartAgent = async () => {
     const params: ServerParams<'agent.restart'> = {
-      ...configuredAgentOpen(info.id, { path: pathDraft, configDir: configDraft, promptSuggestions: prefs.promptSuggestions }),
+      ...configuredAgentOpen(info.id, { ...prefs, path: pathDraft, configDir: configDraft }),
       agent: info.id,
     }
     setRestart({ busy: true })
@@ -222,10 +222,16 @@ function AgentRow({
           </p>
         )}
         {info.id === 'codex' && (
-          <Checkbox checked={prefs.promptSuggestions === true} disabled={!restartAllowed || !settingsLoaded}
-            onChange={(value) => onPatch({ promptSuggestions: value })}>
-            {t('启用 Codex 提示词建议（实验性）')}
-          </Checkbox>
+          <>
+            <Checkbox checked={prefs.promptSuggestions === true} disabled={!restartAllowed || !settingsLoaded}
+              onChange={(value) => onPatch({ promptSuggestions: value })}>
+              {t('启用 Codex 提示词建议（实验性）')}
+            </Checkbox>
+            <Checkbox checked={prefs.backgroundTasks === true} disabled={!restartAllowed || !settingsLoaded}
+              onChange={(value) => onPatch({ backgroundTasks: value })}>
+              {t('启用 Codex 后台任务（实验性，重启后生效）')}
+            </Checkbox>
+          </>
         )}
         <div className="flex flex-wrap items-center gap-2">
           <button

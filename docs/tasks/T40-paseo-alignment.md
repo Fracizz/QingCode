@@ -28,12 +28,14 @@
 
 | 能力 | codex | claude | pi |
 |---|---|---|---|
-| `backgroundTasks` | false | true | false |
+| `backgroundTasks` | 默认关闭，按目标协商 | true | false |
 | `commandList` | false | true | true |
 | `rewindFiles` | false | true | false |
 | `planMode` | false | true | false |
 
 做不到某项时（官方公开接口不支持），保持 `false`，在报告里写明原因，不模拟。
+
+Codex 0.172.0 起的后台终端列表和逐项停止接入见 [Agent 适配规范](../agent-adapters.md#31-客户端身份)。桌面主聊卡片显示会话任务，空间不足时回到输入框上方，侧聊和手机沿用各自的任务入口。pi 原生 RPC 无对应的任务列表与逐项停止接口。
 
 ## A. pi 桥（`packages/server/src/pi/**`）
 

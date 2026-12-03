@@ -6,6 +6,16 @@ const CJK = /[一-鿿]/
 const legacyClaudeAlias = /^(?:default|opus(?:plan)?|fable|sonnet|haiku)(?:\[1m\])?$/
 const legacyClaudeName = /^(claude-[a-z0-9][a-z0-9.-]*(?:\[[a-z0-9]+\])?) \((.+)\)$/i
 
+/** 按钮与提示共用名称，当前模型被隐藏时只显示通用名称。 */
+export function modelPickerLabels(
+  selected: { model: string; displayName: string } | undefined,
+  hidden: readonly string[] | undefined,
+  effort: string,
+) {
+  const name = selected && !hidden?.includes(selected.model) ? translateMessage(selected.displayName) : t('模型')
+  return { name, tooltip: effort ? `${name} · ${effort}` : name }
+}
+
 export function modelDisplayFields(model: string, entry: Record<string, unknown>, agent?: AgentKind): {
   displayName: string
   resolvedModel?: string

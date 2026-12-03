@@ -56,7 +56,7 @@
 | Agent 提问 | ✓ | ✓ | ✓ | pi：扩展对话框 `select` / `confirm` / `input` / `editor` |
 | 异步提问 | — | ✓ | — | 按消息里的结构化问题展示，轮次结束后仍可向原对话发送答案，改发普通消息视为跳过此前未答的题 |
 | 会话目标与原生评审 | — | ✓ | — | Codex 的稳定 `thread/goal/*` 和 `review/start`。临时侧聊支持评审，目标需要持久会话 |
-| QingCode 项目 CLI | ✓ | ✓ | ◐ | 由电脑按 SSH 连接授权并把 Skill 入口安装到 Agent 官方用户级技能目录，Agent 按需读取 CLI 帮助。pi 临时侧聊按 `ephemeralNoTools` 跳过调用上下文，主聊和持久侧聊可用。 |
+| QingCode 项目 CLI | ✓ | ✓ | ◐ | 由电脑按 SSH 连接授权并把 `qingcode-cli` Skill 安装到 Agent 官方用户级技能目录，Agent 通过当前会话的 CLI 前缀读取帮助。pi 临时侧聊按 `ephemeralNoTools` 跳过调用上下文，主聊和持久侧聊可用。 |
 | MCP elicitation | ✓ | ✓ | — | 表单转问答卡片；无字段与网址请求只有允许、拒绝 |
 | MCP 状态 | ◐ | ✓ | ◐ | 桌面主聊可查看 Codex、Claude 当前对话的服务和工具。Codex 用 `mcpServerStatus/list`，Claude 用已启动 query 的 `mcpServerStatus()`。pi 主聊状态面板借用已就绪的空闲会话，读取原生 `/mcp` 文本，扩展通知仍可在时间线查看 |
 | MCP 单服务操作 | ✓ | — | — | Claude 空闲会话在桌面显式重连或启停，操作范围为该会话 |
@@ -70,7 +70,7 @@
 | 原生斜杠命令列表 | ✓ | ◐ | ✓ | Claude、pi 读运行中会话的命令并入本地命令表；Codex 只有本地命令表 |
 | 下一条提示词建议 | ✓ | ◐ | ◐ | Claude 用 SDK 的 [`promptSuggestions`](https://code.claude.com/docs/en/agent-sdk/typescript#sdkpromptsuggestionmessage)。Codex CLI 0.172.0 及以上使用官方公开实验接口 [`thread/sample`](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/app-server-protocol/src/protocol/v2/thread_sample.rs)，默认关闭，按目标开启并重启 Codex 后生效。pi 接收用户已启用扩展通过公开 RPC 发来的建议，[配置说明](../packages/server/src/pi/README.md#提示词建议)。 |
 | 子代理 | ✓ | ✓ | ✗ | Claude 内部工具归到子代理卡片；daemon 重启后历史不含这些活动 |
-| 后台任务 | ✓ | ✗ | ✗ | Claude：根据 SDK 事件显示父子关系、进度及逐个停止，运行期间保留会话进程；Codex 对应接口是实验性的 |
+| 后台任务 | ✓ | ◐ | ✗ | Claude 根据 SDK 事件显示父子关系、进度及逐项停止。Codex 0.172.0 及以上可按目标开启实验功能，重启 Codex 后列出并逐项停止后台终端。两者的后台任务运行时保留目标服务。pi 的原生 RPC 无后台任务列表 |
 | 手动压缩 | ✓ | ✓ | ✓ | pi 可填写压缩时保留的重点 |
 | 会话累计用量 | ◐ | ✓ | ✓ | pi 从 `get_session_stats` 展示输入、输出、缓存及估算费用。账户额度另计 |
 | 上下文占用 | ◐ | ✓ | ✓ | Claude 为估算；pi 用 `get_session_stats` 补读，每会话至少间隔 2 分钟 |
