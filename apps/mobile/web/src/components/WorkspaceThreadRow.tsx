@@ -1,11 +1,13 @@
-import { attentionStatus, sessionStatusLabels, t, translateMessage, type SessionStatus } from '@qn/codex-client'
-import { Archive, Ellipsis, GitBranch, Pencil, Pin, PinOff } from 'lucide-react'
+import { AGENT_CAPABILITIES, attentionStatus, sessionStatusLabels, t, translateMessage, type SessionStatus } from '@qn/codex-client'
+import { Archive, Ellipsis, FileText, GitBranch, Pencil, Pin, PinOff } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import { sessionKey } from '../agents'
+import { copyWithFeedback } from '../clipboard'
 import { formatTime, friendlyError } from '../state'
 import { useApp } from '../store'
 import { attentionScope, useAttention } from '../threadAttention'
 import { ARCHIVE_ACTION_WIDTH, threadSwipeAxis, threadSwipeOffset } from '../threadSwipe'
+import { toast } from '../toast'
 import {
   changeThreadPreference, recentThreadStatus, renameCachedThread, threadPreferenceKey,
   threadPreviewLine, useWorkspace, useWorkspacePreferences, type WorkspaceThread,
@@ -101,6 +103,8 @@ export function WorkspaceThreadRow({
   const preview = threadPreviewLine(thread.title, thread.preview)
   const { titleLine, previewLine, hidePreview } = useRepeatedPreview(thread.title, preview)
   const row = useRef<HTMLDivElement>(null)
+  const actions = useRef<HTMLDivElement>(null)
+  const copyRetry = useRef<{ desktopId: string | null; from: HTMLDivElement; path: string } | null>(null)
   const gesture = useRef<{ id: number; x: number; y: number; axis: ReturnType<typeof threadSwipeAxis> } | null>(null)
   const suppressClick = useRef(false)
   const touchTap = useRef<number | undefined>(undefined)
@@ -109,6 +113,7 @@ export function WorkspaceThreadRow({
   const [revealedDesktop, setRevealedDesktop] = useState<string | null>(null)
   const [dragOffset, setDragOffset] = useState<number | null>(null)
   const [archiving, setArchiving] = useState(false)
+  const [copying, setCopying] = useState(false)
   const [archiveError, setArchiveError] = useState<string | null>(null)
   const [menu, setMenu] = useState<'actions' | 'rename' | null>(null)
   const [name, setName] = useState(thread.title)
@@ -251,6 +256,34 @@ export function WorkspaceThreadRow({
     }
   }
 
+  async function copyStoragePath() {
+    const from = actions.current
+    if (!from || copying) return
+    const isCurrent = () => from === actions.current && useApp.getState().activeId === desktopId
+    const retry = copyRetry.current
+    copyRetry.current = null
+    setCopying(true)
+    try {
+      // 浏览器可能要求在点按时立即写入剪贴板，重试只复用当前菜单已读取的路径。
+      const path = retry?.from === from && retry.desktopId === desktopId
+        ? retry.path : await useApp.getState().readStoragePath(thread.targetId, thread)
+      if (!isCurrent()) return
+      if (!path) {
+        toast(t('当前对话没有可用的存储路径'), { tone: 'warn' })
+        return
+      }
+      const copied = await copyWithFeedback(path, { from, showSuccessInApp: true,
+        success: t('已复制对话存储路径'), failure: t('复制失败，请再次点按复制') })
+      if (!isCurrent()) return
+      if (copied) setMenu(null)
+      else copyRetry.current = { desktopId, from, path }
+    } catch (error) {
+      if (isCurrent()) toast(translateMessage(friendlyError(error, t('复制失败'))), { tone: 'error' })
+    } finally {
+      setCopying(false)
+    }
+  }
+
   return (
     <div className="qn-thread-row" ref={row} onBlur={(event) => {
       // 触摸按钮时焦点可能暂时为空，点击行外由 pointerdown 处理。
@@ -311,12 +344,12 @@ export function WorkspaceThreadRow({
           </button>
         </div>
         {desktopId && <Button variant="ghost" className="qn-list-action" aria-label={t('{title} 的对话操作', { title: thread.title })}
-          aria-haspopup="dialog" onClick={() => { setRenameError(null); setMenu('actions') }}><Ellipsis size={18} aria-hidden /></Button>}
+          aria-haspopup="dialog" onClick={() => { copyRetry.current = null; setRenameError(null); setMenu('actions') }}><Ellipsis size={18} aria-hidden /></Button>}
       </div>
       {archiveError && <p className="qn-thread-archive-error" role="alert">{archiveError}</p>}
       {menu && desktopId && (
         <Dialog title={menu === 'rename' ? t('重命名对话') : thread.title} onClose={() => { if (!renaming) setMenu(null) }}>
-          {menu === 'actions' ? <div className="qn-sheet-actions">
+          {menu === 'actions' ? <div ref={actions} className="qn-sheet-actions">
             <SheetAction icon={preference?.pinned ? PinOff : Pin} onClick={() => {
               changeThreadPreference(desktopId, thread, { pinned: !preference?.pinned })
               setMenu(null)
@@ -324,6 +357,11 @@ export function WorkspaceThreadRow({
             <SheetAction icon={Pencil} onClick={() => { setName(thread.title); setMenu('rename') }}>
               {t('重命名')}
             </SheetAction>
+            {AGENT_CAPABILITIES[thread.agent].sessionStoragePath && (
+              <SheetAction icon={FileText} disabled={copying} onClick={() => void copyStoragePath()}>
+                {copying ? t('正在准备复制…') : t('复制对话存储路径')}
+              </SheetAction>
+            )}
             <SheetAction icon={Archive} className="qn-sheet-action-archive" disabled={archiving} onClick={() => { setMenu(null); void archive() }}>
               {t('归档')}
             </SheetAction>

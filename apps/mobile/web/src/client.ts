@@ -1,5 +1,6 @@
 // 手机网关调用适配：把 §9.2 的 /rpc、/pair、/probe、/events 映射到 T12 原生桥方法。
 import { t, type MobileRpcMethod, type MobileServerRequest } from '@qn/codex-client'
+import { normalizeFingerprint } from './link'
 import {
   getWindowNativePort,
   installWindowCallbacks,
@@ -83,7 +84,7 @@ export interface Gateway {
     signOut(connection: Connection): Promise<void>
     downloadTicket(connection: Connection, file: { projectId: string; targetId: string; path: string }): Promise<unknown>
   }
-  probe(host: string, port: number): Promise<ProbeResult>
+  probe(host: string, port: number, fingerprint?: string): Promise<ProbeResult>
   pair(draft: ConnectionDraft, deviceName: string): Promise<PairResult>
   rpc<T>(conn: Connection, method: MobileRpcMethod, params?: unknown, agent?: AgentKind, timeoutMs?: number): Promise<T>
   openEvents(conn: Connection, signal?: AbortSignal): Promise<string>
@@ -107,18 +108,80 @@ function connectionParams(conn: Connection): JsonRecord {
   return { host: conn.host, port: conn.port, fp: conn.fp, token: conn.token }
 }
 
+const SUPPORTED_GATEWAY_PROTOCOL = 1
+const PROTOCOL_CHECK_MAX_AGE_MS = 30_000
+
+export function connectionVersionDetails(probe: ProbeResult): string | null {
+  if (!probe.androidVersion || !probe.version || probe.androidVersion === probe.version) return null
+  return t('手机版 {mobile} · 电脑版 {desktop}', { mobile: probe.androidVersion, desktop: probe.version })
+}
+
 export class GatewayClient implements Gateway {
-  constructor(private readonly native: NativeCaller) {}
+  private androidVersion: Promise<string | null> | undefined
+  private readonly protocolChecks = new WeakMap<Connection, Promise<void>>()
+  private readonly protocolCheckedAt = new WeakMap<Connection, number>()
+
+  constructor(private readonly native: NativeCaller, private readonly checkGatewayProtocol = false) {}
 
   device<T>(method: string, params?: unknown, timeoutMs?: number): Promise<T> {
     return this.native.call<T>(method, params, timeoutMs)
   }
 
-  probe(host: string, port: number): Promise<ProbeResult> {
-    return this.native.call<ProbeResult>('probe', { host, port })
+  async probe(host: string, port: number, fingerprint?: string): Promise<ProbeResult> {
+    const result = await this.native.call<ProbeResult>('probe', { host, port })
+    // /probe 先采集证书，再按配对指纹确认版本信息来自选中的电脑。
+    if (this.checkGatewayProtocol && fingerprint && normalizeFingerprint(result.fingerprint) === fingerprint) {
+      await this.requireSupportedProtocol(result)
+      const androidVersion = await this.readAndroidVersion()
+      if (androidVersion) return { ...result, androidVersion }
+    }
+    return result
   }
 
-  pair(draft: ConnectionDraft, deviceName: string): Promise<PairResult> {
+  private readAndroidVersion(): Promise<string | null> {
+    this.androidVersion ??= this.native.call<{ versionName: string } | null>('updates.status').then(
+      (status) => status?.versionName || null,
+      () => {
+        // 安装版本只用于提示，读取失败与支持的网关协议无关。
+        this.androidVersion = undefined
+        return null
+      },
+    )
+    return this.androidVersion
+  }
+
+  private async requireSupportedProtocol(probe: ProbeResult): Promise<void> {
+    // 未声明协议的旧网关仍按既有流程连接。
+    if (typeof probe.protocol !== 'number' || probe.protocol === SUPPORTED_GATEWAY_PROTOCOL) return
+    throw new NativeRequestError(t('连接协议不兼容。手机版 {mobile}，电脑版 {desktop}。请检查两端更新后重试。', {
+      mobile: await this.readAndroidVersion() || t('未知'), desktop: probe.version || t('未知'),
+    }), 'incompatible_protocol')
+  }
+
+  private async verifyEndpoint(endpoint: Pick<Connection, 'host' | 'port' | 'fp'>): Promise<void> {
+    // 探测不可用时交由实际请求重试，原生 HTTPS 仍会核对配对指纹。
+    const probe = await this.probe(endpoint.host, endpoint.port).catch(() => null)
+    if (!probe) return
+    if (normalizeFingerprint(probe.fingerprint) !== endpoint.fp) {
+      throw new NativeRequestError(t('地址指向了另一台电脑或证书已重新生成，请从电脑重新复制连接信息'), 'fingerprint')
+    }
+    await this.requireSupportedProtocol(probe)
+  }
+
+  private async verifyConnection(conn: Connection, refresh = false): Promise<void> {
+    const pending = this.protocolChecks.get(conn)
+    if (pending) return pending
+    if (!refresh && Date.now() - (this.protocolCheckedAt.get(conn) ?? -Infinity) < PROTOCOL_CHECK_MAX_AGE_MS) return
+    this.protocolCheckedAt.delete(conn)
+    const check = this.verifyEndpoint(conn).then(() => {
+      this.protocolCheckedAt.set(conn, Date.now())
+    }).finally(() => { this.protocolChecks.delete(conn) })
+    this.protocolChecks.set(conn, check)
+    return check
+  }
+
+  async pair(draft: ConnectionDraft, deviceName: string): Promise<PairResult> {
+    if (this.checkGatewayProtocol) await this.verifyEndpoint(draft)
     return this.native.call<PairResult>('pair', {
       host: draft.host,
       port: draft.port,
@@ -135,6 +198,7 @@ export class GatewayClient implements Gateway {
     agent?: AgentKind,
     timeoutMs?: number,
   ): Promise<T> {
+    if (this.checkGatewayProtocol) await this.verifyConnection(conn)
     const request: JsonRecord = { ...connectionParams(conn), method, params }
     if (agent) request.agent = agent
     const result =
@@ -146,6 +210,10 @@ export class GatewayClient implements Gateway {
 
   async openEvents(conn: Connection, signal?: AbortSignal): Promise<string> {
     signal?.throwIfAborted()
+    if (this.checkGatewayProtocol) {
+      await this.verifyConnection(conn, true)
+      signal?.throwIfAborted()
+    }
     const attempt = signal ? makeId() : undefined
     const cancel = () => { void this.native.call('events.cancelOpen', { attempt }).catch(() => undefined) }
     signal?.addEventListener('abort', cancel, { once: true })
@@ -205,7 +273,7 @@ export function createGateway(createMock?: (hub: NativeCallbacks) => NativePort)
       return '{"queued":true}'
     },
   }
-  return new GatewayClient(new NativeClient(port, hub))
+  return new GatewayClient(new NativeClient(port, hub), real !== null)
 }
 
 export function getGateway(): Gateway {

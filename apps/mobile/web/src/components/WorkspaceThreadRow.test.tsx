@@ -3,10 +3,79 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { useApp } from '../store'
+import { clearToasts, useToasts } from '../toast'
 import type { Connection } from '../types'
 import { ARCHIVE_ACTION_WIDTH } from '../threadSwipe'
 import { threadPreferenceKey, useWorkspace, type WorkspaceThread } from '../workspace'
 import { WorkspaceThreadRow } from './WorkspaceHome'
+
+it.each([
+  { agent: 'codex', path: '/home/demo/.codex/sessions/session.jsonl', retry: false },
+  { agent: 'codex', path: null, retry: false },
+  { agent: 'pi', path: 'D:\\pi sessions\\thread.jsonl', retry: true },
+  { agent: 'claude', path: null, retry: false },
+] as const)('在列表菜单读取 $agent 对话存储路径 $path', async ({ agent, path, retry }) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const app = useApp.getState()
+  const readStoragePath = vi.fn().mockResolvedValue(path)
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  if (retry) writeText.mockRejectedValueOnce(new DOMException('Requires a user gesture', 'NotAllowedError'))
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+  const dialogMethods = Object.entries({
+    showModal(this: HTMLDialogElement) { this.open = true },
+    close(this: HTMLDialogElement) { this.open = false },
+  }).map(([name, value]) => {
+    const descriptor = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, name)
+    Object.defineProperty(HTMLDialogElement.prototype, name, { configurable: true, value })
+    return { name, descriptor }
+  })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const thread: WorkspaceThread = {
+    id: 'thread', targetId: 'remote', projectId: 'project', agent, title: '历史对话', preview: '', cwd: '/project', updatedAt: 0,
+  }
+  const onOpen = vi.fn()
+  const copy = () => [...host.querySelectorAll('dialog button')].find((item) => item.textContent === '复制对话存储路径') as HTMLButtonElement | undefined
+  try {
+    useApp.setState({ activeId: 'desktop', readStoragePath })
+    await act(() => root.render(<WorkspaceThreadRow thread={thread} onOpen={onOpen} />))
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"]')!.click())
+    if (agent === 'claude') {
+      expect(copy()).toBeUndefined()
+      expect(readStoragePath).not.toHaveBeenCalled()
+      return
+    }
+    await act(() => copy()!.click())
+    expect(readStoragePath).toHaveBeenCalledExactlyOnceWith('remote', thread)
+    if (!path) {
+      expect(writeText).not.toHaveBeenCalled()
+      expect(useToasts.getState().items).toContainEqual(expect.objectContaining({ message: '当前对话没有可用的存储路径', tone: 'warn' }))
+      return
+    }
+    if (retry) {
+      expect(useToasts.getState().items).toContainEqual(expect.objectContaining({ tone: 'error' }))
+      await act(() => copy()!.click())
+      expect(readStoragePath).toHaveBeenCalledTimes(1)
+    }
+    expect(writeText).toHaveBeenLastCalledWith(path)
+    expect(host.querySelector('dialog')).toBeNull()
+    expect(useToasts.getState().items).toContainEqual(expect.objectContaining({ message: '已复制对话存储路径', tone: 'ok' }))
+    expect(onOpen).not.toHaveBeenCalled()
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    clearToasts()
+    for (const { name, descriptor } of dialogMethods) {
+      if (descriptor) Object.defineProperty(HTMLDialogElement.prototype, name, descriptor)
+      else Reflect.deleteProperty(HTMLDialogElement.prototype, name)
+    }
+    if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard)
+    else Reflect.deleteProperty(navigator, 'clipboard')
+    useApp.setState({ activeId: app.activeId, readStoragePath: app.readStoragePath })
+    vi.unstubAllGlobals()
+  }
+})
 
 it('按标题和摘要各自的宽度隐藏被截断的重复摘要，调整宽度后恢复', async () => {
   const shared = '[image.png] 主题适配 评估方案'

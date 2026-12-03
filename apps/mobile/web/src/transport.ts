@@ -267,6 +267,7 @@ export type EventStreamHandlers = {
   onClose: () => void
   onUnavailable?: () => void
   onRepair?: (reason: RepairReason, message: string) => void
+  onIncompatibleProtocol?: (message: string) => void
 }
 
 type TimerHandle = ReturnType<typeof setTimeout>
@@ -415,6 +416,11 @@ export class EventStreamController {
       if (reason && this.handlers.onRepair) {
         this.stop()
         this.handlers.onRepair(reason, message)
+        return
+      }
+      if (errorCode(err) === 'incompatible_protocol') {
+        this.handlers.onIncompatibleProtocol?.(message)
+        this.scheduleRetry()
         return
       }
       if (this.foreground && !this.reportedUnavailable) {

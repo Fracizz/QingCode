@@ -296,6 +296,7 @@ export class MockNativePort implements NativePort {
           preview: '帮我看看这个项目',
           name: '示例对话',
           cwd: 'D:\\code\\qingcode-next',
+          path: 'C:\\Users\\demo\\.codex\\sessions\\rollout-t-demo.jsonl',
           updatedAt: Math.floor(Date.now() / SECOND),
         },
         {
@@ -742,6 +743,7 @@ export class MockNativePort implements NativePort {
           result: {
             thread: {
               id: threadId,
+              path: threads.find((thread) => thread.id === threadId)?.path ?? null,
               cwd: '',
               name: '',
               preview: '',
