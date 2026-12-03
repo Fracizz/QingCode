@@ -105,8 +105,21 @@ it('恢复后读取新建和首发回执，两个 HTTP 回包丢失也各派发�
   }
 })
 
-it('重新激活工作台时在网络仍断开情况下显示上次已保存的历史正文', async () => {
+it('离线显示本地历史，重连接回当前对话后立即退出缓存状态', async () => {
   const { gateway, state, advance, close } = await setup()
+  const actualRpc = gateway.rpc.bind(gateway)
+  let holdHistory = false
+  const stalled = vi.fn()
+  vi.spyOn(gateway, 'rpc').mockImplementation(async (...args) => {
+    const [, method, params] = args
+    const msg = (params as { msg?: { method: string; params?: { threadId?: string } } } | undefined)?.msg
+    if (holdHistory && method === 'codex.send' && (msg?.method === 'thread/resume' ||
+        (msg?.method === 'thread/read' && msg.params?.threadId === 'other-thread'))) {
+      stalled(msg.method)
+      return new Promise<never>(() => {})
+    }
+    return actualRpc(...args)
+  })
   try {
     await expect(advance(state().openThread('t-demo', 'codex', undefined, { targetId: 'local' }))).resolves.toBe(true)
     expect(state().sessions['codex:local']?.state.threads['t-demo']?.items.length).toBeGreaterThan(0)
@@ -118,6 +131,17 @@ it('重新激活工作台时在网络仍断开情况下显示上次已保存的�
     expect(state()).toMatchObject({ page: 'chat', selectedThreadId: 't-demo', eventsConnected: false })
     expect(state().cachedConversation).toMatchObject({ desktopId: conn.id, threadId: 't-demo' })
     expect(state().sessions['codex:local']?.state.threads['t-demo']?.items.length).toBeGreaterThan(0)
+
+    holdHistory = true
+    const session = state().sessions['codex:local']!
+    session.queueHistoryPending.add('other-thread')
+    window.__qnNetworkAvailable?.()
+    await vi.advanceTimersByTimeAsync(700)
+    expect(stalled).toHaveBeenCalledWith('thread/read')
+    expect(state()).toMatchObject({ cachedConversation: null, openingThread: null, selectedThreadId: 't-demo', eventsConnected: true })
+    expect(state().sessions['codex:local']).toMatchObject({ opened: true, linkInterrupted: false })
+    expect(session.loadedThreads.has('t-demo')).toBe(true)
+    expect(session.queueHistoryPending.has('other-thread')).toBe(true)
   } finally {
     await close()
   }

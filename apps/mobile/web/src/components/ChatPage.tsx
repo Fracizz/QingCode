@@ -106,14 +106,16 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const cancelLocalDraftSend = useApp((s) => s.cancelLocalDraftSend)
   const cached = useApp((s) => s.cachedConversation?.desktopId === activeId && s.cachedConversation?.targetId === selectedTargetId &&
     s.cachedConversation?.agent === selectedAgent && s.cachedConversation?.threadId === selectedThreadId ? s.cachedConversation : null)
+  const openingCurrent = useApp((s) => s.openingThread?.desktopId === activeId && s.openingThread?.targetId === selectedTargetId &&
+    s.openingThread?.agent === selectedAgent && s.openingThread?.threadId === selectedThreadId)
   const openFile = useApp((s) => s.openFile)
   const openDiff = useApp((s) => s.openDiff)
   const key = selectedTargetId ? sessionKey(selectedTargetId, selectedAgent) : ''
   const session = useApp(useShallow((s) => {
     const current = s.sessions[key]
     if (!current) return undefined
-    const { rpc, opened, linkInterrupted, accessSupported, openError } = current
-    return { rpc, opened, linkInterrupted, accessSupported, openError }
+    const { rpc, opened, linkInterrupted, recoveryError, accessSupported, openError } = current
+    return { rpc, opened, linkInterrupted, recoveryError, accessSupported, openError }
   }))
   const view = useApp((s) => selectedThreadId ? s.sessions[key]?.state.threads[selectedThreadId] : undefined)
   // accessMode 是本轮实际生效的档位；选择器显示已选档位（运行中修改时下一轮才生效）。
@@ -247,6 +249,8 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     && (!view.activeTurnId || !items.findLast((item) => isChatVisible(item)
       && (activeItemIds?.includes(item.id) ?? !view.turns?.length)))
   const syncing = !!(selectedThreadId && (cached || session?.linkInterrupted))
+  const syncError = syncing ? session?.recoveryError ?? session?.openError ??
+    (cached && !openingCurrent && !session?.linkInterrupted ? t('对话同步未完成') : null) : null
   const progress = !eventsConnected || syncing || approvals.length > 0 || (running && (turnError || retry)) ? null
     : running ? view.activity === 'input' ? t('等待输入…')
       : view.activity === 'pending' ? t('等待审批…')
@@ -317,7 +321,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     ? preferences?.threads[threadPreferenceKey(selectedTargetId, selectedAgent, selectedThreadId)]?.title : undefined) || thread?.title
     || (firstUser?.kind === 'user' ? firstUser.text.replace(/\s+/g, ' ').trim().slice(0, 60) : '')
   const subtitleProject = threadTitle ? project?.name : undefined
-  const statusLabel = !selectedThreadId ? null : !eventsConnected ? t('等待重连') : syncing ? t('正在同步对话…')
+  const statusLabel = !selectedThreadId ? null : !eventsConnected ? t('等待重连') : syncError ? t('对话同步未完成') : syncing ? t('正在同步对话…')
     : sessionStatusLabels[threadDisplayStatus(relatedThreads, selectedThreadId, thread?.activity)]
   const cwd = currentCwd({ projects, selectedProjectId })
   // 技能随 Agent、目标和项目变化；会话连上后再拉，Claude 空闲时强制刷新以带出刚装的技能。
@@ -426,7 +430,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     : !session.accessSupported ? t('当前电脑或目标服务版本暂不支持对话权限覆盖。')
     : !selectedThreadId || !view ? t('请先打开对话')
     : sending || compacting ? t('请先等待当前操作结束') : null
-  const threadActionOffline = !!cached || !eventsConnected || !session?.opened || !!session.linkInterrupted
+  const threadActionOffline = syncing || !eventsConnected || !session?.opened
   const threadActionBlocked = threadActionOffline ? t('请先连接当前 Agent') : !view ? t('请先打开对话') : null
   const reviewBlocked = untrusted ? t('项目未信任')
     : turnBusy ? t('请先等待当前操作结束') : compactionBlockedReason
@@ -603,6 +607,12 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
           />
         </div>
       )}
+      {eventsConnected && syncError && (
+        <div className="border-b border-qn-divider bg-qn-panel px-3 pt-2" role="status">
+          <Note message={syncError} tone="warn" actionLabel={t('重试')}
+            onAction={() => void useApp.getState().retryRecovery()} />
+        </div>
+      )}
       {approvals.length > 0 && (
         <button className="qn-row border-b border-qn-divider bg-qn-panel px-3 text-sm" type="button"
           onClick={() => approvalsRef.current?.scrollIntoView({ block: 'nearest' })}>
@@ -615,7 +625,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
       <div className="qn-chat-surface" style={{ '--chat-font': `${chatFont}px` } as CSSProperties}>
         <div className="relative flex min-h-0 flex-1 flex-col">
           <div ref={scrollRef} className="qn-body qn-scroll qn-pull-scroll" onScroll={updateScroll} aria-busy={reconnectPull.refreshing}>
-            {session?.openError && (
+            {!syncing && session?.openError && (
               <Note message={session.openError} tone="error" actionLabel={t('重试')}
                 onAction={() => { if (selectedTargetId) void ensureOpen(selectedTargetId, selectedAgent) }} />
             )}
@@ -633,7 +643,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
                 interrupted={interrupted} progress={lastVisible === timeline.length ? progress : null} turnError={currentError} retry={retry}
                 submittingId={submittingId} onCancelSubmit={localDraft && pendingDraft && !pendingDraft.createAttempt
                   ? () => void cancelLocalDraftSend() : undefined}
-                eventsConnected={eventsConnected} replyOffline={!!cached || !eventsConnected || !session?.opened || !!session.linkInterrupted || sending}
+                requestsOffline={threadActionOffline} replyOffline={threadActionOffline || sending}
                 approvalsRef={approvalsRef} onQuote={(text) => setQuote({ key: chatKey, text })}
                 revisionFor={revisionFor} forkAction={forkAction} />
               {lastVisible < timeline.length && (

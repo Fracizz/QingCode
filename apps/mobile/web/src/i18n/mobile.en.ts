@@ -616,6 +616,8 @@ export default {
   '已暂停': 'Paused',
   '等待重连': 'Reconnecting',
   '正在同步对话…': 'Syncing conversation…',
+  '对话同步未完成': 'Conversation sync incomplete',
+  '暂时无法接回对话': 'Could not reconnect to the conversation',
   '电脑代发': 'Queued on computer',
   '继续发送': 'Resume sending',
   '对话已归档': 'Conversation archived',

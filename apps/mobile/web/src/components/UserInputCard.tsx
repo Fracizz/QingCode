@@ -67,7 +67,7 @@ export function UserInputCard({ approval, submitting, offline, onSubmit, allowSk
         {questions.slice(index, index + 1).map((question) => {
           const draft = drafts[question.id] ?? initialUserInputDraft(question)
           return (
-            <fieldset key={question.id} className="min-w-0" disabled={disabled}>
+            <fieldset key={question.id} className="min-w-0" disabled={submitting}>
               <legend className="mb-2 whitespace-pre-wrap text-compact break-words">
                 {!paged && question.header && <span className="mr-2 text-xs text-qn-muted">{question.header}</span>}
                 {question.question}
