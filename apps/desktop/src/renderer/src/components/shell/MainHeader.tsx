@@ -114,7 +114,7 @@ export function MainHeader({ subagents, previewOpen = false }: {
     }
   }
 
-  // 网页预览占着右侧时先关掉它，已打开的侧聊随之露出。
+  // 浏览器面板占着右侧时先关掉它，已打开的侧聊随之露出。
   const showSideChat = () => {
     if (previewOpen) closeBrowserPreview()
     if (!side?.open) useCodex.getState().toggleSideChat()

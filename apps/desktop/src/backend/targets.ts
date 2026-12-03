@@ -402,7 +402,7 @@ export class TargetManager {
           resourcesPath: this.options.resourcesPath,
         }, endpoint, controller.signal, onDisconnect)
       } else {
-        throw new Error('当前连接无法打开网页预览')
+        throw new Error('当前连接无法打开网页')
       }
       controller.signal.throwIfAborted()
       return { id, port }

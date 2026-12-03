@@ -946,7 +946,6 @@ export default {
   '提交审批失败': 'Failed to submit the approval',
 
   // 以下提示随发送队列保存为中文，展示时经 translateMessage 翻译。
-  '上次发送结果未确认，请核对对话后再继续': 'Last send unconfirmed. Check the chat before resuming',
   '已恢复排队消息，等待继续发送': 'Queued messages restored. Resume to send',
   '队列已暂停': 'Queue paused',
   '电脑或目标服务暂不支持当前访问模式，请升级后重试': 'This access mode isn’t supported by the computer or target service. Update and try again',

@@ -13,7 +13,7 @@ export type DockPrefs = {
   filesWidth: number
   /** 工具列宽度 */
   toolWidth: number
-  /** 网页预览宽度，null 表示随工作区取默认宽度 */
+  /** 浏览器面板宽度，null 表示随工作区取默认宽度 */
   previewWidth: number | null
 }
 

@@ -131,7 +131,7 @@ it.each([
   }
 })
 
-it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程，支持从用户消息继续', async (agent) => {
+it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程，支持从中断消息继续和编辑', async (agent) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const initial = useCodex.getState()
@@ -142,6 +142,7 @@ it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程�
   const transport = new BackendCodexTransport(chat.targetId, chat.agent)
   const rpc = new CodexRpc(transport)
   const send = vi.fn(async () => true)
+  const sendRevision = vi.fn(async () => true)
   useCodex.setState({
     currentTargetId: chat.targetId, currentAgent: chat.agent, currentThreadId: 'parent', currentCwd: '/work',
     sessions: { [key]: {
@@ -160,7 +161,7 @@ it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程�
       openError: null, openFailure: null, agentVersion: null, lastSeq: null,
     } },
     pendingSends: { [pendingSendKey(chat)]: [{ id: 1, text: '排队消息', overrides: {}, input: [] }] },
-    send,
+    send, sendRevision,
   })
   useTargets.setState({ states: { [chat.targetId]: { id: chat.targetId, state: 'ready' } } })
   useCodex.getState().openSideChat()
@@ -216,6 +217,14 @@ it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程�
     expect(host.querySelector('[data-chat-item="resume"]')).toBeNull()
     await act(() => resume.click())
     expect(send).toHaveBeenCalledExactlyOnceWith('继续', { ...chat, sideKey })
+    const stoppedMessage = resume.closest('[data-chat-item]')!
+    const edit = stoppedMessage.querySelector<HTMLButtonElement>('button[aria-label="编辑消息"]')!
+    await act(() => edit.click())
+    expect(stoppedMessage.querySelector('textarea')?.value).toBe('检查配置')
+    await act(() => stoppedMessage.querySelector<HTMLButtonElement>('button[type="submit"]')!.click())
+    expect(sendRevision).toHaveBeenCalledExactlyOnceWith(chat, 'request', [
+      { type: 'text', text: '检查配置', text_elements: [] },
+    ], { sideKey, mode: agent === 'claude' ? 'append' : 'revert' })
     await act(() => useCodex.setState({ sessions: { [key]: session } }))
     await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="关闭分支对话"]')!.click())
     const dialog = document.querySelector('[role="dialog"]')!

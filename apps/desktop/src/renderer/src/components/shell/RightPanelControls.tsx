@@ -152,7 +152,7 @@ export function RightPanelControls({ showWorkspace, terminalExpanded, preview }:
           </MenuTrigger>
         </Tip>
         <MenuContent align="end">
-          {showPreviewItem && menuItem('preview', t('网页预览'), <Globe size={15} aria-hidden />, previewVisible)}
+          {showPreviewItem && menuItem('preview', t('浏览器'), <Globe size={15} aria-hidden />, previewVisible)}
           {DOCK_TOOLS.map(({ id, label, icon, hint }) => menuItem(id, label, icon, toolVisible === id, hint))}
           {(hasFiles || threadId) && <MenuSeparator />}
           {hasFiles && menuItem('files', t('已打开的文件'), <FileText size={15} aria-hidden />, filesVisible)}

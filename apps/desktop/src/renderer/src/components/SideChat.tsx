@@ -1,8 +1,8 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
 import { ChevronDown, ListChecks, Maximize2, MessagesSquare, MoreHorizontal, PanelRightClose, Quote, Target, X } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import type { CodexThreadAction, ItemView } from '@qn/codex-client'
-import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, codexQuotaBlocked, collectSubagents, currentTurnErrorEntryKey, interruptedContinueUserId, latestStoppedEntryKey, quietTurnDeadline, resolveAccessMode, sessionAccessOptions, stripUserAttachmentNotes, subagentAvatars, t, translateMessage, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, codexQuotaBlocked, collectSubagents, currentTurnErrorEntryKey, interruptedContinueUserId, latestStoppedEntryKey, messageRevisionModes, messageRevisionNote, quietTurnDeadline, resolveAccessMode, sessionAccessOptions, stripUserAttachmentNotes, subagentAvatars, t, translateMessage, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
 import { branchAccessSelection, getAccessSelection } from '../features/access/accessModel'
 import { useComposerShortcuts } from '../features/composer/shortcuts'
 import { useSetting } from '../features/settings/settingsStore'
@@ -65,6 +65,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
   const sideError = side?.error
   const endSideChat = useCodex((s) => s.endSideChat)
   const send = useCodex((s) => s.send)
+  const sendRevision = useCodex((s) => s.sendRevision)
   const sending = useCodex((s) => s.sending)
   const addSideAnnotation = useCodex((s) => s.addSideAnnotation)
   const editSideAnnotation = useCodex((s) => s.editSideAnnotation)
@@ -162,9 +163,17 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
       void send(t('继续'), { ...chat, sideKey: ownerKey })
     },
   } : undefined, [interrupted, chat, offline, sendPending, side?.ending, canContinue, compacting, approvals.length, scrollToBottom, send, ownerKey])
-  const messageOptions = useCallback((item: ItemView) => ({
-    continueAction: item.id === continueUserId ? continueAction : undefined,
-  }), [continueAction, continueUserId])
+  const revisions = useMemo(() => messageRevisionModes(view, capabilities, !side?.forked), [view, capabilities, side?.forked])
+  const messageOptions = useCallback<NonNullable<ComponentProps<typeof ChatTranscript>['messageOptions']>>((item) => {
+    const mode = interrupted && item.id === continueUserId && !side?.ending && !side?.restoring ? revisions.get(item.id) : undefined
+    return {
+      availableSkills: skillList?.items,
+      continueAction: item.id === continueUserId ? continueAction : undefined,
+      onEdit: mode && chat ? (_text, input) => sendRevision(chat, item.id, input, { mode, sideKey: ownerKey }) : undefined,
+      editNote: mode ? messageRevisionNote(mode) : undefined,
+      revisionScope: chatKey ?? undefined,
+    }
+  }, [interrupted, continueUserId, continueAction, side?.ending, side?.restoring, revisions, skillList?.items, chat, chatKey, sendRevision, ownerKey])
   const draftModel = useModels((state) => sideOpen && side && !sideThreadId
     ? side.draftModel ?? prefsFor(state, side.targetId, side.agent, side.parentThreadId) : undefined)
   const { draft, skills, knownSkills, setDraft, setSkills, submit, attach } = useChatDraft({

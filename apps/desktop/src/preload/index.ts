@@ -13,6 +13,17 @@ const isSmoke = new URLSearchParams(window.location.search).get('smoke') === '1'
 
 const browserPreview: BrowserPreviewApi = {
   open: (owner, url, options) => ipcRenderer.invoke('browser-preview:open', owner, url, options),
+  credentials: {
+    list: (target) => ipcRenderer.invoke('browser-preview:credentials-list', target),
+    save: (target, input) => ipcRenderer.invoke('browser-preview:credentials-save', target, input),
+    remove: (target, ids) => ipcRenderer.invoke('browser-preview:credentials-remove', target, ids),
+    previewCsv: (target) => ipcRenderer.invoke('browser-preview:credentials-preview-csv', target),
+    importCsv: (target, importId, ids, replace) => ipcRenderer.invoke('browser-preview:credentials-import-csv', target, importId, ids, replace),
+    discardCsv: (target, importId) => ipcRenderer.invoke('browser-preview:credentials-discard-csv', target, importId),
+    fill: (owner, id) => navigator.userActivation.isActive
+      ? ipcRenderer.invoke('browser-preview:credentials-fill', owner, id)
+      : Promise.resolve(false),
+  },
   setBounds: (owner, bounds) => ipcRenderer.invoke('browser-preview:bounds', owner, bounds),
   goBack: (owner) => ipcRenderer.invoke('browser-preview:back', owner),
   reload: (owner) => ipcRenderer.invoke('browser-preview:reload', owner),

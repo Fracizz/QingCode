@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, Check, Globe, MousePointer2, RotateCw, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, Globe, KeyRound, MousePointer2, RotateCw, X } from 'lucide-react'
 import { t } from '@qn/codex-client'
 import type { BrowserPreviewEvent } from '../../../../shared/browserPreview'
 import { EmptyState, ErrorNote, IconButton, Spinner } from '../../components/ui'
 import { cn } from '../../lib/cn'
 import { friendlyError } from '../../lib/errors'
 import { useSetting } from '../settings/settingsStore'
+import { BrowserAddressHistory, useBrowserAddressHistory } from './BrowserAddressHistory'
+import { BrowserCredentialsDialog } from './BrowserCredentialsDialog'
 import {
   formatPreviewSelection, parsePreviewAddress, previewMarkers, previewScreenshotFile, replacePreviewOrigin, upsertPreviewNote, type PreviewNote,
 } from './previewModel'
@@ -27,6 +29,7 @@ export type BrowserPreviewAnnotation = {
 
 export type BrowserPreviewPanelProps = {
   scopeKey: string
+  targetId?: string | null
   draftKey: string | null
   initialUrl?: string
   suspended?: boolean
@@ -59,11 +62,15 @@ export function BrowserPreviewPanel(props: BrowserPreviewPanelProps) {
 }
 
 function BrowserPreviewSurface({
-  draftKey, initialUrl, suspended, canAttachScreenshot = true, resolveUrl, onNavigate, onAddAnnotation, onClose,
+  targetId, draftKey, initialUrl, suspended, canAttachScreenshot = true, resolveUrl, onNavigate, onAddAnnotation, onClose,
 }: BrowserPreviewPanelProps) {
   const browser = window.qn?.browserPreview
+  const target = targetId ?? 'local'
+  const addressHistory = useBrowserAddressHistory(target)
   const sendKey = useSetting((settings) => settings.general.sendKey)
   const [input, setInput] = useState(initialUrl ?? '')
+  const [historyQuery, setHistoryQuery] = useState<string | null>(null)
+  const [accountsOpen, setAccountsOpen] = useState(false)
   const [owner, setOwner] = useState<string | null>(null)
   const [status, setStatus] = useState<PageStatus>('empty')
   const [canGoBack, setCanGoBack] = useState(false)
@@ -78,6 +85,7 @@ function BrowserPreviewSurface({
   const [annotationError, setAnnotationError] = useState<string | null>(null)
   const pane = useRef<HTMLDivElement>(null)
   const address = useRef<HTMLInputElement>(null)
+  const accountButton = useRef<HTMLButtonElement>(null)
   const selectButton = useRef<HTMLButtonElement>(null)
   const noteList = useRef<HTMLOListElement>(null)
   const restorePickerFocus = useRef(false)
@@ -100,7 +108,7 @@ function BrowserPreviewSurface({
     releaseResolution(previous.release)
   }, [browser])
 
-  const open = async (requested: string) => {
+  const open = async (requested: string, remember = false) => {
     const original = parsePreviewAddress(requested)
     if (!original) {
       setError(t('请输入有效的 HTTP(S) 地址或端口。'))
@@ -108,6 +116,7 @@ function BrowserPreviewSurface({
       return
     }
     if (!browser) return
+    if (remember) addressHistory.remember(original.href)
     const request = ++generation.current
     const previous = page.current
     const reuseForward = previous?.lockOrigin && previous.original.origin === original.origin
@@ -158,7 +167,7 @@ function BrowserPreviewSurface({
           setStatus('failed')
           setSelecting(false)
           pickingDraft.current = null
-          setError(t('远程预览已断开，点击刷新重新连接。'))
+          setError(t('远程网页连接已断开，点击刷新重新连接。'))
         })
         if (page.current !== live) {
           unsubscribe?.()
@@ -166,7 +175,10 @@ function BrowserPreviewSurface({
         }
         live.unsubscribe = unsubscribe
       }
-      const opened = await browser.open(live.owner, resolved.href, { lockOrigin: route.restrictOrigin })
+      const opened = await browser.open(live.owner, resolved.href, {
+        lockOrigin: route.restrictOrigin,
+        ...(browser.credentials && { credentialsTarget: target, originalOrigin: original.origin }),
+      })
       if (request !== generation.current || page.current !== live) return
       if (opened) {
         setOwner(live.owner)
@@ -175,7 +187,7 @@ function BrowserPreviewSurface({
         setOwner(null)
         setCanGoBack(false)
         setStatus('failed')
-        setError((message) => message ?? t('无法打开网页。请检查地址和开发服务器。'))
+        setError((message) => message ?? t('无法打开网页。请检查网址或服务器。'))
       }
     } catch (failure) {
       if (request !== generation.current) return
@@ -185,7 +197,7 @@ function BrowserPreviewSurface({
       setOwner(null)
       setCanGoBack(false)
       setStatus('failed')
-      setError(friendlyError(failure, t('无法打开网页。请检查地址和开发服务器。')))
+      setError(friendlyError(failure, t('无法打开网页。请检查网址或服务器。')))
     }
   }
 
@@ -214,12 +226,12 @@ function BrowserPreviewSurface({
       }
       case 'error':
         if (event.code === 'outside-forwarded-origin' || event.code === 'navigation-blocked') {
-          setError(event.code === 'outside-forwarded-origin' ? t('预览只能在当前转发的站点内跳转。') : t('预览只允许打开 HTTP(S) 网页。'))
+          setError(event.code === 'outside-forwarded-origin' ? t('只能在当前转发的站点内跳转。') : t('只允许打开 HTTP(S) 网页。'))
           if (!live.navigated) setStatus('failed')
           return
         }
         if (event.code === 'renderer-gone') setCanGoBack(false)
-        setError(t('无法打开网页。请检查地址和开发服务器。'))
+        setError(t('无法打开网页。请检查网址或服务器。'))
         setStatus('failed')
         return
       case 'selection-cancelled':
@@ -248,6 +260,8 @@ function BrowserPreviewSurface({
         resolvingRoute.current = false
         resolvingAddress.current = false
         closePage()
+        setHistoryQuery(null)
+        setAccountsOpen(false)
         if (onClose) {
           onClose()
           return
@@ -281,10 +295,12 @@ function BrowserPreviewSurface({
   }, [initialUrl])
 
   const showPage = status === 'ready' || (status === 'loading' && !!page.current?.navigated)
+  const historyOpen = historyQuery !== null && !suspended
+  const pageCovered = suspended || historyOpen || accountsOpen
   useLayoutEffect(() => {
     if (!browser || !owner || !pane.current) return
     const element = pane.current
-    if (suspended || !showPage) {
+    if (pageCovered || !showPage) {
       void browser.setBounds(owner, null).catch(() => {})
       return
     }
@@ -307,7 +323,7 @@ function BrowserPreviewSurface({
       window.removeEventListener('resize', sync)
       window.removeEventListener('scroll', sync, true)
     }
-  }, [browser, owner, showPage, suspended])
+  }, [browser, owner, showPage, pageCovered])
 
   const cancelPicking = useCallback(() => {
     if (!pickingDraft.current) return
@@ -369,7 +385,7 @@ function BrowserPreviewSurface({
     setError(null)
     setSuccess(0)
     void browser.reload(live.owner).catch(() => {
-      if (page.current === live) setError(t('无法打开网页。请检查地址和开发服务器。'))
+      if (page.current === live) setError(t('无法打开网页。请检查网址或服务器。'))
     })
   }
 
@@ -381,7 +397,7 @@ function BrowserPreviewSurface({
     setError(null)
     setSuccess(0)
     void browser.goBack(live.owner).catch(() => {
-      if (page.current === live) setError(t('无法打开网页。请检查地址和开发服务器。'))
+      if (page.current === live) setError(t('无法打开网页。请检查网址或服务器。'))
     })
   }
 
@@ -437,8 +453,12 @@ function BrowserPreviewSurface({
   const annotationNotice = draftMismatch
     ? (draftKey ? t('对话已切换，请返回原对话后添加批注') : t('请先结束当前草稿操作，再添加批注。'))
     : annotationError
+  const submitAddress = (url: string) => {
+    setHistoryQuery(null)
+    void open(url, true)
+  }
   return (
-    <section aria-label={t('网页预览')} className="@container flex min-h-0 min-w-0 flex-1 flex-col bg-qn-panel"
+    <section aria-label={t('浏览器')} className="@container flex min-h-0 min-w-0 flex-1 flex-col bg-qn-panel"
       onKeyDown={(event) => {
         if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
         if (!selecting) return
@@ -446,29 +466,48 @@ function BrowserPreviewSurface({
         event.preventDefault()
         event.stopPropagation()
       }}>
-      <form className="qn-toolbar flex h-9 shrink-0 items-center gap-1 border-b border-qn-border bg-qn-sidebar px-2"
-        onSubmit={(event) => { event.preventDefault(); void open(input) }}>
+      <form className="qn-toolbar relative flex h-9 shrink-0 items-center gap-1 border-b border-qn-border bg-qn-sidebar px-2"
+        onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setHistoryQuery(null) }}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape' && historyOpen && !event.nativeEvent.isComposing) {
+            event.preventDefault()
+            event.stopPropagation()
+            setHistoryQuery(null)
+          }
+        }}
+        onSubmit={(event) => { event.preventDefault(); submitAddress(input) }}>
         <IconButton size="sm" label={t('返回上一页')} disabled={!canGoBack || loading} onClick={goBack}>
           <ArrowLeft size={14} />
         </IconButton>
         <input ref={address} autoFocus={!initialUrl && !suspended} aria-label={t('网页地址')}
           className="qn-input h-7 min-w-0 flex-1 px-2 py-0 text-ui-sm placeholder:text-qn-muted"
           placeholder="http://localhost:5173" value={input} disabled={!browser} spellCheck={false} autoComplete="off"
-          onChange={(event) => { dirtyInput.current = true; setInput(event.target.value) }} />
+          onChange={(event) => {
+            dirtyInput.current = true
+            setInput(event.target.value)
+            if (historyOpen || addressHistory.urls.length) setHistoryQuery(event.target.value)
+          }} />
+        <BrowserAddressHistory open={historyOpen} disabled={!browser} history={addressHistory} query={historyQuery ?? ''}
+          onToggle={(shown) => setHistoryQuery(shown ? '' : null)} onChoose={submitAddress} />
         <IconButton size="sm" type="submit" label={t('打开网页')} disabled={!browser || !input.trim()}>
           <ArrowRight size={14} />
         </IconButton>
         <IconButton size="sm" label={t('刷新')} disabled={status === 'empty' || loading} onClick={refresh}>
           <RotateCw size={14} className={cn(loading && 'animate-spin motion-reduce:animate-none')} />
         </IconButton>
+        {browser?.credentials && <IconButton ref={accountButton} size="sm" label={t('网站账号与密码')}
+          onClick={() => { cancelPicking(); setHistoryQuery(null); setAccountsOpen(true) }}><KeyRound size={14} /></IconButton>}
         <IconButton size="sm" ref={selectButton} label={selectLabel}
           aria-pressed={selecting} className={cn('@md:w-auto @md:gap-1.5 @md:px-2', selecting && 'bg-qn-active text-qn-text')}
           disabled={!canPick} onClick={() => void beginPicking()}>
           <MousePointer2 size={14} />
           <span className="hidden whitespace-nowrap text-ui-sm @md:inline">{selectLabel}</span>
         </IconButton>
-        {onClose && <IconButton size="sm" label={t('关闭网页预览')} onClick={onClose}><X size={14} /></IconButton>}
+        {onClose && <IconButton size="sm" label={t('关闭浏览器')} onClick={onClose}><X size={14} /></IconButton>}
       </form>
+      {accountsOpen && browser?.credentials && <BrowserCredentialsDialog key={target} api={browser.credentials} target={target}
+        currentOrigin={status === 'ready' && pageUrl ? parsePreviewAddress(pageUrl)?.origin : undefined}
+        owner={status === 'ready' ? owner : null} trigger={accountButton} onClose={() => setAccountsOpen(false)} />}
       {error && <ErrorNote message={error} variant="inline" onClose={() => setError(null)} />}
       {/* 操作提示直接浮在网页底部；这里只留读屏状态，避免出现提示条时网页视图被挤压重排。 */}
       <p role="status" className="sr-only">{selecting ? t('点击网页中的元素开始批注，按 Esc 退出选取。') : ''}</p>
@@ -476,7 +515,7 @@ function BrowserPreviewSurface({
         {loading && <Spinner label={t('正在加载网页…')} />}
         {status === 'empty' && <EmptyState className="flex flex-col items-center gap-2">
           <Globe size={20} aria-hidden="true" />
-          {browser ? t('输入开发服务器地址或端口即可预览。') : t('网页预览不可用。')}
+          {browser ? t('输入网址、开发服务器地址或端口。') : t('内置浏览器不可用。')}
         </EmptyState>}
       </div>
       {notes.length > 0 && <PreviewNotes notes={notes} listRef={noteList} sendKey={sendKey}

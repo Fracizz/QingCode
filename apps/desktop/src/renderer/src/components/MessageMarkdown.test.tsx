@@ -41,7 +41,7 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
-it('回复链接默认打开网页预览，右键可用系统浏览器或复制原地址', async () => {
+it('回复链接默认打开内置浏览器，右键可用系统浏览器或复制原地址', async () => {
   const url = 'https://example.com/docs?q=one%20two#start'
   const openExternalLink = vi.fn(async () => true)
   vi.stubGlobal('qn', { browserPreview: {}, openExternalLink, requestPort: vi.fn() })
@@ -98,7 +98,7 @@ it('回复链接默认打开网页预览，右键可用系统浏览器或复制�
   }
 })
 
-it('没有项目时点击链接也能从设置页打开网页预览', async () => {
+it('没有项目时点击链接也能从设置页打开内置浏览器', async () => {
   const url = 'https://example.com/help'
   const openExternalLink = vi.fn(async () => true)
   vi.stubGlobal('qn', { browserPreview: {}, openExternalLink, requestPort: vi.fn() })

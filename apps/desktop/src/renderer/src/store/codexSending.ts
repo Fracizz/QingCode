@@ -213,7 +213,7 @@ export function createCodexSending({ get, set }: CodexStore, {
   const actions: Pick<CodexState, 'send' | 'sendRevision' | 'removePendingSend' | 'retryPendingSend' | 'holdPendingSend' |
     'editPendingSend' | 'steerPendingSend' | 'interruptPendingSend' | 'sendPendingInNewThread' | 'compactConversation'> = {
     sendRevision: createCodexRevision({ get, set }, {
-      sessions, threads, turns, changingParentThreads, submitting, updatePending, nextQueueId: () => ++nextPendingId, flushPending,
+      sessions, threads, turns, patchSide, changingParentThreads, submitting, updatePending, nextQueueId: () => ++nextPendingId, flushPending,
     }),
     send: async (text, options) => {
       const trimmed = text.trim()

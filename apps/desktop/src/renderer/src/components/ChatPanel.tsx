@@ -2,9 +2,9 @@ import { lazy, memo, Suspense, useCallback, useLayoutEffect, useMemo, useRef, us
 import { Folder, Monitor, Server } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import type { CodexRpcLike, ItemView, ThreadView, TurnEntry } from '@qn/codex-client'
-import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, branchPoint, collectSubagents, DRAFT_THREAD_ID,
-  currentTurnErrorEntryKey, interruptedContinueUserId, interruptedTurnUserId, latestStoppedEntryKey, quietTurnDeadline, sessionAccessOptions, t, translateMessage,
-  canReviseMessage, canSendAfterInterruption, turnOpeningMessages, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, collectSubagents, DRAFT_THREAD_ID,
+  currentTurnErrorEntryKey, interruptedContinueUserId, latestStoppedEntryKey, quietTurnDeadline, sessionAccessOptions, t, translateMessage,
+  canSendAfterInterruption, messageRevisionModes, messageRevisionNote, turnOpeningMessages, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
 import { sideChatExcerpt } from '../lib/annotations'
 import { agentLabel, sessionKey } from '../lib/agents'
 import { getAccessMode } from '../features/access/accessModel'
@@ -70,7 +70,7 @@ function BrowserPreviewDock({ children }: { children: ReactNode }) {
     <aside className="relative flex min-h-0 min-w-0 shrink-0 flex-col border-l border-qn-border bg-qn-panel" style={{ width }}>
       <ResizeHandle orientation="vertical" direction={-1} value={width} min={min} max={max}
         onChange={setPreviewWidth} onReset={() => setPreviewWidth(null)}
-        label={t('调整网页预览宽度')} className="absolute inset-y-0 -left-1 z-10" />
+        label={t('调整浏览器宽度')} className="absolute inset-y-0 -left-1 z-10" />
       {children}
     </aside>
   )
@@ -201,12 +201,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
   // 从开启一轮的消息定位回退边界。
   const running = view?.status === 'running'
   const turnOpeners = useMemo(() => running ? noTurnOpeners : turnOpeningMessages(view), [running, view?.items, view?.turns])
-  const interruptedUserId = interruptedTurnUserId(view)
-  // Claude SDK 恢复到已有消息边界；首轮之前没有可用边界。
-  const startingMessage = useMemo(() => {
-    const first = turnOpeners.keys().next().value ?? interruptedUserId
-    return first && branchPoint(view, first)?.kind === 'start' ? first : null
-  }, [turnOpeners, view?.historyCursor, interruptedUserId])
+  const revisions = useMemo(() => messageRevisionModes(view, revisionCaps), [view, revisionCaps])
   const [rewinding,setRewinding] = useState<{ key: string | null; turnId: string } | null>(null)
   const approvals = useCodex(currentThreadApprovals)
   const activeItems = running ? view.turns?.find((turn) => turn.id === view.activeTurnId)?.itemIds : undefined
@@ -268,22 +263,18 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
   }, [turnByItem, confirmingCurrentThread, currentThreadId, activeTurnId, currentAgent, forkThread])
   const messageOptions = useCallback<NonNullable<ComponentProps<typeof ChatTranscript>['messageOptions']>>((item) => {
     const turnId = turnOpeners.get(item.id)
-    const stoppedUser = item.id === interruptedUserId
-    const editable = !confirmingCurrentThread && !!messageChat && item.kind === 'user' &&
-      (revisionCaps.revertFirstTurn || item.id !== startingMessage) &&
-      (stoppedUser ? revisionCaps.revert
-        : !item.pending && canReviseMessage(revisionCaps, running, item.id, turnOpeners))
+    const mode = confirmingCurrentThread ? undefined : revisions.get(item.id)
     return {
       availableSkills: skillList?.items,
       continueAction: item.id === continueUserId ? continueAction : undefined,
-      onEdit: editable && messageChat ? (_text, input) => sendRevision(messageChat, item.id, input) : undefined,
+      onEdit: mode && messageChat ? (_text, input) => sendRevision(messageChat, item.id, input, { mode }) : undefined,
       revisionScope: messageChat ? pendingSendKey(messageChat) : undefined,
-      editNote: editable ? t('这条消息及之后的旧对话将被替换。') : undefined,
+      editNote: mode ? messageRevisionNote(mode) : undefined,
       onRewind: !confirmingCurrentThread && rewindFiles && !running && turnId && item.kind === 'user'
         ? () => setRewinding({ key: chatKey, turnId })
         : undefined,
     }
-  }, [turnOpeners, interruptedUserId, confirmingCurrentThread, messageChat, revisionCaps, startingMessage, running, skillList?.items, continueUserId, continueAction, sendRevision, rewindFiles, chatKey])
+  }, [turnOpeners, revisions, confirmingCurrentThread, messageChat, running, skillList?.items, continueUserId, continueAction, sendRevision, rewindFiles, chatKey])
 
   const target = targets.find((item) => item.id === currentTargetId)
   const project = projects.find((item) => item.id === selectedProjectId)
@@ -516,7 +507,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
       <BrowserPreviewDock>
         <Suspense fallback={<div className="m-auto"><Spinner label={t('正在加载…')} /></div>}>
           <BrowserPreviewPanel key={browserPreview.id}
-            scopeKey={browserPreview.scope} initialUrl={browserPreview.initialUrl}
+            scopeKey={browserPreview.scope} targetId={browserPreview.targetId} initialUrl={browserPreview.initialUrl}
             suspended={!visible || previewObscured}
             draftKey={previewCanAnnotate && !editing && !confirmingCurrentThread && !sending ? draftKey : null}
             canAttachScreenshot={attach.imageSupport.allowed}

@@ -1,6 +1,6 @@
 import {
-  AGENT_CAPABILITIES, canReviseMessage, interruptedTurnUserId, loadRecentThreadHistory, openThreadHistory,
-  revisionOutcomeUnconfirmed, t, turnOpeningMessages, truncateThreadHistory,
+  AGENT_CAPABILITIES, canSendAfterInterruption, loadRecentThreadHistory, messageRevisionModes, openThreadHistory,
+  revisionOutcomeUnconfirmed, t, truncateThreadHistory,
   userItemFromInput, type UserInput,
 } from '@qn/codex-client'
 import { friendlyError } from '../lib/errors'
@@ -10,19 +10,21 @@ import { turnInputSizeProblem } from '../features/composer/images'
 import { overridesFor, prefsFor, useModels } from './models'
 import { markThreadUnread } from './unreadSync'
 import {
-  isMainChat, isOpeningChat, pendingSendKey, type ChatAddress,
+  currentChatKey, isMainChat, isOpeningChat, parentAddress, pendingSendKey, type ChatAddress,
   type CodexState, type CodexStore, type PendingSend,
 } from './codexState'
 import type { createCodexSessions } from './codexSessions'
+import type { createCodexSideChats } from './codexSideChats'
 import type { createCodexThreads } from './codexThreads'
 import type { createCodexTurns } from './codexTurns'
 
 export function createCodexRevision({ get, set }: CodexStore, {
-  sessions, threads, turns, changingParentThreads, submitting, updatePending, nextQueueId, flushPending,
+  sessions, threads, turns, patchSide, changingParentThreads, submitting, updatePending, nextQueueId, flushPending,
 }: {
   sessions: Pick<ReturnType<typeof createCodexSessions>, 'configDirFor' | 'patchSession'>
   threads: Pick<ReturnType<typeof createCodexThreads>, 'refreshThreadListsFor' | 'threadNavigationToken'>
-  turns: Pick<ReturnType<typeof createCodexTurns>, 'addPendingUser' | 'removePendingUser' | 'startTurn'>
+  turns: Pick<ReturnType<typeof createCodexTurns>, 'removePendingUser' | 'startTurn'>
+  patchSide: ReturnType<typeof createCodexSideChats>['patchSide']
   changingParentThreads: Set<string>
   submitting: Set<string>
   updatePending: (chat: ChatAddress, update: (list: PendingSend[]) => PendingSend[]) => void
@@ -31,20 +33,33 @@ export function createCodexRevision({ get, set }: CodexStore, {
 }): CodexState['sendRevision'] {
   const { configDirFor, patchSession } = sessions
   const { refreshThreadListsFor, threadNavigationToken } = threads
-  const { addPendingUser, removePendingUser, startTurn } = turns
+  const { removePendingUser, startTurn } = turns
 
-  return async (chat, itemId, input) => {
+  return async (chat, itemId, input, { mode = 'revert', sideKey } = {}) => {
     const { targetId, agent, threadId } = chat
     const state = get()
     const key = pendingSendKey(chat)
     const session = state.sessions[sessionKey(targetId, agent)]
     const view = session?.state.threads[threadId]
     const caps = AGENT_CAPABILITIES[agent]
-    if (!caps.revert || !isMainChat(state, chat) || isOpeningChat(state, chat) || !input.length || state.sending ||
-      submitting.has(key) || changingParentThreads.has(key)) return false
     const token = threadNavigationToken()
-    const isCurrent = () => token === threadNavigationToken() && isMainChat(get(), chat)
-    const report = (error: string | null) => { if (isCurrent()) set({ error }) }
+    const side = sideKey ? state.sideChats[sideKey] : undefined
+    const isCurrent = () => {
+      const current = get()
+      if (token !== threadNavigationToken()) return false
+      if (!sideKey) return isMainChat(current, chat) && !isOpeningChat(current, chat)
+      const active = current.sideChats[sideKey]
+      return !!active?.open && !active.expired && !active.ending && !active.restoring &&
+        active.targetId === targetId && active.agent === agent && active.threadId === threadId &&
+        active.draftId === side?.draftId && sideKey === currentChatKey(current) && !isOpeningChat(current, parentAddress(active))
+    }
+    if (!isCurrent() || side?.busy || !input.length || state.sending || submitting.has(key) ||
+      changingParentThreads.has(key) || (side && changingParentThreads.has(pendingSendKey(parentAddress(side))))) return false
+    const report = (error: string | null) => {
+      if (!isCurrent()) return
+      if (sideKey) patchSide(sideKey, { error })
+      else set({ error })
+    }
     const sizeProblem = turnInputSizeProblem(adaptTurnInput(agent, input))
     if (sizeProblem) {
       report(sizeProblem)
@@ -64,14 +79,13 @@ export function createCodexRevision({ get, set }: CodexStore, {
       return !!live?.opened && live.rpc === session.rpc && live.openedConfig === session.openedConfig &&
         live.openedConfig?.directory === configDirFor(targetId, agent)
     }
-    const interruptedOpening = interruptedTurnUserId(view) === itemId
-    const turn = interruptedOpening ? view?.turns?.at(-1) : view?.turns?.find((item) => item.itemIds.includes(itemId))
-    if (!turn || !view?.items.some((item) => item.id === itemId && item.kind === 'user' && (!item.pending || interruptedOpening))) {
+    const turn = view?.turns?.findLast((item) => item.itemIds.includes(itemId))
+    if (!view || messageRevisionModes(view, caps, !!side && !side.forked).get(itemId) !== mode) {
       report(t('未找到原消息的轮次，请重新打开对话后再试'))
       return false
     }
-    if (!interruptedOpening && !canReviseMessage(caps, false, itemId, turnOpeningMessages(view))) {
-      report(t('只能从开启一轮的消息重新发送'))
+    if (mode === 'append' && !canSendAfterInterruption(view, state.pendingSends[key]?.[0])) {
+      report(t('请先等待当前操作结束'))
       return false
     }
     report(null)
@@ -84,46 +98,52 @@ export function createCodexRevision({ get, set }: CodexStore, {
     let reverted = false
     let submitted = false
     submitting.add(key)
+    if (sideKey) patchSide(sideKey, { busy: true })
     try {
-      // 从原会话移除选中轮次及其后续历史，再发送修改后的内容。
-      revertRequested = true
-      const result = await session.rpc.request('thread/revert', { threadId, beforeTurnId: turn.id })
-      if (result?.thread?.id !== threadId) throw new Error(t('返回的对话与所选对话不一致，请重试'))
-      reverted = true
-      if (!isSessionCurrent()) throw new Error(t('连接或配置目录已切换，请重新打开对话'))
-      const beforeItemId = turn.itemIds.find((id) => view.items.some((item) => item.id === id))
-      patchSession(session.key, (value) => ({
-        ...value,
-        state: truncateThreadHistory(value.state, threadId, turn.id, beforeItemId),
-      }))
-      const before = get().sessions[session.key]?.state.threads[threadId]
-      const history = await openThreadHistory(session.rpc, threadId, 'read', isSessionCurrent)
-      if (!isSessionCurrent()) throw new Error(t('连接或配置目录已切换，请重新打开对话'))
-      patchSession(session.key, (value) => ({
-        ...value, state: loadRecentThreadHistory(value.state, history.thread, history.earlier, before),
-      }))
+      let cwd = side?.cwd ?? state.currentCwd
+      if (mode === 'revert' && turn) {
+        // 从原会话移除选中轮次及其后续历史，再发送修改后的内容。
+        revertRequested = true
+        const result = await session.rpc.request('thread/revert', { threadId, beforeTurnId: turn.id })
+        if (result?.thread?.id !== threadId) throw new Error(t('返回的对话与所选对话不一致，请重试'))
+        reverted = true
+        if (!isSessionCurrent()) throw new Error(t('连接或配置目录已切换，请重新打开对话'))
+        const beforeItemId = turn.itemIds.find((id) => view.items.some((item) => item.id === id))
+        patchSession(session.key, (value) => ({
+          ...value,
+          state: truncateThreadHistory(value.state, threadId, turn.id, beforeItemId),
+        }))
+        const before = get().sessions[session.key]?.state.threads[threadId]
+        const history = await openThreadHistory(session.rpc, threadId, 'read', isSessionCurrent)
+        if (!isSessionCurrent()) throw new Error(t('连接或配置目录已切换，请重新打开对话'))
+        patchSession(session.key, (value) => ({
+          ...value, state: loadRecentThreadHistory(value.state, history.thread, history.earlier, before),
+        }))
+        cwd = history.thread.cwd || cwd
+      }
       if (!isCurrent()) throw new Error(t('对话已切换，请重新打开后发送'))
-      addPendingUser(session.key, threadId, pendingUser)
-      submitted = true
-      await startTurn(session, threadId, input, overrides, pendingUser)
+      await startTurn(session, threadId, input, overrides, pendingUser, () => { submitted = true })
       if (isCurrent()) markThreadUnread(targetId, agent, threadId, false)
-      refreshThreadListsFor(targetId, agent, threadId, history.thread.cwd || undefined)
+      if (!side || side.forked) refreshThreadListsFor(targetId, agent, threadId, cwd || undefined)
       return true
     } catch (error) {
       removePendingUser(session.key, [threadId], pendingUser.id)
       const message = friendlyError(error, t('发送修订失败'))
       const revertUnconfirmed = revertRequested && !reverted && revisionOutcomeUnconfirmed(error)
+      const sendUnconfirmed = submitted && revisionOutcomeUnconfirmed(error)
       if (reverted || revertUnconfirmed) {
         const text = input.find((item) => item.type === 'text')?.text ?? ''
         const reason = revertUnconfirmed ? t('历史回退结果未确认，请核对对话后再继续')
-          : submitted && revisionOutcomeUnconfirmed(error) ? t('上次发送结果未确认，请核对对话后再继续')
+          : sendUnconfirmed ? t('上次发送结果未确认，请核对对话后再继续')
             : t('历史已回退，修改后的消息已放入队列')
         updatePending(chat, (list) => [{ id: nextQueueId(), text, input, overrides, error: reason }, ...list])
       }
-      report(reverted ? t('历史已回退，但修改后的消息未确认发送成功。{message}', { message }) : message)
+      report(reverted ? t('历史已回退，但修改后的消息未确认发送成功。{message}', { message })
+        : sendUnconfirmed ? t('上次发送结果未确认，请核对对话后再继续') : message)
       return false
     } finally {
       submitting.delete(key)
+      if (sideKey && get().sideChats[sideKey]?.draftId === side?.draftId) patchSide(sideKey, { busy: false })
       void flushPending(chat)
     }
   }

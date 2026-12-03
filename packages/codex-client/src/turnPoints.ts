@@ -2,6 +2,7 @@
 
 import type { ItemView, ThreadView, TurnMeta } from './conversation'
 import { CodexRpcError } from './rpc'
+import { t } from '../../protocol/src/i18n'
 
 /** 条目 → 所属轮次。重新载入后同一条目可能同时有实时记录和历史记录，后写入的（历史）优先。 */
 function turnsByItem(turns: readonly TurnMeta[] | undefined): Map<string, TurnMeta> {
@@ -135,6 +136,42 @@ export function canReviseMessage(
   turnOpeners: ReadonlyMap<string, string>,
 ): boolean {
   return !running && caps.revert && (caps.revertSteeredTurn || turnOpeners.has(itemId))
+}
+
+export type MessageRevisionMode = 'revert' | 'append'
+
+export function messageRevisionNote(mode: MessageRevisionMode): string {
+  return mode === 'append' ? t('修改后的消息将在当前对话开启新一轮。') : t('这条消息及之后的旧对话将被替换。')
+}
+
+/** 中断的消息可以重发。没有可回退的历史边界时，在原对话开启新一轮。 */
+export function messageRevisionModes(
+  view: ThreadView | undefined,
+  caps: { revert: boolean; revertSteeredTurn: boolean; revertFirstTurn: boolean },
+  ephemeral = false,
+): ReadonlyMap<string, MessageRevisionMode> {
+  const modes = new Map<string, MessageRevisionMode>()
+  if (!view || view.status === 'running') return modes
+
+  const openers = turnOpeningMessages(view)
+  const stoppedOpening = interruptedTurnUserId(view)
+  const stoppedMessage = interruptedContinueUserId(view)
+  const owners = turnsByItem(view.turns)
+  const stoppedOpener = (id: string) => id === stoppedOpening || (id === stoppedMessage && owners.get(id)?.outcome === 'interrupted')
+  const first = caps.revertFirstTurn ? undefined : view.items.find((item) => openers.has(item.id) || stoppedOpener(item.id))?.id
+  const firstPoint = first ? branchPoint(view, first) : undefined
+  for (const item of view.items) {
+    const stopped = stoppedOpener(item.id)
+    if (item.kind !== 'user' || item.sendError || item.pendingSteer || (item.pending && !stopped)) continue
+    const hasBoundary = owners.has(item.id) && !ephemeral &&
+      (item.id !== first || (firstPoint !== null && firstPoint?.kind !== 'start'))
+    if (hasBoundary && caps.revert && (stopped || canReviseMessage(caps, false, item.id, openers))) {
+      modes.set(item.id, 'revert')
+    } else if (item.id === stoppedMessage) {
+      modes.set(item.id, 'append')
+    }
+  }
+  return modes
 }
 
 /** 超时或断线时，Agent 可能已经执行，恢复队列前由用户核对。 */
