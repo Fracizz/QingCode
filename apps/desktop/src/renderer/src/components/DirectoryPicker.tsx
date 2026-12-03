@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { ArrowUp, ChevronLeft, ChevronRight, Folder, FolderPlus, Pencil } from 'lucide-react'
 import { t, translateMessage } from '@qn/codex-client'
 import { describeWorkspaceError, detectPathStyle, joinPath, validateEntryName } from '../features/explorer/treeModel'
@@ -19,6 +19,7 @@ import {
   type PathHistory,
 } from '../lib/directory'
 import { friendlyError } from '../lib/errors'
+import { SearchField } from './SearchField'
 import { EmptyState, ErrorNote, IconButton, Modal, Spinner } from './ui'
 
 type DirectoryDraft = { name: string; original?: string }
@@ -39,6 +40,7 @@ export function DirectoryPicker({
 }) {
   const [history, setHistory] = useState<PathHistory>({ entries: [], index: -1 })
   const [input, setInput] = useState('')
+  const [search, setSearch] = useState('')
   const [entries, setEntries] = useState<FsEntry[]>([])
   const [listedPath, setListedPath] = useState('')
   const [selected, setSelected] = useState<string | null>(null)
@@ -46,6 +48,8 @@ export function DirectoryPicker({
   const [draft, setDraft] = useState<DirectoryDraft | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const searchInput = useRef<HTMLInputElement>(null)
+  const list = useRef<HTMLDivElement>(null)
 
   const loadDir = useCallback(
     async (path: string, selectName?: string) => {
@@ -53,6 +57,7 @@ export function DirectoryPicker({
       setListedPath('')
       setError(null)
       setSelected(null)
+      setSearch('')
       try {
         const result = await call('server.req', {
           targetId,
@@ -180,7 +185,18 @@ export function DirectoryPicker({
     }
   }
 
-  const directories = entries.filter((entry) => entry.kind === 'dir' || entry.kind === 'symlink')
+  const updateSearch = (value: string) => {
+    setSearch(value)
+    if (list.current) list.current.scrollTop = 0
+  }
+
+  const searchTerm = search.trim().toLowerCase()
+  const directories = entries.filter((entry) => {
+    if (!searchTerm) return entry.kind === 'dir' || entry.kind === 'symlink'
+    // 列表中的链接未区分目标类型，搜索只匹配已确认的子目录。
+    return entry.kind === 'dir' && entry.name.toLowerCase().includes(searchTerm)
+  })
+  const selectedDirectory = directories.find((entry) => entry.name === selected)
   const navigationDisabled = loading || saving || draft !== null
   const canEdit = !navigationDisabled && absolutePath.test(listedPath)
   const renaming = draft?.original !== undefined
@@ -231,29 +247,46 @@ export function DirectoryPicker({
             {t('转到')}
           </button>
         </div>
-        <div className="flex flex-wrap items-center gap-1">
-          <IconButton
-            label={t('后退')}
-            disabled={navigationDisabled || !canGoBack(history)}
-            onClick={() => move(goBack(history))}
-          >
-            <ChevronLeft size={15} />
-          </IconButton>
-          <IconButton
-            label={t('前进')}
-            disabled={navigationDisabled || !canGoForward(history)}
-            onClick={() => move(goForward(history))}
-          >
-            <ChevronRight size={15} />
-          </IconButton>
-          <IconButton
-            label={t('上级目录')}
-            disabled={navigationDisabled || !currentPath(history)}
-            onClick={() => move(goUp(history))}
-          >
-            <ArrowUp size={15} />
-          </IconButton>
-          {loading && <Spinner label={t('读取目录…')} />}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1">
+            <IconButton
+              label={t('后退')}
+              disabled={navigationDisabled || !canGoBack(history)}
+              onClick={() => move(goBack(history))}
+            >
+              <ChevronLeft size={15} />
+            </IconButton>
+            <IconButton
+              label={t('前进')}
+              disabled={navigationDisabled || !canGoForward(history)}
+              onClick={() => move(goForward(history))}
+            >
+              <ChevronRight size={15} />
+            </IconButton>
+            <IconButton
+              label={t('上级目录')}
+              disabled={navigationDisabled || !currentPath(history)}
+              onClick={() => move(goUp(history))}
+            >
+              <ArrowUp size={15} />
+            </IconButton>
+            {loading && <Spinner label={t('读取目录…')} />}
+          </div>
+          <SearchField
+            boxed
+            ref={searchInput}
+            className="ml-auto grow basis-44 sm:max-w-64"
+            role="searchbox"
+            label={t('搜索当前目录的子目录')}
+            placeholder={t('搜索子目录')}
+            value={search}
+            disabled={navigationDisabled || !listedPath}
+            onChange={(event) => updateSearch(event.target.value)}
+            onClear={search && !navigationDisabled ? () => {
+              updateSearch('')
+              searchInput.current?.focus()
+            } : undefined}
+          />
           <div className="ml-auto flex flex-wrap gap-2">
             <button
               className="qn-button-subtle inline-flex items-center gap-1.5"
@@ -267,9 +300,9 @@ export function DirectoryPicker({
             <button
               className="qn-button-subtle inline-flex items-center gap-1.5"
               type="button"
-              disabled={!canEdit || selected === null}
+              disabled={!canEdit || !selectedDirectory}
               onClick={() => {
-                if (selected !== null) startEdit(selected)
+                if (selectedDirectory) startEdit(selectedDirectory.name)
               }}
             >
               <Pencil size={15} aria-hidden />
@@ -318,9 +351,9 @@ export function DirectoryPicker({
           </form>
         )}
         <ErrorNote message={error} onClose={() => setError(null)} />
-        <div className="qn-scroll h-64 space-y-0.5 overflow-y-auto rounded-lg bg-qn-inset p-1">
+        <div ref={list} className="qn-scroll h-64 space-y-0.5 overflow-y-auto rounded-lg bg-qn-inset p-1">
           {directories.length === 0 && !loading && (
-            <EmptyState>{t('没有子目录，可返回上级或输入完整路径。')}</EmptyState>
+            <EmptyState>{searchTerm ? t('没有匹配的子目录') : t('没有子目录，可返回上级或输入完整路径。')}</EmptyState>
           )}
           {directories.map((entry) => (
             <button
