@@ -333,7 +333,9 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
   discoverWorkspaceSessions: (projects: readonly Project[], refreshSettings?: boolean) => Promise<DiscoveredThread[]>
   newThread: (agent?: AgentKind, workspace?: WorkspaceProject, preset?: AgentPreset, signal?: AbortSignal) => Promise<boolean>
   openLocalDraft: (agent: AgentKind, workspace: WorkspaceProject, preset?: AgentPreset, signal?: AbortSignal) => Promise<boolean>
+  openSavedLocalDraft: (id: string, workspace: WorkspaceProject) => boolean
   cancelLocalDraftSend: () => Promise<boolean>
+  continueLocalDraftConversation: () => Promise<boolean>
   openThread: (id: string, agent?: AgentKind, workspace?: WorkspaceProject, options?: {
     restoring?: boolean; targetId?: string; refreshing?: boolean; attempt?: number
   }) => Promise<boolean>
@@ -691,6 +693,7 @@ export const useApp = create<AppState>((set, get, api) => {
   })
 
   const completeLocalDraft = async (item: LocalConversationDraft, pending: PendingDraftSend, threadId: string, epoch: number): Promise<void> => {
+    const navigation = navigationEpoch
     const { id, desktopId, fp, agent, project } = item
     const targetId = project.targetId
     const address = { desktopId, targetId, agent, threadId }
@@ -729,7 +732,8 @@ export const useApp = create<AppState>((set, get, api) => {
       return next
     })
     const current = get()
-    if (stillSelected && current.page === 'chat' && current.selectedThreadId === threadId && current.activeId === desktopId &&
+    if (stillSelected && navigation === navigationEpoch && !current.openingThread && current.page === 'chat' &&
+      current.selectedThreadId === threadId && current.activeId === desktopId &&
       !current.sessions[sessionKey(targetId, agent)]?.state.threads[threadId]?.items.some((entry) => entry.kind === 'user' && !entry.pending)) {
       void current.openThread(threadId, agent, undefined, { refreshing: true, targetId })
     }
@@ -751,11 +755,13 @@ export const useApp = create<AppState>((set, get, api) => {
     if (!conn || !state.eventsConnected || state.needsRepair[conn.id] || desktopConnection.inBackground()) return
     for (const item of Object.values(state.localDrafts)) {
       const { id } = item
-      if (item.desktopId !== conn.id || item.fp !== conn.fp || !item.pending || item.pending.error || draftFlights.has(id) || draftRetry.has(id)) continue
+      if (item.desktopId !== conn.id || item.fp !== conn.fp || !item.pending || draftFlights.has(id) || draftRetry.has(id)) continue
+      if (item.pending.error && (!item.pending.threadId || !item.pending.sendAttempt || !localSelectionMatches(item, state))) continue
+      let recheck = false
       const task = runLocalDraftSend(id).catch(async (err: unknown) => {
         const latest = get().localDrafts[id]
         const pending = latest?.pending
-        if (!latest || !pending || errorCode(err) === 'cancelled') return
+        if (!latest || !pending || pending.error || errorCode(err) === 'cancelled') return
         const legacyUnconfirmed = pending.sendAttempt?.via === 'legacy' || (!pending.threadId && pending.createAttempt === 'legacy')
         if (!legacyUnconfirmed && (err instanceof TypeError || isRetryableSessionRecovery(err) ||
           ['operation_pending', 'operation_storage_unavailable'].includes(errorCode(err)))) {
@@ -766,7 +772,12 @@ export const useApp = create<AppState>((set, get, api) => {
         }
         await setPendingDraft(latest, { ...pending, error: legacyUnconfirmed && isRetryableSessionRecovery(err)
           ? t('发送结果待核对') : friendlyError(err, t('发送失败')) })
-      }).finally(() => { if (draftFlights.get(id) === task) draftFlights.delete(id) })
+        recheck = !!pending.threadId && !!pending.sendAttempt
+      }).finally(() => {
+        if (draftFlights.get(id) !== task) return
+        draftFlights.delete(id)
+        if (recheck && localSelectionMatches(item)) resumeLocalDrafts()
+      })
       draftFlights.set(id, task)
       void task.catch(() => { if (localSelectionMatches(item)) set({ error: t('无法保存离线消息') }) })
     }
@@ -1257,6 +1268,10 @@ export const useApp = create<AppState>((set, get, api) => {
         const address = { desktopId: conn.id, targetId, agent, threadId: params.threadId }
         sendQueue.scheduleSteerCheck(address)
         if (!agentSessions.isRecovering(key) && !get().sessions[key]?.linkInterrupted) saveConversationCache(address)
+        const draft = selected.selectedLocalDraftId ? selected.localDrafts[selected.selectedLocalDraftId] : undefined
+        if (draft?.pending?.error && draft.pending.threadId === address.threadId && draft.project.targetId === targetId && draft.agent === agent) {
+          resumeLocalDrafts()
+        }
       }
       // 另一端或本机批准了计划，访问模式切回选计划模式前的档位。
       const planExit = completedPlanExit(notification)
@@ -1608,6 +1623,7 @@ export const useApp = create<AppState>((set, get, api) => {
 
   api.subscribe((state, previous) => {
     if (state.eventsConnected && (!previous.eventsConnected || state.activeId !== previous.activeId ||
+      (!!state.selectedLocalDraftId && state.selectedLocalDraftId !== previous.selectedLocalDraftId) ||
       state.targetStates !== previous.targetStates || state.agentSettings !== previous.agentSettings)) resumeLocalDrafts()
   })
   if (typeof window !== 'undefined') window.addEventListener('qn-resume', () => resumeLocalDrafts())
@@ -2177,31 +2193,48 @@ export const useApp = create<AppState>((set, get, api) => {
       const conn = activeConnection(state)
       const { project } = workspace
       if (!conn || signal?.aborted || state.needsRepair[conn.id] || !project.path || (preset && preset.agent !== agent)) return false
-      const navigation = navigationEpoch
+      const navigation = beginNavigation()
+      desktopConnection.clearRestore()
+      // 只复用从未编辑或发送过的空白页。旧草稿与待发消息由各自的 ID 找回。
       const existing = Object.values(state.localDrafts).find((item) => item.desktopId === conn.id && item.fp === conn.fp &&
         item.agent === agent && item.project.id === project.id && item.project.targetId === project.targetId &&
-        item.project.path === project.path && item.preset?.id === preset?.id)
+        item.project.path === project.path && item.project.trusted === project.trusted &&
+        item.preset?.id === preset?.id && item.preset?.model === preset?.model &&
+        item.preset?.effort === preset?.effort && item.preset?.accessMode === preset?.accessMode &&
+        !item.pending && !item.prefs && !item.access &&
+        !draftSaves.has(item.id) && !drafts[draftKey(conn.id, project.targetId, project.id, agent, `draft:${item.id}`, conn.fp)])
       const item = existing ?? { id: makeId(), desktopId: conn.id, fp: conn.fp, project, agent, preset }
       try {
         if (!existing) await changeLocalDrafts((all) => ({ ...all, [item.id]: item }))
         if (signal?.aborted || navigation !== navigationEpoch || activeConnection(get()) !== conn) return false
-        showLocalDraft(item, workspace)
-        if (get().eventsConnected) {
-          void get().ensureOpen(project.targetId, agent, { waitFor: 'agent' })
-          resumeLocalDrafts()
-        }
-        return true
+        return get().openSavedLocalDraft(item.id, workspace)
       } catch {
         if (navigation === navigationEpoch) set({ error: t('无法保存离线草稿') })
         return false
       }
     },
 
+    openSavedLocalDraft: (id, workspace) => {
+      const state = get()
+      const conn = activeConnection(state)
+      const item = state.localDrafts[id]
+      if (!conn || state.needsRepair[conn.id] || item?.desktopId !== conn.id || item.fp !== conn.fp) return false
+      const { project, agent } = item
+      if (project.id !== workspace.project.id || project.targetId !== workspace.project.targetId) return false
+      const projects = workspace.projects.filter((entry) => entry.id !== project.id || entry.targetId !== project.targetId)
+      showLocalDraft(item, { ...workspace, project, projects: [...projects, project] })
+      if (get().eventsConnected) {
+        void get().ensureOpen(project.targetId, agent, { waitFor: 'agent' })
+        resumeLocalDrafts()
+      }
+      return true
+    },
+
     cancelLocalDraftSend: async () => {
       const id = get().selectedLocalDraftId
       const item = id ? get().localDrafts[id] : undefined
       const pending = item?.pending
-      if (!item || !pending || draftSaves.has(item.id) || pending.createAttempt) return false
+      if (!item || !pending || draftSaves.has(item.id) || (pending.createAttempt && (!pending.error || pending.threadId || pending.sendAttempt))) return false
       try {
         await setPendingDraft(item, undefined)
         if (get().localDrafts[item.id]?.pending) return false
@@ -2215,6 +2248,15 @@ export const useApp = create<AppState>((set, get, api) => {
         if (localSelectionMatches(item)) set({ error: t('无法保存离线消息') })
         return false
       }
+    },
+
+    continueLocalDraftConversation: async () => {
+      const state = get()
+      const item = state.selectedLocalDraftId ? state.localDrafts[state.selectedLocalDraftId] : undefined
+      const pending = item?.pending
+      if (!item || !pending?.error || !pending.threadId || !localSelectionMatches(item, state)) return false
+      const { project, agent } = item
+      return state.openThread(pending.threadId, agent, { project, projects: state.projects, threads: state.threads })
     },
 
     newThread: async (agent, workspace, preset, signal) => {

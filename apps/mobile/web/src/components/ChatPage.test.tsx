@@ -129,6 +129,38 @@ it.each(['codex', 'claude', 'pi'] as const)('手机 %s 首发气泡在提交与�
   }
 })
 
+it('首发待核对时可以从提示打开原对话', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const initial = useApp.getState()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const project = { id: 'project', targetId: 'local', name: '项目', path: '/project', lastOpenedAt: 0 }
+  const pending = { createId: 'create', sendId: 'send', createAttempt: 'legacy' as const, threadId: 'original',
+    text: '首条消息', error: '发送结果待核对', annotations: [], attachments: [], delegate: false,
+    prefs: { model: null, effort: null, serviceTier: null } }
+  const continueLocalDraftConversation = vi.fn(async () => true)
+  try {
+    await act(() => {
+      useApp.setState({ page: 'chat', activeId: 'desktop', selectedLocalDraftId: 'draft', selectedThreadId: null,
+        selectedTargetId: 'local', selectedProjectId: project.id, selectedAgent: 'claude', projects: [project],
+        localDrafts: { draft: { id: 'draft', desktopId: 'desktop', fp: 'fp', project, agent: 'claude', pending } },
+        continueLocalDraftConversation })
+      root.render(<ChatPage />)
+    })
+    expect(host.querySelector('.qn-user-bubble')?.textContent).toBe('首条消息')
+    const button = [...host.querySelectorAll('button')].find((item) => item.textContent === '打开原对话')
+    expect(button).toBeDefined()
+    await act(() => button!.click())
+    expect(continueLocalDraftConversation).toHaveBeenCalledTimes(1)
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useApp.setState(initial, true)
+    vi.unstubAllGlobals()
+  }
+})
+
 it('手机版从右上角菜单回填输入历史，三个 Agent 共用同项目记录并按项目和电脑隔离', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })

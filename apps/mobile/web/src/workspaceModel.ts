@@ -16,6 +16,7 @@ export type WorkspaceThread = ThreadSummary & {
   targetId: string
   projectId: string
   unread?: boolean
+  localDraftId?: string
 }
 type WorkspaceGroup = { project: Project; threads: WorkspaceThread[] }
 /** forked：手机创建的分支。Claude、pi 的列表不带分支来源，靠它在列表标记分支。 */

@@ -107,3 +107,37 @@ it('平板左栏和手机抽屉共用项目折叠和预览条数，预览始终�
     vi.unstubAllGlobals()
   }
 })
+
+it('首发待核对的对话可从列表切回本机记录', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const initialApp = useApp.getState()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const connection = { id: 'draft-desktop', name: '电脑', desktopName: '电脑', host: 'localhost', port: 38500, fp: 'test', createdAt: 0 }
+  const project = { id: 'demo', name: '示例项目', path: '/demo', targetId: 'local', lastOpenedAt: 0 }
+  const original = { id: 'original', desktopId: connection.id, fp: connection.fp, project, agent: 'claude' as const }
+  const pending = { createId: 'create', sendId: 'send', error: '发送结果待核对', text: '原对话正文',
+    annotations: [], attachments: [], delegate: false, prefs: { model: null, effort: null, serviceTier: null } }
+  const openThread = vi.fn(async () => false)
+  try {
+    await act(() => {
+      useApp.setState({ activeId: connection.id, connections: [connection], eventsConnected: false, page: 'chat',
+        selectedTargetId: project.targetId, selectedProjectId: project.id, selectedThreadId: null, selectedLocalDraftId: 'fresh',
+        projects: [project], threads: [], draftKeys: [], openThread,
+        localDrafts: { original: { ...original, pending }, fresh: { ...original, id: 'fresh' } } })
+      root.render(<SessionSwitcher sidebar onClose={() => {}} />)
+    })
+    const row = host.querySelector<HTMLButtonElement>('.qn-thread-content')!
+    expect(row.textContent).toContain('发送结果待核对')
+    expect(row.textContent).toContain('原对话正文')
+    await act(() => row.click())
+    expect(useApp.getState()).toMatchObject({ selectedLocalDraftId: 'original', selectedThreadId: null })
+    expect(row.getAttribute('aria-current')).toBe('true')
+    expect(openThread).not.toHaveBeenCalled()
+  } finally {
+    await act(() => root.unmount())
+    useApp.setState(initialApp)
+    host.remove()
+    vi.unstubAllGlobals()
+  }
+})
