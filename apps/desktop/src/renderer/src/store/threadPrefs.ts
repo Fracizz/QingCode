@@ -21,6 +21,10 @@ type ThreadPrefsState = {
   setRevisionTurn: (targetId: string, key: string, turnId: string) => void
   /** 记录本机创建的聊天分支，侧栏据此显示分支标记。 */
   setForkedFrom: (targetId: string, key: string, parentThreadId: string) => void
+  /** 记录或清除主聊侧边对话挂着的持久分支，key 为主聊的 threadKey。 */
+  setSideBranch: (targetId: string, key: string, branchThreadId: string | null) => void
+  /** 会话被移除后，清掉以它为主聊或分支的侧聊记录。 */
+  dropSideBranches: (targetId: string, agent: AgentKind, threadId: string) => void
   /** 会话被永久删除后清掉它的所有本地偏好。 */
   forget: (targetId: string, key: string) => void
 }
@@ -95,6 +99,19 @@ export const useThreadPrefs = create<ThreadPrefsState>((set, get) => {
       patch(targetId, (prefs) => ({ ...prefs, revisionTurns: toggleKey(prefs.revisionTurns, key, turnId) })),
     setForkedFrom: (targetId, key, parentThreadId) =>
       patch(targetId, (prefs) => ({ ...prefs, forkedFrom: toggleKey(prefs.forkedFrom ?? {}, key, parentThreadId) })),
+    setSideBranch: (targetId, key, branchThreadId) => {
+      if ((get().byTarget[targetId]?.sideBranches?.[key] ?? null) === branchThreadId) return
+      patch(targetId, (prefs) => ({ ...prefs, sideBranches: toggleKey(prefs.sideBranches ?? {}, key, branchThreadId ?? undefined) }))
+    },
+    dropSideBranches: (targetId, agent, threadId) => {
+      const current = get().byTarget[targetId]?.sideBranches
+      if (!current) return
+      const own = threadKey(agent, threadId)
+      const sideBranches = Object.fromEntries(Object.entries(current).filter(([key, branch]) =>
+        key !== own && !(key.startsWith(`${agent}:`) && branch === threadId)))
+      if (Object.keys(sideBranches).length === Object.keys(current).length) return
+      patch(targetId, (prefs) => ({ ...prefs, sideBranches }))
+    },
     forget: (targetId, key) =>
       patch(targetId, (prefs) => ({
         pinned: toggleKey(prefs.pinned, key, undefined),
@@ -104,6 +121,7 @@ export const useThreadPrefs = create<ThreadPrefsState>((set, get) => {
         restoredAt: toggleKey(prefs.restoredAt, key, undefined),
         revisionTurns: toggleKey(prefs.revisionTurns, key, undefined),
         ...(prefs.forkedFrom && { forkedFrom: toggleKey(prefs.forkedFrom, key, undefined) }),
+        ...(prefs.sideBranches && { sideBranches: toggleKey(prefs.sideBranches, key, undefined) }),
         ...(prefs.orderByProject && { orderByProject: Object.fromEntries(Object.entries(prefs.orderByProject)
           .map(([id, order]) => [id, order.filter((entry) => entry !== key)] as const)
           .filter(([, order]) => order.length)) }),

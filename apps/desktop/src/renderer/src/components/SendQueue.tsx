@@ -269,7 +269,7 @@ export function SendQueue({
           title={destinationText[destination.mode].title}
           description={destination.mode === 'side-continue'
             ? usesPersistentSideFork(agent)
-              ? `${t('侧聊会从最近已结束的轮次创建分支。')} ${t('分支历史将保留，可在会话列表中继续。')}`
+              ? `${t('侧聊会从最近已结束的轮次创建分支，首轮未结束时改用附带摘录的临时对话。')} ${t('分支历史将保留，可在会话列表中继续。')}`
               : `${destinationText[destination.mode].description} ${t('结束后将清除这次临时对话。')}`
             : destinationText[destination.mode].description}
           onClose={closeDestination}

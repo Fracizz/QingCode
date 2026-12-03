@@ -12,6 +12,7 @@ import { threadKey } from './threads'
  * - revisionTurns：修订分支中开始新对话的轮次 ID
  * - orderByProject：按项目记录拖动后的顺序
  * - forkedFrom：本机创建的分支对应的来源会话 ID；Claude、pi 的列表不带分支来源，靠它在侧栏标记分支
+ * - sideBranches：主聊 → 侧边对话当前挂着的持久分支 ID（同一 Agent），重启后打开侧聊时据此接回
  * 键统一用 threadKey(agent, id)，并按目标隔离，避免不同主机的同 id 会话互相影响。
  */
 export type ThreadPrefs = {
@@ -23,6 +24,7 @@ export type ThreadPrefs = {
   revisionTurns: Record<string, string>
   orderByProject?: Record<string, string[]>
   forkedFrom?: Record<string, string>
+  sideBranches?: Record<string, string>
 }
 
 export const emptyThreadPrefs = (): ThreadPrefs => ({ pinned: {}, unread: {}, names: {}, hidden: {}, restoredAt: {}, revisionTurns: {} })
@@ -58,6 +60,7 @@ export function parseThreadPrefs(raw: string | null): Record<string, ThreadPrefs
     if (!isRecord(value)) continue
     const orderByProject = pick(value.orderByProject, isOrder)
     const forkedFrom = pick(value.forkedFrom, isName)
+    const sideBranches = pick(value.sideBranches, isName)
     result[targetId] = {
       pinned: pick(value.pinned, isNumber),
       unread: pick(value.unread, isTrue),
@@ -67,6 +70,7 @@ export function parseThreadPrefs(raw: string | null): Record<string, ThreadPrefs
       revisionTurns: pick(value.revisionTurns, isName),
       ...(Object.keys(orderByProject).length ? { orderByProject } : {}),
       ...(Object.keys(forkedFrom).length ? { forkedFrom } : {}),
+      ...(Object.keys(sideBranches).length ? { sideBranches } : {}),
     }
   }
   return result
