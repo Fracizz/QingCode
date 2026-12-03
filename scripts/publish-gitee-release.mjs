@@ -1,9 +1,9 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { createReadStream, createWriteStream, openAsBlob } from 'node:fs'
+import { createReadStream, createWriteStream } from 'node:fs'
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 
 const [tag, directory] = process.argv.slice(2)
@@ -20,26 +20,38 @@ const partBytes = 90 * 1024 * 1024
 const maxInstallerBytes = 512 * 1024 * 1024
 const notes = await readFile(new URL(`../docs/release-notes/${tag}.md`, import.meta.url), 'utf8')
 
-async function request(path, { json, file, allowMissing = false } = {}) {
+async function request(path, { json, allowMissing = false } = {}) {
   const url = new URL(api + path)
-  const headers = { Accept: 'application/json' }
-  let body
-  if (file) {
-    body = new FormData()
-    body.set('access_token', token)
-    body.set('file', await openAsBlob(file), basename(file))
-  } else {
-    // 沿用归档发行流程使用的 Gitee v5 认证和表单格式，错误仅报告不含令牌的路径。
-    url.searchParams.set('access_token', token)
-    if (json) body = new URLSearchParams(Object.entries(json))
-  }
+  // 沿用归档发行流程使用的 Gitee v5 认证和表单格式，错误仅报告不含令牌的路径。
+  url.searchParams.set('access_token', token)
   const response = await fetch(url, {
-    method: body ? 'POST' : 'GET', headers, body,
-    redirect: 'error', signal: AbortSignal.timeout(file ? 600_000 : 30_000),
+    method: json ? 'POST' : 'GET', headers: { Accept: 'application/json' },
+    body: json ? new URLSearchParams(Object.entries(json)) : undefined,
+    redirect: 'error', signal: AbortSignal.timeout(30_000),
   })
   if (response.status === 404 && allowMissing) return undefined
-  if (!response.ok) throw new Error(`Gitee ${body ? 'POST' : 'GET'} ${path} failed (HTTP ${response.status})`)
+  if (!response.ok) throw new Error(`Gitee ${json ? 'POST' : 'GET'} ${path} failed (HTTP ${response.status})`)
   return response.json()
+}
+
+function upload(path, file) {
+  // 沿用 Rust 发布流程的 curl multipart 上传。通过标准输入传递令牌，避免令牌进入进程参数。
+  const localPath = resolve(file).replaceAll('\\', '/').replaceAll('"', '\\"')
+  const config = [
+    `url = ${JSON.stringify(api + path)}`,
+    `form-string = ${JSON.stringify(`access_token=${token}`)}`,
+    `form = ${JSON.stringify(`file=@"${localPath}"`)}`,
+  ].join('\n') + '\n'
+  const result = spawnSync(process.platform === 'win32' ? 'curl.exe' : 'curl', [
+    '--config', '-', '--silent', '--connect-timeout', '25', '--max-time', '600',
+    '--speed-limit', '1024', '--speed-time', '45', '--write-out', '\n%{http_code}',
+  ], { input: config, encoding: 'utf8', timeout: 610_000 })
+  const output = result.stdout ?? ''
+  const status = output.slice(-3)
+  if (result.status !== 0 || !['200', '201'].includes(status)) {
+    throw new Error(`Gitee upload failed for ${basename(file)} (HTTP ${status || 'unavailable'}, curl ${result.status ?? result.error?.code ?? 'failed'})`)
+  }
+  return JSON.parse(output.slice(0, -4))
 }
 
 async function verifyPackage(file, manifest) {
@@ -98,14 +110,14 @@ async function main() {
     const existing = await request(`${endpoint}?per_page=100`)
     if (!Array.isArray(existing)) throw new Error('Invalid Gitee attachment list')
     // 最后上传清单。即使上传中止，客户端也只会提供已具备整包校验依据的 Windows 更新。
-    for (const file of [...files, android, manifestFile]) {
+    for (const file of [android, ...files, manifestFile]) {
       const name = basename(file)
       const { size } = await stat(file)
       const prior = existing.find((attachment) => attachment.name === name)
       if (prior && prior.size !== size) throw new Error(`Gitee already holds a different attachment named ${name}`)
       if (!prior) {
         console.log(`Uploading ${name} to Gitee`)
-        const uploaded = await request(endpoint, { file })
+        const uploaded = upload(endpoint, file)
         if (uploaded.name !== name || uploaded.size !== size) throw new Error(`Gitee did not confirm upload of ${name}`)
       }
       console.log(`Gitee: ${name} (${size} bytes)`)
