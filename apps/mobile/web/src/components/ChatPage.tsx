@@ -13,7 +13,7 @@ import { useMobilePreferences } from '../mobilePreferences'
 import { queuedInput } from '../queuedSends'
 import { chatPathUntrusted, currentCwd, displayedAccessMode, selectedAccessMode, selectedAccessPreference, selectedCompactionBlockedReason, selectedCompactionStarting, selectedPlanReturn, selectedQueuedSends, useApp } from '../store'
 import { activeConnection } from '../store/chatState'
-import { chatTimeline, replyPhase } from '../chatGroups'
+import { chatTimeline, isChatVisible, replyPhase } from '../chatGroups'
 import { draftKey, friendlyError } from '../state'
 import { saveCachedHistoryPosition } from '../offlineHistory'
 import { changeThreadPreference, threadPreferenceKey, useWorkspacePreferences, workspaceProject } from '../workspace'
@@ -243,9 +243,10 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     item.kind === 'user' && item.pending && !item.pendingSteer && !item.sendError &&
     !(firstSendConfirmed && item.id === sendPreview?.id)) : undefined
   const submittingId = running ? undefined : pendingUser?.id
-  // 轮次开始事件可能先于用户消息，等本地气泡或轮次条目到达再显示进度。
-  const waitingForTurnItems = running && (!view.activeTurnId || activeItemIds?.length === 0)
-    && !pendingUser && !(preview && firstSendConfirmed)
+  // 轮次开始、思考和命令可能先于消息到达。等本地气泡或本轮可见条目出现，再显示普通回复进度。
+  const waitingForTurnItems = running && !pendingUser && !(preview && firstSendConfirmed)
+    && (!view.activeTurnId || !items.findLast((item) => isChatVisible(item)
+      && (activeItemIds?.includes(item.id) ?? !view.turns?.length)))
   const syncing = !!(selectedThreadId && (cached || session?.linkInterrupted))
   const progress = !eventsConnected || syncing || approvals.length > 0 || (running && (turnError || retry)) ? null
     : running ? view.activity === 'input' ? t('等待输入…')

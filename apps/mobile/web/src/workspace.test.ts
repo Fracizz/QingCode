@@ -4,7 +4,7 @@ import { createGateway, setGateway } from './client'
 import { MOCK_FP } from './mock'
 import { useApp } from './store'
 import type { Connection, Project, Target } from './types'
-import { applyGroupOrder, changeThreadPreference, closeTopSheet, displayPath, filterProjects, groupWorkspaceThreads, isWorkspaceTabDoubleTap, moveWorkspaceProject, orderWorkspaceProjects, placeWorkspaceGroup, orderWorkspaceThreads, placeWorkspaceThread, readCachedWorkspaceProject, recentThreadStatus, registerBackHandler, startWorkspaceObserver, stickyGroupOrder, workspaceGroupKey, pinnedFirst, toggleProjectCollapse, toggleProjectPin, workspaceProjectKey, threadPreviewLine, useWorkspace, visibleWorkspaceThreads, type WorkspaceThread } from './workspace'
+import { applyGroupOrder, changeThreadPreference, closeTopSheet, displayPath, filterProjects, groupWorkspaceThreads, isWorkspaceTabDoubleTap, moveWorkspaceProject, orderWorkspaceProjects, placeWorkspaceGroup, orderWorkspaceThreads, placeWorkspaceThread, readCachedWorkspaceProject, recentThreadStatus, registerBackHandler, setWorkspaceActivityPriority, startWorkspaceObserver, stickyGroupOrder, workspaceGroupKey, pinnedFirst, toggleProjectCollapse, toggleProjectPin, workspaceProjectKey, threadPreviewLine, useWorkspace, visibleWorkspaceThreads, type WorkspaceThread } from './workspace'
 
 const laptop: Project = { id: 'laptop', targetId: 'local', name: 'sandbox', path: 'C:\\sandbox', lastOpenedAt: 1 }
 const remote: Project = { id: 'remote', targetId: 'ssh', name: 'sandbox', path: '/srv/sandbox', lastOpenedAt: 0 }
@@ -123,6 +123,59 @@ describe('移动工作台', () => {
       stop()
       // 等排队的写入落盘，避免漏到后面用假计时器的用例里。
       await new Promise((resolve) => setTimeout(resolve, 100))
+      useApp.setState(app)
+      useWorkspace.setState(workspace)
+      setGateway(null)
+    }
+  })
+
+  it('重开时按配对电脑恢复排序，保留活动快照和新选择的固定顺序', async () => {
+    const gateway = createGateway()
+    const app = useApp.getState()
+    const workspace = useWorkspace.getState()
+    const first: Connection = { id: 'first', name: '电脑', host: 'localhost', port: 38500,
+      fp: MOCK_FP, token: 'mock-token', desktopName: '电脑', createdAt: 0 }
+    const second = { ...first, id: 'second', host: 'other.test' }
+    const snapshot = new Map([[workspaceProjectKey(laptop), 4], [workspaceProjectKey(remote), 3]])
+    setGateway(gateway)
+    useApp.setState({ connections: [first, second], activeId: first.id, eventsConnected: false })
+    useWorkspace.setState({ activityPriority: {}, threads: { [first.id]: [
+      thread(laptop, { updatedAt: 4_500, agent: 'claude', activity: 'running' }),
+      thread(remote, { updatedAt: 3_000, agent: 'pi', unread: true }),
+    ] } })
+    let stop = startWorkspaceObserver()
+    const priority = () => useWorkspace.getState().activityPriority
+    const reopen = () => {
+      stop()
+      useWorkspace.setState({ activityPriority: {}, threads: {}, projects: {} })
+      stop = startWorkspaceObserver()
+    }
+    try {
+      setWorkspaceActivityPriority(first.id, true)
+      useApp.setState({ activeId: second.id })
+      setWorkspaceActivityPriority(second.id, true)
+      const readSaved = async () => JSON.parse((await gateway.storageGet('workspace.sessions')) ?? '{}')
+      await vi.waitFor(async () => expect((await readSaved())[second.id]?.activityPriority).toEqual([]))
+
+      reopen()
+      await vi.waitFor(() => expect(priority()[first.id]).toEqual(snapshot))
+      expect(priority()[second.id]).toEqual(new Map())
+
+      // 启动时旧快照还在读取，用户此时切回固定顺序应以新选择为准。
+      useApp.setState({ activeId: first.id })
+      reopen()
+      setWorkspaceActivityPriority(first.id, false)
+      await vi.waitFor(async () => {
+        const saved = await readSaved()
+        expect(saved[first.id]).toBeDefined()
+        expect(saved[first.id].activityPriority).toBeUndefined()
+      })
+      expect(priority()[first.id]).toBeNull()
+      reopen()
+      await vi.waitFor(() => expect(priority()[second.id]).toEqual(new Map()))
+      expect(priority()[first.id]).toBeUndefined()
+    } finally {
+      stop()
       useApp.setState(app)
       useWorkspace.setState(workspace)
       setGateway(null)
