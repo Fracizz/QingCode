@@ -100,7 +100,9 @@ it.each([
     await act(() => root.render(<TooltipProvider><SideChat /></TooltipProvider>))
     expect(host.querySelector('aside header h2')?.textContent).toBe('检查配置文件')
     expect(host.querySelector('aside header h2')?.getAttribute('data-qn-tip')).toBe('检查配置文件')
-    expect(host.querySelector('aside header [role="status"]')?.textContent).toBe(running ? '正在运行' : '临时分支')
+    const status = host.querySelector('aside header [role="status"]')!
+    const labels = [...status.parentElement!.children].map((element) => element.textContent).filter(Boolean)
+    expect(labels).toEqual(running ? ['Codex', '·', '临时分支', '·', '正在运行'] : ['Codex', '·', '临时分支'])
     expect(host.querySelector('[aria-label="原始错误"]')?.textContent).toBe(running ? '503: {"message":"provider unavailable"}' : undefined)
     expect(host.querySelector('button[aria-label="MCP 服务状态"]')).toBeNull()
     const composer = host.querySelector('.qn-vt-composer')!
@@ -173,6 +175,7 @@ it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程�
       <SideChat />
     </TooltipProvider>))
     expect(host.querySelector('aside header h2')?.textContent).toBe('分支会话')
+    expect(host.querySelector('aside header [role="status"]')?.textContent).toBe('分支对话')
     const scope = { targetId: chat.targetId, cwd: '/work' }
     await act(() => useCodex.setState({ threadLists: { [threadListKey(scope)]: {
       ...scope, threads: [{ agent, id: chat.threadId, title: '同步后的标题', preview: '', cwd: scope.cwd, updatedAt: 0 }],

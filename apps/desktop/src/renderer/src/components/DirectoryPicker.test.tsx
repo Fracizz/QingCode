@@ -64,6 +64,43 @@ const render = (targetId: string, path: string, ...names: string[]) => {
   return act(() => root.render(<DirectoryPicker targetId={targetId} onClose={vi.fn()} onConfirm={confirm} />))
 }
 
+it('盘符后缺少斜杠时提示完整路径格式，修正后可进入目录', async () => {
+  await render('ssh-windows', 'C:\\Users\\test', '原目录')
+  const field = 'input[placeholder^="目录绝对路径"]'
+  await fill(field, 'd:coe')
+  await click('转到')
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe('请在盘符后加斜杠，例如 D:\\code。')
+  expect(button('原目录')).toBeTruthy()
+  expect(request).toHaveBeenCalledTimes(2)
+  await click('选择当前目录')
+  expect(confirm).not.toHaveBeenCalled()
+
+  const corrected = 'D:\\code'
+  await fill(field, corrected)
+  expect(host.querySelector('[role="alert"]')).toBeNull()
+  request.mockResolvedValueOnce(list(corrected, '项目'))
+  await click('转到')
+  expect(button('项目')).toBeTruthy()
+  await click('选择当前目录')
+  expect(confirm).toHaveBeenCalledExactlyOnceWith(corrected)
+})
+
+it.each([
+  ['internal', "ENOENT: no such file or directory, scandir '/projects/missing'", '找不到该目录，请检查路径是否正确。'],
+  ['internal', "ENOTDIR: not a directory, scandir '/projects/file.txt'", '路径中包含文件，请检查各级目录。'],
+  ['permission', 'Access denied', '无法读取该目录，请检查访问权限。'],
+])('读取目录失败时显示可操作的提示（%s，%s）', async (code, message, expected) => {
+  await render('local', '/projects')
+  const field = 'input[placeholder^="目录绝对路径"]'
+  const path = '/projects/new-path'
+  await fill(field, path)
+  request.mockRejectedValueOnce(new BackendCallError(code, message))
+  await click('转到')
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe(expected)
+  expect(host.textContent).not.toContain('没有子目录')
+  expect(host.querySelector<HTMLInputElement>(field)?.value).toBe(path)
+})
+
 it('按当前目录中已加载的子目录名筛选，清空或进入子目录后恢复完整列表', async () => {
   const path = '/projects'
   request.mockResolvedValueOnce({ path }).mockResolvedValueOnce({

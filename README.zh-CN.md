@@ -126,8 +126,8 @@ Electron · React 19 · TypeScript · Vite · Tailwind CSS · Zustand · CodeMir
 
 感谢这些项目的维护者和贡献者分享开源成果、提供公开接口，让 QingCode 得以借鉴设计、使用工具并接入编程 Agent。
 
-- 远程连接架构和 Codex 额度展示参考了 [Orca](https://github.com/stablyai/orca)。
-- 对话引导、计划和后台任务交互参考了 [Paseo](https://github.com/getpaseo/paseo)。
+- QingCode 的功能与交互设计参考了 [Orca](https://github.com/stablyai/orca) 和 [Paseo](https://github.com/getpaseo/paseo)。
+- 桌面端和移动端遵循统一的界面设计原则，移动端也参考了 Android 的 [Material Design 3 指南](https://developer.android.com/design/ui/mobile/guides/components/material-overview)。
 - 目标机的历史用量页面支持读取 [ccusage](https://github.com/ccusage/ccusage) 生成的逐日报表。
 - QingCode 通过开源编程 Agent pi 的官方 RPC 模式接入会话。[pi 源码](https://github.com/earendil-works/pi) · [RPC 文档](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc.md)
 - 感谢 Anthropic 提供公开的 Agent SDK 和 CLI 接口，供 QingCode 接入 Claude Code。[Agent SDK](https://code.claude.com/docs/en/agent-sdk/typescript) · [Claude Code CLI](https://code.claude.com/docs/en/cli-reference)

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ComponentPropsWithRef } from 'react'
-import { modelSpeedOptions, estimatedTurnUsage, t, toggleHiddenModel, translateMessage, ULTRAFAST_BOLT_PATH, withoutHiddenModels, type HiddenModels } from '@qn/codex-client'
+import { modelSpeedOptions, estimatedTurnUsage, hiddenCurrentModelLabel, t, toggleHiddenModel, translateMessage, ULTRAFAST_BOLT_PATH, withoutHiddenModels, type HiddenModels } from '@qn/codex-client'
 import { Check, ChevronDown, Eye, EyeOff, SlidersHorizontal, Zap } from 'lucide-react'
 import type { AgentKind } from '../../../shared/backendApi'
 import { sessionKey } from '../lib/agents'
@@ -89,6 +89,7 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
 
   const models = list?.models ?? []
   const selection = useMemo(() => resolveSelection(models, prefs), [models, prefs])
+  const hiddenCurrent = !managing && !query.trim() ? hiddenCurrentModelLabel(selection.model, hiddenList) : undefined
   const speeds = modelSpeedOptions(agent, selection.model)
   const selectedSpeed = speeds.find((speed) => speed.id === selection.serviceTier)
   const effort = effortLabel(selection.effort)
@@ -195,6 +196,12 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
               {managing ? t('完成') : <><SlidersHorizontal size={13} aria-hidden /> {t('管理模型')}</>}
             </button>
           </div>
+        )}
+
+        {hiddenCurrent && (
+          <p className="shrink-0 wrap-anywhere border-b border-qn-border px-3.5 py-2 text-ui-sm text-qn-muted">
+            {hiddenCurrent}
+          </p>
         )}
 
         <div className="qn-scroll min-h-12 max-h-80 space-y-1 overflow-y-auto p-1.5" role="listbox" aria-label={t('模型')}>

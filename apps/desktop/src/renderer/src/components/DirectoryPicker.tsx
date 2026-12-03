@@ -3,7 +3,7 @@ import { ArrowUp, ChevronLeft, ChevronRight, Folder, FolderPlus, Pencil } from '
 import { t, translateMessage } from '@qn/codex-client'
 import { describeWorkspaceError, detectPathStyle, joinPath, validateEntryName } from '../features/explorer/treeModel'
 import { serverCall } from '../features/workspace/serverCall'
-import { call } from '../lib/backend'
+import { BackendCallError, call } from '../lib/backend'
 import {
   canGoBack,
   canGoForward,
@@ -26,6 +26,27 @@ type DirectoryDraft = { name: string; original?: string }
 
 // 文件写入接口要求已加载的路径含盘符、UNC 根或 POSIX 根。
 const absolutePath = /^(?:[A-Za-z]:[\\/]|\/|\\\\)/
+const driveRelativePath = /^([A-Za-z]):(?![\\/])/
+
+function describeDirectoryReadError(error: unknown): string {
+  // 目标服务会把部分文件系统错误包装成 internal，原始错误码保留在消息开头。
+  const code = error instanceof BackendCallError && error.code !== 'internal'
+    ? error.code
+    : error instanceof Error ? /^([A-Z]+):/.exec(error.message)?.[1] : undefined
+  switch (code) {
+    case 'ENOENT':
+    case 'not_found':
+      return t('找不到该目录，请检查路径是否正确。')
+    case 'ENOTDIR':
+      return t('路径中包含文件，请检查各级目录。')
+    case 'EACCES':
+    case 'EPERM':
+    case 'permission':
+      return t('无法读取该目录，请检查访问权限。')
+    default:
+      return friendlyError(error, t('读取目录失败'))
+  }
+}
 
 export function DirectoryPicker({
   targetId,
@@ -75,7 +96,7 @@ export function DirectoryPicker({
         }
       } catch (err) {
         setEntries([])
-        setError(t('{error}；可直接输入完整路径', { error: translateMessage(friendlyError(err, t('读取目录失败'))) }))
+        setError(describeDirectoryReadError(err))
       } finally {
         setLoading(false)
       }
@@ -112,15 +133,30 @@ export function DirectoryPicker({
     }
   }, [targetId, loadDir])
 
-  const goTo = (raw: string) => {
-    const path = normalizePath(raw)
+  const validateInputPath = (path: string) => {
     if (!path) {
       setError(t('请输入目录路径'))
-      return
+      return null
     }
+    const drive = driveRelativePath.exec(path)?.[1]
+    if (drive) {
+      setError(t('请在盘符后加斜杠，例如 {example}。', { example: `${drive.toUpperCase()}:\\code` }))
+      return null
+    }
+    return path
+  }
+
+  const goTo = (raw: string) => {
+    const path = validateInputPath(normalizePath(raw))
+    if (!path) return
     setHistory((value) => navigateTo(value, path))
     setInput(path)
     void loadDir(path)
+  }
+
+  const confirmDirectory = () => {
+    const path = validateInputPath(input.trim() || currentPath(history))
+    if (path) onConfirm(path)
   }
 
   const move = (next: PathHistory) => {
@@ -220,7 +256,7 @@ export function DirectoryPicker({
               className="qn-button"
               type="button"
               disabled={draft !== null || saving || (!input.trim() && !currentPath(history))}
-              onClick={() => onConfirm(input.trim() || currentPath(history))}
+              onClick={confirmDirectory}
             >
               {t('选择当前目录')}
             </button>
@@ -235,7 +271,10 @@ export function DirectoryPicker({
             value={input}
             disabled={navigationDisabled}
             placeholder={t('目录绝对路径，例如 /home/user/repo')}
-            onChange={(event) => setInput(event.target.value)}
+            onChange={(event) => {
+              setInput(event.target.value)
+              setError(null)
+            }}
             onKeyDown={onPathKeyDown}
           />
           <button
@@ -352,7 +391,7 @@ export function DirectoryPicker({
         )}
         <ErrorNote message={error} onClose={() => setError(null)} />
         <div ref={list} className="qn-scroll h-64 space-y-0.5 overflow-y-auto rounded-lg bg-qn-inset p-1">
-          {directories.length === 0 && !loading && (
+          {directories.length === 0 && !loading && listedPath && (
             <EmptyState>{searchTerm ? t('没有匹配的子目录') : t('没有子目录，可返回上级或输入完整路径。')}</EmptyState>
           )}
           {directories.map((entry) => (

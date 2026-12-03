@@ -83,7 +83,7 @@ export function ContextUsage({ tokenUsage, agent, thread, compact, panel: contro
                     {section.rows.map(({ label, count, included }) => (
                       <div key={label} className={`flex justify-between gap-3 ${included ? 'pl-3 text-xs text-qn-muted' : 'text-sm'}`}>
                         <dt>{label}</dt>
-                        <dd className="shrink-0 tabular-nums">{formatTokenCount(count)}</dd>
+                        <dd className="shrink-0 tabular-nums">{formatContextWindowTokens(count)}</dd>
                       </div>
                     ))}
                   </dl>

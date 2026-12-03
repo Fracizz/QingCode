@@ -1,5 +1,5 @@
 import { Check, ChevronDown, Zap } from 'lucide-react'
-import { modelSpeedOptions, t, translateMessage, ULTRAFAST_BOLT_PATH, withoutHiddenModels } from '@qn/codex-client'
+import { hiddenCurrentModelLabel, modelSpeedOptions, t, translateMessage, ULTRAFAST_BOLT_PATH, withoutHiddenModels } from '@qn/codex-client'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { sessionKey } from '../agents'
 import { effortHint, effortLabel, pickModel, prefsFor, resolveSelection, triggerLabel, visibleModels, type ModelPrefs } from '../models'
@@ -69,6 +69,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
 
   const models = list?.models ?? []
   const selection = useMemo(() => resolveSelection(models, prefs), [models, prefs])
+  const hiddenCurrent = !query.trim() ? hiddenCurrentModelLabel(selection.model, hidden) : undefined
   const options = useMemo(
     () => withoutHiddenModels(visibleModels(models, selection.model?.model, query), hidden),
     [models, selection.model?.model, query, hidden],
@@ -120,6 +121,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
               {searchable && (
                 <SearchField className="mb-2" label={t('搜索模型')} query={query} onChange={setQuery} />
               )}
+              {hiddenCurrent && <p className="mb-2 px-3 py-2 wrap-anywhere text-sm text-qn-muted">{hiddenCurrent}</p>}
               {list?.loading && models.length === 0 && <Loading text={t('正在加载模型…')} />}
               {!list?.loading && !list?.error && options.length === 0 && (
                 <p className="py-3 text-center text-sm text-qn-muted">{query.trim() ? t('没有匹配的模型') : t('暂无可选模型')}</p>

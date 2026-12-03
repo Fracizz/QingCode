@@ -1,5 +1,6 @@
 // 用户在电脑端设置的「隐藏模型」名单：按 Agent 各一份，桌面与手机共用同一套校验和过滤。
 // 用黑名单而非白名单，Agent 升级后新出的模型默认可见，不会被漏掉。
+import { t, translateMessage } from '../../protocol/src/i18n'
 import type { AgentKind } from '../../protocol/src/messages'
 
 export type HiddenModels = Partial<Record<AgentKind, string[]>>
@@ -63,6 +64,15 @@ export function withoutHiddenModels<T extends { model: string }>(
 ): T[] {
   if (!hidden || hidden.length === 0) return [...models]
   return models.filter((item) => !hidden.includes(item.model))
+}
+
+/** 当前选择被隐藏时，在候选列表外标明仍生效的模型。 */
+export function hiddenCurrentModelLabel(
+  selected: { model: string; displayName: string } | undefined,
+  hidden: readonly string[] | undefined,
+): string | undefined {
+  if (!selected || !hidden?.includes(selected.model)) return
+  return t('当前模型 {model}（已隐藏）', { model: translateMessage(selected.displayName) })
 }
 
 /** 切换某个模型的隐藏状态，返回新名单。 */
