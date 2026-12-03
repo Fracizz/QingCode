@@ -115,10 +115,16 @@ it('按顺序合并 Gitee 安装包分片，校验不通过时无法安装', asy
   ])
   mocks.request.mockImplementation(({ url }: { url: string }) => {
     const data = responses.get(url)
+    const followRedirect = vi.fn()
     const request = Object.assign(new EventEmitter(), {
-      setHeader: vi.fn(), abort: vi.fn(), followRedirect: vi.fn(),
-      end: () => queueMicrotask(() => request.emit('response', Object.assign(Readable.from(data ? [data] : []),
-        { statusCode: data ? 200 : 404, headers: {} }))),
+      setHeader: vi.fn(), abort: vi.fn(), followRedirect,
+      end: () => queueMicrotask(() => {
+        if (url.startsWith(base)) {
+          request.emit('redirect', 302, 'GET', 'https://foruda.gitee.com/attachment/file')
+          if (!followRedirect.mock.calls.length) return
+        }
+        request.emit('response', Object.assign(Readable.from(data ? [data] : []), { statusCode: data ? 200 : 404, headers: {} }))
+      }),
     })
     return request
   })
